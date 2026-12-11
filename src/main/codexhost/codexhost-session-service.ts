@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import {
   CODEXHOST_HARNESS_LABEL,
+  CODEXHOST_IMAGE_HARNESSES,
   HARNESS_ID_PATTERN,
   NATIVE_CODEX_OPTION,
   type CodexHostHarnessOption,
@@ -12,6 +13,7 @@ import {
   type CodexHostSessionView,
   type CodexHostWorkspaceSessions,
 } from '../../shared/codexhost-session'
+import type { TransientImageAttachment } from '../../shared/image-attachment'
 import type { RemoteWorkspaceRef } from '../../shared/workspace-ref'
 import {
   CodexHostClient,
@@ -221,8 +223,10 @@ export class CodexHostSessionService {
     ref: RemoteWorkspaceRef
     harness: CodexHostSessionHarness
     text: string
+    images?: TransientImageAttachment[]
   }): Promise<CodexHostSessionSummary> {
     const { connection, client } = this.chatClient(input.ref.endpointId)
+    const images = imageInputs(input.images, input.harness)
     const runtime: (CodexHostHarnessOption & { permissionModeId?: string }) | undefined =
       input.harness === 'codex'
         ? NATIVE_CODEX_OPTION
@@ -230,7 +234,7 @@ export class CodexHostSessionService {
     if (!runtime) throw new CodexHostSessionError('FAILED', '不支持此远端运行时')
     if (!runtime.ready)
       throw new CodexHostSessionError('FAILED', runtime.name + ' 未就绪：' + runtime.reason)
-    const message = messageText(input.text)
+    const message = messageText(input.text, images.length > 0)
     const params: Record<string, unknown> = { cwd: input.ref.path }
     if (input.harness !== 'codex') {
       params['model'] = harnessRoute({
@@ -247,7 +251,7 @@ export class CodexHostSessionService {
       id: threadId,
       machineId: connection.id,
       workspacePath: input.ref.path,
-      title: titleOf(message, runtime.name),
+      title: titleOf(message || '图片', runtime.name),
       harnessName: runtime.name,
       harness: input.harness,
       createdAt: now,
@@ -255,15 +259,21 @@ export class CodexHostSessionService {
     }
     // Saved before the first turn: a failed send still leaves a session the user can retry in.
     this.options.store.upsert(session)
-    await this.startTurn(connection, client, threadId, message)
+    await this.startTurn(connection, client, threadId, message, images)
     return session
   }
 
-  async sendMessage(input: { sessionId: string; text: string }): Promise<void> {
+  async sendMessage(input: {
+    sessionId: string
+    text: string
+    images?: TransientImageAttachment[]
+  }): Promise<void> {
     const session = this.session(input.sessionId)
     const { connection, client } = this.chatClient(session.machineId)
+    const images = imageInputs(input.images, session.harness)
+    const message = messageText(input.text, images.length > 0)
     try {
-      await this.startTurn(connection, client, session.id, messageText(input.text))
+      await this.startTurn(connection, client, session.id, message, images)
     } catch (error) {
       if (
         session.harness === 'claude-code' &&
@@ -512,13 +522,14 @@ export class CodexHostSessionService {
     client: CodexHostClient,
     threadId: string,
     message: string,
+    images: CodexHostImageInput[] = [],
   ) {
     this.requireChat(connection.id)
     await this.remote(connection, () =>
       client.chat('turn/start', {
         threadId,
         clientUserMessageId: randomUUID(),
-        input: [{ type: 'text', text: message }],
+        input: [...(message ? [{ type: 'text', text: message }] : []), ...images],
       }),
     )
   }
@@ -843,9 +854,31 @@ function threadGone(error: unknown): boolean {
   )
 }
 
-function messageText(value: string): string {
+interface CodexHostImageInput {
+  type: 'image'
+  url: string
+}
+
+/**
+ * Images travel as data URLs (Codex `UserInput::Image`): a local path would not exist on the
+ * remote machine. Runtimes not known to receive them are refused, never silently stripped.
+ */
+function imageInputs(
+  images: TransientImageAttachment[] | undefined,
+  harness: CodexHostSessionHarness,
+): CodexHostImageInput[] {
+  if (!images?.length) return []
+  if (!CODEXHOST_IMAGE_HARNESSES.includes(harness))
+    throw new CodexHostSessionError('FAILED', '这个远端 AI 暂不支持发送图片')
+  return images.map((image) => ({
+    type: 'image',
+    url: `data:${image.mediaType};base64,${image.data}`,
+  }))
+}
+
+function messageText(value: string, hasImages = false): string {
   const message = value.trim()
-  if (!message) throw new CodexHostSessionError('FAILED', '消息不能为空')
+  if (!message && !hasImages) throw new CodexHostSessionError('FAILED', '消息不能为空')
   if (message.length > MAX_MESSAGE_CHARS) {
     throw new CodexHostSessionError('FAILED', '消息过长')
   }

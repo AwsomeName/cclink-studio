@@ -1,248 +1,314 @@
-import { CodexHostDirectoryDialog } from './CodexHostDirectoryDialog'
-import { useEffect, useState } from 'react'
-import type { CodexHostMachine, CodexHostProjectList } from '@shared/codexhost-workspace'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { remoteWorkspaceRef, workspaceRefKey } from '@shared/workspace-ref'
-import { IconChevronRight, IconMonitor, IconProjects } from '../../components/common/Icons'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useOpenProjectsStore } from '../../stores/open-projects-store'
+import {
+  beginWorkspaceRuntimeTransition,
+  cancelWorkspaceRuntimeTransition,
+  isWorkspaceRuntimeTransitionCurrent,
+} from '../../utils/workspace-transition'
 import { openWorkspaceRef } from '../workspace-open/workspace-open-controller'
+import { CodexHostMachineStep } from './CodexHostMachineStep'
+import { CodexHostOpeningView } from './CodexHostOpeningOverlay'
+import { CodexHostProjectStep } from './CodexHostProjectStep'
+import {
+  basenameOf,
+  buildInlineOpenError,
+  cleanMachineDisplayName,
+  expandHomePath,
+  shortenHomePath,
+  type InlineOpenError,
+  type MachineProbeState,
+  type PendingOpenState,
+} from './codexhost-workspace-picker-model'
+import { useCodexHostMachineProbes } from './use-codexhost-machine-probes'
 
-/**
- * Opens a CodexHost remote workspace (ADR 0045): pick a computer from 运行时额度, then one of its
- * projects or a typed path. Files are read-only; chat happens in the workspace's 会话.
- */
-export function CodexHostWorkspacePicker({ onOpened }: { onOpened(): void }): React.ReactElement {
-  const [machines, setMachines] = useState<CodexHostMachine[] | null>(null)
-  const [machine, setMachine] = useState<CodexHostMachine | null>(null)
-  const [projects, setProjects] = useState<CodexHostProjectList | null>(null)
-  const [loading, setLoading] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [manualPath, setManualPath] = useState('')
-  const [browsing, setBrowsing] = useState(false)
+export { cleanMachineDisplayName, expandHomePath, shortenHomePath }
+
+const OPENING_OVERLAY_DELAY_MS = 150
+const OPENING_SLOW_HINT_DELAY_MS = 3_000
+
+export interface CodexHostWorkspacePickerProps {
+  onOpened: () => void
+  onBack?: () => void
+  initialMachineId?: string | null
+}
+
+export function CodexHostWorkspacePicker({
+  onOpened,
+  onBack,
+  initialMachineId,
+}: CodexHostWorkspacePickerProps): React.ReactElement {
+  const {
+    machines,
+    listError,
+    selectedMachineId,
+    setSelectedMachineId,
+    probes,
+    probeMachine,
+    nowSec,
+  } = useCodexHostMachineProbes(initialMachineId)
+
+  const [searchQuery, setSearchQuery] = useState('')
+  const [pendingOpen, setPendingOpen] = useState<PendingOpenState | null>(null)
+  const [openError, setOpenError] = useState<InlineOpenError | null>(null)
+
   const openRemoteRefs = useOpenProjectsStore((state) => state.openRemoteWorkspaceRefs)
+  const recentRefs = useOpenProjectsStore((state) => state.recentWorkspaceRefs)
 
-  useEffect(() => {
-    let cancelled = false
-    void window.cclinkStudio.codexHostWorkspace.listMachines().then((result) => {
-      if (cancelled) return
-      if (result.success) {
-        setMachines(result.value)
-        if (result.value.length === 1) setMachine(result.value[0]!)
-      } else {
-        setMachines([])
-        setError(result.error.message)
-      }
-    })
-    return () => {
-      cancelled = true
+  const mountedRef = useRef(true)
+  const openAttemptIdRef = useRef(0)
+  const pendingOpenRef = useRef<PendingOpenState | null>(null)
+  const overlayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const slowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const clearOpenTimers = useCallback(() => {
+    if (overlayTimerRef.current) {
+      clearTimeout(overlayTimerRef.current)
+      overlayTimerRef.current = null
+    }
+    if (slowTimerRef.current) {
+      clearTimeout(slowTimerRef.current)
+      slowTimerRef.current = null
     }
   }, [])
 
-  useEffect(() => {
-    let active = true
-    setProjects(null)
-    setBrowsing(false)
-    setManualPath('')
-    if (!machine) return
-    setError(null)
-    setLoading(true)
-    void window.cclinkStudio.codexHostWorkspace
-      .listProjects({ machineId: machine.id })
-      .then((result) => {
-        if (!active) return
-        if (result.success) setProjects(result.value)
-        else setError(result.error.message)
-      })
-      .catch(() => {
-        if (active) setError('无法获取项目清单')
-      })
-      .finally(() => {
-        if (active) setLoading(false)
-      })
-    return () => {
-      active = false
+  const cancelPendingOpen = useCallback(() => {
+    clearOpenTimers()
+    openAttemptIdRef.current += 1
+    const active = pendingOpenRef.current
+    if (active) {
+      cancelWorkspaceRuntimeTransition(active.generation)
+      pendingOpenRef.current = null
     }
-  }, [machine])
+    setPendingOpen(null)
+  }, [clearOpenTimers])
 
-  const open = async (path: string, name?: string): Promise<void> => {
-    if (!machine) return
-    const trimmed = path.trim().replace(/(.)\/+$/u, '$1')
-    if (!trimmed.startsWith('/')) {
-      setError('请输入以 / 开头的完整路径（目前只支持 macOS 和 Linux 上的 CodexHost）')
-      return
-    }
-    setBusy(true)
-    setError(null)
-    try {
-      if (
-        !name &&
-        machine.originKind === 'loopback' &&
-        projects?.homeDir &&
-        (trimmed === projects.homeDir ||
-          trimmed.startsWith(projects.homeDir.replace(/\/$/u, '') + '/'))
-      ) {
-        const checked = await window.cclinkStudio.codexHostWorkspace.directories({
-          machineId: machine.id,
-          path: trimmed,
-        })
-        if (!checked.success) throw new Error('无法打开目录：' + checked.error.message)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      clearOpenTimers()
+      openAttemptIdRef.current += 1
+      const active = pendingOpenRef.current
+      if (active) {
+        cancelWorkspaceRuntimeTransition(active.generation)
+        pendingOpenRef.current = null
       }
-      await openWorkspaceRef(
-        remoteWorkspaceRef(
+    }
+  }, [clearOpenTimers])
+
+  const handleClose = useCallback(() => {
+    cancelPendingOpen()
+    onOpened()
+  }, [cancelPendingOpen, onOpened])
+
+  const goToRemoteDevices = useCallback(() => {
+    cancelPendingOpen()
+    onOpened()
+    useAppPageStore.getState().openSettings('remote-devices')
+  }, [cancelPendingOpen, onOpened])
+
+  const selectMachine = useCallback(
+    (machineId: string) => {
+      setSelectedMachineId(machineId)
+      setSearchQuery('')
+      setOpenError(null)
+    },
+    [setSelectedMachineId],
+  )
+
+  const selectedMachine = useMemo(
+    () => machines?.find((item) => item.id === selectedMachineId) ?? null,
+    [machines, selectedMachineId],
+  )
+
+  const selectedProbe: MachineProbeState = selectedMachine
+    ? (probes[selectedMachine.id] ?? { kind: 'probing' })
+    : { kind: 'probing' }
+  const projects = selectedProbe.kind === 'online' ? selectedProbe.data : null
+
+  const startOpen = useCallback(
+    async (rawInput: string, explicitName?: string): Promise<void> => {
+      if (!selectedMachine || pendingOpenRef.current) return
+      const cleanName = cleanMachineDisplayName(projects?.machineName ?? selectedMachine.name)
+      const trimmedRaw = rawInput.trim()
+      const isPosixOrTilde =
+        trimmedRaw.startsWith('/') || trimmedRaw === '~' || trimmedRaw.startsWith('~/')
+      if (!isPosixOrTilde) {
+        setOpenError({
+          code: 'INVALID_PATH',
+          title: '请输入完整的文件夹路径',
+          body: '路径需以 / 或 ~/ 开头，例如 ~/work/my-app（目前仅支持 macOS 与 Linux 电脑）。',
+          detail: '校验规则：POSIX 绝对路径',
+        })
+        return
+      }
+
+      const candidatePath = expandHomePath(trimmedRaw, projects?.homeDir)
+      const attemptId = openAttemptIdRef.current + 1
+      openAttemptIdRef.current = attemptId
+      const generation = beginWorkspaceRuntimeTransition()
+
+      const nextPending: PendingOpenState = {
+        attemptId,
+        generation,
+        name: explicitName || basenameOf(candidatePath),
+        path: candidatePath,
+        showOverlay: false,
+        slow: false,
+      }
+      pendingOpenRef.current = nextPending
+      setPendingOpen(nextPending)
+      setOpenError(null)
+
+      clearOpenTimers()
+      overlayTimerRef.current = setTimeout(() => {
+        if (!mountedRef.current || pendingOpenRef.current?.attemptId !== attemptId) return
+        setPendingOpen((prev) =>
+          prev && prev.attemptId === attemptId ? { ...prev, showOverlay: true } : prev,
+        )
+      }, OPENING_OVERLAY_DELAY_MS)
+      slowTimerRef.current = setTimeout(() => {
+        if (!mountedRef.current || pendingOpenRef.current?.attemptId !== attemptId) return
+        setPendingOpen((prev) =>
+          prev && prev.attemptId === attemptId ? { ...prev, slow: true } : prev,
+        )
+      }, OPENING_SLOW_HINT_DELAY_MS)
+
+      const failAttempt = (error: InlineOpenError) => {
+        clearOpenTimers()
+        cancelWorkspaceRuntimeTransition(generation)
+        pendingOpenRef.current = null
+        setPendingOpen(null)
+        setOpenError(error)
+      }
+
+      try {
+        const prepared = await window.cclinkStudio.codexHostWorkspace.prepareOpen({
+          machineId: selectedMachine.id,
+          path: candidatePath,
+        })
+        if (
+          !mountedRef.current ||
+          openAttemptIdRef.current !== attemptId ||
+          !isWorkspaceRuntimeTransitionCurrent(generation)
+        ) {
+          return
+        }
+
+        if (!prepared.success) {
+          failAttempt({
+            code: 'OPEN_FAILED',
+            title: '无法打开这个文件夹',
+            body: prepared.error.message,
+            detail: `错误码：${prepared.error.code}`,
+            retryPath: candidatePath,
+            retryName: explicitName,
+          })
+          return
+        }
+
+        if (!prepared.value.ok) {
+          failAttempt(buildInlineOpenError(prepared.value, candidatePath, cleanName, explicitName))
+          return
+        }
+
+        const resolvedPath = prepared.value.path
+        const ref = remoteWorkspaceRef(
           {
-            endpointId: machine.id,
-            workspaceId: trimmed,
-            path: trimmed,
-            label: name || trimmed.split('/').filter(Boolean).at(-1) || trimmed,
-            endpointName: projects?.machineName ?? machine.name,
+            endpointId: selectedMachine.id,
+            workspaceId: resolvedPath,
+            path: resolvedPath,
+            label: explicitName || basenameOf(resolvedPath),
+            endpointName: cleanMachineDisplayName(
+              prepared.value.machineName || projects?.machineName || selectedMachine.name,
+            ),
           },
           'codexhost',
-        ),
-      )
-      onOpened()
-    } catch (openError) {
-      setError(openError instanceof Error ? openError.message : String(openError))
-    } finally {
-      setBusy(false)
-    }
-  }
+        )
+        await openWorkspaceRef(ref, { generation })
+        if (!mountedRef.current || openAttemptIdRef.current !== attemptId) return
+        clearOpenTimers()
+        pendingOpenRef.current = null
+        setPendingOpen(null)
+        onOpened()
+      } catch (reason) {
+        if (!mountedRef.current || openAttemptIdRef.current !== attemptId) return
+        failAttempt({
+          code: 'OPEN_FAILED',
+          title: '打开远程工作空间失败',
+          body: reason instanceof Error ? reason.message : String(reason),
+          detail: '切换工作空间未完成',
+          retryPath: candidatePath,
+          retryName: explicitName,
+        })
+      }
+    },
+    [clearOpenTimers, onOpened, projects?.homeDir, projects?.machineName, selectedMachine],
+  )
 
-  if (machines === null) return <div className="cclink-panel-state">正在读取电脑列表…</div>
+  const openKeys = useMemo(
+    () => new Set(openRemoteRefs.map((ref) => workspaceRefKey(ref))),
+    [openRemoteRefs],
+  )
 
-  if (machines.length === 0) {
+  if (!machines || !selectedMachine) {
     return (
-      <div className="workspace-open-content">
-        <div className="cclink-panel-state">
-          <strong>还没有添加 CodexHost 主机</strong>
-          <span>先在「设置 → 远程设备与主机」一键接入本机 CodexHost，或添加另一台电脑。</span>
-          <button
-            type="button"
-            onClick={() => {
-              onOpened()
-              useAppPageStore.getState().openSettings('remote-devices')
-            }}
-          >
-            去添加主机
-          </button>
-        </div>
-        {error && <div className="workspace-open-error">{error}</div>}
-      </div>
+      <CodexHostMachineStep
+        machines={machines}
+        listError={listError}
+        probes={probes}
+        openRemoteRefs={openRemoteRefs}
+        nowSec={nowSec}
+        onBack={onBack}
+        onClose={handleClose}
+        onSelectMachine={selectMachine}
+        onRetryMachine={probeMachine}
+        onOpenRemoteDevices={goToRemoteDevices}
+      />
     )
   }
 
-  if (!machine) {
+  const cleanMachineName = cleanMachineDisplayName(projects?.machineName ?? selectedMachine.name)
+
+  if (pendingOpen?.showOverlay) {
     return (
-      <div className="workspace-open-content">
-        <div className="workspace-open-recent">
-          <div className="workspace-open-section-title">选择电脑</div>
-          {machines.map((item) => (
-            <button type="button" key={item.id} onClick={() => setMachine(item)}>
-              <IconMonitor size={14} />
-              <span>
-                <strong>{item.name}</strong>
-                <small>{item.originKind === 'loopback' ? '本机' : '另一台电脑'}</small>
-              </span>
-              <IconChevronRight size={14} />
-            </button>
-          ))}
-        </div>
-        {error && <div className="workspace-open-error">{error}</div>}
-      </div>
+      <CodexHostOpeningView
+        cleanMachineName={cleanMachineName}
+        homeDir={projects?.homeDir}
+        pendingOpen={pendingOpen}
+        onCancel={cancelPendingOpen}
+        onClose={handleClose}
+      />
     )
   }
 
-  const openKeys = new Set(openRemoteRefs.map((ref) => workspaceRefKey(ref)))
   return (
-    <div className="workspace-open-content">
-      {machines.length > 1 && (
-        <button type="button" className="workspace-open-back" onClick={() => setMachine(null)}>
-          换一台电脑
-        </button>
-      )}
-      <div className="workspace-open-section-title">
-        {projects
-          ? `${projects.machineName} · CodexHost ${projects.version}`
-          : `${machine.name} · CodexHost`}
-      </div>
-      {loading && <div className="cclink-panel-state">正在读取项目清单…</div>}
-      {projects && !projects.filesAvailable && (
-        <div className="cclink-inline-notice">
-          这台电脑的 CodexHost 未启用文件服务：可以打开，但暂时看不到文件。
-        </div>
-      )}
-      {projects && (
-        <div className="workspace-open-recent">
-          {projects.projects.length === 0 ? (
-            <div className="cclink-panel-state">
-              这台电脑的 CodexHost 还没有记录项目，可以在下面输入目录路径打开。
-            </div>
-          ) : (
-            projects.projects.map((project) => {
-              const key = workspaceRefKey(
-                remoteWorkspaceRef(
-                  { endpointId: machine.id, workspaceId: project.path, path: project.path },
-                  'codexhost',
-                ),
-              )
-              return (
-                <button
-                  type="button"
-                  key={project.path}
-                  disabled={busy}
-                  title={project.path}
-                  onClick={() => void open(project.path, project.name)}
-                >
-                  <IconProjects size={14} />
-                  <span>
-                    <strong>{project.name}</strong>
-                    <small>{project.path}</small>
-                  </span>
-                  {openKeys.has(key) && <em>已打开</em>}
-                </button>
-              )
-            })
-          )}
-        </div>
-      )}
-      {machine.originKind !== 'loopback' && (
-        <p>跨机无法核验主目录下的符号链接。请选择已有项目或输入项目绝对路径。</p>
-      )}
-      {machine.originKind === 'loopback' && projects?.homeDir && (
-        <button type="button" disabled={busy} onClick={() => setBrowsing(true)}>
-          浏览目录…
-        </button>
-      )}
-      {browsing && projects?.homeDir && (
-        <CodexHostDirectoryDialog
-          machineId={machine.id}
-          home={projects.homeDir}
-          onClose={() => setBrowsing(false)}
-          onSelect={(path) => {
-            setBrowsing(false)
-            void open(path)
-          }}
-        />
-      )}
-      <form
-        className="workspace-open-manual-path"
-        onSubmit={(event) => {
-          event.preventDefault()
-          void open(manualPath)
-        }}
-      >
-        <input
-          value={manualPath}
-          onChange={(event) => setManualPath(event.target.value)}
-          placeholder={projects?.homeDir ? `${projects.homeDir}/项目目录` : '/Users/me/项目目录'}
-          aria-label="远端目录路径"
-          disabled={busy}
-        />
-        <button type="submit" disabled={busy || loading || !projects || !manualPath.trim()}>
-          打开
-        </button>
-      </form>
-      {error && <div className="workspace-open-error">{error}</div>}
-    </div>
+    <CodexHostProjectStep
+      machine={selectedMachine}
+      cleanMachineName={cleanMachineName}
+      isSingleMachine={machines.length === 1}
+      probe={selectedProbe}
+      nowSec={nowSec}
+      busy={pendingOpen !== null}
+      searchQuery={searchQuery}
+      openError={openError}
+      openKeys={openKeys}
+      recentRefs={recentRefs}
+      onSearchChange={(value) => {
+        setSearchQuery(value)
+        if (openError) setOpenError(null)
+      }}
+      onStartOpen={(path, name) => void startOpen(path, name)}
+      onRefresh={() => probeMachine(selectedMachine.id)}
+      onBack={onBack}
+      onSwitchMachine={() => {
+        setSelectedMachineId(null)
+        setOpenError(null)
+      }}
+      onOpenRemoteDevices={goToRemoteDevices}
+      onClose={handleClose}
+    />
   )
 }

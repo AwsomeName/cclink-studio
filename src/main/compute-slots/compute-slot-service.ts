@@ -9,6 +9,7 @@ import type {
   ComputeSlotSourceStatus,
   LocalCodexHostCandidate,
   SaveCodexHostConnectionInput,
+  VerifiedCodexHostManifest,
 } from '../../shared/compute-slots'
 import type { CodexHostSaveResult, CodexHostSlotAdapter } from '../codexhost/codexhost-slot-adapter'
 import {
@@ -224,17 +225,27 @@ export class ComputeSlotService {
     return this.requireCodexHost().preview(connection)
   }
 
-  async addCodexHost(input: SaveCodexHostConnectionInput): Promise<CodexHostSaveOutcome> {
+  verifyCodexHostInput(connection: CodexHostConnectionInput, signal: AbortSignal) {
+    return this.requireCodexHost().verifyInput(connection, signal)
+  }
+
+  async addCodexHost(
+    input: SaveCodexHostConnectionInput,
+    manifest?: VerifiedCodexHostManifest,
+  ): Promise<CodexHostSaveOutcome> {
     const adapter = this.requireCodexHost()
-    return this.saveCodexHost((signal) => adapter.add(input, signal))
+    return this.saveCodexHost((signal) => adapter.add(input, signal, manifest))
   }
 
   async updateCodexHostConnection(
     nodeId: string,
     connection: CodexHostConnectionInput,
+    manifest?: VerifiedCodexHostManifest,
   ): Promise<CodexHostSaveOutcome> {
     const adapter = this.requireCodexHostNode(nodeId)
-    return this.saveCodexHost((signal) => adapter.updateConnection(nodeId, connection, signal))
+    return this.saveCodexHost((signal) =>
+      adapter.updateConnection(nodeId, connection, signal, manifest),
+    )
   }
 
   private async saveCodexHost(

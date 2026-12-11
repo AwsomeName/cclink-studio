@@ -2,6 +2,7 @@ import type {
   CodexHostConnectFailure,
   CodexHostConnectionInput,
   CodexHostInputPreview,
+  CodexHostVerification,
   CodexHostSaveOutcome,
   ComputeSlotAccount,
   ComputeSlotErrorCode,
@@ -118,13 +119,7 @@ export class CodexHostSlotAdapter implements ComputeSlotSourceAdapter {
   preview(connection: CodexHostConnectionInput): CodexHostInputPreview {
     const parsed = parseCodexHostConnection(connection)
     if (!parsed.ok) {
-      return {
-        ok: false,
-        issue: parsed.issue,
-        message: parsed.message,
-        host: parsed.host,
-        prefillOrigin: parsed.prefillOrigin,
-      }
+      return parsed
     }
     const existing = this.store.list().find((item) => item.origin === parsed.origin)
     return {
@@ -134,6 +129,7 @@ export class CodexHostSlotAdapter implements ComputeSlotSourceAdapter {
       maskedToken: maskCodexHostToken(parsed.token),
       tokenLength: parsed.token.length,
       fromPairJson: parsed.fromPairJson,
+      sourceFormat: parsed.sourceFormat,
       existing: existing ? { nodeId: `${NODE_PREFIX}${existing.id}`, name: existing.name } : null,
     }
   }
@@ -146,31 +142,17 @@ export class CodexHostSlotAdapter implements ComputeSlotSourceAdapter {
   async add(
     input: SaveCodexHostConnectionInput,
     signal?: AbortSignal,
+    verifiedManifest?: CodexHostManifest,
   ): Promise<CodexHostSaveResult> {
     const parsed = parseCodexHostConnection(input.connection)
     if (!parsed.ok) return inputFailure(parsed.message, parsed.host)
-    const sameOrigin = this.store.list().find((item) => item.origin === parsed.origin)
-    const verified = await this.verify(parsed, signal)
+    const verified = verifiedManifest
+      ? { ok: true as const, manifest: verifiedManifest }
+      : await this.verify(parsed, signal)
     if (!verified.ok) return { status: 'failed', failure: verified.failure }
     const { manifest } = verified
-    const sameMachine =
-      sameOrigin ?? (manifest.nodeId ? this.store.findByRemoteNodeId(manifest.nodeId) : null)
-    if (sameMachine) {
-      return {
-        status: 'duplicate',
-        existing: {
-          nodeId: `${NODE_PREFIX}${sameMachine.id}`,
-          name: sameMachine.name,
-          host: new URL(sameMachine.origin).host,
-          thisMachine: parseCodexHostOrigin(sameMachine.origin).kind === 'loopback',
-        },
-        incoming: {
-          hostname: manifest.hostname,
-          host: new URL(parsed.origin).host,
-          originKind: parsed.originKind,
-        },
-      }
-    }
+    const duplicate = this.duplicate(parsed, manifest)
+    if (duplicate) return duplicate
     const name = (input.name?.trim() || manifest.hostname).slice(0, MAX_NAME)
     const saved = this.store.add({
       name,
@@ -189,13 +171,16 @@ export class CodexHostSlotAdapter implements ComputeSlotSourceAdapter {
     nodeId: string,
     connection: CodexHostConnectionInput,
     signal?: AbortSignal,
+    verifiedManifest?: CodexHostManifest,
   ): Promise<CodexHostSaveResult> {
     const id = requireConnectionId(nodeId)
     const current = this.store.get(id)
     if (!current) throw new Error('找不到这台机器，请刷新看板')
     const parsed = parseCodexHostConnection(connection)
     if (!parsed.ok) return inputFailure(parsed.message, parsed.host)
-    const verified = await this.verify(parsed, signal)
+    const verified = verifiedManifest
+      ? { ok: true as const, manifest: verifiedManifest }
+      : await this.verify(parsed, signal)
     if (!verified.ok) return { status: 'failed', failure: verified.failure }
     const { manifest } = verified
     if (
@@ -214,6 +199,64 @@ export class CodexHostSlotAdapter implements ComputeSlotSourceAdapter {
       ...(manifest.nodeId ? { remoteNodeId: manifest.nodeId } : {}),
     })
     return { status: 'saved', nodeId }
+  }
+
+  private duplicate(
+    parsed: ParsedCodexHost,
+    manifest: CodexHostManifest,
+  ): Extract<CodexHostSaveOutcome, { status: 'duplicate' }> | undefined {
+    const sameOrigin = this.store.list().find((item) => item.origin === parsed.origin)
+    const sameMachine =
+      sameOrigin ?? (manifest.nodeId ? this.store.findByRemoteNodeId(manifest.nodeId) : null)
+    if (sameMachine) {
+      return {
+        status: 'duplicate',
+        existing: {
+          nodeId: `${NODE_PREFIX}${sameMachine.id}`,
+          name: sameMachine.name,
+          host: new URL(sameMachine.origin).host,
+          thisMachine: parseCodexHostOrigin(sameMachine.origin).kind === 'loopback',
+        },
+        incoming: {
+          hostname: manifest.hostname,
+          host: new URL(parsed.origin).host,
+          originKind: parsed.originKind,
+        },
+      }
+    }
+    return undefined
+  }
+
+  async verifyInput(
+    connection: CodexHostConnectionInput,
+    signal: AbortSignal,
+  ): Promise<CodexHostVerification> {
+    const parsed = parseCodexHostConnection(connection)
+    if (!parsed.ok) throw new Error(parsed.message)
+    const verified = await this.verify(parsed, signal)
+    if (verified.ok && !verified.manifest.nodeId)
+      return {
+        ok: false as const,
+        failure: connectFailure(
+          new CodexHostError('incompatible', '主机未提供 nodeId'),
+          new URL(parsed.origin).host,
+          parsed.originKind,
+          this.platform,
+        ),
+      }
+    if (verified.ok) {
+      const duplicate = this.duplicate(parsed, verified.manifest)
+      const match = this.store.findByRemoteNodeId(verified.manifest.nodeId!)
+      // Before node IDs were recorded, only the very same origin can identify a card.
+      const byOrigin = duplicate && this.store.get(requireConnectionId(duplicate.existing.nodeId))
+      const matchedNodeId = match
+        ? NODE_PREFIX + match.id
+        : byOrigin && !byOrigin.remoteNodeId && byOrigin.origin === parsed.origin
+          ? NODE_PREFIX + byOrigin.id
+          : null
+      return { ...verified, matchedNodeId, ...(duplicate ? { duplicate } : {}) }
+    }
+    return verified
   }
 
   private async verify(

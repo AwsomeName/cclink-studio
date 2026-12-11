@@ -78,7 +78,7 @@ export type CodexHostTurnState =
 export type CodexHostInterruptReason = 'stopped' | 'denied' | 'host-restart'
 
 export type CodexHostItemView =
-  | { kind: 'user'; id: string; text: string }
+  | { kind: 'user'; id: string; text: string; images?: number }
   | { kind: 'assistant'; id: string; text: string }
   | {
       kind: 'command'
@@ -172,3 +172,9 @@ export function parseCodexHostSessionChangedEvent(
     sessionIds: ids as string[] | 'all',
   }
 }
+
+/**
+ * Remote runtimes that may receive images. Codex takes them natively; CodexHost hands the others
+ * a file it saved under the remote `~/.codex/attachments`, which they may ask approval to read.
+ */
+export const CODEXHOST_IMAGE_HARNESSES: readonly string[] = ['codex', 'antigravity', 'claude-code']

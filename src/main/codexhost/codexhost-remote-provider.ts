@@ -1,5 +1,6 @@
 import { CodexHostMedia, PREVIEW_CHUNK } from './codexhost-media'
 import {
+  isModelFileExtension,
   isNativeMediaPreviewFileExtension,
   isVideoFileExtension,
   mediaMimeTypeForExtension,
@@ -8,13 +9,14 @@ import { ALTIUM_MAX_FILE_BYTES, type AltiumRenderOptions } from '../../shared/al
 import { renderAltiumPreview } from '../altium/altium-preview'
 import { parseGerberLayerGeometry } from '../hardware/gerber-geometry'
 import { isGerberFileExtension } from '../../shared/gerber-files'
-import { realpath, writeFile, rename, rm } from 'node:fs/promises'
+import { realpath, stat as fsStat, writeFile, rename, rm } from 'node:fs/promises'
 import { posix, dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { parseCodexHostOrigin } from './codexhost-origin'
 import type {
   CodexHostPreview,
   CodexHostDirectory,
+  CodexHostPrepareOpenResult,
   CodexHostSearch,
 } from '../../shared/codexhost-workspace'
 import type { CclinkTreeNode } from '../../shared/cclink'
@@ -74,6 +76,7 @@ const MAX_DOWNLOAD_BYTES = 64 * 1024 * 1024
 const MAX_TREE_ENTRIES = 2000
 const MANIFEST_TTL_MS = 10_000
 const MAX_BORROWED_THREADS = 3
+const CONTROL_CHAR = /[\u0000-\u001f\u007f]/u
 
 export interface CodexHostConnections {
   list(): CodexHostConnectionSummary[]
@@ -85,8 +88,14 @@ export interface CodexHostRemoteProviderOptions {
   createClient?: (connection: CodexHostConnection) => CodexHostClient
   /** Most recently active Studio session Thread of a workspace (ADR 0045 §4, first choice). */
   studioScopeThread?: (ref: RemoteWorkspaceRef) => string | undefined
+  /** Local CAD conversion of a remote STEP's bytes to STL; absent when CAD is not loaded. */
+  convertStep?: (bytes: Buffer, fileName: string) => Promise<CodexHostStepConversion>
   now?: () => number
 }
+
+export type CodexHostStepConversion =
+  | { ok: true; stl: Buffer; cached: boolean }
+  | { ok: false; message: string }
 
 type ScopeSource = 'studio' | 'borrowed' | 'scope-thread'
 
@@ -172,6 +181,117 @@ export class CodexHostRemoteProvider implements RemoteProvider {
         path: project.path,
         threadCount: project.threadIds.length,
       })),
+    }
+  }
+
+  /**
+   * Verifies a candidate workspace folder before Studio commits it to the project strip or recent
+   * list, delegating scope resolution and caching to `this.scoped`.
+   */
+  async prepareOpen(machineId: string, requestedPath: string): Promise<CodexHostPrepareOpenResult> {
+    const connection = this.options.connections.get(machineId)
+    if (!connection) {
+      return {
+        ok: false,
+        code: 'NOT_CONFIGURED',
+        message: '这台电脑的连接已移除，请到「设置 → 远程设备与主机」重新添加',
+      }
+    }
+    const cleanName = stripLocalSuffix(connection.name)
+    const raw = requestedPath.trim()
+    const isTilde = raw === '~' || raw.startsWith('~/')
+    if (!raw || (!raw.startsWith('/') && !isTilde)) {
+      return {
+        ok: false,
+        code: 'INVALID_PATH',
+        message: '请输入完整的文件夹路径（需以 / 或 ~/ 开头，目前仅支持 macOS 与 Linux 电脑）',
+      }
+    }
+    if (raw.includes('\\') || CONTROL_CHAR.test(raw) || raw.split('/').includes('..')) {
+      return {
+        ok: false,
+        code: 'INVALID_PATH',
+        message: '路径格式无效（不能包含 ..、反斜杠或控制字符）',
+      }
+    }
+
+    let manifest: CodexHostManifestDetails
+    try {
+      manifest = await this.manifest(connection, false)
+    } catch (error) {
+      return mapPrepareConnectionError(error, cleanName)
+    }
+
+    let expanded = raw
+    if (isTilde) {
+      const home = manifest.homeDir ? normalizeRoot(manifest.homeDir) : null
+      if (!home) {
+        return {
+          ok: false,
+          code: 'INVALID_PATH',
+          message: '无法确定这台电脑的主目录（~），请输入以 / 开头的完整路径',
+        }
+      }
+      expanded = raw === '~' ? home : `${home === '/' ? '' : home}/${raw.slice(2)}`
+    }
+
+    const fenced = relativeInsideRoot('/', expanded)
+    const root = normalizeRoot(expanded)
+    if (!fenced.ok || !root) {
+      return {
+        ok: false,
+        code: 'INVALID_PATH',
+        message: '请输入有效的完整文件夹路径',
+      }
+    }
+
+    if (parseCodexHostOrigin(connection.origin).kind === 'loopback') {
+      const localStat = await fsStat(root).catch(() => null)
+      if (localStat && !localStat.isDirectory()) {
+        return notADirectoryResult(root)
+      }
+    }
+
+    if (!manifest.workspaceFiles) {
+      return {
+        ok: false,
+        code: 'FILES_SERVICE_UNAVAILABLE',
+        message: '这台电脑暂未开启文件预览服务，暂时无法确认文件夹内容。',
+      }
+    }
+
+    const ref: RemoteWorkspaceRef = {
+      kind: 'remote',
+      transport: 'codexhost',
+      endpointId: machineId,
+      workspaceId: root,
+      path: root,
+    }
+
+    try {
+      await this.scoped(ref)
+      return { ok: true, path: root, machineName: connection.name, filesAvailable: true }
+    } catch (error) {
+      if (error instanceof CodexHostError && error.code !== 'remote-error') {
+        return mapPrepareConnectionError(error, cleanName)
+      }
+      if (
+        error instanceof ProviderFailure &&
+        error.remoteError.context?.['reason'] === 'not-a-directory'
+      ) {
+        return notADirectoryResult(root)
+      }
+      if (
+        error instanceof ProviderFailure &&
+        error.remoteError.code === REMOTE_ERROR_CODE.CAPABILITY_UNAVAILABLE
+      ) {
+        return {
+          ok: false,
+          code: 'FILES_SERVICE_UNAVAILABLE',
+          message: '这台电脑暂未开启文件预览服务，暂时无法确认文件夹内容。',
+        }
+      }
+      return workspaceNotFoundResult()
     }
   }
 
@@ -313,6 +433,26 @@ export class CodexHostRemoteProvider implements RemoteProvider {
         chunk.copy(buffer, offset)
       }
       return buffer
+    }
+    if (isModelFileExtension(ext)) {
+      if (bytes > MAX_DOWNLOAD_BYTES) return placeholder('模型超过 64 MiB，请下载到本机查看')
+      if (ext !== '.step' && ext !== '.stp')
+        return {
+          kind: 'model',
+          content: (await readPrefix(bytes)).toString('base64'),
+          extension: ext,
+        }
+      // STEP is converted to STL by this machine's CAD backend (FreeCAD / OpenCascade).
+      const convert = this.options.convertStep
+      if (!convert) return placeholder('CAD 转换未加载，请下载到本机后打开')
+      const result = await convert(await readPrefix(bytes), fileName)
+      if (!result.ok)
+        return placeholder(
+          `${result.message}（在 设置 > 硬件与 CAD 启用本机 CAD 转换后点“重新读取”）`,
+        )
+      if (result.stl.length > MAX_DOWNLOAD_BYTES)
+        return placeholder('STEP 转换后的网格超过 64 MiB，请下载到本机查看')
+      return { kind: 'model', content: result.stl.toString('base64'), extension: '.stl' }
     }
     if (ext === '.pdf') {
       if (bytes > 32 * 1024 * 1024) return placeholder('PDF 超过 32 MiB')
@@ -818,7 +958,18 @@ export class CodexHostRemoteProvider implements RemoteProvider {
     let threadId: string
     try {
       threadId = await client.startScopeThread(root)
-    } catch {
+    } catch (error) {
+      if (error instanceof CodexHostError && error.code !== 'remote-error') {
+        throw error
+      }
+      if (isNotADirectoryText(error instanceof Error ? error.message : '')) {
+        throw failure(
+          'workspace',
+          REMOTE_ERROR_CODE.WORKSPACE_NOT_FOUND,
+          '远端工作空间路径是文件而不是目录',
+          { reason: 'not-a-directory' },
+        )
+      }
       throw failure(
         'workspace',
         REMOTE_ERROR_CODE.WORKSPACE_NOT_FOUND,
@@ -848,7 +999,17 @@ export class CodexHostRemoteProvider implements RemoteProvider {
     allowRootAlias = true,
   ): Promise<WorkspaceScope | null> {
     const listed = await client.workspaceFiles('workspaceFiles/list', threadId, { path: '.' })
-    if (!listed.ok) return null
+    if (!listed.ok) {
+      if (trustRoot && (isNotADirectoryText(listed.code) || isNotADirectoryText(listed.message))) {
+        throw failure(
+          'workspace',
+          REMOTE_ERROR_CODE.WORKSPACE_NOT_FOUND,
+          '远端工作空间路径是文件而不是目录',
+          { reason: 'not-a-directory' },
+        )
+      }
+      return null
+    }
     if (!allowRootAlias) return { threadId, source, root, realRoot: root, realRootVerified: true }
     const entries = Array.isArray(listed.value['entries']) ? listed.value['entries'] : []
     const file = entries.find(
@@ -889,7 +1050,13 @@ function imageMime(bytes: Buffer, path: string): string | undefined {
 }
 
 function decodeText(bytes: Buffer, truncated = false): string | null {
-  if (bytes.some((byte) => byte < 9 || (byte > 13 && byte < 32))) return null
+  // NUL means binary; a few stray control bytes (e.g. inside bundled string literals) do not.
+  let control = 0
+  for (const byte of bytes) {
+    if (byte === 0) return null
+    if (byte < 9 || (byte > 13 && byte < 32)) control++
+  }
+  if (control > Math.max(1, bytes.length / 1000)) return null
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: truncated })
   } catch {
@@ -901,8 +1068,19 @@ function scopeKey(ref: RemoteWorkspaceRef): string {
   return `${ref.endpointId}\n${normalizeRoot(ref.path) ?? ref.path}`
 }
 
-function failure(layer: RemoteError['layer'], code: string, message: string): ProviderFailure {
-  return new ProviderFailure({ layer, code, message, retryable: false })
+function failure(
+  layer: RemoteError['layer'],
+  code: string,
+  message: string,
+  context?: RemoteError['context'],
+): ProviderFailure {
+  return new ProviderFailure({
+    layer,
+    code,
+    message,
+    retryable: false,
+    ...(context ? { context } : {}),
+  })
 }
 
 function fileFailure(
@@ -958,5 +1136,101 @@ function toRemoteError(error: unknown): RemoteError {
     code: REMOTE_ERROR_CODE.UNEXPECTED_RESPONSE,
     message: error instanceof Error ? error.message : String(error),
     retryable: false,
+  }
+}
+
+function stripLocalSuffix(name: string): string {
+  const trimmed = name.trim()
+  const cleaned = trimmed.replace(/\.local$/iu, '')
+  return cleaned || trimmed
+}
+
+function isNotADirectoryText(value: string): boolean {
+  return /\bENOTDIR\b|not[-_\s]+a?[-_\s]*dir(?:ectory)?|is[-_\s]+a[-_\s]+(?:regular[-_\s]+)?file|不是目录|不是文件夹/iu.test(
+    value,
+  )
+}
+
+function notADirectoryResult(root: string): Extract<CodexHostPrepareOpenResult, { ok: false }> {
+  return {
+    ok: false,
+    code: 'NOT_A_DIRECTORY',
+    message: '这是一个文件，不是文件夹。请选择该文件所在的上一级文件夹作为工作空间打开。',
+    parentDir: posix.dirname(root),
+  }
+}
+
+function workspaceNotFoundResult(): Extract<CodexHostPrepareOpenResult, { ok: false }> {
+  return {
+    ok: false,
+    code: 'WORKSPACE_NOT_FOUND',
+    message: '找不到这个文件夹，或当前无权访问。请检查路径拼写后重试。',
+  }
+}
+
+function mapPrepareConnectionError(
+  error: unknown,
+  cleanName: string,
+): Extract<CodexHostPrepareOpenResult, { ok: false }> {
+  if (error instanceof CodexHostError) {
+    switch (error.code) {
+      case 'unreachable':
+        return {
+          ok: false,
+          code: 'UNREACHABLE',
+          message: `连不上“${cleanName}”，请确认那台电脑已开机并正在运行 CodexHost。`,
+          ...(error.detail.networkCode ? { networkCode: error.detail.networkCode } : {}),
+        }
+      case 'timeout':
+        return {
+          ok: false,
+          code: 'TIMEOUT',
+          message: `连接“${cleanName}”超时，请稍后重试。`,
+        }
+      case 'not-ready':
+        return {
+          ok: false,
+          code: 'NOT_READY',
+          message: `“${cleanName}”上的 CodexHost 正在启动，请稍等几秒后重试。`,
+        }
+      case 'auth':
+        return {
+          ok: false,
+          code: 'AUTH_FAILED',
+          message: `“${cleanName}”的登录链接已失效，请更新连接后重试。`,
+        }
+      case 'local-token-rejected':
+        return {
+          ok: false,
+          code: 'LOCAL_TOKEN_REJECTED',
+          message: '当前保存的是本机专用凭据，无法跨电脑使用，请更新为远程登录链接。',
+        }
+      case 'rate-limited': {
+        const sec = error.detail.retryAfterSec ?? 60
+        return {
+          ok: false,
+          code: 'RATE_LIMITED',
+          message: `验证太频繁，请等待 ${sec} 秒后重试。`,
+          retryAfterSec: sec,
+        }
+      }
+      case 'incompatible':
+        return {
+          ok: false,
+          code: 'INCOMPATIBLE',
+          message: `“${cleanName}”上的 CodexHost 版本不支持，请先升级到最新版本。`,
+        }
+      default:
+        return {
+          ok: false,
+          code: 'REMOTE_ERROR',
+          message: `无法与“${cleanName}”完成文件夹检查，请稍后重试。`,
+        }
+    }
+  }
+  return {
+    ok: false,
+    code: 'REMOTE_ERROR',
+    message: `无法与“${cleanName}”完成文件夹检查，请稍后重试。`,
   }
 }

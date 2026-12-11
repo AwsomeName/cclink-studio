@@ -4,6 +4,7 @@ import type {
   CodexHostSearch,
   CodexHostPreview,
   CodexHostMachine,
+  CodexHostPrepareOpenResult,
   CodexHostProjectList,
   CodexHostWorkspaceResult,
 } from '../codexhost-workspace'
@@ -15,6 +16,7 @@ import type {
   CodexHostWorkspaceSessions,
 } from '../codexhost-session'
 import type { RemoteWorkspaceRef } from '../workspace-ref'
+import type { TransientImageAttachment } from '../image-attachment'
 
 interface PreviewInput {
   ref: RemoteWorkspaceRef
@@ -40,6 +42,10 @@ export interface CodexHostWorkspaceApiContract {
   listProjects(input: {
     machineId: string
   }): Promise<CodexHostWorkspaceResult<CodexHostProjectList>>
+  prepareOpen(input: {
+    machineId: string
+    path: string
+  }): Promise<CodexHostWorkspaceResult<CodexHostPrepareOpenResult>>
   listSessions(input: {
     probeHarnesses?: boolean
     ref: RemoteWorkspaceRef
@@ -54,8 +60,14 @@ export interface CodexHostWorkspaceApiContract {
     ref: RemoteWorkspaceRef
     harness: CodexHostSessionHarness
     text: string
+    /** Sent as data-URL image input; never persisted by Studio. */
+    images?: TransientImageAttachment[]
   }): Promise<CodexHostWorkspaceResult<CodexHostSessionSummary>>
-  sendMessage(input: { sessionId: string; text: string }): Promise<CodexHostWorkspaceResult<null>>
+  sendMessage(input: {
+    sessionId: string
+    text: string
+    images?: TransientImageAttachment[]
+  }): Promise<CodexHostWorkspaceResult<null>>
   readSession(input: { sessionId: string }): Promise<CodexHostWorkspaceResult<CodexHostSessionView>>
   forgetRemoved(input: { sessionId: string }): Promise<CodexHostWorkspaceResult<null>>
   interrupt(input: { sessionId: string }): Promise<CodexHostWorkspaceResult<null>>
@@ -99,6 +111,10 @@ export const codexHostWorkspaceIpc = {
     [{ machineId: string }],
     CodexHostWorkspaceResult<CodexHostProjectList>
   >('codexhost-workspace:list-projects'),
+  prepareOpen: defineIpcCall<
+    [{ machineId: string; path: string }],
+    CodexHostWorkspaceResult<CodexHostPrepareOpenResult>
+  >('codexhost-workspace:prepare-open'),
   listSessions: defineIpcCall<
     [{ ref: RemoteWorkspaceRef; probeHarnesses?: boolean }],
     CodexHostWorkspaceResult<CodexHostWorkspaceSessions>
@@ -111,12 +127,20 @@ export const codexHostWorkspaceIpc = {
     CodexHostWorkspaceResult<null>
   >('codexhost-workspace:set-chat-enabled'),
   createSession: defineIpcCall<
-    [{ ref: RemoteWorkspaceRef; harness: CodexHostSessionHarness; text: string }],
+    [
+      {
+        ref: RemoteWorkspaceRef
+        harness: CodexHostSessionHarness
+        text: string
+        images?: TransientImageAttachment[]
+      },
+    ],
     CodexHostWorkspaceResult<CodexHostSessionSummary>
   >('codexhost-workspace:create-session'),
-  sendMessage: defineIpcCall<[{ sessionId: string; text: string }], CodexHostWorkspaceResult<null>>(
-    'codexhost-workspace:send-message',
-  ),
+  sendMessage: defineIpcCall<
+    [{ sessionId: string; text: string; images?: TransientImageAttachment[] }],
+    CodexHostWorkspaceResult<null>
+  >('codexhost-workspace:send-message'),
   readSession: defineIpcCall<
     [{ sessionId: string }],
     CodexHostWorkspaceResult<CodexHostSessionView>

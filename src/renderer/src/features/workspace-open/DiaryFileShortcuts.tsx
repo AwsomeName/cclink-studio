@@ -11,6 +11,7 @@ import { useUIStore } from '../../stores/ui-store'
 import { useDiaryNavigation } from './personal-diary-navigation'
 import { showWorkspaceHome } from './workspace-home-navigation'
 import { revealInFileTree, useDiaryFileBadges } from './diary-files'
+import { isoWeek } from '@shared/scheduled-task/scheduled-task-file-name'
 import './diary-files.css'
 
 type Found = { path: string; name: string } | null
@@ -26,7 +27,17 @@ export function DiaryFileShortcuts(): React.ReactElement | null {
   const directory = settings?.settings.diary?.directory ?? defaultDiaryDirectory
   const timezone = settings?.settings.diary?.timezone ?? defaultDiaryTimezone
   const diaryRoot = workspacePath ? `${workspacePath}/${directory}` : ''
-  const day = diaryDayLocation(diaryDateParts(timezone, new Date()))
+  const planRoot = workspacePath
+    ? `${workspacePath}/${settings?.settings.diary?.planDirectory ?? '计划'}`
+    : ''
+  const parts = diaryDateParts(timezone, new Date())
+  const day = diaryDayLocation(parts)
+  // Plans v3: 计划/周/YYYY/YYYY-Www.md (ISO week of today's date in the diary timezone).
+  const week = isoWeek(
+    new Date(Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day))),
+  )
+  const weekDir = `${planRoot}/周/${week.year}`
+  const weekFile = `${weekDir}/${week.year}-W${week.week}.md`
   const monthDir = `${diaryRoot}/${day.folder}`
 
   useEffect(() => {
@@ -37,23 +48,39 @@ export function DiaryFileShortcuts(): React.ReactElement | null {
       const month = await fs.readDir(monthDir).catch(() => [])
       const todayEntry = month.find((entry) => entry.type === 'file' && day.matchesName(entry.name))
       const year = day.folder.split('/')[0]
-      const plans = (await fs.readDir(`${diaryRoot}/${year}/周计划`).catch(() => []))
+      // This week's plan first; else the latest weekly plan; un-migrated projects keep 周计划.
+      const plans = [
+        ...(await fs.readDir(weekDir).catch(() => [])),
+        ...(await fs.readDir(`${diaryRoot}/${year}/周计划`).catch(() => [])),
+      ]
         .filter((entry) => entry.type === 'file' && entry.name.endsWith('.md'))
-        .sort((a, b) => b.modifiedAt - a.modifiedAt)
+        .sort(
+          (a, b) =>
+            Number(b.path === weekFile) - Number(a.path === weekFile) ||
+            b.modifiedAt - a.modifiedAt,
+        )
       if (!alive) return
       setToday(todayEntry ? { path: todayEntry.path, name: todayEntry.name } : null)
       setWeekly(plans[0] ? { path: plans[0].path, name: plans[0].name } : null)
-      // Opening 文件 without an open document: show this month with today's diary selected.
+      // Opening 文件 replaces any stale selection: the file being viewed, else today's diary
+      // (or this month, or the diary root) — file-view.md 打开时定位.
       const active = useTabStore
         .getState()
         .tabs.find((tab) => tab.id === useTabStore.getState().activeTabId)
-      if (!active?.filePath?.startsWith(workspacePath + '/'))
-        await revealInFileTree(todayEntry ? todayEntry.path : month.length ? monthDir : diaryRoot)
+      await revealInFileTree(
+        active?.filePath?.startsWith(workspacePath + '/')
+          ? active.filePath
+          : todayEntry
+            ? todayEntry.path
+            : month.length
+              ? monthDir
+              : diaryRoot,
+      )
     })()
     return () => {
       alive = false
     }
-  }, [workspacePath, diaryRoot, monthDir])
+  }, [workspacePath, diaryRoot, monthDir, weekDir, weekFile])
 
   // Status marks: uncommitted Git changes and AI changes that were not undone.
   useEffect(() => {

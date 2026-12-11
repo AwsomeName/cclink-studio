@@ -59,6 +59,16 @@ describe('CodexHostClient', () => {
         fetchImpl: vi.fn(response),
       })
     await expect(make(async () => json(401, {})).manifest()).rejects.toMatchObject({ code: 'auth' })
+    await expect(
+      make(async () =>
+        json(400, {
+          error: {
+            code: -32603,
+            message: 'CH is disconnected; reconnect before submitting an operation',
+          },
+        }),
+      ).startScopeThread('/w/proj'),
+    ).rejects.toMatchObject({ code: 'not-ready' })
     await expect(make(async () => json(404, {})).manifest()).rejects.toMatchObject({
       code: 'incompatible',
     })

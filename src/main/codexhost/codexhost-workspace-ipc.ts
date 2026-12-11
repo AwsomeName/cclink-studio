@@ -9,6 +9,7 @@ import {
   registerTrustedIpcContract,
   type TrustedRendererGuard,
 } from '../ipc/trusted-renderer-guard'
+import { CodexHostError } from './codexhost-client'
 import type { CodexHostRemoteProvider } from './codexhost-remote-provider'
 
 const invalid = () => ({
@@ -37,6 +38,19 @@ export function registerCodexHostWorkspaceIpc(
       return { success: true, value: await action(provider) }
     } catch (error) {
       // Messages come from Studio validation and CodexHost error mapping; never tokens.
+      if (error instanceof CodexHostError) {
+        return {
+          success: false,
+          error: {
+            code: error.code,
+            message: fallback ?? error.message,
+            ...(error.detail.networkCode ? { networkCode: error.detail.networkCode } : {}),
+            ...(error.detail.retryAfterSec !== undefined
+              ? { retryAfterSec: error.detail.retryAfterSec }
+              : {}),
+          },
+        }
+      }
       const message = fallback ?? (error instanceof Error ? error.message : '操作失败')
       return { success: false, error: { code: 'CODEXHOST_WORKSPACE_FAILED', message } }
     }
@@ -69,6 +83,22 @@ export function registerCodexHostWorkspaceIpc(
       }),
   )
   const pathSchema = z.string().min(1).max(4096)
+  registerTrustedIpcContract(
+    bindIpcParser(
+      codexHostWorkspaceIpc.prepareOpen,
+      (args) =>
+        z
+          .tuple([z.object({ machineId: z.string().uuid(), path: pathSchema }).strict()])
+          .parse(args),
+      invalid,
+    ),
+    guard,
+    (_event, input) =>
+      result(
+        (provider) => provider.prepareOpen(input.machineId, input.path),
+        '无法确认远端文件夹，请检查连接与路径后重试',
+      ),
+  )
   registerTrustedIpcContract(
     bindIpcParser(
       codexHostWorkspaceIpc.directories,

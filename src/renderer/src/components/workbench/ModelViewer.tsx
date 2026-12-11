@@ -33,6 +33,10 @@ interface ModelViewerProps {
   cameraLink?: ModelCameraLink
   /** Shown instead of the file name, e.g. 「底座·第2版」. */
   title?: string
+  /** Base64 file bytes from elsewhere (CodexHost remote files); defaults to the local file service. */
+  loadContent?: () => Promise<string>
+  /** Format of `loadContent` when it differs from the path (remote STEP arrives as STL). */
+  contentExtension?: string
 }
 
 interface ModelInfo {
@@ -192,7 +196,13 @@ function normalizeModel(root: THREE.Object3D): void {
   }
 }
 
-export function ModelViewer({ filePath, title, cameraLink }: ModelViewerProps): React.ReactElement {
+export function ModelViewer({
+  filePath,
+  title,
+  cameraLink,
+  loadContent,
+  contentExtension,
+}: ModelViewerProps): React.ReactElement {
   const openTab = useTabStore((state) => state.openTab)
   const containerRef = useRef<HTMLDivElement>(null)
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null)
@@ -293,7 +303,7 @@ export function ModelViewer({ filePath, title, cameraLink }: ModelViewerProps): 
 
         let modelContent: string | null = null
         let extension = getExtension(filePath)
-        if (isStepExtension(extension)) {
+        if (isStepExtension(extension) && !loadContent) {
           const cadApi = window.cclinkStudio.cad
           if (!cadApi?.convertModel || !cadApi.getModelSupport || !cadApi.readPreview) {
             throw new Error(
@@ -330,6 +340,10 @@ export function ModelViewer({ filePath, title, cameraLink }: ModelViewerProps): 
           setConversionNotice(converted.cached ? '已使用缓存的 STEP 预览。' : 'STEP 预览转换完成。')
         }
 
+        if (!modelContent && loadContent) {
+          modelContent = await loadContent()
+          if (contentExtension) extension = contentExtension
+        }
         if (!modelContent) {
           const result = await window.cclinkStudio.fs.readFile(filePath)
           modelContent = typeof result === 'string' ? result : result.content

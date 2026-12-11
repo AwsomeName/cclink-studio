@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import type { CodexHostDirectory } from '@shared/codexhost-workspace'
 
 export function CodexHostDirectoryDialog({
@@ -11,7 +11,7 @@ export function CodexHostDirectoryDialog({
   home: string
   onSelect: (path: string) => void
   onClose: () => void
-}) {
+}): React.ReactElement {
   const dialog = useRef<HTMLDialogElement>(null)
   const [path, setPath] = useState(home)
   const [directory, setDirectory] = useState<CodexHostDirectory | null>(null)

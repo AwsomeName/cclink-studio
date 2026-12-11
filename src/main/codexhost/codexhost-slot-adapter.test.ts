@@ -154,6 +154,20 @@ describe('CodexHostSlotAdapter add / update', () => {
   const paste = (text: string) => ({ connection: { kind: 'paste' as const, text } })
   const LAN_LINK = `http://192.168.1.20:4400/#token=${TOKEN}`
 
+  it('测试连接只读，保存复用已核验的 manifest', async () => {
+    const fetchImpl = manifest('Study-Mac', 'node-1')
+    const { adapter, store } = await adapterWith(fetchImpl)
+    const input = paste(LAN_LINK)
+    const verified = await adapter.verifyInput(input.connection, new AbortController().signal)
+    expect(store.list()).toEqual([])
+    expect(verified.ok).toBe(true)
+    if (!verified.ok) throw new Error('verification failed')
+    expect(await adapter.add(input, undefined, verified.manifest)).toMatchObject({
+      status: 'saved',
+    })
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
   it('公网明文地址在发出令牌前就被拒绝，什么都不保存', async () => {
     const fetchImpl = vi.fn()
     const { adapter, store } = await adapterWith(fetchImpl as unknown as typeof fetch)

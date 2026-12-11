@@ -48,6 +48,15 @@ try {
   const page = await s.launch()
   page.on('dialog', (d) => void d.dismiss())
   space = await firstUse(s, { importFrom: project })
+  // Plans v3: this week's plan lives in 计划/周/YYYY/YYYY-Www.md (ISO week), outside the diary root.
+  const iso = (() => {
+    const d = new Date(Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day)))
+    d.setUTCDate(d.getUTCDate() + 4 - (d.getUTCDay() || 7))
+    const year = d.getUTCFullYear()
+    const week = Math.ceil(((d.getTime() - Date.UTC(year, 0, 1)) / 86400000 + 1) / 7)
+    return { year, week: String(week).padStart(2, '0') }
+  })()
+  await writeDiary(space, '计划', `周/${iso.year}/${iso.year}-W${iso.week}.md`, '# 本周计划 v3\n')
   // My Space is its own repository: simulate one earlier upload, then a local edit.
   await git(space, ['init', '--initial-branch=main'])
   await git(space, ['add', '.'])
@@ -85,7 +94,8 @@ try {
   // Quick entries.
   const quick = page.getByLabel('日记快捷入口')
   await quick.getByRole('button', { name: '本周计划' }).click()
-  await page.locator('.ProseMirror').getByText('第47周').waitFor()
+  // This week's v3 plan wins over the older 周计划 file.
+  await page.locator('.ProseMirror').getByText('本周计划 v3').waitFor()
   await quick.getByRole('button', { name: '资料', exact: true }).click()
   await page.locator('.file-tree-item.selected').filter({ hasText: '资料' }).waitFor()
   // Rename that would unrecognize a diary asks first; dismissing keeps the file.

@@ -256,6 +256,34 @@
   gap: 4px;
   font-size: 12px;
 }
+.cs-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+.cs-field-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cs-dialog .cs-field-head label {
+  display: inline;
+  font-size: 12px;
+}
+.compute-slots .cs-paste-action {
+  padding: 2px 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+  background: var(--bg-secondary);
+}
+.compute-slots .cs-paste-action:hover:not(:disabled) {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
 .cs-tabs {
   display: flex;
   gap: 6px;
@@ -391,4 +419,38 @@
 /* 设置 → 远程设备与主机: the CodexHost block sits above the CCLink block. */
 .compute-slots.cs-hosts {
   margin: 20px 0 28px;
+}
+
+.cs-dialog.cs-connect-dialog {
+  width: min(820px, 94vw);
+}
+.cs-pair-columns {
+  display: grid;
+  grid-template-columns: minmax(180px, 0.8fr) minmax(0, 1.2fr);
+  gap: 20px;
+}
+.cs-pair-guide {
+  border-right: 1px solid var(--border-color);
+  padding-right: 16px;
+}
+.cs-pair-guide,
+.cs-pair-local {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  min-width: 0;
+}
+.cs-pair-guide code {
+  overflow-wrap: anywhere;
+}
+.cs-pair-success {
+  padding: 12px;
+  border-left: 3px solid var(--success, #58ad80);
+}
+@media (max-width: 600px) {
+  .cs-pair-columns {
+    display: flex;
+    flex-direction: column-reverse;
+  }
 }

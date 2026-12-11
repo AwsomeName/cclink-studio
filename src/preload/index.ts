@@ -509,6 +509,7 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
     listMachines: () => invokeIpcContract(codexHostWorkspaceIpc.listMachines),
     listProjects: (input: { machineId: string }) =>
       invokeIpcContract(codexHostWorkspaceIpc.listProjects, input),
+    prepareOpen: (input) => invokeIpcContract(codexHostWorkspaceIpc.prepareOpen, input),
     listSessions: (input) => invokeIpcContract(codexHostWorkspaceIpc.listSessions, input),
     watch: (input) => invokeIpcContract(codexHostWorkspaceIpc.watch, input),
     setChatEnabled: (input) => invokeIpcContract(codexHostWorkspaceIpc.setChatEnabled, input),

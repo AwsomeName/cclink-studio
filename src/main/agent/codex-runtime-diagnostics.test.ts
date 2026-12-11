@@ -277,6 +277,22 @@ describe('read-only Codex diagnostics through the actual app-server transport', 
     expect(fixture.children[0]).toMatchObject({ exitCode: 0 })
     expect(fixture.calls).not.toContain('account/read')
   })
+  it('adds a fixed start-up cause label without exporting native text', () => {
+    const error = codexRpcError(
+      -32603,
+      'failed to refresh token for a.b@example.com at https://chatgpt.com/x?token=abc',
+      'account',
+      'account/read',
+    )
+    expect(error.code).toBe('CODEX_RPC_-32603')
+    expect(error.message).toContain('可能原因：登录凭证过期或刷新失败')
+    for (const secret of ['example.com', 'chatgpt.com', 'abc', 'failed to refresh'])
+      expect(error.message).not.toContain(secret)
+    expect(codexRpcError(-32603, 'SECRET', 'account').message).toContain('未识别')
+    expect(codexRpcError(-32603, 'refresh SECRET', 'turn', 'turn/start').message).not.toContain(
+      '可能原因',
+    )
+  })
   it('retains an MCP HTTP failure classification without exporting the URL or its secret', () => {
     const error = codexRpcError(
       -32603,

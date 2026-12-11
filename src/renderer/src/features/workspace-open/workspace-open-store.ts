@@ -5,7 +5,8 @@ export type WorkspaceOpenStep = 'sources' | 'remote' | 'codexhost' | 'create' | 
 interface WorkspaceOpenState {
   open: boolean
   step: WorkspaceOpenStep
-  show: (step?: WorkspaceOpenStep) => void
+  initialCodexHostMachineId: string | null
+  show: (step?: WorkspaceOpenStep, options?: { initialMachineId?: string | null }) => void
   showRemote: () => void
   showSources: () => void
   close: () => void
@@ -17,8 +18,14 @@ interface WorkspaceOpenState {
 export const useWorkspaceOpenStore = create<WorkspaceOpenState>((set) => ({
   open: false,
   step: 'sources',
-  show: (step = 'sources') => set({ open: true, step }),
-  showRemote: () => set({ open: true, step: 'remote' }),
-  showSources: () => set({ step: 'sources' }),
-  close: () => set({ open: false, step: 'sources' }),
+  initialCodexHostMachineId: null,
+  show: (step = 'sources', options) =>
+    set({
+      open: true,
+      step,
+      initialCodexHostMachineId: options?.initialMachineId ?? null,
+    }),
+  showRemote: () => set({ open: true, step: 'remote', initialCodexHostMachineId: null }),
+  showSources: () => set({ step: 'sources', initialCodexHostMachineId: null }),
+  close: () => set({ open: false, step: 'sources', initialCodexHostMachineId: null }),
 }))

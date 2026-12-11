@@ -12,6 +12,7 @@ describe('parseCodexHostConnection', () => {
       originKind: 'lan',
       token: TOKEN,
       fromPairJson: false,
+      sourceFormat: 'hash-link',
     })
     expect(paste(`  https://study.r.chost.dev/#token=${TOKEN}\n`)).toMatchObject({
       ok: true,
@@ -97,4 +98,50 @@ describe('parseCodexHostConnection', () => {
     expect(JSON.stringify(paste(`http://example.com/#token=${TOKEN}`))).not.toContain(TOKEN)
     expect(maskCodexHostToken(TOKEN)).toBe('••••a1b2')
   })
+})
+
+it('recognizes terminal blocks, ignores loopback startup logs and refuses conflicting credentials', () => {
+  const origin = 'http://192.168.1.20:4400'
+  const lines = `URL: ${origin}\nToken: ${TOKEN}`
+  expect(paste(`Started http://localhost/?token=local\n${lines}`)).toMatchObject({
+    ok: true,
+    sourceFormat: 'url-token-lines',
+    token: TOKEN,
+  })
+  for (const extra of [
+    'URL: https://other.example',
+    'Token: different',
+    `${origin}/#token=other`,
+  ]) {
+    const result = paste(lines + '\n' + extra)
+    expect(result).toMatchObject({ issue: 'ambiguous-input' })
+    expect(JSON.stringify(result)).not.toContain(TOKEN)
+  }
+  for (const [text, issue] of [
+    ['{"name":"demo"}', 'unrelated-json'],
+    ['{"token":"short"}', 'pair-json-incomplete'],
+    ['codexhost web pair --lan', 'command-text'],
+    ['zsh: command not found: codexhost', 'terminal-error'],
+  ]) {
+    expect(paste(text)).toMatchObject({
+      issue,
+      detectedLabel: expect.any(String),
+      maskedEcho: expect.any(String),
+    })
+  }
+})
+
+it('only returns recognized fields when the clipboard does not contain pairing information', () => {
+  for (const text of [
+    '{"authorization":"private.word","notes":"private phrase"}',
+    'private phrase copied from a different app',
+    'URL: http://192.168.1.20:4400\nToken: private.word\nToken: something-else',
+  ]) {
+    const result = paste(text)
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.maskedEcho).toBe(result.detectedLabel)
+      expect(JSON.stringify(result)).not.toContain('private')
+    }
+  }
 })

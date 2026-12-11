@@ -1,9 +1,13 @@
-import { mkdtemp, readFile, rm, mkdir, symlink } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, mkdir, symlink, writeFile } from 'node:fs/promises'
 import { serializeAltiumSchDocToBinary } from 'altiumts'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { RemoteWorkspaceRef } from '../../shared/workspace-ref'
-import type { CodexHostClient, CodexHostWorkspaceFileResult } from './codexhost-client'
+import {
+  CodexHostError,
+  type CodexHostClient,
+  type CodexHostWorkspaceFileResult,
+} from './codexhost-client'
 import type { CodexHostConnection } from './codexhost-connection-store'
 import { CodexHostRemoteProvider } from './codexhost-remote-provider'
 
@@ -64,8 +68,12 @@ function fakeClient(options: { threadIds?: string[]; files: Files; workspaceFile
   return client
 }
 
-function provider(client: ReturnType<typeof fakeClient>) {
+function provider(
+  client: ReturnType<typeof fakeClient>,
+  extra: Partial<ConstructorParameters<typeof CodexHostRemoteProvider>[0]> = {},
+) {
   return new CodexHostRemoteProvider({
+    ...extra,
     connections: {
       list: () => [
         { id: MACHINE, name: 'Mac', origin: connection.origin, originKind: 'loopback', addedAt: 1 },
@@ -311,7 +319,12 @@ describe('CodexHostRemoteProvider', () => {
 })
 
 describe('P2 workspace files', () => {
-  function setup(bytes: number, data = Buffer.from('one\ntwo'), resolved = '/w/proj/sample') {
+  function setup(
+    bytes: number,
+    data = Buffer.from('one\ntwo'),
+    resolved = '/w/proj/sample',
+    extra: Parameters<typeof provider>[1] = {},
+  ) {
     const client = fakeClient({
       files: {
         'scope-1': {
@@ -351,8 +364,51 @@ describe('P2 workspace files', () => {
       })),
       downloadBytes: vi.fn(async () => data),
     })
-    return { service: provider(extended), client: extended }
+    return { service: provider(extended, extra), client: extended }
   }
+  it('sends remote 3D models whole and converts STEP to STL locally', async () => {
+    const glb = Buffer.from('glTF\x02\x00\x00\x00binary')
+    expect(await setup(glb.length, glb).service.preview(ref, '/w/proj/part.GLB')).toEqual({
+      kind: 'model',
+      content: glb.toString('base64'),
+      extension: '.glb',
+    })
+    const step = Buffer.from('ISO-10303-21;')
+    expect((await setup(step.length, step).service.preview(ref, '/w/proj/a.step')).kind).toBe(
+      'placeholder',
+    )
+    const convertStep = vi.fn(async () => ({
+      ok: true as const,
+      stl: Buffer.from('solid'),
+      cached: false,
+    }))
+    const ok = setup(step.length, step, '/w/proj/sample', { convertStep })
+    expect(await ok.service.preview(ref, '/w/proj/frame.STEP')).toEqual({
+      kind: 'model',
+      content: Buffer.from('solid').toString('base64'),
+      extension: '.stl',
+    })
+    expect(convertStep).toHaveBeenCalledWith(step, 'frame.STEP')
+    const failing = vi.fn(async () => ({ ok: false as const, message: 'STEP/STP 预览未启用。' }))
+    const bad = setup(step.length, step, '/w/proj/sample', { convertStep: failing })
+    expect(await bad.service.preview(ref, '/w/proj/a.stp')).toMatchObject({
+      kind: 'placeholder',
+      reason: expect.stringContaining('STEP/STP 预览未启用。'),
+    })
+    const huge = setup(65 * 1024 * 1024)
+    expect((await huge.service.preview(ref, '/w/proj/big.stl')).kind).toBe('placeholder')
+    expect(huge.client.readBytes).not.toHaveBeenCalled()
+  })
+  it('keeps text with a few stray control bytes but refuses NUL and control-heavy data', async () => {
+    const text = Buffer.concat([Buffer.alloc(5000, 'x'), Buffer.from([0x15, 0x18])])
+    expect((await setup(text.length, text).service.preview(ref, '/w/proj/a.js')).kind).toBe('text')
+    const controls = Buffer.alloc(100, 0x01)
+    expect((await setup(100, controls).service.preview(ref, '/w/proj/b')).kind).toBe('placeholder')
+    const nul = Buffer.from('abc\0def')
+    expect((await setup(nul.length, nul).service.preview(ref, '/w/proj/c')).kind).toBe(
+      'placeholder',
+    )
+  })
   it('binds Office PDF to the stat result and caps the input before conversion', async () => {
     const data = Buffer.from('%PDF-test')
     const { service } = setup(75, data)
@@ -536,5 +592,280 @@ describe('P2 workspace files', () => {
   })
   it('blocks directory requests outside home', async () => {
     await expect(setup(0).service.directories(MACHINE, '/outside')).rejects.toThrow('主目录')
+  })
+})
+
+describe('CodexHostRemoteProvider.prepareOpen', () => {
+  it('verifies an existing folder, expands ~ against homeDir, and reuses the cached scope', async () => {
+    const base = fakeClient({
+      files: {
+        'scope-1': {
+          'workspaceFiles/list': rootListing,
+          'workspaceFiles/stat': () => ({
+            ok: true,
+            value: { absolutePath: '/Users/alice/work/proj/in.txt', bytes: 3 },
+          }),
+        },
+      },
+    })
+    const baseManifest = await base.manifestDetails()
+    const client = Object.assign(base, {
+      manifestDetails: async () => ({
+        ...baseManifest,
+        version: '0.41.0',
+        officePreview: false,
+        hostname: 'study-mac.local',
+        homeDir: '/Users/alice',
+        projects: [],
+      }),
+    })
+    const remoteConn = { ...connection, name: '书房 Mac', origin: 'http://192.168.1.24:4400' }
+    const service = new CodexHostRemoteProvider({
+      connections: {
+        list: () => [],
+        get: (id) => (id === MACHINE ? remoteConn : null),
+      },
+      createClient: () => client as unknown as CodexHostClient,
+    })
+
+    const result = await service.prepareOpen(MACHINE, '~/work/proj/')
+    expect(result).toEqual({
+      ok: true,
+      path: '/Users/alice/work/proj',
+      machineName: '书房 Mac',
+      filesAvailable: true,
+    })
+    expect(client.startScopeThread).toHaveBeenCalledTimes(1)
+    expect(client.startScopeThread).toHaveBeenCalledWith('/Users/alice/work/proj')
+
+    const tree = await service.listFileTree({
+      ref: {
+        kind: 'remote',
+        transport: 'codexhost',
+        endpointId: MACHINE,
+        workspaceId: '/Users/alice/work/proj',
+        path: '/Users/alice/work/proj',
+      },
+    })
+    expect(tree.success).toBe(true)
+    expect(client.startScopeThread).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects non-POSIX, control-char, and .. paths before calling workspaceFiles', async () => {
+    const client = fakeClient({ files: {} })
+    const service = provider(client)
+
+    for (const badPath of ['relative/dir', 'C:\\work\\proj', '/w/proj/../etc', '/w/proj\u0000']) {
+      const res = await service.prepareOpen(MACHINE, badPath)
+      expect(res).toMatchObject({ ok: false, code: 'INVALID_PATH' })
+    }
+    expect(client.startScopeThread).not.toHaveBeenCalled()
+    expect(client.workspaceFiles).not.toHaveBeenCalled()
+  })
+
+  it('returns WORKSPACE_NOT_FOUND without echoing external paths and drops failed pending scope', async () => {
+    const client = fakeClient({
+      files: {
+        'scope-1': {
+          'workspaceFiles/list': rootListing,
+          'workspaceFiles/stat': () => ({
+            ok: true,
+            value: { absolutePath: '/w/missing-repo/in.txt', bytes: 3 },
+          }),
+        },
+      },
+    })
+    const hostErr = new CodexHostError(
+      'remote-error',
+      'ENOENT: no such file or directory, chdir /private/secret/real',
+    )
+    client.startScopeThread.mockRejectedValueOnce(hostErr)
+    const service = provider(client)
+
+    const failed = await service.prepareOpen(MACHINE, '/w/missing-repo')
+    expect(failed).toMatchObject({ ok: false, code: 'WORKSPACE_NOT_FOUND' })
+    expect(JSON.stringify(failed)).not.toContain('/private/secret/real')
+
+    const retried = await service.prepareOpen(MACHINE, '/w/missing-repo')
+    expect(retried).toMatchObject({ ok: true, path: '/w/missing-repo' })
+  })
+
+  it('returns NOT_A_DIRECTORY with parentDir from RPC error, list error, and local fs.stat', async () => {
+    const clientFromRpc = fakeClient({ files: {} })
+    clientFromRpc.startScopeThread.mockRejectedValueOnce(
+      new CodexHostError('remote-error', 'ENOTDIR: not a directory, /private/real/file.json'),
+    )
+    const first = await provider(clientFromRpc).prepareOpen(
+      MACHINE,
+      '/Users/alice/work/payment-service/package.json',
+    )
+    expect(first).toMatchObject({
+      ok: false,
+      code: 'NOT_A_DIRECTORY',
+      parentDir: '/Users/alice/work/payment-service',
+    })
+    expect(JSON.stringify(first)).not.toContain('/private/real/file.json')
+
+    const clientFromList = fakeClient({
+      files: {
+        'scope-1': {
+          'workspaceFiles/list': () => ({
+            ok: false,
+            code: 'workspace-file/not-a-directory',
+            message: 'ENOTDIR: not a directory, /private/real/README.md',
+          }),
+        },
+      },
+    })
+    const second = await provider(clientFromList).prepareOpen(MACHINE, '/w/proj/README.md')
+    expect(second).toMatchObject({
+      ok: false,
+      code: 'NOT_A_DIRECTORY',
+      parentDir: '/w/proj',
+    })
+    expect(JSON.stringify(second)).not.toContain('/private/real/README.md')
+
+    const dir = await mkdtemp(join(process.cwd(), '.p2-prepare-file-'))
+    try {
+      const localFile = join(dir, 'plain.txt')
+      await writeFile(localFile, 'hello', 'utf8')
+      const localClient = fakeClient({ files: {} })
+      const third = await provider(localClient).prepareOpen(MACHINE, localFile)
+      expect(third).toMatchObject({
+        ok: false,
+        code: 'NOT_A_DIRECTORY',
+        parentDir: dir,
+      })
+      expect(localClient.startScopeThread).not.toHaveBeenCalled()
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('allows opening a project path symlinked outside home while keeping post-open reads fenced', async () => {
+    const home = await mkdtemp(join(process.cwd(), '.p2-prepare-home-'))
+    const external = await mkdtemp(join(process.cwd(), '.p2-prepare-vol-'))
+    try {
+      const realProj = join(external, 'linked-proj')
+      await mkdir(realProj)
+      const linkedProj = join(home, 'linked-proj')
+      await symlink(realProj, linkedProj)
+
+      const base = fakeClient({
+        files: {
+          'scope-1': {
+            'workspaceFiles/list': () => ({
+              ok: true,
+              value: {
+                entries: [
+                  { name: 'in.txt', type: 'file' },
+                  { name: 'escape', type: 'other' },
+                ],
+              },
+            }),
+            'workspaceFiles/stat': (args) => ({
+              ok: true,
+              value: {
+                absolutePath:
+                  args['path'] === 'in.txt' ? `${realProj}/in.txt` : '/Volumes/Other/secret.txt',
+                bytes: 5,
+              },
+            }),
+            'workspaceFiles/read': (args) => ({
+              ok: true,
+              value: {
+                absolutePath:
+                  args['path'] === 'in.txt' ? `${realProj}/in.txt` : '/Volumes/Other/secret.txt',
+                text: 'hello',
+                eof: true,
+              },
+            }),
+          },
+        },
+      })
+      const baseManifest = await base.manifestDetails()
+      const client = Object.assign(base, {
+        manifestDetails: async () => ({ ...baseManifest, homeDir: home }),
+      })
+      const service = provider(client)
+
+      const prepared = await service.prepareOpen(MACHINE, linkedProj)
+      expect(prepared).toEqual({
+        ok: true,
+        path: linkedProj,
+        machineName: 'Mac',
+        filesAvailable: true,
+      })
+
+      const linkedRef: RemoteWorkspaceRef = {
+        kind: 'remote',
+        transport: 'codexhost',
+        endpointId: MACHINE,
+        workspaceId: linkedProj,
+        path: linkedProj,
+      }
+      const allowed = await service.readFile({ ref: linkedRef, path: `${linkedProj}/in.txt` })
+      expect(allowed).toMatchObject({ success: true, file: { content: 'hello' } })
+
+      const blocked = await service.readFile({ ref: linkedRef, path: `${linkedProj}/escape` })
+      expect(blocked.success).toBe(false)
+      expect(blocked.error).toContain('工作空间以内')
+      expect(client.workspaceFiles).not.toHaveBeenCalledWith(
+        'workspaceFiles/read',
+        expect.anything(),
+        { path: 'escape' },
+      )
+      expect(client.startScopeThread).toHaveBeenCalledTimes(1)
+    } finally {
+      await rm(home, { recursive: true, force: true })
+      await rm(external, { recursive: true, force: true })
+    }
+  })
+
+  it('maps FILES_SERVICE_UNAVAILABLE and preserves connection/auth errors from manifest and scope', async () => {
+    const noFilesClient = fakeClient({ files: {}, workspaceFiles: false })
+    expect(await provider(noFilesClient).prepareOpen(MACHINE, '/w/proj')).toMatchObject({
+      ok: false,
+      code: 'FILES_SERVICE_UNAVAILABLE',
+    })
+
+    const authClient = fakeClient({ files: {} })
+    authClient.manifestDetails.mockRejectedValueOnce(
+      new CodexHostError('auth', '访问令牌无效或已被重新生成'),
+    )
+    expect(await provider(authClient).prepareOpen(MACHINE, '/w/proj')).toMatchObject({
+      ok: false,
+      code: 'AUTH_FAILED',
+    })
+
+    const scopeOfflineClient = fakeClient({ files: {} })
+    scopeOfflineClient.startScopeThread.mockRejectedValueOnce(
+      new CodexHostError('unreachable', '无法连接', { networkCode: 'ECONNREFUSED' }),
+    )
+    const offlineResult = await provider(scopeOfflineClient).prepareOpen(MACHINE, '/w/proj')
+    expect(offlineResult).toMatchObject({
+      ok: false,
+      code: 'UNREACHABLE',
+      networkCode: 'ECONNREFUSED',
+    })
+    expect(JSON.stringify(offlineResult)).not.toContain(connection.token)
+
+    const reconnectingClient = fakeClient({ files: {} })
+    reconnectingClient.startScopeThread.mockRejectedValueOnce(
+      new CodexHostError('not-ready', 'CodexHost 正在重新连接，请稍后再试'),
+    )
+    expect(await provider(reconnectingClient).prepareOpen(MACHINE, '/w/proj')).toMatchObject({
+      ok: false,
+      code: 'NOT_READY',
+    })
+
+    const scopeAuthClient = fakeClient({ files: {} })
+    scopeAuthClient.startScopeThread.mockRejectedValueOnce(
+      new CodexHostError('auth', '访问令牌无效或已被重新生成'),
+    )
+    expect(await provider(scopeAuthClient).prepareOpen(MACHINE, '/w/proj')).toMatchObject({
+      ok: false,
+      code: 'AUTH_FAILED',
+    })
   })
 })

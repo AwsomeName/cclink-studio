@@ -3,6 +3,7 @@ import type { BrowserWindow } from 'electron'
 import type { CodexHostWorkspaceResult } from '../../shared/codexhost-workspace'
 import { HARNESS_ID_PATTERN } from '../../shared/codexhost-session'
 import { bindIpcParser } from '../../shared/ipc/contract'
+import { agentImagesSchema } from '../../shared/ipc/image-attachment-schema'
 import {
   codexHostWorkspaceIpc,
   codexHostWorkspaceIpcEvents,
@@ -19,7 +20,9 @@ const invalid = () => ({
   error: { code: 'INVALID_INPUT', message: '参数无效' },
 })
 const sessionIdSchema = z.string().trim().min(1).max(128)
-const textSchema = z.string().min(1).max(100_000)
+// Empty text is allowed only together with images; the service enforces that.
+const textSchema = z.string().max(100_000)
+const imagesSchema = agentImagesSchema.optional()
 
 /** Conversations of CodexHost remote workspaces (ADR 0045 §3). Never returns tokens. */
 export function registerCodexHostSessionIpc(
@@ -96,6 +99,7 @@ export function registerCodexHostSessionIpc(
             ref: codexHostWorkspaceRefSchema,
             harness: z.string().regex(HARNESS_ID_PATTERN),
             text: textSchema,
+            images: imagesSchema,
           })
           .strict(),
       ),
@@ -107,7 +111,9 @@ export function registerCodexHostSessionIpc(
   registerTrustedIpcContract(
     bindIpcParser(
       codexHostWorkspaceIpc.sendMessage,
-      one(z.object({ sessionId: sessionIdSchema, text: textSchema }).strict()),
+      one(
+        z.object({ sessionId: sessionIdSchema, text: textSchema, images: imagesSchema }).strict(),
+      ),
       invalid,
     ),
     guard,

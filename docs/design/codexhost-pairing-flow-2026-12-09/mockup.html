@@ -1,0 +1,2189 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>CCLink Studio · 添加主机 → CodexHost 配对全流程原型（2026-12-09）</title>
+<style>
+  :root {
+    --bg: #131315;
+    --bg-workbench: #1e1e1e;
+    --bg-panel: #252526;
+    --bg-sidebar: #202022;
+    --bg-card: #222327;
+    --bg-elevated: #2a2b30;
+    --bg-input: #1b1b1e;
+    --bg-hover: #313238;
+    --bg-active: #37373d;
+    --border: #3c3c42;
+    --border-subtle: #2c2d32;
+    --text: #d4d4d8;
+    --text-2: #9b9ba5;
+    --text-3: #6e6e78;
+    --text-hi: #f4f4f6;
+    --accent: #0078d4;
+    --accent-hi: #3794ff;
+    --ok: #3fb950;
+    --info: #58a6ff;
+    --warn: #d8962e;
+    --bad: #e5534b;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 14px 18px 40px;
+    background: var(--bg);
+    color: var(--text);
+    font: 13px/1.5 var(--sans);
+    font-variant-numeric: tabular-nums;
+  }
+  code {
+    font: 11.5px/1.4 var(--mono);
+    background: #17171a;
+    border: 1px solid var(--border-subtle);
+    padding: 1px 5px;
+    border-radius: 4px;
+    color: #e4bd8b;
+  }
+  svg.ic {
+    width: 14px;
+    height: 14px;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    flex: none;
+  }
+  .page { max-width: 1380px; margin: 0 auto; }
+
+  /* 顶部原型控制面板 */
+  .proto-hd {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px 16px;
+    margin-bottom: 10px;
+  }
+  .proto-hd h1 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--text-hi);
+  }
+  .proto-hd p {
+    margin: 2px 0 0;
+    font-size: 12px;
+    color: var(--text-2);
+  }
+  .sw-groups {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 10px;
+    background: #191a1d;
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    padding: 8px 10px;
+  }
+  .sw-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+  }
+  .sw-lbl {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-3);
+    min-width: 92px;
+    padding-right: 4px;
+  }
+  .sw-btn {
+    height: 26px;
+    padding: 0 9px;
+    border-radius: 5px;
+    border: 1px solid var(--border);
+    background: var(--bg-panel);
+    color: var(--text-2);
+    font: inherit;
+    font-size: 11.5px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: background .12s, color .12s, border-color .12s;
+  }
+  .sw-btn:hover { background: var(--bg-hover); color: var(--text-hi); }
+  .sw-btn.on {
+    background: var(--accent);
+    border-color: var(--accent-hi);
+    color: #fff;
+    font-weight: 500;
+  }
+
+  .desc-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 12px;
+    padding: 8px 12px;
+    border-radius: 7px;
+    background: #1a222d;
+    border: 1px solid #2b3c50;
+    color: #b7d7fb;
+    font-size: 12px;
+  }
+  .desc-bar strong { color: #eaf4ff; }
+  .desc-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font: 11px var(--mono);
+    color: #8fc1fa;
+  }
+  .actor-pill {
+    padding: 1px 7px;
+    border-radius: 4px;
+    background: rgba(55,148,255,.16);
+    border: 1px solid rgba(55,148,255,.35);
+    font: 11px var(--sans);
+    color: #cbe3ff;
+  }
+
+  /* 通用控件 */
+  .btn {
+    height: 28px;
+    padding: 0 11px;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    background: #2d2d31;
+    color: var(--text);
+    font: inherit;
+    font-size: 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .btn:hover:not(:disabled) { background: var(--bg-active); color: var(--text-hi); }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .btn.sm { height: 24px; padding: 0 8px; font-size: 11.5px; }
+  .btn.xs { height: 21px; padding: 0 7px; font-size: 11px; }
+  .btn.pri { background: var(--accent); border-color: #1c86d9; color: #fff; font-weight: 500; }
+  .btn.pri:hover:not(:disabled) { background: #1084de; }
+  .btn.bad { background: #b93831; border-color: #d95149; color: #fff; font-weight: 500; }
+  .btn.bad:hover:not(:disabled) { background: #cc4139; }
+  .btn.warn { background: rgba(216,150,46,.16); border-color: rgba(216,150,46,.48); color: #f6cd82; }
+  .btn.ghost { background: transparent; border-color: transparent; color: var(--text-2); }
+  .btn.ghost:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-hi); }
+
+  .link-btn {
+    background: none;
+    border: none;
+    padding: 0;
+    color: var(--info);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .link-btn:hover { text-decoration: underline; }
+
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    line-height: 18px;
+    padding: 0 7px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: #2a2a2f;
+    color: var(--text-2);
+    white-space: nowrap;
+  }
+  .pill.ok { background: rgba(63,185,80,.14); border-color: rgba(63,185,80,.38); color: #71e582; }
+  .pill.warn { background: rgba(216,150,46,.15); border-color: rgba(216,150,46,.45); color: #f4c571; }
+  .pill.bad { background: rgba(229,83,75,.15); border-color: rgba(229,83,75,.45); color: #ff9d98; }
+  .pill.info { background: rgba(88,166,255,.14); border-color: rgba(88,166,255,.38); color: #90c6ff; }
+
+  .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex: none; }
+  .dot.ok { background: var(--ok); }
+  .dot.warn { background: var(--warn); }
+  .dot.bad { background: var(--bad); }
+  .dot.info { background: var(--info); }
+  .dot.muted { background: var(--text-3); }
+
+  /* Studio 设置窗口外壳 */
+  .window {
+    position: relative;
+    background: var(--bg-workbench);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    overflow: hidden;
+    box-shadow: 0 22px 54px rgba(0,0,0,.55);
+    min-height: 730px;
+  }
+  .win-top {
+    height: 40px;
+    padding: 0 14px;
+    background: var(--bg-panel);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .win-dots { display: flex; gap: 6px; margin-right: 4px; }
+  .win-dots i { width: 10px; height: 10px; border-radius: 50%; display: block; background: #3f3f46; }
+  .win-top b { color: var(--text-hi); font-size: 13px; display: inline-flex; align-items: center; gap: 6px; }
+  .win-top .sub { color: var(--text-3); font-size: 12px; }
+  .win-top .right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+
+  .win-body {
+    display: grid;
+    grid-template-columns: 196px minmax(0, 1fr);
+    min-height: 690px;
+  }
+  .win-nav {
+    background: var(--bg-sidebar);
+    border-right: 1px solid var(--border-subtle);
+    padding: 10px 8px;
+  }
+  .nav-grp { font-size: 11px; color: var(--text-3); padding: 10px 10px 4px; font-weight: 600; }
+  .nav-grp:first-child { padding-top: 2px; }
+  .nav-it {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 10px;
+    border-radius: 5px;
+    color: var(--text-2);
+    font-size: 12.5px;
+  }
+  .nav-it.on { background: var(--bg-active); color: var(--text-hi); font-weight: 500; }
+
+  /* 背景：CodexHost 主机管理页 */
+  .hosts-main { padding: 20px 24px 28px; min-width: 0; }
+  .hosts-hd {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+  .hosts-hd h2 { margin: 0 0 4px; font-size: 17px; color: var(--text-hi); }
+  .hosts-hd p { margin: 0; max-width: 660px; font-size: 12px; color: var(--text-2); line-height: 1.55; }
+  .hosts-acts { display: flex; flex-wrap: wrap; gap: 7px; }
+
+  .banner {
+    padding: 10px 13px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: var(--bg-card);
+    font-size: 12px;
+    margin-bottom: 12px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .banner.ok {
+    background: rgba(63,185,80,.1);
+    border-color: rgba(63,185,80,.42);
+    color: #c2f4ca;
+  }
+  .banner.local {
+    background: rgba(88,166,255,.08);
+    border-color: rgba(88,166,255,.32);
+  }
+
+  .host-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    padding: 12px 14px;
+    margin-bottom: 10px;
+  }
+  .host-card.is-new {
+    border-color: rgba(63,185,80,.55);
+    box-shadow: 0 0 0 1px rgba(63,185,80,.18);
+  }
+  .host-card.is-broken {
+    border-color: rgba(229,83,75,.45);
+  }
+  .host-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .host-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .host-title strong { font-size: 14px; color: var(--text-hi); }
+  .host-sub {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--text-2);
+  }
+
+  /* 遮罩与重构后的配对弹窗 */
+  .overlay {
+    position: absolute;
+    inset: 0;
+    background: rgba(9, 10, 13, .72);
+    backdrop-filter: blur(2px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    z-index: 20;
+  }
+  .dialog {
+    width: 820px;
+    max-width: 100%;
+    background: var(--bg-panel);
+    border: 1px solid #474851;
+    border-radius: 10px;
+    box-shadow: 0 26px 68px rgba(0,0,0,.72);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .dialog.compact { width: 520px; }
+
+  .dlg-hd {
+    padding: 11px 16px;
+    background: #202023;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .dlg-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .dlg-title h3 { margin: 0; font-size: 14.5px; color: var(--text-hi); font-weight: 600; }
+  .src-tabs {
+    display: inline-flex;
+    background: #18181b;
+    border: 1px solid var(--border-subtle);
+    border-radius: 5px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .src-tab {
+    height: 22px;
+    padding: 0 9px;
+    border-radius: 4px;
+    border: none;
+    background: transparent;
+    color: var(--text-3);
+    font: inherit;
+    font-size: 11.5px;
+  }
+  .src-tab.on { background: var(--bg-active); color: var(--text-hi); font-weight: 500; }
+
+  /* 顶部步骤指示条 */
+  .step-strip {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    background: #1b1c1f;
+    border-bottom: 1px solid var(--border-subtle);
+    font-size: 11.5px;
+  }
+  .st-item {
+    padding: 7px 14px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    color: var(--text-3);
+    border-right: 1px solid var(--border-subtle);
+  }
+  .st-item:last-child { border-right: none; }
+  .st-num {
+    width: 17px;
+    height: 17px;
+    border-radius: 50%;
+    border: 1px solid var(--border);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10.5px;
+    font-weight: 600;
+    flex: none;
+  }
+  .st-item.active { color: var(--text-hi); background: rgba(55,148,255,.07); }
+  .st-item.active .st-num { background: var(--accent); border-color: var(--accent-hi); color: #fff; }
+  .st-item.done { color: #9be6a6; }
+  .st-item.done .st-num { background: rgba(63,185,80,.2); border-color: rgba(63,185,80,.55); color: #71e582; }
+
+  /* 本机分流轻提示 */
+  .local-strip {
+    padding: 6px 16px;
+    background: rgba(88,166,255,.08);
+    border-bottom: 1px solid rgba(88,166,255,.22);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11.5px;
+    color: #b7d8ff;
+  }
+
+  /* 左右双栏主体 */
+  .dlg-cols {
+    display: grid;
+    grid-template-columns: 332px minmax(0, 1fr);
+    min-height: 430px;
+  }
+  .dlg-cols.single { grid-template-columns: 1fr; }
+
+  .col-remote {
+    background: #1e1f23;
+    border-right: 1px solid var(--border-subtle);
+    padding: 13px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .col-local {
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+    min-width: 0;
+  }
+
+  .machine-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text-hi);
+  }
+  .machine-badge {
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 4px;
+  }
+  .machine-badge.remote { background: rgba(163,113,247,.16); border: 1px solid rgba(163,113,247,.4); color: #d5baff; }
+  .machine-badge.local { background: rgba(55,148,255,.16); border: 1px solid rgba(55,148,255,.4); color: #9eccff; }
+
+  /* 左栏分段切换与步骤块 */
+  .seg {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    background: #16171a;
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .seg button {
+    height: 25px;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-2);
+    font: inherit;
+    font-size: 11.5px;
+    cursor: pointer;
+  }
+  .seg button.on { background: var(--bg-active); color: var(--text-hi); font-weight: 500; }
+
+  .prep-step {
+    background: #18191c;
+    border: 1px solid var(--border-subtle);
+    border-radius: 7px;
+    padding: 8px 10px;
+    font-size: 11.5px;
+  }
+  .prep-hd {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-weight: 600;
+    color: var(--text-hi);
+    margin-bottom: 5px;
+  }
+  .prep-hd .opt { font-weight: 400; font-size: 11px; color: var(--text-3); }
+
+  .cmd-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    background: #121316;
+    border: 1px solid #2d2e35;
+    border-radius: 5px;
+    padding: 5px 7px;
+    font: 11.5px var(--mono);
+    color: #e9c596;
+  }
+  .cmd-line span { overflow-x: auto; white-space: nowrap; }
+
+  .mode-pills {
+    display: flex;
+    gap: 4px;
+    margin-bottom: 6px;
+  }
+  .mode-pill {
+    flex: 1;
+    height: 23px;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    background: #222328;
+    color: var(--text-2);
+    font: inherit;
+    font-size: 11px;
+    cursor: pointer;
+    padding: 0 4px;
+  }
+  .mode-pill.on {
+    border-color: var(--accent-hi);
+    background: rgba(0,120,212,.22);
+    color: #e4f1ff;
+    font-weight: 500;
+  }
+
+  .path-fix {
+    margin-top: 6px;
+    padding: 6px 8px;
+    border-radius: 5px;
+    background: #202127;
+    border: 1px dashed #3d3f4a;
+    color: var(--text-2);
+    font-size: 11px;
+    line-height: 1.5;
+  }
+
+  .fmt-list {
+    margin: 4px 0 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .fmt-list li {
+    background: #141518;
+    border: 1px solid #282930;
+    border-radius: 4px;
+    padding: 4px 7px;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 11px;
+  }
+  .fmt-list li b { color: var(--text); font-weight: 500; white-space: nowrap; }
+  .fmt-list li code {
+    border: none;
+    background: transparent;
+    padding: 0;
+    font-size: 10.5px;
+    color: var(--text-2);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .sec-note {
+    margin-top: auto;
+    padding: 8px 9px;
+    border-radius: 6px;
+    background: #171b22;
+    border: 1px solid #293341;
+    color: #9fb4cc;
+    font-size: 11px;
+    line-height: 1.5;
+  }
+  .sec-note b { color: #d8e8fa; }
+
+  /* 右栏输入区、预览卡、错误诊断卡、连接核验卡 */
+  .field-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 5px;
+  }
+  .field-head label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-hi);
+  }
+  .field-actions { display: inline-flex; align-items: center; gap: 8px; }
+  .kbd {
+    font: 10.5px var(--mono);
+    padding: 1px 5px;
+    border-radius: 3px;
+    border: 1px solid var(--border);
+    background: #18181b;
+    color: var(--text-2);
+  }
+
+  .paste-box {
+    width: 100%;
+    min-height: 82px;
+    padding: 8px 10px;
+    border-radius: 6px;
+    border: 1px solid #4a4b55;
+    background: var(--bg-input);
+    color: var(--text-hi);
+    font: 12px/1.55 var(--mono);
+    resize: vertical;
+    outline: none;
+  }
+  .paste-box:focus {
+    border-color: var(--accent-hi);
+    box-shadow: 0 0 0 2px rgba(55,148,255,.18);
+  }
+  .paste-box::placeholder {
+    color: var(--text-3);
+    font-family: var(--sans);
+    font-size: 11.5px;
+  }
+  .paste-box.warn { border-color: rgba(216,150,46,.7); background: #221e17; }
+  .paste-box.bad { border-color: rgba(229,83,75,.75); background: #24191a; }
+
+  .try-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    margin-top: 5px;
+  }
+  .try-bar span { font-size: 11px; color: var(--text-3); }
+  .try-chip {
+    height: 20px;
+    padding: 0 6px;
+    border-radius: 4px;
+    border: 1px solid var(--border-subtle);
+    background: #1e1f24;
+    color: var(--text-2);
+    font: inherit;
+    font-size: 10.5px;
+    cursor: pointer;
+  }
+  .try-chip:hover { border-color: var(--border); color: var(--text-hi); background: var(--bg-hover); }
+
+  /* 打码预览卡 */
+  .preview-card {
+    background: #1a1e24;
+    border: 1px solid rgba(63,185,80,.48);
+    border-radius: 8px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .preview-card.lan { border-color: rgba(216,150,46,.55); }
+  .pv-hd {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .pv-hd strong { color: #8ce99a; font-size: 12.5px; display: inline-flex; align-items: center; gap: 6px; }
+  .pv-rows {
+    background: #14161a;
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    padding: 8px 10px;
+    display: grid;
+    grid-template-columns: 66px minmax(0, 1fr);
+    gap: 6px 10px;
+    align-items: center;
+    font-size: 12px;
+  }
+  .pv-k { color: var(--text-3); font-size: 11.5px; }
+  .pv-v { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; min-width: 0; }
+  .pv-host { font: 12.5px var(--mono); color: var(--text-hi); word-break: break-all; }
+  .mask-tok {
+    font: 11.5px var(--mono);
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: #22242a;
+    border: 1px solid #383a44;
+    color: #c5d1e0;
+  }
+
+  /* 提示与错误诊断卡 */
+  .callout {
+    border-radius: 7px;
+    padding: 9px 11px;
+    font-size: 12px;
+    line-height: 1.55;
+    border: 1px solid var(--border);
+    background: #1d1e22;
+  }
+  .callout.warn {
+    background: rgba(216,150,46,.11);
+    border-color: rgba(216,150,46,.46);
+    color: #f4d294;
+  }
+  .callout.bad {
+    background: rgba(229,83,75,.11);
+    border-color: rgba(229,83,75,.48);
+    color: #ffb8b4;
+  }
+  .callout.info {
+    background: rgba(88,166,255,.1);
+    border-color: rgba(88,166,255,.4);
+    color: #bddbff;
+  }
+  .callout.ok {
+    background: rgba(63,185,80,.1);
+    border-color: rgba(63,185,80,.42);
+    color: #c2f4ca;
+  }
+  .co-title {
+    font-weight: 600;
+    color: var(--text-hi);
+    margin-bottom: 3px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .callout.warn .co-title { color: #ffe3af; }
+  .callout.bad .co-title { color: #ffd6d4; }
+  .callout.ok .co-title { color: #9df0aa; }
+  .co-list { margin: 5px 0 0; padding-left: 17px; font-size: 11.5px; line-height: 1.6; }
+  .co-acts { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+
+  /* 子状态切换器（同一大类错误内部切换） */
+  .sub-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 6px;
+    background: #17181b;
+    border: 1px solid var(--border-subtle);
+  }
+  .sub-tab {
+    height: 23px;
+    padding: 0 8px;
+    border-radius: 4px;
+    border: none;
+    background: transparent;
+    color: var(--text-2);
+    font: inherit;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .sub-tab.on { background: #33353d; color: #fff; font-weight: 500; }
+
+  /* 步骤 5 三项核验列表 */
+  .check-card {
+    background: #181a1f;
+    border: 1px solid #2f3846;
+    border-radius: 7px;
+    padding: 9px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .check-card.ok { border-color: rgba(63,185,80,.45); }
+  .check-card.bad { border-color: rgba(229,83,75,.45); }
+  .chk-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+  }
+  .chk-row .meta { margin-left: auto; font: 11px var(--mono); color: var(--text-2); }
+  .ic-ok { color: var(--ok); font-weight: 700; width: 14px; text-align: center; }
+  .ic-bad { color: var(--bad); font-weight: 700; width: 14px; text-align: center; }
+  .ic-wait { color: var(--text-3); width: 14px; text-align: center; }
+  .spin {
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    border: 2px solid rgba(88,166,255,.25);
+    border-top-color: var(--info);
+    animation: spin .8s linear infinite;
+    flex: none;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* 输入框（主机名称、手动地址/令牌） */
+  .input {
+    width: 100%;
+    height: 31px;
+    padding: 0 9px;
+    border-radius: 5px;
+    border: 1px solid var(--border);
+    background: var(--bg-input);
+    color: var(--text-hi);
+    font: inherit;
+    font-size: 12.5px;
+    outline: none;
+  }
+  .input:focus { border-color: var(--accent-hi); }
+
+  /* 重复主机对比网格 */
+  .cmp-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .cmp-box {
+    background: #16171b;
+    border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-size: 11.5px;
+  }
+  .cmp-box.incoming { border-color: rgba(88,166,255,.45); background: #161e28; }
+
+  /* 弹窗底栏 */
+  .dlg-ft {
+    padding: 10px 16px;
+    background: #1f2023;
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .ft-hint { font-size: 11.5px; color: var(--text-3); }
+  .ft-btns { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+
+  .toast {
+    position: fixed;
+    right: 20px;
+    bottom: 18px;
+    background: #1d2a38;
+    border: 1px solid #355270;
+    color: #d6eaff;
+    padding: 8px 13px;
+    border-radius: 6px;
+    font-size: 12px;
+    box-shadow: 0 10px 26px rgba(0,0,0,.5);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .16s;
+    z-index: 60;
+  }
+  .toast.show { opacity: 1; }
+
+  @media (max-width: 860px) {
+    .dlg-cols { grid-template-columns: 1fr; }
+    .col-remote { border-right: none; border-bottom: 1px solid var(--border-subtle); }
+    .win-body { grid-template-columns: 1fr; }
+    .win-nav { display: none; }
+    .cmp-grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<svg style="display:none" aria-hidden="true">
+  <symbol id="ic-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
+  <symbol id="ic-clip" viewBox="0 0 24 24"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></symbol>
+  <symbol id="ic-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="ic-shield" viewBox="0 0 24 24"><path d="M12 3l7 3v6c0 5-3.5 8-7 9-3.5-1-7-4-7-9V6l7-3z"/></symbol>
+  <symbol id="ic-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+</svg>
+
+<div class="page">
+  <div class="proto-hd">
+    <div>
+      <h1>CCLink Studio ·「添加主机 → CodexHost 配对」全流程交互原型</h1>
+      <p>覆盖 7 步双机配对闭环、<code>web pair</code> 三种输出形态盲粘、离线「看起来你粘的是 X」全错误诊断、在线测试连接与重复/更新/移除分支（令牌仅在主进程处理，界面全程打码，示例数据均为虚构）。</p>
+    </div>
+  </div>
+
+  <div class="sw-groups" id="switcher"></div>
+  <div class="desc-bar" id="descBar"></div>
+  <div class="window" id="app"></div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const GROUPS = [
+  {
+    label: '7 步正向流程',
+    items: [
+      { id: 's1-cli',      label: '①–③ 被控端未装 (CLI+PATH)', actor: '被控端用户 → 本机用户', desc: '首开默认态：左栏给出 npm 安装、PATH 找不到命令兜底、3 种连接方式切换、3 种输出任选复制及跨机传输提示；右栏多行粘贴框置顶可见，也可直接点下方「试粘」体验实时识别。' },
+      { id: 's1-gui',      label: '①–③ 被控端已有界面',         actor: '被控端用户 → 本机用户', desc: '左栏切至「已有 CodexHost 界面」：3 步引导打开「设置 → 连接设备 → 复制登录链接」并传到本机。' },
+      { id: 's4-lan',      label: '④ 识别成功 (URL+Token 两行)', actor: '本机用户 + Studio 主进程', desc: '粘贴终端 URL + Token 两行后立即折叠为打码预览卡（••••a1b2），标注「来自终端 URL + Token」，局域网附温和明文提示，不自动联网。' },
+      { id: 's4-https',    label: '④ 识别成功 (HTTPS / --json)', actor: '本机用户 + Studio 主进程', desc: '粘贴官方加密中转链接或 web pair --json 整行输出：绿色 HTTPS 加密徽章 + 令牌尾号 ••••7e9c。' },
+      { id: 's5-testing',  label: '⑤ 测试连接中',               actor: 'Studio 主进程', desc: '点击「测试连接」后发单次只读 GET /api/peer/v1/manifest，逐项显示可达性、令牌、版本检查进度，可随时取消。' },
+      { id: 's6-verified', label: '⑥ 测试通过 → 命名并添加',     actor: '本机用户 + Studio 主进程', desc: '三项检查全绿勾（显示耗时、CodexHost v0.35.1 与真实主机名），名称栏自动预填 Study-MacBook-Pro 供确认或改为「书房 Mac」。' },
+      { id: 's7-added',    label: '⑦ 配对成功后的状态',          actor: 'Studio 界面 → 本机用户', desc: '弹窗关闭回到「CodexHost 主机」列表：顶部展示成功横幅与下一步入口（查额度 / 打开远程工作空间），新主机卡片在线。' }
+    ]
+  },
+  {
+    label: '离线粘贴报错',
+    items: [
+      { id: 'e-other-json',  label: '别的 JSON (剪贴板未同步)', actor: 'Studio 离线诊断', desc: '通用剪贴板未同步，粘出本机旧 JSON（如 package.json）：输入框保留回显，明确指出「看起来你粘的是普通 JSON，通用剪贴板可能没同步」，不再误报「JSON 不完整」。' },
+      { id: 'e-pair-json',   label: 'pair --json 截断 / 不一致', actor: 'Studio 离线诊断', desc: '真的粘贴了残缺或字段冲突的 web pair --json：令牌字段打码回显，支持子切换查看「截断残缺」与「令牌不一致」。' },
+      { id: 'e-local',       label: '本机链接 (127.0.0.1/?token=)', actor: 'Studio 离线诊断', desc: '误粘本机回环或 ?token= 链接：输入框回显打码后的 127.0.0.1/?token=••••9a1f，拦截联网，一键分流「改用本机一键接入」。' },
+      { id: 'e-token',       label: '缺令牌 / 裸令牌 / 令牌截断', actor: 'Studio 离线诊断', desc: '支持子切换查看 4 种令牌异常：① 只有地址缺令牌；② 只有裸令牌缺地址（可带令牌补填地址）；③ 令牌过短截断；④ 粘了 •••• 打码示例文字。' },
+      { id: 'e-other-input', label: '公网 HTTP / chc_ / 粘成命令', actor: 'Studio 离线诊断', desc: '支持子切换查看 5 种输入拦截：① 公网明文 HTTP 红色拦截；② chc_ 4398 客户端令牌；③ 误把终端命令本身粘进框内；④ 地址带子路径或账密；⑤ 剪贴板为空。' }
+    ]
+  },
+  {
+    label: '测试失败与分支',
+    items: [
+      { id: 'n-network',   label: '不可达 (macOS 权限) / 超时 / 503', actor: 'Studio 连接测试', desc: '支持子切换查看 4 类网络层失败：① 局域网不可达（含 macOS 本地网络权限排查）；② 中转/Tailscale 不可达；③ 15 秒连接超时；④ 503 正在启动。' },
+      { id: 'n-auth-ver',  label: '401 令牌错 / 429 限流 / 404 旧版', actor: 'Studio 连接测试', desc: '支持子切换查看 4 类协议响应失败：① 401a 本机令牌跨机；② 401b 远程令牌已重生成；③ 429 连续失败限流倒计时；④ 404 非 CodexHost 或版本过旧。' },
+      { id: 'n-duplicate', label: '重复主机 (同地址 / 同 nodeId)',     actor: 'Studio 去重保护', desc: '支持子切换查看 3 类去重：① 离线即发现同地址已有卡片；② 不同地址但 manifest.nodeId 命中同一台远程电脑；③ 命中本机回环直连节点的降级保护。' },
+      { id: 'n-update',    label: '更新已有主机 / 串机拦截 / 移除',     actor: 'Studio 维护闭环', desc: '支持子切换查看：① 更新已有主机连接；② 误贴另一台电脑链接时的 other-machine 拦截（可一键转新主机添加）；③ 手动分别填写地址与令牌；④ 移除主机（说明不吊销令牌）。' }
+    ]
+  }
+];
+
+const state = {
+  screen: 's1-cli',
+  prepTab: 'cli',       // 'cli' | 'gui'
+  connWay: 'lan',       // 'lan' | 'tailscale' | 'relay'
+  showPathFix: false,
+  hideGuide: false,
+  hostName: '书房 Mac',
+  liveText: '',
+  liveParsed: null,
+  sub: {
+    'e-pair-json': 'cut',
+    'e-token': 'missing',
+    'e-other-input': 'public-http',
+    'n-network': 'lan-macos',
+    'n-auth-ver': '401b',
+    'n-duplicate': 'same-node',
+    'n-update': 'update-normal'
+  }
+};
+
+function esc(s) {
+  return String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+let toastTimer = null;
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+}
+
+function go(id) {
+  state.screen = id;
+  state.liveText = '';
+  state.liveParsed = null;
+  if (id === 's1-cli') state.prepTab = 'cli';
+  if (id === 's1-gui') state.prepTab = 'gui';
+  if (id === 's6-verified') state.hostName = 'Study-MacBook-Pro';
+  render();
+}
+
+function setSub(group, val) {
+  state.sub[group] = val;
+  render();
+}
+
+/* 原型内置的离线模拟解析器（演示 s1-cli / s1-gui 下实时试粘） */
+function simulateMainPreview(raw) {
+  const t = raw.trim();
+  if (!t) return null;
+  if (/^(npm\s+i|npx\s+@codexhost|codexhost\s+web)/i.test(t)) {
+    return {
+      ok: false, tone: 'warn',
+      echo: t.slice(0, 160),
+      title: `看起来你粘的是终端命令本身（${t.split(/\r?\n/)[0].slice(0, 42)}）`,
+      body: '这条命令需要在另一台（被控）电脑的终端里运行；运行后复制它打印出的链接，再传回这里粘贴。'
+    };
+  }
+  if (t.startsWith('{') || t.startsWith('[')) {
+    const looksPair = /"url"|"token"|chost\.dev|:4400/i.test(t);
+    if (!looksPair) {
+      return {
+        ok: false, tone: 'warn',
+        echo: t.slice(0, 180),
+        title: '看起来你粘的是一段普通 JSON，不是 CodexHost 登录链接',
+        body: '两台电脑的通用剪贴板可能还没同步，粘出了这台电脑原本复制的内容。请把被控电脑的登录链接通过 AirDrop 或私聊传过来再试。'
+      };
+    }
+    try {
+      const obj = JSON.parse(t);
+      if (obj && typeof obj.url === 'string' && typeof obj.token === 'string' && obj.token.length >= 16) {
+        const u = new URL(obj.url);
+        return {
+          ok: true,
+          host: u.host,
+          kind: u.protocol === 'https:' ? 'HTTPS 加密' : '局域网 · HTTP 明文',
+          isLan: u.protocol === 'http:',
+          masked: '••••' + obj.token.slice(-4),
+          len: obj.token.length,
+          source: '来自 web pair --json'
+        };
+      }
+    } catch (_) {}
+    return {
+      ok: false, tone: 'warn',
+      echo: t.replace(/"token"\s*:\s*"[^"]*"/i, '"token":"••••"').slice(0, 180),
+      title: '看起来你粘的是被截断的 web pair --json 输出',
+      body: 'JSON 括号不完整或缺少 url / token 字段。请回另一台电脑整行复制。'
+    };
+  }
+  const lines = t.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  if (lines.length >= 2) {
+    const uLine = lines.find(l => /^(?:url|address|origin|地址)\s*[:：]?\s*https?:\/\//i.test(l) || /^https?:\/\/[^\s#?]+\/?$/i.test(l));
+    const kLine = lines.find(l => /^(?:remote\s+token|access\s+token|token|令牌)\s*[:：]\s*\S{16,}$/i.test(l) || (!/^https?:\/\//i.test(l) && /^[A-Za-z0-9_-]{16,}$/.test(l)));
+    if (uLine && kLine) {
+      const rawUrl = uLine.replace(/^(?:url|address|origin|地址)\s*[:：]?\s*/i, '').trim();
+      const rawTok = kLine.replace(/^(?:remote\s+token|access\s+token|token|令牌)\s*[:：]\s*/i, '').trim();
+      try {
+        const u = new URL(rawUrl);
+        return {
+          ok: true,
+          host: u.host,
+          kind: u.protocol === 'https:' ? 'HTTPS 加密' : '局域网 · HTTP 明文',
+          isLan: u.protocol === 'http:',
+          masked: '••••' + rawTok.slice(-4),
+          len: rawTok.length,
+          source: '来自终端 URL + Token 两行'
+        };
+      } catch (_) {}
+    }
+  }
+  if (/^https?:\/\//i.test(t)) {
+    try {
+      const u = new URL(t);
+      if (u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.searchParams.has('token')) {
+        return {
+          ok: false, tone: 'warn',
+          echo: `${u.protocol}//${u.host}/?token=••••9a1f`,
+          title: `看起来你粘的是本机专用登录链接（${u.host}，带 ?token=）`,
+          body: '这种链接只能在运行 CodexHost 的那台电脑本机直连；跨电脑使用会返回 401。若要添加本机请点顶部「一键接入本机」。'
+        };
+      }
+      const hashTok = new URLSearchParams(u.hash.replace(/^#/, '')).get('token');
+      if (!hashTok) {
+        return {
+          ok: false, tone: 'warn',
+          echo: `${u.protocol}//${u.host}`,
+          title: `看起来你只粘了主机地址（${u.host}），缺少 #token= 访问令牌`,
+          body: '请回被控电脑点「复制登录链接」，或把终端 URL 与 Token 两行一起复制。'
+        };
+      }
+      return {
+        ok: true,
+        host: u.host,
+        kind: u.protocol === 'https:' ? 'HTTPS 加密' : '局域网 · HTTP 明文',
+        isLan: u.protocol === 'http:',
+        masked: '••••' + hashTok.slice(-4),
+        len: hashTok.length,
+        source: '来自 #token 登录链接'
+      };
+    } catch (_) {}
+  }
+  return {
+    ok: false, tone: 'warn',
+    echo: t.slice(0, 160),
+    title: '看起来你粘的是一段普通文字，不是 CodexHost 登录链接',
+    body: '支持粘贴带 #token= 的登录链接、终端 URL + Token 两行、或 codexhost web pair --json 整行。'
+  };
+}
+
+function trySample(kind) {
+  const samples = {
+    'link': 'http://192.168.1.20:4400/#token=ch_demo_remote_token_000000000000a1b2',
+    'twoline': 'URL:   http://192.168.1.20:4400\nToken: ch_demo_remote_token_000000000000a1b2',
+    'json': '{"url":"https://study-mac.r.chost.dev","token":"ch_demo_remote_token_0000000000007e9c"}',
+    'otherjson': '{\n  "name": "my-local-project",\n  "version": "0.1.0",\n  "private": true\n}',
+    'local': 'http://127.0.0.1:4400/?token=ch_demo_local_loopback_0000009a1f'
+  };
+  const raw = samples[kind];
+  const res = simulateMainPreview(raw);
+  if (res && res.ok) {
+    state.liveParsed = res;
+    state.liveText = '';
+    toast('主进程已识别并打码，明文未留在输入框');
+  } else if (res) {
+    state.liveParsed = res;
+    state.liveText = res.echo;
+  }
+  render();
+}
+
+function renderSwitcher() {
+  const box = document.getElementById('switcher');
+  box.innerHTML = GROUPS.map(g => `
+    <div class="sw-row">
+      <span class="sw-lbl">${esc(g.label)}</span>
+      ${g.items.map(it => `
+        <button type="button" class="sw-btn ${state.screen === it.id ? 'on' : ''}" onclick="go('${it.id}')">
+          ${esc(it.label)}
+        </button>
+      `).join('')}
+    </div>
+  `).join('');
+
+  let current = GROUPS[0].items[0];
+  for (const g of GROUPS) {
+    for (const it of g.items) if (it.id === state.screen) current = it;
+  }
+  document.getElementById('descBar').innerHTML = `
+    <div><strong>当前视图：${esc(current.label)}</strong> — ${esc(current.desc)}</div>
+    <div class="desc-meta">
+      <span class="actor-pill">执行者：${esc(current.actor)}</span>
+      <span>?screen=${esc(current.id)}</span>
+    </div>
+  `;
+}
+
+function renderHostsBackground() {
+  const added = state.screen === 's7-added';
+  const brokenCard = state.screen === 'n-update';
+  return `
+    <div class="win-top">
+      <div class="win-dots"><i></i><i></i><i></i></div>
+      <b>设置</b>
+      <span class="sub">/ 资源管理 / 远程设备与主机</span>
+      <div class="right">
+        <span class="pill ok"><i class="dot ok"></i>本地工作空间与 Agent 始终独立可用</span>
+        <button type="button" class="btn sm">返回工作台</button>
+      </div>
+    </div>
+    <div class="win-body">
+      <aside class="win-nav">
+        <div class="nav-grp">AI 与服务</div>
+        <div class="nav-it"><span>运行时额度</span><span class="pill">${added ? '2 台' : '1 台'}</span></div>
+        <div class="nav-it"><span>模型与 API 凭证</span></div>
+        <div class="nav-grp">资源管理</div>
+        <div class="nav-it on"><span>远程设备与主机</span></div>
+        <div class="nav-it"><span>网站与账号</span></div>
+        <div class="nav-it"><span>本地数据源</span></div>
+        <div class="nav-grp">系统</div>
+        <div class="nav-it"><span>网络代理</span></div>
+        <div class="nav-it"><span>诊断与日志</span></div>
+      </aside>
+      <main class="hosts-main">
+        <div class="hosts-hd">
+          <div>
+            <h2>CodexHost 主机</h2>
+            <p>添加另一台电脑的 CodexHost，用来查看那台电脑上各 AI 的额度、以只读方式打开远程工作空间（项目内对话默认关闭，可按主机单独开启）。本机 CodexHost 启动后可直接一键接入。</p>
+          </div>
+          <div class="hosts-acts">
+            <button type="button" class="btn" onclick="toast('跳转至：设置 → AI 与服务 → 运行时额度')">查看运行时额度 ↗</button>
+            <button type="button" class="btn" onclick="toast('已发起只读连接检查')">检查连接</button>
+            <button type="button" class="btn pri" onclick="go('s1-cli')">
+              <svg class="ic"><use href="#ic-plus"/></svg>添加主机
+            </button>
+          </div>
+        </div>
+
+        ${added ? `
+          <div class="banner ok">
+            <div>
+              <strong>✓ 已配对并连接「书房 Mac」</strong>（<code>192.168.1.20:4400</code> · <code>Study-MacBook-Pro</code> · CodexHost v0.35.1）
+              <div style="font-size:11.5px;color:#a3dfb0;margin-top:2px">
+                已完成首次只读额度探测。现在可查看 AI 额度，或从左上角工作空间选择器打开它的远程目录（项目对话需在项目内单独开启）。若链接曾经过聊天软件传输，可随时在对方「设置 → 连接设备 → 重新生成」更换令牌。
+              </div>
+            </div>
+            <div style="display:flex;gap:7px">
+              <button type="button" class="btn sm pri" onclick="toast('打开运行时额度看板')">查看运行时额度 ↗</button>
+              <button type="button" class="btn sm" onclick="toast('打开远程工作空间选择器')">打开远程工作空间 ↗</button>
+            </div>
+          </div>
+        ` : ''}
+
+        <div class="banner local">
+          <div>
+            <strong>检测到本机 CodexHost</strong>（<code>127.0.0.1:4400</code> · v0.35.1）— 接入当前这台电脑无需复制登录链接，确认一次即可读取本机 Claude / Codex 额度。
+          </div>
+          <button type="button" class="btn sm pri" onclick="toast('拉起现有 LocalCodexHostImportDialog（本机一键接入）')">一键接入本机</button>
+        </div>
+
+        ${added ? `
+          <section class="host-card is-new">
+            <div class="host-row">
+              <div class="host-title">
+                <strong>书房 Mac</strong>
+                <span class="pill ok"><i class="dot ok"></i>在线</span>
+                <span class="pill warn">局域网 · HTTP 明文</span>
+                <span style="font-size:12px;color:var(--text-2)"><code>192.168.1.20:4400</code> · Study-MacBook-Pro · macOS · v0.35.1</span>
+              </div>
+              <div style="display:flex;gap:6px">
+                <button type="button" class="btn sm" onclick="go('n-update');setSub('n-update','update-normal')">更新连接</button>
+                <button type="button" class="btn sm" onclick="toast('打开重命名输入框')">重命名</button>
+                <button type="button" class="btn sm" onclick="go('n-update');setSub('n-update','remove')">移除</button>
+              </div>
+            </div>
+            <div class="host-sub">
+              <span>刚探测：Codex（Plus · 5h 窗口已用 24%）、Claude Code（Max · 5h 窗口已用 41%）· 项目对话：默认关闭</span>
+              <span>令牌尾号 <code>••••a1b2</code>（仅存本机 0600 文件）</span>
+            </div>
+          </section>
+        ` : brokenCard ? `
+          <section class="host-card is-broken">
+            <div class="host-row">
+              <div class="host-title">
+                <strong>书房 Mac</strong>
+                <span class="pill bad"><i class="dot bad"></i>令牌失效 (401)</span>
+                <span style="font-size:12px;color:var(--text-2)"><code>192.168.1.20:4400</code> · Study-MacBook-Pro · v0.35.1</span>
+              </div>
+              <div style="display:flex;gap:6px">
+                <button type="button" class="btn sm pri">更新连接</button>
+                <button type="button" class="btn sm">移除</button>
+              </div>
+            </div>
+            <div style="margin-top:6px;font-size:12px;color:#ff9d98">远程访问令牌无效或已在对方电脑重新生成，请粘贴最新登录链接。</div>
+          </section>
+        ` : `
+          <div class="host-card" style="color:var(--text-2);font-size:12px">
+            还没有添加其他电脑。点击右上角「＋ 添加主机」，按弹窗左侧步骤在另一台电脑生成链接后粘贴即可。
+          </div>
+        `}
+      </main>
+    </div>
+  `;
+}
+
+function renderLeftColumn(updating) {
+  if (state.hideGuide) return '';
+  const cliCmd = state.connWay === 'lan' ? 'codexhost web pair --lan' : 'codexhost web pair';
+  const wayNote = state.connWay === 'lan'
+    ? '同局域网最快；走 HTTP 明文（仅限受信任 Wi‑Fi）。首次开启会重启一次对方 Web 终端，后台运行任务不断。'
+    : state.connWay === 'tailscale'
+      ? '在交互向导里选 Tailscale：走 WireGuard / HTTPS 加密，跨异地网络稳定（需两机登录同一 Tailscale）。'
+      : '在交互向导里选官方中转：生成 https://名称.r.chost.dev，TLS 在被控电脑本地解开，无需同网。';
+
+  return `
+    <div class="col-remote">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+        <span class="machine-tag"><span class="machine-badge remote">另一台电脑 · 被控端</span>步骤 1–3</span>
+        ${updating ? '<span style="font-size:11px;color:var(--text-3)">已安装直接拿新链接</span>' : ''}
+      </div>
+
+      <div class="seg" role="tablist">
+        <button type="button" class="${state.prepTab === 'cli' ? 'on' : ''}" onclick="state.prepTab='cli';render()">终端命令行（未安装）</button>
+        <button type="button" class="${state.prepTab === 'gui' ? 'on' : ''}" onclick="state.prepTab='gui';render()">已有 CodexHost 界面</button>
+      </div>
+
+      ${state.prepTab === 'cli' ? `
+        <div class="prep-step">
+          <div class="prep-hd"><span>1. 安装 CodexHost CLI</span><span class="opt">已装可跳过</span></div>
+          <div class="cmd-line">
+            <span>npm i -g @codexhost/cli</span>
+            <button type="button" class="btn xs" onclick="toast('已复制安装命令（请去另一台电脑运行）')">复制</button>
+          </div>
+          <div style="margin-top:5px">
+            <button type="button" class="link-btn" style="font-size:11px" onclick="state.showPathFix=!state.showPathFix;render()">
+              ${state.showPathFix ? '▾' : '▸'} 装完提示 command not found？(PATH 修复)
+            </button>
+            ${state.showPathFix ? `
+              <div class="path-fix">
+                npm 全局 bin 目录可能不在 <code>PATH</code>。免改配置可直接跑：<br>
+                <code>npx @codexhost/cli web pair --lan</code><br>
+                或完整路径：<code>"$(npm prefix -g)/bin/codexhost" web pair --lan</code>
+              </div>
+            ` : ''}
+          </div>
+        </div>
+
+        <div class="prep-step">
+          <div class="prep-hd"><span>2. 选连接方式并启动配对</span></div>
+          <div class="mode-pills">
+            <button type="button" class="mode-pill ${state.connWay === 'lan' ? 'on' : ''}" onclick="state.connWay='lan';render()">同一 Wi‑Fi</button>
+            <button type="button" class="mode-pill ${state.connWay === 'tailscale' ? 'on' : ''}" onclick="state.connWay='tailscale';render()">Tailscale 推荐</button>
+            <button type="button" class="mode-pill ${state.connWay === 'relay' ? 'on' : ''}" onclick="state.connWay='relay';render()">官方加密中转</button>
+          </div>
+          <div class="cmd-line">
+            <span>${esc(cliCmd)}</span>
+            <button type="button" class="btn xs" onclick="toast('已复制配对命令（请去另一台电脑终端运行）')">复制</button>
+          </div>
+          <div style="margin-top:5px;color:var(--text-2);line-height:1.45">${esc(wayNote)}</div>
+        </div>
+
+        <div class="prep-step">
+          <div class="prep-hd"><span>3. 复制输出 → 传到本机</span><span class="pill info" style="height:17px;font-size:10px">3 种格式都支持</span></div>
+          <div style="color:var(--text-2)">无需挑哪一行，以下任一种整段复制都能识别：</div>
+          <ul class="fmt-list">
+            <li><b>① 登录链接</b><code>http://192.168.1.20:4400/#token=…</code></li>
+            <li><b>② URL+Token 两行</b><code>URL: http://…  Token: …</code></li>
+            <li><b>③ --json 整行</b><code>{"url":"…","token":"…"}</code></li>
+          </ul>
+          <div style="margin-top:6px;color:var(--text-2);line-height:1.45">
+            <b style="color:var(--text)">传到本机：</b>确认通用剪贴板已同步，或用 AirDrop / 私聊发给自己（<b>勿发公开群</b>）。
+          </div>
+        </div>
+      ` : `
+        <div class="prep-step">
+          <div class="prep-hd"><span>1. 打开连接设备设置</span></div>
+          <div style="color:var(--text-2)">在另一台电脑打开 CodexHost → <b>设置 → 连接设备</b>。</div>
+        </div>
+        <div class="prep-step">
+          <div class="prep-hd"><span>2. 开启一种连接方式</span></div>
+          <div style="color:var(--text-2);line-height:1.5">
+            开启 <b>Tailscale（推荐 HTTPS）</b>、<b>官方加密中转</b> 或 <b>同一 Wi‑Fi</b>。<br>
+            <span style="color:var(--text-3)">注：首次开启「同一 Wi‑Fi」会让对方 Web 重启一次，运行中的任务不受影响。</span>
+          </div>
+        </div>
+        <div class="prep-step">
+          <div class="prep-hd"><span>3. 复制登录链接并传到本机</span></div>
+          <div style="color:var(--text-2);line-height:1.5">
+            点击 <b>「复制登录链接」</b>（带 <code>#token=</code>，不要只复制浏览器地址栏），通过通用剪贴板、AirDrop 或私聊发给自己传到这台电脑。
+          </div>
+        </div>
+      `}
+
+      <div class="sec-note">
+        <b>权限与换令牌：</b>链接令牌具对方电脑<b>整机控制权</b>（多设备共用、不过期）。Studio 默认只读额度与文件，项目对话需单独开启；令牌仅存本机 <code>0600</code> 文件。<br>
+        <b>如何吊销旧链接：</b>在被控电脑打开「设置 → 连接设备 → 重新生成」即可让旧链接立即失效。
+      </div>
+    </div>
+  `;
+}
+
+function renderPasteTextarea(value, toneClass) {
+  return `
+    <div>
+      <div class="field-head">
+        <label for="pasteInput">第 4 步 · 粘贴登录链接或 web pair 输出</label>
+        <div class="field-actions">
+          <span style="font-size:11px;color:var(--text-3)">按 <span class="kbd">⌘V</span> 直接粘</span>
+          <button type="button" class="btn xs" onclick="trySample('twoline')">
+            <svg class="ic" style="width:12px;height:12px"><use href="#ic-clip"/></svg>从剪贴板粘贴
+          </button>
+        </div>
+      </div>
+      <textarea
+        id="pasteInput"
+        class="paste-box ${toneClass || ''}"
+        rows="3"
+        spellcheck="false"
+        placeholder="在此按 ⌘V 粘贴（主进程直读剪贴板并自动打码，明文令牌不进界面）：&#10;• 登录链接：http://192.168.1.20:4400/#token=… 或 https://名称.r.chost.dev/#token=…&#10;• 终端输出：URL + Token 两行，或 codexhost web pair --json 整行"
+        oninput="onLiveInput(this.value)"
+      >${esc(value || '')}</textarea>
+      <div class="try-bar">
+        <span>试粘体验：</span>
+        <button type="button" class="try-chip" onclick="trySample('link')">#token 链接</button>
+        <button type="button" class="try-chip" onclick="trySample('twoline')">URL+Token 两行</button>
+        <button type="button" class="try-chip" onclick="trySample('json')">--json 整行</button>
+        <button type="button" class="try-chip" onclick="trySample('otherjson')">未同步的别的 JSON</button>
+        <button type="button" class="try-chip" onclick="trySample('local')">本机 127.0.0.1</button>
+      </div>
+    </div>
+  `;
+}
+
+window.onLiveInput = function(val) {
+  state.liveText = val;
+  state.liveParsed = simulateMainPreview(val);
+  render();
+  const el = document.getElementById('pasteInput');
+  if (el) {
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+  }
+};
+
+function renderPreviewCard(cfg) {
+  return `
+    <div class="preview-card ${cfg.isLan ? 'lan' : ''}">
+      <div class="pv-hd">
+        <strong>✓ 已识别连接信息</strong>
+        <span style="font-size:11px;color:var(--text-2)">尚未联网校验</span>
+        <button type="button" class="link-btn" style="margin-left:auto;font-size:11.5px" onclick="go('s1-cli')">清除并重新粘贴</button>
+      </div>
+      <div class="pv-rows">
+        <span class="pv-k">目标主机</span>
+        <div class="pv-v">
+          <span class="pv-host">${esc(cfg.host)}</span>
+          <span class="pill ${cfg.isLan ? 'warn' : 'ok'}">${esc(cfg.kind)}</span>
+        </div>
+        <span class="pv-k">访问令牌</span>
+        <div class="pv-v">
+          <span class="mask-tok">${esc(cfg.masked)}</span>
+          <span style="font-size:11.5px;color:var(--text-2)">${cfg.len} 位 · 已存主进程内存草稿</span>
+        </div>
+        <span class="pv-k">识别格式</span>
+        <div class="pv-v"><span style="font-size:11.5px;color:var(--text-2)">${esc(cfg.source)}</span></div>
+      </div>
+    </div>
+    ${cfg.isLan ? `
+      <div class="callout warn">
+        <div class="co-title">局域网明文传输（HTTP）</div>
+        <div>在自家或受信任的办公室 Wi‑Fi 下可直接使用；若处于公共场所或需要跨网络访问，建议改用 <b>Tailscale</b> 或 <b>官方加密中转</b>。</div>
+      </div>
+    ` : ''}
+  `;
+}
+
+function renderRightColumn() {
+  const s = state.screen;
+
+  /* 1. 初始准备与试粘态 */
+  if (s === 's1-cli' || s === 's1-gui') {
+    if (state.liveParsed && state.liveParsed.ok) {
+      return {
+        stepStage: 2,
+        body: `
+          <div class="machine-tag"><span class="machine-badge local">当前电脑 · CCLink Studio</span>步骤 4–6</div>
+          ${renderPreviewCard(state.liveParsed)}
+          <div style="font-size:12px;color:var(--text-2)">下一步：点击右下角「测试连接」，Studio 将发送一次只读请求核验可达性、令牌与对方版本，并自动带出对方主机名。</div>
+        `,
+        footerHint: '点击「测试连接」后才会发一次只读请求',
+        primaryText: '测试连接',
+        primaryDisabled: false,
+        primaryAction: "go('s5-testing')"
+      };
+    }
+    return {
+      stepStage: 1,
+      body: `
+        <div style="display:flex;align-items:center;justify-content:space-between">
+          <span class="machine-tag"><span class="machine-badge local">当前电脑 · CCLink Studio</span>步骤 4–6</span>
+          <button type="button" class="link-btn" style="font-size:11.5px" onclick="go('n-update');setSub('n-update','manual')">改为分别填写地址和令牌 ▸</button>
+        </div>
+        ${renderPasteTextarea(state.liveText, state.liveParsed ? state.liveParsed.tone : '')}
+        ${state.liveParsed && !state.liveParsed.ok ? `
+          <div class="callout ${state.liveParsed.tone}">
+            <div class="co-title">${esc(state.liveParsed.title)}</div>
+            <div>${esc(state.liveParsed.body)}</div>
+            <div class="co-acts">
+              <button type="button" class="btn sm" onclick="state.liveText='';state.liveParsed=null;render()">清空输入框</button>
+            </div>
+          </div>
+        ` : `
+          <div class="callout" style="color:var(--text-2);font-size:11.5px">
+            <b style="color:var(--text)">等待粘贴：</b>在左侧另一台电脑拿到任意一种输出后传到本机，在上方输入框按 <span class="kbd">⌘V</span> 即可实时识别；识别通过后再测试连接与命名。
+          </div>
+        `}
+      `,
+      footerHint: '粘贴有效链接后即可测试连接',
+      primaryText: '测试连接',
+      primaryDisabled: true,
+      primaryAction: ''
+    };
+  }
+
+  /* 2. 识别成功：局域网 URL+Token 两行 */
+  if (s === 's4-lan') {
+    return {
+      stepStage: 2,
+      body: `
+        <div class="machine-tag"><span class="machine-badge local">当前电脑 · CCLink Studio</span>步骤 4 · 已识别，待测试连接</div>
+        ${renderPreviewCard({ host: '192.168.1.20:4400', kind: '局域网 · HTTP 明文', isLan: true, masked: '••••a1b2', len: 48, source: '来自终端 URL + Token 两行' })}
+        <div class="callout" style="font-size:11.5px;color:var(--text-2)">
+          点击「测试连接」将调用一次只读 <code>GET /api/peer/v1/manifest</code>，验证网络可达、令牌有效与版本兼容，并自动读取对方主机名。
+        </div>
+      `,
+      footerHint: '点「测试连接」后才会访问 192.168.1.20:4400',
+      primaryText: '测试连接',
+      primaryDisabled: false,
+      primaryAction: "go('s5-testing')"
+    };
+  }
+
+  /* 3. 识别成功：加密中转 / --json */
+  if (s === 's4-https') {
+    return {
+      stepStage: 2,
+      body: `
+        <div class="machine-tag"><span class="machine-badge local">当前电脑 · CCLink Studio</span>步骤 4 · 已识别，待测试连接</div>
+        ${renderPreviewCard({ host: 'study-mac.r.chost.dev', kind: 'HTTPS 加密', isLan: false, masked: '••••7e9c', len: 48, source: '来自 web pair --json' })}
+        <div class="callout" style="font-size:11.5px;color:var(--text-2)">
+          全程通过 TLS 加密传输（中转只转发密文，TLS 在被控电脑本地解开）。点击「测试连接」验证连通性并获取主机名。
+        </div>
+      `,
+      footerHint: '点「测试连接」后发单次只读握手',
+      primaryText: '测试连接',
+      primaryDisabled: false,
+      primaryAction: "go('s5-testing')"
+    };
+  }
+
+  /* 4. 步骤 5：正在测试连接 */
+  if (s === 's5-testing') {
+    return {
+      stepStage: 2,
+      body: `
+        <div class="machine-tag"><span class="machine-badge local">当前电脑 · CCLink Studio</span>步骤 5 · 正在测试连接</div>
+        ${renderPreviewCard({ host: '192.168.1.20:4400', kind: '局域网 · HTTP 明文', isLan: true, masked: '••••a1b2', len: 48, source: '来自终端 URL + Token 两行' })}
+        <div class="check-card">
+          <div style="font-weight:600;color:var(--text-hi);font-size:12px">正在核验对方主机（只读 /api/peer/v1/manifest，15 秒超时）…</div>
+          <div class="chk-row"><span class="ic-ok">✓</span><span>网络可达（已建立 TCP 连接）</span><span class="meta">192.168.1.20:4400</span></div>
+          <div class="chk-row"><span class="spin"></span><span style="color:var(--text-hi)">正在验证远程访问令牌与版本兼容性…</span><span class="meta">已耗时 0.3s</span></div>
+          <div class="chk-row"><span class="ic-wait">·</span><span style="color:var(--text-3)">读取主机名与设备标识（nodeId 去重检查）</span><span class="meta">等待中</span></div>
+        </div>
+      `,
+      footerHint: '尚未写入配置文件，可随时取消',
+      cancelText: '取消测试',
+      cancelAction: "go('s4-lan')",
+      primaryText: '正在测试…',
+      primaryDisabled: true,
+      extraBtn: `<button type="button" class="btn sm" onclick="go('s6-verified')">模拟测试通过 →</button>`
+    };
+  }
+
+  /* 5. 步骤 6：测试通过 → 命名并添加 */
+  if (s === 's6-verified') {
+    return {
+      stepStage: 3,
+      body: `
+        <div class="machine-tag"><span class="machine-badge local">当前电脑 · CCLink Studio</span>步骤 5–6 · 测试通过，确认名称并添加</div>
+        <div class="check-card ok">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <strong style="color:#8ce99a;font-size:12.5px">✓ 连接测试通过</strong>
+            <button type="button" class="link-btn" style="font-size:11px" onclick="go('s1-cli')">换一条链接</button>
+          </div>
+          <div class="chk-row"><span class="ic-ok">✓</span><span>网络可达</span><span class="meta">192.168.1.20:4400 · 34 ms</span></div>
+          <div class="chk-row"><span class="ic-ok">✓</span><span>远程访问令牌有效</span><span class="meta">••••a1b2</span></div>
+          <div class="chk-row"><span class="ic-ok">✓</span><span>版本兼容 · 识别到新主机</span><span class="meta">CodexHost v0.35.1 · macOS</span></div>
+        </div>
+
+        <div style="background:#191b20;border:1px solid var(--border);border-radius:7px;padding:10px 12px">
+          <div class="field-head">
+            <label for="hostNameInput">第 6 步 · 主机显示名称</label>
+            <span style="font-size:11px;color:var(--text-2)">已自动填入对方主机名 <code>Study-MacBook-Pro</code>，可按习惯修改</span>
+          </div>
+          <input
+            id="hostNameInput"
+            class="input"
+            maxlength="64"
+            value="${esc(state.hostName)}"
+            placeholder="留空默认使用 Study-MacBook-Pro"
+            oninput="state.hostName=this.value"
+          />
+          <div style="margin-top:6px;display:flex;gap:6px;align-items:center;font-size:11px;color:var(--text-3)">
+            <span>快捷命名：</span>
+            <button type="button" class="try-chip" onclick="state.hostName='书房 Mac';render()">书房 Mac</button>
+            <button type="button" class="try-chip" onclick="state.hostName='家里 Mac mini';render()">家里 Mac mini</button>
+            <button type="button" class="try-chip" onclick="state.hostName='Study-MacBook-Pro';render()">恢复原主机名</button>
+          </div>
+        </div>
+      `,
+      footerHint: '保存至本机 0600 文件并立即执行首次只读额度探测',
+      primaryText: '添加主机',
+      primaryDisabled: false,
+      primaryAction: "go('s7-added')"
+    };
+  }
+
+  /* 6. 离线报错：别的 JSON（剪贴板未同步） */
+  if (s === 'e-other-json') {
+    const sampleJson = '{\n  "name": "cclink-studio",\n  "version": "0.2.3",\n  "scripts": { "dev": "electron-vite dev" }\n}';
+    return {
+      stepStage: 1,
+      body: `
+        <div class="machine-tag"><span class="machine-badge local">当前电脑 · CCLink Studio</span>步骤 4 · 离线识别未通过</div>
+        ${renderPasteTextarea(sampleJson, 'warn')}
+        <div class="callout warn">
+          <div class="co-title">看起来你粘的是一段普通 JSON（含 name、version、scripts 字段），不是 CodexHost 登录链接</div>
+          <div>
+            <b>常见原因：</b>两台电脑的 Apple 通用剪贴板还没同步成功，粘贴出了<b>当前这台电脑剪贴板里原本复制的内容</b>（并不是另一台电脑生成的链接坏了）。
+          </div>
+          <ul class="co-list">
+            <li>请确认已把另一台电脑的登录链接通过 AirDrop、微信文件传输助手或飞书发到这台电脑，并在本机重新复制后再粘。</li>
+          </ul>
+          <div class="co-acts">
+            <button type="button" class="btn sm pri" onclick="trySample('link');go('s4-lan')">模拟重新粘入正确链接</button>
+            <button type="button" class="btn sm" onclick="go('s1-cli')">清空输入框</button>
+          </div>
+        </div>
+      `,
+      footerHint: '未发送任何网络请求',
+      primaryText: '测试连接',
+      primaryDisabled: true
+    };
+  }
+
+  /* 7. 离线报错：pair --json 截断 / 不一致 */
+  if (s === 'e-pair-json') {
+    const sub = state.sub['e-pair-json'];
+    const echo = sub === 'cut'
+      ? '{"url":"http://192.168.1.20:4400","token":"••••'
+      : '{"url":"http://192.168.1.20:4400/#token=••••1111","token":"••••2222"}';
+    return {
+      stepStage: 1,
+      body: `
+        <div class="sub-tabs">
+          <button type="button" class="sub-tab ${sub === 'cut' ? 'on' : ''}" onclick="setSub('e-pair-json','cut')">子状态 A：pair --json 复制截断</button>
+          <button type="button" class="sub-tab ${sub === 'mismatch' ? 'on' : ''}" onclick="setSub('e-pair-json','mismatch')">子状态 B：url 与 token 字段不一致</button>
+        </div>
+        ${renderPasteTextarea(echo, 'warn')}
+        ${sub === 'cut' ? `
+          <div class="callout warn">
+            <div class="co-title">看起来你粘的是被截断的 codexhost web pair --json 输出</div>
+            <div>检测到 <code>url</code> / <code>token</code> 字段，但结尾缺少引号或右括号（输入框中令牌已自动打码）。请回到被控电脑终端<b>整行复制</b>，或不加 <code>--json</code> 直接复制登录链接。</div>
+            <div class="co-acts"><button type="button" class="btn sm" onclick="go('s1-cli')">清空并重新粘贴</button></div>
+          </div>
+        ` : `
+          <div class="callout warn">
+            <div class="co-title">看起来 JSON 里的链接令牌（••••1111）与 token 字段（••••2222）不一致</div>
+            <div>可能是手动拼接了两次不同命令的输出。请回被控电脑重新整行复制单次输出。</div>
+            <div class="co-acts"><button type="button" class="btn sm" onclick="go('s1-cli')">清空并重新粘贴</button></div>
+          </div>
+        `}
+      `,
+      footerHint: '未发送任何网络请求',
+      primaryText: '测试连接',
+      primaryDisabled: true
+    };
+  }
+
+  /* 8. 离线报错：本机回环链接 */
+  if (s === 'e-local') {
+    return {
+      stepStage: 1,
+      body: `
+        <div class="machine-tag"><span class="machine-badge local">当前电脑 · CCLink Studio</span>步骤 4 · 识别为本机专用链接</div>
+        ${renderPasteTextarea('http://127.0.0.1:4400/?token=••••9a1f', 'warn')}
+        <div class="callout info">
+          <div class="co-title">看起来你粘的是本机专用登录链接（127.0.0.1:4400，带 ?token=）</div>
+          <div>这种链接是 CodexHost 启动时打印给<b>它自己所在电脑</b>浏览器用的，跨电脑访问必然被拒绝（HTTP 401）：</div>
+          <ul class="co-list">
+            <li><b>想添加当前这台电脑：</b>无需粘贴，直接点下方「改用本机一键接入」。</li>
+            <li><b>想添加另一台电脑：</b>去那台电脑终端运行 <code>codexhost web pair --lan</code>（或在「设置 → 连接设备」点「复制登录链接」），复制带 <code>#token=</code> 的链接。</li>
+          </ul>
+          <div class="co-acts">
+            <button type="button" class="btn sm pri" onclick="toast('已切换至 LocalCodexHostImportDialog（本机一键接入）')">添加这台电脑：改用本机一键接入</button>
+            <button type="button" class="btn sm" onclick="go('s1-cli')">清空并重新粘贴</button>
+          </div>
+        </div>
+      `,
+      footerHint: '已阻止向回环链接发跨机请求',
+      primaryText: '测试连接',
+      primaryDisabled: true
+    };
+  }
+
+  /* 9. 离线报错：缺令牌 / 裸令牌 / 令牌截断 / 打码文字 */
+  if (s === 'e-token') {
+    const sub = state.sub['e-token'];
+    const map = {
+      missing: {
+        echo: 'http://192.168.1.20:4400/',
+        title: '看起来你只粘了主机地址（192.168.1.20:4400），缺少 #token= 访问令牌',
+        body: '常见原因：从已登录的浏览器地址栏复制（浏览器登录后会自动把 #token= 抹掉），或终端只选了 URL 那一行漏了 Token 行。',
+        acts: `<button type="button" class="btn sm pri" onclick="go('n-update');setSub('n-update','manual')">带此地址转去分别填写</button><button type="button" class="btn sm" onclick="go('s1-cli')">清空重粘</button>`
+      },
+      bare: {
+        echo: '••••a1b2（已读入 48 位单独令牌，缺少主机地址）',
+        title: '看起来你只粘了单独的令牌（48 位），没有包含主机地址',
+        body: '你可以回对方电脑把 URL 和 Token 两行一起复制，也可以保留当前令牌直接补填主机地址（无需重粘令牌）。',
+        acts: `<button type="button" class="btn sm pri" onclick="go('n-update');setSub('n-update','manual')">保留此令牌，去补填主机地址</button><button type="button" class="btn sm" onclick="go('s1-cli')">清空重粘</button>`
+      },
+      short: {
+        echo: 'http://192.168.1.20:4400/#token=••••（仅 7 位）',
+        title: '看起来链接里的令牌被截断了（当前仅 7 位，正常至少 16 位）',
+        body: '可能是从窄终端框选复制时漏掉了换行后的下半截。请整块复制终端输出，或在 CodexHost 界面点「复制登录链接」。',
+        acts: `<button type="button" class="btn sm" onclick="go('s1-cli')">清空并重新粘贴</button>`
+      },
+      masked: {
+        echo: 'http://192.168.1.20:4400/#token=••••a1b2',
+        title: '看起来你粘的是已经打码的预览/示例文字（含 •••• 或 ...）',
+        body: '打码文字不是真实令牌。请回被控电脑重新复制原始登录链接。',
+        acts: `<button type="button" class="btn sm" onclick="go('s1-cli')">清空并重新粘贴</button>`
+      }
+    }[sub];
+    return {
+      stepStage: 1,
+      body: `
+        <div class="sub-tabs">
+          <button type="button" class="sub-tab ${sub === 'missing' ? 'on' : ''}" onclick="setSub('e-token','missing')">只有地址缺令牌</button>
+          <button type="button" class="sub-tab ${sub === 'bare' ? 'on' : ''}" onclick="setSub('e-token','bare')">只有裸令牌缺地址</button>
+          <button type="button" class="sub-tab ${sub === 'short' ? 'on' : ''}" onclick="setSub('e-token','short')">令牌截断过短</button>
+          <button type="button" class="sub-tab ${sub === 'masked' ? 'on' : ''}" onclick="setSub('e-token','masked')">粘了 •••• 打码文字</button>
+        </div>
+        ${renderPasteTextarea(map.echo, 'warn')}
+        <div class="callout warn">
+          <div class="co-title">${esc(map.title)}</div>
+          <div>${esc(map.body)}</div>
+          <div class="co-acts">${map.acts}</div>
+        </div>
+      `,
+      footerHint: '未发送任何网络请求',
+      primaryText: '测试连接',
+      primaryDisabled: true
+    };
+  }
+
+  /* 10. 离线报错：公网 HTTP / chc_ / 粘成命令 / 非法地址 / 空剪贴板 */
+  if (s === 'e-other-input') {
+    const sub = state.sub['e-other-input'];
+    const map = {
+      'public-http': {
+        tone: 'bad',
+        echo: 'http://dev-box.example.com:4400/#token=••••7e9c',
+        title: '安全拦截：看起来你粘的是公网明文 HTTP 链接（dev-box.example.com:4400）',
+        body: '公网地址必须使用 https://，否则整机控制令牌会在公网明文裸奔。请改用官方加密中转（.r.chost.dev）、Tailscale 或配置好 HTTPS 的反向代理。'
+      },
+      'client-token': {
+        tone: 'warn',
+        echo: 'chc_••••4b2e',
+        title: '看起来你粘的是 CodexHost 外部客户端令牌（chc_ 开头 / 4398 端口）',
+        body: '4398 端口仅限本机脚本委派任务，不提供远程工作空间和 AI 账号额度接口。请改用 codexhost web pair 或「设置 → 连接设备」生成的 4400 端口登录链接。'
+      },
+      'cmd-or-err': {
+        tone: 'warn',
+        echo: 'zsh: command not found: codexhost',
+        title: '看起来你粘的是终端报错信息（command not found: codexhost）',
+        body: '说明被控电脑上 npm 全局目录不在 PATH。请直接在被控电脑终端改跑：npx @codexhost/cli web pair --lan，再把打印出的链接粘回这里。'
+      },
+      'invalid-addr': {
+        tone: 'warn',
+        echo: 'http://192.168.1.20:4400/settings/devices#token=••••a1b2',
+        title: '看起来链接带有子路径（/settings/devices），请使用根地址登录链接',
+        body: '暂不支持带路径或 user:pass@ 的地址，请在 CodexHost 里点「复制登录链接」获取形如 http://192.168.1.20:4400/#token=… 的根地址链接。'
+      },
+      'empty': {
+        tone: 'warn',
+        echo: '',
+        title: '剪贴板里没有文字',
+        body: '请先去另一台电脑复制文字版登录链接（不要复制二维码截图），确认传到本机后再点粘贴。'
+      }
+    }[sub];
+    return {
+      stepStage: 1,
+      body: `
+        <div class="sub-tabs">
+          <button type="button" class="sub-tab ${sub === 'public-http' ? 'on' : ''}" onclick="setSub('e-other-input','public-http')">公网明文 HTTP</button>
+          <button type="button" class="sub-tab ${sub === 'client-token' ? 'on' : ''}" onclick="setSub('e-other-input','client-token')">chc_ 4398 令牌</button>
+          <button type="button" class="sub-tab ${sub === 'cmd-or-err' ? 'on' : ''}" onclick="setSub('e-other-input','cmd-or-err')">粘了命令/终端报错</button>
+          <button type="button" class="sub-tab ${sub === 'invalid-addr' ? 'on' : ''}" onclick="setSub('e-other-input','invalid-addr')">带路径/非法地址</button>
+          <button type="button" class="sub-tab ${sub === 'empty' ? 'on' : ''}" onclick="setSub('e-other-input','empty')">空剪贴板</button>
+        </div>
+        ${renderPasteTextarea(map.echo, map.tone)}
+        <div class="callout ${map.tone}">
+          <div class="co-title">${esc(map.title)}</div>
+          <div>${esc(map.body)}</div>
+          <div class="co-acts"><button type="button" class="btn sm" onclick="go('s1-cli')">清空输入框</button></div>
+        </div>
+      `,
+      footerHint: '未发送任何网络请求',
+      primaryText: '测试连接',
+      primaryDisabled: true
+    };
+  }
+
+  /* 11. 连接测试失败：网络不可达 / 超时 / 503 */
+  if (s === 'n-network') {
+    const sub = state.sub['n-network'];
+    return {
+      stepStage: 2,
+      body: `
+        <div class="sub-tabs">
+          <button type="button" class="sub-tab ${sub === 'lan-macos' ? 'on' : ''}" onclick="setSub('n-network','lan-macos')">局域网不可达 (macOS 权限)</button>
+          <button type="button" class="sub-tab ${sub === 'relay-down' ? 'on' : ''}" onclick="setSub('n-network','relay-down')">中转/Tailscale 不可达</button>
+          <button type="button" class="sub-tab ${sub === 'timeout' ? 'on' : ''}" onclick="setSub('n-network','timeout')">15 秒连接超时</button>
+          <button type="button" class="sub-tab ${sub === '503' ? 'on' : ''}" onclick="setSub('n-network','503')">503 正在启动</button>
+        </div>
+        ${renderPreviewCard(
+          sub === 'relay-down'
+            ? { host: 'study-mac.r.chost.dev', kind: 'HTTPS 加密', isLan: false, masked: '••••7e9c', len: 48, source: '来自 #token 登录链接' }
+            : { host: '192.168.1.20:4400', kind: '局域网 · HTTP 明文', isLan: true, masked: '••••a1b2', len: 48, source: '来自 #token 登录链接' }
+        )}
+        ${sub === 'lan-macos' ? `
+          <div class="callout bad">
+            <div class="co-title"><span>✕ 网络不可达：无法连接 192.168.1.20:4400</span><span class="pill bad">EHOSTUNREACH</span></div>
+            <ol class="co-list">
+              <li><b>检查本机 macOS「本地网络」权限：</b>系统设置 → 隐私与安全性 → 本地网络 → 开启 <b>CCLink Studio</b>（开启后若仍连不上请重启一次 Studio）。</li>
+              <li>确认两台电脑连在同一 Wi‑Fi（非访客隔离网络），且被控电脑已执行 <code>codexhost web pair --lan</code>。</li>
+              <li>检查被控电脑防火墙是否放行 <code>4400</code> 端口，或改用 Tailscale / 官方加密中转。</li>
+            </ol>
+          </div>
+        ` : sub === 'relay-down' ? `
+          <div class="callout bad">
+            <div class="co-title"><span>✕ 无法连接 study-mac.r.chost.dev</span><span class="pill bad">ECONNREFUSED</span></div>
+            <ol class="co-list">
+              <li>确认被控电脑未合盖休眠，且 <code>codexhost web</code> 正在运行。</li>
+              <li>确认加密中转或 Tailscale 在线；检查本机 VPN / 系统代理是否拦截了该域名。</li>
+            </ol>
+          </div>
+        ` : sub === 'timeout' ? `
+          <div class="callout bad">
+            <div class="co-title"><span>✕ 连接超时（15 秒未收到响应）</span><span class="pill bad">TIMEOUT</span></div>
+            <ol class="co-list">
+              <li>被控电脑可能已进入休眠，或防火墙丢弃了入站包；请唤醒被控电脑后重试。</li>
+              <li>跨路由器或企业网隔离时，建议改用 <b>官方加密中转</b> 或 <b>Tailscale</b>。</li>
+            </ol>
+          </div>
+        ` : `
+          <div class="callout warn">
+            <div class="co-title"><span>⟳ 对方 CodexHost 正在启动或重启中（HTTP 503）</span></div>
+            <div>刚开启局域网模式时对方 Web 服务会短暂重启（约 3–5 秒），请稍候点击「重试连接」。</div>
+          </div>
+        `}
+      `,
+      footerHint: '未保存任何内容',
+      primaryText: '重试连接',
+      primaryDisabled: false,
+      primaryAction: "go('s6-verified')"
+    };
+  }
+
+  /* 12. 连接测试失败：401a / 401b / 429 / 404 */
+  if (s === 'n-auth-ver') {
+    const sub = state.sub['n-auth-ver'];
+    return {
+      stepStage: 2,
+      body: `
+        <div class="sub-tabs">
+          <button type="button" class="sub-tab ${sub === '401a' ? 'on' : ''}" onclick="setSub('n-auth-ver','401a')">401a 本机令牌跨机</button>
+          <button type="button" class="sub-tab ${sub === '401b' ? 'on' : ''}" onclick="setSub('n-auth-ver','401b')">401b 远程令牌失效</button>
+          <button type="button" class="sub-tab ${sub === '429' ? 'on' : ''}" onclick="setSub('n-auth-ver','429')">429 连续失败限流</button>
+          <button type="button" class="sub-tab ${sub === '404' ? 'on' : ''}" onclick="setSub('n-auth-ver','404')">404 版本不兼容</button>
+        </div>
+        ${renderPreviewCard({ host: '192.168.1.20:4400', kind: '局域网 · HTTP 明文', isLan: true, masked: '••••a1b2', len: 48, source: '来自 #token 登录链接' })}
+        ${sub === '401a' ? `
+          <div class="callout bad">
+            <div class="co-title">✕ 网络可达，但令牌被拒绝（401）：这是本机专用令牌</div>
+            <div>对方主机返回：本机令牌仅限原始回环端口直连。请去被控电脑运行 <code>codexhost web pair --lan</code> 或在「设置 → 连接设备」复制远程登录链接。</div>
+            <div class="co-acts">
+              <button type="button" class="btn sm pri" onclick="go('s1-cli')">清除并重新粘贴</button>
+              <button type="button" class="btn sm" onclick="toast('切换至本机一键接入')">其实想连本机：一键接入</button>
+            </div>
+          </div>
+        ` : sub === '401b' ? `
+          <div class="callout bad">
+            <div class="co-title">✕ 网络可达，但远程访问令牌无效或已重新生成（401）</div>
+            <ol class="co-list">
+              <li>被控电脑可能在「设置 → 连接设备」里点过「重新生成」，旧链接已作废。</li>
+              <li>请回被控电脑重新复制最新登录链接粘贴（注：1 分钟内连续错 10 次会被限流 60 秒）。</li>
+            </ol>
+            <div class="co-acts"><button type="button" class="btn sm pri" onclick="go('s1-cli')">清除并粘贴新链接</button></div>
+          </div>
+        ` : sub === '429' ? `
+          <div class="callout warn">
+            <div class="co-title"><span>⏳ 验证失败次数过多，已被对方暂时限流（HTTP 429）</span><span class="pill warn">剩余 48 秒</span></div>
+            <div>1 分钟内失败已达 10 次。等待期间请先回被控电脑重新复制最新登录链接，倒计时结束后即可重试。</div>
+          </div>
+        ` : `
+          <div class="callout bad">
+            <div class="co-title">✕ 该地址不是 CodexHost，或版本过旧（HTTP 404 / 缺少 manifest）</div>
+            <ol class="co-list">
+              <li>请确认端口是 CodexHost Web 端口（默认 <code>4400</code>，不是外部客户端端口 <code>4398</code> 或其他开发服务）。</li>
+              <li>在被控电脑运行 <code>npm i -g @codexhost/cli@latest</code> 升级后重启 <code>codexhost web</code>。</li>
+            </ol>
+          </div>
+        `}
+      `,
+      footerHint: '未保存任何内容',
+      primaryText: sub === '429' ? '48 秒后可重试' : '重试连接',
+      primaryDisabled: sub === '429',
+      primaryAction: "go('s6-verified')"
+    };
+  }
+
+  /* 13. 重复主机：同地址 / 同 nodeId 换地址 / 命中本机回环 */
+  if (s === 'n-duplicate') {
+    const sub = state.sub['n-duplicate'];
+    return {
+      stepStage: 3,
+      body: `
+        <div class="sub-tabs">
+          <button type="button" class="sub-tab ${sub === 'same-origin' ? 'on' : ''}" onclick="setSub('n-duplicate','same-origin')">同地址已存在 (离线即识别)</button>
+          <button type="button" class="sub-tab ${sub === 'same-node' ? 'on' : ''}" onclick="setSub('n-duplicate','same-node')">换地址但同 nodeId (原地更新)</button>
+          <button type="button" class="sub-tab ${sub === 'hit-loopback' ? 'on' : ''}" onclick="setSub('n-duplicate','hit-loopback')">命中本机回环节点 (防降级)</button>
+        </div>
+        ${sub === 'same-origin' ? `
+          ${renderPreviewCard({ host: '192.168.1.20:4400', kind: '局域网 · HTTP 明文', isLan: true, masked: '••••a1b2', len: 48, source: '来自 #token 登录链接' })}
+          <div class="callout info">
+            <div class="co-title">这个地址已在主机列表中：「书房 Mac」</div>
+            <div>为避免出现重复卡片，不会新建第二张卡；点击右下角按钮将先校验新令牌，通过后原地更新「书房 Mac」。</div>
+          </div>
+        ` : sub === 'same-node' ? `
+          <div class="callout info">
+            <div class="co-title">识别为同一台电脑：已存在「书房 Mac」（设备 nodeId 相同）</div>
+            <div>本次连接通过了校验，它报告的设备标识与「书房 Mac」一致，只是从局域网换成了加密中转地址。</div>
+          </div>
+          <div class="cmp-grid">
+            <div class="cmp-box">
+              <span style="color:var(--text-3)">列表已有卡片</span>
+              <strong style="color:var(--text-hi);font-size:13px">书房 Mac</strong>
+              <code>192.168.1.20:4400</code>
+              <span class="pill warn" style="align-self:flex-start">局域网 · HTTP 明文</span>
+            </div>
+            <div class="cmp-box incoming">
+              <span style="color:#90c6ff">本次新连接（已校验通过）</span>
+              <strong style="color:var(--text-hi);font-size:13px">Study-MacBook-Pro</strong>
+              <code>study-mac.r.chost.dev</code>
+              <span class="pill ok" style="align-self:flex-start">HTTPS 加密 · ••••7e9c</span>
+            </div>
+          </div>
+        ` : `
+          <div class="callout warn">
+            <div class="co-title">这台电脑正是当前本机（已通过 127.0.0.1 回环直连接入）</div>
+            <div>本次粘贴的局域网链接指向当前这台电脑本身。「本机 CodexHost」使用回环地址直连更安全且不依赖 Wi‑Fi，建议保留现有本机直连。</div>
+          </div>
+          <div class="cmp-grid">
+            <div class="cmp-box incoming">
+              <span style="color:#71e582">已有本机直连（推荐保留）</span>
+              <strong style="color:var(--text-hi)">本机 CodexHost</strong>
+              <code>127.0.0.1:4400</code>
+            </div>
+            <div class="cmp-box">
+              <span style="color:var(--text-3)">本次粘贴</span>
+              <strong style="color:var(--text-hi)">My-Local-Mac</strong>
+              <code>192.168.1.15:4400</code>
+            </div>
+          </div>
+        `}
+      `,
+      footerHint: sub === 'hit-loopback' ? '推荐保留 127.0.0.1 本机回环连接' : '更新后保留原名称「书房 Mac」并立即刷新',
+      primaryText: sub === 'same-origin' ? '验证并更新「书房 Mac」' : sub === 'same-node' ? '更新为新地址与令牌' : '保留本机直连并关闭',
+      primaryDisabled: false,
+      primaryAction: "go('s7-added')"
+    };
+  }
+
+  /* 14. 更新已有主机 / 串机拦截 / 手动填写 / 移除 */
+  const sub = state.sub['n-update'];
+  if (sub === 'other-machine') {
+    return {
+      stepStage: 2,
+      updating: true,
+      body: `
+        <div class="sub-tabs">
+          <button type="button" class="sub-tab" onclick="setSub('n-update','update-normal')">更新连接正常态</button>
+          <button type="button" class="sub-tab on" onclick="setSub('n-update','other-machine')">串机拦截 (other-machine)</button>
+          <button type="button" class="sub-tab" onclick="setSub('n-update','manual')">手动分别填写</button>
+          <button type="button" class="sub-tab" onclick="setSub('n-update','remove')">移除主机确认弹窗</button>
+        </div>
+        <div style="font-size:12px;color:var(--text-2)">正在更新：<b>书房 Mac</b>（当前地址 <code>192.168.1.20:4400</code>）</div>
+        <div class="callout bad">
+          <div class="co-title">✕ 已拦截覆盖：这条链接属于另一台电脑「Office-Mac-mini」，不是「书房 Mac」</div>
+          <div>双方返回的设备标识（<code>nodeId</code>）不同。「书房 Mac」的原地址和令牌<b>未做任何修改</b>。</div>
+          <div class="co-acts">
+            <button type="button" class="btn sm pri" onclick="state.hostName='Office-Mac-mini';go('s6-verified')">将「Office-Mac-mini」作为新主机添加</button>
+            <button type="button" class="btn sm" onclick="setSub('n-update','update-normal')">重新粘贴「书房 Mac」的链接</button>
+          </div>
+        </div>
+      `,
+      footerHint: '原主机配置受保护未修改',
+      primaryText: '验证并更新',
+      primaryDisabled: true
+    };
+  }
+  if (sub === 'manual') {
+    return {
+      stepStage: 1,
+      body: `
+        <div class="sub-tabs">
+          <button type="button" class="sub-tab" onclick="setSub('n-update','update-normal')">更新连接正常态</button>
+          <button type="button" class="sub-tab" onclick="setSub('n-update','other-machine')">串机拦截 (other-machine)</button>
+          <button type="button" class="sub-tab on" onclick="setSub('n-update','manual')">手动分别填写</button>
+          <button type="button" class="sub-tab" onclick="setSub('n-update','remove')">移除主机确认弹窗</button>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <span class="machine-tag"><span class="machine-badge local">手动兜底</span>分别填写主机地址和远程访问令牌</span>
+          <button type="button" class="link-btn" style="font-size:11.5px" onclick="go('s1-cli')">← 回到粘贴整条链接</button>
+        </div>
+        <div>
+          <div class="field-head"><label>主机地址（不含路径与 #token）</label></div>
+          <input class="input" style="font-family:var(--mono);font-size:12px" value="http://192.168.1.20:4400" placeholder="http://192.168.1.20:4400 或 https://名称.r.chost.dev" />
+        </div>
+        <div>
+          <div class="field-head">
+            <label>远程访问令牌</label>
+            <button type="button" class="btn xs" onclick="toast('主进程已从剪贴板读入令牌 ••••a1b2')">从剪贴板读入令牌</button>
+          </div>
+          <input class="input" type="password" value="••••••••••••••••" placeholder="按 ⌘V 或点右上角按钮读入，明文不留存界面" />
+          <div style="margin-top:5px;font-size:11.5px;color:#8ce99a">✓ 已识别 192.168.1.20:4400 · 局域网 · HTTP 明文 · 令牌 ••••a1b2（48 位）</div>
+        </div>
+      `,
+      footerHint: '校验规则与粘贴模式完全一致',
+      primaryText: '测试连接',
+      primaryDisabled: false,
+      primaryAction: "go('s6-verified')"
+    };
+  }
+  /* update-normal */
+  return {
+    stepStage: 2,
+    updating: true,
+    body: `
+      <div class="sub-tabs">
+        <button type="button" class="sub-tab on" onclick="setSub('n-update','update-normal')">更新连接正常态</button>
+        <button type="button" class="sub-tab" onclick="setSub('n-update','other-machine')">串机拦截 (other-machine)</button>
+        <button type="button" class="sub-tab" onclick="setSub('n-update','manual')">手动分别填写</button>
+        <button type="button" class="sub-tab" onclick="setSub('n-update','remove')">移除主机确认弹窗</button>
+      </div>
+      <div class="callout" style="font-size:12px;color:var(--text-2)">
+        当前主机：<b style="color:var(--text-hi)">书房 Mac</b>（原地址 <code>192.168.1.20:4400</code>）。粘贴这台电脑最新的登录链接，<b>先校验通过才会替换</b>；若失败或误粘其他电脑链接，原配置保持不变。
+      </div>
+      ${renderPreviewCard({ host: 'study-mac.r.chost.dev', kind: 'HTTPS 加密', isLan: false, masked: '••••7e9c', len: 48, source: '来自 #token 登录链接' })}
+    `,
+    footerHint: '验证通过且确认属于同一台电脑后原子覆盖',
+    primaryText: '测试并更新连接',
+    primaryDisabled: false,
+    primaryAction: "go('s7-added')"
+  };
+}
+
+function renderModal() {
+  if (state.screen === 's7-added') return '';
+
+  /* 移除确认弹窗独立紧凑样式 */
+  if (state.screen === 'n-update' && state.sub['n-update'] === 'remove') {
+    return `
+      <div class="overlay">
+        <div class="dialog compact" role="dialog" aria-modal="true">
+          <div class="dlg-hd">
+            <div class="dlg-title"><h3>移除主机「书房 Mac」？</h3></div>
+            <button type="button" class="btn xs ghost" onclick="setSub('n-update','update-normal')"><svg class="ic"><use href="#ic-x"/></svg></button>
+          </div>
+          <div style="padding:14px 16px;display:flex;flex-direction:column;gap:10px">
+            <div class="sub-tabs">
+              <button type="button" class="sub-tab" onclick="setSub('n-update','update-normal')">← 切回更新连接</button>
+              <button type="button" class="sub-tab on">移除主机确认弹窗</button>
+            </div>
+            <ul style="margin:0;padding-left:18px;font-size:12.5px;line-height:1.65;color:var(--text)">
+              <li>将立即删除 Studio 本机保存的该电脑地址和远程访问令牌（<code>0600</code> 文件记录），不会停止或修改那台电脑上的 CodexHost。</li>
+              <li><b style="color:#ffd89b">移除不会吊销该令牌。</b>远程令牌由所有已连接设备共用且不过期；若要彻底收回访问权限，请到「书房 Mac」的 CodexHost <b>设置 → 连接设备 → 重新生成</b>（手机等其他已连设备届时也需重新登录）。</li>
+            </ul>
+          </div>
+          <div class="dlg-ft">
+            <span class="ft-hint">仅移除 Studio 本机记录</span>
+            <div class="ft-btns">
+              <button type="button" class="btn" onclick="go('s7-added')">取消</button>
+              <button type="button" class="btn bad" onclick="toast('已删除本机保存的连接记录');go('s1-cli')">确认移除</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  const right = renderRightColumn();
+  const updating = Boolean(right.updating);
+  if (updating && state.prepTab === 'cli' && state.screen === 'n-update') {
+    /* 更新模式左栏同样可切换，保持用户当前选择 */
+  }
+  const st1 = right.stepStage > 1 ? 'done' : 'active';
+  const st2 = right.stepStage > 2 ? 'done' : right.stepStage === 2 ? 'active' : '';
+  const st3 = right.stepStage === 3 ? 'active' : '';
+
+  return `
+    <div class="overlay">
+      <div class="dialog ${state.hideGuide ? 'compact' : ''}" role="dialog" aria-modal="true">
+        <div class="dlg-hd">
+          <div class="dlg-title">
+            <h3>${updating ? '更新连接 · 书房 Mac' : '添加主机'}</h3>
+            ${!updating ? `
+              <div class="src-tabs" role="tablist">
+                <button type="button" class="src-tab on">CodexHost</button>
+                <button type="button" class="src-tab" disabled title="后续切片提供">CCLink</button>
+                <button type="button" class="src-tab" disabled title="后续切片提供">SSH / frp</button>
+              </div>
+            ` : ''}
+          </div>
+          <div style="display:flex;align-items:center;gap:6px">
+            <button type="button" class="btn xs ghost" onclick="state.hideGuide=!state.hideGuide;render()">
+              ${state.hideGuide ? '展开被控端准备步骤' : '收起左侧引导'}
+            </button>
+            <button type="button" class="btn xs ghost" onclick="go('s7-added')" title="关闭 (Esc)">
+              <svg class="ic"><use href="#ic-x"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="step-strip">
+          <div class="st-item ${st1}">
+            <span class="st-num">${st1 === 'done' ? '✓' : '1'}</span>
+            <span>被控电脑：安装启动并复制链接</span>
+          </div>
+          <div class="st-item ${st2}">
+            <span class="st-num">${st2 === 'done' ? '✓' : '2'}</span>
+            <span>当前电脑：粘贴识别并测试连接</span>
+          </div>
+          <div class="st-item ${st3}">
+            <span class="st-num">3</span>
+            <span>确认主机名称并完成添加</span>
+          </div>
+        </div>
+
+        ${!updating ? `
+          <div class="local-strip">
+            <span>检测到<b>当前这台电脑</b>也在运行 CodexHost（<code>127.0.0.1:4400</code>）— 连本机无需复制链接</span>
+            <button type="button" class="link-btn" style="font-size:11.5px;font-weight:600" onclick="toast('切换至本机一键接入确认框')">一键接入本机 →</button>
+          </div>
+        ` : ''}
+
+        <div class="dlg-cols ${state.hideGuide ? 'single' : ''}">
+          ${renderLeftColumn(updating)}
+          <div class="col-local">
+            ${right.body}
+          </div>
+        </div>
+
+        <div class="dlg-ft">
+          <span class="ft-hint">${esc(right.footerHint || '')}</span>
+          <div class="ft-btns">
+            ${right.extraBtn || ''}
+            <button type="button" class="btn" onclick="${right.cancelAction || "go('s7-added')"}">${esc(right.cancelText || '取消')}</button>
+            <button
+              type="button"
+              class="btn pri"
+              ${right.primaryDisabled ? 'disabled' : ''}
+              onclick="${right.primaryAction || ''}"
+            >${esc(right.primaryText)}</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function render() {
+  renderSwitcher();
+  document.getElementById('app').innerHTML = renderHostsBackground() + renderModal();
+}
+
+(function initFromQuery() {
+  try {
+    const q = new URLSearchParams(location.search).get('screen');
+    if (q) {
+      for (const g of GROUPS) {
+        for (const it of g.items) if (it.id === q) state.screen = q;
+      }
+    }
+  } catch (_) {}
+  render();
+})();
+</script>
+</body>
+</html>

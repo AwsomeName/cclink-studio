@@ -139,6 +139,7 @@ import { registerWebSearchIpc } from '../web-search/web-search-ipc'
 import { CodexHostConnectionStore } from '../codexhost/codexhost-connection-store'
 import { CodexHostSlotAdapter } from '../codexhost/codexhost-slot-adapter'
 import { CodexHostRemoteProvider } from '../codexhost/codexhost-remote-provider'
+import { convertRemoteStep } from '../cad/remote-step-conversion'
 import { registerCodexHostWorkspaceIpc } from '../codexhost/codexhost-workspace-ipc'
 import { CodexHostSessionService } from '../codexhost/codexhost-session-service'
 import { CodexHostSessionStore } from '../codexhost/codexhost-session-store'
@@ -443,6 +444,8 @@ export async function bootstrapMainProcessServices(
     runtime.codexHostRemoteProvider = new CodexHostRemoteProvider({
       connections: codexHostConnections,
       studioScopeThread: (ref) => codexHostSessions.studioScopeThread(ref),
+      convertStep: (bytes, fileName) =>
+        convertRemoteStep(runtime.cadConversionService, bytes, fileName),
     })
     const quota = new LocalClaudeQuotaStore(app.getPath('userData'))
     runtime.localClaudeQuota = quota
