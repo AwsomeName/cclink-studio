@@ -13,6 +13,7 @@ import { ActiveDeviceManager } from '../android/active-device-manager'
 import { PhysicalDeviceManager } from '../android/physical-device-manager'
 import { ScrcpyBridge } from '../android/scrcpy-bridge'
 import { createMainWindow } from './main-window'
+import { installRendererHangMonitor } from '../diagnostics/renderer-hang-monitor'
 import { resolveMainRendererEntryUrl } from './main-window'
 import {
   createTrustedRendererGuard,
@@ -49,6 +50,7 @@ export function createWindowRuntime(
     rendererHtmlPath: options.rendererHtmlPath,
     appZoomLevel: runtime.settingsService?.getAll().appZoomLevel ?? 0,
   })
+  installRendererHangMonitor(runtime.mainWindow)
   runtime.trustedRendererGuard = createTrustedRendererGuard(
     runtime.mainWindow,
     resolveMainRendererEntryUrl({

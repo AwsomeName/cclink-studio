@@ -13,6 +13,14 @@ import {
   setWorkspaceStatePath,
 } from '../utils/workspace-state'
 import {
+  beginWorkspaceSwitchTrace,
+  endWorkspaceSwitchTrace,
+  traceSwitchStep,
+  traceSwitchSyncStep,
+  traceSwitchPaint,
+  WorkspaceSwitchStepTimeoutError,
+} from '../utils/workspace-switch-trace'
+import {
   applyWorkspaceRuntimeTransition,
   beginWorkspaceRuntimeTransition,
   isWorkspaceRuntimeTransitionCurrent,
@@ -467,6 +475,25 @@ async function recoverRestoredWorkspace(path: string) {
   }
 }
 
+/** 切换收尾：恢复未完成的文件移动、等界面首帧，再结束这次切换轨迹。 */
+async function finishWorkspaceSwitchTrace(
+  switchId: string,
+  restoredPath: string | null,
+  outcome: 'succeeded' | 'failed' | 'cancelled',
+  detail?: string,
+): Promise<void> {
+  try {
+    if (restoredPath) {
+      await traceSwitchStep('恢复未完成的文件移动', () => recoverRestoredWorkspace(restoredPath), {
+        timeoutMs: null,
+      })
+    }
+    if (outcome === 'succeeded') traceSwitchPaint()
+  } finally {
+    endWorkspaceSwitchTrace(switchId, outcome, detail)
+  }
+}
+
 export function fileTreeRelocationProjection(workspacePath: string, expandTarget?: string) {
   let parents = new Set<string>()
   return {
@@ -637,6 +664,9 @@ export const useFsStore = create<FsState>((set, get) => ({
     if (get().picking || get().loading || get().switchingPath) return false
     const generation = beginWorkspaceRuntimeTransition()
     let restoredPath: string | null = null
+    let pickerSwitchId: string | null = null
+    let pickerOutcome: 'succeeded' | 'failed' | 'cancelled' = 'cancelled'
+    let pickerDetail: string | undefined
     set({ picking: true, error: null, operationError: null })
     try {
       const result = await window.cclinkStudio.dialog.showOpenDialog({
@@ -655,22 +685,24 @@ export const useFsStore = create<FsState>((set, get) => ({
         return false
       }
       set({ switchingPath: path })
+      pickerSwitchId = beginWorkspaceSwitchTrace('从选择器打开项目', path)
       const transition = await prepareWorkspaceRuntimeTransition(localWorkspaceRef(path), {
         generation,
       })
       if (!isWorkspaceRuntimeTransitionCurrent(generation)) return false
       set({ loading: true })
-      const prepared = await prepareWorkspaceTree(
-        path,
-        transition.snapshot?.sections.fileTree,
-        get(),
+      const prepared = await traceSwitchStep('读取目标项目文件树', () =>
+        prepareWorkspaceTree(path, transition.snapshot?.sections.fileTree, get()),
       )
       if (!isWorkspaceRuntimeTransitionCurrent(generation)) return false
       const applied = await applyWorkspaceRuntimeTransition(transition, {
         commitProjection: () => commitPreparedWorkspaceTree(prepared, set),
       })
       if (applied) {
-        await finishPreparedWorkspaceTree(prepared, get, set)
+        await traceSwitchStep('展开目标项目目录', () =>
+          finishPreparedWorkspaceTree(prepared, get, set),
+        )
+        pickerOutcome = 'succeeded'
         restoredPath = prepared.path
         useOpenProjectsStore.getState().addProject(path)
         const recentWorkspacePaths = get().recentWorkspacePaths
@@ -689,11 +721,17 @@ export const useFsStore = create<FsState>((set, get) => ({
       }
     } catch (err) {
       console.error('[FsStore] 打开所选项目失败:', err)
+      pickerOutcome = 'failed'
+      pickerDetail = describeError(err)
       set({ error: describeError(err) })
       return false
     } finally {
       set({ loading: false, picking: false, switchingPath: null })
-      if (restoredPath) await recoverRestoredWorkspace(restoredPath)
+      if (pickerSwitchId) {
+        await finishWorkspaceSwitchTrace(pickerSwitchId, restoredPath, pickerOutcome, pickerDetail)
+      } else if (restoredPath) {
+        await recoverRestoredWorkspace(restoredPath)
+      }
     }
   },
 
@@ -710,21 +748,29 @@ export const useFsStore = create<FsState>((set, get) => ({
     }
 
     let restoredPath: string | null = null
+    let outcome: 'succeeded' | 'failed' | 'cancelled' = 'cancelled'
+    let outcomeDetail: string | undefined
+    const switchId = beginWorkspaceSwitchTrace('切换本地项目', path)
     set({ switchingPath: path, error: null, operationError: null })
     try {
       const generation = beginWorkspaceRuntimeTransition()
-      const resolution = await window.cclinkStudio.workspaceState
-        .resolveLocalWorkspace(path)
-        .catch((error: unknown) => ({
+      const resolution = await traceSwitchStep('确认项目目录', () =>
+        window.cclinkStudio.workspaceState.resolveLocalWorkspace(path),
+      ).catch((error: unknown) => {
+        if (error instanceof WorkspaceSwitchStepTimeoutError) throw error
+        return {
           valid: false as const,
           workspacePath: null,
           error: describeError(error),
-        }))
+        }
+      })
       const resolvedPath = resolution.valid ? resolution.workspacePath : null
       if (!resolvedPath || !isWorkspaceRuntimeTransitionCurrent(generation)) {
         if (!resolvedPath) {
           const resolutionError = 'error' in resolution ? resolution.error : undefined
           const missing = /ENOENT|ENOTDIR|no such file|not a directory/i.test(resolutionError ?? '')
+          outcome = 'failed'
+          outcomeDetail = resolutionError
           console.warn('[FsStore] 打开最近项目失败，保留项目条目', {
             path,
             error: resolutionError,
@@ -742,10 +788,8 @@ export const useFsStore = create<FsState>((set, get) => ({
       })
       if (!isWorkspaceRuntimeTransitionCurrent(generation)) return false
       set({ loading: true })
-      const prepared = await prepareWorkspaceTree(
-        resolvedPath,
-        transition.snapshot?.sections.fileTree,
-        get(),
+      const prepared = await traceSwitchStep('读取目标项目文件树', () =>
+        prepareWorkspaceTree(resolvedPath, transition.snapshot?.sections.fileTree, get()),
       )
       if (!isWorkspaceRuntimeTransitionCurrent(generation)) return false
       if (
@@ -758,20 +802,29 @@ export const useFsStore = create<FsState>((set, get) => ({
         })
         return false
       }
-      await finishPreparedWorkspaceTree(prepared, get, set)
+      await traceSwitchStep('展开目标项目目录', () =>
+        finishPreparedWorkspaceTree(prepared, get, set),
+      )
       restoredPath = prepared.path
-      useOpenProjectsStore.getState().addProject(resolvedPath)
+      traceSwitchSyncStep('加入项目条', () =>
+        useOpenProjectsStore.getState().addProject(resolvedPath),
+      )
       const recentWorkspacePaths = get().recentWorkspacePaths
       saveRecentWorkspaceFallback(recentWorkspacePaths)
-      await window.cclinkStudio.settings.set({ recentWorkspacePaths }).catch(() => {})
+      await traceSwitchStep('保存最近项目', () =>
+        window.cclinkStudio.settings.set({ recentWorkspacePaths }),
+      ).catch(() => {})
+      outcome = 'succeeded'
       return true
     } catch (err) {
       console.error('[FsStore] 打开最近项目失败:', { path, error: err })
+      outcome = 'failed'
+      outcomeDetail = describeError(err)
       set({ error: describeError(err) })
       return false
     } finally {
       if (get().switchingPath === path) set({ loading: false, switchingPath: null })
-      if (restoredPath) await recoverRestoredWorkspace(restoredPath)
+      await finishWorkspaceSwitchTrace(switchId, restoredPath, outcome, outcomeDetail)
     }
   },
 
@@ -785,6 +838,9 @@ export const useFsStore = create<FsState>((set, get) => ({
     }
 
     const switchingToken = currentPath ?? workspaceRefKey(activeWorkspaceRef) ?? 'remote-workspace'
+    const closeSwitchId = beginWorkspaceSwitchTrace('关闭当前项目', switchingToken)
+    let closeOutcome: 'succeeded' | 'failed' | 'cancelled' = 'cancelled'
+    let closeDetail: string | undefined
     set({ loading: true, switchingPath: switchingToken, error: null, operationError: null })
     if (currentPath) {
       saveFsPanelState(
@@ -823,17 +879,21 @@ export const useFsStore = create<FsState>((set, get) => ({
         null,
       )
       saveRecentWorkspaceFallback(get().recentWorkspacePaths)
-      await window.cclinkStudio.settings
-        .set({
+      await traceSwitchStep('保存最近项目', () =>
+        window.cclinkStudio.settings.set({
           recentWorkspacePaths: get().recentWorkspacePaths,
-        })
-        .catch(() => {})
+        }),
+      ).catch(() => {})
+      closeOutcome = 'succeeded'
     } catch (err) {
+      closeOutcome = 'failed'
+      closeDetail = describeError(err)
       set({ loading: false, error: describeError(err) })
     } finally {
       if (get().switchingPath === switchingToken) {
         set({ loading: false, switchingPath: null })
       }
+      await finishWorkspaceSwitchTrace(closeSwitchId, null, closeOutcome, closeDetail)
     }
   },
 

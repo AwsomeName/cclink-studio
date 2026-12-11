@@ -24,12 +24,18 @@ import { cancelActivePanelResize } from './panel-layout-drag-lifecycle'
 import { persistEditorDrafts } from '../stores/editor-store'
 import { flushMarkdownAutosaves } from '../features/markdown/markdown-autosave'
 import { useToastStore } from '../components/common/Toast'
+import {
+  traceSwitchStep,
+  traceSwitchSyncStep,
+  WorkspaceSwitchStepTimeoutError,
+} from './workspace-switch-trace'
 
-async function protectEditorDraftsBeforeSwitch(): Promise<void> {
-  await flushMarkdownAutosaves()
+async function protectEditorDraftsBeforeSwitch(label: string): Promise<void> {
+  await traceSwitchStep(`保存 Markdown 自动保存（${label}）`, () => flushMarkdownAutosaves())
   try {
-    await persistEditorDrafts()
+    await traceSwitchStep(`保存编辑器草稿（${label}）`, () => persistEditorDrafts())
   } catch (error) {
+    if (error instanceof WorkspaceSwitchStepTimeoutError) throw error
     const reason = error instanceof Error ? error.message : String(error)
     const message = `草稿未能保存，已保留当前工作空间。请重试保留草稿或先保存文件：${reason}`
     useToastStore.getState().show(message, 'error')
@@ -193,21 +199,31 @@ export async function prepareWorkspaceRuntimeTransition(
   if (options.persistCurrent !== false && key !== currentKey) {
     // Markdown 滚动位置在组件内防抖；项目切换前必须先采样 DOM，
     // 再由统一 WorkspaceState 所有者持久化出站快照。
-    flushMountedMarkdownViewStates()
-    await protectEditorDraftsBeforeSwitch()
+    traceSwitchSyncStep('采样 Markdown 视图状态', () => flushMountedMarkdownViewStates())
+    await protectEditorDraftsBeforeSwitch('切换前')
     // Optional view snapshots may degrade; editor content is guarded separately above.
-    const layout = isWorkspaceRuntimeTransitionCurrent(generation) ? captureWorkspaceLayout() : null
-    await Promise.all([
-      persistRuntimeSections(currentKey, currentRef),
-      ...(layout ? [persistCapturedWorkspaceLayout(layout).catch(() => {})] : []),
-    ])
+    const layout = isWorkspaceRuntimeTransitionCurrent(generation)
+      ? traceSwitchSyncStep('采样当前布局', () => captureWorkspaceLayout())
+      : null
+    await traceSwitchStep('保存当前项目现场', () =>
+      Promise.all([
+        persistRuntimeSections(currentKey, currentRef),
+        ...(layout ? [persistCapturedWorkspaceLayout(layout).catch(() => {})] : []),
+      ]),
+    )
   }
 
   // A 离开前最后一次调整可能仍在写入；快速切回时必须先等待目标 layout，再读取磁盘快照。
   const ownerKey = getWorkspaceStateOwnerKey()
   // 同工作空间重开不 hydrate layout，继续保留内存值，无需等待其未使用的磁盘布局。
-  if (key !== currentKey) await flushPendingWorkspaceSectionWrites('layout', key, ownerKey)
-  const snapshot = await window.cclinkStudio.workspaceState.get(key, ownerKey)
+  if (key !== currentKey) {
+    await traceSwitchStep('等待目标项目布局写入', () =>
+      flushPendingWorkspaceSectionWrites('layout', key, ownerKey),
+    )
+  }
+  const snapshot = await traceSwitchStep('读取目标项目快照', () =>
+    window.cclinkStudio.workspaceState.get(key, ownerKey),
+  )
 
   return { ref, key, snapshot, generation, outgoingOwnership }
 }
@@ -217,19 +233,43 @@ export async function applyWorkspaceRuntimeTransition(
   options: { hydrate?: boolean; flush?: boolean; commitProjection?: () => void } = {},
 ): Promise<boolean> {
   if (!isWorkspaceRuntimeTransitionCurrent(transition.generation)) return false
-  const [, terminalSessions] = await Promise.all([
-    waitForOptionalRuntime(
-      'Browser',
-      bindBrowserRuntimeToWorkspace(transition.key, transition.snapshot),
-    ),
-    waitForOptionalRuntime('Terminal', readTerminalRuntimeStatuses()),
-  ])
+  const [, terminalSessions] = await traceSwitchStep(
+    '同步浏览器与终端',
+    () =>
+      Promise.all([
+        waitForOptionalRuntime(
+          'Browser',
+          bindBrowserRuntimeToWorkspace(transition.key, transition.snapshot),
+        ),
+        waitForOptionalRuntime('Terminal', readTerminalRuntimeStatuses()),
+      ]),
+    // 两项各自已有 1.5 秒兜底。
+    { timeoutMs: null },
+  )
   if (!isWorkspaceRuntimeTransitionCurrent(transition.generation)) return false
   const activeLocalPath = transition.ref.kind === 'local' ? transition.ref.path : null
-  const activeResult =
-    transition.ref.kind === 'remote'
-      ? await window.cclinkStudio.workspaceState.setActiveLocalWorkspace(null, 'remote')
-      : await window.cclinkStudio.workspaceState.setActiveLocalWorkspace(activeLocalPath)
+  let activeResult: Awaited<
+    ReturnType<typeof window.cclinkStudio.workspaceState.setActiveLocalWorkspace>
+  >
+  try {
+    activeResult = await traceSwitchStep('主进程提交当前项目', () =>
+      transition.ref.kind === 'remote'
+        ? window.cclinkStudio.workspaceState.setActiveLocalWorkspace(null, 'remote')
+        : window.cclinkStudio.workspaceState.setActiveLocalWorkspace(activeLocalPath),
+    )
+  } catch (error) {
+    if (error instanceof WorkspaceSwitchStepTimeoutError) {
+      // 主进程稍后仍可能完成提交；排队一次恢复原项目，保证主进程最终与界面一致。
+      const previous = useWorkspaceStore.getState().activeWorkspaceRef
+      void window.cclinkStudio.workspaceState
+        .setActiveLocalWorkspace(
+          previous.kind === 'local' ? previous.path : null,
+          previous.kind === 'remote' ? 'remote' : 'selection',
+        )
+        .catch(() => undefined)
+    }
+    throw error
+  }
   if (!activeResult.success || !isWorkspaceRuntimeTransitionCurrent(transition.generation)) {
     console.warn('[WorkspaceTransition] 主进程工作空间提交失败:', activeResult.error)
     return false
@@ -237,7 +277,7 @@ export async function applyWorkspaceRuntimeTransition(
   // Include edits made while the target workspace and its optional runtimes were loading.
   if (transition.key !== getWorkspaceStateKey()) {
     try {
-      await protectEditorDraftsBeforeSwitch()
+      await protectEditorDraftsBeforeSwitch('提交前')
     } catch (error) {
       const previous = useWorkspaceStore.getState().activeWorkspaceRef
       if (isWorkspaceRuntimeTransitionCurrent(transition.generation)) {
@@ -284,17 +324,35 @@ export async function applyWorkspaceRuntimeTransition(
   cancelActivePanelResize()
   // 同工作空间重开时，内存布局可能比读取的磁盘快照更新；保持用户最新布局，避免迟到写回旧宽度。
   const restoreLayout = transition.key !== getWorkspaceStateKey()
-  options.commitProjection?.()
-  useWorkspaceStore.getState().commitActiveWorkspace(transition.ref)
+  if (options.commitProjection) traceSwitchSyncStep('应用文件树', options.commitProjection)
+  traceSwitchSyncStep('切换当前项目', () =>
+    useWorkspaceStore.getState().commitActiveWorkspace(transition.ref),
+  )
 
   if (options.hydrate !== false) {
     hydrateRuntimeSections(transition.snapshot, transition.ref, { restoreLayout })
-    if (terminalSessions) applyTerminalRuntimeStatuses(terminalSessions, transition.key)
-    void reconcileAgentRuntimeStatuses(transition.key)
+    if (terminalSessions) {
+      traceSwitchSyncStep('恢复终端状态', () =>
+        applyTerminalRuntimeStatuses(terminalSessions, transition.key),
+      )
+    }
+    void traceSwitchStep(
+      '核对 Agent 运行状态',
+      () => reconcileAgentRuntimeStatuses(transition.key),
+      {
+        timeoutMs: null,
+      },
+    )
   }
 
   if (options.flush !== false) {
-    void persistRuntimeSections(transition.key, transition.ref)
+    void traceSwitchStep(
+      '保存目标项目现场',
+      () => persistRuntimeSections(transition.key, transition.ref),
+      {
+        timeoutMs: null,
+      },
+    )
   }
   return true
 }

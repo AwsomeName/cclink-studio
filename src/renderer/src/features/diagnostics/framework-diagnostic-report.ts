@@ -2,6 +2,7 @@ import type { WorkspaceStateDiagnostics } from '@shared/ipc/workspace-state'
 import type { BrowserRuntimeDiagnosticSummary } from '@shared/ipc/browser'
 import { sanitizeDiagnosticText, type DiagnosticLogSnapshot } from '@shared/diagnostics'
 import { workspaceRefKey } from '@shared/workspace-ref'
+import { formatWorkspaceSwitchTraceReport } from '@shared/workspace-switch-trace'
 import { APP_VERSION } from '../../app-metadata'
 import { GIT_SYNC_DIAGNOSTIC_TITLE, collectGitSyncDiagnostic } from './git-sync-diagnostic-report'
 import { collectCodexDiagnostic } from './codex-diagnostic-report'
@@ -30,6 +31,9 @@ interface DiagnosticSection {
 
 const MAX_SECTION_LENGTH = 100_000
 const MAX_LOG_ENTRIES = 200
+/** 单个章节的采集上限：某个后台服务卡住时，其余章节仍能复制出来。 */
+export const DIAGNOSTIC_SECTION_TIMEOUT_MS = 8_000
+export const SWITCH_TRACE_SECTION_TITLE = '项目切换与卡顿记录'
 
 /**
  * 采集工作台框架诊断。这里故意不读取 Agent store、会话正文、思考过程或工具结果；
@@ -46,6 +50,7 @@ export async function collectFrameworkDiagnosticReport(): Promise<string> {
     codexSection,
     androidSection,
     gitSyncSection,
+    switchTraceSection,
   ] = await Promise.all([
     collectSection('工作台状态文件', async () =>
       formatFrameworkWorkspaceDiagnostics(await window.cclinkStudio.workspaceState.diagnostics()),
@@ -83,6 +88,10 @@ export async function collectFrameworkDiagnosticReport(): Promise<string> {
     collectSection('本机 Codex 启动诊断', collectCodexDiagnostic),
     collectSection('Android 真机连接', collectAndroidDiagnostic),
     collectSection(GIT_SYNC_DIAGNOSTIC_TITLE, () => collectGitSyncDiagnostic()),
+    collectSection(SWITCH_TRACE_SECTION_TITLE, async () => {
+      const report = await window.cclinkStudio.diagnostics.getSwitchTrace()
+      return report ? formatWorkspaceSwitchTraceReport(report) : '- 当前版本主进程未提供切换轨迹'
+    }),
   ])
 
   const runtimeSection = collectSyncSection('当前工作台运行状态', formatRuntimeState)
@@ -111,6 +120,7 @@ export async function collectFrameworkDiagnosticReport(): Promise<string> {
 
   const sections = [
     runtimeSection,
+    switchTraceSection,
     workspaceSection,
     credentialSection,
     codexSection,
@@ -350,11 +360,25 @@ function isAgentRuntimeLog(message: string): boolean {
 async function collectSection(
   title: string,
   collect: () => Promise<string>,
+  timeoutMs = DIAGNOSTIC_SECTION_TIMEOUT_MS,
 ): Promise<DiagnosticSection> {
+  let timer: ReturnType<typeof setTimeout> | null = null
   try {
-    return { title, body: await collect() }
+    const body = await Promise.race([
+      collect(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () =>
+            reject(new Error(`超过 ${Math.round(timeoutMs / 1000)} 秒未返回，可能是后台服务卡住`)),
+          timeoutMs,
+        )
+      }),
+    ])
+    return { title, body }
   } catch (error) {
     return { title, body: `- 采集失败：${formatCollectionError(error)}` }
+  } finally {
+    if (timer) clearTimeout(timer)
   }
 }
 

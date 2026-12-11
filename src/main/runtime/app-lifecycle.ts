@@ -5,6 +5,8 @@ export function configureAppCommandLine(app: App): void {
   app.commandLine.appendSwitch('remote-debugging-port', '0')
   // 屏蔽自动化检测标记，让内嵌浏览器更像真实 Chrome。
   app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled')
+  // 配合主窗口 Document-Policy，界面无响应时可以采集 JS 调用栈写入诊断。
+  app.commandLine.appendSwitch('enable-features', 'DocumentPolicyIncludeJSCallStacksInCrashReports')
 }
 
 /** 获取单实例锁；如果已有实例在运行，当前进程会退出。 */

@@ -21,6 +21,7 @@ import {
 } from './browser/browser-http-auth-child'
 import { parseTerminalBrowserOpenUrl } from './terminal/terminal-browser-launcher'
 import { installMainDiagnosticCapture } from './diagnostics/main-diagnostic-log'
+import { initWorkspaceSwitchTrace } from './diagnostics/workspace-switch-trace-store'
 import { networkProxyController } from './network/network-proxy'
 import { installMediaPermissionPolicy } from './security/media-permission-policy'
 
@@ -76,6 +77,7 @@ function startMainApplication(): void {
   ])
   configureFixedUserDataPath(app, resolveMainUserDataOverride(app.isPackaged))
   if (!ensureSingleInstance(app)) return
+  initWorkspaceSwitchTrace({ userDataPath: app.getPath('userData'), appVersion: app.getVersion() })
   configureAppCommandLine(app)
   registerProcessErrorHandlers()
   networkProxyController.installSessionTracking(app)

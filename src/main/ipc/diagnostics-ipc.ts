@@ -2,6 +2,7 @@ import { diagnosticsIpc } from '../../shared/ipc/diagnostics'
 import { getMainDiagnosticLogSnapshot } from '../diagnostics/main-diagnostic-log'
 import { registerTrustedIpcContract, type TrustedRendererGuard } from './trusted-renderer-guard'
 import { probeCodexRuntime } from '../agent/codex-runtime-diagnostics'
+import { getWorkspaceSwitchTrace } from '../diagnostics/workspace-switch-trace-store'
 
 export function registerDiagnosticsIpc(
   trustedRendererGuard: TrustedRendererGuard,
@@ -23,6 +24,16 @@ export function registerDiagnosticsIpc(
     } catch {
       return { ...snapshot, codexHost: ['CodexHost 状态暂不可用'] }
     }
+  })
+  registerTrustedIpcContract(
+    diagnosticsIpc.recordSwitchTrace,
+    trustedRendererGuard,
+    (_e, input) => {
+      getWorkspaceSwitchTrace()?.record('renderer', input)
+    },
+  )
+  registerTrustedIpcContract(diagnosticsIpc.getSwitchTrace, trustedRendererGuard, () => {
+    return getWorkspaceSwitchTrace()?.report() ?? null
   })
   return async () => {
     lifetime.abort()

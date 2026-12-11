@@ -26,6 +26,8 @@ async function copyWorkspaceDiagnostics(): Promise<void> {
 
 async function copyFrameworkDiagnostics(): Promise<void> {
   const showToast = useToastStore.getState().show
+  // 采集最多等 8 秒；先提示，避免用户以为点击没有生效。
+  showToast('正在收集框架诊断日志…', 'info')
   try {
     const report = await collectFrameworkDiagnosticReport()
     await copyTextToClipboard(report)

@@ -385,4 +385,58 @@ describe('collectFrameworkDiagnosticReport', () => {
     expect(report).toContain('"stream_json_input"')
     expect(report).toContain('"payload_truncated": true')
   })
+
+  it('still produces a report when a background service never answers', async () => {
+    vi.useFakeTimers()
+    try {
+      const never = () => new Promise<never>(() => {})
+      vi.stubGlobal('window', {
+        cclinkStudio: {
+          workspaceState: { diagnostics: vi.fn(never) },
+          credentials: { getStatus: vi.fn(never) },
+          scheduledTasks: { getRuntimeStatus: vi.fn(never) },
+          diagnostics: {
+            getMainLogSnapshot: vi.fn(never),
+            probeCodex: vi.fn(never),
+            getSwitchTrace: vi.fn().mockResolvedValue({
+              current: {
+                startedAt: '2026-12-11T14:21:46.000Z',
+                appVersion: 'test',
+                pid: 2,
+                entries: [],
+                droppedCount: 0,
+                mainStall: null,
+              },
+              previousRuns: [
+                {
+                  startedAt: '2026-12-10T23:27:35.000Z',
+                  appVersion: 'test',
+                  pid: 1,
+                  droppedCount: 0,
+                  mainStall: null,
+                  entries: [
+                    {
+                      at: '2026-12-11T14:08:30.000Z',
+                      source: 'renderer',
+                      switchId: 's1',
+                      stage: '恢复 Agent 会话',
+                      phase: 'begin',
+                    },
+                  ],
+                },
+              ],
+            }),
+          },
+        },
+      })
+      const pending = collectFrameworkDiagnosticReport()
+      await vi.advanceTimersByTimeAsync(8_000)
+      const report = await pending
+      expect(report).toContain('超过 8 秒未返回')
+      expect(report).toContain('## 项目切换与卡顿记录')
+      expect(report).toContain('未完成的切换步骤：恢复 Agent 会话')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
