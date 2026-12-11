@@ -113,6 +113,83 @@ describe('CodexHostSessionService', () => {
     expect(service.listWorkspace(ref).chatEnabled).toBe(false)
   })
 
+  it('sends images as data-URL input and refuses them for runtimes not known to take images', async () => {
+    service.setChatEnabled(MACHINE, true)
+    const image = {
+      id: 'img1',
+      name: 'a.png',
+      mediaType: 'image/png' as const,
+      data: 'iVBORw0K',
+      size: 6,
+    }
+    const session = await service.createSession({
+      ref,
+      harness: 'codex',
+      text: '',
+      images: [image],
+    })
+    expect(client.chat).toHaveBeenNthCalledWith(
+      2,
+      'turn/start',
+      expect.objectContaining({
+        input: [{ type: 'image', url: 'data:image/png;base64,iVBORw0K' }],
+      }),
+    )
+    expect(session.title).toBe('图片')
+    await service.sendMessage({ sessionId: 'th1', text: '看图', images: [image] })
+    expect(client.chat).toHaveBeenLastCalledWith(
+      'turn/start',
+      expect.objectContaining({
+        input: [
+          { type: 'text', text: '看图' },
+          { type: 'image', url: 'data:image/png;base64,iVBORw0K' },
+        ],
+      }),
+    )
+    client.chat.mockClear()
+    await expect(
+      service.createSession({ ref, harness: 'opencode', text: 'x', images: [image] }),
+    ).rejects.toThrow('暂不支持发送图片')
+    expect(client.chat).not.toHaveBeenCalled()
+    await expect(service.sendMessage({ sessionId: 'th1', text: ' ' })).rejects.toThrow('不能为空')
+  })
+
+  it('shows only the typed words and an image count for a file-wrapped image message', async () => {
+    service.setChatEnabled(MACHINE, true)
+    await service.createSession({ ref, harness: 'codex', text: 'hi' })
+    client.snapshot.mockResolvedValue({
+      cursor: { epoch: 'e1', sequence: 1 },
+      turnsPage: {
+        data: [
+          {
+            id: 't1',
+            status: 'completed',
+            items: [
+              {
+                id: 'u',
+                type: 'userMessage',
+                content: [
+                  {
+                    type: 'text',
+                    text: '# Files mentioned by the user:\n\n## a.png: /h/.codex/attachments/a.png\nImage attachment: true\n\n## My request:\n什么颜色？',
+                  },
+                  { type: 'localImage', path: '/h/.codex/attachments/a.png' },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    })
+    const view = await service.readSession('th1')
+    expect(view.turns[0]?.items[0]).toEqual({
+      kind: 'user',
+      id: 'u',
+      text: '什么颜色？',
+      images: 1,
+    })
+  })
+
   it('creates a session on the workspace path, indexes it and starts the first turn', async () => {
     service.setChatEnabled(MACHINE, true)
     const session = await service.createSession({ ref, harness: 'codex', text: '写一个文件' })

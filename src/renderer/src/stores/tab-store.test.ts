@@ -852,6 +852,48 @@ describe('useTabStore', () => {
   })
 
   describe('hydrateFromWorkspaceState', () => {
+    it('keeps remote Altium/PDF tabs on the remote viewer and heals tabs rewritten to file-preview', () => {
+      const workspaceRef = {
+        kind: 'remote',
+        transport: 'codexhost',
+        endpointId: 'host-1',
+        workspaceId: '/srv/proj',
+        path: '/srv/proj',
+      } as const
+      const remoteFile = (path: string) => ({
+        serverId: 'host-1',
+        workspaceId: '/srv/proj',
+        workspacePath: '/srv/proj',
+        path,
+      })
+      useTabStore.getState().hydrateFromWorkspaceState({
+        tabs: [
+          {
+            id: 'sch',
+            type: 'remote-file',
+            title: 'MCU.SchDoc',
+            icon: '📄',
+            filePath: '/srv/proj/MCU.SchDoc',
+            workspaceRef,
+            remoteFile: remoteFile('/srv/proj/MCU.SchDoc'),
+          },
+          {
+            id: 'pcb',
+            type: 'file-preview',
+            title: 'LCD.PcbDoc',
+            icon: '📄',
+            filePath: '/srv/proj/LCD.PcbDoc',
+            workspaceRef,
+            remoteFile: remoteFile('/srv/proj/LCD.PcbDoc'),
+          },
+          { id: 'local', type: 'editor', title: 'a.pdf', icon: '📄', filePath: '/docs/a.pdf' },
+        ],
+        activeTabId: 'sch',
+      } as never)
+      const types = Object.fromEntries(useTabStore.getState().tabs.map((tab) => [tab.id, tab.type]))
+      expect(types).toMatchObject({ sch: 'remote-file', pcb: 'remote-file', local: 'file-preview' })
+    })
+
     it('restores the old project settings inside the existing home tab', () => {
       useTabStore.getState().hydrateFromWorkspaceState({
         tabs: [

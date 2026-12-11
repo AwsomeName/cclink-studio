@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   CODEXHOST_HARNESS_LABEL,
+  CODEXHOST_IMAGE_HARNESSES,
   NATIVE_CODEX_OPTION,
   type CodexHostHarnessOption,
   type CodexHostInteractionView,
@@ -9,6 +10,8 @@ import {
   type CodexHostTurnView,
 } from '@shared/codexhost-session'
 import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
+import type { TransientImageAttachment } from '@shared/image-attachment'
+import { useImageImport } from '../agent-conversations/use-image-import'
 import {
   AgentPanelView,
   type AgentPanelViewModel,
@@ -132,10 +135,17 @@ function CodexHostController({
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [consent, setConsent] = useState<null | { text: string }>(null)
+  const [consent, setConsent] = useState<null | {
+    text: string
+    images: TransientImageAttachment[]
+  }>(null)
+  const [images, setImages] = useState<TransientImageAttachment[]>([])
+  const imagesRef = useRef(images)
+  imagesRef.current = images
   useEffect(() => {
     setConsent(null)
     setError(null)
+    setImages([])
   }, [sessionId])
   const [updating, setUpdating] = useState(false)
   const machineName = entry?.data?.machineName ?? workspaceRef.endpointName ?? 'CodexHost'
@@ -156,14 +166,41 @@ function CodexHostController({
     !active &&
     !busy &&
     !view?.removed
+  const imageHarness = sessionId ? session?.harness : harness
+  const imagesUnavailable =
+    imageHarness && !CODEXHOST_IMAGE_HARNESSES.includes(imageHarness)
+      ? '这个远端 AI 暂不支持发送图片'
+      : undefined
+  const imageImport = useImageImport(
+    'codexhost:' + workspaceRefKey(workspaceRef) + ':' + (sessionId ?? 'new'),
+    images,
+    useCallback(() => imagesRef.current, []),
+    useCallback((added: TransientImageAttachment[]) => {
+      setImages((current) => [...current, ...added])
+    }, []),
+    imagesUnavailable,
+  )
+  const addImages = (files: File[]): void => {
+    const picked = files.filter((file) => file.type.startsWith('image/'))
+    if (picked.length === 0) return
+    if (imagesUnavailable) setError(imagesUnavailable)
+    else imageImport.add(picked)
+  }
+  const hasContent = Boolean(draft.trim()) || images.length > 0
 
-  const send = async (text: string, chatConfirmed = false): Promise<void> => {
+  const send = async (
+    text: string,
+    attached: TransientImageAttachment[] = imagesRef.current,
+    chatConfirmed = false,
+  ): Promise<void> => {
     const message = text.trim()
-    if (!message || !canSend) return
+    if ((!message && attached.length === 0) || !canSend) return
+    if (attached.length > 0 && imageImport.blocked) return
     if (!chatConfirmed && !entry?.data?.chatEnabled) {
-      setConsent({ text: message })
+      setConsent({ text: message, images: attached })
       return
     }
+    const withImages = attached.length > 0 ? { images: attached } : {}
     setBusy(true)
     setError(null)
     try {
@@ -171,7 +208,7 @@ function CodexHostController({
       if (sessionId) {
         const cancel = useCodexHostSessionStore.getState().trackLocalSend(sessionId, message)
         try {
-          const result = await api.sendMessage({ sessionId, text: message })
+          const result = await api.sendMessage({ sessionId, text: message, ...withImages })
           if (!result.success) throw new Error(result.error.message)
         } catch (error) {
           cancel()
@@ -179,7 +216,12 @@ function CodexHostController({
         }
         await useCodexHostSessionStore.getState().loadSession(sessionId)
       } else {
-        const result = await api.createSession({ ref: workspaceRef, harness, text: message })
+        const result = await api.createSession({
+          ref: workspaceRef,
+          harness,
+          text: message,
+          ...withImages,
+        })
         if (!result.success) throw new Error(result.error.message)
         const store = useCodexHostSessionStore.getState()
         store.trackLocalSend(result.value.id, message)
@@ -187,6 +229,7 @@ function CodexHostController({
         await store.loadWorkspace(workspaceRef)
       }
       setDraft('')
+      setImages([])
     } catch (sendError) {
       setError(sendError instanceof Error ? sendError.message : String(sendError))
     } finally {
@@ -368,7 +411,7 @@ function CodexHostController({
     empty: {
       title: '在 ' + machineName + ' 上和 AI 对话',
       description:
-        'AI 运行在那台电脑上，可以读写这个项目。这里只显示在 Studio 里建的会话。支持文字输入，无法使用 Studio 的本地工具、附件、技能和语音。',
+        'AI 运行在那台电脑上，可以读写这个项目。这里只显示在 Studio 里建的会话。支持文字和图片，无法使用 Studio 的本地工具、文件附件、技能和语音。',
     },
     composer: {
       voiceDisabled: true,
@@ -381,9 +424,36 @@ function CodexHostController({
           ? '本轮执行中，结束后可以继续发送'
           : '让 ' + machineName + ' 上的 AI 做点什么…'
         : machineName + ' 的 CodexHost ' + LINK_TEXT[link] + '，暂不能发送',
-      canSubmit: Boolean(canSend && draft.trim()),
+      canSubmit: Boolean(canSend && hasContent && !(images.length > 0 && imageImport.blocked)),
       submitting: active,
       onSubmit: () => send(draft),
+      onPaste: (event) => {
+        const files = Array.from(event.clipboardData.files)
+        if (!files.some((file) => file.type.startsWith('image/'))) return
+        event.preventDefault()
+        addImages(files)
+      },
+      onDragOver: (event) => {
+        if (Array.from(event.dataTransfer.items).some((item) => item.kind === 'file'))
+          event.preventDefault()
+      },
+      onDrop: (event) => {
+        const files = Array.from(event.dataTransfer.files)
+        if (!files.some((file) => file.type.startsWith('image/'))) return
+        event.preventDefault()
+        addImages(files)
+      },
+      enhancements: {
+        images: {
+          items: images,
+          onRemove: (id) => setImages((current) => current.filter((image) => image.id !== id)),
+          onApprove: (approved) =>
+            setImages((current) =>
+              current.map((image) => (image.id === approved.id ? approved : image)),
+            ),
+          preparation: imageImport,
+        },
+      },
       onStop: stop,
       stopCapability: {
         state: connected && lastTurn?.state !== 'stopping' ? 'enabled' : 'disabled',
@@ -391,6 +461,9 @@ function CodexHostController({
       actionBar: {
         kind: 'simple',
         hint: currentName ?? '',
+        ...(imagesUnavailable
+          ? {}
+          : { addImages: { disabled: !connected || imageImport.busy, onAdd: addImages } }),
         ...(!sessionId
           ? {
               selector: {
@@ -460,10 +533,10 @@ function CodexHostController({
           machineName={machineName}
           onCancel={() => setConsent(null)}
           onConfirmed={async () => {
-            const text = consent.text
+            const { text, images: attached } = consent
             setConsent(null)
             await useCodexHostSessionStore.getState().loadWorkspace(workspaceRef)
-            await send(text, true)
+            await send(text, attached, true)
           }}
         />
       )}
@@ -547,7 +620,11 @@ export function projectTurns(
       let rawText = ''
       if (item.kind === 'user' || item.kind === 'assistant') {
         rawText =
-          (item.kind === 'user' && synced?.includes(item.id) ? '同步追加 · ' : '') + item.text
+          (item.kind === 'user' && synced?.includes(item.id) ? '同步追加 · ' : '') +
+          item.text +
+          (item.kind === 'user' && item.images
+            ? (item.text ? '\n\n' : '') + '🖼 ' + item.images + ' 张图片'
+            : '')
         content = [{ type: 'text', text: rawText }]
       } else if (item.kind === 'other') {
         timeline.push({ kind: 'status', id, label: item.label })
