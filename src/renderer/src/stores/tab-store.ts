@@ -52,6 +52,13 @@ function normalizeDesktopIdentityTab(tab: Tab): Tab {
 }
 
 function normalizeFileTab(tab: Tab): Tab {
+  // 远程文件只能由远程查看器读取；按扩展名改成本地 file-preview 会走本地 fs:renderFile。
+  // 旧版本已被改坏的 Tab 仍保留 remoteFile，这里一并改回 remote-file。
+  if (tab.remoteFile) {
+    return tab.type === 'remote-file'
+      ? tab
+      : { ...tab, type: 'remote-file', initialContent: undefined }
+  }
   const extension = getExtension(tab.filePath)
   const type = getTabTypeForFile(extension)
   if (type !== 'model' && type !== 'file-preview') return tab
