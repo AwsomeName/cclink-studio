@@ -15,7 +15,7 @@
 
 | 验证项 | 结果 |
 | --- | --- |
-| 获取显示器列表 | 通过。三个条件缺一不可：先发 ViewerInfo（0x21），且编码列表里同时请求旧版 DisplayInfo（1101）和 DisplayInfo2（1105）。实测只请求 1105 时，不论发不发 ViewerInfo，Mac 都不会上报。 |
+| 获取显示器列表 | 通过。正式实现的做法是：先发 ViewerInfo（0x21），并在编码列表里同时请求旧版 DisplayInfo（1101）和 DisplayInfo2（1105），Mac 会立即上报。实测只请求 1105 时，不论发不发 ViewerInfo，Mac 都不会上报。“请求 1101 + 1105 但不发 ViewerInfo”这种组合没有单独测过。 |
 | 切到单块屏 | 通过。SetDisplay（0x0d）带 displayId：外接屏画面变为 3840×2160，内建屏变为 2880×1800。 |
 | 切回全部 | 通过。SetDisplay 带合并标志：画面恢复为 6720×2160。 |
 | 切屏后画面 | 必须在 DesktopSize 之后发一次非增量 FramebufferUpdateRequest，否则会残留旧拼接画面。 |
