@@ -1,6 +1,39 @@
 import type { CodexDiagnosticStage, CodexDiagnosticState } from '../../../shared/codex-runtime'
 import { codexPermissionMismatches } from './codex-permission-diagnostics'
 
+/** Start-up stages fail before any thread exists; a fixed cause label is safe and actionable there. */
+const CAUSE_STAGES: readonly CodexDiagnosticStage[] = ['initialize', 'account', 'config']
+
+/**
+ * Map a native start-up error to a fixed Chinese label. The native text itself is never exported:
+ * it may hold account identity, URLs or provider payloads.
+ */
+export function codexStartupCause(detail: string): string {
+  const causes: Array<[RegExp, string]> = [
+    [
+      /refresh|expired|unauthori[sz]ed|\b401\b|re-?login|log ?in again|invalid[_ ]grant/i,
+      '登录凭证过期或刷新失败，请在 Codex 中重新登录',
+    ],
+    [
+      /timed? ?out|timeout|dns|resolve|connect(?:ion)? (?:refused|reset|closed)|network|tls|certificate|proxy|unreachable/i,
+      '网络或代理连接失败，请检查网络和代理设置',
+    ],
+    [
+      /parse|deseriali[sz]e|invalid json|unexpected (?:token|character|eof)|missing field|unknown variant/i,
+      '本地登录或配置文件无法解析，可能与当前 Codex 版本不兼容',
+    ],
+    [
+      /permission denied|eacces|eperm|read-only file system|operation not permitted/i,
+      '本地 Codex 数据目录权限不足',
+    ],
+    [/\b(?:locked|lock|lockfile|busy)\b/i, 'Codex 数据文件被占用，请关闭其他 Codex 进程后重试'],
+    [/unknown method|method not found|not supported|unsupported/i, 'Codex 版本不支持此协议请求'],
+  ]
+  return (
+    causes.find(([pattern]) => pattern.test(detail))?.[1] ?? '未识别（原始信息按隐私规则不导出）'
+  )
+}
+
 export class CodexRuntimeError extends Error {
   constructor(
     readonly code: string,
@@ -54,6 +87,7 @@ export function codexRpcError(
     /(?:HTTP(?:\s+status)?|status(?:\s+code)?)\s*[:=]?\s*([45]\d\d)\b/i,
   )?.[1]
   const mcp = /mcp|cclink_studio/i.test(detail)
+  const cause = CAUSE_STAGES.includes(stage) ? codexStartupCause(detail) : ''
   const operation =
     method === 'thread/resume'
       ? '恢复已有会话（thread/resume）'
@@ -66,7 +100,7 @@ export function codexRpcError(
       : `CODEX_RPC_${Number.isSafeInteger(code) ? code : 'FAILED'}`,
     http
       ? `${mcp ? 'Studio MCP 工具连接' : 'Codex 服务请求'}失败（HTTP ${http}）。${mcp ? '请检查本机代理是否排除 localhost 和 127.0.0.1。' : '请检查登录状态、网络和服务配置。'}`
-      : `Codex 拒绝${operation}请求（RPC ${Number.isSafeInteger(code) ? code : 'FAILED'}），请结合失败阶段检查本机版本和配置。`,
+      : `Codex 拒绝${operation}请求（RPC ${Number.isSafeInteger(code) ? code : 'FAILED'}），请结合失败阶段检查本机版本和配置。${cause ? `可能原因：${cause}。` : ''}`,
     state,
     stage,
   )
