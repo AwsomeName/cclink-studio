@@ -98,4 +98,4 @@ ADR 只记录会长期影响安全边界、模块依赖、生命周期、状态�
 - [0049 macOS 的 Codex Bot 命令沙箱](0049-macos-bot-command-sandbox.md) 已接受。Studio 主进程为每条获准的 Bot 命令加载单层系统沙箱。
 - [0050 两套 Claude 并行，本机 Agent 用自己的登录](0050-two-claude-lanes-and-local-agent-credentials.md) 已接受。内置 Claude 只用 Studio Key 并保留凭证沙箱；本机 Claude（待实现）与 Codex 用自己的登录、不加沙箱；共享沙箱不再拦截 SecurityServer。
 - [0051 新安装默认使用 Studio 管理版本 Claude Code](0051-managed-claude-runtime-default.md) 已接受。新安装默认 managed，已有选择不改写；未安装时不自动下载，发送失败处给出“启用 Studio 管理版本”入口；恢复默认不再被运行时探测卡住。
-- [0052 项目登记表是唯一可信来源，切换项目只换指针](0052-project-registry-trust-and-instant-switch.md) 提议中。工作台按登记表统一判断能否激活和读取项目，打开项目不再用 2 分钟临时许可；切换只同步保住草稿并换指针，旧项目在后台保存；切换与诊断采集每步限时并留分步日志。
+- [0052 项目登记表是唯一可信来源，切换项目只换指针](0052-project-registry-trust-and-instant-switch.md) 已接受，第一节已实现。工作台按登记表统一判断能否激活和读取项目，打开项目不再用 2 分钟临时许可；切换只同步保住草稿并换指针，旧项目在后台保存；切换与诊断采集每步限时并留分步日志。

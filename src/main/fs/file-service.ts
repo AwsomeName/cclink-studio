@@ -124,6 +124,11 @@ export interface FileAccessContext {
 
 export interface FileServiceOptions {
   getActiveWorkspace: () => string | null
+  /**
+   * Roots of every project in the main-process project registry (ADR 0052). The workbench
+   * renderer may browse and read inside any of them; writes stay limited to the active project.
+   */
+  listRegisteredWorkspaces?: () => string[]
   now?: () => number
   relocationJournalPath?: string
   linkedDirectoryGrantsPath?: string
@@ -166,6 +171,7 @@ export class FileService {
    */
   private readonly activatedWorkspacePaths = new Map<number, Set<string>>()
   private readonly getActiveWorkspace: () => string | null
+  private readonly listRegisteredWorkspaces: () => string[]
   private readonly now: () => number
   private readonly relocationJournal: FileRelocationJournal | null
   private readonly linkedDirectories: LinkedDirectoryGrants
@@ -174,6 +180,7 @@ export class FileService {
 
   constructor(options: FileServiceOptions) {
     this.getActiveWorkspace = options.getActiveWorkspace
+    this.listRegisteredWorkspaces = options.listRegisteredWorkspaces ?? (() => [])
     this.kicad = options.kicad ?? new KicadCli()
     this.now = options.now ?? Date.now
     this.linkedDirectories = new LinkedDirectoryGrants(options.linkedDirectoryGrantsPath)
@@ -234,16 +241,28 @@ export class FileService {
     this.activatedWorkspacePaths.delete(rendererId)
   }
 
+  /**
+   * The project that contains `candidate`, as the workbench renderer knows it: a project in the
+   * registry, or one this renderer activated or was handed by a main-process create/import flow
+   * that has not reached the registry yet. Activation and file reads share this one rule (ADR 0052).
+   */
+  private findKnownWorkspaceRoot(rendererId: number, candidate: string): string | null {
+    let found: string | null = null
+    const roots = [
+      ...this.listRegisteredWorkspaces().map((root) => resolve(root)),
+      ...(this.activatedWorkspacePaths.get(rendererId) ?? []),
+    ]
+    for (const root of roots) {
+      if (isPathWithin(root, candidate) && (!found || root.length > found.length)) found = root
+    }
+    return found
+  }
+
   canActivateWorkspace(rendererId: number, workspacePath: string): boolean {
     const candidate = resolve(workspacePath)
     const active = this.getActiveWorkspace()
     if (active && isPathWithin(resolve(active), candidate)) return true
-    if (
-      [...(this.activatedWorkspacePaths.get(rendererId) ?? [])].some((workspaceRoot) =>
-        isPathWithin(workspaceRoot, candidate),
-      )
-    )
-      return true
+    if (this.findKnownWorkspaceRoot(rendererId, candidate)) return true
     return this.getLivePickerCapabilities(rendererId).some(
       (capability) => capability.kind === 'workspace' && isPathWithin(capability.path, candidate),
     )
@@ -257,6 +276,10 @@ export class FileService {
       return true
     }
     if (this.activatedWorkspacePaths.get(rendererId)?.has(candidate)) return true
+    if (this.listRegisteredWorkspaces().some((root) => resolve(root) === candidate)) {
+      this.registerKnownWorkspaces(rendererId, [candidate])
+      return true
+    }
     const capabilities = this.getLivePickerCapabilities(rendererId)
     const index = capabilities.findIndex(
       (capability) => capability.kind === 'workspace' && capability.path === candidate,
@@ -280,7 +303,7 @@ export class FileService {
   ): Promise<string> {
     const resolved = resolve(targetPath)
     const context = this.accessContexts.getStore()
-    const trustedRoot =
+    const activeRoot =
       context?.trustedWorkspace?.kind === 'local' && context.trustedWorkspace.rootPath
         ? resolve(context.trustedWorkspace.rootPath)
         : context?.trustedWorkspace
@@ -288,6 +311,18 @@ export class FileService {
           : this.getActiveWorkspace()
             ? resolve(this.getActiveWorkspace()!)
             : null
+    // ADR 0052: the workbench renderer browses and reads any registered project (for example the
+    // one it is switching to) without a timed grant. Writes, Bot desks and Agent contexts keep
+    // their own roots.
+    const knownRoot =
+      context?.rendererId !== undefined &&
+      !context.trustedWorkspace &&
+      !context.ownerDeskFiles &&
+      intent !== 'write' &&
+      !(activeRoot && isPathWithin(activeRoot, resolved))
+        ? this.findKnownWorkspaceRoot(context.rendererId, resolved)
+        : null
+    const trustedRoot = knownRoot ?? activeRoot
     const pickerCapability =
       trustedRoot && isPathWithin(trustedRoot, resolved)
         ? null

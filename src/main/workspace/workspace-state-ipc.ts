@@ -131,8 +131,8 @@ export function registerWorkspaceStateIpc(
   })
   const grant = (sender: WebContents, paths: string[]): void => {
     bindCapabilityCleanup(sender)
+    // ADR 0052: a known project is browsable for the renderer's lifetime; no timed grant.
     fileService?.registerKnownWorkspaces(sender.id, paths)
-    fileService?.registerPickerSelection(sender.id, paths, 'workspace')
   }
   registerTrustedIpcContract(
     workspaceStateIpcContracts.inspectDiaryImport,
@@ -283,7 +283,6 @@ export function registerWorkspaceStateIpc(
         if (!fixed.personal) return { success: true, workspacePath: null }
         const workspacePath = fixed.personal.workspacePath
         fileService?.registerKnownWorkspaces(event.sender.id, [workspacePath])
-        fileService?.registerPickerSelection(event.sender.id, [workspacePath], 'workspace')
         return { success: true, workspacePath }
       } catch (error) {
         return defaultFailure(error)
@@ -304,7 +303,9 @@ export function registerWorkspaceStateIpc(
       }
       const result = await workspaceStateService.resolveLocalWorkspace(workspacePath)
       if (fileService && result.valid && result.workspacePath) {
-        fileService.registerPickerSelection(event.sender.id, [result.workspacePath], 'workspace')
+        // The switch reads the target before it becomes active; that must not depend on a
+        // grant that can expire while the outgoing project is still saving (ADR 0052).
+        fileService.registerKnownWorkspaces(event.sender.id, [result.workspacePath])
       }
       return result
     },
@@ -402,11 +403,9 @@ export function registerWorkspaceStateIpc(
       bindCapabilityCleanup(event.sender)
       const workspaces = workspaceStateService.listLocalWorkspaces(ownerKey)
       const workspacePaths = workspaces.map((workspace) => workspace.workspacePath)
+      // Registered roots are browsable without a timed grant (ADR 0052), so startup recovery can
+      // probe them with fs:isDirectory before any one of them becomes active.
       fileService?.registerKnownWorkspaces(event.sender.id, workspacePaths)
-      // Startup recovery probes these roots with fs:isDirectory before any one
-      // of them becomes active. Keep the bounded browse grant as well as the
-      // renderer-lifetime reactivation grant above.
-      fileService?.registerPickerSelection(event.sender.id, workspacePaths, 'workspace')
       return workspaces
     },
   )

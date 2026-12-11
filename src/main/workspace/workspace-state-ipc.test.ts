@@ -129,12 +129,14 @@ describe('registerWorkspaceStateIpc', () => {
       success: false,
       errorCode: 'DEFAULT_WORKSPACE_UNAVAILABLE',
     })
-    expect(files.registerPickerSelection).not.toHaveBeenCalled()
+    expect(files.registerKnownWorkspaces).not.toHaveBeenCalled()
     await expect(ensure({ sender })).resolves.toMatchObject({
       success: true,
       workspacePath: '/default',
     })
-    expect(files.registerPickerSelection).toHaveBeenCalledWith(31, ['/default'], 'workspace')
+    expect(files.registerKnownWorkspaces).toHaveBeenCalledWith(31, ['/default'])
+    // ADR 0052: project roots never get a timed picker grant.
+    expect(files.registerPickerSelection).not.toHaveBeenCalled()
     expect(() => ensure({ sender: 'other' })).toThrow('untrusted')
   })
 
@@ -368,11 +370,7 @@ describe('registerWorkspaceStateIpc', () => {
       mockIpcMain.handlers.get('workspaceState:listLocalWorkspaces')?.({ sender }, 'local:owner-1'),
     ).toEqual([expect.objectContaining({ workspacePath: '/tmp/project' })])
     expect(fileService.registerKnownWorkspaces).toHaveBeenCalledWith(29, ['/tmp/project'])
-    expect(fileService.registerPickerSelection).toHaveBeenCalledWith(
-      29,
-      ['/tmp/project'],
-      'workspace',
-    )
+    expect(fileService.registerPickerSelection).not.toHaveBeenCalled()
     expect(sender.once).toHaveBeenCalledWith('destroyed', expect.any(Function))
 
     const cleanup = sender.once.mock.calls[0]?.[1] as (() => void) | undefined

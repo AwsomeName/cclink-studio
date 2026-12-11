@@ -345,6 +345,8 @@ export async function bootstrapMainProcessServices(
   runtime.fileService = new FileService({
     getActiveWorkspace: () =>
       runtime.workspaceStateService?.getActiveLocalWorkspace().workspacePath ?? null,
+    listRegisteredWorkspaces: () =>
+      runtime.workspaceStateService?.listRegisteredWorkspacePaths() ?? [],
     relocationJournalPath: join(app.getPath('userData'), 'file-relocation-journal.json'),
     linkedDirectoryGrantsPath: join(app.getPath('userData'), 'linked-directory-grants.json'),
   })
