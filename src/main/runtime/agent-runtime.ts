@@ -104,6 +104,9 @@ export async function bootstrapAgentRuntime(runtime: CclinkStudioRuntimeState): 
         } catch (error) {
           // A missing optional Claude runtime must never block local Codex conversations.
           backendOptions.claudeRuntimeError = error instanceof Error ? error.message : String(error)
+          if (error instanceof ClaudeRuntimeResolutionError) {
+            backendOptions.claudeRuntimeErrorCode = error.code
+          }
           runtimeLabel = 'Codex 按需启动；Claude Code 未就绪'
         }
       }

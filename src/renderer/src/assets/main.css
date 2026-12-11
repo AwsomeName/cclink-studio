@@ -9136,6 +9136,26 @@ body.is-resizing-panels .main-area > div {
   max-width: 100%;
 }
 
+.agent-message-remedy {
+  display: flex;
+  justify-content: center;
+  margin-top: 6px;
+}
+
+.agent-message-remedy-btn {
+  font-size: 12px;
+  padding: 3px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--accent-color);
+  background: transparent;
+  color: var(--accent-color);
+  cursor: pointer;
+}
+
+.agent-message-remedy-btn:hover {
+  background: var(--bg-hover);
+}
+
 /* 流式消息闪烁光标 */
 .agent-message.streaming {
   position: relative;

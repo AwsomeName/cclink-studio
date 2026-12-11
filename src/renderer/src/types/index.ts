@@ -376,7 +376,11 @@ export interface AgentMessage {
   isStreaming?: boolean
   /** 用户发送该消息时附带的一次性片段资源快照 */
   resources?: AgentMountedResource[]
+  /** 系统消息附带的修复入口；只由主进程返回的错误码决定（ADR 0051）。 */
+  remedy?: AgentMessageRemedy
 }
+
+export type AgentMessageRemedy = 'enable-managed-claude'
 
 export type {
   AgentScope,

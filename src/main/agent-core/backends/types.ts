@@ -152,6 +152,7 @@ export type BackendConfig =
         onRateLimit?(info: unknown): void
         credentialMode?: 'studio-api-key' | 'own-login'
         runtimeError?: string
+        runtimeErrorCode?: import('../../../shared/claude-runtime').ClaudeRuntimeErrorCode
         /** Host-owned isolated Claude auth/session directory. */
         claudeConfigDir?: string
         /** Anthropic-compatible API base URL for the SDK subprocess. */

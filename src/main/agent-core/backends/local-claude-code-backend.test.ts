@@ -15,6 +15,7 @@ import {
   type McpConfigComposer,
   type ClaudeCodeBackendOptions,
 } from './local-claude-code-backend'
+import { ClaudeRuntimeUnavailableError } from './claude-runtime-unavailable-error'
 
 const claudeConfigDir = await mkdtemp(join(tmpdir(), 'studio-claude-backend-test-'))
 afterAll(() => rm(claudeConfigDir, { recursive: true, force: true }))
@@ -267,6 +268,28 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     expect(queryMock).not.toHaveBeenCalled()
     expect(createToolSession).not.toHaveBeenCalled()
     expect(events).toHaveBeenCalledWith('error', expect.objectContaining({ code: 'AUTH_REQUIRED' }))
+  })
+
+  it('raises a coded runtime error for the Studio key lane and a plain one for own-login', async () => {
+    const studio = createBackendFixture(undefined, '', undefined, {
+      runtimeError: '自定义 Claude Code 路径不可用',
+      runtimeErrorCode: 'CUSTOM_RUNTIME_INVALID',
+    })
+    const studioError = await studio.backend.sendMessage('hello').catch((error: unknown) => error)
+    expect(studioError).toBeInstanceOf(ClaudeRuntimeUnavailableError)
+    expect(studioError).toMatchObject({ code: 'CUSTOM_RUNTIME_INVALID' })
+
+    const ownLogin = createBackendFixture(undefined, '', undefined, {
+      credentialMode: 'own-login',
+      runtimeError: '未找到本机 Claude Code',
+      runtimeErrorCode: 'CUSTOM_RUNTIME_INVALID',
+    })
+    const ownLoginError = await ownLogin.backend
+      .sendMessage('hello')
+      .catch((error: unknown) => error)
+    expect(ownLoginError).toBeInstanceOf(Error)
+    expect(ownLoginError).not.toBeInstanceOf(ClaudeRuntimeUnavailableError)
+    expect(queryMock).not.toHaveBeenCalled()
   })
 
   it('directs own-login authentication failures to CLI login without retrying with Studio credentials', async () => {

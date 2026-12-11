@@ -5,6 +5,11 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { BundledClaudeRuntimeManifest } from '../../shared/claude-runtime'
 import {
+  CLAUDE_RUNTIME_MANAGED_HINT,
+  claudeRuntimeFailureOffersManaged,
+  MANAGED_CLAUDE_RUNTIME_MISSING_MESSAGE,
+} from '../../shared/claude-runtime'
+import {
   buildClaudeSessionCompatibilityFingerprint,
   ClaudeRuntimeManager,
   ClaudeRuntimeResolutionError,
@@ -291,5 +296,77 @@ describe('ClaudeRuntimeManager', () => {
       failure: { code: 'MANAGED_RUNTIME_MISSING' },
     })
     expect(detectSystem).not.toHaveBeenCalled()
+  })
+
+  it('reports an uninstalled managed runtime as missing with the install entry point', async () => {
+    const notInstalled = Object.assign(new Error('ENOENT: install-record.json'), {
+      code: 'ENOENT',
+    })
+    const manager = new ClaudeRuntimeManager({
+      bundledRoot: '/unused',
+      resolveManaged: async () => {
+        throw notInstalled
+      },
+    })
+
+    const result = await manager.probe({ source: 'managed', version: '2.1.211' })
+
+    expect(result).toEqual({
+      success: false,
+      failure: {
+        code: 'MANAGED_RUNTIME_MISSING',
+        message: MANAGED_CLAUDE_RUNTIME_MISSING_MESSAGE,
+      },
+    })
+  })
+
+  it('points a vanished custom path at the Studio managed runtime', async () => {
+    const root = await createTemporaryDirectory()
+    const manager = new ClaudeRuntimeManager({ bundledRoot: '/unused' })
+
+    const result = await manager.probe({ source: 'custom', customPath: join(root, 'claude') })
+
+    expect(result.success).toBe(false)
+    if (result.success) return
+    expect(result.failure.code).toBe('CUSTOM_RUNTIME_INVALID')
+    expect(result.failure.message).toContain('自定义 Claude Code 路径不可用')
+    expect(result.failure.message).toContain(CLAUDE_RUNTIME_MANAGED_HINT)
+  })
+
+  it('drops the previous active runtime when a saved selection cannot be probed', async () => {
+    const root = await createTemporaryDirectory()
+    const executablePath = await createExecutable(root)
+    const manager = new ClaudeRuntimeManager({
+      bundledRoot: root,
+      detectSystem: async () => ({ installed: true, path: executablePath, source: 'known-path' }),
+      executeVersion: async () => '2.1.211',
+    })
+    await manager.initialize({ source: 'system' })
+    const failure = {
+      code: 'MANAGED_RUNTIME_MISSING' as const,
+      message: MANAGED_CLAUDE_RUNTIME_MISSING_MESSAGE,
+    }
+
+    manager.markUnavailable({ source: 'managed', version: '2.1.211' }, failure)
+
+    expect(manager.getStatus()).toMatchObject({
+      state: 'unavailable',
+      selection: { source: 'managed', version: '2.1.211' },
+      active: null,
+      failure,
+      generation: 2,
+    })
+  })
+})
+
+describe('claudeRuntimeFailureOffersManaged', () => {
+  it('offers the managed runtime only for executable-level failures', () => {
+    expect(claudeRuntimeFailureOffersManaged('CUSTOM_RUNTIME_INVALID')).toBe(true)
+    expect(claudeRuntimeFailureOffersManaged('SYSTEM_RUNTIME_NOT_FOUND')).toBe(true)
+    expect(claudeRuntimeFailureOffersManaged('MANAGED_RUNTIME_MISSING')).toBe(true)
+    expect(claudeRuntimeFailureOffersManaged('AUTH_REQUIRED')).toBe(false)
+    expect(claudeRuntimeFailureOffersManaged('RUNTIME_SESSION_INCOMPATIBLE')).toBe(false)
+    expect(claudeRuntimeFailureOffersManaged('RUNTIME_SWITCH_PENDING')).toBe(false)
+    expect(claudeRuntimeFailureOffersManaged(undefined)).toBe(false)
   })
 })

@@ -61,6 +61,35 @@ export interface ClaudeRuntimeFailure {
   message: string
 }
 
+/** 运行时不可用时给用户的统一出路（ADR 0051）。 */
+export const CLAUDE_RUNTIME_MANAGED_HINT = '可到 设置 → 组件管理 安装并启用 Studio 管理版本。'
+
+export const MANAGED_CLAUDE_RUNTIME_MISSING_MESSAGE =
+  'Studio 管理的 Claude Code 尚未安装，请到 设置 → 组件管理 点击“安装并启用”。'
+
+const MANAGED_REMEDY_CODES: ReadonlySet<ClaudeRuntimeErrorCode> = new Set([
+  'BUNDLED_RUNTIME_MISSING',
+  'BUNDLED_RUNTIME_INTEGRITY_FAILED',
+  'MANAGED_RUNTIME_MISSING',
+  'MANAGED_RUNTIME_INTEGRITY_FAILED',
+  'RUNTIME_ARCH_MISMATCH',
+  'RUNTIME_NOT_EXECUTABLE',
+  'RUNTIME_VERSION_MISMATCH',
+  'SYSTEM_RUNTIME_NOT_FOUND',
+  'CUSTOM_RUNTIME_INVALID',
+  'RUNTIME_PROBE_TIMEOUT',
+])
+
+/**
+ * 可执行文件层面的失败可以靠安装/启用 Studio 管理版本解决；缺 Key、会话不兼容和
+ * 切换等待不属于此类，不能把用户引到组件页。
+ */
+export function claudeRuntimeFailureOffersManaged(
+  code: ClaudeRuntimeErrorCode | undefined | null,
+): boolean {
+  return code !== undefined && code !== null && MANAGED_REMEDY_CODES.has(code)
+}
+
 export type ClaudeRuntimeProbeResult =
   | { success: true; runtime: ResolvedClaudeRuntime }
   | { success: false; failure: ClaudeRuntimeFailure }

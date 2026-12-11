@@ -48,7 +48,7 @@ import type {
 } from '../../shared/agent-protocol'
 import { agentIpcEvents, type AgentExternalRunEvent } from '../../shared/ipc/agent'
 import { SessionDiagnosticReferenceStore } from './session-diagnostic-reference-store'
-import type { ClaudeRuntimeProvenance } from '../../shared/claude-runtime'
+import type { ClaudeRuntimeErrorCode, ClaudeRuntimeProvenance } from '../../shared/claude-runtime'
 import {
   supportsManualCompaction,
   DEFAULT_AGENT_RUNTIME_BINDING,
@@ -101,6 +101,7 @@ export interface AgentBridgeOptions {
   /** 主进程 ClaudeRuntimeManager 已探测的 Claude Code executable 绝对路径。 */
   claudeCodePath?: string
   claudeRuntimeError?: string
+  claudeRuntimeErrorCode?: ClaudeRuntimeErrorCode
   claudeConfigDir?: string
   /** Claude Code 运行时与 provider/model 组合的会话兼容指纹。 */
   sessionCompatibilityFingerprint?: string
@@ -289,6 +290,7 @@ export class AgentBridge {
         createUsageObserver: this.deps.usageLedgerService?.startModelRun,
         claudeCodePath: options?.claudeCodePath,
         runtimeError: options?.claudeRuntimeError,
+        runtimeErrorCode: options?.claudeRuntimeError ? options.claudeRuntimeErrorCode : undefined,
         claudeConfigDir: this.claudeConfigDir,
         apiBaseUrl: options?.apiBaseUrl,
         apiKey: options?.apiKey,
@@ -1389,6 +1391,7 @@ export class AgentBridge {
       apiKey?: string
       modelName?: string
       claudeRuntimeError?: string
+      claudeRuntimeErrorCode?: ClaudeRuntimeErrorCode
       sessionCompatibilityFingerprint?: string
       runtimeProvenance?: ClaudeRuntimeProvenance
     },
@@ -1399,6 +1402,7 @@ export class AgentBridge {
       agentEngine: 'local-claude-code',
       claudeCodePath: apiSettings.claudeCodePath,
       claudeRuntimeError: apiSettings.claudeRuntimeError,
+      claudeRuntimeErrorCode: apiSettings.claudeRuntimeErrorCode,
       apiBaseUrl: apiSettings.apiBaseUrl,
       apiKey: apiSettings.apiKey,
       modelName: apiSettings.modelName,

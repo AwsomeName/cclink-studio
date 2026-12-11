@@ -9,6 +9,7 @@ import { MAX_AGENT_IMAGES } from '@shared/agent-image-limits'
 import { create } from 'zustand'
 import type {
   AgentMessage,
+  AgentMessageRemedy,
   AgentBackendState,
   ContentBlock,
   TextContentBlock,
@@ -185,7 +186,11 @@ interface AgentState {
     resources?: AgentMountedResource[],
   ) => void
   setMessageImageAssets: (conversationId: string, assets: AgentMessageImageAsset[]) => void
-  addSystemMessage: (content: string, conversationId?: string) => void
+  addSystemMessage: (
+    content: string,
+    conversationId?: string,
+    options?: { remedy?: AgentMessageRemedy },
+  ) => void
   beginRun: (
     conversationId?: string,
     supplementContextKey?: string,
@@ -1394,7 +1399,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       })),
     ),
 
-  addSystemMessage: (content, conversationId) =>
+  addSystemMessage: (content, conversationId, options) =>
     set((state) =>
       updateConversation(state, conversationId, (conversation) => ({
         ...conversation,
@@ -1406,6 +1411,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
             content: [{ type: 'text' as const, text: content }],
             rawText: content,
             timestamp: Date.now(),
+            ...(options?.remedy ? { remedy: options.remedy } : {}),
           },
         ],
         updatedAt: Date.now(),

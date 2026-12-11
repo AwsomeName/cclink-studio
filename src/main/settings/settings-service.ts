@@ -121,7 +121,7 @@ export class SettingsService {
     const needsWorkspaceStartupMigration =
       settingsFileExists && parsed.startupWorkspaceTarget === undefined
     if (needsAgentApiMigration) this.migrateUnsupportedAgentApiConfiguration()
-    this.migrateClaudeRuntimeSelection(parsed)
+    if (settingsFileExists) this.migrateClaudeRuntimeSelection(parsed)
     const needsComponentSetupMigration =
       settingsFileExists && typeof parsed.componentSetupPageSeenVersion !== 'number'
     if (needsComponentSetupMigration) {
@@ -490,7 +490,9 @@ export class SettingsService {
       return
     }
     if (typeof parsed.claudeRuntimeSource === 'string') return
+    // 旧安装没有来源字段时保留当时的含义（ADR 0007/0051），不套用新安装的 managed 默认。
     this.store.claudeRuntimeSource = this.store.claudeCodePath.trim() ? 'custom' : 'system'
+    this.store.claudeManagedVersion = ''
   }
 
   private migrateUnsupportedAgentApiConfiguration(): void {

@@ -15,6 +15,7 @@ import {
 import { ConversationMarkdown, markdownPreviewText } from './ConversationMarkdown'
 import { MessageImagePreview } from '../../features/agent-conversations/message-image-preview'
 import { useAgentStore } from '../../stores/agent-store'
+import { useAppPageStore } from '../../stores/app-page-store'
 import type { ConversationCodeCommandContext } from '../../features/terminal/conversation-code-run-button'
 import {
   useConversationAltiumPartEnv,
@@ -228,6 +229,17 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
                 {resource.kind === 'image' ? `图片：${resource.label}` : resource.label}
               </button>
             ))}
+          </div>
+        )}
+        {message.role === 'system' && message.remedy === 'enable-managed-claude' && (
+          <div className="agent-message-remedy">
+            <button
+              type="button"
+              className="agent-message-remedy-btn"
+              onClick={() => useAppPageStore.getState().openSettings('components')}
+            >
+              启用 Studio 管理版本
+            </button>
           </div>
         )}
         {message.isStreaming && <span className="streaming-cursor" />}

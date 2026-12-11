@@ -1,3 +1,5 @@
+import type { ClaudeRuntimeErrorCode } from '../../../shared/claude-runtime'
+import { ClaudeRuntimeUnavailableError } from './claude-runtime-unavailable-error'
 import {
   claudeSandboxAvailable,
   commandWritableRoots,
@@ -104,6 +106,8 @@ export interface ClaudeCodeBackendOptions {
   /** Claude Code executable path；产品运行时应传入主进程已探测的绝对路径。 */
   claudeCodePath?: string
   runtimeError?: string
+  /** Studio Key 通道运行时探测失败的错误码；own-login 通道不使用。 */
+  runtimeErrorCode?: ClaudeRuntimeErrorCode
   /** Host-owned auth/session directory, never the user Claude directory. */
   claudeConfigDir?: string
   /** Anthropic-compatible API base URL. */
@@ -161,6 +165,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
   private mcpSessionToken: string | null = null
   private readonly claudeCodePath?: string
   private readonly runtimeError?: string
+  private readonly runtimeErrorCode?: ClaudeRuntimeErrorCode
   private readonly createUsageObserver?: CreateModelUsageObserver
   private readonly claudeConfigDir: string
   private readonly apiBaseUrl?: string
@@ -193,6 +198,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     this.adbBridge = adbBridge
     this.claudeCodePath = options?.claudeCodePath?.trim() || undefined
     this.runtimeError = options?.runtimeError
+    this.runtimeErrorCode = options?.runtimeErrorCode
     this.createUsageObserver = options?.createUsageObserver
     this.claudeConfigDir = options?.claudeConfigDir ?? ''
     this.apiBaseUrl = options?.apiBaseUrl?.trim() || undefined
@@ -601,7 +607,11 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     if (abortController.signal.aborted) return
     if (!this.ownLogin) await prepareClaudeConfigDirectory(this.claudeConfigDir)
     if (abortController.signal.aborted) return
-    if (this.runtimeError) throw new Error(this.runtimeError)
+    if (this.runtimeError) {
+      throw !this.ownLogin && this.runtimeErrorCode
+        ? new ClaudeRuntimeUnavailableError(this.runtimeErrorCode, this.runtimeError)
+        : new Error(this.runtimeError)
+    }
 
     const workspacePath = backendWorkspacePath(options, this.getWorkspacePath)
     if (workspacePath) {

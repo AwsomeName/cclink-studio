@@ -1,3 +1,4 @@
+import { claudeRuntimeFailureOffersManaged } from '@shared/claude-runtime'
 import { RETIRED_ACP_MESSAGE, isRetiredRuntimeBinding } from '@shared/agent-runtime'
 import { imageImportBlockReason } from './image-import-jobs'
 import type {
@@ -7,7 +8,7 @@ import type {
 } from '@shared/agent-protocol'
 import type { AgentSendMessageInput, AgentApiContract } from '@shared/ipc/agent'
 import type { AgentMessageImageAsset } from '@shared/image-attachment'
-import type { AgentBackendState, AgentMountedResource } from '../../types'
+import type { AgentBackendState, AgentMessageRemedy, AgentMountedResource } from '../../types'
 import type { AgentRunConfigurationReceipt } from '@shared/agent-role'
 import {
   useAgentStore,
@@ -73,7 +74,11 @@ interface ConversationRunStore {
     conversationId?: string,
     resources?: AgentMountedResource[],
   ) => void
-  addSystemMessage: (content: string, conversationId?: string) => void
+  addSystemMessage: (
+    content: string,
+    conversationId?: string,
+    options?: { remedy?: AgentMessageRemedy },
+  ) => void
   beginRun: (
     conversationId?: string,
     supplementContextKey?: string,
@@ -279,7 +284,13 @@ export function createConversationRunController({
         const error = result.error ?? 'Agent 拒绝接收消息'
         restoreFailed(result.invalidAffairIds)
         store.cancelStreaming(conversationId, 'error', runId)
-        store.addSystemMessage(`发送失败: ${error}`, conversationId)
+        if (claudeRuntimeFailureOffersManaged(result.runtimeErrorCode)) {
+          store.addSystemMessage(`发送失败: ${error}`, conversationId, {
+            remedy: 'enable-managed-claude',
+          })
+        } else {
+          store.addSystemMessage(`发送失败: ${error}`, conversationId)
+        }
         store.setBackendState('error', conversationId)
         return { status: 'failed', error, runId }
       }

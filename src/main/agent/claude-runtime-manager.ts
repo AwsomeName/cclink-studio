@@ -26,6 +26,10 @@ import type {
   ResolvedClaudeRuntime,
 } from '../../shared/claude-runtime'
 import {
+  CLAUDE_RUNTIME_MANAGED_HINT,
+  MANAGED_CLAUDE_RUNTIME_MISSING_MESSAGE,
+} from '../../shared/claude-runtime'
+import {
   CLAUDE_AUTH_ISOLATION_VERSION,
   withClaudeProbeEnvironment,
 } from '../agent-core/runtime/claude-process-environment'
@@ -170,6 +174,22 @@ export class ClaudeRuntimeManager {
     }
   }
 
+  /**
+   * 设置已保存为某个运行时但探测失败（例如恢复默认后 Studio 管理版本尚未安装）：
+   * 不提交未验证的运行时，同时撤下旧的 active，避免后端继续使用与设置不一致的可执行文件。
+   */
+  markUnavailable(selection: ClaudeRuntimeSelection, runtimeFailure: ClaudeRuntimeFailure): void {
+    this.status = {
+      state: stateForFailure(runtimeFailure.code),
+      selection: normalizeSelection(selection),
+      active: null,
+      pending: null,
+      failure: runtimeFailure,
+      generation: this.status.generation + 1,
+      updatedAt: this.options.now(),
+    }
+  }
+
   reportFailure(failure: ClaudeRuntimeFailure): void {
     this.status = {
       ...this.status,
@@ -251,7 +271,10 @@ export class ClaudeRuntimeManager {
   private async resolveSystem(): Promise<ResolvedClaudeRuntime> {
     const detected = await (this.options.detectSystem ?? (() => detectClaudeCode()))()
     if (!detected.installed || !detected.path) {
-      throw failure('SYSTEM_RUNTIME_NOT_FOUND', detected.error ?? '未找到系统 Claude Code')
+      throw failure(
+        'SYSTEM_RUNTIME_NOT_FOUND',
+        withManagedHint(detected.error ?? '未找到系统 Claude Code'),
+      )
     }
     return this.resolveFilesystemRuntime('system', detected.path)
   }
@@ -264,7 +287,10 @@ export class ClaudeRuntimeManager {
     try {
       resolved = await this.options.resolveManaged(version)
     } catch (error) {
-      throw failure('MANAGED_RUNTIME_INTEGRITY_FAILED', describeError(error))
+      if (isMissingFile(error)) {
+        throw failure('MANAGED_RUNTIME_MISSING', MANAGED_CLAUDE_RUNTIME_MISSING_MESSAGE)
+      }
+      throw failure('MANAGED_RUNTIME_INTEGRITY_FAILED', withManagedHint(describeError(error)))
     }
     if (resolved.runtimeVersion !== version) {
       throw failure(
@@ -310,7 +336,9 @@ export class ClaudeRuntimeManager {
     } catch (error) {
       throw failure(
         source === 'custom' ? 'CUSTOM_RUNTIME_INVALID' : 'SYSTEM_RUNTIME_NOT_FOUND',
-        `${source === 'custom' ? '自定义' : '系统'} Claude Code 路径不可用: ${describeError(error)}`,
+        withManagedHint(
+          `${source === 'custom' ? '自定义' : '系统'} Claude Code 路径不可用: ${describeError(error)}`,
+        ),
       )
     }
     const fileStat = await assertExecutable(
@@ -534,6 +562,11 @@ function toFailure(error: unknown, source: ClaudeRuntimeSelection['source']): Cl
           : 'SYSTEM_RUNTIME_NOT_FOUND',
     describeError(error),
   )
+}
+
+function withManagedHint(message: string): string {
+  const trimmed = message.trim()
+  return `${trimmed}${/[。.!！]$/.test(trimmed) ? '' : '。'}${CLAUDE_RUNTIME_MANAGED_HINT}`
 }
 
 function stateForFailure(code: ClaudeRuntimeErrorCode): ClaudeRuntimeStatus['state'] {
