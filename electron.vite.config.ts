@@ -1,4 +1,5 @@
 import { pptxFrame } from './scripts/vite/pptx-frame'
+import { pdfjsAssets } from './scripts/vite/pdfjs-assets'
 import { resolve, sep } from 'path'
 import { copyFileSync } from 'fs'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
@@ -116,6 +117,6 @@ export default defineConfig({
         { find: '@shared', replacement: resolve('src/shared') },
       ],
     },
-    plugins: [pptxFrame(), reloadRendererOnStoreUpdate(), react()],
+    plugins: [pptxFrame(), pdfjsAssets(), reloadRendererOnStoreUpdate(), react()],
   },
 })

@@ -21,6 +21,7 @@ import { copyTextToClipboard } from '../../utils/clipboard'
 import { copyBase64ImageToClipboard } from '../../utils/image-clipboard'
 import { PptxPreview } from './PptxPreview'
 import { PdfPreview } from './PdfPreview'
+import { decodePdfBase64 } from './pdf-preview-data'
 import { AltiumPreview } from './AltiumPreview'
 import { KicadPreview } from './KicadPreview'
 import { recallAltiumView } from './altium-view-memory'
@@ -36,7 +37,7 @@ interface FilePreviewProps {
 
 type FilePreviewState =
   | { status: 'loading' }
-  | { status: 'ready'; result: FsRenderResult }
+  | { status: 'ready'; result: FsRenderResult; loadMs?: number }
   | { status: 'error'; message: string }
 
 export function FilePreview({
@@ -68,9 +69,10 @@ export function FilePreview({
         ? previous
         : { status: 'loading' },
     )
+    const startedAt = performance.now()
     renderFilePreview(filePath)
       .then((result) => {
-        if (!cancelled) setState({ status: 'ready', result })
+        if (!cancelled) setState({ status: 'ready', result, loadMs: performance.now() - startedAt })
       })
       .catch((error) => {
         if (!cancelled) {
@@ -258,6 +260,7 @@ export function FilePreview({
         <PdfPreview
           content={result.content}
           fileName={result.fileName}
+          loadMs={state.loadMs}
           onOpenExternal={openExternal}
         />
       </div>
@@ -495,8 +498,8 @@ async function renderFilePreviewFromReadFile(filePath: string): Promise<FsRender
     const content = typeof file === 'string' ? file : file.content
     return {
       kind: 'pdf',
-      content,
-      encoding: 'base64',
+      content: decodePdfBase64(content),
+      encoding: 'binary',
       mimeType: 'application/pdf',
       fileName,
       path: filePath,

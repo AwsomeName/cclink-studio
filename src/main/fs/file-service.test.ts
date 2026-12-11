@@ -1178,13 +1178,16 @@ describe('FileService', () => {
     const content = Buffer.from('%PDF-1.7\n', 'utf-8')
     await writeFile(filePath, content)
 
-    await expect(service.renderFile(filePath)).resolves.toMatchObject({
+    const result = await service.renderFile(filePath)
+    expect(result).toMatchObject({
       kind: 'pdf',
-      content: content.toString('base64'),
-      encoding: 'base64',
+      encoding: 'binary',
       mimeType: 'application/pdf',
       fileName: 'brief.pdf',
     })
+    if (result.kind !== 'pdf') throw new Error('expected pdf preview')
+    expect(result.content).toBeInstanceOf(Uint8Array)
+    expect(Buffer.from(result.content).equals(content)).toBe(true)
   })
 
   it('renders native media files as playable previews', async () => {

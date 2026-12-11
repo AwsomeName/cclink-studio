@@ -1234,8 +1234,9 @@ export class FileService {
       const buffer = await readFile(safe)
       return {
         kind: 'pdf',
-        content: buffer.toString('base64'),
-        encoding: 'base64',
+        // Send bytes as-is: base64 would block the main thread and inflate IPC by a third.
+        content: new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength),
+        encoding: 'binary',
         mimeType: 'application/pdf',
         fileName: parsed.base,
         path: safe,

@@ -7,13 +7,17 @@ import {
   type RenderTask,
 } from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
-import { decodePdfBase64 } from './pdf-preview-data'
+import { pdfBytesForLoad, pdfjsAssetOptions } from './pdf-preview-data'
+import { recordRendererDiagnosticLog } from '../../features/diagnostics/renderer-diagnostic-log'
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 
 interface PdfPreviewProps {
-  content: string
+  /** Raw bytes from local preview, or base64 from remote CodexHost previews. */
+  content: Uint8Array | string
   fileName: string
+  /** Time spent reading and transferring the file before this component got it. */
+  loadMs?: number
   externalLabel?: string
   onOpenExternal: () => void
 }
@@ -25,6 +29,40 @@ type PdfDocumentState =
 
 type PdfPageState = 'idle' | 'loading' | 'ready' | 'error'
 
+interface PdfOpenTiming {
+  startedAt: number
+  bytes: number
+  loadMs?: number
+  decodeMs: number
+  parseMs?: number
+  reported: boolean
+}
+
+function roundMs(value: number | undefined): number | undefined {
+  return value === undefined ? undefined : Math.round(value)
+}
+
+function reportPdfOpenTiming(
+  timing: PdfOpenTiming,
+  outcome: 'ready' | 'parse-failed' | 'render-failed',
+  extra: { pages?: number; firstPageMs?: number } = {},
+): void {
+  if (timing.reported) return
+  timing.reported = true
+  recordRendererDiagnosticLog(outcome === 'ready' ? 'info' : 'warn', [
+    `[PdfPreview] open-${outcome}`,
+    {
+      bytes: timing.bytes,
+      loadMs: roundMs(timing.loadMs),
+      decodeMs: roundMs(timing.decodeMs),
+      parseMs: roundMs(timing.parseMs),
+      firstPageMs: roundMs(extra.firstPageMs),
+      totalMs: roundMs(performance.now() - timing.startedAt + (timing.loadMs ?? 0)),
+      pages: extra.pages,
+    },
+  ])
+}
+
 const MIN_SCALE = 0.5
 const MAX_SCALE = 2
 const SCALE_STEP = 0.25
@@ -32,10 +70,14 @@ const SCALE_STEP = 0.25
 export function PdfPreview({
   content,
   fileName,
+  loadMs,
   externalLabel = '用系统应用打开',
   onOpenExternal,
 }: PdfPreviewProps): React.ReactElement {
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const timingRef = useRef<PdfOpenTiming | null>(null)
+  const loadMsRef = useRef(loadMs)
+  loadMsRef.current = loadMs
   const [documentState, setDocumentState] = useState<PdfDocumentState>({ status: 'loading' })
   const [pageNumber, setPageNumber] = useState(1)
   const [scale, setScale] = useState(1)
@@ -48,9 +90,21 @@ export function PdfPreview({
     setScale(1)
     setPageState('idle')
 
+    const startedAt = performance.now()
+    const data = pdfBytesForLoad(content)
+    const timing: PdfOpenTiming = {
+      startedAt,
+      bytes: data.byteLength,
+      loadMs: loadMsRef.current,
+      decodeMs: performance.now() - startedAt,
+      reported: false,
+    }
+    timingRef.current = timing
+
     const loadingTask = getDocument({
-      data: decodePdfBase64(content),
+      data,
       stopAtErrors: true,
+      ...pdfjsAssetOptions(window.document.baseURI),
     })
     loadingTask.onPassword = () => {
       if (!cancelled) {
@@ -63,10 +117,12 @@ export function PdfPreview({
     }
     void loadingTask.promise
       .then((document) => {
+        timing.parseMs = performance.now() - startedAt - timing.decodeMs
         if (!cancelled) setDocumentState({ status: 'ready', document })
       })
       .catch((error) => {
         if (!cancelled) {
+          reportPdfOpenTiming(timing, 'parse-failed')
           setDocumentState({ status: 'error', message: describePdfError(error) })
         }
       })
@@ -86,6 +142,7 @@ export function PdfPreview({
 
     let cancelled = false
     let renderTask: RenderTask | null = null
+    const renderStartedAt = performance.now()
     setPageState('loading')
 
     void document
@@ -106,10 +163,19 @@ export function PdfPreview({
         return renderTask.promise.finally(() => page.cleanup())
       })
       .then(() => {
-        if (!cancelled) setPageState('ready')
+        if (cancelled) return
+        const timing = timingRef.current
+        if (timing)
+          reportPdfOpenTiming(timing, 'ready', {
+            pages: document.numPages,
+            firstPageMs: performance.now() - renderStartedAt,
+          })
+        setPageState('ready')
       })
       .catch((error) => {
         if (cancelled || error instanceof RenderingCancelledException) return
+        const timing = timingRef.current
+        if (timing) reportPdfOpenTiming(timing, 'render-failed', { pages: document.numPages })
         setPageState('error')
       })
 

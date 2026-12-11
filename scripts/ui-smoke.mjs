@@ -102,6 +102,9 @@ const agentPanelChecks = new Set([
 ])
 const PDF_PREVIEW_FIXTURE_BASE64 =
   'JVBERi0xLjMKJZOMi54gUmVwb3J0TGFiIEdlbmVyYXRlZCBQREYgZG9jdW1lbnQgKG9wZW5zb3VyY2UpCjEgMCBvYmoKPDwKL0YxIDIgMCBSIC9GMiAzIDAgUgo+PgplbmRvYmoKMiAwIG9iago8PAovQmFzZUZvbnQgL0hlbHZldGljYSAvRW5jb2RpbmcgL1dpbkFuc2lFbmNvZGluZyAvTmFtZSAvRjEgL1N1YnR5cGUgL1R5cGUxIC9UeXBlIC9Gb250Cj4+CmVuZG9iagozIDAgb2JqCjw8Ci9CYXNlRm9udCAvSGVsdmV0aWNhLUJvbGQgL0VuY29kaW5nIC9XaW5BbnNpRW5jb2RpbmcgL05hbWUgL0YyIC9TdWJ0eXBlIC9UeXBlMSAvVHlwZSAvRm9udAo+PgplbmRvYmoKNCAwIG9iago8PAovQ29udGVudHMgOCAwIFIgL01lZGlhQm94IFsgMCAwIDU5NS4yNzU2IDg0MS44ODk4IF0gL1BhcmVudCA3IDAgUiAvUmVzb3VyY2VzIDw8Ci9Gb250IDEgMCBSIC9Qcm9jU2V0IFsgL1BERiAvVGV4dCAvSW1hZ2VCIC9JbWFnZUMgL0ltYWdlSSBdCj4+IC9Sb3RhdGUgMCAvVHJhbnMgPDwKCj4+IAogIC9UeXBlIC9QYWdlCj4+CmVuZG9iago1IDAgb2JqCjw8Ci9QYWdlTW9kZSAvVXNlTm9uZSAvUGFnZXMgNyAwIFIgL1R5cGUgL0NhdGFsb2cKPj4KZW5kb2JqCjYgMCBvYmoKPDwKL0F1dGhvciAoYW5vbnltb3VzKSAvQ3JlYXRpb25EYXRlIChEOjIwMjYwODMwMjAyODE2KzA4JzAwJykgL0NyZWF0b3IgKGFub255bW91cykgL0tleXdvcmRzICgpIC9Nb2REYXRlIChEOjIwMjYwODMwMjAyODE2KzA4JzAwJykgL1Byb2R1Y2VyIChSZXBvcnRMYWIgUERGIExpYnJhcnkgLSBcKG9wZW5zb3VyY2VcKSkgCiAgL1N1YmplY3QgKHVuc3BlY2lmaWVkKSAvVGl0bGUgKHVudGl0bGVkKSAvVHJhcHBlZCAvRmFsc2UKPj4KZW5kb2JqCjcgMCBvYmoKPDwKL0NvdW50IDEgL0tpZHMgWyA0IDAgUiBdIC9UeXBlIC9QYWdlcwo+PgplbmRvYmoKOCAwIG9iago8PAovRmlsdGVyIFsgL0FTQ0lJODVEZWNvZGUgL0ZsYXRlRGVjb2RlIF0gL0xlbmd0aCAxNjcKPj4Kc3RyZWFtCkdhcnAkM3Q/aj0mNFlXTTxMY3I9T0xfbjZDL0hHZiZnbzpzXEwrKSdNPjVgO0xkbDcqLF8nZmtEaE9vTikwWGNNPmFaQFozLTlyTmZWOWBjTko/az9ybjFRbUJBWT1bLCdCXEY1b1c6PT88Vl1LPXFqcyFFM2pMKlVPLitSVSYjUS0tKnIpI250T15kZyNhLVVbXi8kIVxtMCM0ckZlUzBQRHEwc34+ZW5kc3RyZWFtCmVuZG9iagp4cmVmCjAgOQowMDAwMDAwMDAwIDY1NTM1IGYgCjAwMDAwMDAwNjEgMDAwMDAgbiAKMDAwMDAwMDEwMiAwMDAwMCBuIAowMDAwMDAwMjA5IDAwMDAwIG4gCjAwMDAwMDAzMjEgMDAwMDAgbiAKMDAwMDAwMDUyNCAwMDAwMCBuIAowMDAwMDAwNTkyIDAwMDAwIG4gCjAwMDAwMDA4NTMgMDAwMDAgbiAKMDAwMDAwMDkxMiAwMDAwMCBuIAp0cmFpbGVyCjw8Ci9JRCAKWzxkMmM1NzE2MDk2YWE5NDJiMDllNDI4YjQ3YTA2NWE2Nj48ZDJjNTcxNjA5NmFhOTQyYjA5ZTQyOGI0N2EwNjVhNjY+XQolIFJlcG9ydExhYiBnZW5lcmF0ZWQgUERGIGRvY3VtZW50IC0tIGRpZ2VzdCAob3BlbnNvdXJjZSkKCi9JbmZvIDYgMCBSCi9Sb290IDUgMCBSCi9TaXplIDkKPj4Kc3RhcnR4cmVmCjExNjkKJSVFT0YK'
+// Non-embedded STSong-Light with UniGB-UCS2-H: renders only when pdf.js can load its CMaps.
+const PDF_CJK_CMAP_FIXTURE_BASE64 =
+  'JVBERi0xLjcKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA2MTIgNzkyXSAvUmVzb3VyY2VzIDw8IC9Gb250IDw8IC9GMSA0IDAgUiA+PiA+PiAvQ29udGVudHMgNiAwIFIgPj4KZW5kb2JqCjQgMCBvYmoKPDwgL1R5cGUgL0ZvbnQgL1N1YnR5cGUgL1R5cGUwIC9CYXNlRm9udCAvU1RTb25nLUxpZ2h0LVVuaUdCLVVDUzItSCAvRW5jb2RpbmcgL1VuaUdCLVVDUzItSCAvRGVzY2VuZGFudEZvbnRzIFs1IDAgUl0gPj4KZW5kb2JqCjUgMCBvYmoKPDwgL1R5cGUgL0ZvbnQgL1N1YnR5cGUgL0NJREZvbnRUeXBlMCAvQmFzZUZvbnQgL1NUU29uZy1MaWdodCAvQ0lEU3lzdGVtSW5mbyA8PCAvUmVnaXN0cnkgKEFkb2JlKSAvT3JkZXJpbmcgKEdCMSkgL1N1cHBsZW1lbnQgNCA+PiAvRFcgMTAwMCAvRm9udERlc2NyaXB0b3IgNyAwIFIgPj4KZW5kb2JqCjYgMCBvYmoKPDwgL0xlbmd0aCA3NSA+PgpzdHJlYW0KQlQgL0YxIDQ4IFRmIDYwIDcwMCBUZCA8NEUyRDY1ODc5ODg0ODlDODZENEI4QkQ1MDAyMDAwNDMwMDREMDA2MTAwNzA+IFRqIEVUCmVuZHN0cmVhbQplbmRvYmoKNyAwIG9iago8PCAvVHlwZSAvRm9udERlc2NyaXB0b3IgL0ZvbnROYW1lIC9TVFNvbmctTGlnaHQgL0ZsYWdzIDYgL0ZvbnRCQm94IFstMjUgLTI1NCAxMDAwIDg4MF0gL0l0YWxpY0FuZ2xlIDAgL0FzY2VudCA4ODAgL0Rlc2NlbnQgLTEyMCAvQ2FwSGVpZ2h0IDg4MCAvU3RlbVYgOTMgPj4KZW5kb2JqCnhyZWYKMCA4CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDAwOSAwMDAwMCBuIAowMDAwMDAwMDU4IDAwMDAwIG4gCjAwMDAwMDAxMTUgMDAwMDAgbiAKMDAwMDAwMDI0MSAwMDAwMCBuIAowMDAwMDAwMzc2IDAwMDAwIG4gCjAwMDAwMDA1NTYgMDAwMDAgbiAKMDAwMDAwMDY4MSAwMDAwMCBuIAp0cmFpbGVyCjw8IC9TaXplIDggL1Jvb3QgMSAwIFIgPj4Kc3RhcnR4cmVmCjg1MwolJUVPRgo='
 const results = []
 let startedBySmoke = false
 let webFixtureServer
@@ -1152,9 +1155,11 @@ async function main() {
       const fixtureDir = await mkdtemp(join(rootDir, '.cclink-studio-ui-pdf-'))
       const pdfPath = join(fixtureDir, 'visible-preview.pdf')
       const invalidPdfPath = join(fixtureDir, 'invalid-preview.pdf')
+      const cjkPdfPath = join(fixtureDir, 'cjk-cmap.pdf')
       try {
         await writeFile(pdfPath, Buffer.from(PDF_PREVIEW_FIXTURE_BASE64, 'base64'))
         await writeFile(invalidPdfPath, '%PDF-invalid', 'utf8')
+        await writeFile(cjkPdfPath, Buffer.from(PDF_CJK_CMAP_FIXTURE_BASE64, 'base64'))
         await page.evaluate(async (filePath) => {
           const { useTabStore } = await import('/src/stores/tab-store.ts')
           useTabStore.getState().openTab({
@@ -1216,7 +1221,46 @@ async function main() {
           (await failedPreview.innerText()).includes('用系统应用打开'),
           'invalid PDF has no explicit system-open fallback',
         )
-        return 'real canvas pixels, page controls, zoom, and invalid-file fallback'
+
+        const pdfWarnings = []
+        const collectPdfWarning = (message) => {
+          if (/cMapUrl|standardFontDataUrl|wasmUrl|font loading/i.test(message.text()))
+            pdfWarnings.push(message.text())
+        }
+        page.on('console', collectPdfWarning)
+        try {
+          await page.evaluate(async (filePath) => {
+            const { useTabStore } = await import('/src/stores/tab-store.ts')
+            useTabStore.getState().openTab({
+              type: 'file-preview',
+              title: 'cjk-cmap.pdf',
+              icon: '📕',
+              filePath,
+            })
+          }, cjkPdfPath)
+          const cjkPreview = page.locator(
+            '[aria-label="PDF 预览：cjk-cmap.pdf"][data-pdf-preview-status="ready"]',
+          )
+          await cjkPreview.waitFor({ state: 'visible', timeout: 20_000 })
+          const cjkDark = await cjkPreview.locator('canvas').evaluate((element) => {
+            const data = element
+              .getContext('2d')
+              ?.getImageData(0, 0, element.width, element.height).data
+            let dark = 0
+            for (let offset = 0; data && offset < data.length; offset += 16) {
+              if (data[offset] < 150 && data[offset + 1] < 150 && data[offset + 2] < 150) dark += 1
+            }
+            return dark
+          })
+          assert(cjkDark > 100, `CJK PDF text did not render (dark samples: ${cjkDark})`)
+          assert(
+            pdfWarnings.length === 0,
+            `pdf.js reported missing runtime data: ${pdfWarnings.join(' | ')}`,
+          )
+        } finally {
+          page.off('console', collectPdfWarning)
+        }
+        return 'real canvas pixels, page controls, zoom, invalid-file fallback, and CJK CMap text'
       } finally {
         await rm(fixtureDir, { recursive: true, force: true })
       }
