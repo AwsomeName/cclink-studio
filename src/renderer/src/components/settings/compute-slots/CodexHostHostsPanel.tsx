@@ -29,6 +29,7 @@ export function CodexHostHostsPanel({
   const store = useRuntimeQuotaStore.getState
   const [connecting, setConnecting] = useState<CodexHostDialogMode | null>(null)
   const [removing, setRemoving] = useState<ComputeSlotNode | null>(null)
+  const [completed, setCompleted] = useState<string | null>(null)
   const [importing, setImporting] = useState(false)
 
   useEffect(() => {
@@ -70,6 +71,12 @@ export function CodexHostHostsPanel({
         </div>
       </div>
 
+      {completed && (
+        <div role="status" className="cs-pair-success">
+          {completed} <button onClick={onOpenQuota}>查看运行时额度 ↗</button>
+          <button onClick={() => setCompleted(null)}>知道了</button>
+        </div>
+      )}
       {offer && (
         <p className="cs-banner">
           检测到本机 CodexHost（{new URL(offer.origin).host}
@@ -148,7 +155,15 @@ export function CodexHostHostsPanel({
             setConnecting(null)
             setImporting(true)
           }}
-          onSaved={(next) => useRuntimeQuotaStore.setState({ board: next, error: null })}
+          hasRemoteHost={otherComputers > 0}
+          onSaved={(next, id) => {
+            useRuntimeQuotaStore.setState({ board: next, error: null })
+            const node = next.nodes.find((item) => item.nodeId === id)
+            if (node)
+              setCompleted(
+                `已保存主机「${node.name}」 · ${node.endpointSummary}${node.sourceVersion ? ' · v' + node.sourceVersion : ''} · ${node.online ? '已完成首次只读探测' : '请检查连接状态'}`,
+              )
+          }}
           onClose={() => setConnecting(null)}
         />
       )}

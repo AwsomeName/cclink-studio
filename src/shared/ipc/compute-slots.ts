@@ -1,6 +1,7 @@
 import { defineIpcCall } from './contract'
 import type {
   CodexHostInputPreview,
+  CodexHostVerification,
   CodexHostSaveOutcome,
   ComputeSlotBoard,
   ComputeSlotRefreshScope,
@@ -13,6 +14,17 @@ export interface ComputeSlotRefreshInput {
   scope?: ComputeSlotRefreshScope
 }
 
+export type CodexHostPreviewConnectionInput =
+  | {
+      draftId: string
+      text: string
+      edit?: { previousId: string; start: number; end: number }
+      origin?: string
+    }
+  | { draftId: string; origin: string; token: string }
+  | { draftId: string; origin: string; tokenDraftId: string }
+  | { draftId: string; origin?: string }
+
 /** The board's only IPC surface. Reads never probe; probing happens only on explicit refresh. */
 export const computeSlotsIpc = {
   getBoard: defineIpcCall<[], ComputeSlotResult<ComputeSlotBoard>>('compute-slots:get-board'),
@@ -20,11 +32,18 @@ export const computeSlotsIpc = {
     'compute-slots:refresh',
   ),
   cancel: defineIpcCall<[{ nodeId?: string }], ComputeSlotResult<null>>('compute-slots:cancel'),
-  /** Offline parse of a pasted link: masked preview only, never the token, no network. */
+  /** Offline parse of a pasted or typed link: masked preview only, never the token, no network. */
   previewCodexHostInput: defineIpcCall<
-    [{ connection: { draftId: string; origin?: string } }],
+    [{ connection: CodexHostPreviewConnectionInput }],
     ComputeSlotResult<CodexHostInputPreview>
   >('compute-slots:preview-codexhost-input'),
+  verifyCodexHostInput: defineIpcCall<
+    [{ connection: { draftId: string } }],
+    ComputeSlotResult<CodexHostVerification>
+  >('compute-slots:verify-codexhost-input'),
+  clearCodexHostDraft: defineIpcCall<[{ draftId?: string }], ComputeSlotResult<null>>(
+    'compute-slots:clear-codexhost-draft',
+  ),
   /** Verifies with one read-only call, then saves; `duplicate` when the machine is already there. */
   addCodexHost: defineIpcCall<
     [{ connection: { draftId: string }; name?: string }],
@@ -66,8 +85,12 @@ export interface ComputeSlotsApiContract {
   refresh(input: ComputeSlotRefreshInput): Promise<ComputeSlotResult<ComputeSlotBoard>>
   cancel(input: { nodeId?: string }): Promise<ComputeSlotResult<null>>
   previewCodexHostInput(input: {
-    connection: { draftId: string; origin?: string }
+    connection: CodexHostPreviewConnectionInput
   }): Promise<ComputeSlotResult<CodexHostInputPreview>>
+  verifyCodexHostInput(input: {
+    connection: { draftId: string }
+  }): Promise<ComputeSlotResult<CodexHostVerification>>
+  clearCodexHostDraft(input: { draftId?: string }): Promise<ComputeSlotResult<null>>
   addCodexHost(input: {
     connection: { draftId: string }
     name?: string

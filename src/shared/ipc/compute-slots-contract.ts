@@ -22,6 +22,43 @@ const loopbackOriginSchema = z
 const nameSchema = z.string().trim().min(1).max(64)
 /** Shape only; the main process does the real parsing and reports problems as a preview. */
 const connectionSchema = z.object({ draftId: z.string().uuid() }).strict()
+const previewConnectionSchema = z.union([
+  z
+    .object({
+      draftId: z.string().uuid(),
+      text: z.string().max(8192),
+      origin: z.string().max(2048).optional(),
+      edit: z
+        .object({
+          previousId: z.string().uuid(),
+          start: z.number().int().min(0).max(8192),
+          end: z.number().int().min(0).max(8192),
+        })
+        .strict()
+        .optional(),
+    })
+    .strict(),
+  z
+    .object({
+      draftId: z.string().uuid(),
+      origin: z.string().max(2048),
+      token: z.string().max(8192),
+    })
+    .strict(),
+  z
+    .object({
+      draftId: z.string().uuid(),
+      origin: z.string().max(2048),
+      tokenDraftId: z.string().uuid(),
+    })
+    .strict(),
+  z
+    .object({
+      draftId: z.string().uuid(),
+      origin: z.string().max(2048).optional(),
+    })
+    .strict(),
+])
 function bind<Args extends unknown[], Value>(
   definition: IpcInvokeDefinition<Args, ComputeSlotResult<Value>>,
   schema: z.ZodType<Args>,
@@ -42,11 +79,15 @@ export const computeSlotsContracts = {
   cancel: bind(computeSlotsIpc.cancel, z.tuple([optionalNodeSchema])),
   previewCodexHostInput: bind(
     computeSlotsIpc.previewCodexHostInput,
-    z.tuple([
-      z
-        .object({ connection: connectionSchema.extend({ origin: z.string().max(512).optional() }) })
-        .strict(),
-    ]),
+    z.tuple([z.object({ connection: previewConnectionSchema }).strict()]),
+  ),
+  verifyCodexHostInput: bind(
+    computeSlotsIpc.verifyCodexHostInput,
+    z.tuple([z.object({ connection: connectionSchema }).strict()]),
+  ),
+  clearCodexHostDraft: bind(
+    computeSlotsIpc.clearCodexHostDraft,
+    z.tuple([connectionSchema.partial()]),
   ),
   addCodexHost: bind(
     computeSlotsIpc.addCodexHost,

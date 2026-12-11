@@ -1,0 +1,476 @@
+// @vitest-environment jsdom
+import React, { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type {
+  CodexHostMachine,
+  CodexHostPrepareOpenResult,
+  CodexHostProjectList,
+  CodexHostWorkspaceResult,
+} from '@shared/codexhost-workspace'
+import { localWorkspaceRef, remoteWorkspaceRef } from '@shared/workspace-ref'
+import { useAppPageStore } from '../../stores/app-page-store'
+import { useOpenProjectsStore } from '../../stores/open-projects-store'
+import { openWorkspaceRef } from '../workspace-open/workspace-open-controller'
+import { CodexHostWorkspacePicker } from './CodexHostWorkspacePicker'
+
+vi.mock('../workspace-open/workspace-open-controller', () => ({
+  openWorkspaceRef: vi.fn(async (ref) => ref),
+  pickLocalWorkspace: vi.fn(),
+}))
+
+const STUDY_ID = '11111111-1111-4111-8111-111111111111'
+const LIVING_ID = '22222222-2222-4222-8222-222222222222'
+const AUTH_ID = '33333333-3333-4333-8333-333333333333'
+const LEGACY_ID = '44444444-4444-4444-8444-444444444444'
+
+const studyProjects: CodexHostProjectList = {
+  machineId: STUDY_ID,
+  machineName: 'appledeMacBook-Air.local',
+  hostname: 'appledeMacBook-Air.local',
+  version: '0.41.0',
+  homeDir: '/Users/alice',
+  filesAvailable: true,
+  projects: [
+    { name: 'payment-service', path: '/Users/alice/work/payment-service', threadCount: 4 },
+    { name: 'ios-companion', path: '/Users/alice/work/ios-companion', threadCount: 0 },
+  ],
+}
+
+type ListMachinesFn = () => Promise<CodexHostWorkspaceResult<CodexHostMachine[]>>
+type ListProjectsFn = (input: {
+  machineId: string
+}) => Promise<CodexHostWorkspaceResult<CodexHostProjectList>>
+type PrepareOpenFn = (input: {
+  machineId: string
+  path: string
+}) => Promise<CodexHostWorkspaceResult<CodexHostPrepareOpenResult>>
+
+interface MockCodexHostWorkspaceApi {
+  listMachines: ReturnType<typeof vi.fn<ListMachinesFn>>
+  listProjects: ReturnType<typeof vi.fn<ListProjectsFn>>
+  prepareOpen: ReturnType<typeof vi.fn<PrepareOpenFn>>
+  directories: ReturnType<typeof vi.fn>
+}
+
+function setInputValue(input: HTMLInputElement, value: string): void {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+  setter?.call(input, value)
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  input.dispatchEvent(new Event('change', { bubbles: true }))
+}
+
+async function flushMicrotasks(rounds = 4): Promise<void> {
+  for (let i = 0; i < rounds; i += 1) {
+    await act(async () => {
+      await Promise.resolve()
+    })
+  }
+}
+
+describe('CodexHostWorkspacePicker', () => {
+  let container: HTMLDivElement
+  let root: Root
+  let api: MockCodexHostWorkspaceApi
+
+  beforeEach(() => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    vi.clearAllMocks()
+    useAppPageStore.setState({ page: 'workbench', settingsSection: undefined, settingsRequest: 0 })
+    useOpenProjectsStore.setState({
+      pinnedWorkspaceKeys: [],
+      openProjectPaths: [],
+      openRemoteWorkspaceRefs: [],
+      recentWorkspaceRefs: [],
+      hydrated: true,
+    })
+
+    api = {
+      listMachines: vi.fn(async () => ({
+        success: true,
+        value: [{ id: STUDY_ID, name: 'appledeMacBook-Air.local', originKind: 'lan' }],
+      })),
+      listProjects: vi.fn(async () => ({ success: true, value: studyProjects })),
+      prepareOpen: vi.fn(async ({ path }) => ({
+        success: true,
+        value: {
+          ok: true,
+          path,
+          machineName: 'appledeMacBook-Air.local',
+          filesAvailable: true,
+        },
+      })),
+      directories: vi.fn(async () => ({
+        success: true,
+        value: { path: '/Users/alice', parent: null, children: [] },
+      })),
+    }
+    ;(window as unknown as { cclinkStudio: unknown }).cclinkStudio = {
+      codexHostWorkspace: api,
+      workspaceState: {
+        get: vi.fn(async () => null),
+        set: vi.fn(async () => ({ success: true })),
+      },
+    }
+
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+  })
+
+  afterEach(async () => {
+    vi.useRealTimers()
+    await act(async () => {
+      root.unmount()
+    })
+    container.remove()
+  })
+
+  async function mountPicker(
+    overrides: Partial<React.ComponentProps<typeof CodexHostWorkspacePicker>> = {},
+  ) {
+    const onOpened = overrides.onOpened ?? vi.fn()
+    const onBack = overrides.onBack
+    await act(async () => {
+      root.render(
+        <CodexHostWorkspacePicker
+          onOpened={onOpened}
+          onBack={onBack}
+          initialMachineId={overrides.initialMachineId}
+        />,
+      )
+    })
+    await flushMicrotasks()
+    return { onOpened, onBack }
+  }
+
+  it('probes multi-machine statuses in parallel, strips .local, and opens settings', async () => {
+    let resolveOnline!: (value: CodexHostWorkspaceResult<CodexHostProjectList>) => void
+    const onlinePromise = new Promise<CodexHostWorkspaceResult<CodexHostProjectList>>((resolve) => {
+      resolveOnline = resolve
+    })
+
+    api.listMachines.mockResolvedValue({
+      success: true,
+      value: [
+        { id: STUDY_ID, name: 'appledeMacBook-Air.local', originKind: 'lan' },
+        { id: LIVING_ID, name: '客厅 Mac', originKind: 'tailscale' },
+        { id: AUTH_ID, name: '测试机 Mini', originKind: 'https' },
+        { id: LEGACY_ID, name: '旧版主机', originKind: 'lan' },
+      ],
+    })
+    api.listProjects.mockImplementation(async ({ machineId }) => {
+      if (machineId === STUDY_ID) return onlinePromise
+      if (machineId === LIVING_ID) {
+        return {
+          success: false,
+          error: { code: 'unreachable', message: '无法连接', networkCode: 'ECONNREFUSED' },
+        }
+      }
+      if (machineId === AUTH_ID) {
+        return { success: false, error: { code: 'auth', message: '令牌无效' } }
+      }
+      return { success: false, error: { code: 'incompatible', message: '版本不支持' } }
+    })
+
+    const { onOpened } = await mountPicker({ onBack: vi.fn() })
+
+    expect(container.textContent).toContain('选择电脑')
+    expect(container.textContent).toContain('appledeMacBook-Air')
+    expect(container.textContent).not.toContain('appledeMacBook-Air.local')
+    expect(container.textContent).toContain('正在连接…')
+    expect(container.textContent).toContain('○ 离线')
+    expect(container.textContent).toContain('▲ 登录已失效')
+    expect(container.textContent).toContain('✕ 版本不支持')
+
+    await act(async () => {
+      resolveOnline({ success: true, value: studyProjects })
+    })
+    await flushMicrotasks()
+
+    expect(container.textContent).toContain('● 在线')
+    expect(container.textContent).toContain('2 个项目')
+
+    const retryBtn = Array.from(container.querySelectorAll('button')).find(
+      (btn) => btn.textContent?.trim() === '重试',
+    )!
+    await act(async () => {
+      retryBtn.click()
+    })
+    await flushMicrotasks()
+    const livingCalls = api.listProjects.mock.calls.filter(([arg]) => arg.machineId === LIVING_ID)
+    expect(livingCalls).toHaveLength(2)
+
+    const updateBtn = Array.from(container.querySelectorAll('button')).find(
+      (btn) => btn.textContent?.trim() === '更新连接',
+    )!
+    await act(async () => {
+      updateBtn.click()
+    })
+    expect(onOpened).toHaveBeenCalledTimes(1)
+    expect(useAppPageStore.getState()).toMatchObject({
+      page: 'settings',
+      settingsSection: 'remote-devices',
+    })
+  })
+
+  it('auto-enters single machine, folds details, and shows recovery card on failure', async () => {
+    await mountPicker({ onBack: vi.fn() })
+
+    const backButtons = Array.from(container.querySelectorAll('.chs-picker-back'))
+    expect(backButtons).toHaveLength(1)
+    expect(backButtons[0]?.textContent).toBe('← 返回')
+    expect(container.textContent).toContain('appledeMacBook-Air')
+    expect(container.textContent).toContain('● 在线')
+    expect(container.textContent).toContain('＋ 添加电脑')
+    expect(container.textContent).toContain(
+      '打开后将加入顶部栏：可浏览和搜索文件，改代码交给那台电脑上的 AI。',
+    )
+    expect(container.textContent).not.toContain('0.41.0')
+    expect(container.textContent).not.toContain('历史会话')
+    expect(container.textContent).not.toContain('符号链接')
+    expect(container.textContent).not.toContain('浏览目录')
+
+    const detailBtn = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('连接详情'),
+    )!
+    await act(async () => {
+      detailBtn.click()
+    })
+    expect(container.textContent).toContain('appledeMacBook-Air.local')
+    expect(container.textContent).toContain('CodexHost 0.41.0')
+
+    api.listProjects.mockResolvedValueOnce({
+      success: false,
+      error: { code: 'unreachable', message: '连接失败' },
+    })
+    const refreshBtn = container.querySelector(
+      'button[aria-label="刷新项目列表"]',
+    ) as HTMLButtonElement
+    await act(async () => {
+      refreshBtn.click()
+    })
+    await flushMicrotasks()
+
+    expect(container.textContent).toContain('连不上“appledeMacBook-Air”')
+    expect(container.textContent).toContain('重试')
+  })
+
+  it('filters projects live and offers direct-open card with ~ expanded via homeDir', async () => {
+    const { onOpened } = await mountPicker()
+
+    const searchInput = container.querySelector(
+      'input[aria-label="搜索项目名或粘贴路径"]',
+    ) as HTMLInputElement
+    expect(container.textContent).toContain('payment-service')
+    expect(container.textContent).toContain('ios-companion')
+
+    await act(async () => {
+      setInputValue(searchInput, 'ios')
+    })
+    expect(container.textContent).toContain('ios-companion')
+    expect(container.textContent).not.toContain('payment-service')
+
+    await act(async () => {
+      setInputValue(searchInput, '~/work/demo-unlisted')
+    })
+    expect(container.textContent).toContain('打开这个路径：/Users/alice/work/demo-unlisted')
+
+    const directCard = container.querySelector('.chs-picker-row.direct-path') as HTMLButtonElement
+    await act(async () => {
+      directCard.click()
+    })
+    await flushMicrotasks()
+
+    expect(api.prepareOpen).toHaveBeenCalledWith({
+      machineId: STUDY_ID,
+      path: '/Users/alice/work/demo-unlisted',
+    })
+    expect(openWorkspaceRef).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'remote',
+        transport: 'codexhost',
+        endpointId: STUDY_ID,
+        path: '/Users/alice/work/demo-unlisted',
+        label: 'demo-unlisted',
+        endpointName: 'appledeMacBook-Air',
+      }),
+      expect.objectContaining({ generation: expect.any(Number) }),
+    )
+    expect(onOpened).toHaveBeenCalledTimes(1)
+  })
+
+  it('pins Studio recent items above full manifest project list and marks opened items', async () => {
+    const openedRef = remoteWorkspaceRef(
+      {
+        endpointId: STUDY_ID,
+        workspaceId: '/Users/alice/work/payment-service',
+        path: '/Users/alice/work/payment-service',
+        label: 'payment-service',
+        endpointName: '书房 Mac',
+      },
+      'codexhost',
+    )
+    const unlistedRecent = remoteWorkspaceRef(
+      {
+        endpointId: STUDY_ID,
+        workspaceId: '/Users/alice/work/demo-unlisted',
+        path: '/Users/alice/work/demo-unlisted',
+        label: 'demo-unlisted',
+        endpointName: '书房 Mac',
+      },
+      'codexhost',
+    )
+    const otherMachineRecent = remoteWorkspaceRef(
+      {
+        endpointId: LIVING_ID,
+        workspaceId: '/Users/bob/other-machine-repo',
+        path: '/Users/bob/other-machine-repo',
+        label: 'other-machine-repo',
+      },
+      'codexhost',
+    )
+
+    useOpenProjectsStore.setState({
+      openRemoteWorkspaceRefs: [openedRef],
+      recentWorkspaceRefs: [
+        localWorkspaceRef('/Users/apple/local-repo'),
+        unlistedRecent,
+        openedRef,
+        otherMachineRecent,
+      ],
+    })
+
+    await mountPicker()
+
+    const sections = Array.from(container.querySelectorAll('.chs-picker-section'))
+    expect(sections).toHaveLength(2)
+    expect(sections[0]?.textContent).toContain('最近在 Studio 打开')
+    expect(sections[0]?.textContent).toContain('demo-unlisted')
+    expect(sections[0]?.textContent).toContain('payment-service')
+    expect(sections[0]?.textContent).not.toContain('other-machine-repo')
+    expect(sections[0]?.textContent).not.toContain('local-repo')
+
+    expect(sections[1]?.textContent).toContain('这台电脑上的项目（2）')
+    expect(sections[1]?.textContent).toContain('payment-service')
+    expect(sections[1]?.textContent).toContain('ios-companion')
+    const openedTags = Array.from(container.querySelectorAll('.chs-picker-tag')).map((el) =>
+      el.textContent?.trim(),
+    )
+    expect(openedTags.filter((t) => t === '已打开')).toHaveLength(2)
+  })
+
+  it('delays opening view 150ms, supports cancel, stays on error, and opens parent dir', async () => {
+    const { onOpened } = await mountPicker()
+
+    vi.useFakeTimers()
+    let resolveSlowPrepare!: (value: CodexHostWorkspaceResult<CodexHostPrepareOpenResult>) => void
+    api.prepareOpen.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSlowPrepare = resolve
+        }),
+    )
+
+    const projectBtn = Array.from(container.querySelectorAll('.chs-picker-row')).find((btn) =>
+      btn.textContent?.includes('payment-service'),
+    ) as HTMLButtonElement
+    await act(async () => {
+      projectBtn.click()
+    })
+
+    await act(async () => {
+      vi.advanceTimersByTime(100)
+    })
+    expect(container.textContent).not.toContain('正在打开“payment-service”')
+
+    await act(async () => {
+      vi.advanceTimersByTime(60)
+    })
+    expect(container.textContent).toContain('正在打开“payment-service”…')
+
+    const cancelBtn = Array.from(container.querySelectorAll('button')).find(
+      (btn) => btn.textContent?.trim() === '取消',
+    )!
+    await act(async () => {
+      cancelBtn.click()
+    })
+    expect(container.textContent).not.toContain('正在打开“payment-service”')
+
+    await act(async () => {
+      resolveSlowPrepare({
+        success: true,
+        value: {
+          ok: true,
+          path: '/Users/alice/work/payment-service',
+          machineName: '书房 Mac',
+          filesAvailable: true,
+        },
+      })
+    })
+    vi.useRealTimers()
+    await flushMicrotasks()
+    expect(openWorkspaceRef).not.toHaveBeenCalled()
+    expect(onOpened).not.toHaveBeenCalled()
+
+    api.prepareOpen.mockResolvedValueOnce({
+      success: true,
+      value: {
+        ok: false,
+        code: 'WORKSPACE_NOT_FOUND',
+        message: '找不到这个文件夹',
+      },
+    })
+    const pathInput = container.querySelector(
+      'input[aria-label="搜索项目名或粘贴路径"]',
+    ) as HTMLInputElement
+    const submitPath = async (value: string): Promise<void> => {
+      await act(async () => {
+        setInputValue(pathInput, value)
+      })
+      await act(async () => {
+        pathInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      })
+      await flushMicrotasks()
+    }
+    await submitPath('/Users/alice/work/ghost-folder')
+
+    expect(openWorkspaceRef).not.toHaveBeenCalled()
+    expect(onOpened).not.toHaveBeenCalled()
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('找不到这个文件夹')
+    // Only the error is shown: no "open this path" card or "no match" hint beside it.
+    expect(container.querySelector('.chs-picker-row.direct-path')).toBeNull()
+    expect(container.textContent).not.toContain('没有匹配')
+
+    api.prepareOpen.mockResolvedValueOnce({
+      success: true,
+      value: {
+        ok: false,
+        code: 'NOT_A_DIRECTORY',
+        message: '这是一个文件，不是文件夹',
+        parentDir: '/Users/alice/work/payment-service',
+      },
+    })
+    await submitPath('/Users/alice/work/payment-service/package.json')
+
+    expect(openWorkspaceRef).not.toHaveBeenCalled()
+    const alertText = container.querySelector('[role="alert"]')?.textContent
+    expect(alertText).toContain('这是一个文件，不是文件夹')
+    const openParentBtn = Array.from(container.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('打开上一级文件夹“payment-service”'),
+    )!
+    expect(openParentBtn).toBeTruthy()
+
+    await act(async () => {
+      openParentBtn.click()
+    })
+    await flushMicrotasks()
+
+    expect(api.prepareOpen).toHaveBeenLastCalledWith({
+      machineId: STUDY_ID,
+      path: '/Users/alice/work/payment-service',
+    })
+    expect(openWorkspaceRef).toHaveBeenCalledTimes(1)
+    expect(onOpened).toHaveBeenCalledTimes(1)
+  })
+})

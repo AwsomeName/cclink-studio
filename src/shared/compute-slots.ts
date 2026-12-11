@@ -170,6 +170,23 @@ export type CodexHostConnectionInput =
 
 export type CodexHostOriginKind = 'loopback' | 'lan' | 'tailscale' | 'https'
 
+export type CodexHostSourceFormat = 'hash-link' | 'url-token-lines' | 'pair-json' | 'manual'
+
+export interface VerifiedCodexHostManifest {
+  hostname: string
+  version: string
+  platform: string
+  nodeId?: string
+}
+export type CodexHostVerification =
+  | {
+      ok: true
+      matchedNodeId: string | null
+      manifest: VerifiedCodexHostManifest
+      duplicate?: Extract<CodexHostSaveOutcome, { status: 'duplicate' }>
+    }
+  | { ok: false; failure: CodexHostConnectFailure }
+
 export type CodexHostInputIssue =
   | 'empty'
   /** `127.0.0.1/?token=` or a loopback address: this computer's local token, 401 elsewhere. */
@@ -179,6 +196,11 @@ export type CodexHostInputIssue =
   | 'public-http'
   /** A `chc_` client token (port 4398): no quota methods, not for the board. */
   | 'client-token'
+  | 'unrelated-json'
+  | 'pair-json-incomplete'
+  | 'ambiguous-input'
+  | 'command-text'
+  | 'terminal-error'
   | 'pair-json-mismatch'
   | 'bare-token'
   | 'not-a-link'
@@ -193,6 +215,7 @@ export type CodexHostInputPreview =
       /** `••••` + the last four characters. */
       maskedToken: string
       tokenLength: number
+      sourceFormat: CodexHostSourceFormat
       fromPairJson: boolean
       /** A machine on the board with this exact address. */
       existing: { nodeId: string; name: string } | null
@@ -204,6 +227,9 @@ export type CodexHostInputPreview =
       host: string | null
       /** Token-free address the manual form may be prefilled with (missing-token only). */
       prefillOrigin: string | null
+      /** Token-free clipboard text echoed so the input box shows what was pasted when unrecognized. */
+      maskedEcho: string
+      detectedLabel: string
     }
 
 export interface SaveCodexHostConnectionInput {

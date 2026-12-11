@@ -1,0 +1,3881 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CCLink Studio · 打开 CodexHost 远程工作空间交互原型</title>
+    <style>
+      :root {
+        /* 严格对齐 src/renderer/src/assets/main.css 与 compute-slots.css 配色变量 */
+        --bg-titlebar: #323233;
+        --bg-activitybar: #333333;
+        --bg-sidebar: #252526;
+        --bg-workbench: #1e1e1e;
+        --bg-agent: #252526;
+        --bg-statusbar: #007acc;
+        --bg-tab: #2d2d2d;
+        --bg-tab-active: #1e1e1e;
+        --bg-toolbar: #252526;
+        --bg-input: #3c3c3c;
+        --bg-secondary: #2d2d2d;
+        --bg-hover: #2a2d2e;
+        --bg-active: #37373d;
+        --bg-primary: #1e1e1e;
+        --bg-tertiary: #2d2d2d;
+
+        --text-primary: #cccccc;
+        --text-secondary: #969696;
+        --text-active: #ffffff;
+        --text-accent: #4daafc;
+        --accent: #0078d4;
+        --accent-hover: #006abc;
+
+        --border-color: #3c3c3c;
+        --border-subtle: #2b2b2b;
+
+        --cs-ok: #3fb950;
+        --cs-warn: #d29922;
+        --cs-bad: #f48771;
+        --cs-danger-bg: #d0524a;
+        --cs-info: #4387f5;
+
+        --radius-sm: 3px;
+        --radius-md: 6px;
+        --radius-lg: 10px;
+        --shadow-elevated: 0 8px 28px rgba(0, 0, 0, 0.55);
+        --shadow-overlay: 0 16px 48px rgba(0, 0, 0, 0.65);
+
+        --font-sans: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB',
+          'Microsoft YaHei', 'Segoe UI', sans-serif;
+        --font-mono: 'SF Mono', 'JetBrains Mono', Menlo, Monaco, Consolas, monospace;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        height: 100%;
+        background: #141415;
+        color: var(--text-primary);
+        font-family: var(--font-sans);
+        font-size: 13px;
+        line-height: 1.5;
+        overflow: hidden;
+        user-select: none;
+      }
+
+      button,
+      input,
+      textarea,
+      select {
+        font-family: inherit;
+        font-size: inherit;
+        color: inherit;
+      }
+
+      /* ====== 顶部原型演示控制台（独立于模拟的 Studio 窗口） ====== */
+      .proto-bar {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 8px 14px;
+        background: #181a1f;
+        border-bottom: 1px solid #2f333d;
+        z-index: 200;
+      }
+
+      .proto-bar-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .proto-badge {
+        padding: 2px 8px;
+        border-radius: 4px;
+        background: rgba(0, 120, 212, 0.22);
+        border: 1px solid rgba(77, 170, 252, 0.4);
+        color: #79c0ff;
+        font-size: 11px;
+        font-weight: 600;
+        margin-right: 4px;
+      }
+
+      .proto-label {
+        color: var(--text-secondary);
+        font-size: 11px;
+        margin-right: 2px;
+      }
+
+      .proto-stage-btn,
+      .proto-scene-btn {
+        padding: 3px 10px;
+        border-radius: 5px;
+        border: 1px solid #353945;
+        background: #22252e;
+        color: #c5c9d3;
+        font-size: 12px;
+        cursor: pointer;
+        transition: background 100ms, border-color 100ms;
+      }
+
+      .proto-stage-btn:hover,
+      .proto-scene-btn:hover {
+        background: #2c303c;
+      }
+
+      .proto-stage-btn.active {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #fff;
+        font-weight: 500;
+      }
+
+      .proto-scene-btn {
+        font-size: 11px;
+        padding: 2px 8px;
+        border-radius: 999px;
+      }
+
+      .proto-scene-btn.active {
+        background: rgba(0, 120, 212, 0.22);
+        border-color: #4daafc;
+        color: #ffffff;
+      }
+
+      .proto-hint {
+        margin-left: auto;
+        font-size: 11px;
+        color: #8b949e;
+      }
+
+      /* ====== 模拟 CCLink Studio 主窗口 ====== */
+      .studio-shell {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        height: calc(100vh - 69px);
+        background: var(--bg-workbench);
+        overflow: hidden;
+      }
+
+      /* 顶栏（含 macOS 红黄绿占位 + ProjectStrip + 右侧设置与会话开关） */
+      .app-topbar {
+        display: flex;
+        align-items: center;
+        height: 42px;
+        padding: 0 12px;
+        background: var(--bg-titlebar);
+        border-bottom: 1px solid var(--border-subtle);
+        gap: 10px;
+        flex-shrink: 0;
+      }
+
+      .mac-traffic {
+        display: flex;
+        gap: 7px;
+        margin-right: 6px;
+      }
+
+      .mac-dot {
+        width: 11px;
+        height: 11px;
+        border-radius: 50%;
+      }
+      .mac-dot.red {
+        background: #ff5f56;
+      }
+      .mac-dot.yellow {
+        background: #ffbd2e;
+      }
+      .mac-dot.green {
+        background: #27c93f;
+      }
+
+      .project-strip {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex: 1;
+        min-width: 0;
+        overflow-x: auto;
+      }
+
+      .strip-item {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        padding: 4px 10px;
+        border-radius: 6px;
+        border: 1px solid transparent;
+        background: rgba(255, 255, 255, 0.03);
+        color: var(--text-primary);
+        cursor: pointer;
+        max-width: 240px;
+        text-align: left;
+      }
+
+      .strip-item:hover {
+        background: var(--bg-hover);
+      }
+
+      .strip-item.active {
+        background: var(--bg-workbench);
+        border-color: var(--border-color);
+        color: var(--text-active);
+      }
+
+      .strip-item-text {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        line-height: 1.2;
+      }
+
+      .strip-item-text strong {
+        font-size: 12px;
+        font-weight: 500;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .strip-item-text small {
+        font-size: 10px;
+        color: var(--text-secondary);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .strip-close {
+        margin-left: 2px;
+        padding: 0 4px;
+        border: 0;
+        border-radius: 3px;
+        background: transparent;
+        color: var(--text-secondary);
+        font-size: 12px;
+        cursor: pointer;
+      }
+
+      .strip-close:hover {
+        background: var(--bg-active);
+        color: #fff;
+      }
+
+      .strip-add-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 28px;
+        height: 28px;
+        border-radius: 6px;
+        border: 1px solid var(--border-color);
+        background: var(--bg-secondary);
+        color: var(--text-primary);
+        font-size: 16px;
+        cursor: pointer;
+        flex-shrink: 0;
+      }
+
+      .strip-add-btn:hover,
+      .strip-add-btn.active {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #fff;
+      }
+
+      .topbar-right {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .topbar-btn {
+        padding: 4px 9px;
+        border-radius: 5px;
+        border: 1px solid var(--border-color);
+        background: var(--bg-secondary);
+        color: var(--text-primary);
+        font-size: 12px;
+        cursor: pointer;
+      }
+
+      .topbar-btn:hover {
+        background: var(--bg-hover);
+      }
+
+      /* 配对成功衔接横幅（演示衔接点 A） */
+      .pair-handoff-banner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 8px 16px;
+        background: rgba(63, 185, 80, 0.12);
+        border-bottom: 1px solid rgba(63, 185, 80, 0.35);
+        font-size: 12px;
+      }
+
+      /* ====== 主工作区三栏布局 ====== */
+      .main-area {
+        display: flex;
+        flex: 1;
+        min-height: 0;
+        overflow: hidden;
+      }
+
+      /* 左栏：窄工具轨 + 文件树侧栏 */
+      .left-rail {
+        width: 56px;
+        background: var(--bg-activitybar);
+        border-right: 1px solid var(--border-subtle);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding: 8px 4px;
+        gap: 6px;
+        flex-shrink: 0;
+      }
+
+      .rail-btn {
+        width: 48px;
+        padding: 6px 2px;
+        border: 0;
+        border-radius: 5px;
+        background: transparent;
+        color: var(--text-secondary);
+        font-size: 10px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 3px;
+        cursor: pointer;
+      }
+
+      .rail-btn:hover:not(.disabled) {
+        color: var(--text-primary);
+        background: rgba(255, 255, 255, 0.05);
+      }
+
+      .rail-btn.active {
+        color: #fff;
+        background: var(--bg-active);
+      }
+
+      .rail-btn.disabled {
+        opacity: 0.42;
+        cursor: not-allowed;
+      }
+
+      .sidebar {
+        width: 256px;
+        background: var(--bg-sidebar);
+        border-right: 1px solid var(--border-color);
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        flex-shrink: 0;
+      }
+
+      .sidebar-toolbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        padding: 8px 10px;
+        border-bottom: 1px solid var(--border-color);
+      }
+
+      .sidebar-title-group {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+      }
+
+      .sidebar-title-group strong {
+        font-size: 12px;
+        color: var(--text-active);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .badge-readonly {
+        padding: 1px 6px;
+        border-radius: 4px;
+        background: var(--bg-active);
+        border: 1px solid var(--border-color);
+        color: var(--text-secondary);
+        font-size: 10px;
+        white-space: nowrap;
+      }
+
+      .icon-btn {
+        padding: 3px 6px;
+        border-radius: 4px;
+        border: 1px solid var(--border-color);
+        background: var(--bg-secondary);
+        color: var(--text-primary);
+        font-size: 11px;
+        cursor: pointer;
+      }
+
+      .icon-btn:hover:not(:disabled) {
+        background: var(--bg-hover);
+      }
+
+      .sidebar-search {
+        padding: 7px 8px;
+        border-bottom: 1px solid var(--border-subtle);
+      }
+
+      .sidebar-search input {
+        width: 100%;
+        height: 26px;
+        padding: 0 8px;
+        border-radius: 4px;
+        border: 1px solid var(--border-color);
+        background: var(--bg-primary);
+        color: var(--text-primary);
+        font-size: 12px;
+        outline: none;
+      }
+
+      .sidebar-search input:focus {
+        border-color: var(--accent);
+      }
+
+      .readonly-strip {
+        padding: 5px 10px;
+        background: rgba(255, 255, 255, 0.03);
+        border-bottom: 1px solid var(--border-subtle);
+        color: var(--text-secondary);
+        font-size: 11px;
+      }
+
+      .tree-list {
+        flex: 1;
+        overflow-y: auto;
+        padding: 4px 0;
+      }
+
+      .tree-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        width: 100%;
+        min-height: 27px;
+        padding: 2px 10px;
+        border: 0;
+        background: transparent;
+        color: var(--text-primary);
+        font-size: 12px;
+        text-align: left;
+        cursor: pointer;
+      }
+
+      .tree-row:hover {
+        background: var(--bg-hover);
+      }
+
+      .tree-row.active {
+        background: var(--bg-active);
+        color: #fff;
+      }
+
+      .tree-row.shortcut {
+        opacity: 0.52;
+        cursor: not-allowed;
+      }
+
+      .tree-row .tree-tag {
+        margin-left: auto;
+        font-size: 10px;
+        color: var(--text-secondary);
+      }
+
+      /* 中间工作台 */
+      .workbench {
+        flex: 1;
+        min-width: 0;
+        background: var(--bg-workbench);
+        display: flex;
+        flex-direction: column;
+        position: relative;
+      }
+
+      .tabbar {
+        display: flex;
+        align-items: stretch;
+        height: 35px;
+        background: var(--bg-sidebar);
+        border-bottom: 1px solid var(--border-color);
+        overflow-x: auto;
+        flex-shrink: 0;
+      }
+
+      .tab-item {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 0 12px;
+        background: var(--bg-tab);
+        border-right: 1px solid var(--border-subtle);
+        color: var(--text-secondary);
+        font-size: 12px;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+
+      .tab-item.active {
+        background: var(--bg-tab-active);
+        color: var(--text-active);
+        border-top: 2px solid var(--accent);
+      }
+
+      .tab-close {
+        border: 0;
+        background: transparent;
+        color: var(--text-secondary);
+        cursor: pointer;
+        padding: 0 2px;
+      }
+
+      .tab-close:hover {
+        color: #fff;
+      }
+
+      .viewer-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 8px 14px;
+        background: var(--bg-toolbar);
+        border-bottom: 1px solid var(--border-color);
+      }
+
+      .viewer-heading {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+      }
+
+      .viewer-heading-top {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+      }
+
+      .viewer-heading span {
+        font-size: 11px;
+        color: var(--text-secondary);
+        font-family: var(--font-mono);
+      }
+
+      .viewer-actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-shrink: 0;
+      }
+
+      .btn-primary {
+        padding: 5px 12px;
+        border-radius: 5px;
+        border: 1px solid var(--accent);
+        background: var(--accent);
+        color: #fff;
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+
+      .btn-primary:hover:not(:disabled) {
+        background: var(--accent-hover);
+      }
+
+      .btn-primary:disabled,
+      .btn-secondary:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+
+      .btn-secondary {
+        padding: 5px 10px;
+        border-radius: 5px;
+        border: 1px solid var(--border-color);
+        background: var(--bg-secondary);
+        color: var(--text-primary);
+        font-size: 12px;
+        cursor: pointer;
+      }
+
+      .btn-secondary:hover:not(:disabled) {
+        background: var(--bg-hover);
+      }
+
+      .code-body {
+        flex: 1;
+        overflow: auto;
+        padding: 14px 0;
+        font-family: var(--font-mono);
+        font-size: 12.5px;
+        line-height: 1.65;
+        outline: none;
+        user-select: text;
+      }
+
+      .code-line {
+        display: flex;
+        padding: 0 16px;
+      }
+
+      .code-line.highlight {
+        background: rgba(210, 153, 34, 0.2);
+      }
+
+      .code-ln {
+        width: 36px;
+        color: #6e7681;
+        text-align: right;
+        padding-right: 14px;
+        user-select: none;
+        flex-shrink: 0;
+      }
+
+      .code-txt {
+        white-space: pre;
+        color: #d4d4d4;
+      }
+
+      /* 工作空间欢迎概览空态 */
+      .welcome-box {
+        max-width: 560px;
+        margin: auto;
+        padding: 28px 24px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+
+      .welcome-head h2 {
+        margin: 0 0 4px;
+        font-size: 18px;
+        color: #fff;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .welcome-head p {
+        margin: 0;
+        color: var(--text-secondary);
+        font-size: 12px;
+      }
+
+      .welcome-cards {
+        display: grid;
+        gap: 10px;
+      }
+
+      .welcome-card {
+        padding: 12px 14px;
+        border-radius: 8px;
+        border: 1px solid var(--border-color);
+        background: var(--bg-sidebar);
+      }
+
+      .welcome-card strong {
+        display: block;
+        color: var(--text-active);
+        margin-bottom: 3px;
+        font-size: 13px;
+      }
+
+      .welcome-card span {
+        color: var(--text-secondary);
+        font-size: 12px;
+      }
+
+      /* 右侧栏：CodexHost 会话面板 */
+      .agent-panel {
+        width: 348px;
+        background: var(--bg-agent);
+        border-left: 1px solid var(--border-color);
+        display: flex;
+        flex-direction: column;
+        flex-shrink: 0;
+      }
+
+      .chs-header {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 9px 12px;
+        border-bottom: 1px solid var(--border-color);
+      }
+
+      .chs-heading {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+      }
+
+      .chs-heading strong {
+        font-size: 13px;
+        color: var(--text-active);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .chs-heading small {
+        font-size: 11px;
+        color: var(--text-secondary);
+      }
+
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 1px 8px;
+        border-radius: 999px;
+        font-size: 11px;
+        white-space: nowrap;
+      }
+
+      .pill-online {
+        background: rgba(63, 185, 80, 0.16);
+        color: #4ec9b0;
+      }
+
+      .pill-warn {
+        background: rgba(210, 153, 34, 0.18);
+        color: #e3b341;
+      }
+
+      .pill-offline {
+        background: var(--bg-active);
+        color: var(--text-secondary);
+      }
+
+      .pill-bad {
+        background: rgba(244, 135, 113, 0.16);
+        color: var(--cs-bad);
+      }
+
+      .chs-banner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 7px 12px;
+        background: var(--bg-secondary);
+        border-bottom: 1px solid var(--border-color);
+        font-size: 12px;
+        color: var(--text-secondary);
+      }
+
+      .chs-banner.warn {
+        background: rgba(210, 153, 34, 0.13);
+        color: #e3b341;
+      }
+
+      .chs-banner.bad {
+        background: rgba(208, 82, 74, 0.15);
+        color: var(--cs-bad);
+      }
+
+      .chs-messages {
+        flex: 1;
+        overflow-y: auto;
+        padding: 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .msg-user {
+        align-self: flex-end;
+        max-width: 86%;
+        padding: 8px 11px;
+        border-radius: 7px;
+        background: var(--bg-active);
+        color: #fff;
+        font-size: 12.5px;
+        white-space: pre-wrap;
+      }
+
+      .msg-ai {
+        color: var(--text-primary);
+        font-size: 12.5px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .tool-box {
+        padding: 6px 9px;
+        border-radius: 5px;
+        border: 1px solid var(--border-color);
+        background: var(--bg-primary);
+        font-size: 11.5px;
+        color: var(--text-secondary);
+      }
+
+      .tool-box code {
+        font-family: var(--font-mono);
+        color: var(--text-primary);
+      }
+
+      .approval-card {
+        padding: 10px 12px;
+        border-radius: 7px;
+        border: 1px solid #d7ba7d;
+        background: var(--bg-secondary);
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+        font-size: 12px;
+      }
+
+      .approval-card pre {
+        margin: 0;
+        padding: 7px 8px;
+        border-radius: 4px;
+        background: var(--bg-primary);
+        font-family: var(--font-mono);
+        font-size: 11px;
+        overflow-x: auto;
+      }
+
+      .unknown-card {
+        padding: 10px 12px;
+        border-radius: 7px;
+        border: 1px solid #d29922;
+        background: rgba(210, 153, 34, 0.12);
+        color: #e3b341;
+        font-size: 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .chs-composer {
+        padding: 10px 12px;
+        border-top: 1px solid var(--border-color);
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+      }
+
+      .chs-composer textarea {
+        width: 100%;
+        min-height: 62px;
+        padding: 8px;
+        border-radius: 5px;
+        border: 1px solid var(--border-color);
+        background: var(--bg-input);
+        color: var(--text-primary);
+        resize: none;
+        outline: none;
+      }
+
+      .chs-composer textarea:focus {
+        border-color: var(--accent);
+      }
+
+      .chs-composer-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .chs-select {
+        padding: 4px 7px;
+        border-radius: 4px;
+        border: 1px solid var(--border-color);
+        background: var(--bg-input);
+        color: var(--text-primary);
+        font-size: 12px;
+        max-width: 195px;
+      }
+
+      /* 底部状态栏 */
+      .statusbar {
+        height: 22px;
+        padding: 0 12px;
+        background: var(--bg-statusbar);
+        color: #fff;
+        font-size: 11px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-shrink: 0;
+      }
+
+      /* ====== 打开工作空间锚定浮层（WorkspaceOpenSurface + CodexHostWorkspacePicker） ====== */
+      .popover-backdrop {
+        position: absolute;
+        inset: 42px 0 22px 0;
+        background: rgba(0, 0, 0, 0.28);
+        z-index: 40;
+      }
+
+      .open-popover {
+        position: absolute;
+        top: 48px;
+        left: 160px;
+        width: 464px;
+        max-height: calc(100% - 82px);
+        background: var(--bg-sidebar);
+        border: 1px solid #48484a;
+        border-radius: 10px;
+        box-shadow: var(--shadow-overlay);
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        z-index: 50;
+      }
+
+      .pop-header {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 12px 14px 10px;
+        border-bottom: 1px solid var(--border-color);
+        background: #29292b;
+      }
+
+      .pop-header-left {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        min-width: 0;
+        flex: 1;
+      }
+
+      .pop-nav-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+
+      .back-btn {
+        padding: 2px 7px;
+        border-radius: 4px;
+        border: 1px solid var(--border-color);
+        background: var(--bg-secondary);
+        color: var(--text-primary);
+        font-size: 12px;
+        cursor: pointer;
+      }
+
+      .back-btn:hover {
+        background: var(--bg-hover);
+      }
+
+      .pop-title {
+        font-size: 14px;
+        font-weight: 600;
+        color: #fff;
+      }
+
+      .pop-subtitle {
+        font-size: 11.5px;
+        color: var(--text-secondary);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .pop-header-actions {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        flex-shrink: 0;
+      }
+
+      .close-x {
+        width: 26px;
+        height: 26px;
+        border-radius: 5px;
+        border: 0;
+        background: transparent;
+        color: var(--text-secondary);
+        font-size: 15px;
+        cursor: pointer;
+      }
+
+      .close-x:hover {
+        background: var(--bg-hover);
+        color: #fff;
+      }
+
+      .details-box {
+        margin-top: 4px;
+        padding: 6px 8px;
+        border-radius: 5px;
+        background: var(--bg-primary);
+        border: 1px solid var(--border-subtle);
+        color: var(--text-secondary);
+        font-family: var(--font-mono);
+        font-size: 11px;
+      }
+
+      .pop-search-bar {
+        padding: 9px 14px;
+        border-bottom: 1px solid var(--border-subtle);
+        background: var(--bg-sidebar);
+      }
+
+      .search-input-wrap {
+        position: relative;
+        display: flex;
+        align-items: center;
+      }
+
+      .search-input-wrap input {
+        width: 100%;
+        height: 32px;
+        padding: 0 28px 0 30px;
+        border-radius: 6px;
+        border: 1px solid var(--border-color);
+        background: var(--bg-primary);
+        color: var(--text-active);
+        font-size: 12.5px;
+        outline: none;
+      }
+
+      .search-input-wrap input:focus {
+        border-color: var(--accent);
+      }
+
+      .search-icon {
+        position: absolute;
+        left: 9px;
+        color: var(--text-secondary);
+        font-size: 12px;
+        pointer-events: none;
+      }
+
+      .search-clear {
+        position: absolute;
+        right: 6px;
+        border: 0;
+        background: transparent;
+        color: var(--text-secondary);
+        cursor: pointer;
+        font-size: 12px;
+      }
+
+      .pop-body {
+        flex: 1;
+        overflow-y: auto;
+        padding: 10px 14px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      .source-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+      }
+
+      .source-card {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 3px;
+        padding: 10px 11px;
+        border-radius: 7px;
+        border: 1px solid var(--border-color);
+        background: var(--bg-secondary);
+        text-align: left;
+        cursor: pointer;
+      }
+
+      .source-card:hover {
+        background: var(--bg-hover);
+        border-color: #525257;
+      }
+
+      .source-card.featured {
+        border-color: rgba(77, 170, 252, 0.55);
+        background: rgba(0, 120, 212, 0.11);
+      }
+
+      .source-card strong {
+        font-size: 12.5px;
+        color: #fff;
+      }
+
+      .source-card small {
+        font-size: 11px;
+        color: var(--text-secondary);
+        line-height: 1.35;
+      }
+
+      .section-title {
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--text-secondary);
+        margin-bottom: 4px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+
+      .item-list {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      .list-row {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        width: 100%;
+        padding: 7px 10px;
+        border-radius: 6px;
+        border: 1px solid transparent;
+        background: rgba(255, 255, 255, 0.025);
+        text-align: left;
+        cursor: pointer;
+      }
+
+      .list-row:hover:not(.disabled) {
+        background: var(--bg-hover);
+        border-color: var(--border-color);
+      }
+
+      .list-row.direct-path {
+        border-color: rgba(77, 170, 252, 0.55);
+        background: rgba(0, 120, 212, 0.14);
+      }
+
+      .list-row.disabled {
+        cursor: default;
+        background: rgba(255, 255, 255, 0.015);
+        border-color: var(--border-subtle);
+      }
+
+      .row-main {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+      }
+
+      .row-main strong {
+        font-size: 12.5px;
+        color: var(--text-active);
+        font-weight: 500;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .row-main small {
+        font-size: 11px;
+        color: var(--text-secondary);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .tag-open {
+        padding: 1px 6px;
+        border-radius: 4px;
+        background: rgba(77, 170, 252, 0.16);
+        color: #79c0ff;
+        font-size: 10.5px;
+        flex-shrink: 0;
+      }
+
+      .machine-card {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 9px 11px;
+        border-radius: 7px;
+        border: 1px solid var(--border-color);
+        background: var(--bg-secondary);
+      }
+
+      .machine-card.clickable {
+        cursor: pointer;
+      }
+
+      .machine-card.clickable:hover {
+        background: var(--bg-hover);
+        border-color: #56585f;
+      }
+
+      .machine-card-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .machine-card-title {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        min-width: 0;
+      }
+
+      .machine-card-title strong {
+        color: #fff;
+        font-size: 13px;
+      }
+
+      .machine-card-sub {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        font-size: 11.5px;
+        color: var(--text-secondary);
+      }
+
+      .other-folder-box {
+        padding: 10px;
+        border-radius: 7px;
+        border: 1px solid var(--border-color);
+        background: rgba(0, 0, 0, 0.16);
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .other-folder-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .manual-path-row {
+        display: flex;
+        gap: 6px;
+      }
+
+      .manual-path-row input {
+        flex: 1;
+        height: 30px;
+        padding: 0 8px;
+        border-radius: 5px;
+        border: 1px solid var(--border-color);
+        background: var(--bg-primary);
+        color: var(--text-active);
+        font-family: var(--font-mono);
+        font-size: 12px;
+        outline: none;
+      }
+
+      .manual-path-row input:focus {
+        border-color: var(--accent);
+      }
+
+      .callout {
+        padding: 9px 11px;
+        border-radius: 6px;
+        border: 1px solid var(--border-color);
+        background: var(--bg-secondary);
+        font-size: 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .callout.warn {
+        border-color: rgba(210, 153, 34, 0.5);
+        background: rgba(210, 153, 34, 0.11);
+      }
+
+      .callout.bad {
+        border-color: rgba(244, 135, 113, 0.5);
+        background: rgba(208, 82, 74, 0.12);
+      }
+
+      .callout strong {
+        color: #fff;
+      }
+
+      .pop-footer {
+        padding: 8px 14px;
+        border-top: 1px solid var(--border-color);
+        background: #222224;
+        color: var(--text-secondary);
+        font-size: 11px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .link-btn {
+        border: 0;
+        padding: 0;
+        background: transparent;
+        color: var(--text-accent);
+        font-size: 11.5px;
+        cursor: pointer;
+      }
+
+      .link-btn:hover {
+        text-decoration: underline;
+      }
+
+      /* 空状态与打开中状态 */
+      .center-state {
+        padding: 22px 14px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+        gap: 9px;
+      }
+
+      .center-state strong {
+        font-size: 14px;
+        color: #fff;
+      }
+
+      .center-state p {
+        margin: 0;
+        color: var(--text-secondary);
+        font-size: 12px;
+        max-width: 340px;
+      }
+
+      .spinner {
+        width: 22px;
+        height: 22px;
+        border-radius: 50%;
+        border: 2px solid rgba(255, 255, 255, 0.16);
+        border-top-color: var(--text-accent);
+        animation: spin 0.8s linear infinite;
+      }
+
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      /* ====== 模态弹窗（浏览远端文件夹 / 开启对话确认 / 更新连接配对衔接） ====== */
+      .modal-overlay {
+        position: absolute;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.52);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        z-index: 90;
+      }
+
+      .modal-card {
+        width: min(530px, calc(100vw - 36px));
+        max-height: calc(100% - 48px);
+        background: var(--bg-sidebar);
+        border: 1px solid #4d4d50;
+        border-radius: 10px;
+        box-shadow: var(--shadow-overlay);
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+
+      .modal-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 12px 16px;
+        border-bottom: 1px solid var(--border-color);
+      }
+
+      .modal-head h3 {
+        margin: 0;
+        font-size: 14px;
+        color: #fff;
+      }
+
+      .dir-toolbar {
+        padding: 8px 16px;
+        border-bottom: 1px solid var(--border-subtle);
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+        background: #222224;
+      }
+
+      .breadcrumb-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        font-size: 12px;
+      }
+
+      .breadcrumbs {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 3px;
+      }
+
+      .crumb-btn {
+        padding: 2px 6px;
+        border-radius: 4px;
+        border: 0;
+        background: transparent;
+        color: var(--text-accent);
+        cursor: pointer;
+        font-size: 12px;
+      }
+
+      .crumb-btn:hover {
+        background: var(--bg-hover);
+      }
+
+      .crumb-btn.current {
+        color: #fff;
+        font-weight: 500;
+        cursor: default;
+      }
+
+      .dir-filter-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .dir-filter-row input[type='text'] {
+        flex: 1;
+        height: 28px;
+        padding: 0 8px;
+        border-radius: 5px;
+        border: 1px solid var(--border-color);
+        background: var(--bg-primary);
+        color: var(--text-primary);
+        font-size: 12px;
+        outline: none;
+      }
+
+      .dir-list {
+        min-height: 210px;
+        max-height: 290px;
+        overflow-y: auto;
+        padding: 8px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+      }
+
+      .dir-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 7px 10px;
+        border-radius: 6px;
+        border: 1px solid transparent;
+        cursor: pointer;
+      }
+
+      .dir-row:hover:not(.shortcut) {
+        background: var(--bg-hover);
+      }
+
+      .dir-row.selected {
+        background: rgba(0, 120, 212, 0.22);
+        border-color: #4daafc;
+      }
+
+      .dir-row.shortcut {
+        opacity: 0.56;
+        cursor: not-allowed;
+        background: rgba(255, 255, 255, 0.015);
+      }
+
+      .dir-enter-btn {
+        padding: 2px 8px;
+        border-radius: 4px;
+        border: 1px solid var(--border-color);
+        background: var(--bg-secondary);
+        color: var(--text-primary);
+        font-size: 11px;
+        cursor: pointer;
+      }
+
+      .dir-enter-btn:hover {
+        background: var(--bg-active);
+      }
+
+      .modal-body {
+        padding: 14px 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        font-size: 12.5px;
+      }
+
+      .modal-body ol {
+        margin: 0;
+        padding-left: 18px;
+        color: var(--text-secondary);
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+
+      .modal-foot {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 10px 16px;
+        border-top: 1px solid var(--border-color);
+        background: #222224;
+      }
+
+      .modal-foot-note {
+        font-size: 11px;
+        color: var(--text-secondary);
+        flex: 1;
+      }
+
+      /* 轻提示 Toast */
+      .toast {
+        position: absolute;
+        bottom: 36px;
+        left: 50%;
+        transform: translateX(-50%);
+        padding: 8px 16px;
+        border-radius: 6px;
+        background: #2d3139;
+        border: 1px solid #525866;
+        color: #fff;
+        font-size: 12px;
+        box-shadow: var(--shadow-elevated);
+        z-index: 120;
+        pointer-events: none;
+      }
+    </style>
+  </head>
+  <body>
+    <!-- 顶部原型演示切换栏 -->
+    <div class="proto-bar" role="region" aria-label="原型演示控制台">
+      <div class="proto-bar-row" id="stageTabs"></div>
+      <div class="proto-bar-row">
+        <span class="proto-label">当前环节状态切换：</span>
+        <div class="proto-bar-row" id="scenePills"></div>
+        <span class="proto-hint">提示：可直接点击下方工作台内的按钮真实走完整个跨机打开与对话闭环</span>
+      </div>
+    </div>
+
+    <!-- 模拟 CCLink Studio 工作台 -->
+    <div class="studio-shell" id="app"></div>
+
+    <script>
+      // ====== 模拟数据（跨机 Mac + 本机 + 各类故障主机） ======
+      const MACHINES = [
+        {
+          id: 'm-study-mac',
+          name: '书房 Mac',
+          rawHostname: 'appledeMacBook-Air.local',
+          version: '0.41.0',
+          originLabel: '另一台电脑 · 同一局域网',
+          host: '192.168.1.24:4400',
+          isLocal: false,
+          status: 'online',
+          homeDir: '/Users/alice',
+          filesAvailable: true,
+          projects: [
+            { name: 'payment-service', path: '/Users/alice/work/payment-service', studioSessions: 0 },
+            { name: 'cclink-studio', path: '/Users/alice/Desktop/cclink-studio', studioSessions: 2 },
+            { name: 'ios-companion', path: '/Users/alice/work/ios-companion', studioSessions: 0 },
+            { name: 'marketing-site', path: '/Users/alice/work/marketing-site', studioSessions: 1 },
+            { name: 'design-tokens', path: '/Users/alice/work/design-tokens', studioSessions: 0 },
+          ],
+        },
+        {
+          id: 'm-office-studio',
+          name: '公司 Mac Studio',
+          rawHostname: 'office-mac-studio.local',
+          version: '0.41.0',
+          originLabel: '另一台电脑 · Tailscale',
+          host: '100.84.12.9:4400',
+          isLocal: false,
+          status: 'online',
+          homeDir: '/Users/dev',
+          filesAvailable: true,
+          projects: [
+            { name: 'core-engine', path: '/Users/dev/repos/core-engine', studioSessions: 1 },
+            { name: 'data-pipeline', path: '/Users/dev/repos/data-pipeline', studioSessions: 0 },
+          ],
+        },
+        {
+          id: 'm-this-mac',
+          name: '这台 Mac',
+          rawHostname: 'my-macbook-pro.local',
+          version: '0.41.0',
+          originLabel: '本机',
+          host: '127.0.0.1:4410',
+          isLocal: true,
+          status: 'online',
+          homeDir: '/Users/apple',
+          filesAvailable: true,
+          projects: [
+            { name: 'cclink-studio', path: '/Users/apple/Desktop/cclink-studio', studioSessions: 1 },
+          ],
+        },
+        {
+          id: 'm-living-air',
+          name: '客厅 MacBook Air',
+          rawHostname: 'living-air.local',
+          version: '0.41.0',
+          originLabel: '另一台电脑 · 同一局域网',
+          host: '192.168.1.38:4400',
+          isLocal: false,
+          status: 'offline',
+          errorDetail: '错误类型：unreachable · 网络码：EHOSTUNREACH（6 秒超时）',
+          homeDir: '/Users/family',
+          filesAvailable: true,
+          projects: [],
+        },
+        {
+          id: 'm-test-mini',
+          name: '测试机 Mini',
+          rawHostname: 'qa-mac-mini.local',
+          version: '0.41.0',
+          originLabel: '另一台电脑 · 加密连接',
+          host: 'qa-mini.r.chost.dev',
+          isLocal: false,
+          status: 'auth-failed',
+          errorDetail: '错误类型：auth (HTTP 401)',
+          homeDir: '/Users/qa',
+          filesAvailable: true,
+          projects: [],
+        },
+        {
+          id: 'm-legacy-box',
+          name: '旧版开发机',
+          rawHostname: 'old-dev.local',
+          version: '0.29.0',
+          originLabel: '另一台电脑 · 同一局域网',
+          host: '192.168.1.55:4400',
+          isLocal: false,
+          status: 'incompatible',
+          errorDetail: '错误类型：incompatible (HTTP 404，对端不支持客户端通道 v1)',
+          homeDir: '/Users/old',
+          filesAvailable: false,
+          projects: [],
+        },
+      ]
+
+      // 模拟跨机主目录（/Users/alice）文件夹树（含快捷方式与受隐私保护目录）
+      const REMOTE_DIRS = {
+        '/Users/alice': [
+          { name: 'work', selectable: true },
+          { name: 'Desktop', selectable: true, tccProtected: true },
+          { name: 'Documents', selectable: true },
+          { name: 'External-NAS-Shortcut', selectable: false, reason: 'shortcut' },
+          { name: '.config', selectable: true, hidden: true },
+          { name: '.ssh', selectable: true, hidden: true },
+        ],
+        '/Users/alice/work': [
+          { name: 'cclink-studio', selectable: true },
+          { name: 'demo-unlisted', selectable: true },
+          { name: 'payment-service', selectable: true },
+          { name: 'ios-companion', selectable: true },
+          { name: 'company-nas-link', selectable: false, reason: 'shortcut' },
+          { name: '.cache', selectable: true, hidden: true },
+        ],
+        '/Users/alice/work/demo-unlisted': [
+          { name: 'src', selectable: true },
+          { name: 'docs', selectable: true },
+        ],
+        '/Users/alice/work/demo-unlisted/src': [],
+        '/Users/alice/work/demo-unlisted/docs': [],
+        '/Users/alice/work/payment-service': [
+          { name: 'src', selectable: true },
+          { name: 'scripts', selectable: true },
+        ],
+        '/Users/alice/work/cclink-studio': [{ name: 'src', selectable: true }],
+        '/Users/alice/work/ios-companion': [],
+        '/Users/alice/Documents': [{ name: 'scripts-toolbox', selectable: true }],
+        '/Users/alice/Documents/scripts-toolbox': [],
+      }
+
+      // 模拟已打开远程工作空间内的只读文件与内容
+      const REMOTE_FILES = [
+        {
+          path: 'src/index.ts',
+          name: 'index.ts',
+          folder: 'src',
+          kind: 'text',
+          lines: [
+            "import { createPaymentRouter } from './router'",
+            "import { loadConfig } from './config'",
+            '',
+            'export async function startService(): Promise<void> {',
+            '  const config = loadConfig()',
+            '  const app = createPaymentRouter(config)',
+            '  await app.listen({ port: config.port, host: "0.0.0.0" })',
+            '  console.log(`Payment service listening on ${config.port}`)',
+            '}',
+          ],
+        },
+        {
+          path: 'src/router.ts',
+          name: 'router.ts',
+          folder: 'src',
+          kind: 'text',
+          lines: [
+            'export function createPaymentRouter(config: { port: number }) {',
+            '  return {',
+            '    routes: ["/health", "/v1/charge", "/v1/refund"],',
+            '    async listen(_opts: { port: number; host: string }) {},',
+            '  }',
+            '}',
+          ],
+        },
+        {
+          path: 'README.md',
+          name: 'README.md',
+          folder: '',
+          kind: 'text',
+          lines: [
+            '# payment-service',
+            '',
+            '运行在「书房 Mac」上的支付网关服务。',
+            '- 本地只读查看源码，不会误改远端未提交工作区',
+            '- 如需修改代码或执行测试，请在右侧会话告诉 AI',
+          ],
+        },
+        {
+          path: 'design-archive.zip',
+          name: 'design-archive.zip',
+          folder: '',
+          kind: 'large',
+          sizeLabel: '14.8 MB',
+          reason: '二进制压缩包暂不支持直接预览',
+        },
+      ]
+
+      // ====== 演示环节与预设状态配置 ======
+      const STAGES = [
+        {
+          id: 'entry',
+          label: '① 入口（打开工作空间）',
+          scenes: [
+            { id: 'normal', label: '常规入口（含最近远程记录）' },
+            { id: 'pair-done', label: '衔接点 A：刚配对完电脑直达条' },
+          ],
+        },
+        {
+          id: 'machines',
+          label: '② 选电脑',
+          scenes: [
+            { id: 'multi', label: '多台电脑（在线/离线/失效/不兼容）' },
+            { id: 'probing', label: '刚点开：并行检测在线中…' },
+            { id: 'empty', label: '0 台空态（含检测到本机一键接入）' },
+          ],
+        },
+        {
+          id: 'projects',
+          label: '③ 选项目（跨机 Mac）',
+          scenes: [
+            { id: 'normal', label: '跨机正常（最近+已知项目+搜索+浏览）' },
+            { id: 'single-auto', label: '仅 1 台电脑时自动直达' },
+            { id: 'empty-projects', label: '空项目清单（未记录过项目）' },
+            { id: 'no-files-service', label: '文件预览服务未开启（降级）' },
+            { id: 'single-offline', label: '单机离线恢复卡' },
+            { id: 'single-auth', label: '单机登录失效恢复卡' },
+            { id: 'err-not-found', label: '错误：手填路径不存在（不污染顶栏）' },
+            { id: 'err-shortcut', label: '错误：快捷方式路径被拦截' },
+            { id: 'err-is-file', label: '错误：填了文件路径（一键打开父目录）' },
+          ],
+        },
+        {
+          id: 'browse',
+          label: '③-B 浏览远端文件夹',
+          scenes: [
+            { id: 'work-dir', label: '~/work（单击选中/双击进入+快捷方式置灰）' },
+            { id: 'empty-dir', label: '无子文件夹空态' },
+            { id: 'tcc-denied', label: '远端系统隐私权限受限（~/Desktop）' },
+          ],
+        },
+        {
+          id: 'opening',
+          label: '④ 打开中',
+          scenes: [
+            { id: 'fast', label: '正在连接并确认文件夹…（可取消）' },
+            { id: 'slow', label: '跨网较慢提示（> 3 秒）' },
+          ],
+        },
+        {
+          id: 'workspace',
+          label: '⑤ 打开后的工作区',
+          scenes: [
+            { id: 'welcome', label: '刚打开：三要点概览 + 只读文件树' },
+            { id: 'file-open', label: '只读代码查看 + 让 AI 修改此文件' },
+            { id: 'consent-modal', label: '首次发消息：整机风险确认弹窗' },
+            { id: 'approval', label: 'AI 执行中：写文件待你同意' },
+            { id: 'large-file', label: '大文件/二进制占位与下载' },
+            { id: 'degraded-files', label: '文件服务未开启空态（对话仍可用）' },
+          ],
+        },
+        {
+          id: 'recovery',
+          label: '⑥ 运行期异常与恢复',
+          scenes: [
+            { id: 'reconnecting', label: '重连中（≤ 15 秒退避）' },
+            { id: 'offline', label: '对方电脑已离线（点顶栏本地项目验证零影响）' },
+            { id: 'auth-expired', label: '登录链接已失效（原位更新连接）' },
+            { id: 'unknown-turn', label: '结果未知（琥珀色警示，严禁绿勾）' },
+            { id: 'dir-deleted', label: '远端项目文件夹被移走或删除' },
+          ],
+        },
+      ]
+
+      // ====== 全局交互状态 ======
+      const state = {
+        stage: 'projects',
+        scene: 'normal',
+        activeWorkspace: 'local', // 'local' | 'remote'
+        remoteOpened: false,
+        remoteLabel: 'payment-service',
+        remotePath: '/Users/alice/work/payment-service',
+        remoteMachineName: '书房 Mac',
+        popoverOpen: true,
+        popoverStep: 'projects', // 'sources' | 'machines' | 'projects' | 'opening'
+        selectedMachineId: 'm-study-mac',
+        showConnDetails: false,
+        machineDetailOpen: {},
+        searchQuery: '',
+        manualExpanded: false,
+        manualPath: '',
+        inlineError: null,
+        openingTarget: { name: 'payment-service', path: '/Users/alice/work/payment-service', slow: false },
+        // 目录浏览弹窗
+        dirModalOpen: false,
+        dirPath: '/Users/alice/work',
+        dirSelected: 'demo-unlisted',
+        dirFilter: '',
+        dirShowHidden: false,
+        dirError: null,
+        // 配对/更新连接衔接弹窗
+        pairModal: null, // null | { mode: 'add' | 'update', machineName?: string, host?: string }
+        pairSuccessBanner: false,
+        // 打开后的工作区状态
+        srcExpanded: true,
+        treeFilter: '',
+        openTabs: [], // [{ path, name }]
+        activeFileTab: null,
+        filesDegraded: false,
+        dirMissing: false,
+        // 右侧会话状态
+        linkState: 'online', // 'online' | 'reconnecting' | 'offline' | 'auth-failed'
+        chatEnabled: false,
+        consentOpen: false,
+        consentChecked: false,
+        pendingMessage: '',
+        draftText: '',
+        selectedHarness: 'codex',
+        turns: [],
+        helloFileCreated: false,
+        toastText: null,
+      }
+
+      let toastTimer = null
+      function showToast(text) {
+        state.toastText = text
+        render()
+        if (toastTimer) clearTimeout(toastTimer)
+        toastTimer = setTimeout(() => {
+          state.toastText = null
+          render()
+        }, 3000)
+      }
+
+      function shortenHome(path, homeDir) {
+        if (!homeDir) return path
+        if (path === homeDir) return '~'
+        if (path.startsWith(homeDir + '/')) return '~' + path.slice(homeDir.length)
+        return path
+      }
+
+      function expandHome(input, homeDir) {
+        const trimmed = input.trim()
+        if (!homeDir) return trimmed
+        if (trimmed === '~') return homeDir
+        if (trimmed.startsWith('~/')) return homeDir + trimmed.slice(1)
+        return trimmed
+      }
+
+      // 应用顶部演示预设
+      function applyPreset(stageId, sceneId) {
+        state.stage = stageId
+        state.scene = sceneId
+        state.pairModal = null
+        state.pairSuccessBanner = false
+        state.dirModalOpen = false
+        state.consentOpen = false
+        state.inlineError = null
+        state.dirError = null
+        state.filesDegraded = false
+        state.dirMissing = false
+        state.linkState = 'online'
+        state.showConnDetails = false
+
+        if (stageId === 'entry') {
+          state.popoverOpen = true
+          state.popoverStep = 'sources'
+          state.pairSuccessBanner = sceneId === 'pair-done'
+          if (sceneId === 'pair-done') state.popoverOpen = false
+        } else if (stageId === 'machines') {
+          state.popoverOpen = true
+          state.popoverStep = 'machines'
+        } else if (stageId === 'projects') {
+          state.popoverOpen = true
+          state.popoverStep = 'projects'
+          state.selectedMachineId = 'm-study-mac'
+          state.searchQuery = ''
+          state.manualExpanded = false
+          state.manualPath = ''
+          if (sceneId === 'empty-projects' || sceneId === 'no-files-service') {
+            state.manualExpanded = true
+          }
+          if (sceneId === 'no-files-service') {
+            state.filesDegraded = true
+          }
+          if (sceneId === 'err-not-found') {
+            state.manualExpanded = true
+            state.manualPath = '/Users/alice/work/typo-folder'
+            state.inlineError = {
+              title: '找不到这个文件夹',
+              body: '“书房 Mac”上不存在 /Users/alice/work/typo-folder，或当前无权访问。请检查路径拼写，或直接浏览文件夹选择。',
+              detail: '错误码：WORKSPACE_NOT_FOUND',
+              canBrowse: true,
+            }
+          } else if (sceneId === 'err-shortcut') {
+            state.manualExpanded = true
+            state.manualPath = '/Users/alice/work/company-nas-link'
+            state.inlineError = {
+              title: '无法直接打开快捷方式文件夹',
+              body: '这个位置是指向其他地方的快捷方式（替身）。为保护文件访问范围，请直接选择原始文件夹打开。',
+              detail: '原因：目标路径为符号链接或真实路径越出允许根（已脱敏，不回显外部路径）',
+              canBrowse: true,
+            }
+          } else if (sceneId === 'err-is-file') {
+            state.manualExpanded = true
+            state.manualPath = '/Users/alice/work/payment-service/package.json'
+            state.inlineError = {
+              title: '这是一个文件，不是文件夹',
+              body: '请选择该文件所在的上一级文件夹作为工作空间打开。',
+              detail: '错误码：NOT_A_DIRECTORY',
+              parentDir: '/Users/alice/work/payment-service',
+              parentName: 'payment-service',
+            }
+          }
+        } else if (stageId === 'browse') {
+          state.popoverOpen = true
+          state.popoverStep = 'projects'
+          state.selectedMachineId = 'm-study-mac'
+          state.dirModalOpen = true
+          state.dirFilter = ''
+          if (sceneId === 'work-dir') {
+            state.dirPath = '/Users/alice/work'
+            state.dirSelected = 'demo-unlisted'
+          } else if (sceneId === 'empty-dir') {
+            state.dirPath = '/Users/alice/work/demo-unlisted/src'
+            state.dirSelected = null
+          } else if (sceneId === 'tcc-denied') {
+            state.dirPath = '/Users/alice/Desktop'
+            state.dirSelected = null
+            state.dirError =
+              '无法读取这个文件夹的内容，可能是“书房 Mac”的系统隐私设置限制了 CodexHost 访问桌面目录。'
+          }
+        } else if (stageId === 'opening') {
+          state.popoverOpen = true
+          state.popoverStep = 'opening'
+          state.openingTarget = {
+            name: 'payment-service',
+            path: '/Users/alice/work/payment-service',
+            slow: sceneId === 'slow',
+          }
+        } else if (stageId === 'workspace') {
+          state.popoverOpen = false
+          state.remoteOpened = true
+          state.activeWorkspace = 'remote'
+          state.remoteLabel = 'payment-service'
+          state.remotePath = '/Users/alice/work/payment-service'
+          state.remoteMachineName = '书房 Mac'
+          state.turns = []
+          state.chatEnabled = false
+          if (sceneId === 'welcome') {
+            state.openTabs = []
+            state.activeFileTab = null
+          } else if (sceneId === 'file-open') {
+            state.openTabs = [{ path: 'src/index.ts', name: 'index.ts' }]
+            state.activeFileTab = 'src/index.ts'
+          } else if (sceneId === 'large-file') {
+            state.openTabs = [{ path: 'design-archive.zip', name: 'design-archive.zip' }]
+            state.activeFileTab = 'design-archive.zip'
+          } else if (sceneId === 'degraded-files') {
+            state.filesDegraded = true
+            state.openTabs = []
+            state.activeFileTab = null
+          } else if (sceneId === 'consent-modal') {
+            state.openTabs = [{ path: 'src/index.ts', name: 'index.ts' }]
+            state.activeFileTab = 'src/index.ts'
+            state.pendingMessage = '帮我在根目录新建 hello.txt 并写入 hi'
+            state.consentOpen = true
+            state.consentChecked = true
+          } else if (sceneId === 'approval') {
+            state.openTabs = [{ path: 'src/index.ts', name: 'index.ts' }]
+            state.activeFileTab = 'src/index.ts'
+            state.chatEnabled = true
+            state.turns = [
+              {
+                user: '帮我在根目录新建 hello.txt 并写入 hi',
+                tool: '读取项目目录结构 · 已完成',
+                ai: '我将在项目根目录创建 hello.txt，请确认以下写入操作：',
+                pendingApproval: true,
+              },
+            ]
+          }
+        } else if (stageId === 'recovery') {
+          state.popoverOpen = false
+          state.remoteOpened = true
+          state.activeWorkspace = 'remote'
+          state.openTabs = [{ path: 'src/index.ts', name: 'index.ts' }]
+          state.activeFileTab = 'src/index.ts'
+          state.chatEnabled = true
+          state.turns = [
+            {
+              user: '检查 src/index.ts 的端口配置',
+              tool: '读取 src/index.ts · 已完成',
+              ai: '当前服务监听在 config.port，绑定地址为 0.0.0.0。',
+              stateLabel: '已完成',
+              stateKind: 'completed',
+            },
+          ]
+          if (sceneId === 'reconnecting') {
+            state.linkState = 'reconnecting'
+          } else if (sceneId === 'offline') {
+            state.linkState = 'offline'
+          } else if (sceneId === 'auth-expired') {
+            state.linkState = 'auth-failed'
+          } else if (sceneId === 'unknown-turn') {
+            state.turns.push({
+              user: '更新默认监听端口为 9090',
+              tool: '编辑 src/index.ts',
+              unknownOutcome: true,
+            })
+          } else if (sceneId === 'dir-deleted') {
+            state.dirMissing = true
+          }
+        }
+        render()
+      }
+
+      // 触发真实打开某个路径（带前置校验模拟）
+      function triggerOpenWorkspace(rawPath, explicitName) {
+        const machine = MACHINES.find((m) => m.id === state.selectedMachineId) || MACHINES[0]
+        const fullPath = expandHome(rawPath, machine.homeDir).replace(/(.)\/+$/, '$1')
+        state.inlineError = null
+
+        if (!fullPath.startsWith('/')) {
+          state.inlineError = {
+            title: '请输入完整的文件夹路径',
+            body: '路径需以 / 或 ~/ 开头，例如 ~/work/my-app（目前仅支持 macOS 与 Linux 电脑）。',
+            detail: '校验规则：POSIX 绝对路径',
+          }
+          render()
+          return
+        }
+        if (fullPath.includes('company-nas-link') || fullPath.includes('External-NAS-Shortcut') || fullPath.includes('outside-link')) {
+          state.inlineError = {
+            title: '无法直接打开快捷方式文件夹',
+            body: '这个位置是指向其他地方的快捷方式（替身）。为保护文件访问范围，请直接选择原始文件夹打开。',
+            detail: '原因：目标路径为符号链接或真实路径越出允许根（不回显外部路径）',
+            canBrowse: true,
+          }
+          render()
+          return
+        }
+        if (/\.(json|ts|md|txt|js)$/i.test(fullPath)) {
+          const parentDir = fullPath.slice(0, fullPath.lastIndexOf('/')) || '/'
+          const parentName = parentDir.split('/').filter(Boolean).pop() || parentDir
+          state.inlineError = {
+            title: '这是一个文件，不是文件夹',
+            body: '请选择该文件所在的上一级文件夹作为工作空间打开。',
+            detail: '错误码：NOT_A_DIRECTORY',
+            parentDir,
+            parentName,
+          }
+          render()
+          return
+        }
+        if (fullPath.includes('typo') || fullPath.includes('ghost') || fullPath.includes('not-exist')) {
+          state.inlineError = {
+            title: '找不到这个文件夹',
+            body: `“${machine.name}”上不存在 ${fullPath}，或当前无权访问。请检查路径拼写，或直接浏览文件夹选择。`,
+            detail: '错误码：WORKSPACE_NOT_FOUND',
+            canBrowse: true,
+          }
+          render()
+          return
+        }
+
+        const label = explicitName || fullPath.split('/').filter(Boolean).pop() || fullPath
+        state.popoverStep = 'opening'
+        state.openingTarget = { name: label, path: fullPath, slow: false }
+        render()
+
+        setTimeout(() => {
+          if (state.popoverStep !== 'opening') return
+          state.remoteOpened = true
+          state.activeWorkspace = 'remote'
+          state.remoteLabel = label
+          state.remotePath = fullPath
+          state.remoteMachineName = machine.name
+          state.popoverOpen = false
+          state.stage = 'workspace'
+          state.scene = 'welcome'
+          state.openTabs = []
+          state.activeFileTab = null
+          state.linkState = 'online'
+          state.dirMissing = false
+          render()
+        }, 480)
+      }
+
+      function openRemoteFile(path) {
+        const item = getRemoteFilesList().find((f) => f.path === path)
+        if (!item) return
+        if (!state.openTabs.some((t) => t.path === path)) {
+          state.openTabs.push({ path: item.path, name: item.name })
+        }
+        state.activeFileTab = path
+        render()
+      }
+
+      function getRemoteFilesList() {
+        const list = [...REMOTE_FILES]
+        if (state.helloFileCreated) {
+          list.push({
+            path: 'hello.txt',
+            name: 'hello.txt',
+            folder: '',
+            kind: 'text',
+            lines: ['hi'],
+          })
+        }
+        return list
+      }
+
+      function askAiToModifyCurrentFile() {
+        if (!state.activeFileTab) return
+        const prefix = state.draftText && !state.draftText.endsWith(' ') ? state.draftText + ' ' : state.draftText
+        state.draftText = `${prefix}请帮我修改 ${state.activeFileTab}：`
+        render()
+        const box = document.getElementById('chsComposerInput')
+        if (box) {
+          box.focus()
+          box.setSelectionRange(box.value.length, box.value.length)
+        }
+      }
+
+      function submitChatMessage(skipConsent) {
+        const text = (skipConsent ? state.pendingMessage : state.draftText).trim()
+        if (!text) return
+        if (!state.chatEnabled && !skipConsent) {
+          state.pendingMessage = text
+          state.consentOpen = true
+          state.consentChecked = false
+          render()
+          return
+        }
+        state.chatEnabled = true
+        state.consentOpen = false
+        state.draftText = ''
+        state.pendingMessage = ''
+        state.turns.push({
+          user: text,
+          tool: '读取工作空间目录 · 已完成',
+          ai: '我已准备好在远端执行修改，请确认以下文件写入操作：',
+          pendingApproval: true,
+        })
+        render()
+      }
+
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+      }
+
+      // ====== 渲染顶部演示切换栏 ======
+      function renderProtoControls() {
+        const stageTabs = document.getElementById('stageTabs')
+        const scenePills = document.getElementById('scenePills')
+
+        stageTabs.innerHTML =
+          '<span class="proto-badge">原型演示控制台</span>' +
+          STAGES.map(
+            (s) =>
+              `<button type="button" class="proto-stage-btn ${state.stage === s.id ? 'active' : ''}" data-stage="${s.id}">${escapeHtml(s.label)}</button>`,
+          ).join('')
+
+        const currentStage = STAGES.find((s) => s.id === state.stage) || STAGES[0]
+        scenePills.innerHTML = currentStage.scenes
+          .map(
+            (sc) =>
+              `<button type="button" class="proto-scene-btn ${state.scene === sc.id ? 'active' : ''}" data-scene="${sc.id}">${escapeHtml(sc.label)}</button>`,
+          )
+          .join('')
+
+        stageTabs.querySelectorAll('[data-stage]').forEach((btn) => {
+          btn.onclick = () => {
+            const st = STAGES.find((x) => x.id === btn.dataset.stage)
+            applyPreset(st.id, st.scenes[0].id)
+          }
+        })
+        scenePills.querySelectorAll('[data-scene]').forEach((btn) => {
+          btn.onclick = () => applyPreset(state.stage, btn.dataset.scene)
+        })
+      }
+
+      // ====== 渲染打开工作空间锚定浮层 ======
+      function renderOpenPopover() {
+        if (!state.popoverOpen) return ''
+
+        if (state.popoverStep === 'sources') {
+          return `
+            <div class="popover-backdrop" id="popBackdrop"></div>
+            <div class="open-popover" role="dialog" aria-label="打开工作空间">
+              <div class="pop-header">
+                <div class="pop-header-left">
+                  <div class="pop-title">打开工作空间</div>
+                  <div class="pop-subtitle"><span>选择本地文件夹，或打开另一台电脑上的项目</span></div>
+                </div>
+                <button type="button" class="close-x" id="btnClosePop" aria-label="关闭">×</button>
+              </div>
+              <div class="pop-body">
+                <div class="source-grid">
+                  <button type="button" class="source-card" id="srcCreate">
+                    <strong>新建项目…</strong>
+                    <small>选择类型、名称和保存位置</small>
+                  </button>
+                  <button type="button" class="source-card" id="srcCompany">
+                    <strong>接回公司资料…</strong>
+                    <small>选择已有公司目录</small>
+                  </button>
+                  <button type="button" class="source-card" id="srcGit">
+                    <strong>从 GitHub 下载项目…</strong>
+                    <small>下载另一台电脑已同步的项目</small>
+                  </button>
+                  <button type="button" class="source-card" id="srcLocal">
+                    <strong>📁 打开本地文件夹…</strong>
+                    <small>从这台电脑选择工作空间</small>
+                  </button>
+                  <button type="button" class="source-card" id="srcCclink">
+                    <strong>☁ CCLink 远程</strong>
+                    <small>连接已登录的 CCLink 远程设备</small>
+                  </button>
+                  <button type="button" class="source-card featured" id="srcCodexHost">
+                    <strong>🖥 CodexHost 远程 ›</strong>
+                    <small>打开另一台或本机电脑上的项目</small>
+                  </button>
+                </div>
+                <div>
+                  <div class="section-title"><span>最近打开</span></div>
+                  <div class="item-list">
+                    <button type="button" class="list-row" id="recentLocal">
+                      <span>📁</span>
+                      <span class="row-main">
+                        <strong>cclink-studio</strong>
+                        <small>/Users/apple/Desktop/cclink-studio</small>
+                      </span>
+                      ${state.activeWorkspace === 'local' ? '<span class="tag-open">当前</span>' : ''}
+                    </button>
+                    <button type="button" class="list-row" id="recentCodexHost">
+                      <span>🖥</span>
+                      <span class="row-main">
+                        <strong>payment-service</strong>
+                        <small>CodexHost · 书房 Mac · ~/work/payment-service</small>
+                      </span>
+                      ${state.remoteOpened && state.activeWorkspace === 'remote' ? '<span class="tag-open">当前</span>' : ''}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          `
+        }
+
+        if (state.popoverStep === 'machines') {
+          const isEmpty = state.stage === 'machines' && state.scene === 'empty'
+          const isProbing = state.stage === 'machines' && state.scene === 'probing'
+
+          return `
+            <div class="popover-backdrop" id="popBackdrop"></div>
+            <div class="open-popover" role="dialog" aria-label="选择电脑">
+              <div class="pop-header">
+                <div class="pop-header-left">
+                  <div class="pop-nav-row">
+                    <button type="button" class="back-btn" id="btnBackToSources">← 返回</button>
+                    <span class="pop-title">选择电脑</span>
+                  </div>
+                  <div class="pop-subtitle"><span>选一台已配对的电脑，打开它上面的项目文件夹</span></div>
+                </div>
+                <button type="button" class="close-x" id="btnClosePop" aria-label="关闭">×</button>
+              </div>
+              <div class="pop-body">
+                ${
+                  isEmpty
+                    ? `
+                  <div class="center-state">
+                    <div style="font-size:28px;">🖥</div>
+                    <strong>还没有添加 CodexHost 电脑</strong>
+                    <p>在另一台电脑的 CodexHost 中复制登录链接，粘贴到这里即可连接。</p>
+                    <button type="button" class="btn-primary" id="btnAddMachineModal">＋ 粘贴登录链接添加电脑</button>
+                  </div>
+                  <div class="callout" style="flex-direction:row;align-items:center;justify-content:space-between;">
+                    <span>💡 检测到这台电脑正在运行 CodexHost</span>
+                    <button type="button" class="btn-secondary" id="btnQuickLocalImport">一键接入</button>
+                  </div>
+                `
+                    : `
+                  <div class="item-list">
+                    ${MACHINES.map((m) => {
+                      if (isProbing) {
+                        return `
+                          <div class="machine-card clickable" data-pick-machine="${m.id}">
+                            <div class="machine-card-top">
+                              <div class="machine-card-title"><span>🖥</span><strong>${escapeHtml(m.name)}</strong></div>
+                              <span class="pill pill-warn">⟳ 正在连接…</span>
+                            </div>
+                            <div class="machine-card-sub"><span>${escapeHtml(m.originLabel)}</span><span>点击可进入 ›</span></div>
+                          </div>
+                        `
+                      }
+                      if (m.status === 'online') {
+                        const openedHint =
+                          state.remoteOpened && state.remoteMachineName === m.name ? ' · 已打开 1 个' : ''
+                        return `
+                          <div class="machine-card clickable" data-pick-machine="${m.id}">
+                            <div class="machine-card-top">
+                              <div class="machine-card-title"><span>🖥</span><strong>${escapeHtml(m.name)}</strong></div>
+                              <span class="pill pill-online">● 在线</span>
+                            </div>
+                            <div class="machine-card-sub">
+                              <span>${escapeHtml(m.originLabel)} · ${m.projects.length} 个项目${openedHint}</span>
+                              <span style="color:var(--text-accent)">选择项目 ›</span>
+                            </div>
+                          </div>
+                        `
+                      }
+                      if (m.status === 'offline') {
+                        const openDetail = state.machineDetailOpen[m.id]
+                        return `
+                          <div class="machine-card">
+                            <div class="machine-card-top">
+                              <div class="machine-card-title"><span>🖥</span><strong>${escapeHtml(m.name)}</strong></div>
+                              <div style="display:flex;align-items:center;gap:6px;">
+                                <span class="pill pill-offline">○ 离线</span>
+                                <button type="button" class="icon-btn" data-retry-machine="${m.id}">重试</button>
+                              </div>
+                            </div>
+                            <div class="machine-card-sub">
+                              <span>连不上这台电脑，请确认它已开机并打开了 CodexHost</span>
+                              <button type="button" class="link-btn" data-toggle-mdetail="${m.id}">${openDetail ? '收起详情 ▾' : '详情 ▸'}</button>
+                            </div>
+                            ${openDetail ? `<div class="details-box">${escapeHtml(m.errorDetail)}</div>` : ''}
+                          </div>
+                        `
+                      }
+                      if (m.status === 'auth-failed') {
+                        return `
+                          <div class="machine-card">
+                            <div class="machine-card-top">
+                              <div class="machine-card-title"><span>🖥</span><strong>${escapeHtml(m.name)}</strong></div>
+                              <div style="display:flex;align-items:center;gap:6px;">
+                                <span class="pill pill-bad">▲ 登录已失效</span>
+                                <button type="button" class="btn-primary" style="padding:3px 9px;font-size:11px;" data-update-auth="${m.id}">更新连接</button>
+                              </div>
+                            </div>
+                            <div class="machine-card-sub">
+                              <span>这台电脑的登录链接已过期或被重置，更新后即可继续使用</span>
+                            </div>
+                          </div>
+                        `
+                      }
+                      return `
+                        <div class="machine-card">
+                          <div class="machine-card-top">
+                            <div class="machine-card-title"><span>🖥</span><strong>${escapeHtml(m.name)}</strong></div>
+                            <div style="display:flex;align-items:center;gap:6px;">
+                              <span class="pill pill-bad">✕ 版本不支持</span>
+                              <button type="button" class="icon-btn" data-retry-machine="${m.id}">重试</button>
+                            </div>
+                          </div>
+                          <div class="machine-card-sub">
+                            <span>这台电脑上的 CodexHost 版本过旧，请先在那边升级到最新版</span>
+                          </div>
+                        </div>
+                      `
+                    }).join('')}
+                  </div>
+                `
+                }
+              </div>
+              <div class="pop-footer">
+                <button type="button" class="btn-secondary" style="padding:3px 9px;font-size:11.5px;" id="btnAddMachineFooter">＋ 添加另一台电脑…</button>
+                <button type="button" class="link-btn" id="btnGoSettingsDevices">管理远程设备与主机 ↗</button>
+              </div>
+            </div>
+          `
+        }
+
+        if (state.popoverStep === 'opening') {
+          return `
+            <div class="popover-backdrop" id="popBackdrop"></div>
+            <div class="open-popover" role="dialog" aria-label="正在打开远程工作空间">
+              <div class="pop-header">
+                <div class="pop-header-left">
+                  <div class="pop-title">打开项目 · 书房 Mac</div>
+                </div>
+                <button type="button" class="close-x" id="btnCancelOpening" aria-label="取消并关闭">×</button>
+              </div>
+              <div class="pop-body">
+                <div class="center-state" style="padding:36px 16px;">
+                  <div class="spinner"></div>
+                  <strong>正在打开“${escapeHtml(state.openingTarget.name)}”…</strong>
+                  <p>书房 Mac · ${escapeHtml(shortenHome(state.openingTarget.path, '/Users/alice'))}</p>
+                  <p style="font-size:11.5px;">正在连接电脑并确认文件夹内容，请稍候</p>
+                  ${
+                    state.openingTarget.slow
+                      ? '<p style="color:#e3b341;font-size:11.5px;">跨网络连接稍慢，你可以继续等待或随时取消</p>'
+                      : ''
+                  }
+                  <button type="button" class="btn-secondary" id="btnCancelOpeningBtn" style="margin-top:6px;">取消</button>
+                </div>
+              </div>
+            </div>
+          `
+        }
+
+        // step === 'projects'
+        const machine = MACHINES.find((m) => m.id === state.selectedMachineId) || MACHINES[0]
+        const isSingleMachine =
+          state.stage === 'projects' &&
+          (state.scene === 'single-auto' || state.scene === 'single-offline' || state.scene === 'single-auth')
+        const singleOffline = state.stage === 'projects' && state.scene === 'single-offline'
+        const singleAuth = state.stage === 'projects' && state.scene === 'single-auth'
+        const isEmptyProjects = state.stage === 'projects' && state.scene === 'empty-projects'
+        const noFilesService = state.filesDegraded
+
+        const q = state.searchQuery.trim().toLowerCase()
+        const looksLikePath = state.searchQuery.trim().startsWith('/') || state.searchQuery.trim().startsWith('~/')
+        const expandedSearchPath = looksLikePath ? expandHome(state.searchQuery, machine.homeDir) : ''
+
+        const recentItems =
+          isEmptyProjects || machine.id !== 'm-study-mac'
+            ? []
+            : [
+                { name: 'demo-unlisted', path: '/Users/alice/work/demo-unlisted', opened: false },
+                { name: 'payment-service', path: '/Users/alice/work/payment-service', opened: state.remoteOpened },
+              ].filter((it) => !q || it.name.toLowerCase().includes(q) || it.path.toLowerCase().includes(q))
+
+        const projectItems = (isEmptyProjects ? [] : machine.projects).filter(
+          (p) => !q || p.name.toLowerCase().includes(q) || p.path.toLowerCase().includes(q),
+        )
+
+        const statusPill = singleOffline
+          ? '<span class="pill pill-offline">○ 离线</span>'
+          : singleAuth
+            ? '<span class="pill pill-bad">▲ 登录已失效</span>'
+            : '<span class="pill pill-online">● 在线</span>'
+
+        return `
+          <div class="popover-backdrop" id="popBackdrop"></div>
+          <div class="open-popover" role="dialog" aria-label="选择远程项目">
+            <div class="pop-header">
+              <div class="pop-header-left">
+                <div class="pop-nav-row">
+                  <button type="button" class="back-btn" id="btnProjectBack">${isSingleMachine ? '← 返回' : '← 换一台电脑'}</button>
+                  <span class="pop-title">${escapeHtml(machine.name)}</span>
+                  ${statusPill}
+                </div>
+                <div class="pop-subtitle">
+                  <span>${escapeHtml(machine.originLabel)}</span>
+                  <button type="button" class="link-btn" id="btnToggleConnDetails">${state.showConnDetails ? '收起详情 ▾' : '连接详情 ▸'}</button>
+                </div>
+                ${
+                  state.showConnDetails
+                    ? `<div class="details-box">主机名：${escapeHtml(machine.rawHostname)} · CodexHost ${escapeHtml(machine.version)}<br/>主目录：${escapeHtml(machine.homeDir)} · 文件预览：${noFilesService ? '未开启' : '可用'}</div>`
+                    : ''
+                }
+              </div>
+              <div class="pop-header-actions">
+                <button type="button" class="icon-btn" id="btnRefreshProjects" title="刷新项目列表">↻</button>
+                <button type="button" class="icon-btn" id="btnAddComputerTop" title="添加另一台电脑">＋ 添加电脑</button>
+                <button type="button" class="close-x" id="btnClosePop" aria-label="关闭">×</button>
+              </div>
+            </div>
+
+            ${
+              singleOffline
+                ? `
+              <div class="pop-body">
+                <div class="center-state">
+                  <div style="font-size:26px;">🔌</div>
+                  <strong>连不上“${escapeHtml(machine.name)}”</strong>
+                  <p>请确认那台电脑已开机、正在运行 CodexHost，且与当前电脑处于同一网络（或已连上 Tailscale）。</p>
+                  <div style="display:flex;gap:8px;margin-top:4px;">
+                    <button type="button" class="btn-primary" id="btnRecoverOnline">重试连接</button>
+                    <button type="button" class="btn-secondary" id="btnAddComputerRecover">＋ 添加另一台电脑</button>
+                  </div>
+                </div>
+              </div>
+            `
+                : singleAuth
+                  ? `
+              <div class="pop-body">
+                <div class="center-state">
+                  <div style="font-size:26px;">🔑</div>
+                  <strong>“${escapeHtml(machine.name)}”的登录链接已失效</strong>
+                  <p>对方电脑可能重新生成了登录凭据。粘贴最新的登录链接即可恢复，不会丢失已保存的会话记录。</p>
+                  <div style="display:flex;gap:8px;margin-top:4px;">
+                    <button type="button" class="btn-primary" id="btnOpenUpdateAuth">更新连接</button>
+                    <button type="button" class="btn-secondary" id="btnAddComputerRecover">＋ 添加另一台电脑</button>
+                  </div>
+                </div>
+              </div>
+            `
+                  : `
+              <div class="pop-search-bar">
+                <div class="search-input-wrap">
+                  <span class="search-icon">🔍</span>
+                  <input
+                    id="projectSearchInput"
+                    type="text"
+                    value="${escapeHtml(state.searchQuery)}"
+                    placeholder="搜索项目名，或直接粘贴文件夹路径…"
+                    autocomplete="off"
+                  />
+                  ${state.searchQuery ? '<button type="button" class="search-clear" id="btnClearSearch">✕</button>' : ''}
+                </div>
+              </div>
+
+              <div class="pop-body">
+                ${
+                  noFilesService
+                    ? `
+                  <div class="callout warn">
+                    <strong>这台电脑暂未开启文件预览服务</strong>
+                    <span>打开后无法直接浏览文件树，但仍可在右侧会话中让 AI 查看和修改代码。</span>
+                  </div>
+                `
+                    : ''
+                }
+
+                ${
+                  looksLikePath
+                    ? `
+                  <button type="button" class="list-row direct-path" data-open-path="${escapeHtml(expandedSearchPath)}">
+                    <span>📁</span>
+                    <span class="row-main">
+                      <strong>直接打开路径：${escapeHtml(expandedSearchPath)}</strong>
+                      <small>按回车或点击立即检查并打开此文件夹</small>
+                    </span>
+                    <span class="tag-open">打开 ↵</span>
+                  </button>
+                `
+                    : ''
+                }
+
+                ${
+                  recentItems.length > 0
+                    ? `
+                  <div>
+                    <div class="section-title"><span>最近在 Studio 打开</span></div>
+                    <div class="item-list">
+                      ${recentItems
+                        .map(
+                          (item) => `
+                        <button type="button" class="list-row" data-open-path="${escapeHtml(item.path)}" data-open-name="${escapeHtml(item.name)}" title="${escapeHtml(item.path)}">
+                          <span>📁</span>
+                          <span class="row-main">
+                            <strong>${escapeHtml(item.name)}</strong>
+                            <small>${escapeHtml(shortenHome(item.path, machine.homeDir))}</small>
+                          </span>
+                          ${item.opened || (state.remoteOpened && state.remotePath === item.path) ? '<span class="tag-open">已打开</span>' : ''}
+                        </button>
+                      `,
+                        )
+                        .join('')}
+                    </div>
+                  </div>
+                `
+                    : ''
+                }
+
+                <div>
+                  <div class="section-title"><span>这台电脑上的项目${isEmptyProjects ? '' : `（${projectItems.length}）`}</span></div>
+                  ${
+                    isEmptyProjects
+                      ? `
+                    <div class="callout" style="align-items:flex-start;">
+                      <strong>这台电脑的 CodexHost 还没有记录过项目</strong>
+                      <span style="color:var(--text-secondary);">不用手背路径，直接点击下方“浏览这台电脑上的文件夹…”选择即可。</span>
+                    </div>
+                  `
+                      : projectItems.length === 0
+                        ? `<div class="callout"><span style="color:var(--text-secondary);">没有匹配“${escapeHtml(state.searchQuery)}”的已知项目，可点下方“浏览这台电脑上的文件夹…”查找。</span></div>`
+                        : `
+                    <div class="item-list">
+                      ${projectItems
+                        .map((p) => {
+                          const isOpened = state.remoteOpened && state.remotePath === p.path
+                          const sessionNote = p.studioSessions > 0 ? ` · Studio 中有 ${p.studioSessions} 个会话` : ''
+                          return `
+                            <button type="button" class="list-row" data-open-path="${escapeHtml(p.path)}" data-open-name="${escapeHtml(p.name)}" title="${escapeHtml(p.path)}">
+                              <span>📁</span>
+                              <span class="row-main">
+                                <strong>${escapeHtml(p.name)}</strong>
+                                <small>${escapeHtml(shortenHome(p.path, machine.homeDir))}${sessionNote}</small>
+                              </span>
+                              ${isOpened ? '<span class="tag-open">已打开</span>' : ''}
+                            </button>
+                          `
+                        })
+                        .join('')}
+                    </div>
+                  `
+                  }
+                </div>
+
+                <div class="other-folder-box">
+                  <div class="section-title" style="margin:0;"><span>打开其他文件夹</span></div>
+                  <div class="other-folder-actions">
+                    <button
+                      type="button"
+                      class="btn-primary"
+                      style="flex:1;"
+                      id="btnBrowseRemoteDirs"
+                      ${noFilesService ? 'disabled title="对方未开启文件预览服务，暂无法浏览文件夹"' : ''}
+                    >
+                      📁 浏览这台电脑上的文件夹…
+                    </button>
+                    <button type="button" class="btn-secondary" id="btnToggleManual">
+                      ⌨ 输入绝对路径 ${state.manualExpanded ? '▴' : '▾'}
+                    </button>
+                  </div>
+                  ${
+                    noFilesService
+                      ? '<small style="color:var(--text-secondary);font-size:11px;">因对方未开启文件预览服务，暂无法浏览文件夹，请从上方选择或直接输入路径。</small>'
+                      : ''
+                  }
+                  ${
+                    state.manualExpanded
+                      ? `
+                    <form id="manualPathForm" class="manual-path-row">
+                      <input
+                        id="manualPathInput"
+                        type="text"
+                        value="${escapeHtml(state.manualPath)}"
+                        placeholder="${escapeHtml(machine.homeDir)}/项目文件夹 或 ~/work/项目"
+                        aria-label="远端文件夹绝对路径"
+                      />
+                      <button type="submit" class="btn-secondary">打开</button>
+                    </form>
+                    <small style="color:var(--text-secondary);font-size:11px;">支持 ~ 开头（代表 ${escapeHtml(machine.homeDir)}）或外部磁盘完整路径（如 /Volumes/...）</small>
+                  `
+                      : ''
+                  }
+                  ${
+                    state.inlineError
+                      ? `
+                    <div class="callout bad" role="alert">
+                      <strong>▲ ${escapeHtml(state.inlineError.title)}</strong>
+                      <span>${escapeHtml(state.inlineError.body)}</span>
+                      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:2px;">
+                        <div style="display:flex;gap:6px;">
+                          ${
+                            state.inlineError.canBrowse && !noFilesService
+                              ? '<button type="button" class="btn-secondary" style="padding:3px 9px;font-size:11.5px;" id="btnErrorBrowse">📁 浏览这台电脑上的文件夹</button>'
+                              : ''
+                          }
+                          ${
+                            state.inlineError.parentDir
+                              ? `<button type="button" class="btn-primary" style="padding:3px 9px;font-size:11.5px;" data-open-path="${escapeHtml(state.inlineError.parentDir)}" data-open-name="${escapeHtml(state.inlineError.parentName)}">打开上一级文件夹“${escapeHtml(state.inlineError.parentName)}”</button>`
+                              : ''
+                          }
+                        </div>
+                        <details style="font-size:11px;color:var(--text-secondary);">
+                          <summary style="cursor:pointer;">详情</summary>
+                          <code style="font-family:var(--font-mono);">${escapeHtml(state.inlineError.detail)}</code>
+                        </details>
+                      </div>
+                    </div>
+                  `
+                      : ''
+                  }
+                </div>
+              </div>
+
+              <div class="pop-footer">
+                <span>ℹ 打开后将加入顶部栏：可浏览和搜索文件，改代码交给那台电脑上的 AI。</span>
+              </div>
+            `
+            }
+          </div>
+        `
+      }
+
+      // ====== 渲染跨机文件夹浏览弹窗 ======
+      function renderDirectoryModal() {
+        if (!state.dirModalOpen) return ''
+        const home = '/Users/alice'
+        const rel = state.dirPath === home ? '' : state.dirPath.slice(home.length + 1)
+        const parts = rel ? rel.split('/') : []
+        const rawEntries = REMOTE_DIRS[state.dirPath] || []
+        const filter = state.dirFilter.trim().toLowerCase()
+        const visibleEntries = rawEntries.filter((e) => {
+          if (e.hidden && !state.dirShowHidden) return false
+          if (filter && !e.name.toLowerCase().includes(filter)) return false
+          return true
+        })
+
+        const currentFolderName =
+          state.dirPath === home ? '主目录 (~)' : state.dirPath.split('/').filter(Boolean).pop()
+        const targetPath = state.dirSelected
+          ? `${state.dirPath}/${state.dirSelected}`
+          : state.dirPath
+        const primaryBtnLabel = state.dirSelected
+          ? `打开“${state.dirSelected}”`
+          : `打开当前文件夹“${currentFolderName}”`
+
+        let accPath = home
+        const crumbsHtml =
+          `<button type="button" class="crumb-btn ${parts.length === 0 ? 'current' : ''}" data-nav-dir="${home}">🏠 主目录 (~)</button>` +
+          parts
+            .map((seg, idx) => {
+              accPath += '/' + seg
+              const isLast = idx === parts.length - 1
+              return `<span style="color:var(--text-secondary)">/</span><button type="button" class="crumb-btn ${isLast ? 'current' : ''}" data-nav-dir="${escapeHtml(accPath)}">${escapeHtml(seg)}</button>`
+            })
+            .join('')
+
+        return `
+          <div class="modal-overlay" id="dirModalOverlay">
+            <div class="modal-card" role="dialog" aria-modal="true" aria-label="选择远端文件夹">
+              <div class="modal-head">
+                <h3>选择文件夹 · 书房 Mac</h3>
+                <button type="button" class="close-x" id="btnCloseDirModal">×</button>
+              </div>
+              <div class="dir-toolbar">
+                <div class="breadcrumb-bar">
+                  <div class="breadcrumbs" title="${escapeHtml(state.dirPath)}">${crumbsHtml}</div>
+                  <button type="button" class="icon-btn" id="btnDirUp" ${state.dirPath === home ? 'disabled' : ''}>↑ 上一级</button>
+                </div>
+                <div class="dir-filter-row">
+                  <input id="dirFilterInput" type="text" value="${escapeHtml(state.dirFilter)}" placeholder="筛选当前目录下的文件夹…" />
+                  <label style="display:flex;align-items:center;gap:4px;font-size:11.5px;color:var(--text-secondary);cursor:pointer;">
+                    <input type="checkbox" id="chkShowHidden" ${state.dirShowHidden ? 'checked' : ''} />
+                    显示隐藏文件夹
+                  </label>
+                </div>
+              </div>
+
+              <div class="dir-list">
+                ${
+                  state.dirError
+                    ? `
+                  <div class="callout bad" style="margin:8px;">
+                    <strong>无法读取这个文件夹的内容</strong>
+                    <span>${escapeHtml(state.dirError)}</span>
+                    <div style="display:flex;gap:8px;margin-top:4px;">
+                      <button type="button" class="btn-secondary" id="btnDirErrorUp">返回上一级</button>
+                      <button type="button" class="btn-secondary" id="btnDirRetry">重试</button>
+                    </div>
+                  </div>
+                `
+                    : visibleEntries.length === 0
+                      ? `<div class="center-state" style="padding:36px 12px;"><p>这里没有${filter ? '匹配的' : ''}子文件夹，可直接点击右下角“${escapeHtml(primaryBtnLabel)}”。</p></div>`
+                      : visibleEntries
+                          .map((entry) => {
+                            if (!entry.selectable) {
+                              return `
+                                <div class="dir-row shortcut" data-shortcut-click="${escapeHtml(entry.name)}">
+                                  <div class="row-main">
+                                    <strong>🔗 ${escapeHtml(entry.name)}</strong>
+                                    <small>指向其他位置的快捷方式，请直接前往原始文件夹打开</small>
+                                  </div>
+                                  <span class="badge-readonly">快捷方式 · 不可进入</span>
+                                </div>
+                              `
+                            }
+                            const isSel = state.dirSelected === entry.name
+                            return `
+                              <div class="dir-row ${isSel ? 'selected' : ''}" data-select-dir="${escapeHtml(entry.name)}" data-tcc="${entry.tccProtected ? '1' : ''}">
+                                <div class="row-main">
+                                  <strong>📁 ${escapeHtml(entry.name)}</strong>
+                                  <small>${isSel ? '已选中 · 双击可进入查看子文件夹' : '单击选中，双击进入'}</small>
+                                </div>
+                                <button type="button" class="dir-enter-btn" data-enter-dir="${escapeHtml(entry.name)}" data-tcc="${entry.tccProtected ? '1' : ''}">进入 ▸</button>
+                              </div>
+                            `
+                          })
+                          .join('')
+                }
+              </div>
+
+              <div class="modal-foot">
+                <span class="modal-foot-note">仅显示主目录（~）下的文件夹名称，不读取文件内容；外部磁盘请返回使用“输入绝对路径”</span>
+                <button type="button" class="btn-secondary" id="btnCancelDirModal">取消</button>
+                <button type="button" class="btn-primary" id="btnConfirmDirModal" ${state.dirError ? 'disabled' : ''} data-confirm-path="${escapeHtml(targetPath)}">${escapeHtml(primaryBtnLabel)}</button>
+              </div>
+            </div>
+          </div>
+        `
+      }
+
+      // ====== 渲染首次开启对话确认弹窗 & 配对衔接弹窗 ======
+      function renderConsentAndPairModals() {
+        if (state.consentOpen) {
+          return `
+            <div class="modal-overlay">
+              <div class="modal-card" style="width:min(460px,92vw);" role="dialog" aria-modal="true" aria-label="开启远程 AI 对话确认">
+                <div class="modal-head">
+                  <h3>开启“${escapeHtml(state.remoteMachineName)}”的 AI 对话</h3>
+                  <button type="button" class="close-x" id="btnCancelConsent">×</button>
+                </div>
+                <div class="modal-body">
+                  <p style="margin:0;">即将允许 Studio 向 <strong>${escapeHtml(state.remoteMachineName)}</strong> 上的 AI 发送指令。请确认以下边界：</p>
+                  <ol>
+                    <li>这台电脑的连接凭据拥有整机操作权限（与对方网页端、手机端共用，无法单独限制 Studio）。</li>
+                    <li>此开关是 Studio 内的防误触确认，开启后可随时在「设置 → 远程设备与主机」中关闭。</li>
+                    <li>Studio 不会自动批准高危操作：AI 每次修改文件或运行命令前，都会先询问你。</li>
+                  </ol>
+                  <details style="font-size:11.5px;color:var(--text-secondary);">
+                    <summary style="cursor:pointer;">更多安全说明</summary>
+                    <p style="margin:4px 0 0;">连接凭据仅保存在你当前电脑的 Studio 本地受限文件中，不会写入项目目录、日志或诊断报告；文件树浏览严格限制在当前项目文件夹以内。</p>
+                  </details>
+                  <label style="display:flex;align-items:center;gap:7px;cursor:pointer;margin-top:4px;color:#fff;">
+                    <input type="checkbox" id="chkConsentAgree" ${state.consentChecked ? 'checked' : ''} />
+                    我已了解，允许向“${escapeHtml(state.remoteMachineName)}”上的 AI 发送任务
+                  </label>
+                </div>
+                <div class="modal-foot" style="justify-content:flex-end;">
+                  <button type="button" class="btn-secondary" id="btnCancelConsentBtn">取消</button>
+                  <button type="button" class="btn-primary" id="btnConfirmConsent" ${!state.consentChecked ? 'disabled' : ''}>确认开启并发送</button>
+                </div>
+              </div>
+            </div>
+          `
+        }
+
+        if (state.pairModal) {
+          const isUpdate = state.pairModal.mode === 'update'
+          return `
+            <div class="modal-overlay">
+              <div class="modal-card" style="width:min(480px,92vw);" role="dialog" aria-modal="true">
+                <div class="modal-head">
+                  <h3>${isUpdate ? `更新连接 · ${escapeHtml(state.pairModal.machineName)}` : '添加 CodexHost 电脑（配对衔接点）'}</h3>
+                  <button type="button" class="close-x" id="btnClosePairModal">×</button>
+                </div>
+                <div class="modal-body">
+                  <div class="callout">
+                    <strong>此处复用配对流程弹窗（codexhost-pairing-flow-2026-12-09）</strong>
+                    <span style="color:var(--text-secondary);">
+                      ${
+                        isUpdate
+                          ? `当前地址：${escapeHtml(state.pairModal.host)}。粘贴这台电脑最新的登录链接，验证通过后将原地恢复当前项目清单或会话连接，无需重新寻找入口。`
+                          : '粘贴另一台电脑 CodexHost「设置 → 连接设备」复制的登录链接，保存成功后将自动进入该电脑的选项目页。'
+                      }
+                    </span>
+                  </div>
+                  <textarea rows="2" style="width:100%;padding:7px;border-radius:5px;border:1px solid var(--border-color);background:var(--bg-primary);color:var(--text-primary);font-family:var(--font-mono);font-size:12px;" readonly>http://192.168.1.24:4400/#token=••••••••••••••••8f3a</textarea>
+                </div>
+                <div class="modal-foot" style="justify-content:flex-end;">
+                  <button type="button" class="btn-secondary" id="btnCancelPairModal">取消</button>
+                  <button type="button" class="btn-primary" id="btnSimPairSuccess">${isUpdate ? '模拟验证并恢复连接' : '模拟配对成功并选项目'}</button>
+                </div>
+              </div>
+            </div>
+          `
+        }
+        return ''
+      }
+
+      // ====== 渲染主工作台（支持在本地项目与 CodexHost 远程工作空间之间真实切换对比） ======
+      function renderWorkbenchArea() {
+        if (state.activeWorkspace === 'local') {
+          return `
+            <div class="main-area">
+              <div class="left-rail">
+                <button type="button" class="rail-btn active"><span>📁</span><span>文件</span></button>
+                <button type="button" class="rail-btn" id="btnLocalTerminal"><span>&gt;_</span><span>终端</span></button>
+              </div>
+              <div class="sidebar">
+                <div class="sidebar-toolbar">
+                  <div class="sidebar-title-group"><strong>cclink-studio</strong></div>
+                  <span style="font-size:11px;color:var(--cs-ok);">本地可读写</span>
+                </div>
+                <div class="tree-list">
+                  <button type="button" class="tree-row active">📄 README.md</button>
+                  <button type="button" class="tree-row">📁 src</button>
+                  <button type="button" class="tree-row">📄 package.json</button>
+                </div>
+              </div>
+              <div class="workbench">
+                <div class="welcome-box">
+                  <div class="welcome-head">
+                    <h2>📁 cclink-studio（本地工作空间）</h2>
+                    <p>/Users/apple/Desktop/cclink-studio · 本地文件编辑、本地 Agent 与本地 Terminal 均完全可用，不受任何远程离线故障影响。</p>
+                  </div>
+                  <div>
+                    <button type="button" class="btn-primary" id="btnHeroOpenRemote">＋ 打开另一台电脑上的 CodexHost 项目…</button>
+                  </div>
+                </div>
+              </div>
+              <div class="agent-panel">
+                <div class="chs-header">
+                  <div class="chs-heading"><strong>本地会话</strong><small>本机 Codex · 可直接读写与使用终端</small></div>
+                  <span class="pill pill-online">● 就绪</span>
+                </div>
+                <div class="chs-messages">
+                  <div class="callout"><span>即使另一台电脑的 CodexHost 断网或凭据失效，这里的本地 Agent 和本地工具也 100% 照常工作。</span></div>
+                </div>
+              </div>
+            </div>
+          `
+        }
+
+        // CodexHost 远程工作空间视图
+        const files = getRemoteFilesList().filter(
+          (f) => !state.treeFilter || f.path.toLowerCase().includes(state.treeFilter.toLowerCase()),
+        )
+        const activeFile = getRemoteFilesList().find((f) => f.path === state.activeFileTab) || null
+
+        let linkPill = '<span class="pill pill-online">● 已连接</span>'
+        let linkBanner = ''
+        if (state.linkState === 'reconnecting') {
+          linkPill = '<span class="pill pill-warn">⟳ 重连中</span>'
+          linkBanner = `
+            <div class="chs-banner warn">
+              <span>正在重新连接“${escapeHtml(state.remoteMachineName)}”… 当前可查看已加载内容</span>
+              <button type="button" class="icon-btn" id="btnReconnectNow">立即重试</button>
+            </div>
+          `
+        } else if (state.linkState === 'offline') {
+          linkPill = '<span class="pill pill-offline">○ 离线</span>'
+          linkBanner = `
+            <div class="chs-banner">
+              <span>与“${escapeHtml(state.remoteMachineName)}”的连接已断开，请确认对方电脑在线</span>
+              <button type="button" class="icon-btn" id="btnReconnectNow">重试</button>
+            </div>
+          `
+        } else if (state.linkState === 'auth-failed') {
+          linkPill = '<span class="pill pill-bad">▲ 登录已失效</span>'
+          linkBanner = `
+            <div class="chs-banner bad">
+              <span>“${escapeHtml(state.remoteMachineName)}”的登录链接已失效</span>
+              <button type="button" class="btn-primary" style="padding:2px 8px;font-size:11px;" id="btnBannerUpdateAuth">更新连接</button>
+            </div>
+          `
+        } else if (!state.chatEnabled) {
+          linkBanner = `
+            <div class="chs-banner">
+              <span>当前为只读浏览。发送第一条消息时需确认开启这台电脑的对话权限。</span>
+            </div>
+          `
+        }
+
+        const canSend = state.linkState === 'online' && !state.turns.some((t) => t.pendingApproval)
+
+        return `
+          <div class="main-area">
+            <div class="left-rail">
+              <button type="button" class="rail-btn active"><span>📁</span><span>文件</span></button>
+              <button type="button" class="rail-btn disabled" id="btnDisabledTerminal" title="CodexHost 暂不支持远程终端，可在右侧会话中让 AI 执行命令">
+                <span>&gt;_</span><span>终端</span>
+              </button>
+            </div>
+
+            <!-- 左栏：只读文件树 -->
+            <div class="sidebar">
+              <div class="sidebar-toolbar">
+                <div class="sidebar-title-group" title="${escapeHtml(state.remotePath)}">
+                  <strong>${escapeHtml(state.remoteLabel)}</strong>
+                  <span class="badge-readonly">只读</span>
+                </div>
+                <div style="display:flex;gap:4px;">
+                  <button type="button" class="icon-btn" id="btnRefreshTree" title="刷新文件树">↻</button>
+                  <button type="button" class="icon-btn" id="btnTreeDiag" title="查看连接诊断">诊断</button>
+                </div>
+              </div>
+
+              ${
+                state.filesDegraded
+                  ? `
+                <div class="center-state" style="margin:auto 0;">
+                  <strong>文件预览服务未开启</strong>
+                  <p>“${escapeHtml(state.remoteMachineName)}”当前未启用文件服务，无法直接浏览目录。你仍可在右侧会话中让 AI 查看和修改文件。</p>
+                  <button type="button" class="btn-secondary" id="btnRecheckFiles">重新检查</button>
+                </div>
+              `
+                  : state.dirMissing
+                    ? `
+                <div class="center-state" style="margin:auto 0;">
+                  <strong>找不到远端项目文件夹</strong>
+                  <p>“${escapeHtml(state.remoteMachineName)}”上的 ${escapeHtml(shortenHome(state.remotePath, '/Users/alice'))} 可能已被移动、改名或删除。</p>
+                  <div style="display:flex;gap:6px;">
+                    <button type="button" class="btn-secondary" id="btnRecheckDir">重新检查</button>
+                    <button type="button" class="btn-secondary" id="btnCloseMissingWs">关闭此工作空间</button>
+                  </div>
+                </div>
+              `
+                    : `
+                <div class="sidebar-search">
+                  <input id="treeSearchInput" type="text" value="${escapeHtml(state.treeFilter)}" placeholder="搜索文件名或内容…" />
+                </div>
+                <div class="readonly-strip">只读浏览 · 需要改代码时在右侧会话告诉 AI</div>
+                <div class="tree-list">
+                  <button type="button" class="tree-row" id="btnToggleSrcFolder">
+                    <span>${state.srcExpanded ? '▾' : '▸'}</span><span>📁</span><span>src</span>
+                  </button>
+                  ${
+                    state.srcExpanded
+                      ? files
+                          .filter((f) => f.folder === 'src')
+                          .map(
+                            (f) => `
+                        <button type="button" class="tree-row ${state.activeFileTab === f.path ? 'active' : ''}" style="padding-left:28px;" data-open-file="${escapeHtml(f.path)}">
+                          <span>📄</span><span>${escapeHtml(f.name)}</span>
+                        </button>
+                      `,
+                          )
+                          .join('')
+                      : ''
+                  }
+                  <button type="button" class="tree-row shortcut" id="btnTreeShortcut" title="快捷方式（链接），为保护目录边界不支持在 Studio 中直接打开">
+                    <span>🔗</span><span>shared-link</span><span class="tree-tag">快捷方式</span>
+                  </button>
+                  ${files
+                    .filter((f) => f.folder === '')
+                    .map(
+                      (f) => `
+                    <button type="button" class="tree-row ${state.activeFileTab === f.path ? 'active' : ''}" data-open-file="${escapeHtml(f.path)}">
+                      <span>${f.kind === 'large' ? '📦' : '📄'}</span><span>${escapeHtml(f.name)}</span>
+                    </button>
+                  `,
+                    )
+                    .join('')}
+                </div>
+              `
+              }
+            </div>
+
+            <!-- 中栏：概览空态 或 只读文件查看器 -->
+            <div class="workbench">
+              ${
+                state.openTabs.length > 0
+                  ? `
+                <div class="tabbar">
+                  ${state.openTabs
+                    .map(
+                      (t) => `
+                    <div class="tab-item ${state.activeFileTab === t.path ? 'active' : ''}" data-activate-tab="${escapeHtml(t.path)}">
+                      <span>📄 ${escapeHtml(t.name)}</span>
+                      <button type="button" class="tab-close" data-close-tab="${escapeHtml(t.path)}">×</button>
+                    </div>
+                  `,
+                    )
+                    .join('')}
+                </div>
+              `
+                  : ''
+              }
+
+              ${
+                !activeFile
+                  ? `
+                <div class="welcome-box">
+                  <div class="welcome-head">
+                    <h2>🖥 ${escapeHtml(state.remoteLabel)} <span class="badge-readonly">只读远程工作空间</span></h2>
+                    <p>CodexHost · ${escapeHtml(state.remoteMachineName)} · ${escapeHtml(shortenHome(state.remotePath, '/Users/alice'))}</p>
+                  </div>
+                  <div class="welcome-cards">
+                    <div class="welcome-card">
+                      <strong>📄 浏览与搜索文件（只读保护）</strong>
+                      <span>在左侧点击文件查看源码、图片或文档，也可下载到本机，不会误改对方电脑上的文件。</span>
+                    </div>
+                    <div class="welcome-card">
+                      <strong>✨ 让“${escapeHtml(state.remoteMachineName)}”上的 AI 帮你修改</strong>
+                      <span>在右侧会话发指令，AI 直接在那台电脑上运行；每次写文件和执行命令前都必须经过你同意。</span>
+                    </div>
+                    <div class="welcome-card">
+                      <strong>🔄 多端实时同步</strong>
+                      <span>在那台电脑的 CodexHost 网页端或手机上继续同一个会话，消息和进度会自动同步到这里。</span>
+                    </div>
+                  </div>
+                  <div style="display:flex;gap:8px;">
+                    <button type="button" class="btn-secondary" id="btnWelcomeOpenSample">打开 src/index.ts 查看</button>
+                    <button type="button" class="btn-primary" id="btnWelcomeFocusChat">💬 在右侧开始对话</button>
+                  </div>
+                </div>
+              `
+                  : activeFile.kind === 'large'
+                    ? `
+                <div class="viewer-header">
+                  <div class="viewer-heading">
+                    <div class="viewer-heading-top"><strong>${escapeHtml(activeFile.name)}</strong><span class="badge-readonly">只读</span></div>
+                    <span>${escapeHtml(activeFile.path)}</span>
+                  </div>
+                </div>
+                <div class="center-state" style="margin:auto;">
+                  <div style="font-size:28px;">📦</div>
+                  <strong>文件较大（${escapeHtml(activeFile.sizeLabel)}），暂不直接预览</strong>
+                  <p>${escapeHtml(activeFile.reason)}。你可以将它下载到本机查看，或让右侧 AI 帮你检查。</p>
+                  <div style="display:flex;gap:8px;margin-top:4px;">
+                    <button type="button" class="btn-primary" id="btnDownloadFile">下载到本机</button>
+                    <button type="button" class="btn-secondary" id="btnAskAiFile">✨ 让 AI 分析此文件</button>
+                  </div>
+                </div>
+              `
+                    : `
+                <div class="viewer-header">
+                  <div class="viewer-heading">
+                    <div class="viewer-heading-top">
+                      <strong>${escapeHtml(activeFile.name)}</strong>
+                      <span class="badge-readonly">只读</span>
+                    </div>
+                    <span>${escapeHtml(activeFile.path)}</span>
+                  </div>
+                  <div class="viewer-actions">
+                    <button type="button" class="btn-primary" id="btnAskAiFile">✨ 让 AI 修改此文件</button>
+                    <button type="button" class="btn-secondary" id="btnReloadFile">重新读取</button>
+                    <button type="button" class="btn-secondary" id="btnDownloadFile">下载到本机</button>
+                  </div>
+                </div>
+                <div class="code-body" id="readonlyCodeArea" tabindex="0" title="点击此处尝试按键可体验只读轻提示">
+                  ${activeFile.lines
+                    .map(
+                      (line, idx) => `
+                    <div class="code-line">
+                      <span class="code-ln">${idx + 1}</span>
+                      <span class="code-txt">${escapeHtml(line)}</span>
+                    </div>
+                  `,
+                    )
+                    .join('')}
+                </div>
+              `
+              }
+            </div>
+
+            <!-- 右栏：CodexHost 会话面板 -->
+            <div class="agent-panel">
+              <div class="chs-header">
+                <div class="chs-heading">
+                  <strong>${state.turns.length > 0 ? '修改项目文件' : '新会话'}</strong>
+                  <small>${escapeHtml(state.remoteMachineName)} · ${state.selectedHarness === 'codex' ? 'Codex' : state.selectedHarness === 'claude' ? 'Claude Code' : 'agy'}</small>
+                </div>
+                ${linkPill}
+              </div>
+
+              ${linkBanner}
+
+              <div class="chs-messages">
+                ${
+                  state.turns.length === 0
+                    ? `
+                  <div class="center-state" style="margin:auto 0;">
+                    <strong>在 ${escapeHtml(state.remoteMachineName)} 上和 AI 对话</strong>
+                    <p>AI 运行在那台电脑上，可读写当前项目。写文件和执行命令每次都需要你同意。这里只显示在 Studio 发起的会话。</p>
+                  </div>
+                `
+                    : state.turns
+                        .map(
+                          (t, idx) => `
+                    <div class="msg-user">${escapeHtml(t.user)}</div>
+                    <div class="msg-ai">
+                      ${t.tool ? `<div class="tool-box">▸ ${escapeHtml(t.tool)}</div>` : ''}
+                      ${t.ai ? `<div>${escapeHtml(t.ai)}</div>` : ''}
+                      ${
+                        t.pendingApproval
+                          ? `
+                        <div class="approval-card">
+                          <strong>▲ 待你同意 · 请求写入文件</strong>
+                          <div style="color:var(--text-secondary);font-size:11px;">目录：${escapeHtml(state.remotePath)}</div>
+                          <pre>cat &lt;&lt;'EOF' &gt; hello.txt\nhi\nEOF</pre>
+                          <small style="color:var(--text-secondary);">提示：在 Codex 中选择“拒绝并停止本轮”会直接结束当前这一轮执行。</small>
+                          <div style="display:flex;justify-content:flex-end;gap:8px;">
+                            <button type="button" class="btn-secondary" style="color:var(--cs-bad);" data-deny-turn="${idx}">拒绝并停止本轮</button>
+                            <button type="button" class="btn-primary" data-allow-turn="${idx}">仅本次允许</button>
+                          </div>
+                        </div>
+                      `
+                          : ''
+                      }
+                      ${
+                        t.unknownOutcome
+                          ? `
+                        <div class="unknown-card">
+                          <strong>⚠ 无法确认这一步的最终结果</strong>
+                          <span>这一轮已结束，但未能确认远端是否完成了全部修改。请先刷新文件树检查文件变化，再决定下一步。</span>
+                          <div><button type="button" class="btn-secondary" id="btnUnknownRefresh">刷新文件树</button></div>
+                        </div>
+                      `
+                          : ''
+                      }
+                      ${
+                        t.stateLabel
+                          ? `<div><span class="pill ${t.stateKind === 'completed' ? 'pill-online' : 'pill-offline'}">${escapeHtml(t.stateLabel)}</span></div>`
+                          : ''
+                      }
+                    </div>
+                  `,
+                        )
+                        .join('')
+                }
+              </div>
+
+              <form class="chs-composer" id="chsComposerForm">
+                <textarea
+                  id="chsComposerInput"
+                  placeholder="${
+                    state.linkState !== 'online'
+                      ? `${escapeHtml(state.remoteMachineName)} 当前不可发送消息…`
+                      : `告诉 ${escapeHtml(state.remoteMachineName)} 上的 AI 要做什么…`
+                  }"
+                  ${!canSend ? 'disabled' : ''}
+                >${escapeHtml(state.draftText)}</textarea>
+                <div class="chs-composer-bar">
+                  <select class="chs-select" id="chsHarnessSelect" ${state.turns.length > 0 ? 'disabled title="会话发出第一句后锁定 AI"' : ''}>
+                    <option value="codex" ${state.selectedHarness === 'codex' ? 'selected' : ''}>Codex（写入需你同意）</option>
+                    <option value="claude" ${state.selectedHarness === 'claude' ? 'selected' : ''}>Claude Code（已就绪）</option>
+                    <option value="agy" ${state.selectedHarness === 'agy' ? 'selected' : ''}>agy（实验性）</option>
+                  </select>
+                  <button type="submit" class="btn-primary" ${!canSend ? 'disabled' : ''}>发送</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        `
+      }
+
+      // ====== 总渲染与事件绑定 ======
+      function render() {
+        renderProtoControls()
+        const app = document.getElementById('app')
+
+        app.innerHTML = `
+          <div class="app-topbar">
+            <div class="mac-traffic">
+              <span class="mac-dot red"></span>
+              <span class="mac-dot yellow"></span>
+              <span class="mac-dot green"></span>
+            </div>
+            <div class="project-strip">
+              <div class="strip-item ${state.activeWorkspace === 'local' ? 'active' : ''}" id="stripLocal">
+                <span>📁</span>
+                <div class="strip-item-text">
+                  <strong>cclink-studio</strong>
+                  <small>本地</small>
+                </div>
+              </div>
+              ${
+                state.remoteOpened
+                  ? `
+                <div class="strip-item ${state.activeWorkspace === 'remote' ? 'active' : ''}" id="stripRemote">
+                  <span>🖥</span>
+                  <div class="strip-item-text">
+                    <strong>${escapeHtml(state.remoteLabel)}</strong>
+                    <small>CodexHost · ${escapeHtml(state.remoteMachineName)}${state.linkState === 'offline' ? ' (离线)' : ''}</small>
+                  </div>
+                  <button type="button" class="strip-close" id="btnCloseRemoteWs" title="关闭工作空间">×</button>
+                </div>
+              `
+                  : ''
+              }
+              <button type="button" class="strip-add-btn ${state.popoverOpen ? 'active' : ''}" id="btnTopbarPlus" title="新建或打开项目" aria-label="新建或打开项目">＋</button>
+            </div>
+            <div class="topbar-right">
+              <button type="button" class="topbar-btn" id="btnTopSettings">⚙ 设置</button>
+            </div>
+          </div>
+
+          ${
+            state.pairSuccessBanner
+              ? `
+            <div class="pair-handoff-banner">
+              <span>✓ 已成功配对 <strong>书房 Mac</strong>（衔接点 A：用户在「设置 → 远程设备与主机」刚完成配对）</span>
+              <button type="button" class="btn-primary" id="btnPairDirectOpen">打开这台电脑上的项目…</button>
+            </div>
+          `
+              : ''
+          }
+
+          ${renderWorkbenchArea()}
+          ${renderOpenPopover()}
+          ${renderDirectoryModal()}
+          ${renderConsentAndPairModals()}
+          ${state.toastText ? `<div class="toast" role="status">${escapeHtml(state.toastText)}</div>` : ''}
+
+          <div class="statusbar">
+            <span>${
+              state.activeWorkspace === 'local'
+                ? '📁 本地工作空间 · cclink-studio'
+                : `🖥 CodexHost · ${escapeHtml(state.remoteMachineName)} (${state.linkState === 'online' ? '在线' : state.linkState === 'reconnecting' ? '重连中' : state.linkState === 'offline' ? '离线' : '登录已失效'})`
+            }</span>
+            <span>${state.activeWorkspace === 'local' ? '可读写 · 本地终端就绪' : '只读文件保护 · 写入需审批'}</span>
+          </div>
+        `
+
+        bindEvents()
+      }
+
+      function bindEvents() {
+        const on = (id, evt, fn) => {
+          const el = document.getElementById(id)
+          if (el) el.addEventListener(evt, fn)
+        }
+
+        on('stripLocal', 'click', () => {
+          state.activeWorkspace = 'local'
+          state.popoverOpen = false
+          render()
+        })
+
+        on('stripRemote', 'click', (e) => {
+          if (e.target.id === 'btnCloseRemoteWs') return
+          state.activeWorkspace = 'remote'
+          state.popoverOpen = false
+          render()
+        })
+
+        on('btnCloseRemoteWs', 'click', (e) => {
+          e.stopPropagation()
+          state.remoteOpened = false
+          state.activeWorkspace = 'local'
+          render()
+        })
+
+        on('btnTopbarPlus', 'click', () => {
+          state.popoverOpen = !state.popoverOpen
+          if (state.popoverOpen && state.popoverStep === 'opening') state.popoverStep = 'sources'
+          render()
+        })
+
+        on('btnHeroOpenRemote', 'click', () => {
+          state.popoverOpen = true
+          state.popoverStep = 'machines'
+          state.stage = 'machines'
+          state.scene = 'multi'
+          render()
+        })
+
+        on('btnPairDirectOpen', 'click', () => {
+          state.pairSuccessBanner = false
+          state.popoverOpen = true
+          state.popoverStep = 'projects'
+          state.selectedMachineId = 'm-study-mac'
+          state.stage = 'projects'
+          state.scene = 'normal'
+          render()
+        })
+
+        on('popBackdrop', 'click', () => {
+          state.popoverOpen = false
+          render()
+        })
+        on('btnClosePop', 'click', () => {
+          state.popoverOpen = false
+          render()
+        })
+
+        on('srcCodexHost', 'click', () => {
+          state.popoverStep = 'machines'
+          state.stage = 'machines'
+          state.scene = 'multi'
+          render()
+        })
+        on('srcLocal', 'click', () => {
+          state.popoverOpen = false
+          state.activeWorkspace = 'local'
+          showToast('已切换到本地工作空间')
+        })
+        on('recentLocal', 'click', () => {
+          state.popoverOpen = false
+          state.activeWorkspace = 'local'
+          render()
+        })
+        on('recentCodexHost', 'click', () => {
+          state.selectedMachineId = 'm-study-mac'
+          triggerOpenWorkspace('/Users/alice/work/payment-service', 'payment-service')
+        })
+
+        on('btnBackToSources', 'click', () => {
+          state.popoverStep = 'sources'
+          state.stage = 'entry'
+          state.scene = 'normal'
+          render()
+        })
+
+        document.querySelectorAll('[data-pick-machine]').forEach((card) => {
+          card.onclick = () => {
+            state.selectedMachineId = card.dataset.pickMachine
+            state.popoverStep = 'projects'
+            state.stage = 'projects'
+            state.scene = 'normal'
+            state.inlineError = null
+            state.searchQuery = ''
+            render()
+          }
+        })
+
+        document.querySelectorAll('[data-toggle-mdetail]').forEach((btn) => {
+          btn.onclick = (e) => {
+            e.stopPropagation()
+            const id = btn.dataset.toggleMdetail
+            state.machineDetailOpen[id] = !state.machineDetailOpen[id]
+            render()
+          }
+        })
+
+        document.querySelectorAll('[data-retry-machine]').forEach((btn) => {
+          btn.onclick = (e) => {
+            e.stopPropagation()
+            showToast('已重新发送连接探测…')
+          }
+        })
+
+        document.querySelectorAll('[data-update-auth]').forEach((btn) => {
+          btn.onclick = (e) => {
+            e.stopPropagation()
+            const m = MACHINES.find((x) => x.id === btn.dataset.updateAuth)
+            state.pairModal = { mode: 'update', machineName: m.name, host: m.host }
+            render()
+          }
+        })
+
+        const openAddPair = () => {
+          state.pairModal = { mode: 'add' }
+          render()
+        }
+        on('btnAddMachineModal', 'click', openAddPair)
+        on('btnAddMachineFooter', 'click', openAddPair)
+        on('btnAddComputerTop', 'click', openAddPair)
+        on('btnAddComputerRecover', 'click', openAddPair)
+        on('btnQuickLocalImport', 'click', () => {
+          state.selectedMachineId = 'm-this-mac'
+          state.popoverStep = 'projects'
+          state.stage = 'projects'
+          state.scene = 'normal'
+          showToast('已一键接入本机 CodexHost')
+        })
+        on('btnGoSettingsDevices', 'click', () => {
+          state.popoverOpen = false
+          showToast('已跳转至「设置 → 资源管理 → 远程设备与主机」')
+        })
+        on('btnTopSettings', 'click', () => {
+          showToast('可在「设置 → 远程设备与主机」管理全部已配对电脑')
+        })
+
+        on('btnProjectBack', 'click', () => {
+          const isSingle =
+            state.stage === 'projects' &&
+            (state.scene === 'single-auto' || state.scene === 'single-offline' || state.scene === 'single-auth')
+          if (isSingle) {
+            state.popoverStep = 'sources'
+            state.stage = 'entry'
+            state.scene = 'normal'
+          } else {
+            state.popoverStep = 'machines'
+            state.stage = 'machines'
+            state.scene = 'multi'
+          }
+          render()
+        })
+
+        on('btnToggleConnDetails', 'click', () => {
+          state.showConnDetails = !state.showConnDetails
+          render()
+        })
+        on('btnRefreshProjects', 'click', () => showToast('已刷新远端项目清单'))
+        on('btnRecoverOnline', 'click', () => applyPreset('projects', 'normal'))
+        on('btnOpenUpdateAuth', 'click', () => {
+          state.pairModal = { mode: 'update', machineName: '书房 Mac', host: '192.168.1.24:4400' }
+          render()
+        })
+
+        const searchInput = document.getElementById('projectSearchInput')
+        if (searchInput) {
+          searchInput.oninput = (e) => {
+            state.searchQuery = e.target.value
+            render()
+            const next = document.getElementById('projectSearchInput')
+            if (next) {
+              next.focus()
+              next.setSelectionRange(next.value.length, next.value.length)
+            }
+          }
+          searchInput.onkeydown = (e) => {
+            if (e.key === 'Enter' && (state.searchQuery.startsWith('/') || state.searchQuery.startsWith('~/'))) {
+              e.preventDefault()
+              triggerOpenWorkspace(state.searchQuery)
+            }
+          }
+        }
+        on('btnClearSearch', 'click', () => {
+          state.searchQuery = ''
+          render()
+        })
+
+        document.querySelectorAll('[data-open-path]').forEach((btn) => {
+          btn.onclick = () => triggerOpenWorkspace(btn.dataset.openPath, btn.dataset.openName)
+        })
+
+        const openDirBrowser = () => {
+          state.dirModalOpen = true
+          state.dirPath = '/Users/alice/work'
+          state.dirSelected = null
+          state.dirError = null
+          render()
+        }
+        on('btnBrowseRemoteDirs', 'click', openDirBrowser)
+        on('btnErrorBrowse', 'click', openDirBrowser)
+
+        on('btnToggleManual', 'click', () => {
+          state.manualExpanded = !state.manualExpanded
+          render()
+        })
+
+        const manualForm = document.getElementById('manualPathForm')
+        if (manualForm) {
+          const manualInput = document.getElementById('manualPathInput')
+          manualInput.oninput = (e) => {
+            state.manualPath = e.target.value
+          }
+          manualForm.onsubmit = (e) => {
+            e.preventDefault()
+            triggerOpenWorkspace(state.manualPath)
+          }
+        }
+
+        on('btnCancelOpening', 'click', () => {
+          state.popoverStep = 'projects'
+          state.stage = 'projects'
+          state.scene = 'normal'
+          render()
+        })
+        on('btnCancelOpeningBtn', 'click', () => {
+          state.popoverStep = 'projects'
+          state.stage = 'projects'
+          state.scene = 'normal'
+          showToast('已取消打开，未改动顶部工作空间条')
+        })
+
+        // 目录浏览弹窗事件
+        const closeDir = () => {
+          state.dirModalOpen = false
+          render()
+        }
+        on('btnCloseDirModal', 'click', closeDir)
+        on('btnCancelDirModal', 'click', closeDir)
+
+        const enterSubdir = (name, tcc) => {
+          const nextPath = `${state.dirPath}/${name}`
+          state.dirPath = nextPath
+          state.dirSelected = null
+          state.dirFilter = ''
+          state.dirError =
+            tcc === '1'
+              ? '无法读取这个文件夹的内容，可能是“书房 Mac”的系统隐私设置限制了 CodexHost 访问桌面目录。'
+              : null
+          render()
+        }
+
+        document.querySelectorAll('[data-select-dir]').forEach((row) => {
+          row.onclick = (e) => {
+            if (e.target.closest('[data-enter-dir]')) return
+            state.dirSelected = row.dataset.selectDir
+            render()
+          }
+          row.ondblclick = () => enterSubdir(row.dataset.selectDir, row.dataset.tcc)
+        })
+
+        document.querySelectorAll('[data-enter-dir]').forEach((btn) => {
+          btn.onclick = (e) => {
+            e.stopPropagation()
+            enterSubdir(btn.dataset.enterDir, btn.dataset.tcc)
+          }
+        })
+
+        document.querySelectorAll('[data-shortcut-click]').forEach((row) => {
+          row.onclick = () => showToast('该项是指向其他位置的快捷方式，为保护文件边界请直接打开原文件夹')
+        })
+
+        document.querySelectorAll('[data-nav-dir]').forEach((btn) => {
+          btn.onclick = () => {
+            state.dirPath = btn.dataset.navDir
+            state.dirSelected = null
+            state.dirError = null
+            render()
+          }
+        })
+
+        const goDirUp = () => {
+          if (state.dirPath === '/Users/alice') return
+          state.dirPath = state.dirPath.slice(0, state.dirPath.lastIndexOf('/')) || '/Users/alice'
+          state.dirSelected = null
+          state.dirError = null
+          render()
+        }
+        on('btnDirUp', 'click', goDirUp)
+        on('btnDirErrorUp', 'click', goDirUp)
+        on('btnDirRetry', 'click', () => showToast('已重试读取，对方系统仍未授予桌面访问权限'))
+
+        const dirFilterInput = document.getElementById('dirFilterInput')
+        if (dirFilterInput) {
+          dirFilterInput.oninput = (e) => {
+            state.dirFilter = e.target.value
+            render()
+            const next = document.getElementById('dirFilterInput')
+            if (next) {
+              next.focus()
+              next.setSelectionRange(next.value.length, next.value.length)
+            }
+          }
+        }
+        on('chkShowHidden', 'change', (e) => {
+          state.dirShowHidden = e.target.checked
+          render()
+        })
+        on('btnConfirmDirModal', 'click', (e) => {
+          const target = e.currentTarget.dataset.confirmPath
+          state.dirModalOpen = false
+          triggerOpenWorkspace(target)
+        })
+
+        // 配对/更新连接弹窗事件
+        on('btnClosePairModal', 'click', () => {
+          state.pairModal = null
+          render()
+        })
+        on('btnCancelPairModal', 'click', () => {
+          state.pairModal = null
+          render()
+        })
+        on('btnSimPairSuccess', 'click', () => {
+          const wasUpdate = state.pairModal.mode === 'update'
+          state.pairModal = null
+          if (wasUpdate && !state.popoverOpen) {
+            state.linkState = 'online'
+            showToast('连接凭据已更新，已自动恢复会话连接')
+          } else {
+            state.selectedMachineId = 'm-study-mac'
+            state.popoverOpen = true
+            state.popoverStep = 'projects'
+            state.stage = 'projects'
+            state.scene = 'normal'
+            showToast(wasUpdate ? '连接凭据已更新，已重新拉取项目列表' : '配对成功，已自动进入该电脑')
+          }
+        })
+
+        // 工作区内部交互
+        on('btnDisabledTerminal', 'click', () => {
+          showToast('CodexHost 暂不支持远程终端，可在右侧会话中让 AI 执行命令')
+        })
+        on('btnLocalTerminal', 'click', () => {
+          showToast('本地工作空间 Terminal 正常可用')
+        })
+        on('btnToggleSrcFolder', 'click', () => {
+          state.srcExpanded = !state.srcExpanded
+          render()
+        })
+        on('btnTreeShortcut', 'click', () => {
+          showToast('快捷方式（链接）为保护目录边界不支持直接打开')
+        })
+        on('btnRefreshTree', 'click', () => showToast('已刷新远程文件树'))
+        on('btnUnknownRefresh', 'click', () => showToast('已刷新远程文件树，请检查文件状态'))
+        on('btnTreeDiag', 'click', () => {
+          showToast('连接检查通过：书房 Mac 在线 · 文件服务可用（诊断已脱敏）')
+        })
+        on('btnRecheckFiles', 'click', () => {
+          state.filesDegraded = false
+          showToast('文件预览服务已恢复')
+        })
+        on('btnRecheckDir', 'click', () => showToast('远端文件夹仍不存在'))
+        on('btnCloseMissingWs', 'click', () => {
+          state.remoteOpened = false
+          state.activeWorkspace = 'local'
+          render()
+        })
+
+        const treeSearch = document.getElementById('treeSearchInput')
+        if (treeSearch) {
+          treeSearch.oninput = (e) => {
+            state.treeFilter = e.target.value
+            render()
+            const next = document.getElementById('treeSearchInput')
+            if (next) {
+              next.focus()
+              next.setSelectionRange(next.value.length, next.value.length)
+            }
+          }
+        }
+
+        document.querySelectorAll('[data-open-file]').forEach((btn) => {
+          btn.onclick = () => openRemoteFile(btn.dataset.openFile)
+        })
+        document.querySelectorAll('[data-activate-tab]').forEach((tab) => {
+          tab.onclick = (e) => {
+            if (e.target.closest('[data-close-tab]')) return
+            state.activeFileTab = tab.dataset.activateTab
+            render()
+          }
+        })
+        document.querySelectorAll('[data-close-tab]').forEach((btn) => {
+          btn.onclick = (e) => {
+            e.stopPropagation()
+            const p = btn.dataset.closeTab
+            state.openTabs = state.openTabs.filter((t) => t.path !== p)
+            if (state.activeFileTab === p) {
+              state.activeFileTab = state.openTabs.length ? state.openTabs[state.openTabs.length - 1].path : null
+            }
+            render()
+          }
+        })
+
+        on('btnWelcomeOpenSample', 'click', () => openRemoteFile('src/index.ts'))
+        on('btnWelcomeFocusChat', 'click', () => {
+          const box = document.getElementById('chsComposerInput')
+          if (box) box.focus()
+        })
+        on('btnAskAiFile', 'click', askAiToModifyCurrentFile)
+        on('btnReloadFile', 'click', () => showToast('已从远端重新读取最新文件内容'))
+        on('btnDownloadFile', 'click', () => showToast('已校验文件完整性并弹出本机保存对话框'))
+
+        const codeArea = document.getElementById('readonlyCodeArea')
+        if (codeArea) {
+          codeArea.onkeydown = (e) => {
+            if (e.metaKey || e.ctrlKey || ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.key)) {
+              return
+            }
+            e.preventDefault()
+            showToast('远端文件为只读，点右上角“让 AI 修改此文件”可交给 AI 修改')
+          }
+        }
+
+        // 右侧会话与风险确认
+        on('btnReconnectNow', 'click', () => {
+          state.linkState = 'online'
+          showToast('已重新连接到“书房 Mac”并同步最新会话状态')
+        })
+        on('btnBannerUpdateAuth', 'click', () => {
+          state.pairModal = { mode: 'update', machineName: state.remoteMachineName, host: '192.168.1.24:4400' }
+          render()
+        })
+
+        const composerInput = document.getElementById('chsComposerInput')
+        if (composerInput) {
+          composerInput.oninput = (e) => {
+            state.draftText = e.target.value
+          }
+          composerInput.onkeydown = (e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault()
+              submitChatMessage(false)
+            }
+          }
+        }
+        on('chsHarnessSelect', 'change', (e) => {
+          state.selectedHarness = e.target.value
+        })
+        const composerForm = document.getElementById('chsComposerForm')
+        if (composerForm) {
+          composerForm.onsubmit = (e) => {
+            e.preventDefault()
+            submitChatMessage(false)
+          }
+        }
+
+        on('chkConsentAgree', 'change', (e) => {
+          state.consentChecked = e.target.checked
+          render()
+        })
+        on('btnCancelConsent', 'click', () => {
+          state.consentOpen = false
+          render()
+        })
+        on('btnCancelConsentBtn', 'click', () => {
+          state.consentOpen = false
+          render()
+        })
+        on('btnConfirmConsent', 'click', () => submitChatMessage(true))
+
+        document.querySelectorAll('[data-allow-turn]').forEach((btn) => {
+          btn.onclick = () => {
+            const idx = Number(btn.dataset.allowTurn)
+            state.turns[idx].pendingApproval = false
+            state.turns[idx].tool = '写入 hello.txt · 已完成'
+            state.turns[idx].ai = '已在项目根目录创建 hello.txt 并写入 "hi"，你可以点击左侧文件树查看。'
+            state.turns[idx].stateLabel = '已完成'
+            state.turns[idx].stateKind = 'completed'
+            state.helloFileCreated = true
+            showToast('远端写入已完成，左侧文件树已出现 hello.txt')
+          }
+        })
+        document.querySelectorAll('[data-deny-turn]').forEach((btn) => {
+          btn.onclick = () => {
+            const idx = Number(btn.dataset.denyTurn)
+            state.turns[idx].pendingApproval = false
+            state.turns[idx].stateLabel = '已中断（拒绝审批终止本轮）'
+            state.turns[idx].stateKind = 'interrupted'
+            render()
+          }
+        })
+      }
+
+      // 支持通过 URL ?stage=projects&scene=normal 直达特定状态
+      const params = new URLSearchParams(window.location.search)
+      const initStage = params.get('stage') || 'projects'
+      const foundStage = STAGES.find((s) => s.id === initStage) || STAGES[2]
+      const initScene = params.get('scene') || foundStage.scenes[0].id
+      applyPreset(foundStage.id, initScene)
+    </script>
+  </body>
+</html>

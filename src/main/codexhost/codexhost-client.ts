@@ -574,6 +574,11 @@ export class CodexHostClient {
     if (!response.ok) {
       // CodexHost answers bad requests with a JSON-RPC error; keep only its bounded message.
       const message = response.status === 400 ? errorMessageOf(raw) : undefined
+      // While the Host restarts, the Web keeps answering but reports every operation as
+      // "CH is disconnected": the computer is reconnecting, not missing the folder.
+      if (message && /\bCH is disconnected\b/iu.test(message)) {
+        throw new CodexHostError('not-ready', 'CodexHost 正在重新连接，请稍后再试')
+      }
       throw new CodexHostError(
         'remote-error',
         message ? `CodexHost：${message}` : `CodexHost 返回 HTTP ${response.status}`,

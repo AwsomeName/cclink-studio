@@ -1,9 +1,9 @@
 // Real Electron acceptance for adding a CodexHost machine by pasting its login link
-// (docs/design/codexhost-paste-link-2026-12-06). Run `npx electron-vite build` first.
+// (docs/design/codexhost-pairing-flow-2026-12-09). Run `npx electron-vite build` first.
 //
 // Uses fake CodexHost servers started here on this computer's LAN address with tokens generated
 // for this run only; no real CodexHost token is read or typed. Disposable Studio profile.
-// Screenshots go to argv[2] (default docs/design/codexhost-paste-link-2026-12-06/acceptance).
+// Screenshots go to argv[2] (default docs/design/codexhost-pairing-flow-2026-12-09/acceptance).
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
@@ -15,7 +15,7 @@ import electronPath from 'electron'
 
 const repository = resolve(import.meta.dirname, '..')
 const evidence = resolve(
-  process.argv[2] ?? join(repository, 'docs/design/codexhost-paste-link-2026-12-06/acceptance'),
+  process.argv[2] ?? join(repository, 'docs/design/codexhost-pairing-flow-2026-12-09/acceptance'),
 )
 await mkdir(evidence, { recursive: true })
 
@@ -124,8 +124,9 @@ const studyPort = await listen(study)
 const secondPort = await listen(studyViaRelay)
 const officePort = await listen(office)
 const studyLink = `http://${lanIp}:${studyPort}/#token=${remoteToken}`
-const secondLink = `http://${lanIp}:${secondPort}/#token=${remoteToken}`
-const officeLink = `http://${lanIp}:${officePort}/#token=${officeToken}`
+const secondOrigin = `http://${lanIp}:${secondPort}`
+const officeOrigin = `http://${lanIp}:${officePort}`
+const limitedToken = `limit${randomBytes(16).toString('hex')}`
 
 const temporary = await mkdtemp(join(tmpdir(), 'studio-codexhost-paste-'))
 const profile = join(temporary, 'profile')
@@ -227,26 +228,64 @@ try {
     await app.evaluate(({ clipboard }, text) => {
       clipboard.readText = () => text
     }, value)
-    await dialog.getByRole('button', { name: '从剪贴板粘贴登录链接' }).click()
+    await dialog.getByRole('button', { name: '从剪贴板粘贴', exact: true }).click()
   }
   const domHasSecret = async () => {
     const markup = await page.locator('html').innerHTML()
-    return [remoteToken, officeToken, localToken].some((value) => markup.includes(value))
+    const values = await page
+      .locator('input, textarea')
+      .evaluateAll((fields) => fields.map((field) => field.value))
+    return [remoteToken, officeToken, localToken, limitedToken].some(
+      (secret) => markup.includes(secret) || values.some((value) => value.includes(secret)),
+    )
+  }
+  const testConnection = dialog.getByRole('button', { name: '测试连接', exact: true })
+  const addHost = dialog.getByRole('button', { name: '添加主机', exact: true })
+  const hostName = dialog.getByPlaceholder('例如：书房 Mac')
+  const assertPreview = async (source) => {
+    const preview = dialog.locator('.cs-preview', { hasText: source })
+    await preview.waitFor()
+    assert.match(await preview.innerText(), /••••/)
+    await dialog.getByText('局域网明文传输（HTTP）', { exact: true }).waitFor()
+    assert.equal(await dialog.locator('textarea.cs-paste').count(), 0)
+    assert.equal(await domHasSecret(), false)
   }
 
   await page.getByRole('button', { name: '＋ 添加主机' }).click()
-  await dialog.waitFor()
-  assert.match(await dialog.innerText(), /去哪复制链接/)
-  assert.ok(await dialog.getByRole('button', { name: '测试并添加' }).isDisabled())
+  const guide = dialog.locator('.cs-pair-guide')
+  for (const label of [
+    '另一台电脑 · 被控端',
+    'npm i -g @codexhost/cli',
+    '获取登录链接',
+    'codexhost web pair --lan',
+    '传到本机',
+  ]) {
+    await guide.getByText(label, { exact: true }).waitFor()
+  }
+  const route = guide.getByRole('combobox', { name: '连接方式' })
+  await route.waitFor()
+  assert.deepEqual(await route.locator('option').allTextContents(), [
+    '同一 Wi-Fi',
+    'Tailscale',
+    '官方加密中转',
+  ])
+  await dialog.locator('.cs-pair-local').getByRole('textbox', { name: '登录链接' }).waitFor()
+  assert.ok(await testConnection.isDisabled())
   await page.screenshot({ path: join(evidence, '1-empty.png') })
-  pass('add dialog opens with one paste box and the “去哪复制链接” guide; add is disabled')
+
+  await paste(JSON.stringify({ name: 'clipboard-example' }))
+  const unrelated = dialog.getByRole('status').filter({ hasText: '看起来你粘的是一段普通 JSON' })
+  await unrelated.getByText(/通用剪贴板可能还没同步/).waitFor()
+  assert.ok(await testConnection.isDisabled())
+  assert.equal(await domHasSecret(), false)
+  await unrelated.getByRole('button', { name: '清空并重新粘贴' }).click()
 
   await paste(`http://127.0.0.1:${studyPort}/?token=${localToken}`)
   await dialog.locator('.cs-callout', { hasText: '本机登录链接' }).waitFor()
-  assert.ok(await dialog.getByRole('button', { name: '测试并添加' }).isDisabled())
+  assert.ok(await testConnection.isDisabled())
   assert.equal(await domHasSecret(), false)
   await page.screenshot({ path: join(evidence, '2-local-link.png') })
-  pass('a local 127.0.0.1/?token= link is refused offline with an explanation; the box is cleared')
+  pass('a local 127.0.0.1/?token= link is refused offline with an explanation')
 
   await paste(`http://${lanIp}:${studyPort}/`)
   await dialog.getByRole('button', { name: '带此地址转去手动填写' }).click()
@@ -255,20 +294,29 @@ try {
   await dialog.getByRole('button', { name: '← 回到粘贴整条链接' }).click()
 
   await paste(studyLink)
-  await dialog.locator('.cs-preview').waitFor()
-  assert.equal(await dialog.locator('textarea.cs-paste').count(), 0)
-  assert.equal(await domHasSecret(), false, 'the token must not stay in the DOM')
-  assert.match(await dialog.innerText(), /局域网明文传输/)
-  assert.match(await dialog.locator('.cs-preview').innerText(), /••••/)
-  assert.equal(await readFile(connectionsFile, 'utf8').catch(() => null), null)
+  await assertPreview('来自登录链接')
+  await assert.rejects(stat(connectionsFile), { code: 'ENOENT' })
   await page.screenshot({ path: join(evidence, '3-ready-lan.png') })
-  pass('a LAN link shows a masked preview + plain-HTTP warning; token gone from DOM; nothing saved')
 
-  await dialog.getByRole('button', { name: '测试并添加' }).click()
+  await testConnection.click()
+  const checks = dialog.locator('.cs-preview[role="status"]')
+  await checks.getByText(/✓ 网络可达/).waitFor()
+  await checks.getByText('✓ 令牌有效', { exact: true }).waitFor()
+  await checks
+    .getByText(/✓ 版本兼容 · v0.35.1 · darwin · Fake-Study-Mac · fake-node-study/)
+    .waitFor()
+  assert.equal(await hostName.inputValue(), 'Fake-Study-Mac')
+  assert.equal(await domHasSecret(), false)
+  await assert.rejects(stat(connectionsFile), { code: 'ENOENT' })
+  await addHost.click()
   await dialog.waitFor({ state: 'hidden', timeout: 30000 })
   const card = page.locator('.cs-hosts .cs-node', { hasText: 'Fake-Study-Mac' })
   await card.waitFor()
-  await page.getByRole('button', { name: '查看运行时额度 ↗' }).click()
+  const success = page.locator('.cs-hosts .cs-pair-success', {
+    hasText: '已保存主机「Fake-Study-Mac」',
+  })
+  await success.waitFor()
+  await success.getByRole('button', { name: '查看运行时额度 ↗' }).click()
   await page.locator('.compute-slots h2', { hasText: '运行时额度' }).waitFor()
   await page.waitForFunction(
     () =>
@@ -376,16 +424,20 @@ try {
   assert.equal((await stat(connectionsFile)).mode & 0o777, 0o600)
   assert.equal(await domHasSecret(), false)
   await page.screenshot({ path: join(evidence, '4-added.png'), fullPage: true })
-  pass('“测试并添加” verifies, names the card after the host, probes it, stores 0600 with nodeId')
+  pass(
+    'Testing then adding verifies, names the card after the host, probes it, stores 0600 with nodeId',
+  )
   await page.getByRole('button', { name: '管理远程主机 ↗' }).click()
   await card.waitFor()
   pass('the new host shows on 远程设备与主机 and its quota on 运行时额度, linked both ways')
 
   await page.getByRole('button', { name: '＋ 添加主机' }).click()
-  await paste(secondLink)
-  await dialog.locator('.cs-preview').waitFor()
-  await dialog.getByRole('button', { name: '测试并添加' }).click()
+  await paste(`URL: ${secondOrigin}\nToken: ${remoteToken}`)
+  await assertPreview('来自 URL / Token 两行')
+  await testConnection.click()
   await dialog.locator('.cs-compare').waitFor()
+  assert.equal(await domHasSecret(), false)
+  assert.equal(JSON.parse(await readFile(connectionsFile, 'utf8')).connections.length, 1)
   await page.screenshot({ path: join(evidence, '5-duplicate.png') })
   pass('the same computer under another address is recognised by device id (no second card)')
   await dialog.getByRole('button', { name: '更新为新地址与令牌' }).click()
@@ -399,28 +451,65 @@ try {
 
   await card.getByRole('button', { name: '更新连接' }).click()
   await dialog.waitFor()
-  await paste(officeLink)
-  await dialog.locator('.cs-preview').waitFor()
-  await dialog.getByRole('button', { name: '验证并更新' }).click()
-  await dialog.locator('.cs-callout', { hasText: '这个链接属于另一台电脑' }).waitFor()
+  const beforeUpdate = await readFile(connectionsFile, 'utf8')
+  await paste(JSON.stringify({ url: officeOrigin, token: officeToken }))
+  await assertPreview('来自 web pair --json')
+  await testConnection.click()
+  const other = dialog.getByRole('alert').filter({ hasText: '这个链接属于另一台电脑' })
+  await other.waitFor()
+  assert.ok(await dialog.getByRole('button', { name: '验证并更新' }).isDisabled())
+  assert.ok((await readFile(connectionsFile, 'utf8')) === beforeUpdate)
+  assert.equal(await domHasSecret(), false)
   await page.screenshot({ path: join(evidence, '6-update-other-machine.png') })
-  pass('“更新连接” refuses a link of another computer and changes nothing')
-  await dialog.getByRole('button', { name: '取消' }).click()
+  await other.getByRole('button', { name: '将「Fake-Office-Linux」作为新主机添加' }).click()
+  assert.equal(await hostName.inputValue(), 'Fake-Office-Linux')
+  assert.ok((await readFile(connectionsFile, 'utf8')) === beforeUpdate)
+  await addHost.click()
+  const officeCard = page.locator('.cs-hosts .cs-node', { hasText: 'Fake-Office-Linux' })
+  await officeCard.waitFor()
+  const paired = JSON.parse(await readFile(connectionsFile, 'utf8')).connections
+  assert.equal(paired.length, 2)
+  assert.ok(
+    paired.some(
+      (entry) => entry.remoteNodeId === 'fake-node-study' && entry.origin === secondOrigin,
+    ),
+  )
+  assert.ok(
+    paired.some(
+      (entry) => entry.remoteNodeId === 'fake-node-office' && entry.origin === officeOrigin,
+    ),
+  )
+  assert.equal(await domHasSecret(), false)
+  await officeCard.getByRole('button', { name: '移除' }).click()
+  await page
+    .getByRole('dialog', { name: '移除 Fake-Office-Linux' })
+    .getByRole('button', { name: '移除', exact: true })
+    .click()
+  await officeCard.waitFor({ state: 'detached' })
 
   await page.getByRole('button', { name: '＋ 添加主机' }).click()
   await paste(`http://${lanIp}:${officePort}/#token=${localToken}`)
-  await dialog.locator('.cs-preview').waitFor()
-  await dialog.getByRole('button', { name: '测试并添加' }).click()
+  await assertPreview('来自登录链接')
+  await testConnection.click()
   await dialog.locator('.cs-callout', { hasText: '这是本机令牌' }).waitFor()
+  assert.equal(await domHasSecret(), false)
   await page.screenshot({ path: join(evidence, '7-error-local-token.png') })
   pass('a local token sent to another address reports “本机令牌，不能跨电脑” (401)')
 
   await dialog.getByRole('button', { name: '清除并重新粘贴' }).click()
-  await paste(`http://${lanIp}:${officePort}/#token=limit${randomBytes(16).toString('hex')}`)
-  await dialog.locator('.cs-preview').waitFor()
-  await dialog.getByRole('button', { name: '测试并添加' }).click()
+  await paste(`http://${lanIp}:${officePort}/#token=${limitedToken}`)
+  await assertPreview('来自登录链接')
+  await testConnection.click()
   await dialog.locator('.cs-callout', { hasText: '限流' }).waitFor()
-  assert.match(await dialog.getByRole('button', { name: /秒后可重试/ }).innerText(), /秒后可重试/)
+  const countdown = dialog.getByRole('button', { name: /^[1-9]\d* 秒后可重试$/ })
+  assert.ok(await countdown.isDisabled())
+  const initialSeconds = Number.parseInt(await countdown.innerText(), 10)
+  await page.waitForFunction((initial) => {
+    const button = document.querySelector('.cs-connect-dialog button[type="submit"]')
+    const remaining = Number.parseInt(button?.textContent ?? '', 10)
+    return button?.disabled && remaining > 0 && remaining < initial
+  }, initialSeconds)
+  assert.equal(await domHasSecret(), false)
   await page.screenshot({ path: join(evidence, '8-error-429.png') })
   pass('429 shows the rate limit and a countdown on the button')
   await dialog.getByRole('button', { name: '取消' }).click()
@@ -439,12 +528,12 @@ try {
   await page.getByRole('button', { name: '返回工作台' }).click()
   await page.getByRole('button', { name: '新建或打开项目' }).click()
   await page.getByRole('button', { name: /CodexHost 远程/ }).click()
-  await page.getByText('先在「设置 → 远程设备与主机」一键接入本机 CodexHost').waitFor()
-  await page.getByRole('button', { name: '去添加主机' }).click()
+  await page.getByText('一键接入本机 CodexHost，或粘贴登录链接添加另一台电脑').waitFor()
+  await page.getByRole('button', { name: '＋ 添加电脑' }).first().click()
   await page.getByRole('heading', { name: '远程设备与主机', exact: true }).waitFor()
   await page.getByRole('button', { name: '＋ 添加主机' }).waitFor()
   await page.screenshot({ path: join(evidence, '10-picker-to-hosts.png') })
-  pass('with no computer, the CodexHost workspace picker’s “去添加主机” opens 远程设备与主机')
+  pass('with no computer, the CodexHost workspace picker’s “＋ 添加电脑” opens 远程设备与主机')
 } catch (error) {
   const page = await app?.firstWindow().catch(() => null)
   if (page) {

@@ -4,6 +4,7 @@ import type {
   CodexHostSearch,
   CodexHostPreview,
   CodexHostMachine,
+  CodexHostPrepareOpenResult,
   CodexHostProjectList,
   CodexHostWorkspaceResult,
 } from '../codexhost-workspace'
@@ -41,6 +42,10 @@ export interface CodexHostWorkspaceApiContract {
   listProjects(input: {
     machineId: string
   }): Promise<CodexHostWorkspaceResult<CodexHostProjectList>>
+  prepareOpen(input: {
+    machineId: string
+    path: string
+  }): Promise<CodexHostWorkspaceResult<CodexHostPrepareOpenResult>>
   listSessions(input: {
     probeHarnesses?: boolean
     ref: RemoteWorkspaceRef
@@ -106,6 +111,10 @@ export const codexHostWorkspaceIpc = {
     [{ machineId: string }],
     CodexHostWorkspaceResult<CodexHostProjectList>
   >('codexhost-workspace:list-projects'),
+  prepareOpen: defineIpcCall<
+    [{ machineId: string; path: string }],
+    CodexHostWorkspaceResult<CodexHostPrepareOpenResult>
+  >('codexhost-workspace:prepare-open'),
   listSessions: defineIpcCall<
     [{ ref: RemoteWorkspaceRef; probeHarnesses?: boolean }],
     CodexHostWorkspaceResult<CodexHostWorkspaceSessions>

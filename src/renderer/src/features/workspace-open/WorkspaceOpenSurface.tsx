@@ -19,7 +19,10 @@ import {
   cancelWorkspaceRuntimeTransition,
 } from '../../utils/workspace-transition'
 import { CclinkWorkspacePicker } from '../cclink-remote/CclinkPanel'
-import { CodexHostWorkspacePicker } from '../codexhost-workspace/CodexHostWorkspacePicker'
+import {
+  CodexHostWorkspacePicker,
+  cleanMachineDisplayName,
+} from '../codexhost-workspace/CodexHostWorkspacePicker'
 import { openWorkspaceRef, pickLocalWorkspace } from './workspace-open-controller'
 import { useWorkspaceOpenStore } from './workspace-open-store'
 import { useCommandStore } from '../../stores/command-store'
@@ -34,6 +37,9 @@ export function WorkspaceOpenSurface({
 }: WorkspaceOpenSurfaceProps): React.ReactElement | null {
   const open = useWorkspaceOpenStore((state) => state.open)
   const step = useWorkspaceOpenStore((state) => state.step)
+  const initialCodexHostMachineId = useWorkspaceOpenStore(
+    (state) => state.initialCodexHostMachineId,
+  )
   const close = useWorkspaceOpenStore((state) => state.close)
   const showRemote = useWorkspaceOpenStore((state) => state.showRemote)
   const showSources = useWorkspaceOpenStore((state) => state.showSources)
@@ -44,30 +50,24 @@ export function WorkspaceOpenSurface({
       open={open}
       className="workspace-open-surface"
       role="dialog"
-      style={{ width: 420 }}
+      style={{ width: step === 'codexhost' ? 460 : 440 }}
       onRequestClose={close}
     >
-      <div className="workspace-open-header">
-        <div>
-          <strong>
-            {step === 'remote'
-              ? '打开 CCLink 远程工作空间'
-              : step === 'codexhost'
-                ? '打开 CodexHost 远程工作空间'
-                : '打开工作空间'}
-          </strong>
-          <span>
-            {step === 'remote'
-              ? '登录只用于托管远程服务，本地能力不受影响'
-              : step === 'codexhost'
-                ? '只读查看文件，在会话里让那台电脑上的 AI 干活'
-                : '选择本地文件夹或已配对设备上的远程目录'}
-          </span>
+      {step !== 'codexhost' && (
+        <div className="workspace-open-header">
+          <div>
+            <strong>{step === 'remote' ? '打开 CCLink 远程工作空间' : '打开工作空间'}</strong>
+            <span>
+              {step === 'remote'
+                ? '登录只用于托管远程服务，本地能力不受影响'
+                : '选择本地文件夹，或打开另一台电脑上的项目'}
+            </span>
+          </div>
+          <button type="button" onClick={close} title="关闭" aria-label="关闭打开工作空间">
+            <IconClose size={14} />
+          </button>
         </div>
-        <button type="button" onClick={close} title="关闭" aria-label="关闭打开工作空间">
-          <IconClose size={14} />
-        </button>
-      </div>
+      )}
 
       {step === 'create' ? (
         <WorkspaceCreationForm onOpened={close} />
@@ -82,16 +82,15 @@ export function WorkspaceOpenSurface({
       ) : step === 'sources' ? (
         <WorkspaceSourceChooser onRemote={showRemote} onOpened={close} />
       ) : step === 'codexhost' ? (
-        <div className="workspace-open-remote-step">
-          <button type="button" className="workspace-open-back" onClick={showSources}>
-            返回来源选择
-          </button>
-          <CodexHostWorkspacePicker onOpened={close} />
-        </div>
+        <CodexHostWorkspacePicker
+          initialMachineId={initialCodexHostMachineId}
+          onBack={showSources}
+          onOpened={close}
+        />
       ) : (
         <div className="workspace-open-remote-step">
           <button type="button" className="workspace-open-back" onClick={showSources}>
-            返回来源选择
+            ← 返回
           </button>
           <CclinkWorkspacePicker onWorkspaceOpened={close} />
         </div>
@@ -254,7 +253,7 @@ function WorkspaceSourceChooser({
           <IconMonitor size={22} />
           <span>
             <strong>CodexHost 远程</strong>
-            <small>打开本机或另一台电脑 CodexHost 上的项目</small>
+            <small>打开另一台或本机电脑上的项目</small>
           </span>
           <IconChevronRight size={14} />
         </button>
@@ -276,6 +275,10 @@ function WorkspaceSourceChooser({
           {visibleRecentRefs.map((ref) => {
             const key = workspaceRefKey(ref)!
             const remote = ref.kind === 'remote'
+            const displayRef =
+              remote && ref.transport === 'codexhost' && ref.endpointName
+                ? { ...ref, endpointName: cleanMachineDisplayName(ref.endpointName) }
+                : ref
             return (
               <button
                 type="button"
@@ -283,7 +286,9 @@ function WorkspaceSourceChooser({
                 disabled={busyKey !== null}
                 onClick={() => void openRecent(ref)}
                 title={
-                  ref.kind === 'local' ? ref.path : `${remoteWorkspaceSubtitle(ref)} · ${ref.path}`
+                  displayRef.kind === 'local'
+                    ? displayRef.path
+                    : `${remoteWorkspaceSubtitle(displayRef)} · ${displayRef.path}`
                 }
               >
                 {!remote ? (
@@ -294,8 +299,14 @@ function WorkspaceSourceChooser({
                   <IconCloud size={14} />
                 )}
                 <span>
-                  <strong>{workspaceRefLabel(ref)}</strong>
-                  <small>{remote ? remoteWorkspaceSubtitle(ref) : ref.path}</small>
+                  <strong>{workspaceRefLabel(displayRef)}</strong>
+                  <small>
+                    {displayRef.kind === 'remote'
+                      ? displayRef.transport === 'codexhost'
+                        ? `${remoteWorkspaceSubtitle(displayRef)} · ${displayRef.path}`
+                        : remoteWorkspaceSubtitle(displayRef)
+                      : displayRef.path}
+                  </small>
                 </span>
                 {key === workspaceRefKey(activeWorkspaceRef) && <em>当前</em>}
               </button>

@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import type {
   CodexHostConnectFailure,
+  VerifiedCodexHostManifest,
   CodexHostInputPreview,
   CodexHostOriginKind,
   CodexHostSaveOutcome,
@@ -9,6 +10,7 @@ import type {
 } from '@shared/compute-slots'
 import { useEscapeDismiss } from '../../common/dismissable-layer'
 import { useFloatingSurfaceRegistration } from '../../common/floating-surface-registry'
+import './compute-slots.css'
 
 export type CodexHostDialogMode =
   | { kind: 'add' }
@@ -27,15 +29,20 @@ export function CodexHostConnectionDialog(props: {
   mode: CodexHostDialogMode
   localCandidate: LocalCodexHostCandidate | null
   onUseLocalImport: () => void
-  onSaved: (board: ComputeSlotBoard) => void
+  hasRemoteHost?: boolean
+  onSaved: (board: ComputeSlotBoard, nodeId: string) => void
   onClose: () => void
 }): React.ReactElement {
   const api = window.cclinkStudio.computeSlots
   const { mode } = props
   const updating = mode.kind === 'update'
   const [manual, setManual] = useState(false)
+  const [draft, setDraft] = useState('')
   const draftId = useRef('')
   const [origin, setOrigin] = useState('')
+  const [token, setToken] = useState('')
+  const [manualClipboardTokenId, setManualClipboardTokenId] = useState('')
+  const [clipboardEmptyNotice, setClipboardEmptyNotice] = useState<string | null>(null)
   const [name, setName] = useState('')
   const [preview, setPreview] = useState<CodexHostInputPreview | null>(null)
   const [showGuide, setShowGuide] = useState(!updating)
@@ -45,12 +52,80 @@ export function CodexHostConnectionDialog(props: {
   const [blockedUntil, setBlockedUntil] = useState(0)
   const [now, setNow] = useState(() => Date.now())
   const requestRef = useRef(0)
+  const [verified, setVerified] = useState<VerifiedCodexHostManifest | null>(null)
+  const [elapsed, setElapsed] = useState(0)
+  const [gui, setGui] = useState(updating || Boolean(props.hasRemoteHost))
+  const [route, setRoute] = useState('同一 Wi-Fi')
+  const [asNew, setAsNew] = useState(false)
+  const editId = useRef('')
+  const [typing, setTyping] = useState(false)
+  const lastId = useRef('')
+  const carriedTokenId = useRef('')
+  const newId = () => {
+    const id = crypto.randomUUID()
+    lastId.current = id
+    return id
+  }
+  const rememberToken = (id: string) => {
+    carriedTokenId.current = id
+    setManualClipboardTokenId(id)
+  }
+  const release = React.useCallback(() => {
+    for (const draftId of new Set([lastId.current, carriedTokenId.current])) {
+      if (draftId) void api.clearCodexHostDraft({ draftId })
+    }
+    lastId.current = ''
+    carriedTokenId.current = ''
+  }, [api])
+  const pasteInputRef = useRef<HTMLTextAreaElement | null>(null)
+  const manualOriginInputRef = useRef<HTMLInputElement | null>(null)
+  const manualTokenInputRef = useRef<HTMLInputElement | null>(null)
 
   const close = (): void => {
+    requestRef.current++
+    draftId.current = ''
+    setDraft('')
+    setToken('')
+    setManualClipboardTokenId('')
+    release()
     props.onClose()
   }
   useFloatingSurfaceRegistration(true)
   useEscapeDismiss(true, close)
+
+  useEffect(
+    () => () => {
+      requestRef.current++
+      release()
+      draftId.current = ''
+    },
+    [release],
+  )
+
+  const modeKey = mode.kind === 'update' ? `update:${mode.nodeId}` : 'add'
+  const prevModeKey = useRef(modeKey)
+  useEffect(() => {
+    if (prevModeKey.current === modeKey) return
+    release()
+    setVerified(null)
+    setAsNew(false)
+    editId.current = ''
+    setTyping(false)
+    prevModeKey.current = modeKey
+    requestRef.current++
+    draftId.current = ''
+    setManual(false)
+    setDraft('')
+    setOrigin('')
+    setToken('')
+    setManualClipboardTokenId('')
+    setClipboardEmptyNotice(null)
+    setName('')
+    setPreview(null)
+    setShowGuide(!updating)
+    setOutcome(null)
+    setError(null)
+  }, [modeKey, updating, release])
 
   useEffect(() => {
     if (blockedUntil <= Date.now()) return
@@ -58,45 +133,216 @@ export function CodexHostConnectionDialog(props: {
     return () => window.clearInterval(timer)
   }, [blockedUntil])
 
-  const paste = async (): Promise<void> => {
+  // Keep only a same-length mask while typing. Apply edits to the original in main,
+  // including replacements in the middle, so a paused typist never submits a truncated token.
+  const editInput = async (
+    value: string,
+    manualToken: boolean,
+    dropped = false,
+    caret = value.length,
+  ): Promise<void> => {
+    const old = manualToken ? token : draft
+    let start = 0
+    let end = old.length
+    let stop = value.length
+    const previousId = editId.current
+    if (previousId && !dropped) {
+      while (start < caret && start < end && start < stop && old[start] === value[start]) start++
+      while (end > start && stop > start && old[end - 1] === value[stop - 1]) {
+        end--
+        stop--
+      }
+    }
     const request = ++requestRef.current
-    const id = crypto.randomUUID()
+    const id = newId()
+    editId.current = id
+    draftId.current = ''
+    setVerified(null)
     setOutcome(null)
+    setPreview(null)
+    setError(null)
+    setClipboardEmptyNotice(null)
+    const singleEdit = !dropped && (Boolean(previousId) || value.length <= 1)
+    setTyping(Boolean(singleEdit))
+    const display = manualToken ? setToken : setDraft
+    display('•'.repeat(value.length))
     const result = await api.previewCodexHostInput({
-      connection: { draftId: id, ...(manual ? { origin } : {}) },
+      connection: {
+        draftId: id,
+        text: value.slice(start, stop),
+        ...(previousId && !dropped ? { edit: { previousId, start, end } } : {}),
+        ...(manualToken ? { origin } : {}),
+      },
     })
     if (request !== requestRef.current) return
-    setPreview(result.success ? result.value : null)
-    setError(result.success ? null : result.error.message)
-    if (result.success && result.value.ok) {
-      draftId.current = id
-      setShowGuide(false)
+    if (!result.success) {
+      editId.current = ''
+      display('')
+      setError(result.error.message)
+      return
+    }
+    if (manualToken || (!result.value.ok && result.value.issue === 'bare-token')) rememberToken(id)
+    setPreview(result.value)
+    if (result.value.ok) draftId.current = id
+    if (!singleEdit) {
+      editId.current = ''
+      display(result.value.ok || manualToken ? '' : result.value.maskedEcho)
     }
   }
-  const clearPasted = (): void => {
+
+  const pasteLinkFromClipboard = async (): Promise<void> => {
+    editId.current = ''
+    setTyping(false)
+    const request = ++requestRef.current
+    const id = newId()
+    setVerified(null)
+    setPreview(null)
     draftId.current = ''
+    setOutcome(null)
+    setError(null)
+    setClipboardEmptyNotice(null)
+    const result = await api.previewCodexHostInput({
+      connection: { draftId: id },
+    })
+    if (request !== requestRef.current) return
+    if (!result.success) {
+      setPreview(null)
+      setError(result.error.message)
+      return
+    }
+    const next = result.value
+    if (next.ok) {
+      draftId.current = id
+      setDraft('')
+      setPreview(next)
+
+      return
+    }
+    if (next.issue === 'empty') {
+      setDraft('')
+      setPreview(null)
+      setClipboardEmptyNotice('剪贴板为空，请先去那台电脑复制登录链接')
+      pasteInputRef.current?.focus()
+      return
+    }
+    setDraft(next.maskedEcho)
+    if (next.issue === 'bare-token') rememberToken(id)
+    setPreview(next)
+    pasteInputRef.current?.focus()
+  }
+
+  const runManualPreview = async (
+    nextOrigin: string,
+    nextClipboardTokenId: string,
+  ): Promise<void> => {
+    const request = ++requestRef.current
+    const id = newId()
+    const connection = { draftId: id, origin: nextOrigin, tokenDraftId: nextClipboardTokenId }
+    const result = await api.previewCodexHostInput({ connection })
+    if (request !== requestRef.current) return
+    if (!result.success) {
+      setPreview(null)
+      setError(result.error.message)
+      return
+    }
+    setError(null)
+    setPreview(result.value)
+
+    if (result.value.ok) {
+      draftId.current = id
+    }
+  }
+
+  const changeOrigin = (value: string) => {
+    editId.current = ''
+    setToken('')
+    setTyping(false)
+    setOrigin(value)
+    setVerified(null)
+    setOutcome(null)
+    setPreview(null)
+    draftId.current = ''
+    requestRef.current++
+    if (manualClipboardTokenId) void runManualPreview(value, manualClipboardTokenId)
+  }
+
+  const pasteManualTokenFromClipboard = async (): Promise<void> => {
+    editId.current = ''
+    setTyping(false)
+    const request = ++requestRef.current
+    const id = newId()
+    setVerified(null)
+    setPreview(null)
+    draftId.current = ''
+    setOutcome(null)
+    setError(null)
+    setClipboardEmptyNotice(null)
+    const result = await api.previewCodexHostInput({
+      connection: { draftId: id, origin },
+    })
+    if (request !== requestRef.current) return
+    if (!result.success) {
+      setPreview(null)
+      setError(result.error.message)
+      return
+    }
+    const next = result.value
+    if (!next.ok && next.issue === 'empty') {
+      setManualClipboardTokenId('')
+      setPreview(null)
+      setClipboardEmptyNotice('剪贴板为空，请先复制远程访问令牌')
+      manualTokenInputRef.current?.focus()
+      return
+    }
+    setToken('')
+    rememberToken(id)
+    if (!origin.trim()) {
+      setPreview(null)
+      manualOriginInputRef.current?.focus()
+      return
+    }
+    setPreview(next)
+    if (next.ok) {
+      draftId.current = id
+    }
+  }
+
+  const clearPasted = (keepToken = false): void => {
+    editId.current = ''
+    setTyping(false)
+    if (!keepToken) release()
+    setVerified(null)
+    setAsNew(false)
+    setName('')
+    draftId.current = ''
+    setDraft('')
     setPreview(null)
     setOutcome(null)
+    setError(null)
+    setClipboardEmptyNotice(null)
     requestRef.current++
   }
 
   const switchToManual = (prefillOrigin?: string | null): void => {
-    clearPasted()
+    const keepToken = preview?.ok === false && preview.issue === 'bare-token'
+    clearPasted(keepToken)
+    setToken('')
+    if (!keepToken) setManualClipboardTokenId('')
     setManual(true)
-    if (prefillOrigin) setOrigin(prefillOrigin)
+    setOrigin(prefillOrigin ?? '')
   }
 
   const switchToPaste = (): void => {
+    clearPasted()
     setManual(false)
     setOrigin('')
-    setPreview(null)
-    setOutcome(null)
-    requestRef.current++
+    setToken('')
+    setManualClipboardTokenId('')
   }
 
   const finish = (result: CodexHostSaveOutcome): void => {
     if (result.status === 'saved') {
-      props.onSaved(result.board)
+      props.onSaved(result.board, result.nodeId)
       close()
       return
     }
@@ -108,18 +354,47 @@ export function CodexHostConnectionDialog(props: {
   }
 
   const save = async (target?: { nodeId: string }): Promise<void> => {
+    const request = requestRef.current
     setSaving(true)
     setError(null)
     setOutcome(null)
     try {
       const input = { draftId: draftId.current }
-      const nodeId = target?.nodeId ?? (mode.kind === 'update' ? mode.nodeId : null)
+      if (!verified) {
+        const start = performance.now()
+        const checked = await api.verifyCodexHostInput({ connection: input })
+        if (request !== requestRef.current) return
+        if (!checked.success) setError(checked.error.message)
+        else if (!checked.value.ok) finish({ status: 'failed', failure: checked.value.failure })
+        else {
+          setVerified(checked.value.manifest)
+          setName(checked.value.manifest.hostname.slice(0, 64))
+          setElapsed(Math.round(performance.now() - start))
+          const duplicate = checked.value.duplicate
+          if (mode.kind === 'update' && checked.value.matchedNodeId !== mode.nodeId) {
+            finish({
+              status: 'other-machine',
+              expectedName: mode.name,
+              incomingHostname: checked.value.manifest.hostname,
+            })
+          } else if (
+            duplicate &&
+            mode.kind === 'add' &&
+            (duplicate.existing.thisMachine || duplicate.existing.host !== duplicate.incoming.host)
+          ) {
+            finish(duplicate)
+          }
+        }
+        return
+      }
+      const nodeId = target?.nodeId ?? (!asNew && mode.kind === 'update' ? mode.nodeId : null)
       const result = nodeId
         ? await api.updateCodexHostConnection({ nodeId, connection: input })
         : await api.addCodexHost({
             connection: input,
             ...(name.trim() ? { name: name.trim() } : {}),
           })
+      if (request !== requestRef.current) return
       if (!result.success) setError(result.error.message)
       else finish(result.value)
     } finally {
@@ -127,18 +402,26 @@ export function CodexHostConnectionDialog(props: {
     }
   }
 
-  const ready = preview?.ok === true
+  const ready = preview?.ok === true && !typing
   const existing = ready && !updating ? preview.existing : null
   const waitSec = Math.max(0, Math.ceil((blockedUntil - now) / 1000))
-  const title = updating ? `更新连接 · ${mode.name}` : '添加主机'
+  const title = updating && !asNew ? `更新连接 · ${mode.name}` : '添加主机'
 
   return (
-    <div className="cs-overlay" role="dialog" aria-modal="true" aria-label={title}>
+    <div className="compute-slots cs-overlay" role="dialog" aria-modal="true" aria-label={title}>
       <form
         className="cs-dialog cs-connect-dialog"
         onSubmit={(event) => {
           event.preventDefault()
-          if (ready && !existing && !saving && waitSec === 0) void save()
+          if (
+            ready &&
+            outcome?.status !== 'duplicate' &&
+            outcome?.status !== 'other-machine' &&
+            !(existing && verified) &&
+            !saving &&
+            waitSec === 0
+          )
+            void save()
         }}
       >
         <h3>
@@ -165,191 +448,385 @@ export function CodexHostConnectionDialog(props: {
           </p>
         )}
 
-        {outcome?.status === 'duplicate' ? (
-          <DuplicateView
-            outcome={outcome}
-            saving={saving}
-            onUpdate={() => void save({ nodeId: outcome.existing.nodeId })}
-            onCancel={close}
-          />
-        ) : (
-          <>
-            {!manual &&
-              (ready ? (
-                <PreviewCard
-                  preview={preview}
-                  onClear={clearPasted}
-                  label={preview.fromPairJson ? '来自 web pair --json' : '来自登录链接'}
-                />
+        <button type="button" className="cs-link" onClick={() => setShowGuide(!showGuide)}>
+          {showGuide ? '收起左侧引导' : '展开被控端引导'}
+        </button>
+        <div className={showGuide ? 'cs-pair-columns' : 'cs-pair-single'}>
+          {showGuide && (
+            <aside className="cs-pair-guide">
+              <h4>另一台电脑 · 被控端</h4>
+              <label>
+                准备方式
+                <select
+                  value={gui ? 'gui' : 'cli'}
+                  onChange={(e) => setGui(e.target.value === 'gui')}
+                >
+                  <option value="cli">终端命令行</option>
+                  <option value="gui">已有 CodexHost 界面</option>
+                </select>
+              </label>
+              {!gui && (
+                <>
+                  <p>先安装 Node.js 20+，再运行</p>
+                  <code>npm i -g @codexhost/cli</code>
+                  <details>
+                    <summary>command not found？</summary>
+                    <code>npx @codexhost/cli web pair{route === '同一 Wi-Fi' ? ' --lan' : ''}</code>
+                    <p>也可直接运行</p>
+                    <code>
+                      {'"$(npm prefix -g)/bin/codexhost" web pair'}
+                      {route === '同一 Wi-Fi' ? ' --lan' : ''}
+                    </code>
+                  </details>
+                </>
+              )}
+              <label>
+                连接方式
+                <select value={route} onChange={(e) => setRoute(e.target.value)}>
+                  {['同一 Wi-Fi', 'Tailscale', '官方加密中转'].map((r) => (
+                    <option key={r}>{r}</option>
+                  ))}
+                </select>
+              </label>
+              <h4>获取登录链接</h4>
+              {gui ? (
+                <p>打开设置 → 连接设备，启用{route}，点「复制登录链接」。</p>
               ) : (
-                <button type="button" onClick={() => void paste()}>
-                  从剪贴板粘贴登录链接
-                </button>
-              ))}
+                <code>codexhost web pair{route === '同一 Wi-Fi' ? ' --lan' : ''}</code>
+              )}
+              <p>
+                {route === '同一 Wi-Fi'
+                  ? '首次开启会重启一次 Web 服务。请使用受信任 Wi-Fi。'
+                  : route === 'Tailscale'
+                    ? '两机登录同一 Tailscale，在向导选择 Tailscale。'
+                    : '在向导选择官方加密中转，两机可跨网连接。'}
+              </p>
+              <h4>传到本机</h4>
+              <p>
+                复制登录链接、URL / Token 两行或 --json 整行。使用通用剪贴板、AirDrop
+                或私聊发给自己，请勿发到公开群。
+              </p>
+            </aside>
+          )}
+          <section className="cs-pair-local">
+            <h4>当前电脑 · Studio</h4>
+            {props.localCandidate && !updating && (
+              <button type="button" onClick={props.onUseLocalImport}>
+                接入本机 CodexHost
+              </button>
+            )}
+            {outcome?.status === 'duplicate' ? (
+              <DuplicateView
+                outcome={outcome}
+                saving={saving}
+                onUpdate={() => void save({ nodeId: outcome.existing.nodeId })}
+                onCancel={close}
+              />
+            ) : (
+              <>
+                {!manual &&
+                  (ready ? (
+                    <PreviewCard
+                      preview={preview}
+                      onClear={() => clearPasted()}
+                      connected={Boolean(verified)}
+                      label={
+                        preview.sourceFormat === 'pair-json'
+                          ? '来自 web pair --json'
+                          : preview.sourceFormat === 'url-token-lines'
+                            ? '来自 URL / Token 两行'
+                            : '来自登录链接'
+                      }
+                    />
+                  ) : (
+                    <div className="cs-field">
+                      <div className="cs-field-head">
+                        <label htmlFor="cs-codexhost-link">登录链接</label>
+                        <button
+                          type="button"
+                          className="cs-paste-action"
+                          onClick={() => void pasteLinkFromClipboard()}
+                        >
+                          从剪贴板粘贴
+                        </button>
+                      </div>
+                      <textarea
+                        id="cs-codexhost-link"
+                        ref={pasteInputRef}
+                        className="cs-paste"
+                        value={draft}
+                        maxLength={8192}
+                        autoFocus
+                        rows={3}
+                        spellCheck={false}
+                        autoComplete="off"
+                        placeholder={
+                          'http://192.168.1.20:4400/#token=… 或 https://名称.r.chost.dev/#token=…\n也支持粘贴 codexhost web pair --json 的整行输出'
+                        }
+                        onDrop={(event) => {
+                          event.preventDefault()
+                          void editInput(event.dataTransfer.getData('text/plain'), false, true)
+                        }}
+                        onPaste={(event) => {
+                          event.preventDefault()
+                          void pasteLinkFromClipboard()
+                        }}
+                        onChange={(event) =>
+                          void editInput(
+                            event.target.value,
+                            false,
+                            false,
+                            event.target.selectionStart ?? 0,
+                          )
+                        }
+                      />
+                    </div>
+                  ))}
 
-            {manual && (
-              <div className="cs-manual">
-                <button type="button" className="cs-link" onClick={switchToPaste}>
-                  ← 回到粘贴整条链接
-                </button>
-                <label>
-                  地址
-                  <input
-                    value={origin}
-                    autoFocus
-                    onChange={(event) => {
-                      clearPasted()
-                      setOrigin(event.target.value)
+                {manual && (
+                  <div className="cs-manual">
+                    <button type="button" className="cs-link" onClick={switchToPaste}>
+                      ← 回到粘贴整条链接
+                    </button>
+                    <label>
+                      地址
+                      <input
+                        ref={manualOriginInputRef}
+                        value={origin}
+                        maxLength={2048}
+                        autoFocus={!origin}
+                        spellCheck={false}
+                        autoComplete="off"
+                        onChange={(event) => changeOrigin(event.target.value)}
+                        placeholder="http://192.168.1.20:4400 或 https://名称.r.chost.dev"
+                      />
+                    </label>
+                    <div className="cs-field">
+                      <div className="cs-field-head">
+                        <label htmlFor="cs-codexhost-token">远程访问令牌</label>
+                        <button
+                          type="button"
+                          className="cs-paste-action"
+                          onClick={() => void pasteManualTokenFromClipboard()}
+                        >
+                          从剪贴板粘贴
+                        </button>
+                      </div>
+                      <input
+                        id="cs-codexhost-token"
+                        ref={manualTokenInputRef}
+                        type="password"
+                        value={token}
+                        maxLength={8192}
+                        autoFocus={Boolean(origin)}
+                        spellCheck={false}
+                        autoComplete="off"
+                        placeholder={
+                          manualClipboardTokenId
+                            ? '已从剪贴板读取令牌（直接输入可覆盖）'
+                            : '粘贴或输入远程访问令牌'
+                        }
+                        onPaste={(event) => {
+                          event.preventDefault()
+                          void pasteManualTokenFromClipboard()
+                        }}
+                        onDrop={(event) => {
+                          event.preventDefault()
+                          void editInput(event.dataTransfer.getData('text/plain'), true, true)
+                        }}
+                        onChange={(event) =>
+                          void editInput(
+                            event.target.value,
+                            true,
+                            false,
+                            event.target.selectionStart ?? 0,
+                          )
+                        }
+                      />
+                    </div>
+                    {ready && (
+                      <p className="cs-muted cs-small">
+                        已识别 {preview.host} · {KIND_LABEL[preview.originKind]} · 令牌{' '}
+                        {preview.maskedToken}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {typing && (
+                  <button
+                    type="button"
+                    disabled={!preview}
+                    onClick={() => {
+                      setTyping(false)
+                      editId.current = ''
+                      setToken('')
+                      setDraft(preview && !preview.ok ? preview.maskedEcho : '')
                     }}
-                    placeholder="http://192.168.1.20:4400 或 https://名称.r.chost.dev"
-                  />
-                </label>
-                <button type="button" disabled={!origin.trim()} onClick={() => void paste()}>
-                  从剪贴板粘贴远程访问令牌
-                </button>
-                {ready && (
-                  <p className="cs-muted cs-small">
-                    已识别 {preview.host} · {KIND_LABEL[preview.originKind]} · 令牌{' '}
-                    {preview.maskedToken}
+                  >
+                    识别输入
+                  </button>
+                )}
+                {clipboardEmptyNotice && (
+                  <p className="cs-callout cs-callout-warn" role="status">
+                    {clipboardEmptyNotice}
                   </p>
                 )}
-              </div>
+
+                {preview && !typing && !preview.ok && preview.issue !== 'empty' && (
+                  <IssueView
+                    preview={preview}
+                    localCandidate={props.localCandidate}
+                    onUseLocalImport={props.onUseLocalImport}
+                    onClear={switchToPaste}
+                    onManual={() => switchToManual(preview.prefillOrigin)}
+                  />
+                )}
+
+                {ready && preview.originKind === 'lan' && (
+                  <p className="cs-callout cs-callout-warn">
+                    <strong>局域网明文传输（HTTP）</strong>
+                    ：令牌会以明文经过当前局域网，只建议在自己信任的 Wi‑Fi
+                    使用。跨网络或公共网络请改用 Tailscale HTTPS 或加密中转。
+                  </p>
+                )}
+
+                {existing && (
+                  <div className="cs-callout cs-callout-info">
+                    这个地址已经在看板上：“{existing.name}”。
+                    <button
+                      type="button"
+                      className="cs-primary"
+                      disabled={saving || waitSec > 0}
+                      onClick={() => void save({ nodeId: existing.nodeId })}
+                    >
+                      {saving
+                        ? '正在验证…'
+                        : verified
+                          ? `用此链接更新“${existing.name}”`
+                          : '测试连接'}
+                    </button>
+                  </div>
+                )}
+
+                {saving && !verified && (
+                  <p role="status">正在测试连接… 核验网络、令牌和版本与 nodeId</p>
+                )}
+                {verified && (
+                  <div className="cs-preview" role="status">
+                    <div>
+                      ✓ 网络可达 · {ready && preview.host} · {elapsed} ms
+                    </div>
+                    <div>✓ 令牌有效</div>
+                    <div>
+                      ✓ 版本兼容 · v{verified.version} · {verified.platform} · {verified.hostname} ·{' '}
+                      {verified.nodeId}
+                    </div>
+                  </div>
+                )}
+                {verified && !existing && (!updating || asNew) && (
+                  <label>
+                    <span>
+                      名称
+                      <span className="cs-muted cs-small">（选填，留空自动使用对方主机名）</span>
+                    </span>
+                    <input
+                      value={name}
+                      maxLength={64}
+                      placeholder="例如：书房 Mac"
+                      onChange={(event) => setName(event.target.value)}
+                    />
+                  </label>
+                )}
+
+                {!manual && (
+                  <div className="cs-guide">
+                    {!manual && !ready && (
+                      <button
+                        type="button"
+                        className="cs-link"
+                        onClick={() => switchToManual(null)}
+                      >
+                        ▸ 改为分别填写地址和令牌
+                      </button>
+                    )}
+                  </div>
+                )}
+              </>
             )}
 
-            {preview && !preview.ok && preview.issue !== 'empty' && (
-              <IssueView
-                preview={preview}
+            {outcome?.status === 'failed' && (
+              <FailureView
+                failure={outcome.failure}
+                waitSec={waitSec}
                 localCandidate={props.localCandidate}
                 onUseLocalImport={props.onUseLocalImport}
-                onManual={() => switchToManual(preview.prefillOrigin)}
               />
             )}
-
-            {ready && preview.originKind === 'lan' && (
-              <p className="cs-callout cs-callout-warn">
-                <strong>局域网明文传输（HTTP）</strong>
-                ：令牌会以明文经过当前局域网，只建议在自己信任的 Wi‑Fi 使用。跨网络或公共网络请改用
-                Tailscale HTTPS 或加密中转。
+            {outcome?.status === 'other-machine' && (
+              <div className="cs-callout cs-callout-bad" role="alert">
+                <strong>这个链接属于另一台电脑</strong>：它是“{outcome.incomingHostname}”，不是“
+                {outcome.expectedName}”。没有做任何修改。请回到“{outcome.expectedName}
+                ”复制它的登录链接。
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAsNew(true)
+                    setOutcome(null)
+                  }}
+                >
+                  将「{outcome.incomingHostname}」作为新主机添加
+                </button>
+              </div>
+            )}
+            {error && (
+              <p className="cs-banner cs-banner-bad" role="alert">
+                {error}
               </p>
             )}
 
-            {existing && (
-              <div className="cs-callout cs-callout-info">
-                这个地址已经在看板上：“{existing.name}”。
-                <button
-                  type="button"
-                  className="cs-primary"
-                  disabled={saving || waitSec > 0}
-                  onClick={() => void save({ nodeId: existing.nodeId })}
-                >
-                  {saving ? '正在验证…' : `用此链接更新“${existing.name}”`}
-                </button>
-              </div>
-            )}
+            <p className="cs-callout">
+              <strong>权限说明</strong>
+              ：链接里的远程访问令牌等于那台电脑的<strong>完整控制权</strong>
+              ，和手机等设备共用、不会过期。Studio
+              默认只读，可查额度、浏览远程文件，项目对话需单独开启。到被控电脑「设置 → 连接设备 →
+              重新生成」即可让旧链接立即失效。令牌只存在本机权限为 0600
+              的文件里，不显示、不写日志、不进钥匙串。
+            </p>
 
-            {!updating && !manual && (
-              <label>
-                <span>
-                  名称
-                  <span className="cs-muted cs-small">（选填，留空自动使用对方主机名）</span>
+            {outcome?.status !== 'duplicate' && (
+              <div className="cs-actions cs-dialog-actions">
+                <span className="cs-muted cs-small cs-grow">
+                  {ready && !verified ? '测试使用一次只读校验' : ''}
                 </span>
-                <input
-                  value={name}
-                  maxLength={64}
-                  placeholder="例如：书房 Mac"
-                  onChange={(event) => setName(event.target.value)}
-                />
-              </label>
-            )}
-
-            {!manual && (
-              <div className="cs-guide">
-                <button
-                  type="button"
-                  className="cs-link"
-                  onClick={() => setShowGuide((value) => !value)}
-                >
-                  {showGuide ? '▾' : '▸'} 去哪复制链接？
+                <button type="button" onClick={close}>
+                  取消
                 </button>
-                {showGuide && (
-                  <ol>
-                    <li>在另一台电脑打开 CodexHost → 设置 → 连接设备</li>
-                    <li>
-                      启用一种连接方式：同一 Wi‑Fi、Tailscale（推荐 HTTPS）或加密中转。开启同一
-                      Wi‑Fi 会让那边的 Web 重启一次，终端会断开，运行中的任务不受影响
-                    </li>
-                    <li>点“复制登录链接”，回到这里粘贴</li>
-                    <li className="cs-muted">
-                      只有终端时：同一局域网运行 <code>codexhost web pair --lan</code>
-                      ；跨网络运行 <code>codexhost web pair</code>{' '}
-                      并在向导里选中转。复制它输出的链接，或加 <code>--json</code> 后复制整行
-                    </li>
-                  </ol>
-                )}
-                {!manual && !ready && (
-                  <button type="button" className="cs-link" onClick={() => switchToManual(null)}>
-                    ▸ 改为分别填写地址和令牌
+                {!existing && (
+                  <button
+                    className="cs-primary"
+                    type="submit"
+                    disabled={
+                      !ready || saving || waitSec > 0 || outcome?.status === 'other-machine'
+                    }
+                  >
+                    {saving
+                      ? '正在连接…'
+                      : waitSec > 0
+                        ? `${waitSec} 秒后可重试`
+                        : !verified
+                          ? outcome?.status === 'failed'
+                            ? '重试连接'
+                            : '测试连接'
+                          : updating && !asNew
+                            ? '验证并更新'
+                            : '添加主机'}
                   </button>
                 )}
               </div>
             )}
-          </>
-        )}
-
-        {outcome?.status === 'failed' && (
-          <FailureView
-            failure={outcome.failure}
-            waitSec={waitSec}
-            localCandidate={props.localCandidate}
-            onUseLocalImport={props.onUseLocalImport}
-          />
-        )}
-        {outcome?.status === 'other-machine' && (
-          <div className="cs-callout cs-callout-bad" role="alert">
-            <strong>这个链接属于另一台电脑</strong>：它是“{outcome.incomingHostname}”，不是“
-            {outcome.expectedName}”。没有做任何修改。请回到“{outcome.expectedName}
-            ”复制它的登录链接，或者把它作为新机器添加。
-          </div>
-        )}
-        {error && (
-          <p className="cs-banner cs-banner-bad" role="alert">
-            {error}
-          </p>
-        )}
-
-        <p className="cs-callout">
-          <strong>权限说明</strong>
-          ：链接里的远程访问令牌等于那台电脑的<strong>完整控制权</strong>
-          ，和手机等设备共用、不会过期。Studio 只用它读取
-          Agent、账号和额度，不派活；令牌只存在本机权限为 0600
-          的文件里，不显示、不写日志、不进钥匙串。
-        </p>
-
-        {outcome?.status !== 'duplicate' && (
-          <div className="cs-actions cs-dialog-actions">
-            <span className="cs-muted cs-small cs-grow">
-              {ready ? '点按钮后才会连接那台电脑（一次只读校验）' : ''}
-            </span>
-            <button type="button" onClick={close}>
-              取消
-            </button>
-            {!existing && (
-              <button
-                className="cs-primary"
-                type="submit"
-                disabled={!ready || saving || waitSec > 0}
-              >
-                {saving
-                  ? '正在连接…'
-                  : waitSec > 0
-                    ? `${waitSec} 秒后可重试`
-                    : updating
-                      ? '验证并更新'
-                      : '测试并添加'}
-              </button>
-            )}
-          </div>
-        )}
+          </section>
+        </div>
       </form>
     </div>
   )
@@ -357,6 +834,7 @@ export function CodexHostConnectionDialog(props: {
 
 function PreviewCard(props: {
   preview: Extract<CodexHostInputPreview, { ok: true }>
+  connected: boolean
   label: string
   onClear: () => void
 }): React.ReactElement {
@@ -365,7 +843,9 @@ function PreviewCard(props: {
     <div className="cs-preview">
       <div className="cs-preview-head">
         <strong>✓ 已识别连接</strong>
-        <span className="cs-muted cs-small">还没有连接那台电脑</span>
+        <span className="cs-muted cs-small">
+          {props.connected ? '已通过只读校验' : '还没有连接那台电脑'}
+        </span>
         <button type="button" className="cs-link" onClick={props.onClear}>
           清除并重新粘贴
         </button>
@@ -387,13 +867,18 @@ function IssueView(props: {
   preview: Extract<CodexHostInputPreview, { ok: false }>
   localCandidate: LocalCodexHostCandidate | null
   onUseLocalImport: () => void
+  onClear: () => void
   onManual: () => void
 }): React.ReactElement {
   const { preview } = props
   const tone = preview.issue === 'public-http' ? 'bad' : 'warn'
   return (
     <div className={`cs-callout cs-callout-${tone}`} role="status">
+      <strong>看起来你粘的是{preview.detectedLabel}</strong>
       <div>{preview.message}</div>
+      <button type="button" onClick={props.onClear}>
+        清空并重新粘贴
+      </button>
       {preview.issue === 'local-link' && (
         <div className="cs-callout-actions">
           {props.localCandidate ? (
@@ -413,7 +898,7 @@ function IssueView(props: {
       {(preview.issue === 'missing-token' || preview.issue === 'bare-token') && (
         <div className="cs-callout-actions">
           <button type="button" onClick={props.onManual}>
-            {preview.prefillOrigin ? '带此地址转去手动填写' : '改为分别填写地址和令牌'}
+            {preview.prefillOrigin ? '带此地址转去手动填写' : '带此令牌转去手动填写'}
           </button>
         </div>
       )}
@@ -549,6 +1034,9 @@ function FailureView(props: {
   }
   return (
     <div className="cs-callout cs-callout-bad" role="alert">
+      {['auth', 'local-token-rejected', 'incompatible', 'not-ready', 'rate-limited'].includes(
+        failure.code,
+      ) && <div>✓ 网络可达</div>}
       <strong>{title}</strong>
       {steps.length > 0 && (
         <ol>
@@ -583,7 +1071,12 @@ export function RemoveMachineDialog(props: {
   useFloatingSurfaceRegistration(true)
   useEscapeDismiss(true, props.onClose)
   return (
-    <div className="cs-overlay" role="dialog" aria-modal="true" aria-label={`移除 ${props.name}`}>
+    <div
+      className="compute-slots cs-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`移除 ${props.name}`}
+    >
       <div className="cs-dialog">
         <h3>移除主机“{props.name}”？</h3>
         <ul className="cs-remove-notes">
