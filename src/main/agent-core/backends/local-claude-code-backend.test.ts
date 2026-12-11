@@ -10,6 +10,9 @@ import type { McpToolHost } from '../tools/tool-host'
 import type { ToolDefinition } from '../tools/types'
 import { AgentToolAuthorizationBroker } from '../tools/agent-tool-authorization-broker'
 import {
+  ABORT_FORCED_EXIT_GRACE_MS,
+  ABORT_QUERY_EXIT_GRACE_MS,
+  ABORT_TOOL_DRAIN_LIMIT_MS,
   LocalClaudeCodeBackend,
   type BrowserAutomationHost,
   type McpConfigComposer,
@@ -735,6 +738,95 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
 
     expect(abortSettled).toBe(true)
     expect(cancelToolSession).toHaveBeenCalledWith('mcp-session-1')
+  })
+
+  it('force-kills a Claude Code process that ignores stop and drops its late events', async () => {
+    vi.useFakeTimers()
+    try {
+      const stuck = createDeferredQuery()
+      stuck.close = vi.fn()
+      const next = createDeferredQuery()
+      const child = { pid: 4321, exitCode: null, signalCode: null, kill: vi.fn(() => true) }
+      queryMock
+        .mockImplementationOnce(
+          (params: {
+            options: {
+              abortController: AbortController
+              spawnClaudeCodeProcess: (options: Record<string, unknown>) => unknown
+            }
+          }) => {
+            params.options.spawnClaudeCodeProcess({
+              command: 'claude',
+              args: [],
+              cwd: '/',
+              env: {},
+              signal: params.options.abortController.signal,
+            })
+            return stuck
+          },
+        )
+        .mockReturnValueOnce(next)
+      const { backend } = createBackendFixture()
+      ;(backend as unknown as { spawnProcess: () => typeof child }).spawnProcess = () => child
+      const onEvent = vi.fn()
+      backend.onEvent(onEvent)
+
+      await backend.sendMessage('卡住的任务')
+      let settled = false
+      const stop = backend.abort().then(() => {
+        settled = true
+      })
+      await vi.advanceTimersByTimeAsync(ABORT_QUERY_EXIT_GRACE_MS - 1)
+      expect(stuck.close).toHaveBeenCalledTimes(1)
+      expect(child.kill).not.toHaveBeenCalled()
+      expect(settled).toBe(false)
+
+      await vi.advanceTimersByTimeAsync(1)
+      expect(child.kill).toHaveBeenCalledWith('SIGKILL')
+      expect(settled).toBe(false)
+
+      await vi.advanceTimersByTimeAsync(ABORT_FORCED_EXIT_GRACE_MS)
+      await stop
+      expect(backend.getStatus().connected).toBe(false)
+
+      stuck.release({
+        type: 'stream_event',
+        event: { type: 'message_start', message: { id: 'late-message' } },
+      })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(onEvent).not.toHaveBeenCalled()
+
+      await backend.sendMessage('停止后继续')
+      expect(queryMock).toHaveBeenCalledTimes(2)
+      expect(backend.getStatus().connected).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('stops waiting for Studio tools that never drain after the drain limit', async () => {
+    vi.useFakeTimers()
+    try {
+      const query = createDeferredQuery()
+      queryMock.mockReturnValue(query)
+      const { backend, cancelToolSession } = createBackendFixture()
+      cancelToolSession.mockReturnValueOnce(new Promise<void>(() => undefined))
+
+      await backend.sendMessage('工具卡住后取消')
+      let settled = false
+      const stop = backend.abort().then(() => {
+        settled = true
+      })
+      await vi.advanceTimersByTimeAsync(ABORT_TOOL_DRAIN_LIMIT_MS - 1)
+      expect(query.close).toHaveBeenCalledTimes(1)
+      expect(settled).toBe(false)
+
+      await vi.advanceTimersByTimeAsync(1)
+      await stop
+      expect(settled).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('injects a resolved role into the system prompt without changing tool permissions', async () => {

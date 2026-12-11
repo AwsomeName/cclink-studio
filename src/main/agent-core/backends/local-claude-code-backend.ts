@@ -80,6 +80,12 @@ const ARTICLE_PUBLISHING_MCP_TOOL_TIMEOUT_MS = 120_000
 type AgentQueryOperation = 'message' | 'compact'
 
 const NATIVE_COMMAND_PROBE_TIMEOUT_MS = 30_000
+/** 停止后等待 Claude Code 自行退出的时间；超过即强制结束进程。 */
+export const ABORT_QUERY_EXIT_GRACE_MS = 5_000
+/** 强制结束进程后再等它的事件流收尾的时间；超过即丢弃该 Query 的后续事件。 */
+export const ABORT_FORCED_EXIT_GRACE_MS = 2_000
+/** 停止后等待在途 Studio 工具收尾的上限；工具已收到取消信号，超过只记日志、不再挡住停止。 */
+export const ABORT_TOOL_DRAIN_LIMIT_MS = 15_000
 const nativeCommandCache = new Map<string, Promise<NativeCommandDescriptor[]>>()
 
 export interface McpConfigComposer {
@@ -149,6 +155,8 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
   private startingQuery: { controller: AbortController; done: Promise<void> } | null = null
   private currentQuery: Query | null = null
   private currentQueryDone: Promise<void> | null = null
+  /** 当前 Query 拉起的 Claude Code 进程；停止超时时用于强制结束。 */
+  private currentProcess: SpawnedClaudeProcess | null = null
   private abortPromise: Promise<void> | null = null
   private currentOperation: AgentQueryOperation | null = null
   private abortController: AbortController | null = null
@@ -589,13 +597,18 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     }
     const controller = new AbortController()
     this.aborted = false
-    const done = Promise.resolve()
+    const starting: { controller: AbortController; done: Promise<void> } = {
+      controller,
+      done: Promise.resolve(),
+    }
+    starting.done = Promise.resolve()
       .then(() => this.launchQuery(userMessage, options, operation, controller))
       .finally(() => {
-        this.startingQuery = null
+        // 停止超时后可能已放弃这次启动并开始新一轮；迟到的旧启动不能清掉新一轮的占位。
+        if (this.startingQuery === starting) this.startingQuery = null
       })
-    this.startingQuery = { controller, done }
-    return done
+    this.startingQuery = starting
+    return starting.done
   }
 
   private async launchQuery(
@@ -757,11 +770,14 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
           : {}),
       },
       settingSources: [],
-      spawnClaudeCodeProcess: (options) =>
-        this.spawnProcess(options, (data) => {
+      spawnClaudeCodeProcess: (options) => {
+        const child = this.spawnProcess(options, (data) => {
           this.rememberStderr(data)
           console.error('[ClaudeCodeBackend] stderr:', data)
-        }),
+        })
+        if (!abortController.signal.aborted) this.currentProcess = child
+        return child
+      },
       includePartialMessages: true,
       mcpServers,
       strictMcpConfig: true,
@@ -1090,16 +1106,23 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       }
       closeInput()
       if (this.currentQuery === sdkQuery) {
-        this.currentQuery = null
-        this.currentInput = null
-        this.supplementSupported = false
-        this.supplementRunId = null
-        this.currentOperation = null
-        this.abortController = null
-        this.currentQueryDone = null
+        this.detachQuery(sdkQuery)
         void this.cleanupMcpConfig()
       }
     }
+  }
+
+  /** 解除当前 Query 的所有权；之后该 Query 的迟到事件都会被 consumeQuery 丢弃。 */
+  private detachQuery(sdkQuery: Query): void {
+    if (this.currentQuery !== sdkQuery) return
+    this.currentQuery = null
+    this.currentInput = null
+    this.currentProcess = null
+    this.supplementSupported = false
+    this.supplementRunId = null
+    this.currentOperation = null
+    this.abortController = null
+    this.currentQueryDone = null
   }
 
   /** 解析 CLI 事件并 emit */
@@ -1224,17 +1247,51 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     if (!sdkQuery && !startup) return
     const queryDone = this.currentQueryDone
     const abortController = this.abortController
+    const child = this.currentProcess
     const operation = (async () => {
       this.aborted = true
+      const startedAt = Date.now()
       const toolCallsDone = this.cleanupMcpConfig(true)
+      const runtimeExited = (async () => {
+        if (startup) await startup.done
+        if (queryDone) await queryDone
+      })()
       try {
         startup?.controller.abort()
         abortController?.abort()
         sdkQuery?.close()
-        if (startup) await startup.done
-        if (queryDone) await queryDone
+        if (await settlesWithin(runtimeExited, ABORT_QUERY_EXIT_GRACE_MS)) return
+        // 正常停止只需关闭 Query；这里是 Claude Code 或启动准备卡住，必须让停止真正生效。
+        console.warn('[ClaudeCodeBackend] 停止超时，强制结束 Claude Code', {
+          stage: queryDone ? 'query' : 'startup',
+          waitedMs: Date.now() - startedAt,
+          pid: child?.pid ?? null,
+          processExited: child ? child.exitCode !== null || child.signalCode != null : null,
+        })
+        if (child && child.exitCode === null && child.signalCode == null) {
+          try {
+            child.kill('SIGKILL')
+          } catch (error) {
+            console.warn('[ClaudeCodeBackend] 强制结束 Claude Code 失败', error)
+          }
+        }
+        if (await settlesWithin(runtimeExited, ABORT_FORCED_EXIT_GRACE_MS)) return
+        console.warn('[ClaudeCodeBackend] 强制结束后事件流仍未收尾，丢弃该轮后续事件', {
+          stage: queryDone ? 'query' : 'startup',
+          waitedMs: Date.now() - startedAt,
+        })
+        if (sdkQuery) this.detachQuery(sdkQuery)
+        if (startup && this.startingQuery === startup) this.startingQuery = null
+        void runtimeExited.catch(() => undefined)
       } finally {
-        await toolCallsDone
+        if (!(await settlesWithin(toolCallsDone, ABORT_TOOL_DRAIN_LIMIT_MS))) {
+          console.warn(
+            '[ClaudeCodeBackend] 在途 Studio 工具未在限时内收尾；工具已收到取消信号，停止不再等待',
+            {
+              waitedMs: Date.now() - startedAt,
+            },
+          )
+        }
       }
     })()
     const trackedAbort = operation.finally(() => {
@@ -1317,6 +1374,25 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     await this.abort()
     this.eventHandler = null
   }
+}
+
+type SpawnedClaudeProcess = ReturnType<typeof spawnClaudeProcess> & { readonly pid?: number }
+
+/** promise 在 ms 内完成返回 true，超时返回 false；在限时内失败则原样抛出。 */
+function settlesWithin(promise: Promise<unknown> | undefined, ms: number): Promise<boolean> {
+  return new Promise<boolean>((resolve, reject) => {
+    const timer = setTimeout(() => resolve(false), ms)
+    Promise.resolve(promise).then(
+      () => {
+        clearTimeout(timer)
+        resolve(true)
+      },
+      (error: unknown) => {
+        clearTimeout(timer)
+        reject(error)
+      },
+    )
+  })
 }
 
 function isInvisibleWebTool(toolName: string): boolean {
