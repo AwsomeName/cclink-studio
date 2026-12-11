@@ -241,6 +241,10 @@ export function applyAgentStreamEventToStore(
         }
       }
 
+      if (innerEvent.type === 'content_block_stop') {
+        store.settleStreamingToolInput(conversationId)
+      }
+
       if (innerEvent.type === 'message_stop') {
         store.stopStreamingMessage(conversationId)
       }

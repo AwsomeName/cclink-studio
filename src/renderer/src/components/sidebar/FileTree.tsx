@@ -24,7 +24,7 @@ import {
 import { getModelFileIcon, getTabTypeForFile, isModelFileExtension } from '../../utils/model-files'
 import { isGerberFileExtension } from '../../utils/hardware-files'
 import { buildHtmlBrowserTabDraft, isHtmlFileExtension } from '../../utils/html-files'
-import { getFileTreeRefreshDirectory } from './file-tree-watch'
+import { getFileTreeRefreshDirectory, isLoadedFileTreeDirectory } from './file-tree-watch'
 import { shouldClearFileTreeSelectionOnBlur } from './file-tree-selection'
 import { resolveFileTreeClipboardShortcut } from './file-tree-shortcuts'
 import { findFileTreeNode, resolveFileTreeCreationParent } from '../../utils/workspace-tree'
@@ -252,7 +252,10 @@ export function FileTree(): React.ReactElement {
       if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current)
       refreshTimerRef.current = setTimeout(() => {
         refreshTimerRef.current = null
-        const directories = Array.from(pendingRefreshDirsRef.current)
+        const { tree: currentTree } = useFsStore.getState()
+        const directories = Array.from(pendingRefreshDirsRef.current).filter((directory) =>
+          isLoadedFileTreeDirectory(workspacePath, currentTree, directory),
+        )
         pendingRefreshDirsRef.current.clear()
         void Promise.all(directories.map((directory) => refreshDir(directory)))
       }, 300)

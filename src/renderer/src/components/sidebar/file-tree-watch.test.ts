@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { getFileTreeRefreshDirectory } from './file-tree-watch'
+import { getFileTreeRefreshDirectory, isLoadedFileTreeDirectory } from './file-tree-watch'
 
 describe('getFileTreeRefreshDirectory', () => {
   const workspacePath = '/Users/apple/project'
@@ -39,5 +39,29 @@ describe('getFileTreeRefreshDirectory', () => {
         filePath: '/Users/apple/other/file.md',
       }),
     ).toBeNull()
+  })
+})
+
+describe('isLoadedFileTreeDirectory', () => {
+  const workspacePath = '/Users/apple/project'
+  const tree = [
+    {
+      name: 'docs',
+      path: `${workspacePath}/docs`,
+      type: 'directory' as const,
+      expanded: false,
+      children: [],
+    },
+    { name: 'tmp', path: `${workspacePath}/tmp`, type: 'directory' as const },
+  ]
+
+  it('refreshes the root and directories whose children are loaded, even when collapsed', () => {
+    expect(isLoadedFileTreeDirectory(workspacePath, tree, workspacePath)).toBe(true)
+    expect(isLoadedFileTreeDirectory(workspacePath, tree, `${workspacePath}/docs`)).toBe(true)
+  })
+
+  it('skips directories that were never loaded or are not in the tree', () => {
+    expect(isLoadedFileTreeDirectory(workspacePath, tree, `${workspacePath}/tmp`)).toBe(false)
+    expect(isLoadedFileTreeDirectory(workspacePath, tree, `${workspacePath}/tmp/a/b`)).toBe(false)
   })
 })

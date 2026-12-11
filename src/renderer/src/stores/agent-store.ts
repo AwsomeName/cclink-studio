@@ -199,6 +199,7 @@ interface AgentState {
   startStreamingMessage: (messageId: string, conversationId?: string, runId?: string) => void
   stopStreamingMessage: (conversationId?: string) => void
   appendStreamDelta: (delta: string, conversationId?: string) => void
+  settleStreamingToolInput: (conversationId?: string) => void
   appendContentBlock: (block: ContentBlock, conversationId?: string) => void
   finishStreamingMessage: (conversationId?: string, runId?: string) => void
   markRunCancelling: (conversationId: string, runId: string) => void
@@ -472,20 +473,12 @@ function appendDeltaToMessage(msg: AgentMessage, delta: string): AgentMessage {
       thinking: lastBlock.thinking + delta,
     }
   } else if (lastBlock && lastBlock.type === 'tool_use') {
-    const rawJson = (lastBlock as { _rawInputJson?: string })._rawInputJson ?? ''
-    const combined = rawJson + delta
-    try {
-      const parsed = JSON.parse(combined)
-      content[content.length - 1] = {
-        ...lastBlock,
-        input: parsed,
-        _rawInputJson: combined,
-      }
-    } catch {
-      content[content.length - 1] = {
-        ...lastBlock,
-        _rawInputJson: combined,
-      }
+    // Only accumulate here. Parsing the whole growing JSON on every delta is quadratic: a 200 KB
+    // Write input blocked the workbench for ~1 s (≈25 s at 1 MB). The input is parsed once when
+    // the block ends (settleToolInputs), which is also the first moment it could parse anyway.
+    content[content.length - 1] = {
+      ...lastBlock,
+      _rawInputJson: (lastBlock._rawInputJson ?? '') + delta,
     }
   } else {
     content.push({ type: 'text', text: delta })
@@ -497,6 +490,23 @@ function appendDeltaToMessage(msg: AgentMessage, delta: string): AgentMessage {
     content,
     rawText: isToolDelta ? msg.rawText : msg.rawText + delta,
   }
+}
+
+/** Parse streamed tool input JSON; `lastOnly` settles just the block that has finished. */
+function settleToolInputs(msg: AgentMessage, lastOnly: boolean): AgentMessage {
+  let changed = false
+  const content = msg.content.map((block, index) => {
+    if (block.type !== 'tool_use' || block._rawInputJson === undefined) return block
+    if (lastOnly && index !== msg.content.length - 1) return block
+    try {
+      const input = JSON.parse(block._rawInputJson)
+      changed = true
+      return { ...block, input }
+    } catch {
+      return block
+    }
+  })
+  return changed ? { ...msg, content } : msg
 }
 
 const initialConversation = createConversation(DEFAULT_CONVERSATION_ID)
@@ -1495,7 +1505,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         ...conversation,
         messages: conversation.messages.map((message) =>
           message.id === conversation.streamingMessageId
-            ? { ...message, isStreaming: false }
+            ? { ...settleToolInputs(message, false), isStreaming: false }
             : message,
         ),
         lastRunEventAt: Date.now(),
@@ -1515,6 +1525,19 @@ export const useAgentStore = create<AgentState>((set, get) => ({
           lastRunEventAt: Date.now(),
           updatedAt: Date.now(),
         }
+      }),
+    ),
+
+  settleStreamingToolInput: (conversationId) =>
+    set((state) =>
+      updateConversation(state, conversationId, (conversation) => {
+        if (!conversation.streamingMessageId) return conversation
+        const messages = conversation.messages.map((msg) =>
+          msg.id === conversation.streamingMessageId ? settleToolInputs(msg, true) : msg,
+        )
+        return messages.every((msg, index) => msg === conversation.messages[index])
+          ? conversation
+          : { ...conversation, messages }
       }),
     ),
 

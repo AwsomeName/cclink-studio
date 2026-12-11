@@ -262,7 +262,7 @@ describe('useAgentStore', () => {
       }
     })
 
-    it('tool_use delta 累积 JSON 并在完整时解析', () => {
+    it('tool_use delta 只累积 JSON，块结束时解析一次', () => {
       useAgentStore.getState().startStreamingMessage('msg-1')
       // 添加一个 tool_use block
       const toolBlock: ContentBlock = {
@@ -286,13 +286,50 @@ describe('useAgentStore', () => {
       // rawText 不应包含 tool_use delta
       expect(msg.rawText).toBe('')
 
-      // 补全 JSON
+      // 补全 JSON：增量阶段不解析（逐增量整段解析是平方级，大文件写入会卡死界面）
       useAgentStore.getState().appendStreamDelta('ector":".btn"}')
+      msg = useAgentStore.getState().messages.find((m) => m.id === 'msg-1')!
+      block = msg.content[msg.content.length - 1]
+      if (block.type === 'tool_use') expect(block.input).toEqual({})
+
+      // content_block_stop
+      useAgentStore.getState().settleStreamingToolInput()
       msg = useAgentStore.getState().messages.find((m) => m.id === 'msg-1')!
       block = msg.content[msg.content.length - 1]
       if (block.type === 'tool_use') {
         expect(block.input).toEqual({ selector: '.btn' })
+        expect(block._rawInputJson).toBe('{"selector":".btn"}')
       }
+    })
+
+    it('没有 content_block_stop 时，消息结束也会解析工具输入', () => {
+      useAgentStore.getState().startStreamingMessage('msg-1')
+      useAgentStore
+        .getState()
+        .appendContentBlock({ type: 'tool_use', id: 't1', name: 'Write', input: {} })
+      useAgentStore.getState().appendStreamDelta('{"file_path":"/a"}')
+      useAgentStore.getState().stopStreamingMessage()
+      const block = useAgentStore.getState().messages.find((m) => m.id === 'msg-1')!.content[0]
+      expect(block.type === 'tool_use' && block.input).toEqual({ file_path: '/a' })
+    })
+
+    it('1MB 工具输入流式累积保持线性', () => {
+      useAgentStore.getState().startStreamingMessage('msg-1')
+      useAgentStore
+        .getState()
+        .appendContentBlock({ type: 'tool_use', id: 't1', name: 'Write', input: {} })
+      const json = JSON.stringify({ file_path: '/a', content: 'x'.repeat(1_000_000) })
+      const started = performance.now()
+      for (let i = 0; i < json.length; i += 40) {
+        useAgentStore.getState().appendStreamDelta(json.slice(i, i + 40))
+      }
+      useAgentStore.getState().settleStreamingToolInput()
+      // 旧实现约 25 秒；线性实现在慢机器上也远低于这个上限
+      expect(performance.now() - started).toBeLessThan(5_000)
+      const block = useAgentStore.getState().messages.find((m) => m.id === 'msg-1')!.content[0]
+      expect(block.type === 'tool_use' && (block.input as { file_path?: string }).file_path).toBe(
+        '/a',
+      )
     })
 
     it('tool_use 后的 text delta → 继续累积到 tool_use（JSON 解析失败则暂存）', () => {
