@@ -11,6 +11,9 @@ const AltiumPreview = lazy(async () => ({
 const GerberGeometryView = lazy(async () => ({
   default: (await import('../../components/workbench/GerberLayerPreview')).GerberGeometryView,
 }))
+const ModelViewer = lazy(async () => ({
+  default: (await import('../../components/workbench/ModelViewer')).ModelViewer,
+}))
 const PdfPreview = lazy(async () => ({
   default: (await import('../../components/workbench/PdfPreview')).PdfPreview,
 }))
@@ -177,6 +180,16 @@ export function CodexHostFileViewer({
             fileName={tab.title}
             externalLabel="下载到本机"
             onOpenExternal={() => void download()}
+          />
+        </Suspense>
+      )}
+      {preview?.kind === 'model' && (
+        <Suspense fallback="正在加载 3D 模型…">
+          <ModelViewer
+            filePath={file.path}
+            title={tab.title}
+            loadContent={async () => preview.content}
+            contentExtension={preview.extension}
           />
         </Suspense>
       )}

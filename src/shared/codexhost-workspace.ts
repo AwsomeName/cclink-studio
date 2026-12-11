@@ -45,5 +45,7 @@ export type CodexHostPreview =
   | { kind: 'altium'; drawing: import('./altium-preview').AltiumDrawingPreview }
   | { kind: 'gerber'; geometry: import('./ipc/hardware').GerberLayerGeometry }
   | { kind: 'pdf'; content: string }
+  /** Whole-file base64 for the 3D viewer; remote STEP arrives converted to STL. */
+  | { kind: 'model'; content: string; extension: string }
   | { kind: 'image'; url: string }
   | { kind: 'placeholder'; bytes: number; reason: string }

@@ -257,6 +257,10 @@
   flex-direction: column;
   background: var(--bg-primary);
 }
+.remote-file-viewer > .model-viewer {
+  flex: 1;
+  min-height: 0;
+}
 .remote-file-header {
   padding: 8px 12px;
   border-bottom: 1px solid var(--border-color);

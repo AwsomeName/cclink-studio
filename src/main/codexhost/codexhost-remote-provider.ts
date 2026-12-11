@@ -1,5 +1,6 @@
 import { CodexHostMedia, PREVIEW_CHUNK } from './codexhost-media'
 import {
+  isModelFileExtension,
   isNativeMediaPreviewFileExtension,
   isVideoFileExtension,
   mediaMimeTypeForExtension,
@@ -85,8 +86,14 @@ export interface CodexHostRemoteProviderOptions {
   createClient?: (connection: CodexHostConnection) => CodexHostClient
   /** Most recently active Studio session Thread of a workspace (ADR 0045 §4, first choice). */
   studioScopeThread?: (ref: RemoteWorkspaceRef) => string | undefined
+  /** Local CAD conversion of a remote STEP's bytes to STL; absent when CAD is not loaded. */
+  convertStep?: (bytes: Buffer, fileName: string) => Promise<CodexHostStepConversion>
   now?: () => number
 }
+
+export type CodexHostStepConversion =
+  | { ok: true; stl: Buffer; cached: boolean }
+  | { ok: false; message: string }
 
 type ScopeSource = 'studio' | 'borrowed' | 'scope-thread'
 
@@ -313,6 +320,26 @@ export class CodexHostRemoteProvider implements RemoteProvider {
         chunk.copy(buffer, offset)
       }
       return buffer
+    }
+    if (isModelFileExtension(ext)) {
+      if (bytes > MAX_DOWNLOAD_BYTES) return placeholder('模型超过 64 MiB，请下载到本机查看')
+      if (ext !== '.step' && ext !== '.stp')
+        return {
+          kind: 'model',
+          content: (await readPrefix(bytes)).toString('base64'),
+          extension: ext,
+        }
+      // STEP is converted to STL by this machine's CAD backend (FreeCAD / OpenCascade).
+      const convert = this.options.convertStep
+      if (!convert) return placeholder('CAD 转换未加载，请下载到本机后打开')
+      const result = await convert(await readPrefix(bytes), fileName)
+      if (!result.ok)
+        return placeholder(
+          `${result.message}（在 设置 > 硬件与 CAD 启用本机 CAD 转换后点“重新读取”）`,
+        )
+      if (result.stl.length > MAX_DOWNLOAD_BYTES)
+        return placeholder('STEP 转换后的网格超过 64 MiB，请下载到本机查看')
+      return { kind: 'model', content: result.stl.toString('base64'), extension: '.stl' }
     }
     if (ext === '.pdf') {
       if (bytes > 32 * 1024 * 1024) return placeholder('PDF 超过 32 MiB')
@@ -889,7 +916,13 @@ function imageMime(bytes: Buffer, path: string): string | undefined {
 }
 
 function decodeText(bytes: Buffer, truncated = false): string | null {
-  if (bytes.some((byte) => byte < 9 || (byte > 13 && byte < 32))) return null
+  // NUL means binary; a few stray control bytes (e.g. inside bundled string literals) do not.
+  let control = 0
+  for (const byte of bytes) {
+    if (byte === 0) return null
+    if (byte < 9 || (byte > 13 && byte < 32)) control++
+  }
+  if (control > Math.max(1, bytes.length / 1000)) return null
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: truncated })
   } catch {

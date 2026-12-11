@@ -64,8 +64,12 @@ function fakeClient(options: { threadIds?: string[]; files: Files; workspaceFile
   return client
 }
 
-function provider(client: ReturnType<typeof fakeClient>) {
+function provider(
+  client: ReturnType<typeof fakeClient>,
+  extra: Partial<ConstructorParameters<typeof CodexHostRemoteProvider>[0]> = {},
+) {
   return new CodexHostRemoteProvider({
+    ...extra,
     connections: {
       list: () => [
         { id: MACHINE, name: 'Mac', origin: connection.origin, originKind: 'loopback', addedAt: 1 },
@@ -311,7 +315,12 @@ describe('CodexHostRemoteProvider', () => {
 })
 
 describe('P2 workspace files', () => {
-  function setup(bytes: number, data = Buffer.from('one\ntwo'), resolved = '/w/proj/sample') {
+  function setup(
+    bytes: number,
+    data = Buffer.from('one\ntwo'),
+    resolved = '/w/proj/sample',
+    extra: Parameters<typeof provider>[1] = {},
+  ) {
     const client = fakeClient({
       files: {
         'scope-1': {
@@ -351,8 +360,51 @@ describe('P2 workspace files', () => {
       })),
       downloadBytes: vi.fn(async () => data),
     })
-    return { service: provider(extended), client: extended }
+    return { service: provider(extended, extra), client: extended }
   }
+  it('sends remote 3D models whole and converts STEP to STL locally', async () => {
+    const glb = Buffer.from('glTF\x02\x00\x00\x00binary')
+    expect(await setup(glb.length, glb).service.preview(ref, '/w/proj/part.GLB')).toEqual({
+      kind: 'model',
+      content: glb.toString('base64'),
+      extension: '.glb',
+    })
+    const step = Buffer.from('ISO-10303-21;')
+    expect((await setup(step.length, step).service.preview(ref, '/w/proj/a.step')).kind).toBe(
+      'placeholder',
+    )
+    const convertStep = vi.fn(async () => ({
+      ok: true as const,
+      stl: Buffer.from('solid'),
+      cached: false,
+    }))
+    const ok = setup(step.length, step, '/w/proj/sample', { convertStep })
+    expect(await ok.service.preview(ref, '/w/proj/frame.STEP')).toEqual({
+      kind: 'model',
+      content: Buffer.from('solid').toString('base64'),
+      extension: '.stl',
+    })
+    expect(convertStep).toHaveBeenCalledWith(step, 'frame.STEP')
+    const failing = vi.fn(async () => ({ ok: false as const, message: 'STEP/STP 预览未启用。' }))
+    const bad = setup(step.length, step, '/w/proj/sample', { convertStep: failing })
+    expect(await bad.service.preview(ref, '/w/proj/a.stp')).toMatchObject({
+      kind: 'placeholder',
+      reason: expect.stringContaining('STEP/STP 预览未启用。'),
+    })
+    const huge = setup(65 * 1024 * 1024)
+    expect((await huge.service.preview(ref, '/w/proj/big.stl')).kind).toBe('placeholder')
+    expect(huge.client.readBytes).not.toHaveBeenCalled()
+  })
+  it('keeps text with a few stray control bytes but refuses NUL and control-heavy data', async () => {
+    const text = Buffer.concat([Buffer.alloc(5000, 'x'), Buffer.from([0x15, 0x18])])
+    expect((await setup(text.length, text).service.preview(ref, '/w/proj/a.js')).kind).toBe('text')
+    const controls = Buffer.alloc(100, 0x01)
+    expect((await setup(100, controls).service.preview(ref, '/w/proj/b')).kind).toBe('placeholder')
+    const nul = Buffer.from('abc\0def')
+    expect((await setup(nul.length, nul).service.preview(ref, '/w/proj/c')).kind).toBe(
+      'placeholder',
+    )
+  })
   it('binds Office PDF to the stat result and caps the input before conversion', async () => {
     const data = Buffer.from('%PDF-test')
     const { service } = setup(75, data)
