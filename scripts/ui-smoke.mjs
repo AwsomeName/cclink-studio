@@ -14,10 +14,8 @@ import {
 } from './browser-toolbar-check.mjs'
 
 const { rootDir, runDir, logFile, rendererOrigin, runRestart } = createSmokeRuntime(import.meta.url)
-const workspaceFixtureRoot = join(
-  homedir(),
-  `.cclink-studio-ui-smoke-${new URL(rendererOrigin).port}`,
-)
+const smokeFixtureRoot = join(homedir(), `.cclink-studio-ui-smoke-${new URL(rendererOrigin).port}`)
+const workspaceFixtureRoot = join(smokeFixtureRoot, 'projects')
 const keepRunning = process.argv.includes('--keep-running')
 const agentPanelOnly = process.argv.includes('--agent-panel-only')
 const webAffairsOnly = process.argv.includes('--web-affairs-only')
@@ -801,7 +799,7 @@ async function main() {
   await runCheck('workspace file and search boundaries survive a real project switch', async () => {
     const workspaceA = join(workspaceFixtureRoot, 'security-workspace-a')
     const workspaceB = join(workspaceFixtureRoot, 'security-workspace-b')
-    const outsideFile = join(workspaceFixtureRoot, 'outside-secret.txt')
+    const outsideFile = join(smokeFixtureRoot, 'outside-secret.txt')
     const deepDirectory = join(workspaceA, 'one', 'two', 'three', 'four', 'five')
     await mkdir(deepDirectory, { recursive: true })
     await mkdir(workspaceB, { recursive: true })
@@ -841,8 +839,10 @@ async function main() {
               return true
             }
           }
-          const siblingDenied = await deny(() =>
-            window.cclinkStudio.fs.readFile(`${workspaceB}/b-only-canary.txt`),
+          const sibling = await window.cclinkStudio.fs.readFile(`${workspaceB}/b-only-canary.txt`)
+          const outsideReadDenied = await deny(() => window.cclinkStudio.fs.readFile(outsideFile))
+          const siblingWriteDenied = await deny(() =>
+            window.cclinkStudio.fs.writeFile(`${workspaceB}/b-only-canary.txt`, 'wrong workspace'),
           )
           const symlinkDenied = await deny(() =>
             window.cclinkStudio.fs.readFile(`${workspaceA}/outside-link.txt`),
@@ -868,8 +868,14 @@ async function main() {
             requestId: crypto.randomUUID(),
             query: 'canary',
           })
-          const oldWorkspaceDenied = await deny(() =>
-            window.cclinkStudio.fs.readFile(`${workspaceA}/a-second-canary.txt`),
+          const previous = await window.cclinkStudio.fs.readFile(
+            `${workspaceA}/a-second-canary.txt`,
+          )
+          const previousWriteDenied = await deny(() =>
+            window.cclinkStudio.fs.writeFile(
+              `${workspaceA}/a-second-canary.txt`,
+              'wrong workspace',
+            ),
           )
           return {
             openedA,
@@ -877,10 +883,13 @@ async function main() {
             deepNames: deep.results.map((entry) => entry.name),
             limitedCount: limited.results.length,
             truncated: limited.truncated,
-            siblingDenied,
+            siblingContent: sibling.content,
+            siblingWriteDenied,
+            outsideReadDenied,
             symlinkDenied,
             newOutsideDenied,
-            oldWorkspaceDenied,
+            previousContent: previous.content,
+            previousWriteDenied,
             staleWorkspaceKey: stale.ok ? stale.value.workspaceKey : null,
             currentWorkspaceKey: current.workspaceKey,
             currentNames: current.results.map((entry) => entry.name),
@@ -892,10 +901,13 @@ async function main() {
       assert(result.deepNames.includes('a-only-canary.txt'), 'deep workspace file was not found')
       assert(result.limitedCount === 1 && result.truncated, 'search truncation was not explicit')
       assert(
-        result.siblingDenied &&
+        result.siblingContent === 'workspace-b' &&
+          result.siblingWriteDenied &&
+          result.outsideReadDenied &&
           result.symlinkDenied &&
           result.newOutsideDenied &&
-          result.oldWorkspaceDenied,
+          result.previousContent === 'workspace-a-2' &&
+          result.previousWriteDenied,
         `workspace boundary escaped: ${JSON.stringify(result)}`,
       )
       assert(
@@ -908,7 +920,7 @@ async function main() {
           !result.currentNames.includes('a-only-canary.txt'),
         'workspace B search mixed workspace A results',
       )
-      return 'deep search, truncation, sibling/symlink/new-target denial, and generation-bound switch verified'
+      return 'deep search, registered reads, active-only writes, outside denial and generation-bound switch verified'
     } finally {
       const restored = await page.evaluate(async (path) => {
         const { useFsStore } = await import('/src/stores/fs-store.ts')
@@ -927,7 +939,7 @@ async function main() {
     'workspace upload reaches a real Browser View without widening file access',
     async () => {
       const uploadFixture = join(rootDir, '.cclink-studio-browser-upload-canary.txt')
-      const outsideFixture = join(workspaceFixtureRoot, 'browser-upload-outside-canary.txt')
+      const outsideFixture = join(smokeFixtureRoot, 'browser-upload-outside-canary.txt')
       const uploadUrl = `${webFixtureOrigin}/file-upload`
       await writeFile(uploadFixture, 'workspace upload canary', 'utf8')
       await writeFile(outsideFixture, 'outside upload canary', 'utf8')
@@ -1801,7 +1813,7 @@ async function main() {
       .waitFor({ state: 'visible', timeout: 10_000 })
     assert(await page.locator('.main-window').isVisible(), 'remote source replaced the local shell')
 
-    await opener.getByRole('button', { name: '返回来源选择' }).click()
+    await opener.getByRole('button', { name: '← 返回', exact: true }).click()
     await opener.getByRole('button', { name: /打开已有项目/ }).waitFor({ state: 'visible' })
     await opener.getByRole('button', { name: '关闭打开工作空间' }).click()
     await opener.waitFor({ state: 'hidden' })
@@ -4069,7 +4081,7 @@ async function main() {
   const failed = results.filter((result) => result.status === 'fail')
   const skipped = results.filter((result) => result.status === 'skip')
   if (startedBySmoke && !keepRunning) runRestart('stop')
-  if (!keepRunning) await rm(workspaceFixtureRoot, { recursive: true, force: true })
+  if (!keepRunning) await rm(smokeFixtureRoot, { recursive: true, force: true })
   if (failed.length > 0) {
     console.error(
       `\nUI smoke failed: ${failed.length} failed, ${skipped.length} skipped, ${results.length} total`,
@@ -4092,7 +4104,7 @@ main().catch(async (error) => {
       // best effort cleanup
     }
   }
-  if (!keepRunning) await rm(workspaceFixtureRoot, { recursive: true, force: true }).catch(() => {})
+  if (!keepRunning) await rm(smokeFixtureRoot, { recursive: true, force: true }).catch(() => {})
   console.error(error)
   process.exit(1)
 })
