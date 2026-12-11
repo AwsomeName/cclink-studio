@@ -315,6 +315,7 @@ interface TabState {
   setEditorPresentation: (id: string, mode: 'markdown' | 'source') => void
   setDesktopTarget: (id: string, title: string, target: NonNullable<Tab['desktopTarget']>) => void
   setDesktopView: (id: string, view: NonNullable<Tab['desktopView']>) => void
+  setDesktopDisplay: (id: string, display: NonNullable<Tab['desktopDisplay']>) => void
   /** 改远程桌面标签的简称 / 颜色；传 null 恢复自动。 */
   setDesktopIdentity: (id: string, identity: Tab['desktopIdentity'] | null) => void
   updateTabTitle: (id: string, title: string) => void
@@ -355,6 +356,7 @@ interface TabState {
       | 'desktopTarget'
       | 'desktopIdentity'
       | 'desktopView'
+      | 'desktopDisplay'
       | 'workbenchLayout'
       | 'editorPresentation'
       | 'ownerDraft'
@@ -864,6 +866,12 @@ export const useTabStore = create<TabState>((set, get) => ({
         tab.id === id && tab.type === 'remote-desktop' ? { ...tab, desktopView: view } : tab,
       ),
     })),
+  setDesktopDisplay: (id, display) =>
+    set((state) => ({
+      tabs: state.tabs.map((tab) =>
+        tab.id === id && tab.type === 'remote-desktop' ? { ...tab, desktopDisplay: display } : tab,
+      ),
+    })),
   setDesktopIdentity: (id, identity) =>
     set((state) => ({
       tabs: state.tabs.map((tab) => {
@@ -1015,6 +1023,7 @@ export const useTabStore = create<TabState>((set, get) => ({
         const next: Tab = { ...tab }
         if (fields.desktopTarget) next.desktopTarget = fields.desktopTarget
         if (fields.desktopView) next.desktopView = fields.desktopView
+        if (fields.desktopDisplay) next.desktopDisplay = fields.desktopDisplay
         if (fields.workbenchLayout) next.workbenchLayout = fields.workbenchLayout
         if (fields.editorPresentation) next.editorPresentation = fields.editorPresentation
         if (fields.ownerDraft) next.ownerDraft = fields.ownerDraft

@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import type { DisplayPreference, RemoteDisplay } from './desktop-displays'
 
 export type DesktopPhase = 'idle' | 'connecting' | 'credentials' | 'connected' | 'ended'
 
@@ -17,12 +18,17 @@ export interface DesktopSessionView {
   interrupted: boolean
   fullscreen: boolean
   pointerSize: PointerSize
+  /** Displays of a multi-display Mac in this session; empty when there is nothing to choose. */
+  displays: RemoteDisplay[]
+  /** The display the Mac is sending, or null for all displays combined. */
+  shownDisplay: number | null
 }
 
 export interface DesktopSessionController {
   setView(view: 'fit' | 'original'): void
   setFullscreen(fullscreen: boolean): void
   setPointerSize(size: PointerSize): void
+  setDisplay(display: DisplayPreference): void
   reconnect(): void
   disconnect(): void
 }
@@ -50,7 +56,9 @@ export const useDesktopSessionStore = create<DesktopSessionState>((set) => ({
         current.endpoint === view.endpoint &&
         current.interrupted === view.interrupted &&
         current.fullscreen === view.fullscreen &&
-        current.pointerSize === view.pointerSize
+        current.pointerSize === view.pointerSize &&
+        current.displays === view.displays &&
+        current.shownDisplay === view.shownDisplay
       )
         return state
       return { sessions: { ...state.sessions, [tabId]: view } }

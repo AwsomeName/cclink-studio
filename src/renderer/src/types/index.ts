@@ -167,6 +167,8 @@ export interface Tab {
   desktopIdentity?: { shortName?: string; color?: TabIdentityColor }
   /** Remote desktop scaling, persisted per Tab. Fullscreen is session-only and never persisted. */
   desktopView?: 'fit' | 'original'
+  /** Which display of a multi-display Mac to show; by role, as display ids are not stable. */
+  desktopDisplay?: 'all' | { main: boolean; rank: number }
   /** Local presentation preference, persisted by the existing Tab owner. */
   workbenchLayout?: 'standard' | 'focus'
   editorPresentation?: 'markdown' | 'source'

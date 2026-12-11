@@ -8,6 +8,8 @@ declare module '@novnc/novnc' {
     scaleViewport: boolean
     readonly capabilities: { appleImageClipboard?: boolean }
     armAppleCopy(sequence: number): void
+    /** Apple Screen Sharing only: show one display, or all combined for null. */
+    selectAppleDisplay(displayId: number | null): boolean
     sendKey(keysym: number, code: string, down?: boolean): void
     viewOnly: boolean
     showDotCursor: boolean

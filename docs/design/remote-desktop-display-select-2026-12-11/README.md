@@ -1,6 +1,6 @@
 # 远程桌面选择显示器：协议验证记录（2026-12-11）
 
-> 状态：协议验证通过；尚未出设计图、尚未进入正式实现。`spike.diff` 是验证用探针，含开发版专用全局入口，不能原样合入。
+> 状态：协议验证通过，已正式实现（见 [product-logic.md](product-logic.md)）。`spike.diff` 是当时的验证探针，仅作记录。
 
 ## 用户问题
 
@@ -15,7 +15,7 @@
 
 | 验证项 | 结果 |
 | --- | --- |
-| 获取显示器列表 | 通过。必须先发 ViewerInfo（0x21），并在编码列表中请求伪编码 1105（DisplayInfo2）。只请求 1105 不发 ViewerInfo 时，Mac 不会上报。 |
+| 获取显示器列表 | 通过。三个条件缺一不可：先发 ViewerInfo（0x21），且编码列表里同时请求旧版 DisplayInfo（1101）和 DisplayInfo2（1105）。实测只请求 1105 时，不论发不发 ViewerInfo，Mac 都不会上报。 |
 | 切到单块屏 | 通过。SetDisplay（0x0d）带 displayId：外接屏画面变为 3840×2160，内建屏变为 2880×1800。 |
 | 切回全部 | 通过。SetDisplay 带合并标志：画面恢复为 6720×2160。 |
 | 切屏后画面 | 必须在 DesktopSize 之后发一次非增量 FramebufferUpdateRequest，否则会残留旧拼接画面。 |
@@ -27,7 +27,8 @@
 
 来源：开源项目 [noVNC-ARD](https://github.com/peetinc/noVNC-ARD)（MPL-2.0）的 `ard/display-info.js`，本次在真机上逐项验证。
 
-- **ViewerInfo（客户端，0x21，66 字节）**：`[0x21][pad][u16 62][u16 appClass=1][u32 appId=2][3×u32 appVersion][3×u32 osVersion][32 B 命令位图]`。
+- **ViewerInfo（客户端，0x21，66 字节）**：`[0x21][pad][u16 62][u16 appClass=1][u32 appId=2][3×u32 appVersion][3×u32 osVersion][32 B 命令位图]`。命令位图按高位在前排列；正式实现只声明我们能处理的命令：0、2、3、20、21、31、81。声明了处理不了的服务端命令，Mac 一旦发来就会导致会话失败。
+- **DisplayInfo（服务端，伪编码 1101）**：`[u16 w][u16 h][u16 count][u16 flags][每块屏 28 B]`。正式实现只读取尺寸，其余字节跳过。
 - **DisplayInfo2（服务端）**：有两种形式，一种是夹在画面更新里的伪编码 1105 矩形，另一种是单独的服务端消息 0x51。负载前有 u16 长度，之后是：
   - 20 字节头：`[u16 version][u16][u16][u16 width][u16 height][u32 当前 displayId，0xFFFFFFFF 表示全部][u32 flags][u16 count]`；
   - 每块屏 56 字节：`[f64 backingScale][f64 scale][u32 id][i16 桌面位置 top,left,bottom,right][i16 拼接画面位置 top,left,bottom,right][u32 flags，bit0 表示主屏][16 B 像素格式]`。
