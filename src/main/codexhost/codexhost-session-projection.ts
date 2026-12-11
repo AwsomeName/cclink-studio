@@ -171,6 +171,17 @@ function turnState(
   return 'unknown'
 }
 
+/**
+ * For runtimes that read images from a file, CodexHost wraps the user's words in a file list
+ * ("# Files mentioned by the user: … ## My request: …"); show only the words the user typed.
+ */
+function userRequest(value: string): string {
+  if (!value.startsWith('# Files mentioned by the user:')) return value
+  const marker = '\n## My request:\n'
+  const at = value.lastIndexOf(marker)
+  return at < 0 ? value : value.slice(at + marker.length)
+}
+
 function projectItem(item: Record<string, unknown>): CodexHostItemView | null {
   const id = text(item['id']) ?? ''
   switch (item['type']) {
@@ -181,7 +192,17 @@ function projectItem(item: Record<string, unknown>): CodexHostItemView | null {
         .filter((part) => part['type'] === 'text' && typeof part['text'] === 'string')
         .map((part) => part['text'] as string)
         .join('\n')
-      return { kind: 'user', id, text: clip(value) }
+      // Image bytes stay on the Host; the view only says how many were sent.
+      const images = content.filter((part) => {
+        const type = record(part)['type']
+        return type === 'image' || type === 'localImage'
+      }).length
+      return {
+        kind: 'user',
+        id,
+        text: clip(images ? userRequest(value) : value),
+        ...(images ? { images } : {}),
+      }
     }
     case 'agentMessage':
       return typeof item['text'] === 'string' && item['text'].trim()

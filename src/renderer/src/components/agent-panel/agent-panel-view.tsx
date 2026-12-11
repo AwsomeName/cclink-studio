@@ -293,6 +293,8 @@ export interface AgentPanelComposerModel {
         selector?: AgentPanelSelect
         action?: AgentPanelActivityAction
         hint: string
+        /** Shown only when the runtime accepts images; files go through the panel's own import. */
+        addImages?: { disabled?: boolean; onAdd(files: File[]): void }
       }
     | {
         kind: 'local'
@@ -1426,9 +1428,37 @@ export function ActionBar({
   }
 
   if (model.actionBar.kind === 'simple') {
+    const addImages = model.actionBar.addImages
     return (
       <div className="agent-composer-toolbar" data-agent-landmark="action-bar">
         <div className="agent-composer-tools">
+          {addImages && (
+            <>
+              <input
+                ref={remoteImageInputRef}
+                type="file"
+                accept={AGENT_IMAGE_ACCEPT}
+                multiple
+                hidden
+                onChange={(event) => {
+                  const files = Array.from(event.target.files ?? [])
+                  event.target.value = ''
+                  if (files.length > 0) addImages.onAdd(files)
+                }}
+              />
+              <button
+                type="button"
+                className="agent-composer-icon-btn"
+                data-agent-action="addImages"
+                disabled={addImages.disabled}
+                title="添加图片（也可粘贴或拖入）"
+                aria-label="添加图片"
+                onClick={() => remoteImageInputRef.current?.click()}
+              >
+                <IconPlus size={16} />
+              </button>
+            </>
+          )}
           {model.actionBar.selector && <PanelSelect model={model.actionBar.selector} />}
           {model.actionBar.action && (
             <button
