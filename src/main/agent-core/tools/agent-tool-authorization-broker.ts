@@ -332,17 +332,16 @@ export class AgentToolAuthorizationBroker {
             }
           : {}
       if (owner.deny) return { behavior: 'deny', reason: owner.deny }
-      // ADR 0041 changes the ordinary deletion floor only for a worker with an exact
-      // in-agreement target, full level and Studio auto. Product guards still apply.
+      // ADR 0055: a full-access Bot (main chat and workers) ignores the Studio mode and the
+      // deletion/script floors for commands. Confirmations a tool declares for its own
+      // external effect (for example a site submission) still apply, as do the ADR 0041
+      // hard floors handled above and in ownerToolPlan.
       const mode = this.currentMode()
-      const fullAutoWorker = !!authority.affairId && authority.level === 'full' && mode === 'auto'
+      const command = toolName === 'Bash' || toolName === 'owner_command'
+      const fullAccess = authority.level === 'full' && !authority.memoryOnly
       const workerAuto =
-        fullAutoWorker &&
-        owner.summary &&
-        deleteKillReasonFor(toolName, params) !== null &&
-        (toolName === 'Bash' || toolName === 'owner_command') &&
-        !executionPolicy?.requireConfirmation
-      const studioAsks = mode === 'strict' || (mode === 'categorized' && !read)
+        fullAccess && (command || !executionPolicy?.requireConfirmation) && !owner.confirm
+      const studioAsks = !fullAccess && (mode === 'strict' || (mode === 'categorized' && !read))
       const levelAsks =
         authority.level === 'ask' ||
         authority.level === 'delegate' ||
@@ -350,7 +349,7 @@ export class AgentToolAuthorizationBroker {
       const reason =
         (afterExternalRead() ? '本次运行已接触外来内容，后续写入和命令须逐项确认' : undefined) ??
         owner.confirm ??
-        (owner.interpreter && !fullAutoWorker ? '本次会话运行脚本需要逐次确认' : undefined) ??
+        (owner.interpreter && !fullAccess ? '本次会话运行脚本需要逐次确认' : undefined) ??
         (levelAsks ? 'Bot 权限级别要求你逐次确认' : undefined)
       if (studioAsks || (!plan.allowed && !workerAuto) || reason) {
         const approved = await this.permissionController.requestConfirmation({
@@ -395,7 +394,7 @@ export class AgentToolAuthorizationBroker {
           authority.ownerId +
           ' · full · ' +
           (owner.summary ?? toolName) +
-          ' · 约定范围及 Studio 模式允许自动执行 · 外来内容：' +
+          ' · 完全访问自动执行 · 外来内容：' +
           evidence
         if (!host.audit) throw Error('缺少自动放行审计')
         await host.audit(authority, text)

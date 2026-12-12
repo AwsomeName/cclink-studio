@@ -51,11 +51,12 @@ async function commandPlan(
 ): Promise<OwnerToolPlan> {
   // Only unambiguous literal commands qualify for unattended execution. Quoting, shell
   // operators, expansion and directory changes can change how later operands are resolved.
-  if (params.dangerouslyDisableSandbox || params.run_in_background)
+  const full = auth.level === 'full'
+  if (params.run_in_background || (params.dangerouslyDisableSandbox && !full))
     return { deny: 'Bot 命令不能申请取消沙箱或脱离当前运行' }
   const command = params.command
   if (typeof command !== 'string' || !command.trim())
-    return { confirm: externalReason, mayReadExternal: true }
+    return full ? { deny: '命令为空' } : { confirm: externalReason, mayReadExternal: true }
   // Accept whole quoted literal operands (project names often contain spaces). Any other
   // shell syntax stays on the human path; never normalize away a traversal through a link.
   const literals = command.trim().match(/'[^']*'|"[^"]*"|[^ '"\t\r\n]+/gu) ?? []
@@ -90,6 +91,17 @@ async function commandPlan(
     if (!containsPath(auth.cwd, path) || !auth.writable.some((root) => containsPath(root, path)))
       outside = true
   }
+  // ADR 0055: a full-access Bot runs any command like the user's own terminal. Literal
+  // protected targets were refused above; nothing else asks per command.
+  if (full)
+    return {
+      summary: command.trim().replace(/\s+/g, ' ').slice(0, 120),
+      mayReadExternal: !(
+        simple &&
+        !outside &&
+        ['rm', 'rmdir', 'mkdir', 'touch', 'pwd'].includes(program)
+      ),
+    }
   if (
     process.platform === 'win32' ||
     outside ||
@@ -144,6 +156,11 @@ export async function ownerToolPlan(
       return { deny: '交办目录外的项目子目录请使用绝对路径' }
     return { summary, ...(auth.affairId && root !== auth.cwd ? { editorRoot: root } : {}) }
   }
+  const inProject = targets.every((p) => containsPath(auth.project, p))
+  // ADR 0055: full access writes anywhere in the project without asking. FileService still
+  // enforces the project boundary; writes outside the project keep the one-shot decision.
+  if (auth.level === 'full' && inProject && paths.every((p) => isAbsolute(p)))
+    return { summary, ...(auth.affairId ? { editorRoot: auth.project } : {}) }
   // Outside the agreement, a one-shot user decision can admit project files. FileService
   // continues to enforce the project boundary even after the user approves.
   return {
