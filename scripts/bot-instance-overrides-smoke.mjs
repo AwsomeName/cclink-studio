@@ -132,7 +132,8 @@ try {
       const api = window.cclinkStudio
       const p = (await api.ownerProfiles.list()).items.find((p) => p.id === botId)
       const before = await api.ownerDirectories.get(draftId)
-      const { directory: _directory, ...draft } = before
+      const draft = { ...before }
+      delete draft.directory
       const next = await api.ownerDirectories.save(
         {
           ...draft,
