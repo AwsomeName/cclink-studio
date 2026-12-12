@@ -362,6 +362,19 @@ export function resolveAgentComposerKeyDecision(input: {
   return 'none'
 }
 
+const messageRevisionCache = new WeakMap<AgentMessage, string>()
+
+/** 消息对象不可变：未变化的历史消息复用缓存，每帧只重算正在流式输出的那一条。 */
+function cachedMessageRevision(message: AgentMessage): string {
+  if (message.isStreaming) return agentPanelMessageRevision(message)
+  let revision = messageRevisionCache.get(message)
+  if (revision === undefined) {
+    revision = agentPanelMessageRevision(message)
+    messageRevisionCache.set(message, revision)
+  }
+  return revision
+}
+
 export function agentPanelMessageRevision(message: AgentMessage): string {
   const contentRevision = message.content
     .map((block) => {
@@ -406,7 +419,7 @@ export function AgentPanelView({ model }: { model: AgentPanelViewModel }): React
   const timelineRevision = timeline
     .map((item) =>
       item.kind === 'message'
-        ? agentPanelMessageRevision(item.message)
+        ? cachedMessageRevision(item.message)
         : item.kind === 'question'
           ? `${item.id}:${item.question.title}:${item.question.questions.map((question) => question.question).join(',')}:${item.question.submitting ? 'submitting' : ''}:${item.question.answered}:${item.question.status}:${item.question.resolution}:${item.question.error ?? ''}`
           : `${item.id}:${item.label}:${item.detail ?? ''}`,

@@ -487,38 +487,96 @@ export function applyAgentRunStatusToStore(
   }
 }
 
+/** 两次写入会话 store 之间的最短间隔；约 30 次/秒，肉眼看不出流式变慢。 */
+export const AGENT_STREAM_FLUSH_MS = 32
+
+export interface AgentStreamEventBatcher<Event> {
+  push: (event: Event) => void
+  /** 立即应用已排队的事件；完成、失败、确认等事件先调用它，保证与流式事件的先后顺序。 */
+  flush: () => void
+  dispose: () => void
+}
+
+/**
+ * Claude 流式输出每秒可达上百个事件。逐条写入 store 会让界面逐条同步重渲染整个会话，
+ * 渲染一旦慢于事件到达速度就无限积压（真实诊断：4.9 万条事件让界面卡死 25 分钟）。
+ * 这里把同一时间片内的事件排队，按原顺序在一个任务里全部应用，React 只渲染一次。
+ */
+export function createAgentStreamEventBatcher<Event>(
+  apply: (event: Event) => void,
+  schedule: (flush: () => void) => () => void = (flush) => {
+    const timer = setTimeout(flush, AGENT_STREAM_FLUSH_MS)
+    return () => clearTimeout(timer)
+  },
+): AgentStreamEventBatcher<Event> {
+  let queue: Event[] = []
+  let cancelScheduled: (() => void) | null = null
+  const flush = (): void => {
+    cancelScheduled?.()
+    cancelScheduled = null
+    const events = queue
+    queue = []
+    for (const event of events) {
+      try {
+        apply(event)
+      } catch (error) {
+        console.error('[AgentStream] 流式事件处理失败', error)
+      }
+    }
+  }
+  return {
+    push: (event) => {
+      queue.push(event)
+      cancelScheduled ??= schedule(flush)
+    },
+    flush,
+    dispose: () => {
+      cancelScheduled?.()
+      cancelScheduled = null
+      queue = []
+    },
+  }
+}
+
 /** 全局订阅 Agent 后端事件，并写入会话 store。 */
 export function useAgentStreamEvents(): void {
   useEffect(() => {
-    const offStream = window.cclinkStudio.agent.onStreamEvent((event) => {
+    const stream = createAgentStreamEventBatcher<AgentStreamEventPayload>((event) => {
       handleCadModificationStreamEvent(event)
       applyAgentStreamEventToStore(event)
     })
+    const offStream = window.cclinkStudio.agent.onStreamEvent((event) => stream.push(event))
 
     const offComplete = window.cclinkStudio.agent.onComplete((result) => {
+      stream.flush()
       applyAgentCompleteToStore(result)
     })
 
     const offError = window.cclinkStudio.agent.onError((error) => {
+      stream.flush()
       applyAgentErrorToStore(error)
     })
 
     const offRunStatus = window.cclinkStudio.agent.onRunStatus((record) => {
+      stream.flush()
       applyAgentRunStatusToStore(record)
     })
 
     const offExternalRun = window.cclinkStudio.agent.onExternalRun((event) => {
+      stream.flush()
       applyAgentExternalRunToStore(event)
     })
 
     const offConfirmation = window.cclinkStudio.agent.onRequestConfirmation(
       (request: ToolConfirmationRequest) => {
+        stream.flush()
         useAgentStore.getState().addPendingConfirmation(request)
       },
     )
 
     // 权限模式切换等原因撤销等待中确认时，同步移除确认卡（工具已按拒绝结束，不会执行）。
     const offInvalidated = window.cclinkStudio.agent.onConfirmationsInvalidated((event) => {
+      stream.flush()
       const store = useAgentStore.getState()
       for (const id of event.ids) store.removePendingConfirmation(id)
     })
@@ -538,6 +596,8 @@ export function useAgentStreamEvents(): void {
 
     return () => {
       offStream()
+      stream.flush()
+      stream.dispose()
       offComplete()
       offError()
       offRunStatus()

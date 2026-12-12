@@ -7,6 +7,7 @@ import {
   applyAgentExternalRunToStore,
   applyAgentRunStatusToStore,
   applyAgentStreamEventToStore,
+  createAgentStreamEventBatcher,
 } from './use-agent-stream-events'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -765,5 +766,92 @@ describe('applyAgentExternalRunToStore', () => {
     const conversation = useAgentStore.getState().conversations['owner-desk-run']
     expect(conversation.messages.at(-1)?.rawText).toContain('Bot 发起的运行没有开始')
     expect(conversation.activeRunId).toBeNull()
+  })
+})
+
+describe('createAgentStreamEventBatcher', () => {
+  function manualSchedule() {
+    const pending: Array<() => void> = []
+    let scheduled = 0
+    return {
+      schedule: (flush: () => void) => {
+        scheduled += 1
+        pending.push(flush)
+        return () => {
+          const index = pending.indexOf(flush)
+          if (index >= 0) pending.splice(index, 1)
+        }
+      },
+      run: () => pending.splice(0).forEach((flush) => flush()),
+      get scheduled() {
+        return scheduled
+      },
+    }
+  }
+
+  it('同一时间片的事件只排一次调度，并按原顺序一次应用', () => {
+    const applied: number[] = []
+    const timer = manualSchedule()
+    const batcher = createAgentStreamEventBatcher<number>(
+      (event) => applied.push(event),
+      timer.schedule,
+    )
+    for (let i = 0; i < 500; i += 1) batcher.push(i)
+    expect(applied).toEqual([])
+    expect(timer.scheduled).toBe(1)
+    timer.run()
+    expect(applied).toEqual(Array.from({ length: 500 }, (_, i) => i))
+    batcher.push(500)
+    expect(timer.scheduled).toBe(2)
+  })
+
+  it('完成等事件前手动 flush，保证排队的流式事件先落地且不会重复应用', () => {
+    const applied: string[] = []
+    const timer = manualSchedule()
+    const batcher = createAgentStreamEventBatcher<string>(
+      (event) => applied.push(event),
+      timer.schedule,
+    )
+    batcher.push('delta-1')
+    batcher.push('delta-2')
+    batcher.flush()
+    applied.push('complete')
+    timer.run()
+    expect(applied).toEqual(['delta-1', 'delta-2', 'complete'])
+  })
+
+  it('单个事件处理失败不影响同批其余事件', () => {
+    const applied: number[] = []
+    const timer = manualSchedule()
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const batcher = createAgentStreamEventBatcher<number>((event) => {
+      if (event === 2) throw new Error('bad event')
+      applied.push(event)
+    }, timer.schedule)
+    ;[1, 2, 3].forEach((event) => batcher.push(event))
+    timer.run()
+    expect(applied).toEqual([1, 3])
+    expect(error).toHaveBeenCalledOnce()
+  })
+
+  it('一批流式 token 写入后会话正文完整', () => {
+    useAgentStore.getState().startStreamingMessage('m-batch')
+    const timer = manualSchedule()
+    const batcher = createAgentStreamEventBatcher<
+      Parameters<typeof applyAgentStreamEventToStore>[0]
+    >((event) => applyAgentStreamEventToStore(event), timer.schedule)
+    batcher.push({
+      type: 'stream_event',
+      event: { type: 'content_block_start', content_block: { type: 'text', text: '' } },
+    })
+    for (const text of ['你', '好', '，', '世界']) {
+      batcher.push({
+        type: 'stream_event',
+        event: { type: 'content_block_delta', delta: { type: 'text_delta', text } },
+      })
+    }
+    timer.run()
+    const messages = useAgentStore.getState().messages
+    expect(messages[messages.length - 1]?.content).toEqual([{ type: 'text', text: '你好，世界' }])
   })
 })

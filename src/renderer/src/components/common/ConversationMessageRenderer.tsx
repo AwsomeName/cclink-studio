@@ -308,16 +308,7 @@ export function buildContentRenderUnits(blocks: ContentBlock[]): ContentRenderUn
   return units
 }
 
-function ContentRenderUnitRenderer({
-  unit,
-  isStreaming,
-  renderMarkdown,
-  workspaceKey,
-  onOpenFilePath,
-  commandContext,
-  partLinkEnv,
-  partLinkBudget,
-}: {
+type ContentRenderUnitProps = {
   unit: ContentRenderUnit
   isStreaming: boolean
   workspaceKey?: string | null
@@ -326,7 +317,58 @@ function ContentRenderUnitRenderer({
   commandContext?: ConversationCodeCommandContext
   partLinkEnv?: ConversationAltiumPartEnv
   partLinkBudget?: { remaining: number }
-}): React.ReactElement {
+}
+
+function sameContentRenderUnit(previous: ContentRenderUnit, next: ContentRenderUnit): boolean {
+  if (previous.type === 'block') return next.type === 'block' && previous.block === next.block
+  if (next.type === 'block' || next.type !== previous.type) return false
+  if (previous.blocks.length !== next.blocks.length) return false
+  return previous.blocks.every((block, index) => block === next.blocks[index])
+}
+
+function sameCommandContext(
+  previous: ConversationCodeCommandContext | undefined,
+  next: ConversationCodeCommandContext | undefined,
+): boolean {
+  if (!previous || !next) return previous === next
+  return (
+    previous.conversationId === next.conversationId &&
+    previous.messageId === next.messageId &&
+    previous.contentIndex === next.contentIndex &&
+    previous.workspaceKey === next.workspaceKey &&
+    previous.isStreaming === next.isStreaming
+  )
+}
+
+/**
+ * 流式输出时消息每来一个 token 都会重渲染；块对象没变的单元（已完成的思考、工具组、正文）
+ * 直接复用上次结果，只重算正在增长的那一块。器件链接共享整条消息的预算，启用时不跳过。
+ */
+function sameContentRenderUnitProps(
+  previous: ContentRenderUnitProps,
+  next: ContentRenderUnitProps,
+): boolean {
+  if (previous.partLinkEnv || next.partLinkEnv) return false
+  return (
+    sameContentRenderUnit(previous.unit, next.unit) &&
+    previous.isStreaming === next.isStreaming &&
+    previous.renderMarkdown === next.renderMarkdown &&
+    previous.workspaceKey === next.workspaceKey &&
+    previous.onOpenFilePath === next.onOpenFilePath &&
+    sameCommandContext(previous.commandContext, next.commandContext)
+  )
+}
+
+const ContentRenderUnitRenderer = memo(function ContentRenderUnitRenderer({
+  unit,
+  isStreaming,
+  renderMarkdown,
+  workspaceKey,
+  onOpenFilePath,
+  commandContext,
+  partLinkEnv,
+  partLinkBudget,
+}: ContentRenderUnitProps): React.ReactElement {
   if (unit.type === 'tool_group') {
     return <ToolExecutionGroup blocks={unit.blocks} isStreaming={isStreaming} />
   }
@@ -345,7 +387,7 @@ function ContentRenderUnitRenderer({
       partLinkBudget={partLinkBudget}
     />
   )
-}
+}, sameContentRenderUnitProps)
 
 export function ContentBlockRenderer({
   block,
@@ -447,8 +489,8 @@ export function ContentBlockRenderer({
 }
 
 function ThinkingGroup({ blocks }: { blocks: ThinkingContentBlock[] }): React.ReactElement {
-  const joined = blocks.map((block) => block.thinking).join('\n\n')
-  const preview = previewText(markdownPreviewText(joined), 72) || '查看推理摘要'
+  const preview =
+    previewText(markdownPreviewText(thinkingPreviewSource(blocks)), 72) || '查看推理摘要'
 
   return (
     <details className="content-thinking content-thinking-group">
@@ -469,6 +511,16 @@ function ThinkingGroup({ blocks }: { blocks: ThinkingContentBlock[] }): React.Re
       </div>
     </details>
   )
+}
+
+/** 只拼接预览需要的开头部分，长思考不必每次渲染都整段 join。 */
+function thinkingPreviewSource(blocks: ThinkingContentBlock[]): string {
+  let source = ''
+  for (const block of blocks) {
+    source = source ? `${source}\n\n${block.thinking}` : block.thinking
+    if (source.length >= 1_000) break
+  }
+  return source
 }
 
 export function getToolExecutionSummary(blocks: ToolContentBlock[]): {
