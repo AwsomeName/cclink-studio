@@ -11,7 +11,12 @@ import {
   type BoardUpdateSummary,
 } from '../../shared/eda/kicad-board-update'
 import { parseKicadBoard } from '../../shared/eda/kicad-pcb'
-import { applyBoardEdits, blankBoard, type BoardEditOp } from '../../shared/eda/kicad-pcb-edit'
+import {
+  applyBoardEdits,
+  blankBoard,
+  zoneFillsFrom,
+  type BoardEditOp,
+} from '../../shared/eda/kicad-pcb-edit'
 import { parseKicadSchematic } from '../../shared/eda/kicad-schematic'
 import { blankSchematic } from '../../shared/eda/kicad-schematic-create'
 import { applySchematicEdits, type SchematicEditOp } from '../../shared/eda/kicad-schematic-edit'
@@ -36,6 +41,9 @@ const BOARD_OPS = new Set([
   'delete_board_items',
   'add_board_outline',
   'update_board',
+  'add_route',
+  'add_zone',
+  'set_zone_fills',
 ])
 
 export type DocumentKind = 'schematic' | 'board'
@@ -83,6 +91,12 @@ export interface SchematicKicad {
   ercSchematic(sourcePath: string, text: string): Promise<KicadErcResult>
   checkBoard?(sourcePath: string, text: string): Promise<KicadCheckResult>
   drcBoard?(sourcePath: string, text: string): Promise<KicadDrcResult>
+  refillZones?(
+    sourcePath: string,
+    text: string,
+  ): Promise<
+    { status: 'ok'; text: string } | { status: 'missing' } | { status: 'failed'; message: string }
+  >
   exportNetlist?(
     schematicPath: string,
   ): Promise<
@@ -170,6 +184,27 @@ export class SchematicDocumentService {
       ? this.toSnapshot(document)
       : this.edit(document.path, [{ op: 'update_board', plan: result.plan }], origin).snapshot
     return { snapshot, summary: result.summary }
+  }
+
+  /** KiCad fills every zone of the open board; only the zones are taken back, as one edit. */
+  async fillZones(
+    path: string,
+    origin: 'user' | 'agent',
+  ): Promise<{ snapshot: SchematicDocumentSnapshot; zones: number }> {
+    const document = this.require(path)
+    if (document.kind !== 'board') throw new SchematicDocumentError('只有电路板可以填充覆铜')
+    if (!this.kicad.refillZones) throw new SchematicDocumentError('填充覆铜需要 KiCad')
+    const result = await this.kicad.refillZones(document.path, document.text)
+    if (result.status === 'missing') {
+      throw new SchematicDocumentError('KICAD_MISSING: 覆铜由 KiCad 在后台计算填充，请先安装 KiCad')
+    }
+    if (result.status === 'failed')
+      throw new SchematicDocumentError(`KiCad 填充覆铜失败：${result.message}`)
+    const zones = zoneFillsFrom(result.text)
+    const snapshot = zones.length
+      ? this.edit(document.path, [{ op: 'set_zone_fills', zones }], origin).snapshot
+      : this.toSnapshot(document)
+    return { snapshot, zones: zones.length }
   }
 
   async drc(path: string): Promise<SchematicDrcResult> {

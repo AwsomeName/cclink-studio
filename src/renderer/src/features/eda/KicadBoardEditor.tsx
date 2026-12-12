@@ -18,6 +18,8 @@ import type { Point } from '@shared/eda/kicad-schematic'
 import { ExternalToolCard } from '../../components/external-tools/ExternalToolCard'
 import { wheelZoomFactor } from '../../components/workbench/altium-zoom'
 import { BoardItemView } from './BoardPrimitives'
+import { useBoardRouting, type RouteSettings } from './use-board-routing'
+import { insidePolygon } from '@shared/eda/kicad-pcb-connectivity'
 import { registerSchematicSurface } from './schematic-surface'
 import { useKicadDocument } from './use-kicad-document'
 import './kicad-schematic-editor.css'
@@ -135,11 +137,70 @@ export function KicadBoardEditor({
   })
   const [search, setSearch] = useState({ open: false, query: '' })
   const [exporting, setExporting] = useState<string | null>(null)
+  const [routeSettings, setRouteSettings] = useState<RouteSettings>({
+    layer: 'F.Cu',
+    width: 0.25,
+    viaSize: 0.6,
+    viaDrill: 0.3,
+  })
+  const [zoneForm, setZoneForm] = useState<{ open: boolean; net: string; layer: string }>({
+    open: false,
+    net: 'GND',
+    layer: 'B.Cu',
+  })
+  const [filling, setFilling] = useState(false)
   const canvasRef = useRef<HTMLDivElement>(null)
   const rootRef = useRef<HTMLDivElement>(null)
 
   const parsed = useMemo(() => (snapshot ? parse(snapshot.text) : null), [snapshot?.text])
   const model = parsed && 'board' in parsed ? parsed : null
+
+  const routing = useBoardRouting({
+    board: model?.board ?? null,
+    scale: view?.scale ?? 1,
+    settings: routeSettings,
+    edit: doc.edit,
+    notify: (message) => doc.fail(new Error(message)),
+  })
+
+  const fillZones = async (): Promise<void> => {
+    if (!snapshot) return
+    setFilling(true)
+    try {
+      const result = await eda.fillBoardZones(snapshot.path)
+      doc.accept(result.snapshot)
+    } catch (error) {
+      doc.fail(error)
+    } finally {
+      setFilling(false)
+    }
+  }
+
+  /** A copper zone over the whole outline (inset 0.5 mm), filled by KiCad right away. */
+  const addZone = async (): Promise<void> => {
+    if (!model || !snapshot) return
+    const outline = boardBounds(model.board)
+    if (!outline) {
+      doc.fail(new Error('先画板框，覆铜按板框范围铺'))
+      return
+    }
+    setZoneForm({ ...zoneForm, open: false })
+    const inset = 0.5
+    await doc.edit([
+      {
+        op: 'add_zone',
+        net: zoneForm.net,
+        layer: zoneForm.layer,
+        outline: [
+          { x: outline.minX + inset, y: outline.minY + inset },
+          { x: outline.maxX - inset, y: outline.minY + inset },
+          { x: outline.maxX - inset, y: outline.maxY - inset },
+          { x: outline.minX + inset, y: outline.maxY - inset },
+        ],
+      },
+    ])
+    await fillZones()
+  }
 
   const review = useMemo(() => {
     if (!snapshot?.review || !model) return null
@@ -431,7 +492,14 @@ export function KicadBoardEditor({
       const area = (maxX - minX) * (maxY - minY) + (item.kind === 'footprint' ? 0 : 1e6)
       if (!best || area < best.area) best = { item, area }
     }
-    return best?.item ?? null
+    if (best) return best.item
+    // Zones last: click inside a zone's outline to select it (e.g. to delete it).
+    for (const zone of model.board.zones) {
+      if (zone.outline.length >= 3 && insidePolygon(point, zone.outline)) {
+        return model.byUuid.get(zone.uuid) ?? null
+      }
+    }
+    return null
   }
 
   const onPointerDown = (event: React.PointerEvent): void => {
@@ -443,6 +511,7 @@ export function KicadBoardEditor({
       return
     }
     if (event.button !== 0) return
+    if (routing.onPointerDown(toBoard(event.clientX, event.clientY), event.detail >= 2)) return
     const target = hit(toBoard(event.clientX, event.clientY))
     if (!target) {
       setSelection([])
@@ -473,6 +542,7 @@ export function KicadBoardEditor({
   }
 
   const onPointerMove = (event: React.PointerEvent): void => {
+    routing.onPointerMove(toBoard(event.clientX, event.clientY))
     if (!drag || !view) return
     const dx = event.clientX - drag.startX
     const dy = event.clientY - drag.startY
@@ -506,7 +576,15 @@ export function KicadBoardEditor({
       return
     }
     if (mod) return
+    if (routing.onKey(event.key)) {
+      event.preventDefault()
+      return
+    }
     switch (event.key) {
+      case 'x':
+      case 'X':
+        routing.start()
+        break
       case 'r':
       case 'R':
         rotate()
@@ -603,6 +681,56 @@ export function KicadBoardEditor({
           title="画矩形板框（Edge.Cuts）"
         >
           ▭ 板框
+        </button>
+        <span className="sch-sep" />
+        <button
+          type="button"
+          className={routing.active ? 'on' : ''}
+          onClick={() => (routing.active ? routing.stop() : routing.start())}
+          title="布线（X）：从焊盘开始，V 打过孔换层"
+        >
+          ╱ 布线 <kbd>X</kbd>
+        </button>
+        <select
+          className="pcb-select"
+          value={routeSettings.layer}
+          onChange={(event) => setRouteSettings({ ...routeSettings, layer: event.target.value })}
+          title="布线层"
+          aria-label="布线层"
+        >
+          {(model?.board.layers.filter((layer) => layer.name.endsWith('.Cu')) ?? []).map(
+            (layer) => (
+              <option key={layer.name} value={layer.name}>
+                {layer.label === layer.name ? layer.name : `${layer.label}（${layer.name}）`}
+              </option>
+            ),
+          )}
+        </select>
+        <input
+          className="pcb-input"
+          value={routeSettings.width}
+          onChange={(event) => {
+            const width = Number(event.target.value)
+            if (width > 0 && width <= 20) setRouteSettings({ ...routeSettings, width })
+          }}
+          title="线宽 mm"
+          aria-label="线宽"
+        />
+        <button
+          type="button"
+          className={zoneForm.open ? 'on' : ''}
+          onClick={() => setZoneForm({ ...zoneForm, open: !zoneForm.open })}
+          title="按板框铺铜，由 KiCad 计算填充"
+        >
+          ▦ 铺铜
+        </button>
+        <button
+          type="button"
+          onClick={() => void fillZones()}
+          disabled={filling}
+          title="移动器件或改走线后重新填充覆铜（KiCad 计算）"
+        >
+          {filling ? '填充中…' : '填充覆铜'}
         </button>
         <span className="sch-sep" />
         <button
@@ -726,6 +854,50 @@ export function KicadBoardEditor({
           mm
           <button type="submit">添加板框</button>
           <button type="button" onClick={() => setOutlineForm({ ...outlineForm, open: false })}>
+            取消
+          </button>
+        </form>
+      )}
+      {zoneForm.open && (
+        <form
+          className="sch-banner warn"
+          data-testid="zone-form"
+          onSubmit={(event) => {
+            event.preventDefault()
+            void addZone()
+          }}
+        >
+          铺铜网络
+          <select
+            className="pcb-select"
+            value={zoneForm.net}
+            onChange={(event) => setZoneForm({ ...zoneForm, net: event.target.value })}
+            aria-label="铺铜网络"
+          >
+            {(model?.board.nets ?? []).map((net) => (
+              <option key={net} value={net}>
+                {net}
+              </option>
+            ))}
+          </select>
+          层
+          <select
+            className="pcb-select"
+            value={zoneForm.layer}
+            onChange={(event) => setZoneForm({ ...zoneForm, layer: event.target.value })}
+            aria-label="铺铜层"
+          >
+            {(model?.board.layers.filter((layer) => layer.name.endsWith('.Cu')) ?? []).map(
+              (layer) => (
+                <option key={layer.name} value={layer.name}>
+                  {layer.name}
+                </option>
+              ),
+            )}
+          </select>
+          范围：整块板框
+          <button type="submit">铺铜并填充</button>
+          <button type="button" onClick={() => setZoneForm({ ...zoneForm, open: false })}>
             取消
           </button>
         </form>
@@ -867,6 +1039,7 @@ export function KicadBoardEditor({
                     offset={drag.delta}
                   />
                 ))}
+            {routing.overlay}
             {drc.status === 'done' &&
               [...drc.violations, ...drc.unconnected].flatMap((violation, index) =>
                 violation.items
@@ -898,7 +1071,8 @@ export function KicadBoardEditor({
               </button>
             </div>
           )}
-          {!boardBounds(board) && (
+          {routing.hint && <div className="sch-tool-hint">{routing.hint}</div>}
+          {!routing.hint && !boardBounds(board) && (
             <div className="sch-tool-hint">还没有板框：点工具栏“板框”画一个矩形板框</div>
           )}
         </div>
@@ -956,7 +1130,8 @@ export function KicadBoardEditor({
             </>
           ) : (
             <div className="sch-empty">
-              点封装查看和修改；拖动摆放（0.1 mm 格点），R 旋转，F 换面。白色细线是还没连上的飞线。
+              点封装查看和修改；拖动摆放（0.1 mm 格点），R 旋转，F 换面。X 布线（从焊盘开始，V
+              打过孔换层）。白色细线是还没连上的飞线。
               <br />
               绘制和编辑都在 Studio 中完成，KiCad 只在后台做检查、导出和保存校验。
             </div>

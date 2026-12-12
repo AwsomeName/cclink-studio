@@ -515,6 +515,40 @@ export class KicadCli {
     })
   }
 
+  /**
+   * Has KiCad refill every copper zone of `text` (temporary copy, `--refill-zones
+   * --save-board`) and returns the board KiCad wrote; callers take only the zones from it.
+   */
+  async refillZones(
+    sourcePath: string,
+    text: string,
+  ): Promise<
+    { status: 'ok'; text: string } | { status: 'missing' } | { status: 'failed'; message: string }
+  > {
+    const resolved = await this.resolve()
+    if (!resolved || resolved.problem !== null) return { status: 'missing' }
+    const { path: cli } = resolved
+    return this.withStage(sourcePath, async (staged, work) => {
+      await writeFile(staged, text, 'utf8')
+      try {
+        await this.run(cli, [
+          'pcb',
+          'drc',
+          '--refill-zones',
+          '--save-board',
+          '--format',
+          'json',
+          '-o',
+          join(work, 'refill.json'),
+          staged,
+        ])
+        return { status: 'ok', text: await readFile(staged, 'utf8') }
+      } catch (error) {
+        return { status: 'failed', message: kicadMessage(error) }
+      }
+    })
+  }
+
   /** KiCad's netlist of the saved schematic at `schematicPath` (whole hierarchy). */
   async exportNetlist(
     schematicPath: string,

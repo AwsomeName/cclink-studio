@@ -1,4 +1,4 @@
-# KiCad 电路板编辑器（MVP-3：摆放与从原理图更新）
+# KiCad 电路板编辑器（MVP-3 摆放与从原理图更新 + MVP-4 布线与铺铜）
 
 > 决策：[ADR 0054](../decisions/0054-kicad-as-engine-studio-owns-windows.md)（proposed）
 > 产品逻辑与分期：[kicad-native-design-2026-12-12](../design/kicad-native-design-2026-12-12/product-logic.md)
@@ -12,11 +12,13 @@
 - 摆放：点选封装看位号、值、封装名、面、坐标、焊盘 → 网络；拖动移动（0.1 mm 格点）、R 旋转 90°、F 换面、Delete 删除，⌘Z / ⌘⇧Z 撤销重做，⌘F 搜位号或值，位号和值可直接改。
 - ⌘S 保存：KiCad 先在后台读取修改后的文本，能读才写盘；保存后自动跑 DRC，并与原理图做一致性检查，结果列在检查栏（规则、未连接、与原理图不一致），点一条定位到板上。
 - “导出生产文件”：沿用已有导出（Gerber/钻孔 zip、BOM、坐标、DRC 报告），需先保存。
-- Agent：`board_read`（封装、焊盘网络与坐标、板框、飞线）、`board_edit`（移动、旋转、换面、改位号/值、删除、加板框）、`board_update_from_schematic`、`board_create`。改动标在图上等你审阅，不写盘。
+- **布线（MVP-4）**：X 进入布线，从焊盘、走线或过孔开始（沿用它的网络；单面焊盘决定起始层），点击拐点自动走 90°+45°，吸附焊盘中心和走线端点，点到同网络的焊盘或走线端点自动结束；V 在当前点打过孔并换层；Backspace 退回，Enter/双击/Esc 结束。工具栏选布线层和线宽（默认 0.25 mm），过孔 0.6/0.3 mm。走线、过孔、覆铜都可以点选后 Delete 删除。
+- **铺铜（MVP-4）**：“铺铜”选网络和层，按板框（内缩 0.5 mm）建覆铜区域，随即由 KiCad 在后台计算填充（`kicad-cli pcb drc --refill-zones --save-board`，在临时副本上），只把填充后的覆铜节点写回 Studio 的文档；移动器件或改走线后点“填充覆铜”重算。
+- Agent：`board_read`（封装、焊盘网络与坐标、板框、飞线）、`board_edit`（移动、旋转、换面、改位号/值、删除、加板框）、`board_update_from_schematic`、`board_create`、`board_fill_zones`；`board_edit` 还能布线（route：按层给点和过孔）和铺铜（add_zone）。改动标在图上等你审阅，不写盘。
 
 ## 还不能做
 
-走线、过孔、铺铜（MVP-4）；拖动封装时导线跟随；自定义板框形状；对照 KiCad 出图（KiCad 的电路板 SVG 只裁出板子区域，坐标无法与 Studio 画布对齐）；KiCad 9 及更早格式的电路板做“从原理图更新”（需先在 KiCad 10 中打开保存一次，查看和摆放不受影响）。
+布线时实时避让和间距约束（推挤布线）——间距由保存后 KiCad 的 DRC 检查；拖动封装时导线跟随；自定义形状的覆铜区域（只能按板框铺）；差分对、长度匹配；自动布线；自定义板框形状；对照 KiCad 出图（KiCad 的电路板 SVG 只裁出板子区域，坐标无法与 Studio 画布对齐）；KiCad 9 及更早格式的电路板做“从原理图更新”（需先在 KiCad 10 中打开保存一次，查看和摆放不受影响）。
 
 ## 实现
 
@@ -31,6 +33,8 @@
 | 界面 | `features/eda/KicadBoardEditor.tsx`、`use-kicad-document.ts` | 画布、图层、检查栏、审阅条；文档生命周期抽成 `useKicadDocument`（原理图编辑器尚未改用） |
 
 ## 验证
+
+- `src/main/eda/kicad-board-route.test.ts`（设 `KICAD_CLI`）：Studio 布的走线、过孔加 KiCad 填充的 GND 覆铜，KiCad DRC 0 错误、0 未连接、0 处与原理图不一致；填充前 Studio 正确认为 GND 还差一条连接，填充后飞线为 0。
 
 - `src/main/eda/kicad-board-build.test.ts`（设 `KICAD_CLI`）：Studio 画的原理图 → 空白板 + 板框 → 从原理图更新 → KiCad `--schematic-parity` 0 处不一致；飞线数等于 KiCad 未连接数；移动、旋转、换面后仍一致；再次更新无改动；换面两次、旋转四次回到原样。
 - `src/shared/eda/kicad-pcb-parity.test.ts`（设 `KICAD_DEMOS`、`KICAD_CLI`）：KiCad 自带 18 块示例板，11 块飞线数与 KiCad DRC 未连接数完全一致；7 块有登记的小偏差（自定义焊盘、覆铜岛的边缘情况，最多 24 条），偏差变大即失败。权威结果以检查栏里 KiCad 的 DRC 为准。
@@ -47,3 +51,11 @@
 MVP-1（17 项）、MVP-2（8 项）真实应用验收回归通过。
 
 已知限制：85 MB 的大板（jetson 示例）解析约 4 秒、连通约 1.6 秒，界面每次编辑都会重新解析，大板交互会卡顿；常见板（几 MB 以内）在 0.1 秒内。
+
+## 真实应用验收：MVP-4（2026-12-13，KiCad 10.0.8，开发版 Electron）
+
+`node scripts/kicad-board-routing-smoke.mjs [--agent]`：先通过 Studio 自己的 IPC 搭出 ring 小工程（原理图：+3V3 → 1 kΩ R1 → LED D1 → GND，加 100 nF C1；新建电路板、板框、从原理图更新、摆放），然后全部用鼠标键盘在电路板编辑器里完成。7 项通过：
+
+X 布线 R1.2 → D1.2（绕到器件上方，点到目标焊盘自动结束）→ GND 两个焊盘各拉一段线、V 打过孔换到底层 → “铺铜”选 GND / B.Cu，KiCad 填充后 GND 经覆铜连通 → 真实 Agent（本机 Codex）用 `board_read` + `board_edit`（route）在 F.Cu 上用 45° 走线连好 +3V3，再用 `board_fill_zones` 重填覆铜，画布“Agent 改了 2 处 · 未保存”，全部保留 → Studio 飞线 0 → ⌘S“KiCad 10.0.8 校验通过”，DRC“0 错误 · 0 未连接 · 0 与原理图不一致”，KiCad 在副本上独立复核结果相同。
+
+不带 `--agent` 时 +3V3 由鼠标布线，6 项通过。MVP-1（17）、MVP-2（8）、MVP-3（6）回归通过。Agent 运行中有一次 `editor_read`（Markdown 编辑器工具）空参数超时，是 Agent 试错，与电路板工具无关。

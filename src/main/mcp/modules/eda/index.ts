@@ -151,7 +151,7 @@ const EDA_TOOL_DEFINITIONS: ToolDefinition[] = [
   {
     name: 'board_edit',
     description:
-      '修改 KiCad 电路板的摆放：移动封装（move，dx/dy 毫米，或 x/y 给出目标位置）、旋转 90°（rotate）、换面（flip）、改位号或值（set_field）、删除封装（delete）、加矩形板框（add_outline，x/y 左上角，width/height 毫米）。封装用 ref（如 R1）或 uuid 指定。改动进入 Studio 中打开的同一块电路板并高亮，供用户审阅；不会写盘，由用户按 ⌘S 保存（保存前 KiCad 会校验）。不能走线、铺铜。',
+      '修改 KiCad 电路板：移动封装（move，dx/dy 毫米，或 x/y 给出目标位置）、旋转 90°（rotate）、换面（flip）、改位号或值（set_field）、删除（delete：封装用 ref，走线/过孔/覆铜用 uuid）、加矩形板框（add_outline，x/y 左上角，width/height 毫米）、布线（route：net、width（默认 0.25）、segments 按层给点、vias 给过孔点；端点放在焊盘中心，焊盘坐标来自 board_read）、铺铜（add_zone：net、layer，outline 省略则整块板框）。铺铜后用 board_fill_zones 让 KiCad 计算填充。改动进入 Studio 中打开的同一块电路板并高亮，供用户审阅；不会写盘，由用户按 ⌘S 保存（保存后 KiCad 跑 DRC 检查间距与连通）。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -163,7 +163,34 @@ const EDA_TOOL_DEFINITIONS: ToolDefinition[] = [
             properties: {
               op: {
                 type: 'string',
-                enum: ['move', 'rotate', 'flip', 'set_field', 'delete', 'add_outline'],
+                enum: [
+                  'move',
+                  'rotate',
+                  'flip',
+                  'set_field',
+                  'delete',
+                  'add_outline',
+                  'route',
+                  'add_zone',
+                ],
+              },
+              net: { type: 'string', description: 'route / add_zone：网络名（来自 board_read）。' },
+              layer: { type: 'string', description: 'add_zone：铜层，如 B.Cu。' },
+              segments: {
+                type: 'array',
+                description:
+                  'route：按层分段的走线，[{layer: "F.Cu", points: [[x, y], …]}, …]；相邻点之间一段直线，建议 0°/45°/90°。',
+                items: { type: 'object' },
+              },
+              vias: {
+                type: 'array',
+                description: 'route：过孔位置 [[x, y], …]，连通 F.Cu 与 B.Cu。',
+                items: { type: 'array', items: { type: 'number' } },
+              },
+              outline: {
+                type: 'array',
+                description: 'add_zone：覆铜边界 [[x, y], …]；省略时按板框内缩 0.5 mm。',
+                items: { type: 'array', items: { type: 'number' } },
               },
               ref: { type: 'string' },
               uuid: { type: 'string' },
@@ -182,6 +209,19 @@ const EDA_TOOL_DEFINITIONS: ToolDefinition[] = [
         },
       },
       required: ['filePath', 'edits'],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
+  {
+    name: 'board_fill_zones',
+    description:
+      '让 KiCad 在后台计算电路板全部覆铜的填充（移动器件、改走线或新铺铜后都需要重新填充），结果写回 Studio 中打开的电路板并高亮供审阅，不写盘。需要本机 KiCad。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        filePath: { type: 'string', description: '.kicad_pcb 的绝对路径。' },
+      },
+      required: ['filePath'],
     },
     annotations: { readOnlyHint: false, destructiveHint: false },
   },
@@ -303,6 +343,12 @@ export class EdaToolModule implements ToolModule {
           saved: false,
           note: '改动已在 Studio 电路板中高亮，等待用户审阅；用户按 ⌘S 保存。',
         }
+      }
+      case 'board_fill_zones': {
+        const snapshot = await this.documents.attach(filePath, access)
+        const result = await this.documents.fillZones(snapshot.path, 'agent')
+        this.requestOpen(snapshot.path)
+        return { zones: result.zones, saved: false }
       }
       case 'board_update_from_schematic': {
         const snapshot = await this.documents.attach(filePath, access)
@@ -600,6 +646,15 @@ export function translateBoardEdits(text: string, raw: unknown): BoardEditOp[] {
     if (!found) throw new Error(`电路板上没有封装 ${String(edit.ref ?? edit.uuid ?? '')}`)
     return found
   }
+  const knownNet = (value: unknown): string => {
+    const net = typeof value === 'string' ? value : ''
+    if (!net || !board.nets.includes(net)) {
+      throw new Error(
+        `电路板上没有网络 ${net || '（空）'}；可用网络：${board.nets.slice(0, 60).join('、')}`,
+      )
+    }
+    return net
+  }
   const number = (value: unknown, name: string): number => {
     const parsed = Number(value)
     if (!Number.isFinite(parsed) || Math.abs(parsed) > 100_000)
@@ -632,8 +687,65 @@ export function translateBoardEdits(text: string, raw: unknown): BoardEditOp[] {
           throw new Error('set_field 需要 field（Reference/Value）和 value')
         return { op: 'set_footprint_field', uuid: target(edit).uuid, field, value: edit.value }
       }
-      case 'delete':
+      case 'delete': {
+        if (
+          typeof edit.uuid === 'string' &&
+          edit.uuid &&
+          !board.footprints.some((fp) => fp.uuid === edit.uuid)
+        ) {
+          return { op: 'delete_board_items', uuids: [edit.uuid] }
+        }
         return { op: 'delete_board_items', uuids: [target(edit).uuid] }
+      }
+      case 'route': {
+        const net = knownNet(edit.net)
+        const point = (value: unknown): { x: number; y: number } => {
+          const [x, y] = Array.isArray(value) ? value : [NaN, NaN]
+          return { x: number(x, 'x'), y: number(y, 'y') }
+        }
+        if (!Array.isArray(edit.segments) || edit.segments.length === 0) {
+          throw new Error('route 需要 segments: [{layer, points: [[x, y], …]}]')
+        }
+        const runs = edit.segments.map((segment) => {
+          const run = segment as { layer?: unknown; points?: unknown }
+          if (
+            typeof run.layer !== 'string' ||
+            !Array.isArray(run.points) ||
+            run.points.length < 2
+          ) {
+            throw new Error('每段走线需要 layer 和至少两个点')
+          }
+          return { layer: run.layer, points: run.points.map(point) }
+        })
+        const width = edit.width !== undefined ? number(edit.width, 'width') : 0.25
+        const vias = (Array.isArray(edit.vias) ? edit.vias : []).map((at) => ({
+          at: point(at),
+          size: 0.6,
+          drill: 0.3,
+        }))
+        return { op: 'add_route', net, width, runs, vias }
+      }
+      case 'add_zone': {
+        const net = knownNet(edit.net)
+        if (typeof edit.layer !== 'string') throw new Error('add_zone 需要 layer（如 B.Cu）')
+        let outline: Array<{ x: number; y: number }>
+        if (Array.isArray(edit.outline) && edit.outline.length >= 3) {
+          outline = edit.outline.map((value) => {
+            const [x, y] = Array.isArray(value) ? value : [NaN, NaN]
+            return { x: number(x, 'x'), y: number(y, 'y') }
+          })
+        } else {
+          const bounds = boardBounds(board)
+          if (!bounds) throw new Error('电路板还没有板框，请给出 outline 或先 add_outline')
+          outline = [
+            { x: bounds.minX + 0.5, y: bounds.minY + 0.5 },
+            { x: bounds.maxX - 0.5, y: bounds.minY + 0.5 },
+            { x: bounds.maxX - 0.5, y: bounds.maxY - 0.5 },
+            { x: bounds.minX + 0.5, y: bounds.maxY - 0.5 },
+          ]
+        }
+        return { op: 'add_zone', net, layer: edit.layer, outline }
+      }
       case 'add_outline':
         return {
           op: 'add_board_outline',

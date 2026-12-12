@@ -13,7 +13,7 @@ export type SchematicRequestOp =
   | Exclude<SchematicEditOp, PlaceSymbolOp>
   | Omit<PlaceSymbolOp, 'symbolText'>
   /** Board operations; "update from schematic" has its own call. */
-  | Exclude<BoardEditOp, { op: 'update_board' }>
+  | Exclude<BoardEditOp, { op: 'update_board' } | { op: 'set_zone_fills' }>
 
 /** A symbol found in the project's or KiCad's own libraries. */
 export interface SymbolLibraryEntry {
@@ -124,6 +124,8 @@ export interface EdaApiContract {
   createSchematic: (path: string) => Promise<SchematicDocumentSnapshot>
   /** KiCad DRC of an open board (unsaved edits included), with schematic parity. */
   drcBoard: (path: string) => Promise<SchematicDrcResult>
+  /** KiCad fills every copper zone of the open board; the fills come back as one edit. */
+  fillBoardZones: (path: string) => Promise<{ snapshot: SchematicDocumentSnapshot; zones: number }>
   /** Adds missing footprints, updates values and pad nets from the saved schematic. */
   updateBoardFromSchematic: (
     path: string,
@@ -154,6 +156,9 @@ export const edaIpc = {
   ),
   createSchematic: defineIpcCall<[string], SchematicDocumentSnapshot>('eda:createSchematic'),
   drcBoard: defineIpcCall<[string], SchematicDrcResult>('eda:drcBoard'),
+  fillBoardZones: defineIpcCall<[string], { snapshot: SchematicDocumentSnapshot; zones: number }>(
+    'eda:fillBoardZones',
+  ),
   updateBoardFromSchematic: defineIpcCall<
     [string],
     { snapshot: SchematicDocumentSnapshot; summary: BoardUpdateSummary }

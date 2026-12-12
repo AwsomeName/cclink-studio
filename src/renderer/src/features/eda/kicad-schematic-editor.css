@@ -646,3 +646,13 @@
   height: 10px;
   border-radius: 2px;
 }
+
+.pcb-select {
+  background: #23272c;
+  border: 1px solid #363a40;
+  border-radius: 4px;
+  color: inherit;
+  padding: 2px 4px;
+  font: 12px var(--font-sans, -apple-system, sans-serif);
+  max-width: 160px;
+}

@@ -36,6 +36,24 @@ export type BoardEditOp =
   | { op: 'delete_board_items'; uuids: string[] }
   | { op: 'add_board_outline'; x: number; y: number; width: number; height: number }
   | { op: 'update_board'; plan: BoardUpdatePlan }
+  | {
+      op: 'add_route'
+      net: string
+      width: number
+      /** Connected runs of track, each on one copper layer. */
+      runs: Array<{ layer: string; points: Point[] }>
+      vias: Array<{ at: Point; size: number; drill: number }>
+    }
+  | {
+      op: 'add_zone'
+      net: string
+      layer: string
+      outline: Point[]
+      clearance?: number
+      minThickness?: number
+    }
+  /** Zone nodes as KiCad filled them (kicad-cli --refill-zones), matched by uuid. */
+  | { op: 'set_zone_fills'; zones: Array<{ uuid: string; text: string }> }
 
 export class BoardEditError extends Error {}
 
@@ -79,6 +97,12 @@ function boardEditsFor(text: string, board: KicadBoard, op: BoardEditOp): TextEd
       return addOutline(text, board, op)
     case 'update_board':
       return updateBoard(text, board, op.plan)
+    case 'add_route':
+      return addRoute(text, board, op)
+    case 'add_zone':
+      return addZone(text, board, op)
+    case 'set_zone_fills':
+      return setZoneFills(text, board, op.zones)
   }
 }
 
@@ -416,4 +440,147 @@ export function blankBoard(): string {
     ')',
     '',
   ].join('\n')
+}
+
+// ---------- routing and zones ----------
+
+function requireNamedNets(board: KicadBoard): void {
+  if (!board.namedNets) {
+    throw new BoardEditError(
+      '这块电路板是 KiCad 9 及更早的格式，请先在 KiCad 10 中打开保存一次再布线',
+    )
+  }
+}
+
+function requireCopper(board: KicadBoard, layer: string): void {
+  const copper = board.layers.filter((item) => item.name.endsWith('.Cu')).map((item) => item.name)
+  if (!(copper.length ? copper : ['F.Cu', 'B.Cu']).includes(layer)) {
+    throw new BoardEditError(`电路板没有铜层 ${layer}`)
+  }
+}
+
+const xy = (point: Point): string => `${formatNumber(point.x)} ${formatNumber(point.y)}`
+
+/** Tracks as KiCad writes them: one `(segment …)` per straight piece, vias through all copper. */
+function addRoute(
+  text: string,
+  board: KicadBoard,
+  op: Extract<BoardEditOp, { op: 'add_route' }>,
+): TextEdit[] {
+  requireNamedNets(board)
+  if (!(op.width > 0 && op.width <= 20)) throw new BoardEditError('线宽应在 0–20 mm 之间')
+  const nodes: string[] = []
+  for (const run of op.runs) {
+    requireCopper(board, run.layer)
+    for (let index = 1; index < run.points.length; index += 1) {
+      const start = run.points[index - 1]
+      const end = run.points[index]
+      if (start.x === end.x && start.y === end.y) continue
+      nodes.push(
+        [
+          '(segment',
+          `\t(start ${xy(start)})`,
+          `\t(end ${xy(end)})`,
+          `\t(width ${formatNumber(op.width)})`,
+          `\t(layer ${quote(run.layer)})`,
+          ...(op.net ? [`\t(net ${quote(op.net)})`] : []),
+          `\t(uuid ${quote(newUuid())})`,
+          ')',
+        ].join('\n'),
+      )
+    }
+  }
+  const copper = board.layers.filter((item) => item.name.endsWith('.Cu')).map((item) => item.name)
+  const outer = [
+    copper.includes('F.Cu') ? 'F.Cu' : copper[0],
+    copper.includes('B.Cu') ? 'B.Cu' : copper.at(-1),
+  ]
+  for (const via of op.vias) {
+    if (!(via.size > via.drill && via.drill > 0)) throw new BoardEditError('过孔外径应大于孔径')
+    nodes.push(
+      [
+        '(via',
+        `\t(at ${xy(via.at)})`,
+        `\t(size ${formatNumber(via.size)})`,
+        `\t(drill ${formatNumber(via.drill)})`,
+        `\t(layers ${quote(outer[0] ?? 'F.Cu')} ${quote(outer[1] ?? 'B.Cu')})`,
+        ...(op.net ? [`\t(net ${quote(op.net)})`] : []),
+        `\t(uuid ${quote(newUuid())})`,
+        ')',
+      ].join('\n'),
+    )
+  }
+  if (nodes.length === 0) throw new BoardEditError('走线至少需要两个不同的点')
+  const at = topLevelInsertion(text, board)
+  return [
+    { start: at, end: at, text: nodes.map((node) => `${indentBlock(node, '\t')}\n`).join('') },
+  ]
+}
+
+/** An unfilled copper zone; KiCad computes the fill (`set_zone_fills`). */
+function addZone(
+  text: string,
+  board: KicadBoard,
+  op: Extract<BoardEditOp, { op: 'add_zone' }>,
+): TextEdit[] {
+  requireNamedNets(board)
+  requireCopper(board, op.layer)
+  if (op.outline.length < 3 || op.outline.length > 2000)
+    throw new BoardEditError('覆铜区域至少需要三个点')
+  const clearance = op.clearance ?? 0.3
+  const pts = op.outline.map((point) => `(xy ${xy(point)})`)
+  const lines: string[] = []
+  for (let index = 0; index < pts.length; index += 6)
+    lines.push(`\t\t\t${pts.slice(index, index + 6).join(' ')}`)
+  const node = [
+    '(zone',
+    `\t(net ${quote(op.net)})`,
+    `\t(layer ${quote(op.layer)})`,
+    `\t(uuid ${quote(newUuid())})`,
+    '\t(hatch edge 0.5)',
+    '\t(connect_pads',
+    `\t\t(clearance ${formatNumber(clearance)})`,
+    '\t)',
+    `\t(min_thickness ${formatNumber(op.minThickness ?? 0.25)})`,
+    '\t(filled_areas_thickness no)',
+    '\t(fill',
+    '\t\t(thermal_gap 0.5)',
+    '\t\t(thermal_bridge_width 0.5)',
+    '\t)',
+    '\t(polygon',
+    '\t\t(pts',
+    ...lines,
+    '\t\t)',
+    '\t)',
+    ')',
+  ].join('\n')
+  const at = topLevelInsertion(text, board)
+  return [{ start: at, end: at, text: `${indentBlock(node, '\t')}\n` }]
+}
+
+function setZoneFills(
+  text: string,
+  board: KicadBoard,
+  zones: Array<{ uuid: string; text: string }>,
+): TextEdit[] {
+  const byUuid = new Map(board.zones.map((zone) => [zone.uuid, zone.node]))
+  const edits: TextEdit[] = []
+  for (const zone of zones) {
+    const node = byUuid.get(zone.uuid)
+    if (!node) continue
+    if (!zone.text.startsWith('(zone')) throw new BoardEditError('覆铜填充结果格式不对')
+    edits.push({ start: node.start, end: node.end, text: zone.text })
+  }
+  return edits
+}
+
+/**
+ * Zone nodes of a board KiCad has refilled, keyed by uuid, re-indented for a top-level slot.
+ * Used with `set_zone_fills` so only the zones change in the user's file.
+ */
+export function zoneFillsFrom(filledText: string): Array<{ uuid: string; text: string }> {
+  const filled = parseKicadBoard(filledText)
+  return filled.zones
+    .filter((zone) => zone.uuid)
+    .map((zone) => ({ uuid: zone.uuid, text: filledText.slice(zone.node.start, zone.node.end) }))
 }

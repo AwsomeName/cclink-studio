@@ -54,6 +54,41 @@ export const schematicEditOpSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('flip_footprint'), uuid }).strict(),
   z
     .object({
+      op: z.literal('add_route'),
+      net: z.string().max(512),
+      width: z.number().finite().positive().max(20),
+      runs: z
+        .array(
+          z
+            .object({ layer: z.string().min(1).max(64), points: z.array(point).min(2).max(500) })
+            .strict(),
+        )
+        .max(50),
+      vias: z
+        .array(
+          z
+            .object({
+              at: point,
+              size: z.number().finite().positive().max(20),
+              drill: z.number().finite().positive().max(20),
+            })
+            .strict(),
+        )
+        .max(50),
+    })
+    .strict(),
+  z
+    .object({
+      op: z.literal('add_zone'),
+      net: z.string().min(1).max(512),
+      layer: z.string().min(1).max(64),
+      outline: z.array(point).min(3).max(2000),
+      clearance: z.number().finite().positive().max(10).optional(),
+      minThickness: z.number().finite().positive().max(10).optional(),
+    })
+    .strict(),
+  z
+    .object({
       op: z.literal('set_footprint_field'),
       uuid,
       field: z.string().min(1).max(64),
