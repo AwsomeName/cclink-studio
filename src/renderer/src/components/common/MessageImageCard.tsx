@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useBrowserDownloadStore } from '../../stores/browser-download-store'
 import { useCommandStore } from '../../stores/command-store'
+import { useTabStore } from '../../stores/tab-store'
 import { normalizeHttpUrl } from '../../features/browser/browser-link-navigation'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
 import {
@@ -10,6 +11,7 @@ import {
   isContextMenuKeyboardEvent,
 } from '../../features/context-actions/context-menu-trigger'
 import {
+  messageImageLocalPath,
   messageImageRecord,
   type MessageImageTarget,
   type MessageImageAction,
@@ -37,6 +39,8 @@ export function MessageImageCard({
   const record = useBrowserDownloadStore((s) => messageImageRecord(target, s.downloads))
   const saved = record && !record.fileMissing
   const url = normalizeHttpUrl(src)
+  const localPath = saved || url ? undefined : messageImageLocalPath(target)
+  const local = useLocalImage(localPath)
   const [preview, setPreview] = useState<{ id: string; data: string }>()
   const showMenu = useContextMenuStore((s) => s.show)
   const execute = async (
@@ -63,13 +67,26 @@ export function MessageImageCard({
         .show(error instanceof Error ? error.message : '图片预览失败', 'error')
     }
   }
+  const openLocal = () => {
+    if (!localPath) return
+    useTabStore.getState().openTab({
+      type: 'file-preview',
+      title: localPath.split('/').pop() || displayTitle,
+      icon: '🖼️',
+      filePath: localPath,
+    })
+  }
   const status = record?.fileMissing
     ? '文件已移动或删除'
     : saved
       ? '已保存'
       : url
         ? '未保存 · 在线链接'
-        : '未找到已登记的本地图片'
+        : localPath
+          ? local.error
+            ? '本地图片读取失败：' + local.error
+            : '本地图片'
+          : '未找到已登记的本地图片'
   return (
     <span
       className="message-image-card"
@@ -121,18 +138,38 @@ export function MessageImageCard({
           <strong>{displayTitle}</strong>
           <span
             className="message-image-status"
-            data-state={record?.fileMissing ? 'missing' : saved ? 'saved' : 'online'}
+            data-state={
+              record?.fileMissing || local.error
+                ? 'missing'
+                : saved || localPath
+                  ? 'saved'
+                  : 'online'
+            }
           >
             {status}
           </span>
-          <span className="message-image-location" title={record?.savedPath}>
-            {saved ? record.savedPath : url ? new URL(url).hostname : src}
+          <span className="message-image-location" title={record?.savedPath ?? localPath}>
+            {saved ? record.savedPath : url ? new URL(url).hostname : (localPath ?? src)}
             {saved && record.receivedBytes ? ' · ' + formatImageSize(record.receivedBytes) : ''}
           </span>
         </span>
       </span>
       {saved && preview?.id === record.id && <img src={preview.data} alt={displayTitle} />}
+      {local.data && (
+        <img
+          className="message-image-local"
+          src={local.data}
+          alt={displayTitle}
+          title="在标签页中打开"
+          onClick={openLocal}
+        />
+      )}
       <span className="message-image-buttons">
+        {localPath && (
+          <button type="button" onClick={openLocal}>
+            在标签页打开
+          </button>
+        )}
         {!saved && url && (
           <button className="message-image-save" type="button" onClick={() => void execute('save')}>
             {record?.fileMissing ? '重新保存' : '保存图片'}
@@ -169,4 +206,31 @@ export function MessageImageCard({
       </span>
     </span>
   )
+}
+
+/** Reads a workspace image for inline display through the main process's file boundary. */
+function useLocalImage(path: string | undefined): { data?: string; error?: string } {
+  const [state, setState] = useState<{ path?: string; data?: string; error?: string }>({})
+  useEffect(() => {
+    if (!path) return
+    let cancelled = false
+    window.cclinkStudio.fs
+      .renderFile(path)
+      .then((result) => {
+        if (cancelled) return
+        setState(
+          result.kind === 'image'
+            ? { path, data: 'data:' + result.mimeType + ';base64,' + result.content }
+            : { path, error: '不是可预览的图片' },
+        )
+      })
+      .catch((error: unknown) => {
+        if (!cancelled)
+          setState({ path, error: error instanceof Error ? error.message : String(error) })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [path])
+  return state.path === path ? state : {}
 }

@@ -9646,6 +9646,12 @@ body.is-resizing-panels .main-area > div {
   max-height: 180px;
   object-fit: contain;
 }
+.message-image-card img.message-image-local {
+  max-height: 360px;
+  align-self: flex-start;
+  border-radius: 4px;
+  cursor: zoom-in;
+}
 .message-image-buttons {
   display: flex;
   gap: 5px;
