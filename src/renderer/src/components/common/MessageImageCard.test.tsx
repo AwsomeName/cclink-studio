@@ -65,3 +65,15 @@ it('keeps non-image local links as unregistered placeholders', () => {
   expect(html).toContain('未找到已登记的本地图片')
   expect(html).not.toContain('在标签页打开')
 })
+it('explains main-process read failures in words a person can act on', async () => {
+  const { localImageError } = await import('./MessageImageCard')
+  const ipc = (text: string) =>
+    new Error("Error invoking remote method 'fs:renderFile': Error: " + text)
+  expect(
+    localImageError(ipc('OUTSIDE_WORKSPACE: 路径的真实目标不属于可信工作空间: /tmp/a.png')),
+  ).toBe('图片不在当前工作空间内，Studio 不能读取；请让 Agent 把图片保存到工作空间里')
+  expect(localImageError(ipc("ENOENT: no such file or directory, stat '/ws/a.png'"))).toBe(
+    '图片文件不存在，可能已被移动或删除',
+  )
+  expect(localImageError(ipc('磁盘读取超时'))).toBe('本地图片读取失败：磁盘读取超时')
+})

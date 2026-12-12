@@ -41,6 +41,7 @@ export function MessageImageCard({
   const url = normalizeHttpUrl(src)
   const localPath = saved || url ? undefined : messageImageLocalPath(target)
   const local = useLocalImage(localPath)
+  const openable = Boolean(localPath && !local.error)
   const [preview, setPreview] = useState<{ id: string; data: string }>()
   const showMenu = useContextMenuStore((s) => s.show)
   const execute = async (
@@ -68,7 +69,7 @@ export function MessageImageCard({
     }
   }
   const openLocal = () => {
-    if (!localPath) return
+    if (!localPath || !openable) return
     useTabStore.getState().openTab({
       type: 'file-preview',
       title: localPath.split('/').pop() || displayTitle,
@@ -84,7 +85,7 @@ export function MessageImageCard({
         ? '未保存 · 在线链接'
         : localPath
           ? local.error
-            ? '本地图片读取失败：' + local.error
+            ? local.error
             : '本地图片'
           : '未找到已登记的本地图片'
   return (
@@ -93,8 +94,8 @@ export function MessageImageCard({
       tabIndex={0}
       role="group"
       aria-label={'图片：' + displayTitle}
-      data-openable={localPath ? 'true' : undefined}
-      title={localPath ? '在标签页中打开' : undefined}
+      data-openable={openable ? 'true' : undefined}
+      title={openable ? '在标签页中打开' : undefined}
       onClick={(e) => {
         e.stopPropagation()
         if ((e.target as Element).closest('button') || window.getSelection()?.toString()) return
@@ -114,7 +115,7 @@ export function MessageImageCard({
           showMenu(buildKeyboardContextMenuInput(target, e.currentTarget))
           return
         }
-        if (localPath && e.key === 'Enter' && e.target === e.currentTarget) {
+        if (openable && e.key === 'Enter' && e.target === e.currentTarget) {
           e.preventDefault()
           openLocal()
           return
@@ -165,7 +166,7 @@ export function MessageImageCard({
       {saved && preview?.id === record.id && <img src={preview.data} alt={displayTitle} />}
       {local.data && <img className="message-image-local" src={local.data} alt={displayTitle} />}
       <span className="message-image-buttons">
-        {localPath && (
+        {openable && (
           <button type="button" onClick={openLocal}>
             在标签页打开
           </button>
@@ -221,16 +222,25 @@ function useLocalImage(path: string | undefined): { data?: string; error?: strin
         setState(
           result.kind === 'image'
             ? { path, data: 'data:' + result.mimeType + ';base64,' + result.content }
-            : { path, error: '不是可预览的图片' },
+            : { path, error: '本地图片无法预览：不是可识别的图片格式' },
         )
       })
       .catch((error: unknown) => {
-        if (!cancelled)
-          setState({ path, error: error instanceof Error ? error.message : String(error) })
+        if (!cancelled) setState({ path, error: localImageError(error) })
       })
     return () => {
       cancelled = true
     }
   }, [path])
   return state.path === path ? state : {}
+}
+
+/** Main-process read failures arrive as raw IPC text; say what the person can do about them. */
+export function localImageError(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error)
+  if (/OUTSIDE_WORKSPACE|NOT_AUTHORIZED|EACCES|EPERM/.test(message))
+    return '图片不在当前工作空间内，Studio 不能读取；请让 Agent 把图片保存到工作空间里'
+  if (/ENOENT|not found|不存在/i.test(message)) return '图片文件不存在，可能已被移动或删除'
+  const detail = message.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '')
+  return '本地图片读取失败：' + detail
 }
