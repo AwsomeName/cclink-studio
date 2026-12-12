@@ -93,7 +93,6 @@ export function OwnerSettings() {
           })),
       ) ?? []
   const references = prefs.roots.filter((r) => r.purpose === 'reference')
-  const outputs = prefs.roots.filter((r) => r.purpose === 'output')
   return (
     <div className="own-settings">
       <h1>Bot 全局默认</h1>
@@ -101,50 +100,6 @@ export function OwnerSettings() {
         这里只设定默认值，不授予任何权限。读取本地目录必须在具体事务里单独授权。
       </div>
       {error && <p role="alert">{error}</p>}
-
-      <section className="own-set">
-        <h3>新事务保存位置</h3>
-        <div>
-          <div className="own-box" data-owner-save-location={prefs.saveLocation.path}>
-            <span>📁 {prefs.saveLocation.path}</span>
-            {!prefs.saveLocation.custom && <span className="own-tag">我的空间（默认）</span>}
-            <span className="own-flex" />
-            <button disabled={busy} onClick={() => void run(() => api.register('output'))}>
-              更改…
-            </button>
-            {prefs.saveLocation.custom && (
-              <button disabled={busy} onClick={() => void run(() => api.setDefaultParent(null))}>
-                恢复默认
-              </button>
-            )}
-          </div>
-          {prefs.saveLocation.error && <p role="alert">{prefs.saveLocation.error}</p>}
-          {outputs.length > 1 && (
-            <div className="own-choices">
-              {outputs
-                .filter((r) => r.id !== prefs.defaultParentId)
-                .map((r) => (
-                  <div className="own-box" key={r.id}>
-                    <span>📁 {r.path}</span>
-                    <span className="own-flex" />
-                    <button
-                      disabled={busy || !!r.error}
-                      onClick={() => void run(() => api.setDefaultParent(r.id))}
-                    >
-                      设为默认
-                    </button>
-                    <button disabled={busy} onClick={() => void run(() => api.remove(r.id))}>
-                      移除
-                    </button>
-                  </div>
-                ))}
-            </div>
-          )}
-          <small>
-            只影响以后新建的事务，已有事务不搬动。只在新建的事务子目录内写入，不读取该位置的其他文件。
-          </small>
-        </div>
-      </section>
 
       <section className="own-set">
         <h3>常用参考目录</h3>

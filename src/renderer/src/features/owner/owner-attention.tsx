@@ -7,8 +7,7 @@ import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
 import { openWorkspaceRef } from '../workspace-open/workspace-open-controller'
 import { homeGroups, homeLabel, homeOf, homePath } from './affair-home'
-import { HomeSelect } from './affair-home-bar'
-import { recheckHomes, useHomeLocations, useProfileLocations } from './home-locations'
+import { useProfileLocations } from './home-locations'
 import { HabitChip } from './owner-people'
 import { pendingMemory, useOwnerMemory, useOwnerProfiles } from './owner-profiles-store'
 import { openReport } from './owner-quick-actions'
@@ -31,7 +30,6 @@ export function EmployeeStatusItem() {
   const profiles = useOwnerProfiles((s) => s.items)
   const views = useAffairPresentations()
   const memory = useOwnerMemory((s) => s.entries)
-  const locations = useHomeLocations()
   const profileLocations = useProfileLocations()
   useEffect(() => {
     setSection(null)
@@ -44,27 +42,18 @@ export function EmployeeStatusItem() {
   const news = items.filter((a) => views[a.id].unreadDelivery)
   const rules = profiles.filter((p) => p.status === 'active' && pendingMemory(memory[p.id]).length)
   const gray = news.length + rules.reduce((n, p) => n + pendingMemory(memory[p.id]).length, 0)
-  const missing = items.filter((a) => locations[a.id]?.status === 'missing')
   const lostBots = profiles.filter((p) => profileLocations[p.id]?.status === 'missing')
-  const repairs = missing.length + lostBots.length
-  const rows = section
-    ? [
-        ...missing,
-        ...(section === 'blocked' ? blocked : news).filter(
-          (a) => locations[a.id]?.status !== 'missing',
-        ),
-      ]
-    : []
+  const repairs = lostBots.length
+  const rows = section ? (section === 'blocked' ? blocked : news) : []
   const selection = useAffairSelection(rows, 'attention-' + section)
   if (!profiles.some((p) => p.status === 'active') && !blocked.length && !gray && !repairs)
     return null
-  const groups = homeGroups<Entry>(section === 'blocked' ? blocked : [...news, ...rules], {
-    ...profileLocations,
-    ...locations,
-  })
+  const groups = homeGroups<Entry>(
+    section === 'blocked' ? blocked : [...news, ...rules],
+    profileLocations,
+  )
 
   function toggle(next: Section) {
-    recheckHomes()
     setError('')
     setSection(section === next ? null : next)
   }
@@ -74,11 +63,9 @@ export function EmployeeStatusItem() {
     try {
       const api = window.cclinkStudio.ownerDirectories
       const fresh = a.directory ? await api.get(a.id) : a
-      const home = homeOf(fresh)
-      const at = home.kind === 'personal' ? undefined : (await api.locateHomes())[a.id]
-      if (home.kind !== 'personal' && !at) throw Error('项目位置尚未核实')
-      const path = homePath(home, useFixedSpacesStore.getState().spaces, at)
-      if (!path) throw Error('项目目录不可用，请先修复归属')
+      // The affair's home is the project its folder is in, as the main process just read it.
+      const path = homePath(homeOf(fresh), useFixedSpacesStore.getState().spaces)
+      if (!path) throw Error('交办所在的项目目录不可用')
       const current = () => useWorkspaceStore.getState().activeWorkspaceRef
       const before = current()
       if (before.kind !== 'local' || before.path !== path)
@@ -91,7 +78,6 @@ export function EmployeeStatusItem() {
       setSection(null)
     } catch (e) {
       setError(String(e))
-      recheckHomes()
     } finally {
       setBusy(false)
     }
@@ -137,14 +123,6 @@ export function EmployeeStatusItem() {
           {!!repairs && (
             <section aria-label="需修复归属">
               <h3>需修复归属 ({repairs})</h3>
-              {missing.map((a) => (
-                <div key={a.id} data-home-lost={a.id} {...selection.row(a.id)}>
-                  <span>
-                    {homeLabel(homeOf(a))} · {affairTitle(a)}
-                  </span>
-                  <HomeSelect a={a} onError={setError} compact />
-                </div>
-              ))}
               {lostBots.map((p) => (
                 <div key={p.id}>
                   <p>

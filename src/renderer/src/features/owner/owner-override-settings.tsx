@@ -310,24 +310,6 @@ export function OwnerOverrideSettings({
           />,
         )}
         <small>来源和可写目录只预填新交办的约定草稿，由你逐件确认后生效。</small>
-        {row(
-          'saveSubdir',
-          '新事务保存位置子目录',
-          af?.saveSubdir,
-          prefs.saveLocation.path,
-          <TextSetting
-            key={af?.saveSubdir ?? ''}
-            label="新事务保存位置子目录"
-            value={af?.saveSubdir ?? ''}
-            save={(value) => void save({ key: 'saveSubdir', value })}
-          />,
-        )}
-        {af?.saveSubdir && (
-          <small>
-            保存位置 · {prefs.saveLocation.path}/{af.saveSubdir}
-          </small>
-        )}
-        {prefs.saveLocation.error && <small role="alert">{prefs.saveLocation.error}</small>}
       </>
     )
   }

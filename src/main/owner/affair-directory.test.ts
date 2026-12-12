@@ -8,12 +8,13 @@ import {
   writeFile,
   rename,
   symlink,
+  cp,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { AffairRecord, HomeLocation, WorkspaceHome } from '../../shared/owner/affair'
+import type { AffairRecord, WorkspaceHome } from '../../shared/owner/affair'
 import { AffairDirectoryService, DeskRevisionNeedsPause } from './affair-directory'
 
 const dirs: string[] = []
@@ -221,12 +222,12 @@ it('replays a pre-upgrade confirmation intent while keeping ordinary writes behi
   a.research!.phase = 'ready'
   a.research!.plan = { scope: 'RTL', output: '卡片', repos: ['lowRISC/ibex'] }
   const ready = await store.save(a, 1)
-  const root = join(ready.directory!.path, '..', '..')
   a.confirmed = true
   a.research!.phase = 'checking'
   a.research!.chat.push({ who: '你', text: '确认目标和交付物，开始调研。' })
+  // An unfinished save lives next to the journal, in the affair folder (ADR 0051 §3).
   await writeFile(
-    join(root, 'index', a.id + '.pending.json'),
+    join(ready.directory!.path, '.owner.pending.json'),
     JSON.stringify({ revision: 2, record: a }),
   )
   const restored = await service().retry(a.id)
@@ -407,60 +408,48 @@ it('replaces a confirmed plan only through a confirmed revision and keeps the pa
   expect(redelivered.directory!.reportFile).toBe('交付物/入门卡.md')
   expect(await readFile(report, 'utf8')).toContain('补齐社区评价后的采样')
 })
-it('keeps the home chosen at creation when later saves omit or change it (ADR 0042)', async () => {
-  const { service, affair } = await setup(),
-    store = service()
-  const home = { kind: 'local' as const, path: '/work/site', label: 'site' }
-  const created = await store.save({ ...affair, workspaceHome: home }, 0)
-  expect(created.workspaceHome).toEqual(home)
-  const omitted = await store.save({ ...affair, title: '改名' }, created.directory!.revision)
-  expect(omitted.workspaceHome).toEqual(home)
-  const moved = await store.save(
-    { ...affair, workspaceHome: { kind: 'personal' } },
-    omitted.directory!.revision,
-  )
-  expect(moved.workspaceHome).toEqual(home)
-  const legacy = await store.save({ ...affair, id: randomUUID() }, 0)
-  const stillLegacy = await store.save(
-    { ...affair, id: legacy.id, workspaceHome: home },
-    legacy.directory!.revision,
-  )
-  expect(stillLegacy.workspaceHome).toBeUndefined()
-})
-it('moves an affair home only through setHome, on the latest version, touching nothing else', async () => {
-  const { affair, dir } = await setup()
-  const homes = {
-    normalize: async (h: WorkspaceHome): Promise<WorkspaceHome> =>
-      h.kind === 'local' ? { ...h, projectId: 'p-' + h.path, label: 'L' } : h,
-    locate: async (h: WorkspaceHome): Promise<HomeLocation> =>
-      h.kind === 'local' && h.path === '/gone' ? { status: 'missing' } : { status: 'here' },
-  }
+it('creates the affair in its project and derives the home from where the folder is (ADR 0051)', async () => {
+  const { affair, dir: temp } = await setup()
+  const dir = await realpath(temp)
+  const site = join(dir, 'site')
+  await mkdir(site)
+  const home = { kind: 'local' as const, path: site, label: 'site' }
   const store = new AffairDirectoryService(
     join(dir, 'index'),
     async () => dir,
-    undefined,
-    undefined,
-    homes,
+    async () => [{ root: site, home }],
   )
-  const created = await store.save(
-    { ...affair, workspaceHome: { kind: 'local', path: '/gone' } },
-    0,
+  const created = await store.save({ ...affair, workspaceHome: home }, 0)
+  expect(created.directory!.path).toBe(join(site, '交办', 'Ibex'))
+  expect(created.workspaceHome).toEqual(home)
+  // The journal never stores the home; saves cannot move the affair.
+  const journal = JSON.parse(await readFile(join(created.directory!.path, '.owner.json'), 'utf8'))
+  expect(journal.record).not.toHaveProperty('workspaceHome')
+  const moved = await store.save(
+    { ...affair, title: '改名', workspaceHome: { kind: 'personal' } },
+    created.directory!.revision,
   )
-  expect(created.workspaceHome).toEqual({
-    kind: 'local',
-    path: '/gone',
-    projectId: 'p-/gone',
-    label: 'L',
-  })
-  // A newer save landed meanwhile: moving still applies to the latest version.
-  const newer = await store.save({ ...affair, title: '改名' }, created.directory!.revision)
-  const moved = await store.setHome(affair.id, { kind: 'local', path: '/b' })
-  expect(moved.workspaceHome).toMatchObject({ kind: 'local', path: '/b' })
-  expect(moved.title).toBe('改名')
-  expect(moved.updated).toBe(newer.updated)
-  expect(moved.directory!.revision).toBe(newer.directory!.revision + 1)
-  await expect(store.setHome(affair.id, { kind: 'personal' })).rejects.toThrow('只有原项目找不到')
-  expect((await store.read(affair.id)).directory?.revision).toBe(moved.directory!.revision)
+  expect(moved.workspaceHome).toEqual(home)
+  expect(moved.directory!.path).toBe(created.directory!.path)
+  // An affair without a project choice goes to My Space's 交办 folder.
+  const mine = await store.save({ ...affair, id: randomUUID() }, 0)
+  expect(mine.directory!.path).toBe(join(dir, '交办', 'Ibex'))
+  expect(mine.workspaceHome).toEqual({ kind: 'personal' })
+  // Renaming the folder keeps its identity; the index cache is only a shortcut.
+  await rename(created.directory!.path, join(site, '交办', '我改的名字'))
+  await rm(join(dir, 'index'), { recursive: true, force: true })
+  const fresh = new AffairDirectoryService(
+    join(dir, 'index'),
+    async () => dir,
+    async () => [{ root: site, home }],
+  )
+  expect((await fresh.read(affair.id)).directory!.path).toBe(join(site, '交办', '我改的名字'))
+  // The same affair in two folders is refused, once a listing has seen both, until one is moved away.
+  await cp(join(site, '交办', '我改的名字'), join(site, '交办', '副本'), { recursive: true })
+  expect((await fresh.list()).errors.join()).toContain('两个文件夹')
+  await expect(fresh.read(affair.id)).rejects.toThrow('两个文件夹')
+  await rm(join(site, '交办', '副本'), { recursive: true })
+  expect((await fresh.read(affair.id)).title).toBe('改名')
 })
 it('pins a slot per work type only through setAgentPin; a save never changes it', async () => {
   const { service, affair: a } = await setup()
@@ -623,33 +612,6 @@ it('keeps a damaged peer journal outside desk grants without hiding healthy repo
   })
 })
 
-it('ends a live project grant before creating a new private affair in a custom project folder', async () => {
-  const { dir, affair } = await setup()
-  const project = await realpath(dir)
-  const oldOwner = randomUUID()
-  let active = true
-  const store = new AffairDirectoryService(
-    join(dir, 'index'),
-    async () => dir,
-    async () => ({ path: project, custom: true }),
-    undefined,
-    undefined,
-    undefined,
-    {
-      running: () => (active ? [{ ownerId: oldOwner, workspace: project }] : []),
-      active: () => active,
-      release: async (id) => {
-        expect(id).toBe(oldOwner)
-        expect(await readdir(project)).toEqual([])
-        active = false
-      },
-    },
-  )
-  const created = await store.save(affair, 0)
-  expect(active).toBe(false)
-  expect(created.directory?.path).toBe(join(project, 'Ibex'))
-})
-
 it('keeps a confirmed write scope immutable and audit receipts across concurrent ordinary saves and restart', async () => {
   const { dir, affair: a } = await setup()
   const home = { kind: 'local' as const, path: dir }
@@ -775,7 +737,8 @@ it('keeps revision proposals scoped, versioned, expiring and separate from ordin
 
 it('checks project paths again at adoption and recovers a partially written adoption exactly once', async () => {
   const { affair, dir } = await setup(),
-    project = await realpath(dir)
+    project = join(await realpath(dir), 'project')
+  await mkdir(project)
   const ownerId = randomUUID(),
     home = { kind: 'local' as const, path: project }
   const privateAlias = join(project, 'profile-alias')
@@ -783,7 +746,7 @@ it('checks project paths again at adoption and recovers a partially written adop
     new AffairDirectoryService(
       join(dir, 'index'),
       async () => dir,
-      undefined,
+      async () => [{ root: project, home }],
       async () => home,
       { normalize: async () => home, locate: async () => ({ status: 'here', path: project }) },
       undefined,
@@ -801,7 +764,8 @@ it('checks project paths again at adoption and recovers a partially written adop
     service.proposeDeskRevision(ownerId, a.id, rev, { add: ['../escape'] }, [a.directory!.path]),
   ).rejects.toThrow()
   await expect(
-    service.proposeDeskRevision(ownerId, a.id, rev, { add: ['Owner 事务'] }, [a.directory!.path]),
+    // The project's 交办 folder holds every affair and is never writable as a whole (ADR 0051).
+    service.proposeDeskRevision(ownerId, a.id, rev, { add: ['交办'] }, [a.directory!.path]),
   ).rejects.toThrow('受保护')
   const pending = (
     await service.proposeDeskRevision(ownerId, a.id, rev, changes, [a.directory!.path])
@@ -906,12 +870,12 @@ it('does not admit an assignment checked before a concurrent deletion commits', 
   expect((await service.read(affair.id)).ownerId).toBe(id)
 })
 
-it('checks each save subdirectory before creating the next and validates suggested writes at confirmation', async () => {
+it('validates suggested writes at confirmation, refusing private folders and the 交办 folder', async () => {
   const { dir, affair } = await setup()
   const root = await realpath(dir)
   const ownerId = randomUUID()
   const home = { kind: 'personal' } as const
-  const defaults = { saveSubdir: '链接/报告', writableSubdirs: ['private'] }
+  const defaults = { writableSubdirs: ['private'] }
   const service = new AffairDirectoryService(
     join(root, 'index'),
     async () => root,
@@ -924,17 +888,13 @@ it('checks each save subdirectory before creating the next and validates suggest
     undefined,
     async () => defaults,
   )
-  const base = join(root, 'Owner 事务')
-  await mkdir(base)
   await mkdir(join(root, 'private'))
-  await symlink(join(root, 'private'), join(base, '链接'))
-  await expect(service.save({ ...affair, ownerId }, 0)).rejects.toThrow()
-  expect(await readdir(join(root, 'private'))).toEqual([])
-  defaults.saveSubdir = '周报'
   const a = await service.save({ ...affair, ownerId }, 0)
-  expect(a.directory!.path).toBe(join(base, '周报', affair.title))
+  expect(a.directory!.path).toBe(join(root, '交办', affair.title))
   expect(a.writableSubdirs).toEqual(['private'])
-  expect(a.confirmed).toBe(false)
   await expect(confirmPlan(service, a, 'public/repo')).rejects.toThrow(/受保护/)
   expect((await service.read(a.id)).confirmed).toBe(false)
+  defaults.writableSubdirs = ['交办']
+  const b = await service.save({ ...affair, id: randomUUID(), ownerId }, 0)
+  await expect(confirmPlan(service, b, 'public/repo')).rejects.toThrow(/受保护/)
 })

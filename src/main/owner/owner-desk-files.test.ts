@@ -44,7 +44,8 @@ it('resolves every grant and private exclusion against the existing physical par
     })
     expect(files.workspace).toBe(physical)
     expect(files.readRoots).toEqual([join(physical, 'reports', 'own')])
-    for (const path of ['reports/peer', 'Owner', 'Owner 事务', 'profile']) {
+    // The project's own 交办 folder is Studio's; a Bot reads only its granted affairs (ADR 0051).
+    for (const path of ['reports/peer', 'Owner', '交办', 'profile']) {
       expect(files.deniedRoots).toContain(join(physical, path))
       expect(deskPathAccess(files, join(physical, path, 'future'))).toBe('deny')
     }

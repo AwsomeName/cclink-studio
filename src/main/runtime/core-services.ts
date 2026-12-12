@@ -9,7 +9,7 @@ import {
 import { createProxyCoreService } from '../network/proxy-core-factory'
 import { registerNetworkProxyIpc } from '../network/network-proxy-ipc'
 import { app, dialog, net, shell, type Event } from 'electron'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import {
   companySyncHooks,
   countCompanyRows,
@@ -78,7 +78,7 @@ import { ownerMemoryIpcEvents } from '../../shared/ipc/owner-memory'
 import { ownerProfileIpcEvents } from '../../shared/ipc/owner-profile'
 import { registerOwnerMemory, registerOwnerProfiles } from '../owner/owner-profile-ipc'
 import { OwnerMemoryService } from '../owner/owner-memory'
-import { AffairDirectoryService } from '../owner/affair-directory'
+import { AffairDirectoryService, type AffairProject } from '../owner/affair-directory'
 import {
   registerOwnerDirectories,
   registerOwnerPreferences,
@@ -638,11 +638,7 @@ export async function bootstrapMainProcessServices(
   let ownerSources: OwnerSourceDirectories | null = null
   const ownerPreferences = new OwnerPreferences(
     ownerRegistry,
-    personalSpace,
-    (purpose) =>
-      purpose === 'output'
-        ? pickDirectory('选择新事务的保存位置', '设为保存位置')
-        : pickDirectory('登记常用参考目录', '登记此目录'),
+    () => pickDirectory('登记常用参考目录', '登记此目录'),
     (dev, ino) => ownerSources?.grantedAffairs(dev, ino) ?? Promise.resolve(0),
   )
   const homes = affairHomes({
@@ -685,10 +681,42 @@ export async function bootstrapMainProcessServices(
     },
   )
   registerOwnerMemory(runtime.trustedRendererGuard, ownerMemory)
+  // Projects whose 交办 folders are listed (ADR 0051 §4): the company, every Bot's project and the
+  // local projects opened before. My Space is added by the service itself.
+  const affairProjects = async (): Promise<AffairProject[]> => {
+    const list: AffairProject[] = []
+    const company = runtime.workspaceStateService?.getFixedSpaces().company
+    if (company)
+      list.push({
+        root: company.workspacePath,
+        home: {
+          kind: 'company',
+          projectId: company.projectId,
+          label: basename(company.workspacePath),
+        },
+      })
+    for (const home of await ownerProfiles.projectHomes()) {
+      if (home.kind !== 'local' && home.kind !== 'company') continue
+      const at = await homes.locate(home).catch(() => undefined)
+      if (at?.path && (at.status === 'here' || at.status === 'moved'))
+        list.push({ root: at.path, home })
+    }
+    for (const w of runtime.workspaceStateService?.listLocalWorkspaces() ?? [])
+      list.push({
+        root: w.workspacePath,
+        home: {
+          kind: 'local',
+          path: w.workspacePath,
+          projectId: w.projectId ?? null,
+          label: basename(w.workspacePath),
+        },
+      })
+    return list
+  }
   const ownerAffairs = new AffairDirectoryService(
-    ownerRegistry,
+    join(app.getPath('userData'), 'affairs'),
     personalSpace,
-    () => ownerPreferences.affairParent(),
+    affairProjects,
     async (id) => {
       const owner = await ownerProfiles.get(id)
       return owner?.status === 'active' ? owner.workspaceHome : undefined
@@ -716,7 +744,7 @@ export async function bootstrapMainProcessServices(
     {
       privateRoots: async () => {
         const personal = await personalSpace()
-        return [join(personal, 'Owner'), join(personal, 'Owner 事务'), app.getPath('userData')]
+        return [join(personal, 'Owner'), app.getPath('userData')]
       },
       workActive: (id) =>
         !ownerRuntime.work.interrupted(id) ||
@@ -727,6 +755,8 @@ export async function bootstrapMainProcessServices(
     },
     ownerProfiles,
     async (id) => (await ownerProfiles.get(id))?.affairOverride,
+    ownerRegistry,
+    (entry) => console.log('[Owner] 交办迁入项目（ADR 0051）', entry),
   )
   runtime.ownerIdentity = new OwnerIdentityContext({
     profile: (id) => ownerProfiles.get(id),

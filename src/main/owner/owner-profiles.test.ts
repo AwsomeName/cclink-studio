@@ -1,11 +1,21 @@
-import { mkdtemp, readFile, realpath, rm, writeFile, rename, symlink, stat } from 'node:fs/promises'
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+  rename,
+  symlink,
+  stat,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { AffairRecord, WorkspaceHome } from '../../shared/owner/affair'
 import type { OwnerCreateInput, OwnerProfile } from '../../shared/owner/profile'
-import { AffairDirectoryService } from './affair-directory'
+import { AffairDirectoryService, type AffairProject } from './affair-directory'
 import { ownerProfileIpc } from '../../shared/ipc/owner-profile'
 import { MAX_DESCRIPTION_BYTES } from '../../shared/owner/profile'
 import { OwnerMemoryService } from './owner-memory'
@@ -18,7 +28,13 @@ afterEach(async () => {
 async function setup() {
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'owner-profiles-')))
   dirs.push(dir)
-  const affairs = new AffairDirectoryService(join(dir, 'index'), async () => dir)
+  // Projects other than My Space whose 交办 folders the service lists (ADR 0051 §4).
+  const projects: AffairProject[] = []
+  const affairs = new AffairDirectoryService(
+    join(dir, 'index'),
+    async () => dir,
+    async () => projects,
+  )
   const resetRoleSessions = vi.fn((_id: string, commit: () => Promise<OwnerProfile>) => commit())
   const profiles = new OwnerProfileService(
     join(dir, 'owners'),
@@ -29,7 +45,7 @@ async function setup() {
     (ref) => ref.roleId === 'research' && ref.version === 2,
     resetRoleSessions,
   )
-  return { dir, profiles, resetRoleSessions }
+  return { dir, profiles, resetRoleSessions, projects }
 }
 const input: OwnerCreateInput = {
   workspaceHome: { kind: 'personal' },
@@ -300,7 +316,7 @@ it('notes a signed change in the affair record without touching anything else', 
 })
 
 it('backs up before migration and keeps minority work paused across repeated loads', async () => {
-  const { dir, profiles } = await setup()
+  const { dir, profiles, projects } = await setup()
   const owner = await profiles.create(input)
   const empty = await profiles.create({ ...input, name: '空' })
   const file = join(dir, 'owners', 'profiles.json')
@@ -309,12 +325,16 @@ it('backs up before migration and keeps minority work paused across repeated loa
     items: [owner, empty].map(({ workspaceHome: _home, ...p }) => p),
   })
   await writeFile(file, legacy)
-  const winner: WorkspaceHome = { kind: 'local', path: '/project-a', projectId: 'a' }
+  // Affairs live in their project's 交办 folder (ADR 0051), so the project must exist.
+  const projectA = join(dir, 'project-a')
+  await mkdir(projectA)
+  const winner: WorkspaceHome = { kind: 'local', path: await realpath(projectA), projectId: 'a' }
   let assigned: WorkspaceHome = winner
+  projects.push({ root: projectA, home: winner })
   const affairs = new AffairDirectoryService(
     join(dir, 'index'),
     async () => dir,
-    undefined,
+    async () => projects,
     async () => assigned,
   )
   const record: AffairRecord = {

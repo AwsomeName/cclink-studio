@@ -12,7 +12,6 @@ import { AffairOwnerBar } from './owner-people'
 import { OwnerAffairChildren } from './owner-sidebar'
 import { AffairClaim } from './affair-claim'
 import { activeOwners, useOwnerProfiles } from './owner-profiles-store'
-import { useHomeLocations } from './home-locations'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
 import { OwnerStatusBar, HoldBanner } from './owner-flow'
@@ -84,13 +83,11 @@ export function AffairPage({ a, children }: { a: Affair; children: ReactNode }) 
   const profiles = useOwnerProfiles((s) => s.items)
   const workspace = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const spaces = useFixedSpacesStore((s) => s.spaces)
-  const home = useHomeLocations()[a.id]
   useLayoutEffect(() => {
     if (!section || section.id !== a.id) return
     const { target } = section
     const selectors = {
       folders: '[data-affair-settings]',
-      repairHome: '[aria-label="改归属"]',
       assign: '[data-affair-claim] :is(select,button)',
       reassign: '[aria-label="改派给"]',
       excerpt: '[data-excerpt-materials]',
@@ -98,8 +95,7 @@ export function AffairPage({ a, children }: { a: Affair; children: ReactNode }) 
       report: a.research ? '.own-center-body' : '[data-excerpt-report]',
       agreement: '.own-agree',
     }
-    if ((target === 'folders' || target === 'repairHome') && settings.current)
-      settings.current.open = true
+    if (target === 'folders' && settings.current) settings.current.open = true
     const el = page.current?.querySelector<HTMLElement>(selectors[target])
     if (el instanceof HTMLDetailsElement) el.open = true
     el?.scrollIntoView({ block: 'nearest' })
@@ -163,7 +159,6 @@ export function AffairPage({ a, children }: { a: Affair; children: ReactNode }) 
               owners={activeOwners(profiles)}
               workspace={workspace}
               spaces={spaces}
-              at={home}
               notify={setNotice}
             />
           </div>

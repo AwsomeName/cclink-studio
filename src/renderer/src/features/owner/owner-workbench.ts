@@ -105,8 +105,7 @@ async function selectedGlobalAffair(workspace: WorkspaceRef, ownerKey: string | 
   // Earlier excerpt affairs live only in the local Owner store; journal-backed affairs belong to main.
   const excerpt = useOwners.getState().items.find((a) => !a.directory && a.id === parsed.affairId)
   const affair = excerpt ?? (await api.ownerDirectories.get(parsed.affairId))
-  const at = excerpt ? undefined : (await api.ownerDirectories.locateHomes())[affair.id]
-  return homeMatches(homeOf(affair), workspace, useFixedSpacesStore.getState().spaces, at)
+  return homeMatches(homeOf(affair), workspace, useFixedSpacesStore.getState().spaces)
     ? selection
     : null
 }

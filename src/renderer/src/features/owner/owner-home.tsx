@@ -7,9 +7,9 @@ import { freshResearch } from './research-model'
 import { useAffairPresentations } from './use-affair-presentations'
 import type { Affair } from './affair'
 import { GROUPS, rowMeta, useOwnerPrefs, type GroupKey } from './owner-status'
-import { openOwnerHome } from './owner-workbench'
 import { activeOwners, useOwnerProfiles } from './owner-profiles-store'
 import { homeLabel } from './affair-home'
+import { AFFAIR_FOLDER } from '@shared/owner/affair'
 import { createBotNow, NEEDS_MY_SPACE } from './bot-create'
 import { BotCreateError } from './bot-create-error'
 import type { WorkspaceHome } from '@shared/owner/affair'
@@ -76,13 +76,11 @@ function HomeNav({
 function Compose({
   begin,
   intro,
-  openSettings,
   draft,
   patchDraft,
 }: {
   begin: (id: string) => void
   intro: boolean
-  openSettings: () => void
   draft: ComposeDraft | undefined
   patchDraft: PatchComposeDraft
 }) {
@@ -91,8 +89,6 @@ function Compose({
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const creating = useRef(false)
-  const prefs = useOwnerPrefs((s) => s.prefs)
-  const location = prefs?.saveLocation
   const owners = activeOwners(useOwnerProfiles((s) => s.items))
   const preselect = useOwnerProfiles((s) => s.preselect)
   const ownerId = draft?.ownerId ?? ''
@@ -169,16 +165,16 @@ function Compose({
         />
         <div className="own-compose-bar own-compose-home">
           <small>
-            {home ? '所在项目：' + homeLabel(home) + '（跟随 Bot）' : '选择负责 Bot 后显示所在项目'}
+            {home
+              ? '保存到　' +
+                homeLabel(home) +
+                ' / ' +
+                AFFAIR_FOLDER +
+                ' / ‹事务名›（跟随 Bot 所在项目）'
+              : '选择负责 Bot 后显示保存位置'}
           </small>
         </div>
         <div className="own-compose-bar">
-          <small title={location?.path}>
-            报告保存到　{location ? location.path + ' / ‹事务名›' : '读取中…'}
-          </small>
-          <button className="own-link" onClick={openSettings}>
-            更改
-          </button>
           <span className="own-flex" />
           <select
             aria-label="主负责 Bot"
@@ -207,14 +203,6 @@ function Compose({
         </div>
         {!owners.length && (
           <p className="own-side-note">还没有 Bot。请在「主负责 Bot」中选择新 Bot 的权限级别。</p>
-        )}
-        {location?.error && (
-          <p role="alert">
-            保存位置不可用：{location.error}{' '}
-            <button className="own-link" onClick={openSettings}>
-              去 Bot 全局默认
-            </button>
-          </p>
         )}
         {error &&
           (error === NEEDS_MY_SPACE ? (
@@ -340,13 +328,7 @@ export function OwnerHome({
       {!embedded && <HomeNav items={items} view={shown} setView={setView} />}
       <main className="own-home-main">
         {shown.kind === 'new' ? (
-          <Compose
-            begin={begin}
-            draft={draft}
-            patchDraft={patchDraft}
-            intro={!items.length}
-            openSettings={() => openOwnerHome('settings')}
-          />
+          <Compose begin={begin} draft={draft} patchDraft={patchDraft} intro={!items.length} />
         ) : (
           <List
             items={items}
