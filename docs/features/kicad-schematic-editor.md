@@ -23,12 +23,12 @@
 | 层 | 位置 | 职责 |
 | --- | --- | --- |
 | 共享（纯 TS） | `src/shared/eda/` | 无损 S 表达式读写（`sexpr.ts`）、原理图模型、KiCad 坐标变换、连通性、编辑操作、绘制图元、改动对比、点选 |
-| 主进程 | `src/main/eda/schematic-document-service.ts` | 打开文档的唯一所有者：当前文本、已保存基线、撤销历史、待审阅改动、外部改动检测；保存前调 KiCad 校验 |
+| 主进程 | `src/main/eda/kicad-document-service.ts` | 打开文档的唯一所有者：当前文本、已保存基线、撤销历史、待审阅改动、外部改动检测；保存前调 KiCad 校验 |
 | 主进程 | `src/main/kicad/kicad-cli.ts` | `checkSchematic`（导出网表即校验）、`ercSchematic`；都在临时副本上运行，副本含工程内的符号库和封装库 |
 | 元件库 | `src/main/eda/kicad-symbol-library.ts` | 本工程 sym-lib-table（仅工程目录内的库）+ KiCad 自带库；文本扫描建索引，取用时完整解析并展开 `extends` |
 | 新增对象 | `src/shared/eda/kicad-schematic-create.ts` | 放置器件（库定义嵌入 `lib_symbols`、字段按符号变换落位、实例路径与工程名）、两点一段的导线与自动连接点、标签、不连接标记、空白原理图 |
 | Agent 工具 | `src/main/mcp/modules/eda/` | `schematic_read`、`schematic_edit`（含 place_symbol / add_wire / add_label / add_no_connect）、`schematic_search_symbols`、`schematic_create`、`workbench_open_file` |
-| IPC | `src/shared/ipc/eda*.ts`、`src/preload/eda-api.ts`、`src/main/eda/eda-ipc.ts` | Zod 校验的文档操作；`eda:schematicChanged`、`eda:openFileRequest` 两个推送 |
+| IPC | `src/shared/ipc/eda*.ts`、`src/preload/eda-api.ts`、`src/main/eda/eda-ipc.ts` | Zod 校验的文档操作；`eda:documentChanged`、`eda:openFileRequest` 两个推送 |
 | 界面 | `src/renderer/src/features/eda/` | 画布、属性栏、检查栏、审阅条；⌘S / ⌘F 走 `workbench.save` / `workbench.find` |
 
 规则来源与核对：
@@ -44,7 +44,7 @@
 
 ## 验证
 
-- 单元测试：`src/shared/eda/*.test.ts`、`src/main/eda/schematic-document-service.test.ts`、`src/main/mcp/modules/eda/index.test.ts`、`src/main/kicad/kicad-cli.test.ts`。
+- 单元测试：`src/shared/eda/*.test.ts`、`src/main/eda/kicad-document-service.test.ts`、`src/main/mcp/modules/eda/index.test.ts`、`src/main/kicad/kicad-cli.test.ts`。
 - 真实应用验收：`node scripts/kicad-schematic-design-smoke.mjs [--agent]`（MVP-2，空工程起步）；`node scripts/kicad-schematic-editor-smoke.mjs <KiCad DMG 里的 demos 目录> [--agent]`（MVP-1），隔离用户配置的真实 Electron，示例工程复制到 `.cache/` 下的临时工作区，结束即删除。
 
 ## 真实应用验收（2026-12-12，KiCad 10.0.8，开发版 Electron，样本 `pic_programmer`）

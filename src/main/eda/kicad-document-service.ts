@@ -21,10 +21,10 @@ import { parseKicadSchematic } from '../../shared/eda/kicad-schematic'
 import { blankSchematic } from '../../shared/eda/kicad-schematic-create'
 import { applySchematicEdits, type SchematicEditOp } from '../../shared/eda/kicad-schematic-edit'
 import type {
-  SchematicDocumentSnapshot,
-  SchematicDrcResult,
+  KicadDocumentSnapshot,
+  BoardDrcResult,
   SchematicErcResult,
-  SchematicSaveResult,
+  KicadSaveResult,
 } from '../../shared/ipc/eda'
 import type { FsSaveTextDocumentResult, FsTextDocumentSnapshot } from '../../shared/ipc/fs'
 import type { FileAccessContext } from '../fs/file-service'
@@ -52,7 +52,7 @@ export function documentKind(path: string): DocumentKind {
   const extension = extname(path).toLowerCase()
   if (extension === '.kicad_sch') return 'schematic'
   if (extension === '.kicad_pcb') return 'board'
-  throw new SchematicDocumentError(
+  throw new KicadDocumentError(
     '只有 KiCad 原理图（.kicad_sch）和电路板（.kicad_pcb）可以在 Studio 编辑器中打开',
   )
 }
@@ -68,7 +68,7 @@ export interface FootprintSource {
 }
 
 /** The parts of FileService this service uses; every call runs under the caller's access. */
-export interface SchematicFileAccess {
+export interface KicadDocumentFileAccess {
   withAccess<T>(context: FileAccessContext, operation: () => T): T
   readTextDocument(filePath: string): Promise<FsTextDocumentSnapshot>
   saveTextDocument(input: {
@@ -82,11 +82,11 @@ export interface SchematicFileAccess {
 }
 
 /** Where placed symbols come from (KicadSymbolLibraries). */
-export interface SchematicSymbolSource {
+export interface SymbolSource {
   getSymbol(projectDir: string, libId: string): Promise<{ text: string }>
 }
 
-export interface SchematicKicad {
+export interface KicadDocumentKicad {
   checkSchematic(sourcePath: string, text: string): Promise<KicadCheckResult>
   ercSchematic(sourcePath: string, text: string): Promise<KicadErcResult>
   checkBoard?(sourcePath: string, text: string): Promise<KicadCheckResult>
@@ -104,13 +104,13 @@ export interface SchematicKicad {
   >
 }
 
-export interface SchematicEditOutcome {
-  snapshot: SchematicDocumentSnapshot
+export interface KicadEditOutcome {
+  snapshot: KicadDocumentSnapshot
   /** True when the operations changed the text. */
   changed: boolean
 }
 
-interface OpenSchematic {
+interface OpenDocument {
   path: string
   kind: DocumentKind
   text: string
@@ -119,26 +119,26 @@ interface OpenSchematic {
   revision: number
   undo: string[]
   redo: string[]
-  review: SchematicDocumentSnapshot['review']
+  review: KicadDocumentSnapshot['review']
   externalChange: boolean
-  lastSave: SchematicDocumentSnapshot['lastSave']
+  lastSave: KicadDocumentSnapshot['lastSave']
   views: number
 }
 
 const MAX_HISTORY = 200
 const MAX_SCHEMATIC_BYTES = 128 * 1024 * 1024
 
-export class SchematicDocumentError extends Error {}
+export class KicadDocumentError extends Error {}
 
-export class SchematicDocumentService {
-  private readonly documents = new Map<string, OpenSchematic>()
+export class KicadDocumentService {
+  private readonly documents = new Map<string, OpenDocument>()
 
   constructor(
-    private readonly files: SchematicFileAccess,
-    private readonly kicad: SchematicKicad,
+    private readonly files: KicadDocumentFileAccess,
+    private readonly kicad: KicadDocumentKicad,
     private readonly notify: (event: { path: string; revision: number }) => void = () => {},
     private readonly now: () => number = Date.now,
-    private readonly symbols: SchematicSymbolSource | null = null,
+    private readonly symbols: SymbolSource | null = null,
     private readonly footprints: FootprintSource | null = null,
   ) {}
 
@@ -149,25 +149,25 @@ export class SchematicDocumentService {
   async updateBoardFromSchematic(
     path: string,
     origin: 'user' | 'agent',
-  ): Promise<{ snapshot: SchematicDocumentSnapshot; summary: BoardUpdateSummary }> {
+  ): Promise<{ snapshot: KicadDocumentSnapshot; summary: BoardUpdateSummary }> {
     const document = this.require(path)
-    if (document.kind !== 'board') throw new SchematicDocumentError('只有电路板可以从原理图更新')
+    if (document.kind !== 'board') throw new KicadDocumentError('只有电路板可以从原理图更新')
     const schematicPath = document.path.replace(/\.kicad_pcb$/i, '.kicad_sch')
-    const openSchematic = this.documents.get(schematicPath)
-    if (openSchematic && openSchematic.text !== openSchematic.savedText) {
-      throw new SchematicDocumentError('原理图有未保存的修改，请先保存原理图再更新电路板')
+    const openDocument = this.documents.get(schematicPath)
+    if (openDocument && openDocument.text !== openDocument.savedText) {
+      throw new KicadDocumentError('原理图有未保存的修改，请先保存原理图再更新电路板')
     }
     if (!this.kicad.exportNetlist || !this.footprints) {
-      throw new SchematicDocumentError('从原理图更新需要 KiCad 在后台生成网表')
+      throw new KicadDocumentError('从原理图更新需要 KiCad 在后台生成网表')
     }
     const netlist = await this.kicad.exportNetlist(schematicPath)
     if (netlist.status === 'missing') {
-      throw new SchematicDocumentError(
+      throw new KicadDocumentError(
         'KICAD_MISSING: 从原理图更新需要 KiCad 在后台生成网表，请先安装 KiCad',
       )
     }
     if (netlist.status === 'failed') {
-      throw new SchematicDocumentError(
+      throw new KicadDocumentError(
         `KiCad 无法读取原理图 ${basename(schematicPath)}：${netlist.message}`,
       )
     }
@@ -190,16 +190,16 @@ export class SchematicDocumentService {
   async fillZones(
     path: string,
     origin: 'user' | 'agent',
-  ): Promise<{ snapshot: SchematicDocumentSnapshot; zones: number }> {
+  ): Promise<{ snapshot: KicadDocumentSnapshot; zones: number }> {
     const document = this.require(path)
-    if (document.kind !== 'board') throw new SchematicDocumentError('只有电路板可以填充覆铜')
-    if (!this.kicad.refillZones) throw new SchematicDocumentError('填充覆铜需要 KiCad')
+    if (document.kind !== 'board') throw new KicadDocumentError('只有电路板可以填充覆铜')
+    if (!this.kicad.refillZones) throw new KicadDocumentError('填充覆铜需要 KiCad')
     const result = await this.kicad.refillZones(document.path, document.text)
     if (result.status === 'missing') {
-      throw new SchematicDocumentError('KICAD_MISSING: 覆铜由 KiCad 在后台计算填充，请先安装 KiCad')
+      throw new KicadDocumentError('KICAD_MISSING: 覆铜由 KiCad 在后台计算填充，请先安装 KiCad')
     }
     if (result.status === 'failed')
-      throw new SchematicDocumentError(`KiCad 填充覆铜失败：${result.message}`)
+      throw new KicadDocumentError(`KiCad 填充覆铜失败：${result.message}`)
     const zones = zoneFillsFrom(result.text)
     const snapshot = zones.length
       ? this.edit(document.path, [{ op: 'set_zone_fills', zones }], origin).snapshot
@@ -207,10 +207,10 @@ export class SchematicDocumentService {
     return { snapshot, zones: zones.length }
   }
 
-  async drc(path: string): Promise<SchematicDrcResult> {
+  async drc(path: string): Promise<BoardDrcResult> {
     const document = this.require(path)
     if (document.kind !== 'board' || !this.kicad.drcBoard) {
-      throw new SchematicDocumentError('只有电路板可以运行 DRC')
+      throw new KicadDocumentError('只有电路板可以运行 DRC')
     }
     const revision = document.revision
     const result = await this.kicad.drcBoard(document.path, document.text)
@@ -241,7 +241,7 @@ export class SchematicDocumentService {
         resolved.push(op)
         continue
       }
-      if (!this.symbols) throw new SchematicDocumentError('符号库不可用')
+      if (!this.symbols) throw new KicadDocumentError('符号库不可用')
       const { text } = await this.symbols.getSymbol(dirname(resolve(path)), op.libId)
       // A root sheet is named after its KiCad project, so its file name is the project name.
       resolved.push({ ...op, symbolText: text, project: basename(path, extname(path)) })
@@ -250,24 +250,24 @@ export class SchematicDocumentService {
   }
 
   /** Writes a blank schematic or board; refuses to replace an existing file. */
-  async create(path: string, access: FileAccessContext): Promise<SchematicDocumentSnapshot> {
+  async create(path: string, access: FileAccessContext): Promise<KicadDocumentSnapshot> {
     const key = resolve(path)
     const kind = documentKind(key)
-    if (!this.files.writeNewFile) throw new SchematicDocumentError('无法新建文件')
+    if (!this.files.writeNewFile) throw new KicadDocumentError('无法新建文件')
     const blank = kind === 'schematic' ? blankSchematic() : blankBoard()
     await this.files.withAccess(access, () => this.files.writeNewFile!(key, blank))
     return this.attach(key, access)
   }
 
   /** Opens (or re-attaches to) a schematic for a view. */
-  async open(path: string, access: FileAccessContext): Promise<SchematicDocumentSnapshot> {
+  async open(path: string, access: FileAccessContext): Promise<KicadDocumentSnapshot> {
     const document = await this.ensure(path, access)
     document.views += 1
     return this.refreshFromDisk(document, access)
   }
 
   /** Opens without registering a view (Agent reads and edits). */
-  async attach(path: string, access: FileAccessContext): Promise<SchematicDocumentSnapshot> {
+  async attach(path: string, access: FileAccessContext): Promise<KicadDocumentSnapshot> {
     const document = await this.ensure(path, access)
     return this.refreshFromDisk(document, access)
   }
@@ -276,7 +276,7 @@ export class SchematicDocumentService {
     return this.documents.has(resolve(path))
   }
 
-  snapshot(path: string): SchematicDocumentSnapshot {
+  snapshot(path: string): KicadDocumentSnapshot {
     return this.toSnapshot(this.require(path))
   }
 
@@ -285,15 +285,15 @@ export class SchematicDocumentService {
     ops: KicadEditOp[],
     origin: 'user' | 'agent',
     expectedRevision?: number,
-  ): SchematicEditOutcome {
+  ): KicadEditOutcome {
     const document = this.require(path)
     if (expectedRevision !== undefined && expectedRevision !== document.revision) {
-      throw new SchematicDocumentError('STALE_REVISION: 原理图已被更新，请在最新状态上重试')
+      throw new KicadDocumentError('STALE_REVISION: 原理图已被更新，请在最新状态上重试')
     }
     if (ops.length === 0) return { snapshot: this.toSnapshot(document), changed: false }
     const boardOps = ops.filter((op) => BOARD_OPS.has(op.op))
     if (boardOps.length !== (document.kind === 'board' ? ops.length : 0)) {
-      throw new SchematicDocumentError(
+      throw new KicadDocumentError(
         document.kind === 'board' ? '电路板不接受原理图操作' : '原理图不接受电路板操作',
       )
     }
@@ -309,7 +309,7 @@ export class SchematicDocumentService {
     return { snapshot: this.toSnapshot(document), changed: true }
   }
 
-  undo(path: string): SchematicDocumentSnapshot {
+  undo(path: string): KicadDocumentSnapshot {
     const document = this.require(path)
     const previous = document.undo.pop()
     if (previous !== undefined) {
@@ -320,7 +320,7 @@ export class SchematicDocumentService {
     return this.toSnapshot(document)
   }
 
-  redo(path: string): SchematicDocumentSnapshot {
+  redo(path: string): KicadDocumentSnapshot {
     const document = this.require(path)
     const next = document.redo.pop()
     if (next !== undefined) {
@@ -331,7 +331,7 @@ export class SchematicDocumentService {
     return this.toSnapshot(document)
   }
 
-  review(path: string, action: 'accept' | 'revert'): SchematicDocumentSnapshot {
+  review(path: string, action: 'accept' | 'revert'): KicadDocumentSnapshot {
     const document = this.require(path)
     const review = document.review
     if (!review) return this.toSnapshot(document)
@@ -345,11 +345,7 @@ export class SchematicDocumentService {
     return this.toSnapshot(document)
   }
 
-  async save(
-    path: string,
-    force: boolean,
-    access: FileAccessContext,
-  ): Promise<SchematicSaveResult> {
+  async save(path: string, force: boolean, access: FileAccessContext): Promise<KicadSaveResult> {
     const document = this.require(path)
     const text = document.text
     // KiCad must be able to read the result before anything is written.
@@ -389,7 +385,7 @@ export class SchematicDocumentService {
     return { status: 'saved', snapshot: this.toSnapshot(document) }
   }
 
-  async reload(path: string, access: FileAccessContext): Promise<SchematicDocumentSnapshot> {
+  async reload(path: string, access: FileAccessContext): Promise<KicadDocumentSnapshot> {
     const document = this.require(path)
     const disk = await this.read(document.path, access)
     document.undo.push(document.text)
@@ -404,7 +400,7 @@ export class SchematicDocumentService {
     return this.toSnapshot(document)
   }
 
-  async checkDisk(path: string, access: FileAccessContext): Promise<SchematicDocumentSnapshot> {
+  async checkDisk(path: string, access: FileAccessContext): Promise<KicadDocumentSnapshot> {
     return this.refreshFromDisk(this.require(path), access)
   }
 
@@ -431,7 +427,7 @@ export class SchematicDocumentService {
     }
   }
 
-  private async ensure(path: string, access: FileAccessContext): Promise<OpenSchematic> {
+  private async ensure(path: string, access: FileAccessContext): Promise<OpenDocument> {
     const key = resolve(path)
     const kind = documentKind(key)
     const existing = this.documents.get(key)
@@ -439,7 +435,7 @@ export class SchematicDocumentService {
     const disk = await this.read(key, access)
     // Fail early on files Studio cannot read, so the view can fall back to KiCad's own picture.
     parseDocument(kind, disk.content)
-    const document: OpenSchematic = {
+    const document: OpenDocument = {
       path: key,
       kind,
       text: disk.content,
@@ -462,9 +458,9 @@ export class SchematicDocumentService {
    * when nothing here is unsaved and mark what changed for review; otherwise only flag it.
    */
   private async refreshFromDisk(
-    document: OpenSchematic,
+    document: OpenDocument,
     access: FileAccessContext,
-  ): Promise<SchematicDocumentSnapshot> {
+  ): Promise<KicadDocumentSnapshot> {
     let disk: FsTextDocumentSnapshot
     try {
       disk = await this.read(document.path, access)
@@ -499,11 +495,11 @@ export class SchematicDocumentService {
 
   private async read(path: string, access: FileAccessContext): Promise<FsTextDocumentSnapshot> {
     const disk = await this.files.withAccess(access, () => this.files.readTextDocument(path))
-    if (disk.size > MAX_SCHEMATIC_BYTES) throw new SchematicDocumentError('原理图文件超过 64 MB')
+    if (disk.size > MAX_SCHEMATIC_BYTES) throw new KicadDocumentError('原理图文件超过 64 MB')
     return disk
   }
 
-  private replaceText(document: OpenSchematic, next: string): void {
+  private replaceText(document: OpenDocument, next: string): void {
     document.undo.push(document.text)
     if (document.undo.length > MAX_HISTORY) document.undo.shift()
     document.redo = []
@@ -513,19 +509,19 @@ export class SchematicDocumentService {
     this.notify({ path: document.path, revision: document.revision })
   }
 
-  private afterHistoryMove(document: OpenSchematic): void {
+  private afterHistoryMove(document: OpenDocument): void {
     if (document.review && document.review.baselineText === document.text) document.review = null
     document.revision += 1
     this.notify({ path: document.path, revision: document.revision })
   }
 
-  private require(path: string): OpenSchematic {
+  private require(path: string): OpenDocument {
     const document = this.documents.get(resolve(path))
-    if (!document) throw new SchematicDocumentError('NOT_OPEN: 原理图没有打开')
+    if (!document) throw new KicadDocumentError('NOT_OPEN: 原理图没有打开')
     return document
   }
 
-  private toSnapshot(document: OpenSchematic): SchematicDocumentSnapshot {
+  private toSnapshot(document: OpenDocument): KicadDocumentSnapshot {
     return {
       path: document.path,
       fileName: basename(document.path),

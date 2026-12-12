@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { bindIpcParser, ipcArgs } from './contract'
 import { edaIpc } from './eda'
-import { libIdSchema, schematicEditRequestSchema, schematicReviewActionSchema } from './eda-schema'
+import { libIdSchema, kicadEditRequestSchema, kicadReviewActionSchema } from './eda-schema'
 import { fsPathSchema } from './fs-schema'
 
 const pathOnly = <Result>(definition: { channel: string; args?: [string]; result?: Result }) =>
@@ -21,22 +21,22 @@ const pathAndFlag = <Result>(definition: {
   })
 
 export const edaIpcContracts = {
-  openSchematic: pathOnly(edaIpc.openSchematic),
-  editSchematic: bindIpcParser(edaIpc.editSchematic, (args) => {
-    if (args.length !== 1) throw new Error('IPC eda:editSchematic 需要 1 个参数')
-    return ipcArgs(schematicEditRequestSchema.parse(args[0]))
+  openDocument: pathOnly(edaIpc.openDocument),
+  editDocument: bindIpcParser(edaIpc.editDocument, (args) => {
+    if (args.length !== 1) throw new Error('IPC eda:editDocument 需要 1 个参数')
+    return ipcArgs(kicadEditRequestSchema.parse(args[0]))
   }),
-  undoSchematic: pathOnly(edaIpc.undoSchematic),
-  redoSchematic: pathOnly(edaIpc.redoSchematic),
-  saveSchematic: pathAndFlag(edaIpc.saveSchematic),
-  reloadSchematic: pathOnly(edaIpc.reloadSchematic),
-  reviewSchematic: bindIpcParser(edaIpc.reviewSchematic, (args) => {
-    if (args.length !== 2) throw new Error('IPC eda:reviewSchematic 需要 2 个参数')
-    return ipcArgs(fsPathSchema.parse(args[0]), schematicReviewActionSchema.parse(args[1]))
+  undoDocument: pathOnly(edaIpc.undoDocument),
+  redoDocument: pathOnly(edaIpc.redoDocument),
+  saveDocument: pathAndFlag(edaIpc.saveDocument),
+  reloadDocument: pathOnly(edaIpc.reloadDocument),
+  reviewDocument: bindIpcParser(edaIpc.reviewDocument, (args) => {
+    if (args.length !== 2) throw new Error('IPC eda:reviewDocument 需要 2 个参数')
+    return ipcArgs(fsPathSchema.parse(args[0]), kicadReviewActionSchema.parse(args[1]))
   }),
-  checkSchematicDisk: pathOnly(edaIpc.checkSchematicDisk),
+  checkDocumentDisk: pathOnly(edaIpc.checkDocumentDisk),
   ercSchematic: pathOnly(edaIpc.ercSchematic),
-  closeSchematic: pathAndFlag(edaIpc.closeSchematic),
+  closeDocument: pathAndFlag(edaIpc.closeDocument),
   searchSymbols: bindIpcParser(edaIpc.searchSymbols, (args) => {
     if (args.length !== 2) throw new Error('IPC eda:searchSymbols 需要 2 个参数')
     return ipcArgs(fsPathSchema.parse(args[0]), z.string().max(200).parse(args[1]))
@@ -45,7 +45,7 @@ export const edaIpcContracts = {
     if (args.length !== 2) throw new Error('IPC eda:getLibrarySymbol 需要 2 个参数')
     return ipcArgs(fsPathSchema.parse(args[0]), libIdSchema.parse(args[1]))
   }),
-  createSchematic: pathOnly(edaIpc.createSchematic),
+  createDocument: pathOnly(edaIpc.createDocument),
   drcBoard: pathOnly(edaIpc.drcBoard),
   fillBoardZones: pathOnly(edaIpc.fillBoardZones),
   updateBoardFromSchematic: pathOnly(edaIpc.updateBoardFromSchematic),

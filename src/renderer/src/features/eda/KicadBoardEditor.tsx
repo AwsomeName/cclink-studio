@@ -20,7 +20,7 @@ import { wheelZoomFactor } from '../../components/workbench/altium-zoom'
 import { BoardItemView } from './BoardPrimitives'
 import { useBoardRouting, type RouteSettings } from './use-board-routing'
 import { insidePolygon } from '@shared/eda/kicad-pcb-connectivity'
-import { registerSchematicSurface } from './schematic-surface'
+import { registerKicadSurface } from './kicad-surface'
 import { useKicadDocument } from './use-kicad-document'
 import './kicad-schematic-editor.css'
 
@@ -420,7 +420,7 @@ export function KicadBoardEditor({
   saveRef.current = save
   useEffect(
     () =>
-      registerSchematicSurface(tabId, {
+      registerKicadSurface(tabId, {
         save: async () => {
           ;(document.activeElement as HTMLElement | null)?.blur()
           await new Promise((done) => window.setTimeout(done, 0))

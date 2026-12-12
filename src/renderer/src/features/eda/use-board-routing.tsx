@@ -5,7 +5,7 @@
  * are not enforced while drawing; KiCad's DRC checks them after saving.
  */
 import { useCallback, useMemo, useState } from 'react'
-import type { SchematicRequestOp } from '@shared/ipc/eda'
+import type { KicadRequestOp } from '@shared/ipc/eda'
 import type { KicadBoard } from '@shared/eda/kicad-pcb'
 import { insidePad, placedPads, type PlacedPad } from '@shared/eda/kicad-pcb-connectivity'
 import { layerColor } from '@shared/eda/kicad-pcb-render'
@@ -62,7 +62,7 @@ export function useBoardRouting({
   board: KicadBoard | null
   scale: number
   settings: RouteSettings
-  edit: (ops: SchematicRequestOp[]) => Promise<void>
+  edit: (ops: KicadRequestOp[]) => Promise<void>
   notify: (message: string) => void
 }) {
   const [active, setActive] = useState(false)

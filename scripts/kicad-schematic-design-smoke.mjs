@@ -175,7 +175,7 @@ try {
           `/@fs${root}/src/shared/eda/kicad-schematic.ts`
         )
         const { placedPins } = await import(`/@fs${root}/src/shared/eda/kicad-connectivity.ts`)
-        const { text } = await window.cclinkStudio.eda.checkSchematicDisk(path)
+        const { text } = await window.cclinkStudio.eda.checkDocumentDisk(path)
         const schematic = parseKicadSchematic(text)
         const symbol = schematic.symbols.find((candidate) => candidate.reference === reference)
         if (!symbol) throw new Error(`no ${reference}`)
@@ -203,7 +203,7 @@ try {
     )
   const docText = () =>
     page.evaluate(
-      (path) => window.cclinkStudio.eda.checkSchematicDisk(path).then((s) => s.text),
+      (path) => window.cclinkStudio.eda.checkDocumentDisk(path).then((s) => s.text),
       schematicPath,
     )
   const refsIn = async () =>

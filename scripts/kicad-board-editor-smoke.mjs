@@ -144,7 +144,7 @@ try {
   const editor = page.locator('[data-testid="kicad-board-editor"]')
   const docText = () =>
     page.evaluate(
-      (path) => window.cclinkStudio.eda.checkSchematicDisk(path).then((s) => s.text),
+      (path) => window.cclinkStudio.eda.checkDocumentDisk(path).then((s) => s.text),
       boardPath,
     )
   /** Footprints of the open board, parsed with Studio's own code. */
@@ -152,7 +152,7 @@ try {
     page.evaluate(
       async ({ path, root }) => {
         const { parseKicadBoard } = await import(`/@fs${root}/src/shared/eda/kicad-pcb.ts`)
-        const { text } = await window.cclinkStudio.eda.checkSchematicDisk(path)
+        const { text } = await window.cclinkStudio.eda.checkDocumentDisk(path)
         return parseKicadBoard(text).footprints.map((fp) => ({
           uuid: fp.uuid,
           reference: fp.reference,

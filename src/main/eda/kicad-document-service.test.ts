@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { SMALL_SCHEMATIC } from '../../shared/eda/kicad-test-fixtures'
 import type { FsTextDocumentSnapshot } from '../../shared/ipc/fs'
 import type { KicadCheckResult } from '../kicad/kicad-cli'
-import { SchematicDocumentService, type SchematicFileAccess } from './schematic-document-service'
+import { KicadDocumentService, type KicadDocumentFileAccess } from './kicad-document-service'
 
 const PATH = '/workspace/board/small.kicad_sch'
 
@@ -20,7 +20,7 @@ function snapshotOf(content: string): FsTextDocumentSnapshot {
 function setup(check: KicadCheckResult = { status: 'ok', version: '10.0.8' }) {
   let disk = SMALL_SCHEMATIC
   const writes: string[] = []
-  const files: SchematicFileAccess = {
+  const files: KicadDocumentFileAccess = {
     withAccess: (_context, operation) => operation(),
     readTextDocument: async () => snapshotOf(disk),
     saveTextDocument: async ({ content, expectedHash, force }) => {
@@ -37,7 +37,7 @@ function setup(check: KicadCheckResult = { status: 'ok', version: '10.0.8' }) {
     ercSchematic: vi.fn(async () => ({ status: 'missing' as const })),
   }
   const events: number[] = []
-  const service = new SchematicDocumentService(
+  const service = new KicadDocumentService(
     files,
     kicad,
     (event) => events.push(event.revision),
@@ -60,7 +60,7 @@ const setValue = (value: string) => [
   { op: 'set_field' as const, uuid: 'sym-r1', field: 'Value', value },
 ]
 
-describe('SchematicDocumentService', () => {
+describe('KicadDocumentService', () => {
   it('keeps board and schematic operations apart', async () => {
     const { service } = setup()
     await service.open(PATH, access)

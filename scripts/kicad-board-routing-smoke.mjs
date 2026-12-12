@@ -146,9 +146,9 @@ try {
       const { parseKicadSchematic } = await import(`/@fs${root}/src/shared/eda/kicad-schematic.ts`)
       const { placedPins } = await import(`/@fs${root}/src/shared/eda/kicad-connectivity.ts`)
       const { parseKicadBoard } = await import(`/@fs${root}/src/shared/eda/kicad-pcb.ts`)
-      let snap = await eda.createSchematic(schematicPath)
+      let snap = await eda.createDocument(schematicPath)
       const edit = async (path, ops) => {
-        snap = await eda.editSchematic({ path, revision: snap.revision, ops })
+        snap = await eda.editDocument({ path, revision: snap.revision, ops })
       }
       await edit(schematicPath, [
         {
@@ -186,9 +186,9 @@ try {
         { op: 'add_label', text: '+3V3', at: pin('C1', '1'), kind: 'global_label' },
         { op: 'add_label', text: 'GND', at: pin('C1', '2'), kind: 'global_label' },
       ])
-      const saved = await eda.saveSchematic(schematicPath, false)
+      const saved = await eda.saveDocument(schematicPath, false)
       if (saved.status !== 'saved') throw new Error(`schematic not saved: ${saved.status}`)
-      snap = await eda.createSchematic(boardPath)
+      snap = await eda.createDocument(boardPath)
       await edit(boardPath, [{ op: 'add_board_outline', x: 100, y: 80, width: 30, height: 20 }])
       snap = (await eda.updateBoardFromSchematic(boardPath)).snapshot
       const board = parseKicadBoard(snap.text)
@@ -197,7 +197,7 @@ try {
         return { op: 'move_footprint', uuids: [fp.uuid], dx: x - fp.at.x, dy: y - fp.at.y }
       }
       await edit(boardPath, [move('R1', 108, 85), move('D1', 116, 85), move('C1', 112, 94)])
-      const done = await eda.saveSchematic(boardPath, false)
+      const done = await eda.saveDocument(boardPath, false)
       if (done.status !== 'saved') throw new Error(`board not saved: ${done.status}`)
     },
     { schematicPath, boardPath, root: rootDir },
@@ -216,7 +216,7 @@ try {
 
   const docText = () =>
     page.evaluate(
-      (path) => window.cclinkStudio.eda.checkSchematicDisk(path).then((s) => s.text),
+      (path) => window.cclinkStudio.eda.checkDocumentDisk(path).then((s) => s.text),
       boardPath,
     )
   const pads = () =>
@@ -224,7 +224,7 @@ try {
       async ({ path, root }) => {
         const { parseKicadBoard } = await import(`/@fs${root}/src/shared/eda/kicad-pcb.ts`)
         const { placedPads } = await import(`/@fs${root}/src/shared/eda/kicad-pcb-connectivity.ts`)
-        const { text } = await window.cclinkStudio.eda.checkSchematicDisk(path)
+        const { text } = await window.cclinkStudio.eda.checkDocumentDisk(path)
         return Object.fromEntries(
           placedPads(parseKicadBoard(text)).map((pad) => [
             `${pad.footprint.reference}.${pad.pad.number}`,

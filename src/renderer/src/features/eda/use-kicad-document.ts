@@ -5,7 +5,7 @@
  * copy; it renders the latest snapshot.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { SchematicDocumentSnapshot, SchematicRequestOp } from '@shared/ipc/eda'
+import type { KicadDocumentSnapshot, KicadRequestOp } from '@shared/ipc/eda'
 import { useTabStore } from '../../stores/tab-store'
 import { useToastStore } from '../../components/common/Toast'
 
@@ -17,14 +17,14 @@ export function useKicadDocument(filePath: string, tabId: string) {
   const eda = window.cclinkStudio.eda
   const showToast = useToastStore((store) => store.show)
   const updateTabDirty = useTabStore((store) => store.updateTabDirty)
-  const [snapshot, setSnapshot] = useState<SchematicDocumentSnapshot | null>(null)
+  const [snapshot, setSnapshot] = useState<KicadDocumentSnapshot | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [banner, setBanner] = useState<SaveBanner>(null)
   const revisionRef = useRef(0)
   const pathRef = useRef(filePath)
 
-  const accept = useCallback((next: SchematicDocumentSnapshot) => {
+  const accept = useCallback((next: KicadDocumentSnapshot) => {
     if (next.revision < revisionRef.current) return
     revisionRef.current = next.revision
     pathRef.current = next.path
@@ -34,7 +34,7 @@ export function useKicadDocument(filePath: string, tabId: string) {
   useEffect(() => {
     let cancelled = false
     eda
-      .openSchematic(filePath)
+      .openDocument(filePath)
       .then((opened) => {
         if (!cancelled) accept(opened)
       })
@@ -43,18 +43,18 @@ export function useKicadDocument(filePath: string, tabId: string) {
       })
     return () => {
       cancelled = true
-      void eda.closeSchematic(pathRef.current, false).catch(() => undefined)
+      void eda.closeDocument(pathRef.current, false).catch(() => undefined)
     }
   }, [accept, eda, filePath])
 
   useEffect(() => {
     const refresh = (): void => {
       eda
-        .checkSchematicDisk(pathRef.current)
+        .checkDocumentDisk(pathRef.current)
         .then(accept)
         .catch(() => undefined)
     }
-    const offChanged = eda.onSchematicChanged((event) => {
+    const offChanged = eda.onDocumentChanged((event) => {
       if (event.path === pathRef.current && event.revision > revisionRef.current) refresh()
     })
     const timer = window.setInterval(() => {
@@ -82,10 +82,10 @@ export function useKicadDocument(filePath: string, tabId: string) {
   )
 
   const edit = useCallback(
-    async (ops: SchematicRequestOp[]) => {
+    async (ops: KicadRequestOp[]) => {
       if (!snapshot || ops.length === 0) return
       try {
-        accept(await eda.editSchematic({ path: snapshot.path, revision: snapshot.revision, ops }))
+        accept(await eda.editDocument({ path: snapshot.path, revision: snapshot.revision, ops }))
       } catch (error) {
         fail(error)
       }
@@ -94,10 +94,10 @@ export function useKicadDocument(filePath: string, tabId: string) {
   )
 
   const undo = useCallback(async () => {
-    if (snapshot) accept(await eda.undoSchematic(snapshot.path))
+    if (snapshot) accept(await eda.undoDocument(snapshot.path))
   }, [accept, eda, snapshot])
   const redo = useCallback(async () => {
-    if (snapshot) accept(await eda.redoSchematic(snapshot.path))
+    if (snapshot) accept(await eda.redoDocument(snapshot.path))
   }, [accept, eda, snapshot])
 
   /** Saves after KiCad reads the text; returns true when the file was written. */
@@ -106,7 +106,7 @@ export function useKicadDocument(filePath: string, tabId: string) {
       if (!snapshot || saving) return false
       setSaving(true)
       try {
-        const result = await eda.saveSchematic(snapshot.path, force)
+        const result = await eda.saveDocument(snapshot.path, force)
         accept(result.snapshot)
         if (result.status === 'saved') {
           setBanner(null)
@@ -136,13 +136,13 @@ export function useKicadDocument(filePath: string, tabId: string) {
 
   const reload = useCallback(async () => {
     if (!snapshot) return
-    accept(await eda.reloadSchematic(snapshot.path))
+    accept(await eda.reloadDocument(snapshot.path))
     setBanner(null)
   }, [accept, eda, snapshot])
 
   const review = useCallback(
     async (action: 'accept' | 'revert') => {
-      if (snapshot) accept(await eda.reviewSchematic(snapshot.path, action))
+      if (snapshot) accept(await eda.reviewDocument(snapshot.path, action))
     },
     [accept, eda, snapshot],
   )

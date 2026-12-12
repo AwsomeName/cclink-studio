@@ -11,7 +11,7 @@ export const libIdSchema = z
   .max(256)
   .regex(/^[^:\n"]+:[^\n"]+$/u, 'libId 应为“库:符号”')
 
-export const schematicEditOpSchema = z.discriminatedUnion('op', [
+export const kicadEditOpSchema = z.discriminatedUnion('op', [
   z
     .object({
       op: z.literal('place_symbol'),
@@ -135,12 +135,12 @@ export const schematicEditOpSchema = z.discriminatedUnion('op', [
     .strict(),
 ])
 
-export const schematicEditRequestSchema = z
+export const kicadEditRequestSchema = z
   .object({
     path: fsPathSchema,
     revision: z.number().int().min(0),
-    ops: z.array(schematicEditOpSchema).min(1).max(200),
+    ops: z.array(kicadEditOpSchema).min(1).max(200),
   })
   .strict()
 
-export const schematicReviewActionSchema = z.enum(['accept', 'revert'])
+export const kicadReviewActionSchema = z.enum(['accept', 'revert'])

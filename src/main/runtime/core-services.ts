@@ -1,7 +1,7 @@
 import { registerEdaIpc } from '../eda/eda-ipc'
 import { KicadFootprintLibraries } from '../eda/kicad-footprint-library'
 import { KicadSymbolLibraries } from '../eda/kicad-symbol-library'
-import { SchematicDocumentService } from '../eda/schematic-document-service'
+import { KicadDocumentService } from '../eda/kicad-document-service'
 import { KicadCli } from '../kicad/kicad-cli'
 import { edaIpcEvents } from '../../shared/ipc/eda'
 import { BuiltinAgentRoleRegistry } from '../agent/agent-profile-registry'
@@ -1070,7 +1070,7 @@ export async function bootstrapMainProcessServices(
   const symbolLibraries = new KicadSymbolLibraries()
   runtime.symbolLibraries = symbolLibraries
   const fileService = runtime.fileService
-  runtime.schematicDocuments = new SchematicDocumentService(
+  runtime.kicadDocuments = new KicadDocumentService(
     {
       withAccess: (context, operation) => fileService.withAccess(context, operation),
       readTextDocument: (path) => fileService.readTextDocument(path),
@@ -1083,14 +1083,14 @@ export async function bootstrapMainProcessServices(
     (event) => {
       const window = runtime.mainWindow
       if (window && !window.isDestroyed())
-        window.webContents.send(edaIpcEvents.schematicChanged, event)
+        window.webContents.send(edaIpcEvents.documentChanged, event)
     },
     Date.now,
     symbolLibraries,
     new KicadFootprintLibraries(),
   )
   registerEdaIpc(
-    runtime.schematicDocuments,
+    runtime.kicadDocuments,
     runtime.trustedRendererGuard,
     symbolLibraries,
     runtime.fileService,

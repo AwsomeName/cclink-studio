@@ -29,8 +29,8 @@
 | 绘制 | `kicad-pcb-render.ts`、`features/eda/BoardPrimitives.tsx` | 按层出图元，KiCad 默认配色，文字保持正向 |
 | 编辑 | `kicad-pcb-edit.ts` | 移动、旋转（同时转焊盘与文字的绝对角度）、换面（KiCad 的上下翻转：局部 Y 与绝对角度取反、F/B 层互换、文字镜像）、字段（缺的符号字段新增为隐藏 Fab 属性）、删除、板框、空白板 |
 | 从原理图更新 | `kicad-board-update.ts`、`main/eda/kicad-footprint-library.ts` | 用 `kicad-cli sch export netlist` 的结果对比电路板，计划新增封装、字段和焊盘网络；封装库只读本工程目录内和本机 KiCad 自带的 `.pretty` |
-| 文档所有者 | `main/eda/schematic-document-service.ts` | 原理图和电路板共用同一个文档服务（按扩展名区分，互不接受对方的操作）；保存前 `checkBoard`，`drcBoard` 带 `--schematic-parity` |
-| 界面 | `features/eda/KicadBoardEditor.tsx`、`use-kicad-document.ts` | 画布、图层、检查栏、审阅条；文档生命周期抽成 `useKicadDocument`（原理图编辑器尚未改用） |
+| 文档所有者 | `main/eda/kicad-document-service.ts`（`KicadDocumentService`） | 原理图和电路板共用同一个文档服务（按扩展名区分，互不接受对方的操作）；保存前 `checkBoard`，`drcBoard` 带 `--schematic-parity` |
+| 界面 | `features/eda/KicadBoardEditor.tsx`、`use-kicad-document.ts` | 画布、图层、检查栏、审阅条；文档生命周期（打开/关闭、跟随外部改动、标签未保存标记、编辑/撤销/保存/审阅）由 `useKicadDocument` 统一，原理图和电路板编辑器共用 |
 
 ## 验证
 

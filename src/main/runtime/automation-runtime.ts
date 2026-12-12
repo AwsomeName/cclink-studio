@@ -242,14 +242,14 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
   // apart from the hardware capability so a failure here never disables the hardware tools.
   if (
     runtime.toolHost &&
-    runtime.schematicDocuments &&
+    runtime.kicadDocuments &&
     runtime.fileService &&
     runtime.symbolLibraries
   ) {
     try {
       runtime.toolHost.registerModule(
         new EdaToolModule(
-          runtime.schematicDocuments,
+          runtime.kicadDocuments,
           runtime.fileService,
           (path) => {
             const window = runtime.mainWindow

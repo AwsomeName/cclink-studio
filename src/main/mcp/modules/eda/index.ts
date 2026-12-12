@@ -13,7 +13,7 @@ import { unescapeKicad } from '../../../../shared/eda/kicad-schematic-render'
 import type { SchematicEditOp } from '../../../../shared/eda/kicad-schematic-edit'
 import type { FileAccessContext } from '../../../fs/file-service'
 import type { KicadSymbolLibraries } from '../../../eda/kicad-symbol-library'
-import type { SchematicDocumentService } from '../../../eda/schematic-document-service'
+import type { KicadDocumentService } from '../../../eda/kicad-document-service'
 import type { ToolDefinition, ToolExecutionContext, ToolModule } from '../../types'
 
 const MAX_SYMBOLS = 1500
@@ -279,7 +279,7 @@ export class EdaToolModule implements ToolModule {
   readonly tools = EDA_TOOL_DEFINITIONS
 
   constructor(
-    private readonly documents: SchematicDocumentService,
+    private readonly documents: KicadDocumentService,
     private readonly files: EdaToolFiles,
     private readonly requestOpen: (path: string) => void,
     private readonly libraries: Pick<KicadSymbolLibraries, 'search'>,

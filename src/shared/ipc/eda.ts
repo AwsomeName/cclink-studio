@@ -9,7 +9,7 @@ export type { SchematicEditOp }
  * Operations a view or the Agent may send. `place_symbol` names a library symbol only; the main
  * process reads its definition from the libraries itself.
  */
-export type SchematicRequestOp =
+export type KicadRequestOp =
   | Exclude<SchematicEditOp, PlaceSymbolOp>
   | Omit<PlaceSymbolOp, 'symbolText'>
   /** Board operations; "update from schematic" has its own call. */
@@ -40,7 +40,7 @@ export interface ErcViolation {
  * The open schematic as its single owner (the main-process document service) holds it. The
  * renderer draws from `text` and sends edit operations back; it never keeps a writable copy.
  */
-export interface SchematicDocumentSnapshot {
+export interface KicadDocumentSnapshot {
   path: string
   fileName: string
   /** Current text, unsaved edits included. */
@@ -59,14 +59,14 @@ export interface SchematicDocumentSnapshot {
   lastSave: { at: number; validation: 'kicad' | 'unchecked'; kicadVersion?: string } | null
 }
 
-export type SchematicSaveResult =
-  | { status: 'saved'; snapshot: SchematicDocumentSnapshot }
+export type KicadSaveResult =
+  | { status: 'saved'; snapshot: KicadDocumentSnapshot }
   /** Another program changed the file since it was loaded; nothing was written. */
-  | { status: 'conflict'; snapshot: SchematicDocumentSnapshot }
+  | { status: 'conflict'; snapshot: KicadDocumentSnapshot }
   /** KiCad could not read the edited file; nothing was written. */
-  | { status: 'invalid'; message: string; snapshot: SchematicDocumentSnapshot }
+  | { status: 'invalid'; message: string; snapshot: KicadDocumentSnapshot }
 
-export type SchematicDrcResult =
+export type BoardDrcResult =
   | {
       status: 'ok'
       kicadVersion: string
@@ -91,28 +91,28 @@ export type SchematicErcResult =
   | { status: 'missing'; problem?: string }
   | { status: 'failed'; kicadVersion: string; message: string }
 
-export interface SchematicEditRequest {
+export interface KicadEditRequest {
   path: string
   /** Revision the edit was made against; stale edits are rejected. */
   revision: number
-  ops: SchematicRequestOp[]
+  ops: KicadRequestOp[]
 }
 
 export interface EdaApiContract {
-  openSchematic: (path: string) => Promise<SchematicDocumentSnapshot>
-  editSchematic: (request: SchematicEditRequest) => Promise<SchematicDocumentSnapshot>
-  undoSchematic: (path: string) => Promise<SchematicDocumentSnapshot>
-  redoSchematic: (path: string) => Promise<SchematicDocumentSnapshot>
-  saveSchematic: (path: string, force: boolean) => Promise<SchematicSaveResult>
+  openDocument: (path: string) => Promise<KicadDocumentSnapshot>
+  editDocument: (request: KicadEditRequest) => Promise<KicadDocumentSnapshot>
+  undoDocument: (path: string) => Promise<KicadDocumentSnapshot>
+  redoDocument: (path: string) => Promise<KicadDocumentSnapshot>
+  saveDocument: (path: string, force: boolean) => Promise<KicadSaveResult>
   /** Drops unsaved edits and loads the file from disk. */
-  reloadSchematic: (path: string) => Promise<SchematicDocumentSnapshot>
+  reloadDocument: (path: string) => Promise<KicadDocumentSnapshot>
   /** Keep (`accept`) or undo (`revert`) the changes under review. */
-  reviewSchematic: (path: string, action: 'accept' | 'revert') => Promise<SchematicDocumentSnapshot>
+  reviewDocument: (path: string, action: 'accept' | 'revert') => Promise<KicadDocumentSnapshot>
   /** Picks up changes another program wrote to the file. */
-  checkSchematicDisk: (path: string) => Promise<SchematicDocumentSnapshot>
+  checkDocumentDisk: (path: string) => Promise<KicadDocumentSnapshot>
   ercSchematic: (path: string) => Promise<SchematicErcResult>
   /** The view closed; `discard` drops unsaved edits. */
-  closeSchematic: (path: string, discard: boolean) => Promise<void>
+  closeDocument: (path: string, discard: boolean) => Promise<void>
   /** Searches the project's libraries and KiCad's bundled ones (for the schematic's folder). */
   searchSymbols: (schematicPath: string, query: string) => Promise<SymbolLibraryEntry[]>
   /** A library symbol's definition, for previewing it before placing. */
@@ -121,56 +121,54 @@ export interface EdaApiContract {
     libId: string,
   ) => Promise<{ entry: SymbolLibraryEntry; text: string }>
   /** Writes a blank schematic or board at `path` (must not exist) and opens it. */
-  createSchematic: (path: string) => Promise<SchematicDocumentSnapshot>
+  createDocument: (path: string) => Promise<KicadDocumentSnapshot>
   /** KiCad DRC of an open board (unsaved edits included), with schematic parity. */
-  drcBoard: (path: string) => Promise<SchematicDrcResult>
+  drcBoard: (path: string) => Promise<BoardDrcResult>
   /** KiCad fills every copper zone of the open board; the fills come back as one edit. */
-  fillBoardZones: (path: string) => Promise<{ snapshot: SchematicDocumentSnapshot; zones: number }>
+  fillBoardZones: (path: string) => Promise<{ snapshot: KicadDocumentSnapshot; zones: number }>
   /** Adds missing footprints, updates values and pad nets from the saved schematic. */
   updateBoardFromSchematic: (
     path: string,
-  ) => Promise<{ snapshot: SchematicDocumentSnapshot; summary: BoardUpdateSummary }>
-  onSchematicChanged: (callback: (event: { path: string; revision: number }) => void) => () => void
+  ) => Promise<{ snapshot: KicadDocumentSnapshot; summary: BoardUpdateSummary }>
+  onDocumentChanged: (callback: (event: { path: string; revision: number }) => void) => () => void
   /** The Agent asked Studio to show a file in the workbench. */
   onOpenFileRequest: (callback: (path: string) => void) => () => void
 }
 
 export const edaIpc = {
-  openSchematic: defineIpcCall<[string], SchematicDocumentSnapshot>('eda:openSchematic'),
-  editSchematic: defineIpcCall<[SchematicEditRequest], SchematicDocumentSnapshot>(
-    'eda:editSchematic',
+  openDocument: defineIpcCall<[string], KicadDocumentSnapshot>('eda:openDocument'),
+  editDocument: defineIpcCall<[KicadEditRequest], KicadDocumentSnapshot>('eda:editDocument'),
+  undoDocument: defineIpcCall<[string], KicadDocumentSnapshot>('eda:undoDocument'),
+  redoDocument: defineIpcCall<[string], KicadDocumentSnapshot>('eda:redoDocument'),
+  saveDocument: defineIpcCall<[string, boolean], KicadSaveResult>('eda:saveDocument'),
+  reloadDocument: defineIpcCall<[string], KicadDocumentSnapshot>('eda:reloadDocument'),
+  reviewDocument: defineIpcCall<[string, 'accept' | 'revert'], KicadDocumentSnapshot>(
+    'eda:reviewDocument',
   ),
-  undoSchematic: defineIpcCall<[string], SchematicDocumentSnapshot>('eda:undoSchematic'),
-  redoSchematic: defineIpcCall<[string], SchematicDocumentSnapshot>('eda:redoSchematic'),
-  saveSchematic: defineIpcCall<[string, boolean], SchematicSaveResult>('eda:saveSchematic'),
-  reloadSchematic: defineIpcCall<[string], SchematicDocumentSnapshot>('eda:reloadSchematic'),
-  reviewSchematic: defineIpcCall<[string, 'accept' | 'revert'], SchematicDocumentSnapshot>(
-    'eda:reviewSchematic',
-  ),
-  checkSchematicDisk: defineIpcCall<[string], SchematicDocumentSnapshot>('eda:checkSchematicDisk'),
+  checkDocumentDisk: defineIpcCall<[string], KicadDocumentSnapshot>('eda:checkDocumentDisk'),
   ercSchematic: defineIpcCall<[string], SchematicErcResult>('eda:ercSchematic'),
-  closeSchematic: defineIpcCall<[string, boolean], void>('eda:closeSchematic'),
+  closeDocument: defineIpcCall<[string, boolean], void>('eda:closeDocument'),
   searchSymbols: defineIpcCall<[string, string], SymbolLibraryEntry[]>('eda:searchSymbols'),
   getLibrarySymbol: defineIpcCall<[string, string], { entry: SymbolLibraryEntry; text: string }>(
     'eda:getLibrarySymbol',
   ),
-  createSchematic: defineIpcCall<[string], SchematicDocumentSnapshot>('eda:createSchematic'),
-  drcBoard: defineIpcCall<[string], SchematicDrcResult>('eda:drcBoard'),
-  fillBoardZones: defineIpcCall<[string], { snapshot: SchematicDocumentSnapshot; zones: number }>(
+  createDocument: defineIpcCall<[string], KicadDocumentSnapshot>('eda:createDocument'),
+  drcBoard: defineIpcCall<[string], BoardDrcResult>('eda:drcBoard'),
+  fillBoardZones: defineIpcCall<[string], { snapshot: KicadDocumentSnapshot; zones: number }>(
     'eda:fillBoardZones',
   ),
   updateBoardFromSchematic: defineIpcCall<
     [string],
-    { snapshot: SchematicDocumentSnapshot; summary: BoardUpdateSummary }
+    { snapshot: KicadDocumentSnapshot; summary: BoardUpdateSummary }
   >('eda:updateBoardFromSchematic'),
 } as const
 
 export const edaIpcEvents = {
-  schematicChanged: 'eda:schematicChanged',
+  documentChanged: 'eda:documentChanged',
   openFileRequest: 'eda:openFileRequest',
 } as const
 
-export function parseSchematicChangedEvent(
+export function parseDocumentChangedEvent(
   value: unknown,
 ): { path: string; revision: number } | null {
   if (typeof value !== 'object' || value === null) return null

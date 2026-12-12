@@ -442,7 +442,7 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
     evidenceTerms: ['onChanged'],
   }),
   ...expandEventGroup({
-    keys: ['schematicChanged'],
+    keys: ['documentChanged'],
     definitions: edaIpcEvents,
     owner: 'EDA',
     definitionFile: 'src/shared/ipc/eda.ts',
@@ -450,9 +450,9 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
     direction: 'main-to-renderer',
     producerFiles: ['src/main/runtime/core-services.ts'],
     bridgeFiles: ['src/preload/eda-api.ts'],
-    consumerFiles: ['src/renderer/src/features/eda/KicadSchematicEditor.tsx'],
+    consumerFiles: ['src/renderer/src/features/eda/use-kicad-document.ts'],
     payloadBoundary: 'bounded-preload-parser',
-    evidenceTerms: ['onSchematicChanged'],
+    evidenceTerms: ['onDocumentChanged'],
   }),
   ...expandEventGroup({
     keys: ['openFileRequest'],

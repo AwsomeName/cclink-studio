@@ -298,7 +298,7 @@ try {
     'C1 selected',
   )
   const textBeforeRotate = await page.evaluate(
-    (path) => window.cclinkStudio.eda.checkSchematicDisk(path).then((s) => s.text),
+    (path) => window.cclinkStudio.eda.checkDocumentDisk(path).then((s) => s.text),
     schematicPath,
   )
   await page.keyboard.press('r')
@@ -306,7 +306,7 @@ try {
     () =>
       page
         .evaluate(
-          (path) => window.cclinkStudio.eda.checkSchematicDisk(path).then((s) => s.text),
+          (path) => window.cclinkStudio.eda.checkDocumentDisk(path).then((s) => s.text),
           schematicPath,
         )
         .then((text) => text !== textBeforeRotate),
@@ -317,7 +317,7 @@ try {
     () =>
       page
         .evaluate(
-          (path) => window.cclinkStudio.eda.checkSchematicDisk(path).then((s) => s.text),
+          (path) => window.cclinkStudio.eda.checkDocumentDisk(path).then((s) => s.text),
           schematicPath,
         )
         .then((text) => text === textBeforeRotate),
@@ -455,7 +455,7 @@ try {
     await shot('08-agent-review')
     assert.equal(await readFile(schematicPath, 'utf8'), onDisk, 'agent edits are not written')
     const text = await page.evaluate(
-      (path) => window.cclinkStudio.eda.checkSchematicDisk(path).then((s) => s.text),
+      (path) => window.cclinkStudio.eda.checkDocumentDisk(path).then((s) => s.text),
       schematicPath,
     )
     assert(text.includes('"100nF"'), 'C3 changed in the open document')

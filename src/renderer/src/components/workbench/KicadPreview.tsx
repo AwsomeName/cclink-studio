@@ -462,7 +462,7 @@ function NewSchematicForm({
     }
     setBusy(true)
     try {
-      const snapshot = await window.cclinkStudio.eda.createSchematic(`${dir}/${clean}${extension}`)
+      const snapshot = await window.cclinkStudio.eda.createDocument(`${dir}/${clean}${extension}`)
       setError(null)
       onCreated(snapshot.path)
     } catch (reason) {

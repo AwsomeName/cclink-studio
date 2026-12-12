@@ -4,7 +4,7 @@
  * service; the tool itself only keeps the in-progress preview.
  */
 import { useCallback, useMemo, useState } from 'react'
-import type { SchematicRequestOp } from '@shared/ipc/eda'
+import type { KicadRequestOp } from '@shared/ipc/eda'
 import type { computeConnectivity } from '@shared/eda/kicad-connectivity'
 import { onSegment } from '@shared/eda/kicad-geometry'
 import { parseKicadSchematic, type KicadSchematic, type Point } from '@shared/eda/kicad-schematic'
@@ -60,7 +60,7 @@ export function useSchematicTools({
 }: {
   model: ToolModel | null
   scale: number
-  runEdit: (ops: SchematicRequestOp[]) => Promise<void>
+  runEdit: (ops: KicadRequestOp[]) => Promise<void>
 }) {
   const [mode, setModeState] = useState<ToolMode>('select')
   const [cursor, setCursor] = useState<Point | null>(null)

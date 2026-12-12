@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 import { SMALL_SCHEMATIC } from '../../../../shared/eda/kicad-test-fixtures'
-import { SchematicDocumentService } from '../../../eda/schematic-document-service'
+import { KicadDocumentService } from '../../../eda/kicad-document-service'
 import { EdaToolModule, translateEdits } from './index'
 
 const PATH = '/workspace/small.kicad_sch'
@@ -23,7 +23,7 @@ function setup() {
     saveTextDocument: vi.fn(),
     assertReadableFile: vi.fn(async (path: string) => path),
   }
-  const documents = new SchematicDocumentService(files, {
+  const documents = new KicadDocumentService(files, {
     checkSchematic: vi.fn(),
     ercSchematic: vi.fn(),
   })

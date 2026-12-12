@@ -1,4 +1,4 @@
-import { getSchematicSurface } from '../../features/eda/schematic-surface'
+import { getKicadSurface } from '../../features/eda/kicad-surface'
 import type { Command } from '../../stores/command-store'
 import { useTabStore } from '../../stores/tab-store'
 import {
@@ -30,7 +30,7 @@ function resolveFindSurface(context?: CommandContext) {
       openFind: () => useBrowserFindStore.getState().open(tab.id),
     }
   }
-  if (tab?.type === 'file-preview') return getSchematicSurface(tab.id)
+  if (tab?.type === 'file-preview') return getKicadSurface(tab.id)
   return null
 }
 
@@ -66,7 +66,7 @@ export function createWorkbenchCommands(): Command[] {
           (tab?.type === 'remote-file' && Boolean(getRemoteFileDraft(tab.id))) ||
           (tab?.type === 'media-production' && Boolean(getMediaProjectDraft(tab.id))) ||
           (tab?.type === 'scheduled-task' && Boolean(getScheduledTaskDraft(tab.id))) ||
-          (tab?.type === 'file-preview' && Boolean(getSchematicSurface(tab.id)))
+          (tab?.type === 'file-preview' && Boolean(getKicadSurface(tab.id)))
         return { enabled, reason: '当前内容不支持保存' }
       },
       action: async () => {
@@ -102,7 +102,7 @@ export function createWorkbenchCommands(): Command[] {
           return
         }
         if (tab?.type === 'file-preview') {
-          const schematic = getSchematicSurface(tab.id)
+          const schematic = getKicadSurface(tab.id)
           if (schematic) {
             await schematic.save()
             return

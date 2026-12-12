@@ -174,7 +174,7 @@ function getModuleAvailability(
         ? { available: true }
         : { available: false, reason: '硬件服务未就绪' }
     case 'eda':
-      return runtime.schematicDocuments && runtime.fileService
+      return runtime.kicadDocuments && runtime.fileService
         ? { available: true }
         : { available: false, reason: '原理图文档服务未就绪' }
     case 'cad':

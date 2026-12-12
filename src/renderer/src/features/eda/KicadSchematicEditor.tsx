@@ -5,11 +5,7 @@
  * this view renders its snapshot and sends edit operations.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type {
-  ErcViolation,
-  SchematicDocumentSnapshot,
-  SchematicRequestOp as SchematicEditOp,
-} from '@shared/ipc/eda'
+import type { ErcViolation, KicadRequestOp as SchematicEditOp } from '@shared/ipc/eda'
 import { computeConnectivity, displayReference } from '@shared/eda/kicad-connectivity'
 import { parseKicadSchematic, type KicadSchematic, type Point } from '@shared/eda/kicad-schematic'
 import { diffSchematics } from '@shared/eda/kicad-schematic-diff'
@@ -21,17 +17,16 @@ import {
   type DrawnItem,
 } from '@shared/eda/kicad-schematic-render'
 import { useTabStore } from '../../stores/tab-store'
-import { useToastStore } from '../../components/common/Toast'
 import { ExternalToolCard } from '../../components/external-tools/ExternalToolCard'
 import { DrawnItemView } from './SchematicPrimitives'
 import { SchematicLibraryDrawer } from './SchematicLibraryDrawer'
 import { useSchematicTools, type ToolMode } from './use-schematic-tools'
-import { registerSchematicSurface } from './schematic-surface'
+import { registerKicadSurface } from './kicad-surface'
+import { useKicadDocument } from './use-kicad-document'
 import { wheelZoomFactor } from '../../components/workbench/altium-zoom'
 import './kicad-schematic-editor.css'
 
 const GRID = 1.27
-const DISK_POLL_MS = 4000
 const MIN_SCALE = 0.5
 const MAX_SCALE = 120
 
@@ -89,10 +84,9 @@ export function KicadSchematicEditor({
   fallback: (reason: string) => React.ReactElement
 }): React.ReactElement {
   const eda = window.cclinkStudio.eda
-  const showToast = useToastStore((store) => store.show)
-  const updateTabDirty = useTabStore((store) => store.updateTabDirty)
-  const [snapshot, setSnapshot] = useState<SchematicDocumentSnapshot | null>(null)
-  const [loadError, setLoadError] = useState<string | null>(null)
+  // The main-process document service owns the document; this view follows its snapshots.
+  const doc = useKicadDocument(filePath, tabId)
+  const { snapshot, loadError, saving, banner, setBanner } = doc
   const [view, setView] = useState<View | null>(null)
   const [size, setSize] = useState({ width: 0, height: 0 })
   const [selection, setSelection] = useState<string[]>([])
@@ -116,68 +110,11 @@ export function KicadSchematicEditor({
     query: '',
     index: 0,
   })
-  const [banner, setBanner] = useState<{ kind: 'invalid' | 'conflict'; message: string } | null>(
-    null,
-  )
-  const [saving, setSaving] = useState(false)
   const [reviewIndex, setReviewIndex] = useState(0)
   const [libraryOpen, setLibraryOpen] = useState(false)
   const [labelDraft, setLabelDraft] = useState({ text: '', global: false })
   const canvasRef = useRef<HTMLDivElement>(null)
   const rootRef = useRef<HTMLDivElement>(null)
-  const revisionRef = useRef(0)
-  const pathRef = useRef(filePath)
-
-  const accept = useCallback((next: SchematicDocumentSnapshot) => {
-    if (next.revision < revisionRef.current) return
-    revisionRef.current = next.revision
-    pathRef.current = next.path
-    setSnapshot(next)
-  }, [])
-
-  // ---------- lifecycle ----------
-
-  useEffect(() => {
-    let cancelled = false
-    eda
-      .openSchematic(filePath)
-      .then((opened) => {
-        if (!cancelled) accept(opened)
-      })
-      .catch((error: unknown) => {
-        if (!cancelled) setLoadError(error instanceof Error ? error.message : String(error))
-      })
-    return () => {
-      cancelled = true
-      void eda.closeSchematic(pathRef.current, false).catch(() => undefined)
-    }
-  }, [accept, eda, filePath])
-
-  useEffect(() => {
-    const refresh = (): void => {
-      eda
-        .checkSchematicDisk(pathRef.current)
-        .then(accept)
-        .catch(() => undefined)
-    }
-    const offChanged = eda.onSchematicChanged((event) => {
-      if (event.path === pathRef.current && event.revision > revisionRef.current) refresh()
-    })
-    // Another program (or the Agent writing the file directly) may change it on disk.
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible' && revisionRef.current > 0) refresh()
-    }, DISK_POLL_MS)
-    window.addEventListener('focus', refresh)
-    return () => {
-      offChanged()
-      window.clearInterval(timer)
-      window.removeEventListener('focus', refresh)
-    }
-  }, [accept, eda])
-
-  useEffect(() => {
-    if (snapshot) updateTabDirty(tabId, snapshot.dirty)
-  }, [snapshot, tabId, updateTabDirty])
 
   useEffect(() => {
     const element = canvasRef.current
@@ -323,20 +260,7 @@ export function KicadSchematicEditor({
 
   // ---------- editing ----------
 
-  const runEdit = useCallback(
-    async (ops: SchematicEditOp[]) => {
-      if (!snapshot || ops.length === 0) return
-      try {
-        accept(await eda.editSchematic({ path: snapshot.path, revision: snapshot.revision, ops }))
-      } catch (error) {
-        showToast(
-          error instanceof Error ? error.message.replace(/^.*?: /, '') : String(error),
-          'error',
-        )
-      }
-    },
-    [accept, eda, showToast, snapshot],
-  )
+  const runEdit = doc.edit
 
   const tools = useSchematicTools({ model, scale: view?.scale ?? 1, runEdit })
   const chooseTool = (next: ToolMode): void => {
@@ -369,12 +293,7 @@ export function KicadSchematicEditor({
     void runEdit([{ op: 'delete', uuids: selection }]).then(() => setSelection([]))
   }
 
-  const undo = useCallback(async () => {
-    if (snapshot) accept(await eda.undoSchematic(snapshot.path))
-  }, [accept, eda, snapshot])
-  const redo = useCallback(async () => {
-    if (snapshot) accept(await eda.redoSchematic(snapshot.path))
-  }, [accept, eda, snapshot])
+  const { undo, redo } = doc
 
   const runErc = useCallback(async () => {
     if (!snapshot) return
@@ -399,39 +318,17 @@ export function KicadSchematicEditor({
 
   const save = useCallback(
     async (force = false) => {
-      if (!snapshot || saving) return
-      setSaving(true)
-      try {
-        const result = await eda.saveSchematic(snapshot.path, force)
-        accept(result.snapshot)
-        if (result.status === 'saved') {
-          setBanner(null)
-          showToast(
-            result.snapshot.lastSave?.validation === 'kicad'
-              ? `已保存 · KiCad ${result.snapshot.lastSave.kicadVersion ?? ''} 校验通过`
-              : '已保存（未经 KiCad 校验）',
-            'success',
-          )
-          if (result.snapshot.lastSave?.validation === 'kicad') void runErc()
-        } else if (result.status === 'conflict') {
-          setBanner({ kind: 'conflict', message: '文件在 Studio 之外被修改过，未保存。' })
-        } else {
-          setBanner({ kind: 'invalid', message: result.message })
-        }
-      } catch (error) {
-        showToast(error instanceof Error ? error.message : String(error), 'error')
-      } finally {
-        setSaving(false)
-      }
+      // Saved means KiCad read the file first (when installed); then run its ERC.
+      if (await doc.save(force)) void runErc()
     },
-    [accept, eda, runErc, saving, showToast, snapshot],
+    [doc, runErc],
   )
 
   const saveRef = useRef(save)
   saveRef.current = save
   useEffect(
     () =>
-      registerSchematicSurface(tabId, {
+      registerKicadSurface(tabId, {
         save: async () => {
           // Commit a field being typed in before saving.
           ;(document.activeElement as HTMLElement | null)?.blur()
@@ -443,15 +340,10 @@ export function KicadSchematicEditor({
     [tabId],
   )
 
-  const reload = async (): Promise<void> => {
-    if (!snapshot) return
-    accept(await eda.reloadSchematic(snapshot.path))
-    setBanner(null)
-  }
+  const reload = doc.reload
 
   const resolveReview = async (action: 'accept' | 'revert'): Promise<void> => {
-    if (!snapshot) return
-    accept(await eda.reviewSchematic(snapshot.path, action))
+    await doc.review(action)
     setReviewIndex(0)
   }
 
@@ -618,7 +510,7 @@ export function KicadSchematicEditor({
   const onKeyDown = (event: React.KeyboardEvent): void => {
     const target = event.target as HTMLElement
     const typing = target.closest('input, textarea, select')
-    // ⌘S and ⌘F arrive through workbench.save / workbench.find (registerSchematicSurface).
+    // ⌘S and ⌘F arrive through workbench.save / workbench.find (registerKicadSurface).
     const mod = event.metaKey || event.ctrlKey
     if (typing) return
     if (mod && event.key.toLowerCase() === 'z') {

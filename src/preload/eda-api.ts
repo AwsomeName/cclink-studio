@@ -3,35 +3,35 @@ import {
   edaIpc,
   edaIpcEvents,
   parseOpenFileRequest,
-  parseSchematicChangedEvent,
+  parseDocumentChangedEvent,
   type EdaApiContract,
 } from '../shared/ipc/eda'
 import { invokeIpcContract } from './ipc-contract-client'
 
 export const edaApi: EdaApiContract = {
-  openSchematic: (path) => invokeIpcContract(edaIpc.openSchematic, path),
-  editSchematic: (request) => invokeIpcContract(edaIpc.editSchematic, request),
-  undoSchematic: (path) => invokeIpcContract(edaIpc.undoSchematic, path),
-  redoSchematic: (path) => invokeIpcContract(edaIpc.redoSchematic, path),
-  saveSchematic: (path, force) => invokeIpcContract(edaIpc.saveSchematic, path, force),
-  reloadSchematic: (path) => invokeIpcContract(edaIpc.reloadSchematic, path),
-  reviewSchematic: (path, action) => invokeIpcContract(edaIpc.reviewSchematic, path, action),
-  checkSchematicDisk: (path) => invokeIpcContract(edaIpc.checkSchematicDisk, path),
+  openDocument: (path) => invokeIpcContract(edaIpc.openDocument, path),
+  editDocument: (request) => invokeIpcContract(edaIpc.editDocument, request),
+  undoDocument: (path) => invokeIpcContract(edaIpc.undoDocument, path),
+  redoDocument: (path) => invokeIpcContract(edaIpc.redoDocument, path),
+  saveDocument: (path, force) => invokeIpcContract(edaIpc.saveDocument, path, force),
+  reloadDocument: (path) => invokeIpcContract(edaIpc.reloadDocument, path),
+  reviewDocument: (path, action) => invokeIpcContract(edaIpc.reviewDocument, path, action),
+  checkDocumentDisk: (path) => invokeIpcContract(edaIpc.checkDocumentDisk, path),
   ercSchematic: (path) => invokeIpcContract(edaIpc.ercSchematic, path),
-  closeSchematic: (path, discard) => invokeIpcContract(edaIpc.closeSchematic, path, discard),
+  closeDocument: (path, discard) => invokeIpcContract(edaIpc.closeDocument, path, discard),
   searchSymbols: (path, query) => invokeIpcContract(edaIpc.searchSymbols, path, query),
   getLibrarySymbol: (path, libId) => invokeIpcContract(edaIpc.getLibrarySymbol, path, libId),
-  createSchematic: (path) => invokeIpcContract(edaIpc.createSchematic, path),
+  createDocument: (path) => invokeIpcContract(edaIpc.createDocument, path),
   drcBoard: (path) => invokeIpcContract(edaIpc.drcBoard, path),
   fillBoardZones: (path) => invokeIpcContract(edaIpc.fillBoardZones, path),
   updateBoardFromSchematic: (path) => invokeIpcContract(edaIpc.updateBoardFromSchematic, path),
-  onSchematicChanged: (callback) => {
+  onDocumentChanged: (callback) => {
     const handler = (_event: Electron.IpcRendererEvent, value: unknown): void => {
-      const parsed = parseSchematicChangedEvent(value)
+      const parsed = parseDocumentChangedEvent(value)
       if (parsed) callback(parsed)
     }
-    ipcRenderer.on(edaIpcEvents.schematicChanged, handler)
-    return () => ipcRenderer.removeListener(edaIpcEvents.schematicChanged, handler)
+    ipcRenderer.on(edaIpcEvents.documentChanged, handler)
+    return () => ipcRenderer.removeListener(edaIpcEvents.documentChanged, handler)
   },
   onOpenFileRequest: (callback) => {
     const handler = (_event: Electron.IpcRendererEvent, value: unknown): void => {
