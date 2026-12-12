@@ -39,7 +39,20 @@ async function turn(p, turnId) {
     readFileSync(process.env.BOT_PERMISSION_SMOKE_FACTS, 'utf8'),
   )
   let reply
-  if (!ticket && prompt.includes('DESK_R2_EXTERNAL')) {
+  if (!ticket && prompt.includes('FULL_ACCESS_DESK')) {
+    // ADR 0055: a full-access Bot runs ordinary shell commands with no card or sandbox.
+    const { port } = JSON.parse(readFileSync(process.env.BOT_PERMISSION_SMOKE_FACTS, 'utf8'))
+    await call('owner_command', {
+      command:
+        'mkdir -p 外部 && printf full > 外部/full.txt && cat 外部/full.txt | wc -c > 外部/count.txt',
+    })
+    await call('owner_command', {
+      command: 'curl -sf http://127.0.0.1:' + port + '/ping -o net.txt',
+    })
+    await call('owner_command', { command: 'cat ../保留.md > 上级.txt' })
+    await call('owner_command', { command: 'sleep 52 && printf slept > slept.txt' })
+    reply = { result: 'FULL_ACCESS_DESK_OK' }
+  } else if (!ticket && prompt.includes('DESK_R2_EXTERNAL')) {
     await call('editor_write', { filePath: '读取前.md', content: 'before' })
     const source = await call('editor_read', { filePath: '外部原稿.md' })
     if (!source.includes('SOURCE_MARKER')) throw Error('Missing file contents')

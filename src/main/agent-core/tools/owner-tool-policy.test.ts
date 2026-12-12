@@ -94,6 +94,12 @@ it('runs command escapes at full access without a card (ADR 0055)', async () => 
     expect((await bash(command)).behavior).toBe('allow')
   expect((await bash('touch x', root)).behavior).toBe('allow')
   expect((await bash('cat .owner.json')).behavior).toBe('deny')
+  const own = join(root, 'own')
+  auth.deskFiles = { workspace: auth.cwd, readRoots: [own], deniedRoots: [join(root, 'peer')] }
+  expect((await bash('cat ../outside.md > copy.txt')).behavior).toBe('allow')
+  expect((await bash('cat ' + join(root, 'peer', 'a.md'))).behavior).toBe('deny')
+  expect((await bash('touch ' + join(own, 'draft'))).behavior).toBe('deny')
+  auth.deskFiles = undefined
   expect((await bash('ls', undefined)).behavior).toBe('allow')
   expect(
     (

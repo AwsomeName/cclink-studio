@@ -1,4 +1,8 @@
-import { deskPathAccess, overlapsProtectedOwnerPath } from '../../owner/owner-desk-files'
+import {
+  deskPathAccess,
+  overlapsProtectedOwnerPath,
+  withinDeskRoot,
+} from '../../owner/owner-desk-files'
 import type { OwnerDeskFiles } from '../../owner/owner-identity-context'
 import { OWNER_MEMORY_TOOLS } from '../../mcp/modules/owner-memory'
 import { basename, isAbsolute, relative, resolve, sep } from 'node:path'
@@ -83,7 +87,17 @@ async function commandPlan(
   // cannot turn a later protected target into a one-shot grant.
   for (const [index, operand] of [cwd, ...paths.map((word) => resolve(cwd, word))].entries()) {
     const path = await resolveProjectedSymlinkTarget(operand)
-    const access = auth.deskFiles && deskPathAccess(auth.deskFiles, path)
+    const desk = auth.deskFiles
+    let access = desk && deskPathAccess(desk, path)
+    // ADR 0055: for full access only the desk's explicit read/deny roots are protected;
+    // an ordinary path outside the project is not.
+    if (
+      full &&
+      desk &&
+      access === 'deny' &&
+      ![...desk.readRoots, ...desk.deniedRoots].some((root) => withinDeskRoot(root, path))
+    )
+      access = undefined
     if (access === 'deny' || (access === 'read' && !reading)) return { deny: protectedReason }
     if (access === 'read') continue
     if (overlapsProtectedOwnerPath(auth.protected, path, index > 0 && !listing))

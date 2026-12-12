@@ -19,8 +19,19 @@ export function runOwnerShellCommand(
   timeoutMs = OWNER_SHELL_TIMEOUT_MS,
   outputBytes = OWNER_SHELL_OUTPUT_BYTES,
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+  return runOwnerArgv(ownerShellArgv(command), cwd, timeoutMs, signal, outputBytes)
+}
+
+/** Runs a fixed argv (no shell) with the same limits, used for host-side helper reads. */
+export function runOwnerArgv(
+  argv: string[],
+  cwd: string,
+  timeoutMs = OWNER_SHELL_TIMEOUT_MS,
+  signal?: AbortSignal,
+  outputBytes = OWNER_SHELL_OUTPUT_BYTES,
+): Promise<{ exitCode: number; stdout: string; stderr: string }> {
   signal?.throwIfAborted()
-  const [program, ...args] = ownerShellArgv(command)
+  const [program, ...args] = argv
   return new Promise((resolve, reject) => {
     const child = spawn(program, args, {
       cwd,

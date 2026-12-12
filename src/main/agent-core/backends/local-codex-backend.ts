@@ -9,7 +9,7 @@ import {
   macOwnerCommandUnavailable,
   macOwnerShell,
 } from './macos-owner-command'
-import { runOwnerShellCommand } from './owner-shell-command'
+import { runOwnerArgv, runOwnerShellCommand } from './owner-shell-command'
 import { deskPathAccess } from '../../owner/owner-desk-files'
 import { randomUUID } from 'node:crypto'
 import { isOwnerConversationId } from '../../../shared/owner/profile'
@@ -352,13 +352,13 @@ export class LocalCodexBackend implements IAgentBackend {
       this.diagnostic = server.getDiagnostic()
       const config: Record<string, unknown> = {}
       let projectInstructions = ''
-      if (desk && macRunner) {
+      if (desk && (macRunner || (fullAccess && process.platform === 'darwin'))) {
         config.default_permissions = ':read-only'
         config.project_doc_max_bytes = 0
         projectInstructions = await macDeskProjectInstructions(
           this.cwd,
           record(loaded.config),
-          (argv) => macRunner.run(argv, 5000),
+          (argv) => (macRunner ? macRunner.run(argv, 5000) : runOwnerArgv(argv, this.cwd, 5000)),
         )
       }
       const mcpServers: Record<string, unknown> = Object.fromEntries(
