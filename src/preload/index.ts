@@ -77,6 +77,7 @@ import { techDailyApi } from './techdaily-api'
 import { workTaskApi } from './work-task-api'
 import { companyWorkspaceApi } from './company-workspace-api'
 import { altiumApi } from './altium-api'
+import { edaApi } from './eda-api'
 import { fsApi } from './fs-api'
 import { gitApi } from './git-api'
 import {
@@ -469,6 +470,7 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
   credentials: credentialsApi,
 
   altium: altiumApi,
+  eda: edaApi,
 
   fs: fsApi,
 

@@ -24,6 +24,7 @@ import { PdfPreview } from './PdfPreview'
 import { decodePdfBase64 } from './pdf-preview-data'
 import { AltiumPreview } from './AltiumPreview'
 import { KicadPreview } from './KicadPreview'
+import { KicadSchematicEditor } from '../../features/eda/KicadSchematicEditor'
 import { recallAltiumView } from './altium-view-memory'
 import { cancelPendingAltiumLocateIntent } from '../../features/altium/altium-part-navigation'
 import { SpreadsheetPreview } from './SpreadsheetPreview'
@@ -40,11 +41,26 @@ type FilePreviewState =
   | { status: 'ready'; result: FsRenderResult; loadMs?: number }
   | { status: 'error'; message: string }
 
-export function FilePreview({
+export function FilePreview(props: FilePreviewProps): React.ReactElement {
+  // KiCad schematics open in Studio's own editor (ADR 0054); KiCad's picture is the fallback.
+  if (props.filePath.toLowerCase().endsWith('.kicad_sch')) {
+    return (
+      <KicadSchematicEditor
+        filePath={props.filePath}
+        tabId={props.tabId}
+        fallback={(reason) => <FilePreviewContent {...props} notice={reason} />}
+      />
+    )
+  }
+  return <FilePreviewContent {...props} />
+}
+
+function FilePreviewContent({
   filePath,
   tabId,
   workspaceKey,
-}: FilePreviewProps): React.ReactElement {
+  notice,
+}: FilePreviewProps & { notice?: string }): React.ReactElement {
   // An Altium drawing coming back into view shows what it showed before, without re-parsing.
   const [state, setState] = useState<FilePreviewState>(() => {
     const remembered = recallAltiumView(tabId, filePath)
@@ -173,7 +189,12 @@ export function FilePreview({
   }
 
   if (result.kind === 'kicad-drawing' || result.kind === 'kicad-project') {
-    return <KicadPreview key={filePath} result={result} onOpenExternal={openExternal} />
+    return (
+      <>
+        {notice && <div className="file-preview-notice">{notice}</div>}
+        <KicadPreview key={filePath} result={result} />
+      </>
+    )
   }
 
   if (result.kind === 'spreadsheet-preview') {

@@ -1,3 +1,7 @@
+import { registerEdaIpc } from '../eda/eda-ipc'
+import { SchematicDocumentService } from '../eda/schematic-document-service'
+import { KicadCli } from '../kicad/kicad-cli'
+import { edaIpcEvents } from '../../shared/ipc/eda'
 import { BuiltinAgentRoleRegistry } from '../agent/agent-profile-registry'
 import { affairStatus } from '../../shared/owner/affair-status'
 import { homeLabel, homeOrPersonal, sameHome } from '../../shared/owner/affair'
@@ -1060,6 +1064,17 @@ export async function bootstrapMainProcessServices(
 
   registerFsIpc(runtime.fileService, runtime.settingsService, runtime.trustedRendererGuard)
   registerAltiumIpc(runtime.fileService, runtime.trustedRendererGuard)
+  // ADR 0054: the only owner of open KiCad schematics; KiCad runs headless for checks.
+  runtime.schematicDocuments = new SchematicDocumentService(
+    runtime.fileService,
+    new KicadCli(),
+    (event) => {
+      const window = runtime.mainWindow
+      if (window && !window.isDestroyed())
+        window.webContents.send(edaIpcEvents.schematicChanged, event)
+    },
+  )
+  registerEdaIpc(runtime.schematicDocuments, runtime.trustedRendererGuard)
   console.log('[CCLink Studio] 文件系统 IPC 已注册')
   // ADR 0035: short work (.work.md). Git is looked up lazily so a Git failure only disables
   // the commit on completion, not the task files themselves.

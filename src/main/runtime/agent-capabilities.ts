@@ -173,6 +173,10 @@ function getModuleAvailability(
       return runtime.hardwareService
         ? { available: true }
         : { available: false, reason: '硬件服务未就绪' }
+    case 'eda':
+      return runtime.schematicDocuments && runtime.fileService
+        ? { available: true }
+        : { available: false, reason: '原理图文档服务未就绪' }
     case 'cad':
       return runtime.cadConversionService && runtime.cadModificationService
         ? { available: true }

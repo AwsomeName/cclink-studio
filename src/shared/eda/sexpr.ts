@@ -1,0 +1,220 @@
+/**
+ * Lossless reader for KiCad's S-expression files (`.kicad_sch`, `.kicad_pcb`, `.kicad_sym`).
+ *
+ * Every node keeps the byte range it came from, so an edit rewrites only the nodes it touches and
+ * every other byte of the file stays exactly as KiCad (or the user) wrote it. Follows the token
+ * rules of KiCad's own DSN lexer: lists in parentheses, double-quoted strings with backslash
+ * escapes, and bare symbols/numbers separated by whitespace.
+ */
+
+export interface SAtom {
+  kind: 'atom'
+  /** Offsets into the source text: `text.slice(start, end)` is the atom as written. */
+  start: number
+  end: number
+  /** Unescaped value (quotes removed for strings). */
+  value: string
+  quoted: boolean
+}
+
+export interface SList {
+  kind: 'list'
+  start: number
+  end: number
+  items: SNode[]
+  /** First item when it is a bare symbol (`symbol`, `wire`, `at`…), otherwise ''. */
+  head: string
+}
+
+export type SNode = SAtom | SList
+
+export class SexprError extends Error {
+  constructor(
+    message: string,
+    readonly offset: number,
+  ) {
+    super(`${message}（位置 ${offset}）`)
+  }
+}
+
+const MAX_DEPTH = 256
+
+/** Parses the first top-level list of `text` (KiCad files hold exactly one). */
+export function parseSexpr(text: string): SList {
+  let index = 0
+  const length = text.length
+
+  const skipSpace = (): void => {
+    while (index < length) {
+      const code = text.charCodeAt(index)
+      if (code === 32 || code === 9 || code === 10 || code === 13) index += 1
+      else break
+    }
+  }
+
+  const readString = (): SAtom => {
+    const start = index
+    index += 1
+    let value = ''
+    while (index < length) {
+      const char = text[index]
+      if (char === '\\') {
+        const next = text[index + 1]
+        if (next === undefined) break
+        value += next === 'n' ? '\n' : next === 't' ? '\t' : next === 'r' ? '\r' : next
+        index += 2
+        continue
+      }
+      if (char === '"') {
+        index += 1
+        return { kind: 'atom', start, end: index, value, quoted: true }
+      }
+      value += char
+      index += 1
+    }
+    throw new SexprError('字符串没有结束引号', start)
+  }
+
+  const readSymbol = (): SAtom => {
+    const start = index
+    while (index < length) {
+      const code = text.charCodeAt(index)
+      if (code === 32 || code === 9 || code === 10 || code === 13 || code === 40 || code === 41)
+        break
+      index += 1
+    }
+    return { kind: 'atom', start, end: index, value: text.slice(start, index), quoted: false }
+  }
+
+  const readList = (depth: number): SList => {
+    if (depth > MAX_DEPTH) throw new SexprError('嵌套层级过深', index)
+    const start = index
+    index += 1
+    const items: SNode[] = []
+    for (;;) {
+      skipSpace()
+      if (index >= length) throw new SexprError('括号没有闭合', start)
+      const char = text[index]
+      if (char === ')') {
+        index += 1
+        const first = items[0]
+        const head = first && first.kind === 'atom' && !first.quoted ? first.value : ''
+        return { kind: 'list', start, end: index, items, head }
+      }
+      if (char === '(') items.push(readList(depth + 1))
+      else if (char === '"') items.push(readString())
+      else items.push(readSymbol())
+    }
+  }
+
+  skipSpace()
+  if (text[index] !== '(') throw new SexprError('文件不是 KiCad S 表达式（应以“(”开头）', index)
+  return readList(0)
+}
+
+// ---------- navigation ----------
+
+export function lists(node: SList, head?: string): SList[] {
+  const result: SList[] = []
+  for (const item of node.items) {
+    if (item.kind === 'list' && (head === undefined || item.head === head)) result.push(item)
+  }
+  return result
+}
+
+export function list(node: SList | undefined, head: string): SList | undefined {
+  if (!node) return undefined
+  for (const item of node.items) if (item.kind === 'list' && item.head === head) return item
+  return undefined
+}
+
+/** The atom at position `index` of the list (0 is the head). */
+export function atom(node: SList | undefined, index: number): SAtom | undefined {
+  const item = node?.items[index]
+  return item && item.kind === 'atom' ? item : undefined
+}
+
+export function str(node: SList | undefined, index: number, fallback = ''): string {
+  return atom(node, index)?.value ?? fallback
+}
+
+export function num(node: SList | undefined, index: number, fallback = 0): number {
+  const value = Number(atom(node, index)?.value)
+  return Number.isFinite(value) ? value : fallback
+}
+
+/** True when the list has a bare flag atom (`hide`, `bold`) or a `(flag yes)` child. */
+export function flag(node: SList | undefined, name: string): boolean {
+  if (!node) return false
+  for (const item of node.items.slice(1)) {
+    if (item.kind === 'atom' && !item.quoted && item.value === name) return true
+    if (item.kind === 'list' && item.head === name) {
+      const value = str(item, 1, 'yes')
+      return value !== 'no' && value !== 'false'
+    }
+  }
+  return false
+}
+
+/** `(name yes|no)` children; `fallback` when absent. */
+export function yesNo(node: SList | undefined, name: string, fallback: boolean): boolean {
+  const child = list(node, name)
+  if (!child) return fallback
+  const value = str(child, 1, 'yes')
+  return value === 'yes' || value === 'true'
+}
+
+// ---------- writing ----------
+
+export interface TextEdit {
+  start: number
+  end: number
+  text: string
+}
+
+/** Applies non-overlapping edits; untouched bytes are copied verbatim. */
+export function applyEdits(text: string, edits: TextEdit[]): string {
+  const sorted = [...edits].sort((a, b) => a.start - b.start || a.end - b.end)
+  let out = ''
+  let cursor = 0
+  for (const edit of sorted) {
+    if (edit.start < cursor) throw new Error('编辑区间重叠')
+    out += text.slice(cursor, edit.start) + edit.text
+    cursor = edit.end
+  }
+  return out + text.slice(cursor)
+}
+
+/** KiCad's string quoting: backslash and quote escaped, newlines as `\n`. */
+export function quote(value: string): string {
+  return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n')}"`
+}
+
+/** Numbers as KiCad writes them: up to 4 decimals, no trailing zeros, never `-0`. */
+export function formatNumber(value: number): string {
+  const rounded = Math.round(value * 10000) / 10000
+  if (Object.is(rounded, -0) || rounded === 0) return '0'
+  return String(rounded)
+}
+
+/**
+ * The range to cut when deleting `node` from its parent: the node plus the whitespace that
+ * separated it from the previous sibling, so the remaining lines keep KiCad's layout.
+ */
+export function deletionRange(text: string, node: SNode): TextEdit {
+  let start = node.start
+  while (start > 0 && /[ \t]/.test(text[start - 1])) start -= 1
+  if (start > 0 && text[start - 1] === '\n') {
+    start -= 1
+    if (start > 0 && text[start - 1] === '\r') start -= 1
+  }
+  return { start, end: node.end, text: '' }
+}
+
+/** Leading whitespace of the line `offset` sits on, used to indent inserted nodes. */
+export function lineIndent(text: string, offset: number): string {
+  let lineStart = offset
+  while (lineStart > 0 && text[lineStart - 1] !== '\n') lineStart -= 1
+  const match = /^[ \t]*/.exec(text.slice(lineStart, offset))
+  return match ? match[0] : ''
+}

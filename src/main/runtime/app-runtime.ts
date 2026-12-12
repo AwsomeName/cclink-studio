@@ -1,3 +1,4 @@
+import type { SchematicDocumentService } from '../eda/schematic-document-service'
 import type { LocalClaudeQuotaStore } from '../compute-slots/local-claude-quota-store'
 import type { CompanyWorkspaceService } from '../company-workspace/company-workspace-service'
 import type { BrowserWindow } from 'electron'
@@ -123,6 +124,8 @@ export interface CclinkStudioRuntimeState {
   articlePublishingService: ArticlePublishingService | null
   imageResearchService: ImageResearchService | null
   hardwareService: HardwareService | null
+  /** Open KiCad schematics (ADR 0054); shared by the workbench view and Agent tools. */
+  schematicDocuments: SchematicDocumentService | null
   cadConversionService: CadConversionService | null
   cadModificationService: CadModificationService | null
   dataSourceService: DataSourceService | null
@@ -219,6 +222,7 @@ export function createRuntimeState(isDev: boolean): CclinkStudioRuntimeState {
     articlePublishingService: null,
     imageResearchService: null,
     hardwareService: null,
+    schematicDocuments: null,
     cadConversionService: null,
     cadModificationService: null,
     dataSourceService: null,

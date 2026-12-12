@@ -1,3 +1,5 @@
+import { EdaToolModule } from '../mcp/modules/eda'
+import { edaIpcEvents } from '../../shared/ipc/eda'
 import { ownerCodexCommand } from '../agent-core/tools/owner-codex-command'
 import { VideoToolModule } from '../mcp/modules/video'
 import { discoverCdpPort } from '../cdp/cdp-port-discovery'
@@ -236,6 +238,21 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
     'hardware',
     () => new HardwareToolModule(requireService(runtime.hardwareService)),
   )
+  // KiCad schematic tools (ADR 0054). Registered only with their document service, and kept
+  // apart from the hardware capability so a failure here never disables the hardware tools.
+  if (runtime.toolHost && runtime.schematicDocuments && runtime.fileService) {
+    try {
+      runtime.toolHost.registerModule(
+        new EdaToolModule(runtime.schematicDocuments, runtime.fileService, (path) => {
+          const window = runtime.mainWindow
+          if (window && !window.isDestroyed())
+            window.webContents.send(edaIpcEvents.openFileRequest, path)
+        }),
+      )
+    } catch (error) {
+      console.warn('[CCLink Studio] 原理图工具模块注册失败:', error)
+    }
+  }
   registerToolModule(
     runtime,
     'cad',

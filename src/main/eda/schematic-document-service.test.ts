@@ -1,0 +1,184 @@
+import { createHash } from 'node:crypto'
+import { describe, expect, it, vi } from 'vitest'
+import { SMALL_SCHEMATIC } from '../../shared/eda/kicad-test-fixtures'
+import type { FsTextDocumentSnapshot } from '../../shared/ipc/fs'
+import type { KicadCheckResult } from '../kicad/kicad-cli'
+import { SchematicDocumentService, type SchematicFileAccess } from './schematic-document-service'
+
+const PATH = '/workspace/board/small.kicad_sch'
+
+function snapshotOf(content: string): FsTextDocumentSnapshot {
+  return {
+    path: PATH,
+    content,
+    size: Buffer.byteLength(content),
+    modifiedAt: 0,
+    hash: createHash('sha256').update(content).digest('hex'),
+  }
+}
+
+function setup(check: KicadCheckResult = { status: 'ok', version: '10.0.8' }) {
+  let disk = SMALL_SCHEMATIC
+  const writes: string[] = []
+  const files: SchematicFileAccess = {
+    withAccess: (_context, operation) => operation(),
+    readTextDocument: async () => snapshotOf(disk),
+    saveTextDocument: async ({ content, expectedHash, force }) => {
+      if (!force && expectedHash !== snapshotOf(disk).hash) {
+        return { status: 'conflict', current: snapshotOf(disk) }
+      }
+      disk = content
+      writes.push(content)
+      return { status: 'saved', snapshot: snapshotOf(disk) }
+    },
+  }
+  const kicad = {
+    checkSchematic: vi.fn(async () => check),
+    ercSchematic: vi.fn(async () => ({ status: 'missing' as const })),
+  }
+  const events: number[] = []
+  const service = new SchematicDocumentService(
+    files,
+    kicad,
+    (event) => events.push(event.revision),
+    () => 1000,
+  )
+  return {
+    service,
+    kicad,
+    writes,
+    events,
+    setDisk: (text: string) => {
+      disk = text
+    },
+    disk: () => disk,
+  }
+}
+
+const access = { rendererId: 1 }
+const setValue = (value: string) => [
+  { op: 'set_field' as const, uuid: 'sym-r1', field: 'Value', value },
+]
+
+describe('SchematicDocumentService', () => {
+  it('keeps edits in memory until save, then writes once after KiCad accepts the text', async () => {
+    const { service, writes, kicad } = setup()
+    await service.open(PATH, access)
+    const edited = service.edit(PATH, setValue('4.7k'), 'user').snapshot
+    expect(edited).toMatchObject({ dirty: true, canUndo: true })
+    expect(writes).toHaveLength(0)
+
+    const saved = await service.save(PATH, false, access)
+    expect(saved.status).toBe('saved')
+    expect(kicad.checkSchematic).toHaveBeenCalledWith(PATH, expect.stringContaining('"4.7k"'))
+    expect(writes).toHaveLength(1)
+    expect(saved.snapshot).toMatchObject({
+      dirty: false,
+      lastSave: { at: 1000, validation: 'kicad', kicadVersion: '10.0.8' },
+    })
+  })
+
+  it('writes nothing when KiCad cannot read the edited file', async () => {
+    const { service, writes } = setup({
+      status: 'failed',
+      version: '10.0.8',
+      message: 'Failed to load schematic',
+    })
+    await service.open(PATH, access)
+    service.edit(PATH, setValue('4.7k'), 'user')
+    const result = await service.save(PATH, false, access)
+    expect(result).toMatchObject({ status: 'invalid', snapshot: { dirty: true } })
+    expect(writes).toHaveLength(0)
+  })
+
+  it('saves unchecked when KiCad is not installed', async () => {
+    const { service, writes } = setup({ status: 'missing' })
+    await service.open(PATH, access)
+    service.edit(PATH, setValue('4.7k'), 'user')
+    const result = await service.save(PATH, false, access)
+    expect(result).toMatchObject({
+      status: 'saved',
+      snapshot: { lastSave: { validation: 'unchecked' } },
+    })
+    expect(writes).toHaveLength(1)
+  })
+
+  it('reports a conflict instead of overwriting a file changed elsewhere', async () => {
+    const { service, writes, setDisk } = setup()
+    await service.open(PATH, access)
+    service.edit(PATH, setValue('4.7k'), 'user')
+    setDisk(SMALL_SCHEMATIC.replace('"10k"', '"22k"'))
+    const result = await service.save(PATH, false, access)
+    expect(result.status).toBe('conflict')
+    expect(result.snapshot.externalChange).toBe(true)
+    expect(writes).toHaveLength(0)
+    const forced = await service.save(PATH, true, access)
+    expect(forced.status).toBe('saved')
+  })
+
+  it('marks Agent edits for review and reverts them as one undoable step', async () => {
+    const { service } = setup()
+    await service.open(PATH, access)
+    service.edit(PATH, setValue('4.7k'), 'agent')
+    service.edit(PATH, [{ op: 'set_attributes', uuid: 'sym-r1', dnp: true }], 'agent')
+    const pending = service.snapshot(PATH)
+    expect(pending.review).toEqual({ origin: 'agent', baselineText: SMALL_SCHEMATIC })
+    const reverted = service.review(PATH, 'revert')
+    expect(reverted).toMatchObject({ review: null, dirty: false, text: SMALL_SCHEMATIC })
+    const undone = service.undo(PATH)
+    expect(undone.text).toContain('"4.7k"')
+  })
+
+  it('picks up a file the Agent wrote directly and marks it for review', async () => {
+    const { service, setDisk } = setup()
+    await service.open(PATH, access)
+    const changed = SMALL_SCHEMATIC.replace('"10k"', '"22k"')
+    setDisk(changed)
+    const refreshed = await service.checkDisk(PATH, access)
+    expect(refreshed).toMatchObject({
+      text: changed,
+      dirty: false,
+      review: { origin: 'external', baselineText: SMALL_SCHEMATIC },
+    })
+  })
+
+  it('keeps unsaved edits when the file changes on disk, and only flags it', async () => {
+    const { service, setDisk } = setup()
+    await service.open(PATH, access)
+    service.edit(PATH, setValue('4.7k'), 'user')
+    setDisk(SMALL_SCHEMATIC.replace('"10k"', '"22k"'))
+    const refreshed = await service.checkDisk(PATH, access)
+    expect(refreshed).toMatchObject({ externalChange: true, dirty: true })
+    expect(refreshed.text).toContain('"4.7k"')
+  })
+
+  it('rejects edits made against an older revision', async () => {
+    const { service } = setup()
+    const opened = await service.open(PATH, access)
+    service.edit(PATH, setValue('4.7k'), 'user', opened.revision)
+    expect(() => service.edit(PATH, setValue('1k'), 'user', opened.revision)).toThrow(
+      'STALE_REVISION',
+    )
+  })
+
+  it('keeps a closed document with unsaved edits, drops it when clean or discarded', async () => {
+    const { service } = setup()
+    await service.open(PATH, access)
+    service.edit(PATH, setValue('4.7k'), 'user')
+    service.close(PATH, false)
+    expect(service.isOpen(PATH)).toBe(true)
+    const reopened = await service.open(PATH, access)
+    expect(reopened.text).toContain('"4.7k"')
+    service.close(PATH, true)
+    expect(service.isOpen(PATH)).toBe(false)
+  })
+
+  it('refuses files that are not schematics or cannot be parsed', async () => {
+    const { service, setDisk } = setup()
+    await expect(service.open('/workspace/board/small.kicad_pcb', access)).rejects.toThrow(
+      '.kicad_sch',
+    )
+    setDisk('(kicad_pcb (version 1))')
+    await expect(service.open(PATH, access)).rejects.toThrow('kicad_sch')
+  })
+})

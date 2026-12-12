@@ -22,6 +22,7 @@ import type {
   KicadLayer,
   KicadRenderOptions,
 } from '../../shared/kicad-preview'
+import type { ErcViolation } from '../../shared/ipc/eda'
 
 /** Runs `kicad-cli` and resolves with its combined output; rejects on a non-zero exit. */
 export type KicadRun = (cli: string, args: string[], timeoutMs?: number) => Promise<string>
@@ -46,6 +47,10 @@ const STAGED_EXTENSIONS = new Set([
   '.kicad_pro',
   '.kicad_dru',
   '.kicad_wks',
+  // Project-local symbol and footprint libraries (sym-lib-table / fp-lib-table with
+  // ${KIPRJMOD}); without them ERC reports every part's library as missing.
+  '.kicad_sym',
+  '.kicad_mod',
 ])
 const STAGED_NAMES = new Set(['sym-lib-table', 'fp-lib-table'])
 const VIEW_SILK_LAYERS = ['B.SilkS', 'F.SilkS']
@@ -354,6 +359,65 @@ export class KicadCli {
     })
   }
 
+  /**
+   * Loads `text` as the schematic at `sourcePath` (beside its real project files, in a temporary
+   * copy) and has KiCad export its netlist: the file is valid exactly when KiCad can read it.
+   */
+  async checkSchematic(sourcePath: string, text: string): Promise<KicadCheckResult> {
+    const resolved = await this.resolve()
+    if (!resolved) return { status: 'missing' }
+    if (resolved.problem !== null)
+      return { status: 'missing', problem: resolved.problem.slice(0, 300) }
+    const { path: cli, version } = resolved
+    return this.withStage(sourcePath, async (staged, work) => {
+      await writeFile(staged, text, 'utf8')
+      try {
+        await this.run(cli, ['sch', 'export', 'netlist', '-o', join(work, 'check.net'), staged])
+        return { status: 'ok', version }
+      } catch (error) {
+        return { status: 'failed', version, message: kicadMessage(error) }
+      }
+    })
+  }
+
+  /** KiCad's electrical rules check on `text` (unsaved edits included), this sheet only. */
+  async ercSchematic(sourcePath: string, text: string): Promise<KicadErcResult> {
+    const resolved = await this.resolve()
+    if (!resolved) return { status: 'missing' }
+    if (resolved.problem !== null)
+      return { status: 'missing', problem: resolved.problem.slice(0, 300) }
+    const { path: cli, version } = resolved
+    return this.withStage(sourcePath, async (staged, work) => {
+      await writeFile(staged, text, 'utf8')
+      const report = join(work, 'erc.json')
+      try {
+        await this.run(cli, [
+          'sch',
+          'erc',
+          '--format',
+          'json',
+          '--units',
+          'mm',
+          '--severity-error',
+          '--severity-warning',
+          '-o',
+          report,
+          staged,
+        ])
+      } catch (error) {
+        return { status: 'failed', version, message: kicadMessage(error) }
+      }
+      // Messages name files in the temporary copy; show the user's project folder instead.
+      const stagedDir = dirname(staged)
+      const realDir = dirname(sourcePath)
+      const violations = parseErcReport(await readFile(report, 'utf8')).map((violation) => ({
+        ...violation,
+        description: violation.description.split(stagedDir).join(realDir),
+      }))
+      return { status: 'ok', version, violations }
+    })
+  }
+
   private async resolve() {
     return resolveKicadCli((cli) => this.version(cli), {
       installed: await this.findClis(),
@@ -369,7 +433,7 @@ export class KicadCli {
   private async readSvg(file: string): Promise<string> {
     const size = (await stat(file)).size
     if (size > MAX_SVG_BYTES)
-      throw new Error(`图纸太大（${Math.round(size / 1048576)} MB），请用 KiCad 打开`)
+      throw new Error(`图纸太大（${Math.round(size / 1048576)} MB），超出预览上限`)
     return (await readFile(file)).toString('base64')
   }
 
@@ -427,6 +491,53 @@ export async function stageProject(
   await mkdir(targetDir, { recursive: true })
   await walk(sourceDir, 0)
   if (!(await exists(join(targetDir, mainFile)))) throw new Error(`没有找到 ${mainFile}`)
+}
+
+export type KicadCheckResult =
+  | { status: 'ok'; version: string }
+  | { status: 'missing'; problem?: string }
+  | { status: 'failed'; version: string; message: string }
+
+export type KicadErcResult =
+  | { status: 'ok'; version: string; violations: ErcViolation[] }
+  | { status: 'missing'; problem?: string }
+  | { status: 'failed'; version: string; message: string }
+
+function kicadMessage(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error)
+  // Drop fontconfig noise KiCad prints on macOS before the real message.
+  return text
+    .split('\n')
+    .filter((line) => !line.startsWith('Fontconfig'))
+    .join('\n')
+    .slice(0, 600)
+}
+
+/** ERC violations on the root sheet (the file that was checked), positions in mm. */
+export function parseErcReport(json: string): ErcViolation[] {
+  const report = JSON.parse(json) as {
+    sheets?: Array<{
+      path?: string
+      violations?: Array<{
+        type?: string
+        severity?: string
+        description?: string
+        items?: Array<{ description?: string; pos?: { x?: number; y?: number }; uuid?: string }>
+      }>
+    }>
+  }
+  const root = report.sheets?.find((sheet) => sheet.path === '/') ?? report.sheets?.[0]
+  return (root?.violations ?? []).slice(0, 2000).map((violation) => ({
+    type: String(violation.type ?? ''),
+    severity: violation.severity === 'error' ? 'error' : 'warning',
+    description: String(violation.description ?? ''),
+    items: (violation.items ?? []).slice(0, 20).map((item) => ({
+      description: String(item.description ?? ''),
+      x: Number(item.pos?.x ?? 0),
+      y: Number(item.pos?.y ?? 0),
+      uuid: String(item.uuid ?? ''),
+    })),
+  }))
 }
 
 export function summarizeDrc(json: string): {

@@ -37,6 +37,7 @@ import { diagnosticsIpc } from '../../shared/ipc/diagnostics'
 import { dialogIpc } from '../../shared/ipc/dialog'
 import { editorIpc } from '../../shared/ipc/editor'
 import { altiumIpc } from '../../shared/ipc/altium'
+import { edaIpc } from '../../shared/ipc/eda'
 import { fsIpc } from '../../shared/ipc/fs'
 import { gitBackupIpc } from '../../shared/ipc/git-backup'
 import { hardwareIpc } from '../../shared/ipc/hardware'
@@ -232,6 +233,14 @@ export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] =
     definitions: altiumIpc,
     handlerFiles: ['src/main/altium/altium-ipc.ts'],
     preloadFiles: ['src/preload/altium-api.ts'],
+  }),
+  ...expandInvokeGroup({
+    owner: 'EDA',
+    definitionFile: 'src/shared/ipc/eda.ts',
+    definitionName: 'edaIpc',
+    definitions: edaIpc,
+    handlerFiles: ['src/main/eda/eda-ipc.ts'],
+    preloadFiles: ['src/preload/eda-api.ts'],
   }),
   ...expandInvokeGroup({
     owner: 'Filesystem',

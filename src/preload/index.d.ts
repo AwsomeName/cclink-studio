@@ -15,6 +15,7 @@ import type { CredentialsApiContract } from '../shared/ipc/credentials'
 import type { DialogApiContract } from '../shared/ipc/dialog'
 import type { EditorApiContract } from '../shared/ipc/editor'
 import type { AltiumApiContract } from '../shared/ipc/altium'
+import type { EdaApiContract } from '../shared/ipc/eda'
 import type { FsApiContract } from '../shared/ipc/fs'
 import type { GitBackupApiContract } from '../shared/ipc/git-backup'
 import type { GitApiContract } from '../shared/git'
@@ -86,6 +87,7 @@ export interface CCLinkStudioAPI {
   android: AndroidApiContract
 
   altium: AltiumApiContract
+  eda: EdaApiContract
 
   fs: FsApiContract
 
