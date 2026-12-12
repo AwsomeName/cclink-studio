@@ -2,12 +2,13 @@
  * Agent tools for KiCad schematics (ADR 0054). The Agent reads and edits the same open document
  * the workbench shows; edits stay unsaved and highlighted for the user to review and save.
  */
-import { isAbsolute } from 'node:path'
+import { dirname, isAbsolute } from 'node:path'
 import { computeConnectivity, displayReference } from '../../../../shared/eda/kicad-connectivity'
 import { parseKicadSchematic, type SchSymbol } from '../../../../shared/eda/kicad-schematic'
 import { unescapeKicad } from '../../../../shared/eda/kicad-schematic-render'
 import type { SchematicEditOp } from '../../../../shared/eda/kicad-schematic-edit'
 import type { FileAccessContext } from '../../../fs/file-service'
+import type { KicadSymbolLibraries } from '../../../eda/kicad-symbol-library'
 import type { SchematicDocumentService } from '../../../eda/schematic-document-service'
 import type { ToolDefinition, ToolExecutionContext, ToolModule } from '../../types'
 
@@ -30,7 +31,7 @@ const EDA_TOOL_DEFINITIONS: ToolDefinition[] = [
   {
     name: 'schematic_edit',
     description:
-      '修改 KiCad 原理图：改字段（值、封装、位号或自定义字段）、移动、旋转 90°、镜像、删除、设置 DNP/进 BOM/进电路板。改动进入 Studio 中打开的同一份原理图并在画布上高亮，供用户审阅；不会写盘，由用户按 ⌘S 保存（保存前 KiCad 会在后台校验）。器件用 ref（如 R12；多单元器件移动/旋转时用 U2A 这样带单元字母的位号）或 uuid 指定；导线、标签用 uuid。坐标单位 mm，KiCad 连接格点 1.27 mm。',
+      '修改 KiCad 原理图：放置库里的器件（place_symbol，libId 先用 schematic_search_symbols 查）、连线（add_wire，按点序列，端点要落在引脚端点或已有导线端点上才算连接；T 形接点会自动加连接点）、加网络标签（add_label）、加不连接标记（add_no_connect）；改字段（值、封装、位号或自定义字段）、移动、旋转 90°、镜像、删除、设置 DNP/进 BOM/进电路板。放置后用 schematic_read 取引脚坐标再连线。改动进入 Studio 中打开的同一份原理图并在画布上高亮，供用户审阅；不会写盘，由用户按 ⌘S 保存（保存前 KiCad 会在后台校验）。器件用 ref（如 R12；多单元器件移动/旋转时用 U2A）或 uuid 指定；导线、标签用 uuid。坐标单位 mm，Y 轴向下，所有坐标放在 1.27 mm 格点上。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -43,7 +44,18 @@ const EDA_TOOL_DEFINITIONS: ToolDefinition[] = [
             properties: {
               op: {
                 type: 'string',
-                enum: ['set_field', 'move', 'rotate', 'mirror', 'delete', 'set_attributes'],
+                enum: [
+                  'place_symbol',
+                  'add_wire',
+                  'add_label',
+                  'add_no_connect',
+                  'set_field',
+                  'move',
+                  'rotate',
+                  'mirror',
+                  'delete',
+                  'set_attributes',
+                ],
               },
               ref: { type: 'string', description: '器件位号，如 R12 或 U2A。' },
               uuid: { type: 'string', description: '对象 uuid（来自 schematic_read）。' },
@@ -58,12 +70,64 @@ const EDA_TOOL_DEFINITIONS: ToolDefinition[] = [
               dnp: { type: 'boolean' },
               inBom: { type: 'boolean' },
               onBoard: { type: 'boolean' },
+              libId: {
+                type: 'string',
+                description: 'place_symbol：库符号，如 Device:R、power:GND。',
+              },
+              x: {
+                type: 'number',
+                description: 'place_symbol / add_label / add_no_connect：X（mm）。',
+              },
+              y: {
+                type: 'number',
+                description: 'place_symbol / add_label / add_no_connect：Y（mm）。',
+              },
+              angle: { type: 'number', description: 'place_symbol / add_label：0、90、180、270。' },
+              unit: { type: 'number', description: 'place_symbol：多单元器件的单元号，默认 1。' },
+              footprint: { type: 'string', description: 'place_symbol：封装。' },
+              points: {
+                type: 'array',
+                description: 'add_wire：点序列 [[x, y], …]，相邻两点之间一段导线。',
+                items: { type: 'array', items: { type: 'number' } },
+              },
+              text: { type: 'string', description: 'add_label：网络名。' },
+              global: { type: 'boolean', description: 'add_label：true 为全局标签。' },
             },
             required: ['op'],
           },
         },
       },
       required: ['filePath', 'edits'],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
+  {
+    name: 'schematic_search_symbols',
+    description:
+      '在本工程的符号库和本机 KiCad 自带符号库中搜索器件，返回 libId（库:符号）、描述、位号前缀、是否电源符号。用于 schematic_edit 的 place_symbol。电源和地用 power 库（如 power:GND、power:+3V3）。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        filePath: { type: 'string', description: '要放置器件的 .kicad_sch 绝对路径。' },
+        query: { type: 'string', description: '关键词，如 “resistor”、“LIS2DH12”、“LDO 3.3V”。' },
+      },
+      required: ['filePath', 'query'],
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false },
+  },
+  {
+    name: 'schematic_create',
+    description:
+      '在项目里新建一份空白 KiCad 原理图（A4）并在 Studio 中打开；文件已存在时拒绝。之后用 schematic_edit 放器件和连线。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        filePath: {
+          type: 'string',
+          description: '新 .kicad_sch 的绝对路径，必须在当前项目内且不存在。',
+        },
+      },
+      required: ['filePath'],
     },
     annotations: { readOnlyHint: false, destructiveHint: false },
   },
@@ -95,6 +159,7 @@ export class EdaToolModule implements ToolModule {
     private readonly documents: SchematicDocumentService,
     private readonly files: EdaToolFiles,
     private readonly requestOpen: (path: string) => void,
+    private readonly libraries: Pick<KicadSymbolLibraries, 'search'>,
   ) {}
 
   async execute(
@@ -119,7 +184,10 @@ export class EdaToolModule implements ToolModule {
       }
       case 'schematic_edit': {
         const snapshot = await this.documents.attach(filePath, access)
-        const ops = translateEdits(snapshot.text, params.edits)
+        const ops = await this.documents.resolveOps(
+          snapshot.path,
+          translateEdits(snapshot.text, params.edits),
+        )
         const outcome = this.documents.edit(snapshot.path, ops, 'agent')
         this.requestOpen(snapshot.path)
         return {
@@ -128,6 +196,19 @@ export class EdaToolModule implements ToolModule {
           saved: false,
           note: '改动已在 Studio 原理图中高亮，等待用户审阅；用户按 ⌘S 保存，保存前 KiCad 会校验文件。',
         }
+      }
+      case 'schematic_search_symbols': {
+        const safe = await this.files.withAccess(access, () =>
+          this.files.assertReadableFile(filePath),
+        )
+        const query = typeof params.query === 'string' ? params.query.slice(0, 200) : ''
+        if (!query.trim()) throw new Error('query 不能为空')
+        return { results: await this.libraries.search(dirname(safe), query, 40) }
+      }
+      case 'schematic_create': {
+        const snapshot = await this.documents.create(filePath, access)
+        this.requestOpen(snapshot.path)
+        return { created: snapshot.path }
       }
       default:
         throw new Error(`未知原理图工具: ${toolName}`)
@@ -208,6 +289,20 @@ function describeSchematic(text: string, unsaved: boolean): unknown {
 }
 
 /** Agent edits name parts by reference; resolve them to the uuids the document operations use. */
+function pointOf(value: Record<string, unknown>): { x: number; y: number } {
+  const x = Number(value.x)
+  const y = Number(value.y)
+  if (
+    !Number.isFinite(x) ||
+    !Number.isFinite(y) ||
+    Math.abs(x) > 100_000 ||
+    Math.abs(y) > 100_000
+  ) {
+    throw new Error('坐标 x、y 必须是 mm 数值')
+  }
+  return { x, y }
+}
+
 export function translateEdits(text: string, raw: unknown): SchematicEditOp[] {
   if (!Array.isArray(raw) || raw.length === 0) throw new Error('edits 不能为空')
   if (raw.length > 100) throw new Error('一次最多 100 条修改')
@@ -270,6 +365,52 @@ export function translateEdits(text: string, raw: unknown): SchematicEditOp[] {
             ...(typeof edit.onBoard === 'boolean' ? { onBoard: edit.onBoard } : {}),
           })
         }
+        break
+      case 'place_symbol': {
+        if (typeof edit.libId !== 'string' || !edit.libId.includes(':')) {
+          throw new Error('place_symbol 需要 libId（库:符号）')
+        }
+        ops.push({
+          op: 'place_symbol',
+          libId: edit.libId,
+          symbolText: '',
+          at: pointOf(edit),
+          ...(typeof edit.angle === 'number' ? { angle: edit.angle } : {}),
+          ...(edit.mirror === 'x' || edit.mirror === 'y' ? { mirror: edit.mirror } : {}),
+          ...(typeof edit.unit === 'number' ? { unit: edit.unit } : {}),
+          ...(typeof edit.ref === 'string' && edit.ref ? { reference: edit.ref } : {}),
+          ...(typeof edit.value === 'string' ? { value: edit.value } : {}),
+          ...(typeof edit.footprint === 'string' ? { footprint: edit.footprint } : {}),
+        })
+        break
+      }
+      case 'add_wire': {
+        if (!Array.isArray(edit.points) || edit.points.length < 2) {
+          throw new Error('add_wire 需要至少两个点 points: [[x, y], …]')
+        }
+        ops.push({
+          op: 'add_wire',
+          points: edit.points.map((point) => {
+            const [x, y] = Array.isArray(point) ? point : [NaN, NaN]
+            return pointOf({ x, y })
+          }),
+        })
+        break
+      }
+      case 'add_label': {
+        if (typeof edit.text !== 'string' || !edit.text.trim())
+          throw new Error('add_label 需要 text')
+        ops.push({
+          op: 'add_label',
+          text: edit.text,
+          at: pointOf(edit),
+          ...(typeof edit.angle === 'number' ? { angle: edit.angle } : {}),
+          kind: edit.global === true ? 'global_label' : 'label',
+        })
+        break
+      }
+      case 'add_no_connect':
+        ops.push({ op: 'add_no_connect', at: pointOf(edit) })
         break
       default:
         throw new Error(`不支持的修改：${String(edit.op)}`)

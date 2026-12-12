@@ -1,3 +1,4 @@
+import type { KicadSymbolLibraries } from '../eda/kicad-symbol-library'
 import type { SchematicDocumentService } from '../eda/schematic-document-service'
 import type { LocalClaudeQuotaStore } from '../compute-slots/local-claude-quota-store'
 import type { CompanyWorkspaceService } from '../company-workspace/company-workspace-service'
@@ -126,6 +127,8 @@ export interface CclinkStudioRuntimeState {
   hardwareService: HardwareService | null
   /** Open KiCad schematics (ADR 0054); shared by the workbench view and Agent tools. */
   schematicDocuments: SchematicDocumentService | null
+  /** KiCad symbol libraries (project + bundled), read-only. */
+  symbolLibraries: KicadSymbolLibraries | null
   cadConversionService: CadConversionService | null
   cadModificationService: CadModificationService | null
   dataSourceService: DataSourceService | null
@@ -223,6 +226,7 @@ export function createRuntimeState(isDev: boolean): CclinkStudioRuntimeState {
     imageResearchService: null,
     hardwareService: null,
     schematicDocuments: null,
+    symbolLibraries: null,
     cadConversionService: null,
     cadModificationService: null,
     dataSourceService: null,

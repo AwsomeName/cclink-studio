@@ -1,4 +1,5 @@
 import { registerEdaIpc } from '../eda/eda-ipc'
+import { KicadSymbolLibraries } from '../eda/kicad-symbol-library'
 import { SchematicDocumentService } from '../eda/schematic-document-service'
 import { KicadCli } from '../kicad/kicad-cli'
 import { edaIpcEvents } from '../../shared/ipc/eda'
@@ -1065,16 +1066,33 @@ export async function bootstrapMainProcessServices(
   registerFsIpc(runtime.fileService, runtime.settingsService, runtime.trustedRendererGuard)
   registerAltiumIpc(runtime.fileService, runtime.trustedRendererGuard)
   // ADR 0054: the only owner of open KiCad schematics; KiCad runs headless for checks.
+  const symbolLibraries = new KicadSymbolLibraries()
+  runtime.symbolLibraries = symbolLibraries
+  const fileService = runtime.fileService
   runtime.schematicDocuments = new SchematicDocumentService(
-    runtime.fileService,
+    {
+      withAccess: (context, operation) => fileService.withAccess(context, operation),
+      readTextDocument: (path) => fileService.readTextDocument(path),
+      saveTextDocument: (input) => fileService.saveTextDocument(input),
+      // Exclusive create: a new schematic never replaces an existing file.
+      writeNewFile: (path, content) =>
+        fileService.writeAuthorizedFile(path, content, { exclusive: true }),
+    },
     new KicadCli(),
     (event) => {
       const window = runtime.mainWindow
       if (window && !window.isDestroyed())
         window.webContents.send(edaIpcEvents.schematicChanged, event)
     },
+    Date.now,
+    symbolLibraries,
   )
-  registerEdaIpc(runtime.schematicDocuments, runtime.trustedRendererGuard)
+  registerEdaIpc(
+    runtime.schematicDocuments,
+    runtime.trustedRendererGuard,
+    symbolLibraries,
+    runtime.fileService,
+  )
   console.log('[CCLink Studio] 文件系统 IPC 已注册')
   // ADR 0035: short work (.work.md). Git is looked up lazily so a Git failure only disables
   // the commit on completion, not the task files themselves.

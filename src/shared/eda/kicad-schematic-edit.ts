@@ -6,6 +6,13 @@
  */
 import { applyTransform, multiply, symbolTransform, type Transform } from './kicad-geometry'
 import {
+  addLabelEdits,
+  addNoConnectEdits,
+  addWireEdits,
+  placeSymbolEdits,
+  type SchematicCreateOp,
+} from './kicad-schematic-create'
+import {
   parseKicadSchematic,
   type KicadSchematic,
   type Point,
@@ -25,6 +32,7 @@ import {
 } from './sexpr'
 
 export type SchematicEditOp =
+  | SchematicCreateOp
   | { op: 'set_field'; uuid: string; field: string; value: string }
   | { op: 'move'; uuids: string[]; dx: number; dy: number }
   | { op: 'rotate'; uuid: string }
@@ -58,6 +66,14 @@ function editsFor(text: string, schematic: KicadSchematic, op: SchematicEditOp):
       return deleteItems(text, schematic, op.uuids)
     case 'set_attributes':
       return setAttributes(text, requireSymbol(schematic, op.uuid), op)
+    case 'place_symbol':
+      return placeSymbolEdits(text, schematic, op)
+    case 'add_wire':
+      return addWireEdits(text, schematic, op)
+    case 'add_label':
+      return addLabelEdits(text, schematic, op)
+    case 'add_no_connect':
+      return addNoConnectEdits(text, schematic, op)
   }
 }
 

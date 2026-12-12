@@ -4,8 +4,9 @@
  * the same document through the same operations; only an explicit save writes the file, and
  * only after KiCad itself has loaded the edited text (when KiCad is installed).
  */
-import { basename, extname, resolve } from 'node:path'
+import { basename, dirname, extname, resolve } from 'node:path'
 import { parseKicadSchematic } from '../../shared/eda/kicad-schematic'
+import { blankSchematic } from '../../shared/eda/kicad-schematic-create'
 import { applySchematicEdits, type SchematicEditOp } from '../../shared/eda/kicad-schematic-edit'
 import type {
   SchematicDocumentSnapshot,
@@ -26,6 +27,13 @@ export interface SchematicFileAccess {
     expectedHash?: string
     force?: boolean
   }): Promise<FsSaveTextDocumentResult>
+  /** Creates a file that must not exist yet. */
+  writeNewFile?(filePath: string, content: string): Promise<unknown>
+}
+
+/** Where placed symbols come from (KicadSymbolLibraries). */
+export interface SchematicSymbolSource {
+  getSymbol(projectDir: string, libId: string): Promise<{ text: string }>
 }
 
 export interface SchematicKicad {
@@ -66,7 +74,38 @@ export class SchematicDocumentService {
     private readonly kicad: SchematicKicad,
     private readonly notify: (event: { path: string; revision: number }) => void = () => {},
     private readonly now: () => number = Date.now,
+    private readonly symbols: SchematicSymbolSource | null = null,
   ) {}
+
+  /**
+   * Fills in library definitions for `place_symbol` operations. Only the main process reads
+   * libraries; definitions coming from a view or the Agent are never trusted.
+   */
+  async resolveOps(path: string, ops: SchematicEditOp[]): Promise<SchematicEditOp[]> {
+    const resolved: SchematicEditOp[] = []
+    for (const op of ops) {
+      if (op.op !== 'place_symbol') {
+        resolved.push(op)
+        continue
+      }
+      if (!this.symbols) throw new SchematicDocumentError('符号库不可用')
+      const { text } = await this.symbols.getSymbol(dirname(resolve(path)), op.libId)
+      // A root sheet is named after its KiCad project, so its file name is the project name.
+      resolved.push({ ...op, symbolText: text, project: basename(path, extname(path)) })
+    }
+    return resolved
+  }
+
+  /** Writes a blank schematic; refuses to replace an existing file. */
+  async create(path: string, access: FileAccessContext): Promise<SchematicDocumentSnapshot> {
+    const key = resolve(path)
+    if (extname(key).toLowerCase() !== '.kicad_sch') {
+      throw new SchematicDocumentError('新原理图的文件名必须以 .kicad_sch 结尾')
+    }
+    if (!this.files.writeNewFile) throw new SchematicDocumentError('无法新建文件')
+    await this.files.withAccess(access, () => this.files.writeNewFile!(key, blankSchematic()))
+    return this.attach(key, access)
+  }
 
   /** Opens (or re-attaches to) a schematic for a view. */
   async open(path: string, access: FileAccessContext): Promise<SchematicDocumentSnapshot> {

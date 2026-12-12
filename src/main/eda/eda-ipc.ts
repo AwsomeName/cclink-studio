@@ -1,23 +1,37 @@
+import { dirname } from 'node:path'
+import type { SchematicEditOp } from '../../shared/eda/kicad-schematic-edit'
 import { edaIpcContracts } from '../../shared/ipc/eda-contract'
+import type { FileAccessContext } from '../fs/file-service'
 import type { TrustedRendererGuard } from '../ipc/trusted-renderer-guard'
 import { registerTrustedIpcContract } from '../ipc/trusted-renderer-guard'
+import type { KicadSymbolLibraries } from './kicad-symbol-library'
 import type { SchematicDocumentService } from './schematic-document-service'
+
+export interface EdaIpcFiles {
+  withAccess<T>(context: FileAccessContext, operation: () => T): T
+  assertReadableFile(path: string): Promise<string>
+}
 
 /** Workbench schematic views talk to the document service under the renderer's file access. */
 export function registerEdaIpc(
   documents: SchematicDocumentService,
   guard: TrustedRendererGuard,
+  libraries: KicadSymbolLibraries,
+  files: EdaIpcFiles,
 ): void {
   const access = (event: Electron.IpcMainInvokeEvent) => ({ rendererId: event.sender.id })
+  /** Library lookups are scoped to the folder of a schematic this window may read. */
+  const projectDir = async (event: Electron.IpcMainInvokeEvent, path: string): Promise<string> =>
+    dirname(await files.withAccess(access(event), () => files.assertReadableFile(path)))
+
   registerTrustedIpcContract(edaIpcContracts.openSchematic, guard, (event, path) =>
     documents.open(path, access(event)),
   )
-  registerTrustedIpcContract(
-    edaIpcContracts.editSchematic,
-    guard,
-    (_event, request) =>
-      documents.edit(request.path, request.ops, 'user', request.revision).snapshot,
-  )
+  registerTrustedIpcContract(edaIpcContracts.editSchematic, guard, async (_event, request) => {
+    // Library definitions for placed parts are read here, never taken from the view.
+    const ops = await documents.resolveOps(request.path, request.ops as SchematicEditOp[])
+    return documents.edit(request.path, ops, 'user', request.revision).snapshot
+  })
   registerTrustedIpcContract(edaIpcContracts.undoSchematic, guard, (_event, path) =>
     documents.undo(path),
   )
@@ -41,5 +55,19 @@ export function registerEdaIpc(
   )
   registerTrustedIpcContract(edaIpcContracts.closeSchematic, guard, (_event, path, discard) =>
     documents.close(path, discard),
+  )
+  registerTrustedIpcContract(edaIpcContracts.searchSymbols, guard, async (event, path, query) =>
+    libraries.search(await projectDir(event, path), query),
+  )
+  registerTrustedIpcContract(
+    edaIpcContracts.getLibrarySymbol,
+    guard,
+    async (event, path, libId) => {
+      const { entry, text } = await libraries.getSymbol(await projectDir(event, path), libId)
+      return { entry, text }
+    },
+  )
+  registerTrustedIpcContract(edaIpcContracts.createSchematic, guard, (event, path) =>
+    documents.create(path, access(event)),
   )
 }

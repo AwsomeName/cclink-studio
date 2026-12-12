@@ -63,6 +63,18 @@ export function KicadPreview({ result }: KicadPreviewProps): React.ReactElement 
               </button>
             </div>
           ))}
+          <NewSchematicForm
+            projectPath={result.path}
+            hasSchematic={result.documents.some((entry) => entry.documentKind === 'schematic')}
+            onCreated={(path) =>
+              openTab({
+                type: 'file-preview',
+                icon: '⌁',
+                title: path.slice(path.lastIndexOf('/') + 1),
+                filePath: path,
+              })
+            }
+          />
           <div className="kicad-engine-card">
             <p>后台引擎</p>
             <ExternalToolCard toolId="kicad" />
@@ -411,5 +423,60 @@ function KicadExportSummary({
         </button>
       </div>
     </div>
+  )
+}
+
+/** Creates a blank schematic beside the project file (named after the project when it is the first). */
+function NewSchematicForm({
+  projectPath,
+  hasSchematic,
+  onCreated,
+}: {
+  projectPath: string
+  hasSchematic: boolean
+  onCreated: (path: string) => void
+}): React.ReactElement {
+  const dir = projectPath.slice(0, projectPath.lastIndexOf('/'))
+  const base = projectPath.slice(projectPath.lastIndexOf('/') + 1).replace(/\.kicad_pro$/i, '')
+  const [name, setName] = useState(hasSchematic ? 'new_sheet' : base)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const create = async (): Promise<void> => {
+    const clean = name.trim().replace(/\.kicad_sch$/i, '')
+    if (!clean || /[\\/:]/.test(clean)) {
+      setError('文件名不能为空，也不能包含 / \\ :')
+      return
+    }
+    setBusy(true)
+    try {
+      const snapshot = await window.cclinkStudio.eda.createSchematic(`${dir}/${clean}.kicad_sch`)
+      setError(null)
+      onCreated(snapshot.path)
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message.replace(/^.*?: /, '') : String(reason))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <form
+      className="kicad-new-schematic"
+      onSubmit={(event) => {
+        event.preventDefault()
+        void create()
+      }}
+    >
+      <span>新建原理图</span>
+      <input
+        value={name}
+        onChange={(event) => setName(event.target.value)}
+        aria-label="新原理图文件名"
+      />
+      <span className="muted">.kicad_sch</span>
+      <button type="submit" disabled={busy}>
+        {busy ? '创建中…' : '新建并打开'}
+      </button>
+      {error && <span className="kicad-new-schematic-error">{error}</span>}
+    </form>
   )
 }

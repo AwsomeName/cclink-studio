@@ -5,7 +5,11 @@
  * this view renders its snapshot and sends edit operations.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { ErcViolation, SchematicDocumentSnapshot, SchematicEditOp } from '@shared/ipc/eda'
+import type {
+  ErcViolation,
+  SchematicDocumentSnapshot,
+  SchematicRequestOp as SchematicEditOp,
+} from '@shared/ipc/eda'
 import { computeConnectivity, displayReference } from '@shared/eda/kicad-connectivity'
 import { parseKicadSchematic, type KicadSchematic, type Point } from '@shared/eda/kicad-schematic'
 import { diffSchematics } from '@shared/eda/kicad-schematic-diff'
@@ -20,6 +24,8 @@ import { useTabStore } from '../../stores/tab-store'
 import { useToastStore } from '../../components/common/Toast'
 import { ExternalToolCard } from '../../components/external-tools/ExternalToolCard'
 import { DrawnItemView } from './SchematicPrimitives'
+import { SchematicLibraryDrawer } from './SchematicLibraryDrawer'
+import { useSchematicTools, type ToolMode } from './use-schematic-tools'
 import { registerSchematicSurface } from './schematic-surface'
 import { wheelZoomFactor } from '../../components/workbench/altium-zoom'
 import './kicad-schematic-editor.css'
@@ -115,6 +121,8 @@ export function KicadSchematicEditor({
   )
   const [saving, setSaving] = useState(false)
   const [reviewIndex, setReviewIndex] = useState(0)
+  const [libraryOpen, setLibraryOpen] = useState(false)
+  const [labelDraft, setLabelDraft] = useState({ text: '', global: false })
   const canvasRef = useRef<HTMLDivElement>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const revisionRef = useRef(0)
@@ -330,6 +338,17 @@ export function KicadSchematicEditor({
     [accept, eda, showToast, snapshot],
   )
 
+  const tools = useSchematicTools({ model, scale: view?.scale ?? 1, runEdit })
+  const chooseTool = (next: ToolMode): void => {
+    setLibraryOpen(false)
+    tools.setMode(tools.mode === next ? 'select' : next)
+    rootRef.current?.focus()
+  }
+  const openLibrary = (): void => {
+    tools.setMode('select')
+    setLibraryOpen(true)
+  }
+
   const editable = (uuid: string): boolean => {
     const kind = model?.byUuid.get(uuid)?.kind
     return kind === 'symbol' || kind === 'label' || kind === 'text'
@@ -535,6 +554,7 @@ export function KicadSchematicEditor({
       return
     }
     if (event.button !== 0) return
+    if (tools.onPointerDown(point, event.detail >= 2)) return
     const hit = hitTest(model.items, point, 6 / view.scale)
     if (!hit) {
       setSelection([])
@@ -570,6 +590,7 @@ export function KicadSchematicEditor({
   }
 
   const onPointerMove = (event: React.PointerEvent): void => {
+    tools.onPointerMove(toSheet(event.clientX, event.clientY))
     if (!drag || !view) return
     const dx = event.clientX - drag.startX
     const dy = event.clientY - drag.startY
@@ -611,7 +632,27 @@ export function KicadSchematicEditor({
       return
     }
     if (mod) return
+    if (tools.onKey(event.key)) {
+      event.preventDefault()
+      return
+    }
     switch (event.key) {
+      case 'a':
+      case 'A':
+        openLibrary()
+        break
+      case 'w':
+      case 'W':
+        chooseTool('wire')
+        break
+      case 'l':
+      case 'L':
+        chooseTool('label')
+        break
+      case 'q':
+      case 'Q':
+        chooseTool('no_connect')
+        break
       case 'r':
       case 'R':
         rotateSelection()
@@ -699,6 +740,39 @@ export function KicadSchematicEditor({
             </span>
           )}
         </span>
+        <span className="sch-sep" />
+        <button
+          type="button"
+          className={libraryOpen || tools.mode === 'place' ? 'on' : ''}
+          onClick={openLibrary}
+          title="从元件库放置器件（A）"
+        >
+          ＋ 放置器件 <kbd>A</kbd>
+        </button>
+        <button
+          type="button"
+          className={tools.mode === 'wire' ? 'on' : ''}
+          onClick={() => chooseTool('wire')}
+          title="连线（W）"
+        >
+          ╱ 连线 <kbd>W</kbd>
+        </button>
+        <button
+          type="button"
+          className={tools.mode === 'label' ? 'on' : ''}
+          onClick={() => chooseTool('label')}
+          title="网络标签（L）"
+        >
+          ⌗ 标签 <kbd>L</kbd>
+        </button>
+        <button
+          type="button"
+          className={tools.mode === 'no_connect' ? 'on' : ''}
+          onClick={() => chooseTool('no_connect')}
+          title="不连接标记（Q）"
+        >
+          ⊗ 不连接 <kbd>Q</kbd>
+        </button>
         <span className="sch-sep" />
         <button
           type="button"
@@ -836,14 +910,14 @@ export function KicadSchematicEditor({
 
       <div className={`sch-body${inspectorOpen ? '' : ' no-inspector'}`}>
         <div
-          className={`sch-canvas${drag?.kind === 'pan' ? ' panning' : ''}`}
+          className={`sch-canvas${drag?.kind === 'pan' ? ' panning' : ''}${tools.mode !== 'select' ? ' drawing' : ''}`}
           ref={canvasRef}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
           onPointerCancel={() => setDrag(null)}
           onDoubleClick={(event) => {
-            if (!model || !view) return
+            if (!model || !view || tools.mode !== 'select') return
             const hit = hitTest(model.items, toSheet(event.clientX, event.clientY), 6 / view.scale)
             const sheet =
               hit?.kind === 'sheet'
@@ -972,7 +1046,63 @@ export function KicadSchematicEditor({
                   />
                 )),
               )}
+            {tools.overlay}
           </svg>
+          {libraryOpen && (
+            <SchematicLibraryDrawer
+              schematicPath={snapshot.path}
+              onClose={() => {
+                setLibraryOpen(false)
+                rootRef.current?.focus()
+              }}
+              onPlace={(libId, text) => {
+                setLibraryOpen(false)
+                tools.startPlacing(libId, text)
+                rootRef.current?.focus()
+              }}
+            />
+          )}
+          {tools.hint && <div className="sch-tool-hint">{tools.hint}</div>}
+          {tools.labelAt && view && (
+            <form
+              className="sch-label-prompt"
+              style={{
+                left: (tools.labelAt.x - view.x) * view.scale + 8,
+                top: (tools.labelAt.y - view.y) * view.scale - 40,
+              }}
+              onPointerDown={(event) => event.stopPropagation()}
+              onSubmit={(event) => {
+                event.preventDefault()
+                void tools.submitLabel(labelDraft.text, labelDraft.global)
+                setLabelDraft({ text: '', global: labelDraft.global })
+                rootRef.current?.focus()
+              }}
+            >
+              <input
+                autoFocus
+                placeholder="网络名，如 VBAT"
+                value={labelDraft.text}
+                onChange={(event) => setLabelDraft({ ...labelDraft, text: event.target.value })}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') {
+                    tools.cancelLabel()
+                    rootRef.current?.focus()
+                  }
+                }}
+              />
+              <label>
+                <input
+                  type="checkbox"
+                  checked={labelDraft.global}
+                  onChange={(event) =>
+                    setLabelDraft({ ...labelDraft, global: event.target.checked })
+                  }
+                />
+                全局
+              </label>
+              <button type="submit">添加</button>
+            </form>
+          )}
           {review && reviewCount > 0 && (
             <div className="sch-review-bar">
               <b>

@@ -10,7 +10,7 @@ import {
   stat,
   writeFile,
 } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, extname, join, relative } from 'node:path'
 import { zipSync } from 'fflate'
 import { installedKicadClis, resolveKicadCli } from '../cad/kicad-locator'
@@ -70,12 +70,67 @@ export class KicadMissingError extends Error {
   }
 }
 
-const defaultRun: KicadRun = (cli, args, timeoutMs = RUN_TIMEOUT_MS) =>
+const environments = new Map<string, Promise<NodeJS.ProcessEnv | undefined>>()
+
+/**
+ * KiCad's GUI copies its default symbol and footprint library tables into the user's config on
+ * first start. A KiCad installed by Studio may never have been opened, so `kicad-cli` would
+ * report every library as missing. When the user has no table of their own, point `kicad-cli`
+ * at a Studio-kept config folder holding KiCad's template tables; the user's own KiCad
+ * configuration is never touched.
+ */
+function kicadEnvironment(cli: string): Promise<NodeJS.ProcessEnv | undefined> {
+  let pending = environments.get(cli)
+  if (!pending) {
+    pending = (async () => {
+      try {
+        const version = await rawRun(cli, ['version'], COPY_CHECK_TIMEOUT_MS)
+        const series = /(\d+)\.(\d+)/.exec(version)
+        if (!series) return undefined
+        const folder = `${series[1]}.${series[2]}`
+        const userConfig =
+          process.platform === 'darwin'
+            ? join(homedir(), 'Library/Preferences/kicad', folder)
+            : join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'kicad', folder)
+        if (await exists(join(userConfig, 'sym-lib-table'))) return undefined
+        const app = cli.indexOf('.app/')
+        const templates =
+          app > 0
+            ? join(cli.slice(0, app + 4), 'Contents/SharedSupport/template')
+            : join(dirname(dirname(cli)), 'share/kicad/template')
+        if (!(await exists(join(templates, 'sym-lib-table')))) return undefined
+        const home = join(tmpdir(), 'cclink-kicad-config')
+        await mkdir(join(home, folder), { recursive: true })
+        for (const table of ['sym-lib-table', 'fp-lib-table']) {
+          const target = join(home, folder, table)
+          if (!(await exists(target)) && (await exists(join(templates, table)))) {
+            await cp(join(templates, table), target)
+          }
+        }
+        return { ...process.env, KICAD_CONFIG_HOME: home }
+      } catch {
+        return undefined
+      }
+    })()
+    environments.set(cli, pending)
+  }
+  return pending
+}
+
+const defaultRun: KicadRun = async (cli, args, timeoutMs = RUN_TIMEOUT_MS) =>
+  rawRun(cli, args, timeoutMs, args[0] === 'version' ? undefined : await kicadEnvironment(cli))
+
+const rawRun = (
+  cli: string,
+  args: string[],
+  timeoutMs: number,
+  env?: NodeJS.ProcessEnv,
+): Promise<string> =>
   new Promise((resolve, reject) => {
     execFile(
       cli,
       args,
-      { timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: 16 * 1024 * 1024 },
+      { timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: 16 * 1024 * 1024, env },
       (error, stdout, stderr) => {
         const output = `${stdout}\n${stderr}`
         if (error) {

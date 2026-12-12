@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { bindIpcParser, ipcArgs } from './contract'
 import { edaIpc } from './eda'
-import { schematicEditRequestSchema, schematicReviewActionSchema } from './eda-schema'
+import { libIdSchema, schematicEditRequestSchema, schematicReviewActionSchema } from './eda-schema'
 import { fsPathSchema } from './fs-schema'
 
 const pathOnly = <Result>(definition: { channel: string; args?: [string]; result?: Result }) =>
@@ -37,4 +37,13 @@ export const edaIpcContracts = {
   checkSchematicDisk: pathOnly(edaIpc.checkSchematicDisk),
   ercSchematic: pathOnly(edaIpc.ercSchematic),
   closeSchematic: pathAndFlag(edaIpc.closeSchematic),
+  searchSymbols: bindIpcParser(edaIpc.searchSymbols, (args) => {
+    if (args.length !== 2) throw new Error('IPC eda:searchSymbols 需要 2 个参数')
+    return ipcArgs(fsPathSchema.parse(args[0]), z.string().max(200).parse(args[1]))
+  }),
+  getLibrarySymbol: bindIpcParser(edaIpc.getLibrarySymbol, (args) => {
+    if (args.length !== 2) throw new Error('IPC eda:getLibrarySymbol 需要 2 个参数')
+    return ipcArgs(fsPathSchema.parse(args[0]), libIdSchema.parse(args[1]))
+  }),
+  createSchematic: pathOnly(edaIpc.createSchematic),
 } as const

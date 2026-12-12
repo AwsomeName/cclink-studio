@@ -240,14 +240,24 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
   )
   // KiCad schematic tools (ADR 0054). Registered only with their document service, and kept
   // apart from the hardware capability so a failure here never disables the hardware tools.
-  if (runtime.toolHost && runtime.schematicDocuments && runtime.fileService) {
+  if (
+    runtime.toolHost &&
+    runtime.schematicDocuments &&
+    runtime.fileService &&
+    runtime.symbolLibraries
+  ) {
     try {
       runtime.toolHost.registerModule(
-        new EdaToolModule(runtime.schematicDocuments, runtime.fileService, (path) => {
-          const window = runtime.mainWindow
-          if (window && !window.isDestroyed())
-            window.webContents.send(edaIpcEvents.openFileRequest, path)
-        }),
+        new EdaToolModule(
+          runtime.schematicDocuments,
+          runtime.fileService,
+          (path) => {
+            const window = runtime.mainWindow
+            if (window && !window.isDestroyed())
+              window.webContents.send(edaIpcEvents.openFileRequest, path)
+          },
+          runtime.symbolLibraries,
+        ),
       )
     } catch (error) {
       console.warn('[CCLink Studio] 原理图工具模块注册失败:', error)

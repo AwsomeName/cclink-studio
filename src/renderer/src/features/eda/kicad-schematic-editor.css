@@ -429,3 +429,185 @@
   cursor: pointer;
   font: inherit;
 }
+
+.sch-canvas.drawing {
+  cursor: crosshair;
+}
+
+.sch-tool-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  background: rgba(20, 23, 26, 0.88);
+  color: #e5e7eb;
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.sch-label-prompt {
+  position: absolute;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  background: #1f2226;
+  border: 1px solid #38bdf8;
+  border-radius: 6px;
+  padding: 5px 6px;
+  color: #e5e7eb;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
+  font-size: 12px;
+}
+
+.sch-label-prompt input:not([type='checkbox']) {
+  width: 150px;
+  background: #23272c;
+  border: 1px solid #363a40;
+  border-radius: 4px;
+  color: inherit;
+  padding: 3px 6px;
+  font:
+    12.5px ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+}
+
+.sch-label-prompt button {
+  background: #0e639c;
+  border: 0;
+  border-radius: 4px;
+  color: #fff;
+  padding: 3px 8px;
+}
+
+.sch-library {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 360px;
+  display: flex;
+  flex-direction: column;
+  background: #1f2226;
+  color: #e5e7eb;
+  border-left: 1px solid #363a40;
+  box-shadow: -10px 0 24px rgba(0, 0, 0, 0.35);
+  font-size: 12.5px;
+}
+
+.sch-library-head {
+  display: flex;
+  gap: 6px;
+  padding: 10px;
+}
+
+.sch-library-head input {
+  flex: 1;
+  background: #23272c;
+  border: 1px solid #38bdf8;
+  border-radius: 5px;
+  color: inherit;
+  padding: 6px 9px;
+  font: inherit;
+}
+
+.sch-library-head button,
+.sch-library-quick button {
+  background: transparent;
+  border: 1px solid #363a40;
+  border-radius: 5px;
+  color: inherit;
+  padding: 3px 8px;
+  cursor: pointer;
+}
+
+.sch-library-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 0 10px 6px;
+}
+
+.sch-library-meta {
+  padding: 0 12px 6px;
+  opacity: 0.6;
+  font-size: 11.5px;
+}
+
+.sch-library-list {
+  flex: 1;
+  min-height: 120px;
+  overflow: auto;
+  border-top: 1px solid #2a2d32;
+  border-bottom: 1px solid #2a2d32;
+}
+
+.sch-library-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  gap: 1px;
+  padding: 5px 12px;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+
+.sch-library-item:hover {
+  background: #2e3338;
+}
+
+.sch-library-item.on {
+  background: rgba(56, 189, 248, 0.14);
+}
+
+.sch-library-item b {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 500;
+}
+
+.sch-library-item span {
+  opacity: 0.6;
+  font-size: 11.5px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sch-library-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+}
+
+.sch-library-preview {
+  width: 100%;
+  height: 150px;
+  background: #f5f4ef;
+  border-radius: 5px;
+}
+
+.sch-library-desc {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sch-library-detail button.primary {
+  background: #0e639c;
+  border: 1px solid #1177bb;
+  color: #fff;
+  border-radius: 5px;
+  padding: 5px 10px;
+  cursor: pointer;
+}

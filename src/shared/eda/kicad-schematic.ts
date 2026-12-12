@@ -335,7 +335,7 @@ export function parseKicadSchematic(text: string): KicadSchematic {
   return schematic
 }
 
-function parseLibSymbol(node: SList): LibSymbol {
+export function parseLibSymbol(node: SList): LibSymbol {
   const id = str(node, 1)
   const pinNames = list(node, 'pin_names')
   const pinNumbers = list(node, 'pin_numbers')

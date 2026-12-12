@@ -3,8 +3,39 @@ import { fsPathSchema } from './fs-schema'
 
 const uuid = z.string().min(1).max(128)
 const coordinate = z.number().finite().min(-100_000).max(100_000)
+const point = z.object({ x: coordinate, y: coordinate }).strict()
+const angle = z.number().finite().min(-360).max(360)
+export const libIdSchema = z
+  .string()
+  .min(3)
+  .max(256)
+  .regex(/^[^:\n"]+:[^\n"]+$/u, 'libId 应为“库:符号”')
 
 export const schematicEditOpSchema = z.discriminatedUnion('op', [
+  z
+    .object({
+      op: z.literal('place_symbol'),
+      libId: libIdSchema,
+      at: point,
+      angle: angle.optional(),
+      mirror: z.enum(['x', 'y']).nullable().optional(),
+      unit: z.number().int().min(1).max(256).optional(),
+      reference: z.string().max(64).optional(),
+      value: z.string().max(4096).optional(),
+      footprint: z.string().max(4096).optional(),
+    })
+    .strict(),
+  z.object({ op: z.literal('add_wire'), points: z.array(point).min(2).max(200) }).strict(),
+  z
+    .object({
+      op: z.literal('add_label'),
+      text: z.string().min(1).max(200),
+      at: point,
+      angle: angle.optional(),
+      kind: z.enum(['label', 'global_label']).optional(),
+    })
+    .strict(),
+  z.object({ op: z.literal('add_no_connect'), at: point }).strict(),
   z
     .object({
       op: z.literal('set_field'),

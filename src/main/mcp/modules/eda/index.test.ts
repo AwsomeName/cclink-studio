@@ -28,7 +28,9 @@ function setup() {
     ercSchematic: vi.fn(),
   })
   const opened: string[] = []
-  const module = new EdaToolModule(documents, files, (path) => opened.push(path))
+  const module = new EdaToolModule(documents, files, (path) => opened.push(path), {
+    search: async () => [],
+  })
   return { module, documents, files, opened }
 }
 

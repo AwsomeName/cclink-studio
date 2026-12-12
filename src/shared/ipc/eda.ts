@@ -1,7 +1,29 @@
+import type { PlaceSymbolOp } from '../eda/kicad-schematic-create'
 import type { SchematicEditOp } from '../eda/kicad-schematic-edit'
 import { defineIpcCall } from './contract'
 
 export type { SchematicEditOp }
+
+/**
+ * Operations a view or the Agent may send. `place_symbol` names a library symbol only; the main
+ * process reads its definition from the libraries itself.
+ */
+export type SchematicRequestOp =
+  | Exclude<SchematicEditOp, PlaceSymbolOp>
+  | Omit<PlaceSymbolOp, 'symbolText'>
+
+/** A symbol found in the project's or KiCad's own libraries. */
+export interface SymbolLibraryEntry {
+  libId: string
+  library: string
+  name: string
+  description: string
+  keywords: string
+  /** Reference prefix (R, U, #PWR). */
+  reference: string
+  power: boolean
+  source: 'project' | 'kicad'
+}
 
 /** One KiCad ERC finding on the checked sheet; positions in mm, uuid of the item involved. */
 export interface ErcViolation {
@@ -50,7 +72,7 @@ export interface SchematicEditRequest {
   path: string
   /** Revision the edit was made against; stale edits are rejected. */
   revision: number
-  ops: SchematicEditOp[]
+  ops: SchematicRequestOp[]
 }
 
 export interface EdaApiContract {
@@ -68,6 +90,15 @@ export interface EdaApiContract {
   ercSchematic: (path: string) => Promise<SchematicErcResult>
   /** The view closed; `discard` drops unsaved edits. */
   closeSchematic: (path: string, discard: boolean) => Promise<void>
+  /** Searches the project's libraries and KiCad's bundled ones (for the schematic's folder). */
+  searchSymbols: (schematicPath: string, query: string) => Promise<SymbolLibraryEntry[]>
+  /** A library symbol's definition, for previewing it before placing. */
+  getLibrarySymbol: (
+    schematicPath: string,
+    libId: string,
+  ) => Promise<{ entry: SymbolLibraryEntry; text: string }>
+  /** Writes a blank schematic at `path` (must not exist) and opens it. */
+  createSchematic: (path: string) => Promise<SchematicDocumentSnapshot>
   onSchematicChanged: (callback: (event: { path: string; revision: number }) => void) => () => void
   /** The Agent asked Studio to show a file in the workbench. */
   onOpenFileRequest: (callback: (path: string) => void) => () => void
@@ -88,6 +119,11 @@ export const edaIpc = {
   checkSchematicDisk: defineIpcCall<[string], SchematicDocumentSnapshot>('eda:checkSchematicDisk'),
   ercSchematic: defineIpcCall<[string], SchematicErcResult>('eda:ercSchematic'),
   closeSchematic: defineIpcCall<[string, boolean], void>('eda:closeSchematic'),
+  searchSymbols: defineIpcCall<[string, string], SymbolLibraryEntry[]>('eda:searchSymbols'),
+  getLibrarySymbol: defineIpcCall<[string, string], { entry: SymbolLibraryEntry; text: string }>(
+    'eda:getLibrarySymbol',
+  ),
+  createSchematic: defineIpcCall<[string], SchematicDocumentSnapshot>('eda:createSchematic'),
 } as const
 
 export const edaIpcEvents = {

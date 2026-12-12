@@ -19,6 +19,9 @@ export const edaApi: EdaApiContract = {
   checkSchematicDisk: (path) => invokeIpcContract(edaIpc.checkSchematicDisk, path),
   ercSchematic: (path) => invokeIpcContract(edaIpc.ercSchematic, path),
   closeSchematic: (path, discard) => invokeIpcContract(edaIpc.closeSchematic, path, discard),
+  searchSymbols: (path, query) => invokeIpcContract(edaIpc.searchSymbols, path, query),
+  getLibrarySymbol: (path, libId) => invokeIpcContract(edaIpc.getLibrarySymbol, path, libId),
+  createSchematic: (path) => invokeIpcContract(edaIpc.createSchematic, path),
   onSchematicChanged: (callback) => {
     const handler = (_event: Electron.IpcRendererEvent, value: unknown): void => {
       const parsed = parseSchematicChangedEvent(value)
