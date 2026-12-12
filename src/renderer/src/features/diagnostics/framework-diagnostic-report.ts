@@ -3,6 +3,7 @@ import type { BrowserRuntimeDiagnosticSummary } from '@shared/ipc/browser'
 import { sanitizeDiagnosticText, type DiagnosticLogSnapshot } from '@shared/diagnostics'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { formatWorkspaceSwitchTraceReport } from '@shared/workspace-switch-trace'
+import { formatRuntimeLagReport } from '@shared/runtime-lag'
 import { APP_VERSION } from '../../app-metadata'
 import { GIT_SYNC_DIAGNOSTIC_TITLE, collectGitSyncDiagnostic } from './git-sync-diagnostic-report'
 import { collectCodexDiagnostic } from './codex-diagnostic-report'
@@ -34,6 +35,7 @@ const MAX_LOG_ENTRIES = 200
 /** 单个章节的采集上限：某个后台服务卡住时，其余章节仍能复制出来。 */
 export const DIAGNOSTIC_SECTION_TIMEOUT_MS = 8_000
 export const SWITCH_TRACE_SECTION_TITLE = '项目切换与卡顿记录'
+export const RUNTIME_LAG_SECTION_TITLE = '运行期卡顿采样'
 
 /**
  * 采集工作台框架诊断。这里故意不读取 Agent store、会话正文、思考过程或工具结果；
@@ -51,6 +53,7 @@ export async function collectFrameworkDiagnosticReport(): Promise<string> {
     androidSection,
     gitSyncSection,
     switchTraceSection,
+    runtimeLagSection,
   ] = await Promise.all([
     collectSection('工作台状态文件', async () =>
       formatFrameworkWorkspaceDiagnostics(await window.cclinkStudio.workspaceState.diagnostics()),
@@ -92,6 +95,10 @@ export async function collectFrameworkDiagnosticReport(): Promise<string> {
       const report = await window.cclinkStudio.diagnostics.getSwitchTrace()
       return report ? formatWorkspaceSwitchTraceReport(report) : '- 当前版本主进程未提供切换轨迹'
     }),
+    collectSection(RUNTIME_LAG_SECTION_TITLE, async () => {
+      const report = await window.cclinkStudio.diagnostics.getRuntimeLag()
+      return report ? formatRuntimeLagReport(report) : '- 当前版本主进程未提供运行期卡顿采样'
+    }),
   ])
 
   const runtimeSection = collectSyncSection('当前工作台运行状态', formatRuntimeState)
@@ -120,6 +127,7 @@ export async function collectFrameworkDiagnosticReport(): Promise<string> {
 
   const sections = [
     runtimeSection,
+    runtimeLagSection,
     switchTraceSection,
     workspaceSection,
     credentialSection,
@@ -141,7 +149,7 @@ export async function collectFrameworkDiagnosticReport(): Promise<string> {
     `- 生成时间：${new Date().toISOString()}`,
     `- 应用版本：${APP_VERSION}`,
     `- 平台：${navigator.userAgent || navigator.platform || 'unknown'}`,
-    '- 范围：工作台框架、Git 与项目同步记录、本机 Codex 启动检测与 Android 真机连接；不包含 Agent 会话正文、思考过程、工具参数或工具结果。',
+    '- 范围：工作台框架、Git 与项目同步记录、本机 Codex 启动检测与 Android 真机连接；不包含 Agent 会话正文、思考过程、工具参数或工具结果；卡顿采样只记录通道名、函数名和脚本位置。',
     '- 隐私：已隐藏用户主目录、凭证字段、Bearer 凭证和 URL 查询参数；各章节均有长度上限。',
     ...sections.flatMap((section) => [
       '',

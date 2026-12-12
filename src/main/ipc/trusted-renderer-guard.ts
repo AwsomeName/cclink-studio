@@ -6,6 +6,7 @@ import {
   type WebContents,
 } from 'electron'
 import type { IpcInvokeContract } from '../../shared/ipc/contract'
+import { getRuntimeLagSampler } from '../diagnostics/runtime-lag-sampler'
 import type { WorkbenchWindowRole } from '../../shared/ipc/workbench-window'
 
 type TrustedRendererEvent = IpcMainInvokeEvent | IpcMainEvent
@@ -179,6 +180,38 @@ export function createTrustedRendererGuard(
   return registry
 }
 
+/**
+ * 记录 handler 的同步执行时间（主进程被它独占的时间）和含异步等待的总耗时，供运行期卡顿采样
+ * 定位是哪个通道在拖慢主进程。不改变 handler 的返回值或异常。
+ */
+function timeIpcHandler<Result>(
+  kind: 'invoke' | 'listener',
+  channel: string,
+  run: () => Result,
+): Result {
+  const sampler = getRuntimeLagSampler()
+  if (!sampler) return run()
+  const started = performance.now()
+  let syncMs = 0
+  let result: Result
+  try {
+    result = run()
+  } catch (error) {
+    syncMs = performance.now() - started
+    sampler.recordCall(kind, channel, syncMs, syncMs)
+    throw error
+  }
+  syncMs = performance.now() - started
+  if (result && typeof (result as { then?: unknown }).then === 'function') {
+    const settle = (): void =>
+      sampler.recordCall(kind, channel, syncMs, performance.now() - started)
+    ;(result as unknown as PromiseLike<unknown>).then(settle, settle)
+  } else {
+    sampler.recordCall(kind, channel, syncMs, syncMs)
+  }
+  return result
+}
+
 export function registerTrustedIpcHandler<Args extends unknown[], Result>(
   channel: string,
   guard: TrustedRendererGuard,
@@ -186,7 +219,7 @@ export function registerTrustedIpcHandler<Args extends unknown[], Result>(
 ): void {
   const guardedHandler = (event: IpcMainInvokeEvent, ...args: Args): Result => {
     guard.assert(event)
-    return handler(event, ...args)
+    return timeIpcHandler('invoke', channel, () => handler(event, ...args))
   }
   if (guard.ipcRegistrations) guard.ipcRegistrations.handle(channel, guardedHandler)
   else ipcMain.handle(channel, guardedHandler)
@@ -250,7 +283,7 @@ export function registerTrustedIpcListener<Args extends unknown[]>(
       console.warn(`[IPC] 已拒绝非受信任 renderer 的单向事件: ${channel}`)
       return
     }
-    listener(event, ...args)
+    timeIpcHandler('listener', channel, () => listener(event, ...args))
   }
   if (guard.ipcRegistrations) guard.ipcRegistrations.on(channel, guardedListener)
   else ipcMain.on(channel, guardedListener)
