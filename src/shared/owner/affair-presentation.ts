@@ -1,5 +1,5 @@
 import type { ToolConfirmationRequest } from '../agent-protocol'
-import { affairDelivered, PAUSED_OWNER_DISABLED, type Affair, type HomeLocation } from './affair'
+import { affairDelivered, PAUSED_OWNER_DISABLED, type Affair } from './affair'
 import { revisedAgreement } from './desk-revision'
 import { parseOwnerConversation, type OwnerProfile } from './profile'
 import { amendmentText } from './amendment'
@@ -17,7 +17,6 @@ export interface AffairRuntimeFacts {
   owner?: Pick<OwnerProfile, 'id' | 'status' | 'name'>
   deletedOwnerName?: string
   ownerBusyElsewhere?: boolean
-  homeLocation?: HomeLocation
   directoryConflict?: boolean
   canReassign?: boolean
 }
@@ -26,8 +25,6 @@ type Command =
   | 'retrySave'
   | 'loadSaved'
   | 'diagnostics'
-  | 'repairHome'
-  | 'personalHome'
   | 'assign'
   | 'allow'
   | 'deny'
@@ -204,19 +201,6 @@ function classify(
       summary: a.closedAt ? '用户已关闭这件交办。' : '历史交办已归档。',
       stageIndex: 4,
       primaryAction: a.closedAt ? action('log', '查看记录') : action('report', '打开报告'),
-    }
-  if (f.homeLocation?.status === 'missing')
-    return {
-      tone: 'error',
-      label: '原项目找不到',
-      blocker: '等你处理',
-      summary: '原项目目录已移走或删除，请重新选择归属。',
-      evidence: [
-        f.homeLocation.path ??
-          (a.workspaceHome?.kind === 'local' ? a.workspaceHome.path : '项目位置核验失败'),
-      ],
-      primaryAction: action('repairHome', '重新定位项目'),
-      secondaryAction: action('personalHome', '改归我的空间'),
     }
   // Local-storage excerpts predate affair directories; the directory assignment command cannot claim them.
   if (!a.ownerId && !delivered && (r || directory))

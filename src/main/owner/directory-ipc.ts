@@ -71,15 +71,9 @@ export function registerOwnerDirectories(
       throw e
     }),
   )
-  registerTrustedIpcContract(ownerDirectoryIpc.setHome, guard, async (_e, id, home) => {
-    const result = await keep(service.setHome(id, home))
-    if (result.paused) await stopRuns(id)
-    return result
-  })
   registerTrustedIpcContract(ownerDirectoryIpc.setAgentPin, guard, (_e, id, type, slot) =>
     keep(service.setAgentPin(id, type, slot)),
   )
-  registerTrustedIpcContract(ownerDirectoryIpc.locateHomes, guard, () => service.locateHomes())
   registerTrustedIpcContract(ownerDirectoryIpc.preview, guard, (_e, id, name) =>
     service.preview(id, name),
   )
@@ -132,9 +126,6 @@ export function registerOwnerPreferences(guard: TrustedRendererGuard, prefs: Own
     prefs.register(purpose),
   )
   registerTrustedIpcContract(ownerPreferencesIpc.remove, guard, (_e, id) => prefs.remove(id))
-  registerTrustedIpcContract(ownerPreferencesIpc.setDefaultParent, guard, (_e, id) =>
-    prefs.setDefaultParent(id),
-  )
   registerTrustedIpcContract(ownerPreferencesIpc.update, guard, (_e, change) =>
     prefs.update(change),
   )

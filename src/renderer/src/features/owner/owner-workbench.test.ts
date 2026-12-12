@@ -245,15 +245,15 @@ describe('opening a Bot shows it in the Agent panel', () => {
     ])
   })
 
-  it('consumes a global-only selection once, when the located affair belongs to the opening project', async () => {
+  it('consumes a global-only selection once, when the affair belongs to the opening project', async () => {
     const id = crypto.randomUUID()
     const legacy = 'owner-' + id + '-chat'
     let selection: string | null = legacy
     const api = window.cclinkStudio
     Object.assign(api, {
       ownerDirectories: {
-        get: async () => ({ id, workspaceHome: { kind: 'local', path: '/old-name' } }),
-        locateHomes: async () => ({ [id]: { status: 'moved', path: '/biology' } }),
+        // The main process derives the home from where the affair folder is now (ADR 0051).
+        get: async () => ({ id, workspaceHome: { kind: 'local', path: '/biology' } }),
       },
     })
     vi.spyOn(api.workspaceState, 'get').mockImplementation(async () => ({

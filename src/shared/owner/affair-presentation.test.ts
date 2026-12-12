@@ -63,14 +63,13 @@ const block: Block = { kind: 'sources', gaps: [gap], outcomes: [], reason: '需�
 const read = (a: Affair, f: Partial<AffairRuntimeFacts> = {}) => derive(a, { ...facts, ...f })
 const commands = (p: ReturnType<typeof read>) => [p.primaryAction.kind, p.secondaryAction?.kind]
 describe('affair progress in strict priority order', () => {
-  it('P1 preserves the failed delivery stage above pending permission, missing home and a completed report', () => {
+  it('P1 preserves the failed delivery stage above pending permission and a completed report', () => {
     const a = affair(
       { phase: 'done', report },
       { confirmed: true, directory: { ...directory, error: 'EACCES' } },
     )
     const p = read(a, {
       runtimeBusy: true,
-      homeLocation: { status: 'missing' },
       pendingPermissions: [permission],
     })
     expect(p).toMatchObject({
@@ -83,12 +82,7 @@ describe('affair progress in strict priority order', () => {
     expect(commands(p)).toEqual(['retrySave', 'diagnostics'])
     expect(read(a, { directoryConflict: true }).secondaryAction?.kind).toBe('loadSaved')
   })
-  it('P2 handles missing homes before permissions and legacy ownership before running', () => {
-    expect(
-      commands(
-        read(affair(), { homeLocation: { status: 'missing' }, pendingPermissions: [permission] }),
-      ),
-    ).toEqual(['repairHome', 'personalHome'])
+  it('P2 handles legacy ownership before running', () => {
     expect(read(affair({}, { ownerId: null, directory }), { runtimeBusy: true })).toMatchObject({
       label: '待指派',
       primaryAction: { kind: 'assign' },

@@ -128,7 +128,7 @@ export function descriptionTemplate(p: Pick<OwnerProfile, 'name' | 'duty'>): str
 export class OwnerProfileService {
   // Synchronous projections for other writers already holding their own queues.
   private catalog?: Pick<ProfilesFile, 'tombstones'> & {
-    items: ReadonlyArray<Pick<OwnerProfile, 'id' | 'status'>>
+    items: ReadonlyArray<Pick<OwnerProfile, 'id' | 'status'> & { workspaceHome?: WorkspaceHome }>
   }
   deskArchivedAt(id: string) {
     return this.catalog && (this.catalog.tombstones?.[id]?.at ?? null)
@@ -138,6 +138,26 @@ export class OwnerProfileService {
   }
   isActive(id: string) {
     return this.catalog?.items.some((p) => p.id === id && p.status === 'active') ?? false
+  }
+  /**
+   * The projects Bots are bound to, as last read, without migrating anything: listing affairs
+   * must not wait on a profile migration that itself lists affairs (ADR 0051 §4).
+   */
+  async projectHomes(): Promise<WorkspaceHome[]> {
+    let items: ReadonlyArray<{ workspaceHome?: WorkspaceHome }> | undefined = this.catalog?.items
+    if (!items) {
+      try {
+        const handle = await open(this.file(), constants.O_RDONLY | constants.O_NOFOLLOW)
+        try {
+          items = legacyFile.parse(JSON.parse(await handle.readFile('utf8'))).items
+        } finally {
+          await handle.close()
+        }
+      } catch {
+        return []
+      }
+    }
+    return items.flatMap((p) => (p.workspaceHome ? [p.workspaceHome] : []))
   }
   private tail: Promise<unknown> = Promise.resolve()
   constructor(

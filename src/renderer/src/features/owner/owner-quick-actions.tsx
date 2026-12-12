@@ -6,14 +6,8 @@ import { copyTextToClipboard } from '../../utils/clipboard'
 import { createConversationRunController } from '../agent-conversations/conversation-run-controller'
 import { session } from './owner-agent'
 import { brief, type Affair } from './affair'
-import {
-  acceptDirectory,
-  decideDeskRevision,
-  retryDirectory,
-  useSavedDirectory,
-} from './owner-store'
+import { decideDeskRevision, retryDirectory, useSavedDirectory } from './owner-store'
 import { collectOwnerDiagnostics } from './owner-diagnostics'
-import { recheckHomes } from './home-locations'
 import { openOwnerBoard, openOwnerAffair, discussAffair, newAffairFor } from './owner-workbench'
 import { pauseAffair, resumeAffair } from './owner-affair-actions'
 import { useOwnerView } from './owner-view-store'
@@ -105,7 +99,6 @@ async function runAction(a: Affair, cmd: PresentationAction) {
         await collectOwnerDiagnostics(a, w.busy.includes(id) || !!w.answering[id], worker),
       )
     }
-    case 'repairHome':
     case 'assign':
     case 'reassign':
     case 'folders':
@@ -114,9 +107,6 @@ async function runAction(a: Affair, cmd: PresentationAction) {
       openOwnerAffair(id)
       if (cmd.kind === 'log') useOwnerView.getState().setPanel('log')
       return useOwnerView.getState().showSection(id, cmd.kind)
-    case 'personalHome':
-      acceptDirectory(await window.cclinkStudio.ownerDirectories.setHome(id, { kind: 'personal' }))
-      return recheckHomes()
     case 'allow':
     case 'deny':
       await window.cclinkStudio.agent.resolveToolConfirmation(

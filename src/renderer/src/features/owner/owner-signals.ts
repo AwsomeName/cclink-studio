@@ -5,7 +5,6 @@ import { pendingMemory, useOwnerMemory, useOwnerProfiles } from './owner-profile
 import { useAffairPresentations } from './use-affair-presentations'
 import type { AffairPresentation } from '@shared/owner/affair-presentation'
 import { homeMatches, homeOf } from './affair-home'
-import { useHomeLocations } from './home-locations'
 import { ownerDeskConversation, type OwnerProfile } from '@shared/owner/profile'
 import { useAgentStore } from '../../stores/agent-store'
 import type { Affair } from './affair'
@@ -77,10 +76,9 @@ export function useProjectBlockers() {
   const workspace = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const spaces = useFixedSpacesStore((s) => s.spaces)
   const items = useOwners((s) => s.items)
-  const at = useHomeLocations()
   const profiles = useOwnerProfiles((s) => s.items)
   const blocked = items.filter(
-    (a) => views[a.id].blockedOnYou && homeMatches(homeOf(a), workspace, spaces, at[a.id]),
+    (a) => views[a.id].blockedOnYou && homeMatches(homeOf(a), workspace, spaces),
   )
   const quiet = new Set(profiles.filter((p) => p.doNotDisturb).map((p) => p.id))
   return {

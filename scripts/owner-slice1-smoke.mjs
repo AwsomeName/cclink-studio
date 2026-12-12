@@ -5,7 +5,7 @@
 // injection, reassigning, disabling, and a restart. Isolated home and profile. Owner replies themselves are not required:
 // the Owner's memory proposal is sent through the same IPC the Owner flow uses.
 //   pnpm exec electron-vite build --outDir .cache/diary-build && node scripts/owner-slice1-smoke.mjs
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { delimiter, join } from 'node:path'
 import { makeRoot, makeHome, firstUse } from './diary-acceptance-lib.mjs'
 
@@ -146,7 +146,7 @@ try {
   const select = page.getByLabel('主负责 Bot')
   await select.waitFor()
   assert((await select.inputValue()) === ownerId, '从看板发起时没有预选研究员')
-  await page.getByText('所在项目：我的空间（跟随 Bot）').waitFor()
+  await page.getByText('保存到　我的空间 / 交办 / ‹事务名›（跟随 Bot 所在项目）').waitFor()
   await shot('4a-dispatch-home')
   await page.getByLabel('交办一件新事务').fill('调研 Ibex 的取指级')
   await page.getByRole('button', { name: '交给研究员' }).click()
@@ -216,6 +216,8 @@ try {
     .locator(`.project-strip-item[data-project-path="${space}"][aria-current="page"]`)
     .first()
     .waitFor()
+  // The previous project's tree can still be mounted for a moment after the switch.
+  await page.waitForTimeout(800)
   if (!(await tree.isVisible())) await openPanel(page, '交办')
   await tree.getByRole('button', { name: /本项目其他/ }).click()
   await legacy.waitFor()
@@ -288,9 +290,10 @@ try {
     async (id) => (await window.cclinkStudio.ownerDirectories.get(id)).workspaceHome,
     elsewhereId,
   )
+  assert(stored.path === elsewhere, '归属没有按交办文件夹所在项目给出：' + JSON.stringify(stored))
   assert(
-    stored.path === elsewhere && stored.projectId && stored.label === '别的项目',
-    '归属没有按真实路径和项目编号保存：' + JSON.stringify(stored),
+    (await readdir(join(elsewhere, '交办'))).includes('别的项目的调研'),
+    '交办文件夹不在所属项目的 交办/ 下',
   )
   const rejected = await page.evaluate(
     async ({ id, bot }) => {
@@ -426,27 +429,23 @@ try {
     '7b 看板是一件事一张卡（状态、涉及、产出）；从更多操作暂停或恢复名下交办；点卡片只开交办页，可带引用回主聊天；状态栏有红点/灰点计数',
   )
 
+  // ADR 0051: an affair is a folder in its project. While that project is gone its affair is not
+  // listed anywhere and needs no repair; it comes back with the project.
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
-  await page
-    .locator('[data-employee-status]')
-    .getByText(/需修复/)
-    .click()
-  const lost = page.locator(`[data-home-lost="${doomedId}"]`)
-  await lost.getByLabel('改归属').selectOption('personal')
-  await lost.waitFor({ state: 'hidden' })
-  const rehomed = await page.evaluate(
-    async (id) => (await window.cclinkStudio.ownerDirectories.get(id)).workspaceHome,
-    doomedId,
-  )
-  assert(rehomed?.kind === 'personal', '改归属没有保存')
+  // Only the Bot whose project is gone needs repair; affairs never do.
+  await page.locator('[data-employee-status]').getByText(/需修复：1/).click()
+  const repairs = page.getByRole('region', { name: '需修复归属' })
+  await repairs.waitFor()
+  assert(!(await repairs.locator('[data-home-lost]').count()), '交办不应出现在需修复里')
   await page.keyboard.press('Escape')
-  await openPanel(page, '交办')
-  await tree.getByRole('button', { name: /本项目其他/ }).click()
-  await tree.locator(`[data-owner-row="${doomedId}"]`).waitFor()
-  await tree.locator(`[data-owner-row="${doomedId}"] .own-tree-row`).click()
-  await tree.getByRole('button', { name: /本项目其他/, pressed: true }).waitFor()
-  await page.locator(`[data-owner-desk="${ownerId}"]`).waitFor()
-  step('7e 状态栏置顶失效归属，在浮层修复后回到本项目其他')
+  assert(
+    !(await page.evaluate(async (id) => {
+      const { items } = await window.cclinkStudio.ownerDirectories.list()
+      return items.some((a) => a.id === id)
+    }, doomedId)),
+    '项目不在时仍列出了它的交办',
+  )
+  step('7e 项目不在时，它的交办不再列出；需修复只列那个项目里的 Bot，不列交办')
 
   // 8. Memory: a rule the Owner proposes waits for you; confirmed, it is injected and in 记忆.md.
   await page.evaluate(

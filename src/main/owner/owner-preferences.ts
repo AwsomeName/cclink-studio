@@ -1,6 +1,6 @@
 import { effectiveWorkRuntime, type BotSettings } from '../../shared/owner/overrides'
 import { constants } from 'node:fs'
-import { access, lstat, mkdir, open, realpath, rename, unlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, open, realpath, rename, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, sep } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
@@ -24,7 +24,7 @@ import {
 
 const rootSchema = z.object({
   id: z.string().uuid(),
-  purpose: z.enum(['reference', 'output']),
+  purpose: z.literal('reference'),
   label: z.string().min(1).max(200),
   path: z.string().min(1),
   dev: z.number(),
@@ -34,7 +34,6 @@ const rootSchema = z.object({
 const fileSchema = z.object({
   version: z.literal(1),
   roots: z.array(rootSchema).max(32),
-  defaultParentId: z.string().uuid().nullable(),
   sources: z.object({ github: z.boolean(), docs: z.boolean(), thirdParty: z.boolean() }),
   reminders: z.object({ topbarCount: z.boolean() }),
   deskSlot: deskSlot.optional(),
@@ -43,6 +42,18 @@ const fileSchema = z.object({
   webLimit: z.number().int().min(1).max(200).optional(),
 })
 type Prefs = z.infer<typeof fileSchema>
+/**
+ * Files from before ADR 0051 may still hold save locations (`output` roots, `defaultParentId`).
+ * Affairs now live in their project, so those entries are dropped when the file is read.
+ */
+const storedFile = fileSchema.extend({
+  roots: z.array(rootSchema.extend({ purpose: z.enum(['reference', 'output']) })).max(32),
+  defaultParentId: z.string().uuid().nullable().optional(),
+})
+const fromFile = (raw: unknown): Prefs => {
+  const { defaultParentId: _parent, ...p } = storedFile.parse(raw)
+  return fileSchema.parse({ ...p, roots: p.roots.filter((r) => r.purpose === 'reference') })
+}
 /**
  * This computer's slots are written as their runtime kind, the format older Studio versions read
  * (ADR 0043 §1): going back a version must not make Bot 全局默认 unreadable.
@@ -59,12 +70,10 @@ export type OwnerRootRecord = z.infer<typeof rootSchema>
 const defaults = (): Prefs => ({
   version: 1,
   roots: [],
-  defaultParentId: null,
   sources: { github: true, docs: true, thirdParty: false },
   reminders: { topbarCount: true },
 })
 const missing = (e: unknown) => (e as NodeJS.ErrnoException)?.code === 'ENOENT'
-export const PERSONAL_AFFAIR_FOLDER = 'Owner 事务'
 
 /**
  * Owner-wide defaults in `userData/owner-directories/preferences.json`, written only here.
@@ -76,7 +85,6 @@ export class OwnerPreferences {
   private tail: Promise<unknown> = Promise.resolve()
   constructor(
     private readonly registry: string,
-    private readonly personal: () => Promise<string>,
     private readonly pick: (purpose: OwnerRootPurpose) => Promise<string | undefined>,
     private readonly grantedAffairs: (dev: number, ino: number) => Promise<number>,
   ) {}
@@ -92,7 +100,7 @@ export class OwnerPreferences {
     try {
       const handle = await open(this.file(), constants.O_RDONLY | constants.O_NOFOLLOW)
       try {
-        return fileSchema.parse(JSON.parse(await handle.readFile('utf8')))
+        return fromFile(JSON.parse(await handle.readFile('utf8')))
       } finally {
         await handle.close()
       }
@@ -118,10 +126,6 @@ export class OwnerPreferences {
     if (!stat.isDirectory() || stat.dev !== root.dev || stat.ino !== root.ino)
       throw Error('目录已移动或被替换：' + root.path)
     if ((await realpath(root.path)) !== root.path) throw Error('目录位置已改变：' + root.path)
-    if (root.purpose === 'output') await access(root.path, constants.W_OK)
-  }
-  private async personalFolder() {
-    return join(await realpath(await this.personal()), PERSONAL_AFFAIR_FOLDER)
   }
   private async view(p: Prefs): Promise<OwnerPreferencesView> {
     const roots: OwnerPreferencesView['roots'] = await Promise.all(
@@ -142,18 +146,8 @@ export class OwnerPreferences {
         }
       }),
     )
-    const chosen = roots.find((r) => r.id === p.defaultParentId)
-    let saveLocation: OwnerPreferencesView['saveLocation']
-    if (chosen) saveLocation = { path: chosen.path, custom: true, error: chosen.error }
-    else
-      saveLocation = await this.personalFolder().then(
-        (path) => ({ path, custom: false }),
-        (e) => ({ path: '我的空间 / ' + PERSONAL_AFFAIR_FOLDER, custom: false, error: String(e) }),
-      )
     return {
       roots,
-      defaultParentId: chosen ? p.defaultParentId : null,
-      saveLocation,
       deskSlot: p.deskSlot ?? DEFAULT_DESK_SLOT,
       sources: p.sources,
       reminders: p.reminders,
@@ -187,22 +181,6 @@ export class OwnerPreferences {
     )
   }
 
-  /** Where the next affair folder is created. Never falls back silently from a chosen parent. */
-  async affairParent(): Promise<{ path: string; custom: boolean }> {
-    const p = await this.load()
-    const chosen = p.roots.find((r) => r.id === p.defaultParentId && r.purpose === 'output')
-    if (!chosen) return { path: await this.personalFolder(), custom: false }
-    try {
-      await this.check(chosen)
-    } catch (e) {
-      throw Error(
-        '默认保存位置不可用，已保留交办草稿；请在 Bot 全局默认中重新选择：' +
-          (e instanceof Error ? e.message : String(e)),
-      )
-    }
-    return { path: chosen.path, custom: true }
-  }
-
   /** A registered reference directory, for granting it to one affair. */
   async reference(id: string) {
     const root = (await this.load()).roots.find((r) => r.id === id && r.purpose === 'reference')
@@ -221,7 +199,6 @@ export class OwnerPreferences {
       const stat = await lstat(path)
       if (!stat.isDirectory()) throw Error('请选择目录：' + path)
       if (path === sep) throw Error('不能登记整个磁盘根目录')
-      if (purpose === 'output') await access(path, constants.W_OK)
       const existing = p.roots.find(
         (r) => r.purpose === purpose && r.dev === stat.dev && r.ino === stat.ino,
       )
@@ -236,7 +213,6 @@ export class OwnerPreferences {
           ino: stat.ino,
           registeredAt: Date.now(),
         })
-      if (purpose === 'output') p.defaultParentId = id
       await this.store(p)
       console.log('[Owner] 已登记目录', { purpose, rootId: id })
       return this.view(p)
@@ -247,21 +223,6 @@ export class OwnerPreferences {
     return this.serial(async () => {
       const p = await this.load()
       p.roots = p.roots.filter((r) => r.id !== id)
-      if (p.defaultParentId === id) p.defaultParentId = null
-      await this.store(p)
-      return this.view(p)
-    })
-  }
-
-  setDefaultParent(id: string | null) {
-    return this.serial(async () => {
-      const p = await this.load()
-      if (id) {
-        const root = p.roots.find((r) => r.id === id && r.purpose === 'output')
-        if (!root) throw Error('请先登记保存位置')
-        await this.check(root)
-      }
-      p.defaultParentId = id
       await this.store(p)
       return this.view(p)
     })

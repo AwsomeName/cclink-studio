@@ -1,5 +1,4 @@
 import { homeMatches, homeOf } from '../../owner/affair-home'
-import { useHomeLocationStore } from '../../owner/home-locations'
 import { useOwners } from '../../owner/owner-store'
 import { useFixedSpacesStore } from '../../workspace-open/fixed-spaces-store'
 import { ownerDeskConversation } from '@shared/owner/profile'
@@ -51,7 +50,6 @@ export const ownerAffairCommands: Command[] = [
       const conversation = useAgentStore.getState().conversations[conversationId]
       const workspace =
         conversation?.runtime.workspaceRef ?? useWorkspaceStore.getState().activeWorkspaceRef
-      const locations = useHomeLocationStore.getState().map
       const spaces = useFixedSpacesStore.getState().spaces
       const items = useOwners.getState().items
       const desk = conversationId.startsWith('owner-desk-')
@@ -61,9 +59,7 @@ export const ownerAffairCommands: Command[] = [
         if (!desk && conversationId.startsWith('owner-')) return false
         const affair = items.find((item) => item.id === id)
         return (
-          !!affair &&
-          workspace.kind === 'local' &&
-          homeMatches(homeOf(affair), workspace, spaces, locations[id])
+          !!affair && workspace.kind === 'local' && homeMatches(homeOf(affair), workspace, spaces)
         )
       })
       if (valid.length) mountAffairReferences(valid, conversationId)

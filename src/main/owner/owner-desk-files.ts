@@ -1,6 +1,7 @@
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { resolveProjectedSymlinkTarget } from '../fs/projected-realpath'
 import type { OwnerDeskFiles } from './owner-identity-context'
+import { AFFAIR_FOLDER } from '../../shared/owner/affair'
 
 function comparisonPath(path: string): string {
   const absolute = resolve(path)
@@ -22,7 +23,8 @@ export async function canonicalDeskFiles(
     resolveProjectedSymlinkTarget(workspace),
     canonical([join(personalRoot, 'Owner'), userData]),
     canonical(folders.readRoots),
-    canonical([...folders.deniedRoots, join(personalRoot, 'Owner 事务')]),
+    // The project's 交办 folder is Studio's; only this Bot's own affairs are granted read (ADR 0051 §6).
+    canonical([...folders.deniedRoots, join(workspace, AFFAIR_FOLDER)]),
   ])
   return {
     workspace: project,

@@ -1,11 +1,5 @@
 import { z } from 'zod'
-import {
-  affair,
-  workspaceHome,
-  type Affair,
-  type HomeLocation,
-  type WorkspaceHome,
-} from '../owner/affair'
+import { affair, type Affair } from '../owner/affair'
 import { defineIpcInvoke, defineNoArgsIpc } from './contract'
 import {
   ownerSlot,
@@ -53,17 +47,11 @@ export const ownerDirectoryIpc = {
     'owner-directory:set-paused',
     (args) => z.tuple([id, z.string().trim().min(1).max(200).nullable()]).parse(args),
   ),
-  /** Repairs a missing home, verified against the latest journal and project location. */
-  setHome: defineIpcInvoke<[string, WorkspaceHome], Affair>('owner-directory:set-home', (args) =>
-    z.tuple([id, workspaceHome]).parse(args),
-  ),
   /** Pins (slot) or clears (null) the slot one work type of the affair uses (ADR 0043 §3). */
   setAgentPin: defineIpcInvoke<[string, OwnerWorkType, OwnerSlotId | null], Affair>(
     'owner-directory:set-agent-pin',
     (args) => z.tuple([id, z.enum(ownerWorkTypes), ownerSlot.nullable()]).parse(args),
   ),
-  /** Where each affair's home is now, checked on disk by the main process. Keyed by affair id. */
-  locateHomes: defineNoArgsIpc<Record<string, HomeLocation>>('owner-directory:locate-homes'),
   retry: defineIpcInvoke<[string], Affair>('owner-directory:retry', (args) =>
     z.tuple([id]).parse(args),
   ),
