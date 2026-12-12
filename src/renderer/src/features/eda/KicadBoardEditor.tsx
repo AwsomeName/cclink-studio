@@ -17,6 +17,7 @@ import { diffBoards } from '@shared/eda/kicad-schematic-diff'
 import type { Point } from '@shared/eda/kicad-schematic'
 import { ExternalToolCard } from '../../components/external-tools/ExternalToolCard'
 import { wheelZoomFactor } from '../../components/workbench/altium-zoom'
+import { BoardCanvas } from './BoardCanvas'
 import { BoardItemView } from './BoardPrimitives'
 import { useBoardRouting, type RouteSettings } from './use-board-routing'
 import { insidePolygon } from '@shared/eda/kicad-pcb-connectivity'
@@ -237,6 +238,25 @@ export function KicadBoardEditor({
       return true
     },
     [shown],
+  )
+
+  // A dropped move stays drawn at its new place until the document service answers, so a
+  // large board shows the result at once instead of after the re-read.
+  const [pendingMove, setPendingMove] = useState<{
+    uuids: string[]
+    delta: Point
+    revision: number
+  } | null>(null)
+  useEffect(() => {
+    if (pendingMove && snapshot && snapshot.revision !== pendingMove.revision) setPendingMove(null)
+  }, [pendingMove, snapshot])
+  const movingNow =
+    drag?.kind === 'move' && drag.moved ? { uuids: drag.uuids, delta: drag.delta } : pendingMove
+  // Stable while dragging, so the canvas redraws only when a drag starts or ends.
+  const draggingKey = movingNow ? movingNow.uuids.join(',') : ''
+  const hiddenWhileDragging = useMemo(
+    () => (draggingKey ? new Set(draggingKey.split(',')) : null),
+    [draggingKey],
   )
 
   useEffect(() => {
@@ -559,10 +579,11 @@ export function KicadBoardEditor({
   }
 
   const onPointerUp = (): void => {
-    if (drag?.kind === 'move' && drag.moved && (drag.delta.x || drag.delta.y)) {
-      void doc.edit([
-        { op: 'move_footprint', uuids: drag.uuids, dx: drag.delta.x, dy: drag.delta.y },
-      ])
+    if (drag?.kind === 'move' && drag.moved && (drag.delta.x || drag.delta.y) && snapshot) {
+      setPendingMove({ uuids: drag.uuids, delta: drag.delta, revision: snapshot.revision })
+      void doc
+        .edit([{ op: 'move_footprint', uuids: drag.uuids, dx: drag.delta.x, dy: drag.delta.y }])
+        .finally(() => setPendingMove(null))
     }
     setDrag(null)
   }
@@ -637,7 +658,7 @@ export function KicadBoardEditor({
     view && size.width > 0
       ? `${view.x} ${view.y} ${size.width / view.scale} ${size.height / view.scale}`
       : '0 0 297 210'
-  const moving = drag?.kind === 'move' && drag.moved ? new Set(drag.uuids) : null
+  const moving = hiddenWhileDragging
   const line = view ? Math.max(0.05, 1.5 / view.scale) : 0.1
   const selected = selectedFootprints.length === 1 ? selectedFootprints[0] : null
   const innerLayers = board.layers.filter((layer) => /^In\d+\.Cu$/.test(layer.name))
@@ -655,6 +676,7 @@ export function KicadBoardEditor({
       tabIndex={0}
       onKeyDown={onKeyDown}
       data-testid="kicad-board-editor"
+      data-revision={snapshot.revision}
     >
       <div className="sch-toolbar">
         <span className="sch-title" title={snapshot.path}>
@@ -961,19 +983,22 @@ export function KicadBoardEditor({
           onPointerUp={onPointerUp}
           onPointerCancel={() => setDrag(null)}
         >
+          <BoardCanvas
+            items={model.items}
+            visible={visibleLayer}
+            view={view}
+            width={size.width}
+            height={size.height}
+            hidden={hiddenWhileDragging}
+          />
           <svg
+            className="pcb-overlay"
             viewBox={viewBox}
             preserveAspectRatio="xMinYMin meet"
             width="100%"
             height="100%"
             fontFamily="'Helvetica Neue', Arial, sans-serif"
           >
-            <rect x={-10000} y={-10000} width={20000} height={20000} fill={PCB_COLORS.background} />
-            {model.items.map((item) =>
-              moving?.has(item.uuid) ? null : (
-                <BoardItemView key={item.uuid} item={item} visible={visibleLayer} />
-              ),
-            )}
             {ratsnestOn &&
               connectivity.ratsnest.map((entry, index) => (
                 <line
@@ -1028,7 +1053,7 @@ export function KicadBoardEditor({
               )
             })}
             {moving &&
-              drag?.kind === 'move' &&
+              movingNow &&
               model.items
                 .filter((item) => moving.has(item.uuid))
                 .map((item) => (
@@ -1036,7 +1061,7 @@ export function KicadBoardEditor({
                     key={`drag-${item.uuid}`}
                     item={item}
                     visible={visibleLayer}
-                    offset={drag.delta}
+                    offset={movingNow.delta}
                   />
                 ))}
             {routing.overlay}

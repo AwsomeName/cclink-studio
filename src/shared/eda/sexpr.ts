@@ -55,6 +55,19 @@ export function parseSexpr(text: string): SList {
   const readString = (): SAtom => {
     const start = index
     index += 1
+    // Fast path: most KiCad strings have no escapes, so take them in one slice. Scan only
+    // this string (never search the rest of the file).
+    let scan = index
+    while (scan < length) {
+      const code = text.charCodeAt(scan)
+      if (code === 34 || code === 92) break
+      scan += 1
+    }
+    if (scan < length && text.charCodeAt(scan) === 34) {
+      const value = text.slice(index, scan)
+      index = scan + 1
+      return { kind: 'atom', start, end: index, value, quoted: true }
+    }
     let value = ''
     while (index < length) {
       const char = text[index]

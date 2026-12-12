@@ -17,6 +17,7 @@ export const edaApi: EdaApiContract = {
   reloadDocument: (path) => invokeIpcContract(edaIpc.reloadDocument, path),
   reviewDocument: (path, action) => invokeIpcContract(edaIpc.reviewDocument, path, action),
   checkDocumentDisk: (path) => invokeIpcContract(edaIpc.checkDocumentDisk, path),
+  pollDocument: (path, revision) => invokeIpcContract(edaIpc.pollDocument, path, revision),
   ercSchematic: (path) => invokeIpcContract(edaIpc.ercSchematic, path),
   closeDocument: (path, discard) => invokeIpcContract(edaIpc.closeDocument, path, discard),
   searchSymbols: (path, query) => invokeIpcContract(edaIpc.searchSymbols, path, query),

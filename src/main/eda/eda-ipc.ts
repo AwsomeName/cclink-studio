@@ -46,6 +46,9 @@ export function registerEdaIpc(
   registerTrustedIpcContract(edaIpcContracts.reviewDocument, guard, (_event, path, action) =>
     documents.review(path, action),
   )
+  registerTrustedIpcContract(edaIpcContracts.pollDocument, guard, (event, path, revision) =>
+    documents.poll(path, revision, access(event)),
+  )
   registerTrustedIpcContract(edaIpcContracts.checkDocumentDisk, guard, (event, path) =>
     documents.checkDisk(path, access(event)),
   )

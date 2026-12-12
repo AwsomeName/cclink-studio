@@ -79,6 +79,8 @@ export interface KicadDocumentFileAccess {
   }): Promise<FsSaveTextDocumentResult>
   /** Creates a file that must not exist yet. */
   writeNewFile?(filePath: string, content: string): Promise<unknown>
+  /** Size and modification time, so unchanged files are not read again. */
+  statFile?(filePath: string): Promise<{ size: number; modifiedAt: number }>
 }
 
 /** Where placed symbols come from (KicadSymbolLibraries). */
@@ -123,6 +125,8 @@ interface OpenDocument {
   externalChange: boolean
   lastSave: KicadDocumentSnapshot['lastSave']
   views: number
+  /** `${size}:${mtime}` of the file as last read or written; null when unknown. */
+  diskStamp: string | null
 }
 
 const MAX_HISTORY = 200
@@ -374,6 +378,7 @@ export class KicadDocumentService {
     }
     document.savedText = text
     document.savedHash = result.snapshot.hash
+    document.diskStamp = await this.stamp(document.path, access)
     document.externalChange = false
     document.lastSave = {
       at: this.now(),
@@ -388,6 +393,7 @@ export class KicadDocumentService {
   async reload(path: string, access: FileAccessContext): Promise<KicadDocumentSnapshot> {
     const document = this.require(path)
     const disk = await this.read(document.path, access)
+    document.diskStamp = await this.stamp(document.path, access)
     document.undo.push(document.text)
     document.redo = []
     document.text = disk.content
@@ -398,6 +404,29 @@ export class KicadDocumentService {
     document.revision += 1
     this.notify({ path: document.path, revision: document.revision })
     return this.toSnapshot(document)
+  }
+
+  /**
+   * A view's periodic check: null when nothing changed since `revision`, so a large document
+   * is not sent again every few seconds.
+   */
+  async poll(
+    path: string,
+    revision: number,
+    access: FileAccessContext,
+  ): Promise<KicadDocumentSnapshot | null> {
+    const snapshot = await this.checkDisk(path, access)
+    return snapshot.revision === revision ? null : snapshot
+  }
+
+  private async stamp(path: string, access: FileAccessContext): Promise<string | null> {
+    if (!this.files.statFile) return null
+    try {
+      const info = await this.files.withAccess(access, () => this.files.statFile!(path))
+      return `${info.size}:${info.modifiedAt}`
+    } catch {
+      return null
+    }
   }
 
   async checkDisk(path: string, access: FileAccessContext): Promise<KicadDocumentSnapshot> {
@@ -448,6 +477,7 @@ export class KicadDocumentService {
       externalChange: false,
       lastSave: null,
       views: 0,
+      diskStamp: await this.stamp(key, access),
     }
     this.documents.set(key, document)
     return document
@@ -461,12 +491,16 @@ export class KicadDocumentService {
     document: OpenDocument,
     access: FileAccessContext,
   ): Promise<KicadDocumentSnapshot> {
+    // Unchanged size and time: the file is what we last read or wrote; skip reading it.
+    const stamp = await this.stamp(document.path, access)
+    if (stamp !== null && stamp === document.diskStamp) return this.toSnapshot(document)
     let disk: FsTextDocumentSnapshot
     try {
       disk = await this.read(document.path, access)
     } catch {
       return this.toSnapshot(document)
     }
+    document.diskStamp = stamp
     if (disk.hash === document.savedHash) return this.toSnapshot(document)
     if (document.text !== document.savedText) {
       if (!document.externalChange) {

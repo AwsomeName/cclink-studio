@@ -25,7 +25,8 @@ export function useKicadDocument(filePath: string, tabId: string) {
   const pathRef = useRef(filePath)
 
   const accept = useCallback((next: KicadDocumentSnapshot) => {
-    if (next.revision < revisionRef.current) return
+    // Every change bumps the revision; the same revision again changes nothing on screen.
+    if (next.revision <= revisionRef.current) return
     revisionRef.current = next.revision
     pathRef.current = next.path
     setSnapshot(next)
@@ -50,8 +51,10 @@ export function useKicadDocument(filePath: string, tabId: string) {
   useEffect(() => {
     const refresh = (): void => {
       eda
-        .checkDocumentDisk(pathRef.current)
-        .then(accept)
+        .pollDocument(pathRef.current, revisionRef.current)
+        .then((next) => {
+          if (next) accept(next)
+        })
         .catch(() => undefined)
     }
     const offChanged = eda.onDocumentChanged((event) => {

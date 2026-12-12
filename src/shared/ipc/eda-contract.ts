@@ -35,6 +35,10 @@ export const edaIpcContracts = {
     return ipcArgs(fsPathSchema.parse(args[0]), kicadReviewActionSchema.parse(args[1]))
   }),
   checkDocumentDisk: pathOnly(edaIpc.checkDocumentDisk),
+  pollDocument: bindIpcParser(edaIpc.pollDocument, (args) => {
+    if (args.length !== 2) throw new Error('IPC eda:pollDocument 需要 2 个参数')
+    return ipcArgs(fsPathSchema.parse(args[0]), z.number().int().min(0).parse(args[1]))
+  }),
   ercSchematic: pathOnly(edaIpc.ercSchematic),
   closeDocument: pathAndFlag(edaIpc.closeDocument),
   searchSymbols: bindIpcParser(edaIpc.searchSymbols, (args) => {

@@ -22,15 +22,15 @@
 
 ## 实现
 
-| 层 | 位置 | 职责 |
-| --- | --- | --- |
-| 模型 | `src/shared/eda/kicad-pcb.ts` | 封装（局部坐标、绝对角度的焊盘和文字）、走线、过孔、覆铜、板图形；两种网络写法（KiCad 10 的 `(net "GND")` 与旧版网络表） |
-| 几何 / 连通 | `kicad-pcb-geometry.ts`、`kicad-pcb-connectivity.ts` | 封装放置变换；同网铜皮按锚点（走线端带半宽、过孔、焊盘）和覆铜岛（热焊盘连接筋）连通，飞线为各簇最近焊盘的最小生成树；覆铜点判定按横带建边索引 |
-| 绘制 | `kicad-pcb-render.ts`、`features/eda/BoardPrimitives.tsx` | 按层出图元，KiCad 默认配色，文字保持正向 |
-| 编辑 | `kicad-pcb-edit.ts` | 移动、旋转（同时转焊盘与文字的绝对角度）、换面（KiCad 的上下翻转：局部 Y 与绝对角度取反、F/B 层互换、文字镜像）、字段（缺的符号字段新增为隐藏 Fab 属性）、删除、板框、空白板 |
-| 从原理图更新 | `kicad-board-update.ts`、`main/eda/kicad-footprint-library.ts` | 用 `kicad-cli sch export netlist` 的结果对比电路板，计划新增封装、字段和焊盘网络；封装库只读本工程目录内和本机 KiCad 自带的 `.pretty` |
-| 文档所有者 | `main/eda/kicad-document-service.ts`（`KicadDocumentService`） | 原理图和电路板共用同一个文档服务（按扩展名区分，互不接受对方的操作）；保存前 `checkBoard`，`drcBoard` 带 `--schematic-parity` |
-| 界面 | `features/eda/KicadBoardEditor.tsx`、`use-kicad-document.ts` | 画布、图层、检查栏、审阅条；文档生命周期（打开/关闭、跟随外部改动、标签未保存标记、编辑/撤销/保存/审阅）由 `useKicadDocument` 统一，原理图和电路板编辑器共用 |
+| 层           | 位置                                                                         | 职责                                                                                                                                                                                                                                        |
+| ------------ | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 模型         | `src/shared/eda/kicad-pcb.ts`                                                | 封装（局部坐标、绝对角度的焊盘和文字）、走线、过孔、覆铜、板图形；两种网络写法（KiCad 10 的 `(net "GND")` 与旧版网络表）                                                                                                                    |
+| 几何 / 连通  | `kicad-pcb-geometry.ts`、`kicad-pcb-connectivity.ts`                         | 封装放置变换；同网铜皮按锚点（走线端带半宽、过孔、焊盘）和覆铜岛（热焊盘连接筋）连通，飞线为各簇最近焊盘的最小生成树；覆铜点判定按横带建边索引                                                                                              |
+| 绘制         | `kicad-pcb-render.ts`、`features/eda/BoardCanvas.tsx`、`BoardPrimitives.tsx` | 按层出图元，KiCad 默认配色，文字保持正向；整板画在 Canvas 上（按层排序、10 mm 网格裁剪、小于 0.5 像素的图元和小于 3 像素的文字不画），大板缩放/平移时先变换上一帧位图、停下 160 ms 后重画；选中、拖动、审阅、布线和 DRC 标记仍是 SVG 覆盖层 |
+| 编辑         | `kicad-pcb-edit.ts`                                                          | 移动、旋转（同时转焊盘与文字的绝对角度）、换面（KiCad 的上下翻转：局部 Y 与绝对角度取反、F/B 层互换、文字镜像）、字段（缺的符号字段新增为隐藏 Fab 属性）、删除、板框、空白板                                                                |
+| 从原理图更新 | `kicad-board-update.ts`、`main/eda/kicad-footprint-library.ts`               | 用 `kicad-cli sch export netlist` 的结果对比电路板，计划新增封装、字段和焊盘网络；封装库只读本工程目录内和本机 KiCad 自带的 `.pretty`                                                                                                       |
+| 文档所有者   | `main/eda/kicad-document-service.ts`（`KicadDocumentService`）               | 原理图和电路板共用同一个文档服务（按扩展名区分，互不接受对方的操作）；保存前 `checkBoard`，`drcBoard` 带 `--schematic-parity`                                                                                                               |
+| 界面         | `features/eda/KicadBoardEditor.tsx`、`use-kicad-document.ts`                 | 画布、图层、检查栏、审阅条；文档生命周期（打开/关闭、跟随外部改动、标签未保存标记、编辑/撤销/保存/审阅）由 `useKicadDocument` 统一，原理图和电路板编辑器共用                                                                                |
 
 ## 验证
 
@@ -39,6 +39,7 @@
 - `src/main/eda/kicad-board-build.test.ts`（设 `KICAD_CLI`）：Studio 画的原理图 → 空白板 + 板框 → 从原理图更新 → KiCad `--schematic-parity` 0 处不一致；飞线数等于 KiCad 未连接数；移动、旋转、换面后仍一致；再次更新无改动；换面两次、旋转四次回到原样。
 - `src/shared/eda/kicad-pcb-parity.test.ts`（设 `KICAD_DEMOS`、`KICAD_CLI`）：KiCad 自带 18 块示例板，11 块飞线数与 KiCad DRC 未连接数完全一致；7 块有登记的小偏差（自定义焊盘、覆铜岛的边缘情况，最多 24 条），偏差变大即失败。权威结果以检查栏里 KiCad 的 DRC 为准。
 - 真实应用：`node scripts/kicad-board-editor-smoke.mjs <KiCad DMG 里的 demos 目录> [--agent]`。
+- 大板性能：`node scripts/kicad-board-perf-smoke.mjs <demos 目录>`，在真实 Electron 里打开 jetson（85 MB）和 video（6 MB）示例板，断言打开到出图、一次编辑到重画、滚轮缩放每帧耗时的预算，并断言空闲 9 秒内不重读、不重画、不卡帧。
 
 ## 真实应用验收（2026-12-13，KiCad 10.0.8，开发版 Electron）
 
@@ -50,7 +51,16 @@
 
 MVP-1（17 项）、MVP-2（8 项）真实应用验收回归通过。
 
-已知限制：85 MB 的大板（jetson 示例）解析约 4 秒、连通约 1.6 秒，界面每次编辑都会重新解析，大板交互会卡顿；常见板（几 MB 以内）在 0.1 秒内。
+大板性能（2026-12-13，开发版 Electron，`kicad-board-perf-smoke.mjs`）：
+
+| 板                          | 打开到出图                                     | 一次编辑到重画 | 滚轮缩放每帧 | 空闲                           |
+| --------------------------- | ---------------------------------------------- | -------------- | ------------ | ------------------------------ |
+| jetson（85 MB，2.7 万图元） | 约 6 秒（原 14 秒，之后每 4 秒重读整板而卡死） | 6–9 秒         | 17 ms        | 不重读、不重画，最长帧约 20 ms |
+| video（6 MB）               | 约 0.8 秒                                      | 约 0.6 秒      | 17 ms        | 同上                           |
+
+做法：文档服务记文件的大小和修改时间，视图只在版本号变化时才收到整份文本（`pollDocument`），磁盘没变就不传；整板改用 Canvas；字符串解析走无转义快速路径。拖动封装松手后，封装立即画在新位置，等文档服务的结果回来再换成正式图。
+
+已知限制：大板每次编辑仍要在主进程和界面各整板解析一次（界面约 1 秒解析 + 0.8 秒连通 + 0.3 秒重画，期间界面不响应），所以 jetson 这类板编辑仍需数秒；要再快需要增量解析（只重解析改动的顶层对象）或把解析移出界面线程。
 
 ## 真实应用验收：MVP-4（2026-12-13，KiCad 10.0.8，开发版 Electron）
 

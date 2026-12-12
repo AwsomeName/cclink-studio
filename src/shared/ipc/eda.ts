@@ -110,6 +110,8 @@ export interface EdaApiContract {
   reviewDocument: (path: string, action: 'accept' | 'revert') => Promise<KicadDocumentSnapshot>
   /** Picks up changes another program wrote to the file. */
   checkDocumentDisk: (path: string) => Promise<KicadDocumentSnapshot>
+  /** The view's periodic check: null when the document is still at `revision`. */
+  pollDocument: (path: string, revision: number) => Promise<KicadDocumentSnapshot | null>
   ercSchematic: (path: string) => Promise<SchematicErcResult>
   /** The view closed; `discard` drops unsaved edits. */
   closeDocument: (path: string, discard: boolean) => Promise<void>
@@ -146,6 +148,7 @@ export const edaIpc = {
     'eda:reviewDocument',
   ),
   checkDocumentDisk: defineIpcCall<[string], KicadDocumentSnapshot>('eda:checkDocumentDisk'),
+  pollDocument: defineIpcCall<[string, number], KicadDocumentSnapshot | null>('eda:pollDocument'),
   ercSchematic: defineIpcCall<[string], SchematicErcResult>('eda:ercSchematic'),
   closeDocument: defineIpcCall<[string, boolean], void>('eda:closeDocument'),
   searchSymbols: defineIpcCall<[string, string], SymbolLibraryEntry[]>('eda:searchSymbols'),

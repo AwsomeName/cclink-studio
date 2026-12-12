@@ -1076,6 +1076,7 @@ export async function bootstrapMainProcessServices(
       readTextDocument: (path) => fileService.readTextDocument(path),
       saveTextDocument: (input) => fileService.saveTextDocument(input),
       // Exclusive create: a new schematic never replaces an existing file.
+      statFile: (path) => fileService.stat(path),
       writeNewFile: (path, content) =>
         fileService.writeAuthorizedFile(path, content, { exclusive: true }),
     },

@@ -192,3 +192,46 @@ describe('KicadDocumentService', () => {
     await expect(service.open(PATH, access)).rejects.toThrow('kicad_sch')
   })
 })
+
+describe('KicadDocumentService disk polling', () => {
+  it('skips reading an unchanged file and answers a poll only when the revision moved', async () => {
+    let disk = SMALL_SCHEMATIC
+    let modifiedAt = 1
+    let reads = 0
+    const files: KicadDocumentFileAccess = {
+      withAccess: (_context, operation) => operation(),
+      readTextDocument: async () => {
+        reads += 1
+        return snapshotOf(disk)
+      },
+      saveTextDocument: async () => ({ status: 'saved', snapshot: snapshotOf(disk) }),
+      statFile: async () => ({ size: Buffer.byteLength(disk), modifiedAt }),
+    }
+    const service = new KicadDocumentService(
+      files,
+      {
+        checkSchematic: vi.fn(async () => ({ status: 'ok' as const, version: '10.0.8' })),
+        ercSchematic: vi.fn(async () => ({ status: 'missing' as const })),
+      },
+      () => undefined,
+      () => 1000,
+    )
+    const opened = await service.open(PATH, access)
+    const readsAfterOpen = reads
+
+    // Same size and time: no read, nothing to send.
+    expect(await service.poll(PATH, opened.revision, access)).toBeNull()
+    expect(await service.poll(PATH, opened.revision, access)).toBeNull()
+    expect(reads).toBe(readsAfterOpen)
+
+    // Another program writes the file: read once, and the view gets the new revision.
+    disk = SMALL_SCHEMATIC.replace('"10k"', '"22k"')
+    modifiedAt = 2
+    const changed = await service.poll(PATH, opened.revision, access)
+    expect(reads).toBe(readsAfterOpen + 1)
+    expect(changed?.revision).toBeGreaterThan(opened.revision)
+    expect(changed?.text).toContain('"22k"')
+    expect(await service.poll(PATH, changed!.revision, access)).toBeNull()
+    expect(reads).toBe(readsAfterOpen + 1)
+  })
+})
