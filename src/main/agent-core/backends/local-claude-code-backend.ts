@@ -698,8 +698,15 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       : undefined
     if (abortController.signal.aborted) return
     const desk = options?.ownerDeskFiles
-    const sandboxFiles =
-      desk && (await claudeSandboxAvailable())
+    // ADR 0055: a full-access Bot's Bash runs unsandboxed, like the user's own terminal.
+    const ownerBoundary =
+      workerBoundary ??
+      (desk ? await ownerCommandBoundary(toolExecutionContext).catch(() => undefined) : undefined)
+    const fullAccess = ownerBoundary?.level === 'full' && !ownerBoundary.memoryOnly
+    if (abortController.signal.aborted) return
+    const sandboxFiles = fullAccess
+      ? undefined
+      : desk && (await claudeSandboxAvailable())
         ? {
             denyRead: desk.deniedRoots,
             allowRead: desk.readRoots,
@@ -713,7 +720,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
             }
           : undefined
     if (abortController.signal.aborted) return
-    if ((desk || options?.ownerExecutionId) && !sandboxFiles)
+    if ((desk || options?.ownerExecutionId) && !sandboxFiles && !fullAccess)
       toolExecutionContext.ownerCommandNeedsConfirmation = true
     // SDK settings request enforcement. The SDK does not attest its Bash process to
     // the broker, so interpreter calls keep their one-shot prompt on this backend.
