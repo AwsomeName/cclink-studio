@@ -20,7 +20,7 @@ import type { ToolExecutionContext } from '../tools/types'
 import { filterToolsByScope, type AgentScope } from '../runtime/scope'
 import type { AgentEventHandler, AgentSendOptions, IAgentBackend } from './types'
 import { CodexAppServer, type CodexMessage } from './codex-app-server'
-import { EDITOR_WRITE_GUIDANCE } from './editor-write-guidance'
+import { EDITOR_WRITE_GUIDANCE, agentImageOutputGuidance } from './editor-write-guidance'
 import {
   CodexRuntimeError,
   assertCodexPermissionBoundary,
@@ -421,6 +421,7 @@ export class LocalCodexBackend implements IAgentBackend {
           this.nativeToolsAllowed
             ? EDITOR_WRITE_GUIDANCE
             : '目录整理使用 editor_mkdir、editor_move；先列出文件并说明方案，再一次提交搬移清单。',
+          global ? '' : agentImageOutputGuidance(this.cwd),
           (desk
             ? '本项目可写，Studio 列出的名下交办目录可只读查阅。'
             : '文件操作限当前工作空间及用户显式挂载的资源。') +

@@ -93,10 +93,13 @@ export function MessageImageCard({
       tabIndex={0}
       role="group"
       aria-label={'图片：' + displayTitle}
+      data-openable={localPath ? 'true' : undefined}
+      title={localPath ? '在标签页中打开' : undefined}
       onClick={(e) => {
         e.stopPropagation()
-        if (!(e.target as Element).closest('button') && !window.getSelection()?.toString())
-          e.currentTarget.focus()
+        if ((e.target as Element).closest('button') || window.getSelection()?.toString()) return
+        e.currentTarget.focus()
+        openLocal()
       }}
       onContextMenu={(e) => {
         e.preventDefault()
@@ -109,6 +112,11 @@ export function MessageImageCard({
           e.preventDefault()
           e.stopPropagation()
           showMenu(buildKeyboardContextMenuInput(target, e.currentTarget))
+          return
+        }
+        if (localPath && e.key === 'Enter' && e.target === e.currentTarget) {
+          e.preventDefault()
+          openLocal()
           return
         }
         if (
@@ -155,15 +163,7 @@ export function MessageImageCard({
         </span>
       </span>
       {saved && preview?.id === record.id && <img src={preview.data} alt={displayTitle} />}
-      {local.data && (
-        <img
-          className="message-image-local"
-          src={local.data}
-          alt={displayTitle}
-          title="在标签页中打开"
-          onClick={openLocal}
-        />
-      )}
+      {local.data && <img className="message-image-local" src={local.data} alt={displayTitle} />}
       <span className="message-image-buttons">
         {localPath && (
           <button type="button" onClick={openLocal}>

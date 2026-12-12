@@ -9646,6 +9646,12 @@ body.is-resizing-panels .main-area > div {
   max-height: 180px;
   object-fit: contain;
 }
+.message-image-card[data-openable='true'] {
+  cursor: pointer;
+}
+.message-image-card[data-openable='true']:hover {
+  border-color: var(--accent);
+}
 .message-image-card img.message-image-local {
   max-height: 360px;
   align-self: flex-start;
