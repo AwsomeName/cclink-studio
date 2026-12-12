@@ -10,6 +10,7 @@ import {
   RUNTIME_LAG_MAX_WINDOWS,
   RUNTIME_LAG_WINDOW_MS,
   type RendererLagScriptStat,
+  type RendererWorkStat,
   type RendererLagWindowInput,
   type RuntimeLagChannelStat,
   type RuntimeLagCpu,
@@ -132,6 +133,7 @@ export class RuntimeLagSampler {
   private readonly totalInvokes = new Map<string, MutableChannelStat>()
   private readonly totalSends = new Map<string, number>()
   private readonly totalScripts = new Map<string, RendererLagScriptStat>()
+  private readonly totalWork = new Map<string, RendererWorkStat>()
   private readonly pendingRenderer = new Map<number, RendererLagWindowInput>()
   private histogram: IntervalHistogram | null = null
   private timer: ReturnType<typeof setTimeout> | null = null
@@ -224,6 +226,18 @@ export class RuntimeLagSampler {
         this.totalScripts.set(script.key, { ...script })
       }
     }
+    for (const stat of input.work ?? []) {
+      const total = this.totalWork.get(stat.key)
+      if (total) {
+        total.count += stat.count
+        total.totalMs = round(total.totalMs + stat.totalMs)
+        total.maxMs = Math.max(total.maxMs, stat.maxMs)
+        total.units = round(total.units + stat.units)
+        total.maxUnits = Math.max(total.maxUnits, stat.maxUnits)
+      } else if (this.totalWork.size < MAX_TOTAL_KEYS) {
+        this.totalWork.set(stat.key, { ...stat })
+      }
+    }
     const closed = this.run.windows.find((window) => window.start === input.windowStart)
     if (closed) {
       closed.renderer = input
@@ -312,6 +326,7 @@ export class RuntimeLagSampler {
         invokes: [...this.totalInvokes.values()].map(roundChannel),
         sends: [...this.totalSends.entries()].map(([channel, count]) => ({ channel, count })),
         scripts: [...this.totalScripts.values()],
+        work: [...this.totalWork.values()],
       },
     }
   }

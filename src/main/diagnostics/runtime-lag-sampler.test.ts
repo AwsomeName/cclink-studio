@@ -174,6 +174,68 @@ describe('RuntimeLagSampler', () => {
     expect(text).toContain('⚠')
     expect(text).toContain('### 上一次运行')
   })
+
+  it('累计界面工作量并在报告里给出中文归因', () => {
+    const sampler = create()
+    const start = Math.floor(clock / WINDOW) * WINDOW
+    const work = [
+      {
+        key: 'agent-stream:flush',
+        count: 300,
+        totalMs: 2400,
+        maxMs: 90,
+        units: 9000,
+        maxUnits: 80,
+      },
+      {
+        key: 'conversation-save:snapshot',
+        count: 10,
+        totalMs: 300,
+        maxMs: 40,
+        units: 5000,
+        maxUnits: 500,
+      },
+    ]
+    sampler.recordRendererWindow({
+      windowStart: start,
+      source: 'loaf',
+      longFrameCount: 0,
+      longFrameTotalMs: 0,
+      longFrameMaxMs: 0,
+      blockingMs: 0,
+      scriptMs: 0,
+      renderMs: 0,
+      topScripts: [],
+      jsHeapMb: null,
+      work,
+    })
+    sampler.recordRendererWindow({
+      windowStart: start + WINDOW,
+      source: 'loaf',
+      longFrameCount: 0,
+      longFrameTotalMs: 0,
+      longFrameMaxMs: 0,
+      blockingMs: 0,
+      scriptMs: 0,
+      renderMs: 0,
+      topScripts: [],
+      jsHeapMb: null,
+      work: [work[0]!],
+    })
+    clock += WINDOW
+    sampler.closeWindow()
+    const report = sampler.report()
+    expect(report.current.totals.work?.[0]).toMatchObject({
+      key: 'agent-stream:flush',
+      count: 600,
+      totalMs: 4800,
+      maxUnits: 80,
+    })
+    const text = formatRuntimeLagReport(report)
+    expect(text).toContain('流式事件写入并渲染×300 2400ms')
+    expect(text).toContain('| 流式事件写入并渲染 | 600 | 4800 | 90 | 18000事件 | 80事件 |')
+    expect(text).toContain('| 会话保存快照 | 10 | 300 | 40 | 5000消息 | 500消息 |')
+  })
 })
 
 describe('summarizeCpuProfile', () => {

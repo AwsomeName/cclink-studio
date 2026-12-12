@@ -6,6 +6,8 @@ import type {
 import type { WorkspaceRef } from '../../../shared/workspace-ref'
 import { workspaceRefKey } from '../../../shared/workspace-ref'
 import { create } from 'zustand'
+import { RENDERER_WORK_SECTION_SERIALIZE_PREFIX } from '@shared/runtime-lag'
+import { recordRendererWork } from '../features/diagnostics/renderer-work-stats'
 
 let activeWorkspaceKey: string | null = null
 let activeOwnerKey: string | null = null
@@ -65,10 +67,17 @@ export class WorkspaceStatePersistenceError extends Error {
   }
 }
 
-function normalizeWorkspaceStateValue(value: unknown): unknown {
+function normalizeWorkspaceStateValue(value: unknown, section: string): unknown {
+  const startedAt = performance.now()
   const serialized = JSON.stringify(value)
   if (serialized === undefined) throw new Error('工作空间状态必须是可序列化 JSON')
-  return JSON.parse(serialized) as unknown
+  const normalized = JSON.parse(serialized) as unknown
+  recordRendererWork(
+    `${RENDERER_WORK_SECTION_SERIALIZE_PREFIX}${section}`,
+    performance.now() - startedAt,
+    serialized.length / 1024,
+  )
+  return normalized
 }
 
 /** 设置后续 WorkspaceState 镜像写入的默认身份 key。 */
@@ -193,7 +202,7 @@ async function drainSectionWriteQueue(queueKey: string, queue: SectionWriteQueue
     while (queue.pending.length) {
       const request = queue.pending.shift()!
       try {
-        const normalizedValue = normalizeWorkspaceStateValue(request.value)
+        const normalizedValue = normalizeWorkspaceStateValue(request.value, request.section)
         const result = request.options
           ? await window.cclinkStudio.workspaceState.setSection(
               request.workspaceKey,

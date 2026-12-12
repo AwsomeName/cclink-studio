@@ -4,6 +4,7 @@ import {
   type RendererLagScriptStat,
   type RendererLagWindowInput,
 } from '@shared/runtime-lag'
+import { drainRendererWork } from './renderer-work-stats'
 
 /** Long Animation Frame 条目里本采样用到的字段（Chromium 123+）。 */
 export interface LongFrameScriptLike {
@@ -80,7 +81,11 @@ export class RendererLagAccumulator {
     }
   }
 
-  flush(windowStart: number, jsHeapMb: number | null): RendererLagWindowInput {
+  flush(
+    windowStart: number,
+    jsHeapMb: number | null,
+    work: RendererLagWindowInput['work'] = [],
+  ): RendererLagWindowInput {
     const round = (value: number): number => Math.round(value * 10) / 10
     const result: RendererLagWindowInput = {
       windowStart,
@@ -96,6 +101,7 @@ export class RendererLagAccumulator {
         .slice(0, RUNTIME_LAG_MAX_TOP)
         .map((stat) => ({ ...stat, durationMs: round(stat.durationMs), maxMs: round(stat.maxMs) })),
       jsHeapMb,
+      ...(work.length ? { work } : {}),
     }
     this.count = 0
     this.total = 0
@@ -145,7 +151,7 @@ export function installRendererLagSampler(): void {
 
   let windowStart = Math.floor(Date.now() / RUNTIME_LAG_WINDOW_MS) * RUNTIME_LAG_WINDOW_MS
   const tick = (): void => {
-    const input = accumulator.flush(windowStart, readJsHeapMb())
+    const input = accumulator.flush(windowStart, readJsHeapMb(), drainRendererWork())
     windowStart = Math.floor(Date.now() / RUNTIME_LAG_WINDOW_MS) * RUNTIME_LAG_WINDOW_MS
     void report(input).catch(() => undefined)
     schedule()

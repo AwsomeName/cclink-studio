@@ -11,6 +11,10 @@ export const RUNTIME_LAG_WINDOW_MS = 10_000
 /** 保留最近 15 分钟。 */
 export const RUNTIME_LAG_MAX_WINDOWS = 90
 export const RUNTIME_LAG_MAX_TOP = 8
+export const RUNTIME_LAG_MAX_WORK = 12
+export const RENDERER_WORK_STREAM_FLUSH = 'agent-stream:flush'
+export const RENDERER_WORK_CONVERSATION_SNAPSHOT = 'conversation-save:snapshot'
+export const RENDERER_WORK_SECTION_SERIALIZE_PREFIX = 'workspace-section:'
 /** 主循环 p99 达到该值，或界面长帧阻塞达到下面的值，即视为卡顿窗口。 */
 export const RUNTIME_LAG_LOOP_P99_MS = 100
 export const RUNTIME_LAG_RENDERER_BLOCKING_MS = 200
@@ -38,6 +42,19 @@ export interface RendererLagScriptStat {
   maxMs: number
 }
 
+/**
+ * 界面自身记录的一类工作的耗时（流式事件写入并渲染、会话快照、状态序列化等）。长帧只能说明"卡了"，
+ * 这里说明"卡在哪类工作上"。units 的含义随 key 而定（事件数、消息数、KB），见 rendererWorkLabel。
+ */
+export interface RendererWorkStat {
+  key: string
+  count: number
+  totalMs: number
+  maxMs: number
+  units: number
+  maxUnits: number
+}
+
 export interface RendererLagWindowInput {
   windowStart: number
   source: 'loaf' | 'longtask' | 'none'
@@ -51,6 +68,8 @@ export interface RendererLagWindowInput {
   renderMs: number
   topScripts: RendererLagScriptStat[]
   jsHeapMb: number | null
+  /** 旧版本界面不上报，因此可缺省。 */
+  work?: RendererWorkStat[]
 }
 
 export interface RuntimeLagCpu {
@@ -110,6 +129,8 @@ export interface RuntimeLagRun {
     invokes: RuntimeLagChannelStat[]
     sends: RuntimeLagSendStat[]
     scripts: RendererLagScriptStat[]
+    /** 旧版本持久化文件没有该字段。 */
+    work?: RendererWorkStat[]
   }
 }
 
@@ -149,6 +170,21 @@ export function parseRendererLagWindowInput(value: unknown): RendererLagWindowIn
     }
   })
   const jsHeapMb = input['jsHeapMb']
+  const rawWork = input['work']
+  if (rawWork !== undefined && !Array.isArray(rawWork)) throw new Error('界面卡顿采样 work 无效')
+  const work = (rawWork ?? []).slice(0, RUNTIME_LAG_MAX_WORK).map((raw) => {
+    if (!raw || typeof raw !== 'object') throw new Error('界面卡顿采样工作条目无效')
+    const stat = raw as Record<string, unknown>
+    if (typeof stat['key'] !== 'string') throw new Error('界面卡顿采样工作 key 无效')
+    return {
+      key: stat['key'].slice(0, MAX_KEY_LENGTH),
+      count: finiteNumber(stat['count'], 'work.count'),
+      totalMs: finiteNumber(stat['totalMs'], 'work.totalMs'),
+      maxMs: finiteNumber(stat['maxMs'], 'work.maxMs'),
+      units: finiteNumber(stat['units'], 'work.units'),
+      maxUnits: finiteNumber(stat['maxUnits'], 'work.maxUnits'),
+    }
+  })
   return {
     windowStart: finiteNumber(input['windowStart'], 'windowStart', Number.MAX_SAFE_INTEGER),
     source,
@@ -160,7 +196,21 @@ export function parseRendererLagWindowInput(value: unknown): RendererLagWindowIn
     renderMs: finiteNumber(input['renderMs'], 'renderMs'),
     topScripts,
     jsHeapMb: jsHeapMb === null ? null : finiteNumber(jsHeapMb, 'jsHeapMb'),
+    ...(work.length ? { work } : {}),
   }
+}
+
+/** 界面工作 key 的中文名和 units 单位；未知 key 原样显示。 */
+export function rendererWorkLabel(key: string): { label: string; unit: string } {
+  if (key === RENDERER_WORK_STREAM_FLUSH) return { label: '流式事件写入并渲染', unit: '事件' }
+  if (key === RENDERER_WORK_CONVERSATION_SNAPSHOT) return { label: '会话保存快照', unit: '消息' }
+  if (key.startsWith(RENDERER_WORK_SECTION_SERIALIZE_PREFIX)) {
+    return {
+      label: `状态序列化 ${key.slice(RENDERER_WORK_SECTION_SERIALIZE_PREFIX.length)}`,
+      unit: 'KB',
+    }
+  }
+  return { label: key, unit: '' }
 }
 
 export function isRuntimeLagWindowLagging(window: RuntimeLagWindow): boolean {
@@ -202,6 +252,12 @@ function formatWindowRow(window: RuntimeLagWindow): string {
     ? `${renderer.longFrameCount}·${ms(renderer.blockingMs)}·${ms(renderer.longFrameMaxMs)}`
     : '-'
   const split = renderer ? `${ms(renderer.scriptMs)}/${ms(renderer.renderMs)}` : '-'
+  const work = (renderer?.work ?? [])
+    .filter((stat) => stat.totalMs >= 1)
+    .sort((a, b) => b.totalMs - a.totalMs)
+    .slice(0, 2)
+    .map((stat) => `${rendererWorkLabel(stat.key).label}×${stat.count} ${ms(stat.totalMs)}ms`)
+    .join('，')
   return [
     '',
     `${time(window.start)}${isRuntimeLagWindowLagging(window) ? ' ⚠' : ''}`,
@@ -214,6 +270,7 @@ function formatWindowRow(window: RuntimeLagWindow): string {
     String(window.sendCount),
     cell(topInvokes || '-'),
     cell(topSends || '-'),
+    cell(work || '-'),
     '',
   ]
     .join(' | ')
@@ -221,8 +278,8 @@ function formatWindowRow(window: RuntimeLagWindow): string {
 }
 
 const WINDOW_TABLE_HEADER = [
-  '| 时间(UTC) | 主循环延迟 p99/最大 ms | CPU% 主/界面/GPU/其他 | 界面长帧 次·阻塞ms·最长ms | 长帧脚本/渲染 ms | Agent 流事件 | IPC 调用(同步ms) | 推送 | 主进程最耗时调用 | 推送最多 |',
-  '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+  '| 时间(UTC) | 主循环延迟 p99/最大 ms | CPU% 主/界面/GPU/其他 | 界面长帧 次·阻塞ms·最长ms | 长帧脚本/渲染 ms | Agent 流事件 | IPC 调用(同步ms) | 推送 | 主进程最耗时调用 | 推送最多 | 界面主要工作 |',
+  '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
 ]
 
 function summarize(run: RuntimeLagRun): string[] {
@@ -280,6 +337,21 @@ function formatScriptTotals(stats: RendererLagScriptStat[], limit: number): stri
   ]
 }
 
+function formatWorkTotals(stats: RendererWorkStat[] | undefined, limit: number): string[] {
+  if (!stats?.length) return ['- 无记录（旧版本界面不上报）']
+  return [
+    '| 工作 | 次数 | 总 ms | 单次最长 ms | 累计量 | 单次最大量 |',
+    '| --- | --- | --- | --- | --- | --- |',
+    ...[...stats]
+      .sort((a, b) => b.totalMs - a.totalMs)
+      .slice(0, limit)
+      .map((stat) => {
+        const { label, unit } = rendererWorkLabel(stat.key)
+        return `| ${cell(label)} | ${stat.count} | ${ms(stat.totalMs)} | ${ms(stat.maxMs)} | ${ms(stat.units)}${unit} | ${ms(stat.maxUnits)}${unit} |`
+      }),
+  ]
+}
+
 function formatProfiles(profiles: RuntimeLagMainProfile[]): string[] {
   if (profiles.length === 0) return ['- 未触发（没有出现主循环明显卡顿）']
   return profiles.flatMap((profile) => [
@@ -323,6 +395,9 @@ function formatRun(label: string, run: RuntimeLagRun, onlyLagging: boolean): str
     '',
     '#### 界面长帧脚本排行（累计）',
     ...formatScriptTotals(run.totals.scripts, onlyLagging ? 10 : 15),
+    '',
+    '#### 界面主要工作量（累计，含不足 50ms 的短任务）',
+    ...formatWorkTotals(run.totals.work, RUNTIME_LAG_MAX_WORK),
   ]
 }
 

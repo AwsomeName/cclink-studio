@@ -9,6 +9,8 @@ import { isContextCompactionFailure } from '@shared/agent-failure'
 import { agentFailurePresentation } from '../features/agent-conversations/agent-failure-presentation'
 import { createConversationRuntimeForWorkspace } from '../features/agent-conversations/view-model'
 import type { AgentExternalRunEvent } from '@shared/ipc/agent'
+import { RENDERER_WORK_STREAM_FLUSH } from '@shared/runtime-lag'
+import { recordRendererWork } from '../features/diagnostics/renderer-work-stats'
 
 type AgentStoreSnapshot = ReturnType<typeof useAgentStore.getState>
 
@@ -516,6 +518,8 @@ export function createAgentStreamEventBatcher<Event>(
     cancelScheduled = null
     const events = queue
     queue = []
+    if (events.length === 0) return
+    const startedAt = performance.now()
     for (const event of events) {
       try {
         apply(event)
@@ -523,6 +527,11 @@ export function createAgentStreamEventBatcher<Event>(
         console.error('[AgentStream] 流式事件处理失败', error)
       }
     }
+    // React 把 store 更新引起的同步渲染排在微任务里，且排在这里之前；
+    // 在其后的微任务里计时，得到的是"写入 + 渲染提交"的总耗时。
+    queueMicrotask(() => {
+      recordRendererWork(RENDERER_WORK_STREAM_FLUSH, performance.now() - startedAt, events.length)
+    })
   }
   return {
     push: (event) => {

@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import {
+  AGENT_CONVERSATION_STREAMING_SAVE_MS,
   buildAgentConversationWorkspaceSnapshot,
+  resetAgentConversationSaveThrottleForTests,
   resetAgentWorkspaceActiveConversationMemoryForTests,
   useAgentStore,
 } from './agent-store'
@@ -16,6 +18,7 @@ import {
 
 beforeEach(() => {
   resetAgentWorkspaceActiveConversationMemoryForTests()
+  resetAgentConversationSaveThrottleForTests()
   // 重置 store 到初始状态
   const initial = useAgentStore.getInitialState()
   useAgentStore.setState(initial, true)
@@ -1589,6 +1592,72 @@ describe('useAgentStore', () => {
       completions[1]({ success: true })
       await flushPendingWorkspaceStateWrites()
       expect(settled).toBe(true)
+    })
+  })
+
+  describe('流式会话保存节流', () => {
+    beforeEach(() => {
+      vi.useFakeTimers()
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('流式输出期间合并为每秒一次写入，结束时立即写入最终内容', async () => {
+      const setSection = vi.fn().mockResolvedValue({ success: true })
+      vi.stubGlobal('window', { cclinkStudio: { workspaceState: { setSection } } })
+      const agent = useAgentStore.getState()
+      const id = agent.activeConversationId
+      agent.addUserMessage('问题', id)
+      agent.startStreamingMessage('streaming-reply', id)
+      await flushPendingWorkspaceStateWrites()
+      setSection.mockClear()
+
+      for (let index = 0; index < 50; index += 1) agent.appendStreamDelta('字', id)
+      await flushPendingWorkspaceStateWrites()
+      expect(setSection).not.toHaveBeenCalled()
+
+      vi.advanceTimersByTime(AGENT_CONVERSATION_STREAMING_SAVE_MS)
+      await flushPendingWorkspaceStateWrites()
+      expect(setSection).toHaveBeenCalledTimes(1)
+      expect(JSON.stringify(setSection.mock.calls[0]?.[2])).toContain('字'.repeat(50))
+
+      setSection.mockClear()
+      agent.appendStreamDelta('尾', id)
+      agent.finishStreamingMessage(id)
+      await flushPendingWorkspaceStateWrites()
+      expect(setSection).toHaveBeenCalledTimes(1)
+      expect(JSON.stringify(setSection.mock.calls[0]?.[2])).toContain(`${'字'.repeat(50)}尾`)
+
+      vi.advanceTimersByTime(AGENT_CONVERSATION_STREAMING_SAVE_MS * 3)
+      await flushPendingWorkspaceStateWrites()
+      expect(setSection).toHaveBeenCalledTimes(1)
+    })
+
+    it('只写发生变化的工作区', async () => {
+      const agent = useAgentStore.getState()
+      const first = agent.activeConversationId
+      agent.addUserMessage('全局会话', first)
+      const other = agent.createConversation({
+        runtime: {
+          location: 'local',
+          transport: 'local',
+          workspaceRef: localWorkspaceRef('/tmp/other-project'),
+        },
+      })
+      agent.addUserMessage('项目会话', other)
+      agent.switchConversation(first)
+      const setSection = vi.fn().mockResolvedValue({ success: true })
+      vi.stubGlobal('window', { cclinkStudio: { workspaceState: { setSection } } })
+
+      agent.setInput('只改全局会话', first)
+      await flushPendingWorkspaceStateWrites()
+      expect(setSection.mock.calls.map((call) => call[0])).toEqual([null])
+
+      setSection.mockClear()
+      agent.renameConversation(other, '只改项目会话')
+      await flushPendingWorkspaceStateWrites()
+      expect(setSection.mock.calls.map((call) => call[0])).toEqual(['/tmp/other-project'])
     })
   })
 })
