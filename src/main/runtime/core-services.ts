@@ -1,4 +1,5 @@
 import { registerEdaIpc } from '../eda/eda-ipc'
+import { KicadFootprintLibraries } from '../eda/kicad-footprint-library'
 import { KicadSymbolLibraries } from '../eda/kicad-symbol-library'
 import { SchematicDocumentService } from '../eda/schematic-document-service'
 import { KicadCli } from '../kicad/kicad-cli'
@@ -1086,6 +1087,7 @@ export async function bootstrapMainProcessServices(
     },
     Date.now,
     symbolLibraries,
+    new KicadFootprintLibraries(),
   )
   registerEdaIpc(
     runtime.schematicDocuments,

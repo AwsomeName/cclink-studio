@@ -46,4 +46,6 @@ export const edaIpcContracts = {
     return ipcArgs(fsPathSchema.parse(args[0]), libIdSchema.parse(args[1]))
   }),
   createSchematic: pathOnly(edaIpc.createSchematic),
+  drcBoard: pathOnly(edaIpc.drcBoard),
+  updateBoardFromSchematic: pathOnly(edaIpc.updateBoardFromSchematic),
 } as const

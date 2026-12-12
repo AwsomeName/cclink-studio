@@ -25,6 +25,7 @@ import { decodePdfBase64 } from './pdf-preview-data'
 import { AltiumPreview } from './AltiumPreview'
 import { KicadPreview } from './KicadPreview'
 import { KicadSchematicEditor } from '../../features/eda/KicadSchematicEditor'
+import { KicadBoardEditor } from '../../features/eda/KicadBoardEditor'
 import { recallAltiumView } from './altium-view-memory'
 import { cancelPendingAltiumLocateIntent } from '../../features/altium/altium-part-navigation'
 import { SpreadsheetPreview } from './SpreadsheetPreview'
@@ -43,6 +44,15 @@ type FilePreviewState =
 
 export function FilePreview(props: FilePreviewProps): React.ReactElement {
   // KiCad schematics open in Studio's own editor (ADR 0054); KiCad's picture is the fallback.
+  if (props.filePath.toLowerCase().endsWith('.kicad_pcb')) {
+    return (
+      <KicadBoardEditor
+        filePath={props.filePath}
+        tabId={props.tabId}
+        fallback={(reason) => <FilePreviewContent {...props} notice={reason} />}
+      />
+    )
+  }
   if (props.filePath.toLowerCase().endsWith('.kicad_sch')) {
     return (
       <KicadSchematicEditor

@@ -1,0 +1,49 @@
+# KiCad 电路板编辑器（MVP-3：摆放与从原理图更新）
+
+> 决策：[ADR 0054](../decisions/0054-kicad-as-engine-studio-owns-windows.md)（proposed）
+> 产品逻辑与分期：[kicad-native-design-2026-12-12](../design/kicad-native-design-2026-12-12/product-logic.md)
+> 原理图部分：[kicad-schematic-editor.md](kicad-schematic-editor.md)
+
+## 用户现在能做什么
+
+- `.kicad_pro` 工程页“新建电路板”（默认与工程同名），或在文件树点 `.kicad_pcb`：Studio 自己画出电路板（铜层、焊盘、过孔、覆铜、丝印、板框），右侧按组开关图层，白色细线是飞线。
+- “板框”：输入宽 × 高（mm），在 Edge.Cuts 层画矩形板框。
+- “从原理图更新”：按同名根原理图的**已保存版本**，从本工程封装库和本机 KiCad 封装库加上缺少的封装（按实际外形排在板框下方，不重叠），更新位号、值和原理图字段，给每个焊盘设网络。顶部摘要列出新增、更新和需要你决定的事（原理图里删掉的封装保留不删；封装名变了不自动更换；没填封装的器件跳过）。
+- 摆放：点选封装看位号、值、封装名、面、坐标、焊盘 → 网络；拖动移动（0.1 mm 格点）、R 旋转 90°、F 换面、Delete 删除，⌘Z / ⌘⇧Z 撤销重做，⌘F 搜位号或值，位号和值可直接改。
+- ⌘S 保存：KiCad 先在后台读取修改后的文本，能读才写盘；保存后自动跑 DRC，并与原理图做一致性检查，结果列在检查栏（规则、未连接、与原理图不一致），点一条定位到板上。
+- “导出生产文件”：沿用已有导出（Gerber/钻孔 zip、BOM、坐标、DRC 报告），需先保存。
+- Agent：`board_read`（封装、焊盘网络与坐标、板框、飞线）、`board_edit`（移动、旋转、换面、改位号/值、删除、加板框）、`board_update_from_schematic`、`board_create`。改动标在图上等你审阅，不写盘。
+
+## 还不能做
+
+走线、过孔、铺铜（MVP-4）；拖动封装时导线跟随；自定义板框形状；对照 KiCad 出图（KiCad 的电路板 SVG 只裁出板子区域，坐标无法与 Studio 画布对齐）；KiCad 9 及更早格式的电路板做“从原理图更新”（需先在 KiCad 10 中打开保存一次，查看和摆放不受影响）。
+
+## 实现
+
+| 层 | 位置 | 职责 |
+| --- | --- | --- |
+| 模型 | `src/shared/eda/kicad-pcb.ts` | 封装（局部坐标、绝对角度的焊盘和文字）、走线、过孔、覆铜、板图形；两种网络写法（KiCad 10 的 `(net "GND")` 与旧版网络表） |
+| 几何 / 连通 | `kicad-pcb-geometry.ts`、`kicad-pcb-connectivity.ts` | 封装放置变换；同网铜皮按锚点（走线端带半宽、过孔、焊盘）和覆铜岛（热焊盘连接筋）连通，飞线为各簇最近焊盘的最小生成树；覆铜点判定按横带建边索引 |
+| 绘制 | `kicad-pcb-render.ts`、`features/eda/BoardPrimitives.tsx` | 按层出图元，KiCad 默认配色，文字保持正向 |
+| 编辑 | `kicad-pcb-edit.ts` | 移动、旋转（同时转焊盘与文字的绝对角度）、换面（KiCad 的上下翻转：局部 Y 与绝对角度取反、F/B 层互换、文字镜像）、字段（缺的符号字段新增为隐藏 Fab 属性）、删除、板框、空白板 |
+| 从原理图更新 | `kicad-board-update.ts`、`main/eda/kicad-footprint-library.ts` | 用 `kicad-cli sch export netlist` 的结果对比电路板，计划新增封装、字段和焊盘网络；封装库只读本工程目录内和本机 KiCad 自带的 `.pretty` |
+| 文档所有者 | `main/eda/schematic-document-service.ts` | 原理图和电路板共用同一个文档服务（按扩展名区分，互不接受对方的操作）；保存前 `checkBoard`，`drcBoard` 带 `--schematic-parity` |
+| 界面 | `features/eda/KicadBoardEditor.tsx`、`use-kicad-document.ts` | 画布、图层、检查栏、审阅条；文档生命周期抽成 `useKicadDocument`（原理图编辑器尚未改用） |
+
+## 验证
+
+- `src/main/eda/kicad-board-build.test.ts`（设 `KICAD_CLI`）：Studio 画的原理图 → 空白板 + 板框 → 从原理图更新 → KiCad `--schematic-parity` 0 处不一致；飞线数等于 KiCad 未连接数；移动、旋转、换面后仍一致；再次更新无改动；换面两次、旋转四次回到原样。
+- `src/shared/eda/kicad-pcb-parity.test.ts`（设 `KICAD_DEMOS`、`KICAD_CLI`）：KiCad 自带 18 块示例板，11 块飞线数与 KiCad DRC 未连接数完全一致；7 块有登记的小偏差（自定义焊盘、覆铜岛的边缘情况，最多 24 条），偏差变大即失败。权威结果以检查栏里 KiCad 的 DRC 为准。
+- 真实应用：`node scripts/kicad-board-editor-smoke.mjs <KiCad DMG 里的 demos 目录> [--agent]`。
+
+## 真实应用验收（2026-12-13，KiCad 10.0.8，开发版 Electron）
+
+样本：KiCad 自带 `pic_programmer` 去掉原电路板（含工程自带的符号库与封装库）。7 项通过：
+
+工程页“新建电路板”默认名 pic_programmer 并打开 → 画 160 × 100 mm 板框 → 从原理图更新新增 63 个封装（含子图 pic_sockets 的器件，及工程库 `pic_programmer_fp` 里的封装），排在板框下方 → 拖 R1 进板框、R 旋转、选中 C1 按 F 换到底面 → ⌘S“KiCad 10.0.8 校验通过”，DRC“0 与原理图不一致”→ 独立用 kicad-cli 在副本上检查：一致性 0、新封装之间无占位框重叠、KiCad 未连接 125 = Studio 飞线 125 → 真实 Agent（本机 Codex）用 `board_read` + `board_edit` 把 U1/U2/U3 摆进板框左上区域，画布“Agent 改了 3 处 · 未保存”，磁盘未写。
+
+剩下 1 个 DRC 错误是工程自带 JP1 封装内两个焊盘的间距（0.2496 mm < 0.28 mm），与摆放无关。
+
+MVP-1（17 项）、MVP-2（8 项）真实应用验收回归通过。
+
+已知限制：85 MB 的大板（jetson 示例）解析约 4 秒、连通约 1.6 秒，界面每次编辑都会重新解析，大板交互会卡顿；常见板（几 MB 以内）在 0.1 秒内。

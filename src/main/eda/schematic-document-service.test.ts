@@ -61,6 +61,14 @@ const setValue = (value: string) => [
 ]
 
 describe('SchematicDocumentService', () => {
+  it('keeps board and schematic operations apart', async () => {
+    const { service } = setup()
+    await service.open(PATH, access)
+    expect(() => service.edit(PATH, [{ op: 'flip_footprint', uuid: 'sym-r1' }], 'user')).toThrow(
+      '原理图不接受电路板操作',
+    )
+  })
+
   it('keeps edits in memory until save, then writes once after KiCad accepts the text', async () => {
     const { service, writes, kicad } = setup()
     await service.open(PATH, access)
@@ -173,10 +181,12 @@ describe('SchematicDocumentService', () => {
     expect(service.isOpen(PATH)).toBe(false)
   })
 
-  it('refuses files that are not schematics or cannot be parsed', async () => {
+  it('refuses files that are not KiCad designs or cannot be parsed', async () => {
     const { service, setDisk } = setup()
+    await expect(service.open('/workspace/board/notes.md', access)).rejects.toThrow('.kicad_pcb')
+    // A board path holding schematic text is not a board.
     await expect(service.open('/workspace/board/small.kicad_pcb', access)).rejects.toThrow(
-      '.kicad_sch',
+      'kicad_pcb',
     )
     setDisk('(kicad_pcb (version 1))')
     await expect(service.open(PATH, access)).rejects.toThrow('kicad_sch')

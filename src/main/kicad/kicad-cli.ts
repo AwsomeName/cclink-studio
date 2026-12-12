@@ -436,6 +436,105 @@ export class KicadCli {
   }
 
   /** KiCad's electrical rules check on `text` (unsaved edits included), this sheet only. */
+  /** Loads `text` as the board at `sourcePath` (temporary copy) and exports positions: valid when KiCad reads it. */
+  async checkBoard(sourcePath: string, text: string): Promise<KicadCheckResult> {
+    const resolved = await this.resolve()
+    if (!resolved) return { status: 'missing' }
+    if (resolved.problem !== null)
+      return { status: 'missing', problem: resolved.problem.slice(0, 300) }
+    const { path: cli, version } = resolved
+    return this.withStage(sourcePath, async (staged, work) => {
+      await writeFile(staged, text, 'utf8')
+      try {
+        await this.run(cli, [
+          'pcb',
+          'export',
+          'pos',
+          '--format',
+          'csv',
+          '-o',
+          join(work, 'check.csv'),
+          staged,
+        ])
+        return { status: 'ok', version }
+      } catch (error) {
+        return { status: 'failed', version, message: kicadMessage(error) }
+      }
+    })
+  }
+
+  /**
+   * KiCad's DRC on `text` (unsaved edits included), with the schematic beside the board checked
+   * for parity. Positions in mm; descriptions name the user's folder, not the temporary copy.
+   */
+  async drcBoard(sourcePath: string, text: string): Promise<KicadDrcResult> {
+    const resolved = await this.resolve()
+    if (!resolved) return { status: 'missing' }
+    if (resolved.problem !== null)
+      return { status: 'missing', problem: resolved.problem.slice(0, 300) }
+    const { path: cli, version } = resolved
+    return this.withStage(sourcePath, async (staged, work) => {
+      await writeFile(staged, text, 'utf8')
+      const report = join(work, 'drc.json')
+      const parity = await exists(staged.replace(/\.kicad_pcb$/i, '.kicad_sch'))
+      try {
+        await this.run(cli, [
+          'pcb',
+          'drc',
+          '--format',
+          'json',
+          '--units',
+          'mm',
+          '--severity-error',
+          '--severity-warning',
+          ...(parity ? ['--schematic-parity'] : []),
+          '-o',
+          report,
+          staged,
+        ])
+      } catch (error) {
+        return { status: 'failed', version, message: kicadMessage(error) }
+      }
+      const stagedDir = dirname(staged)
+      const realDir = dirname(sourcePath)
+      const json = JSON.parse(await readFile(report, 'utf8')) as Record<string, unknown>
+      const read = (key: string): ErcViolation[] =>
+        parseErcReport(
+          JSON.stringify({ sheets: [{ path: '/', violations: json[key] ?? [] }] }),
+        ).map((violation) => ({
+          ...violation,
+          description: violation.description.split(stagedDir).join(realDir),
+        }))
+      return {
+        status: 'ok',
+        version,
+        violations: read('violations'),
+        unconnected: read('unconnected_items'),
+        parity: parity ? read('schematic_parity') : null,
+      }
+    })
+  }
+
+  /** KiCad's netlist of the saved schematic at `schematicPath` (whole hierarchy). */
+  async exportNetlist(
+    schematicPath: string,
+  ): Promise<
+    { status: 'ok'; text: string } | { status: 'missing' } | { status: 'failed'; message: string }
+  > {
+    const resolved = await this.resolve()
+    if (!resolved || resolved.problem !== null) return { status: 'missing' }
+    const { path: cli } = resolved
+    return this.withStage(schematicPath, async (staged, work) => {
+      try {
+        const out = join(work, 'netlist.net')
+        await this.run(cli, ['sch', 'export', 'netlist', '-o', out, staged])
+        return { status: 'ok', text: await readFile(out, 'utf8') }
+      } catch (error) {
+        return { status: 'failed', message: kicadMessage(error) }
+      }
+    })
+  }
+
   async ercSchematic(sourcePath: string, text: string): Promise<KicadErcResult> {
     const resolved = await this.resolve()
     if (!resolved) return { status: 'missing' }
@@ -550,6 +649,18 @@ export async function stageProject(
 
 export type KicadCheckResult =
   | { status: 'ok'; version: string }
+  | { status: 'missing'; problem?: string }
+  | { status: 'failed'; version: string; message: string }
+
+export type KicadDrcResult =
+  | {
+      status: 'ok'
+      version: string
+      violations: ErcViolation[]
+      unconnected: ErcViolation[]
+      /** Null when no schematic sits beside the board. */
+      parity: ErcViolation[] | null
+    }
   | { status: 'missing'; problem?: string }
   | { status: 'failed'; version: string; message: string }
 

@@ -1,0 +1,419 @@
+/**
+ * Edits to a `.kicad_pcb`, applied as minimal text edits like KiCad would write them (ADR 0054,
+ * MVP-3): moving, rotating and flipping footprints (pad and text angles are absolute in the
+ * file, footprint children are local), footprint fields, deleting items, a rectangular board
+ * outline, and the changes "update from schematic" computes (new footprints, values, pad nets).
+ */
+import { parseKicadBoard, type KicadBoard, type PcbFootprint } from './kicad-pcb'
+import type { Point } from './kicad-schematic'
+import {
+  applyEdits,
+  atom,
+  deletionRange,
+  formatNumber,
+  lineIndent,
+  list,
+  lists,
+  quote,
+  type SList,
+  type SNode,
+  type TextEdit,
+} from './sexpr'
+
+export interface BoardUpdatePlan {
+  /** Footprint nodes ready to insert (depth-0 text, children one tab in). */
+  add: string[]
+  fields: Array<{ uuid: string; field: string; value: string }>
+  /** Pad nets to set; `net: null` clears the pad's net. */
+  padNets: Array<{ uuid: string; pad: string; net: string | null }>
+}
+
+export type BoardEditOp =
+  | { op: 'move_footprint'; uuids: string[]; dx: number; dy: number }
+  | { op: 'rotate_footprint'; uuid: string; degrees?: number }
+  | { op: 'flip_footprint'; uuid: string }
+  | { op: 'set_footprint_field'; uuid: string; field: string; value: string }
+  | { op: 'delete_board_items'; uuids: string[] }
+  | { op: 'add_board_outline'; x: number; y: number; width: number; height: number }
+  | { op: 'update_board'; plan: BoardUpdatePlan }
+
+export class BoardEditError extends Error {}
+
+const newUuid = (): string => globalThis.crypto.randomUUID()
+
+export function applyBoardEdits(text: string, ops: BoardEditOp[]): string {
+  let current = text
+  for (const op of ops) {
+    const board = parseKicadBoard(current)
+    current = applyEdits(current, boardEditsFor(current, board, op))
+  }
+  return current
+}
+
+function requireFootprint(board: KicadBoard, uuid: string): PcbFootprint {
+  const footprint = board.footprints.find((candidate) => candidate.uuid === uuid)
+  if (!footprint) throw new BoardEditError(`找不到封装 ${uuid}`)
+  return footprint
+}
+
+function boardEditsFor(text: string, board: KicadBoard, op: BoardEditOp): TextEdit[] {
+  switch (op.op) {
+    case 'move_footprint':
+      return op.uuids.flatMap((uuid) => {
+        const footprint = requireFootprint(board, uuid)
+        if (footprint.locked) throw new BoardEditError(`${footprint.reference} 已锁定，不能移动`)
+        return setAt(text, list(footprint.node, 'at')!, {
+          x: footprint.at.x + op.dx,
+          y: footprint.at.y + op.dy,
+        })
+      })
+    case 'rotate_footprint':
+      return rotateFootprint(text, requireFootprint(board, op.uuid), op.degrees ?? 90)
+    case 'flip_footprint':
+      return flipFootprint(text, requireFootprint(board, op.uuid))
+    case 'set_footprint_field':
+      return setFootprintField(text, requireFootprint(board, op.uuid), op.field, op.value)
+    case 'delete_board_items':
+      return deleteItems(text, board, op.uuids)
+    case 'add_board_outline':
+      return addOutline(text, board, op)
+    case 'update_board':
+      return updateBoard(text, board, op.plan)
+  }
+}
+
+// ---------- placement ----------
+
+/** Footprint orientation as KiCad writes it: (-180, 180]. */
+function normalizeFootprintAngle(angle: number): number {
+  let value = ((angle % 360) + 360) % 360
+  if (value > 180) value -= 360
+  return Math.round(value * 1000) / 1000
+}
+
+/** Pad and text orientation: [0, 360). */
+function normalizeAngle(angle: number): number {
+  return Math.round((((angle % 360) + 360) % 360) * 1000) / 1000
+}
+
+function setAt(text: string, at: SList, point: Point, angle?: number): TextEdit[] {
+  const edits: TextEdit[] = []
+  const x = atom(at, 1)
+  const y = atom(at, 2)
+  if (x) edits.push({ start: x.start, end: x.end, text: formatNumber(point.x) })
+  if (y) edits.push({ start: y.start, end: y.end, text: formatNumber(point.y) })
+  if (angle !== undefined) edits.push(...setAngle(at, angle))
+  return edits
+}
+
+/** Replaces or appends the third value of an `(at x y [angle])`; 0 is written as omitted. */
+function setAngle(at: SList, angle: number): TextEdit[] {
+  const current = atom(at, 3)
+  if (current) return [{ start: current.start, end: current.end, text: formatNumber(angle) }]
+  if (angle === 0) return []
+  const y = atom(at, 2)!
+  return [{ start: y.end, end: y.end, text: ` ${formatNumber(angle)}` }]
+}
+
+/** Pads and footprint texts store absolute angles: they turn with the footprint. */
+function angledChildren(footprint: PcbFootprint): SList[] {
+  return lists(footprint.node).filter(
+    (child) => child.head === 'pad' || child.head === 'property' || child.head === 'fp_text',
+  )
+}
+
+function rotateFootprint(text: string, footprint: PcbFootprint, degrees: number): TextEdit[] {
+  const at = list(footprint.node, 'at')!
+  const edits = setAngle(at, normalizeFootprintAngle(footprint.angle + degrees))
+  for (const child of angledChildren(footprint)) {
+    const childAt = list(child, 'at')
+    if (!childAt) continue
+    const angle = Number(atom(childAt, 3)?.value ?? 0)
+    edits.push(...setAngle(childAt, normalizeAngle(angle + degrees)))
+  }
+  return edits
+}
+
+const FLIP_LAYER = (name: string): string =>
+  name.startsWith('F.') ? `B.${name.slice(2)}` : name.startsWith('B.') ? `F.${name.slice(2)}` : name
+
+/**
+ * KiCad's top/bottom flip (FOOTPRINT::Flip): the footprint keeps its position, its orientation
+ * is negated, local Y coordinates and absolute child angles are negated, F./B. layers swap and
+ * texts become mirrored.
+ */
+function flipFootprint(text: string, footprint: PcbFootprint): TextEdit[] {
+  const edits: TextEdit[] = []
+  const at = list(footprint.node, 'at')!
+  edits.push(...setAngle(at, normalizeFootprintAngle(-footprint.angle)))
+  const negate = (value: string | undefined): string => formatNumber(-Number(value ?? 0))
+  const walk = (node: SList, inText: boolean): void => {
+    for (const child of node.items) {
+      if (child.kind !== 'list') continue
+      if (child === at) continue
+      switch (child.head) {
+        case 'at': {
+          const y = atom(child, 2)
+          if (y) edits.push({ start: y.start, end: y.end, text: negate(y.value) })
+          const angle = atom(child, 3)
+          if (angle)
+            edits.push({
+              start: angle.start,
+              end: angle.end,
+              text: formatNumber(normalizeAngle(-Number(angle.value))),
+            })
+          continue
+        }
+        case 'start':
+        case 'end':
+        case 'center':
+        case 'mid':
+        case 'xy': {
+          const y = atom(child, 2)
+          if (y) edits.push({ start: y.start, end: y.end, text: negate(y.value) })
+          continue
+        }
+        case 'layer':
+        case 'layers':
+          for (const item of child.items.slice(1)) {
+            if (item.kind === 'atom' && item.value !== FLIP_LAYER(item.value)) {
+              edits.push({ start: item.start, end: item.end, text: quote(FLIP_LAYER(item.value)) })
+            }
+          }
+          continue
+        case 'model':
+          continue
+        case 'effects':
+          if (inText) edits.push(...toggleMirror(text, child))
+          continue
+        default:
+          walk(child, inText || child.head === 'property' || child.head === 'fp_text')
+      }
+    }
+  }
+  walk(footprint.node, false)
+  return edits
+}
+
+function toggleMirror(text: string, effects: SList): TextEdit[] {
+  const justify = list(effects, 'justify')
+  if (!justify) {
+    const last = effects.items[effects.items.length - 1]
+    return [
+      { start: last.end, end: last.end, text: `\n${lineIndent(text, last.start)}(justify mirror)` },
+    ]
+  }
+  const mirror = justify.items.find((item) => item.kind === 'atom' && item.value === 'mirror')
+  if (mirror) {
+    if (justify.items.length === 2) return [deletionRange(text, justify)]
+    let start = mirror.start
+    while (start > 0 && text[start - 1] === ' ') start -= 1
+    return [{ start, end: mirror.end, text: '' }]
+  }
+  const last = justify.items[justify.items.length - 1]
+  return [{ start: last.end, end: last.end, text: ' mirror' }]
+}
+
+// ---------- fields, delete, outline ----------
+
+function setFootprintField(
+  text: string,
+  footprint: PcbFootprint,
+  field: string,
+  value: string,
+): TextEdit[] {
+  if (value.length > 4096 || /[\n\r]/.test(value)) throw new BoardEditError('字段内容不合法')
+  const property = lists(footprint.node, 'property').find((node) => atom(node, 1)?.value === field)
+  const legacyKind = field === 'Reference' ? 'reference' : field === 'Value' ? 'value' : ''
+  const legacy = legacyKind
+    ? lists(footprint.node, 'fp_text').find((node) => atom(node, 1)?.value === legacyKind)
+    : undefined
+  const target = property ?? legacy
+  const valueAtom = atom(target, 2)
+  if (valueAtom) return [{ start: valueAtom.start, end: valueAtom.end, text: quote(value) }]
+  if (legacyKind || !/^[^\n"]{1,64}$/.test(field)) {
+    throw new BoardEditError(`封装 ${footprint.reference} 没有字段 ${field}`)
+  }
+  // Symbol fields KiCad copies onto footprints become hidden Fab-layer properties.
+  const last = lists(footprint.node, 'property').at(-1) ?? list(footprint.node, 'at')!
+  const indent = lineIndent(text, last.start)
+  const node = [
+    `(property ${quote(field)} ${quote(value)}`,
+    `\t(at 0 0 ${formatNumber(footprint.angle)})`,
+    `\t(layer ${quote(footprint.layer === 'B.Cu' ? 'B.Fab' : 'F.Fab')})`,
+    '\t(hide yes)',
+    `\t(uuid ${quote(newUuid())})`,
+    '\t(effects\n\t\t(font\n\t\t\t(size 1.27 1.27)\n\t\t\t(thickness 0.15)\n\t\t)\n\t)',
+    ')',
+  ]
+    .map((line, index) =>
+      index === 0
+        ? line
+        : line
+            .split('\n')
+            .map((part) => indent + part)
+            .join('\n'),
+    )
+    .join('\n')
+  return [{ start: last.end, end: last.end, text: `\n${indent}${node}` }]
+}
+
+function deleteItems(text: string, board: KicadBoard, uuids: string[]): TextEdit[] {
+  const nodes = new Map<string, SList>()
+  for (const item of [
+    ...board.footprints,
+    ...board.tracks,
+    ...board.vias,
+    ...board.zones,
+    ...board.graphics,
+  ]) {
+    if (item.uuid) nodes.set(item.uuid, item.node)
+  }
+  return [...new Set(uuids)].map((uuid) => {
+    const node = nodes.get(uuid)
+    if (!node) throw new BoardEditError(`找不到要删除的对象 ${uuid}`)
+    return deletionRange(text, node)
+  })
+}
+
+/** Where top-level items go: before `(embedded_fonts`, or before the closing paren. */
+function topLevelInsertion(text: string, board: KicadBoard): number {
+  const anchor = list(board.root, 'embedded_fonts')
+  let at = anchor ? anchor.start : board.root.end - 1
+  while (at > 0 && text[at - 1] !== '\n') at -= 1
+  return at
+}
+
+const indentBlock = (node: string, indent: string): string =>
+  node
+    .split('\n')
+    .map((line) => indent + line)
+    .join('\n')
+
+function addOutline(
+  text: string,
+  board: KicadBoard,
+  op: { x: number; y: number; width: number; height: number },
+): TextEdit[] {
+  if (!(op.width > 0 && op.height > 0) || op.width > 2000 || op.height > 2000) {
+    throw new BoardEditError('板框尺寸应在 0–2000 mm 之间')
+  }
+  const corners = [
+    { x: op.x, y: op.y },
+    { x: op.x + op.width, y: op.y },
+    { x: op.x + op.width, y: op.y + op.height },
+    { x: op.x, y: op.y + op.height },
+  ]
+  const lines = corners.map((start, index) => {
+    const end = corners[(index + 1) % 4]
+    return [
+      '(gr_line',
+      `\t(start ${formatNumber(start.x)} ${formatNumber(start.y)})`,
+      `\t(end ${formatNumber(end.x)} ${formatNumber(end.y)})`,
+      '\t(stroke\n\t\t(width 0.05)\n\t\t(type default)\n\t)',
+      '\t(layer "Edge.Cuts")',
+      `\t(uuid ${quote(newUuid())})`,
+      ')',
+    ].join('\n')
+  })
+  const at = topLevelInsertion(text, board)
+  return [
+    { start: at, end: at, text: lines.map((line) => `${indentBlock(line, '\t')}\n`).join('') },
+  ]
+}
+
+// ---------- update from schematic ----------
+
+function updateBoard(text: string, board: KicadBoard, plan: BoardUpdatePlan): TextEdit[] {
+  if (!board.namedNets && plan.padNets.length) {
+    throw new BoardEditError(
+      '这块电路板是 KiCad 9 及更早的格式，请先在 KiCad 10 中打开保存一次再更新',
+    )
+  }
+  const edits: TextEdit[] = []
+  for (const field of plan.fields) {
+    edits.push(
+      ...setFootprintField(text, requireFootprint(board, field.uuid), field.field, field.value),
+    )
+  }
+  for (const change of plan.padNets) {
+    const footprint = requireFootprint(board, change.uuid)
+    for (const pad of footprint.pads.filter((candidate) => candidate.number === change.pad)) {
+      const net = list(pad.node, 'net')
+      if (change.net === null) {
+        if (net) edits.push(deletionRange(text, net))
+        continue
+      }
+      const node = `(net ${quote(change.net)})`
+      if (net) {
+        edits.push({ start: net.start, end: net.end, text: node })
+      } else {
+        const anchor: SNode =
+          list(pad.node, 'pintype') ??
+          list(pad.node, 'uuid') ??
+          pad.node.items[pad.node.items.length - 1]
+        edits.push({
+          start: anchor.start,
+          end: anchor.start,
+          text: `${node}\n${lineIndent(text, anchor.start)}`,
+        })
+      }
+    }
+  }
+  if (plan.add.length) {
+    const at = topLevelInsertion(text, board)
+    edits.push({
+      start: at,
+      end: at,
+      text: plan.add.map((node) => `${indentBlock(node, '\t')}\n`).join(''),
+    })
+  }
+  return edits
+}
+
+/** A blank two-layer KiCad 10 board (A4), with KiCad's default layer table and setup. */
+export function blankBoard(): string {
+  const layer = (ordinal: number, name: string, type: string, label?: string): string =>
+    `\t\t(${ordinal} ${quote(name)} ${type}${label ? ` ${quote(label)}` : ''})`
+  return [
+    '(kicad_pcb',
+    '\t(version 20260206)',
+    '\t(generator "pcbnew")',
+    '\t(generator_version "10.0")',
+    '\t(general',
+    '\t\t(thickness 1.6)',
+    '\t\t(legacy_teardrops no)',
+    '\t)',
+    '\t(paper "A4")',
+    '\t(layers',
+    layer(0, 'F.Cu', 'signal'),
+    layer(2, 'B.Cu', 'signal'),
+    layer(9, 'F.Adhes', 'user', 'F.Adhesive'),
+    layer(11, 'B.Adhes', 'user', 'B.Adhesive'),
+    layer(13, 'F.Paste', 'user'),
+    layer(15, 'B.Paste', 'user'),
+    layer(5, 'F.SilkS', 'user', 'F.Silkscreen'),
+    layer(7, 'B.SilkS', 'user', 'B.Silkscreen'),
+    layer(1, 'F.Mask', 'user'),
+    layer(3, 'B.Mask', 'user'),
+    layer(17, 'Dwgs.User', 'user', 'User.Drawings'),
+    layer(19, 'Cmts.User', 'user', 'User.Comments'),
+    layer(21, 'Eco1.User', 'user', 'User.Eco1'),
+    layer(23, 'Eco2.User', 'user', 'User.Eco2'),
+    layer(25, 'Edge.Cuts', 'user'),
+    layer(27, 'Margin', 'user'),
+    layer(31, 'F.CrtYd', 'user', 'F.Courtyard'),
+    layer(29, 'B.CrtYd', 'user', 'B.Courtyard'),
+    layer(35, 'F.Fab', 'user'),
+    layer(33, 'B.Fab', 'user'),
+    '\t)',
+    '\t(setup',
+    '\t\t(pad_to_mask_clearance 0)',
+    '\t\t(allow_soldermask_bridges_in_footprints no)',
+    '\t\t(tenting front back)',
+    '\t)',
+    '\t(embedded_fonts no)',
+    ')',
+    '',
+  ].join('\n')
+}

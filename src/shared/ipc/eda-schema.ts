@@ -38,6 +38,40 @@ export const schematicEditOpSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('add_no_connect'), at: point }).strict(),
   z
     .object({
+      op: z.literal('move_footprint'),
+      uuids: z.array(uuid).min(1).max(500),
+      dx: coordinate,
+      dy: coordinate,
+    })
+    .strict(),
+  z
+    .object({
+      op: z.literal('rotate_footprint'),
+      uuid,
+      degrees: z.number().finite().min(-360).max(360).optional(),
+    })
+    .strict(),
+  z.object({ op: z.literal('flip_footprint'), uuid }).strict(),
+  z
+    .object({
+      op: z.literal('set_footprint_field'),
+      uuid,
+      field: z.string().min(1).max(64),
+      value: z.string().max(4096),
+    })
+    .strict(),
+  z.object({ op: z.literal('delete_board_items'), uuids: z.array(uuid).min(1).max(500) }).strict(),
+  z
+    .object({
+      op: z.literal('add_board_outline'),
+      x: coordinate,
+      y: coordinate,
+      width: z.number().finite().positive().max(2000),
+      height: z.number().finite().positive().max(2000),
+    })
+    .strict(),
+  z
+    .object({
       op: z.literal('set_field'),
       uuid,
       field: z.string().min(1).max(64),

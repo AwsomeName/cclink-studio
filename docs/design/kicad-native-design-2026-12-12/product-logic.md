@@ -1,7 +1,7 @@
 # 在 Studio 里设计电路：KiCad 作后台引擎（产品逻辑）
 
 > 文档日期：2026-12-12
-> 状态：2026-12-12 用户确认按 MVP-1 开工；MVP-1（原理图审阅与微调）、MVP-2（元件库、放器件、连线、标签、新建原理图）已实现并通过真实应用验收，见 [kicad-schematic-editor.md](../../features/kicad-schematic-editor.md)。P5 本期并入工程页与编辑器检查栏，未单独成页。
+> 状态：2026-12-12 用户确认按 MVP-1 开工；MVP-1（原理图审阅与微调）、MVP-2（元件库、放器件、连线、标签、新建原理图）已实现并通过真实应用验收，见 [kicad-schematic-editor.md](../../features/kicad-schematic-editor.md)；MVP-3（电路板摆放、从原理图更新、DRC 与原理图一致性检查）已实现并通过真实应用验收，见 [kicad-board-editor.md](../../features/kicad-board-editor.md)。P5 本期并入工程页与编辑器检查栏，未单独成页。
 > 原则来源：2026-12-12 用户拍板，见 [ADR 0054](../../decisions/0054-kicad-as-engine-studio-owns-windows.md)
 > 效果图：[mockup.html](mockup.html)
 > 相关现状：[kicad-view-export.md](../../features/kicad-view-export.md)（只读查看 + 生产导出，已验收）

@@ -2,7 +2,7 @@
 
 ## 用户验收动作
 
-1. 在 Studio 打开含 KiCad 工程的本地工作区，在文件树点 `.kicad_pcb`：看到整块板子（板框、铜层、丝印），
+1. （2026-12-13 起 `.kicad_pcb` 在 Studio 电路板编辑器中打开，见 [kicad-board-editor.md](kicad-board-editor.md)；本页的出图作为 Studio 读不了时的回退。）在 Studio 打开含 KiCad 工程的本地工作区，在文件树点 `.kicad_pcb`：看到整块板子（板框、铜层、丝印），
    工具栏写明“由 KiCad x.y.z 出图”。
 2. 在“显示”里选单层（列表用设计者自己的层名，如 `top_layer（F.Cu）`），只看这一层；选回“板子总览”。
    滚轮/触控板缩放、拖动平移、`+` `-` `0` 和方向键可用。

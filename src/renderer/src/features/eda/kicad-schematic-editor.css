@@ -611,3 +611,38 @@
   padding: 5px 10px;
   cursor: pointer;
 }
+
+.pcb-canvas {
+  background: #001023;
+}
+
+.pcb-input {
+  width: 56px;
+  background: #23272c;
+  border: 1px solid #5b4c22;
+  border-radius: 4px;
+  color: inherit;
+  padding: 2px 6px;
+  font:
+    12px ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+}
+
+.pcb-layer {
+  display: flex !important;
+  justify-content: flex-start !important;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px !important;
+  opacity: 1 !important;
+  margin: 3px 0 !important;
+}
+
+.pcb-layer i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}

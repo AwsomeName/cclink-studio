@@ -22,6 +22,8 @@ export const edaApi: EdaApiContract = {
   searchSymbols: (path, query) => invokeIpcContract(edaIpc.searchSymbols, path, query),
   getLibrarySymbol: (path, libId) => invokeIpcContract(edaIpc.getLibrarySymbol, path, libId),
   createSchematic: (path) => invokeIpcContract(edaIpc.createSchematic, path),
+  drcBoard: (path) => invokeIpcContract(edaIpc.drcBoard, path),
+  updateBoardFromSchematic: (path) => invokeIpcContract(edaIpc.updateBoardFromSchematic, path),
   onSchematicChanged: (callback) => {
     const handler = (_event: Electron.IpcRendererEvent, value: unknown): void => {
       const parsed = parseSchematicChangedEvent(value)

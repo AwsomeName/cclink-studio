@@ -5,6 +5,10 @@
 import { dirname, isAbsolute } from 'node:path'
 import { computeConnectivity, displayReference } from '../../../../shared/eda/kicad-connectivity'
 import { parseKicadSchematic, type SchSymbol } from '../../../../shared/eda/kicad-schematic'
+import { boardBounds, parseKicadBoard, type PcbFootprint } from '../../../../shared/eda/kicad-pcb'
+import { computeBoardConnectivity } from '../../../../shared/eda/kicad-pcb-connectivity'
+import type { BoardEditOp } from '../../../../shared/eda/kicad-pcb-edit'
+import { footprintToBoard } from '../../../../shared/eda/kicad-pcb-geometry'
 import { unescapeKicad } from '../../../../shared/eda/kicad-schematic-render'
 import type { SchematicEditOp } from '../../../../shared/eda/kicad-schematic-edit'
 import type { FileAccessContext } from '../../../fs/file-service'
@@ -132,6 +136,85 @@ const EDA_TOOL_DEFINITIONS: ToolDefinition[] = [
     annotations: { readOnlyHint: false, destructiveHint: false },
   },
   {
+    name: 'board_read',
+    description:
+      '读取 KiCad 电路板（.kicad_pcb）的结构化事实：板框范围、每个封装的位号、值、封装名、所在面、位置与角度、尺寸、每个焊盘的网络和坐标，以及还没连上的飞线（哪两个焊盘之间缺连接）。读取的是 Studio 中正在打开的版本（含未保存的改动）。坐标单位 mm，Y 轴向下。只读。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        filePath: { type: 'string', description: '.kicad_pcb 的绝对路径，必须在当前项目内。' },
+      },
+      required: ['filePath'],
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false },
+  },
+  {
+    name: 'board_edit',
+    description:
+      '修改 KiCad 电路板的摆放：移动封装（move，dx/dy 毫米，或 x/y 给出目标位置）、旋转 90°（rotate）、换面（flip）、改位号或值（set_field）、删除封装（delete）、加矩形板框（add_outline，x/y 左上角，width/height 毫米）。封装用 ref（如 R1）或 uuid 指定。改动进入 Studio 中打开的同一块电路板并高亮，供用户审阅；不会写盘，由用户按 ⌘S 保存（保存前 KiCad 会校验）。不能走线、铺铜。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        filePath: { type: 'string', description: '.kicad_pcb 的绝对路径。' },
+        edits: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              op: {
+                type: 'string',
+                enum: ['move', 'rotate', 'flip', 'set_field', 'delete', 'add_outline'],
+              },
+              ref: { type: 'string' },
+              uuid: { type: 'string' },
+              dx: { type: 'number' },
+              dy: { type: 'number' },
+              x: { type: 'number' },
+              y: { type: 'number' },
+              degrees: { type: 'number', description: 'rotate：角度，默认 90。' },
+              field: { type: 'string', description: 'set_field：Reference 或 Value。' },
+              value: { type: 'string' },
+              width: { type: 'number' },
+              height: { type: 'number' },
+            },
+            required: ['op'],
+          },
+        },
+      },
+      required: ['filePath', 'edits'],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
+  {
+    name: 'board_update_from_schematic',
+    description:
+      '按同名原理图（已保存的版本）更新电路板：从封装库加上缺少的封装（放在板框下方，待摆放）、更新位号和值、给每个焊盘设置网络。改动高亮供用户审阅，不写盘。原理图需先保存；需要本机 KiCad 在后台生成网表。返回新增、更新和需要用户处理的问题。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        filePath: { type: 'string', description: '.kicad_pcb 的绝对路径。' },
+      },
+      required: ['filePath'],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
+  {
+    name: 'board_create',
+    description:
+      '在项目里新建一块空白 KiCad 电路板（双层）并在 Studio 中打开；文件已存在时拒绝。通常与根原理图同名（如 ring.kicad_pcb），之后用 board_edit 加板框、board_update_from_schematic 导入封装。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        filePath: {
+          type: 'string',
+          description: '新 .kicad_pcb 的绝对路径，必须在当前项目内且不存在。',
+        },
+      },
+      required: ['filePath'],
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
+  {
     name: 'workbench_open_file',
     description:
       '在 Studio 工作台打开一个文件给用户看（原理图、电路板、文档、图片等都在 Studio 自己的标签页中显示）。不要让用户去外部程序（如 KiCad）打开文件，改用此工具。',
@@ -205,7 +288,38 @@ export class EdaToolModule implements ToolModule {
         if (!query.trim()) throw new Error('query 不能为空')
         return { results: await this.libraries.search(dirname(safe), query, 40) }
       }
+      case 'board_read': {
+        const snapshot = await this.documents.attach(filePath, access)
+        return describeBoard(snapshot.text, snapshot.dirty)
+      }
+      case 'board_edit': {
+        const snapshot = await this.documents.attach(filePath, access)
+        const ops = translateBoardEdits(snapshot.text, params.edits)
+        const outcome = this.documents.edit(snapshot.path, ops, 'agent')
+        this.requestOpen(snapshot.path)
+        return {
+          applied: ops.length,
+          changed: outcome.changed,
+          saved: false,
+          note: '改动已在 Studio 电路板中高亮，等待用户审阅；用户按 ⌘S 保存。',
+        }
+      }
+      case 'board_update_from_schematic': {
+        const snapshot = await this.documents.attach(filePath, access)
+        const result = await this.documents.updateBoardFromSchematic(snapshot.path, 'agent')
+        this.requestOpen(snapshot.path)
+        return { ...result.summary, saved: false }
+      }
+      case 'board_create': {
+        if (!filePath.toLowerCase().endsWith('.kicad_pcb'))
+          throw new Error('board_create 只新建 .kicad_pcb')
+        const snapshot = await this.documents.create(filePath, access)
+        this.requestOpen(snapshot.path)
+        return { created: snapshot.path }
+      }
       case 'schematic_create': {
+        if (!filePath.toLowerCase().endsWith('.kicad_sch'))
+          throw new Error('schematic_create 只新建 .kicad_sch')
         const snapshot = await this.documents.create(filePath, access)
         this.requestOpen(snapshot.path)
         return { created: snapshot.path }
@@ -417,4 +531,119 @@ export function translateEdits(text: string, raw: unknown): SchematicEditOp[] {
     }
   }
   return ops
+}
+
+function describeBoard(text: string, unsaved: boolean): unknown {
+  const board = parseKicadBoard(text)
+  const connectivity = computeBoardConnectivity(board)
+  return {
+    unsaved,
+    units: 'mm（Y 轴向下）',
+    outline: boardBounds(board),
+    layers: board.layers.filter((layer) => layer.name.endsWith('.Cu')).map((layer) => layer.name),
+    footprintCount: board.footprints.length,
+    footprints: board.footprints.slice(0, MAX_SYMBOLS).map((footprint) => {
+      const size = footprintExtent(footprint)
+      return {
+        uuid: footprint.uuid,
+        ref: footprint.reference,
+        value: footprint.value,
+        footprint: footprint.libId,
+        side: footprint.layer === 'B.Cu' ? 'bottom' : 'top',
+        at: footprint.at,
+        angle: footprint.angle,
+        size,
+        pads: footprint.pads
+          .filter((pad) => pad.number)
+          .map((pad) => ({
+            number: pad.number,
+            net: pad.net || null,
+            at: footprintToBoard(footprint, pad.at),
+          })),
+      }
+    }),
+    tracks: board.tracks.length,
+    ratsnest: connectivity.ratsnest.slice(0, 500).map((line) => ({
+      net: line.net,
+      from: line.fromPad,
+      to: line.toPad,
+    })),
+    ratsnestCount: connectivity.ratsnest.length,
+  }
+}
+
+function footprintExtent(footprint: PcbFootprint): { width: number; height: number } {
+  const points = footprint.pads.map((pad) => pad.at)
+  for (const graphic of footprint.graphics) {
+    if (graphic.layer.endsWith('CrtYd')) points.push(...graphic.points)
+  }
+  if (!points.length) return { width: 0, height: 0 }
+  const xs = points.map((point) => point.x)
+  const ys = points.map((point) => point.y)
+  return {
+    width: Math.round((Math.max(...xs) - Math.min(...xs)) * 100) / 100,
+    height: Math.round((Math.max(...ys) - Math.min(...ys)) * 100) / 100,
+  }
+}
+
+export function translateBoardEdits(text: string, raw: unknown): BoardEditOp[] {
+  if (!Array.isArray(raw) || raw.length === 0) throw new Error('edits 不能为空')
+  if (raw.length > 200) throw new Error('一次最多 200 条修改')
+  const board = parseKicadBoard(text)
+  const target = (edit: Record<string, unknown>): PcbFootprint => {
+    const found =
+      typeof edit.uuid === 'string' && edit.uuid
+        ? board.footprints.find((footprint) => footprint.uuid === edit.uuid)
+        : board.footprints.find(
+            (footprint) => footprint.reference === String(edit.ref ?? '').trim(),
+          )
+    if (!found) throw new Error(`电路板上没有封装 ${String(edit.ref ?? edit.uuid ?? '')}`)
+    return found
+  }
+  const number = (value: unknown, name: string): number => {
+    const parsed = Number(value)
+    if (!Number.isFinite(parsed) || Math.abs(parsed) > 100_000)
+      throw new Error(`${name} 必须是 mm 数值`)
+    return parsed
+  }
+  return raw.map((value): BoardEditOp => {
+    if (typeof value !== 'object' || value === null) throw new Error('每条修改必须是对象')
+    const edit = value as Record<string, unknown>
+    switch (edit.op) {
+      case 'move': {
+        const footprint = target(edit)
+        const dx =
+          edit.x !== undefined ? number(edit.x, 'x') - footprint.at.x : number(edit.dx ?? 0, 'dx')
+        const dy =
+          edit.y !== undefined ? number(edit.y, 'y') - footprint.at.y : number(edit.dy ?? 0, 'dy')
+        return { op: 'move_footprint', uuids: [footprint.uuid], dx, dy }
+      }
+      case 'rotate':
+        return {
+          op: 'rotate_footprint',
+          uuid: target(edit).uuid,
+          ...(edit.degrees !== undefined ? { degrees: number(edit.degrees, 'degrees') } : {}),
+        }
+      case 'flip':
+        return { op: 'flip_footprint', uuid: target(edit).uuid }
+      case 'set_field': {
+        const field = edit.field === 'Reference' || edit.field === 'Value' ? edit.field : null
+        if (!field || typeof edit.value !== 'string')
+          throw new Error('set_field 需要 field（Reference/Value）和 value')
+        return { op: 'set_footprint_field', uuid: target(edit).uuid, field, value: edit.value }
+      }
+      case 'delete':
+        return { op: 'delete_board_items', uuids: [target(edit).uuid] }
+      case 'add_outline':
+        return {
+          op: 'add_board_outline',
+          x: number(edit.x ?? 100, 'x'),
+          y: number(edit.y ?? 80, 'y'),
+          width: number(edit.width, 'width'),
+          height: number(edit.height, 'height'),
+        }
+      default:
+        throw new Error(`不支持的修改：${String(edit.op)}`)
+    }
+  })
 }

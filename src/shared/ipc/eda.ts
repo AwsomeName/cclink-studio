@@ -1,3 +1,4 @@
+import type { BoardEditOp } from '../eda/kicad-pcb-edit'
 import type { PlaceSymbolOp } from '../eda/kicad-schematic-create'
 import type { SchematicEditOp } from '../eda/kicad-schematic-edit'
 import { defineIpcCall } from './contract'
@@ -11,6 +12,8 @@ export type { SchematicEditOp }
 export type SchematicRequestOp =
   | Exclude<SchematicEditOp, PlaceSymbolOp>
   | Omit<PlaceSymbolOp, 'symbolText'>
+  /** Board operations; "update from schematic" has its own call. */
+  | Exclude<BoardEditOp, { op: 'update_board' }>
 
 /** A symbol found in the project's or KiCad's own libraries. */
 export interface SymbolLibraryEntry {
@@ -63,6 +66,26 @@ export type SchematicSaveResult =
   /** KiCad could not read the edited file; nothing was written. */
   | { status: 'invalid'; message: string; snapshot: SchematicDocumentSnapshot }
 
+export type SchematicDrcResult =
+  | {
+      status: 'ok'
+      kicadVersion: string
+      violations: ErcViolation[]
+      unconnected: ErcViolation[]
+      /** Board vs schematic findings; null when no schematic sits beside the board. */
+      parity: ErcViolation[] | null
+      revision: number
+    }
+  | { status: 'missing'; problem?: string }
+  | { status: 'failed'; kicadVersion: string; message: string }
+
+export interface BoardUpdateSummary {
+  added: string[]
+  updated: string[]
+  netChanges: number
+  issues: string[]
+}
+
 export type SchematicErcResult =
   | { status: 'ok'; kicadVersion: string; violations: ErcViolation[]; revision: number }
   | { status: 'missing'; problem?: string }
@@ -97,8 +120,14 @@ export interface EdaApiContract {
     schematicPath: string,
     libId: string,
   ) => Promise<{ entry: SymbolLibraryEntry; text: string }>
-  /** Writes a blank schematic at `path` (must not exist) and opens it. */
+  /** Writes a blank schematic or board at `path` (must not exist) and opens it. */
   createSchematic: (path: string) => Promise<SchematicDocumentSnapshot>
+  /** KiCad DRC of an open board (unsaved edits included), with schematic parity. */
+  drcBoard: (path: string) => Promise<SchematicDrcResult>
+  /** Adds missing footprints, updates values and pad nets from the saved schematic. */
+  updateBoardFromSchematic: (
+    path: string,
+  ) => Promise<{ snapshot: SchematicDocumentSnapshot; summary: BoardUpdateSummary }>
   onSchematicChanged: (callback: (event: { path: string; revision: number }) => void) => () => void
   /** The Agent asked Studio to show a file in the workbench. */
   onOpenFileRequest: (callback: (path: string) => void) => () => void
@@ -124,6 +153,11 @@ export const edaIpc = {
     'eda:getLibrarySymbol',
   ),
   createSchematic: defineIpcCall<[string], SchematicDocumentSnapshot>('eda:createSchematic'),
+  drcBoard: defineIpcCall<[string], SchematicDrcResult>('eda:drcBoard'),
+  updateBoardFromSchematic: defineIpcCall<
+    [string],
+    { snapshot: SchematicDocumentSnapshot; summary: BoardUpdateSummary }
+  >('eda:updateBoardFromSchematic'),
 } as const
 
 export const edaIpcEvents = {

@@ -49,3 +49,35 @@ export function diffSchematics(
   for (const uuid of old.keys()) if (!next.has(uuid)) diff.removed.push(uuid)
   return diff
 }
+
+/** The same comparison for boards: footprints, tracks, vias, zones and board graphics. */
+export function diffBoards(
+  before: import('./kicad-pcb').KicadBoard,
+  beforeText: string,
+  after: import('./kicad-pcb').KicadBoard,
+  afterText: string,
+): SchematicDiff {
+  const map = (board: import('./kicad-pcb').KicadBoard, text: string): Map<string, string> => {
+    const result = new Map<string, string>()
+    for (const item of [
+      ...board.footprints,
+      ...board.tracks,
+      ...board.vias,
+      ...board.zones,
+      ...board.graphics,
+    ]) {
+      if (item.uuid) result.set(item.uuid, text.slice(item.node.start, item.node.end))
+    }
+    return result
+  }
+  const old = map(before, beforeText)
+  const next = map(after, afterText)
+  const diff: SchematicDiff = { added: [], modified: [], removed: [] }
+  for (const [uuid, text] of next) {
+    const previous = old.get(uuid)
+    if (previous === undefined) diff.added.push(uuid)
+    else if (previous !== text) diff.modified.push(uuid)
+  }
+  for (const uuid of old.keys()) if (!next.has(uuid)) diff.removed.push(uuid)
+  return diff
+}

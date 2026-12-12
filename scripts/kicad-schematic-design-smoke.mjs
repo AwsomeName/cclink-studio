@@ -157,7 +157,7 @@ try {
 
   // 1. Empty project → new schematic named after the project, opened in Studio.
   await page.locator('.file-tree-item.file').filter({ hasText: 'ring.kicad_pro' }).click()
-  const form = page.locator('.kicad-new-schematic')
+  const form = page.locator('.kicad-new-schematic').filter({ hasText: '新建原理图' })
   await form.waitFor({ timeout: 30_000 })
   assert.equal(await form.locator('input').inputValue(), 'ring')
   await form.getByRole('button', { name: '新建并打开' }).click()

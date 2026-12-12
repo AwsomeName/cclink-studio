@@ -33,10 +33,7 @@ export function KicadPreview({ result }: KicadPreviewProps): React.ReactElement 
           badgeTypeLabel="KiCad 工程"
         />
         <div className="altium-project-documents">
-          <p>
-            原理图在 Studio 中查看和编辑；电路板目前可查看和导出生产文件。KiCad
-            只在后台做检查、导出和保存校验。
-          </p>
+          <p>原理图和电路板都在 Studio 中查看和编辑；KiCad 只在后台做检查、导出和保存校验。</p>
           {result.documents.length === 0 && (
             <p>工程目录里还没有原理图或电路板。可以让 Agent 画原理图，画好后会在 Studio 中打开。</p>
           )}
@@ -44,9 +41,7 @@ export function KicadPreview({ result }: KicadPreviewProps): React.ReactElement 
             <div className="altium-project-document" key={entry.path}>
               <div>
                 <strong>{entry.name}</strong>
-                <span>
-                  {entry.documentKind === 'pcb' ? '电路板 · 查看与导出' : '原理图 · 可编辑'}
-                </span>
+                <span>{entry.documentKind === 'pcb' ? '电路板 · 可编辑' : '原理图 · 可编辑'}</span>
               </div>
               <button
                 type="button"
@@ -59,7 +54,7 @@ export function KicadPreview({ result }: KicadPreviewProps): React.ReactElement 
                   })
                 }
               >
-                {entry.documentKind === 'pcb' ? '查看' : '打开'}
+                打开
               </button>
             </div>
           ))}
@@ -70,6 +65,19 @@ export function KicadPreview({ result }: KicadPreviewProps): React.ReactElement 
               openTab({
                 type: 'file-preview',
                 icon: '⌁',
+                title: path.slice(path.lastIndexOf('/') + 1),
+                filePath: path,
+              })
+            }
+          />
+          <NewSchematicForm
+            kind="board"
+            projectPath={result.path}
+            hasSchematic={result.documents.some((entry) => entry.documentKind === 'pcb')}
+            onCreated={(path) =>
+              openTab({
+                type: 'file-preview',
+                icon: '▧',
                 title: path.slice(path.lastIndexOf('/') + 1),
                 filePath: path,
               })
@@ -428,28 +436,33 @@ function KicadExportSummary({
 
 /** Creates a blank schematic beside the project file (named after the project when it is the first). */
 function NewSchematicForm({
+  kind = 'schematic',
   projectPath,
   hasSchematic,
   onCreated,
 }: {
+  kind?: 'schematic' | 'board'
   projectPath: string
   hasSchematic: boolean
   onCreated: (path: string) => void
 }): React.ReactElement {
   const dir = projectPath.slice(0, projectPath.lastIndexOf('/'))
   const base = projectPath.slice(projectPath.lastIndexOf('/') + 1).replace(/\.kicad_pro$/i, '')
-  const [name, setName] = useState(hasSchematic ? 'new_sheet' : base)
+  const extension = kind === 'board' ? '.kicad_pcb' : '.kicad_sch'
+  const [name, setName] = useState(
+    hasSchematic ? (kind === 'board' ? 'new_board' : 'new_sheet') : base,
+  )
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const create = async (): Promise<void> => {
-    const clean = name.trim().replace(/\.kicad_sch$/i, '')
+    const clean = name.trim().replace(/\.kicad_(sch|pcb)$/i, '')
     if (!clean || /[\\/:]/.test(clean)) {
       setError('文件名不能为空，也不能包含 / \\ :')
       return
     }
     setBusy(true)
     try {
-      const snapshot = await window.cclinkStudio.eda.createSchematic(`${dir}/${clean}.kicad_sch`)
+      const snapshot = await window.cclinkStudio.eda.createSchematic(`${dir}/${clean}${extension}`)
       setError(null)
       onCreated(snapshot.path)
     } catch (reason) {
@@ -466,13 +479,13 @@ function NewSchematicForm({
         void create()
       }}
     >
-      <span>新建原理图</span>
+      <span>{kind === 'board' ? '新建电路板' : '新建原理图'}</span>
       <input
         value={name}
         onChange={(event) => setName(event.target.value)}
-        aria-label="新原理图文件名"
+        aria-label={kind === 'board' ? '新电路板文件名' : '新原理图文件名'}
       />
-      <span className="muted">.kicad_sch</span>
+      <span className="muted">{extension}</span>
       <button type="submit" disabled={busy}>
         {busy ? '创建中…' : '新建并打开'}
       </button>
