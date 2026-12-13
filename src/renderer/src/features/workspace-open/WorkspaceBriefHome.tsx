@@ -1,3 +1,4 @@
+import { REMOTE_ERROR_CODE } from '@shared/remote-error'
 import {
   locateRemoteEntry,
   remoteDirectoryReader,
@@ -54,10 +55,20 @@ async function load(workspace: Ref): Promise<WorkspaceBriefSnapshot> {
     gitMode: 'remote-readonly',
     status: 'missing',
   }
+  // CCLink agents report a missing file as a generic file failure, so only there the text decides.
+  const code = result.remoteError?.code
+  const reason = result.remoteError?.message || result.error || ''
+  const missing =
+    code === REMOTE_ERROR_CODE.FILE_NOT_FOUND ||
+    ((!code || code === REMOTE_ERROR_CODE.FILE_FAILED) && /ENOENT|not.found|不存在/i.test(reason))
   if (!result.success || !result.file)
-    return /ENOENT|not.found|不存在/i.test(result.error ?? '')
+    return missing
       ? base
-      : { ...base, status: 'unavailable', error: '远程项目说明暂时无法读取' }
+      : {
+          ...base,
+          status: 'unavailable',
+          error: reason || '远程项目说明暂时无法读取',
+        }
   try {
     if (
       !result.file.complete ||

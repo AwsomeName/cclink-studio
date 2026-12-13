@@ -53,9 +53,17 @@ function filterAgentEvidence(text: string) {
     yamlIndent = null
     const isContinuation = pendingValue
     if (normalized) pendingValue = false
-    const emptyKey = normalized.replace(/\s*[|>][-+\d]*(?:\s+#.*)?$/, '')
-    const blockScalar = emptyKey !== normalized && /[:=：]$/.test(emptyKey)
-    if (normalized.includes('|') && !blockScalar) {
+    const yamlHeader = normalized.replace(/\s+#.*$/, '')
+    const emptyKey = yamlHeader.replace(/\s*[|>][-+\d]*$/, '')
+    if (
+      emptyKey !== normalized &&
+      /[:=：]$/.test(emptyKey) &&
+      containsBriefSecretText(emptyKey + 'sample')
+    ) {
+      yamlIndent = indent
+      continue
+    }
+    if (normalized.includes('|')) {
       const cells = normalized.split('|').map((cell) => cell.trim())
       if (sensitiveTable) continue
       if (cells.some((cell) => containsBriefSecretText(cell + '=sample'))) {
@@ -65,13 +73,12 @@ function filterAgentEvidence(text: string) {
         continue
       }
     } else sensitiveTable = false
-    if (!blockScalar && containsBriefSecretText(normalized)) continue
-    const keyOnly = /[:=：]$/.test(emptyKey)
-      ? containsBriefSecretText(emptyKey + 'sample')
-      : !/[:=：]/.test(emptyKey) && containsBriefSecretText(emptyKey + '=sample')
+    if (containsBriefSecretText(normalized)) continue
+    const keyOnly = /[:=：]$/.test(normalized)
+      ? containsBriefSecretText(normalized + 'sample')
+      : !/[:=：]/.test(normalized) && containsBriefSecretText(normalized + '=sample')
     if (keyOnly) {
-      if (blockScalar) yamlIndent = indent
-      else pendingValue = true
+      pendingValue = true
       continue
     }
     if (!isContinuation && !containsBriefSecretText(line)) kept.push(line)

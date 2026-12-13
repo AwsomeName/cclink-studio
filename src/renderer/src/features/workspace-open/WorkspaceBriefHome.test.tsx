@@ -190,6 +190,91 @@ it('keeps the draft and cancels switching when an empty tracked brief is decline
   expect(saveBrief).not.toHaveBeenCalled()
 })
 
+it('shows the inaccessible workspace reason and reloads to the missing brief state', async () => {
+  vi.stubGlobal('React', React)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const message = '远端工作空间路径不存在或不可访问'
+  const readFile = vi
+    .fn()
+    .mockResolvedValueOnce({
+      success: false,
+      remoteError: { code: 'REMOTE_WORKSPACE_NOT_FOUND', message },
+    })
+    .mockResolvedValueOnce({
+      success: false,
+      remoteError: { code: 'REMOTE_FILE_NOT_FOUND', message: '找不到说明' },
+    })
+  vi.stubGlobal('cclinkStudio', { remote: { readFile } })
+  const el = document.createElement('div')
+  const root = createRoot(el)
+  try {
+    await act(async () =>
+      root.render(
+        <WorkspaceBriefHome
+          workspace={{
+            kind: 'remote',
+            transport: 'codexhost',
+            endpointId: 'mac',
+            workspaceId: '/w',
+            path: '/w',
+          }}
+          name="远程项目"
+          electronics={false}
+        />,
+      ),
+    )
+    expect(el.textContent).toContain(message)
+    await act(async () =>
+      [...el.querySelectorAll('button')].find((b) => b.textContent === '重新加载')!.click(),
+    )
+    expect(readFile).toHaveBeenCalledTimes(2)
+    expect(el.textContent).not.toMatch(/重新加载|找不到说明|不可访问/)
+  } finally {
+    await act(async () => root.unmount())
+  }
+})
+
+it('treats a generic CCLink missing-file failure as an unwritten brief', async () => {
+  vi.stubGlobal('React', React)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const fail = (message: string) => ({
+    success: false,
+    error: message,
+    remoteError: { code: 'REMOTE_FILE_FAILED', message },
+  })
+  for (const [message, shown] of [
+    ["ENOENT: no such file or directory, open '/w/.cclink-studio/workspace-brief.json'", false],
+    ['文件不存在', false],
+    ['连接已断开', true],
+  ] as const) {
+    vi.stubGlobal('cclinkStudio', {
+      remote: { readFile: vi.fn().mockResolvedValue(fail(message)) },
+    })
+    const el = document.createElement('div')
+    const root = createRoot(el)
+    try {
+      await act(async () =>
+        root.render(
+          <WorkspaceBriefHome
+            workspace={{
+              kind: 'remote',
+              transport: 'cclink',
+              endpointId: 'mac',
+              workspaceId: '/w',
+              path: '/w',
+            }}
+            name="远程项目"
+            electronics={false}
+          />,
+        ),
+      )
+      expect(el.textContent!.includes('重新加载')).toBe(shown)
+    } finally {
+      await act(async () => root.unmount())
+    }
+  }
+})
+
 it('dispatches the registered new conversation command from the CodexHost home', async () => {
   vi.stubGlobal('React', React)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
