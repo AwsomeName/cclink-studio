@@ -8,7 +8,11 @@ import type { KicadEditOp, KicadDocumentService } from './kicad-document-service
 import type { KicadDocumentSnapshot } from '../../shared/ipc/eda'
 import { compactSnapshot, type SentDocumentState } from '../../shared/eda/kicad-snapshot-patch'
 
-const SENT_STATES = 4
+/**
+ * States kept per document: the one a view holds and the newest. Each is a whole text, so
+ * more would keep several copies of a large board alive.
+ */
+const SENT_STATES = 2
 
 export interface EdaIpcFiles {
   withAccess<T>(context: FileAccessContext, operation: () => T): T
