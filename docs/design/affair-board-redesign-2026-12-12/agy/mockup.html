@@ -1,0 +1,2377 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>CCLink Studio · 交办看板重设计效果图（ADR 0056）</title>
+<style>
+  :root {
+    color-scheme: dark;
+    /* Studio VSCode Dark Tokens (aligned with src/renderer/src/assets/main.css) */
+    --bg-outer: #111214;
+    --bg-titlebar: #2b2b2c;
+    --bg-sidebar: #222326;
+    --bg-workbench: #1e1e1e;
+    --bg-panel: #252526;
+    --bg-surface: #2a2c30;
+    --bg-surface-2: #31343a;
+    --bg-hover: #2f3238;
+    --bg-active: #37373d;
+    --bg-input: #34363a;
+    --bg-statusbar: #007acc;
+
+    --border-color: #3a3c42;
+    --border-subtle: #2c2e33;
+
+    --text-active: #f2f4f7;
+    --text-primary: #d4d7dc;
+    --text-secondary: #989fa8;
+    --text-muted: #6e7681;
+
+    --accent: #007acc;
+    --accent-hover: #1a8ad4;
+    --blue: #58a6ff;
+    --blue-bg: rgba(88, 166, 255, 0.13);
+    --blue-line: rgba(88, 166, 255, 0.4);
+
+    --green: #57c27c;
+    --green-bg: rgba(87, 194, 124, 0.13);
+    --green-line: rgba(87, 194, 124, 0.38);
+
+    --amber: #e5ad54;
+    --amber-bg: rgba(229, 173, 84, 0.13);
+    --amber-line: rgba(229, 173, 84, 0.42);
+
+    --red: #f06e76;
+    --red-bg: rgba(240, 110, 118, 0.14);
+    --red-line: rgba(240, 110, 118, 0.48);
+
+    --teal: #62b6a8;
+    --teal-bg: rgba(98, 182, 168, 0.12);
+    --teal-line: rgba(98, 182, 168, 0.35);
+
+    --font-ui: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Segoe UI', Roboto, sans-serif;
+    --font-mono: ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%; width: 100%; overflow: hidden;
+    background: var(--bg-outer); color: var(--text-primary);
+    font: 13px/1.5 var(--font-ui);
+    -webkit-font-smoothing: antialiased;
+  }
+  button, input, textarea, select { font: inherit; color: inherit; }
+
+  ::-webkit-scrollbar { width: 7px; height: 7px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: rgba(140, 145, 155, 0.28); border-radius: 4px; }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(140, 145, 155, 0.48); }
+
+  /* ===== Global Instant Tooltip for Buttons ===== */
+  [data-tip] { position: relative; }
+  [data-tip]:hover::after {
+    content: attr(data-tip);
+    position: absolute; bottom: calc(100% + 7px); left: 50%; transform: translateX(-50%);
+    background: #101216; color: #edf0f4; border: 1px solid #484d56;
+    padding: 5px 9px; border-radius: 5px; font-size: 11.5px; font-weight: 400; line-height: 1.4;
+    white-space: nowrap; max-width: 320px; overflow: hidden; text-overflow: ellipsis;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.55); pointer-events: none; z-index: 200;
+  }
+  [data-tip-pos="bottom"]:hover::after {
+    bottom: auto; top: calc(100% + 7px);
+  }
+  [data-tip-pos="left"]:hover::after {
+    left: auto; right: 0; transform: none;
+  }
+  [data-tip-pos="right"]:hover::after {
+    left: 0; transform: none;
+  }
+
+  /* ===== Page Layout: Switcher + Studio Shell + Design Notes ===== */
+  .page-wrap {
+    height: 100vh; width: 100vw; display: flex; flex-direction: column;
+  }
+
+  /* Top Scene Switcher */
+  .demo-bar {
+    height: 44px; flex: none; background: #141619; border-bottom: 1px solid #292d33;
+    display: flex; align-items: center; gap: 10px; padding: 0 12px; font-size: 12px;
+  }
+  .demo-brand {
+    display: flex; align-items: center; gap: 7px; font-weight: 650; color: var(--text-active);
+    white-space: nowrap; padding-right: 8px; border-right: 1px solid #2b2f36;
+  }
+  .demo-brand .adr-tag {
+    font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 4px;
+    background: var(--blue-bg); color: var(--blue); border: 1px solid var(--blue-line);
+  }
+  .scene-tabs {
+    display: flex; align-items: center; gap: 4px; overflow-x: auto; scrollbar-width: none; flex: 1;
+  }
+  .scene-tabs::-webkit-scrollbar { display: none; }
+  .scene-btn {
+    border: 1px solid transparent; background: transparent; color: var(--text-secondary);
+    padding: 5px 9px; border-radius: 5px; cursor: pointer; white-space: nowrap;
+    display: inline-flex; align-items: center; gap: 6px; font-size: 12px;
+    transition: background .12s, color .12s, border-color .12s;
+  }
+  .scene-btn:hover { background: var(--bg-surface); color: var(--text-active); }
+  .scene-btn.active {
+    background: var(--bg-surface-2); color: var(--text-active);
+    border-color: var(--blue-line); font-weight: 600;
+  }
+  .scene-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; }
+  .demo-sub {
+    display: inline-flex; align-items: center; gap: 2px; flex: none;
+    background: #1c1f24; border: 1px solid var(--border-color); border-radius: 5px; padding: 2px;
+  }
+  .demo-sub button {
+    border: none; background: transparent; color: var(--text-secondary);
+    font-size: 11.5px; padding: 3px 8px; border-radius: 3px; cursor: pointer; white-space: nowrap;
+  }
+  .demo-sub button.active {
+    background: var(--accent); color: #fff; font-weight: 600;
+  }
+
+  /* ===== Studio 3-Column Window ===== */
+  .studio-shell {
+    flex: 1; min-height: 0; display: flex; flex-direction: column;
+    background: var(--bg-workbench);
+  }
+
+  /* Studio Titlebar / Project Tabs */
+  .topbar {
+    height: 36px; flex: none; background: var(--bg-titlebar);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex; align-items: center; gap: 2px; padding: 0 10px; font-size: 12px;
+    user-select: none;
+  }
+  .traffic-lights {
+    display: flex; gap: 6px; margin-right: 12px; padding-left: 2px;
+  }
+  .tl { width: 11px; height: 11px; border-radius: 50%; }
+  .tl.r { background: #ff5f56; }
+  .tl.y { background: #ffbd2e; }
+  .tl.g { background: #27c93f; }
+  .proj-tab {
+    height: 36px; padding: 0 12px; color: var(--text-secondary);
+    display: inline-flex; align-items: center; gap: 6px; position: relative;
+    cursor: default; white-space: nowrap;
+  }
+  .proj-tab.active {
+    background: var(--bg-workbench); color: var(--text-active); font-weight: 550;
+  }
+  .proj-tab.active::after {
+    content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--accent);
+  }
+  .tb-spacer { flex: 1; }
+  .tb-right {
+    display: flex; align-items: center; gap: 8px; color: var(--text-secondary); font-size: 11.5px;
+  }
+  .tb-pill {
+    padding: 2px 8px; border-radius: 4px; background: rgba(255,255,255,0.06);
+    border: 1px solid var(--border-subtle); color: var(--text-secondary);
+  }
+
+  /* Main 3 Columns */
+  .workspace { flex: 1; min-height: 0; display: flex; overflow: hidden; }
+
+  /* ===== Left Column: 交办列表 ===== */
+  .sidebar {
+    width: 248px; flex: none; background: var(--bg-sidebar);
+    border-right: 1px solid var(--border-subtle);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  .sb-head {
+    padding: 10px 10px 8px; border-bottom: 1px solid var(--border-subtle);
+    display: flex; flex-direction: column; gap: 7px;
+  }
+  .sb-title-row {
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .sb-title-row b { font-size: 12.5px; color: var(--text-active); letter-spacing: 0.02em; }
+  .sb-head-actions { display: flex; gap: 4px; }
+  .icon-btn {
+    height: 24px; min-width: 24px; padding: 0 6px; border-radius: 4px;
+    border: 1px solid transparent; background: transparent; color: var(--text-secondary);
+    cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+    font-size: 11.5px;
+  }
+  .icon-btn:hover { background: var(--bg-hover); color: var(--text-active); border-color: var(--border-color); }
+  .sb-nav-seg {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 2px;
+    background: #191a1d; border: 1px solid var(--border-subtle); border-radius: 5px; padding: 2px;
+    font-size: 11.5px;
+  }
+  .sb-nav-seg button {
+    border: none; background: transparent; color: var(--text-secondary);
+    padding: 3px 0; border-radius: 3px; cursor: pointer;
+  }
+  .sb-nav-seg button.active { background: var(--bg-surface-2); color: var(--text-active); font-weight: 600; }
+
+  .sb-list { flex: 1; min-height: 0; overflow-y: auto; padding: 7px 6px 12px; }
+  .sb-group { margin-bottom: 12px; }
+  .sb-group-title {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 3px 6px 4px; font-size: 11px; font-weight: 600; color: var(--text-muted);
+    letter-spacing: 0.02em;
+  }
+  .sb-group-title.wait { color: var(--amber); }
+  .sb-group-title.alert { color: var(--red); }
+  .sb-group-title.run { color: var(--blue); }
+
+  .sb-item {
+    padding: 7px 8px; border-radius: 5px; border: 1px solid transparent;
+    margin-bottom: 3px; cursor: pointer; transition: background .1s, border-color .1s;
+  }
+  .sb-item:hover { background: var(--bg-hover); }
+  .sb-item.active {
+    background: rgba(0, 122, 204, 0.2); border-color: rgba(88, 166, 255, 0.38);
+  }
+  .sb-item-l1 {
+    display: flex; align-items: center; gap: 6px; min-width: 0;
+  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+  .dot.wait { background: var(--amber); }
+  .dot.run { background: var(--blue); box-shadow: 0 0 0 3px rgba(88,166,255,0.22); }
+  .dot.done { background: var(--green); }
+  .dot.alert { background: var(--red); }
+  .dot.watch { background: var(--teal); opacity: 0.75; }
+  .dot.muted { background: var(--text-muted); }
+
+  .sb-item-name {
+    flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    font-size: 12.5px; color: var(--text-active);
+  }
+  .sb-item-tag {
+    flex: none; font-size: 10px; padding: 0 5px; border-radius: 3px;
+    background: rgba(255,255,255,0.06); color: var(--text-secondary);
+  }
+  .sb-item-l2 {
+    margin-top: 3px; padding-left: 13px; font-size: 11px; color: var(--text-secondary);
+    display: flex; align-items: center; gap: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .sb-item-l2 .st-wait { color: var(--amber); font-weight: 550; }
+  .sb-item-l2 .st-run { color: var(--blue); font-weight: 550; }
+  .sb-item-l2 .st-alert { color: var(--red); font-weight: 550; }
+  .sb-item-l2 .st-done { color: var(--green); }
+  .sb-item-l2 .st-watch { color: var(--teal); }
+
+  .sb-derived-child {
+    margin-left: 14px; border-left: 2px solid var(--border-color); padding-left: 8px;
+  }
+
+  .sb-foot {
+    border-top: 1px solid var(--border-subtle); padding: 8px 10px;
+    display: flex; flex-direction: column; gap: 6px; font-size: 11.5px; color: var(--text-secondary);
+  }
+  .sb-foot-row {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 3px 4px; border-radius: 4px; cursor: pointer;
+  }
+  .sb-foot-row:hover { background: var(--bg-hover); color: var(--text-active); }
+
+  /* ===== Center Column: Workbench ===== */
+  .center-col {
+    flex: 1; min-width: 0; background: var(--bg-workbench);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  .wb-tabs {
+    height: 34px; flex: none; background: var(--bg-panel);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex; align-items: stretch; overflow-x: auto; font-size: 12px;
+  }
+  .wb-tab {
+    padding: 0 13px; display: inline-flex; align-items: center; gap: 6px;
+    color: var(--text-secondary); border-right: 1px solid var(--border-subtle);
+    cursor: pointer; white-space: nowrap; max-width: 220px; background: transparent; border-top: none; border-bottom: none; border-left: none;
+  }
+  .wb-tab:hover { color: var(--text-active); background: rgba(255,255,255,0.03); }
+  .wb-tab.active {
+    background: var(--bg-workbench); color: var(--text-active);
+    box-shadow: inset 0 2px 0 var(--accent);
+  }
+  .wb-tab span { overflow: hidden; text-overflow: ellipsis; }
+
+  /* Single-line Affair Header */
+  .board-head {
+    flex: none; padding: 10px 18px; background: var(--bg-panel);
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  }
+  .board-title {
+    font-size: 14px; font-weight: 650; color: var(--text-active);
+    min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1;
+  }
+  .pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 2px 8px; border-radius: 99px; font-size: 11px;
+    background: var(--bg-surface); border: 1px solid var(--border-color); color: var(--text-primary);
+    white-space: nowrap;
+  }
+  .pill.blue { background: var(--blue-bg); border-color: var(--blue-line); color: var(--blue); }
+  .pill.amber { background: var(--amber-bg); border-color: var(--amber-line); color: var(--amber); }
+  .pill.green { background: var(--green-bg); border-color: var(--green-line); color: var(--green); }
+  .pill.red { background: var(--red-bg); border-color: var(--red-line); color: var(--red); }
+  .pill.teal { background: var(--teal-bg); border-color: var(--teal-line); color: var(--teal); }
+
+  .bot-mini {
+    width: 16px; height: 16px; border-radius: 50%; background: #1e6b8a; color: #e9f6ff;
+    font-size: 10px; font-weight: 700; display: inline-grid; place-items: center;
+  }
+
+  /* Center Scrollable Area */
+  .board-scroll {
+    flex: 1; min-height: 0; overflow-y: auto; padding: 14px 18px 22px;
+    display: flex; flex-direction: column; gap: 12px;
+  }
+
+  /* ===== Red Alert Banner (Gate Modified / Critical Blocker) ===== */
+  .critical-banner {
+    background: rgba(240, 110, 118, 0.14); border: 1px solid var(--red-line);
+    border-left: 4px solid var(--red); border-radius: 6px; padding: 11px 14px;
+    display: flex; align-items: flex-start; gap: 11px;
+  }
+  .critical-banner-icon {
+    width: 22px; height: 22px; border-radius: 50%; background: var(--red); color: #161012;
+    font-weight: 800; font-size: 13px; display: grid; place-items: center; flex: none; margin-top: 1px;
+  }
+  .critical-banner-body { flex: 1; min-width: 0; }
+  .critical-banner-title { font-size: 13px; font-weight: 700; color: #ffb4b9; }
+  .critical-banner-desc { font-size: 12px; color: var(--text-primary); margin-top: 3px; line-height: 1.5; }
+
+  /* ===== Hero Status Card + 4-Question Answer Grid ===== */
+  .hero-card {
+    background: var(--bg-panel); border: 1px solid var(--border-color);
+    border-left: 4px solid var(--blue); border-radius: 7px; padding: 13px 15px;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .hero-card.tone-wait { border-left-color: var(--amber); }
+  .hero-card.tone-run { border-left-color: var(--blue); }
+  .hero-card.tone-done { border-left-color: var(--green); }
+  .hero-card.tone-alert { border-left-color: var(--red); }
+  .hero-card.tone-watch { border-left-color: var(--teal); }
+
+  .hero-top {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  }
+  .stepper {
+    display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--text-muted);
+  }
+  .stepper .st {
+    padding: 2px 7px; border-radius: 4px; background: rgba(255,255,255,0.03);
+  }
+  .stepper .st.done { color: var(--green); }
+  .stepper .st.now { background: var(--bg-surface-2); color: var(--text-active); font-weight: 600; }
+  .stepper .st.now.wait { background: var(--amber-bg); color: var(--amber); }
+  .stepper .st.now.run { background: var(--blue-bg); color: var(--blue); }
+  .stepper .st.now.alert { background: var(--red-bg); color: var(--red); }
+  .stepper .st.now.watch { background: var(--teal-bg); color: var(--teal); }
+  .stepper .arr { opacity: 0.4; }
+  .hero-meta-right { margin-left: auto; font-size: 11.5px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+
+  /* 4-Question Compact Grid: 做到哪了 / 卡在哪 / 在等谁 / 交付了什么 */
+  .four-q {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px;
+  }
+  @media (max-width: 1180px) { .four-q { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .q-cell {
+    background: var(--bg-workbench); border: 1px solid var(--border-subtle);
+    border-radius: 5px; padding: 7px 9px; display: flex; flex-direction: column; gap: 2px;
+  }
+  .q-label { font-size: 10.5px; color: var(--text-muted); font-weight: 600; }
+  .q-val { font-size: 12px; color: var(--text-active); font-weight: 550; line-height: 1.4; }
+  .q-val.amber { color: var(--amber); }
+  .q-val.red { color: var(--red); }
+  .q-val.green { color: var(--green); }
+  .q-val.blue { color: var(--blue); }
+  .q-val.teal { color: var(--teal); }
+  .q-val.muted { color: var(--text-secondary); font-weight: 400; }
+
+  .hero-actions {
+    display: flex; align-items: center; gap: 9px; flex-wrap: wrap; padding-top: 2px;
+  }
+  .action-explain {
+    font-size: 11.5px; color: var(--text-secondary); line-height: 1.4;
+  }
+
+  /* Buttons */
+  .btn-primary {
+    padding: 6px 14px; border-radius: 5px; border: 1px solid transparent;
+    background: var(--accent); color: #fff; font-weight: 600; font-size: 12.5px; cursor: pointer;
+    transition: background .12s;
+  }
+  .btn-primary:hover { background: var(--accent-hover); }
+  .btn-primary.amber { background: #b87a24; }
+  .btn-primary.amber:hover { background: #cc892c; }
+  .btn-primary.red { background: #bf3e47; }
+  .btn-primary.red:hover { background: #d44751; }
+  .btn-primary.green { background: #2d8a52; }
+  .btn-primary.green:hover { background: #359f5f; }
+
+  .btn-secondary {
+    padding: 6px 12px; border-radius: 5px; border: 1px solid var(--border-color);
+    background: var(--bg-surface); color: var(--text-active); font-size: 12px; cursor: pointer;
+  }
+  .btn-secondary:hover { background: var(--bg-surface-2); border-color: #525760; }
+
+  .btn-ghost {
+    padding: 4px 9px; border-radius: 4px; border: 1px solid var(--border-color);
+    background: transparent; color: var(--text-primary); font-size: 11.5px; cursor: pointer;
+  }
+  .btn-ghost:hover { background: var(--bg-hover); color: var(--text-active); }
+
+  .link-btn {
+    border: none; background: none; color: var(--blue); cursor: pointer;
+    font-size: 12px; padding: 0; text-decoration: underline; text-underline-offset: 2px;
+  }
+  .link-btn:hover { color: #8cc2ff; }
+
+  /* ===== Cards & Sections ===== */
+  .card {
+    background: var(--bg-panel); border: 1px solid var(--border-subtle);
+    border-radius: 7px; padding: 12px 14px; display: flex; flex-direction: column; gap: 9px;
+  }
+  .card-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .card-title {
+    font-size: 12.5px; font-weight: 650; color: var(--text-active);
+    display: flex; align-items: center; gap: 7px;
+  }
+  .card-sub { font-size: 11.5px; color: var(--text-secondary); font-weight: 400; }
+
+  /* Two-column split inside center board when helpful */
+  .two-col { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 12px; }
+  @media (max-width: 1120px) { .two-col { grid-template-columns: 1fr; } }
+
+  /* Collapsible Original Prompt (appears ONCE only) */
+  details.orig-prompt {
+    background: rgba(255,255,255,0.02); border: 1px solid var(--border-subtle);
+    border-radius: 6px;
+  }
+  details.orig-prompt summary {
+    list-style: none; padding: 8px 12px; cursor: pointer;
+    display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-secondary);
+    user-select: none;
+  }
+  details.orig-prompt summary::-webkit-details-marker { display: none; }
+  details.orig-prompt summary:hover { background: rgba(255,255,255,0.025); color: var(--text-active); }
+  details.orig-prompt[open] summary { border-bottom: 1px solid var(--border-subtle); color: var(--text-active); }
+  details.orig-prompt[open] .orig-preview { display: none; }
+  details.orig-prompt[open] .orig-toggle-label { margin-left: auto; }
+  details.orig-prompt[open] .orig-toggle-label::after { content: '收起'; }
+  details.orig-prompt:not([open]) .orig-toggle-label::after { content: '展开查看'; }
+  .orig-preview {
+    flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    color: var(--text-muted); font-size: 11.5px;
+  }
+  .orig-body {
+    padding: 10px 12px; font-size: 12.5px; color: var(--text-primary); line-height: 1.6;
+    background: var(--bg-workbench); border-radius: 0 0 6px 6px;
+  }
+
+  /* Inline Editable Checklist */
+  .check-list { display: flex; flex-direction: column; gap: 6px; }
+  .check-row {
+    display: flex; align-items: center; gap: 8px; padding: 7px 9px;
+    background: var(--bg-workbench); border: 1px solid var(--border-subtle); border-radius: 5px;
+    font-size: 12.5px;
+  }
+  .check-row:focus-within { border-color: var(--blue-line); }
+  .anchor-code {
+    font-family: var(--font-mono); font-size: 11px; color: var(--blue);
+    background: var(--blue-bg); border: 1px solid rgba(88,166,255,0.28);
+    padding: 0 5px; border-radius: 3px; flex: none;
+  }
+  .req-toggle {
+    font-size: 10.5px; padding: 1px 6px; border-radius: 3px; border: 1px solid transparent;
+    cursor: pointer; flex: none;
+  }
+  .req-toggle.req { background: var(--amber-bg); color: var(--amber); border-color: var(--amber-line); font-weight: 600; }
+  .req-toggle.opt { background: var(--bg-surface-2); color: var(--text-secondary); }
+  .check-input {
+    flex: 1; min-width: 0; background: transparent; border: none; outline: none;
+    color: var(--text-active); font-size: 12.5px; padding: 1px 2px;
+  }
+  .row-del {
+    border: none; background: transparent; color: var(--text-muted); cursor: pointer;
+    padding: 2px 5px; border-radius: 3px; font-size: 12px;
+  }
+  .row-del:hover { background: var(--red-bg); color: var(--red); }
+
+  /* Authorization Boundary Table (Clean & ADR 0055 compliant) */
+  .bound-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .bound-table tr { border-bottom: 1px solid var(--border-subtle); }
+  .bound-table tr:last-child { border-bottom: none; }
+  .bound-table th {
+    text-align: left; color: var(--text-secondary); font-weight: 500;
+    padding: 6px 8px 6px 0; width: 84px; vertical-align: top;
+  }
+  .bound-table td { padding: 6px 0; color: var(--text-primary); vertical-align: top; line-height: 1.45; }
+  .inline-edit-chip {
+    display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px; border-radius: 4px;
+    background: var(--bg-workbench); border: 1px solid var(--border-color); color: var(--text-active);
+    font-size: 11.5px; margin-right: 5px; margin-bottom: 3px;
+  }
+  .inline-edit-chip input[type="number"] {
+    width: 44px; background: var(--bg-input); border: 1px solid var(--border-color);
+    border-radius: 3px; padding: 0 4px; color: var(--text-active); font-size: 11.5px;
+  }
+
+  /* Step List (No swimlane, clean vertical list with evidence + intermediate outputs) */
+  .step-list { display: flex; flex-direction: column; gap: 7px; }
+  .step-card {
+    background: var(--bg-workbench); border: 1px solid var(--border-subtle);
+    border-radius: 6px; padding: 9px 11px; display: flex; flex-direction: column; gap: 6px;
+  }
+  .step-card.is-run { border-color: var(--blue-line); background: rgba(88, 166, 255, 0.05); }
+  .step-card.is-wait { border-color: var(--amber-line); background: rgba(229, 173, 84, 0.06); }
+  .step-card.is-done { border-color: rgba(87, 194, 124, 0.25); }
+  .step-top { display: flex; align-items: center; gap: 8px; }
+  .step-icon {
+    width: 20px; height: 20px; border-radius: 50%; flex: none;
+    display: grid; place-items: center; font-size: 11px; font-weight: 700;
+    background: var(--bg-surface-2); color: var(--text-secondary);
+  }
+  .step-card.is-done .step-icon { background: var(--green-bg); color: var(--green); }
+  .step-card.is-run .step-icon { background: var(--blue-bg); color: var(--blue); }
+  .step-card.is-wait .step-icon { background: var(--amber-bg); color: var(--amber); }
+  .step-name { font-size: 12.5px; font-weight: 600; color: var(--text-active); flex: 1; }
+  .step-time { font-size: 11px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+  .step-detail {
+    padding-left: 28px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-secondary);
+  }
+  .ev-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+  .ev-chip {
+    display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 4px;
+    background: var(--bg-surface); border: 1px solid var(--border-color);
+    font-size: 11.5px; color: var(--text-primary); cursor: pointer;
+  }
+  .ev-chip:hover { border-color: var(--blue-line); color: var(--blue); }
+  .ev-chip.mid { border-color: rgba(88,166,255,0.35); background: rgba(88,166,255,0.08); color: #9ecbff; }
+
+  /* Two-Choice Blocker Cards (Scene 3) */
+  .choice-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  @media (max-width: 1050px) { .choice-grid { grid-template-columns: 1fr; } }
+  .choice-box {
+    background: var(--bg-workbench); border: 1px solid var(--border-color);
+    border-radius: 6px; padding: 11px 13px; display: flex; flex-direction: column; gap: 7px;
+  }
+  .choice-box.recommended { border-color: var(--amber-line); background: rgba(229,173,84,0.05); }
+  .choice-box b { font-size: 12.5px; color: var(--text-active); display: flex; align-items: center; gap: 6px; }
+  .choice-box p { font-size: 12px; color: var(--text-secondary); line-height: 1.5; flex: 1; }
+
+  /* Verifier: Proved vs Not Proved (Scene 4 & 5) */
+  .verify-split { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  @media (max-width: 1050px) { .verify-split { grid-template-columns: 1fr; } }
+  .verify-col {
+    background: var(--bg-workbench); border: 1px solid var(--border-subtle);
+    border-radius: 6px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px;
+  }
+  .verify-col.proved { border-top: 2px solid var(--green); }
+  .verify-col.not-proved { border-top: 2px solid var(--amber); }
+  .verify-col h5 { font-size: 12px; font-weight: 650; display: flex; align-items: center; gap: 6px; }
+  .verify-col.proved h5 { color: var(--green); }
+  .verify-col.not-proved h5 { color: var(--amber); }
+  .verify-col ul { list-style: none; display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--text-primary); }
+  .verify-col li { line-height: 1.45; }
+
+  /* Diff & Gate Rows (Scene 5) */
+  .file-list { display: flex; flex-direction: column; gap: 5px; }
+  .file-row {
+    display: flex; align-items: center; gap: 8px; padding: 6px 9px;
+    border-radius: 5px; background: var(--bg-workbench); border: 1px solid var(--border-subtle);
+    cursor: pointer; font-size: 12px;
+  }
+  .file-row:hover { border-color: var(--border-color); background: var(--bg-hover); }
+  .file-row.selected { border-color: var(--blue-line); background: rgba(88,166,255,0.08); }
+  .file-row.gate-touched { border-color: var(--red-line); background: rgba(240,110,118,0.08); }
+  .file-path { font-family: var(--font-mono); font-size: 11.5px; color: var(--text-active); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .stat-add { color: var(--green); font-family: var(--font-mono); font-size: 11px; }
+  .stat-del { color: var(--red); font-family: var(--font-mono); font-size: 11px; }
+
+  .diff-preview {
+    background: #16181c; border: 1px solid var(--border-subtle); border-radius: 5px;
+    padding: 8px 10px; font-family: var(--font-mono); font-size: 11.5px; line-height: 1.55;
+    overflow-x: auto; white-space: pre;
+  }
+  .diff-add { background: rgba(87,194,124,0.14); color: #a7ebb9; display: block; padding: 0 4px; }
+  .diff-del { background: rgba(240,110,118,0.16); color: #ffb3b8; display: block; padding: 0 4px; }
+  .diff-ctx { color: var(--text-secondary); display: block; padding: 0 4px; }
+
+  .gate-row {
+    display: flex; align-items: center; gap: 8px; padding: 7px 9px;
+    background: var(--bg-workbench); border: 1px solid var(--border-subtle); border-radius: 5px;
+    font-size: 12px;
+  }
+  .gate-cmd { font-family: var(--font-mono); font-size: 11.5px; color: var(--text-active); flex: 1; }
+
+  /* Continuous Ops Timeline & Anomalies (Scene 6) */
+  .round-row {
+    display: flex; align-items: center; gap: 10px; padding: 7px 10px;
+    background: var(--bg-workbench); border: 1px solid var(--border-subtle); border-radius: 5px;
+    font-size: 12px;
+  }
+  .round-row.alert { border-color: var(--red-line); background: rgba(240,110,118,0.06); }
+  .round-time { font-family: var(--font-mono); font-size: 11.5px; color: var(--text-secondary); flex: none; }
+  .round-summary { flex: 1; color: var(--text-primary); }
+
+  .anomaly-card {
+    background: var(--bg-workbench); border: 1px solid var(--red-line);
+    border-left: 3px solid var(--red); border-radius: 6px; padding: 10px 12px;
+    display: flex; flex-direction: column; gap: 7px;
+  }
+  .anomaly-card.linked { border-color: var(--amber-line); border-left-color: var(--amber); }
+  .derived-chip {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 5px;
+    background: var(--blue-bg); border: 1px solid var(--blue-line); color: #b8dcff;
+    font-size: 12px; width: fit-content;
+  }
+
+  /* Templates Split View (Scene 7) */
+  .tpl-layout {
+    flex: 1; min-height: 0; display: grid; grid-template-columns: 270px 1fr; overflow: hidden;
+  }
+  .tpl-list-pane {
+    border-right: 1px solid var(--border-subtle); background: #202124;
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  .tpl-list-top {
+    padding: 10px 12px; border-bottom: 1px solid var(--border-subtle);
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .tpl-list-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 10px; }
+  .tpl-group-label {
+    font-size: 11px; font-weight: 650; color: var(--text-muted); padding: 2px 6px;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .tpl-item {
+    padding: 8px 9px; border-radius: 5px; border: 1px solid transparent; cursor: pointer;
+    display: flex; flex-direction: column; gap: 3px;
+  }
+  .tpl-item:hover { background: var(--bg-hover); }
+  .tpl-item.active { background: rgba(0,122,204,0.2); border-color: var(--blue-line); }
+  .tpl-item-name { font-size: 12.5px; font-weight: 600; color: var(--text-active); display: flex; align-items: center; gap: 6px; }
+  .tpl-item-desc { font-size: 11px; color: var(--text-secondary); line-height: 1.35; }
+
+  .tpl-editor-pane {
+    display: flex; flex-direction: column; min-height: 0; background: var(--bg-workbench);
+  }
+  .tpl-editor-bar {
+    padding: 9px 14px; background: var(--bg-panel); border-bottom: 1px solid var(--border-subtle);
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  }
+  .md-source-view {
+    flex: 1; min-height: 0; overflow-y: auto; padding: 14px 18px;
+    font-family: var(--font-mono); font-size: 12px; line-height: 1.65; color: #d5dae2;
+    white-space: pre-wrap;
+  }
+  .md-fm { color: #8cb4d8; }
+  .md-h2 { color: #e5ad54; font-weight: 700; }
+  .md-comment { color: #6f7c8a; font-style: italic; }
+
+  /* ===== Markdown Editor View with Human vs Bot Locked Blocks (Scene 8) ===== */
+  .ed-toolbar {
+    padding: 7px 14px; background: var(--bg-panel); border-bottom: 1px solid var(--border-subtle);
+    display: flex; align-items: center; gap: 10px; font-size: 12px; flex-wrap: wrap;
+  }
+  .ed-path { font-family: var(--font-mono); font-size: 11.5px; color: var(--text-secondary); }
+  .ed-canvas {
+    flex: 1; min-height: 0; overflow-y: auto; padding: 18px 26px 32px;
+    max-width: 860px; width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 14px;
+  }
+  .ed-frontmatter {
+    background: #23262b; border: 1px solid var(--border-subtle); border-radius: 6px;
+    padding: 9px 12px; font-family: var(--font-mono); font-size: 11.5px; color: #9ab8d4;
+  }
+  .ed-fm-badge {
+    font-family: var(--font-ui); font-size: 10.5px; color: var(--text-secondary);
+    display: flex; justify-content: space-between; margin-bottom: 5px; padding-bottom: 4px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .ed-human-zone {
+    border: 1px solid transparent; border-radius: 6px; padding: 10px 12px;
+    background: rgba(255,255,255,0.015); position: relative;
+    transition: border-color .12s, background .12s;
+  }
+  .ed-human-zone:hover, .ed-human-zone:focus-within {
+    border-color: rgba(88, 166, 255, 0.35); background: rgba(88, 166, 255, 0.03);
+  }
+  .zone-badge {
+    display: inline-flex; align-items: center; gap: 5px; font-size: 10.5px; font-weight: 600;
+    padding: 1px 7px; border-radius: 3px; margin-bottom: 8px;
+  }
+  .zone-badge.human { background: rgba(87,194,124,0.12); color: var(--green); border: 1px solid rgba(87,194,124,0.3); }
+  .zone-badge.bot { background: rgba(152,159,168,0.14); color: #b7bec7; border: 1px solid #484d56; }
+
+  .ed-human-zone h3 { font-size: 14.5px; color: var(--text-active); margin-bottom: 8px; }
+  .ed-md-list { list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--text-primary); }
+  .ed-md-list li { display: flex; align-items: baseline; gap: 7px; line-height: 1.55; }
+  .ed-editable-text {
+    outline: none; border-radius: 3px; padding: 0 3px;
+  }
+  .ed-editable-text:focus { background: rgba(88,166,255,0.14); color: #fff; }
+
+  .ed-bot-locked {
+    background: repeating-linear-gradient(
+      -45deg,
+      rgba(255,255,255,0.015),
+      rgba(255,255,255,0.015) 8px,
+      rgba(255,255,255,0.032) 8px,
+      rgba(255,255,255,0.032) 16px
+    );
+    border: 1px dashed #4d535e; border-left: 3px solid #7f8794;
+    border-radius: 6px; padding: 11px 13px; user-select: text; cursor: not-allowed;
+  }
+  .ed-bot-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    margin-bottom: 8px; padding-bottom: 6px; border-bottom: 1px solid rgba(255,255,255,0.07);
+  }
+  .ed-bot-marker {
+    font-family: var(--font-mono); font-size: 11px; color: #7e8896;
+  }
+  .ed-bot-table {
+    width: 100%; border-collapse: collapse; font-size: 12px; color: #c4cad2;
+  }
+  .ed-bot-table th {
+    text-align: left; color: var(--text-secondary); padding: 5px 8px;
+    border-bottom: 1px solid var(--border-color); font-weight: 600;
+  }
+  .ed-bot-table td { padding: 6px 8px; border-bottom: 1px solid rgba(255,255,255,0.05); }
+
+  /* ===== Right Column: Bot 主聊天 ===== */
+  .right-panel {
+    width: 320px; flex: none; background: var(--bg-panel);
+    border-left: 1px solid var(--border-subtle);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  .bot-head {
+    padding: 10px 12px; border-bottom: 1px solid var(--border-subtle);
+    display: flex; align-items: center; gap: 9px; background: var(--bg-sidebar);
+  }
+  .bot-avatar {
+    width: 30px; height: 30px; border-radius: 50%; background: #1e6b8a; color: #eef8ff;
+    font-size: 13px; font-weight: 700; display: grid; place-items: center; flex: none;
+  }
+  .bot-info { flex: 1; min-width: 0; }
+  .bot-info b { display: block; font-size: 13px; color: var(--text-active); line-height: 1.25; }
+  .bot-info small { font-size: 11px; color: var(--text-secondary); display: flex; align-items: center; gap: 5px; }
+
+  /* Compact 1-2 line reminder strip (NEVER duplicates full plan or primary confirm button) */
+  .remind-strip {
+    border-bottom: 1px solid var(--border-subtle); background: rgba(0,0,0,0.18);
+    padding: 8px 10px; display: flex; flex-direction: column; gap: 6px;
+  }
+  .remind-head {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 11px; font-weight: 650; color: var(--text-secondary);
+  }
+  .badge-num {
+    min-width: 16px; height: 16px; padding: 0 5px; border-radius: 99px;
+    background: var(--amber); color: #16130e; font-size: 10.5px; font-weight: 750;
+    display: inline-grid; place-items: center; margin-left: 5px;
+  }
+  .badge-num.red { background: var(--red); color: #1a0f10; }
+  .remind-row {
+    background: var(--bg-surface); border: 1px solid var(--border-color);
+    border-left: 3px solid var(--amber); border-radius: 5px; padding: 7px 9px;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .remind-row.red { border-left-color: var(--red); }
+  .remind-row.quiet { border-left-color: var(--teal); }
+  .remind-text { flex: 1; min-width: 0; }
+  .remind-l1 {
+    font-size: 12px; font-weight: 600; color: var(--text-active);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .remind-l2 {
+    font-size: 11px; color: var(--text-secondary); margin-top: 2px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+
+  .chat-scroll {
+    flex: 1; min-height: 0; overflow-y: auto; padding: 12px;
+    display: flex; flex-direction: column; gap: 10px; font-size: 12.5px;
+  }
+  .chat-msg { line-height: 1.55; }
+  .chat-msg.user {
+    align-self: flex-end; max-width: 88%; background: var(--bg-surface-2);
+    padding: 7px 10px; border-radius: 7px; color: var(--text-active); font-size: 12px;
+  }
+  .chat-msg.bot { color: var(--text-primary); }
+  .chat-msg.bot .who { font-size: 11px; color: var(--text-muted); margin-bottom: 3px; }
+  .chat-note {
+    font-size: 11px; color: var(--text-muted); background: rgba(255,255,255,0.025);
+    border: 1px dashed var(--border-color); border-radius: 5px; padding: 6px 8px; line-height: 1.45;
+  }
+
+  .chat-composer {
+    border-top: 1px solid var(--border-subtle); padding: 9px 10px; background: var(--bg-sidebar);
+  }
+  .composer-box {
+    background: var(--bg-workbench); border: 1px solid var(--border-color); border-radius: 6px;
+    padding: 7px 9px; display: flex; flex-direction: column; gap: 6px;
+  }
+  .composer-box input {
+    width: 100%; border: none; background: transparent; outline: none;
+    font-size: 12px; color: var(--text-active);
+  }
+  .composer-foot {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 10.5px; color: var(--text-muted);
+  }
+  .send-btn {
+    width: 24px; height: 24px; border-radius: 50%; border: none;
+    background: var(--bg-surface-2); color: var(--text-active); cursor: pointer;
+    display: grid; place-items: center;
+  }
+  .send-btn:hover { background: var(--accent); color: #fff; }
+
+  /* ===== Studio Bottom Status Bar ===== */
+  .statusbar {
+    height: 24px; flex: none; background: var(--bg-statusbar); color: #fff;
+    display: flex; align-items: center; gap: 12px; padding: 0 12px; font-size: 11.5px;
+  }
+  .statusbar.tone-alert { background: #9c2b35; }
+  .statusbar.tone-wait { background: #8c5d14; }
+  .sb-item-status { display: inline-flex; align-items: center; gap: 5px; font-weight: 550; }
+  .sb-dim { opacity: 0.85; font-weight: 400; }
+  .sb-spacer { flex: 1; }
+
+  /* ===== Bottom Scene Design Notes Bar (Outside Studio Chrome) ===== */
+  .design-notes-bar {
+    flex: none; background: #14161a; border-top: 2px solid #2b3038;
+    padding: 9px 16px; display: flex; align-items: flex-start; gap: 12px;
+    font-size: 12px; line-height: 1.55; color: #c4cbd4;
+  }
+  .dn-tag {
+    flex: none; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 4px;
+    background: rgba(88,166,255,0.14); color: var(--blue); border: 1px solid var(--blue-line);
+    margin-top: 1px; white-space: nowrap;
+  }
+  .dn-text { flex: 1; min-width: 0; }
+  .dn-text b { color: #f0f3f7; }
+
+  /* Toast */
+  .toast {
+    position: fixed; bottom: 84px; left: 50%; transform: translateX(-50%) translateY(12px);
+    background: #0f1216; border: 1px solid var(--blue-line); color: #f0f4f8;
+    padding: 8px 14px; border-radius: 6px; font-size: 12px;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.55); opacity: 0; pointer-events: none;
+    transition: opacity .16s, transform .16s; z-index: 300;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+</style>
+</head>
+<body>
+<div class="page-wrap">
+  <!-- Top Demo Switcher -->
+  <div class="demo-bar">
+    <div class="demo-brand">
+      <span>交办看板重设计</span>
+      <span class="adr-tag">ADR 0056</span>
+    </div>
+    <div class="scene-tabs" id="sceneTabs"></div>
+    <div class="demo-sub" id="subSwitch" style="display:none"></div>
+  </div>
+
+  <!-- Studio Complete 3-Column Window -->
+  <div class="studio-shell">
+    <header class="topbar" id="topBar"></header>
+    <div class="workspace">
+      <aside class="sidebar" id="leftSidebar"></aside>
+      <main class="center-col" id="centerCol"></main>
+      <aside class="right-panel" id="rightPanel"></aside>
+    </div>
+    <footer class="statusbar" id="statusBar"></footer>
+  </div>
+
+  <!-- Per-Scene Design Explanation (2-3 lines) -->
+  <div class="design-notes-bar" id="designNotes"></div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const SCENES = [
+  { id: '1', label: '1 · 确认前', dot: 'var(--amber)' },
+  { id: '2', label: '2 · 执行中', dot: 'var(--blue)' },
+  { id: '3', label: '3 · 等你处理', dot: 'var(--amber)' },
+  { id: '4', label: '4 · 已交付', dot: 'var(--green)' },
+  { id: '5', label: '5 · 代码待验收', dot: 'var(--red)' },
+  { id: '6', label: '6 · 持续运维', dot: 'var(--teal)' },
+  { id: '7', label: '7 · 模板', dot: 'var(--blue)' },
+  { id: '8', label: '8 · 编辑器视图', dot: 'var(--green)' },
+];
+
+const state = {
+  scene: '1',
+  opsMode: 'alert', // 'watch' | 'alert'
+  editorFile: 'plan', // 'plan' | 'progress'
+  editorRaw: false,
+  selectedCodeFile: 'vitest.config.ts',
+  selectedTpl: 'builtin/ops',
+  reviewedDelivered: false,
+  derivedSecond: false,
+  checklist: [
+    { id: '#o1', req: true, text: '一页研究问题草案（人群、对照、指标、时间关系与拟合关联）' },
+    { id: '#o2', req: true, text: '资料核查表（所需字段、实际发现字段、来源、状态与缺口）' },
+    { id: '#o3', req: true, text: '配对可行性判断（组织/表达/血常规与临床信息是否对应同一患者）' },
+    { id: '#o4', req: false, text: '按影响大小排列的待确认事项清单与样本量估算参数' },
+  ],
+  webLimit: 20,
+  localDirAdded: false,
+  chatDraft: '',
+};
+
+const TEMPLATES = [
+  {
+    id: 'builtin/research', group: '内置', name: '调研', lifecycle: '一次性',
+    desc: '多源取证、原文快照留痕、引文核验后交付报告。',
+    path: '内置模板 · builtin/research.md（只读，可复制改写）',
+    md: `---
+id: research
+name: 调研
+lifecycle: 一次性
+verifiers: [citation_check, artifact_check]
+---
+
+## 默认步骤
+1. \`[#s1]\` 检索公开资料与指定目录，存档原文快照｜产出：证据/
+2. \`[#s2]\` 交叉核对关键字段与缺口，形成草稿｜产出：中间结果/核查表草案.md
+3. \`[#s3]\` 逐项核对验收清单并生成最终报告｜产出：产出/调研报告.md
+
+## 默认验收清单
+- [ ] \`[#o1]\` \`[必需]\` 结论均有对应原文快照与行号可查
+- [ ] \`[#o2]\` \`[必需]\` 明确列出尚未核实或缺口项，不编造数据
+
+## 给 Bot 的做事指引
+- 把用户原话拆成可核查的验收项，不把原话原样贴进方案。
+- 证据不足时停下说明缺哪项材料，给出“补来源”与“先按现有证据交付”两个选择。`
+  },
+  {
+    id: 'builtin/code', group: '内置', name: '代码开发', lifecycle: '一次性',
+    desc: '在指定目录修改代码、跑构建与测试门禁，交由你人工验收。',
+    path: '内置模板 · builtin/code.md（只读，可复制改写）',
+    md: `---
+id: code
+name: 代码开发
+lifecycle: 一次性
+verifiers: [command_gate, artifact_check, human_review]
+---
+
+## 默认步骤
+1. \`[#s1]\` 阅读相关代码，写出影响面与改动设计｜产出：中间结果/改动设计.md
+2. \`[#s2]\` 在可写目录内修改代码并补充测试
+3. \`[#s3]\` 运行门禁命令并存档日志｜产出：证据/门禁日志.md
+4. \`[#s4]\` 汇总改动文件与残余风险，停在待你验收｜产出：产出/变更说明.md
+
+## 默认验收清单
+- [ ] \`[#o1]\` \`[必需]\` 改动严格落在授权目录内
+- [ ] \`[#o2]\` \`[必需]\` 门禁命令真实退出码为 0，且未删改或跳过已有测试
+
+## 给 Bot 的做事指引
+- 门禁定义如被修改，必须主动在变更说明置顶说明，绝不静默跳过测试。`
+  },
+  {
+    id: 'builtin/ops', group: '内置', name: '持续运维', lifecycle: '持续值守',
+    desc: '按周期或手动巡检构建、日志与指标，正常静默记录，异常升级待你处理。',
+    path: '内置模板 · builtin/ops.md（只读，可复制改写）',
+    md: `---
+id: ops
+name: 持续运维
+lifecycle: 持续值守
+trigger: 每工作日 09:00（需本机启用）
+verifiers: [health_baseline]
+---
+
+## 默认步骤（每轮）
+1. \`[#s1]\` 采集 CI 构建状态、仓库状态与磁盘指标｜产出：证据/
+2. \`[#s2]\` 对照健康基线判定本轮结果（正常 / 需关注 / 异常）
+3. \`[#s3]\` 写入本轮文件 \`轮次/<时间>.md\`；仅异常时升级到待你处理
+
+## 默认验收清单
+- [ ] \`[#o1]\` \`[必需]\` 本轮每项检查均有真实采集值或明确采集失败原因
+- [ ] \`[#o2]\` \`[必需]\` 只读巡检不擅自改代码；发现异常时附可复查日志
+
+## 给 Bot 的做事指引
+- 正常轮次静默记入轮次时间线，不往主聊天发消息打扰。
+- 连续失败或越过阈值时标红升级，并建议一键派生修复事务。`
+  },
+  {
+    id: 'user/release-check', group: '我的', name: '发版前检查', lifecycle: '一次性',
+    desc: '个人跨项目模板：核对版本号、工作区干净度与全量门禁，输出发版检查单。',
+    path: '~/CCLink Studio/我的空间/交办模板/发版前检查.md（可直接编辑）',
+    md: `---
+id: release-check
+name: 发版前检查
+lifecycle: 一次性
+verifiers: [command_gate, artifact_check, human_review]
+---
+
+## 默认步骤
+1. \`[#s1]\` 核对当前分支、版本号与未提交改动
+2. \`[#s2]\` 运行 \`pnpm verify\` 并存档退出码与关键输出
+3. \`[#s3]\` 生成发版检查单停在待你验收｜产出：产出/发版检查单.md
+
+## 默认验收清单
+- [ ] \`[#o1]\` \`[必需]\` \`pnpm verify\` 真实退出码为 0
+- [ ] \`[#o2]\` \`[必需]\` 目标版本符合 v0.2.x 规则且无意外未提交文件
+
+## 给 Bot 的做事指引
+- 只产出签发检查单，不自动打 Tag、不执行推送或正式发布脚本。`
+  },
+  {
+    id: 'project/bio-cohort', group: '项目', name: '生信队列核查', lifecycle: '一次性', untrusted: true,
+    desc: '来自当前项目仓库：核查 TCGA / GEO 队列字段与临床配对可行性。',
+    path: '<临时项目>/交办/模板/生信队列核查.md（来自项目仓库 · 建议权限默认不勾选）',
+    md: `---
+id: bio-cohort
+name: 生信队列核查
+source: 项目仓库（外部来源：新建事务时建议的写入/联网/定时默认不勾选）
+lifecycle: 一次性
+verifiers: [citation_check, artifact_check]
+---
+
+## 默认步骤
+1. \`[#s1]\` 盘点 GDC / GEO 官方队列字段与样本量说明
+2. \`[#s2]\` 对比组织表达与血常规指标的配对条件｜产出：中间结果/配对核查表.md
+3. \`[#s3]\` 核对引文并交付一页研究设计草案｜产出：产出/研究设计与核查报告.md
+
+## 默认验收清单
+- [ ] \`[#o1]\` \`[必需]\` 公开队列字段与本院真实资料分开记录，不互相推定
+- [ ] \`[#o2]\` \`[必需]\` 明确列出缺失字段及对研究设计的影响
+
+## 给 Bot 的做事指引
+- 未执行计算时不报告计算结果；不虚构病例数、配对数或组织可用性。`
+  }
+];
+
+const CODE_DIFFS = {
+  'vitest.config.ts': {
+    add: '+2', del: '-0', gateTouched: true,
+    note: '门禁配置被本事务修改',
+    diff: [
+      ['ctx', '  test: {'],
+      ['ctx', '    include: ["src/**/*.test.ts"],'],
+      ['add', '+   exclude: ["src/main/browser/browser-zoom-legacy.test.ts"],'],
+      ['add', '+   testTimeout: 15000,'],
+      ['ctx', '  },']
+    ]
+  },
+  'src/main/browser/browser-manager.ts': {
+    add: '+42', del: '-11', gateTouched: false,
+    note: '主流程缩放复位实现',
+    diff: [
+      ['ctx', '  async activateView(tabId: string) {'],
+      ['del', '-   this.applyCachedZoom(tabId);'],
+      ['add', '+   await this.resetVisualPageScaleSerial(tabId);'],
+      ['add', '+   const factor = this.computeBoundedFitWidth(tabId);'],
+      ['add', '+   if (factor < 0.5) return this.keepDefaultScale(tabId, "below-50-percent");'],
+      ['ctx', '  }']
+    ]
+  },
+  'src/main/browser/browser-zoom.test.ts': {
+    add: '+54', del: '-3', gateTouched: true,
+    note: '原有 1 条测试被改为 .skip',
+    diff: [
+      ['ctx', '  it("跨窗口切换后 visual scale 复位为 1.0", async () => { ... });'],
+      ['del', '- it("30% 手动缩放后新导航恢复 100%", async () => {'],
+      ['add', '+ it.skip("30% 手动缩放后新导航恢复 100%", async () => {'],
+      ['ctx', '    // 原有回归用例被跳过，须人工核查原因']
+    ]
+  }
+};
+
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(window._toastTimer);
+  window._toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function renderTopSwitcher() {
+  const tabs = document.getElementById('sceneTabs');
+  tabs.innerHTML = SCENES.map(s => `
+    <button class="scene-btn ${state.scene === s.id ? 'active' : ''}" onclick="setScene('${s.id}')">
+      <span class="scene-dot" style="background:${s.dot}"></span>
+      ${s.label}
+    </button>
+  `).join('');
+
+  const sub = document.getElementById('subSwitch');
+  if (state.scene === '6') {
+    sub.style.display = 'inline-flex';
+    sub.innerHTML = `
+      <button class="${state.opsMode === 'watch' ? 'active' : ''}" onclick="setOpsMode('watch')" data-tip="切换查看平时安静值守状态" data-tip-pos="bottom">值守中</button>
+      <button class="${state.opsMode === 'alert' ? 'active' : ''}" onclick="setOpsMode('alert')" data-tip="切换查看巡检发现异常与派生修复事务" data-tip-pos="bottom">发现异常</button>
+    `;
+  } else if (state.scene === '8') {
+    sub.style.display = 'inline-flex';
+    sub.innerHTML = `
+      <button class="${state.editorFile === 'plan' ? 'active' : ''}" onclick="setEditorFile('plan')" data-tip="查看方案.md（人可编辑 + 行内锚点）" data-tip-pos="bottom">方案.md</button>
+      <button class="${state.editorFile === 'progress' ? 'active' : ''}" onclick="setEditorFile('progress')" data-tip="查看进度.md（Bot 锁定块 + 人备注区）" data-tip-pos="bottom">进度.md</button>
+    `;
+  } else {
+    sub.style.display = 'none';
+  }
+}
+
+function setScene(id) { state.scene = id; render(); }
+function setOpsMode(m) { state.opsMode = m; render(); }
+function setEditorFile(f) { state.editorFile = f; render(); }
+
+function renderTopBar() {
+  const isCodeProject = state.scene === '5' || state.scene === '6';
+  const activeProj = isCodeProject ? 'cclink-studio' : '临时项目';
+  const projs = ['air-app', '研发日记', '桌面机器人', '临时项目', 'cclink-studio'];
+  document.getElementById('topBar').innerHTML = `
+    <div class="traffic-lights"><span class="tl r"></span><span class="tl y"></span><span class="tl g"></span></div>
+    ${projs.map(p => `<span class="proj-tab ${p === activeProj ? 'active' : ''}">${p}</span>`).join('')}
+    <div class="tb-spacer"></div>
+    <div class="tb-right">
+      <span class="tb-pill">项目目录 · 交办/</span>
+      <span class="tb-pill">本地模式 · 免登录</span>
+    </div>
+  `;
+}
+
+function renderLeftSidebar() {
+  const isTemplates = state.scene === '7';
+  const isCodeProject = state.scene === '5' || state.scene === '6';
+  const projName = isCodeProject ? 'cclink-studio' : '临时项目';
+
+  let listHtml = '';
+  if (isTemplates) {
+    listHtml = `
+      <div class="sb-group">
+        <div class="sb-group-title">模板来源</div>
+        <div class="sb-item active" onclick="toast('已列出全部 3 层模板（内置 / 我的 / 项目）')">
+          <div class="sb-item-l1"><span class="dot run"></span><span class="sb-item-name">全部模板（5）</span></div>
+          <div class="sb-item-l2">内置 3 · 我的 1 · 项目 1</div>
+        </div>
+        <div class="sb-item" onclick="selectTpl('builtin/research')">
+          <div class="sb-item-l1"><span class="dot muted"></span><span class="sb-item-name">内置模板</span><span class="sb-item-tag">只读</span></div>
+          <div class="sb-item-l2">调研 · 代码开发 · 持续运维</div>
+        </div>
+        <div class="sb-item" onclick="selectTpl('user/release-check')">
+          <div class="sb-item-l1"><span class="dot done"></span><span class="sb-item-name">我的模板</span><span class="sb-item-tag">跨项目</span></div>
+          <div class="sb-item-l2">发版前检查.md</div>
+        </div>
+        <div class="sb-item" onclick="selectTpl('project/bio-cohort')">
+          <div class="sb-item-l1"><span class="dot wait"></span><span class="sb-item-name">项目模板</span><span class="sb-item-tag">随 Git</span></div>
+          <div class="sb-item-l2">生信队列核查.md</div>
+        </div>
+      </div>
+      <div class="sb-group">
+        <div class="sb-group-title">本项目事务（1）</div>
+        <div class="sb-item" onclick="setScene('1')">
+          <div class="sb-item-l1"><span class="dot wait"></span><span class="sb-item-name">甲状腺乳头状癌研究问题设计与资料核查</span></div>
+          <div class="sb-item-l2"><span class="st-wait">待确认方案</span> · 调研</div>
+        </div>
+      </div>
+    `;
+  } else if (isCodeProject) {
+    const opsActive = state.scene === '6';
+    const opsAlert = opsActive && state.opsMode === 'alert';
+    const codeActive = state.scene === '5';
+    listHtml = `
+      <div class="sb-group">
+        <div class="sb-group-title ${opsAlert || codeActive ? 'alert' : 'wait'}">待你处理（${opsAlert ? 2 : 1}）</div>
+        <div class="sb-item ${codeActive ? 'active' : ''}" onclick="setScene('5')">
+          <div class="sb-item-l1"><span class="dot alert"></span><span class="sb-item-name">修复内嵌浏览器跨窗口缩放复位逻辑</span><span class="sb-item-tag">代码开发</span></div>
+          <div class="sb-item-l2"><span class="st-alert">待你验收 · 门禁被改</span></div>
+        </div>
+        ${opsAlert ? `
+        <div class="sb-item active" onclick="setScene('6')">
+          <div class="sb-item-l1"><span class="dot alert"></span><span class="sb-item-name">主干 CI 与构建健康巡检</span><span class="sb-item-tag">持续运维</span></div>
+          <div class="sb-item-l2"><span class="st-alert">发现异常 · 2 项未解</span></div>
+        </div>
+        <div class="sb-derived-child">
+          <div class="sb-item" onclick="toast('打开派生事务：修复 verify:ipc 契约回归（执行中）')">
+            <div class="sb-item-l1"><span class="dot run"></span><span class="sb-item-name">↳ 修复 verify:ipc 契约回归</span><span class="sb-item-tag">派生</span></div>
+            <div class="sb-item-l2"><span class="st-run">执行中 · 第 2/4 步</span></div>
+          </div>
+          ${state.derivedSecond ? `
+          <div class="sb-item" onclick="toast('打开新派生的事务：清理构建缓存释放磁盘空间（待确认）')">
+            <div class="sb-item-l1"><span class="dot wait"></span><span class="sb-item-name">↳ 清理构建缓存释放磁盘空间</span><span class="sb-item-tag">派生</span></div>
+            <div class="sb-item-l2"><span class="st-wait">刚派生 · 待确认方案</span></div>
+          </div>` : ''}
+        </div>` : ''}
+      </div>
+      ${!opsAlert ? `
+      <div class="sb-group">
+        <div class="sb-group-title">值守中（1）<span>静默</span></div>
+        <div class="sb-item ${opsActive ? 'active' : ''}" onclick="setScene('6')">
+          <div class="sb-item-l1"><span class="dot watch"></span><span class="sb-item-name">主干 CI 与构建健康巡检</span><span class="sb-item-tag">持续运维</span></div>
+          <div class="sb-item-l2"><span class="st-watch">值守中 · 今日 09:00 正常</span></div>
+        </div>
+      </div>` : ''}
+      <div class="sb-group">
+        <div class="sb-group-title">已结束（1）</div>
+        <div class="sb-item" onclick="toast('查看已归档事务：升级 Electron 43 依赖核查')">
+          <div class="sb-item-l1"><span class="dot done"></span><span class="sb-item-name">升级 Electron 43 依赖核查</span></div>
+          <div class="sb-item-l2"><span class="st-done">已验收</span> · 3 天前</div>
+        </div>
+      </div>
+    `;
+  } else {
+    const s = state.scene;
+    const statusMap = {
+      '1': { group: '待你处理（1）', gcls: 'wait', dot: 'wait', st: '<span class="st-wait">待确认方案</span> · 方案 v1' },
+      '2': { group: '进行中（1）', gcls: 'run', dot: 'run', st: '<span class="st-run">执行中 · 第 2/4 步</span> · 14 秒前' },
+      '3': { group: '待你处理（1）', gcls: 'wait', dot: 'wait', st: '<span class="st-wait">来源不足 · 缺 2 项证据</span>' },
+      '4': { group: '已交付（1）', gcls: '', dot: 'done', st: state.reviewedDelivered ? '<span class="st-done">已核验 · 你已审阅</span>' : '<span class="st-done">已核验，未人工审阅</span>' },
+      '8': { group: '进行中（1）', gcls: 'run', dot: 'run', st: '<span class="st-run">编辑器查看中</span> · 第 2/4 步' },
+    };
+    const m = statusMap[s] || statusMap['1'];
+    listHtml = `
+      <div class="sb-group">
+        <div class="sb-group-title ${m.gcls}">${m.group}</div>
+        <div class="sb-item active">
+          <div class="sb-item-l1">
+            <span class="dot ${m.dot}"></span>
+            <span class="sb-item-name">甲状腺乳头状癌研究问题设计与资料核查</span>
+            <span class="sb-item-tag">调研</span>
+          </div>
+          <div class="sb-item-l2">${m.st}</div>
+        </div>
+      </div>
+      <div class="sb-group">
+        <div class="sb-group-title">已交付（1）</div>
+        <div class="sb-item" onclick="setScene('4')">
+          <div class="sb-item-l1"><span class="dot done"></span><span class="sb-item-name">GEO 公开队列样本量基线整理</span><span class="sb-item-tag">调研</span></div>
+          <div class="sb-item-l2"><span class="st-done">已核验，未人工审阅</span> · 昨天</div>
+        </div>
+      </div>
+    `;
+  }
+
+  document.getElementById('leftSidebar').innerHTML = `
+    <div class="sb-head">
+      <div class="sb-title-row">
+        <b>交办 · ${projName}</b>
+        <div class="sb-head-actions">
+          <button class="icon-btn" onclick="toast('打开新建事务：输入需求并选用模板，在项目中创建交办文件夹')" data-tip="新建一件交办事务" data-tip-pos="bottom">＋</button>
+          <button class="icon-btn" onclick="toast('重新扫描项目 交办/ 目录下的 Markdown 文件')" data-tip="从磁盘 Markdown 重新刷新状态" data-tip-pos="bottom">⟳</button>
+        </div>
+      </div>
+      <div class="sb-nav-seg">
+        <button class="${!isTemplates ? 'active' : ''}" onclick="setScene('${isCodeProject ? '5' : '1'}')" data-tip="查看本项目交办事务列表" data-tip-pos="bottom">事务</button>
+        <button class="${isTemplates ? 'active' : ''}" onclick="setScene('7')" data-tip="管理内置、我的与项目 Markdown 模板" data-tip-pos="bottom">模板</button>
+      </div>
+    </div>
+    <div class="sb-list">${listHtml}</div>
+    <div class="sb-foot">
+      <div class="sb-foot-row" onclick="setScene('8')" data-tip="在 Studio 编辑器中打开本事务的 Markdown 原文件" data-tip-pos="right">
+        <span>📄 打开事务文件夹（Markdown）</span><span>↗</span>
+      </div>
+      <div class="sb-foot-row" onclick="toast('Bot 默认完全访问（ADR 0055），可在 Bot 设置中查看或调整')" data-tip="查看当前项目 Bot 设置" data-tip-pos="right">
+        <span>⚙ Bot 设置 · ${isCodeProject ? '码农' : '小研'}</span><span>完全访问</span>
+      </div>
+    </div>
+  `;
+}
+
+function renderCenter() {
+  const c = document.getElementById('centerCol');
+  const s = state.scene;
+  if (s === '1') c.innerHTML = viewScene1();
+  else if (s === '2') c.innerHTML = viewScene2();
+  else if (s === '3') c.innerHTML = viewScene3();
+  else if (s === '4') c.innerHTML = viewScene4();
+  else if (s === '5') c.innerHTML = viewScene5();
+  else if (s === '6') c.innerHTML = viewScene6();
+  else if (s === '7') c.innerHTML = viewScene7();
+  else if (s === '8') c.innerHTML = viewScene8();
+}
+
+function renderWbTabs(activeName, extraTabs = []) {
+  return `
+    <div class="wb-tabs">
+      <button class="wb-tab active" data-tip="当前打开的标签页" data-tip-pos="bottom"><span>${activeName}</span></button>
+      ${extraTabs.map(t => `<button class="wb-tab" onclick="${t.click}" data-tip="${t.tip}" data-tip-pos="bottom"><span>${t.label}</span></button>`).join('')}
+    </div>
+  `;
+}
+
+function renderFourQ(q1, q2, q3, q4) {
+  return `
+    <div class="four-q">
+      <div class="q-cell"><span class="q-label">做到哪了</span><span class="q-val ${q1.cls||''}">${q1.text}</span></div>
+      <div class="q-cell"><span class="q-label">卡在哪</span><span class="q-val ${q2.cls||''}">${q2.text}</span></div>
+      <div class="q-cell"><span class="q-label">在等谁</span><span class="q-val ${q3.cls||''}">${q3.text}</span></div>
+      <div class="q-cell"><span class="q-label">交付了什么</span><span class="q-val ${q4.cls||''}">${q4.text}</span></div>
+    </div>
+  `;
+}
+
+/* ===== SCENE 1: 一次性事务 · 确认前 ===== */
+function viewScene1() {
+  const reqCount = state.checklist.filter(i => i.req).length;
+  return `
+    ${renderWbTabs('📋 甲状腺乳头状癌研究问题设计与资料核查', [
+      { label: '📄 方案.md', click: "state.editorFile='plan';setScene('8')", tip: '在编辑器中直接打开本事务的 方案.md 原文' }
+    ])}
+    <div class="board-head">
+      <div class="board-title">甲状腺乳头状癌研究问题设计与资料核查</div>
+      <span class="pill">模板：调研</span>
+      <span class="pill"><span class="bot-mini">研</span> 小研 · 临时项目</span>
+      <button class="btn-ghost" onclick="state.editorFile='plan';setScene('8')" data-tip="直接打开 方案.md 与 进度.md 原文件查看或编辑" data-tip-pos="left">打开文件</button>
+    </div>
+    <div class="board-scroll">
+      <!-- Hero Card with 4-Q and THE ONLY primary confirm button -->
+      <section class="hero-card tone-wait">
+        <div class="hero-top">
+          <span class="pill amber">待你确认方案</span>
+          <div class="stepper">
+            <span class="st done">✓ 拟方案</span><span class="arr">→</span>
+            <span class="st now wait">● 确认方案</span><span class="arr">→</span>
+            <span class="st">○ 执行</span><span class="arr">→</span>
+            <span class="st">○ 交付</span>
+          </div>
+          <span class="hero-meta-right">方案 v1 草稿 · 14:18 由小研写入 方案.md</span>
+        </div>
+        ${renderFourQ(
+          { text: '已生成方案 v1，尚未开工', cls: '' },
+          { text: '等待你核对验收清单与授权边界', cls: 'amber' },
+          { text: '等你确认', cls: 'amber' },
+          { text: '尚无产出（确认后按 3 步推进）', cls: 'muted' }
+        )}
+        <div class="hero-actions">
+          <button class="btn-primary" onclick="confirmAndStart()" data-tip="锁存当前方案 v1 与授权边界到本机确认记录，并立即启动第 1 步检索取证">确认方案并开始</button>
+          <button class="btn-secondary" onclick="focusChat('帮我把研究问题拆得更聚焦，重点看 TCGA-THCA 配对可行性：')" data-tip="把本事务引用带到右栏 Bot 主聊天，让小研帮你重写方案">让小研重拟方案</button>
+          <span class="action-explain">点「确认方案并开始」后立即按下方验收清单（${reqCount} 项必需）与边界开工；开工前可直接在下方修改，无需回到聊天。</span>
+        </div>
+      </section>
+
+      <!-- Original Prompt: APPEARS ONCE ONLY, COLLAPSED -->
+      <details class="orig-prompt">
+        <summary>
+          <span>▸ 你的原话（存于 <code>事务.md</code>，全文仅存这一份）</span>
+          <span class="orig-preview">请围绕“基于生物信息学探讨 XXX 在甲状腺乳头状癌中的表达、临床意义及其与 SII 相关性研究”，完成第一阶段的研究问题设计与资料条件核查……</span>
+          <span class="orig-toggle-label" style="color:var(--blue);font-size:11.5px"></span>
+        </summary>
+        <div class="orig-body">
+          请围绕“基于生物信息学探讨 XXX 在甲状腺乳头状癌中的表达、临床意义及其与 SII 相关性研究”，完成第一阶段的研究问题设计与资料条件核查。XXX 保持待定。先利用已有报告和公开资料，比较表达差异、临床关联与 SII 关联三个问题的数据需求，推荐主要问题并解释理由，不依据统计显著性选题。请交付研究问题草案、资料核查表、配对可行性判断、样本量估算参数及按影响排列的待确认事项。
+        </div>
+      </details>
+
+      <!-- Above-the-fold editable Acceptance Checklist & Authorization Boundary -->
+      <div class="two-col">
+        <section class="card">
+          <div class="card-head">
+            <div class="card-title">验收清单 <span class="card-sub">确认后作为完成依据 · 点文字可直接改</span></div>
+            <button class="btn-ghost" onclick="addCheckItem()" data-tip="在 方案.md 的验收清单末尾新增一条可核验条目" data-tip-pos="left">＋ 加一条</button>
+          </div>
+          <div class="check-list">
+            ${state.checklist.map((item, idx) => `
+              <div class="check-row">
+                <span class="anchor-code" title="写入 方案.md 的行内锚点">${item.id}</span>
+                <button class="req-toggle ${item.req ? 'req' : 'opt'}" onclick="toggleReq(${idx})" data-tip="点击切换「必需 / 可选」，直接更新 方案.md 对应行">${item.req ? '必需' : '可选'}</button>
+                <input class="check-input" value="${escapeHtml(item.text)}" onchange="updateCheckText(${idx}, this.value)" aria-label="编辑验收项 ${item.id}" />
+                <button class="row-del" onclick="removeCheckItem(${idx})" data-tip="从 方案.md 删除此验收项" data-tip-pos="left">✕</button>
+              </div>
+            `).join('')}
+          </div>
+          <div style="font-size:11.5px;color:var(--text-secondary)">
+            计划步骤（3 步，执行中 Bot 可在步骤内自主补查）：① 检索文献与 GDC/GEO 字段 → ② 核查配对可行性与样本量 → ③ 引文核验并交付报告
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <div class="card-title">授权边界 <span class="card-sub">本机确认后生效</span></div>
+            <span class="pill green" style="font-size:10.5px">只读调研</span>
+          </div>
+          <table class="bound-table">
+            <tr>
+              <th>读取范围</th>
+              <td>
+                <span class="inline-edit-chip">公开网页上限 <input type="number" min="1" max="50" value="${state.webLimit}" onchange="state.webLimit=this.value;toast('已直接更新 方案.md 网页检索上限为 '+this.value+' 次')" /> 次</span>
+                ${state.localDirAdded
+                  ? `<span class="inline-edit-chip">本地只读：~/Papers/THCA_队列 <button class="row-del" onclick="state.localDirAdded=false;render();toast('已移除本地只读目录')">✕</button></span>`
+                  : `<button class="btn-ghost" onclick="state.localDirAdded=true;render();toast('已将本地只读目录写入 方案.md，确认后生效')" data-tip="允许 Bot 只读本机指定参考资料目录（写入 方案.md）">＋ 添加本地只读目录</button>`
+                }
+              </td>
+            </tr>
+            <tr>
+              <th>写入范围</th>
+              <td>仅本事务目录 <code>交办/甲状腺乳头状癌研究/</code>（不改动项目其他文件）</td>
+            </tr>
+            <tr>
+              <th>对外动作</th>
+              <td>禁止（不公开发布、不发外部消息、不改外部账号）</td>
+            </tr>
+            <tr>
+              <th>Bot 权限</th>
+              <td style="color:var(--text-secondary)">小研默认完全访问，范围内自主推进不再逐次弹窗；登录、验证码、付款、公开发布仍由你处理。</td>
+            </tr>
+          </table>
+        </section>
+      </div>
+    </div>
+  `;
+}
+
+function toggleReq(idx) {
+  state.checklist[idx].req = !state.checklist[idx].req;
+  render();
+  toast(`已原地更新 方案.md 中 ${state.checklist[idx].id} 为「${state.checklist[idx].req ? '必需' : '可选'}」`);
+}
+function updateCheckText(idx, val) {
+  state.checklist[idx].text = val;
+  toast(`已保存 ${state.checklist[idx].id} 到 方案.md（其余行逐字节不变）`);
+}
+function removeCheckItem(idx) {
+  const id = state.checklist[idx].id;
+  state.checklist.splice(idx, 1);
+  render();
+  toast(`已从 方案.md 删除验收项 ${id}`);
+}
+function addCheckItem() {
+  const next = state.checklist.length + 1;
+  state.checklist.push({ id: `#o${next}`, req: true, text: '新增：列出公开队列与本院样本的关键差异说明' });
+  render();
+  toast(`已在 方案.md 新增验收项 #o${next}`);
+}
+function confirmAndStart() {
+  toast('已确认方案 v1 并记录本机授权摘要 → 切换至「2 · 执行中」');
+  setTimeout(() => { state.scene = '2'; render(); }, 650);
+}
+
+/* ===== SCENE 2: 一次性事务 · 执行中 ===== */
+function viewScene2() {
+  return `
+    ${renderWbTabs('📋 甲状腺乳头状癌研究问题设计与资料核查', [
+      { label: '📄 进度.md', click: "state.editorFile='progress';setScene('8')", tip: '在编辑器查看主进程写入的 进度.md 原文' }
+    ])}
+    <div class="board-head">
+      <div class="board-title">甲状腺乳头状癌研究问题设计与资料核查</div>
+      <span class="pill">模板：调研</span>
+      <span class="pill blue">方案 v1 生效中</span>
+      <span class="pill"><span class="bot-mini">研</span> 小研 · 临时项目</span>
+      <button class="btn-ghost" onclick="state.editorFile='progress';setScene('8')" data-tip="在编辑器打开 进度.md 查看完整文本状态" data-tip-pos="left">查看 进度.md</button>
+    </div>
+    <div class="board-scroll">
+      <section class="hero-card tone-run">
+        <div class="hero-top">
+          <span class="pill blue">执行中 · 第 2/4 步</span>
+          <div class="stepper">
+            <span class="st done">✓ 拟方案</span><span class="arr">→</span>
+            <span class="st done">✓ 确认</span><span class="arr">→</span>
+            <span class="st now run">● 执行（2/4）</span><span class="arr">→</span>
+            <span class="st">○ 交付</span>
+          </div>
+          <span class="hero-meta-right">最近动静：14 秒前（14:23:18 写入中间结果）</span>
+        </div>
+        ${renderFourQ(
+          { text: '第 2/4 步：核查配对可行性与样本量', cls: 'blue' },
+          { text: '无卡点（已用联网 7/20 次）', cls: 'green' },
+          { text: '等 Bot 推进，无需你操作', cls: 'muted' },
+          { text: '已落盘 6 份证据与 1 份中间结果', cls: '' }
+        )}
+        <div class="hero-actions">
+          <button class="btn-secondary" onclick="toast('已发送暂停请求：当前步骤停下后保留已存档的 6 份证据与中间草稿')" data-tip="安全停下当前步骤；已落盘的证据和中间结果全部保留">暂停执行</button>
+          <button class="btn-ghost" onclick="toast('已打开 中间结果/核查表草案.md（预览只读，可随时审阅）')" data-tip="打开当前已生成的阶段草稿文件">打开中间结果</button>
+          <span class="action-explain">所有状态来自真实落盘事件；如需调整方案或补充目录，可先暂停，不会丢失第 1 步成果。</span>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <div class="card-title">步骤清单（来自 <code>进度.md</code>） <span class="card-sub">共 4 步 · 已完成 1 步 · 每步附真实证据与中间产物</span></div>
+          <span style="font-size:11.5px;color:var(--text-secondary)">最近动静 14 秒前</span>
+        </div>
+        <div class="step-list">
+          <div class="step-card is-done">
+            <div class="step-top">
+              <span class="step-icon">✓</span>
+              <span class="anchor-code">#s1</span>
+              <span class="step-name">检索公开文献与 GDC / GEO 官方队列字段</span>
+              <span class="pill green">已完成</span>
+              <span class="step-time">14:19 – 14:21（2 分 18 秒）</span>
+            </div>
+            <div class="step-detail">
+              <div>结果：已核对 TCGA-THCA（505 例）及 GSE33630 / GSE60542 字段说明，覆盖表达矩阵与临床分期。</div>
+              <div class="ev-chips">
+                <button class="ev-chip" onclick="toast('打开 证据/01-tcga-thca-gdc.md（SHA-256 已校验）')" data-tip="查看存档的网页原文快照与校验摘要">📎 证据/01–04（4 份网页快照）</button>
+                <button class="ev-chip mid" onclick="toast('打开 中间结果/队列字段清单.md')" data-tip="查看第 1 步沉淀的中间结果文件">📝 中间结果/队列字段清单.md</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="step-card is-run">
+            <div class="step-top">
+              <span class="step-icon">2</span>
+              <span class="anchor-code">#s2</span>
+              <span class="step-name">核查组织/表达/血常规配对可行性与样本量参数</span>
+              <span class="pill blue">本步推进中</span>
+              <span class="step-time">14:21 开始 · 最近动静 14 秒前</span>
+            </div>
+            <div class="step-detail">
+              <div>最新真实事件（14:23:18）：已存档 2 份 SII 临床队列文献快照，并写入初版 <code>中间结果/核查表草案.md</code>。</div>
+              <div class="ev-chips">
+                <button class="ev-chip" onclick="toast('打开 证据/05-sii-ptc-cohort.md')" data-tip="查看本步新存档的 2 份文献快照">📎 证据/05–06（2 份文献快照）</button>
+                <button class="ev-chip mid" onclick="toast('打开 中间结果/核查表草案.md（14:23:18 更新）')" data-tip="查看刚刚写入的中间结果草稿">📝 中间结果/核查表草案.md · 14秒前</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="step-card">
+            <div class="step-top">
+              <span class="step-icon">3</span>
+              <span class="anchor-code">#s3</span>
+              <span class="step-name">整理一页研究问题草案与待确认事项</span>
+              <span class="pill">待开始</span>
+              <span class="step-time">待 #s2 完成</span>
+            </div>
+            <div class="step-detail">
+              <div>计划产出：<code>中间结果/研究问题草案.md</code>（覆盖验收项 <code>#o1</code>、<code>#o4</code>）。</div>
+            </div>
+          </div>
+
+          <div class="step-card">
+            <div class="step-top">
+              <span class="step-icon">4</span>
+              <span class="anchor-code">#s4</span>
+              <span class="step-name">Studio 引文核验并写入最终报告</span>
+              <span class="pill">待开始</span>
+              <span class="step-time">待 #s3 完成</span>
+            </div>
+            <div class="step-detail">
+              <div>验收方式：Studio 引文核验器逐条匹配 <code>证据/</code> 快照行号后写入 <code>产出/第一阶段研究设计与资料核查报告.md</code>。</div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  `;
+}
+
+/* ===== SCENE 3: 一次性事务 · 等你处理 ===== */
+function viewScene3() {
+  return `
+    ${renderWbTabs('📋 甲状腺乳头状癌研究问题设计与资料核查', [
+      { label: '📄 进度.md', click: "state.editorFile='progress';setScene('8')", tip: '查看 进度.md 里记录的当前待决项' }
+    ])}
+    <div class="board-head">
+      <div class="board-title">甲状腺乳头状癌研究问题设计与资料核查</div>
+      <span class="pill">模板：调研</span>
+      <span class="pill amber">待你处理 · 来源不足</span>
+      <span class="pill"><span class="bot-mini">研</span> 小研 · 临时项目</span>
+    </div>
+    <div class="board-scroll">
+      <section class="hero-card tone-wait">
+        <div class="hero-top">
+          <span class="pill amber">卡在你 · 需要拍板</span>
+          <div class="stepper">
+            <span class="st done">✓ 拟方案</span><span class="arr">→</span>
+            <span class="st done">✓ 确认</span><span class="arr">→</span>
+            <span class="st now wait">● 停在第 2/4 步</span><span class="arr">→</span>
+            <span class="st">○ 交付</span>
+          </div>
+          <span class="hero-meta-right">14:26:04 停下 · 已保留 6 份证据与 #s1 成果</span>
+        </div>
+        ${renderFourQ(
+          { text: '停在第 2/4 步（已取证 6 份）', cls: '' },
+          { text: '来源不足：2 项必需验收缺本院字段证据', cls: 'amber' },
+          { text: '等你做决定（2 个选择）', cls: 'amber' },
+          { text: '已产出 核查表草案.md，未最终交付', cls: 'muted' }
+        )}
+      </section>
+
+      <!-- Concrete Blocker Details -->
+      <section class="card">
+        <div class="card-head">
+          <div class="card-title">卡点说明：为什么停下来问你？</div>
+          <span class="pill amber">2 项必需验收缺证据</span>
+        </div>
+        <p style="font-size:12.5px;color:var(--text-primary);line-height:1.55">
+          公开的 TCGA-THCA 与 GEO 队列只含组织表达与基础临床分期，<b>不包含血常规指标（用于计算 SII）及本院样本配对字段</b>。按现有公开来源继续检索，结论不会改变；因此小研停在第 2 步等你决定怎么走。
+        </p>
+        <div class="check-list">
+          <div class="check-row">
+            <span class="anchor-code">#o1</span>
+            <span class="pill green" style="font-size:10.5px">已有证据</span>
+            <span style="flex:1;color:var(--text-primary)">一页研究问题草案（基于 4 份公开文献与队列说明）</span>
+            <span style="font-size:11px;color:var(--text-secondary)">不重做</span>
+          </div>
+          <div class="check-row" style="border-color:var(--amber-line);background:rgba(229,173,84,0.05)">
+            <span class="anchor-code">#o2</span>
+            <span class="pill amber" style="font-size:10.5px">缺证据 · 必需</span>
+            <span style="flex:1;color:var(--text-active)">资料核查表 — 缺少本院随访表字段清单，无法核对血常规与病理字段是否齐全</span>
+          </div>
+          <div class="check-row" style="border-color:var(--amber-line);background:rgba(229,173,84,0.05)">
+            <span class="anchor-code">#o3</span>
+            <span class="pill amber" style="font-size:10.5px">缺证据 · 必需</span>
+            <span style="flex:1;color:var(--text-active)">配对可行性判断 — 无法确认组织表达与血常规是否对应同一患者编号</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Explicit Two Choices -->
+      <section class="card">
+        <div class="card-head">
+          <div class="card-title">你可以选哪一种处理方式？</div>
+          <span class="card-sub">已保留 6 份证据与 #o1 结论，选哪种都不会重做已有工作</span>
+        </div>
+        <div class="choice-grid">
+          <div class="choice-box recommended">
+            <b>选择 1：补充本地只读目录并继续 <span class="pill amber" style="font-size:10px">推荐</span></b>
+            <p>选择一个包含本院队列字段说明或数据字典的本地文件夹（仅只读），更新 <code>方案.md</code> 授权边界并确认后，小研直接从第 2 步补齐 <code>#o2</code> 和 <code>#o3</code>。</p>
+            <div>
+              <button class="btn-primary amber" onclick="toast('打开系统文件夹选择器：选中目录后将更新 方案.md 授权边界并确认继续')" data-tip="添加只读本地目录到 方案.md，确认边界变更后从第 2 步继续补查">选择本地目录并继续</button>
+            </div>
+          </div>
+          <div class="choice-box">
+            <b>选择 2：按现有公开证据先交付</b>
+            <p>不补充本地资料；小研基于已有 6 份公开快照生成报告，在开头明确标注 <code>#o2</code>、<code>#o3</code> 为“缺本院资料，先给核查模板”，完成后由你验收确认。</p>
+            <div>
+              <button class="btn-secondary" onclick="toast('已告知小研按现有公开证据生成带缺口报告 → 可切换到「4 · 已交付」查看交付形态')" data-tip="保留当前 6 份证据直接收尾产出报告，并显式标明 2 项缺口">按现有证据先交付</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  `;
+}
+
+/* ===== SCENE 4: 一次性事务 · 已交付 ===== */
+function viewScene4() {
+  const reviewed = state.reviewedDelivered;
+  return `
+    ${renderWbTabs('📋 甲状腺乳头状癌研究问题设计与资料核查', [
+      { label: '📄 产出/研究设计与核查报告.md', click: "toast('在编辑器打开 产出/第一阶段研究设计与资料核查报告.md')", tip: '直接打开交付成品 Markdown' }
+    ])}
+    <div class="board-head">
+      <div class="board-title">甲状腺乳头状癌研究问题设计与资料核查</div>
+      <span class="pill">模板：调研（只读）</span>
+      <span class="pill green">${reviewed ? '已核验 · 你已审阅' : '已核验，未人工审阅'}</span>
+      <span class="pill"><span class="bot-mini">研</span> 小研 · 临时项目</span>
+    </div>
+    <div class="board-scroll">
+      <section class="hero-card tone-done">
+        <div class="hero-top">
+          <span class="pill green">${reviewed ? '已交付 · 你已审阅' : '已交付 · 已核验，未人工审阅'}</span>
+          <div class="stepper">
+            <span class="st done">✓ 拟方案</span><span class="arr">→</span>
+            <span class="st done">✓ 确认</span><span class="arr">→</span>
+            <span class="st done">✓ 执行（4/4）</span><span class="arr">→</span>
+            <span class="st now" style="background:var(--green-bg);color:var(--green)">✓ 已交付</span>
+          </div>
+          <span class="hero-meta-right">14:38:12 核验通过并自动收尾 · 共 9 份证据</span>
+        </div>
+        ${renderFourQ(
+          { text: '全部 4 步完成，引文核验通过', cls: 'green' },
+          { text: '无卡点 · 3 项必需验收全部满足', cls: 'green' },
+          { text: reviewed ? '无人等待（你已审阅）' : '不卡你（只读事务已自动收尾）', cls: 'muted' },
+          { text: '产出/研究设计与核查报告.md（含 14 条出处）', cls: 'green' }
+        )}
+        <div class="hero-actions">
+          <button class="btn-primary green" onclick="toast('在 Studio 编辑器中打开 产出/第一阶段研究设计与资料核查报告.md')" data-tip="在工作区打开最终交付的报告文件">打开成品报告</button>
+          <button class="btn-secondary" onclick="state.reviewedDelivered=!state.reviewedDelivered;render();toast(state.reviewedDelivered?'已记入 记录.md：标为「你已审阅」':'已恢复为「已核验，未人工审阅」')" data-tip="将本事务在 记录.md 标记为你已人工审阅（可选，不阻断收尾）">${reviewed ? '撤销已审阅标记' : '标为已审阅'}</button>
+          <button class="btn-ghost" onclick="toast('基于当前产出新建方案变更 v2，补充新问题继续调研')" data-tip="不覆盖当前成品，发起新一轮补充调研">追问并补查</button>
+          <span class="action-explain">只读事务在全部必需验收通过且无缺口时自动收尾，标记为「已核验，未人工审阅」，不强制卡你点确认。</span>
+        </div>
+      </section>
+
+      <!-- Deliverable File Entry -->
+      <section class="card">
+        <div class="card-head">
+          <div class="card-title">交付产出 <span class="card-sub">位于 <code>交办/甲状腺乳头状癌研究/产出/</code></span></div>
+          <button class="btn-ghost" onclick="toast('在 Finder 中显示交办文件夹')" data-tip="在系统文件管理器中定位产出文件夹" data-tip-pos="left">在访达中显示</button>
+        </div>
+        <div class="file-row selected" onclick="toast('打开 产出/第一阶段研究设计与资料核查报告.md')">
+          <span>📘</span>
+          <span class="file-path">产出/第一阶段研究设计与资料核查报告.md</span>
+          <span class="pill green" style="font-size:10.5px">结构完整 · 14/14 引文命中</span>
+          <span style="font-size:11px;color:var(--text-secondary)">18.4 KB · 14:38</span>
+        </div>
+        <div style="font-size:12px;color:var(--text-secondary);line-height:1.55;padding:2px 4px">
+          <b>核心结论摘要：</b>推荐以「TCGA-THCA 表达差异 + 本院临床队列 SII 联合预后」作为主要研究问题；已对照本院数据字典核对 19 项关键字段（17 项齐备，2 项待补录病理亚型），配对样本估算 n ≥ 128。
+        </div>
+      </section>
+
+      <!-- Verifier: Proved vs Not Proved -->
+      <section class="card">
+        <div class="card-head">
+          <div class="card-title">Studio 验收器结论（引文核验 + 产物结构检查）</div>
+          <span class="card-sub">客观程序判定，不采信 Bot 自述</span>
+        </div>
+        <div class="verify-split">
+          <div class="verify-col proved">
+            <h5>✓ 验收器证明了什么</h5>
+            <ul>
+              <li>• 报告中的 <b>14 条关键引文</b>全部在 <code>证据/01–09</code> 原文快照中精确匹配，并绑定真实行号。</li>
+              <li>• <code>#o1</code>、<code>#o2</code>、<code>#o3</code> 三项必需验收对应的必填章节均已落盘且非空，无断链。</li>
+              <li>• 本事务全程未写入项目代码目录，仅在交办目录内落盘。</li>
+            </ul>
+          </div>
+          <div class="verify-col not-proved">
+            <h5>! 验收器没证明什么</h5>
+            <ul>
+              <li>• <b>没证明</b>推荐的研究问题在临床科研价值或统计学设计上最优，仍需你按专业经验判断。</li>
+              <li>• <b>没证明</b>未被检索到的文献或未授权目录中不存在反例数据。</li>
+              <li>• <b>没证明</b>本院样本的实际统计显著性（按方案未运行分析代码）。</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+    </div>
+  `;
+}
+
+/* ===== SCENE 5: 代码开发事务 · 待你验收（门禁定义被改置顶标红）===== */
+function viewScene5() {
+  const curFile = state.selectedCodeFile;
+  const diffObj = CODE_DIFFS[curFile];
+  return `
+    ${renderWbTabs('📋 修复内嵌浏览器跨窗口缩放复位逻辑', [
+      { label: '📄 产出/变更说明.md', click: "toast('打开 产出/变更说明.md')", tip: '查看 Bot 生成的变更说明与残余风险' }
+    ])}
+    <div class="board-head">
+      <div class="board-title">修复内嵌浏览器跨窗口缩放复位逻辑</div>
+      <span class="pill">模板：代码开发</span>
+      <span class="pill red">待你验收 · 门禁定义被改</span>
+      <span class="pill"><span class="bot-mini" style="background:#5a418f">码</span> 码农 · cclink-studio</span>
+    </div>
+    <div class="board-scroll">
+      <!-- PINNED RED BANNER FOR GATE MODIFICATION -->
+      <div class="critical-banner">
+        <div class="critical-banner-icon">!</div>
+        <div class="critical-banner-body">
+          <div class="critical-banner-title">门禁定义已被本事务修改，禁止自动收尾，必须你人工核查</div>
+          <div class="critical-banner-desc">
+            Studio 检测到本事务改动了测试配置与原有测试：<b><code>vitest.config.ts</code> 新增了 exclude 排除项</b>，且 <b><code>browser-zoom.test.ts</code> 将 1 条已有回归用例改成了 <code>it.skip</code></b>。下方全绿的门禁退出码基于修改后的配置得出，请先点开标红文件核对 Diff 再拍板。
+          </div>
+        </div>
+        <button class="btn-primary red" onclick="selectCodeFile('vitest.config.ts')" data-tip="立即定位到被修改的门禁配置文件 Diff" data-tip-pos="left">看门禁 Diff</button>
+      </div>
+
+      <section class="hero-card tone-alert">
+        <div class="hero-top">
+          <span class="pill red">待你验收（必须人工确认）</span>
+          <div class="stepper">
+            <span class="st done">✓ 拟方案</span><span class="arr">→</span>
+            <span class="st done">✓ 确认</span><span class="arr">→</span>
+            <span class="st done">✓ 执行（4/4）</span><span class="arr">→</span>
+            <span class="st now alert">● 待你验收</span>
+          </div>
+          <span class="hero-meta-right">15:04:22 门禁结束 · 改动 3 个文件（+98 / -14）</span>
+        </div>
+        ${renderFourQ(
+          { text: '代码与门禁已跑完，停在人工验收', cls: '' },
+          { text: '改动了代码且修改了门禁定义（标红）', cls: 'red' },
+          { text: '等你审阅 Diff 后拍板', cls: 'red' },
+          { text: '3 个文件代码改动 + 产出/变更说明.md', cls: '' }
+        )}
+        <div class="hero-actions">
+          <button class="btn-primary red" onclick="toast('请先确认你已核对 vitest.config.ts 与 .skip 变更；确认后将记录人工验收并结束事务')" data-tip="表示你已审阅全部代码与门禁修改，认可本事务改动并正式结束">认可改动并结束</button>
+          <button class="btn-secondary" onclick="toast('已退回给码农：要求撤销 vitest.config.ts 排除规则与 it.skip，并重新运行门禁')" data-tip="附带你的意见退回给码农修复（不接受绕过测试的门禁结果）">退回修改（要求恢复测试）</button>
+          <span class="action-explain">改了代码或动了门禁定义必须你拍板；未自动执行 git push。</span>
+        </div>
+      </section>
+
+      <div class="two-col">
+        <!-- Changed Files + Inline Diff -->
+        <section class="card">
+          <div class="card-head">
+            <div class="card-title">改动文件（3） <span class="card-sub">点文件名查看 Diff · 标红项触及门禁</span></div>
+          </div>
+          <div class="file-list">
+            ${Object.entries(CODE_DIFFS).map(([path, info]) => `
+              <div class="file-row ${path === curFile ? 'selected' : ''} ${info.gateTouched ? 'gate-touched' : ''}" onclick="selectCodeFile('${path}')">
+                <span class="file-path">${path}</span>
+                ${info.gateTouched ? `<span class="pill red" style="font-size:10px">动了门禁</span>` : ''}
+                <span class="stat-add">${info.add}</span>
+                <span class="stat-del">${info.del}</span>
+              </div>
+            `).join('')}
+          </div>
+          <div class="diff-preview">${diffObj.diff.map(([t, line]) => `<span class="diff-${t}">${escapeHtml(line)}</span>`).join('')}</div>
+        </section>
+
+        <!-- Gate Results + Proved / Not Proved -->
+        <section class="card">
+          <div class="card-head">
+            <div class="card-title">门禁结果（命令退出码）</div>
+            <span class="pill red" style="font-size:10.5px">配置已被改动</span>
+          </div>
+          <div class="file-list">
+            <div class="gate-row">
+              <span class="pill green" style="font-size:10.5px">退出码 0</span>
+              <span class="gate-cmd">pnpm typecheck</span>
+              <span style="font-size:11px;color:var(--text-secondary)">4.2s</span>
+              <button class="link-btn" onclick="toast('打开 证据/cmd-typecheck.md')" data-tip="查看完整命令输出日志" data-tip-pos="left">日志</button>
+            </div>
+            <div class="gate-row" style="border-color:var(--red-line)">
+              <span class="pill amber" style="font-size:10.5px">退出码 0 · 1 跳过</span>
+              <span class="gate-cmd">pnpm test browser-zoom</span>
+              <span style="font-size:11px;color:var(--text-secondary)">1.8s</span>
+              <button class="link-btn" onclick="toast('打开 证据/cmd-test.md（显示 13 passed, 1 skipped）')" data-tip="查看单测日志（含被跳过用例）" data-tip-pos="left">日志</button>
+            </div>
+            <div class="gate-row">
+              <span class="pill green" style="font-size:10.5px">退出码 0</span>
+              <span class="gate-cmd">pnpm lint</span>
+              <span style="font-size:11px;color:var(--text-secondary)">2.9s</span>
+              <button class="link-btn" onclick="toast('打开 证据/cmd-lint.md')" data-tip="查看 Lint 日志" data-tip-pos="left">日志</button>
+            </div>
+          </div>
+          <div class="verify-split" style="grid-template-columns:1fr">
+            <div class="verify-col proved">
+              <h5>✓ 门禁验收器证明了</h5>
+              <ul><li>• 上述 3 条命令在当前工作区真实退出码为 0，日志已存档至 <code>证据/</code>。</li></ul>
+            </div>
+            <div class="verify-col not-proved">
+              <h5>! 门禁验收器没证明</h5>
+              <ul><li>• <b>没证明</b>测试本身仍完整有效（本事务排除了 1 个测试文件并跳过了 1 条用例），也<b>没证明</b>真实 Electron 窗口无 30% 缩放回归。</li></ul>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  `;
+}
+
+function selectCodeFile(path) { state.selectedCodeFile = path; render(); }
+
+/* ===== SCENE 6: 持续运维事务 · 值守中 和 发现异常 ===== */
+function viewScene6() {
+  const isAlert = state.opsMode === 'alert';
+  return `
+    ${renderWbTabs('📋 主干 CI 与构建健康巡检', [
+      { label: '📄 轮次/2026-12-13-0900.md', click: "toast('打开本轮巡检报告 轮次/2026-12-13-0900.md')", tip: '查看最近一轮生成的独立 Markdown 报告' }
+    ])}
+    <div class="board-head">
+      <div class="board-title">主干 CI 与构建健康巡检</div>
+      <span class="pill">模板：持续运维（持续值守）</span>
+      <span class="pill ${isAlert ? 'red' : 'teal'}">${isAlert ? '发现异常 · 待你处理' : '值守中 · 安静'}</span>
+      <span class="pill"><span class="bot-mini" style="background:#2d6f67">值</span> 码农 · cclink-studio</span>
+      <div class="demo-sub" style="margin-left:auto">
+        <button class="${!isAlert ? 'active' : ''}" onclick="setOpsMode('watch')" data-tip="查看正常值守状态" data-tip-pos="left">值守中</button>
+        <button class="${isAlert ? 'active' : ''}" onclick="setOpsMode('alert')" data-tip="查看巡检发现异常与派生修复事务" data-tip-pos="left">发现异常</button>
+      </div>
+    </div>
+    <div class="board-scroll">
+      <section class="hero-card ${isAlert ? 'tone-alert' : 'tone-watch'}">
+        <div class="hero-top">
+          <span class="pill ${isAlert ? 'red' : 'teal'}">${isAlert ? '发现异常 · 2 项未解' : '值守中（不亮红点 · 不发聊天打扰）'}</span>
+          <div class="stepper">
+            <span class="st done">✓ 拟方案</span><span class="arr">→</span>
+            <span class="st done">✓ 确认</span><span class="arr">→</span>
+            <span class="st now ${isAlert ? 'alert' : 'watch'}">● ${isAlert ? '异常待处理' : '值守中'}</span>
+          </div>
+          <span class="hero-meta-right">定时：每工作日 09:00（本机已启用）· 上次漏跑：12/11 休眠</span>
+        </div>
+        ${isAlert
+          ? renderFourQ(
+              { text: '第 14 轮（今日 09:00）已落盘', cls: '' },
+              { text: '2 项异常：CI 连续失败 + 磁盘告警', cls: 'red' },
+              { text: '等你决定派生修复或标为已知', cls: 'red' },
+              { text: '轮次/2026-12-13-0900.md + 2 份日志证据', cls: '' }
+            )
+          : renderFourQ(
+              { text: '已完成 14 轮，最近一轮今日 09:00 正常', cls: 'teal' },
+              { text: '无未解异常（Studio 休眠不跑，漏跑如实记录）', cls: 'green' },
+              { text: '无人等待（下次巡检 明天 09:00）', cls: 'muted' },
+              { text: '14 份 轮次/*.md 历史记录', cls: '' }
+            )
+        }
+        <div class="hero-actions">
+          <button class="btn-secondary" onclick="toast('已手动触发新巡检轮次，结果将写入 轮次/2026-12-13-1618.md')" data-tip="立刻按方案运行一轮只读巡检，并生成新的轮次 Markdown 文件">立即巡检一轮</button>
+          <button class="btn-ghost" onclick="toast('已暂停本机定时触发（方案文件不变，可随时重新开启）')" data-tip="停用本机定时触发开关；停用后不再自动跑新轮次">暂停本机值守</button>
+          <span class="action-explain">${isAlert ? '只读巡检不会自动改项目代码；点下方「派生修复事务」可带日志证据新建代码开发事务。' : '正常轮次只写入 轮次/ 目录并静默更新状态，不往右栏主聊天刷屏。'}</span>
+        </div>
+      </section>
+
+      ${isAlert ? `
+      <!-- Unresolved Anomalies + One-click Derive + Derivation Relationship -->
+      <section class="card">
+        <div class="card-head">
+          <div class="card-title">未解异常（2） <span class="card-sub">来自 <code>进度.md</code> · 修复事务交付后下一轮巡检自动关闭</span></div>
+        </div>
+
+        <!-- Anomaly 1: Already has a derived affair showing clear bidirectional derivation link -->
+        <div class="anomaly-card linked">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <span class="pill red">异常 #a1</span>
+            <b style="color:var(--text-active);font-size:12.5px"><code>verify:ipc</code> 在主干提交 <code>a1b2c3d</code> 后连续 2 轮失败</b>
+            <button class="link-btn" style="margin-left:auto" onclick="toast('打开 证据/2026-12-13-0900-ci.md')" data-tip="查看 CI 报错原始日志证据" data-tip-pos="left">查看日志证据</button>
+          </div>
+          <div style="font-size:12px;color:var(--text-secondary)">实测值：最近 2 轮退出码均为 1（阈值：连续 2 次失败升级）。</div>
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+            <div class="derived-chip" onclick="toast('跳转到派生事务：修复 verify:ipc 契约回归（位于本项目 交办/ 目录）')" style="cursor:pointer" data-tip="点击打开由本异常派生出的修复事务">
+              <span>🔗 已派生修复事务：<b>修复 verify:ipc 契约回归</b></span>
+              <span class="pill blue" style="font-size:10px">执行中 · 第 2/4 步</span>
+            </div>
+            <span style="font-size:11.5px;color:var(--text-muted)">派生关系按事务 id 绑定，文件夹改名不断链</span>
+          </div>
+        </div>
+
+        <!-- Anomaly 2: Active one-click "派生修复事务" button -->
+        <div class="anomaly-card">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <span class="pill red">异常 #a2</span>
+            <b style="color:var(--text-active);font-size:12.5px">本地构建磁盘剩余空间 7.8 GB（低于告警阈值 10 GB）</b>
+            <button class="link-btn" style="margin-left:auto" onclick="toast('打开 证据/2026-12-13-0900-disk.md')" data-tip="查看磁盘占用明细快照" data-tip-pos="left">查看快照</button>
+          </div>
+          <div style="font-size:12px;color:var(--text-secondary)">实测值：<code>out/</code> 与历史构建缓存占用 14.2 GB；本事务为只读巡检，未自动清理。</div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            ${state.derivedSecond
+              ? `<div class="derived-chip"><span>🔗 已派生修复事务：<b>清理构建缓存释放磁盘空间</b></span><span class="pill amber" style="font-size:10px">待确认方案</span></div>`
+              : `<button class="btn-primary red" onclick="deriveRepair()" data-tip="带上本轮磁盘快照证据，一键新建一件关联的修复事务并记录派生关系">派生修复事务</button>`
+            }
+            <button class="btn-ghost" onclick="toast('已将异常 #a2 标为已知问题，记录至 进度.md，不再亮红提醒')" data-tip="暂时忽略该异常，恢复安静值守">标为已知并忽略</button>
+          </div>
+        </div>
+      </section>
+      ` : ''}
+
+      <!-- Round Timeline -->
+      <section class="card">
+        <div class="card-head">
+          <div class="card-title">轮次时间线（读取 <code>轮次/*.md</code>）</div>
+          <span class="card-sub">每轮独立文件，旧轮只读不改</span>
+        </div>
+        <div class="file-list">
+          <div class="round-row ${isAlert ? 'alert' : ''}">
+            <span class="round-time">12-13 09:00</span>
+            <span class="pill ${isAlert ? 'red' : 'green'}" style="font-size:10.5px">${isAlert ? '异常（2）' : '正常'}</span>
+            <span class="round-summary">${isAlert ? 'CI verify:ipc 连续失败；磁盘剩余 7.8 GB（< 10 GB）' : 'CI 最近 3 次全绿 · 磁盘剩余 46.4 GB · 定时触发'}</span>
+            <button class="link-btn" onclick="toast('打开 轮次/2026-12-13-0900.md')" data-tip="打开该轮完整 Markdown 报告" data-tip-pos="left">打开本轮</button>
+          </div>
+          <div class="round-row">
+            <span class="round-time">12-12 09:00</span>
+            <span class="pill ${isAlert ? 'amber' : 'green'}" style="font-size:10.5px">${isAlert ? '需关注' : '正常'}</span>
+            <span class="round-summary">${isAlert ? 'CI verify:ipc 首次失败（未达连续 2 次阈值，静默记录）· 磁盘 11.4 GB' : 'CI 最近 3 次全绿 · 磁盘剩余 47.1 GB · 定时触发'}</span>
+            <button class="link-btn" onclick="toast('打开 轮次/2026-12-12-0900.md')" data-tip="打开该轮完整 Markdown 报告" data-tip-pos="left">打开本轮</button>
+          </div>
+          <div class="round-row" style="opacity:0.78">
+            <span class="round-time">12-11 09:00</span>
+            <span class="pill" style="font-size:10.5px">漏跑</span>
+            <span class="round-summary">Studio 当时未运行（电脑休眠），唤醒后仅补跑最近一轮，如实留痕</span>
+            <span style="font-size:11px;color:var(--text-muted)">已记入 记录.md</span>
+          </div>
+          <div class="round-row">
+            <span class="round-time">12-10 09:00</span>
+            <span class="pill green" style="font-size:10.5px">正常</span>
+            <span class="round-summary">CI 最近 3 次全绿 · 磁盘剩余 49.0 GB · 手动触发</span>
+            <button class="link-btn" onclick="toast('打开 轮次/2026-12-10-0900.md')" data-tip="打开该轮完整 Markdown 报告" data-tip-pos="left">打开本轮</button>
+          </div>
+        </div>
+      </section>
+    </div>
+  `;
+}
+
+function deriveRepair() {
+  state.derivedSecond = true;
+  render();
+  toast('已派生新事务「清理构建缓存释放磁盘空间」，左栏与本异常已建立双向派生关联');
+}
+
+/* ===== SCENE 7: 模板 ===== */
+function viewScene7() {
+  const cur = TEMPLATES.find(t => t.id === state.selectedTpl) || TEMPLATES[0];
+  const groups = ['内置', '我的', '项目'];
+
+  const highlightMd = (raw) => escapeHtml(raw)
+    .replace(/^---[\s\S]*?---/m, m => `<span class="md-fm">${m}</span>`)
+    .replace(/^(## .*)$/gm, `<span class="md-h2">$1</span>`)
+    .replace(/`\[#[a-z0-9]+\]`/g, m => `<span class="anchor-code">${m}</span>`);
+
+  return `
+    ${renderWbTabs(`📑 模板 · ${cur.name}.md`)}
+    <div class="tpl-layout">
+      <div class="tpl-list-pane">
+        <div class="tpl-list-top">
+          <div style="display:flex;align-items:center;justify-content:space-between">
+            <b style="font-size:12.5px;color:var(--text-active)">事务模板（全部是 Markdown）</b>
+          </div>
+          <button class="btn-primary" style="width:100%" onclick="focusChat('请帮我生成一份新的交办模板：名称「周报汇总」，每周五整理本项目本周提交和已完成事务，输出到 产出/周报.md')" data-tip="在右栏让 Bot 按你的一句描述起草一份新 Markdown 模板，保存进「我的模板」" data-tip-pos="bottom">✦ 让 Bot 生成模板</button>
+        </div>
+        <div class="tpl-list-scroll">
+          ${groups.map(g => `
+            <div>
+              <div class="tpl-group-label">
+                <span>${g}</span>
+                <span>${g === '内置' ? '随 Studio 自带' : g === '我的' ? '跨项目可用' : '<项目>/交办/模板/'}</span>
+              </div>
+              ${TEMPLATES.filter(t => t.group === g).map(t => `
+                <div class="tpl-item ${t.id === cur.id ? 'active' : ''}" onclick="selectTpl('${t.id}')">
+                  <div class="tpl-item-name">
+                    <span>${t.name}</span>
+                    <span class="sb-item-tag">${t.lifecycle}</span>
+                    ${t.untrusted ? `<span class="pill amber" style="font-size:9.5px;padding:0 5px">外部来源</span>` : ''}
+                  </div>
+                  <div class="tpl-item-desc">${t.desc}</div>
+                </div>
+              `).join('')}
+            </div>
+          `).join('')}
+        </div>
+      </div>
+
+      <div class="tpl-editor-pane">
+        <div class="tpl-editor-bar">
+          <div style="flex:1;min-width:0">
+            <div style="font-size:13px;font-weight:650;color:var(--text-active);display:flex;align-items:center;gap:7px">
+              <span>${cur.name}.md</span>
+              <span class="pill">${cur.group}</span>
+              <span class="pill blue">${cur.lifecycle}</span>
+              ${cur.untrusted ? `<span class="pill amber">项目仓库来源 · 建议权限默认不勾选</span>` : ''}
+            </div>
+            <div style="font-size:11px;color:var(--text-secondary);margin-top:2px">${cur.path}</div>
+          </div>
+          <button class="btn-ghost" onclick="toast('已复制「${cur.name}.md」到我的模板，可自由修改步骤与验收清单')" data-tip="把这份模板复制到「我的模板」或当前项目模板目录">复制</button>
+          <button class="btn-ghost" onclick="toast('${cur.group === '内置' ? '内置模板只读：已为你复制一份副本并在编辑器打开改写' : '已在编辑器切换为可编辑模式，直接修改 Markdown 即可生效'}')" data-tip="直接改写这份 Markdown 模板（内置模板会自动先复制一份）">改写</button>
+          <button class="btn-primary" onclick="toast('已将「${cur.name}」快照进新事务的 方案.md；之后模板改动不影响该事务')" data-tip="把此模板复制进一件新事务的 方案.md（快照隔离，互不影响）" data-tip-pos="left">用此模板新建事务</button>
+        </div>
+        ${cur.untrusted ? `
+        <div style="padding:8px 14px;background:var(--amber-bg);border-bottom:1px solid var(--amber-line);font-size:11.5px;color:#f3cb84">
+          安全说明：项目级模板随仓库共享，属于外部来源。用它建事务时，模板建议的写入范围、联网和定时默认不勾选，必须由你在本机 Studio 亲手确认。
+        </div>` : ''}
+        <div class="md-source-view">${highlightMd(cur.md)}</div>
+      </div>
+    </div>
+  `;
+}
+
+function selectTpl(id) { state.selectedTpl = id; render(); }
+
+/* ===== SCENE 8: 在编辑器里看事务文件（人的区块 vs Bot 锁定块 + [#o1] 锚点）===== */
+function viewScene8() {
+  const isPlan = state.editorFile === 'plan';
+  const raw = state.editorRaw;
+
+  const rawPlan = `---
+affair_id: 9b2e4c10-7a1d-4d6e-9f2a
+plan_version: 1
+template: builtin/research
+---
+
+## 验收清单
+
+- [ ] \`[#o1]\` \`[必需]\` 一页研究问题草案（人群、对照、指标、时间关系与拟合关联）
+- [ ] \`[#o2]\` \`[必需]\` 资料核查表（所需字段、实际发现字段、来源、状态与缺口）
+- [ ] \`[#o3]\` \`[必需]\` 配对可行性判断（组织/表达/血常规是否对应同一患者）
+
+## 计划步骤
+
+1. \`[#s1]\` 检索公开文献与 GDC / GEO 官方队列字段
+2. \`[#s2]\` 核查配对可行性与样本量参数
+3. \`[#s3]\` 引文核验并交付报告
+
+<!-- bot:start 方案确认状态 -->
+> 当前生效版本：v1 · 已于 2026-12-13 14:19 在本机 Studio 确认授权边界（摘要 sha256:8f3a…）
+> 若你修改下方授权边界，Studio 会停下执行并请你在本机重新确认一次。
+<!-- bot:end -->`;
+
+  const rawProgress = `---
+affair_id: 9b2e4c10-7a1d-4d6e-9f2a
+---
+
+<!-- bot:start 进度 -->
+## 当前状态摘要
+
+- **做到哪了**：执行中 · 第 2/4 步（核查配对可行性与样本量参数）
+- **卡在哪**：无卡点（已用联网 7/20 次）
+- **在等谁**：等 Bot 推进，无需你操作
+- **生效方案**：v1 · 最后更新：2026-12-13 14:23:18
+
+## 步骤状态
+
+| 编号 | 步骤 | 状态 | 依据与中间结果 |
+| --- | --- | --- | --- |
+| \`[#s1]\` | 检索公开文献与 GDC/GEO 字段 | 已完成 | 证据/01–04；中间结果/队列字段清单.md |
+| \`[#s2]\` | 核查配对可行性与样本量参数 | 进行中 | 证据/05–06；中间结果/核查表草案.md |
+| \`[#s3]\` | 整理研究问题草案 | 待开始 | — |
+| \`[#s4]\` | 引文核验并交付报告 | 待开始 | — |
+<!-- bot:end -->
+
+## 我的补充备注（人的区块，可随时直接写）
+
+- 本院血常规样本优先看 2023–2025 年随访队列，如果缺病理亚型字段直接标为缺口。`;
+
+  return `
+    <div class="wb-tabs">
+      <button class="wb-tab ${isPlan ? 'active' : ''}" onclick="setEditorFile('plan')" data-tip="查看 方案.md：展示可编辑的人的区块、行内锚点 [#o1] 与 Bot 锁定块" data-tip-pos="bottom"><span>📄 方案.md</span></button>
+      <button class="wb-tab ${!isPlan ? 'active' : ''}" onclick="setEditorFile('progress')" data-tip="查看 进度.md：展示 Bot 维护的锁定进度块与你的手写备注区" data-tip-pos="bottom"><span>📄 进度.md</span></button>
+      <button class="wb-tab" onclick="setScene('2')" data-tip="切回可视化交办看板（与当前 Markdown 同源）" data-tip-pos="bottom"><span>📋 回到看板</span></button>
+    </div>
+
+    <div class="ed-toolbar">
+      <span class="ed-path">临时项目 / 交办 / 甲状腺乳头状癌研究 / <b>${isPlan ? '方案.md' : '进度.md'}</b></span>
+      <span class="pill green" style="font-size:10.5px">无标记区 = 你的区块（可改）</span>
+      <span class="pill" style="font-size:10.5px">🔒 bot:start..end = Bot 锁定块</span>
+      <div style="margin-left:auto;display:flex;gap:6px">
+        <button class="btn-ghost" onclick="state.editorRaw=!state.editorRaw;render()" data-tip="切换查看 Studio 编辑器锁定块视图 vs 原始 Markdown 注释源码" data-tip-pos="left">${raw ? '切回可视化锁定块' : '查看原始 Markdown 标记'}</button>
+        <button class="btn-secondary" onclick="toast('已保存你的区块修改（Bot 锁定块原样保留，未触碰；看板已同步）')" data-tip="保存手写改动，自动保存绝不触碰 Bot 锁定块" data-tip-pos="left">保存</button>
+      </div>
+    </div>
+
+    ${raw
+      ? `<div class="md-source-view">${escapeHtml(isPlan ? rawPlan : rawProgress)
+          .replace(/^---[\s\S]*?---/m, m => `<span class="md-fm">${m}</span>`)
+          .replace(/&lt;!-- bot:(?:start[^&]*|end) --&gt;/g, m => `<span style="color:#e5ad54;background:rgba(229,173,84,0.12);padding:1px 4px;border-radius:3px">${m}</span>`)
+          .replace(/`\[#[a-z0-9]+\]`/g, m => `<span class="anchor-code">${m}</span>`)}</div>`
+      : `<div class="ed-canvas">
+          <div class="ed-frontmatter">
+            <div class="ed-fm-badge"><span>文件元数据（Studio 无损读写，外部编辑器同样可读）</span><span>YAML frontmatter</span></div>
+            affair_id: 9b2e4c10-7a1d-4d6e-9f2a · plan_version: 1 · template: builtin/research
+          </div>
+
+          ${isPlan ? `
+          <!-- Human Editable Block -->
+          <div class="ed-human-zone">
+            <span class="zone-badge human">✎ 人的区块 · 可直接编辑（点下方任意条目试试）</span>
+            <h3>## 验收清单</h3>
+            <ul class="ed-md-list">
+              <li>
+                <span>- [ ]</span>
+                <span class="anchor-code" data-tip="反引号包裹的行内锚点：看板原地编辑只替换此行，写入前核对原文防覆盖" data-tip-pos="right">\`[#o1]\`</span>
+                <span class="req-toggle req" style="cursor:default">[必需]</span>
+                <span class="ed-editable-text" contenteditable="true">一页研究问题草案（人群、对照、指标、时间关系与拟合关联）</span>
+              </li>
+              <li>
+                <span>- [ ]</span>
+                <span class="anchor-code" data-tip="反引号包裹的行内锚点：避免编辑器自动转义方括号" data-tip-pos="right">\`[#o2]\`</span>
+                <span class="req-toggle req" style="cursor:default">[必需]</span>
+                <span class="ed-editable-text" contenteditable="true">资料核查表（所需字段、实际发现字段、来源、状态与缺口）</span>
+              </li>
+              <li>
+                <span>- [ ]</span>
+                <span class="anchor-code" data-tip="看板修改验收项时按 #o3 精准定位这一行，不碰其余手写内容" data-tip-pos="right">\`[#o3]\`</span>
+                <span class="req-toggle req" style="cursor:default">[必需]</span>
+                <span class="ed-editable-text" contenteditable="true">配对可行性判断（组织/表达/血常规与临床信息是否对应同一患者）</span>
+              </li>
+            </ul>
+
+            <h3 style="margin-top:14px">## 计划步骤</h3>
+            <ul class="ed-md-list">
+              <li><span>1.</span><span class="anchor-code" data-tip="步骤行内锚点，与 进度.md 里的步骤表一一对应" data-tip-pos="right">\`[#s1]\`</span><span class="ed-editable-text" contenteditable="true">检索公开文献与 GDC / GEO 官方队列字段</span></li>
+              <li><span>2.</span><span class="anchor-code">\`[#s2]\`</span><span class="ed-editable-text" contenteditable="true">核查配对可行性与样本量参数</span></li>
+              <li><span>3.</span><span class="anchor-code">\`[#s3]\`</span><span class="ed-editable-text" contenteditable="true">引文核验并交付报告</span></li>
+            </ul>
+          </div>
+
+          <!-- Bot Locked Block -->
+          <div class="ed-bot-locked" contenteditable="false" title="Bot 区块已锁定：仅由 Studio 主进程按真实事件更新，自动保存不触碰">
+            <div class="ed-bot-head">
+              <span class="zone-badge bot" style="margin:0">🔒 Bot 区块 · 只读锁定（自动保存不触碰）</span>
+              <span class="ed-bot-marker">&lt;!-- bot:start 方案确认状态 --&gt; … &lt;!-- bot:end --&gt;</span>
+            </div>
+            <div style="font-size:12.5px;color:#c7cdd6;line-height:1.6">
+              <div>当前生效版本：<b>v1</b> · 已于 2026-12-13 14:19 在本机 Studio 确认授权边界（摘要 <code>sha256:8f3a…</code>）</div>
+              <div style="color:var(--text-secondary);font-size:11.5px;margin-top:4px">
+                说明：离开 Studio 在 GitHub / VS Code 打开时，HTML 注释标记不可见，上述内容照常渲染；若在外部修改了 Bot 区块，下次由 Studio 按真实事件重写并在 <code>记录.md</code> 留痕。
+              </div>
+            </div>
+          </div>
+          ` : `
+          <!-- Bot Locked Block in 进度.md -->
+          <div class="ed-bot-locked" contenteditable="false" title="Bot 区块已锁定：Studio 主进程按真实执行事件写入">
+            <div class="ed-bot-head">
+              <span class="zone-badge bot" style="margin:0">🔒 Bot 区块 · Studio 主进程维护（自动保存不触碰）</span>
+              <span class="ed-bot-marker">&lt;!-- bot:start 进度 --&gt; … &lt;!-- bot:end --&gt;</span>
+            </div>
+            <div style="font-size:12.5px;color:#d6dce4;margin-bottom:10px;line-height:1.65">
+              <div><b>做到哪了：</b>执行中 · 第 2/4 步（核查配对可行性与样本量参数）</div>
+              <div><b>卡在哪：</b>无卡点（已用联网 7/20 次） · <b>在等谁：</b>等 Bot 推进，无需你操作</div>
+              <div><b>生效方案：</b>v1 · <b>最后更新：</b>2026-12-13 14:23:18</div>
+            </div>
+            <table class="ed-bot-table">
+              <thead><tr><th>编号</th><th>步骤</th><th>状态</th><th>证据与中间结果</th></tr></thead>
+              <tbody>
+                <tr><td><span class="anchor-code">\`[#s1]\`</span></td><td>检索公开文献与 GDC/GEO 字段</td><td style="color:var(--green)">已完成</td><td>证据/01–04；中间结果/队列字段清单.md</td></tr>
+                <tr><td><span class="anchor-code">\`[#s2]\`</span></td><td>核查配对可行性与样本量参数</td><td style="color:var(--blue)">进行中</td><td>证据/05–06；中间结果/核查表草案.md</td></tr>
+                <tr><td><span class="anchor-code">\`[#s3]\`</span></td><td>整理研究问题草案</td><td>待开始</td><td>—</td></tr>
+                <tr><td><span class="anchor-code">\`[#s4]\`</span></td><td>引文核验并交付报告</td><td>待开始</td><td>—</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- Human Editable Notes Block inside 进度.md -->
+          <div class="ed-human-zone">
+            <span class="zone-badge human">✎ 人的区块 · 可直接编辑（离开 Studio 也能手写）</span>
+            <h3>## 我的补充备注</h3>
+            <ul class="ed-md-list">
+              <li><span>-</span><span class="ed-editable-text" contenteditable="true">本院血常规样本优先看 2023–2025 年随访队列，如果缺病理亚型字段直接标为缺口。</span></li>
+            </ul>
+          </div>
+          `}
+        </div>`
+    }
+  `;
+}
+
+/* ===== RIGHT COLUMN: Bot 主聊天（只放 1-2 行提醒加跳转，绝不复刻方案全文）===== */
+function renderRightPanel() {
+  const s = state.scene;
+  const isCodeProject = s === '5' || s === '6';
+  const botName = isCodeProject ? '码农' : '小研';
+  const botChar = isCodeProject ? '码' : '研';
+  const botColor = isCodeProject ? '#5a418f' : '#1e6b8a';
+  const projName = isCodeProject ? 'cclink-studio' : '临时项目';
+
+  const reminders = {
+    '1': { count: 1, cls: '', l1: '甲状腺乳头状癌研究 · 待你确认方案', l2: '方案 v1 含 3 项必需验收与只读边界', btn: '看看板', click: "toast('焦点已在左侧看板：全窗口仅左侧有唯一的「确认方案并开始」按钮')" },
+    '2': { count: 0, cls: 'quiet', l1: '当前无需你处理', l2: '甲状腺乳头状癌研究：第 2/4 步 · 14 秒前有新落盘', btn: '看步骤', click: "toast('已在左侧看板查看第 2/4 步实时证据')" },
+    '3': { count: 1, cls: '', l1: '甲状腺乳头状癌研究 · 来源不足', l2: '2 项必需验收缺本院字段，等你二选一', btn: '去拍板', click: "toast('焦点已在左侧看板：请在左侧选择补充本地目录或先交付')" },
+    '4': { count: 0, cls: 'quiet', l1: '无待你处理事项', l2: '甲状腺乳头状癌研究已核验交付（未人工审阅）', btn: '看报告', click: "toast('打开 产出/第一阶段研究设计与资料核查报告.md')" },
+    '5': { count: 1, cls: 'red', l1: '修复浏览器缩放逻辑 · 待你验收', l2: '检测到门禁定义被改，须人工核对 Diff', btn: '去验收', click: "selectCodeFile('vitest.config.ts')" },
+    '6': state.opsMode === 'alert'
+      ? { count: 1, cls: 'red', l1: '主干 CI 巡检 · 发现 2 项异常', l2: 'verify:ipc 连续失败；磁盘低于 10 GB', btn: '看异常', click: "toast('焦点已在左侧看板的未解异常区')" }
+      : { count: 0, cls: 'quiet', l1: '值守正常，无待你处理', l2: '正常巡检轮次静默落盘，不往主聊天刷屏', btn: '看轮次', click: "toast('已在左侧看板查看轮次时间线')" },
+    '7': { count: 0, cls: 'quiet', l1: '模板工作区', l2: '可在下方直接描述需求，让我起草新模板 .md', btn: '生成模板', click: "focusChat('帮我起草一份模板：')" },
+    '8': { count: 0, cls: 'quiet', l1: '当前在编辑器查看事务文件', l2: '保存后看板自动同步；改授权边界需在本机确认', btn: '回看板', click: "setScene('2')" },
+  };
+  const r = reminders[s];
+
+  const chats = {
+    '1': `
+      <div class="chat-msg user">帮我整理甲状腺乳头状癌生信研究第一阶段的方案，先别跑分析代码。</div>
+      <div class="chat-msg bot"><div class="who">小研 · 14:18</div>已把方案 v1 写入 <code>方案.md</code>（拆出 3 项必需验收和只读授权边界）。你在左侧看板核对后直接点「确认方案并开始」就行；想改某一条验收项，直接在看板里改比在聊天里说更快。</div>
+      <div class="chat-note">通道原则：右栏只做简短提醒与讨论，不在这里复刻方案全文，也不再出现第二个确认按钮。</div>
+    `,
+    '2': `
+      <div class="chat-msg bot"><div class="who">小研 · 14:19</div>方案 v1 已确认，开始按 4 步推进。进度和中间结果会直接落盘到 <code>进度.md</code> 与 <code>中间结果/</code>，不用靠翻聊天记录追进度。</div>
+    `,
+    '3': `
+      <div class="chat-msg bot"><div class="who">小研 · 14:26</div>我在第 2 步停下了：公开队列没有血常规和本院配对字段，继续查公开网页补不齐 <code>#o2</code> 和 <code>#o3</code>。你在左侧选「补本地目录」或「先按现有证据交付」即可，已查到的 6 份证据都留着。</div>
+    `,
+    '4': `
+      <div class="chat-msg bot"><div class="who">小研 · 14:38</div>报告已通过引文核验并写入 <code>产出/</code>。这是只读调研且无缺口，已自动收尾标为「已核验，未人工审阅」，你有空直接打开报告看就行。</div>
+    `,
+    '5': `
+      <div class="chat-msg user">修一下内嵌浏览器跨窗口缩放复位问题，跑完单测给我看。</div>
+      <div class="chat-msg bot"><div class="who">码农 · 15:04</div>代码改动和门禁已跑完，停在「待你验收」。注意：我改动了 <code>vitest.config.ts</code> 并跳过了 1 条旧用例，看板顶部已置顶标红，请你审阅 Diff 后决定认可还是退回。</div>
+    `,
+    '6': state.opsMode === 'alert'
+      ? `<div class="chat-msg bot"><div class="who">码农 · 09:01</div>今日 09:00 巡检发现 2 项异常（<code>verify:ipc</code> 连续 2 轮失败、磁盘剩余 7.8 GB），已写入 <code>轮次/2026-12-13-0900.md</code> 并升级到左侧看板。正常轮次我不会发消息打扰你。</div>`
+      : `<div class="chat-msg bot"><div class="who">码农 · 昨天 18:10</div>「主干 CI 与构建健康巡检」已进入静默值守。只要每轮正常，只写 <code>轮次/</code> 文件，不往这里发消息；只有异常或越权才会提醒你。</div>`,
+    '7': `
+      <div class="chat-msg bot"><div class="who">小研</div>模板本身就是一份普通 Markdown。你可以直接点左侧「复制 / 改写」，也可以在这里用一句话告诉我你要反复做的流程，我帮你生成一份模板文件。</div>
+    `,
+    '8': `
+      <div class="chat-msg bot"><div class="who">小研</div>你现在看的就是事务在项目目录里的真实 Markdown 文件。无标记区域你随便改；灰色锁定的 Bot 区块由 Studio 按事实自动维护，自动保存不会动它。</div>
+    `,
+  };
+
+  document.getElementById('rightPanel').innerHTML = `
+    <div class="bot-head">
+      <div class="bot-avatar" style="background:${botColor}">${botChar}</div>
+      <div class="bot-info">
+        <b>${botName}</b>
+        <small><span>项目 Bot · ${projName}</span><span>·</span><span>完全访问</span></small>
+      </div>
+    </div>
+
+    <div class="remind-strip">
+      <div class="remind-head">
+        <span>待你处理${r.count > 0 ? `<span class="badge-num ${r.cls === 'red' ? 'red' : ''}">${r.count}</span>` : ''}</span>
+        <span style="font-weight:400;color:var(--text-muted)">仅摘要跳转</span>
+      </div>
+      <div class="remind-row ${r.cls}">
+        <div class="remind-text">
+          <div class="remind-l1">${r.l1}</div>
+          <div class="remind-l2">${r.l2}</div>
+        </div>
+        <button class="btn-ghost" onclick="${r.click}" data-tip="跳转到左侧看板对应区域处理，不在此处重复展示全文" data-tip-pos="left">${r.btn}</button>
+      </div>
+    </div>
+
+    <div class="chat-scroll">${chats[s]}</div>
+
+    <div class="chat-composer">
+      <div class="composer-box">
+        <input id="chatInput" type="text" value="${escapeHtml(state.chatDraft)}" placeholder="和${botName}讨论需求、追问理由，或让它生成模板…" oninput="state.chatDraft=this.value" onkeydown="if(event.key==='Enter')sendChat()" />
+        <div class="composer-foot">
+          <span>对话只是通道 · 采纳的变更写回事务 Markdown</span>
+          <button class="send-btn" onclick="sendChat()" data-tip="发送消息给 Bot（仅采纳的方案变更才会写回事务文件）" data-tip-pos="left">↑</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function focusChat(prefill) {
+  state.chatDraft = prefill;
+  renderRightPanel();
+  const inp = document.getElementById('chatInput');
+  if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+  toast('已带入到右栏 Bot 主聊天输入框');
+}
+
+function sendChat() {
+  if (!state.chatDraft.trim()) return;
+  toast('已发送给 Bot：如产生方案变更，将在左侧 方案.md 生成待确认对比块');
+  state.chatDraft = '';
+  renderRightPanel();
+}
+
+function renderStatusBar() {
+  const s = state.scene;
+  const bar = document.getElementById('statusBar');
+  const map = {
+    '1': { cls: 'tone-wait', left: '● 待你处理 · 1 件待确认方案', mid: '方案 v1 草稿 · 尚未进入执行', right: '临时项目 · Markdown 事实源同步正常' },
+    '2': { cls: '', left: '● 执行中 · 第 2/4 步', mid: '最近动静 14 秒前 · 已存档 6 份证据', right: '临时项目 · 进度.md 已落盘' },
+    '3': { cls: 'tone-wait', left: '● 待你处理 · 来源不足', mid: '停在第 2/4 步 · 2 项必需验收缺证据', right: '临时项目 · 已保留 6 份证据' },
+    '4': { cls: '', left: '✓ 已交付 · 已核验，未人工审阅', mid: '引文核验 14/14 命中 · 无缺口', right: '临时项目 · 产出已落盘' },
+    '5': { cls: 'tone-alert', left: '! 待你验收 · 门禁定义已被改动', mid: '改动 3 个文件 · 须人工审阅 Diff', right: 'cclink-studio · 未自动推送' },
+    '6': state.opsMode === 'alert'
+      ? { cls: 'tone-alert', left: '! 持续运维 · 2 项未解异常', mid: '第 14 轮（09:00）异常 · 已派生 1 件修复事务', right: 'cclink-studio · 本机定时已启用' }
+      : { cls: '', left: '● 值守中 · 今日 09:00 正常', mid: '下次巡检 明天 09:00 · 正常轮次静默记录', right: 'cclink-studio · 本机定时已启用' },
+    '7': { cls: '', left: '📑 模板管理 · 5 份可用模板', mid: '内置 3 · 我的 1 · 项目 1（Markdown 本体）', right: '新建事务时快照进 方案.md' },
+    '8': { cls: '', left: `📄 编辑器 · ${state.editorFile === 'plan' ? '方案.md' : '进度.md'}`, mid: '人的区块可编辑 · Bot 区块已锁定保护', right: '自动保存仅写人的区块' },
+  };
+  const d = map[s];
+  bar.className = 'statusbar ' + d.cls;
+  bar.innerHTML = `
+    <span class="sb-item-status">${d.left}</span>
+    <span class="sb-dim">|</span>
+    <span class="sb-dim">${d.mid}</span>
+    <div class="sb-spacer"></div>
+    <span class="sb-dim">${d.right}</span>
+  `;
+}
+
+function renderDesignNotes() {
+  const notes = {
+    '1': '<b>场景 1（确认前）解决的问题：</b>彻底解决现状截图里「确认按钮重复 4 处、用户原话贴 4 遍、真正要批的验收清单藏在滚动条下面、右栏堆 20 行灰字墙」的混乱。原话只在 <code>事务.md</code> 折叠出现 1 次；首屏直接改验收清单和简洁授权边界（按 ADR 0055 去掉逐项授权复杂度）；全窗口只有一个「确认方案并开始」主按钮，右栏只留 2 行摘要跳转。',
+    '2': '<b>场景 2（执行中）解决的问题：</b>去掉现状里看不懂的复杂图谱与底层内部概念，改成 3～6 步直白步骤清单；每步直接挂真实落盘的证据快照、中间结果文件和最近动静时间，不靠虚构进度文案或计时器猜测进度。',
+    '3': '<b>场景 3（等你处理）解决的问题：</b>解决现状里停下后只给一句模糊报错、用户不知道“缺什么、补了会不会重做、还能怎么走”的问题。首屏明确标出卡在第几步、哪 2 项必需验收缺什么证据、已保留哪些成果，并并列给出两个明确选择。',
+    '4': '<b>场景 4（已交付）解决的问题：</b>解决现状里“交付后不清楚验收器到底查了什么、只读调研还要不要人工收口”的模糊感。直达成品文件，把验收器的「证明了 / 没证明」如实摊开；只读且无缺口事务自动收尾并标为「已核验，未人工审阅」，不打扰用户。',
+    '5': '<b>场景 5（代码开发待你验收）解决的问题：</b>把交办从“只能做调研”扩展到真实代码开发，并补上最关键的信任防线——一旦本事务改动了门禁配置或跳过已有测试，顶部直接置顶标红拦截自动通过，迫使人工核对 Diff 后再决定认可或退回。',
+    '6': '<b>场景 6（持续运维）解决的问题：</b>区分「安静值守中」与「发现异常」两种状态：平时不亮红点、不往主聊天刷屏，如实记录休眠漏跑；只有命中异常才标红升级，并支持一键「派生修复事务」且直接展示双向派生关系，避免巡检事务越权改代码。',
+    '7': '<b>场景 7（模板）解决的问题：</b>落实“引擎不写死类型，类型就是 Markdown 模板”。统一展示内置 / 我的 / 项目三层模板，项目仓库来源标明外部风险且建议权限默认不勾选；打开即 Markdown，支持让 Bot 生成、复制、改写，建事务时快照隔离。',
+    '8': '<b>场景 8（编辑器看事务文件）解决的问题：</b>验证“Markdown 是事务本体、离开 Studio 也看得懂”的落地细节：无标记区默认归人随便改，看板直改靠反引号包住的 <code>[#o1]</code> 行内锚点精准替换单行；Bot 区块用 HTML 注释包裹，在 Studio 编辑器中显示为灰色锁定块，自动保存绝不覆盖。',
+  };
+  document.getElementById('designNotes').innerHTML = `
+    <span class="dn-tag">本场景设计说明</span>
+    <div class="dn-text">${notes[state.scene]}</div>
+  `;
+}
+
+function render() {
+  renderTopSwitcher();
+  renderTopBar();
+  renderLeftSidebar();
+  renderCenter();
+  renderRightPanel();
+  renderStatusBar();
+  renderDesignNotes();
+}
+
+render();
+</script>
+</body>
+</html>
