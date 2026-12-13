@@ -2,6 +2,7 @@ import type { Command } from '../../stores/command-store'
 import { useAgentStore } from '../../stores/agent-store'
 import { useCclinkStore } from '../../stores/cclink-store'
 import { useUIStore } from '../../stores/ui-store'
+import { useCodexHostSessionStore } from '../../features/codexhost-workspace/codexhost-session-store'
 import {
   captureActiveWorkspaceTarget,
   isWorkspaceTargetCurrent,
@@ -106,6 +107,15 @@ export function createAgentCommands(): Command[] {
       action: async () => {
         const target = captureActiveWorkspaceTarget()
         const activeWorkspaceRef = target.ref
+        if (activeWorkspaceRef.kind === 'remote' && activeWorkspaceRef.transport === 'codexhost') {
+          // CodexHost creates the session with its first message, so this only opens a blank draft.
+          useCodexHostSessionStore.getState().select(activeWorkspaceRef, null)
+          useUIStore.getState().showAgentChat()
+          requestAnimationFrame(() => {
+            if (isWorkspaceTargetCurrent(target)) focusAgentComposer()
+          })
+          return
+        }
         if (activeWorkspaceRef.kind === 'remote') {
           const created = await useCclinkStore
             .getState()
