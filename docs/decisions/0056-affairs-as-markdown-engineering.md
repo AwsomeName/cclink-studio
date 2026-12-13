@@ -10,6 +10,7 @@
 - 修订：
   - [ADR 0053](./0053-affair-files-live-in-project.md)：§3“交办的唯一事实源是 `.owner.json`，其余 Markdown 都是由 journal 生成的展示文件”由本 ADR 第 2 节取代；§1、§2、§4、§5 的“位置即归属”保留并随本 ADR 生效；§7 迁移的目标格式改为本 ADR 第 10 节。
   - [`docs/features/ai-employees.md`](../features/ai-employees.md)：第四节第 7 条的事务目录文件清单，由本 ADR 第 2 节取代；第六节“首个场景只读调研”不再是产品边界，调研只是内置模板之一。
+- 修订于 2026-12-13：[ADR 0048](./0048-bot-instance-bound-to-project.md) §4 中“中间交办 Tab 展示决策按钮”，改为决策按钮在右栏 Bot 面板（见第 1 节）。
 - 相关：[ADR 0038](./0038-owner-as-long-lived-responsible.md)、[ADR 0039](./0039-owner-runtime-in-main-process.md)、[ADR 0048](./0048-bot-instance-bound-to-project.md)、[ADR 0055](./0055-bot-full-access-unrestricted.md)。
 - 设计依据：[`docs/design/affair-board-redesign-2026-12-12/`](../design/affair-board-redesign-2026-12-12/)，其中 `decisions.md` 是白话版结论。
 
@@ -29,6 +30,7 @@
 - 交办的核心对象是**事务**：一件有目标、有方案、有进度、有证据、有产出的工作。它不住在任何对话里。
 - Bot 主聊天和执行会话都只是输入和执行的通道。对话里提出的修改、做出的决定、得到的判断和证据，必须写回事务才算数；闲聊、追问、未采纳的想法留在对话里。
 - 看板是事务结构的可视化，首屏回答四个问题：做到哪了、卡在哪、在等谁、交付了什么。
+- **事务归看板，交互归 Bot**（2026-12-13 补充）：需要用户出面的请求（确认方案、批授权变更、方案变更、二选一、人工验收、异常升级、人工专属卡点）只在右栏 Bot 面板的待决卡出现一次，决策按钮全窗口只有这一处。看板只陈述事实、放用户主动发起的操作，不出现“待你处理”和决策按钮；“在等谁”在看板上只作为事实陈述。左栏最多一个小圆点，底栏只提示其他项目。待决卡上直接列出要确认的内容并与事务文件实时同步，修改在看板进行。细则见 [`principles.md`](../design/affair-board-redesign-2026-12-12/principles.md)。
 
 ### 2. Markdown 是事务本体
 
