@@ -7,6 +7,8 @@ import type { OwnerWorkSnapshot } from '../owner/research-work-core'
 export const OWNER_CONVERSE_MAX_LENGTH = 1500
 const id = z.string().uuid()
 const one = (args: unknown[]) => z.tuple([id]).parse(args)
+const versioned = (args: unknown[]) =>
+  z.tuple([id, z.number().int().positive().optional()]).parse(args)
 const two = (args: unknown[]) => z.tuple([id, z.string().min(1).max(200)]).parse(args)
 export const ownerRuntimeIpc = {
   snapshot: defineNoArgsIpc<OwnerWorkSnapshot>('owner-runtime:snapshot'),
@@ -24,12 +26,21 @@ export const ownerRuntimeIpc = {
   research: defineIpcInvoke<[string, boolean, boolean], void>('owner-runtime:research', (args) =>
     z.tuple([id, z.boolean(), z.boolean()]).parse(args),
   ),
-  confirmResearch: defineIpcInvoke<[string], void>('owner-runtime:confirm-research', one),
+  confirmResearch: defineIpcInvoke<[string, number?], void>(
+    'owner-runtime:confirm-research',
+    versioned,
+  ),
   grantSkip: defineIpcInvoke<[string, string], void>('owner-runtime:grant-skip', two),
   declineSkip: defineIpcInvoke<[string, string], void>('owner-runtime:decline-skip', two),
   proposeSources: defineIpcInvoke<[string], void>('owner-runtime:propose-sources', one),
-  withdrawProposal: defineIpcInvoke<[string], void>('owner-runtime:withdraw-proposal', one),
-  confirmAmendment: defineIpcInvoke<[string], void>('owner-runtime:confirm-amendment', one),
+  withdrawProposal: defineIpcInvoke<[string, number?], void>(
+    'owner-runtime:withdraw-proposal',
+    versioned,
+  ),
+  confirmAmendment: defineIpcInvoke<[string, number?], void>(
+    'owner-runtime:confirm-amendment',
+    versioned,
+  ),
   deliverPartial: defineIpcInvoke<[string], void>('owner-runtime:deliver-partial', one),
   continueSameSources: defineIpcInvoke<[string], void>('owner-runtime:continue-same-sources', one),
   withdrawStep: defineIpcInvoke<[string], void>('owner-runtime:withdraw-step', (args) =>

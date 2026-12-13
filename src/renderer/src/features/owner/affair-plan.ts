@@ -18,7 +18,7 @@ export type Tier = 'direct' | 'ask' | 'never'
 export type Capability = { name: string; scope: string; tier: Tier; locked?: boolean }
 export const TIER_LABEL: Record<Tier, string> = { direct: '直接做', ask: '先问我', never: '不做' }
 export const TIER_HINT: Record<Tier, string> = {
-  direct: '按约定、Studio 权限模式和 Bot 级别执行',
+  direct: '按方案、Studio 权限模式和 Bot 级别执行',
   ask: '运行到这里在交办页问你；60 秒无回应就跳过这一步，其余继续',
   never: '这件事里不会做',
 }
@@ -66,7 +66,7 @@ export function authorization(a: Affair): { caps: Capability[]; unused: string[]
           },
         ]
       : []),
-    { name: '读约定外的本地文件', scope: '逐个文件问你', tier: 'ask', locked: true },
+    { name: '读方案外的本地文件', scope: '逐个文件问你', tier: 'ask', locked: true },
   ]
   if (folders.length)
     caps.push({
@@ -151,7 +151,7 @@ export function affairSteps(
   const folders = r.plan?.folders ?? []
   steps.push({
     key: 'owner',
-    title: '写约定和计划',
+    title: '写方案和计划',
     who: 'Bot',
     kind: '统筹',
     runtime:
@@ -161,7 +161,7 @@ export function affairSteps(
     why: r.owner?.why ?? '维护事务文件、拆解和判断',
     sees: ['你的原话', ...(folders.length || !r.plan ? ['已授权参考目录的名称'] : [])],
     can: ['写事务目录'],
-    done: '你确认约定',
+    done: '你确认方案',
     out: '事务配置.md、调度.md',
     lane: 'owner',
     origin: 'agreed',
@@ -185,7 +185,7 @@ export function affairSteps(
         ),
       ),
     ]
-    if (d.localFiles?.length) can.push('读约定外的本地文件 · 先问你')
+    if (d.localFiles?.length) can.push('读方案外的本地文件 · 先问你')
     const held = last && ctx.active && !!d.holdUntil
     const live = last && ctx.active && !d.workerReturned && !held
     steps.push({
@@ -243,9 +243,9 @@ export function affairSteps(
       who: '执行',
       kind: '检索取证',
       runtime: 'Studio 读取',
-      why: '约定外的文件，需要你批准',
+      why: '方案外的文件，需要你批准',
       sees: ['请求的文件路径'],
-      can: ['读约定外的本地文件 · 先问你'],
+      can: ['读方案外的本地文件 · 先问你'],
       done: k.affects ? '读到：' + k.affects : '读到文件内容',
       out: '资料/',
       lane: 'studio',

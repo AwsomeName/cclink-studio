@@ -8,10 +8,8 @@ import { next, type Affair } from './affair'
 import { decisionWorker, workerLabel, workersOf } from './research-model'
 
 export const GROUPS = [
-  { key: 'wait', label: '等你处理', waits: true },
   { key: 'active', label: '进行中', waits: false },
-  { key: 'paused', label: '已暂停', waits: false },
-  { key: 'done', label: '已交付', waits: false },
+  { key: 'done', label: '已结束', waits: false },
 ] as const
 export type GroupKey = AffairPresentation['group']
 export const rowMeta = (p: AffairPresentation) => [p.label, p.ownerName, p.timeHint].join(' · ')

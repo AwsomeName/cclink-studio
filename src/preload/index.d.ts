@@ -131,6 +131,12 @@ export interface CCLinkStudioAPI {
     ) => Promise<import('../shared/owner/affair').Affair>
     pickWriteDirectory: (id: string) => Promise<string | null>
     confirm: (id: string, revision: number) => Promise<import('../shared/owner/affair').Affair>
+    editPlan: (
+      id: string,
+      revision: number,
+      pendingId: string | null,
+      edit: import('../shared/owner/desk-revision').BoardEdit,
+    ) => Promise<import('../shared/owner/affair').Affair>
     decideDeskRevision: (
       id: string,
       proposal: string,
@@ -216,12 +222,12 @@ export interface CCLinkStudioAPI {
     snapshot: () => Promise<import('../shared/owner/research-work-core').OwnerWorkSnapshot>
     converse: (id: string, text: string, retryId: string | null) => Promise<void>
     research: (id: string, reassign: boolean, partial: boolean) => Promise<void>
-    confirmResearch: (id: string) => Promise<void>
+    confirmResearch: (id: string, revision?: number) => Promise<void>
     grantSkip: (id: string, skipId: string) => Promise<void>
     declineSkip: (id: string, skipId: string) => Promise<void>
     proposeSources: (id: string) => Promise<void>
-    withdrawProposal: (id: string) => Promise<void>
-    confirmAmendment: (id: string) => Promise<void>
+    withdrawProposal: (id: string, revision?: number) => Promise<void>
+    confirmAmendment: (id: string, revision?: number) => Promise<void>
     deliverPartial: (id: string) => Promise<void>
     continueSameSources: (id: string) => Promise<void>
     withdrawStep: (decisionId: string) => Promise<void>
@@ -291,6 +297,7 @@ export interface CCLinkStudioAPI {
     confirm: (
       id: string,
       token: string,
+      planOnly?: boolean,
     ) => Promise<import('../shared/ipc/owner-source').OwnerSourceGrant[]>
     revoke: (
       id: string,

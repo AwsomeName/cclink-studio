@@ -3403,3 +3403,110 @@ aside[data-owner-officer] .own-answer > .own-directive {
   background: var(--bg-secondary);
   color: var(--text-secondary);
 }
+
+.own-board-status,
+.own-plan-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.own-board-status,
+.own-original {
+  padding: 6px 12px;
+  color: var(--text-secondary);
+}
+.own-board-status a,
+.own-pending a {
+  color: var(--accent-color, #3794ff);
+  cursor: pointer;
+}
+.own-agree:focus {
+  outline: 1px solid var(--accent-color, #3794ff);
+  outline-offset: -2px;
+}
+.own-plan-fields {
+  border: 0;
+  padding: 0;
+  margin: 12px 0;
+  min-width: 0;
+}
+.own-plan-fields h4,
+.own-plan-fields legend,
+.own-pending h3 {
+  font-weight: 600;
+  margin: 8px 0;
+}
+.own-plan-fields h5 {
+  margin: 10px 0 4px;
+}
+.own-plan-row {
+  margin: 4px 0;
+}
+.own-plan-row input {
+  flex: 1;
+  min-width: 75px;
+}
+.own-plan-fields input[type='number'] {
+  width: 64px;
+}
+.own-pending {
+  max-height: 48vh;
+  overflow: auto;
+  padding: 4px 10px 8px;
+  font-size: 12px;
+}
+.own-pending h3 {
+  font-size: 12px;
+}
+.own-pending-card {
+  border: 1px solid var(--border-color, #3c3c3c);
+  border-radius: 5px;
+  padding: 9px;
+  margin-bottom: 6px;
+  overflow-wrap: anywhere;
+  position: relative;
+}
+.own-pending-card > small {
+  color: var(--text-secondary);
+  margin-left: 6px;
+}
+.own-pending-card h4,
+.own-pending-card p,
+.own-pending-card ul {
+  margin: 6px 0;
+}
+.own-pending-card ul {
+  max-height: 9em;
+  overflow: auto;
+  padding-left: 18px;
+}
+.own-pending-card dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 10px;
+  margin: 6px 0;
+}
+.own-pending-card dd {
+  margin: 0;
+}
+.own-pending-card .own-quick {
+  margin-top: 7px;
+}
+
+.own-plan-fields > label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-direction: row;
+}
+.own-plan-fields select {
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  padding: 4px;
+}
+.own-pending-card {
+  background: var(--bg-secondary);
+}

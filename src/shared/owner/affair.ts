@@ -140,6 +140,12 @@ export const deliveryReceipt = z.object({
 export const directoryInfo = z.object({
   deliveries: z.array(deliveryReceipt).max(100).optional(),
   deskRevision: deskRevision.optional(),
+  boardEdits: z.number().optional(),
+  decisionReceipts: z
+    .array(z.object({ at: z.number(), ownerId: z.string(), text: z.string() }))
+    .max(100)
+    .optional(),
+  confirmedReceipt: z.object({ at: z.number(), ownerId: z.string() }).optional(),
   path: z.string(),
   revision: z.number().int().positive(),
   files: z.array(z.string()),

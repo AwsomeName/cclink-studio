@@ -1,7 +1,7 @@
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
 import { useOwners } from './owner-store'
-import { pendingMemory, useOwnerMemory, useOwnerProfiles } from './owner-profiles-store'
+import { pendingMemory, useOwnerMemory } from './owner-profiles-store'
 import { useAffairPresentations } from './use-affair-presentations'
 import type { AffairPresentation } from '@shared/owner/affair-presentation'
 import { homeMatches, homeOf } from './affair-home'
@@ -10,7 +10,7 @@ import { ownerDeskConversation, type OwnerProfile } from '@shared/owner/profile'
 import { useAgentStore } from '../../stores/agent-store'
 import type { Affair } from './affair'
 
-// The project Bot and 交办 entries share a count. The status bar aggregates across projects.
+// Every surface starts from the same per-affair presentation.
 
 /** Permissions have a short response window. Other asks are newest first. */
 export function askOrder(a: Affair, b: Affair, views: Record<string, AffairPresentation>) {
@@ -22,7 +22,7 @@ export function askOrder(a: Affair, b: Affair, views: Record<string, AffairPrese
 
 const runtimeLabels = {
   disabled: '已停用',
-  waiting: '等你处理',
+  waiting: '待决',
   working: '忙碌中',
   paused: '已暂停',
   idle: '空闲',
@@ -78,13 +78,8 @@ export function useProjectBlockers() {
   const spaces = useFixedSpacesStore((s) => s.spaces)
   const items = useOwners((s) => s.items)
   const at = useHomeLocations()
-  const profiles = useOwnerProfiles((s) => s.items)
   const blocked = items.filter(
     (a) => views[a.id].blockedOnYou && homeMatches(homeOf(a), workspace, spaces, at[a.id]),
   )
-  const quiet = new Set(profiles.filter((p) => p.doNotDisturb).map((p) => p.id))
-  return {
-    total: blocked.length,
-    urgent: blocked.filter((a) => !a.ownerId || !quiet.has(a.ownerId)).length,
-  }
+  return { blocked, total: blocked.length }
 }

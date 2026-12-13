@@ -400,6 +400,13 @@ export class OwnerRuntime {
   register(guard: TrustedRendererGuard): void {
     const w = this.work
     const r = <T>(fn: () => Promise<T>) => this.ready().then(fn)
+    const shown = (id: string, revision?: number) => {
+      const a = this.cache.get(id)
+      if (!a) throw Error('事务不存在')
+      if (revision !== undefined && a.directory?.revision !== revision)
+        throw Error('方案已变化，请核对新版')
+      return a
+    }
     registerTrustedIpcContract(ownerRuntimeIpc.snapshot, guard, async () => w.snapshot())
     registerTrustedIpcContract(ownerRuntimeIpc.converse, guard, (_e, id, text, retryId) =>
       r(() => w.converse(id, text, retryId ?? undefined)),
@@ -407,12 +414,13 @@ export class OwnerRuntime {
     registerTrustedIpcContract(ownerRuntimeIpc.research, guard, (_e, id, reassign, partial) =>
       r(() => w.research(id, reassign, partial)),
     )
-    registerTrustedIpcContract(ownerRuntimeIpc.confirmResearch, guard, (_e, id) =>
-      r(async () => {
-        const a = this.cache.get(id)
-        if (!a) throw Error('事务不存在')
-        await w.confirmResearch(a)
-      }),
+    registerTrustedIpcContract(
+      ownerRuntimeIpc.confirmResearch,
+      guard,
+      (_e, id, revision?: number) =>
+        r(async () => {
+          await w.confirmResearch(shown(id, revision))
+        }),
     )
     registerTrustedIpcContract(ownerRuntimeIpc.grantSkip, guard, (_e, id, skip) =>
       r(() => w.grantSkip(id, skip)),
@@ -423,11 +431,15 @@ export class OwnerRuntime {
     registerTrustedIpcContract(ownerRuntimeIpc.proposeSources, guard, (_e, id) =>
       r(() => w.proposeSources(id)),
     )
-    registerTrustedIpcContract(ownerRuntimeIpc.withdrawProposal, guard, (_e, id) =>
-      r(() => w.withdrawProposal(id)),
+    registerTrustedIpcContract(
+      ownerRuntimeIpc.withdrawProposal,
+      guard,
+      (_e, id, revision?: number) => r(() => w.withdrawProposal(shown(id, revision).id)),
     )
-    registerTrustedIpcContract(ownerRuntimeIpc.confirmAmendment, guard, (_e, id) =>
-      r(() => w.confirmAmendment(id)),
+    registerTrustedIpcContract(
+      ownerRuntimeIpc.confirmAmendment,
+      guard,
+      (_e, id, revision?: number) => r(() => w.confirmAmendment(shown(id, revision).id)),
     )
     registerTrustedIpcContract(ownerRuntimeIpc.deliverPartial, guard, (_e, id) =>
       r(() => w.deliverPartial(id)),

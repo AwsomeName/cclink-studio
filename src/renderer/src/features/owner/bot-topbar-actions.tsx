@@ -1,11 +1,18 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { IconBots, IconNewBot } from '../../components/common/Icons'
 import { useToastStore } from '../../components/common/Toast'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useUIStore } from '../../stores/ui-store'
 import { createBotInActiveProject } from './owner-contacts'
 import { useProjectBlockers } from './owner-signals'
-import { useOwnerPrefs } from './owner-status'
+import { useTabStore } from '../../stores/tab-store'
+import { openOwnerAffair, openOwnerDesk, revealCurrentChat } from './owner-workbench'
+import { useAgentStore } from '../../stores/agent-store'
+import { useOwnerProfiles } from './owner-profiles-store'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
+import { homeMatches } from './affair-home'
+import { useProfileLocations } from './home-locations'
 
 /** 打开左栏「Bot」；Agent 占着中间时先回右栏，与左侧导航点「Bot」一致。 */
 export function showBotList(toggle: boolean): void {
@@ -24,12 +31,23 @@ export function showBotList(toggle: boolean): void {
 export function BotTopbarActions({ reveal }: { reveal: () => void }): React.ReactElement {
   const onWorkbench = useAppPageStore((s) => s.page === 'workbench')
   const listOn = useUIStore((s) => s.sidebarVisible && s.activePanel === 'bots') && onWorkbench
-  const { total: red, urgent } = useProjectBlockers()
-  const showCount = useOwnerPrefs((s) => s.prefs?.reminders.topbarCount ?? true)
+  const { total, blocked } = useProjectBlockers()
+  const active = useAgentStore((s) => s.activeConversationId)
+  const viewed = useTabStore(
+    (s) => s.tabs.find((t) => t.id === s.activeTabId)?.ownerAffair?.affairId,
+  )
+  const displayedExcerpt = blocked.some((a) => a.id === viewed && !a.ownerId && !a.research)
+  const visible =
+    useUIStore((s) => s.agentPanelMode === 'right' && s.agentContentMode === 'chat') &&
+    (active?.startsWith('owner-desk-') || displayedExcerpt) &&
+    onWorkbench
+  const workspace = useWorkspaceStore((s) => s.activeWorkspaceRef),
+    spaces = useFixedSpacesStore((s) => s.spaces)
+  const locations = useProfileLocations()
+  const bots = useOwnerProfiles((s) => s.items).filter((p) =>
+    homeMatches(p.workspaceHome, workspace, spaces, locations[p.id]),
+  )
   const [creating, setCreating] = useState(false)
-  useEffect(() => {
-    void useOwnerPrefs.getState().load()
-  }, [])
   const listLabel = listOn ? '收起 Bot 列表' : '本项目 Bot 列表'
   return (
     <div className="app-topbar-bot-actions" role="group" aria-label="Bot 操作">
@@ -40,18 +58,10 @@ export function BotTopbarActions({ reveal }: { reveal: () => void }): React.Reac
         aria-pressed={listOn}
         aria-controls="workspace-sidebar"
         title={listLabel}
-        aria-label={red ? `${listLabel} · 本项目 ${red} 件交办卡住等你` : listLabel}
+        aria-label={listLabel}
         onClick={() => showBotList(true)}
       >
         <IconBots size={16} />
-        {red > 0 &&
-          (urgent && showCount ? (
-            <span className="app-topbar-bot-count" aria-hidden>
-              {urgent > 99 ? '99+' : urgent}
-            </span>
-          ) : (
-            <span className={'app-topbar-bot-dot' + (urgent ? ' urgent' : '')} aria-hidden />
-          ))}
       </button>
       <button
         type="button"
@@ -74,6 +84,32 @@ export function BotTopbarActions({ reveal }: { reveal: () => void }): React.Reac
         }}
       >
         <IconNewBot size={16} />
+      </button>
+      <button
+        className="app-topbar-icon app-topbar-bot-list"
+        aria-label="Bot 面板"
+        aria-pressed={!!visible}
+        title="Bot 面板"
+        onClick={() => {
+          if (visible) {
+            useUIStore.getState().setAgentPanelMode('hidden', 'user')
+            return
+          }
+          const id =
+            blocked.find((a) => a.ownerId)?.ownerId ??
+            bots.find((p) => 'owner-desk-' + p.id === active)?.id ??
+            bots[0]?.id
+          if (id) {
+            reveal()
+            void openOwnerDesk(id)
+          } else if (blocked.length) {
+            reveal()
+            openOwnerAffair(blocked[0].id)
+            revealCurrentChat()
+          } else showBotList(false)
+        }}
+      >
+        Bot{!visible && total > 0 && <span className="app-topbar-bot-count">{total}</span>}
       </button>
     </div>
   )

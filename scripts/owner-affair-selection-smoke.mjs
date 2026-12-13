@@ -139,7 +139,6 @@ try {
   const desk = page.locator(`[data-owner-desk="${ownerId}"]`)
   const asks = desk.locator('[data-desk-ask]')
   await input.fill('Bot 主聊天草稿')
-  await desk.locator('.own-desk-asks-head').click()
   await asks.nth(3).waitFor()
   assert.equal(await chips.count(), 0)
   await asks.first().hover()

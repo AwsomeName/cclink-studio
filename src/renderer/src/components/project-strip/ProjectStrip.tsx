@@ -1,3 +1,7 @@
+import { useOwners } from '../../features/owner/owner-store'
+import { useAffairPresentations } from '../../features/owner/use-affair-presentations'
+import { homeOf, homePath } from '../../features/owner/affair-home'
+import { useHomeLocations } from '../../features/owner/home-locations'
 import { ProjectCloseDialog } from '../../features/running-work/ProjectCloseDialog'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -84,6 +88,19 @@ function ProjectRunCount({ count = 0 }: { count?: number }): React.ReactElement 
 
 export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): React.ReactElement {
   const spaces = useFixedSpacesStore((state) => state.spaces)
+  const affairs = useOwners((s) => s.items),
+    views = useAffairPresentations(),
+    locations = useHomeLocations()
+  const pendingPaths = new Set(
+    affairs
+      .filter((a) => views[a.id].blockedOnYou)
+      .map((a) => homePath(homeOf(a), spaces, locations[a.id])),
+  )
+  const pendingMark = (path: string | null | undefined, active: boolean) =>
+    path && !active && pendingPaths.has(path) ? (
+      <span className="own-tree-dot quiet" title="项目有待决事务" aria-hidden="true" />
+    ) : null
+
   const allOpenProjectPaths = useOpenProjectsStore((state) => state.openProjectPaths)
   const personalPath = spaces?.personal?.workspacePath
   const companyPath = spaces?.company?.workspacePath
@@ -361,6 +378,7 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
               >
                 <Icon size={14} />
                 <span className="sr-only">{label}</span>
+                {pendingMark(path, active)}
                 <ProjectRunCount count={path ? runningProjectCounts.get(path) : undefined} />
               </button>
             )
@@ -482,6 +500,7 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
                   <span className="project-strip-label">
                     {active && settingsSnapshot ? settingsSnapshot.settings.name : labels.get(path)}
                   </span>
+                  {pendingMark(path, active)}
                   <ProjectRunCount count={runningCount} />
                 </button>
               )

@@ -13,7 +13,11 @@ import {
   registerTrustedIpcContract,
   type TrustedRendererGuard,
 } from '../ipc/trusted-renderer-guard'
-import { CrossWorkspaceReassignError, type AffairDirectoryService } from './affair-directory'
+import {
+  DeskRevisionNeedsPause,
+  CrossWorkspaceReassignError,
+  type AffairDirectoryService,
+} from './affair-directory'
 import type { Affair } from '../../shared/owner/affair'
 export function registerOwnerDirectories(
   guard: TrustedRendererGuard,
@@ -24,6 +28,7 @@ export function registerOwnerDirectories(
   saved: (a: Affair) => void = () => {},
   initialProfiles?: Promise<unknown>,
   pickWriteDirectory?: (id: string) => Promise<string | null>,
+  resumeWork?: (id: string) => void,
 ) {
   const keep = async (job: Promise<Affair>) => {
     const a = await job
@@ -53,10 +58,40 @@ export function registerOwnerDirectories(
     keep(service.confirm(id, revision)),
   )
   registerTrustedIpcContract(
+    ownerDirectoryIpc.editPlan,
+    guard,
+    async (_e, id, revision, pendingId, edit) => {
+      try {
+        return await keep(service.editPlan(id, revision, pendingId, edit))
+      } catch (error) {
+        if (!(error instanceof DeskRevisionNeedsPause)) throw error
+        const paused = await keep(service.setPaused(id, '看板修改方案', error.expected, revision))
+        if (paused.directory?.error) throw Error(paused.directory.error)
+        await stopRuns(id)
+        const settled = await service.read(id)
+        if (!settled.paused || settled.paused.at !== paused.paused?.at || !error.matches(settled))
+          throw Error('暂停期间方案已变化，请重新读取')
+        return keep(service.editPlan(id, settled.directory!.revision, pendingId, edit))
+      }
+    },
+  )
+  registerTrustedIpcContract(
     ownerDirectoryIpc.decideDeskRevision,
     guard,
-    (_e, id, proposal, revision, accept) =>
-      keep(service.decideDeskRevision(id, proposal, revision, accept)),
+    async (_e, id, proposal, revision, accept) => {
+      const before = await service.read(id)
+      const result = await keep(service.decideDeskRevision(id, proposal, revision, accept))
+      if (
+        before.directory?.deskRevision?.source === 'board' &&
+        result.confirmed &&
+        !result.paused &&
+        !result.directory?.error &&
+        (accept || before.paused?.reason === '看板修改方案') &&
+        result.research?.phase !== 'done'
+      )
+        resumeWork?.(id)
+      return result
+    },
   )
   registerTrustedIpcContract(ownerDirectoryIpc.amend, guard, (_e, id, revision) =>
     keep(service.amend(id, revision)),
@@ -98,8 +133,8 @@ export function registerOwnerSources(
   registerTrustedIpcContract(ownerSourceIpc.prepare, guard, (_e, id, rootId) =>
     sources.prepare(id, rootId ?? undefined),
   )
-  registerTrustedIpcContract(ownerSourceIpc.confirm, guard, (_e, id, token) =>
-    sources.confirm(id, token),
+  registerTrustedIpcContract(ownerSourceIpc.confirm, guard, (_e, id, token, planOnly?: boolean) =>
+    sources.confirm(id, token, planOnly),
   )
   registerTrustedIpcContract(ownerSourceIpc.revoke, guard, (_e, id, grant) =>
     sources.revoke(id, grant),

@@ -726,6 +726,7 @@ export async function bootstrapMainProcessServices(
         const personal = await personalSpace()
         return [join(personal, 'Owner'), join(personal, 'Owner 事务'), app.getPath('userData')]
       },
+      sourceGrants: async (id) => (await ownerSources?.selections(id)) ?? [],
       workActive: (id) =>
         !ownerRuntime.work.interrupted(id) ||
         !!ownerRuntime.work.activeQuestion(id) ||
@@ -833,16 +834,24 @@ export async function bootstrapMainProcessServices(
   registerOwnerDirectories(
     runtime.trustedRendererGuard,
     ownerAffairs,
-    stopOwnerAffairRuns,
+    async (id) => {
+      await stopOwnerAffairRuns(id)
+      await ownerRuntime.waitForPausedWork(id)
+    },
     keepOwnerCache,
     ownerProfiles.list(),
     async (id) => {
       const a = await ownerAffairs.read(id)
-      if (a.confirmed || !a.ownerId) throw Error('只能为负责 Bot 的交办草稿选择可写子目录')
+      if (a.closedAt || !a.ownerId) throw Error('请选择有负责 Bot 的开放事务')
       const root = await ownerProfiles.deskPath(a.ownerId)
-      const picked = await pickDirectory('选择 Bot 所在项目内的可写子目录', '加入约定', root)
+      const picked = await pickDirectory('选择 Bot 所在项目内的可写子目录', '加入方案', root)
       return picked ? selectedProjectSubdir(root, picked) : null
     },
+    (id) =>
+      void ownerRuntime
+        .ready()
+        .then(() => ownerRuntime.work.research(id))
+        .catch((error) => console.warn('[OwnerRuntime] 恢复事务失败', id, error)),
   )
   setOwnerAffairWriteHost({
     authority: (context) =>

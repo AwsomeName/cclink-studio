@@ -9,7 +9,6 @@ import {
   type Lane,
   type LogKind,
 } from './affair-flow'
-import type { AffairPresentation } from '@shared/owner/affair-presentation'
 import { useOwnerView, type OwnerPanel } from './owner-view-store'
 
 export type FlowStep = AffairStep & { planned: boolean }
@@ -27,7 +26,7 @@ export function TierTag({ t }: { t: ActTier }) {
 const ORIGIN: Record<FlowStep['origin'], string | null> = {
   agreed: null,
   added: 'Bot 追加',
-  approval: '约定外 · 需你批准',
+  approval: '方案外 · 需你批准',
 }
 export const originLabel = (s: FlowStep) => (s.planned ? '计划' : ORIGIN[s.origin])
 
@@ -256,38 +255,3 @@ export function HoldBanner({
 }
 
 /** One-line status under the whole Owner page; each item opens what it counts. */
-export function OwnerStatusBar({
-  a,
-  presentation: p,
-  openAgreement,
-}: {
-  a: Affair
-  presentation: AffairPresentation
-  openAgreement: () => void
-}) {
-  const view = useOwnerView.getState()
-  return (
-    <footer className="own-statusbar" aria-label="事务状态">
-      <span
-        className={'own-statusbar-chips tone-' + p.tone}
-        data-owner-chips
-        title={[p.label, p.stepSummary, p.activityHint].join(' · ')}
-      >
-        {p.label} · {p.stepSummary} · {p.activityHint}
-      </span>
-      <span className="own-flex" />
-      <button onClick={openAgreement}>约定</button>
-      {a.research && (
-        <button
-          onClick={() => {
-            view.setPanel('flow')
-            view.showSection(a.id, 'log')
-          }}
-        >
-          步骤与记录
-        </button>
-      )}
-      {a.directory && <button onClick={() => view.showSection(a.id, 'folders')}>设置</button>}
-    </footer>
-  )
-}

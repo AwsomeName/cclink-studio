@@ -17,6 +17,8 @@ export type OwnerAssignResult =
   | Affair
   | { code: 'CROSS_WORKSPACE_REASSIGN_FORBIDDEN'; error: string }
 
+import { boardEdit, type BoardEdit } from '../owner/desk-revision'
+
 const id = z.string().uuid()
 export const ownerDirectoryIpc = {
   list: defineNoArgsIpc<{ items: Affair[]; errors: string[] }>('owner-directory:list'),
@@ -33,6 +35,10 @@ export const ownerDirectoryIpc = {
   ),
   confirm: defineIpcInvoke<[string, number], Affair>('owner-directory:confirm', (args) =>
     z.tuple([id, z.number().int().positive()]).parse(args),
+  ),
+  editPlan: defineIpcInvoke<[string, number, string | null, BoardEdit], Affair>(
+    'owner-directory:edit-plan',
+    (args) => z.tuple([id, z.number().int().positive(), id.nullable(), boardEdit]).parse(args),
   ),
   decideDeskRevision: defineIpcInvoke<[string, string, number, boolean], Affair>(
     'owner-directory:decide-desk-revision',

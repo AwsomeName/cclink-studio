@@ -29,7 +29,7 @@ describe('Owner list groups and status chips', () => {
       now: 12345,
       owner: { id: 'bot', name: '小研', status: 'active' },
     })
-    expect(rowMeta(p)).toBe('等你确认约定 · 小研 · ' + p.timeHint)
+    expect(rowMeta(p)).toBe('方案草稿 · 小研 · ' + p.timeHint)
   })
   it('keeps affair state, Owner action and worker run separate', () => {
     const waiting = base(

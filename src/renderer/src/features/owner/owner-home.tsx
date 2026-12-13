@@ -32,7 +32,7 @@ function HomeNav({
   setView: (v: HomeView) => void
 }) {
   const presentations = useAffairPresentations()
-  const count = (key: GroupKey) => items.filter((a) => presentations[a.id].group === key).length
+  const count = (key: GroupKey) => items.filter((a) => presentations[a.id].lifecycle === key).length
   const on = (v: HomeView) =>
     view.kind === v.kind &&
     (v.kind !== 'list' || (view.kind === 'list' && view.filter === v.filter))
@@ -47,7 +47,7 @@ function HomeNav({
       </button>
       {!items.length && <small className="own-side-note">还没有事务</small>}
       {items.length > 0 &&
-        GROUPS.filter((g) => g.key !== 'wait' || count(g.key)).map((g) => (
+        GROUPS.map((g) => (
           <button
             key={g.key}
             className={
@@ -153,7 +153,7 @@ function Compose({
       <h1>交给 Bot 一件事</h1>
       <p className="own-lead">
         Bot
-        是这件事的负责人：先和你约定目标与交付物，再自己安排会话去查、用证据核对、交付成品。你只在需要决定时出面。
+        是这件事的负责人：先拟定方案，再自己安排会话去查、用证据核对、交付成品。你只在需要决定时出面。
       </p>
       <div className="own-compose">
         <textarea
@@ -227,15 +227,15 @@ function Compose({
         <div className="own-three">
           <div>
             <b>
-              <span className="own-num">1</span>先约定，确认一次
+              <span className="own-num">1</span>拟定方案
             </b>
-            <p>Bot 把目标整理成范围、交付物、验收依据和时间限制。你确认后才开始派工。</p>
+            <p>Bot 把目标整理成范围、交付物、验收依据和时间限制。你确认后才开始执行。</p>
           </div>
           <div>
             <b>
               <span className="own-num">2</span>它推进，只在必要时找你
             </b>
-            <p>查资料、补查、续用会话都由 Bot 决定。改约定、要你提供资料或授权时才停下来问。</p>
+            <p>查资料、补查、续用会话都由 Bot 决定。改方案、要你提供资料或授权时才停下来问。</p>
           </div>
           <div>
             <b>
@@ -273,7 +273,7 @@ function List({
       </div>
       {groups.map((g) => {
         const list = items
-          .filter((a) => presentations[a.id].group === g.key)
+          .filter((a) => presentations[a.id].lifecycle === g.key)
           .sort((x, y) => y.updated - x.updated)
         if (!list.length)
           return filter === 'all' ? null : (

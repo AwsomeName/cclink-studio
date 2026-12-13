@@ -168,7 +168,7 @@ export function NewOwnerForm({ done }: { done: (id: string) => void }) {
             ))}
             <small className="own-people-floor">
               命令的路径检查不是 OS 级沙箱。 任何级别都会停下来问你：付款、验证码 / 扫码 /
-              签名、账号与权限变更、没在约定里确认过内容的公开发布或发送、事务范围以外的删除、修改它自己的权限。
+              签名、账号与权限变更、没在方案里确认过内容的公开发布或发送、事务范围以外的删除、修改它自己的权限。
             </small>
           </fieldset>
         )}
@@ -285,7 +285,6 @@ export function BotRuntimeBadge({ profile }: { profile: OwnerProfile }) {
   return (
     <span className="own-tag" data-bot-state={state.kind}>
       {state.label}
-      {state.red ? ' · ' + state.red : ''}
     </span>
   )
 }
@@ -309,16 +308,13 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
     void useOwnerMemory.getState().load(ownerId)
   }, [ownerId])
   const byUpdate = [...affairs].sort((x, y) => y.updated - x.updated)
-  const waiting = byUpdate.filter((a) => views[a.id].blockedOnYou)
-  const open = byUpdate.filter((a) => views[a.id].group === 'active')
-  const paused = byUpdate.filter((a) => !views[a.id].blockedOnYou && views[a.id].group === 'paused')
-  const delivered = byUpdate
-    .filter((a) => !waiting.includes(a) && views[a.id].group === 'done')
-    .slice(0, 6)
-  const selection = useAffairSelection(
-    p ? [...waiting, ...open, ...paused, ...delivered] : [],
-    ownerId,
+
+  const open = byUpdate.filter(
+    (a) => views[a.id].lifecycle === 'active' && views[a.id].group !== 'paused',
   )
+  const paused = byUpdate.filter((a) => views[a.id].group === 'paused')
+  const delivered = byUpdate.filter((a) => views[a.id].lifecycle === 'done').slice(0, 6)
+  const selection = useAffairSelection(p ? [...open, ...paused, ...delivered] : [], ownerId)
   if (!p) return <p className="own-tab-empty">{loaded ? '这个 Bot 已不存在。' : '读取中…'}</p>
   const role = p.roleRef
     ? (roles.find((r) => agentRoleRefsEqual(r, p.roleRef))?.label ?? p.roleRef.roleId) +
@@ -403,7 +399,6 @@ export function OwnerBoard({ ownerId }: { ownerId: string }) {
           <button onClick={() => openOwnerSettings(p.id)}>去设置 ›</button>
         </div>
         <AffairBoardSelection key={selection.surfaceId} selection={selection}>
-          {section('等你定', waiting, '现在没有卡住等你的事。', 'wait')}
           {section('进行中', open, '没有进行中的事。', 'open')}
           {!!paused.length && section('已暂停', paused, '', 'paused')}
           {!!delivered.length && section('最近交付', delivered, '', 'done')}
@@ -457,11 +452,6 @@ export function AffairOwnerBar({ a }: { a: Affair }) {
   const profiles = useOwnerProfiles((s) => s.items)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const memory = useOwnerMemory((s) => (a.ownerId ? s.entries[a.ownerId] : undefined))
-  useEffect(() => {
-    if (a.ownerId) void useOwnerMemory.getState().load(a.ownerId)
-  }, [a.ownerId])
-  const fromHere = pendingMemory(memory).filter((e) => e.source.affairId === a.id)
   if (!a.ownerId || !a.directory) return null
   const owner = profiles.find((p) => p.id === a.ownerId)
   const others = profiles.filter(
@@ -489,7 +479,7 @@ export function AffairOwnerBar({ a }: { a: Affair }) {
         {disabled && ' · 已停用'}
       </span>
       <span className="own-flex" />
-      {a.paused && !disabled && (
+      {a.paused && !disabled && !presentation.deskRevision?.current && (
         <button disabled={busy} onClick={() => run(() => resumeAffair(a))}>
           恢复 {owner?.name ?? 'Bot'}
         </button>
@@ -536,9 +526,6 @@ export function AffairOwnerBar({ a }: { a: Affair }) {
           {error}
         </small>
       )}
-      {fromHere.map((e) => (
-        <MemoryCard key={e.id} ownerId={a.ownerId!} e={e} />
-      ))}
     </div>
   )
 }

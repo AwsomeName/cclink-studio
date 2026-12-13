@@ -81,8 +81,7 @@ function UnsentAffairDrafts({ a, tab }: { a: Affair; tab: Tab }) {
 function Inspector({ a, back }: { a: Affair; back: () => void }) {
   const save = useOwners((s) => s.save),
     [note, setNote] = useState('')
-  const worker = useAgentStore((s) => s.conversations[session(a, 'a')]),
-    permissions = useAgentStore((s) => s.pendingConfirmations)
+  const worker = useAgentStore((s) => s.conversations[session(a, 'a')])
   const [draft, setDraft] = useState(a.sources.map((s) => s.text))
   const running = !!a.attempt || !!worker?.loading,
     locked = running || !!a.result
@@ -115,19 +114,6 @@ function Inspector({ a, back }: { a: Affair; back: () => void }) {
         <p>{a.goal}</p>
         <h3 data-excerpt-materials={!a.confirmed || undefined}>交付条件</h3>
         <p>每份材料各选一条摘录，保留来源名。逐字匹配原文后生成简报。</p>
-        {!a.confirmed && (
-          <div className="own-actions">
-            <button
-              className="own-primary"
-              onClick={() => apply({ ...a, confirmed: true, method: 'agent' })}
-            >
-              确认交办 · 由 A 选摘
-            </button>
-            <button onClick={() => apply({ ...a, confirmed: true, method: 'local' })}>
-              仅在本机汇编摘录
-            </button>
-          </div>
-        )}
         <small>
           {a.method === 'local'
             ? '本机汇编使用每份材料的开头（最多 500 字），不会调用 Agent。'
@@ -213,9 +199,6 @@ function Inspector({ a, back }: { a: Affair; back: () => void }) {
             >
               {a.issue ? '重新核对并提交' : '保存材料并继续'}
             </button>
-            {a.issue && a.sources.every((s) => s.text) && (
-              <button onClick={() => localDeliver(a)}>改用已保存原文在本机汇编</button>
-            )}
           </div>
         )}
         {a.result && (
@@ -248,35 +231,6 @@ function Inspector({ a, back }: { a: Affair; back: () => void }) {
       </article>
       <aside>
         <AffairProcessRecord a={a} />
-        {permissions
-          .filter(
-            (r) => r.conversationId === session(a, 'main') || r.conversationId === session(a, 'a'),
-          )
-          .map((r) => (
-            <div key={r.id}>
-              <strong>工具请求 · {r.toolName}</strong>
-              {r.summary.map((s, i) => (
-                <p key={i}>
-                  {s.label}：{s.value}
-                </p>
-              ))}
-              {[false, true].map((v) => (
-                <button
-                  key={String(v)}
-                  onClick={async () => {
-                    try {
-                      await window.cclinkStudio.agent.resolveToolConfirmation(r.id, v, false)
-                      useAgentStore.getState().removePendingConfirmation(r.id)
-                    } catch (e) {
-                      setNote(String(e))
-                    }
-                  }}
-                >
-                  {v ? '仅允许这次' : '拒绝'}
-                </button>
-              ))}
-            </div>
-          ))}
         {note && <p role="alert">{note}</p>}
       </aside>
     </>
@@ -383,12 +337,8 @@ export function OwnerTabView({ tab }: { tab: Tab }) {
               <>
                 <UnsentAffairDrafts a={a} tab={tab} />
                 <div className="own-detail own-work own-tab-work">
-                  <ResearchView a={a} part="center" />
+                  <ResearchView a={a} />
                 </div>
-                <section className="own-affair-discussion" aria-label="交办沟通">
-                  <h3>交办沟通</h3>
-                  <ResearchView a={a} part="officer" />
-                </section>
                 <AffairProcessRecord a={a} />
               </>
             ) : (

@@ -938,3 +938,43 @@ it('checks each save subdirectory before creating the next and validates suggest
   await expect(confirmPlan(service, a, 'public/repo')).rejects.toThrow(/受保护/)
   expect((await service.read(a.id)).confirmed).toBe(false)
 })
+
+it('persists board edits without starting and adopts only the displayed revision', async () => {
+  const { dir, affair } = await setup()
+  const ownerId = randomUUID()
+  const store = () =>
+    new AffairDirectoryService(
+      join(dir, 'index'),
+      async () => dir,
+      undefined,
+      async () => ({ kind: 'personal' }),
+    )
+  const service = store()
+  affair.research!.plan = { scope: '芯片', output: '报告', repos: ['test/test'] }
+  affair.research!.phase = 'ready'
+  const a = await service.save({ ...affair, ownerId }, 0)
+  const edited = await service.editPlan(a.id, a.directory!.revision, null, {
+    outcomes: [{ text: '引文', required: true }],
+    webLimit: 6,
+  })
+  expect((await store().read(a.id)).research?.plan).toEqual(edited.research?.plan)
+  expect(edited.confirmed).toBe(false)
+  expect(edited.directory?.boardEdits).toBe(2)
+  await expect(service.confirm(a.id, a.directory!.revision)).rejects.toThrow('版本')
+  await service.confirm(a.id, edited.directory!.revision)
+  const paused = await service.setPaused(a.id, '用户暂停')
+  const rev = paused.directory!.revision
+  const pending = await service.editPlan(a.id, rev, null, { webLimit: 3 })
+  expect(pending.research?.plan?.web?.limit).toBe(6)
+  await expect(service.editPlan(a.id, rev, null, { webLimit: 2 })).rejects.toThrow('版本')
+  const updated = await service.editPlan(a.id, rev, pending.directory!.deskRevision!.id, {
+    outcomes: [],
+  })
+  const id = updated.directory!.deskRevision!.id
+  await expect(
+    service.decideDeskRevision(a.id, pending.directory!.deskRevision!.id, rev, true),
+  ).rejects.toThrow('变化')
+  const accepted = await store().decideDeskRevision(a.id, id, rev, true)
+  expect(accepted.research?.plan).toMatchObject({ web: { limit: 3 }, outcomes: [] })
+  expect(accepted.paused?.reason).toBe('用户暂停')
+})

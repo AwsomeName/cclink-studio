@@ -75,14 +75,17 @@ const plain = async <T>(job: Promise<T>): Promise<T> => {
 const api = () => window.cclinkStudio.ownerRuntime
 export const converse = (id: string, text: string, retryId?: string) =>
   plain(api().converse(id, text, retryId ?? null))
-export const confirmResearch = (a: Affair) => plain(api().confirmResearch(a.id))
+export const confirmResearch = (a: Affair) =>
+  plain(api().confirmResearch(a.id, a.directory?.revision))
 export const research = (id: string, reassign = false, partial = false) =>
   plain(api().research(id, reassign, partial))
 export const grantSkip = (id: string, skipId: string) => plain(api().grantSkip(id, skipId))
 export const declineSkip = (id: string, skipId: string) => plain(api().declineSkip(id, skipId))
 export const proposeSources = (id: string) => plain(api().proposeSources(id))
-export const withdrawProposal = (id: string) => plain(api().withdrawProposal(id))
-export const confirmAmendment = (id: string) => plain(api().confirmAmendment(id))
+export const withdrawProposal = (id: string, revision?: number) =>
+  plain(api().withdrawProposal(id, revision))
+export const confirmAmendment = (id: string, revision?: number) =>
+  plain(api().confirmAmendment(id, revision))
 export const deliverPartial = (id: string) => plain(api().deliverPartial(id))
 export const continueSameSources = (id: string) => plain(api().continueSameSources(id))
 export const withdrawStep = (decisionId: string) =>

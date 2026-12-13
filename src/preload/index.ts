@@ -561,6 +561,12 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
     pickWriteDirectory: (id: string) => invokeIpcContract(ownerDirectoryIpc.pickWriteDirectory, id),
     confirm: (id: string, revision: number) =>
       invokeIpcContract(ownerDirectoryIpc.confirm, id, revision),
+    editPlan: (
+      id: string,
+      revision: number,
+      pendingId: string | null,
+      edit: import('../shared/owner/desk-revision').BoardEdit,
+    ) => invokeIpcContract(ownerDirectoryIpc.editPlan, id, revision, pendingId, edit),
     decideDeskRevision: (id: string, proposal: string, revision: number, accept: boolean) =>
       invokeIpcContract(ownerDirectoryIpc.decideDeskRevision, id, proposal, revision, accept),
     amend: (id: string, revision: number) =>
@@ -631,14 +637,17 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
       invokeIpcContract(ownerRuntimeIpc.converse, id, text, retryId),
     research: (id: string, reassign: boolean, partial: boolean) =>
       invokeIpcContract(ownerRuntimeIpc.research, id, reassign, partial),
-    confirmResearch: (id: string) => invokeIpcContract(ownerRuntimeIpc.confirmResearch, id),
+    confirmResearch: (id: string, revision?: number) =>
+      invokeIpcContract(ownerRuntimeIpc.confirmResearch, id, revision),
     grantSkip: (id: string, skipId: string) =>
       invokeIpcContract(ownerRuntimeIpc.grantSkip, id, skipId),
     declineSkip: (id: string, skipId: string) =>
       invokeIpcContract(ownerRuntimeIpc.declineSkip, id, skipId),
     proposeSources: (id: string) => invokeIpcContract(ownerRuntimeIpc.proposeSources, id),
-    withdrawProposal: (id: string) => invokeIpcContract(ownerRuntimeIpc.withdrawProposal, id),
-    confirmAmendment: (id: string) => invokeIpcContract(ownerRuntimeIpc.confirmAmendment, id),
+    withdrawProposal: (id: string, revision?: number) =>
+      invokeIpcContract(ownerRuntimeIpc.withdrawProposal, id, revision),
+    confirmAmendment: (id: string, revision?: number) =>
+      invokeIpcContract(ownerRuntimeIpc.confirmAmendment, id, revision),
     deliverPartial: (id: string) => invokeIpcContract(ownerRuntimeIpc.deliverPartial, id),
     continueSameSources: (id: string) => invokeIpcContract(ownerRuntimeIpc.continueSameSources, id),
     withdrawStep: (decisionId: string) =>
@@ -699,7 +708,8 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
     list: (id: string) => invokeIpcContract(ownerSourceIpc.list, id),
     prepare: (id: string, rootId: string | null) =>
       invokeIpcContract(ownerSourceIpc.prepare, id, rootId),
-    confirm: (id: string, token: string) => invokeIpcContract(ownerSourceIpc.confirm, id, token),
+    confirm: (id: string, token: string, planOnly?: boolean) =>
+      invokeIpcContract(ownerSourceIpc.confirm, id, token, planOnly),
     revoke: (id: string, grantId: string) => invokeIpcContract(ownerSourceIpc.revoke, id, grantId),
     entries: (id: string, grantId: string, rel: string) =>
       invokeIpcContract(ownerSourceIpc.entries, id, grantId, rel),

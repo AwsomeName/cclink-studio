@@ -36,7 +36,7 @@ describe('affair authorization and steps', () => {
       '查公开资料:GitHub lowRISC/ibex',
       '写事务目录:本事务目录',
     ])
-    expect(tier('ask')).toEqual(['读约定外的本地文件:逐个文件问你'])
+    expect(tier('ask')).toEqual(['读方案外的本地文件:逐个文件问你'])
     expect(tier('never')).toEqual(['修改本地资料:chip-notes', '对外发布或发送:任何内容'])
     expect(unused).toEqual(['网站账号', '运行命令', '公开网页'])
   })

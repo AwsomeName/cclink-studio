@@ -81,7 +81,7 @@ export function AffairProcessRecord({ a }: { a: Affair }) {
                     ? '原始协调协议'
                     : m === 'chat'
                       ? '历史协调对话'
-                      : '执行会话 ' + m.toUpperCase()}
+                      : '执行记录 ' + m.toUpperCase()}
                 </option>
               ))}
             </select>

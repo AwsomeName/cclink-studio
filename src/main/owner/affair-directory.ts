@@ -5,6 +5,7 @@ import {
   projectSubdir,
   revisedAgreement,
   type DeskChanges,
+  type BoardEdit,
 } from '../../shared/owner/desk-revision'
 import type { OwnerDeletion, OwnerProfile } from '../../shared/owner/profile'
 import { affairStatus } from '../../shared/owner/affair-status'
@@ -61,6 +62,8 @@ const journalSchema = z.object({
     .optional(),
   delivering: z.boolean().optional(),
   deskRevision: deskRevision.optional(),
+  boardEdits: z.number().optional(),
+  confirmedReceipt: z.object({ at: z.number(), ownerId: z.string() }).optional(),
   version: z.union([z.literal(1), z.literal(2)]),
   revision: z.number().int().positive(),
   pending: z.boolean(),
@@ -71,6 +74,7 @@ const journalSchema = z.object({
       text: z.string(),
       ownerApproval: z.literal(true).optional(),
       deskApproval: z.literal(true).optional(),
+      receipt: z.object({ ownerId: z.string(), text: z.string() }).optional(),
     }),
   ),
   hashes: z.record(z.string(), z.string()),
@@ -137,8 +141,12 @@ function validateUpdate(a: AffairRecord, before?: AffairRecord, mode: Mode = 'up
     throw Error('确认前不能派工、取证或交付')
   const sources = evidenceSources(r)
   if (
-    r.docs.some((d) => !sources.includes(d.repo)) ||
-    r.decisions?.some((d) => d.requests?.some((request) => !sources.includes(request.repo)))
+    r.docs.some((d) => !sources.includes(d.repo) && !prev?.docs.some((old) => same(old, d))) ||
+    r.decisions?.some(
+      (d, i) =>
+        d.requests?.some((request) => !sources.includes(request.repo)) &&
+        !same(prev?.decisions?.[i], d),
+    )
   )
     throw Error('取证对象超出已确认的来源范围')
 }
@@ -232,6 +240,7 @@ export class AffairDirectoryService {
     },
     private readonly deskPolicy?: {
       workActive(id: string): boolean
+      sourceGrants?(id: string): Promise<{ id: string; label: string; error?: string }[]>
       privateRoots(): Promise<string[]>
     },
     private readonly ownerState?: { isDeleted(id: string): boolean; isActive(id: string): boolean },
@@ -382,6 +391,11 @@ export class AffairDirectoryService {
           file: reports.get(reportHash),
         })),
         deskRevision: j.deskRevision,
+        boardEdits: j.boardEdits,
+        confirmedReceipt: j.pending || error ? undefined : j.confirmedReceipt,
+        decisionReceipts: (j.pending || error ? [] : j.history)
+          .flatMap((entry) => (entry.receipt ? [{ at: entry.at, ...entry.receipt }] : []))
+          .slice(-100),
         files: Object.keys(files).filter((name) => Object.hasOwn(j.hashes, name)),
         reportFile: reportFile && Object.hasOwn(j.hashes, reportFile) ? reportFile : undefined,
         autoApprovals: j.history
@@ -466,10 +480,34 @@ export class AffairDirectoryService {
     }
   }
   private journal(record: AffairRecord, old?: Journal): Journal {
+    const previous = old?.record.research
+    const current = record.research
+    const decision =
+      record.closedAt && !old?.record.closedAt
+        ? '已结束事务'
+        : previous?.proposal && !current?.proposal
+          ? same(current?.plan, previous.proposal.plan)
+            ? '已确认方案修订'
+            : '已撤回方案修订'
+          : undefined
+    const history: Journal['history'] = [...(old?.history ?? []), ...additions(old?.record, record)]
+    if (decision && record.ownerId)
+      history.push({
+        at: record.updated,
+        text: decision,
+        receipt: { ownerId: record.ownerId, text: decision },
+      })
     return {
       version: 2,
       record,
       deliveries: old?.deliveries,
+      boardEdits: same(old?.record.research?.plan, record.research?.plan)
+        ? old?.boardEdits
+        : undefined,
+      confirmedReceipt:
+        record.confirmed && !old?.record.confirmed && record.ownerId
+          ? { at: record.updated, ownerId: record.ownerId }
+          : old?.confirmedReceipt,
       delivering: !!record.research?.report && !old?.record.research?.report,
       deskRevision:
         !record.closedAt &&
@@ -478,7 +516,7 @@ export class AffairDirectoryService {
           ? old?.deskRevision
           : undefined,
       revision: (old?.revision ?? 0) + 1,
-      history: [...(old?.history ?? []), ...additions(old?.record, record)],
+      history,
       pending: true,
       hashes: old?.hashes ?? {},
     }
@@ -634,6 +672,8 @@ export class AffairDirectoryService {
         throw Error('约定版本已变化，请重新查看并确认')
       const record = j.record,
         r = record.research!
+      if (j.deskRevision?.revision === revision && j.deskRevision.expiresAt > Date.now())
+        throw Error('请先处理方案修订')
       if (record.confirmed || !r.plan || r.phase !== 'ready') throw Error('没有等待确认的调研约定')
       if (record.writableSubdirs?.length) {
         const home = await this.homes?.locate(homeOrPersonal(record.workspaceHome))
@@ -745,6 +785,15 @@ export class AffairDirectoryService {
     const r = record.research!
     if (!r.plan || r.proposal) throw Error('请先完成当前约定草案或处理已有来源修订')
     const revised = revisedAgreement(r.plan, record.writableSubdirs ?? [], changes)
+    if (changes.board?.folders?.length) {
+      const grants = await this.deskPolicy?.sourceGrants?.(record.id)
+      if (
+        !changes.board.folders.every((f) =>
+          grants?.some((g) => !g.error && 'folder:' + g.id === f.key && f.label === g.label),
+        )
+      )
+        throw Error('只读目录授权已变化，请重新选择')
+    }
     if (revised.writable.length) {
       const home = await this.homes?.locate(homeOrPersonal(record.workspaceHome))
       if (!home?.path || (home.status !== 'here' && home.status !== 'moved'))
@@ -777,6 +826,56 @@ export class AffairDirectoryService {
     if (Buffer.byteLength(body) > 12 * 1024 * 1024) throw Error('事务记录已达到保存上限')
     await atomic(join(path, '.owner.json'), body)
     return agreementChanged ? this.flush(path, j) : this.view(path, j)
+  }
+  async editPlan(id: string, revision: number, pendingId: string | null, edit: BoardEdit) {
+    const { ownerId } = await this.read(id)
+    if (!ownerId) throw Error('请先指派 Bot')
+    const home = await this.checkOwner(ownerId)
+    return this.serial(async () => {
+      const { path, j } = await this.checkedDeskJournal(id, revision, ownerId, home)
+      const current = j.deskRevision
+      if ((current?.id ?? null) !== pendingId) throw Error('方案版本已变化，请重新读取')
+      if (
+        current &&
+        current.revision === revision &&
+        current.expiresAt > Date.now() &&
+        current.source !== 'board'
+      )
+        throw Error('请先处理 Bot 的修订')
+      const r = j.record.research
+      if (!r?.plan || (!j.record.confirmed && r.phase !== 'ready')) throw Error('方案尚未就绪')
+      const previous =
+        current?.source === 'board' &&
+        current.revision === revision &&
+        current.expiresAt > Date.now()
+          ? current.changes
+          : {}
+      const { writable, ...fields } = edit
+      const dirs = j.record.writableSubdirs ?? []
+      const changes = { ...previous, board: { ...previous.board, ...fields } }
+      if (writable) {
+        changes.add = writable.filter((d) => !dirs.includes(d))
+        changes.remove = dirs.filter((d) => !writable.includes(d))
+      }
+      if (!j.record.confirmed && this.deskPolicy?.workActive(id))
+        throw Error('Bot 正在拟定方案，请等草稿更新后再修改')
+      const revised = await this.checkDeskChanges(j.record, changes)
+      if (j.record.confirmed) {
+        j.deskRevision = {
+          id: randomUUID(),
+          source: 'board',
+          revision,
+          expiresAt: Date.now() + 86400000,
+          changes,
+        }
+        return this.saveDeskJournal(path, j, false)
+      }
+      r.plan = revised.plan
+      j.record.writableSubdirs = revised.writable
+      delete j.deskRevision
+      j.boardEdits = revised.rows.length
+      return this.saveDeskJournal(path, j, true)
+    })
   }
   async proposeDeskRevision(
     ownerId: string,
@@ -817,16 +916,29 @@ export class AffairDirectoryService {
           throw Error('修订提议已失效，请在主聊天重新提议')
         const revised = await this.checkDeskChanges(j.record, proposal.changes)
         const r = j.record.research!
+        if (
+          r.web &&
+          proposal.changes.board?.webLimit !== undefined &&
+          r.plan?.web?.limit !== revised.plan.web?.limit
+        ) {
+          r.web.extra = 0
+          delete r.web.stopped
+        }
         r.plan = revised.plan
         j.record.writableSubdirs = revised.writable
         const at = Date.now()
         const text =
-          '由主聊天提议、用户确认：' +
+          (proposal.source === 'board' ? '由看板修改、用户确认：' : '由主聊天提议、用户确认：') +
           revised.rows
             .map((row) => row.label + ' ' + (row.before || '无') + ' → ' + (row.after || '无'))
             .join('；')
         r.log = [...r.log, text].slice(-60)
-        j.history.push({ at, text, deskApproval: true })
+        j.history.push({
+          at,
+          text,
+          deskApproval: true,
+          receipt: { ownerId, text: '已采纳方案修改' },
+        })
         if (j.record.confirmed) {
           j.record.issue = ''
           const previousDispatch = r.decisions?.at(-1)
@@ -847,8 +959,16 @@ export class AffairDirectoryService {
           { who: '你' as const, text: ('已确认修订。' + (proposal.changes.note ?? '')).trim() },
         ].slice(-100)
       }
+      if (!accept)
+        j.history.push({
+          at: Date.now(),
+          text: '保留原方案',
+          receipt: { ownerId, text: '已保留原方案' },
+        })
+      const resume = proposal.source === 'board' && j.record.paused?.reason === '看板修改方案'
+      if (resume) j.record.paused = null
       delete j.deskRevision
-      return this.saveDeskJournal(path, j, accept)
+      return this.saveDeskJournal(path, j, accept || resume)
     })
   }
   deletionGate(
@@ -961,6 +1081,13 @@ export class AffairDirectoryService {
         (resuming.ownerId !== j.record.ownerId || !sameHome(ownerHome, j.record.workspaceHome))
       )
         throw Error('请先指派给交办所在项目的 Bot')
+      if (
+        resuming &&
+        j.deskRevision?.source === 'board' &&
+        j.deskRevision.revision === j.revision &&
+        j.deskRevision.expiresAt > Date.now()
+      )
+        throw Error('请先处理方案修订')
       if (j.record.paused?.reason === MIGRATION_PAUSE && reason !== null) return this.view(path, j)
       const paused = reason === null ? null : { at: Date.now(), reason: reason.slice(0, 200) }
       if (reason === null && !j.record.ownerId && j.record.paused) throw Error('请先指派负责 Bot')
