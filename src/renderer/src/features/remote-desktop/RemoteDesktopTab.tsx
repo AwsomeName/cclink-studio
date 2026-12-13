@@ -11,7 +11,17 @@ import { installMacImagePaste } from './mac-image-paste'
 import { applyMacServerModifiers } from './mac-keys'
 import { installMacWheel } from './mac-scroll'
 import { installNoVncProbe } from './novnc-probe'
-import { createDesktopDiagnostics } from './desktop-diagnostics'
+import { createDesktopDiagnostics, type DesktopDiagnostics } from './desktop-diagnostics'
+import {
+  displayRole,
+  mainDisplay,
+  normalizeDisplayPreference,
+  resolveDisplay,
+  sameDisplays,
+  sanitizeDisplays,
+  type DisplayPreference,
+  type RemoteDisplay,
+} from './desktop-displays'
 import {
   registerDesktopController,
   useDesktopSessionStore,
@@ -23,6 +33,7 @@ import './remote-desktop.css'
 
 type Phase = DesktopPhase
 const NEW_DEVICE = ''
+const NO_DISPLAYS: RemoteDisplay[] = []
 const api = (): typeof window.cclinkStudio.remoteDesktop => window.cclinkStudio.remoteDesktop
 
 export function RemoteDesktopTab({
@@ -45,6 +56,19 @@ export function RemoteDesktopTab({
   const [fullscreen, setFullscreen] = useState(false)
   const [pointerSize, setPointerSize] = useState<PointerSize>('large')
   const [interrupted, setInterrupted] = useState(false)
+  const [displays, setDisplays] = useState<RemoteDisplay[]>(NO_DISPLAYS)
+  const [shownDisplay, setShownDisplay] = useState<number | null>(null)
+  const [displayNotice, setDisplayNotice] = useState('')
+  const displayPreference = normalizeDisplayPreference(tab.desktopDisplay)
+  const preferenceRef = useRef(displayPreference)
+  preferenceRef.current = displayPreference
+  /** The Mac's latest display list in this session, and a switch it has not yet made. */
+  const displayState = useRef<{
+    displays: RemoteDisplay[]
+    shown: number | null
+    pending?: number | null
+  } | null>(null)
+  const diagRef = useRef<DesktopDiagnostics | null>(null)
   /** Resolves to the native window fullscreen state before we entered; null when not entered. */
   const windowWasFullscreen = useRef<Promise<boolean | null> | null>(null)
   const target = useRef<HTMLDivElement>(null)
@@ -72,6 +96,11 @@ export function RemoteDesktopTab({
     releaseDiagnostics.current = undefined
     pendingRemember.current = null
     sessionRef.current = null
+    displayState.current = null
+    diagRef.current = null
+    setDisplays(NO_DISPLAYS)
+    setShownDisplay(null)
+    setDisplayNotice('')
     const rfb = client.current
     client.current = null
     rfb?.disconnect()
@@ -157,6 +186,32 @@ export function RemoteDesktopTab({
     setMessage('已删除本机保存的密码。')
   }
 
+  /** Ask the Mac for the display the Tab wants, once per pending switch. */
+  const applyDisplay = (): void => {
+    const state = displayState.current
+    const rfb = client.current
+    if (!state || !rfb) return
+    const choice = resolveDisplay(state.displays, preferenceRef.current)
+    if (choice.fellBack) {
+      const main = mainDisplay(state.displays)
+      const fallback: DisplayPreference = main
+        ? (displayRole(state.displays, main.id) ?? 'all')
+        : 'all'
+      diagRef.current?.stage('chosen display gone; showing the main display')
+      setDisplayNotice('选中的显示器已不可用，已切回主屏')
+      useTabStore.getState().setDesktopDisplay(tab.id, fallback)
+    }
+    if (choice.id === state.shown) {
+      state.pending = undefined
+      return
+    }
+    if (state.pending === choice.id) return
+    if (rfb.selectAppleDisplay(choice.id)) {
+      state.pending = choice.id
+      diagRef.current?.stage(`display select ${choice.id ?? 'all'}`)
+    }
+  }
+
   const connect = async (event?: FormEvent): Promise<void> => {
     event?.preventDefault()
     if (!host.trim()) {
@@ -211,6 +266,7 @@ export function RemoteDesktopTab({
       const rfb = new Viewer(target.current, channel, { shared: true, appleClipboard: true })
       client.current = rfb
       const diag = createDesktopDiagnostics(`${device.host}:${device.port}`)
+      diagRef.current = diag
       diag.stage('connecting')
       const uncopy = installMacCopyText(
         rfb,
@@ -334,6 +390,24 @@ export function RemoteDesktopTab({
         }
         if (reason) disconnectMessage += ` 远端返回：${reason}`
       })
+      on('appledisplays', (e) => {
+        const detail = (e as CustomEvent<{ shown?: unknown; displays?: unknown }>).detail
+        const list = sanitizeDisplays(detail?.displays)
+        const shown = typeof detail?.shown === 'number' ? detail.shown : null
+        const previous = displayState.current
+        const changed = !previous || !sameDisplays(previous.displays, list)
+        if (changed || previous?.shown !== shown) {
+          const summary = list
+            .map((d) => `${d.id}${d.main ? ' main' : ''} ${d.width}x${d.height}`)
+            .join(', ')
+          diag.stage(`displays n=${list.length} shown=${shown ?? 'all'} [${summary}]`)
+        }
+        const kept = previous && !changed ? previous.displays : list
+        displayState.current = { displays: kept, shown, pending: previous?.pending }
+        setDisplays(kept.length > 1 ? kept : NO_DISPLAYS)
+        setShownDisplay(shown)
+        applyDisplay()
+      })
       on('serververification', () => {
         diag.stage('server verification requested')
         fail('该服务器要求额外的身份验证，本次连接已结束。')
@@ -438,6 +512,11 @@ export function RemoteDesktopTab({
       setPointerSize(size)
       if (active && phase === 'connected') client.current?.focus({ preventScroll: true })
     },
+    setDisplay: (display) => {
+      setDisplayNotice('')
+      useTabStore.getState().setDesktopDisplay(tab.id, display)
+      if (active && phase === 'connected') client.current?.focus({ preventScroll: true })
+    },
     reconnect: () => void connect(),
     disconnect,
   }
@@ -447,6 +526,7 @@ export function RemoteDesktopTab({
         setView: (view) => controllerImpl.current?.setView(view),
         setFullscreen: (on) => controllerImpl.current?.setFullscreen(on),
         setPointerSize: (size) => controllerImpl.current?.setPointerSize(size),
+        setDisplay: (display) => controllerImpl.current?.setDisplay(display),
         reconnect: () => controllerImpl.current?.reconnect(),
         disconnect: () => controllerImpl.current?.disconnect(),
       }),
@@ -462,8 +542,35 @@ export function RemoteDesktopTab({
       interrupted,
       fullscreen,
       pointerSize,
+      displays,
+      shownDisplay,
     })
-  }, [publish, tab.id, phase, name, host, port, interrupted, fullscreen, pointerSize])
+  }, [
+    publish,
+    tab.id,
+    phase,
+    name,
+    host,
+    port,
+    interrupted,
+    fullscreen,
+    pointerSize,
+    displays,
+    shownDisplay,
+  ])
+
+  // A new choice from the menu, or a choice restored with the Tab.
+  const preferenceKey = JSON.stringify(displayPreference ?? null)
+  useEffect(() => {
+    if (phase === 'connected') applyDisplay()
+    // applyDisplay reads the latest state through refs.
+  }, [preferenceKey, phase])
+
+  useEffect(() => {
+    if (!displayNotice) return
+    const timer = window.setTimeout(() => setDisplayNotice(''), 5000)
+    return () => window.clearTimeout(timer)
+  }, [displayNotice])
   useEffect(() => () => publish(tab.id, null), [publish, tab.id])
 
   // Leave fullscreen whenever the session is no longer usable or the Tab is hidden.
@@ -553,6 +660,14 @@ export function RemoteDesktopTab({
       {phase === 'connected' && pasteNotice && (
         <div role="status" className="remote-desktop-paste-notice">
           {pasteNotice}
+        </div>
+      )}
+      {phase === 'connected' && displayNotice && (
+        <div role="status" className="remote-desktop-paste-notice remote-desktop-display-notice">
+          <span>{displayNotice}</span>
+          <button type="button" aria-label="关闭提示" onClick={() => setDisplayNotice('')}>
+            ✕
+          </button>
         </div>
       )}
       <div

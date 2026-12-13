@@ -6,7 +6,7 @@ import { researchSchema } from './research'
 import { z } from 'zod'
 import { ownerSlot } from '../ipc/owner-preferences'
 
-/** Every project keeps its affairs in this folder at its root (ADR 0051). */
+/** Every project keeps its affairs in this folder at its root (ADR 0053). */
 export const AFFAIR_FOLDER = '交办'
 export const PAUSED_OWNER_DISABLED = '负责人已停用，待改派'
 
@@ -18,7 +18,7 @@ export const receipt = z.object({ index: z.number().int(), quote: z.string().min
 const label = z.string().trim().min(1).max(120)
 /**
  * Where an affair shows up (ADR 0042): exactly one home. For an affair it is derived from the
- * project its folder sits in (ADR 0051) and never stored; a Bot stores its own home. My Space has a fixed location and is
+ * project its folder sits in (ADR 0053) and never stored; a Bot stores its own home. My Space has a fixed location and is
  * recorded by identity; the company by its project id, so rebinding 我的公司 leaves old affairs
  * with the old company; other local projects by path. A home grants no access to any file.
  */

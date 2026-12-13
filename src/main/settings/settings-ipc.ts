@@ -20,7 +20,7 @@ import {
   buildClaudeSessionCompatibilityFingerprint,
   type ClaudeRuntimeManager,
 } from '../agent/claude-runtime-manager'
-import type { ClaudeRuntimeSelection } from '../../shared/claude-runtime'
+import type { ClaudeRuntimeProbeResult, ClaudeRuntimeSelection } from '../../shared/claude-runtime'
 import {
   DEFAULT_SETTINGS,
   isSupportedAgentApiConfiguration,
@@ -333,10 +333,8 @@ export function registerSettingsIpc(
       if (!releaseAgentLock) return runtimeSwitchPendingSettingsResult()
       const runtimeManager = getClaudeRuntimeManager()
       const selection = selectionFromSettings(settingsService.getAll(), true)
+      // 默认运行时（Studio 管理版本）可能尚未安装；恢复默认照常完成，运行时以失败状态呈现。
       const probe = runtimeManager ? await runtimeManager.probe(selection) : null
-      if (probe && !probe.success) {
-        return { success: false, error: `${probe.failure.code}: ${probe.failure.message}` }
-      }
       const settings = await settingsService.reset()
       await applyUpdateTrack(settings.updateTrack)
       applyAppZoomLevel(settings.appZoomLevel)
@@ -347,7 +345,7 @@ export function registerSettingsIpc(
 
       // 热重载后端为默认配置
       const agentBridge = getAgentBridge()
-      if (probe?.success && runtimeManager) runtimeManager.commit(selection, probe.runtime)
+      if (probe && runtimeManager) applyDefaultRuntimeProbe(runtimeManager, selection, probe)
       if (agentBridge) {
         reconfigureAgent(agentBridge, settingsService, runtimeManager)
       } else {
@@ -374,17 +372,16 @@ export function registerSettingsIpc(
       const runtimeManager = getClaudeRuntimeManager()
       const changesRuntime =
         key === 'claudeRuntimeSource' || key === 'claudeCodePath' || key === 'claudeManagedVersion'
-      const resetUpdate = normalizeClaudeRuntimeSettingsUpdate(settingsService.getAll(), {
-        [key]: DEFAULT_SETTINGS[key],
-      })
-      const selection = changesRuntime
-        ? selectionFromSettings({ ...settingsService.getAll(), ...resetUpdate })
-        : null
+      // 运行时三个字段互斥，任一项“恢复默认”都整体回到默认运行时，避免只重置来源却留下旧路径。
+      const selection = changesRuntime ? selectionFromSettings({}, true) : null
       const probe = selection && runtimeManager ? await runtimeManager.probe(selection) : null
-      if (probe && !probe.success) {
-        return { success: false, error: `${probe.failure.code}: ${probe.failure.message}` }
-      }
-      const updated = await settingsService.resetKey(key)
+      const updated = changesRuntime
+        ? await settingsService.set({
+            claudeRuntimeSource: DEFAULT_SETTINGS.claudeRuntimeSource,
+            claudeCodePath: DEFAULT_SETTINGS.claudeCodePath,
+            claudeManagedVersion: DEFAULT_SETTINGS.claudeManagedVersion,
+          })
+        : await settingsService.resetKey(key)
 
       if (key === 'updateTrack') {
         await applyUpdateTrack(updated.updateTrack)
@@ -408,8 +405,8 @@ export function registerSettingsIpc(
 
       // API 配置重置 → 热重载后端
       const agentBridge = getAgentBridge()
-      if (selection && probe?.success && runtimeManager) {
-        runtimeManager.commit(selection, probe.runtime)
+      if (selection && probe && runtimeManager) {
+        applyDefaultRuntimeProbe(runtimeManager, selection, probe)
       }
       if (AGENT_SETTING_KEYS.has(key) && agentBridge) {
         reconfigureAgent(agentBridge, settingsService, runtimeManager)
@@ -650,6 +647,9 @@ function reconfigureAgent(
         claudeRuntimeError: activeRuntime
           ? undefined
           : runtimeManager?.getStatus().failure?.message,
+        claudeRuntimeErrorCode: activeRuntime
+          ? undefined
+          : runtimeManager?.getStatus().failure?.code,
         sessionCompatibilityFingerprint: activeRuntime
           ? buildClaudeSessionCompatibilityFingerprint(activeRuntime.fingerprint, runtimeSettings)
           : undefined,
@@ -686,6 +686,16 @@ async function applyAgentConfiguration(
   await recoverAgentRuntime()
 }
 
+/** 恢复默认后的运行时：探测通过才提交；失败时不提交，并撤下与设置不再一致的旧运行时。 */
+function applyDefaultRuntimeProbe(
+  runtimeManager: ClaudeRuntimeManager,
+  selection: ClaudeRuntimeSelection,
+  probe: ClaudeRuntimeProbeResult,
+): void {
+  if (probe.success) runtimeManager.commit(selection, probe.runtime)
+  else runtimeManager.markUnavailable(selection, probe.failure)
+}
+
 function selectionFromSettings(
   settings: {
     claudeRuntimeSource?: string
@@ -694,10 +704,13 @@ function selectionFromSettings(
   },
   useDefaults = false,
 ): ClaudeRuntimeSelection {
-  const source = useDefaults ? 'system' : settings.claudeRuntimeSource
+  const source = useDefaults ? DEFAULT_SETTINGS.claudeRuntimeSource : settings.claudeRuntimeSource
   if (source === 'bundled') return { source: 'bundled' }
   if (source === 'managed') {
-    return { source: 'managed', version: settings.claudeManagedVersion?.trim() ?? '' }
+    const version = useDefaults
+      ? DEFAULT_SETTINGS.claudeManagedVersion
+      : (settings.claudeManagedVersion?.trim() ?? '')
+    return { source: 'managed', version }
   }
   if (source === 'custom') return { source: 'custom', customPath: settings.claudeCodePath ?? '' }
   return { source: 'system' }

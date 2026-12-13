@@ -141,7 +141,7 @@ export class OwnerProfileService {
   }
   /**
    * The projects Bots are bound to, as last read, without migrating anything: listing affairs
-   * must not wait on a profile migration that itself lists affairs (ADR 0051 §4).
+   * must not wait on a profile migration that itself lists affairs (ADR 0053 §4).
    */
   async projectHomes(): Promise<WorkspaceHome[]> {
     let items: ReadonlyArray<{ workspaceHome?: WorkspaceHome }> | undefined = this.catalog?.items

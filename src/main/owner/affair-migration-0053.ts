@@ -18,7 +18,7 @@ import { z } from 'zod'
 import { AFFAIR_FOLDER, workspaceHome, type WorkspaceHome } from '../../shared/owner/affair'
 
 /**
- * One-time move of affairs saved before ADR 0051 (`userData/owner-directories/<id>` bindings to
+ * One-time move of affairs saved before ADR 0053 (`userData/owner-directories/<id>` bindings to
  * folders under 我的空间/Owner 事务 or a chosen save location) into `<project>/交办/` (§7).
  *
  * Every step can run again: an interrupted move resumes on the next start, a moved affair is
@@ -106,7 +106,7 @@ export async function migrateLegacyAffairs(deps: {
   })
   const ids = names.filter((name) => uuid.safeParse(name).success)
   if (!ids.length) return []
-  const backup = deps.legacy + '.bak-pre-0051'
+  const backup = deps.legacy + '.bak-pre-0053'
   if (!(await lstat(backup).catch(() => null)))
     await cp(deps.legacy, backup, { recursive: true, errorOnExist: true, force: false })
   const entries: MigrationEntry[] = []

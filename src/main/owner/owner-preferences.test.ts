@@ -25,7 +25,7 @@ describe('OwnerPreferences', () => {
   })
   afterEach(() => rm(dir, { recursive: true, force: true }))
 
-  it('keeps preference defaults and has no save location (ADR 0051)', async () => {
+  it('keeps preference defaults and has no save location (ADR 0053)', async () => {
     const view = await prefs.get()
     expect(view.sources).toEqual({ github: true, docs: true, thirdParty: false })
     expect(view).not.toHaveProperty('saveLocation')
@@ -108,7 +108,7 @@ describe('OwnerPreferences', () => {
     ).toThrow(/需要 Studio 工具/)
   })
 
-  it('drops save locations from preference files written before ADR 0051', async () => {
+  it('drops save locations from preference files written before ADR 0053', async () => {
     await mkdir(join(dir, 'registry'))
     const output = {
       id: '00000000-0000-4000-8000-000000000001',

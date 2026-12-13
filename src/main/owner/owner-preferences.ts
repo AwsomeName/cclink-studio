@@ -43,7 +43,7 @@ const fileSchema = z.object({
 })
 type Prefs = z.infer<typeof fileSchema>
 /**
- * Files from before ADR 0051 may still hold save locations (`output` roots, `defaultParentId`).
+ * Files from before ADR 0053 may still hold save locations (`output` roots, `defaultParentId`).
  * Affairs now live in their project, so those entries are dropped when the file is read.
  */
 const storedFile = fileSchema.extend({

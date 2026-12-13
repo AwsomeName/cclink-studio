@@ -23,7 +23,7 @@ export async function canonicalDeskFiles(
     resolveProjectedSymlinkTarget(workspace),
     canonical([join(personalRoot, 'Owner'), userData]),
     canonical(folders.readRoots),
-    // The project's 交办 folder is Studio's; only this Bot's own affairs are granted read (ADR 0051 §6).
+    // The project's 交办 folder is Studio's; only this Bot's own affairs are granted read (ADR 0053 §6).
     canonical([...folders.deniedRoots, join(workspace, AFFAIR_FOLDER)]),
   ])
   return {

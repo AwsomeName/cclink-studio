@@ -7,8 +7,11 @@ import {
 } from '../features/agent-conversations/image-retry-draft'
 import { MAX_AGENT_IMAGES } from '@shared/agent-image-limits'
 import { create } from 'zustand'
+import { RENDERER_WORK_CONVERSATION_SNAPSHOT } from '@shared/runtime-lag'
+import { recordRendererWork } from '../features/diagnostics/renderer-work-stats'
 import type {
   AgentMessage,
+  AgentMessageRemedy,
   AgentBackendState,
   ContentBlock,
   TextContentBlock,
@@ -185,7 +188,11 @@ interface AgentState {
     resources?: AgentMountedResource[],
   ) => void
   setMessageImageAssets: (conversationId: string, assets: AgentMessageImageAsset[]) => void
-  addSystemMessage: (content: string, conversationId?: string) => void
+  addSystemMessage: (
+    content: string,
+    conversationId?: string,
+    options?: { remedy?: AgentMessageRemedy },
+  ) => void
   beginRun: (
     conversationId?: string,
     supplementContextKey?: string,
@@ -194,6 +201,7 @@ interface AgentState {
   startStreamingMessage: (messageId: string, conversationId?: string, runId?: string) => void
   stopStreamingMessage: (conversationId?: string) => void
   appendStreamDelta: (delta: string, conversationId?: string) => void
+  settleStreamingToolInput: (conversationId?: string) => void
   appendContentBlock: (block: ContentBlock, conversationId?: string) => void
   finishStreamingMessage: (conversationId?: string, runId?: string) => void
   markRunCancelling: (conversationId: string, runId: string) => void
@@ -467,20 +475,12 @@ function appendDeltaToMessage(msg: AgentMessage, delta: string): AgentMessage {
       thinking: lastBlock.thinking + delta,
     }
   } else if (lastBlock && lastBlock.type === 'tool_use') {
-    const rawJson = (lastBlock as { _rawInputJson?: string })._rawInputJson ?? ''
-    const combined = rawJson + delta
-    try {
-      const parsed = JSON.parse(combined)
-      content[content.length - 1] = {
-        ...lastBlock,
-        input: parsed,
-        _rawInputJson: combined,
-      }
-    } catch {
-      content[content.length - 1] = {
-        ...lastBlock,
-        _rawInputJson: combined,
-      }
+    // Only accumulate here. Parsing the whole growing JSON on every delta is quadratic: a 200 KB
+    // Write input blocked the workbench for ~1 s (≈25 s at 1 MB). The input is parsed once when
+    // the block ends (settleToolInputs), which is also the first moment it could parse anyway.
+    content[content.length - 1] = {
+      ...lastBlock,
+      _rawInputJson: (lastBlock._rawInputJson ?? '') + delta,
     }
   } else {
     content.push({ type: 'text', text: delta })
@@ -494,6 +494,23 @@ function appendDeltaToMessage(msg: AgentMessage, delta: string): AgentMessage {
   }
 }
 
+/** Parse streamed tool input JSON; `lastOnly` settles just the block that has finished. */
+function settleToolInputs(msg: AgentMessage, lastOnly: boolean): AgentMessage {
+  let changed = false
+  const content = msg.content.map((block, index) => {
+    if (block.type !== 'tool_use' || block._rawInputJson === undefined) return block
+    if (lastOnly && index !== msg.content.length - 1) return block
+    try {
+      const input = JSON.parse(block._rawInputJson)
+      changed = true
+      return { ...block, input }
+    } catch {
+      return block
+    }
+  })
+  return changed ? { ...msg, content } : msg
+}
+
 const initialConversation = createConversation(DEFAULT_CONVERSATION_ID)
 const initialConversationState = {
   conversations: { [DEFAULT_CONVERSATION_ID]: initialConversation },
@@ -503,50 +520,150 @@ const initialConversationState = {
 const initialActiveConversation = initialConversation
 const lastTrimmedConversationCountByWorkspace = new Map<string, number>()
 
-function saveStoredConversations(state: AgentState): void {
+/** 流式输出期间同一工作区的会话快照最多每秒写一次；结束时的状态变化会立即写入。 */
+export const AGENT_CONVERSATION_STREAMING_SAVE_MS = 1_000
+
+let lastObservedState: AgentState | null = null
+const deferredSaveWorkspaceKeys = new Set<string | null>()
+let deferredSaveTimer: ReturnType<typeof setTimeout> | null = null
+
+function saveConversationWorkspace(state: AgentState, workspaceKey: string | null): void {
   try {
-    if (isWorkspaceStateRestoring()) return
-    const workspaceKeys = new Set(
-      Object.values(state.conversations).map((conversation) =>
-        conversationWorkspaceKey(conversation),
+    if (pendingHistoryWrites.has(workspaceKey)) return
+    const snapshotStartedAt = performance.now()
+    const payload = buildAgentConversationWorkspaceSnapshot(state, workspaceKey)
+    recordRendererWork(
+      RENDERER_WORK_CONVERSATION_SNAPSHOT,
+      performance.now() - snapshotStartedAt,
+      Object.values(payload.conversations).reduce(
+        (sum, conversation) => sum + conversation.messages.length,
+        0,
       ),
     )
-
-    for (const workspaceKey of workspaceKeys) {
-      if (pendingHistoryWrites.has(workspaceKey)) continue
-      const payload = buildAgentConversationWorkspaceSnapshot(state, workspaceKey)
-      const workspaceConversationCount = state.conversationOrder.filter((id) => {
-        const conversation = state.conversations[id]
-        return conversation && conversationWorkspaceKey(conversation) === workspaceKey
-      }).length
-      if (
-        workspaceConversationCount > payload.conversationOrder.length &&
-        lastTrimmedConversationCountByWorkspace.get(workspaceKey ?? '__global__') !==
-          workspaceConversationCount
-      ) {
-        lastTrimmedConversationCountByWorkspace.set(
-          workspaceKey ?? '__global__',
-          workspaceConversationCount,
-        )
-        recordRendererDiagnosticLog('warn', [
-          '[ConversationPersistence] snapshot-trimmed',
-          {
-            workspaceKind: workspaceKey ? 'local' : 'global',
-            inMemoryConversationCount: workspaceConversationCount,
-            persistedConversationCount: payload.conversationOrder.length,
-          },
-        ])
-      }
-      if (
-        payload.conversationOrder.length === 1 &&
-        isInitialSeedConversation(payload.conversations[payload.conversationOrder[0]])
-      ) {
-        continue
-      }
-      persistWorkspaceSection('agentConversations', payload, workspaceKey)
+    const workspaceConversationCount = state.conversationOrder.filter((id) => {
+      const conversation = state.conversations[id]
+      return conversation && conversationWorkspaceKey(conversation) === workspaceKey
+    }).length
+    if (
+      workspaceConversationCount > payload.conversationOrder.length &&
+      lastTrimmedConversationCountByWorkspace.get(workspaceKey ?? '__global__') !==
+        workspaceConversationCount
+    ) {
+      lastTrimmedConversationCountByWorkspace.set(
+        workspaceKey ?? '__global__',
+        workspaceConversationCount,
+      )
+      recordRendererDiagnosticLog('warn', [
+        '[ConversationPersistence] snapshot-trimmed',
+        {
+          workspaceKind: workspaceKey ? 'local' : 'global',
+          inMemoryConversationCount: workspaceConversationCount,
+          persistedConversationCount: payload.conversationOrder.length,
+        },
+      ])
     }
+    if (
+      payload.conversationOrder.length === 1 &&
+      isInitialSeedConversation(payload.conversations[payload.conversationOrder[0]])
+    ) {
+      return
+    }
+    persistWorkspaceSection('agentConversations', payload, workspaceKey)
   } catch {
     // WorkspaceState 镜像失败不应影响当前会话状态。
+  }
+}
+
+/** 本次变化涉及的工作区；会话顺序或当前会话变化时，所有工作区快照都可能变化。 */
+function changedConversationWorkspaceKeys(
+  state: AgentState,
+  previous: AgentState | null,
+): Set<string | null> {
+  const keys = new Set<string | null>()
+  if (
+    !previous ||
+    state.conversationOrder !== previous.conversationOrder ||
+    state.activeConversationId !== previous.activeConversationId
+  ) {
+    for (const conversation of Object.values(state.conversations)) {
+      keys.add(conversationWorkspaceKey(conversation))
+    }
+    for (const conversation of Object.values(previous?.conversations ?? {})) {
+      keys.add(conversationWorkspaceKey(conversation))
+    }
+    return keys
+  }
+  if (state.conversations === previous.conversations) return keys
+  for (const id of new Set([
+    ...Object.keys(state.conversations),
+    ...Object.keys(previous.conversations),
+  ])) {
+    const next = state.conversations[id]
+    const before = previous.conversations[id]
+    if (next === before) continue
+    if (next) keys.add(conversationWorkspaceKey(next))
+    if (before) keys.add(conversationWorkspaceKey(before))
+  }
+  return keys
+}
+
+function isWorkspaceStreaming(state: AgentState, workspaceKey: string | null): boolean {
+  return Object.values(state.conversations).some(
+    (conversation) =>
+      conversationWorkspaceKey(conversation) === workspaceKey &&
+      (conversation.streamingMessageId !== null || conversation.backendState === 'streaming'),
+  )
+}
+
+function flushDeferredConversationSaves(): void {
+  deferredSaveTimer = null
+  if (isWorkspaceStateRestoring()) {
+    // 恢复事务期间不写回；恢复结束后再写，避免丢掉流式期间积累的最新内容。
+    deferredSaveTimer = setTimeout(
+      flushDeferredConversationSaves,
+      AGENT_CONVERSATION_STREAMING_SAVE_MS,
+    )
+    return
+  }
+  const state = useAgentStore.getState()
+  const keys = [...deferredSaveWorkspaceKeys]
+  deferredSaveWorkspaceKeys.clear()
+  for (const workspaceKey of keys) saveConversationWorkspace(state, workspaceKey)
+}
+
+function cancelDeferredConversationSaves(): void {
+  if (deferredSaveTimer) clearTimeout(deferredSaveTimer)
+  deferredSaveTimer = null
+  deferredSaveWorkspaceKeys.clear()
+}
+
+export function resetAgentConversationSaveThrottleForTests(): void {
+  cancelDeferredConversationSaves()
+  lastObservedState = null
+}
+
+/**
+ * 会话状态镜像到 WorkspaceState。每次快照都要遍历工作区全部消息并序列化，流式输出时
+ * 按 token 频率执行会拖慢界面，因此只写发生变化的工作区，且正在流式输出的工作区合并为每秒一次；
+ * 其余变化（含流式结束）立即写入。退出前 flushAgentConversationWorkspaceState 会补写全部工作区。
+ */
+function saveStoredConversations(state: AgentState): void {
+  const previous = lastObservedState
+  lastObservedState = state
+  if (isWorkspaceStateRestoring()) return
+  for (const workspaceKey of changedConversationWorkspaceKeys(state, previous)) {
+    if (isWorkspaceStreaming(state, workspaceKey)) {
+      deferredSaveWorkspaceKeys.add(workspaceKey)
+      continue
+    }
+    deferredSaveWorkspaceKeys.delete(workspaceKey)
+    saveConversationWorkspace(state, workspaceKey)
+  }
+  if (deferredSaveWorkspaceKeys.size && !deferredSaveTimer) {
+    deferredSaveTimer = setTimeout(
+      flushDeferredConversationSaves,
+      AGENT_CONVERSATION_STREAMING_SAVE_MS,
+    )
   }
 }
 
@@ -743,6 +860,7 @@ async function changeConversationHistory(id: string, action: HistoryAction): Pro
 /** 退出前生成最终会话快照，并等待 renderer 写队列真正排空。 */
 export async function flushAgentConversationWorkspaceState(): Promise<void> {
   if (isWorkspaceStateRestoring()) return
+  cancelDeferredConversationSaves()
   const state = useAgentStore.getState()
   const workspaceKeys = new Set(
     Object.values(state.conversations).map((conversation) =>
@@ -1394,7 +1512,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       })),
     ),
 
-  addSystemMessage: (content, conversationId) =>
+  addSystemMessage: (content, conversationId, options) =>
     set((state) =>
       updateConversation(state, conversationId, (conversation) => ({
         ...conversation,
@@ -1406,6 +1524,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
             content: [{ type: 'text' as const, text: content }],
             rawText: content,
             timestamp: Date.now(),
+            ...(options?.remedy ? { remedy: options.remedy } : {}),
           },
         ],
         updatedAt: Date.now(),
@@ -1489,7 +1608,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         ...conversation,
         messages: conversation.messages.map((message) =>
           message.id === conversation.streamingMessageId
-            ? { ...message, isStreaming: false }
+            ? { ...settleToolInputs(message, false), isStreaming: false }
             : message,
         ),
         lastRunEventAt: Date.now(),
@@ -1509,6 +1628,19 @@ export const useAgentStore = create<AgentState>((set, get) => ({
           lastRunEventAt: Date.now(),
           updatedAt: Date.now(),
         }
+      }),
+    ),
+
+  settleStreamingToolInput: (conversationId) =>
+    set((state) =>
+      updateConversation(state, conversationId, (conversation) => {
+        if (!conversation.streamingMessageId) return conversation
+        const messages = conversation.messages.map((msg) =>
+          msg.id === conversation.streamingMessageId ? settleToolInputs(msg, true) : msg,
+        )
+        return messages.every((msg, index) => msg === conversation.messages[index])
+          ? conversation
+          : { ...conversation, messages }
       }),
     ),
 

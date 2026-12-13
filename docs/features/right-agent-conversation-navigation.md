@@ -1,6 +1,6 @@
 # 会话列表在右栏原位显示
 
-项目左栏「工作 → Bot」列出本项目的 Bot。顶栏右端「会话列表」在 Agent 所在位置打开本项目的临时对话。参见 [ADR 0048 §4](../decisions/0048-bot-instance-bound-to-project.md)。
+项目左栏「工作 → Bot」列出本项目的 Bot；顶栏右端「Bot 列表」是它的快捷开关，旁边「新建 Bot」在当前项目新建（ADR 0048 §4 2026-12-12 修订）。顶栏右端「会话列表」在 Agent 所在位置打开本项目的临时对话。参见 [ADR 0048 §4](../decisions/0048-bot-instance-bound-to-project.md)。
 
 ## 现在的行为
 

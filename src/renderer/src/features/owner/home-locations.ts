@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import type { HomeLocation } from '@shared/owner/affair'
 
 // Where each Bot's project is now (ADR 0048). An affair needs no such check: its home is the
-// project its folder is in, as the main process read it (ADR 0051).
+// project its folder is in, as the main process read it (ADR 0053).
 
 /** Empty and disabled Bots also have homes. Resolve these independently of their affairs. */
 export function useProfileLocations() {

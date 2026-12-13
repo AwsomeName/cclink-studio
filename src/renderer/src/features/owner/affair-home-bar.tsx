@@ -4,7 +4,7 @@ import { homeLabel, homeNotRead, homeOf, homePath } from './affair-home'
 import type { Affair } from './affair'
 
 /**
- * Where the affair is: the project its folder is in (ADR 0051). It shows up only in that
+ * Where the affair is: the project its folder is in (ADR 0053). It shows up only in that
  * project's 交办 list; the folder gives no Bot read access to the rest of the project.
  */
 export function AffairHomeBar({ a }: { a: Affair }) {

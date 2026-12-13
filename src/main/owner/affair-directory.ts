@@ -47,7 +47,7 @@ import { applyAmendment, proposalProblem } from '../../shared/owner/amendment'
 import { additions, directoryFiles, shortName } from './directory-files'
 
 import { configurationFile, scheduleFile } from './affair-documents'
-import { migrateLegacyAffairs, type MigrationEntry } from './affair-migration-0051'
+import { migrateLegacyAffairs, type MigrationEntry } from './affair-migration-0053'
 
 const journalSchema = z.object({
   deliveries: z
@@ -80,7 +80,7 @@ const intentSchema = z.object({
 })
 /** Only the id is needed to find an affair folder; the full journal is checked on load. */
 const journalId = z.object({ record: z.object({ id: z.string().uuid() }) })
-/** A project Studio knows of, by real path, and the home its affairs belong to (ADR 0051). */
+/** A project Studio knows of, by real path, and the home its affairs belong to (ADR 0053). */
 export interface AffairProject {
   root: string
   home: WorkspaceHome
@@ -224,7 +224,7 @@ class ActiveDeskGrant extends Error {
 export class AffairDirectoryService {
   private tail: Promise<unknown> = Promise.resolve()
   private readonly unsaved = new Map<string, Intent>()
-  /** Rebuildable cache of affair id → folder (ADR 0051 §4); the project folders are the truth. */
+  /** Rebuildable cache of affair id → folder (ADR 0053 §4); the project folders are the truth. */
   private cache = new Map<string, string>()
   private cacheLoaded = false
   private duplicates = new Map<string, string[]>()
@@ -253,7 +253,7 @@ export class AffairDirectoryService {
     },
     private readonly ownerState?: { isDeleted(id: string): boolean; isActive(id: string): boolean },
     private readonly draftDefaults?: (ownerId: string) => Promise<BotSettings['affairOverride']>,
-    /** `userData/owner-directories` from before ADR 0051; its affairs are moved once (§7). */
+    /** `userData/owner-directories` from before ADR 0053; its affairs are moved once (§7). */
     legacy?: string,
     log?: (entry: MigrationEntry) => void,
   ) {
@@ -484,7 +484,7 @@ export class AffairDirectoryService {
     }
   }
   private view(path: string, j: Journal, error?: string): Affair {
-    // The home is where the folder is (ADR 0051), whatever a pending record carried.
+    // The home is where the folder is (ADR 0053), whatever a pending record carried.
     const home = this.homeOf(path)
     const record = { ...j.record }
     if (home) record.workspaceHome = home
@@ -580,7 +580,7 @@ export class AffairDirectoryService {
       return this.view(path, j, pendingError(e))
     }
   }
-  /** The write-ahead intent lives next to the journal, inside the affair folder (ADR 0051 §3). */
+  /** The write-ahead intent lives next to the journal, inside the affair folder (ADR 0053 §3). */
   private intentPath(path: string) {
     return join(path, '.owner.pending.json')
   }

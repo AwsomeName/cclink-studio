@@ -29,6 +29,9 @@ import { homeMatches, homeForPath } from './affair-home'
 import type { HomeLocation, WorkspaceHome } from '@shared/owner/affair'
 import './owner.css'
 
+const REMOTE_PROJECT_REASON = '远程项目暂不支持运行本地 Bot。Bot 需要本机项目目录作为工作目录。'
+const NO_PROJECT_REASON = '请先打开项目，再创建 Bot。'
+
 /** The verified project at click time is still the target if navigation races with creation. */
 async function createAndOpen(
   home: WorkspaceHome,
@@ -44,6 +47,25 @@ async function createAndOpen(
   } catch (e) {
     setError(e instanceof Error ? e.message : String(e))
   }
+}
+
+/**
+ * 顶栏「新建 Bot」：与 Bot 列表的「＋ 新建 Bot」同一条路径，只建在当前本地项目（ADR 0048 §4 修订）。
+ * 项目在点击时核验；不能建时抛出与列表一致的原因，由调用方提示并打开 Bot 列表。
+ */
+export async function createBotInActiveProject(level: OwnerLevel = 'full'): Promise<void> {
+  const workspace = useWorkspaceStore.getState().activeWorkspaceRef
+  if (workspace.kind === 'remote') throw new Error(REMOTE_PROJECT_REASON)
+  if (workspace.kind !== 'local') throw new Error(NO_PROJECT_REASON)
+  const project = await window.cclinkStudio.workspaceState.resolveLocalWorkspace(workspace.path)
+  if (!project.valid) throw new Error('项目目录不可用：' + (project.error || workspace.path))
+  let failure = ''
+  await createAndOpen(
+    homeForPath(workspace.path, useFixedSpacesStore.getState().spaces),
+    level,
+    (e) => (failure = e),
+  )
+  if (failure) throw new Error(failure)
 }
 
 export function BotListPanel() {
@@ -88,9 +110,9 @@ export function BotListPanel() {
   }, [workspace, profiles])
   const reason =
     workspace.kind === 'remote'
-      ? '远程项目暂不支持运行本地 Bot。Bot 需要本机项目目录作为工作目录。'
+      ? REMOTE_PROJECT_REASON
       : workspace.kind === 'global'
-        ? '请先打开项目，再创建 Bot。'
+        ? NO_PROJECT_REASON
         : !check
           ? '正在核验项目目录…'
           : check.reason

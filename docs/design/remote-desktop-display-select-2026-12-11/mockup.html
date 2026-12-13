@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>远程桌面选择显示器 — 效果图（2026-12-11）</title>
+<style>
+  :root {
+    --bg-workbench: #1e1e1e;
+    --bg-canvas: #161618;
+    --bg-secondary: #2d2d2d;
+    --bg-tertiary: #252526;
+    --bg-hover: #35373a;
+    --bg-statusbar: #007acc;
+    --border-color: #3c3c3c;
+    --text-primary: #cccccc;
+    --text-secondary: #969696;
+    --text-muted: #767676;
+    --text-active: #ffffff;
+    --accent-color: #0078d4;
+    --accent-soft: rgba(0, 120, 212, 0.18);
+    --ok: #3fb950;
+    --warn: #d29922;
+    --warn-bg: rgba(210, 153, 34, 0.14);
+    --shadow-elevated: 0 8px 24px rgba(0, 0, 0, 0.55);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 28px 32px 64px;
+    background: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+    font-size: 13px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  .page { max-width: 1440px; margin: 0 auto; }
+  h1 { margin: 0 0 4px; font-size: 20px; color: var(--text-active); }
+  .sub { margin: 0 0 24px; color: var(--text-secondary); }
+  h2 { margin: 40px 0 6px; font-size: 15px; color: var(--text-active); }
+  h2 .tag {
+    margin-left: 8px; padding: 1px 6px; font-size: 11px; font-weight: normal;
+    color: var(--text-secondary); border: 1px solid var(--border-color); border-radius: 4px;
+  }
+  .note { margin: 0 0 12px; color: var(--text-secondary); max-width: 900px; }
+  .row { display: flex; gap: 24px; align-items: flex-start; flex-wrap: wrap; }
+  .caption { margin-top: 8px; font-size: 12px; color: var(--text-secondary); }
+
+  /* ---------- Studio 工作台外壳 ---------- */
+  .studio {
+    position: relative;
+    width: 1040px;
+    height: 600px;
+    background: var(--bg-workbench);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    box-shadow: var(--shadow-elevated);
+  }
+  .studio.small { width: 640px; height: 400px; }
+  .tabbar {
+    height: 34px; flex: none; display: flex; align-items: stretch;
+    background: var(--bg-tertiary); border-bottom: 1px solid var(--border-color);
+  }
+  .tab {
+    display: flex; align-items: center; gap: 6px; padding: 0 12px;
+    color: var(--text-secondary); border-right: 1px solid var(--border-color); font-size: 12px;
+  }
+  .tab.active { color: var(--text-active); background: var(--bg-workbench); box-shadow: inset 0 1px 0 var(--accent-color); }
+  .tab .badge {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 16px; height: 16px; font-size: 10px; border-radius: 3px; background: #9b4d78; color: #fff;
+  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+  .mode-btn {
+    display: inline-flex; align-items: center; gap: 2px; height: 18px; padding: 0 4px;
+    border: 1px solid var(--border-color); border-radius: 4px; color: var(--text-primary); font-size: 10px;
+  }
+  .mode-btn.open { background: var(--bg-hover); border-color: #5a5d62; }
+  .viewport {
+    flex: 1; position: relative; display: flex; align-items: center; justify-content: center;
+    background: #1b1b1c; overflow: hidden;
+  }
+  .statusbar {
+    height: 22px; flex: none; display: flex; align-items: center; gap: 14px; padding: 0 10px;
+    background: var(--bg-statusbar); color: #fff; font-size: 11px;
+  }
+  .statusbar .item { display: inline-flex; align-items: center; gap: 5px; padding: 0 6px; height: 100%; }
+  .statusbar .item.hot { background: rgba(255, 255, 255, 0.16); }
+  .statusbar .spacer { flex: 1; }
+
+  /* ---------- 远端画面（示意） ---------- */
+  .remote {
+    position: relative; overflow: hidden; background: #000;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.04);
+  }
+  .screen { position: absolute; overflow: hidden; }
+  .screen.main { background: linear-gradient(160deg, #24446b 0%, #3e6e8f 45%, #d08a5c 100%); }
+  .screen.ext { background: linear-gradient(200deg, #1d2a24 0%, #2f5145 60%, #557a5c 100%); }
+  .menubar {
+    position: absolute; left: 0; right: 0; top: 0; height: 4%; min-height: 5px;
+    background: rgba(20, 20, 22, 0.55); display: flex; align-items: center; gap: 1.6%;
+    padding: 0 1.6%; font-size: 8px; color: rgba(255, 255, 255, 0.85); white-space: nowrap;
+  }
+  .win {
+    position: absolute; border-radius: 4px; background: #232427;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45); overflow: hidden;
+  }
+  .win::before {
+    content: ""; position: absolute; left: 0; right: 0; top: 0; height: 9%;
+    background: #2e2f33;
+  }
+  .win .line { position: absolute; left: 8%; height: 3%; border-radius: 2px; background: #3a3c41; }
+  .win.light { background: #f4f4f5; }
+  .win.light::before { background: #e4e4e7; }
+  .win.light .line { background: #d4d4d8; }
+  .dock {
+    position: absolute; left: 30%; right: 30%; bottom: 1.5%; height: 6%;
+    border-radius: 6px; background: rgba(255, 255, 255, 0.22);
+  }
+
+  /* ---------- 菜单 ---------- */
+  .menu {
+    position: absolute; z-index: 5; width: 248px; padding: 4px; font-size: 12px;
+    color: var(--text-primary); background: var(--bg-secondary);
+    border: 1px solid var(--border-color); border-radius: 6px; box-shadow: var(--shadow-elevated);
+  }
+  .menu .title { padding: 5px 8px 4px; color: var(--text-secondary); }
+  .menu .group-label { padding: 6px 8px 2px; font-size: 11px; color: var(--text-muted); }
+  .menu .item {
+    display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 4px;
+  }
+  .menu .item.hover { background: var(--bg-hover); }
+  .menu .item .check { width: 12px; display: inline-flex; color: var(--text-active); }
+  .menu .item .meta { margin-left: auto; font-size: 11px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+  .menu .item kbd { margin-left: auto; font: inherit; font-size: 11px; color: var(--text-secondary); }
+  .menu .item.danger { color: #e5534b; }
+  .menu .sep { height: 1px; margin: 4px 0; background: var(--border-color); }
+  .menu .ann {
+    margin-left: 6px; padding: 0 5px; font-size: 10px; color: #fff; background: #c2410c; border-radius: 3px;
+  }
+
+  /* 布局示意 */
+  .layout-map {
+    position: relative; height: 58px; margin: 4px 8px 6px; border-radius: 4px;
+    background: rgba(0, 0, 0, 0.22);
+  }
+  .layout-map .mon {
+    position: absolute; border: 1px solid #5a5d62; border-radius: 2px; background: #3a3c41;
+    display: flex; align-items: center; justify-content: center; font-size: 10px; color: var(--text-secondary);
+  }
+  .layout-map .mon.sel { border-color: var(--accent-color); background: var(--accent-soft); color: #fff; box-shadow: 0 0 0 1px var(--accent-color); }
+  .layout-map .mon .bar { position: absolute; left: 0; right: 0; top: 0; height: 3px; background: rgba(255, 255, 255, 0.35); }
+
+  /* 提示条 */
+  .notice {
+    position: absolute; z-index: 4; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: 8px;
+    padding: 4px 10px; font-size: 12px; background: var(--warn-bg); color: #f1c46b;
+    border-bottom: 1px solid rgba(210, 153, 34, 0.35);
+  }
+  .notice .close { margin-left: auto; color: var(--text-secondary); }
+
+  /* 标注 */
+  .callout {
+    position: absolute; z-index: 6; max-width: 210px; padding: 6px 9px; font-size: 11px; line-height: 1.45;
+    color: #1a1a1a; background: #fde68a; border-radius: 5px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  }
+  .callout b { color: #000; }
+
+  .compare { display: flex; gap: 24px; }
+  .compare .col { width: 508px; }
+  .compare .label { margin-bottom: 6px; font-size: 12px; color: var(--text-secondary); }
+  .compare .label b { color: var(--text-active); }
+
+  table.rules { border-collapse: collapse; margin-top: 8px; max-width: 1040px; width: 100%; }
+  table.rules td, table.rules th { padding: 7px 10px; border: 1px solid var(--border-color); text-align: left; vertical-align: top; }
+  table.rules th { color: var(--text-active); background: var(--bg-tertiary); font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>远程桌面选择显示器 · 效果图</h1>
+  <p class="sub">2026-12-11 草案 · 数据按本机实测：主屏 2880×1800（内建，左侧），副屏 3840×2160（外接，右侧，顶边对齐）。示意图中的远端画面是简化示意，不是真实截图。</p>
+
+  <!-- ================= 1. 主效果 ================= -->
+  <h2>① 连接后：默认只看主屏，在标签页菜单里切换 <span class="tag">推荐方案</span></h2>
+  <p class="note">不新增按钮。“显示器”分组放在标签页 <code>↔⌄</code> 显示方式菜单的最前面：上方是可点选的排列示意，下方是单选列表，列表最后一项是“全部显示器”。远端只有一块屏时不显示这个分组。</p>
+  <div class="studio" id="main-shot">
+    <div class="tabbar">
+      <div class="tab">⌂</div>
+      <div class="tab">🖥 远程桌面</div>
+      <div class="tab active">
+        <span class="badge">本</span>本机双屏
+        <span class="dot"></span>
+        <span class="mode-btn open">↔ ▾</span>
+      </div>
+    </div>
+    <div class="viewport">
+      <!-- 只显示主屏：2880×1800 等比铺满 -->
+      <div class="remote" style="width: 800px; height: 500px;">
+        <div class="screen main" style="inset: 0;">
+          <div class="menubar"><span></span><b>Finder</b><span>File</span><span>Edit</span><span>View</span><span style="margin-left:auto">Fri 21:47</span></div>
+          <div class="win" style="left: 6%; top: 10%; width: 58%; height: 66%;">
+            <div class="line" style="top: 18%; width: 60%"></div>
+            <div class="line" style="top: 26%; width: 72%"></div>
+            <div class="line" style="top: 34%; width: 48%"></div>
+          </div>
+          <div class="win light" style="left: 52%; top: 30%; width: 40%; height: 52%;">
+            <div class="line" style="top: 20%; width: 70%"></div>
+            <div class="line" style="top: 30%; width: 55%"></div>
+          </div>
+          <div class="dock"></div>
+        </div>
+      </div>
+
+      <div class="menu" style="left: 196px; top: 2px;">
+        <div class="group-label">显示器<span class="ann">新增</span></div>
+        <div class="layout-map">
+          <!-- 3360 pt 宽 → 示意 220 px：主屏 94×59，副屏 126×71（按高度再压缩） -->
+          <div class="mon sel" style="left: 14px; top: 8px; width: 78px; height: 42px;"><span class="bar"></span>主</div>
+          <div class="mon" style="left: 94px; top: 8px; width: 104px; height: 47px;"><span class="bar"></span>右</div>
+        </div>
+        <div class="item"><span class="check">✓</span>主屏<span class="meta">2880×1800</span></div>
+        <div class="item hover"><span class="check"></span>右侧屏<span class="meta">3840×2160</span></div>
+        <div class="item"><span class="check"></span>全部显示器<span class="meta">6720×2160</span></div>
+        <div class="sep"></div>
+        <div class="item"><span class="check">✓</span>适应窗口</div>
+        <div class="item"><span class="check"></span>原始大小</div>
+        <div class="item"><span class="check"></span>全屏<kbd>⌃⌥⌘F</kbd></div>
+        <div class="sep"></div>
+        <div class="item"><span class="check">✓</span>原始指针</div>
+        <div class="item"><span class="check"></span>大箭头</div>
+        <div class="item"><span class="check"></span>超大箭头</div>
+        <div class="sep"></div>
+        <div class="item danger"><span class="check"></span>断开远程桌面</div>
+      </div>
+
+      <div class="callout" style="left: 470px; top: 18px;"><b>排列示意</b>：按远端 Mac 的显示器排列画出，蓝框是当前显示的屏，点矩形或下面的列表都能切换。</div>
+      <div class="callout" style="left: 470px; top: 92px;"><b>命名</b>：协议拿不到显示器型号名，按相对主屏的位置命名，右侧写像素尺寸。</div>
+      <div class="callout" style="left: 820px; top: 470px;"><b>画面</b>：只传主屏，“适应窗口”时这块屏铺满可用区域，没有拼接留下的黑块。</div>
+    </div>
+    <div class="statusbar">
+      <span class="item">AI 就绪</span>
+      <span class="item"><span class="dot"></span>本机双屏 · 已连接 · 主屏</span>
+      <span class="spacer"></span>
+      <span class="item">CCLink Studio</span>
+    </div>
+  </div>
+  <div class="caption">菜单弹出位置、宽度和条目样式沿用现有 <code>remote-desktop-menu</code>；橙色“新增”标签只用来标出本次新增的分组，实际界面没有。</div>
+
+  <!-- ================= 2. 前后对比 ================= -->
+  <h2>② 前后对比：同一个窗口大小</h2>
+  <div class="compare">
+    <div class="col">
+      <div class="label"><b>现在</b> · 两块屏拼成 6720×2160 一起缩放</div>
+      <div class="studio small" style="width: 508px; height: 300px;">
+        <div class="viewport">
+          <div class="remote" style="width: 480px; height: 154px;">
+            <div class="screen main" style="left: 0; top: 0; width: 42.86%; height: 83.33%;">
+              <div class="menubar"></div>
+              <div class="win" style="left: 6%; top: 12%; width: 58%; height: 66%;"></div>
+              <div class="win light" style="left: 52%; top: 32%; width: 40%; height: 52%;"></div>
+            </div>
+            <div class="screen ext" style="left: 42.86%; top: 0; width: 57.14%; height: 100%;">
+              <div class="menubar"></div>
+              <div class="win" style="left: 10%; top: 14%; width: 46%; height: 60%;"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="caption">主屏只剩约 206 px 宽，文字基本看不清；主屏下方是拼接留下的黑块。</div>
+    </div>
+    <div class="col">
+      <div class="label"><b>改后</b> · 默认只显示主屏 2880×1800</div>
+      <div class="studio small" style="width: 508px; height: 300px;">
+        <div class="viewport">
+          <div class="remote" style="width: 432px; height: 270px;">
+            <div class="screen main" style="inset: 0;">
+              <div class="menubar"></div>
+              <div class="win" style="left: 6%; top: 12%; width: 58%; height: 66%;"></div>
+              <div class="win light" style="left: 52%; top: 32%; width: 40%; height: 52%;"></div>
+              <div class="dock"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="caption">同样的区域，主屏宽度从约 206 px 增加到 432 px，约放大 2.1 倍；传输像素也从 14.5 MP 降到 5.2 MP。</div>
+    </div>
+  </div>
+
+  <!-- ================= 3. 底栏入口 ================= -->
+  <h2>③ 底栏入口：与标签页共用同一个菜单</h2>
+  <p class="note">底栏远程桌面状态项打开的菜单也有“显示器”分组。状态文字带上当前显示器，便于在其他标签页时也知道正在看哪块屏。</p>
+  <div class="row">
+    <div class="studio small" style="height: 480px;">
+      <div class="tabbar"><div class="tab active"><span class="badge">本</span>本机双屏<span class="dot"></span><span class="mode-btn">↔ ▾</span></div></div>
+      <div class="viewport">
+        <div class="remote" style="width: 600px; height: 337px;">
+          <div class="screen ext" style="inset: 0;">
+            <div class="menubar"><span></span><b>Terminal</b><span>Shell</span><span>Edit</span><span style="margin-left:auto">Fri 21:48</span></div>
+            <div class="win" style="left: 8%; top: 12%; width: 50%; height: 62%;">
+              <div class="line" style="top: 20%; width: 64%"></div>
+              <div class="line" style="top: 28%; width: 40%"></div>
+            </div>
+          </div>
+        </div>
+        <div class="menu" style="left: 60px; bottom: 2px; width: 236px;">
+          <div class="title">本机双屏 · 127.0.0.1:5900</div>
+          <div class="group-label">显示器</div>
+          <div class="layout-map" style="height: 50px;">
+            <div class="mon" style="left: 14px; top: 7px; width: 70px; height: 36px;"><span class="bar"></span>主</div>
+            <div class="mon sel" style="left: 86px; top: 7px; width: 94px; height: 40px;"><span class="bar"></span>右</div>
+          </div>
+          <div class="item"><span class="check"></span>主屏<span class="meta">2880×1800</span></div>
+          <div class="item"><span class="check">✓</span>右侧屏<span class="meta">3840×2160</span></div>
+          <div class="item"><span class="check"></span>全部显示器<span class="meta">6720×2160</span></div>
+          <div class="sep"></div>
+          <div class="item"><span class="check">✓</span>适应窗口</div>
+          <div class="item"><span class="check"></span>原始大小</div>
+          <div class="item"><span class="check"></span>全屏<kbd>⌃⌥⌘F</kbd></div>
+          <div class="sep"></div>
+          <div class="item"><span class="check"></span>重新连接</div>
+          <div class="item danger"><span class="check"></span>断开远程桌面</div>
+        </div>
+      </div>
+      <div class="statusbar">
+        <span class="item">AI 就绪</span>
+        <span class="item hot"><span class="dot"></span>本机双屏 · 已连接 · 右侧屏</span>
+        <span class="spacer"></span>
+      </div>
+    </div>
+    <div style="max-width: 340px; color: var(--text-secondary); font-size: 12px;">
+      <p style="margin-top: 0;"><b style="color: var(--text-active)">鼠标大小分组</b>在底栏菜单里放不下时可以折叠成二级菜单；这里为了突出“显示器”分组先省略，实际实现保持现有条目不变。</p>
+      <p>标签页 <code>↔⌄</code> 按钮的悬停提示改为“显示方式：适应窗口 · 右侧屏”。</p>
+    </div>
+  </div>
+
+  <!-- ================= 4. 异常与降级 ================= -->
+  <h2>④ 正在看的屏消失：自动回到主屏并提示一次</h2>
+  <div class="row">
+    <div>
+      <div class="studio small">
+        <div class="tabbar"><div class="tab active"><span class="badge">本</span>本机双屏<span class="dot"></span><span class="mode-btn">↔ ▾</span></div></div>
+        <div class="viewport">
+          <div class="notice">⚠ 选中的显示器已不可用，已切回主屏<span class="close">✕</span></div>
+          <div class="remote" style="width: 480px; height: 300px; margin-top: 14px;">
+            <div class="screen main" style="inset: 0;">
+              <div class="menubar"></div>
+              <div class="win" style="left: 6%; top: 12%; width: 58%; height: 66%;"></div>
+              <div class="dock"></div>
+            </div>
+          </div>
+        </div>
+        <div class="statusbar"><span class="item"><span class="dot"></span>本机双屏 · 已连接 · 主屏</span></div>
+      </div>
+      <div class="caption">副屏拔线、关闭或改为镜像时触发。提示条沿用现有粘贴提示的位置和样式，5 秒后自动收起，也可以手动关闭。</div>
+    </div>
+    <div>
+      <div class="studio small" style="width: 380px;">
+        <div class="tabbar"><div class="tab active"><span class="badge">美</span>美国 Mac<span class="dot"></span><span class="mode-btn open">↔ ▾</span></div></div>
+        <div class="viewport">
+          <div class="menu" style="left: 40px; top: 2px; width: 200px;">
+            <div class="item"><span class="check">✓</span>适应窗口</div>
+            <div class="item"><span class="check"></span>原始大小</div>
+            <div class="item"><span class="check"></span>全屏<kbd>⌃⌥⌘F</kbd></div>
+            <div class="sep"></div>
+            <div class="item"><span class="check">✓</span>原始指针</div>
+            <div class="item"><span class="check"></span>大箭头</div>
+            <div class="item"><span class="check"></span>超大箭头</div>
+            <div class="sep"></div>
+            <div class="item danger"><span class="check"></span>断开远程桌面</div>
+          </div>
+        </div>
+      </div>
+      <div class="caption">只有一块屏、服务端不上报列表，或不是 Apple 屏幕共享时：菜单和现在完全一样。</div>
+    </div>
+  </div>
+
+  <!-- ================= 5. 规则速查 ================= -->
+  <h2>⑤ 行为规则速查</h2>
+  <table class="rules">
+    <tr><th style="width: 30%">场景</th><th>行为</th></tr>
+    <tr><td>首次连接多屏 Mac</td><td>默认只显示主屏 <span style="color: var(--warn)">（待确认：也可以保持“全部”）</span></td></tr>
+    <tr><td>重连 / 恢复标签页</td><td>恢复上次选择；按“是不是主屏 + 同类屏从左到右的顺序”找回，不依赖显示器 ID</td></tr>
+    <tr><td>远端新接入一块屏</td><td>只更新菜单和排列示意，不自动切换</td></tr>
+    <tr><td>切换请求没有响应</td><td>保持当前画面和选中项；诊断日志记录超时</td></tr>
+    <tr><td>适应窗口 / 原始大小 / 全屏</td><td>都作用于当前显示的那块屏</td></tr>
+    <tr><td>记忆范围</td><td>按标签页记住，与“适应窗口”同级 <span style="color: var(--warn)">（待确认：也可以按设备记住）</span></td></tr>
+  </table>
+</div>
+</body>
+</html>

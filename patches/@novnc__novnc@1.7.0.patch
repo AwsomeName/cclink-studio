@@ -1,17 +1,18 @@
 diff --git a/core/rfb.js b/core/rfb.js
-index 80011e4a10203806f14df1ffc3b8425861a965a7..2d867a33bd423fcd6216d511511e82033eb335c3 100644
+index 80011e4a10203806f14df1ffc3b8425861a965a7..0fd9ec1edd8d56ff0af259412e29a658e464d9ea 100644
 --- a/core/rfb.js
 +++ b/core/rfb.js
-@@ -116,6 +116,8 @@ export default class RFB extends EventTargetMixin {
+@@ -116,6 +116,9 @@ export default class RFB extends EventTargetMixin {
          // Connection details
          options = options || {};
          this._rfbCredentials = options.credentials || {};
 +        this._requestAppleClipboard = !!options.appleClipboard;
 +        this._appleViewer = false;
++        this._appleFullRefresh = false;
          this._shared = 'shared' in options ? !!options.shared : true;
          this._repeaterID = options.repeaterID || '';
          this._wsProtocols = options.wsProtocols || [];
-@@ -1500,6 +1502,10 @@ export default class RFB extends EventTargetMixin {
+@@ -1500,6 +1503,10 @@ export default class RFB extends EventTargetMixin {
  
          const sversion = this._sock.rQshiftStr(12).substr(4, 7);
          Log.Info("Server ProtocolVersion: " + sversion);
@@ -22,7 +23,7 @@ index 80011e4a10203806f14df1ffc3b8425861a965a7..2d867a33bd423fcd6216d511511e8203
          let isRepeater = 0;
          switch (sversion) {
              case "000.000":  // UltraVNC repeater
-@@ -1539,7 +1545,7 @@ export default class RFB extends EventTargetMixin {
+@@ -1539,7 +1546,7 @@ export default class RFB extends EventTargetMixin {
  
          const cversion = "00" + parseInt(this._rfbVersion, 10) +
                         ".00" + ((this._rfbVersion * 10) % 10);
@@ -31,7 +32,7 @@ index 80011e4a10203806f14df1ffc3b8425861a965a7..2d867a33bd423fcd6216d511511e8203
          this._sock.flush();
          Log.Debug('Sent ProtocolVersion: ' + cversion);
  
-@@ -2165,6 +2171,15 @@ export default class RFB extends EventTargetMixin {
+@@ -2165,6 +2172,15 @@ export default class RFB extends EventTargetMixin {
          const nameLength = this._sock.rQshift32();
          if (this._sock.rQwait('server init name', nameLength, 24)) { return false; }
          let name = this._sock.rQshiftStr(nameLength);
@@ -47,7 +48,7 @@ index 80011e4a10203806f14df1ffc3b8425861a965a7..2d867a33bd423fcd6216d511511e8203
          name = decodeUTF8(name, true);
  
          if (this._rfbTightVNC) {
-@@ -2208,6 +2223,48 @@ export default class RFB extends EventTargetMixin {
+@@ -2208,6 +2224,66 @@ export default class RFB extends EventTargetMixin {
          this._setDesktopName(name);
          this._resize(width, height);
  
@@ -89,6 +90,24 @@ index 80011e4a10203806f14df1ffc3b8425861a965a7..2d867a33bd423fcd6216d511511e8203
 +    }
 +
 +    _finishServerInit() {
++        if (this._appleViewer) {
++            // ViewerInfo (0x21): what this viewer is and which server commands it reads.
++            // The bitmap lists only commands handled here (20 and 31 pasteboard, 81 display
++            // list) and the client commands sent; an unknown server command fails the session.
++            const info = new Uint8Array(66);
++            const view = new DataView(info.buffer);
++            info[0] = 0x21;
++            view.setUint16(2, 62);
++            view.setUint16(4, 1);  // generic viewer
++            view.setUint32(6, 2);  // Screen Sharing
++            view.setUint32(10, 6); view.setUint32(14, 1);  // viewer 6.1
++            view.setUint32(22, 15);  // macOS 15
++            info[34] = 0xb0;  // 0 FramebufferUpdate, 2 Bell, 3 ServerCutText
++            info[36] = 0x0c;  // 20 pasteboard changed, 21 auto pasteboard
++            info[37] = 0x01;  // 31 packed pasteboard
++            info[44] = 0x40;  // 81 display list
++            this._sock.sQpushBytes(info);
++        }
 +        if (this._appleViewer && !this._viewOnly) {
 +            this._sock.sQpushBytes(new Uint8Array([21, 0, 0, 1, 0, 0, 0, 0]));
 +            this._sock.flush();
@@ -96,7 +115,93 @@ index 80011e4a10203806f14df1ffc3b8425861a965a7..2d867a33bd423fcd6216d511511e8203
          if (!this._viewOnly) { this._keyboard.grab(); }
  
          this._fbDepth = 24;
-@@ -2295,11 +2352,15 @@ export default class RFB extends EventTargetMixin {
+@@ -2266,9 +2342,85 @@ export default class RFB extends EventTargetMixin {
+             encs.push(encodings.pseudoEncodingCursor);
+         }
+ 
++        // Apple display lists: the older DisplayInfo and DisplayInfo2, sent as a rect and as
++        // message 0x51. A Mac sends DisplayInfo2 only to viewers that also ask for DisplayInfo.
++        if (this._appleViewer) { encs.push(1101); encs.push(1105); }
++
+         RFB.messages.clientEncodings(this._sock, encs);
+     }
+ 
++    // DisplayInfo2 payload after its u16 size: a 20-byte header
++    // [u16 version][u16][u16][u16 width][u16 height][u32 shown display id, all = 0xFFFFFFFF]
++    // [u32 flags][u16 count], then 56 bytes per display: [f64 backing scale][f64 scale]
++    // [u32 id][i16 top, left, bottom, right on the desktop]
++    // [i16 top, left, bottom, right in the combined picture][u32 flags, bit 0 main]
++    // [16-byte pixel format].
++    _handleAppleDisplayInfo(rectW, rectH) {
++        if (this._sock.rQwait("DisplayInfo2 size", 2)) { return false; }
++        const head = this._sock.rQpeekBytes(2);
++        const size = (head[0] << 8) | head[1];
++        if (this._sock.rQwait("DisplayInfo2", 2 + size)) { return false; }
++        this._sock.rQskipBytes(2);
++        const data = this._sock.rQshiftBytes(size);
++        const view = new DataView(data.buffer, data.byteOffset, data.length);
++        let width = rectW;
++        let height = rectH;
++        let shown = null;
++        const displays = [];
++        if (data.length >= 20) {
++            if (!width || !height) {
++                width = view.getUint16(6);
++                height = view.getUint16(8);
++            }
++            const id = view.getUint32(10);
++            shown = id === 0xFFFFFFFF ? null : id;
++            const count = Math.min(view.getUint16(18), Math.floor((data.length - 20) / 56));
++            for (let i = 0; i < count; i++) {
++                const at = 20 + i * 56;
++                const top = view.getInt16(at + 28);
++                const left = view.getInt16(at + 30);
++                displays.push({
++                    id: view.getUint32(at + 16),
++                    main: (view.getUint32(at + 36) & 1) !== 0,
++                    scale: view.getFloat64(at),
++                    x: view.getInt16(at + 22),
++                    y: view.getInt16(at + 20),
++                    width: view.getInt16(at + 34) - left,
++                    height: view.getInt16(at + 32) - top,
++                });
++            }
++        }
++        if (width > 0 && height > 0 && (width !== this._fbWidth || height !== this._fbHeight)) {
++            this._resize(width, height);
++        }
++        // A Mac sends nothing more for a new picture until asked for all of it.
++        this._appleFullRefresh = true;
++        if (rectW === 0 && this._rfbConnectionState === 'connected' &&
++            !this._enabledContinuousUpdates && this._fbWidth > 0 && this._fbHeight > 0) {
++            RFB.messages.fbUpdateRequest(this._sock, false, 0, 0, this._fbWidth, this._fbHeight);
++            this._appleFullRefresh = false;
++        }
++        if (data.length >= 20) {
++            this.dispatchEvent(new CustomEvent("appledisplays", { detail: { shown, displays } }));
++        }
++        return true;
++    }
++
++    // SetDisplay (0x0d): [type][u8 all displays][2 pad][u32 display id]. null shows all.
++    selectAppleDisplay(displayId) {
++        if (!this._appleViewer || this._rfbConnectionState !== 'connected') { return false; }
++        const bytes = new Uint8Array(8);
++        bytes[0] = 0x0d;
++        if (displayId === null) {
++            bytes[1] = 1;
++        } else {
++            new DataView(bytes.buffer).setUint32(4, displayId >>> 0);
++        }
++        this._sock.sQpushBytes(bytes);
++        this._sock.flush();
++        return true;
++    }
++
+     /* RFB protocol initialization states:
+      *   ProtocolVersion
+      *   Security
+@@ -2295,11 +2447,15 @@ export default class RFB extends EventTargetMixin {
                  return this._handleSecurityReason();
  
              case 'ClientInitialisation':
@@ -113,7 +218,7 @@ index 80011e4a10203806f14df1ffc3b8425861a965a7..2d867a33bd423fcd6216d511511e8203
              case 'ServerInitialisation':
                  return this._negotiateServerInit();
  
-@@ -2557,6 +2618,12 @@ export default class RFB extends EventTargetMixin {
+@@ -2557,6 +2713,12 @@ export default class RFB extends EventTargetMixin {
      }
  
      _normalMsg() {
@@ -126,7 +231,19 @@ index 80011e4a10203806f14df1ffc3b8425861a965a7..2d867a33bd423fcd6216d511511e8203
          let msgType;
          if (this._FBU.rects > 0) {
              msgType = 0;
-@@ -2587,6 +2654,43 @@ export default class RFB extends EventTargetMixin {
+@@ -2569,8 +2731,10 @@ export default class RFB extends EventTargetMixin {
+             case 0:  // FramebufferUpdate
+                 ret = this._framebufferUpdate();
+                 if (ret && !this._enabledContinuousUpdates) {
+-                    RFB.messages.fbUpdateRequest(this._sock, true, 0, 0,
++                    // After a Mac switches displays it sends only changes unless asked for all.
++                    RFB.messages.fbUpdateRequest(this._sock, !this._appleFullRefresh, 0, 0,
+                                                  this._fbWidth, this._fbHeight);
++                    this._appleFullRefresh = false;
+                 }
+                 return ret;
+ 
+@@ -2587,6 +2751,47 @@ export default class RFB extends EventTargetMixin {
              case 3:  // ServerCutText
                  return this._handleServerCutText();
  
@@ -167,6 +284,46 @@ index 80011e4a10203806f14df1ffc3b8425861a965a7..2d867a33bd423fcd6216d511511e8203
 +                return true;
 +            }
 +
++            case 0x51: // Apple DisplayInfo2
++                if (!this._appleViewer) return this._fail("Unexpected display list");
++                return this._handleAppleDisplayInfo(0, 0);
++
              case 150: // EndOfContinuousUpdates
                  first = !this._supportsContinuousUpdates;
                  this._supportsContinuousUpdates = true;
+@@ -2683,6 +2888,7 @@ export default class RFB extends EventTargetMixin {
+                 return this._handleDesktopName();
+ 
+             case encodings.pseudoEncodingDesktopSize:
++                if (this._appleViewer) { this._appleFullRefresh = true; }
+                 this._resize(this._FBU.width, this._FBU.height);
+                 return true;
+ 
+@@ -2693,6 +2899,27 @@ export default class RFB extends EventTargetMixin {
+                 this._extendedPointerEventSupported = true;
+                 return true;
+ 
++            case 1101: { // Apple DisplayInfo: [u16 w][u16 h][u16 count][u16 flags][28 B each]
++                if (!this._appleViewer) { return this._handleDataRect(); }
++                if (this._sock.rQwait("DisplayInfo header", 8)) { return false; }
++                const head = this._sock.rQpeekBytes(8);
++                const size = 8 + ((head[4] << 8) | head[5]) * 28;
++                if (this._sock.rQwait("DisplayInfo", size)) { return false; }
++                this._sock.rQskipBytes(size);
++                const width = (head[0] << 8) | head[1];
++                const height = (head[2] << 8) | head[3];
++                if (width > 0 && height > 0 &&
++                    (width !== this._fbWidth || height !== this._fbHeight)) {
++                    this._appleFullRefresh = true;
++                    this._resize(width, height);
++                }
++                return true;
++            }
++
++            case 1105: // Apple DisplayInfo2
++                if (!this._appleViewer) { return this._handleDataRect(); }
++                return this._handleAppleDisplayInfo(this._FBU.width, this._FBU.height);
++
+             case encodings.pseudoEncodingQEMULedEvent:
+                 return this._handleLedEvent();
+ 

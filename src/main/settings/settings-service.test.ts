@@ -11,6 +11,7 @@ vi.mock('electron', () => ({
   shell: { openPath: vi.fn(async () => '') },
 }))
 
+import { MANAGED_CLAUDE_RUNTIME_VERSION } from '../../shared/settings-constants'
 import { SettingsService } from './settings-service'
 import { CredentialService } from '../credentials/credential-service'
 import { PlaintextCredentialStore } from '../credentials/plaintext-credential-store'
@@ -312,6 +313,46 @@ describe('SettingsService Claude runtime migration', () => {
       claudeRuntimeSource: 'managed',
       claudeManagedVersion: '2.1.211',
       claudeCodePath: '',
+    })
+  })
+
+  it('defaults a fresh install to the Studio managed runtime', async () => {
+    const service = createSettingsService()
+    await service.loadState()
+
+    expect(service.getAll()).toMatchObject({
+      claudeRuntimeSource: 'managed',
+      claudeManagedVersion: MANAGED_CLAUDE_RUNTIME_VERSION,
+      claudeCodePath: '',
+    })
+  })
+
+  it('keeps a legacy install without a runtime source on the system runtime', async () => {
+    await writeFile(join(tempDir, 'settings.json'), JSON.stringify({ modelName: 'x' }), 'utf8')
+
+    const service = createSettingsService()
+    await service.loadState()
+
+    expect(service.getAll()).toMatchObject({
+      claudeRuntimeSource: 'system',
+      claudeManagedVersion: '',
+      claudeCodePath: '',
+    })
+  })
+
+  it('does not rewrite saved system or custom selections to the new default', async () => {
+    await writeFile(
+      join(tempDir, 'settings.json'),
+      JSON.stringify({ claudeRuntimeSource: 'custom', claudeCodePath: '/opt/homebrew/bin/claude' }),
+      'utf8',
+    )
+
+    const service = createSettingsService()
+    await service.loadState()
+
+    expect(service.getAll()).toMatchObject({
+      claudeRuntimeSource: 'custom',
+      claudeCodePath: '/opt/homebrew/bin/claude',
     })
   })
 

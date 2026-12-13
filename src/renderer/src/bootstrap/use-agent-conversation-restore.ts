@@ -57,13 +57,18 @@ export function useAgentConversationRestore(enabled: boolean): void {
       disposeRemote()
     }
   }, [enabled])
-  const conversations = useAgentStore((state) => state.conversations)
-  const conversationOrder = useAgentStore((state) => state.conversationOrder)
+  // 只订阅可恢复会话的签名：直接订阅 conversations 会让 App 根组件随每个流式 token 重渲染整个工作台。
+  const restoreSignature = useAgentStore((state) =>
+    collectRestorableAgentSessions(state.conversations, state.conversationOrder)
+      .map((session) => `${session.conversationId}=${agentSessionRestoreKey(session)}`)
+      .join('\n'),
+  )
   const restoredSessionsRef = useRef<Map<string, string>>(new Map())
 
   useEffect(() => {
     if (!enabled) return
 
+    const { conversations, conversationOrder } = useAgentStore.getState()
     const sessions = collectRestorableAgentSessions(conversations, conversationOrder)
     const liveConversationIds = new Set(sessions.map((session) => session.conversationId))
     for (const conversationId of restoredSessionsRef.current.keys()) {
@@ -73,13 +78,7 @@ export function useAgentConversationRestore(enabled: boolean): void {
     }
 
     for (const session of sessions) {
-      const skillKey = session.skills.map((skill) => `${skill.skillId}@${skill.version}`).join(',')
-      const runtimeKey =
-        session.runtimeBinding.kind === 'acp'
-          ? `acp:${session.runtimeBinding.implementationId}`
-          : session.runtimeBinding.kind
-      const workspaceKey = session.workspaceRef ? workspaceRefKey(session.workspaceRef) : 'unbound'
-      const restoreKey = `${session.sessionId}:${session.sessionCompatibilityFingerprint}:${session.configuration.roleRef.roleId}@${session.configuration.roleRef.version}:${session.configuration.revision}:${skillKey}:${runtimeKey}:${workspaceKey}`
+      const restoreKey = agentSessionRestoreKey(session)
       if (restoredSessionsRef.current.get(session.conversationId) === restoreKey) continue
       restoredSessionsRef.current.set(session.conversationId, restoreKey)
       void window.cclinkStudio.agent
@@ -103,5 +102,17 @@ export function useAgentConversationRestore(enabled: boolean): void {
             )
         })
     }
-  }, [conversationOrder, conversations, enabled])
+  }, [restoreSignature, enabled])
+}
+
+function agentSessionRestoreKey(
+  session: ReturnType<typeof collectRestorableAgentSessions>[number],
+): string {
+  const skillKey = session.skills.map((skill) => `${skill.skillId}@${skill.version}`).join(',')
+  const runtimeKey =
+    session.runtimeBinding.kind === 'acp'
+      ? `acp:${session.runtimeBinding.implementationId}`
+      : session.runtimeBinding.kind
+  const workspaceKey = session.workspaceRef ? workspaceRefKey(session.workspaceRef) : 'unbound'
+  return `${session.sessionId}:${session.sessionCompatibilityFingerprint}:${session.configuration.roleRef.roleId}@${session.configuration.roleRef.version}:${session.configuration.revision}:${skillKey}:${runtimeKey}:${workspaceKey}`
 }

@@ -46,6 +46,7 @@ export function createBackend(config: BackendConfig, deps: BackendFactoryDeps): 
           credentialMode: config.claudeCode?.credentialMode,
           claudeCodePath: config.claudeCode?.claudeCodePath,
           runtimeError: config.claudeCode?.runtimeError,
+          runtimeErrorCode: config.claudeCode?.runtimeErrorCode,
           createUsageObserver: config.claudeCode?.createUsageObserver,
           claudeConfigDir: config.claudeCode?.claudeConfigDir,
           apiBaseUrl: config.claudeCode?.apiBaseUrl,

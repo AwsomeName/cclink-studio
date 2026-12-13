@@ -1178,13 +1178,16 @@ describe('FileService', () => {
     const content = Buffer.from('%PDF-1.7\n', 'utf-8')
     await writeFile(filePath, content)
 
-    await expect(service.renderFile(filePath)).resolves.toMatchObject({
+    const result = await service.renderFile(filePath)
+    expect(result).toMatchObject({
       kind: 'pdf',
-      content: content.toString('base64'),
-      encoding: 'base64',
+      encoding: 'binary',
       mimeType: 'application/pdf',
       fileName: 'brief.pdf',
     })
+    if (result.kind !== 'pdf') throw new Error('expected pdf preview')
+    expect(result.content).toBeInstanceOf(Uint8Array)
+    expect(Buffer.from(result.content).equals(content)).toBe(true)
   })
 
   it('renders native media files as playable previews', async () => {
@@ -1678,3 +1681,66 @@ function crc32(input: Buffer): number {
   }
   return (crc ^ 0xffffffff) >>> 0
 }
+
+describe('FileService registered project access (ADR 0052)', () => {
+  it('reads a registered project that is not active, however long the switch took', async () => {
+    const root = await realpath(tempDir)
+    const current = join(root, 'air-app')
+    const target = join(root, 'diary')
+    const outside = join(root, 'unregistered')
+    await Promise.all([mkdir(current), mkdir(target), mkdir(outside)])
+    await writeFile(join(target, 'note.md'), 'hello')
+    let now = 1_000
+    const service = new FileService({
+      getActiveWorkspace: () => current,
+      listRegisteredWorkspaces: () => [current, target],
+      now: () => now,
+    })
+    // The outgoing project once spent more than two minutes saving before the read.
+    now += 10 * 60 * 1000
+    const read = <T>(operation: () => Promise<T>) =>
+      service.withAccess({ rendererId: 7 }, operation)
+
+    await expect(read(() => service.readDir(target))).resolves.toEqual([
+      expect.objectContaining({ name: 'note.md' }),
+    ])
+    expect(service.canActivateWorkspace(7, target)).toBe(true)
+    expect(service.consumeWorkspaceActivation(7, target)).toBe(true)
+    await expect(read(() => service.readDir(outside))).rejects.toThrow('OUTSIDE_WORKSPACE')
+    expect(service.canActivateWorkspace(7, outside)).toBe(false)
+  })
+
+  it('keeps writes limited to the active project', async () => {
+    const root = await realpath(tempDir)
+    const current = join(root, 'air-app')
+    const target = join(root, 'diary')
+    await Promise.all([mkdir(current), mkdir(target)])
+    const service = new FileService({
+      getActiveWorkspace: () => current,
+      listRegisteredWorkspaces: () => [current, target],
+    })
+    await expect(
+      service.withAccess({ rendererId: 7 }, () =>
+        service.writeFile(join(target, 'new.md'), 'nope'),
+      ),
+    ).rejects.toThrow('OUTSIDE_WORKSPACE')
+  })
+
+  it('does not widen access for contexts without a workbench renderer', async () => {
+    const root = await realpath(tempDir)
+    const current = join(root, 'air-app')
+    const target = join(root, 'diary')
+    await Promise.all([mkdir(current), mkdir(target)])
+    const service = new FileService({
+      getActiveWorkspace: () => current,
+      listRegisteredWorkspaces: () => [current, target],
+    })
+    await expect(service.readDir(target)).rejects.toThrow('OUTSIDE_WORKSPACE')
+    await expect(
+      service.withAccess(
+        { rendererId: 7, trustedWorkspace: { kind: 'local', rootPath: current } },
+        () => service.readDir(target),
+      ),
+    ).rejects.toThrow('OUTSIDE_WORKSPACE')
+  })
+})

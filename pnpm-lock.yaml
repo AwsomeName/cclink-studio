@@ -5,7 +5,7 @@ settings:
   excludeLinksFromLockfile: false
 
 patchedDependencies:
-  '@novnc/novnc@1.7.0': 6c8947cbf665b133108270a354b72f239a512ae4b7271f4f507d302415b3ba16
+  '@novnc/novnc@1.7.0': a2c6217798bd06a21b1902c39ab3e7939b168558ac6056c486f40691a1d1b8af
 
 importers:
 
@@ -52,7 +52,7 @@ importers:
         version: 1.29.0(zod@4.4.3)
       '@novnc/novnc':
         specifier: 1.7.0
-        version: 1.7.0(patch_hash=6c8947cbf665b133108270a354b72f239a512ae4b7271f4f507d302415b3ba16)
+        version: 1.7.0(patch_hash=a2c6217798bd06a21b1902c39ab3e7939b168558ac6056c486f40691a1d1b8af)
       '@tencentcloud/chat':
         specifier: 3.6.6
         version: 3.6.6
@@ -4949,7 +4949,7 @@ snapshots:
 
   '@nodable/entities@2.1.1': {}
 
-  '@novnc/novnc@1.7.0(patch_hash=6c8947cbf665b133108270a354b72f239a512ae4b7271f4f507d302415b3ba16)': {}
+  '@novnc/novnc@1.7.0(patch_hash=a2c6217798bd06a21b1902c39ab3e7939b168558ac6056c486f40691a1d1b8af)': {}
 
   '@rolldown/pluginutils@1.0.0-beta.27': {}
 

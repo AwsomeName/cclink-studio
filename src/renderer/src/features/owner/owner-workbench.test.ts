@@ -252,7 +252,7 @@ describe('opening a Bot shows it in the Agent panel', () => {
     const api = window.cclinkStudio
     Object.assign(api, {
       ownerDirectories: {
-        // The main process derives the home from where the affair folder is now (ADR 0051).
+        // The main process derives the home from where the affair folder is now (ADR 0053).
         get: async () => ({ id, workspaceHome: { kind: 'local', path: '/biology' } }),
       },
     })

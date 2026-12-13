@@ -51,6 +51,7 @@ import { useAgentWebResourceLaunchRequests } from './bootstrap/use-agent-web-res
 import { useComponentSetupOnboarding } from './bootstrap/use-component-setup-onboarding'
 import { OwnerBackground } from './features/owner/owner-panel'
 import './features/owner/owner-desk-surface'
+import { BotTopbarActions, showBotList } from './features/owner/bot-topbar-actions'
 import { ProjectSessionsDock } from './features/agent-conversations/project-sessions-dock'
 import { useOtherConversationsWaiting } from './features/agent-conversations/local-session-sidebar'
 import { StudioSettingsPanel } from './components/settings/StudioSettingsPanel'
@@ -305,6 +306,10 @@ function MainLayout(): React.ReactElement {
             e.stopPropagation()
             useUIStore.getState().showProjectNav()
           }
+          if (button.closest('[data-bot-list-button]')) {
+            e.stopPropagation()
+            showBotList(false)
+          }
         }}
       >
         <div className="app-topbar-left">
@@ -384,6 +389,7 @@ function MainLayout(): React.ReactElement {
             <IconStudioSettings size={16} />
             <span className="app-topbar-settings-label">设置</span>
           </button>
+          <BotTopbarActions reveal={revealChatLayout} />
           <div className="app-topbar-agent-actions" role="group" aria-label="会话操作">
             <button
               type="button"
