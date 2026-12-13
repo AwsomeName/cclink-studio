@@ -49,6 +49,8 @@ const BOARD_OPS = new Set([
   'add_route',
   'add_zone',
   'set_zone_fills',
+  'add_board_shape',
+  'set_shape_points',
 ])
 
 export type DocumentKind = 'schematic' | 'board'

@@ -4,7 +4,12 @@
  * file, footprint children are local), footprint fields, deleting items, a rectangular board
  * outline, and the changes "update from schematic" computes (new footprints, values, pad nets).
  */
-import { parseKicadBoard, type KicadBoard, type PcbFootprint } from './kicad-pcb'
+import {
+  parseKicadBoard,
+  type KicadBoard,
+  type PcbFootprint,
+  type RuleAreaKeepout,
+} from './kicad-pcb'
 import type { Point } from './kicad-schematic'
 import {
   applyEdits,
@@ -52,12 +57,28 @@ export type BoardEditOp =
     }
   | {
       op: 'add_zone'
+      /** Copper zones: the zone's net. Ignored for rule areas. */
       net: string
       layer: string
       outline: Point[]
       clearance?: number
       minThickness?: number
+      /** A rule area (KiCad keepout) instead of copper: what may not be placed inside. */
+      keepout?: RuleAreaKeepout
+      /** Rule areas may cover several copper layers (default: `layer`). */
+      layers?: string[]
     }
+  /** A shape drawn on a board layer (Edge.Cuts by default): KiCad gr_rect/gr_circle/gr_poly/gr_arc. */
+  | {
+      op: 'add_board_shape'
+      shape: 'rect' | 'circle' | 'polygon' | 'arc'
+      /** rect: two corners · circle: centre, a point on it · polygon: vertices · arc: start, mid, end */
+      points: Point[]
+      layer?: string
+      width?: number
+    }
+  /** New geometry for a zone outline or a board shape (vertex editing). */
+  | { op: 'set_shape_points'; uuid: string; points: Point[] }
   /** Zone nodes as KiCad filled them (kicad-cli --refill-zones), matched by uuid. */
   | { op: 'set_zone_fills'; zones: Array<{ uuid: string; text: string }> }
 
@@ -117,6 +138,10 @@ function boardEditsFor(text: string, board: KicadBoard, op: BoardEditOp): TextEd
       return addZone(text, board, op)
     case 'set_zone_fills':
       return setZoneFills(text, board, op.zones)
+    case 'add_board_shape':
+      return addBoardShape(text, board, op)
+    case 'set_shape_points':
+      return setShapePoints(text, board, op.uuid, op.points)
   }
 }
 
@@ -627,19 +652,20 @@ function addZone(
   board: KicadBoard,
   op: Extract<BoardEditOp, { op: 'add_zone' }>,
 ): TextEdit[] {
-  requireCopper(board, op.layer)
+  const layers = op.keepout && op.layers?.length ? op.layers : [op.layer]
+  for (const layer of layers) requireCopper(board, layer)
   const nets = netWriter(board)
   if (op.outline.length < 3 || op.outline.length > 2000)
-    throw new BoardEditError('覆铜区域至少需要三个点')
-  const clearance = op.clearance ?? 0.3
-  const pts = op.outline.map((point) => `(xy ${xy(point)})`)
-  const lines: string[] = []
-  for (let index = 0; index < pts.length; index += 6)
-    lines.push(`\t\t\t${pts.slice(index, index + 6).join(' ')}`)
+    throw new BoardEditError(op.keepout ? '禁布区至少需要三个点' : '覆铜区域至少需要三个点')
+  if (!op.keepout && !op.net) throw new BoardEditError('覆铜需要指定网络')
+  const clearance = op.keepout ? 0 : (op.clearance ?? 0.3)
+  const allowed = (denied: boolean): string => (denied ? 'not_allowed' : 'allowed')
   const node = [
     '(zone',
-    ...nets.zone(op.net).map((node) => `\t${node}`),
-    `\t(layer ${quote(op.layer)})`,
+    ...nets.zone(op.keepout ? '' : op.net).map((node) => `\t${node}`),
+    layers.length === 1
+      ? `\t(layer ${quote(layers[0])})`
+      : `\t(layers ${layers.map((layer) => quote(layer)).join(' ')})`,
     `\t(uuid ${quote(newUuid())})`,
     '\t(hatch edge 0.5)',
     '\t(connect_pads',
@@ -647,13 +673,28 @@ function addZone(
     '\t)',
     `\t(min_thickness ${formatNumber(op.minThickness ?? 0.25)})`,
     '\t(filled_areas_thickness no)',
+    ...(op.keepout
+      ? [
+          '\t(keepout',
+          `\t\t(tracks ${allowed(op.keepout.tracks)})`,
+          `\t\t(vias ${allowed(op.keepout.vias)})`,
+          `\t\t(pads ${allowed(op.keepout.pads)})`,
+          `\t\t(copperpour ${allowed(op.keepout.copperpour)})`,
+          `\t\t(footprints ${allowed(op.keepout.footprints)})`,
+          '\t)',
+          '\t(placement',
+          '\t\t(enabled no)',
+          '\t\t(sheetname "")',
+          '\t)',
+        ]
+      : []),
     '\t(fill',
     '\t\t(thermal_gap 0.5)',
     '\t\t(thermal_bridge_width 0.5)',
     '\t)',
     '\t(polygon',
     '\t\t(pts',
-    ...lines,
+    ...ptsLines(op.outline, '\t\t\t'),
     '\t\t)',
     '\t)',
     ')',
@@ -676,6 +717,139 @@ function setZoneFills(
     edits.push({ start: node.start, end: node.end, text: zoneInBoardStyle(zone.text, board) })
   }
   return edits
+}
+
+/** `(xy …)` entries six to a line, as KiCad writes polygon points. */
+function ptsLines(points: Point[], indent: string): string[] {
+  const pts = points.map((point) => `(xy ${xy(point)})`)
+  const lines: string[] = []
+  for (let index = 0; index < pts.length; index += 6)
+    lines.push(`${indent}${pts.slice(index, index + 6).join(' ')}`)
+  return lines
+}
+
+const SHAPE_POINTS = { rect: 2, circle: 2, arc: 3 } as const
+
+function requireFinite(points: Point[]): void {
+  if (!points.every((point) => Number.isFinite(point.x) && Number.isFinite(point.y)))
+    throw new BoardEditError('坐标不合法')
+}
+
+function addBoardShape(
+  text: string,
+  board: KicadBoard,
+  op: Extract<BoardEditOp, { op: 'add_board_shape' }>,
+): TextEdit[] {
+  requireFinite(op.points)
+  const layer = op.layer ?? 'Edge.Cuts'
+  const width = op.width ?? (layer === 'Edge.Cuts' ? 0.05 : 0.1)
+  if (!(width > 0 && width <= 10)) throw new BoardEditError('线宽应在 0–10 mm 之间')
+  const expected = op.shape === 'polygon' ? null : SHAPE_POINTS[op.shape]
+  if (expected ? op.points.length !== expected : op.points.length < 3 || op.points.length > 2000)
+    throw new BoardEditError('形状的点数不对')
+  const [a, b, c] = op.points
+  if (op.shape === 'rect' && (a.x === b.x || a.y === b.y))
+    throw new BoardEditError('矩形宽高不能为 0')
+  if (op.shape === 'circle' && a.x === b.x && a.y === b.y)
+    throw new BoardEditError('圆的半径不能为 0')
+  const stroke = [`\t(stroke`, `\t\t(width ${formatNumber(width)})`, '\t\t(type default)', '\t)']
+  const geometry =
+    op.shape === 'rect'
+      ? [`\t(start ${xy(a)})`, `\t(end ${xy(b)})`]
+      : op.shape === 'circle'
+        ? [`\t(center ${xy(a)})`, `\t(end ${xy(b)})`]
+        : op.shape === 'arc'
+          ? [`\t(start ${xy(a)})`, `\t(mid ${xy(b)})`, `\t(end ${xy(c)})`]
+          : ['\t(pts', ...ptsLines(op.points, '\t\t'), '\t)']
+  const head = { rect: 'gr_rect', circle: 'gr_circle', polygon: 'gr_poly', arc: 'gr_arc' }[op.shape]
+  const node = [
+    `(${head}`,
+    ...geometry,
+    ...stroke,
+    ...(op.shape === 'arc' ? [] : ['\t(fill no)']),
+    `\t(layer ${quote(layer)})`,
+    `\t(uuid ${quote(newUuid())})`,
+    ')',
+  ].join('\n')
+  const at = topLevelInsertion(text, board)
+  return [{ start: at, end: at, text: `${indentBlock(node, '\t')}\n` }]
+}
+
+/** Replaces the points of a `(pts …)` list in place, keeping its indentation. */
+function replacePts(text: string, pts: SList, points: Point[]): TextEdit {
+  const indent = lineIndent(text, pts.start)
+  return {
+    start: pts.start,
+    end: pts.end,
+    text: ['(pts', ...ptsLines(points, `${indent}\t`), `${indent})`].join('\n'),
+  }
+}
+
+function setPoint(node: SList | undefined, point: Point): TextEdit[] {
+  const x = atom(node, 1)
+  const y = atom(node, 2)
+  if (!x || !y) throw new BoardEditError('形状结构异常')
+  return [
+    { start: x.start, end: x.end, text: formatNumber(point.x) },
+    { start: y.start, end: y.end, text: formatNumber(point.y) },
+  ]
+}
+
+/**
+ * Vertex editing. A zone gets its new outline and loses its old fill (KiCad refills it); board
+ * shapes get new defining points for their kind.
+ */
+function setShapePoints(
+  text: string,
+  board: KicadBoard,
+  uuid: string,
+  points: Point[],
+): TextEdit[] {
+  requireFinite(points)
+  const zone = board.zones.find((candidate) => candidate.uuid === uuid)
+  if (zone) {
+    if (points.length < 3 || points.length > 2000) throw new BoardEditError('区域至少需要三个点')
+    const pts = list(list(zone.node, 'polygon'), 'pts')
+    if (!pts) throw new BoardEditError('覆铜结构异常')
+    return [
+      replacePts(text, pts, points),
+      ...lists(zone.node, 'filled_polygon').map((node) => deletionRange(text, node)),
+    ]
+  }
+  const graphic = board.graphics.find((candidate) => candidate.uuid === uuid)
+  if (!graphic) throw new BoardEditError(`找不到要修改的形状 ${uuid}`)
+  const node = graphic.node
+  switch (graphic.kind) {
+    case 'poly': {
+      if (points.length < 3 || points.length > 2000)
+        throw new BoardEditError('多边形至少需要三个点')
+      const pts = list(node, 'pts')
+      if (!pts) throw new BoardEditError('多边形结构异常')
+      return [replacePts(text, pts, points)]
+    }
+    case 'line':
+    case 'rect':
+      if (points.length !== 2) throw new BoardEditError('需要两个点')
+      return [
+        ...setPoint(list(node, 'start'), points[0]),
+        ...setPoint(list(node, 'end'), points[1]),
+      ]
+    case 'circle':
+      if (points.length !== 2) throw new BoardEditError('需要圆心和圆上一点')
+      return [
+        ...setPoint(list(node, 'center'), points[0]),
+        ...setPoint(list(node, 'end'), points[1]),
+      ]
+    case 'arc':
+      if (points.length !== 3) throw new BoardEditError('圆弧需要起点、中点、终点')
+      return [
+        ...setPoint(list(node, 'start'), points[0]),
+        ...setPoint(list(node, 'mid'), points[1]),
+        ...setPoint(list(node, 'end'), points[2]),
+      ]
+    default:
+      throw new BoardEditError('文字不能按顶点编辑')
+  }
 }
 
 /**

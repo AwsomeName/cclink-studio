@@ -109,7 +109,18 @@ export interface PcbZone {
   layers: string[]
   outline: Point[]
   filled: Array<{ layer: string; points: Point[] }>
+  /** Rule area (KiCad `keepout`): what may not be placed inside. Null for copper zones. */
+  keepout: RuleAreaKeepout | null
   node: SList
+}
+
+/** KiCad rule-area flags: true means "not allowed". */
+export interface RuleAreaKeepout {
+  tracks: boolean
+  vias: boolean
+  pads: boolean
+  copperpour: boolean
+  footprints: boolean
 }
 
 export interface KicadBoard {
@@ -266,6 +277,18 @@ function parseFootprint(node: SList): PcbFootprint {
   }
 }
 
+function keepoutOf(node: SList | undefined): RuleAreaKeepout | null {
+  if (!node) return null
+  const denied = (name: string): boolean => str(list(node, name), 1) === 'not_allowed'
+  return {
+    tracks: denied('tracks'),
+    vias: denied('vias'),
+    pads: denied('pads'),
+    copperpour: denied('copperpour'),
+    footprints: denied('footprints'),
+  }
+}
+
 type BoardEntity =
   | { kind: 'footprint'; value: PcbFootprint }
   | { kind: 'track'; value: PcbTrack }
@@ -339,6 +362,7 @@ function boardEntity(node: SList): BoardEntity {
             layer: str(list(polygon, 'layer'), 1) || layer,
             points: lists(list(polygon, 'pts') ?? polygon, 'xy').map(xy),
           })),
+          keepout: keepoutOf(list(node, 'keepout')),
           node,
         },
       }

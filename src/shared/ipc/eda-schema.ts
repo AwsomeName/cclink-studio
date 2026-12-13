@@ -80,11 +80,38 @@ export const kicadEditOpSchema = z.discriminatedUnion('op', [
   z
     .object({
       op: z.literal('add_zone'),
-      net: z.string().min(1).max(512),
+      net: z.string().max(512),
       layer: z.string().min(1).max(64),
       outline: z.array(point).min(3).max(2000),
       clearance: z.number().finite().positive().max(10).optional(),
       minThickness: z.number().finite().positive().max(10).optional(),
+      keepout: z
+        .object({
+          tracks: z.boolean(),
+          vias: z.boolean(),
+          pads: z.boolean(),
+          copperpour: z.boolean(),
+          footprints: z.boolean(),
+        })
+        .strict()
+        .optional(),
+      layers: z.array(z.string().min(1).max(64)).min(1).max(64).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      op: z.literal('add_board_shape'),
+      shape: z.enum(['rect', 'circle', 'polygon', 'arc']),
+      points: z.array(point).min(2).max(2000),
+      layer: z.string().min(1).max(64).optional(),
+      width: z.number().finite().positive().max(10).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      op: z.literal('set_shape_points'),
+      uuid,
+      points: z.array(point).min(2).max(2000),
     })
     .strict(),
   z

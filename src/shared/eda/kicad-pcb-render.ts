@@ -314,7 +314,60 @@ export function renderBoard(
   return items
 }
 
+/**
+ * 45° hatch lines inside a polygon (how KiCad draws rule areas): each line x − y = c is cut by
+ * the polygon's edges and the inside pieces are kept.
+ */
+export function hatchLines(polygon: Point[], spacing: number): Array<[Point, Point]> {
+  if (polygon.length < 3) return []
+  let low = Infinity
+  let high = -Infinity
+  for (const point of polygon) {
+    low = Math.min(low, point.x - point.y)
+    high = Math.max(high, point.x - point.y)
+  }
+  const lines: Array<[Point, Point]> = []
+  for (let c = Math.ceil(low / spacing) * spacing; c <= high && lines.length < 4000; c += spacing) {
+    // Points on the line are (t + c, t); find t where each edge crosses it.
+    const crossings: number[] = []
+    for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i, i += 1) {
+      const a = polygon[j]
+      const b = polygon[i]
+      const fa = a.x - a.y - c
+      const fb = b.x - b.y - c
+      if (fa > 0 === fb > 0) continue
+      const t = fa / (fa - fb)
+      crossings.push(a.y + (b.y - a.y) * t)
+    }
+    crossings.sort((p, q) => p - q)
+    for (let k = 0; k + 1 < crossings.length; k += 2) {
+      const [y0, y1] = [crossings[k], crossings[k + 1]]
+      lines.push([
+        { x: y0 + c, y: y0 },
+        { x: y1 + c, y: y1 },
+      ])
+    }
+  }
+  return lines
+}
+
 function renderZone(zone: PcbZone): BoardDrawnItem {
+  if (zone.keepout) {
+    const primitives: BoardLayerPrimitive[] = []
+    const outline = [...zone.outline, zone.outline[0]].filter(Boolean)
+    for (const layer of zone.layers) {
+      primitives.push({ layer, primitive: { kind: 'line', points: outline, width: 0.1 } })
+      for (const [a, b] of hatchLines(zone.outline, 1))
+        primitives.push({ layer, primitive: { kind: 'line', points: [a, b], width: 0.05 } })
+    }
+    return {
+      uuid: zone.uuid,
+      kind: 'zone',
+      layer: zone.layers[0] ?? '',
+      primitives,
+      bounds: boundsOf(primitives),
+    }
+  }
   const primitives: BoardLayerPrimitive[] = zone.filled.map((island) => ({
     layer: island.layer,
     primitive: { kind: 'polygon', points: island.points, width: 0, fill: true },
