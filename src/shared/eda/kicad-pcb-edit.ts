@@ -17,6 +17,7 @@ import {
   applyEdits,
   atom,
   deletionRange,
+  flag,
   formatNumber,
   lineIndent,
   list,
@@ -41,7 +42,13 @@ export interface BoardUpdatePlan {
   links?: Array<{ uuid: string; path: string; sheetname: string; sheetfile: string }>
 }
 
+export interface CopperChanges {
+  tracks: Array<{ uuid: string; points: Point[] }>
+  vias: Array<{ uuid: string; at: Point }>
+}
+
 export type BoardEditOp =
+  | ({ op: 'reshape_copper' } & CopperChanges)
   /**
    * Moves footprints. Tracks ending on their pads follow (stretched, or moved whole when both
    * ends are on moving pads) and vias inside those pads move along; `detach` moves only the
@@ -130,6 +137,8 @@ function requireFootprint(board: KicadBoard, uuid: string): PcbFootprint {
 
 function boardEditsFor(text: string, board: KicadBoard, op: BoardEditOp): TextEdit[] {
   switch (op.op) {
+    case 'reshape_copper':
+      return reshapeCopper(text, board, op)
     case 'move_footprint': {
       const uuids = [...new Set(op.uuids)]
       const edits = uuids.flatMap((uuid) => {
@@ -677,6 +686,55 @@ function renumberPadNets(node: string, nets: NetWriter): string {
   return node.replace(/\(net ("(?:[^"\\]|\\.)*")\)/g, (_match, quoted: string) =>
     nets.pad(JSON.parse(quoted) as string),
   )
+}
+
+/** Retain each original UUID and all its width, layer, net and other fields.
+ * New segments copy their source syntax, including legacy numeric net IDs. */
+function reshapeCopper(text: string, board: KicadBoard, changes: CopperChanges): TextEdit[] {
+  const edits: TextEdit[] = []
+  const extra: string[] = []
+  const checked = new Set<string>()
+  const check = (uuid: string, node: SList | undefined) => {
+    if (!node || checked.has(uuid) || flag(node, 'locked'))
+      throw new BoardEditError('铜线或过孔已变化或锁定：' + uuid)
+    checked.add(uuid)
+  }
+  for (const { uuid, points } of changes.tracks) {
+    const track = board.tracks.find((t) => t.uuid === uuid)
+    check(uuid, track?.node)
+    if (!track || track.kind !== 'segment' || points.length < 2)
+      throw new BoardEditError('只能推挤直线段')
+    const node = track.node
+    const identifier = atom(list(node, 'uuid') ?? list(node, 'tstamp'), 1)
+    if (!identifier) throw new BoardEditError('走线缺少标识')
+    const original = text.slice(node.start, node.end)
+    for (let i = 1; i < points.length; i++) {
+      const part = [
+        ...setAt(text, list(node, 'start')!, points[i - 1]),
+        ...setAt(text, list(node, 'end')!, points[i]),
+      ]
+      if (i === 1) edits.push(...part.filter((e) => text.slice(e.start, e.end) !== e.text))
+      else {
+        part.push({ start: identifier.start, end: identifier.end, text: quote(newUuid()) })
+        extra.push(
+          applyEdits(
+            original,
+            part.map((e) => ({ ...e, start: e.start - node.start, end: e.end - node.start })),
+          ),
+        )
+      }
+    }
+  }
+  for (const { uuid, at } of changes.vias) {
+    const via = board.vias.find((v) => v.uuid === uuid)
+    check(uuid, via?.node)
+    edits.push(...setAt(text, list(via!.node, 'at')!, at))
+  }
+  if (extra.length) {
+    const at = topLevelInsertion(text, board)
+    edits.push({ start: at, end: at, text: extra.map((n) => '\t' + n + '\n').join('') })
+  }
+  return edits
 }
 
 function requireCopper(board: KicadBoard, layer: string): void {

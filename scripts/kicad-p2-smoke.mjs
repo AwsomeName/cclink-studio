@@ -234,6 +234,7 @@ try {
 
   // 2. Route from a GND pad (net class POWER): width 0.8 from the class; ending on another net's
   // pad is a conflict, shown and refused.
+  await board.getByRole('combobox', { name: '布线模式' }).selectOption('highlight')
   const pads = await info('pads')
   const gnd = pads.find((pad) => pad.net === 'GND')
   const other = pads

@@ -62,6 +62,13 @@ export const kicadEditOpSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('flip_footprint'), uuid }).strict(),
   z
     .object({
+      op: z.literal('reshape_copper'),
+      tracks: z.array(z.object({ uuid, points: z.array(point).min(2).max(500) }).strict()).max(500),
+      vias: z.array(z.object({ uuid, at: point }).strict()).max(128),
+    })
+    .strict(),
+  z
+    .object({
       op: z.literal('add_route'),
       net: z.string().max(512),
       width: z.number().finite().positive().max(20),

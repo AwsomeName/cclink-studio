@@ -31,6 +31,7 @@ import { diffBoards } from '@shared/eda/kicad-schematic-diff'
 import type { Point } from '@shared/eda/kicad-schematic'
 import { ExternalToolCard } from '../../components/external-tools/ExternalToolCard'
 import { wheelZoomFactor } from '../../components/workbench/altium-zoom'
+import { PnsRouter } from '@shared/eda/kicad-pns'
 import { BoardCanvas } from './BoardCanvas'
 import { BoardItemView } from './BoardPrimitives'
 import { useBoardRouting, type RouteSettings } from './use-board-routing'
@@ -184,6 +185,7 @@ export function KicadBoardEditor({
   const [search, setSearch] = useState({ open: false, query: '' })
   const [exporting, setExporting] = useState<string | null>(null)
   const [routeSettings, setRouteSettings] = useState<RouteSettings>({
+    mode: 'shove',
     layer: 'F.Cu',
     width: 0.25,
     viaSize: 0.6,
@@ -253,6 +255,22 @@ export function KicadBoardEditor({
     notify: (message) => doc.fail(new Error(message)),
   })
 
+  const [trackDrag, setTrackDrag] = useState<{
+    uuid: string
+    source: KicadBoard
+    cursor: Point
+  } | null>(null)
+  const dragBoard = trackDrag?.source
+  const dragRouter = useMemo(
+    () =>
+      dragBoard && rules && dragBoard === model?.board ? new PnsRouter(model.board, rules) : null,
+    [dragBoard, model?.board, rules],
+  )
+  const draggedTrack = useMemo(
+    () =>
+      trackDrag && dragRouter?.dragSegment(trackDrag.uuid, trackDrag.cursor, routeSettings.mode),
+    [trackDrag, dragRouter, routeSettings.mode],
+  )
   const showToast = useToastStore((store) => store.show)
   const [upgrading, setUpgrading] = useState(false)
   /** Older boards: KiCad rewrites the file in the current format (undoable, saved with ⌘S). */
@@ -723,6 +741,20 @@ export function KicadBoardEditor({
       return
     }
     if (event.button !== 0) return
+    if (trackDrag) {
+      const drop = dragRouter?.dragSegment(
+        trackDrag.uuid,
+        toBoard(event.clientX, event.clientY),
+        routeSettings.mode,
+      )
+      if (!drop) {
+        doc.fail(new Error('当前拖动位置无法保持连接和间距'))
+        return
+      }
+      void doc.edit([{ op: 'reshape_copper', ...drop.changes }])
+      setTrackDrag(null)
+      return
+    }
     if (routing.onPointerDown(toBoard(event.clientX, event.clientY), event.detail >= 2)) return
     if (shapes.onPointerDown(toBoard(event.clientX, event.clientY), event.detail >= 2)) {
       ;(event.target as Element).setPointerCapture?.(event.pointerId)
@@ -759,6 +791,10 @@ export function KicadBoardEditor({
   }
 
   const onPointerMove = (event: React.PointerEvent): void => {
+    if (trackDrag) {
+      setTrackDrag({ ...trackDrag, cursor: toBoard(event.clientX, event.clientY) })
+      return
+    }
     routing.onPointerMove(toBoard(event.clientX, event.clientY))
     // No button held any more (released outside the window, or a synthetic move): ignore it.
     if (event.buttons === 0 && (drag || shapes.dragging)) return
@@ -791,6 +827,53 @@ export function KicadBoardEditor({
         revision: snapshot.revision,
       })
       const followed = drag.detach ? [] : attached.tracks.map((track) => track.uuid)
+      if (
+        !drag.detach &&
+        routeSettings.mode !== 'highlight' &&
+        model &&
+        rules &&
+        (attached.tracks.length || attached.vias.length)
+      ) {
+        const board = model.board
+        const moved = new Set(drag.uuids)
+        const shift = (p: Point) => ({ x: p.x + drag.delta.x, y: p.y + drag.delta.y })
+        const arcs = new Map(following!.tracks.filter((t) => t.mid).map((t) => [t.uuid, t]))
+        const dest = {
+          ...board,
+          tracks: arcs.size
+            ? board.tracks.map((t) => ({ ...t, ...arcs.get(t.uuid) }))
+            : board.tracks,
+          footprints: board.footprints.map((f) =>
+            moved.has(f.uuid) ? { ...f, at: shift(f.at) } : f,
+          ),
+        }
+        const vias = board.vias
+          .filter((v) => attached.vias.includes(v.uuid))
+          .map((v) => ({ uuid: v.uuid, at: shift(v.at) }))
+        const result = new PnsRouter(dest, rules).followPads(
+          following!.tracks,
+          vias,
+          routeSettings.mode,
+        )
+        if (result)
+          void doc
+            .edit([
+              {
+                op: 'move_footprint',
+                uuids: drag.uuids,
+                dx: drag.delta.x,
+                dy: drag.delta.y,
+              },
+              { op: 'reshape_copper', ...result },
+            ])
+            .finally(() => setPendingMove(null))
+        else {
+          doc.fail(new Error('封装拖动无法保持走线间距或锁定连接，请调整位置'))
+          setPendingMove(null)
+        }
+        setDrag(null)
+        return
+      }
       void doc
         .edit([
           {
@@ -818,11 +901,30 @@ export function KicadBoardEditor({
       return
     }
     if (mod) return
+    if (trackDrag && event.key === 'Escape') {
+      event.preventDefault()
+      setTrackDrag(null)
+      return
+    }
     if (routing.onKey(event.key) || shapes.onKey(event.key)) {
       event.preventDefault()
       return
     }
     switch (event.key) {
+      case 'd':
+      case 'D': {
+        const track = model?.board.tracks.find((t) => selection.includes(t.uuid))
+        if (track && model && rules) {
+          routing.stop()
+          shapes.cancel()
+          setTrackDrag({
+            source: model.board,
+            uuid: track.uuid,
+            cursor: { x: (track.start.x + track.end.x) / 2, y: (track.start.y + track.end.y) / 2 },
+          })
+        }
+        break
+      }
       case 'x':
       case 'X':
         shapes.cancel()
@@ -942,6 +1044,19 @@ export function KicadBoardEditor({
         </button>
         <select
           className="pcb-select"
+          aria-label="布线模式"
+          title="布线模式"
+          value={routeSettings.mode}
+          onChange={(e) =>
+            setRouteSettings({ ...routeSettings, mode: e.target.value as RouteSettings['mode'] })
+          }
+        >
+          <option value="highlight">高亮冲突</option>
+          <option value="walk">绕行</option>
+          <option value="shove">推挤</option>
+        </select>
+        <select
+          className="pcb-select"
           value={routeSettings.layer}
           onChange={(event) => setRouteSettings({ ...routeSettings, layer: event.target.value })}
           title="布线层"
@@ -978,7 +1093,8 @@ export function KicadBoardEditor({
         <label className="pcb-check" title="KiCad 的“允许违反 DRC”：冲突仍会标红，但允许放下">
           <input
             type="checkbox"
-            checked={routeSettings.allowViolations}
+            disabled={routeSettings.mode !== 'highlight'}
+            checked={routeSettings.mode === 'highlight' && routeSettings.allowViolations}
             onChange={(event) =>
               setRouteSettings({ ...routeSettings, allowViolations: event.target.checked })
             }
@@ -1414,6 +1530,16 @@ export function KicadBoardEditor({
                     offset={movingNow.delta}
                   />
                 ))}
+            {draggedTrack?.changes.tracks.map((t) => (
+              <polyline
+                data-testid="track-drag-preview"
+                key={t.uuid}
+                points={t.points.map((p) => p.x + ',' + p.y).join(' ')}
+                fill="none"
+                stroke="#f2be4a"
+                strokeWidth={board.tracks.find((o) => o.uuid === t.uuid)?.width ?? 0.25}
+              />
+            ))}
             {routing.overlay}
             {shapes.overlay}
             {gaps.map((point, index) => (
@@ -1457,6 +1583,13 @@ export function KicadBoardEditor({
               <button type="button" onClick={() => void doc.review('revert')}>
                 全部撤销
               </button>
+            </div>
+          )}
+          {trackDrag && (
+            <div className="pcb-route-hint">
+              {draggedTrack
+                ? '拖动走线 · 点击落位 · Esc 取消'
+                : '当前不可落位 · 移动鼠标或按 Esc 取消'}
             </div>
           )}
           {(shapes.hint ?? routing.hint) && (

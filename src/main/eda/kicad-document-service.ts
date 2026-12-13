@@ -79,6 +79,7 @@ const BOARD_OPS = new Set([
   'add_board_outline',
   'update_board',
   'add_route',
+  'reshape_copper',
   'add_zone',
   'set_zone_fills',
   'add_board_shape',
