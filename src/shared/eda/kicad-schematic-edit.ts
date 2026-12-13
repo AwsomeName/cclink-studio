@@ -14,6 +14,7 @@ import {
   type SchematicCreateOp,
 } from './kicad-schematic-create'
 import { planDrag } from './kicad-schematic-drag'
+import { replacementsOf, type TextChange } from './text-change'
 import {
   parseKicadSchematic,
   type KicadSchematic,
@@ -48,12 +49,23 @@ export class SchematicEditError extends Error {}
 
 /** Applies `ops` in order and returns the new file text. */
 export function applySchematicEdits(text: string, ops: SchematicEditOp[]): string {
+  return applySchematicEditsWithChange(text, ops).text
+}
+
+/** As `applySchematicEdits`, also giving the pieces each operation replaced. */
+export function applySchematicEditsWithChange(
+  text: string,
+  ops: SchematicEditOp[],
+): { text: string; change: TextChange } {
   let current = text
+  const change: TextChange = []
   for (const op of ops) {
     const schematic = parseKicadSchematic(current)
-    current = applyEdits(current, editsFor(current, schematic, op))
+    const edits = editsFor(current, schematic, op)
+    change.push(replacementsOf(current, edits))
+    current = applyEdits(current, edits)
   }
-  return current
+  return { text: current, change }
 }
 
 function editsFor(text: string, schematic: KicadSchematic, op: SchematicEditOp): TextEdit[] {

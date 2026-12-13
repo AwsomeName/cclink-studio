@@ -45,6 +45,7 @@ export function registerEdaIpc(
     return compactSnapshot(
       snapshot,
       sent.get(snapshot.path)?.find((state) => state.revision === known),
+      documents.changeSince(snapshot.path, known),
     )
   }
   const withSnapshot = <T extends { snapshot: KicadDocumentSnapshot }>(result: T): T => {
@@ -117,6 +118,9 @@ export function registerEdaIpc(
   )
   registerTrustedIpcContract(edaIpcContracts.upgradeBoardFormat, guard, (_event, path) =>
     documents.upgradeFormat(path).then(record),
+  )
+  registerTrustedIpcContract(edaIpcContracts.boardRulesSource, guard, (event, path) =>
+    documents.rulesSource(path, access(event)),
   )
   registerTrustedIpcContract(edaIpcContracts.drcBoard, guard, (_event, path) => documents.drc(path))
   registerTrustedIpcContract(edaIpcContracts.updateBoardFromSchematic, guard, (_event, path) =>

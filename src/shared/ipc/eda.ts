@@ -1,4 +1,5 @@
 import type { BoardEditOp } from '../eda/kicad-pcb-edit'
+import type { TextChange } from '../eda/text-change'
 import type { PlaceSymbolOp } from '../eda/kicad-schematic-create'
 import type { SchematicEditOp } from '../eda/kicad-schematic-edit'
 import { defineIpcCall } from './contract'
@@ -14,6 +15,11 @@ export type KicadRequestOp =
   | Omit<PlaceSymbolOp, 'symbolText'>
   /** Board operations; "update from schematic" has its own call. */
   | Exclude<BoardEditOp, { op: 'update_board' } | { op: 'set_zone_fills' }>
+
+export interface BoardRulesSource {
+  project: string | null
+  dru: string | null
+}
 
 /** A symbol found in the project's or KiCad's own libraries. */
 export interface SymbolLibraryEntry {
@@ -62,6 +68,11 @@ export interface KicadDocumentSnapshot {
    * that text with [start, end) replaced by `text`. See `kicad-snapshot-patch.ts`.
    */
   textPatch?: { baseRevision: number; start: number; end: number; text: string }
+  /**
+   * Set (with `text` empty) instead of `textPatch` when the exact pieces are known: the current
+   * text is that of `baseRevision` with `change` applied (`text-change.ts`).
+   */
+  textChange?: { baseRevision: number; change: TextChange }
   /** The review baseline is the one the view already holds; its text is left out. */
   reviewUnchanged?: boolean
 }
@@ -141,6 +152,11 @@ export interface EdaApiContract {
   drcBoard: (path: string) => Promise<BoardDrcResult>
   /** KiCad fills every copper zone of the open board; the fills come back as one edit. */
   fillBoardZones: (path: string) => Promise<{ snapshot: KicadDocumentSnapshot; zones: number }>
+  /**
+   * The KiCad files a board's design rules come from (`<project>.kicad_pro`, `.kicad_dru`),
+   * as text; null when absent. The view reads them with `parseBoardRules`.
+   */
+  boardRulesSource: (path: string) => Promise<BoardRulesSource>
   /** Rewrites an older board in the current KiCad format (one undoable edit, not saved). */
   upgradeBoardFormat: (path: string) => Promise<KicadDocumentSnapshot>
   /** Adds missing footprints, updates values and pad nets from the saved schematic. */
@@ -173,6 +189,7 @@ export const edaIpc = {
   createDocument: defineIpcCall<[string], KicadDocumentSnapshot>('eda:createDocument'),
   drcBoard: defineIpcCall<[string], BoardDrcResult>('eda:drcBoard'),
   upgradeBoardFormat: defineIpcCall<[string], KicadDocumentSnapshot>('eda:upgradeBoardFormat'),
+  boardRulesSource: defineIpcCall<[string], BoardRulesSource>('eda:boardRulesSource'),
   fillBoardZones: defineIpcCall<[string], { snapshot: KicadDocumentSnapshot; zones: number }>(
     'eda:fillBoardZones',
   ),

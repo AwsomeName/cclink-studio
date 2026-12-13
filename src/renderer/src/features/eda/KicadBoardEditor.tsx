@@ -4,7 +4,10 @@
  * parity, read the schematic's netlist for "update from schematic" and write production files.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { ErcViolation, BoardUpdateSummary } from '@shared/ipc/eda'
+import type { ErcViolation, BoardUpdateSummary, BoardRulesSource } from '@shared/ipc/eda'
+import { parseBoardRules, type BoardRules } from '@shared/eda/kicad-rules'
+import { ClearanceIndex, describeViolation, type Violation } from '@shared/eda/kicad-clearance'
+import { planFootprintMove } from '@shared/eda/kicad-pcb-edit'
 import {
   boardBounds,
   IncrementalBoardParser,
@@ -18,7 +21,12 @@ import {
   createBoardConnectivityCache,
   type BoardConnectivityCache,
 } from '@shared/eda/kicad-pcb-connectivity'
-import { PCB_COLORS, renderBoard, type BoardDrawnItem } from '@shared/eda/kicad-pcb-render'
+import {
+  layerColor,
+  PCB_COLORS,
+  renderBoard,
+  type BoardDrawnItem,
+} from '@shared/eda/kicad-pcb-render'
 import { diffBoards } from '@shared/eda/kicad-schematic-diff'
 import type { Point } from '@shared/eda/kicad-schematic'
 import { ExternalToolCard } from '../../components/external-tools/ExternalToolCard'
@@ -153,6 +161,8 @@ export function KicadBoardEditor({
         uuids: string[]
         delta: Point
         moved: boolean
+        /** ⌘ held: only the footprints move (KiCad's plain move), tracks stay. */
+        detach: boolean
       }
     | null
   >(null)
@@ -178,7 +188,15 @@ export function KicadBoardEditor({
     width: 0.25,
     viaSize: 0.6,
     viaDrill: 0.3,
+    netclassWidth: true,
+    allowViolations: false,
   })
+  // KiCad's design rules for this board (project files beside it), re-read on focus.
+  const [rulesSource, setRulesSource] = useState<BoardRulesSource | null>(null)
+  const rules = useMemo(
+    () => (rulesSource ? parseBoardRules(rulesSource.project, rulesSource.dru) : null),
+    [rulesSource],
+  )
   const [zoneForm, setZoneForm] = useState<{
     open: boolean
     kind: 'copper' | 'keepout'
@@ -205,7 +223,29 @@ export function KicadBoardEditor({
   )
   const model = parsed && 'board' in parsed ? parsed : null
 
+  useEffect(() => {
+    if (!snapshot?.path) return
+    const path = snapshot.path
+    let current = ''
+    const load = (): void => {
+      void eda
+        .boardRulesSource(path)
+        .then((source) => {
+          const key = `${source.project ?? ''}\u0000${source.dru ?? ''}`
+          if (key !== current) {
+            current = key
+            setRulesSource(source)
+          }
+        })
+        .catch(() => undefined)
+    }
+    load()
+    window.addEventListener('focus', load)
+    return () => window.removeEventListener('focus', load)
+  }, [eda, snapshot?.path])
+
   const routing = useBoardRouting({
+    rules,
     board: model?.board ?? null,
     scale: view?.scale ?? 1,
     settings: routeSettings,
@@ -326,20 +366,76 @@ export function KicadBoardEditor({
     [shown],
   )
 
+  // After a drag, the tracks that followed are checked against KiCad's rules; conflicts are
+  // marked until the next change.
+  const [checkTracks, setCheckTracks] = useState<string[] | null>(null)
+  const [dropConflicts, setDropConflicts] = useState<Violation[]>([])
+  const conflictRevision = useRef(0)
+  useEffect(() => {
+    if (!snapshot) return
+    if (checkTracks && model && rules) {
+      const tracks = new Set(checkTracks)
+      const index = new ClearanceIndex(model.board, rules)
+      const found = model.board.tracks
+        .filter((track) => tracks.has(track.uuid))
+        .flatMap((track) =>
+          index.check({
+            type: 'track',
+            net: track.net,
+            layers: [track.layer],
+            a: track.start,
+            b: track.end,
+            radius: track.width / 2,
+          }),
+        )
+      setCheckTracks(null)
+      setDropConflicts(found)
+      conflictRevision.current = snapshot.revision
+      if (found.length)
+        showToast(`拖动后有 ${found.length} 处冲突：${describeViolation(found[0])}`, 'error')
+      return
+    }
+    if (dropConflicts.length && snapshot.revision !== conflictRevision.current) setDropConflicts([])
+  }, [checkTracks, dropConflicts.length, model, rules, showToast, snapshot])
+
   // A dropped move stays drawn at its new place until the document service answers, so a
   // large board shows the result at once instead of after the re-read.
   const [pendingMove, setPendingMove] = useState<{
     uuids: string[]
     delta: Point
+    detach: boolean
     revision: number
   } | null>(null)
   useEffect(() => {
     if (pendingMove && snapshot && snapshot.revision !== pendingMove.revision) setPendingMove(null)
   }, [pendingMove, snapshot])
   const movingNow =
-    drag?.kind === 'move' && drag.moved ? { uuids: drag.uuids, delta: drag.delta } : pendingMove
+    drag?.kind === 'move' && drag.moved
+      ? { uuids: drag.uuids, delta: drag.delta, detach: drag.detach }
+      : pendingMove
+  // Tracks ending on the moving pads (and vias in them) follow; which ones does not depend on
+  // how far, so the set stays stable for the whole drag.
+  const movingKey = movingNow && !movingNow.detach ? movingNow.uuids.join(',') : ''
+  const attached = useMemo(
+    () =>
+      model && movingKey
+        ? planFootprintMove(model.board, movingKey.split(','), 1, 0)
+        : { tracks: [], vias: [] },
+    [model, movingKey],
+  )
+  const following = useMemo(
+    () =>
+      model && movingNow && !movingNow.detach && attached.tracks.length + attached.vias.length
+        ? planFootprintMove(model.board, movingNow.uuids, movingNow.delta.x, movingNow.delta.y)
+        : null,
+    [attached, model, movingNow],
+  )
   // Stable while dragging, so the canvas redraws only when a drag starts or ends.
-  const draggingKey = movingNow ? movingNow.uuids.join(',') : ''
+  const draggingKey = movingNow
+    ? [...movingNow.uuids, ...attached.tracks.map((track) => track.uuid), ...attached.vias].join(
+        ',',
+      )
+    : ''
   const hiddenWhileDragging = useMemo(
     () => (draggingKey ? new Set(draggingKey.split(',')) : null),
     [draggingKey],
@@ -656,6 +752,7 @@ export function KicadBoardEditor({
         uuids: movable,
         delta: { x: 0, y: 0 },
         moved: false,
+        detach: event.metaKey || event.ctrlKey,
       })
       ;(event.target as Element).setPointerCapture?.(event.pointerId)
     }
@@ -687,9 +784,26 @@ export function KicadBoardEditor({
       return
     }
     if (drag?.kind === 'move' && drag.moved && (drag.delta.x || drag.delta.y) && snapshot) {
-      setPendingMove({ uuids: drag.uuids, delta: drag.delta, revision: snapshot.revision })
+      setPendingMove({
+        uuids: drag.uuids,
+        delta: drag.delta,
+        detach: drag.detach,
+        revision: snapshot.revision,
+      })
+      const followed = drag.detach ? [] : attached.tracks.map((track) => track.uuid)
       void doc
-        .edit([{ op: 'move_footprint', uuids: drag.uuids, dx: drag.delta.x, dy: drag.delta.y }])
+        .edit([
+          {
+            op: 'move_footprint',
+            uuids: drag.uuids,
+            dx: drag.delta.x,
+            dy: drag.delta.y,
+            ...(drag.detach ? { detach: true } : {}),
+          },
+        ])
+        .then(() => {
+          if (followed.length) setCheckTracks(followed)
+        })
         .finally(() => setPendingMove(null))
     }
     setDrag(null)
@@ -841,16 +955,37 @@ export function KicadBoardEditor({
             ),
           )}
         </select>
-        <input
-          className="pcb-input"
-          value={routeSettings.width}
-          onChange={(event) => {
-            const width = Number(event.target.value)
-            if (width > 0 && width <= 20) setRouteSettings({ ...routeSettings, width })
-          }}
-          title="线宽 mm"
+        <select
+          className="pcb-select"
+          value={routeSettings.netclassWidth ? 'netclass' : String(routeSettings.width)}
+          onChange={(event) =>
+            setRouteSettings(
+              event.target.value === 'netclass'
+                ? { ...routeSettings, netclassWidth: true }
+                : { ...routeSettings, netclassWidth: false, width: Number(event.target.value) },
+            )
+          }
+          title="线宽：默认按网络类（KiCad 规则），也可固定一个宽度"
           aria-label="线宽"
-        />
+        >
+          <option value="netclass">网络类线宽</option>
+          {[0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.8, 1].map((width) => (
+            <option key={width} value={width}>
+              {width} mm
+            </option>
+          ))}
+        </select>
+        <label className="pcb-check" title="KiCad 的“允许违反 DRC”：冲突仍会标红，但允许放下">
+          <input
+            type="checkbox"
+            checked={routeSettings.allowViolations}
+            onChange={(event) =>
+              setRouteSettings({ ...routeSettings, allowViolations: event.target.checked })
+            }
+            aria-label="允许违规"
+          />
+          允许违规
+        </label>
         <button
           type="button"
           className={zoneForm.open ? 'on' : ''}
@@ -1232,10 +1367,45 @@ export function KicadBoardEditor({
                 />
               )
             })}
+            {following?.tracks.map((track) => {
+              const original = model.board.tracks.find((candidate) => candidate.uuid === track.uuid)
+              if (!original || !visibleLayer(original.layer)) return null
+              return (
+                <line
+                  key={`follow-${track.uuid}`}
+                  x1={track.start.x}
+                  y1={track.start.y}
+                  x2={track.end.x}
+                  y2={track.end.y}
+                  stroke={layerColor(original.layer)}
+                  strokeWidth={original.width}
+                  strokeLinecap="round"
+                  opacity={0.9}
+                  pointerEvents="none"
+                />
+              )
+            })}
+            {dropConflicts.map((violation, index) => (
+              <circle
+                key={`drop-conflict-${index}`}
+                data-testid="drop-conflict"
+                cx={violation.at.x}
+                cy={violation.at.y}
+                r={Math.max(0.3, line * 4)}
+                fill="none"
+                stroke="#ff4d4f"
+                strokeWidth={line * 1.2}
+                pointerEvents="none"
+              />
+            ))}
             {moving &&
               movingNow &&
               model.items
-                .filter((item) => moving.has(item.uuid))
+                .filter(
+                  (item) =>
+                    moving.has(item.uuid) &&
+                    !following?.tracks.some((track) => track.uuid === item.uuid),
+                )
                 .map((item) => (
                   <BoardItemView
                     key={`drag-${item.uuid}`}
@@ -1390,6 +1560,7 @@ export function KicadBoardEditor({
               飞线（{connectivity.ratsnest.length}）
             </label>
           </div>
+          {rules && <RulesPanel rules={rules} source={rulesSource} />}
         </aside>
       </div>
 
@@ -1540,6 +1711,69 @@ function boardMemoryHint(fileBytes: number): { label: string; detail: string } |
       .filter(Boolean)
       .join('\n'),
   }
+}
+
+/** KiCad's design rules for this board, as routing uses them (P2). */
+function RulesPanel({
+  rules,
+  source,
+}: {
+  rules: BoardRules
+  source: BoardRulesSource | null
+}): React.ReactElement {
+  const mm = (value: number): string => `${Math.round(value * 1000) / 1000}`
+  return (
+    <div className="sch-field pcb-rules" data-testid="board-rules">
+      <label>
+        设计规则<span>{source?.project ? '来自 KiCad 工程' : 'KiCad 默认值（没有工程文件）'}</span>
+      </label>
+      <table>
+        <tbody>
+          <tr>
+            <td>最小间距</td>
+            <td>{mm(rules.board.clearance)} mm</td>
+          </tr>
+          <tr>
+            <td>最小线宽</td>
+            <td>{mm(rules.board.trackWidth)} mm</td>
+          </tr>
+          <tr>
+            <td>铜到板边</td>
+            <td>{mm(rules.board.copperEdgeClearance)} mm</td>
+          </tr>
+          <tr>
+            <td>铜到孔</td>
+            <td>{mm(rules.board.holeClearance)} mm</td>
+          </tr>
+        </tbody>
+      </table>
+      <label>网络类（间距 / 线宽 / 过孔）</label>
+      <table>
+        <tbody>
+          {rules.classes.map((item) => (
+            <tr key={item.name}>
+              <td>{item.name}</td>
+              <td>
+                {mm(item.clearance)} / {mm(item.trackWidth)} / {mm(item.viaDiameter)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {(rules.custom.length > 0 || rules.unsupported.length > 0) && (
+        <>
+          <label>
+            自定义规则（.kicad_dru）<span>实时检查 {rules.custom.length} 条</span>
+          </label>
+          {rules.unsupported.map((line) => (
+            <div key={line} className="pcb-rules-skip" title="保存后由 KiCad 的 DRC 检查">
+              {line}
+            </div>
+          ))}
+        </>
+      )}
+    </div>
+  )
 }
 
 function BoardField({

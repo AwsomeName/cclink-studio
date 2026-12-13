@@ -42,6 +42,7 @@ export const kicadEditOpSchema = z.discriminatedUnion('op', [
       uuids: z.array(uuid).min(1).max(500),
       dx: coordinate,
       dy: coordinate,
+      detach: z.boolean().optional(),
     })
     .strict(),
   z

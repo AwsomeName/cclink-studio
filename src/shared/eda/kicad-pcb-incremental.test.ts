@@ -211,7 +211,10 @@ describe('IncrementalBoardParser', () => {
     const before = parser.parse(text)
     const kept = before.footprints.find((fp) => fp.uuid === 'fp-4')!
     const next = parser.parse(
-      applyBoardEdits(text, [{ op: 'move_footprint', uuids: ['fp-2'], dx: 1, dy: 0 }]),
+      // Footprint alone (detach), so exactly one top-level item changes.
+      applyBoardEdits(text, [
+        { op: 'move_footprint', uuids: ['fp-2'], dx: 1, dy: 0, detach: true },
+      ]),
     )
     expect(parser.lastRead).toEqual({ mode: 'partial', reparsed: 1 })
     expect(next.footprints.find((fp) => fp.uuid === 'fp-4')).toBe(kept)

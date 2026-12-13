@@ -4,6 +4,8 @@
  * file, footprint children are local), footprint fields, deleting items, a rectangular board
  * outline, and the changes "update from schematic" computes (new footprints, values, pad nets).
  */
+import { insidePad, placedPads } from './kicad-pcb-connectivity'
+import { replacementsOf, type TextChange } from './text-change'
 import {
   parseKicadBoard,
   type KicadBoard,
@@ -40,7 +42,12 @@ export interface BoardUpdatePlan {
 }
 
 export type BoardEditOp =
-  | { op: 'move_footprint'; uuids: string[]; dx: number; dy: number }
+  /**
+   * Moves footprints. Tracks ending on their pads follow (stretched, or moved whole when both
+   * ends are on moving pads) and vias inside those pads move along; `detach` moves only the
+   * footprints, as KiCad's plain move.
+   */
+  | { op: 'move_footprint'; uuids: string[]; dx: number; dy: number; detach?: boolean }
   | { op: 'rotate_footprint'; uuid: string; degrees?: number }
   | { op: 'flip_footprint'; uuid: string }
   | { op: 'set_footprint_field'; uuid: string; field: string; value: string }
@@ -95,12 +102,24 @@ export function applyBoardEdits(
   ops: BoardEditOp[],
   parse: (text: string) => KicadBoard = parseKicadBoard,
 ): string {
+  return applyBoardEditsWithChange(text, ops, parse).text
+}
+
+/** As `applyBoardEdits`, also giving the pieces each operation replaced (`TextChange`). */
+export function applyBoardEditsWithChange(
+  text: string,
+  ops: BoardEditOp[],
+  parse: (text: string) => KicadBoard = parseKicadBoard,
+): { text: string; change: TextChange } {
   let current = text
+  const change: TextChange = []
   for (const op of ops) {
     const board = parse(current)
-    current = applyEdits(current, boardEditsFor(current, board, op))
+    const edits = boardEditsFor(current, board, op)
+    change.push(replacementsOf(current, edits))
+    current = applyEdits(current, edits)
   }
-  return current
+  return { text: current, change }
 }
 
 function requireFootprint(board: KicadBoard, uuid: string): PcbFootprint {
@@ -111,8 +130,9 @@ function requireFootprint(board: KicadBoard, uuid: string): PcbFootprint {
 
 function boardEditsFor(text: string, board: KicadBoard, op: BoardEditOp): TextEdit[] {
   switch (op.op) {
-    case 'move_footprint':
-      return [...new Set(op.uuids)].flatMap((uuid) => {
+    case 'move_footprint': {
+      const uuids = [...new Set(op.uuids)]
+      const edits = uuids.flatMap((uuid) => {
         const footprint = requireFootprint(board, uuid)
         if (footprint.locked) throw new BoardEditError(`${footprint.reference} 已锁定，不能移动`)
         return setAt(text, list(footprint.node, 'at')!, {
@@ -120,6 +140,20 @@ function boardEditsFor(text: string, board: KicadBoard, op: BoardEditOp): TextEd
           y: footprint.at.y + op.dy,
         })
       })
+      if (op.detach) return edits
+      const plan = planFootprintMove(board, uuids, op.dx, op.dy)
+      for (const change of plan.tracks) {
+        const track = board.tracks.find((candidate) => candidate.uuid === change.uuid)!
+        edits.push(...setXY(list(track.node, 'start'), change.start))
+        edits.push(...setXY(list(track.node, 'end'), change.end))
+        if (change.mid) edits.push(...setXY(list(track.node, 'mid'), change.mid))
+      }
+      for (const uuid of plan.vias) {
+        const via = board.vias.find((candidate) => candidate.uuid === uuid)!
+        edits.push(...setXY(list(via.node, 'at'), { x: via.at.x + op.dx, y: via.at.y + op.dy }))
+      }
+      return edits
+    }
     case 'rotate_footprint':
       return rotateFootprint(text, requireFootprint(board, op.uuid), op.degrees ?? 90)
     case 'flip_footprint':
@@ -146,6 +180,71 @@ function boardEditsFor(text: string, board: KicadBoard, op: BoardEditOp): TextEd
 }
 
 // ---------- placement ----------
+
+function setXY(node: SList | undefined, point: Point): TextEdit[] {
+  const x = atom(node, 1)
+  const y = atom(node, 2)
+  if (!x || !y) throw new BoardEditError('走线结构异常')
+  return [
+    { start: x.start, end: x.end, text: formatNumber(point.x) },
+    { start: y.start, end: y.end, text: formatNumber(point.y) },
+  ]
+}
+
+export interface FootprintMovePlan {
+  /** Tracks that follow: their new end points (and arc middle). */
+  tracks: Array<{ uuid: string; start: Point; end: Point; mid?: Point }>
+  /** Vias inside the moving pads (via-in-pad). */
+  vias: string[]
+}
+
+/**
+ * What follows when footprints move by (dx, dy): track ends lying on one of their pads (on the
+ * track's layer) move with it; vias inside such pads too.
+ */
+export function planFootprintMove(
+  board: KicadBoard,
+  uuids: string[],
+  dx: number,
+  dy: number,
+): FootprintMovePlan {
+  const moving = new Set(uuids)
+  const pads = placedPads(board).filter((placed) => moving.has(placed.footprint.uuid))
+  const plan: FootprintMovePlan = { tracks: [], vias: [] }
+  if (!pads.length || (dx === 0 && dy === 0)) return plan
+  const onPad = (point: Point, layer: string | null): boolean =>
+    pads.some(
+      (placed) =>
+        (layer === null || placed.layers.includes(layer)) && insidePad(placed, point, 1e-3),
+    )
+  const shift = (point: Point): Point => ({
+    x: Math.round((point.x + dx) * 1e4) / 1e4,
+    y: Math.round((point.y + dy) * 1e4) / 1e4,
+  })
+  for (const track of board.tracks) {
+    const startMoves = onPad(track.start, track.layer)
+    const endMoves = onPad(track.end, track.layer)
+    if (!startMoves && !endMoves) continue
+    const both = startMoves && endMoves
+    plan.tracks.push({
+      uuid: track.uuid,
+      start: startMoves ? shift(track.start) : track.start,
+      end: endMoves ? shift(track.end) : track.end,
+      ...(track.mid
+        ? {
+            mid: both
+              ? shift(track.mid)
+              : {
+                  x: Math.round((track.mid.x + dx / 2) * 1e4) / 1e4,
+                  y: Math.round((track.mid.y + dy / 2) * 1e4) / 1e4,
+                },
+          }
+        : {}),
+    })
+  }
+  for (const via of board.vias) if (onPad(via.at, null)) plan.vias.push(via.uuid)
+  return plan
+}
 
 /** Footprint orientation as KiCad writes it: (-180, 180]. */
 function normalizeFootprintAngle(angle: number): number {

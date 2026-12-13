@@ -206,6 +206,11 @@ const EDA_TOOL_DEFINITIONS: ToolDefinition[] = [
               uuid: { type: 'string' },
               dx: { type: 'number' },
               dy: { type: 'number' },
+              detach: {
+                type: 'boolean',
+                description:
+                  'move：默认连在该封装焊盘上的走线跟着拉伸、焊盘内过孔一起移动；设为 true 则只移动封装。',
+              },
               x: { type: 'number' },
               y: { type: 'number' },
               degrees: { type: 'number', description: 'rotate：角度，默认 90。' },
@@ -700,7 +705,14 @@ export function translateBoardEdits(source: string | KicadBoard, raw: unknown): 
           edit.x !== undefined ? number(edit.x, 'x') - footprint.at.x : number(edit.dx ?? 0, 'dx')
         const dy =
           edit.y !== undefined ? number(edit.y, 'y') - footprint.at.y : number(edit.dy ?? 0, 'dy')
-        return { op: 'move_footprint', uuids: [footprint.uuid], dx, dy }
+        // Tracks on its pads follow unless the Agent asks to detach them.
+        return {
+          op: 'move_footprint',
+          uuids: [footprint.uuid],
+          dx,
+          dy,
+          ...(edit.detach === true ? { detach: true } : {}),
+        }
       }
       case 'rotate':
         return {

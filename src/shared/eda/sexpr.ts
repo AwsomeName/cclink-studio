@@ -156,6 +156,58 @@ function read(
   return readList(baseDepth)
 }
 
+/**
+ * Where each item between `from` and `to` starts and ends, without building nodes: a fast scan
+ * of brackets and strings (KiCad's token rules). Throws when the range is not a sequence of
+ * whole items.
+ */
+export function scanItemRanges(text: string, from: number, to: number): Array<[number, number]> {
+  const ranges: Array<[number, number]> = []
+  let index = from
+  while (index < to) {
+    const code = text.charCodeAt(index)
+    if (code === 32 || code === 9 || code === 10 || code === 13) {
+      index += 1
+      continue
+    }
+    const start = index
+    if (code === 40) {
+      let depth = 0
+      while (index < to) {
+        const c = text.charCodeAt(index)
+        if (c === 34) {
+          index += 1
+          while (index < to && text.charCodeAt(index) !== 34)
+            index += text.charCodeAt(index) === 92 ? 2 : 1
+        } else if (c === 40) depth += 1
+        else if (c === 41) {
+          depth -= 1
+          if (depth === 0) break
+        }
+        index += 1
+      }
+      if (index >= to) throw new SexprError('括号没有闭合', start)
+      index += 1
+    } else if (code === 41) {
+      throw new SexprError('多余的右括号', index)
+    } else if (code === 34) {
+      index += 1
+      while (index < to && text.charCodeAt(index) !== 34)
+        index += text.charCodeAt(index) === 92 ? 2 : 1
+      if (index >= to) throw new SexprError('字符串没有结束引号', start)
+      index += 1
+    } else {
+      while (index < to) {
+        const c = text.charCodeAt(index)
+        if (c === 32 || c === 9 || c === 10 || c === 13 || c === 40 || c === 41) break
+        index += 1
+      }
+    }
+    ranges.push([start, index])
+  }
+  return ranges
+}
+
 /** Moves every offset in `node` by `delta` (the text before it grew or shrank). */
 export function shiftNode(node: SNode, delta: number): void {
   node.start += delta

@@ -15,6 +15,7 @@ import {
   num,
   parseSexpr,
   parseSexprItems,
+  scanItemRanges,
   shiftNode,
   str,
   type SList,
@@ -277,7 +278,9 @@ function parseFootprint(node: SList): PcbFootprint {
     pads: lists(node, 'pad').map((pad) => {
       const parsed = parsePad(pad)
       const local = list(node, 'clearance')
-      return parsed.clearance === undefined && local ? { ...parsed, clearance: num(local, 1) } : parsed
+      return parsed.clearance === undefined && local
+        ? { ...parsed, clearance: num(local, 1) }
+        : parsed
     }),
     graphics,
     locked: flag(node, 'locked'),
@@ -543,14 +546,69 @@ function updateRoot(
     high += 1
   const from = low > 1 ? items[low - 1].end : head.end
   const to = (high < items.length ? items[high].start : close) + delta
-  let added: SNode[]
+  // Within the changed range, items whose text did not change (only moved) are kept: an edit
+  // that touches a footprint and, far away, the tracks on its pads re-reads just those.
+  let ranges: Array<[number, number]>
   try {
-    // Parse a copy of just the changed range: atom values are slices of the text they were
-    // read from, and slices of the whole new file would keep every old version of a large
-    // board alive. `(' ' + range).slice(1)` makes V8 flatten the range into its own string.
-    const range = (' ' + text.slice(from, to)).slice(1)
-    added = parseSexprItems(range, 0, range.length, 1)
-    for (const node of added) shiftNode(node, from)
+    ranges = scanItemRanges(text, from, to)
+  } catch {
+    return null
+  }
+  const old = items.slice(low, high)
+  const sameText = (node: SNode, [start, end]: [number, number]): boolean =>
+    end - start === node.end - node.start &&
+    oldText.slice(node.start, node.end) === text.slice(start, end)
+  const middle: SNode[] = []
+  const added: SNode[] = []
+  const removed: SNode[] = []
+  const reuse = (node: SNode, start: number): SNode => {
+    if (start !== node.start) shiftNode(node, start - node.start)
+    return node
+  }
+  const parseRange = (start: number, end: number): SNode[] => {
+    // Parse a copy of just this range: atom values are slices of the text they were read
+    // from, and slices of the whole new file would keep every old version of a large board
+    // alive. `(' ' + range).slice(1)` makes V8 flatten the range into its own string.
+    const range = (' ' + text.slice(start, end)).slice(1)
+    const nodes = parseSexprItems(range, 0, range.length, 1)
+    for (const node of nodes) shiftNode(node, start)
+    return nodes
+  }
+  try {
+    if (ranges.length === old.length) {
+      // Same number of items (moves, field edits, refilled zones): compare them one by one.
+      ranges.forEach((range, index) => {
+        if (sameText(old[index], range)) middle.push(reuse(old[index], range[0]))
+        else {
+          const [node] = parseRange(range[0], range[1])
+          middle.push(node)
+          added.push(node)
+          removed.push(old[index])
+        }
+      })
+    } else {
+      // Items added or removed: keep the unchanged ones at both ends, read the rest.
+      let head = 0
+      while (head < old.length && head < ranges.length && sameText(old[head], ranges[head]))
+        head += 1
+      let tail = 0
+      while (
+        tail < old.length - head &&
+        tail < ranges.length - head &&
+        sameText(old[old.length - 1 - tail], ranges[ranges.length - 1 - tail])
+      )
+        tail += 1
+      for (let index = 0; index < head; index += 1) middle.push(reuse(old[index], ranges[index][0]))
+      const fresh =
+        ranges.length - tail > head
+          ? parseRange(ranges[head][0], ranges[ranges.length - 1 - tail][1])
+          : []
+      middle.push(...fresh)
+      added.push(...fresh)
+      removed.push(...old.slice(head, old.length - tail))
+      for (let index = tail; index > 0; index -= 1)
+        middle.push(reuse(old[old.length - index], ranges[ranges.length - index][0]))
+    }
   } catch {
     return null
   }
@@ -561,10 +619,10 @@ function updateRoot(
       kind: 'list',
       start: oldRoot.start,
       end: oldRoot.end + delta,
-      items: [...items.slice(0, low), ...added, ...kept],
+      items: [...items.slice(0, low), ...middle, ...kept],
       head: oldRoot.head,
     },
-    removed: items.slice(low, high),
+    removed,
     added,
   }
 }

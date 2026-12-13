@@ -16,15 +16,24 @@ import {
   type KicadBoard,
 } from '../../shared/eda/kicad-pcb'
 import {
-  applyBoardEdits,
+  applyBoardEditsWithChange,
   blankBoard,
   zoneFillsFrom,
   type BoardEditOp,
 } from '../../shared/eda/kicad-pcb-edit'
 import { parseKicadSchematic } from '../../shared/eda/kicad-schematic'
 import { blankSchematic } from '../../shared/eda/kicad-schematic-create'
-import { applySchematicEdits, type SchematicEditOp } from '../../shared/eda/kicad-schematic-edit'
-import { commonPrefixLength, commonSuffixLength } from '../../shared/eda/sexpr'
+import {
+  applySchematicEditsWithChange,
+  type SchematicEditOp,
+} from '../../shared/eda/kicad-schematic-edit'
+import {
+  applyBackward,
+  applyForward,
+  changeBetween,
+  invertChange,
+  type TextChange,
+} from '../../shared/eda/text-change'
 import type {
   KicadDocumentSnapshot,
   BoardDrcResult,
@@ -126,36 +135,11 @@ export interface KicadEditOutcome {
 }
 
 /**
- * One step of undo history as the changed range only: replacing `after` at `start` with
- * `before` goes back. Whole texts would keep a copy of a large board per step (85 MB each).
+ * One step of undo history as the pieces that changed (`TextChange`): whole texts would keep a
+ * copy of a large board per step (85 MB each), and one range spanning distant pieces nearly as
+ * much.
  */
-interface HistoryStep {
-  start: number
-  before: string
-  after: string
-}
-
-/** Own copy of a range, so it does not keep the whole text it was cut from alive. */
-const own = (value: string): string => (value.length > 12 ? (' ' + value).slice(1) : value)
-
-function stepBetween(from: string, to: string): HistoryStep {
-  const prefix = commonPrefixLength(from, to)
-  const suffix = commonSuffixLength(from, to, Math.min(from.length, to.length) - prefix)
-  return {
-    start: prefix,
-    before: own(from.slice(prefix, from.length - suffix)),
-    after: own(to.slice(prefix, to.length - suffix)),
-  }
-}
-
-/** `text` (which ends a step) taken back to where the step began. */
-function backward(text: string, step: HistoryStep): string {
-  return text.slice(0, step.start) + step.before + text.slice(step.start + step.after.length)
-}
-
-function forward(text: string, step: HistoryStep): string {
-  return text.slice(0, step.start) + step.after + text.slice(step.start + step.before.length)
-}
+type HistoryStep = TextChange
 
 interface OpenDocument {
   path: string
@@ -166,6 +150,8 @@ interface OpenDocument {
   revision: number
   undo: HistoryStep[]
   redo: HistoryStep[]
+  /** The last text change and the revisions it took the document between (for view patches). */
+  lastChange: { from: number; to: number; change: TextChange } | null
   review: KicadDocumentSnapshot['review']
   /** The user edited while Agent changes were waiting for review. */
   editedDuringReview: boolean
@@ -270,6 +256,31 @@ export class KicadDocumentService {
       ? this.edit(document.path, [{ op: 'set_zone_fills', zones }], origin).snapshot
       : this.toSnapshot(document)
     return { snapshot, zones: zones.length }
+  }
+
+  /**
+   * The project files the open board's design rules come from (same folder, same name as the
+   * board): read under the caller's access; missing files give null.
+   */
+  async rulesSource(
+    path: string,
+    access: FileAccessContext,
+  ): Promise<{ project: string | null; dru: string | null }> {
+    const document = this.require(path)
+    if (document.kind !== 'board') throw new KicadDocumentError('只有电路板有设计规则')
+    const base = document.path.replace(/\.kicad_pcb$/i, '')
+    const readOrNull = async (file: string): Promise<string | null> => {
+      try {
+        return (await this.read(file, access)).content
+      } catch {
+        return null
+      }
+    }
+    const [project, dru] = await Promise.all([
+      readOrNull(`${base}.kicad_pro`),
+      readOrNull(`${base}.kicad_dru`),
+    ])
+    return { project, dru }
   }
 
   /**
@@ -395,12 +406,12 @@ export class KicadDocumentService {
         document.kind === 'board' ? '电路板不接受原理图操作' : '原理图不接受电路板操作',
       )
     }
-    const next =
+    const { text: next, change } =
       document.kind === 'board'
-        ? applyBoardEdits(document.text, ops as BoardEditOp[], (text) =>
+        ? applyBoardEditsWithChange(document.text, ops as BoardEditOp[], (text) =>
             this.parserOf(document).parse(text),
           )
-        : applySchematicEdits(document.text, ops as SchematicEditOp[])
+        : applySchematicEditsWithChange(document.text, ops as SchematicEditOp[])
     if (next === document.text) return { snapshot: this.toSnapshot(document), changed: false }
     if (origin === 'agent' && !document.review) {
       document.review = { origin: 'agent', baselineText: document.text }
@@ -408,7 +419,7 @@ export class KicadDocumentService {
     } else if (origin === 'user' && document.review) {
       document.editedDuringReview = true
     }
-    this.replaceText(document, next)
+    this.replaceText(document, next, change)
     return { snapshot: this.toSnapshot(document), changed: true }
   }
 
@@ -417,8 +428,8 @@ export class KicadDocumentService {
     const step = document.undo.pop()
     if (step) {
       document.redo.push(step)
-      document.text = backward(document.text, step)
-      this.afterHistoryMove(document)
+      document.text = applyBackward(document.text, step)
+      this.afterHistoryMove(document, invertChange(step))
     }
     return this.toSnapshot(document)
   }
@@ -428,8 +439,8 @@ export class KicadDocumentService {
     const step = document.redo.pop()
     if (step) {
       document.undo.push(step)
-      document.text = forward(document.text, step)
-      this.afterHistoryMove(document)
+      document.text = applyForward(document.text, step)
+      this.afterHistoryMove(document, step)
     }
     return this.toSnapshot(document)
   }
@@ -504,7 +515,7 @@ export class KicadDocumentService {
     const document = this.require(path)
     const disk = await this.read(document.path, access)
     document.diskStamp = await this.stamp(document.path, access)
-    this.pushHistory(document, stepBetween(document.text, disk.content))
+    this.pushHistory(document, changeBetween(document.text, disk.content))
     document.redo = []
     document.text = disk.content
     document.savedText = disk.content
@@ -584,6 +595,7 @@ export class KicadDocumentService {
       revision: 1,
       undo: [],
       redo: [],
+      lastChange: null,
       review: null,
       editedDuringReview: false,
       externalChange: false,
@@ -632,7 +644,7 @@ export class KicadDocumentService {
       document.review = { origin: 'external', baselineText: document.text }
       document.editedDuringReview = false
     }
-    this.pushHistory(document, stepBetween(document.text, disk.content))
+    this.pushHistory(document, changeBetween(document.text, disk.content))
     document.redo = []
     document.text = disk.content
     document.savedText = disk.content
@@ -654,19 +666,36 @@ export class KicadDocumentService {
     if (document.undo.length > MAX_HISTORY) document.undo.shift()
   }
 
-  private replaceText(document: OpenDocument, next: string): void {
-    this.pushHistory(document, stepBetween(document.text, next))
+  private replaceText(document: OpenDocument, next: string, change?: TextChange): void {
+    const step = change ?? changeBetween(document.text, next)
+    this.pushHistory(document, step)
     document.redo = []
     document.text = next
     if (document.review && document.review.baselineText === next) document.review = null
+    this.bump(document, step)
+  }
+
+  private afterHistoryMove(document: OpenDocument, change: TextChange): void {
+    if (document.review && document.review.baselineText === document.text) document.review = null
+    this.bump(document, change)
+  }
+
+  /** A new revision; `change` (when the text changed) is kept for patching views. */
+  private bump(document: OpenDocument, change: TextChange | null): void {
+    const from = document.revision
     document.revision += 1
+    document.lastChange = change ? { from, to: document.revision, change } : null
     this.notify({ path: document.path, revision: document.revision })
   }
 
-  private afterHistoryMove(document: OpenDocument): void {
-    if (document.review && document.review.baselineText === document.text) document.review = null
-    document.revision += 1
-    this.notify({ path: document.path, revision: document.revision })
+  /**
+   * The pieces the text changed by from `revision` to the current one, when that is the last
+   * change; null otherwise (callers then compare texts).
+   */
+  changeSince(path: string, revision: number): TextChange | null {
+    const document = this.documents.get(resolve(path))
+    const last = document?.lastChange
+    return last && last.from === revision && last.to === document.revision ? last.change : null
   }
 
   /**
