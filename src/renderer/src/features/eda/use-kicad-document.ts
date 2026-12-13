@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { KicadDocumentSnapshot, KicadRequestOp } from '@shared/ipc/eda'
 import { useTabStore } from '../../stores/tab-store'
 import { useToastStore } from '../../components/common/Toast'
+import { expandSnapshot } from '@shared/eda/kicad-snapshot-patch'
 
 const DISK_POLL_MS = 4000
 
@@ -24,13 +25,31 @@ export function useKicadDocument(filePath: string, tabId: string) {
   const revisionRef = useRef(0)
   const pathRef = useRef(filePath)
 
-  const accept = useCallback((next: KicadDocumentSnapshot) => {
-    // Every change bumps the revision; the same revision again changes nothing on screen.
-    if (next.revision <= revisionRef.current) return
-    revisionRef.current = next.revision
-    pathRef.current = next.path
-    setSnapshot(next)
-  }, [])
+  const latestRef = useRef<KicadDocumentSnapshot | null>(null)
+
+  const accept = useCallback(
+    (next: KicadDocumentSnapshot) => {
+      // Every change bumps the revision; the same revision again changes nothing on screen.
+      if (next.revision <= revisionRef.current) return
+      // Answers to calls that name the revision held here may be patches against it.
+      const full = expandSnapshot(latestRef.current, next)
+      if (!full) {
+        // A patch against a revision this view no longer holds: fetch the whole text.
+        void eda
+          .pollDocument(next.path, 0)
+          .then((whole) => {
+            if (whole && !whole.textPatch) accept(whole)
+          })
+          .catch(() => undefined)
+        return
+      }
+      revisionRef.current = full.revision
+      pathRef.current = full.path
+      latestRef.current = full
+      setSnapshot(full)
+    },
+    [eda],
+  )
 
   useEffect(() => {
     let cancelled = false
@@ -88,7 +107,14 @@ export function useKicadDocument(filePath: string, tabId: string) {
     async (ops: KicadRequestOp[]) => {
       if (!snapshot || ops.length === 0) return
       try {
-        accept(await eda.editDocument({ path: snapshot.path, revision: snapshot.revision, ops }))
+        accept(
+          await eda.editDocument({
+            path: snapshot.path,
+            revision: snapshot.revision,
+            ops,
+            patch: true,
+          }),
+        )
       } catch (error) {
         fail(error)
       }
@@ -97,10 +123,10 @@ export function useKicadDocument(filePath: string, tabId: string) {
   )
 
   const undo = useCallback(async () => {
-    if (snapshot) accept(await eda.undoDocument(snapshot.path))
+    if (snapshot) accept(await eda.undoDocument(snapshot.path, revisionRef.current))
   }, [accept, eda, snapshot])
   const redo = useCallback(async () => {
-    if (snapshot) accept(await eda.redoDocument(snapshot.path))
+    if (snapshot) accept(await eda.redoDocument(snapshot.path, revisionRef.current))
   }, [accept, eda, snapshot])
 
   /** Saves after KiCad reads the text; returns true when the file was written. */

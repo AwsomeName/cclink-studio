@@ -8,6 +8,7 @@
 import { memo, useEffect, useMemo, useRef } from 'react'
 import {
   layerColor,
+  paintBounds,
   PCB_COLORS,
   type BoardDrawnItem,
   type BoardPrimitive,
@@ -47,6 +48,11 @@ interface PreparedItem {
 }
 
 const CELL = 10
+/** More changed items than this redraw the whole view. */
+const MAX_REGION_ITEMS = 400
+const cellKey = (cx: number, cy: number): number => (cx + 32768) * 65536 + (cy + 32768)
+/** Prepared drawing per drawn item (items of unchanged board parts are kept across edits). */
+const PREPARED = new WeakMap<BoardDrawnItem, PreparedItem>()
 
 function extentOf(primitive: BoardPrimitive): number {
   switch (primitive.kind) {
@@ -208,26 +214,43 @@ export const BoardCanvas = memo(function BoardCanvas({
   const cacheRef = useRef<{ bitmap: HTMLCanvasElement; view: CanvasView } | null>(null)
   const lastDrawMs = useRef(0)
   const settleTimer = useRef<number | null>(null)
+  /** What the picture on the canvas shows, to redraw only what an edit changed. */
+  const paintedRef = useRef<{
+    prepared: { list: PreparedItem[] }
+    visible: (layer: string) => boolean
+    view: CanvasView
+    width: number
+    height: number
+    hidden: ReadonlySet<string> | null
+  } | null>(null)
 
-  // Items grouped per layer once, with a coarse grid to find what is in view.
+  // Items grouped per layer once, with a coarse grid to find what is in view. Unchanged items
+  // keep their drawn objects across edits, so their preparation is reused.
   const prepared = useMemo(() => {
-    const list: PreparedItem[] = items.map((item) => ({
-      uuid: item.uuid,
-      bounds: item.bounds,
-      entries: item.primitives
-        .map((entry) => ({
-          layer: entry.layer,
-          primitive: entry.primitive,
-          extent: extentOf(entry.primitive),
-        }))
-        .sort((a, b) => layerRank(a.layer) - layerRank(b.layer)),
-    }))
-    const grid = new Map<string, number[]>()
+    const list: PreparedItem[] = items.map((item) => {
+      let entry = PREPARED.get(item)
+      if (!entry) {
+        entry = {
+          uuid: item.uuid,
+          bounds: paintBounds(item.primitives),
+          entries: item.primitives
+            .map((primitive) => ({
+              layer: primitive.layer,
+              primitive: primitive.primitive,
+              extent: extentOf(primitive.primitive),
+            }))
+            .sort((a, b) => layerRank(a.layer) - layerRank(b.layer)),
+        }
+        PREPARED.set(item, entry)
+      }
+      return entry
+    })
+    const grid = new Map<number, number[]>()
     list.forEach((item, index) => {
       const { minX, minY, maxX, maxY } = item.bounds
       for (let cx = Math.floor(minX / CELL); cx <= Math.floor(maxX / CELL); cx += 1) {
         for (let cy = Math.floor(minY / CELL); cy <= Math.floor(maxY / CELL); cy += 1) {
-          const key = `${cx},${cy}`
+          const key = cellKey(cx, cy)
           const bucket = grid.get(key)
           if (bucket) bucket.push(index)
           else grid.set(key, [index])
@@ -254,33 +277,80 @@ export const BoardCanvas = memo(function BoardCanvas({
     const ctx = canvas.getContext('2d')
     if (!ctx) return
 
-    const drawFull = (): void => {
+    type Region = { minX: number; minY: number; maxX: number; maxY: number }
+    /** Draws the whole view, or only `region` (board mm) over the current picture. */
+    const paint = (region: Region | null): void => {
       const started = performance.now()
-      ctx.setTransform(1, 0, 0, 1, 0, 0)
-      ctx.fillStyle = PCB_COLORS.background
-      ctx.fillRect(0, 0, canvas.width, canvas.height)
-      ctx.setTransform(
-        ratio * view.scale,
-        0,
-        0,
-        ratio * view.scale,
-        -view.x * ratio * view.scale,
-        -view.y * ratio * view.scale,
-      )
+      const transform = (): void =>
+        ctx.setTransform(
+          ratio * view.scale,
+          0,
+          0,
+          ratio * view.scale,
+          -view.x * ratio * view.scale,
+          -view.y * ratio * view.scale,
+        )
+      let area: Region = {
+        minX: view.x,
+        minY: view.y,
+        maxX: view.x + width / view.scale,
+        maxY: view.y + height / view.scale,
+      }
+      ctx.save()
+      if (region) {
+        // Whole device pixels, so the redrawn patch meets the old picture without a seam.
+        const unit = 1 / (ratio * view.scale)
+        const snapDown = (value: number, origin: number): number =>
+          origin + Math.floor((value - origin) / unit) * unit
+        const snapUp = (value: number, origin: number): number =>
+          origin + Math.ceil((value - origin) / unit) * unit
+        area = {
+          minX: snapDown(Math.max(area.minX, region.minX - unit), view.x),
+          minY: snapDown(Math.max(area.minY, region.minY - unit), view.y),
+          maxX: snapUp(Math.min(area.maxX, region.maxX + unit), view.x),
+          maxY: snapUp(Math.min(area.maxY, region.maxY + unit), view.y),
+        }
+        transform()
+        if (area.maxX > area.minX && area.maxY > area.minY) {
+          ctx.beginPath()
+          ctx.rect(area.minX, area.minY, area.maxX - area.minX, area.maxY - area.minY)
+          ctx.clip()
+          ctx.fillStyle = PCB_COLORS.background
+          ctx.fillRect(area.minX, area.minY, area.maxX - area.minX, area.maxY - area.minY)
+        }
+      } else {
+        ctx.setTransform(1, 0, 0, 1, 0, 0)
+        ctx.fillStyle = PCB_COLORS.background
+        ctx.fillRect(0, 0, canvas.width, canvas.height)
+        transform()
+      }
       ctx.lineCap = 'round'
       ctx.lineJoin = 'round'
-      const right = view.x + width / view.scale
-      const bottom = view.y + height / view.scale
+      // Items just outside the area still paint antialiased pixels at its edge: redraw them too.
+      const margin = 3 / (ratio * view.scale)
       const inView = new Set<number>()
-      for (let cx = Math.floor(view.x / CELL); cx <= Math.floor(right / CELL); cx += 1) {
-        for (let cy = Math.floor(view.y / CELL); cy <= Math.floor(bottom / CELL); cy += 1) {
-          for (const index of prepared.grid.get(`${cx},${cy}`) ?? []) inView.add(index)
+      if (area.maxX > area.minX && area.maxY > area.minY) {
+        const x0 = Math.floor((area.minX - margin) / CELL)
+        const x1 = Math.floor((area.maxX + margin) / CELL)
+        const y0 = Math.floor((area.minY - margin) / CELL)
+        const y1 = Math.floor((area.maxY + margin) / CELL)
+        for (let cx = x0; cx <= x1; cx += 1) {
+          for (let cy = y0; cy <= y1; cy += 1) {
+            for (const index of prepared.grid.get(cellKey(cx, cy)) ?? []) inView.add(index)
+          }
         }
       }
       const shown = [...inView]
         .sort((a, b) => a - b)
         .map((index) => prepared.list[index])
-        .filter((item) => !hidden?.has(item.uuid))
+        .filter(
+          (item) =>
+            !hidden?.has(item.uuid) &&
+            item.bounds.maxX >= area.minX - margin &&
+            item.bounds.minX <= area.maxX + margin &&
+            item.bounds.maxY >= area.minY - margin &&
+            item.bounds.minY <= area.maxY + margin,
+        )
       // Detail smaller than about half a pixel is invisible; text needs a few pixels.
       const tiny = 0.5 / view.scale
       const tinyText = 3 / view.scale
@@ -295,15 +365,62 @@ export const BoardCanvas = memo(function BoardCanvas({
           }
         }
       }
-      lastDrawMs.current = performance.now() - started
-      // Diagnostics: how long the last full picture took, and how many have been drawn.
-      canvas.dataset.drawMs = String(Math.round(lastDrawMs.current))
+      ctx.restore()
+      const elapsed = performance.now() - started
+      if (!region) lastDrawMs.current = elapsed
+      // Diagnostics: how long the last picture took, whether it was a patch, and how many.
+      canvas.dataset.drawMs = String(Math.round(elapsed))
+      canvas.dataset.drawKind = region ? 'region' : 'full'
       canvas.dataset.draws = String(Number(canvas.dataset.draws ?? 0) + 1)
       const bitmap = cacheRef.current?.bitmap ?? document.createElement('canvas')
-      bitmap.width = canvas.width
-      bitmap.height = canvas.height
-      bitmap.getContext('2d')?.drawImage(canvas, 0, 0)
+      if (bitmap.width !== canvas.width || bitmap.height !== canvas.height) {
+        bitmap.width = canvas.width
+        bitmap.height = canvas.height
+      }
+      const copy = bitmap.getContext('2d')
+      copy?.clearRect(0, 0, bitmap.width, bitmap.height)
+      copy?.drawImage(canvas, 0, 0)
       cacheRef.current = { bitmap, view }
+      paintedRef.current = { prepared, visible, view, width, height, hidden }
+    }
+    const drawFull = (): void => paint(null)
+
+    // Only the board changed (an edit): redraw just the area of the items that changed.
+    const painted = paintedRef.current
+    if (
+      painted &&
+      painted.prepared !== prepared &&
+      painted.visible === visible &&
+      painted.hidden === hidden &&
+      painted.width === width &&
+      painted.height === height &&
+      painted.view.x === view.x &&
+      painted.view.y === view.y &&
+      painted.view.scale === view.scale
+    ) {
+      const before = new Set(painted.prepared.list)
+      const after = new Set(prepared.list)
+      const changed = [
+        ...prepared.list.filter((item) => !before.has(item)),
+        ...painted.prepared.list.filter((item) => !after.has(item)),
+      ]
+      if (changed.length > 0 && changed.length <= MAX_REGION_ITEMS) {
+        const region = changed.reduce<Region>(
+          (box, item) => ({
+            minX: Math.min(box.minX, item.bounds.minX),
+            minY: Math.min(box.minY, item.bounds.minY),
+            maxX: Math.max(box.maxX, item.bounds.maxX),
+            maxY: Math.max(box.maxY, item.bounds.maxY),
+          }),
+          { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity },
+        )
+        paint(region)
+        return
+      }
+      if (changed.length === 0) {
+        paintedRef.current = { ...painted, prepared }
+        return
+      }
     }
 
     const cache = cacheRef.current

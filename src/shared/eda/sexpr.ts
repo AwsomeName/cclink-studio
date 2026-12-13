@@ -41,8 +41,28 @@ const MAX_DEPTH = 256
 
 /** Parses the first top-level list of `text` (KiCad files hold exactly one). */
 export function parseSexpr(text: string): SList {
-  let index = 0
-  const length = text.length
+  return read(text, 0, text.length, 0, null) as SList
+}
+
+/**
+ * Parses the items between `from` and `to` as children at `depth` (used to re-read one part of
+ * a file after an edit). Throws when an item does not end inside the range.
+ */
+export function parseSexprItems(text: string, from: number, to: number, depth: number): SNode[] {
+  const items: SNode[] = []
+  read(text, from, to, depth, items)
+  return items
+}
+
+function read(
+  text: string,
+  from: number,
+  to: number,
+  baseDepth: number,
+  into: SNode[] | null,
+): SList | null {
+  let index = from
+  const length = to
 
   const skipSpace = (): void => {
     while (index < length) {
@@ -120,9 +140,52 @@ export function parseSexpr(text: string): SList {
     }
   }
 
+  if (into) {
+    for (;;) {
+      skipSpace()
+      if (index >= length) return null
+      const char = text[index]
+      if (char === ')') throw new SexprError('多余的右括号', index)
+      if (char === '(') into.push(readList(baseDepth + 1))
+      else if (char === '"') into.push(readString())
+      else into.push(readSymbol())
+    }
+  }
   skipSpace()
   if (text[index] !== '(') throw new SexprError('文件不是 KiCad S 表达式（应以“(”开头）', index)
-  return readList(0)
+  return readList(baseDepth)
+}
+
+/** Moves every offset in `node` by `delta` (the text before it grew or shrank). */
+export function shiftNode(node: SNode, delta: number): void {
+  node.start += delta
+  node.end += delta
+  if (node.kind === 'list') for (const item of node.items) shiftNode(item, delta)
+}
+
+/** Length of the common start of `a` and `b`, compared in large native chunks first. */
+export function commonPrefixLength(a: string, b: string): number {
+  const max = Math.min(a.length, b.length)
+  let index = 0
+  for (const step of [1 << 16, 1 << 10, 1 << 4, 1]) {
+    while (index + step <= max && a.slice(index, index + step) === b.slice(index, index + step))
+      index += step
+  }
+  return index
+}
+
+/** Length of the common end of `a` and `b`, at most `max`. */
+export function commonSuffixLength(a: string, b: string, max: number): number {
+  let count = 0
+  for (const step of [1 << 16, 1 << 10, 1 << 4, 1]) {
+    while (
+      count + step <= max &&
+      a.slice(a.length - count - step, a.length - count) ===
+        b.slice(b.length - count - step, b.length - count)
+    )
+      count += step
+  }
+  return count
 }
 
 // ---------- navigation ----------

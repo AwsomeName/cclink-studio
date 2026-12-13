@@ -2,8 +2,10 @@
 // Real Electron performance acceptance for the board editor on large boards (ADR 0054).
 // Usage: node scripts/kicad-board-perf-smoke.mjs <KiCad demos folder>
 // Opens KiCad's largest demo board (jetson-agx-thor-baseboard, ~85 MB) and a mid-size one
-// (video, ~6 MB) in Studio and asserts budgets for: open → first picture, an edit → redrawn
-// picture, wheel-zoom frame times, and that an idle open board is not re-read or redrawn.
+// (video, ~6 MB) in Studio and asserts budgets for: open → first picture, edits → redrawn
+// picture (the first edit builds the main process's board tree; later edits re-read, send and
+// redraw only what changed), wheel-zoom frame times, and that an idle open board is not re-read
+// or redrawn.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { closeSync, existsSync, openSync } from 'node:fs'
@@ -19,14 +21,18 @@ const demos = resolve(
   process.argv.slice(2).find((arg) => !arg.startsWith('--')) ?? process.env.KICAD_DEMOS ?? '',
 )
 
-/** Budgets in ms, measured on an Apple Silicon laptop in dev mode with roughly 2× headroom. */
+/**
+ * Budgets in ms, measured on an Apple Silicon laptop in dev mode with roughly 2–3× headroom
+ * (jetson: open ~4.7 s, first edit ~1.6–1.9 s, later edits ~0.4 s; video: ~0.6 / 0.2 / 0.1 s).
+ */
 const BOARDS = [
   {
     board: 'jetson-agx-thor-baseboard/jetson-agx-thor-baseboard.kicad_pcb',
     open: 12_000,
-    edit: 12_000,
+    firstEdit: 5_000,
+    edit: 1_200,
   },
-  { board: 'video/video.kicad_pcb', open: 2_500, edit: 2_000 },
+  { board: 'video/video.kicad_pcb', open: 2_000, firstEdit: 1_000, edit: 500 },
 ]
 const FRAME_BUDGET = 50
 const IDLE_MS = 9_000
@@ -42,7 +48,7 @@ async function waitFor(predicate, label, timeout = 45_000) {
   throw new Error(`Timeout: ${label}`)
 }
 
-async function measure({ board, open, edit }) {
+async function measure({ board, open, firstEdit, edit }) {
   await mkdir(join(rootDir, '.cache'), { recursive: true })
   const workspace = await mkdtemp(join(rootDir, '.cache', 'kicad-perf-'))
   const [folder, fileName] = board.split('/')
@@ -170,31 +176,47 @@ async function measure({ board, open, edit }) {
     assert.equal(await draws(), idleDraws, 'idle board was redrawn')
     assert.equal(await revision(), idleRevision, 'idle board changed revision')
 
-    // 3. An edit (move one footprint) → redrawn picture.
-    const target = await page.evaluate(
-      async ({ path, root }) => {
-        const { parseKicadBoard } = await import(`/@fs${root}/src/shared/eda/kicad-pcb.ts`)
-        const snap = await window.cclinkStudio.eda.checkDocumentDisk(path)
-        const footprint = parseKicadBoard(snap.text).footprints.find((item) => !item.locked)
-        return { uuid: footprint.uuid, revision: snap.revision }
-      },
-      { path: boardPath, root: rootDir },
-    )
-    await sleep(1_000)
-    const drawsBefore = await draws()
-    const editStarted = Date.now()
-    await page.evaluate(
-      ({ path, target }) =>
-        window.cclinkStudio.eda.editDocument({
-          path,
-          revision: target.revision,
-          ops: [{ op: 'move_footprint', uuids: [target.uuid], dx: 1, dy: 0 }],
-        }),
-      { path: boardPath, target },
-    )
-    await waitFor(async () => (await revision()) > target.revision, 'edit applied', 60_000)
-    await waitFor(async () => (await draws()) > drawsBefore, 'edit drawn', 60_000)
-    const editMs = Date.now() - editStarted
+    // 3. Three edits (move a footprint each) → redrawn picture, only the changed area.
+    const editTimes = []
+    for (let round = 0; round < 3; round += 1) {
+      const target = await page.evaluate(
+        async ({ path, root, round }) => {
+          const { parseKicadBoard } = await import(`/@fs${root}/src/shared/eda/kicad-pcb.ts`)
+          const snap = await window.cclinkStudio.eda.checkDocumentDisk(path)
+          const movable = parseKicadBoard(snap.text).footprints.filter((item) => !item.locked)
+          return {
+            uuid: movable[Math.floor(((round + 1) / 4) * movable.length)].uuid,
+            revision: snap.revision,
+          }
+        },
+        { path: boardPath, root: rootDir, round },
+      )
+      await sleep(1_000)
+      const drawsBefore = await draws()
+      const editStarted = Date.now()
+      await page.evaluate(
+        ({ path, target }) =>
+          window.cclinkStudio.eda
+            .editDocument({
+              path,
+              revision: target.revision,
+              ops: [{ op: 'move_footprint', uuids: [target.uuid], dx: 1, dy: 0 }],
+              // As the editor asks: a patch, not tens of megabytes of text.
+              patch: true,
+            })
+            .then(() => undefined),
+        { path: boardPath, target },
+      )
+      await waitFor(async () => (await revision()) > target.revision, 'edit applied', 60_000)
+      await waitFor(async () => (await draws()) > drawsBefore, 'edit drawn', 60_000)
+      editTimes.push(Date.now() - editStarted)
+      assert.equal(
+        await canvas.getAttribute('data-draw-kind'),
+        'region',
+        `${fileName}: an edit redrew the whole view`,
+      )
+    }
+    const editMs = Math.max(...editTimes.slice(1))
 
     // 4. Wheel zoom stays interactive: frame time per wheel step.
     const frames = await page.evaluate(async () => {
@@ -224,11 +246,16 @@ async function measure({ board, open, edit }) {
       openMs,
       fullDrawMs: drawMs,
       idleLongestFrameMs: Math.round(longest),
+      firstEditMs: editTimes[0],
       editMs,
       zoomFrameMedianMs: Math.round(frameMedian),
     }
     console.log(JSON.stringify(report))
     assert(openMs < open, `${fileName}: open took ${openMs} ms (budget ${open})`)
+    assert(
+      editTimes[0] < firstEdit,
+      `${fileName}: first edit took ${editTimes[0]} ms (budget ${firstEdit})`,
+    )
     assert(editMs < edit, `${fileName}: edit took ${editMs} ms (budget ${edit})`)
     assert(frameMedian < FRAME_BUDGET, `${fileName}: zoom frame ${frameMedian} ms`)
     assert(longest < 1_000, `${fileName}: idle board blocked a frame for ${longest} ms`)

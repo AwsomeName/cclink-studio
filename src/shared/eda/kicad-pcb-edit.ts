@@ -59,10 +59,18 @@ export class BoardEditError extends Error {}
 
 const newUuid = (): string => globalThis.crypto.randomUUID()
 
-export function applyBoardEdits(text: string, ops: BoardEditOp[]): string {
+/**
+ * Applies the operations one after another. `parse` reads the board before each one; a
+ * document owner passes its `IncrementalBoardParser` so large boards are not read in full.
+ */
+export function applyBoardEdits(
+  text: string,
+  ops: BoardEditOp[],
+  parse: (text: string) => KicadBoard = parseKicadBoard,
+): string {
   let current = text
   for (const op of ops) {
-    const board = parseKicadBoard(current)
+    const board = parse(current)
     current = applyEdits(current, boardEditsFor(current, board, op))
   }
   return current

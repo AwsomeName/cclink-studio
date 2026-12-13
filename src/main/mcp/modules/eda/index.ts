@@ -5,7 +5,12 @@
 import { dirname, isAbsolute } from 'node:path'
 import { computeConnectivity, displayReference } from '../../../../shared/eda/kicad-connectivity'
 import { parseKicadSchematic, type SchSymbol } from '../../../../shared/eda/kicad-schematic'
-import { boardBounds, parseKicadBoard, type PcbFootprint } from '../../../../shared/eda/kicad-pcb'
+import {
+  boardBounds,
+  parseKicadBoard,
+  type KicadBoard,
+  type PcbFootprint,
+} from '../../../../shared/eda/kicad-pcb'
 import { computeBoardConnectivity } from '../../../../shared/eda/kicad-pcb-connectivity'
 import type { BoardEditOp } from '../../../../shared/eda/kicad-pcb-edit'
 import { footprintToBoard } from '../../../../shared/eda/kicad-pcb-geometry'
@@ -330,11 +335,11 @@ export class EdaToolModule implements ToolModule {
       }
       case 'board_read': {
         const snapshot = await this.documents.attach(filePath, access)
-        return describeBoard(snapshot.text, snapshot.dirty)
+        return describeBoard(this.documents.board(snapshot.path), snapshot.dirty)
       }
       case 'board_edit': {
         const snapshot = await this.documents.attach(filePath, access)
-        const ops = translateBoardEdits(snapshot.text, params.edits)
+        const ops = translateBoardEdits(this.documents.board(snapshot.path), params.edits)
         const outcome = this.documents.edit(snapshot.path, ops, 'agent')
         this.requestOpen(snapshot.path)
         return {
@@ -579,8 +584,7 @@ export function translateEdits(text: string, raw: unknown): SchematicEditOp[] {
   return ops
 }
 
-function describeBoard(text: string, unsaved: boolean): unknown {
-  const board = parseKicadBoard(text)
+function describeBoard(board: KicadBoard, unsaved: boolean): unknown {
   const connectivity = computeBoardConnectivity(board)
   return {
     unsaved,
@@ -632,10 +636,10 @@ function footprintExtent(footprint: PcbFootprint): { width: number; height: numb
   }
 }
 
-export function translateBoardEdits(text: string, raw: unknown): BoardEditOp[] {
+export function translateBoardEdits(source: string | KicadBoard, raw: unknown): BoardEditOp[] {
   if (!Array.isArray(raw) || raw.length === 0) throw new Error('edits 不能为空')
   if (raw.length > 200) throw new Error('一次最多 200 条修改')
-  const board = parseKicadBoard(text)
+  const board = typeof source === 'string' ? parseKicadBoard(source) : source
   const target = (edit: Record<string, unknown>): PcbFootprint => {
     const found =
       typeof edit.uuid === 'string' && edit.uuid

@@ -10,7 +10,11 @@ import {
   planBoardUpdate,
   type BoardUpdateSummary,
 } from '../../shared/eda/kicad-board-update'
-import { parseKicadBoard } from '../../shared/eda/kicad-pcb'
+import {
+  IncrementalBoardParser,
+  parseKicadBoard,
+  type KicadBoard,
+} from '../../shared/eda/kicad-pcb'
 import {
   applyBoardEdits,
   blankBoard,
@@ -127,6 +131,12 @@ interface OpenDocument {
   views: number
   /** `${size}:${mtime}` of the file as last read or written; null when unknown. */
   diskStamp: string | null
+  /**
+   * Boards only, made on first use: keeps the parsed tree so an edit re-reads only what
+   * changed. A large board's tree is big (about 2 GB for an 85 MB file), so it is not built
+   * just to open a document.
+   */
+  boardParser?: IncrementalBoardParser
 }
 
 const MAX_HISTORY = 200
@@ -284,6 +294,18 @@ export class KicadDocumentService {
     return this.toSnapshot(this.require(path))
   }
 
+  /** The open board's current model (read incrementally after edits). */
+  board(path: string): KicadBoard {
+    const document = this.require(path)
+    if (document.kind !== 'board') throw new KicadDocumentError('不是电路板文件')
+    return this.parserOf(document).parse(document.text)
+  }
+
+  private parserOf(document: OpenDocument): IncrementalBoardParser {
+    document.boardParser ??= new IncrementalBoardParser()
+    return document.boardParser
+  }
+
   edit(
     path: string,
     ops: KicadEditOp[],
@@ -303,7 +325,9 @@ export class KicadDocumentService {
     }
     const next =
       document.kind === 'board'
-        ? applyBoardEdits(document.text, ops as BoardEditOp[])
+        ? applyBoardEdits(document.text, ops as BoardEditOp[], (text) =>
+            this.parserOf(document).parse(text),
+          )
         : applySchematicEdits(document.text, ops as SchematicEditOp[])
     if (next === document.text) return { snapshot: this.toSnapshot(document), changed: false }
     if (origin === 'agent' && !document.review) {

@@ -6,7 +6,7 @@
  * the clusters, nearest pads first). Checked against `kicad-cli pcb drc` unconnected items.
  */
 import { footprintToBoard, rotatePoint } from './kicad-pcb-geometry'
-import type { KicadBoard, PcbFootprint, PcbPad } from './kicad-pcb'
+import type { KicadBoard, PcbFootprint, PcbPad, PcbTrack, PcbVia, PcbZone } from './kicad-pcb'
 import type { Point } from './kicad-schematic'
 
 export interface PlacedPad {
@@ -143,30 +143,14 @@ export function insidePolygon(point: Point, polygon: Point[]): boolean {
   return inside
 }
 
-class UnionFind {
-  private readonly parent = new Map<string, string>()
-  find(key: string): string {
-    let root = this.parent.get(key)
-    if (root === undefined) {
-      this.parent.set(key, key)
-      return key
-    }
-    if (root !== key) {
-      root = this.find(root)
-      this.parent.set(key, root)
-    }
-    return root
-  }
-  union(a: string, b: string): void {
-    const ra = this.find(a)
-    const rb = this.find(b)
-    if (ra !== rb) this.parent.set(ra, rb)
-  }
-}
-
 interface Conductor {
+  /**
+   * Identity as KiCad items are told apart here: items with the same key (pads with the same
+   * number and no uuid, tracks without uuid) count as one conductor.
+   */
   key: string
   net: string
+  zone: boolean
   layers: string[]
   /** Anchors that connect to whatever copper they touch. */
   anchors: Point[]
@@ -180,6 +164,23 @@ interface Conductor {
   placed?: PlacedPad
   contains: (point: Point, slack: number) => boolean
   box: { minX: number; minY: number; maxX: number; maxY: number }
+}
+
+/**
+ * Keeps the conductors built for each board item model (zone fill indexes are the costly
+ * part), so after an edit read by `IncrementalBoardParser` only changed items are rebuilt.
+ */
+export interface BoardConnectivityCache {
+  copper: string
+  parts: WeakMap<object, { conductors: Conductor[]; placed?: PlacedPad[] }>
+  /** The zone fill conductors `zoneHits` was found against. */
+  zones: Conductor[]
+  /** Zone fills each conductor touches (point-in-fill tests are the costly part). */
+  zoneHits: WeakMap<Conductor, Conductor[]>
+}
+
+export function createBoardConnectivityCache(): BoardConnectivityCache {
+  return { copper: '', parts: new WeakMap(), zones: [], zoneHits: new WeakMap() }
 }
 
 const CELL = 2
@@ -231,42 +232,47 @@ function padEdge(placed: PlacedPad): Point[] {
   })
 }
 
-export function computeBoardConnectivity(board: KicadBoard): BoardConnectivity {
-  const copper = copperLayers(board)
-  const pads = placedPads(board)
+function padConductors(footprint: PcbFootprint, copper: string[]) {
+  const placed = footprint.pads.map((pad) => ({
+    footprint,
+    pad,
+    center: footprintToBoard(footprint, pad.at),
+    layers: expandLayers(pad.layers, copper),
+  }))
   const conductors: Conductor[] = []
-  const itemNet = new Map<string, string>()
-
-  for (const placed of pads) {
-    if (!placed.pad.net) continue
-    const key = `pad:${placed.footprint.uuid}:${placed.pad.number}:${placed.pad.uuid}`
-    itemNet.set(`${placed.footprint.uuid}:${placed.pad.number}`, placed.pad.net)
-    const reach = Math.max(placed.pad.size.x, placed.pad.size.y) / 2
+  for (const item of placed) {
+    if (!item.pad.net) continue
+    const reach = Math.max(item.pad.size.x, item.pad.size.y) / 2
     conductors.push({
-      key,
-      net: placed.pad.net,
-      layers: placed.layers,
-      anchors: [placed.center],
+      key: `pad:${footprint.uuid}:${item.pad.number}:${item.pad.uuid}`,
+      net: item.pad.net,
+      zone: false,
+      layers: item.layers,
+      anchors: [item.center],
       reach: 0,
-      edge: padEdge(placed),
-      placed,
-      contains: (point, slack) => insidePad(placed, point, slack + 1e-3),
+      edge: padEdge(item),
+      placed: item,
+      contains: (point, slack) => insidePad(item, point, slack + 1e-3),
       box: {
-        minX: placed.center.x - reach,
-        minY: placed.center.y - reach,
-        maxX: placed.center.x + reach,
-        maxY: placed.center.y + reach,
+        minX: item.center.x - reach,
+        minY: item.center.y - reach,
+        maxX: item.center.x + reach,
+        maxY: item.center.y + reach,
       },
     })
   }
-  for (const track of board.tracks) {
-    if (!track.net) continue
-    itemNet.set(track.uuid, track.net)
-    const half = track.width / 2
-    const points = track.mid ? [track.start, track.mid, track.end] : [track.start, track.end]
-    conductors.push({
+  return { conductors, placed }
+}
+
+function trackConductors(track: PcbTrack): Conductor[] {
+  if (!track.net) return []
+  const half = track.width / 2
+  const points = track.mid ? [track.start, track.mid, track.end] : [track.start, track.end]
+  return [
+    {
       key: `track:${track.uuid}`,
       net: track.net,
+      zone: false,
       layers: [track.layer],
       anchors: [track.start, track.end],
       reach: half,
@@ -275,15 +281,18 @@ export function computeBoardConnectivity(board: KicadBoard): BoardConnectivity {
           .slice(1)
           .some((end, index) => segmentDistance(point, points[index], end) <= half + slack + 1e-3),
       box: boxOf(points, half),
-    })
-  }
-  for (const via of board.vias) {
-    if (!via.net) continue
-    itemNet.set(via.uuid, via.net)
-    const half = via.size / 2
-    conductors.push({
+    },
+  ]
+}
+
+function viaConductors(via: PcbVia, copper: string[]): Conductor[] {
+  if (!via.net) return []
+  const half = via.size / 2
+  return [
+    {
       key: `via:${via.uuid}`,
       net: via.net,
+      zone: false,
       layers: copper,
       anchors: [via.at],
       reach: 0,
@@ -296,94 +305,201 @@ export function computeBoardConnectivity(board: KicadBoard): BoardConnectivity {
         maxX: via.at.x + half,
         maxY: via.at.y + half,
       },
+    },
+  ]
+}
+
+function zoneConductors(zone: PcbZone): Conductor[] {
+  if (!zone.net) return []
+  const conductors: Conductor[] = []
+  zone.filled.forEach((island, index) => {
+    if (island.points.length < 3) return
+    const inside = polygonIndex(island.points)
+    conductors.push({
+      key: `zone:${zone.uuid}:${index}`,
+      net: zone.net,
+      zone: true,
+      layers: [island.layer],
+      anchors: [],
+      reach: 0,
+      contains: (point) => inside(point),
+      box: boxOf(island.points, 0),
     })
+  })
+  return conductors
+}
+
+export function computeBoardConnectivity(
+  board: KicadBoard,
+  cache: BoardConnectivityCache = createBoardConnectivityCache(),
+): BoardConnectivity {
+  const copper = copperLayers(board)
+  const copperKey = copper.join(',')
+  if (cache.copper !== copperKey) {
+    cache.copper = copperKey
+    cache.parts = new WeakMap()
+  }
+  const part = <T extends object>(
+    model: T,
+    build: (model: T) => { conductors: Conductor[]; placed?: PlacedPad[] },
+  ) => {
+    let found = cache.parts.get(model)
+    if (!found) {
+      found = build(model)
+      cache.parts.set(model, found)
+    }
+    return found
+  }
+  const pads: PlacedPad[] = []
+  const conductors: Conductor[] = []
+  const itemNet = new Map<string, string>()
+
+  for (const footprint of board.footprints) {
+    const built = part(footprint, (model) => padConductors(model, copper))
+    for (const placed of built.placed ?? []) {
+      pads.push(placed)
+      if (placed.pad.net) itemNet.set(`${footprint.uuid}:${placed.pad.number}`, placed.pad.net)
+    }
+    for (const conductor of built.conductors) conductors.push(conductor)
+  }
+  for (const track of board.tracks) {
+    if (track.net) itemNet.set(track.uuid, track.net)
+    for (const conductor of part(track, (model) => ({ conductors: trackConductors(model) }))
+      .conductors)
+      conductors.push(conductor)
+  }
+  for (const via of board.vias) {
+    if (via.net) itemNet.set(via.uuid, via.net)
+    for (const conductor of part(via, (model) => ({ conductors: viaConductors(model, copper) }))
+      .conductors)
+      conductors.push(conductor)
   }
   for (const zone of board.zones) {
-    if (!zone.net) continue
-    itemNet.set(zone.uuid, zone.net)
-    zone.filled.forEach((island, index) => {
-      if (island.points.length < 3) return
-      const inside = polygonIndex(island.points)
-      conductors.push({
-        key: `zone:${zone.uuid}:${index}`,
-        net: zone.net,
-        layers: [island.layer],
-        anchors: [],
-        reach: 0,
-        contains: (point) => inside(point),
-        box: boxOf(island.points, 0),
-      })
-    })
+    if (zone.net) itemNet.set(zone.uuid, zone.net)
+    for (const conductor of part(zone, (model) => ({ conductors: zoneConductors(model) }))
+      .conductors)
+      conductors.push(conductor)
   }
 
-  // Spatial index per layer so large boards stay fast.
-  const grid = new Map<string, Conductor[]>()
-  const cellKey = (layer: string, cx: number, cy: number): string => `${layer}|${cx}|${cy}`
-  for (const conductor of conductors) {
+  // Spatial index per layer so large boards stay fast. Numeric keys: layer, cell x, cell y.
+  const layerIds = new Map<string, number>()
+  const layerId = (layer: string): number => {
+    let id = layerIds.get(layer)
+    if (id === undefined) {
+      id = layerIds.size
+      layerIds.set(layer, id)
+    }
+    return id
+  }
+  const cellKey = (layer: number, cx: number, cy: number): number =>
+    (layer * 65536 + (cx + 32768)) * 65536 + (cy + 32768)
+  const grid = new Map<number, number[]>()
+  conductors.forEach((conductor, index) => {
+    const x0 = Math.floor(conductor.box.minX / CELL)
+    const x1 = Math.floor(conductor.box.maxX / CELL)
+    const y0 = Math.floor(conductor.box.minY / CELL)
+    const y1 = Math.floor(conductor.box.maxY / CELL)
     for (const layer of conductor.layers) {
-      for (
-        let cx = Math.floor(conductor.box.minX / CELL);
-        cx <= Math.floor(conductor.box.maxX / CELL);
-        cx += 1
-      ) {
-        for (
-          let cy = Math.floor(conductor.box.minY / CELL);
-          cy <= Math.floor(conductor.box.maxY / CELL);
-          cy += 1
-        ) {
-          const key = cellKey(layer, cx, cy)
+      const id = layerId(layer)
+      for (let cx = x0; cx <= x1; cx += 1) {
+        for (let cy = y0; cy <= y1; cy += 1) {
+          const key = cellKey(id, cx, cy)
           const bucket = grid.get(key)
-          if (bucket) bucket.push(conductor)
-          else grid.set(key, [conductor])
+          if (bucket) bucket.push(index)
+          else grid.set(key, [index])
         }
       }
     }
+  })
+  const bucketAt = (layer: string, point: Point): number[] | undefined => {
+    const id = layerIds.get(layer)
+    return id === undefined
+      ? undefined
+      : grid.get(cellKey(id, Math.floor(point.x / CELL), Math.floor(point.y / CELL)))
   }
 
-  const sets = new UnionFind()
-  for (const conductor of conductors) {
-    sets.find(conductor.key)
+  const parent = new Int32Array(conductors.length)
+  for (let index = 0; index < parent.length; index += 1) parent[index] = index
+  const find = (index: number): number => {
+    let root = index
+    while (parent[root] !== root) root = parent[root]
+    while (parent[index] !== root) {
+      const next = parent[index]
+      parent[index] = root
+      index = next
+    }
+    return root
+  }
+  const union = (a: number, b: number): void => {
+    const ra = find(a)
+    const rb = find(b)
+    if (ra !== rb) parent[ra] = rb
+  }
+  const zones = conductors.filter((conductor) => conductor.zone)
+  if (
+    zones.length !== cache.zones.length ||
+    zones.some((zone, index) => zone !== cache.zones[index])
+  ) {
+    cache.zones = zones
+    cache.zoneHits = new WeakMap()
+  }
+  const zoneIndex = new Map<Conductor, number>()
+  conductors.forEach((conductor, index) => {
+    if (conductor.zone) zoneIndex.set(conductor, index)
+  })
+  /** Zone fills of the same net that the conductor's anchors or edge points lie in. */
+  const zoneHits = (conductor: Conductor): Conductor[] => {
+    let hits = cache.zoneHits.get(conductor)
+    if (hits) return hits
+    const found = new Set<Conductor>()
+    for (const point of [...conductor.anchors, ...(conductor.edge ?? [])]) {
+      for (const layer of conductor.layers) {
+        for (const otherIndex of bucketAt(layer, point) ?? []) {
+          const other = conductors[otherIndex]
+          if (other.zone && other.net === conductor.net && other.contains(point, 0))
+            found.add(other)
+        }
+      }
+    }
+    hits = [...found]
+    cache.zoneHits.set(conductor, hits)
+    return hits
+  }
+  const firstWithKey = new Map<string, number>()
+  conductors.forEach((conductor, index) => {
+    const first = firstWithKey.get(conductor.key)
+    if (first === undefined) firstWithKey.set(conductor.key, index)
+    else union(index, first)
+  })
+  conductors.forEach((conductor, index) => {
+    if (conductor.zone) return
     for (const anchor of conductor.anchors) {
       for (const layer of conductor.layers) {
-        const bucket = grid.get(
-          cellKey(layer, Math.floor(anchor.x / CELL), Math.floor(anchor.y / CELL)),
-        )
-        for (const other of bucket ?? []) {
-          if (other === conductor || other.net !== conductor.net) continue
-          if (other.contains(anchor, other.key.startsWith('zone:') ? 0 : conductor.reach)) {
-            sets.union(conductor.key, other.key)
-          }
+        for (const otherIndex of bucketAt(layer, anchor) ?? []) {
+          const other = conductors[otherIndex]
+          if (otherIndex === index || other.zone || other.net !== conductor.net) continue
+          if (other.contains(anchor, conductor.reach)) union(index, otherIndex)
         }
       }
     }
-    for (const point of conductor.edge ?? []) {
-      for (const layer of conductor.layers) {
-        const bucket = grid.get(
-          cellKey(layer, Math.floor(point.x / CELL), Math.floor(point.y / CELL)),
-        )
-        for (const other of bucket ?? []) {
-          if (
-            other.key.startsWith('zone:') &&
-            other.net === conductor.net &&
-            other.contains(point, 0)
-          ) {
-            sets.union(conductor.key, other.key)
-          }
-        }
-      }
-    }
-  }
+    for (const zone of zoneHits(conductor)) union(index, zoneIndex.get(zone)!)
+  })
 
   // Ratsnest: per net, join pad clusters by nearest pads (Prim's algorithm on clusters).
-  const byNet = new Map<string, Map<string, PlacedPad[]>>()
-  for (const conductor of conductors) {
+  const byNet = new Map<string, Map<number, PlacedPad[]>>()
+  conductors.forEach((conductor, index) => {
     const placed = conductor.placed
-    if (!placed) continue
-    const clusters = byNet.get(conductor.net) ?? new Map<string, PlacedPad[]>()
-    const root = sets.find(conductor.key)
-    clusters.set(root, [...(clusters.get(root) ?? []), placed])
-    byNet.set(conductor.net, clusters)
-  }
+    if (!placed) return
+    let clusters = byNet.get(conductor.net)
+    if (!clusters) {
+      clusters = new Map()
+      byNet.set(conductor.net, clusters)
+    }
+    const root = find(index)
+    const cluster = clusters.get(root)
+    if (cluster) cluster.push(placed)
+    else clusters.set(root, [placed])
+  })
   const ratsnest: RatsnestLine[] = []
   for (const [net, clusters] of byNet) {
     const groups = [...clusters.values()]

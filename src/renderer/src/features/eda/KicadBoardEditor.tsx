@@ -7,11 +7,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ErcViolation, BoardUpdateSummary } from '@shared/ipc/eda'
 import {
   boardBounds,
+  IncrementalBoardParser,
   parseKicadBoard,
   type KicadBoard,
   type PcbFootprint,
 } from '@shared/eda/kicad-pcb'
-import { computeBoardConnectivity } from '@shared/eda/kicad-pcb-connectivity'
+import {
+  computeBoardConnectivity,
+  createBoardConnectivityCache,
+  type BoardConnectivityCache,
+} from '@shared/eda/kicad-pcb-connectivity'
 import { PCB_COLORS, renderBoard, type BoardDrawnItem } from '@shared/eda/kicad-pcb-render'
 import { diffBoards } from '@shared/eda/kicad-schematic-diff'
 import type { Point } from '@shared/eda/kicad-schematic'
@@ -55,16 +60,42 @@ interface ParsedBoard {
   connectivity: ReturnType<typeof computeBoardConnectivity>
 }
 
-function parse(text: string): ParsedBoard | { error: string } {
+/**
+ * Reads the board for display. With a `reader` (the editor's own) an edit re-reads, redraws
+ * and reconnects only the items it changed; without one (the review baseline) it is a full
+ * read.
+ */
+interface BoardReader {
+  parser: IncrementalBoardParser
+  drawings: WeakMap<object, BoardDrawnItem>
+  connectivity: BoardConnectivityCache
+  /** The last result, returned again for the same text (a second render of one snapshot). */
+  last: { board: KicadBoard; parsed: ParsedBoard } | null
+}
+
+function createBoardReader(): BoardReader {
+  return {
+    parser: new IncrementalBoardParser(),
+    drawings: new WeakMap(),
+    connectivity: createBoardConnectivityCache(),
+    last: null,
+  }
+}
+
+function parse(text: string, reader?: BoardReader): ParsedBoard | { error: string } {
   try {
-    const board = parseKicadBoard(text)
-    const items = renderBoard(board)
-    return {
+    const board = reader ? reader.parser.parse(text) : parseKicadBoard(text)
+    if (reader?.last?.board === board) return reader.last.parsed
+    const items = renderBoard(board, reader?.drawings)
+    const connectivity = computeBoardConnectivity(board, reader?.connectivity)
+    const parsed: ParsedBoard = {
       board,
       items,
       byUuid: new Map(items.map((item) => [item.uuid, item])),
-      connectivity: computeBoardConnectivity(board),
+      connectivity,
     }
+    if (reader) reader.last = { board, parsed }
+    return parsed
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) }
   }
@@ -153,7 +184,12 @@ export function KicadBoardEditor({
   const canvasRef = useRef<HTMLDivElement>(null)
   const rootRef = useRef<HTMLDivElement>(null)
 
-  const parsed = useMemo(() => (snapshot ? parse(snapshot.text) : null), [snapshot?.text])
+  const readerRef = useRef<BoardReader | null>(null)
+  readerRef.current ??= createBoardReader()
+  const parsed = useMemo(
+    () => (snapshot ? parse(snapshot.text, readerRef.current ?? undefined) : null),
+    [snapshot?.text],
+  )
   const model = parsed && 'board' in parsed ? parsed : null
 
   const routing = useBoardRouting({

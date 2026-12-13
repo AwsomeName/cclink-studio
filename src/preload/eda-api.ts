@@ -11,8 +11,10 @@ import { invokeIpcContract } from './ipc-contract-client'
 export const edaApi: EdaApiContract = {
   openDocument: (path) => invokeIpcContract(edaIpc.openDocument, path),
   editDocument: (request) => invokeIpcContract(edaIpc.editDocument, request),
-  undoDocument: (path) => invokeIpcContract(edaIpc.undoDocument, path),
-  redoDocument: (path) => invokeIpcContract(edaIpc.redoDocument, path),
+  undoDocument: (path, revision) =>
+    invokeIpcContract(edaIpc.undoDocument, path, ...(revision === undefined ? [] : [revision])),
+  redoDocument: (path, revision) =>
+    invokeIpcContract(edaIpc.redoDocument, path, ...(revision === undefined ? [] : [revision])),
   saveDocument: (path, force) => invokeIpcContract(edaIpc.saveDocument, path, force),
   reloadDocument: (path) => invokeIpcContract(edaIpc.reloadDocument, path),
   reviewDocument: (path, action) => invokeIpcContract(edaIpc.reviewDocument, path, action),

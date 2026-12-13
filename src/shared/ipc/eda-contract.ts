@@ -20,14 +20,25 @@ const pathAndFlag = <Result>(definition: {
     return ipcArgs(fsPathSchema.parse(args[0]), z.boolean().parse(args[1]))
   })
 
+const pathAndKnownRevision = <Result>(definition: {
+  channel: string
+  args?: [string, number?]
+  result?: Result
+}) =>
+  bindIpcParser(definition, (args) => {
+    if (args.length < 1 || args.length > 2)
+      throw new Error(`IPC ${definition.channel} 需要 1 到 2 个参数`)
+    return ipcArgs(fsPathSchema.parse(args[0]), z.number().int().min(0).optional().parse(args[1]))
+  })
+
 export const edaIpcContracts = {
   openDocument: pathOnly(edaIpc.openDocument),
   editDocument: bindIpcParser(edaIpc.editDocument, (args) => {
     if (args.length !== 1) throw new Error('IPC eda:editDocument 需要 1 个参数')
     return ipcArgs(kicadEditRequestSchema.parse(args[0]))
   }),
-  undoDocument: pathOnly(edaIpc.undoDocument),
-  redoDocument: pathOnly(edaIpc.redoDocument),
+  undoDocument: pathAndKnownRevision(edaIpc.undoDocument),
+  redoDocument: pathAndKnownRevision(edaIpc.redoDocument),
   saveDocument: pathAndFlag(edaIpc.saveDocument),
   reloadDocument: pathOnly(edaIpc.reloadDocument),
   reviewDocument: bindIpcParser(edaIpc.reviewDocument, (args) => {

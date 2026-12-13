@@ -57,6 +57,13 @@ export interface KicadDocumentSnapshot {
   /** The file changed on disk while there were unsaved edits here. */
   externalChange: boolean
   lastSave: { at: number; validation: 'kicad' | 'unchecked'; kicadVersion?: string } | null
+  /**
+   * Set (with `text` empty) when the view said it holds `baseRevision`: the current text is
+   * that text with [start, end) replaced by `text`. See `kicad-snapshot-patch.ts`.
+   */
+  textPatch?: { baseRevision: number; start: number; end: number; text: string }
+  /** The review baseline is the one the view already holds; its text is left out. */
+  reviewUnchanged?: boolean
 }
 
 export type KicadSaveResult =
@@ -96,13 +103,19 @@ export interface KicadEditRequest {
   /** Revision the edit was made against; stale edits are rejected. */
   revision: number
   ops: KicadRequestOp[]
+  /**
+   * The view holds `revision`: answer with a patch against it (`textPatch`) instead of the
+   * whole text. Only views that apply patches (`expandSnapshot`) set it.
+   */
+  patch?: boolean
 }
 
 export interface EdaApiContract {
   openDocument: (path: string) => Promise<KicadDocumentSnapshot>
   editDocument: (request: KicadEditRequest) => Promise<KicadDocumentSnapshot>
-  undoDocument: (path: string) => Promise<KicadDocumentSnapshot>
-  redoDocument: (path: string) => Promise<KicadDocumentSnapshot>
+  /** `revision`: the revision the view holds, so the answer can be a patch. */
+  undoDocument: (path: string, revision?: number) => Promise<KicadDocumentSnapshot>
+  redoDocument: (path: string, revision?: number) => Promise<KicadDocumentSnapshot>
   saveDocument: (path: string, force: boolean) => Promise<KicadSaveResult>
   /** Drops unsaved edits and loads the file from disk. */
   reloadDocument: (path: string) => Promise<KicadDocumentSnapshot>
@@ -140,8 +153,8 @@ export interface EdaApiContract {
 export const edaIpc = {
   openDocument: defineIpcCall<[string], KicadDocumentSnapshot>('eda:openDocument'),
   editDocument: defineIpcCall<[KicadEditRequest], KicadDocumentSnapshot>('eda:editDocument'),
-  undoDocument: defineIpcCall<[string], KicadDocumentSnapshot>('eda:undoDocument'),
-  redoDocument: defineIpcCall<[string], KicadDocumentSnapshot>('eda:redoDocument'),
+  undoDocument: defineIpcCall<[string, number?], KicadDocumentSnapshot>('eda:undoDocument'),
+  redoDocument: defineIpcCall<[string, number?], KicadDocumentSnapshot>('eda:redoDocument'),
   saveDocument: defineIpcCall<[string, boolean], KicadSaveResult>('eda:saveDocument'),
   reloadDocument: defineIpcCall<[string], KicadDocumentSnapshot>('eda:reloadDocument'),
   reviewDocument: defineIpcCall<[string, 'accept' | 'revert'], KicadDocumentSnapshot>(

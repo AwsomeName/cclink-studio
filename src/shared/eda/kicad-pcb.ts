@@ -6,7 +6,20 @@
  * does. Pad and footprint text angles are stored absolute in the file. Nets are read in both
  * file styles: KiCad 10 `(net "GND")` and the older `(net 3 "GND")` with a net table.
  */
-import { flag, list, lists, num, parseSexpr, str, type SList } from './sexpr'
+import {
+  commonPrefixLength,
+  commonSuffixLength,
+  flag,
+  list,
+  lists,
+  num,
+  parseSexpr,
+  parseSexprItems,
+  shiftNode,
+  str,
+  type SList,
+  type SNode,
+} from './sexpr'
 import type { Point } from './kicad-schematic'
 
 export interface PcbLayer {
@@ -253,11 +266,96 @@ function parseFootprint(node: SList): PcbFootprint {
   }
 }
 
-export function parseKicadBoard(text: string): KicadBoard {
-  const root = parseSexpr(text)
+type BoardEntity =
+  | { kind: 'footprint'; value: PcbFootprint }
+  | { kind: 'track'; value: PcbTrack }
+  | { kind: 'via'; value: PcbVia }
+  | { kind: 'zone'; value: PcbZone }
+  | { kind: 'graphic'; value: PcbGraphic }
+  | { kind: 'other' }
+
+const KNOWN_HEADS = new Set([
+  'version',
+  'generator',
+  'generator_version',
+  'general',
+  'paper',
+  'title_block',
+  'layers',
+  'setup',
+  'property',
+  'net',
+  'embedded_fonts',
+  'embedded_files',
+  'group',
+  'generated',
+])
+
+/** The model of one top-level item of the board. */
+function boardEntity(node: SList): BoardEntity {
+  switch (node.head) {
+    case 'footprint':
+    case 'module':
+      return { kind: 'footprint', value: parseFootprint(node) }
+    case 'segment':
+    case 'arc':
+      return {
+        kind: 'track',
+        value: {
+          uuid: str(list(node, 'uuid'), 1) || str(list(node, 'tstamp'), 1),
+          kind: node.head === 'arc' ? 'arc' : 'segment',
+          start: xy(list(node, 'start')),
+          ...(node.head === 'arc' ? { mid: xy(list(node, 'mid')) } : {}),
+          end: xy(list(node, 'end')),
+          width: num(list(node, 'width'), 1, 0.25),
+          layer: str(list(node, 'layer'), 1),
+          net: netName(list(node, 'net')),
+          node,
+        },
+      }
+    case 'via':
+      return {
+        kind: 'via',
+        value: {
+          uuid: str(list(node, 'uuid'), 1) || str(list(node, 'tstamp'), 1),
+          at: xy(list(node, 'at')),
+          size: num(list(node, 'size'), 1, 0.6),
+          drill: num(list(node, 'drill'), 1, 0.3),
+          layers: stringList(list(node, 'layers')),
+          net: netName(list(node, 'net')),
+          node,
+        },
+      }
+    case 'zone': {
+      const layer = str(list(node, 'layer'), 1)
+      return {
+        kind: 'zone',
+        value: {
+          uuid: str(list(node, 'uuid'), 1) || str(list(node, 'tstamp'), 1),
+          net: netName(list(node, 'net')) || str(list(node, 'net_name'), 1),
+          layers: layer ? [layer] : stringList(list(node, 'layers')),
+          outline: lists(list(list(node, 'polygon'), 'pts') ?? node, 'xy').map(xy),
+          filled: lists(node, 'filled_polygon').map((polygon) => ({
+            layer: str(list(polygon, 'layer'), 1) || layer,
+            points: lists(list(polygon, 'pts') ?? polygon, 'xy').map(xy),
+          })),
+          node,
+        },
+      }
+    }
+    default: {
+      const graphic = node.head.startsWith('gr_') ? parseGraphic(node) : null
+      return graphic ? { kind: 'graphic', value: graphic } : { kind: 'other' }
+    }
+  }
+}
+
+/** Builds the board from its tree; `entityOf` may hand back models kept from an earlier read. */
+function assembleBoard(root: SList, entityOf: (node: SList) => BoardEntity): KicadBoard {
   if (root.head !== 'kicad_pcb') throw new Error('不是 KiCad 电路板文件（缺少 kicad_pcb）')
+  const declaredNets = lists(root, 'net')
   netTable = new Map(
-    lists(root, 'net').map((declared) => [str(declared, 1), str(declared, 2)] as [string, string]),
+    declaredNets.map((declared) => [str(declared, 1), str(declared, 2)] as [string, string]),
   )
   // Layer entries look like `(0 "F.Cu" signal "top_layer")`.
   const layers: PcbLayer[] = (list(root, 'layers')?.items ?? []).flatMap((item) =>
@@ -281,94 +379,162 @@ export function parseKicadBoard(text: string): KicadBoard {
     zones: [],
     graphics: [],
     nets: [],
-    namedNets: !lists(root, 'net').length,
+    namedNets: !declaredNets.length,
     unsupported: [],
     root,
   }
   const nets = new Set<string>()
-  for (const declared of lists(root, 'net')) {
+  for (const declared of declaredNets) {
     const name = netName(declared)
     if (name) nets.add(name)
   }
-  const known = new Set([
-    'version',
-    'generator',
-    'generator_version',
-    'general',
-    'paper',
-    'title_block',
-    'layers',
-    'setup',
-    'property',
-    'net',
-    'embedded_fonts',
-    'embedded_files',
-    'group',
-    'generated',
-  ])
-  for (const node of lists(root)) {
-    switch (node.head) {
+  for (const item of root.items) {
+    if (item.kind !== 'list') continue
+    const entity = entityOf(item)
+    switch (entity.kind) {
       case 'footprint':
-      case 'module': {
-        const footprint = parseFootprint(node)
-        footprint.pads.forEach((pad) => pad.net && nets.add(pad.net))
-        board.footprints.push(footprint)
+        for (const pad of entity.value.pads) if (pad.net) nets.add(pad.net)
+        board.footprints.push(entity.value)
         break
-      }
-      case 'segment':
-      case 'arc': {
-        const track: PcbTrack = {
-          uuid: str(list(node, 'uuid'), 1) || str(list(node, 'tstamp'), 1),
-          kind: node.head === 'arc' ? 'arc' : 'segment',
-          start: xy(list(node, 'start')),
-          ...(node.head === 'arc' ? { mid: xy(list(node, 'mid')) } : {}),
-          end: xy(list(node, 'end')),
-          width: num(list(node, 'width'), 1, 0.25),
-          layer: str(list(node, 'layer'), 1),
-          net: netName(list(node, 'net')),
-          node,
-        }
-        if (track.net) nets.add(track.net)
-        board.tracks.push(track)
+      case 'track':
+        if (entity.value.net) nets.add(entity.value.net)
+        board.tracks.push(entity.value)
         break
-      }
       case 'via':
-        board.vias.push({
-          uuid: str(list(node, 'uuid'), 1) || str(list(node, 'tstamp'), 1),
-          at: xy(list(node, 'at')),
-          size: num(list(node, 'size'), 1, 0.6),
-          drill: num(list(node, 'drill'), 1, 0.3),
-          layers: stringList(list(node, 'layers')),
-          net: netName(list(node, 'net')),
-          node,
-        })
+        board.vias.push(entity.value)
         break
-      case 'zone': {
-        const layer = str(list(node, 'layer'), 1)
-        board.zones.push({
-          uuid: str(list(node, 'uuid'), 1) || str(list(node, 'tstamp'), 1),
-          net: netName(list(node, 'net')) || str(list(node, 'net_name'), 1),
-          layers: layer ? [layer] : stringList(list(node, 'layers')),
-          outline: lists(list(list(node, 'polygon'), 'pts') ?? node, 'xy').map(xy),
-          filled: lists(node, 'filled_polygon').map((polygon) => ({
-            layer: str(list(polygon, 'layer'), 1) || layer,
-            points: lists(list(polygon, 'pts') ?? polygon, 'xy').map(xy),
-          })),
-          node,
-        })
+      case 'zone':
+        board.zones.push(entity.value)
         break
-      }
+      case 'graphic':
+        board.graphics.push(entity.value)
+        break
       default:
-        if (node.head.startsWith('gr_')) {
-          const graphic = parseGraphic(node)
-          if (graphic) board.graphics.push(graphic)
-        } else if (!known.has(node.head) && !board.unsupported.includes(node.head)) {
-          board.unsupported.push(node.head)
+        if (
+          !item.head.startsWith('gr_') &&
+          !KNOWN_HEADS.has(item.head) &&
+          !board.unsupported.includes(item.head)
+        ) {
+          board.unsupported.push(item.head)
         }
     }
   }
   board.nets = [...nets].sort()
   return board
+}
+
+export function parseKicadBoard(text: string): KicadBoard {
+  return assembleBoard(parseSexpr(text), boardEntity)
+}
+
+/**
+ * Re-reads a board after edits by parsing only the top-level items inside the changed range
+ * (found by comparing the old and new text from both ends). Items before it are kept as they
+ * are; items after it are kept with their offsets moved. Their models are kept too, so an edit
+ * to one footprint of a large board costs about that footprint, not the whole file.
+ *
+ * The parser owns the tree it returns: the next `parse` moves offsets of nodes it keeps, so a
+ * board returned earlier only stays valid for the text it was read from until then.
+ */
+export class IncrementalBoardParser {
+  private text = ''
+  private board: KicadBoard | null = null
+  private entities = new WeakMap<SList, BoardEntity>()
+  /** How the last read went, for diagnostics and tests. */
+  lastRead: { mode: 'same' | 'full' | 'partial'; reparsed: number } = { mode: 'full', reparsed: 0 }
+
+  parse(text: string): KicadBoard {
+    if (this.board && text === this.text) {
+      this.lastRead = { mode: 'same', reparsed: 0 }
+      return this.board
+    }
+    const update = this.board ? updateRoot(this.text, this.board.root, text) : null
+    let root: SList
+    if (update) {
+      root = update.root
+      // Older boards resolve `(net 3)` through the net table: a changed table changes models.
+      if (
+        [...update.removed, ...update.added].some(
+          (node) => node.kind === 'list' && node.head === 'net',
+        )
+      )
+        this.entities = new WeakMap()
+      this.lastRead = { mode: 'partial', reparsed: update.added.length }
+    } else {
+      root = parseSexpr(text)
+      this.entities = new WeakMap()
+      this.lastRead = { mode: 'full', reparsed: root.items.length }
+    }
+    const board = assembleBoard(root, (node) => {
+      let entity = this.entities.get(node)
+      if (!entity) {
+        entity = boardEntity(node)
+        this.entities.set(node, entity)
+      }
+      return entity
+    })
+    this.text = text
+    this.board = board
+    return board
+  }
+}
+
+/** A top-level item whose last character cannot merge with text typed right after it. */
+const closed = (node: SNode): boolean => node.kind === 'list' || node.quoted
+
+function updateRoot(
+  oldText: string,
+  oldRoot: SList,
+  text: string,
+): { root: SList; removed: SNode[]; added: SNode[] } | null {
+  const items = oldRoot.items
+  const head = items[0]
+  if (!head || head.kind !== 'atom') return null
+  const prefix = commonPrefixLength(oldText, text)
+  const suffix = commonSuffixLength(oldText, text, Math.min(oldText.length, text.length) - prefix)
+  const changeEnd = oldText.length - suffix
+  const close = oldRoot.end - 1
+  // A change in the root's own head or at its closing parenthesis: read the whole file.
+  if (prefix <= head.end || changeEnd > close) return null
+  const delta = text.length - oldText.length
+  let low = 1
+  while (
+    low < items.length &&
+    (items[low].end < prefix || (items[low].end === prefix && closed(items[low])))
+  )
+    low += 1
+  let high = low
+  while (
+    high < items.length &&
+    !(items[high].start > changeEnd || (items[high].start === changeEnd && closed(items[high])))
+  )
+    high += 1
+  const from = low > 1 ? items[low - 1].end : head.end
+  const to = (high < items.length ? items[high].start : close) + delta
+  let added: SNode[]
+  try {
+    // Parse a copy of just the changed range: atom values are slices of the text they were
+    // read from, and slices of the whole new file would keep every old version of a large
+    // board alive. `(' ' + range).slice(1)` makes V8 flatten the range into its own string.
+    const range = (' ' + text.slice(from, to)).slice(1)
+    added = parseSexprItems(range, 0, range.length, 1)
+    for (const node of added) shiftNode(node, from)
+  } catch {
+    return null
+  }
+  const kept = items.slice(high)
+  if (delta !== 0) for (const node of kept) shiftNode(node, delta)
+  return {
+    root: {
+      kind: 'list',
+      start: oldRoot.start,
+      end: oldRoot.end + delta,
+      items: [...items.slice(0, low), ...added, ...kept],
+      head: oldRoot.head,
+    },
+    removed: items.slice(low, high),
+    added,
+  }
 }
 
 /** Board outline segments on Edge.Cuts, for framing and placement. */

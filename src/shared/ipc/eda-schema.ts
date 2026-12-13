@@ -140,6 +140,7 @@ export const kicadEditRequestSchema = z
     path: fsPathSchema,
     revision: z.number().int().min(0),
     ops: z.array(kicadEditOpSchema).min(1).max(200),
+    patch: z.boolean().optional(),
   })
   .strict()
 

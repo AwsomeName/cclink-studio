@@ -5,7 +5,15 @@
  * KiCad's default PCB theme. Pads draw their copper; drills are cut on top.
  */
 import { footprintToBoard, rotatePoint } from './kicad-pcb-geometry'
-import type { KicadBoard, PcbFootprint, PcbGraphic, PcbPad } from './kicad-pcb'
+import type {
+  KicadBoard,
+  PcbFootprint,
+  PcbGraphic,
+  PcbPad,
+  PcbTrack,
+  PcbVia,
+  PcbZone,
+} from './kicad-pcb'
 import type { Point } from './kicad-schematic'
 
 export const PCB_COLORS: Record<string, string> = {
@@ -164,6 +172,40 @@ function graphicPrimitive(
   }
 }
 
+/**
+ * Everything the primitives paint (pick bounds use the courtyard instead): text is counted
+ * with its full width in any direction, since it may be rotated.
+ */
+export function paintBounds(primitives: BoardLayerPrimitive[]): BoardDrawnItem['bounds'] {
+  const box = boundsOf(primitives)
+  for (const { primitive } of primitives) {
+    if (primitive.kind === 'arc') {
+      // An arc bulges past its three points: count its whole circle.
+      const { start: a, mid: b, end: c } = primitive
+      const d = 2 * (a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y))
+      if (Math.abs(d) < 1e-12) continue
+      const sa = a.x * a.x + a.y * a.y
+      const sb = b.x * b.x + b.y * b.y
+      const sc = c.x * c.x + c.y * c.y
+      const cx = (sa * (b.y - c.y) + sb * (c.y - a.y) + sc * (a.y - b.y)) / d
+      const cy = (sa * (c.x - b.x) + sb * (a.x - c.x) + sc * (b.x - a.x)) / d
+      const r = Math.hypot(a.x - cx, a.y - cy) + primitive.width / 2
+      box.minX = Math.min(box.minX, cx - r)
+      box.minY = Math.min(box.minY, cy - r)
+      box.maxX = Math.max(box.maxX, cx + r)
+      box.maxY = Math.max(box.maxY, cy + r)
+      continue
+    }
+    if (primitive.kind !== 'text') continue
+    const reach = Math.max(primitive.size, primitive.text.length * primitive.size * 0.75)
+    box.minX = Math.min(box.minX, primitive.at.x - reach)
+    box.minY = Math.min(box.minY, primitive.at.y - reach)
+    box.maxX = Math.max(box.maxX, primitive.at.x + reach)
+    box.maxY = Math.max(box.maxY, primitive.at.y + reach)
+  }
+  return box
+}
+
 function boundsOf(primitives: BoardLayerPrimitive[]): BoardDrawnItem['bounds'] {
   let minX = Infinity
   let minY = Infinity
@@ -244,72 +286,98 @@ function renderFootprint(footprint: PcbFootprint): BoardDrawnItem {
   }
 }
 
-export function renderBoard(board: KicadBoard): BoardDrawnItem[] {
+/**
+ * Drawn items of the board. `cache` keeps the drawing of each board item model; with an
+ * `IncrementalBoardParser` the models of unchanged items are kept, so only edited items are
+ * drawn again.
+ */
+export function renderBoard(
+  board: KicadBoard,
+  cache?: WeakMap<object, BoardDrawnItem>,
+): BoardDrawnItem[] {
   const items: BoardDrawnItem[] = []
-  for (const zone of board.zones) {
-    const primitives: BoardLayerPrimitive[] = zone.filled.map((island) => ({
-      layer: island.layer,
-      primitive: { kind: 'polygon', points: island.points, width: 0, fill: true },
-    }))
-    for (const layer of zone.layers) {
-      primitives.push({
-        layer,
-        primitive: {
-          kind: 'line',
-          points: [...zone.outline, zone.outline[0]].filter(Boolean),
-          width: 0.1,
-        },
-      })
+  const add = <T extends object>(model: T, draw: (model: T) => BoardDrawnItem | null): void => {
+    let item = cache?.get(model)
+    if (!item) {
+      const drawn = draw(model)
+      if (!drawn) return
+      item = drawn
+      cache?.set(model, item)
     }
-    items.push({
-      uuid: zone.uuid,
-      kind: 'zone',
-      layer: zone.layers[0] ?? '',
-      primitives,
-      bounds: boundsOf(primitives),
-    })
+    items.push(item)
   }
-  for (const graphic of board.graphics) {
-    const primitive = graphicPrimitive(graphic, (point) => point)
-    if (!primitive) continue
-    const primitives = [{ layer: graphic.layer, primitive }]
-    items.push({
-      uuid: graphic.uuid,
-      kind: 'graphic',
-      layer: graphic.layer,
-      primitives,
-      bounds: boundsOf(primitives),
-    })
-  }
-  for (const track of board.tracks) {
-    const primitive: BoardPrimitive = track.mid
-      ? { kind: 'arc', start: track.start, mid: track.mid, end: track.end, width: track.width }
-      : { kind: 'line', points: [track.start, track.end], width: track.width }
-    const primitives = [{ layer: track.layer, primitive }]
-    items.push({
-      uuid: track.uuid,
-      kind: 'track',
-      layer: track.layer,
-      primitives,
-      bounds: boundsOf(primitives),
-    })
-  }
-  for (const via of board.vias) {
-    const primitives: BoardLayerPrimitive[] = [
-      {
-        layer: 'via',
-        primitive: { kind: 'circle', center: via.at, radius: via.size / 2, width: 0, fill: true },
-      },
-      { layer: 'hole', primitive: { kind: 'hole', center: via.at, radius: via.drill / 2 } },
-    ]
-    items.push({
-      uuid: via.uuid,
-      kind: 'via',
-      layer: 'via',
-      primitives,
-      bounds: boundsOf(primitives),
-    })
-  }
-  for (const footprint of board.footprints) items.push(renderFootprint(footprint))
+  for (const zone of board.zones) add(zone, renderZone)
+  for (const graphic of board.graphics) add(graphic, renderGraphic)
+  for (const track of board.tracks) add(track, renderTrack)
+  for (const via of board.vias) add(via, renderVia)
+  for (const footprint of board.footprints) add(footprint, renderFootprint)
   return items
+}
+
+function renderZone(zone: PcbZone): BoardDrawnItem {
+  const primitives: BoardLayerPrimitive[] = zone.filled.map((island) => ({
+    layer: island.layer,
+    primitive: { kind: 'polygon', points: island.points, width: 0, fill: true },
+  }))
+  for (const layer of zone.layers) {
+    primitives.push({
+      layer,
+      primitive: {
+        kind: 'line',
+        points: [...zone.outline, zone.outline[0]].filter(Boolean),
+        width: 0.1,
+      },
+    })
+  }
+  return {
+    uuid: zone.uuid,
+    kind: 'zone',
+    layer: zone.layers[0] ?? '',
+    primitives,
+    bounds: boundsOf(primitives),
+  }
+}
+
+function renderGraphic(graphic: PcbGraphic): BoardDrawnItem | null {
+  const primitive = graphicPrimitive(graphic, (point) => point)
+  if (!primitive) return null
+  const primitives = [{ layer: graphic.layer, primitive }]
+  return {
+    uuid: graphic.uuid,
+    kind: 'graphic',
+    layer: graphic.layer,
+    primitives,
+    bounds: boundsOf(primitives),
+  }
+}
+
+function renderTrack(track: PcbTrack): BoardDrawnItem {
+  const primitive: BoardPrimitive = track.mid
+    ? { kind: 'arc', start: track.start, mid: track.mid, end: track.end, width: track.width }
+    : { kind: 'line', points: [track.start, track.end], width: track.width }
+  const primitives = [{ layer: track.layer, primitive }]
+  return {
+    uuid: track.uuid,
+    kind: 'track',
+    layer: track.layer,
+    primitives,
+    bounds: boundsOf(primitives),
+  }
+}
+
+function renderVia(via: PcbVia): BoardDrawnItem {
+  const primitives: BoardLayerPrimitive[] = [
+    {
+      layer: 'via',
+      primitive: { kind: 'circle', center: via.at, radius: via.size / 2, width: 0, fill: true },
+    },
+    { layer: 'hole', primitive: { kind: 'hole', center: via.at, radius: via.drill / 2 } },
+  ]
+  return {
+    uuid: via.uuid,
+    kind: 'via',
+    layer: 'via',
+    primitives,
+    bounds: boundsOf(primitives),
+  }
 }
