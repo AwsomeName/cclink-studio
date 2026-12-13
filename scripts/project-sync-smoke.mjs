@@ -169,8 +169,10 @@ try {
   const caseFiles = uploaded.filter((p) => p.includes('/records/company/customer_cases/'))
   assert.equal(caseFiles.length, 1, uploaded.join('\n'))
   assert(!uploaded.some((p) => p.endsWith('.sqlite')), 'no database file uploaded')
-  console.log('PASS Mac A: set up in 项目设置 › 同步 (from the home card); uploaded 3 files + the customer case only')
-  await page.getByRole('button', { name: '返回首页' }).click()
+  console.log(
+    'PASS Mac A: set up in 项目设置 › 同步 (from the home card); uploaded 3 files + the customer case only',
+  )
+  await page.locator('[data-home-tab]').click()
 
   // Mac B: download from 「从 GitHub 下载项目」 and open it.
   const pageB = await B.launch()
@@ -212,7 +214,7 @@ try {
   await pageB.waitForFunction(() =>
     document.querySelector('.project-sync-panel')?.textContent?.includes('上传 1 个'),
   )
-  await pageB.getByRole('button', { name: '返回首页' }).click()
+  await pageB.locator('[data-home-tab]').click()
   await page.locator('section[aria-label="同步"]').getByRole('button', { name: '立即同步' }).click()
   await page.waitForFunction(() =>
     document.querySelector('section[aria-label="同步"]')?.textContent?.includes('收到 1 个文件'),
