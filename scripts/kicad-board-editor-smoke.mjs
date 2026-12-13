@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Real Electron acceptance for the board editor (ADR 0054, MVP-3).
-// Usage: node scripts/kicad-board-editor-smoke.mjs <KiCad demos folder> [--agent]
+// Usage: node scripts/kicad-board-editor-smoke.mjs [KiCad demos folder, default scripts/fixtures/kicad-demos] [--agent]
 // Copies KiCad's pic_programmer demo without its board into a temporary workspace, creates the
 // board in Studio, updates it from the schematic, places parts, saves, and has KiCad check
 // schematic parity. --agent also lets the real default Agent move parts for review.
@@ -18,7 +18,10 @@ process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= '39879'
 const { rootDir, runDir, logFile, rendererOrigin } = createSmokeRuntime(import.meta.url)
 const withAgent = process.argv.includes('--agent')
 const demos = resolve(
-  process.argv.slice(2).find((arg) => !arg.startsWith('--')) ?? process.env.KICAD_DEMOS ?? '',
+  process.argv.slice(2).find((arg) => !arg.startsWith('--')) ??
+    process.env.KICAD_DEMOS ??
+    // KiCad demo projects kept in the repository (see its README).
+    new URL('./fixtures/kicad-demos', import.meta.url).pathname,
 )
 const kicadCli =
   process.env.KICAD_CLI ?? join(homedir(), 'Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli')

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Real Electron acceptance for the KiCad schematic editor (ADR 0054, MVP-1).
-// Usage: node scripts/kicad-schematic-editor-smoke.mjs <KiCad demos folder> [--agent]
+// Usage: node scripts/kicad-schematic-editor-smoke.mjs [KiCad demos folder, default scripts/fixtures/kicad-demos] [--agent]
 // --agent also lets the real default Agent backend (your own login) edit the schematic through
 // schematic_edit and checks the review highlights, then undoes them.
 // The demos folder ships in the KiCad DMG; the script copies pic_programmer to a temporary
@@ -20,7 +20,10 @@ process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= '39877'
 const { rootDir, runDir, logFile, rendererOrigin } = createSmokeRuntime(import.meta.url)
 const withAgent = process.argv.includes('--agent')
 const demos = resolve(
-  process.argv.slice(2).find((arg) => !arg.startsWith('--')) ?? process.env.KICAD_DEMOS ?? '',
+  process.argv.slice(2).find((arg) => !arg.startsWith('--')) ??
+    process.env.KICAD_DEMOS ??
+    // KiCad demo projects kept in the repository (see its README).
+    new URL('./fixtures/kicad-demos', import.meta.url).pathname,
 )
 const kicadCli =
   process.env.KICAD_CLI ?? join(homedir(), 'Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli')

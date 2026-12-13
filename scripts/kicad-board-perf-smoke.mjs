@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Real Electron performance acceptance for the board editor on large boards (ADR 0054).
-// Usage: node scripts/kicad-board-perf-smoke.mjs <KiCad demos folder>
+// Usage: node scripts/kicad-board-perf-smoke.mjs [KiCad demos folder, default scripts/fixtures/kicad-demos]
 // Opens KiCad's largest demo board (jetson-agx-thor-baseboard, ~85 MB) and a mid-size one
 // (video, ~6 MB) in Studio and asserts budgets for: open → first picture, edits → redrawn
 // picture (the first edit builds the main process's board tree; later edits re-read, send and
@@ -9,7 +9,8 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { closeSync, existsSync, openSync } from 'node:fs'
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { brotliDecompressSync } from 'node:zlib'
 import { join, resolve } from 'node:path'
 import { chromium } from 'playwright-core'
 import { createSmokeRuntime } from './smoke-runtime.mjs'
@@ -18,7 +19,10 @@ process.env.CCLINK_STUDIO_SMOKE_RUN_DIR ??= `/tmp/cclink-kicad-board-perf-${Date
 process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= '39881'
 const { rootDir, runDir, logFile, rendererOrigin } = createSmokeRuntime(import.meta.url)
 const demos = resolve(
-  process.argv.slice(2).find((arg) => !arg.startsWith('--')) ?? process.env.KICAD_DEMOS ?? '',
+  process.argv.slice(2).find((arg) => !arg.startsWith('--')) ??
+    process.env.KICAD_DEMOS ??
+    // KiCad demo projects kept in the repository (see its README).
+    new URL('./fixtures/kicad-demos', import.meta.url).pathname,
 )
 
 /**
@@ -38,6 +42,18 @@ const BOARDS = [
 const FRAME_BUDGET = 50
 const IDLE_MS = 9_000
 
+/** Files kept brotli-compressed in the repository (`name.br`) are expanded in the copy. */
+async function expandCompressed(dir) {
+  for (const name of await readdir(dir)) {
+    if (!name.endsWith('.br')) continue
+    await writeFile(
+      join(dir, name.slice(0, -3)),
+      brotliDecompressSync(await readFile(join(dir, name))),
+    )
+    await rm(join(dir, name))
+  }
+}
+
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
 async function waitFor(predicate, label, timeout = 45_000) {
   const end = Date.now() + timeout
@@ -55,6 +71,7 @@ async function measure({ board, open, firstEdit, edit, memoryHint }) {
   const [folder, fileName] = board.split('/')
   const project = join(workspace, folder)
   await cp(join(demos, folder), project, { recursive: true })
+  await expandCompressed(project)
   const boardPath = join(project, fileName)
   const userData = join(runDir, `user-data-${folder}`)
   let child
@@ -281,7 +298,10 @@ async function measure({ board, open, firstEdit, edit, memoryHint }) {
   }
 }
 
-assert(existsSync(join(demos, BOARDS[0].board)), `KiCad demos not found at ${demos}`)
+assert(
+  existsSync(join(demos, BOARDS[0].board)) || existsSync(join(demos, `${BOARDS[0].board}.br`)),
+  `KiCad demos not found at ${demos}`,
+)
 try {
   for (const entry of BOARDS) await measure(entry)
   console.log('KiCad board performance smoke passed')
