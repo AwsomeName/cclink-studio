@@ -299,14 +299,13 @@ export async function resolveKnownRemoteBaseRef(
 }
 
 function hasSharedSecret(path: string, contents: string): boolean {
-  if (containsObviousSecretText(contents)) return true
-  if (!isBriefPath(path)) return false
+  if (!isBriefPath(path)) return containsObviousSecretText(contents)
+  if (containsBriefSecretText(contents)) return true
   try {
     const brief = workspaceBriefSchema.parse(JSON.parse(contents))
     const fields = [brief.summary, ...brief.facts.map(({ label, value }) => label + '=' + value)]
     return fields.some(
-      (field) =>
-        containsObviousSecretText(field) || /[a-z][a-z0-9+.-]*:\/\/[^/\s?#]*@/i.test(field),
+      (field) => containsBriefSecretText(field) || /[a-z][a-z0-9+.-]*:\/\/[^/\s?#]*@/i.test(field),
     )
   } catch {
     return false
@@ -348,13 +347,19 @@ function hasCredentialAssignment(text: string): boolean {
 }
 
 export function containsObviousSecretText(value: string): boolean {
+  return /(?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|passwd|secret|token)\s*[=:]\s*[^\s"']{6,}/i.test(
+    value,
+  )
+}
+
+export function containsBriefSecretText(value: string): boolean {
   return (
     /\b(?:proxy-)?authorization["']?[ \t]*[:=][ \t]*["']?basic[ \t]+[A-Za-z0-9+/]/i.test(value) ||
     Array.from(value.matchAll(/\bBasic[ \t]+([A-Za-z0-9+/]+=*)/gi)).some(([, payload]) =>
       Buffer.from(payload, 'base64').includes(0x3a),
     ) ||
     /\bBearer[ \t]+[A-Za-z0-9._~+/-]+=*/i.test(value) ||
-    /github_pat_[A-Za-z0-9_]{16,}|glpat-[A-Za-z0-9_-]{16,}|npm_[A-Za-z0-9]{16,}|xox[baprs]-[A-Za-z0-9-]{16,}|gh[pousr]_[A-Za-z0-9]{16,}|-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----|sk-[A-Za-z0-9_-]{16,}/.test(
+    /\b(?:github_pat_[A-Za-z0-9_]{16,}|glpat-[A-Za-z0-9_-]{16,}|npm_[A-Za-z0-9]{16,}|xox[baprs]-[A-Za-z0-9-]{16,}|gh[pousr]_[A-Za-z0-9]{16,}|sk-[A-Za-z0-9_-]{16,})|-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----/.test(
       value,
     ) ||
     /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\bAIza[\w-]{35}|\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|\bhf_[A-Za-z0-9]{16,}/.test(

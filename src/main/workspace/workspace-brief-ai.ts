@@ -3,13 +3,80 @@ import { open, readdir, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { workspaceBriefSchema } from '../../shared/workspace-brief'
 import { JOURNAL_FILE_PATTERN, PROJECT_JOURNAL_DIR } from '../../shared/project-journal'
-import { containsObviousSecretText } from '../git/cclink-studio-path-policy'
+import { containsBriefSecretText } from '../git/cclink-studio-path-policy'
 
 function stripUrlCredentials(text: string, truncated = false) {
   // Browsers also accept HTTP(S) addresses without the two leading slashes.
   // When an authority is cut before its @, discard the incomplete fragment.
   if (truncated) text = text.replace(/(?:https?:[\\/]*|\/\/)[^/?#\r\n]*$/i, '')
   return text.replace(/(https?:[\\/]*|\/\/)[^/?#\r\n]*@/gi, '$1')
+}
+
+// Normalize only the inspection copy. Safe evidence keeps its original formatting.
+function inspectionLine(line: string) {
+  return line
+    .replace(/^\s*(?:(?:>\s*|[-*+]\s+|\d+[.)]\s+))+/u, '')
+    .replace(/[*`~]/g, '')
+    .replace(/(^|\W)_+|_+(?=\W|$)/g, '$1')
+    .trim()
+}
+
+function filterAgentEvidence(text: string) {
+  if (text.includes('\0')) return ''
+  const kept: string[] = []
+  let privateKey = false
+  let pendingValue = false
+  let valueFence = ''
+  let yamlIndent: number | null = null
+  let sensitiveTable = false
+  const lines = text.split(/\r\n?|\n/)
+  for (const [index, line] of lines.entries()) {
+    const content = line.replace(/^(?:[ \t]*>[ \t]?)+/, '')
+    const normalized = inspectionLine(content)
+    const fence = /^\s*(`{3,}|~{3,})/.exec(content)?.[1]
+    if (valueFence) {
+      if (content.trim().startsWith(valueFence) && content.trim() === fence) valueFence = ''
+      continue
+    }
+    if (pendingValue && fence) {
+      valueFence = fence
+      pendingValue = false
+      continue
+    }
+    if (/-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----/.test(normalized)) privateKey = true
+    if (privateKey) {
+      if (/-----END (?:[A-Z ]+ )?PRIVATE KEY-----/.test(normalized)) privateKey = false
+      continue
+    }
+    const indent = content.search(/\S/)
+    if (yamlIndent !== null && (indent === -1 || indent > yamlIndent)) continue
+    yamlIndent = null
+    const isContinuation = pendingValue
+    if (normalized) pendingValue = false
+    const emptyKey = normalized.replace(/\s*[|>][-+\d]*(?:\s+#.*)?$/, '')
+    const blockScalar = emptyKey !== normalized && /[:=：]$/.test(emptyKey)
+    if (normalized.includes('|') && !blockScalar) {
+      const cells = normalized.split('|').map((cell) => cell.trim())
+      if (sensitiveTable) continue
+      if (cells.some((cell) => containsBriefSecretText(cell + '=sample'))) {
+        // A credential column makes each data row sensitive. In key/value tables
+        // only the matching row needs to be removed.
+        sensitiveTable = /^[:| -]+$/.test(inspectionLine(lines[index + 1] ?? ''))
+        continue
+      }
+    } else sensitiveTable = false
+    if (!blockScalar && containsBriefSecretText(normalized)) continue
+    const keyOnly = /[:=：]$/.test(emptyKey)
+      ? containsBriefSecretText(emptyKey + 'sample')
+      : !/[:=：]/.test(emptyKey) && containsBriefSecretText(emptyKey + '=sample')
+    if (keyOnly) {
+      if (blockScalar) yamlIndent = indent
+      else pendingValue = true
+      continue
+    }
+    if (!isContinuation && !containsBriefSecretText(line)) kept.push(line)
+  }
+  return kept.join('\n')
 }
 
 async function excerpt(file: string, limit: number) {
@@ -24,7 +91,7 @@ async function excerpt(file: string, limit: number) {
       decoded.slice(0, limit),
       decoded.length > limit || bytesRead === buffer.length,
     )
-    return containsObviousSecretText(text) || text.includes('\0') ? '' : text
+    return filterAgentEvidence(text)
   } finally {
     await handle.close()
   }
@@ -38,7 +105,7 @@ export async function generateBrief(
   const top = entries
     .filter(
       (e) =>
-        !containsObviousSecretText(e.name) &&
+        filterAgentEvidence(e.name) === e.name &&
         stripUrlCredentials(e.name) === e.name &&
         !e.name.startsWith('.') &&
         !['node_modules', 'dist', 'build'].includes(e.name) &&

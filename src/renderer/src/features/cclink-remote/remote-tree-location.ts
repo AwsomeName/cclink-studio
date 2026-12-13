@@ -32,6 +32,7 @@ export async function locateRemoteEntry(
   read: ReadRemoteDirectory,
   onDirectory?: (node: CclinkTreeNode) => void,
 ) {
+  relative = relative.replace(/^(?:\.[/\\])+/, '')
   if (!relative || /^(?:[/\\]|[a-z][\w+.-]*:|\x60|\$ )/i.test(relative)) return null
   const parts = relative.replace(/[/\\]$/, '').split(/[/\\]/)
   if (parts.some((p) => !p || p === '.' || p === '..')) return null

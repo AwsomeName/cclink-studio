@@ -126,6 +126,8 @@ it.each([
   ['Authorization: Basic dXNlcjpwYXNz', true],
   ['Basic dXNlcjpwYXNz', true],
   ['Basic usage', false],
+  ['same-task-retry-running-plan.jpeg', false],
+  ['归档 task-20261213-01234567', false],
   ['AWS_SECRET_ACCESS_KEY=opaque-sample', true],
   ['API Key=opaque-sample', true],
 ] as const)(
@@ -442,15 +444,13 @@ it('scans the selected tip after HEAD changes, including settings and structured
   )
   await git(['add', '-f', settings, workspaceBriefPath])
   const runner = new GitExecutor()
-  expect((await inspectSharedTaskIndexSecrets(runner, root)).sort()).toEqual(
-    [workspaceBriefPath, settings].sort(),
-  )
+  expect((await inspectSharedTaskIndexSecrets(runner, root)).sort()).toEqual([workspaceBriefPath])
   await commit('selected')
   const head = (await git(['rev-parse', 'HEAD'])).stdout.trim()
   await git(['checkout', '--detach', 'HEAD~1'])
   expect(
     (await inspectSharedTaskOutgoingContent(runner, root, null, head)).sensitive.sort(),
-  ).toEqual([workspaceBriefPath, settings].sort())
+  ).toEqual([workspaceBriefPath])
 })
 
 it('treats an unmerged index with valid worktree JSON as invalid and preserves all stages', async () => {
@@ -718,4 +718,48 @@ it('includes side-branch history even when the merge keeps the clean parent tree
     'side',
   ])
   expect(await inspectCclinkStudioOutgoingHistory(new GitExecutor(), root, base)).toContain(copy)
+})
+
+it('retains safe evidence around Markdown, YAML and private key credentials in the final prompt', async () => {
+  const { generateBrief } = await import('./workspace-brief-ai')
+  await writeFile(
+    join(root, 'README.md'),
+    [
+      '保留开头',
+      '**AWS_SECRET_ACCESS_KEY**: fixture-bold',
+      '`api_key`: `fixture-inline`',
+      '> - __password__: fixture-list',
+      '| Name | Token |',
+      '| --- | --- |',
+      '| deploy | fixture-table |',
+      '',
+      '```yaml',
+      'token: |',
+      '  fixture-yaml',
+      '  fixture-continuation',
+      'password:',
+      'fixture-next',
+      '> **AWS_SECRET_ACCESS_KEY**',
+      '> fixture-bare',
+      '| 密钥 | fixture-row |',
+      '| 文档 | 保留表格 |',
+      '正常配置',
+      '```',
+      '-----BEGIN OPENSSH PRIVATE KEY-----',
+      'fixture-pem',
+      '-----END OPENSSH PRIVATE KEY-----',
+      'password:',
+      '```text',
+      'fixture-fenced-first',
+      'fixture-fenced-second',
+      '```',
+      '保留结尾',
+    ].join('\n'),
+  )
+  await generateBrief(root, async (prompt) => {
+    expect(prompt).not.toContain('fixture-')
+    for (const safe of ['保留开头', '正常配置', '保留表格', '保留结尾'])
+      expect(prompt).toContain(safe)
+    return JSON.stringify(input.brief)
+  })
 })

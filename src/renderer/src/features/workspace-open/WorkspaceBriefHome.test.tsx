@@ -249,7 +249,10 @@ it.each([
     const brief = {
       version: 1,
       summary: '项目',
-      facts: [{ id: '1', label: '目录', value: './docs/' }],
+      facts: [
+        { id: '1', label: '目录', value: './docs/' },
+        { id: '2', label: '越界', value: './../docs/' },
+      ],
     }
     const json = JSON.stringify(brief)
     const content = json + ' '.repeat(size - new TextEncoder().encode(json).length)
@@ -260,7 +263,13 @@ it.each([
         getBrief: async () => ({ brief, status: 'saved', resolvedPaths: { './docs/': 'dir' } }),
         onBriefChanged: () => () => {},
       },
-      remote: { readFile: async () => ({ success: true, file: { content, complete: true } }) },
+      remote: {
+        readFile: async () => ({ success: true, file: { content, complete: true } }),
+        listFileTree: async ({ path }: { path: string }) => ({
+          success: true,
+          tree: { path, children: [{ name: 'docs', path: '/w/docs', type: 'directory' }] },
+        }),
+      },
     })
     const el = document.createElement('div')
     const root = createRoot(el)
@@ -272,9 +281,12 @@ it.each([
         const button = el.querySelector<HTMLButtonElement>('.brief-path')!
         await act(async () => button.click())
         expect(revealInFileTree).toHaveBeenCalledWith('/w/docs')
-      } else if (size === 16384)
+      } else if (size === 16384) {
+        expect([...el.querySelectorAll('.brief-path')].map((el) => el.textContent)).toEqual([
+          './docs/',
+        ])
         expect(el.querySelector('.brief-summary')?.textContent).toBe('项目')
-      else expect(el.textContent).toContain('项目说明文件格式有误')
+      } else expect(el.textContent).toContain('项目说明文件格式有误')
     } finally {
       await act(async () => root.unmount())
     }

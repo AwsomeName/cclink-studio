@@ -109,7 +109,7 @@ describe('project sync with real Git (ADR 0026)', { timeout: 60_000 }, () => {
     await write(first, path, JSON.stringify(settings))
     await sync(first)
     const base = await git(remote, ['rev-parse', 'main'])
-    for (const name of ['Bearer fixture-history', 'clean']) {
+    for (const name of ['token=fixture-history', 'clean']) {
       await write(first, path, JSON.stringify({ ...settings, name }))
       await git(first, ['add', '-f', path])
       await git(first, [

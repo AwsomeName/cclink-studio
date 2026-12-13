@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  containsBriefSecretText,
   containsObviousSecretText,
   findForbiddenCclinkStudioPaths,
   updateCclinkStudioExcludeBlock,
@@ -64,6 +65,9 @@ describe('CCLink Studio tracked path policy', () => {
 })
 
 it.each([
+  ['task-20261213-01234567', false],
+  ['same-task-retry-running-plan.jpeg', false],
+  ['key (sk-abcdefghijklmnop)', true],
   ['AWS_SECRET_ACCESS_KEY=opaque-sample', true],
   ['API Key: opaque-sample', true],
   ['"serviceApiKeyProd": "opaque sample"', true],
@@ -92,5 +96,18 @@ it.each([
   ['serviceTokenBlue=opaque-sample', true],
   ['access_token_secondary: opaque-sample', true],
 ] as const)('classifies %s', (text, blocked) => {
+  expect(containsBriefSecretText(text)).toBe(blocked)
+})
+
+it.each([
+  ['归档 task-20261213-01234567', false],
+  ['same-task-retry-running-plan.jpeg', false],
+  ['sk-abcdefghijklmnop', false],
+  ['Bearer fixture-settings', false],
+  ['"password": "abcdef"', false],
+  ['access_token=abcde', false],
+  ['access_token=abcdef', true],
+  ['password=changeme', true],
+] as const)('preserves the legacy task and settings decision for %s', (text, blocked) => {
   expect(containsObviousSecretText(text)).toBe(blocked)
 })

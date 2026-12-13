@@ -186,7 +186,7 @@
 3. **手动管理 Git 的仓库（含 `cclink-studio` 等公开开源仓库与团队仓库）**：
    - **默认仅留本机、不入 Git**：`.cclink-studio/*` 受 Studio 管理的 `.git/info/exclude` 默认排除，不改写仓库 `.gitignore`。用户在任何公开开源仓库写私房说明，`git status` 始终保持干净，**绝不会在常规提交时把个人备注泄露到公开 PR 或远端仓库**。
    - **按需纳入 Git**：若该手动 Git 仓库是用户自己的私有代码仓、希望随代码版本同步，可在编辑态勾选右侧 `纳入 Git`（底层与现有 `workspace-settings.json` 一致：勾选保存时执行 `git add -f -- .cclink-studio/workspace-brief.json`，取消勾选时执行 `git rm --cached` 保留本机文件并恢复本地排除；均不自动替用户 commit 或 push）。
-   - **敏感词与格式提交门禁**：`cclink-studio-path-policy.ts` 将 `.cclink-studio/workspace-brief.json` 纳入与 `workspace-settings.json` 相同的白名单及出站门禁——校验 JSON Schema 合法性并运行 `containsObviousSecretText` 扫描；一旦用户在关键信息里误填了 Token / API Key / 私钥片段并试图通过 Studio Git 提交或同步，门禁直接拦截并指出该文件。
+   - **敏感词与格式提交门禁**：`cclink-studio-path-policy.ts` 将 `.cclink-studio/workspace-brief.json` 纳入与 `workspace-settings.json` 相同的白名单及出站门禁——校验 JSON Schema 合法性并按文件用途扫描凭证（项目说明使用扩展规则，共享任务和项目设置沿用原规则）；一旦用户在关键信息里误填了 Token / API Key / 私钥片段并试图通过 Studio Git 提交或同步，门禁直接拦截并指出该文件。
 
 ---
 
