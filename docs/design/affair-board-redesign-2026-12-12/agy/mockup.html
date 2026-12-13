@@ -863,6 +863,15 @@
     transition: opacity .16s, transform .16s; z-index: 300;
   }
   .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+/* 确认前：方案本身就在确认卡片里 */
+.plan-confirm .plan-ask { font-size: 13px; line-height: 1.7; color: var(--text-primary, #ddd); margin: 10px 0 12px; }
+.plan-confirm .two-col { margin: 0; }
+.plan-confirm .card { background: rgba(255,255,255,0.03); }
+.plan-confirm .plan-steps { font-size: 11.5px; color: var(--text-secondary, #999); margin: 10px 0 4px; }
+.plan-confirm .plan-actions { position: sticky; bottom: -14px; margin: 0 -15px -13px; padding: 10px 15px 12px; background: var(--bg-panel); border-top: 1px solid var(--border-color); box-shadow: 0 -8px 12px rgba(0,0,0,0.35); z-index: 2; }
+.plan-confirm .file-link { color: var(--blue, #4aa3ff); cursor: pointer; text-decoration: underline; }
+@media (max-width: 1500px) { .plan-confirm .two-col { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
@@ -1327,8 +1336,8 @@ function viewScene1() {
       <button class="btn-ghost" onclick="state.editorFile='plan';setScene('8')" data-tip="直接打开 方案.md 与 进度.md 原文件查看或编辑" data-tip-pos="left">打开文件</button>
     </div>
     <div class="board-scroll">
-      <!-- Hero Card with 4-Q and THE ONLY primary confirm button -->
-      <section class="hero-card tone-wait">
+<!-- 确认前：要你确认的东西就在这张卡片里，按钮紧跟在它们下面 -->
+      <section class="hero-card tone-wait plan-confirm">
         <div class="hero-top">
           <span class="pill amber">待你确认方案</span>
           <div class="stepper">
@@ -1337,18 +1346,67 @@ function viewScene1() {
             <span class="st">○ 执行</span><span class="arr">→</span>
             <span class="st">○ 交付</span>
           </div>
-          <span class="hero-meta-right">方案 v1 草稿 · 14:18 由小研写入 方案.md</span>
+          <span class="hero-meta-right">方案 v1 草稿 · 14:18 由小研写入 <a class="file-link" onclick="state.editorFile='plan';setScene('8')">方案.md</a></span>
         </div>
-        ${renderFourQ(
-          { text: '已生成方案 v1，尚未开工', cls: '' },
-          { text: '等待你核对验收清单与授权边界', cls: 'amber' },
-          { text: '等你确认', cls: 'amber' },
-          { text: '尚无产出（确认后按 3 步推进）', cls: 'muted' }
-        )}
-        <div class="hero-actions">
-          <button class="btn-primary" onclick="confirmAndStart()" data-tip="锁存当前方案 v1 与授权边界到本机确认记录，并立即启动第 1 步检索取证">确认方案并开始</button>
+        <div class="plan-ask">
+          <b>小研还没开工，在等你确认下面这份方案。</b>
+          要看的只有两块：<b>验收清单</b>（做到这些才算完成，${reqCount} 项必需）和<b>授权边界</b>（它能读什么、写到哪）。
+          两块都可以直接在这里改，改完再点确认。
+        </div>
+        <div class="two-col">
+          <section class="card">
+            <div class="card-head">
+              <div class="card-title">验收清单 <span class="card-sub">确认后作为完成依据 · 点文字可直接改</span></div>
+              <button class="btn-ghost" onclick="addCheckItem()" data-tip="在 方案.md 的验收清单末尾新增一条可核验条目" data-tip-pos="left">＋ 加一条</button>
+            </div>
+            <div class="check-list">
+              ${state.checklist.map((item, idx) => `
+                <div class="check-row">
+                  <span class="anchor-code" title="写入 方案.md 的行内锚点">${item.id}</span>
+                  <button class="req-toggle ${item.req ? 'req' : 'opt'}" onclick="toggleReq(${idx})" data-tip="点击切换「必需 / 可选」，直接更新 方案.md 对应行">${item.req ? '必需' : '可选'}</button>
+                  <input class="check-input" value="${escapeHtml(item.text)}" onchange="updateCheckText(${idx}, this.value)" aria-label="编辑验收项 ${item.id}" />
+                  <button class="row-del" onclick="removeCheckItem(${idx})" data-tip="从 方案.md 删除此验收项" data-tip-pos="left">✕</button>
+                </div>
+              `).join('')}
+            </div>
+          </section>
+  
+          <section class="card">
+            <div class="card-head">
+              <div class="card-title">授权边界 <span class="card-sub">本机确认后生效</span></div>
+              <span class="pill green" style="font-size:10.5px">只读调研</span>
+            </div>
+            <table class="bound-table">
+              <tr>
+                <th>读取范围</th>
+                <td>
+                  <span class="inline-edit-chip">公开网页上限 <input type="number" min="1" max="50" value="${state.webLimit}" onchange="state.webLimit=this.value;toast('已直接更新 方案.md 网页检索上限为 '+this.value+' 次')" /> 次</span>
+                  ${state.localDirAdded
+                    ? `<span class="inline-edit-chip">本地只读：~/Papers/THCA_队列 <button class="row-del" onclick="state.localDirAdded=false;render();toast('已移除本地只读目录')">✕</button></span>`
+                    : `<button class="btn-ghost" onclick="state.localDirAdded=true;render();toast('已将本地只读目录写入 方案.md，确认后生效')" data-tip="允许 Bot 只读本机指定参考资料目录（写入 方案.md）">＋ 添加本地只读目录</button>`
+                  }
+                </td>
+              </tr>
+              <tr>
+                <th>写入范围</th>
+                <td>仅本事务目录 <code>交办/甲状腺乳头状癌研究/</code>（不改动项目其他文件）</td>
+              </tr>
+              <tr>
+                <th>对外动作</th>
+                <td>禁止（不公开发布、不发外部消息、不改外部账号）</td>
+              </tr>
+              <tr>
+                <th>Bot 权限</th>
+                <td style="color:var(--text-secondary)">小研默认完全访问，范围内自主推进不再逐次弹窗；登录、验证码、付款、公开发布仍由你处理。</td>
+              </tr>
+            </table>
+          </section>
+        </div>
+        <div class="plan-steps">计划步骤（Bot 可在步骤内自主补查，改步骤不用你确认）：① 检索文献与 GDC/GEO 字段 → ② 核查配对可行性与样本量 → ③ 引文核验并交付报告</div>
+        <div class="hero-actions plan-actions">
+          <button class="btn-primary" onclick="confirmAndStart()" data-tip="把上面这份方案 v1（验收清单 + 授权边界）记为已确认，并立即开始第 1 步">确认方案并开始</button>
           <button class="btn-secondary" onclick="focusChat('帮我把研究问题拆得更聚焦，重点看 TCGA-THCA 配对可行性：')" data-tip="把本事务引用带到右栏 Bot 主聊天，让小研帮你重写方案">让小研重拟方案</button>
-          <span class="action-explain">点「确认方案并开始」后立即按下方验收清单（${reqCount} 项必需）与边界开工；开工前可直接在下方修改，无需回到聊天。</span>
+          <span class="action-explain">确认的就是上面这两块，确认后照此开工。</span>
         </div>
       </section>
 
@@ -1363,60 +1421,6 @@ function viewScene1() {
           请围绕“基于生物信息学探讨 XXX 在甲状腺乳头状癌中的表达、临床意义及其与 SII 相关性研究”，完成第一阶段的研究问题设计与资料条件核查。XXX 保持待定。先利用已有报告和公开资料，比较表达差异、临床关联与 SII 关联三个问题的数据需求，推荐主要问题并解释理由，不依据统计显著性选题。请交付研究问题草案、资料核查表、配对可行性判断、样本量估算参数及按影响排列的待确认事项。
         </div>
       </details>
-
-      <!-- Above-the-fold editable Acceptance Checklist & Authorization Boundary -->
-      <div class="two-col">
-        <section class="card">
-          <div class="card-head">
-            <div class="card-title">验收清单 <span class="card-sub">确认后作为完成依据 · 点文字可直接改</span></div>
-            <button class="btn-ghost" onclick="addCheckItem()" data-tip="在 方案.md 的验收清单末尾新增一条可核验条目" data-tip-pos="left">＋ 加一条</button>
-          </div>
-          <div class="check-list">
-            ${state.checklist.map((item, idx) => `
-              <div class="check-row">
-                <span class="anchor-code" title="写入 方案.md 的行内锚点">${item.id}</span>
-                <button class="req-toggle ${item.req ? 'req' : 'opt'}" onclick="toggleReq(${idx})" data-tip="点击切换「必需 / 可选」，直接更新 方案.md 对应行">${item.req ? '必需' : '可选'}</button>
-                <input class="check-input" value="${escapeHtml(item.text)}" onchange="updateCheckText(${idx}, this.value)" aria-label="编辑验收项 ${item.id}" />
-                <button class="row-del" onclick="removeCheckItem(${idx})" data-tip="从 方案.md 删除此验收项" data-tip-pos="left">✕</button>
-              </div>
-            `).join('')}
-          </div>
-          <div style="font-size:11.5px;color:var(--text-secondary)">
-            计划步骤（3 步，执行中 Bot 可在步骤内自主补查）：① 检索文献与 GDC/GEO 字段 → ② 核查配对可行性与样本量 → ③ 引文核验并交付报告
-          </div>
-        </section>
-
-        <section class="card">
-          <div class="card-head">
-            <div class="card-title">授权边界 <span class="card-sub">本机确认后生效</span></div>
-            <span class="pill green" style="font-size:10.5px">只读调研</span>
-          </div>
-          <table class="bound-table">
-            <tr>
-              <th>读取范围</th>
-              <td>
-                <span class="inline-edit-chip">公开网页上限 <input type="number" min="1" max="50" value="${state.webLimit}" onchange="state.webLimit=this.value;toast('已直接更新 方案.md 网页检索上限为 '+this.value+' 次')" /> 次</span>
-                ${state.localDirAdded
-                  ? `<span class="inline-edit-chip">本地只读：~/Papers/THCA_队列 <button class="row-del" onclick="state.localDirAdded=false;render();toast('已移除本地只读目录')">✕</button></span>`
-                  : `<button class="btn-ghost" onclick="state.localDirAdded=true;render();toast('已将本地只读目录写入 方案.md，确认后生效')" data-tip="允许 Bot 只读本机指定参考资料目录（写入 方案.md）">＋ 添加本地只读目录</button>`
-                }
-              </td>
-            </tr>
-            <tr>
-              <th>写入范围</th>
-              <td>仅本事务目录 <code>交办/甲状腺乳头状癌研究/</code>（不改动项目其他文件）</td>
-            </tr>
-            <tr>
-              <th>对外动作</th>
-              <td>禁止（不公开发布、不发外部消息、不改外部账号）</td>
-            </tr>
-            <tr>
-              <th>Bot 权限</th>
-              <td style="color:var(--text-secondary)">小研默认完全访问，范围内自主推进不再逐次弹窗；登录、验证码、付款、公开发布仍由你处理。</td>
-            </tr>
-          </table>
-        </section>
-      </div>
     </div>
   `;
 }
@@ -2346,7 +2350,7 @@ function renderStatusBar() {
 
 function renderDesignNotes() {
   const notes = {
-    '1': '<b>场景 1（确认前）解决的问题：</b>彻底解决现状截图里「确认按钮重复 4 处、用户原话贴 4 遍、真正要批的验收清单藏在滚动条下面、右栏堆 20 行灰字墙」的混乱。原话只在 <code>事务.md</code> 折叠出现 1 次；首屏直接改验收清单和简洁授权边界（按 ADR 0055 去掉逐项授权复杂度）；全窗口只有一个「确认方案并开始」主按钮，右栏只留 2 行摘要跳转。',
+    '1': '<b>场景 1（确认前）解决的问题：</b>以前卡片只说“请核对验收清单和授权边界”，清单本身却在下面、没有入口。现在要你确认的两块（验收清单、授权边界）就放在确认卡片里，能直接改；“确认方案并开始”紧贴在它们下面，滚动时吸附在卡片底部。你确认的就是眼前这份东西。原话只在 <code>事务.md</code> 折叠出现 1 次。',
     '2': '<b>场景 2（执行中）解决的问题：</b>去掉现状里看不懂的复杂图谱与底层内部概念，改成 3～6 步直白步骤清单；每步直接挂真实落盘的证据快照、中间结果文件和最近动静时间，不靠虚构进度文案或计时器猜测进度。',
     '3': '<b>场景 3（等你处理）解决的问题：</b>解决现状里停下后只给一句模糊报错、用户不知道“缺什么、补了会不会重做、还能怎么走”的问题。首屏明确标出卡在第几步、哪 2 项必需验收缺什么证据、已保留哪些成果，并并列给出两个明确选择。',
     '4': '<b>场景 4（已交付）解决的问题：</b>解决现状里“交付后不清楚验收器到底查了什么、只读调研还要不要人工收口”的模糊感。直达成品文件，把验收器的「证明了 / 没证明」如实摊开；只读且无缺口事务自动收尾并标为「已核验，未人工审阅」，不打扰用户。',
