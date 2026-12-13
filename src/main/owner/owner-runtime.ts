@@ -14,7 +14,7 @@ import type { OwnerAgentKind, OwnerWorkPort } from '../../shared/owner/research-
 import { ownerDeskConversation, parseOwnerConversation } from '../../shared/owner/profile'
 import { OWNER_MEMORY_TOOLS } from '../mcp/modules/owner-memory'
 import { workerEditorTools } from '../agent-core/tools/owner-tool-policy'
-import type { Affair } from '../../shared/owner/affair'
+import type { Affair, PlanVersion } from '../../shared/owner/affair'
 import { ownerDirectoryIpc, ownerDirectoryIpcEvents } from '../../shared/ipc/owner-directory'
 import { ownerSourceIpc } from '../../shared/ipc/owner-source'
 import { ownerResearchIpc } from '../../shared/ipc/owner-research'
@@ -255,7 +255,7 @@ export class OwnerRuntime {
       ownerDirectories: {
         save: (a, revision) => call(ownerDirectoryIpc.save, a, revision),
         confirm: (id, revision) => call(ownerDirectoryIpc.confirm, id, revision),
-        amend: (id, revision) => call(ownerDirectoryIpc.amend, id, revision),
+        amend: (id, revision, accept) => call(ownerDirectoryIpc.amend, id, revision, accept),
       },
       ownerSources: {
         list: (...a) => call(ownerSourceIpc.list, ...a),
@@ -400,6 +400,11 @@ export class OwnerRuntime {
   register(guard: TrustedRendererGuard): void {
     const w = this.work
     const r = <T>(fn: () => Promise<T>) => this.ready().then(fn)
+    const current = (id: string) => {
+      const a = this.cache.get(id)
+      if (!a) throw Error('事务不存在')
+      return a
+    }
     registerTrustedIpcContract(ownerRuntimeIpc.snapshot, guard, async () => w.snapshot())
     registerTrustedIpcContract(ownerRuntimeIpc.converse, guard, (_e, id, text, retryId) =>
       r(() => w.converse(id, text, retryId ?? undefined)),
@@ -407,12 +412,13 @@ export class OwnerRuntime {
     registerTrustedIpcContract(ownerRuntimeIpc.research, guard, (_e, id, reassign, partial) =>
       r(() => w.research(id, reassign, partial)),
     )
-    registerTrustedIpcContract(ownerRuntimeIpc.confirmResearch, guard, (_e, id) =>
-      r(async () => {
-        const a = this.cache.get(id)
-        if (!a) throw Error('事务不存在')
-        await w.confirmResearch(a)
-      }),
+    registerTrustedIpcContract(
+      ownerRuntimeIpc.confirmResearch,
+      guard,
+      (_e, id, version?: PlanVersion) =>
+        r(async () => {
+          await w.confirmResearch(current(id), version)
+        }),
     )
     registerTrustedIpcContract(ownerRuntimeIpc.grantSkip, guard, (_e, id, skip) =>
       r(() => w.grantSkip(id, skip)),
@@ -423,11 +429,15 @@ export class OwnerRuntime {
     registerTrustedIpcContract(ownerRuntimeIpc.proposeSources, guard, (_e, id) =>
       r(() => w.proposeSources(id)),
     )
-    registerTrustedIpcContract(ownerRuntimeIpc.withdrawProposal, guard, (_e, id) =>
-      r(() => w.withdrawProposal(id)),
+    registerTrustedIpcContract(
+      ownerRuntimeIpc.withdrawProposal,
+      guard,
+      (_e, id, version?: PlanVersion) => r(() => w.withdrawProposal(id, version)),
     )
-    registerTrustedIpcContract(ownerRuntimeIpc.confirmAmendment, guard, (_e, id) =>
-      r(() => w.confirmAmendment(id)),
+    registerTrustedIpcContract(
+      ownerRuntimeIpc.confirmAmendment,
+      guard,
+      (_e, id, version?: PlanVersion) => r(() => w.confirmAmendment(id, version)),
     )
     registerTrustedIpcContract(ownerRuntimeIpc.deliverPartial, guard, (_e, id) =>
       r(() => w.deliverPartial(id)),

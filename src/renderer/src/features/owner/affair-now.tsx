@@ -1,11 +1,12 @@
-import { DeskRevisionCard } from './desk-revision-card'
+import { useUIStore } from '../../stores/ui-store'
+import { useAgentStore } from '../../stores/agent-store'
 import { useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { Affair } from './affair'
 import { presentationActions, QuickActions } from './owner-quick-actions'
 import { useAffairPresentations } from './use-affair-presentations'
 import { OwnerDocument } from './owner-document'
 import { AffairProcessRecord } from './affair-process-record'
-import { BOARD, useOwnerView, ownerView, tabKey } from './owner-view-store'
+import { useOwnerView, ownerView, tabKey } from './owner-view-store'
 import { AffairHomeBar } from './affair-home-bar'
 import { AffairSlotBar } from './affair-slot-bar'
 import { AffairOwnerBar } from './owner-people'
@@ -14,8 +15,8 @@ import { AffairClaim } from './affair-claim'
 import { activeOwners, useOwnerProfiles } from './owner-profiles-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
-import { OwnerStatusBar, HoldBanner } from './owner-flow'
-import { discussAffair } from './owner-workbench'
+import { HoldBanner } from './owner-flow'
+import { affairTitle, discussAffair, openOwnerDesk, revealCurrentChat } from './owner-workbench'
 import { dispatchNow, subscribeWork, withdrawStep, workSnapshot } from './research-work'
 
 function HeldStep({ a }: { a: Affair }) {
@@ -75,6 +76,10 @@ function ArchivedAffair({ a, signature, label }: { a: Affair; signature: string;
 }
 export function AffairPage({ a, children }: { a: Affair; children: ReactNode }) {
   const p = useAffairPresentations()[a.id]
+  const panelVisible = useUIStore(
+    (s) => s.agentPanelMode !== 'hidden' && s.agentContentMode === 'chat',
+  )
+  const currentDesk = useAgentStore((s) => s.activeConversationId)
   const [notice, setNotice] = useState('')
   const [settingsOpen, setSettingsOpen] = useState(false)
   const page = useRef<HTMLDivElement>(null)
@@ -108,49 +113,50 @@ export function AffairPage({ a, children }: { a: Affair; children: ReactNode }) 
     <>
       <div ref={page} className="own-affair-page">
         <div className="own-owner-bar">
-          <b>{a.title}</b>
+          <b>{affairTitle(a)}</b>
           {a.ownerId && (
             <button onClick={() => void discussAffair(a.id)}>在主聊天中讨论/修订</button>
           )}
         </div>
-        <section className={'own-now tone-' + p.tone} aria-label="现在">
-          <header>
-            <h3>现在</h3>
-            <strong>{p.label}</strong>
-          </header>
-          <ol aria-label="交办阶段" className="own-now-stages">
-            {['起草约定', '确认', '执行', '交付'].map((name, i) => (
-              <li
-                key={name}
-                aria-current={i + 1 === p.stageIndex ? 'step' : undefined}
-                className={i + 1 < p.stageIndex || p.tone === 'done' ? 'complete' : ''}
-              >
-                {name}
-              </li>
-            ))}
-          </ol>
-          <p>
-            <b>{p.blocker === '无' ? '已交付' : p.blocker}</b> · {p.summary}
-          </p>
-          <ul className="own-now-evidence">
-            {[...p.evidence, p.timeHint].map((e, i) => (
-              <li key={i}>{e}</li>
-            ))}
-          </ul>
-          {p.secondaryAction?.kind === 'rejectDesk' ? (
-            <DeskRevisionCard
-              a={a}
-              presentation={p}
-              actions={<QuickActions actions={presentationActions(a, p)} />}
-            />
-          ) : (
-            <QuickActions actions={presentationActions(a, p)} />
+        <section className="own-board-status" aria-label="事务状态">
+          <span>
+            {p.primaryAction.kind === 'confirm' ? '方案 v1 草稿，未生效' : p.label}
+            {a.confirmed && ' · ' + p.stepSummary}
+          </span>
+          {p.blockedOnYou && (a.ownerId || !a.research) && (
+            <a
+              href="#bot-panel"
+              onClick={(e) => {
+                e.preventDefault()
+                if (!a.ownerId) {
+                  revealCurrentChat()
+                  return
+                }
+                void openOwnerDesk(a.ownerId).then(() =>
+                  document.querySelector<HTMLElement>('[data-desk-ask="' + a.id + '"]')?.focus(),
+                )
+              }}
+            >
+              {!panelVisible
+                ? '打开右栏 →'
+                : a.ownerId && currentDesk !== 'owner-desk-' + a.ownerId
+                  ? '在「' + p.ownerName + '」面板处理 · 切换 →'
+                  : ['confirm', 'acceptDesk', 'acceptRevision'].includes(p.primaryAction.kind)
+                    ? '去右栏确认 →'
+                    : '去右栏处理 →'}
+            </a>
           )}
+          {!!a.research &&
+            !p.blockedOnYou &&
+            !['pause', 'resume'].includes(p.primaryAction.kind) && (
+              <QuickActions actions={presentationActions(a, p)} />
+            )}
           {p.tone === 'run' && <HeldStep a={a} />}
         </section>
-        {p.deskRevision && p.secondaryAction?.kind !== 'rejectDesk' && (
-          <DeskRevisionCard a={a} presentation={p} />
-        )}
+        <details className="own-original">
+          <summary>你的原话</summary>
+          <p>{a.goal}</p>
+        </details>
         <AffairOwnerBar a={a} />
         {!a.ownerId && a.directory && (
           <div data-affair-claim>
@@ -178,14 +184,6 @@ export function AffairPage({ a, children }: { a: Affair; children: ReactNode }) 
         {notice && <p role="status">{notice}</p>}
         {children}
       </div>
-      <OwnerStatusBar
-        a={a}
-        presentation={p}
-        openAgreement={() => {
-          useOwnerView.getState().activate(a.id, BOARD)
-          useOwnerView.getState().showSection(a.id, a.research ? 'agreement' : 'excerpt')
-        }}
-      />
     </>
   )
 }

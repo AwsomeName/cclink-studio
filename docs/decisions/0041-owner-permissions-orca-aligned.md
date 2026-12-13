@@ -7,6 +7,7 @@
   - [ADR 0037](./0037-script-remote-elevation-confirmation.md)：“三类不论模式都强制确认，Owner 预授权也不能豁免”，对 Owner 会话改为按本 ADR 的级别处理。
   - 普通会话、短工作、定时任务的规则都不变。
 - 不修订：[`docs/architecture.md`](../architecture.md) 架构宪法第 7 条“特殊卡点由人处理”，它是本 ADR 的硬底线。
+- 修订于 2026-12-13：[ADR 0055](./0055-bot-full-access-unrestricted.md) 取消“完全访问”只在 Studio `auto` 模式、只对执行会话、只在已验证沙箱内生效的限制，并取消 §3 第 4 条。
 - 同组：[ADR 0038](./0038-owner-as-long-lived-responsible.md)、[ADR 0039](./0039-owner-runtime-in-main-process.md)、[ADR 0040](./0040-owner-memory.md)
 
 ## 问题

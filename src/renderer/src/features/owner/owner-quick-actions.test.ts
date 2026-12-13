@@ -72,7 +72,7 @@ describe('what an affair needs from you, answered in place', () => {
     await affairAsk(a, false)!.actions[0].run()
     expect(discuss).toHaveBeenLastCalledWith(a.id)
     await affairAsk(a, false)!.actions[1].run()
-    expect(sendDraft).toHaveBeenLastCalledWith(a.id, '请根据我的要求生成调研约定草稿。')
+    expect(sendDraft).toHaveBeenLastCalledWith(a.id, '请根据我的要求生成方案草稿。')
   })
   it('confirms a drafted agreement in one click', async () => {
     const a = base({
@@ -84,7 +84,7 @@ describe('what an affair needs from you, answered in place', () => {
     })
     const ask = affairAsk(a, false)!
     expect(ask.tone).toBe('red')
-    expect(labels(a)).toEqual(['确认约定并开始', '去主聊天修改'])
+    expect(labels(a)).toEqual(['确认方案并开始', '让 Bot 重拟'])
     calls.length = 0
     await ask.actions[0].run()
     expect(calls).toEqual(['confirmResearch'])

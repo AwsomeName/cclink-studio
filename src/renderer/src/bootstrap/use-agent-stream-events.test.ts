@@ -706,6 +706,16 @@ describe('applyAgentExternalRunToStore', () => {
     text: '比较三款开源核',
   }
 
+  it('records a Bot dispatch without the bulk affair plan', () => {
+    const plan = JSON.stringify({ goal: '比较三款开源核', plan: { notes: 'q'.repeat(200_000) } })
+    applyAgentExternalRunToStore({ ...announced, text: '你是本事务 Owner。\n' + plan })
+    const [message] = useAgentStore.getState().conversations['owner-desk-run'].messages.slice(-1)
+    expect(
+      message.rawText.startsWith('〔Bot 派工〕\n你是本事务 Owner。\n交办目标：比较三款开源核'),
+    ).toBe(true)
+    expect(message.rawText.length).toBeLessThan(1000)
+  })
+
   it('loads a legacy draft into a live external run without replacing its new transcript', async () => {
     const conversationId = 'owner-example-main'
     applyAgentExternalRunToStore({ ...announced, conversationId })

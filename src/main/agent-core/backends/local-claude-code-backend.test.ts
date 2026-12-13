@@ -1648,9 +1648,14 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     }
   })
 
-  it.each([true, false])(
-    'configures worker Bash for sandbox availability %s without treating settings as attestation',
-    async (available) => {
+  it.each([
+    [true, 'edits'],
+    [false, 'edits'],
+    [true, 'full'],
+    [false, 'full'],
+  ] as const)(
+    'configures worker Bash for sandbox availability %s at level %s without treating settings as attestation',
+    async (available, level) => {
       const protectedPaths = [
         '/test/userData',
         '/test/Owner',
@@ -1661,7 +1666,7 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
       const probe = vi.spyOn(commandSandbox, 'claudeSandboxAvailable').mockResolvedValue(available)
       const boundary = vi.spyOn(commandSandbox, 'ownerCommandBoundary').mockResolvedValue({
         ownerId: 'bot',
-        level: 'full',
+        level,
         project: '/test',
         cwd: '/test/work',
         affairId: 'task',
@@ -1678,7 +1683,8 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
           allowedTools: ['mcp__cclink_studio__editor_write'],
         })
         const options = getLastQueryParams().options
-        if (available)
+        // ADR 0055: full access runs Bash unsandboxed, like the user's terminal.
+        if (available && level !== 'full')
           expect(options.sandbox).toMatchObject({
             enabled: true,
             failIfUnavailable: true,
@@ -1698,7 +1704,8 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
         const context = authorizeSdkTool.mock.calls.at(-1)?.[0]?.context
         expect(context).toBeDefined()
         expect(context.ownerVerifiedCommandScope).toBeUndefined()
-        if (!available) expect(context.ownerCommandNeedsConfirmation).toBe(true)
+        if (level === 'full') expect(context.ownerCommandNeedsConfirmation).toBeUndefined()
+        else if (!available) expect(context.ownerCommandNeedsConfirmation).toBe(true)
       } finally {
         probe.mockRestore()
         boundary.mockRestore()

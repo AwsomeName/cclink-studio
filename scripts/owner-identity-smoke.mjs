@@ -94,7 +94,7 @@ try {
   await input.fill(rule)
   await input.press('Enter')
   for (let i = 0; i < 3; i++) await page.getByRole('button', { name: '允许', exact: true }).click()
-  await page.getByRole('button', { name: /找你的事.*待确认规则/ }).click({ timeout: 60000 })
+  await page.locator('[data-desk-asks] .own-desk-habits').waitFor({ timeout: 60000 })
   await page.getByText('想记住的习惯，你确认了才算数', { exact: true }).waitFor({ timeout: 60000 })
   const memories = () =>
     page.evaluate((id) => window.cclinkStudio.ownerMemory.list(id), fixture.owner)

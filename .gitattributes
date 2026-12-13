@@ -51,3 +51,7 @@
 # Environment
 .env.example text
 .env.local text
+
+# KiCad demo projects used by the KiCad smokes: kept byte-for-byte, no text diffs
+scripts/fixtures/kicad-demos/** -text -diff linguist-vendored
+scripts/fixtures/kicad-demos/README.md text diff=markdown -linguist-vendored

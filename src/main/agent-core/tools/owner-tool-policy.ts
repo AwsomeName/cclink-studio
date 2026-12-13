@@ -1,4 +1,8 @@
-import { deskPathAccess, overlapsProtectedOwnerPath } from '../../owner/owner-desk-files'
+import {
+  deskPathAccess,
+  overlapsProtectedOwnerPath,
+  withinDeskRoot,
+} from '../../owner/owner-desk-files'
 import type { OwnerDeskFiles } from '../../owner/owner-identity-context'
 import { OWNER_MEMORY_TOOLS } from '../../mcp/modules/owner-memory'
 import { basename, isAbsolute, relative, resolve, sep } from 'node:path'
@@ -51,11 +55,12 @@ async function commandPlan(
 ): Promise<OwnerToolPlan> {
   // Only unambiguous literal commands qualify for unattended execution. Quoting, shell
   // operators, expansion and directory changes can change how later operands are resolved.
-  if (params.dangerouslyDisableSandbox || params.run_in_background)
+  const full = auth.level === 'full'
+  if (params.run_in_background || (params.dangerouslyDisableSandbox && !full))
     return { deny: 'Bot 命令不能申请取消沙箱或脱离当前运行' }
   const command = params.command
   if (typeof command !== 'string' || !command.trim())
-    return { confirm: externalReason, mayReadExternal: true }
+    return full ? { deny: '命令为空' } : { confirm: externalReason, mayReadExternal: true }
   // Accept whole quoted literal operands (project names often contain spaces). Any other
   // shell syntax stays on the human path; never normalize away a traversal through a link.
   const literals = command.trim().match(/'[^']*'|"[^"]*"|[^ '"\t\r\n]+/gu) ?? []
@@ -82,7 +87,17 @@ async function commandPlan(
   // cannot turn a later protected target into a one-shot grant.
   for (const [index, operand] of [cwd, ...paths.map((word) => resolve(cwd, word))].entries()) {
     const path = await resolveProjectedSymlinkTarget(operand)
-    const access = auth.deskFiles && deskPathAccess(auth.deskFiles, path)
+    const desk = auth.deskFiles
+    let access = desk && deskPathAccess(desk, path)
+    // ADR 0055: for full access only the desk's explicit read/deny roots are protected;
+    // an ordinary path outside the project is not.
+    if (
+      full &&
+      desk &&
+      access === 'deny' &&
+      ![...desk.readRoots, ...desk.deniedRoots].some((root) => withinDeskRoot(root, path))
+    )
+      access = undefined
     if (access === 'deny' || (access === 'read' && !reading)) return { deny: protectedReason }
     if (access === 'read') continue
     if (overlapsProtectedOwnerPath(auth.protected, path, index > 0 && !listing))
@@ -90,6 +105,17 @@ async function commandPlan(
     if (!containsPath(auth.cwd, path) || !auth.writable.some((root) => containsPath(root, path)))
       outside = true
   }
+  // ADR 0055: a full-access Bot runs any command like the user's own terminal. Literal
+  // protected targets were refused above; nothing else asks per command.
+  if (full)
+    return {
+      summary: command.trim().replace(/\s+/g, ' ').slice(0, 120),
+      mayReadExternal: !(
+        simple &&
+        !outside &&
+        ['rm', 'rmdir', 'mkdir', 'touch', 'pwd'].includes(program)
+      ),
+    }
   if (
     process.platform === 'win32' ||
     outside ||
@@ -144,6 +170,11 @@ export async function ownerToolPlan(
       return { deny: '交办目录外的项目子目录请使用绝对路径' }
     return { summary, ...(auth.affairId && root !== auth.cwd ? { editorRoot: root } : {}) }
   }
+  const inProject = targets.every((p) => containsPath(auth.project, p))
+  // ADR 0055: full access writes anywhere in the project without asking. FileService still
+  // enforces the project boundary; writes outside the project keep the one-shot decision.
+  if (auth.level === 'full' && inProject && paths.every((p) => isAbsolute(p)))
+    return { summary, ...(auth.affairId ? { editorRoot: auth.project } : {}) }
   // Outside the agreement, a one-shot user decision can admit project files. FileService
   // continues to enforce the project boundary even after the user approves.
   return {

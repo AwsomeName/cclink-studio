@@ -4,14 +4,7 @@ import type { Affair } from './affair'
 import { rowMeta } from './owner-status'
 import { useAffairPresentations } from './use-affair-presentations'
 import { affairTitle } from './owner-workbench'
-import {
-  affairAsk,
-  openAffair,
-  openReport,
-  presentationActions,
-  QuickActions,
-} from './owner-quick-actions'
-import {} from './affair-home'
+import { openAffair, openReport, presentationActions, QuickActions } from './owner-quick-actions'
 
 // One card per affair on an employee's board (docs/design/owner-im-2026-12-04 §5): its state,
 // what it is stuck on with the buttons that unstick it, the sources it touches, and the files it
@@ -44,8 +37,8 @@ export function AffairCard({
 }) {
   const p = useAffairPresentations()[a.id]
   const badge = affairBadge(p)
-  const tone = quiet && p.blockedOnYou ? 'gray' : badge.tone
-  const ask = affairAsk(a, p)
+  const tone = quiet || p.blockedOnYou ? 'gray' : badge.tone
+
   const scope = p.scope
   const report = !a.directory?.error ? a.directory?.reportFile : undefined
   const meta = rowMeta(p)
@@ -72,13 +65,6 @@ export function AffairCard({
         <b>{affairTitle(a)}</b>
         <span className={'own-badge ' + tone}>{badge.text}</span>
       </div>
-      {ask?.tone === 'red' && (
-        <div className={'own-card-affair-ask' + (quiet ? ' gray' : '')} data-affair-ask>
-          <b>{ask.title}</b>
-          <small>{ask.detail}</small>
-          <QuickActions actions={ask.actions} />
-        </div>
-      )}
       {p.primaryAction.kind === 'resume' && (
         <div className="own-card-affair-ask gray">
           <small>恢复前不会派新工作，也不会动任何文件。</small>

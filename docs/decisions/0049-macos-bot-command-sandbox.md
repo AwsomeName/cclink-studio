@@ -2,6 +2,8 @@
 
 已接受。补充 ADR 0048 的命令边界。
 
+> 2026-12-13（[ADR 0055](./0055-bot-full-access-unrestricted.md)）：“完全访问”级别的 Bot 不再进入本沙箱，命令在用户登录 shell 中运行；其他级别仍按本 ADR。
+
 > 2026-12-10（ADR 0050）：主进程启动的 Codex app-server 不再套凭证沙箱，下段“嵌套沙箱”的前提不再成立；本 ADR 的单层命令沙箱实现保持不变，并自行拒绝 `com.apple.SecurityServer`（该沙箱同时禁网）。
 
 macOS 不允许已由凭证保护沙箱启动的 Codex app-server 再为 command/exec 装载 Seatbelt。Studio 主进程为每次 owner_command 启动独立的 sandbox-exec。Bot 的原生命令工具继续关闭，唯一授权入口沿用 ToolHost 和 AgentToolAuthorizationBroker。

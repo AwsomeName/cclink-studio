@@ -58,3 +58,6 @@ Desktop.ini
 
 # 本地开发辅助目录
 /生产/
+
+# Expanded copy of the compressed KiCad demo board (kept as .br)
+/scripts/fixtures/kicad-demos/jetson-agx-thor-baseboard/jetson-agx-thor-baseboard.kicad_pcb
