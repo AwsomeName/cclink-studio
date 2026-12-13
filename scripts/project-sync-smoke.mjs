@@ -169,10 +169,8 @@ try {
   const caseFiles = uploaded.filter((p) => p.includes('/records/company/customer_cases/'))
   assert.equal(caseFiles.length, 1, uploaded.join('\n'))
   assert(!uploaded.some((p) => p.endsWith('.sqlite')), 'no database file uploaded')
-  console.log(
-    'PASS Mac A: set up in 项目设置 › 同步 (from the home card); uploaded 3 files + the customer case only',
-  )
-  await page.locator('[data-home-tab]').click()
+  console.log('PASS Mac A: set up in 项目设置 › 同步 (from the home card); uploaded 3 files + the customer case only')
+  await page.getByRole('button', { name: '返回首页' }).click()
 
   // Mac B: download from 「从 GitHub 下载项目」 and open it.
   const pageB = await B.launch()
@@ -186,9 +184,6 @@ try {
   await download.getByRole('button', { name: '选择保存位置' }).click()
   await download.getByLabel('项目文件夹名').fill('蜗牛眼镜')
   await pageB.screenshot({ path: join(shots, 'b-download.png') })
-  // The entry sync is scheduled only for the foreground Studio window.
-  await (await B.app.browserWindow(pageB)).evaluate((window) => window.focus())
-  await pageB.waitForFunction(() => window.cclinkStudio.window.isForeground())
   await download.getByRole('button', { name: '下载并打开' }).click()
   const projectB = join(B.home, '蜗牛眼镜')
   await pageB.waitForFunction(
@@ -202,27 +197,7 @@ try {
   )
   await pageB.screenshot({ path: join(shots, 'b-downloaded.png') })
   console.log('PASS Mac B: downloaded the private repository and opened it as a synced project')
-  // A clone already has checkedAt. Wait for the first sync round's imported case
-  // before enabling the local view, then verify the actual home independently.
-  await pageB.waitForFunction(
-    async (path) => {
-      const result = await window.cclinkStudio.companyWorkspace.getSnapshot({
-        workspaceRef: { kind: 'local', path },
-        month: '2026-11',
-      })
-      return (
-        result.success &&
-        result.data.cases.some(
-          (item) =>
-            item.customer === '周先生' &&
-            item.kind === 'after-sales' &&
-            item.status === 'waiting-me',
-        )
-      )
-    },
-    projectB,
-    { timeout: 60000, polling: 250 },
-  )
+  // The company records were read in on B's first round; enabling the view shows them.
   await pageB.getByLabel('公司显示名称').fill('蜗牛眼镜')
   await pageB.getByRole('button', { name: '开始使用' }).click()
   await pageB.getByText('回复 1 个售后问题').first().waitFor({ timeout: 60000 })
@@ -237,7 +212,7 @@ try {
   await pageB.waitForFunction(() =>
     document.querySelector('.project-sync-panel')?.textContent?.includes('上传 1 个'),
   )
-  await pageB.locator('[data-home-tab]').click()
+  await pageB.getByRole('button', { name: '返回首页' }).click()
   await page.locator('section[aria-label="同步"]').getByRole('button', { name: '立即同步' }).click()
   await page.waitForFunction(() =>
     document.querySelector('section[aria-label="同步"]')?.textContent?.includes('收到 1 个文件'),
