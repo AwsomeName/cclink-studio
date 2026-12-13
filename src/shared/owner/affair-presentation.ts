@@ -14,7 +14,7 @@ export interface AffairRuntimeFacts {
   answering?: { questionId: string; queued?: boolean }
   workerLoading?: boolean
   pendingPermissions?: readonly ToolConfirmationRequest[]
-  owner?: Pick<OwnerProfile, 'id' | 'status' | 'name'>
+  owner?: Pick<OwnerProfile, 'id' | 'status' | 'name' | 'doNotDisturb'>
   deletedOwnerName?: string
   ownerBusyElsewhere?: boolean
   homeLocation?: HomeLocation
@@ -51,9 +51,13 @@ type Command =
   | 'recover'
   | 'restart'
   | 'draft'
+  | 'redraft'
+  | 'closeDelivery'
   | 'followUp'
   | 'report'
   | 'export'
+  | 'selectAgentExcerpts'
+  | 'selectLocalExcerpts'
   | 'excerpt'
   | 'stopExcerpt'
   | 'newAffair'
@@ -69,6 +73,9 @@ const action = (kind: Command, label: string, target?: string): PresentationActi
 })
 export type AffairTone = 'error' | 'wait' | 'warn' | 'run' | 'paused' | 'done'
 export interface AffairPresentation {
+  plan?: NonNullable<Affair['research']>['plan']
+  botWorking: boolean
+  lifecycle: 'active' | 'done'
   group: 'wait' | 'active' | 'paused' | 'done'
   tone: AffairTone
   label: string
@@ -81,6 +88,7 @@ export interface AffairPresentation {
   timeHint: string
   stepSummary: string
   activityHint: string
+  notifyOutsideDesk: boolean
   blockedOnYou: boolean
   ownerId: Affair['ownerId']
   ownerName: string
@@ -89,7 +97,12 @@ export interface AffairPresentation {
   unreadDelivery?: { gaps: number }
   /** Absent until an agreement defines its scope. An empty agreement scope is meaningful. */
   scope?: string[]
-  deskRevision?: { current: boolean; rows?: ReturnType<typeof revisedAgreement>['rows'] }
+  deskRevision?: {
+    current: boolean
+    rows?: ReturnType<typeof revisedAgreement>['rows']
+    plan?: ReturnType<typeof revisedAgreement>['plan']
+    writable?: string[]
+  }
 }
 
 type State = Pick<
@@ -134,7 +147,7 @@ function currentSteps(a: Affair) {
 function explicitQuestion(reply: string) {
   // Only an explicit request in the latest answer. A question quoted in an example or a
   // failed plan appended by the runtime must not switch the recommended action.
-  if (reply.includes('附带的约定草案没有生效')) return false
+  if (/附带的(?:方案|约定)草案没有生效/.test(reply)) return false
   // Ignore quoted examples and code. An actual question may be followed by an explanation.
   const sentences = reply
     .replace(/```[\s\S]*?(?:```|$)|「[^」]*」|“[^”]*”/g, '')
@@ -164,8 +177,12 @@ function reviewDeskRevision(a: Affair, now: number): AffairPresentation['deskRev
     return { current: false }
   if (a.research?.plan) {
     try {
-      const { rows } = revisedAgreement(a.research.plan, a.writableSubdirs ?? [], proposal.changes)
-      if (rows.length) return { current: true, rows }
+      const { rows, plan, writable } = revisedAgreement(
+        a.research.plan,
+        a.writableSubdirs ?? [],
+        proposal.changes,
+      )
+      if (rows.length) return { current: true, rows, plan, writable }
     } catch {
       // Incompatible targets can still be rejected without applying any changes.
     }
@@ -236,10 +253,10 @@ function classify(
   if (permission)
     return {
       tone: 'wait',
-      label: '等你批权限',
+      label: '权限待批',
       stageIndex: 3,
       blocker: '卡在你',
-      summary: '执行会话在等你决定是否允许这次操作。',
+      summary: '本步骤需要一次操作授权。',
       evidence: [
         permission.toolName +
           ' · ' +
@@ -253,7 +270,7 @@ function classify(
           ? ['仅此文件、只读。60 秒无回应将跳过。']
           : permission.toolName === 'owner_web_more'
             ? ['此次申请增加联网次数。60 秒无回应将停止联网，使用已有资料继续。']
-            : []),
+            : ['允许只执行本次操作。拒绝后 Bot 会收到拒绝结果。']),
       ],
       activityHint: '等待审批',
       primaryAction: action('allow', '允许并继续', permission.id),
@@ -266,9 +283,9 @@ function classify(
   )
     return {
       tone: 'wait',
-      label: '等你确认修订',
+      label: '方案修订',
       blocker: '卡在你',
-      summary: review.rows ? '请核对主聊天提议的约定变更。' : '提议已失效，请在主聊天重新提议。',
+      summary: review.rows ? '方案有未生效的变更。' : '提议已失效，请在主聊天重新提议。',
       evidence: review.rows?.map(
         (x) => x.label + '：' + (x.before || '无') + ' → ' + (x.after || '无'),
       ),
@@ -285,7 +302,7 @@ function classify(
       : f.answering && (a.confirmed || r?.plan)
         ? '正在答复'
         : !a.confirmed
-          ? '正在起草约定'
+          ? '正在起草方案'
           : phase === 'writing'
             ? '正在生成报告'
             : step.startsWith('步骤 ')
@@ -342,11 +359,11 @@ function remainingState(a: Affair, f: AffairRuntimeFacts, name: string): State {
   if (r?.proposal)
     return {
       tone: 'wait',
-      label: '等你确认修订',
+      label: '方案修订',
       blocker: '卡在你',
       summary: r.proposal.why,
       evidence: [
-        '约定修订 v' + ((r.amendments?.length ?? 0) + 2),
+        '方案修订 v' + ((r.amendments?.length ?? 0) + 2),
         ...(r.plan ? [amendmentText(r)] : []),
         r.proposal.plan.scope,
         r.proposal.plan.output,
@@ -360,13 +377,13 @@ function remainingState(a: Affair, f: AffairRuntimeFacts, name: string): State {
   if (!a.confirmed && phase === 'ready' && r?.plan)
     return {
       tone: 'wait',
-      label: '等你确认约定',
+      label: '方案草稿',
       stageIndex: 2,
-      activityHint: '约定 v1 待确认',
+      activityHint: '方案 v1 待确认',
       blocker: '卡在你',
-      summary: '确认后，' + name + '将按约定的范围执行。',
+      summary: '确认后，' + name + '将按方案的范围执行。',
       evidence: [
-        '约定 v1 · ' +
+        '方案 v1 · ' +
           planSources(r.plan).length +
           ' 个来源 · ' +
           (r.plan.outcomes?.length ?? 0) +
@@ -376,32 +393,40 @@ function remainingState(a: Affair, f: AffairRuntimeFacts, name: string): State {
         ...planSources(r.plan).map((k) => sourceLabel(r.plan, k)),
         ...(a.writableSubdirs ?? []).map((d) => '可写项目子目录 · ' + d),
       ],
-      primaryAction: action('confirm', '确认约定并开始'),
-      secondaryAction: action('discuss', '去主聊天修改'),
+      primaryAction: action('confirm', '确认方案并开始'),
+      secondaryAction: action('redraft', '让 Bot 重拟'),
     }
   if (r && phase === 'decide') {
     const block = r.block
     if (block)
       return {
         tone: 'wait',
-        label: block.kind === 'sources' ? '等你补充资料' : '等你拍板',
+        label: block.kind === 'sources' ? '缺证据' : '步骤停留',
         blocker: '卡在你',
         summary: {
           sources:
-            '约定来源不足，仍缺 ' + block.gaps.filter((g) => g.required).length + ' 项必需目标。',
+            '方案来源不足，仍缺 ' + block.gaps.filter((g) => g.required).length + ' 项必需目标。',
           rounds: '本轮执行次数已用完。',
-          request: '新要求超出已确认的约定。',
+          request: '新要求超出已确认的方案。',
         }[block.kind],
-        evidence: [block.reason, ...block.gaps.map((g) => g.text), snapshots].filter(Boolean),
+        evidence: [
+          block.reason,
+          ...block.gaps.map((g) => g.text + ' · ' + g.why),
+          snapshots,
+          block.kind === 'request'
+            ? '继续会保留当前方案；修改要求会形成新草稿。'
+            : '补查会保留已有证据；按现有证据交付会在报告中列出缺口。',
+          ...(block.proposal ? [block.proposal.why, ...block.proposal.repos] : []),
+        ].filter(Boolean),
         primaryAction:
           block.kind === 'sources'
             ? block.proposal
               ? action('sources', '补充来源并继续')
               : action('folders', '打开参考目录')
-            : action('continue', block.kind === 'rounds' ? '按原来源再查一轮' : '按原约定继续'),
+            : action('continue', block.kind === 'rounds' ? '按原来源再查一轮' : '按原方案继续'),
         secondaryAction:
           block.kind === 'request'
-            ? action('discuss', '去主聊天改约定')
+            ? action('discuss', '去主聊天改方案')
             : action('partial', '按现有证据先交付'),
       }
     const skips = pendingSkips(r)
@@ -409,7 +434,7 @@ function remainingState(a: Affair, f: AffairRuntimeFacts, name: string): State {
     if (skip)
       return {
         tone: 'wait',
-        label: '等你拍板',
+        label: '步骤停留',
         blocker: '卡在你',
         summary: '补查需要你允许读取这个文件。',
         evidence: [skip.path, skip.affects ?? '仅此文件、只读', snapshots],
@@ -423,7 +448,7 @@ function remainingState(a: Affair, f: AffairRuntimeFacts, name: string): State {
       label: phase === 'error' ? '执行失败' : '已中断',
       blocker: a.confirmed ? '卡在执行' : '卡在' + name,
       summary: a.issue || '上次运行已停下，尚未自动重派。',
-      evidence: [r.log.at(-1) ?? '停在' + (a.confirmed ? currentSteps(a) : '起草约定'), snapshots],
+      evidence: [r.log.at(-1) ?? '停在' + (a.confirmed ? currentSteps(a) : '起草方案'), snapshots],
       primaryAction: a.confirmed
         ? action('recover', unfinishedWorker(r) ? '核对原步骤并继续' : '从断点继续')
         : draft,
@@ -444,10 +469,10 @@ function remainingState(a: Affair, f: AffairRuntimeFacts, name: string): State {
       label: error || (last && !reply) ? '起草失败' : '卡在起草',
       stageIndex: 1,
       blocker: question ? '等你补充' : '卡在' + name,
-      summary: name + (f.ownerBusyElsewhere ? '在忙其他工作' : '当前空闲') + '，约定草稿尚未生成。',
+      summary: name + (f.ownerBusyElsewhere ? '在忙其他工作' : '当前空闲') + '，方案草稿尚未生成。',
       evidence: [
         error ||
-          (reply ? '上次回复：' + (question || reply).slice(0, 240) : '尚未收到有效约定草稿'),
+          (reply ? '上次回复：' + (question || reply).slice(0, 240) : '尚未收到有效方案草稿'),
       ],
       timeHint: minutes > 0 ? minutes + ' 分钟前无动静' : undefined,
       primaryAction: question ? discuss : draft,
@@ -461,6 +486,7 @@ function remainingState(a: Affair, f: AffairRuntimeFacts, name: string): State {
       group: 'done',
       activityHint: directory?.reportFile ? '报告已保存' : undefined,
       tone: gaps.length ? 'warn' : 'done',
+      blockedOnYou: !!gaps.length && !!a.ownerId,
       label: gaps.length ? '已交付 · 缺 ' + gaps.length + ' 项' : '已完成',
       stageIndex: 4,
       blocker: gaps.length ? '待你收口' : '无',
@@ -469,6 +495,7 @@ function remainingState(a: Affair, f: AffairRuntimeFacts, name: string): State {
       evidence: [
         directory?.reportFile ?? (r ? '交付报告' : '摘录简报'),
         snapshots,
+        ...(gaps.length ? ['补查会继续收集证据；接受缺口会关闭事务并保留报告。'] : []),
         ...gaps.map((g) => (g.required ? '必需' : '可选') + ' · ' + g.text),
       ],
       primaryAction:
@@ -476,19 +503,21 @@ function remainingState(a: Affair, f: AffairRuntimeFacts, name: string): State {
           ? action(r?.block?.proposal ? 'sources' : 'followUp', '补充来源并补查')
           : report,
       secondaryAction:
-        gaps.length && a.ownerId
-          ? report
-          : r?.report || a.result
-            ? action('export', '导出 Markdown')
-            : undefined,
+        gaps.length && a.ownerId && a.directory
+          ? action('closeDelivery', '接受缺口并结束')
+          : gaps.length && a.ownerId
+            ? report
+            : r?.report || a.result
+              ? action('export', '导出 Markdown')
+              : undefined,
     }
   }
   if (!r) {
     const missing = a.sources.filter((s) => !s.text.trim())
     const label = !a.confirmed
-      ? '等你确认约定'
+      ? '方案草稿'
       : missing.length
-        ? '等你补充资料'
+        ? '缺证据'
         : a.issue
           ? '执行失败'
           : '等你整理摘录'
@@ -498,12 +527,18 @@ function remainingState(a: Affair, f: AffairRuntimeFacts, name: string): State {
       blocker: '卡在你',
       summary: a.issue || label,
       evidence: missing.map((s) => s.name),
-      primaryAction: action('excerpt', !a.confirmed ? '查看交付条件' : '查看材料'),
+      primaryAction: !a.confirmed
+        ? action('selectAgentExcerpts', '确认交办 · 由 A 选摘')
+        : action('excerpt', '查看材料'),
+      secondaryAction:
+        !a.confirmed || (a.issue && !missing.length)
+          ? action('selectLocalExcerpts', '仅在本机汇编摘录')
+          : undefined,
     }
   }
   return {
     tone: 'wait',
-    label: '等你拍板',
+    label: '步骤停留',
     blocker: '卡在你',
     summary: '请在主聊天核对下一步要求。',
     primaryAction: discuss,
@@ -521,6 +556,7 @@ export function deriveAffairPresentation(a: Affair, facts: AffairRuntimeFacts): 
   const plan = a.research?.plan
   const group =
     state.group ?? (state.tone === 'run' ? 'active' : state.tone === 'paused' ? 'paused' : 'wait')
+  const blockedOnYou = state.blockedOnYou ?? group === 'wait'
   const updated = new Date(a.updated)
   const today = updated.toDateString() === new Date(facts.now).toDateString()
   const changedAt = updated.toLocaleString('zh-CN', {
@@ -532,6 +568,8 @@ export function deriveAffairPresentation(a: Affair, facts: AffairRuntimeFacts): 
   const timeHint = state.timeHint ?? '最近变更于 ' + changedAt
   return {
     ...state,
+    botWorking: !!(facts.runtimeBusy || facts.workerLoading || facts.answering),
+    plan,
     deskRevision,
     unreadDelivery:
       !a.closedAt &&
@@ -548,6 +586,7 @@ export function deriveAffairPresentation(a: Affair, facts: AffairRuntimeFacts): 
     ownerName,
     readOnly: !a.directory?.error && (!!a.closedAt || !!facts.deletedOwnerName),
     group,
+    lifecycle: group === 'done' ? 'done' : 'active',
     timeHint,
     stepSummary: currentSteps(a),
     activityHint:
@@ -555,7 +594,8 @@ export function deriveAffairPresentation(a: Affair, facts: AffairRuntimeFacts): 
       (state.tone === 'run' && a.research?.log.at(-1)
         ? '最近记录：' + a.research.log.at(-1)
         : timeHint),
-    blockedOnYou: state.blockedOnYou ?? group === 'wait',
+    blockedOnYou,
+    notifyOutsideDesk: blockedOnYou && !facts.owner?.doNotDisturb,
     stageIndex: state.stageIndex ?? stageOf(a),
     evidence: state.evidence ?? [],
   }

@@ -3,7 +3,7 @@ import { AffairClaim } from './affair-claim'
 import { useEffect, useState } from 'react'
 import { useTabStore } from '../../stores/tab-store'
 import { useOwners, loadDirectories } from './owner-store'
-import { GROUPS, rowMeta } from './owner-status'
+import { GROUPS } from './owner-status'
 import { useAffairPresentations } from './use-affair-presentations'
 import type { AffairPresentation } from '@shared/owner/affair-presentation'
 import type { Affair } from './affair'
@@ -42,8 +42,6 @@ function AffairRow({
   action?: React.ReactNode
   presentation: AffairPresentation
 }) {
-  const quiet = useOwnerProfiles((s) => s.items.find((p) => p.id === a.ownerId)?.doNotDisturb)
-  const tone = quiet && presentation.blockedOnYou ? 'quiet' : presentation.tone
   return (
     <div role="treeitem" aria-expanded={expanded} data-owner-row={a.id}>
       <div {...selection.row(a.id)}>
@@ -64,7 +62,7 @@ function AffairRow({
           >
             {expanded ? '▾' : '▸'}
           </button>
-          <span className={'own-tree-dot ' + tone} aria-hidden />
+          {presentation.notifyOutsideDesk && <span className="own-tree-dot quiet" aria-hidden />}
           <span className="own-tree-kind" aria-hidden>
             ◈
           </span>
@@ -72,11 +70,11 @@ function AffairRow({
           {action}
         </div>
         <small
-          className={'own-tree-state ' + tone}
-          title={rowMeta(presentation)}
+          className="own-tree-state"
+          title={presentation.label}
           style={{ paddingLeft: 30 + depth * 12 }}
         >
-          {rowMeta(presentation)}
+          {presentation.label}
         </small>
       </div>
       {expanded && (
@@ -173,7 +171,7 @@ export function OwnerTreeSection() {
   const toggleAffair = (id: string) => setOpenAffairs((v) => ({ ...v, [id]: !v[id] }))
   const grouped = new Map<AffairPresentation['group'], Affair[]>()
   for (const a of [...items].sort((x, y) => y.updated - x.updated)) {
-    const key = presentations[a.id].group
+    const key = presentations[a.id].lifecycle
     grouped.set(key, [...(grouped.get(key) ?? []), a])
   }
   const visible = GROUPS.flatMap((g) =>

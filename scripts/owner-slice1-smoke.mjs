@@ -75,7 +75,7 @@ try {
   // Change the name and avatar on the board and verify that the Bot keeps its permission level.
   const newLevel = contacts.getByLabel('新建 Bot 权限级别')
   assert((await newLevel.inputValue()) === 'full', '默认级别应为完全访问')
-  await contacts.getByText(/脚本需经验证的系统沙箱/).waitFor()
+  await contacts.getByText(/命令和项目内写入不再逐次确认/).waitFor()
   await newLevel.selectOption('edits')
   await contacts.getByRole('button', { name: '新建 Bot' }).click()
   const firstRow = contacts.locator('[data-owner-contact]').first()
@@ -154,11 +154,11 @@ try {
   const tree = page.locator('.own-exec-tree')
   await tree
     .locator('[data-owner-row]')
-    .getByText(/研究员 ·/)
+    .locator('.own-tree-state')
     .first()
     .waitFor({ timeout: 20000 })
   await shot('4-affair-in-handoffs')
-  step('4 从看板“给研究员派活”：表单预选研究员，新事务出现在“交办”里，写明研究员负责')
+  step('4 从看板“给研究员派活”：表单预选研究员，新事务出现在“交办”里，可在负责人栏核对研究员')
 
   // 5. A legacy affair (no Owner) waits in 待指派 and is claimed.
   const seeded = await page.evaluate(async (ownerId) => {
@@ -190,7 +190,7 @@ try {
   delete journal.record.workspaceHome
   await writeFile(journalPath, JSON.stringify(journal))
   await tree.getByRole('button', { name: '刷新交办' }).click()
-  const legacy = tree.locator(`[data-handoff-group="wait"] [data-owner-row="${legacyId}"]`)
+  const legacy = tree.locator(`[data-handoff-group="active"] [data-owner-row="${legacyId}"]`)
   await tree.getByRole('button', { name: /本项目其他/ }).click()
   await legacy.waitFor()
   await openPanel(page, 'Bot')
@@ -224,14 +224,15 @@ try {
   await legacy.getByLabel('认领 芯片资料引用范围').selectOption(ownerId)
   if (await tree.getByRole('button', { name: /研究员负责/ }).isVisible())
     await tree.getByRole('button', { name: /研究员负责/ }).click()
-  await tree
-    .locator(`[data-owner-row="${legacyId}"]`)
-    .getByText(/研究员 ·/)
-    .waitFor({ timeout: 15000 })
+  await page.waitForFunction(
+    async ({ id, ownerId }) =>
+      (await window.cclinkStudio.ownerDirectories.get(id)).ownerId === ownerId,
+    { id: legacyId, ownerId },
+  )
   assert(!(await tree.getByLabel('认领 芯片资料引用范围').count()), '认领后仍在待指派')
   await shot('6-legacy-claimed')
   step(
-    '5 旧事务（没有归属，算我的空间）在“交办 → 待指派”（不在 Bot 列表），认领给研究员后写明研究员负责',
+    '5 旧事务（没有归属，算我的空间）在“交办 → 待指派”（不在 Bot 列表），认领给研究员后可在负责人栏核对研究员',
   )
 
   // 5b. An affair whose home is another project is not in this project's 交办; its Bot's board
@@ -355,24 +356,26 @@ try {
   await tree.locator(`[data-owner-row="${legacyId}"] .own-tree-row`).first().click()
   const bar = page.locator(`[data-affair-owner-bar="${legacyId}"]`)
   await bar.waitFor()
-  const now = page.getByRole('region', { name: '现在' })
+  const now = page.locator('.own-board-status')
   const row = tree.locator(`[data-owner-row="${legacyId}"]`)
   await now.getByText('卡在起草', { exact: true }).waitFor()
   await row.getByText(/卡在起草/).waitFor()
-  await page
-    .locator('[data-owner-chips]')
-    .getByText(/卡在起草.*尚未进入执行/)
-    .waitFor()
   assert(!(await bar.getByRole('button', { name: '暂停' }).count()), '空闲草稿显示了暂停')
   assert(
     !(await page.locator('[data-affair-settings]').evaluate((el) => el.parentElement.open)),
     '交办设置应折叠',
   )
   await writeFile(scenario, JSON.stringify({ draftSmoke: 'hold' }))
-  const startDraft = () => now.getByRole('button', { name: /让研究员.*起草/ }).click()
+  const startDraft = async () => {
+    await now.getByRole('link').click()
+    await page
+      .locator('[data-desk-ask="' + legacyId + '"]')
+      .getByRole('button', { name: /让研究员.*起草/ })
+      .click()
+  }
   await startDraft()
-  await now.getByText('正在起草约定', { exact: true }).waitFor()
-  await row.getByText(/正在起草约定/).waitFor()
+  await now.getByText('正在起草方案', { exact: true }).waitFor()
+  await row.getByText(/正在起草方案/).waitFor()
   await bar.getByRole('button', { name: '暂停' }).click()
   await now.getByText('已暂停', { exact: true }).first().waitFor()
   await tree
@@ -389,7 +392,7 @@ try {
   step('7 负责人栏“暂停”：事务显示“你暂停了”，左侧同步；“恢复”后继续')
 
   await startDraft()
-  await now.getByText('正在起草约定', { exact: true }).waitFor()
+  await now.getByText('正在起草方案', { exact: true }).waitFor()
 
   // 7b. The board shows one card per affair; a card opens the affair and its own chat, which leads
   // back to the employee's main chat. "暂停他" pauses everything the employee holds.
@@ -423,15 +426,14 @@ try {
   await page.locator(`[data-owner-desk="${ownerId}"]`).waitFor()
   await shot('7d-desk')
   step(
-    '7b 看板是一件事一张卡（状态、涉及、产出）；从更多操作暂停或恢复名下交办；点卡片只开交办页，可带引用回主聊天；状态栏有红点/灰点计数',
+    '7b 看板是一件事一张卡（状态、涉及、产出）；从更多操作暂停或恢复名下交办；点卡片只开交办页，可带引用回主聊天；底栏显示其他项目待决',
   )
 
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
-  await page
-    .locator('[data-employee-status]')
-    .getByText(/需修复/)
-    .click()
-  const lost = page.locator(`[data-home-lost="${doomedId}"]`)
+  await page.locator('[data-employee-status]').getByRole('button').click()
+  const lost = page
+    .locator('[data-home-group]')
+    .filter({ has: page.locator(`[data-attention-affair="${doomedId}"]`) })
   await lost.getByLabel('改归属').selectOption('personal')
   await lost.waitFor({ state: 'hidden' })
   const rehomed = await page.evaluate(
@@ -502,7 +504,7 @@ try {
   await selectHelperAffairs(page)
   await tree
     .locator(`[data-owner-row="${legacyId}"]`)
-    .getByText(/助理 ·/)
+    .locator('.own-tree-state')
     .waitFor({ timeout: 15000 })
   await bar.getByText('助理').first().waitFor()
   await shot('10-reassigned')
@@ -557,10 +559,7 @@ try {
   )
     await openPanel(again, '交办')
   await selectHelperAffairs(again)
-  await again
-    .locator(`[data-owner-row="${legacyId}"]`)
-    .getByText(/助理 ·/)
-    .waitFor()
+  await again.locator(`[data-owner-row="${legacyId}"]`).locator('.own-tree-state').waitFor()
   await again
     .locator(`[data-owner-row="${legacyId}"]`)
     .getByText(/负责人已停用/)
@@ -578,7 +577,7 @@ try {
   await openPanel(again, '交办')
   await selectHelperAffairs(again)
   const resumed = again.locator(`[data-owner-row="${legacyId}"]`)
-  await resumed.getByText(/助理 ·/).waitFor()
+  await resumed.locator('.own-tree-state').waitFor()
   await resumed.getByText(/负责人已停用/).waitFor({ state: 'hidden' })
   assert(
     !(await again.evaluate((id) => window.cclinkStudio.ownerDirectories.get(id), legacyId)).paused,

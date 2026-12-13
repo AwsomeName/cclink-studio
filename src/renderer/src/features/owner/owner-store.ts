@@ -1,3 +1,4 @@
+import { displayedPlanVersion } from '@shared/owner/affair'
 import { DELIVERY_WINDOW, deliveryAt } from '@shared/owner/affair-presentation'
 import { create } from 'zustand'
 import { z } from 'zod'
@@ -158,7 +159,7 @@ export async function decideDeskRevision(a: Affair, accept: boolean) {
       await window.cclinkStudio.ownerDirectories.decideDeskRevision(
         a.id,
         directory.deskRevision.id,
-        directory.revision,
+        displayedPlanVersion(directory),
         accept,
       ),
     )

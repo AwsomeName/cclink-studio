@@ -1,3 +1,4 @@
+import { parseOwnerConversation } from '@shared/owner/profile'
 import type { ToolConfirmationRequest } from '@shared/ipc/agent'
 import type { TerminalCommandConfirmationRequest } from '@shared/terminal'
 import { workspaceRefKey } from '@shared/workspace-ref'
@@ -6,7 +7,11 @@ export function isAgentConfirmationVisible(
   request: Pick<ToolConfirmationRequest, 'conversationId'>,
   activeConversationId: string,
 ): boolean {
-  return request.conversationId === activeConversationId
+  // Affair tool requests are resolved on the responsible Bot’s pending card.
+  return (
+    request.conversationId === activeConversationId &&
+    !parseOwnerConversation(request.conversationId)
+  )
 }
 
 export function isTerminalConfirmationVisible(

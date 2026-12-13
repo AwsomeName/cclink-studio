@@ -324,3 +324,20 @@ it('keeps the answer when the attached draft is unusable', async () => {
   expect(m.answer).toContain('没有生效')
   expect(items[0].research!.plan?.scope).not.toBe('只看表达')
 })
+
+it('rechecks the adopted outcomes before storing a verdict from a turn already in flight', async () => {
+  setup()
+  send.mockImplementationOnce((task) => {
+    const revised = structuredClone(items[0])
+    revised.research!.plan!.outcomes![0].text = '新版验收项'
+    items[0] = revised
+    return respond(task, { ...blocked, reason: '旧清单的结论' })
+  })
+  send.mockImplementationOnce((task) => {
+    expect(task).toContain('新版验收项')
+    return respond(task, { ...blocked, reason: '新版清单的结论' })
+  })
+  await settle(research(id))
+  expect(send).toHaveBeenCalledTimes(2)
+  expect(items[0].research!.block?.reason).toBe('新版清单的结论')
+})

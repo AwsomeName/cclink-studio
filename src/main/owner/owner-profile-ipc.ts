@@ -47,7 +47,12 @@ export function registerOwnerProfiles(
     async (_e, id, affairId, revision, target) => {
       const p = await service.get(id)
       const a = await affairs.read(affairId)
-      if (!p || a.ownerId !== id || a.directory?.revision !== revision || !blocksOwnerDeletion(a))
+      if (
+        !p ||
+        a.ownerId !== id ||
+        a.directory?.revision !== revision ||
+        (!blocksOwnerDeletion(a) && (target || a.closedAt || a.research?.phase !== 'done'))
+      )
         throw Error('交办已变化，请重新查看')
       const keep = (saved: typeof a) => {
         runtime.saved(saved, true)

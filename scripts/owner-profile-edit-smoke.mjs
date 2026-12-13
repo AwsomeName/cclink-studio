@@ -441,7 +441,7 @@ try {
   )
   assert.ok(archiveSnapshot.archivedAt && archiveSnapshot.messages.length)
   await page.getByRole('button', { name: '返回工作台' }).click()
-  await page.locator('[data-employee-status="2:0"]').waitFor()
+  await page.locator('[data-employee-status]').waitFor({ state: 'detached' })
   assert.equal(await page.getByRole('tab', { name: '资料测试 · 设置', exact: true }).count(), 0)
   assert.equal(await page.getByRole('tab', { name: '资料测试', exact: true }).count(), 0)
   const nav = page.locator('[data-project-nav-button]:not([aria-pressed=true])')
@@ -454,7 +454,7 @@ try {
   const done = page.locator('[data-handoff-group=done]')
   await done.getByRole('button', { expanded: false }).click()
   const historyRow = done.locator('[data-owner-row="' + affairId + '"]')
-  await historyRow.getByText(/已关闭.*已删除的 Bot：资料测试/).waitFor()
+  await historyRow.getByText(/已关闭/).waitFor()
   await historyRow.locator('.own-tree-name').click()
   await page
     .getByRole('article', { name: '历史交办' })

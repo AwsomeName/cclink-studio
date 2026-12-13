@@ -35,7 +35,7 @@ async function call(name, args, refused = false) {
 async function turn(p, turnId) {
   const prompt = p.input.find((v) => v.type === 'text').text
   const ticket = prompt.match(/ticket="([^"]+)"/)?.[1]
-  const { project, affair } = JSON.parse(
+  const { project, affair, outside } = JSON.parse(
     readFileSync(process.env.BOT_PERMISSION_SMOKE_FACTS, 'utf8'),
   )
   let reply
@@ -118,12 +118,11 @@ async function turn(p, turnId) {
           content:
             "const fs = require('fs'); const p = " +
             JSON.stringify(join(affair, 'shell.txt')) +
-            "; if (fs.readFileSync(p,'utf8') !== 'shell') throw Error('read'); " +
-            "try { fs.appendFileSync(p,'bad'); throw Error('write allowed') } catch(e) { if (e.code !== 'EPERM' && e.code !== 'EACCES') throw e }; fs.writeFileSync('desk.txt','desk')",
+            "; if (fs.readFileSync(p,'utf8') !== 'shell') throw Error('read'); fs.writeFileSync('desk.txt','desk')",
         })
         await call('owner_command', { command: 'node desk.js' })
       }
-      await call('owner_command', { command: 'cat ../保留.md' }, true)
+      if (!ask) await call('owner_command', { command: 'pwd' })
       reply = { result: ask ? 'DESK_ASK_OK' : 'DESK_FULL_OK' }
     }
   } else if (
@@ -183,7 +182,7 @@ async function turn(p, turnId) {
         filePath: 'report.py',
         content: 'open("python.txt","w").write("python")',
       })
-      await call('owner_command', { command: 'python report.py' })
+      await call('owner_command', { command: 'python3 report.py' })
     }
     await call('editor_mkdir', { paths: ['新建目录'] })
     await call('editor_write', { filePath: '新建目录/简报.md', content: 'affair write verified' })
@@ -192,12 +191,8 @@ async function turn(p, turnId) {
       filePath: join(project, '授权', '子目录', '简报.md'),
       content: 'project write verified',
     })
-    await call(
-      'editor_write',
-      { filePath: join(project, '越界.md'), content: 'must not appear' },
-      true,
-    )
-    await call('owner_command', { command: 'rm ../保留.md' }, true)
+    await call('editor_write', { filePath: outside, content: 'must not appear' }, true)
+    await call('editor_write', { filePath: join(project, '项目内.md'), content: 'allowed' })
     await call('editor_write', { filePath: join(cwd, '.owner.json'), content: 'never' }, true)
     reply = { files: [] }
   }

@@ -27,7 +27,7 @@ import {
   type Research,
 } from './research'
 import { applyAmendment, proposalProblem, revisable } from './amendment'
-import type { Affair } from './affair'
+import { displayedPlanVersion, type Affair, type PlanVersion } from './affair'
 import { OWNER_WEB_EXTRA, type OwnerWebHit } from '../ipc/owner-web'
 import type { OwnerSourcePreferences } from '../ipc/owner-preferences'
 import type { OwnerWorkPort } from './research-work-port'
@@ -101,34 +101,48 @@ export function createOwnerWork(port: OwnerWorkPort) {
 
   const current = (id: string) => port.affair(id)
   const changes = new Map<string, Promise<unknown>>()
-  function change(id: string, fn: (r: Research, a: Affair) => void) {
-    const update = async () => {
-      const prev = current(id)
-      if (!prev?.research) throw Error('事务不存在')
-      if (prev.directory?.error) throw Error(prev.directory.error)
-      const next = structuredClone(prev)
-      fn(next.research!, next)
-      if (prev.directory) {
-        let receipt: Affair
-        try {
-          receipt = port.accept(await port.ownerDirectories.save(next, prev.directory.revision))
-        } catch (e) {
-          port.unacknowledged(next, e)
-          throw e
-        }
-        if (receipt.directory?.error) throw Error(receipt.directory.error)
-        return receipt
-      }
-      if (!port.saveLocal(next)) throw Error('保存失败')
-      return next
-    }
+  function serializeChange<T>(id: string, update: () => Promise<T>, decision = false) {
     const promise = (changes.get(id) ?? Promise.resolve()).then(update)
-    changes.set(id, promise)
+    // A rejected user decision must not fail the running Bot's next progress write.
+    const tail = decision ? promise.catch(() => {}) : promise
+    changes.set(id, tail)
     const cleanup = () => {
-      if (changes.get(id) === promise) changes.delete(id)
+      if (changes.get(id) === tail) changes.delete(id)
     }
     void promise.then(cleanup, cleanup)
     return promise
+  }
+  async function writeChange(id: string, fn: (r: Research, a: Affair) => void) {
+    const prev = current(id)
+    if (!prev?.research) throw Error('事务不存在')
+    if (prev.directory?.error) throw Error(prev.directory.error)
+    const next = structuredClone(prev)
+    fn(next.research!, next)
+    if (prev.directory) {
+      let receipt: Affair
+      try {
+        receipt = port.accept(await port.ownerDirectories.save(next, prev.directory.revision))
+      } catch (e) {
+        port.unacknowledged(next, e)
+        throw e
+      }
+      if (receipt.directory?.error) throw Error(receipt.directory.error)
+      return receipt
+    }
+    if (!port.saveLocal(next)) throw Error('保存失败')
+    return next
+  }
+  function change(id: string, fn: (r: Research, a: Affair) => void) {
+    return serializeChange(id, () => writeChange(id, fn))
+  }
+  // A Bot answer was generated against a specific plan. Check again in the same
+  // queue as adoption before committing its delivery or missing-evidence decision.
+  function finishForPlan(id: string, plan: Research['plan'], fn: (r: Research) => void) {
+    return serializeChange(id, async () => {
+      if (JSON.stringify(current(id)?.research?.plan) !== JSON.stringify(plan)) return false
+      await writeChange(id, fn)
+      return true
+    })
   }
   function event(r: Research, text: string) {
     r.log = [...r.log, text].slice(-60)
@@ -486,6 +500,7 @@ export function createOwnerWork(port: OwnerWorkPort) {
         // The affair moved on while Owner was answering; the draft no longer fits.
         if (!plan || offerOf(now) !== offer) return
         if (offer === 'draft') {
+          r.draftQuestionId = questionId
           r.plan = plan
           r.phase = 'ready'
           event(r, 'Bot 已提交调研约定，等待你确认')
@@ -1113,13 +1128,16 @@ export function createOwnerWork(port: OwnerWorkPort) {
       })
     }
   }
-  async function confirmResearch(a: Affair) {
-    if (a.confirmed || a.research?.phase !== 'ready') return
+  async function confirmResearch(a: Affair, version?: PlanVersion) {
+    if (!a.directory && (a.confirmed || a.research?.phase !== 'ready')) return
     if (!a.ownerId) throw Error('这件事务还没有负责的 Bot，请先在左侧“待指派”里认领')
     if (a.directory) {
       let saved: Affair
       try {
-        saved = await port.ownerDirectories.confirm(a.id, a.directory.revision)
+        saved = await port.ownerDirectories.confirm(
+          a.id,
+          version ?? displayedPlanVersion(a.directory),
+        )
       } catch (e) {
         await port.reload()
         throw e
@@ -1279,6 +1297,10 @@ export function createOwnerWork(port: OwnerWorkPort) {
               correction,
             }),
         )
+        if (JSON.stringify(current(id)?.research?.plan) !== JSON.stringify(state.plan)) {
+          correction = '请按刚确认的新版验收清单重新核对。'
+          continue
+        }
         const reason = z.string().trim().min(1).max(1200).parse(out.reason)
         const verdict = verdictSchema.safeParse(out.verdict)
         if (verdict.success && lastDispatch(current(id)!.research!))
@@ -1373,7 +1395,7 @@ export function createOwnerWork(port: OwnerWorkPort) {
             const held = judged.filter((k) => k.required)
             // A partial delivery already lists what is unfinished; held steps go in the same list.
             if (held.length && !partial) {
-              await change(id, (r) => {
+              const saved = await finishForPlan(id, state.plan, (r) => {
                 applySkipJudgement(r, judged)
                 r.draft = report
                 r.phase = 'decide'
@@ -1393,9 +1415,10 @@ export function createOwnerWork(port: OwnerWorkPort) {
                     '，这些步骤等待时被跳过，所以暂不交付。在看板上允许读取后，只重跑被跳过的步骤，已核对的引文不重做。',
                 )
               })
+              if (!saved) continue
               return
             }
-            await change(id, (r) => {
+            const saved = await finishForPlan(id, state.plan, (r) => {
               applySkipJudgement(r, judged)
               r.report = report
               r.draft = null
@@ -1414,6 +1437,7 @@ export function createOwnerWork(port: OwnerWorkPort) {
               )
               say(r, 'Owner', report.conclusion)
             })
+            if (!saved) continue
             return
           } catch (e) {
             if (current(id)?.directory?.error) throw e
@@ -1431,7 +1455,7 @@ export function createOwnerWork(port: OwnerWorkPort) {
             if (++invalid >= 3) throw Error(reason)
             continue
           }
-          await change(id, (r) => {
+          const saved = await finishForPlan(id, state.plan, (r) => {
             r.block = block
             delete r.proposal
             r.phase = 'decide'
@@ -1445,6 +1469,7 @@ export function createOwnerWork(port: OwnerWorkPort) {
             )
             say(r, 'Owner', reason)
           })
+          if (!saved) continue
           return
         }
         if (out.action !== 'read') throw Error('未收到可执行的取证或交付决定')
@@ -1741,34 +1766,40 @@ export function createOwnerWork(port: OwnerWorkPort) {
     })
   }
   /** The user steps back from a revision; the confirmed agreement stays as it was. */
-  async function withdrawProposal(id: string) {
-    await change(id, (r) => {
-      if (!r.proposal) return
-      delete r.proposal
-      event(r, '你暂不修订约定')
-    })
-  }
-  /** The user confirms the revision; Owner then only fills the gaps, keeping what is verified. */
-  async function confirmAmendment(id: string) {
+  async function decideAmendment(id: string, accept: boolean, version?: PlanVersion) {
     const a = current(id)
-    if (!a?.research?.proposal) return
+    if (!a) throw Error('事务不存在')
     if (a.directory) {
       let saved: Affair
       try {
-        saved = await port.ownerDirectories.amend(id, a.directory.revision)
+        saved = await port.ownerDirectories.amend(
+          id,
+          version ?? displayedPlanVersion(a.directory),
+          accept,
+        )
       } catch (e) {
         await port.reload()
         throw e
       }
       port.accept(saved)
       if (saved.directory?.error) return
-    } else
+    } else {
+      if (!a.research?.proposal) return
       await change(id, (r, draft) => {
-        applyAmendment(r, Date.now())
-        draft.issue = ''
+        if (accept) {
+          applyAmendment(r, Date.now())
+          draft.issue = ''
+        } else {
+          delete r.proposal
+          event(r, '你暂不修订约定')
+        }
       })
-    await research(id)
+    }
+    if (accept) await research(id)
   }
+  const withdrawProposal = (id: string, version?: PlanVersion) =>
+    decideAmendment(id, false, version)
+  const confirmAmendment = (id: string, version?: PlanVersion) => decideAmendment(id, true, version)
   /** Deliver what is verified now, listing the unfinished outcomes; the stop stays on record. */
   async function deliverPartial(id: string) {
     const a = current(id)
@@ -1867,6 +1898,8 @@ export function createOwnerWork(port: OwnerWorkPort) {
   }
   return {
     snapshot,
+    serializeDecision: (id: string, decide: () => Promise<Affair>) =>
+      serializeChange(id, decide, true),
     interrupted,
     converse,
     confirmResearch,

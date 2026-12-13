@@ -105,7 +105,7 @@ describe('affair progress in strict priority order', () => {
       ],
     })
     expect(p).toMatchObject({
-      label: '等你批权限',
+      label: '权限待批',
       stageIndex: 3,
       primaryAction: { target: 'permit', kind: 'allow' },
       secondaryAction: { target: 'permit', kind: 'deny' },
@@ -114,9 +114,9 @@ describe('affair progress in strict priority order', () => {
     expect(p.evidence.join(' ')).toContain('/test/a')
   })
   it.each([
-    [{ runtimeBusy: true }, '正在起草约定'],
-    [{ workerLoading: true }, '正在起草约定'],
-    [{ answering: { questionId: 'q' } }, '正在起草约定'],
+    [{ runtimeBusy: true }, '正在起草方案'],
+    [{ workerLoading: true }, '正在起草方案'],
+    [{ answering: { questionId: 'q' } }, '正在起草方案'],
     [{ runtimeQueued: true }, '排队中'],
     [{ answering: { questionId: 'q', queued: true } }, '排队中'],
   ] as const)('P4 uses actual activity above paused', (runtime, label) => {
@@ -149,7 +149,7 @@ describe('affair progress in strict priority order', () => {
     expect(commands(disabled)).toEqual(['reassign', 'ownerBoard'])
   })
   it('P6 confirms agreements, reviews revisions before decisions and rejects stale desk proposals', () => {
-    expect(commands(read(affair({ phase: 'ready', plan })))).toEqual(['confirm', 'discuss'])
+    expect(commands(read(affair({ phase: 'ready', plan })))).toEqual(['confirm', 'redraft'])
     expect(
       commands(
         read(
@@ -168,7 +168,7 @@ describe('affair progress in strict priority order', () => {
     )
     expect(commands(read(a))).toEqual(['acceptDesk', 'rejectDesk'])
     const paused = { ...a, paused: { at: 1, reason: '你暂停了' } }
-    expect(read(paused)).toMatchObject({ label: '等你确认修订', blockedOnYou: true })
+    expect(read(paused)).toMatchObject({ label: '方案修订', blockedOnYou: true })
     expect(read(paused, { now: proposal.expiresAt })).toMatchObject({
       label: '已暂停',
       blockedOnYou: false,
@@ -265,9 +265,9 @@ describe('affair progress in strict priority order', () => {
       group: 'done',
       label: '已交付 · 缺 1 项',
       stageIndex: 4,
-      blockedOnYou: false,
+      blockedOnYou: true,
     })
-    expect(commands(read(a))).toEqual(['followUp', 'report'])
+    expect(commands(read(a))).toEqual(['followUp', 'closeDelivery'])
     expect(
       read(
         affair({
@@ -321,7 +321,7 @@ it('keeps the report watermark independent from a pending revision and later edi
   expect(read(a, { now: 20000 + DELIVERY_WINDOW })).toMatchObject({
     group: 'done',
     unreadDelivery: undefined,
-    blockedOnYou: false,
+    blockedOnYou: true,
   })
   expect(read({ ...a, directory: { ...directory } }).unreadDelivery).toBeUndefined()
   expect(read(affair()).scope).toBeUndefined()

@@ -263,6 +263,8 @@ export const workerSchema = z.object({
 export type Worker = z.infer<typeof workerSchema>
 export const workerLabel = (key: string) => key.toUpperCase()
 export const researchSchema = z.object({
+  /** The Bot reply that supplied the current draft, including a re-draft with identical text. */
+  draftQuestionId: z.string().uuid().optional(),
   plan: planSchema.nullable(),
   phase: z.enum([
     'draft',
