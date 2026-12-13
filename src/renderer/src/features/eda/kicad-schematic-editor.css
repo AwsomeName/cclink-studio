@@ -667,3 +667,8 @@
   position: absolute;
   inset: 0;
 }
+
+.pcb-memory-hint {
+  color: var(--warning-color, #d7ba7d);
+  cursor: help;
+}

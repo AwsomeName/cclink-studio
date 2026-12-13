@@ -31,8 +31,9 @@ const BOARDS = [
     open: 12_000,
     firstEdit: 5_000,
     edit: 1_200,
+    memoryHint: true,
   },
-  { board: 'video/video.kicad_pcb', open: 2_000, firstEdit: 1_000, edit: 500 },
+  { board: 'video/video.kicad_pcb', open: 2_000, firstEdit: 1_000, edit: 500, memoryHint: false },
 ]
 const FRAME_BUDGET = 50
 const IDLE_MS = 9_000
@@ -48,7 +49,7 @@ async function waitFor(predicate, label, timeout = 45_000) {
   throw new Error(`Timeout: ${label}`)
 }
 
-async function measure({ board, open, firstEdit, edit }) {
+async function measure({ board, open, firstEdit, edit, memoryHint }) {
   await mkdir(join(rootDir, '.cache'), { recursive: true })
   const workspace = await mkdtemp(join(rootDir, '.cache', 'kicad-perf-'))
   const [folder, fileName] = board.split('/')
@@ -152,6 +153,10 @@ async function measure({ board, open, firstEdit, edit }) {
     const openMs = Date.now() - openStarted
     const drawMs = Number(await canvas.getAttribute('data-draw-ms'))
 
+    // Very large files say how much memory Studio keeps for them; others say nothing.
+    const hint = editor.locator('[data-testid="board-memory-hint"]')
+    const hintText = (await hint.count()) ? await hint.textContent() : null
+    assert.equal(hintText !== null, memoryHint, `${fileName}: memory hint shown=${hintText}`)
     // 2. Idle: the open board is not re-read or redrawn while nothing changes.
     await sleep(1_500)
     const idleDraws = await draws()
@@ -249,6 +254,7 @@ async function measure({ board, open, firstEdit, edit }) {
       firstEditMs: editTimes[0],
       editMs,
       zoomFrameMedianMs: Math.round(frameMedian),
+      memoryHint: hintText,
     }
     console.log(JSON.stringify(report))
     assert(openMs < open, `${fileName}: open took ${openMs} ms (budget ${open})`)

@@ -694,6 +694,7 @@ export function KicadBoardEditor({
     view && size.width > 0
       ? `${view.x} ${view.y} ${size.width / view.scale} ${size.height / view.scale}`
       : '0 0 297 210'
+  const memoryHint = boardMemoryHint(snapshot.text.length)
   const moving = hiddenWhileDragging
   const line = view ? Math.max(0.05, 1.5 / view.scale) : 0.1
   const selected = selectedFootprints.length === 1 ? selectedFootprints[0] : null
@@ -1322,11 +1323,54 @@ export function KicadBoardEditor({
           {board.footprints.length} 个封装 · {board.tracks.length} 段走线 ·{' '}
           {connectivity.ratsnest.length} 条飞线
         </span>
+        {memoryHint && (
+          <span
+            className="pcb-memory-hint"
+            title={memoryHint.detail}
+            data-testid="board-memory-hint"
+          >
+            {memoryHint.label}
+          </span>
+        )}
         <span className="sch-spacer" />
         <span>拖动空白处平移 · 滚轮缩放 · 0 适应</span>
       </div>
     </div>
   )
+}
+
+/** Files at least this large get the memory hint in the status bar. */
+const MEMORY_HINT_BYTES = 20e6
+/**
+ * Parsed tree size per copy as a multiple of the file size, measured on KiCad's 85 MB jetson
+ * demo board (about 1.8 GB of heap). The view keeps one copy; the document service keeps
+ * another from the first edit on.
+ */
+const TREE_BYTES_PER_FILE_BYTE = 21
+
+/** Decimal units, as Finder shows file sizes. */
+function formatBytes(bytes: number): string {
+  return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`
+}
+
+/** Status-bar note for very large boards: how much memory Studio keeps for this file. */
+function boardMemoryHint(fileBytes: number): { label: string; detail: string } | null {
+  if (fileBytes < MEMORY_HINT_BYTES) return null
+  const copy = fileBytes * TREE_BYTES_PER_FILE_BYTE
+  const heap = (performance as Performance & { memory?: { usedJSHeapSize?: number } }).memory
+    ?.usedJSHeapSize
+  return {
+    label: `大文件 ${formatBytes(fileBytes)} · 约占内存 ${formatBytes(copy)}，编辑后约 ${formatBytes(copy * 2)}`,
+    detail: [
+      `这块板的文件有 ${formatBytes(fileBytes)}。`,
+      `界面为显示和交互保留一份解析结果，约 ${formatBytes(copy)}；`,
+      `开始编辑后，后台文档服务再保留一份，合计约 ${formatBytes(copy * 2)}。`,
+      '关闭这个标签页后两份都会释放。',
+      heap ? `界面当前 JS 内存：${formatBytes(heap)}。` : '',
+    ]
+      .filter(Boolean)
+      .join('\n'),
+  }
 }
 
 function BoardField({
