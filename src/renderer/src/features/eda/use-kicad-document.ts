@@ -171,9 +171,14 @@ export function useKicadDocument(filePath: string, tabId: string) {
 
   const review = useCallback(
     async (action: 'accept' | 'revert') => {
-      if (snapshot) accept(await eda.reviewDocument(snapshot.path, action))
+      if (!snapshot) return
+      try {
+        accept(await eda.reviewDocument(snapshot.path, action))
+      } catch (error) {
+        fail(error)
+      }
     },
-    [accept, eda, snapshot],
+    [accept, eda, fail, snapshot],
   )
 
   return {

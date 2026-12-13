@@ -24,6 +24,7 @@ import {
 import { parseKicadSchematic } from '../../shared/eda/kicad-schematic'
 import { blankSchematic } from '../../shared/eda/kicad-schematic-create'
 import { applySchematicEdits, type SchematicEditOp } from '../../shared/eda/kicad-schematic-edit'
+import { commonPrefixLength, commonSuffixLength } from '../../shared/eda/sexpr'
 import type {
   KicadDocumentSnapshot,
   BoardDrcResult,
@@ -116,6 +117,38 @@ export interface KicadEditOutcome {
   changed: boolean
 }
 
+/**
+ * One step of undo history as the changed range only: replacing `after` at `start` with
+ * `before` goes back. Whole texts would keep a copy of a large board per step (85 MB each).
+ */
+interface HistoryStep {
+  start: number
+  before: string
+  after: string
+}
+
+/** Own copy of a range, so it does not keep the whole text it was cut from alive. */
+const own = (value: string): string => (value.length > 12 ? (' ' + value).slice(1) : value)
+
+function stepBetween(from: string, to: string): HistoryStep {
+  const prefix = commonPrefixLength(from, to)
+  const suffix = commonSuffixLength(from, to, Math.min(from.length, to.length) - prefix)
+  return {
+    start: prefix,
+    before: own(from.slice(prefix, from.length - suffix)),
+    after: own(to.slice(prefix, to.length - suffix)),
+  }
+}
+
+/** `text` (which ends a step) taken back to where the step began. */
+function backward(text: string, step: HistoryStep): string {
+  return text.slice(0, step.start) + step.before + text.slice(step.start + step.after.length)
+}
+
+function forward(text: string, step: HistoryStep): string {
+  return text.slice(0, step.start) + step.after + text.slice(step.start + step.before.length)
+}
+
 interface OpenDocument {
   path: string
   kind: DocumentKind
@@ -123,9 +156,11 @@ interface OpenDocument {
   savedText: string
   savedHash: string
   revision: number
-  undo: string[]
-  redo: string[]
+  undo: HistoryStep[]
+  redo: HistoryStep[]
   review: KicadDocumentSnapshot['review']
+  /** The user edited while Agent changes were waiting for review. */
+  editedDuringReview: boolean
   externalChange: boolean
   lastSave: KicadDocumentSnapshot['lastSave']
   views: number
@@ -140,7 +175,7 @@ interface OpenDocument {
 }
 
 const MAX_HISTORY = 200
-const MAX_SCHEMATIC_BYTES = 128 * 1024 * 1024
+const MAX_DOCUMENT_BYTES = 128 * 1024 * 1024
 
 export class KicadDocumentError extends Error {}
 
@@ -186,14 +221,19 @@ export class KicadDocumentService {
       )
     }
     const footprints = this.footprints
+    const revision = document.revision
     const result = await planBoardUpdate(
       document.text,
       parseNetlist(netlist.text),
       (libId) => footprints.getFootprint(dirname(document.path), libId),
       basename(schematicPath),
     )
+    this.requireUnchanged(document, revision, '从原理图更新')
     const empty =
-      !result.plan.add.length && !result.plan.fields.length && !result.plan.padNets.length
+      !result.plan.add.length &&
+      !result.plan.fields.length &&
+      !result.plan.padNets.length &&
+      !result.plan.links?.length
     const snapshot = empty
       ? this.toSnapshot(document)
       : this.edit(document.path, [{ op: 'update_board', plan: result.plan }], origin).snapshot
@@ -208,12 +248,15 @@ export class KicadDocumentService {
     const document = this.require(path)
     if (document.kind !== 'board') throw new KicadDocumentError('只有电路板可以填充覆铜')
     if (!this.kicad.refillZones) throw new KicadDocumentError('填充覆铜需要 KiCad')
+    const revision = document.revision
     const result = await this.kicad.refillZones(document.path, document.text)
     if (result.status === 'missing') {
       throw new KicadDocumentError('KICAD_MISSING: 覆铜由 KiCad 在后台计算填充，请先安装 KiCad')
     }
     if (result.status === 'failed')
       throw new KicadDocumentError(`KiCad 填充覆铜失败：${result.message}`)
+    // A fill computed for the board as it was would be wrong for the board as it is now.
+    this.requireUnchanged(document, revision, '填充覆铜')
     const zones = zoneFillsFrom(result.text)
     const snapshot = zones.length
       ? this.edit(document.path, [{ op: 'set_zone_fills', zones }], origin).snapshot
@@ -314,7 +357,7 @@ export class KicadDocumentService {
   ): KicadEditOutcome {
     const document = this.require(path)
     if (expectedRevision !== undefined && expectedRevision !== document.revision) {
-      throw new KicadDocumentError('STALE_REVISION: 原理图已被更新，请在最新状态上重试')
+      throw new KicadDocumentError('STALE_REVISION: 文件已被更新，请在最新状态上重试')
     }
     if (ops.length === 0) return { snapshot: this.toSnapshot(document), changed: false }
     const boardOps = ops.filter((op) => BOARD_OPS.has(op.op))
@@ -332,6 +375,9 @@ export class KicadDocumentService {
     if (next === document.text) return { snapshot: this.toSnapshot(document), changed: false }
     if (origin === 'agent' && !document.review) {
       document.review = { origin: 'agent', baselineText: document.text }
+      document.editedDuringReview = false
+    } else if (origin === 'user' && document.review) {
+      document.editedDuringReview = true
     }
     this.replaceText(document, next)
     return { snapshot: this.toSnapshot(document), changed: true }
@@ -339,10 +385,10 @@ export class KicadDocumentService {
 
   undo(path: string): KicadDocumentSnapshot {
     const document = this.require(path)
-    const previous = document.undo.pop()
-    if (previous !== undefined) {
-      document.redo.push(document.text)
-      document.text = previous
+    const step = document.undo.pop()
+    if (step) {
+      document.redo.push(step)
+      document.text = backward(document.text, step)
       this.afterHistoryMove(document)
     }
     return this.toSnapshot(document)
@@ -350,10 +396,10 @@ export class KicadDocumentService {
 
   redo(path: string): KicadDocumentSnapshot {
     const document = this.require(path)
-    const next = document.redo.pop()
-    if (next !== undefined) {
-      document.undo.push(document.text)
-      document.text = next
+    const step = document.redo.pop()
+    if (step) {
+      document.undo.push(step)
+      document.text = forward(document.text, step)
       this.afterHistoryMove(document)
     }
     return this.toSnapshot(document)
@@ -363,7 +409,18 @@ export class KicadDocumentService {
     const document = this.require(path)
     const review = document.review
     if (!review) return this.toSnapshot(document)
+    if (
+      action === 'revert' &&
+      document.editedDuringReview &&
+      review.baselineText !== document.text
+    ) {
+      // Going back to the baseline would also throw away the user's own edits made since.
+      throw new KicadDocumentError(
+        'REVIEW_MIXED: 审阅期间你也做了修改，不能整体撤销 Agent 的改动；请用撤销（⌘Z）逐步回退，或选择“全部保留”',
+      )
+    }
     document.review = null
+    document.editedDuringReview = false
     if (action === 'revert' && review.baselineText !== document.text) {
       this.replaceText(document, review.baselineText)
     } else {
@@ -418,13 +475,14 @@ export class KicadDocumentService {
     const document = this.require(path)
     const disk = await this.read(document.path, access)
     document.diskStamp = await this.stamp(document.path, access)
-    document.undo.push(document.text)
+    this.pushHistory(document, stepBetween(document.text, disk.content))
     document.redo = []
     document.text = disk.content
     document.savedText = disk.content
     document.savedHash = disk.hash
     document.externalChange = false
     document.review = null
+    document.editedDuringReview = false
     document.revision += 1
     this.notify({ path: document.path, revision: document.revision })
     return this.toSnapshot(document)
@@ -498,6 +556,7 @@ export class KicadDocumentService {
       undo: [],
       redo: [],
       review: null,
+      editedDuringReview: false,
       externalChange: false,
       lastSave: null,
       views: 0,
@@ -540,8 +599,11 @@ export class KicadDocumentService {
       // Half-written or broken: keep showing the last good text until it settles.
       return this.toSnapshot(document)
     }
-    if (!document.review) document.review = { origin: 'external', baselineText: document.text }
-    document.undo.push(document.text)
+    if (!document.review) {
+      document.review = { origin: 'external', baselineText: document.text }
+      document.editedDuringReview = false
+    }
+    this.pushHistory(document, stepBetween(document.text, disk.content))
     document.redo = []
     document.text = disk.content
     document.savedText = disk.content
@@ -553,13 +615,18 @@ export class KicadDocumentService {
 
   private async read(path: string, access: FileAccessContext): Promise<FsTextDocumentSnapshot> {
     const disk = await this.files.withAccess(access, () => this.files.readTextDocument(path))
-    if (disk.size > MAX_SCHEMATIC_BYTES) throw new KicadDocumentError('原理图文件超过 64 MB')
+    if (disk.size > MAX_DOCUMENT_BYTES)
+      throw new KicadDocumentError('文件超过 128 MB，无法在 Studio 中编辑')
     return disk
   }
 
-  private replaceText(document: OpenDocument, next: string): void {
-    document.undo.push(document.text)
+  private pushHistory(document: OpenDocument, step: HistoryStep): void {
+    document.undo.push(step)
     if (document.undo.length > MAX_HISTORY) document.undo.shift()
+  }
+
+  private replaceText(document: OpenDocument, next: string): void {
+    this.pushHistory(document, stepBetween(document.text, next))
     document.redo = []
     document.text = next
     if (document.review && document.review.baselineText === next) document.review = null
@@ -573,9 +640,30 @@ export class KicadDocumentService {
     this.notify({ path: document.path, revision: document.revision })
   }
 
+  private requireUnchanged(document: OpenDocument, revision: number, action: string): void {
+    if (document.revision !== revision) {
+      throw new KicadDocumentError(
+        `STALE_REVISION: ${action}期间电路板又被修改了，结果已作废，请再试一次`,
+      )
+    }
+  }
+
+  /**
+   * After an Agent call on a document no view shows: drop the parsed board (it can be about
+   * 2 GB for a very large board) and close the document when nothing in it is pending.
+   */
+  releaseIdle(path: string): void {
+    const document = this.documents.get(resolve(path))
+    if (!document || document.views > 0) return
+    document.boardParser = undefined
+    if (document.text === document.savedText && !document.review) {
+      this.documents.delete(document.path)
+    }
+  }
+
   private require(path: string): OpenDocument {
     const document = this.documents.get(resolve(path))
-    if (!document) throw new KicadDocumentError('NOT_OPEN: 原理图没有打开')
+    if (!document) throw new KicadDocumentError('NOT_OPEN: 文件没有在 Studio 中打开')
     return document
   }
 

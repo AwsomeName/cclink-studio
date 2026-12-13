@@ -106,22 +106,22 @@ export function useBoardRouting({
 
   /** The net of the copper under a point, if any. */
   const netAt = useCallback(
-    (point: Point): { net: string; pad?: PlacedPad } | null => {
+    (point: Point): { net: string; layers: string[]; pad?: PlacedPad } | null => {
       if (!board) return null
       const pad = pads.find((candidate) => candidate.pad.net && insidePad(candidate, point))
-      if (pad) return { net: pad.pad.net, pad }
+      if (pad) return { net: pad.pad.net, layers: pad.layers, pad }
       const track = board.tracks.find(
         (candidate) =>
           candidate.net &&
           segmentDistance(point, candidate.start, candidate.end) <= candidate.width / 2,
       )
-      if (track) return { net: track.net }
+      if (track) return { net: track.net, layers: [track.layer] }
       const via = board.vias.find(
         (candidate) =>
           candidate.net &&
           Math.hypot(point.x - candidate.at.x, point.y - candidate.at.y) <= candidate.size / 2,
       )
-      return via ? { net: via.net } : null
+      return via ? { net: via.net, layers: ['*'] } : null
     },
     [board, pads],
   )
@@ -154,19 +154,33 @@ export function useBoardRouting({
       if (!active) return false
       const { at, anchor } = snap(raw)
       if (!route) {
-        const under = netAt(at) ?? (anchor ? { net: anchor.net } : null)
+        const under = netAt(at) ?? (anchor ? { net: anchor.net, layers: anchor.layers } : null)
         if (!under?.net) {
           notify('从焊盘、走线或过孔开始布线（走线会沿用它的网络）')
           return true
         }
-        // A single-sided pad decides the layer the route starts on.
+        // A single-sided pad or a track end decides the layer the route starts on.
         const padLayers = under.pad?.layers ?? []
-        const layer = padLayers.length === 1 ? padLayers[0] : settings.layer
+        const anchorLayers = anchor && !anchor.layers.includes('*') ? anchor.layers : []
+        const layer =
+          padLayers.length === 1
+            ? padLayers[0]
+            : !under.pad && anchorLayers.length === 1
+              ? anchorLayers[0]
+              : settings.layer
         setRoute({ net: under.net, runs: [{ layer, points: [at] }], vias: [] })
         return true
       }
       const run = route.runs[route.runs.length - 1]
       const last = run.points[run.points.length - 1]
+      // Copper the current layer reaches at this point.
+      const reaches = (layers: string[]): boolean =>
+        layers.includes('*') || layers.includes(run.layer)
+      const there = netAt(at)
+      if (there && there.net !== route.net && reaches(there.layers)) {
+        notify(`这里是网络 ${there.net} 的铜皮，不能接到 ${route.net}`)
+        return true
+      }
       const next: Route = {
         ...route,
         runs: [
@@ -174,7 +188,10 @@ export function useBoardRouting({
           { ...run, points: [...run.points, ...route45(last, at)] },
         ],
       }
-      const endsOnSameNet = (anchor && anchor.net === route.net) || netAt(at)?.net === route.net
+      // Ends on copper of the same net that the current layer reaches.
+      const endsOnSameNet =
+        (anchor && anchor.net === route.net && reaches(anchor.layers)) ||
+        (there?.net === route.net && reaches(there.layers))
       if (double || endsOnSameNet) void finish(next)
       else setRoute(next)
       return true

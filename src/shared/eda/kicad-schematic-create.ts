@@ -77,14 +77,11 @@ function indentBlock(node: string, indent: string): string {
 /** Where top-level items go: before `(sheet_instances`, or before the file's closing paren. */
 function topLevelInsertion(text: string, schematic: KicadSchematic): number {
   const anchor = list(schematic.root, 'sheet_instances') ?? list(schematic.root, 'embedded_fonts')
-  if (anchor) {
-    let start = anchor.start
-    while (start > 0 && text[start - 1] !== '\n') start -= 1
-    return start
-  }
-  let end = schematic.root.end - 1
-  while (end > 0 && text[end - 1] !== '\n') end -= 1
-  return end
+  const target = anchor ? anchor.start : schematic.root.end - 1
+  let start = target
+  while (start > 0 && text[start - 1] !== '\n') start -= 1
+  // Whole lines when the anchor starts its line; otherwise right before the anchor.
+  return text.slice(start, target).trim() === '' ? start : target
 }
 
 function insertTopLevel(text: string, schematic: KicadSchematic, nodes: string[]): TextEdit {

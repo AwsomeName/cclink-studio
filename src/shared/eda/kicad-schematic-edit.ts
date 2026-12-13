@@ -57,7 +57,7 @@ function editsFor(text: string, schematic: KicadSchematic, op: SchematicEditOp):
     case 'set_field':
       return setField(text, requireSymbol(schematic, op.uuid), op.field, op.value)
     case 'move':
-      return op.uuids.flatMap((uuid) => moveItem(schematic, uuid, op.dx, op.dy))
+      return [...new Set(op.uuids)].flatMap((uuid) => moveItem(schematic, uuid, op.dx, op.dy))
     case 'rotate':
       return reorient(text, schematic, op.uuid, ROTATE_SCREEN_CCW)
     case 'mirror':

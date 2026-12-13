@@ -114,7 +114,7 @@ describe.skipIf(!enabled)('Studio board from a Studio schematic, checked by KiCa
         (libId) => footprints.getFootprint(project, libId),
         'ring.kicad_sch',
       )
-      expect(again.plan).toEqual({ add: [], fields: [], padNets: [] })
+      expect(again.plan).toEqual({ add: [], fields: [], padNets: [], links: [] })
 
       // Place parts onto the board: move, rotate, flip.
       const parsed = parseKicadBoard(board)

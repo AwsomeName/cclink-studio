@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
+import { blankBoard } from '../../shared/eda/kicad-pcb-edit'
 import { SMALL_SCHEMATIC } from '../../shared/eda/kicad-test-fixtures'
 import type { FsTextDocumentSnapshot } from '../../shared/ipc/fs'
 import type { KicadCheckResult } from '../kicad/kicad-cli'
@@ -137,6 +138,52 @@ describe('KicadDocumentService', () => {
     expect(undone.text).toContain('"4.7k"')
   })
 
+  it('walks undo and redo through edits, reloads and changes on disk exactly', async () => {
+    const { service, setDisk } = setup()
+    await service.open(PATH, access)
+    const texts = [service.snapshot(PATH).text]
+    for (const value of ['1k', '2.2k', '47k']) {
+      texts.push(service.edit(PATH, setValue(value), 'user').snapshot.text)
+    }
+    texts.push(
+      service.edit(PATH, [{ op: 'set_attributes', uuid: 'sym-r1', dnp: true }], 'user').snapshot
+        .text,
+    )
+    for (let index = texts.length - 2; index >= 0; index -= 1) {
+      expect(service.undo(PATH).text).toBe(texts[index])
+    }
+    for (let index = 1; index < texts.length; index += 1) {
+      expect(service.redo(PATH).text).toBe(texts[index])
+    }
+    // Reload from disk is one undoable step too.
+    setDisk(SMALL_SCHEMATIC.replace('"10k"', '"68k"'))
+    const reloaded = await service.reload(PATH, access)
+    expect(reloaded.text).toContain('"68k"')
+    expect(service.undo(PATH).text).toBe(texts.at(-1))
+  })
+
+  it('will not revert Agent changes wholesale after the user also edited', async () => {
+    const { service } = setup()
+    await service.open(PATH, access)
+    service.edit(PATH, setValue('4.7k'), 'agent')
+    service.edit(PATH, [{ op: 'set_attributes', uuid: 'sym-r1', dnp: true }], 'user')
+    expect(() => service.review(PATH, 'revert')).toThrow('REVIEW_MIXED')
+    expect(service.snapshot(PATH).text).toContain('"4.7k"')
+    const kept = service.review(PATH, 'accept')
+    expect(kept.review).toBeNull()
+  })
+
+  it('closes documents the Agent left idle, keeps ones with pending work', async () => {
+    const { service } = setup()
+    await service.attach(PATH, access)
+    service.releaseIdle(PATH)
+    expect(service.isOpen(PATH)).toBe(false)
+    await service.attach(PATH, access)
+    service.edit(PATH, setValue('4.7k'), 'agent')
+    service.releaseIdle(PATH)
+    expect(service.isOpen(PATH)).toBe(true)
+  })
+
   it('picks up a file the Agent wrote directly and marks it for review', async () => {
     const { service, setDisk } = setup()
     await service.open(PATH, access)
@@ -233,5 +280,37 @@ describe('KicadDocumentService disk polling', () => {
     expect(changed?.text).toContain('"22k"')
     expect(await service.poll(PATH, changed!.revision, access)).toBeNull()
     expect(reads).toBe(readsAfterOpen + 1)
+  })
+})
+
+describe('KicadDocumentService on boards', () => {
+  it('drops a zone fill computed for a board that changed meanwhile', async () => {
+    const BOARD = '/workspace/board/small.kicad_pcb'
+    let release: () => void = () => undefined
+    const files: KicadDocumentFileAccess = {
+      withAccess: (_context, operation) => operation(),
+      readTextDocument: async () => ({ ...snapshotOf(blankBoard()), path: BOARD }),
+      saveTextDocument: async () => ({ status: 'saved', snapshot: snapshotOf(blankBoard()) }),
+    }
+    const service = new KicadDocumentService(
+      files,
+      {
+        checkSchematic: vi.fn(async () => ({ status: 'missing' as const })),
+        ercSchematic: vi.fn(async () => ({ status: 'missing' as const })),
+        refillZones: vi.fn(
+          (_path: string, text: string) =>
+            new Promise<{ status: 'ok'; text: string }>((done) => {
+              release = () => done({ status: 'ok', text })
+            }),
+        ),
+      },
+      () => undefined,
+      () => 1000,
+    )
+    await service.open(BOARD, access)
+    const filling = service.fillZones(BOARD, 'user')
+    service.edit(BOARD, [{ op: 'add_board_outline', x: 0, y: 0, width: 10, height: 10 }], 'user')
+    release()
+    await expect(filling).rejects.toThrow('STALE_REVISION')
   })
 })

@@ -296,6 +296,21 @@ export class EdaToolModule implements ToolModule {
     context?: ToolExecutionContext,
   ): Promise<unknown> {
     const filePath = typeof params.filePath === 'string' ? params.filePath : ''
+    try {
+      return await this.run(toolName, params, context)
+    } finally {
+      // Documents the Agent opened without a view do not stay in memory (a very large board's
+      // parsed tree is about 2 GB); unsaved or under-review documents stay open.
+      if (filePath && isAbsolute(filePath)) this.documents.releaseIdle(filePath)
+    }
+  }
+
+  private async run(
+    toolName: string,
+    params: Record<string, unknown>,
+    context?: ToolExecutionContext,
+  ): Promise<unknown> {
+    const filePath = typeof params.filePath === 'string' ? params.filePath : ''
     if (!filePath || !isAbsolute(filePath)) throw new Error('filePath 必须是绝对路径')
     const access = accessFor(context)
     switch (toolName) {

@@ -26,6 +26,11 @@ export interface BoardUpdatePlan {
   fields: Array<{ uuid: string; field: string; value: string }>
   /** Pad nets to set; `net: null` clears the pad's net. */
   padNets: Array<{ uuid: string; pad: string; net: string | null }>
+  /**
+   * Footprints matched to their symbol by reference only: link them to the symbol (`path`,
+   * `sheetname`, `sheetfile`) as KiCad's Update PCB does, so later updates follow the symbol.
+   */
+  links?: Array<{ uuid: string; path: string; sheetname: string; sheetfile: string }>
 }
 
 export type BoardEditOp =
@@ -85,7 +90,7 @@ function requireFootprint(board: KicadBoard, uuid: string): PcbFootprint {
 function boardEditsFor(text: string, board: KicadBoard, op: BoardEditOp): TextEdit[] {
   switch (op.op) {
     case 'move_footprint':
-      return op.uuids.flatMap((uuid) => {
+      return [...new Set(op.uuids)].flatMap((uuid) => {
         const footprint = requireFootprint(board, uuid)
         if (footprint.locked) throw new BoardEditError(`${footprint.reference} 已锁定，不能移动`)
         return setAt(text, list(footprint.node, 'at')!, {
@@ -311,9 +316,12 @@ function deleteItems(text: string, board: KicadBoard, uuids: string[]): TextEdit
 /** Where top-level items go: before `(embedded_fonts`, or before the closing paren. */
 function topLevelInsertion(text: string, board: KicadBoard): number {
   const anchor = list(board.root, 'embedded_fonts')
-  let at = anchor ? anchor.start : board.root.end - 1
+  const target = anchor ? anchor.start : board.root.end - 1
+  let at = target
   while (at > 0 && text[at - 1] !== '\n') at -= 1
-  return at
+  // Only whitespace before the anchor on its line: insert whole lines there. Otherwise (a file
+  // not written line by line) the anchor shares its line with other items.
+  return text.slice(at, target).trim() === '' ? at : target
 }
 
 const indentBlock = (node: string, indent: string): string =>
@@ -390,6 +398,34 @@ function updateBoard(text: string, board: KicadBoard, plan: BoardUpdatePlan): Te
           text: `${node}\n${lineIndent(text, anchor.start)}`,
         })
       }
+    }
+  }
+  for (const link of plan.links ?? []) {
+    const footprint = requireFootprint(board, link.uuid)
+    const values: Array<[string, string]> = [
+      ['path', link.path],
+      ['sheetname', link.sheetname],
+      ['sheetfile', link.sheetfile],
+    ]
+    const missing: string[] = []
+    for (const [head, value] of values) {
+      const node = list(footprint.node, head)
+      const current = atom(node, 1)
+      if (current) edits.push({ start: current.start, end: current.end, text: quote(value) })
+      else missing.push(`(${head} ${quote(value)})`)
+    }
+    if (missing.length) {
+      // KiCad writes the link right before `(attr …)` (or the first pad).
+      const anchor =
+        list(footprint.node, 'attr') ??
+        lists(footprint.node).find((node) => node.head === 'pad') ??
+        footprint.node.items[footprint.node.items.length - 1]
+      const indent = lineIndent(text, anchor.start)
+      edits.push({
+        start: anchor.start,
+        end: anchor.start,
+        text: missing.map((node) => `${node}\n${indent}`).join(''),
+      })
     }
   }
   if (plan.add.length) {

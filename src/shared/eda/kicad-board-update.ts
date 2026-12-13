@@ -107,19 +107,37 @@ export async function planBoardUpdate(
   schematicFile: string,
 ): Promise<BoardUpdateResult> {
   const board = parseKicadBoard(boardText)
-  const plan: BoardUpdatePlan = { add: [], fields: [], padNets: [] }
+  const plan: BoardUpdatePlan = { add: [], fields: [], padNets: [], links: [] }
   const summary: BoardUpdateSummary = { added: [], updated: [], netChanges: 0, issues: [] }
   const byPath = new Map(board.footprints.filter((fp) => fp.path).map((fp) => [fp.path, fp]))
   const byReference = new Map(board.footprints.map((fp) => [fp.reference, fp]))
   const matched = new Set<string>()
+  const netlistPaths = new Set(netlist.components.map((component) => component.path))
   const placement = placementCursor(board)
 
   for (const component of netlist.components) {
     if (component.reference.startsWith('#')) continue
-    const footprint = byPath.get(component.path) ?? byReference.get(component.reference)
+    const byRef = byReference.get(component.reference)
+    // By reference only when that footprint is not linked to another symbol of this schematic
+    // and no other symbol took it already.
+    const footprint =
+      byPath.get(component.path) ??
+      (byRef && !matched.has(byRef.uuid) && !(byRef.path && netlistPaths.has(byRef.path))
+        ? byRef
+        : undefined)
     if (footprint) {
       matched.add(footprint.uuid)
       let changed = false
+      if (footprint.path !== component.path) {
+        // Found by reference only (unlinked, or linked to an old symbol): link it to this one.
+        plan.links!.push({
+          uuid: footprint.uuid,
+          path: component.path,
+          sheetname: component.sheetName || '/',
+          sheetfile: component.sheetFile || schematicFile,
+        })
+        changed = true
+      }
       if (footprint.reference !== component.reference) {
         plan.fields.push({ uuid: footprint.uuid, field: 'Reference', value: component.reference })
         changed = true
@@ -304,6 +322,16 @@ export function footprintForBoard(
     else if (fieldValues.has(key)) {
       edits.push({ start: value.start, end: value.end, text: quote(fieldValues.get(key)!) })
     }
+  }
+  // Older library footprints keep reference and value as `(fp_text reference|value "…")`.
+  for (const legacy of lists(root, 'fp_text')) {
+    const kind = str(legacy, 1)
+    const value = atom(legacy, 2)
+    if (!value) continue
+    if (kind === 'reference')
+      edits.push({ start: value.start, end: value.end, text: quote(component.reference) })
+    else if (kind === 'value')
+      edits.push({ start: value.start, end: value.end, text: quote(component.value) })
   }
   const lastProperty = lists(root, 'property').at(-1)
   const missing = component.fields.filter((field) => !present.has(field.name))
