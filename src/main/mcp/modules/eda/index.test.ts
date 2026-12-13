@@ -94,8 +94,12 @@ describe('EDA tools for the Agent', () => {
       '没有位号 R9',
     )
     expect(() => translateEdits(SMALL_SCHEMATIC, [{ op: 'explode', ref: 'R1' }])).toThrow('不支持')
+    // Moving keeps wires connected (KiCad's drag) unless the Agent asks to detach them.
     expect(translateEdits(SMALL_SCHEMATIC, [{ op: 'move', ref: 'R1', dx: 2.54 }])).toEqual([
-      { op: 'move', uuids: ['sym-r1'], dx: 2.54, dy: 0 },
+      { op: 'drag', uuids: ['sym-r1'], dx: 2.54, dy: 0 },
     ])
+    expect(
+      translateEdits(SMALL_SCHEMATIC, [{ op: 'move', ref: 'R1', dx: 2.54, detach: true }]),
+    ).toEqual([{ op: 'move', uuids: ['sym-r1'], dx: 2.54, dy: 0 }])
   })
 })

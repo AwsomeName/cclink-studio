@@ -14,11 +14,15 @@
 - “导出生产文件”：沿用已有导出（Gerber/钻孔 zip、BOM、坐标、DRC 报告），需先保存。
 - **布线（MVP-4）**：X 进入布线，从焊盘、走线或过孔开始（沿用它的网络；单面焊盘决定起始层），点击拐点自动走 90°+45°，吸附焊盘中心和走线端点，点到同网络的焊盘或走线端点自动结束；V 在当前点打过孔并换层；Backspace 退回，Enter/双击/Esc 结束。工具栏选布线层和线宽（默认 0.25 mm），过孔 0.6/0.3 mm。走线、过孔、覆铜都可以点选后 Delete 删除。
 - **铺铜（MVP-4）**：“铺铜”选网络和层，按板框（内缩 0.5 mm）建覆铜区域，随即由 KiCad 在后台计算填充（`kicad-cli pcb drc --refill-zones --save-board`，在临时副本上），只把填充后的覆铜节点写回 Studio 的文档；移动器件或改走线后点“填充覆铜”重算。
+- **任意形状覆铜与禁布区（P1）**：“铺铜”里选“覆铜”或“禁布区”，“在板上画”：点顶点画多边形（默认 45° 约束，按住 ⇧ 自由角度），点回起点、双击或 Enter 闭合，Backspace 删上一个顶点。覆铜画完由 KiCad 填充；禁布区按 KiCad 的 rule area 写入（可勾选禁走线/禁过孔/禁铺铜/禁焊盘/禁封装），画成斜线填充。
+- **任意形状板框（P1）**：“板框”里除按尺寸加矩形外，可在板上画矩形、圆、多边形、圆弧（Edge.Cuts 上的 `gr_rect`/`gr_circle`/`gr_poly`/`gr_arc`），可画多个轮廓做开孔。板框线头没接上时，断点画红圈，状态栏显示“板框未闭合：N 个断点”（与 KiCad DRC 的 invalid_outline 结论一致）。
+- **改形状（P1）**：点选覆铜、禁布区或板上的图形（点在线上即选中，优先于外框覆盖该处的封装），出现顶点：拖动顶点改形状，拖动边中点加顶点，双击顶点删除；覆铜改完自动重新填充。
+- **旧格式电路板（P1）**：KiCad 9 及更早格式（编号网络表）的板，从原理图更新、布线、铺铜、填充都按文件原有写法写网络（新网络追加编号声明），不改变文件格式。工具栏“升级到 KiCad 10 格式”由 KiCad 在临时副本上整体改写，作为一步可撤销的修改，⌘S 才写盘；不会自动升级。
 - Agent：`board_read`（封装、焊盘网络与坐标、板框、飞线）、`board_edit`（移动、旋转、换面、改位号/值、删除、加板框）、`board_update_from_schematic`、`board_create`、`board_fill_zones`；`board_edit` 还能布线（route：按层给点和过孔）和铺铜（add_zone）。改动标在图上等你审阅，不写盘。
 
 ## 还不能做
 
-布线时实时避让和间距约束（推挤布线）——间距由保存后 KiCad 的 DRC 检查；拖动封装时导线跟随；自定义形状的覆铜区域（只能按板框铺）；差分对、长度匹配；自动布线；自定义板框形状；对照 KiCad 出图（KiCad 的电路板 SVG 只裁出板子区域，坐标无法与 Studio 画布对齐）；KiCad 9 及更早格式的电路板做“从原理图更新”（需先在 KiCad 10 中打开保存一次，查看和摆放不受影响）。
+布线时实时避让和间距约束（推挤布线）——间距由保存后 KiCad 的 DRC 检查（P2/P4）；拖动封装时连着的走线跟随（P2）；差分对、长度匹配（P5）；自动布线（P6）；覆铜挖空（覆铜内部开孔，目前用禁布区代替）；对照 KiCad 出图（KiCad 的电路板 SVG 只裁出板子区域，坐标无法与 Studio 画布对齐）。分期见 [kicad-pro-editing-2026-12-13](../design/kicad-pro-editing-2026-12-13/product-logic.md)。
 
 ## 实现
 
@@ -39,6 +43,8 @@
 - `src/main/eda/kicad-board-build.test.ts`（设 `KICAD_CLI`）：Studio 画的原理图 → 空白板 + 板框 → 从原理图更新 → KiCad `--schematic-parity` 0 处不一致；飞线数等于 KiCad 未连接数；移动、旋转、换面后仍一致；再次更新无改动；换面两次、旋转四次回到原样。
 - `src/shared/eda/kicad-pcb-parity.test.ts`（设 `KICAD_DEMOS`、`KICAD_CLI`）：KiCad 自带 18 块示例板，11 块飞线数与 KiCad DRC 未连接数完全一致；7 块有登记的小偏差（自定义焊盘、覆铜岛的边缘情况，最多 24 条），偏差变大即失败。权威结果以检查栏里 KiCad 的 DRC 为准。
 - 真实应用：`node scripts/kicad-board-editor-smoke.mjs <KiCad DMG 里的 demos 目录> [--agent]`。
+- P1（设 `KICAD_CLI`，部分还需 `KICAD_DEMOS`）：`kicad-pcb-old-format.test.ts` 与 `src/main/eda/kicad-old-format.test.ts`（KiCad 9 的 ecc83 示例板：补回封装、新网络、覆铜与填充都按原格式写，KiCad 读取后与原理图的不一致不增加，升级后网络不丢）；`kicad-pcb-shapes.test.ts` 与 `src/main/eda/kicad-board-shapes.test.ts`（异形板框和开孔 KiCad 接受，填充避开禁布区和开孔，断点检测与 KiCad DRC 一致）。
+- P1 真实应用：`KICAD_DEMOS=<KiCad 完整 demos 目录> node scripts/kicad-p1-smoke.mjs`，用鼠标键盘画多边形板框并拖顶点、画圆弧看断点提示、画禁布区和覆铜（KiCad 填充）、保存后 KiCad DRC 无 invalid_outline、旧格式板显式升级并可撤销、原理图拖动器件后 Studio 连通与 KiCad 网表都不变。
 - 大板性能：`node scripts/kicad-board-perf-smoke.mjs <demos 目录>`，在真实 Electron 里打开 jetson（85 MB）和 video（6 MB）示例板，断言打开到出图、首次编辑和之后编辑到重画（必须只重画改动区域）、滚轮缩放每帧耗时的预算，并断言空闲 9 秒内不重读、不重画、不卡帧。
 
 ## 真实应用验收（2026-12-13，KiCad 10.0.8，开发版 Electron）

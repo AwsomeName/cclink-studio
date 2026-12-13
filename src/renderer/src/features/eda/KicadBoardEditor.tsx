@@ -226,6 +226,8 @@ export function KicadBoardEditor({
       doc.fail(error)
     } finally {
       setUpgrading(false)
+      // The button goes away with the old format: keep the keyboard (⌘Z, ⌘S) on the board.
+      rootRef.current?.focus()
     }
   }
 
@@ -581,6 +583,15 @@ export function KicadBoardEditor({
     if (!model || !view) return null
     let best: { item: BoardDrawnItem; area: number } | null = null
     const tolerance = 4 / view.scale
+    // Board shapes (outline, drawings) are picked by their stroke. A click right on a stroke
+    // wins over a footprint whose box merely contains the point.
+    let closest: { uuid: string; distance: number } | null = null
+    for (const graphic of model.board.graphics) {
+      if (graphic.kind === 'text' || !visibleLayer(graphic.layer)) continue
+      const distance = graphicDistance(graphic, point)
+      if (distance <= tolerance + 0.05 && (!closest || distance < closest.distance))
+        closest = { uuid: graphic.uuid, distance }
+    }
     for (const item of model.items) {
       if (item.kind !== 'footprint' && item.kind !== 'track' && item.kind !== 'via') continue
       if (item.kind === 'footprint' && !visibleLayer(item.layer === 'B.Cu' ? 'B.Cu' : 'F.Cu'))
@@ -596,16 +607,8 @@ export function KicadBoardEditor({
       const area = (maxX - minX) * (maxY - minY) + (item.kind === 'footprint' ? 0 : 1e6)
       if (!best || area < best.area) best = { item, area }
     }
-    if (best) return best.item
-    // Board shapes (outline, drawings): picked by their stroke, not their whole box.
-    let closest: { uuid: string; distance: number } | null = null
-    for (const graphic of model.board.graphics) {
-      if (graphic.kind === 'text' || !visibleLayer(graphic.layer)) continue
-      const distance = graphicDistance(graphic, point)
-      if (distance <= tolerance + 0.1 && (!closest || distance < closest.distance))
-        closest = { uuid: graphic.uuid, distance }
-    }
     if (closest) return model.byUuid.get(closest.uuid) ?? null
+    if (best) return best.item
     // Zones last: click inside a zone's outline to select it (e.g. to delete it).
     for (const zone of model.board.zones) {
       if (zone.outline.length >= 3 && insidePolygon(point, zone.outline)) {
@@ -660,6 +663,8 @@ export function KicadBoardEditor({
 
   const onPointerMove = (event: React.PointerEvent): void => {
     routing.onPointerMove(toBoard(event.clientX, event.clientY))
+    // No button held any more (released outside the window, or a synthetic move): ignore it.
+    if (event.buttons === 0 && (drag || shapes.dragging)) return
     if (shapes.onPointerMove(toBoard(event.clientX, event.clientY), event.shiftKey)) return
     if (!drag || !view) return
     const dx = event.clientX - drag.startX
@@ -993,7 +998,7 @@ export function KicadBoardEditor({
             aria-label="板高"
           />{' '}
           mm
-          <button type="submit">添加矩形板框</button>
+          <button type="submit">添加板框</button>
           <span className="sch-sep" />
           在板上画
           <button type="button" onClick={() => draw('rect')} data-testid="draw-rect">

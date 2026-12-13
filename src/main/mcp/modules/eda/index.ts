@@ -75,6 +75,11 @@ const EDA_TOOL_DEFINITIONS: ToolDefinition[] = [
               value: { type: 'string', description: 'set_field：新值。' },
               dx: { type: 'number', description: 'move：X 方向移动 mm。' },
               dy: { type: 'number', description: 'move：Y 方向移动 mm（向下为正）。' },
+              detach: {
+                type: 'boolean',
+                description:
+                  'move：默认连在引脚上的导线跟随（KiCad 的拖动 G，必要时加拐点保持横平竖直）；设为 true 则只移动对象、导线断开（KiCad 的移动 M）。',
+              },
               axis: { type: 'string', enum: ['x', 'y'], description: 'mirror：镜像轴。' },
               dnp: { type: 'boolean' },
               inBom: { type: 'boolean' },
@@ -520,7 +525,12 @@ export function translateEdits(text: string, raw: unknown): SchematicEditOp[] {
         const dx = Number(edit.dx ?? 0)
         const dy = Number(edit.dy ?? 0)
         if (!Number.isFinite(dx) || !Number.isFinite(dy)) throw new Error('move 需要数字 dx/dy')
-        ops.push({ op: 'move', uuids: resolveTargets(edit, false), dx, dy })
+        ops.push({
+          op: edit.detach === true ? 'move' : 'drag',
+          uuids: resolveTargets(edit, false),
+          dx,
+          dy,
+        })
         break
       }
       case 'rotate':

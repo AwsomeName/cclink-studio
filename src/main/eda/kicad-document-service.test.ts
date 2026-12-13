@@ -312,5 +312,11 @@ describe('KicadDocumentService on boards', () => {
     service.edit(BOARD, [{ op: 'add_board_outline', x: 0, y: 0, width: 10, height: 10 }], 'user')
     release()
     await expect(filling).rejects.toThrow('STALE_REVISION')
+
+    // Saving meanwhile does not change the text: that fill still applies.
+    const again = service.fillZones(BOARD, 'user')
+    await service.save(BOARD, true, access)
+    release()
+    await expect(again).resolves.toMatchObject({ zones: 0 })
   })
 })

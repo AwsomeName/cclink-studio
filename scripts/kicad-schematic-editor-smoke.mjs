@@ -277,8 +277,11 @@ try {
   await waitFor(async () => (await editor.locator('.sch-dirty').count()) === 1, 'dirty marker')
   pass('edit-value')
 
+  // ⌘-drag is KiCad's Move: the part moves, its wires stay (the default drag makes them follow,
+  // see kicad-p1-smoke.mjs). Kept here so the saved file differs only in the touched lines.
   const r2Before = await editor.locator(`svg g[data-uuid="${R2}"]`).first().boundingBox()
   await page.mouse.move(r2Before.x + r2Before.width / 2, r2Before.y + r2Before.height / 2)
+  await page.keyboard.down('Meta')
   await page.mouse.down()
   await page.mouse.move(r2Before.x + r2Before.width / 2 + 40, r2Before.y + r2Before.height / 2, {
     steps: 8,
@@ -287,11 +290,12 @@ try {
     steps: 8,
   })
   await page.mouse.up()
+  await page.keyboard.up('Meta')
   await waitFor(async () => {
     const box = await editor.locator(`svg g[data-uuid="${R2}"]`).first().boundingBox()
     return box && box.x > r2Before.x + 20
   }, 'R2 moved')
-  pass('drag-moves-symbol')
+  pass('cmd-drag-moves-symbol-only')
 
   await page.keyboard.press('0')
   await zoomTo(C1)

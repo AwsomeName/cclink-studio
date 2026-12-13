@@ -229,14 +229,14 @@ export class KicadDocumentService {
       )
     }
     const footprints = this.footprints
-    const revision = document.revision
+    const startText = document.text
     const result = await planBoardUpdate(
       document.text,
       parseNetlist(netlist.text),
       (libId) => footprints.getFootprint(dirname(document.path), libId),
       basename(schematicPath),
     )
-    this.requireUnchanged(document, revision, '从原理图更新')
+    this.requireUnchanged(document, startText, '从原理图更新')
     const empty =
       !result.plan.add.length &&
       !result.plan.fields.length &&
@@ -256,15 +256,15 @@ export class KicadDocumentService {
     const document = this.require(path)
     if (document.kind !== 'board') throw new KicadDocumentError('只有电路板可以填充覆铜')
     if (!this.kicad.refillZones) throw new KicadDocumentError('填充覆铜需要 KiCad')
-    const revision = document.revision
-    const result = await this.kicad.refillZones(document.path, document.text)
+    const startText = document.text
+    const result = await this.kicad.refillZones(document.path, startText)
     if (result.status === 'missing') {
       throw new KicadDocumentError('KICAD_MISSING: 覆铜由 KiCad 在后台计算填充，请先安装 KiCad')
     }
     if (result.status === 'failed')
       throw new KicadDocumentError(`KiCad 填充覆铜失败：${result.message}`)
     // A fill computed for the board as it was would be wrong for the board as it is now.
-    this.requireUnchanged(document, revision, '填充覆铜')
+    this.requireUnchanged(document, startText, '填充覆铜')
     const zones = zoneFillsFrom(result.text)
     const snapshot = zones.length
       ? this.edit(document.path, [{ op: 'set_zone_fills', zones }], origin).snapshot
@@ -280,15 +280,15 @@ export class KicadDocumentService {
     const document = this.require(path)
     if (document.kind !== 'board') throw new KicadDocumentError('只有电路板可以升级格式')
     if (!this.kicad.upgradeBoard) throw new KicadDocumentError('升级格式需要 KiCad')
-    const revision = document.revision
-    const result = await this.kicad.upgradeBoard(document.path, document.text)
+    const startText = document.text
+    const result = await this.kicad.upgradeBoard(document.path, startText)
     if (result.status === 'missing') {
       throw new KicadDocumentError('KICAD_MISSING: 升级格式由 KiCad 在后台完成，请先安装 KiCad')
     }
     if (result.status === 'failed') {
       throw new KicadDocumentError(`KiCad 升级格式失败：${result.message}`)
     }
-    this.requireUnchanged(document, revision, '升级格式')
+    this.requireUnchanged(document, startText, '升级格式')
     if (result.text !== document.text) this.replaceText(document, result.text)
     return this.toSnapshot(document)
   }
@@ -669,8 +669,12 @@ export class KicadDocumentService {
     this.notify({ path: document.path, revision: document.revision })
   }
 
-  private requireUnchanged(document: OpenDocument, revision: number, action: string): void {
-    if (document.revision !== revision) {
+  /**
+   * A KiCad result computed for `text` applies only while the document still holds that text.
+   * Saving or accepting a review bumps the revision without changing the text; that is fine.
+   */
+  private requireUnchanged(document: OpenDocument, text: string, action: string): void {
+    if (document.text !== text) {
       throw new KicadDocumentError(
         `STALE_REVISION: ${action}期间电路板又被修改了，结果已作废，请再试一次`,
       )

@@ -9,9 +9,11 @@ import {
   addLabelEdits,
   addNoConnectEdits,
   addWireEdits,
+  insertWires,
   placeSymbolEdits,
   type SchematicCreateOp,
 } from './kicad-schematic-create'
+import { planDrag } from './kicad-schematic-drag'
 import {
   parseKicadSchematic,
   type KicadSchematic,
@@ -35,6 +37,8 @@ export type SchematicEditOp =
   | SchematicCreateOp
   | { op: 'set_field'; uuid: string; field: string; value: string }
   | { op: 'move'; uuids: string[]; dx: number; dy: number }
+  /** KiCad's Drag (G): like move, and connected wires follow (see `planDrag`). */
+  | { op: 'drag'; uuids: string[]; dx: number; dy: number }
   | { op: 'rotate'; uuid: string }
   | { op: 'mirror'; uuid: string; axis: 'x' | 'y' }
   | { op: 'delete'; uuids: string[] }
@@ -58,6 +62,8 @@ function editsFor(text: string, schematic: KicadSchematic, op: SchematicEditOp):
       return setField(text, requireSymbol(schematic, op.uuid), op.field, op.value)
     case 'move':
       return [...new Set(op.uuids)].flatMap((uuid) => moveItem(schematic, uuid, op.dx, op.dy))
+    case 'drag':
+      return dragItems(text, schematic, [...new Set(op.uuids)], op.dx, op.dy)
     case 'rotate':
       return reorient(text, schematic, op.uuid, ROTATE_SCREEN_CCW)
     case 'mirror':
@@ -210,6 +216,35 @@ function moveItem(schematic: KicadSchematic, uuid: string, dx: number, dy: numbe
     ]
   }
   throw new SchematicEditError(`找不到要移动的对象 ${uuid}`)
+}
+
+function dragItems(
+  text: string,
+  schematic: KicadSchematic,
+  uuids: string[],
+  dx: number,
+  dy: number,
+): TextEdit[] {
+  const edits = uuids.flatMap((uuid) => moveItem(schematic, uuid, dx, dy))
+  const plan = planDrag(schematic, uuids, dx, dy)
+  for (const uuid of [...plan.moved, ...plan.junctions])
+    edits.push(...moveItem(schematic, uuid, dx, dy))
+  const added = { wire: [] as Array<[Point, Point]>, bus: [] as Array<[Point, Point]> }
+  for (const change of plan.stretched) {
+    const wire = schematic.wires.find((candidate) => candidate.uuid === change.uuid)!
+    const xys = lists(list(wire.node, 'pts')!, 'xy')
+    edits.push(...setPoint(xys[0], change.points[0]))
+    edits.push(...setPoint(xys[xys.length - 1], change.points[1]))
+    if (change.added) added[wire.kind].push(change.added)
+  }
+  added.wire.push(...plan.added)
+  // One insertion holds both kinds (two edits at the same offset would overlap).
+  const inserts = (['wire', 'bus'] as const)
+    .filter((kind) => added[kind].length)
+    .map((kind) => insertWires(text, schematic, added[kind], kind))
+  if (inserts.length)
+    edits.push({ ...inserts[0], text: inserts.map((insert) => insert.text).join('') })
+  return edits
 }
 
 const ROTATE_SCREEN_CCW: Transform = { x1: 0, y1: 1, x2: -1, y2: 0 }

@@ -280,9 +280,9 @@ try {
   // 3. GND zone on B.Cu over the whole outline, filled by KiCad.
   await editor.getByRole('button', { name: /铺铜/ }).first().click()
   const zoneForm = editor.locator('[data-testid="zone-form"]')
-  await zoneForm.locator('select').nth(0).selectOption('GND')
-  await zoneForm.locator('select').nth(1).selectOption('B.Cu')
-  await zoneForm.getByRole('button', { name: '铺铜并填充' }).click()
+  await zoneForm.locator('select[aria-label="铺铜网络"]').selectOption('GND')
+  await zoneForm.locator('select[aria-label="铺铜层"]').selectOption('B.Cu')
+  await zoneForm.getByRole('button', { name: '按板框铺并填充' }).click()
   await waitFor(
     async () => (await docText()).includes('(filled_polygon'),
     'zone filled by KiCad',

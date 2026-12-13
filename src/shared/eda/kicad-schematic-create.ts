@@ -222,6 +222,23 @@ function instancePath(
 
 // ---------- wires ----------
 
+const wireNode = (a: Point, b: Point, kind: 'wire' | 'bus' = 'wire'): string =>
+  `(${kind}\n\t(pts\n\t\t(xy ${xy(a)}) (xy ${xy(b)})\n\t)\n\t(stroke\n\t\t(width 0)\n\t\t(type default)\n\t)\n\t(uuid ${quote(newUuid())})\n)`
+
+/** Plain wire segments (no junction logic), e.g. the bends a drag adds. */
+export function insertWires(
+  text: string,
+  schematic: KicadSchematic,
+  segments: Array<[Point, Point]>,
+  kind: 'wire' | 'bus' = 'wire',
+): TextEdit {
+  return insertTopLevel(
+    text,
+    schematic,
+    segments.map(([a, b]) => wireNode(a, b, kind)),
+  )
+}
+
 export function addWireEdits(text: string, schematic: KicadSchematic, op: AddWireOp): TextEdit[] {
   const points = op.points.map((point) => ({ x: round(point.x), y: round(point.y) }))
   const segments: Array<[Point, Point]> = []
@@ -231,10 +248,7 @@ export function addWireEdits(text: string, schematic: KicadSchematic, op: AddWir
     if (a.x !== b.x || a.y !== b.y) segments.push([a, b])
   }
   if (segments.length === 0) throw new SchematicCreateError('导线至少需要两个不同的点')
-  const nodes = segments.map(
-    ([a, b]) =>
-      `(wire\n\t(pts\n\t\t(xy ${xy(a)}) (xy ${xy(b)})\n\t)\n\t(stroke\n\t\t(width 0)\n\t\t(type default)\n\t)\n\t(uuid ${quote(newUuid())})\n)`,
-  )
+  const nodes = segments.map(([a, b]) => wireNode(a, b))
   for (const at of neededJunctions(schematic, segments)) {
     nodes.push(
       `(junction\n\t(at ${xy(at)})\n\t(diameter 0)\n\t(color 0 0 0 0)\n\t(uuid ${quote(newUuid())})\n)`,

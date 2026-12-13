@@ -24,6 +24,7 @@ import { useSchematicTools, type ToolMode } from './use-schematic-tools'
 import { registerKicadSurface } from './kicad-surface'
 import { useKicadDocument } from './use-kicad-document'
 import { wheelZoomFactor } from '../../components/workbench/altium-zoom'
+import { planDrag } from '@shared/eda/kicad-schematic-drag'
 import './kicad-schematic-editor.css'
 
 const GRID = 1.27
@@ -47,7 +48,16 @@ type ErcState =
 
 type Drag =
   | { kind: 'pan'; startX: number; startY: number; view: View }
-  | { kind: 'move'; startX: number; startY: number; uuids: string[]; delta: Point; moved: boolean }
+  | {
+      kind: 'move'
+      startX: number
+      startY: number
+      uuids: string[]
+      delta: Point
+      moved: boolean
+      /** ⌘/Ctrl held: KiCad's Move (wires stay); otherwise Drag (connected wires follow). */
+      detach: boolean
+    }
 
 interface Parsed {
   schematic: KicadSchematic
@@ -476,6 +486,7 @@ export function KicadSchematicEditor({
         uuids: movable,
         delta: { x: 0, y: 0 },
         moved: false,
+        detach: event.metaKey || event.ctrlKey,
       })
       ;(event.target as Element).setPointerCapture?.(event.pointerId)
     }
@@ -484,6 +495,9 @@ export function KicadSchematicEditor({
   const onPointerMove = (event: React.PointerEvent): void => {
     tools.onPointerMove(toSheet(event.clientX, event.clientY))
     if (!drag || !view) return
+    // No button held any more (released outside the window, or a synthetic move): ignore it,
+    // the drag ends with the last real position on pointer up.
+    if (event.buttons === 0) return
     const dx = event.clientX - drag.startX
     const dy = event.clientY - drag.startY
     if (drag.kind === 'pan') {
@@ -495,12 +509,24 @@ export function KicadSchematicEditor({
       return
     }
     if (!drag.moved && Math.hypot(dx, dy) < 4) return
-    setDrag({ ...drag, moved: true, delta: { x: snap(dx / view.scale), y: snap(dy / view.scale) } })
+    setDrag({
+      ...drag,
+      moved: true,
+      delta: { x: snap(dx / view.scale), y: snap(dy / view.scale) },
+      detach: event.metaKey || event.ctrlKey,
+    })
   }
 
   const onPointerUp = (): void => {
     if (drag?.kind === 'move' && drag.moved && (drag.delta.x !== 0 || drag.delta.y !== 0)) {
-      void runEdit([{ op: 'move', uuids: drag.uuids, dx: drag.delta.x, dy: drag.delta.y }])
+      void runEdit([
+        {
+          op: drag.detach ? 'move' : 'drag',
+          uuids: drag.uuids,
+          dx: drag.delta.x,
+          dy: drag.delta.y,
+        },
+      ])
     }
     setDrag(null)
   }
@@ -601,7 +627,19 @@ export function KicadSchematicEditor({
     view && size.width > 0
       ? `${view.x} ${view.y} ${size.width / view.scale} ${size.height / view.scale}`
       : `0 0 ${schematic.paper.width} ${schematic.paper.height}`
-  const moving = drag?.kind === 'move' && drag.moved ? new Set(drag.uuids) : null
+  // While dragging: the wires that follow (KiCad's Drag), shown moved / stretched.
+  const dragPlan =
+    model && drag?.kind === 'move' && drag.moved && !drag.detach
+      ? planDrag(model.schematic, drag.uuids, drag.delta.x, drag.delta.y)
+      : null
+  const moving =
+    drag?.kind === 'move' && drag.moved
+      ? new Set([
+          ...drag.uuids,
+          ...(dragPlan ? [...dragPlan.moved, ...dragPlan.junctions] : []),
+          ...(dragPlan?.stretched.map((change) => change.uuid) ?? []),
+        ])
+      : null
   const highlightWidth = view ? Math.max(0.35, 3 / view.scale) : 0.5
   const selectedSymbol =
     selectedItems.length === 1 && selectedItems[0].kind === 'symbol'
@@ -908,10 +946,45 @@ export function KicadSchematicEditor({
             {moving &&
               drag?.kind === 'move' &&
               model.items
-                .filter((item) => moving.has(item.uuid))
+                .filter(
+                  (item) =>
+                    moving.has(item.uuid) &&
+                    !dragPlan?.stretched.some((change) => change.uuid === item.uuid),
+                )
                 .map((item) => (
                   <DrawnItemView key={`drag-${item.uuid}`} item={item} offset={drag.delta} />
                 ))}
+            {dragPlan?.added.map(([a, b], index) => (
+              <line
+                key={`link-${index}`}
+                x1={a.x}
+                y1={a.y}
+                x2={b.x}
+                y2={b.y}
+                stroke="#009600"
+                strokeWidth={0.1524}
+                strokeLinecap="round"
+                pointerEvents="none"
+              />
+            ))}
+            {dragPlan?.stretched.map((change) => {
+              const wire = model.schematic.wires.find((candidate) => candidate.uuid === change.uuid)
+              const bus = wire?.kind === 'bus'
+              const segments = [change.points, ...(change.added ? [change.added] : [])]
+              return segments.map(([a, b], index) => (
+                <line
+                  key={`stretch-${change.uuid}-${index}`}
+                  x1={a.x}
+                  y1={a.y}
+                  x2={b.x}
+                  y2={b.y}
+                  stroke={bus ? '#0000c8' : '#009600'}
+                  strokeWidth={bus ? 0.3048 : 0.1524}
+                  strokeLinecap="round"
+                  pointerEvents="none"
+                />
+              ))
+            })}
             {compare.on && compare.image && (
               <image
                 href={compare.image}
@@ -955,6 +1028,13 @@ export function KicadSchematicEditor({
             />
           )}
           {tools.hint && <div className="sch-tool-hint">{tools.hint}</div>}
+          {!tools.hint && drag?.kind === 'move' && drag.moved && (
+            <div className="sch-tool-hint" data-testid="drag-hint">
+              {drag.detach
+                ? '移动：只移动对象，导线不跟随（松开 ⌘ 恢复跟随）'
+                : '拖动：连接的导线跟随 · 按住 ⌘ 只移动对象'}
+            </div>
+          )}
           {tools.labelAt && view && (
             <form
               className="sch-label-prompt"

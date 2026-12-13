@@ -148,6 +148,14 @@ export const kicadEditOpSchema = z.discriminatedUnion('op', [
       dy: coordinate,
     })
     .strict(),
+  z
+    .object({
+      op: z.literal('drag'),
+      uuids: z.array(uuid).min(1).max(500),
+      dx: coordinate,
+      dy: coordinate,
+    })
+    .strict(),
   z.object({ op: z.literal('rotate'), uuid }).strict(),
   z.object({ op: z.literal('mirror'), uuid, axis: z.enum(['x', 'y']) }).strict(),
   z.object({ op: z.literal('delete'), uuids: z.array(uuid).min(1).max(500) }).strict(),
