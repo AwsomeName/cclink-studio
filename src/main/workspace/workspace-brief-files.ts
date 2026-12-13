@@ -14,6 +14,7 @@ import {
 } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import {
+  workspaceBriefMaxBytes,
   workspaceBriefPath as path,
   workspaceBriefSchema,
   type WorkspaceBriefSnapshot,
@@ -60,13 +61,14 @@ export async function readBrief(root: string, synced = false): Promise<Workspace
     await metadata(root)
     const file = join(root, path)
     const info = await lstat(file)
-    if (!info.isFile() || info.size > 16384) return { ...result, status: 'invalid' }
+    if (!info.isFile() || info.size > workspaceBriefMaxBytes)
+      return { ...result, status: 'invalid' }
     const fd = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     let bytes: Buffer
     try {
-      const buffer = Buffer.alloc(16385)
+      const buffer = Buffer.alloc(workspaceBriefMaxBytes + 1)
       const { bytesRead } = await fd.read(buffer)
-      if (bytesRead > 16384) return { ...result, status: 'invalid' }
+      if (bytesRead > workspaceBriefMaxBytes) return { ...result, status: 'invalid' }
       bytes = buffer.subarray(0, bytesRead)
     } finally {
       await fd.close()
@@ -178,6 +180,14 @@ async function tryLink(source: string, destination: string) {
   }
 }
 
+// Node lacks a portable no-replace rename. Keep these two syscalls adjacent
+// to minimize the race with external writers on volumes without hard links.
+function renameIfMissing(source: string, destination: string) {
+  if (lstatSync(destination, { throwIfNoEntry: false })) return false
+  renameSync(source, destination)
+  return true
+}
+
 async function linkOrCopy(source: string, destination: string) {
   if (await tryLink(source, destination)) return true
   await copyFile(source, destination, constants.COPYFILE_EXCL)
@@ -230,11 +240,11 @@ export async function writeBrief(root: string, input: SaveBrief, synced = false)
         // Keep the old inode for rollback. Check its identity and contents immediately
         // before the atomic replacement, without yielding between stat and rename/unlink.
         const source = await lstat(file, { bigint: true })
-        if (!source.isFile() || source.size > 16384n) throw conflict()
+        if (!source.isFile() || source.size > BigInt(workspaceBriefMaxBytes)) throw conflict()
         const linked = await linkOrCopy(file, backup)
         captured = true
         const prior = await lstat(backup, { bigint: true })
-        if (!prior.isFile() || prior.size > 16384n) throw conflict()
+        if (!prior.isFile() || prior.size > BigInt(workspaceBriefMaxBytes)) throw conflict()
         const capturedBytes = await readFile(backup)
         if (revision(capturedBytes) !== input.revision) throw conflict()
         previousMtime = prior.mtimeNs
@@ -255,21 +265,7 @@ export async function writeBrief(root: string, input: SaveBrief, synced = false)
           throw conflict()
         installed = true
       } else if (!remove) {
-        if (!(await tryLink(temp, file))) {
-          // Reserve the name without clobbering a competing first save, then
-          // install the fully written temp only while our empty file still exists.
-          const reservation = await open(file, 'wx', 0o600)
-          const identity = await reservation.stat({ bigint: true })
-          try {
-            if (!(await sameInstalledFile(file, identity.ino, '', () => renameSync(temp, file))))
-              throw conflict()
-          } catch (error) {
-            await sameInstalledFile(file, identity.ino, '', () => unlinkSync(file))
-            throw error
-          } finally {
-            await reservation.close()
-          }
-        }
+        if (!(await tryLink(temp, file)) && !renameIfMissing(temp, file)) throw conflict()
         installed = true
       }
       if (manual && input.tracked) await git!.run(root, ['add', '-f', '--', path])
@@ -288,10 +284,11 @@ export async function writeBrief(root: string, input: SaveBrief, synced = false)
           } else unlinkSync(file)
         })
       if (captured && installed) {
-        // Never overwrite an external replacement while restoring a failed save.
-        await linkOrCopy(backup, file).catch((reason) => {
-          if (reason.code !== 'EEXIST') throw reason
-        })
+        try {
+          if (!(await tryLink(backup, file)) && renameIfMissing(backup, file)) captured = false
+        } catch (reason) {
+          if ((reason as NodeJS.ErrnoException).code !== 'EEXIST') throw reason
+        }
       }
       throw error
     } finally {

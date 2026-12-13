@@ -186,6 +186,9 @@ try {
   await download.getByRole('button', { name: '选择保存位置' }).click()
   await download.getByLabel('项目文件夹名').fill('蜗牛眼镜')
   await pageB.screenshot({ path: join(shots, 'b-download.png') })
+  // The entry sync is scheduled only for the foreground Studio window.
+  await (await B.app.browserWindow(pageB)).evaluate((window) => window.focus())
+  await pageB.waitForFunction(() => window.cclinkStudio.window.isForeground())
   await download.getByRole('button', { name: '下载并打开' }).click()
   const projectB = join(B.home, '蜗牛眼镜')
   await pageB.waitForFunction(
@@ -199,7 +202,27 @@ try {
   )
   await pageB.screenshot({ path: join(shots, 'b-downloaded.png') })
   console.log('PASS Mac B: downloaded the private repository and opened it as a synced project')
-  // The company records were read in on B's first round; enabling the view shows them.
+  // A clone already has checkedAt. Wait for the first sync round's imported case
+  // before enabling the local view, then verify the actual home independently.
+  await pageB.waitForFunction(
+    async (path) => {
+      const result = await window.cclinkStudio.companyWorkspace.getSnapshot({
+        workspaceRef: { kind: 'local', path },
+        month: '2026-11',
+      })
+      return (
+        result.success &&
+        result.data.cases.some(
+          (item) =>
+            item.customer === '周先生' &&
+            item.kind === 'after-sales' &&
+            item.status === 'waiting-me',
+        )
+      )
+    },
+    projectB,
+    { timeout: 60000, polling: 250 },
+  )
   await pageB.getByLabel('公司显示名称').fill('蜗牛眼镜')
   await pageB.getByRole('button', { name: '开始使用' }).click()
   await pageB.getByText('回复 1 个售后问题').first().waitFor({ timeout: 60000 })

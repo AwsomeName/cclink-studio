@@ -9,6 +9,7 @@ import {
 } from '../cclink-remote/remote-file-navigation'
 import { Fragment, useEffect, useState, useSyncExternalStore, useRef } from 'react'
 import {
+  workspaceBriefMaxBytes,
   workspaceBriefPath,
   workspaceBriefSchema,
   type WorkspaceBriefSnapshot,
@@ -58,7 +59,11 @@ async function load(workspace: Ref): Promise<WorkspaceBriefSnapshot> {
       ? base
       : { ...base, status: 'unavailable', error: '远程项目说明暂时无法读取' }
   try {
-    if (!result.file.complete || result.file.content.length > 16384) throw Error()
+    if (
+      !result.file.complete ||
+      new TextEncoder().encode(result.file.content).byteLength > workspaceBriefMaxBytes
+    )
+      throw Error()
     const brief = workspaceBriefSchema.parse(JSON.parse(result.file.content))
     const read = remoteDirectoryReader(workspace)
     const parts = new Set(brief.facts.flatMap((f) => f.value.split(/\s+·\s+/)))
@@ -280,7 +285,13 @@ export function WorkspaceBriefHome({
         </button>
       )
     if (workspace.kind === 'local' && (kind === 'dir' || kind === 'file')) {
-      const path = workspace.path + '/' + text.replace(/\/$/, '')
+      const path =
+        workspace.path +
+        '/' +
+        text
+          .split('/')
+          .filter((part) => part && part !== '.')
+          .join('/')
       const filename = path.split('/').at(-1)!
       return (
         <button

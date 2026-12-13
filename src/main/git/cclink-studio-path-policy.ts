@@ -1,6 +1,7 @@
 import type { GitAuthentication } from '../git-backup/git-executor'
 import {
   isWorkspaceBriefPath as isBriefPath,
+  workspaceBriefMaxBytes,
   workspaceBriefPath,
   workspaceBriefSchema,
 } from '../../shared/workspace-brief'
@@ -312,18 +313,54 @@ function hasSharedSecret(path: string, contents: string): boolean {
   }
 }
 
+// Match credential words within qualified names (AWS_SECRET_ACCESS_KEY, apiKeyProd).
+// Inspect only assigned values so prose mentioning a credential stays shareable.
+const credentialName =
+  /(?:api[ _-]*key|(?:secret|access|private|signing|encryption)[ _-]*key|pass(?:word|wd|phrase)|secret|token|密码|口令|密钥|令牌|秘钥)([\w-]{0,128}(?:[ \t]+(?:key|token|value|prod(?:uction)?|test|dev|staging|live|primary|secondary))?)["']?[ \t]*[=:：][ \t]*(?:\r?\n(?=[ \t]|["'])[ \t]*)?/gi
+
+function hasCredentialAssignment(text: string): boolean {
+  for (const match of text.matchAll(credentialName)) {
+    // Plain word endings (tokenizer, passwordless) and descriptive fields are common in task JSON.
+    const suffix = match[1]
+    if (suffix && !/^[_ A-Z0-9-]/.test(suffix) && !/^(key|token|value)$/i.test(suffix)) continue
+    if (
+      /^(?:[ _-]*(?:count|length|file|path|url|name|type|description|hint|enabled))$/i.test(suffix)
+    )
+      continue
+    const rest = text.slice(match.index! + match[0].length)
+    const literal = /^(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s"',;]+))/.exec(rest)
+    const value = literal?.[1] ?? literal?.[2] ?? literal?.[3]
+    if (!value) continue
+    if (
+      /^(?:\$\{[\w.-]+\}|\$[A-Z_][\w]*|<[^<>]+>|\*+|x{3,}|(?:redacted|\[redacted\])|placeholder|replace[-_]me|changeme|your[-_](?:api[-_])?(?:key|token|password)|null)$/i.test(
+        value,
+      )
+    )
+      continue
+    if (
+      /^(?:见|参见|查看|保存在|在)\s*(?:\.env\b|1Password)/i.test(rest.replace(/^["']/, '')) ||
+      /^(?:\.env|1Password)$/i.test(value)
+    )
+      continue
+    return true
+  }
+  return false
+}
+
 export function containsObviousSecretText(value: string): boolean {
   return (
+    /\b(?:proxy-)?authorization["']?[ \t]*[:=][ \t]*["']?basic[ \t]+[A-Za-z0-9+/]/i.test(value) ||
+    Array.from(value.matchAll(/\bBasic[ \t]+([A-Za-z0-9+/]+=*)/gi)).some(([, payload]) =>
+      Buffer.from(payload, 'base64').includes(0x3a),
+    ) ||
     /\bBearer[ \t]+[A-Za-z0-9._~+/-]+=*/i.test(value) ||
     /github_pat_[A-Za-z0-9_]{16,}|glpat-[A-Za-z0-9_-]{16,}|npm_[A-Za-z0-9]{16,}|xox[baprs]-[A-Za-z0-9-]{16,}|gh[pousr]_[A-Za-z0-9]{16,}|-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----|sk-[A-Za-z0-9_-]{16,}/.test(
       value,
     ) ||
-    /["'](?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|passwd|secret|token)["']\s*:\s*["'][^"'\r\n]/i.test(
+    /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\bAIza[\w-]{35}|\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|\bhf_[A-Za-z0-9]{16,}/.test(
       value,
     ) ||
-    /(?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|passwd|secret|token)["']?\s*[=:]\s*["']?[^\s"']{6,}/i.test(
-      value,
-    )
+    hasCredentialAssignment(value)
   )
 }
 
@@ -340,7 +377,7 @@ function isValidSharedTaskDefinition(path: string, contents: string): boolean {
   try {
     if (isBriefPath(path))
       return (
-        Buffer.byteLength(contents) <= 16384 &&
+        Buffer.byteLength(contents) <= workspaceBriefMaxBytes &&
         workspaceBriefSchema.safeParse(JSON.parse(contents)).success
       )
     if (path === workspaceSettingsPath)

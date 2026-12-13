@@ -1,4 +1,4 @@
-import { protectBriefDraft } from '../features/workspace-open/workspace-brief-draft'
+import { briefDrafts, protectBriefDraft } from '../features/workspace-open/workspace-brief-draft'
 import type { WorkspaceStateSnapshot } from '@shared/ipc/workspace-state'
 import type { BrowserViewBinding } from '@shared/ipc/browser'
 import type { WorkspaceRef } from '../../../shared/workspace-ref'
@@ -279,7 +279,12 @@ export async function applyWorkspaceRuntimeTransition(
   // Include edits made while the target workspace and its optional runtimes were loading.
   if (transition.key !== getWorkspaceStateKey()) {
     try {
+      const outgoingKey = getWorkspaceStateKey()
+      await protectBriefDraft(outgoingKey)
+      if (!isWorkspaceRuntimeTransitionCurrent(transition.generation)) return false
       await protectEditorDraftsBeforeSwitch('提交前')
+      if (outgoingKey && briefDrafts.get(outgoingKey)?.dirty)
+        throw Error('项目说明有新的修改，已取消切换')
     } catch (error) {
       const previous = useWorkspaceStore.getState().activeWorkspaceRef
       if (isWorkspaceRuntimeTransitionCurrent(transition.generation)) {

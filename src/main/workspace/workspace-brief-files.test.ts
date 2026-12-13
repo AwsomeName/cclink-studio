@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { execFile, execFileSync } from 'node:child_process'
 import { chmod, mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
-import { renameSync } from 'node:fs'
+import { existsSync, renameSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -22,6 +22,10 @@ vi.mock('node:fs', async (importOriginal) => {
   const fs = await importOriginal<typeof import('node:fs')>()
   return {
     ...fs,
+    renameSync: (...args: Parameters<typeof fs.renameSync>) => {
+      if (linkSupport.beforeRename) linkSupport.beforeRename()
+      return fs.renameSync(...args)
+    },
     lstatSync: (...args: Parameters<typeof fs.lstatSync>) => {
       const stat = fs.lstatSync(...args)
       if (rollbackRace.afterStat) {
@@ -32,7 +36,10 @@ vi.mock('node:fs', async (importOriginal) => {
     },
   }
 })
-const linkSupport = vi.hoisted(() => ({ enabled: true }))
+const linkSupport = vi.hoisted(() => ({
+  enabled: true,
+  beforeRename: undefined as (() => void) | undefined,
+}))
 vi.mock('node:fs/promises', async (original) => {
   const fs = await original<typeof import('node:fs/promises')>()
   return {
@@ -114,6 +121,39 @@ it('checks staged brief contents against both secret and schema gates', async ()
   expect(await inspectSharedTaskIndexSecrets(runner, root)).toEqual([workspaceBriefPath])
   expect(await inspectSharedTaskIndexDefinitions(runner, root)).toEqual([workspaceBriefPath])
 })
+
+it.each([
+  ['Authorization: Basic dXNlcjpwYXNz', true],
+  ['Basic dXNlcjpwYXNz', true],
+  ['Basic usage', false],
+  ['AWS_SECRET_ACCESS_KEY=opaque-sample', true],
+  ['API Key=opaque-sample', true],
+] as const)(
+  'filters %s consistently in AI, staged and outgoing content',
+  async (summary, blocked) => {
+    const { generateBrief } = await import('./workspace-brief-ai')
+    await writeFile(join(root, 'README.md'), summary)
+    const generate = vi.fn(async (_prompt: string) => JSON.stringify(input.brief))
+    await generateBrief(root, generate)
+    expect(generate.mock.calls[0][0].includes(summary)).toBe(!blocked)
+    await git(['init', '-q'])
+    await writeBrief(root, {
+      ...input,
+      expectedGitMode: 'git-local',
+      tracked: true,
+      brief: summary.startsWith('API Key=')
+        ? { ...input.brief, facts: [{ id: '1', label: 'API Key', value: 'opaque-sample' }] }
+        : { ...input.brief, summary },
+    })
+    const runner = new GitExecutor()
+    const expected = blocked ? [workspaceBriefPath] : []
+    expect(await inspectSharedTaskIndexSecrets(runner, root)).toEqual(expected)
+    await commit('brief')
+    expect((await inspectSharedTaskOutgoingContent(runner, root, null, 'HEAD')).sensitive).toEqual(
+      expected,
+    )
+  },
+)
 
 it('rejects excessive length, partial rows and excess paragraphs before writing', async () => {
   for (const brief of [
@@ -540,10 +580,14 @@ it('rejects a keep-both resolution for a brief before modifying the worktree', a
   ).rejects.toThrow('请选择')
   expect(exec).not.toHaveBeenCalled()
 })
-it('creates and updates the brief with an exclusive reservation and copied backup when links are unsupported', async () => {
+it('creates and updates the brief atomically with a copied backup when links are unsupported', async () => {
   linkSupport.enabled = false
+  const beforeRename = vi.fn(() => expect(existsSync(join(root, workspaceBriefPath))).toBe(false))
+  linkSupport.beforeRename = beforeRename
   try {
     const saved = await writeBrief(root, input)
+    expect(beforeRename).toHaveBeenCalledOnce()
+    linkSupport.beforeRename = undefined
     const updated = await writeBrief(root, {
       ...input,
       expectedGitMode: saved.gitMode as SaveBrief['expectedGitMode'],
@@ -559,6 +603,7 @@ it('creates and updates the brief with an exclusive reservation and copied backu
       }),
     ).rejects.toThrow('重新加载')
   } finally {
+    linkSupport.beforeRename = undefined
     linkSupport.enabled = true
   }
 })

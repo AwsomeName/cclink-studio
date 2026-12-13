@@ -1,5 +1,6 @@
 import { z } from 'zod'
 
+export const workspaceBriefMaxBytes = 16 * 1024
 export const workspaceBriefPath = '.cclink-studio/workspace-brief.json'
 export function isWorkspaceBriefPath(path: string) {
   return path === workspaceBriefPath || path.endsWith('/' + workspaceBriefPath)

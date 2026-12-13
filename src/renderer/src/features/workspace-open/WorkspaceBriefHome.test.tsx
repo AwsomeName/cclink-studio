@@ -8,6 +8,9 @@ import { WorkspaceBriefHome } from './WorkspaceBriefHome'
 import { briefDrafts, protectBriefDraft } from './workspace-brief-draft'
 import type { WorkspaceBriefSnapshot } from '@shared/workspace-brief'
 
+vi.mock('./diary-files', () => ({ revealInFileTree: vi.fn() }))
+import { revealInFileTree } from './diary-files'
+
 vi.mock('../../components/sidebar/FileTree', () => ({ openFileTreeNode: vi.fn() }))
 afterEach(() => {
   briefDrafts.clear()
@@ -223,3 +226,57 @@ it('dispatches the registered new conversation command from the CodexHost home',
     await act(async () => root.unmount())
   }
 })
+
+it.each([
+  ['local', 16384],
+  ['remote', 16384],
+  ['remote', 16385],
+] as const)(
+  'resolves the local directory or checks the remote UTF-8 limit (%s, %i bytes)',
+  async (kind, size) => {
+    vi.stubGlobal('React', React)
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    const workspace =
+      kind === 'local'
+        ? { kind, path: '/w' }
+        : {
+            kind,
+            transport: 'codexhost' as const,
+            endpointId: 'mac',
+            workspaceId: '/w',
+            path: '/w',
+          }
+    const brief = {
+      version: 1,
+      summary: '项目',
+      facts: [{ id: '1', label: '目录', value: './docs/' }],
+    }
+    const json = JSON.stringify(brief)
+    const content = json + ' '.repeat(size - new TextEncoder().encode(json).length)
+    expect(content.length).toBeLessThan(16384)
+    vi.stubGlobal('cclinkStudio', {
+      fs: { getHomePath: async () => '/home/user' },
+      workspaceState: {
+        getBrief: async () => ({ brief, status: 'saved', resolvedPaths: { './docs/': 'dir' } }),
+        onBriefChanged: () => () => {},
+      },
+      remote: { readFile: async () => ({ success: true, file: { content, complete: true } }) },
+    })
+    const el = document.createElement('div')
+    const root = createRoot(el)
+    try {
+      await act(async () =>
+        root.render(<WorkspaceBriefHome workspace={workspace} name="项目" electronics={false} />),
+      )
+      if (kind === 'local') {
+        const button = el.querySelector<HTMLButtonElement>('.brief-path')!
+        await act(async () => button.click())
+        expect(revealInFileTree).toHaveBeenCalledWith('/w/docs')
+      } else if (size === 16384)
+        expect(el.querySelector('.brief-summary')?.textContent).toBe('项目')
+      else expect(el.textContent).toContain('项目说明文件格式有误')
+    } finally {
+      await act(async () => root.unmount())
+    }
+  },
+)

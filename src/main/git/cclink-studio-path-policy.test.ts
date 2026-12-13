@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  containsObviousSecretText,
   findForbiddenCclinkStudioPaths,
   updateCclinkStudioExcludeBlock,
 } from './cclink-studio-path-policy'
@@ -60,4 +61,36 @@ describe('CCLink Studio tracked path policy', () => {
     expect(first).not.toContain('\n.cclink-studio/\n')
     expect(first).toContain('!/.cclink-studio/shared/scheduled-tasks/*.json')
   })
+})
+
+it.each([
+  ['AWS_SECRET_ACCESS_KEY=opaque-sample', true],
+  ['API Key: opaque-sample', true],
+  ['"serviceApiKeyProd": "opaque sample"', true],
+  ["'refresh-token': 'opaque-sample'", true],
+  ['部署口令：短', true],
+  ['{"password":\n  "opaque"}', true],
+  ['签名密钥 = "示例口令"', true],
+  ['访问令牌：opaque-sample', true],
+  ['AKIA0123456789ABCDEF', true],
+  ['sk_live_abcdefghijklmnop', true],
+  ['hf_abcdefghijklmnop', true],
+  ['-----BEGIN OPENSSH PRIVATE KEY-----', true],
+  ['密码在 1Password 里', false],
+  ['密码：见 .env', false],
+  ['检查 token 配置，再查看部署指南。', false],
+  ['API Key=<your-token>', false],
+  ['token=${SERVICE_TOKEN}', false],
+  ['"password": "changeme"', false],
+  ['commit=386ecc2f8225e6104389b3843be53d134bbb50c3', false],
+  ['文档=./docs/api-key.md', false],
+  ['参考=https://example.org/docs/token', false],
+  ['tokenCount: 120', false],
+  ['const tokenizer = createTokenizer()', false],
+  ['TOKEN_FILE=./config/token.txt', false],
+  ["Build token : '<token>'", false],
+  ['serviceTokenBlue=opaque-sample', true],
+  ['access_token_secondary: opaque-sample', true],
+] as const)('classifies %s', (text, blocked) => {
+  expect(containsObviousSecretText(text)).toBe(blocked)
 })
