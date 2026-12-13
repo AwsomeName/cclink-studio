@@ -29,6 +29,10 @@ export function registerOwnerDirectories(
   initialProfiles?: Promise<unknown>,
   pickWriteDirectory?: (id: string) => Promise<string | null>,
   resumeWork?: (id: string) => void,
+  serializeDecision: (id: string, decide: () => Promise<Affair>) => Promise<Affair> = (
+    _id,
+    decide,
+  ) => decide(),
 ) {
   const keep = async (job: Promise<Affair>) => {
     const a = await job
@@ -78,23 +82,24 @@ export function registerOwnerDirectories(
   registerTrustedIpcContract(
     ownerDirectoryIpc.decideDeskRevision,
     guard,
-    async (_e, id, proposal, revision, accept) => {
-      const before = await service.read(id)
-      const result = await keep(service.decideDeskRevision(id, proposal, revision, accept))
-      if (
-        before.directory?.deskRevision?.source === 'board' &&
-        result.confirmed &&
-        !result.paused &&
-        !result.directory?.error &&
-        (accept || before.paused?.reason === '看板修改方案') &&
-        result.research?.phase !== 'done'
-      )
-        resumeWork?.(id)
-      return result
-    },
+    (_e, id, proposal, revision, accept) =>
+      serializeDecision(id, async () => {
+        const before = await service.read(id)
+        const result = await keep(service.decideDeskRevision(id, proposal, revision, accept))
+        if (
+          before.directory?.deskRevision?.source === 'board' &&
+          result.confirmed &&
+          !result.paused &&
+          !result.directory?.error &&
+          (accept || before.paused?.reason === '看板修改方案') &&
+          result.research?.phase !== 'done'
+        )
+          resumeWork?.(id)
+        return result
+      }),
   )
-  registerTrustedIpcContract(ownerDirectoryIpc.amend, guard, (_e, id, revision) =>
-    keep(service.amend(id, revision)),
+  registerTrustedIpcContract(ownerDirectoryIpc.amend, guard, (_e, id, revision, accept?: boolean) =>
+    keep(service.amend(id, revision, accept)),
   )
   registerTrustedIpcContract(ownerDirectoryIpc.upgrade, guard, (_e, id, revision) =>
     keep(service.upgrade(id, revision)),

@@ -14,7 +14,7 @@ import type { OwnerAgentKind, OwnerWorkPort } from '../../shared/owner/research-
 import { ownerDeskConversation, parseOwnerConversation } from '../../shared/owner/profile'
 import { OWNER_MEMORY_TOOLS } from '../mcp/modules/owner-memory'
 import { workerEditorTools } from '../agent-core/tools/owner-tool-policy'
-import type { Affair } from '../../shared/owner/affair'
+import type { Affair, PlanVersion } from '../../shared/owner/affair'
 import { ownerDirectoryIpc, ownerDirectoryIpcEvents } from '../../shared/ipc/owner-directory'
 import { ownerSourceIpc } from '../../shared/ipc/owner-source'
 import { ownerResearchIpc } from '../../shared/ipc/owner-research'
@@ -255,7 +255,7 @@ export class OwnerRuntime {
       ownerDirectories: {
         save: (a, revision) => call(ownerDirectoryIpc.save, a, revision),
         confirm: (id, revision) => call(ownerDirectoryIpc.confirm, id, revision),
-        amend: (id, revision) => call(ownerDirectoryIpc.amend, id, revision),
+        amend: (id, revision, accept) => call(ownerDirectoryIpc.amend, id, revision, accept),
       },
       ownerSources: {
         list: (...a) => call(ownerSourceIpc.list, ...a),
@@ -400,11 +400,9 @@ export class OwnerRuntime {
   register(guard: TrustedRendererGuard): void {
     const w = this.work
     const r = <T>(fn: () => Promise<T>) => this.ready().then(fn)
-    const shown = (id: string, revision?: number) => {
+    const current = (id: string) => {
       const a = this.cache.get(id)
       if (!a) throw Error('事务不存在')
-      if (revision !== undefined && a.directory?.revision !== revision)
-        throw Error('方案已变化，请核对新版')
       return a
     }
     registerTrustedIpcContract(ownerRuntimeIpc.snapshot, guard, async () => w.snapshot())
@@ -417,9 +415,9 @@ export class OwnerRuntime {
     registerTrustedIpcContract(
       ownerRuntimeIpc.confirmResearch,
       guard,
-      (_e, id, revision?: number) =>
+      (_e, id, version?: PlanVersion) =>
         r(async () => {
-          await w.confirmResearch(shown(id, revision))
+          await w.confirmResearch(current(id), version)
         }),
     )
     registerTrustedIpcContract(ownerRuntimeIpc.grantSkip, guard, (_e, id, skip) =>
@@ -434,12 +432,12 @@ export class OwnerRuntime {
     registerTrustedIpcContract(
       ownerRuntimeIpc.withdrawProposal,
       guard,
-      (_e, id, revision?: number) => r(() => w.withdrawProposal(shown(id, revision).id)),
+      (_e, id, version?: PlanVersion) => r(() => w.withdrawProposal(id, version)),
     )
     registerTrustedIpcContract(
       ownerRuntimeIpc.confirmAmendment,
       guard,
-      (_e, id, revision?: number) => r(() => w.confirmAmendment(shown(id, revision).id)),
+      (_e, id, version?: PlanVersion) => r(() => w.confirmAmendment(id, version)),
     )
     registerTrustedIpcContract(ownerRuntimeIpc.deliverPartial, guard, (_e, id) =>
       r(() => w.deliverPartial(id)),

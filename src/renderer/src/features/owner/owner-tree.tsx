@@ -62,7 +62,7 @@ function AffairRow({
           >
             {expanded ? '▾' : '▸'}
           </button>
-          {presentation.blockedOnYou && <span className="own-tree-dot quiet" aria-hidden />}
+          {presentation.notifyOutsideDesk && <span className="own-tree-dot quiet" aria-hidden />}
           <span className="own-tree-kind" aria-hidden>
             ◈
           </span>

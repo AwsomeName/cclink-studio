@@ -1,5 +1,6 @@
 import type { OwnerWorkSnapshot } from '@shared/owner/research-work-core'
 import type { Affair } from './affair'
+import { displayedPlanVersion } from '@shared/owner/affair'
 
 // The renderer's side of the Owner research loop. Since ADR 0039 the loop runs in the main
 // process (OwnerRuntime); this module sends it commands and mirrors what it is doing, keeping the
@@ -76,16 +77,16 @@ const api = () => window.cclinkStudio.ownerRuntime
 export const converse = (id: string, text: string, retryId?: string) =>
   plain(api().converse(id, text, retryId ?? null))
 export const confirmResearch = (a: Affair) =>
-  plain(api().confirmResearch(a.id, a.directory?.revision))
+  plain(api().confirmResearch(a.id, a.directory && displayedPlanVersion(a.directory)))
 export const research = (id: string, reassign = false, partial = false) =>
   plain(api().research(id, reassign, partial))
 export const grantSkip = (id: string, skipId: string) => plain(api().grantSkip(id, skipId))
 export const declineSkip = (id: string, skipId: string) => plain(api().declineSkip(id, skipId))
 export const proposeSources = (id: string) => plain(api().proposeSources(id))
-export const withdrawProposal = (id: string, revision?: number) =>
-  plain(api().withdrawProposal(id, revision))
-export const confirmAmendment = (id: string, revision?: number) =>
-  plain(api().confirmAmendment(id, revision))
+export const withdrawProposal = (a: Affair) =>
+  plain(api().withdrawProposal(a.id, a.directory && displayedPlanVersion(a.directory)))
+export const confirmAmendment = (a: Affair) =>
+  plain(api().confirmAmendment(a.id, a.directory && displayedPlanVersion(a.directory)))
 export const deliverPartial = (id: string) => plain(api().deliverPartial(id))
 export const continueSameSources = (id: string) => plain(api().continueSameSources(id))
 export const withdrawStep = (decisionId: string) =>

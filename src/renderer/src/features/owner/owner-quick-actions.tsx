@@ -173,9 +173,9 @@ async function runAction(a: Affair, cmd: PresentationAction) {
     case 'rejectDesk':
       return decideDeskRevision(a, cmd.kind === 'acceptDesk')
     case 'acceptRevision':
-      return confirmAmendment(id, a.directory?.revision)
+      return confirmAmendment(a)
     case 'withdraw':
-      return withdrawProposal(id, a.directory?.revision)
+      return withdrawProposal(a)
     case 'discuss':
       return discussAffair(id)
     case 'closeDelivery':

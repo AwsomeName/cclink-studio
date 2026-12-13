@@ -107,7 +107,7 @@ try {
   await plan.getByRole('button', { name: '移除可写子目录 简报' }).click()
   await plan.getByRole('button', { name: '选择项目子目录' }).click()
   await pending.locator('dd').filter({ hasText: '简报' }).waitFor()
-  await pending.getByText(/刚改了 .* 处/).waitFor()
+  await pending.getByText('刚改了 4 处', { exact: true }).waitFor()
   assert.equal((await record()).confirmed, false)
   assert.deepEqual(await page.evaluate((id) => window.cclinkStudio.ownerSources.list(id), id), [])
   await page.reload()
@@ -139,6 +139,17 @@ try {
     await page.waitForTimeout(100)
   }
   await snap('03-running')
+  // The same live run continues while an outcomes-only edit is reviewed and adopted.
+  await plan.getByLabel('验收项 2 要求').selectOption('required')
+  await pending.getByText(/按新版继续吗/).waitFor()
+  const duringReview = await record()
+  assert.ok(!duringReview.paused)
+  assert.equal(duringReview.research.plan.outcomes[1].required, false)
+  await pending.getByRole('button', { name: '采纳' }).click()
+  await pending.waitFor({ state: 'detached' })
+  const adopted = await record()
+  assert.ok(!adopted.paused)
+  assert.equal(adopted.research.plan.outcomes[1].required, true)
   // Changing a boundary while a real run is held must pause it, without mutating the live plan.
   await plan.getByLabel('联网上限').fill('4')
   await plan.getByLabel('联网上限').press('Enter')
@@ -207,6 +218,12 @@ try {
   await tree.getByRole('button', { name: '刷新交办' }).click()
   await pending.getByRole('button', { name: '接受缺口并结束' }).waitFor()
   await snap('06-delivery-gaps')
+  await desk.getByRole('button', { name: '资料核对 · 设置' }).click()
+  const quiet = page.locator('[data-setting="doNotDisturb"]').getByRole('checkbox')
+  await quiet.click()
+  await page.getByRole('checkbox', { name: '单 Bot 免打扰', checked: true }).waitFor()
+  await tree.locator('.own-tree-dot').waitFor({ state: 'detached' })
+  await pending.getByRole('button', { name: '接受缺口并结束' }).waitFor()
   const other = join(session.home, '其他项目')
   await mkdir(other)
   await session.pickDirectory(other)
@@ -216,7 +233,17 @@ try {
     .locator('.project-strip-item[aria-current="page"]')
     .filter({ hasText: '其他项目' })
     .waitFor()
-  await page.getByRole('button', { name: '其他项目待决 · 1' }).click()
+  const otherPending = page.getByRole('button', { name: '其他项目待决 · 1' })
+  const projectMark = page.getByTitle('项目有待决事务')
+  assert.equal(await otherPending.count(), 0)
+  assert.equal(await projectMark.count(), 0)
+  await page.locator('.project-strip-item[data-project-path="' + project + '"]').click()
+  await desk.getByRole('button', { name: '资料核对 · 设置' }).click()
+  await quiet.click()
+  await page.getByRole('checkbox', { name: '单 Bot 免打扰', checked: false }).waitFor()
+  await page.locator('.project-strip-item[data-project-path="' + other + '"]').click()
+  await projectMark.waitFor()
+  await otherPending.click()
   const cross = page.locator('[data-attention-affair="' + id + '"]')
   await cross.waitFor()
   await snap('07-other-project')
@@ -227,7 +254,7 @@ try {
   assert.ok((await record()).closedAt)
   assert.ok((await record()).directory.reportFile)
   console.log(
-    'PASS 新建、起草、七类方案编辑及刷新、收起、执行、暂停采纳、来源修订、缺口交付及跨项目跳转',
+    'PASS 新建、起草、七类方案编辑及刷新、收起、执行中无暂停采纳验收清单、授权边界暂停采纳、来源修订、缺口交付及免打扰跨项目切换',
   )
 } catch (error) {
   console.error(

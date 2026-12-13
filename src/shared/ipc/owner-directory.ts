@@ -2,6 +2,8 @@ import { z } from 'zod'
 import {
   affair,
   planEditStamp,
+  planVersion,
+  type PlanVersion,
   workspaceHome,
   type Affair,
   type HomeLocation,
@@ -34,19 +36,19 @@ export const ownerDirectoryIpc = {
     'owner-directory:pick-write-directory',
     (args) => z.tuple([id]).parse(args),
   ),
-  confirm: defineIpcInvoke<[string, number], Affair>('owner-directory:confirm', (args) =>
-    z.tuple([id, z.number().int().positive()]).parse(args),
+  confirm: defineIpcInvoke<[string, PlanVersion], Affair>('owner-directory:confirm', (args) =>
+    z.tuple([id, planVersion]).parse(args),
   ),
   editPlan: defineIpcInvoke<[string, number, string, BoardEdit], Affair>(
     'owner-directory:edit-plan',
     (args) => z.tuple([id, z.number().int().positive(), planEditStamp, boardEdit]).parse(args),
   ),
-  decideDeskRevision: defineIpcInvoke<[string, string, number, boolean], Affair>(
+  decideDeskRevision: defineIpcInvoke<[string, string, PlanVersion, boolean], Affair>(
     'owner-directory:decide-desk-revision',
-    (args) => z.tuple([id, id, z.number().int().positive(), z.boolean()]).parse(args),
+    (args) => z.tuple([id, id, planVersion, z.boolean()]).parse(args),
   ),
-  amend: defineIpcInvoke<[string, number], Affair>('owner-directory:amend', (args) =>
-    z.tuple([id, z.number().int().positive()]).parse(args),
+  amend: defineIpcInvoke<[string, PlanVersion, boolean?], Affair>('owner-directory:amend', (args) =>
+    z.tuple([id, planVersion, z.boolean().optional()]).parse(args),
   ),
   upgrade: defineIpcInvoke<[string, number], Affair>('owner-directory:upgrade', (args) =>
     z.tuple([id, z.number().int().positive()]).parse(args),

@@ -37,7 +37,7 @@ export function DeskRevisionCard({
           {presentation.secondaryAction?.kind === 'rejectDesk' ? presentation.label : '方案修订'}
         </b>
         <p>
-          {proposal.source === 'board' ? '看板修改' : 'Bot 主聊天提议'} ·
+          {proposal.source === 'board' ? '看板修改 · 按新版继续吗？' : 'Bot 主聊天提议 ·'}
           采纳后按新版执行，撤回保留原方案。
         </p>
         {!rows ? (

@@ -14,7 +14,7 @@ export interface AffairRuntimeFacts {
   answering?: { questionId: string; queued?: boolean }
   workerLoading?: boolean
   pendingPermissions?: readonly ToolConfirmationRequest[]
-  owner?: Pick<OwnerProfile, 'id' | 'status' | 'name'>
+  owner?: Pick<OwnerProfile, 'id' | 'status' | 'name' | 'doNotDisturb'>
   deletedOwnerName?: string
   ownerBusyElsewhere?: boolean
   homeLocation?: HomeLocation
@@ -88,6 +88,7 @@ export interface AffairPresentation {
   timeHint: string
   stepSummary: string
   activityHint: string
+  notifyOutsideDesk: boolean
   blockedOnYou: boolean
   ownerId: Affair['ownerId']
   ownerName: string
@@ -555,6 +556,7 @@ export function deriveAffairPresentation(a: Affair, facts: AffairRuntimeFacts): 
   const plan = a.research?.plan
   const group =
     state.group ?? (state.tone === 'run' ? 'active' : state.tone === 'paused' ? 'paused' : 'wait')
+  const blockedOnYou = state.blockedOnYou ?? group === 'wait'
   const updated = new Date(a.updated)
   const today = updated.toDateString() === new Date(facts.now).toDateString()
   const changedAt = updated.toLocaleString('zh-CN', {
@@ -592,7 +594,8 @@ export function deriveAffairPresentation(a: Affair, facts: AffairRuntimeFacts): 
       (state.tone === 'run' && a.research?.log.at(-1)
         ? '最近记录：' + a.research.log.at(-1)
         : timeHint),
-    blockedOnYou: state.blockedOnYou ?? group === 'wait',
+    blockedOnYou,
+    notifyOutsideDesk: blockedOnYou && !facts.owner?.doNotDisturb,
     stageIndex: state.stageIndex ?? stageOf(a),
     evidence: state.evidence ?? [],
   }

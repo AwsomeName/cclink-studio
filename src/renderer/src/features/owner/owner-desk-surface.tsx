@@ -202,7 +202,9 @@ function DeskAsks({ p, orphan }: { p: OwnerProfile; orphan?: Affair }) {
       {!!others.length && (
         <nav aria-label="本项目其他 Bot">
           {others.map((bot) => {
-            const count = all.filter((a) => a.ownerId === bot.id && views[a.id].blockedOnYou).length
+            const count = all.filter(
+              (a) => a.ownerId === bot.id && views[a.id].notifyOutsideDesk,
+            ).length
             return (
               <button key={bot.id} onClick={() => void openOwnerDesk(bot.id)}>
                 {bot.name}
@@ -329,7 +331,11 @@ function PlanReview({ a, plan }: { a: Affair; plan: AffairPresentation['plan'] }
       >
         在中栏修改 ↗
       </a>
-      {!!a.directory?.boardEdits && <small>刚改了 {a.directory.boardEdits} 处</small>}
+      {!!a.directory?.boardEdits && (
+        <small>
+          {a.directory.previousEditOnly ? '上次修改了' : '刚改了'} {a.directory.boardEdits} 处
+        </small>
+      )}
     </>
   )
 }

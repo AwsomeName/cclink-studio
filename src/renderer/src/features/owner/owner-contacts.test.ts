@@ -1,6 +1,6 @@
 import { resolveContextBot } from './owner-tree'
 import { describe, expect, it } from 'vitest'
-import { deriveBotRuntimeState } from './owner-signals'
+import { deriveBotRuntimeState, topbarPendingCount } from './owner-signals'
 import { deriveAffairPresentation } from '@shared/owner/affair-presentation'
 import type { Affair } from './affair'
 import type { OwnerProfile } from '@shared/owner/profile'
@@ -102,4 +102,25 @@ it('uses the project desk before its board and never treats an ordinary affair a
   expect(
     resolveContextBot('owner-desk-elsewhere', { affairId: 'one', ownerId: other.id }, project),
   ).toBeUndefined()
+})
+
+it('keeps quiet Bot decisions in the desk and excludes them from external reminders', () => {
+  const a = base({ confirmed: false, research: undefined })
+  const quiet = { ...owner, doNotDisturb: true }
+  expect(deriveAffairPresentation(a, { owner: quiet, now: 1 })).toMatchObject({
+    blockedOnYou: true,
+    notifyOutsideDesk: false,
+  })
+  expect(deriveAffairPresentation(a, { owner, now: 1 })).toMatchObject({
+    blockedOnYou: true,
+    notifyOutsideDesk: true,
+  })
+  expect(stateFor(quiet, [a], new Set(), false, 1)).toMatchObject({ red: 0, gray: false })
+})
+
+it('shows the global count only for a collapsed panel with reminders enabled', () => {
+  expect(topbarPendingCount(2, false, true)).toBe(2)
+  expect(topbarPendingCount(2, false, false)).toBe(0)
+  expect(topbarPendingCount(2, true, true)).toBe(0)
+  expect(topbarPendingCount(0, false, true)).toBe(0)
 })

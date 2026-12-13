@@ -27,7 +27,8 @@ export function EmployeeStatusItem() {
   const locations = useHomeLocations()
   useEffect(() => setOpen(false), [generation])
   const blocked = items.filter(
-    (a) => views[a.id].blockedOnYou && !homeMatches(homeOf(a), workspace, spaces, locations[a.id]),
+    (a) =>
+      views[a.id].notifyOutsideDesk && !homeMatches(homeOf(a), workspace, spaces, locations[a.id]),
   )
   const groups = homeGroups(blocked, locations)
   const selection = useAffairSelection(open ? blocked : [], 'attention')

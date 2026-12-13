@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { IconBots, IconNewBot } from '../../components/common/Icons'
 import { useToastStore } from '../../components/common/Toast'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useUIStore } from '../../stores/ui-store'
 import { createBotInActiveProject } from './owner-contacts'
-import { useProjectBlockers } from './owner-signals'
+import { useOwnerPrefs } from './owner-status'
+import { topbarPendingCount, useProjectBlockers } from './owner-signals'
 import { useTabStore } from '../../stores/tab-store'
 import { openOwnerAffair, openOwnerDesk, revealCurrentChat } from './owner-workbench'
 import { useAgentStore } from '../../stores/agent-store'
@@ -32,6 +33,10 @@ export function BotTopbarActions({ reveal }: { reveal: () => void }): React.Reac
   const onWorkbench = useAppPageStore((s) => s.page === 'workbench')
   const listOn = useUIStore((s) => s.sidebarVisible && s.activePanel === 'bots') && onWorkbench
   const { total, blocked } = useProjectBlockers()
+  const countEnabled = useOwnerPrefs((s) => s.prefs?.reminders.topbarCount)
+  useEffect(() => {
+    void useOwnerPrefs.getState().load()
+  }, [])
   const active = useAgentStore((s) => s.activeConversationId)
   const viewed = useTabStore(
     (s) => s.tabs.find((t) => t.id === s.activeTabId)?.ownerAffair?.affairId,
@@ -41,6 +46,7 @@ export function BotTopbarActions({ reveal }: { reveal: () => void }): React.Reac
     useUIStore((s) => s.agentPanelMode === 'right' && s.agentContentMode === 'chat') &&
     (active?.startsWith('owner-desk-') || displayedExcerpt) &&
     onWorkbench
+  const badgeCount = topbarPendingCount(total, !!visible, countEnabled)
   const workspace = useWorkspaceStore((s) => s.activeWorkspaceRef),
     spaces = useFixedSpacesStore((s) => s.spaces)
   const locations = useProfileLocations()
@@ -109,7 +115,7 @@ export function BotTopbarActions({ reveal }: { reveal: () => void }): React.Reac
           } else showBotList(false)
         }}
       >
-        Bot{!visible && total > 0 && <span className="app-topbar-bot-count">{total}</span>}
+        Bot{badgeCount > 0 && <span className="app-topbar-bot-count">{badgeCount}</span>}
       </button>
     </div>
   )

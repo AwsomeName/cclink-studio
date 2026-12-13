@@ -93,7 +93,7 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
     locations = useHomeLocations()
   const pendingPaths = new Set(
     affairs
-      .filter((a) => views[a.id].blockedOnYou)
+      .filter((a) => views[a.id].notifyOutsideDesk)
       .map((a) => homePath(homeOf(a), spaces, locations[a.id])),
   )
   const pendingMark = (path: string | null | undefined, active: boolean) =>

@@ -13,7 +13,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { AffairRecord, HomeLocation, WorkspaceHome } from '../../shared/owner/affair'
+import {
+  displayedPlanVersion,
+  type AffairRecord,
+  type HomeLocation,
+  type WorkspaceHome,
+} from '../../shared/owner/affair'
 import { AffairDirectoryService, DeskRevisionNeedsPause } from './affair-directory'
 
 const dirs: string[] = []
@@ -364,7 +369,26 @@ it('replaces a confirmed plan only through a confirmed revision and keeps the pa
   r.proposal = { kind: 'sources', plan: { ...r.plan!, web: { limit: 20 } }, why: '查论坛', at: 3 }
   revision = (await store.save(affair, revision)).directory!.revision
   expect(await store.preview(affair.id, '事务配置.md')).toContain('待确认的修订')
-  const amended = await store.amend(affair.id, revision)
+  const firstOffer = await store.read(affair.id)
+  const firstVersion = displayedPlanVersion(firstOffer.directory!)
+  firstOffer.research!.proposal!.why = '从补充来源核对'
+  const replacement = await store.save(firstOffer, firstOffer.directory!.revision)
+  await expect(store.amend(affair.id, firstVersion, false)).rejects.toThrow('方案已变化')
+  await expect(store.amend(affair.id, firstVersion, true)).rejects.toThrow('方案已变化')
+  await store.note(affair.id, '撤回前的回执')
+  const withdrawn = await store.amend(
+    affair.id,
+    displayedPlanVersion(replacement.directory!),
+    false,
+  )
+  expect(withdrawn.research!.log).toContain('撤回前的回执')
+  expect(withdrawn.research!.proposal).toBeUndefined()
+  withdrawn.research!.proposal = replacement.research!.proposal
+  await store.save(withdrawn, withdrawn.directory!.revision)
+  const offered = displayedPlanVersion((await store.read(affair.id)).directory!)
+  await store.note(affair.id, '修订卡打开后到达的回执')
+  const amended = await store.amend(affair.id, offered)
+  expect(amended.research!.log).toContain('修订卡打开后到达的回执')
   const after = amended.research!
   expect(after.plan?.web).toEqual({ limit: 20 })
   expect(after.phase).toBe('checking')
@@ -1000,7 +1024,12 @@ it('rebases board edits over progress receipts on either side of pausing, but re
   await expect(edit(a, 3)).rejects.toThrow('版本已变化')
   expect((await store.read(a.id)).research!.plan!.web!.limit).toBe(4)
 
-  const running = await store.confirm(a.id, changed.directory!.revision)
+  await expect(store.confirm(a.id, displayedPlanVersion(a.directory!))).rejects.toThrow(
+    '方案已变化',
+  )
+  await store.note(a.id, '确认前的进度回执')
+  const running = await store.confirm(a.id, displayedPlanVersion(changed.directory!))
+  expect(running.research!.log).toContain('确认前的进度回执')
   await store.note(a.id, '开始读取')
   await expect(edit(running, 3)).rejects.toBeInstanceOf(DeskRevisionNeedsPause)
   const paused = await store.setPaused(
@@ -1022,4 +1051,106 @@ it('rebases board edits over progress receipts on either side of pausing, but re
   })
   expect(staged.research!.log).toContain('读取已结束')
   await expect(edit(paused, 2)).rejects.toThrow('版本已变化')
+})
+
+it('keeps a live outcomes proposal across receipts, including its original click version', async () => {
+  const { dir, affair } = await setup()
+  const store = new AffairDirectoryService(
+    join(dir, 'index'),
+    async () => dir,
+    undefined,
+    async () => ({ kind: 'personal' }),
+    undefined,
+    undefined,
+    undefined,
+    { workActive: () => true, privateRoots: async () => [] },
+  )
+  const a = await store.save({ ...affair, ownerId: randomUUID() }, 0)
+  await confirmPlan(store, a, 'test/test')
+  const edit = (changes: Parameters<typeof store.editPlan>[3]) =>
+    store.editPlan(a.id, a.directory!.revision, a.directory!.planEditStamp!, changes)
+  await expect(edit({ webLimit: 5 })).rejects.toBeInstanceOf(DeskRevisionNeedsPause)
+  const outcomes = [{ text: '核对日期', required: true }]
+  const proposal = await edit({ outcomes })
+  expect(proposal.paused).toBeFalsy()
+  expect(proposal.research?.plan?.outcomes).toBeUndefined()
+  const latest = await store.note(a.id, '仍在取证')
+  expect(latest.directory!.deskRevision!.revision).toBe(latest.directory!.revision)
+  expect(latest.directory!.planEditStamp).toBe(proposal.directory!.planEditStamp)
+  const accepted = await store.decideDeskRevision(
+    a.id,
+    proposal.directory!.deskRevision!.id,
+    displayedPlanVersion(proposal.directory!),
+    true,
+  )
+  expect(accepted.research!.plan!.outcomes).toEqual(outcomes)
+  expect(accepted.research!.log).toContain('仍在取证')
+  expect(accepted.paused).toBeFalsy()
+})
+
+it('counts current differences from the Bot draft across restart, undo and redraft', async () => {
+  const { dir, affair } = await setup()
+  const service = () =>
+    new AffairDirectoryService(
+      join(dir, 'index'),
+      async () => dir,
+      undefined,
+      async () => ({ kind: 'personal' }),
+    )
+  const store = service()
+  const outcomes = [
+    { text: '日期', required: true },
+    { text: '出处', required: false },
+  ]
+  affair.research!.phase = 'ready'
+  affair.research!.plan = { scope: '资料', output: '报告', repos: ['test/test'], outcomes }
+  let a = await store.save({ ...affair, ownerId: randomUUID() }, 0)
+  const edit = async (changes: Parameters<typeof store.editPlan>[3]) => {
+    a = await service().editPlan(a.id, a.directory!.revision, a.directory!.planEditStamp!, changes)
+    return a.directory!.boardEdits
+  }
+  expect(await edit({ outcomes: outcomes.slice(1) })).toBe(1)
+  expect(await edit({ webLimit: 3 })).toBe(2)
+  expect(await edit({ webLimit: 5 })).toBe(2)
+  expect(await edit({ outcomes })).toBe(1)
+  expect(await edit({ webLimit: 0 })).toBe(0)
+  expect(await edit({ webLimit: 4 })).toBe(1)
+  // A Bot reply can adopt the edited text verbatim as its own new draft.
+  a.research!.draftQuestionId = randomUUID()
+  a = await store.save(a, a.directory!.revision)
+  expect(a.directory!.boardEdits).toBeUndefined()
+  expect(await edit({ webLimit: 0 })).toBe(1)
+})
+
+it('checks expiration when adopting, with a stable edit stamp across the deadline', async () => {
+  const { dir, affair } = await setup()
+  const store = new AffairDirectoryService(
+    join(dir, 'index'),
+    async () => dir,
+    undefined,
+    async () => ({ kind: 'personal' }),
+  )
+  const a = await store.save({ ...affair, ownerId: randomUUID() }, 0)
+  await confirmPlan(store, a, 'test/test')
+  const paused = await store.setPaused(a.id, '用户暂停')
+  const proposed = await store.editPlan(
+    a.id,
+    paused.directory!.revision,
+    paused.directory!.planEditStamp!,
+    { webLimit: 5 },
+  )
+  const d = proposed.directory!
+  const time = vi.spyOn(Date, 'now').mockReturnValue(d.deskRevision!.expiresAt)
+  try {
+    expect((await store.read(a.id)).directory!.planEditStamp).toBe(d.planEditStamp)
+    await expect(
+      store.decideDeskRevision(a.id, d.deskRevision!.id, displayedPlanVersion(d), true),
+    ).rejects.toThrow('失效')
+    const replacement = await store.editPlan(a.id, d.revision, d.planEditStamp!, {
+      outcomes: [{ text: '新要求', required: true }],
+    })
+    expect(replacement.directory!.deskRevision!.changes.board?.webLimit).toBeUndefined()
+  } finally {
+    time.mockRestore()
+  }
 })

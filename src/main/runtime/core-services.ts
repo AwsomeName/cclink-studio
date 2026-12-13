@@ -852,6 +852,7 @@ export async function bootstrapMainProcessServices(
         .ready()
         .then(() => ownerRuntime.work.research(id))
         .catch((error) => console.warn('[OwnerRuntime] 恢复事务失败', id, error)),
+    ownerRuntime.work.serializeDecision,
   )
   setOwnerAffairWriteHost({
     authority: (context) =>

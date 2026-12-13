@@ -138,11 +138,22 @@ export const deliveryReceipt = z.object({
   file: z.string().min(1).max(240).optional(),
 })
 export const planEditStamp = z.string().regex(/^[0-9a-f]{64}$/)
+export const planVersion = z.union([
+  z.number().int().positive(),
+  z.object({ revision: z.number().int().positive(), stamp: planEditStamp }).strict(),
+])
+export type PlanVersion = z.infer<typeof planVersion>
+export function displayedPlanVersion(directory: DirectoryInfo): PlanVersion {
+  return directory.planEditStamp
+    ? { revision: directory.revision, stamp: directory.planEditStamp }
+    : directory.revision
+}
 export const directoryInfo = z.object({
   planEditStamp: planEditStamp.optional(),
   deliveries: z.array(deliveryReceipt).max(100).optional(),
   deskRevision: deskRevision.optional(),
   boardEdits: z.number().optional(),
+  previousEditOnly: z.boolean().optional(),
   decisionReceipts: z
     .array(z.object({ at: z.number(), ownerId: z.string(), text: z.string() }))
     .max(100)
