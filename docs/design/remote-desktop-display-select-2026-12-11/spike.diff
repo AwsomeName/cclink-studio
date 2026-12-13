@@ -1,0 +1,231 @@
+diff --git a/patches/@novnc__novnc@1.7.0.patch b/patches/@novnc__novnc@1.7.0.patch
+index 2225123c..7dabd3a4 100644
+--- a/patches/@novnc__novnc@1.7.0.patch
++++ b/patches/@novnc__novnc@1.7.0.patch
+@@ -1,5 +1,5 @@
+ diff --git a/core/rfb.js b/core/rfb.js
+-index 80011e4a10203806f14df1ffc3b8425861a965a7..2d867a33bd423fcd6216d511511e82033eb335c3 100644
++index 80011e4a10203806f14df1ffc3b8425861a965a7..619b7b0844783ab8b5a54ad077699de3d94ed284 100644
+ --- a/core/rfb.js
+ +++ b/core/rfb.js
+ @@ -116,6 +116,8 @@ export default class RFB extends EventTargetMixin {
+@@ -47,7 +47,7 @@ index 80011e4a10203806f14df1ffc3b8425861a965a7..2d867a33bd423fcd6216d511511e8203
+          name = decodeUTF8(name, true);
+  
+          if (this._rfbTightVNC) {
+-@@ -2208,6 +2223,48 @@ export default class RFB extends EventTargetMixin {
++@@ -2208,6 +2223,57 @@ export default class RFB extends EventTargetMixin {
+          this._setDesktopName(name);
+          this._resize(width, height);
+  
+@@ -89,6 +89,15 @@ index 80011e4a10203806f14df1ffc3b8425861a965a7..2d867a33bd423fcd6216d511511e8203
+ +    }
+ +
+ +    _finishServerInit() {
+++        if (this._appleViewer) {
+++            // SPIKE ViewerInfo (0x21): Screen Sharing 6.1 on macOS 15 and its command bitmap.
+++            const info = new Uint8Array(66);
+++            const v = new DataView(info.buffer);
+++            info[0] = 0x21; v.setUint16(2, 62); v.setUint16(4, 1); v.setUint32(6, 2);
+++            v.setUint32(10, 6); v.setUint32(14, 1); v.setUint32(22, 15);
+++            info[34] = 0xb0; info[36] = 0x0c; info[37] = 0x03; info[38] = 0x90; info[44] = 0x40;
+++            this._sock.sQpushBytes(info);
+++        }
+ +        if (this._appleViewer && !this._viewOnly) {
+ +            this._sock.sQpushBytes(new Uint8Array([21, 0, 0, 1, 0, 0, 0, 0]));
+ +            this._sock.flush();
+@@ -96,7 +105,85 @@ index 80011e4a10203806f14df1ffc3b8425861a965a7..2d867a33bd423fcd6216d511511e8203
+          if (!this._viewOnly) { this._keyboard.grab(); }
+  
+          this._fbDepth = 24;
+-@@ -2295,11 +2352,15 @@ export default class RFB extends EventTargetMixin {
++@@ -2266,9 +2332,77 @@ export default class RFB extends EventTargetMixin {
++             encs.push(encodings.pseudoEncodingCursor);
++         }
++ 
+++        // Apple display list (DisplayInfo2), sent as a rect and as message 0x51.
+++        if (this._appleViewer) { encs.push(1101); encs.push(1105); }
+++
++         RFB.messages.clientEncodings(this._sock, encs);
++     }
++ 
+++    // DisplayInfo2 payload after its u16 size: a 20-byte header
+++    // [u16 version][u16][u16][u16 width][u16 height][u32 displayId][u32 flags]
+++    // [u16 count], then 56 bytes per display: [f64 backingScale][f64 scale]
+++    // [u32 id][i16 top,left,bottom,right on the desktop]
+++    // [i16 top,left,bottom,right in the combined picture][u32 flags, bit 0 main]
+++    // [16-byte pixel format].
+++    _handleAppleDisplayInfo2(rectW, rectH) {
+++        if (this._sock.rQwait("DisplayInfo2 size", 2)) { return false; }
+++        const head = this._sock.rQpeekBytes(2);
+++        const size = (head[0] << 8) | head[1];
+++        if (this._sock.rQwait("DisplayInfo2 payload", 2 + size)) { return false; }
+++        this._sock.rQskipBytes(2);
+++        const data = this._sock.rQshiftBytes(size);
+++        const view = new DataView(data.buffer, data.byteOffset, data.length);
+++        let info = null;
+++        if (data.length >= 20) {
+++            info = { width: view.getUint16(6), height: view.getUint16(8),
+++                     displayId: view.getUint32(10), flags: view.getUint32(14),
+++                     displays: [] };
+++            const count = Math.min(view.getUint16(18), Math.floor((data.length - 20) / 56));
+++            for (let i = 0; i < count; i++) {
+++                const at = 20 + i * 56;
+++                const left = view.getInt16(at + 30);
+++                const top = view.getInt16(at + 28);
+++                info.displays.push({
+++                    id: view.getUint32(at + 16),
+++                    main: (view.getUint32(at + 36) & 1) !== 0,
+++                    scale: view.getFloat64(at),
+++                    x: view.getInt16(at + 22), y: view.getInt16(at + 20),
+++                    fbX: left, fbY: top,
+++                    w: view.getInt16(at + 34) - left, h: view.getInt16(at + 32) - top,
+++                });
+++            }
+++        }
+++        let w = rectW, h = rectH;
+++        if ((!w || !h) && info) { w = info.width; h = info.height; }
+++        if (w > 0 && h > 0 && (w !== this._fbWidth || h !== this._fbHeight)) {
+++            this._resize(w, h);
+++        }
+++        // The server may send nothing more for the new picture until asked.
+++        if (this._rfbConnectionState === 'connected' && this._fbWidth > 0 && this._fbHeight > 0) {
+++            RFB.messages.fbUpdateRequest(this._sock, false, 0, 0, this._fbWidth, this._fbHeight);
+++        }
+++        const raw = Array.from(data.subarray(0, Math.min(data.length, 76)),
+++                               b => b.toString(16).padStart(2, '0')).join(' ');
+++        this.dispatchEvent(new CustomEvent("appledisplayinfo", {
+++            detail: { width: this._fbWidth, height: this._fbHeight, size, raw, info } }));
+++        return true;
+++    }
+++
+++    // SetDisplay (0x0d): [type][u8 combineAll][2 pad][u32 displayId].
+++    selectAppleDisplay(displayId) {
+++        if (!this._appleViewer || this._rfbConnectionState !== 'connected') { return false; }
+++        const bytes = new Uint8Array(8);
+++        bytes[0] = 0x0d;
+++        if (displayId === null) {
+++            bytes[1] = 1;
+++        } else {
+++            new DataView(bytes.buffer).setUint32(4, displayId >>> 0);
+++        }
+++        this._sock.sQpushBytes(bytes);
+++        this._sock.flush();
+++        return true;
+++    }
+++
++     /* RFB protocol initialization states:
++      *   ProtocolVersion
++      *   Security
++@@ -2295,11 +2429,15 @@ export default class RFB extends EventTargetMixin {
+                  return this._handleSecurityReason();
+  
+              case 'ClientInitialisation':
+@@ -113,7 +200,7 @@ index 80011e4a10203806f14df1ffc3b8425861a965a7..2d867a33bd423fcd6216d511511e8203
+              case 'ServerInitialisation':
+                  return this._negotiateServerInit();
+  
+-@@ -2557,6 +2618,12 @@ export default class RFB extends EventTargetMixin {
++@@ -2557,6 +2695,12 @@ export default class RFB extends EventTargetMixin {
+      }
+  
+      _normalMsg() {
+@@ -126,7 +213,19 @@ index 80011e4a10203806f14df1ffc3b8425861a965a7..2d867a33bd423fcd6216d511511e8203
+          let msgType;
+          if (this._FBU.rects > 0) {
+              msgType = 0;
+-@@ -2587,6 +2654,43 @@ export default class RFB extends EventTargetMixin {
++@@ -2569,8 +2713,10 @@ export default class RFB extends EventTargetMixin {
++             case 0:  // FramebufferUpdate
++                 ret = this._framebufferUpdate();
++                 if (ret && !this._enabledContinuousUpdates) {
++-                    RFB.messages.fbUpdateRequest(this._sock, true, 0, 0,
+++                    // A Mac switching displays sends only changes unless asked for all.
+++                    RFB.messages.fbUpdateRequest(this._sock, !this._appleFullRefresh, 0, 0,
++                                                  this._fbWidth, this._fbHeight);
+++                    this._appleFullRefresh = false;
++                 }
++                 return ret;
++ 
++@@ -2587,6 +2733,47 @@ export default class RFB extends EventTargetMixin {
+              case 3:  // ServerCutText
+                  return this._handleServerCutText();
+  
+@@ -166,7 +265,44 @@ index 80011e4a10203806f14df1ffc3b8425861a965a7..2d867a33bd423fcd6216d511511e8203
+ +                }
+ +                return true;
+ +            }
+++
+++            case 0x51: // Apple DisplayInfo2
+++                if (!this._appleViewer) return this._fail("Unexpected display info");
+++                return this._handleAppleDisplayInfo2(0, 0);
+ +
+              case 150: // EndOfContinuousUpdates
+                  first = !this._supportsContinuousUpdates;
+                  this._supportsContinuousUpdates = true;
++@@ -2683,6 +2870,7 @@ export default class RFB extends EventTargetMixin {
++                 return this._handleDesktopName();
++ 
++             case encodings.pseudoEncodingDesktopSize:
+++                this._appleFullRefresh = this._appleViewer;
++                 this._resize(this._FBU.width, this._FBU.height);
++                 return true;
++ 
++@@ -2693,6 +2881,24 @@ export default class RFB extends EventTargetMixin {
++                 this._extendedPointerEventSupported = true;
++                 return true;
++ 
+++            case 1101: { // SPIKE Apple DisplayInfo: [u16 w][u16 h][u16 count][u16 flags][28 B each]
+++                if (!this._appleViewer) { return this._handleDataRect(); }
+++                if (this._sock.rQwait("DisplayInfo header", 8)) { return false; }
+++                const h = this._sock.rQpeekBytes(8);
+++                const total = 8 + ((h[4] << 8) | h[5]) * 28;
+++                if (this._sock.rQwait("DisplayInfo", total)) { return false; }
+++                const d = this._sock.rQshiftBytes(total);
+++                const raw = Array.from(d.subarray(0, Math.min(total, 96)),
+++                                       b => b.toString(16).padStart(2, '0')).join(' ');
+++                this.dispatchEvent(new CustomEvent("appledisplayinfo", {
+++                    detail: { legacy: true, rect: [this._FBU.width, this._FBU.height], size: total, raw } }));
+++                return true;
+++            }
+++
+++            case 1105: // Apple DisplayInfo2
+++                if (!this._appleViewer) { return this._handleDataRect(); }
+++                return this._handleAppleDisplayInfo2(this._FBU.width, this._FBU.height);
+++
++             case encodings.pseudoEncodingQEMULedEvent:
++                 return this._handleLedEvent();
++ 
+diff --git a/src/renderer/src/features/remote-desktop/RemoteDesktopTab.tsx b/src/renderer/src/features/remote-desktop/RemoteDesktopTab.tsx
+index a18eb61b..2d39ed70 100644
+--- a/src/renderer/src/features/remote-desktop/RemoteDesktopTab.tsx
++++ b/src/renderer/src/features/remote-desktop/RemoteDesktopTab.tsx
+@@ -334,6 +334,16 @@ export function RemoteDesktopTab({
+         }
+         if (reason) disconnectMessage += ` 远端返回：${reason}`
+       })
++      // SPIKE(display-select): record Apple's display list; dev builds can switch displays.
++      on('appledisplayinfo', (e) => {
++        diag.stage(`apple display info ${JSON.stringify((e as CustomEvent).detail)}`)
++      })
++      if (import.meta.env.DEV) {
++        ;(window as unknown as Record<string, unknown>).__desktopDisplaySpike = (
++          id: number | null,
++        ) => rfb.selectAppleDisplay(id)
++        ;(window as unknown as Record<string, unknown>).__desktopRfb = rfb
++      }
+       on('serververification', () => {
+         diag.stage('server verification requested')
+         fail('该服务器要求额外的身份验证，本次连接已结束。')
+diff --git a/src/renderer/src/features/remote-desktop/novnc.d.ts b/src/renderer/src/features/remote-desktop/novnc.d.ts
+index 7f540a41..e7d281ea 100644
+--- a/src/renderer/src/features/remote-desktop/novnc.d.ts
++++ b/src/renderer/src/features/remote-desktop/novnc.d.ts
+@@ -8,6 +8,7 @@ declare module '@novnc/novnc' {
+     scaleViewport: boolean
+     readonly capabilities: { appleImageClipboard?: boolean }
+     armAppleCopy(sequence: number): void
++    selectAppleDisplay(displayId: number | null): boolean
+     sendKey(keysym: number, code: string, down?: boolean): void
+     viewOnly: boolean
+     showDotCursor: boolean

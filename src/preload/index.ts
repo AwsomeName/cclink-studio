@@ -43,6 +43,8 @@ import {
 import { remoteIpc, type RemoteApiContract } from '../shared/ipc/remote'
 import { officialIpc } from '../shared/ipc/official'
 import { diagnosticsIpc } from '../shared/ipc/diagnostics'
+import type { WorkspaceSwitchTraceInput } from '../shared/workspace-switch-trace'
+import type { RendererLagWindowInput } from '../shared/runtime-lag'
 import { settingsIpc, type SettingsApiContract } from '../shared/ipc/settings'
 import { credentialsIpc, type CredentialsApiContract } from '../shared/ipc/credentials'
 import {
@@ -454,6 +456,12 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
   diagnostics: {
     getMainLogSnapshot: () => invokeIpcContract(diagnosticsIpc.getMainLogSnapshot),
     probeCodex: () => invokeIpcContract(diagnosticsIpc.probeCodex),
+    recordSwitchTrace: (input: WorkspaceSwitchTraceInput) =>
+      invokeIpcContract(diagnosticsIpc.recordSwitchTrace, input),
+    getSwitchTrace: () => invokeIpcContract(diagnosticsIpc.getSwitchTrace),
+    reportRendererLag: (input: RendererLagWindowInput) =>
+      invokeIpcContract(diagnosticsIpc.reportRendererLag, input),
+    getRuntimeLag: () => invokeIpcContract(diagnosticsIpc.getRuntimeLag),
   },
 
   // Agent

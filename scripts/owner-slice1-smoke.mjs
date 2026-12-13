@@ -429,7 +429,7 @@ try {
     '7b 看板是一件事一张卡（状态、涉及、产出）；从更多操作暂停或恢复名下交办；点卡片只开交办页，可带引用回主聊天；状态栏有红点/灰点计数',
   )
 
-  // ADR 0051: an affair is a folder in its project. While that project is gone its affair is not
+  // ADR 0053: an affair is a folder in its project. While that project is gone its affair is not
   // listed anywhere and needs no repair; it comes back with the project.
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
   // Only the Bot whose project is gone needs repair; affairs never do.

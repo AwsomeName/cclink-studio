@@ -217,6 +217,8 @@ export interface AgentCommandResult {
   invalidAffairIds?: string[]
   success: boolean
   error?: string
+  /** Studio Key 通道 Claude 运行时不可用时的错误码，renderer 据此给出启用入口。 */
+  runtimeErrorCode?: import('./claude-runtime').ClaudeRuntimeErrorCode
   configurationReceipt?: import('./agent-role').AgentRunConfigurationReceipt
 }
 

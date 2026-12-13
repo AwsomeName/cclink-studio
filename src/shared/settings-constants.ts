@@ -294,10 +294,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   permissionMode: 'auto',
   disabledAgentToolModules: [],
   defaultAgentRoleRef: DEFAULT_AGENT_ROLE_REF,
-  // 法务/再分发门禁完成前，新旧安装都保持系统运行时默认值。
-  claudeRuntimeSource: 'system',
+  // 新安装默认使用 Studio 管理版本（ADR 0051）；已有安装保存的 system/custom 不改写。
+  claudeRuntimeSource: 'managed',
   claudeCodePath: '',
-  claudeManagedVersion: '',
+  claudeManagedVersion: MANAGED_CLAUDE_RUNTIME_VERSION,
   defaultZoomMode: 'fit',
   browserAddressBarAutoHide: true,
   downloadLocationMode: 'system',

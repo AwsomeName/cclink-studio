@@ -119,6 +119,15 @@ describe('ConversationMarkdown', () => {
     expect(markdownPreviewText('**第一步****第二步**')).toBe('第一步 第二步')
   })
 
+  it('只解析开头生成思考预览，长思考的耗时不随全文增长', () => {
+    const long = `开头结论。${'继续推理 https://example.com/x '.repeat(20_000)}`
+    expect(markdownPreviewText(long).startsWith('开头结论。')).toBe(true)
+    expect(markdownPreviewText(long).length).toBeLessThanOrEqual(1_000)
+    const started = performance.now()
+    for (let i = 0; i < 50; i += 1) markdownPreviewText(long)
+    expect(performance.now() - started).toBeLessThan(500)
+  })
+
   it('renders grounded Altium part links in prose, tables, and single-part inline code while skipping code blocks, existing links, and pins', () => {
     const catalog = buildDrawingPartCatalog([
       {

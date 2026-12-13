@@ -8,6 +8,7 @@ import {
   type DesktopSessionView,
 } from './desktop-session-store'
 
+const noDisplays: DesktopSessionView['displays'] = []
 const view = (patch: Partial<DesktopSessionView> = {}): DesktopSessionView => ({
   phase: 'connected',
   deviceName: '美国 Mac',
@@ -15,6 +16,8 @@ const view = (patch: Partial<DesktopSessionView> = {}): DesktopSessionView => ({
   interrupted: false,
   fullscreen: false,
   pointerSize: 'remote',
+  displays: noDisplays,
+  shownDisplay: null,
   ...patch,
 })
 
@@ -45,6 +48,7 @@ describe('desktop session store', () => {
       setView: vi.fn(),
       setFullscreen: vi.fn(),
       setPointerSize: vi.fn(),
+      setDisplay: vi.fn(),
       reconnect: vi.fn(),
       disconnect: vi.fn(),
     }

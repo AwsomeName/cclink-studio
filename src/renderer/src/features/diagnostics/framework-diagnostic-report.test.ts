@@ -385,4 +385,104 @@ describe('collectFrameworkDiagnosticReport', () => {
     expect(report).toContain('"stream_json_input"')
     expect(report).toContain('"payload_truncated": true')
   })
+
+  it('still produces a report when a background service never answers', async () => {
+    vi.useFakeTimers()
+    try {
+      const never = () => new Promise<never>(() => {})
+      vi.stubGlobal('window', {
+        cclinkStudio: {
+          workspaceState: { diagnostics: vi.fn(never) },
+          credentials: { getStatus: vi.fn(never) },
+          scheduledTasks: { getRuntimeStatus: vi.fn(never) },
+          diagnostics: {
+            getMainLogSnapshot: vi.fn(never),
+            probeCodex: vi.fn(never),
+            getRuntimeLag: vi.fn().mockResolvedValue({
+              current: {
+                startedAt: '2026-12-11T14:21:46.000Z',
+                appVersion: 'test',
+                pid: 2,
+                droppedWindows: 0,
+                slowCalls: [],
+                profiles: [
+                  {
+                    at: '2026-12-11T14:22:00.000Z',
+                    trigger: '主循环 p99=300ms',
+                    durationMs: 8000,
+                    idlePercent: 40,
+                    top: [
+                      {
+                        name: 'GitWorkspaceService.getSnapshot index.js:10:5',
+                        selfMs: 900,
+                        percent: 11.2,
+                      },
+                    ],
+                  },
+                ],
+                totals: { invokes: [], sends: [], scripts: [] },
+                windows: [
+                  {
+                    start: 1_800_000_000_000,
+                    durationMs: 10_000,
+                    loopDelay: { p50: 10, p99: 300, max: 800 },
+                    cpu: { main: 90, renderer: 20, gpu: 5, other: 3 },
+                    mainHeapMb: 200,
+                    loadAvg1m: 3,
+                    invokeCount: 0,
+                    invokeSyncMs: 0,
+                    invokes: [],
+                    sendCount: 10,
+                    sends: [{ channel: 'agent:stream', count: 10 }],
+                    agentStreamEvents: 10,
+                    renderer: null,
+                  },
+                ],
+              },
+              previous: null,
+            }),
+            getSwitchTrace: vi.fn().mockResolvedValue({
+              current: {
+                startedAt: '2026-12-11T14:21:46.000Z',
+                appVersion: 'test',
+                pid: 2,
+                entries: [],
+                droppedCount: 0,
+                mainStall: null,
+              },
+              previousRuns: [
+                {
+                  startedAt: '2026-12-10T23:27:35.000Z',
+                  appVersion: 'test',
+                  pid: 1,
+                  droppedCount: 0,
+                  mainStall: null,
+                  entries: [
+                    {
+                      at: '2026-12-11T14:08:30.000Z',
+                      source: 'renderer',
+                      switchId: 's1',
+                      stage: '恢复 Agent 会话',
+                      phase: 'begin',
+                    },
+                  ],
+                },
+              ],
+            }),
+          },
+        },
+      })
+      const pending = collectFrameworkDiagnosticReport()
+      await vi.advanceTimersByTimeAsync(8_000)
+      const report = await pending
+      expect(report).toContain('超过 8 秒未返回')
+      expect(report).toContain('## 项目切换与卡顿记录')
+      expect(report).toContain('未完成的切换步骤：恢复 Agent 会话')
+      expect(report).toContain('## 运行期卡顿采样')
+      expect(report).toContain('卡顿窗口（主循环 p99≥100ms 或界面阻塞≥200ms）：1')
+      expect(report).toContain('GitWorkspaceService.getSnapshot index.js:10:5')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

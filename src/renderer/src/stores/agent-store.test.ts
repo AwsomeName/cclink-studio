@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import {
+  AGENT_CONVERSATION_STREAMING_SAVE_MS,
   buildAgentConversationWorkspaceSnapshot,
+  resetAgentConversationSaveThrottleForTests,
   resetAgentWorkspaceActiveConversationMemoryForTests,
   useAgentStore,
 } from './agent-store'
@@ -16,6 +18,7 @@ import {
 
 beforeEach(() => {
   resetAgentWorkspaceActiveConversationMemoryForTests()
+  resetAgentConversationSaveThrottleForTests()
   // 重置 store 到初始状态
   const initial = useAgentStore.getInitialState()
   useAgentStore.setState(initial, true)
@@ -262,7 +265,7 @@ describe('useAgentStore', () => {
       }
     })
 
-    it('tool_use delta 累积 JSON 并在完整时解析', () => {
+    it('tool_use delta 只累积 JSON，块结束时解析一次', () => {
       useAgentStore.getState().startStreamingMessage('msg-1')
       // 添加一个 tool_use block
       const toolBlock: ContentBlock = {
@@ -286,13 +289,50 @@ describe('useAgentStore', () => {
       // rawText 不应包含 tool_use delta
       expect(msg.rawText).toBe('')
 
-      // 补全 JSON
+      // 补全 JSON：增量阶段不解析（逐增量整段解析是平方级，大文件写入会卡死界面）
       useAgentStore.getState().appendStreamDelta('ector":".btn"}')
+      msg = useAgentStore.getState().messages.find((m) => m.id === 'msg-1')!
+      block = msg.content[msg.content.length - 1]
+      if (block.type === 'tool_use') expect(block.input).toEqual({})
+
+      // content_block_stop
+      useAgentStore.getState().settleStreamingToolInput()
       msg = useAgentStore.getState().messages.find((m) => m.id === 'msg-1')!
       block = msg.content[msg.content.length - 1]
       if (block.type === 'tool_use') {
         expect(block.input).toEqual({ selector: '.btn' })
+        expect(block._rawInputJson).toBe('{"selector":".btn"}')
       }
+    })
+
+    it('没有 content_block_stop 时，消息结束也会解析工具输入', () => {
+      useAgentStore.getState().startStreamingMessage('msg-1')
+      useAgentStore
+        .getState()
+        .appendContentBlock({ type: 'tool_use', id: 't1', name: 'Write', input: {} })
+      useAgentStore.getState().appendStreamDelta('{"file_path":"/a"}')
+      useAgentStore.getState().stopStreamingMessage()
+      const block = useAgentStore.getState().messages.find((m) => m.id === 'msg-1')!.content[0]
+      expect(block.type === 'tool_use' && block.input).toEqual({ file_path: '/a' })
+    })
+
+    it('1MB 工具输入流式累积保持线性', () => {
+      useAgentStore.getState().startStreamingMessage('msg-1')
+      useAgentStore
+        .getState()
+        .appendContentBlock({ type: 'tool_use', id: 't1', name: 'Write', input: {} })
+      const json = JSON.stringify({ file_path: '/a', content: 'x'.repeat(1_000_000) })
+      const started = performance.now()
+      for (let i = 0; i < json.length; i += 40) {
+        useAgentStore.getState().appendStreamDelta(json.slice(i, i + 40))
+      }
+      useAgentStore.getState().settleStreamingToolInput()
+      // 旧实现约 25 秒；线性实现在慢机器上也远低于这个上限
+      expect(performance.now() - started).toBeLessThan(5_000)
+      const block = useAgentStore.getState().messages.find((m) => m.id === 'msg-1')!.content[0]
+      expect(block.type === 'tool_use' && (block.input as { file_path?: string }).file_path).toBe(
+        '/a',
+      )
     })
 
     it('tool_use 后的 text delta → 继续累积到 tool_use（JSON 解析失败则暂存）', () => {
@@ -1552,6 +1592,72 @@ describe('useAgentStore', () => {
       completions[1]({ success: true })
       await flushPendingWorkspaceStateWrites()
       expect(settled).toBe(true)
+    })
+  })
+
+  describe('流式会话保存节流', () => {
+    beforeEach(() => {
+      vi.useFakeTimers()
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('流式输出期间合并为每秒一次写入，结束时立即写入最终内容', async () => {
+      const setSection = vi.fn().mockResolvedValue({ success: true })
+      vi.stubGlobal('window', { cclinkStudio: { workspaceState: { setSection } } })
+      const agent = useAgentStore.getState()
+      const id = agent.activeConversationId
+      agent.addUserMessage('问题', id)
+      agent.startStreamingMessage('streaming-reply', id)
+      await flushPendingWorkspaceStateWrites()
+      setSection.mockClear()
+
+      for (let index = 0; index < 50; index += 1) agent.appendStreamDelta('字', id)
+      await flushPendingWorkspaceStateWrites()
+      expect(setSection).not.toHaveBeenCalled()
+
+      vi.advanceTimersByTime(AGENT_CONVERSATION_STREAMING_SAVE_MS)
+      await flushPendingWorkspaceStateWrites()
+      expect(setSection).toHaveBeenCalledTimes(1)
+      expect(JSON.stringify(setSection.mock.calls[0]?.[2])).toContain('字'.repeat(50))
+
+      setSection.mockClear()
+      agent.appendStreamDelta('尾', id)
+      agent.finishStreamingMessage(id)
+      await flushPendingWorkspaceStateWrites()
+      expect(setSection).toHaveBeenCalledTimes(1)
+      expect(JSON.stringify(setSection.mock.calls[0]?.[2])).toContain(`${'字'.repeat(50)}尾`)
+
+      vi.advanceTimersByTime(AGENT_CONVERSATION_STREAMING_SAVE_MS * 3)
+      await flushPendingWorkspaceStateWrites()
+      expect(setSection).toHaveBeenCalledTimes(1)
+    })
+
+    it('只写发生变化的工作区', async () => {
+      const agent = useAgentStore.getState()
+      const first = agent.activeConversationId
+      agent.addUserMessage('全局会话', first)
+      const other = agent.createConversation({
+        runtime: {
+          location: 'local',
+          transport: 'local',
+          workspaceRef: localWorkspaceRef('/tmp/other-project'),
+        },
+      })
+      agent.addUserMessage('项目会话', other)
+      agent.switchConversation(first)
+      const setSection = vi.fn().mockResolvedValue({ success: true })
+      vi.stubGlobal('window', { cclinkStudio: { workspaceState: { setSection } } })
+
+      agent.setInput('只改全局会话', first)
+      await flushPendingWorkspaceStateWrites()
+      expect(setSection.mock.calls.map((call) => call[0])).toEqual([null])
+
+      setSection.mockClear()
+      agent.renameConversation(other, '只改项目会话')
+      await flushPendingWorkspaceStateWrites()
+      expect(setSection.mock.calls.map((call) => call[0])).toEqual(['/tmp/other-project'])
     })
   })
 })

@@ -157,7 +157,7 @@ try {
   )
   assert.equal(other.next.confirmed, false)
   assert.deepEqual(other.next.writableSubdirs, ['可写'])
-  // ADR 0051: a new affair is created in the Bot's project, under 交办/.
+  // ADR 0053: a new affair is created in the Bot's project, under 交办/.
   assert.equal(other.next.directory.path, join(await realpath(project), '交办', '单 Bot 草稿'))
   assert.deepEqual(other.before.writableSubdirs ?? [], [])
   assert.equal(other.global.webLimit, 20)

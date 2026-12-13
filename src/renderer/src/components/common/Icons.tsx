@@ -59,6 +59,32 @@ export function IconConversation(p: IconProps = defaults): React.ReactElement {
   )
 }
 
+export function IconBots(p: IconProps = defaults): React.ReactElement {
+  return I(
+    p,
+    <path
+      d="M3.5 5.5h9a1 1 0 0 1 1 1v5.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V6.5a1 1 0 0 1 1-1ZM8 5.5V3M6 8.5v1M10 8.5v1M1 8.5v2M15 8.5v2"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      strokeLinejoin="round"
+      strokeLinecap="round"
+    />,
+  )
+}
+
+export function IconNewBot(p: IconProps = defaults): React.ReactElement {
+  return I(
+    p,
+    <path
+      d="M2.5 7h7a1 1 0 0 1 1 1v4.5a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1ZM6 7V5M4.5 9.7v1M7.5 9.7v1M12.8 1.8v4.4M10.6 4H15"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      strokeLinejoin="round"
+      strokeLinecap="round"
+    />,
+  )
+}
+
 export function IconHome(p: IconProps = defaults): React.ReactElement {
   return I(
     p,

@@ -437,6 +437,34 @@ describe('conversation-run-controller', () => {
     expect(store.clearTransientResources).toHaveBeenCalledWith('agent-1', expect.any(Array))
   })
 
+  it('Claude 运行时失效时在系统消息上附带启用 Studio 管理版本的入口', async () => {
+    const { store, agentApi, controller } = createHarness()
+    agentApi.sendMessage.mockResolvedValue({
+      success: false,
+      error: '自定义 Claude Code 路径不可用',
+      runtimeErrorCode: 'CUSTOM_RUNTIME_INVALID',
+    })
+
+    await expect(controller.send('hello')).resolves.toMatchObject({ status: 'failed' })
+    expect(store.addSystemMessage).toHaveBeenCalledWith(
+      '发送失败: 自定义 Claude Code 路径不可用',
+      'agent-1',
+      { remedy: 'enable-managed-claude' },
+    )
+  })
+
+  it('缺少 Key 时不把用户引到组件管理', async () => {
+    const { store, agentApi, controller } = createHarness()
+    agentApi.sendMessage.mockResolvedValue({
+      success: false,
+      error: '需要 API Key',
+      runtimeErrorCode: 'AUTH_REQUIRED',
+    })
+
+    await controller.send('hello')
+    expect(store.addSystemMessage).toHaveBeenCalledWith('发送失败: 需要 API Key', 'agent-1')
+  })
+
   it('停止请求只进入 cancelling，且允许对同一 run 再次取消', async () => {
     const { store, agentApi, controller } = createHarness(
       createConversation({ loading: true, activeRunId: 'run-active' }),

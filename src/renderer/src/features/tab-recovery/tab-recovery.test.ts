@@ -207,6 +207,7 @@ describe('批量关闭后的撤销与恢复', () => {
       workspaceRef: WORKSPACE,
       desktopTarget: { deviceId: 'device-1' },
       desktopView: 'original',
+      desktopDisplay: { main: false, rank: 0 },
       dirty: true,
     }
     useTabStore.setState({
@@ -234,6 +235,7 @@ describe('批量关闭后的撤销与恢复', () => {
     expect(tabs[1].conversation?.sessionId).toBe('session-1')
     expect(tabs[2].desktopTarget).toEqual({ deviceId: 'device-1' })
     expect(tabs[2].desktopView).toBe('original')
+    expect(tabs[2].desktopDisplay).toEqual({ main: false, rank: 0 })
     expect(tabs[2].dirty).toBeFalsy()
     expect(useTabStore.getState().getActiveTab()?.title).toBe('修复登录')
   })

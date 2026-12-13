@@ -6,6 +6,7 @@
  * - 旧 Playwright 兼容入口（无项目归属，保留协议但禁用执行）
  */
 
+import { ClaudeRuntimeUnavailableError } from '../agent-core/backends/claude-runtime-unavailable-error'
 import type { IpcMainInvokeEvent } from 'electron'
 import type { AgentBridge } from '../agent/agent-bridge'
 import { AgentMessageImageStore } from '../agent/agent-message-image-store'
@@ -342,23 +343,31 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
     if (payload.images?.length) {
       console.info(`[AgentIPC] 图片附件已接收: ${formatImageAttachmentDiagnostics(payload.images)}`)
     }
-    const configurationReceipt = await agentBridge.sendMessage(
-      payload.message,
-      typeof conversationId === 'string' ? conversationId : undefined,
-      {
-        ...(payload.toolAccess === 'none' ? { allowedTools: [], disableBuiltinTools: true } : {}),
-        runId: payload.runId,
-        runtimeBinding: payload.runtimeBinding,
-        resources,
-        skills: payload.skills,
-        images: payload.images,
-        sessionId: payload.sessionId,
-        sessionCompatibilityFingerprint: payload.sessionCompatibilityFingerprint,
-        configuration: payload.configuration,
-        workspaceRef: trustedWorkspaceRef,
-        continuity: payload.continuity,
-      },
-    )
+    let configurationReceipt: Awaited<ReturnType<typeof agentBridge.sendMessage>>
+    try {
+      configurationReceipt = await agentBridge.sendMessage(
+        payload.message,
+        typeof conversationId === 'string' ? conversationId : undefined,
+        {
+          ...(payload.toolAccess === 'none' ? { allowedTools: [], disableBuiltinTools: true } : {}),
+          runId: payload.runId,
+          runtimeBinding: payload.runtimeBinding,
+          resources,
+          skills: payload.skills,
+          images: payload.images,
+          sessionId: payload.sessionId,
+          sessionCompatibilityFingerprint: payload.sessionCompatibilityFingerprint,
+          configuration: payload.configuration,
+          workspaceRef: trustedWorkspaceRef,
+          continuity: payload.continuity,
+        },
+      )
+    } catch (error) {
+      if (error instanceof ClaudeRuntimeUnavailableError) {
+        return { success: false, error: error.message, runtimeErrorCode: error.code }
+      }
+      throw error
+    }
     return { success: true, configurationReceipt }
   })
 

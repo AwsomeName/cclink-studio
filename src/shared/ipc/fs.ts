@@ -181,8 +181,9 @@ export type FsRenderResult =
     }
   | {
       kind: 'pdf'
-      content: string
-      encoding: 'base64'
+      /** Raw file bytes; IPC structured clone copies them without base64 inflation. */
+      content: Uint8Array
+      encoding: 'binary'
       mimeType: 'application/pdf'
       fileName: string
       path: string

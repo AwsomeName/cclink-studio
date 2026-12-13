@@ -98,6 +98,8 @@ function installMainRendererCsp(
       if (key.toLowerCase() === 'content-security-policy') delete responseHeaders[key]
     }
     responseHeaders['Content-Security-Policy'] = [csp]
+    // 界面卡死时允许主进程采集 JS 调用栈（webFrameMain.collectJavaScriptCallStack）。
+    responseHeaders['Document-Policy'] = ['include-js-call-stacks-in-crash-reports']
     callback({ responseHeaders })
   })
   window.on('closed', () => webRequest.onHeadersReceived(null))

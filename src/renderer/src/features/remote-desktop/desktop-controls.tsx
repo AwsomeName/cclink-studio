@@ -3,6 +3,13 @@ import { FloatingSurface } from '../../components/common/FloatingSurface'
 import { IconCheck, IconChevronDown, IconFitWidth, IconZoomIn } from '../../components/common/Icons'
 import type { Tab } from '../../types'
 import {
+  combinedSize,
+  displayOptions,
+  displayRole,
+  layoutBoxes,
+  type DisplayOption,
+} from './desktop-displays'
+import {
   desktopStatusLabel,
   getDesktopController,
   isDesktopSessionLive,
@@ -17,6 +24,100 @@ function dotState(view: DesktopSessionView): string {
   if (view.phase === 'connected') return 'connected'
   if (isDesktopSessionLive(view)) return 'pending'
   return view.interrupted ? 'interrupted' : 'idle'
+}
+
+const MAP_WIDTH = 200
+const MAP_HEIGHT = 46
+
+/** Name of the display being shown, for labels; null when there is nothing to choose. */
+export function shownDisplayLabel(view: DesktopSessionView): string | null {
+  const options = displayOptions(view.displays)
+  if (options.length === 0) return null
+  if (view.shownDisplay === null) return '全部显示器'
+  return options.find((option) => option.id === view.shownDisplay)?.label ?? null
+}
+
+/** Display choice for a Mac with several displays: an arrangement map and a radio list. */
+function DisplayItems({
+  tabId,
+  view,
+  close,
+}: {
+  tabId: string
+  view: DesktopSessionView
+  close(): void
+}): React.ReactElement | null {
+  const options = displayOptions(view.displays)
+  if (options.length === 0) return null
+  const controller = getDesktopController(tabId)
+  const connected = view.phase === 'connected'
+  const choose = (option: DisplayOption | null): void => {
+    close()
+    const role = option ? displayRole(view.displays, option.id) : null
+    controller?.setDisplay(role ?? 'all')
+  }
+  const combined = combinedSize(view.displays)
+  const boxes = layoutBoxes(view.displays, MAP_WIDTH, MAP_HEIGHT)
+  return (
+    <div role="group" aria-label="显示器">
+      <div className="remote-desktop-menu-label">显示器</div>
+      {/* Pointer shortcut for the list below, which carries the accessible choice. */}
+      <div className="remote-desktop-display-map" aria-hidden="true">
+        {boxes.map((box) => {
+          const option = options.find((o) => o.id === box.id)
+          if (!option) return null
+          return (
+            <button
+              key={box.id}
+              type="button"
+              tabIndex={-1}
+              disabled={!connected}
+              className={view.shownDisplay === box.id ? 'shown' : undefined}
+              style={{ left: box.left, top: box.top, width: box.width, height: box.height }}
+              title={`${option.label} · ${option.width}×${option.height}`}
+              onClick={() => choose(option)}
+            >
+              {option.mark}
+            </button>
+          )
+        })}
+      </div>
+      {options.map((option) => (
+        <button
+          key={option.id}
+          type="button"
+          role="menuitemradio"
+          aria-checked={view.shownDisplay === option.id}
+          disabled={!connected}
+          onClick={() => choose(option)}
+        >
+          <span className="remote-desktop-menu-check">
+            {view.shownDisplay === option.id && <IconCheck size={11} />}
+          </span>
+          <span>{option.label}</span>
+          <span className="remote-desktop-menu-meta">
+            {option.width}×{option.height}
+          </span>
+        </button>
+      ))}
+      <button
+        type="button"
+        role="menuitemradio"
+        aria-checked={view.shownDisplay === null}
+        disabled={!connected}
+        onClick={() => choose(null)}
+      >
+        <span className="remote-desktop-menu-check">
+          {view.shownDisplay === null && <IconCheck size={11} />}
+        </span>
+        <span>全部显示器</span>
+        <span className="remote-desktop-menu-meta">
+          {combined.width}×{combined.height}
+        </span>
+      </button>
+      <div className="remote-desktop-menu-sep" role="separator" />
+    </div>
+  )
 }
 
 function ViewItems({
@@ -49,6 +150,7 @@ function ViewItems({
   )
   return (
     <>
+      <DisplayItems tabId={tab.id} view={view} close={close} />
       {item('适应窗口', current === 'fit' && !view.fullscreen, () => {
         controller?.setFullscreen(false)
         controller?.setView('fit')
@@ -110,6 +212,7 @@ export function RemoteDesktopTabControls({ tab }: { tab: Tab }): React.ReactElem
   if (!view || view.phase === 'idle') return null
   const state = dotState(view)
   const mode = tab.desktopView ?? 'fit'
+  const display = shownDisplayLabel(view)
   return (
     <>
       <span
@@ -124,7 +227,7 @@ export function RemoteDesktopTabControls({ tab }: { tab: Tab }): React.ReactElem
             className="remote-desktop-tab-mode"
             aria-haspopup="menu"
             aria-expanded={open}
-            title={`显示方式：${mode === 'fit' ? '适应窗口' : '原始大小'}`}
+            title={`显示方式：${mode === 'fit' ? '适应窗口' : '原始大小'}${display ? ` · ${display}` : ''}`}
             onPointerDown={(event) => event.stopPropagation()}
             // The tab handles Enter/Space/arrows itself and would swallow the button's activation.
             onKeyDown={(event) => event.stopPropagation()}
@@ -173,6 +276,7 @@ export function RemoteDesktopStatusItem({ tab }: { tab: Tab }): React.ReactEleme
   const controller = getDesktopController(tab.id)
   const label = desktopStatusLabel(view)
   const live = isDesktopSessionLive(view)
+  const display = view.phase === 'connected' ? shownDisplayLabel(view) : null
   return (
     <>
       <button
@@ -187,6 +291,7 @@ export function RemoteDesktopStatusItem({ tab }: { tab: Tab }): React.ReactEleme
         <span className={`remote-desktop-dot ${dotState(view)}`} aria-hidden="true" />
         <span className="status-bar-text">
           {view.deviceName} · {label}
+          {display ? ` · ${display}` : ''}
           {view.interrupted && !live ? ' · 重新连接' : ''}
         </span>
       </button>

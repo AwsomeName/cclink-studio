@@ -1,3 +1,4 @@
+import { traceSwitchSyncStep } from './workspace-switch-trace'
 import { restoreAffairSelection } from '../features/owner/owner-workbench'
 import type { WorkspaceStateSnapshot } from '@shared/ipc/workspace-state'
 import type { TerminalSessionSnapshot } from '@shared/ipc/terminal'
@@ -45,13 +46,15 @@ export function hydrateRuntimeSections(
   const sections = snapshot?.sections ?? {}
   const workspaceRef =
     workspaceRefOverride ?? workspaceRefFromKey(snapshot?.workspaceKey ?? snapshot?.workspacePath)
-  const scopedAgentSnapshot = scopeWorkspaceAgentSnapshot(
-    sections.agentConversations ?? {
-      conversations: {},
-      conversationOrder: [],
-      activeConversationId: null,
-    },
-    workspaceRef,
+  const scopedAgentSnapshot = traceSwitchSyncStep('整理目标项目会话快照', () =>
+    scopeWorkspaceAgentSnapshot(
+      sections.agentConversations ?? {
+        conversations: {},
+        conversationOrder: [],
+        activeConversationId: null,
+      },
+      workspaceRef,
+    ),
   )
   const scopedTabsSnapshot = scopeWorkspaceTabSnapshot(
     sections.tabs ?? { tabs: [], activeTabId: null },
@@ -61,7 +64,9 @@ export function hydrateRuntimeSections(
   beginWorkspaceStateRestore()
   try {
     if (options.restoreLayout !== false) {
-      useUIStore.getState().hydrateFromWorkspaceState(sections.layout)
+      traceSwitchSyncStep('恢复布局', () =>
+        useUIStore.getState().hydrateFromWorkspaceState(sections.layout),
+      )
     }
     const browserTabsSection =
       sections.browserTabs && typeof sections.browserTabs === 'object'
@@ -71,13 +76,15 @@ export function hydrateRuntimeSections(
       sections.browserBookmarks && typeof sections.browserBookmarks === 'object'
         ? sections.browserBookmarks
         : null
-    useBrowserStore.getState().hydrateFromWorkspaceState(
-      scopeWorkspaceBrowserSnapshot(
-        {
-          ...browserTabsSection,
-          ...(browserBookmarksSection ?? {}),
-        },
-        scopedTabsSnapshot,
+    traceSwitchSyncStep('恢复浏览器标签', () =>
+      useBrowserStore.getState().hydrateFromWorkspaceState(
+        scopeWorkspaceBrowserSnapshot(
+          {
+            ...browserTabsSection,
+            ...(browserBookmarksSection ?? {}),
+          },
+          scopedTabsSnapshot,
+        ),
       ),
     )
     const placements = useWorkbenchWindowStore.getState().placements
@@ -85,24 +92,32 @@ export function hydrateRuntimeSections(
       .filter(isDetachedFromMain)
       .map((placement) => placement.tabId)
     const tabsBefore = useTabStore.getState().tabs
-    useTabStore
-      .getState()
-      .hydrateFromWorkspaceState(scopedTabsSnapshot, { preserveTabIds, workspaceRef })
-    hydrateRecentlyClosedTabs(sections[RECENTLY_CLOSED_SECTION], workspaceRef)
+    traceSwitchSyncStep('恢复标签页', () => {
+      useTabStore
+        .getState()
+        .hydrateFromWorkspaceState(scopedTabsSnapshot, { preserveTabIds, workspaceRef })
+      hydrateRecentlyClosedTabs(sections[RECENTLY_CLOSED_SECTION], workspaceRef)
+    })
     // A connected remote desktop outlives a project switch for a while instead of dropping VNC.
-    const tabIdsAfter = new Set(useTabStore.getState().tabs.map((tab) => tab.id))
-    parkLiveDesktopTabs(tabsBefore.filter((tab) => !tabIdsAfter.has(tab.id)))
-    unparkDesktopTabs(tabIdsAfter)
-    useEditorStore
-      .getState()
-      .hydrateFromWorkspaceState(
-        scopeWorkspaceEditorDraftSnapshot(sections.editorDrafts ?? { files: {} }, workspaceRef),
-      )
+    traceSwitchSyncStep('保留/恢复远程桌面连接', () => {
+      const tabIdsAfter = new Set(useTabStore.getState().tabs.map((tab) => tab.id))
+      parkLiveDesktopTabs(tabsBefore.filter((tab) => !tabIdsAfter.has(tab.id)))
+      unparkDesktopTabs(tabIdsAfter)
+    })
+    traceSwitchSyncStep('恢复编辑器草稿', () =>
+      useEditorStore
+        .getState()
+        .hydrateFromWorkspaceState(
+          scopeWorkspaceEditorDraftSnapshot(sections.editorDrafts ?? { files: {} }, workspaceRef),
+        ),
+    )
     if (workspaceRef?.kind !== 'remote') {
-      useAgentStore.getState().hydrateFromWorkspaceState(scopedAgentSnapshot.value, {
-        workspaceRef,
-        merge: true,
-      })
+      traceSwitchSyncStep('恢复 Agent 会话', () =>
+        useAgentStore.getState().hydrateFromWorkspaceState(scopedAgentSnapshot.value, {
+          workspaceRef,
+          merge: true,
+        }),
+      )
       restoreAffairSelection(
         (sections.agentConversations as { activeConversationId?: unknown })?.activeConversationId,
         workspaceRef,

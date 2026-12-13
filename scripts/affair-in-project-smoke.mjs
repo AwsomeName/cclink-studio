@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// ADR 0051 in a real Electron window: an affair is a folder in its project's 交办/ folder.
-// New affairs land there, the save-location settings are gone, affairs saved the pre-0051 way
+// ADR 0053 in a real Electron window: an affair is a folder in its project's 交办/ folder.
+// New affairs land there, the save-location settings are gone, affairs saved the pre-0053 way
 // (我的空间/Owner 事务 + userData/owner-directories) are moved on the next start, and a damaged
 // journal turns its affair read-only without hiding the others. Isolated home and profile.
 //   pnpm exec electron-vite build --outDir .cache/diary-build && node scripts/affair-in-project-smoke.mjs
@@ -126,7 +126,7 @@ try {
   assert(healed.items.some((a) => a.id === created.inX.id))
   step('7 交办记录损坏时只读并说明原因，其他交办照常；恢复后回到正常')
 
-  // 5. Affairs saved the pre-0051 way are moved into their project on the next start.
+  // 5. Affairs saved the pre-0053 way are moved into their project on the next start.
   await s.close()
   const legacy = join(s.profile, 'owner-directories')
   const oldBase = join(space, 'Owner 事务')
@@ -148,7 +148,7 @@ try {
   assert.equal(moved.title, '个人读书笔记')
   assert(!(await exists(oldBase)), '迁移后旧的 Owner 事务目录应已删除')
   assert(!(await readdir(legacy)).includes(created.inMine.id), '旧登记应已删除')
-  assert(await exists(legacy + '.bak-pre-0051'), '迁移前应有备份')
+  assert(await exists(legacy + '.bak-pre-0053'), '迁移前应有备份')
   assert(after.items.some((a) => a.id === created.inX.id))
   step('5 旧版保存在 我的空间/Owner 事务 的交办，重启后迁入 我的空间/交办，内容完整、留有备份')
   await s.close()

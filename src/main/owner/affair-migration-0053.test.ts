@@ -14,7 +14,7 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { afterEach, expect, it } from 'vitest'
 import type { WorkspaceHome } from '../../shared/owner/affair'
-import { migrateLegacyAffairs } from './affair-migration-0051'
+import { migrateLegacyAffairs } from './affair-migration-0053'
 import { AffairDirectoryService } from './affair-directory'
 
 const dirs: string[] = []
@@ -70,7 +70,7 @@ it('moves every legacy affair into its project once, keeps a backup and reports 
   expect(await lstat(join(personal, 'Owner 事务')).catch(() => null)).toBeNull()
   expect(await lstat(join(root, 'chosen', '丢失', '.owner.json'))).toBeTruthy()
   expect((await readdir(legacy)).sort()).toEqual([lost, 'preferences.json'].sort())
-  expect((await readdir(legacy + '.bak-pre-0051')).length).toBe(5)
+  expect((await readdir(legacy + '.bak-pre-0053')).length).toBe(5)
   // Running again moves nothing twice.
   const again = await run()
   expect(again.map((e) => e.result)).toEqual(['failed'])
@@ -84,7 +84,7 @@ it('migrates before the service lists, so moved affairs are read from their proj
   await mkdir(personal)
   const legacy = join(root, 'owner-directories')
   const before = new AffairDirectoryService(legacy, async () => personal)
-  // Write one affair the pre-0051 way: a real journal in 我的空间/Owner 事务 plus a binding.
+  // Write one affair the pre-0053 way: a real journal in 我的空间/Owner 事务 plus a binding.
   const saved = await before.save(
     {
       id: randomUUID(),

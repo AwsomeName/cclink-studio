@@ -46,7 +46,6 @@ export function registerGitIpc(
         const result = await service.transfer(input)
         if (result.newCopy) {
           fileService?.registerKnownWorkspaces(event.sender.id, [result.workspacePath])
-          fileService?.registerPickerSelection(event.sender.id, [result.workspacePath], 'workspace')
         }
         return { success: true, snapshot: result }
       } catch (error) {

@@ -225,7 +225,7 @@ it('replays a pre-upgrade confirmation intent while keeping ordinary writes behi
   a.confirmed = true
   a.research!.phase = 'checking'
   a.research!.chat.push({ who: '你', text: '确认目标和交付物，开始调研。' })
-  // An unfinished save lives next to the journal, in the affair folder (ADR 0051 §3).
+  // An unfinished save lives next to the journal, in the affair folder (ADR 0053 §3).
   await writeFile(
     join(ready.directory!.path, '.owner.pending.json'),
     JSON.stringify({ revision: 2, record: a }),
@@ -408,7 +408,7 @@ it('replaces a confirmed plan only through a confirmed revision and keeps the pa
   expect(redelivered.directory!.reportFile).toBe('交付物/入门卡.md')
   expect(await readFile(report, 'utf8')).toContain('补齐社区评价后的采样')
 })
-it('creates the affair in its project and derives the home from where the folder is (ADR 0051)', async () => {
+it('creates the affair in its project and derives the home from where the folder is (ADR 0053)', async () => {
   const { affair, dir: temp } = await setup()
   const dir = await realpath(temp)
   const site = join(dir, 'site')
@@ -764,7 +764,7 @@ it('checks project paths again at adoption and recovers a partially written adop
     service.proposeDeskRevision(ownerId, a.id, rev, { add: ['../escape'] }, [a.directory!.path]),
   ).rejects.toThrow()
   await expect(
-    // The project's 交办 folder holds every affair and is never writable as a whole (ADR 0051).
+    // The project's 交办 folder holds every affair and is never writable as a whole (ADR 0053).
     service.proposeDeskRevision(ownerId, a.id, rev, { add: ['交办'] }, [a.directory!.path]),
   ).rejects.toThrow('受保护')
   const pending = (

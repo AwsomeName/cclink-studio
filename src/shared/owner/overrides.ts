@@ -41,7 +41,7 @@ const affairOverrideFields = z
   })
   .partial()
   .strict()
-/** Profiles from before ADR 0051 may carry `saveSubdir`; affairs now live in their project. */
+/** Profiles from before ADR 0053 may carry `saveSubdir`; affairs now live in their project. */
 export const affairOverride = z.preprocess((value) => {
   if (!value || typeof value !== 'object' || !('saveSubdir' in value)) return value
   const { saveSubdir: _dropped, ...rest } = value as Record<string, unknown>

@@ -10,6 +10,11 @@ import {
   isWorkspaceRuntimeTransitionCurrent,
   prepareWorkspaceRuntimeTransition,
 } from '../../utils/workspace-transition'
+import {
+  beginWorkspaceSwitchTrace,
+  endWorkspaceSwitchTrace,
+  traceSwitchPaint,
+} from '../../utils/workspace-switch-trace'
 
 export interface OpenWorkspaceRefOptions {
   /** 远程引用刚由 openWorkspace 返回时无需重复确认。 */
@@ -98,6 +103,10 @@ export async function openWorkspaceRef(
   const realtimeBefore = useCclinkStore.getState().realtime.state
   let stage: RemoteOpenStage = 'connect'
   let confirmedRef: RemoteWorkspaceRef = ref
+  const switchId = beginWorkspaceSwitchTrace(
+    '切换远程项目',
+    `${ref.transport}:${ref.endpointId}/${ref.workspaceId}`,
+  )
   try {
     if (ref.transport === 'codexhost') {
       // ADR 0045: no CCLink login or realtime. The provider reports offline/unavailable itself,
@@ -137,8 +146,15 @@ export async function openWorkspaceRef(
     stage = 'apply'
     const applied = await applyWorkspaceRuntimeTransition(transition)
     if (!applied) throw new Error('工作空间已发生变化，请重试')
+    traceSwitchPaint()
+    endWorkspaceSwitchTrace(switchId, 'succeeded')
   } catch (error) {
     logRemoteOpenFailure(ref, stage, startedAt, realtimeBefore, options, error)
+    endWorkspaceSwitchTrace(
+      switchId,
+      'failed',
+      `${stage}: ${error instanceof Error ? error.message : String(error)}`,
+    )
     throw error
   }
 

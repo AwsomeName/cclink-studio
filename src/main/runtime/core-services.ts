@@ -348,6 +348,8 @@ export async function bootstrapMainProcessServices(
   runtime.fileService = new FileService({
     getActiveWorkspace: () =>
       runtime.workspaceStateService?.getActiveLocalWorkspace().workspacePath ?? null,
+    listRegisteredWorkspaces: () =>
+      runtime.workspaceStateService?.listRegisteredWorkspacePaths() ?? [],
     relocationJournalPath: join(app.getPath('userData'), 'file-relocation-journal.json'),
     linkedDirectoryGrantsPath: join(app.getPath('userData'), 'linked-directory-grants.json'),
   })
@@ -708,7 +710,7 @@ export async function bootstrapMainProcessServices(
     },
   )
   registerOwnerMemory(runtime.trustedRendererGuard, ownerMemory)
-  // Projects whose 交办 folders are listed (ADR 0051 §4): the company, every Bot's project and the
+  // Projects whose 交办 folders are listed (ADR 0053 §4): the company, every Bot's project and the
   // local projects opened before. My Space is added by the service itself.
   const affairProjects = async (): Promise<AffairProject[]> => {
     const list: AffairProject[] = []
@@ -783,7 +785,7 @@ export async function bootstrapMainProcessServices(
     ownerProfiles,
     async (id) => (await ownerProfiles.get(id))?.affairOverride,
     ownerRegistry,
-    (entry) => console.log('[Owner] 交办迁入项目（ADR 0051）', entry),
+    (entry) => console.log('[Owner] 交办迁入项目（ADR 0053）', entry),
   )
   runtime.ownerIdentity = new OwnerIdentityContext({
     profile: (id) => ownerProfiles.get(id),

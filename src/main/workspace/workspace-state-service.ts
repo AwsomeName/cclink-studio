@@ -1477,6 +1477,19 @@ export class WorkspaceStateService {
     await this.recoveryDiagnostics.flush()
   }
 
+  /** Every local project root the registry knows, for any owner, plus the fixed spaces (ADR 0052). */
+  listRegisteredWorkspacePaths(): string[] {
+    const paths = new Set<string>()
+    for (const entry of Object.values(this.state.localWorkspaces)) paths.add(entry.workspacePath)
+    for (const snapshot of Object.values(this.state.workspaces)) {
+      const workspacePath = snapshot.workspacePath ?? snapshot.workspaceKey
+      if (workspacePath && isAbsolute(workspacePath)) paths.add(workspacePath)
+    }
+    const fixed = this.state.fixedSpaces
+    for (const ref of [fixed?.personal, fixed?.company]) if (ref) paths.add(ref.workspacePath)
+    return [...paths]
+  }
+
   listLocalWorkspaces(ownerKey?: string | null): WorkspaceStateLocalWorkspaceSummary[] {
     const normalizedOwnerKey = ownerKey || null
     const byPath = new Map<string, WorkspaceStateLocalWorkspaceSummary>()

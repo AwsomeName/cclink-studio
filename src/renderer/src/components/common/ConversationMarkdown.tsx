@@ -74,8 +74,14 @@ export function ConversationMarkdown({
   )
 }
 
+/** 预览只显示几十个字；只解析开头，避免流式思考每来一个 token 就把全文重新解析一遍。 */
+const MARKDOWN_PREVIEW_SOURCE_CHARS = 1_000
+
 export function markdownPreviewText(source: string): string {
-  const tokens = conversationMarkdown.parseInline(source, {})
+  const tokens = conversationMarkdown.parseInline(
+    source.slice(0, MARKDOWN_PREVIEW_SOURCE_CHARS),
+    {},
+  )
   const text = tokens.flatMap((token) => collectTokenText(token)).join(' ')
   return text
     .replace(/[*~`]{2,}/g, ' ')

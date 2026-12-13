@@ -27,6 +27,8 @@ function setPhase(id: string, phase: DesktopPhase): void {
     interrupted: false,
     fullscreen: false,
     pointerSize: 'large',
+    displays: [],
+    shownDisplay: null,
   })
 }
 

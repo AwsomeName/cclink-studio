@@ -28,7 +28,7 @@ afterEach(async () => {
 async function setup() {
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'owner-profiles-')))
   dirs.push(dir)
-  // Projects other than My Space whose 交办 folders the service lists (ADR 0051 §4).
+  // Projects other than My Space whose 交办 folders the service lists (ADR 0053 §4).
   const projects: AffairProject[] = []
   const affairs = new AffairDirectoryService(
     join(dir, 'index'),
@@ -325,7 +325,7 @@ it('backs up before migration and keeps minority work paused across repeated loa
     items: [owner, empty].map(({ workspaceHome: _home, ...p }) => p),
   })
   await writeFile(file, legacy)
-  // Affairs live in their project's 交办 folder (ADR 0051), so the project must exist.
+  // Affairs live in their project's 交办 folder (ADR 0053), so the project must exist.
   const projectA = join(dir, 'project-a')
   await mkdir(projectA)
   const winner: WorkspaceHome = { kind: 'local', path: await realpath(projectA), projectId: 'a' }

@@ -7,8 +7,12 @@ import './assets/main.css'
 import './components/loading/LoadingScreen.css'
 import './components/workbench/markdown-editor.css'
 import { installRendererDiagnosticCapture } from './features/diagnostics/renderer-diagnostic-log'
+import { installRendererStallDetector } from './utils/workspace-switch-trace'
+import { installRendererLagSampler } from './features/diagnostics/renderer-lag-sampler'
 
 installRendererDiagnosticCapture()
+installRendererStallDetector()
+installRendererLagSampler()
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <ErrorBoundary fallback={RootErrorFallback}>

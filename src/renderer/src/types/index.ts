@@ -167,6 +167,8 @@ export interface Tab {
   desktopIdentity?: { shortName?: string; color?: TabIdentityColor }
   /** Remote desktop scaling, persisted per Tab. Fullscreen is session-only and never persisted. */
   desktopView?: 'fit' | 'original'
+  /** Which display of a multi-display Mac to show; by role, as display ids are not stable. */
+  desktopDisplay?: 'all' | { main: boolean; rank: number }
   /** Local presentation preference, persisted by the existing Tab owner. */
   workbenchLayout?: 'standard' | 'focus'
   editorPresentation?: 'markdown' | 'source'
@@ -376,7 +378,11 @@ export interface AgentMessage {
   isStreaming?: boolean
   /** 用户发送该消息时附带的一次性片段资源快照 */
   resources?: AgentMountedResource[]
+  /** 系统消息附带的修复入口；只由主进程返回的错误码决定（ADR 0051）。 */
+  remedy?: AgentMessageRemedy
 }
+
+export type AgentMessageRemedy = 'enable-managed-claude'
 
 export type {
   AgentScope,

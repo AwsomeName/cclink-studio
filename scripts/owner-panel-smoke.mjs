@@ -172,7 +172,7 @@ try {
     const saveTo = () => page.locator('.own-compose-home small').first()
     assert.match(await saveTo().innerText(), /交办/)
     await snap('v2-01-entry-empty')
-    // Settings: register a reference directory. There is no save location to choose (ADR 0051).
+    // Settings: register a reference directory. There is no save location to choose (ADR 0053).
     await mkdir(join(dir, 'chip-notes', 'ibex'), { recursive: true })
     const notes = await realpath(join(dir, 'chip-notes'))
     await writeFile(join(notes, 'ibex', '验证笔记.md'), '# 验证笔记\n')
