@@ -161,17 +161,12 @@ export interface CCLinkStudioAPI {
       ownerId: string,
       revision: number,
     ) => Promise<import('../shared/ipc/owner-directory').OwnerAssignResult>
-    setHome: (
-      id: string,
-      home: import('../shared/owner/affair').WorkspaceHome,
-    ) => Promise<import('../shared/owner/affair').Affair>
     /** Pins (slot) or clears (null) the slot one work type of the affair uses (ADR 0043). */
     setAgentPin: (
       id: string,
       type: import('../shared/ipc/owner-preferences').OwnerWorkType,
       slot: string | null,
     ) => Promise<import('../shared/owner/affair').Affair>
-    locateHomes: () => Promise<Record<string, import('../shared/owner/affair').HomeLocation>>
     reveal: (id: string) => Promise<void>
     preview: (id: string, name: string) => Promise<string>
   }
@@ -265,12 +260,9 @@ export interface CCLinkStudioAPI {
   ownerPreferences: {
     get: () => Promise<import('../shared/ipc/owner-preferences').OwnerPreferencesView>
     register: (
-      purpose: 'reference' | 'output',
+      purpose: 'reference',
     ) => Promise<import('../shared/ipc/owner-preferences').OwnerPreferencesView | null>
     remove: (id: string) => Promise<import('../shared/ipc/owner-preferences').OwnerPreferencesView>
-    setDefaultParent: (
-      id: string | null,
-    ) => Promise<import('../shared/ipc/owner-preferences').OwnerPreferencesView>
     update: (
       change: import('../shared/ipc/owner-preferences').OwnerPreferenceUpdate,
     ) => Promise<import('../shared/ipc/owner-preferences').OwnerPreferencesView>

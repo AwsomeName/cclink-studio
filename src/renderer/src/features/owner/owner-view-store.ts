@@ -30,7 +30,6 @@ export type OwnerPanel = 'flow' | 'log'
 type View = { tabs: OwnerDocTab[]; active: string }
 export type AffairSection =
   | 'folders'
-  | 'repairHome'
   | 'assign'
   | 'reassign'
   | 'excerpt'

@@ -1,6 +1,6 @@
 // Isolated Electron. The Codex fixture requests real Studio tools through the per-run MCP URL.
 import assert from 'node:assert/strict'
-import { chmod, copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, copyFile, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { firstUse, makeHome, makeRoot } from './diary-acceptance-lib.mjs'
 
@@ -150,7 +150,6 @@ try {
   await changed('github')
   for (const [key, value] of [
     ['webLimit', '7'],
-    ['saveSubdir', '报告/本周'],
     ['writableSubdirs', '可写'],
   ]) {
     await row(key).locator('input, textarea').fill(value)
@@ -162,7 +161,8 @@ try {
       const api = window.cclinkStudio
       const p = (await api.ownerProfiles.list()).items.find((p) => p.id === botId)
       const before = await api.ownerDirectories.get(draftId)
-      const { directory, ...draft } = before
+      const draft = { ...before }
+      delete draft.directory
       const next = await api.ownerDirectories.save(
         {
           ...draft,
@@ -186,10 +186,8 @@ try {
   )
   assert.equal(other.next.confirmed, false)
   assert.deepEqual(other.next.writableSubdirs, ['可写'])
-  assert.equal(
-    other.next.directory.path,
-    join(other.global.saveLocation.path, '报告', '本周', '单 Bot 草稿'),
-  )
+  // ADR 0053: a new affair is created in the Bot's project, under 交办/.
+  assert.equal(other.next.directory.path, join(await realpath(project), '交办', '单 Bot 草稿'))
   assert.deepEqual(other.before.writableSubdirs ?? [], [])
   assert.equal(other.global.webLimit, 20)
   assert.equal(other.global.sources.github, true)

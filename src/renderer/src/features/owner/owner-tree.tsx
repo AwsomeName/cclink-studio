@@ -14,7 +14,7 @@ import { activeOwners, useOwnerProfiles } from './owner-profiles-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
 import { homeMatches, homeOf } from './affair-home'
-import { useHomeLocations, useProfileLocations } from './home-locations'
+import { useProfileLocations } from './home-locations'
 import { useAgentStore } from '../../stores/agent-store'
 import { useUIStore } from '../../stores/ui-store'
 import type { OwnerProfile } from '@shared/owner/profile'
@@ -116,9 +116,8 @@ export function OwnerTreeSection() {
   // Only the affairs whose home is the project open in the top bar (ADR 0042).
   const workspace = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const spaces = useFixedSpacesStore((s) => s.spaces)
-  const at = useHomeLocations()
   const projectItems = useOwners((s) => s.items).filter((a) =>
-    homeMatches(homeOf(a), workspace, spaces, at[a.id]),
+    homeMatches(homeOf(a), workspace, spaces),
   )
   const error = useOwners((s) => s.error)
   const profiles = useOwnerProfiles((s) => s.items)
@@ -159,14 +158,7 @@ export function OwnerTreeSection() {
   const currentAffair = current?.affairId ?? null
   const usable = activeOwners(profiles)
   const renderClaim = (a: Affair) => (
-    <AffairClaim
-      a={a}
-      owners={usable}
-      workspace={workspace}
-      spaces={spaces}
-      at={at[a.id]}
-      notify={setNotice}
-    />
+    <AffairClaim a={a} owners={usable} workspace={workspace} spaces={spaces} notify={setNotice} />
   )
   const toggleAffair = (id: string) => setOpenAffairs((v) => ({ ...v, [id]: !v[id] }))
   const grouped = new Map<AffairPresentation['group'], Affair[]>()

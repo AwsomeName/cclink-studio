@@ -3,7 +3,7 @@ import { defineIpcInvoke, defineNoArgsIpc } from './contract'
 
 // Owner preferences only choose defaults. They never grant a read permission:
 // a registered reference directory becomes readable only after it is granted to one affair.
-export type OwnerRootPurpose = 'reference' | 'output'
+export type OwnerRootPurpose = 'reference'
 export type OwnerRoot = {
   id: string
   purpose: OwnerRootPurpose
@@ -80,9 +80,6 @@ export const DEFAULT_DESK_SLOT: DeskSlot = 'local/codex'
 export type OwnerPreferencesView = {
   deskSlot: DeskSlot
   roots: OwnerRoot[]
-  defaultParentId: string | null
-  /** The folder new affairs will actually be created in, or why it is unavailable. */
-  saveLocation: { path: string; custom: boolean; error?: string }
   sources: OwnerSourcePreferences
   reminders: OwnerReminders
   runtimes: OwnerRuntimeOrder
@@ -110,14 +107,10 @@ export const ownerPreferencesIpc = {
   get: defineNoArgsIpc<OwnerPreferencesView>('owner-preferences:get'),
   register: defineIpcInvoke<[OwnerRootPurpose], OwnerPreferencesView | null>(
     'owner-preferences:register',
-    (args) => z.tuple([z.enum(['reference', 'output'])]).parse(args),
+    (args) => z.tuple([z.literal('reference')]).parse(args),
   ),
   remove: defineIpcInvoke<[string], OwnerPreferencesView>('owner-preferences:remove', (args) =>
     z.tuple([rootId]).parse(args),
-  ),
-  setDefaultParent: defineIpcInvoke<[string | null], OwnerPreferencesView>(
-    'owner-preferences:set-default-parent',
-    (args) => z.tuple([rootId.nullable()]).parse(args),
   ),
   update: defineIpcInvoke<[OwnerPreferenceUpdate], OwnerPreferencesView>(
     'owner-preferences:update',

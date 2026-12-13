@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, realpath, rename, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -19,21 +19,16 @@ describe('OwnerPreferences', () => {
     await mkdir(join(dir, 'notes'))
     prefs = new OwnerPreferences(
       join(dir, 'registry'),
-      async () => join(dir, 'personal'),
       async () => picked,
       async () => 2,
     )
   })
   afterEach(() => rm(dir, { recursive: true, force: true }))
 
-  it('defaults new affairs to 我的空间/Owner 事务 and keeps preference defaults', async () => {
+  it('keeps preference defaults and has no save location (ADR 0053)', async () => {
     const view = await prefs.get()
-    expect(view.saveLocation).toEqual({ path: join(dir, 'personal', 'Owner 事务'), custom: false })
     expect(view.sources).toEqual({ github: true, docs: true, thirdParty: false })
-    expect(await prefs.affairParent()).toEqual({
-      path: join(dir, 'personal', 'Owner 事务'),
-      custom: false,
-    })
+    expect(view).not.toHaveProperty('saveLocation')
   })
 
   it('keeps a slot order and fixed mode per work type, reading old kinds as local slots', async () => {
@@ -113,25 +108,45 @@ describe('OwnerPreferences', () => {
     ).toThrow(/需要 Studio 工具/)
   })
 
-  it('uses a registered output directory and refuses to fall back when it disappears', async () => {
-    picked = join(dir, 'research-out')
-    const view = (await prefs.register('output'))!
-    expect(view.saveLocation).toEqual({ path: picked, custom: true })
-    expect(await prefs.affairParent()).toEqual({ path: picked, custom: true })
-    await rename(picked, picked + '-moved')
-    await expect(prefs.affairParent()).rejects.toThrow(/默认保存位置不可用/)
-    expect((await prefs.get()).saveLocation.error).toMatch(/不存在/)
-    const reset = await prefs.setDefaultParent(null)
-    expect(reset.saveLocation.custom).toBe(false)
+  it('drops save locations from preference files written before ADR 0053', async () => {
+    await mkdir(join(dir, 'registry'))
+    const output = {
+      id: '00000000-0000-4000-8000-000000000001',
+      purpose: 'output',
+      label: 'research-out',
+      path: join(dir, 'research-out'),
+      dev: 1,
+      ino: 1,
+      registeredAt: 1,
+    }
+    const reference = {
+      ...output,
+      id: '00000000-0000-4000-8000-000000000002',
+      purpose: 'reference',
+    }
+    await writeFile(
+      join(dir, 'registry', 'preferences.json'),
+      JSON.stringify({
+        version: 1,
+        roots: [output, reference],
+        defaultParentId: output.id,
+        sources: { github: true, docs: true, thirdParty: false },
+        reminders: { topbarCount: true },
+      }),
+    )
+    const view = await prefs.get()
+    expect(view.roots.map((r) => r.id)).toEqual([reference.id])
+    await prefs.update({ webLimit: 9 })
+    const onDisk = JSON.parse(await readFile(join(dir, 'registry', 'preferences.json'), 'utf8'))
+    expect(onDisk).not.toHaveProperty('defaultParentId')
+    expect(onDisk.roots).toHaveLength(1)
   })
 
   it('registers reference directories without granting them, and counts grants', async () => {
     picked = join(dir, 'notes')
     const view = (await prefs.register('reference'))!
     expect(view.roots).toMatchObject([{ purpose: 'reference', label: 'notes', grantedAffairs: 2 }])
-    expect(view.defaultParentId).toBeNull()
     expect((await prefs.reference(view.roots[0].id)).path).toBe(picked)
-    await expect(prefs.setDefaultParent(view.roots[0].id)).rejects.toThrow(/登记保存位置/)
     expect((await prefs.remove(view.roots[0].id)).roots).toEqual([])
   })
 

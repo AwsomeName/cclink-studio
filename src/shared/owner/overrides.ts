@@ -28,7 +28,7 @@ export const runtimeOverride = z
   })
   .partial()
   .strict()
-export const affairOverride = z
+const affairOverrideFields = z
   .object({
     webLimit: z.number().int().min(1).max(200),
     github: z.boolean(),
@@ -38,10 +38,15 @@ export const affairOverride = z
       .array(projectSubdir)
       .max(16)
       .refine((dirs) => new Set(dirs).size === dirs.length),
-    saveSubdir: projectSubdir,
   })
   .partial()
   .strict()
+/** Profiles from before ADR 0053 may carry `saveSubdir`; affairs now live in their project. */
+export const affairOverride = z.preprocess((value) => {
+  if (!value || typeof value !== 'object' || !('saveSubdir' in value)) return value
+  const { saveSubdir: _dropped, ...rest } = value as Record<string, unknown>
+  return rest
+}, affairOverrideFields)
 
 export const botSettings = z.object({
   runtimeOverride: runtimeOverride.optional(),
@@ -56,7 +61,7 @@ function field<K extends string, V extends z.ZodType>(key: K, value: V) {
   return z.object({ key: z.literal(key), value: value.nullable() }).strict()
 }
 const rt = runtimeOverride.shape
-const af = affairOverride.shape
+const af = affairOverrideFields.shape
 export const botSettingChange = z.discriminatedUnion('key', [
   field('desk', rt.desk.unwrap()),
   field('coordinateFirst', localSlot),
@@ -70,7 +75,6 @@ export const botSettingChange = z.discriminatedUnion('key', [
   field('docs', z.boolean()),
   field('thirdParty', z.boolean()),
   field('writableSubdirs', af.writableSubdirs.unwrap()),
-  field('saveSubdir', projectSubdir),
   field('doNotDisturb', z.boolean()),
   field('confirmAfterExternalRead', z.boolean()),
 ])

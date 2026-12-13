@@ -9,7 +9,7 @@ import {
 } from '../../shared/owner/desk-revision'
 import type { OwnerDeletion, OwnerProfile } from '../../shared/owner/profile'
 import { affairStatus } from '../../shared/owner/affair-status'
-import { withinDeskRoot, overlapsProtectedOwnerPath } from './owner-desk-files'
+import { overlapsProtectedOwnerPath } from './owner-desk-files'
 import { constants } from 'node:fs'
 import { isDeepStrictEqual } from 'node:util'
 import {
@@ -29,6 +29,7 @@ import { randomUUID, createHash } from 'node:crypto'
 import { z } from 'zod'
 import {
   affair,
+  AFFAIR_FOLDER,
   affairDelivered,
   deliveryReceipt,
   PAUSED_OWNER_DISABLED,
@@ -38,7 +39,6 @@ import {
   type Affair,
   type AffairRecord,
   type PlanVersion,
-  type HomeLocation,
   type WorkspaceHome,
 } from '../../shared/owner/affair'
 import { electedHome, MIGRATION_PAUSE } from './owner-home-migration'
@@ -55,6 +55,7 @@ import { applyAmendment, proposalProblem } from '../../shared/owner/amendment'
 import { additions, directoryFiles, shortName } from './directory-files'
 
 import { configurationFile, scheduleFile } from './affair-documents'
+import { migrateLegacyAffairs, type MigrationEntry } from './affair-migration-0053'
 
 const journalSchema = z.object({
   deliveries: z
@@ -91,6 +92,22 @@ const intentSchema = z.object({
   action: z.enum(['update', 'confirm', 'amend', 'close']).optional(),
   verifyStoredAssignment: z.boolean().optional(),
 })
+/** Only the id is needed to find an affair folder; the full journal is checked on load. */
+const journalId = z.object({ record: z.object({ id: z.string().uuid() }) })
+/** A project Studio knows of, by real path, and the home its affairs belong to (ADR 0053). */
+export interface AffairProject {
+  root: string
+  home: WorkspaceHome
+}
+/** The journal on disk never stores the home: the folder's project is the home. */
+const stored = (j: Journal) => {
+  const { workspaceHome: _home, ...record } = j.record
+  return JSON.stringify({ ...j, record })
+}
+const withoutHome = (record: AffairRecord) => {
+  const { workspaceHome: _home, ...rest } = record
+  return JSON.stringify(affair.parse(rest))
+}
 type Intent = z.infer<typeof intentSchema>
 const pendingError = (e: unknown) => '文件待保存：' + (e instanceof Error ? e.message : String(e))
 const digest = (s: string) => createHash('sha256').update(s).digest('hex')
@@ -275,13 +292,19 @@ class ActiveDeskGrant extends Error {
 export class AffairDirectoryService {
   private tail: Promise<unknown> = Promise.resolve()
   private readonly unsaved = new Map<string, Intent>()
-  /** The home of every affair this process has read or saved, so locating needs no full read. */
-  private readonly knownHomes = new Map<string, WorkspaceHome | undefined>()
+  /** Rebuildable cache of affair id → folder (ADR 0053 §4); the project folders are the truth. */
+  private cache = new Map<string, string>()
+  private cacheLoaded = false
+  private duplicates = new Map<string, string[]>()
+  /** Known project roots and their homes, refreshed on every scan. */
+  private roots = new Map<string, WorkspaceHome>()
   constructor(
-    private readonly registry: string,
+    /** Folder for the rebuildable affair index cache; holds no affair state. */
+    private readonly index: string,
+    /** My Space's folder; its affairs are in 我的空间/交办. */
     private readonly personal: () => Promise<string>,
-    /** Owner settings may choose another parent; when absent, 我的空间/Owner 事务 is used. */
-    private readonly parent?: () => Promise<{ path: string; custom?: boolean }>,
+    /** Other projects whose 交办 folders are listed: the company, Bot projects, recent projects. */
+    private readonly projects?: () => Promise<AffairProject[]>,
     /** The immutable home of an active Bot; absent for missing or disabled Bots. */
     private readonly activeOwnerHome?: (id: string) => Promise<WorkspaceHome | undefined>,
     /** Checks and locates affair homes (ADR 0042); without it homes are stored as given. */
@@ -299,7 +322,33 @@ export class AffairDirectoryService {
     },
     private readonly ownerState?: { isDeleted(id: string): boolean; isActive(id: string): boolean },
     private readonly draftDefaults?: (ownerId: string) => Promise<BotSettings['affairOverride']>,
-  ) {}
+    /** `userData/owner-directories` from before ADR 0053; its affairs are moved once (§7). */
+    legacy?: string,
+    log?: (entry: MigrationEntry) => void,
+  ) {
+    this.ready = legacy
+      ? migrateLegacyAffairs({
+          legacy,
+          projectRoot: (home) => this.projectRoot(home),
+          personal: this.personal,
+          log,
+        }).then(
+          (entries) => {
+            this.problems = entries
+              .filter((e) => e.result === 'failed')
+              .map(
+                (e) => '交办未能迁入所属项目，下次启动会重试：' + e.from + '（' + e.reason + '）',
+              )
+          },
+          (e) => {
+            this.problems = ['交办迁移未完成，下次启动会重试：' + String(e)]
+          },
+        )
+      : Promise.resolve()
+  }
+  /** Finishes the one-time move before anything reads or writes an affair. */
+  private readonly ready: Promise<void>
+  private problems: string[] = []
   private assertWritable(ownerId: string | null | undefined) {
     if (ownerId && this.ownerState?.isDeleted(ownerId)) throw Error('已删除 Bot 的交办只读')
   }
@@ -326,42 +375,142 @@ export class AffairDirectoryService {
       return this.serial(fn)
     }
   }
-  private async bind(j: Journal, subdir?: string) {
+  /** My Space plus every other known project, by real path, without duplicates. */
+  private async knownProjects(): Promise<AffairProject[]> {
+    const list: AffairProject[] = []
+    const personal = await this.personal()
+      .then((p) => realpath(p))
+      .catch(() => undefined)
+    if (personal) list.push({ root: personal, home: { kind: 'personal' } })
+    for (const p of (await this.projects?.().catch(() => [])) ?? []) {
+      const root = await realpath(p.root).catch(() => undefined)
+      if (root && !list.some((q) => q.root === root)) list.push({ root, home: p.home })
+    }
+    this.roots = new Map(list.map((p) => [p.root, p.home]))
+    return list
+  }
+  /** The project root a new affair of this home is created in. */
+  private async projectRoot(home: WorkspaceHome | undefined): Promise<string> {
+    const target = homeOrPersonal(home)
+    if (target.kind === 'remote') throw Error('远程项目暂不支持交办')
+    if (target.kind === 'personal') return realpath(await this.personal())
+    const known = (await this.knownProjects()).find((p) => sameHome(p.home, target))
+    if (known) return known.root
+    const found = await this.homes?.locate(target)
+    if (!found?.path || (found.status !== 'here' && found.status !== 'moved'))
+      throw Error('找不到交办所属的项目目录')
+    return realpath(found.path)
+  }
+  /** The home of the project an affair folder sits in: `<root>/交办/<name>`. */
+  private homeOf(path: string): WorkspaceHome | undefined {
+    return this.roots.get(dirname(dirname(path)))
+  }
+  /**
+   * The affair id a folder holds: its journal's, else an unfinished save's (the journal may be
+   * unreadable mid-repair). `broken` when neither can be read; null when it is no affair folder.
+   */
+  private async folderId(path: string): Promise<string | 'broken' | null> {
+    let broken = false
+    for (const name of ['.owner.json', '.owner.pending.json']) {
+      try {
+        return journalId.parse(JSON.parse(await regular(join(path, name)))).record.id
+      } catch (e) {
+        if (!missing(e)) broken = true
+      }
+    }
+    return broken ? 'broken' : null
+  }
+  /** Reads every known project's 交办 folder. Folders without a journal are not affairs. */
+  private async scan() {
+    await this.ready
+    const found = new Map<string, string[]>()
+    const broken: string[] = []
+    for (const project of await this.knownProjects()) {
+      const base = join(project.root, AFFAIR_FOLDER)
+      const entries = await readdir(base, { withFileTypes: true }).catch((e) => {
+        if (missing(e)) return []
+        broken.push(base)
+        return []
+      })
+      for (const entry of entries) {
+        if (!entry.isDirectory() || entry.name.startsWith('.')) continue
+        const path = join(base, entry.name)
+        const id = await this.folderId(path)
+        if (id === 'broken') broken.push(path)
+        else if (id) found.set(id, [...(found.get(id) ?? []), path])
+      }
+    }
+    const previous = this.cache
+    this.cache = new Map(
+      [...found].filter(([, paths]) => paths.length === 1).map(([id, [path]]) => [id, path]),
+    )
+    // A folder whose journal became unreadable keeps the id this process last saw there.
+    for (const [id, path] of previous)
+      if (!found.has(id) && broken.includes(path)) this.cache.set(id, path)
+    this.duplicates = new Map([...found].filter(([, paths]) => paths.length > 1))
+    this.cacheLoaded = true
+    await this.saveCache()
+    return { ids: [...found.keys()], broken }
+  }
+  private async saveCache() {
+    try {
+      await mkdir(this.index, { recursive: true, mode: 0o700 })
+      const file = join(this.index, 'affair-index.json')
+      const tmp = file + '.' + randomUUID() + '.tmp'
+      await writeFile(tmp, JSON.stringify(Object.fromEntries(this.cache)), { mode: 0o600 })
+      await rename(tmp, file)
+    } catch {
+      /* The cache is only a shortcut; the next lookup rescans. */
+    }
+  }
+  private async loadCache() {
+    if (this.cacheLoaded) return
+    this.cacheLoaded = true
+    try {
+      const raw = z
+        .record(z.string(), z.string())
+        .parse(JSON.parse(await regular(join(this.index, 'affair-index.json'))))
+      this.cache = new Map(Object.entries(raw))
+    } catch {
+      /* Missing or damaged cache: rebuilt by the next scan. */
+    }
+    if (!this.roots.size) await this.knownProjects()
+  }
+  /** Whether `path` holds the journal of affair `id` inside a known project's 交办 folder. */
+  private async holds(path: string, id: string) {
+    if (!this.homeOf(path) || dirname(path) !== join(dirname(dirname(path)), AFFAIR_FOLDER))
+      return false
+    try {
+      const stat = await lstat(path)
+      if (!stat.isDirectory() || (await realpath(path)) !== path) return false
+      // An unreadable journal keeps the folder this process recorded; a readable one must match.
+      const held = await this.folderId(path)
+      return held === id || held === 'broken'
+    } catch {
+      return false
+    }
+  }
+  /** The folder of an affair: the cache when it still holds it, else a fresh scan. */
+  async location(id: string) {
+    await this.ready
+    await this.loadCache()
+    const cached = this.cache.get(id)
+    if (cached && !this.duplicates.has(id) && (await this.holds(cached, id))) return cached
+    await this.scan()
+    const twice = this.duplicates.get(id)
+    if (twice) throw Error('同一件交办出现在两个文件夹，请移走其中一份：' + twice.join('、'))
+    const path = this.cache.get(id)
+    if (!path) throw Error('找不到这件交办，所在项目可能已移走或未打开')
+    return path
+  }
+  private async bind(j: Journal) {
     const a = j.record
-    const parent = await this.parent?.()
-    const base = parent?.path ?? join(await realpath(await this.personal()), 'Owner 事务')
-    const parts = subdir ? projectSubdir.parse(subdir).split('/') : []
-    const root = join(base, ...parts)
-    if (subdir) {
-      const protectedRoots = [this.registry, ...(await this.registeredFolders())]
-      if (parent?.custom) protectedRoots.push(...((await this.deskPolicy?.privateRoots()) ?? []))
-      if (protectedRoots.some((p) => withinDeskRoot(p, root)))
-        throw Error('保存子目录位于受保护目录内')
-    }
-    // Default output is already protected in every desk's sandbox. A custom parent can be
-    // inside a live writable project or one of its readable affairs.
-    const running = parent?.custom ? this.deskRuns?.running() : undefined
-    if (running?.length) {
-      const { items } = await this.listRecords()
-      const affected = running.filter(
-        ({ ownerId, workspace }) =>
-          withinDeskRoot(workspace, root) ||
-          items.some(
-            (a) => a.ownerId === ownerId && a.directory && withinDeskRoot(a.directory.path, root),
-          ),
-      )
-      if (affected.length) throw new ActiveDeskGrant(affected.map((desk) => desk.ownerId))
-    }
+    const root = await this.projectRoot(a.workspaceHome)
+    const base = join(root, AFFAIR_FOLDER)
     await directory(base)
-    let current = base
-    for (const part of parts) {
-      current = join(current, part)
-      await directory(current)
-    }
     const title = shortName(a.title.split(/[，。；！？]/u)[0])
-    await mkdir(this.registry, { recursive: true, mode: 0o700 })
     for (let n = 1; n <= 1000; n++) {
-      const path = join(root, n === 1 ? title : title + ' (' + n + ')')
+      const path = join(base, n === 1 ? title : title + ' (' + n + ')')
       try {
         await mkdir(path, { mode: 0o700 })
       } catch (e) {
@@ -369,42 +518,24 @@ export class AffairDirectoryService {
         throw e
       }
       try {
-        await atomic(join(path, '.owner.json'), JSON.stringify(j), true)
-        const st = await lstat(path)
-        await atomic(
-          join(this.registry, a.id),
-          JSON.stringify({ path, ino: st.ino, dev: st.dev }),
-          true,
-        )
+        await atomic(join(path, '.owner.json'), stored(j), true)
       } catch (e) {
-        await unlink(join(path, '.owner.json')).catch(() => {})
         await rmdir(path).catch(() => {})
         throw e
       }
+      this.roots.set(root, homeOrPersonal(a.workspaceHome))
+      this.cache.set(a.id, path)
+      await this.saveCache()
       return path
     }
     throw Error('同名目录过多')
   }
-  private async binding(id: string) {
-    return z
-      .object({ path: z.string(), ino: z.number(), dev: z.number() })
-      .parse(JSON.parse(await regular(join(this.registry, id))))
-  }
-  async location(id: string) {
-    const { path, ino, dev } = await this.binding(id)
-    const stat = await lstat(path)
-    if (
-      !stat.isDirectory() ||
-      stat.ino !== ino ||
-      stat.dev !== dev ||
-      (await realpath(path)) !== path
-    )
-      throw Error('请恢复原事务目录：' + path)
-    return path
-  }
   private async load(path: string, id: string) {
     const j = journalSchema.parse(JSON.parse(await regular(join(path, '.owner.json'))))
     if (j.record.id !== id || !j.record.research) throw Error('事务标识不匹配：' + path)
+    const home = this.homeOf(path)
+    if (home) j.record.workspaceHome = home
+    else delete j.record.workspaceHome
     // Old journals already have the verified report hash but predate delivery receipts.
     if (!j.deliveries && !j.pending && j.record.ownerId && j.record.research.report) {
       const { reportFile } = directoryFiles(j.record, j.history, path, j.revision, j.version)
@@ -422,7 +553,11 @@ export class AffairDirectoryService {
     }
   }
   private view(path: string, j: Journal, error?: string): Affair {
-    this.knownHomes.set(j.record.id, j.record.workspaceHome)
+    // The home is where the folder is (ADR 0053), whatever a pending record carried.
+    const home = this.homeOf(path)
+    const record = { ...j.record }
+    if (home) record.workspaceHome = home
+    else delete record.workspaceHome
     const { reportFile, supersededFile, files } = directoryFiles(
       j.record,
       j.history,
@@ -436,7 +571,7 @@ export class AffairDirectoryService {
     if (reportFile && j.hashes[reportFile])
       reports.set(digest(JSON.stringify(j.record.research!.report)), reportFile)
     return {
-      ...j.record,
+      ...record,
       directory: {
         path,
         revision: j.revision,
@@ -510,7 +645,7 @@ export class AffairDirectoryService {
             ].slice(-100)
           : j.deliveries
       const saved = { ...j, pending: false, delivering: undefined, deliveries, hashes }
-      await atomic(marker, JSON.stringify(saved))
+      await atomic(marker, stored(saved))
       return this.view(path, saved)
     } catch (e) {
       for (const { target, original, content } of written.reverse()) {
@@ -521,14 +656,16 @@ export class AffairDirectoryService {
       return this.view(path, j, pendingError(e))
     }
   }
-  private intentPath(id: string) {
-    return join(this.registry, id + '.pending.json')
+  /** The write-ahead intent lives next to the journal, inside the affair folder (ADR 0053 §3). */
+  private intentPath(path: string) {
+    return join(path, '.owner.pending.json')
   }
-  private async intent(id: string) {
+  private async intent(id: string, path?: string) {
     const cached = this.unsaved.get(id)
     if (cached) return cached
     try {
-      const saved = intentSchema.parse(JSON.parse(await regular(this.intentPath(id))))
+      const folder = path ?? (await this.location(id))
+      const saved = intentSchema.parse(JSON.parse(await regular(this.intentPath(folder))))
       if (saved.record.id !== id) throw Error('待保存事务标识不匹配')
       return saved
     } catch (e) {
@@ -606,13 +743,13 @@ export class AffairDirectoryService {
     const failed = { ...intent, error: message }
     this.unsaved.set(intent.record.id, failed)
     // The original intent remains recoverable even if recording the diagnostic fails.
-    await atomic(this.intentPath(intent.record.id), JSON.stringify(failed)).catch(() => {})
+    await atomic(this.intentPath(path), JSON.stringify(failed)).catch(() => {})
     return this.pendingView(path, failed, message)
   }
   private async applyIntent(path: string, intent: Intent) {
     const { record, revision } = intent
     try {
-      await this.location(record.id)
+      if ((await this.location(record.id)) !== path) throw Error('交办目录已变化，请重新打开')
       let j = await this.load(path, record.id)
       if (j.revision === revision && !j.pending) {
         // Older versions staged explicit user confirmation without an action field.
@@ -629,7 +766,7 @@ export class AffairDirectoryService {
           record.paused = j.record.paused
           record.agentPins = j.record.agentPins
           // Persist the reconciled intent before the journal, so retry sees the same record.
-          await atomic(this.intentPath(record.id), JSON.stringify(intent))
+          await atomic(this.intentPath(path), JSON.stringify(intent))
         }
         validateUpdate(
           record,
@@ -641,16 +778,13 @@ export class AffairDirectoryService {
         j = this.journal(record, j)
         const body = JSON.stringify(j)
         if (Buffer.byteLength(body) > 12 * 1024 * 1024) throw Error('事务记录已达到保存上限')
-        await atomic(join(path, '.owner.json'), body)
-      } else if (
-        j.revision !== revision + 1 ||
-        JSON.stringify(j.record) !== JSON.stringify(affair.parse(record))
-      ) {
+        await atomic(join(path, '.owner.json'), stored(j))
+      } else if (j.revision !== revision + 1 || withoutHome(j.record) !== withoutHome(record)) {
         throw Error('事务版本已变化，保留了原报告，请核对目录')
       }
       const result = j.pending ? await this.flush(path, j) : this.view(path, j)
       if (result.directory?.error) return this.rememberFailure(path, intent, result.directory.error)
-      await unlink(this.intentPath(record.id)).catch((e) => {
+      await unlink(this.intentPath(path)).catch((e) => {
         if (!missing(e)) throw e
       })
       this.unsaved.delete(record.id)
@@ -672,12 +806,9 @@ export class AffairDirectoryService {
         if (a.ownerId && this.ownerState && !this.ownerState.isActive(a.ownerId))
           throw Error('指定的 Bot 不存在或已停用')
         if (
-          await lstat(join(this.registry, a.id)).then(
+          await this.location(a.id).then(
             () => true,
-            (e) => {
-              if (missing(e)) return false
-              throw e
-            },
+            () => false,
           )
         )
           throw Error('事务已建档，请重新打开')
@@ -689,14 +820,12 @@ export class AffairDirectoryService {
         const j = this.journal(record)
         if (Buffer.byteLength(JSON.stringify(j)) > 12 * 1024 * 1024)
           throw Error('事务记录已达到保存上限')
-        return this.flush(await this.bind(j, defaults?.saveSubdir), j)
+        return this.flush(await this.bind(j), j)
       }
-      const { path } = await this.binding(a.id)
-      if (await this.intent(a.id)) throw Error('事务待保存，请重试原操作')
-      // Reject stale writers before accepting their work. An unreadable destination can still be retried.
-      const old = await this.location(a.id)
-        .then((p) => this.load(p, a.id))
-        .catch(() => undefined)
+      const path = await this.location(a.id)
+      if (await this.intent(a.id, path)) throw Error('事务待保存，请重试原操作')
+      // Reject stale writers before accepting their work. An unreadable journal can still be retried.
+      const old = await this.load(path, a.id).catch(() => undefined)
       if (old && (old.pending || old.revision !== revision))
         throw Error('事务版本已变化，请恢复或重新打开')
       if (old) validateUpdate({ ...record, workspaceHome: old.record.workspaceHome }, old.record)
@@ -728,7 +857,7 @@ export class AffairDirectoryService {
     if (Buffer.byteLength(body) > 12 * 1024 * 1024) throw Error('事务记录已达到保存上限')
     this.unsaved.set(id, intent)
     try {
-      await atomic(this.intentPath(id), body, true)
+      await atomic(this.intentPath(path), body, true)
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === 'EEXIST') {
         this.unsaved.delete(id)
@@ -791,7 +920,7 @@ export class AffairDirectoryService {
       throw Error('名下没有这件可读取的交办')
     const affairs = id
       ? [await this.read(id).catch(() => undefined)]
-      : (await this.serial(() => this.listRecords(undefined, roots))).items
+      : (await this.serial(() => this.listRecords(roots))).items
     const mine = affairs
       .filter(
         (a): a is Affair =>
@@ -853,8 +982,8 @@ export class AffairDirectoryService {
   private async checkUnprotectedWrites(paths: string[]) {
     const protectedRoots = await Promise.all(
       [
-        this.registry,
-        ...(await this.registeredFolders()),
+        this.index,
+        ...(await this.knownProjects()).map((p) => join(p.root, AFFAIR_FOLDER)),
         ...((await this.deskPolicy?.privateRoots()) ?? []),
       ].map((path) => resolveProjectedSymlinkTarget(path)),
     )
@@ -909,7 +1038,7 @@ export class AffairDirectoryService {
     }
     const body = JSON.stringify(j)
     if (Buffer.byteLength(body) > 12 * 1024 * 1024) throw Error('事务记录已达到保存上限')
-    await atomic(join(path, '.owner.json'), body)
+    await atomic(join(path, '.owner.json'), stored(j))
     return agreementChanged ? this.flush(path, j) : this.view(path, j)
   }
   async editPlan(id: string, revision: number, stamp: string, edit: BoardEdit) {
@@ -1215,30 +1344,6 @@ export class AffairDirectoryService {
       }
     })
   }
-  /** Repair a missing home; unfinished assigned work waits for a Bot in the repaired project. */
-  setHome(id: string, home: WorkspaceHome) {
-    return this.serial(async () => {
-      const path = await this.location(id)
-      const j = await this.load(path, id)
-      if (j.pending || (await this.intent(id))) throw Error('事务待保存，请先重试保存')
-      if (
-        !this.homes ||
-        (await this.homes.locate(homeOrPersonal(j.record.workspaceHome))).status !== 'missing'
-      )
-        throw Error('只有原项目找不到的交办可以修复归属')
-      const next = await this.homes.normalize(home)
-      if (sameHome(j.record.workspaceHome, next)) return this.view(path, j)
-      const record = {
-        ...structuredClone(j.record),
-        workspaceHome: next,
-        writableSubdirs: undefined,
-      }
-      if (record.ownerId && !affairDelivered(record)) {
-        record.paused = { at: Date.now(), reason: '归属已修复，请指派给所在项目的 Bot' }
-      }
-      return this.stage(path, { revision: j.revision, record, action: 'update' })
-    })
-  }
   /**
    * Pins or clears the slot one work type of this affair uses (ADR 0043 §3). The user's own
    * action, applied to the latest saved version like pausing. Only new sessions are affected.
@@ -1259,39 +1364,15 @@ export class AffairDirectoryService {
       return this.stage(path, { revision: j.revision, record, action: 'update' })
     })
   }
-  /**
-   * Where each affair's home is now, keyed by affair id. Affairs in My Space are left out. Uses
-   * the homes last read or saved (the renderer lists affairs first), so it is cheap enough to run
-   * whenever the window comes back to the front: only the project folders are checked.
-   */
-  async locateHomes(): Promise<Record<string, HomeLocation>> {
-    if (!this.knownHomes.size) await this.list()
-    const found: Record<string, HomeLocation> = {}
-    const seen = new Map<string, Promise<HomeLocation>>()
-    for (const [id, home] of this.knownHomes) {
-      if (!home || home.kind === 'personal' || !this.homes) continue
-      const key = homeKey(home)
-      if (!seen.has(key)) seen.set(key, this.homes.locate(home))
-      try {
-        found[id] = await seen.get(key)!
-      } catch {
-        // Unknown for now: the renderer keeps matching by the stored path.
-      }
-    }
-    return found
-  }
-  /** Only registry bindings are needed to protect other affairs, including a temporarily
-   * unavailable folder. Do not parse every report or block all Bots on a damaged report. */
-  async registeredFolders(except?: string) {
-    const ids = await readdir(this.registry).catch((e) => {
-      if (missing(e)) return []
-      throw e
+  /** Every affair folder in the known projects, damaged ones included, to protect them. */
+  async affairFolders(except?: string) {
+    return this.serial(async () => {
+      const { ids, broken } = await this.scan()
+      const folders = ids
+        .filter((id) => id !== except)
+        .flatMap((id) => this.duplicates.get(id) ?? [this.cache.get(id)!])
+      return [...folders, ...broken]
     })
-    return Promise.all(
-      ids
-        .filter((id) => id !== except && z.string().uuid().safeParse(id).success)
-        .map(async (id) => (await this.binding(id)).path),
-    )
   }
 
   /** Affair folders an Owner is responsible for and actively advancing (not paused, not done). */
@@ -1352,23 +1433,19 @@ export class AffairDirectoryService {
    */
   read(id: string) {
     return this.serial(async () => {
-      const intent = await this.intent(id)
-      if (intent)
-        return this.pendingView(
-          (await this.binding(id)).path,
-          intent,
-          intent.error ?? '上次文件保存中断，请重试保存',
-        )
       const path = await this.location(id)
+      const intent = await this.intent(id, path)
+      if (intent)
+        return this.pendingView(path, intent, intent.error ?? '上次文件保存中断，请重试保存')
       const j = await this.load(path, id)
       return this.view(path, j, j.pending ? '上次文件保存中断，请重试保存' : undefined)
     })
   }
   retry(id: string) {
     return this.serial(async () => {
-      const intent = await this.intent(id)
-      if (intent) return this.applyIntent((await this.binding(id)).path, intent)
       const path = await this.location(id)
+      const intent = await this.intent(id, path)
+      if (intent) return this.applyIntent(path, intent)
       const j = await this.load(path, id)
       if (j.pending) return this.flush(path, j)
       return this.view(path, j)
@@ -1424,11 +1501,9 @@ export class AffairDirectoryService {
     return this.serial(async () => {
       const readRoots: string[] = []
       const deniedRoots: string[] = []
-      const { items } = await this.listRecords(async (id) => {
-        // A broken journal still has its independently recorded folder binding. If that too is
-        // unreadable we cannot locate the protected folder and must fail closed.
-        deniedRoots.push((await this.binding(id)).path)
-      })
+      // A damaged or duplicated journal grants nothing; its folder stays protected.
+      const { items, broken } = await this.listRecords()
+      deniedRoots.push(...broken)
       for (const a of items) {
         if (!a.directory) continue
         const roots =
@@ -1441,39 +1516,35 @@ export class AffairDirectoryService {
     })
   }
 
-  private async listRecords(
-    unavailable?: (id: string) => Promise<void>,
-    roots?: ReadonlySet<string>,
-  ) {
+  /** Affairs of the known projects, or only those in `roots` (folder paths). */
+  private async listRecords(roots?: ReadonlySet<string>) {
     const items: Affair[] = [],
       errors: string[] = []
-    const ids = await readdir(this.registry).catch((e) => {
-      if (missing(e)) return []
-      throw e
-    })
-    for (const id of ids.filter((id) => z.string().uuid().safeParse(id).success)) {
+    const { ids, broken } = await this.scan()
+    errors.push(...this.problems)
+    for (const path of broken) errors.push('交办记录无法读取，已只读：' + path)
+    for (const [id, paths] of this.duplicates) {
+      errors.push('同一件交办出现在两个文件夹，请移走其中一份：' + paths.join('、'))
+      broken.push(...paths)
+      ids.splice(ids.indexOf(id), 1)
+    }
+    for (const id of ids) {
+      const path = this.cache.get(id)!
+      if (roots && !roots.has(path)) continue
       try {
-        if (roots && !roots.has((await this.binding(id)).path)) continue
-        const intent = await this.intent(id)
+        const intent = await this.intent(id, path)
         if (intent) {
-          items.push(
-            this.pendingView(
-              (await this.binding(id)).path,
-              intent,
-              intent.error ?? '上次文件保存中断，请重试保存',
-            ),
-          )
+          items.push(this.pendingView(path, intent, intent.error ?? '上次文件保存中断，请重试保存'))
           continue
         }
-        const path = await this.location(id)
         const j = await this.load(path, id)
         items.push(this.view(path, j, j.pending ? '上次文件保存中断，请重试保存' : undefined))
       } catch (e) {
-        await unavailable?.(id)
+        broken.push(path)
         errors.push(String(e))
       }
     }
-    return { items, errors }
+    return { items, errors, broken }
   }
   async preview(id: string, name: string) {
     const path = await this.location(id),

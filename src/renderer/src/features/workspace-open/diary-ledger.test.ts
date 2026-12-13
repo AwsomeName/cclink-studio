@@ -201,11 +201,72 @@ describe('health charts', () => {
       { from: 23.5, to: 31, up: null, fuzzy: false },
     ])
     expect(parseSleep('23:40 上床，凌晨1点才睡着，6:30 醒')?.spans).toMatchObject([
-      { from: 23 + 40 / 60, to: 30.5 },
+      { from: 25, to: 30.5 },
     ])
     expect(parseSleep('十一点睡，六点半醒')).toMatchObject({ hours: 7.5 })
     expect(parseSleep('睡到7点')).toMatchObject({ marks: [{ at: 7, kind: 'wake' }] })
     expect(parseSleep('睡得不错')).toBeNull()
+  })
+
+  // Real 昨日睡眠 lines, most of them written by the diary agent.
+  const read = (text: string): string => {
+    const clock = (h: number): string => {
+      const minutes = Math.round((((h % 24) + 24) % 24) * 60)
+      return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`
+    }
+    const day = parseSleep(text)
+    if (!day) return '?'
+    return [
+      ...day.spans.map((span) => `${clock(span.from)}-${clock(span.to)}`),
+      ...day.marks.map((mark) => `${mark.kind} ${clock(mark.at)}`),
+    ].join(', ')
+  }
+  it.each([
+    // When a note was written, and sleep that was only planned.
+    [
+      '本人在 12 月 10 日 21:22 记录“昨天1:30入睡，今天7点起的”；入睡日期的表述未进一步明确，不据此推算睡眠时长。',
+      '1:30-7:00',
+    ],
+    [
+      '本人周三 07:14 记录“一夜未眠”；15:29 记录“昨天没睡，大约14:30左右起来的吧，起来就工作”。补觉开始时间及总时长未记录；23:40 仍准备倒垃圾、打水、洗澡、发版后睡觉，实际入睡时间未记录。',
+      'wake 14:30',
+    ],
+    ['未明确记录就寝时间，日志记录至 23:54（计划 23 点前入睡）；晨起时间未记录', '?'],
+    ['22:05 洗漱睡觉（明显回正），计划7点起', 'bed 22:05'],
+    [
+      '凌晨约 2:00 入睡，8:00 起床看孩子约 10 分钟，随后补睡至 10:00；收尾记录至次日 00:28，之后准备睡觉，实际入睡时间未记录。',
+      '2:00-8:00, wake 10:00',
+    ],
+    // Ranges and times after 补觉至.
+    [
+      '13:35—14:40 左右午睡；约 15:50 因不适再次躺下休息，约 18:30—19:00 起身。',
+      '13:35-14:40, 15:50-19:00',
+    ],
+    [
+      '凌晨 2 点多入睡，6:40 起床；上午补觉至 10:46，开始时间未明确；下午未补觉。',
+      '2:00-6:40, wake 10:46',
+    ],
+    ['2-8点半', '2:00-8:30'],
+    ['已睡眠时长：9:30 PM → 3:15 AM ≈ 5小时45分钟，然后5点睡到7点', '21:30-3:15, 5:00-7:00'],
+    // Out of order, other activities, other nights.
+    [
+      '约 01:30 后入睡（01:26 仍在收拾屋子），今日起床时间待回填。差不多4点睡到11点。',
+      '4:00-11:00',
+    ],
+    ['1点40睡的，收拾整理到1点，洗漱到1点20。7点醒了，8点半起来的', '1:40-7:00'],
+    ['11/7 夜 00:20 即准备睡觉，但 01:07 仍在沟通记录，实际入睡约凌晨 1 点后', 'bed 1:00'],
+    ['10/21 晚入睡时间未回填（10/20 已恢复 21:30 早睡、7:30 醒节奏，需保持并补记）', '?'],
+    ['7点起，昨晚1点睡', '1:00-7:00'],
+    ['昨晚23:40，今早7:00', '23:40-7:00'],
+  ])('reads %s', (text, expected) => {
+    expect(read(text)).toBe(expected)
+  })
+
+  it('does not take a far later 起 as lying in', () => {
+    expect(parseSleep('22点睡，7点醒，12点起')).toMatchObject({
+      spans: [{ from: 22, to: 31, up: null }],
+      marks: [{ at: 36, kind: 'wake' }],
+    })
   })
 
   it('reads daytime sleep and keeps vague times', () => {

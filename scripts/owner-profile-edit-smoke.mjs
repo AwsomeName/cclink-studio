@@ -337,7 +337,7 @@ try {
       researchFirst: 'local/claude-code',
       researchFixed: true,
     },
-    affairOverride: { webLimit: 7, writableSubdirs: ['草稿'], saveSubdir: '周报' },
+    affairOverride: { webLimit: 7, writableSubdirs: ['草稿'] },
     doNotDisturb: true,
     confirmAfterExternalRead: true,
   }

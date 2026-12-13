@@ -57,7 +57,7 @@ export async function ownerToolAuthority(
   const protectedPaths = [
     await realpath(userData),
     join(await realpath(await personal()), 'Owner'),
-    ...(await affairs.registeredFolders(a?.id)),
+    ...(await affairs.affairFolders(a?.id)),
   ]
   if (a?.directory)
     protectedPaths.push(

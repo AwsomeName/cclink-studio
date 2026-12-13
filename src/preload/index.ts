@@ -587,14 +587,11 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
       invokeIpcContract(ownerDirectoryIpc.setPaused, id, reason),
     assign: (id: string, ownerId: string, revision: number) =>
       invokeIpcContract(ownerDirectoryIpc.assign, id, ownerId, revision),
-    setHome: (id: string, home: import('../shared/owner/affair').WorkspaceHome) =>
-      invokeIpcContract(ownerDirectoryIpc.setHome, id, home),
     setAgentPin: (
       id: string,
       type: import('../shared/ipc/owner-preferences').OwnerWorkType,
       slot: string | null,
     ) => invokeIpcContract(ownerDirectoryIpc.setAgentPin, id, type, slot),
-    locateHomes: () => invokeIpcContract(ownerDirectoryIpc.locateHomes),
     reveal: (id: string) => invokeIpcContract(ownerDirectoryIpc.reveal, id),
     preview: (id: string, name: string) => invokeIpcContract(ownerDirectoryIpc.preview, id, name),
   },
@@ -689,11 +686,8 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
   },
   ownerPreferences: {
     get: () => invokeIpcContract(ownerPreferencesIpc.get),
-    register: (purpose: 'reference' | 'output') =>
-      invokeIpcContract(ownerPreferencesIpc.register, purpose),
+    register: (purpose: 'reference') => invokeIpcContract(ownerPreferencesIpc.register, purpose),
     remove: (id: string) => invokeIpcContract(ownerPreferencesIpc.remove, id),
-    setDefaultParent: (id: string | null) =>
-      invokeIpcContract(ownerPreferencesIpc.setDefaultParent, id),
     update: (change: import('../shared/ipc/owner-preferences').OwnerPreferenceUpdate) =>
       invokeIpcContract(ownerPreferencesIpc.update, change),
   },

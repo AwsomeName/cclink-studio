@@ -10,13 +10,12 @@ import {
   ownerDeskConversation,
   type OwnerProfile,
 } from '@shared/owner/profile'
-import { sameHome, type Affair, type HomeLocation } from '@shared/owner/affair'
+import { sameHome, type Affair } from '@shared/owner/affair'
 import type { ToolConfirmationRequest } from '@shared/agent-protocol'
 import { useAgentStore } from '../../stores/agent-store'
 import { hasDirectoryConflict, expireReadMarks, useOwners } from './owner-store'
 import { useOwnerProfiles } from './owner-profiles-store'
 import { subscribeWork, workSnapshot } from './research-work'
-import { useHomeLocations } from './home-locations'
 
 type Inputs = [
   Affair[],
@@ -25,7 +24,6 @@ type Inputs = [
   ReturnType<typeof workSnapshot>,
   string,
   ToolConfirmationRequest[],
-  Record<string, HomeLocation>,
   Record<string, number>,
   number,
 ]
@@ -39,7 +37,7 @@ function select(...inputs: Inputs) {
   const now = Date.now()
   if (now < expiresAt && previous && inputs.every((value, i) => previous![i] === value))
     return presentations
-  const [items, profiles, deletedNames, work, loadingIds, permissions, homes, marks] = inputs
+  const [items, profiles, deletedNames, work, loadingIds, permissions, marks] = inputs
   expiresAt = Infinity
   const deadline = (at: number | undefined) => {
     if (at !== undefined && at > now) expiresAt = Math.min(expiresAt, at)
@@ -72,7 +70,6 @@ function select(...inputs: Inputs) {
         pendingPermissions: permissions,
         deletedOwnerName: a.ownerId ? deletedNames[a.ownerId] : undefined,
         owner: profiles.find((p) => p.id === a.ownerId),
-        homeLocation: homes[a.id],
         directoryConflict: hasDirectoryConflict(a.id),
         ownerBusyElsewhere:
           !!a.ownerId &&
@@ -102,7 +99,6 @@ export function useAffairPresentations() {
       .join('|'),
   )
   const permissions = useAgentStore((s) => s.pendingConfirmations)
-  const homes = useHomeLocations()
   const marks = useOwners((s) => s.viewedDeliveryAt)
   const views = select(
     items,
@@ -111,7 +107,6 @@ export function useAffairPresentations() {
     snapshot,
     loading,
     permissions,
-    homes,
     marks,
     Math.floor(Date.now() / 60000),
   )

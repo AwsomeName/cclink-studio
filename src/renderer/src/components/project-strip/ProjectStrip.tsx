@@ -1,7 +1,6 @@
 import { useOwners } from '../../features/owner/owner-store'
 import { useAffairPresentations } from '../../features/owner/use-affair-presentations'
 import { homeOf, homePath } from '../../features/owner/affair-home'
-import { useHomeLocations } from '../../features/owner/home-locations'
 import { ProjectCloseDialog } from '../../features/running-work/ProjectCloseDialog'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -89,12 +88,9 @@ function ProjectRunCount({ count = 0 }: { count?: number }): React.ReactElement 
 export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): React.ReactElement {
   const spaces = useFixedSpacesStore((state) => state.spaces)
   const affairs = useOwners((s) => s.items),
-    views = useAffairPresentations(),
-    locations = useHomeLocations()
+    views = useAffairPresentations()
   const pendingPaths = new Set(
-    affairs
-      .filter((a) => views[a.id].notifyOutsideDesk)
-      .map((a) => homePath(homeOf(a), spaces, locations[a.id])),
+    affairs.filter((a) => views[a.id].notifyOutsideDesk).map((a) => homePath(homeOf(a), spaces)),
   )
   const pendingMark = (path: string | null | undefined, active: boolean) =>
     path && !active && pendingPaths.has(path) ? (

@@ -6,9 +6,9 @@ import { useAppPageStore } from '../../stores/app-page-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
 import { openWorkspaceRef } from '../workspace-open/workspace-open-controller'
-import { homeGroups, homeMatches, homeOf, homePath } from './affair-home'
-import { HomeSelect } from './affair-home-bar'
-import { recheckHomes, useHomeLocations } from './home-locations'
+import { homeGroups, homeLabel, homeMatches, homeOf, homePath } from './affair-home'
+import { useProfileLocations } from './home-locations'
+import { useOwnerProfiles } from './owner-profiles-store'
 import { useAffairPresentations } from './use-affair-presentations'
 import { useOwners } from './owner-store'
 import { affairTitle, openOwnerAffair, openOwnerDesk } from './owner-workbench'
@@ -24,26 +24,25 @@ export function EmployeeStatusItem() {
   const workspace = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const spaces = useFixedSpacesStore((s) => s.spaces)
   const views = useAffairPresentations()
-  const locations = useHomeLocations()
+  const profiles = useOwnerProfiles((s) => s.items)
+  const locations = useProfileLocations()
+  const lostBots = profiles.filter((p) => locations[p.id]?.status === 'missing')
   useEffect(() => setOpen(false), [generation])
   const blocked = items.filter(
-    (a) =>
-      views[a.id].notifyOutsideDesk && !homeMatches(homeOf(a), workspace, spaces, locations[a.id]),
+    (a) => views[a.id].notifyOutsideDesk && !homeMatches(homeOf(a), workspace, spaces),
   )
-  const groups = homeGroups(blocked, locations)
+  const groups = homeGroups(blocked, {})
   const selection = useAffairSelection(open ? blocked : [], 'attention')
-  if (!blocked.length) return null
+  if (!blocked.length && !lostBots.length) return null
   async function visit(a: Affair) {
     setBusy(true)
     setError('')
     try {
       const api = window.cclinkStudio.ownerDirectories
       const fresh = a.directory ? await api.get(a.id) : a
-      const home = homeOf(fresh)
-      const at = home.kind === 'personal' ? undefined : (await api.locateHomes())[a.id]
-      if (home.kind !== 'personal' && !at) throw Error('项目位置尚未核实')
-      const path = homePath(home, useFixedSpacesStore.getState().spaces, at)
-      if (!path) throw Error('项目目录不可用，请先修复归属')
+      // The affair's home is the project its folder is in, as the main process just read it.
+      const path = homePath(homeOf(fresh), useFixedSpacesStore.getState().spaces)
+      if (!path) throw Error('交办所在的项目目录不可用')
       const current = () => useWorkspaceStore.getState().activeWorkspaceRef
       const before = current()
       if (before.kind !== 'local' || before.path !== path)
@@ -61,7 +60,6 @@ export function EmployeeStatusItem() {
       setOpen(false)
     } catch (e) {
       setError(String(e))
-      recheckHomes()
     } finally {
       setBusy(false)
     }
@@ -78,12 +76,12 @@ export function EmployeeStatusItem() {
           aria-haspopup="dialog"
           aria-expanded={open}
           onClick={() => {
-            recheckHomes()
             setError('')
             setOpen(!open)
           }}
         >
-          其他项目待决 · {blocked.length}
+          {blocked.length > 0 && <span>其他项目待决 · {blocked.length}</span>}
+          {lostBots.length > 0 && <span>需修复：{lostBots.length}</span>}
         </button>
       </div>
       <FloatingSurface
@@ -97,7 +95,23 @@ export function EmployeeStatusItem() {
         className="own-attention"
         style={{ width: 380, maxHeight: '65vh' }}
       >
-        <section aria-label="其他项目待决">
+        <section aria-label="跨项目待处理">
+          {!!lostBots.length && (
+            <section aria-label="需修复归属">
+              <h3>需修复归属 ({lostBots.length})</h3>
+              {lostBots.map((p) => (
+                <div key={p.id}>
+                  <p>
+                    {p.name} · 请恢复项目目录{' '}
+                    {p.workspaceHome.kind === 'local'
+                      ? p.workspaceHome.path
+                      : homeLabel(p.workspaceHome)}
+                    ，或从顶栏打开移动后的原项目。
+                  </p>
+                </div>
+              ))}
+            </section>
+          )}
           {error && <p role="alert">{error}</p>}
           {groups.map((g) => (
             <section key={g.key} data-home-group={g.key}>
@@ -105,13 +119,12 @@ export function EmployeeStatusItem() {
               {g.items.map((a) => (
                 <div key={a.id} {...selection.row(a.id)}>
                   <button
-                    disabled={busy || g.missing}
+                    disabled={busy}
                     data-attention-affair={a.id}
                     onClick={() => void visit(a)}
                   >
                     {views[a.id].ownerName} · {affairTitle(a)} · {views[a.id].label}
                   </button>
-                  {g.missing && <HomeSelect a={a} onError={setError} compact />}
                 </div>
               ))}
             </section>

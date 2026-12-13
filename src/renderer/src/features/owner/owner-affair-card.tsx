@@ -5,8 +5,6 @@ import { rowMeta } from './owner-status'
 import { useAffairPresentations } from './use-affair-presentations'
 import { affairTitle } from './owner-workbench'
 import { openAffair, openReport, presentationActions, QuickActions } from './owner-quick-actions'
-import { homeOf, homeTitle } from './affair-home'
-import { useHomeLocations } from './home-locations'
 
 // One card per affair on an employee's board (docs/design/owner-im-2026-12-04 §5): its state,
 // what it is stuck on with the buttons that unstick it, the sources it touches, and the files it
@@ -43,7 +41,6 @@ export function AffairCard({
 
   const scope = p.scope
   const report = !a.directory?.error ? a.directory?.reportFile : undefined
-  const at = useHomeLocations()[a.id]
   const meta = rowMeta(p)
   return (
     <article
@@ -72,12 +69,6 @@ export function AffairCard({
         <div className="own-card-affair-ask gray">
           <small>恢复前不会派新工作，也不会动任何文件。</small>
           <QuickActions actions={presentationActions(a, p)} />
-        </div>
-      )}
-      {at?.status === 'missing' && (
-        <div className="own-card-affair-row" data-affair-home>
-          <small>归属</small>
-          <span className="own-home-missing">{homeTitle(homeOf(a), at)}</span>
         </div>
       )}
       {scope && (

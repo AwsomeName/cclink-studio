@@ -183,37 +183,34 @@ try {
     let tree = await handoffs()
     await tree.getByText('本项目还没有交办', { exact: false }).waitFor()
     await compose()
-    const saveTo = () => page.locator('.own-compose-bar:not(.own-compose-home) small').first()
-    assert.match(await saveTo().innerText(), /我的空间.*Owner 事务/)
+    const saveTo = () => page.locator('.own-compose-home small').first()
+    assert.match(await saveTo().innerText(), /交办/)
     await snap('v2-01-entry-empty')
-    // Settings: choose another save location and register a reference directory.
-    await mkdir(join(dir, 'research-out'))
+    // Settings: register a reference directory. There is no save location to choose (ADR 0053).
     await mkdir(join(dir, 'chip-notes', 'ibex'), { recursive: true })
-    const out = await realpath(join(dir, 'research-out')),
-      notes = await realpath(join(dir, 'chip-notes'))
+    const notes = await realpath(join(dir, 'chip-notes'))
     await writeFile(join(notes, 'ibex', '验证笔记.md'), '# 验证笔记\n')
     await app.evaluate(
       ({ dialog }, paths) => {
         const queue = [...paths]
         dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [queue.shift()] })
       },
-      [out, notes],
+      [notes],
     )
     await click('Studio 设置')
     await click('Bot 全局默认')
     await page.getByRole('heading', { name: 'Bot 全局默认' }).waitFor()
-    await click('更改…')
-    await page.locator('[data-owner-save-location="' + out + '"]').waitFor()
+    assert.equal(await page.getByText('新事务保存位置').count(), 0)
     await click('＋ 登记目录…')
     await page.locator('[data-owner-root="chip-notes"]').getByText('未授权').waitFor()
     await snap('v2-09-settings')
     await click('返回工作台')
     await compose('调研开源芯片 Ibex，交付一张有源码依据的中文入门卡。')
-    assert.match(await saveTo().innerText(), /research-out/)
+    assert.match(await saveTo().innerText(), /交办/)
     await page.getByRole('button', { name: /^交给/ }).click()
     await page.locator('[data-owner-agreement]').waitFor({ timeout: 150000 })
     const affair = await state()
-    assert.ok(affair.directory.path.startsWith(out + '/'), affair.directory.path)
+    assert.match(affair.directory.path, /\/交办\//, affair.directory.path)
     await openDeskForAffair()
     await confirmAgreement().waitFor()
     assert.match(await page.locator('.own-board-status').innerText(), /方案 v1 草稿/)

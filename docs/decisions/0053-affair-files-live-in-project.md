@@ -76,14 +76,14 @@ ADR 0048 已经规定：Bot 绑定一个项目，交办属于它的 Bot 所在�
 
 - 触发：升级后首次启动，在 `AffairDirectoryService` 对外提供服务之前，由主进程执行一次。
 - 对每件已有交办（读 `owner-directories/<id>` 的登记）：
-  1. 有未完成的 `.pending.json` 时，先按现有恢复逻辑重放或丢弃，使 journal 处于已落盘状态。
+  1. 有未完成的 `<id>.pending.json` 时，随文件夹一起搬成 `<交办文件夹>/.owner.pending.json`，由交办服务按现有恢复逻辑重放或丢弃。
   2. 确定目标项目：journal 的 `workspaceHome`；缺失时视为我的空间；ADR 0048 迁移后它等于负责 Bot 的项目。用现有 `AffairHomes.locate` 求出项目当前的真实路径。
   3. 目标是 `<项目>/交办/<原文件夹名>`，重名时加 ` (2)`。同一磁盘卷上用 `rename` 原子移动；跨卷时先复制，逐个核对文件哈希，再删除源文件夹。
-  4. 移动后读回 journal，核对 id 和 revision，写入索引缓存，再删除该 id 的旧登记。
+  4. 移动后删除该 id 的旧登记；索引缓存在第一次列举时重建。
 - 每一步都可以重复执行：中途中断，下次启动从未完成的那件继续，已移动的不会再动。
-- 无法迁移的交办（目标项目找不到、是远程项目、目标不可写、journal 损坏）：原地保留不动，在状态栏浮层的“需处理”里逐件列出原因。用户修好项目后重新启动会再试。这些交办在迁完之前只读。这是迁移失败的状态，不是第二种存储模型，不会有新交办进入这个状态。
+- 无法迁移的交办（目标项目找不到、是远程项目、目标不可写、journal 损坏）：原地保留不动，在交办列表的错误里逐件列出原因。用户修好项目后重新启动会再试。这些交办在迁完之前不会被列出或改写。这是迁移失败的状态，不是第二种存储模型，不会有新交办进入这个状态。
 - 迁移前，把 `userData/owner-directories` 整体复制到 `userData/owner-directories.bak-pre-0053`。交办文件夹本身只移动不改写，所以不另做备份。
-- 迁完后：`我的空间/Owner 事务` 和用户自选的旧保存位置如果已经空了就删掉，不空就保留，并在“需处理”里说明里面还剩什么。`owner-directories` 只剩备份。
+- 迁完后：`我的空间/Owner 事务` 空了（只剩 `.DS_Store` 也算）就删掉，不空就保留。用户自选的旧保存位置是用户自己的目录，不删除。`owner-directories` 里保留 `preferences.json`（Bot 全局默认，已去掉保存位置字段）和迁移失败那几件的登记，其余在备份里。
 - 迁移记录写入框架日志：每件交办的 id、源路径、目标路径和结果。
 
 ### 8. 不在本 ADR 范围
@@ -114,7 +114,7 @@ ADR 0048 已经规定：Bot 绑定一个项目，交办属于它的 Bot 所在�
 
 ## 涉及代码
 
-- 主进程：`src/main/owner/affair-directory.ts`（`bind`、`binding`、`location`、`intentPath`、`listRecords`、`registeredFolders`、`deskFolders`、`setHome`、`locateHomes`、`save` 中的 `workspaceHome` 处理）、`owner-preferences.ts`（删除 output 根、`defaultParentId`、`affairParent`、`saveLocation`）、`owner-desk-files.ts`、`owner-tool-authority.ts`、`affair-homes.ts`、`owner-home-migration.ts`（Bot 投票改为从文件位置取项目）、`directory-ipc.ts`、`src/main/runtime/core-services.ts`（构造参数与 `privateRoots`）。新增 `affair-migration-0053.ts`（一次性迁移）和 `affair-index.ts`（扫描与缓存）。
+- 主进程：`src/main/owner/affair-directory.ts`（`bind`、`binding`、`location`、`intentPath`、`listRecords`、`registeredFolders`、`deskFolders`、`setHome`、`locateHomes`、`save` 中的 `workspaceHome` 处理）、`owner-preferences.ts`（删除 output 根、`defaultParentId`、`affairParent`、`saveLocation`）、`owner-desk-files.ts`、`owner-tool-authority.ts`、`affair-homes.ts`、`owner-home-migration.ts`（Bot 投票改为从文件位置取项目）、`directory-ipc.ts`、`src/main/runtime/core-services.ts`（构造参数与 `privateRoots`）。新增 `affair-migration-0053.ts`（一次性迁移）；扫描与索引缓存留在 `affair-directory.ts` 内。
 - 共享契约：`src/shared/owner/affair.ts`（journal 去掉 `workspaceHome`，投影保留只读的 `home`）、`overrides.ts`（删除 `saveSubdir`）、`src/shared/ipc/owner-directory.ts`（删除 `setHome`）、`src/shared/ipc/owner-preferences.ts`（删除保存位置相关字段）、`src/preload/index.ts`、`index.d.ts`。
 - 渲染层：`src/renderer/src/features/owner/` 下的 `affair-home-bar.tsx`、`affair-home.ts`、`home-locations.ts`、`owner-override-settings.tsx`、`owner-settings.tsx`、`owner-tree.tsx`、`owner-attention.tsx`，以及引用 `workspaceHome` 或保存位置的其他组件。
 - 测试与 smoke：`affair-directory.test.ts`、`owner-preferences` 相关测试，以及 `scripts/owner-*-smoke.mjs` 中断言 `Owner 事务` 路径的部分。
