@@ -14,6 +14,7 @@ import {
   lineIndent,
   list,
   lists,
+  parseSexpr,
   quote,
   type SList,
   type SNode,
@@ -365,11 +366,7 @@ function addOutline(
 // ---------- update from schematic ----------
 
 function updateBoard(text: string, board: KicadBoard, plan: BoardUpdatePlan): TextEdit[] {
-  if (!board.namedNets && plan.padNets.length) {
-    throw new BoardEditError(
-      '这块电路板是 KiCad 9 及更早的格式，请先在 KiCad 10 中打开保存一次再更新',
-    )
-  }
+  const nets = netWriter(board)
   const edits: TextEdit[] = []
   for (const field of plan.fields) {
     edits.push(
@@ -384,7 +381,7 @@ function updateBoard(text: string, board: KicadBoard, plan: BoardUpdatePlan): Te
         if (net) edits.push(deletionRange(text, net))
         continue
       }
-      const node = `(net ${quote(change.net)})`
+      const node = nets.pad(change.net)
       if (net) {
         edits.push({ start: net.start, end: net.end, text: node })
       } else {
@@ -433,9 +430,10 @@ function updateBoard(text: string, board: KicadBoard, plan: BoardUpdatePlan): Te
     edits.push({
       start: at,
       end: at,
-      text: plan.add.map((node) => `${indentBlock(node, '\t')}\n`).join(''),
+      text: plan.add.map((node) => `${indentBlock(renumberPadNets(node, nets), '\t')}\n`).join(''),
     })
   }
+  edits.push(...nets.declarations(text))
   return edits
 }
 
@@ -488,12 +486,73 @@ export function blankBoard(): string {
 
 // ---------- routing and zones ----------
 
-function requireNamedNets(board: KicadBoard): void {
-  if (!board.namedNets) {
-    throw new BoardEditError(
-      '这块电路板是 KiCad 9 及更早的格式，请先在 KiCad 10 中打开保存一次再布线',
-    )
+/**
+ * Writes nets the way this board's file does: KiCad 10 by name (`(net "GND")`), or the older
+ * numbered table (`(net 3 "GND")` declared at the top, pads `(net 3 "GND")`, tracks and vias
+ * `(net 3)`, zones `(net 3)` + `(net_name "GND")`). New names get the next free number and a
+ * declaration after the last one, so the file keeps its format.
+ */
+export interface NetWriter {
+  pad(name: string): string
+  item(name: string): string
+  zone(name: string): string[]
+  /** Table entries for names first used by this edit (none for KiCad 10 boards). */
+  declarations(text: string): TextEdit[]
+}
+
+export function netWriter(board: KicadBoard): NetWriter {
+  if (board.namedNets) {
+    return {
+      pad: (name) => `(net ${quote(name)})`,
+      item: (name) => `(net ${quote(name)})`,
+      zone: (name) => [`(net ${quote(name)})`],
+      declarations: () => [],
+    }
   }
+  const declared = lists(board.root, 'net')
+  const numbers = new Map<string, number>()
+  let next = 0
+  for (const node of declared) {
+    const number = Number(atom(node, 1)?.value)
+    if (!Number.isFinite(number)) continue
+    numbers.set(atom(node, 2)?.value ?? '', number)
+    next = Math.max(next, number + 1)
+  }
+  const added: Array<[string, number]> = []
+  const numberOf = (name: string): number => {
+    let number = numbers.get(name)
+    if (number === undefined) {
+      number = next++
+      numbers.set(name, number)
+      added.push([name, number])
+    }
+    return number
+  }
+  return {
+    pad: (name) => `(net ${numberOf(name)} ${quote(name)})`,
+    item: (name) => `(net ${numberOf(name)})`,
+    zone: (name) => [`(net ${numberOf(name)})`, `(net_name ${quote(name)})`],
+    declarations: (text) => {
+      if (!added.length) return []
+      const last = declared.at(-1)
+      const anchor = last ?? list(board.root, 'layers') ?? board.root.items[0]
+      const indent = last ? lineIndent(text, last.start) : '\t'
+      return [
+        {
+          start: anchor.end,
+          end: anchor.end,
+          text: added.map(([name, number]) => `\n${indent}(net ${number} ${quote(name)})`).join(''),
+        },
+      ]
+    },
+  }
+}
+
+/** `(net "name")` nodes in text Studio wrote (library footprints) rewritten for `nets`. */
+function renumberPadNets(node: string, nets: NetWriter): string {
+  return node.replace(/\(net ("(?:[^"\\]|\\.)*")\)/g, (_match, quoted: string) =>
+    nets.pad(JSON.parse(quoted) as string),
+  )
 }
 
 function requireCopper(board: KicadBoard, layer: string): void {
@@ -511,8 +570,8 @@ function addRoute(
   board: KicadBoard,
   op: Extract<BoardEditOp, { op: 'add_route' }>,
 ): TextEdit[] {
-  requireNamedNets(board)
   if (!(op.width > 0 && op.width <= 20)) throw new BoardEditError('线宽应在 0–20 mm 之间')
+  const nets = netWriter(board)
   const nodes: string[] = []
   for (const run of op.runs) {
     requireCopper(board, run.layer)
@@ -527,7 +586,7 @@ function addRoute(
           `\t(end ${xy(end)})`,
           `\t(width ${formatNumber(op.width)})`,
           `\t(layer ${quote(run.layer)})`,
-          ...(op.net ? [`\t(net ${quote(op.net)})`] : []),
+          ...(op.net ? [`\t${nets.item(op.net)}`] : []),
           `\t(uuid ${quote(newUuid())})`,
           ')',
         ].join('\n'),
@@ -548,7 +607,7 @@ function addRoute(
         `\t(size ${formatNumber(via.size)})`,
         `\t(drill ${formatNumber(via.drill)})`,
         `\t(layers ${quote(outer[0] ?? 'F.Cu')} ${quote(outer[1] ?? 'B.Cu')})`,
-        ...(op.net ? [`\t(net ${quote(op.net)})`] : []),
+        ...(op.net ? [`\t${nets.item(op.net)}`] : []),
         `\t(uuid ${quote(newUuid())})`,
         ')',
       ].join('\n'),
@@ -558,6 +617,7 @@ function addRoute(
   const at = topLevelInsertion(text, board)
   return [
     { start: at, end: at, text: nodes.map((node) => `${indentBlock(node, '\t')}\n`).join('') },
+    ...nets.declarations(text),
   ]
 }
 
@@ -567,8 +627,8 @@ function addZone(
   board: KicadBoard,
   op: Extract<BoardEditOp, { op: 'add_zone' }>,
 ): TextEdit[] {
-  requireNamedNets(board)
   requireCopper(board, op.layer)
+  const nets = netWriter(board)
   if (op.outline.length < 3 || op.outline.length > 2000)
     throw new BoardEditError('覆铜区域至少需要三个点')
   const clearance = op.clearance ?? 0.3
@@ -578,7 +638,7 @@ function addZone(
     lines.push(`\t\t\t${pts.slice(index, index + 6).join(' ')}`)
   const node = [
     '(zone',
-    `\t(net ${quote(op.net)})`,
+    ...nets.zone(op.net).map((node) => `\t${node}`),
     `\t(layer ${quote(op.layer)})`,
     `\t(uuid ${quote(newUuid())})`,
     '\t(hatch edge 0.5)',
@@ -599,7 +659,7 @@ function addZone(
     ')',
   ].join('\n')
   const at = topLevelInsertion(text, board)
-  return [{ start: at, end: at, text: `${indentBlock(node, '\t')}\n` }]
+  return [{ start: at, end: at, text: `${indentBlock(node, '\t')}\n` }, ...nets.declarations(text)]
 }
 
 function setZoneFills(
@@ -613,9 +673,33 @@ function setZoneFills(
     const node = byUuid.get(zone.uuid)
     if (!node) continue
     if (!zone.text.startsWith('(zone')) throw new BoardEditError('覆铜填充结果格式不对')
-    edits.push({ start: node.start, end: node.end, text: zone.text })
+    edits.push({ start: node.start, end: node.end, text: zoneInBoardStyle(zone.text, board) })
   }
   return edits
+}
+
+/**
+ * KiCad writes refilled zones in the current format; an older board gets the zone's net back
+ * in its own style (`(net N)` + `(net_name …)`), so the file keeps one format.
+ */
+function zoneInBoardStyle(zoneText: string, board: KicadBoard): string {
+  if (board.namedNets) return zoneText
+  const zone = parseSexpr(zoneText)
+  const net = list(zone, 'net')
+  const name = atom(net, net && net.items.length > 2 ? 2 : 1)
+  if (!net || !name?.quoted) return zoneText
+  const nets = netWriter(board)
+  const [numbered, named] = nets.zone(name.value)
+  const edits: TextEdit[] = [
+    {
+      start: net.start,
+      end: net.end,
+      text: `${numbered}\n${lineIndent(zoneText, net.start)}${named}`,
+    },
+  ]
+  const existing = list(zone, 'net_name')
+  if (existing) edits.push(deletionRange(zoneText, existing))
+  return applyEdits(zoneText, edits)
 }
 
 /**

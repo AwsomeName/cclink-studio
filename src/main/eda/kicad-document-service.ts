@@ -104,6 +104,12 @@ export interface KicadDocumentKicad {
   ): Promise<
     { status: 'ok'; text: string } | { status: 'missing' } | { status: 'failed'; message: string }
   >
+  upgradeBoard?(
+    sourcePath: string,
+    text: string,
+  ): Promise<
+    { status: 'ok'; text: string } | { status: 'missing' } | { status: 'failed'; message: string }
+  >
   exportNetlist?(
     schematicPath: string,
   ): Promise<
@@ -262,6 +268,27 @@ export class KicadDocumentService {
       ? this.edit(document.path, [{ op: 'set_zone_fills', zones }], origin).snapshot
       : this.toSnapshot(document)
     return { snapshot, zones: zones.length }
+  }
+
+  /**
+   * An older board rewritten by KiCad in the current format, as one undoable edit (the file
+   * is written only when the user saves). Never done implicitly.
+   */
+  async upgradeFormat(path: string): Promise<KicadDocumentSnapshot> {
+    const document = this.require(path)
+    if (document.kind !== 'board') throw new KicadDocumentError('只有电路板可以升级格式')
+    if (!this.kicad.upgradeBoard) throw new KicadDocumentError('升级格式需要 KiCad')
+    const revision = document.revision
+    const result = await this.kicad.upgradeBoard(document.path, document.text)
+    if (result.status === 'missing') {
+      throw new KicadDocumentError('KICAD_MISSING: 升级格式由 KiCad 在后台完成，请先安装 KiCad')
+    }
+    if (result.status === 'failed') {
+      throw new KicadDocumentError(`KiCad 升级格式失败：${result.message}`)
+    }
+    this.requireUnchanged(document, revision, '升级格式')
+    if (result.text !== document.text) this.replaceText(document, result.text)
+    return this.toSnapshot(document)
   }
 
   async drc(path: string): Promise<BoardDrcResult> {

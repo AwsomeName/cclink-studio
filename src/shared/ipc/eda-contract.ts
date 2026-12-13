@@ -63,5 +63,6 @@ export const edaIpcContracts = {
   createDocument: pathOnly(edaIpc.createDocument),
   drcBoard: pathOnly(edaIpc.drcBoard),
   fillBoardZones: pathOnly(edaIpc.fillBoardZones),
+  upgradeBoardFormat: pathOnly(edaIpc.upgradeBoardFormat),
   updateBoardFromSchematic: pathOnly(edaIpc.updateBoardFromSchematic),
 } as const

@@ -141,6 +141,8 @@ export interface EdaApiContract {
   drcBoard: (path: string) => Promise<BoardDrcResult>
   /** KiCad fills every copper zone of the open board; the fills come back as one edit. */
   fillBoardZones: (path: string) => Promise<{ snapshot: KicadDocumentSnapshot; zones: number }>
+  /** Rewrites an older board in the current KiCad format (one undoable edit, not saved). */
+  upgradeBoardFormat: (path: string) => Promise<KicadDocumentSnapshot>
   /** Adds missing footprints, updates values and pad nets from the saved schematic. */
   updateBoardFromSchematic: (
     path: string,
@@ -170,6 +172,7 @@ export const edaIpc = {
   ),
   createDocument: defineIpcCall<[string], KicadDocumentSnapshot>('eda:createDocument'),
   drcBoard: defineIpcCall<[string], BoardDrcResult>('eda:drcBoard'),
+  upgradeBoardFormat: defineIpcCall<[string], KicadDocumentSnapshot>('eda:upgradeBoardFormat'),
   fillBoardZones: defineIpcCall<[string], { snapshot: KicadDocumentSnapshot; zones: number }>(
     'eda:fillBoardZones',
   ),

@@ -27,6 +27,7 @@ import { BoardItemView } from './BoardPrimitives'
 import { useBoardRouting, type RouteSettings } from './use-board-routing'
 import { insidePolygon } from '@shared/eda/kicad-pcb-connectivity'
 import { registerKicadSurface } from './kicad-surface'
+import { useToastStore } from '../../components/common/Toast'
 import { useKicadDocument } from './use-kicad-document'
 import './kicad-schematic-editor.css'
 
@@ -199,6 +200,22 @@ export function KicadBoardEditor({
     edit: doc.edit,
     notify: (message) => doc.fail(new Error(message)),
   })
+
+  const showToast = useToastStore((store) => store.show)
+  const [upgrading, setUpgrading] = useState(false)
+  /** Older boards: KiCad rewrites the file in the current format (undoable, saved with ⌘S). */
+  const upgradeFormat = async (): Promise<void> => {
+    if (!snapshot) return
+    setUpgrading(true)
+    try {
+      doc.accept(await eda.upgradeBoardFormat(snapshot.path))
+      showToast('已按 KiCad 10 格式重写，⌘Z 可撤销，⌘S 保存', 'success')
+    } catch (error) {
+      doc.fail(error)
+    } finally {
+      setUpgrading(false)
+    }
+  }
 
   const fillZones = async (): Promise<void> => {
     if (!snapshot) return
@@ -791,6 +808,17 @@ export function KicadBoardEditor({
         >
           {filling ? '填充中…' : '填充覆铜'}
         </button>
+        {!board.namedNets && (
+          <button
+            type="button"
+            onClick={() => void upgradeFormat()}
+            disabled={upgrading}
+            data-testid="board-upgrade-format"
+            title="这块板是 KiCad 9 及更早的格式。Studio 会按原格式写入，也可以让 KiCad 整体改写为 KiCad 10 格式（可撤销，保存后生效）"
+          >
+            {upgrading ? '升级中…' : '升级到 KiCad 10 格式'}
+          </button>
+        )}
         <span className="sch-sep" />
         <button
           type="button"

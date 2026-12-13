@@ -115,6 +115,9 @@ export function registerEdaIpc(
   registerTrustedIpcContract(edaIpcContracts.fillBoardZones, guard, (_event, path) =>
     documents.fillZones(path, 'user').then(withSnapshot),
   )
+  registerTrustedIpcContract(edaIpcContracts.upgradeBoardFormat, guard, (_event, path) =>
+    documents.upgradeFormat(path).then(record),
+  )
   registerTrustedIpcContract(edaIpcContracts.drcBoard, guard, (_event, path) => documents.drc(path))
   registerTrustedIpcContract(edaIpcContracts.updateBoardFromSchematic, guard, (_event, path) =>
     documents.updateBoardFromSchematic(path, 'user').then(withSnapshot),

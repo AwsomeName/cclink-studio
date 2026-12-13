@@ -549,6 +549,30 @@ export class KicadCli {
     })
   }
 
+  /**
+   * The board rewritten in the current KiCad format (`pcb upgrade --force` on a temporary
+   * copy); the user's file is untouched.
+   */
+  async upgradeBoard(
+    sourcePath: string,
+    text: string,
+  ): Promise<
+    { status: 'ok'; text: string } | { status: 'missing' } | { status: 'failed'; message: string }
+  > {
+    const resolved = await this.resolve()
+    if (!resolved || resolved.problem !== null) return { status: 'missing' }
+    const { path: cli } = resolved
+    return this.withStage(sourcePath, async (staged) => {
+      await writeFile(staged, text, 'utf8')
+      try {
+        await this.run(cli, ['pcb', 'upgrade', '--force', staged])
+        return { status: 'ok', text: await readFile(staged, 'utf8') }
+      } catch (error) {
+        return { status: 'failed', message: kicadMessage(error) }
+      }
+    })
+  }
+
   /** KiCad's netlist of the saved schematic at `schematicPath` (whole hierarchy). */
   async exportNetlist(
     schematicPath: string,
