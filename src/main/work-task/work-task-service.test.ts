@@ -133,4 +133,16 @@ describe('WorkTaskService', () => {
     expect(updated.document?.properties.status).toBe('draft')
     expect(tasks.writablePaths(updated, root)).toEqual([updated.path, join(root, '需求说明.md')])
   })
+
+  it('does not overwrite a same-named file that appears while creating', async () => {
+    const save = files.saveTextDocument.bind(files)
+    let taken = ''
+    vi.spyOn(files, 'saveTextDocument').mockImplementationOnce(async (input) => {
+      taken = input.filePath
+      await writeFile(taken, '别人的内容')
+      return save(input)
+    })
+    await expect(create()).rejects.toThrow('同名任务文件')
+    expect(await readFile(taken, 'utf8')).toBe('别人的内容')
+  })
 })
