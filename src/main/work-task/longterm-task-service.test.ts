@@ -198,4 +198,16 @@ describe('LongtermTaskService', () => {
     ])
     expect(text).not.toContain('运行 ffff0000')
   })
+
+  it('does not overwrite a same-named file that appears while creating', async () => {
+    const save = files.saveTextDocument.bind(files)
+    let taken = ''
+    vi.spyOn(files, 'saveTextDocument').mockImplementationOnce(async (input) => {
+      taken = input.filePath
+      await writeFile(taken, '别人的内容')
+      return save(input)
+    })
+    await expect(create(false)).rejects.toThrow('同名任务文件')
+    expect(await readFile(taken, 'utf8')).toBe('别人的内容')
+  })
 })

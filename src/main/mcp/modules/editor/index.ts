@@ -56,7 +56,8 @@ export interface EditorFileAccess extends Partial<
   saveTextDocument(input: {
     filePath: string
     content: string
-    expectedHash?: string
+    /** `null`: the file must not exist yet. */
+    expectedHash?: string | null
   }): Promise<FsSaveTextDocumentResult>
   withAccess?<T>(context: FileAccessContext, operation: () => T): T
 }
@@ -556,11 +557,11 @@ export class EditorToolModule implements ToolModule {
     const result = await this.fileAccess.saveTextDocument({
       filePath,
       content: nextContent,
-      expectedHash: disk?.hash,
+      expectedHash: disk ? disk.hash : null,
     })
     if (result.status === 'conflict') {
       throw new Error(
-        `EDITOR_DISK_CHANGED: ${filePath} 在写入期间被其他程序修改，本次未写入；请重新读取后再试。`,
+        `EDITOR_DISK_CHANGED: ${filePath} 在写入期间被其他程序修改或创建，本次未写入；请重新读取后再试。`,
       )
     }
     return {

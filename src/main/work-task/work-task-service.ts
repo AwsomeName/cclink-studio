@@ -201,9 +201,10 @@ export class WorkTaskService {
     const result = await this.files.saveTextDocument({
       filePath: path,
       content: serializeWorkTask(properties, body),
-      expectedHash: undefined,
+      expectedHash: null,
     })
-    if (result.status !== 'saved') throw new Error('任务文件写入失败')
+    if (result.status !== 'saved')
+      throw new Error('同名任务文件刚被其他程序创建，本次没有覆盖它，请重试')
     return this.read(path, input.root)
   }
 
