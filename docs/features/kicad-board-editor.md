@@ -37,9 +37,23 @@
 
 路由几何及推挤搜索源于 KiCad 10.0.8 的 KiRouter。Copyright (C) 2013–2014 CERN，Copyright The KiCad Developers，原作者 Tomasz Wlostowski，原始许可 GPL-3.0-or-later。Studio 在 `kicad-pns-geometry.ts`、`kicad-pns.ts` 中将绕行凸包、两种绕行方向、线段推挤和过孔关节位移适配到 P2 的间距与网络类规则。上游 `pcbnew/router` 的 C++ 源文件及头文件合计 39,125 行，还包含差分对、蛇形线和 KiCad 工具界面等。Studio 使用自己的文档服务提交改动片段。[上游固定版本源代码](https://gitlab.com/kicad/code/kicad/-/tree/e432beac2668303194ba2040274f9e5efe773fc0/pcbnew/router)
 
+## 差分对与长度匹配（P5）
+
+按 X 后点差分焊盘，或直接按 6 选择差分对工具。在同一封装上按 KiCad 的 P/N、+/− 命名配对，网络名末尾可带数字和下划线。点击拐点，按 V 成对放置贯穿过孔，接到另一封装的同极性焊盘即完成。工具提示随鼠标显示耦合长度、未耦合长度和两线长度差。Backspace 退回上一段，Esc 取消当前差分对，⌘Z 可一次撤销整对。线宽、间距和过孔参数来自网络类，按层的差分调谐配置和自定义规则可以覆盖线宽、线间距。
+
+打开“长度”查看网络组，点网络行定位到铜线。表内单位为 mm，越界值标红。悬停可看走线、过孔和焊盘封装内长度。选中未锁定的直线段按 T，移动鼠标拉出 45° 蛇形线，预览到目标即封顶，点击落位。可在表内给某个网络输入临时目标，清空即恢复工程约束。工程文件里的毫米范围取自匹配的 `.kicad_dru` 的 `length` 规则，可按网络类匹配。KiCad 10 的网络类引用 `tuning_profiles`，其中的阻抗值以欧姆计，逐层的线宽、差分间距和传播延时各有独立字段。[KiCad 调谐配置格式](https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/project/tuning_profiles.cpp)
+
+Agent 可用 `board_read(lengths: true)` 读取长度及线段 UUID，`board_edit` 的 `route_diff_pair` 和 `tune_length` 与鼠标使用相同几何、文档服务和撤销历史。调长度保留原线段的两个端点，现有圆弧计入长度；直接拉蛇形线仅接受直线段。交互几何适配自 KiCad 10.0.8 的 KiRouter，Copyright (C) 2013–2014 CERN，Copyright The KiCad Developers，原始许可 GPL-3.0-or-later。[差分对](https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/router/pns_diff_pair.cpp) · [蛇形线](https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/router/pns_meander.cpp)
+
+### 真人复验
+
+1. 复制 `scripts/fixtures/kicad-tuning` 文件夹，在 Studio 打开副本的 `usb-ddr.kicad_pcb`。按 6，点左侧 USB1 的正端（10, 10），移到（32, 10.5）按 V，再点底层 USB2 的正端（55, 10）。两条 USB 线连通，⌘Z 一次撤销两条线和两个过孔，再重做。
+2. 退出布线，选中 DQ0 的水平线段，按 T 后在走线旁向下移动鼠标。实时长度在 38.500 mm 停止增长；点击落位。在“长度”面板点 DQ0 可定位到铜线。按 ⌘S，查看 KiCad 的 DRC 结果。
+3. 同样操作已由 `scripts/kicad-p5-smoke.mjs` 驱动真实 Electron 验收。KiCad 10.0.8 报告断线、短路、间距、差分对和长度违规均为 0。独立对照还将 USB 长度限制夹在 Studio 结果上下 0.002 mm，再分别偏移 −0.05 和 +0.05 mm，两次都由 KiCad 对两根 USB 线报错。关闭计算过孔高度，两端各 0.3 mm 的封装内长度仍保留，两根 USB 线各减少 1.580 mm。该自制示例另有 4 条未配置示例封装库的警告、1 条背面丝印未镜像的警告。
+
 ## 还不能做
 
-差分对、长度匹配（P5）；自动布线（P6）；覆铜挖空（覆铜内部开孔，目前用禁布区代替）；对照 KiCad 出图（KiCad 的电路板 SVG 只裁出板子区域，坐标无法与 Studio 画布对齐）。分期见 [kicad-pro-editing-2026-12-13](../design/kicad-pro-editing-2026-12-13/product-logic.md)。
+自动布线（P6）；覆铜挖空（覆铜内部开孔，目前用禁布区代替）；对照 KiCad 出图（KiCad 的电路板 SVG 只裁出板子区域，坐标无法与 Studio 画布对齐）。分期见 [kicad-pro-editing-2026-12-13](../design/kicad-pro-editing-2026-12-13/product-logic.md)。
 
 ## 实现
 

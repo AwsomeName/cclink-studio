@@ -195,8 +195,8 @@ function setXY(node: SList | undefined, point: Point): TextEdit[] {
   const y = atom(node, 2)
   if (!x || !y) throw new BoardEditError('走线结构异常')
   return [
-    { start: x.start, end: x.end, text: formatNumber(point.x) },
-    { start: y.start, end: y.end, text: formatNumber(point.y) },
+    { start: x.start, end: x.end, text: copperCoordinate(point.x) },
+    { start: y.start, end: y.end, text: copperCoordinate(point.y) },
   ]
 }
 
@@ -271,8 +271,8 @@ function setAt(text: string, at: SList, point: Point, angle?: number): TextEdit[
   const edits: TextEdit[] = []
   const x = atom(at, 1)
   const y = atom(at, 2)
-  if (x) edits.push({ start: x.start, end: x.end, text: formatNumber(point.x) })
-  if (y) edits.push({ start: y.start, end: y.end, text: formatNumber(point.y) })
+  if (x) edits.push({ start: x.start, end: x.end, text: copperCoordinate(point.x) })
+  if (y) edits.push({ start: y.start, end: y.end, text: copperCoordinate(point.y) })
   if (angle !== undefined) edits.push(...setAngle(at, angle))
   return edits
 }
@@ -744,7 +744,9 @@ function requireCopper(board: KicadBoard, layer: string): void {
   }
 }
 
-const xy = (point: Point): string => `${formatNumber(point.x)} ${formatNumber(point.y)}`
+// KiCad stores board coordinates in integer nanometres.
+const copperCoordinate = (mm: number) => String(Math.round(mm * 1e6) / 1e6)
+const xy = (point: Point): string => `${copperCoordinate(point.x)} ${copperCoordinate(point.y)}`
 
 /** Tracks as KiCad writes them: one `(segment …)` per straight piece, vias through all copper. */
 function addRoute(
@@ -947,8 +949,8 @@ function setPoint(node: SList | undefined, point: Point): TextEdit[] {
   const y = atom(node, 2)
   if (!x || !y) throw new BoardEditError('形状结构异常')
   return [
-    { start: x.start, end: x.end, text: formatNumber(point.x) },
-    { start: y.start, end: y.end, text: formatNumber(point.y) },
+    { start: x.start, end: x.end, text: copperCoordinate(point.x) },
+    { start: y.start, end: y.end, text: copperCoordinate(point.y) },
   ]
 }
 

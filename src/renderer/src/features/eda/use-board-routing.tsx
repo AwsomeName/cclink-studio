@@ -7,6 +7,7 @@
  * (KiCad's rules), the segment under the cursor turns red when it breaks a clearance and says
  * which rule, and such segments and vias are refused unless "allow violations" is on.
  */
+import { usePairRouting } from './use-pair-routing'
 import { useCallback, useMemo, useState } from 'react'
 import type { KicadRequestOp } from '@shared/ipc/eda'
 import { PnsRouter, emptyCopper, posture, type RoutingMode } from '@shared/eda/kicad-pns'
@@ -96,6 +97,8 @@ export function useBoardRouting({
     () => (board && rules && index ? new PnsRouter(board, rules, index) : null),
     [board, rules, index],
   )
+  const pair = usePairRouting(board, rules, router, pads, settings.mode, edit, notify)
+  const [pairOnly, setPairOnly] = useState(false)
   const plan = useCallback(
     (current: Route, at: Point) => {
       const run = current.runs.at(-1)!
@@ -215,14 +218,20 @@ export function useBoardRouting({
     [edit, router, board, notify, allowViolations],
   )
 
-  const start = useCallback(() => {
-    setActive(true)
-    setRoute(null)
-  }, [])
+  const start = useCallback(
+    (onlyPair = false) => {
+      setPairOnly(onlyPair)
+      pair.stop()
+      setActive(true)
+      setRoute(null)
+    },
+    [pair],
+  )
   const stop = useCallback(() => {
+    pair.stop()
     setActive(false)
     void finish(route)
-  }, [finish, route])
+  }, [finish, route, pair])
 
   /** Returns true when the click was used. */
   const onPointerDown = useCallback(
@@ -237,6 +246,7 @@ export function useBoardRouting({
         notify('电路板已变化，请重新开始布线')
         return true
       }
+      if (pair.active) return pair.click(raw, double)
       const { at, anchor } = snap(raw)
       if (!route) {
         const under =
@@ -265,6 +275,11 @@ export function useBoardRouting({
           under.layers.includes(settings.layer) || under.layers.includes('*')
             ? settings.layer
             : (padLayers[0] ?? under.layers[0] ?? settings.layer)
+        if (under.pad && pair.begin(under.pad, layer)) return true
+        if (pairOnly) {
+          notify('请选择差分对焊盘')
+          return true
+        }
         setRoute({
           source: board,
           changes: emptyCopper(),
@@ -322,20 +337,24 @@ export function useBoardRouting({
       route,
       rules,
       settings,
+      pair,
+      pairOnly,
       snap,
     ],
   )
 
   const onPointerMove = useCallback(
     (raw: Point) => {
-      if (active) setCursor(snap(raw).at)
+      if (pair.active) pair.move(raw)
+      else if (active) setCursor(snap(raw).at)
     },
-    [active, snap],
+    [active, snap, pair],
   )
 
   const onKey = useCallback(
     (key: string): boolean => {
       if (!active) return false
+      if (pair.key(key)) return true
       if (key === 'Escape') {
         if (route) void finish(route)
         else setActive(false)
@@ -369,7 +388,7 @@ export function useBoardRouting({
       }
       return false
     },
-    [active, allowViolations, finish, router, notify, route],
+    [active, allowViolations, finish, router, notify, route, pair],
   )
 
   /** Conflicts of the segment(s) to the cursor, shown while moving. */
@@ -465,9 +484,9 @@ export function useBoardRouting({
     onPointerDown,
     onPointerMove,
     onKey,
-    overlay,
-    hint,
-    routing: route !== null,
+    overlay: pair.active ? pair.overlay : overlay,
+    hint: pair.hint ?? hint,
+    routing: route !== null || pair.active,
     /** Conflicts of the segment to the cursor (for tests and the status line). */
     conflicts: pending,
   }

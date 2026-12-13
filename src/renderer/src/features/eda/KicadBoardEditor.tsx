@@ -34,6 +34,7 @@ import { wheelZoomFactor } from '../../components/workbench/altium-zoom'
 import { PnsRouter } from '@shared/eda/kicad-pns'
 import { BoardCanvas } from './BoardCanvas'
 import { BoardItemView } from './BoardPrimitives'
+import { useBoardLength } from './use-board-length'
 import { useBoardRouting, type RouteSettings } from './use-board-routing'
 import { useBoardShapes, type ShapeTool } from './use-board-shapes'
 import { graphicDistance, outlineGaps } from '@shared/eda/kicad-pcb-shapes'
@@ -255,6 +256,9 @@ export function KicadBoardEditor({
     notify: (message) => doc.fail(new Error(message)),
   })
 
+  const length = useBoardLength(filePath, model?.board ?? null, rules, doc.edit, (s) =>
+    doc.fail(new Error(s)),
+  )
   const [trackDrag, setTrackDrag] = useState<{
     uuid: string
     source: KicadBoard
@@ -339,6 +343,8 @@ export function KicadBoardEditor({
   })
   /** Starts a drawing tool (and leaves routing). */
   const draw = (tool: ShapeTool): void => {
+    length.cancel()
+    setTrackDrag(null)
     if (routing.active) routing.stop()
     setZoneForm((form) => ({ ...form, open: false }))
     setOutlineForm((form) => ({ ...form, open: false }))
@@ -741,6 +747,7 @@ export function KicadBoardEditor({
       return
     }
     if (event.button !== 0) return
+    if (length.drop(toBoard(event.clientX, event.clientY))) return
     if (trackDrag) {
       const drop = dragRouter?.dragSegment(
         trackDrag.uuid,
@@ -793,6 +800,10 @@ export function KicadBoardEditor({
   const onPointerMove = (event: React.PointerEvent): void => {
     if (trackDrag) {
       setTrackDrag({ ...trackDrag, cursor: toBoard(event.clientX, event.clientY) })
+      return
+    }
+    if (length.active) {
+      length.move(toBoard(event.clientX, event.clientY))
       return
     }
     routing.onPointerMove(toBoard(event.clientX, event.clientY))
@@ -892,6 +903,18 @@ export function KicadBoardEditor({
     setDrag(null)
   }
 
+  function startRouting(onlyPair = false) {
+    shapes.cancel()
+    length.cancel()
+    setTrackDrag(null)
+    routing.start(onlyPair)
+  }
+  function startTuning() {
+    shapes.cancel()
+    routing.stop()
+    setTrackDrag(null)
+    length.start(model?.board.tracks.find((t) => selection.includes(t.uuid)))
+  }
   const onKeyDown = (event: React.KeyboardEvent): void => {
     if ((event.target as HTMLElement).closest('input, textarea, select')) return
     const mod = event.metaKey || event.ctrlKey
@@ -901,6 +924,11 @@ export function KicadBoardEditor({
       return
     }
     if (mod) return
+    if (length.active && event.key === 'Escape') {
+      length.cancel()
+      event.preventDefault()
+      return
+    }
     if (trackDrag && event.key === 'Escape') {
       event.preventDefault()
       setTrackDrag(null)
@@ -911,10 +939,18 @@ export function KicadBoardEditor({
       return
     }
     switch (event.key) {
+      case '6':
+        startRouting(true)
+        break
+      case 'T':
+      case 't':
+        startTuning()
+        break
       case 'd':
       case 'D': {
         const track = model?.board.tracks.find((t) => selection.includes(t.uuid))
         if (track && model && rules) {
+          length.cancel()
           routing.stop()
           shapes.cancel()
           setTrackDrag({
@@ -927,8 +963,7 @@ export function KicadBoardEditor({
       }
       case 'x':
       case 'X':
-        shapes.cancel()
-        routing.start()
+        startRouting()
         break
       case 'r':
       case 'R':
@@ -1034,13 +1069,26 @@ export function KicadBoardEditor({
           type="button"
           className={routing.active ? 'on' : ''}
           onClick={() => {
-            shapes.cancel()
             if (routing.active) routing.stop()
-            else routing.start()
+            else startRouting()
           }}
           title="布线（X）：从焊盘开始，V 打过孔换层"
         >
           ╱ 布线 <kbd>X</kbd>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            startRouting(true)
+          }}
+        >
+          差分对 <kbd>6</kbd>
+        </button>
+        <button type="button" onClick={startTuning}>
+          调长度 <kbd>T</kbd>
+        </button>
+        <button type="button" onClick={length.toggle}>
+          长度
         </button>
         <select
           className="pcb-select"
@@ -1541,6 +1589,7 @@ export function KicadBoardEditor({
               />
             ))}
             {routing.overlay}
+            {length.overlay}
             {shapes.overlay}
             {gaps.map((point, index) => (
               <circle
@@ -1592,9 +1641,9 @@ export function KicadBoardEditor({
                 : '当前不可落位 · 移动鼠标或按 Esc 取消'}
             </div>
           )}
-          {(shapes.hint ?? routing.hint) && (
+          {(length.hint ?? shapes.hint ?? routing.hint) && (
             <div className="sch-tool-hint" data-testid="board-tool-hint">
-              {shapes.hint ?? routing.hint}
+              {length.hint ?? shapes.hint ?? routing.hint}
             </div>
           )}
           {!routing.hint && !shapes.hint && !boardBounds(board) && (
@@ -1603,6 +1652,11 @@ export function KicadBoardEditor({
         </div>
 
         <aside className="sch-inspector">
+          {length.panel((at, net) => {
+            centerOn(at)
+            const track = model?.board.tracks.find((t) => t.net === net)
+            if (track) setSelection([track.uuid])
+          })}
           {selected ? (
             <>
               <h4>

@@ -739,3 +739,21 @@
   gap: 8px;
   justify-content: space-between;
 }
+
+.pcb-length-table {
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.pcb-length-table input {
+  width: 5em;
+  color: inherit;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+}
+.pcb-length-locate {
+  color: inherit;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}

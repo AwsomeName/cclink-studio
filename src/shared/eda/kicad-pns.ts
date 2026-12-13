@@ -271,6 +271,53 @@ export class PnsRouter {
     return branch
   }
 
+  /** Validate a multi-net proposal in its final speculative world, including
+   * the plated holes and copper of every newly placed via on each layer. */
+  checkCoupled(
+    lines: RoutingLine[],
+    vias: Array<{ net: string; at: Point; size: number; drill: number }>,
+    changes: CopperChanges,
+  ): Violation | null {
+    const copper = this.world(changes, lines)
+    const added = new ClearanceIndex(
+      {
+        ...this.board,
+        footprints: [],
+        zones: [],
+        graphics: [],
+        tracks: [],
+        vias: vias.map((v, i) => ({
+          ...v,
+          uuid: '@pair-via' + i,
+          layers: [this.layers[0], this.layers.at(-1)!],
+          node: this.board.root,
+        })),
+      },
+      this.rules,
+    )
+    for (const line of lines) {
+      for (let i = 1; i < line.points.length; i++) {
+        const piece = trackCopper(line, i)
+        const hit = copper(piece)[0]?.problem ?? added.check(piece)[0]
+        if (hit) return hit
+      }
+    }
+    for (const [i, v] of vias.entries()) {
+      const piece: NewCopper = {
+        type: 'via',
+        net: v.net,
+        layers: this.layers,
+        a: v.at,
+        b: v.at,
+        radius: v.size / 2,
+        drill: v.drill / 2,
+      }
+      const hit = copper(piece)[0]?.problem ?? added.check(piece, new Set(['@pair-via' + i]))[0]
+      if (hit) return hit
+    }
+    return null
+  }
+
   checkVia(
     net: string,
     at: Point,

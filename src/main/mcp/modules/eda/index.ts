@@ -15,6 +15,14 @@ import {
 } from '../../../../shared/eda/kicad-pcb'
 import { computeBoardConnectivity } from '../../../../shared/eda/kicad-pcb-connectivity'
 import type { BoardEditOp } from '../../../../shared/eda/kicad-pcb-edit'
+import {
+  planPair,
+  resolvePairStart,
+  meander,
+  type PairLeg,
+} from '../../../../shared/eda/kicad-pns-tuning'
+import { parseBoardRules, type BoardRules } from '../../../../shared/eda/kicad-rules'
+import { measureLengths } from '../../../../shared/eda/kicad-length'
 import { footprintToBoard } from '../../../../shared/eda/kicad-pcb-geometry'
 import { unescapeKicad } from '../../../../shared/eda/kicad-schematic-render'
 import type { SchematicEditOp } from '../../../../shared/eda/kicad-schematic-edit'
@@ -161,6 +169,10 @@ const EDA_TOOL_DEFINITIONS: ToolDefinition[] = [
     inputSchema: {
       type: 'object',
       properties: {
+        lengths: {
+          type: 'boolean',
+          description: '包含各网络走线、过孔、封装内长度、目标和规则来源，以及可调走线的 uuid。',
+        },
         filePath: { type: 'string', description: '.kicad_pcb 的绝对路径，必须在当前项目内。' },
       },
       required: ['filePath'],
@@ -170,7 +182,7 @@ const EDA_TOOL_DEFINITIONS: ToolDefinition[] = [
   {
     name: 'board_edit',
     description:
-      '修改 KiCad 电路板：移动封装（move，dx/dy 毫米，或 x/y 给出目标位置）、旋转 90°（rotate）、换面（flip）、改位号或值（set_field）、删除（delete：封装用 ref，走线/过孔/覆铜用 uuid）、加矩形板框（add_outline，x/y 左上角，width/height 毫米）、布线（route：net、width（默认 0.25）、segments 按层给点、vias 给过孔点；端点放在焊盘中心，焊盘坐标来自 board_read）、铺铜（add_zone：net、layer，outline 省略则整块板框）。铺铜后用 board_fill_zones 让 KiCad 计算填充。改动进入 Studio 中打开的同一块电路板并高亮，供用户审阅；不会写盘，由用户按 ⌘S 保存（保存后 KiCad 跑 DRC 检查间距与连通）。',
+      '修改 KiCad 电路板：移动封装（move，dx/dy 毫米，或 x/y 给出目标位置）、旋转 90°（rotate）、换面（flip）、改位号或值（set_field）、删除（delete：封装用 ref，走线/过孔/覆铜用 uuid）、加矩形板框（add_outline，x/y 左上角，width/height 毫米）、布线（route：net、width（默认 0.25）、segments 按层给点、vias 给过孔点；端点放在焊盘中心，焊盘坐标来自 board_read）、差分对（route_diff_pair：net、layer、start、legs），调长度（tune_length：uuid、x、y、可选 target），铺铜（add_zone：net、layer，outline 省略则整块板框）。铺铜后用 board_fill_zones 让 KiCad 计算填充。改动进入 Studio 中打开的同一块电路板并高亮，供用户审阅；不会写盘，由用户按 ⌘S 保存（保存后 KiCad 跑 DRC 检查间距与连通）。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -189,12 +201,38 @@ const EDA_TOOL_DEFINITIONS: ToolDefinition[] = [
                   'set_field',
                   'delete',
                   'add_outline',
+                  'route_diff_pair',
+                  'tune_length',
                   'route',
                   'add_zone',
                 ],
               },
               net: { type: 'string', description: 'route / add_zone：网络名（来自 board_read）。' },
               layer: { type: 'string', description: 'add_zone：铜层，如 B.Cu。' },
+              start: {
+                type: 'array',
+                items: { type: 'number' },
+                description: 'route_diff_pair：首个焊盘中心 [x,y]',
+              },
+              legs: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    end: { type: 'array', items: { type: 'number' } },
+                    via: { type: 'boolean' },
+                    pad: { type: 'boolean' },
+                  },
+                  required: ['end'],
+                },
+                description:
+                  'route_diff_pair：end 为中心线拐点，via 成对换层，pad 为 true 时 end 为终点焊盘中心',
+              },
+              target: {
+                type: 'number',
+                description:
+                  'tune_length：临时目标 mm，省略使用工程长度约束。x/y 给出蛇形线拖动位置，uuid 指定走线。',
+              },
               segments: {
                 type: 'array',
                 description:
@@ -404,11 +442,35 @@ export class EdaToolModule implements ToolModule {
       }
       case 'board_read': {
         const snapshot = await this.documents.attach(filePath, access)
+        if (params.lengths === true) {
+          const source = await this.documents.rulesSource(snapshot.path, access)
+          const board = this.documents.board(snapshot.path)
+          return {
+            ...describeBoard(board, this.documents.snapshot(snapshot.path).dirty),
+            lengths: [
+              ...measureLengths(board, parseBoardRules(source.project, source.dru)).values(),
+            ],
+            tracks: board.tracks.map((t) => ({
+              uuid: t.uuid,
+              net: t.net,
+              layer: t.layer,
+              start: t.start,
+              end: t.end,
+            })),
+          }
+        }
         return describeBoard(this.documents.board(snapshot.path), snapshot.dirty)
       }
       case 'board_edit': {
         const snapshot = await this.documents.attach(filePath, access)
-        const ops = translateBoardEdits(this.documents.board(snapshot.path), params.edits)
+        const source = await this.documents.rulesSource(snapshot.path, access)
+        if (this.documents.snapshot(snapshot.path).revision !== snapshot.revision)
+          throw new Error('电路板已变化，请重新读取')
+        const ops = translateBoardEdits(
+          this.documents.board(snapshot.path),
+          params.edits,
+          parseBoardRules(source.project, source.dru),
+        )
         const outcome = this.documents.edit(snapshot.path, ops, 'agent')
         this.requestOpen(snapshot.path)
         return {
@@ -684,7 +746,7 @@ export function translateEdits(
   return ops
 }
 
-function describeBoard(board: KicadBoard, unsaved: boolean): unknown {
+function describeBoard(board: KicadBoard, unsaved: boolean) {
   const connectivity = computeBoardConnectivity(board)
   return {
     unsaved,
@@ -736,7 +798,11 @@ function footprintExtent(footprint: PcbFootprint): { width: number; height: numb
   }
 }
 
-export function translateBoardEdits(source: string | KicadBoard, raw: unknown): BoardEditOp[] {
+export function translateBoardEdits(
+  source: string | KicadBoard,
+  raw: unknown,
+  rules: BoardRules = parseBoardRules(null, null),
+): BoardEditOp[] {
   if (!Array.isArray(raw) || raw.length === 0) throw new Error('edits 不能为空')
   if (raw.length > 200) throw new Error('一次最多 200 条修改')
   const board = typeof source === 'string' ? parseKicadBoard(source) : source
@@ -765,7 +831,7 @@ export function translateBoardEdits(source: string | KicadBoard, raw: unknown): 
       throw new Error(`${name} 必须是 mm 数值`)
     return parsed
   }
-  return raw.map((value): BoardEditOp => {
+  return raw.flatMap((value): BoardEditOp | BoardEditOp[] => {
     if (typeof value !== 'object' || value === null) throw new Error('每条修改必须是对象')
     const edit = value as Record<string, unknown>
     switch (edit.op) {
@@ -807,6 +873,45 @@ export function translateBoardEdits(source: string | KicadBoard, raw: unknown): 
           return { op: 'delete_board_items', uuids: [edit.uuid] }
         }
         return { op: 'delete_board_items', uuids: [target(edit).uuid] }
+      }
+      case 'route_diff_pair': {
+        if (raw.length !== 1) throw new Error('差分对使用当前铜几何，请单独提交该编辑')
+        const point = (v: unknown) => {
+          if (!Array.isArray(v) || v.length !== 2) throw new Error('需要 [x,y]')
+          return { x: number(v[0], 'x'), y: number(v[1], 'y') }
+        }
+        const net = knownNet(edit.net)
+        let layer = String(edit.layer ?? 'F.Cu')
+        const start = resolvePairStart(board, net, point(edit.start), layer)
+        if (!Array.isArray(edit.legs) || !edit.legs.length || edit.legs.length > 100)
+          throw new Error('legs 需要 1–100 个拐点')
+        const legs: PairLeg[] = edit.legs.map((rawLeg) => {
+          if (!rawLeg || typeof rawLeg !== 'object') throw new Error('拐点格式错误')
+          const end = point(rawLeg.end)
+          const leg = {
+            end,
+            layer,
+            via: rawLeg.via === true,
+            port: rawLeg.pad === true ? resolvePairStart(board, net, end, layer) : undefined,
+          }
+          if (leg.via) layer = layer === 'F.Cu' ? 'B.Cu' : 'F.Cu'
+          return leg
+        })
+        return planPair(board, rules, { net, start, legs }).ops
+      }
+      case 'tune_length': {
+        if (raw.length !== 1) throw new Error('调长度使用当前网络长度，请单独提交该编辑')
+        const track = board.tracks.find((t) => t.uuid === edit.uuid)
+        const row = track && measureLengths(board, rules).get(track.net)
+        if (!track || !row) throw new Error('请选择有网络的走线')
+        return meander(
+          board,
+          rules,
+          track,
+          { x: number(edit.x, 'x'), y: number(edit.y, 'y') },
+          row.total,
+          edit.target === undefined ? row.target : number(edit.target, 'target'),
+        ).op
       }
       case 'route': {
         const net = knownNet(edit.net)
