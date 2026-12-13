@@ -564,9 +564,9 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
     editPlan: (
       id: string,
       revision: number,
-      pendingId: string | null,
+      planEditStamp: string,
       edit: import('../shared/owner/desk-revision').BoardEdit,
-    ) => invokeIpcContract(ownerDirectoryIpc.editPlan, id, revision, pendingId, edit),
+    ) => invokeIpcContract(ownerDirectoryIpc.editPlan, id, revision, planEditStamp, edit),
     decideDeskRevision: (id: string, proposal: string, revision: number, accept: boolean) =>
       invokeIpcContract(ownerDirectoryIpc.decideDeskRevision, id, proposal, revision, accept),
     amend: (id: string, revision: number) =>

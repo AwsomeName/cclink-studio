@@ -953,7 +953,7 @@ it('persists board edits without starting and adopts only the displayed revision
   affair.research!.plan = { scope: '芯片', output: '报告', repos: ['test/test'] }
   affair.research!.phase = 'ready'
   const a = await service.save({ ...affair, ownerId }, 0)
-  const edited = await service.editPlan(a.id, a.directory!.revision, null, {
+  const edited = await service.editPlan(a.id, a.directory!.revision, a.directory!.planEditStamp!, {
     outcomes: [{ text: '引文', required: true }],
     webLimit: 6,
   })
@@ -964,10 +964,14 @@ it('persists board edits without starting and adopts only the displayed revision
   await service.confirm(a.id, edited.directory!.revision)
   const paused = await service.setPaused(a.id, '用户暂停')
   const rev = paused.directory!.revision
-  const pending = await service.editPlan(a.id, rev, null, { webLimit: 3 })
+  const pending = await service.editPlan(a.id, rev, paused.directory!.planEditStamp!, {
+    webLimit: 3,
+  })
   expect(pending.research?.plan?.web?.limit).toBe(6)
-  await expect(service.editPlan(a.id, rev, null, { webLimit: 2 })).rejects.toThrow('版本')
-  const updated = await service.editPlan(a.id, rev, pending.directory!.deskRevision!.id, {
+  await expect(
+    service.editPlan(a.id, rev, paused.directory!.planEditStamp!, { webLimit: 2 }),
+  ).rejects.toThrow('版本')
+  const updated = await service.editPlan(a.id, rev, pending.directory!.planEditStamp!, {
     outcomes: [],
   })
   const id = updated.directory!.deskRevision!.id
@@ -977,4 +981,45 @@ it('persists board edits without starting and adopts only the displayed revision
   const accepted = await store().decideDeskRevision(a.id, id, rev, true)
   expect(accepted.research?.plan).toMatchObject({ web: { limit: 3 }, outcomes: [] })
   expect(accepted.paused?.reason).toBe('用户暂停')
+})
+
+it('rebases board edits over progress receipts on either side of pausing, but rejects changed plans', async () => {
+  const { dir, affair } = await setup()
+  const store = new AffairDirectoryService(
+    join(dir, 'index'),
+    async () => dir,
+    undefined,
+    async () => ({ kind: 'personal' }),
+  )
+  affair.research!.plan = { scope: '芯片', output: '报告', repos: ['test/test'] }
+  affair.research!.phase = 'ready'
+  const a = await store.save({ ...affair, ownerId: randomUUID() }, 0)
+  const edit = (base: typeof a, webLimit: number) =>
+    store.editPlan(a.id, base.directory!.revision, base.directory!.planEditStamp!, { webLimit })
+  const changed = await edit(a, 4)
+  await expect(edit(a, 3)).rejects.toThrow('版本已变化')
+  expect((await store.read(a.id)).research!.plan!.web!.limit).toBe(4)
+
+  const running = await store.confirm(a.id, changed.directory!.revision)
+  await store.note(a.id, '开始读取')
+  await expect(edit(running, 3)).rejects.toBeInstanceOf(DeskRevisionNeedsPause)
+  const paused = await store.setPaused(
+    a.id,
+    '看板修改方案',
+    new DeskRevisionNeedsPause(running).expected,
+    {
+      revision: running.directory!.revision,
+      stamp: running.directory!.planEditStamp!,
+    },
+  )
+  const latest = await store.note(a.id, '读取已结束')
+  await expect(edit(running, 3)).rejects.toThrow('版本已变化')
+  const staged = await edit(paused, 3)
+  expect(latest.directory!.revision).toBeGreaterThan(paused.directory!.revision)
+  expect(staged.directory!.deskRevision).toMatchObject({
+    revision: latest.directory!.revision,
+    changes: { board: { webLimit: 3 } },
+  })
+  expect(staged.research!.log).toContain('读取已结束')
+  await expect(edit(paused, 2)).rejects.toThrow('版本已变化')
 })

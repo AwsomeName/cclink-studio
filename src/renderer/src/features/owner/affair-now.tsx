@@ -145,7 +145,9 @@ export function AffairPage({ a, children }: { a: Affair; children: ReactNode }) 
                 ? '打开右栏 →'
                 : a.ownerId && currentDesk !== 'owner-desk-' + a.ownerId
                   ? '在「' + p.ownerName + '」面板处理 · 切换 →'
-                  : '去右栏确认 →'}
+                  : ['confirm', 'acceptDesk', 'acceptRevision'].includes(p.primaryAction.kind)
+                    ? '去右栏确认 →'
+                    : '去右栏处理 →'}
             </a>
           )}
           {!!a.research &&

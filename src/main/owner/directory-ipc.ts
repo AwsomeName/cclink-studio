@@ -60,18 +60,18 @@ export function registerOwnerDirectories(
   registerTrustedIpcContract(
     ownerDirectoryIpc.editPlan,
     guard,
-    async (_e, id, revision, pendingId, edit) => {
+    async (_e, id, revision, stamp, edit) => {
       try {
-        return await keep(service.editPlan(id, revision, pendingId, edit))
+        return await keep(service.editPlan(id, revision, stamp, edit))
       } catch (error) {
         if (!(error instanceof DeskRevisionNeedsPause)) throw error
-        const paused = await keep(service.setPaused(id, '看板修改方案', error.expected, revision))
+        const paused = await keep(
+          service.setPaused(id, '看板修改方案', error.expected, { revision, stamp }),
+        )
         if (paused.directory?.error) throw Error(paused.directory.error)
         await stopRuns(id)
-        const settled = await service.read(id)
-        if (!settled.paused || settled.paused.at !== paused.paused?.at || !error.matches(settled))
-          throw Error('暂停期间方案已变化，请重新读取')
-        return keep(service.editPlan(id, settled.directory!.revision, pendingId, edit))
+        const directory = paused.directory!
+        return keep(service.editPlan(id, directory.revision, directory.planEditStamp!, edit))
       }
     },
   )

@@ -1,7 +1,7 @@
 import type { AffairPresentation } from '@shared/owner/affair-presentation'
 import { PendingRegion } from './pending-region'
 import { sameHome } from '@shared/owner/affair'
-import type { ReactElement } from 'react'
+import { useState, type ReactElement } from 'react'
 import { flowSteps } from './affair-flow'
 import { affairSteps } from './affair-plan'
 import type { Affair } from './affair'
@@ -114,7 +114,7 @@ function useDeskClaim(): ((standard: ReactElement) => ReactElement) | null {
                 <div className="own-desk-who">
                   <b>{p.name}</b>
                   <small>
-                    <BotRuntimeBadge profile={p} /> · 所在项目：
+                    <BotRuntimeBadge profile={p} activityOnly /> · 所在项目：
                     {homeLabel(p.workspaceHome)}
                   </small>
                 </div>
@@ -224,7 +224,6 @@ function DeskAsks({ p, orphan }: { p: OwnerProfile; orphan?: Affair }) {
               data-desk-ask={a.id}
               {...selection.row(a.id)}
             >
-              {selection.checkbox(a)}
               <button className="own-desk-ask-title" onClick={() => openAffair(a)()}>
                 {affairTitle(a)} ↗
               </button>
@@ -241,11 +240,7 @@ function DeskAsks({ p, orphan }: { p: OwnerProfile; orphan?: Affair }) {
                       <p>
                         {view.stepSummary} · {view.summary}
                       </p>
-                      <ul>
-                        {view.evidence.map((line, i) => (
-                          <li key={i}>{line}</li>
-                        ))}
-                      </ul>
+                      <EvidenceList key={view.primaryAction.kind} lines={view.evidence} />
                     </>
                   )}
                   <QuickActions actions={ask.actions} />
@@ -269,20 +264,45 @@ function DeskAsks({ p, orphan }: { p: OwnerProfile; orphan?: Affair }) {
   )
 }
 
+function EvidenceList({ lines }: { lines: string[] }) {
+  const [expanded, setExpanded] = useState(false)
+  const previewCount = 4
+  return (
+    <>
+      <ul>
+        {(expanded ? lines : lines.slice(0, previewCount)).map((line, i) => (
+          <li key={i}>{line}</li>
+        ))}
+      </ul>
+      {lines.length > previewCount && (
+        <button
+          className="own-link"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? '收起' : '展开全部（' + lines.length + ' 项）'}
+        </button>
+      )}
+    </>
+  )
+}
+
 function PlanReview({ a, plan }: { a: Affair; plan: AffairPresentation['plan'] }) {
   if (!plan) return null
   const steps = flowSteps(a, affairSteps(a, { active: false }))
+  const outcomes = plan.outcomes ?? []
   return (
     <>
       <h4>确认方案</h4>
-      <ul>
-        {(plan.outcomes ?? []).map((o, i) => (
+      {outcomes.length > 6 && <small>验收清单共 {outcomes.length} 项，可滚动查看</small>}
+      <ul className={outcomes.length > 6 ? 'own-plan-scroll' : undefined}>
+        {outcomes.map((o, i) => (
           <li key={i}>
             {o.required ? '必需' : '可选'} · {o.text}
           </li>
         ))}
       </ul>
-      {!plan.outcomes?.length && <p>验收清单为空 · 产出：{plan.output}</p>}
+      {!outcomes.length && <p>验收清单为空 · 产出：{plan.output}</p>}
       <dl>
         <dt>读</dt>
         <dd>

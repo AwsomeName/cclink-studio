@@ -62,6 +62,8 @@ describe('通讯录 and 交办', () => {
     const paused = base({ paused: { at: 1, reason: '你暂停了' }, confirmed: false })
     const s = stateFor(owner, [working, waiting, paused], new Set([working.id]), false, 0)
     expect(s.red).toBe(1)
+    expect(s.activity.label).toBe('忙碌中')
+    expect(stateFor(owner, [waiting], new Set(), false, 0).activity.label).toBe('空闲')
     expect(s.waiting?.id).toBe(waiting.id)
     expect(s.gray).toBe(false)
     expect(stateFor(owner, [working], new Set([working.id]), false, 2).gray).toBe(true)

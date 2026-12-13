@@ -141,8 +141,9 @@ try {
   await input.fill('Bot 主聊天草稿')
   await asks.nth(3).waitFor()
   assert.equal(await chips.count(), 0)
-  await asks.first().hover()
-  await asks.first().getByRole('checkbox').check()
+  assert.equal(await asks.getByRole('checkbox').count(), 0)
+  await asks.first().focus()
+  await page.keyboard.press('Space')
   await asks
     .nth(2)
     .locator('.own-desk-ask-title')

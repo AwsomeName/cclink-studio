@@ -3366,14 +3366,6 @@ aside[data-owner-officer] .own-answer > .own-directive {
   color: var(--accent-color, #78b7ee);
   opacity: 1;
 }
-.own-desk-who small:has([data-bot-state='waiting']),
-.own-desk-who [data-bot-state='waiting'] {
-  opacity: 1;
-}
-.own-desk-who [data-bot-state='waiting'] {
-  color: var(--text-primary);
-}
-
 .own-override-fields {
   border: 0;
   padding: 0;
@@ -3477,9 +3469,11 @@ aside[data-owner-officer] .own-answer > .own-directive {
   margin: 6px 0;
 }
 .own-pending-card ul {
+  padding-left: 18px;
+}
+.own-plan-scroll {
   max-height: 9em;
   overflow: auto;
-  padding-left: 18px;
 }
 .own-pending-card dl {
   display: grid;

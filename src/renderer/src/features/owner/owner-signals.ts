@@ -39,6 +39,12 @@ export function deriveBotRuntimeState(
   const blocked = mine.filter((a) => views[a.id].blockedOnYou)
   const waiting = blocked.sort((a, b) => askOrder(a, b, views))[0]
   const running = deskRunning || mine.some((a) => views[a.id].tone === 'run')
+  const activity =
+    profile.status === 'disabled'
+      ? 'disabled'
+      : deskRunning || mine.some((a) => views[a.id].botWorking)
+        ? 'working'
+        : 'idle'
   const kind =
     profile.status === 'disabled'
       ? 'disabled'
@@ -51,6 +57,7 @@ export function deriveBotRuntimeState(
             : 'idle'
   return {
     kind,
+    activity: { kind: activity, label: runtimeLabels[activity] },
     label:
       kind === 'waiting' && waiting && views[waiting.id].primaryAction.kind === 'allow'
         ? views[waiting.id].label

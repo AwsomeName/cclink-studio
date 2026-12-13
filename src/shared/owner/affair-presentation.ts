@@ -74,6 +74,7 @@ const action = (kind: Command, label: string, target?: string): PresentationActi
 export type AffairTone = 'error' | 'wait' | 'warn' | 'run' | 'paused' | 'done'
 export interface AffairPresentation {
   plan?: NonNullable<Affair['research']>['plan']
+  botWorking: boolean
   lifecycle: 'active' | 'done'
   group: 'wait' | 'active' | 'paused' | 'done'
   tone: AffairTone
@@ -565,6 +566,7 @@ export function deriveAffairPresentation(a: Affair, facts: AffairRuntimeFacts): 
   const timeHint = state.timeHint ?? '最近变更于 ' + changedAt
   return {
     ...state,
+    botWorking: !!(facts.runtimeBusy || facts.workerLoading || facts.answering),
     plan,
     deskRevision,
     unreadDelivery:

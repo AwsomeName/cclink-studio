@@ -280,8 +280,15 @@ export function ProfileEditor({ p, done }: { p: OwnerProfile; done: () => void }
   )
 }
 
-export function BotRuntimeBadge({ profile }: { profile: OwnerProfile }) {
-  const state = useBotRuntimeState(profile)
+export function BotRuntimeBadge({
+  profile,
+  activityOnly,
+}: {
+  profile: OwnerProfile
+  activityOnly?: boolean
+}) {
+  const runtime = useBotRuntimeState(profile)
+  const state = activityOnly ? runtime.activity : runtime
   return (
     <span className="own-tag" data-bot-state={state.kind}>
       {state.label}

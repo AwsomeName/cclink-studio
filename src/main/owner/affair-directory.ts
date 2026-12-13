@@ -179,6 +179,26 @@ function pauseAgreement(record: AffairRecord) {
     writableSubdirs: record.writableSubdirs ?? [],
   }
 }
+/** Only facts used by a board edit. Runtime receipts advance the journal independently. */
+function planEditStamp(j: Journal) {
+  const proposal = j.deskRevision
+  return digest(
+    JSON.stringify([
+      j.record.id,
+      pauseAgreement(j.record),
+      homeKey(homeOrPersonal(j.record.workspaceHome)),
+      j.record.paused ?? null,
+      j.record.research?.proposal ?? null,
+      proposal?.id ?? null,
+      !!proposal && proposal.revision === j.revision && proposal.expiresAt > Date.now(),
+    ]),
+  )
+}
+type ExpectedVersion = number | { revision: number; stamp: string }
+function matchesVersion(j: Journal, expected: ExpectedVersion) {
+  if (typeof expected === 'number') return j.revision === expected
+  return expected.revision <= j.revision && expected.stamp === planEditStamp(j)
+}
 export class DeskRevisionNeedsPause extends Error {
   readonly title: string
   readonly expected: ReturnType<typeof pauseAgreement>
@@ -391,6 +411,7 @@ export class AffairDirectoryService {
           file: reports.get(reportHash),
         })),
         deskRevision: j.deskRevision,
+        planEditStamp: planEditStamp(j),
         boardEdits: j.boardEdits,
         confirmedReceipt: j.pending || error ? undefined : j.confirmedReceipt,
         decisionReceipts: (j.pending || error ? [] : j.history)
@@ -751,7 +772,7 @@ export class AffairDirectoryService {
 
   private async checkedDeskJournal(
     id: string,
-    revision: number,
+    version: ExpectedVersion,
     ownerId: string,
     home: WorkspaceHome | undefined,
     readRoots?: readonly string[],
@@ -766,7 +787,7 @@ export class AffairDirectoryService {
     this.assertWritable(j.record.ownerId)
     if (j.record.ownerId !== ownerId || !home || !sameHome(home, j.record.workspaceHome))
       throw Error('名下没有这件可修订的交办')
-    if (j.pending || (await this.intent(id)) || j.revision !== revision)
+    if (j.pending || (await this.intent(id)) || !matchesVersion(j, version))
       throw Error('交办版本已变化，请重新读取')
     return { path, j }
   }
@@ -827,17 +848,16 @@ export class AffairDirectoryService {
     await atomic(join(path, '.owner.json'), body)
     return agreementChanged ? this.flush(path, j) : this.view(path, j)
   }
-  async editPlan(id: string, revision: number, pendingId: string | null, edit: BoardEdit) {
+  async editPlan(id: string, revision: number, stamp: string, edit: BoardEdit) {
     const { ownerId } = await this.read(id)
     if (!ownerId) throw Error('请先指派 Bot')
     const home = await this.checkOwner(ownerId)
     return this.serial(async () => {
-      const { path, j } = await this.checkedDeskJournal(id, revision, ownerId, home)
+      const { path, j } = await this.checkedDeskJournal(id, { revision, stamp }, ownerId, home)
       const current = j.deskRevision
-      if ((current?.id ?? null) !== pendingId) throw Error('方案版本已变化，请重新读取')
       if (
         current &&
-        current.revision === revision &&
+        current.revision === j.revision &&
         current.expiresAt > Date.now() &&
         current.source !== 'board'
       )
@@ -846,7 +866,7 @@ export class AffairDirectoryService {
       if (!r?.plan || (!j.record.confirmed && r.phase !== 'ready')) throw Error('方案尚未就绪')
       const previous =
         current?.source === 'board' &&
-        current.revision === revision &&
+        current.revision === j.revision &&
         current.expiresAt > Date.now()
           ? current.changes
           : {}
@@ -864,7 +884,7 @@ export class AffairDirectoryService {
         j.deskRevision = {
           id: randomUUID(),
           source: 'board',
-          revision,
+          revision: j.revision,
           expiresAt: Date.now() + 86400000,
           changes,
         }
@@ -1064,14 +1084,14 @@ export class AffairDirectoryService {
     id: string,
     reason: string | null,
     expected?: DeskRevisionNeedsPause['expected'],
-    revision?: number,
+    version?: ExpectedVersion,
   ) {
     const resuming = reason === null ? await this.read(id) : undefined
     const ownerHome = resuming ? await this.checkOwner(resuming.ownerId) : undefined
     return this.serial(async () => {
       const path = await this.location(id)
       const j = await this.load(path, id)
-      if (j.record.closedAt || (revision !== undefined && j.revision !== revision))
+      if (j.record.closedAt || (version !== undefined && !matchesVersion(j, version)))
         throw Error('交办已关闭或版本已变化')
       if (expected && !isDeepStrictEqual(pauseAgreement(j.record), expected))
         throw Error('等待暂停确认时交办已变化，请重新读取')

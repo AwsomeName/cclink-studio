@@ -134,7 +134,7 @@ export interface CCLinkStudioAPI {
     editPlan: (
       id: string,
       revision: number,
-      pendingId: string | null,
+      planEditStamp: string,
       edit: import('../shared/owner/desk-revision').BoardEdit,
     ) => Promise<import('../shared/owner/affair').Affair>
     decideDeskRevision: (

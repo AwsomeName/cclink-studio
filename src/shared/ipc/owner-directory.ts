@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import {
   affair,
+  planEditStamp,
   workspaceHome,
   type Affair,
   type HomeLocation,
@@ -36,9 +37,9 @@ export const ownerDirectoryIpc = {
   confirm: defineIpcInvoke<[string, number], Affair>('owner-directory:confirm', (args) =>
     z.tuple([id, z.number().int().positive()]).parse(args),
   ),
-  editPlan: defineIpcInvoke<[string, number, string | null, BoardEdit], Affair>(
+  editPlan: defineIpcInvoke<[string, number, string, BoardEdit], Affair>(
     'owner-directory:edit-plan',
-    (args) => z.tuple([id, z.number().int().positive(), id.nullable(), boardEdit]).parse(args),
+    (args) => z.tuple([id, z.number().int().positive(), planEditStamp, boardEdit]).parse(args),
   ),
   decideDeskRevision: defineIpcInvoke<[string, string, number, boolean], Affair>(
     'owner-directory:decide-desk-revision',

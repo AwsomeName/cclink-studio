@@ -268,8 +268,8 @@ try {
   const blockedBot = list.locator('[data-owner-contact="' + oldId + '"]')
   await blockedBot.click()
   await header
-    .locator('[data-bot-state=waiting]')
-    .filter({ hasText: /^待决$/ })
+    .locator('[data-bot-state=idle]')
+    .filter({ hasText: /^空闲$/ })
     .waitFor()
   await desk.getByRole('region', { name: '待决', exact: true }).waitFor()
   await desk.locator('.own-desk-ask-title').filter({ hasText: '等待确认' }).click()

@@ -137,7 +137,9 @@ export const deliveryReceipt = z.object({
   gaps: z.number().int().nonnegative(),
   file: z.string().min(1).max(240).optional(),
 })
+export const planEditStamp = z.string().regex(/^[0-9a-f]{64}$/)
 export const directoryInfo = z.object({
+  planEditStamp: planEditStamp.optional(),
   deliveries: z.array(deliveryReceipt).max(100).optional(),
   deskRevision: deskRevision.optional(),
   boardEdits: z.number().optional(),

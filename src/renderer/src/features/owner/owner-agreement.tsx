@@ -36,32 +36,12 @@ export function AgreementDoc({
     try {
       const edit = typeof field === 'function' ? await field() : field
       if (!edit) return
-      let revision = directory.revision
-      if (a.confirmed) {
-        // Progress receipts may advance the journal while someone edits a field.
-        // Only rebase over receipts when the displayed binding and plan still match.
-        const latest = await window.cclinkStudio.ownerDirectories.get(a.id)
-        if (latest.directory?.revision !== revision) {
-          if (
-            !latest.directory ||
-            latest.ownerId !== a.ownerId ||
-            latest.closedAt ||
-            !latest.confirmed ||
-            JSON.stringify(latest.research?.plan) !== JSON.stringify(original) ||
-            JSON.stringify(latest.writableSubdirs ?? []) !==
-              JSON.stringify(a.writableSubdirs ?? []) ||
-            JSON.stringify(latest.paused ?? null) !== JSON.stringify(a.paused ?? null) ||
-            latest.directory.deskRevision?.id !== proposal?.id
-          )
-            throw Error('方案已变化，请核对后再改。')
-          revision = latest.directory.revision
-        }
-      }
+      if (!directory.planEditStamp) throw Error('请刷新方案后再修改')
       const saved = acceptDirectory(
         await window.cclinkStudio.ownerDirectories.editPlan(
           a.id,
-          revision,
-          proposal?.id ?? null,
+          directory.revision,
+          directory.planEditStamp,
           edit,
         ),
       )
