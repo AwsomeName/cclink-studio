@@ -20,6 +20,7 @@ function nodesByUuid(schematic: KicadSchematic, text: string): Map<string, strin
   for (const item of [
     ...schematic.symbols,
     ...schematic.wires,
+    ...schematic.busEntries,
     ...schematic.junctions,
     ...schematic.noConnects,
     ...schematic.labels,

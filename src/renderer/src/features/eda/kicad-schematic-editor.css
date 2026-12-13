@@ -701,3 +701,41 @@
   color: var(--warning-color, #d7ba7d);
   padding: 2px 0;
 }
+
+.sch-hierarchy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 10px;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+.sch-hierarchy nav {
+  flex: 1;
+  white-space: nowrap;
+}
+.sch-hierarchy button {
+  color: inherit;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.sch-sheet-form {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  background: var(--bg-panel, #242424);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+}
+.sch-sheet-form label {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+}

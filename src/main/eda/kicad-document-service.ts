@@ -4,7 +4,7 @@
  * the same document through the same operations; only an explicit save writes the file, and
  * only after KiCad itself has loaded the edited text (when KiCad is installed).
  */
-import { basename, dirname, extname, resolve } from 'node:path'
+import { basename, dirname, extname, relative, resolve } from 'node:path'
 import {
   parseNetlist,
   planBoardUpdate,
@@ -22,7 +22,22 @@ import {
   type BoardEditOp,
 } from '../../shared/eda/kicad-pcb-edit'
 import { parseKicadSchematic } from '../../shared/eda/kicad-schematic'
-import { blankSchematic } from '../../shared/eda/kicad-schematic-create'
+import {
+  annotation,
+  childSheetFile,
+  inferredRoot,
+  loadSheetProject,
+  nextPageNumber,
+  pageReference,
+  referenceAllocator,
+  type ProjectPage,
+  type SheetProject,
+  type SheetFileAccess,
+} from './kicad-sheet-project'
+import { list, lists, parseSexpr, str } from '../../shared/eda/sexpr'
+import { instanceNode } from '../../shared/eda/kicad-schematic-hierarchy'
+import { projectConnectivity } from './kicad-project-connectivity'
+import { blankSchematic, escapeLabel } from '../../shared/eda/kicad-schematic-create'
 import {
   applySchematicEditsWithChange,
   type SchematicEditOp,
@@ -36,13 +51,21 @@ import {
 } from '../../shared/eda/text-change'
 import type {
   KicadDocumentSnapshot,
+  HierarchyEditRequest,
+  SchematicPageInfo,
+  SchematicPageContext,
   BoardDrcResult,
   SchematicErcResult,
   KicadSaveResult,
 } from '../../shared/ipc/eda'
 import type { FsSaveTextDocumentResult, FsTextDocumentSnapshot } from '../../shared/ipc/fs'
 import type { FileAccessContext } from '../fs/file-service'
-import type { KicadCheckResult, KicadDrcResult, KicadErcResult } from '../kicad/kicad-cli'
+import type {
+  ReadOnlySheetOverlay,
+  KicadCheckResult,
+  KicadDrcResult,
+  KicadErcResult,
+} from '../kicad/kicad-cli'
 
 /** Operations on either kind of document; each kind accepts only its own. */
 export type KicadEditOp = SchematicEditOp | BoardEditOp
@@ -106,7 +129,11 @@ export interface SymbolSource {
 
 export interface KicadDocumentKicad {
   checkSchematic(sourcePath: string, text: string): Promise<KicadCheckResult>
-  ercSchematic(sourcePath: string, text: string): Promise<KicadErcResult>
+  ercSchematic(
+    sourcePath: string,
+    text: string,
+    overlays?: ReadOnlySheetOverlay,
+  ): Promise<KicadErcResult>
   checkBoard?(sourcePath: string, text: string): Promise<KicadCheckResult>
   drcBoard?(sourcePath: string, text: string): Promise<KicadDrcResult>
   refillZones?(
@@ -168,12 +195,21 @@ interface OpenDocument {
   boardParser?: IncrementalBoardParser
 }
 
+const ANNOTATED_REFERENCE = /^[^\s\d?][^\s?]*\d$/
 const MAX_HISTORY = 200
 const MAX_DOCUMENT_BYTES = 128 * 1024 * 1024
 
 export class KicadDocumentError extends Error {}
 
 export class KicadDocumentService {
+  private readonly linkedSteps = new WeakMap<
+    TextChange,
+    Array<{ path: string; step: TextChange }>
+  >()
+  private readonly reviewPeers = new WeakMap<
+    NonNullable<OpenDocument['review']>,
+    Set<OpenDocument>
+  >()
   private readonly documents = new Map<string, OpenDocument>()
 
   constructor(
@@ -346,6 +382,355 @@ export class KicadDocumentService {
     return resolved
   }
 
+  private async sheetProject(
+    file: string,
+    access: SheetFileAccess,
+    root?: string,
+  ): Promise<SheetProject> {
+    const current = this.require(file)
+    if (current.kind !== 'schematic') throw new KicadDocumentError('请选择原理图')
+    const read = async (path: string) => {
+      if (documentKind(path) !== 'schematic')
+        throw new KicadDocumentError('根图必须是 .kicad_sch 文件')
+      const disk = await this.read(path, access)
+      return this.documents.get(path)?.text ?? disk.content
+    }
+    const model = parseKicadSchematic(current.text)
+    const hinted = inferredRoot(current.path, model)
+    let rootPath = root ? resolve(root) : hinted
+    // A blank child has no placed-symbol instance from which to infer its parent.
+    // Search only directories the existing workspace FileService authorizes.
+    if (
+      !root &&
+      access.listSheetFiles &&
+      (hinted !== current.path || !list(model.root, 'sheet_instances'))
+    ) {
+      const matches: string[] = []
+      for (let dir = dirname(current.path); ; dir = dirname(dir)) {
+        const entries = await access.listSheetFiles(dir).catch(() => null)
+        if (!entries) break
+        const candidates = entries.filter(
+          (name) =>
+            name.endsWith('.kicad_sch') && (hinted === current.path || name === basename(hinted)),
+        )
+        for (const name of candidates) {
+          const candidate = resolve(dir, name)
+          if (candidate === current.path) continue
+          const source = this.documents.get(candidate)?.text ?? (await read(candidate))
+          const candidateModel = parseKicadSchematic(source)
+          if (
+            !candidateModel.sheets.length ||
+            (!list(candidateModel.root, 'sheet_instances') &&
+              !entries.includes(name.replace(/\.kicad_sch$/i, '.kicad_pro')))
+          )
+            continue
+          const graph = await loadSheetProject(candidate, (path) =>
+            path === candidate ? Promise.resolve(source) : read(path),
+          )
+          if (graph.pages.some((p) => p.file === current.path)) matches.push(candidate)
+        }
+        if (matches.length || dir === dirname(dir)) break
+      }
+      if (matches.length > 1)
+        throw new KicadDocumentError('多个工程引用此子图，请从目标工程根图双击子图框进入')
+      if (matches.length) rootPath = matches[0]
+      else if (hinted === current.path && !list(model.root, 'sheet_instances'))
+        throw new KicadDocumentError('子图缺少根图上下文，请从工程根图双击子图框进入')
+    }
+    const project = await loadSheetProject(rootPath, read)
+    if (!project.pages.some((page) => page.file === current.path))
+      throw new KicadDocumentError('当前文件不在指定根图的层级中')
+    return project
+  }
+
+  async schematicPages(
+    file: string,
+    access: SheetFileAccess,
+    root?: string,
+  ): Promise<SchematicPageInfo[]> {
+    const project = await this.sheetProject(file, access, root)
+    const nets = project.pages.length > 1 ? projectConnectivity(project) : undefined
+    return project.pages.map((page) => ({
+      nets: page.file === resolve(file) ? nets?.get(page.path) : undefined,
+      root: project.root,
+      instance: page.path,
+      file: page.file,
+      name: page.name,
+      parent: page.parent?.path ?? null,
+      sheetUuid: page.sheetUuid,
+      labels: page.model.labels
+        .filter((l) => l.kind === 'hierarchical_label')
+        .map((l) => ({ text: l.text, shape: l.shape })),
+    }))
+  }
+
+  private assertCurrent(project: SheetProject): void {
+    for (const [path, source] of project.files) {
+      const current = this.documents.get(path)
+      if (current && (current.text !== source.text || current.externalChange))
+        throw new KicadDocumentError('工程内有文件已修改，请刷新后重试：' + basename(path))
+    }
+  }
+
+  async editRequest(
+    file: string,
+    ops: KicadEditOp[],
+    origin: 'user' | 'agent',
+    revision: number,
+    access: SheetFileAccess,
+    context?: SchematicPageContext,
+  ): Promise<KicadEditOutcome> {
+    const resolved = await this.resolveOps(file, ops)
+    const addsPort = resolved.some(
+      (op) => op.op === 'add_label' && op.kind === 'hierarchical_label',
+    )
+    if (
+      !addsPort &&
+      !resolved.some(
+        (op) => op.op === 'place_symbol' || (op.op === 'set_field' && op.field === 'Reference'),
+      )
+    )
+      return this.edit(file, resolved, origin, revision)
+    const project = await this.sheetProject(file, access, context?.root)
+    const pages = project.pages.filter((page) => page.file === resolve(file))
+    const active = context ? pages.find((p) => p.path === context.instance) : pages[0]
+    if (!active) throw new KicadDocumentError('子图实例已变化')
+    const allocator = referenceAllocator(project)
+    const edits: KicadEditOp[] = []
+    for (const op of resolved) {
+      if (op.op === 'place_symbol') {
+        const def = parseSexpr(op.symbolText)
+        const prefix =
+          str(
+            lists(def, 'property').find((p) => str(p, 1) === 'Reference'),
+            2,
+            'U',
+          ).replace(/\?+$/, '') || 'U'
+        const requested = op.reference?.trim()
+        const reference = requested?.endsWith('?') ? undefined : requested
+        if (reference && !ANNOTATED_REFERENCE.test(reference))
+          throw new KicadDocumentError('位号须以编号结尾')
+        if (reference && allocator.conflicts(reference, op.libId, op.unit ?? 1))
+          throw new KicadDocumentError('工程中已存在位号 ' + reference)
+        if (reference) allocator.reserve(reference, op.libId, op.unit ?? 1)
+        const instances = pages.map((p) => ({
+          path: p.path,
+          reference:
+            p.path === active.path && reference
+              ? reference
+              : allocator.next(prefix, op.libId, op.unit ?? 1),
+        }))
+        edits.push({
+          ...op,
+          project: project.project,
+          instances,
+          reference: instances[0].reference,
+        })
+      } else if (op.op === 'set_field' && op.field === 'Reference') {
+        const symbol = active.model.symbols.find((s) => s.uuid === op.uuid)
+        if (!symbol || !ANNOTATED_REFERENCE.test(op.value))
+          throw new KicadDocumentError('位号须以编号结尾')
+        if (op.value !== pageReference(project.project, active, symbol) && allocator.has(op.value))
+          throw new KicadDocumentError('工程中已存在位号 ' + op.value)
+        allocator.reserve(op.value)
+        edits.push({
+          op: 'set_instance_reference',
+          project: project.project,
+          path: active.path,
+          uuid: op.uuid,
+          reference: op.value,
+          primary: active === pages[0],
+        })
+      } else edits.push(op)
+    }
+    this.assertCurrent(project)
+    if (addsPort && active.parent) {
+      if (edits.some((op) => BOARD_OPS.has(op.op)))
+        throw new KicadDocumentError('原理图不接受电路板操作')
+      const pageOps = edits as SchematicEditOp[]
+      const plans = new Map<string, SchematicEditOp[]>([[active.file, pageOps]])
+      const labels = pageOps.flatMap((op) =>
+        op.op === 'add_label' && op.kind === 'hierarchical_label'
+          ? [{ text: escapeLabel(op.text.trim()), shape: 'bidirectional' }]
+          : [],
+      )
+      for (const page of pages) {
+        if (!page.parent) continue
+        const siblings = plans.get(page.parent.file) ?? []
+        if (!siblings.some((op) => op.op === 'import_sheet_pins' && op.uuid === page.sheetUuid))
+          siblings.push({ op: 'import_sheet_pins', uuid: page.sheetUuid, labels })
+        plans.set(page.parent.file, siblings)
+      }
+      const prepared = await this.prepareSheetEdits(plans, project, project, access)
+      this.assertCurrent(project)
+      if (this.require(file).revision !== revision)
+        throw new KicadDocumentError('原理图已变化，请重试')
+      this.applySheetChanges(prepared, origin)
+      return { snapshot: this.snapshot(file), changed: !!prepared.length }
+    }
+    return this.edit(file, edits, origin, revision)
+  }
+
+  async editHierarchy(request: HierarchyEditRequest, access: FileAccessContext) {
+    const current = this.require(request.path)
+    const project = await this.sheetProject(current.path, access, request.root)
+    const active = project.pages.find((p) => p.file === current.path && p.path === request.instance)
+    if (!active || current.revision !== request.revision)
+      throw new KicadDocumentError('工程页已变化，请重试')
+    const { action } = request
+    const plans = new Map<string, SchematicEditOp[]>()
+    let touched = project
+    let newFile: { path: string; text: string } | undefined
+    if (action.kind === 'annotate') {
+      for (const [file, ops] of annotation(project, true)) plans.set(file, ops)
+    } else if (action.kind === 'import') {
+      const child = project.pages.find((p) => p.parent === active && p.sheetUuid === action.uuid)
+      if (!child) throw new KicadDocumentError('子图已变化')
+      plans.set(current.path, [
+        {
+          op: 'import_sheet_pins',
+          uuid: action.uuid,
+          labels: child.model.labels.filter((l) => l.kind === 'hierarchical_label'),
+        },
+      ])
+    } else {
+      const child = childSheetFile(project.root, current.path, action.file)
+      const uuid = crypto.randomUUID()
+      let pageNumber = nextPageNumber(project)
+      const pages = project.pages
+        .filter((p) => p.file === current.path)
+        .map((p) => ({ parent: p.path, page: pageNumber++ }))
+      const ops: SchematicEditOp[] = [
+        {
+          op: 'add_sheet',
+          name: action.name,
+          file: action.file,
+          at: action.at,
+          size: action.size,
+          uuid,
+          project: project.project,
+          pages,
+        },
+      ]
+      const preview = applySchematicEditsWithChange(current.text, ops).text
+      const blank = action.kind === 'create' ? blankSchematic(undefined, false) : undefined
+      if (blank && project.files.has(child))
+        throw new KicadDocumentError('该文件已在工程内，请选择引用')
+      touched = await loadSheetProject(project.root, async (file) => {
+        if (file === current.path) return preview
+        if (file === child && blank) return blank
+        const existing = project.files.get(file)
+        if (existing) return existing.text
+        const disk = await this.read(file, access)
+        return this.documents.get(file)?.text ?? disk.content
+      })
+      ops.push({
+        op: 'import_sheet_pins',
+        uuid,
+        labels: touched.files
+          .get(child)!
+          .model.labels.filter((l) => l.kind === 'hierarchical_label'),
+      })
+      plans.set(current.path, ops)
+      for (const [file, extra] of annotation(
+        touched,
+        false,
+        new Set(project.pages.map((p) => p.path)),
+      ))
+        plans.set(file, [...(plans.get(file) ?? []), ...extra])
+      let nextPage = nextPageNumber(touched)
+      for (const page of touched.pages) {
+        for (const frame of page.model.sheets) {
+          const instance = { project: touched.project, path: page.path }
+          if (instanceNode(frame.node, instance)) continue
+          const fileOps = plans.get(page.file) ?? []
+          fileOps.push({ op: 'set_sheet_page', uuid: frame.uuid, page: nextPage++, ...instance })
+          plans.set(page.file, fileOps)
+        }
+      }
+      if (blank) newFile = { path: child, text: blank }
+    }
+    const prepared = await this.prepareSheetEdits(plans, project, touched, access)
+    const check = () => {
+      this.assertCurrent(project)
+      if (
+        current.revision !== request.revision ||
+        prepared.some(
+          (p) => p.document.text !== p.before || this.documents.get(p.document.path) !== p.document,
+        )
+      )
+        throw new KicadDocumentError('原理图已变化，请重试')
+    }
+    check()
+    if (newFile) {
+      if (!this.files.writeNewFile) throw new KicadDocumentError('无法新建子图')
+      const { path, text } = newFile
+      await this.files.withAccess(access, () => this.files.writeNewFile!(path, text))
+      try {
+        check()
+      } catch {
+        throw new KicadDocumentError('父图已变化。空白子图已新建，请用“引用已有文件”重试：' + path)
+      }
+    }
+    this.applySheetChanges(prepared, 'user')
+    return {
+      snapshot: this.toSnapshot(current),
+      changedFiles: [
+        ...new Set([...prepared.map((p) => p.document.path), ...(newFile ? [newFile.path] : [])]),
+      ],
+    }
+  }
+
+  private async prepareSheetEdits(
+    plans: Map<string, SchematicEditOp[]>,
+    project: SheetProject,
+    touched: SheetProject,
+    access: FileAccessContext,
+  ) {
+    // Compute all replacements before updating any open document.
+    const prepared: Array<{
+      document: OpenDocument
+      before: string
+      text: string
+      change: TextChange
+    }> = []
+    for (const [file, ops] of plans) {
+      const document = await this.ensure(file, access)
+      const source = project.files.get(file) ?? touched.files.get(file)
+      if (document.text !== source?.text) throw new KicadDocumentError('子图已被修改，请重试')
+      const result = applySchematicEditsWithChange(document.text, ops)
+      if (result.text !== document.text)
+        prepared.push({ document, before: document.text, ...result })
+    }
+    return prepared
+  }
+
+  private applySheetChanges(
+    prepared: Array<{ document: OpenDocument; before: string; text: string; change: TextChange }>,
+    origin: 'user' | 'agent',
+  ) {
+    const linked = prepared.map((p) => ({ path: p.document.path, step: p.change }))
+    for (const item of prepared) {
+      if (origin === 'agent' && !item.document.review) {
+        item.document.review = { origin: 'agent', baselineText: item.before }
+        item.document.editedDuringReview = false
+      } else if (origin === 'user' && item.document.review) item.document.editedDuringReview = true
+      if (linked.length > 1) this.linkedSteps.set(item.change, linked)
+      this.replaceText(item.document, item.text, item.change)
+    }
+    if (origin === 'agent' && prepared.length > 1) {
+      const peers = new Set<OpenDocument>()
+      for (const { document } of prepared) {
+        if (!document.review) continue
+        peers.add(document)
+        for (const peer of this.reviewPeers.get(document.review) ?? []) {
+          if (peer.review && this.reviewPeers.get(peer.review)?.has(document)) peers.add(peer)
+        }
+      }
+      for (const peer of peers) this.reviewPeers.set(peer.review!, peers)
+    }
+  }
+
   /** Writes a blank schematic or board; refuses to replace an existing file. */
   async create(path: string, access: FileAccessContext): Promise<KicadDocumentSnapshot> {
     const key = resolve(path)
@@ -425,22 +810,33 @@ export class KicadDocumentService {
 
   undo(path: string): KicadDocumentSnapshot {
     const document = this.require(path)
-    const step = document.undo.pop()
-    if (step) {
-      document.redo.push(step)
-      document.text = applyBackward(document.text, step)
-      this.afterHistoryMove(document, invertChange(step))
-    }
-    return this.toSnapshot(document)
+    return this.moveHistory(document, 'undo')
   }
 
   redo(path: string): KicadDocumentSnapshot {
-    const document = this.require(path)
-    const step = document.redo.pop()
-    if (step) {
-      document.undo.push(step)
-      document.text = applyForward(document.text, step)
-      this.afterHistoryMove(document, step)
+    return this.moveHistory(this.require(path), 'redo')
+  }
+
+  private moveHistory(document: OpenDocument, direction: 'undo' | 'redo'): KicadDocumentSnapshot {
+    const step = document[direction].at(-1)
+    if (!step) return this.toSnapshot(document)
+    const linked = this.linkedSteps.get(step) ?? [{ path: document.path, step }]
+    const entries = linked.map((item) => {
+      const target = this.documents.get(item.path)
+      if (!target || target[direction].at(-1) !== item.step)
+        throw new KicadDocumentError(
+          '跨页操作的历史已变化，请先处理 ' + basename(item.path) + ' 中较新的改动',
+        )
+      return { target, step: item.step }
+    })
+    for (const item of entries) {
+      item.target[direction].pop()
+      item.target[direction === 'undo' ? 'redo' : 'undo'].push(item.step)
+      item.target.text = (direction === 'undo' ? applyBackward : applyForward)(
+        item.target.text,
+        item.step,
+      )
+      this.afterHistoryMove(item.target, direction === 'undo' ? invertChange(item.step) : item.step)
     }
     return this.toSnapshot(document)
   }
@@ -449,24 +845,41 @@ export class KicadDocumentService {
     const document = this.require(path)
     const review = document.review
     if (!review) return this.toSnapshot(document)
+    const group = this.reviewPeers.get(review)
+    const peers = group
+      ? [...group].filter(
+          (peer) =>
+            peer.review &&
+            this.reviewPeers.get(peer.review) === group &&
+            this.documents.get(peer.path) === peer,
+        )
+      : [document]
     if (
       action === 'revert' &&
-      document.editedDuringReview &&
-      review.baselineText !== document.text
+      peers.some((peer) => peer.editedDuringReview && peer.review!.baselineText !== peer.text)
     ) {
-      // Going back to the baseline would also throw away the user's own edits made since.
       throw new KicadDocumentError(
         'REVIEW_MIXED: 审阅期间你也做了修改，不能整体撤销 Agent 的改动；请用撤销（⌘Z）逐步回退，或选择“全部保留”',
       )
     }
-    document.review = null
-    document.editedDuringReview = false
-    if (action === 'revert' && review.baselineText !== document.text) {
-      this.replaceText(document, review.baselineText)
-    } else {
-      document.revision += 1
-      this.notify({ path: document.path, revision: document.revision })
+    const prepared = []
+    for (const peer of peers) {
+      const baseline = peer.review!.baselineText
+      peer.review = null
+      peer.editedDuringReview = false
+      if (action === 'revert' && baseline !== peer.text) {
+        prepared.push({
+          document: peer,
+          before: peer.text,
+          text: baseline,
+          change: changeBetween(peer.text, baseline),
+        })
+      } else {
+        peer.revision++
+        this.notify({ path: peer.path, revision: peer.revision })
+      }
     }
+    this.applySheetChanges(prepared, 'user')
     return this.toSnapshot(document)
   }
 
@@ -535,7 +948,7 @@ export class KicadDocumentService {
   async poll(
     path: string,
     revision: number,
-    access: FileAccessContext,
+    access: SheetFileAccess,
   ): Promise<KicadDocumentSnapshot | null> {
     const snapshot = await this.checkDisk(path, access)
     return snapshot.revision === revision ? null : snapshot
@@ -555,10 +968,34 @@ export class KicadDocumentService {
     return this.refreshFromDisk(this.require(path), access)
   }
 
-  async erc(path: string): Promise<SchematicErcResult> {
+  async erc(
+    path: string,
+    access?: SheetFileAccess,
+    sheet?: SchematicPageContext,
+  ): Promise<SchematicErcResult> {
     const document = this.require(path)
     const revision = document.revision
-    const result = await this.kicad.ercSchematic(document.path, document.text)
+    const project = access ? await this.sheetProject(path, access, sheet?.root) : undefined
+    const active = project?.pages.find(
+      (p) => p.file === document.path && (!sheet || p.path === sheet.instance),
+    )
+    if (project && !active) throw new KicadDocumentError('子图实例已变化')
+    const names: string[] = []
+    for (let p: ProjectPage | null | undefined = active; p?.parent; p = p.parent)
+      names.unshift(p.name)
+    const result =
+      project && project.pages.length > 1
+        ? await this.kicad.ercSchematic(project.root, project.files.get(project.root)!.text, {
+            sheet: '/' + names.join('/'),
+            files: [...project.files]
+              .filter(([file]) => file !== project.root)
+              .map(([file, source]) => ({
+                file: relative(dirname(project.root), file),
+                text: source.text,
+              })),
+          })
+        : await this.kicad.ercSchematic(document.path, document.text)
+    if (project) this.assertCurrent(project)
     if (result.status === 'ok') {
       return { status: 'ok', kicadVersion: result.version, violations: result.violations, revision }
     }
@@ -573,9 +1010,8 @@ export class KicadDocumentService {
     const document = this.documents.get(resolve(path))
     if (!document) return
     document.views = Math.max(0, document.views - 1)
-    if (document.views === 0 && (discard || document.text === document.savedText)) {
-      this.documents.delete(document.path)
-    }
+    if (document.views === 0 && discard) this.documents.delete(document.path)
+    this.releaseIdle(path)
   }
 
   private async ensure(path: string, access: FileAccessContext): Promise<OpenDocument> {
@@ -603,6 +1039,9 @@ export class KicadDocumentService {
       views: 0,
       diskStamp: await this.stamp(key, access),
     }
+    // Another tab or Agent may have opened and edited the same file during the reads.
+    const opened = this.documents.get(key)
+    if (opened) return opened
     this.documents.set(key, document)
     return document
   }
@@ -718,8 +1157,19 @@ export class KicadDocumentService {
     const document = this.documents.get(resolve(path))
     if (!document || document.views > 0) return
     document.boardParser = undefined
-    if (document.text === document.savedText && !document.review) {
-      this.documents.delete(document.path)
+    // Keep a closed, clean peer reachable while an open or dirty sheet can still
+    // undo a shared operation. Drop the whole idle group when its last view closes.
+    const peers = new Set([document])
+    for (const peer of peers) {
+      for (const step of [...peer.undo, ...peer.redo]) {
+        for (const item of this.linkedSteps.get(step) ?? []) {
+          const other = this.documents.get(item.path)
+          if (other) peers.add(other)
+        }
+      }
+    }
+    if ([...peers].every((p) => p.views === 0 && p.text === p.savedText && !p.review)) {
+      for (const peer of peers) this.documents.delete(peer.path)
     }
   }
 

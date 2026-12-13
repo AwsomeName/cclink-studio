@@ -2,7 +2,9 @@
  * Agent tools for KiCad schematics (ADR 0054). The Agent reads and edits the same open document
  * the workbench shows; edits stay unsaved and highlighted for the user to review and save.
  */
-import { dirname, isAbsolute } from 'node:path'
+import { basename, dirname, isAbsolute } from 'node:path'
+import type { SchematicPageInfo } from '../../../../shared/ipc/eda'
+import { sheetAccess } from '../../../eda/kicad-sheet-project'
 import { computeConnectivity, displayReference } from '../../../../shared/eda/kicad-connectivity'
 import { parseKicadSchematic, type SchSymbol } from '../../../../shared/eda/kicad-schematic'
 import {
@@ -32,6 +34,8 @@ const EDA_TOOL_DEFINITIONS: ToolDefinition[] = [
       type: 'object',
       properties: {
         filePath: { type: 'string', description: '.kicad_sch 的绝对路径，必须在当前项目内。' },
+        root: { type: 'string', description: '层级工程的根图路径。' },
+        instance: { type: 'string', description: '子图复用时选择 schematic_read 返回的实例路径。' },
       },
       required: ['filePath'],
     },
@@ -45,6 +49,8 @@ const EDA_TOOL_DEFINITIONS: ToolDefinition[] = [
       type: 'object',
       properties: {
         filePath: { type: 'string', description: '.kicad_sch 的绝对路径，必须在当前项目内。' },
+        root: { type: 'string', description: '层级工程的根图路径。' },
+        instance: { type: 'string', description: '子图复用时选择 schematic_read 返回的实例路径。' },
         edits: {
           type: 'array',
           description: '按顺序执行的修改，最多 100 条。',
@@ -56,6 +62,9 @@ const EDA_TOOL_DEFINITIONS: ToolDefinition[] = [
                 enum: [
                   'place_symbol',
                   'add_wire',
+                  'add_bus',
+                  'add_bus_entry',
+                  'add_hierarchical_label',
                   'add_label',
                   'add_no_connect',
                   'set_field',
@@ -285,6 +294,7 @@ const EDA_TOOL_DEFINITIONS: ToolDefinition[] = [
 ]
 
 export interface EdaToolFiles {
+  readDir?: (dir: string) => Promise<{ name: string }[]>
   withAccess<T>(context: FileAccessContext, operation: () => T): T
   assertReadableFile(filePath: string): Promise<string>
 }
@@ -322,7 +332,7 @@ export class EdaToolModule implements ToolModule {
   ): Promise<unknown> {
     const filePath = typeof params.filePath === 'string' ? params.filePath : ''
     if (!filePath || !isAbsolute(filePath)) throw new Error('filePath 必须是绝对路径')
-    const access = accessFor(context)
+    const access = sheetAccess(this.files, accessFor(context))
     switch (toolName) {
       case 'workbench_open_file': {
         const safe = await this.files.withAccess(access, () =>
@@ -333,15 +343,49 @@ export class EdaToolModule implements ToolModule {
       }
       case 'schematic_read': {
         const snapshot = await this.documents.attach(filePath, access)
-        return describeSchematic(snapshot.text, snapshot.dirty)
+        const pages = await this.documents.schematicPages(
+          snapshot.path,
+          access,
+          typeof params.root === 'string' ? params.root : undefined,
+        )
+        const choices = pages.filter((p) => p.file === snapshot.path)
+        const page =
+          typeof params.instance === 'string'
+            ? choices.find((p) => p.instance === params.instance)
+            : choices[0]
+        if (!page) throw new Error('此原理图没有指定实例')
+        return {
+          ...describeSchematic(snapshot.text, snapshot.dirty, page),
+          instances: choices.map((p) => ({ instance: p.instance, name: p.name, root: p.root })),
+        }
       }
       case 'schematic_edit': {
         const snapshot = await this.documents.attach(filePath, access)
-        const ops = await this.documents.resolveOps(
+        const pages = await this.documents.schematicPages(
           snapshot.path,
-          translateEdits(snapshot.text, params.edits),
+          access,
+          typeof params.root === 'string' ? params.root : undefined,
         )
-        const outcome = this.documents.edit(snapshot.path, ops, 'agent')
+        const choices = pages.filter((p) => p.file === snapshot.path)
+        const page =
+          typeof params.instance === 'string'
+            ? choices.find((p) => p.instance === params.instance)
+            : choices.length === 1
+              ? choices[0]
+              : undefined
+        if (!page) throw new Error('请用 schematic_read 查询并指定子图实例')
+        const ops = translateEdits(snapshot.text, params.edits, {
+          project: basename(page.root, '.kicad_sch'),
+          path: page.instance,
+        })
+        const outcome = await this.documents.editRequest(
+          snapshot.path,
+          ops,
+          'agent',
+          snapshot.revision,
+          access,
+          page,
+        )
         this.requestOpen(snapshot.path)
         return {
           applied: ops.length,
@@ -412,12 +456,17 @@ function accessFor(context: ToolExecutionContext | undefined): FileAccessContext
   return { trustedWorkspace: workspace, ownerDeskFiles: context?.ownerDeskFiles }
 }
 
-function describeSchematic(text: string, unsaved: boolean): unknown {
-  const schematic = parseKicadSchematic(text)
+function describeSchematic(text: string, unsaved: boolean, page: SchematicPageInfo) {
+  const schematic = parseKicadSchematic(text, {
+    project: basename(page.root, '.kicad_sch'),
+    path: page.instance,
+  })
   const connectivity = computeConnectivity(schematic)
   const netName = (symbol: SchSymbol, number: string): string | null => {
     const index = connectivity.pinNet.get(`${symbol.uuid}:${number}`)
-    return index === undefined ? null : unescapeKicad(connectivity.nets[index].name)
+    return index === undefined
+      ? null
+      : unescapeKicad(page.nets?.[index]?.name ?? connectivity.nets[index].name)
   }
   const symbols = schematic.symbols.slice(0, MAX_SYMBOLS).map((symbol) => ({
     uuid: symbol.uuid,
@@ -435,7 +484,7 @@ function describeSchematic(text: string, unsaved: boolean): unknown {
     fields: Object.fromEntries(
       symbol.fields
         .filter((field) => field.value !== '' && field.value !== '~')
-        .map((field) => [field.name, field.value]),
+        .map((field) => [field.name, field.name === 'Reference' ? symbol.reference : field.value]),
     ),
     pins: connectivity.pins
       .filter((pin) => pin.symbolUuid === symbol.uuid)
@@ -455,14 +504,16 @@ function describeSchematic(text: string, unsaved: boolean): unknown {
     symbolCount: schematic.symbols.length,
     truncated: schematic.symbols.length > MAX_SYMBOLS,
     symbols,
-    nets: connectivity.nets
-      .filter((net) => net.pins.some((pin) => !pin.reference.startsWith('#')))
-      .map((net) => ({
-        name: unescapeKicad(net.name),
-        pins: net.pins
-          .filter((pin) => !pin.reference.startsWith('#'))
-          .map((pin) => `${pin.reference}.${pin.number}`),
-      })),
+    nets:
+      page.nets?.filter((net) => net.pins.length) ??
+      connectivity.nets
+        .filter((net) => net.pins.some((pin) => !pin.reference.startsWith('#')))
+        .map((net) => ({
+          name: unescapeKicad(net.name),
+          pins: net.pins
+            .filter((pin) => !pin.reference.startsWith('#'))
+            .map((pin) => `${pin.reference}.${pin.number}`),
+        })),
     labels: schematic.labels.map((label) => ({
       uuid: label.uuid,
       kind: label.kind,
@@ -493,10 +544,14 @@ function pointOf(value: Record<string, unknown>): { x: number; y: number } {
   return { x, y }
 }
 
-export function translateEdits(text: string, raw: unknown): SchematicEditOp[] {
+export function translateEdits(
+  text: string,
+  raw: unknown,
+  instance?: { project: string; path: string },
+): SchematicEditOp[] {
   if (!Array.isArray(raw) || raw.length === 0) throw new Error('edits 不能为空')
   if (raw.length > 100) throw new Error('一次最多 100 条修改')
-  const schematic = parseKicadSchematic(text)
+  const schematic = parseKicadSchematic(text, instance)
   const resolveTargets = (edit: Record<string, unknown>, allUnits: boolean): string[] => {
     if (typeof edit.uuid === 'string' && edit.uuid) return [edit.uuid]
     const ref = typeof edit.ref === 'string' ? edit.ref.trim() : ''
@@ -579,12 +634,21 @@ export function translateEdits(text: string, raw: unknown): SchematicEditOp[] {
         })
         break
       }
+      case 'add_bus_entry':
+        ops.push({
+          op: 'add_bus_entry',
+          at: pointOf(edit),
+          size: pointOf({ x: edit.dx ?? 1.27, y: edit.dy ?? 1.27 }),
+        })
+        break
+      case 'add_bus':
       case 'add_wire': {
         if (!Array.isArray(edit.points) || edit.points.length < 2) {
           throw new Error('add_wire 需要至少两个点 points: [[x, y], …]')
         }
         ops.push({
           op: 'add_wire',
+          ...(edit.op === 'add_bus' ? { kind: 'bus' as const } : {}),
           points: edit.points.map((point) => {
             const [x, y] = Array.isArray(point) ? point : [NaN, NaN]
             return pointOf({ x, y })
@@ -592,6 +656,7 @@ export function translateEdits(text: string, raw: unknown): SchematicEditOp[] {
         })
         break
       }
+      case 'add_hierarchical_label':
       case 'add_label': {
         if (typeof edit.text !== 'string' || !edit.text.trim())
           throw new Error('add_label 需要 text')
@@ -600,7 +665,12 @@ export function translateEdits(text: string, raw: unknown): SchematicEditOp[] {
           text: edit.text,
           at: pointOf(edit),
           ...(typeof edit.angle === 'number' ? { angle: edit.angle } : {}),
-          kind: edit.global === true ? 'global_label' : 'label',
+          kind:
+            edit.op === 'add_hierarchical_label'
+              ? 'hierarchical_label'
+              : edit.global === true
+                ? 'global_label'
+                : 'label',
         })
         break
       }

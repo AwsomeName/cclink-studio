@@ -25,16 +25,23 @@ export const kicadEditOpSchema = z.discriminatedUnion('op', [
       footprint: z.string().max(4096).optional(),
     })
     .strict(),
-  z.object({ op: z.literal('add_wire'), points: z.array(point).min(2).max(200) }).strict(),
+  z
+    .object({
+      op: z.literal('add_wire'),
+      kind: z.enum(['wire', 'bus']).optional(),
+      points: z.array(point).min(2).max(200),
+    })
+    .strict(),
   z
     .object({
       op: z.literal('add_label'),
       text: z.string().min(1).max(200),
       at: point,
       angle: angle.optional(),
-      kind: z.enum(['label', 'global_label']).optional(),
+      kind: z.enum(['label', 'global_label', 'hierarchical_label']).optional(),
     })
     .strict(),
+  z.object({ op: z.literal('add_bus_entry'), at: point, size: point }).strict(),
   z.object({ op: z.literal('add_no_connect'), at: point }).strict(),
   z
     .object({
@@ -171,10 +178,35 @@ export const kicadEditOpSchema = z.discriminatedUnion('op', [
     .strict(),
 ])
 
+export const sheetContext = z
+  .object({ root: fsPathSchema, instance: z.string().min(1).max(8192) })
+  .strict()
+const sheetFrame = z
+  .object({
+    kind: z.enum(['create', 'reference']),
+    file: z.string().min(1).max(1024),
+    name: z.string().trim().min(1).max(200),
+    at: point,
+    size: point,
+  })
+  .strict()
+export const hierarchyEditSchema = sheetContext
+  .extend({
+    path: fsPathSchema,
+    revision: z.number().int().min(0),
+    action: z.union([
+      sheetFrame,
+      z.object({ kind: z.literal('import'), uuid }).strict(),
+      z.object({ kind: z.literal('annotate') }).strict(),
+    ]),
+  })
+  .strict()
+
 export const kicadEditRequestSchema = z
   .object({
     path: fsPathSchema,
     revision: z.number().int().min(0),
+    sheet: sheetContext.optional(),
     ops: z.array(kicadEditOpSchema).min(1).max(200),
     patch: z.boolean().optional(),
   })

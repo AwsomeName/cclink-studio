@@ -5,7 +5,7 @@
  * copy; it renders the latest snapshot.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { KicadDocumentSnapshot, KicadRequestOp } from '@shared/ipc/eda'
+import type { KicadDocumentSnapshot, KicadRequestOp, SchematicPageContext } from '@shared/ipc/eda'
 import { useTabStore } from '../../stores/tab-store'
 import { useToastStore } from '../../components/common/Toast'
 import { expandSnapshot } from '@shared/eda/kicad-snapshot-patch'
@@ -14,7 +14,7 @@ const DISK_POLL_MS = 4000
 
 export type SaveBanner = { kind: 'invalid' | 'conflict'; message: string } | null
 
-export function useKicadDocument(filePath: string, tabId: string) {
+export function useKicadDocument(filePath: string, tabId: string, sheet?: SchematicPageContext) {
   const eda = window.cclinkStudio.eda
   const showToast = useToastStore((store) => store.show)
   const updateTabDirty = useTabStore((store) => store.updateTabDirty)
@@ -112,6 +112,7 @@ export function useKicadDocument(filePath: string, tabId: string) {
             path: snapshot.path,
             revision: snapshot.revision,
             ops,
+            sheet,
             patch: true,
           }),
         )
@@ -119,7 +120,7 @@ export function useKicadDocument(filePath: string, tabId: string) {
         fail(error)
       }
     },
-    [accept, eda, fail, snapshot],
+    [accept, eda, fail, snapshot, sheet],
   )
 
   const undo = useCallback(async () => {
@@ -178,7 +179,7 @@ export function useKicadDocument(filePath: string, tabId: string) {
         fail(error)
       }
     },
-    [accept, eda, fail, snapshot],
+    [accept, eda, fail, snapshot, sheet],
   )
 
   return {

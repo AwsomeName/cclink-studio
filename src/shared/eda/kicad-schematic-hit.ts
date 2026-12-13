@@ -32,7 +32,12 @@ export function hitTest(items: DrawnItem[], point: Point, tolerance: number): Dr
   for (const item of items) {
     if (item.kind === 'junction' || item.kind === 'label' || item.kind === 'no_connect') {
       if (inside(item, point, tolerance * 0.5)) consider(item, 0)
-    } else if (item.kind === 'wire' || item.kind === 'bus' || item.kind === 'graphic') {
+    } else if (
+      item.kind === 'wire' ||
+      item.kind === 'bus' ||
+      item.kind === 'bus_entry' ||
+      item.kind === 'graphic'
+    ) {
       for (const primitive of item.primitives) {
         if (primitive.kind !== 'polyline') continue
         for (let index = 1; index < primitive.points.length; index += 1) {

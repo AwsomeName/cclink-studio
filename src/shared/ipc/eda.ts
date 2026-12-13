@@ -11,8 +11,11 @@ export type { SchematicEditOp }
  * process reads its definition from the libraries itself.
  */
 export type KicadRequestOp =
-  | Exclude<SchematicEditOp, PlaceSymbolOp>
-  | Omit<PlaceSymbolOp, 'symbolText'>
+  | Exclude<
+      SchematicEditOp,
+      PlaceSymbolOp | { op: 'add_sheet' | 'import_sheet_pins' | 'set_instance_reference' }
+    >
+  | Omit<PlaceSymbolOp, 'symbolText' | 'instances' | 'project'>
   /** Board operations; "update from schematic" has its own call. */
   | Exclude<BoardEditOp, { op: 'update_board' } | { op: 'set_zone_fills' }>
 
@@ -109,7 +112,40 @@ export type SchematicErcResult =
   | { status: 'missing'; problem?: string }
   | { status: 'failed'; kicadVersion: string; message: string }
 
+export interface SchematicPageContext {
+  root: string
+  instance: string
+}
+
+export interface SchematicPageInfo extends SchematicPageContext {
+  file: string
+  name: string
+  /** Parent instance path, null on the root sheet. */
+  parent: string | null
+  sheetUuid: string
+  nets?: Array<{ name: string; pins: string[] }>
+  labels: Array<{ text: string; shape: string }>
+}
+
+export type HierarchyAction =
+  | {
+      kind: 'create' | 'reference'
+      file: string
+      name: string
+      at: { x: number; y: number }
+      size: { x: number; y: number }
+    }
+  | { kind: 'import'; uuid: string }
+  | { kind: 'annotate' }
+
+export interface HierarchyEditRequest extends SchematicPageContext {
+  path: string
+  revision: number
+  action: HierarchyAction
+}
+
 export interface KicadEditRequest {
+  sheet?: SchematicPageContext
   path: string
   /** Revision the edit was made against; stale edits are rejected. */
   revision: number
@@ -122,6 +158,10 @@ export interface KicadEditRequest {
 }
 
 export interface EdaApiContract {
+  schematicPages: (path: string, root?: string) => Promise<SchematicPageInfo[]>
+  editHierarchy: (
+    request: HierarchyEditRequest,
+  ) => Promise<{ snapshot: KicadDocumentSnapshot; changedFiles: string[] }>
   openDocument: (path: string) => Promise<KicadDocumentSnapshot>
   editDocument: (request: KicadEditRequest) => Promise<KicadDocumentSnapshot>
   /** `revision`: the revision the view holds, so the answer can be a patch. */
@@ -136,7 +176,7 @@ export interface EdaApiContract {
   checkDocumentDisk: (path: string) => Promise<KicadDocumentSnapshot>
   /** The view's periodic check: null when the document is still at `revision`. */
   pollDocument: (path: string, revision: number) => Promise<KicadDocumentSnapshot | null>
-  ercSchematic: (path: string) => Promise<SchematicErcResult>
+  ercSchematic: (path: string, sheet?: SchematicPageContext) => Promise<SchematicErcResult>
   /** The view closed; `discard` drops unsaved edits. */
   closeDocument: (path: string, discard: boolean) => Promise<void>
   /** Searches the project's libraries and KiCad's bundled ones (for the schematic's folder). */
@@ -169,6 +209,11 @@ export interface EdaApiContract {
 }
 
 export const edaIpc = {
+  schematicPages: defineIpcCall<[string, string?], SchematicPageInfo[]>('eda:schematicPages'),
+  editHierarchy: defineIpcCall<
+    [HierarchyEditRequest],
+    { snapshot: KicadDocumentSnapshot; changedFiles: string[] }
+  >('eda:editHierarchy'),
   openDocument: defineIpcCall<[string], KicadDocumentSnapshot>('eda:openDocument'),
   editDocument: defineIpcCall<[KicadEditRequest], KicadDocumentSnapshot>('eda:editDocument'),
   undoDocument: defineIpcCall<[string, number?], KicadDocumentSnapshot>('eda:undoDocument'),
@@ -180,7 +225,9 @@ export const edaIpc = {
   ),
   checkDocumentDisk: defineIpcCall<[string], KicadDocumentSnapshot>('eda:checkDocumentDisk'),
   pollDocument: defineIpcCall<[string, number], KicadDocumentSnapshot | null>('eda:pollDocument'),
-  ercSchematic: defineIpcCall<[string], SchematicErcResult>('eda:ercSchematic'),
+  ercSchematic: defineIpcCall<[string, SchematicPageContext?], SchematicErcResult>(
+    'eda:ercSchematic',
+  ),
   closeDocument: defineIpcCall<[string, boolean], void>('eda:closeDocument'),
   searchSymbols: defineIpcCall<[string, string], SymbolLibraryEntry[]>('eda:searchSymbols'),
   getLibrarySymbol: defineIpcCall<[string, string], { entry: SymbolLibraryEntry; text: string }>(

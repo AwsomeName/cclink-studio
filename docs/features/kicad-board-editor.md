@@ -89,3 +89,7 @@ MVP-1（17 项）、MVP-2（8 项）真实应用验收回归通过。
 X 布线 R1.2 → D1.2（绕到器件上方，点到目标焊盘自动结束）→ GND 两个焊盘各拉一段线、V 打过孔换到底层 → “铺铜”选 GND / B.Cu，KiCad 填充后 GND 经覆铜连通 → 真实 Agent（本机 Codex）用 `board_read` + `board_edit`（route）在 F.Cu 上用 45° 走线连好 +3V3，再用 `board_fill_zones` 重填覆铜，画布“Agent 改了 2 处 · 未保存”，全部保留 → Studio 飞线 0 → ⌘S“KiCad 10.0.8 校验通过”，DRC“0 错误 · 0 未连接 · 0 与原理图不一致”，KiCad 在副本上独立复核结果相同。
 
 不带 `--agent` 时 +3V3 由鼠标布线，6 项通过。MVP-1（17）、MVP-2（8）、MVP-3（6）回归通过。Agent 运行中有一次 `editor_read`（Markdown 编辑器工具）空参数超时，是 Agent 试错，与电路板工具无关。
+
+## P3 原理图层级回归
+
+打开同一工程的原理图可查看跨页网络并按实例编号，操作及验收见[原理图编辑器](kicad-schematic-editor.md)。电路板继续通过 KiCad 工程网表执行“从原理图更新”。本轮回归在真实 Studio 中运行电路板编辑、手动布线、P1、P2 及大板性能脚本。85 MB Jetson 板两次后续编辑到重画实测 556 和 595 ms，video 板为 123 和 128 ms。推挤、差分对、长度匹配及自动布线属于后续分期。

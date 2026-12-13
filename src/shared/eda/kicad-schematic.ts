@@ -179,6 +179,7 @@ export interface KicadSchematic {
   title: string
   libSymbols: Map<string, LibSymbol>
   symbols: SchSymbol[]
+  busEntries: (SchPoint & { end: Point; stroke: Stroke })[]
   wires: SchWire[]
   junctions: (SchPoint & { diameter: number })[]
   noConnects: SchPoint[]
@@ -210,7 +211,10 @@ const PAPER_SIZES: Record<string, [number, number]> = {
 
 const DEFAULT_TEXT_SIZE = 1.27
 
-export function parseKicadSchematic(text: string): KicadSchematic {
+export function parseKicadSchematic(
+  text: string,
+  instance?: { project: string; path: string },
+): KicadSchematic {
   const root = parseSexpr(text)
   if (root.head !== 'kicad_sch') throw new Error('不是 KiCad 原理图文件（缺少 kicad_sch）')
 
@@ -236,6 +240,7 @@ export function parseKicadSchematic(text: string): KicadSchematic {
     title: str(list(list(root, 'title_block'), 'title'), 1),
     libSymbols: new Map(),
     symbols: [],
+    busEntries: [],
     wires: [],
     junctions: [],
     noConnects: [],
@@ -270,7 +275,7 @@ export function parseKicadSchematic(text: string): KicadSchematic {
   for (const node of lists(root)) {
     switch (node.head) {
       case 'symbol':
-        schematic.symbols.push(parseSymbol(node))
+        schematic.symbols.push(parseSymbol(node, instance))
         break
       case 'wire':
       case 'bus':
@@ -282,6 +287,18 @@ export function parseKicadSchematic(text: string): KicadSchematic {
           node,
         })
         break
+      case 'bus_entry': {
+        const start = at(node)
+        const size = xy(list(node, 'size'))
+        schematic.busEntries.push({
+          uuid: uuidOf(node),
+          at: start,
+          end: { x: start.x + size.x, y: start.y + size.y },
+          stroke: stroke(node),
+          node,
+        })
+        break
+      }
       case 'junction':
         schematic.junctions.push({
           uuid: uuidOf(node),
@@ -447,16 +464,17 @@ function drawingFrom(node: SList, unit: number, bodyStyle: number): LibUnitDrawi
   return { unit, bodyStyle, graphics, pins }
 }
 
-function parseSymbol(node: SList): SchSymbol {
+function parseSymbol(node: SList, instance?: { project: string; path: string }): SchSymbol {
   const fields = lists(node, 'property').map(parseField)
   const fieldValue = (name: string): string =>
     fields.find((field) => field.name === name)?.value ?? ''
   const mirrorNode = list(node, 'mirror')
   const mirror = str(mirrorNode, 1)
   // KiCad 7+ keeps the reference shown on each sheet instance under (instances (project (path …))).
-  const instancePath = lists(list(node, 'instances') ?? node, 'project').flatMap((project) =>
-    lists(project, 'path'),
-  )[0]
+  const paths = lists(list(node, 'instances') ?? node, 'project')
+    .filter((p) => !instance || str(p, 1) === instance.project)
+    .flatMap((p) => lists(p, 'path'))
+  const instancePath = instance ? paths.find((p) => str(p, 1) === instance.path) : paths[0]
   const instanceReference = str(list(instancePath, 'reference'), 1)
   return {
     uuid: uuidOf(node),
@@ -464,7 +482,7 @@ function parseSymbol(node: SList): SchSymbol {
     at: at(node),
     angle: num(list(node, 'at'), 3),
     mirror: mirror === 'x' || mirror === 'y' ? mirror : null,
-    unit: num(list(node, 'unit'), 1, 1),
+    unit: num(list(instancePath, 'unit') ?? list(node, 'unit'), 1, 1),
     bodyStyle: num(list(node, 'body_style') ?? list(node, 'convert'), 1, 1),
     inBom: yesNo(node, 'in_bom', true),
     onBoard: yesNo(node, 'on_board', true),
