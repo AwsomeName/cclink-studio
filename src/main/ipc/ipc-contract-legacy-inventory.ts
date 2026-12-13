@@ -12,6 +12,7 @@ import { webSearchIpc } from '../../shared/ipc/web-search'
 import { computeSlotsIpc } from '../../shared/ipc/compute-slots'
 import { codexHostWorkspaceIpc } from '../../shared/ipc/codexhost-workspace'
 import { techDailyIpc } from '../../shared/ipc/techdaily'
+import { dietIpc } from '../../shared/ipc/diet'
 import { workTaskIpc } from '../../shared/ipc/work-task'
 import { localTtsIpc } from '../../shared/local-tts'
 import { voiceInputIpc } from '../../shared/voice-input'
@@ -414,6 +415,14 @@ export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] =
     definitions: techDailyIpc,
     handlerFiles: ['src/main/techdaily/techdaily-ipc.ts'],
     preloadFiles: ['src/preload/techdaily-api.ts'],
+  }),
+  ...expandInvokeGroup({
+    owner: 'Diet',
+    definitionFile: 'src/shared/ipc/diet.ts',
+    definitionName: 'dietIpc',
+    definitions: dietIpc,
+    handlerFiles: ['src/main/diet/diet-ipc.ts'],
+    preloadFiles: ['src/preload/diet-api.ts'],
   }),
   ...expandInvokeGroup({
     owner: 'WorkTask',

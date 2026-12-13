@@ -8,7 +8,7 @@ import { DiaryTasksView } from './DiaryTasksView'
 import { TechDailyDayView } from '../techdaily/TechDailyDayView'
 import { DiaryAffairsView } from './DiaryAffairsView'
 import { DiaryLedgerView } from './DiaryLedgerView'
-import { financeLedger, healthLedger } from './diary-ledger'
+import { dietLedger, financeLedger, healthLedger } from './diary-ledger'
 import { mindLedger } from './diary-mind'
 import { useFixedSpacesStore } from './fixed-spaces-store'
 import { DiaryImportPage } from './DiaryImport'
@@ -118,9 +118,9 @@ export function PersonalDiaryHome(): React.ReactElement {
     return () => window.clearInterval(timer)
   }, [])
   useEffect(() => {
-    // Import, sync, 事务, 财务, 健康 and 心理 are My Space pages; other diary projects return to 今天.
+    // Import, sync, 事务, 财务, 健康, 饮食 and 心理 are My Space pages; other diary projects return to 今天.
     if (
-      ['导入历史', 'Git', '事务', '财务', '健康', '心理', '科技日报'].includes(page) &&
+      ['导入历史', 'Git', '事务', '财务', '健康', '饮食', '心理', '科技日报'].includes(page) &&
       ownerPath !== fixedPath
     )
       setPage('今天')
@@ -594,6 +594,7 @@ export function PersonalDiaryHome(): React.ReactElement {
         page !== '事务' &&
         page !== '财务' &&
         page !== '健康' &&
+        page !== '饮食' &&
         page !== '心理' && (
           <h2>{page === 'Git' ? '同步' : page === '导入历史' ? '从历史导入' : page}</h2>
         )}
@@ -655,13 +656,22 @@ export function PersonalDiaryHome(): React.ReactElement {
               openFile={openFile}
             />
           )}
-          {(page === '财务' || page === '健康' || page === '心理') &&
+          {(page === '财务' || page === '健康' || page === '饮食' || page === '心理') &&
             source &&
             ownerPath === fixedPath && (
               <DiaryLedgerView
                 key={page}
-                kind={page === '财务' ? financeLedger : page === '健康' ? healthLedger : mindLedger}
+                kind={
+                  page === '财务'
+                    ? financeLedger
+                    : page === '健康'
+                      ? healthLedger
+                      : page === '饮食'
+                        ? dietLedger
+                        : mindLedger
+                }
                 workspacePath={source.workspacePath}
+                timezone={timezone}
                 diaries={files.diaries}
                 today={`${day.year}-${day.month}-${day.day}`}
                 revision={revision}

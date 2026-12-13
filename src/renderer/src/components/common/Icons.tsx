@@ -693,6 +693,27 @@ export function IconHeart(p: IconProps = defaults): React.ReactElement {
   )
 }
 
+/** 饮食 page: an apple outline. */
+export function IconDiet(p: IconProps = defaults): React.ReactElement {
+  return I(
+    p,
+    <>
+      <path
+        d="M8 5.2C6.8 4.4 5.2 4.5 4.1 5.5 2.7 6.8 2.6 9.3 3.8 11.4c.8 1.5 1.9 2.6 3.1 2.6.5 0 .8-.2 1.1-.2s.6.2 1.1.2c1.2 0 2.3-1.1 3.1-2.6 1.2-2.1 1.1-4.6-.3-5.9-1.1-1-2.7-1.1-3.9-.3Z"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M8 5.1c0-1.4.8-2.5 2.1-2.9"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinecap="round"
+      />
+    </>,
+  )
+}
+
 /** 心理 page: a half-filled circle (◐). */
 export function IconMind(p: IconProps = defaults): React.ReactElement {
   return I(

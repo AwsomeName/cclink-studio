@@ -1,11 +1,11 @@
 /**
- * 财务 / 健康 / 心理 pages (docs/design/my-space-finance-health-2026-11-25/mockup-v3.html): the diary's
- * own header lines (今日体重：…, 昨日花销：…) read live, plus the page's own record file
- * (财务.md / 健康.md, a plain Markdown table). The diaries and that file are the only sources of
- * truth; nothing here is stored elsewhere.
+ * 财务 / 健康 / 饮食 / 心理 pages (docs/design/my-space-finance-health-2026-11-25/mockup-v3.html):
+ * the diary's own header lines (今日体重：…, 昨日花销：…) read live, plus the page's own record file
+ * (财务.md / 健康.md / 饮食.md, a plain Markdown table). The diaries and that file are the only
+ * sources of truth; nothing here is stored elsewhere.
  */
 export interface DiaryLedgerKind {
-  title: '财务' | '健康' | '心理'
+  title: '财务' | '健康' | '饮食' | '心理'
   /** Record file in My Space's root. */
   file: string
   /** A new record file's text; defaults to a title and the table header. */
@@ -18,6 +18,11 @@ export const healthLedger: DiaryLedgerKind = {
   title: '健康',
   file: '健康.md',
   fields: ['体重', '睡眠', '运动', '身体情况', '大便'],
+}
+export const dietLedger: DiaryLedgerKind = {
+  title: '饮食',
+  file: '饮食.md',
+  fields: ['饮食'],
 }
 export const financeLedger: DiaryLedgerKind = {
   title: '财务',
@@ -46,6 +51,9 @@ const fieldAliases: Record<string, string> = {
   拉屎情况: '大便',
   排便: '大便',
   排便情况: '大便',
+  饮食情况: '饮食',
+  三餐: '饮食',
+  吃了什么: '饮食',
 }
 
 /** 「今日体重（早）」→「体重」: 今日/昨日 and a bracketed note around the field name. */

@@ -154,6 +154,8 @@ import { LocalClaudeQuotaStore } from '../compute-slots/local-claude-quota-store
 import { LocalSlotAdapter } from '../compute-slots/local-slot-adapter'
 import { TechDailyService } from '../techdaily/techdaily-service'
 import { registerTechDailyIpc } from '../techdaily/techdaily-ipc'
+import { DietService } from '../diet/diet-service'
+import { registerDietIpc } from '../diet/diet-ipc'
 import { registerWorkTaskIpc } from '../work-task/work-task-ipc'
 import { LongtermTaskService } from '../work-task/longterm-task-service'
 import { PublishingTaskFollower } from '../work-task/publishing-task-follower'
@@ -561,6 +563,31 @@ export async function bootstrapMainProcessServices(
   } catch (error) {
     runtime.techDailyService = null
     console.error('[CCLink Studio] 科技日报初始化失败，其他本地能力继续启动:', error)
+  }
+
+  try {
+    runtime.dietService = new DietService({
+      dataDirectory: join(app.getPath('userData'), 'diet'),
+      personalRoot: () => {
+        try {
+          return runtime.workspaceStateService?.getFixedSpaces().personal?.workspacePath ?? null
+        } catch {
+          return null
+        }
+      },
+      timezone: async (root) =>
+        (await readWorkspaceSettings(root, 'diary')).settings.diary?.timezone ??
+        defaultDiaryTimezone,
+      ai: async (purpose, prompt, timeoutMs) => {
+        if (!runtime.agentBridge) throw new Error('本机 AI 未就绪')
+        return runtime.agentBridge.requestInternalText({ purpose, prompt, timeoutMs })
+      },
+    })
+    registerDietIpc(() => runtime.dietService, runtime.trustedRendererGuard)
+    console.log('[CCLink Studio] 饮食推荐 IPC 已注册')
+  } catch (error) {
+    runtime.dietService = null
+    console.error('[CCLink Studio] 饮食推荐初始化失败，其他本地能力继续启动:', error)
   }
 
   registerScheduledTaskIpc(
@@ -1558,6 +1585,7 @@ export async function shutdownMainProcessServices(
   runtime.computeSlotService = null
   runtime.techDailyService?.close()
   runtime.techDailyService = null
+  runtime.dietService = null
   runtime.meshyService = null
   runtime.imageGenerationService = null
   runtime.markdownIllustrationService = null
