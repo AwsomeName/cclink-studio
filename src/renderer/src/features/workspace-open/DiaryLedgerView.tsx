@@ -546,6 +546,8 @@ function ClockChart({
 const SLEEP_PIVOT = 20
 /** How far an open-ended mark reaches when only one of its times is written. */
 const MARK_HOURS = 1.5
+/** Where a day's column ends (20:00 that day); sleep from then on is the next night's. */
+const SLEEP_DAY_END = SLEEP_PIVOT + 24
 
 function SleepChart({
   rows,
@@ -573,11 +575,14 @@ function SleepChart({
         ...sleep.spans.map((span) => ({ at: span.from, span, mark: null })),
         ...sleep.marks.map((mark) => ({ at: mark.at, span: null, mark })),
       ].sort((a, b) => a.at - b.at)
-      for (const { span, mark } of events) {
+      for (const { at: start, span, mark } of events) {
+        const nextNight = start + shift >= SLEEP_DAY_END
+        const note = nextNight ? '（算下一晚，没画在这天）' : ''
         if (span) {
           const kind = span.fuzzy ? 'series-1 vague' : 'series-1'
-          bars.push({ from: span.from + shift, to: span.to + shift, className: kind })
-          if (span.up !== null)
+          if (!nextNight)
+            bars.push({ from: span.from + shift, to: span.to + shift, className: kind })
+          if (span.up !== null && !nextNight)
             bars.push({
               from: span.to + shift,
               to: span.up + shift,
@@ -585,19 +590,20 @@ function SleepChart({
               narrow: true,
             })
           parts.push(
-            `${about(span.fuzzy, span.from)} 睡 → ${about(span.fuzzy, span.to)} 醒（${length(span.to - span.from)}）${span.up !== null ? `，${clock(span.up)} 起` : ''}`,
+            `${about(span.fuzzy, span.from)} 睡 → ${about(span.fuzzy, span.to)} 醒（${length(span.to - span.from)}）${span.up !== null ? `，${clock(span.up)} 起` : ''}${note}`,
           )
         } else if (mark) {
           const at = mark.at + shift
-          bars.push(
-            mark.kind === 'wake'
-              ? { from: at - MARK_HOURS, to: at, className: 'series-1 vague', open: 'from' }
-              : { from: at, to: at + MARK_HOURS, className: 'series-1 vague', open: 'to' },
-          )
+          if (!nextNight)
+            bars.push(
+              mark.kind === 'wake'
+                ? { from: at - MARK_HOURS, to: at, className: 'series-1 vague', open: 'from' }
+                : { from: at, to: at + MARK_HOURS, className: 'series-1 vague', open: 'to' },
+            )
           parts.push(
             mark.kind === 'wake'
-              ? `${about(mark.fuzzy, mark.at)} 醒，几点睡没写`
-              : `${about(mark.fuzzy, mark.at)} 睡，几点醒没写`,
+              ? `${about(mark.fuzzy, mark.at)} 醒，几点睡没写${note}`
+              : `${about(mark.fuzzy, mark.at)} 睡，几点醒没写${note}`,
           )
         }
       }

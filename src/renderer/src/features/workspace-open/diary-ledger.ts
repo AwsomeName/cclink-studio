@@ -311,8 +311,8 @@ interface ClockMention {
 
 const HOUR = '(\\d{1,2}|十[一二]?|[零一二两三四五六七八九十])'
 const clockPattern = new RegExp(
-  `(凌晨|半夜|夜里|早上|早晨|清晨|上午|中午|下午|傍晚|晚上)?\\s*(?:${HOUR}\\s*[:：]\\s*(\\d{2})|${HOUR}\\s*点\\s*(半|\\d{1,2}\\s*分?|[一三]刻)?)`,
-  'g',
+  `(凌晨|半夜|夜里|早上|早晨|清晨|上午|中午|下午|傍晚|晚上)?\\s*(?:${HOUR}\\s*[:：]\\s*(\\d{2})|${HOUR}\\s*点\\s*(半|\\d{1,2}\\s*分?|[一三]刻)?)(?:\\s*([ap]m)(?![a-z]))?`,
+  'gi',
 )
 
 /** Clock times written in the text: 23:30, 12点, 11点半, 凌晨1点, 下午3点20. */
@@ -333,7 +333,7 @@ function clockMentions(text: string): ClockMention[] {
               ? parseInt(extra, 10)
               : 0
     if (!(hour >= 0 && hour <= 24) || !(minutes >= 0 && minutes < 60)) continue
-    const period = periodOf(match[1])
+    const period = match[6] ? (/^a/i.test(match[6]) ? 'morning' : 'afternoon') : periodOf(match[1])
     let fixed: number | null = hour > 12 ? hour : null
     if (fixed === null && period === 'night') fixed = hour === 12 ? 0 : hour
     if (fixed === null && (period === 'afternoon' || period === 'evening'))
@@ -382,79 +382,196 @@ export interface SleepDay {
   hours: number
 }
 
-const fuzzyWords = /左右|约|大概|大约|差不多|估计|前后|多|记不清/
-const napWords = /午睡|午觉|小睡|打盹|补觉|眯/
-const sleepKeyword = /睡醒|醒|起|睡|躺|上床|入眠|眯/
+const fuzzyWords = /左右|约|大概|大约|差不多|估计|前后|多|记不清|晚于|早于/
+const napWords = /午睡|午觉|午休|小睡|打盹|补觉|眯/
+/** What a time is about, read from the words after it. */
+const sleepKeyword = /睡醒|醒|(?<!一)起(?!夜)|睡|躺|上床|入眠|眯|补觉|午觉|午休/
+/** 睡到 7 点, 补觉至 10:46: the time after it ends a sleep. */
+const sleepUntil = /(睡|躺|眯|觉|午休|迷糊)[^到至]*[到至][^到至]{0,6}$/
+/** 入睡约凌晨 1 点, 起床时间 7:00: the word comes before its time. */
+const bedBefore = /入睡|睡着|睡觉|上床|躺下|就寝|入眠/
+const wakeBefore = /醒|起床|起身|晨起/
+/** 21:22 记录“…”: when something was written down, not when anyone slept. */
+const noteAfter = /^\s*时?\s*(?:记录|记下|补记|写下|写道|写了|打卡|提到|说)/
+/** 23:40 仍准备…后睡觉, 12 点还没睡: a plan or a state, not falling asleep. */
+const notYet = /准备|打算|计划|想要|想去|还要|仍|未|没/
+const planned = /计划|目标|打算|准备|争取|预计|希望/
+/** 此前 21:30 睡、前夜 4 点入睡: another night than the one the line is about. */
+const otherNight = /前夜|前日|前天|此前|已恢复|醒节奏/
+/** Between the two ends of 14:30—16:00, 2点到8点, 9:30 PM → 3:15 AM. */
+const rangeJoin =
+  /^\s*(?:[ap]m)?\s*(?:左右|多)?\s*(?:[-–—~～→]+|到|至)\s*(?:约|大约|次日|第二天)?\s*$/i
+/** What may stand next to a time that is written on its own (昨晚 23:40，今早 7:00). */
+const bareWords = /昨晚|昨夜|昨天|昨日|今天|今早|今晨|今日|左右|大约|大概|约|[ap]m|[\s:：]/gi
 /** Longest a single stretch asleep may be before it is taken as a misreading. */
 const LONGEST_SLEEP = 16
+/** Longest 醒了还没起 may be; a later 起 is another sleep's end. */
+const LONGEST_LIE_IN = 3
+
+interface SleepEvent {
+  kind: 'bed' | 'wake' | 'up'
+  time: ClockMention
+  fuzzy: boolean
+  nap: boolean
+  /** Said to be last night's, even when written after the morning (7 点起，昨晚 1 点睡). */
+  lastNight: boolean
+}
+
+/** 2-8点半: the hour before the dash has no 点 of its own. */
+function withRangeStarts(clause: string, times: ClockMention[]): ClockMention[] {
+  return times.flatMap((time, i) => {
+    const from = times[i - 1]?.end ?? 0
+    const bare = /(?<![\d:：/.-])(\d{1,2})\s*[-–—~～到至]\s*$/.exec(clause.slice(from, time.start))
+    if (!bare || Number(bare[1]) > 24) return [time]
+    const hour = Number(bare[1])
+    const start = from + bare.index
+    const fixed = hour > 12 ? hour % 24 : null
+    return [{ hour, minutes: 0, fixed, period: null, start, end: start + bare[1].length }, time]
+  })
+}
 
 /**
- * Every sleep in a 睡眠 value, night and day alike. Each time is read from the word after it: 醒
- * wakes, 起 gets up (起 alone means woke and got up), 睡/躺/上床 goes to sleep, and 睡到 7 点 wakes;
- * a time without a word goes to sleep when nothing is open and wakes otherwise. After the first
- * time, each time is the next one on the clock, so 7 点醒…10:50 入睡 is a nap that morning. A time
- * without its other end is kept as a mark; 约/左右/大概 make a time fuzzy. Returns null when the
- * text gives no time at all.
+ * The times in a 睡眠 value that say when someone fell asleep, woke or got up, in writing order.
+ * Each time is read only with the words of its own clause. Times that say when a note was written,
+ * what was planned, or how another night went are left out.
+ */
+function sleepEvents(value: string): SleepEvent[] {
+  const events: SleepEvent[] = []
+  for (const sentence of value.split(/[。；;！!？?（）()\n]/)) {
+    if (otherNight.test(sentence)) continue
+    for (const phrase of sentence.split(/[，,“”「」『』"｜|]/)) {
+      let plan = false
+      for (const clause of phrase.split('、')) {
+        const times = withRangeStarts(clause, clockMentions(clause))
+        for (let i = 0; i < times.length; i++) {
+          const first = times[i]
+          const before = clause.slice(times[i - 1]?.end ?? 0, first.start)
+          const second = times[i + 1]
+          const isRange =
+            second !== undefined && rangeJoin.test(clause.slice(first.end, second.start))
+          const time = isRange ? second : first
+          if (isRange) i++
+          let after = clause.slice(time.end, times[i + 1]?.start ?? clause.length)
+          // 7:30 与 9:30 两次醒: both times share the word after the second.
+          if (/^\s*[与和及]\s*$/.test(after) && times[i + 1])
+            after = clause.slice(times[i + 1].end, times[i + 2]?.start ?? clause.length)
+          plan ||= planned.test(before)
+          if (plan || noteAfter.test(after)) continue
+          const found = sleepKeyword.exec(after)
+          if (found && notYet.test(after.slice(0, found.index))) continue
+          const fuzzy =
+            fuzzyWords.test(before.slice(-3)) ||
+            fuzzyWords.test(after.slice(0, 4)) ||
+            (isRange && fuzzyWords.test(clause.slice(first.end, time.start)))
+          const nap = napWords.test(before.slice(-4) + after.slice(0, 6))
+          const lastNight = /昨晚|昨夜/.test(before)
+          const add = (kind: SleepEvent['kind'], at: ClockMention, vague = fuzzy): void => {
+            events.push({ kind, time: at, fuzzy: vague, nap, lastNight })
+          }
+          const word = found?.[0]
+          const wakes = word === '醒' || word === '睡醒'
+          const bare = (before + after).replace(bareWords, '') === ''
+          if (sleepUntil.test(before)) {
+            const lyingIn = word === '起' && !/睡|觉/.test(before)
+            add(lyingIn ? 'up' : 'wake', time, fuzzy || isRange)
+          } else if (wakes || word === '起') {
+            add(wakes ? 'wake' : 'up', time, fuzzy || isRange)
+          } else if (isRange) {
+            // 1-2 点入睡 is one vague time; 14:30—16:00 午休 is a whole sleep.
+            const apart = (time.hour + time.minutes - first.hour - first.minutes + 12) % 12
+            if (apart <= 1 && /^[左右多之间才就\s]*(入睡|睡着|睡的|睡$)/.test(after)) {
+              add('bed', first, true)
+            } else if (word || /睡|觉|午休|躺|眯/.test(before) || bare) {
+              add('bed', first)
+              add('wake', time)
+            }
+          } else if (word || bedBefore.test(before)) {
+            add('bed', time)
+          } else if (wakeBefore.test(before)) {
+            add('wake', time)
+          } else if (bare) {
+            add(events.at(-1)?.kind === 'bed' ? 'wake' : 'bed', time)
+          }
+        }
+      }
+    }
+  }
+  return events
+}
+
+/**
+ * Every sleep in a 睡眠 value, night and day alike. 醒 wakes, 起 gets up (起 alone means woke and
+ * got up), 睡/躺/上床 goes to sleep, 睡到 7 点 wakes, and 14:30—16:00 午休 is both ends. After the
+ * first time, each time is the next one on the clock, so 7 点醒…10:50 入睡 is a nap that morning. A
+ * time without its other end is kept as a mark; 约/左右/大概 make a time fuzzy. Returns null when
+ * the text gives no sleep time at all.
  */
 export function parseSleep(value: string): SleepDay | null {
-  const times = clockMentions(value)
   const spans: SleepSpan[] = []
   const marks: SleepMark[] = []
   let open: { at: number; fuzzy: boolean } | null = null
   let last: SleepSpan | null = null
   let cursor: number | null = null
-  for (const [i, time] of times.entries()) {
-    const before = value.slice(times[i - 1]?.end ?? 0, time.start)
-    const after = value.slice(time.end, times[i + 1]?.start ?? value.length)
-    const word = sleepKeyword.exec(after)?.[0]
-    const kind: 'bed' | 'wake' | 'up' | null =
-      /(睡|躺)[^，,。；;]*[到至]\s*$/.test(before) || word === '睡醒' || word === '醒'
-        ? 'wake'
-        : word === '起'
-          ? 'up'
-          : word
-            ? 'bed'
-            : null
-    const fuzzy =
-      fuzzyWords.test(before.slice(-3)) || fuzzyWords.test(after.slice(0, 4).split(/[，,。；;]/)[0])
-    const nap = napWords.test(before.slice(-4) + after.slice(0, 6))
-    let at: number
-    if (cursor === null) {
-      const asBed = kind === 'bed' || kind === null
-      at =
-        nap && time.fixed === null && time.hour < 7
-          ? time.hour + 12 + time.minutes
-          : asBed
-            ? bedHour(time)
-            : morningHour(time)
-    } else {
+  for (const { kind, time, fuzzy, nap, lastNight } of sleepEvents(value)) {
+    const alone: number =
+      nap && time.fixed === null && time.hour < 7
+        ? time.hour + 12 + time.minutes
+        : kind === 'bed'
+          ? bedHour(time)
+          : morningHour(time)
+    let at = alone
+    if (cursor !== null) {
+      const from: number = cursor
+      const woke = marks.at(-1)
+      // Written backwards (7 点起，昨晚 1 点睡): this bedtime belongs to the waking before it.
+      if (kind === 'bed' && lastNight && !open && !spans.length && woke?.kind === 'wake') {
+        const start = alone > woke.at ? alone - 24 : alone
+        if (woke.at - start <= LONGEST_SLEEP) {
+          marks.pop()
+          last = { from: start, to: woke.at, up: null, fuzzy: fuzzy || woke.fuzzy }
+          spans.push(last)
+          continue
+        }
+      }
       const faces =
         time.fixed !== null
           ? [time.fixed + time.minutes]
           : [(time.hour % 12) + time.minutes, (time.hour % 12) + 12 + time.minutes]
-      const from = cursor
       at = Math.min(...faces.map((face) => face + 24 * Math.max(0, Math.ceil((from - face) / 24))))
     }
-    const closes = kind === 'wake' || kind === 'up' || (kind === null && open)
-    if (!closes) {
-      if (!open) open = { at, fuzzy }
+    if (kind === 'bed') {
+      // 23:40 上床，1 点才睡着: the later time is when sleep began. Hours apart, they are two sleeps.
+      if (open && at - open.at > 6) marks.push({ ...open, kind: 'bed' })
+      open = { at, fuzzy }
       last = null
     } else if (open) {
-      const length = at - open.at
-      if (length > 0 && length <= LONGEST_SLEEP) {
+      if (at > open.at && at - open.at <= LONGEST_SLEEP) {
         last = { from: open.at, to: at, up: null, fuzzy: open.fuzzy || fuzzy }
         spans.push(last)
+      } else {
+        marks.push({ ...open, kind: 'bed' }, { at, kind: 'wake', fuzzy })
+        last = null
       }
       open = null
-    } else if (kind === 'up' && last && last.up === null && at > last.to && at - last.to <= 6) {
+    } else if (
+      kind === 'up' &&
+      last &&
+      last.up === null &&
+      at > last.to &&
+      at - last.to <= LONGEST_LIE_IN
+    ) {
       last.up = at
-    } else {
+    } else if (
+      kind !== 'up' ||
+      marks.at(-1)?.kind !== 'wake' ||
+      at - marks[marks.length - 1].at > LONGEST_LIE_IN
+    ) {
       marks.push({ at, kind: 'wake', fuzzy })
       last = null
     }
     cursor = at
   }
-  if (open) marks.push({ at: open.at, kind: 'bed', fuzzy: open.fuzzy })
+  if (open) marks.push({ ...open, kind: 'bed' })
   // 午睡半小时: a nap with a length but no clock time, placed at the next one o'clock as an estimate.
   const end = Math.max(0, ...spans.map((span) => span.to))
   const napAt = 13 + 24 * Math.max(0, Math.ceil((end - 13) / 24))

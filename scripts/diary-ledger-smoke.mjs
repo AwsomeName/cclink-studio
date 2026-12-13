@@ -84,7 +84,7 @@ try {
   await page.mouse.move(night.x + night.width / 2, night.y + night.height / 2)
   await health
     .getByRole('status')
-    .filter({ hasText: '0:00 睡 → 7:00 醒，睡了 7 小时，8:10 起' })
+    .filter({ hasText: '0:00 睡 → 7:00 醒（7 小时），8:10 起' })
     .waitFor()
   // 运动: today's own record is placed at 晚上 as an estimate; 快走 30 分钟 has no time, a dot.
   const exercise = health.getByRole('figure', { name: /运动/ })
