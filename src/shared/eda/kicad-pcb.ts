@@ -59,6 +59,8 @@ export interface PcbPad {
   layers: string[]
   net: string
   roundrectRatio: number
+  /** Local clearance override (pad, or else its footprint); undefined when none. */
+  clearance?: number
   uuid: string
   node: SList
 }
@@ -231,6 +233,7 @@ function parsePad(node: SList): PcbPad {
     layers: stringList(list(node, 'layers')),
     net: netName(list(node, 'net')),
     roundrectRatio: num(list(node, 'roundrect_rratio'), 1, 0.25),
+    ...(list(node, 'clearance') ? { clearance: num(list(node, 'clearance'), 1) } : {}),
     uuid: str(list(node, 'uuid'), 1) || str(list(node, 'tstamp'), 1),
     node,
   }
@@ -270,7 +273,12 @@ function parseFootprint(node: SList): PcbFootprint {
     value: property('Value') || legacy('value'),
     path: str(list(node, 'path'), 1),
     properties: Object.fromEntries(properties.map((item) => [str(item, 1), str(item, 2)])),
-    pads: lists(node, 'pad').map(parsePad),
+    // A footprint's own clearance applies to its pads that have none (KiCad's local override).
+    pads: lists(node, 'pad').map((pad) => {
+      const parsed = parsePad(pad)
+      const local = list(node, 'clearance')
+      return parsed.clearance === undefined && local ? { ...parsed, clearance: num(local, 1) } : parsed
+    }),
     graphics,
     locked: flag(node, 'locked'),
     node,

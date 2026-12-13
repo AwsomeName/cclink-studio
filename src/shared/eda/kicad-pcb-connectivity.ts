@@ -39,7 +39,7 @@ export function copperLayers(board: KicadBoard): string[] {
   return named.length ? named : ['F.Cu', 'B.Cu']
 }
 
-function expandLayers(layers: string[], copper: string[]): string[] {
+export function expandLayers(layers: string[], copper: string[]): string[] {
   const result = new Set<string>()
   for (const layer of layers) {
     if (layer === '*.Cu' || layer === 'F&B.Cu') copper.forEach((name) => result.add(name))
