@@ -1,3 +1,12 @@
+import { readBrief, writeBrief } from './workspace-brief-files'
+import { PROJECT_SYNC_SECTION } from '../../shared/git/project-sync'
+import { updateCclinkStudioExcludeBlock } from '../git/cclink-studio-path-policy'
+import { isProjectSyncRepository } from '../git/project-sync-scope'
+import {
+  workspaceBriefPath,
+  type WorkspaceBriefSnapshot,
+  type SaveBrief,
+} from '../../shared/workspace-brief'
 import { isOwnerConversationId, parseOwnerConversation } from '../../shared/owner/profile'
 import {
   defaultDiaryDirectory,
@@ -29,7 +38,7 @@ import {
   stat,
   writeFile,
 } from 'fs/promises'
-import { constants } from 'node:fs'
+import { constants, watchFile, unwatchFile } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'path'
 import { isDeepStrictEqual } from 'node:util'
 import type {
@@ -729,7 +738,98 @@ export class WorkspaceStateService {
     return this.getFixedSpaces()
   }
 
-  /** Read the primary identity without the normal repair/fork behavior. */
+  private briefChanged?: (path: string) => void
+  private unwatchBrief?: () => void
+  private briefDiagnostic?: WorkspaceStateDiagnostics['brief']
+  setBriefChangeListener(listener?: (path: string) => void) {
+    this.briefChanged = listener
+    this.bindBriefWatcher()
+  }
+  private bindBriefWatcher() {
+    this.unwatchBrief?.()
+    this.unwatchBrief = undefined
+    this.briefDiagnostic = undefined
+    const { workspacePath, generation } = this.activeLocalWorkspace
+    if (!workspacePath || !this.briefChanged) return
+    const file = join(workspacePath, workspaceBriefPath)
+    const changed = () => {
+      if (this.activeLocalWorkspace.generation === generation) this.briefChanged?.(workspacePath)
+    }
+    watchFile(file, { interval: 500, persistent: false }, changed)
+    this.unwatchBrief = () => unwatchFile(file, changed)
+  }
+  private async briefSyncEnabled(root: string) {
+    if (!(await isProjectSyncRepository(root))) return false
+    // Snapshot recovery can migrate state and install Git excludes. Reading the
+    // brief only needs the existing ownerless section under its mutation queue.
+    const manifestPath = join(root, PROJECT_METADATA_DIR, PROJECT_MANIFEST_FILE)
+    const manifest = await this.readProjectManifest(manifestPath, false)
+    if (manifest.status === 'unavailable') throw manifest.error
+    const projectId =
+      manifest.status === 'ok'
+        ? manifest.value.projectId
+        : await this.recoverProjectIdFromStateFiles(root)
+    if (manifest.status === 'invalid' && !projectId) throw manifest.error
+    if (projectId && (await this.findExistingProjectIdConflict(projectId, root))) return false
+    const snapshot =
+      projectId &&
+      (await this.readProjectSnapshot(
+        root,
+        undefined,
+        {
+          workspacePath: root,
+          projectId,
+          writable: false,
+          ignoredProjectId:
+            manifest.status === 'ok' ? manifest.value.forkedFromProjectId : undefined,
+        },
+        false,
+      ))
+    const sections = snapshot
+      ? snapshot.sections
+      : this.state.workspaces[getWorkspaceId(root)]?.sections
+    const state = sections?.[PROJECT_SYNC_SECTION] as {
+      remoteUrl?: string
+    } | null
+    return Boolean(state?.remoteUrl)
+  }
+  private recordBrief(snapshot: WorkspaceBriefSnapshot, generation: number) {
+    if (
+      this.activeLocalWorkspace.generation === generation &&
+      this.activeLocalWorkspace.workspacePath === snapshot.workspaceKey
+    )
+      this.briefDiagnostic = {
+        status: snapshot.status,
+        gitMode: snapshot.gitMode,
+        revision: snapshot.revision?.slice(0, 8) ?? null,
+        watchGeneration: generation,
+        errorCode: ['invalid', 'unavailable'].includes(snapshot.status) ? snapshot.status : null,
+      }
+    const home = app.getPath('home')
+    const root = snapshot.workspaceKey
+    return {
+      ...snapshot,
+      displayPath:
+        root === home || root.startsWith(home + sep) ? '~' + root.slice(home.length) : root,
+    }
+  }
+  async getBrief(path: string, authorize: (root: string) => void) {
+    const generation = this.activeLocalWorkspace.generation
+    const root = await this.resolveLocalWorkspacePath(path)
+    authorize(root)
+    await this.workspaceQueues.get(getWorkspaceId(root))?.catch(() => {})
+    return this.recordBrief(await readBrief(root, await this.briefSyncEnabled(root)), generation)
+  }
+  async saveBrief(input: SaveBrief, authorize: (root: string) => void) {
+    const root = await this.resolveLocalWorkspacePath(input.workspacePath)
+    return this.enqueueWorkspaceMutation(getWorkspaceId(root), async () => {
+      authorize(root)
+      return this.recordBrief(
+        await writeBrief(root, input, await this.briefSyncEnabled(root)),
+        this.activeLocalWorkspace.generation,
+      )
+    })
+  }
   async getWorkspaceSettings(path: string): Promise<WorkspaceSettingsSnapshot> {
     const root = await this.resolveLocalWorkspacePath(path)
     return this.enqueueWorkspaceMutation(`settings:${root}`, async () => {
@@ -740,6 +840,7 @@ export class WorkspaceStateService {
       const current = await readWorkspaceSettings(root, fallback)
       if (current.status !== 'missing') return current
       try {
+        await this.ensureProjectStateGitExclude(root)
         const name = company?.name?.trim()
         const settings =
           name && name.length <= 80 ? { ...current.settings, name } : current.settings
@@ -1154,6 +1255,7 @@ export class WorkspaceStateService {
       workspacePath: canonicalPath,
       generation: this.activeLocalWorkspace.generation + 1,
     }
+    this.bindBriefWatcher()
     return this.getActiveLocalWorkspace()
   }
 
@@ -1537,6 +1639,7 @@ export class WorkspaceStateService {
       fileVersion: this.state.version,
       userData: getUserDataPathDiagnostics(),
       recoveryTrace: this.recoveryDiagnostics.getSnapshot(),
+      brief: this.briefDiagnostic,
     }
   }
 
@@ -1939,13 +2042,16 @@ export class WorkspaceStateService {
     }
   }
 
-  private async readProjectManifest(filePath: string): Promise<FileReadResult<ProjectManifest>> {
+  private async readProjectManifest(
+    filePath: string,
+    repair = true,
+  ): Promise<FileReadResult<ProjectManifest>> {
     const primary = await this.readProjectManifestFile(filePath)
     if (primary.status === 'ok') return primary
 
     const backup = await this.readProjectManifestFile(`${filePath}.bak`)
     if (backup.status === 'ok') {
-      await this.writeProjectManifest(filePath, backup.value, false).catch(() => {})
+      if (repair) await this.writeProjectManifest(filePath, backup.value, false).catch(() => {})
       return backup
     }
     if (primary.status === 'unavailable') return primary
@@ -2210,12 +2316,16 @@ export class WorkspaceStateService {
         if (isMissingFileError(error)) return ''
         throw error
       })
-      const existingRules = new Set(current.split(/\r?\n/))
+      const managed = updateCclinkStudioExcludeBlock(current)
+      const existingRules = new Set(managed.split(/\r?\n/))
       const missingRules = rules.filter((rule) => !existingRules.has(rule))
-      if (missingRules.length === 0) return
+      const next =
+        managed +
+        (managed.endsWith('\n') ? '' : '\n') +
+        missingRules.map((rule) => rule + '\n').join('')
+      if (next === current) return
       await mkdir(dirname(excludePath), { recursive: true })
-      const prefix = current.length === 0 || current.endsWith('\n') ? current : `${current}\n`
-      await writeFile(excludePath, `${prefix}${missingRules.join('\n')}\n`, 'utf-8')
+      await writeFile(excludePath, next, 'utf8')
     } catch {
       // Git 本地排除失败不阻断项目状态保存。
     }

@@ -1,3 +1,4 @@
+import { writeBrief } from '../workspace/workspace-brief-files'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   mkdtemp,
@@ -11,7 +12,7 @@ import {
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { execFile } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { promisify } from 'node:util'
 const state = vi.hoisted(() => ({ home: '' }))
 vi.mock('electron', () => ({ app: { getPath: () => state.home } }))
@@ -20,6 +21,7 @@ import { transferRepository } from './git-transfer'
 import {
   clampProjectSyncOptions,
   literalIgnoreRule,
+  previewProjectFiles,
   updateProjectSyncExcludeBlock,
 } from './project-sync-scope'
 import { parseGitHubHttpsRepository } from '../../shared/git/project-sync'
@@ -98,6 +100,98 @@ describe('project sync with real Git (ADR 0026)', { timeout: 60_000 }, () => {
     expect(result.sent).toBe(3)
     // Nothing is left looking “pending” after the round.
     expect(await git(first, ['status', '--porcelain'])).toBe('')
+  })
+
+  it('blocks the captured outgoing SHA when HEAD moves to clean settings before the content scan', async () => {
+    const { first, remote, context, sync } = await twoComputers()
+    const path = '.cclink-studio/workspace-settings.json'
+    const settings = { version: 1, type: 'general', name: 'clean' }
+    await write(first, path, JSON.stringify(settings))
+    await sync(first)
+    const base = await git(remote, ['rev-parse', 'main'])
+    for (const name of ['Bearer fixture-history', 'clean']) {
+      await write(first, path, JSON.stringify({ ...settings, name }))
+      await git(first, ['add', '-f', path])
+      await git(first, [
+        '-c',
+        'user.name=Test',
+        '-c',
+        'user.email=test@example.invalid',
+        'commit',
+        '-qm',
+        'fixture',
+      ])
+    }
+    const run = context.runner.run.bind(context.runner)
+    let switched = false
+    const spy = vi.spyOn(context.runner, 'run').mockImplementation(async (cwd, args, ...rest) => {
+      if (args[0] === 'rev-list' && args.includes('--reverse')) {
+        await git(first, ['checkout', '--detach', base])
+        switched = true
+      }
+      return run(cwd, args, ...rest)
+    })
+    try {
+      await expect(sync(first)).rejects.toThrow('待上传历史')
+      expect(switched).toBe(true)
+      expect(await git(remote, ['rev-parse', 'main'])).toBe(base)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('counts only commits with checked shared content toward the outgoing history limit', async () => {
+    const { first, remote, sync } = await twoComputers()
+    await write(first, 'code.txt', 'initial')
+    await sync(first)
+    function appendHistory(path: string, shared: boolean) {
+      const stream = Array.from({ length: 501 }, (_, i) => {
+        const content = shared
+          ? JSON.stringify({ version: 1, summary: String(i), facts: [] })
+          : String(i)
+        const parent = i === 0 ? 'from refs/heads/main^0\n' : ''
+        return `commit refs/heads/main\ncommitter Fixture <fixture@example.invalid> 1000000000 +0000\ndata 1\nx\n${parent}M 100644 inline ${path}\ndata ${content.length}\n${content}\n`
+      }).join('')
+      execFileSync('git', ['fast-import', '--quiet'], { cwd: first, input: stream })
+      execFileSync('git', ['reset', '--hard', 'HEAD'], { cwd: first })
+    }
+    appendHistory('code.txt', false)
+    await sync(first)
+    const safe = await git(remote, ['rev-parse', 'main'])
+    expect(await git(remote, ['show', 'main:code.txt'])).toBe('500')
+    appendHistory('.cclink-studio/workspace-brief.json', true)
+    await expect(sync(first)).rejects.toThrow('需检查共享文件内容的提交超过 500 个')
+    expect(await git(remote, ['rev-parse', 'main'])).toBe(safe)
+  }, 120_000)
+
+  it('uploads the brief despite project ignore rules and leaves other JSON private', async () => {
+    const { first, second, remote, context, sync } = await twoComputers()
+    await write(first, '.gitignore', '*.json\n')
+    await write(first, 'private.json', '{}')
+    const brief = { version: 1 as const, summary: '跨设备说明', facts: [] }
+    await writeBrief(first, {
+      workspacePath: first,
+      expectedGitMode: 'non-git',
+      tracked: false,
+      revision: null,
+      brief,
+    })
+    const preview = await previewProjectFiles(
+      first,
+      async (args) => (await context.runner.run(first, args)).stdout,
+      false,
+    )
+    expect(preview.groups).toContainEqual(
+      expect.objectContaining({ name: '.cclink-studio', files: 1 }),
+    )
+    await sync(first)
+    await mkdir(second)
+    await transferRepository({ action: 'clone', url: remote, destination: second }, context)
+    expect(
+      JSON.parse(await readFile(join(second, '.cclink-studio/workspace-brief.json'), 'utf8')),
+    ).toEqual(brief)
+    expect(await readdir(second)).not.toContain('private.json')
+    expect(await readFile(join(second, '.gitignore'), 'utf8')).toBe('*.json\n')
   })
 
   it('downloads on the second computer and keeps both in step in both directions', async () => {
@@ -231,6 +325,13 @@ describe('project sync with real Git (ADR 0026)', { timeout: 60_000 }, () => {
       '.cclink-studio/workspace-settings.json',
       '{"version":1,"name":"x","type":"company"}',
     )
+    await writeBrief(first, {
+      workspacePath: first,
+      expectedGitMode: 'non-git',
+      tracked: false,
+      revision: null,
+      brief: { version: 1, summary: '项目说明', facts: [] },
+    })
     await write(first, '.cclink-studio/shared/company/manifest.json', '{}')
     await write(first, '.cclink-studio/shared/journal/2026-12-06.md', '日志')
     await write(first, '.cclink-studio/project.json', '{"id":"x"}')
@@ -241,6 +342,7 @@ describe('project sync with real Git (ADR 0026)', { timeout: 60_000 }, () => {
     const uploaded = (await git(remote, ['ls-tree', '-r', '--name-only', 'main'])).split('\n')
     expect(uploaded).toEqual(
       expect.arrayContaining([
+        '.cclink-studio/workspace-brief.json',
         '.cclink-studio/workspace-settings.json',
         '.cclink-studio/shared/company/manifest.json',
         '.cclink-studio/shared/journal/2026-12-06.md',

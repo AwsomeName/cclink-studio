@@ -1,3 +1,4 @@
+import { saveBriefSchema } from '../workspace-brief'
 import { createWorkspaceSchema, saveWorkspaceSettingsSchema } from '../workspace-settings'
 import { diaryDocumentInputSchema } from '../personal-diary-source'
 import path from 'node:path'
@@ -262,6 +263,18 @@ const diaryImportPreviewSchema = z
   .strict()
 
 export const workspaceStateIpcContracts = {
+  generateBrief: bindIpcParser(workspaceStateIpc.generateBrief, (args) =>
+    ipcArgs(absolutePathSchema.parse(args[0]), z.string().uuid().parse(args[1])),
+  ),
+  cancelBrief: bindIpcParser(workspaceStateIpc.cancelBrief, (args) =>
+    ipcArgs(z.string().uuid().parse(args[0])),
+  ),
+  getBrief: bindIpcParser(workspaceStateIpc.getBrief, (args) =>
+    ipcArgs(absolutePathSchema.parse(args[0])),
+  ),
+  saveBrief: bindIpcParser(workspaceStateIpc.saveBrief, (args) =>
+    ipcArgs(saveBriefSchema.extend({ workspacePath: absolutePathSchema }).parse(args[0])),
+  ),
   getSettings: bindIpcParser(workspaceStateIpc.getSettings, (args) =>
     ipcArgs(absolutePathSchema.parse(args[0])),
   ),

@@ -1,0 +1,225 @@
+// @vitest-environment jsdom
+import * as React from 'react'
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, expect, it, vi } from 'vitest'
+import { useCommandStore } from '../../stores/command-store'
+import { WorkspaceBriefHome } from './WorkspaceBriefHome'
+import { briefDrafts, protectBriefDraft } from './workspace-brief-draft'
+import type { WorkspaceBriefSnapshot } from '@shared/workspace-brief'
+
+vi.mock('../../components/sidebar/FileTree', () => ({ openFileTreeNode: vi.fn() }))
+afterEach(() => {
+  briefDrafts.clear()
+  vi.unstubAllGlobals()
+})
+it.each(['missing', 'saved'] as const)(
+  'from %s places AI output in the form, restores a draft and writes only on explicit save',
+  async (status) => {
+    vi.stubGlobal('React', React)
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    const snapshot: WorkspaceBriefSnapshot = {
+      brief: status === 'missing' ? null : { version: 1, summary: '', facts: [] },
+      workspaceKey: '/demo',
+      status,
+      gitMode: 'git-local',
+      revision: null,
+      resolvedPaths: {},
+    }
+    const proposal = { version: 1, summary: '电源板原型', facts: [] }
+    const saveBrief = vi.fn(async () => ({ ...snapshot, status: 'saved', brief: proposal }))
+    const getBrief = vi.fn(async () =>
+      saveBrief.mock.calls.length ? { ...snapshot, status: 'saved', brief: proposal } : snapshot,
+    )
+    vi.stubGlobal('cclinkStudio', {
+      fs: { getHomePath: async () => '/home/user' },
+      workspaceState: {
+        generateBrief: vi.fn(async () => proposal),
+        saveBrief,
+        getBrief,
+        onBriefChanged: () => () => {},
+      },
+    })
+    const el = document.createElement('div')
+    document.body.append(el)
+    const root = createRoot(el)
+    const click = async (label: string) => {
+      const button = [...el.querySelectorAll('button')].find((b) => b.textContent === label)
+      expect(button).toBeDefined()
+      await act(async () => button!.click())
+    }
+    try {
+      await act(async () =>
+        root.render(
+          <WorkspaceBriefHome
+            workspace={{ kind: 'local', path: '/demo' }}
+            name="电源"
+            electronics
+          />,
+        ),
+      )
+      await click('写说明')
+      expect(el.querySelectorAll('.brief-input-row')).toHaveLength(3)
+      const field = el.querySelector('textarea')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+          field,
+          '手写说明',
+        )
+        field.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await click('AI 提炼草稿')
+      expect(el.querySelector('textarea')?.value).toBe('电源板原型')
+      expect(saveBrief).not.toHaveBeenCalled()
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+          field,
+          '再次手写',
+        )
+        field.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await click('AI 提炼草稿')
+      await click('AI 提炼草稿')
+      await act(async () => root.render(null))
+      await act(async () =>
+        root.render(
+          <WorkspaceBriefHome
+            workspace={{ kind: 'local', path: '/demo' }}
+            name="电源"
+            electronics
+          />,
+        ),
+      )
+      await click('恢复原草稿')
+      expect(el.querySelector('textarea')?.value).toBe('再次手写')
+      await click('AI 提炼草稿')
+      for (const prefix of ['- ', '# ', '\x60\x60\x60', '![']) {
+        proposal.summary = '第一行\n' + prefix + '示例'
+        await click('AI 提炼草稿')
+        await click('保存')
+        expect(el.querySelector('[role=status]')?.textContent).toContain('行首不能使用 Markdown')
+        expect(saveBrief).not.toHaveBeenCalled()
+      }
+      proposal.summary = '电源板原型'
+      await click('AI 提炼草稿')
+      for (const reason of ['原说明不可写或已变更，请重新加载', 'Git 操作失败：secret-data']) {
+        saveBrief.mockRejectedValueOnce(
+          new Error("Error invoking remote method 'saveBrief': Error: " + reason),
+        )
+        await click('保存')
+        expect(el.querySelector('[role=status]')?.textContent).toBe(
+          reason.startsWith('Git')
+            ? '保存失败，请检查 Git 状态、写入权限或外部修改后重试。'
+            : reason,
+        )
+      }
+      if (status === 'saved') {
+        let complete!: () => void
+        saveBrief.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              complete = () =>
+                resolve({ ...snapshot, status: 'saved', revision: 'a'.repeat(64), brief: proposal })
+            }),
+        )
+        await click('保存')
+        await act(async () => root.render(null))
+        await act(async () =>
+          root.render(
+            <WorkspaceBriefHome
+              workspace={{ kind: 'local', path: '/demo' }}
+              name="电源"
+              electronics
+            />,
+          ),
+        )
+        const current = el.querySelector('textarea')!
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+            current,
+            '第二版',
+          )
+          current.dispatchEvent(new Event('input', { bubbles: true }))
+        })
+        await act(async () => complete())
+        expect(current.value).toBe('第二版')
+        vi.stubGlobal('confirm', () => true)
+        await act(async () => protectBriefDraft('/demo'))
+        expect(saveBrief).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            brief: expect.objectContaining({ summary: '第二版' }),
+            revision: 'a'.repeat(64),
+          }),
+        )
+        return
+      }
+      await click('保存')
+      expect(saveBrief).toHaveBeenCalledWith({
+        workspacePath: '/demo',
+        brief: proposal,
+        revision: null,
+        expectedGitMode: 'git-local',
+        tracked: false,
+      })
+      expect(el.querySelector('.brief-summary')?.textContent).toBe('电源板原型')
+      expect(el.textContent).not.toContain('AI 提炼草稿')
+      expect(el.querySelector('nav')?.textContent).toContain('生产检查')
+    } finally {
+      await act(async () => root.unmount())
+      el.remove()
+    }
+  },
+)
+
+it('keeps the draft and cancels switching when an empty tracked brief is declined', async () => {
+  briefDrafts.set('/demo', {
+    value: { version: 1, summary: ' ', facts: [] },
+    dirty: true,
+    expectedGitMode: 'git-tracked',
+    tracked: true,
+    revision: null,
+  })
+  const saveBrief = vi.fn()
+  vi.stubGlobal('cclinkStudio', { workspaceState: { saveBrief } })
+  vi.stubGlobal('confirm', vi.fn().mockReturnValueOnce(true).mockReturnValueOnce(false))
+  await expect(protectBriefDraft('/demo')).rejects.toThrow('已取消切换')
+  expect(briefDrafts.has('/demo')).toBe(true)
+  expect(saveBrief).not.toHaveBeenCalled()
+})
+
+it('dispatches the registered new conversation command from the CodexHost home', async () => {
+  vi.stubGlobal('React', React)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('cclinkStudio', {
+    remote: { readFile: async () => ({ success: false, error: 'ENOENT' }) },
+  })
+  const execute = vi
+    .spyOn(useCommandStore.getState(), 'executeCommand')
+    .mockResolvedValue({ ok: true })
+  const el = document.createElement('div')
+  const root = createRoot(el)
+  try {
+    await act(async () =>
+      root.render(
+        <WorkspaceBriefHome
+          workspace={{
+            kind: 'remote',
+            transport: 'codexhost',
+            endpointId: 'mac',
+            workspaceId: '/w',
+            path: '/w',
+          }}
+          name="远程项目"
+          electronics={false}
+        />,
+      ),
+    )
+    await act(async () =>
+      [...el.querySelectorAll('button')].find((b) => b.textContent === '新建会话')!.click(),
+    )
+    expect(execute).toHaveBeenCalledWith('agent.newConversation', { source: 'toolbar' })
+  } finally {
+    execute.mockRestore()
+    await act(async () => root.unmount())
+  }
+})

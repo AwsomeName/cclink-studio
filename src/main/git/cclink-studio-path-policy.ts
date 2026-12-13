@@ -1,3 +1,9 @@
+import type { GitAuthentication } from '../git-backup/git-executor'
+import {
+  isWorkspaceBriefPath as isBriefPath,
+  workspaceBriefPath,
+  workspaceBriefSchema,
+} from '../../shared/workspace-brief'
 import { workspaceSettingsPath, workspaceSettingsSchema } from '../../shared/workspace-settings'
 import { parseStoredScheduledTaskDefinition } from '../../shared/scheduled-task/scheduled-task-schema'
 import { isJournalPath } from '../../shared/project-journal'
@@ -24,8 +30,23 @@ export const CCLINK_STUDIO_EXCLUDE_RULES = [
   '!/.cclink-studio/shared/journal/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].md',
 ]
 
+const briefPathspec = ':(glob)**/' + workspaceBriefPath
+const briefCopyPathspec = briefPathspec + '.*'
+const isBriefCopy = (path: string) =>
+  /(?:^|\/)\.cclink-studio\/workspace-brief\.json\.[^/]+$/.test(path)
+
 interface GitPathPolicyRunner {
-  run(cwd: string, args: string[]): Promise<{ stdout: string; stderr: string }>
+  readPolicyBlob?(cwd: string, spec: string): Promise<string>
+  run(
+    cwd: string,
+    args: string[],
+    authentication?: GitAuthentication,
+  ): Promise<{ stdout: string; stderr: string }>
+}
+
+async function readPolicyBlob(runner: GitPathPolicyRunner, root: string, spec: string) {
+  if (runner.readPolicyBlob) return runner.readPolicyBlob(root, spec)
+  return (await runner.run(root, ['--no-replace-objects', 'cat-file', 'blob', spec])).stdout
 }
 
 export function updateCclinkStudioExcludeBlock(current: string): string {
@@ -55,10 +76,14 @@ export function findForbiddenCclinkStudioPaths(paths: string[]): string[] {
     new Set(
       paths
         .map(normalizeGitPath)
-        .filter((path) => path === '.cclink-studio' || path.startsWith('.cclink-studio/'))
+        .filter(
+          (path) =>
+            path === '.cclink-studio' || path.startsWith('.cclink-studio/') || isBriefCopy(path),
+        )
         .filter(
           (path) =>
             !SHARED_TASK_PATH_PATTERN.test(path) &&
+            path !== workspaceBriefPath &&
             path !== workspaceSettingsPath &&
             !isCompanyCopyPath(path) &&
             !isJournalPath(path),
@@ -77,6 +102,7 @@ export async function inspectCclinkStudioIndex(
     '-z',
     '--',
     '.cclink-studio',
+    briefCopyPathspec,
   ])
   return findForbiddenCclinkStudioPaths(splitNullPaths(result.stdout))
 }
@@ -92,15 +118,17 @@ export async function inspectSharedTaskIndexSecrets(
     '--',
     '.cclink-studio/shared/scheduled-tasks',
     workspaceSettingsPath,
+    briefPathspec,
   ])
   const paths = splitNullPaths(result.stdout).filter(
-    (path) => SHARED_TASK_PATH_PATTERN.test(path) || path === workspaceSettingsPath,
+    (path) =>
+      SHARED_TASK_PATH_PATTERN.test(path) || isBriefPath(path) || path === workspaceSettingsPath,
   )
   if (paths.length > 200) return ['.cclink-studio/shared/scheduled-tasks/<too-many-files>']
   const sensitive: string[] = []
   for (const path of paths.slice(0, 200)) {
-    const blob = await runner.run(repositoryRoot, ['show', `:${path}`])
-    if (containsObviousSecretText(blob.stdout)) sensitive.push(path)
+    const blob = await readPolicyBlob(runner, repositoryRoot, `:${path}`)
+    if (hasSharedSecret(path, blob)) sensitive.push(path)
   }
   return sensitive.slice(0, 20)
 }
@@ -116,21 +144,25 @@ export async function inspectSharedTaskIndexDefinitions(
     '--',
     '.cclink-studio/shared/scheduled-tasks',
     workspaceSettingsPath,
+    briefPathspec,
   ])
   const invalid: string[] = []
   const entries = result.stdout.split('\0').filter(Boolean)
   if (entries.length > 200) return ['.cclink-studio/shared/scheduled-tasks/<too-many-files>']
   for (const entry of entries) {
-    const match = /^(\d+) [0-9a-f]+ (\d+)\t(.+)$/.exec(entry)
+    const match = /^(\d+) [0-9a-f]+ (\d+)\t([\s\S]+)$/.exec(entry)
     if (!match) continue
     const [, mode, stage, path] = match
-    if (!(SHARED_TASK_PATH_PATTERN.test(path) || path === workspaceSettingsPath)) continue
+    if (
+      !(SHARED_TASK_PATH_PATTERN.test(path) || isBriefPath(path) || path === workspaceSettingsPath)
+    )
+      continue
     if ((mode !== '100644' && mode !== '100755') || stage !== '0') {
       invalid.push(path)
       continue
     }
-    const blob = await runner.run(repositoryRoot, ['show', `:${path}`])
-    if (!isValidSharedTaskDefinition(path, blob.stdout)) invalid.push(path)
+    const blob = await readPolicyBlob(runner, repositoryRoot, `:${path}`)
+    if (!isValidSharedTaskDefinition(path, blob)) invalid.push(path)
   }
   return invalid.slice(0, 20)
 }
@@ -139,39 +171,62 @@ export async function inspectCclinkStudioOutgoingHistory(
   runner: GitPathPolicyRunner,
   repositoryRoot: string,
   baseRef: string | null,
+  head = 'HEAD',
 ): Promise<string[]> {
-  const revisionRange = baseRef ? `${baseRef}..HEAD` : 'HEAD'
+  const revisionRange = baseRef ? `${baseRef}..${head}` : head
   const result = await runner.run(repositoryRoot, [
     'log',
+    '--full-history',
+    '-m',
+    '--no-renames',
     '--format=',
     '--name-only',
     '-z',
     revisionRange,
     '--',
     '.cclink-studio',
+    briefCopyPathspec,
   ])
-  return findForbiddenCclinkStudioPaths(splitNullPaths(result.stdout))
+  return findForbiddenCclinkStudioPaths(
+    splitNullPaths(result.stdout).map((path) => path.replace(/^\n+/, '')),
+  )
 }
 
 export async function inspectSharedTaskOutgoingContent(
   runner: GitPathPolicyRunner,
   repositoryRoot: string,
   baseRef: string | null,
+  head = 'HEAD',
 ): Promise<{ invalid: string[]; sensitive: string[] }> {
-  const revisionRange = baseRef ? `${baseRef}..HEAD` : 'HEAD'
-  const commitsResult = await runner.run(repositoryRoot, ['rev-list', '--reverse', revisionRange])
-  const commits = commitsResult.stdout.split(/\r?\n/).filter(Boolean)
-  if (commits.length > 500) {
-    return {
-      invalid: ['.cclink-studio/shared/scheduled-tasks/<outgoing-history-too-large>'],
-      sensitive: [],
-    }
-  }
+  const revisionRange = baseRef ? `${baseRef}..${head}` : head
+  const inspectedPaths = [
+    '.cclink-studio/shared/scheduled-tasks',
+    workspaceSettingsPath,
+    briefPathspec,
+  ]
+  // Full history retains side branches even when a merge took the other parent's tree.
+  const commitsResult = await runner.run(repositoryRoot, [
+    'rev-list',
+    '--reverse',
+    '--full-history',
+    '--parents',
+    revisionRange,
+    '--',
+    ...inspectedPaths,
+  ])
+  const commits = commitsResult.stdout
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map((line) => line.split(' ', 1)[0])
+  let inspectedCommits = 0
   const invalid = new Set<string>()
   const sensitive = new Set<string>()
   for (const commit of commits) {
     const pathsResult = await runner.run(repositoryRoot, [
       'diff-tree',
+      '--no-renames',
+      '--diff-filter=d',
+      '-m',
       '--root',
       '--no-commit-id',
       '--name-only',
@@ -179,21 +234,27 @@ export async function inspectSharedTaskOutgoingContent(
       '-z',
       commit,
       '--',
-      '.cclink-studio/shared/scheduled-tasks',
-      workspaceSettingsPath,
+      ...inspectedPaths,
     ])
-    for (const path of splitNullPaths(pathsResult.stdout).filter(
+    const paths = splitNullPaths(pathsResult.stdout).filter(
       (candidate) =>
-        SHARED_TASK_PATH_PATTERN.test(candidate) || candidate === workspaceSettingsPath,
-    )) {
-      let contents: string
-      try {
-        contents = (await runner.run(repositoryRoot, ['show', `${commit}:${path}`])).stdout
-      } catch {
+        SHARED_TASK_PATH_PATTERN.test(candidate) ||
+        isBriefPath(candidate) ||
+        candidate === workspaceSettingsPath,
+    )
+    if (!paths.length) continue
+    if (++inspectedCommits > 500)
+      throw Error('待上传历史中需检查共享文件内容的提交超过 500 个，已停止上传')
+    for (const path of paths) {
+      const blob = await readPolicyBlob(runner, repositoryRoot, `${commit}:${path}`).catch(
+        () => null,
+      )
+      if (blob === null) {
+        invalid.add(path)
         continue
       }
-      if (!isValidSharedTaskDefinition(path, contents)) invalid.add(path)
-      if (containsObviousSecretText(contents)) sensitive.add(path)
+      if (!isValidSharedTaskDefinition(path, blob)) invalid.add(path)
+      if (hasSharedSecret(path, blob)) sensitive.add(path)
     }
   }
   return { invalid: [...invalid].slice(0, 20), sensitive: [...sensitive].slice(0, 20) }
@@ -204,27 +265,70 @@ export async function resolveKnownRemoteBaseRef(
   repositoryRoot: string,
   remote: string,
   branch: string,
+  authentication?: GitAuthentication,
+  networkFlags: string[] = [],
 ): Promise<string | null> {
-  const candidate = `refs/remotes/${remote}/${branch}`
+  const ref = 'refs/heads/' + branch
   try {
-    await runner.run(repositoryRoot, ['rev-parse', '--verify', candidate])
-    return candidate
+    const local = (
+      await runner.run(repositoryRoot, [
+        'rev-parse',
+        '--verify',
+        `refs/remotes/${remote}/${branch}`,
+      ])
+    ).stdout.trim()
+    const fetchUrl = (
+      await runner.run(repositoryRoot, ['remote', 'get-url', '--', remote])
+    ).stdout.trim()
+    const pushUrls = (
+      await runner.run(repositoryRoot, ['remote', 'get-url', '--push', '--all', '--', remote])
+    ).stdout.trim()
+    if (!fetchUrl || fetchUrl !== pushUrls || fetchUrl.includes('[REDACTED]')) return null
+    // Tracking refs survive changes of remote address. Exclude history only when
+    // the single push destination still advertises this exact branch and object.
+    const advertised = await runner.run(
+      repositoryRoot,
+      [...networkFlags, 'ls-remote', '--refs', '--', remote, ref],
+      authentication,
+    )
+    return advertised.stdout.trim() === local + '\t' + ref ? local : null
   } catch {
     return null
   }
 }
 
+function hasSharedSecret(path: string, contents: string): boolean {
+  if (containsObviousSecretText(contents)) return true
+  if (!isBriefPath(path)) return false
+  try {
+    const brief = workspaceBriefSchema.parse(JSON.parse(contents))
+    const fields = [brief.summary, ...brief.facts.map(({ label, value }) => label + '=' + value)]
+    return fields.some(
+      (field) =>
+        containsObviousSecretText(field) || /[a-z][a-z0-9+.-]*:\/\/[^/\s?#]*@/i.test(field),
+    )
+  } catch {
+    return false
+  }
+}
+
 export function containsObviousSecretText(value: string): boolean {
-  return /(?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|passwd|secret|token)\s*[=:]\s*[^\s"']{6,}/i.test(
-    value,
+  return (
+    /\bBearer[ \t]+[A-Za-z0-9._~+/-]+=*/i.test(value) ||
+    /github_pat_[A-Za-z0-9_]{16,}|glpat-[A-Za-z0-9_-]{16,}|npm_[A-Za-z0-9]{16,}|xox[baprs]-[A-Za-z0-9-]{16,}|gh[pousr]_[A-Za-z0-9]{16,}|-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----|sk-[A-Za-z0-9_-]{16,}/.test(
+      value,
+    ) ||
+    /["'](?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|passwd|secret|token)["']\s*:\s*["'][^"'\r\n]/i.test(
+      value,
+    ) ||
+    /(?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|passwd|secret|token)["']?\s*[=:]\s*["']?[^\s"']{6,}/i.test(
+      value,
+    )
   )
 }
 
 function splitNullPaths(output: string): string[] {
-  return output
-    .split('\0')
-    .map((path) => path.replace(/^\n+/, '').trim())
-    .filter(Boolean)
+  return output.split('\0').filter(Boolean)
 }
 
 function normalizeGitPath(path: string): string {
@@ -234,6 +338,11 @@ function normalizeGitPath(path: string): string {
 function isValidSharedTaskDefinition(path: string, contents: string): boolean {
   if (Buffer.byteLength(contents, 'utf8') > 128 * 1024 || contents.includes('\0')) return false
   try {
+    if (isBriefPath(path))
+      return (
+        Buffer.byteLength(contents) <= 16384 &&
+        workspaceBriefSchema.safeParse(JSON.parse(contents)).success
+      )
     if (path === workspaceSettingsPath)
       return (
         Buffer.byteLength(contents, 'utf8') <= 16384 &&

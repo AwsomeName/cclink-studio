@@ -424,3 +424,37 @@ function createGuard(trustedSender: unknown) {
     isTrusted: (event: { sender: unknown }) => event.sender === trustedSender,
   }
 }
+
+it.each(['cancel', 'timeout'])(
+  'handles %s before path resolution and releases the renderer slot',
+  async (reason) => {
+    const sender = Object.assign(new (await import('node:events')).EventEmitter(), { id: 42 })
+    const agent = vi.fn(async () => JSON.stringify({ version: 1, summary: '', facts: [] }))
+    registerWorkspaceStateIpc(
+      createService() as never,
+      createGuard(sender) as never,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      agent,
+    )
+    const generate = mockIpcMain.handlers.get('workspaceState:generateBrief')!
+    const cancel = mockIpcMain.handlers.get('workspaceState:cancelBrief')!
+    const id = '11111111-1111-4111-8111-111111111111'
+    vi.useFakeTimers()
+    try {
+      const pending = generate({ sender }, process.cwd(), id)
+      if (reason === 'cancel') await cancel({ sender }, id)
+      else vi.advanceTimersByTime(30_000)
+      await expect(pending).rejects.toThrow(reason === 'timeout' ? '提炼超时' : undefined)
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(agent).not.toHaveBeenCalled()
+    await generate({ sender }, process.cwd(), id)
+    expect(agent).toHaveBeenCalledOnce()
+    expect(sender.listenerCount('destroyed')).toBe(0)
+  },
+)

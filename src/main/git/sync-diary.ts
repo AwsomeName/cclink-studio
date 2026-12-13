@@ -23,6 +23,8 @@ export interface SyncScope {
   commitMessage: string
   /** Pathspecs for listing local changes. */
   pathspecs: string[]
+  /** Explicitly shared files even when ignored by repository rules. */
+  requiredFiles?: string[]
   shareable(path: string): boolean
   /** Runs before local changes are listed; returns files deliberately left out of this round. */
   prepare?(git: ScopedGit): Promise<ProjectSyncSkippedFile[]>
@@ -139,8 +141,16 @@ export async function syncScoped(
   checkPaths(listed(await staged()))
   const skipped = (await scope.prepare?.(git)) ?? []
   await scope.beforeCommit?.(git)
+  const requiredFiles = (scope.requiredFiles ?? []).filter(
+    (path) => !skipped.some((file) => file.path === path),
+  )
   const changed = async () => [
     ...new Set([
+      ...(requiredFiles.length
+        ? listed(await git(['ls-files', '--others', '-z', '--', ...requiredFiles])).filter((path) =>
+            requiredFiles.includes(path),
+          )
+        : []),
       ...listed(await git(['diff', '--no-renames', '--name-only', '-z', '--', ...scope.pathspecs])),
       ...listed(
         await git(['ls-files', '--others', '--exclude-standard', '-z', '--', ...scope.pathspecs]),
@@ -150,7 +160,10 @@ export async function syncScoped(
   const paths = await changed()
   checkPaths(paths)
   await scope.checkChanged?.(paths)
-  if (paths.length) await git(['add', '--', ...paths])
+  const required = paths.filter((path) => requiredFiles.includes(path))
+  const ordinary = paths.filter((path) => !requiredFiles.includes(path))
+  if (ordinary.length) await git(['add', '--', ...ordinary])
+  if (required.length) await git(['add', '-f', '--', ...required])
   const verifyIndex = async (cwd: string) => {
     const invalid = [
       ...(await inspectSharedTaskIndexSecrets(ctx.runner, cwd)),
@@ -327,9 +340,12 @@ export async function syncScoped(
     sent = target
       ? listed(await git(['diff', '--no-renames', '--name-only', '-z', target, head])).length
       : new Set(outgoing).size
-    const checked = await inspectSharedTaskOutgoingContent(ctx.runner, root, target || null)
+    const checked = await inspectSharedTaskOutgoingContent(ctx.runner, root, target || null, head)
     if (checked.sensitive.length || checked.invalid.length)
-      throw Error('待上传历史包含私密或无效的共享设置')
+      throw Error(
+        '待上传历史包含私密或无效的共享设置：' +
+          [...new Set([...checked.sensitive, ...checked.invalid])].join('、'),
+      )
     await git(['push', '--no-follow-tags', '--', url, head + ':' + ref])
   }
   const verified = await value(['ls-remote', '--', url, ref])

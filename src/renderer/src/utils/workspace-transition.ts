@@ -1,3 +1,4 @@
+import { protectBriefDraft } from '../features/workspace-open/workspace-brief-draft'
 import type { WorkspaceStateSnapshot } from '@shared/ipc/workspace-state'
 import type { BrowserViewBinding } from '@shared/ipc/browser'
 import type { WorkspaceRef } from '../../../shared/workspace-ref'
@@ -200,6 +201,7 @@ export async function prepareWorkspaceRuntimeTransition(
     // Markdown 滚动位置在组件内防抖；项目切换前必须先采样 DOM，
     // 再由统一 WorkspaceState 所有者持久化出站快照。
     traceSwitchSyncStep('采样 Markdown 视图状态', () => flushMountedMarkdownViewStates())
+    await protectBriefDraft(currentKey)
     await protectEditorDraftsBeforeSwitch('切换前')
     // Optional view snapshots may degrade; editor content is guarded separately above.
     const layout = isWorkspaceRuntimeTransitionCurrent(generation)

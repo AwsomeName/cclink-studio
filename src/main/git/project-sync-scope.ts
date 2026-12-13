@@ -1,3 +1,5 @@
+import { privateBriefRules } from '../workspace/workspace-brief-ignore'
+import { workspaceBriefPath } from '../../shared/workspace-brief'
 import { lstat, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -78,6 +80,7 @@ export function updateProjectSyncExcludeBlock(
     ...(extras.length ? ['!/.cclink-studio/', ...CCLINK_STUDIO_EXCLUDE_RULES] : []),
     // Studio's block hides all of .cclink-studio; the project type travels with the project.
     '!/.cclink-studio/workspace-settings.json',
+    '!/.cclink-studio/workspace-brief.json',
     '!/.cclink-studio/shared/company/',
     ...(extras.length ? ['!/.cclink-studio/shared/company/**'] : []),
     // Also written by WorkspaceStateService when it first sees `.git`; listing them here keeps
@@ -121,6 +124,17 @@ export async function classifyUntracked(
   return skipped
 }
 
+// Repository ignore rules may hide the brief. Ask Git for this exact untracked
+// path so preview and sync classify the same candidate, including size limits.
+async function includeUntrackedBrief(git: ScopedGit, paths: string[]) {
+  if (
+    !paths.includes(workspaceBriefPath) &&
+    (await git(['ls-files', '--others', '-z', '--', workspaceBriefPath])) ===
+      workspaceBriefPath + '\0'
+  )
+    paths.push(workspaceBriefPath)
+}
+
 export function projectScope(
   root: string,
   hooks: Pick<SyncScope, 'beforeCommit' | 'afterUpdate' | 'describeRecordConflict'> = {},
@@ -142,6 +156,7 @@ export function projectScope(
     noun: '项目',
     commitMessage: '同步项目',
     pathspecs: ['.'],
+    requiredFiles: [workspaceBriefPath],
     shareable: (p) =>
       !findForbiddenCclinkStudioPaths([p]).length && !findSensitiveFiles([p]).length,
     // keep-both: no file counts as text, so every conflict is a local / remote / both choice.
@@ -150,9 +165,12 @@ export function projectScope(
     fileChoices: true,
     async prepare(git: ScopedGit) {
       await writeExcludes([])
+      // The private project's own exclude block now owns the upload policy.
+      await privateBriefRules(root, 'release')
       const untracked = (await git(['ls-files', '--others', '--exclude-standard', '-z']))
         .split('\0')
         .filter(Boolean)
+      await includeUntrackedBrief(git, untracked)
       const skipped = await classifyUntracked(root, untracked, options.maxFileBytes)
       await writeExcludes(skipped.map((s) => s.path))
       return skipped
@@ -198,6 +216,7 @@ export async function previewProjectFiles(
     const listed = async (args: string[]) => (await git(args)).split('\0').filter(Boolean)
     const tracked = hasRepository ? await listed(['ls-files', '-z']) : []
     const untracked = await listed(['ls-files', '--others', ...excludes, '-z'])
+    await includeUntrackedBrief(git, untracked)
     const skipped = await classifyUntracked(root, untracked, options.maxFileBytes)
     const left = new Set(skipped.map((s) => s.path))
     const ignored = (

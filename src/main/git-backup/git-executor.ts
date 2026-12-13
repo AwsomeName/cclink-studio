@@ -15,6 +15,7 @@ export interface GitCommandResult {
 }
 
 interface GitExecutorOptions {
+  indexFile?: string
   isolatedConfig?: boolean
   gitPath?: string
   timeoutMs?: number
@@ -30,6 +31,7 @@ interface ExecFileError extends Error {
 }
 
 export class GitExecutor {
+  private readonly indexFile?: string
   private readonly gitPath: string
   private readonly timeoutMs: number
   private readonly askPassDirectory: string
@@ -37,6 +39,7 @@ export class GitExecutor {
   private askPassPath: string | null = null
 
   constructor(options: GitExecutorOptions = {}) {
+    this.indexFile = options.indexFile
     this.isolatedConfig = options.isolatedConfig ?? false
     this.gitPath = options.gitPath ?? 'git'
     this.timeoutMs = options.timeoutMs ?? 120_000
@@ -64,11 +67,24 @@ export class GitExecutor {
     return this.execute(args, cwd, authentication, timeoutMs)
   }
 
+  // Blob contents are private scanner input. Never attach them to a command error.
+  async readPolicyBlob(cwd: string, spec: string): Promise<string> {
+    const result = await this.execute(
+      ['--no-replace-objects', 'cat-file', 'blob', spec],
+      cwd,
+      undefined,
+      this.timeoutMs,
+      true,
+    )
+    return result.stdout
+  }
+
   private async execute(
     args: string[],
     cwd: string,
     authentication?: GitAuthentication,
     timeoutMs = this.timeoutMs,
+    policyBlob = false,
   ): Promise<GitCommandResult> {
     const env: NodeJS.ProcessEnv = {
       ...process.env,
@@ -79,6 +95,8 @@ export class GitExecutor {
     // Explicit authentication settings must take precedence over inherited Git and SSH settings.
     for (const key of Object.keys(env))
       if (key.startsWith('GIT_') || key === 'SSH_ASKPASS') delete env[key]
+    env.GIT_NO_REPLACE_OBJECTS = '1'
+    if (this.indexFile) env.GIT_INDEX_FILE = this.indexFile
     env.GIT_TERMINAL_PROMPT = '0'
     env.GIT_ASKPASS = process.platform === 'win32' ? 'cmd /c exit 1' : '/usr/bin/false'
     env.SSH_ASKPASS_REQUIRE = 'never'
@@ -102,12 +120,28 @@ export class GitExecutor {
           'core.sshCommand=ssh -F /dev/null -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentityAgent=none -o AddKeysToAgent=no -o IgnoreUnknown=UseKeychain -o UseKeychain=no',
           ...args,
         ],
-        { cwd, env, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true },
+        {
+          cwd,
+          env,
+          encoding: 'buffer',
+          timeout: timeoutMs,
+          maxBuffer: 4 * 1024 * 1024,
+          windowsHide: true,
+        },
         (error, stdout, stderr) => {
-          const sanitizedStdout = sanitizeOutput(String(stdout ?? ''), authentication)
+          const sanitizedStdout = policyBlob
+            ? ''
+            : sanitizeOutput(String(stdout ?? ''), authentication)
           const sanitizedStderr = sanitizeOutput(String(stderr ?? ''), authentication)
           if (!error) {
-            resolve({ stdout: sanitizedStdout, stderr: sanitizedStderr })
+            try {
+              const contents = policyBlob
+                ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(stdout)
+                : sanitizedStdout
+              resolve({ stdout: contents, stderr: sanitizedStderr })
+            } catch {
+              reject(new GitBackupError('GIT_COMMAND_FAILED', 'Git 文件不是有效的 UTF-8 文本'))
+            }
             return
           }
 
@@ -127,7 +161,6 @@ export class GitExecutor {
               classifyGitFailure(detail),
               describeGitFailure(detail, execError.killed === true),
               { exitCode: execError.code, stderr: detail.slice(0, 4000) },
-              { cause: error },
             ),
           )
         },
@@ -168,7 +201,7 @@ export class GitExecutor {
 function sanitizeOutput(value: string, authentication?: GitAuthentication): string {
   let output = value
   if (authentication?.token) output = output.split(authentication.token).join('[REDACTED]')
-  return output.replace(/(https?:\/\/)[^\s/@:]+:[^\s/@]+@/gi, '$1[REDACTED]@')
+  return output.replace(/(https?:\/\/)[^\s/?#]+@/gi, '$1[REDACTED]@')
 }
 
 function classifyGitFailure(

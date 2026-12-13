@@ -157,9 +157,7 @@ function MainLayout(): React.ReactElement {
   }
   const activeTab = tabs.find((tab) => tab.id === activeTabId)
   const projectSettingsActive =
-    !agentInCenter &&
-    activeTab?.type === 'workspace-home' &&
-    activeTab.settingsSection === 'workspace'
+    !agentInCenter && activeTab?.type === 'settings' && activeTab.settingsSection === 'workspace'
   const panelLayout = usePanelLayout(
     workspaceRefKey(activeWorkspaceRef),
     {
