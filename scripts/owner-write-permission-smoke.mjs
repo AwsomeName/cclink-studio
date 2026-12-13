@@ -18,6 +18,7 @@ try {
   await chmod(join(bin, 'codex'), 0o700)
   const facts = join(root, 'facts.json')
   const page = await s.launch({
+    CODEX_HOME: join(root, 'codex-config'),
     PATH: bin + ':' + process.env.PATH,
     BOT_PERMISSION_SMOKE_FACTS: facts,
   })
@@ -69,7 +70,10 @@ try {
       0,
     )
   })
-  await writeFile(facts, JSON.stringify({ project, affair: a.directory.path }))
+  await writeFile(
+    facts,
+    JSON.stringify({ project, affair: a.directory.path, outside: join(root, '越界.md') }),
+  )
   await writeFile(join(dirname(a.directory.path), '保留.md'), 'keep')
   await page.reload()
   await page.getByRole('button', { name: 'Bot', exact: true }).click()
@@ -78,54 +82,39 @@ try {
   await contact.getByRole('button', { name: '看写作员的看板' }).click()
   await page.locator('[data-affair-card]').first().dblclick()
   const add = page.getByRole('button', { name: '选择项目子目录' })
-  if (!(await add.isVisible())) await page.getByRole('button', { name: /§ 约定/ }).click()
   await s.pickDirectory(join(project, '授权'))
   await add.click()
-  await page.getByRole('checkbox', { name: '所在项目 / 授权' }).waitFor()
+  await page.getByRole('button', { name: '移除可写子目录 授权' }).waitFor()
   await page.evaluate(() => {
     window.__ownerWriteCards = []
     window.cclinkStudio.agent.onRequestConfirmation((card) => {
       window.__ownerWriteCards.push(card)
+      if (window.__manualDeskCards && card.conversationId.startsWith('owner-desk-')) return
       if (window.__ownerWriteCards.length === 1) return // Answer the first worker request from the desk.
-      if (
-        card.conversationId.startsWith('owner-desk-') &&
-        card.toolName === 'owner_command' &&
-        (window.__testingUnverified ||
-          (window.__testingVerified && card.guard?.includes('本次会话运行脚本需要逐次确认')))
-      )
-        return
       void window.cclinkStudio.agent.resolveToolConfirmation(card.id, false, false)
     })
   })
   await contact.click()
-  const now = page.getByRole('region', { name: '现在' })
-  await now.getByText('等你确认约定', { exact: true }).waitFor()
-  await now.getByRole('button', { name: '确认约定并开始' }).click()
-  await now.getByText('等你批权限', { exact: true }).waitFor()
-  await page.locator('[data-owner-chips]').filter({ hasText: '等你批权限' }).waitFor()
-  const deskHeader = page.locator('[data-owner-desk] header')
-  await deskHeader
-    .locator('[data-bot-state=waiting]')
-    .filter({ hasText: /^等你批权限 · 1$/ })
-    .waitFor()
+  const asks = page.locator('[data-owner-desk] [data-desk-ask="' + a.id + '"]')
+  const confirm = page.getByRole('button', { name: '确认方案并开始', exact: true })
+  await confirm.waitFor()
+  assert.equal(await confirm.count(), 1)
+  await asks.getByText('必需 · 引用', { exact: true }).waitFor()
+  await asks.getByRole('button', { name: '确认方案并开始' }).click()
+  await asks.getByText('权限待批', { exact: true }).waitFor()
   await page.locator('[data-project-nav-button]').click()
   await page.getByRole('button', { name: '交办', exact: true }).click()
   await page
-    .locator(`[data-handoff-group="wait"] [data-owner-row="${a.id}"]`)
-    .getByText(/等你批权限/)
+    .locator('[data-handoff-group="active"] [data-owner-row="' + a.id + '"]')
+    .getByText('权限待批')
     .waitFor()
-  await page.locator('[data-employee-status]').getByText('卡住等处理：1').click()
-  await page.locator(`[data-attention-affair="${a.id}"]`).getByText('等你批权限').waitFor()
-  await page.keyboard.press('Escape')
-  const asks = page.locator('[data-owner-desk] [data-desk-asks="1"]')
-  await asks.getByRole('button', { name: /找你的事/ }).click()
-  await asks.getByText('当前查看', { exact: true }).waitFor()
+  assert.equal(await page.locator('[data-employee-status]').count(), 0)
+  if (process.env.OWNER_BOARD_SCREENS)
+    await page.screenshot({ path: join(process.env.OWNER_BOARD_SCREENS, '08-permission.png') })
   await asks.getByRole('button', { name: '跳过 / 拒绝' }).click()
   await page.locator('[data-project-nav-button]').click()
   await page.getByRole('button', { name: 'Bot', exact: true }).click()
-  console.log(
-    '✓ 真实待批权限在现在卡、底栏、主聊天、交办行和跨项目浮层一致，从阻塞条拒绝后执行继续',
-  )
+  console.log('✓ 右栏唯一确认和真实权限请求，拒绝后继续，底栏无本项目提醒')
   const deadline = Date.now() + 60000
   for (;;) {
     const saved = await page.evaluate((id) => window.cclinkStudio.ownerDirectories.get(id), a.id)
@@ -143,14 +132,12 @@ try {
     await readFile(join(project, '授权', '子目录', '简报.md'), 'utf8'),
     'project write verified',
   )
-  await assert.rejects(stat(join(project, '越界.md')), { code: 'ENOENT' })
+  await assert.rejects(stat(join(root, '越界.md')), { code: 'ENOENT' })
   assert.equal(await readFile(join(dirname(a.directory.path), '保留.md'), 'utf8'), 'keep')
   const cards = await page.evaluate(() => window.__ownerWriteCards)
   assert.deepEqual(
     cards.map((c) => c.toolName),
-    process.platform === 'darwin'
-      ? ['editor_write', 'owner_command']
-      : ['owner_command', 'owner_command', 'editor_write', 'owner_command'],
+    ['editor_write'],
   )
   assert.ok(
     cards.every((c) => c.allowAlways === false && c.conversationId === 'owner-' + a.id + '-a'),
@@ -159,9 +146,7 @@ try {
     await readFile(join(a.directory.path, '调度.md'), 'utf8'),
     /owner:.*full.*editor_write/,
   )
-  console.log(
-    '✓ 协调会话仅开放两个记忆工具，执行会话在两个约定目录实际落盘，越界写入和命令均逐次询问，调度留有审计',
-  )
+  console.log('✓ 已在事务和项目子目录写入，越界写入经右栏拒绝，磁盘与授权记录一致')
   const diagnostics = await page.evaluate(() =>
     window.cclinkStudio.diagnostics.getMainLogSnapshot(),
   )
@@ -172,25 +157,15 @@ try {
   )
   await contact.click()
   const desk = page.locator('[data-owner-desk]')
-  const send = async (text) => {
-    await page.evaluate((scenario) => {
-      window.__testingUnverified = scenario === 'DESK_UNVERIFIED'
-      window.__testingVerified = scenario === 'DESK_FULL'
-    }, text)
+  const send = async (text, answers = []) => {
+    await page.evaluate((manual) => {
+      window.__manualDeskCards = manual
+    }, answers.length > 0)
     await desk.locator('textarea:visible').last().fill(text)
     await desk.locator('[data-agent-action="send"]:visible').last().click()
-    if (text === 'DESK_FULL' && process.platform === 'darwin') {
-      const card = desk
-        .locator('.tool-confirmation-card')
-        .filter({ hasText: '本次会话运行脚本需要逐次确认' })
-      await card.waitFor()
-      await assert.rejects(stat(join(project, 'desk.txt')), { code: 'ENOENT' })
-      await card.getByRole('button', { name: '允许', exact: true }).click()
-    }
-    if (text === 'DESK_UNVERIFIED') {
-      const card = desk.locator('.tool-confirmation-card').filter({ hasText: 'owner_command' })
-      await card.getByRole('button', { name: '允许', exact: true }).click()
-      await card.getByRole('button', { name: '拒绝', exact: true }).click()
+    for (const { tool, allow } of answers) {
+      const card = desk.locator('.tool-confirmation-card').filter({ hasText: tool })
+      await card.getByRole('button', { name: allow ? '允许' : '拒绝', exact: true }).click()
     }
     await desk
       .getByText(new RegExp(text + '_OK'))
@@ -206,9 +181,31 @@ try {
       [join(project, '授权', 'node.txt'), 'node'],
     ])
       assert.equal(await readFile(path, 'utf8'), content)
+  }
+  await contact.hover()
+  await contact.getByRole('button', { name: '看写作员的看板' }).click()
+  const board = page.locator('[data-owner-board]')
+  await board.getByRole('button', { name: '去设置 ›' }).click()
+  const settings = page.locator('[data-owner-settings]')
+  const audit = settings.getByRole('region', { name: '诊断与审计' })
+  await audit.getByRole('combobox').selectOption(a.id)
+  await audit
+    .getByText(/owner:.*full.*editor_write/)
+    .first()
+    .waitFor()
+  await settings.getByRole('radio', { name: 'Bot 代批' }).click()
+  await page.waitForFunction(async () =>
+    (await window.cclinkStudio.ownerProfiles.list()).items.some(
+      (p) => p.name === '写作员' && p.level === 'delegate',
+    ),
+  )
+  await settings.getByText(/代批尚未开放/).waitFor()
+  await contact.click()
+  await page.evaluate(() => window.cclinkStudio.agent.setPermissionMode('strict'))
+  if (process.platform === 'darwin') {
     await writeFile(join(project, 'approved.sh'), 'node desk.js && printf approved > approved.txt')
     await writeFile(join(project, 'denied.sh'), 'printf denied > denied.txt')
-    // Fault only the isolation probe for the next full-access turn. The commands
+    // Fault only the isolation probe for the next restricted turn. The commands
     // themselves still spawn through real sandbox-exec, after ToolHost authorization.
     await s.app.evaluate(() => {
       const cp = process.mainModule.require('node:child_process')
@@ -227,7 +224,10 @@ try {
         return spawn.call(this, cmd, args, ...options)
       }
     })
-    await send('DESK_UNVERIFIED')
+    await send('DESK_UNVERIFIED', [
+      { tool: 'owner_command', allow: true },
+      { tool: 'owner_command', allow: false },
+    ])
     assert.equal(await readFile(join(project, 'approved.txt'), 'utf8'), 'approved')
     await assert.rejects(stat(join(project, 'denied.txt')), { code: 'ENOENT' })
     assert.equal(await readFile(join(project, 'desk.txt'), 'utf8'), 'desk')
@@ -252,47 +252,21 @@ try {
         }
       }, stage)
       if (stage === 'START') await rm(join(project, 'AGENTS.md'))
-      await send('DESK_' + stage)
+      await send('DESK_' + stage, [
+        { tool: stage === 'START' ? 'editor_write' : 'owner_command', allow: true },
+      ])
       if (stage === 'START') await writeFile(join(project, 'AGENTS.md'), 'DESK_PROJECT_RULE')
     }
-  }
-  await contact.hover()
-  await contact.getByRole('button', { name: '看写作员的看板' }).click()
-  const board = page.locator('[data-owner-board]')
-  await board.getByRole('button', { name: '去设置 ›' }).click()
-  const settings = page.locator('[data-owner-settings]')
-  const audit = settings.getByRole('region', { name: '诊断与审计' })
-  await audit.getByRole('combobox').selectOption(a.id)
-  await audit
-    .getByText(/owner:.*full.*editor_write/)
-    .first()
-    .waitFor()
-  await settings.getByRole('radio', { name: 'Bot 代批' }).click()
-  await page.waitForFunction(async () =>
-    (await window.cclinkStudio.ownerProfiles.list()).items.some(
-      (p) => p.name === '写作员' && p.level === 'delegate',
-    ),
-  )
-  await settings.getByText(/代批尚未开放/).waitFor()
-  await contact.click()
-  await page.evaluate(() => window.cclinkStudio.agent.setPermissionMode('strict'))
-  await send('DESK_ASK')
-  if (process.platform === 'darwin') {
     assert.equal(await readFile(join(project, '文件工具状态.md'), 'utf8'), 'available')
-    await assert.rejects(stat(join(project, 'denied.txt')), { code: 'ENOENT' })
-    console.log(
-      '✓ 保护策略启动失败和中途失效均撤下命令，重复调用返回中文错误且不弹确认，文件工具可继续使用',
-    )
+    console.log('✓ 受限 Bot 的命令核验失败、启动失败和运行中失效均按原保护降级')
   }
+  const beforeAsk = await page.evaluate(() => window.__ownerWriteCards.length)
+  await send('DESK_ASK')
   assert.equal(await readFile(join(project, '主聊天.md'), 'utf8'), 'desk write verified')
-  const deskCards = await page.evaluate(() =>
-    window.__ownerWriteCards.filter((c) => c.conversationId.startsWith('owner-desk-')),
-  )
+  const deskCards = await page.evaluate((start) => window.__ownerWriteCards.slice(start), beforeAsk)
   assert.deepEqual(
     deskCards.map((c) => c.toolName),
-    process.platform === 'darwin'
-      ? ['owner_command', 'owner_command', 'owner_command', 'owner_command', 'editor_write']
-      : ['owner_command', 'editor_write'],
+    ['owner_command', 'editor_write'],
   )
   assert.ok(deskCards.every((c) => c.allowAlways === false))
   console.log('✓ 主聊天的项目写入、越界硬拒、strict 命令逐次确认和实例设置调级均生效')

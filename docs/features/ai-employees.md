@@ -10,6 +10,8 @@
 > `docs/features/agent-system.md`、`docs/features/scheduled-tasks.md`、
 > `docs/features/ai-web-affairs-agent.md`。效果图：[Owner 产品设计 v2](../design/owner-0.1/v2/README.md)。
 
+> **2026-12-13 修订：** [ADR 0056](../decisions/0056-affairs-as-markdown-engineering.md) 已接受。事务以 Markdown 为本体（第四节第 7 条的文件清单作废），事务是通用的、类型即模板（第六节“只读调研”不再是产品边界），Bot 权限见 [ADR 0055](../decisions/0055-bot-full-access-unrestricted.md)。
+
 > 命名（2026-12-05，[ADR 0042](../decisions/0042-bot-name-and-affair-home.md)）：界面上 Owner 已改叫 **Bot**。本文沿用 Owner 指同一个角色；代码、存储和磁盘文件夹名（“我的空间/Owner”“Owner 事务”）不变。
 
 ## 一、定义

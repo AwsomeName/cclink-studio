@@ -1,242 +1,259 @@
-import { useState, type ReactNode } from 'react'
+import { useState } from 'react'
+import type { BoardEdit } from '@shared/owner/desk-revision'
+import { useAffairPresentations } from './use-affair-presentations'
+import { folderKey } from '@shared/owner/research'
 import type { Affair } from './affair'
 import type { AffairStep } from './affair-plan'
-import { AuthorizationCard, ProposalDiff, RosterCard, SessionsCard } from './owner-board'
-import { acceptDirectory } from './owner-store'
-import { TierTag } from './owner-flow'
+import { acceptDirectory, refreshAffair } from './owner-store'
 
-/**
- * The agreement as one document: what this affair wants and what it may do. Only the user
- * confirms it; every change becomes a draft version first. Sections link to the officer chat.
- */
 export function AgreementDoc({
   a,
   steps,
-  version,
-  sourceGrants,
-  drafting,
-  canConfirm,
-  busy,
-  running,
-  confirm,
-  confirmRevision,
-  withdraw,
-  ask,
+  openStep,
 }: {
   a: Affair
   steps: AffairStep[]
-  version: { current: number; draft?: number }
-  drafting: boolean
-  sourceGrants: number
-  canConfirm: boolean
-  busy: boolean
-  running?: string
-  confirm: () => void
-  confirmRevision: () => void
-  withdraw: () => void
-  ask: (prefix: string) => void
+  openStep: (step: AffairStep) => void
 }) {
-  const r = a.research!
-  const plan = r.plan
-  const amendments = r.amendments ?? []
-  const section = (name: string, body: ReactNode, hint?: string) => (
-    <section className="own-agree-sec">
-      <h4>
-        {name}
-        {hint && <small>{hint}</small>}
-        <button className="own-link" onClick={() => ask('改约定 · ' + name + '：')}>
-          改
-        </button>
-      </h4>
-      {body}
-    </section>
-  )
-  return (
-    <section className="own-doc own-agree" data-owner-agreement={plan ? '' : undefined}>
-      <small className="own-crumb">约定 · 这件事要什么、允许做什么 · 只有你能确认</small>
-      <div className="own-agree-head">
-        <h3>约定</h3>
-        <div className="own-versions" aria-label="约定版本">
-          {Array.from({ length: version.current }, (_, i) => (
-            <span key={i} className={'own-ver' + (i + 1 === version.current ? ' current' : '')}>
-              v{i + 1}
-              {i + 1 === version.current ? ' · 生效中' : ''}
-            </span>
-          ))}
-          {version.draft && (
-            <span className="own-ver draft">
-              v{version.draft} · {version.current ? '修改稿' : '草稿'}
-            </span>
-          )}
-        </div>
-      </div>
-      {!plan ? (
-        <p className="own-agree-empty">
-          {drafting ? '正在把你的要求整理成约定草稿。' : '尚未生成约定草稿。'}
-        </p>
-      ) : (
-        <>
-          {!a.confirmed && (
-            <div className="own-banner amber">
-              <div>
-                <b>约定 v1 草稿 · 确认后才会开始执行</b>
-                <small>
-                  确认后按下面的范围执行，具体操作仍受 Studio 权限模式和 Bot
-                  级别约束。想改哪一节，点它旁边的“改”或在主聊天中说。
-                </small>
-              </div>
-              <div className="own-card-actions">
-                <button
-                  className="own-primary"
-                  disabled={!canConfirm || busy}
-                  onClick={confirm}
-                  data-owner-confirm-doc
-                >
-                  确认约定，开始
-                </button>
-                <TierTag t="confirm" />
-              </div>
-            </div>
-          )}
-          {r.proposal && (
-            <div className="own-banner amber">
-              <div>
-                <b>
-                  修改稿 v{version.draft} · 确认前仍按 v{version.current} 执行
-                </b>
-                <small>{r.proposal.why}</small>
-              </div>
-              <ProposalDiff a={a} />
-              <div className="own-card-actions">
-                <button className="own-primary" disabled={busy} onClick={confirmRevision}>
-                  确认修订并继续
-                </button>
-                <TierTag t="confirm" />
-                <button disabled={busy} onClick={withdraw}>
-                  不改，返回
-                </button>
-                <TierTag t="now" />
-              </div>
-            </div>
-          )}
-          {section(
-            '目标',
-            <dl className="own-kv">
-              <dt>要弄清</dt>
-              <dd>{a.goal}</dd>
-              <dt>范围</dt>
-              <dd>{plan.scope}</dd>
-              <dt>时间</dt>
-              <dd>{plan.timing ?? '无硬截止 · 无投入上限 · 按回执推进'}</dd>
-            </dl>,
-          )}
-          {section(
-            '交付物',
-            <dl className="own-kv">
-              <dt>交付与验收</dt>
-              <dd>{plan.output}</dd>
-              {(plan.outcomes ?? []).length > 0 && (
-                <>
-                  <dt>交付结果</dt>
-                  <dd data-owner-outcomes>
-                    {plan.outcomes!.map((o, i) => (
-                      <div key={i}>
-                        <span className={'own-tool' + (o.required ? ' required' : '')}>
-                          {o.required ? '必需' : '可选'}
-                        </span>
-                        {o.text}
-                      </div>
-                    ))}
-                    <small>必需结果依赖的步骤被跳过时，不会标为已交付。</small>
-                  </dd>
-                </>
-              )}
-              {a.directory && (
-                <>
-                  <dt>保存位置</dt>
-                  <dd className="own-path">{a.directory.path}</dd>
-                </>
-              )}
-            </dl>,
-          )}
-          {section(
-            '授权',
-            <>
-              {a.directory && a.ownerId && <WriteScope key={a.id} a={a} busy={busy} />}
-              <AuthorizationCard a={a} />
-              {!a.confirmed && sourceGrants > (plan.folders ?? []).length && (
-                <small>另有已授权的本地目录未列入约定；需要使用时，在主聊天中告诉 Bot 加入。</small>
-              )}
-            </>,
-            '扩大授权一律要你确认',
-          )}
-          {section(
-            '分工',
-            <>
-              <RosterCard steps={steps} />
-              <SessionsCard a={a} running={running} />
-            </>,
-            '哪类工作用哪个运行时',
-          )}
-          {amendments.length > 0 && (
-            <section className="own-agree-sec">
-              <h4>版本记录</h4>
-              <ol className="own-ver-log">
-                <li>
-                  <b>v1</b> 首次确认
-                </li>
-                {amendments.map((m, i) => (
-                  <li key={i}>
-                    <b>v{i + 2}</b> {new Date(m.at).toLocaleString()} ·{' '}
-                    {m.kind === 'goal' ? '调整目标' : '扩大来源'}：{m.text}
-                  </li>
-                ))}
-              </ol>
-            </section>
-          )}
-        </>
-      )}
-    </section>
-  )
-}
-
-function WriteScope({ a, busy }: { a: Affair; busy: boolean }) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const dirs = a.writableSubdirs ?? []
-  async function change(remove?: string) {
+  const [addition, setAddition] = useState('')
+  const directory = a.directory
+  const presentation = useAffairPresentations()[a.id]
+  const original = presentation?.plan
+  const proposal = directory?.deskRevision
+  const review = presentation?.deskRevision
+  const pending = proposal?.source === 'board' && review?.current
+  const preview = pending ? review : undefined
+  const plan = preview?.plan ?? original
+  const writable = preview?.writable ?? a.writableSubdirs ?? []
+  const outcomes = plan?.outcomes ?? []
+  const folders = plan?.folders ?? []
+  async function save(field: BoardEdit | (() => Promise<BoardEdit | null>)) {
+    if (!directory) return
     setSaving(true)
     setError('')
     try {
-      const api = window.cclinkStudio.ownerDirectories
-      const picked = remove ? null : await api.pickWriteDirectory(a.id)
-      const next = remove
-        ? dirs.filter((d) => d !== remove)
-        : [...new Set([...dirs, ...(picked ? [picked] : [])])]
-      if (next.length !== dirs.length)
-        acceptDirectory(await api.save({ ...a, writableSubdirs: next }, a.directory!.revision))
+      const edit = typeof field === 'function' ? await field() : field
+      if (!edit) return
+      if (!directory.planEditStamp) throw Error('请刷新方案后再修改')
+      const saved = acceptDirectory(
+        await window.cclinkStudio.ownerDirectories.editPlan(
+          a.id,
+          directory.revision,
+          directory.planEditStamp,
+          edit,
+        ),
+      )
+      if (saved.directory?.error) throw Error(saved.directory.error)
+      return true
     } catch (e) {
       setError(String(e))
+      await refreshAffair(a.id)
     } finally {
       setSaving(false)
     }
   }
+  function addFolder() {
+    return save(async () => {
+      const sources = window.cclinkStudio.ownerSources
+      const candidate = await sources.prepare(a.id, null)
+      if (!candidate) return null
+      const available = await sources.confirm(a.id, candidate.token, true)
+      const grant = available.find((f) => f.path === candidate.path && !f.error)
+      if (!grant) throw Error('目录已变化，请重新选择')
+      const key = folderKey(grant.id)
+      return folders.some((f) => f.key === key)
+        ? null
+        : { folders: [...folders, { key, label: grant.label }] }
+    })
+  }
   return (
-    <fieldset disabled={saving || busy || a.confirmed}>
-      <legend>执行会话可写目录</legend>
-      <div>交办目录 · {a.directory!.path}</div>
-      {dirs.map((dir) => (
-        <label key={dir}>
-          <input type="checkbox" checked onChange={() => void change(dir)} />
-          所在项目 / {dir}
-        </label>
-      ))}
-      {!a.confirmed && (
-        <button disabled={dirs.length >= 16} onClick={() => void change()}>
-          选择项目子目录
-        </button>
+    <section
+      className="own-doc own-agree"
+      tabIndex={-1}
+      data-owner-agreement={plan ? '' : undefined}
+    >
+      <h3>
+        方案{' '}
+        {plan && (
+          <small>
+            v{(a.research?.amendments?.length ?? 0) + 1}
+            {pending ? ' · 修改稿' : ''}
+          </small>
+        )}
+      </h3>
+      {plan ? (
+        <>
+          <p>{plan.scope}</p>
+          <p>{plan.output}</p>
+          <fieldset
+            className="own-plan-fields"
+            disabled={
+              saving ||
+              !directory ||
+              !!directory.error ||
+              !!a.research?.proposal ||
+              (!!proposal &&
+                !pending &&
+                proposal.revision === directory?.revision &&
+                proposal.expiresAt > Date.now())
+            }
+          >
+            <legend>验收清单</legend>
+            <div data-owner-outcomes>
+              {outcomes.map((item, i) => (
+                <div className="own-plan-row" key={i + '-' + item.text}>
+                  <input
+                    aria-label={'验收项 ' + (i + 1)}
+                    defaultValue={item.text}
+                    maxLength={300}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') e.currentTarget.blur()
+                    }}
+                    onBlur={(e) => {
+                      const text = e.target.value.trim()
+                      if (text !== item.text)
+                        void save({
+                          outcomes: outcomes.map((o, n) => (n === i ? { ...o, text } : o)),
+                        })
+                    }}
+                  />
+                  <select
+                    aria-label={'验收项 ' + (i + 1) + ' 要求'}
+                    value={item.required ? 'required' : 'optional'}
+                    onChange={(e) =>
+                      void save({
+                        outcomes: outcomes.map((o, n) =>
+                          n === i ? { ...o, required: e.target.value === 'required' } : o,
+                        ),
+                      })
+                    }
+                  >
+                    <option value="required">必需</option>
+                    <option value="optional">可选</option>
+                  </select>
+                  <button
+                    aria-label={'删除验收项 ' + (i + 1)}
+                    onClick={() => void save({ outcomes: outcomes.filter((_, n) => n !== i) })}
+                  >
+                    移除
+                  </button>
+                </div>
+              ))}
+            </div>
+            {outcomes.length < 8 && (
+              <form
+                className="own-plan-row"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  void save({
+                    outcomes: [...outcomes, { text: addition.trim(), required: true }],
+                  }).then((ok) => {
+                    if (ok) setAddition('')
+                  })
+                }}
+              >
+                <input
+                  aria-label="新验收项"
+                  placeholder="新验收项"
+                  maxLength={300}
+                  value={addition}
+                  onChange={(e) => setAddition(e.target.value)}
+                />
+                <button disabled={!addition.trim()}>添加验收项</button>
+              </form>
+            )}
+            <h4>授权边界</h4>
+            <label>
+              联网上限{' '}
+              <input
+                key={plan.web?.limit ?? 0}
+                type="number"
+                aria-label="联网上限"
+                min="0"
+                max="200"
+                defaultValue={plan.web?.limit ?? 0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.currentTarget.blur()
+                }}
+                onBlur={(e) => {
+                  const limit = e.target.valueAsNumber
+                  if (limit !== (plan.web?.limit ?? 0)) void save({ webLimit: limit })
+                }}
+              />{' '}
+              次
+            </label>
+            <h5>读</h5>
+            {plan.repos.map((repo) => (
+              <div key={repo}>{repo}</div>
+            ))}
+            {folders.map((f) => (
+              <div key={f.key}>
+                {f.label}{' '}
+                <button
+                  aria-label={'移除只读目录 ' + f.label}
+                  onClick={() => void save({ folders: folders.filter((x) => x.key !== f.key) })}
+                >
+                  移除
+                </button>
+              </div>
+            ))}
+            <button disabled={folders.length >= 8} onClick={() => void addFolder()}>
+              选择本地只读目录
+            </button>
+            <h5>写</h5>
+            <div>事务目录</div>
+            {writable.map((dir) => (
+              <div key={dir}>
+                所在项目 / {dir}{' '}
+                <button
+                  aria-label={'移除可写子目录 ' + dir}
+                  onClick={() => void save({ writable: writable.filter((d) => d !== dir) })}
+                >
+                  移除
+                </button>
+              </div>
+            ))}
+            <button
+              disabled={writable.length >= 16}
+              onClick={() =>
+                void save(async () => {
+                  const dir = await window.cclinkStudio.ownerDirectories.pickWriteDirectory(a.id)
+                  return dir && !writable.includes(dir) ? { writable: [...writable, dir] } : null
+                })
+              }
+            >
+              选择项目子目录
+            </button>
+            <h5>对外</h5>
+            <p>公开发布或发送须单独授权。{plan.web && '联网搜索词和网址发送给搜索服务。'}</p>
+          </fieldset>
+          {preview && (
+            <div className="own-plan-preview">
+              <strong>待生效</strong>
+              {preview.rows?.map((r, i) => (
+                <p key={i}>
+                  {r.label} · {r.before || '无'} → {r.after || '无'}
+                </p>
+              ))}
+            </div>
+          )}
+          <h4>计划步骤</h4>
+          <ol>
+            {steps.map((step) => (
+              <li key={step.key}>
+                <button className="own-link" onClick={() => openStep(step)}>
+                  {step.title}
+                </button>
+              </li>
+            ))}
+          </ol>
+        </>
+      ) : (
+        <p>方案草稿尚未生成。</p>
       )}
       {error && <p role="alert">{error}</p>}
-    </fieldset>
+    </section>
   )
 }

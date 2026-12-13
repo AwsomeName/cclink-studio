@@ -109,6 +109,11 @@ export function useAffairSelection(rows: Row[], view: string) {
           })
         },
         onKeyDownCapture(e: KeyboardEvent<HTMLElement>) {
+          if (e.key === ' ' && !e.repeat && e.target === e.currentTarget) {
+            e.preventDefault()
+            select(id, e.shiftKey)
+            return
+          }
           if (!isContextMenuKeyboardEvent(e)) return
           e.preventDefault()
           e.stopPropagation()

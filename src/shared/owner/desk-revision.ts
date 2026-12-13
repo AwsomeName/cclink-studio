@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { Plan } from './research'
+import { planSchema, type Plan } from './research'
 
 export const projectSubdir = z
   .string()
@@ -29,13 +29,27 @@ export const deskChanges = z
     note: z.string().trim().min(1).max(600).optional(),
   })
   .strict()
+/** Only the local board can submit replacements for these fields. MCP keeps its narrower schema. */
+export const boardFields = z
+  .object({
+    outcomes: planSchema.shape.outcomes,
+    folders: planSchema.shape.folders,
+    webLimit: z.number().int().min(0).max(200).optional(),
+  })
+  .strict()
+const planChanges = deskChanges.extend({ board: boardFields.optional() })
+export const boardEdit = boardFields.extend({
+  writable: z.array(projectSubdir).max(16).optional(),
+})
+export type BoardEdit = z.infer<typeof boardEdit>
 export const deskRevision = z.object({
   id: z.string().uuid(),
   revision: z.number().int().positive(),
   expiresAt: z.number().int().positive(),
-  changes: deskChanges,
+  source: z.literal('board').optional(),
+  changes: planChanges,
 })
-export type DeskChanges = z.infer<typeof deskChanges>
+export type DeskChanges = z.infer<typeof planChanges>
 
 export function revisedAgreement(plan: Plan, writable: string[], changes: DeskChanges) {
   const next = structuredClone(plan)
@@ -59,6 +73,35 @@ export function revisedAgreement(plan: Plan, writable: string[], changes: DeskCh
       throw Error('重复或未改变的约定条目')
     rows.push({ label, before, after: text })
   }
+  const fields = changes.board
+  if (fields?.outcomes) {
+    const format = (item?: NonNullable<Plan['outcomes']>[number]) =>
+      item ? (item.required ? '必需 · ' : '可选 · ') + item.text : ''
+    for (let i = 0; i < Math.max(next.outcomes?.length ?? 0, fields.outcomes.length); i++) {
+      const before = format(next.outcomes?.[i]),
+        after = format(fields.outcomes[i])
+      if (before !== after) rows.push({ label: '验收项 ' + (i + 1), before, after })
+    }
+    next.outcomes = fields.outcomes
+  }
+  if (fields?.folders) {
+    for (const folder of next.folders ?? [])
+      if (!fields.folders.some((f) => f.key === folder.key))
+        rows.push({ label: '本地只读目录', before: folder.label, after: '' })
+    for (const folder of fields.folders)
+      if (!next.folders?.some((f) => f.key === folder.key))
+        rows.push({ label: '本地只读目录', before: '', after: folder.label })
+    next.folders = fields.folders
+  }
+  if (fields?.webLimit !== undefined && fields.webLimit !== (next.web?.limit ?? 0)) {
+    rows.push({
+      label: '联网上限',
+      before: String(next.web?.limit ?? 0),
+      after: String(fields.webLimit),
+    })
+    if (fields.webLimit) next.web = { limit: fields.webLimit }
+    else delete next.web
+  }
   const dirs = new Set(writable)
   for (const dir of changes.remove ?? []) {
     if (!dirs.delete(dir)) throw Error('待移除的目录不在约定内')
@@ -72,5 +115,5 @@ export function revisedAgreement(plan: Plan, writable: string[], changes: DeskCh
   if (dirs.size > 16) throw Error('可写子目录最多 16 个')
   if (changes.note) rows.push({ label: '补充说明', before: '', after: changes.note })
   if (!rows.length) throw Error('请至少提出一处修改')
-  return { plan: next, writable: [...dirs], rows }
+  return { plan: planSchema.parse(next), writable: [...dirs], rows }
 }

@@ -1,0 +1,49 @@
+import { ipcRenderer } from 'electron'
+import {
+  edaIpc,
+  edaIpcEvents,
+  parseOpenFileRequest,
+  parseDocumentChangedEvent,
+  type EdaApiContract,
+} from '../shared/ipc/eda'
+import { invokeIpcContract } from './ipc-contract-client'
+
+export const edaApi: EdaApiContract = {
+  openDocument: (path) => invokeIpcContract(edaIpc.openDocument, path),
+  editDocument: (request) => invokeIpcContract(edaIpc.editDocument, request),
+  undoDocument: (path, revision) =>
+    invokeIpcContract(edaIpc.undoDocument, path, ...(revision === undefined ? [] : [revision])),
+  redoDocument: (path, revision) =>
+    invokeIpcContract(edaIpc.redoDocument, path, ...(revision === undefined ? [] : [revision])),
+  saveDocument: (path, force) => invokeIpcContract(edaIpc.saveDocument, path, force),
+  reloadDocument: (path) => invokeIpcContract(edaIpc.reloadDocument, path),
+  reviewDocument: (path, action) => invokeIpcContract(edaIpc.reviewDocument, path, action),
+  checkDocumentDisk: (path) => invokeIpcContract(edaIpc.checkDocumentDisk, path),
+  pollDocument: (path, revision) => invokeIpcContract(edaIpc.pollDocument, path, revision),
+  ercSchematic: (path) => invokeIpcContract(edaIpc.ercSchematic, path),
+  closeDocument: (path, discard) => invokeIpcContract(edaIpc.closeDocument, path, discard),
+  searchSymbols: (path, query) => invokeIpcContract(edaIpc.searchSymbols, path, query),
+  getLibrarySymbol: (path, libId) => invokeIpcContract(edaIpc.getLibrarySymbol, path, libId),
+  createDocument: (path) => invokeIpcContract(edaIpc.createDocument, path),
+  drcBoard: (path) => invokeIpcContract(edaIpc.drcBoard, path),
+  fillBoardZones: (path) => invokeIpcContract(edaIpc.fillBoardZones, path),
+  upgradeBoardFormat: (path) => invokeIpcContract(edaIpc.upgradeBoardFormat, path),
+  boardRulesSource: (path) => invokeIpcContract(edaIpc.boardRulesSource, path),
+  updateBoardFromSchematic: (path) => invokeIpcContract(edaIpc.updateBoardFromSchematic, path),
+  onDocumentChanged: (callback) => {
+    const handler = (_event: Electron.IpcRendererEvent, value: unknown): void => {
+      const parsed = parseDocumentChangedEvent(value)
+      if (parsed) callback(parsed)
+    }
+    ipcRenderer.on(edaIpcEvents.documentChanged, handler)
+    return () => ipcRenderer.removeListener(edaIpcEvents.documentChanged, handler)
+  },
+  onOpenFileRequest: (callback) => {
+    const handler = (_event: Electron.IpcRendererEvent, value: unknown): void => {
+      const path = parseOpenFileRequest(value)
+      if (path) callback(path)
+    }
+    ipcRenderer.on(edaIpcEvents.openFileRequest, handler)
+    return () => ipcRenderer.removeListener(edaIpcEvents.openFileRequest, handler)
+  },
+}

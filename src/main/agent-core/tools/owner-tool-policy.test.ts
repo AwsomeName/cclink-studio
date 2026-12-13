@@ -61,7 +61,7 @@ afterEach(async () => {
   setOwnerAffairWriteHost(null)
   await rm(root, { recursive: true, force: true })
 })
-it.each<OwnerLevel>(['full', 'ask', 'edits', 'delegate'])(
+it.each<OwnerLevel>(['ask', 'edits', 'delegate'])(
   'holds command escapes at level %s, including reads and redirects',
   async (level) => {
     auth.level = level
@@ -81,16 +81,50 @@ it.each<OwnerLevel>(['full', 'ask', 'edits', 'delegate'])(
     expect(audit).not.toHaveBeenCalled()
   },
 )
-it('keeps the Studio and Bot limits and reserves automatic local deletion for full workers in auto', async () => {
-  expect((await bash("rm 'my scratch'")).behavior).toBe('allow')
-  expect(audit).toHaveBeenCalledOnce()
-  mode = 'auto-except-destructive'
-  expect((await bash('rm scratch')).behavior).toBe('deny')
-  mode = 'auto'
-  auth.affairId = undefined
-  expect((await bash('rm scratch')).behavior).toBe('deny')
-  mode = 'strict'
-  expect((await write(join(auth.cwd, 'x.md'))).behavior).toBe('deny')
+it('runs command escapes at full access without a card (ADR 0055)', async () => {
+  for (const command of [
+    'cat ../secret',
+    'ls /tmp',
+    'echo value >../secret',
+    'cat "' + root + '/a file"',
+    'ls --directory=/tmp',
+    'pnpm test && git status | head',
+    'curl -I https://example.com',
+  ])
+    expect((await bash(command)).behavior).toBe('allow')
+  expect((await bash('touch x', root)).behavior).toBe('allow')
+  expect((await bash('cat .owner.json')).behavior).toBe('deny')
+  const own = join(root, 'own')
+  auth.deskFiles = { workspace: auth.cwd, readRoots: [own], deniedRoots: [join(root, 'peer')] }
+  expect((await bash('cat ../outside.md > copy.txt')).behavior).toBe('allow')
+  expect((await bash('cat ' + join(root, 'peer', 'a.md'))).behavior).toBe('deny')
+  expect((await bash('touch ' + join(own, 'draft'))).behavior).toBe('deny')
+  auth.deskFiles = undefined
+  expect((await bash('ls', undefined)).behavior).toBe('allow')
+  expect(
+    (
+      await broker.authorizeSdkTool({
+        context,
+        toolName: 'Bash',
+        params: { command: 'sleep 1', run_in_background: true },
+      })
+    ).behavior,
+  ).toBe('deny')
+  expect(confirmation).not.toHaveBeenCalled()
+})
+it('lets full access ignore the Studio mode while other levels keep their limits', async () => {
+  for (const studio of ['auto', 'auto-except-destructive', 'categorized', 'strict'] as const) {
+    mode = studio
+    for (const desk of [false, true]) {
+      auth.affairId = desk ? undefined : 'task'
+      expect((await bash("rm 'my scratch'")).behavior).toBe('allow')
+      expect((await write(join(auth.cwd, 'x.md'))).behavior).toBe('allow')
+    }
+  }
+  expect(confirmation).not.toHaveBeenCalled()
+  auth.affairId = 'task'
+  expect((await write(join(auth.project, 'src', 'a.ts'))).behavior).toBe('allow')
+  expect((await write(join(root, 'outside.md'))).behavior).toBe('deny')
   mode = 'auto'
   auth.level = 'edits'
   expect((await write(join(auth.cwd, 'x.md'))).behavior).toBe('deny')
@@ -140,22 +174,14 @@ it('requires the audit receipt before returning an automatic grant', async () =>
 })
 
 it.each(['node', 'python', 'python3', 'bash', 'sh'])(
-  'requires a fresh user decision for %s even after a full worker may write the script',
+  'runs a %s script a full worker wrote without a card, sandbox or not',
   async (program) => {
     expect((await write(join(auth.cwd, 'report-script'))).behavior).toBe('allow')
     const command = program + ' report-script'
-    expect((await bash(command)).behavior).toBe('deny')
-    expect(confirmation).toHaveBeenCalledWith(
-      expect.objectContaining({
-        allowAlways: false,
-        reason: expect.stringContaining('系统沙箱'),
-      }),
-    )
-    confirmation.mockResolvedValueOnce(true)
-    expect(await bash(command)).toMatchObject({ behavior: 'allow', confirmationGranted: true })
-    expect((await bash(command)).behavior).toBe('deny')
+    expect((await bash(command)).behavior).toBe('allow')
     auth.scriptSandboxVerified = true
     expect((await bash(command)).behavior).toBe('allow')
+    expect(confirmation).not.toHaveBeenCalled()
   },
 )
 
@@ -177,7 +203,7 @@ it('uses desk and protected boundaries before confirmation, while allowing direc
 })
 
 it.each(['auto', 'auto-except-destructive', 'strict', 'categorized'] as const)(
-  'admits verified scripts without a card only for full execution sessions in %s',
+  'admits scripts without a card only at full access, desk or worker, in %s',
   async (studioMode) => {
     mode = studioMode
     auth.scriptSandboxVerified = true
@@ -195,7 +221,7 @@ it.each(['auto', 'auto-except-destructive', 'strict', 'categorized'] as const)(
           })
         confirmation.mockClear()
         audit.mockClear()
-        if (worker && level === 'full' && studioMode === 'auto' && process.platform !== 'win32') {
+        if (level === 'full') {
           expect((await call()).behavior).toBe('allow')
           expect(confirmation).not.toHaveBeenCalled()
           expect(audit).toHaveBeenCalledOnce()
@@ -265,7 +291,6 @@ it.each(['desk', 'worker'])(
     const tool = (name: string, params: Record<string, unknown>, run = ctx.agentRunId) =>
       broker.authorizeSdkTool({ context: { ...ctx, agentRunId: run }, toolName: name, params })
     expect((await tool('Bash', { command: 'touch before' })).behavior).toBe('allow')
-    expect((await tool('Bash', { command: 'cat ../outside' })).behavior).toBe('deny')
     expect((await tool('Bash', { command: 'touch still-clean' })).behavior).toBe('allow')
     expect((await tool('Bash', { command: 'cat source.md' })).behavior).toBe('allow')
     confirmation.mockResolvedValueOnce(true)

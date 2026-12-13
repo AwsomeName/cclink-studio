@@ -4,9 +4,10 @@ import { citationPlace, sourceLabel } from '@shared/owner/research'
 import { useAgentStore } from '../../stores/agent-store'
 import { copyTextToClipboard } from '../../utils/clipboard'
 import { createConversationRunController } from '../agent-conversations/conversation-run-controller'
-import { session } from './owner-agent'
-import { brief, type Affair } from './affair'
-import { decideDeskRevision, retryDirectory, useSavedDirectory } from './owner-store'
+import { ownerDeskConversation } from '@shared/owner/profile'
+import { dispatch, session } from './owner-agent'
+import { brief, verify, type Affair } from './affair'
+import { decideDeskRevision, retryDirectory, useOwners, useSavedDirectory } from './owner-store'
 import { collectOwnerDiagnostics } from './owner-diagnostics'
 import { openOwnerBoard, openOwnerAffair, discussAffair, newAffairFor } from './owner-workbench'
 import { pauseAffair, resumeAffair } from './owner-affair-actions'
@@ -84,6 +85,25 @@ export async function exportReport(a: Affair) {
 async function runAction(a: Affair, cmd: PresentationAction) {
   const id = a.id
   switch (cmd.kind) {
+    case 'selectAgentExcerpts':
+    case 'selectLocalExcerpts': {
+      const current = useOwners.getState().items.find((item) => item.id === id)
+      if (!current || current.research || current.attempt || current.result)
+        throw Error('摘录状态已变化')
+      const method = cmd.kind === 'selectAgentExcerpts' ? 'agent' : 'local'
+      const complete = current.sources.every((source) => source.text.trim())
+      const result =
+        method === 'local' && complete
+          ? verify(
+              current,
+              current.sources.map((s, i) => ({ index: i + 1, quote: s.text.trim().slice(0, 500) })),
+            )
+          : null
+      const next: Affair = { ...current, confirmed: true, method, issue: '', result }
+      if (!useOwners.getState().save(next)) throw Error('摘录未保存')
+      if (method === 'agent' && complete) await dispatch(next)
+      return
+    }
     case 'newAffair':
       return newAffairFor(null)
     case 'retrySave':
@@ -114,7 +134,15 @@ async function runAction(a: Affair, cmd: PresentationAction) {
         cmd.kind === 'allow',
         false,
       )
-      return useAgentStore.getState().removePendingConfirmation(cmd.target!)
+      useAgentStore.getState().removePendingConfirmation(cmd.target!)
+      if (a.ownerId)
+        useAgentStore
+          .getState()
+          .addSystemMessage(
+            (cmd.kind === 'allow' ? '已允许本次操作' : '已拒绝本次操作') + ' · ' + a.title,
+            ownerDeskConversation(a.ownerId),
+          )
+      return
     case 'stopExcerpt': {
       const result = await createConversationRunController({
         conversationId: session(a, 'a'),
@@ -134,11 +162,18 @@ async function runAction(a: Affair, cmd: PresentationAction) {
     case 'rejectDesk':
       return decideDeskRevision(a, cmd.kind === 'acceptDesk')
     case 'acceptRevision':
-      return confirmAmendment(id)
+      return confirmAmendment(a)
     case 'withdraw':
-      return withdrawProposal(id)
+      return withdrawProposal(a)
     case 'discuss':
       return discussAffair(id)
+    case 'closeDelivery':
+      return window.cclinkStudio.ownerProfiles.resolveBlocker(
+        a.ownerId!,
+        a.id,
+        a.directory!.revision,
+        null,
+      )
     case 'followUp':
       return discussAffair(id, '补充来源并补查报告缺口：')
     case 'sources':
@@ -159,8 +194,10 @@ async function runAction(a: Affair, cmd: PresentationAction) {
       return research(id)
     case 'restart':
       return research(id, true)
+    case 'redraft':
+      return converse(id, '请重新拟定方案，保留我的验收要求。')
     case 'draft':
-      return converse(id, a.research?.chat.length ? '请根据我的要求生成调研约定草稿。' : a.goal)
+      return converse(id, a.research?.chat.length ? '请根据我的要求生成方案草稿。' : a.goal)
     case 'report':
       return openReport(a)
     case 'export':

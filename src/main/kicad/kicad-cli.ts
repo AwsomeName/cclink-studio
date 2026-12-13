@@ -10,7 +10,7 @@ import {
   stat,
   writeFile,
 } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, extname, join, relative } from 'node:path'
 import { zipSync } from 'fflate'
 import { installedKicadClis, resolveKicadCli } from '../cad/kicad-locator'
@@ -22,6 +22,7 @@ import type {
   KicadLayer,
   KicadRenderOptions,
 } from '../../shared/kicad-preview'
+import type { ErcViolation } from '../../shared/ipc/eda'
 
 /** Runs `kicad-cli` and resolves with its combined output; rejects on a non-zero exit. */
 export type KicadRun = (cli: string, args: string[], timeoutMs?: number) => Promise<string>
@@ -46,6 +47,10 @@ const STAGED_EXTENSIONS = new Set([
   '.kicad_pro',
   '.kicad_dru',
   '.kicad_wks',
+  // Project-local symbol and footprint libraries (sym-lib-table / fp-lib-table with
+  // ${KIPRJMOD}); without them ERC reports every part's library as missing.
+  '.kicad_sym',
+  '.kicad_mod',
 ])
 const STAGED_NAMES = new Set(['sym-lib-table', 'fp-lib-table'])
 const VIEW_SILK_LAYERS = ['B.SilkS', 'F.SilkS']
@@ -65,12 +70,67 @@ export class KicadMissingError extends Error {
   }
 }
 
-const defaultRun: KicadRun = (cli, args, timeoutMs = RUN_TIMEOUT_MS) =>
+const environments = new Map<string, Promise<NodeJS.ProcessEnv | undefined>>()
+
+/**
+ * KiCad's GUI copies its default symbol and footprint library tables into the user's config on
+ * first start. A KiCad installed by Studio may never have been opened, so `kicad-cli` would
+ * report every library as missing. When the user has no table of their own, point `kicad-cli`
+ * at a Studio-kept config folder holding KiCad's template tables; the user's own KiCad
+ * configuration is never touched.
+ */
+function kicadEnvironment(cli: string): Promise<NodeJS.ProcessEnv | undefined> {
+  let pending = environments.get(cli)
+  if (!pending) {
+    pending = (async () => {
+      try {
+        const version = await rawRun(cli, ['version'], COPY_CHECK_TIMEOUT_MS)
+        const series = /(\d+)\.(\d+)/.exec(version)
+        if (!series) return undefined
+        const folder = `${series[1]}.${series[2]}`
+        const userConfig =
+          process.platform === 'darwin'
+            ? join(homedir(), 'Library/Preferences/kicad', folder)
+            : join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'kicad', folder)
+        if (await exists(join(userConfig, 'sym-lib-table'))) return undefined
+        const app = cli.indexOf('.app/')
+        const templates =
+          app > 0
+            ? join(cli.slice(0, app + 4), 'Contents/SharedSupport/template')
+            : join(dirname(dirname(cli)), 'share/kicad/template')
+        if (!(await exists(join(templates, 'sym-lib-table')))) return undefined
+        const home = join(tmpdir(), 'cclink-kicad-config')
+        await mkdir(join(home, folder), { recursive: true })
+        for (const table of ['sym-lib-table', 'fp-lib-table']) {
+          const target = join(home, folder, table)
+          if (!(await exists(target)) && (await exists(join(templates, table)))) {
+            await cp(join(templates, table), target)
+          }
+        }
+        return { ...process.env, KICAD_CONFIG_HOME: home }
+      } catch {
+        return undefined
+      }
+    })()
+    environments.set(cli, pending)
+  }
+  return pending
+}
+
+const defaultRun: KicadRun = async (cli, args, timeoutMs = RUN_TIMEOUT_MS) =>
+  rawRun(cli, args, timeoutMs, args[0] === 'version' ? undefined : await kicadEnvironment(cli))
+
+const rawRun = (
+  cli: string,
+  args: string[],
+  timeoutMs: number,
+  env?: NodeJS.ProcessEnv,
+): Promise<string> =>
   new Promise((resolve, reject) => {
     execFile(
       cli,
       args,
-      { timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: 16 * 1024 * 1024 },
+      { timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: 16 * 1024 * 1024, env },
       (error, stdout, stderr) => {
         const output = `${stdout}\n${stderr}`
         if (error) {
@@ -354,6 +414,222 @@ export class KicadCli {
     })
   }
 
+  /**
+   * Loads `text` as the schematic at `sourcePath` (beside its real project files, in a temporary
+   * copy) and has KiCad export its netlist: the file is valid exactly when KiCad can read it.
+   */
+  async checkSchematic(sourcePath: string, text: string): Promise<KicadCheckResult> {
+    const resolved = await this.resolve()
+    if (!resolved) return { status: 'missing' }
+    if (resolved.problem !== null)
+      return { status: 'missing', problem: resolved.problem.slice(0, 300) }
+    const { path: cli, version } = resolved
+    return this.withStage(sourcePath, async (staged, work) => {
+      await writeFile(staged, text, 'utf8')
+      try {
+        await this.run(cli, ['sch', 'export', 'netlist', '-o', join(work, 'check.net'), staged])
+        return { status: 'ok', version }
+      } catch (error) {
+        return { status: 'failed', version, message: kicadMessage(error) }
+      }
+    })
+  }
+
+  /** KiCad's electrical rules check on `text` (unsaved edits included), this sheet only. */
+  /** Loads `text` as the board at `sourcePath` (temporary copy) and exports positions: valid when KiCad reads it. */
+  async checkBoard(sourcePath: string, text: string): Promise<KicadCheckResult> {
+    const resolved = await this.resolve()
+    if (!resolved) return { status: 'missing' }
+    if (resolved.problem !== null)
+      return { status: 'missing', problem: resolved.problem.slice(0, 300) }
+    const { path: cli, version } = resolved
+    return this.withStage(sourcePath, async (staged, work) => {
+      await writeFile(staged, text, 'utf8')
+      try {
+        await this.run(cli, [
+          'pcb',
+          'export',
+          'pos',
+          '--format',
+          'csv',
+          '-o',
+          join(work, 'check.csv'),
+          staged,
+        ])
+        return { status: 'ok', version }
+      } catch (error) {
+        return { status: 'failed', version, message: kicadMessage(error) }
+      }
+    })
+  }
+
+  /**
+   * KiCad's DRC on `text` (unsaved edits included), with the schematic beside the board checked
+   * for parity. Positions in mm; descriptions name the user's folder, not the temporary copy.
+   */
+  async drcBoard(sourcePath: string, text: string): Promise<KicadDrcResult> {
+    const resolved = await this.resolve()
+    if (!resolved) return { status: 'missing' }
+    if (resolved.problem !== null)
+      return { status: 'missing', problem: resolved.problem.slice(0, 300) }
+    const { path: cli, version } = resolved
+    return this.withStage(sourcePath, async (staged, work) => {
+      await writeFile(staged, text, 'utf8')
+      const report = join(work, 'drc.json')
+      const parity = await exists(staged.replace(/\.kicad_pcb$/i, '.kicad_sch'))
+      try {
+        await this.run(cli, [
+          'pcb',
+          'drc',
+          '--format',
+          'json',
+          '--units',
+          'mm',
+          '--severity-error',
+          '--severity-warning',
+          ...(parity ? ['--schematic-parity'] : []),
+          '-o',
+          report,
+          staged,
+        ])
+      } catch (error) {
+        return { status: 'failed', version, message: kicadMessage(error) }
+      }
+      const stagedDir = dirname(staged)
+      const realDir = dirname(sourcePath)
+      const json = JSON.parse(await readFile(report, 'utf8')) as Record<string, unknown>
+      const read = (key: string): ErcViolation[] =>
+        parseErcReport(
+          JSON.stringify({ sheets: [{ path: '/', violations: json[key] ?? [] }] }),
+        ).map((violation) => ({
+          ...violation,
+          description: violation.description.split(stagedDir).join(realDir),
+        }))
+      return {
+        status: 'ok',
+        version,
+        violations: read('violations'),
+        unconnected: read('unconnected_items'),
+        parity: parity ? read('schematic_parity') : null,
+      }
+    })
+  }
+
+  /**
+   * Has KiCad refill every copper zone of `text` (temporary copy, `--refill-zones
+   * --save-board`) and returns the board KiCad wrote; callers take only the zones from it.
+   */
+  async refillZones(
+    sourcePath: string,
+    text: string,
+  ): Promise<
+    { status: 'ok'; text: string } | { status: 'missing' } | { status: 'failed'; message: string }
+  > {
+    const resolved = await this.resolve()
+    if (!resolved || resolved.problem !== null) return { status: 'missing' }
+    const { path: cli } = resolved
+    return this.withStage(sourcePath, async (staged, work) => {
+      await writeFile(staged, text, 'utf8')
+      try {
+        await this.run(cli, [
+          'pcb',
+          'drc',
+          '--refill-zones',
+          '--save-board',
+          '--format',
+          'json',
+          '-o',
+          join(work, 'refill.json'),
+          staged,
+        ])
+        return { status: 'ok', text: await readFile(staged, 'utf8') }
+      } catch (error) {
+        return { status: 'failed', message: kicadMessage(error) }
+      }
+    })
+  }
+
+  /**
+   * The board rewritten in the current KiCad format (`pcb upgrade --force` on a temporary
+   * copy); the user's file is untouched.
+   */
+  async upgradeBoard(
+    sourcePath: string,
+    text: string,
+  ): Promise<
+    { status: 'ok'; text: string } | { status: 'missing' } | { status: 'failed'; message: string }
+  > {
+    const resolved = await this.resolve()
+    if (!resolved || resolved.problem !== null) return { status: 'missing' }
+    const { path: cli } = resolved
+    return this.withStage(sourcePath, async (staged) => {
+      await writeFile(staged, text, 'utf8')
+      try {
+        await this.run(cli, ['pcb', 'upgrade', '--force', staged])
+        return { status: 'ok', text: await readFile(staged, 'utf8') }
+      } catch (error) {
+        return { status: 'failed', message: kicadMessage(error) }
+      }
+    })
+  }
+
+  /** KiCad's netlist of the saved schematic at `schematicPath` (whole hierarchy). */
+  async exportNetlist(
+    schematicPath: string,
+  ): Promise<
+    { status: 'ok'; text: string } | { status: 'missing' } | { status: 'failed'; message: string }
+  > {
+    const resolved = await this.resolve()
+    if (!resolved || resolved.problem !== null) return { status: 'missing' }
+    const { path: cli } = resolved
+    return this.withStage(schematicPath, async (staged, work) => {
+      try {
+        const out = join(work, 'netlist.net')
+        await this.run(cli, ['sch', 'export', 'netlist', '-o', out, staged])
+        return { status: 'ok', text: await readFile(out, 'utf8') }
+      } catch (error) {
+        return { status: 'failed', message: kicadMessage(error) }
+      }
+    })
+  }
+
+  async ercSchematic(sourcePath: string, text: string): Promise<KicadErcResult> {
+    const resolved = await this.resolve()
+    if (!resolved) return { status: 'missing' }
+    if (resolved.problem !== null)
+      return { status: 'missing', problem: resolved.problem.slice(0, 300) }
+    const { path: cli, version } = resolved
+    return this.withStage(sourcePath, async (staged, work) => {
+      await writeFile(staged, text, 'utf8')
+      const report = join(work, 'erc.json')
+      try {
+        await this.run(cli, [
+          'sch',
+          'erc',
+          '--format',
+          'json',
+          '--units',
+          'mm',
+          '--severity-error',
+          '--severity-warning',
+          '-o',
+          report,
+          staged,
+        ])
+      } catch (error) {
+        return { status: 'failed', version, message: kicadMessage(error) }
+      }
+      // Messages name files in the temporary copy; show the user's project folder instead.
+      const stagedDir = dirname(staged)
+      const realDir = dirname(sourcePath)
+      const violations = parseErcReport(await readFile(report, 'utf8')).map((violation) => ({
+        ...violation,
+        description: violation.description.split(stagedDir).join(realDir),
+      }))
+      return { status: 'ok', version, violations }
+    })
+  }
+
   private async resolve() {
     return resolveKicadCli((cli) => this.version(cli), {
       installed: await this.findClis(),
@@ -369,7 +645,7 @@ export class KicadCli {
   private async readSvg(file: string): Promise<string> {
     const size = (await stat(file)).size
     if (size > MAX_SVG_BYTES)
-      throw new Error(`图纸太大（${Math.round(size / 1048576)} MB），请用 KiCad 打开`)
+      throw new Error(`图纸太大（${Math.round(size / 1048576)} MB），超出预览上限`)
     return (await readFile(file)).toString('base64')
   }
 
@@ -427,6 +703,65 @@ export async function stageProject(
   await mkdir(targetDir, { recursive: true })
   await walk(sourceDir, 0)
   if (!(await exists(join(targetDir, mainFile)))) throw new Error(`没有找到 ${mainFile}`)
+}
+
+export type KicadCheckResult =
+  | { status: 'ok'; version: string }
+  | { status: 'missing'; problem?: string }
+  | { status: 'failed'; version: string; message: string }
+
+export type KicadDrcResult =
+  | {
+      status: 'ok'
+      version: string
+      violations: ErcViolation[]
+      unconnected: ErcViolation[]
+      /** Null when no schematic sits beside the board. */
+      parity: ErcViolation[] | null
+    }
+  | { status: 'missing'; problem?: string }
+  | { status: 'failed'; version: string; message: string }
+
+export type KicadErcResult =
+  | { status: 'ok'; version: string; violations: ErcViolation[] }
+  | { status: 'missing'; problem?: string }
+  | { status: 'failed'; version: string; message: string }
+
+function kicadMessage(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error)
+  // Drop fontconfig noise KiCad prints on macOS before the real message.
+  return text
+    .split('\n')
+    .filter((line) => !line.startsWith('Fontconfig'))
+    .join('\n')
+    .slice(0, 600)
+}
+
+/** ERC violations on the root sheet (the file that was checked), positions in mm. */
+export function parseErcReport(json: string): ErcViolation[] {
+  const report = JSON.parse(json) as {
+    sheets?: Array<{
+      path?: string
+      violations?: Array<{
+        type?: string
+        severity?: string
+        description?: string
+        items?: Array<{ description?: string; pos?: { x?: number; y?: number }; uuid?: string }>
+      }>
+    }>
+  }
+  const root = report.sheets?.find((sheet) => sheet.path === '/') ?? report.sheets?.[0]
+  return (root?.violations ?? []).slice(0, 2000).map((violation) => ({
+    type: String(violation.type ?? ''),
+    severity: violation.severity === 'error' ? 'error' : 'warning',
+    description: String(violation.description ?? ''),
+    items: (violation.items ?? []).slice(0, 20).map((item) => ({
+      description: String(item.description ?? ''),
+      x: Number(item.pos?.x ?? 0),
+      y: Number(item.pos?.y ?? 0),
+      uuid: String(item.uuid ?? ''),
+    })),
+  }))
 }
 
 export function summarizeDrc(json: string): {

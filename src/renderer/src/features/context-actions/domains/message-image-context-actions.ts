@@ -1,4 +1,5 @@
 import type { BrowserDownloadRecord } from '@shared/ipc/browser'
+import { isImageFileExtension } from '@shared/file-types'
 import {
   useBrowserDownloadStore,
   type BrowserDownloadsById,
@@ -31,6 +32,27 @@ function localSourcePath(src: string, workspaceKey: string | null): string | und
   } catch {
     return
   }
+}
+
+/**
+ * The file an Agent's Markdown image points at on this machine: a path relative to the
+ * conversation's local workspace, an absolute path or a file:// URL. Only image files qualify,
+ * and the main process still decides whether the path may be read.
+ */
+export function messageImageLocalPath(target: MessageImageTarget): string | undefined {
+  const src = target.src.trim()
+  if (!src || src.startsWith('//') || /[\0\r\n]/.test(src)) return
+  let path: string | undefined
+  try {
+    if (/^file:/i.test(src)) path = decodeURI(new URL(src).pathname)
+    else if (src.startsWith('/')) path = decodeURI(new URL(src, 'file:///').pathname)
+    else path = localSourcePath(src, target.workspaceKey)
+  } catch {
+    return
+  }
+  if (!path) return
+  const extension = /\.[^./]+$/.exec(path)?.[0]
+  return isImageFileExtension(extension) ? path : undefined
 }
 
 export function messageImageRecord(

@@ -4,6 +4,7 @@ import { scheduledTasksIpcEvents } from '../../shared/scheduled-task/scheduled-t
 import { computeSlotsIpcEvents } from '../../shared/ipc/compute-slots'
 import { codexHostWorkspaceIpcEvents } from '../../shared/ipc/codexhost-workspace'
 import { workTaskIpcEvents } from '../../shared/ipc/work-task'
+import { edaIpcEvents } from '../../shared/ipc/eda'
 import { ownerProfileIpcEvents } from '../../shared/ipc/owner-profile'
 import { ownerMemoryIpcEvents } from '../../shared/ipc/owner-memory'
 import { ownerDirectoryIpcEvents } from '../../shared/ipc/owner-directory'
@@ -439,6 +440,32 @@ export const ipcEventFlowInventory: readonly IpcEventFlowInventory[] = [
     consumerFiles: ['src/renderer/src/features/owner/owner-panel.tsx'],
     payloadBoundary: 'bounded-preload-parser',
     evidenceTerms: ['onChanged'],
+  }),
+  ...expandEventGroup({
+    keys: ['documentChanged'],
+    definitions: edaIpcEvents,
+    owner: 'EDA',
+    definitionFile: 'src/shared/ipc/eda.ts',
+    definitionName: 'edaIpcEvents',
+    direction: 'main-to-renderer',
+    producerFiles: ['src/main/runtime/core-services.ts'],
+    bridgeFiles: ['src/preload/eda-api.ts'],
+    consumerFiles: ['src/renderer/src/features/eda/use-kicad-document.ts'],
+    payloadBoundary: 'bounded-preload-parser',
+    evidenceTerms: ['onDocumentChanged'],
+  }),
+  ...expandEventGroup({
+    keys: ['openFileRequest'],
+    definitions: edaIpcEvents,
+    owner: 'EDA',
+    definitionFile: 'src/shared/ipc/eda.ts',
+    definitionName: 'edaIpcEvents',
+    direction: 'main-to-renderer',
+    producerFiles: ['src/main/runtime/automation-runtime.ts'],
+    bridgeFiles: ['src/preload/eda-api.ts'],
+    consumerFiles: ['src/renderer/src/bootstrap/use-main-process-events.ts'],
+    payloadBoundary: 'bounded-preload-parser',
+    evidenceTerms: ['onOpenFileRequest'],
   }),
   ...expandEventGroup({
     keys: ['changed'],

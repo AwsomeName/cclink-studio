@@ -328,9 +328,9 @@ export function OwnerSettings() {
                 void run(() => api.update({ reminders: { topbarCount: e.target.checked } }))
               }
             />
-            项目 Bot 入口显示提醒数量
+            Bot 面板收起时在顶栏显示待决数量
           </label>
-          <small>只在等你确认、等你提供资料或需要你处理时计数；Bot 自己补查不计。</small>
+          <small>只计本项目开启提醒的 Bot 的待决事务。</small>
         </div>
       </section>
       <DeletedOwners />

@@ -36,7 +36,7 @@ export function StepDoc({
   if (!step)
     return (
       <section className="own-doc">
-        <p>这一步已不在当前流程里（例如计划已按约定拆成具体委托）。在底栏流程里重新选一步。</p>
+        <p>这一步已不在当前流程里（例如计划已按方案拆成具体委托）。在底栏流程里重新选一步。</p>
       </section>
     )
   const origin = originLabel(step)
@@ -105,7 +105,7 @@ export function StepDoc({
       <section className="own-agree-sec">
         <h4>执行</h4>
         {step.planned ? (
-          <p>还没开始。确认约定后，Bot 会把这一步拆成具体委托再派出。</p>
+          <p>还没开始。确认方案后，Bot 会把这一步拆成具体委托再派出。</p>
         ) : (
           <>
             <dl className="own-kv">

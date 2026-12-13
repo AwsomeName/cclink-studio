@@ -58,8 +58,9 @@ export const ownerSourceIpc = {
     'owner-source:prepare',
     (args) => z.tuple([affairId, z.string().uuid().nullable()]).parse(args),
   ),
-  confirm: defineIpcInvoke<[string, string], OwnerSourceGrant[]>('owner-source:confirm', (args) =>
-    z.tuple([affairId, z.string().uuid()]).parse(args),
+  confirm: defineIpcInvoke<[string, string, boolean?], OwnerSourceGrant[]>(
+    'owner-source:confirm',
+    (args) => z.tuple([affairId, z.string().uuid(), z.boolean().optional()]).parse(args),
   ),
   revoke: defineIpcInvoke<[string, string], OwnerSourceGrant[]>('owner-source:revoke', (args) =>
     z.tuple([affairId, grantId]).parse(args),

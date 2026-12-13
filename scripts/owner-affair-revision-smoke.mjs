@@ -183,7 +183,6 @@ try {
   assert.deepEqual((await read()).writableSubdirs ?? [], [])
   assert.deepEqual(await card.locator('ins').allTextContents(), ['附图表', '输出', '按图说明'])
   const deskAsk = page.locator('[data-owner-desk] [data-desk-asks="1"]')
-  await deskAsk.getByRole('button', { name: /找你的事/ }).click()
   await deskAsk.getByRole('button', { name: '采纳' }).click()
   await deskAsk.waitFor({ state: 'detached' })
   await card.waitFor({ state: 'detached' })

@@ -62,8 +62,9 @@ export interface DrawingToolbarProps {
   primaryAction?: DrawingPrimaryAction
   onReload?: () => void
   reloadDisabled?: boolean
-  onOpenExternal: () => void
-  openExternalLabel: string
+  /** Omitted for KiCad files: they never leave Studio (ADR 0054). */
+  onOpenExternal?: () => void
+  openExternalLabel?: string
   hiddenTextOption?: DrawingHiddenTextOption
   overlapTextOption?: DrawingOverlapTextOption
   sensitivityOption?: DrawingSensitivityOption
@@ -83,8 +84,8 @@ export interface DrawingViewOptionsBodyProps {
   primaryAction?: DrawingPrimaryAction
   onReload?: () => void
   reloadDisabled?: boolean
-  onOpenExternal: () => void
-  openExternalLabel: string
+  onOpenExternal?: () => void
+  openExternalLabel?: string
   hiddenTextOption?: DrawingHiddenTextOption
   overlapTextOption?: DrawingOverlapTextOption
   sensitivityOption?: DrawingSensitivityOption
@@ -145,19 +146,21 @@ export function DrawingViewOptionsBody({
               </span>
             </button>
           )}
-          <button
-            type="button"
-            className="cv-pop-menu-item"
-            onClick={() => {
-              onClosePopover()
-              onOpenExternal()
-            }}
-          >
-            <span className="cv-pop-menu-item-left">
-              <ExternalOpenIcon />
-              <span>{openExternalLabel}</span>
-            </span>
-          </button>
+          {onOpenExternal && (
+            <button
+              type="button"
+              className="cv-pop-menu-item"
+              onClick={() => {
+                onClosePopover()
+                onOpenExternal()
+              }}
+            >
+              <span className="cv-pop-menu-item-left">
+                <ExternalOpenIcon />
+                <span>{openExternalLabel}</span>
+              </span>
+            </button>
+          )}
         </div>
       )}
 
@@ -445,15 +448,17 @@ export function DrawingToolbar({
             <ReloadIcon />
           </button>
         )}
-        <button
-          type="button"
-          className="cv-icon-btn cv-secondary-inline"
-          aria-label={openExternalLabel}
-          title={openExternalLabel}
-          onClick={onOpenExternal}
-        >
-          <ExternalOpenIcon />
-        </button>
+        {onOpenExternal && (
+          <button
+            type="button"
+            className="cv-icon-btn cv-secondary-inline"
+            aria-label={openExternalLabel}
+            title={openExternalLabel}
+            onClick={onOpenExternal}
+          >
+            <ExternalOpenIcon />
+          </button>
+        )}
         <button
           ref={toggleBtnRef}
           type="button"

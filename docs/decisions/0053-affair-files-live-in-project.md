@@ -1,6 +1,6 @@
 # ADR 0053：交办文件放在所属项目里，位置即归属
 
-- 状态：proposed
+- 状态：accepted（2026-12-13，随 [ADR 0056](./0056-affairs-as-markdown-engineering.md) 转正；§3 以 `.owner.json` 为事实源的部分由 ADR 0056 第 2 节取代，§7 迁移目标格式改为 ADR 0056 第 10 节）
 - 日期：2026-12-11
 - 负责人：用户
 - 修订：

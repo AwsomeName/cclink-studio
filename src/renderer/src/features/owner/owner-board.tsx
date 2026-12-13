@@ -1,7 +1,6 @@
 import type { Affair } from './affair'
 import { authorization, runtimeName, TIER_HINT, TIER_LABEL, type AffairStep } from './affair-plan'
 import { sessionStatus } from './owner-status'
-import { TierTag } from './owner-flow'
 import { addedSources } from '@shared/owner/amendment'
 import {
   sourceLabel,
@@ -22,7 +21,7 @@ export function AuthorizationCard({ a }: { a: Affair }) {
     <div className="own-card" data-owner-authorization>
       <h3>
         这件事的授权
-        <small>{a.confirmed ? '已随约定生效；变更需重新确认' : '确认约定即授权'}</small>
+        <small>{a.confirmed ? '已随方案生效；变更需重新确认' : '确认方案即授权'}</small>
       </h3>
       <div className="own-tiers">
         {(['direct', 'ask', 'never'] as const).map((tier) => (
@@ -55,7 +54,7 @@ export function RosterCard({ steps }: { steps: AffairStep[] }) {
   return (
     <div className="own-card" data-owner-roster>
       <h3>
-        分工
+        步骤
         <small>每一步由谁做、用哪个运行时</small>
       </h3>
       <table className="own-sess">
@@ -100,7 +99,7 @@ export function SessionsCard({ a, running }: { a: Affair; running?: string }) {
   return (
     <div className="own-card" data-owner-sessions>
       <h3>
-        执行会话 · {workers.length}
+        执行记录 · {workers.length}
         <small>按依赖分配：连续的续用，独立的新开；同一时间只运行一个</small>
       </h3>
       <table className="own-sess">
@@ -159,7 +158,7 @@ export function DeliveryCard({
   // Affairs from before affair directories keep their report only in Studio's local record.
   const legacy = !a.directory
   return (
-    <div className={'own-card' + (saved ? ' green' : legacy ? '' : ' amber')} data-owner-delivery>
+    <div className="own-card" data-owner-delivery>
       <h3>{saved || legacy ? '交付物' : '交付物待保存'}</h3>
       {saved && (
         <div className="own-card-file">
@@ -170,6 +169,15 @@ export function DeliveryCard({
           </button>
           <button onClick={reveal}>打开事务目录</button>
         </div>
+      )}
+      {!!r.report.gaps?.length && (
+        <ul data-owner-gaps>
+          {r.report.gaps.map((g, i) => (
+            <li key={i}>
+              {g.required ? '必需' : '可选'} · {g.text} · {g.why}
+            </li>
+          ))}
+        </ul>
       )}
       <dl className="own-kv">
         <dt>引用核对</dt>
@@ -200,7 +208,7 @@ function citationLine(items: { repo: string }[], sources: number) {
   return (
     <small>
       {web ? '网页 ' + web + ' · ' : ''}
-      {local ? '本地 ' + local + ' · ' : ''}GitHub {github} · 覆盖全部 {sources} 个来源
+      {local ? '本地 ' + local + ' · ' : ''}GitHub {github} · 方案列有 {sources} 个来源
     </small>
   )
 }
@@ -290,17 +298,7 @@ export function WebEvidenceCard({ a }: { a: Affair }) {
  * Steps that waited for approval and were skipped. Required ones keep the affair from being
  * delivered; allowing one reruns only the skipped steps.
  */
-export function SkippedCard({
-  a,
-  grant,
-  decline,
-  busy,
-}: {
-  a: Affair
-  grant: (skipId: string) => void
-  decline: (skipId: string) => void
-  busy: boolean
-}) {
+export function SkippedCard({ a }: { a: Affair }) {
   const r = a.research!
   const skips = r.skips ?? []
   const open = skips.filter((k) => k.status !== 'read' && k.status !== 'declined')
@@ -311,9 +309,9 @@ export function SkippedCard({
     ' · ' +
     new Date(k.at).toLocaleTimeString()
   return (
-    <div className={'own-card' + (held.length ? ' red' : ' amber')} data-owner-skipped>
+    <div className="own-card" data-owner-skipped>
       <h3>
-        {r.phase === 'decide' ? '待你决定 · 未交付' : '跳过的步骤'}
+        {r.phase === 'decide' ? '已跳过步骤 · 未交付' : '跳过的步骤'}
         <small>
           {held.length
             ? held.length + ' 项必需步骤被跳过，因此不能标为已交付'
@@ -333,23 +331,7 @@ export function SkippedCard({
             {why(k)}
             {k.affects ? ' · 影响：' + k.affects : ''}
           </small>
-          {k.status === 'skipped' ? (
-            <div className="own-card-actions">
-              <button
-                className={k.required ? 'own-primary' : ''}
-                disabled={busy}
-                onClick={() => grant(k.id)}
-              >
-                允许读取此文件并补查
-              </button>
-              <TierTag t="confirm" />
-              {!k.required && (
-                <button disabled={busy} onClick={() => decline(k.id)}>
-                  不需要
-                </button>
-              )}
-            </div>
-          ) : (
+          {k.status !== 'skipped' && (
             <small>
               {k.status === 'granted'
                 ? '已允许（仅此文件、本事务、只读），等待补查'
@@ -384,13 +366,13 @@ export function BlockCard({ a }: { a: Affair }) {
   if (!b || r.phase !== 'decide') return null
   const outcomes = r.plan?.outcomes ?? []
   return (
-    <div className="own-card amber" data-owner-block={b.kind}>
+    <div className="own-card" data-owner-block={b.kind}>
       <h3>
         {b.kind === 'rounds'
-          ? '派工轮次已用完 · 未交付'
+          ? '执行轮次已用完 · 未交付'
           : b.kind === 'request'
-            ? '你的要求需要改约定 · 已停下'
-            : '约定的来源不够 · 未交付'}
+            ? '你的要求需要改方案 · 已停下'
+            : '方案的来源不够 · 未交付'}
         <small>已核实的 {r.docs.length} 份原文保持有效，无论怎么选都不重做</small>
       </h3>
       <p>{b.reason}</p>
