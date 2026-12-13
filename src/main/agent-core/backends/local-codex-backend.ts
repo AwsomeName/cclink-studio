@@ -9,6 +9,7 @@ import {
   macOwnerCommandUnavailable,
   macOwnerShell,
 } from './macos-owner-command'
+import { runOwnerArgv, runOwnerShellCommand } from './owner-shell-command'
 import { deskPathAccess } from '../../owner/owner-desk-files'
 import { randomUUID } from 'node:crypto'
 import { isOwnerConversationId } from '../../../shared/owner/profile'
@@ -20,7 +21,7 @@ import type { ToolExecutionContext } from '../tools/types'
 import { filterToolsByScope, type AgentScope } from '../runtime/scope'
 import type { AgentEventHandler, AgentSendOptions, IAgentBackend } from './types'
 import { CodexAppServer, type CodexMessage } from './codex-app-server'
-import { EDITOR_WRITE_GUIDANCE } from './editor-write-guidance'
+import { EDITOR_WRITE_GUIDANCE, agentImageOutputGuidance } from './editor-write-guidance'
 import {
   CodexRuntimeError,
   assertCodexPermissionBoundary,
@@ -105,6 +106,7 @@ export class LocalCodexBackend implements IAgentBackend {
   private turnId: string | null = null
   private scope: AgentScope = { kind: 'all' }
   private commandAbort: AbortController | undefined
+  private ownerFullAccess = false
   private active = false
   private cancelled = false
   private destroyed = false
@@ -244,15 +246,20 @@ export class LocalCodexBackend implements IAgentBackend {
     this.server = server
     const desk = options.ownerDeskFiles
     try {
-      const commandAbort =
-        brokeredCommand && process.platform === 'darwin' ? new AbortController() : undefined
-      this.commandAbort = commandAbort
       const authority = brokeredCommand ? await ownerCommandBoundary(this.context) : undefined
+      // ADR 0055: a full-access Bot runs commands in the user's login shell, not a sandbox.
+      const fullAccess = !!authority && authority.level === 'full' && !authority.memoryOnly
+      this.ownerFullAccess = fullAccess
+      const commandAbort =
+        brokeredCommand && (fullAccess || process.platform === 'darwin')
+          ? new AbortController()
+          : undefined
+      this.commandAbort = commandAbort
       const macRunner =
-        authority && commandAbort
+        authority && commandAbort && !fullAccess
           ? createMacOwnerCommandRunner(authority, commandAbort.signal)
           : undefined
-      const commandProfile = macRunner ? undefined : codexCommandProfile(authority)
+      const commandProfile = macRunner || fullAccess ? undefined : codexCommandProfile(authority)
       server.recordNativeTools({
         allowed: this.nativeToolsAllowed,
         scopeAll: this.scope.kind === 'all',
@@ -316,6 +323,25 @@ export class LocalCodexBackend implements IAgentBackend {
               : ['/bin/bash', '--noprofile', '--norc', '-c', command]
           return run(shell, 50_000, signal)
         }
+      } else if (authority && fullAccess && commandAbort) {
+        this.context.ownerCommandStatus = {}
+        this.context.ownerVerifiedCommandScope = {
+          protected: authority.protected,
+          writable: authority.writable,
+        }
+        const cwd = this.cwd
+        this.context.runOwnerCommand = async (command, _confirmed, signal) => {
+          if (this.server !== server || !this.active || this.cancelled)
+            throw Error('原生命令运行已结束')
+          const current = await ownerCommandBoundary(this.context)
+          if (!current || current.level !== 'full' || current.cwd !== authority.cwd)
+            throw Error('Bot 的权限级别或工作目录已变化，请开始新一轮运行')
+          return runOwnerShellCommand(
+            command,
+            cwd,
+            signal ? AbortSignal.any([commandAbort.signal, signal]) : commandAbort.signal,
+          )
+        }
       }
       const account = await server.request('account/read', { refreshToken: false })
       server.recordAccount(account)
@@ -326,13 +352,13 @@ export class LocalCodexBackend implements IAgentBackend {
       this.diagnostic = server.getDiagnostic()
       const config: Record<string, unknown> = {}
       let projectInstructions = ''
-      if (desk && macRunner) {
+      if (desk && (macRunner || (fullAccess && process.platform === 'darwin'))) {
         config.default_permissions = ':read-only'
         config.project_doc_max_bytes = 0
         projectInstructions = await macDeskProjectInstructions(
           this.cwd,
           record(loaded.config),
-          (argv) => macRunner.run(argv, 5000),
+          (argv) => (macRunner ? macRunner.run(argv, 5000) : runOwnerArgv(argv, this.cwd, 5000)),
         )
       }
       const mcpServers: Record<string, unknown> = Object.fromEntries(
@@ -414,13 +440,16 @@ export class LocalCodexBackend implements IAgentBackend {
           '所有浏览器、编辑器、Android、数据源和任务操作使用 cclink_studio MCP 工具，遵守工具授权，不创建其他自动化或定时任务。',
           this.context.ownerCommandStatus?.unavailableReason ??
             (this.context.runOwnerCommand
-              ? '命令统一使用 owner_command，由 Studio 授权后在本轮命令沙箱运行。文件写入使用 editor_write，建目录使用 editor_mkdir。'
+              ? this.ownerFullAccess
+                ? '命令统一使用 owner_command，以完全访问在你的登录 shell 中运行，可联网，单条最长 10 分钟。文件写入使用 editor_write，建目录使用 editor_mkdir。'
+                : '命令统一使用 owner_command，由 Studio 授权后在本轮命令沙箱运行。文件写入使用 editor_write，建目录使用 editor_mkdir。'
               : this.nativeToolsAllowed
                 ? '当前允许使用 Codex 原生命令与补丁工具处理工作空间代码；它们的授权同样由 Studio 宿主处理，被拒绝后停止。'
                 : '当前作用域或权限模式不允许原生命令或补丁写入，只使用本次开放的 Studio MCP 工具；需要原生命令的任务请说明限制，不能绕过。'),
           this.nativeToolsAllowed
             ? EDITOR_WRITE_GUIDANCE
             : '目录整理使用 editor_mkdir、editor_move；先列出文件并说明方案，再一次提交搬移清单。',
+          global ? '' : agentImageOutputGuidance(this.cwd),
           (desk
             ? '本项目可写，Studio 列出的名下交办目录可只读查阅。'
             : '文件操作限当前工作空间及用户显式挂载的资源。') +

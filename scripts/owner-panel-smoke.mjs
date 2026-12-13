@@ -44,16 +44,26 @@ const botButton = async () => {
   if (!(await button.isVisible())) await page.locator('[data-project-nav-button]').click()
   return button
 }
-// Both the agreement and the text discussion offer 确认约定，开始;
-// the smoke confirms on the agreement itself.
-const confirmAgreement = () => page.locator('.owner-host-tab [data-owner-confirm-doc]')
-/** Back to the affair's agreement, the fixed first tab in the middle. */
+const confirmAgreement = () =>
+  page.locator('[data-owner-desk] [data-desk-ask]').getByRole('button', { name: '确认方案并开始' })
 const showAgreement = () =>
-  page
-    .locator('.owner-host-tab .own-tabs')
-    .getByRole('tab', { name: /^§ 约定/ })
-    .click()
-const officer = () => page.locator('.owner-host-tab aside[data-owner-officer]')
+  page.locator('.owner-host-tab .own-tabs').getByRole('tab', { name: '方案', exact: true }).click()
+const officer = () => page.locator('[data-owner-desk]')
+async function openDeskForAffair() {
+  const link = page.locator('.own-board-status a')
+  await link.click()
+  await officer().waitFor()
+}
+async function askDesk(text) {
+  await page.getByRole('button', { name: '在主聊天中讨论/修订', exact: true }).click()
+  const desk = officer()
+  const replies = desk.locator('.agent-message.assistant:not(.streaming)')
+  const n = await replies.count()
+  await desk.locator('textarea:visible').last().fill(text)
+  await desk.locator('[data-agent-action="send"]:visible').last().click()
+  await replies.nth(n).waitFor({ timeout: 300000 })
+  return replies.nth(n).innerText()
+}
 const state = () =>
   page.evaluate(async () => (await window.cclinkStudio.ownerDirectories.list()).items[0])
 
@@ -152,7 +162,11 @@ async function start(title, ai) {
   }, title)
   await relaunch()
   await openAffair(id)
-  await click(ai ? '确认交办 · 由 A 选摘' : '仅在本机汇编摘录')
+  await page.locator('.own-board-status a').click()
+  await page
+    .locator('[data-desk-ask="' + id + '"]')
+    .getByRole('button', { name: ai ? '确认交办 · 由 A 选摘' : '仅在本机汇编摘录' })
+    .click()
   return id
 }
 const a = '处理器采用两级流水线。',
@@ -197,8 +211,9 @@ try {
     await page.locator('[data-owner-agreement]').waitFor({ timeout: 150000 })
     const affair = await state()
     assert.match(affair.directory.path, /\/交办\//, affair.directory.path)
+    await openDeskForAffair()
     await confirmAgreement().waitFor()
-    assert.match(await page.locator('[data-owner-chips]').innerText(), /待确认|等我确认/)
+    assert.match(await page.locator('.own-board-status').innerText(), /方案 v1 草稿/)
     await snap('v2-03-agreement')
     // Copy Bot diagnostics from the title row: this affair's facts, no chat or evidence text.
     const clip = () => app.evaluate(({ clipboard }) => clipboard.readText())
@@ -227,12 +242,10 @@ try {
     // Waiting for the agreement is blocked on you: 等你处理 in 交办 and counted on「Bot」.
     tree = await handoffs()
     await tree
-      .locator('[data-handoff-group="wait"]')
+      .locator('[data-handoff-group="active"]')
       .locator(`[data-owner-row="${affair.id}"]`)
       .waitFor()
-    await (await botButton())
-      .getByRole('status', { name: '本项目 1 件交办卡住，等你处理' })
-      .waitFor()
+    assert.equal(await (await botButton()).getByRole('status').count(), 0)
     await handoffs()
     await snap('v2-02-list')
     // Force a save conflict on confirmation: no dispatch, problem card offers retry and copy.
@@ -240,9 +253,9 @@ try {
     await writeFile(join(affair.directory.path, '事务配置.md'), '\n用户手改', { flag: 'a' })
     await confirmAgreement().click()
     await page.locator('[data-owner-phase="pending-save"]').waitFor({ timeout: 30000 })
-    const card = page.locator('[data-owner-recover]')
-    await card.getByRole('button', { name: '重试保存文件' }).waitFor()
-    await card.getByRole('button', { name: '⧉ 复制 Bot 诊断' }).click()
+    const card = officer().getByRole('region', { name: '待决', exact: true })
+    await card.getByRole('button', { name: '重试保存' }).waitFor()
+    await page.locator('.owner-host-tab').getByRole('button', { name: '⧉ 复制 Bot 诊断' }).click()
     await pop.getByText(/已复制到剪贴板/).waitFor()
     report = await clip()
     assert.match(report, /待保存：.*事务配置\.md/)
@@ -263,6 +276,7 @@ try {
     await handOver(
       '对比开源 RISC-V 处理器 lowRISC/ibex 和 openhwgroup/cva6：两个项目各自的定位，以及各自默认流水线分几级、各级负责什么。交付一张中文对比简报，结论附官方仓库原文出处。',
     )
+    await openDeskForAffair()
     await confirmAgreement().waitFor({ timeout: 150000 })
     await confirmAgreement().click()
     await page.waitForFunction(
@@ -324,6 +338,7 @@ try {
     console.log('PASS independent subtasks → separate sessions with dispatch sheets and verdicts')
   } else if (process.argv.includes('--worker-recovery')) {
     await handOver('调研 lowRISC/ibex，用官方 README 写一张项目定位卡，附一条原文出处。')
+    await openDeskForAffair()
     const confirm = confirmAgreement()
     await confirm.waitFor({ timeout: 150000 })
     const id = (await state()).id
@@ -344,8 +359,9 @@ try {
     })
     assert.equal(await readFile(blocker, 'utf8'), '验收专用占位')
     await rm(blocker)
-    await click('重试保存文件')
-    await click('核对原委托并继续')
+    await openDeskForAffair()
+    await click('重试保存')
+    await click('核对原步骤并继续')
     await page.waitForFunction(
       async () => {
         const a = (await window.cclinkStudio.ownerDirectories.list()).items[0]
@@ -385,23 +401,23 @@ try {
         .catch(() => false)
     ) {
       console.log('重启时有一次保存没写完：先重试保存文件')
-      assert.match(await row.innerText(), /待保存/)
-      await officer().getByRole('button', { name: '重试保存文件' }).click()
+      assert.match(await row.innerText(), /保存失败/)
+      await officer().getByRole('button', { name: '重试保存' }).click()
       await page.locator('[data-owner-phase="pending-save"]').waitFor({ state: 'detached' })
     }
     // Nothing resumes by itself: the conversation offers to ask again (or 从这里继续).
-    const resume = officer().getByRole('button', { name: /^(重新询问|从这里继续)$/ })
+    await openDeskForAffair()
+    const resume = officer().getByRole('button', { name: /继续起草|从断点继续/ })
     await resume.first().waitFor()
     const how = await resume.first().innerText()
     // It waits on the user, so it counts as blocked: 等你处理 and the「Bot」red dot (ADR 0042 §3).
-    await page.locator('[data-handoff-group="wait"] [data-owner-row="' + id + '"]').waitFor()
+    await page.locator('[data-handoff-group="active"] [data-owner-row="' + id + '"]').waitFor()
     assert.match(await row.innerText(), /待恢复/)
-    await (await botButton())
-      .getByRole('status', { name: '本项目 1 件交办卡住，等你处理' })
-      .waitFor()
+    assert.equal(await (await botButton()).getByRole('status').count(), 0)
     await handoffs()
     console.log('重启后的恢复入口：' + how + '，已计入等你处理和「Bot」红点')
     await resume.first().click()
+    await openDeskForAffair()
     await confirmAgreement().waitFor({ timeout: 150000 })
     console.log('PASS interrupted drafting → restart → resume by hand → agreement ready')
   } else if (process.argv.includes('--chat')) {
@@ -419,83 +435,16 @@ try {
         window.ownerChatSessions.add(run.conversationId),
       )
     })
-    const answers = () => officer().locator('.own-answer').count()
-    const ask = async (q) => {
-      const n = await answers()
-      const affairId = (await state()).id
-      const answerJob = page.evaluate(
-        ({ id, text }) => window.cclinkStudio.ownerRuntime.converse(id, text, null),
-        { id: affairId, text: q },
-      )
-      const t0 = Date.now()
-      const failed = () => officer().getByRole('button', { name: '重新询问' }).count()
-      const f0 = await failed()
-      await page.waitForFunction(
-        ([n, f0]) => {
-          const box = document.querySelector('.owner-host-tab aside[data-owner-officer]')
-          if (!box) return false
-          return (
-            box.querySelectorAll('.own-answer').length > n ||
-            [...box.querySelectorAll('button')].filter((b) => b.textContent === '重新询问').length >
-              f0
-          )
-        },
-        [n, f0],
-        { timeout: 300000 },
-      )
-      if ((await failed()) > f0) {
-        const st = await state()
-        throw Error('答复失败：' + st.research.chat.findLast((m) => m.answerError)?.answerError)
-      }
-      await answerJob
-      const text = await officer().locator('.own-answer').nth(n).innerText()
-      console.log(
-        '问：' + q + '（' + Math.round((Date.now() - t0) / 1000) + 's）\n答：',
-        text.slice(0, 400),
-      )
-      return text
-    }
     await handOver(
       '基于生物信息学探讨 FOXP3 在甲状腺乳头状癌中的表达、临床意义及其与 SII 的相关性。请交付一份给零基础初学者的中文调研简报。',
     )
-    try {
-      await page.waitForFunction(
-        () =>
-          document.querySelectorAll('.owner-host-tab aside[data-owner-officer] .own-answer')
-            .length > 0,
-        null,
-        { timeout: 300000 },
-      )
-    } catch (e) {
-      const f = await state()
-      console.log(
-        '首轮无答复',
-        JSON.stringify({ issue: f?.issue, research: f?.research }).slice(0, 3000),
-      )
-      await shot('0-first-turn-timeout')
-      throw e
-    }
+    await openDeskForAffair()
+    await confirmAgreement().waitFor({ timeout: 300000 })
     let st = await state()
-    console.log(
-      '首轮',
-      st.research.phase,
-      '有草案',
-      !!st.research.plan,
-      '\n答：',
-      st.research.chat[0]?.answer?.slice(0, 300),
-    )
-    for (const q of [
-      '请按这个目标拟一份约定。',
-      '请用公开仓库 BioinformaticsFMRP/TCGAbiolinks 作为来源拟一份约定。',
-    ]) {
-      if (st.research.plan) break
-      await ask(q)
-      st = await state()
-    }
     assert.equal(st.research.phase, 'ready', st.issue)
     // 1. A question while drafting keeps the draft.
     const draft = st.research.plan
-    await ask('SII 是什么？它怎么计算？')
+    await askDesk('SII 是什么？它怎么计算？')
     st = await state()
     assert.equal(st.confirmed, false)
     assert.equal(st.research.phase, 'ready')
@@ -507,13 +456,13 @@ try {
     await page.waitForFunction(() => !!document.querySelector('[data-owner-worker-run]'), null, {
       timeout: 200000,
     })
-    await ask('现在进行到哪一步了？')
+    await askDesk('现在进行到哪一步了？')
     const mid = await state()
     console.log('答复到达时阶段', mid.research.phase)
     const sessions = await page.evaluate(() => [...window.ownerChatSessions])
     assert.ok(
-      sessions.some((c) => c.endsWith('-chat')),
-      '答复没有走 Bot 对话会话：' + sessions,
+      sessions.some((c) => c === 'owner-desk-' + st.ownerId),
+      '答复没有走负责 Bot 主聊天：' + sessions,
     )
     await shot('2-running-question')
     console.log(
@@ -543,23 +492,23 @@ try {
     await shot('3-terminal')
     // 3. A question after the stop is answered, not turned into a revision.
     const plan = st.research.plan
-    await ask('你能否直接回答我，我应该如何从零开始研究这个方向？')
+    await askDesk('你能否直接回答我，我应该如何从零开始研究这个方向？')
     st = await state()
-    assert.equal(st.research.proposal, undefined)
+    assert.equal(st.directory.deskRevision, undefined)
     assert.deepEqual(st.research.plan, plan)
     await shot('4-stop-question')
     console.log('✓ 验收 3：停下后提问直接作答，没有修订卡')
     // 4. An explicit change becomes a revision card; the agreement holds until confirmed.
-    await ask('把 SII 部分改成只写成待检验的假设，论文推荐改为可选。')
+    await askDesk('把 SII 部分改成只写成待检验的假设，论文推荐改为可选。')
     st = await state()
     await shot('5-revision')
     const revisable =
       (st.research.phase === 'decide' && !!st.research.block) ||
       (st.research.phase === 'done' && !!st.research.report?.gaps?.length)
     if (revisable) {
-      assert.ok(st.research.proposal, '明确修改没有生成修订卡')
+      assert.ok(st.directory.deskRevision, '明确修改没有生成修订卡')
       assert.deepEqual(st.research.plan, plan)
-      await page.locator('[data-owner-confirm-revision]').waitFor()
+      await officer().getByRole('button', { name: '采纳' }).waitFor()
       console.log('✓ 验收 4：明确修改生成修订卡，确认前约定不变')
     } else {
       assert.deepEqual(st.research.plan, plan)
@@ -583,6 +532,7 @@ try {
     await handOver(
       '开源芯片 Ibex 调研。请交付一张中文《Ibex 源码入门卡》，用这个标题。先从项目定位和默认流水线各级职责中选出适合初读的一级，再沿你选的级追到一处真实寄存器，用 RTL 中的更新条件和赋值解释它何时更新。',
     )
+    await openDeskForAffair()
     const confirm = confirmAgreement()
     await page.waitForFunction(
       () =>
@@ -666,18 +616,9 @@ try {
     const beforeQuestion = await state()
     assert.match(await readFile(join(folder, '事务配置.md'), 'utf8'), /已确认的约定/)
     const question = '为什么选择这些资料？目前还有哪些结论需要核对？'
-    const affairId = (await state()).id
-    const answerJob = page.evaluate(
-      ({ id, text }) => window.cclinkStudio.ownerRuntime.converse(id, text, null),
-      { id: affairId, text: question },
-    )
+    const answer = await askDesk(question)
     await snap('adaptive-02-followup')
-    // Leave for the Bot list and come back through 交办: the answer is kept with the affair.
-    await (await botButton()).click()
     await openAffair(id)
-    await officer().locator('.own-answer').first().waitFor({ timeout: 240000 })
-    await answerJob
-    const answer = await officer().locator('.own-answer p').first().innerText()
     assert.match(answer, /Ibex|取指|寄存器|流水线|RTL/i)
     assert.deepEqual((await state()).research.plan, beforeQuestion.research.plan)
     await snap('live-question')
@@ -697,10 +638,10 @@ try {
       const pending = await state()
       assert.ok(pending.directory.error)
       assert.equal(pending.research.phase, 'done', pending.issue)
-      assert.match(await (await rowOf(id)).innerText(), /待保存/)
+      assert.match(await (await rowOf(id)).innerText(), /保存失败/)
       await officer()
-        .locator('[data-owner-thread]')
-        .getByText(/原报告待保存/)
+        .getByRole('region', { name: '待决', exact: true })
+        .getByText('保存失败', { exact: true })
         .waitFor()
       assert.equal(await page.getByRole('button', { name: '打开交付物' }).count(), 0)
       const original = pending.research.report
@@ -711,14 +652,15 @@ try {
       await relaunch()
       startPage = page
       await observeRuns()
-      assert.match(await (await rowOf(id)).innerText(), /待保存/)
+      assert.match(await (await rowOf(id)).innerText(), /保存失败/)
       await snap('02-pending-list')
       await openAffair(id)
       assert.deepEqual((await state()).research.report, original)
       const blocker = join(folder, '交付物')
       assert.equal(await readFile(blocker, 'utf8'), '验收专用文件占位')
       await rm(blocker)
-      await click('重试保存文件')
+      await openDeskForAffair()
+      await click('重试保存')
       await page.getByRole('button', { name: '打开交付物' }).waitFor()
       const saved = await state()
       assert.deepEqual(saved.research, pending.research)
@@ -778,8 +720,7 @@ try {
     for (const link of report.matchAll(/\[本地证据\]\(\.\.\/(.*?)\)/g))
       assert.ok(await readFile(join(folder, decodeURI(link[1].split('#')[0])), 'utf8'))
     // The delivery is announced in the conversation with a button that opens the report.
-    const openReport = () =>
-      officer().getByRole('button', { name: '📄 打开 ' + done.directory.reportFile, exact: true })
+    const openReport = () => officer().getByRole('button', { name: '打开报告', exact: true }).last()
     await openReport().click()
     await page.getByRole('heading', { name: done.directory.reportFile, exact: true }).waitFor()
     const refs = [...report.matchAll(/\[本地证据\]\(\.\.\/(.*?)(?:#L(\d+))?\)/g)]
@@ -857,7 +798,9 @@ try {
     const grants = await page.evaluate(async (id) => window.cclinkStudio.ownerSources.list(id), id)
     assert.deepEqual(grants, [])
     console.log('重启后参考目录授权仍在，撤销后不再列出')
-    assert.equal(await officer().locator('.own-answer p').first().innerText(), answer)
+    assert.ok(
+      (await officer().locator('.agent-message.assistant').allInnerTexts()).includes(answer),
+    )
     console.log(
       'PASS single Studio window → goal → evidence review → same A follows up → sourced delivery → restored',
     )
@@ -871,8 +814,8 @@ try {
     await page.getByRole('textbox', { name: '处理器说明', exact: true }).fill(a)
     await click('保存材料并继续')
     // The affair's Tab says what is missing; 交办 says it waits for material.
-    await page.locator('.own-call').getByText('缺：系统说明').waitFor()
-    assert.match(await (await rowOf(id)).innerText(), /等我提供资料/)
+    await page.locator('.own-source').filter({ hasText: '系统说明' }).getByText('待提供').waitFor()
+    assert.match(await (await rowOf(id)).innerText(), /缺证据/)
     await relaunch()
     await openAffair(id)
     assert.equal(
@@ -901,12 +844,12 @@ try {
       await click('保存材料并继续')
       await page.waitForFunction(
         () =>
-          ['已交付', '需要处理'].includes(document.querySelector('.own-call small')?.textContent),
+          /已完成|执行失败/.test(document.querySelector('.own-board-status')?.textContent ?? ''),
         null,
         { timeout: 120000 },
       )
-      console.log('Agent result:', await page.locator('.own-call').innerText())
-      assert.match(await page.locator('.own-call small').innerText(), /已交付/)
+      console.log('Agent result:', await page.locator('.own-board-status').innerText())
+      assert.match(await page.locator('.own-board-status').innerText(), /已完成/)
       console.log('PASS native Agent result verified')
       const record = page.locator('.own-detail aside .own-affair-process')
       await record.locator('summary').click()

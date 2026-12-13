@@ -20,6 +20,38 @@ async function call(method, params) {
 const tool = (name, args) => call('tools/call', { name, arguments: args })
 async function reply(input, parts) {
   const setup = JSON.parse(readFileSync(join(process.env.CODEX_HOME, 'scenario.json')))
+  if (setup.boardSmoke) {
+    const ticket = input.match(/ticket="([^"]+)"/)?.[1]
+    if (input.includes('你是这件事务的 Bot'))
+      return JSON.stringify({
+        ticket,
+        reply: '方案已整理。',
+        plan: {
+          scope: '核对项目文档中的安装条件和版本来源',
+          output: '附引用的中文简报',
+          repos: ['studio/example'],
+          outcomes: [
+            { text: '核对安装条件', required: true },
+            { text: '标注版本来源', required: false },
+          ],
+        },
+      })
+    if (setup.boardSmoke === 'hold') {
+      appendFileSync(join(process.env.CODEX_HOME, 'board-running'), thread)
+      return new Promise(() => {})
+    }
+    return JSON.stringify({
+      ticket,
+      action: 'blocked',
+      reason: '已有资料没有版本发布日期。',
+      outcomes: [
+        { index: 1, state: 'miss', why: '缺发布日期' },
+        { index: 2, state: 'ok', why: '已核对版本来源' },
+      ],
+      gaps: [{ text: '核对发布日期', why: '缺少发布记录', required: true }],
+      proposal: { repos: ['studio/releases'], folders: [], web: false, why: '补查发布记录' },
+    })
+  }
   if (setup.tidySmoke) {
     assert.equal(server.enabled, false)
     assert.deepEqual(server.enabled_tools, [])

@@ -63,7 +63,7 @@ describe('summarizeDrc', () => {
 })
 
 describe('stageProject', () => {
-  it('copies KiCad design files only, skipping links, hidden folders and earlier exports', async () => {
+  it('copies KiCad design files and project libraries only, skipping links, hidden folders and earlier exports', async () => {
     const root = await scratch()
     const source = join(root, 'board')
     await mkdir(join(source, 'sheets'), { recursive: true })
@@ -73,6 +73,10 @@ describe('stageProject', () => {
     await writeFile(join(source, 'b.kicad_pro'), '{}')
     await writeFile(join(source, 'sheets', 'power.kicad_sch'), '(kicad_sch)')
     await writeFile(join(source, 'fp-lib-table'), '(fp_lib_table)')
+    await writeFile(join(source, 'b.kicad_sym'), '(kicad_symbol_lib)')
+    await mkdir(join(source, 'libs', 'b.pretty'), { recursive: true })
+    await writeFile(join(source, 'libs', 'b.pretty', 'pad.kicad_mod'), '(footprint)')
+    await writeFile(join(source, 'libs', 'b.pretty', 'pad.step'), 'solid')
     await writeFile(join(source, 'notes.md'), 'x')
     await writeFile(join(source, '.git', 'x.kicad_sch'), '(kicad_sch)')
     await writeFile(join(source, 'b-生产文件-20261206-1200', 'old.kicad_pcb'), '')
@@ -94,7 +98,9 @@ describe('stageProject', () => {
     expect((await listed(target)).sort()).toEqual([
       'b.kicad_pcb',
       'b.kicad_pro',
+      'b.kicad_sym',
       'fp-lib-table',
+      'libs/b.pretty/pad.kicad_mod',
       'sheets/power.kicad_sch',
     ])
   })

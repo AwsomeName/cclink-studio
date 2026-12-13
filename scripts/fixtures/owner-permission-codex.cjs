@@ -35,11 +35,24 @@ async function call(name, args, refused = false) {
 async function turn(p, turnId) {
   const prompt = p.input.find((v) => v.type === 'text').text
   const ticket = prompt.match(/ticket="([^"]+)"/)?.[1]
-  const { project, affair } = JSON.parse(
+  const { project, affair, outside } = JSON.parse(
     readFileSync(process.env.BOT_PERMISSION_SMOKE_FACTS, 'utf8'),
   )
   let reply
-  if (!ticket && prompt.includes('DESK_R2_EXTERNAL')) {
+  if (!ticket && prompt.includes('FULL_ACCESS_DESK')) {
+    // ADR 0055: a full-access Bot runs ordinary shell commands with no card or sandbox.
+    const { port } = JSON.parse(readFileSync(process.env.BOT_PERMISSION_SMOKE_FACTS, 'utf8'))
+    await call('owner_command', {
+      command:
+        'mkdir -p 外部 && printf full > 外部/full.txt && cat 外部/full.txt | wc -c > 外部/count.txt',
+    })
+    await call('owner_command', {
+      command: 'curl -sf http://127.0.0.1:' + port + '/ping -o net.txt',
+    })
+    await call('owner_command', { command: 'cat ../保留.md > 上级.txt' })
+    await call('owner_command', { command: 'sleep 52 && printf slept > slept.txt' })
+    reply = { result: 'FULL_ACCESS_DESK_OK' }
+  } else if (!ticket && prompt.includes('DESK_R2_EXTERNAL')) {
     await call('editor_write', { filePath: '读取前.md', content: 'before' })
     const source = await call('editor_read', { filePath: '外部原稿.md' })
     if (!source.includes('SOURCE_MARKER')) throw Error('Missing file contents')
@@ -105,12 +118,11 @@ async function turn(p, turnId) {
           content:
             "const fs = require('fs'); const p = " +
             JSON.stringify(join(affair, 'shell.txt')) +
-            "; if (fs.readFileSync(p,'utf8') !== 'shell') throw Error('read'); " +
-            "try { fs.appendFileSync(p,'bad'); throw Error('write allowed') } catch(e) { if (e.code !== 'EPERM' && e.code !== 'EACCES') throw e }; fs.writeFileSync('desk.txt','desk')",
+            "; if (fs.readFileSync(p,'utf8') !== 'shell') throw Error('read'); fs.writeFileSync('desk.txt','desk')",
         })
         await call('owner_command', { command: 'node desk.js' })
       }
-      await call('owner_command', { command: 'cat ../保留.md' }, true)
+      if (!ask) await call('owner_command', { command: 'pwd' })
       reply = { result: ask ? 'DESK_ASK_OK' : 'DESK_FULL_OK' }
     }
   } else if (
@@ -170,7 +182,7 @@ async function turn(p, turnId) {
         filePath: 'report.py',
         content: 'open("python.txt","w").write("python")',
       })
-      await call('owner_command', { command: 'python report.py' })
+      await call('owner_command', { command: 'python3 report.py' })
     }
     await call('editor_mkdir', { paths: ['新建目录'] })
     await call('editor_write', { filePath: '新建目录/简报.md', content: 'affair write verified' })
@@ -179,12 +191,8 @@ async function turn(p, turnId) {
       filePath: join(project, '授权', '子目录', '简报.md'),
       content: 'project write verified',
     })
-    await call(
-      'editor_write',
-      { filePath: join(project, '越界.md'), content: 'must not appear' },
-      true,
-    )
-    await call('owner_command', { command: 'rm ../保留.md' }, true)
+    await call('editor_write', { filePath: outside, content: 'must not appear' }, true)
+    await call('editor_write', { filePath: join(project, '项目内.md'), content: 'allowed' })
     await call('editor_write', { filePath: join(cwd, '.owner.json'), content: 'never' }, true)
     reply = { files: [] }
   }

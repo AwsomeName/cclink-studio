@@ -69,7 +69,7 @@ export function finishNewAffair(draftTabId: string, affairId: string): void {
 }
 
 /** Reveal the active conversation even when the current tab used the focus layout. */
-function revealCurrentChat(): void {
+export function revealCurrentChat(): void {
   const { tabs, activeTabId, setTabLayout } = useTabStore.getState()
   if (activeTabId && tabs.find((tab) => tab.id === activeTabId)?.workbenchLayout === 'focus')
     setTabLayout(activeTabId, 'standard')

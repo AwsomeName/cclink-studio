@@ -1,0 +1,69 @@
+import { z } from 'zod'
+import { bindIpcParser, ipcArgs } from './contract'
+import { edaIpc } from './eda'
+import { libIdSchema, kicadEditRequestSchema, kicadReviewActionSchema } from './eda-schema'
+import { fsPathSchema } from './fs-schema'
+
+const pathOnly = <Result>(definition: { channel: string; args?: [string]; result?: Result }) =>
+  bindIpcParser(definition, (args) => {
+    if (args.length !== 1) throw new Error(`IPC ${definition.channel} 需要 1 个参数`)
+    return ipcArgs(fsPathSchema.parse(args[0]))
+  })
+
+const pathAndFlag = <Result>(definition: {
+  channel: string
+  args?: [string, boolean]
+  result?: Result
+}) =>
+  bindIpcParser(definition, (args) => {
+    if (args.length !== 2) throw new Error(`IPC ${definition.channel} 需要 2 个参数`)
+    return ipcArgs(fsPathSchema.parse(args[0]), z.boolean().parse(args[1]))
+  })
+
+const pathAndKnownRevision = <Result>(definition: {
+  channel: string
+  args?: [string, number?]
+  result?: Result
+}) =>
+  bindIpcParser(definition, (args) => {
+    if (args.length < 1 || args.length > 2)
+      throw new Error(`IPC ${definition.channel} 需要 1 到 2 个参数`)
+    return ipcArgs(fsPathSchema.parse(args[0]), z.number().int().min(0).optional().parse(args[1]))
+  })
+
+export const edaIpcContracts = {
+  openDocument: pathOnly(edaIpc.openDocument),
+  editDocument: bindIpcParser(edaIpc.editDocument, (args) => {
+    if (args.length !== 1) throw new Error('IPC eda:editDocument 需要 1 个参数')
+    return ipcArgs(kicadEditRequestSchema.parse(args[0]))
+  }),
+  undoDocument: pathAndKnownRevision(edaIpc.undoDocument),
+  redoDocument: pathAndKnownRevision(edaIpc.redoDocument),
+  saveDocument: pathAndFlag(edaIpc.saveDocument),
+  reloadDocument: pathOnly(edaIpc.reloadDocument),
+  reviewDocument: bindIpcParser(edaIpc.reviewDocument, (args) => {
+    if (args.length !== 2) throw new Error('IPC eda:reviewDocument 需要 2 个参数')
+    return ipcArgs(fsPathSchema.parse(args[0]), kicadReviewActionSchema.parse(args[1]))
+  }),
+  checkDocumentDisk: pathOnly(edaIpc.checkDocumentDisk),
+  pollDocument: bindIpcParser(edaIpc.pollDocument, (args) => {
+    if (args.length !== 2) throw new Error('IPC eda:pollDocument 需要 2 个参数')
+    return ipcArgs(fsPathSchema.parse(args[0]), z.number().int().min(0).parse(args[1]))
+  }),
+  ercSchematic: pathOnly(edaIpc.ercSchematic),
+  closeDocument: pathAndFlag(edaIpc.closeDocument),
+  searchSymbols: bindIpcParser(edaIpc.searchSymbols, (args) => {
+    if (args.length !== 2) throw new Error('IPC eda:searchSymbols 需要 2 个参数')
+    return ipcArgs(fsPathSchema.parse(args[0]), z.string().max(200).parse(args[1]))
+  }),
+  getLibrarySymbol: bindIpcParser(edaIpc.getLibrarySymbol, (args) => {
+    if (args.length !== 2) throw new Error('IPC eda:getLibrarySymbol 需要 2 个参数')
+    return ipcArgs(fsPathSchema.parse(args[0]), libIdSchema.parse(args[1]))
+  }),
+  createDocument: pathOnly(edaIpc.createDocument),
+  drcBoard: pathOnly(edaIpc.drcBoard),
+  fillBoardZones: pathOnly(edaIpc.fillBoardZones),
+  upgradeBoardFormat: pathOnly(edaIpc.upgradeBoardFormat),
+  boardRulesSource: pathOnly(edaIpc.boardRulesSource),
+  updateBoardFromSchematic: pathOnly(edaIpc.updateBoardFromSchematic),
+} as const

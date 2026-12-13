@@ -179,11 +179,16 @@ export function installRendererStallDetector(): void {
   if (stallDetectorInstalled) return
   stallDetectorInstalled = true
   let last = performance.now()
+  // A hidden page's timers are throttled to about one a minute, so lateness there measures
+  // Chromium's throttling, not a busy main thread: restart the clock whenever visibility changes.
+  document.addEventListener('visibilitychange', () => {
+    last = performance.now()
+  })
   setInterval(() => {
     const now = performance.now()
     const lateMs = Math.round(now - last - STALL_CHECK_INTERVAL_MS)
     last = now
-    if (lateMs < STALL_REPORT_MS) return
+    if (document.visibilityState === 'hidden' || lateMs < STALL_REPORT_MS) return
     const detail = activeStage ? `卡顿时所在步骤：${activeStage}` : '当前没有进行中的项目切换'
     send({
       switchId: activeSwitchId,

@@ -22,6 +22,7 @@ const grantSchema = z.object({
   dev: z.number(),
   ino: z.number(),
   grantedAt: z.number(),
+  planOnly: z.literal(true).optional(),
 })
 const fileSchema = z.object({ version: z.literal(1), grants: z.array(grantSchema).max(8) })
 type Grant = z.infer<typeof grantSchema>
@@ -46,7 +47,10 @@ export class OwnerSourceDirectories {
   private tail: Promise<unknown> = Promise.resolve()
   constructor(
     private readonly registry: string,
-    private readonly affairs: { location(id: string): Promise<string> },
+    private readonly affairs: {
+      location(id: string): Promise<string>
+      read?(id: string): Promise<import('../../shared/owner/affair').Affair>
+    },
     private readonly pick: () => Promise<string | undefined>,
     private readonly registered: (rootId: string) => Promise<{ path: string }> = async () => {
       throw Error('没有已登记的目录')
@@ -113,11 +117,37 @@ export class OwnerSourceDirectories {
     return Promise.all(grants.map((g) => this.view(g)))
   }
 
-  async list(id: string) {
-    await this.affairs.location(id)
+  /** Metadata for validating the board's selection. Never used to authorize a read. */
+  async selections(id: string) {
     return this.views(await this.load(id))
   }
-
+  private async effective(id: string, grants: Grant[]) {
+    if (!grants.some((g) => g.planOnly)) return grants
+    const a = await this.affairs.read?.(id)
+    return grants.filter(
+      (g) =>
+        !g.planOnly ||
+        (a?.confirmed &&
+          !a.directory?.error &&
+          a.research?.plan?.folders?.some((f) => f.key === folderKey(g.id))),
+    )
+  }
+  async list(id: string) {
+    await this.affairs.location(id)
+    return this.views(await this.effective(id, await this.load(id)))
+  }
+  private async retained(id: string) {
+    const grants = await this.load(id)
+    if (!grants.some((g) => g.planOnly)) return grants
+    const a = await this.affairs.read?.(id)
+    const keys = new Set(
+      [
+        ...(a?.research?.plan?.folders ?? []),
+        ...(a?.directory?.deskRevision?.changes.board?.folders ?? []),
+      ].map((f) => f.key),
+    )
+    return grants.filter((g) => !g.planOnly || keys.has(folderKey(g.id)))
+  }
   /**
    * Step 1 of a grant: choose a directory (system picker, or one registered in Owner settings)
    * and describe its exact scope. Nothing is readable until `confirm` with the returned token.
@@ -125,9 +155,7 @@ export class OwnerSourceDirectories {
   prepare(id: string, rootId?: string): Promise<OwnerSourceCandidate | null> {
     return this.serial(async () => {
       const affairPath = await this.affairs.location(id)
-      const grants = await this.load(id)
-      if (grants.length >= MAX_SOURCE_GRANTS)
-        throw Error('每件事务最多授权 ' + MAX_SOURCE_GRANTS + ' 个参考目录')
+      const grants = await this.retained(id)
       const picked = rootId ? (await this.registered(rootId)).path : await this.pick()
       if (!picked) return null
       const path = await realpath(picked)
@@ -137,6 +165,8 @@ export class OwnerSourceDirectories {
       if (path === affairPath || affairPath.startsWith(path + sep))
         throw Error('不能把包含本事务目录的位置设为参考目录')
       const existing = grants.find((g) => g.dev === stat.dev && g.ino === stat.ino)
+      if (!existing && grants.length >= MAX_SOURCE_GRANTS)
+        throw Error('每件事务最多授权 8 个参考目录')
       const { files, truncated } = await countFiles(path)
       const token = randomUUID()
       const label = basename(path) || path
@@ -155,7 +185,7 @@ export class OwnerSourceDirectories {
   }
 
   /** Step 2: the user confirmed the exact scope shown for this token. */
-  confirm(id: string, token: string) {
+  confirm(id: string, token: string, planOnly = false) {
     return this.serial(async () => {
       await this.affairs.location(id)
       const c = this.candidates.get(token)
@@ -164,8 +194,15 @@ export class OwnerSourceDirectories {
       const stat = await lstat(c.path)
       if (!stat.isDirectory() || stat.dev !== c.dev || stat.ino !== c.ino)
         throw Error('目录在确认前已被移动或替换，请重新选择')
-      const grants = await this.load(id)
-      if (grants.some((g) => g.dev === c.dev && g.ino === c.ino)) return this.views(grants)
+      const grants = await this.retained(id)
+      const existing = grants.find((g) => g.dev === c.dev && g.ino === c.ino)
+      if (existing) {
+        if (!planOnly && existing.planOnly) {
+          delete existing.planOnly
+          await this.store(id, grants)
+        }
+        return this.views(grants)
+      }
       if (grants.length >= MAX_SOURCE_GRANTS)
         throw Error('每件事务最多授权 ' + MAX_SOURCE_GRANTS + ' 个参考目录')
       const grant = {
@@ -175,6 +212,7 @@ export class OwnerSourceDirectories {
         dev: c.dev,
         ino: c.ino,
         grantedAt: Date.now(),
+        planOnly: planOnly ? (true as const) : undefined,
       }
       const next = [...grants, grant]
       await this.store(id, next)
@@ -221,7 +259,7 @@ export class OwnerSourceDirectories {
   private async resolve(id: string, grantId: string, relative: string) {
     await this.affairs.location(id)
     const rel = ownerSourceRelative.parse(relative)
-    const grant = (await this.load(id)).find((g) => g.id === grantId)
+    const grant = (await this.effective(id, await this.load(id))).find((g) => g.id === grantId)
     if (!grant) throw Error('该目录未授权给本事务，或已撤销')
     await this.check(grant)
     const target = rel ? join(grant.path, ...rel.split('/')) : grant.path

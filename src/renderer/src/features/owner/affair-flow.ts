@@ -11,9 +11,9 @@ import { planSources, sourceLabel, workerLabel, workersOf } from './research-mod
 /** Every action says whether it takes effect now, is Owner's adjustment, or needs the user. */
 export type ActTier = 'now' | 'owner' | 'confirm'
 export const ACT_TIER: Record<ActTier, { icon: string; label: string; hint: string }> = {
-  now: { icon: '⚡', label: '立即生效', hint: '只控制执行，不改约定' },
-  owner: { icon: '↻', label: 'Bot 调整', hint: 'Bot 在约定范围内改流程，会告诉你' },
-  confirm: { icon: '✓', label: '需你确认', hint: '涉及约定或授权，只有你能定' },
+  now: { icon: '⚡', label: '立即生效', hint: '只控制执行，不改方案' },
+  owner: { icon: '↻', label: 'Bot 调整', hint: 'Bot 在方案范围内改流程，会告诉你' },
+  confirm: { icon: '✓', label: '需你确认', hint: '涉及方案或授权，只有你能定' },
 }
 
 /**
@@ -67,11 +67,11 @@ export function flowSteps(a: Affair, steps: AffairStep[]): (AffairStep & { plann
   const sources = planSources(r.plan).map((k) => sourceLabel(r.plan, k, r.files))
   const planned: AffairStep & { planned: boolean } = {
     key: 'planned-read',
-    title: '按约定取证：' + sources.join('、'),
+    title: '按方案取证：' + sources.join('、'),
     who: '执行',
     kind: '检索取证',
     runtime: '确认后选择',
-    why: '确认约定后，Bot 按来源拆成具体委托并派出',
+    why: '确认方案后，Bot 按来源拆成具体委托并派出',
     sees: ['事务配置.md', '调度.md · 本步'],
     can: sources.map((s) => '只读 · ' + s),
     done: '交回带出处的结果，由 Bot 核对',
@@ -98,7 +98,7 @@ export function focusStep(steps: AffairStep[], pendingKeys: string[] = []) {
 
 export type LogKind = 'agree' | 'wait' | 'fail' | 'flow'
 export const LOG_KIND_LABEL: Record<LogKind, string> = {
-  agree: '约定',
+  agree: '方案',
   wait: '等你',
   fail: '失败',
   flow: '流程',
@@ -106,7 +106,7 @@ export const LOG_KIND_LABEL: Record<LogKind, string> = {
 /** Coarse class of a work-log line, for the record filters. */
 export function logKind(line: string): LogKind {
   if (/失败|出错|中断|未找到|无回应|错误/.test(line)) return 'fail'
-  if (/约定|授权/.test(line)) return 'agree'
+  if (/约定|方案|授权/.test(line)) return 'agree'
   if (/等你|你允许|你拒绝|你决定|你选择|你让|跳过/.test(line)) return 'wait'
   return 'flow'
 }

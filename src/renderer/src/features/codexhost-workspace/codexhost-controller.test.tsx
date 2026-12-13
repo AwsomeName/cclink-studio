@@ -4,8 +4,10 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import type { AgentPanelViewModel } from '../../components/agent-panel/agent-panel-view'
-import type { RemoteWorkspaceRef } from '@shared/workspace-ref'
-import { CodexHostAgentPanel } from './CodexHostAgentPanel'
+import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
+import { useUIStore } from '../../stores/ui-store'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+import { CodexHostAgentPanel, CodexHostSessionsList } from './CodexHostAgentPanel'
 import { useCodexHostSessionStore } from './codexhost-session-store'
 
 let model: AgentPanelViewModel
@@ -149,6 +151,58 @@ it('routes the selected AI, machine consent, follow-up, stop and session switchi
   } finally {
     await act(async () => root.unmount())
     confirm.mockRestore()
+    Reflect.deleteProperty(window, 'cclinkStudio')
+    vi.unstubAllGlobals()
+  }
+})
+
+it('returns to the chat when a session or a new session is picked from the list', async () => {
+  vi.stubGlobal('React', React)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const ref: RemoteWorkspaceRef = {
+    kind: 'remote',
+    transport: 'codexhost',
+    endpointId: 'mac-list',
+    workspaceId: '/list',
+    path: '/list',
+  }
+  const key = workspaceRefKey(ref)!
+  const session = { id: 's-list', harness: 'codex', title: 'earlier', updatedAt: 1 }
+  const ok = (value: unknown) => ({ success: true, value })
+  Object.defineProperty(window, 'cclinkStudio', {
+    configurable: true,
+    value: {
+      codexHostWorkspace: {
+        listSessions: vi.fn(async () =>
+          ok({ machineName: 'Mac', chatEnabled: true, link: 'online', sessions: [session] }),
+        ),
+        readSession: vi.fn(async () => ok({ session, turns: [], interactions: [] })),
+      },
+    },
+  })
+  const workspace = useWorkspaceStore.getState()
+  const ui = useUIStore.getState()
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const selected = () => useCodexHostSessionStore.getState().workspaces[key]?.selectedSessionId
+  try {
+    useWorkspaceStore.setState({ activeWorkspaceRef: ref })
+    await act(async () => root.render(<CodexHostSessionsList />))
+    expect(selected()).toBe('s-list')
+    const [create, existing] = host.querySelectorAll('button')
+    for (const [button, expected] of [
+      [create, null],
+      [existing, 's-list'],
+    ] as const) {
+      useUIStore.setState({ agentContentMode: 'list' })
+      await act(async () => button!.click())
+      expect(selected()).toBe(expected)
+      expect(useUIStore.getState().agentContentMode).toBe('chat')
+    }
+  } finally {
+    await act(async () => root.unmount())
+    useWorkspaceStore.setState(workspace, true)
+    useUIStore.setState(ui, true)
     Reflect.deleteProperty(window, 'cclinkStudio')
     vi.unstubAllGlobals()
   }

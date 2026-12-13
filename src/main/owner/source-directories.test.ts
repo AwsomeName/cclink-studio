@@ -2,6 +2,7 @@ import { mkdtemp, mkdir, realpath, rename, rm, symlink, writeFile } from 'node:f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { Affair } from '../../shared/owner/affair'
 import { createHash } from 'node:crypto'
 import { OwnerSourceDirectories, findSourceFiles, readSourceExcerpt } from './source-directories'
 
@@ -45,6 +46,30 @@ describe('OwnerSourceDirectories', () => {
     )
     expect(await service.list(B)).toEqual([])
     await expect(service.read(B, grant.id, 'README.md')).rejects.toThrow(/未授权/)
+  })
+
+  it('keeps a picked plan folder unreadable until adoption and revokes reads when removed', async () => {
+    const record = {
+      confirmed: false,
+      research: { plan: { folders: [] as { key: string; label: string }[] } },
+    }
+    const selected = new OwnerSourceDirectories(
+      join(dir, 'registry'),
+      {
+        location: async () => join(dir, 'affairs', A),
+        read: async () => record as Affair,
+      },
+      async () => source,
+    )
+    const candidate = await selected.prepare(A)
+    const [grant] = await selected.confirm(A, candidate!.token, true)
+    record.research.plan.folders = [{ key: 'folder:' + grant.id, label: grant.label }]
+    expect(await selected.list(A)).toEqual([])
+    await expect(selected.read(A, grant.id, 'README.md')).rejects.toThrow(/未授权/)
+    record.confirmed = true
+    expect((await selected.read(A, grant.id, 'README.md')).content).toContain('验证笔记')
+    record.research.plan.folders = []
+    await expect(selected.read(A, grant.id, 'README.md')).rejects.toThrow(/未授权/)
   })
 
   it('returns null on cancel and deduplicates the same directory', async () => {
