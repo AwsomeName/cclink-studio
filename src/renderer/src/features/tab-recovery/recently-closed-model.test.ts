@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   appendClosedBatch,
+  captureClosedTabEntry,
   describeClosedEntries,
   normalizeRecentlyClosedSection,
   removeClosedEntries,
@@ -28,6 +29,23 @@ function batch(id: string, count: number): ClosedTabBatch {
 }
 
 describe('recently closed model', () => {
+  it('round-trips project settings and skips ordinary settings', () => {
+    const tab = {
+      id: 'settings',
+      type: 'settings' as const,
+      title: '项目设置',
+      icon: '⚙',
+      workspaceRef: { kind: 'local' as const, path: '/ws' },
+    }
+    expect(captureClosedTabEntry(tab, 1, undefined)).toBeNull()
+    const captured = captureClosedTabEntry({ ...tab, settingsSection: 'workspace' }, 1, undefined)!
+    const stored = serializeRecentlyClosed([{ ...batch('settings', 0), entries: [captured] }])
+    expect(normalizeRecentlyClosedSection(stored)[0].entries[0]).toMatchObject({
+      tabType: 'settings',
+      snapshot: { settingsSection: 'workspace' },
+    })
+  })
+
   it('keeps the newest batches within both limits', () => {
     let batches: ClosedTabBatch[] = []
     for (let index = 0; index < MAX_CLOSED_BATCHES + 5; index++) {

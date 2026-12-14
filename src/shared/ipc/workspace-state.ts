@@ -1,3 +1,4 @@
+import type { WorkspaceBriefSnapshot, WorkspaceBrief, SaveBrief } from '../workspace-brief'
 import type {
   CreateWorkspace,
   SaveWorkspaceSettings,
@@ -59,6 +60,7 @@ export interface WorkspaceStateSetSectionOptions {
 }
 
 export const workspaceStateIpcEvents = {
+  briefChanged: 'workspaceState:briefChanged',
   flushRequest: 'workspaceState:flushRequest',
   flushAcknowledged: 'workspaceState:flushAcknowledged',
 } as const
@@ -115,6 +117,10 @@ export function parseWorkspaceStateFlushAcknowledgement(
 }
 
 export interface WorkspaceStateDiagnostics {
+  brief?: Pick<WorkspaceBriefSnapshot, 'status' | 'gitMode' | 'revision'> & {
+    watchGeneration: number
+    errorCode: string | null
+  }
   userDataPath: string
   stateFilePath: string
   backupFilePath: string
@@ -244,6 +250,11 @@ export interface ConnectCompanySpaceInput {
 }
 
 export interface WorkspaceStateApiContract {
+  generateBrief: (path: string, requestId: string) => Promise<WorkspaceBrief>
+  cancelBrief: (requestId: string) => Promise<void>
+  onBriefChanged: (callback: (path: string) => void) => () => void
+  getBrief: (workspacePath: string) => Promise<WorkspaceBriefSnapshot>
+  saveBrief: (input: SaveBrief) => Promise<WorkspaceBriefSnapshot>
   getSettings: (workspacePath: string) => Promise<WorkspaceSettingsSnapshot>
   saveSettings: (input: SaveWorkspaceSettings) => Promise<WorkspaceSettingsSnapshot>
   createWorkspace: (input: CreateWorkspace) => Promise<WorkspaceSettingsSnapshot>
@@ -287,6 +298,10 @@ export interface WorkspaceStateApiContract {
 }
 
 export const workspaceStateIpc = {
+  generateBrief: defineIpcCall<[string, string], WorkspaceBrief>('workspaceState:generateBrief'),
+  cancelBrief: defineIpcCall<[string], void>('workspaceState:cancelBrief'),
+  getBrief: defineIpcCall<[string], WorkspaceBriefSnapshot>('workspaceState:getBrief'),
+  saveBrief: defineIpcCall<[SaveBrief], WorkspaceBriefSnapshot>('workspaceState:saveBrief'),
   getSettings: defineIpcCall<[string], WorkspaceSettingsSnapshot>('workspaceState:getSettings'),
   saveSettings: defineIpcCall<[SaveWorkspaceSettings], WorkspaceSettingsSnapshot>(
     'workspaceState:saveSettings',

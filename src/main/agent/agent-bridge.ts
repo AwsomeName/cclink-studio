@@ -714,6 +714,7 @@ export class AgentBridge {
     prompt: string
     workspacePath?: string
     timeoutMs?: number
+    signal?: AbortSignal
   }): Promise<string> {
     if (this.configurationChangePending) {
       throw new Error('Agent 配置正在切换，请稍后重试')
@@ -721,8 +722,10 @@ export class AgentBridge {
     const conversationId = `internal-${input.purpose}-${randomUUID()}`
     const runId = `run-${randomUUID()}`
     const timeoutMs = Math.min(Math.max(input.timeoutMs ?? 180_000, 10_000), 300_000)
+    input.signal?.throwIfAborted()
     this.rendererSuppressedConversationIds.add(conversationId)
 
+    let cancel: (() => void) | undefined
     let timer: ReturnType<typeof setTimeout> | null = null
     let unsubscribe: () => void = () => undefined
     try {
@@ -752,6 +755,11 @@ export class AgentBridge {
             finish(() => reject(new Error(this.extractErrorMessage(event.data))))
           }
         })
+        cancel = () => {
+          void this.abort(conversationId, runId).catch(() => undefined)
+          finish(() => reject(new Error('已取消提炼')))
+        }
+        input.signal?.addEventListener('abort', cancel, { once: true })
         timer = setTimeout(() => {
           void this.abort(conversationId, runId).catch(() => undefined)
           finish(() => reject(new Error('Agent 生成超时，请稍后重试')))
@@ -774,6 +782,7 @@ export class AgentBridge {
       return text
     } finally {
       if (timer) clearTimeout(timer)
+      if (cancel) input.signal?.removeEventListener('abort', cancel)
       unsubscribe()
       await this.closeConversation(conversationId).catch(() => undefined)
       this.rendererSuppressedConversationIds.delete(conversationId)

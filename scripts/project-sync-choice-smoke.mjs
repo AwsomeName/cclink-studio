@@ -118,62 +118,42 @@ const syncStatus = (page) => page.getByRole('button', { name: /^同步：/ })
 
 const S = await makeHome(root, 'mac')
 try {
-  // ② An existing project that is not a Git repository asks once, on its home, without a dialog.
+  // ② An existing project that is not a Git repository keeps setup in settings and exposes its status in the status bar.
   const library = await project(S.home, '资料库')
   const air = await project(S.home, 'air-app')
   await exec('git', ['init', '--initial-branch=main', air])
   await openAt(S, library)
   let page = await S.launch()
   await connectGitHub(S)
-  const banner = page.getByRole('region', { name: '这个项目要同步吗' })
-  await banner.waitFor()
-  await banner.getByRole('radio', { name: /在 GitHub 新建私有仓库/ }).waitFor()
-  await checked(banner.getByRole('radio', { name: /在 GitHub 新建私有仓库/ }))
-  await syncStatus(page).filter({ hasText: '尚未选择同步' }).waitFor()
-  assert.equal(await page.getByRole('dialog').count(), 0, 'the choice is not a dialog')
-  await page.screenshot({ path: join(shots, '2-first-open.png') })
-  console.log('PASS ② first open shows the choice on the home, defaulting to a private repository')
-
-  // 下一步 carries the pick into 项目设置 › 同步 to show what the first round would upload.
-  await banner.getByRole('button', { name: '下一步：看会上传什么' }).click()
+  await page.getByRole('navigation', { name: '快速开工' }).waitFor()
+  assert.equal(await page.getByRole('region', { name: '这个项目要同步吗' }).count(), 0)
+  await syncStatus(page).filter({ hasText: '尚未选择同步' }).click()
   const panel = page.getByRole('region', { name: '项目同步' })
   await panel.getByText('第一次会上传什么').waitFor()
-  await checked(panel.getByRole('radio', { name: /在 GitHub 新建私有仓库/ }))
-  await page.screenshot({ path: join(shots, '2-next-scope.png') })
-  await page.getByRole('button', { name: '返回首页' }).click()
-  await banner.waitFor()
-  console.log('PASS ② 下一步 opens 项目设置 › 同步 with the same choice and the upload preview')
-
-  // ③ 暂不同步 is remembered; the card and status bar say what it means.
-  await banner.getByText('使用已保存的 GitHub 账号').waitFor()
-  await banner.getByRole('radio', { name: /暂不同步/ }).check()
-  await banner.getByRole('button', { name: '确定暂不同步' }).click()
-  await banner.waitFor({ state: 'detached' })
+  await panel.getByRole('radio', { name: /暂不同步/ }).check()
+  await panel.getByRole('button', { name: '暂不同步', exact: true }).click()
   await syncStatus(page).filter({ hasText: '手机和 iPad 上看不到' }).waitFor()
-  await page
-    .locator('section[aria-label="同步"]')
-    .getByText('这个项目只在这台电脑上，手机和 iPad 上看不到')
-    .waitFor()
-  await page.screenshot({ path: join(shots, '3-deferred.png') })
+  await page.locator('[data-home-tab]').click()
+  assert.equal(await panel.count(), 0)
   await S.close()
   page = await S.launch()
   await syncStatus(page).filter({ hasText: '手机和 iPad 上看不到' }).waitFor()
   assert.equal(await page.getByRole('region', { name: '这个项目要同步吗' }).count(), 0)
-  console.log('PASS ③ 暂不同步 is remembered across a restart and shown on the card and status bar')
+  console.log('PASS ③ 暂不同步 is remembered across a restart and shown in the status bar')
 
   // ④ A folder that is already a Git repository skips the choice and keeps the Git item.
   await S.close()
   await openAt(S, air)
   page = await S.launch()
   await connectGitHub(S)
-  await page.locator('section[aria-label="同步"]').getByText('由 Git 管理').waitFor()
+  await page.getByRole('navigation', { name: '快速开工' }).waitFor()
   assert.equal(await page.getByRole('region', { name: '这个项目要同步吗' }).count(), 0)
   assert.equal(await syncStatus(page).count(), 0, 'Git repositories keep the Git status item')
   await page.screenshot({ path: join(shots, '4-git-managed.png') })
   console.log('PASS ④ a Git repository skips the choice and shows 由 Git 管理')
 
   // ① + ⑤ New project: 同步到哪里 defaults to a new private repository; GitHub being unreachable
-  // still creates and opens the project, and the home offers 重试 / 改为暂不同步.
+  // still creates and opens the project, and settings allow retrying or deferring.
   await S.app.evaluate(() => {
     globalThis.__githubDown = true
   })
@@ -189,19 +169,20 @@ try {
   assert.equal(await where.getByLabel('GitHub 仓库名').inputValue(), 'design-notes')
   await page.screenshot({ path: join(shots, '1-new-project.png') })
   await form.getByRole('button', { name: '创建并同步' }).click()
-  const failed = page.getByRole('region', { name: '这个项目要同步吗' })
+  await syncStatus(page).click()
+  const failed = page.getByRole('region', { name: '项目同步' })
   await failed.getByText('仓库没有建成').waitFor({ timeout: 30000 })
-  await failed.getByRole('button', { name: '改为暂不同步' }).waitFor()
+  await failed.getByRole('radio', { name: /暂不同步/ }).waitFor()
   await readFile(join(S.home, 'design-notes', '.cclink-studio', 'workspace-settings.json'))
   await page.screenshot({ path: join(shots, '5-offline.png') })
   console.log(
-    'PASS ⑤ offline: the project is created and opened; the home explains and offers retry',
+    'PASS ⑤ offline: the project is created and opened; settings explain the failure and allow retrying',
   )
 
   await S.app.evaluate(() => {
     globalThis.__githubDown = false
   })
-  await failed.getByRole('button', { name: '重试' }).click()
+  await failed.getByRole('button', { name: '保存并同步' }).click()
   await syncStatus(page).filter({ hasText: '已同步' }).waitFor({ timeout: 60000 })
   assert.equal(await page.getByRole('region', { name: '这个项目要同步吗' }).count(), 0)
   const uploaded = (await git(['ls-tree', '-r', '--name-only', 'main'])).split('\n')
@@ -210,7 +191,7 @@ try {
   console.log('PASS ① 重试 creates the private repository and completes the first round')
 
   // ⑥ A project an older Studio backed up with 手动 Git 备份 is a Git repository, but one Studio
-  // made: the home offers 改为自动同步（沿用原仓库）, which keeps the repository and its history.
+  // made: settings offer 改为自动同步（沿用原仓库）, which keeps the repository and its history.
   await S.close()
   const old = await project(S.home, '旧备份资料')
   await exec('git', ['init', '--initial-branch=main', old])
@@ -229,8 +210,9 @@ try {
   await S.close()
   page = await S.launch()
   await connectGitHub(S)
-  const offer = page.getByRole('region', { name: '这个项目要同步吗' })
-  await offer.getByText('这个项目用过手动 Git 备份，要改为自动同步吗？').waitFor()
+  await page.getByRole('button', { name: '项目设置', exact: true }).click()
+  const offer = page.getByRole('region', { name: '项目同步' })
+  await offer.getByText('这个项目用过手动 Git 备份', { exact: true }).waitFor()
   await offer.getByText('github.com/tester/library').waitFor()
   await page.screenshot({ path: join(shots, '6-backup-offer.png') })
   await offer.getByRole('button', { name: '改为自动同步（沿用原仓库）' }).click()

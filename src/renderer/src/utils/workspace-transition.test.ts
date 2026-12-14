@@ -22,6 +22,8 @@ import {
 } from './workspace-transition'
 import { registerMarkdownViewStateFlusher } from '../features/markdown/markdown-view-state-lifecycle'
 
+import { briefDrafts, setBriefDraft } from '../features/workspace-open/workspace-brief-draft'
+
 function snapshot(
   workspaceKey: string | null,
   sections: Record<string, unknown>,
@@ -114,6 +116,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  briefDrafts.clear()
   vi.useRealTimers()
   vi.unstubAllGlobals()
   setWorkspaceStatePath(null)
@@ -144,6 +147,26 @@ describe('workspace-transition', () => {
     const transition = await prepareWorkspaceRuntimeTransition(localWorkspaceRef('/workspace/b'))
     await applyWorkspaceRuntimeTransition(transition)
     expect(getWorkspaceStateKey()).toBe('/workspace/b')
+  })
+
+  it('keeps a brief edited after preparation when the user cancels the switch', async () => {
+    const root = '/workspace/a'
+    const transition = await prepareWorkspaceRuntimeTransition(localWorkspaceRef('/workspace/b'))
+    setBriefDraft(root, {
+      value: { version: 1, summary: 'late edit', facts: [] },
+      expectedGitMode: 'non-git',
+      revision: null,
+      tracked: false,
+      dirty: true,
+    })
+    window.confirm = vi.fn(() => false)
+    await expect(applyWorkspaceRuntimeTransition(transition)).rejects.toThrow('已取消切换')
+    expect(getWorkspaceStateKey()).toBe(root)
+    expect(briefDrafts.get(root)?.value.summary).toBe('late edit')
+    expect(window.cclinkStudio.workspaceState.setActiveLocalWorkspace).toHaveBeenLastCalledWith(
+      root,
+      'selection',
+    )
   })
 
   it('checks edits made after preparation and restores activation when the final draft write fails', async () => {

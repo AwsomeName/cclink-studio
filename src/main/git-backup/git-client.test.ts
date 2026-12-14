@@ -71,7 +71,12 @@ describe('GitClient', () => {
     await client.stageAll(workspacePath)
     await client.commit(workspacePath, 'CCLink backup test')
     await client.setRemote(workspacePath, 'cclink-backup', remotePath)
-    await client.push(workspacePath, 'cclink-backup', await client.currentBranch(workspacePath))
+    const branch = await client.currentBranch(workspacePath)
+    const selected = await client.branchHead(workspacePath, branch)
+    await writeFile(join(workspacePath, 'README.md'), 'later change')
+    await client.stageAll(workspacePath)
+    await client.commit(workspacePath, 'later local revision')
+    await client.push(workspacePath, 'cclink-backup', branch, selected)
 
     const { stdout } = await execFileAsync('git', [
       '--git-dir',
@@ -80,5 +85,10 @@ describe('GitClient', () => {
       'refs/heads/main:README.md',
     ])
     expect(stdout).toBe('# backup\n')
+    expect(await client.knownRemoteBase(workspacePath, 'cclink-backup', branch)).toBe(selected)
+    const replacement = join(tempDir, 'empty.git')
+    await execFileAsync('git', ['init', '--bare', replacement])
+    await client.setRemote(workspacePath, 'cclink-backup', replacement)
+    expect(await client.knownRemoteBase(workspacePath, 'cclink-backup', branch)).toBeNull()
   })
 })
