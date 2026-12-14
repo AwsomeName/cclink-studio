@@ -1372,8 +1372,11 @@ async function main() {
           }
         })
       const assertEquivalentPanel = (local, remote, variant) => {
+        const remoteLandmarks = remote.landmarks.filter(
+          (name) => variant !== 'side' || name !== 'context',
+        )
         assert(
-          JSON.stringify(local.landmarks) === JSON.stringify(remote.landmarks),
+          JSON.stringify(local.landmarks) === JSON.stringify(remoteLandmarks),
           `${variant} local/remote landmark order differs`,
         )
         assert(

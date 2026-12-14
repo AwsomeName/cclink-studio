@@ -79,6 +79,7 @@ import {
   type AgentPanelPermissionModel,
   type AgentPanelTimelineItem,
 } from './agent-panel-view'
+import { localAgentStatus } from './local-agent-status'
 import { RemoteAgentController } from '../../features/cclink-remote/remote-agent-controller'
 import { CodexHostAgentPanel } from '../../features/codexhost-workspace/CodexHostAgentPanel'
 import { useTerminalConfirmationViewModels } from './terminal-confirmation-view-model'
@@ -787,15 +788,6 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
     switchConversation,
   ])
 
-  // 连接状态颜色
-  const statusText: Record<string, string> = {
-    disconnected: '未连接',
-    connecting: '连接中...',
-    connected: '已就绪',
-    streaming: '思考中...',
-    error: contextCompaction.status === 'failed' ? '压缩失败' : '运行失败',
-  }
-
   const riskLabel: Record<string, string> = {
     read: '只读',
     write: '写入',
@@ -1246,18 +1238,11 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
           },
           title: conversations[activeConversationId]?.title ?? 'Agent',
           runtimeLabel: `本地 · ${activeRole?.label ?? activeRoleRef?.roleId ?? '角色加载中'}`,
-          status: {
-            tone:
-              backendState === 'streaming'
-                ? 'working'
-                : backendState === 'connected'
-                  ? 'ready'
-                  : backendState === 'connecting'
-                    ? 'connecting'
-                    : 'unavailable',
-            label: statusText[backendState],
-            detail: `本地 Agent ${statusText[backendState]}`,
-          },
+          status: localAgentStatus(
+            backendState,
+            activeConversation?.lastRunTerminalReason,
+            contextCompaction.status === 'failed',
+          ),
           diagnostics: {
             state: 'enabled',
             label: '复制完整诊断日志',
@@ -1308,6 +1293,13 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
                   tone: 'error' as const,
                   title: '本地 Agent 运行失败',
                   detail: '可复制诊断日志检查本地 Runtime。',
+                  actions: [
+                    {
+                      id: 'copy-diagnostics',
+                      label: '复制诊断日志',
+                      onInvoke: handleCopyDiagnostics,
+                    },
+                  ],
                 },
               ]
             : []),

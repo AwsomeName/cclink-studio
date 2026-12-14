@@ -74,7 +74,7 @@ import {
 
 export type AgentPanelVariant = 'center' | 'side'
 export type AgentPanelRuntime = 'local' | 'remote'
-export type AgentPanelStatusTone = 'connecting' | 'ready' | 'working' | 'unavailable'
+export type AgentPanelStatusTone = 'idle' | 'connecting' | 'ready' | 'working' | 'unavailable'
 export type AgentPanelCapabilityState = 'enabled' | 'disabled' | 'hidden'
 
 export interface AgentPanelCapability {
@@ -439,11 +439,7 @@ export function AgentPanelView({ model }: { model: AgentPanelViewModel }): React
         {renderHeader ? (
           renderHeader(model.header)
         ) : (
-          <PanelHeader
-            key={model.timelineKey}
-            model={model.header}
-            detailsChips={compact ? model.contextChips : undefined}
-          />
+          <PanelHeader key={model.timelineKey} model={model.header} compact={compact} />
         )}
         {!compact && <ContextBar chips={model.contextChips} />}
         <NoticePermissionArea notices={model.notices} activities={[]} permissions={[]} />
@@ -469,12 +465,11 @@ export function AgentPanelView({ model }: { model: AgentPanelViewModel }): React
 
 export function PanelHeader({
   model,
-  detailsChips,
+  compact,
 }: {
   model: AgentPanelHeaderModel
-  detailsChips?: AgentContextChip[]
+  compact: boolean
 }): ReactElement {
-  const [expanded, setExpanded] = useState(false)
   const [editing, setEditing] = useState<string | null>(null)
   const diagnosticsDisabled = model.diagnostics.state !== 'enabled'
   const diagnosticsTitle = diagnosticsDisabled
@@ -506,7 +501,7 @@ export function PanelHeader({
       ) : null}
     </>
   )
-  if (detailsChips) {
+  if (compact) {
     const isEditing = Boolean(model.editTitle && editing === model.editTitle.id)
     const hasNote = Boolean(model.editTitle?.annotation)
     return (
@@ -557,26 +552,10 @@ export function PanelHeader({
             </div>
             <div className="agent-panel-header-actions">
               <OtherSessionUpdates />
-              <button
-                type="button"
-                className="agent-chat-info-toggle"
-                aria-label="会话信息"
-                aria-expanded={expanded}
-                title="会话信息与操作目标"
-                onClick={() => setExpanded(!expanded)}
-              >
-                <IconChevronDown size={13} />
-              </button>
+              {statusAndDiagnostics}
             </div>
           </div>
         )}
-        <div className="agent-chat-details" hidden={!expanded || isEditing}>
-          <div className="agent-chat-details-line">
-            <span>{model.runtimeLabel}</span>
-            {statusAndDiagnostics}
-          </div>
-          <ContextBar chips={detailsChips} />
-        </div>
       </header>
     )
   }

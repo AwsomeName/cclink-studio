@@ -40,7 +40,14 @@ try {
   const panel = page.locator('.agent-workspace')
   const top = page.locator('.app-topbar-agent-actions')
   const button = (name) =>
-    (['新建项目会话', '项目会话列表', '收起项目会话列表', '返回会话', '当前对话', '收起对话面板'].includes(name)
+    ([
+      '新建项目会话',
+      '项目会话列表',
+      '收起项目会话列表',
+      '返回会话',
+      '当前对话',
+      '收起对话面板',
+    ].includes(name)
       ? top
       : panel
     ).getByRole('button', {
@@ -236,26 +243,57 @@ try {
   assert.deepEqual(await button('项目会话列表').boundingBox(), quietSwitch)
   await page.screenshot({ path: join(evidence, 'topbar-chat.png') })
   assert.equal(await panel.locator('.agent-update-count:visible').count(), 3)
-  // The title and its pencil share one compact line; the annotation sits under it; updates + divider + chevron sit on the right.
-  const identity = await bounds('.agent-panel-header:visible')
-  const titleLine = await bounds('.conversation-edit-title:visible')
-  const note = await bounds('.agent-chat-note:visible')
-  const updatesBox = await bounds('.agent-other-updates:visible')
-  const vdivBox = await bounds('.agent-header-vdiv:visible')
-  const infoToggleBox = await bounds('.agent-chat-info-toggle:visible')
-  assert.ok(titleLine.height <= 30, 'title and pencil stay on one compact line')
-  assert.ok(note.y >= titleLine.y + titleLine.height - 1, 'annotation sits under the title')
-  assert.ok(note.y + note.height <= identity.y + identity.height, 'annotation stays in the header')
-  assert.ok(
-    updatesBox.y >= identity.y && updatesBox.y + updatesBox.height <= identity.y + identity.height,
-    'other-session updates sit inside the panel header',
+  assert.equal(
+    await panel.getByRole('button', { name: '会话信息', includeHidden: true }).count(),
+    0,
   )
-  assert.ok(
-    titleLine.x + titleLine.width <= updatesBox.x + 1 &&
-      updatesBox.x + updatesBox.width <= vdivBox.x + 1 &&
-      vdivBox.x + vdivBox.width <= infoToggleBox.x + 1,
-    'updates sit between title and chevron separated by a vertical divider',
-  )
+  const assertHeaderLayout = async () => {
+    // The title and its pencil share one compact line; the annotation sits under it; updates sit on the right.
+    const identity = await bounds('.agent-panel-header:visible')
+    const titleLine = await bounds('.conversation-edit-title:visible')
+    const note = await bounds('.agent-chat-note:visible')
+    const updatesBox = await bounds('.agent-other-updates:visible')
+    assert.equal(await panel.locator('.agent-chat-info-toggle, .agent-chat-details').count(), 0)
+    assert.ok(titleLine.height <= 30, 'title and pencil stay on one compact line')
+    assert.ok(note.y >= titleLine.y + titleLine.height - 1, 'annotation sits under the title')
+    assert.ok(
+      note.y + note.height <= identity.y + identity.height,
+      'annotation stays in the header',
+    )
+    // The annotation must keep clear of the divider below the header.
+    assert.ok(note.y + note.height + 4 <= identity.y + identity.height)
+    assert.notEqual(
+      await panel
+        .locator('.agent-panel-status-dot:visible')
+        .evaluate((dot) => getComputedStyle(dot).backgroundColor),
+      'rgba(0, 0, 0, 0)',
+      'the status dot stays visible',
+    )
+    const headerItems = [
+      titleLine,
+      updatesBox,
+      await bounds('.agent-header-vdiv:visible'),
+      await bounds('.agent-panel-status:visible'),
+      await bounds('[data-agent-action="diagnostics"]:visible'),
+    ]
+    let left = identity.x
+    for (const item of headerItems) {
+      assert.ok(item.x >= left && item.x + item.width <= identity.x + identity.width)
+      assert.ok(item.y >= identity.y && item.y + item.height <= identity.y + identity.height)
+      left = item.x + item.width
+    }
+  }
+  await assertHeaderLayout()
+  const narrowShell = await page.addStyleTag({
+    content: '.agent-side-shell { width: 220px !important; min-width: 220px !important; }',
+  })
+  try {
+    assert.ok((await bounds('.agent-panel-header:visible')).width <= 220)
+    await assertHeaderLayout()
+    await panel.screenshot({ path: join(evidence, 'studio-chat-narrow.png') })
+  } finally {
+    await narrowShell.evaluate((style) => style.remove())
+  }
   const attach = await bounds('[data-agent-action="addContext"]:visible')
   const runtime = await bounds('[data-agent-action="runtime"]:visible')
   const permissions = await bounds('[data-agent-action="permissionMode"]:visible')
@@ -292,9 +330,6 @@ try {
   await page.locator('.agent-context-usage-menu').waitFor({ state: 'visible' })
   await page.keyboard.press('Escape')
   await page.locator('.agent-context-usage-menu').waitFor({ state: 'hidden' })
-  await panel.getByRole('button', { name: '会话信息' }).click()
-  await panel.getByRole('button', { name: '复制完整诊断日志' }).waitFor()
-  await panel.getByRole('button', { name: '会话信息' }).click()
   await panel.screenshot({ path: join(evidence, 'studio-chat.png') })
   const visibleRows = panel.locator('[data-conversation-id]:visible')
   for (const [id, label] of [

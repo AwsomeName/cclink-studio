@@ -123,7 +123,7 @@ describe('AgentPanelView product contract', () => {
   })
 
   it.each(['idle', 'messages', 'running', 'error', 'permission'] as const)(
-    'renders identical landmarks and action order for equivalent %s models',
+    'preserves shared landmark and action order for %s side panels',
     (scenario) => {
       const local = renderToStaticMarkup(<AgentPanelView model={model('local', scenario)} />)
       const remote = renderToStaticMarkup(<AgentPanelView model={model('remote', scenario)} />)
@@ -132,7 +132,7 @@ describe('AgentPanelView product contract', () => {
       const actions = (html: string): string[] =>
         [...html.matchAll(/data-agent-action="([^"]+)"/gu)].map((match) => match[1])
 
-      expect(landmarks(local)).toEqual([
+      expect(landmarks(remote)).toEqual([
         'header',
         'context',
         'notice-permission',
@@ -140,7 +140,7 @@ describe('AgentPanelView product contract', () => {
         'composer',
         'action-bar',
       ])
-      expect(landmarks(remote)).toEqual(landmarks(local))
+      expect(landmarks(local)).toEqual(landmarks(remote).filter((name) => name !== 'context'))
       expect(actions(remote)).toEqual([
         'diagnostics',
         'addContext',
@@ -278,11 +278,17 @@ describe('AgentPanelView product contract', () => {
     expect(compactHtml).toContain('agent-chat-usage-button critical')
     expect(compactHtml).toContain('>建议压缩<')
     expect(compactHtml.match(/data-agent-action="contextUsage"/gu)).toHaveLength(1)
+    expect(compactHtml).not.toContain('data-agent-landmark="context"')
+    expect(compactHtml).toContain('data-agent-action="diagnostics"')
+    expect(compactHtml).not.toContain('会话信息')
+    expect(compactHtml).toContain('agent-panel-status')
     expect(compactHtml).toContain('agent-panel-header-main has-note')
     expect(compactHtml).toContain('agent-chat-edit-icon')
     expect(compactHtml).toContain('class="agent-chat-note"')
 
     const centerHtml = renderToStaticMarkup(<AgentPanelView model={centerLocal} />)
+    expect(centerHtml).toContain('data-agent-landmark="context"')
+    expect(centerHtml).toContain('data-agent-action="diagnostics"')
     expect(centerHtml).not.toContain('agent-input-top-slot')
     expect(centerHtml).toContain('agent-resource-bar-label')
     expect(centerHtml).toContain('agent-skill-strip-label')

@@ -1296,12 +1296,7 @@ async function main() {
       'copied Markdown diagnostic omitted the blocking reason',
     )
 
-    const copyAll = page.locator('[data-agent-action="diagnostics"]')
-    if (!(await copyAll.isVisible())) {
-      await page.getByRole('button', { name: '会话信息', exact: true }).click()
-    }
-    await copyAll.waitFor({ timeout: 10_000 })
-    await copyAll.click()
+    await page.locator('[data-agent-action="diagnostics"]:visible').click()
     let agentDiagnostic = ''
     const copyDeadline = Date.now() + 10_000
     while (Date.now() < copyDeadline) {
