@@ -141,7 +141,30 @@ export const workspaceStateValueSchema = boundedJsonValueSchema(5 * 1024 * 1024,
 export const workspaceStateConversationValueSchema = boundedJsonValueSchema(
   32 * 1024 * 1024,
   'Agent 会话状态',
-)
+).superRefine((value, context) => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return
+  const conversations = (value as { conversations?: unknown }).conversations
+  if (conversations === undefined) return
+  if (!conversations || typeof conversations !== 'object' || Array.isArray(conversations)) {
+    context.addIssue({ code: 'custom', message: 'Agent 会话状态 conversations 必须是对象' })
+    return
+  }
+  for (const entry of Object.values(conversations)) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+    const order = (entry as { messageOrder?: unknown }).messageOrder
+    if (order === undefined) continue
+    if (
+      !Array.isArray(order) ||
+      order.some((id) => typeof id !== 'string' || id.length > 1_024 || id.includes('\0'))
+    ) {
+      context.addIssue({
+        code: 'custom',
+        message: 'Agent 会话 messageOrder 必须是消息 ID 数组',
+      })
+      return
+    }
+  }
+})
 
 /** The one-time 同步 choice of an ordinary project on this computer: only 暂不同步 is recorded. */
 const projectSyncChoiceValueSchema = z

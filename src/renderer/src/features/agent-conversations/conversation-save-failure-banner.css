@@ -1,0 +1,31 @@
+.conversation-save-failure {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 12px;
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--error-foreground, #f48771);
+  border-bottom: 1px solid var(--border-color);
+}
+
+.conversation-save-failure span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.conversation-save-failure button {
+  flex-shrink: 0;
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 3px;
+  padding: 3px 8px;
+  cursor: pointer;
+}
+
+.conversation-save-failure button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}

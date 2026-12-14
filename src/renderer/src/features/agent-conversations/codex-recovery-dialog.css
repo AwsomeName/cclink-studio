@@ -1,0 +1,91 @@
+.codex-recovery-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.35);
+}
+.codex-recovery-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(520px, calc(100vw - 32px));
+  max-height: min(560px, calc(100vh - 48px));
+  padding: 16px 18px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 1.6;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.35);
+}
+.codex-recovery-dialog h3 {
+  margin: 0 0 4px;
+  font-size: 15px;
+}
+.codex-recovery-dialog p {
+  margin: 4px 0;
+}
+.codex-recovery-dialog ul {
+  flex: 1;
+  min-height: 0;
+  margin: 8px 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+.codex-recovery-dialog li,
+.codex-recovery-dialog label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  column-gap: 8px;
+  align-items: center;
+}
+.codex-recovery-dialog li {
+  grid-template-columns: minmax(0, 1fr);
+  padding: 6px 0;
+  border-top: 1px solid var(--border-color);
+}
+.codex-recovery-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.codex-recovery-meta,
+.codex-recovery-dialog small {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.codex-recovery-dialog label small {
+  grid-column: 2 / -1;
+}
+.codex-recovery-dialog .codex-recovery-failed small,
+.codex-recovery-dialog [role='alert'] {
+  color: var(--error, #d64545);
+}
+.codex-recovery-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+.codex-recovery-actions button {
+  padding: 3px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+}
+.codex-recovery-actions button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.codex-recovery-actions .codex-recovery-primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}

@@ -10,14 +10,21 @@ import {
   isWorkspaceStateRestoring,
   persistWorkspaceSection,
   persistWorkspaceSectionNow,
+  setConversationSaveBatchLimitsForTests,
   setWorkspaceStateOwnerKey,
   setWorkspaceStatePath,
   setWorkspaceStateRef,
   useWorkspacePersistenceStore,
+  WorkspaceStatePersistenceError,
 } from './workspace-state'
+import { AGENT_CONVERSATION_SNAPSHOT_SCHEMA_VERSION } from '@shared/agent-conversation-persistence'
+import { createAgentConversationState } from '../features/agent-conversations/conversation-state'
+import { buildAgentConversationWorkspaceSnapshot } from '../features/agent-conversations/conversation-workspace-state'
+import { utf8ByteLength } from '../features/agent-conversations/conversation-save-batches'
 
 afterEach(() => {
-  useWorkspacePersistenceStore.setState({ sections: {} })
+  setConversationSaveBatchLimitsForTests(undefined)
+  useWorkspacePersistenceStore.setState({ ownerKey: null, sections: {} })
   vi.unstubAllGlobals()
   setWorkspaceStatePath(null)
   setWorkspaceStateOwnerKey(null)
@@ -349,5 +356,193 @@ describe('workspace-state utils', () => {
       '可序列化 JSON',
     )
     expect(setSection).not.toHaveBeenCalled()
+  })
+
+  describe('agentConversations 分批与合并', () => {
+    function snapshotForIds(ids: string[], includeIds?: string[]) {
+      const conversations = Object.fromEntries(
+        ids.map((id, idx) => {
+          const base = createAgentConversationState(id)
+          return [
+            id,
+            {
+              ...base,
+              title: `会话 ${id}`,
+              createdAt: 1_000 + idx,
+              updatedAt: 2_000 + idx,
+              messages: [
+                {
+                  id: `msg-${id}`,
+                  role: 'user' as const,
+                  rawText: `正文-${id}-${'字'.repeat(80)}`,
+                  content: [{ type: 'text' as const, text: `正文-${id}-${'字'.repeat(80)}` }],
+                  timestamp: 3_000 + idx,
+                },
+              ],
+            },
+          ]
+        }),
+      )
+      return buildAgentConversationWorkspaceSnapshot(
+        {
+          conversations,
+          conversationOrder: ids,
+          activeConversationId: ids[0] ?? '',
+        },
+        null,
+        includeIds ? { includeConversationIds: new Set(includeIds) } : undefined,
+      )
+    }
+
+    it('多批写入中间某批失败时继续写后续批，并抛出带 failedConversationIds 的错误', async () => {
+      const snapshot = snapshotForIds(['c1', 'c2', 'c3'])
+      const singleConvBytes = utf8ByteLength(
+        JSON.stringify({
+          schemaVersion: AGENT_CONVERSATION_SNAPSHOT_SCHEMA_VERSION,
+          conversations: { c1: snapshot.conversations.c1 },
+          conversationOrder: snapshot.conversationOrder,
+          activeConversationId: snapshot.activeConversationId,
+        }),
+      )
+      setConversationSaveBatchLimitsForTests({ maxBytes: singleConvBytes + 20 })
+
+      const setSection = vi
+        .fn()
+        .mockResolvedValueOnce({ success: true })
+        .mockResolvedValueOnce({
+          success: false,
+          errorCode: 'agent_conversations_too_large',
+          error: '单批超限',
+        })
+        .mockResolvedValueOnce({ success: true })
+      vi.stubGlobal('window', { cclinkStudio: { workspaceState: { setSection } } })
+
+      let caught: unknown
+      try {
+        await persistWorkspaceSectionNow('agentConversations', snapshot, '/workspace/a')
+      } catch (error) {
+        caught = error
+      }
+
+      expect(setSection).toHaveBeenCalledTimes(3)
+      expect(caught).toBeInstanceOf(WorkspaceStatePersistenceError)
+      expect(caught).toMatchObject({
+        code: 'agent_conversations_too_large',
+        message: '单批超限',
+        failedConversationIds: ['c2'],
+      })
+    })
+
+    it('mutation 仅附在目标会话所在首轮批次，且该批失败时中止后续批次', async () => {
+      const snapshot = snapshotForIds(['c1', 'c2', 'c3'])
+      const singleConvBytes = utf8ByteLength(
+        JSON.stringify({
+          schemaVersion: AGENT_CONVERSATION_SNAPSHOT_SCHEMA_VERSION,
+          conversations: { c1: snapshot.conversations.c1 },
+          conversationOrder: snapshot.conversationOrder,
+          activeConversationId: snapshot.activeConversationId,
+        }),
+      )
+      setConversationSaveBatchLimitsForTests({ maxBytes: singleConvBytes + 20 })
+
+      const setSection = vi
+        .fn()
+        .mockResolvedValueOnce({ success: true })
+        .mockResolvedValueOnce({ success: false, error: '清空失败' })
+        .mockResolvedValueOnce({ success: true })
+      vi.stubGlobal('window', { cclinkStudio: { workspaceState: { setSection } } })
+
+      let caught: unknown
+      try {
+        await persistWorkspaceSectionNow('agentConversations', snapshot, '/workspace/a', null, {
+          conversationHistoryMutation: { type: 'clear-messages', conversationId: 'c2' },
+        })
+      } catch (error) {
+        caught = error
+      }
+
+      expect(setSection).toHaveBeenCalledTimes(2)
+      expect(setSection.mock.calls[0]?.[4]).toBeUndefined()
+      expect(setSection.mock.calls[1]?.[4]).toEqual({
+        conversationHistoryMutation: { type: 'clear-messages', conversationId: 'c2' },
+      })
+      expect(caught).toBeInstanceOf(WorkspaceStatePersistenceError)
+      const persistenceError = caught as WorkspaceStatePersistenceError
+      expect(persistenceError.failedConversationIds).toEqual(['c2', 'c3'])
+    })
+
+    it('delete-conversation 放在第一批且第一批失败时中止后续批次', async () => {
+      const snapshot = snapshotForIds(['c2', 'c3'])
+      const singleConvBytes = utf8ByteLength(
+        JSON.stringify({
+          schemaVersion: AGENT_CONVERSATION_SNAPSHOT_SCHEMA_VERSION,
+          conversations: { c2: snapshot.conversations.c2 },
+          conversationOrder: snapshot.conversationOrder,
+          activeConversationId: snapshot.activeConversationId,
+        }),
+      )
+      setConversationSaveBatchLimitsForTests({ maxBytes: singleConvBytes + 20 })
+
+      const setSection = vi.fn().mockResolvedValueOnce({ success: false, error: '删除被拒绝' })
+      vi.stubGlobal('window', { cclinkStudio: { workspaceState: { setSection } } })
+
+      await expect(
+        persistWorkspaceSectionNow('agentConversations', snapshot, '/workspace/a', null, {
+          conversationHistoryMutation: { type: 'delete-conversation', conversationId: 'c1' },
+        }),
+      ).rejects.toThrow('删除被拒绝')
+
+      expect(setSection).toHaveBeenCalledTimes(1)
+      expect(setSection.mock.calls[0]?.[4]).toEqual({
+        conversationHistoryMutation: { type: 'delete-conversation', conversationId: 'c1' },
+      })
+    })
+
+    it('待写队列合并部分会话快照时保留双方会话，且不把已从顺序移除的会话带回来', async () => {
+      const completions: Array<(value: { success: boolean }) => void> = []
+      const setSection = vi.fn(
+        (
+          _workspaceKey: string | null | undefined,
+          _section: string,
+          _value: ReturnType<typeof snapshotForIds>,
+          _ownerKey?: string | null,
+          _options?: unknown,
+        ) =>
+          new Promise<{ success: boolean }>((resolve) => {
+            completions.push(resolve)
+          }),
+      )
+      vi.stubGlobal('window', { cclinkStudio: { workspaceState: { setSection } } })
+
+      const inFlight = persistWorkspaceSectionNow(
+        'agentConversations',
+        snapshotForIds(['c1'], ['c1']),
+        '/workspace/a',
+      )
+      const pendingFirst = persistWorkspaceSectionNow(
+        'agentConversations',
+        snapshotForIds(['deleted', 'c1', 'c2'], ['deleted', 'c1']),
+        '/workspace/a',
+      )
+      const pendingSecond = persistWorkspaceSectionNow(
+        'agentConversations',
+        snapshotForIds(['c1', 'c2'], ['c2']),
+        '/workspace/a',
+      )
+
+      await vi.waitFor(() => expect(setSection).toHaveBeenCalledTimes(1))
+      completions[0]!({ success: true })
+      await inFlight
+
+      await vi.waitFor(() => expect(setSection).toHaveBeenCalledTimes(2))
+      const mergedPayload = setSection.mock.calls[1]?.[2]
+      expect(mergedPayload).toBeDefined()
+      expect(Object.keys(mergedPayload!.conversations).sort()).toEqual(['c1', 'c2'])
+      expect(mergedPayload!.conversations.deleted).toBeUndefined()
+      expect(mergedPayload!.conversationOrder).toEqual(['c1', 'c2'])
+
+      completions[1]!({ success: true })
+      await Promise.all([pendingFirst, pendingSecond])
+    })
   })
 })

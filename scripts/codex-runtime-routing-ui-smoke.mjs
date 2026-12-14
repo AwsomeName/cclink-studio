@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promis
 import { tmpdir, homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron as electron } from 'playwright-core'
+import { findProjectConversation, saveStoredConversation } from './stored-conversations.mjs'
 
 // Uses the user's installed Codex and its existing file login. Only fixture files
 // and isolated Studio userData are changed; model calls consume the Codex account.
@@ -85,12 +86,15 @@ try {
     const path = join(stateDir, name)
     const state = JSON.parse(await readFile(path, 'utf8'))
     const snapshot = state.snapshot?.sections?.agentConversations
-    const conversation = snapshot?.conversations?.[snapshot.activeConversationId]
-    if (!conversation) continue
+    const stored =
+      snapshot?.activeConversationId &&
+      (await findProjectConversation(stateDir, snapshot.activeConversationId))
+    if (!stored) continue
+    const { conversation } = stored
     assert.equal(conversation.runtimeBinding.kind, 'codex')
     conversation.runtimeBinding = { kind: 'acp', implementationId: 'codex-acp' }
     seededId = conversation.id ?? snapshot.activeConversationId
-    await writeFile(path, JSON.stringify(state))
+    await saveStoredConversation(stored)
     seeded = true
   }
   assert(seeded, 'Isolated legacy ACP fixture was persisted')

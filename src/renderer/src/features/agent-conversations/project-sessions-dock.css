@@ -191,6 +191,9 @@
     padding-inline: 3px;
   }
 }
+.dock-filters .dock-recover {
+  margin-left: auto;
+}
 
 @container (max-width: 175px) {
   .project-sessions-dock .dock-heading {

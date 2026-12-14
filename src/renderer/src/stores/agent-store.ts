@@ -48,8 +48,8 @@ import { workspaceRefKey } from '@shared/workspace-ref'
 import {
   getWorkspaceStateOwnerKey,
   isWorkspaceStateRestoring,
-  persistWorkspaceSection,
   persistWorkspaceSectionNow,
+  WorkspaceStatePersistenceError,
 } from '../utils/workspace-state'
 import {
   createAgentConversationState,
@@ -70,6 +70,7 @@ import {
   mergeWorkspaceConversationSnapshot,
   normalizeConversationSnapshot,
   rememberWorkspaceActiveConversation,
+  type AgentConversationCollection,
 } from '../features/agent-conversations/conversation-workspace-state'
 import { createConversationRuntimeForWorkspace } from '../features/agent-conversations/view-model'
 import { useSettingsStore } from './settings-store'
@@ -527,48 +528,320 @@ let lastObservedState: AgentState | null = null
 const deferredSaveWorkspaceKeys = new Set<string | null>()
 let deferredSaveTimer: ReturnType<typeof setTimeout> | null = null
 
+interface AcknowledgedWorkspaceBucket {
+  conversations: Map<string, AgentConversationState>
+  conversationOrder: string[] | null
+  activeConversationId: string | null | undefined
+}
+
+interface InFlightBucketSave {
+  conversations: AgentConversationCollection['conversations']
+  conversationOrder: string[]
+  activeConversationId: string
+  promise: Promise<void>
+}
+
+export interface ConversationSaveBucketStatus {
+  failedConversationIds: string[]
+  savingCount: number
+}
+
+const acknowledgedByBucket = new Map<string, AcknowledgedWorkspaceBucket>()
+const inFlightConversationSaves = new Set<Promise<void>>()
+const inFlightByBucket = new Map<string, InFlightBucketSave>()
+const failedByBucket = new Map<string, Set<string>>()
+const savingCountByBucket = new Map<string, number>()
+
+export const useConversationSaveStatusStore = create<{
+  buckets: Record<string, ConversationSaveBucketStatus>
+}>(() => ({ buckets: {} }))
+
+export function conversationSaveBucketKey(
+  workspaceKey: string | null,
+  ownerKey: string | null = getWorkspaceStateOwnerKey(),
+): string {
+  return JSON.stringify([ownerKey, workspaceKey])
+}
+
+function parseConversationSaveBucketKey(bucketKey: string): {
+  ownerKey: string | null
+  workspaceKey: string | null
+} {
+  const [ownerKey, workspaceKey] = JSON.parse(bucketKey) as [string | null, string | null]
+  return { ownerKey, workspaceKey }
+}
+
+function stringArraysEqual(
+  left: readonly string[] | null | undefined,
+  right: readonly string[],
+): boolean {
+  if (!left || left.length !== right.length) return false
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) return false
+  }
+  return true
+}
+
+function getOrCreateAcknowledgedBucket(bucketKey: string): AcknowledgedWorkspaceBucket {
+  let bucket = acknowledgedByBucket.get(bucketKey)
+  if (!bucket) {
+    bucket = {
+      conversations: new Map(),
+      conversationOrder: null,
+      activeConversationId: undefined,
+    }
+    acknowledgedByBucket.set(bucketKey, bucket)
+  }
+  return bucket
+}
+
+function syncConversationSaveBucketStatus(bucketKey: string): void {
+  const failed = failedByBucket.get(bucketKey)
+  const failedConversationIds = failed ? Array.from(failed) : []
+  const current = useConversationSaveStatusStore.getState().buckets[bucketKey]
+  if (failedConversationIds.length === 0) {
+    failedByBucket.delete(bucketKey)
+    if (!current) return
+    useConversationSaveStatusStore.setState((state) => {
+      if (!state.buckets[bucketKey]) return state
+      const next = { ...state.buckets }
+      delete next[bucketKey]
+      return { buckets: next }
+    })
+    return
+  }
+  const savingCount = savingCountByBucket.get(bucketKey) ?? 0
+  if (
+    current &&
+    current.savingCount === savingCount &&
+    stringArraysEqual(current.failedConversationIds, failedConversationIds)
+  ) {
+    return
+  }
+  useConversationSaveStatusStore.setState((state) => ({
+    buckets: {
+      ...state.buckets,
+      [bucketKey]: { failedConversationIds, savingCount },
+    },
+  }))
+}
+
+function reconcileFailedBucket(bucketKey: string, workspaceKey: string | null): void {
+  const failed = failedByBucket.get(bucketKey)
+  if (!failed || failed.size === 0) {
+    syncConversationSaveBucketStatus(bucketKey)
+    return
+  }
+  const liveConversations = useAgentStore.getState().conversations
+  const ack = acknowledgedByBucket.get(bucketKey)
+  for (const id of [...failed]) {
+    const live = liveConversations[id]
+    if (
+      !live ||
+      conversationWorkspaceKey(live) !== workspaceKey ||
+      ack?.conversations.get(id) === live
+    ) {
+      failed.delete(id)
+    }
+  }
+  syncConversationSaveBucketStatus(bucketKey)
+}
+
+function clearAllConversationPersistenceTracking(): void {
+  acknowledgedByBucket.clear()
+  inFlightByBucket.clear()
+  failedByBucket.clear()
+  savingCountByBucket.clear()
+  if (Object.keys(useConversationSaveStatusStore.getState().buckets).length > 0) {
+    useConversationSaveStatusStore.setState({ buckets: {} })
+  }
+}
+
+function persistConversationCollectionNow(
+  collection: AgentConversationCollection,
+  workspaceKey: string | null,
+  options?: WorkspaceStateSetSectionOptions,
+  behavior?: { skipInitialSeed?: boolean; forceSend?: boolean },
+): Promise<void> {
+  if (isWorkspaceStateRestoring()) return Promise.resolve()
+  if (typeof window === 'undefined' || !window.cclinkStudio?.workspaceState) {
+    return Promise.resolve()
+  }
+
+  const ownerKey = getWorkspaceStateOwnerKey()
+  const bucketKey = conversationSaveBucketKey(workspaceKey, ownerKey)
+  const ack = acknowledgedByBucket.get(bucketKey)
+
+  const workspaceConversationOrder = collection.conversationOrder.filter((id) => {
+    const conversation = collection.conversations[id]
+    return Boolean(conversation && conversationWorkspaceKey(conversation) === workspaceKey)
+  })
+
+  if (behavior?.skipInitialSeed && !ack && workspaceConversationOrder.length === 1) {
+    const onlyConversation = collection.conversations[workspaceConversationOrder[0]!]
+    if (onlyConversation && isInitialSeedConversation(onlyConversation)) {
+      return Promise.resolve()
+    }
+  }
+
+  const changedIds = new Set<string>()
+  const attemptedRefs = new Map<string, AgentConversationState>()
+  for (const id of workspaceConversationOrder) {
+    const conversation = collection.conversations[id]
+    if (!conversation) continue
+    if (ack?.conversations.get(id) !== conversation) {
+      changedIds.add(id)
+      attemptedRefs.set(id, conversation)
+    }
+  }
+
+  const snapshotStartedAt = performance.now()
+  const payload = buildAgentConversationWorkspaceSnapshot(collection, workspaceKey, {
+    includeConversationIds: changedIds,
+  })
+  recordRendererWork(
+    RENDERER_WORK_CONVERSATION_SNAPSHOT,
+    performance.now() - snapshotStartedAt,
+    Object.values(payload.conversations).reduce(
+      (sum, conversation) => sum + conversation.messages.length,
+      0,
+    ),
+  )
+  if (
+    workspaceConversationOrder.length > payload.conversationOrder.length &&
+    lastTrimmedConversationCountByWorkspace.get(workspaceKey ?? '__global__') !==
+      workspaceConversationOrder.length
+  ) {
+    lastTrimmedConversationCountByWorkspace.set(
+      workspaceKey ?? '__global__',
+      workspaceConversationOrder.length,
+    )
+    recordRendererDiagnosticLog('warn', [
+      '[ConversationPersistence] snapshot-trimmed',
+      {
+        workspaceKind: workspaceKey ? 'local' : 'global',
+        inMemoryConversationCount: workspaceConversationOrder.length,
+        persistedConversationCount: payload.conversationOrder.length,
+      },
+    ])
+  }
+
+  const orderUnchanged = Boolean(
+    ack && stringArraysEqual(ack.conversationOrder, payload.conversationOrder),
+  )
+  const activeUnchanged = Boolean(ack && ack.activeConversationId === payload.activeConversationId)
+
+  if (
+    !behavior?.forceSend &&
+    !options?.conversationHistoryMutation &&
+    options?.clearActiveConversationId === undefined &&
+    changedIds.size === 0 &&
+    orderUnchanged &&
+    activeUnchanged
+  ) {
+    reconcileFailedBucket(bucketKey, workspaceKey)
+    return Promise.resolve()
+  }
+
+  savingCountByBucket.set(bucketKey, (savingCountByBucket.get(bucketKey) ?? 0) + 1)
+  syncConversationSaveBucketStatus(bucketKey)
+
+  const writePromise = persistWorkspaceSectionNow(
+    'agentConversations',
+    payload,
+    workspaceKey,
+    ownerKey,
+    options,
+  )
+
+  const tracked = writePromise.then(
+    () => {
+      const targetAck = getOrCreateAcknowledgedBucket(bucketKey)
+      for (const [id, ref] of attemptedRefs) {
+        targetAck.conversations.set(id, ref)
+      }
+      const mutation = options?.conversationHistoryMutation
+      if (mutation?.type === 'delete-conversation') {
+        targetAck.conversations.delete(mutation.conversationId)
+      }
+      const keepIds = new Set(payload.conversationOrder)
+      for (const existingId of [...targetAck.conversations.keys()]) {
+        if (!keepIds.has(existingId)) {
+          targetAck.conversations.delete(existingId)
+        }
+      }
+      targetAck.conversationOrder = [...payload.conversationOrder]
+      targetAck.activeConversationId = payload.activeConversationId
+    },
+    (error: unknown) => {
+      const explicitFailedIds =
+        error instanceof WorkspaceStatePersistenceError ? error.failedConversationIds : []
+      if (explicitFailedIds.length > 0) {
+        const failedSet = new Set(explicitFailedIds)
+        const targetAck = getOrCreateAcknowledgedBucket(bucketKey)
+        for (const [id, ref] of attemptedRefs) {
+          if (!failedSet.has(id)) {
+            targetAck.conversations.set(id, ref)
+          }
+        }
+        let bucketFailed = failedByBucket.get(bucketKey)
+        if (!bucketFailed) {
+          bucketFailed = new Set()
+          failedByBucket.set(bucketKey, bucketFailed)
+        }
+        for (const id of explicitFailedIds) {
+          bucketFailed.add(id)
+        }
+      } else if (attemptedRefs.size > 0) {
+        let bucketFailed = failedByBucket.get(bucketKey)
+        if (!bucketFailed) {
+          bucketFailed = new Set()
+          failedByBucket.set(bucketKey, bucketFailed)
+        }
+        for (const id of attemptedRefs.keys()) {
+          bucketFailed.add(id)
+        }
+      }
+      throw error
+    },
+  )
+
+  const finalized = tracked.finally(() => {
+    inFlightConversationSaves.delete(finalized)
+    if (inFlightByBucket.get(bucketKey)?.promise === finalized) {
+      inFlightByBucket.delete(bucketKey)
+    }
+    const nextSaving = Math.max(0, (savingCountByBucket.get(bucketKey) ?? 1) - 1)
+    if (nextSaving === 0) savingCountByBucket.delete(bucketKey)
+    else savingCountByBucket.set(bucketKey, nextSaving)
+    reconcileFailedBucket(bucketKey, workspaceKey)
+  })
+
+  inFlightConversationSaves.add(finalized)
+  const currentStoreState = useAgentStore.getState()
+  if (
+    !options &&
+    collection.conversations === currentStoreState.conversations &&
+    collection.conversationOrder === currentStoreState.conversationOrder &&
+    collection.activeConversationId === currentStoreState.activeConversationId
+  ) {
+    inFlightByBucket.set(bucketKey, {
+      conversations: collection.conversations,
+      conversationOrder: collection.conversationOrder,
+      activeConversationId: collection.activeConversationId,
+      promise: finalized,
+    })
+  }
+
+  return finalized
+}
+
 function saveConversationWorkspace(state: AgentState, workspaceKey: string | null): void {
   try {
     if (pendingHistoryWrites.has(workspaceKey)) return
-    const snapshotStartedAt = performance.now()
-    const payload = buildAgentConversationWorkspaceSnapshot(state, workspaceKey)
-    recordRendererWork(
-      RENDERER_WORK_CONVERSATION_SNAPSHOT,
-      performance.now() - snapshotStartedAt,
-      Object.values(payload.conversations).reduce(
-        (sum, conversation) => sum + conversation.messages.length,
-        0,
-      ),
-    )
-    const workspaceConversationCount = state.conversationOrder.filter((id) => {
-      const conversation = state.conversations[id]
-      return conversation && conversationWorkspaceKey(conversation) === workspaceKey
-    }).length
-    if (
-      workspaceConversationCount > payload.conversationOrder.length &&
-      lastTrimmedConversationCountByWorkspace.get(workspaceKey ?? '__global__') !==
-        workspaceConversationCount
-    ) {
-      lastTrimmedConversationCountByWorkspace.set(
-        workspaceKey ?? '__global__',
-        workspaceConversationCount,
-      )
-      recordRendererDiagnosticLog('warn', [
-        '[ConversationPersistence] snapshot-trimmed',
-        {
-          workspaceKind: workspaceKey ? 'local' : 'global',
-          inMemoryConversationCount: workspaceConversationCount,
-          persistedConversationCount: payload.conversationOrder.length,
-        },
-      ])
-    }
-    if (
-      payload.conversationOrder.length === 1 &&
-      isInitialSeedConversation(payload.conversations[payload.conversationOrder[0]])
-    ) {
-      return
-    }
-    persistWorkspaceSection('agentConversations', payload, workspaceKey)
+    void persistConversationCollectionNow(state, workspaceKey, undefined, {
+      skipInitialSeed: true,
+    }).catch(() => {})
   } catch {
     // WorkspaceState 镜像失败不应影响当前会话状态。
   }
@@ -640,6 +913,7 @@ function cancelDeferredConversationSaves(): void {
 export function resetAgentConversationSaveThrottleForTests(): void {
   cancelDeferredConversationSaves()
   lastObservedState = null
+  clearAllConversationPersistenceTracking()
 }
 
 /**
@@ -684,12 +958,84 @@ export async function persistConversationWorkspaceByKey(
 ): Promise<void> {
   while (pendingHistoryWrites.has(workspaceKey)) await pendingHistoryWrites.get(workspaceKey)
   const state = useAgentStore.getState()
-  await persistWorkspaceSectionNow(
-    'agentConversations',
-    buildAgentConversationWorkspaceSnapshot(state, workspaceKey),
-    workspaceKey,
-    undefined,
-    options,
+  if (!options) {
+    const bucketKey = conversationSaveBucketKey(workspaceKey)
+    const inFlight = inFlightByBucket.get(bucketKey)
+    if (
+      inFlight &&
+      inFlight.conversations === state.conversations &&
+      inFlight.conversationOrder === state.conversationOrder &&
+      inFlight.activeConversationId === state.activeConversationId
+    ) {
+      return inFlight.promise
+    }
+  }
+  await persistConversationCollectionNow(state, workspaceKey, options)
+}
+
+/**
+ * Load conversations the main process changed on disk (recovery from Codex) into the store.
+ * Returns the ids left alone because they started running meanwhile.
+ */
+export async function reloadSavedConversations(
+  workspacePath: string,
+  ids: readonly string[],
+): Promise<string[]> {
+  const ownerKey = getWorkspaceStateOwnerKey()
+  const saved = (await window.cclinkStudio.workspaceState.get(workspacePath, ownerKey)).sections
+    .agentConversations as { conversations?: Record<string, unknown> } | undefined
+  const present = ids.filter((id) => saved?.conversations?.[id])
+  if (present.length === 0) return []
+  const loaded = normalizeConversationSnapshot(
+    { ...saved, conversationOrder: present },
+    { kind: 'local', path: workspacePath },
+  )
+  if (!loaded) return []
+  const skipped: string[] = []
+  useAgentStore.setState((state) => {
+    const conversations = { ...state.conversations }
+    const conversationOrder = [...state.conversationOrder]
+    for (const id of present) {
+      const live = state.conversations[id]
+      if (live?.loading || live?.activeRunId) {
+        skipped.push(id)
+        continue
+      }
+      const next = loaded.conversations[id]
+      if (!next) continue
+      // The draft being typed is newer than the one on disk.
+      conversations[id] = live ? { ...next, input: live.input } : next
+      if (!live) conversationOrder.push(id)
+    }
+    const active = conversations[state.activeConversationId]
+    return {
+      conversations,
+      conversationOrder,
+      ...(active && active !== state.conversations[state.activeConversationId]
+        ? mirrorActive(state, active)
+        : {}),
+    }
+  })
+  return skipped
+}
+
+export async function retryFailedConversationSaves(
+  workspaceKeys?: Iterable<string | null>,
+): Promise<void> {
+  const ownerKey = getWorkspaceStateOwnerKey()
+  const filterSet = workspaceKeys ? new Set(workspaceKeys) : null
+  const targets = new Set<string | null>()
+  for (const [bucketKey, status] of Object.entries(
+    useConversationSaveStatusStore.getState().buckets,
+  )) {
+    if (status.failedConversationIds.length === 0) continue
+    const parsed = parseConversationSaveBucketKey(bucketKey)
+    if (parsed.ownerKey !== ownerKey) continue
+    if (filterSet && !filterSet.has(parsed.workspaceKey)) continue
+    targets.add(parsed.workspaceKey)
+  }
+  await Promise.allSettled(
+    Array.from(targets).map((workspaceKey) => persistConversationWorkspaceByKey(workspaceKey)),
   )
 }
 
@@ -794,17 +1140,16 @@ async function changeConversationHistory(id: string, action: HistoryAction): Pro
           ? archivedConversation(current, now)
           : { ...current, archivedAt: null, updatedAt: now }
 
-    await persistWorkspaceSectionNow(
-      'agentConversations',
-      buildAgentConversationWorkspaceSnapshot({ ...before, conversations }, key),
-      key,
-      undefined,
+    const mutationOptions: WorkspaceStateSetSectionOptions | undefined =
       action === 'delete'
         ? { conversationHistoryMutation: { type: 'delete-conversation', conversationId: id } }
         : action === 'clear'
           ? { conversationHistoryMutation: { type: 'clear-messages', conversationId: id } }
-          : undefined,
-    )
+          : undefined
+
+    await persistConversationCollectionNow({ ...before, conversations }, key, mutationOptions, {
+      forceSend: true,
+    })
     saved = true
     useAgentStore.setState((state) => {
       const latest = checkHistoryAction(state, id, action)
@@ -812,10 +1157,13 @@ async function changeConversationHistory(id: string, action: HistoryAction): Pro
       if ((action === 'delete' || action === 'clear') && latest !== current)
         throw new Error('会话内容已更新，请重新确认操作')
       if (action === 'delete') return removeConversation(state, id)
-      if (action === 'clear') return updateConversation(state, id, () => conversations[id])
-      if (action === 'archive')
-        return removeConversation(state, id, archivedConversation(latest, now))
-      const restored = { ...latest, archivedAt: null, updatedAt: now }
+      if (action === 'clear') return updateConversation(state, id, () => conversations[id]!)
+      if (action === 'archive') {
+        const archived = latest === current ? conversations[id]! : archivedConversation(latest, now)
+        return removeConversation(state, id, archived)
+      }
+      const restored =
+        latest === current ? conversations[id]! : { ...latest, archivedAt: null, updatedAt: now }
       return {
         conversations: { ...state.conversations, [id]: restored },
         ...(state.activeConversationId === initial.activeConversationId
@@ -831,11 +1179,10 @@ async function changeConversationHistory(id: string, action: HistoryAction): Pro
     if (saved) {
       // Disk accepted the mutation, but a newer local edit or run vetoed it.
       // Restore the retained conversation before releasing the workspace write lock.
-      await persistWorkspaceSectionNow(
-        'agentConversations',
-        buildAgentConversationWorkspaceSnapshot(useAgentStore.getState(), key),
-        key,
-      )
+      acknowledgedByBucket.get(conversationSaveBucketKey(key))?.conversations.delete(id)
+      await persistConversationCollectionNow(useAgentStore.getState(), key, undefined, {
+        forceSend: true,
+      })
     }
     recordRendererDiagnosticLog('error', [
       '[ConversationPersistence] ' + action + '-failed',
@@ -848,12 +1195,7 @@ async function changeConversationHistory(id: string, action: HistoryAction): Pro
     release()
     // Replay edits made while saving and persist the actual selection/fallback.
     const latest = useAgentStore.getState()
-    if (saved || latest !== before)
-      persistWorkspaceSection(
-        'agentConversations',
-        buildAgentConversationWorkspaceSnapshot(latest, key),
-        key,
-      )
+    if (saved || latest !== before) saveConversationWorkspace(latest, key)
   }
 }
 
@@ -861,12 +1203,30 @@ async function changeConversationHistory(id: string, action: HistoryAction): Pro
 export async function flushAgentConversationWorkspaceState(): Promise<void> {
   if (isWorkspaceStateRestoring()) return
   cancelDeferredConversationSaves()
+  while (inFlightConversationSaves.size > 0) {
+    await Promise.allSettled([...inFlightConversationSaves])
+  }
   const state = useAgentStore.getState()
-  const workspaceKeys = new Set(
+  const ownerKey = getWorkspaceStateOwnerKey()
+  const workspaceKeys = new Set<string | null>(
     Object.values(state.conversations).map((conversation) =>
       conversationWorkspaceKey(conversation),
     ),
   )
+  for (const [bucketKey, ack] of acknowledgedByBucket.entries()) {
+    const parsed = parseConversationSaveBucketKey(bucketKey)
+    if (parsed.ownerKey === ownerKey && (ack.conversationOrder?.length ?? 0) > 0) {
+      workspaceKeys.add(parsed.workspaceKey)
+    }
+  }
+  for (const [bucketKey, status] of Object.entries(
+    useConversationSaveStatusStore.getState().buckets,
+  )) {
+    const parsed = parseConversationSaveBucketKey(bucketKey)
+    if (parsed.ownerKey === ownerKey && status.failedConversationIds.length > 0) {
+      workspaceKeys.add(parsed.workspaceKey)
+    }
+  }
   await Promise.all(
     Array.from(workspaceKeys).map((workspaceKey) =>
       persistConversationWorkspaceByKey(workspaceKey),
@@ -1044,11 +1404,10 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     })
     // Keep the source in memory and on disk until the destination acknowledges the transcript.
     if (isWorkspaceStateRestoring()) throw Error('项目会话历史正在恢复，请稍后重新打开 Bot')
-    await persistWorkspaceSectionNow(
-      'agentConversations',
-      buildAgentConversationWorkspaceSnapshot({ ...get(), ...projected(get()) }, path),
-      path,
-    )
+    acknowledgedByBucket.get(conversationSaveBucketKey(path))?.conversations.delete(id)
+    await persistConversationCollectionNow({ ...get(), ...projected(get()) }, path, undefined, {
+      forceSend: true,
+    })
     set(projected)
     await persistConversationWorkspaceByKey(oldKey, {
       conversationHistoryMutation: { type: 'delete-conversation', conversationId: id },
@@ -2216,7 +2575,16 @@ export const useAgentStore = create<AgentState>((set, get) => ({
 
   hydrateFromWorkspaceState: (value, options) => {
     const workspaceRef = options?.workspaceRef
-    let next = normalizeConversationSnapshot(value, workspaceRef)
+    const rawSnapshot =
+      value && typeof value === 'object'
+        ? (value as {
+            conversations?: Record<string, { sessionId?: unknown }>
+            conversationOrder?: unknown
+            activeConversationId?: unknown
+          })
+        : null
+    const parsed = normalizeConversationSnapshot(value, workspaceRef)
+    let next = parsed
     if (!next && workspaceRef) {
       const fresh = createConversation(undefined, {
         runtime: {
@@ -2238,10 +2606,62 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     }
     const active = next.conversations[next.activeConversationId]
     if (!active) return
-    rememberWorkspaceActiveConversation(
-      workspaceRef ? workspaceRefKey(workspaceRef) : conversationWorkspaceKey(active),
-      active.id,
-    )
+    const targetWorkspaceKey = workspaceRef
+      ? workspaceRefKey(workspaceRef)
+      : conversationWorkspaceKey(active)
+    rememberWorkspaceActiveConversation(targetWorkspaceKey, active.id)
+
+    if (rawSnapshot?.conversations && parsed) {
+      const ownerKey = getWorkspaceStateOwnerKey()
+      const hydratedIdsForTarget: string[] = []
+      const allIdsForTarget: string[] = []
+      for (const id of next.conversationOrder) {
+        const conversation = next.conversations[id]
+        if (!conversation) continue
+        const convWorkspaceKey = conversationWorkspaceKey(conversation)
+        if (convWorkspaceKey === targetWorkspaceKey) {
+          allIdsForTarget.push(id)
+        }
+        const rawConv = rawSnapshot.conversations[id]
+        if (
+          rawConv &&
+          Object.prototype.hasOwnProperty.call(rawSnapshot.conversations, id) &&
+          parsed.conversations[id] === conversation &&
+          !/^agent-default-[0-9a-f]{8}$/.test(id) &&
+          !conversation.loading &&
+          (rawConv.sessionId ?? null) === conversation.sessionId
+        ) {
+          const bucketKey = conversationSaveBucketKey(convWorkspaceKey, ownerKey)
+          getOrCreateAcknowledgedBucket(bucketKey).conversations.set(id, conversation)
+          if (convWorkspaceKey === targetWorkspaceKey) {
+            hydratedIdsForTarget.push(id)
+          }
+        }
+      }
+      if (
+        allIdsForTarget.length > 0 &&
+        hydratedIdsForTarget.length === allIdsForTarget.length &&
+        Array.isArray(rawSnapshot.conversationOrder)
+      ) {
+        const bucketKey = conversationSaveBucketKey(targetWorkspaceKey, ownerKey)
+        const targetAck = getOrCreateAcknowledgedBucket(bucketKey)
+        const rawOrder = rawSnapshot.conversationOrder.filter(
+          (item): item is string => typeof item === 'string',
+        )
+        if (stringArraysEqual(rawOrder, allIdsForTarget)) {
+          targetAck.conversationOrder = [...allIdsForTarget]
+        }
+        const rawActive =
+          typeof rawSnapshot.activeConversationId === 'string' ||
+          rawSnapshot.activeConversationId === null
+            ? rawSnapshot.activeConversationId
+            : undefined
+        if (rawActive !== undefined && rawActive === next.activeConversationId) {
+          targetAck.activeConversationId = rawActive
+        }
+      }
+    }
+
     set({
       ...next,
       ...mirrorActive(useAgentStore.getState(), active),
@@ -2250,5 +2670,14 @@ export const useAgentStore = create<AgentState>((set, get) => ({
 }))
 
 useAgentStore.subscribe((state) => {
+  if (
+    state.conversations === initialConversationState.conversations &&
+    state.conversationOrder === initialConversationState.conversationOrder
+  ) {
+    cancelDeferredConversationSaves()
+    lastObservedState = null
+    clearAllConversationPersistenceTracking()
+    return
+  }
   saveStoredConversations(state)
 })

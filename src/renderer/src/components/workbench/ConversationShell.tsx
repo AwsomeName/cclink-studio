@@ -1,5 +1,6 @@
 import type { HTMLAttributes, ReactNode } from 'react'
 import { IconRobot } from '../common/Icons'
+import { ConversationSaveFailureBanner } from '../../features/agent-conversations/conversation-save-failure-banner'
 
 export type ConversationShellBadgeKind =
   | 'idle'
@@ -44,6 +45,7 @@ export function ConversationShell({
 }: ConversationShellProps): React.ReactElement {
   return (
     <div className={`conversation-shell ${variant}`}>
+      <ConversationSaveFailureBanner />
       <div className="conversation-shell-header">
         <div className="conversation-shell-mark">
           <IconRobot size={18} />

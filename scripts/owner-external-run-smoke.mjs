@@ -3,22 +3,12 @@
 // process must show up in the renderer's conversation record, for each local runtime.
 //   pnpm exec electron-vite build --outDir .cache/diary-build && node scripts/owner-external-run-smoke.mjs
 // Needs a signed-in Codex and/or Claude Code; a runtime that is not ready is reported, not hidden.
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
 import { makeRoot, makeHome } from './diary-acceptance-lib.mjs'
+import { findCentralConversation } from './stored-conversations.mjs'
 
 const root = await makeRoot('.cclink-owner-external-run-')
 const s = await makeHome(root, 'p0')
 const results = []
-const find = (node, id) => {
-  if (!node || typeof node !== 'object') return null
-  if (node.id === id && Array.isArray(node.messages)) return node
-  for (const value of Object.values(node)) {
-    const hit = find(value, id)
-    if (hit) return hit
-  }
-  return null
-}
 const textOf = (m) =>
   (m.rawText ?? (m.content ?? []).map((b) => b.text ?? '').join('')).slice(0, 200)
 // The renderer persists conversation records through the workspace state service; reading the
@@ -26,8 +16,7 @@ const textOf = (m) =>
 async function persisted(id, runId, deadline = Date.now() + 180000) {
   let last = null
   while (Date.now() < deadline) {
-    const raw = await readFile(join(s.profile, 'workspace-state.json'), 'utf8').catch(() => '')
-    const c = raw ? find(JSON.parse(raw), id) : null
+    const c = (await findCentralConversation(s.profile, id))?.conversation
     if (c) {
       last = {
         title: c.title,
