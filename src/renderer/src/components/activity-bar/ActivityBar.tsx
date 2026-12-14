@@ -14,6 +14,7 @@ import {
 import {
   IconChevronDown,
   IconChevronRight,
+  IconHome,
   IconRefresh,
   IconPencil,
   IconClipboard,
@@ -96,7 +97,7 @@ const WORK_MODE_ICONS: Record<WorkTaskMode, React.ComponentType<{ size?: number 
   'board-check': ActivityProductionIcon,
 }
 
-function EntryMenu({
+export function EntryMenu({
   label,
   trigger,
   active,
@@ -162,7 +163,7 @@ function EntryMenu({
             if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
             const items = Array.from(
               e.currentTarget.querySelectorAll<HTMLElement>('button,summary'),
-            ).filter((el) => el.checkVisibility())
+            ).filter((el) => el.checkVisibility() && !el.matches(':disabled'))
             const i = items.indexOf(document.activeElement as HTMLElement)
             e.preventDefault()
             items[
@@ -287,7 +288,9 @@ export function ActivityBar(): React.ReactElement {
       !(workspaceType === 'diary' && item.id === 'scheduled-tasks'),
   )
   const pinned = pinnedTools.flatMap((id) => tools.filter((item) => item.id === id))
-  const moreTools = tools.filter((item) => !pinnedTools.includes(item.id))
+  const moreTools = tools.filter(
+    (item) => !pinnedTools.includes(item.id) && item.id !== 'browser' && item.id !== 'terminal',
+  )
   const hiddenWorkModes = useUIStore((s) => s.hiddenWorkModes)
   const allModes = orderedWorkModes(workspaceType)
   const visibleModes = allModes.filter((entry) => !hiddenWorkModes.includes(entry.panel))
@@ -379,16 +382,14 @@ export function ActivityBar(): React.ReactElement {
   return (
     <div className="activity-bar">
       <div className="activity-bar-main">
-        <div
-          className={`activity-grid ${workspaceType === 'diary' ? 'diary-grid' : ''}`}
-          role="group"
-          aria-label="项目功能"
-        >
+        <div className="activity-grid" role="group" aria-label="项目功能">
           {workspaceType === 'diary' ? (
             <>
+              {/* Product logic §3: 今天 is the default entry, then 主页 → 日记 and the rest. */}
               {(
                 [
                   ['今天', ActivityProjectsIcon],
+                  ['主页', IconHome],
                   ['日记', IconPencil],
                   ['计划', IconClipboard],
                   // 事务 reads My Space's 「项目进度与计划」 diary section.

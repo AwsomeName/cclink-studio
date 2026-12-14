@@ -1,3 +1,4 @@
+import { workbenchWindowIpc } from '../../shared/ipc/workbench-window'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -777,6 +778,21 @@ describe('IPC invoke contracts', () => {
         expect(statSync(resolve(process.cwd(), file)).isFile()).toBe(true)
       }
     }
+  })
+
+  it('validates focus requests and inventories the main preload as their only caller', () => {
+    const contract = workbenchWindowIpc.focusTabWindow
+    const input = { tabId: 'browser-1', workspaceKey: '/workspace/a' }
+    expect(contract.parseArgs([input])).toEqual([input])
+    for (const invalid of [
+      { tabId: '' },
+      { ...input, workspaceKey: 42 },
+      { ...input, windowId: 'main' },
+    ])
+      expect(() => contract.parseArgs([invalid])).toThrow()
+    expect(
+      ipcInvokeContractInventory.find((entry) => entry.channel === contract.channel)?.preloadFiles,
+    ).toEqual(['src/preload/index.ts'])
   })
 
   it('keeps a machine-enumerable invoke inventory with real handler and preload evidence', () => {

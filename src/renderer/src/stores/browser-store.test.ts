@@ -78,6 +78,27 @@ describe('useBrowserStore', () => {
     })
   })
 
+  describe('address being typed', () => {
+    it('同一页面重复上报网址时不冲掉正在输入的内容', () => {
+      const store = useBrowserStore.getState()
+      store.setUrlInput('browser', 'https://typing.example')
+      store.setUrl('browser', 'https://www.baidu.com')
+      expect(useBrowserStore.getState().tabs.browser.urlInput).toBe('https://typing.example')
+    })
+
+    it('页面真的跳到新网址、或网址已提交后，地址栏照常刷新', () => {
+      const store = useBrowserStore.getState()
+      store.setUrlInput('browser', 'https://typing.example')
+      store.setUrl('browser', 'https://moved.example/')
+      expect(useBrowserStore.getState().tabs.browser.urlInput).toBe('https://moved.example/')
+
+      store.setUrlInput('browser', 'https://redirects-back.example')
+      store.beginNavigation('browser', 'https://redirects-back.example')
+      store.setUrl('browser', 'https://moved.example/')
+      expect(useBrowserStore.getState().tabs.browser.urlInput).toBe('https://moved.example/')
+    })
+  })
+
   describe('address navigation feedback', () => {
     it('keeps the submitted address pending until the matching navigation completes', () => {
       useBrowserStore.getState().beginNavigation('browser', 'https://example.com')

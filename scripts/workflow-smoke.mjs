@@ -5,6 +5,7 @@ import { basename, join } from 'node:path'
 import { chromium } from 'playwright-core'
 import { createSmokeRuntime } from './smoke-runtime.mjs'
 import { createFromTabMenu } from './tab-create-menu.mjs'
+import { sidebarEntry } from './sidebar-entry-lib.mjs'
 
 const { logFile, rendererOrigin, runDir, runRestart } = createSmokeRuntime(import.meta.url)
 const keepRunning = process.argv.includes('--keep-running')
@@ -876,7 +877,14 @@ async function main() {
     await assertMarkdownEditorFocus(page, 'code block boundary Shift+Tab moved focus out')
 
     await page.keyboard.press(`${modifier}+Alt+C`)
-    await page.getByTitle('插入表格').click()
+    // 宽度不够时，表格按钮收在本页栏的 ••• 里。
+    const insertTable = page.getByTitle('插入表格')
+    if (!(await insertTable.isVisible()))
+      await page
+        .locator('.editor-page-bar')
+        .getByRole('button', { name: '更多格式与操作', exact: true })
+        .click()
+    await insertTable.click()
     const table = editor.locator('table').last()
     assert((await table.locator('tr').count()) === 3, 'table command did not insert three rows')
     await table.locator('th, td').first().locator('p').click()
@@ -1700,10 +1708,7 @@ async function main() {
     }
 
     await showProjectNavigation(page)
-    await page
-      .getByRole('group', { name: '工作模式', exact: true })
-      .getByRole('button', { name: '硬件生产', exact: true })
-      .click()
+    await (await sidebarEntry(page, '硬件生产')).click()
     const production = page.locator('[data-context-target="production"]').first()
     await production.waitFor({ timeout: 15_000 })
     await verifyMouseAndKeyboardMenu(production, 'production.scan', 'production.copy-status')

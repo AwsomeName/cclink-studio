@@ -67,6 +67,9 @@ async function main() {
     timeout: 20_000,
   })
 
+  // A fresh profile opens on the settings page.
+  const back = renderer.getByRole('button', { name: '返回工作台', exact: true })
+  await back.click({ timeout: 10_000 }).catch(() => undefined)
   await renderer.locator('.tab-create-plus-button').first().click()
   await renderer.getByRole('menuitem', { name: '网页', exact: true }).click()
   const activeTab = renderer.locator('.tab.active[data-workbench-tab-id]')

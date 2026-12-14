@@ -87,7 +87,9 @@ export function Toast(): React.ReactElement | null {
         {type === 'info' && 'ℹ️'}
         {type === 'warning' && '⚠️'}
       </span>
-      <span className="toast-message">{message}</span>
+      <span className="toast-message" title={message}>
+        {message}
+      </span>
       {actions.length > 0 && (
         <>
           {actions.map((action) => (

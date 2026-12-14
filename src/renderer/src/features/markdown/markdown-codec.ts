@@ -1045,7 +1045,7 @@ const blockRenderCache = new Map<string, string>()
 const BLOCK_RENDER_CACHE_LIMIT = 4000
 
 /** Compare rendered markup without discarding edits to whitespace (memoized on every edit). */
-function renderedBlockKey(text: string): string {
+export function renderedBlockKey(text: string): string {
   const cached = blockRenderCache.get(text)
   if (cached !== undefined) return cached
   const html = markdownStructureParser.render(text)

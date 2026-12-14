@@ -95,3 +95,14 @@ describe('preload API surface', () => {
     expect(ipcRenderer.invoke).toHaveBeenCalledWith('owner-directory:assign', affair, owner, 4)
   })
 })
+
+it('exposes focusTabWindow only through the main preload', async () => {
+  await import('./index')
+  await import('./auxiliary')
+  const main = exposeInMainWorld.mock.calls.find(([name]) => name === 'cclinkStudio')![1]
+  const auxiliary = exposeInMainWorld.mock.calls.find(([name]) => name === 'cclinkAuxiliary')![1]
+  expect(auxiliary).not.toHaveProperty('focusTabWindow')
+  const input = { tabId: 'b', workspaceKey: '/test' }
+  await main.workbenchWindow.focusTabWindow(input)
+  expect(ipcRenderer.invoke).toHaveBeenCalledWith('workbenchWindow:focusTabWindow', input)
+})

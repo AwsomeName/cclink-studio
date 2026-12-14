@@ -126,7 +126,7 @@ async function file(name) {
     if (await back.isVisible()) await back.click()
     if (await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').isVisible())
       await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').click()
-    await page.getByRole('button', { name: '文件', exact: true }).click()
+    await page.locator('.activity-bar').getByRole('button', { name: '文件', exact: true }).click()
   }
   await target.click()
 }

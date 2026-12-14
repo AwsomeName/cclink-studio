@@ -3,9 +3,7 @@ import { deskContainsProtected, deskPathAccess } from '../owner/owner-desk-files
 import { readWorkspaceSettings } from '../workspace/workspace-settings-files'
 import { PPTX_MAX_FILE_BYTES, presentationPreviewSchema } from '../../shared/ipc/fs-schema'
 import {
-  copyFile,
   cp,
-  link,
   lstat,
   mkdir,
   mkdtemp,
@@ -64,6 +62,7 @@ import {
   MarkdownDocumentService,
   markdownAssetDirectoryPath,
   legacyMarkdownAssetDirectoryPath,
+  publishNewFile,
 } from './markdown-document-service'
 import { editorMkdirSchema, editorMoveSchema } from '../../shared/ipc/editor-schema'
 import {
@@ -178,6 +177,7 @@ export class FileService {
   private readonly relocationJournal: FileRelocationJournal | null
   private readonly linkedDirectories: LinkedDirectoryGrants
   private readonly pendingLinkApprovals = new Set<string>()
+  private readonly textSaveQueues = new Map<string, Promise<void>>()
   private readonly kicad: KicadCli
 
   constructor(options: FileServiceOptions) {
@@ -1411,48 +1411,99 @@ export class FileService {
     force?: boolean
   }): Promise<FsSaveTextDocumentResult> {
     assertNotAltiumText(input.filePath)
-    const safe = await this.validatePath(input.filePath, 'write')
-    const diskPath = await this.authorizedWriteTarget(safe)
-    await mkdir(dirname(diskPath), { recursive: true })
-    await this.validatePath(safe, 'write')
+    const callerContext = this.accessContexts.getStore()
+    const initialSafe = await this.validatePath(input.filePath, 'write')
+    const initialDiskPath = await this.authorizedWriteTarget(initialSafe)
+    const queueKey = saveTargetQueueKey(initialDiskPath)
 
-    const current = await readTextDocumentIfExists(safe)
-    if (
-      !input.force &&
-      input.expectedHash !== undefined &&
-      (current?.hash ?? null) !== input.expectedHash
-    ) {
-      return { status: 'conflict', current }
-    }
-
-    // Task files (ADR 0035) start with YAML properties; the Markdown asset pipeline would put
-    // its metadata comment in front of them and create an asset manifest beside the task.
-    const prepared =
-      isMarkdownDocumentPath(safe) && !/\.(?:work|longterm)\.md$/i.test(safe)
-        ? await this.markdownDocuments.prepareSave(safe, input.content)
-        : null
-    const content = prepared?.content ?? input.content
-    const tempPath = join(dirname(diskPath), `.${basename(safe)}.${randomUUID()}.tmp`)
-    try {
-      await writeFile(tempPath, content, 'utf-8')
+    return this.enqueueTextSave(queueKey, callerContext, async () => {
+      const safe = await this.validatePath(input.filePath, 'write')
+      const diskPath = await this.authorizedWriteTarget(safe)
+      if (saveTargetQueueKey(diskPath) !== queueKey) {
+        throw new Error('LINK_CHANGED: 保存排队期间目标路径发生变化')
+      }
+      await mkdir(dirname(diskPath), { recursive: true })
       await this.validatePath(safe, 'write')
-      if ((await realpath(dirname(safe))) !== (await realpath(dirname(diskPath)))) {
-        throw new Error('LINK_CHANGED: 保存期间目录目标发生变化')
-      }
-      if (!input.force && input.expectedHash === null) {
-        const published = await publishNewFile(tempPath, diskPath)
-        await unlink(tempPath).catch(() => {})
-        if (!published) return { status: 'conflict', current: await readTextDocumentIfExists(safe) }
-      } else {
-        await rename(tempPath, diskPath)
-      }
-      if (prepared) await this.markdownDocuments.finalizeSave(prepared)
-    } catch (error) {
-      await unlink(tempPath).catch(() => {})
-      throw error
-    }
 
-    return { status: 'saved', snapshot: await this.readTextDocument(safe) }
+      const current = await readTextDocumentIfExists(safe)
+      if (
+        !input.force &&
+        input.expectedHash !== undefined &&
+        (current?.hash ?? null) !== input.expectedHash
+      ) {
+        return { status: 'conflict', current }
+      }
+
+      // Task files (ADR 0035) start with YAML properties; the Markdown asset pipeline would put
+      // its metadata comment in front of them and create an asset manifest beside the task.
+      const prepared =
+        isMarkdownDocumentPath(safe) && !/\.(?:work|longterm)\.md$/i.test(safe)
+          ? await this.markdownDocuments.prepareSave(safe, input.content)
+          : null
+      const content = prepared?.content ?? input.content
+      const tempPath = join(dirname(diskPath), `.${basename(safe)}.${randomUUID()}.tmp`)
+      try {
+        await writeFile(tempPath, content, 'utf-8')
+        await this.validatePath(safe, 'write')
+        if ((await realpath(dirname(safe))) !== (await realpath(dirname(diskPath)))) {
+          throw new Error('LINK_CHANGED: 保存期间目录目标发生变化')
+        }
+        if (!input.force && input.expectedHash !== undefined) {
+          // 操作系统没有原子的“比较后替换”重命名原语，最后一次读盘与 rename 之间仍存在极短竞争窗口。
+          // prepareSave 已整理的资源目录保留不动：别的程序可能同时往里放了图片，下次保存会复用它。
+          const latest = await readTextDocumentIfExists(safe)
+          if (latest?.hash !== current?.hash) {
+            await unlink(tempPath).catch(() => {})
+            return { status: 'conflict', current: latest }
+          }
+        }
+        if (!input.force && input.expectedHash === null) {
+          const published = await publishNewFile(tempPath, diskPath)
+          await unlink(tempPath).catch(() => {})
+          if (!published) {
+            return { status: 'conflict', current: await readTextDocumentIfExists(safe) }
+          }
+        } else {
+          await rename(tempPath, diskPath)
+        }
+        if (prepared) await this.markdownDocuments.finalizeSave(prepared)
+      } catch (error) {
+        await unlink(tempPath).catch(() => {})
+        throw error
+      }
+
+      return { status: 'saved', snapshot: await this.readTextDocument(safe) }
+    })
+  }
+
+  private enqueueTextSave<T>(
+    queueKey: string,
+    callerContext: FileAccessContext | undefined,
+    operation: () => Promise<T>,
+  ): Promise<T> {
+    const previous = this.textSaveQueues.get(queueKey) ?? Promise.resolve()
+    let releaseGate!: () => void
+    const gate = new Promise<void>((resolveGate) => {
+      releaseGate = resolveGate
+    })
+    this.textSaveQueues.set(queueKey, gate)
+
+    const runWithCallerContext = (): Promise<T> =>
+      callerContext !== undefined
+        ? this.accessContexts.run(callerContext, operation)
+        : this.accessContexts.exit(operation)
+
+    return (async () => {
+      await previous
+      try {
+        return await runWithCallerContext()
+      } finally {
+        if (this.textSaveQueues.get(queueKey) === gate) {
+          this.textSaveQueues.delete(queueKey)
+        }
+        releaseGate()
+      }
+    })()
   }
 
   async importDocumentAsset(
@@ -1996,27 +2047,17 @@ async function readTextDocumentIfExists(filePath: string): Promise<FsTextDocumen
   }
 }
 
-/** Publish `tempPath` as `diskPath` without ever replacing a file; false when one is there. */
-async function publishNewFile(tempPath: string, diskPath: string): Promise<boolean> {
-  try {
-    try {
-      await link(tempPath, diskPath)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw error
-      // Some volumes (exFAT, network shares) have no hard links.
-      await copyFile(tempPath, diskPath, fsConstants.COPYFILE_EXCL)
-    }
-    return true
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false
-    throw error
-  }
-}
-
 function assertNotAltiumText(filePath: string): void {
   if (isAltiumFileExtension(extname(filePath))) {
     throw new Error('ALTIUM_READ_ONLY: Altium 文件仅支持只读预览，不能通过文本编辑器读取或保存')
   }
+}
+
+function saveTargetQueueKey(diskPath: string): string {
+  const normalized = resolve(diskPath).normalize('NFC')
+  return process.platform === 'darwin' || process.platform === 'win32'
+    ? normalized.toLowerCase()
+    : normalized
 }
 
 function textDocumentSnapshot(

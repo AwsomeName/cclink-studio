@@ -2,7 +2,7 @@ import { isMarkdownPath } from '../../utils/content-presentation'
 import { ContentPresentationBar } from './ContentPresentationBar'
 import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react'
 import { useAgentStore, useBrowserStore, useTabStore, useWorkspaceStore } from '../../stores'
-import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
+import { showTabMenu as handleShowTabMenu } from '../../features/open-pages/show-tab-menu'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { CompanySidebar } from '../../features/company-workspace/CompanySidebar'
 import { AndroidToolbar } from './AndroidToolbar'
@@ -111,7 +111,6 @@ export function Workbench({
   const activateTab = useTabStore((s) => s.activateTab)
   const reorderTabs = useTabStore((s) => s.reorderTabs)
   const activeWorkspaceRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
-  const showContextMenu = useContextMenuStore((s) => s.show)
   const executeCommand = useCommandStore((s) => s.executeCommand)
   const showToast = useToastStore((s) => s.show)
   const browserTabs = useBrowserStore((s) => s.tabs)
@@ -385,34 +384,6 @@ export function Workbench({
         })
       }),
     [showToast],
-  )
-
-  const handleShowTabMenu = useCallback(
-    async (tabId: string, x: number, y: number, focusReturn: HTMLElement): Promise<void> => {
-      let browserPreviewDataUrl: string | null = null
-      if (activeTabId && isBrowserTab) {
-        try {
-          browserPreviewDataUrl = await window.cclinkStudio.browser.capturePage(activeTabId)
-        } catch (error) {
-          console.warn('[Workbench] 浏览器右键菜单快照失败:', error)
-        }
-      }
-      const tab = useTabStore.getState().tabs.find((item) => item.id === tabId)
-      if (!tab) return
-      showContextMenu({
-        target: {
-          kind: 'tab',
-          workspaceKey: workspaceRefKey(tab.workspaceRef ?? activeWorkspaceRef),
-          tabId,
-          tabType: tab.type,
-        },
-        x,
-        y,
-        focusReturn,
-        browserPreviewDataUrl,
-      })
-    },
-    [activeTabId, activeWorkspaceRef, isBrowserTab, showContextMenu],
   )
 
   const openBrowserUrl = useCallback(

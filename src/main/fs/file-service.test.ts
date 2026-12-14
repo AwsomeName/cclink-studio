@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import { presentationPreviewSchema } from '../../shared/ipc/fs-schema'
 import {
   mkdir,
@@ -1742,5 +1743,229 @@ describe('FileService registered project access (ADR 0052)', () => {
         () => service.readDir(target),
       ),
     ).rejects.toThrow('OUTSIDE_WORKSPACE')
+  })
+})
+
+describe('FileService.saveTextDocument concurrency and pre-rename conflict guard', () => {
+  it('serializes 8 concurrent saves with the same expectedHash so only 1 saves and 7 conflict', async () => {
+    const service = createFileService()
+    const filePath = join(tempDir, 'Plan.md')
+    const alternateCasePath =
+      process.platform === 'darwin' || process.platform === 'win32'
+        ? join(tempDir, 'plan.md')
+        : filePath
+    await writeFile(filePath, '# Plan\ninitial\n', 'utf-8')
+    const initial = await service.readTextDocument(filePath)
+
+    const results = await Promise.all(
+      Array.from({ length: 8 }, (_, index) =>
+        service.saveTextDocument({
+          filePath: index % 2 === 0 ? filePath : alternateCasePath,
+          content: `# Plan\nattempt-${index}\n`,
+          expectedHash: initial.hash,
+        }),
+      ),
+    )
+
+    const saved = results.filter(
+      (result): result is Extract<typeof result, { status: 'saved' }> => result.status === 'saved',
+    )
+    const conflicts = results.filter(
+      (result): result is Extract<typeof result, { status: 'conflict' }> =>
+        result.status === 'conflict',
+    )
+
+    expect(saved).toHaveLength(1)
+    expect(conflicts).toHaveLength(7)
+    for (const conflict of conflicts) {
+      expect(conflict.current?.content).toBe(saved[0].snapshot.content)
+      expect(conflict.current?.hash).toBe(saved[0].snapshot.hash)
+    }
+    expect(await readFile(filePath, 'utf-8')).toBe(saved[0].snapshot.content)
+    expect(
+      (service as unknown as { textSaveQueues: Map<string, Promise<void>> }).textSaveQueues.size,
+    ).toBe(0)
+  })
+
+  it('detects external modification after writing temp file and before rename without deleting any asset', async () => {
+    const filePath = join(tempDir, 'Plan.md')
+    const legacyDir = join(tempDir, '.assets', 'Plan')
+    await mkdir(legacyDir, { recursive: true })
+    await writeFile(join(legacyDir, 'diagram.png'), Buffer.from([9, 8, 7]))
+    await writeFile(filePath, '# Plan\nv0\n', 'utf-8')
+
+    let injectedExternalEdit = false
+    const service = new FileService({
+      getActiveWorkspace: () => {
+        if (!injectedExternalEdit) {
+          const entries = readdirSync(tempDir)
+          if (entries.some((name) => name.startsWith('.Plan.md.') && name.endsWith('.tmp'))) {
+            injectedExternalEdit = true
+            writeFileSync(filePath, '# Plan\nexternal edit before rename\n', 'utf-8')
+            // A sync tool can drop an image in at the same moment; a conflict must not remove it.
+            mkdirSync(join(tempDir, 'Plan.assets'), { recursive: true })
+            writeFileSync(join(tempDir, 'Plan.assets', 'synced.png'), Buffer.from([1, 2, 3]))
+          }
+        }
+        return tempDir
+      },
+    })
+
+    const initial = await service.readTextDocument(filePath)
+    const result = await service.saveTextDocument({
+      filePath,
+      content: '# Plan\n![diagram](.assets/Plan/diagram.png)\n',
+      expectedHash: initial.hash,
+    })
+
+    expect(injectedExternalEdit).toBe(true)
+    expect(result).toEqual({
+      status: 'conflict',
+      current: expect.objectContaining({
+        content: '# Plan\nexternal edit before rename\n',
+      }),
+    })
+    expect(await readFile(filePath, 'utf-8')).toBe('# Plan\nexternal edit before rename\n')
+    expect((await readdir(tempDir)).filter((name) => name.endsWith('.tmp'))).toEqual([])
+    await expect(readFile(join(tempDir, 'Plan.assets', 'synced.png'))).resolves.toEqual(
+      Buffer.from([1, 2, 3]),
+    )
+    await expect(readFile(join(legacyDir, 'diagram.png'))).resolves.toEqual(Buffer.from([9, 8, 7]))
+    expect(
+      (service as unknown as { textSaveQueues: Map<string, Promise<void>> }).textSaveQueues.size,
+    ).toBe(0)
+  })
+
+  it('does not block saves to different files while another file save is in flight', async () => {
+    const service = createFileService()
+    const pathA = join(tempDir, 'a.md')
+    const pathB = join(tempDir, 'b.md')
+    await writeFile(pathA, 'A0\n', 'utf-8')
+    await writeFile(pathB, 'B0\n', 'utf-8')
+    const [initialA, initialB] = await Promise.all([
+      service.readTextDocument(pathA),
+      service.readTextDocument(pathB),
+    ])
+
+    let releaseA!: () => void
+    const gateA = new Promise<void>((resolveGate) => {
+      releaseA = resolveGate
+    })
+    let aEnteredPrepare = false
+    let releaseEnteredPrepare!: () => void
+    const enteredPrepare = new Promise<void>((resolveEntered) => {
+      releaseEnteredPrepare = resolveEntered
+    })
+
+    const markdownService = (
+      service as unknown as {
+        markdownDocuments: {
+          prepareSave: (docPath: string, source: string) => Promise<unknown>
+        }
+      }
+    ).markdownDocuments
+    const originalPrepareSave = markdownService.prepareSave.bind(markdownService)
+    vi.spyOn(markdownService, 'prepareSave').mockImplementation(async (docPath, source) => {
+      if (docPath.endsWith('a.md') && !aEnteredPrepare) {
+        aEnteredPrepare = true
+        releaseEnteredPrepare()
+        await gateA
+      }
+      return originalPrepareSave(docPath, source)
+    })
+
+    const saveAPromise = service.saveTextDocument({
+      filePath: pathA,
+      content: 'A1\n',
+      expectedHash: initialA.hash,
+    })
+    await enteredPrepare
+
+    const resultB = await service.saveTextDocument({
+      filePath: pathB,
+      content: 'B1\n',
+      expectedHash: initialB.hash,
+    })
+    expect(resultB.status).toBe('saved')
+    releaseA()
+
+    const resultA = await saveAPromise
+    expect(resultA.status).toBe('saved')
+    expect(await readFile(pathA, 'utf-8')).toBe('A1\n')
+    expect(await readFile(pathB, 'utf-8')).toBe('B1\n')
+  })
+
+  it('continues queued saves after a predecessor fails and preserves each caller AsyncLocalStorage accessContext', async () => {
+    const root = await realpath(tempDir)
+    const filePath = join(root, 'shared.md')
+    await writeFile(filePath, 'v0\n', 'utf-8')
+
+    let activeWorkspace: string | null = root
+    let revokedDuringFirstTempWrite = false
+    const service = new FileService({
+      getActiveWorkspace: () => {
+        if (!revokedDuringFirstTempWrite) {
+          const entries = readdirSync(root)
+          if (entries.some((name) => name.startsWith('.shared.md.') && name.endsWith('.tmp'))) {
+            revokedDuringFirstTempWrite = true
+            activeWorkspace = null
+          }
+        }
+        return activeWorkspace
+      },
+    })
+
+    const initial = await service.readTextDocument(filePath)
+    const internals = service as unknown as {
+      textSaveQueues: Map<string, Promise<void>>
+      markdownDocuments: { prepareSave: (path: string, source: string) => Promise<unknown> }
+    }
+    // Hold the first save inside its turn until the second one is queued behind it.
+    let enterFirst!: () => void
+    const firstEntered = new Promise<void>((done) => (enterFirst = done))
+    let releaseFirst!: () => void
+    const firstReleased = new Promise<void>((done) => (releaseFirst = done))
+    const prepareSave = internals.markdownDocuments.prepareSave.bind(internals.markdownDocuments)
+    vi.spyOn(internals.markdownDocuments, 'prepareSave').mockImplementationOnce(
+      async (path, source) => {
+        enterFirst()
+        await firstReleased
+        return prepareSave(path, source)
+      },
+    )
+    const firstSave = service.saveTextDocument({
+      filePath,
+      content: 'v1-should-fail\n',
+      expectedHash: initial.hash,
+    })
+    await firstEntered
+    const firstTurn = [...internals.textSaveQueues.values()][0]
+    const secondSave = service.withAccess(
+      {
+        trustedWorkspace: {
+          kind: 'local',
+          rootPath: root,
+        },
+      },
+      () =>
+        service.saveTextDocument({
+          filePath,
+          content: 'v2-from-trusted-context\n',
+          expectedHash: initial.hash,
+        }),
+    )
+
+    await vi.waitFor(() => expect([...internals.textSaveQueues.values()][0]).not.toBe(firstTurn))
+    releaseFirst()
+
+    await expect(firstSave).rejects.toThrow('OUTSIDE_WORKSPACE')
+    const secondResult = await secondSave
+    expect(revokedDuringFirstTempWrite).toBe(true)
+    expect(secondResult.status).toBe('saved')
+    expect(await readFile(filePath, 'utf-8')).toBe('v2-from-trusted-context\n')
+    expect((await readdir(root)).filter((name) => name.endsWith('.tmp'))).toEqual([])
+    expect(
+      (service as unknown as { textSaveQueues: Map<string, Promise<void>> }).textSaveQueues.size,
+    ).toBe(0)
   })
 })

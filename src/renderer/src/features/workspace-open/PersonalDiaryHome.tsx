@@ -1,3 +1,5 @@
+import { DiaryLongTermHome } from './DiaryLongTermHome'
+import { DiaryPlanCapturePopover } from './DiaryPlanCapturePopover'
 import { DiaryPlans } from './DiaryPlans'
 import { DiarySetupWizard } from './DiarySetupWizard'
 import { DiarySyncPage, useDiarySyncRevision } from './DiarySyncStatus'
@@ -584,12 +586,13 @@ export function PersonalDiaryHome(): React.ReactElement {
   return (
     <section
       className={
-        page === '今天' || page === '日记'
+        page === '今天' || page === '主页' || page === '日记'
           ? 'personal-diary-home diary-today-doc'
           : 'personal-diary-home'
       }
     >
       {page !== '今天' &&
+        page !== '主页' &&
         page !== '日记' &&
         page !== '事务' &&
         page !== '财务' &&
@@ -598,11 +601,11 @@ export function PersonalDiaryHome(): React.ReactElement {
         page !== '心理' && (
           <h2>{page === 'Git' ? '同步' : page === '导入历史' ? '从历史导入' : page}</h2>
         )}
-      {notice && page !== '日记' && !(page === '今天' && todayFile) && (
+      {notice && page !== '日记' && page !== '主页' && !(page === '今天' && todayFile) && (
         <p role="status">{notice}</p>
       )}
       {error && <p role="alert">{error}</p>}
-      {busy && !todayFile && (
+      {busy && !todayFile && page !== '主页' && (
         <p role="status" className="muted">
           正在读取…
         </p>
@@ -619,6 +622,13 @@ export function PersonalDiaryHome(): React.ReactElement {
       ) : (
         <>
           {page === '今天' && todayView}
+          {page === '主页' && source && source.workspacePath === ownerPath && (
+            <DiaryLongTermHome
+              key={ownerPath}
+              workspace={ownerPath}
+              planDirectory={config?.settings.diary?.planDirectory ?? '计划'}
+            />
+          )}
           {page === '日记' && source && <DiaryDayView />}
           {page === '计划' && source && source.workspacePath === ownerPath && (
             <DiaryPlans
@@ -678,7 +688,7 @@ export function PersonalDiaryHome(): React.ReactElement {
                 openFile={openFile}
               />
             )}
-          {page !== '今天' && page !== '日记' && preview && (
+          {page !== '今天' && page !== '主页' && page !== '日记' && preview && (
             <article className="diary-preview" aria-label="日记正文预览">
               <header>
                 <strong>{preview.path.split('/').pop()}</strong>
@@ -696,6 +706,7 @@ export function PersonalDiaryHome(): React.ReactElement {
           )}
         </>
       )}
+      <DiaryPlanCapturePopover />
     </section>
   )
 }

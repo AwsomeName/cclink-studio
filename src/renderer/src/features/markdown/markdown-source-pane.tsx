@@ -1,6 +1,21 @@
 import { useLayoutEffect, useRef } from 'react'
-import { EditorSelection, EditorState, Transaction, Compartment } from '@codemirror/state'
-import { EditorView, keymap, lineNumbers, type Command } from '@codemirror/view'
+import {
+  Compartment,
+  EditorSelection,
+  EditorState,
+  RangeSetBuilder,
+  Transaction,
+} from '@codemirror/state'
+import {
+  Decoration,
+  EditorView,
+  keymap,
+  lineNumbers,
+  ViewPlugin,
+  type Command,
+  type DecorationSet,
+  type ViewUpdate,
+} from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import { defaultHighlightStyle, indentUnit, syntaxHighlighting } from '@codemirror/language'
 import { markdown } from '@codemirror/lang-markdown'
@@ -22,6 +37,37 @@ import {
 } from '../context-actions/context-menu-trigger'
 import { sourceSearchPanel } from './markdown-source-search'
 import { trackMarkdownModeSwitch, restoreMarkdownLine } from './markdown-reading-position'
+import { scanMarkdownRecordDates } from './markdown-record-dates'
+
+function buildSourceRecordDateDecorations(docText: string): DecorationSet {
+  const builder = new RangeSetBuilder<Decoration>()
+  for (const match of scanMarkdownRecordDates(docText)) {
+    builder.add(
+      match.from,
+      match.to,
+      Decoration.mark({
+        class: 'md-record-date',
+        attributes: { 'data-record-date': match.date },
+      }),
+    )
+  }
+  return builder.finish()
+}
+
+const sourceRecordDatePlugin = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet
+    constructor(view: EditorView) {
+      this.decorations = buildSourceRecordDateDecorations(view.state.doc.toString())
+    }
+    update(update: ViewUpdate) {
+      if (update.docChanged) {
+        this.decorations = buildSourceRecordDateDecorations(update.state.doc.toString())
+      }
+    }
+  },
+  { decorations: (plugin) => plugin.decorations },
+)
 
 function formatSource(before: string, after: string): Command {
   return (view) => {
@@ -49,13 +95,23 @@ interface Props {
   tabId: string
   embedded?: boolean
   onSave: () => void | Promise<void | boolean>
+  onRecordDateClick?: (date: string) => void
 }
 
-export function MarkdownSourcePane({ filePath, tabId, embedded, onSave }: Props) {
+export function MarkdownSourcePane({
+  filePath,
+  tabId,
+  embedded,
+  onSave,
+  onRecordDateClick,
+}: Props) {
   const host = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
   const save = useRef(onSave)
   save.current = onSave
+  const recordDateClickRef = useRef(onRecordDateClick)
+  recordDateClickRef.current = onRecordDateClick
+  const recordDatesEnabled = Boolean(onRecordDateClick)
   const fileContent = useEditorStore((state) => state.files[filePath]?.currentContent ?? '')
   const wrap = useSettingsStore((state) => state.settings.editorWordWrap)
   const size = useSettingsStore((state) => state.settings.editorTabSize)
@@ -82,6 +138,7 @@ export function MarkdownSourcePane({ filePath, tabId, embedded, onSave }: Props)
           keymap.of(sourceKeymap),
           EditorView.contentAttributes.of({ 'aria-label': '文件源码', spellcheck: 'false' }),
           config.current.of([]),
+          ...(recordDatesEnabled ? [sourceRecordDatePlugin] : []),
           EditorView.updateListener.of((update) => {
             if (
               update.docChanged &&
@@ -91,6 +148,32 @@ export function MarkdownSourcePane({ filePath, tabId, embedded, onSave }: Props)
             }
           }),
           EditorView.domEventHandlers({
+            click(event) {
+              if (
+                !recordDateClickRef.current ||
+                event.button !== 0 ||
+                event.metaKey ||
+                event.ctrlKey ||
+                event.shiftKey ||
+                event.altKey ||
+                !view.state.selection.main.empty
+              ) {
+                return false
+              }
+              const targetElement =
+                event.target instanceof Element
+                  ? event.target
+                  : event.target instanceof Node
+                    ? event.target.parentElement
+                    : null
+              const date = targetElement
+                ?.closest('[data-record-date]')
+                ?.getAttribute('data-record-date')
+              if (!date) return false
+              event.preventDefault()
+              recordDateClickRef.current(date)
+              return true
+            },
             contextmenu(event) {
               event.preventDefault()
               useContextMenuStore.getState().show({
@@ -165,7 +248,20 @@ export function MarkdownSourcePane({ filePath, tabId, embedded, onSave }: Props)
       tabId,
       {
         isFocused: () => view.hasFocus,
+        focus: () => view.focus(),
         getSelectionTarget: target,
+        getSelectionRect: () => {
+          const { from, to, empty } = view.state.selection.main
+          if (empty) return null
+          const start = view.coordsAtPos(from)
+          const end = view.coordsAtPos(to)
+          if (!start && !end) return null
+          const left = Math.min(start?.left ?? end!.left, end?.left ?? start!.left)
+          const top = Math.min(start?.top ?? end!.top, end?.top ?? start!.top)
+          const bottom = Math.max(start?.bottom ?? end!.bottom, end?.bottom ?? start!.bottom)
+          return { left, top, bottom }
+        },
+        getSelectionRecordMarkdown: selected,
         getSelectionText: selected,
         copy: () => copyTextToClipboard(selected()),
         cut: async () => {
@@ -201,7 +297,7 @@ export function MarkdownSourcePane({ filePath, tabId, embedded, onSave }: Props)
       view.destroy()
       viewRef.current = null
     }
-  }, [filePath, tabId, embedded])
+  }, [filePath, tabId, embedded, recordDatesEnabled])
 
   useLayoutEffect(() => {
     const view = viewRef.current

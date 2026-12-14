@@ -362,6 +362,7 @@ const workbenchTabsApi: WorkbenchTabStateApiContract = {
 const workbenchWindowApi: WorkbenchMainWindowApiContract = {
   getBootstrap: () => invokeIpcContract(workbenchWindowIpc.getBootstrap),
   getProjection: () => invokeIpcContract(workbenchWindowIpc.getProjection),
+  focusTabWindow: (input) => invokeIpcContract(workbenchWindowIpc.focusTabWindow, input),
   beginTabDetachDrag: (input) => invokeIpcContract(workbenchWindowIpc.beginTabDetachDrag, input),
   finishTabDetachDrag: (input) => invokeIpcContract(workbenchWindowIpc.finishTabDetachDrag, input),
   cancelTabDetachDrag: (input) => invokeIpcContract(workbenchWindowIpc.cancelTabDetachDrag, input),

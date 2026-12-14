@@ -87,15 +87,13 @@ afterEach(() => {
 
 describe('批量关闭后的撤销与恢复', () => {
   it('restores the last closed project settings with the original workspace', async () => {
-    useTabStore
-      .getState()
-      .openTab({
-        type: 'settings',
-        title: '项目设置',
-        icon: '⚙',
-        settingsSection: 'workspace',
-        workspaceRef: WORKSPACE,
-      })
+    useTabStore.getState().openTab({
+      type: 'settings',
+      title: '项目设置',
+      icon: '⚙',
+      settingsSection: 'workspace',
+      workspaceRef: WORKSPACE,
+    })
     await closeTabWithDraftPolicy(useTabStore.getState().activeTabId!)
     await reopenLastClosedTabs()
     const { tabs, activeTabId } = useTabStore.getState()

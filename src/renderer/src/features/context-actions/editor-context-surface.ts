@@ -48,10 +48,21 @@ export const SEND_SELECTION_COMMAND_ID = 'markdown.sendSelectionToConversation'
 /** What the editor would pass to the context menu for its current selection. */
 export type EditorSelectionTarget = Extract<ContextTarget, { kind: 'editor' }>
 
+export interface EditorSelectionViewportRect {
+  left: number
+  top: number
+  bottom: number
+}
+
 export interface EditorContextSurface {
   isFocused?: () => boolean
+  focus?: () => void
   /** The current selection as a context target (⌘L and the command palette use it). */
   getSelectionTarget?: () => EditorSelectionTarget | null
+  /** Viewport coordinates of the active selection for anchoring selection-local popovers. */
+  getSelectionRect?: () => EditorSelectionViewportRect | null
+  /** Markdown-preserving slice text for multi-block selections (lists, headings, code fences). */
+  getSelectionRecordMarkdown?: () => string
   getSelectionText: () => string
   cut: () => void | Promise<void>
   copy: () => void | Promise<void>
@@ -65,7 +76,7 @@ export interface EditorContextSurface {
 }
 
 const surfaces = new Map<string, EditorContextSurface>()
-/** Editors embedded in a page (My Space 今天 / 日记), not in a tab of their own. */
+/** Editors embedded in a diary page (今天 / 主页 / 日记 / 计划), not in a tab of their own. */
 const embedded: EditorContextSurface[] = []
 
 export function registerEditorContextSurface(

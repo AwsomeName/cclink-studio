@@ -97,6 +97,7 @@ interface InvokeInventoryGroup {
   definitions: Record<string, { channel: string }>
   handlerFiles: readonly string[]
   preloadFiles: readonly string[]
+  preloadByKey?: Record<string, readonly string[]>
 }
 
 function expandInvokeGroup(group: InvokeInventoryGroup): IpcInvokeContractInventory[] {
@@ -107,7 +108,7 @@ function expandInvokeGroup(group: InvokeInventoryGroup): IpcInvokeContractInvent
     definitionFile: group.definitionFile,
     definitionName: group.definitionName,
     handlerFiles: group.handlerFiles,
-    preloadFiles: group.preloadFiles,
+    preloadFiles: group.preloadByKey?.[key] ?? group.preloadFiles,
     parser: 'main-runtime-contract',
     lifecycle: 'trusted-registration-scope',
   }))
@@ -502,6 +503,7 @@ export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] =
     definitionFile: 'src/shared/ipc/workbench-window.ts',
     definitionName: 'workbenchWindowIpc',
     definitions: workbenchWindowIpc,
+    preloadByKey: { focusTabWindow: ['src/preload/index.ts'] },
     handlerFiles: ['src/main/workbench/detachable-browser-window-controller.ts'],
     preloadFiles: ['src/preload/index.ts', 'src/preload/auxiliary.ts'],
   }),

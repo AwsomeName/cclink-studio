@@ -90,7 +90,7 @@ async function openFile(name) {
   else {
     const item = page.locator('.file-tree-name').getByText(name, { exact: true })
     if (!(await item.isVisible()))
-      await page.getByRole('button', { name: '文件', exact: true }).click()
+      await page.locator('.activity-bar').getByRole('button', { name: '文件', exact: true }).click()
     await item.click()
   }
   await page.waitForSelector('.markdown-editor-wrapper, .source-text-editor')
@@ -284,7 +284,7 @@ try {
       .getByText('other-workspace.md', { exact: true })
       .isVisible())
   )
-    await page.getByRole('button', { name: '文件', exact: true }).click()
+    await page.locator('.activity-bar').getByRole('button', { name: '文件', exact: true }).click()
   await page.locator('.file-tree-name').getByText('other-workspace.md', { exact: true }).waitFor()
   pass('A10 修复草稿存储后，工作空间切换可正常继续')
   await openFile('other-workspace.md')

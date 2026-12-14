@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, writeFileSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, open, readdir, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -7,13 +7,27 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const profile = vi.hoisted(() => ({ path: '' }))
 vi.mock('electron', () => ({ app: { getPath: () => profile.path }, shell: {} }))
 
-// A volume without hard links (exFAT, some network shares) is simulated per test.
-const disk = vi.hoisted(() => ({ linkError: '' }))
+// Volumes without hard links (exFAT, network shares) and cleanup races are simulated per test.
+const disk = vi.hoisted(() => ({
+  linkError: '',
+  beforeRename: undefined as ((from: string, to: string) => Promise<void> | void) | undefined,
+  beforeLink: undefined as ((from: string, to: string) => Promise<void> | void) | undefined,
+  beforeCopy: undefined as ((from: string, to: string) => Promise<void> | void) | undefined,
+}))
 vi.mock('fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
   return {
     ...actual,
+    rename: async (from: string, to: string) => {
+      await disk.beforeRename?.(from, to)
+      return actual.rename(from, to)
+    },
+    copyFile: async (from: string, to: string, mode?: number) => {
+      await disk.beforeCopy?.(from, to)
+      return actual.copyFile(from, to, mode)
+    },
     link: async (from: string, to: string) => {
+      await disk.beforeLink?.(from, to)
       if (disk.linkError) {
         throw Object.assign(new Error(disk.linkError), { code: disk.linkError })
       }
@@ -35,6 +49,9 @@ beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'cclink-studio-save-race-'))
   profile.path = root
   disk.linkError = ''
+  disk.beforeRename = undefined
+  disk.beforeLink = undefined
+  disk.beforeCopy = undefined
 })
 
 afterEach(async () => {
@@ -75,6 +92,21 @@ describe('legacy Markdown asset cleanup', () => {
   const save = (content = source) =>
     service.saveTextDocument({ filePath: documentPath, content, force: true })
 
+  /** The migrated originals saving put away, by file name. */
+  async function retired(): Promise<Record<string, string>> {
+    const directory = join(root, '.assets', '.cclink-migrated')
+    const entries = await readdir(directory, { recursive: true, withFileTypes: true })
+    const files = entries.filter((entry) => entry.isFile())
+    return Object.fromEntries(
+      await Promise.all(
+        files.map(async (entry) => [
+          entry.name,
+          await readFile(join(entry.parentPath, entry.name), 'utf8'),
+        ]),
+      ),
+    )
+  }
+
   it('keeps files added or changed after the copy and migrates them on the next save', async () => {
     afterMigration(async () => {
       await writeFile(join(legacyDir, 'late.png'), 'late')
@@ -93,7 +125,7 @@ describe('legacy Markdown asset cleanup', () => {
     await save(first.snapshot.content)
     expect(await readFile(join(assetDir, 'late.png'), 'utf8')).toBe('late')
     expect(await readFile(join(assetDir, 'sub', 'b-1.png'), 'utf8')).toBe('b2')
-    expect(existsSync(join(root, '.assets'))).toBe(false)
+    expect(existsSync(legacyDir)).toBe(false)
   })
 
   it('keeps the original when its migrated copy is gone or no longer matches', async () => {
@@ -148,6 +180,145 @@ describe('legacy Markdown asset cleanup', () => {
     expect(await readFile(join(root, 'renamed.assets', 'a.png'), 'utf8')).toBe('a1')
     expect(await readFile(join(legacyDir, 'late.png'), 'utf8')).toBe('late')
     expect(await readdir(legacyDir)).toEqual(['late.png'])
+  })
+
+  it.each(['', 'ENOTSUP'])(
+    'restores a file replaced between the precheck and rename (link error: "%s")',
+    async (linkError) => {
+      disk.linkError = linkError
+      const target = join(legacyDir, 'a.png')
+      disk.beforeRename = async (from) => {
+        if (from === target) await writeFile(target, 'a2')
+      }
+
+      const result = await save()
+      expect(result.status).toBe('saved')
+      expect(await readFile(target, 'utf8')).toBe('a2')
+      expect(await readdir(legacyDir)).toEqual(['a.png'])
+      expect(await readFile(join(assetDir, 'a.png'), 'utf8')).toBe('a1')
+      expect(await readFile(join(assetDir, 'sub', 'b.png'), 'utf8')).toBe('b1')
+    },
+  )
+
+  it.each(['', 'ENOTSUP'])(
+    'keeps both files when a third version appears before restore (link error: "%s")',
+    async (linkError) => {
+      disk.linkError = linkError
+      const target = join(legacyDir, 'a.png')
+      disk.beforeRename = async (from) => {
+        if (from === target) await writeFile(target, 'a2')
+      }
+      disk.beforeLink = async (_from, to) => {
+        if (to === target) await writeFile(target, 'a3')
+      }
+
+      const first = await save()
+      expect(first.status).toBe('saved')
+      expect(await readFile(target, 'utf8')).toBe('a3')
+      const remaining = await readdir(legacyDir)
+      expect(remaining.sort()).toEqual(['a-1.png', 'a.png'])
+      expect(await readFile(join(legacyDir, 'a-1.png'), 'utf8')).toBe('a2')
+      expect(await readFile(join(assetDir, 'a.png'), 'utf8')).toBe('a1')
+
+      disk.beforeRename = undefined
+      disk.beforeLink = undefined
+      if (first.status !== 'saved') throw new Error('unreachable')
+      await save(first.snapshot.content)
+      const migrated = (await readdir(assetDir)).filter((name) => name.startsWith('a'))
+      const contents = migrated.map((name) => readFile(join(assetDir, name), 'utf8'))
+      expect((await Promise.all(contents)).sort()).toEqual(['a1', 'a2', 'a3'])
+      expect(existsSync(legacyDir)).toBe(false)
+    },
+  )
+
+  it('keeps what a program writes to an image it had open while the image was put away', async () => {
+    const handle = await open(join(legacyDir, 'a.png'), 'r+')
+    await save()
+    await handle.write('a2', 0)
+    await handle.close()
+    expect(existsSync(legacyDir)).toBe(false)
+    expect((await retired())['a.png']).toBe('a2')
+  })
+
+  it('migrates an image whose name is almost as long as the disk allows', async () => {
+    const name = `${'n'.repeat(250)}.png`
+    await writeFile(join(legacyDir, name), 'long')
+    expect((await save()).status).toBe('saved')
+    expect(await readFile(join(assetDir, name), 'utf8')).toBe('long')
+    expect(existsSync(legacyDir)).toBe(false)
+  })
+
+  it('reports the save as done when the originals cannot be put away', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    disk.beforeRename = (from) => {
+      if (from.startsWith(legacyDir)) throw Object.assign(new Error('EPERM'), { code: 'EPERM' })
+    }
+    const result = await save()
+    expect(result.status).toBe('saved')
+    expect(await readFile(documentPath, 'utf8')).toContain('notes.assets/a.png')
+    expect(await readFile(join(legacyDir, 'a.png'), 'utf8')).toBe('a1')
+    expect(warn).toHaveBeenCalledOnce()
+  })
+
+  it('reuses the copy it already made when the originals cannot be put away', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await mkdir(assetDir)
+    await writeFile(join(assetDir, 'a.png'), 'other')
+    disk.beforeRename = (from) => {
+      if (from.startsWith(legacyDir)) throw Object.assign(new Error('EPERM'), { code: 'EPERM' })
+    }
+    let content = source
+    for (let round = 0; round < 3; round += 1) {
+      const result = await save(content)
+      if (result.status !== 'saved') throw new Error('unreachable')
+      content = result.snapshot.content
+    }
+    disk.beforeRename = undefined
+    await save(content)
+    expect(content).toContain('notes.assets/a-1.png')
+    const images = (await readdir(assetDir)).filter((name) => name.endsWith('.png'))
+    expect(images.sort()).toEqual(['a-1.png', 'a.png'])
+    expect(await readFile(join(assetDir, 'a-1.png'), 'utf8')).toBe('a1')
+  })
+
+  it('never overwrites an image that takes the chosen name just before the copy', async () => {
+    await mkdir(assetDir)
+    await writeFile(join(assetDir, 'a.png'), 'other')
+    disk.beforeCopy = async (_from, to) => {
+      if (to === join(assetDir, 'a-1.png')) await writeFile(to, 'late')
+    }
+    const result = await save()
+    expect(result.status).toBe('saved')
+    expect(await readFile(join(assetDir, 'a-1.png'), 'utf8')).toBe('late')
+    expect(await readFile(join(assetDir, 'a-2.png'), 'utf8')).toBe('a1')
+    expect(await readFile(documentPath, 'utf8')).toContain('notes.assets/a-2.png')
+  })
+
+  it('does not copy the same image again on a second Save As', async () => {
+    await mkdir(assetDir)
+    await writeFile(join(assetDir, 'a.png'), 'other')
+    for (const name of ['one', 'two']) {
+      await service.saveMarkdownDocumentAs({
+        sourcePath: documentPath,
+        targetPath: join(root, `${name}.md`),
+        content: source,
+      })
+      const copied = (await readdir(join(root, `${name}.assets`))).filter((f) => f.endsWith('.png'))
+      expect(copied.sort()).toEqual(['a-1.png', 'a.png'])
+      expect(await readFile(join(root, `${name}.md`), 'utf8')).toContain(`${name}.assets/a-1.png`)
+    }
+    await save()
+    const images = (await readdir(assetDir)).filter((name) => name.endsWith('.png'))
+    expect(images.sort()).toEqual(['a-1.png', 'a.png'])
+  })
+
+  it('puts the originals away instead of deleting them after a clean migration', async () => {
+    const result = await save()
+    expect(result.status).toBe('saved')
+    expect(await readFile(join(assetDir, 'a.png'), 'utf8')).toBe('a1')
+    expect(await readFile(join(assetDir, 'sub', 'b.png'), 'utf8')).toBe('b1')
+    expect(existsSync(legacyDir)).toBe(false)
+    expect(await retired()).toEqual({ 'a.png': 'a1', 'b.png': 'b1' })
   })
 })
 

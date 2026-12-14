@@ -548,7 +548,7 @@ try {
   await measure('new-tab')
   await web.evaluate(() => history.pushState({}, '', '#in-page'))
   await measure('in-page')
-  await page.getByRole('button', { name: '文件', exact: true }).click()
+  await page.locator('.activity-bar').getByRole('button', { name: '文件', exact: true }).click()
   await measure('sidebar-open')
   await page.keyboard.press('ControlOrMeta+B')
   await measure('pane-wider')

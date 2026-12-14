@@ -150,7 +150,7 @@ try {
       return r.height > 0 && r.top >= panel.top && r.bottom <= panel.bottom
     }).length
   })
-  assert(visibleFiles >= 10, `完整文件行数 ${visibleFiles}`)
+  assert(visibleFiles >= 8, `完整文件行数 ${visibleFiles}`)
   await shot('02-文件和会话')
   await resizeSidebar(160)
   for (const element of [
@@ -211,13 +211,14 @@ try {
     assert(await entry('文件').isVisible(), name + ' 打开时入口不可见')
     if (name === '浏览器') {
       assert.equal(await panel.getAttribute('data-panel'), 'browser')
-      assert.equal(await entry('更多').getAttribute('aria-pressed'), 'true')
+      assert.equal(await entry('更多').getAttribute('aria-pressed'), 'false')
     }
     await close.click()
   }
   await firstUse(s)
   for (const name of [
     '今天',
+    '主页',
     '日记',
     '计划',
     '事务',

@@ -10,8 +10,16 @@ import {
 import { useAgentStore } from '../../../stores/agent-store'
 import { useTabStore } from '../../../stores/tab-store'
 import { useUIStore } from '../../../stores/ui-store'
+import { useWorkspaceStore } from '../../../stores/workspace-store'
 import type { Command } from '../../../stores/command-store'
 import { useToastStore } from '../../../components/common/Toast'
+import { useDiaryCalendar } from '../../workspace-open/diary-calendar-store'
+import { useDiaryNavigation } from '../../workspace-open/personal-diary-navigation'
+import {
+  resolveDiaryDateByPath,
+  resolveLocalWorkspaceDisplayName,
+  useDiaryRecordCaptureStore,
+} from '../../workspace-open/diary-record-capture'
 import { MAX_FILE_RANGE_BYTES, MAX_FILE_RANGE_LINES } from '../../agent-conversations/payload'
 import { hashMarkdownSnapshotSha256 } from '../../markdown/markdown-codec'
 import { focusAgentComposer } from '../../markdown/markdown-navigation'
@@ -48,7 +56,7 @@ function resolveSurface(context?: CommandContext) {
       throw new Error('编辑器 Tab 已切换')
     }
   } else {
-    // Editors embedded in the My Space home page (今天 / 日记 / 计划) have no tab of their own;
+    // Editors embedded in the diary workspace pages (今天 / 主页 / 日记 / 计划) have no tab of their own;
     // their id is page-scoped, so the home tab hosting them must be the active one.
     const active = tabState.tabs.find((item) => item.id === tabState.activeTabId)
     if (active?.type !== 'workspace-home') throw new Error('编辑器 Tab 已切换')
@@ -181,6 +189,71 @@ function runTableAction(context: CommandContext | undefined, action: MarkdownEdi
   if (!surface.runMarkdownAction?.(action)) throw new Error('表格选区已变化')
 }
 
+/** Context-only action for recording a selected diary passage into a long-term plan on Home. */
+export const RECORD_TO_HOME_COMMAND_ID = 'diary.recordToHome'
+
+function resolveRecordToHomeContext(context?: CommandContext) {
+  const target = editorTarget(context)
+  if (!target || !target.filePath) return null
+  const range = targetRange(target)
+  if (!range?.selectedText?.trim()) return null
+
+  const page = useDiaryNavigation.getState().page
+  if (page !== '今天' && page !== '日记') return null
+  const expectedTabId = page === '今天' ? `today:${target.filePath}` : `day:${target.filePath}`
+  if (target.tabId !== expectedTabId) return null
+
+  const tabState = useTabStore.getState()
+  const activeTab = tabState.tabs.find((item) => item.id === tabState.activeTabId)
+  if (activeTab?.type !== 'workspace-home' || activeTab.settingsSection) return null
+
+  const workspaceState = useWorkspaceStore.getState()
+  const activeRef = workspaceState.activeWorkspaceRef
+  if (activeRef.kind !== 'local' || target.workspaceKey !== workspaceRefKey(activeRef)) {
+    return null
+  }
+  if (workspaceState.settingsSnapshot?.workspacePath !== activeRef.path) return null
+  if (workspaceState.settingsSnapshot?.settings.type !== 'diary') return null
+
+  const diaryDate = resolveDiaryDateByPath(useDiaryCalendar.getState().days, target.filePath)
+  if (!diaryDate) return null
+
+  return {
+    target,
+    range,
+    workspacePath: activeRef.path,
+    planDirectory: workspaceState.settingsSnapshot.settings.diary?.planDirectory ?? '计划',
+    diaryDate,
+  }
+}
+
+function openRecordToHomePopover(context?: CommandContext): void {
+  const resolved = resolveRecordToHomeContext(context)
+  if (!resolved) throw new Error('当前日记选区不可记到主页')
+  const { surface } = resolveSurface(context)
+  const rawMarkdown = surface.getSelectionRecordMarkdown?.()
+  const selectedText = rawMarkdown && rawMarkdown.trim() ? rawMarkdown : resolved.range.selectedText
+  if (!selectedText.trim()) throw new Error('选中的日记内容为空')
+
+  const rect = surface.getSelectionRect?.() ?? null
+  const fallbackX = Math.round((typeof window !== 'undefined' ? window.innerWidth : 1280) / 3)
+  const fallbackY = Math.round((typeof window !== 'undefined' ? window.innerHeight : 800) / 2)
+  const anchor = rect
+    ? { x: Math.round(rect.left), y: Math.round(rect.bottom + 6) }
+    : { x: fallbackX, y: fallbackY }
+
+  useDiaryRecordCaptureStore.getState().openCapture({
+    workspacePath: resolved.workspacePath,
+    workspaceName: resolveLocalWorkspaceDisplayName(resolved.workspacePath),
+    planDirectory: resolved.planDirectory,
+    diaryDate: resolved.diaryDate,
+    diaryFilePath: resolved.target.filePath,
+    selectedText,
+    anchor,
+    returnFocus: surface.focus ? () => surface.focus?.() : null,
+  })
+}
+
 export function createEditorContextCommands(): Command[] {
   return [
     ...MARKDOWN_TABLE_COMMANDS.map(
@@ -298,6 +371,15 @@ export function createEditorContextCommands(): Command[] {
       },
       action: sendSelection,
     },
+    {
+      id: RECORD_TO_HOME_COMMAND_ID,
+      label: '记到主页…',
+      contextOnly: true,
+      category: '日记',
+      risk: 'local-write',
+      visible: (context) => resolveRecordToHomeContext(context) !== null,
+      action: openRecordToHomePopover,
+    },
   ]
 }
 
@@ -359,5 +441,12 @@ export const editorMenuContributions: MenuContribution[] = [
     group: '40-send',
     order: 10,
     commandId: SEND_SELECTION_COMMAND_ID,
+  },
+  {
+    id: 'editor.record-to-home',
+    targetKinds: ['editor', 'markdown-selection'],
+    group: '40-send',
+    order: 20,
+    commandId: RECORD_TO_HOME_COMMAND_ID,
   },
 ]
