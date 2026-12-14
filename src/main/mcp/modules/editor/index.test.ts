@@ -1,6 +1,13 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { BrowserWindow } from 'electron'
+import { FileService } from '../../../fs/file-service'
 import { EditorToolModule, type EditorFileAccess } from './index'
+
+const profile = vi.hoisted(() => ({ path: '' }))
+vi.mock('electron', () => ({ app: { getPath: () => profile.path }, shell: {} }))
 
 function createFixture(
   session: { open: boolean; dirty: boolean; conflict: boolean } | null = {
@@ -244,8 +251,29 @@ describe('EditorToolModule file access', () => {
     expect(fileAccess.saveTextDocument).toHaveBeenCalledWith({
       filePath: '/project/new.md',
       content: '# New',
-      expectedHash: undefined,
+      expectedHash: null,
     })
+  })
+
+  it('新文件写入前被其他程序抢先创建时报告冲突，保留对方内容', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'cclink-studio-editor-race-'))
+    profile.path = root
+    try {
+      const filePath = join(root, 'new.md')
+      const files = new FileService({ getActiveWorkspace: () => root })
+      const { module, fileAccess } = createFixture()
+      fileAccess.readFile = (path) => files.readFile(path)
+      fileAccess.saveTextDocument = async (input) => {
+        await writeFile(filePath, '# 别人的内容\n')
+        return files.saveTextDocument(input)
+      }
+      await expect(
+        module.execute('editor_write', { filePath, content: '# Agent' }),
+      ).rejects.toThrow('EDITOR_DISK_CHANGED')
+      expect(await readFile(filePath, 'utf8')).toBe('# 别人的内容\n')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
   })
 
   it('用户在编辑器里有未保存修改时拒绝写入，不碰磁盘', async () => {

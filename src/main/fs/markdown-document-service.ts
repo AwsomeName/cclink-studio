@@ -7,6 +7,7 @@ import {
   readdir,
   rename,
   rm,
+  rmdir,
   stat,
   unlink,
   writeFile,
@@ -52,11 +53,19 @@ interface MarkdownAssetManifest {
   assets: FsMarkdownAssetManifestEntry[]
 }
 
+/** What was copied out of a legacy asset directory, and so may be cleaned up after the save. */
+interface LegacyAssetMigration {
+  /** Legacy relative path → relative path in the visible asset directory. */
+  rewrites: Map<string, string>
+  /** Legacy relative path → sha256 of its migrated copy (for a Studio manifest, of itself). */
+  hashes: Map<string, string>
+}
+
 interface PreparedMarkdownSave {
   content: string
   assetDir: string
   legacyAssetDir: string
-  migratedLegacyAssets: boolean
+  legacyMigration: LegacyAssetMigration | null
   assetCount: number
 }
 
@@ -104,15 +113,14 @@ export class MarkdownDocumentService {
     const assetDir = markdownAssetDirectoryPath(documentPath)
     const legacyAssetDir = legacyMarkdownAssetDirectoryPath(documentPath)
     const metadata = parseCclinkMarkdownMetadata(source)
-    const legacyRewrites = (await isDirectory(legacyAssetDir))
+    const legacyMigration = (await isDirectory(legacyAssetDir))
       ? await mergeLegacyAssets(legacyAssetDir, assetDir)
       : null
-    const migratedLegacyAssets = legacyRewrites !== null
 
     const assets = await this.writeManifest(documentPath)
     let content = stripCclinkMarkdownMetadata(source)
-    if (legacyRewrites) {
-      content = rewriteLegacyAssetReferences(content, documentPath, legacyRewrites)
+    if (legacyMigration) {
+      content = rewriteLegacyAssetReferences(content, documentPath, legacyMigration.rewrites)
     }
     const shouldDeclareResources =
       assets.length > 0 || metadata !== null || referencesManagedAssets(content, documentPath)
@@ -122,17 +130,24 @@ export class MarkdownDocumentService {
       content,
       assetDir,
       legacyAssetDir,
-      migratedLegacyAssets,
+      legacyMigration,
       assetCount: assets.length,
     }
   }
 
-  async finalizeSave(prepared: PreparedMarkdownSave): Promise<void> {
-    if (!prepared.migratedLegacyAssets) return
-    await rm(prepared.legacyAssetDir, { recursive: true, force: true })
-    const hiddenRoot = dirname(prepared.legacyAssetDir)
-    const remaining = await readdir(hiddenRoot).catch(() => ['not-empty'])
-    if (remaining.length === 0) await rm(hiddenRoot, { recursive: true, force: true })
+  /**
+   * Remove the migrated originals. Other programs can add or change files in the legacy directory
+   * while the document is being saved, so anything without an identical migrated copy stays there
+   * and the next save migrates it.
+   */
+  async finalizeSave(
+    prepared: PreparedMarkdownSave,
+    migratedAssetDir = prepared.assetDir,
+  ): Promise<void> {
+    const { legacyAssetDir, legacyMigration } = prepared
+    if (!legacyMigration || !(await isDirectory(legacyAssetDir))) return
+    await removeMigratedLegacyAssets(legacyAssetDir, migratedAssetDir, legacyMigration)
+    await removeDirectoryIfEmpty(dirname(legacyAssetDir))
   }
 
   async inspect(documentPath: string): Promise<FsMarkdownDocumentInspection> {
@@ -382,7 +397,7 @@ export class MarkdownDocumentService {
       await rename(sourcePath, targetPath)
       movedDocument = true
       const snapshot = await input.save(targetPath, content)
-      await this.finalizeSave(sourcePrepared)
+      await this.finalizeSave(sourcePrepared, sourceAssetDir ? targetAssetDir : undefined)
       return {
         oldPath: sourcePath,
         newPath: targetPath,
@@ -607,10 +622,16 @@ async function copyAssetDirectory(source: string, target: string): Promise<void>
   })
 }
 
-async function mergeLegacyAssets(source: string, target: string): Promise<Map<string, string>> {
+async function mergeLegacyAssets(source: string, target: string): Promise<LegacyAssetMigration> {
   const rewrites = new Map<string, string>()
-  await mkdir(target, { recursive: true })
-  for (const file of await listAssetEntries(source)) {
+  const hashes = new Map<string, string>()
+  for (const file of await listAssetEntries(source, true)) {
+    if (basename(file.relativePath) === MANIFEST_FILE_NAME) {
+      // Manifests are rebuilt, not migrated. One Studio did not write is the user's: leave it.
+      const hash = await sha256File(file.absolutePath)
+      if (await readManifest(file.absolutePath)) hashes.set(file.relativePath, hash)
+      continue
+    }
     let targetPath = join(target, file.relativePath)
     await mkdir(dirname(targetPath), { recursive: true })
     if (await pathExists(targetPath)) {
@@ -625,8 +646,57 @@ async function mergeLegacyAssets(source: string, target: string): Promise<Map<st
     }
     if (!(await pathExists(targetPath))) await copyFile(file.absolutePath, targetPath)
     rewrites.set(file.relativePath, normalizeRelativePath(relative(target, targetPath)))
+    // Hash the copy, not the source: the source may have changed while it was being copied.
+    hashes.set(file.relativePath, await sha256File(targetPath))
   }
-  return rewrites
+  return { rewrites, hashes }
+}
+
+async function removeMigratedLegacyAssets(
+  legacyAssetDir: string,
+  migratedAssetDir: string,
+  { rewrites, hashes }: LegacyAssetMigration,
+): Promise<void> {
+  const visit = async (directory: string): Promise<void> => {
+    const entries = await readdir(directory, { withFileTypes: true }).catch(
+      (error: NodeJS.ErrnoException) => {
+        // Another program removed it; the document itself is already saved.
+        if (error.code === 'ENOENT') return []
+        throw error
+      },
+    )
+    for (const entry of entries) {
+      const absolutePath = join(directory, entry.name)
+      if (entry.isDirectory()) {
+        await visit(absolutePath)
+        continue
+      }
+      const relativePath = normalizeRelativePath(relative(legacyAssetDir, absolutePath))
+      const hash = hashes.get(relativePath)
+      if (!entry.isFile() || hash === undefined) continue
+      const migratedPath = rewrites.get(relativePath)
+      if (
+        migratedPath !== undefined &&
+        (await sha256IfExists(join(migratedAssetDir, migratedPath))) !== hash
+      ) {
+        continue
+      }
+      // Compare last, so the gap between this read and the unlink stays as short as possible.
+      if ((await sha256IfExists(absolutePath)) !== hash) continue
+      await unlink(absolutePath).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error
+      })
+    }
+    await removeDirectoryIfEmpty(directory)
+  }
+  await visit(legacyAssetDir)
+}
+
+/** rmdir refuses a non-empty directory, so a file that arrives meanwhile is never removed. */
+async function removeDirectoryIfEmpty(directory: string): Promise<void> {
+  await rmdir(directory).catch((error: NodeJS.ErrnoException) => {
+    if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes(error.code ?? '')) throw error
+  })
 }
 
 interface AssetFileEntry {
@@ -699,6 +769,15 @@ async function sha256File(filePath: string): Promise<string> {
     input.once('error', rejectPromise)
   })
   return hash.digest('hex')
+}
+
+async function sha256IfExists(filePath: string): Promise<string | null> {
+  try {
+    return await sha256File(filePath)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
 }
 
 async function pathExists(filePath: string): Promise<boolean> {

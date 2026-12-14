@@ -75,6 +75,7 @@ import {
 } from '../shared/ipc/codexhost-workspace'
 import { parseCodexHostSessionChangedEvent } from '../shared/codexhost-session'
 import { techDailyApi } from './techdaily-api'
+import { dietApi } from './diet-api'
 import { workTaskApi } from './work-task-api'
 import { companyWorkspaceApi } from './company-workspace-api'
 import { altiumApi } from './altium-api'
@@ -536,6 +537,7 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
     },
   } satisfies CodexHostWorkspaceApiContract,
   techDaily: techDailyApi,
+  diet: dietApi,
   workTask: workTaskApi,
   companyWorkspace: companyWorkspaceApi,
 
