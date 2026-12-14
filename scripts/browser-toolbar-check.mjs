@@ -447,8 +447,12 @@ export async function checkBrowserToolbar({
   await page.locator('.browser-unified-capsule .browser-site-chip').waitFor()
   await checkBounds()
   // Browser status updates must not pull a manually scrolled tab strip back.
-  await page.locator('.tab-strip').evaluate((strip) => {
+  await page.locator('.tab-strip').evaluate(async (strip) => {
+    if (strip.scrollLeft === 0) return
+    // Let the tab bar record the manual scroll before the zoom badge resizes it.
+    const scrolled = new Promise((resolve) => strip.addEventListener('scroll', resolve, { once: true }))
     strip.scrollLeft = 0
+    await scrolled
   })
   await page.evaluate((id) => window.cclinkStudio.browser.setZoom(id, 1.25), browserTabId)
   await waitForAsyncFunction(

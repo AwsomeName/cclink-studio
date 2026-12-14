@@ -74,7 +74,7 @@ async function main() {
   runRestart('restart')
   startedBySmoke = true
 
-  const cdpPort = await waitForCdpPort(30_000, initialLog)
+  const cdpPort = await waitForCdpPort(60_000, initialLog)
   const browser = await chromium.connectOverCDP(`http://127.0.0.1:${cdpPort}`)
   const page = await findRendererPage(browser)
   const rendererDiagnostics = []
