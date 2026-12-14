@@ -2,7 +2,7 @@
   container: browser-row / inline-size;
   flex: 0 0 auto;
   min-width: 0;
-  background: var(--bg-toolbar);
+  background: var(--bg-page-bar, var(--bg-toolbar));
 }
 
 /* 紧凑模式：导航在标签行里，这里只剩展开面板；没有面板时不占高度。 */
@@ -10,17 +10,35 @@
   display: none;
 }
 
-.browser-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 5px;
+.browser-page-bar .browser-address-field,
+.browser-page-bar .browser-find-bar {
   min-width: 0;
-  height: 36px;
-  border-bottom: 1px solid var(--border-color);
-  padding: 0 8px;
+  height: 28px;
+  margin: 0;
 }
 
-:is(.browser-toolbar-shell, .browser-strip-controls) button {
+.page-bar.browser-page-bar.is-loading::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: -40%;
+  width: 40%;
+  height: 2px;
+  background: var(--text-accent);
+  pointer-events: none;
+  animation: browser-site-chip-loading 1s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-bar.browser-page-bar.is-loading::after {
+    left: 0;
+    width: 100%;
+    animation: none;
+    opacity: 0.6;
+  }
+}
+
+:where(.browser-toolbar-shell, .browser-strip-controls) button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -31,28 +49,29 @@
   padding: 0 7px;
   border: 1px solid transparent;
   border-radius: 5px;
+  background: transparent;
   color: var(--text-secondary);
   font-size: 12px;
   white-space: nowrap;
 }
 
-:is(.browser-toolbar-shell, .browser-strip-controls) button:hover {
+:where(.browser-toolbar-shell, .browser-strip-controls) button:hover:not(:disabled) {
   color: var(--text-active);
   background: var(--bg-hover);
 }
 
-:is(.browser-toolbar-shell, .browser-strip-controls) button:focus-visible {
+:where(.browser-toolbar-shell, .browser-strip-controls) button:focus-visible {
   outline: 2px solid var(--text-accent);
   outline-offset: -2px;
 }
 
-:is(.browser-toolbar-shell, .browser-strip-controls) button:disabled {
+:where(.browser-toolbar-shell, .browser-strip-controls) button:disabled {
   opacity: 0.65;
   cursor: default;
 }
 
-:is(.browser-toolbar-shell, .browser-strip-controls) button[aria-expanded='true'],
-:is(.browser-toolbar-shell, .browser-strip-controls) button.active {
+:where(.browser-toolbar-shell, .browser-strip-controls) button[aria-expanded='true'],
+:where(.browser-toolbar-shell, .browser-strip-controls) button.active {
   background: var(--bg-active);
   color: var(--text-active);
 }
@@ -110,11 +129,11 @@
   -webkit-user-select: text;
 }
 
-:is(.browser-toolbar, .browser-strip-controls) .browser-zoom-summary {
-  min-width: 96px;
+:is(.browser-page-bar, .browser-strip-controls) .browser-zoom-summary {
+  min-width: 0;
   font-variant-numeric: tabular-nums;
 }
-:is(.browser-toolbar, .browser-strip-controls) .content-open-as {
+:is(.browser-page-bar, .browser-strip-controls) .content-open-as {
   flex: 0 0 auto;
   height: 28px;
   font-size: 12px;
@@ -123,8 +142,12 @@
   color: var(--text-accent);
   white-space: nowrap;
 }
-:is(.browser-toolbar, .browser-strip-controls) .browser-account-button {
+:is(.browser-page-bar, .browser-strip-controls) .browser-account-button {
   border-color: var(--border-color);
+}
+.browser-page-bar .browser-account-button[data-mode='account-draft'] {
+  border-color: color-mix(in srgb, var(--text-accent) 55%, var(--border-color));
+  color: var(--text-primary);
 }
 .browser-account-button span {
   max-width: 112px;
@@ -132,7 +155,7 @@
   text-overflow: ellipsis;
 }
 .browser-more-button {
-  letter-spacing: 1px;
+  color: var(--text-primary);
 }
 
 .browser-toolbar-expansion {
@@ -267,7 +290,8 @@
   user-select: text;
   -webkit-user-select: text;
 }
-.browser-toolbar-shell .browser-options-row .browser-bookmark-button,
+.browser-toolbar-shell .browser-options-row > .browser-downloads-menu,
+.browser-toolbar-shell .browser-options-row > .browser-bookmark-button,
 .browser-toolbar-shell .browser-forward-compact {
   display: none;
 }
@@ -316,24 +340,26 @@
   height: 24px;
 }
 
-@container browser-row (max-width: 720px) {
-  .browser-account-button span {
-    display: none;
-  }
-  .browser-toolbar .browser-zoom-summary {
-    min-width: 96px;
+/* 窄栏按栏宽依次收起：1. 下载 → 2. 收藏 → 3. 前进；收起项在 ••• 面板显示。 */
+@container page-bar (max-width: 660px) {
+  .browser-page-bar .page-bar-right > .browser-downloads-menu {
     display: none;
   }
 }
-
-@container browser-row (max-width: 560px) {
-  .browser-toolbar {
-    gap: 3px;
-    padding: 0 6px;
+@container browser-row (max-width: 660px) {
+  .browser-toolbar-shell:not(.compact) .browser-options-row > .browser-downloads-menu {
+    display: inline-flex;
   }
-  .browser-address-field,
-  .browser-find-bar {
-    margin: 0 2px;
+}
+
+@container page-bar (max-width: 580px) {
+  .browser-page-bar .page-bar-right > .browser-bookmark-button {
+    display: none;
+  }
+}
+@container browser-row (max-width: 580px) {
+  .browser-toolbar-shell:not(.compact) .browser-options-row > .browser-bookmark-button {
+    display: inline-flex;
   }
   .browser-toolbar-expansion {
     padding: 10px;
@@ -353,27 +379,40 @@
   }
 }
 
-@container browser-row (max-width: 400px) {
-  .browser-toolbar {
-    gap: 2px;
-    padding-inline: 4px;
-  }
-  .browser-toolbar > button {
-    min-width: 26px;
-    padding-inline: 3px;
-  }
-  .browser-toolbar > .browser-bookmark-button {
+@container page-bar (max-width: 500px) {
+  .browser-page-bar .page-bar-left > .browser-forward-button {
     display: none;
   }
-  .browser-toolbar-shell:not(.compact) .browser-options-row .browser-bookmark-button {
+  .browser-page-bar .browser-account-button:not([data-mode='account-draft']) span,
+  .browser-page-bar .page-bar-right > .browser-zoom-summary {
+    display: none;
+  }
+}
+@container browser-row (max-width: 500px) {
+  .browser-toolbar-shell:not(.compact) .browser-options-row > .browser-forward-compact {
     display: inline-flex;
   }
-  .browser-address-field > svg,
-  .browser-address-protocol {
+}
+
+@container page-bar (max-width: 420px) {
+  .browser-page-bar .browser-address-field > svg,
+  .browser-page-bar .browser-address-protocol,
+  .browser-page-bar .browser-find-count {
     display: none;
   }
-  .browser-toolbar:has(.browser-find-bar) .browser-account-button {
+  .browser-page-bar .browser-address-field {
+    padding: 0 6px;
+  }
+}
+
+@container page-bar (max-width: 340px) {
+  .browser-page-bar .browser-account-button[data-mode='account-draft'] svg {
     display: none;
+  }
+  .browser-page-bar .browser-find-text-button {
+    width: 20px;
+    min-width: 20px;
+    height: 20px;
   }
 }
 
@@ -430,8 +469,7 @@
   margin: 0 3px;
   background: var(--border-color);
 }
-.browser-unified-capsule > button:hover,
-.browser-toolbar > button:hover {
+.browser-unified-capsule > button:hover {
   background: color-mix(in srgb, var(--text-active) 10%, transparent);
 }
 .browser-strip-controls:is(.editing, .finding) .browser-unified-capsule {

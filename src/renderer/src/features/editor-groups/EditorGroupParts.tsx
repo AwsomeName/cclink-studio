@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { useCommandShortcutLabel } from '../shortcuts/use-command-shortcut-label'
 import { useEditorGroupsStore, setRatio, setSnapshot } from './editor-groups-store'
 import { MAX_RATIO, MIN_RATIO } from './editor-groups'
 import './editor-groups.css'
@@ -15,38 +16,57 @@ function SplitIcon(): React.ReactElement {
   )
 }
 
-/** ◫ 向右拆分 and ⋯ (the group's menu: the current Tab's context menu), as in VS Code. */
+/** 切页栏右侧分栏按钮：单栏时向右拆分，已分栏时合并分栏。 */
 export function GroupActions({
   canSplit,
+  split = false,
+  disabledReason,
   onSplit,
-  onMenu,
+  onJoin,
 }: {
   canSplit: boolean
+  split?: boolean
+  disabledReason?: string
   onSplit: () => void
-  onMenu: (anchor: HTMLElement) => void
+  onJoin?: () => void
+  onMenu?: (anchor: HTMLElement) => void
 }): React.ReactElement {
-  return (
-    <div className="editor-group-actions" role="group" aria-label="编辑器组">
-      {canSplit && (
+  const splitShortcut = useCommandShortcutLabel('workbench.splitRight')
+  if (split && onJoin) {
+    return (
+      <div className="editor-group-actions" role="group" aria-label="分栏">
         <button
           type="button"
           className="editor-group-action"
-          title="向右拆分 (⌘\)"
-          aria-label="向右拆分"
-          onClick={onSplit}
+          title="合并分栏"
+          aria-label="合并分栏"
+          onClick={onJoin}
         >
           <SplitIcon />
         </button>
-      )}
-      <button
-        type="button"
-        className="editor-group-action"
-        title="更多操作"
-        aria-label="编辑器组更多操作"
-        onClick={(event) => onMenu(event.currentTarget)}
-      >
-        ⋯
-      </button>
+      </div>
+    )
+  }
+  const title = canSplit
+    ? `向右拆分${splitShortcut ? `（${splitShortcut}）` : ''}`
+    : (disabledReason ?? '项目首页和固定标签不能拆分')
+  return (
+    <div className="editor-group-actions" role="group" aria-label="分栏">
+      <span title={!canSplit ? title : undefined}>
+        <button
+          type="button"
+          className="editor-group-action"
+          disabled={!canSplit}
+          style={
+            !canSplit ? { opacity: 0.4, cursor: 'default', background: 'transparent' } : undefined
+          }
+          title={title}
+          aria-label="向右拆分"
+          onClick={canSplit ? onSplit : undefined}
+        >
+          <SplitIcon />
+        </button>
+      </span>
     </div>
   )
 }

@@ -18,7 +18,7 @@ export function createTabCommands(): Command[] {
   return [
     {
       id: 'workbench.newTab',
-      label: '新建 Markdown 草稿',
+      label: '新建（网页里新建网页，其他新建 Markdown）',
       category: 'Tab',
       configurable: true,
       shortcutPolicy: {
@@ -26,6 +26,24 @@ export function createTabCommands(): Command[] {
         inputPolicy: 'allow',
         defaultBindings: [{ code: 'KeyT', modifiers: ['primary'] }],
       },
+      action: async () => {
+        const active = useTabStore.getState().getActiveTab()
+        if (active?.type === 'browser') {
+          const result = await openDefaultBrowserTab(
+            useWorkspaceStore.getState().activeWorkspaceRef,
+          )
+          useTabStore.getState().requestAddressFocus(result.tabId)
+          return result
+        }
+        useTabStore
+          .getState()
+          .openTab({ type: 'editor', title: '未命名.md', icon: '📄', forceNew: true })
+      },
+    },
+    {
+      id: 'editor.newMarkdown',
+      label: '新建 Markdown 草稿',
+      category: 'Tab',
       action: () =>
         useTabStore
           .getState()
@@ -35,7 +53,11 @@ export function createTabCommands(): Command[] {
       id: 'browser.newTab',
       label: '新建浏览器页',
       category: '浏览器',
-      action: () => openDefaultBrowserTab(useWorkspaceStore.getState().activeWorkspaceRef),
+      action: async () => {
+        const result = await openDefaultBrowserTab(useWorkspaceStore.getState().activeWorkspaceRef)
+        useTabStore.getState().requestAddressFocus(result.tabId)
+        return result
+      },
     },
     {
       id: 'desktop.newTab',

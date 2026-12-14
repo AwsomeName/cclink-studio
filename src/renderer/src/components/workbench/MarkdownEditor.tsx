@@ -1332,7 +1332,13 @@ export function MarkdownEditor({
           {toolbarLead}
           <span className="toolbar-file-name muted">源码模式</span>
           {toolbarExtra}
-          <button type="button" onClick={() => void handleSave()} disabled={fileState.saving}>
+          <button
+            type="button"
+            title="保存"
+            aria-label="保存"
+            onClick={() => void handleSave()}
+            disabled={fileState.saving}
+          >
             {fileState.dirty ? '保存·' : '保存'}
           </button>
         </div>
@@ -1347,6 +1353,8 @@ export function MarkdownEditor({
                 (!parseBlockedReason || protectedPreviewAvailable) && (
                   <button
                     type="button"
+                    title="大纲"
+                    aria-label="大纲"
                     aria-expanded={outlineOpen}
                     onClick={() => setOutlineOpen(!outlineOpen)}
                   >
@@ -1363,6 +1371,21 @@ export function MarkdownEditor({
           saving={fileState.saving}
           persistenceStatus={persistenceStatus}
           diagnosticsCount={diagnostics.length}
+          find={
+            compact
+              ? undefined
+              : {
+                  open: findOpen,
+                  query: findQuery,
+                  matchCount: findMatches.length,
+                  activeIndex: activeFindIndex,
+                  inputRef: findInputRef,
+                  onOpen: openFind,
+                  onClose: closeFind,
+                  onQueryChange: setFindQuery,
+                  onMove: moveFindSelection,
+                }
+          }
           onCopyDiagnostics={() => void handleCopyDiagnosticLog()}
           onSave={() => void handleSave()}
           onInsertLink={handleInsertLink}
@@ -1374,7 +1397,7 @@ export function MarkdownEditor({
       {embeddedSource && (
         <EditorPersistenceStatus fileKey={fileKey} onSave={() => void handleSave()} />
       )}
-      {findOpen && !embeddedSource && (
+      {compact && findOpen && !embeddedSource && (
         <div className="markdown-find-bar" role="search" aria-label="在 Markdown 中查找">
           <input
             ref={findInputRef}

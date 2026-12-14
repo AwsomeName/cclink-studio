@@ -46,8 +46,8 @@ export const browserApi: BrowserApiContract = {
   getRuntimeIdentity: (tabId) => invokeIpcContract(browserIpc.getRuntimeIdentity, tabId),
   findInPage: (input) => invokeIpcContract(browserIpc.findInPage, input),
   stopFindInPage: (input) => invokeIpcContract(browserIpc.stopFindInPage, input),
-  dispatchFindShortcutForSmoke: (tabId) =>
-    invokeIpcContract(browserIpc.dispatchFindShortcutForSmoke, tabId),
+  dispatchFindShortcutForSmoke: (tabId, commandId) =>
+    invokeIpcContract(browserIpc.dispatchFindShortcutForSmoke, tabId, commandId),
   onFindShortcutTriggered: (callback) => {
     const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
       const payload = parseBrowserFindShortcutTriggeredPayload(value)

@@ -7,6 +7,8 @@ import {
   type RenderTask,
 } from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import { IconArrowLeft, IconArrowRight, IconFile, IconZoomIn, IconZoomOut } from '../common/Icons'
+import { PageBar } from './PageBar'
 import { pdfBytesForLoad, pdfjsAssetOptions } from './pdf-preview-data'
 import { recordRendererDiagnosticLog } from '../../features/diagnostics/renderer-diagnostic-log'
 
@@ -16,9 +18,11 @@ interface PdfPreviewProps {
   /** Raw bytes from local preview, or base64 from remote CodexHost previews. */
   content: Uint8Array | string
   fileName: string
+  filePath?: string
   /** Time spent reading and transferring the file before this component got it. */
   loadMs?: number
   externalLabel?: string
+  toolbarActionLabel?: string
   onOpenExternal: () => void
 }
 
@@ -67,11 +71,31 @@ const MIN_SCALE = 0.5
 const MAX_SCALE = 2
 const SCALE_STEP = 0.25
 
+export function formatPdfPageLabel(pageNumber: number, pageCount: number): string {
+  return `页码 ${pageNumber} / ${pageCount}`
+}
+
+export function formatPdfBarTitle(fileName: string, filePath?: string): string {
+  return filePath && filePath !== fileName ? `${fileName} — ${filePath}` : fileName
+}
+
+export function stepPdfPage(current: number, delta: -1 | 1, pageCount: number): number {
+  const safeCount = Math.max(1, pageCount)
+  return Math.min(safeCount, Math.max(1, current + delta))
+}
+
+export function stepPdfScale(current: number, delta: -1 | 1): number {
+  const next = Math.round((current + delta * SCALE_STEP) * 100) / 100
+  return Math.min(MAX_SCALE, Math.max(MIN_SCALE, next))
+}
+
 export function PdfPreview({
   content,
   fileName,
+  filePath,
   loadMs,
   externalLabel = '用系统应用打开',
+  toolbarActionLabel,
   onOpenExternal,
 }: PdfPreviewProps): React.ReactElement {
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -185,29 +209,63 @@ export function PdfPreview({
     }
   }, [document, pageNumber, scale])
 
+  const barTitle = formatPdfBarTitle(fileName, filePath)
+  const toolbarExternalButton = toolbarActionLabel ? (
+    <button
+      type="button"
+      className="page-bar-button collapsible"
+      title={toolbarActionLabel}
+      aria-label={toolbarActionLabel}
+      onClick={onOpenExternal}
+    >
+      <IconFile size={13} />
+      <span className="page-bar-label">{toolbarActionLabel}</span>
+    </button>
+  ) : null
+
   if (documentState.status === 'loading') {
     return (
-      <div className="file-preview-pdf-message" data-pdf-preview-status="loading">
-        正在加载 PDF...
-      </div>
+      <>
+        {toolbarExternalButton && (
+          <PageBar title={barTitle} right={toolbarExternalButton}>
+            <span className="page-bar-text">{fileName}</span>
+          </PageBar>
+        )}
+        <div className="file-preview-pdf-message" data-pdf-preview-status="loading">
+          正在加载 PDF...
+        </div>
+      </>
     )
   }
 
   if (documentState.status === 'error') {
     return (
-      <div className="file-preview-message" data-pdf-preview-status="error">
-        <div className="file-preview-message-title">PDF 加载失败</div>
-        <div className="file-preview-message-detail">{documentState.message}</div>
-        <button type="button" onClick={onOpenExternal}>
-          {externalLabel}
-        </button>
-      </div>
+      <>
+        {toolbarExternalButton && (
+          <PageBar title={barTitle} right={toolbarExternalButton}>
+            <span className="page-bar-text">{fileName}</span>
+          </PageBar>
+        )}
+        <div className="file-preview-message" data-pdf-preview-status="error">
+          <div className="file-preview-message-title">PDF 加载失败</div>
+          <div className="file-preview-message-detail">{documentState.message}</div>
+          <button
+            type="button"
+            title={externalLabel}
+            aria-label={externalLabel}
+            onClick={onOpenExternal}
+          >
+            {externalLabel}
+          </button>
+        </div>
+      </>
     )
   }
 
   const pageCount = documentState.document.numPages
   const canZoomOut = scale > MIN_SCALE
   const canZoomIn = scale < MAX_SCALE
+  const zoomPercent = Math.round(scale * 100)
 
   return (
     <div
@@ -215,43 +273,70 @@ export function PdfPreview({
       data-pdf-preview-status={pageState}
       aria-label={`PDF 预览：${fileName}`}
     >
-      <div className="file-preview-pdf-controls">
-        <button
-          type="button"
-          disabled={pageNumber <= 1}
-          onClick={() => setPageNumber((current) => Math.max(1, current - 1))}
-        >
-          上一页
-        </button>
-        <span>
-          {pageNumber} / {pageCount}
-        </span>
-        <button
-          type="button"
-          disabled={pageNumber >= pageCount}
-          onClick={() => setPageNumber((current) => Math.min(pageCount, current + 1))}
-        >
-          下一页
-        </button>
-        <span className="file-preview-pdf-control-divider" aria-hidden="true" />
-        <button
-          type="button"
-          aria-label="缩小 PDF"
-          disabled={!canZoomOut}
-          onClick={() => setScale((current) => Math.max(MIN_SCALE, current - SCALE_STEP))}
-        >
-          −
-        </button>
-        <span>{Math.round(scale * 100)}%</span>
-        <button
-          type="button"
-          aria-label="放大 PDF"
-          disabled={!canZoomIn}
-          onClick={() => setScale((current) => Math.min(MAX_SCALE, current + SCALE_STEP))}
-        >
-          ＋
-        </button>
-      </div>
+      <PageBar
+        className="file-preview-pdf-controls"
+        title={barTitle}
+        left={
+          <>
+            <button
+              type="button"
+              className="page-bar-button"
+              title="上一页"
+              aria-label="上一页"
+              disabled={pageNumber <= 1}
+              onClick={() => setPageNumber((current) => stepPdfPage(current, -1, pageCount))}
+            >
+              <IconArrowLeft size={14} />
+            </button>
+            <button
+              type="button"
+              className="page-bar-button"
+              title="下一页"
+              aria-label="下一页"
+              disabled={pageNumber >= pageCount}
+              onClick={() => setPageNumber((current) => stepPdfPage(current, 1, pageCount))}
+            >
+              <IconArrowRight size={14} />
+            </button>
+          </>
+        }
+        right={
+          <>
+            <button
+              type="button"
+              className="page-bar-button"
+              title="缩小 PDF"
+              aria-label="缩小 PDF"
+              disabled={!canZoomOut}
+              onClick={() => setScale((current) => stepPdfScale(current, -1))}
+            >
+              <IconZoomOut size={14} />
+            </button>
+            <button
+              type="button"
+              className="page-bar-button page-bar-zoom-readout"
+              title="重置缩放为 100%"
+              aria-label={`PDF 缩放 ${zoomPercent}%，点击重置为 100%`}
+              onClick={() => setScale(1)}
+            >
+              {zoomPercent}%
+            </button>
+            <button
+              type="button"
+              className="page-bar-button"
+              title="放大 PDF"
+              aria-label="放大 PDF"
+              disabled={!canZoomIn}
+              onClick={() => setScale((current) => stepPdfScale(current, 1))}
+            >
+              <IconZoomIn size={14} />
+            </button>
+            {toolbarExternalButton}
+          </>
+        }
+      >
+        <span className="page-bar-text">{formatPdfPageLabel(pageNumber, pageCount)}</span>
+      </PageBar>
       <div className="file-preview-pdf-stage">
         {pageState === 'loading' && <div className="file-preview-pdf-page-status">渲染中...</div>}
         {pageState === 'error' && (

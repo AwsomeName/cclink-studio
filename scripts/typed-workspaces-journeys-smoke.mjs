@@ -8,6 +8,7 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron } from 'playwright-core'
 import electronPath from 'electron'
+import { createFromTabMenu } from './tab-create-menu.mjs'
 const root = await realpath(await mkdtemp(join(homedir(), '.cclink-typed-smoke-')))
 const workspace = join(root, 'home/woniu-forward')
 let profile = join(root, 'profile')
@@ -360,8 +361,8 @@ try {
     .fill('工程说明\n独立工程原文\n版面切换继续编辑')
   await setLayout('standard')
   assert((await page.locator('.tiptap').innerText()).includes('版面切换继续编辑'))
-  await page.getByRole('button', { name: '新建浏览器页', exact: true }).click()
-  await page.getByRole('toolbar', { name: '浏览器工具栏' }).waitFor()
+  await createFromTabMenu(page, '网页')
+  await page.getByRole('toolbar', { name: '本页栏' }).waitFor()
   await page.getByLabel('浏览器地址', { exact: true }).waitFor()
   await page.getByLabel('浏览器地址', { exact: true }).fill(browserUrl)
   assert.equal(await page.getByLabel('浏览器地址', { exact: true }).inputValue(), browserUrl)

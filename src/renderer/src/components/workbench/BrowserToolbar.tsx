@@ -36,6 +36,7 @@ import {
 } from '../../features/browser/browser-address-suggestions'
 import { observeBrowserHistoryChanged } from '../../features/browser/browser-history-events'
 import { BrowserOpenAs } from './ContentPresentationBar'
+import { PageBar } from './PageBar'
 import { useBrowserFindStore } from '../../features/browser/browser-find-store'
 import { useToastStore } from '../common/Toast'
 import {
@@ -135,6 +136,16 @@ export function getBrowserEnvironmentLabel(
   return '环境异常'
 }
 
+function BrowserMoreIcon(): React.ReactElement {
+  return (
+    <svg width={16} height={16} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <circle cx="3.25" cy="8" r="1.35" fill="currentColor" />
+      <circle cx="8" cy="8" r="1.35" fill="currentColor" />
+      <circle cx="12.75" cy="8" r="1.35" fill="currentColor" />
+    </svg>
+  )
+}
+
 export function BrowserToolbar({
   tabId,
   tab,
@@ -175,6 +186,7 @@ export function BrowserToolbar({
   const compactSetting = useSettingsStore((state) => state.settings.browserAddressBarAutoHide)
   const updateSettings = useSettingsStore((state) => state.updateSettings)
   const pageLoading = useBrowserAddressBarStore((state) => Boolean(state.pages[tabId]?.loading))
+  const isLoading = pageLoading || browserState?.navigation?.status === 'loading'
   const searchEngine = useSettingsStore((state) => state.settings.browserSearchEngine) ?? 'bing'
   const bookmarks = useBrowserStore((state) => state.bookmarks)
   const addBookmark = useBrowserStore((state) => state.addBookmark)
@@ -441,6 +453,7 @@ export function BrowserToolbar({
     <>
       <button
         type="button"
+        className="page-bar-button browser-back-button"
         onClick={() => window.cclinkStudio.browser.goBack(tabId)}
         title="后退"
         aria-label="后退"
@@ -449,7 +462,7 @@ export function BrowserToolbar({
       </button>
       <button
         type="button"
-        className="browser-forward-button"
+        className="page-bar-button browser-forward-button"
         onClick={() => window.cclinkStudio.browser.goForward(tabId)}
         title="前进"
         aria-label="前进"
@@ -458,6 +471,7 @@ export function BrowserToolbar({
       </button>
       <button
         type="button"
+        className="page-bar-button browser-reload-button"
         onClick={() => window.cclinkStudio.browser.reload(tabId)}
         title="刷新"
         aria-label="刷新"
@@ -475,6 +489,7 @@ export function BrowserToolbar({
         onChange={(event) => updateFindQuery(event.target.value)}
         onFocus={() => void window.cclinkStudio.window.focusRenderer()}
         onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return
           if (event.key === 'Enter') {
             event.preventDefault()
             void runBrowserFind(
@@ -759,6 +774,7 @@ export function BrowserToolbar({
               onMouseEnter={() => setHighlightedSuggestion(index)}
               onClick={() => chooseSuggestion(suggestion)}
               title={suggestion.url}
+              aria-label={`${suggestion.title} ${suggestion.detail}`}
             >
               {suggestion.kind === 'search' ? (
                 <IconSearch size={13} />
@@ -809,7 +825,7 @@ export function BrowserToolbar({
   const bookmarkButton = bookmarkable && (
     <button
       type="button"
-      className={`browser-bookmark-button${currentBookmark ? ' active' : ''}`}
+      className={`page-bar-button browser-bookmark-button${currentBookmark ? ' active' : ''}`}
       title={currentBookmark ? '取消收藏' : '收藏到当前项目'}
       aria-label={currentBookmark ? '取消收藏' : '收藏到当前项目'}
       aria-pressed={Boolean(currentBookmark)}
@@ -819,59 +835,82 @@ export function BrowserToolbar({
     </button>
   )
 
-  const trailingButtons = (
+  const zoomSummaryButton = (
+    <button
+      type="button"
+      className="page-bar-button browser-zoom-summary"
+      title="网页缩放与显示选项"
+      aria-label="网页缩放与显示选项"
+      aria-expanded={expandedPanel === 'options'}
+      aria-controls={`browser-options-${tabId}`}
+      onClick={(event) => toggleOptions(event.currentTarget, true)}
+    >
+      {browserState?.zoomMode === 'fit' && <span className="zoom-mode-label">自动</span>}
+      <span>{zoomPercent}%</span>
+      <IconChevronDown size={12} />
+    </button>
+  )
+
+  const accountButton = (
+    <button
+      type="button"
+      className="page-bar-button bordered browser-account-button"
+      data-mode={getBrowserTabMode(tab)}
+      title={draftId ? '保存账号和登录状态' : `当前登录环境：${environmentLabel}`}
+      aria-label={draftId ? '保存账号和登录状态' : `当前登录环境：${environmentLabel}`}
+      aria-expanded={draftId ? expandedPanel === 'save' : expandedPanel === 'options'}
+      aria-controls={draftId ? `browser-save-${tabId}` : `browser-options-${tabId}`}
+      disabled={saving}
+      onClick={(event) => {
+        panelTriggerRef.current = event.currentTarget
+        if (draftId) {
+          if (expandedPanel === 'save') closePanel()
+          else prepareSave()
+        } else toggleOptions(event.currentTarget)
+      }}
+    >
+      <IconUser size={16} />
+      <span>
+        {draftId ? '保存账号' : tab.webResourceRef ? accountLabel || tab.title : '默认环境'}
+      </span>
+    </button>
+  )
+
+  const moreButton = (
+    <button
+      type="button"
+      ref={moreButtonRef}
+      className="page-bar-button browser-more-button"
+      title="更多浏览器操作"
+      aria-label="更多浏览器操作"
+      aria-expanded={expandedPanel === 'options'}
+      aria-controls={`browser-options-${tabId}`}
+      disabled={saving}
+      onClick={(event) => toggleOptions(event.currentTarget)}
+    >
+      <BrowserMoreIcon />
+    </button>
+  )
+
+  const stripTrailingButtons = (
     <>
       {bookmarkButton}
       <BrowserDownloadsMenu />
       <BrowserOpenAs tab={tab} />
-      <button
-        type="button"
-        className="browser-zoom-summary"
-        title="网页缩放与显示选项"
-        aria-label="网页缩放与显示选项"
-        aria-expanded={expandedPanel === 'options'}
-        aria-controls={`browser-options-${tabId}`}
-        onClick={(event) => toggleOptions(event.currentTarget, true)}
-      >
-        {browserState?.zoomMode === 'fit' && <span className="zoom-mode-label">自动</span>}
-        <span>{zoomPercent}%</span>
-        <IconChevronDown size={12} />
-      </button>
-      <button
-        type="button"
-        className="browser-account-button"
-        data-mode={getBrowserTabMode(tab)}
-        title={draftId ? '保存账号和登录状态' : `当前登录环境：${environmentLabel}`}
-        aria-label={draftId ? '保存账号和登录状态' : `当前登录环境：${environmentLabel}`}
-        aria-expanded={draftId ? expandedPanel === 'save' : expandedPanel === 'options'}
-        aria-controls={draftId ? `browser-save-${tabId}` : `browser-options-${tabId}`}
-        disabled={saving}
-        onClick={(event) => {
-          panelTriggerRef.current = event.currentTarget
-          if (draftId) {
-            if (expandedPanel === 'save') closePanel()
-            else prepareSave()
-          } else toggleOptions(event.currentTarget)
-        }}
-      >
-        <IconUser size={16} />
-        <span>
-          {draftId ? '保存账号' : tab.webResourceRef ? accountLabel || tab.title : '默认环境'}
-        </span>
-      </button>
-      <button
-        type="button"
-        ref={moreButtonRef}
-        className="browser-more-button"
-        title="更多浏览器操作"
-        aria-label="更多浏览器操作"
-        aria-expanded={expandedPanel === 'options'}
-        aria-controls={`browser-options-${tabId}`}
-        disabled={saving}
-        onClick={(event) => toggleOptions(event.currentTarget)}
-      >
-        <span aria-hidden="true">•••</span>
-      </button>
+      {zoomSummaryButton}
+      {accountButton}
+      {moreButton}
+    </>
+  )
+
+  const pageBarRight = (
+    <>
+      <BrowserOpenAs tab={tab} />
+      {zoomPercent !== 100 && zoomSummaryButton}
+      {bookmarkButton}
+      <BrowserDownloadsMenu />
+      {accountButton}
+      {moreButton}
     </>
   )
 
@@ -898,7 +937,7 @@ export function BrowserToolbar({
                   siteChip
                 ))}
             </div>
-            {trailingButtons}
+            {stripTrailingButtons}
           </div>,
           stripSlot,
         )
@@ -908,11 +947,13 @@ export function BrowserToolbar({
     <div className={`browser-toolbar-shell${compact ? ' compact' : ''}`}>
       {stripControls}
       {!compact && (
-        <div className="browser-toolbar" role="toolbar" aria-label="浏览器工具栏">
-          {navButtons}
+        <PageBar
+          className={`browser-page-bar${isLoading ? ' is-loading' : ''}`}
+          left={navButtons}
+          right={pageBarRight}
+        >
           {findBar ?? addressField}
-          {trailingButtons}
-        </div>
+        </PageBar>
       )}
 
       {expandedPanel === 'save' && draftId && (
@@ -959,13 +1000,21 @@ export function BrowserToolbar({
               aria-label="账号手机号或平台用户名"
             />
             <div className="browser-resource-save-actions">
-              <button type="button" disabled={saving} onClick={closePanel}>
+              <button
+                type="button"
+                title="取消保存账号"
+                aria-label="取消保存账号"
+                disabled={saving}
+                onClick={closePanel}
+              >
                 取消
               </button>
               {duplicateAccountId ? (
                 <>
                   <button
                     type="button"
+                    title="打开已有账号"
+                    aria-label="打开已有账号"
                     disabled={saving}
                     onClick={() => void openExistingAccount()}
                   >
@@ -974,6 +1023,8 @@ export function BrowserToolbar({
                   <button
                     type="button"
                     className="primary"
+                    title="作为另一个账号保存"
+                    aria-label="作为另一个账号保存"
                     disabled={saving}
                     onClick={() => void saveDraft('save-another')}
                   >
@@ -984,6 +1035,7 @@ export function BrowserToolbar({
                 <button
                   type="button"
                   className="primary"
+                  title={saving ? '正在保存账号' : '保存账号'}
                   disabled={saving}
                   onClick={() => void saveDraft()}
                 >
@@ -1123,21 +1175,22 @@ export function BrowserToolbar({
               <span>前进</span>
             </button>
             {bookmarkButton}
+            <BrowserDownloadsMenu />
             <BrowserHistoryMenu onOpenUrl={onOpenUrl} showLabel />
             <button
               type="button"
-              className={compactSetting ? '' : 'active'}
-              aria-pressed={!compactSetting}
+              className={compactSetting ? 'active' : ''}
+              aria-pressed={Boolean(compactSetting)}
               title={
                 compactSetting
-                  ? '完整地址栏：网址和按钮恢复为标签下方独立一行'
-                  : '紧凑工具栏：单屏时将网页导航和网站名并入标签行'
+                  ? '已并入标签行：点击恢复为标签下方独立本页栏'
+                  : '并入标签行：单屏时将网页导航和网站名并入切页栏'
               }
-              aria-label="完整地址栏"
+              aria-label="并入标签行"
               onClick={() => void updateSettings({ browserAddressBarAutoHide: !compactSetting })}
             >
               <IconPin size={15} />
-              <span>完整地址栏</span>
+              <span>并入标签行</span>
             </button>
             <button
               type="button"

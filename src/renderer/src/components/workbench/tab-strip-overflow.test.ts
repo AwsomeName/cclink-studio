@@ -9,21 +9,21 @@ describe('tab overflow', () => {
   ]
 
   it('includes partial tabs on either edge and collapsed pins', () => {
-    expect(measureTabOverflow(tabs, { left: 0, right: 220 }, 44, 2)).toEqual({
+    expect(measureTabOverflow(tabs, { left: 0, right: 176 }, 44, 2)).toEqual({
       count: 4,
       after: true,
     })
   })
 
-  it('excludes the button itself when deciding whether every ordinary tab fits', () => {
-    expect(measureTabOverflow(tabs, { left: 0, right: 300 }, 44, 0)).toEqual({
+  it('reclaims the external +N button width when deciding whether every ordinary tab fits', () => {
+    expect(measureTabOverflow(tabs, { left: 0, right: 256 }, 44, 0)).toEqual({
       count: 0,
       after: false,
     })
   })
 
   it('keeps the list available at the right edge and for hidden pins alone', () => {
-    expect(measureTabOverflow(tabs, { left: 10, right: 294 }, 44, 0)).toEqual({
+    expect(measureTabOverflow(tabs, { left: 10, right: 250 }, 44, 0)).toEqual({
       count: 1,
       after: false,
     })

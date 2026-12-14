@@ -454,6 +454,84 @@ describe('SettingsService component setup onboarding', () => {
   })
 })
 
+describe('SettingsService two-row tab bar migration', () => {
+  it('migrates legacy browserAddressBarAutoHide=true to false once and queues the upgrade notice', async () => {
+    await writeFile(
+      join(tempDir, 'settings.json'),
+      JSON.stringify({ browserAddressBarAutoHide: true }),
+      'utf8',
+    )
+
+    const service = createSettingsService()
+    await service.loadState()
+
+    expect(service.getAll()).toMatchObject({
+      browserAddressBarAutoHide: false,
+      tabTwoRowsMigrated: true,
+      tabTwoRowsNoticePending: true,
+    })
+    expect(JSON.parse(await readFile(join(tempDir, 'settings.json'), 'utf8'))).toMatchObject({
+      browserAddressBarAutoHide: false,
+      tabTwoRowsMigrated: true,
+      tabTwoRowsNoticePending: true,
+    })
+  })
+
+  it('migrates legacy browserAddressBarAutoHide=false without queueing a notice', async () => {
+    await writeFile(
+      join(tempDir, 'settings.json'),
+      JSON.stringify({ browserAddressBarAutoHide: false }),
+      'utf8',
+    )
+
+    const service = createSettingsService()
+    await service.loadState()
+
+    expect(service.getAll()).toMatchObject({
+      browserAddressBarAutoHide: false,
+      tabTwoRowsMigrated: true,
+      tabTwoRowsNoticePending: false,
+    })
+    expect(JSON.parse(await readFile(join(tempDir, 'settings.json'), 'utf8'))).toMatchObject({
+      browserAddressBarAutoHide: false,
+      tabTwoRowsMigrated: true,
+      tabTwoRowsNoticePending: false,
+    })
+  })
+
+  it('respects user re-enabling browserAddressBarAutoHide=true across restarts after migration', async () => {
+    await writeFile(
+      join(tempDir, 'settings.json'),
+      JSON.stringify({ browserAddressBarAutoHide: true }),
+      'utf8',
+    )
+
+    const firstLaunch = createSettingsService()
+    await firstLaunch.loadState()
+    await firstLaunch.set({ tabTwoRowsNoticePending: false, browserAddressBarAutoHide: true })
+
+    const secondLaunch = createSettingsService()
+    await secondLaunch.loadState()
+
+    expect(secondLaunch.getAll()).toMatchObject({
+      browserAddressBarAutoHide: true,
+      tabTwoRowsMigrated: true,
+      tabTwoRowsNoticePending: false,
+    })
+  })
+
+  it('defaults a fresh install without settings.json to two rows with no notice', async () => {
+    const service = createSettingsService()
+    await service.loadState()
+
+    expect(service.getAll()).toMatchObject({
+      browserAddressBarAutoHide: false,
+      tabTwoRowsMigrated: true,
+      tabTwoRowsNoticePending: false,
+    })
+  })
+})
+
 describe('SettingsService keybinding persistence', () => {
   it('serializes concurrent setting updates without losing either change', async () => {
     const service = createSettingsService()

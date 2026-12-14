@@ -4,6 +4,7 @@ import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { chromium } from 'playwright-core'
 import { createSmokeRuntime } from './smoke-runtime.mjs'
+import { createFromTabMenu } from './tab-create-menu.mjs'
 
 const { logFile, rendererOrigin, runDir, runRestart } = createSmokeRuntime(import.meta.url)
 const keepRunning = process.argv.includes('--keep-running')
@@ -111,11 +112,8 @@ async function assertMarkdownEditorFocus(page, message) {
 }
 
 async function createTabFromToolbar(page, label) {
-  const name = label === 'Markdown 草稿' ? '新建 Markdown 草稿' : `新建 ${label}`
-  await page
-    .getByRole('group', { name: '新建', exact: true })
-    .getByRole('button', { name, exact: true })
-    .click()
+  const names = { 'Markdown 草稿': 'Markdown', 浏览器页: '网页', Terminal: '终端' }
+  await createFromTabMenu(page, names[label] ?? label)
 }
 
 async function restoreWorkspaceSettings() {
@@ -445,7 +443,7 @@ async function main() {
       (await page.locator('.toolbar-filepath').count()) === 0,
       'markdown toolbar still exposes the redundant file path',
     )
-    const savedState = page.locator('.toolbar-save-state')
+    const savedState = page.locator('.page-bar-save-status')
     await savedState.waitFor({ state: 'visible', timeout: 10_000 })
     const savedLayout = await savedState.evaluate((element) => ({
       whiteSpace: getComputedStyle(element).whiteSpace,
@@ -459,7 +457,7 @@ async function main() {
     await page.keyboard.type(
       '# Workflow Smoke\n\nsaved through editor\n\nsaved through editor again',
     )
-    const saveAction = page.locator('.toolbar-save-action')
+    const saveAction = page.locator('.page-bar-save-action')
     await saveAction.waitFor({ state: 'visible', timeout: 10_000 })
     const saveLayout = await saveAction.evaluate((element) => ({
       whiteSpace: getComputedStyle(element).whiteSpace,
@@ -469,7 +467,7 @@ async function main() {
     assert(saveLayout.height <= 28, 'save action is taller than the toolbar control')
     await saveAction.click()
     await page.waitForFunction(
-      () => document.querySelector('.toolbar-save-state')?.textContent?.includes('已保存'),
+      () => document.querySelector('.page-bar-save-status')?.textContent?.includes('已保存'),
       null,
       { timeout: 10_000 },
     )
@@ -508,7 +506,7 @@ async function main() {
     )
     await findInput.fill('saved through editor')
     await page.waitForFunction(
-      () => document.querySelector('.markdown-find-count')?.textContent === '1/2',
+      () => document.querySelector('.page-bar-find-count')?.textContent === '1/2',
       null,
       { timeout: 5_000 },
     )
@@ -523,19 +521,19 @@ async function main() {
 
     await page.keyboard.press('Enter')
     await page.waitForFunction(
-      () => document.querySelector('.markdown-find-count')?.textContent === '2/2',
+      () => document.querySelector('.page-bar-find-count')?.textContent === '2/2',
     )
     await page.keyboard.press('Shift+Enter')
     await page.waitForFunction(
-      () => document.querySelector('.markdown-find-count')?.textContent === '1/2',
+      () => document.querySelector('.page-bar-find-count')?.textContent === '1/2',
     )
     assert(
-      (await page.locator('.toolbar-save-state').innerText()).includes('已保存'),
+      (await page.locator('.page-bar-save-status').innerText()).includes('已保存'),
       'find navigation dirtied the Markdown document',
     )
 
     await page.keyboard.press('Escape')
-    await page.locator('.markdown-find-bar').waitFor({ state: 'detached', timeout: 5_000 })
+    await page.locator('.page-bar-find').waitFor({ state: 'detached', timeout: 5_000 })
     await page.waitForFunction(() => Boolean(document.activeElement?.closest('.tiptap')))
     return 'Cmd/Ctrl+F found 2 matches and preserved the saved state'
   })
@@ -581,12 +579,9 @@ async function main() {
       await editor.click()
       await page.keyboard.press(`${modifier}+F`)
       await page.waitForTimeout(150)
-      assert(
-        (await page.locator('.markdown-find-bar').count()) === 0,
-        'old find shortcut still works',
-      )
+      assert((await page.locator('.page-bar-find').count()) === 0, 'old find shortcut still works')
       await page.keyboard.press(`${modifier}+G`)
-      await page.locator('.markdown-find-bar').waitFor({ state: 'visible', timeout: 5_000 })
+      await page.locator('.page-bar-find').waitFor({ state: 'visible', timeout: 5_000 })
       await page.keyboard.press('Escape')
 
       const logBeforeRestart = await readLog()
@@ -601,7 +596,7 @@ async function main() {
       await page.getByRole('tab', { name: /notes\.md/ }).click()
       await page.locator('.tiptap').first().click()
       await page.keyboard.press(`${modifier}+G`)
-      await page.locator('.markdown-find-bar').waitFor({ state: 'visible', timeout: 5_000 })
+      await page.locator('.page-bar-find').waitFor({ state: 'visible', timeout: 5_000 })
       await page.keyboard.press('Escape')
       return 'settings rebind took effect, old key stopped, and app restart preserved the new key'
     },
@@ -632,7 +627,7 @@ async function main() {
     await sourceFind.waitFor({ state: 'visible', timeout: 5_000 })
     await sourceFind.fill('browser needle')
     await page.waitForFunction(
-      () => document.querySelector('.markdown-find-count')?.textContent === '1/3',
+      () => document.querySelector('.page-bar-find-count')?.textContent === '1/3',
       null,
       { timeout: 5_000 },
     )
@@ -646,7 +641,7 @@ async function main() {
     await page.keyboard.press('Enter')
     await page.waitForTimeout(400)
     await page.keyboard.press(`${modifier}+G`)
-    const terminalFind = page.getByRole('textbox', { name: '查找 Terminal 输出' })
+    const terminalFind = page.getByRole('textbox', { name: '查找终端输出' })
     await terminalFind.waitFor({ state: 'visible', timeout: 5_000 })
     await terminalFind.fill('terminal-needle')
     await page.keyboard.press('Enter')
@@ -767,7 +762,7 @@ async function main() {
     )
     await page.keyboard.press(`${modifier}+S`)
     await page.waitForFunction(
-      () => document.querySelector('.toolbar-save-state')?.textContent?.includes('已保存'),
+      () => document.querySelector('.page-bar-save-status')?.textContent?.includes('已保存'),
       null,
       { timeout: 10_000 },
     )
@@ -894,7 +889,7 @@ async function main() {
 
     await page.keyboard.press(`${modifier}+S`)
     await page.waitForFunction(
-      () => document.querySelector('.toolbar-save-state')?.textContent?.includes('已保存'),
+      () => document.querySelector('.page-bar-save-status')?.textContent?.includes('已保存'),
       null,
       { timeout: 10_000 },
     )
@@ -986,7 +981,7 @@ async function main() {
 
     await page.keyboard.press(`${modifier}+S`)
     await page.waitForFunction(
-      () => document.querySelector('.toolbar-save-state')?.textContent?.includes('已保存'),
+      () => document.querySelector('.page-bar-save-status')?.textContent?.includes('已保存'),
       null,
       { timeout: 10_000 },
     )
@@ -1036,9 +1031,9 @@ async function main() {
     const firstOrderedParagraph = editor.locator(':scope > ol > li > p').first()
     await firstOrderedParagraph.click()
     await page.keyboard.type('第一件事')
-    await page.locator('.toolbar-save-action').click()
+    await page.locator('.page-bar-save-action').click()
     await page.waitForFunction(
-      () => document.querySelector('.toolbar-save-state')?.textContent?.includes('已保存'),
+      () => document.querySelector('.page-bar-save-status')?.textContent?.includes('已保存'),
       null,
       { timeout: 10_000 },
     )
@@ -1104,9 +1099,9 @@ async function main() {
     await heading.click()
     await page.keyboard.press('End')
     await page.keyboard.type(' updated')
-    await page.locator('.toolbar-save-action').click()
+    await page.locator('.page-bar-save-action').click()
     await page.waitForFunction(
-      () => document.querySelector('.toolbar-save-state')?.textContent?.includes('已保存'),
+      () => document.querySelector('.page-bar-save-status')?.textContent?.includes('已保存'),
       null,
       { timeout: 10_000 },
     )
@@ -1205,9 +1200,9 @@ async function main() {
     await page.waitForTimeout(150)
     const scrollTopBeforeSave = await scrollContainer.evaluate((element) => element.scrollTop)
     assert(scrollTopBeforeSave > 100, 'large Markdown fixture was not scrollable before save')
-    await page.locator('.toolbar-save-action').click()
+    await page.locator('.page-bar-save-action').click()
     await page.waitForFunction(
-      () => document.querySelector('.toolbar-save-state')?.textContent?.includes('已保存'),
+      () => document.querySelector('.page-bar-save-status')?.textContent?.includes('已保存'),
       null,
       { timeout: 10_000 },
     )
@@ -1354,7 +1349,7 @@ async function main() {
   })
 
   await runCheck('browser tab is available from the workbench', async () => {
-    await page.locator('.tab-new-browser-button').click()
+    await createFromTabMenu(page, '网页')
     await page.waitForSelector('.url-input', { timeout: 15_000 })
     const url = await page.evaluate(() => window.cclinkStudio.browser.getCurrentURL('browser'))
     assert(typeof url === 'string', 'browser current URL should be readable')
@@ -1484,7 +1479,7 @@ async function main() {
     await page.getByRole('tab', { name: /notes\.md/ }).click()
     await page.locator('.tiptap').first().click()
     await page.keyboard.press(`${modifier}+F`)
-    await page.locator('.markdown-find-bar').waitFor({ state: 'visible', timeout: 5_000 })
+    await page.locator('.page-bar-find').waitFor({ state: 'visible', timeout: 5_000 })
     await page.keyboard.press('Escape')
     return 'conflict was explicit; W/Q recording was safe; all-reset preserved other settings'
   })

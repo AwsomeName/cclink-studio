@@ -346,7 +346,7 @@ try {
     await editor().waitFor()
     await sleep(800)
     const savedLabel = await page
-      .locator('.toolbar-save-state')
+      .locator('.page-bar-save-status')
       .innerText()
       .catch(() => '')
     const dirtyDot = await tabFor('a1.md').locator('.tab-dirty-dot').count()

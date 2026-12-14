@@ -1406,10 +1406,9 @@ export function SettingsPage({
                 onReset={resetOne}
               >
                 <div className="settings-label">
-                  <span>紧凑浏览器工具栏</span>
+                  <span>把本页栏并入切页栏</span>
                   <span className="settings-description">
-                    单屏时将网页导航和网站名并入标签行。点网站名或按 ⌘L
-                    编辑网址。分屏或关闭此项时，地址栏独占一行。
+                    只对网页生效，适合小屏幕。开启后网址和网页按钮放进标签那一行；左右分栏时仍是两行。
                   </span>
                 </div>
                 <div className="settings-control">

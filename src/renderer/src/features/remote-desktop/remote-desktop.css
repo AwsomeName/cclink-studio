@@ -11,6 +11,10 @@
 .remote-desktop-screen[hidden] {
   display: none;
 }
+/* 远程桌面本页栏显示时占顶部 36px，非全屏桌面容器从 36px 起铺满剩余区域。 */
+.page-bar-shell:has(> .remote-desktop-page-bar) ~ .remote-desktop:not(.fullscreen) {
+  top: 36px;
+}
 .remote-desktop-form {
   margin: auto;
   width: min(360px, 90%);
@@ -159,38 +163,21 @@
 .remote-desktop-dot.interrupted {
   background: #d29922;
 }
-.remote-desktop-tab-mode-wrap {
-  display: inline-flex;
-}
-.remote-desktop-tab-mode {
-  display: inline-flex;
-  align-items: center;
-  gap: 1px;
-  height: 18px;
-  padding: 0 3px;
-  color: inherit;
-  background: transparent;
-  border: 1px solid var(--border-color);
-  border-radius: 4px;
-  cursor: pointer;
-}
-.remote-desktop-tab-mode:hover {
-  background: var(--bg-hover, rgba(255, 255, 255, 0.08));
-}
 .tab.pinned.remote-desktop-live {
-  flex: 0 0 auto;
-  width: auto;
+  flex: 0 0 40px;
+  width: 40px;
   min-width: 40px;
-  max-width: none;
-  gap: 5px;
-  padding: 0 7px;
+  max-width: 40px;
+  gap: 0;
+  padding: 0;
 }
-.tab .remote-desktop-dot,
-.tab .remote-desktop-tab-mode-wrap {
+.tab .remote-desktop-dot {
   margin-left: 4px;
 }
-.tab.pinned .remote-desktop-dot,
-.tab.pinned .remote-desktop-tab-mode-wrap {
+.tab.pinned .remote-desktop-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
   margin-left: 0;
 }
 .remote-desktop-menu {

@@ -19,7 +19,14 @@ export function useBrowserFindBridge(): void {
     () => (findCommand ? effectiveBindingsForCommand(findCommand, overrides) : []),
     [findCommand, overrides],
   )
-  const bindingKey = bindings.map(keyChordId).join('|')
+  const newTabCommand = commands.find((command) => command.id === 'workbench.newTab')
+  const newTabBindings = useMemo(
+    () => (newTabCommand ? effectiveBindingsForCommand(newTabCommand, overrides) : []),
+    [newTabCommand, overrides],
+  )
+  const bindingKey = [bindings, newTabBindings]
+    .map((chords) => chords.map(keyChordId).join('|'))
+    .join(';')
   const appliedConfigVersionRef = useRef<number | null>(null)
 
   useEffect(() => {
@@ -32,7 +39,7 @@ export function useBrowserFindBridge(): void {
       message: null,
     })
     void window.cclinkStudio.browser
-      .syncFindShortcut({ configVersion, bindings })
+      .syncFindShortcut({ configVersion, bindings, newTabBindings })
       .then((result) => {
         if (cancelled) return
         if (result.appliedConfigVersion !== configVersion) {
@@ -66,10 +73,7 @@ export function useBrowserFindBridge(): void {
 
   useEffect(() => {
     return window.cclinkStudio.browser.onFindShortcutTriggered((payload) => {
-      if (
-        payload.commandId !== 'workbench.find' ||
-        payload.configVersion !== appliedConfigVersionRef.current
-      ) {
+      if (payload.configVersion !== appliedConfigVersionRef.current) {
         return
       }
       const state = useTabStore.getState()
@@ -91,7 +95,7 @@ export function useBrowserFindBridge(): void {
         ) {
           return
         }
-        void useCommandStore.getState().executeCommand('workbench.find', { source: 'shortcut' })
+        void useCommandStore.getState().executeCommand(payload.commandId, { source: 'shortcut' })
       })
     })
   }, [])

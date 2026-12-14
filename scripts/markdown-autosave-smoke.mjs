@@ -154,7 +154,7 @@ try {
     async () => (await readFile(join(workspace, 'auto.md'), 'utf8')).includes('AUTO-SAVE-FIRST'),
     'automatic disk write',
   )
-  await page.locator('.toolbar-save-state').getByText('已保存', { exact: true }).waitFor()
+  await page.locator('.page-bar-save-status').getByText('已保存', { exact: true }).waitFor()
   assert.equal((await editor().boundingBox()).y, editorBeforeSave.y)
   assert.deepEqual(await page.locator('.toolbar-save-control').boundingBox(), saveControlBeforeSave)
   await page.screenshot({ path: join(evidence, 'autosave-saved.png') })

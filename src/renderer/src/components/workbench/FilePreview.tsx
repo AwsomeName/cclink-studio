@@ -10,7 +10,7 @@ import {
 import type { FsOfficePreviewBlock, FsRenderResult } from '@shared/ipc/fs'
 import { useCommandStore } from '../../stores/command-store'
 import { useToastStore } from '../common/Toast'
-import { IconClipboard } from '../common/Icons'
+import { IconClipboard, IconFile, IconFolder, IconLink } from '../common/Icons'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
 import { registerImagePreviewContextSurface } from '../../features/context-actions/image-preview-context-surface'
 import {
@@ -20,6 +20,7 @@ import {
 import { copyTextToClipboard } from '../../utils/clipboard'
 import { copyBase64ImageToClipboard } from '../../utils/image-clipboard'
 import { PptxPreview } from './PptxPreview'
+import { PageBar } from './PageBar'
 import { PdfPreview } from './PdfPreview'
 import { decodePdfBase64 } from './pdf-preview-data'
 import { AltiumPreview } from './AltiumPreview'
@@ -174,10 +175,20 @@ function FilePreviewContent({
         <div className="file-preview-message">
           <div className="file-preview-message-title">无法预览文件</div>
           <div className="file-preview-message-detail">{state.message}</div>
-          <button type="button" onClick={() => setReloadGeneration((value) => value + 1)}>
+          <button
+            type="button"
+            title="重新加载"
+            aria-label="重新加载"
+            onClick={() => setReloadGeneration((value) => value + 1)}
+          >
             重新加载
           </button>
-          <button type="button" onClick={openExternal}>
+          <button
+            type="button"
+            title="用系统应用打开"
+            aria-label="用系统应用打开"
+            onClick={openExternal}
+          >
             用系统应用打开
           </button>
         </div>
@@ -211,30 +222,62 @@ function FilePreviewContent({
     return <SpreadsheetPreview key={filePath} result={result} onOpenExternal={openExternal} />
   }
 
+  const openExternalButton = (
+    <button
+      type="button"
+      className="page-bar-button collapsible"
+      title="系统打开"
+      aria-label="系统打开"
+      onClick={openExternal}
+    >
+      <IconFile size={13} />
+      <span className="page-bar-label">系统打开</span>
+    </button>
+  )
+
   if (result.kind === 'image') {
     return (
       <div className="file-preview image">
-        <div className="file-preview-toolbar">
-          <div>
-            <div className="file-preview-title">{result.fileName}</div>
-            <div className="file-preview-path">{result.path}</div>
-          </div>
-          <div className="file-preview-toolbar-actions">
-            <button type="button" onClick={() => void imageAction('copyImage')} title="复制图片">
-              <IconClipboard size={13} />
-              复制图片
-            </button>
-            <button type="button" onClick={() => void imageAction('copyPath')}>
-              复制路径
-            </button>
-            <button type="button" onClick={() => void imageAction('reveal')}>
-              在 Finder 中显示
-            </button>
-            <button type="button" onClick={openExternal}>
-              系统打开
-            </button>
-          </div>
-        </div>
+        <PageBar
+          title={result.path}
+          right={
+            <>
+              <button
+                type="button"
+                className="page-bar-button collapsible"
+                title="复制图片"
+                aria-label="复制图片"
+                onClick={() => void imageAction('copyImage')}
+              >
+                <IconClipboard size={13} />
+                <span className="page-bar-label">复制图片</span>
+              </button>
+              <button
+                type="button"
+                className="page-bar-button collapsible collapsible-early"
+                title="复制路径"
+                aria-label="复制路径"
+                onClick={() => void imageAction('copyPath')}
+              >
+                <IconLink size={13} />
+                <span className="page-bar-label">复制路径</span>
+              </button>
+              <button
+                type="button"
+                className="page-bar-button collapsible collapsible-early"
+                title="在 Finder 中显示"
+                aria-label="在 Finder 中显示"
+                onClick={() => void imageAction('reveal')}
+              >
+                <IconFolder size={13} />
+                <span className="page-bar-label">在 Finder 中显示</span>
+              </button>
+              {openExternalButton}
+            </>
+          }
+        >
+          <span className="page-bar-text">{result.fileName}</span>
+        </PageBar>
         <div
           className="file-preview-image-stage"
           tabIndex={0}
@@ -279,19 +322,12 @@ function FilePreviewContent({
   if (result.kind === 'pdf') {
     return (
       <div className="file-preview pdf">
-        <div className="file-preview-toolbar">
-          <div>
-            <div className="file-preview-title">{result.fileName}</div>
-            <div className="file-preview-path">{result.path}</div>
-          </div>
-          <button type="button" onClick={openExternal}>
-            系统打开
-          </button>
-        </div>
         <PdfPreview
           content={result.content}
           fileName={result.fileName}
+          filePath={result.path}
           loadMs={state.loadMs}
+          toolbarActionLabel="系统打开"
           onOpenExternal={openExternal}
         />
       </div>
@@ -301,15 +337,9 @@ function FilePreviewContent({
   if (result.kind === 'media') {
     return (
       <div className="file-preview media">
-        <div className="file-preview-toolbar">
-          <div>
-            <div className="file-preview-title">{result.fileName}</div>
-            <div className="file-preview-path">{result.path}</div>
-          </div>
-          <button type="button" onClick={openExternal}>
-            系统打开
-          </button>
-        </div>
+        <PageBar title={result.path} right={openExternalButton}>
+          <span className="page-bar-text">{result.fileName}</span>
+        </PageBar>
         {result.playable && result.content && result.mimeType ? (
           <div className="file-preview-media-stage">
             {result.mediaKind === 'video' ? (
@@ -324,7 +354,12 @@ function FilePreviewContent({
             <div className="file-preview-message-detail">
               {result.reason ?? '该媒体格式需要系统播放器或转码后预览。'}
             </div>
-            <button type="button" onClick={openExternal}>
+            <button
+              type="button"
+              title="用系统应用打开"
+              aria-label="用系统应用打开"
+              onClick={openExternal}
+            >
               用系统应用打开
             </button>
           </div>
@@ -358,15 +393,9 @@ function FilePreviewContent({
       <div
         className={`file-preview office ${result.kind === 'presentation' ? 'presentation' : result.officeKind}`}
       >
-        <div className="file-preview-toolbar">
-          <div>
-            <div className="file-preview-title">{result.fileName}</div>
-            <div className="file-preview-path">{result.path}</div>
-          </div>
-          <button type="button" onClick={openExternal}>
-            系统打开
-          </button>
-        </div>
+        <PageBar title={result.path} right={openExternalButton}>
+          <span className="page-bar-text">{result.fileName}</span>
+        </PageBar>
         {result.kind === 'presentation' ? (
           <PptxPreview key={JSON.stringify([result.path, result.digest])} bytes={result.bytes}>
             {fallback}
@@ -383,7 +412,12 @@ function FilePreviewContent({
       <div className="file-preview-message">
         <div className="file-preview-message-title">暂无内置预览器</div>
         <div className="file-preview-message-detail">{getPreviewFallbackReason(result)}</div>
-        <button type="button" onClick={openExternal}>
+        <button
+          type="button"
+          title="用系统应用打开"
+          aria-label="用系统应用打开"
+          onClick={openExternal}
+        >
           用系统应用打开
         </button>
       </div>

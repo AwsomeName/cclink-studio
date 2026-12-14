@@ -69,7 +69,7 @@ export function AuxiliaryBrowserLayout({
       if (payload.tabId === tab?.tabId && payload.title) setTitle(payload.title)
     })
     const removeFindShortcut = api.onFindShortcutTriggered((payload) => {
-      if (payload.tabId === tab?.tabId) setFindOpen(true)
+      if (payload.commandId === 'workbench.find' && payload.tabId === tab?.tabId) setFindOpen(true)
     })
     const removeFindResult = api.onFindResult((payload) => {
       if (payload.tabId === tab?.tabId) {

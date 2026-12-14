@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { FloatingSurface } from '../../components/common/FloatingSurface'
 import { IconCheck, IconChevronDown, IconFitWidth, IconZoomIn } from '../../components/common/Icons'
+import { PageBar } from '../../components/workbench/PageBar'
 import type { Tab } from '../../types'
 import {
   combinedSize,
@@ -75,6 +76,7 @@ function DisplayItems({
               className={view.shownDisplay === box.id ? 'shown' : undefined}
               style={{ left: box.left, top: box.top, width: box.width, height: box.height }}
               title={`${option.label} · ${option.width}×${option.height}`}
+              aria-label={`${option.label} · ${option.width}×${option.height}`}
               onClick={() => choose(option)}
             >
               {option.mark}
@@ -88,6 +90,8 @@ function DisplayItems({
           type="button"
           role="menuitemradio"
           aria-checked={view.shownDisplay === option.id}
+          title={`${option.label} · ${option.width}×${option.height}`}
+          aria-label={`${option.label} · ${option.width}×${option.height}`}
           disabled={!connected}
           onClick={() => choose(option)}
         >
@@ -104,6 +108,8 @@ function DisplayItems({
         type="button"
         role="menuitemradio"
         aria-checked={view.shownDisplay === null}
+        title={`全部显示器 · ${combined.width}×${combined.height}`}
+        aria-label={`全部显示器 · ${combined.width}×${combined.height}`}
         disabled={!connected}
         onClick={() => choose(null)}
       >
@@ -137,6 +143,8 @@ function ViewItems({
       type="button"
       role="menuitemradio"
       aria-checked={checked}
+      title={hint ? `${label}（${hint}）` : label}
+      aria-label={label}
       disabled={!connected}
       onClick={() => {
         close()
@@ -188,81 +196,119 @@ function DisconnectItem({
   connected: boolean
   close(): void
 }): React.ReactElement {
+  const label = connected ? '断开远程桌面' : '取消连接'
   return (
     <button
       type="button"
       role="menuitem"
       className="danger"
+      title={label}
+      aria-label={label}
       onClick={() => {
         close()
         getDesktopController(tabId)?.disconnect()
       }}
     >
       <span className="remote-desktop-menu-check" />
-      {connected ? '断开远程桌面' : '取消连接'}
+      {label}
     </button>
   )
 }
 
-/** Status dot and view-mode button rendered inside a remote desktop workbench tab. */
+/** Status dot rendered inside a remote desktop workbench tab. */
 export function RemoteDesktopTabControls({ tab }: { tab: Tab }): React.ReactElement | null {
   const view = useDesktopSessionStore((state) => state.sessions[tab.id])
-  const anchorRef = useRef<HTMLSpanElement>(null)
-  const [open, setOpen] = useState(false)
   if (!view || view.phase === 'idle') return null
-  const state = dotState(view)
-  const mode = tab.desktopView ?? 'fit'
-  const display = shownDisplayLabel(view)
+  const label = desktopStatusLabel(view)
   return (
-    <>
-      <span
-        className={`remote-desktop-dot ${state}`}
-        aria-label={desktopStatusLabel(view)}
-        title={desktopStatusLabel(view)}
-      />
-      {view.phase === 'connected' && (
-        <span ref={anchorRef} className="remote-desktop-tab-mode-wrap">
+    <span className={`remote-desktop-dot ${dotState(view)}`} aria-label={label} title={label} />
+  )
+}
+
+/** 远程桌面本页栏：会话存在且非 idle、非全屏时显示在画面上方。 */
+export function RemoteDesktopPageBar({ tab }: { tab: Tab }): React.ReactElement | null {
+  const view = useDesktopSessionStore((state) => state.sessions[tab.id])
+  const anchorRef = useRef<HTMLButtonElement>(null)
+  const [open, setOpen] = useState(false)
+  if (!view || view.phase === 'idle' || view.fullscreen) return null
+
+  const controller = getDesktopController(tab.id)
+  const live = isDesktopSessionLive(view)
+  const statusLabel = desktopStatusLabel(view)
+  const display = view.phase === 'connected' ? shownDisplayLabel(view) : null
+  const statusText = display ? `${statusLabel} · ${display}` : statusLabel
+  const mode = tab.desktopView ?? 'fit'
+  const modeLabel = mode === 'fit' ? '适应窗口' : '原始大小'
+  const modeTitle = `显示方式：${modeLabel}${display ? ` · ${display}` : ''}`
+  const actionLabel = live ? (view.phase === 'connected' ? '断开' : '取消连接') : '重新连接'
+  const actionTitle = live
+    ? view.phase === 'connected'
+      ? '断开远程桌面'
+      : '取消连接'
+    : '重新连接远程桌面'
+
+  return (
+    <PageBar
+      className="remote-desktop-page-bar"
+      title={`${view.deviceName} · ${view.endpoint} · ${statusText}`}
+      right={
+        <>
           <button
+            ref={anchorRef}
             type="button"
-            className="remote-desktop-tab-mode"
+            className="page-bar-button collapsible"
             aria-haspopup="menu"
             aria-expanded={open}
-            title={`显示方式：${mode === 'fit' ? '适应窗口' : '原始大小'}${display ? ` · ${display}` : ''}`}
-            onPointerDown={(event) => event.stopPropagation()}
-            // The tab handles Enter/Space/arrows itself and would swallow the button's activation.
-            onKeyDown={(event) => event.stopPropagation()}
-            onClick={(event) => {
-              event.stopPropagation()
-              setOpen(!open)
-            }}
+            title={modeTitle}
+            aria-label={modeTitle}
+            onClick={() => setOpen((current) => !current)}
           >
-            {mode === 'fit' ? <IconFitWidth size={12} /> : <IconZoomIn size={12} />}
-            <IconChevronDown size={10} />
+            {mode === 'fit' ? <IconFitWidth size={14} /> : <IconZoomIn size={14} />}
+            <span className="page-bar-label">{modeLabel}</span>
+            <IconChevronDown size={11} />
           </button>
           <FloatingSurface
             anchorRef={anchorRef}
             open={open}
-            placement="bottom-start"
+            placement="bottom-end"
             role="menu"
             className="remote-desktop-menu"
             onRequestClose={() => setOpen(false)}
           >
-            {/* Portaled, but React still bubbles to the tab's drag, click and arrow-key handlers. */}
             <div
               className="remote-desktop-menu-body"
-              onPointerDown={(event) => event.stopPropagation()}
-              onClick={(event) => event.stopPropagation()}
-              onKeyDown={(event) => event.stopPropagation()}
               onContextMenu={(event) => event.stopPropagation()}
             >
               <ViewItems tab={tab} view={view} close={() => setOpen(false)} />
-              <div className="remote-desktop-menu-sep" role="separator" />
-              <DisconnectItem tabId={tab.id} connected close={() => setOpen(false)} />
             </div>
           </FloatingSurface>
-        </span>
-      )}
-    </>
+          <button
+            type="button"
+            className={`page-bar-button ${
+              !live && view.interrupted
+                ? 'primary'
+                : view.phase === 'connected'
+                  ? 'bordered danger'
+                  : 'bordered'
+            }`}
+            title={actionTitle}
+            aria-label={actionTitle}
+            onClick={() => {
+              if (live) controller?.disconnect()
+              else controller?.reconnect()
+            }}
+          >
+            {actionLabel}
+          </button>
+        </>
+      }
+    >
+      <span className={`remote-desktop-dot ${dotState(view)}`} aria-hidden="true" />
+      <span className="page-bar-text">{view.deviceName}</span>
+      <span className={`page-bar-status${view.interrupted && !live ? ' error' : ''}`}>
+        {statusText}
+      </span>
+    </PageBar>
   )
 }
 
@@ -286,6 +332,7 @@ export function RemoteDesktopStatusItem({ tab }: { tab: Tab }): React.ReactEleme
         aria-haspopup="menu"
         aria-expanded={open}
         title={`${view.deviceName} · ${view.endpoint}`}
+        aria-label={`远程桌面 ${view.deviceName} · ${label}`}
         onClick={() => setOpen(!open)}
       >
         <span className={`remote-desktop-dot ${dotState(view)}`} aria-hidden="true" />
@@ -311,6 +358,8 @@ export function RemoteDesktopStatusItem({ tab }: { tab: Tab }): React.ReactEleme
         <button
           type="button"
           role="menuitem"
+          title="重新连接"
+          aria-label="重新连接"
           onClick={() => {
             setOpen(false)
             controller?.reconnect()

@@ -1,12 +1,27 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { MarkdownOpenAs } from './ContentPresentationBar'
+import { PageBar } from './PageBar'
 import { type Editor, useEditorState } from '@tiptap/react'
 import { formatKeyChord, isMacPlatform } from '@shared/keybindings'
-import { IconCheck, IconLink } from '../common/Icons'
+import { FloatingSurface } from '../common/FloatingSurface'
+import { IconCheck, IconClose, IconLink, IconSearch } from '../common/Icons'
 import { useCommandStore } from '../../stores/command-store'
 import { useSettingsStore } from '../../stores/settings-store'
+import { useWorkspaceStore } from '../../stores/workspace-store'
 import { effectiveBindingsForCommand } from '../../features/shortcuts/keybinding-resolver'
 import type { EditorPersistenceStatusView } from '../../features/markdown/EditorPersistenceStatus'
+
+export interface EditorToolbarFindProps {
+  open: boolean
+  query: string
+  matchCount: number
+  activeIndex: number
+  inputRef?: React.RefObject<HTMLInputElement | null>
+  onOpen: () => void
+  onClose: () => void
+  onQueryChange: (query: string) => void
+  onMove: (direction: 1 | -1) => void
+}
 
 interface EditorToolbarProps {
   tabId?: string
@@ -22,6 +37,7 @@ interface EditorToolbarProps {
   saving?: boolean
   persistenceStatus?: EditorPersistenceStatusView | null
   diagnosticsCount: number
+  find?: EditorToolbarFindProps
   onCopyDiagnostics: () => void
   onSave: () => void
   onInsertLink: () => void
@@ -87,6 +103,57 @@ const compactLabels: Record<string, string> = {
   插入表格: '表格',
 }
 
+const CORE_FORMAT_TITLES = new Set(['粗体', '斜体', '行内代码', '无序列表', '插入或编辑链接'])
+
+export type EditorToolbarFormatTier = 'full' | 'core' | 'collapsed'
+
+export interface EditorToolbarLayout {
+  formatTier: EditorToolbarFormatTier
+  showTableInline: boolean
+  keepErrorSaveVisible: boolean
+}
+
+export function formatPageBarFilePath(
+  filePath: string | undefined,
+  workspacePath?: string | null,
+): string {
+  if (!filePath) return '未命名.md'
+  const normalizedWorkspace = workspacePath ? workspacePath.replace(/\/+$/, '') : ''
+  if (normalizedWorkspace && filePath.startsWith(`${normalizedWorkspace}/`)) {
+    return filePath.slice(normalizedWorkspace.length + 1)
+  }
+  const parts = filePath.split('/').filter(Boolean)
+  return parts.length > 3 ? parts.slice(-3).join('/') : filePath
+}
+
+export function resolveEditorToolbarLayout(
+  width: number | null,
+  options: { hasEditor: boolean; inTable: boolean; findOpen: boolean },
+): EditorToolbarLayout {
+  if (!options.hasEditor) {
+    return {
+      formatTier: 'collapsed',
+      showTableInline: options.inTable,
+      keepErrorSaveVisible: true,
+    }
+  }
+  if (width === null) {
+    return {
+      formatTier: options.inTable ? 'core' : 'full',
+      showTableInline: options.inTable,
+      keepErrorSaveVisible: true,
+    }
+  }
+  const effectiveWidth = width - (options.inTable ? 250 : 0) - (options.findOpen ? 80 : 0)
+  const formatTier: EditorToolbarFormatTier =
+    effectiveWidth >= 900 ? 'full' : effectiveWidth >= 580 ? 'core' : 'collapsed'
+  return {
+    formatTier,
+    showTableInline: options.inTable,
+    keepErrorSaveVisible: true,
+  }
+}
+
 export function EditorToolbar({
   tabId,
   compact,
@@ -98,6 +165,7 @@ export function EditorToolbar({
   saving,
   persistenceStatus,
   diagnosticsCount,
+  find,
   onCopyDiagnostics,
   onSave,
   onInsertLink,
@@ -107,14 +175,19 @@ export function EditorToolbar({
 }: EditorToolbarProps): React.ReactElement {
   const commands = useCommandStore((state) => state.commands)
   const overrides = useSettingsStore((state) => state.settings.keybindingOverrides)
+  const activeWorkspaceRef = useWorkspaceStore((state) => state.activeWorkspaceRef)
+  const workspacePath = activeWorkspaceRef.kind === 'global' ? null : activeWorkspaceRef.path
   const mac = isMacPlatform(typeof navigator === 'undefined' ? '' : navigator.platform)
-  const titleWithShortcut = (title: string, commandId?: string): string => {
-    if (!commandId) return title
+  const shortcutForCommand = (commandId?: string): string => {
+    if (!commandId) return ''
     const command = commands.find((candidate) => candidate.id === commandId)
-    if (!command) return title
-    const shortcut = effectiveBindingsForCommand(command, overrides)
+    if (!command) return ''
+    return effectiveBindingsForCommand(command, overrides)
       .map((binding) => formatKeyChord(binding, mac))
       .join(' / ')
+  }
+  const titleWithShortcut = (title: string, commandId?: string): string => {
+    const shortcut = shortcutForCommand(commandId)
     return shortcut ? `${title} (${shortcut})` : title
   }
   useEditorState({
@@ -245,30 +318,286 @@ export function EditorToolbar({
   }, [editor, compact])
   const inTable = (editor?.isActive('table') ?? false) && (!compact || focused)
   const imageSelected = editor?.isActive('image') ?? false
+  const inCodeBlock = editor?.isActive('codeBlock') ?? false
   const saveControl = resolveEditorSaveControl(filePath, dirty, persistenceStatus)
-  const shown = compact
-    ? buttons
-        .filter((button) => button.title in compactLabels)
-        .map((button) => ({ ...button, label: compactLabels[button.title] }))
-    : buttons
+  const isSaveErrorOrConflict =
+    persistenceStatus?.kind === 'error' || persistenceStatus?.kind === 'conflict'
 
-  const saveBlock = (
+  const barProbeRef = useRef<HTMLSpanElement>(null)
+  const moreButtonRef = useRef<HTMLButtonElement>(null)
+  const [toolbarWidth, setToolbarWidth] = useState<number | null>(null)
+  const [moreOpen, setMoreOpen] = useState(false)
+
+  useEffect(() => {
+    if (compact) return
+    const bar = barProbeRef.current?.closest('.page-bar')
+    if (!bar || typeof ResizeObserver === 'undefined') return
+    const measure = (): void => {
+      const next = Math.round(bar.getBoundingClientRect().width)
+      if (next > 0) setToolbarWidth((prev) => (prev === next ? prev : next))
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(bar)
+    return () => observer.disconnect()
+  }, [compact])
+
+  const applyHeadingChange = (value: string): void => {
+    if (!editor) return
+    if (value === 'paragraph') editor.chain().focus().setParagraph().run()
+    else {
+      editor
+        .chain()
+        .focus()
+        .setHeading({ level: Number(value) as 1 | 2 | 3 | 4 | 5 | 6 })
+        .run()
+    }
+  }
+
+  const applyCodeLanguageChange = (language: string): void => {
+    if (!editor) return
+    editor.chain().focus().updateAttributes('codeBlock', { language }).run()
+  }
+
+  const headingSelect = (className: string): React.ReactElement => (
+    <select
+      className={className}
+      value={headingLevel ? String(headingLevel) : 'paragraph'}
+      title="正文与标题 (⌘⌥0...6)"
+      aria-label="正文与标题"
+      onChange={(event) => applyHeadingChange(event.target.value)}
+    >
+      <option value="paragraph">正文</option>
+      <option value="1">H1</option>
+      <option value="2">H2</option>
+      <option value="3">H3</option>
+      <option value="4">H4</option>
+      <option value="5">H5</option>
+      <option value="6">H6</option>
+    </select>
+  )
+
+  const languageSelect = (className: string): React.ReactElement => (
+    <select
+      className={className}
+      value={codeLanguage}
+      title="代码块语言"
+      aria-label="代码块语言"
+      onChange={(event) => applyCodeLanguageChange(event.target.value)}
+    >
+      <option value="">纯文本</option>
+      <option value="bash">Bash</option>
+      <option value="css">CSS</option>
+      <option value="html">HTML</option>
+      <option value="javascript">JavaScript</option>
+      <option value="json">JSON</option>
+      <option value="markdown">Markdown</option>
+      <option value="python">Python</option>
+      <option value="sql">SQL</option>
+      <option value="typescript">TypeScript</option>
+      <option value="yaml">YAML</option>
+    </select>
+  )
+
+  const tableControls = inTable && editor && (
+    <div className="toolbar-context-group" role="group" aria-label="表格操作">
+      <button
+        type="button"
+        title="前面插入列"
+        aria-label="前面插入列"
+        onClick={() => editor.chain().focus().addColumnBefore().run()}
+      >
+        +列←
+      </button>
+      <button
+        type="button"
+        title="后面插入列"
+        aria-label="后面插入列"
+        onClick={() => editor.chain().focus().addColumnAfter().run()}
+      >
+        列→+
+      </button>
+      <button
+        type="button"
+        title="前面插入行"
+        aria-label="前面插入行"
+        onClick={() => editor.chain().focus().addRowBefore().run()}
+      >
+        +行↑
+      </button>
+      <button
+        type="button"
+        title="后面插入行"
+        aria-label="后面插入行"
+        onClick={() => editor.chain().focus().addRowAfter().run()}
+      >
+        行↓+
+      </button>
+      <button
+        type="button"
+        title="删除当前列"
+        aria-label="删除当前列"
+        onClick={() => editor.chain().focus().deleteColumn().run()}
+      >
+        删列
+      </button>
+      <button
+        type="button"
+        title="删除当前行"
+        aria-label="删除当前行"
+        onClick={() => editor.chain().focus().deleteRow().run()}
+      >
+        删行
+      </button>
+      <button
+        type="button"
+        title="删除表格"
+        aria-label="删除表格"
+        onClick={() => editor.chain().focus().deleteTable().run()}
+      >
+        删表
+      </button>
+    </div>
+  )
+
+  const diagnosticsButton = diagnosticsCount > 0 && (
+    <button
+      type="button"
+      className="toolbar-diagnostics"
+      title="点击复制完整诊断日志"
+      aria-label={`${diagnosticsCount} 项提示，点击复制完整诊断日志`}
+      onClick={onCopyDiagnostics}
+    >
+      {diagnosticsCount} 项提示
+    </button>
+  )
+
+  if (compact) {
+    const shown = buttons
+      .filter((button) => button.title in compactLabels)
+      .map((button) => ({ ...button, label: compactLabels[button.title] }))
+
+    const compactSaveBlock = (
+      <div
+        className={`toolbar-save-control${isSaveErrorOrConflict ? ' error' : ''}`}
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+      >
+        {saveControl.kind === 'status' ? (
+          <span className="toolbar-save-state" title={saveControl.title}>
+            {saveControl.label === '已保存' && <IconCheck size={13} />}
+            {saveControl.label}
+          </span>
+        ) : (
+          <button
+            type="button"
+            className="toolbar-save-action"
+            title={titleWithShortcut(saveControl.title, 'workbench.save')}
+            aria-label={saving ? '保存中…' : saveControl.label}
+            onClick={onSave}
+            disabled={saving}
+          >
+            {saving ? '保存中…' : saveControl.label}
+          </button>
+        )}
+      </div>
+    )
+
+    return (
+      <div className="editor-toolbar compact">
+        {lead}
+        <div className="toolbar-group">
+          {headingSelect('toolbar-select heading')}
+          {shown.map((button) => (
+            <button
+              type="button"
+              key={button.title}
+              title={titleWithShortcut(button.title, button.commandId)}
+              aria-label={button.title}
+              className={button.isActive?.() ? 'is-active' : ''}
+              onClick={button.onClick}
+              disabled={button.disabled}
+            >
+              {button.label}
+            </button>
+          ))}
+          {inCodeBlock && languageSelect('toolbar-select language')}
+        </div>
+        {tableControls}
+        {imageSelected && (
+          <button
+            type="button"
+            className="toolbar-context-command"
+            title="编辑图片"
+            aria-label="编辑图片"
+            onClick={onEditImage}
+          >
+            编辑图片
+          </button>
+        )}
+        <div className="toolbar-trailing">
+          {diagnosticsButton}
+          {compactSaveBlock}
+          {extra}
+          {filePath && !lead && (
+            <span className="toolbar-file-name">{filePath.split('/').pop()}</span>
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  const layout = resolveEditorToolbarLayout(toolbarWidth, {
+    hasEditor: Boolean(editor),
+    inTable,
+    findOpen: Boolean(find?.open),
+  })
+  const inlineButtons =
+    layout.formatTier === 'full'
+      ? buttons
+      : layout.formatTier === 'core'
+        ? buttons.filter((button) => CORE_FORMAT_TITLES.has(button.title))
+        : []
+  const collapsedButtons =
+    layout.formatTier === 'full'
+      ? []
+      : layout.formatTier === 'core'
+        ? buttons.filter((button) => !CORE_FORMAT_TITLES.has(button.title))
+        : buttons
+  const collapseSelectsAndImage = Boolean(editor) && layout.formatTier === 'collapsed'
+  const hasCollapsedFormatting = collapsedButtons.length > 0 || collapseSelectsAndImage
+  const hasOverflowMenu = Boolean(find) || hasCollapsedFormatting
+
+  const pageBarSaveBlock = (
     <div
-      className={`toolbar-save-control${persistenceStatus?.kind === 'error' || persistenceStatus?.kind === 'conflict' ? ' error' : ''}`}
+      className={`toolbar-save-control${isSaveErrorOrConflict ? ' error' : ''}`}
       role="status"
       aria-live="polite"
       aria-atomic="true"
     >
       {saveControl.kind === 'status' ? (
-        <span className="toolbar-save-state" title={saveControl.title}>
-          {saveControl.label === '已保存' && <IconCheck size={13} />}
-          {saveControl.label}
+        <span
+          className={`page-bar-save-status${isSaveErrorOrConflict ? ' error' : ''}`}
+          title={saveControl.title}
+        >
+          {saveControl.label === '已保存' ? (
+            <>
+              <IconCheck size={13} />
+              <span className="page-bar-save-clean-label">{saveControl.label}</span>
+            </>
+          ) : (
+            saveControl.label
+          )}
         </span>
       ) : (
         <button
           type="button"
-          className="toolbar-save-action"
+          className={`page-bar-button ${
+            persistenceStatus?.kind === 'error' ? 'page-bar-save-error' : 'page-bar-save-action'
+          }`}
           title={titleWithShortcut(saveControl.title, 'workbench.save')}
+          aria-label={saving ? '保存中…' : saveControl.label}
           onClick={onSave}
           disabled={saving}
         >
@@ -278,155 +607,221 @@ export function EditorToolbar({
     </div>
   )
 
-  return (
-    <div className={compact ? 'editor-toolbar compact' : 'editor-toolbar'}>
-      {compact && lead}
-      {tabId && !compact && <MarkdownOpenAs tabId={tabId} />}
-      <div className="toolbar-group">
-        <select
-          className="toolbar-select heading"
-          value={headingLevel ? String(headingLevel) : 'paragraph'}
-          title="正文与标题 (⌘⌥0...6)"
-          onChange={(event) => {
-            if (!editor) return
-            const value = event.target.value
-            if (value === 'paragraph') editor.chain().focus().setParagraph().run()
-            else {
-              editor
-                .chain()
-                .focus()
-                .setHeading({ level: Number(value) as 1 | 2 | 3 | 4 | 5 | 6 })
-                .run()
-            }
-          }}
-        >
-          <option value="paragraph">正文</option>
-          <option value="1">H1</option>
-          <option value="2">H2</option>
-          <option value="3">H3</option>
-          <option value="4">H4</option>
-          <option value="5">H5</option>
-          <option value="6">H6</option>
-        </select>
-        {shown.map((button) => (
-          <button
-            type="button"
-            key={button.title}
-            title={titleWithShortcut(button.title, button.commandId)}
-            className={button.isActive?.() ? 'is-active' : ''}
-            onClick={button.onClick}
-            disabled={button.disabled}
-          >
-            {button.label}
-          </button>
-        ))}
-        {editor?.isActive('codeBlock') && (
-          <select
-            className="toolbar-select language"
-            value={codeLanguage}
-            title="代码块语言"
-            onChange={(event) =>
-              editor
-                .chain()
-                .focus()
-                .updateAttributes('codeBlock', { language: event.target.value })
-                .run()
-            }
-          >
-            <option value="">纯文本</option>
-            <option value="bash">Bash</option>
-            <option value="css">CSS</option>
-            <option value="html">HTML</option>
-            <option value="javascript">JavaScript</option>
-            <option value="json">JSON</option>
-            <option value="markdown">Markdown</option>
-            <option value="python">Python</option>
-            <option value="sql">SQL</option>
-            <option value="typescript">TypeScript</option>
-            <option value="yaml">YAML</option>
-          </select>
-        )}
-      </div>
+  const displayPath = formatPageBarFilePath(filePath, workspacePath)
 
-      {inTable && editor && (
-        <div className="toolbar-context-group" aria-label="表格操作">
+  return (
+    <PageBar
+      className="editor-page-bar"
+      title={find?.open ? undefined : (filePath ?? '未命名.md')}
+      right={
+        <>
+          <span ref={barProbeRef} className="editor-page-bar-probe" aria-hidden="true" />
+          {editor && layout.formatTier !== 'collapsed' && (
+            <div className="toolbar-group">
+              {headingSelect('page-bar-select heading')}
+              {inlineButtons.map((button) => (
+                <button
+                  type="button"
+                  key={button.title}
+                  title={titleWithShortcut(button.title, button.commandId)}
+                  aria-label={button.title}
+                  className={`page-bar-button editor-format-button${button.isActive?.() ? ' active' : ''}`}
+                  onClick={button.onClick}
+                  disabled={button.disabled}
+                >
+                  {button.label}
+                </button>
+              ))}
+              {inCodeBlock && languageSelect('page-bar-select language')}
+            </div>
+          )}
+          {editor && layout.formatTier !== 'collapsed' && imageSelected && (
+            <button
+              type="button"
+              className="page-bar-button"
+              title="编辑图片"
+              aria-label="编辑图片"
+              onClick={onEditImage}
+            >
+              编辑图片
+            </button>
+          )}
+          {tableControls}
+          {diagnosticsButton}
+          {extra && <div className="toolbar-trailing-extra">{extra}</div>}
+          {pageBarSaveBlock}
+          {tabId && <MarkdownOpenAs tabId={tabId} />}
+          {hasOverflowMenu && (
+            <>
+              <button
+                type="button"
+                ref={moreButtonRef}
+                className="page-bar-button"
+                title="更多格式与操作"
+                aria-label="更多格式与操作"
+                aria-expanded={moreOpen}
+                onClick={() => setMoreOpen((open) => !open)}
+              >
+                <span aria-hidden="true">•••</span>
+              </button>
+              <FloatingSurface
+                anchorRef={moreButtonRef}
+                open={moreOpen}
+                placement="bottom-end"
+                className="page-bar-overflow-menu"
+                role="menu"
+                onRequestClose={() => setMoreOpen(false)}
+              >
+                {collapseSelectsAndImage && (
+                  <label className="page-bar-menu-row">
+                    <span>标题级别</span>
+                    {headingSelect('')}
+                  </label>
+                )}
+                {collapseSelectsAndImage && inCodeBlock && (
+                  <label className="page-bar-menu-row">
+                    <span>代码语言</span>
+                    {languageSelect('')}
+                  </label>
+                )}
+                {collapseSelectsAndImage && imageSelected && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="page-bar-menu-item"
+                    title="编辑图片"
+                    aria-label="编辑图片"
+                    onClick={() => {
+                      setMoreOpen(false)
+                      onEditImage()
+                    }}
+                  >
+                    <span className="page-bar-menu-item-lead">
+                      <span className="page-bar-menu-glyph">▧</span>
+                      <span>编辑图片</span>
+                    </span>
+                  </button>
+                )}
+                {collapsedButtons.map((button) => {
+                  const shortcut = shortcutForCommand(button.commandId)
+                  return (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      key={button.title}
+                      title={titleWithShortcut(button.title, button.commandId)}
+                      aria-label={button.title}
+                      disabled={button.disabled}
+                      className={`page-bar-menu-item${button.isActive?.() ? ' active' : ''}`}
+                      onClick={() => {
+                        setMoreOpen(false)
+                        button.onClick()
+                      }}
+                    >
+                      <span className="page-bar-menu-item-lead">
+                        <span className="page-bar-menu-glyph">{button.label}</span>
+                        <span>{button.title}</span>
+                      </span>
+                      {shortcut && <span className="page-bar-menu-shortcut">{shortcut}</span>}
+                    </button>
+                  )
+                })}
+                {hasCollapsedFormatting && find && (
+                  <div className="page-bar-menu-divider" role="separator" />
+                )}
+                {find && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="page-bar-menu-item"
+                    title={titleWithShortcut('查找', 'editor.find')}
+                    aria-label="查找"
+                    onClick={() => {
+                      setMoreOpen(false)
+                      find.onOpen()
+                    }}
+                  >
+                    <span className="page-bar-menu-item-lead">
+                      <span className="page-bar-menu-glyph">
+                        <IconSearch size={13} />
+                      </span>
+                      <span>查找</span>
+                    </span>
+                    <span className="page-bar-menu-shortcut">
+                      {shortcutForCommand('editor.find') || (mac ? '⌘F' : 'Ctrl+F')}
+                    </span>
+                  </button>
+                )}
+              </FloatingSurface>
+            </>
+          )}
+        </>
+      }
+    >
+      {find?.open ? (
+        <div className="page-bar-find" role="search" aria-label="在 Markdown 中查找">
+          <IconSearch size={13} />
+          <input
+            ref={find.inputRef}
+            type="text"
+            value={find.query}
+            aria-label="查找 Markdown 文本"
+            placeholder="查找"
+            spellCheck={false}
+            onChange={(event) => find.onQueryChange(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return
+              if (event.key === 'Enter') {
+                event.preventDefault()
+                find.onMove(event.shiftKey ? -1 : 1)
+              } else if (event.key === 'Escape') {
+                event.preventDefault()
+                find.onClose()
+              }
+            }}
+          />
+          <span
+            className={`page-bar-find-count${find.query && find.matchCount === 0 ? ' empty' : ''}`}
+            role="status"
+            aria-live="polite"
+          >
+            {find.query && find.matchCount === 0
+              ? '无结果'
+              : `${find.matchCount === 0 ? 0 : find.activeIndex + 1}/${find.matchCount}`}
+          </span>
           <button
             type="button"
-            title="前面插入列"
-            onClick={() => editor.chain().focus().addColumnBefore().run()}
+            className="page-bar-button"
+            aria-label="上一个匹配项"
+            title="上一个匹配项（Shift+Enter）"
+            disabled={find.matchCount === 0}
+            onClick={() => find.onMove(-1)}
           >
-            +列←
+            ↑
           </button>
           <button
             type="button"
-            title="后面插入列"
-            onClick={() => editor.chain().focus().addColumnAfter().run()}
+            className="page-bar-button"
+            aria-label="下一个匹配项"
+            title="下一个匹配项（Enter）"
+            disabled={find.matchCount === 0}
+            onClick={() => find.onMove(1)}
           >
-            列→+
+            ↓
           </button>
           <button
             type="button"
-            title="前面插入行"
-            onClick={() => editor.chain().focus().addRowBefore().run()}
+            className="page-bar-button"
+            aria-label="关闭查找"
+            title="关闭（Esc）"
+            onClick={find.onClose}
           >
-            +行↑
-          </button>
-          <button
-            type="button"
-            title="后面插入行"
-            onClick={() => editor.chain().focus().addRowAfter().run()}
-          >
-            行↓+
-          </button>
-          <button
-            type="button"
-            title="删除当前列"
-            onClick={() => editor.chain().focus().deleteColumn().run()}
-          >
-            删列
-          </button>
-          <button
-            type="button"
-            title="删除当前行"
-            onClick={() => editor.chain().focus().deleteRow().run()}
-          >
-            删行
-          </button>
-          <button
-            type="button"
-            title="删除表格"
-            onClick={() => editor.chain().focus().deleteTable().run()}
-          >
-            删表
+            <IconClose size={12} />
           </button>
         </div>
+      ) : (
+        <span className="page-bar-text">{displayPath}</span>
       )}
-
-      {imageSelected && (
-        <button type="button" className="toolbar-context-command" onClick={onEditImage}>
-          编辑图片
-        </button>
-      )}
-
-      <div className="toolbar-trailing">
-        {diagnosticsCount > 0 && (
-          <button
-            type="button"
-            className="toolbar-diagnostics"
-            title="点击复制完整诊断日志"
-            aria-label={`${diagnosticsCount} 项提示，点击复制完整诊断日志`}
-            onClick={onCopyDiagnostics}
-          >
-            {diagnosticsCount} 项提示
-          </button>
-        )}
-        {compact && saveBlock}
-        {extra}
-        {compact && filePath && !lead && (
-          <span className="toolbar-file-name">{filePath.split('/').pop()}</span>
-        )}
-        {!compact && saveBlock}
-      </div>
-    </div>
+    </PageBar>
   )
 }

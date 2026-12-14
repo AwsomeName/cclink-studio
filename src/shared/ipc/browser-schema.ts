@@ -139,6 +139,7 @@ export const browserFindShortcutSyncSchema = z
   .object({
     configVersion: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
     bindings: z.array(browserKeyChordSchema).max(4),
+    newTabBindings: z.array(browserKeyChordSchema).max(4).optional(),
   })
   .strict()
 

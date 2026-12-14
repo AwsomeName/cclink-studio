@@ -1,14 +1,16 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { createFromTabMenu, openTabCreateMenu } from './tab-create-menu.mjs'
 
 const assert = (condition, message) => {
   if (!condition) throw new Error(message)
 }
 
-// Compact mode keeps back / reload and the site name in the tab strip; nothing to reveal.
+// 两行时这一行叫「本页栏」；并入切页栏后按钮在标签行里，没有单独的工具栏。
 export async function showBrowserToolbar(page) {
   await page
-    .getByRole('toolbar', { name: '浏览器工具栏' })
+    .locator('.browser-page-bar, .browser-strip-controls')
+    .first()
     .waitFor({ state: 'visible', timeout: 10_000 })
 }
 
@@ -63,21 +65,26 @@ export async function checkBrowserToolbar({
       ),
     browserTabId,
   )
-  const actions = page.getByRole('group', { name: '新建', exact: true })
-  const creationLabels = await actions
-    .getByRole('button')
+  const setCompact = (value) =>
+    page.evaluate(async (autoHide) => {
+      const { useSettingsStore } = await import('/src/stores/settings-store.ts')
+      await useSettingsStore.getState().updateSettings({ browserAddressBarAutoHide: autoHide })
+    }, value)
+  // 先验收“并入切页栏”的单行布局；两行是默认值，结束时恢复。
+  await setCompact(true)
+  const actions = page.locator('.tab-create-plus-button').first()
+  const createMenu = await openTabCreateMenu(page)
+  const creationLabels = await createMenu
+    .getByRole('menuitem')
     .evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label')))
   assert(
     JSON.stringify(creationLabels) ===
-      JSON.stringify([
-        '新建浏览器页',
-        '新建 Markdown 草稿',
-        '新建 Terminal',
-        '新建远程桌面',
-        '最近关闭和浏览历史',
-      ]),
+      JSON.stringify(['网页', 'Markdown', '终端', '远程桌面', '重新打开关闭的标签', '最近关闭…']),
     `creation strip has unexpected actions: ${JSON.stringify(creationLabels)}`,
   )
+
+  await page.keyboard.press('Escape')
+  await createMenu.waitFor({ state: 'hidden' })
 
   async function checkBounds() {
     const handle = await waitForAsyncFunction(
@@ -153,7 +160,7 @@ export async function checkBrowserToolbar({
       }
       return {
         width: workbench.clientWidth,
-        actions: box('.tab-create-actions'),
+        actions: box('.tab-create-plus-button'),
         bar: box('.tab-bar'),
         site: box('.browser-site-chip'),
         toolbar: box('.browser-strip-controls'),
@@ -162,10 +169,9 @@ export async function checkBrowserToolbar({
     })
     assert(geometry.site.width >= 60, `site name squeezed: ${JSON.stringify(geometry)}`)
     assert(geometry.more.right <= geometry.toolbar.right + 1, 'toolbar controls overflow')
-    assert(geometry.toolbar.right <= geometry.actions.x + 1, 'toolbar overlaps new actions')
+    assert(geometry.actions.right <= geometry.toolbar.x + 1, 'toolbar overlaps new actions')
     assert(geometry.actions.right <= geometry.bar.right + 1, 'new actions overflow tab bar')
-    for (const button of await actions.getByRole('button').all())
-      assert(await button.isVisible(), 'creation entry hidden')
+    assert(await actions.isVisible(), 'creation entry hidden')
     const collapsedLayout = await checkBounds()
     const barBottom = await page
       .locator('.tab-bar')
@@ -251,7 +257,7 @@ export async function checkBrowserToolbar({
 
   // Real creation actions populate the strip; no synthetic DOM tabs.
   for (let index = 0; index < 10; index++) {
-    await actions.getByRole('button', { name: '新建 Markdown 草稿', exact: true }).click()
+    await createFromTabMenu(page, 'Markdown')
   }
   const tabCount = await page.locator('.tab-strip [role="tab"]').count()
   assert(tabCount >= 11, 'multiple tabs were not created')
@@ -323,9 +329,10 @@ export async function checkBrowserToolbar({
     await overflowButton.focus()
     await overflowButton.press('ArrowDown')
     await menu.waitFor()
-    await page.waitForFunction(() =>
-      document.activeElement?.matches('[role="menuitemradio"]:focus-visible'),
-    )
+    // 标签超过 8 个时先聚焦搜索框，方向键移动高亮行。
+    await page.waitForFunction(() => document.activeElement?.matches('.tab-overflow-search'))
+    await menu.getByRole('menuitemradio').first().focus()
+    await page.keyboard.press('ArrowDown')
     const ring = await menu
       .locator(':focus-visible')
       .evaluate((el) => getComputedStyle(el).outlineWidth)
@@ -347,7 +354,7 @@ export async function checkBrowserToolbar({
   await menu.waitFor()
   const selectedItem = menu.getByRole('menuitemradio', { checked: true })
   await page.waitForFunction(() =>
-    document.activeElement?.matches('[role="menuitemradio"][aria-checked="true"]'),
+    document.querySelector('.tab-overflow-row.highlighted [aria-checked="true"]'),
   )
   assert((await selectedItem.count()) === 1, 'menu lost the current tab')
   assert(
@@ -387,13 +394,9 @@ export async function checkBrowserToolbar({
   await menu.getByRole('menuitemradio', { name: browserTitle, exact: true }).click()
   await checkBounds()
 
-  const setCompact = (value) =>
-    page.evaluate(async (autoHide) => {
-      const { useSettingsStore } = await import('/src/stores/settings-store.ts')
-      await useSettingsStore.getState().updateSettings({ browserAddressBarAutoHide: autoHide })
-    }, value)
   const checkRow = async () => {
-    const row = page.locator('.browser-toolbar')
+    // 拆分后两侧的网页都有本页栏，只检查当前聚焦的一侧。
+    const row = page.locator('.editor-group.focused .browser-page-bar')
     await row.waitFor()
     const bounds = await row.boundingBox()
     assert(bounds.height === 36, 'independent row is not 36px')
@@ -448,6 +451,8 @@ export async function checkBrowserToolbar({
     'browser status update reset the user tab scroll position',
   )
   await page.evaluate((id) => window.cclinkStudio.browser.fitWidth(id), browserTabId)
+  await setCompact(false)
+  await checkRow()
   await writeFile(
     join(evidenceDir, 'verification.json'),
     JSON.stringify({ tabCount, evidence }, null, 2),
