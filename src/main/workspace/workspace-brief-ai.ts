@@ -28,6 +28,7 @@ function filterAgentEvidence(text: string) {
   let pendingValue = false
   let valueFence = ''
   let yamlIndent: number | null = null
+  let allowYamlSequence = false
   let sensitiveTable = false
   const lines = text.split(/\r\n?|\n/)
   for (const [index, line] of lines.entries()) {
@@ -49,17 +50,24 @@ function filterAgentEvidence(text: string) {
       continue
     }
     const indent = content.search(/\S/)
-    if (yamlIndent !== null && (indent === -1 || indent > yamlIndent)) continue
+    if (yamlIndent !== null) {
+      if (indent === -1 || content.trimStart().startsWith('#')) continue
+      if (
+        indent > yamlIndent ||
+        (allowYamlSequence && indent === yamlIndent && /^-(?:\s|$)/.test(content.trimStart()))
+      ) {
+        pendingValue = false
+        continue
+      }
+    }
     yamlIndent = null
     const isContinuation = pendingValue
     if (normalized) pendingValue = false
     const yamlHeader = normalized.replace(/\s+#.*$/, '')
     const emptyKey = yamlHeader.replace(/\s*[|>][-+\d]*$/, '')
-    if (
-      emptyKey !== normalized &&
-      /[:=：]$/.test(emptyKey) &&
-      containsBriefSecretText(emptyKey + 'sample')
-    ) {
+    if (/[:=：]$/.test(emptyKey) && containsBriefSecretText(emptyKey + 'sample')) {
+      allowYamlSequence = emptyKey === yamlHeader
+      pendingValue = emptyKey === normalized
       yamlIndent = indent
       continue
     }

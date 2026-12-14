@@ -1,6 +1,8 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import * as stores from '../../stores'
+import { localWorkspaceRef } from '@shared/workspace-ref'
 import { ActivityBar } from './ActivityBar'
 
 const countFixture = vi.hoisted(() => ({ value: 0 }))
@@ -27,6 +29,34 @@ describe('ActivityBar', () => {
       expect(markup).toContain(`aria-label="${count} 个任务排队或运行中">${expected}</span>`)
     }
   })
+  it.each(['files', 'workspace-home'] as const)(
+    'renders progress selection with %s open',
+    (activePanel) => {
+      const ui = { ...stores.useUIStore.getState(), activePanel }
+      const workspace = {
+        ...stores.useWorkspaceStore.getState(),
+        activeWorkspaceRef: localWorkspaceRef('/fixture/project'),
+      }
+      const tabs = {
+        ...stores.useTabStore.getState(),
+        tabs: [{ id: 'progress', type: 'workspace-progress' as const, title: '进度', icon: '' }],
+        activeTabId: 'progress',
+      }
+      vi.spyOn(stores, 'useUIStore').mockImplementation((select) => select(ui))
+      vi.spyOn(stores, 'useWorkspaceStore').mockImplementation((select) => select(workspace))
+      vi.spyOn(stores, 'useTabStore').mockImplementation((select) => select(tabs))
+      try {
+        const markup = renderToStaticMarkup(createElement(ActivityBar))
+        const button = markup.match(/<button[^>]*aria-label="进度"[^>]*>/)?.[0]
+        expect(button).toBeDefined()
+        expect(button?.includes('activity-bar-icon active')).toBe(activePanel !== 'files')
+        expect(button?.includes('aria-current="page"')).toBe(activePanel !== 'files')
+      } finally {
+        vi.restoreAllMocks()
+      }
+    },
+  )
+
   it('keeps project tools separate from Studio navigation and settings', () => {
     const markup = renderToStaticMarkup(createElement(ActivityBar))
     expect(markup).toContain('aria-label="项目功能"')

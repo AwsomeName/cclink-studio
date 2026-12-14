@@ -216,6 +216,7 @@ export function ActivityBar(): React.ReactElement {
 
   const homeSelected =
     activePanel !== 'files' && activeTab?.type === 'workspace-home' && !activeTab.settingsSection
+  const progressSelected = activePanel !== 'files' && activeTab?.type === 'workspace-progress'
   const inSettings = activeTab?.type === 'settings'
   const selectedItem = inSettings
     ? null
@@ -417,9 +418,9 @@ export function ActivityBar(): React.ReactElement {
               </button>
               {activeRef.kind === 'local' && (
                 <button
-                  className={`activity-bar-icon ${activeTab?.type === 'workspace-progress' ? 'active' : ''}`}
+                  className={`activity-bar-icon ${progressSelected ? 'active' : ''}`}
                   aria-label="进度"
-                  aria-current={activeTab?.type === 'workspace-progress' ? 'page' : undefined}
+                  aria-current={progressSelected ? 'page' : undefined}
                   title="进度：项目日志里每件事的目标、进展和计划"
                   onClick={() => {
                     showWorkspaceHome(activeRef, 'user', 'progress')

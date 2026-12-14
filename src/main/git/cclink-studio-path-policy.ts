@@ -352,6 +352,23 @@ export function containsObviousSecretText(value: string): boolean {
   )
 }
 
+function hasHttpUserCredential(text: string): boolean {
+  for (const command of text.matchAll(
+    /\b(?:curl|wget|http|https)(?=[ \t])(?:[^\r\n;&|"']|"[^"\r\n]*"|'[^'\r\n]*')*/g,
+  )) {
+    const options =
+      /[ \t](?:-u[ \t]*|--user(?:=|[ \t]+))(?:"([^"\r\n]*)"|'([^'\r\n]*)'|([^\s"'\\]+))/g
+    for (const option of command[0].matchAll(options)) {
+      const pair = option[1] ?? option[2] ?? option[3]
+      const separator = pair.indexOf(':')
+      if (separator < 1) continue
+      const password = pair.slice(separator + 1)
+      if (password && !/^\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})$/.test(password)) return true
+    }
+  }
+  return false
+}
+
 export function containsBriefSecretText(value: string): boolean {
   return (
     /\b(?:proxy-)?authorization["']?[ \t]*[:=][ \t]*["']?basic[ \t]+[A-Za-z0-9+/]/i.test(value) ||
@@ -365,6 +382,7 @@ export function containsBriefSecretText(value: string): boolean {
     /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\bAIza[\w-]{35}|\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|\bhf_[A-Za-z0-9]{16,}/.test(
       value,
     ) ||
+    hasHttpUserCredential(value) ||
     hasCredentialAssignment(value)
   )
 }

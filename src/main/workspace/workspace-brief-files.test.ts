@@ -126,6 +126,20 @@ it.each([
   ['Authorization: Basic dXNlcjpwYXNz', true],
   ['Basic dXNlcjpwYXNz', true],
   ['Basic usage', false],
+  ['curl -H "Authorization: Bearer fixture-header"', true],
+  ['curl -u deploy:fixture-only https://example.invalid/health', true],
+  ['curl -udeploy:fixture-only', true],
+  ['wget --user=deploy:fixture-only', true],
+  ["http --user 'deploy:fixture only'", true],
+  ['curl -u "deploy:fixture only"', true],
+  ['curl -u deploy', false],
+  ['curl -u "$USER:$PASS"', false],
+  ['curl -u ${USER}:${PASS}', false],
+  ['docker run -u 1000:1000', false],
+  ['docker exec --user www-data:www-data', false],
+  ['sort -u', false],
+  ['git push -u origin main', false],
+  ['部署前请核对项目说明。', false],
   ['same-task-retry-running-plan.jpeg', false],
   ['归档 task-20261213-01234567', false],
   ['AWS_SECRET_ACCESS_KEY=opaque-sample', true],
@@ -137,7 +151,8 @@ it.each([
     await writeFile(join(root, 'README.md'), summary)
     const generate = vi.fn(async (_prompt: string) => JSON.stringify(input.brief))
     await generateBrief(root, generate)
-    expect(generate.mock.calls[0][0].includes(summary)).toBe(!blocked)
+    const evidence = JSON.parse(generate.mock.calls[0][0].split('\n').at(-1)!)
+    expect(evidence.documents['README.md']).toBe(blocked ? undefined : summary)
     await git(['init', '-q'])
     await writeBrief(root, {
       ...input,
@@ -734,6 +749,16 @@ it('retains safe evidence around Markdown, YAML and private key credentials in t
       '| deploy | fixture-table |',
       '',
       '```yaml',
+      'token: # 注释',
+      '- fixture-one',
+      'token:',
+      '- fixture-list-first',
+      '- fixture-list-second',
+      '  fixture-deeper',
+      '"token":',
+      '- fixture-quoted',
+      '正常列表:',
+      '- 保留列表项',
       'token: |',
       '  fixture-yaml',
       '  fixture-continuation',
@@ -766,7 +791,14 @@ it('retains safe evidence around Markdown, YAML and private key credentials in t
   )
   await generateBrief(root, async (prompt) => {
     expect(prompt).not.toContain('fixture-')
-    for (const safe of ['保留开头', '正常配置', '保留表格', '保留结尾'])
+    for (const safe of [
+      '保留开头',
+      '正常配置',
+      '正常列表:',
+      '- 保留列表项',
+      '保留表格',
+      '保留结尾',
+    ])
       expect(prompt).toContain(safe)
     return JSON.stringify(input.brief)
   })
