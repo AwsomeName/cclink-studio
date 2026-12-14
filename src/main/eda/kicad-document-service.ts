@@ -1,3 +1,7 @@
+import { exportDsn, importSes, type AutorouteOptions } from '../../shared/eda/kicad-specctra'
+import { parseBoardRules } from '../../shared/eda/kicad-rules'
+import { routeDsn } from './freerouting-engine'
+import type { AutorouteStatus } from '../../shared/ipc/eda'
 /**
  * Single owner of open KiCad design documents — schematics and boards (ADR 0054). Holds each file's current text, the text
  * last saved, undo/redo history and changes under review. The workbench view and the Agent edit
@@ -79,6 +83,7 @@ const BOARD_OPS = new Set([
   'add_board_outline',
   'update_board',
   'add_route',
+  'add_routes',
   'reshape_copper',
   'add_zone',
   'set_zone_fills',
@@ -211,6 +216,10 @@ export class KicadDocumentService {
     NonNullable<OpenDocument['review']>,
     Set<OpenDocument>
   >()
+  private readonly routingJobs = new WeakMap<
+    OpenDocument,
+    { controller: AbortController; status: AutorouteStatus }
+  >()
   private readonly documents = new Map<string, OpenDocument>()
 
   constructor(
@@ -271,6 +280,94 @@ export class KicadDocumentService {
     return { snapshot, summary: result.summary }
   }
 
+  autorouteStatus(path: string): AutorouteStatus {
+    return this.routingJobs.get(this.require(path))?.status ?? { phase: 'idle', message: '' }
+  }
+  cancelAutoroute(path: string): AutorouteStatus {
+    const job = this.routingJobs.get(this.require(path))
+    if (job?.status.phase === 'running') job.controller.abort()
+    return this.autorouteStatus(path)
+  }
+  startAutoroute(
+    path: string,
+    revision: number,
+    options: AutorouteOptions,
+    access: FileAccessContext,
+  ): AutorouteStatus {
+    const doc = this.require(path)
+    if (doc.kind !== 'board' || doc.revision !== revision)
+      throw new KicadDocumentError('电路板已变化，请重新开始')
+    if (doc.review) throw new KicadDocumentError('请先保留或撤销当前待审阅改动')
+    const previous = this.autorouteStatus(path)
+    if (previous.phase === 'running' || previous.phase === 'checking')
+      throw new KicadDocumentError('已有自动布线任务')
+    const job = {
+      controller: new AbortController(),
+      status: { phase: 'running', message: '正在导出 DSN', revision } as AutorouteStatus,
+    }
+    const signal = job.controller.signal
+    this.routingJobs.set(doc, job)
+    const current = () => {
+      signal.throwIfAborted()
+      if (this.documents.get(doc.path) !== doc || doc.revision !== revision || doc.review)
+        throw new KicadDocumentError('电路板已变化，未导入本次结果')
+    }
+    const work = async () => {
+      const source = await this.rulesSource(path, access)
+      current()
+      const board = this.board(path)
+      const design = exportDsn(board, parseBoardRules(source.project, source.dru), options)
+      const session = await routeDsn(design.dsn, signal, (update) =>
+        Object.assign(job.status, update),
+      )
+      current()
+      const ops = importSes(session, design)
+      if (!ops.length) {
+        job.status = { ...job.status, phase: 'done', message: '没有新增走线' }
+        return
+      }
+      const parser = new IncrementalBoardParser()
+      const routed = applyBoardEditsWithChange(doc.text, ops, (text) => parser.parse(text))
+      if (board.zones.some((z) => !z.keepout)) {
+        job.status.message = 'KiCad 正在重填覆铜'
+        const filled = await this.kicad.refillZones?.(doc.path, routed.text)
+        current()
+        if (filled?.status !== 'ok') throw new Error('KiCad 未能重填覆铜，本次结果未导入')
+        const zones = zoneFillsFrom(filled.text)
+        if (zones.length) {
+          const refill = applyBoardEditsWithChange(
+            routed.text,
+            [{ op: 'set_zone_fills', zones }],
+            (text) => parser.parse(text),
+          )
+          routed.text = refill.text
+          routed.change.push(...refill.change)
+        }
+      }
+      current()
+      const result = this.commitEdit(doc, routed.text, routed.change, 'autorouter')
+      job.status = {
+        ...job.status,
+        revision: result.snapshot.revision,
+        phase: 'checking',
+        message: '结果已进入审阅，KiCad 正在检查',
+      }
+      const drc = await this.drc(path)
+      job.status = { ...job.status, phase: 'done', message: '自动布线结束', drc }
+    }
+    void work().catch((e) => {
+      job.status = {
+        ...job.status,
+        phase: signal.aborted ? 'cancelled' : 'failed',
+        message: signal.aborted
+          ? '已取消，本次结果已丢弃'
+          : e instanceof Error
+            ? e.message
+            : String(e),
+      }
+    })
+    return job.status
+  }
   /** KiCad fills every zone of the open board; only the zones are taken back, as one edit. */
   async fillZones(
     path: string,
@@ -778,7 +875,7 @@ export class KicadDocumentService {
   edit(
     path: string,
     ops: KicadEditOp[],
-    origin: 'user' | 'agent',
+    origin: 'user' | 'agent' | 'autorouter',
     expectedRevision?: number,
   ): KicadEditOutcome {
     const document = this.require(path)
@@ -798,9 +895,18 @@ export class KicadDocumentService {
             this.parserOf(document).parse(text),
           )
         : applySchematicEditsWithChange(document.text, ops as SchematicEditOp[])
+    return this.commitEdit(document, next, change, origin)
+  }
+
+  private commitEdit(
+    document: OpenDocument,
+    next: string,
+    change: TextChange,
+    origin: 'user' | 'agent' | 'autorouter',
+  ): KicadEditOutcome {
     if (next === document.text) return { snapshot: this.toSnapshot(document), changed: false }
-    if (origin === 'agent' && !document.review) {
-      document.review = { origin: 'agent', baselineText: document.text }
+    if (origin !== 'user' && !document.review) {
+      document.review = { origin, baselineText: document.text }
       document.editedDuringReview = false
     } else if (origin === 'user' && document.review) {
       document.editedDuringReview = true
@@ -1011,6 +1117,7 @@ export class KicadDocumentService {
     const document = this.documents.get(resolve(path))
     if (!document) return
     document.views = Math.max(0, document.views - 1)
+    if (document.views === 0) this.routingJobs.get(document)?.controller.abort()
     if (document.views === 0 && discard) this.documents.delete(document.path)
     this.releaseIdle(path)
   }

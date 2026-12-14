@@ -58,6 +58,18 @@ export function registerEdaIpc(
   const projectDir = async (event: Electron.IpcMainInvokeEvent, path: string): Promise<string> =>
     dirname(await files.withAccess(access(event), () => files.assertReadableFile(path)))
 
+  registerTrustedIpcContract(
+    edaIpcContracts.autorouteStart,
+    guard,
+    (event, path, revision, options) =>
+      documents.startAutoroute(path, revision, options, access(event)),
+  )
+  registerTrustedIpcContract(edaIpcContracts.autorouteStatus, guard, (_event, path) =>
+    documents.autorouteStatus(path),
+  )
+  registerTrustedIpcContract(edaIpcContracts.autorouteCancel, guard, (_event, path) =>
+    documents.cancelAutoroute(path),
+  )
   registerTrustedIpcContract(edaIpcContracts.schematicPages, guard, (event, path, root?: string) =>
     documents.schematicPages(path, sheetAccess(files, access(event)), root),
   )

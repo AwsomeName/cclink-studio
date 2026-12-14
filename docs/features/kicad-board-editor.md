@@ -51,9 +51,30 @@ Agent 可用 `board_read(lengths: true)` 读取长度及线段 UUID，`board_edi
 2. 退出布线，选中 DQ0 的水平线段，按 T 后在走线旁向下移动鼠标。实时长度在 38.500 mm 停止增长；点击落位。在“长度”面板点 DQ0 可定位到铜线。按 ⌘S，查看 KiCad 的 DRC 结果。
 3. 同样操作已由 `scripts/kicad-p5-smoke.mjs` 驱动真实 Electron 验收。KiCad 10.0.8 报告断线、短路、间距、差分对和长度违规均为 0。独立对照还将 USB 长度限制夹在 Studio 结果上下 0.002 mm，再分别偏移 −0.05 和 +0.05 mm，两次都由 KiCad 对两根 USB 线报错。关闭计算过孔高度，两端各 0.3 mm 的封装内长度仍保留，两根 USB 线各减少 1.580 mm。该自制示例另有 4 条未配置示例封装库的警告、1 条背面丝印未镜像的警告。
 
+## 自动布线（P6）
+
+打开电路板，点击“自动布线…”。对话框列出本机引擎状态、范围与可用铜层。可布全部未布网络、指定网络或选中的两个及以上器件之间的网络。“保留已有走线”默认开启。关闭后仅替换范围内允许移动的走线和过孔，锁定、成组、跨越所选器件范围的铜线继续保留。单层模式禁止新增过孔。点击“开始自动布线”后可查看引擎报告的轮次、剩余连接和布通率，也可取消。
+
+Studio 从当前未保存版本导出 Specctra DSN，后台运行固定引擎，读取 SES 中的网络、线宽、坐标、铜层和过孔。带覆铜的板先在临时副本中用 KiCad 重填，再把走线、过孔及覆铜作为一项改动交给主进程文档服务审阅。运行中修改、重载或关闭文档会使在途结果失效。点击“全部撤销”恢复原文本，“全部保留”后可继续编辑，按 ⌘S 才写盘。导入后自动运行 KiCad DRC。审阅栏列出新增线段、过孔和全板未布通网络数。“查看未布通”打开网络列表，点击网络可定位到一条尚未连接的飞线。面板分别显示 FreeRouting 的违规数和 KiCad 的结论，两者对违规和连接的计数单位不同。
+
+### 固定版本、许可和分发
+
+- 已批准的唯一制品是 **FreeRouting v2.6.0 macOS ARM64 原生 CLI**，官方压缩包 22,967,212 字节，SHA-256 为 `3ddca95100520dcb8390e88c6b35ea0609a33e58c4c1892cc78f37f7a645ff5e`。解包后的 Mach-O SHA-256 为 `d613acc18d9d3a2e1a0807362f24fb25eb4a6c334150f990038bb21450c5f4f0`。验收时已禁止布线进程访问网络，无需系统 Java。**升级版本需用户另行批准**，安装器只读取固定发行标签。[官方下载](https://github.com/freerouting/freerouting/releases/download/v2.6.0/freerouting-cli-2.6.0-macos-arm64.tar.gz) · [官方发行清单](https://github.com/freerouting/freerouting/releases/tag/v2.6.0)
+- 上游许可为 **GPLv3**。独立组件保留许可、版权及来源说明。与组件在同一发行位置提供 `freerouting-2.6.0-corresponding-source.tar.gz`，供用户取得对应版本的完整源码、依赖许可与构建说明，包含生成该版本组件所用的包装脚本。安装器要求同一固定标签中存在对应源码资产。[许可证](https://github.com/freerouting/freerouting/blob/v2.6.0/LICENSE) · [固定版本源码](https://github.com/freerouting/freerouting/tree/v2.6.0)
+- 官方 CLI 只有 ad-hoc 签名，没有发布者 Team ID。也检查了同版 [官方桌面 DMG](https://github.com/freerouting/freerouting/releases/download/v2.6.0/freerouting-2.6.0-macos-arm64.dmg)，实测 SHA-256 为 `59b70a88b5ef5ce692842292efad9620def72803137f170405ed95208ca395bb`，包含 JAR 和 Java 运行时，应用同样只有 ad-hoc 签名，Gatekeeper 返回 rejected。[上游 macOS 打包脚本](https://github.com/freerouting/freerouting/blob/v2.6.0/scripts/build/create-distribution-macos-arm64.sh)
+- 产品采用 **CCLink 独立签名和公证**。受保护的临时 macOS runner 按官方哈希核验 CLI，使用 CCLink Developer ID（Team `H4NAWHF52C`）为后台应用签名，对应用及 DMG 分别公证并装订票据。组件标识、版本和上游哈希写入签名覆盖的 Info.plist。准备入口为 `scripts/kicad-prepare-freerouting-component.sh`。Studio 安装包不内置 FreeRouting。用户点击安装后，共用组件安装器按固定标签 `freerouting-v2.6.0-macos-arm64` 读取独立 DMG 的精确长度和 SHA-256，校验签名和公证后放到 `~/Applications/CCLink FreeRouting 2.6.0.app`。该标签须是不可变稳定发行，避免同版本被替换。布线子进程禁用网络并关闭遥测。
+- **分发状态**：实际对外发布另行授权。本轮尚无公开的 CCLink 签名组件，正式应用的一键安装会提示组件尚未公开。真实应用的功能验收在隔离开发版使用逐字节核验过的官方 CLI；正式应用仅使用通过 CCLink 发布者校验的组件。
+
+### 真人复验
+
+1. 在 `pic_programmer` 工程副本中去除原有 370 段走线、6 个过孔。打开自动布线面板，选择全部网络、F.Cu 和 B.Cu。先启动并取消，检查文件没有改动。
+2. 单选网络 `Net-(C5-Pad1)`，仅允许 F.Cu，完成后检查新增线段的网络和层。点“全部撤销”。再选择“选中的器件之间”，指定 R10 与 C5，重复检查。
+3. 切回全板双层，开始布线，在审阅栏点“全部撤销”检查文件与起点逐字节一致。再次运行，检查布通率、KiCad DRC，点“全部保留”后保存。自动验收入口为 `node scripts/kicad-p6-smoke.mjs`，从官方 Release 获取测试引擎，也可通过 `FREEROUTING_TEST_ARCHIVE` 指定相同哈希的本地缓存。
+4. 真实 Electron 验收中，FreeRouting 报告的待连项从 123 降至 0，布通率 100%，引擎另报 1 项违规。独立运行 KiCad 10.0.8 DRC，未连接从 86 项降至 0，保存后的间距违规与短路均为 0。验收副本布线前后各有 41 条相同类型的示例封装库警告。铜层文字按外包区域避让，复杂板上可能比逐笔画绕行占用更多空间。当前自定义焊盘支持填充多边形图元，其他未支持的自定义图元会中止导出并提示原因。
+
 ## 还不能做
 
-自动布线（P6）；覆铜挖空（覆铜内部开孔，目前用禁布区代替）；对照 KiCad 出图（KiCad 的电路板 SVG 只裁出板子区域，坐标无法与 Studio 画布对齐）。分期见 [kicad-pro-editing-2026-12-13](../design/kicad-pro-editing-2026-12-13/product-logic.md)。
+覆铜挖空（覆铜内部开孔，目前用禁布区代替）；对照 KiCad 出图（KiCad 的电路板 SVG 只裁出板子区域，坐标无法与 Studio 画布对齐）。分期见 [kicad-pro-editing-2026-12-13](../design/kicad-pro-editing-2026-12-13/product-logic.md)。
 
 ## 实现
 

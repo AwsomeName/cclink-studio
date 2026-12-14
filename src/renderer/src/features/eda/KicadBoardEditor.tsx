@@ -1,3 +1,4 @@
+import { BoardAutorouteDialog } from './BoardAutorouteDialog'
 /**
  * Studio's own KiCad board editor (ADR 0054, MVP-3: placement). Drawn by Studio from the file
  * with KiCad's placement rules; KiCad runs headless to validate saves, run DRC with schematic
@@ -172,6 +173,8 @@ export function KicadBoardEditor({
     Object.fromEntries(LAYER_GROUPS.map((group) => [group.key, group.on])),
   )
   const [ratsnestOn, setRatsnestOn] = useState(true)
+  const [autoroute, setAutoroute] = useState(false)
+  const [showUnrouted, setShowUnrouted] = useState(false)
   const [drc, setDrc] = useState<DrcState>({ status: 'idle' })
   const [dockTab, setDockTab] = useState<'drc' | 'changes'>('drc')
   const [update, setUpdate] = useState<{ running: boolean; summary: BoardUpdateSummary | null }>({
@@ -366,8 +369,9 @@ export function KicadBoardEditor({
     const removed = diff.removed
       .map((uuid) => baseline.byUuid.get(uuid))
       .filter((item): item is BoardDrawnItem => !!item)
+    const added = new Set(diff.added)
     const changed = [...diff.modified, ...diff.added]
-      .map((uuid) => ({ uuid, added: diff.added.includes(uuid), item: model.byUuid.get(uuid) }))
+      .map((uuid) => ({ uuid, added: added.has(uuid), item: model.byUuid.get(uuid) }))
       .filter(
         (entry): entry is { uuid: string; added: boolean; item: BoardDrawnItem } => !!entry.item,
       )
@@ -376,6 +380,12 @@ export function KicadBoardEditor({
       removed,
       changed,
       count: changed.length + removed.length,
+      tracks: changed.filter((entry) => entry.added && entry.item.kind === 'track').length,
+      vias: changed.filter((entry) => entry.added && entry.item.kind === 'via').length,
+      unrouted:
+        snapshot.review.origin === 'autorouter'
+          ? new Map(model.connectivity.ratsnest.map((edge) => [edge.net, edge.from]))
+          : null,
     }
   }, [snapshot?.review, snapshot?.text, model])
 
@@ -1087,6 +1097,9 @@ export function KicadBoardEditor({
         <button type="button" onClick={startTuning}>
           调长度 <kbd>T</kbd>
         </button>
+        <button type="button" onClick={() => setAutoroute(true)}>
+          自动布线…
+        </button>
         <button type="button" onClick={length.toggle}>
           长度
         </button>
@@ -1453,7 +1466,7 @@ export function KicadBoardEditor({
         </div>
       )}
 
-      <div className="sch-body">
+      <div className="sch-body pcb-editor-body">
         <div
           className={`sch-canvas pcb-canvas${drag?.kind === 'pan' ? ' panning' : ''}`}
           ref={canvasRef}
@@ -1619,12 +1632,29 @@ export function KicadBoardEditor({
               )}
           </svg>
           {review && review.count > 0 && (
-            <div className="sch-review-bar">
+            <div
+              className={
+                review.origin === 'autorouter' ? 'sch-review-bar pcb-auto-review' : 'sch-review-bar'
+              }
+            >
               <b>
                 {review.origin === 'agent'
                   ? `Agent 改了 ${review.count} 处`
-                  : `待审阅的改动：${review.count} 处`}
+                  : review.origin === 'autorouter'
+                    ? `自动布线：新增 ${review.tracks} 段走线、${review.vias} 个过孔 · 全板未布通 ${review.unrouted?.size ?? 0} 网`
+                    : `待审阅的改动：${review.count} 处`}
               </b>
+              {!!review.unrouted?.size && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAutoroute(true)
+                    setShowUnrouted(true)
+                  }}
+                >
+                  查看未布通
+                </button>
+              )}
               {snapshot.dirty && <span className="muted">· 未保存</span>}
               <button type="button" onClick={() => void doc.review('accept')}>
                 全部保留
@@ -1651,6 +1681,28 @@ export function KicadBoardEditor({
           )}
         </div>
 
+        {autoroute && snapshot && (
+          <BoardAutorouteDialog
+            key={filePath}
+            board={board}
+            path={filePath}
+            revision={snapshot.revision}
+            review={!!snapshot.review}
+            selection={selection}
+            unrouted={review?.unrouted}
+            showUnrouted={showUnrouted}
+            locate={(point) => {
+              centerOn(point)
+              setRatsnestOn(true)
+              setAutoroute(false)
+              setShowUnrouted(false)
+            }}
+            close={() => {
+              setAutoroute(false)
+              setShowUnrouted(false)
+            }}
+          />
+        )}
         <aside className="sch-inspector">
           {length.panel((at, net) => {
             centerOn(at)

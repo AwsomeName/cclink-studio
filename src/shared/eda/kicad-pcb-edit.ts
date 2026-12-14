@@ -47,6 +47,15 @@ export interface CopperChanges {
   vias: Array<{ uuid: string; at: Point }>
 }
 
+export type BoardRouteOp = {
+  op: 'add_route'
+  net: string
+  width: number
+  /** Connected runs of track, each on one copper layer. */
+  runs: Array<{ layer: string; points: Point[] }>
+  vias: Array<{ at: Point; size: number; drill: number }>
+}
+
 export type BoardEditOp =
   | ({ op: 'reshape_copper' } & CopperChanges)
   /**
@@ -61,14 +70,8 @@ export type BoardEditOp =
   | { op: 'delete_board_items'; uuids: string[] }
   | { op: 'add_board_outline'; x: number; y: number; width: number; height: number }
   | { op: 'update_board'; plan: BoardUpdatePlan }
-  | {
-      op: 'add_route'
-      net: string
-      width: number
-      /** Connected runs of track, each on one copper layer. */
-      runs: Array<{ layer: string; points: Point[] }>
-      vias: Array<{ at: Point; size: number; drill: number }>
-    }
+  | BoardRouteOp
+  | { op: 'add_routes'; routes: BoardRouteOp[] }
   | {
       op: 'add_zone'
       /** Copper zones: the zone's net. Ignored for rule areas. */
@@ -175,6 +178,12 @@ function boardEditsFor(text: string, board: KicadBoard, op: BoardEditOp): TextEd
       return addOutline(text, board, op)
     case 'update_board':
       return updateBoard(text, board, op.plan)
+    case 'add_routes': {
+      const nets = netWriter(board),
+        at = topLevelInsertion(text, board)
+      const insert = op.routes.map((route) => routeInsertion(board, route, nets)).join('')
+      return [{ start: at, end: at, text: insert }, ...nets.declarations(text)]
+    }
     case 'add_route':
       return addRoute(text, board, op)
     case 'add_zone':
@@ -754,8 +763,12 @@ function addRoute(
   board: KicadBoard,
   op: Extract<BoardEditOp, { op: 'add_route' }>,
 ): TextEdit[] {
+  const nets = netWriter(board),
+    at = topLevelInsertion(text, board)
+  return [{ start: at, end: at, text: routeInsertion(board, op, nets) }, ...nets.declarations(text)]
+}
+function routeInsertion(board: KicadBoard, op: BoardRouteOp, nets: NetWriter): string {
   if (!(op.width > 0 && op.width <= 20)) throw new BoardEditError('线宽应在 0–20 mm 之间')
-  const nets = netWriter(board)
   const nodes: string[] = []
   for (const run of op.runs) {
     requireCopper(board, run.layer)
@@ -798,11 +811,7 @@ function addRoute(
     )
   }
   if (nodes.length === 0) throw new BoardEditError('走线至少需要两个不同的点')
-  const at = topLevelInsertion(text, board)
-  return [
-    { start: at, end: at, text: nodes.map((node) => `${indentBlock(node, '\t')}\n`).join('') },
-    ...nets.declarations(text),
-  ]
+  return nodes.map((node) => indentBlock(node, '\t') + '\n').join('')
 }
 
 /** An unfilled copper zone; KiCad computes the fill (`set_zone_fills`). */

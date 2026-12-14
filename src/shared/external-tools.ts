@@ -11,6 +11,7 @@ export const EXTERNAL_TOOL_IDS = [
   'freecad',
   'blender',
   'kicad',
+  'freerouting',
   'adb',
 ] as const
 
@@ -87,6 +88,14 @@ export const EXTERNAL_TOOLS: Record<ExternalToolId, ExternalToolInfo> = {
     installCommand: 'brew install --cask blender',
     pathConfigurable: false,
     oneClickInstall: { version: '5.3.0', sizeBytes: 359_893_873 },
+  },
+  freerouting: {
+    id: 'freerouting',
+    name: 'FreeRouting',
+    purpose: 'KiCad 电路板自动布线（本机）',
+    website: 'https://github.com/freerouting/freerouting/releases/tag/v2.6.0',
+    pathConfigurable: false,
+    oneClickInstall: { version: '2.6.0', sizeBytes: 22967212 },
   },
   kicad: {
     id: 'kicad',

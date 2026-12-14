@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { bindIpcParser, ipcArgs } from './contract'
 import { edaIpc } from './eda'
 import {
+  autorouteOptions,
   sheetContext,
   hierarchyEditSchema,
   libIdSchema,
@@ -38,6 +39,14 @@ const pathAndKnownRevision = <Result>(definition: {
   })
 
 export const edaIpcContracts = {
+  autorouteStart: bindIpcParser(edaIpc.autorouteStart, (args) => {
+    const [path, rev, opts] = z
+      .tuple([fsPathSchema, z.number().int().nonnegative(), autorouteOptions])
+      .parse(args)
+    return ipcArgs(path, rev, opts)
+  }),
+  autorouteStatus: pathOnly(edaIpc.autorouteStatus),
+  autorouteCancel: pathOnly(edaIpc.autorouteCancel),
   schematicPages: bindIpcParser(edaIpc.schematicPages, (args) => {
     if (!args.length || args.length > 2) throw new Error('schematicPages 需要路径和可选根图')
     return ipcArgs(fsPathSchema.parse(args[0]), fsPathSchema.optional().parse(args[1]))

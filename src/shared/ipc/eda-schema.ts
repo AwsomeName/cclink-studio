@@ -220,3 +220,12 @@ export const kicadEditRequestSchema = z
   .strict()
 
 export const kicadReviewActionSchema = z.enum(['accept', 'revert'])
+
+export const autorouteOptions = z
+  .object({
+    scope: z.enum(['all', 'nets', 'footprints']),
+    selection: z.array(z.string().min(1).max(2048)).max(4096),
+    layers: z.array(z.string().min(1).max(64)).min(1).max(64),
+    keep: z.boolean(),
+  })
+  .strict()

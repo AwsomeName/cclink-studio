@@ -9,6 +9,10 @@ import {
 import { invokeIpcContract } from './ipc-contract-client'
 
 export const edaApi: EdaApiContract = {
+  autorouteStart: (path, revision, opts) =>
+    invokeIpcContract(edaIpc.autorouteStart, path, revision, opts),
+  autorouteStatus: (path) => invokeIpcContract(edaIpc.autorouteStatus, path),
+  autorouteCancel: (path) => invokeIpcContract(edaIpc.autorouteCancel, path),
   schematicPages: (path, root) =>
     invokeIpcContract(edaIpc.schematicPages, path, ...(root ? [root] : [])),
   editHierarchy: (request) => invokeIpcContract(edaIpc.editHierarchy, request),

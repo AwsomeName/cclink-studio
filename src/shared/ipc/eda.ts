@@ -1,3 +1,4 @@
+import type { AutorouteOptions } from '../eda/kicad-specctra'
 import type { BoardEditOp } from '../eda/kicad-pcb-edit'
 import type { TextChange } from '../eda/text-change'
 import type { PlaceSymbolOp } from '../eda/kicad-schematic-create'
@@ -17,7 +18,7 @@ export type KicadRequestOp =
     >
   | Omit<PlaceSymbolOp, 'symbolText' | 'instances' | 'project'>
   /** Board operations; "update from schematic" has its own call. */
-  | Exclude<BoardEditOp, { op: 'update_board' } | { op: 'set_zone_fills' }>
+  | Exclude<BoardEditOp, { op: 'update_board' } | { op: 'set_zone_fills' | 'add_routes' }>
 
 export interface BoardRulesSource {
   project: string | null
@@ -62,7 +63,7 @@ export interface KicadDocumentSnapshot {
    * Changes waiting for review: made by the Agent, or found on disk (another program wrote
    * the file while it had no unsaved edits here). `baselineText` is the text before them.
    */
-  review: { origin: 'agent' | 'external'; baselineText: string } | null
+  review: { origin: 'agent' | 'external' | 'autorouter'; baselineText: string } | null
   /** The file changed on disk while there were unsaved edits here. */
   externalChange: boolean
   lastSave: { at: number; validation: 'kicad' | 'unchecked'; kicadVersion?: string } | null
@@ -157,7 +158,23 @@ export interface KicadEditRequest {
   patch?: boolean
 }
 
+export interface AutorouteStatus {
+  phase: 'idle' | 'running' | 'checking' | 'done' | 'cancelled' | 'failed'
+  message: string
+  revision?: number
+  initial?: number
+  remaining?: number
+  engineViolations?: number
+  drc?: BoardDrcResult
+}
 export interface EdaApiContract {
+  autorouteStart: (
+    path: string,
+    revision: number,
+    options: AutorouteOptions,
+  ) => Promise<AutorouteStatus>
+  autorouteStatus: (path: string) => Promise<AutorouteStatus>
+  autorouteCancel: (path: string) => Promise<AutorouteStatus>
   schematicPages: (path: string, root?: string) => Promise<SchematicPageInfo[]>
   editHierarchy: (
     request: HierarchyEditRequest,
@@ -209,6 +226,11 @@ export interface EdaApiContract {
 }
 
 export const edaIpc = {
+  autorouteStart: defineIpcCall<[string, number, AutorouteOptions], AutorouteStatus>(
+    'eda:autorouteStart',
+  ),
+  autorouteStatus: defineIpcCall<[string], AutorouteStatus>('eda:autorouteStatus'),
+  autorouteCancel: defineIpcCall<[string], AutorouteStatus>('eda:autorouteCancel'),
   schematicPages: defineIpcCall<[string, string?], SchematicPageInfo[]>('eda:schematicPages'),
   editHierarchy: defineIpcCall<
     [HierarchyEditRequest],
