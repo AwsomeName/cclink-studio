@@ -1,3 +1,4 @@
+import { isWorkspaceBriefPath } from '@shared/workspace-brief'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   PROJECT_SYNC_SCHEDULE_LABELS,
@@ -393,7 +394,7 @@ function ConflictView({ path }: { path: string }): React.ReactElement {
             [
               ['local', f.hasLocal ? '用这台电脑的' : '照这台电脑删除'],
               ['remote', f.hasRemote ? '用另一台电脑的' : '照另一台电脑删除'],
-              ...(f.kind === 'file' && f.hasLocal && f.hasRemote
+              ...(f.kind === 'file' && !isWorkspaceBriefPath(f.path) && f.hasLocal && f.hasRemote
                 ? [['both', '两份都留（另一份加后缀）']]
                 : []),
             ] as Array<[ProjectSyncFileResolution, string]>

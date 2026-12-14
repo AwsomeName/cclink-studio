@@ -118,6 +118,7 @@ function getDataSourceQueryKey(query: Tab['dataSourceQuery']): string | null {
 function normalizePersistedTab(tab: Tab): Tab {
   return {
     ...tab,
+    ...(tab.type === 'workspace-home' ? { settingsSection: undefined } : {}),
     dirty: false,
     webResourceRef: tab.webResourceRef ? { accountId: tab.webResourceRef.accountId } : undefined,
   }
@@ -138,7 +139,10 @@ function compareTabGroups(a: Tab, b: Tab): number {
   return tabGroup(a) - tabGroup(b)
 }
 
-function normalizeTabsSnapshot(value: unknown): Pick<TabState, 'tabs' | 'activeTabId'> | null {
+function normalizeTabsSnapshot(
+  value: unknown,
+  workspaceRef?: WorkspaceRef,
+): Pick<TabState, 'tabs' | 'activeTabId'> | null {
   if (!value || typeof value !== 'object') return null
   const parsed = value as { tabs?: Tab[]; activeTabId?: string | null }
   const restored = (parsed.tabs ?? [])
@@ -159,38 +163,28 @@ function normalizeTabsSnapshot(value: unknown): Pick<TabState, 'tabs' | 'activeT
     .map(normalizeFileTab)
     .map(normalizeDesktopIdentityTab)
 
-  const home =
-    restored.find((tab) => tab.type === 'workspace-home') ??
-    restored.find((tab) => tab.type === 'settings' && tab.settingsSection === 'workspace')
-  const isHome = (tab: Tab) =>
-    tab.type === 'workspace-home' ||
-    (tab.type === 'settings' && tab.settingsSection === 'workspace')
-  const activeHome = restored.find((tab) => tab.id === parsed.activeTabId && isHome(tab))
-  const tabs = restored.flatMap((tab): Tab[] =>
-    !isHome(tab)
-      ? [tab]
-      : tab.id === home?.id
-        ? [
-            {
-              ...tab,
-              type: 'workspace-home',
-              pinned: true,
-              title: '项目首页',
-              icon: '⌂',
-              settingsSection: (activeHome ?? tab).settingsSection,
-            },
-          ]
-        : [],
-  )
+  const homeKey = (tab: Tab) =>
+    workspaceRefKey(tab.workspaceRef ?? workspaceRef ?? workspaceRefFromKey(null))
+  const homes = new Map<string | null, Tab>()
+  for (const tab of restored) {
+    if (tab.type !== 'workspace-home') continue
+    const key = homeKey(tab)
+    if (!homes.has(key) || tab.id === parsed.activeTabId) homes.set(key, tab)
+  }
+  const tabs = restored
+    .filter((tab) => tab.type !== 'workspace-home' || homes.get(homeKey(tab)) === tab)
+    .map((tab) =>
+      tab.type === 'workspace-home'
+        ? { ...normalizePersistedTab(tab), pinned: true, title: '项目首页', icon: '⌂' }
+        : tab,
+    )
   tabs.sort(compareTabGroups)
   if (tabs.length === 0 && Array.isArray(parsed.tabs)) return { tabs: [], activeTabId: null }
   if (tabs.length === 0) return null
   const activeTabId =
-    activeHome && home
-      ? home.id
-      : parsed.activeTabId && tabs.some((tab) => tab.id === parsed.activeTabId)
-        ? parsed.activeTabId
-        : tabs[0].id
+    parsed.activeTabId && tabs.some((tab) => tab.id === parsed.activeTabId)
+      ? parsed.activeTabId
+      : tabs[0].id
   return { tabs, activeTabId }
 }
 
@@ -493,6 +487,7 @@ export const useTabStore = create<TabState>((set, get) => ({
       // forceNew 跳过允许多开的 Tab 去重
       if (!forceNew || type === 'workspace-home') {
         if (
+          type === 'workspace-progress' ||
           type === 'company-accounts' ||
           type === 'company-workspace' ||
           type === 'workspace-home'
@@ -1143,7 +1138,7 @@ export const useTabStore = create<TabState>((set, get) => ({
   },
 
   hydrateFromWorkspaceState: (value, options) => {
-    const next = normalizeTabsSnapshot(value)
+    const next = normalizeTabsSnapshot(value, options?.workspaceRef)
     if (!next) return
     const legacy = next.tabs.filter(
       (tab) => tab.type === 'owner' && tab.ownerAffair?.home === 'settings',

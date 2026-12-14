@@ -151,6 +151,38 @@ describe('GitBackupService', () => {
     const unchanged = await service.backup({ workspacePath })
     expect(unchanged).toMatchObject({ success: true, status: 'no-changes' })
 
+    const subproject = join(workspacePath, 'child')
+    await mkdir(subproject)
+    const childId = await workspaceStateService.getLocalProjectId(subproject)
+    await projectStore.set({ ...(await projectStore.get(projectId!))!, projectId: childId! })
+    const historyPaths = [
+      '.cclink-studio/workspace-brief.json',
+      'sibling/.cclink-studio/workspace-brief.json',
+    ]
+    for (const path of historyPaths) {
+      await mkdir(join(workspacePath, path, '..'), { recursive: true })
+      await writeFile(
+        join(workspacePath, path),
+        JSON.stringify({ version: 1, summary: 'ghp_abcdefghijklmnopqrstuv', facts: [] }),
+      )
+    }
+    const git = (args: string[]) =>
+      execFileAsync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.org', ...args], {
+        cwd: workspacePath,
+      })
+    await git(['add', '-f', '--', ...historyPaths])
+    await git(['commit', '-m', 'historical brief'])
+    await git(['rm', '--', ...historyPaths])
+    await git(['commit', '-m', 'remove briefs'])
+    const before = await git(['--git-dir', remotePath, 'rev-parse', 'main'])
+    const historical = await service.backup({ workspacePath: subproject })
+    expect(historical).toMatchObject({
+      success: false,
+      errorCode: 'SENSITIVE_FILES',
+      sensitiveFiles: expect.arrayContaining(historyPaths),
+    })
+    expect(await git(['--git-dir', remotePath, 'rev-parse', 'main'])).toEqual(before)
+
     await writeFile(join(workspacePath, '.env'), 'SECRET=do-not-upload\n', 'utf-8')
     await execFileAsync('git', ['add', '--force', '.env'], { cwd: workspacePath })
     const blocked = await service.backup({ workspacePath })
@@ -174,6 +206,7 @@ describe('GitBackupService', () => {
     const projectStore = new GitBackupProjectStore()
     const failingGitClient = {
       detect: async () => ({ available: true, version: 'git version test' }),
+      repositoryRoot: async (root: string) => root,
       isRepository: async () => false,
       initialize: async () => undefined,
       ensureLocalExcludes: async () => undefined,
@@ -189,6 +222,8 @@ describe('GitBackupService', () => {
       commit: async () => ({ stdout: '', stderr: '' }),
       setRemote: async () => undefined,
       currentBranch: async () => 'main',
+      branchHead: async () => 'a'.repeat(40),
+      knownRemoteBase: async () => null,
       push: async () => {
         throw new GitBackupError('NETWORK_ERROR', 'network unavailable')
       },

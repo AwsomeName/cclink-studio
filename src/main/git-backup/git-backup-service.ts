@@ -371,10 +371,11 @@ export class GitBackupService {
     if (!(await this.gitClient.isRepository(workspacePath))) {
       await this.gitClient.initialize(workspacePath)
     }
+    const repositoryRoot = await this.gitClient.repositoryRoot(workspacePath)
     await this.gitClient.ensureLocalExcludes(workspacePath)
 
     const sensitiveFiles = findSensitiveFiles(
-      await this.gitClient.listCandidateFiles(workspacePath),
+      await this.gitClient.listCandidateFiles(repositoryRoot),
     )
     if (sensitiveFiles.length > 0) {
       throw new GitBackupError(
@@ -388,7 +389,7 @@ export class GitBackupService {
     const hadHead = await this.gitClient.hasHead(workspacePath)
     if (hadChanges) {
       await this.gitClient.stageAll(workspacePath)
-      const forbiddenPaths = await this.gitClient.inspectCclinkStudioIndex(workspacePath)
+      const forbiddenPaths = await this.gitClient.inspectCclinkStudioIndex(repositoryRoot)
       if (forbiddenPaths.length > 0) {
         throw new GitBackupError(
           'SENSITIVE_FILES',
@@ -396,7 +397,7 @@ export class GitBackupService {
           { sensitiveFiles: forbiddenPaths },
         )
       }
-      const sharedTaskSecrets = await this.gitClient.inspectSharedTaskIndexSecrets(workspacePath)
+      const sharedTaskSecrets = await this.gitClient.inspectSharedTaskIndexSecrets(repositoryRoot)
       if (sharedTaskSecrets.length > 0) {
         throw new GitBackupError(
           'SENSITIVE_FILES',
@@ -405,7 +406,7 @@ export class GitBackupService {
         )
       }
       const invalidSharedTasks =
-        await this.gitClient.inspectSharedTaskIndexDefinitions(workspacePath)
+        await this.gitClient.inspectSharedTaskIndexDefinitions(repositoryRoot)
       if (invalidSharedTasks.length > 0) {
         throw new GitBackupError(
           'SENSITIVE_FILES',
@@ -420,11 +421,19 @@ export class GitBackupService {
 
     await this.gitClient.setRemote(workspacePath, binding.remoteName, binding.remoteUrl)
     const branch = await this.gitClient.currentBranch(workspacePath)
-    const forbiddenIndexPaths = await this.gitClient.inspectCclinkStudioIndex(workspacePath)
-    const forbiddenHistoryPaths = await this.gitClient.inspectCclinkStudioOutgoingHistory(
-      workspacePath,
+    const head = await this.gitClient.branchHead(workspacePath, branch)
+    const authentication = await this.getAuthenticationForRemote(binding.remoteUrl)
+    const base = await this.gitClient.knownRemoteBase(
+      repositoryRoot,
       binding.remoteName,
       branch,
+      authentication ?? undefined,
+    )
+    const forbiddenIndexPaths = await this.gitClient.inspectCclinkStudioIndex(repositoryRoot)
+    const forbiddenHistoryPaths = await this.gitClient.inspectCclinkStudioOutgoingHistory(
+      repositoryRoot,
+      base,
+      head,
     )
     const forbiddenPaths = Array.from(new Set([...forbiddenIndexPaths, ...forbiddenHistoryPaths]))
     if (forbiddenPaths.length > 0) {
@@ -434,12 +443,13 @@ export class GitBackupService {
         { sensitiveFiles: forbiddenPaths },
       )
     }
-    const invalidSharedTasks = await this.gitClient.inspectSharedTaskIndexDefinitions(workspacePath)
-    const sharedTaskSecrets = await this.gitClient.inspectSharedTaskIndexSecrets(workspacePath)
+    const invalidSharedTasks =
+      await this.gitClient.inspectSharedTaskIndexDefinitions(repositoryRoot)
+    const sharedTaskSecrets = await this.gitClient.inspectSharedTaskIndexSecrets(repositoryRoot)
     const outgoingSharedTaskContent = await this.gitClient.inspectSharedTaskOutgoingContent(
-      workspacePath,
-      binding.remoteName,
-      branch,
+      repositoryRoot,
+      base,
+      head,
     )
     const invalidContent = Array.from(
       new Set([...invalidSharedTasks, ...outgoingSharedTaskContent.invalid]),
@@ -455,11 +465,11 @@ export class GitBackupService {
         { sensitiveFiles: affected },
       )
     }
-    const authentication = await this.getAuthenticationForRemote(binding.remoteUrl)
     const pushResult = await this.gitClient.push(
       workspacePath,
       binding.remoteName,
       branch,
+      head,
       authentication ?? undefined,
     )
 

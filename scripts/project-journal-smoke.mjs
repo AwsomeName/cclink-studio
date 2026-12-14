@@ -69,6 +69,13 @@ try {
 
   // J1: first visit offers to turn the journal on; AGENTS.md gets the block only once chosen.
   await bar.getByRole('button', { name: '进度', exact: true }).click()
+  await page.getByRole('tab', { name: '进度', exact: true }).waitFor()
+  await page.locator('[data-home-tab]').click()
+  await page
+    .getByRole('navigation', { name: '快速开工' })
+    .getByRole('button', { name: '进度' })
+    .click()
+  assert.equal(await page.getByRole('tab', { name: '进度', exact: true }).count(), 1)
   const enable = page.locator('.project-journal-enable')
   await enable.getByRole('heading', { name: '开启项目日志' }).waitFor()
   const agents = enable.getByRole('checkbox', { name: '在 AGENTS.md 里写入日志约定' })

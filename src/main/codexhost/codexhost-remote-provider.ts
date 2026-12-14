@@ -1086,14 +1086,14 @@ function failure(
 function fileFailure(
   result: Extract<CodexHostWorkspaceFileResult, { ok: false }>,
 ): ProviderFailure {
+  if (result.code === 'workspace-file/not-found')
+    return failure('file-provider', REMOTE_ERROR_CODE.FILE_NOT_FOUND, '文件不存在')
   const message =
-    result.code === 'workspace-file/not-found'
-      ? '文件不存在'
-      : result.code === 'workspace-file/outside-workspace'
-        ? '只能查看工作空间以内的文件'
-        : result.code === 'workspace-file/not-regular-file'
-          ? '这是链接或特殊文件，不能在 Studio 中打开'
-          : result.message
+    result.code === 'workspace-file/outside-workspace'
+      ? '只能查看工作空间以内的文件'
+      : result.code === 'workspace-file/not-regular-file'
+        ? '这是链接或特殊文件，不能在 Studio 中打开'
+        : result.message
   return failure('file-provider', REMOTE_ERROR_CODE.FILE_FAILED, message)
 }
 
