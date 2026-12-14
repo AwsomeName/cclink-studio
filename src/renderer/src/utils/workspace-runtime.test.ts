@@ -403,6 +403,15 @@ describe('workspace-runtime', () => {
         : { success: true },
     )
     setSection.mockClear()
+    // Only conversations changed since the last confirmed save are sent.
+    useAgentStore.getState().createConversation({
+      runtime: {
+        location: 'local',
+        transport: 'local',
+        backend: 'cclink-studio-agent',
+        workspaceRef: { kind: 'local', path: '/workspace/a' },
+      },
+    })
     const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
 
     const result = await persistRuntimeSections('/workspace/a')

@@ -44,7 +44,6 @@ export type WorkContext =
 export interface WorkspaceLayoutSnapshot {
   /** 本机当前项目的通用工具固定顺序；不进入可共享项目设置。 */
   pinnedTools: ActivityPanel[]
-  toolsExpanded: boolean
   /** 本项目收进「更多工作模式」的做法入口（右键收起）；只在本机生效。 */
   hiddenWorkModes: ActivityPanel[]
   /** 当前激活的 Activity Bar 面板 */
@@ -80,7 +79,6 @@ interface UIState extends WorkspaceLayoutSnapshot {
   setAgentDrawerOpen: (open: boolean) => void
   setPinnedTools: (tools: ActivityPanel[]) => void
   setWorkModeHidden: (panel: ActivityPanel, hidden: boolean) => void
-  setToolsExpanded: (expanded: boolean) => void
   // --- Actions ---
   setActivePanel: (panel: ActivityPanel) => void
   /** 程序化展示面板；与 Activity Bar 的再次点击折叠语义分离。 */
@@ -127,7 +125,6 @@ interface UIState extends WorkspaceLayoutSnapshot {
 /** UI 状态默认值 */
 export const UI_DEFAULTS: Readonly<WorkspaceLayoutSnapshot> = {
   pinnedTools: [],
-  toolsExpanded: false,
   hiddenWorkModes: [],
   activePanel: 'workspace-home' as ActivityPanel,
   sidebarVisible: true,
@@ -245,7 +242,6 @@ export function normalizeWorkspaceLayout(value: unknown): WorkspaceLayoutSnapsho
     pinnedTools: Array.isArray(parsed.pinnedTools)
       ? [...new Set(parsed.pinnedTools.filter((id) => PINNABLE_TOOLS.has(id)))]
       : [],
-    toolsExpanded: parsed.toolsExpanded === true,
     hiddenWorkModes: Array.isArray(parsed.hiddenWorkModes)
       ? [...new Set(parsed.hiddenWorkModes.filter((id) => HIDEABLE_WORK_MODES.has(id)))]
       : [],
@@ -600,7 +596,6 @@ export const useUIStore = create<UIState>((set) => ({
     })),
   setPinnedTools: (tools) =>
     set({ pinnedTools: [...new Set(tools.filter((id) => PINNABLE_TOOLS.has(id)))] }),
-  setToolsExpanded: (toolsExpanded) => set({ toolsExpanded }),
   setWorkModeHidden: (panel, hidden) =>
     set((state) => {
       if (!HIDEABLE_WORK_MODES.has(panel)) return {}

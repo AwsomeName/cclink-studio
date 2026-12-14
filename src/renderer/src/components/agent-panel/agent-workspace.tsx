@@ -13,6 +13,7 @@ import { CodexHostSessionsList } from '../../features/codexhost-workspace/CodexH
 import type { SessionActivityFilter } from '../../stores/ui-store'
 import { AgentPanel } from './AgentPanel'
 import { OtherSessionCounts } from '../../features/agent-conversations/other-session-updates'
+import { ConversationSaveFailureBanner } from '../../features/agent-conversations/conversation-save-failure-banner'
 import './agent-workspace.css'
 
 const listScrollPositions = new Map<string, number>()
@@ -72,6 +73,7 @@ export function AgentWorkspace({
       className={'agent-workspace' + (variant === 'center' ? ' agent-workspace-center' : '')}
       data-agent-navigation={listVisible ? 'list' : 'chat'}
     >
+      <ConversationSaveFailureBanner />
       <div className="agent-workspace-body">
         <div className="agent-workspace-chat" hidden={listVisible} inert={listVisible}>
           <OtherSessionCounts.Provider value={otherSessionCounts}>

@@ -23,6 +23,7 @@ import { UpdateAssetVerificationError, type VerifiedDmgInspector } from './mac-d
 import { logVerificationFailure, verificationFailure } from './update-verification-error'
 import {
   UpdateInstallFlushError,
+  type UpdateInstallFlushFailureCode,
   type UpdateInstaller,
   type UpdateInstallLifecycle,
   type StagedUpdateInstallation,
@@ -58,6 +59,7 @@ export interface UpdateServiceOptions {
   openPath?: (path: string) => Promise<string>
   installer?: UpdateInstaller
   installLifecycle?: UpdateInstallLifecycle
+  confirmOpenWithUnsavedWork?: (failureCode: UpdateInstallFlushFailureCode) => Promise<boolean>
   pendingInstallStartup?: boolean
 }
 
@@ -568,6 +570,32 @@ export class UpdateService {
       return this.manualInstallerResult(false, mapped)
     }
 
+    if (this.options.installLifecycle) {
+      try {
+        await this.options.installLifecycle.flush()
+      } catch (error) {
+        const failureCode: UpdateInstallFlushFailureCode =
+          error instanceof UpdateInstallFlushError ? error.code : 'workspace_flush_failed'
+        const confirmOpen = this.options.confirmOpenWithUnsavedWork
+        const confirmed = confirmOpen ? await confirmOpen(failureCode).catch(() => false) : false
+        if (!confirmed) {
+          const mapped = new UpdateOperationError(
+            'install_blocked',
+            failureCode === 'agent_conversations_too_large'
+              ? '有会话没存上，未打开安装包。请先在会话面板点“重试保存”。'
+              : '工作现场保存失败，未打开安装包。请先保存未存内容或点“重试保存”。',
+            true,
+          )
+          this.setSnapshot({
+            ...this.snapshot,
+            phase: 'readyToInstall',
+            error: { code: mapped.code, userMessage: mapped.message, retryable: mapped.retryable },
+          })
+          return this.manualInstallerResult(false, mapped)
+        }
+      }
+    }
+
     let openError = ''
     try {
       openError = await this.options.openPath(this.verifiedUpdate.filePath)
@@ -857,13 +885,13 @@ async function flushInstallWorkspace(lifecycle: UpdateInstallLifecycle): Promise
     ) {
       throw new UpdateOperationError(
         'install_blocked',
-        'Agent 会话历史无法保存，工作现场未保存；当前版本没有退出。请稍后重试或打开安装包。',
+        'Agent 会话历史无法保存，工作现场未保存；当前版本没有退出。请先在会话面板点“重试保存”后再试。',
         true,
       )
     }
     throw new UpdateOperationError(
       'install_blocked',
-      '工作现场保存失败，当前版本没有退出。请重试或打开安装包。',
+      '工作现场保存失败，当前版本没有退出。请先在会话面板点“重试保存”或保存未存内容后再试。',
       true,
     )
   }

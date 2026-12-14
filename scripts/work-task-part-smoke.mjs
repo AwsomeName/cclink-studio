@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { sidebarEntry } from './sidebar-entry-lib.mjs'
 // Real Electron acceptance for W4 短工作 · 零件修改 (ADR 0035): isolated Studio, real main process,
 // the real local Agent and the real OpenCascade kernel. It walks the W4 acceptance steps of
 // docs/features/work-modes-development-plan.md through the UI.
@@ -148,11 +149,7 @@ async function nav(name) {
       .catch(() => false)
   )
     return
-  const button = page.locator('.activity-bar').getByRole('button', { name, exact: true }).first()
-  if (!(await button.isVisible().catch(() => false))) {
-    await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').click()
-    await button.waitFor({ timeout: 10_000 })
-  }
+  const button = await sidebarEntry(page, name)
   await button.click()
 }
 
@@ -163,13 +160,11 @@ async function driveUntilWaiting(taskPath, timeout) {
     if (readTask(taskPath).status === 'waiting') return
     const pending = await page.evaluate(async () => {
       const { useAgentStore } = await import('/src/stores/agent-store.ts')
-      return useAgentStore
-        .getState()
-        .pendingConfirmations.map((r) => ({
-          id: r.id,
-          toolName: r.toolName,
-          riskLevel: r.riskLevel,
-        }))
+      return useAgentStore.getState().pendingConfirmations.map((r) => ({
+        id: r.id,
+        toolName: r.toolName,
+        riskLevel: r.riskLevel,
+      }))
     })
     for (const request of pending) {
       const allowed = /cad_run_script$/.test(request.toolName) || request.riskLevel === 'read'
