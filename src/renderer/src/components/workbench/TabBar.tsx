@@ -43,7 +43,7 @@ function getPointerDropTabId(clientX: number, clientY: number): string | null {
   return tab?.dataset.homeTab ? null : (tab?.dataset.workbenchTabId ?? null)
 }
 
-function WorkbenchTabIcon({
+export function WorkbenchTabIcon({
   tab,
   live,
   accountLabels,

@@ -1,3 +1,4 @@
+import { AppSidebarSections } from './features/open-pages/app-sidebar-sections'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { workspaceRefKey } from '../../shared/workspace-ref'
 import { useCommandStore, useFsStore, useTabStore, useUIStore, useWorkspaceStore } from './stores'
@@ -54,7 +55,6 @@ import { useComponentSetupOnboarding } from './bootstrap/use-component-setup-onb
 import { OwnerBackground } from './features/owner/owner-panel'
 import './features/owner/owner-desk-surface'
 import { BotTopbarActions, showBotList } from './features/owner/bot-topbar-actions'
-import { ProjectSessionsDock } from './features/agent-conversations/project-sessions-dock'
 import { useOtherConversationsWaiting } from './features/agent-conversations/local-session-sidebar'
 import { StudioSettingsPanel } from './components/settings/StudioSettingsPanel'
 import { useAppPageStore } from './stores/app-page-store'
@@ -484,29 +484,32 @@ function MainLayout(): React.ReactElement {
             fallback={(e, retry) => <PanelErrorFallback error={e} retry={retry} title="侧栏" />}
           >
             {sidebarContentVisible && <ActivityBar />}
-            {!showNavigation && (
-              <section className="activity-panel" data-panel={activePanel} aria-label="当前子面板">
-                <button
-                  type="button"
-                  className="activity-panel-close"
-                  aria-label="关闭面板"
-                  title="关闭面板"
-                  onClick={() => useUIStore.getState().showProjectNav()}
+            <AppSidebarSections
+              activeWorkspaceRef={activeWorkspaceRef}
+              sidebarContentVisible={sidebarContentVisible}
+              hasPanel={!showNavigation}
+              defaultExpanded={diaryWorkspaceType !== 'diary' || !showNavigation}
+              revealChatLayout={revealChatLayout}
+            >
+              {!showNavigation && (
+                <section
+                  className="activity-panel"
+                  data-panel={activePanel}
+                  aria-label="当前子面板"
                 >
-                  <IconClose size={14} />
-                </button>
-                <Sidebar />
-              </section>
-            )}
-            {activeWorkspaceRef.kind !== 'remote' && (
-              <ProjectSessionsDock
-                key={workspaceRefKey(activeWorkspaceRef) ?? 'global'}
-                hasPanel={!showNavigation}
-                workspace={activeWorkspaceRef}
-                defaultExpanded={diaryWorkspaceType !== 'diary' || !showNavigation}
-                revealChatLayout={revealChatLayout}
-              />
-            )}
+                  <button
+                    type="button"
+                    className="activity-panel-close"
+                    aria-label="关闭面板"
+                    title="关闭面板"
+                    onClick={() => useUIStore.getState().showProjectNav()}
+                  >
+                    <IconClose size={14} />
+                  </button>
+                  <Sidebar />
+                </section>
+              )}
+            </AppSidebarSections>
             {activeWorkspaceRef.kind === 'local' && (
               <footer className="project-sidebar-footer">
                 <button

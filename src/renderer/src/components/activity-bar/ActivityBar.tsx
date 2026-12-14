@@ -97,7 +97,7 @@ const WORK_MODE_ICONS: Record<WorkTaskMode, React.ComponentType<{ size?: number 
   'board-check': ActivityProductionIcon,
 }
 
-function EntryMenu({
+export function EntryMenu({
   label,
   trigger,
   active,
@@ -163,7 +163,7 @@ function EntryMenu({
             if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
             const items = Array.from(
               e.currentTarget.querySelectorAll<HTMLElement>('button,summary'),
-            ).filter((el) => el.checkVisibility())
+            ).filter((el) => el.checkVisibility() && !el.matches(':disabled'))
             const i = items.indexOf(document.activeElement as HTMLElement)
             e.preventDefault()
             items[
@@ -287,7 +287,9 @@ export function ActivityBar(): React.ReactElement {
       !(workspaceType === 'diary' && item.id === 'scheduled-tasks'),
   )
   const pinned = pinnedTools.flatMap((id) => tools.filter((item) => item.id === id))
-  const moreTools = tools.filter((item) => !pinnedTools.includes(item.id))
+  const moreTools = tools.filter(
+    (item) => !pinnedTools.includes(item.id) && item.id !== 'browser' && item.id !== 'terminal',
+  )
   const hiddenWorkModes = useUIStore((s) => s.hiddenWorkModes)
   const allModes = orderedWorkModes(workspaceType)
   const visibleModes = allModes.filter((entry) => !hiddenWorkModes.includes(entry.panel))
