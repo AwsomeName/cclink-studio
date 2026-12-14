@@ -3,9 +3,7 @@ import { deskContainsProtected, deskPathAccess } from '../owner/owner-desk-files
 import { readWorkspaceSettings } from '../workspace/workspace-settings-files'
 import { PPTX_MAX_FILE_BYTES, presentationPreviewSchema } from '../../shared/ipc/fs-schema'
 import {
-  copyFile,
   cp,
-  link,
   lstat,
   mkdir,
   mkdtemp,
@@ -64,6 +62,7 @@ import {
   MarkdownDocumentService,
   markdownAssetDirectoryPath,
   legacyMarkdownAssetDirectoryPath,
+  publishNewFile,
 } from './markdown-document-service'
 import { editorMkdirSchema, editorMoveSchema } from '../../shared/ipc/editor-schema'
 import {
@@ -2044,23 +2043,6 @@ async function readTextDocumentIfExists(filePath: string): Promise<FsTextDocumen
     return textDocumentSnapshot(filePath, buffer, fileStat.mtimeMs)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
-    throw error
-  }
-}
-
-/** Publish `tempPath` as `diskPath` without ever replacing a file; false when one is there. */
-async function publishNewFile(tempPath: string, diskPath: string): Promise<boolean> {
-  try {
-    try {
-      await link(tempPath, diskPath)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw error
-      // Some volumes (exFAT, network shares) have no hard links.
-      await copyFile(tempPath, diskPath, fsConstants.COPYFILE_EXCL)
-    }
-    return true
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false
     throw error
   }
 }

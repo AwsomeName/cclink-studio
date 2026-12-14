@@ -1,3 +1,5 @@
+import MarkdownIt from 'markdown-it'
+import { matchMarkdownSizedImageAtStart } from '@shared/markdown-sized-image'
 import {
   isLegacyDraftSourceLine,
   isLegacyDraftSourceText,
@@ -94,38 +96,31 @@ export function buildInitialLongTermPlanContent(title: string): string {
   return `# ${title}\n\n## 计划\n\n## 正在做的事\n\n## 记录\n`
 }
 
-const PREVIEW_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"' }
-const PREVIEW_LITERAL_RE =
-  /\\([!-/:-@[-`{-~])|(?<!`)(`+)(?!`)(.+?)(?<!`)\2(?!`)|&(amp|lt|gt|quot);/g
+const previewParser = new MarkdownIt({ html: true })
 
 /**
  * One line as the reader sees it. `inline` is for text that follows a date or a checkbox, where a
  * leading `1.` or `#` is part of the sentence rather than a list or heading marker.
  */
 function cleanCardPreviewText(raw: string, inline = false): string {
-  // Escapes, code spans and entities are literal: set them aside from the syntax cleanup below.
-  const literals: string[] = []
-  let text = raw
-    .trim()
-    .replace(
-      PREVIEW_LITERAL_RE,
-      (_, escaped?: string, _ticks?: string, code?: string, entity = '') => {
-        const literal = escaped ?? code?.replace(/^ (.*\S.*) $/, '$1') ?? PREVIEW_ENTITIES[entity]
-        return `\u0000${literals.push(literal) - 1}\u0000`
-      },
-    )
+  let text = raw.trim()
   if (!inline) {
     text = text
       .replace(/^#{1,6}[ \t]+/, '')
       .replace(/^>[ \t]*/, '')
       .replace(/^(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?/, '')
   }
-  return text
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/\*\*([^*]+)\*\*/g, '$1')
-    .replace(/__([^_]+)__/g, '$1')
-    .replace(/\u0000(\d+)\u0000/g, (_, index: string) => literals[Number(index)])
+  const tokens = previewParser.parseInline(text, {})[0]?.children ?? []
+  return tokens
+    .map((token) => {
+      // Without its `~~` a cancelled item would read as an active one.
+      if (token.type === 's_open' || token.type === 's_close') return '~~'
+      if (token.type === 'html_inline') {
+        return matchMarkdownSizedImageAtStart(token.content)?.alt ?? token.content
+      }
+      return token.type === 'softbreak' ? ' ' : token.content
+    })
+    .join('')
     .trim()
 }
 

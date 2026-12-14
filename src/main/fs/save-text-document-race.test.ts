@@ -7,13 +7,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const profile = vi.hoisted(() => ({ path: '' }))
 vi.mock('electron', () => ({ app: { getPath: () => profile.path }, shell: {} }))
 
-// A volume without hard links (exFAT, some network shares) is simulated per test.
-const disk = vi.hoisted(() => ({ linkError: '' }))
+// Volumes without hard links (exFAT, network shares) and cleanup races are simulated per test.
+const disk = vi.hoisted(() => ({
+  linkError: '',
+  beforeRename: undefined as ((from: string, to: string) => Promise<void> | void) | undefined,
+  beforeLink: undefined as ((from: string, to: string) => Promise<void> | void) | undefined,
+}))
 vi.mock('fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
   return {
     ...actual,
+    rename: async (from: string, to: string) => {
+      await disk.beforeRename?.(from, to)
+      return actual.rename(from, to)
+    },
     link: async (from: string, to: string) => {
+      await disk.beforeLink?.(from, to)
       if (disk.linkError) {
         throw Object.assign(new Error(disk.linkError), { code: disk.linkError })
       }
@@ -35,6 +44,8 @@ beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'cclink-studio-save-race-'))
   profile.path = root
   disk.linkError = ''
+  disk.beforeRename = undefined
+  disk.beforeLink = undefined
 })
 
 afterEach(async () => {
@@ -148,6 +159,65 @@ describe('legacy Markdown asset cleanup', () => {
     expect(await readFile(join(root, 'renamed.assets', 'a.png'), 'utf8')).toBe('a1')
     expect(await readFile(join(legacyDir, 'late.png'), 'utf8')).toBe('late')
     expect(await readdir(legacyDir)).toEqual(['late.png'])
+  })
+
+  it.each(['', 'ENOTSUP'])(
+    'restores a file replaced between the precheck and rename (link error: "%s")',
+    async (linkError) => {
+      disk.linkError = linkError
+      const target = join(legacyDir, 'a.png')
+      disk.beforeRename = async (from) => {
+        if (from === target) await writeFile(target, 'a2')
+      }
+
+      const result = await save()
+      expect(result.status).toBe('saved')
+      expect(await readFile(target, 'utf8')).toBe('a2')
+      expect(await readdir(legacyDir)).toEqual(['a.png'])
+      expect(await readFile(join(assetDir, 'a.png'), 'utf8')).toBe('a1')
+      expect(await readFile(join(assetDir, 'sub', 'b.png'), 'utf8')).toBe('b1')
+    },
+  )
+
+  it.each(['', 'ENOTSUP'])(
+    'keeps both files when a third version appears before restore (link error: "%s")',
+    async (linkError) => {
+      disk.linkError = linkError
+      const target = join(legacyDir, 'a.png')
+      disk.beforeRename = async (from) => {
+        if (from === target) await writeFile(target, 'a2')
+      }
+      disk.beforeLink = async (_from, to) => {
+        if (to === target) await writeFile(target, 'a3')
+      }
+
+      const first = await save()
+      expect(first.status).toBe('saved')
+      expect(await readFile(target, 'utf8')).toBe('a3')
+      const remaining = await readdir(legacyDir)
+      const staged = remaining.find((name) => name !== 'a.png')
+      expect(remaining).toHaveLength(2)
+      expect(staged).toMatch(/^[0-9a-f-]+-a\.png$/)
+      expect(await readFile(join(legacyDir, staged!), 'utf8')).toBe('a2')
+      expect(await readFile(join(assetDir, 'a.png'), 'utf8')).toBe('a1')
+
+      disk.beforeRename = undefined
+      disk.beforeLink = undefined
+      if (first.status !== 'saved') throw new Error('unreachable')
+      await save(first.snapshot.content)
+      expect(await readFile(join(assetDir, staged!), 'utf8')).toBe('a2')
+      expect(await readFile(join(assetDir, 'a-1.png'), 'utf8')).toBe('a3')
+      expect(existsSync(join(root, '.assets'))).toBe(false)
+    },
+  )
+
+  it('empties and removes the legacy directory after a clean migration', async () => {
+    const result = await save()
+    expect(result.status).toBe('saved')
+    expect(await readFile(join(assetDir, 'a.png'), 'utf8')).toBe('a1')
+    expect(await readFile(join(assetDir, 'sub', 'b.png'), 'utf8')).toBe('b1')
+    expect(existsSync(legacyDir)).toBe(false)
+    expect(existsSync(join(root, '.assets'))).toBe(false)
   })
 })
 

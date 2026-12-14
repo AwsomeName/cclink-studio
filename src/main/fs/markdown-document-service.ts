@@ -1,6 +1,7 @@
 import {
   copyFile,
   cp,
+  link,
   lstat,
   mkdir,
   readFile,
@@ -11,10 +12,10 @@ import {
   stat,
   unlink,
   writeFile,
-} from 'node:fs/promises'
+} from 'fs/promises'
 import type { RelocationEdits } from './relocation-batch'
 import type { FsFileRelocationMove } from '../../shared/ipc/fs'
-import { createReadStream, createWriteStream } from 'node:fs'
+import { constants as fsConstants, createReadStream, createWriteStream } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { basename, dirname, extname, join, parse, relative, resolve, sep } from 'node:path'
 import { Zip, ZipDeflate, ZipPassThrough } from 'fflate'
@@ -657,6 +658,7 @@ async function removeMigratedLegacyAssets(
   migratedAssetDir: string,
   { rewrites, hashes }: LegacyAssetMigration,
 ): Promise<void> {
+  const staged = new Set<string>()
   const visit = async (directory: string): Promise<void> => {
     const entries = await readdir(directory, { withFileTypes: true }).catch(
       (error: NodeJS.ErrnoException) => {
@@ -667,6 +669,7 @@ async function removeMigratedLegacyAssets(
     )
     for (const entry of entries) {
       const absolutePath = join(directory, entry.name)
+      if (staged.has(absolutePath)) continue
       if (entry.isDirectory()) {
         await visit(absolutePath)
         continue
@@ -681,15 +684,48 @@ async function removeMigratedLegacyAssets(
       ) {
         continue
       }
-      // Compare last, so the gap between this read and the unlink stays as short as possible.
       if ((await sha256IfExists(absolutePath)) !== hash) continue
-      await unlink(absolutePath).catch((error: NodeJS.ErrnoException) => {
-        if (error.code !== 'ENOENT') throw error
-      })
+      // Atomically move the file aside before hashing it: hashing in place and unlinking by path
+      // would delete a replacement written between the two steps.
+      let tempPath = join(directory, `${randomUUID()}-${entry.name}`)
+      while (await pathExists(tempPath)) {
+        tempPath = join(directory, `${randomUUID()}-${entry.name}`)
+      }
+      staged.add(tempPath)
+      try {
+        await rename(absolutePath, tempPath)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue
+        throw error
+      }
+      const movedHash = await sha256IfExists(tempPath)
+      if (movedHash === null) continue
+      if (movedHash === hash || (await publishNewFile(tempPath, absolutePath))) {
+        await unlink(tempPath).catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== 'ENOENT') throw error
+        })
+      }
     }
     await removeDirectoryIfEmpty(directory)
   }
   await visit(legacyAssetDir)
+}
+
+/** Publish `tempPath` as `diskPath` without ever replacing a file; false when one is there. */
+export async function publishNewFile(tempPath: string, diskPath: string): Promise<boolean> {
+  try {
+    try {
+      await link(tempPath, diskPath)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw error
+      // Some volumes (exFAT, network shares) have no hard links.
+      await copyFile(tempPath, diskPath, fsConstants.COPYFILE_EXCL)
+    }
+    return true
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false
+    throw error
+  }
 }
 
 /** rmdir refuses a non-empty directory, so a file that arrives meanwhile is never removed. */
