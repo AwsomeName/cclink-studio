@@ -644,13 +644,13 @@ async function mergeLegacyAssets(source: string, target: string): Promise<Legacy
     let targetPath = join(target, file.relativePath)
     await mkdir(dirname(targetPath), { recursive: true })
     if (await pathExists(targetPath)) {
-      const [sourceHash, targetHash] = await Promise.all([
-        sha256File(file.absolutePath),
-        sha256File(targetPath),
-      ])
-      if (sourceHash !== targetHash) {
-        const fileName = await uniqueFileName(dirname(targetPath), basename(targetPath))
-        targetPath = join(dirname(targetPath), fileName)
+      // An earlier save may already have copied this image under a numbered name: reuse it.
+      const sourceHash = await sha256File(file.absolutePath)
+      const directory = dirname(targetPath)
+      const { name, ext } = parse(targetPath)
+      for (let index = 1; (await sha256IfExists(targetPath)) !== sourceHash; index += 1) {
+        targetPath = join(directory, `${name}-${index}${ext}`)
+        if (!(await pathExists(targetPath))) break
       }
     }
     if (!(await pathExists(targetPath))) await copyFile(file.absolutePath, targetPath)

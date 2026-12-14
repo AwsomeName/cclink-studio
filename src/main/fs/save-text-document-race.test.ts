@@ -254,6 +254,45 @@ describe('legacy Markdown asset cleanup', () => {
     expect(warn).toHaveBeenCalledOnce()
   })
 
+  it('reuses the copy it already made when the originals cannot be put away', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await mkdir(assetDir)
+    await writeFile(join(assetDir, 'a.png'), 'other')
+    disk.beforeRename = (from) => {
+      if (from.startsWith(legacyDir)) throw Object.assign(new Error('EPERM'), { code: 'EPERM' })
+    }
+    let content = source
+    for (let round = 0; round < 3; round += 1) {
+      const result = await save(content)
+      if (result.status !== 'saved') throw new Error('unreachable')
+      content = result.snapshot.content
+    }
+    disk.beforeRename = undefined
+    await save(content)
+    expect(content).toContain('notes.assets/a-1.png')
+    const images = (await readdir(assetDir)).filter((name) => name.endsWith('.png'))
+    expect(images.sort()).toEqual(['a-1.png', 'a.png'])
+    expect(await readFile(join(assetDir, 'a-1.png'), 'utf8')).toBe('a1')
+  })
+
+  it('does not copy the same image again on a second Save As', async () => {
+    await mkdir(assetDir)
+    await writeFile(join(assetDir, 'a.png'), 'other')
+    for (const name of ['one', 'two']) {
+      await service.saveMarkdownDocumentAs({
+        sourcePath: documentPath,
+        targetPath: join(root, `${name}.md`),
+        content: source,
+      })
+      const copied = (await readdir(join(root, `${name}.assets`))).filter((f) => f.endsWith('.png'))
+      expect(copied.sort()).toEqual(['a-1.png', 'a.png'])
+      expect(await readFile(join(root, `${name}.md`), 'utf8')).toContain(`${name}.assets/a-1.png`)
+    }
+    await save()
+    const images = (await readdir(assetDir)).filter((name) => name.endsWith('.png'))
+    expect(images.sort()).toEqual(['a-1.png', 'a.png'])
+  })
+
   it('puts the originals away instead of deleting them after a clean migration', async () => {
     const result = await save()
     expect(result.status).toBe('saved')
