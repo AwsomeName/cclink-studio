@@ -104,6 +104,7 @@ import {
 import {
   markdownMenuClipboardText,
   markdownSelectionText,
+  selectionRecordMarkdown,
 } from '../../features/markdown/markdown-selection-text'
 import { copyTextToClipboard } from '../../utils/clipboard'
 import { copyImageBlobToClipboard } from '../../utils/image-clipboard'
@@ -144,6 +145,7 @@ import {
 } from '../../features/markdown/markdown-reading-position'
 import { MarkdownClipboard, pasteFromMarkdownMenu } from '../../features/markdown/markdown-paste'
 import { MarkdownInput } from '../../features/markdown/markdown-input'
+import { MarkdownRecordDates } from '../../features/markdown/markdown-record-dates'
 
 const MarkdownSourcePane = lazy(async () => ({
   default: (await import('../../features/markdown/markdown-source-pane')).MarkdownSourcePane,
@@ -164,6 +166,20 @@ interface MarkdownEditorProps {
    * shortcuts (Markdown actions, ⌘S, ⌘L) reach it. Defaults to `compact`.
    */
   embedded?: boolean
+  /**
+   * Optional view-only inline date decoration & click callback enabled exclusively for the Home
+   * long-term plan editor (`- YYYY-MM-DD …`). Omitted everywhere else so other editors have zero
+   * behavior change.
+   */
+  onRecordDateClick?: (date: string) => void
+  /**
+   * Optional level-2 heading title (e.g. `'计划'`) under which a newly created document places
+   * an in-editor empty paragraph and initial caret on first hydration. View-only until the user
+   * types (keeps `dirty === false` and disk file unchanged); skipped if the user has already
+   * interacted with or focused the editor.
+   */
+  initialFocusHeading?: string
+  onInitialFocusApplied?: () => void
 }
 
 interface ImageDraft {
@@ -179,6 +195,9 @@ export function MarkdownEditor({
   toolbarExtra,
   toolbarLead,
   embedded = compact,
+  onRecordDateClick,
+  initialFocusHeading,
+  onInitialFocusApplied,
 }: MarkdownEditorProps): React.ReactElement {
   const fileKey = filePath ?? `virtual:${tabId}`
   const wrapperRef = useRef<HTMLDivElement | null>(null)
@@ -198,6 +217,16 @@ export function MarkdownEditor({
   const filePathRef = useRef(filePath)
   const tiptapEditorRef = useRef<Editor | null>(null)
   const saveRef = useRef<() => void | Promise<void>>(() => undefined)
+  const onRecordDateClickRef = useRef(onRecordDateClick)
+  onRecordDateClickRef.current = onRecordDateClick
+  const initialFocusHeadingRef = useRef(initialFocusHeading)
+  initialFocusHeadingRef.current = initialFocusHeading
+  const onInitialFocusAppliedRef = useRef(onInitialFocusApplied)
+  onInitialFocusAppliedRef.current = onInitialFocusApplied
+  const userInteractedRef = useRef(false)
+  const consumedInitialFocusKeyRef = useRef<string | null>(null)
+  const pendingInitialFocusVersionRef = useRef<string | null>(null)
+  const recordDatesEnabled = Boolean(onRecordDateClick)
   fileKeyRef.current = fileKey
   filePathRef.current = filePath
 
@@ -267,6 +296,7 @@ export function MarkdownEditor({
 
   useEffect(() => {
     selectionMappingWarningRef.current = null
+    userInteractedRef.current = false
   }, [fileKey])
 
   useEffect(() => {
@@ -330,8 +360,9 @@ export function MarkdownEditor({
       MarkdownKeyboardShortcuts.configure({ openLinkEditor, tabSize: editorTabSize }),
       MarkdownMigratedShortcutBoundary,
       MarkdownSearchHighlights,
+      ...(recordDatesEnabled ? [MarkdownRecordDates] : []),
     ],
-    [editorTabSize, filePath, openLinkEditor],
+    [editorTabSize, filePath, openLinkEditor, recordDatesEnabled],
   )
 
   const editor = useEditor(
@@ -372,7 +403,31 @@ export function MarkdownEditor({
             view.dispatch(view.state.tr.deleteSelection().scrollIntoView())
             return true
           },
-          click: (_view, event) => {
+          click: (view, event) => {
+            if (
+              onRecordDateClickRef.current &&
+              event.button === 0 &&
+              !event.metaKey &&
+              !event.ctrlKey &&
+              !event.shiftKey &&
+              !event.altKey &&
+              view.state.selection.empty
+            ) {
+              const targetElement =
+                event.target instanceof Element
+                  ? event.target
+                  : event.target instanceof Node
+                    ? event.target.parentElement
+                    : null
+              const date = targetElement
+                ?.closest('[data-record-date]')
+                ?.getAttribute('data-record-date')
+              if (date) {
+                event.preventDefault()
+                onRecordDateClickRef.current(date)
+                return true
+              }
+            }
             const link = resolveBrowserLinkClick(event)
             if (!link) return false
             event.preventDefault()
@@ -589,6 +644,9 @@ export function MarkdownEditor({
       tabId,
       {
         isFocused: () => editor.isFocused && editor.isEditable,
+        focus: () => {
+          if (!editor.view.hasFocus()) editor.view.focus()
+        },
         getSelectionTarget: () => ({
           kind: 'editor',
           workspaceKey: workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef),
@@ -598,6 +656,23 @@ export function MarkdownEditor({
           range: currentWysiwygSelection(),
           dirty: useEditorStore.getState().files[fileKeyRef.current]?.dirty ?? false,
         }),
+        getSelectionRect: () => {
+          const { from, to, empty } = editor.state.selection
+          if (empty) return null
+          try {
+            const start = editor.view.coordsAtPos(from)
+            const end = editor.view.coordsAtPos(to)
+            return {
+              left: Math.min(start.left, end.left),
+              top: Math.min(start.top, end.top),
+              bottom: Math.max(start.bottom, end.bottom),
+            }
+          } catch {
+            const rect = wrapperRef.current?.getBoundingClientRect()
+            return rect ? { left: rect.left + 28, top: rect.top + 60, bottom: rect.top + 88 } : null
+          }
+        },
+        getSelectionRecordMarkdown: () => selectionRecordMarkdown(editor),
         getSelectionText: () => {
           const { from, to } = editor.state.selection
           return from === to ? '' : markdownSelectionText(editor.state.selection.content())
@@ -836,6 +911,18 @@ export function MarkdownEditor({
       setHydratedVersion(version)
       console.error('[MarkdownEditor] Markdown 往返检查失败\n' + report)
     } else {
+      const targetHeading = initialFocusHeadingRef.current
+      if (
+        targetHeading &&
+        consumedInitialFocusKeyRef.current !== fileKey &&
+        !userInteractedRef.current &&
+        !editor.view.hasFocus()
+      ) {
+        consumedInitialFocusKeyRef.current = fileKey
+        if (placeCaretUnderSectionHeading(editor, targetHeading)) {
+          pendingInitialFocusVersionRef.current = version
+        }
+      }
       setParseBlockedReason(null)
       setProtectedPreviewAvailable(false)
       setMarkdownDiagnosticLog(null)
@@ -1317,6 +1404,16 @@ export function MarkdownEditor({
     })
   }, [editor, fileKey, tabId, scrollContainer])
 
+  useLayoutEffect(() => {
+    if (!editor || hydrationPending || !hydratedVersion) return
+    if (pendingInitialFocusVersionRef.current !== hydratedVersion) return
+    pendingInitialFocusVersionRef.current = null
+    if (!userInteractedRef.current && !editor.view.hasFocus()) {
+      editor.view.focus()
+    }
+    onInitialFocusAppliedRef.current?.()
+  }, [editor, hydrationPending, hydratedVersion])
+
   if (fileState?.loading || !fileState) {
     return (
       <div className="markdown-editor-wrapper">
@@ -1326,7 +1423,19 @@ export function MarkdownEditor({
   }
 
   return (
-    <div className="markdown-editor-wrapper" ref={wrapperRef}>
+    <div
+      className="markdown-editor-wrapper"
+      ref={wrapperRef}
+      onPointerDownCapture={() => {
+        userInteractedRef.current = true
+      }}
+      onMouseDownCapture={() => {
+        userInteractedRef.current = true
+      }}
+      onKeyDownCapture={() => {
+        userInteractedRef.current = true
+      }}
+    >
       {embeddedSource ? (
         <div className="editor-toolbar compact">
           {toolbarLead}
@@ -1465,7 +1574,13 @@ export function MarkdownEditor({
           />
         ) : embeddedSource && filePath ? (
           <Suspense fallback={<div className="editor-loading">正在打开源码…</div>}>
-            <MarkdownSourcePane filePath={filePath} tabId={tabId} embedded onSave={handleSave} />
+            <MarkdownSourcePane
+              filePath={filePath}
+              tabId={tabId}
+              embedded
+              onSave={handleSave}
+              onRecordDateClick={onRecordDateClick}
+            />
           </Suspense>
         ) : hydrationPending ? (
           <div className="editor-loading">正在渲染 Markdown...</div>
@@ -1672,6 +1787,37 @@ export function MarkdownEditor({
 function copyMarkdownTableCells(editor: Editor, mode: 'copy' | 'cut'): void {
   editor.view.focus()
   document.execCommand(mode)
+}
+
+function placeCaretUnderSectionHeading(editor: Editor, headingText: string): boolean {
+  const { doc, schema } = editor.state
+  const paragraphType = schema.nodes.paragraph
+  if (!paragraphType) return false
+
+  let headingEndPos = -1
+  let nextIsBody = false
+  doc.forEach((node, offset, index) => {
+    if (headingEndPos !== -1) return
+    if (
+      node.type.name === 'heading' &&
+      node.attrs.level === 2 &&
+      node.textContent.trim() === headingText
+    ) {
+      headingEndPos = offset + node.nodeSize
+      nextIsBody = index + 1 < doc.childCount && doc.child(index + 1).type.name !== 'heading'
+    }
+  })
+  if (headingEndPos < 0) return false
+
+  const tr = editor.state.tr.setMeta('preventUpdate', true).setMeta('addToHistory', false)
+  if (!nextIsBody) {
+    tr.insert(headingEndPos, paragraphType.create())
+    tr.setSelection(TextSelection.create(tr.doc, headingEndPos + 1))
+  } else {
+    tr.setSelection(TextSelection.near(tr.doc.resolve(headingEndPos), 1))
+  }
+  editor.view.dispatch(tr)
+  return true
 }
 
 /**

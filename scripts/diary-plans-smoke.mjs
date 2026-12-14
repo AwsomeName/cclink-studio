@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFile, access } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 const headerFile = (page, pattern) =>
@@ -80,19 +80,12 @@ try {
     await plans.getByRole('button', { name: '空白计划' }).click()
     await headerFile(page, /^\d{4}\.md$/)
   }
-  await plans.getByRole('button', { name: '长期', exact: true }).click()
-  await plans.getByRole('button', { name: '＋ 新建计划' }).click()
-  await plans.getByLabel('计划名称').fill('阅读')
-  await plans.getByRole('button', { name: '确认', exact: true }).click()
-  await plans.locator('.diary-plan-editor[data-file="阅读.md"]').waitFor({ state: 'attached' })
-  await plans.getByRole('button', { name: '重命名', exact: true }).click()
-  await plans.getByLabel('计划名称').fill('晨读')
-  await plans.getByRole('button', { name: '确认', exact: true }).click()
-  await plans.locator('.diary-plan-editor[data-file="晨读.md"]').waitFor({ state: 'attached' })
-  await plans.getByRole('button', { name: '删除', exact: true }).click()
-  await plans.getByRole('button', { name: '确认删除' }).click()
-  await plans.getByText('选择或新建一份长期计划').waitFor()
-  await assert.rejects(access(join(project, '计划', '长期', '晨读.md')))
+  // 长期计划已迁往「主页」，「计划」页只管理有起止期的周度、月度、年度。
+  assert.deepEqual(
+    (await plans.locator('.diary-plan-modes button').allInnerTexts()).map((t) => t.trim()),
+    ['周度', '月度', '年度'],
+  )
+  assert.equal(await plans.getByRole('button', { name: '长期', exact: true }).count(), 0)
   assert.equal(await readFile(legacy, 'utf8'), '# 原文\n')
   if (process.env.PLAN_TASK_ACCEPTANCE === '1') {
     const tasks = (await page.evaluate((p) => window.cclinkStudio.scheduledTasks.list(p), project))

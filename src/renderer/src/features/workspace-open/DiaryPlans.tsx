@@ -6,10 +6,8 @@ import { MarkdownEditor } from '../../components/workbench/MarkdownEditor'
 import { useEditorStore } from '../../stores/editor-store'
 import { useAgentStore } from '../../stores/agent-store'
 import { useUIStore } from '../../stores/ui-store'
-import { useFsStore } from '../../stores/fs-store'
 import { createConversationRunController } from '../agent-conversations/conversation-run-controller'
 import { createConversationRuntimeForWorkspace } from '../agent-conversations/view-model'
-import { removeTrashedTargets } from '../context-actions/domains/file-context-actions'
 import { describeSchedule } from '../scheduled-tasks/scheduled-task-view-model'
 import { askAi, editRule } from './diary-ai'
 import { ensurePlanTask, planOutputs, type PlanTaskKind } from './diary-builtin-tasks'
@@ -32,11 +30,11 @@ function findPlanChat(
   )
 }
 
-type Mode = PlanTaskKind | 'long'
-const labels = { weekly: '周度', monthly: '月度', yearly: '年度', long: '长期' }
+type Mode = PlanTaskKind
+const labels: Record<Mode, string> = { weekly: '周度', monthly: '月度', yearly: '年度' }
 const dayMs = 86400000
 const iso = (date: Date) => date.toISOString().slice(0, 10)
-function period(mode: Exclude<Mode, 'long'>, date: Date) {
+function period(mode: Mode, date: Date) {
   const year = date.getUTCFullYear()
   const month = date.getUTCMonth()
   if (mode === 'weekly') {
@@ -109,14 +107,11 @@ export function DiaryPlans({
     files: FsDirEntry[]
     counts: Record<string, string>
   } | null>(null)
-  const [action, setAction] = useState<'' | 'new' | 'rename' | 'delete'>('')
-  const [name, setName] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const root = workspace + '/' + planDirectory + '/'
   const periods = useMemo(() => {
     const date = new Date(today + 'T00:00:00Z')
-    if (mode === 'long') return []
     return Array.from({ length: mode === 'weekly' ? 9 : mode === 'monthly' ? 12 : 5 }, (_, i) =>
       period(
         mode,
@@ -129,11 +124,8 @@ export function DiaryPlans({
     )
   }, [mode, offset, today])
   const dirs = useMemo(
-    () =>
-      mode === 'long'
-        ? ['长期']
-        : [...new Set(periods.map((p) => p.path.slice(0, p.path.lastIndexOf('/'))))],
-    [periods, mode],
+    () => [...new Set(periods.map((p) => p.path.slice(0, p.path.lastIndexOf('/'))))],
+    [periods],
   )
   const key = root + dirs.join('|')
   useEffect(() => {
@@ -164,23 +156,17 @@ export function DiaryPlans({
     periods.find((p) => p.start <= today && p.end >= today) ??
     periods[0]
   const files = listing?.key === key ? listing.files : []
-  const path =
-    mode === 'long'
-      ? (files.find((f) => f.path === selected)?.path ?? files[0]?.path ?? '')
-      : root + current?.path
+  const path = root + current?.path
   const file = files.find((f) => f.path === path)
   const fileExists = Boolean(file)
   const text = useEditorStore((s) => s.files[path]?.currentContent ?? '')
   const modifiedAt = useEditorStore((s) => s.files[path]?.modifiedAt)
   const [showDiaries, setShowDiaries] = useState(false)
-  const task =
-    mode === 'long'
-      ? undefined
-      : tasks.find(
-          (t) =>
-            t.definition.outputPolicy.directory === planOutputs[mode][1] &&
-            t.definition.outputPolicy.fileNameTemplate === planOutputs[mode][2],
-        )
+  const task = tasks.find(
+    (t) =>
+      t.definition.outputPolicy.directory === planOutputs[mode][1] &&
+      t.definition.outputPolicy.fileNameTemplate === planOutputs[mode][2],
+  )
   const dated = diaries.filter(
     (d) =>
       current &&
@@ -192,7 +178,6 @@ export function DiaryPlans({
   const needsConfirmation = useAgentStore(
     (s) => !!chatId && s.pendingConfirmations.some((r) => r.conversationId === chatId),
   )
-  const [actionPath, setActionPath] = useState('')
   async function run(fn: () => Promise<void>) {
     setBusy(true)
     setError('')
@@ -263,14 +248,8 @@ export function DiaryPlans({
       )
     }
   }, [root, workspace, path, fileExists])
-  function fileName() {
-    const value = name.trim().replace(/\.md$/i, '')
-    if (!value || value.startsWith('.') || /[\\/\0]/.test(value) || value.length > 120)
-      throw Error('请输入有效的计划名称')
-    return value + '.md'
-  }
   async function create(ai = false) {
-    const target = mode === 'long' ? root + '长期/' + fileName() : path
+    const target = path
     const title = target.split('/').pop()!.slice(0, -3)
     await window.cclinkStudio.fs.mkdir(target.slice(0, target.lastIndexOf('/')))
     await window.cclinkStudio.fs.createFile(target)
@@ -282,13 +261,10 @@ export function DiaryPlans({
       content:
         '# ' +
         title +
-        '\n\n' +
-        (mode === 'long' ? '' : '## 上期回顾\n\n## 本期目标\n\n## 待办\n\n## 备注\n') +
+        '\n\n## 上期回顾\n\n## 本期目标\n\n## 待办\n\n## 备注\n' +
         (ai ? '' : '\n*起草来源：手写*\n'),
     })
     if (saved.status !== 'saved') throw Error('文件已变更，请重新打开')
-    setAction('')
-    if (mode === 'long') setSelected(target)
     if (ai)
       await send(
         target,
@@ -299,7 +275,6 @@ export function DiaryPlans({
     setMode(next)
     setOffset(0)
     setSelected('')
-    setAction('')
     setError('')
   }
   const isCurrent = (p: { start: string; end: string }) => p.start <= today && p.end >= today
@@ -310,22 +285,19 @@ export function DiaryPlans({
   const title = current ? split(current.label) : null
   const md = (date: string) => `${Number(date.slice(5, 7))}/${date.slice(8, 10)}`
   // Design 13: "2026 第48周 · 11/23—11/29", "2026 年 11 月", "2026 年".
-  const heading =
-    mode === 'long'
-      ? (file?.name.replace(/\.md$/, '') ?? '')
-      : current
-        ? mode === 'weekly'
-          ? `${current.start.slice(0, 4)} 第${title?.name.slice(1)}周 · ${md(current.start)}—${md(current.end)}`
-          : mode === 'monthly'
-            ? `${current.start.slice(0, 4)} 年 ${Number(current.start.slice(5, 7))} 月`
-            : `${current.start.slice(0, 4)} 年`
-        : ''
+  const heading = current
+    ? mode === 'weekly'
+      ? `${current.start.slice(0, 4)} 第${title?.name.slice(1)}周 · ${md(current.start)}—${md(current.end)}`
+      : mode === 'monthly'
+        ? `${current.start.slice(0, 4)} 年 ${Number(current.start.slice(5, 7))} 月`
+        : `${current.start.slice(0, 4)} 年`
+    : ''
   const source = text.includes('起草来源：AI 生成')
     ? 'AI 生成'
     : text.includes('起草来源：手写')
       ? '手写'
       : ''
-  const unit = { weekly: '周', monthly: '月', yearly: '年', long: '' }[mode]
+  const unit = { weekly: '周', monthly: '月', yearly: '年' }[mode]
   return (
     <div className="diary-plan-layout">
       <div className="diary-plan-center">
@@ -338,7 +310,7 @@ export function DiaryPlans({
               <MarkdownEditor key={path} filePath={path} tabId={'plan:' + path} embedded />
             </div>
           </>
-        ) : current ? (
+        ) : (
           <section className="diary-plan-empty">
             <h3>{heading}</h3>
             <p className="muted">还没有计划</p>
@@ -356,10 +328,6 @@ export function DiaryPlans({
                 {current.end < today ? '补写计划' : '空白计划'}
               </button>
             </div>
-          </section>
-        ) : (
-          <section className="diary-plan-empty">
-            <p className="muted">选择或新建一份长期计划</p>
           </section>
         )}
       </div>
@@ -423,112 +391,6 @@ export function DiaryPlans({
             )}
           </div>
         )}
-        {mode === 'long' && (
-          <div className="diary-plan-long">
-            {files.map((f) => (
-              <button
-                className="diary-plan-period"
-                key={f.path}
-                disabled={busy}
-                aria-pressed={f.path === path}
-                onClick={() => {
-                  setSelected(f.path)
-                  setAction('')
-                }}
-              >
-                <b>{f.name.replace(/\.md$/, '')}</b>
-              </button>
-            ))}
-            <div className="diary-plan-actions">
-              <button
-                disabled={busy}
-                onClick={() => {
-                  setName('')
-                  setAction('new')
-                }}
-              >
-                ＋ 新建计划
-              </button>
-              {file && (
-                <>
-                  <button
-                    disabled={busy}
-                    onClick={() => {
-                      setName(file.name.slice(0, -3))
-                      setActionPath(path)
-                      setAction('rename')
-                    }}
-                  >
-                    重命名
-                  </button>
-                  <button
-                    disabled={busy}
-                    onClick={() => {
-                      setActionPath(path)
-                      setAction('delete')
-                    }}
-                  >
-                    删除
-                  </button>
-                </>
-              )}
-            </div>
-            {action && (
-              <div className="diary-plan-card">
-                {action === 'delete' ? (
-                  <p>将「{file?.name}」移入废纸篓？</p>
-                ) : (
-                  <input
-                    aria-label="计划名称"
-                    value={name}
-                    placeholder="计划名称"
-                    onChange={(e) => setName(e.target.value)}
-                  />
-                )}
-                <div className="diary-plan-actions">
-                  <button
-                    className="primary"
-                    disabled={busy}
-                    onClick={() =>
-                      void run(async () => {
-                        if (action === 'new') return create()
-                        if (!file || path !== actionPath) throw Error('目标文件已变化，请重新选择')
-                        if (chat?.loading) throw Error('请等待当前计划的 AI 操作结束')
-                        if (
-                          useEditorStore.getState().files[path]?.dirty &&
-                          (await useEditorStore.getState().saveFile(path)) !== 'saved'
-                        )
-                          throw Error('请先处理保存冲突')
-                        if (action === 'rename') {
-                          const next = fileName()
-                          if (!(await useFsStore.getState().confirmRename(path, next)))
-                            throw Error('重命名失败')
-                          const target = root + '长期/' + next
-                          setSelected(target)
-                        } else {
-                          const result = await window.cclinkStudio.fs.trashMarkdownDocument({
-                            workspacePath: workspace,
-                            documentPath: path,
-                            includeAssets: false,
-                          })
-                          removeTrashedTargets(result.trashedPaths)
-                          if (result.failedPaths.length) throw Error('删除失败')
-                          setSelected('')
-                        }
-                        setAction('')
-                      })
-                    }
-                  >
-                    确认{action === 'delete' ? '删除' : ''}
-                  </button>
-                  <button disabled={busy} onClick={() => setAction('')}>
-                    取消
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
         {file && (
           <section className="diary-plan-info">
             <h4>这份计划</h4>
@@ -580,55 +442,53 @@ export function DiaryPlans({
             </div>
           </section>
         )}
-        {mode !== 'long' && (
-          <section className="diary-plan-info">
-            <h4>{labels[mode]}计划生成</h4>
-            {task ? (
-              <>
-                <dl>
-                  <dt>时机</dt>
-                  <dd>{describeSchedule(task.definition.schedule)}</dd>
-                  <dt>本机</dt>
-                  <dd>
-                    <span className={task.activation.enabled ? 'on' : 'muted'}>
-                      {task.activation.enabled ? '已启用' : '未启用'}
-                    </span>{' '}
-                    <button
-                      className="link"
-                      disabled={busy}
-                      onClick={() =>
-                        void run(async () => {
-                          const r = await window.cclinkStudio.scheduledTasks.setEnabled({
-                            workspacePath: workspace,
-                            taskId: task.definition.id,
-                            enabled: !task.activation.enabled,
-                          })
-                          if (!r.success) throw Error(r.error?.message)
-                          refresh()
+        <section className="diary-plan-info">
+          <h4>{labels[mode]}计划生成</h4>
+          {task ? (
+            <>
+              <dl>
+                <dt>时机</dt>
+                <dd>{describeSchedule(task.definition.schedule)}</dd>
+                <dt>本机</dt>
+                <dd>
+                  <span className={task.activation.enabled ? 'on' : 'muted'}>
+                    {task.activation.enabled ? '已启用' : '未启用'}
+                  </span>{' '}
+                  <button
+                    className="link"
+                    disabled={busy}
+                    onClick={() =>
+                      void run(async () => {
+                        const r = await window.cclinkStudio.scheduledTasks.setEnabled({
+                          workspacePath: workspace,
+                          taskId: task.definition.id,
+                          enabled: !task.activation.enabled,
                         })
-                      }
-                    >
-                      {task.activation.enabled ? '停用' : '启用'}
-                    </button>
-                  </dd>
-                </dl>
-                <button onClick={() => openTask(task)}>编辑生成要求</button>
-              </>
-            ) : (
-              <button
-                disabled={busy}
-                onClick={() =>
-                  void run(async () => {
-                    await ensurePlanTask(workspace, directory, timezone, mode)
-                    refresh()
-                  })
-                }
-              >
-                创建{labels[mode]}计划任务
-              </button>
-            )}
-          </section>
-        )}
+                        if (!r.success) throw Error(r.error?.message)
+                        refresh()
+                      })
+                    }
+                  >
+                    {task.activation.enabled ? '停用' : '启用'}
+                  </button>
+                </dd>
+              </dl>
+              <button onClick={() => openTask(task)}>编辑生成要求</button>
+            </>
+          ) : (
+            <button
+              disabled={busy}
+              onClick={() =>
+                void run(async () => {
+                  await ensurePlanTask(workspace, directory, timezone, mode)
+                  refresh()
+                })
+              }
+            >
+              创建{labels[mode]}计划任务
+            </button>
+          )}
+        </section>
       </aside>
     </div>
   )

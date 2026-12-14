@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { localWorkspaceRef, workspaceRefKey } from '@shared/workspace-ref'
 import { useAgentStore } from '../../../stores/agent-store'
 import { useTabStore } from '../../../stores/tab-store'
+import { useWorkspaceStore } from '../../../stores/workspace-store'
 import type { CommandContext } from '../context-target'
 import { keyChordId } from '@shared/keybindings'
 import { useToastStore } from '../../../components/common/Toast'
@@ -9,11 +10,20 @@ import { createBrowserCommands } from '../../../bootstrap/commands/browser-comma
 import { resolveEffectiveKeybindings } from '../../shortcuts/keybinding-resolver'
 import { selectShortcutBinding } from '../../shortcuts/use-shortcut-router'
 import {
+  contextActionCommands,
+  contextActionContributions,
+  contextActionExternalCommandIds,
+} from '../context-action-catalog'
+import { validateContextActionCatalog } from '../context-action-catalog-validation'
+import { useDiaryCalendar } from '../../workspace-open/diary-calendar-store'
+import { useDiaryRecordCaptureStore } from '../../workspace-open/diary-record-capture'
+import { useDiaryNavigation } from '../../workspace-open/personal-diary-navigation'
+import {
   registerEditorContextSurface,
   SEND_SELECTION_COMMAND_ID,
   type EditorContextSurface,
 } from '../editor-context-surface'
-import { createEditorContextCommands } from './editor-context-actions'
+import { createEditorContextCommands, RECORD_TO_HOME_COMMAND_ID } from './editor-context-actions'
 import { MARKDOWN_TABLE_COMMANDS } from './markdown-table-commands'
 import type { MarkdownTableTarget } from '../../markdown/markdown-table-ops'
 
@@ -71,6 +81,15 @@ let unregister: (() => void) | null = null
 beforeEach(() => {
   useTabStore.setState(useTabStore.getInitialState(), true)
   useAgentStore.setState(useAgentStore.getInitialState(), true)
+  useWorkspaceStore.setState(useWorkspaceStore.getInitialState(), true)
+  useDiaryNavigation.setState({ page: '今天', openPlanByWorkspace: {} })
+  useDiaryCalendar.setState({
+    days: {},
+    today: '',
+    month: '',
+    selected: '',
+  })
+  useDiaryRecordCaptureStore.setState({ capture: null })
   const { activeConversationId, conversations } = useAgentStore.getState()
   const active = conversations[activeConversationId]
   useAgentStore.setState({
@@ -335,5 +354,231 @@ describe('添加到会话 from the keyboard (⌘L)', () => {
     await command(SEND_SELECTION_COMMAND_ID).action({ source: 'shortcut' })
     expect(mounted()).toHaveLength(0)
     expect(show).toHaveBeenCalledWith('先在编辑器里选中要添加到会话的内容', 'info')
+  })
+})
+
+describe('记到主页… (diary.recordToHome) context menu visibility & capture', () => {
+  const DIARY_ROOT = '/diary-space'
+  const TODAY_PATH = '/diary-space/个人计划/2026/12/1213_周日.md'
+  const HIST_PATH = '/diary-space/个人计划/2026/09/0916_周三.md'
+  const PLAN_PATH = '/diary-space/计划/长期/商业计划.md'
+
+  function setupDiaryWorkspace(type: 'diary' | 'general' = 'diary') {
+    useWorkspaceStore.setState({
+      activeWorkspaceRef: localWorkspaceRef(DIARY_ROOT),
+      settingsSnapshot: {
+        workspacePath: DIARY_ROOT,
+        revision: 'rev-1',
+        status: 'saved',
+        settings: {
+          version: 1,
+          name: '测试日记空间',
+          type,
+          ...(type === 'diary'
+            ? {
+                diary: {
+                  directory: '个人计划',
+                  planDirectory: '计划',
+                  timezone: 'Asia/Shanghai',
+                  taskIds: [],
+                },
+              }
+            : {}),
+        },
+      },
+    })
+    useDiaryCalendar.setState({
+      days: {
+        '2026-09-16': [{ path: HIST_PATH, name: '0916_周三.md' }],
+        '2026-12-13': [{ path: TODAY_PATH, name: '1213_周日.md' }],
+      },
+      today: '2026-12-13',
+      month: '2026-12',
+      selected: '2026-09-16',
+    })
+    openHome()
+  }
+
+  function makeEditorMenuContext(options: {
+    tabId: string
+    filePath: string
+    selectedText: string | null
+    workspacePath?: string
+  }): CommandContext {
+    return {
+      source: 'context-menu',
+      target: {
+        kind: 'editor',
+        workspaceKey: workspaceRefKey(localWorkspaceRef(options.workspacePath ?? DIARY_ROOT)),
+        tabId: options.tabId,
+        filePath: options.filePath,
+        editorKind: 'markdown',
+        range:
+          options.selectedText === null
+            ? null
+            : {
+                startLine: 18,
+                endLine: 18,
+                startColumn: 1,
+                endColumn: options.selectedText.length + 1,
+                selectedText: options.selectedText,
+                sourceSnapshot: options.selectedText,
+              },
+        dirty: false,
+      },
+    } as CommandContext
+  }
+
+  it('passes unified context-action catalog validation without orphan or duplicate entries', () => {
+    const issues = validateContextActionCatalog({
+      commands: contextActionCommands,
+      contributions: contextActionContributions,
+      externalCommandIds: contextActionExternalCommandIds,
+    })
+    expect(issues).toEqual([])
+  })
+
+  it('is visible ONLY in 今天 and 日记 embedded diary editors when non-empty text is selected', () => {
+    setupDiaryWorkspace('diary')
+    const recordCmd = command(RECORD_TO_HOME_COMMAND_ID)
+    expect(recordCmd.label).toBe('记到主页…')
+    expect(recordCmd.contextOnly).toBe(true)
+
+    // 1. Visible on 今天 with selection
+    useDiaryNavigation.getState().setPage('今天')
+    expect(
+      recordCmd.visible?.(
+        makeEditorMenuContext({
+          tabId: `today:${TODAY_PATH}`,
+          filePath: TODAY_PATH,
+          selectedText: '正式版定在年付 98 元',
+        }),
+      ),
+    ).toBe(true)
+
+    // 2. Hidden on 今天 when selection is empty or whitespace-only
+    expect(
+      recordCmd.visible?.(
+        makeEditorMenuContext({
+          tabId: `today:${TODAY_PATH}`,
+          filePath: TODAY_PATH,
+          selectedText: null,
+        }),
+      ),
+    ).toBe(false)
+    expect(
+      recordCmd.visible?.(
+        makeEditorMenuContext({
+          tabId: `today:${TODAY_PATH}`,
+          filePath: TODAY_PATH,
+          selectedText: '   \n  ',
+        }),
+      ),
+    ).toBe(false)
+
+    // 3. Visible on 日记 with selection
+    useDiaryNavigation.getState().setPage('日记')
+    expect(
+      recordCmd.visible?.(
+        makeEditorMenuContext({
+          tabId: `day:${HIST_PATH}`,
+          filePath: HIST_PATH,
+          selectedText: '推掉城南教培机构的 4.5 万定制外包单',
+        }),
+      ),
+    ).toBe(true)
+
+    // 4. Hidden on 主页 long-term plan editor & 计划 period plan editor
+    useDiaryNavigation.getState().setPage('主页')
+    expect(
+      recordCmd.visible?.(
+        makeEditorMenuContext({
+          tabId: `long-plan:${PLAN_PATH}`,
+          filePath: PLAN_PATH,
+          selectedText: '选中的计划内容',
+        }),
+      ),
+    ).toBe(false)
+
+    useDiaryNavigation.getState().setPage('计划')
+    expect(
+      recordCmd.visible?.(
+        makeEditorMenuContext({
+          tabId: `plan:/diary-space/计划/周/2026/2026-W50.md`,
+          filePath: '/diary-space/计划/周/2026/2026-W50.md',
+          selectedText: '周计划内容',
+        }),
+      ),
+    ).toBe(false)
+
+    // 5. Hidden on a standalone workbench editor tab even when opening the exact diary file
+    useDiaryNavigation.getState().setPage('今天')
+    useTabStore.getState().openTab({
+      type: 'editor',
+      title: '1213_周日.md',
+      icon: '📄',
+      filePath: TODAY_PATH,
+      forceNew: true,
+    })
+    const standaloneTabId = useTabStore.getState().activeTabId!
+    expect(
+      recordCmd.visible?.(
+        makeEditorMenuContext({
+          tabId: standaloneTabId,
+          filePath: TODAY_PATH,
+          selectedText: '正式版定在年付 98 元',
+        }),
+      ),
+    ).toBe(false)
+
+    // 6. Hidden in non-diary (general) workspaces
+    setupDiaryWorkspace('general')
+    useDiaryNavigation.getState().setPage('今天')
+    expect(
+      recordCmd.visible?.(
+        makeEditorMenuContext({
+          tabId: `today:${TODAY_PATH}`,
+          filePath: TODAY_PATH,
+          selectedText: '普通项目的文字',
+        }),
+      ),
+    ).toBe(false)
+  })
+
+  it('captures the historical diary own date (from byDay), workspace, and selection snapshot', async () => {
+    setupDiaryWorkspace('diary')
+    useDiaryNavigation.getState().setPage('日记')
+    const histTabId = `day:${HIST_PATH}`
+    const focusFn = vi.fn()
+    unregister = registerEditorContextSurface(
+      histTabId,
+      {
+        ...surface(),
+        focus: focusFn,
+        getSelectionText: () => '推掉城南教培机构的 4.5 万定制外包单',
+        getSelectionRect: () => ({ left: 310, top: 520, bottom: 546 }),
+      },
+      { embedded: true },
+    )
+
+    await command(RECORD_TO_HOME_COMMAND_ID).action(
+      makeEditorMenuContext({
+        tabId: histTabId,
+        filePath: HIST_PATH,
+        selectedText: '推掉城南教培机构的 4.5 万定制外包单',
+      }),
+    )
+
+    const captured = useDiaryRecordCaptureStore.getState().capture
+    expect(captured).toMatchObject({
+      workspacePath: DIARY_ROOT,
+      planDirectory: '计划',
+      diaryDate: '2026-09-16',
+      diaryFilePath: HIST_PATH,
+      selectedText: '推掉城南教培机构的 4.5 万定制外包单',
+      anchor: { x: 310, y: 552 },
+    })
+    captured?.returnFocus?.()
+    expect(focusFn).toHaveBeenCalledTimes(1)
   })
 })

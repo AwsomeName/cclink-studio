@@ -11,6 +11,7 @@ import {
   useWorkspaceStore,
 } from '../../stores'
 import {
+  IconHome,
   IconRefresh,
   IconPencil,
   IconClipboard,
@@ -382,12 +383,13 @@ export function ActivityBar(): React.ReactElement {
         <div className="activity-bar-group" role="group" aria-label="项目功能">
           {workspaceType === 'diary' ? (
             <>
-              {/* Product logic §4 / mockup 19: 今天 is the diary home, then 日记、计划、事务、定时整理、财务、健康、饮食、心理、同步. */}
+              {/* Product logic §3: 今天 is the default entry, then 主页 → 日记 and the rest. */}
               {/* The project strip already names 我的空间; only other diary projects keep a label. */}
               {!isPersonal && <div className="activity-bar-group-label">日记与计划</div>}
               {(
                 [
                   ['今天', ActivityProjectsIcon],
+                  ['主页', IconHome],
                   ['日记', IconPencil],
                   // 科技日报 is a My Space feature (docs/features/personal-techdaily.md §2).
                   ...(isPersonal ? ([['科技日报', IconNewspaper]] as const) : []),

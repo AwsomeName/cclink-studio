@@ -10984,6 +10984,32 @@ body.is-resizing-composer .agent-composer-resize-handle::after {
   min-width: min(450px, 55cqi);
 }
 
+/* A result that names its target (已记到「商业计划」) must be readable, not cut at clock width.
+   Sharing one 1x1 grid cell with the hidden clock keeps short toasts (已保存) at exact clock width
+   while letting 30-character plan names expand the center column cleanly without wrapping. */
+.status-bar-center:has(> .toast-success) {
+  display: grid;
+  justify-items: center;
+  align-items: center;
+  max-width: min(580px, 50cqi);
+}
+
+.status-bar-center:has(> .toast-success) > .status-bar-clock,
+.status-bar-center > .toast-success {
+  grid-area: 1 / 1;
+}
+
+.status-bar-center > .toast-success {
+  position: relative;
+  inset: auto;
+  transform: none;
+  width: max-content;
+  min-width: 100%;
+  max-width: min(580px, 50cqi);
+  height: var(--statusbar-height);
+  animation: toast-fade-in 200ms ease-out;
+}
+
 /* Let the error itself size the center column and grow the bar when it wraps. */
 .status-bar:has(.toast-error) {
   height: auto;
@@ -15281,6 +15307,15 @@ button.context-menu-item {
   to {
     opacity: 1;
     transform: translateX(-50%);
+  }
+}
+
+@keyframes toast-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
   }
 }
 

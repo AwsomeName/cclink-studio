@@ -1166,17 +1166,22 @@
 .diary-file-picker:hover {
   border-color: var(--border-color);
 }
-.editor-toolbar.compact .tab-create-actions {
+:is(.editor-toolbar.compact, .home-topbar, .plan-detail-topbar) .tab-create-actions {
   background: transparent;
   padding: 0 0 0 10px;
   margin-left: 4px;
   border-left: 1px solid var(--border-color);
 }
-.editor-toolbar.compact .tab-create-actions .tab-create-button {
+:is(.editor-toolbar.compact, .home-topbar, .plan-detail-topbar)
+  .tab-create-actions
+  .tab-create-button {
   width: 24px;
   min-width: 24px;
   height: 24px;
   border-color: transparent;
+}
+:is(.home-topbar, .plan-detail-topbar) .tab-create-actions .tab-create-button:not(:hover) {
+  background: transparent;
 }
 
 /* Diary bars share the conversation header's 44px height so the dividers line up. */

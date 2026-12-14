@@ -1,0 +1,1988 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=1520, initial-scale=1" />
+  <title>我的空间 · 主页 — 界面效果图（9 屏完整窗口）</title>
+  <style>
+    /* ====== 对齐 src/renderer/src/assets/main.css 深色与浅色变量 ====== */
+    :root {
+      --bg-canvas: #121315;
+      --bg-titlebar: #323233;
+      --bg-activitybar: #333333;
+      --bg-sidebar: #252526;
+      --bg-workbench: #1e1e1e;
+      --bg-agent: #252526;
+      --bg-statusbar: #007acc;
+      --bg-toolbar: #252526;
+      --bg-input: #2b2b2c;
+      --bg-secondary: #2d2d2d;
+      --bg-card: #232324;
+      --bg-hover: #2a2d2e;
+      --bg-active: #37373d;
+      --bg-nav-active: #2c313a;
+      --bg-selection: rgba(38, 79, 120, 0.85);
+
+      --text-primary: #cccccc;
+      --text-prose: #d4d4d4;
+      --text-secondary: #969696;
+      --text-muted: #6e7278;
+      --text-active: #ffffff;
+      --text-accent: #4da3ff;
+      --accent: #0078d4;
+
+      --border-color: #3c3c3c;
+      --border-subtle: #2b2b2b;
+      --border-window: #3e4045;
+
+      --shadow-elevated: 0 4px 16px rgba(0, 0, 0, 0.5);
+      --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    .win[data-theme='light'] {
+      --bg-titlebar: #dddddd;
+      --bg-activitybar: #f3f3f3;
+      --bg-sidebar: #f3f3f3;
+      --bg-workbench: #ffffff;
+      --bg-agent: #f3f3f3;
+      --bg-statusbar: #007acc;
+      --bg-toolbar: #f3f3f3;
+      --bg-input: #ffffff;
+      --bg-secondary: #ececec;
+      --bg-card: #fafafa;
+      --bg-hover: #e8e8e8;
+      --bg-active: #d6d6d6;
+      --bg-nav-active: #dfe6f0;
+      --bg-selection: rgba(0, 120, 212, 0.22);
+
+      --text-primary: #1e1e1e;
+      --text-prose: #222222;
+      --text-secondary: #616161;
+      --text-muted: #8a8a8a;
+      --text-active: #000000;
+      --text-accent: #0066b8;
+      --accent: #0078d4;
+
+      --border-color: #d4d4d4;
+      --border-subtle: #e5e5e5;
+      --shadow-elevated: 0 4px 16px rgba(0, 0, 0, 0.12);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background: var(--bg-canvas);
+      color: #d4d4d4;
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+      padding: 28px 36px 64px;
+      min-width: 1512px;
+    }
+
+    .page-stack {
+      width: 1440px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 44px;
+    }
+
+    .shot-block {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .shot-caption {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      padding: 0 2px 2px;
+      font-size: 13px;
+      line-height: 1.55;
+      color: #9da2aa;
+    }
+
+    .shot-caption strong {
+      color: #f0f2f5;
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    /* ====== 1440 × 900 完整应用窗口 ====== */
+    .win {
+      width: 1440px;
+      height: 900px;
+      background: var(--bg-workbench);
+      color: var(--text-primary);
+      border: 1px solid var(--border-window);
+      border-radius: 6px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+      user-select: none;
+    }
+
+    svg.ico { width: 16px; height: 16px; flex-shrink: 0; display: inline-block; vertical-align: middle; }
+    svg.ico-18 { width: 18px; height: 18px; flex-shrink: 0; }
+    svg.ico-17 { width: 17px; height: 17px; flex-shrink: 0; }
+    svg.ico-14 { width: 14px; height: 14px; flex-shrink: 0; }
+    svg.ico-13 { width: 13px; height: 13px; flex-shrink: 0; }
+    svg.ico-12 { width: 12px; height: 12px; flex-shrink: 0; }
+
+    /* ====== 顶部标题栏（44px） ====== */
+    .topbar {
+      height: 44px;
+      min-height: 44px;
+      background: var(--bg-titlebar);
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 12px;
+    }
+
+    .topbar-left,
+    .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .tb-icon-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: 5px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .tb-icon-btn.on {
+      background: var(--accent);
+      color: #ffffff;
+    }
+
+    .tb-spaces-group {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px;
+      border-radius: 6px;
+      background: var(--bg-workbench);
+      border: 1px solid var(--border-color);
+      gap: 2px;
+    }
+
+    .tb-space-btn {
+      width: 28px;
+      height: 24px;
+      border-radius: 4px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-secondary);
+    }
+
+    .tb-space-btn.active {
+      background: var(--bg-active);
+      color: var(--text-active);
+    }
+
+    .tb-settings-pill {
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 5px;
+      border: 1px solid var(--border-color);
+      background: var(--bg-secondary);
+      color: var(--text-primary);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+    }
+
+    /* ====== 主体区（左栏 250px + 中间工作区 + 可选右侧会话栏 350px） ====== */
+    .win-body {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+    }
+
+    .left-sidebar {
+      width: 250px;
+      min-width: 250px;
+      background: var(--bg-sidebar);
+      border-right: 1px solid var(--border-color);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+
+    .nav-scroll {
+      flex: 1;
+      min-height: 0;
+      padding: 6px 6px 4px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .nav-group {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+
+    .nav-group + .nav-group {
+      margin-top: 6px;
+      padding-top: 6px;
+      border-top: 1px solid var(--border-color);
+    }
+
+    .nav-group-label {
+      padding: 2px 10px 3px;
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    .nav-item {
+      position: relative;
+      height: 29px;
+      padding: 0 10px;
+      border-radius: 4px;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 13px;
+      color: var(--text-primary);
+    }
+
+    .nav-item svg {
+      color: var(--text-secondary);
+    }
+
+    .nav-item.active {
+      background: var(--bg-nav-active);
+      color: var(--text-active);
+      font-weight: 500;
+    }
+
+    .nav-item.active svg {
+      color: var(--text-accent);
+    }
+
+    .nav-item.active::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 5px;
+      bottom: 5px;
+      width: 2.5px;
+      border-radius: 2px;
+      background: var(--accent);
+    }
+
+    .nav-chevron {
+      margin-left: auto;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    /* 左下月历 */
+    .diary-calendar {
+      border-top: 1px solid var(--border-color);
+      padding: 8px 12px 7px;
+      font-size: 12px;
+    }
+
+    .cal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 5px;
+    }
+
+    .cal-arrow {
+      color: var(--text-secondary);
+      padding: 0 4px;
+      font-size: 13px;
+    }
+
+    .cal-title {
+      font-weight: 600;
+      color: var(--text-active);
+      font-size: 12.5px;
+    }
+
+    .cal-grid {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      row-gap: 2px;
+      text-align: center;
+    }
+
+    .cal-wd {
+      font-size: 11px;
+      color: var(--text-secondary);
+      line-height: 20px;
+    }
+
+    .cal-day {
+      position: relative;
+      height: 23px;
+      line-height: 18px;
+      padding-bottom: 3px;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      border-radius: 4px;
+      border: 1px solid transparent;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .cal-day.has {
+      color: var(--text-primary);
+      font-weight: 500;
+    }
+
+    .cal-day.has::after {
+      content: "";
+      position: absolute;
+      left: 50%;
+      bottom: 1.5px;
+      transform: translateX(-50%);
+      width: 3px;
+      height: 3px;
+      border-radius: 50%;
+      background: var(--text-accent);
+    }
+
+    .cal-day.today {
+      border-color: var(--accent);
+      color: var(--text-active);
+      font-weight: 600;
+    }
+
+    .cal-day.selected {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+      font-weight: 600;
+    }
+
+    .cal-day.selected::after {
+      background: #ffffff;
+    }
+
+    .cal-foot {
+      margin-top: 4px;
+      text-align: right;
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    .sidebar-sessions-bar {
+      height: 30px;
+      padding: 0 12px;
+      border-top: 1px solid var(--border-color);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--text-primary);
+    }
+
+    .sidebar-sessions-bar small {
+      color: var(--text-secondary);
+      margin-left: 4px;
+    }
+
+    .sidebar-footer {
+      height: 35px;
+      padding: 0 12px;
+      border-top: 1px solid var(--border-color);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--text-primary);
+    }
+
+    .sidebar-footer svg {
+      color: var(--text-secondary);
+    }
+
+    /* ====== 中间主工作区 ====== */
+    .workbench-main {
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      background: var(--bg-workbench);
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+
+    /* 折叠顶栏右侧 5 个新建与最近关闭按钮（对齐 TabBar.tsx:602-650 & RecentlyClosedMenu.tsx:194-207） */
+    .tab-create-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding-left: 10px;
+      margin-left: 4px;
+      border-left: 1px solid var(--border-color);
+      color: var(--text-secondary);
+    }
+
+    .tab-create-btn {
+      width: 24px;
+      height: 24px;
+      border-radius: 4px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* ====== 画面 1 / 7 / 9：主页总览与空状态 ====== */
+    .home-page {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .home-topbar {
+      height: 44px;
+      min-height: 44px;
+      padding: 0 28px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .home-topbar h2 {
+      font-size: 16px;
+      font-weight: 600;
+      color: var(--text-active);
+    }
+
+    .home-topbar-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn-quiet {
+      height: 27px;
+      padding: 0 10px;
+      border-radius: 4px;
+      border: 1px solid var(--border-color);
+      background: transparent;
+      color: var(--text-secondary);
+      font: 12px/1 var(--font-sans);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .btn-weak {
+      height: 26px;
+      padding: 0 9px;
+      border-radius: 4px;
+      border: 1px solid var(--border-color);
+      background: transparent;
+      color: var(--text-secondary);
+      font: 12px/1 var(--font-sans);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .btn-weak.active {
+      background: var(--bg-active);
+      color: var(--text-active);
+      border-color: var(--accent);
+    }
+
+    .home-grid-wrap {
+      flex: 1;
+      min-height: 0;
+      padding: 13px 28px 14px;
+      overflow: hidden;
+    }
+
+    .plan-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 11px 14px;
+      align-items: stretch;
+    }
+
+    .plan-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: 5px;
+      padding: 11px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .plan-card-title {
+      font-size: 15px;
+      line-height: 1.32;
+      font-weight: 600;
+      color: var(--text-active);
+    }
+
+    /* 第 1 段：计划（前 2 行，或自由格式开头 4 行） */
+    .plan-card-plan {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      font-size: 13.5px;
+      line-height: 1.62;
+      color: var(--text-prose);
+    }
+
+    .plan-card-plan p {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* 第 2 段：正在做（前 2 件未勾选事项） */
+    .plan-card-doing {
+      padding-top: 5px;
+      border-top: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+
+    .plan-card-subhead {
+      font-size: 11.5px;
+      line-height: 1.35;
+      color: var(--text-secondary);
+    }
+
+    .doing-line {
+      display: flex;
+      align-items: baseline;
+      gap: 7px;
+      font-size: 13px;
+      line-height: 1.6;
+      color: var(--text-prose);
+    }
+
+    .doing-line span.txt {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* 第 3 段：记录（最近 2 条） */
+    .plan-card-records {
+      padding-top: 5px;
+      border-top: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+
+    .record-line {
+      display: grid;
+      grid-template-columns: 76px minmax(0, 1fr);
+      gap: 8px;
+      align-items: baseline;
+      font-size: 13px;
+      line-height: 1.6;
+    }
+
+    .record-date {
+      font-variant-numeric: tabular-nums;
+      color: var(--text-accent);
+      font-size: 12.5px;
+      cursor: pointer;
+    }
+
+    .record-snippet {
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .plan-card-empty-hint {
+      font-size: 13px;
+      line-height: 1.65;
+      color: var(--text-secondary);
+    }
+
+    /* 空状态（画面 7） */
+    .home-empty-wrap {
+      padding: 48px 28px;
+      max-width: 680px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .home-empty-title {
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--text-active);
+      line-height: 1.6;
+    }
+
+    .home-empty-desc {
+      font-size: 13.5px;
+      line-height: 1.7;
+      color: var(--text-prose);
+    }
+
+    .home-empty-note {
+      font-size: 12.5px;
+      line-height: 1.65;
+      color: var(--text-secondary);
+    }
+
+    .home-empty-form {
+      margin-top: 12px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .home-input {
+      width: 380px;
+      height: 32px;
+      padding: 0 10px;
+      border-radius: 4px;
+      border: 1px solid var(--border-color);
+      background: var(--bg-input);
+      color: var(--text-primary);
+      font: 13px var(--font-sans);
+    }
+
+    /* ====== 画面 2 / 8：页内单栏打开一份长期计划 ====== */
+    .plan-detail-topbar {
+      height: 44px;
+      min-height: 44px;
+      padding: 0 20px 0 22px;
+      border-bottom: 1px solid var(--border-color);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .plan-detail-nav {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      min-width: 0;
+    }
+
+    .back-home-btn {
+      height: 26px;
+      padding: 0 8px;
+      border-radius: 4px;
+      border: 1px solid var(--border-color);
+      background: transparent;
+      color: var(--text-primary);
+      font-size: 12.5px;
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      flex-shrink: 0;
+    }
+
+    .plan-nav-sep {
+      width: 1px;
+      height: 16px;
+      background: var(--border-color);
+      margin: 0 3px;
+      flex-shrink: 0;
+    }
+
+    .plan-switcher {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      overflow: hidden;
+    }
+
+    .plan-switch-tab {
+      height: 26px;
+      padding: 0 8px;
+      border-radius: 4px;
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      white-space: nowrap;
+    }
+
+    .plan-switch-tab.active {
+      background: var(--bg-active);
+      color: var(--text-active);
+      font-weight: 600;
+    }
+
+    .plan-detail-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+
+    /* ====== 内嵌 MarkdownEditor 工具栏与正文（最大阅读宽度 760px） ====== */
+    .editor-toolbar {
+      height: 44px;
+      min-height: 44px;
+      padding: 0 20px 0 22px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .editor-toolbar.slim {
+      height: 38px;
+      min-height: 38px;
+    }
+
+    .diary-file-label {
+      font-weight: 600;
+      color: var(--text-active);
+      font-size: 13px;
+      margin-right: 4px;
+    }
+
+    .diary-day-nav {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      margin-right: 6px;
+    }
+
+    .diary-nav-step {
+      color: var(--text-secondary);
+      font-size: 12px;
+    }
+
+    .tb-fmt-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .tb-fmt-btn {
+      height: 24px;
+      padding: 0 7px;
+      border-radius: 4px;
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      font-size: 12px;
+    }
+
+    .tb-trailing {
+      margin-left: auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .tb-saved {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      color: var(--text-secondary);
+    }
+
+    /* 文档正文排版：统一 max-width 760px，中文正文 13.5–14px，行高 >= 1.62 */
+    .doc-scroll {
+      flex: 1;
+      min-height: 0;
+      padding: 16px 28px 20px;
+      overflow: hidden;
+    }
+
+    .doc-prose {
+      max-width: 760px;
+      color: var(--text-prose);
+      font-size: 13.5px;
+      line-height: 1.64;
+    }
+
+    .doc-prose.diary-doc {
+      font-size: 14px;
+      line-height: 1.72;
+    }
+
+    .doc-prose h1 {
+      font-size: 21px;
+      line-height: 1.35;
+      font-weight: 600;
+      color: var(--text-active);
+      margin-bottom: 8px;
+    }
+
+    .doc-prose h2 {
+      font-size: 15px;
+      line-height: 1.45;
+      font-weight: 600;
+      color: var(--text-active);
+      margin: 12px 0 4px;
+    }
+
+    .doc-prose p {
+      margin-bottom: 5px;
+    }
+
+    .doc-prose .diary-meta-line {
+      color: var(--text-secondary);
+      font-size: 13px;
+      margin-bottom: 8px;
+    }
+
+    .doc-prose ul {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .doc-prose ul.records-full {
+      gap: 2px;
+      font-size: 13.5px;
+      line-height: 1.62;
+    }
+
+    .doc-prose li.bullet {
+      position: relative;
+      padding-left: 14px;
+    }
+
+    .doc-prose li.bullet::before {
+      content: "•";
+      position: absolute;
+      left: 2px;
+      color: var(--text-secondary);
+    }
+
+    /* ProseMirror Decoration.inline 装饰在记录行首日期上的可点击蓝色样式 */
+    .md-record-date {
+      color: var(--text-accent);
+      font-variant-numeric: tabular-nums;
+      cursor: pointer;
+      position: relative;
+    }
+
+    .md-record-date.hovered {
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+
+    .hover-pointer {
+      position: absolute;
+      right: -6px;
+      bottom: -8px;
+      width: 13px;
+      height: 13px;
+      pointer-events: none;
+      filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.65));
+    }
+
+    .doc-prose li.task {
+      display: flex;
+      align-items: baseline;
+      gap: 7px;
+    }
+
+    .task-box {
+      width: 13px;
+      height: 13px;
+      border-radius: 3px;
+      border: 1px solid var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      transform: translateY(1.5px);
+    }
+
+    .task-box.done {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+
+    .text-selected {
+      background: var(--bg-selection);
+      color: #ffffff;
+      border-radius: 2px;
+      padding: 1px 0;
+    }
+
+    /* ====== 画面 3：统一右键菜单 ====== */
+    .floating-context-menu {
+      position: absolute;
+      background: var(--bg-secondary);
+      border: 1px solid var(--border-color);
+      border-radius: 5px;
+      box-shadow: var(--shadow-elevated);
+      width: 204px;
+      padding: 4px 0;
+      z-index: 20;
+    }
+
+    .cm-item {
+      height: 28px;
+      padding: 0 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 13px;
+      color: var(--text-primary);
+    }
+
+    .cm-item.selected {
+      background: #094771;
+      color: #ffffff;
+    }
+
+    .cm-item kbd {
+      font: 11px var(--font-sans);
+      color: var(--text-secondary);
+    }
+
+    .cm-item.selected kbd {
+      color: rgba(255, 255, 255, 0.85);
+    }
+
+    .cm-sep {
+      height: 1px;
+      background: var(--border-color);
+      margin: 4px 8px;
+    }
+
+    /* ====== 画面 4：选择记到哪份长期计划的小框 ====== */
+    .floating-plan-picker {
+      position: absolute;
+      width: 236px;
+      background: var(--bg-secondary);
+      border: 1px solid var(--border-color);
+      border-radius: 5px;
+      box-shadow: var(--shadow-elevated);
+      padding: 4px 0;
+      z-index: 20;
+    }
+
+    .picker-head {
+      padding: 4px 12px 5px;
+      border-bottom: 1px solid var(--border-color);
+      margin-bottom: 3px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+
+    .picker-item {
+      height: 28px;
+      padding: 0 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 13px;
+      color: var(--text-primary);
+    }
+
+    .picker-item.active {
+      background: #094771;
+      color: #ffffff;
+    }
+
+    .picker-item small {
+      font-size: 11px;
+      color: rgba(255, 255, 255, 0.85);
+    }
+
+    /* ====== 画面 8：右侧会话面板（350px，演示点击「让 AI 调整」预填） ====== */
+    .right-agent-panel {
+      width: 350px;
+      min-width: 350px;
+      background: var(--bg-agent);
+      border-left: 1px solid var(--border-color);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .agent-head {
+      height: 44px;
+      padding: 0 14px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text-active);
+    }
+
+    .agent-head-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .agent-composer-wrap {
+      padding: 10px 12px 12px;
+      border-top: 1px solid var(--border-subtle);
+    }
+
+    .agent-composer-box {
+      border: 1px solid var(--border-color);
+      border-radius: 6px;
+      background: var(--bg-workbench);
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .agent-composer-box.focused {
+      border-color: var(--accent);
+    }
+
+    .agent-composer-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .agent-composer-input {
+      min-height: 76px;
+      font-size: 13px;
+      line-height: 1.6;
+      color: var(--text-active);
+    }
+
+    .agent-composer-input .prefill {
+      color: var(--text-accent);
+    }
+
+    .agent-caret {
+      display: inline-block;
+      width: 1.5px;
+      height: 14px;
+      background: var(--text-active);
+      vertical-align: text-bottom;
+      margin-left: 1px;
+    }
+
+    .agent-composer-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+
+    .agent-foot-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .agent-send-btn {
+      width: 24px;
+      height: 24px;
+      border-radius: 5px;
+      background: var(--accent);
+      border: 1px solid var(--accent);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: #ffffff;
+    }
+
+    /* ====== 底部状态栏（22px，严格对齐 StatusBar.tsx / StatusBarClock.tsx / Toast.tsx / main.css:10968,15190） ====== */
+    .statusbar {
+      height: 22px;
+      min-height: 22px;
+      background: var(--bg-statusbar);
+      color: #ffffff;
+      padding: 0 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+    }
+
+    .sb-side {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .sb-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      white-space: nowrap;
+      opacity: 0.94;
+    }
+
+    .status-bar-center {
+      position: relative;
+      min-width: 0;
+      height: 22px;
+      display: flex;
+      align-items: center;
+    }
+
+    .status-bar-clock {
+      display: block;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+      opacity: 0.9;
+    }
+
+    .status-bar-clock.hidden-by-toast {
+      visibility: hidden;
+    }
+
+    /* 对齐 main.css:10968-10971 & 15190-15211 */
+    .toast-in-bar {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 100%;
+      min-width: max-content;
+      padding: 0 10px;
+      border-radius: 0;
+      background: #16a34a;
+      color: #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      font-size: 12px;
+      box-shadow: var(--shadow-elevated);
+    }
+  </style>
+</head>
+<body>
+  <!-- 内联 SVG 图标集（取自 Icons.tsx 与 activity-bar-icons.tsx，零外部引用、零 emoji） -->
+  <svg style="display:none" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-panel-left" viewBox="0 0 16 16">
+      <rect x="2.5" y="3" width="11" height="10" rx="1.4" stroke="currentColor" stroke-width="1.2" fill="none" />
+      <path d="M6 3v10" stroke="currentColor" stroke-width="1.2" fill="none" />
+    </symbol>
+    <symbol id="i-panel-right" viewBox="0 0 16 16">
+      <rect x="2.5" y="3" width="11" height="10" rx="1.4" stroke="currentColor" stroke-width="1.2" fill="none" />
+      <path d="M10 3v10" stroke="currentColor" stroke-width="1.2" fill="none" />
+    </symbol>
+    <symbol id="i-home" viewBox="0 0 16 16">
+      <path d="M1.8 7 8 2l6.2 5M3.5 6v7.5h9V6" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    </symbol>
+    <symbol id="i-building" viewBox="0 0 16 16">
+      <path d="M3.5 14V2.5h9V14M2 14h12M6 5h1M9 5h1M6 7.5h1M9 7.5h1M7 14v-3h2v3" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    </symbol>
+    <symbol id="i-plus" viewBox="0 0 16 16">
+      <path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" fill="none" />
+    </symbol>
+    <symbol id="i-chev-down" viewBox="0 0 16 16">
+      <path d="M3.5 6 8 10.5 12.5 6" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    </symbol>
+    <symbol id="i-chev-left" viewBox="0 0 16 16">
+      <path d="M10 3.5 5.5 8l4.5 4.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    </symbol>
+    <symbol id="i-studio-settings" viewBox="0 0 16 16">
+      <path d="M2 3.5H8.5M11.5 3.5H14M2 8H4.5M7.5 8H14M2 12.5H8.5M11.5 12.5H14" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none" />
+      <circle cx="10" cy="3.5" r="1.4" stroke="currentColor" stroke-width="1.2" fill="none" />
+      <circle cx="6" cy="8" r="1.4" stroke="currentColor" stroke-width="1.2" fill="none" />
+      <circle cx="10" cy="12.5" r="1.4" stroke="currentColor" stroke-width="1.2" fill="none" />
+    </symbol>
+    <symbol id="i-list" viewBox="0 0 16 16">
+      <path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.2 4h.4M2.2 8h.4M2.2 12h.4" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" fill="none" />
+    </symbol>
+    <symbol id="i-new-chat" viewBox="0 0 16 16">
+      <path d="M3 2.5h10a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H7l-4 3v-3a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1ZM6 7h4M8 5v4" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round" stroke-linecap="round" fill="none" />
+    </symbol>
+    <symbol id="i-today" viewBox="0 0 24 24">
+      <g stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none">
+        <rect x="3" y="4" width="7" height="6" rx="1.4" />
+        <rect x="14" y="4" width="7" height="6" rx="1.4" />
+        <rect x="3" y="14" width="7" height="6" rx="1.4" />
+        <rect x="14" y="14" width="7" height="6" rx="1.4" />
+      </g>
+    </symbol>
+    <symbol id="i-pencil" viewBox="0 0 16 16">
+      <path d="m3 10 7.8-7.8 2.1 2.1L5 12l-3 .7z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round" fill="none" />
+    </symbol>
+    <symbol id="i-news" viewBox="0 0 16 16">
+      <path d="M2.5 3.5h9v9a1.5 1.5 0 0 0 1.5 1.5H4a1.5 1.5 0 0 1-1.5-1.5v-9Z" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round" fill="none" />
+      <path d="M11.5 6h2v6.5a1.5 1.5 0 0 1-1.5 1.5M4.5 6h5M4.5 8.5h5M4.5 11h3" stroke="currentColor" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    </symbol>
+    <symbol id="i-clipboard" viewBox="0 0 16 16">
+      <rect x="4" y="3.5" width="9" height="11" rx="1.2" stroke="currentColor" stroke-width="1.1" fill="none" />
+      <path d="M6.2 3.5v-1A1.2 1.2 0 0 1 7.4 1.3h2.2a1.2 1.2 0 0 1 1.2 1.2v1" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" fill="none" />
+      <path d="M6.5 7h4M6.5 9.5h4M6.5 12h2.5" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.72" fill="none" />
+      <path d="M3 5.5H2.5A1.2 1.2 0 0 0 1.3 6.7v5.8" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" fill="none" />
+    </symbol>
+    <symbol id="i-history" viewBox="0 0 16 16">
+      <circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.1" fill="none" />
+      <path d="M8 4.5V8l2.5 1.5" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    </symbol>
+    <!-- IconReopen（Icons.tsx:826-852，用于 RecentlyClosedMenu.tsx:203 第 5 个新建栏按钮） -->
+    <symbol id="i-reopen" viewBox="0 0 16 16">
+      <path d="M3.2 6.2A5 5 0 1 1 3 9" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" fill="none" />
+      <path d="M3 3v3.3h3.3" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+      <path d="M8 5.5V8l1.8 1.2" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    </symbol>
+    <symbol id="i-clock" viewBox="0 0 16 16">
+      <circle cx="8" cy="8" r="5.75" stroke="currentColor" stroke-width="1.2" fill="none" />
+      <path d="M8 4.5v3.8l2.7 1.6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    </symbol>
+    <symbol id="i-dollar" viewBox="0 0 16 16">
+      <path d="M8 1v14" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none" />
+      <path d="M11.5 4.5H6.75a2.25 2.25 0 0 0 0 4.5h2.5a2.25 2.25 0 0 1 0 4.5H4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    </symbol>
+    <symbol id="i-heart" viewBox="0 0 16 16">
+      <path d="M8 13.5S2 9.7 2 5.8C2 4 3.3 2.7 5 2.7c1.3 0 2.4.8 3 1.9.6-1.1 1.7-1.9 3-1.9 1.7 0 3 1.3 3 3.1 0 3.9-6 7.7-6 7.7Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none" />
+    </symbol>
+    <symbol id="i-diet" viewBox="0 0 16 16">
+      <path d="M8 5.2C6.8 4.4 5.2 4.5 4.1 5.5 2.7 6.8 2.6 9.3 3.8 11.4c.8 1.5 1.9 2.6 3.1 2.6.5 0 .8-.2 1.1-.2s.6.2 1.1.2c1.2 0 2.3-1.1 3.1-2.6 1.2-2.1 1.1-4.6-.3-5.9-1.1-1-2.7-1.1-3.9-.3Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" fill="none" />
+      <path d="M8 5.1c0-1.4.8-2.5 2.1-2.9" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none" />
+    </symbol>
+    <symbol id="i-mind" viewBox="0 0 16 16">
+      <circle cx="8" cy="8" r="5.8" stroke="currentColor" stroke-width="1.2" fill="none" />
+      <path d="M8 2.2a5.8 5.8 0 0 0 0 11.6Z" fill="currentColor" />
+    </symbol>
+    <symbol id="i-refresh" viewBox="0 0 16 16">
+      <path d="M13.5 8A5.5 5.5 0 1 1 8 2.5M13.5 2.5v3h-3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    </symbol>
+    <symbol id="i-handoff" viewBox="0 0 24 24">
+      <g stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none">
+        <circle cx="5" cy="6" r="2" />
+        <circle cx="5" cy="18" r="2" />
+        <circle cx="13" cy="12" r="2" />
+        <path d="M7 6h2a4 4 0 0 1 4 4M7 18h2a4 4 0 0 0 4-4M15 12h2.5m0 0 1.8 1.8 3.2-4" />
+      </g>
+    </symbol>
+    <symbol id="i-bots" viewBox="0 0 24 24">
+      <g stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none">
+        <path d="M3 4.5c2.4-.8 4.8-.8 7 0v6c0 2.4-1.4 4.3-3.5 5.4C4.4 14.8 3 12.9 3 10.5v-6Z" />
+        <path d="M11.5 6.5c3-.8 5.8-.8 8.5 0v7c0 3-1.7 5.2-4.25 6.4-2.55-1.2-4.25-3.4-4.25-6.4v-7Z" />
+      </g>
+    </symbol>
+    <symbol id="i-files" viewBox="0 0 24 24">
+      <g stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none">
+        <path d="M3 6.5a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-11Z" />
+      </g>
+    </symbol>
+    <symbol id="i-gear" viewBox="0 0 16 16">
+      <circle cx="8" cy="8" r="2" stroke="currentColor" stroke-width="1.2" fill="none" />
+      <path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.05 3.05l1.4 1.4M11.55 11.55l1.4 1.4M3.05 12.95l1.4-1.4M11.55 4.45l1.4-1.4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none" />
+    </symbol>
+    <!-- TabCreateActions 前 4 个图标（Icons.tsx:201, 360, 895, 494） -->
+    <symbol id="i-globe" viewBox="0 0 16 16">
+      <circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.2" fill="none" />
+      <ellipse cx="8" cy="8" rx="2.5" ry="6" stroke="currentColor" stroke-width="1" fill="none" />
+      <path d="M2.5 8h11M3 5.5h10M3 10.5h10" stroke="currentColor" stroke-width="0.8" opacity="0.6" fill="none" />
+    </symbol>
+    <symbol id="i-file" viewBox="0 0 16 16">
+      <path d="M4 1.5h5.5L13 5v9.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-13a1 1 0 0 1 1-1z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round" fill="none" />
+    </symbol>
+    <symbol id="i-terminal" viewBox="0 0 16 16">
+      <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" stroke="currentColor" stroke-width="1.1" fill="none" />
+      <path d="M4 6l2.5 2L4 10M8 10h4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    </symbol>
+    <symbol id="i-monitor" viewBox="0 0 16 16">
+      <rect x="1.5" y="2.5" width="13" height="9" rx="1.5" stroke="currentColor" stroke-width="1.2" fill="none" />
+      <path d="M5.5 14h5M8 11.5V14" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none" />
+    </symbol>
+    <symbol id="i-check" viewBox="0 0 16 16">
+      <path d="M3.2 8.5l3 3 6.3-7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    </symbol>
+    <symbol id="i-clip" viewBox="0 0 16 16">
+      <path d="m6 10 5-5q2-2 3 0 .5 1-1 2.5l-6 6q-3 2-5-1-1-2 1-4l6-6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" fill="none" />
+    </symbol>
+    <symbol id="i-mic" viewBox="0 0 16 16">
+      <rect x="5.75" y="1.75" width="4.5" height="8" rx="2.25" stroke="currentColor" stroke-width="1.25" fill="none" />
+      <path d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.25M5.75 14.25h4.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" fill="none" />
+    </symbol>
+    <symbol id="i-speaker" viewBox="0 0 16 16">
+      <path d="M2.5 6.2h2.6L8.5 3.5v9L5.1 9.8H2.5v-3.6ZM11 5.5a3.5 3.5 0 0 1 0 5M12.8 3.8a6 6 0 0 1 0 8.4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    </symbol>
+    <symbol id="i-send" viewBox="0 0 16 16">
+      <path d="M8 2.5v11M4.2 6.2 8 2.5l3.8 3.7" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+    </symbol>
+    <symbol id="i-pointer" viewBox="0 0 16 16">
+      <path d="M5 1.5v9.8l2.4-2.3 1.8 4.2 1.7-.7-1.8-4.1h3.4L5 1.5Z" fill="#ffffff" stroke="#111111" stroke-width="1.1" stroke-linejoin="round" />
+    </symbol>
+  </svg>
+
+  <div class="page-stack"></div>
+
+  <script>
+    const ic = (id, cls = 'ico') => `<svg class="${cls}" aria-hidden="true"><use href="#${id}"></use></svg>`;
+
+    const topbarHTML = (agentOpen = false) => `
+      <header class="topbar">
+        <div class="topbar-left">
+          <span class="tb-icon-btn">${ic('i-panel-left')}</span>
+          <div class="tb-spaces-group">
+            <span class="tb-space-btn active" title="我的空间">${ic('i-home', 'ico-14')}</span>
+            <span class="tb-space-btn" title="我的公司">${ic('i-building', 'ico-14')}</span>
+          </div>
+          <span class="tb-icon-btn">${ic('i-plus', 'ico-14')}</span>
+          <span class="tb-icon-btn">${ic('i-chev-down', 'ico-12')}</span>
+        </div>
+        <div class="topbar-right">
+          <span class="tb-settings-pill">${ic('i-studio-settings', 'ico-14')}<span>设置</span></span>
+          <span class="tb-icon-btn">${ic('i-list')}</span>
+          <span class="tb-icon-btn">${ic('i-new-chat')}</span>
+          <span class="tb-icon-btn ${agentOpen ? 'on' : ''}">${ic('i-panel-right')}</span>
+        </div>
+      </header>
+    `;
+
+    const NAV_ITEMS = [
+      ['今天', 'i-today', 'ico-18'],
+      ['主页', 'i-home', 'ico'],
+      ['日记', 'i-pencil', 'ico'],
+      ['科技日报', 'i-news', 'ico'],
+      ['计划', 'i-clipboard', 'ico'],
+      ['事务', 'i-history', 'ico'],
+      ['定时整理', 'i-clock', 'ico'],
+      ['财务', 'i-dollar', 'ico'],
+      ['健康', 'i-heart', 'ico'],
+      ['饮食', 'i-diet', 'ico'],
+      ['心理', 'i-mind', 'ico'],
+      ['同步', 'i-refresh', 'ico'],
+    ];
+
+    function calendarHTML(opts) {
+      const isSep = opts.month === '2026-09';
+      const title = isSep ? '2026 年 9 月' : '2026 年 12 月';
+      const total = isSep ? 30 : 31;
+      const hasDays = new Set(opts.hasDays);
+      const cells = ['<span></span>'];
+      for (let d = 1; d <= total; d++) {
+        const cls = ['cal-day'];
+        if (hasDays.has(d)) cls.push('has');
+        if (!isSep && d === 13) cls.push('today');
+        if (opts.selectedDay === d) cls.push('selected');
+        cells.push(`<span class="${cls.join(' ')}">${d}</span>`);
+      }
+      return `
+        <div class="diary-calendar">
+          <div class="cal-head">
+            <span class="cal-arrow">‹</span>
+            <span class="cal-title">${title}</span>
+            <span class="cal-arrow">›</span>
+          </div>
+          <div class="cal-grid">
+            <span class="cal-wd">一</span><span class="cal-wd">二</span><span class="cal-wd">三</span><span class="cal-wd">四</span><span class="cal-wd">五</span><span class="cal-wd">六</span><span class="cal-wd">日</span>
+            ${cells.join('')}
+          </div>
+          <div class="cal-foot">本月 ${opts.count} 篇</div>
+        </div>
+      `;
+    }
+
+    function sidebarHTML(activePage, calOpts) {
+      const items = NAV_ITEMS.map(([name, icon, cls]) => `
+        <div class="nav-item ${activePage === name ? 'active' : ''}">
+          ${ic(icon, cls)}
+          <span>${name}</span>
+        </div>
+      `).join('');
+      return `
+        <aside class="left-sidebar">
+          <div class="nav-scroll">
+            <div class="nav-group">${items}</div>
+            <div class="nav-group">
+              <div class="nav-group-label">工作</div>
+              <div class="nav-item">${ic('i-handoff', 'ico-18')}<span>交办</span></div>
+              <div class="nav-item">${ic('i-bots', 'ico-18')}<span>Bot</span></div>
+              <div class="nav-item">${ic('i-files', 'ico-18')}<span>文件</span><span class="nav-chevron">›</span></div>
+            </div>
+          </div>
+          ${calendarHTML(calOpts)}
+          <div class="sidebar-sessions-bar">
+            <span>› 项目会话 <small>1</small></span>
+            <span>＋</span>
+          </div>
+          <div class="sidebar-footer">
+            ${ic('i-gear')}
+            <span>项目设置</span>
+          </div>
+        </aside>
+      `;
+    }
+
+    /* 严格对齐 TabBar.tsx:602-650 与 RecentlyClosedMenu.tsx:194-207：共 5 个按钮及对应尺寸与图标 */
+    const createActionsHTML = () => `
+      <span class="tab-create-actions" role="group" aria-label="新建">
+        <span class="tab-create-btn" title="新建浏览器页">${ic('i-globe', 'ico')}</span>
+        <span class="tab-create-btn" title="新建 Markdown 草稿">${ic('i-file', 'ico-13')}</span>
+        <span class="tab-create-btn" title="新建 Terminal">${ic('i-terminal', 'ico-17')}</span>
+        <span class="tab-create-btn" title="新建远程桌面">${ic('i-monitor', 'ico')}</span>
+        <span class="tab-create-btn" title="最近关闭和浏览历史">${ic('i-reopen', 'ico')}</span>
+      </span>
+    `;
+
+    /* 严格对齐 StatusBar.tsx:152-277、StatusBarClock.tsx:49、Toast.tsx:79-91、package.json:4 (v0.2.76) */
+    const statusbarHTML = (toastText = '') => `
+      <footer class="statusbar">
+        <div class="sb-side">
+          <span class="sb-item">${ic('i-list', 'ico-12')} 进行中的工作</span>
+          <span class="sb-item">本地 · 我的空间</span>
+          <span class="sb-item">AI 就绪</span>
+          <span class="sb-item">${ic('i-refresh', 'ico-12')} 已同步 · 22:15</span>
+          <span class="sb-item">${ic('i-speaker', 'ico-12')} 朗读</span>
+        </div>
+        <div class="status-bar-center">
+          <time class="status-bar-clock ${toastText ? 'hidden-by-toast' : ''}">2026/12/13 周日 · 22:46</time>
+          ${toastText ? `
+            <div class="toast-in-bar" role="status">
+              ${ic('i-check', 'ico-12')}
+              <span>${toastText}</span>
+            </div>
+          ` : ''}
+        </div>
+        <div class="sb-side">
+          <span class="sb-item">${ic('i-clipboard', 'ico-12')} 框架日志</span>
+          <span class="sb-item">${ic('i-refresh', 'ico-12')} 检查更新</span>
+          <span class="sb-item">CCLink Studio 开源版 v0.2.76</span>
+        </div>
+      </footer>
+    `;
+
+    /* 画面 8：点击「让 AI 调整」后右侧会话面板展开并预填路径（对齐 diary-ai.ts:10-18） */
+    const agentPanelHTML = () => `
+      <aside class="right-agent-panel">
+        <div class="agent-head">
+          <span class="agent-head-left"><span>新会话</span>${ic('i-pencil', 'ico-14')}</span>
+          <span>${ic('i-chev-down', 'ico-14')}</span>
+        </div>
+        <div class="agent-composer-wrap">
+          <div class="agent-composer-box focused">
+            <div class="agent-composer-top">
+              <span>@ 挂载文件、Tab 或任务资源</span>
+              <span>上下文待上报</span>
+            </div>
+            <div class="agent-composer-input">
+              <span class="prefill">调整计划 计划/长期/商业计划.md：</span>把已勾完的内测留存统计移进记录，并按 98 元年付算一下明年一季度月均净收入过 3000 元需要多少转化<span class="agent-caret"></span>
+            </div>
+            <div class="agent-composer-foot">
+              <span>${ic('i-clip', 'ico-12')} 本机 Codex ▾ &nbsp; 权限: 自动 ▾</span>
+              <span class="agent-foot-right">
+                ${ic('i-mic', 'ico-13')}
+                <span class="agent-send-btn">${ic('i-send', 'ico-12')}</span>
+              </span>
+            </div>
+          </div>
+        </div>
+      </aside>
+    `;
+
+    /* ====== 5 张长期计划卡：按 localeCompare('zh-CN') 顺序排列 ======
+       顺序：工作计划 (g) → 健康与家庭 (j) → 人生计划 (r) → 商业计划 (sh) → 职业计划 (zh)
+       卡片固定三段：计划（前 2 行）、正在做（前 2 件未勾项）、记录（最近 2 条）；无该节则不显；自由格式显前 4 行 */
+    function overviewMainHTML() {
+      return `
+        <div class="home-page">
+          <div class="home-topbar">
+            <h2>主页</h2>
+            <div class="home-topbar-right">
+              <span class="btn-quiet">${ic('i-plus', 'ico-12')}<span>新建长期计划</span></span>
+              ${createActionsHTML()}
+            </div>
+          </div>
+          <div class="home-grid-wrap">
+            <div class="plan-grid">
+              <!-- 1. 工作计划（三段齐全） -->
+              <article class="plan-card">
+                <h3 class="plan-card-title">工作计划</h3>
+                <div class="plan-card-plan">
+                  <p>负责音频网关固件与低延迟传输链路，年底前把端到端延迟压进 18ms</p>
+                  <p>每周三下午固定留半天做代码审阅与新人带教，排期不塞满到 100%</p>
+                </div>
+                <div class="plan-card-doing">
+                  <div class="plan-card-subhead">正在做</div>
+                  <div class="doing-line"><span class="task-box"></span><span class="txt">完成双麦降噪版板级功耗复测并冻结 v2.4 发布分支</span></div>
+                  <div class="doing-line"><span class="task-box"></span><span class="txt">整理四季度三次线上音频断流故障的根因复盘清单</span></div>
+                </div>
+                <div class="plan-card-records">
+                  <div class="plan-card-subhead">记录</div>
+                  <div class="record-line"><span class="record-date">2026-12-11</span><span class="record-snippet">双麦固件连续压测 48 小时零死机，下周二交付产线试产。</span></div>
+                  <div class="record-line"><span class="record-date">2026-11-26</span><span class="record-snippet">和硬件组定死协议变更先跑回放测试，不再口头改寄存器定义。</span></div>
+                </div>
+              </article>
+
+              <!-- 2. 健康与家庭（只有 # 标题，尚未填写内容） -->
+              <article class="plan-card">
+                <h3 class="plan-card-title">健康与家庭</h3>
+                <p class="plan-card-empty-hint">尚未填写内容，点击开始写</p>
+              </article>
+
+              <!-- 3. 人生计划（自由格式无小节、没有任何记录：显示开头 4 行） -->
+              <article class="plan-card">
+                <h3 class="plan-card-title">人生计划</h3>
+                <div class="plan-card-plan">
+                  <p>家庭现金储备始终维持在 18 个月日常开销以上，不加杠杆买期房</p>
+                  <p>每年五月带父母做一次全面体检，国庆留出五天整块时间陪家人短途出游</p>
+                  <p>工作日 23:45 前熄灯，每周三次 5 公里慢跑，把体脂率稳在 18% 左右</p>
+                  <p>买超过两千块的大件前先搁置两周，确认每周至少用三次再下单</p>
+                </div>
+              </article>
+
+              <!-- 4. 商业计划（三段齐全，与画面 2/3/4/5/6/8 逐字对应） -->
+              <article class="plan-card">
+                <h3 class="plan-card-title">商业计划</h3>
+                <div class="plan-card-plan">
+                  <p>聚焦单人可维护的桌面截图归档工具「拾图」，首年目标 600 位年付用户（约 5.5 万元）。</p>
+                  <p>四季度起停接定制外包，只留老客户每季度半天巡检，每周保住 25 小时整块研发时间。</p>
+                </div>
+                <div class="plan-card-doing">
+                  <div class="plan-card-subhead">正在做</div>
+                  <div class="doing-line"><span class="task-box"></span><span class="txt">下周三上线微信与支付宝收款页，向 38 位内测老用户开放 68 元早鸟通道</span></div>
+                  <div class="doing-line"><span class="task-box"></span><span class="txt">修完 Windows 双屏 150% 缩放截图偏移问题，发 v0.9.4 候选包</span></div>
+                </div>
+                <div class="plan-card-records">
+                  <div class="plan-card-subhead">记录</div>
+                  <div class="record-line"><span class="record-date">2026-12-13</span><span class="record-snippet">正式版定在年付 98 元、取消月付档，给首批内测老用户留 68 元早鸟价，下周三发收款页。</span></div>
+                  <div class="record-line"><span class="record-date">2026-12-03</span><span class="record-snippet">内测满 38 人后关闭公开报名，先把高分屏截图模糊修完再放量。</span></div>
+                </div>
+              </article>
+
+              <!-- 5. 职业计划（计划 2 行 + 正在做 1 件未勾项 + 记录 2 条） -->
+              <article class="plan-card">
+                <h3 class="plan-card-title">职业计划</h3>
+                <div class="plan-card-plan">
+                  <p>三年内深耕端侧音视频系统工程，保持一线动手写核心模块的能力</p>
+                  <p>每年对外沉淀两篇完整的性能调优长文，不追短期热点框架</p>
+                </div>
+                <div class="plan-card-doing">
+                  <div class="plan-card-subhead">正在做</div>
+                  <div class="doing-line"><span class="task-box"></span><span class="txt">补齐 Rust 跨平台音频采集层环形缓冲实现与基准测试</span></div>
+                </div>
+                <div class="plan-card-records">
+                  <div class="plan-card-subhead">记录</div>
+                  <div class="record-line"><span class="record-date">2026-12-06</span><span class="record-snippet">婉拒纯协调岗猎头邀约，现阶段脱离代码管十个人只会把技术底子耗空。</span></div>
+                  <div class="record-line"><span class="record-date">2026-10-19</span><span class="record-snippet">退掉三个低质技术群，业余学习精力只留给音频信号处理一门课。</span></div>
+                </div>
+              </article>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    /* ====== 商业计划完整正文（无右侧重复目录栏，正文阅读列 max-width: 760px，行首日期蓝色可点） ====== */
+    const BUSINESS_RECORDS = [
+      ['2026-09-06', '盘点上半年账目，存款够撑 11 个月日常开销，决定留出整块时间试一次自有产品。'],
+      ['2026-09-16', '推掉城南教培机构的 4.5 万定制外包单；四季度不再接新外包，全力做桌面截图整理工具。'],
+      ['2026-09-27', '老客户维护合同改成每季度半天巡检，每月保底进账 2500 元且不再占工作日整块精力。'],
+      ['2026-10-08', '工具定名「拾图」并注册域名，服务器与证书全年固定成本压在 260 元以内。'],
+      ['2026-10-12', '第一版原型自己连续用满一周，找旧报错截图从翻五分钟降到按关键词两秒出结果。'],
+      ['2026-10-19', '明确只做本地截图归档与文字检索，不碰团队云空间与多人批注，守住单人维护边界。'],
+      ['2026-10-28', 'OCR 识别改调 macOS Vision 与 Windows 原生接口，安装包缩到 14MB 且服务端零算力成本。'],
+      ['2026-11-05', '发出首篇演示帖两天收到 26 份内测申请，优先挑每天高频截屏的研发和产品经理入群。'],
+      ['2026-11-14', '砍掉跨设备云同步，改用导出加密备份包方案，避开早期对象存储账单与隐私合规风险。'],
+      ['2026-11-21', '收款选个体户直连微信与支付宝，暂不上海外渠道，省掉初期合规开销。'],
+      ['2026-12-03', '内测满 38 人后关闭公开报名，先把高分屏截图模糊修完再放量。'],
+      ['2026-12-13', '正式版定在年付 98 元、取消月付档，给首批内测老用户留 68 元早鸟价，下周三发收款页。'],
+    ];
+
+    function planDetailHTML(opts = {}) {
+      const hoverSep16 = Boolean(opts.hoverSep16);
+      const aiActive = Boolean(opts.aiActive);
+      const fullRecordsBullets = BUSINESS_RECORDS.map(([date, text]) => {
+        const hovered = hoverSep16 && date === '2026-09-16';
+        return `<li class="bullet"><span class="md-record-date ${hovered ? 'hovered' : ''}">${date}${hovered ? `<svg class="hover-pointer" aria-hidden="true"><use href="#i-pointer"></use></svg>` : ''}</span> ${text}</li>`;
+      }).join('');
+
+      return `
+        <div class="home-page">
+          <div class="plan-detail-topbar">
+            <div class="plan-detail-nav">
+              <span class="back-home-btn">${ic('i-chev-left', 'ico-12')}<span>主页</span></span>
+              <span class="plan-nav-sep"></span>
+              <div class="plan-switcher">
+                <span class="plan-switch-tab">工作计划</span>
+                <span class="plan-switch-tab">健康与家庭</span>
+                <span class="plan-switch-tab">人生计划</span>
+                <span class="plan-switch-tab active">商业计划</span>
+                <span class="plan-switch-tab">职业计划</span>
+              </div>
+            </div>
+            <div class="plan-detail-actions">
+              <span class="btn-weak ${aiActive ? 'active' : ''}">让 AI 调整</span>
+              <span class="btn-weak">重命名</span>
+              <span class="btn-weak">删除</span>
+              ${createActionsHTML()}
+            </div>
+          </div>
+
+          <div class="editor-toolbar slim">
+            <div class="tb-fmt-group">
+              <span class="tb-fmt-btn">正文 ▾</span>
+              <span class="tb-fmt-btn"><b>B</b></span>
+              <span class="tb-fmt-btn"><i>I</i></span>
+              <span class="tb-fmt-btn">• 列表</span>
+              <span class="tb-fmt-btn">☐ 待办</span>
+              <span class="tb-fmt-btn">链接</span>
+              <span class="tb-fmt-btn">图片</span>
+              <span class="tb-fmt-btn">表格</span>
+            </div>
+            <div class="tb-trailing">
+              <span class="tb-saved">${ic('i-check', 'ico-12')} 已保存</span>
+              <span>大纲</span>
+            </div>
+          </div>
+
+          <div class="doc-scroll">
+            <div class="doc-prose">
+              <h1>商业计划</h1>
+              <h2>计划</h2>
+              <ul>
+                <li class="bullet">聚焦单人可维护的桌面截图归档工具「拾图」，首年目标 600 位年付用户（约 5.5 万元）。</li>
+                <li class="bullet">四季度起停接定制外包，只留老客户每季度半天巡检，每周保住 25 小时整块研发时间。</li>
+                <li class="bullet">坚持本地存储加系统原生 OCR 架构，每月服务器、域名与证书固定开销压在 300 元以内。</li>
+              </ul>
+              <h2>正在做的事</h2>
+              <ul>
+                <li class="task"><span class="task-box"></span><span>下周三上线微信与支付宝收款页，向 38 位内测老用户开放 68 元早鸟通道</span></li>
+                <li class="task"><span class="task-box"></span><span>修完 Windows 双屏 150% 缩放截图偏移问题，发 v0.9.4 候选包</span></li>
+                <li class="task"><span class="task-box done">${ic('i-check', 'ico-12')}</span><span>完成首批 38 位内测用户两周留存统计与定价问卷回访</span></li>
+              </ul>
+              <h2>记录</h2>
+              <ul class="records-full">
+                ${fullRecordsBullets}
+              </ul>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    /* ====== 今天页日记（2026-12-13 周日，画面 3 / 4 / 5 共用） ====== */
+    function todayDiaryHTML(overlayMode) {
+      let overlay = '';
+      if (overlayMode === 'menu') {
+        overlay = `
+          <div class="floating-context-menu" style="left: 316px; top: 552px;" role="menu">
+            <div class="cm-item"><span>剪切</span></div>
+            <div class="cm-item"><span>复制</span></div>
+            <div class="cm-item"><span>粘贴</span></div>
+            <div class="cm-item"><span>全选</span></div>
+            <div class="cm-sep"></div>
+            <div class="cm-item"><span>添加到会话</span><kbd>⌘L</kbd></div>
+            <div class="cm-item selected"><span>记到主页…</span></div>
+          </div>
+        `;
+      } else if (overlayMode === 'picker') {
+        overlay = `
+          <div class="floating-plan-picker" style="left: 316px; top: 552px;" role="listbox">
+            <div class="picker-head">
+              <span>记到哪份长期计划</span>
+              <span>↑↓ · ↵</span>
+            </div>
+            <div class="picker-item"><span>工作计划</span></div>
+            <div class="picker-item"><span>健康与家庭</span></div>
+            <div class="picker-item"><span>人生计划</span></div>
+            <div class="picker-item active"><span>商业计划</span><small>↵</small></div>
+            <div class="picker-item"><span>职业计划</span></div>
+            <div class="cm-sep"></div>
+            <div class="picker-item"><span>＋ 新建长期计划</span></div>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="home-page">
+          <div class="editor-toolbar">
+            <span class="diary-file-label">1213_周日.md</span>
+            <div class="tb-fmt-group">
+              <span class="tb-fmt-btn">正文 ▾</span>
+              <span class="tb-fmt-btn"><b>B</b></span>
+              <span class="tb-fmt-btn"><i>I</i></span>
+              <span class="tb-fmt-btn">• 列表</span>
+              <span class="tb-fmt-btn">☐ 待办</span>
+              <span class="tb-fmt-btn">链接</span>
+              <span class="tb-fmt-btn">图片</span>
+              <span class="tb-fmt-btn">表格</span>
+            </div>
+            <div class="tb-trailing">
+              <span class="tb-saved">${ic('i-check', 'ico-12')} 已保存</span>
+              <span>大纲</span>
+              <span>01:00 自动起草</span>
+              ${createActionsHTML()}
+            </div>
+          </div>
+          <div class="doc-scroll">
+            <div class="doc-prose diary-doc">
+              <h1>2026-12-13 周日</h1>
+              <p class="diary-meta-line">今日体重：67.8 kg &nbsp;·&nbsp; 昨日睡眠：7.2 小时（00:10–07:25） &nbsp;·&nbsp; 昨日花销：58 元（买菜与挂耳咖啡）</p>
+
+              <h2>昨日总结</h2>
+              <p>把 Windows 双屏 150% 缩放截图偏移的复现条件抓到了，打包发给群里三位双屏用户验证；睡前整理完 38 份内测回访问卷。</p>
+
+              <h2>今日待做</h2>
+              <ul>
+                <li class="task"><span class="task-box done">${ic('i-check', 'ico-12')}</span><span>统计首批 38 位内测用户的两周留存率与付费意愿分布</span></li>
+                <li class="task"><span class="task-box done">${ic('i-check', 'ico-12')}</span><span>敲定「拾图」正式版定价与内测老用户早鸟价</span></li>
+                <li class="task"><span class="task-box"></span><span>写好收款页常见问答与激活码发信模板</span></li>
+              </ul>
+
+              <h2>强调事项</h2>
+              <p>下周三发收款页前不再塞任何新功能，只修影响激活与截图落盘的阻塞问题。</p>
+
+              <h2>今日打卡</h2>
+              <p>【10:15】跑完留存统计：38 位内测用户里有 24 人每周打开 5 天以上，重度用户每天检索十几次；但问卷里 17 人明确提到对小工具“按月自动扣费”有抵触，更接受按年付一次买个省心。</p>
+              <p>【16:30】重新核了一遍成本：OCR 全部走系统原生接口后服务端几乎零算力成本，全年域名加证书不到 260 元，年付定在百元内毛利依然很稳，不用靠高单价筛掉早期种子用户。</p>
+              <p>【22:40】晚饭后把定价彻底拍板了：<span class="text-selected">正式版定在年付 98 元、取消月付档，给首批内测老用户留 68 元早鸟价，下周三发收款页。</span></p>
+            </div>
+          </div>
+          ${overlay}
+        </div>
+      `;
+    }
+
+    /* ====== 画面 6：三个月前 2026-09-16 周三 的日记原文 ====== */
+    function sepDiaryHTML() {
+      return `
+        <div class="home-page">
+          <div class="editor-toolbar">
+            <span class="diary-day-nav">
+              <span class="diary-nav-step">‹ 9/15</span>
+              <span class="diary-file-label">0916_周三.md</span>
+              <span class="diary-nav-step">9/18 ›</span>
+            </span>
+            <div class="tb-fmt-group">
+              <span class="tb-fmt-btn">正文 ▾</span>
+              <span class="tb-fmt-btn"><b>B</b></span>
+              <span class="tb-fmt-btn"><i>I</i></span>
+              <span class="tb-fmt-btn">• 列表</span>
+              <span class="tb-fmt-btn">☐ 待办</span>
+              <span class="tb-fmt-btn">链接</span>
+              <span class="tb-fmt-btn">图片</span>
+              <span class="tb-fmt-btn">表格</span>
+            </div>
+            <div class="tb-trailing">
+              <span class="tb-saved">${ic('i-check', 'ico-12')} 已保存</span>
+              <span>大纲</span>
+              ${createActionsHTML()}
+            </div>
+          </div>
+          <div class="doc-scroll">
+            <div class="doc-prose diary-doc">
+              <h1>2026-09-16 周三</h1>
+              <p class="diary-meta-line">今日体重：68.4 kg &nbsp;·&nbsp; 昨日睡眠：6.5 小时（23:50–06:20） &nbsp;·&nbsp; 昨日花销：46 元（午饭 22，地铁与美式 24）</p>
+
+              <h2>昨日总结</h2>
+              <p>下午又被上个定制项目的甲方拉进群临时改报表导出格式，来回核对字段折腾四个半小时，自己想做的桌面截图工具一行代码没写。</p>
+
+              <h2>今日待做</h2>
+              <ul>
+                <li class="task"><span class="task-box done">${ic('i-check', 'ico-12')}</span><span>拉出前八个月两单外包的实际工时与净到手收入，算清真实时薪</span></li>
+                <li class="task"><span class="task-box done">${ic('i-check', 'ico-12')}</span><span>给城南教培刘总回电话，明确婉拒二期题库定制单</span></li>
+                <li class="task"><span class="task-box done">${ic('i-check', 'ico-12')}</span><span>初始化桌面截图工具本地仓库，跑通全局快捷键截屏落盘</span></li>
+              </ul>
+
+              <h2>强调事项</h2>
+              <p>不要因为眼前四五万的确定进账，再把今年最后三个月的整块研发时间卖碎了。</p>
+
+              <h2>今日打卡</h2>
+              <p>【11:20】上午把账彻底算透了：前两单定制外包看着进账 7.2 万，但前后拉扯 14 周、开会和需求返工占掉近四成时间，折算真实时薪不到 130 元，写完代码全归甲方、一点复利都没有。按现在每月 6800 元生活开销算，手头存款还能踏实撑 11 个月，再不切出来永远起不了头。</p>
+              <p>【15:10】给刘总打完电话说明情况，把需求文档礼貌退回了。推掉城南教培机构的 4.5 万定制外包单；四季度不再接新外包，全力做桌面截图整理工具。</p>
+              <p>【21:45】晚上一口气把 macOS 截图目录监听和 SQLite 全文索引跑通了，好久没有这种整晚不被消息打断的推进感。</p>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    /* ====== 画面 7：首次打开主页的空状态 ====== */
+    function emptyHomeHTML() {
+      return `
+        <div class="home-page">
+          <div class="home-topbar">
+            <h2>主页</h2>
+            <div class="home-topbar-right">
+              ${createActionsHTML()}
+            </div>
+          </div>
+          <div class="home-empty-wrap">
+            <h3 class="home-empty-title">还没有长期计划</h3>
+            <p class="home-empty-desc">把工作计划、人生计划、职业计划、商业计划等长期计划，以及关键思考决断和重要进展留在这里。</p>
+            <p class="home-empty-note">每份长期计划保存为一份独立的 Markdown 文件；点击新建前不会在磁盘生成任何文件。</p>
+            <div class="home-empty-form">
+              <input class="home-input" type="text" readonly value="" placeholder="输入名称，如：工作计划、人生计划、职业计划、商业计划" />
+              <span class="btn-quiet">${ic('i-plus', 'ico-12')}<span>新建长期计划</span></span>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    const DEC_CAL = { month: '2026-12', hasDays: [1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13], count: 12, selectedDay: 0 };
+    const SEP_CAL = { month: '2026-09', hasDays: [1, 2, 4, 6, 7, 9, 10, 12, 13, 15, 16, 18, 19, 20, 22, 24, 25, 27, 28, 29, 30], count: 21, selectedDay: 16 };
+    const EMPTY_CAL = { month: '2026-12', hasDays: [13], count: 1, selectedDay: 0 };
+
+    const SHOTS = [
+      {
+        id: 's1',
+        title: '1. 主页总览',
+        desc: '点击左栏「主页」：5 份长期计划按名称排序双列展示，卡片按「计划（前 2 行）/ 正在做（前 2 件未勾项）/ 记录（最近 2 条）」分段呈现；「健康与家庭」仅标题显示填写提示，「人生计划」自由格式无记录仅显示前 4 行。',
+        theme: 'dark',
+        nav: '主页',
+        cal: DEC_CAL,
+        main: overviewMainHTML(),
+        agent: false,
+        toast: '',
+      },
+      {
+        id: 's2',
+        title: '2. 打开一份长期计划（商业计划）',
+        desc: '在主页点击「商业计划」卡片：页内单栏（正文限宽 760px）展示完整的计划、正在做的事、记录三节；记录行开头的日期本身为蓝色可点击样式，鼠标悬停在「2026-09-16」上出现下划线，点日期后面的文字仍正常编辑。',
+        theme: 'dark',
+        nav: '主页',
+        cal: DEC_CAL,
+        main: planDetailHTML({ hoverSep16: true }),
+        agent: false,
+        toast: '',
+      },
+      {
+        id: 's3',
+        title: '3. 在今天的日记里选中一段并右键',
+        desc: '在「今天」页（2026-12-13 周日）写完定价拍板结论后拖选该句并点右键：弹出编辑器统一右键菜单，光标高亮「记到主页…」。',
+        theme: 'dark',
+        nav: '今天',
+        cal: DEC_CAL,
+        main: todayDiaryHTML('menu'),
+        agent: false,
+        toast: '',
+      },
+      {
+        id: 's4',
+        title: '4. 选择记到哪份长期计划',
+        desc: '点击「记到主页…」后：紧贴选区弹出小框（按名称同序排列），键盘上下键选定「商业计划」，底部提供「＋ 新建长期计划」。',
+        theme: 'dark',
+        nav: '今天',
+        cal: DEC_CAL,
+        main: todayDiaryHTML('picker'),
+        agent: false,
+        toast: '',
+      },
+      {
+        id: 's5',
+        title: '5. 记完之后（不打断写日记）',
+        desc: '按回车确认记入「商业计划」：仍留在「今天」页且原选区与日记正文不动，底部状态栏中央显示绿色轻提示「已记到「商业计划」」，该句已追加到商业计划「记录」节最后。',
+        theme: 'dark',
+        nav: '今天',
+        cal: DEC_CAL,
+        main: todayDiaryHTML('none'),
+        agent: false,
+        toast: '已记到「商业计划」',
+      },
+      {
+        id: 's6',
+        title: '6. 三个月后点正文里的日期回看日记',
+        desc: '在画面 2 正文「记录」中点击三个月前的蓝色日期「2026-09-16」：自动切到左栏「日记」页打开 0916_周三.md 原文（可见当时核算外包时薪与存款跑道的完整上下文），左下月历同步选中 2026 年 9 月 16 日。',
+        theme: 'dark',
+        nav: '日记',
+        cal: SEP_CAL,
+        main: sepDiaryHTML(),
+        agent: false,
+        toast: '',
+      },
+      {
+        id: 's7',
+        title: '7. 第一次打开主页的空状态',
+        desc: '首次点击左栏「主页」（长期目录下尚无文件）：不画空卡片墙，仅显示一句定位说明与新建输入框，确认新建前不在磁盘生成任何文件。',
+        theme: 'dark',
+        nav: '主页',
+        cal: EMPTY_CAL,
+        main: emptyHomeHTML(),
+        agent: false,
+        toast: '',
+      },
+      {
+        id: 's8',
+        title: '8. 点击「让 AI 调整」打开右侧会话面板',
+        desc: '在「商业计划」顶栏点击「让 AI 调整」（顶栏最右保留 5 个新建与历史按钮）：右侧会话面板展开并聚焦输入框，自动预填「调整计划 计划/长期/商业计划.md：」，用户正接着输入调整要求、尚未发送。',
+        theme: 'dark',
+        nav: '主页',
+        cal: DEC_CAL,
+        main: planDetailHTML({ aiActive: true }),
+        agent: true,
+        toast: '',
+      },
+      {
+        id: 's9',
+        title: '9. 主页总览（浅色主题）',
+        desc: '切换到 Studio 浅色主题后的画面 1：沿用 main.css 浅色变量，清晰呈现计划、正在做、记录三段层次。',
+        theme: 'light',
+        nav: '主页',
+        cal: DEC_CAL,
+        main: overviewMainHTML(),
+        agent: false,
+        toast: '',
+      },
+    ];
+
+    const stack = document.querySelector('.page-stack');
+    stack.innerHTML = SHOTS.map((s) => `
+      <section id="${s.id}" class="shot-block">
+        <div class="shot-caption">
+          <strong>${s.title}</strong>
+          <span>${s.desc}</span>
+        </div>
+        <div class="win" ${s.theme === 'light' ? 'data-theme="light"' : ''}>
+          ${topbarHTML(s.agent)}
+          <div class="win-body">
+            ${sidebarHTML(s.nav, s.cal)}
+            <main class="workbench-main">
+              ${s.main}
+            </main>
+            ${s.agent ? agentPanelHTML() : ''}
+          </div>
+          ${statusbarHTML(s.toast)}
+        </div>
+      </section>
+    `).join('');
+  </script>
+</body>
+</html>

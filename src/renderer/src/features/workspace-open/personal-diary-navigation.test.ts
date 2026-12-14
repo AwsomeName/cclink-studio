@@ -1,0 +1,127 @@
+// @vitest-environment jsdom
+import { act, createElement } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { localWorkspaceRef } from '@shared/workspace-ref'
+import { ActivityBar } from '../../components/activity-bar/ActivityBar'
+import { useTabStore } from '../../stores/tab-store'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+import { useFixedSpacesStore } from './fixed-spaces-store'
+import { diaryPages, useDiaryNavigation } from './personal-diary-navigation'
+
+describe('personal-diary-navigation & ActivityBar diary order', () => {
+  let container: HTMLDivElement | null = null
+  let root: Root | null = null
+
+  beforeEach(() => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    ;(window as unknown as { cclinkStudio: unknown }).cclinkStudio = {
+      ownerPreferences: {
+        get: async () => null,
+      },
+      workTask: {
+        list: async () => ({ success: false as const, error: 'not-configured' }),
+        onChanged: () => () => undefined,
+      },
+      scheduledTasks: {
+        inspect: async () => ({ tasks: [] }),
+        onChanged: () => () => undefined,
+      },
+    }
+
+    useTabStore.setState(useTabStore.getInitialState(), true)
+    useWorkspaceStore.setState(useWorkspaceStore.getInitialState(), true)
+    useFixedSpacesStore.setState(useFixedSpacesStore.getInitialState(), true)
+    useDiaryNavigation.setState({ page: '今天', openPlanByWorkspace: {} })
+
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+  })
+
+  afterEach(async () => {
+    if (root) {
+      await act(async () => {
+        root?.unmount()
+      })
+      root = null
+    }
+    container?.remove()
+    container = null
+  })
+
+  it('orders 今天 → 主页 → 日记 and defaults to 今天', () => {
+    expect(diaryPages.slice(0, 3)).toEqual(['今天', '主页', '日记'])
+    expect(useDiaryNavigation.getState().page).toBe('今天')
+  })
+
+  it('isolates currently open long-term plan by workspace in memory', () => {
+    useDiaryNavigation.getState().setOpenPlan('/space-a', '/space-a/计划/长期/商业计划.md')
+    expect(useDiaryNavigation.getState().openPlanByWorkspace['/space-a'] ?? null).toBe(
+      '/space-a/计划/长期/商业计划.md',
+    )
+    expect(useDiaryNavigation.getState().openPlanByWorkspace['/space-b'] ?? null).toBeNull()
+
+    useDiaryNavigation.getState().setOpenPlan('/space-b', '/space-b/计划/长期/工作计划.md')
+    expect(useDiaryNavigation.getState().openPlanByWorkspace['/space-a'] ?? null).toBe(
+      '/space-a/计划/长期/商业计划.md',
+    )
+    expect(useDiaryNavigation.getState().openPlanByWorkspace['/space-b'] ?? null).toBe(
+      '/space-b/计划/长期/工作计划.md',
+    )
+
+    useDiaryNavigation.getState().setOpenPlan('/space-a', null)
+    expect(useDiaryNavigation.getState().openPlanByWorkspace['/space-a'] ?? null).toBeNull()
+    expect(useDiaryNavigation.getState().openPlanByWorkspace['/space-b'] ?? null).toBe(
+      '/space-b/计划/长期/工作计划.md',
+    )
+  })
+
+  it('renders 今天 → 主页 → 日记 in ActivityBar for both My Space and non-personal diary workspaces', async () => {
+    // 1. Fixed My Space
+    useFixedSpacesStore.setState({
+      spaces: {
+        personal: {
+          workspacePath: '/my-space',
+          projectId: 'p-1',
+        },
+        company: null,
+      } as never,
+    })
+    useWorkspaceStore.setState({
+      activeWorkspaceRef: localWorkspaceRef('/my-space'),
+      settingsSnapshot: {
+        workspacePath: '/my-space',
+        revision: 'rev-1',
+        status: 'saved',
+        settings: { version: 1, name: '我的空间', type: 'diary' },
+      },
+    })
+
+    await act(async () => {
+      root!.render(createElement(ActivityBar))
+    })
+
+    const getFeatureLabels = (): string[] => {
+      const buttons = container!.querySelectorAll('[role="group"][aria-label="项目功能"] button')
+      return Array.from(buttons, (btn) => (btn.textContent ?? '').trim())
+    }
+
+    expect(getFeatureLabels().slice(0, 3)).toEqual(['今天', '主页', '日记'])
+
+    // 2. Another independent diary workspace (not fixed My Space)
+    await act(async () => {
+      useWorkspaceStore.setState({
+        activeWorkspaceRef: localWorkspaceRef('/other-diary-project'),
+        settingsSnapshot: {
+          workspacePath: '/other-diary-project',
+          revision: 'rev-1',
+          status: 'saved',
+          settings: { version: 1, name: '研究日记', type: 'diary' },
+        },
+      })
+    })
+
+    expect(getFeatureLabels().slice(0, 3)).toEqual(['今天', '主页', '日记'])
+  })
+})
