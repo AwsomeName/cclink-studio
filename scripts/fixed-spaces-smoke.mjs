@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { sidebarEntry } from './sidebar-entry-lib.mjs'
 // Real Electron UI and IPC. Every profile, workspace and write stays in an isolated test home.
 // Build first; CCLINK_FIXED_SPACES_BUILD_ROOT can select an isolated electron-vite outDir.
 import assert from 'node:assert/strict'
@@ -448,11 +449,11 @@ try {
             selected: document.querySelectorAll('.fixed-space-entries [aria-current="page"]')
               .length,
           })),
-        (value) => value.width === width && value.sidebar < 1,
+        (value) => value.width === width && value.sidebar > 0,
         'Layout did not settle',
       )
       assert(geometry.scroll <= width)
-      assert.equal(geometry.nav, 140)
+      assert.equal(geometry.nav, geometry.sidebar)
       assert.equal(geometry.selected, 1)
       assert(geometry.fixed.every((item) => item.left >= 0 && item.right <= width))
       layoutResults.push({ theme, ...geometry })
@@ -462,16 +463,18 @@ try {
   await page.screenshot({ path: join(root, 'company-900-light.png'), scale: 'css' })
   await page.getByRole('button', { name: '收起项目导览', exact: true }).click()
   await until(
-    () => page.locator('.activity-bar').evaluate((e) => e.getBoundingClientRect().width),
-    (value) => value === 48,
+    () => page.locator('#workspace-sidebar').evaluate((e) => e.getBoundingClientRect().width),
+    (value) => value === 0,
     'Collapsed nav',
   )
   await page.getByRole('button', { name: '展开项目导览', exact: true }).click()
-  await page.locator('.activity-more summary').click()
-  for (const name of ['视频创作', '硬件生产', 'CCLink 远程'])
-    assert(await page.getByRole('button', { name, exact: true }).isVisible())
-  await page.locator('.activity-more summary').click()
-  pass('公司页内导航、六种窗口/主题组合、140/48px收放及更多工具可达')
+  for (const name of ['视频创作', '硬件生产', '浏览器'])
+    assert(await (await sidebarEntry(page, name)).isVisible())
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: '新建或打开项目', exact: true }).click()
+  assert(await page.getByRole('button', { name: /CCLink 远程/ }).isVisible())
+  await page.getByRole('button', { name: '关闭打开工作空间' }).click()
+  pass('公司页内导航、窗口/主题组合、收放及工具可达')
   await app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()[0].setContentSize(1440, 960),
   )

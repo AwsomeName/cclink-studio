@@ -166,7 +166,7 @@ function isTextEditingElement(target: EventTarget | null): boolean {
   )
 }
 
-export function FileTree(): React.ReactElement {
+export function FileTree({ children }: { children?: React.ReactNode }): React.ReactElement {
   const tree = useFsStore((s) => s.tree)
   const workspacePath = useFsStore((s) => s.workspacePath)
   const loading = useFsStore((s) => s.loading)
@@ -369,39 +369,50 @@ export function FileTree(): React.ReactElement {
   )
 
   if (loading) {
-    return <div className="file-tree-loading">加载中...</div>
+    return (
+      <>
+        {children}
+        <div className="file-tree-loading">加载中...</div>
+      </>
+    )
   }
 
   if (error) {
     return (
-      <div className="file-tree-empty">
-        <div className="file-tree-empty-title">无法打开工作空间</div>
-        <div className="file-tree-empty-hint">{error}</div>
-        <button
-          className="file-tree-empty-btn"
-          onClick={showWorkspaceOpen}
-          disabled={loading || picking}
-        >
-          重新选择工作空间
-        </button>
-      </div>
+      <>
+        {children}
+        <div className="file-tree-empty">
+          <div className="file-tree-empty-title">无法打开工作空间</div>
+          <div className="file-tree-empty-hint">{error}</div>
+          <button
+            className="file-tree-empty-btn"
+            onClick={showWorkspaceOpen}
+            disabled={loading || picking}
+          >
+            重新选择工作空间
+          </button>
+        </div>
+      </>
     )
   }
 
   if (!workspacePath) {
     return (
-      <div className="file-tree-empty">
-        <IconFolder size={28} />
-        <div className="file-tree-empty-title">尚未打开工作空间</div>
-        <div className="file-tree-empty-hint">打开本地文件夹或 CCLink 远程目录</div>
-        <button
-          className="file-tree-empty-btn"
-          onClick={showWorkspaceOpen}
-          disabled={loading || picking}
-        >
-          打开工作空间
-        </button>
-      </div>
+      <>
+        {children}
+        <div className="file-tree-empty">
+          <IconFolder size={28} />
+          <div className="file-tree-empty-title">尚未打开工作空间</div>
+          <div className="file-tree-empty-hint">打开本地文件夹或 CCLink 远程目录</div>
+          <button
+            className="file-tree-empty-btn"
+            onClick={showWorkspaceOpen}
+            disabled={loading || picking}
+          >
+            打开工作空间
+          </button>
+        </div>
+      </>
     )
   }
 
@@ -450,6 +461,7 @@ export function FileTree(): React.ReactElement {
           <IconPlus size={9} className="file-tree-toolbar-plus" />
         </button>
       </div>
+      {children}
       {operationError && (
         <button
           type="button"

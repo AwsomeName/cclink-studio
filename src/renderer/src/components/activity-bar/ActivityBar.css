@@ -1,1 +1,175 @@
-/* Activity Bar 局部样式已包含在 main.css 中 */
+.activity-bar {
+  container-type: inline-size;
+  min-height: 0;
+  overflow: auto;
+  flex: 0 1 auto;
+  padding: 4px;
+  background: var(--bg-sidebar);
+}
+.activity-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+.activity-grid.diary-grid {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.activity-grid.company-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.activity-grid .activity-bar-icon {
+  width: 100%;
+  height: 43px;
+  padding: 2px;
+  gap: 1px;
+  flex-direction: column;
+  justify-content: center;
+  line-height: 13px;
+  font-size: 11px;
+  text-align: center;
+}
+.activity-grid .activity-bar-label {
+  color: inherit;
+  font: inherit;
+  white-space: normal;
+}
+.activity-grid .activity-bar-badge {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+.activity-mode.activity-bar-icon {
+  width: 100%;
+  border-top: 1px solid var(--border-color);
+}
+.activity-mode-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.activity-caret {
+  display: inline-flex;
+  align-items: center;
+  margin-left: auto;
+}
+.mode-count {
+  font-size: 11px;
+}
+.mode-count.waiting {
+  color: var(--status-warning, var(--text-accent));
+}
+.activity-popup {
+  min-width: 170px;
+  overflow: auto;
+  background: var(--bg-sidebar);
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  padding: 4px;
+  box-shadow: var(--shadow-elevated);
+}
+.activity-popup .activity-bar-icon {
+  width: 100%;
+}
+.activity-panel {
+  position: relative;
+  container-type: inline-size;
+  --panel-close-space: 30px;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 110px;
+  overflow: hidden;
+}
+.activity-panel > .sidebar {
+  width: 100% !important;
+  min-width: 0 !important;
+  min-height: 0;
+  flex: 1;
+}
+/* Only the primary header reserves the trailing corner. Library and list headers
+   further down retain their full width. */
+.activity-panel
+  :is(
+    .sidebar > .sidebar-header,
+    .work-task-sidebar > .sidebar-header,
+    .project-panel-header,
+    .file-tree-toolbar,
+    .remote-tree-toolbar
+  ) {
+  padding-inline-end: var(--panel-close-space);
+}
+.activity-panel :is(.file-tree-toolbar, .remote-tree-toolbar) {
+  top: 0;
+  min-height: 30px;
+}
+.activity-panel-close {
+  position: absolute;
+  inset: 8px 4px auto auto;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  color: var(--text-secondary);
+  background: var(--bg-sidebar);
+  border: 0;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.activity-panel-close:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+/* Loading, error and unfiled file views have no toolbar. Keep their content
+   clear of the same pinned control until the toolbar appears. */
+.activity-panel:not(
+    :has(.sidebar-header, .project-panel-header, .file-tree-toolbar, .remote-tree-toolbar)
+  )
+  > .sidebar {
+  padding-block-start: var(--panel-close-space);
+}
+.activity-calendar summary {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  font-size: 12px;
+  padding: 4px;
+  list-style: none;
+}
+.activity-calendar summary::-webkit-details-marker {
+  display: none;
+}
+
+.activity-calendar[open] .calendar-collapsed,
+.activity-calendar:not([open]) .calendar-expanded {
+  display: none;
+}
+@container (max-width: 218px) {
+  .activity-grid,
+  .activity-grid.diary-grid,
+  .activity-grid.company-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 210px) {
+  .activity-mode.activity-bar-icon {
+    padding-inline: 4px;
+    gap: 3px;
+  }
+  .activity-panel .work-task-sidebar > .sidebar-header {
+    gap: 2px;
+    padding-inline-start: 4px;
+  }
+  .activity-panel .work-task-section-hint {
+    display: none;
+  }
+  .activity-panel .work-task-sidebar .sidebar-header-title {
+    flex: 1;
+    min-width: 0;
+  }
+  .activity-panel .remote-tree-toolbar {
+    gap: 2px;
+  }
+}

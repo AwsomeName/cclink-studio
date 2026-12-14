@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
 import { useAgentStore, useCommandStore, useUIStore } from '../../stores'
 import type { AgentConversationState } from '../../stores/agent-store'
@@ -85,14 +85,30 @@ function CompactSessionRow({
 
 export function ProjectSessionsDock({
   workspace,
+  hasPanel = false,
   defaultExpanded,
   revealChatLayout,
 }: {
   workspace: Exclude<WorkspaceRef, { kind: 'remote' }>
+  hasPanel?: boolean
   defaultExpanded: boolean
   revealChatLayout: () => void
 }): React.ReactElement {
-  const expanded = useUIStore((s) => s.leftSessionsExpanded) ?? defaultExpanded
+  const preferred = useUIStore((s) => s.leftSessionsExpanded) ?? defaultExpanded
+  const [short, setShort] = useState(
+    () => typeof window !== 'undefined' && window.innerHeight < 760,
+  )
+  const [manual, setManual] = useState<boolean | null>(null)
+  useEffect(() => {
+    const resize = () => setShort(window.innerHeight < 760)
+    window.addEventListener('resize', resize)
+    return () => window.removeEventListener('resize', resize)
+  }, [])
+  useEffect(() => {
+    if (!hasPanel) setManual(null)
+  }, [hasPanel])
+  const compact = short && hasPanel
+  const expanded = compact ? (manual ?? false) : preferred
   const height = useUIStore((s) => s.leftSessionsHeight)
   const [previewHeight, setPreviewHeight] = useState<number | null>(null)
   const section = useRef<HTMLElement>(null)
@@ -141,7 +157,7 @@ export function ProjectSessionsDock({
 
   return (
     <>
-      {expanded && (
+      {expanded && hasPanel && (
         <div
           className="dock-sash"
           role="separator"
@@ -155,7 +171,7 @@ export function ProjectSessionsDock({
             if (e.button !== 0 || !section.current || !section.current.parentElement) return
             e.preventDefault()
             const actual = section.current.offsetHeight
-            const upper = e.currentTarget.previousElementSibling
+            const upper = section.current.parentElement.querySelector('.activity-panel')
             drag.current = {
               y: e.clientY,
               height: actual,
@@ -199,7 +215,7 @@ export function ProjectSessionsDock({
       <section
         id="project-sessions"
         ref={section}
-        className="project-sessions-dock"
+        className={`project-sessions-dock ${expanded && !hasPanel ? 'fill' : ''}`}
         aria-label="项目会话"
         style={{
           height: expanded
@@ -213,7 +229,11 @@ export function ProjectSessionsDock({
             className="dock-heading"
             aria-expanded={expanded}
             aria-controls="project-sessions-body"
-            onClick={() => useUIStore.getState().setLeftSessionsExpanded(!expanded)}
+            onClick={() =>
+              compact
+                ? setManual(!expanded)
+                : useUIStore.getState().setLeftSessionsExpanded(!expanded)
+            }
           >
             {expanded ? <IconChevronDown size={12} /> : <IconChevronRight size={12} />}
             项目会话 <span>{current.length}</span>

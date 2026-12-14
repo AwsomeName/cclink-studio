@@ -1,6 +1,5 @@
-#workspace-sidebar:has(> .project-sessions-dock)
-  > :is(.sidebar, .activity-bar, .diary-inline-files) {
-  min-height: 110px;
+.project-sessions-dock.fill {
+  flex: 1;
 }
 .dock-sash {
   flex: 0 0 5px;
@@ -11,10 +10,11 @@
   background: var(--accent);
 }
 .project-sessions-dock {
+  margin-top: auto;
   container-type: inline-size;
   display: flex;
   flex-direction: column;
-  min-height: 0;
+  min-height: 30px;
   overflow: hidden;
   box-sizing: border-box;
   border-top: 1px solid var(--border-color);
@@ -189,5 +189,21 @@
   }
   .dock-filters button {
     padding-inline: 3px;
+  }
+}
+
+@container (max-width: 175px) {
+  .project-sessions-dock .dock-heading {
+    padding-inline: 1px;
+    gap: 2px;
+  }
+  .project-sessions-dock header {
+    gap: 1px;
+  }
+  .project-sessions-dock header button {
+    padding-inline: 1px;
+  }
+  .dock-counts {
+    gap: 1px;
   }
 }

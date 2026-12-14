@@ -200,7 +200,7 @@ try {
   const rail = page.locator('#workspace-sidebar')
   const initialWidth = (await rail.boundingBox()).width
   await rail.getByRole('button', { name: '文件', exact: true }).click()
-  assert.equal(await rail.locator('.activity-bar').count(), 0)
+  assert.equal(await rail.locator('.activity-bar').count(), 1)
   assert.equal((await rail.boundingBox()).width, initialWidth)
   for (const dir of ['000-个人计划', String(now.getFullYear()), month]) {
     const row = rail.getByRole('treeitem', { name: dir, exact: true })
@@ -467,7 +467,7 @@ try {
   await page.screenshot({ path: join(root, 'data-connections-audit.png') })
   await page.locator('.settings-nav').getByText('远程设备与主机', { exact: true }).click()
   await page.getByRole('heading', { name: '远程设备与主机', exact: true }).waitFor()
-  await page.locator('.activity-more > summary').click()
+  await page.locator('.activity-more').click()
   await page.getByRole('button', { name: '数据源', exact: true }).click()
   await page.getByRole('button', { name: '管理数据源连接 →', exact: true }).waitFor()
   assert.equal(
