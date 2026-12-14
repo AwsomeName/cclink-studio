@@ -26,8 +26,6 @@ asarUnpack:
   # replicad-opencascadejs：自由建模内核 wasm，由建模 worker 以真实路径读取
   - node_modules/replicad-opencascadejs/dist/replicad_single.wasm
 extraResources:
-  - from: out/update-helper/cclink-update-helper
-    to: update-helper/cclink-update-helper
   - from: resources/scrcpy-server.jar
     to: scrcpy-server.jar
     filter:
@@ -53,4 +51,23 @@ mac:
   entitlementsInherit: resources/entitlements.mac.plist
   extendInfo:
     NSMicrophoneUsageDescription: CCLink Studio 用麦克风做本地离线语音输入；录音只在本机内存中识别，不保存、不上传。
+  extraResources:
+    - from: out/update-helper/cclink-update-helper
+      to: update-helper/cclink-update-helper
+win:
+  icon: resources/icon.png
+  executableName: cclink-studio
+  target:
+    - target: nsis
+      arch:
+        - x64
+  # 测试包没有 Windows 签名凭证，也不生成第二套更新元数据。
+  publish: null
+nsis:
+  artifactName: cclink-studio-${version}-windows-${arch}-test-setup.${ext}
+  oneClick: false
+  perMachine: false
+  allowElevation: false
+  allowToChangeInstallationDirectory: true
+  runAfterFinish: false
 # 不使用 electron-builder 的更新 Provider；公开版本检查由 UpdateService 统一拥有。
