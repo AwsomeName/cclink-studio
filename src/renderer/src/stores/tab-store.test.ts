@@ -894,10 +894,22 @@ describe('useTabStore', () => {
       expect(types).toMatchObject({ sch: 'remote-file', pcb: 'remote-file', local: 'file-preview' })
     })
 
-    it('restores the old project settings inside the existing home tab', () => {
+    it('keeps settings independent and clears legacy settings on the pinned home', () => {
       useTabStore.getState().hydrateFromWorkspaceState({
         tabs: [
-          { id: 'home', type: 'workspace-home', title: '工作台', icon: '⌂' },
+          {
+            id: 'home',
+            type: 'workspace-home',
+            title: '工作台',
+            icon: '⌂',
+            settingsSection: 'workspace',
+          },
+          {
+            id: 'duplicate-home',
+            type: 'workspace-home',
+            title: '工作台',
+            icon: '⌂',
+          },
           {
             id: 'settings',
             type: 'settings',
@@ -910,11 +922,11 @@ describe('useTabStore', () => {
         activeTabId: 'settings',
       })
       const state = useTabStore.getState()
-      expect(state.tabs.map((tab) => tab.id)).toEqual(['home', 'studio'])
+      expect(state.tabs.map((tab) => tab.id)).toEqual(['home', 'settings', 'studio'])
+      expect(state.tabs[0].settingsSection).toBeUndefined()
       expect(state.getActiveTab()).toMatchObject({
-        id: 'home',
-        type: 'workspace-home',
-        title: '项目首页',
+        id: 'settings',
+        type: 'settings',
         settingsSection: 'workspace',
       })
     })

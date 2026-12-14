@@ -96,6 +96,27 @@ const rootListing = (): CodexHostWorkspaceFileResult => ({
 })
 
 describe('CodexHostRemoteProvider', () => {
+  it('preserves a missing file as a distinct read error', async () => {
+    const client = fakeClient({
+      files: {
+        'scope-1': {
+          'workspaceFiles/list': () => ({ ok: true, value: { entries: [] } }),
+          'workspaceFiles/stat': () => ({
+            ok: false,
+            code: 'workspace-file/not-found',
+            message: 'absent',
+          }),
+        },
+      },
+    })
+    await expect(
+      provider(client).readFile({ ref, path: '/w/proj/missing' }),
+    ).resolves.toMatchObject({
+      success: false,
+      remoteError: { code: 'REMOTE_FILE_NOT_FOUND' },
+    })
+  })
+
   it('borrows a historical Thread whose root is the workspace and hides symlinks', async () => {
     const client = fakeClient({
       threadIds: ['old', 'recent'],

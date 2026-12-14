@@ -66,6 +66,19 @@ export const cadApi: CadApiContract = {
 }
 
 export const workspaceStateApi: WorkspaceStateApiContract = {
+  generateBrief: (path, id) => invokeIpcContract(workspaceStateIpc.generateBrief, path, id),
+  cancelBrief: (id) => invokeIpcContract(workspaceStateIpc.cancelBrief, id),
+  onBriefChanged: (callback) => {
+    const listener = (_event: unknown, path: unknown) => {
+      if (typeof path === 'string' && path.length <= 4096) callback(path)
+    }
+    ipcRenderer.on(workspaceStateIpcEvents.briefChanged, listener)
+    return () => {
+      ipcRenderer.removeListener(workspaceStateIpcEvents.briefChanged, listener)
+    }
+  },
+  getBrief: (path) => invokeIpcContract(workspaceStateIpc.getBrief, path),
+  saveBrief: (input) => invokeIpcContract(workspaceStateIpc.saveBrief, input),
   getSettings: (path) => invokeIpcContract(workspaceStateIpc.getSettings, path),
   saveSettings: (input) => invokeIpcContract(workspaceStateIpc.saveSettings, input),
   createWorkspace: (input) => invokeIpcContract(workspaceStateIpc.createWorkspace, input),

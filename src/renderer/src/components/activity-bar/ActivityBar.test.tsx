@@ -90,6 +90,27 @@ describe('ActivityBar', () => {
     for (const label of ['Terminal', '网页事务', '数据源', '网站与账号', '浏览器'])
       expect(button(label)).toBeTruthy()
   })
+  it.each(['files', 'workspace-home'] as const)(
+    'renders progress selection with %s open',
+    async (activePanel) => {
+      const previous = useTabStore.getState()
+      useUIStore.setState({ activePanel })
+      useTabStore.setState({
+        tabs: [{ id: 'progress', type: 'workspace-progress', title: '进度', icon: '' }],
+        activeTabId: 'progress',
+      })
+      try {
+        await act(async () => root.render(<ActivityBar />))
+        const selected = activePanel !== 'files'
+        expect(button('进度').classList.contains('active')).toBe(selected)
+        expect(button('进度').getAttribute('aria-current')).toBe(selected ? 'page' : null)
+        expect(button('项目首页').classList.contains('active')).toBe(false)
+        expect(button('文件').classList.contains('active')).toBe(!selected)
+      } finally {
+        useTabStore.setState({ tabs: previous.tabs, activeTabId: previous.activeTabId })
+      }
+    },
+  )
   it('returns keyboard focus to the work mode row after Escape', async () => {
     await act(async () => root.render(<ActivityBar />))
     const trigger = button('工作模式')

@@ -42,6 +42,7 @@ export type ActivityPanel =
 
 /** Workbench Tab 类型 */
 export type TabType =
+  | 'workspace-progress'
   | 'workspace-home'
   | 'browser'
   | 'editor'

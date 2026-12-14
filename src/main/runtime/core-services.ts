@@ -49,6 +49,7 @@ import { registerAgentIpc } from '../ipc/agent-ipc'
 import { registerUpdaterIpc } from '../ipc/updater-ipc'
 import { WorkspaceStateService } from '../workspace/workspace-state-service'
 import { affairHomes } from '../owner/affair-homes'
+import { workspaceStateIpcEvents } from '../../shared/ipc/workspace-state'
 import { registerWorkspaceStateIpc } from '../workspace/workspace-state-ipc'
 import { registerCodexRecoveryIpc } from '../codex-recovery/codex-recovery-ipc'
 import { registerOfficialIpc } from '../ipc/official-ipc'
@@ -324,6 +325,7 @@ export async function shutdownStateServices(runtime: CclinkStudioRuntimeState): 
   await runShutdownStep('UsageLedgerService', () => runtime.usageLedgerService?.flush())
   await runShutdownStep('AgentRoleRegistry', () => runtime.agentRoleRegistry?.flush())
   await runShutdownStep('AgentRuntimeStateStore', () => runtime.agentRuntimeStateStore?.flush())
+  runtime.workspaceStateService?.setBriefChangeListener(undefined)
   runtime.workspaceStateService = null
   runtime.workbenchTabModel = null
   runtime.browserBookmarkModel = null
@@ -361,6 +363,10 @@ export async function bootstrapMainProcessServices(
     linkedDirectoryGrantsPath: join(app.getPath('userData'), 'linked-directory-grants.json'),
   })
 
+  runtime.workspaceStateService!.setBriefChangeListener((path) => {
+    const win = runtime.mainWindow
+    if (win && !win.isDestroyed()) win.webContents.send(workspaceStateIpcEvents.briefChanged, path)
+  })
   registerWorkspaceStateIpc(
     runtime.workspaceStateService!,
     runtime.trustedRendererGuard,
@@ -381,6 +387,15 @@ export async function bootstrapMainProcessServices(
         throw Error('原关联仍有启用或运行的任务，请先在原任务中暂停并核对输出位置')
     },
     () => runtime.diaryChangeTracker,
+    async (prompt, signal) => {
+      if (!runtime.agentBridge) throw Error('本机 Agent 尚未就绪')
+      return runtime.agentBridge.requestInternalText({
+        purpose: 'workspace-brief',
+        prompt,
+        signal,
+        timeoutMs: 30000,
+      })
+    },
   )
   registerCodexRecoveryIpc(runtime.workspaceStateService!, runtime.trustedRendererGuard, {
     canAccess: (rendererId, path) =>

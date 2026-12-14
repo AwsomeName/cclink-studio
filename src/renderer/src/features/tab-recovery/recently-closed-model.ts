@@ -59,13 +59,14 @@ export interface RecentlyClosedSection {
 const URL_OR_FILE_TYPES = new Set<TabType>(['browser', 'editor', 'file-preview', 'model'])
 
 /**
- * 不进最近关闭：项目首页不可关闭；设置不是项目 Tab；远程文件的修改由远程会话拥有；
+ * 不进最近关闭：项目首页不可关闭；全局设置单独打开；远程文件的修改由远程会话拥有；
  * 尚未保存的新建定时任务和尚未选定事务的文章发布页，Tab 持久化同样不恢复。
  */
-const NOT_RECORDED_TYPES = new Set<TabType>(['workspace-home', 'settings', 'remote-file'])
+const NOT_RECORDED_TYPES = new Set<TabType>(['workspace-home', 'remote-file'])
 
 const TAB_TYPES = new Set<TabType>([
   'workspace-home',
+  'workspace-progress',
   'browser',
   'editor',
   'settings',
@@ -101,6 +102,7 @@ function isSnapshotType(type: TabType): boolean {
 }
 
 function isRestorableSnapshot(type: TabType, snapshot: ClosedTabSnapshot): boolean {
+  if (type === 'settings') return snapshot.settingsSection === 'workspace'
   if (type === 'scheduled-task') return Boolean(snapshot.scheduledTask?.taskId)
   if (type === 'article-publishing') return Boolean(snapshot.articlePublishing?.affairId)
   return true
@@ -129,7 +131,7 @@ function isBlankUrl(url: string | undefined): boolean {
 
 /**
  * 把将要关闭的 Tab 转成可恢复记录。只记录本地项目里的 Tab：网页按网址、文件按路径，
- * 其余类型（Agent 会话、Terminal、事务、远程桌面等）保存引用字段；项目首页和设置不记录。
+ * 其余类型（Agent 会话、Terminal、事务、远程桌面等）保存引用字段；项目首页和全局设置不记录。
  */
 export function captureClosedTabEntry(
   tab: Tab,

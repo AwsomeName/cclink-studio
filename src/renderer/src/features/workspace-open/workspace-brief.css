@@ -1,0 +1,181 @@
+.workspace-brief {
+  box-sizing: border-box;
+  max-width: 704px;
+  width: 100%;
+  margin: 0 auto;
+  padding: clamp(24px, 6vh, 64px) clamp(16px, 4vw, 32px);
+  overflow: auto;
+  align-self: flex-start;
+  max-height: 100%;
+  color: var(--text-primary);
+}
+.workspace-brief header,
+.workspace-brief footer,
+.workspace-brief nav {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.workspace-brief header {
+  justify-content: space-between;
+  margin-bottom: 30px;
+}
+.workspace-brief h1 {
+  margin: 0 0 5px;
+  font-size: 24px;
+  font-weight: 600;
+}
+.workspace-brief small,
+.workspace-brief dt,
+.workspace-brief .brief-coordinate {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.workspace-brief button {
+  font: inherit;
+  cursor: pointer;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  padding: 3px 0;
+}
+.workspace-brief button:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.workspace-brief button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.workspace-brief dl {
+  display: grid;
+  grid-template-columns: minmax(60px, auto) minmax(0, 1fr);
+  gap: 10px 24px;
+  margin: 24px 0;
+}
+.workspace-brief dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.workspace-brief dd button {
+  text-align: left;
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+.workspace-brief .brief-command {
+  font-family: monospace;
+}
+.brief-summary {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.7;
+}
+.workspace-brief nav {
+  border-top: 1px solid var(--border-color);
+  padding-top: 12px;
+  margin-top: 28px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+.workspace-brief fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.workspace-brief textarea,
+.brief-input-row input {
+  box-sizing: border-box;
+  min-width: 0;
+  background: var(--bg-secondary);
+  color: inherit;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  padding: 7px;
+  font: inherit;
+}
+.workspace-brief textarea {
+  width: 100%;
+  min-height: 84px;
+  resize: vertical;
+}
+.workspace-brief fieldset > small {
+  display: block;
+  text-align: right;
+}
+.brief-input-row {
+  display: grid;
+  grid-template-columns: minmax(60px, 1fr) minmax(80px, 3fr) auto;
+  gap: 8px;
+  margin: 6px 0;
+}
+.workspace-brief footer {
+  margin-top: 20px;
+}
+.workspace-brief footer label {
+  margin-left: auto;
+}
+
+.workspace-brief h1 {
+  font-size: 21px;
+  letter-spacing: -0.015em;
+}
+.workspace-brief header {
+  align-items: flex-start;
+}
+.workspace-brief header > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.workspace-brief h1 small {
+  display: inline-block;
+  vertical-align: middle;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 6px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--bg-secondary);
+}
+.workspace-brief header > button,
+.workspace-brief .brief-empty button,
+.workspace-brief footer > button {
+  font-size: 12px;
+  padding: 5px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--bg-secondary);
+}
+.workspace-brief .brief-coordinate {
+  font-family: monospace;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.workspace-brief .brief-empty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--border-color);
+  padding-top: 16px;
+}
+.brief-empty p {
+  flex: 1;
+  margin: 0;
+  color: var(--text-secondary);
+}
+.workspace-brief .brief-path,
+.workspace-brief .brief-command {
+  padding: 2px 6px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  border-radius: 4px;
+  font: 12px/1.4 monospace;
+  color: var(--text-primary);
+}
+.workspace-brief nav button + button::before {
+  content: '·';
+  margin-right: 12px;
+  color: var(--text-secondary);
+}

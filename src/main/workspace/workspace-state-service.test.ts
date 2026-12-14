@@ -2471,3 +2471,65 @@ it('preserves a retired draft across a cold external run write until its hydrate
   await save('', true)
   expect(await read()).toMatchObject({ conversations: { [id]: { input: '' } } })
 })
+
+it('authorizes the resolved project before reading or saving through a directory alias', async () => {
+  const alias = join(workspaceA, 'alias')
+  await symlink(workspaceB, alias)
+  const service = new WorkspaceStateService()
+  await service.loadState()
+  const authorize = vi.fn((root: string) => {
+    if (root !== workspaceA) throw Error('denied')
+  })
+  await expect(service.getBrief(alias, authorize)).rejects.toThrow('denied')
+  await expect(
+    service.saveBrief(
+      {
+        workspacePath: alias,
+        expectedGitMode: 'non-git',
+        tracked: false,
+        revision: null,
+        brief: { version: 1, summary: '修改', facts: [] },
+      },
+      authorize,
+    ),
+  ).rejects.toThrow('denied')
+  expect(authorize.mock.calls).toEqual([[workspaceB], [workspaceB]])
+  await expect(
+    readFile(join(workspaceB, '.cclink-studio/workspace-brief.json')),
+  ).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+it('reads a sync-marked brief without creating project metadata and rejects a changed sync policy', async () => {
+  const { execFileSync } = await import('node:child_process')
+  const { markProjectSyncRepository } = await import('../git/project-sync-scope')
+  const { PROJECT_SYNC_SECTION } = await import('../../shared/git/project-sync')
+  execFileSync('git', ['init', '-q'], { cwd: workspaceA })
+  await markProjectSyncRepository(workspaceA)
+  const service = new WorkspaceStateService()
+  await service.loadState()
+  const authorize = vi.fn()
+  const snapshot = await service.getBrief(workspaceA, authorize)
+  expect(snapshot).toMatchObject({ status: 'missing', gitMode: 'git-local' })
+  await expect(readFile(join(workspaceA, '.cclink-studio/project.json'))).rejects.toMatchObject({
+    code: 'ENOENT',
+  })
+  await service.setSection(workspaceA, PROJECT_SYNC_SECTION, {
+    remoteUrl: 'https://example.org/private.git',
+  })
+  await expect(
+    service.saveBrief(
+      {
+        workspacePath: workspaceA,
+        revision: snapshot.revision,
+        expectedGitMode: 'git-local',
+        tracked: false,
+        brief: { version: 1, summary: 'private', facts: [] },
+      },
+      authorize,
+    ),
+  ).rejects.toThrow('确认同步方式')
+  expect(await service.getBrief(workspaceA, authorize)).toMatchObject({
+    status: 'missing',
+    gitMode: 'project-sync',
+  })
+})

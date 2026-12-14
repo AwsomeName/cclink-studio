@@ -7,7 +7,7 @@ import { useWorkspaceStore } from '../../stores/workspace-store'
 export function showWorkspaceHome(
   ref: WorkspaceRef,
   source: AgentPanelModeSource = 'user',
-  settingsSection?: 'workspace',
+  section?: 'workspace' | 'progress',
 ): boolean {
   if (
     ref.kind === 'global' ||
@@ -18,10 +18,15 @@ export function showWorkspaceHome(
   if (useUIStore.getState().agentPanelMode === 'center')
     useUIStore.getState().setAgentPanelMode('right', source)
   useTabStore.getState().openTab({
-    type: 'workspace-home',
-    title: '项目首页',
-    settingsSection,
-    icon: '⌂',
+    type:
+      section === 'workspace'
+        ? 'settings'
+        : section === 'progress'
+          ? 'workspace-progress'
+          : 'workspace-home',
+    title: section === 'workspace' ? '项目设置' : section === 'progress' ? '进度' : '项目首页',
+    settingsSection: section === 'workspace' ? section : undefined,
+    icon: section === 'workspace' ? '⚙' : section === 'progress' ? '◷' : '⌂',
     workspaceRef: ref,
   })
   return true

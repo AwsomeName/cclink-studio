@@ -45,6 +45,11 @@ export class GitClient {
     }
   }
 
+  async repositoryRoot(workspacePath: string): Promise<string> {
+    const result = await this.executor.run(workspacePath, ['rev-parse', '--show-cdup'])
+    return resolve(workspacePath, result.stdout.trim())
+  }
+
   async initialize(workspacePath: string): Promise<void> {
     try {
       await this.executor.run(workspacePath, ['init', '-b', 'main'])
@@ -132,32 +137,33 @@ export class GitClient {
     return inspectSharedTaskIndexDefinitions(this.executor, workspacePath)
   }
 
-  async inspectCclinkStudioOutgoingHistory(
-    workspacePath: string,
-    remoteName: string,
-    branch: string,
-  ): Promise<string[]> {
-    const baseRef = await resolveKnownRemoteBaseRef(
-      this.executor,
-      workspacePath,
-      remoteName,
-      branch,
-    )
-    return inspectCclinkStudioOutgoingHistory(this.executor, workspacePath, baseRef)
+  async branchHead(workspacePath: string, branch: string): Promise<string> {
+    return (
+      await this.executor.run(workspacePath, ['rev-parse', '--verify', 'refs/heads/' + branch])
+    ).stdout.trim()
   }
 
-  async inspectSharedTaskOutgoingContent(
+  knownRemoteBase(
     workspacePath: string,
     remoteName: string,
     branch: string,
-  ): Promise<{ invalid: string[]; sensitive: string[] }> {
-    const baseRef = await resolveKnownRemoteBaseRef(
+    authentication?: GitAuthentication,
+  ) {
+    return resolveKnownRemoteBaseRef(
       this.executor,
       workspacePath,
       remoteName,
       branch,
+      authentication,
     )
-    return inspectSharedTaskOutgoingContent(this.executor, workspacePath, baseRef)
+  }
+
+  inspectCclinkStudioOutgoingHistory(workspacePath: string, base: string | null, head: string) {
+    return inspectCclinkStudioOutgoingHistory(this.executor, workspacePath, base, head)
+  }
+
+  inspectSharedTaskOutgoingContent(workspacePath: string, base: string | null, head: string) {
+    return inspectSharedTaskOutgoingContent(this.executor, workspacePath, base, head)
   }
 
   commit(workspacePath: string, message: string, allowEmpty = false): Promise<GitCommandResult> {
@@ -206,11 +212,12 @@ export class GitClient {
     workspacePath: string,
     remoteName: string,
     branch: string,
+    head: string,
     authentication?: GitAuthentication,
   ): Promise<GitCommandResult> {
     return this.executor.run(
       workspacePath,
-      ['push', remoteName, `HEAD:refs/heads/${branch}`],
+      ['push', '--no-follow-tags', '--', remoteName, `${head}:refs/heads/${branch}`],
       authentication,
     )
   }

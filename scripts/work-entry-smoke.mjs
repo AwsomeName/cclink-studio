@@ -85,13 +85,8 @@ try {
   const bar = page.locator('.activity-bar')
   const modes = page.locator('.activity-popup')
   const entry = async (name) => (await sidebarEntry(page, name)).click()
-  // W8: 项目首页 lists every unfinished work across 做法, waiting ones first; a row opens it.
-  const ongoing = page.getByRole('region', { name: '进行中的工作' })
-  await ongoing.getByText('4 件 · 2 件等你确认').waitFor()
-  const rows = await ongoing.locator('.ongoing-work-title').allInnerTexts()
-  assert.deepEqual(rows.slice(2).sort(), ['宣传片 30 秒版', '整理需求说明'].sort())
-  assert.deepEqual(rows.slice(0, 2).sort(), ['产品开箱 15 秒', '发布：项目日志设计'].sort())
-  assert.equal(await ongoing.getByText('外壳卡扣加厚').count(), 0)
+  await page.getByRole('navigation', { name: '快速开工' }).waitFor()
+  assert.equal(await page.getByRole('region', { name: '进行中的工作' }).count(), 0)
   await page.screenshot({ path: join(shots, '5-home.png') })
 
   // W1: Bot remains a direct entry alongside the six modes in the popup.
