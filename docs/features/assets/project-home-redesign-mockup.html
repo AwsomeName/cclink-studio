@@ -1,0 +1,750 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=1680, initial-scale=1" />
+  <title>CCLink Studio · 项目首页效果图（写给自己的项目说明书）</title>
+  <style>
+    /* ====== CCLink Studio 深色主题变量（沿用 src/renderer/src/assets/main.css） ====== */
+    :root {
+      --bg-page: #111214;
+      --bg-workbench: #1e1e1e;
+      --bg-shell-top: #262628;
+      --bg-shell-rail: #222224;
+      --bg-shell-tabbar: #232325;
+      --bg-shell-status: #212224;
+
+      --text-primary: #cccccc;
+      --text-heading: #e6e8eb;
+      --text-prose: #c5c8ce;
+      --text-secondary: #8e939b;
+      --text-shell: #595d64;
+      --text-shell-active: #8a8f97;
+      --text-link: #8695a6;
+      --text-link-accent: #6da5e0;
+
+      --border-window: #34363b;
+      --border-shell: #2a2b2e;
+      --border-divider: #2c2d31;
+      --border-btn: #3a3d43;
+      --border-btn-strong: #474a52;
+
+      --bg-code: #27292d;
+      --border-code: #32353b;
+      --bg-hint: #232528;
+      --border-hint: #303339;
+
+      --font-ui: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background: var(--bg-page);
+      color: var(--text-primary);
+      font: 13px/1.5 var(--font-ui);
+      -webkit-font-smoothing: antialiased;
+      padding: 32px 36px 72px;
+      min-width: 1672px;
+    }
+
+    .mockup-stack {
+      width: 1600px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 48px;
+    }
+
+    .canvas-section {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .canvas-caption {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 0 2px;
+      font-size: 12.5px;
+      color: var(--text-secondary);
+    }
+
+    .canvas-caption strong {
+      color: var(--text-heading);
+      font-weight: 600;
+    }
+
+    .canvas-tag {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 8px;
+      border-radius: 99px;
+      font-size: 11px;
+      color: #a9b8c8;
+      background: #23272d;
+      border: 1px solid #343b44;
+    }
+
+    .canvas-meta {
+      margin-left: auto;
+      font: 11.5px var(--font-mono);
+      color: #666a72;
+    }
+
+    /* ====== 1600 × 900 窗口画布 ====== */
+    .studio-window {
+      width: 1600px;
+      height: 900px;
+      background: var(--bg-workbench);
+      border: 1px solid var(--border-window);
+      border-radius: 10px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 20px 56px rgba(0, 0, 0, 0.56);
+    }
+
+    /* ====== 低对比度简化窗口外壳（顶栏 / 左栏 / 标签栏 / 状态栏） ====== */
+    .shell-topbar {
+      height: 38px;
+      min-height: 38px;
+      background: var(--bg-shell-top);
+      border-bottom: 1px solid var(--border-shell);
+      display: flex;
+      align-items: center;
+      padding: 0 14px;
+      gap: 12px;
+      color: var(--text-shell);
+      font-size: 12px;
+      user-select: none;
+    }
+
+    .shell-dots {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      margin-right: 6px;
+    }
+
+    .shell-dots i {
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      background: #3a3c40;
+      display: inline-block;
+    }
+
+    .shell-strip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .shell-pill {
+      height: 24px;
+      padding: 0 10px;
+      border-radius: 4px;
+      display: inline-flex;
+      align-items: center;
+      color: var(--text-shell);
+    }
+
+    .shell-pill.active {
+      background: #2e3034;
+      color: var(--text-shell-active);
+    }
+
+    .shell-body {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+    }
+
+    .shell-rail {
+      width: 164px;
+      min-width: 164px;
+      background: var(--bg-shell-rail);
+      border-right: 1px solid var(--border-shell);
+      padding: 10px 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      user-select: none;
+    }
+
+    .rail-item {
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 4px;
+      display: flex;
+      align-items: center;
+      font-size: 12px;
+      color: var(--text-shell);
+    }
+
+    .rail-item.active {
+      background: #2a2b2f;
+      color: var(--text-shell-active);
+    }
+
+    .rail-spacer {
+      flex: 1;
+    }
+
+    .shell-main {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-workbench);
+    }
+
+    .shell-tabbar {
+      height: 32px;
+      min-height: 32px;
+      background: var(--bg-shell-tabbar);
+      border-bottom: 1px solid var(--border-shell);
+      display: flex;
+      align-items: stretch;
+      user-select: none;
+    }
+
+    .shell-tab {
+      padding: 0 16px;
+      display: inline-flex;
+      align-items: center;
+      font-size: 12px;
+      color: var(--text-shell-active);
+      background: var(--bg-workbench);
+      border-right: 1px solid var(--border-shell);
+    }
+
+    .shell-statusbar {
+      height: 22px;
+      min-height: 22px;
+      background: var(--bg-shell-status);
+      border-top: 1px solid var(--border-shell);
+      padding: 0 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font: 11px var(--font-mono);
+      color: var(--text-shell);
+      user-select: none;
+    }
+
+    /* ====== 中间项目首页（限宽 760px 居中阅读视图） ====== */
+    .home-viewport {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      justify-content: center;
+      padding: 40px 32px 36px;
+      overflow: hidden;
+    }
+
+    .home-doc {
+      width: 100%;
+      max-width: 760px;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .home-header {
+      padding-bottom: 15px;
+      border-bottom: 1px solid var(--border-divider);
+      margin-bottom: 20px;
+    }
+
+    .home-title-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .home-title {
+      font-size: 22px;
+      line-height: 1.3;
+      font-weight: 600;
+      color: var(--text-heading);
+      letter-spacing: -0.01em;
+    }
+
+    .home-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .btn-subtle,
+    .btn-edit {
+      height: 28px;
+      padding: 0 11px;
+      border-radius: 5px;
+      font: 12px/1 var(--font-ui);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: default;
+      white-space: nowrap;
+    }
+
+    .btn-subtle {
+      color: #a6abb3;
+      background: transparent;
+      border: 1px solid var(--border-btn);
+    }
+
+    .btn-edit {
+      color: #e0e2e6;
+      background: #2b2d31;
+      border: 1px solid var(--border-btn-strong);
+    }
+
+    /* 紧贴标题下的一行纯文字开工链接（非视觉重心） */
+    .home-quicklinks {
+      margin-top: 8px;
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 7px;
+      font-size: 12.5px;
+      line-height: 1.5;
+    }
+
+    .home-quicklinks a {
+      color: var(--text-link);
+      text-decoration: none;
+    }
+
+    .home-quicklinks .dot {
+      color: #484b52;
+      user-select: none;
+    }
+
+    /* 过时核对弱提示（单行低对比度，不喧宾夺主） */
+    .stale-notice {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 7px 12px;
+      margin-bottom: 18px;
+      border-radius: 5px;
+      background: var(--bg-hint);
+      border: 1px solid var(--border-hint);
+      font-size: 12px;
+      color: #959aa3;
+    }
+
+    .stale-notice-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      flex-shrink: 0;
+    }
+
+    .stale-notice-actions a {
+      color: var(--text-link-accent);
+      text-decoration: none;
+    }
+
+    .stale-notice-actions a.mute {
+      color: #777c85;
+    }
+
+    .stale-notice-actions .dot {
+      color: #484b52;
+    }
+
+    /* ====== Markdown 说明阅读排版 ====== */
+    .md-body {
+      display: flex;
+      flex-direction: column;
+      gap: 17px;
+    }
+
+    .md-section h2 {
+      font-size: 14.5px;
+      line-height: 1.45;
+      font-weight: 600;
+      color: var(--text-heading);
+      margin-bottom: 5px;
+    }
+
+    .md-section p {
+      font-size: 13.5px;
+      line-height: 1.7;
+      color: var(--text-prose);
+    }
+
+    .md-section ul {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .md-section li {
+      position: relative;
+      padding-left: 14px;
+      font-size: 13.5px;
+      line-height: 1.68;
+      color: var(--text-prose);
+    }
+
+    .md-section li::before {
+      content: "–";
+      position: absolute;
+      left: 0;
+      color: #636870;
+    }
+
+    .md-section strong {
+      color: var(--text-heading);
+      font-weight: 600;
+    }
+
+    .md-section code {
+      font: 12px/1.35 var(--font-mono);
+      color: #bac6d4;
+      background: var(--bg-code);
+      border: 1px solid var(--border-code);
+      padding: 1px 5px;
+      border-radius: 3px;
+    }
+
+    /* ====== 首次无说明时的安静空状态 ====== */
+    .home-empty {
+      padding-top: 28px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+    }
+
+    .empty-line-primary {
+      font-size: 14px;
+      line-height: 1.68;
+      color: var(--text-primary);
+    }
+
+    .empty-line-secondary {
+      margin-top: 3px;
+      font-size: 13px;
+      line-height: 1.68;
+      color: var(--text-secondary);
+    }
+
+    .empty-actions {
+      margin-top: 18px;
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+    }
+  </style>
+</head>
+<body>
+  <div class="mockup-stack">
+
+    <!-- ==================== 画布 1：通用项目 air-app（已写好说明） ==================== -->
+    <section class="canvas-section">
+      <div class="canvas-caption">
+        <span class="canvas-tag">画布 1 / 通用项目</span>
+        <strong>air-app（已写好说明 · 安静阅读态）</strong>
+        <span>页头项目名 + 右侧操作、一行文字开工链接、居中 760px 渲染 5 节说明</span>
+        <span class="canvas-meta">1600 × 900 · .cclink-studio/shared/home.md</span>
+      </div>
+
+      <div class="studio-window">
+        <header class="shell-topbar">
+          <span class="shell-dots"><i></i><i></i><i></i></span>
+          <div class="shell-strip">
+            <span class="shell-pill">我的空间</span>
+            <span class="shell-pill active">air-app</span>
+            <span class="shell-pill">smart-glasses-fpc</span>
+          </div>
+        </header>
+
+        <div class="shell-body">
+          <aside class="shell-rail">
+            <div class="rail-item active">项目首页</div>
+            <div class="rail-item">进度</div>
+            <div class="rail-item">文件</div>
+            <div class="rail-item">工作模式</div>
+            <div class="rail-item">浏览器</div>
+            <div class="rail-item">终端</div>
+            <div class="rail-spacer"></div>
+            <div class="rail-item">项目设置</div>
+          </aside>
+
+          <main class="shell-main">
+            <div class="shell-tabbar">
+              <div class="shell-tab">项目首页</div>
+            </div>
+
+            <div class="home-viewport">
+              <article class="home-doc">
+                <header class="home-header">
+                  <div class="home-title-row">
+                    <h1 class="home-title">air-app</h1>
+                    <div class="home-actions">
+                      <span class="btn-subtle">AI 辅助更新</span>
+                      <span class="btn-edit">编辑</span>
+                    </div>
+                  </div>
+                  <nav class="home-quicklinks" aria-label="快速开工链接">
+                    <a href="#open-file">打开文件</a>
+                    <span class="dot">·</span>
+                    <a href="#new-session">新建会话</a>
+                    <span class="dot">·</span>
+                    <a href="#progress">查看进度</a>
+                    <span class="dot">·</span>
+                    <a href="#terminal">打开终端</a>
+                    <span class="dot">·</span>
+                    <a href="#settings">项目设置</a>
+                  </nav>
+                </header>
+
+                <div class="md-body">
+                  <section class="md-section">
+                    <h2>为什么做它</h2>
+                    <p>给自己家里两台 Mac 和随身手机传临时剪贴板、截图与短录音的小工具。只做局域网直连与端到端加密，<strong>不做</strong>云端账号、多人群组和外网中继，别写着写着又变成网盘。</p>
+                  </section>
+
+                  <section class="md-section">
+                    <h2>当前阶段与大方向</h2>
+                    <p>Mac 菜单栏端收发已跑稳，眼下主攻 iOS 分享面板直发大图时的后台断流问题；这一版顺畅前不碰 Windows 端移植。</p>
+                  </section>
+
+                  <section class="md-section">
+                    <h2>东西放在哪</h2>
+                    <ul>
+                      <li>配对握手与分块传输核心在 <code>src/transport/</code>，Mac 菜单栏界面在 <code>src/macos/</code></li>
+                      <li>局域网发现与密钥协商草图记在 <code>docs/pairing-notes.md</code>，真机抓包样本放 <code>fixtures/pcap/</code></li>
+                    </ul>
+                  </section>
+
+                  <section class="md-section">
+                    <h2>我的约定与关键决定</h2>
+                    <ul>
+                      <li>设备发现统一走 mDNS；之前试过自建 UDP 广播在客卧路由隔离下丢包严重，不再回头</li>
+                      <li>接收文件一律先写临时目录并验完哈希再挪桌面，严禁留下半截损坏文件；本机配置只存单文件 JSON</li>
+                    </ul>
+                  </section>
+
+                  <section class="md-section">
+                    <h2>怎么跑起来 / 怎么出东西</h2>
+                    <p>平时联调跑 <code>pnpm dev:mac</code>；打测试安装包执行 <code>bash scripts/pack-dmg.sh</code>（产物在 <code>dist/</code>），手机端接数据线用 Xcode 打开 <code>ios/AirShare.xcodeproj</code> 切 Release 测后台保活。</p>
+                  </section>
+                </div>
+              </article>
+            </div>
+          </main>
+        </div>
+
+        <footer class="shell-statusbar">
+          <span>main</span>
+          <span>.cclink-studio/shared/home.md</span>
+        </footer>
+      </div>
+    </section>
+
+    <!-- ==================== 画布 2：电子项目 smart-glasses-fpc（含生产入口与过时弱提示） ==================== -->
+    <section class="canvas-section">
+      <div class="canvas-caption">
+        <span class="canvas-tag">画布 2 / 电子开发项目</span>
+        <strong>smart-glasses-fpc（含「生产资料与检查」链接 + 页头过时核对弱提示）</strong>
+        <span>工程文件清单不再铺上首页；长期未改且提交较多时仅弱提示一句，不自动跑 AI</span>
+        <span class="canvas-meta">1600 × 900 · .cclink-studio/shared/home.md</span>
+      </div>
+
+      <div class="studio-window">
+        <header class="shell-topbar">
+          <span class="shell-dots"><i></i><i></i><i></i></span>
+          <div class="shell-strip">
+            <span class="shell-pill">我的空间</span>
+            <span class="shell-pill">air-app</span>
+            <span class="shell-pill active">smart-glasses-fpc</span>
+          </div>
+        </header>
+
+        <div class="shell-body">
+          <aside class="shell-rail">
+            <div class="rail-item active">项目首页</div>
+            <div class="rail-item">进度</div>
+            <div class="rail-item">文件</div>
+            <div class="rail-item">硬件生产</div>
+            <div class="rail-item">浏览器</div>
+            <div class="rail-item">终端</div>
+            <div class="rail-spacer"></div>
+            <div class="rail-item">项目设置</div>
+          </aside>
+
+          <main class="shell-main">
+            <div class="shell-tabbar">
+              <div class="shell-tab">项目首页</div>
+            </div>
+
+            <div class="home-viewport">
+              <article class="home-doc">
+                <header class="home-header">
+                  <div class="home-title-row">
+                    <h1 class="home-title">smart-glasses-fpc</h1>
+                    <div class="home-actions">
+                      <span class="btn-subtle">AI 辅助更新</span>
+                      <span class="btn-edit">编辑</span>
+                    </div>
+                  </div>
+                  <nav class="home-quicklinks" aria-label="快速开工链接">
+                    <a href="#open-file">打开文件</a>
+                    <span class="dot">·</span>
+                    <a href="#production">生产资料与检查</a>
+                    <span class="dot">·</span>
+                    <a href="#new-session">新建会话</a>
+                    <span class="dot">·</span>
+                    <a href="#progress">查看进度</a>
+                    <span class="dot">·</span>
+                    <a href="#settings">项目设置</a>
+                  </nav>
+                </header>
+
+                <div class="stale-notice" role="status">
+                  <span>说明 40 天未改，期间 37 次提交，是否核对？</span>
+                  <span class="stale-notice-actions">
+                    <a href="#ai-check">AI 辅助核对</a>
+                    <span class="dot">·</span>
+                    <a href="#dismiss" class="mute">忽略</a>
+                  </span>
+                </div>
+
+                <div class="md-body">
+                  <section class="md-section">
+                    <h2>为什么做它</h2>
+                    <p>给二代眼镜样机做右镜腿超薄四层软硬结合板，重点把最宽处压进 5.2mm 并跑通嘉立创 SMT 打样闭环；这一版只带双麦阵列与触控条，<strong>不改</strong>电池仓电源板。</p>
+                  </section>
+
+                  <section class="md-section">
+                    <h2>当前阶段与大方向</h2>
+                    <p>原理图已定版（Rev-B），近期主攻转轴弯折区泪滴补强、排线座干涉核对与贴片坐标极性复查；暂不动蓝牙音频固件协议。</p>
+                  </section>
+
+                  <section class="md-section">
+                    <h2>东西放在哪</h2>
+                    <ul>
+                      <li>KiCad 源工程在 <code>hardware/rev-b/</code>，右镜腿结构件 STEP 模型在 <code>mech/temple-v2.step</code></li>
+                      <li>外发打样只认 <code>release/jlc-rev-b/</code> 下的定版压缩包，麦克风与连接器规格书在 <code>datasheets/</code></li>
+                    </ul>
+                  </section>
+
+                  <section class="md-section">
+                    <h2>我的约定与关键决定</h2>
+                    <ul>
+                      <li>软板动态弯折区严禁打过孔，双面走线错开并用网格铜（一版样机在实测弯折时断过一根时钟线）</li>
+                      <li>改板框前必须先叠结构件核对装机余量；阻容优先选嘉立创基础库 0201，别用冷门物料卡打样交期</li>
+                    </ul>
+                  </section>
+
+                  <section class="md-section">
+                    <h2>怎么跑起来 / 怎么出东西</h2>
+                    <p>KiCad 导出 Gerber、钻孔、BOM 与坐标放进 <code>release/jlc-rev-b/</code> 后，先点上方「生产资料与检查」跑完板框闭合与位号核验，确认零阻塞再打包下单。</p>
+                  </section>
+                </div>
+              </article>
+            </div>
+          </main>
+        </div>
+
+        <footer class="shell-statusbar">
+          <span>main</span>
+          <span>.cclink-studio/shared/home.md</span>
+        </footer>
+      </div>
+    </section>
+
+    <!-- ==================== 画布 3：首次打开还没有说明（安静空状态） ==================== -->
+    <section class="canvas-section">
+      <div class="canvas-caption">
+        <span class="canvas-tag">画布 3 / 首次打开尚无说明</span>
+        <strong>markdown-clipper（不自动建空文件 · 安静两行引导）</strong>
+        <span>开工链接照常可用；正文仅留两行说明与两个起草按钮，不堆砌重复入口</span>
+        <span class="canvas-meta">1600 × 900 · 尚未创建 home.md</span>
+      </div>
+
+      <div class="studio-window">
+        <header class="shell-topbar">
+          <span class="shell-dots"><i></i><i></i><i></i></span>
+          <div class="shell-strip">
+            <span class="shell-pill">我的空间</span>
+            <span class="shell-pill">air-app</span>
+            <span class="shell-pill active">markdown-clipper</span>
+          </div>
+        </header>
+
+        <div class="shell-body">
+          <aside class="shell-rail">
+            <div class="rail-item active">项目首页</div>
+            <div class="rail-item">进度</div>
+            <div class="rail-item">文件</div>
+            <div class="rail-item">工作模式</div>
+            <div class="rail-item">浏览器</div>
+            <div class="rail-item">终端</div>
+            <div class="rail-spacer"></div>
+            <div class="rail-item">项目设置</div>
+          </aside>
+
+          <main class="shell-main">
+            <div class="shell-tabbar">
+              <div class="shell-tab">项目首页</div>
+            </div>
+
+            <div class="home-viewport">
+              <article class="home-doc">
+                <header class="home-header">
+                  <div class="home-title-row">
+                    <h1 class="home-title">markdown-clipper</h1>
+                  </div>
+                  <nav class="home-quicklinks" aria-label="快速开工链接">
+                    <a href="#open-file">打开文件</a>
+                    <span class="dot">·</span>
+                    <a href="#new-session">新建会话</a>
+                    <span class="dot">·</span>
+                    <a href="#progress">查看进度</a>
+                    <span class="dot">·</span>
+                    <a href="#terminal">打开终端</a>
+                    <span class="dot">·</span>
+                    <a href="#settings">项目设置</a>
+                  </nav>
+                </header>
+
+                <div class="home-empty">
+                  <p class="empty-line-primary">给自己留一份项目说明：记下初衷、当前阶段、资料位置、关键约定和开工方式。</p>
+                  <p class="empty-line-secondary">保存前不会在项目里创建文件；现在不写也能直接点上方链接开工。</p>
+                  <div class="empty-actions">
+                    <span class="btn-edit">按模板开始写</span>
+                    <span class="btn-subtle">让 AI 读项目起草</span>
+                  </div>
+                </div>
+              </article>
+            </div>
+          </main>
+        </div>
+
+        <footer class="shell-statusbar">
+          <span>main</span>
+          <span>未创建说明文件</span>
+        </footer>
+      </div>
+    </section>
+
+  </div>
+</body>
+</html>
