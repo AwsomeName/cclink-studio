@@ -200,7 +200,7 @@ try {
     .evaluate((el) => ({ client: el.clientWidth, scroll: el.scrollWidth }))
   assert(layout.scroll <= layout.client + 1, JSON.stringify(layout))
   assert.equal(await page.locator('#workspace-sidebar > .activity-bar').count(), 1)
-  assert.equal(await page.locator('#workspace-sidebar > .sidebar').count(), 0)
+  assert.equal(await page.locator('#workspace-sidebar .activity-panel').count(), 0)
   await page.screenshot({ path: join(root, 'personal-home.png') })
   await page
     .locator('.personal-diary-home')

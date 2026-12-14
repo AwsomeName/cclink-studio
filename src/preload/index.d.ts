@@ -10,6 +10,7 @@ import type { WebSearchApiContract } from '../shared/ipc/web-search'
 import type { ComputeSlotsApiContract } from '../shared/ipc/compute-slots'
 import type { CodexHostWorkspaceApiContract } from '../shared/ipc/codexhost-workspace'
 import type { TechDailyApiContract } from '../shared/ipc/techdaily'
+import type { DietApiContract } from '../shared/ipc/diet'
 import type { WorkTaskApiContract } from '../shared/ipc/work-task'
 import type { DiagnosticsApiContract } from '../shared/ipc/diagnostics'
 import type { CredentialsApiContract } from '../shared/ipc/credentials'
@@ -72,6 +73,7 @@ export interface CCLinkStudioAPI {
   computeSlots: ComputeSlotsApiContract
   codexHostWorkspace: CodexHostWorkspaceApiContract
   techDaily: TechDailyApiContract
+  diet: DietApiContract
   workTask: WorkTaskApiContract
   companyWorkspace: CompanyWorkspaceApiContract
 
@@ -356,6 +358,7 @@ export interface CCLinkStudioAPI {
     ) => Promise<import('../shared/ipc/owner-research').ReadmeResult>
     readReadme: (repo: string) => Promise<import('../shared/ipc/owner-research').ReadmeResult>
   }
+  codexRecovery: CodexRecoveryApiContract
   modelUsage: ModelUsageApiContract
 
   mediaProjects: MediaProjectsApiContract
@@ -375,4 +378,5 @@ declare global {
     cclinkAuxiliary?: WorkbenchWindowApiContract
   }
 }
+import type { CodexRecoveryApiContract } from '../shared/ipc/codex-recovery'
 import type { ModelUsageApiContract } from '../shared/ipc/model-usage'

@@ -17,8 +17,9 @@ import { useCommandStore } from '../../stores/command-store'
 import { useAgentStore } from '../../stores/agent-store'
 import { useCclinkStore } from '../../stores/cclink-store'
 import { useUIStore } from '../../stores/ui-store'
+import { useCodexHostSessionStore } from '../../features/codexhost-workspace/codexhost-session-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
-import { localWorkspaceRef, remoteWorkspaceRef } from '@shared/workspace-ref'
+import { localWorkspaceRef, remoteWorkspaceRef, workspaceRefKey } from '@shared/workspace-ref'
 import { useWorkspaceOpenStore } from '../../features/workspace-open/workspace-open-store'
 
 function createAllCommands(): Command[] {
@@ -172,6 +173,47 @@ describe('bootstrap command modules', () => {
       expect(dispatchEvent).toHaveBeenCalledOnce()
     } finally {
       vi.restoreAllMocks()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('在 CodexHost 工作空间新建会话只打开空白草稿，不走 CCLink 通道', async () => {
+    const workspaceRef = {
+      kind: 'remote' as const,
+      transport: 'codexhost' as const,
+      endpointId: 'mac',
+      workspaceId: '/w',
+      path: '/w',
+    }
+    const key = workspaceRefKey(workspaceRef)!
+    const workspace = useWorkspaceStore.getState()
+    const ui = useUIStore.getState()
+    const codexHost = useCodexHostSessionStore.getState()
+    const createSession = vi.fn()
+    const dispatchEvent = vi.fn()
+    vi.stubGlobal('window', { cclinkStudio: { cclink: { createSession } }, dispatchEvent })
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      callback(0)
+      return 1
+    })
+    try {
+      useWorkspaceStore.setState({ activeWorkspaceRef: workspaceRef })
+      useUIStore.setState({ agentContentMode: 'list' })
+      useCodexHostSessionStore.setState({ workspaces: { [key]: { selectedSessionId: 'old' } } })
+      useCommandStore.getState().registerCommands(createAgentCommands())
+
+      await expect(
+        useCommandStore.getState().executeCommand('agent.newConversation', { source: 'toolbar' }),
+      ).resolves.toMatchObject({ ok: true })
+
+      expect(createSession).not.toHaveBeenCalled()
+      expect(useCodexHostSessionStore.getState().workspaces[key]?.selectedSessionId).toBeNull()
+      expect(useUIStore.getState().agentContentMode).toBe('chat')
+      expect(dispatchEvent).toHaveBeenCalledOnce()
+    } finally {
+      useCodexHostSessionStore.setState(codexHost, true)
+      useUIStore.setState(ui, true)
+      useWorkspaceStore.setState(workspace, true)
       vi.unstubAllGlobals()
     }
   })

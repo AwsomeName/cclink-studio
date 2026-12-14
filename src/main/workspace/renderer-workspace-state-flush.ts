@@ -159,11 +159,16 @@ export class RendererWorkspaceStateFlushCoordinator {
         const { response } = await dialog.showMessageBox(this.mainWindow, {
           type: 'warning',
           title: '工作现场尚未安全保存',
-          message: '草稿或工作现场保存失败，尚未关闭窗口。',
+          message:
+            outcome === 'agent_conversations_too_large'
+              ? '有会话没存上，尚未关闭窗口。'
+              : '草稿或工作现场保存失败，尚未关闭窗口。',
           detail:
-            outcome === 'timeout'
-              ? '保存尚未在规定时间内完成。可以继续编辑或重试；直接关闭可能丢失最新修改。'
-              : '请继续编辑并保存文件、另存为，或修复存储问题后重试。直接关闭可能丢失最新修改。',
+            outcome === 'agent_conversations_too_large'
+              ? '请先在会话面板点“重试保存”后再关闭。直接关闭会丢失这些会话的最新内容。'
+              : outcome === 'timeout'
+                ? '保存尚未在规定时间内完成。可以继续编辑或重试；直接关闭可能丢失最新修改。'
+                : '请继续编辑并保存文件、另存为，或修复存储问题后重试。直接关闭可能丢失最新修改。',
           buttons: ['继续编辑', '重试保存', '放弃未保存内容并关闭'],
           defaultId: 0,
           cancelId: 0,

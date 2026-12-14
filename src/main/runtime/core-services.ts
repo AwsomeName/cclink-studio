@@ -50,6 +50,7 @@ import { registerUpdaterIpc } from '../ipc/updater-ipc'
 import { WorkspaceStateService } from '../workspace/workspace-state-service'
 import { affairHomes } from '../owner/affair-homes'
 import { registerWorkspaceStateIpc } from '../workspace/workspace-state-ipc'
+import { registerCodexRecoveryIpc } from '../codex-recovery/codex-recovery-ipc'
 import { registerOfficialIpc } from '../ipc/official-ipc'
 import { loadOfficialIntegration } from '../official/official-integration-loader'
 import { createOfficialIntegrationFallback } from '../official/official-integration-loader'
@@ -160,6 +161,8 @@ import { LocalClaudeQuotaStore } from '../compute-slots/local-claude-quota-store
 import { LocalSlotAdapter } from '../compute-slots/local-slot-adapter'
 import { TechDailyService } from '../techdaily/techdaily-service'
 import { registerTechDailyIpc } from '../techdaily/techdaily-ipc'
+import { DietService } from '../diet/diet-service'
+import { registerDietIpc } from '../diet/diet-ipc'
 import { registerWorkTaskIpc } from '../work-task/work-task-ipc'
 import { LongtermTaskService } from '../work-task/longterm-task-service'
 import { PublishingTaskFollower } from '../work-task/publishing-task-follower'
@@ -379,6 +382,11 @@ export async function bootstrapMainProcessServices(
     },
     () => runtime.diaryChangeTracker,
   )
+  registerCodexRecoveryIpc(runtime.workspaceStateService!, runtime.trustedRendererGuard, {
+    canAccess: (rendererId, path) =>
+      runtime.fileService?.canActivateWorkspace(rendererId, path) ?? false,
+    isConversationBusy: (id) => Boolean(runtime.agentRuntimeStateStore?.getActiveRun(id)),
+  })
   registerWorkbenchTabModelIpc(
     runtime.workbenchTabModel!,
     runtime.browserBookmarkModel!,
@@ -569,6 +577,31 @@ export async function bootstrapMainProcessServices(
   } catch (error) {
     runtime.techDailyService = null
     console.error('[CCLink Studio] 科技日报初始化失败，其他本地能力继续启动:', error)
+  }
+
+  try {
+    runtime.dietService = new DietService({
+      dataDirectory: join(app.getPath('userData'), 'diet'),
+      personalRoot: () => {
+        try {
+          return runtime.workspaceStateService?.getFixedSpaces().personal?.workspacePath ?? null
+        } catch {
+          return null
+        }
+      },
+      timezone: async (root) =>
+        (await readWorkspaceSettings(root, 'diary')).settings.diary?.timezone ??
+        defaultDiaryTimezone,
+      ai: async (purpose, prompt, timeoutMs) => {
+        if (!runtime.agentBridge) throw new Error('本机 AI 未就绪')
+        return runtime.agentBridge.requestInternalText({ purpose, prompt, timeoutMs })
+      },
+    })
+    registerDietIpc(() => runtime.dietService, runtime.trustedRendererGuard)
+    console.log('[CCLink Studio] 饮食推荐 IPC 已注册')
+  } catch (error) {
+    runtime.dietService = null
+    console.error('[CCLink Studio] 饮食推荐初始化失败，其他本地能力继续启动:', error)
   }
 
   registerScheduledTaskIpc(
@@ -1510,7 +1543,32 @@ export async function bootstrapMainProcessServices(
     dmgInspector,
     openPath: dmgInspector ? (path) => shell.openPath(path) : undefined,
     installer,
-    installLifecycle: installer ? createUpdateInstallLifecycle(runtime) : undefined,
+    installLifecycle: dmgInspector ? createUpdateInstallLifecycle(runtime) : undefined,
+    confirmOpenWithUnsavedWork: dmgInspector
+      ? async (failureCode) => {
+          const messageBoxOptions: Electron.MessageBoxOptions = {
+            type: 'warning',
+            title: '工作现场尚未安全保存',
+            message:
+              failureCode === 'agent_conversations_too_large'
+                ? '有 Agent 会话没存上，是否仍要打开安装包？'
+                : '草稿或工作现场尚未保存成功，是否仍要打开安装包？',
+            detail:
+              failureCode === 'agent_conversations_too_large'
+                ? '建议先在会话面板点“重试保存”。现在覆盖安装或退出当前版本会丢失这些会话的最新内容。'
+                : '建议先保存文档或在会话面板点“重试保存”。现在覆盖安装或退出当前版本会丢失未存上的最新内容。',
+            buttons: ['先不打开', '仍要打开'],
+            defaultId: 0,
+            cancelId: 0,
+            noLink: true,
+          }
+          const { response } =
+            runtime.mainWindow && !runtime.mainWindow.isDestroyed()
+              ? await dialog.showMessageBox(runtime.mainWindow, messageBoxOptions)
+              : await dialog.showMessageBox(messageBoxOptions)
+          return response === 1
+        }
+      : undefined,
     pendingInstallStartup: process.argv.some((value) =>
       /^--cclink-update=[0-9a-f-]{36}$/.test(value),
     ),
@@ -1606,6 +1664,7 @@ export async function shutdownMainProcessServices(
   runtime.computeSlotService = null
   runtime.techDailyService?.close()
   runtime.techDailyService = null
+  runtime.dietService = null
   runtime.meshyService = null
   runtime.imageGenerationService = null
   runtime.markdownIllustrationService = null

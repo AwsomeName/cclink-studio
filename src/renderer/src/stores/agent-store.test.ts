@@ -2,18 +2,25 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import {
   AGENT_CONVERSATION_STREAMING_SAVE_MS,
   buildAgentConversationWorkspaceSnapshot,
+  conversationSaveBucketKey,
+  flushAgentConversationWorkspaceState,
   resetAgentConversationSaveThrottleForTests,
   resetAgentWorkspaceActiveConversationMemoryForTests,
+  retryFailedConversationSaves,
   useAgentStore,
+  useConversationSaveStatusStore,
 } from './agent-store'
 import type { ContentBlock } from '../types'
 import { localWorkspaceRef } from '../../../shared/workspace-ref'
 import { createAgentConversationState } from '../features/agent-conversations/conversation-state'
+import { utf8ByteLength } from '../features/agent-conversations/conversation-save-batches'
 import { useSettingsStore } from './settings-store'
 import {
   beginWorkspaceStateRestore,
   endWorkspaceStateRestore,
   flushPendingWorkspaceStateWrites,
+  setConversationSaveBatchLimitsForTests,
+  setWorkspaceStateOwnerKey,
 } from '../utils/workspace-state'
 
 beforeEach(() => {
@@ -26,6 +33,8 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  setConversationSaveBatchLimitsForTests(undefined)
+  setWorkspaceStateOwnerKey(null)
   vi.unstubAllGlobals()
 })
 
@@ -1658,6 +1667,239 @@ describe('useAgentStore', () => {
       agent.renameConversation(other, '只改项目会话')
       await flushPendingWorkspaceStateWrites()
       expect(setSection.mock.calls.map((call) => call[0])).toEqual(['/tmp/other-project'])
+    })
+  })
+
+  describe('增量保存、失败重发与删除不复活', () => {
+    it('普通保存只发送变化过的会话，顺序和活动会话完整；全未变时不发送', async () => {
+      const setSection = vi.fn().mockResolvedValue({ success: true })
+      vi.stubGlobal('window', { cclinkStudio: { workspaceState: { setSection } } })
+
+      const agent = useAgentStore.getState()
+      const first = agent.activeConversationId
+      agent.addUserMessage('会话一消息', first)
+      const second = agent.createConversation({ activate: true })
+      useAgentStore.getState().addUserMessage('会话二消息', second)
+      await flushPendingWorkspaceStateWrites()
+      setSection.mockClear()
+
+      // 只修改第一个会话：payload.conversations 只含 first，顺序与 active 仍完整
+      useAgentStore.getState().addUserMessage('会话一新增', first)
+      await flushPendingWorkspaceStateWrites()
+      expect(setSection).toHaveBeenCalledTimes(1)
+      expect(Object.keys(setSection.mock.calls[0]![2].conversations)).toEqual([first])
+      expect(setSection.mock.calls[0]![2].conversationOrder).toEqual([first, second])
+      expect(setSection.mock.calls[0]![2].activeConversationId).toBe(second)
+
+      // 切换活动会话：无会话体变化，发送空 conversations 更新 activeConversationId
+      setSection.mockClear()
+      useAgentStore.getState().switchConversation(first)
+      await flushPendingWorkspaceStateWrites()
+      expect(setSection).toHaveBeenCalledTimes(1)
+      expect(setSection.mock.calls[0]![2].conversations).toEqual({})
+      expect(setSection.mock.calls[0]![2].activeConversationId).toBe(first)
+
+      // 没有任何变化时 flush 不再重复发送
+      setSection.mockClear()
+      await flushAgentConversationWorkspaceState()
+      expect(setSection).not.toHaveBeenCalled()
+    })
+
+    it('部分批失败时已成功会话记为已确认，后续重试只重发失败会话', async () => {
+      const setSection = vi.fn().mockResolvedValue({ success: true })
+      const agent = useAgentStore.getState()
+      const c1 = agent.activeConversationId
+      agent.addUserMessage('会话一内容'.repeat(20), c1)
+      const c2 = agent.createConversation({ activate: false })
+      useAgentStore.getState().addUserMessage('会话二内容'.repeat(20), c2)
+      const c3 = useAgentStore.getState().createConversation({ activate: false })
+      useAgentStore.getState().addUserMessage('会话三内容'.repeat(20), c3)
+
+      const sampleSnapshot = buildAgentConversationWorkspaceSnapshot(
+        useAgentStore.getState(),
+        null,
+        { includeConversationIds: new Set([c1]) },
+      )
+      setConversationSaveBatchLimitsForTests({
+        maxBytes: utf8ByteLength(JSON.stringify(sampleSnapshot)) + 30,
+      })
+
+      setSection
+        .mockResolvedValueOnce({ success: true })
+        .mockResolvedValueOnce({
+          success: false,
+          errorCode: 'agent_conversations_too_large',
+          error: '第二批失败',
+        })
+        .mockResolvedValueOnce({ success: true })
+      vi.stubGlobal('window', { cclinkStudio: { workspaceState: { setSection } } })
+
+      await expect(flushAgentConversationWorkspaceState()).rejects.toThrow('第二批失败')
+      expect(setSection).toHaveBeenCalledTimes(3)
+      expect(
+        useConversationSaveStatusStore.getState().buckets[conversationSaveBucketKey(null)],
+      ).toEqual({
+        failedConversationIds: [c2],
+        savingCount: 0,
+      })
+
+      // 重试保存：c1 与 c3 已确认，只重发 c2，成功后失败状态清空
+      setSection.mockClear()
+      setSection.mockResolvedValue({ success: true })
+      await retryFailedConversationSaves([null])
+      expect(setSection).toHaveBeenCalledTimes(1)
+      expect(Object.keys(setSection.mock.calls[0]![2].conversations)).toEqual([c2])
+      expect(
+        useConversationSaveStatusStore.getState().buckets[conversationSaveBucketKey(null)],
+      ).toBeUndefined()
+    })
+
+    it('删除会话后后续保存与退出 flush 不会把已删除会话带回 payload', async () => {
+      const setSection = vi.fn().mockResolvedValue({ success: true })
+      vi.stubGlobal('window', { cclinkStudio: { workspaceState: { setSection } } })
+
+      const first = useAgentStore.getState().activeConversationId
+      useAgentStore.getState().addUserMessage('保留会话', first)
+      const doomed = useAgentStore.getState().createConversation({ activate: false })
+      useAgentStore.getState().addUserMessage('将被删除', doomed)
+      await flushPendingWorkspaceStateWrites()
+
+      setSection.mockClear()
+      await useAgentStore.getState().deleteConversation(doomed)
+      await flushPendingWorkspaceStateWrites()
+
+      for (const call of setSection.mock.calls) {
+        expect(call[2].conversations[doomed]).toBeUndefined()
+        expect(call[2].conversationOrder).not.toContain(doomed)
+      }
+
+      setSection.mockClear()
+      useAgentStore.getState().addUserMessage('删除后继续聊天', first)
+      await flushAgentConversationWorkspaceState()
+      expect(setSection).toHaveBeenCalledTimes(1)
+      expect(Object.keys(setSection.mock.calls[0]![2].conversations)).toEqual([first])
+      expect(setSection.mock.calls[0]![2].conversationOrder).toEqual([first])
+    })
+
+    it('hydrate 登记已恢复会话引用，且切换身份 ownerKey 时为新身份发送完整会话', async () => {
+      const setSection = vi.fn().mockResolvedValue({ success: true })
+      vi.stubGlobal('window', { cclinkStudio: { workspaceState: { setSection } } })
+      setWorkspaceStateOwnerKey('owner-a')
+
+      const c1 = createAgentConversationState('conv-1')
+      const c2 = createAgentConversationState('conv-2')
+      beginWorkspaceStateRestore()
+      try {
+        useAgentStore.getState().hydrateFromWorkspaceState({
+          conversations: {
+            'conv-1': { ...c1, title: '恢复一', createdAt: 100, updatedAt: 100 },
+            'conv-2': { ...c2, title: '恢复二', createdAt: 200, updatedAt: 200 },
+          },
+          conversationOrder: ['conv-1', 'conv-2'],
+          activeConversationId: 'conv-1',
+        })
+      } finally {
+        endWorkspaceStateRestore()
+      }
+
+      // 恢复后未改动时 flush 不重发；只改 conv-2 时不重发 conv-1
+      await flushAgentConversationWorkspaceState()
+      expect(setSection).not.toHaveBeenCalled()
+
+      useAgentStore.getState().addUserMessage('仅改恢复二', 'conv-2')
+      await flushPendingWorkspaceStateWrites()
+      expect(setSection).toHaveBeenCalledTimes(1)
+      expect(Object.keys(setSection.mock.calls[0]![2].conversations)).toEqual(['conv-2'])
+
+      // 切换到 owner-b：新身份桶无确认记录，flush 会发送完整 conv-1 与 conv-2
+      setSection.mockClear()
+      setWorkspaceStateOwnerKey('owner-b')
+      await flushAgentConversationWorkspaceState()
+      expect(setSection).toHaveBeenCalledTimes(1)
+      expect(setSection.mock.calls[0]![3]).toBe('owner-b')
+      expect(Object.keys(setSection.mock.calls[0]![2].conversations).sort()).toEqual([
+        'conv-1',
+        'conv-2',
+      ])
+    })
+
+    it('bindOwnerDesk 向目标项目写入完整会话并从原工作区删除', async () => {
+      const setSection = vi.fn().mockResolvedValue({ success: true })
+      const resetSession = vi.fn().mockResolvedValue(undefined)
+      vi.stubGlobal('window', {
+        cclinkStudio: {
+          workspaceState: { setSection },
+          agent: { resetSession },
+        },
+      })
+
+      const deskId = useAgentStore.getState().createConversation({
+        id: 'owner-desk-alpha',
+        activate: false,
+      })
+      useAgentStore.getState().addUserMessage('跨项目历史消息', deskId)
+      const targetExisting = useAgentStore.getState().createConversation({
+        activate: false,
+        runtime: {
+          location: 'local',
+          transport: 'local',
+          workspaceRef: localWorkspaceRef('/workspace/target'),
+        },
+      })
+      useAgentStore.getState().addUserMessage('目标项目已有会话', targetExisting)
+      await flushPendingWorkspaceStateWrites()
+      setSection.mockClear()
+
+      await useAgentStore.getState().bindOwnerDesk(deskId, '/workspace/target', 'Alpha')
+      await flushPendingWorkspaceStateWrites()
+
+      const targetCalls = setSection.mock.calls.filter((call) => call[0] === '/workspace/target')
+      expect(targetCalls).toHaveLength(1)
+      expect(Object.keys(targetCalls[0]![2].conversations)).toEqual([deskId])
+      expect(
+        targetCalls[0]![2].conversations[deskId].messages.some(
+          (m: { content?: Array<{ text?: string }> }) =>
+            m.content?.some((b) => b.text === '跨项目历史消息'),
+        ),
+      ).toBe(true)
+
+      const deleteCalls = setSection.mock.calls.filter(
+        (call) =>
+          call[0] === null &&
+          call[4]?.conversationHistoryMutation?.type === 'delete-conversation' &&
+          call[4]?.conversationHistoryMutation?.conversationId === deskId,
+      )
+      expect(deleteCalls).toHaveLength(1)
+    })
+
+    it('flushAgentConversationWorkspaceState 会等待已在飞的保存完成且不重复写已确认会话', async () => {
+      let resolveInFlight!: (value: { success: boolean }) => void
+      const setSection = vi
+        .fn()
+        .mockImplementationOnce(
+          () =>
+            new Promise<{ success: boolean }>((resolve) => {
+              resolveInFlight = resolve
+            }),
+        )
+        .mockResolvedValue({ success: true })
+      vi.stubGlobal('window', { cclinkStudio: { workspaceState: { setSection } } })
+
+      const id = useAgentStore.getState().activeConversationId
+      useAgentStore.getState().addUserMessage('在飞保存', id)
+      expect(setSection).toHaveBeenCalledTimes(1)
+
+      let flushed = false
+      const flushing = flushAgentConversationWorkspaceState().then(() => {
+        flushed = true
+      })
+      await Promise.resolve()
+      expect(flushed).toBe(false)
+
+      resolveInFlight({ success: true })
+      await flushing
+      expect(flushed).toBe(true)
+      expect(setSection).toHaveBeenCalledTimes(1)
     })
   })
 })

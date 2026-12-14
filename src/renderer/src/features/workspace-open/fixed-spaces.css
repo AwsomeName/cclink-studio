@@ -184,33 +184,7 @@
   color: var(--text-secondary);
   flex-shrink: 0;
 }
-.activity-bar-jump {
-  margin-left: auto;
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-.activity-more summary {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
-  cursor: pointer;
-  color: var(--text-secondary);
-  list-style: none;
-}
-.activity-more summary::-webkit-details-marker {
-  display: none;
-}
-.activity-more summary:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-.activity-more .activity-bar-group-label {
-  display: none;
-}
-.activity-bar-compact .activity-bar-jump {
-  display: none;
-}
+
 @media (max-width: 1050px) {
   .workspace-home-actions {
     grid-template-columns: 1fr;
@@ -364,28 +338,11 @@
   flex-direction: column;
   background: var(--bg-sidebar);
 }
-.workspace-sidebar-shell > .diary-inline-files,
-.workspace-sidebar-shell > .activity-bar {
-  flex: 1;
-  min-height: 0;
-}
 .project-sidebar-footer {
   flex: none;
   padding: 6px;
   border-top: 1px solid var(--border-color);
 }
-.workspace-sidebar-shell > .activity-bar {
-  width: 100%;
-  min-width: 0;
-  box-sizing: border-box;
-  background: var(--bg-sidebar);
-  padding: 10px 6px;
-}
-.workspace-sidebar-shell > .sidebar {
-  flex: 1;
-  min-height: 0;
-}
-.sidebar-back,
 .project-home-header button {
   display: flex;
   align-items: center;
@@ -396,22 +353,8 @@
   cursor: pointer;
   padding: 8px 12px;
 }
-.sidebar-back {
-  text-align: left;
-  flex-shrink: 0;
-  border-bottom: 1px solid var(--border-color);
-  height: 38px;
-}
-.sidebar-back:hover,
 .project-home-header button:hover {
   background: var(--bg-hover);
-}
-.activity-bar-main .activity-more {
-  width: 100%;
-}
-.activity-bar-group + .activity-bar-group {
-  border-top: 1px solid var(--border-color);
-  padding-top: 8px;
 }
 .project-home-shell {
   height: 100%;
@@ -452,18 +395,6 @@
 }
 .file-tree-toolbar .file-tree-title {
   margin-right: auto;
-}
-
-.file-tree-back {
-  flex: none;
-  padding: 2px 4px;
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-}
-.file-tree-back:hover {
-  color: var(--text-primary);
-  background: var(--bg-hover);
 }
 
 .diary-root-setup {
@@ -1660,4 +1591,137 @@
 }
 .diary-mind-thought-table td {
   white-space: normal;
+}
+
+/* 饮食 page (docs/features/personal-diet.md) */
+.diary-diet-buy-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 14px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  margin-bottom: 8px;
+}
+.diary-diet-buy-head b {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+.diary-diet-buy-head .gap {
+  flex: 1;
+}
+.diary-diet-items {
+  list-style: none;
+  margin: 4px 0 6px;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.diary-diet-items li {
+  display: grid;
+  grid-template-columns: auto minmax(72px, auto) minmax(0, 1fr);
+  gap: 4px 10px;
+  align-items: baseline;
+  padding: 7px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  font-size: 12.5px;
+}
+.diary-diet-items .name {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+.diary-diet-items .reason {
+  color: var(--text-primary);
+}
+.diary-diet-items .pick {
+  grid-column: 2 / -1;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.diary-diet-kind {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+.diary-diet-kind.fruit {
+  color: var(--ledger-own);
+  background: var(--ledger-own-bg);
+}
+.diary-diet-kind.veg {
+  color: var(--ledger-diary);
+  background: var(--ledger-diary-bg);
+}
+.diary-diet-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0 6px;
+  font-size: 12.5px;
+}
+.diary-diet-error [role='alert'] {
+  margin: 0;
+}
+.diary-diet-matrix {
+  display: grid;
+  gap: 4px;
+  padding: 6px 0 2px;
+}
+.diary-diet-row {
+  display: grid;
+  grid-template-columns: 64px repeat(30, minmax(0, 1fr));
+  gap: 3px;
+  align-items: center;
+}
+.diary-diet-lane {
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  padding-right: 6px;
+}
+.diary-ledger i.diet-cell {
+  display: inline-block;
+  box-sizing: border-box;
+  width: 100%;
+  height: 15px;
+  border-radius: 3px;
+}
+.diary-diet-legend i.diet-cell {
+  width: 12px;
+  height: 12px;
+}
+.diary-ledger i.diet-cell.ate {
+  background: var(--ledger-series-1);
+}
+.diary-ledger i.diet-cell.unmentioned {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--text-secondary);
+}
+.diary-ledger i.diet-cell.none {
+  background: transparent;
+  border: 1px dashed color-mix(in srgb, var(--text-secondary) 45%, var(--border-color));
+}
+.diary-ledger i.diet-cell.on,
+.diary-ledger i.diet-cell:focus-visible {
+  outline: 1.5px solid var(--text-primary);
+  outline-offset: 1px;
+}
+.diary-diet-dates {
+  display: grid;
+  grid-template-columns: 64px repeat(30, minmax(0, 1fr));
+  gap: 3px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+.diary-diet-dates span {
+  text-align: center;
+  white-space: nowrap;
+}
+.diary-diet-legend {
+  gap: 14px;
+  flex-wrap: wrap;
 }

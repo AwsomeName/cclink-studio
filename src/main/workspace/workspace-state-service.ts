@@ -48,10 +48,7 @@ import type {
   WorkspaceStateSnapshot,
 } from '../../shared/ipc/workspace-state'
 import { CompanyWorkspaceService } from '../company-workspace/company-workspace-service'
-import type {
-  WorkspaceConversationHistoryMutation,
-  WorkspaceStateSetSectionOptions,
-} from '../../shared/ipc/workspace-state'
+import type { WorkspaceStateSetSectionOptions } from '../../shared/ipc/workspace-state'
 import { summarizeWorkspaceConversationSnapshot } from '../../shared/workspace-conversation-diagnostics'
 import {
   AGENT_CONVERSATION_SNAPSHOT_SCHEMA_VERSION,
@@ -63,6 +60,14 @@ import {
   WorkspaceRecoveryDiagnostics,
   type WorkspaceRecoveryTraceInput,
 } from './workspace-recovery-diagnostics'
+import {
+  deleteConversationBody,
+  readAllConversations,
+  readConversationBody,
+  writeConversationBody,
+  type ReadAllConversationsResult,
+  type ReadConversationOptions,
+} from './conversation-body-store'
 
 interface WorkspaceStateIndexEntry extends WorkspaceStateLocalWorkspaceSummary {
   storage: 'project' | 'fallback'
@@ -110,6 +115,7 @@ const GLOBAL_WORKSPACE_ID = 'global'
 const PROJECT_METADATA_DIR = '.cclink-studio'
 const PROJECT_MANIFEST_FILE = 'project.json'
 const PROJECT_STATE_DIR = 'state'
+const WORKSPACE_CONVERSATIONS_DIR = 'workspace-conversations'
 const INDEX_TOUCH_INTERVAL_MS = 5_000
 
 // Main-only mutation. IPC values cannot select this operation.
@@ -117,9 +123,25 @@ const reconcileOwnerSessions = Symbol('reconcileOwnerSessions')
 
 interface ConversationSnapshotShape {
   schemaVersion?: unknown
+  storage?: unknown
   conversations?: Record<string, unknown>
   conversationOrder?: unknown
   activeConversationId?: unknown
+}
+
+interface StoredConversationIndex {
+  schemaVersion?: number
+  storage: 'split'
+  conversations: Record<string, never>
+  conversationOrder: string[]
+  activeConversationId: string | null
+}
+
+interface AssembledConversationSection {
+  schemaVersion?: number
+  conversations: Record<string, Record<string, unknown>>
+  conversationOrder: string[]
+  activeConversationId: string | null
 }
 
 interface ConversationShape {
@@ -127,7 +149,9 @@ interface ConversationShape {
   affairDraftLoaded?: unknown
   id?: unknown
   createdAt?: unknown
+  updatedAt?: unknown
   messages?: unknown
+  messageOrder?: unknown
 }
 
 interface MessageShape {
@@ -138,94 +162,217 @@ interface MessageShape {
   resources?: unknown
 }
 
-function protectConversationHistory(
-  currentValue: unknown,
-  nextValue: unknown,
-  mutation?: WorkspaceConversationHistoryMutation,
-): { value: unknown; protected: boolean } {
-  if (!currentValue || typeof currentValue !== 'object') {
-    return { value: nextValue, protected: false }
-  }
-  if (!nextValue || typeof nextValue !== 'object') {
-    return { value: currentValue, protected: true }
-  }
+interface ProjectSnapshotRead {
+  snapshot: WorkspaceStateSnapshot
+  sourceFilePath: string
+  source: 'project-primary' | 'project-backup'
+  primaryStatus: FileReadResult<ProjectWorkspaceStateFile>['status']
+  backupStatus: FileReadResult<ProjectWorkspaceStateFile>['status']
+}
 
-  const current = currentValue as ConversationSnapshotShape
-  const next = nextValue as ConversationSnapshotShape
-  if (!current.conversations || !next.conversations) {
-    return { value: nextValue, protected: false }
-  }
+interface LocalIndexSnapshotRead {
+  snapshot: WorkspaceStateSnapshot
+  storage: 'project' | 'fallback'
+  projectId: string | null
+  source: 'project-primary' | 'project-backup' | 'fallback' | 'empty'
+  primaryStatus?: FileReadResult<ProjectWorkspaceStateFile>['status']
+  backupStatus?: FileReadResult<ProjectWorkspaceStateFile>['status']
+}
 
-  let protectedHistory = false
-  const conversations = { ...next.conversations }
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value))
+}
 
-  for (const [conversationId, currentRaw] of Object.entries(current.conversations)) {
-    if (mutation?.type === 'delete-conversation' && mutation.conversationId === conversationId) {
-      continue
+function isSplitConversationIndex(value: unknown): value is StoredConversationIndex {
+  if (!isPlainObject(value) || value.storage !== 'split') return false
+  if (value.conversations === undefined) return true
+  return isPlainObject(value.conversations) && Object.keys(value.conversations).length === 0
+}
+
+function hasEmbeddedConversations(value: unknown): value is Record<string, unknown> {
+  return isPlainObject(value) && !isSplitConversationIndex(value)
+}
+
+function normalizeStringOrder(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  const seen = new Set<string>()
+  const order: string[] = []
+  for (const item of value) {
+    if (typeof item === 'string' && item.length > 0 && !seen.has(item)) {
+      seen.add(item)
+      order.push(item)
     }
-    const nextRaw = conversations[conversationId]
-    if (!nextRaw || typeof nextRaw !== 'object') {
-      conversations[conversationId] = currentRaw
-      protectedHistory = true
-      continue
-    }
-    if (mutation?.type === 'clear-messages' && mutation.conversationId === conversationId) {
-      continue
-    }
-
-    const currentConversation = currentRaw as ConversationShape
-    const nextConversation = nextRaw as ConversationShape
-    const mergedMessages = mergeConversationMessages(
-      currentConversation.messages,
-      nextConversation.messages,
-      next.schemaVersion === AGENT_CONVERSATION_SNAPSHOT_SCHEMA_VERSION,
-    )
-    // An external run can write an empty live composer before its global history is hydrated.
-    const mode = parseOwnerConversation(conversationId)?.mode
-    const keepDraft =
-      (mode === 'main' || mode === 'chat') &&
-      nextConversation.affairDraftLoaded !== true &&
-      !nextConversation.input &&
-      typeof currentConversation.input === 'string' &&
-      !!currentConversation.input
-    if (!mergedMessages.protected && !keepDraft) continue
-    conversations[conversationId] = {
-      ...nextConversation,
-      ...(mergedMessages.protected ? { messages: mergedMessages.messages } : {}),
-      ...(keepDraft ? { input: currentConversation.input } : {}),
-    }
-    protectedHistory = true
   }
+  return order
+}
 
-  if (!protectedHistory) return { value: nextValue, protected: false }
-
-  const order = Array.isArray(next.conversationOrder)
-    ? next.conversationOrder.filter((id): id is string => typeof id === 'string')
-    : []
-  for (const id of Object.keys(conversations)) {
-    if (!order.includes(id)) order.push(id)
+function toStoredConversationIndex(value: unknown): StoredConversationIndex {
+  if (!isPlainObject(value)) {
+    return {
+      storage: 'split',
+      conversations: {},
+      conversationOrder: [],
+      activeConversationId: null,
+    }
   }
-  order.sort((left, right) => {
-    const leftConversation = conversations[left] as ConversationShape | undefined
-    const rightConversation = conversations[right] as ConversationShape | undefined
-    const leftCreatedAt = numberOrInfinity(leftConversation?.createdAt)
-    const rightCreatedAt = numberOrInfinity(rightConversation?.createdAt)
+  const order = normalizeStringOrder(value.conversationOrder)
+  const active =
+    typeof value.activeConversationId === 'string'
+      ? value.activeConversationId
+      : value.activeConversationId === null
+        ? null
+        : (order[0] ?? null)
+  return {
+    ...(typeof value.schemaVersion === 'number' ? { schemaVersion: value.schemaVersion } : {}),
+    storage: 'split',
+    conversations: {},
+    conversationOrder: order,
+    activeConversationId: active,
+  }
+}
+
+function sortConversationIdsByCreatedAt(
+  ids: string[],
+  conversations: Record<string, Record<string, unknown>>,
+): string[] {
+  return [...ids].sort((left, right) => {
+    const leftConv = conversations[left] as ConversationShape | undefined
+    const rightConv = conversations[right] as ConversationShape | undefined
+    const leftCreatedAt = numberOrInfinity(leftConv?.createdAt)
+    const rightCreatedAt = numberOrInfinity(rightConv?.createdAt)
     return leftCreatedAt - rightCreatedAt || left.localeCompare(right)
   })
+}
 
+function buildSplitIndexFromEmbeddedAndDisk(
+  embedded: Record<string, unknown>,
+  diskConversations: Record<string, Record<string, unknown>>,
+  options?: { preserveMissingRequestedOrder?: boolean },
+): StoredConversationIndex {
+  const embeddedConversations = isPlainObject(embedded.conversations) ? embedded.conversations : {}
+  const requestedOrder = Array.isArray(embedded.conversationOrder)
+    ? normalizeStringOrder(embedded.conversationOrder)
+    : Object.keys(embeddedConversations)
+  const seen = new Set<string>()
+  const order: string[] = []
+  for (const id of requestedOrder) {
+    if (
+      (!options?.preserveMissingRequestedOrder && !Object.hasOwn(diskConversations, id)) ||
+      seen.has(id)
+    ) {
+      continue
+    }
+    seen.add(id)
+    order.push(id)
+  }
+  if (options?.preserveMissingRequestedOrder) {
+    for (const id of Object.keys(embeddedConversations)) {
+      if (seen.has(id)) continue
+      seen.add(id)
+      order.push(id)
+    }
+  }
+  const unlisted = Object.keys(diskConversations).filter((id) => !seen.has(id))
+  order.push(...sortConversationIdsByCreatedAt(unlisted, diskConversations))
+  const activeConversationId =
+    typeof embedded.activeConversationId === 'string'
+      ? embedded.activeConversationId
+      : embedded.activeConversationId === null
+        ? null
+        : (order[0] ?? null)
   return {
-    value: {
-      ...next,
-      conversations,
-      conversationOrder: order,
-      activeConversationId:
-        typeof next.activeConversationId === 'string' && conversations[next.activeConversationId]
-          ? next.activeConversationId
-          : next.activeConversationId === null && current.activeConversationId === null
-            ? null
-            : (order[0] ?? null),
+    ...(typeof embedded.schemaVersion === 'number'
+      ? { schemaVersion: embedded.schemaVersion }
+      : {}),
+    storage: 'split',
+    conversations: {},
+    conversationOrder: order,
+    activeConversationId,
+  }
+}
+
+function preserveIndexOrderOnIncompleteCopy(
+  snapshot: WorkspaceStateSnapshot,
+  previousOrder: string[] | undefined,
+  deleteTargetId: string | null,
+): WorkspaceStateSnapshot {
+  if (!previousOrder || previousOrder.length === 0) return snapshot
+  const section = snapshot.sections.agentConversations
+  if (!isPlainObject(section)) return snapshot
+  const index = toStoredConversationIndex(section)
+  const seen = new Set<string>()
+  const mergedOrder: string[] = []
+  for (const id of previousOrder) {
+    if (id === deleteTargetId || seen.has(id)) continue
+    seen.add(id)
+    mergedOrder.push(id)
+  }
+  for (const id of index.conversationOrder) {
+    if (id === deleteTargetId || seen.has(id)) continue
+    seen.add(id)
+    mergedOrder.push(id)
+  }
+  if (isDeepStrictEqual(index.conversationOrder, mergedOrder)) return snapshot
+  return {
+    ...snapshot,
+    sections: {
+      ...snapshot.sections,
+      agentConversations: {
+        ...index,
+        conversationOrder: mergedOrder,
+      },
     },
-    protected: true,
+  }
+}
+
+function sanitizeIncomingConversation(raw: Record<string, unknown>): {
+  conversation: Record<string, unknown>
+  messageOrder: string[] | undefined
+} {
+  const rawOrder = (raw as ConversationShape).messageOrder
+  const messageOrder = Array.isArray(rawOrder) ? normalizeStringOrder(rawOrder) : undefined
+  const { messageOrder: _omitted, ...rest } = raw
+  if (messageOrder && Array.isArray(rest.messages)) {
+    return {
+      conversation: {
+        ...rest,
+        messages: sortMessagesByOrder(rest.messages, messageOrder),
+      },
+      messageOrder,
+    }
+  }
+  return { conversation: rest, messageOrder }
+}
+
+function mergeSingleConversation(
+  conversationId: string,
+  currentRaw: Record<string, unknown>,
+  incomingRaw: Record<string, unknown>,
+  normalizeRedundantRawText: boolean,
+): { conversation: Record<string, unknown>; protected: boolean } {
+  const { conversation: nextConversation, messageOrder } = sanitizeIncomingConversation(incomingRaw)
+  const currentConversation = currentRaw as ConversationShape
+  const mergedMessages = mergeConversationMessages(
+    currentConversation.messages,
+    nextConversation.messages,
+    normalizeRedundantRawText,
+    messageOrder,
+  )
+  // An external run can write an empty live composer before its global history is hydrated.
+  const mode = parseOwnerConversation(conversationId)?.mode
+  const keepDraft =
+    (mode === 'main' || mode === 'chat') &&
+    nextConversation.affairDraftLoaded !== true &&
+    !nextConversation.input &&
+    typeof currentConversation.input === 'string' &&
+    Boolean(currentConversation.input)
+  return {
+    conversation: {
+      ...nextConversation,
+      ...(mergedMessages.changed ? { messages: mergedMessages.messages } : {}),
+      ...(keepDraft ? { input: currentConversation.input } : {}),
+    },
+    protected: mergedMessages.protected || keepDraft,
   }
 }
 
@@ -233,14 +380,17 @@ function mergeConversationMessages(
   currentValue: unknown,
   nextValue: unknown,
   normalizeRedundantRawText: boolean,
-): { messages: unknown; protected: boolean } {
+  messageOrder?: string[],
+): { messages: unknown; protected: boolean; changed: boolean } {
   if (!Array.isArray(currentValue) || !Array.isArray(nextValue)) {
     return Array.isArray(currentValue) && !Array.isArray(nextValue)
-      ? { messages: currentValue, protected: true }
-      : { messages: nextValue, protected: false }
+      ? { messages: currentValue, protected: true, changed: true }
+      : { messages: nextValue, protected: false, changed: false }
   }
 
   let protectedHistory = false
+  let keptFromCurrent = false
+  const orderSet = messageOrder ? new Set(messageOrder) : null
   const currentById = new Map<string, unknown>()
   for (const message of currentValue) {
     const id = messageId(message)
@@ -260,6 +410,7 @@ function mergeConversationMessages(
     )
       return message
     protectedHistory = true
+    keptFromCurrent = true
     return currentMessage
   })
 
@@ -269,17 +420,78 @@ function mergeConversationMessages(
       continue
     }
     messages.push(message)
-    protectedHistory = true
+    keptFromCurrent = true
+    if (!orderSet || !id || !orderSet.has(id)) {
+      protectedHistory = true
+    }
   }
 
-  if (protectedHistory) {
+  if (messageOrder) {
+    const sorted = sortMessagesByOrder(messages, messageOrder)
+    return {
+      messages: sorted,
+      protected: protectedHistory,
+      changed: keptFromCurrent || !isDeepStrictEqual(sorted, nextValue),
+    }
+  }
+
+  if (keptFromCurrent) {
     messages.sort((left, right) => {
       const leftTimestamp = numberOrInfinity((left as MessageShape | null)?.timestamp)
       const rightTimestamp = numberOrInfinity((right as MessageShape | null)?.timestamp)
       return leftTimestamp - rightTimestamp
     })
   }
-  return { messages, protected: protectedHistory }
+  return { messages, protected: protectedHistory, changed: keptFromCurrent }
+}
+
+function sortMessagesByOrder(messages: unknown[], messageOrder: string[]): unknown[] {
+  const orderIndex = new Map<string, number>()
+  for (const [index, id] of messageOrder.entries()) {
+    if (!orderIndex.has(id)) orderIndex.set(id, index)
+  }
+
+  const listed: Array<{ message: unknown; rank: number }> = []
+  const unlisted: Array<{ message: unknown; originalIndex: number }> = []
+
+  for (const [index, message] of messages.entries()) {
+    const id = messageId(message)
+    const rank = id !== null ? orderIndex.get(id) : undefined
+    if (rank !== undefined) {
+      listed.push({ message, rank })
+    } else {
+      unlisted.push({ message, originalIndex: index })
+    }
+  }
+
+  listed.sort((left, right) => left.rank - right.rank)
+  const result = listed.map((entry) => entry.message)
+  if (unlisted.length === 0) return result
+
+  unlisted.sort((left, right) => {
+    const leftTs = numberOrInfinity((left.message as MessageShape | null)?.timestamp)
+    const rightTs = numberOrInfinity((right.message as MessageShape | null)?.timestamp)
+    return leftTs - rightTs || left.originalIndex - right.originalIndex
+  })
+
+  for (const { message } of unlisted) {
+    const ts = finiteNumberOrNull((message as MessageShape | null)?.timestamp)
+    if (ts === null) {
+      result.push(message)
+      continue
+    }
+    const insertAt = result.findIndex((candidate) => {
+      const candidateTs = finiteNumberOrNull((candidate as MessageShape | null)?.timestamp)
+      return candidateTs !== null && candidateTs > ts
+    })
+    if (insertAt >= 0) {
+      result.splice(insertAt, 0, message)
+    } else {
+      result.push(message)
+    }
+  }
+
+  return result
 }
 
 function messageId(value: unknown): string | null {
@@ -300,6 +512,14 @@ function messagePayloadSize(value: unknown, normalizeRedundantRawText: boolean):
     content: message.content,
     resources: message.resources,
   }).length
+}
+
+function finiteNumberOrNull(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+function numberOrZero(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0
 }
 
 function numberOrInfinity(value: unknown): number {
@@ -434,9 +654,39 @@ function getWorkspaceId(workspaceKey?: string | null, ownerKey?: string | null):
     .slice(0, 16)
 }
 
+function getEmptyOwnerWorkspaceId(workspaceKey: string): string {
+  return createHash('sha256').update(`\0${workspaceKey}`).digest('hex').slice(0, 16)
+}
+
+function getCandidateCentralWorkspaceIds(
+  workspacePath: string,
+  ownerKey?: string | null,
+  legacyWorkspaceKey?: string,
+): string[] {
+  const ids = [getWorkspaceId(workspacePath, ownerKey)]
+  const legacyId = getWorkspaceId(legacyWorkspaceKey ?? workspacePath, ownerKey)
+  if (!ids.includes(legacyId)) ids.push(legacyId)
+  if (!ownerKey) {
+    for (const candidatePath of [workspacePath, legacyWorkspaceKey]) {
+      if (!candidatePath) continue
+      const emptyOwnerId = getEmptyOwnerWorkspaceId(candidatePath)
+      if (!ids.includes(emptyOwnerId)) ids.push(emptyOwnerId)
+    }
+  }
+  return ids
+}
+
+function getOwnerStateStem(ownerKey?: string | null): string {
+  if (!ownerKey) return 'unowned'
+  return createHash('sha256').update(ownerKey).digest('hex').slice(0, 16)
+}
+
 function getOwnerStateFileName(ownerKey?: string | null): string {
-  if (!ownerKey) return 'unowned.json'
-  return `${createHash('sha256').update(ownerKey).digest('hex').slice(0, 16)}.json`
+  return `${getOwnerStateStem(ownerKey)}.json`
+}
+
+function getOwnerConversationsDirName(ownerKey?: string | null): string {
+  return `${getOwnerStateStem(ownerKey)}.conversations`
 }
 
 function createEmptySnapshot(
@@ -500,6 +750,7 @@ export class WorkspaceStateService {
     localWorkspaces: {},
   }
   private stateLoadError: Error | null = null
+  private loadedCentralSourcePath: string | null = null
   private saveQueue: Promise<void> = Promise.resolve()
   private defaultWorkspaceQueue: Promise<unknown> = Promise.resolve()
   private fixedSpaceQueue: Promise<unknown> = Promise.resolve()
@@ -526,9 +777,11 @@ export class WorkspaceStateService {
   async loadState(): Promise<void> {
     await this.recoveryDiagnostics.load()
     this.stateLoadError = null
+    this.loadedCentralSourcePath = null
+    let loadedSourcePath: string | null = null
     try {
       this.state = await this.readStateFile(this.stateFilePath)
-      if (removeLegacyGlobalBrowserRestores(this.state)) await this.saveState()
+      loadedSourcePath = this.stateFilePath
       this.recordRecoveryTrace({
         event: 'state-index-loaded',
         outcome: 'primary',
@@ -553,7 +806,7 @@ export class WorkspaceStateService {
       console.warn('[WorkspaceStateService] 工作台状态索引读取失败，尝试备份:', error)
       try {
         this.state = await this.readStateFile(this.backupFilePath)
-        if (removeLegacyGlobalBrowserRestores(this.state)) await this.saveState()
+        loadedSourcePath = this.backupFilePath
         this.recordRecoveryTrace({
           event: 'state-index-recovered',
           outcome: 'backup',
@@ -577,6 +830,23 @@ export class WorkspaceStateService {
           outcome: 'primary-and-backup-unreadable',
           primaryStatus: diagnosticFileStatus(error),
           backupStatus: diagnosticFileStatus(backupError),
+        })
+      }
+    }
+    if (loadedSourcePath) {
+      this.loadedCentralSourcePath = loadedSourcePath
+      const removedLegacyTabs = removeLegacyGlobalBrowserRestores(this.state)
+      let migratedConversations = false
+      try {
+        migratedConversations =
+          await this.migrateAndSaveCentralEmbeddedConversations(loadedSourcePath)
+      } catch (error: unknown) {
+        console.warn('[WorkspaceStateService] 启动时迁移中央内嵌会话失败，保留内存内嵌会话:', error)
+        this.recordCentralEmbeddedMigrationFailures()
+      }
+      if (removedLegacyTabs && !migratedConversations) {
+        await this.saveState().catch((error: unknown) => {
+          console.warn('[WorkspaceStateService] 启动时保存工作台状态索引失败:', error)
         })
       }
     }
@@ -1229,48 +1499,61 @@ export class WorkspaceStateService {
   setOwnerDeskArchiveLookup(lookup: (id: string) => number | null | undefined) {
     this.deskArchiveTime = lookup
   }
+
+  private reconcileSingleConversation(
+    id: string,
+    item: Record<string, unknown>,
+    prior?: Record<string, unknown>,
+  ): Record<string, unknown> {
+    let nextItem = item
+    if (id.startsWith('owner-desk-') && this.deskArchiveTime) {
+      const at = this.deskArchiveTime(id.slice('owner-desk-'.length))
+      const desk = nextItem as { archivedAt?: number | null; ownerArchived?: boolean }
+      if (
+        (at && (!desk.ownerArchived || !desk.archivedAt)) ||
+        (at === null && desk.ownerArchived)
+      ) {
+        nextItem = { ...nextItem, archivedAt: at, ownerArchived: Boolean(at) }
+      }
+    }
+    if (!this.isOwnerSessionCurrent || !isOwnerConversationId(id) || !('sessionId' in nextItem)) {
+      return nextItem
+    }
+    if (
+      typeof nextItem.sessionId !== 'string' ||
+      this.isOwnerSessionCurrent(id, nextItem.sessionId)
+    )
+      return nextItem
+    // A delayed renderer flush may arrive after the replacement session was already persisted.
+    const priorSession = prior as
+      | { sessionId?: string; sessionCompatibilityFingerprint?: string | null }
+      | undefined
+    const current =
+      priorSession?.sessionId && this.isOwnerSessionCurrent(id, priorSession.sessionId)
+        ? priorSession
+        : null
+    return {
+      ...nextItem,
+      sessionId: current?.sessionId ?? null,
+      sessionCompatibilityFingerprint: current?.sessionCompatibilityFingerprint ?? null,
+    }
+  }
+
   private reconcileOwnerSessionIds(value: unknown, previous?: unknown): unknown {
     const saved = value as ConversationSnapshotShape | undefined
     if (!saved?.conversations) return value
     let conversations = saved.conversations
-    for (const [id, item] of Object.entries(saved.conversations)) {
-      if (
-        id.startsWith('owner-desk-') &&
-        this.deskArchiveTime &&
-        item &&
-        typeof item === 'object'
-      ) {
-        const at = this.deskArchiveTime(id.slice('owner-desk-'.length))
-        const desk = item as { archivedAt?: number | null; ownerArchived?: boolean }
-        if (
-          (at && (!desk.ownerArchived || !desk.archivedAt)) ||
-          (at === null && desk.ownerArchived)
-        ) {
-          if (conversations === saved.conversations) conversations = { ...conversations }
-          conversations[id] = { ...desk, archivedAt: at, ownerArchived: !!at }
-        }
-      }
-      if (
-        !this.isOwnerSessionCurrent ||
-        !isOwnerConversationId(id) ||
-        !item ||
-        typeof item !== 'object' ||
-        !('sessionId' in item)
+    for (const [id, rawItem] of Object.entries(saved.conversations)) {
+      if (!isPlainObject(rawItem)) continue
+      const priorRaw = (previous as ConversationSnapshotShape | undefined)?.conversations?.[id]
+      const reconciled = this.reconcileSingleConversation(
+        id,
+        rawItem,
+        isPlainObject(priorRaw) ? priorRaw : undefined,
       )
-        continue
-      if (typeof item.sessionId !== 'string' || this.isOwnerSessionCurrent(id, item.sessionId))
-        continue
-      if (conversations === saved.conversations) conversations = { ...conversations }
-      // A delayed renderer flush may arrive after the replacement session was already persisted.
-      const prior = (previous as ConversationSnapshotShape | undefined)?.conversations?.[id] as
-        | { sessionId?: string; sessionCompatibilityFingerprint?: string | null }
-        | undefined
-      const current =
-        prior?.sessionId && this.isOwnerSessionCurrent(id, prior.sessionId) ? prior : null
-      conversations[id] = {
-        ...(conversations[id] as object),
-        sessionId: current?.sessionId ?? null,
-        sessionCompatibilityFingerprint: current?.sessionCompatibilityFingerprint ?? null,
+      if (reconciled !== rawItem) {
+        if (conversations === saved.conversations) conversations = { ...conversations }
+        conversations[id] = reconciled
       }
     }
     return conversations === saved.conversations ? value : { ...saved, conversations }
@@ -1281,44 +1564,150 @@ export class WorkspaceStateService {
   ): Promise<WorkspaceStateSnapshot> {
     const section = snapshot.sections.agentConversations
     if (this.reconcileOwnerSessionIds(section) === section) return snapshot
-    return this.setSection(
+    await this.setSection(
       snapshot.workspaceKey,
       'agentConversations',
       reconcileOwnerSessions,
       snapshot.ownerKey,
     )
+    return this.readAssembledSnapshot(snapshot.workspaceKey, snapshot.ownerKey, false)
   }
 
   async getSnapshot(
     workspaceKey?: string | null,
     ownerKey?: string | null,
   ): Promise<WorkspaceStateSnapshot> {
+    const snapshot = await this.readAssembledSnapshot(workspaceKey, ownerKey, true)
+    return this.reconcileSnapshot(snapshot)
+  }
+
+  private async readAssembledSnapshot(
+    workspaceKey: string | null | undefined,
+    ownerKey: string | null | undefined,
+    diagnoseSelection: boolean,
+  ): Promise<WorkspaceStateSnapshot> {
     if (!workspaceKey || !isAbsolute(workspaceKey)) {
       this.assertCentralStateAvailable()
-      const snapshot = this.getCentralSnapshot(workspaceKey, ownerKey)
-      this.recordSnapshotSelection(snapshot, workspaceKey, ownerKey, 'central')
-      await this.recoveryDiagnostics.flush()
-      return this.reconcileSnapshot(snapshot)
+      const workspaceId = getWorkspaceId(workspaceKey, ownerKey)
+      return this.trackOperation(
+        this.enqueueWorkspaceMutation(workspaceId, async () => {
+          if (
+            hasEmbeddedConversations(
+              this.state.workspaces[workspaceId]?.sections.agentConversations,
+            )
+          ) {
+            try {
+              await this.migrateAndSaveCentralEmbeddedConversations(undefined, [workspaceId])
+            } catch (error: unknown) {
+              console.warn(
+                '[WorkspaceStateService] 读取时重试中央内嵌会话迁移失败，返回只读内嵌会话:',
+                error,
+              )
+              this.recordCentralEmbeddedMigrationFailures([workspaceId])
+            }
+          }
+          const indexSnapshot = this.getCentralSnapshot(workspaceKey, ownerKey)
+          const assembled = await this.assembleConversationSection(
+            indexSnapshot.sections.agentConversations,
+            this.getCentralConversationsDirPath(workspaceId),
+            null,
+            undefined,
+            diagnoseSelection ? { workspaceKey, ownerKey, source: 'central' } : undefined,
+          )
+          const snapshot = withAssembledConversations(indexSnapshot, assembled)
+          if (diagnoseSelection) {
+            this.recordSnapshotSelection(snapshot, workspaceKey, ownerKey, 'central')
+            await this.recoveryDiagnostics.flush()
+          }
+          return snapshot
+        }),
+      )
     }
 
-    const workspacePath = await this.resolveLocalWorkspacePath(workspaceKey)
-
-    await this.workspaceQueues.get(getWorkspaceId(workspacePath, ownerKey))?.catch(() => {})
-    try {
-      const snapshot = await this.getLocalSnapshot(workspacePath, ownerKey, workspaceKey)
-      await this.recoveryDiagnostics.flush()
-      return this.reconcileSnapshot(snapshot)
-    } catch (error) {
-      this.recordRecoveryTrace({
-        event: 'snapshot-missing',
-        outcome: 'local-snapshot-read-failed',
-        workspaceKey: workspacePath,
-        ownerKey,
-        source: 'empty',
-      })
-      await this.recoveryDiagnostics.flush()
-      throw error
-    }
+    const inputQueueKey = `input:${getWorkspaceId(workspaceKey, ownerKey)}`
+    return this.trackOperation(
+      this.enqueueWorkspaceMutation(inputQueueKey, async () => {
+        const workspacePath = await this.resolveLocalWorkspacePath(workspaceKey)
+        return this.enqueueWorkspaceMutation(getWorkspaceId(workspacePath, ownerKey), async () => {
+          try {
+            const local = await this.getLocalIndexSnapshot(
+              workspacePath,
+              ownerKey,
+              workspaceKey,
+              diagnoseSelection,
+              true,
+            )
+            const convDir =
+              local.storage === 'project'
+                ? this.getProjectConversationsDirPath(workspacePath, ownerKey)
+                : this.getCentralConversationsDirPath(getWorkspaceId(workspacePath, ownerKey))
+            const readOptions =
+              local.storage === 'project' ? undefined : { allowNullProjectId: true }
+            const traceSource: WorkspaceRecoveryTraceEntry['source'] =
+              local.source === 'empty'
+                ? local.storage === 'project'
+                  ? 'project-primary'
+                  : 'fallback'
+                : local.source
+            const assembled = await this.assembleConversationSection(
+              local.snapshot.sections.agentConversations,
+              convDir,
+              local.projectId,
+              readOptions,
+              diagnoseSelection
+                ? { workspaceKey: workspacePath, ownerKey, source: traceSource }
+                : undefined,
+            )
+            const snapshot = withAssembledConversations(local.snapshot, assembled)
+            if (diagnoseSelection) {
+              if (local.source === 'project-primary' || local.source === 'project-backup') {
+                this.recordRecoveryTrace({
+                  event: 'snapshot-selected',
+                  outcome: local.source,
+                  workspaceKey: workspacePath,
+                  ownerKey,
+                  source: local.source,
+                  summary: summarizeWorkspaceConversationSnapshot(
+                    snapshot.sections.agentConversations,
+                  ),
+                  primaryStatus: local.primaryStatus,
+                  backupStatus: local.backupStatus,
+                })
+              } else if (local.source === 'fallback') {
+                this.recordSnapshotSelection(snapshot, workspacePath, ownerKey, 'fallback')
+              } else if (snapshot.sections.agentConversations !== undefined) {
+                this.recordSnapshotSelection(snapshot, workspacePath, ownerKey, traceSource)
+              } else {
+                this.recordRecoveryTrace({
+                  event: 'snapshot-missing',
+                  outcome: 'created-empty',
+                  workspaceKey: workspacePath,
+                  ownerKey,
+                  source: 'empty',
+                  summary: summarizeWorkspaceConversationSnapshot(
+                    snapshot.sections.agentConversations,
+                  ),
+                })
+              }
+              await this.recoveryDiagnostics.flush()
+            }
+            return snapshot
+          } catch (error) {
+            if (diagnoseSelection) {
+              this.recordRecoveryTrace({
+                event: 'snapshot-missing',
+                outcome: 'local-snapshot-read-failed',
+                workspaceKey: workspacePath,
+                ownerKey,
+                source: 'empty',
+              })
+              await this.recoveryDiagnostics.flush()
+            }
+            throw error
+          }
+        })
+      }),
+    )
   }
 
   async setSection(
@@ -1333,13 +1722,20 @@ export class WorkspaceStateService {
       try {
         const snapshot = await this.trackOperation(
           this.enqueueWorkspaceMutation(getWorkspaceId(workspaceKey, ownerKey), async () => {
+            if (section === 'agentConversations') {
+              return this.setCentralAgentConversationsSection(
+                workspaceKey,
+                ownerKey,
+                value,
+                options,
+              )
+            }
             const current = this.getCentralSnapshot(workspaceKey, ownerKey)
-            const protectedValue = this.protectSectionValue(current, section, value, options)
+            const protectedValue = this.protectSectionValue(current, section, value)
             if (isDeepStrictEqual(current.sections[section], protectedValue)) return current
             const next = this.withSection(current, workspaceKey, ownerKey, section, protectedValue)
             this.state.workspaces[next.workspaceId] = next
             await this.saveState()
-            this.recordConversationWrite(workspaceKey, ownerKey, current, next, 'central')
             return next
           }),
         )
@@ -1356,12 +1752,21 @@ export class WorkspaceStateService {
     const operation = this.enqueueWorkspaceMutation(inputQueueKey, async () => {
       const workspacePath = await this.resolveLocalWorkspacePath(workspaceKey)
       return this.enqueueWorkspaceMutation(getWorkspaceId(workspacePath, ownerKey), async () => {
-        const current = await this.getLocalSnapshot(workspacePath, ownerKey, workspaceKey, false)
-        const protectedValue = this.protectSectionValue(current, section, value, options)
+        if (section === 'agentConversations') {
+          return this.setLocalAgentConversationsSection(
+            workspacePath,
+            ownerKey,
+            workspaceKey,
+            value,
+            options,
+          )
+        }
+        const local = await this.getLocalIndexSnapshot(workspacePath, ownerKey, workspaceKey, false)
+        const current = local.snapshot
+        const protectedValue = this.protectSectionValue(current, section, value)
         if (isDeepStrictEqual(current.sections[section], protectedValue)) return current
         const next = this.withSection(current, workspacePath, ownerKey, section, protectedValue)
-        const source = await this.persistLocalSnapshot(workspacePath, ownerKey, next)
-        this.recordConversationWrite(workspacePath, ownerKey, current, next, source)
+        await this.persistLocalSnapshot(workspacePath, ownerKey, next, local.storage)
         return next
       })
     })
@@ -1405,7 +1810,13 @@ export class WorkspaceStateService {
       this.enqueueWorkspaceMutation(inputQueueKey, async () => {
         const workspacePath = await this.resolveLocalWorkspacePath(workspaceKey)
         return this.enqueueWorkspaceMutation(getWorkspaceId(workspacePath, ownerKey), async () => {
-          const current = await this.getLocalSnapshot(workspacePath, ownerKey, workspaceKey, false)
+          const local = await this.getLocalIndexSnapshot(
+            workspacePath,
+            ownerKey,
+            workspaceKey,
+            false,
+          )
+          const current = local.snapshot
           const browserTabs = removeLegacyBrowserBookmarks(current.sections.browserTabs)
           if (isDeepStrictEqual(current.sections.browserTabs, browserTabs)) return current
           const next = this.withSection(
@@ -1415,7 +1826,7 @@ export class WorkspaceStateService {
             'browserTabs',
             browserTabs,
           )
-          await this.persistLocalSnapshot(workspacePath, ownerKey, next)
+          await this.persistLocalSnapshot(workspacePath, ownerKey, next, local.storage)
           return next
         })
       }),
@@ -1425,19 +1836,39 @@ export class WorkspaceStateService {
   async clear(workspaceKey?: string | null, ownerKey?: string | null): Promise<void> {
     if (!workspaceKey || !isAbsolute(workspaceKey)) {
       this.assertCentralStateAvailable()
+      const workspaceId = getWorkspaceId(workspaceKey, ownerKey)
       await this.trackOperation(
-        this.enqueueWorkspaceMutation(getWorkspaceId(workspaceKey, ownerKey), async () => {
-          delete this.state.workspaces[getWorkspaceId(workspaceKey, ownerKey)]
+        this.enqueueWorkspaceMutation(workspaceId, async () => {
+          await rm(this.getCentralConversationsDirPath(workspaceId), {
+            recursive: true,
+            force: true,
+          })
+          delete this.state.workspaces[workspaceId]
           await this.saveState()
         }),
       )
       return
     }
 
-    const operation = (async (): Promise<void> => {
+    const inputQueueKey = `input:${getWorkspaceId(workspaceKey, ownerKey)}`
+    const operation = this.enqueueWorkspaceMutation(inputQueueKey, async () => {
       const workspacePath = await this.resolveLocalWorkspacePath(workspaceKey)
-      await this.enqueueWorkspaceMutation(getWorkspaceId(workspacePath, ownerKey), async () => {
+      const canonicalId = getWorkspaceId(workspacePath, ownerKey)
+      const candidateIds = getCandidateCentralWorkspaceIds(workspacePath, ownerKey, workspaceKey)
+      await this.enqueueWorkspaceMutation(canonicalId, async () => {
         const context = await this.ensureProjectContext(workspacePath)
+        if (context.projectId) {
+          await rm(this.getProjectConversationsDirPath(workspacePath, ownerKey), {
+            recursive: true,
+            force: true,
+          })
+        }
+        for (const id of candidateIds) {
+          await rm(this.getCentralConversationsDirPath(id), {
+            recursive: true,
+            force: true,
+          })
+        }
         if (context.projectId) {
           const stateFilePath = this.getProjectStateFilePath(workspacePath, ownerKey)
           await Promise.all([
@@ -1445,8 +1876,9 @@ export class WorkspaceStateService {
             rm(`${stateFilePath}.bak`, { force: true }),
           ])
         }
-        delete this.state.workspaces[getWorkspaceId(workspacePath, ownerKey)]
-        delete this.state.workspaces[getWorkspaceId(workspaceKey, ownerKey)]
+        for (const id of candidateIds) {
+          delete this.state.workspaces[id]
+        }
         this.recordLocalWorkspace(
           workspacePath,
           ownerKey,
@@ -1456,7 +1888,7 @@ export class WorkspaceStateService {
         )
         await this.saveState()
       })
-    })()
+    })
     await this.trackOperation(operation)
   }
 
@@ -1549,64 +1981,1148 @@ export class WorkspaceStateService {
     return createEmptySnapshot(workspaceKey, ownerKey)
   }
 
-  private async getLocalSnapshot(
+  private getCentralConversationsDirPath(workspaceId: string): string {
+    return join(app.getPath('userData'), WORKSPACE_CONVERSATIONS_DIR, workspaceId)
+  }
+
+  private getProjectConversationsDirPath(workspacePath: string, ownerKey?: string | null): string {
+    return join(
+      workspacePath,
+      PROJECT_METADATA_DIR,
+      PROJECT_STATE_DIR,
+      getOwnerConversationsDirName(ownerKey),
+    )
+  }
+
+  private recordCentralEmbeddedMigrationFailures(onlyWorkspaceIds?: Iterable<string>): void {
+    const allowed = onlyWorkspaceIds ? new Set(onlyWorkspaceIds) : null
+    for (const [key, snapshot] of Object.entries(this.state.workspaces)) {
+      if (allowed && !allowed.has(key)) continue
+      const embedded = snapshot?.sections?.agentConversations
+      if (!hasEmbeddedConversations(embedded)) continue
+      this.recordRecoveryTrace({
+        event: 'conversation-write-failed',
+        outcome: 'central-embedded-migration-failed',
+        workspaceKey: snapshot.workspaceKey ?? snapshot.workspacePath ?? null,
+        ownerKey: snapshot.ownerKey ?? null,
+        source: 'central',
+        summary: summarizeWorkspaceConversationSnapshot(embedded),
+      })
+    }
+  }
+
+  private async migrateAndSaveCentralEmbeddedConversations(
+    sourceFilePath: string = this.loadedCentralSourcePath ?? this.stateFilePath,
+    onlyWorkspaceIds?: Iterable<string>,
+  ): Promise<boolean> {
+    const allowed = onlyWorkspaceIds ? new Set(onlyWorkspaceIds) : null
+    const previousSnapshots = new Map<string, WorkspaceStateSnapshot>()
+    for (const [key, snapshot] of Object.entries(this.state.workspaces)) {
+      if (allowed && !allowed.has(key)) continue
+      if (hasEmbeddedConversations(snapshot?.sections?.agentConversations)) {
+        previousSnapshots.set(key, snapshot)
+      }
+    }
+    if (previousSnapshots.size === 0) return false
+    try {
+      const migrated = await this.migrateCentralEmbeddedConversations(
+        sourceFilePath,
+        previousSnapshots.keys(),
+      )
+      if (!migrated) return false
+      await this.saveState()
+      return true
+    } catch (error) {
+      for (const [key, prev] of previousSnapshots) {
+        this.state.workspaces[key] = prev
+      }
+      throw error
+    }
+  }
+
+  private async migrateCentralEmbeddedConversations(
+    sourceFilePath: string = this.loadedCentralSourcePath ?? this.stateFilePath,
+    onlyWorkspaceIds?: Iterable<string>,
+  ): Promise<boolean> {
+    const allowed = onlyWorkspaceIds ? new Set(onlyWorkspaceIds) : null
+    const targets = Object.entries(this.state.workspaces).filter(
+      ([key, snapshot]) =>
+        (!allowed || allowed.has(key)) &&
+        hasEmbeddedConversations(snapshot?.sections?.agentConversations),
+    )
+    if (targets.length === 0) return false
+
+    const resolvedTargets: Array<{
+      key: string
+      snapshot: WorkspaceStateSnapshot
+      convDir: string
+      projectId: string | null
+      embedded: Record<string, unknown>
+    }> = []
+
+    for (const [key, snapshot] of targets) {
+      const workspaceKey = snapshot.workspaceKey ?? snapshot.workspacePath
+      const canonicalId = workspaceKey ? getWorkspaceId(workspaceKey, snapshot.ownerKey) : key
+      const convDir = this.getCentralConversationsDirPath(key)
+      const projectId =
+        this.state.localWorkspaces[key]?.projectId ??
+        this.state.localWorkspaces[canonicalId]?.projectId ??
+        null
+      const embedded = snapshot.sections.agentConversations as Record<string, unknown>
+      await this.writeEmbeddedConversationsToDir(convDir, projectId, embedded, {
+        allowNullProjectId: true,
+      })
+      resolvedTargets.push({ key, snapshot, convDir, projectId, embedded })
+    }
+
+    if (sourceFilePath) {
+      const preSplitPath = join(dirname(this.stateFilePath), 'workspace-state.pre-split.json')
+      await copyFile(sourceFilePath, preSplitPath, constants.COPYFILE_EXCL).catch(
+        (error: unknown) => {
+          const code = (error as NodeJS.ErrnoException).code
+          if (code !== 'EEXIST' && code !== 'ENOENT') throw error
+        },
+      )
+    }
+
+    for (const target of resolvedTargets) {
+      const disk = await readAllConversations(target.convDir, target.projectId, {
+        allowNullProjectId: true,
+      })
+      const splitIndex = buildSplitIndexFromEmbeddedAndDisk(target.embedded, disk.conversations)
+      this.state.workspaces[target.key] = {
+        ...target.snapshot,
+        sections: {
+          ...target.snapshot.sections,
+          agentConversations: splitIndex,
+        },
+      }
+    }
+    return true
+  }
+
+  private async writeEmbeddedConversationsToDir(
+    dirPath: string,
+    projectId: string | null,
+    embedded: Record<string, unknown>,
+    readOptions?: ReadConversationOptions,
+  ): Promise<void> {
+    const rawConversations = isPlainObject(embedded.conversations) ? embedded.conversations : {}
+    const normalizeRedundantRawText =
+      embedded.schemaVersion === AGENT_CONVERSATION_SNAPSHOT_SCHEMA_VERSION
+    for (const [convId, rawConv] of Object.entries(rawConversations)) {
+      if (!isPlainObject(rawConv)) continue
+      const existing = await readConversationBody(dirPath, convId, projectId, readOptions)
+      let mergedConv: Record<string, unknown>
+      if (existing.status === 'ok') {
+        const existingNewer =
+          numberOrZero((existing.conversation as ConversationShape).updatedAt) >
+          numberOrZero((rawConv as ConversationShape).updatedAt)
+        const merged = existingNewer
+          ? mergeSingleConversation(
+              convId,
+              rawConv,
+              existing.conversation,
+              normalizeRedundantRawText,
+            )
+          : mergeSingleConversation(
+              convId,
+              existing.conversation,
+              rawConv,
+              normalizeRedundantRawText,
+            )
+        mergedConv = this.reconcileSingleConversation(
+          convId,
+          merged.conversation,
+          existing.conversation,
+        )
+        if (isDeepStrictEqual(existing.conversation, mergedConv)) continue
+      } else {
+        mergedConv = this.reconcileSingleConversation(
+          convId,
+          sanitizeIncomingConversation(rawConv).conversation,
+        )
+      }
+      await writeConversationBody(dirPath, convId, projectId, mergedConv)
+    }
+  }
+
+  private async copyConversationsToDir(
+    sourceDir: string,
+    sourceProjectId: string | null,
+    sourceReadOptions: ReadConversationOptions | undefined,
+    targetDir: string,
+    targetProjectId: string | null,
+    targetReadOptions?: ReadConversationOptions,
+    excludeIds?: Set<string>,
+  ): Promise<{
+    copied: Record<string, Record<string, unknown>>
+    hasSourceFailures: boolean
+  }> {
+    const sourceRead = await readAllConversations(sourceDir, sourceProjectId, sourceReadOptions)
+    const hasSourceFailures = sourceRead.failures.length > 0
+    if (hasSourceFailures) {
+      console.warn(
+        `[WorkspaceStateService] 复制会话目录时有 ${sourceRead.failures.length} 个会话文件读取失败，将保留源目录`,
+      )
+    }
+    const copied: Record<string, Record<string, unknown>> = {}
+    for (const [convId, sourceConv] of Object.entries(sourceRead.conversations)) {
+      if (excludeIds?.has(convId)) continue
+      const existing = await readConversationBody(
+        targetDir,
+        convId,
+        targetProjectId,
+        targetReadOptions,
+      )
+      let nextConv = sourceConv
+      if (existing.status === 'ok') {
+        const existingNewer =
+          numberOrZero((existing.conversation as ConversationShape).updatedAt) >
+          numberOrZero((sourceConv as ConversationShape).updatedAt)
+        nextConv = (
+          existingNewer
+            ? mergeSingleConversation(convId, sourceConv, existing.conversation, true)
+            : mergeSingleConversation(convId, existing.conversation, sourceConv, true)
+        ).conversation
+        nextConv = this.reconcileSingleConversation(convId, nextConv, existing.conversation)
+        if (isDeepStrictEqual(existing.conversation, nextConv)) {
+          copied[convId] = nextConv
+          continue
+        }
+      } else {
+        nextConv = this.reconcileSingleConversation(convId, nextConv)
+      }
+      await writeConversationBody(targetDir, convId, targetProjectId, nextConv)
+      copied[convId] = nextConv
+    }
+    return { copied, hasSourceFailures }
+  }
+
+  private async assembleConversationSection(
+    rawSection: unknown,
+    dirPath: string,
+    expectedProjectId: string | null,
+    readOptions?: ReadConversationOptions,
+    traceContext?: {
+      workspaceKey: string | null | undefined
+      ownerKey: string | null | undefined
+      source: WorkspaceRecoveryTraceEntry['source']
+    },
+  ): Promise<AssembledConversationSection | undefined> {
+    const embeddedMode = hasEmbeddedConversations(rawSection)
+    let readResult: ReadAllConversationsResult
+    try {
+      readResult = await readAllConversations(dirPath, expectedProjectId, readOptions)
+    } catch (error: unknown) {
+      if (!embeddedMode) throw error
+      console.warn('[WorkspaceStateService] 读取拆分会话目录失败，降级返回内嵌会话:', error)
+      readResult = { conversations: {}, recoveredFromBackup: [], failures: [], ignoredCount: 0 }
+    }
+    if (traceContext) {
+      for (const recovered of readResult.recoveredFromBackup) {
+        this.recordRecoveryTrace({
+          event: 'snapshot-selected',
+          outcome: 'conversation-body-backup-recovered',
+          workspaceKey: traceContext.workspaceKey,
+          ownerKey: traceContext.ownerKey,
+          source: traceContext.source,
+          primaryStatus: recovered.primaryStatus,
+          backupStatus: 'ok',
+        })
+      }
+      for (const failure of readResult.failures) {
+        this.recordRecoveryTrace({
+          event: 'snapshot-missing',
+          outcome: 'conversation-body-unreadable',
+          workspaceKey: traceContext.workspaceKey,
+          ownerKey: traceContext.ownerKey,
+          source: traceContext.source,
+          primaryStatus: failure.primaryStatus,
+          backupStatus: failure.backupStatus,
+        })
+      }
+    }
+
+    if (rawSection === undefined) {
+      if (Object.keys(readResult.conversations).length === 0) return undefined
+      const order = sortConversationIdsByCreatedAt(
+        Object.keys(readResult.conversations),
+        readResult.conversations,
+      )
+      return {
+        conversations: readResult.conversations,
+        conversationOrder: order,
+        activeConversationId: order[0] ?? null,
+      }
+    }
+
+    if (embeddedMode) {
+      const mergedConversations: Record<string, Record<string, unknown>> = {
+        ...readResult.conversations,
+      }
+      const rawConversations = isPlainObject(rawSection.conversations)
+        ? rawSection.conversations
+        : {}
+      const normalizeRedundantRawText =
+        rawSection.schemaVersion === AGENT_CONVERSATION_SNAPSHOT_SCHEMA_VERSION
+      for (const [convId, rawConv] of Object.entries(rawConversations)) {
+        if (!isPlainObject(rawConv)) continue
+        const existingConv = mergedConversations[convId]
+        if (existingConv) {
+          const existingNewer =
+            numberOrZero((existingConv as ConversationShape).updatedAt) >
+            numberOrZero((rawConv as ConversationShape).updatedAt)
+          const merged = existingNewer
+            ? mergeSingleConversation(convId, rawConv, existingConv, normalizeRedundantRawText)
+            : mergeSingleConversation(convId, existingConv, rawConv, normalizeRedundantRawText)
+          mergedConversations[convId] = this.reconcileSingleConversation(
+            convId,
+            merged.conversation,
+            existingConv,
+          )
+        } else {
+          mergedConversations[convId] = this.reconcileSingleConversation(
+            convId,
+            sanitizeIncomingConversation(rawConv).conversation,
+          )
+        }
+      }
+      const requestedOrder = Array.isArray(rawSection.conversationOrder)
+        ? normalizeStringOrder(rawSection.conversationOrder)
+        : Object.keys(rawConversations)
+      const seen = new Set<string>()
+      const conversationOrder: string[] = []
+      for (const id of requestedOrder) {
+        if (seen.has(id) || !Object.hasOwn(mergedConversations, id)) continue
+        seen.add(id)
+        conversationOrder.push(id)
+      }
+      const unlisted = Object.keys(mergedConversations).filter((id) => !seen.has(id))
+      conversationOrder.push(...sortConversationIdsByCreatedAt(unlisted, mergedConversations))
+      const activeConversationId =
+        rawSection.activeConversationId === null
+          ? null
+          : typeof rawSection.activeConversationId === 'string' &&
+              Object.hasOwn(mergedConversations, rawSection.activeConversationId)
+            ? rawSection.activeConversationId
+            : (conversationOrder[0] ?? null)
+      return {
+        ...(typeof rawSection.schemaVersion === 'number'
+          ? { schemaVersion: rawSection.schemaVersion }
+          : {}),
+        conversations: mergedConversations,
+        conversationOrder,
+        activeConversationId,
+      }
+    }
+
+    const index = toStoredConversationIndex(rawSection)
+    const seen = new Set<string>()
+    const indexedOrder: string[] = []
+    for (const id of index.conversationOrder) {
+      if (seen.has(id)) continue
+      if (Object.hasOwn(readResult.conversations, id)) {
+        seen.add(id)
+        indexedOrder.push(id)
+      } else if (traceContext) {
+        this.recordRecoveryTrace({
+          event: 'snapshot-missing',
+          outcome: 'indexed-conversation-body-missing',
+          workspaceKey: traceContext.workspaceKey,
+          ownerKey: traceContext.ownerKey,
+          source: traceContext.source,
+          primaryStatus: 'missing',
+          backupStatus: 'missing',
+        })
+      }
+    }
+    const unlisted = Object.keys(readResult.conversations).filter((id) => !seen.has(id))
+    const conversationOrder = [
+      ...indexedOrder,
+      ...sortConversationIdsByCreatedAt(unlisted, readResult.conversations),
+    ]
+    const activeConversationId =
+      index.activeConversationId === null
+        ? null
+        : typeof index.activeConversationId === 'string' &&
+            Object.hasOwn(readResult.conversations, index.activeConversationId)
+          ? index.activeConversationId
+          : (conversationOrder[0] ?? null)
+
+    return {
+      ...(index.schemaVersion !== undefined ? { schemaVersion: index.schemaVersion } : {}),
+      conversations: readResult.conversations,
+      conversationOrder,
+      activeConversationId,
+    }
+  }
+
+  private async setCentralAgentConversationsSection(
+    workspaceKey: string | null | undefined,
+    ownerKey: string | null | undefined,
+    value: unknown,
+    options?: WorkspaceStateSetSectionOptions,
+  ): Promise<WorkspaceStateSnapshot> {
+    const workspaceId = getWorkspaceId(workspaceKey, ownerKey)
+    if (hasEmbeddedConversations(this.state.workspaces[workspaceId]?.sections.agentConversations)) {
+      await this.migrateAndSaveCentralEmbeddedConversations(undefined, [workspaceId])
+    }
+    const current = this.getCentralSnapshot(workspaceKey, ownerKey)
+    const convDir = this.getCentralConversationsDirPath(workspaceId)
+    return this.applyAgentConversationsMutation({
+      current,
+      workspaceKey,
+      ownerKey,
+      value,
+      options,
+      convDir,
+      projectId: null,
+      readOptions: undefined,
+      source: 'central',
+      persist: async (conversationsToWrite, deleteTargetId, nextIndexSnapshot, indexChanged) => {
+        const hasBodyWrites = Object.keys(conversationsToWrite).length > 0
+        for (const [convId, conv] of Object.entries(conversationsToWrite)) {
+          await writeConversationBody(convDir, convId, null, conv)
+        }
+        const deletedFromDisk = deleteTargetId
+          ? await deleteConversationBody(convDir, deleteTargetId)
+          : false
+        if (!hasBodyWrites && !deletedFromDisk && !indexChanged) {
+          return null
+        }
+        this.state.workspaces[nextIndexSnapshot.workspaceId] = nextIndexSnapshot
+        await this.saveState()
+        return { source: 'central', deletedFromDisk }
+      },
+    })
+  }
+
+  private async setLocalAgentConversationsSection(
+    workspacePath: string,
+    ownerKey: string | null | undefined,
+    legacyWorkspaceKey: string,
+    value: unknown,
+    options?: WorkspaceStateSetSectionOptions,
+  ): Promise<WorkspaceStateSnapshot> {
+    const local = await this.getLocalIndexSnapshot(
+      workspacePath,
+      ownerKey,
+      legacyWorkspaceKey,
+      false,
+    )
+    const workspaceId = getWorkspaceId(workspacePath, ownerKey)
+    const useProjectDir = local.storage === 'project' && Boolean(local.projectId)
+    const convDir = useProjectDir
+      ? this.getProjectConversationsDirPath(workspacePath, ownerKey)
+      : this.getCentralConversationsDirPath(workspaceId)
+    const readOptions = useProjectDir ? undefined : { allowNullProjectId: true }
+    const previousOrder = isPlainObject(local.snapshot.sections.agentConversations)
+      ? toStoredConversationIndex(local.snapshot.sections.agentConversations).conversationOrder
+      : undefined
+
+    return this.applyAgentConversationsMutation({
+      current: local.snapshot,
+      workspaceKey: workspacePath,
+      ownerKey,
+      value,
+      options,
+      convDir,
+      projectId: local.projectId,
+      readOptions,
+      source: useProjectDir ? 'project-primary' : 'fallback',
+      persist: async (conversationsToWrite, deleteTargetId, nextIndexSnapshot, indexChanged) => {
+        const hasBodyWrites = Object.keys(conversationsToWrite).length > 0
+        if (useProjectDir && local.projectId) {
+          try {
+            if (hasBodyWrites || deleteTargetId || indexChanged) {
+              await this.ensureProjectStateGitExclude(workspacePath)
+            }
+            for (const [convId, conv] of Object.entries(conversationsToWrite)) {
+              await writeConversationBody(convDir, convId, local.projectId, conv)
+            }
+            const deletedFromDisk = deleteTargetId
+              ? await deleteConversationBody(convDir, deleteTargetId)
+              : false
+            if (!hasBodyWrites && !deletedFromDisk && !indexChanged) {
+              return null
+            }
+            await this.writeProjectSnapshot(
+              workspacePath,
+              ownerKey,
+              local.projectId,
+              nextIndexSnapshot,
+            )
+            const indexTouched = this.recordLocalWorkspace(
+              workspacePath,
+              ownerKey,
+              nextIndexSnapshot.updatedAt,
+              'project',
+              local.projectId,
+            )
+            if (indexTouched) await this.saveState()
+            return { source: 'project-primary', deletedFromDisk }
+          } catch (error: unknown) {
+            console.warn('[WorkspaceStateService] 项目目录不可写，切换到全局 fallback:', error)
+          }
+
+          this.assertCentralStateAvailable()
+          const fallbackDir = this.getCentralConversationsDirPath(workspaceId)
+          const excluded = new Set(Object.keys(conversationsToWrite))
+          if (deleteTargetId) excluded.add(deleteTargetId)
+          let copyIncomplete = false
+          try {
+            const copyResult = await this.copyConversationsToDir(
+              convDir,
+              local.projectId,
+              undefined,
+              fallbackDir,
+              local.projectId,
+              { allowNullProjectId: true },
+              excluded,
+            )
+            if (copyResult.hasSourceFailures) copyIncomplete = true
+          } catch (copyError: unknown) {
+            copyIncomplete = true
+            console.warn(
+              '[WorkspaceStateService] 切换到全局 fallback 时复制项目会话失败:',
+              copyError,
+            )
+          }
+          for (const [convId, conv] of Object.entries(conversationsToWrite)) {
+            await writeConversationBody(fallbackDir, convId, local.projectId, conv)
+          }
+          const deletedFromFallback = deleteTargetId
+            ? await deleteConversationBody(fallbackDir, deleteTargetId)
+            : false
+          const fallbackSnapshot = copyIncomplete
+            ? preserveIndexOrderOnIncompleteCopy(nextIndexSnapshot, previousOrder, deleteTargetId)
+            : nextIndexSnapshot
+          this.state.workspaces[workspaceId] = fallbackSnapshot
+          this.recordLocalWorkspace(
+            workspacePath,
+            ownerKey,
+            fallbackSnapshot.updatedAt,
+            'fallback',
+            local.projectId,
+          )
+          await this.saveState()
+          return {
+            source: 'fallback',
+            deletedFromDisk: deletedFromFallback || Boolean(deleteTargetId),
+            persistedSnapshot: fallbackSnapshot,
+          }
+        }
+
+        this.assertCentralStateAvailable()
+        const fallbackDir = this.getCentralConversationsDirPath(workspaceId)
+        for (const [convId, conv] of Object.entries(conversationsToWrite)) {
+          await writeConversationBody(fallbackDir, convId, local.projectId, conv)
+        }
+        const deletedFromDisk = deleteTargetId
+          ? await deleteConversationBody(fallbackDir, deleteTargetId)
+          : false
+        if (!hasBodyWrites && !deletedFromDisk && !indexChanged) {
+          return null
+        }
+        this.state.workspaces[workspaceId] = nextIndexSnapshot
+        this.recordLocalWorkspace(
+          workspacePath,
+          ownerKey,
+          nextIndexSnapshot.updatedAt,
+          'fallback',
+          local.projectId,
+        )
+        await this.saveState()
+        return { source: 'fallback', deletedFromDisk }
+      },
+    })
+  }
+
+  private async applyAgentConversationsMutation(input: {
+    current: WorkspaceStateSnapshot
+    workspaceKey: string | null | undefined
+    ownerKey: string | null | undefined
+    value: unknown
+    options?: WorkspaceStateSetSectionOptions
+    convDir: string
+    projectId: string | null
+    readOptions?: ReadConversationOptions
+    source: 'central' | 'project-primary' | 'fallback'
+    persist: (
+      conversationsToWrite: Record<string, Record<string, unknown>>,
+      deleteTargetId: string | null,
+      nextIndexSnapshot: WorkspaceStateSnapshot,
+      indexChanged: boolean,
+    ) => Promise<{
+      source: 'central' | 'project-primary' | 'fallback'
+      deletedFromDisk: boolean
+      persistedSnapshot?: WorkspaceStateSnapshot
+    } | null>
+  }): Promise<WorkspaceStateSnapshot> {
+    const { current, workspaceKey, ownerKey, value, options, convDir, projectId, readOptions } =
+      input
+    const rawCurrentSection = current.sections.agentConversations
+    const currentIndex = isPlainObject(rawCurrentSection)
+      ? toStoredConversationIndex(rawCurrentSection)
+      : undefined
+
+    if (options?.clearActiveConversationId) {
+      if (!currentIndex || currentIndex.activeConversationId !== options.clearActiveConversationId)
+        return current
+      const nextIndex: StoredConversationIndex = {
+        ...currentIndex,
+        activeConversationId: null,
+      }
+      const nextIndexSnapshot = this.withSection(
+        current,
+        workspaceKey,
+        ownerKey,
+        'agentConversations',
+        nextIndex,
+      )
+      const persisted = await input.persist({}, null, nextIndexSnapshot, true)
+      if (!persisted) return current
+      this.recordPartialConversationWrite(
+        workspaceKey,
+        ownerKey,
+        currentIndex,
+        {},
+        nextIndex,
+        {},
+        persisted.source,
+      )
+      return nextIndexSnapshot
+    }
+
+    if (value === reconcileOwnerSessions) {
+      const all = await readAllConversations(convDir, projectId, readOptions)
+      const previousChanged: Record<string, Record<string, unknown>> = {}
+      const nextChanged: Record<string, Record<string, unknown>> = {}
+      for (const [id, currentConv] of Object.entries(all.conversations)) {
+        const reconciled = this.reconcileSingleConversation(id, currentConv)
+        if (!isDeepStrictEqual(currentConv, reconciled)) {
+          previousChanged[id] = currentConv
+          nextChanged[id] = reconciled
+        }
+      }
+      if (Object.keys(nextChanged).length === 0) return current
+      const nextIndex =
+        currentIndex ??
+        buildSplitIndexFromEmbeddedAndDisk({ conversations: all.conversations }, all.conversations)
+      const indexChanged = !isDeepStrictEqual(rawCurrentSection, nextIndex)
+      const nextIndexSnapshot = this.withSection(
+        current,
+        workspaceKey,
+        ownerKey,
+        'agentConversations',
+        nextIndex,
+      )
+      const persisted = await input.persist(nextChanged, null, nextIndexSnapshot, indexChanged)
+      if (!persisted) return current
+      this.recordPartialConversationWrite(
+        workspaceKey,
+        ownerKey,
+        currentIndex,
+        previousChanged,
+        nextIndex,
+        nextChanged,
+        persisted.source,
+      )
+      return snapshotWithPartialConversations(nextIndexSnapshot, nextIndex, nextChanged)
+    }
+
+    const mutation = options?.conversationHistoryMutation
+    const mutationId = mutation?.conversationId
+    if (
+      mutationId?.startsWith('owner-desk-') &&
+      this.deskArchiveTime?.(mutationId.slice('owner-desk-'.length))
+    ) {
+      throw Error('已删除 Bot 的主聊天归档只读')
+    }
+
+    if (!isPlainObject(value)) {
+      if (currentIndex) {
+        this.recordRecoveryTrace({
+          event: 'conversation-write-regression',
+          outcome: 'protected-smaller-snapshot',
+          workspaceKey: current.workspaceKey,
+          ownerKey: current.ownerKey,
+          summary: summarizeWorkspaceConversationSnapshot(value),
+          previousSummary: summarizeWorkspaceConversationSnapshot(currentIndex),
+        })
+      }
+      return current
+    }
+
+    const incomingConversations = isPlainObject(value.conversations) ? value.conversations : {}
+    const deleteTargetId = mutation?.type === 'delete-conversation' ? mutation.conversationId : null
+    const clearTargetId = mutation?.type === 'clear-messages' ? mutation.conversationId : null
+    const normalizeRedundantRawText =
+      value.schemaVersion === AGENT_CONVERSATION_SNAPSHOT_SCHEMA_VERSION
+
+    const previousInvolved: Record<string, Record<string, unknown>> = {}
+    const nextInvolved: Record<string, Record<string, unknown>> = {}
+    const conversationsToWrite: Record<string, Record<string, unknown>> = {}
+    let protectedAny = false
+
+    for (const [convId, rawNext] of Object.entries(incomingConversations)) {
+      if (convId === deleteTargetId || !isPlainObject(rawNext)) continue
+      const existing = await readConversationBody(convDir, convId, projectId, readOptions)
+      if (
+        existing.status === 'ok' &&
+        existing.source === 'backup' &&
+        existing.primaryStatus !== 'ok'
+      ) {
+        this.recordRecoveryTrace({
+          event: 'snapshot-selected',
+          outcome: 'conversation-body-backup-recovered',
+          workspaceKey,
+          ownerKey,
+          source: input.source,
+          primaryStatus: existing.primaryStatus,
+          backupStatus: 'ok',
+        })
+      } else if (existing.status === 'failed') {
+        this.recordRecoveryTrace({
+          event: 'snapshot-missing',
+          outcome: 'conversation-body-unreadable',
+          workspaceKey,
+          ownerKey,
+          source: input.source,
+          primaryStatus: existing.primaryStatus,
+          backupStatus: existing.backupStatus,
+        })
+      }
+      const currentConv = existing.status === 'ok' ? existing.conversation : undefined
+      if (currentConv) previousInvolved[convId] = currentConv
+
+      let candidateConv: Record<string, unknown>
+      if (currentConv && convId !== clearTargetId) {
+        const merged = mergeSingleConversation(
+          convId,
+          currentConv,
+          rawNext,
+          normalizeRedundantRawText,
+        )
+        candidateConv = merged.conversation
+        if (merged.protected) protectedAny = true
+      } else {
+        candidateConv = sanitizeIncomingConversation(rawNext).conversation
+      }
+
+      const finalConv = this.reconcileSingleConversation(convId, candidateConv, currentConv)
+      nextInvolved[convId] = finalConv
+      if (!currentConv || !isDeepStrictEqual(currentConv, finalConv)) {
+        conversationsToWrite[convId] = finalConv
+      }
+    }
+
+    if (protectedAny) {
+      const previousView = currentIndex
+        ? { ...currentIndex, conversations: previousInvolved }
+        : { conversations: previousInvolved, conversationOrder: Object.keys(previousInvolved) }
+      this.recordRecoveryTrace({
+        event: 'conversation-write-regression',
+        outcome: 'protected-smaller-snapshot',
+        workspaceKey: current.workspaceKey,
+        ownerKey: current.ownerKey,
+        summary: summarizeWorkspaceConversationSnapshot(value),
+        previousSummary: summarizeWorkspaceConversationSnapshot(previousView),
+      })
+    }
+
+    const schemaVersion =
+      typeof value.schemaVersion === 'number' ? value.schemaVersion : currentIndex?.schemaVersion
+    const hasExplicitOrder = Array.isArray(value.conversationOrder)
+    const baseOrder = hasExplicitOrder
+      ? normalizeStringOrder(value.conversationOrder)
+      : (currentIndex?.conversationOrder ?? [])
+    const orderSet = new Set<string>()
+    const nextOrder: string[] = []
+    for (const id of baseOrder) {
+      if (id === deleteTargetId || orderSet.has(id)) continue
+      orderSet.add(id)
+      nextOrder.push(id)
+    }
+    for (const id of Object.keys(nextInvolved)) {
+      if (id === deleteTargetId || orderSet.has(id)) continue
+      orderSet.add(id)
+      nextOrder.push(id)
+    }
+
+    const nextActiveId =
+      typeof value.activeConversationId === 'string'
+        ? value.activeConversationId === deleteTargetId
+          ? (nextOrder[0] ?? null)
+          : value.activeConversationId
+        : value.activeConversationId === null
+          ? null
+          : currentIndex?.activeConversationId === deleteTargetId
+            ? (nextOrder[0] ?? null)
+            : (currentIndex?.activeConversationId ?? nextOrder[0] ?? null)
+
+    const nextIndex: StoredConversationIndex = {
+      ...(schemaVersion !== undefined ? { schemaVersion } : {}),
+      storage: 'split',
+      conversations: {},
+      conversationOrder: nextOrder,
+      activeConversationId: nextActiveId,
+    }
+
+    const indexChanged = !isDeepStrictEqual(rawCurrentSection, nextIndex)
+    const hasBodyWrites = Object.keys(conversationsToWrite).length > 0
+
+    if (!hasBodyWrites && !deleteTargetId && !indexChanged) {
+      return snapshotWithPartialConversations(current, nextIndex, nextInvolved)
+    }
+    const nextIndexSnapshot = this.withSection(
+      current,
+      workspaceKey,
+      ownerKey,
+      'agentConversations',
+      nextIndex,
+    )
+    const persisted = await input.persist(
+      conversationsToWrite,
+      deleteTargetId,
+      nextIndexSnapshot,
+      indexChanged,
+    )
+    if (!persisted) {
+      return snapshotWithPartialConversations(current, nextIndex, nextInvolved)
+    }
+    const removedIndexedConversation = Boolean(
+      deleteTargetId && currentIndex?.conversationOrder.includes(deleteTargetId),
+    )
+    const finalIndexSnapshot = persisted.persistedSnapshot ?? nextIndexSnapshot
+    const finalIndex = toStoredConversationIndex(finalIndexSnapshot.sections.agentConversations)
+    this.recordPartialConversationWrite(
+      workspaceKey,
+      ownerKey,
+      currentIndex,
+      previousInvolved,
+      finalIndex,
+      nextInvolved,
+      persisted.source,
+      persisted.deletedFromDisk || removedIndexedConversation,
+    )
+    return snapshotWithPartialConversations(finalIndexSnapshot, finalIndex, nextInvolved)
+  }
+
+  private async getLocalIndexSnapshot(
     workspacePath: string,
     ownerKey?: string | null,
     legacyWorkspaceKey?: string,
     diagnoseSelection = true,
-  ): Promise<WorkspaceStateSnapshot> {
+    allowReadOnlyEmbeddedFallback = false,
+  ): Promise<LocalIndexSnapshotRead> {
     const context = await this.ensureProjectContext(workspacePath)
+    const canonicalId = getWorkspaceId(workspacePath, ownerKey)
+    const candidateIds = getCandidateCentralWorkspaceIds(
+      workspacePath,
+      ownerKey,
+      legacyWorkspaceKey,
+    )
+
     if (context.projectId) {
-      const projectSnapshot = await this.readProjectSnapshot(
+      const projectRead = await this.readProjectSnapshotWithSource(
         workspacePath,
         ownerKey,
         context,
         diagnoseSelection,
       )
-      if (projectSnapshot) {
-        const normalized = normalizeSnapshot(projectSnapshot, ownerKey, workspacePath)
-        const changed = this.recordLocalWorkspace(
-          workspacePath,
-          ownerKey,
-          normalized.updatedAt,
-          'project',
-          context.projectId,
-        )
-        if (changed) await this.saveState()
-        return normalized
+      if (projectRead) {
+        let currentSnapshot = normalizeSnapshot(projectRead.snapshot, ownerKey, workspacePath)
+
+        if (!this.stateLoadError) {
+          const matchedFallbackId = candidateIds.find((id) => Boolean(this.state.workspaces[id]))
+          const pendingFallback = matchedFallbackId
+            ? this.state.workspaces[matchedFallbackId]
+            : undefined
+          const fallbackEntry = candidateIds
+            .map((id) => this.state.localWorkspaces[id])
+            .find(Boolean)
+          const fallbackMatchesProject =
+            !fallbackEntry?.projectId || fallbackEntry.projectId === context.projectId
+          if (pendingFallback && fallbackMatchesProject) {
+            if (context.writable) {
+              try {
+                currentSnapshot = await this.mergeCentralFallbackIntoProject(
+                  workspacePath,
+                  ownerKey,
+                  context.projectId,
+                  candidateIds,
+                  currentSnapshot,
+                  pendingFallback,
+                  fallbackEntry?.projectId ?? null,
+                  projectRead.sourceFilePath,
+                )
+                const changed = this.recordLocalWorkspace(
+                  workspacePath,
+                  ownerKey,
+                  currentSnapshot.updatedAt,
+                  'project',
+                  context.projectId,
+                )
+                if (changed) await this.saveState()
+                return {
+                  snapshot: currentSnapshot,
+                  storage: 'project',
+                  projectId: context.projectId,
+                  source: projectRead.source,
+                  primaryStatus: projectRead.primaryStatus,
+                  backupStatus: projectRead.backupStatus,
+                }
+              } catch (error: unknown) {
+                console.warn('[WorkspaceStateService] 合并中央 fallback 到项目目录失败:', error)
+              }
+            }
+            if (
+              pendingFallback.updatedAt >= currentSnapshot.updatedAt ||
+              hasEmbeddedConversations(currentSnapshot.sections.agentConversations)
+            ) {
+              try {
+                if (hasEmbeddedConversations(pendingFallback.sections.agentConversations)) {
+                  await this.migrateAndSaveCentralEmbeddedConversations(undefined, candidateIds)
+                }
+                if (hasEmbeddedConversations(currentSnapshot.sections.agentConversations)) {
+                  await this.writeEmbeddedConversationsToDir(
+                    this.getCentralConversationsDirPath(canonicalId),
+                    context.projectId,
+                    currentSnapshot.sections.agentConversations,
+                    { allowNullProjectId: true },
+                  )
+                }
+                let preserveSourceDir = false
+                if (matchedFallbackId && matchedFallbackId !== canonicalId) {
+                  const copyResult = await this.copyConversationsToDir(
+                    this.getCentralConversationsDirPath(matchedFallbackId),
+                    fallbackEntry?.projectId ?? context.projectId,
+                    { allowNullProjectId: true },
+                    this.getCentralConversationsDirPath(canonicalId),
+                    context.projectId,
+                    { allowNullProjectId: true },
+                  )
+                  preserveSourceDir = copyResult.hasSourceFailures
+                }
+                const latestFallback =
+                  (matchedFallbackId ? this.state.workspaces[matchedFallbackId] : undefined) ??
+                  this.state.workspaces[canonicalId] ??
+                  pendingFallback
+                const normalizedFallback = normalizeSnapshot(
+                  latestFallback,
+                  ownerKey,
+                  workspacePath,
+                )
+                if (matchedFallbackId && matchedFallbackId !== canonicalId) {
+                  this.state.workspaces[canonicalId] = normalizedFallback
+                  delete this.state.workspaces[matchedFallbackId]
+                  await this.saveState()
+                  if (!preserveSourceDir) {
+                    await rm(this.getCentralConversationsDirPath(matchedFallbackId), {
+                      recursive: true,
+                      force: true,
+                    })
+                  }
+                }
+                return {
+                  snapshot: normalizedFallback,
+                  storage: 'fallback',
+                  projectId: context.projectId,
+                  source: 'fallback',
+                }
+              } catch (fallbackError: unknown) {
+                if (!allowReadOnlyEmbeddedFallback) throw fallbackError
+                console.warn(
+                  '[WorkspaceStateService] 读取项目 fallback 时迁移内嵌会话失败，返回只读会话:',
+                  fallbackError,
+                )
+                this.recordCentralEmbeddedMigrationFailures(candidateIds)
+                return {
+                  snapshot: normalizeSnapshot(pendingFallback, ownerKey, workspacePath),
+                  storage: 'fallback',
+                  projectId: context.projectId,
+                  source: 'fallback',
+                }
+              }
+            }
+          }
+        }
+
+        let unmigratedEmbedded = false
+        if (hasEmbeddedConversations(currentSnapshot.sections.agentConversations)) {
+          const migrated = await this.migrateProjectEmbeddedConversations(
+            workspacePath,
+            ownerKey,
+            context.projectId,
+            currentSnapshot,
+            projectRead.sourceFilePath,
+            allowReadOnlyEmbeddedFallback,
+          )
+          if (migrated.storage === 'fallback') {
+            return {
+              snapshot: migrated.snapshot,
+              storage: 'fallback',
+              projectId: context.projectId,
+              source: 'fallback',
+            }
+          }
+          currentSnapshot = migrated.snapshot
+          unmigratedEmbedded = Boolean(migrated.unmigratedEmbedded)
+        }
+
+        if (!unmigratedEmbedded) {
+          const changed = this.recordLocalWorkspace(
+            workspacePath,
+            ownerKey,
+            currentSnapshot.updatedAt,
+            'project',
+            context.projectId,
+          )
+          if (changed) {
+            if (allowReadOnlyEmbeddedFallback) {
+              await this.saveState().catch((saveError: unknown) => {
+                console.warn('[WorkspaceStateService] 读取项目快照时更新中央索引失败:', saveError)
+              })
+            } else {
+              await this.saveState()
+            }
+          }
+        }
+        return {
+          snapshot: currentSnapshot,
+          storage: 'project',
+          projectId: context.projectId,
+          source: projectRead.source,
+          primaryStatus: projectRead.primaryStatus,
+          backupStatus: projectRead.backupStatus,
+        }
       }
     }
     if (!context.projectId) this.assertCentralStateAvailable()
 
-    const canonicalId = getWorkspaceId(workspacePath, ownerKey)
-    const legacyId = getWorkspaceId(legacyWorkspaceKey ?? workspacePath, ownerKey)
-    const legacy = this.state.workspaces[canonicalId] ?? this.state.workspaces[legacyId]
-    if (legacy) {
-      const normalized = normalizeSnapshot(legacy, ownerKey, workspacePath)
-      if (context.projectId && context.writable) {
+    const matchedLegacyId = !this.stateLoadError
+      ? candidateIds.find((id) => Boolean(this.state.workspaces[id]))
+      : undefined
+    const legacy = matchedLegacyId ? this.state.workspaces[matchedLegacyId] : undefined
+    const fallbackEntry = !this.stateLoadError
+      ? candidateIds.map((id) => this.state.localWorkspaces[id]).find(Boolean)
+      : undefined
+    const fallbackMatchesProject =
+      !context.projectId ||
+      !fallbackEntry?.projectId ||
+      fallbackEntry.projectId === context.projectId
+
+    if (legacy && fallbackMatchesProject) {
+      let centralMigrationFailed = false
+      if (hasEmbeddedConversations(legacy.sections.agentConversations)) {
         try {
-          await this.writeProjectSnapshot(workspacePath, ownerKey, context.projectId, normalized)
-          delete this.state.workspaces[canonicalId]
-          delete this.state.workspaces[legacyId]
+          await this.migrateAndSaveCentralEmbeddedConversations(undefined, candidateIds)
+        } catch (error: unknown) {
+          if (!allowReadOnlyEmbeddedFallback) throw error
+          centralMigrationFailed = true
+          console.warn(
+            '[WorkspaceStateService] 读取旧本地 fallback 时迁移中央内嵌会话失败，返回只读内嵌会话:',
+            error,
+          )
+          this.recordCentralEmbeddedMigrationFailures(candidateIds)
+        }
+      }
+      const refreshedLegacy =
+        (matchedLegacyId ? this.state.workspaces[matchedLegacyId] : undefined) ??
+        this.state.workspaces[canonicalId] ??
+        legacy
+      const normalized = normalizeSnapshot(refreshedLegacy, ownerKey, workspacePath)
+
+      if (!centralMigrationFailed && context.projectId && context.writable) {
+        try {
+          const projectConvDir = this.getProjectConversationsDirPath(workspacePath, ownerKey)
+          const sourceProjectId = fallbackEntry?.projectId ?? context.projectId
+          const dirsWithSourceFailures = new Set<string>()
+          for (const id of candidateIds) {
+            const copyResult = await this.copyConversationsToDir(
+              this.getCentralConversationsDirPath(id),
+              sourceProjectId,
+              { allowNullProjectId: true },
+              projectConvDir,
+              context.projectId,
+            )
+            if (copyResult.hasSourceFailures) dirsWithSourceFailures.add(id)
+          }
+          const snapshotToWrite =
+            normalized.sections.agentConversations !== undefined
+              ? {
+                  ...normalized,
+                  sections: {
+                    ...normalized.sections,
+                    agentConversations: toStoredConversationIndex(
+                      normalized.sections.agentConversations,
+                    ),
+                  },
+                }
+              : normalized
+          await this.writeProjectSnapshot(
+            workspacePath,
+            ownerKey,
+            context.projectId,
+            snapshotToWrite,
+          )
+          for (const id of candidateIds) {
+            delete this.state.workspaces[id]
+          }
           this.recordLocalWorkspace(
             workspacePath,
             ownerKey,
-            normalized.updatedAt,
+            snapshotToWrite.updatedAt,
             'project',
             context.projectId,
           )
           await this.saveState()
-          if (diagnoseSelection) {
-            this.recordSnapshotSelection(normalized, workspacePath, ownerKey, 'fallback')
+          for (const id of candidateIds) {
+            if (dirsWithSourceFailures.has(id)) continue
+            await rm(this.getCentralConversationsDirPath(id), {
+              recursive: true,
+              force: true,
+            })
           }
-          return normalized
+          return {
+            snapshot: snapshotToWrite,
+            storage: 'project',
+            projectId: context.projectId,
+            source: 'fallback',
+          }
         } catch (error: unknown) {
           console.warn('[WorkspaceStateService] 项目状态迁移失败，使用 fallback:', error)
         }
       }
 
+      if (centralMigrationFailed) {
+        return {
+          snapshot: normalized,
+          storage: 'fallback',
+          projectId: context.projectId,
+          source: 'fallback',
+        }
+      }
+
+      const dirsWithSourceFailures = new Set<string>()
+      for (const id of candidateIds) {
+        if (id === canonicalId) continue
+        const copyResult = await this.copyConversationsToDir(
+          this.getCentralConversationsDirPath(id),
+          fallbackEntry?.projectId ?? context.projectId,
+          { allowNullProjectId: true },
+          this.getCentralConversationsDirPath(canonicalId),
+          context.projectId,
+          { allowNullProjectId: true },
+        )
+        if (copyResult.hasSourceFailures) dirsWithSourceFailures.add(id)
+      }
       this.state.workspaces[canonicalId] = normalized
-      if (legacyId !== canonicalId) delete this.state.workspaces[legacyId]
+      for (const id of candidateIds) {
+        if (id !== canonicalId) delete this.state.workspaces[id]
+      }
       this.recordLocalWorkspace(
         workspacePath,
         ownerKey,
@@ -1615,38 +3131,297 @@ export class WorkspaceStateService {
         context.projectId,
       )
       await this.saveState()
-      if (diagnoseSelection) {
-        this.recordSnapshotSelection(normalized, workspacePath, ownerKey, 'fallback')
+      for (const id of candidateIds) {
+        if (id === canonicalId || dirsWithSourceFailures.has(id)) continue
+        await rm(this.getCentralConversationsDirPath(id), {
+          recursive: true,
+          force: true,
+        })
       }
-      return normalized
+      return {
+        snapshot: normalized,
+        storage: 'fallback',
+        projectId: context.projectId,
+        source: 'fallback',
+      }
     }
 
     const empty = createEmptySnapshot(workspacePath, ownerKey)
+    const storage = context.writable && context.projectId ? 'project' : 'fallback'
     const changed = this.recordLocalWorkspace(
       workspacePath,
       ownerKey,
       empty.updatedAt,
-      context.writable ? 'project' : 'fallback',
+      storage,
       context.projectId,
     )
-    if (changed) await this.saveState()
-    if (diagnoseSelection) {
-      this.recordRecoveryTrace({
-        event: 'snapshot-missing',
-        outcome: 'created-empty',
-        workspaceKey: workspacePath,
-        ownerKey,
-        source: 'empty',
-        summary: summarizeWorkspaceConversationSnapshot(empty.sections.agentConversations),
+    if (changed) {
+      if (allowReadOnlyEmbeddedFallback) {
+        await this.saveState().catch((saveError: unknown) => {
+          console.warn('[WorkspaceStateService] 读取空项目快照时更新中央索引失败:', saveError)
+        })
+      } else {
+        await this.saveState()
+      }
+    }
+    return {
+      snapshot: empty,
+      storage,
+      projectId: context.projectId,
+      source: 'empty',
+    }
+  }
+
+  private async migrateProjectEmbeddedConversations(
+    workspacePath: string,
+    ownerKey: string | null | undefined,
+    projectId: string,
+    snapshot: WorkspaceStateSnapshot,
+    sourceFilePath: string,
+    allowReadOnlyEmbeddedFallback = false,
+  ): Promise<{
+    snapshot: WorkspaceStateSnapshot
+    storage: 'project' | 'fallback'
+    unmigratedEmbedded?: boolean
+  }> {
+    const embedded = snapshot.sections.agentConversations as Record<string, unknown>
+    const projectConvDir = this.getProjectConversationsDirPath(workspacePath, ownerKey)
+    const stateFilePath = this.getProjectStateFilePath(workspacePath, ownerKey)
+    const preSplitPath = stateFilePath.replace(/\.json$/, '.pre-split.json')
+
+    try {
+      await this.ensureProjectStateGitExclude(workspacePath)
+      await this.writeEmbeddedConversationsToDir(projectConvDir, projectId, embedded)
+      await copyFile(sourceFilePath, preSplitPath, constants.COPYFILE_EXCL).catch(
+        (error: unknown) => {
+          if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+        },
+      )
+      const disk = await readAllConversations(projectConvDir, projectId)
+      const splitIndex = buildSplitIndexFromEmbeddedAndDisk(embedded, disk.conversations)
+      const migratedSnapshot: WorkspaceStateSnapshot = {
+        ...snapshot,
+        sections: {
+          ...snapshot.sections,
+          agentConversations: splitIndex,
+        },
+      }
+      await this.writeProjectSnapshot(workspacePath, ownerKey, projectId, migratedSnapshot)
+      return { snapshot: migratedSnapshot, storage: 'project' }
+    } catch (error: unknown) {
+      console.warn('[WorkspaceStateService] 项目会话拆分迁移不可写，切换到中央 fallback:', error)
+      const workspaceId = getWorkspaceId(workspacePath, ownerKey)
+      const previousCentralSnapshot = this.state.workspaces[workspaceId]
+      const previousLocalEntry = this.state.localWorkspaces[workspaceId]
+      try {
+        this.assertCentralStateAvailable()
+        const centralConvDir = this.getCentralConversationsDirPath(workspaceId)
+        let copyIncomplete = false
+        try {
+          const copyResult = await this.copyConversationsToDir(
+            projectConvDir,
+            projectId,
+            undefined,
+            centralConvDir,
+            projectId,
+            { allowNullProjectId: true },
+          )
+          if (copyResult.hasSourceFailures) copyIncomplete = true
+        } catch (copyError: unknown) {
+          copyIncomplete = true
+          console.warn(
+            '[WorkspaceStateService] 迁移项目会话至中央 fallback 时复制已有拆分文件失败:',
+            copyError,
+          )
+        }
+        await this.writeEmbeddedConversationsToDir(centralConvDir, projectId, embedded, {
+          allowNullProjectId: true,
+        })
+        const disk = await readAllConversations(centralConvDir, projectId, {
+          allowNullProjectId: true,
+        })
+        const splitIndex = buildSplitIndexFromEmbeddedAndDisk(embedded, disk.conversations, {
+          preserveMissingRequestedOrder: copyIncomplete,
+        })
+        const migratedSnapshot: WorkspaceStateSnapshot = {
+          ...snapshot,
+          sections: {
+            ...snapshot.sections,
+            agentConversations: splitIndex,
+          },
+        }
+        this.state.workspaces[workspaceId] = migratedSnapshot
+        this.recordLocalWorkspace(
+          workspacePath,
+          ownerKey,
+          migratedSnapshot.updatedAt,
+          'fallback',
+          projectId,
+        )
+        await this.saveState()
+        return { snapshot: migratedSnapshot, storage: 'fallback' }
+      } catch (fallbackError: unknown) {
+        if (previousCentralSnapshot === undefined) {
+          delete this.state.workspaces[workspaceId]
+        } else {
+          this.state.workspaces[workspaceId] = previousCentralSnapshot
+        }
+        if (previousLocalEntry === undefined) {
+          delete this.state.localWorkspaces[workspaceId]
+        } else {
+          this.state.localWorkspaces[workspaceId] = previousLocalEntry
+        }
+        if (!allowReadOnlyEmbeddedFallback) throw fallbackError
+        console.warn(
+          '[WorkspaceStateService] 项目内嵌会话迁移至中央 fallback 也失败，返回只读内嵌会话:',
+          fallbackError,
+        )
+        this.recordRecoveryTrace({
+          event: 'conversation-write-failed',
+          outcome: 'project-embedded-migration-failed',
+          workspaceKey: workspacePath,
+          ownerKey,
+          source: 'project-primary',
+          summary: summarizeWorkspaceConversationSnapshot(embedded),
+        })
+        return { snapshot, storage: 'project', unmigratedEmbedded: true }
+      }
+    }
+  }
+
+  private async mergeCentralFallbackIntoProject(
+    workspacePath: string,
+    ownerKey: string | null | undefined,
+    projectId: string,
+    candidateIds: string[],
+    projectSnapshot: WorkspaceStateSnapshot,
+    centralSnapshot: WorkspaceStateSnapshot,
+    fallbackProjectId: string | null,
+    projectSourceFilePath?: string,
+  ): Promise<WorkspaceStateSnapshot> {
+    const projectConvDir = this.getProjectConversationsDirPath(workspacePath, ownerKey)
+    if (hasEmbeddedConversations(projectSnapshot.sections.agentConversations)) {
+      const embedded = projectSnapshot.sections.agentConversations
+      await this.ensureProjectStateGitExclude(workspacePath)
+      await this.writeEmbeddedConversationsToDir(projectConvDir, projectId, embedded)
+      if (projectSourceFilePath) {
+        const preSplitPath = this.getProjectStateFilePath(workspacePath, ownerKey).replace(
+          /\.json$/,
+          '.pre-split.json',
+        )
+        await copyFile(projectSourceFilePath, preSplitPath, constants.COPYFILE_EXCL).catch(
+          (error: unknown) => {
+            if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+          },
+        )
+      }
+      const disk = await readAllConversations(projectConvDir, projectId)
+      projectSnapshot = {
+        ...projectSnapshot,
+        sections: {
+          ...projectSnapshot.sections,
+          agentConversations: buildSplitIndexFromEmbeddedAndDisk(embedded, disk.conversations),
+        },
+      }
+    }
+
+    if (hasEmbeddedConversations(centralSnapshot.sections.agentConversations)) {
+      await this.migrateAndSaveCentralEmbeddedConversations(undefined, candidateIds)
+      const refreshed = candidateIds.map((id) => this.state.workspaces[id]).find(Boolean)
+      if (refreshed) centralSnapshot = refreshed
+    }
+
+    const sourceProjectId = fallbackProjectId ?? projectId
+    const dirsWithSourceFailures = new Set<string>()
+    for (const id of candidateIds) {
+      const copyResult = await this.copyConversationsToDir(
+        this.getCentralConversationsDirPath(id),
+        sourceProjectId,
+        { allowNullProjectId: true },
+        projectConvDir,
+        projectId,
+      )
+      if (copyResult.hasSourceFailures) dirsWithSourceFailures.add(id)
+    }
+
+    let nextSections = { ...projectSnapshot.sections }
+    if (centralSnapshot.updatedAt > projectSnapshot.updatedAt) {
+      for (const [secName, secVal] of Object.entries(centralSnapshot.sections)) {
+        if (secName !== 'agentConversations') nextSections[secName] = secVal
+      }
+    }
+
+    const projectConvSection = projectSnapshot.sections.agentConversations
+    const centralConvSection = centralSnapshot.sections.agentConversations
+    if (projectConvSection !== undefined || centralConvSection !== undefined) {
+      const pIdx = isPlainObject(projectConvSection)
+        ? toStoredConversationIndex(projectConvSection)
+        : undefined
+      const cIdx = isPlainObject(centralConvSection)
+        ? toStoredConversationIndex(centralConvSection)
+        : undefined
+      const combinedOrder = normalizeStringOrder([
+        ...(pIdx?.conversationOrder ?? []),
+        ...(cIdx?.conversationOrder ?? []),
+      ])
+      const disk = await readAllConversations(projectConvDir, projectId)
+      const seen = new Set(combinedOrder.filter((id) => Object.hasOwn(disk.conversations, id)))
+      const finalOrder = [
+        ...combinedOrder.filter((id) => seen.has(id)),
+        ...sortConversationIdsByCreatedAt(
+          Object.keys(disk.conversations).filter((id) => !seen.has(id)),
+          disk.conversations,
+        ),
+      ]
+      const schemaVersion = cIdx?.schemaVersion ?? pIdx?.schemaVersion
+      const activeConversationId =
+        centralSnapshot.updatedAt >= projectSnapshot.updatedAt
+          ? (cIdx?.activeConversationId ?? pIdx?.activeConversationId ?? finalOrder[0] ?? null)
+          : (pIdx?.activeConversationId ?? cIdx?.activeConversationId ?? finalOrder[0] ?? null)
+      nextSections = {
+        ...nextSections,
+        agentConversations: {
+          ...(schemaVersion !== undefined ? { schemaVersion } : {}),
+          storage: 'split',
+          conversations: {},
+          conversationOrder: finalOrder,
+          activeConversationId,
+        } satisfies StoredConversationIndex,
+      }
+    }
+
+    const mergedSnapshot: WorkspaceStateSnapshot = {
+      ...projectSnapshot,
+      updatedAt: Math.max(projectSnapshot.updatedAt, centralSnapshot.updatedAt),
+      sections: nextSections,
+    }
+    await this.writeProjectSnapshot(workspacePath, ownerKey, projectId, mergedSnapshot)
+    for (const id of candidateIds) {
+      delete this.state.workspaces[id]
+    }
+    this.recordLocalWorkspace(
+      workspacePath,
+      ownerKey,
+      mergedSnapshot.updatedAt,
+      'project',
+      projectId,
+    )
+    await this.saveState()
+    for (const id of candidateIds) {
+      if (dirsWithSourceFailures.has(id)) continue
+      await rm(this.getCentralConversationsDirPath(id), {
+        recursive: true,
+        force: true,
       })
     }
-    return empty
+    return mergedSnapshot
   }
 
   private async persistLocalSnapshot(
     workspacePath: string,
     ownerKey: string | null | undefined,
     snapshot: WorkspaceStateSnapshot,
+    previousStorage?: 'project' | 'fallback',
   ): Promise<'project-primary' | 'fallback'> {
     const context = await this.ensureProjectContext(workspacePath)
     const workspaceId = getWorkspaceId(workspacePath, ownerKey)
@@ -1654,8 +3429,6 @@ export class WorkspaceStateService {
     if (context.projectId && context.writable) {
       try {
         await this.writeProjectSnapshot(workspacePath, ownerKey, context.projectId, snapshot)
-        const removedFallback = Boolean(this.state.workspaces[workspaceId])
-        delete this.state.workspaces[workspaceId]
         const indexChanged = this.recordLocalWorkspace(
           workspacePath,
           ownerKey,
@@ -1663,7 +3436,7 @@ export class WorkspaceStateService {
           'project',
           context.projectId,
         )
-        if (removedFallback || indexChanged) await this.saveState()
+        if (indexChanged) await this.saveState()
         return 'project-primary'
       } catch (error: unknown) {
         console.warn('[WorkspaceStateService] 项目目录不可写，切换到全局 fallback:', error)
@@ -1671,6 +3444,21 @@ export class WorkspaceStateService {
     }
 
     this.assertCentralStateAvailable()
+    if (previousStorage === 'project' && snapshot.sections.agentConversations !== undefined) {
+      await this.copyConversationsToDir(
+        this.getProjectConversationsDirPath(workspacePath, ownerKey),
+        context.projectId,
+        undefined,
+        this.getCentralConversationsDirPath(workspaceId),
+        context.projectId,
+        { allowNullProjectId: true },
+      ).catch((copyError: unknown) => {
+        console.warn(
+          '[WorkspaceStateService] 持久化项目状态切换到全局 fallback 时复制会话失败:',
+          copyError,
+        )
+      })
+    }
     this.state.workspaces[workspaceId] = snapshot
     this.recordLocalWorkspace(
       workspacePath,
@@ -1701,21 +3489,33 @@ export class WorkspaceStateService {
     })
   }
 
-  private recordConversationWrite(
+  private recordPartialConversationWrite(
     workspaceKey: string | null | undefined,
     ownerKey: string | null | undefined,
-    current: WorkspaceStateSnapshot,
-    next: WorkspaceStateSnapshot,
+    previousIndex: StoredConversationIndex | undefined,
+    previousConversations: Record<string, Record<string, unknown>>,
+    nextIndex: StoredConversationIndex,
+    nextConversations: Record<string, Record<string, unknown>>,
     source: WorkspaceRecoveryTraceEntry['source'],
+    deletedConversation = false,
   ): void {
-    if (current.sections.agentConversations === next.sections.agentConversations) return
-    const previousSummary = summarizeWorkspaceConversationSnapshot(
-      current.sections.agentConversations,
-    )
-    const summary = summarizeWorkspaceConversationSnapshot(next.sections.agentConversations)
+    const previousView = previousIndex
+      ? {
+          conversationOrder: previousIndex.conversationOrder,
+          activeConversationId: previousIndex.activeConversationId,
+          conversations: previousConversations,
+        }
+      : undefined
+    const nextView = {
+      conversationOrder: nextIndex.conversationOrder,
+      activeConversationId: nextIndex.activeConversationId,
+      conversations: nextConversations,
+    }
+    const previousSummary = summarizeWorkspaceConversationSnapshot(previousView)
+    const summary = summarizeWorkspaceConversationSnapshot(nextView)
     const regressed =
+      deletedConversation ||
       summary.storedConversationCount < previousSummary.storedConversationCount ||
-      summary.orderedConversationCount < previousSummary.orderedConversationCount ||
       summary.messageCount < previousSummary.messageCount ||
       summary.textCharacterCount < previousSummary.textCharacterCount
     const structuralChange =
@@ -1757,7 +3557,8 @@ export class WorkspaceStateService {
       outcome: 'persistence-error',
       workspaceKey,
       ownerKey,
-      summary: summarizeWorkspaceConversationSnapshot(value),
+      summary:
+        value === reconcileOwnerSessions ? null : summarizeWorkspaceConversationSnapshot(value),
     })
   }
 
@@ -1811,46 +3612,11 @@ export class WorkspaceStateService {
     current: WorkspaceStateSnapshot,
     section: string,
     value: unknown,
-    options?: WorkspaceStateSetSectionOptions,
   ): unknown {
     if (section === 'browserTabs') {
       return protectLegacyBrowserBookmarks(current.sections.browserTabs, value)
     }
-    if (section !== 'agentConversations') return value
-    if (value === reconcileOwnerSessions)
-      return this.reconcileOwnerSessionIds(current.sections.agentConversations)
-    if (options?.clearActiveConversationId) {
-      const saved = current.sections.agentConversations as ConversationSnapshotShape | undefined
-      return saved?.activeConversationId === options.clearActiveConversationId
-        ? { ...saved, activeConversationId: null }
-        : saved
-    }
-    const mutationId = options?.conversationHistoryMutation?.conversationId
-    if (
-      mutationId?.startsWith('owner-desk-') &&
-      this.deskArchiveTime?.(mutationId.slice('owner-desk-'.length))
-    )
-      throw Error('已删除 Bot 的主聊天归档只读')
-    const result = protectConversationHistory(
-      current.sections.agentConversations,
-      value,
-      options?.conversationHistoryMutation,
-    )
-    if (result.protected) {
-      const previousSummary = summarizeWorkspaceConversationSnapshot(
-        current.sections.agentConversations,
-      )
-      const requestedSummary = summarizeWorkspaceConversationSnapshot(value)
-      this.recordRecoveryTrace({
-        event: 'conversation-write-regression',
-        outcome: 'protected-smaller-snapshot',
-        workspaceKey: current.workspaceKey,
-        ownerKey: current.ownerKey,
-        summary: requestedSummary,
-        previousSummary,
-      })
-    }
-    return this.reconcileOwnerSessionIds(result.value, current.sections.agentConversations)
+    return value
   }
 
   private async resolveLocalWorkspacePath(workspacePath: string): Promise<string> {
@@ -1978,16 +3744,19 @@ export class WorkspaceStateService {
 
   private async recoverProjectIdFromStateFiles(workspacePath: string): Promise<string | null> {
     const stateDir = join(workspacePath, PROJECT_METADATA_DIR, PROJECT_STATE_DIR)
-    let fileNames: string[]
+    let entries
     try {
-      fileNames = await readdir(stateDir)
+      entries = await readdir(stateDir, { withFileTypes: true })
     } catch (error: unknown) {
       if (isMissingFileError(error)) return null
       return null
     }
 
     const projectIds = new Set<string>()
-    for (const fileName of fileNames) {
+    for (const entry of entries) {
+      if (!entry.isFile()) continue
+      const fileName = entry.name
+      if (fileName.endsWith('.pre-split.json')) continue
       if (!fileName.endsWith('.json') && !fileName.endsWith('.json.bak')) continue
       const result = await this.readProjectStateFile(join(stateDir, fileName))
       if (result.status === 'ok') projectIds.add(result.value.projectId)
@@ -2033,12 +3802,12 @@ export class WorkspaceStateService {
     )
   }
 
-  private async readProjectSnapshot(
+  private async readProjectSnapshotWithSource(
     workspacePath: string,
     ownerKey: string | null | undefined,
     context: ProjectContext,
     diagnoseSelection: boolean,
-  ): Promise<WorkspaceStateSnapshot | null> {
+  ): Promise<ProjectSnapshotRead | null> {
     const stateFilePath = this.getProjectStateFilePath(workspacePath, ownerKey)
     const primary = await this.readProjectStateFile(stateFilePath)
     const backup = await this.readProjectStateFile(`${stateFilePath}.bak`)
@@ -2049,20 +3818,13 @@ export class WorkspaceStateService {
     )
     const matching = matchingIndex >= 0 ? candidates[matchingIndex] : null
     if (matching?.status === 'ok') {
-      if (!diagnoseSelection) return matching.value.snapshot
-      this.recordRecoveryTrace({
-        event: 'snapshot-selected',
-        outcome: matchingIndex === 0 ? 'project-primary' : 'project-backup',
-        workspaceKey: workspacePath,
-        ownerKey,
+      return {
+        snapshot: matching.value.snapshot,
+        sourceFilePath: matchingIndex === 0 ? stateFilePath : `${stateFilePath}.bak`,
         source: matchingIndex === 0 ? 'project-primary' : 'project-backup',
-        summary: summarizeWorkspaceConversationSnapshot(
-          matching.value.snapshot.sections.agentConversations,
-        ),
         primaryStatus: primary.status,
         backupStatus: backup.status,
-      })
-      return matching.value.snapshot
+      }
     }
     const inherited = candidates.some(
       (candidate) =>
@@ -2331,6 +4093,44 @@ export class WorkspaceStateService {
       if (!isMissingFileError(error)) throw error
     })
     await rename(this.tempFilePath, this.stateFilePath)
+  }
+}
+
+function withAssembledConversations(
+  snapshot: WorkspaceStateSnapshot,
+  assembled: AssembledConversationSection | undefined,
+): WorkspaceStateSnapshot {
+  if (assembled !== undefined) {
+    return {
+      ...snapshot,
+      sections: {
+        ...snapshot.sections,
+        agentConversations: assembled,
+      },
+    }
+  }
+  if (!Object.prototype.hasOwnProperty.call(snapshot.sections, 'agentConversations')) {
+    return snapshot
+  }
+  const sections = { ...snapshot.sections }
+  delete sections.agentConversations
+  return { ...snapshot, sections }
+}
+
+function snapshotWithPartialConversations(
+  indexSnapshot: WorkspaceStateSnapshot,
+  index: StoredConversationIndex,
+  conversations: Record<string, Record<string, unknown>>,
+): WorkspaceStateSnapshot {
+  return {
+    ...indexSnapshot,
+    sections: {
+      ...indexSnapshot.sections,
+      agentConversations: {
+        ...index,
+        conversations,
+      },
+    },
   }
 }
 

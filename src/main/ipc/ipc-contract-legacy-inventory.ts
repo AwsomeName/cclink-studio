@@ -12,6 +12,7 @@ import { webSearchIpc } from '../../shared/ipc/web-search'
 import { computeSlotsIpc } from '../../shared/ipc/compute-slots'
 import { codexHostWorkspaceIpc } from '../../shared/ipc/codexhost-workspace'
 import { techDailyIpc } from '../../shared/ipc/techdaily'
+import { dietIpc } from '../../shared/ipc/diet'
 import { workTaskIpc } from '../../shared/ipc/work-task'
 import { localTtsIpc } from '../../shared/local-tts'
 import { voiceInputIpc } from '../../shared/voice-input'
@@ -201,6 +202,14 @@ export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] =
     definitions: voiceInputIpc,
     handlerFiles: ['src/main/voice-input/voice-input-runtime.ts'],
     preloadFiles: ['src/preload/voice-input-api.ts'],
+  }),
+  ...expandInvokeGroup({
+    owner: 'CodexRecovery',
+    definitionFile: 'src/shared/ipc/codex-recovery.ts',
+    definitionName: 'codexRecoveryIpc',
+    definitions: codexRecoveryIpc,
+    handlerFiles: ['src/main/codex-recovery/codex-recovery-ipc.ts'],
+    preloadFiles: ['src/preload/index.ts'],
   }),
   ...expandInvokeGroup({
     owner: 'ModelUsage',
@@ -425,6 +434,14 @@ export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] =
     preloadFiles: ['src/preload/techdaily-api.ts'],
   }),
   ...expandInvokeGroup({
+    owner: 'Diet',
+    definitionFile: 'src/shared/ipc/diet.ts',
+    definitionName: 'dietIpc',
+    definitions: dietIpc,
+    handlerFiles: ['src/main/diet/diet-ipc.ts'],
+    preloadFiles: ['src/preload/diet-api.ts'],
+  }),
+  ...expandInvokeGroup({
     owner: 'WorkTask',
     definitionFile: 'src/shared/ipc/work-task.ts',
     definitionName: 'workTaskIpc',
@@ -609,4 +626,5 @@ export const legacyIpcNamespaceInventory: readonly LegacyIpcNamespaceInventory[]
 export const legacyIpcEventFlowInventory: readonly LegacyIpcEventFlowInventory[] = []
 
 export const legacyIpcChannels: readonly string[] = []
+import { codexRecoveryIpc } from '../../shared/ipc/codex-recovery'
 import { modelUsageIpc } from '../../shared/ipc/model-usage'

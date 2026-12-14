@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { sidebarEntry } from './sidebar-entry-lib.mjs'
 
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -54,11 +55,11 @@ async function findRendererPage() {
 
 async function openScheduledTaskPanel(page) {
   const current = await page.evaluate(() => ({
-    active: document.querySelector('.activity-bar-icon.active')?.getAttribute('aria-label') ?? null,
+    active: document.querySelector('.activity-panel')?.getAttribute('data-panel') ?? null,
     sidebarVisible: Boolean(document.querySelector('.sidebar')),
   }))
-  if (current.active !== '定时调度' || !current.sidebarVisible) {
-    await page.locator('[title="定时调度"]').first().click()
+  if (current.active !== 'scheduled-tasks' || !current.sidebarVisible) {
+    await (await sidebarEntry(page, '定时调度')).click()
     await page.waitForTimeout(500)
   }
 }
@@ -220,12 +221,11 @@ async function main() {
       shell:
         document.querySelector('.workspace-sidebar-shell')?.textContent?.trim().slice(0, 500) ??
         null,
-      activeActivity:
-        document.querySelector('.activity-bar-icon.active')?.getAttribute('aria-label') ?? null,
+      activeActivity: document.querySelector('.activity-panel')?.getAttribute('data-panel') ?? null,
     }
   })
   assert(
-    sidebarState.activeActivity === '定时调度',
+    sidebarState.activeActivity === 'scheduled-tasks',
     `scheduled-task activity did not activate: ${JSON.stringify(sidebarState)}`,
   )
   assert(

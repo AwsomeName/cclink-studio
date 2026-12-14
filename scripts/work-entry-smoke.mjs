@@ -1,3 +1,4 @@
+import { sidebarEntry } from './sidebar-entry-lib.mjs'
 // Real Electron: 工作模式 expanded in the Activity Bar (docs/design/work-entry-2026-12-03/agy-plan.md).
 // Each 做法 is one entry; its sidebar lists that mode's work on top and the former tool's library
 // below; the four former tools are gone from 工具. Isolated home/profile; nothing touches real
@@ -82,18 +83,8 @@ await writeFile(
 try {
   const page = await s.launch()
   const bar = page.locator('.activity-bar')
-  const modes = bar.getByRole('group', { name: '工作模式' })
-  // Inside a 工作模式 the left column shows that mode; the top bar's「项目导览」 brings the entries back.
-  const entry = async (name) => {
-    const button = modes.getByRole('button', { name, exact: true })
-    if (!(await button.isVisible().catch(() => false))) {
-      await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').click()
-      await button.waitFor({ timeout: 10_000 })
-    }
-    await button.click()
-  }
-  await modes.getByRole('button', { name: '视频创作', exact: true }).waitFor()
-
+  const modes = page.locator('.activity-popup')
+  const entry = async (name) => (await sidebarEntry(page, name)).click()
   // W8: 项目首页 lists every unfinished work across 做法, waiting ones first; a row opens it.
   const ongoing = page.getByRole('region', { name: '进行中的工作' })
   await ongoing.getByText('4 件 · 2 件等你确认').waitFor()
@@ -103,20 +94,14 @@ try {
   assert.equal(await ongoing.getByText('外壳卡扣加厚').count(), 0)
   await page.screenshot({ path: join(shots, '5-home.png') })
 
-  // W1: the 7 entries in order; the time-based definitions are not entry names.
+  // W1: Bot remains a direct entry alongside the six modes in the popup.
+  assert(await bar.getByRole('button', { name: 'Bot', exact: true }).isVisible())
+  await sidebarEntry(page, '写作')
   const labels = await modes
     .locator('.activity-bar-icon')
     .evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label')))
-  assert.deepEqual(labels, [
-    '写作',
-    '文章发布',
-    '视频创作',
-    '产品造型',
-    '硬件生产',
-    '周期值守',
-    'Owner',
-  ])
-  const barText = await bar.innerText()
+  assert.deepEqual(labels, ['写作', '文章发布', '视频创作', '产品造型', '硬件生产', '周期值守'])
+  const barText = [await bar.innerText(), await modes.innerText()].join(' ')
   for (const old of ['短工作', '长期任务']) assert.ok(!barText.includes(old), `左栏仍有「${old}」`)
 
   // W2: badges count unfinished work per 做法; waiting ones are marked.
@@ -134,8 +119,8 @@ try {
   assert.equal(await badge('产品造型').count(), 0)
 
   // W3: 工具 holds only general tools; the four former tool entries are gone.
-  const tools = bar.locator('details.activity-more')
-  if ((await tools.getAttribute('open')) === null) await tools.locator('summary').click()
+  await sidebarEntry(page, '浏览器')
+  const tools = page.locator('.activity-popup')
   const toolLabels = await tools
     .locator('.activity-bar-icon')
     .evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label')))
@@ -187,18 +172,20 @@ try {
   // W9: right-click folds a 做法 into 更多工作模式 for this project, and puts it back.
   if (await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').isVisible())
     await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').click()
-  await modes.getByRole('button', { name: '硬件生产', exact: true }).click({ button: 'right' })
+  await (await sidebarEntry(page, '硬件生产')).click({ button: 'right' })
   await page.getByRole('menuitem', { name: /收进「更多工作模式」/ }).click()
+  await sidebarEntry(page, '写作')
   const more = modes.locator('details.activity-more-modes')
   await more.waitFor()
-  assert.equal(await modes.locator('> button[aria-label="硬件生产"]').count(), 0)
+  assert.equal(await modes.locator('[role=group] > button[aria-label="硬件生产"]').count(), 0)
   await more.locator('summary').click()
   const folded = more.getByRole('button', { name: '硬件生产', exact: true })
   await folded.waitFor()
   await page.screenshot({ path: join(shots, '6-more-modes.png') })
   await folded.click({ button: 'right' })
   await page.getByRole('menuitem', { name: /放回工作模式/ }).click()
-  await modes.locator('> button[aria-label="硬件生产"]').waitFor()
+  await sidebarEntry(page, '写作')
+  await modes.locator('[role=group] > button[aria-label="硬件生产"]').waitFor()
   assert.equal(await modes.locator('details.activity-more-modes').count(), 0)
 
   // W10: 周期值守 owns the definition: edit it there, 定时调度 follows and shows it read-only.
@@ -255,9 +242,7 @@ try {
 
   if (await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').isVisible())
     await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').click()
-  const toolMenu = bar.locator('details.activity-more')
-  if ((await toolMenu.getAttribute('open')) === null) await toolMenu.locator('summary').click()
-  await toolMenu.getByRole('button', { name: '定时调度', exact: true }).click()
+  await entry('定时调度')
   await page.locator('.sidebar').getByText('周期值守 · 主板资料周检').first().click()
   const note = page.getByRole('note').filter({ hasText: '来自周期值守「主板资料周检」' })
   assert.equal(await page.getByText('本机已暂停').count(), 0)

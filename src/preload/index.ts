@@ -75,6 +75,7 @@ import {
 } from '../shared/ipc/codexhost-workspace'
 import { parseCodexHostSessionChangedEvent } from '../shared/codexhost-session'
 import { techDailyApi } from './techdaily-api'
+import { dietApi } from './diet-api'
 import { workTaskApi } from './work-task-api'
 import { companyWorkspaceApi } from './company-workspace-api'
 import { altiumApi } from './altium-api'
@@ -536,6 +537,7 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
     },
   } satisfies CodexHostWorkspaceApiContract,
   techDaily: techDailyApi,
+  diet: dietApi,
   workTask: workTaskApi,
   companyWorkspace: companyWorkspaceApi,
 
@@ -732,6 +734,12 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
       invokeIpcContract(ownerResearchIpc.readFile, repo, path, anchor, ref),
     readReadme: (repo: string) => invokeIpcContract(ownerResearchIpc.readReadme, repo),
   },
+  codexRecovery: {
+    scan: (path, ownerKey) => invokeIpcContract(codexRecoveryIpc.scan, path, ownerKey),
+    apply: (path, ownerKey, threadIds) =>
+      invokeIpcContract(codexRecoveryIpc.apply, path, ownerKey, threadIds),
+  } satisfies CodexRecoveryApiContract,
+
   modelUsage: {
     snapshot: (query) => invokeIpcContract(modelUsageIpc.snapshot, query),
     calls: (query, offset, exclude) =>
@@ -749,4 +757,5 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
 
   update: updateApi,
 })
+import { codexRecoveryIpc, type CodexRecoveryApiContract } from '../shared/ipc/codex-recovery'
 import { modelUsageIpc, type ModelUsageApiContract } from '../shared/ipc/model-usage'

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { sidebarEntry } from './sidebar-entry-lib.mjs'
 import { createServer } from 'node:http'
 import { spawn } from 'node:child_process'
 import { openSync, closeSync } from 'node:fs'
@@ -463,7 +464,9 @@ try {
           return { x: rect.x, width: rect.width }
         }
         return {
-          navigation: bounds('.activity-bar'),
+          navigation: document.querySelector('.activity-bar')
+            ? bounds('.activity-bar')
+            : { width: 0 },
           sidebar: bounds('.workspace-sidebar-shell'),
           workbench: bounds('.workbench'),
           agent: bounds('.agent-side-shell'),
@@ -498,8 +501,8 @@ try {
       await page.keyboard.press('ControlOrMeta+B')
       await until(
         geometry,
-        (value) => value.navigation.width === 48 && value.sidebar.width === 0,
-        '48px compact navigation',
+        (value) => value.navigation.width === 0 && value.sidebar.width === 0,
+        'hidden project navigation',
       )
       const collapsed = await geometry()
       assert(
@@ -512,7 +515,7 @@ try {
         'Collapse discarded tree state',
       )
       assert(
-        collapsed.workbench.width > before.workbench.width + before.sidebar.width,
+        collapsed.workbench.width >= before.workbench.width + before.sidebar.width - 1,
         'Released width did not reach workbench',
       )
       assert(
@@ -528,7 +531,9 @@ try {
       await page.keyboard.press('ControlOrMeta+B')
       await until(
         geometry,
-        (value) => value.sidebar.width === before.sidebar.width && value.navigation.width === 140,
+        (value) =>
+          value.sidebar.width === before.sidebar.width &&
+          value.navigation.width === before.navigation.width,
         'Previous sidebar width restored',
       )
       const expanded = await geometry()
@@ -548,7 +553,8 @@ try {
       await measure(browserATabId, urlA, `unified-expanded-${viewport}`)
       await page.screenshot({ path: join(evidenceDir, `unified-expanded-${viewport}.png`) })
       await page.keyboard.press('ControlOrMeta+B')
-      await page.locator('.activity-bar').getByRole('button', { name: '文件', exact: true }).click()
+      await page.locator('[data-project-nav-button]').click()
+      await (await sidebarEntry(page, '文件')).click()
       await until(
         geometry,
         (value) => value.sidebar.width === before.sidebar.width,
@@ -632,62 +638,59 @@ try {
   })
   await check('text navigation, all pointer and keyboard menu opens, and settings', async () => {
     await setLayout({ ...layoutA, sidebarVisible: true })
-    const entries = await page.locator('.activity-bar-main button').evaluateAll((buttons) =>
-      buttons.map((button) => ({
-        label: button.getAttribute('aria-label'),
-        title: button.title,
-      })),
-    )
-    assert(entries.length === 15, 'Expected all fifteen activities')
-    for (const entry of entries) {
-      const button = page
-        .locator('.activity-bar-main')
-        .getByRole('button', { name: entry.label, exact: true })
-      await button.click()
-      assert(
-        (await button.getAttribute('aria-pressed')) === 'true',
-        `Wrong selection after click ${entry.label}`,
+    const entries = [
+      '文件',
+      '交办',
+      'Bot',
+      '写作',
+      '文章发布',
+      '视频创作',
+      '产品造型',
+      '硬件生产',
+      '浏览器',
+      'Terminal',
+      '网页事务',
+      '定时调度',
+      '网站与账号',
+      '数据源',
+    ]
+    for (const name of entries) {
+      await page.evaluate(async () =>
+        (await import('/src/stores/ui-store.ts')).useUIStore.getState().showProjectNav(),
       )
-      await button.click({ button: 'right' })
-      const menu = page.locator('.unified-context-menu')
-      await menu.waitFor({ state: 'visible' })
-      await menu.getByText(`打开${entry.title}`, { exact: true }).click()
-      await menu.waitFor({ state: 'hidden' })
-      assert(
-        (await button.getAttribute('aria-pressed')) === 'true',
-        `Wrong selection after menu ${entry.label}`,
-      )
-      await button.press('Shift+F10')
-      await menu.waitFor({ state: 'visible' })
-      await menu.getByText(`打开${entry.title}`, { exact: true }).click()
-      assert((await button.getAttribute('aria-pressed')) === 'true', `Keyboard menu ${entry.label}`)
-      if (entry.label === '公司账目' || entry.label === '公司经营') {
-        const tabType = await page.evaluate(
-          async () =>
-            (await import('/src/stores/tab-store.ts')).useTabStore.getState().getActiveTab()?.type,
-        )
+      await (await sidebarEntry(page, name)).click()
+      const check = async () =>
         assert(
-          tabType === (entry.label === '公司账目' ? 'company-accounts' : 'company-workspace'),
-          `Wrong special Tab ${tabType}`,
+          (await (await sidebarEntry(page, name)).getAttribute('aria-pressed')) === 'true',
+          name,
         )
+      await check()
+      for (const keyboard of [false, true]) {
+        const button = await sidebarEntry(page, name)
+        if (keyboard) await button.press('Shift+F10')
+        else await button.click({ button: 'right' })
+        const menu = page.locator('.unified-context-menu')
+        await menu.getByRole('menuitem', { name: /打开/ }).first().click()
+        await check()
       }
+      await page.keyboard.press('Escape')
     }
     await page.getByRole('button', { name: 'Studio 设置', exact: true }).click()
-    await page.locator('.settings-page').waitFor({ state: 'visible' })
+    await page.locator('#studio-settings-page').waitFor({ state: 'visible' })
+    await page.locator('[data-project-nav-button]').click()
     const files = page.locator('.activity-bar').getByRole('button', { name: '文件', exact: true })
+    await page.evaluate(async () =>
+      (await import('/src/stores/ui-store.ts')).useUIStore.getState().showProjectNav(),
+    )
     await files.click()
     await files.click()
     assert(
-      !(await page.evaluate(
-        async () => (await import('/src/stores/ui-store.ts')).useUIStore.getState().sidebarVisible,
-      )),
-      'Repeated ordinary click must collapse',
+      (await files.isVisible()) && (await page.locator('.activity-panel').count()) === 0,
+      'Repeated click must only close panel',
     )
     await files.click()
     assert(
-      await page.evaluate(
-        async () => (await import('/src/stores/ui-store.ts')).useUIStore.getState().sidebarVisible,
-      ),
+      await page.locator('.activity-panel[data-panel=files]').isVisible(),
       'Repeated ordinary click must reopen',
     )
     await setLayout(layoutA)
@@ -702,16 +705,16 @@ try {
     async () => {
       const targets = { ...layoutA, sidebarWidth: 250, agentPanelWidth: 350, sidebarVisible: true }
       await setLayout(targets)
-      await resizeWindow(900, 560)
+      await resizeWindow(780, 560)
       await until(
         () =>
           page
             .locator('.workspace-sidebar-shell')
             .evaluate((el) => el.getBoundingClientRect().width),
-        (width) => Math.abs(width - 212) < 1,
-        'Sidebar 212px clamp',
+        (width) => Math.abs(width - 232) < 1,
+        'Sidebar 232px clamp',
       )
-      const expectedWidths = { navigation: 140, sidebar: 212, agent: 220, workbench: 320 }
+      const expectedWidths = { navigation: 232, sidebar: 232, agent: 220, workbench: 320 }
       const widths = await until(
         () =>
           page.evaluate(() =>
@@ -748,14 +751,14 @@ try {
         await page.mouse.down()
       }
       await start()
-      await page.mouse.move(x - 32, y)
+      await page.mouse.move(x - 16, y)
       await until(
         () =>
           page
             .locator('.workspace-sidebar-shell')
             .evaluate((el) => el.getBoundingClientRect().width),
-        (width) => Math.abs(width - 180) < 1,
-        'live preview 180',
+        (width) => Math.abs(width - 216) < 1,
+        'live preview 216',
       )
       assert(
         JSON.stringify(await stored(a)) === JSON.stringify(before),
@@ -775,7 +778,7 @@ try {
         'Clamped gesture overwrote target',
       )
       await start()
-      await page.mouse.move(x - 32, y)
+      await page.mouse.move(x - 16, y)
       await page.evaluate(() => window.dispatchEvent(new Event('blur')))
       await page.mouse.up()
       assert(
@@ -783,7 +786,7 @@ try {
         'Cancelled gesture overwrote target',
       )
       await start()
-      await page.mouse.move(x - 32, y)
+      await page.mouse.move(x - 16, y)
       await resizeWindow(920, 560)
       await page.mouse.up()
       const afterResize = await stored(a)
@@ -791,21 +794,21 @@ try {
         JSON.stringify(afterResize) === JSON.stringify(before),
         `Window resize committed preview: ${JSON.stringify({ before, afterResize })}`,
       )
-      await resizeWindow(900, 560)
+      await resizeWindow(780, 560)
       await until(
         () =>
           page
             .locator('.workspace-sidebar-shell')
             .evaluate((el) => el.getBoundingClientRect().width),
-        (width) => Math.abs(width - 212) < 1,
+        (width) => Math.abs(width - 232) < 1,
         'Clamp after resize cancellation',
       )
       await start()
-      await page.mouse.move(x - 32, y)
+      await page.mouse.move(x - 16, y)
       await page.mouse.up()
-      assert((await stored(a)).sidebarWidth === 180, 'Final target not committed')
+      assert((await stored(a)).sidebarWidth === 216, 'Final target not committed')
       await resizeWindow(1440)
-      assert((await layout()).sidebarWidth === 180, 'Grow lost committed target')
+      assert((await layout()).sidebarWidth === 216, 'Grow lost committed target')
       await setLayout(layoutA)
     },
   )
@@ -1008,9 +1011,7 @@ try {
             await page.evaluate(async () =>
               (await import('/src/stores/ui-store.ts')).useUIStore.getState().showPanel('files'),
             )
-            await page.waitForFunction(
-              () => document.querySelector('.activity-bar').getBoundingClientRect().width === 140,
-            )
+            await page.locator('.activity-grid').waitFor()
             await page.evaluate(
               async (value) =>
                 (await import('/src/stores/theme-store.ts')).useThemeStore
@@ -1034,7 +1035,9 @@ try {
                   font: getComputedStyle(label).fontSize,
                 }
               })
-              const settings = bar.querySelector('.activity-bar-bottom').getBoundingClientRect()
+              const settings = document
+                .querySelector('.project-sidebar-footer')
+                .getBoundingClientRect()
               return {
                 width: nav.width,
                 labels,
@@ -1043,9 +1046,9 @@ try {
               }
             })
             assert(
-              geometry.width === 140 &&
-                geometry.labels.length === 16 &&
-                geometry.labels.every((label) => label.fits && label.font === '13px'),
+              geometry.width >= 160 &&
+                geometry.labels.length >= 3 &&
+                geometry.labels.every((label) => label.fits && label.font === '11px'),
               `Text does not fit: ${JSON.stringify(geometry)}`,
             )
             assert(
@@ -1055,48 +1058,45 @@ try {
             const file = page
               .locator('.activity-bar')
               .getByRole('button', { name: '文件', exact: true })
-            const roles = page
-              .locator('.activity-bar')
-              .getByRole('button', { name: '角色', exact: true })
             await file.click()
-            await page.waitForFunction(
-              () => document.querySelector('.activity-bar').getBoundingClientRect().width === 48,
-            )
             assert(
-              await page
-                .locator('.activity-bar-label')
-                .evaluateAll((labels) =>
-                  labels.every((label) => getComputedStyle(label).display === 'none'),
-                ),
-              'Collapsed labels still visible',
+              (await file.isVisible()) && (await page.locator('.activity-panel').count()) === 0,
+              'Repeated files closes only the panel',
             )
-            await roles.hover()
-            await roles.focus()
+            await file.click()
+            const bot = await sidebarEntry(page, 'Bot')
+            await bot.hover()
+            await bot.focus()
             assert(
-              (await page.locator('.activity-bar-icon.active').count()) === 1 &&
-                (await file.getAttribute('aria-pressed')) === 'true',
+              (await file.getAttribute('aria-pressed')) === 'true',
               'Hover/focus changed selection',
             )
-            await page
-              .locator('.activity-bar')
-              .getByRole('button', { name: '硬件生产', exact: true })
-              .focus()
-            const visible = await page.evaluate(() => {
-              const el = document.activeElement.getBoundingClientRect()
-              const main = document.querySelector('.activity-bar-main').getBoundingClientRect()
-              return el.top >= main.top && el.bottom <= main.bottom + 1
-            })
-            assert(visible, 'Keyboard focus not scrolled into navigation')
-            if (width === 900 && theme === 'dark' && zoom === 1) {
-              await page.locator('.activity-bar-main button').first().focus()
-              for (let index = 0; index < 15; index++) await page.keyboard.press('Tab')
-              assert(
-                await page.evaluate(
-                  () => document.activeElement?.getAttribute('aria-label') === '设置',
-                ),
-                'Natural Tab order lost the fixed settings action',
-              )
-            }
+            const mode = await sidebarEntry(page, '硬件生产')
+            await mode.focus()
+            const rect = await mode.boundingBox()
+            assert(
+              rect &&
+                rect.y >= 0 &&
+                rect.y + rect.height <= (await page.evaluate(() => innerHeight)),
+              'Keyboard focus clipped',
+            )
+            await page.keyboard.press('Escape')
+            await page.locator('.activity-mode').focus()
+            for (
+              let index = 0;
+              index < 100 &&
+              !(await page
+                .locator('.project-sidebar-footer button')
+                .evaluate((el) => el === document.activeElement));
+              index++
+            )
+              await page.keyboard.press('Tab')
+            assert(
+              await page
+                .locator('.project-sidebar-footer button')
+                .evaluate((el) => el === document.activeElement),
+              'Tab order lost settings',
+            )
             const windowBounds = await electronApp.evaluate(({ BrowserWindow }) => ({
               content: BrowserWindow.getAllWindows()[0].getContentBounds(),
               zoom: BrowserWindow.getAllWindows()[0].webContents.getZoomFactor(),

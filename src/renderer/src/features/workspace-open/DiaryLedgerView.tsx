@@ -16,6 +16,7 @@ import {
   type Tip,
 } from './diary-ledger-chart'
 import { useDiaryNavigation } from './personal-diary-navigation'
+import { DietSections } from './DiaryDietView'
 import { MindSections } from './DiaryMindView'
 import { composeMood } from './diary-mind'
 import { editorSessionState } from '../editor-save-target'
@@ -838,6 +839,7 @@ function BowelHeatmap({
 export function DiaryLedgerView({
   kind,
   workspacePath,
+  timezone,
   diaries,
   today,
   revision,
@@ -845,6 +847,7 @@ export function DiaryLedgerView({
 }: {
   kind: DiaryLedgerKind
   workspacePath: string
+  timezone?: string
   diaries: Array<{ path: string; year: string; month: string; day: string }>
   /** YYYY-MM-DD in the diary's timezone. */
   today: string
@@ -975,7 +978,12 @@ export function DiaryLedgerView({
   }
   const shown = rows && shownFrom ? rows.filter((row) => row.date >= shownFrom) : []
   const more = Boolean(rows && shownFrom && rows.some((row) => row.date < shownFrom))
-  const inputs = mind
+  const inputs: Array<{
+    key: string
+    label?: string
+    placeholder: string
+    className?: string
+  }> = mind
     ? [
         { key: '心情分', placeholder: '心情 0–10', className: 'narrow' },
         { key: '情绪词', placeholder: '情绪词', className: 'narrow' },
@@ -984,7 +992,8 @@ export function DiaryLedgerView({
       ]
     : kind.fields.map((field) => ({
         key: field,
-        placeholder: field,
+        label: field,
+        placeholder: field === '饮食' ? '早鸡蛋牛奶，午外卖，晚炒娃娃菜；柚子半个' : field,
         className: field === '体重' || field === '大便' ? 'narrow' : undefined,
       }))
   const canAdd =
@@ -1027,7 +1036,7 @@ export function DiaryLedgerView({
         {inputs.map((input) => (
           <input
             key={input.key}
-            aria-label={input.placeholder}
+            aria-label={input.label ?? input.placeholder}
             placeholder={input.placeholder}
             className={input.className}
             value={draft[input.key] ?? ''}
@@ -1072,6 +1081,14 @@ export function DiaryLedgerView({
             <ExerciseChart rows={rows} today={today} />
             <BowelHeatmap rows={rows} today={today} />
           </>
+        ) : kind.title === '饮食' ? (
+          <DietSections
+            rows={rows}
+            workspacePath={workspacePath}
+            timezone={timezone}
+            today={today}
+            openSource={openSource}
+          />
         ) : (
           <MoneyChart rows={rows} today={today} />
         ))}

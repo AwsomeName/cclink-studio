@@ -617,9 +617,8 @@ describe('per-project tool preferences', () => {
       toolsExpanded: true,
     })
     expect(useUIStore.getState().pinnedTools).toEqual(['terminal', 'browser'])
-    expect(useUIStore.getState().toolsExpanded).toBe(true)
+    expect(useUIStore.getState()).not.toHaveProperty('toolsExpanded')
     useUIStore.getState().hydrateFromWorkspaceState({})
     expect(useUIStore.getState().pinnedTools).toEqual([])
-    expect(useUIStore.getState().toolsExpanded).toBe(false)
   })
 })

@@ -78,7 +78,7 @@ async function launch() {
     BrowserWindow.getAllWindows()[0].setContentSize(1440, 1000),
   )
   if (!(await page.locator('.settings-page').count()))
-    await page.locator('.activity-bar-icon[title="设置"]').click()
+    await page.getByRole('button', { name: 'Studio 设置', exact: true }).click()
   await page.locator('.settings-nav-item').filter({ hasText: '模型用量' }).click()
   await page.locator('.mu-counts').waitFor()
 }

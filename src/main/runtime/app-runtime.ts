@@ -43,6 +43,7 @@ import type { CompanyAccountsService } from '../company-accounts/company-account
 import type { WebSearchService } from '../web-search/web-search-service'
 import type { ComputeSlotService } from '../compute-slots/compute-slot-service'
 import type { TechDailyService } from '../techdaily/techdaily-service'
+import type { DietService } from '../diet/diet-service'
 import type { TerminalAuditStore } from '../terminal/terminal-audit-store'
 import type { TerminalConfirmationService } from '../terminal/terminal-confirmation-service'
 import type { TerminalSessionRegistry } from '../terminal/terminal-session-registry'
@@ -137,6 +138,7 @@ export interface CclinkStudioRuntimeState {
   webSearchService: WebSearchService | null
   computeSlotService: ComputeSlotService | null
   techDailyService: TechDailyService | null
+  dietService: DietService | null
   terminalAuditStore: TerminalAuditStore | null
   terminalConfirmationService: TerminalConfirmationService | null
   terminalSessionRegistry: TerminalSessionRegistry | null
@@ -235,6 +237,7 @@ export function createRuntimeState(isDev: boolean): CclinkStudioRuntimeState {
     webSearchService: null,
     computeSlotService: null,
     techDailyService: null,
+    dietService: null,
     terminalAuditStore: null,
     terminalConfirmationService: null,
     terminalSessionRegistry: null,
