@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import { activateOrFocusTab } from '../../utils/activate-or-focus-tab'
+import { Fragment, useEffect, useRef, useState, type RefObject } from 'react'
 import type { Tab } from '../../types'
 import type { BrowserTabState } from '../../stores/browser-store'
 import { useBrowserStore } from '../../stores/browser-store'
@@ -79,22 +80,33 @@ export function filterOverflowTabs(
   tabs: readonly Tab[],
   query: string,
   titleFor: (tab: Tab) => string,
-  browserTabs: Partial<Record<string, Pick<BrowserTabState, 'url'>>>,
+  browserTabs: Partial<
+    Record<string, Pick<BrowserTabState, 'url'> & Partial<Pick<BrowserTabState, 'title'>>>
+  >,
 ): Tab[] {
   const normalized = query.trim().toLowerCase()
   if (!normalized) return [...tabs]
   return tabs.filter((tab) => {
     if (titleFor(tab).toLowerCase().includes(normalized)) return true
+    if (
+      [tab.filePath, tab.remoteFile?.path].some((path) => path?.toLowerCase().includes(normalized))
+    )
+      return true
     if (tab.title.toLowerCase().includes(normalized)) return true
     if (tab.type === 'browser') {
       const url = (browserTabs[tab.id]?.url ?? tab.initialUrl ?? '').toLowerCase()
-      if (url.includes(normalized)) return true
+      if (
+        url.includes(normalized) ||
+        browserTabs[tab.id]?.title?.toLowerCase().includes(normalized)
+      )
+        return true
     }
     return false
   })
 }
 
 export function TabOverflowMenu({
+  detachedTabs = [],
   buttonRef,
   count,
   tabs,
@@ -105,6 +117,7 @@ export function TabOverflowMenu({
   onClose,
 }: {
   buttonRef: RefObject<HTMLButtonElement | null>
+  detachedTabs?: Tab[]
   count: number
   tabs: Tab[]
   activeTabId: string | null
@@ -121,8 +134,9 @@ export function TabOverflowMenu({
   const listRef = useRef<HTMLDivElement>(null)
   const browserTabs = useBrowserStore((state) => state.tabs)
 
-  const showSearch = tabs.length > 8 || (open && query.length > 0)
-  const filteredTabs = showSearch ? filterOverflowTabs(tabs, query, titleFor, browserTabs) : tabs
+  const all = [...tabs, ...detachedTabs]
+  const showSearch = detachedTabs.length > 0 || tabs.length > 8 || (open && query.length > 0)
+  const filteredTabs = showSearch ? filterOverflowTabs(all, query, titleFor, browserTabs) : all
   const safeHighlightedIndex =
     filteredTabs.length === 0 ? -1 : Math.min(highlightedIndex, filteredTabs.length - 1)
 
@@ -135,7 +149,7 @@ export function TabOverflowMenu({
     setHighlightedIndex(activeIdx >= 0 ? activeIdx : 0)
   }, [open])
 
-  if (count <= 0 && !open) return null
+  if (count <= 0 && !detachedTabs.length && !open) return null
 
   const close = (): void => {
     setOpen(false)
@@ -148,7 +162,11 @@ export function TabOverflowMenu({
     row?.scrollIntoView({ block: 'nearest' })
   }
 
-  const label = `全部标签（${count} 个未完整显示）`
+  const activate = (id: string): void => {
+    if (detachedTabs.some((tab) => tab.id === id)) void activateOrFocusTab(id)
+    else onActivate(id)
+  }
+  const label = `全部标签（${count} 个未完整显示${detachedTabs.length ? `，独立窗口 ${detachedTabs.length}` : ''}）`
   return (
     <>
       <button
@@ -167,7 +185,14 @@ export function TabOverflowMenu({
           }
         }}
       >
-        +{count}
+        <span className="tab-overflow-label">
+          {count ? '+' + count : '独立窗口 ' + detachedTabs.length}
+        </span>
+        {detachedTabs.length > 0 && (
+          <span aria-hidden="true" className="detached-trigger-measure">
+            独立窗口 {detachedTabs.length}
+          </span>
+        )}
         <IconChevronDown size={11} />
       </button>
       <FloatingSurface
@@ -214,7 +239,7 @@ export function TabOverflowMenu({
                     safeHighlightedIndex >= 0 ? filteredTabs[safeHighlightedIndex] : undefined
                   if (target) {
                     close()
-                    onActivate(target.id)
+                    activate(target.id)
                   }
                 }
               }}
@@ -251,45 +276,54 @@ export function TabOverflowMenu({
             filteredTabs.map((tab, index) => {
               const selected = tab.id === activeTabId
               const title = titleFor(tab)
-              const closable = Boolean(onClose) && !tab.pinned && tab.type !== 'workspace-home'
+              const closable =
+                !detachedTabs.includes(tab) &&
+                Boolean(onClose) &&
+                !tab.pinned &&
+                tab.type !== 'workspace-home'
               return (
-                <div
-                  key={tab.id}
-                  className={`tab-overflow-row${showSearch && index === safeHighlightedIndex ? ' highlighted' : ''}`}
-                >
-                  <button
-                    type="button"
-                    tabIndex={-1}
-                    className="tab-overflow-item"
-                    role="menuitemradio"
-                    ref={selected || (!activeTabId && index === 0) ? initialFocus : undefined}
-                    aria-checked={selected}
-                    title={title}
-                    aria-label={title}
-                    onClick={() => {
-                      close()
-                      onActivate(tab.id)
-                    }}
+                <Fragment key={tab.id}>
+                  {detachedTabs.includes(tab) &&
+                    !detachedTabs.includes(filteredTabs[index - 1]) && (
+                      <div className="detached-heading">独立窗口</div>
+                    )}
+                  <div
+                    className={`tab-overflow-row${showSearch && index === safeHighlightedIndex ? ' highlighted' : ''}`}
                   >
-                    <WorkbenchTabIcon tab={tab} accountLabels={accountLabels} />
-                    <span>{title}</span>
-                  </button>
-                  {closable && (
                     <button
                       type="button"
                       tabIndex={-1}
-                      className="tab-overflow-close"
-                      title={`关闭 ${title}`}
-                      aria-label={`关闭 ${title}`}
-                      onClick={(event) => {
-                        event.stopPropagation()
-                        onClose?.(tab.id)
+                      className="tab-overflow-item"
+                      role="menuitemradio"
+                      ref={selected || (!activeTabId && index === 0) ? initialFocus : undefined}
+                      aria-checked={selected}
+                      title={title}
+                      aria-label={title}
+                      onClick={() => {
+                        close()
+                        activate(tab.id)
                       }}
                     >
-                      <IconClose size={12} />
+                      <WorkbenchTabIcon tab={tab} accountLabels={accountLabels} />
+                      <span>{title}</span>
                     </button>
-                  )}
-                </div>
+                    {closable && (
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        className="tab-overflow-close"
+                        title={`关闭 ${title}`}
+                        aria-label={`关闭 ${title}`}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          onClose?.(tab.id)
+                        }}
+                      >
+                        <IconClose size={12} />
+                      </button>
+                    )}
+                  </div>
+                </Fragment>
               )
             })
           )}

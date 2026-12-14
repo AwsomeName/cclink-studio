@@ -27,8 +27,6 @@ import { measureTabOverflow, scrollTabsOnWheel } from './tab-strip-overflow'
 import { TabCreateMenu, type TabCreateHandlers } from './TabCreateMenu'
 import { buildTabDisplayLabels } from './tab-labels'
 
-export { TabCreateMenu, WorkbenchTabIcon, type TabCreateHandlers }
-
 function getPointerDropTabId(clientX: number, clientY: number): string | null {
   if (clientX < 0 || clientY < 0 || clientX >= window.innerWidth || clientY >= window.innerHeight) {
     return null
@@ -41,6 +39,7 @@ function getPointerDropTabId(clientX: number, clientY: number): string | null {
 
 interface TabBarProps {
   tabBarRef: RefObject<HTMLDivElement | null>
+  detachedTabs?: Tab[]
   tabs: Tab[]
   activeTabId: string | null
   onActivate: (tabId: string) => void
@@ -77,6 +76,7 @@ interface TabBarProps {
 }
 
 export function TabBar({
+  detachedTabs = [],
   tabBarRef,
   tabs,
   activeTabId,
@@ -128,9 +128,13 @@ export function TabBar({
     tab.type === 'remote-desktop' && isDesktopSessionLive(desktopSessions[tab.id])
   const ordinary = tabs.filter((tab) => !tab.pinned)
   const shellRef = useRef<HTMLDivElement>(null)
+  const [detachedButtonWidth, setDetachedButtonWidth] = useState(0)
   const [shellWidth, setShellWidth] = useState(Infinity)
 
-  const displayLabels = useMemo(() => buildTabDisplayLabels(tabs, browserTabs), [tabs, browserTabs])
+  const displayLabels = useMemo(
+    () => buildTabDisplayLabels([...tabs, ...detachedTabs], browserTabs),
+    [tabs, detachedTabs, browserTabs],
+  )
   const tabTitle = useCallback(
     (tab: Tab): string => displayLabels[tab.id] ?? tab.title,
     [displayLabels],
@@ -178,14 +182,26 @@ export function TabBar({
   useLayoutEffect(() => {
     const shell = shellRef.current
     if (!shell) return
-    const measure = (): void => setShellWidth(shell.clientWidth)
+    const measure = (): void => {
+      setShellWidth(shell.clientWidth)
+      setDetachedButtonWidth(overflowButtonRef.current?.offsetWidth ?? 0)
+    }
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(shell)
+    if (overflowButtonRef.current) observer.observe(overflowButtonRef.current)
     return () => observer.disconnect()
-  }, [])
+  }, [detachedTabs.length])
   // Reserve space for an ordinary tab, the + create button, and the overflow menu in a narrow group.
-  const slots = Math.max(1, Math.floor((shellWidth - (ordinary.length ? 170 : 36)) / 40))
+  const slots = Math.max(
+    1,
+    Math.floor(
+      (shellWidth -
+        (detachedTabs.length ? detachedButtonWidth : 0) -
+        (ordinary.length ? 170 : 36)) /
+        40,
+    ),
+  )
   // On a pins-only strip both overflow controls share the pin budget.
   const visiblePinSlots = slots - (ordinary.length ? 1 : 2)
   const visiblePins = pinned.length > slots ? pinned.slice(0, Math.max(1, visiblePinSlots)) : pinned
@@ -216,7 +232,7 @@ export function TabBar({
       const next = measureTabOverflow(
         Array.from(strip.children, (tab) => tab.getBoundingClientRect()),
         strip.getBoundingClientRect(),
-        overflowButtonRef.current?.offsetWidth ?? 0,
+        detachedTabs.length ? 0 : (overflowButtonRef.current?.offsetWidth ?? 0),
         extraPins.length,
       )
       setOverflow((current) =>
@@ -271,7 +287,7 @@ export function TabBar({
       strip.removeEventListener('scroll', handleScroll)
       strip.removeEventListener('wheel', handleWheel)
     }
-  }, [activeTabId, tabOrderKey, extraPins.length, hasOverflow])
+  }, [activeTabId, tabOrderKey, extraPins.length, hasOverflow, detachedTabs.length])
 
   const pointerDragRef = useRef<{
     tab: Tab
@@ -593,7 +609,14 @@ export function TabBar({
             </select>
           </label>
         )}
-        <div className="tab-strip-track">
+        <div
+          className="tab-strip-track"
+          style={
+            detachedTabs.length && detachedButtonWidth
+              ? ({ '--tab-overflow-width': `${detachedButtonWidth}px` } as CSSProperties)
+              : undefined
+          }
+        >
           <div
             className={`tab-strip${hasOverflow ? ' overflowing' : ''}${overflow.after ? ' fade-right' : ''}`}
             ref={stripRef}
@@ -616,6 +639,7 @@ export function TabBar({
           <TabOverflowMenu
             buttonRef={overflowButtonRef}
             count={overflow.count}
+            detachedTabs={detachedTabs}
             tabs={tabs}
             activeTabId={activeTabId}
             titleFor={tabTitle}

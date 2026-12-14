@@ -271,16 +271,21 @@ try {
     .getByRole('button', { name: '生产检查', exact: true })
     .waitFor()
   await settings()
-  await page.getByLabel('固定浏览器', { exact: true }).check()
-  await page.getByLabel('固定终端', { exact: true }).check()
-  await page.getByRole('button', { name: 'terminal上移', exact: true }).click()
-  assert.deepEqual(
+  assert.equal(await page.getByLabel('本机侧栏设置').count(), 0)
+  assert(
     await page
-      .getByRole('group', { name: '常用工具', exact: true })
-      .locator('button')
-      .allTextContents(),
-    ['终端', '浏览器'],
+      .locator('.activity-grid')
+      .getByRole('button', { name: '浏览器', exact: true })
+      .isVisible(),
   )
+  await page.locator('.activity-more').click()
+  assert(
+    await page
+      .locator('.activity-popup')
+      .getByRole('button', { name: '终端记录', exact: true })
+      .isVisible(),
+  )
+  await page.keyboard.press('Escape')
   const mdPath = join(engineering, '说明.md')
   await writeFile(mdPath, '# 工程说明\n独立工程原文\n')
   const stl =
@@ -336,13 +341,20 @@ try {
     .locator('.workspace-brief')
     .getByRole('button', { name: '生产检查', exact: true })
     .waitFor()
-  assert.deepEqual(
+  assert(
     await page
-      .getByRole('group', { name: '常用工具', exact: true })
-      .locator('button')
-      .allTextContents(),
-    ['终端', '浏览器'],
+      .locator('.activity-grid')
+      .getByRole('button', { name: '浏览器', exact: true })
+      .isVisible(),
   )
+  await page.locator('.activity-more').click()
+  assert(
+    await page
+      .locator('.activity-popup')
+      .getByRole('button', { name: '终端记录', exact: true })
+      .isVisible(),
+  )
+  await page.keyboard.press('Escape')
   await page.locator('.workspace-brief').getByRole('button', { name: '生产检查' }).click()
   await page
     .getByRole('region', { name: '工程文件', exact: true })

@@ -379,6 +379,7 @@ async function main() {
 
   await check('＋菜单：项目齐全，快捷键标在会触发的那一项', async () => {
     const menu = await openTabCreateMenu(page)
+    assert((await page.locator('.open-pages').count()) === 0, '左栏仍显示打开的页面')
     const labels = await menu
       .getByRole('menuitem')
       .evaluateAll((items) => items.map((item) => item.getAttribute('aria-label')))

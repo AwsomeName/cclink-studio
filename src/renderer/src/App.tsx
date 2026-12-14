@@ -1,4 +1,4 @@
-import { AppSidebarSections } from './features/open-pages/app-sidebar-sections'
+import { ProjectSessionsDock } from './features/agent-conversations/project-sessions-dock'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { workspaceRefKey } from '../../shared/workspace-ref'
 import { useCommandStore, useFsStore, useTabStore, useUIStore, useWorkspaceStore } from './stores'
@@ -482,32 +482,29 @@ function MainLayout(): React.ReactElement {
             fallback={(e, retry) => <PanelErrorFallback error={e} retry={retry} title="侧栏" />}
           >
             {sidebarContentVisible && <ActivityBar />}
-            <AppSidebarSections
-              activeWorkspaceRef={activeWorkspaceRef}
-              sidebarContentVisible={sidebarContentVisible}
-              hasPanel={!showNavigation}
-              defaultExpanded={diaryWorkspaceType !== 'diary' || !showNavigation}
-              revealChatLayout={revealChatLayout}
-            >
-              {!showNavigation && (
-                <section
-                  className="activity-panel"
-                  data-panel={activePanel}
-                  aria-label="当前子面板"
+            {!showNavigation && (
+              <section className="activity-panel" data-panel={activePanel} aria-label="当前子面板">
+                <button
+                  type="button"
+                  className="activity-panel-close"
+                  aria-label="关闭面板"
+                  title="关闭面板"
+                  onClick={() => useUIStore.getState().showProjectNav()}
                 >
-                  <button
-                    type="button"
-                    className="activity-panel-close"
-                    aria-label="关闭面板"
-                    title="关闭面板"
-                    onClick={() => useUIStore.getState().showProjectNav()}
-                  >
-                    <IconClose size={14} />
-                  </button>
-                  <Sidebar />
-                </section>
-              )}
-            </AppSidebarSections>
+                  <IconClose size={14} />
+                </button>
+                <Sidebar />
+              </section>
+            )}
+            {activeWorkspaceRef.kind !== 'remote' && (
+              <ProjectSessionsDock
+                key={workspaceRefKey(activeWorkspaceRef)}
+                workspace={activeWorkspaceRef}
+                hasPanel={!showNavigation}
+                defaultExpanded={diaryWorkspaceType !== 'diary' || !showNavigation}
+                revealChatLayout={revealChatLayout}
+              />
+            )}
             {activeWorkspaceRef.kind === 'local' && (
               <footer className="project-sidebar-footer">
                 <button

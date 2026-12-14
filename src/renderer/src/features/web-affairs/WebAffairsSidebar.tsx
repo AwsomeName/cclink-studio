@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { WebAffairProjectSnapshot } from '@shared/web-affairs/web-affair-types'
 import { workspaceRefLabel, type WorkspaceRef } from '@shared/workspace-ref'
-import { IconPlus } from '../../components/common/Icons'
 import { useTabStore } from '../../stores'
-import { createWebAffairDraftTab } from './web-affair-draft'
 import { getStaleWebAffairTabIds } from './web-affair-tab-reconciliation'
 import { WEB_AFFAIR_CHANGED_EVENT, WEB_AFFAIR_STATUS_LABELS } from './web-affair-view-model'
 import type { WebServiceStartupFailure } from '@shared/web-service-startup'
@@ -105,13 +103,6 @@ export function WebAffairsSidebar({
 
   return (
     <div className="web-affairs-sidebar">
-      <div className="web-affairs-toolbar">
-        <button type="button" onClick={() => openTab(createWebAffairDraftTab(workspaceRef))}>
-          <IconPlus size={14} />
-          新建事务
-        </button>
-      </div>
-
       {startupFailure ? (
         <WebServiceStartupNotice failure={startupFailure} />
       ) : error ? (
@@ -160,7 +151,7 @@ export function WebAffairsSidebar({
       ) : null}
       {!affairs && !error ? <div className="web-affairs-empty">正在读取事务…</div> : null}
       {affairs && sortedAffairs.length === 0 ? (
-        <div className="web-affairs-empty">还没有事务。创建后，流程和卡点会持续保存在这里。</div>
+        <div className="web-affairs-empty">当前项目没有历史网页事务记录。</div>
       ) : null}
       <div className="web-affairs-list">
         {sortedAffairs.map((affair) => {

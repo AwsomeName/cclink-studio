@@ -31,7 +31,6 @@ const expectedRendererContextMenuOwners = new Set([
   'src/renderer/src/components/workbench/WorkbenchContent.tsx',
   'src/renderer/src/features/agent-conversations/local-session-sidebar.tsx',
   'src/renderer/src/features/agent-conversations/session-sidebar-primitives.tsx',
-  'src/renderer/src/features/open-pages/open-pages.tsx',
   'src/renderer/src/features/owner/use-affair-selection.tsx',
   // Portaled view controls only stop propagation to the Workbench Tab menu.
   'src/renderer/src/features/remote-desktop/desktop-controls.tsx',

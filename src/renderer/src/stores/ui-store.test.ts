@@ -20,18 +20,15 @@ beforeEach(() => {
 describe('useUIStore', () => {
   it('persists the session dock preference per workspace and resets missing legacy fields', () => {
     const ui = useUIStore.getState()
-    ui.setOpenPagesExpanded(false)
     ui.setLeftSessionsExpanded(false)
     ui.setLeftSessionsHeight(307.6)
     const saved = normalizeWorkspaceLayout(useUIStore.getState())
     expect(saved).toMatchObject({
-      openPagesExpanded: false,
       leftSessionsExpanded: false,
       leftSessionsHeight: 308,
     })
     ui.hydrateFromWorkspaceState({ leftSessionsExpanded: 'true', leftSessionsHeight: Infinity })
     expect(useUIStore.getState()).toMatchObject({
-      openPagesExpanded: true,
       leftSessionsExpanded: null,
       leftSessionsHeight: 220,
     })
@@ -41,7 +38,6 @@ describe('useUIStore', () => {
     expect(useUIStore.getState()).toMatchObject(saved)
     ui.hydrateFromWorkspaceState({})
     expect(useUIStore.getState()).toMatchObject({
-      openPagesExpanded: true,
       leftSessionsExpanded: null,
       leftSessionsHeight: 220,
     })
@@ -328,8 +324,8 @@ describe('useUIStore', () => {
         }).hiddenWorkModes,
       ).toEqual(['production', 'video-creation'])
       expect(
-        normalizeWorkspaceLayout({ pinnedTools: ['video-creation', 'browser'] }).pinnedTools,
-      ).toEqual(['browser'])
+        normalizeWorkspaceLayout({ pinnedTools: ['video-creation', 'browser'] }),
+      ).not.toHaveProperty('pinnedTools')
     })
     it('folds and restores a 做法 entry', () => {
       useUIStore.getState().setWorkModeHidden('production', true)
@@ -617,15 +613,16 @@ describe('useUIStore', () => {
   })
 })
 
-describe('per-project tool preferences', () => {
-  it('restores independent tool order, filters invalid entries and resets missing state', () => {
-    useUIStore.getState().hydrateFromWorkspaceState({
-      pinnedTools: ['terminal', 'browser', 'terminal', 'unknown'],
-      toolsExpanded: true,
-    })
-    expect(useUIStore.getState().pinnedTools).toEqual(['terminal', 'browser'])
-    expect(useUIStore.getState()).not.toHaveProperty('toolsExpanded')
-    useUIStore.getState().hydrateFromWorkspaceState({})
-    expect(useUIStore.getState().pinnedTools).toEqual([])
+it.each([
+  ['affairs', 'workspace-home'],
+  ['browser', 'browser'],
+])('restores legacy panel %s as %s', (activePanel, expected) => {
+  const layout = normalizeWorkspaceLayout({
+    activePanel,
+    pinnedTools: ['browser'],
+    openPagesExpanded: false,
   })
+  expect(layout.activePanel).toBe(expected)
+  expect(layout).not.toHaveProperty('pinnedTools')
+  expect(layout).not.toHaveProperty('openPagesExpanded')
 })

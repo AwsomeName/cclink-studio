@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { inspectWorkspaceWork } from './workspace-work'
+import { runningAffairTab, inspectWorkspaceWork } from './workspace-work'
 afterEach(() => vi.unstubAllGlobals())
 describe('workspace work projection', () => {
   it('retains waiting and interrupted work, excludes completed and other workspace terminals', async () => {
@@ -66,3 +66,17 @@ describe('workspace work projection', () => {
     expect((await inspectWorkspaceWork('/a')).errors).toHaveLength(3)
   })
 })
+
+it.each(['generic', 'image-research', 'article-publishing'] as const)(
+  'opens the owning page for %s',
+  (kind) => {
+    const ref = { kind: 'local' as const, path: '/project' }
+    const tab = runningAffairTab(ref, { kind, id: 'existing', title: '已有记录' })
+    expect(tab.workspaceRef).toEqual(ref)
+    expect(tab).toMatchObject(
+      kind === 'article-publishing'
+        ? { type: 'article-publishing', articlePublishing: { affairId: 'existing' } }
+        : { type: 'web-affair', webAffair: { affairId: 'existing' } },
+    )
+  },
+)

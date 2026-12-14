@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { sidebarEntry } from './sidebar-entry-lib.mjs'
+import { openAffairHistory, sidebarEntry } from './sidebar-entry-lib.mjs'
 // Uses the built Studio and real state files in an isolated profile. No live accounts or model calls.
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -81,7 +81,8 @@ async function getResults() {
 }
 
 async function checkNotice(label, failure, screenshot) {
-  await (await sidebarEntry(page, label)).click()
+  if (label === '网页事务') await openAffairHistory(page)
+  else await (await sidebarEntry(page, label)).click()
   const notice = page.locator('.web-service-startup-notice')
   await notice.waitFor()
   const message = await notice.innerText()
@@ -146,9 +147,7 @@ try {
     assert.equal(result.error.startupFailure.stage, 'read-state')
   }
   assert.match(failed.file.content, /Local workspace remains available/)
-  // 浏览器、网站与账号、网页事务 live in the folded 工具 group of the Activity Bar.
   await (await sidebarEntry(page, '浏览器')).click()
-  await page.getByRole('button', { name: '在当前项目新建浏览器', exact: true }).click()
   await page.locator('.browser-new-tab').waitFor()
   const urlInput = page.getByPlaceholder('输入 URL...')
   await urlInput.fill(`http://127.0.0.1:${server.address().port}/`)
@@ -194,7 +193,7 @@ try {
   assert.equal(restored.affairs.success, true)
   await (await sidebarEntry(page, '网站与账号')).click()
   assert.equal(await page.locator('.web-service-startup-notice').count(), 0)
-  await (await sidebarEntry(page, '网页事务')).click()
+  await openAffairHistory(page)
   await page.locator('.web-affairs-empty').waitFor()
   assert.equal(await page.locator('.web-service-startup-notice').count(), 0)
   pass('Repair and restart restore both domains without stale failure notices')

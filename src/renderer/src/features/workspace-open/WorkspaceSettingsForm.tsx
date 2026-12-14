@@ -1,4 +1,3 @@
-import { useUIStore } from '../../stores/ui-store'
 import { parseGitHubHttpsRepository } from '@shared/git'
 import { DiarySyncChoice, diarySyncChoiceReady } from './DiarySyncChoice'
 import { defaultRepositoryName } from '../project-sync/ProjectSyncSettings'
@@ -9,7 +8,6 @@ import {
 } from '../project-sync/project-sync-view-state'
 import { useProjectSyncPath } from '../project-sync/ProjectSyncCard'
 import { ProjectSyncSettings } from '../project-sync/ProjectSyncSettings'
-import type { ActivityPanel } from '../../types'
 import { defaultDiaryDirectory, defaultDiaryTimezone } from '@shared/personal-diary-source'
 import { useFixedSpacesStore } from './fixed-spaces-store'
 import { useEffect, useState } from 'react'
@@ -62,62 +60,6 @@ function TypeSelector({
       </select>
       <small>{descriptions[value]}</small>
     </label>
-  )
-}
-
-const toolOptions: [ActivityPanel, string][] = [
-  ['browser', '浏览器'],
-  ['terminal', '终端'],
-  ['affairs', '网页事务'],
-  ['scheduled-tasks', '定时调度'],
-  ['data-sources', '数据源'],
-]
-
-function SidebarPreferences(): React.ReactElement {
-  const storedPins = useUIStore((state) => state.pinnedTools)
-  const pinned = storedPins.filter((id) => toolOptions.some(([key]) => key === id))
-  const setPinned = useUIStore((state) => state.setPinnedTools)
-  const move = (index: number, delta: number): void => {
-    const next = [...pinned]
-    ;[next[index], next[index + delta]] = [next[index + delta], next[index]]
-    setPinned(next)
-  }
-  return (
-    <section aria-label="本机侧栏设置">
-      <h3>本机侧栏</h3>
-      <p>固定常用工具并调整顺序，自动保存在本机当前项目；不改变资料或共享配置。</p>
-      {toolOptions.map(([id, label]) => (
-        <label key={id}>
-          <input
-            type="checkbox"
-            aria-label={'固定' + label}
-            checked={pinned.includes(id)}
-            onChange={(event) =>
-              setPinned(
-                event.target.checked ? [...pinned, id] : pinned.filter((item) => item !== id),
-              )
-            }
-          />
-          {label}
-        </label>
-      ))}
-      {pinned.map((id, index) => (
-        <div key={id}>
-          {toolOptions.find(([key]) => key === id)?.[1]}{' '}
-          <button aria-label={id + '上移'} disabled={index === 0} onClick={() => move(index, -1)}>
-            上移
-          </button>{' '}
-          <button
-            aria-label={id + '下移'}
-            disabled={index === pinned.length - 1}
-            onClick={() => move(index, 1)}
-          >
-            下移
-          </button>
-        </div>
-      ))}
-      <button onClick={() => setPinned([])}>恢复本机侧栏默认</button>
-    </section>
   )
 }
 
@@ -185,7 +127,7 @@ export function WorkspaceSettingsForm(): React.ReactElement {
         <h3>项目基本信息</h3>
         <p className="muted">
           保存在 .cclink-studio/workspace-settings.json，点“保存项目设置”后生效；不包含下面的 Git
-          同步和本机侧栏。
+          同步。
         </p>
         {isPersonal ? (
           // My Space: fixed name, type and folder (mockup 23); history is only copied in.
@@ -363,9 +305,6 @@ export function WorkspaceSettingsForm(): React.ReactElement {
         </section>
       )}
       {isPersonal && <TechDailySettingsSection workspaceRef={ref} />}
-      <section className="workspace-settings-group" aria-label="本机工作台偏好">
-        <SidebarPreferences />
-      </section>
     </section>
   )
 }

@@ -1,3 +1,4 @@
+import { toggleBrowserPanel } from '../../features/browser/toggle-browser-panel'
 import { useDiaryNavigation } from '../../features/workspace-open/personal-diary-navigation'
 import { showWorkspaceHome } from '../../features/workspace-open/workspace-home-navigation'
 import { openCompanyWorkspace } from '../../features/company-workspace/company-workspace-commands'
@@ -66,7 +67,6 @@ interface ActivityBarItem {
   id: ActivityPanel
   Icon: React.ComponentType<{ size?: number }>
   label: string
-  displayLabel?: string
   hint?: string
   badge?: React.ReactNode
 }
@@ -76,16 +76,13 @@ const COMMON_ENTRIES: ActivityBarItem[] = [
   { id: 'bots', Icon: ActivityRolesIcon, label: 'Bot' },
 ]
 const TOOL_ENTRIES: ActivityBarItem[] = [
-  { id: 'browser', Icon: ActivityBrowserIcon, label: '浏览器' },
-  { id: 'terminal', Icon: ActivityTerminalIcon, label: 'Terminal', displayLabel: '终端' },
-  { id: 'affairs', Icon: ActivityAffairsIcon, label: '网页事务' },
+  { id: 'terminal', Icon: ActivityTerminalIcon, label: '终端记录' },
+  { id: 'operations', Icon: ActivityWebAccountsIcon, label: '网站与账号' },
   {
     id: 'scheduled-tasks',
     Icon: ActivityScheduledTasksIcon,
     label: '定时调度',
-    displayLabel: '调度',
   },
-  { id: 'operations', Icon: ActivityWebAccountsIcon, label: '网站与账号', displayLabel: '账号' },
   { id: 'data-sources', Icon: ActivityDataSourcesIcon, label: '数据源' },
 ]
 /** 工作模式 icons: each 做法 keeps the icon its former tool entry had. */
@@ -97,7 +94,7 @@ const WORK_MODE_ICONS: Record<WorkTaskMode, React.ComponentType<{ size?: number 
   'board-check': ActivityProductionIcon,
 }
 
-export function EntryMenu({
+function EntryMenu({
   label,
   trigger,
   active,
@@ -186,7 +183,6 @@ export function ActivityBar(): React.ReactElement {
   const workspaceType = useWorkspaceStore(
     (state) => state.settingsSnapshot?.settings.type ?? 'general',
   )
-  const pinnedTools = useUIStore((state) => state.pinnedTools)
   const diaryPage = useDiaryNavigation((state) => state.page)
   const activeRef = useWorkspaceStore((state) => state.activeWorkspaceRef)
   const personalPath = useFixedSpacesStore((state) => state.spaces?.personal?.workspacePath)
@@ -259,6 +255,10 @@ export function ActivityBar(): React.ReactElement {
   }, [activeRef])
 
   const handleClick = (id: ActivityPanel): void => {
+    if (id === 'browser') {
+      void toggleBrowserPanel()
+      return
+    }
     if (id === 'workspace-home') {
       void useCommandStore.getState().executeCommand('workspace.home', { source: 'toolbar' })
       return
@@ -272,7 +272,6 @@ export function ActivityBar(): React.ReactElement {
       useUIStore.getState().showPanel(id)
     } else setActivePanel(id)
     if (id === 'files') void useFsStore.getState().refreshWorkspace()
-    if (id === 'browser') setAgentPanelMode('right', 'user')
   }
 
   const homeSelected =
@@ -281,15 +280,8 @@ export function ActivityBar(): React.ReactElement {
     !activeTab.settingsSection
   const progressSelected =
     isProjectNavPanel(activePanel) && activeTab?.type === 'workspace-progress'
-  // 网站与账号 is a tool everywhere except company spaces, whose 推广 section already holds it.
-  const tools = TOOL_ENTRIES.filter(
-    (item) =>
-      !(workspaceType === 'company' && item.id === 'operations') &&
-      !(workspaceType === 'diary' && item.id === 'scheduled-tasks'),
-  )
-  const pinned = pinnedTools.flatMap((id) => tools.filter((item) => item.id === id))
-  const moreTools = tools.filter(
-    (item) => !pinnedTools.includes(item.id) && item.id !== 'browser' && item.id !== 'terminal',
+  const moreTools = TOOL_ENTRIES.filter(
+    (item) => workspaceType !== 'diary' || item.id !== 'scheduled-tasks',
   )
   const hiddenWorkModes = useUIStore((s) => s.hiddenWorkModes)
   const allModes = orderedWorkModes(workspaceType)
@@ -317,7 +309,7 @@ export function ActivityBar(): React.ReactElement {
         {count.open > 99 ? '99+' : count.open}
       </span>
     )
-  const renderItem = ({ id, Icon, label, displayLabel, hint, badge }: ActivityBarItem) => (
+  const renderItem = ({ id, Icon, label, hint, badge }: ActivityBarItem) => (
     <button
       type="button"
       key={id}
@@ -345,7 +337,7 @@ export function ActivityBar(): React.ReactElement {
     >
       <Icon size={18} />
       <span className="activity-bar-label" aria-hidden="true">
-        {displayLabel ?? label}
+        {label}
       </span>
       {badge}
       {id === 'scheduled-tasks' && scheduledRunCount > 0 && (
@@ -468,6 +460,54 @@ export function ActivityBar(): React.ReactElement {
           )}
           {COMMON_ENTRIES.map(renderItem)}
           {workspaceType !== 'diary' && renderItem(FILE_ENTRY)}
+          {renderItem({ id: 'browser', Icon: ActivityBrowserIcon, label: '浏览器' })}
+        </div>
+        <div className="activity-tools-row">
+          {activeRef.kind === 'local' && (
+            <EntryMenu
+              label={modeLabel}
+              active={!!mode || duty}
+              className="activity-mode"
+              trigger={
+                <>
+                  <ModeIcon size={16} />
+                  <span className="activity-mode-label">{modeLabel}</span>
+                  {totals.open > 0 && (
+                    <span className={totals.waiting ? 'mode-count waiting' : 'mode-count'}>
+                      {totals.waiting ? `${totals.waiting} 待确认` : totals.open}
+                    </span>
+                  )}
+                  <span className="activity-caret" aria-hidden="true">
+                    <IconChevronDown size={12} />
+                  </span>
+                </>
+              }
+            >
+              {visibleModes.map(renderWorkMode)}
+              <button
+                type="button"
+                className={`activity-bar-icon ${activePanel === 'longterm' ? 'active' : ''}`}
+                onClick={() => handleClick('longterm')}
+                aria-label="周期值守"
+                aria-pressed={activePanel === 'longterm'}
+                title="周期值守：项目里定义的持续职责，按计划反复运行；是否在本机运行由你决定"
+              >
+                <IconClock size={18} />
+                <span className="activity-bar-label" aria-hidden="true">
+                  周期值守
+                </span>
+              </button>
+              {moreModes.length > 0 && (
+                <details className="activity-more-modes">
+                  <summary aria-label="更多工作模式" title="右键做法可以放回">
+                    <span className="activity-bar-label">更多工作模式</span>
+                    {countBadge(moreCount, '更多工作模式')}
+                  </summary>
+                  {moreModes.map(renderWorkMode)}
+                </details>
+              )}
+            </EntryMenu>
+          )}
           <EntryMenu
             label="更多"
             className="activity-more"
@@ -479,11 +519,8 @@ export function ActivityBar(): React.ReactElement {
               </>
             }
           >
-            {moreTools.map((item) =>
-              renderItem({ ...item, displayLabel: item.id === 'terminal' ? '终端' : item.label }),
-            )}
+            {moreTools.map(renderItem)}
           </EntryMenu>
-          {pinned.map(renderItem)}
         </div>
         {workspaceType === 'company' && (
           <div className="activity-grid company-grid" role="group" aria-label="公司经营">
@@ -522,51 +559,6 @@ export function ActivityBar(): React.ReactElement {
               )
             })}
           </div>
-        )}
-        {activeRef.kind === 'local' && (
-          <EntryMenu
-            label={modeLabel}
-            active={!!mode || duty}
-            className="activity-mode"
-            trigger={
-              <>
-                <ModeIcon size={16} />
-                <span className="activity-mode-label">{modeLabel}</span>
-                {totals.open > 0 && (
-                  <span className={totals.waiting ? 'mode-count waiting' : 'mode-count'}>
-                    {totals.waiting ? `${totals.waiting} 待确认` : totals.open}
-                  </span>
-                )}
-                <span className="activity-caret" aria-hidden="true">
-                  <IconChevronDown size={12} />
-                </span>
-              </>
-            }
-          >
-            {visibleModes.map(renderWorkMode)}
-            <button
-              type="button"
-              className={`activity-bar-icon ${activePanel === 'longterm' ? 'active' : ''}`}
-              onClick={() => handleClick('longterm')}
-              aria-label="周期值守"
-              aria-pressed={activePanel === 'longterm'}
-              title="周期值守：项目里定义的持续职责，按计划反复运行；是否在本机运行由你决定"
-            >
-              <IconClock size={18} />
-              <span className="activity-bar-label" aria-hidden="true">
-                周期值守
-              </span>
-            </button>
-            {moreModes.length > 0 && (
-              <details className="activity-more-modes">
-                <summary aria-label="更多工作模式" title="右键做法可以放回">
-                  <span className="activity-bar-label">更多工作模式</span>
-                  {countBadge(moreCount, '更多工作模式')}
-                </summary>
-                {moreModes.map(renderWorkMode)}
-              </details>
-            )}
-          </EntryMenu>
         )}
       </div>
       {workspaceType === 'diary' && sidebarVisible && nav && (

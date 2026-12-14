@@ -1,3 +1,4 @@
+import { toggleBrowserPanel } from '../../browser/toggle-browser-panel'
 import { workspaceRefLabel } from '@shared/workspace-ref'
 import { APP_EDITION_LABEL } from '../../../app-metadata'
 import { useToastStore } from '../../../components/common/Toast'
@@ -32,13 +33,12 @@ const ACTIVITY_LABELS: Record<string, string> = {
   'company-accounts': '公司账目',
   'agent-roles': '角色',
   cclink: 'CCLink 远程',
-  affairs: '网页事务',
   'article-publishing': '文章发布',
   sessions: '会话',
   files: '文件',
   browser: '浏览器',
   'data-sources': '数据源',
-  terminal: 'Terminal',
+  terminal: '终端记录',
   operations: '网站与账号',
   'video-creation': '视频创作',
   production: '硬件生产',
@@ -206,8 +206,8 @@ export function createShellContextCommands(): Command[] {
           return enterCompanyWorkspace(panel === 'company-accounts' ? 'finance' : 'overview')
         }
         const ui = useUIStore.getState()
+        if (panel === 'browser') return toggleBrowserPanel()
         if (ui.activePanel !== panel || !ui.sidebarVisible) ui.setActivePanel(panel)
-        if (panel === 'browser') ui.setAgentPanelMode('right', 'user')
       },
     },
     {
