@@ -62,7 +62,9 @@ it.each(['missing', 'saved'] as const)(
         ),
       )
       await click('写说明')
-      expect(el.querySelectorAll('.brief-input-row')).toHaveLength(3)
+      expect(el.querySelectorAll('.brief-input-row')).toHaveLength(0)
+      await click('＋ 添加资料')
+      expect(el.querySelectorAll('.brief-input-row')).toHaveLength(1)
       const field = el.querySelector('textarea')!
       await act(async () => {
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(

@@ -179,3 +179,28 @@
   margin-right: 12px;
   color: var(--text-secondary);
 }
+
+.workspace-brief nav {
+  margin: 0 0 24px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border-color);
+}
+.workspace-brief .brief-section-title {
+  display: block;
+  margin: 18px 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.workspace-brief footer {
+  border-top: 1px solid var(--border-color);
+  padding-top: 14px;
+  flex-wrap: wrap;
+}
+.workspace-brief footer > button:first-child {
+  font-weight: 600;
+  border-color: var(--accent);
+}
+.workspace-brief .brief-empty {
+  border: 0;
+  padding-top: 0;
+}

@@ -200,7 +200,7 @@ export function WorkspaceBriefHome({
       value:
         snapshot.brief?.summary || snapshot.brief?.facts.length
           ? snapshot.brief
-          : { version: 1, summary: '', facts: [row(), row(), row()] },
+          : { version: 1, summary: '', facts: [] },
       expectedGitMode: snapshot.gitMode,
       revision: snapshot.revision,
       tracked: snapshot.gitMode === 'git-tracked',
@@ -387,6 +387,21 @@ export function WorkspaceBriefHome({
           </button>
         </small>
       )}
+      {!draft && (
+        <nav aria-label="快速开工">
+          <button onClick={() => useUIStore.getState().showPanel('files')}>浏览文件</button>
+          {local && electronics && (
+            <button onClick={() => useUIStore.getState().showPanel('production')}>生产检查</button>
+          )}
+          <button onClick={() => execute('agent.newConversation')}>新建会话</button>
+          {(local || workspace.transport === 'cclink') && (
+            <button onClick={() => execute('terminal.newTab')}>
+              {local ? '终端' : '远程终端'}
+            </button>
+          )}
+          {local && <button onClick={() => execute('workspace.progress')}>项目进度</button>}
+        </nav>
+      )}
       {draft ? (
         <fieldset
           data-workspace-brief-editor
@@ -402,7 +417,12 @@ export function WorkspaceBriefHome({
             }
           }}
         >
+          <label className="brief-section-title" htmlFor="brief-summary">
+            项目用途
+          </label>
           <textarea
+            id="brief-summary"
+            placeholder="用一两句话记下这个项目解决什么问题、给谁用。"
             autoFocus
             aria-label="项目说明"
             maxLength={300}
@@ -412,6 +432,7 @@ export function WorkspaceBriefHome({
             }
           />
           <small>{draft.value.summary.length}/300</small>
+          <h2 className="brief-section-title">常用资料</h2>
           {draft.value.facts.map((f, i) => (
             <div className="brief-input-row" key={f.id}>
               {(['label', 'value'] as const).map((field) => (
@@ -421,10 +442,10 @@ export function WorkspaceBriefHome({
                   maxLength={field === 'label' ? 16 : 160}
                   placeholder={
                     field === 'label'
-                      ? ((electronics
-                          ? ['主工程', '打样目录', '工艺红线']
-                          : ['主目录', '启动命令', '线上地址'])[i] ?? '名称')
-                      : '内容'
+                      ? '名称'
+                      : electronics
+                        ? '文件路径、工艺要求或备注'
+                        : '文件路径、网址、命令或备注'
                   }
                   value={f[field]}
                   onChange={(e) =>
@@ -465,7 +486,7 @@ export function WorkspaceBriefHome({
               })
             }
           >
-            ＋ 添加一条
+            ＋ 添加资料
           </button>
           <footer>
             <button onClick={() => void save()}>保存</button>
@@ -487,7 +508,7 @@ export function WorkspaceBriefHome({
                   checked={draft.tracked}
                   onChange={(e) => update({ ...draft, dirty: true, tracked: e.target.checked })}
                 />{' '}
-                纳入 Git
+                将项目说明纳入 Git
               </label>
             )}
             {snapshot?.gitMode === 'project-sync' && <small>随项目同步</small>}
@@ -524,7 +545,8 @@ export function WorkspaceBriefHome({
         </div>
       ) : filled && brief ? (
         <>
-          <p className="brief-summary">{brief.summary}</p>
+          {brief.summary && <p className="brief-summary">{brief.summary}</p>}
+          {brief.facts.length > 0 && <h2 className="brief-section-title">常用资料</h2>}
           {brief.facts.length > 0 && (
             <dl>
               {brief.facts.map((f, i) => (
@@ -545,26 +567,11 @@ export function WorkspaceBriefHome({
         </>
       ) : snapshot && local ? (
         <div className="brief-empty">
-          <p>还没有写项目说明。</p>
+          <p>项目说明</p>
           <button onClick={edit}>写说明</button> {ai}
         </div>
       ) : null}
       {message && <p role="status">{message}</p>}
-      {!draft && (
-        <nav aria-label="快速开工">
-          <button onClick={() => useUIStore.getState().showPanel('files')}>文件</button>
-          {local && electronics && (
-            <button onClick={() => useUIStore.getState().showPanel('production')}>生产检查</button>
-          )}
-          <button onClick={() => execute('agent.newConversation')}>新建会话</button>
-          {(local || workspace.transport === 'cclink') && (
-            <button onClick={() => execute('terminal.newTab')}>
-              {local ? '终端' : '远程终端'}
-            </button>
-          )}
-          {local && <button onClick={() => execute('workspace.progress')}>进度</button>}
-        </nav>
-      )}
     </main>
   )
 }
