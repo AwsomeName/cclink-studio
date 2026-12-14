@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron } from 'playwright-core'
 import electronPath from 'electron'
+import { createFromTabMenu } from './tab-create-menu.mjs'
 
 const repository = resolve(import.meta.dirname, '..')
 const origin = process.env.CH_ORIGIN ?? 'http://127.0.0.1:4410'
@@ -130,7 +131,7 @@ try {
   await viewer.getByText('export const a = 1').first().waitFor()
   pass('a nested folder expands and its file opens')
 
-  await page.getByRole('button', { name: '新建 Terminal' }).first().click()
+  await createFromTabMenu(page, '终端')
   await page.getByText('CodexHost 不提供终端').first().waitFor()
   assert.equal(await page.locator('.terminal-view, .xterm').count(), 0)
   await page.screenshot({ path: join(evidence, '4-terminal.png') })

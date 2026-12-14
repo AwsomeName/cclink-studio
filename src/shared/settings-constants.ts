@@ -124,8 +124,12 @@ export interface AppSettings {
   claudeManagedVersion: string
   /** 新浏览器 Tab 默认缩放模式 */
   defaultZoomMode: ZoomMode
-  /** 浏览器地址栏默认收起，点击当前浏览器标签或 ⌘L 时显示。 */
+  /** 把网页的本页栏并入切页栏（单行紧凑模式）；左右分栏时仍是两行。 */
   browserAddressBarAutoHide: boolean
+  /** 是否已完成两行顶栏默认值的升级迁移；新安装默认 true。 */
+  tabTwoRowsMigrated: boolean
+  /** 升级迁移将单行改为两行后，待在工作台提示一次。 */
+  tabTwoRowsNoticePending: boolean
   downloadLocationMode: DownloadLocationMode
   customDownloadDirectory: string
   lastDownloadDirectory: string
@@ -299,7 +303,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   claudeCodePath: '',
   claudeManagedVersion: MANAGED_CLAUDE_RUNTIME_VERSION,
   defaultZoomMode: 'fit',
-  browserAddressBarAutoHide: true,
+  browserAddressBarAutoHide: false,
+  tabTwoRowsMigrated: true,
+  tabTwoRowsNoticePending: false,
   downloadLocationMode: 'system',
   customDownloadDirectory: '',
   lastDownloadDirectory: '',

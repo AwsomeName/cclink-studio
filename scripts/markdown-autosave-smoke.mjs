@@ -90,14 +90,14 @@ async function openFile(name) {
   else {
     const item = page.locator('.file-tree-name').getByText(name, { exact: true })
     if (!(await item.isVisible()))
-      await page.getByRole('button', { name: '文件', exact: true }).click()
+      await page.locator('.activity-bar').getByRole('button', { name: '文件', exact: true }).click()
     await item.click()
   }
   await page.waitForSelector('.markdown-editor-wrapper, .source-text-editor')
 }
 const editor = () => page.locator('.tiptap[contenteditable="true"]')
 async function setAutoSave(enabled) {
-  await page.locator('[title="设置"]').first().click()
+  await page.locator('[title="Studio 设置"]').first().click()
   await page.getByText('编辑器', { exact: true }).first().click()
   const toggle = page
     .locator('.settings-row')
@@ -154,7 +154,7 @@ try {
     async () => (await readFile(join(workspace, 'auto.md'), 'utf8')).includes('AUTO-SAVE-FIRST'),
     'automatic disk write',
   )
-  await page.locator('.toolbar-save-state').getByText('已保存', { exact: true }).waitFor()
+  await page.locator('.page-bar-save-status').getByText('已保存', { exact: true }).waitFor()
   assert.equal((await editor().boundingBox()).y, editorBeforeSave.y)
   assert.deepEqual(await page.locator('.toolbar-save-control').boundingBox(), saveControlBeforeSave)
   await page.screenshot({ path: join(evidence, 'autosave-saved.png') })
@@ -284,7 +284,7 @@ try {
       .getByText('other-workspace.md', { exact: true })
       .isVisible())
   )
-    await page.getByRole('button', { name: '文件', exact: true }).click()
+    await page.locator('.activity-bar').getByRole('button', { name: '文件', exact: true }).click()
   await page.locator('.file-tree-name').getByText('other-workspace.md', { exact: true }).waitFor()
   pass('A10 修复草稿存储后，工作空间切换可正常继续')
   await openFile('other-workspace.md')

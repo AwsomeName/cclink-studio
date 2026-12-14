@@ -164,7 +164,7 @@ try {
     .locator(`[data-owner-row="${ids[0]}"] .own-tree-name`)
     .innerText()
   const previousTab = page
-    .getByRole('tablist', { name: '工作台标签' })
+    .getByRole('tablist', { name: '切页栏' })
     .getByRole('tab')
     .filter({ hasText: expectedTitle })
   await previousTab.hover()
@@ -186,7 +186,7 @@ try {
   await again.locator(`.owner-host-tab [data-owner-id="${ids[0]}"]`).waitFor({ timeout: 20000 })
   await again.getByText('交办对话已移到中间的交办页', { exact: true }).first().waitFor()
   await again
-    .getByRole('tablist', { name: '工作台标签' })
+    .getByRole('tablist', { name: '切页栏' })
     .getByRole('tab', { selected: true })
     .getByText(expectedTitle, { exact: true })
     .waitFor()

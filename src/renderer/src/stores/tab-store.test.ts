@@ -681,16 +681,101 @@ describe('useTabStore', () => {
         }),
       )
     })
+
+    it('普通新建插在当前标签右侧；当前是首页或固定标签时插到普通标签最前', () => {
+      useTabStore.setState({
+        tabs: [
+          { id: 'home', type: 'workspace-home', title: '项目首页', icon: '⌂', pinned: true },
+          { id: 'pin-1', type: 'editor', title: '固定.md', icon: '📄', pinned: true },
+          { id: 'ord-1', type: 'editor', title: '一.md', icon: '📄' },
+          { id: 'ord-2', type: 'editor', title: '二.md', icon: '📄' },
+        ],
+        activeTabId: 'ord-1',
+      })
+
+      useTabStore
+        .getState()
+        .openTab({ type: 'editor', title: '插在中间.md', icon: '📄', forceNew: true })
+      const insertedAfterOrd1 = useTabStore.getState().activeTabId!
+      expect(useTabStore.getState().tabs.map((tab) => tab.id)).toEqual([
+        'home',
+        'pin-1',
+        'ord-1',
+        insertedAfterOrd1,
+        'ord-2',
+      ])
+
+      useTabStore.getState().activateTab('home')
+      useTabStore
+        .getState()
+        .openTab({ type: 'editor', title: '从首页新建.md', icon: '📄', forceNew: true })
+      const insertedFromHome = useTabStore.getState().activeTabId!
+      expect(useTabStore.getState().tabs.map((tab) => tab.id)).toEqual([
+        'home',
+        'pin-1',
+        insertedFromHome,
+        'ord-1',
+        insertedAfterOrd1,
+        'ord-2',
+      ])
+
+      useTabStore.getState().activateTab('pin-1')
+      useTabStore
+        .getState()
+        .openTab({ type: 'editor', title: '从固定新建.md', icon: '📄', forceNew: true })
+      const insertedFromPin = useTabStore.getState().activeTabId!
+      expect(useTabStore.getState().tabs.map((tab) => tab.id)).toEqual([
+        'home',
+        'pin-1',
+        insertedFromPin,
+        insertedFromHome,
+        'ord-1',
+        insertedAfterOrd1,
+        'ord-2',
+      ])
+    })
+
+    it('restore 打开时不改变顺序，依次追加到末尾', () => {
+      useTabStore.setState({
+        tabs: [
+          { id: 'ord-1', type: 'editor', title: '一.md', icon: '📄' },
+          { id: 'ord-2', type: 'editor', title: '二.md', icon: '📄' },
+        ],
+        activeTabId: 'ord-1',
+      })
+      useTabStore.getState().openTab({
+        type: 'browser',
+        title: '恢复页',
+        icon: '🌐',
+        forceNew: true,
+        restore: { viewMode: 'desktop', zoomMode: 'fit', manualZoom: 1 },
+      })
+      expect(useTabStore.getState().tabs.map((tab) => tab.title)).toEqual([
+        '一.md',
+        '二.md',
+        '恢复页',
+      ])
+    })
   })
 
   describe('closeTab', () => {
-    it('关闭当前活跃 Tab → 切换到最后一个剩余 Tab', () => {
-      useTabStore.getState().openTab({ type: 'editor', title: '文件', icon: '📄' })
-      const editorId = useTabStore.getState().activeTabId
+    it('关闭当前活跃 Tab → 优先激活右邻，无右邻则激活左邻', () => {
+      useTabStore.setState({
+        tabs: [
+          { id: 'a', type: 'editor', title: 'A', icon: '📄' },
+          { id: 'b', type: 'editor', title: 'B', icon: '📄' },
+          { id: 'c', type: 'editor', title: 'C', icon: '📄' },
+        ],
+        activeTabId: 'b',
+      })
 
-      useTabStore.getState().closeTab(editorId!)
-      expect(useTabStore.getState().activeTabId).toBe('browser')
-      expect(useTabStore.getState().tabs).toHaveLength(1)
+      useTabStore.getState().closeTab('b')
+      expect(useTabStore.getState().activeTabId).toBe('c')
+      expect(useTabStore.getState().tabs.map((tab) => tab.id)).toEqual(['a', 'c'])
+
+      useTabStore.getState().closeTab('c')
+      expect(useTabStore.getState().activeTabId).toBe('a')
+      expect(useTabStore.getState().tabs.map((tab) => tab.id)).toEqual(['a'])
     })
 
     it('关闭非活跃 Tab → 活跃 Tab 不变', () => {

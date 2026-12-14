@@ -3,6 +3,7 @@ import { ProjectProgressView } from '../../features/workspace-open/ProjectProgre
 import { CodexHostFileViewer } from '../../features/codexhost-workspace/CodexHostFileViewer'
 import { OwnerTabView } from '../../features/owner/owner-panel'
 import { RemoteDesktopTab } from '../../features/remote-desktop/RemoteDesktopTab'
+import { RemoteDesktopPageBar } from '../../features/remote-desktop/desktop-controls'
 import { WorkTaskView } from '../../features/work-task/WorkTaskView'
 import {
   mountedDesktopTabs,
@@ -71,6 +72,8 @@ import { CompanyAccountsWorkbench } from '../../features/company-accounts/Compan
 import { useToastStore } from '../common/Toast'
 import { BrowserNewTabPage } from './BrowserNewTabPage'
 import { BrowserNavigationStatusPage } from './BrowserNavigationStatusPage'
+import { PageBar } from './PageBar'
+import { IconClose, IconSearch } from '../common/Icons'
 import type { BrowserNavigationState } from '../../stores/browser-store'
 
 const EMPTY_TERMINAL_OUTPUT_LINES: TerminalOutputLine[] = []
@@ -131,6 +134,7 @@ export function WorkbenchContent({
           <PanelErrorFallback error={error} retry={retry} title="Tab 内容" />
         )}
       >
+        {activeTab?.type === 'remote-desktop' && <RemoteDesktopPageBar tab={activeTab} />}
         {/* One keyed list so a parked desktop keeps its connection when its project returns. */}
         {mountedDesktopTabs(groupTabs ?? tabs, hostsParkedDesktops ? parkedDesktops : {}).map(
           (tab) => (
@@ -401,13 +405,140 @@ function TerminalTabContent({ tab }: { tab: Tab }): React.ReactElement {
   return <TerminalCommandPanel tab={tab} />
 }
 
+export interface TerminalBufferCellLike {
+  getChars(): string
+  getWidth(): number
+}
+
+export interface TerminalBufferLineLike {
+  readonly length: number
+  getCell(x: number, cell?: TerminalBufferCellLike): TerminalBufferCellLike | undefined
+}
+
+export interface TerminalBufferLike {
+  readonly length: number
+  getLine(y: number): TerminalBufferLineLike | undefined
+  getNullCell?(): TerminalBufferCellLike
+}
+
+export interface TerminalFindMatch {
+  row: number
+  column: number
+  length: number
+}
+
+/** 按终端单元格宽度（CJK/全角占 2 列 + 宽度 0 占位格）计算单行全部匹配的精确列偏移与列跨度。 */
+export function collectTerminalLineMatches(
+  line: TerminalBufferLineLike,
+  row: number,
+  query: string,
+  scratchCell?: TerminalBufferCellLike,
+): TerminalFindMatch[] {
+  const needle = query.trim().toLowerCase()
+  if (!needle) return []
+
+  const startCols: number[] = []
+  const endCols: number[] = []
+  let lowerText = ''
+  let trimmedLength = 0
+
+  for (let col = 0; col < line.length; col += 1) {
+    const cell = line.getCell(col, scratchCell)
+    if (!cell) break
+    const width = cell.getWidth()
+    if (width === 0) continue
+    const rawChars = cell.getChars()
+    const isBlank = rawChars === ''
+    const piece = (isBlank ? ' ' : rawChars).toLowerCase()
+    const span = width > 0 ? width : 1
+    for (let i = 0; i < piece.length; i += 1) {
+      startCols.push(col)
+      endCols.push(col + span)
+    }
+    lowerText += piece
+    if (!isBlank) trimmedLength = lowerText.length
+  }
+
+  if (trimmedLength < needle.length) return []
+  const searchable = lowerText.slice(0, trimmedLength)
+  const matches: TerminalFindMatch[] = []
+  let fromIndex = 0
+  while (fromIndex <= searchable.length - needle.length) {
+    const hit = searchable.indexOf(needle, fromIndex)
+    if (hit < 0) break
+    const column = startCols[hit]
+    const endColumn = endCols[hit + needle.length - 1]
+    matches.push({ row, column, length: endColumn - column })
+    fromIndex = hit + needle.length
+  }
+  return matches
+}
+
+export function collectTerminalBufferMatches(
+  buffer: TerminalBufferLike,
+  query: string,
+): TerminalFindMatch[] {
+  const needle = query.trim()
+  if (!needle) return []
+  const scratchCell = buffer.getNullCell?.()
+  const matches: TerminalFindMatch[] = []
+  for (let row = 0; row < buffer.length; row += 1) {
+    const line = buffer.getLine(row)
+    if (!line) continue
+    matches.push(...collectTerminalLineMatches(line, row, needle, scratchCell))
+  }
+  return matches
+}
+
+/** 在全部匹配项中循环定位当前、下一个或上一个（支持同一行多处匹配与首尾回绕）。 */
+export function resolveTerminalFindMatch(
+  matches: readonly TerminalFindMatch[],
+  current: { row: number; column: number } | null,
+  mode: 'current' | 'next' | 'prev',
+): { match: TerminalFindMatch; index: number } | null {
+  if (matches.length === 0) return null
+  if (!current) {
+    const index = mode === 'prev' ? matches.length - 1 : 0
+    return { match: matches[index], index }
+  }
+  if (mode === 'prev') {
+    for (let i = matches.length - 1; i >= 0; i -= 1) {
+      const candidate = matches[i]
+      if (
+        candidate.row < current.row ||
+        (candidate.row === current.row && candidate.column < current.column)
+      ) {
+        return { match: candidate, index: i }
+      }
+    }
+    const last = matches.length - 1
+    return { match: matches[last], index: last }
+  }
+  for (let i = 0; i < matches.length; i += 1) {
+    const candidate = matches[i]
+    const passes =
+      mode === 'current'
+        ? candidate.row > current.row ||
+          (candidate.row === current.row && candidate.column >= current.column)
+        : candidate.row > current.row ||
+          (candidate.row === current.row && candidate.column > current.column)
+    if (passes) return { match: candidate, index: i }
+  }
+  return { match: matches[0], index: 0 }
+}
+
 function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const xtermRef = useRef<XtermTerminal | null>(null)
   const fitAddonRef = useRef<FitAddon | null>(null)
   const findInputRef = useRef<HTMLInputElement | null>(null)
+  const activeFindMatchRef = useRef<{ row: number; column: number } | null>(null)
   const [findOpen, setFindOpen] = useState(false)
   const [findQuery, setFindQuery] = useState('')
+  const [findCounts, setFindCounts] = useState<{ current: number; total: number }>({
+    current: 0,
+    total: 0,
+  })
   const [restartPending, setRestartPending] = useState(false)
   const restartPendingRef = useRef(false)
   const executeCommand = useCommandStore((state) => state.executeCommand)
@@ -514,7 +645,10 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
       },
       openFind: () => {
         setFindOpen(true)
-        requestAnimationFrame(() => findInputRef.current?.focus())
+        requestAnimationFrame(() => {
+          findInputRef.current?.focus()
+          findInputRef.current?.select()
+        })
       },
       closeFind: () => {
         setFindOpen(false)
@@ -631,19 +765,44 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
     }
   }, [terminal?.sessionId, terminal?.runtime])
 
-  const findNext = (): void => {
+  const runTerminalFind = (rawQuery: string, mode: 'current' | 'next' | 'prev'): void => {
     const xterm = xtermRef.current
-    const query = findQuery.trim().toLowerCase()
-    if (!xterm || !query) return
-    const buffer = xterm.buffer.active
-    for (let row = 0; row < buffer.length; row += 1) {
-      const text = buffer.getLine(row)?.translateToString(true) ?? ''
-      const column = text.toLowerCase().indexOf(query)
-      if (column < 0) continue
-      xterm.select(column, row, query.length)
-      xterm.scrollToLine(row)
+    const query = rawQuery.trim()
+    if (!xterm || !query) {
+      activeFindMatchRef.current = null
+      setFindCounts({ current: 0, total: 0 })
+      xterm?.clearSelection()
       return
     }
+    const matches = collectTerminalBufferMatches(xterm.buffer.active, query)
+    const resolved = resolveTerminalFindMatch(matches, activeFindMatchRef.current, mode)
+    if (!resolved) {
+      activeFindMatchRef.current = null
+      setFindCounts({ current: 0, total: 0 })
+      xterm.clearSelection()
+      return
+    }
+    activeFindMatchRef.current = {
+      row: resolved.match.row,
+      column: resolved.match.column,
+    }
+    setFindCounts({ current: resolved.index + 1, total: matches.length })
+    xterm.select(resolved.match.column, resolved.match.row, resolved.match.length)
+    xterm.scrollToLine(resolved.match.row)
+  }
+
+  const openFindBar = (): void => {
+    setFindOpen(true)
+    if (findQuery.trim()) runTerminalFind(findQuery, 'current')
+    requestAnimationFrame(() => {
+      findInputRef.current?.focus()
+      findInputRef.current?.select()
+    })
+  }
+
+  const closeFindBar = (): void => {
+    setFindOpen(false)
+    requestAnimationFrame(() => xtermRef.current?.focus())
   }
 
   const terminalTarget = () => ({
@@ -681,6 +840,10 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
     }
   }
 
+  const cwdLabel =
+    terminal?.runtime.cwd ??
+    (terminal?.runtime.location === 'remote' ? '远程 Terminal' : '本地 Terminal')
+
   return (
     <div
       className="terminal-pty-shell"
@@ -698,56 +861,112 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
           .show(buildKeyboardContextMenuInput(terminalTarget(), event.currentTarget))
       }}
     >
-      <div className="terminal-pty-toolbar">
-        <span>
-          {terminal?.runtime.cwd ??
-            (terminal?.runtime.location === 'remote' ? '远程 Terminal' : '本地 Terminal')}
-        </span>
-        {terminalFinal && (
-          <span className="terminal-restart-control" title="旧 session 不会再次启动">
-            <span>{terminal?.status === 'error' ? '启动失败' : '已结束'}</span>
+      <PageBar
+        className="terminal-page-bar"
+        title={findOpen ? undefined : cwdLabel}
+        right={
+          <>
             <button
               type="button"
-              disabled={restartPending}
-              onClick={() => void restartTerminal()}
-              title={terminal?.status === 'error' ? '重试启动 Terminal' : '重新启动 Terminal'}
+              className={`page-bar-button${findOpen ? ' active' : ''}`}
+              aria-pressed={findOpen}
+              onClick={() => {
+                if (findOpen) closeFindBar()
+                else openFindBar()
+              }}
+              title="查找（⌘F）"
+              aria-label="查找"
             >
-              {restartPending ? '启动中…' : terminal?.status === 'error' ? '重试启动' : '重新启动'}
+              <IconSearch size={14} />
             </button>
-          </span>
-        )}
-        {findOpen && (
-          <span className="terminal-find-control">
+            {terminalFinal && (
+              <>
+                <span
+                  className={`page-bar-status${terminal?.status === 'error' ? ' error' : ''}`}
+                  title="旧会话不会再次启动"
+                >
+                  {terminal?.status === 'error' ? '启动失败' : '已结束'}
+                </span>
+                <button
+                  type="button"
+                  className="page-bar-button bordered terminal-restart-button"
+                  disabled={restartPending}
+                  onClick={() => void restartTerminal()}
+                  title={terminal?.status === 'error' ? '重试启动终端' : '重新启动终端'}
+                  aria-label={terminal?.status === 'error' ? '重试启动终端' : '重新启动终端'}
+                >
+                  {restartPending
+                    ? '启动中…'
+                    : terminal?.status === 'error'
+                      ? '重试启动'
+                      : '重新启动'}
+                </button>
+              </>
+            )}
+          </>
+        }
+      >
+        {findOpen ? (
+          <div className="page-bar-find" role="search">
             <input
               ref={findInputRef}
               value={findQuery}
-              onChange={(event) => setFindQuery(event.target.value)}
+              onChange={(event) => {
+                const nextValue = event.target.value
+                setFindQuery(nextValue)
+                runTerminalFind(nextValue, 'current')
+              }}
               onKeyDown={(event) => {
-                if (event.key === 'Enter') findNext()
+                if (event.nativeEvent.isComposing) return
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  runTerminalFind(findQuery, event.shiftKey ? 'prev' : 'next')
+                }
                 if (event.key === 'Escape') {
-                  setFindOpen(false)
-                  requestAnimationFrame(() => xtermRef.current?.focus())
+                  event.preventDefault()
+                  closeFindBar()
                 }
               }}
-              aria-label="查找 Terminal 输出"
-              placeholder="查找"
+              aria-label="查找终端输出"
+              placeholder="查找终端输出…"
             />
-            <button type="button" onClick={findNext} title="查找下一个">
-              查找
+            <span className="page-bar-find-count">
+              {findQuery.trim() ? `${findCounts.current}/${findCounts.total}` : '0/0'}
+            </span>
+            <button
+              type="button"
+              className="page-bar-button"
+              disabled={!findQuery.trim()}
+              onClick={() => runTerminalFind(findQuery, 'prev')}
+              title="上一个匹配项（Shift+Enter）"
+              aria-label="上一个匹配项"
+            >
+              ↑
             </button>
             <button
               type="button"
-              onClick={() => {
-                setFindOpen(false)
-                requestAnimationFrame(() => xtermRef.current?.focus())
-              }}
-              title="关闭查找"
+              className="page-bar-button"
+              disabled={!findQuery.trim()}
+              onClick={() => runTerminalFind(findQuery, 'next')}
+              title="下一个匹配项（Enter）"
+              aria-label="下一个匹配项"
             >
-              ×
+              ↓
             </button>
-          </span>
+            <button
+              type="button"
+              className="page-bar-button"
+              onClick={closeFindBar}
+              title="关闭查找（Esc）"
+              aria-label="关闭查找"
+            >
+              <IconClose size={12} />
+            </button>
+          </div>
+        ) : (
+          <span className="page-bar-text">{cwdLabel}</span>
         )}
-      </div>
+      </PageBar>
       <div ref={containerRef} className="terminal-pty-surface" />
     </div>
   )

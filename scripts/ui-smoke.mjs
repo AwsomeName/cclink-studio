@@ -13,6 +13,7 @@ import {
   openBrowserAddressInput,
   showBrowserToolbar,
 } from './browser-toolbar-check.mjs'
+import { createFromTabMenu } from './tab-create-menu.mjs'
 
 const { rootDir, runDir, logFile, rendererOrigin, runRestart } = createSmokeRuntime(import.meta.url)
 const smokeFixtureRoot = join(homedir(), `.cclink-studio-ui-smoke-${new URL(rendererOrigin).port}`)
@@ -335,11 +336,8 @@ async function ensureActivityPanel(page, panelId, title) {
 }
 
 async function createTabFromToolbar(page, label) {
-  const name = label === 'Markdown 草稿' ? '新建 Markdown 草稿' : `新建 ${label}`
-  await page
-    .getByRole('group', { name: '新建', exact: true })
-    .getByRole('button', { name, exact: true })
-    .click()
+  const names = { 'Markdown 草稿': 'Markdown', 浏览器页: '网页', Terminal: '终端' }
+  await createFromTabMenu(page, names[label] ?? label)
 }
 
 async function runGit(cwd, args) {
@@ -2698,7 +2696,7 @@ async function main() {
       .locator('.sidebar-header-title', { hasText: '网站与账号' })
       .waitFor({ state: 'visible', timeout: 10_000 })
 
-    await page.locator('.tab-new-browser-button').click()
+    await createFromTabMenu(page, '网页')
     await waitForAsyncFunction(page, async () => {
       const { useTabStore } = await import('/src/stores/tab-store.ts')
       const state = useTabStore.getState()
@@ -3125,7 +3123,9 @@ async function main() {
         return (
           state?.zoomMode === 'fit' &&
           input?.value === String(Math.round(state.zoomFactor * 100)) &&
-          Boolean(document.querySelector('.browser-zoom-summary .zoom-mode-label'))
+          document
+            .querySelector('.browser-options-panel button[aria-label="适应宽度"]')
+            ?.getAttribute('aria-pressed') === 'true'
         )
       },
       undefined,
@@ -3787,7 +3787,7 @@ async function main() {
     )
 
     const initialBrowserCount = await page.locator('.tab-title', { hasText: '浏览器' }).count()
-    await page.locator('.tab-new-browser-button').click()
+    await createFromTabMenu(page, '网页')
     await page.waitForFunction(
       (count) =>
         Array.from(document.querySelectorAll('.tab-title')).filter((node) =>
@@ -3914,7 +3914,7 @@ async function main() {
       { tabId: activeBrowserTabId, url: navigationFailureUrl },
       { timeout: 10_000 },
     )
-    await page.getByRole('toolbar', { name: '浏览器工具栏' }).waitFor({ state: 'visible' })
+    await page.getByRole('toolbar', { name: '本页栏' }).waitFor({ state: 'visible' })
     const navigationFailure = page.locator('.browser-navigation-status')
     await navigationFailure.waitFor({ state: 'visible', timeout: 10_000 })
     await navigationFailure
@@ -3991,7 +3991,7 @@ async function main() {
         window.cclinkStudio.terminal.writePty({ terminalSessionId: sessionId, data: 'exit\r' }),
       initialTerminal.sessionId,
     )
-    const restartButton = page.locator('button[title="重新启动 Terminal"]')
+    const restartButton = page.locator('button[title="重新启动终端"]')
     await restartButton.waitFor({ state: 'visible', timeout: 10_000 })
     await restartButton.click()
     await waitForAsyncFunction(

@@ -139,6 +139,17 @@ function compareTabGroups(a: Tab, b: Tab): number {
   return tabGroup(a) - tabGroup(b)
 }
 
+/** 普通新建插在当前标签右侧；当前是首页或固定标签时插到普通标签最前。 */
+function insertNewOrdinaryTab(tabs: Tab[], activeTabId: string | null, newTab: Tab): Tab[] {
+  const firstOrdinaryIdx = tabs.findIndex((tab) => tabGroup(tab) >= 2)
+  const minIdx = firstOrdinaryIdx === -1 ? tabs.length : firstOrdinaryIdx
+  const activeIdx = activeTabId ? tabs.findIndex((tab) => tab.id === activeTabId) : -1
+  const insertIdx = activeIdx === -1 ? tabs.length : Math.max(activeIdx + 1, minIdx)
+  const next = [...tabs]
+  next.splice(insertIdx, 0, newTab)
+  return next
+}
+
 function normalizeTabsSnapshot(
   value: unknown,
   workspaceRef?: WorkspaceRef,
@@ -288,8 +299,12 @@ interface TabState {
   tabs: Tab[]
   /** 当前激活的 Tab ID */
   activeTabId: string | null
+  /** 请求聚焦地址栏的浏览器 Tab ID（瞬态 UI 请求，不持久化） */
+  addressFocusRequestTabId: string | null
 
   // --- Actions ---
+  requestAddressFocus: (tabId: string) => void
+  clearAddressFocusRequest: (tabId?: string) => void
   /** 打开新 Tab */
   openTab: (options: OpenTabOptions) => void
   /** 接纳主进程已经创建的 Browser runtime；ID 由 BrowserManager 唯一分配。 */
@@ -402,6 +417,15 @@ export const useTabStore = create<TabState>((set, get) => ({
   // 项目 Tab 由 WorkspaceState 恢复；localStorage 只作为短期镜像写入，不再作为启动种子。
   tabs: DEFAULT_TABS,
   activeTabId: null,
+  addressFocusRequestTabId: null,
+
+  requestAddressFocus: (tabId) => set({ addressFocusRequestTabId: tabId }),
+  clearAddressFocusRequest: (tabId) =>
+    set((state) =>
+      !tabId || state.addressFocusRequestTabId === tabId
+        ? { addressFocusRequestTabId: null }
+        : state,
+    ),
 
   openTab: ({
     type,
@@ -748,7 +772,9 @@ export const useTabStore = create<TabState>((set, get) => ({
         tabs:
           type === 'workspace-home'
             ? [{ ...newTab, pinned: true }, ...state.tabs]
-            : [...state.tabs, newTab],
+            : restore || isWorkspaceStateRestoring()
+              ? [...state.tabs, newTab]
+              : insertNewOrdinaryTab(state.tabs, state.activeTabId, newTab),
         activeTabId: newTab.id,
       }
     })
@@ -797,7 +823,9 @@ export const useTabStore = create<TabState>((set, get) => ({
         workspaceRef,
       }
       return {
-        tabs: [...state.tabs, tab],
+        tabs: isWorkspaceStateRestoring()
+          ? [...state.tabs, tab]
+          : insertNewOrdinaryTab(state.tabs, state.activeTabId, tab),
         activeTabId: activate ? id : state.activeTabId,
       }
     })
@@ -806,12 +834,15 @@ export const useTabStore = create<TabState>((set, get) => ({
 
   closeTab: (id) => {
     set((state) => {
-      if (state.tabs.some((tab) => tab.id === id && tab.type === 'workspace-home')) return state
+      const closedIdx = state.tabs.findIndex((tab) => tab.id === id)
+      if (closedIdx === -1 || state.tabs[closedIdx].type === 'workspace-home') return state
       const tabs = state.tabs.filter((t) => t.id !== id)
-      // 如果关闭的是当前 Tab，切换到最后一个剩余 Tab
-      const activeTabId =
-        state.activeTabId === id ? (tabs[tabs.length - 1]?.id ?? null) : state.activeTabId
-      return { tabs, activeTabId }
+      // 关闭当前 Tab 后优先激活右邻，无右邻则激活左邻。
+      const nextNeighbor = tabs[closedIdx] ?? tabs[closedIdx - 1]
+      const activeTabId = state.activeTabId === id ? (nextNeighbor?.id ?? null) : state.activeTabId
+      const addressFocusRequestTabId =
+        state.addressFocusRequestTabId === id ? null : state.addressFocusRequestTabId
+      return { tabs, activeTabId, addressFocusRequestTabId }
     })
   },
 
@@ -822,7 +853,14 @@ export const useTabStore = create<TabState>((set, get) => ({
         .sort(compareTabGroups),
     })),
 
-  activateTab: (id) => set({ activeTabId: id }),
+  activateTab: (id) =>
+    set((state) => ({
+      activeTabId: id,
+      addressFocusRequestTabId:
+        state.addressFocusRequestTabId && state.addressFocusRequestTabId !== id
+          ? null
+          : state.addressFocusRequestTabId,
+    })),
 
   reorderTabs: (fromId, toId) => {
     if (fromId === toId) return

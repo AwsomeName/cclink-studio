@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import type { BrowserHistoryEntry } from '@shared/ipc/browser'
 import { FloatingSurface } from '../common/FloatingSurface'
 import { IconFile, IconGlobe, IconReopen } from '../common/Icons'
@@ -22,6 +22,13 @@ import {
 } from '../../features/tab-recovery/recently-closed-model'
 
 const HISTORY_PREVIEW_LIMIT = 8
+
+export interface RecentlyClosedMenuProps {
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  anchorRef?: RefObject<HTMLElement | null>
+  hideTrigger?: boolean
+}
 
 function formatClosedTime(timestamp: number, now = Date.now()): string {
   const date = new Date(timestamp)
@@ -74,12 +81,27 @@ function entryFilePath(entry: ClosedTabEntry): string | undefined {
   return entry.filePath ?? entry.snapshot?.filePath
 }
 
-/** Tab 栏右侧的“最近关闭 / 浏览历史”入口；Tab 栏折叠时也随新建按钮一起出现。 */
-export function RecentlyClosedMenu(): React.ReactElement {
-  const [open, setOpen] = useState(false)
+/** “最近关闭 / 浏览历史”弹层；支持自带按钮或受控锚定到「＋」新建按钮。 */
+export function RecentlyClosedMenu({
+  open: controlledOpen,
+  onOpenChange,
+  anchorRef: externalAnchorRef,
+  hideTrigger = false,
+}: RecentlyClosedMenuProps = {}): React.ReactElement {
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
+  const isControlled = controlledOpen !== undefined
+  const open = isControlled ? controlledOpen : uncontrolledOpen
+  const setOpen = useCallback(
+    (next: boolean): void => {
+      if (!isControlled) setUncontrolledOpen(next)
+      onOpenChange?.(next)
+    },
+    [isControlled, onOpenChange],
+  )
   const [history, setHistory] = useState<BrowserHistoryEntry[]>([])
   const [missingFiles, setMissingFiles] = useState<Set<string>>(new Set())
-  const anchorRef = useRef<HTMLDivElement>(null)
+  const internalAnchorRef = useRef<HTMLDivElement>(null)
+  const anchorRef = externalAnchorRef ?? internalAnchorRef
   const batches = useRecentlyClosedStore((state) => state.batches)
   const storeWorkspaceKey = useRecentlyClosedStore((state) => state.workspaceKey)
   const unseen = useRecentlyClosedStore((state) => state.unseen)
@@ -129,10 +151,15 @@ export function RecentlyClosedMenu(): React.ReactElement {
   }, [open, visibleBatches])
 
   const toggle = (): void => {
-    setOpen((current) => {
-      if (!current) useRecentlyClosedStore.getState().markSeen()
-      return !current
-    })
+    if (!open) useRecentlyClosedStore.getState().markSeen()
+    setOpen(!open)
+  }
+
+  const closeFromDismiss = (): void => {
+    setOpen(false)
+    if (hideTrigger) {
+      externalAnchorRef?.current?.focus({ preventScroll: true })
+    }
   }
 
   const restore = (batch: ClosedTabBatch, entryIds?: string[]): void => {
@@ -173,6 +200,7 @@ export function RecentlyClosedMenu(): React.ReactElement {
   const renderEntry = (batch: ClosedTabBatch, entry: ClosedTabEntry, meta: string) => {
     const filePath = entryFilePath(entry)
     const missing = Boolean(filePath && missingFiles.has(filePath))
+    const displayLabel = entry.title || formatUrl(entry.url)
     return (
       <button
         key={`${batch.id}:${entry.id}`}
@@ -180,17 +208,137 @@ export function RecentlyClosedMenu(): React.ReactElement {
         className="recently-closed-entry"
         disabled={missing}
         title={entry.url ?? entry.filePath ?? entry.snapshot?.filePath ?? entry.title}
+        aria-label={`恢复 ${displayLabel}`}
         onClick={() => restore(batch, [entry.id])}
       >
         <EntryIcon entry={entry} />
-        <span className="recently-closed-entry-title">{entry.title || formatUrl(entry.url)}</span>
+        <span className="recently-closed-entry-title">{displayLabel}</span>
         <span className="recently-closed-entry-meta">{missing ? '文件已不存在' : meta}</span>
       </button>
     )
   }
 
+  const popover = (
+    <FloatingSurface
+      anchorRef={anchorRef}
+      open={open}
+      placement={hideTrigger ? 'bottom-start' : 'bottom-end'}
+      gap={6}
+      role="dialog"
+      className="recently-closed-popover"
+      style={{ maxHeight: 'min(560px, calc(100vh - 16px))' }}
+      onRequestClose={closeFromDismiss}
+    >
+      <div className="recently-closed-header">
+        <strong>最近关闭</strong>
+        {storeWorkspaceKey && (
+          <span className="recently-closed-scope">
+            · 仅当前项目 {projectName(storeWorkspaceKey)}
+          </span>
+        )}
+        {visibleBatches.length > 0 && (
+          <button
+            type="button"
+            className="recently-closed-text-action"
+            title="清空记录，并清除这些网页未保存的登录状态（已保存的账号不受影响）"
+            aria-label="清空最近关闭记录"
+            onClick={() => useRecentlyClosedStore.getState().clear()}
+          >
+            清空
+          </button>
+        )}
+      </div>
+      {visibleBatches.length === 0 ? (
+        <div className="recently-closed-empty">
+          {activeWorkspaceRef.kind === 'local'
+            ? '当前项目还没有关闭过的 Tab'
+            : activeWorkspaceRef.kind === 'remote'
+              ? '远程项目暂不记录'
+              : '只记录本地项目里关闭的 Tab'}
+        </div>
+      ) : (
+        <div className="recently-closed-list">
+          {visibleBatches.map((batch) =>
+            batch.entries.length > 1 ? (
+              <div key={batch.id} className="recently-closed-batch">
+                <div className="recently-closed-batch-header">
+                  <span className="recently-closed-batch-title">
+                    {formatClosedTime(batch.closedAt)} · {closeReasonLabel(batch.reason)}
+                  </span>
+                  <span className="recently-closed-entry-meta">{batch.entries.length} 个</span>
+                  <button
+                    type="button"
+                    className="recently-closed-restore-all"
+                    title={`全部恢复这一批（${batch.entries.length} 个标签）`}
+                    aria-label={`全部恢复（${batch.entries.length} 个标签）`}
+                    onClick={() => restore(batch)}
+                  >
+                    全部恢复
+                  </button>
+                </div>
+                {batch.entries.map((entry) =>
+                  renderEntry(
+                    batch,
+                    entry,
+                    closedEntryKind(entry) === '其他' ? 'Tab' : closedEntryKind(entry),
+                  ),
+                )}
+              </div>
+            ) : (
+              renderEntry(batch, batch.entries[0], `${formatClosedTime(batch.closedAt)} · 单个`)
+            ),
+          )}
+        </div>
+      )}
+      <div className="recently-closed-divider" />
+      <div className="recently-closed-header">
+        <strong>浏览历史</strong>
+        <span className="recently-closed-scope">· 最近 {HISTORY_PREVIEW_LIMIT} 条</span>
+      </div>
+      {history.length === 0 ? (
+        <div className="recently-closed-empty">暂无访问记录</div>
+      ) : (
+        <div className="recently-closed-list">
+          {history.map((entry) => {
+            const displayLabel = entry.title || formatUrl(entry.url)
+            return (
+              <button
+                key={entry.id}
+                type="button"
+                className="recently-closed-entry"
+                title={entry.url}
+                aria-label={displayLabel}
+                onClick={() => openHistory(entry)}
+              >
+                <IconGlobe size={13} />
+                <span className="recently-closed-entry-title">{displayLabel}</span>
+                <span className="recently-closed-entry-meta">
+                  {formatClosedTime(entry.visitedAt)}
+                </span>
+              </button>
+            )
+          })}
+        </div>
+      )}
+      <div className="recently-closed-footer">
+        <button
+          type="button"
+          className="recently-closed-text-action"
+          title="在侧边栏查看全部浏览历史"
+          aria-label="查看全部浏览历史"
+          onClick={showAllHistory}
+        >
+          查看全部历史 →
+        </button>
+        {reopenShortcut && <span>{reopenShortcut} 恢复最近一批</span>}
+      </div>
+    </FloatingSurface>
+  )
+
+  if (hideTrigger) return popover
+
   return (
-    <div className="recently-closed-menu" ref={anchorRef}>
+    <div className="recently-closed-menu" ref={internalAnchorRef}>
       <button
         type="button"
         className="tab-create-button recently-closed-button"
@@ -205,109 +353,7 @@ export function RecentlyClosedMenu(): React.ReactElement {
           <span className="recently-closed-dot" aria-hidden="true" />
         )}
       </button>
-      <FloatingSurface
-        anchorRef={anchorRef}
-        open={open}
-        placement="bottom-end"
-        gap={6}
-        role="dialog"
-        className="recently-closed-popover"
-        style={{ maxHeight: 'min(560px, calc(100vh - 16px))' }}
-        onRequestClose={() => setOpen(false)}
-      >
-        <div className="recently-closed-header">
-          <strong>最近关闭</strong>
-          {storeWorkspaceKey && (
-            <span className="recently-closed-scope">
-              · 仅当前项目 {projectName(storeWorkspaceKey)}
-            </span>
-          )}
-          {visibleBatches.length > 0 && (
-            <button
-              type="button"
-              className="recently-closed-text-action"
-              title="清空记录，并清除这些网页未保存的登录状态（已保存的账号不受影响）"
-              onClick={() => useRecentlyClosedStore.getState().clear()}
-            >
-              清空
-            </button>
-          )}
-        </div>
-        {visibleBatches.length === 0 ? (
-          <div className="recently-closed-empty">
-            {activeWorkspaceRef.kind === 'local'
-              ? '当前项目还没有关闭过的 Tab'
-              : activeWorkspaceRef.kind === 'remote'
-                ? '远程项目暂不记录'
-                : '只记录本地项目里关闭的 Tab'}
-          </div>
-        ) : (
-          <div className="recently-closed-list">
-            {visibleBatches.map((batch) =>
-              batch.entries.length > 1 ? (
-                <div key={batch.id} className="recently-closed-batch">
-                  <div className="recently-closed-batch-header">
-                    <span className="recently-closed-batch-title">
-                      {formatClosedTime(batch.closedAt)} · {closeReasonLabel(batch.reason)}
-                    </span>
-                    <span className="recently-closed-entry-meta">{batch.entries.length} 个</span>
-                    <button
-                      type="button"
-                      className="recently-closed-restore-all"
-                      onClick={() => restore(batch)}
-                    >
-                      全部恢复
-                    </button>
-                  </div>
-                  {batch.entries.map((entry) =>
-                    renderEntry(
-                      batch,
-                      entry,
-                      closedEntryKind(entry) === '其他' ? 'Tab' : closedEntryKind(entry),
-                    ),
-                  )}
-                </div>
-              ) : (
-                renderEntry(batch, batch.entries[0], `${formatClosedTime(batch.closedAt)} · 单个`)
-              ),
-            )}
-          </div>
-        )}
-        <div className="recently-closed-divider" />
-        <div className="recently-closed-header">
-          <strong>浏览历史</strong>
-          <span className="recently-closed-scope">· 最近 {HISTORY_PREVIEW_LIMIT} 条</span>
-        </div>
-        {history.length === 0 ? (
-          <div className="recently-closed-empty">暂无访问记录</div>
-        ) : (
-          <div className="recently-closed-list">
-            {history.map((entry) => (
-              <button
-                key={entry.id}
-                type="button"
-                className="recently-closed-entry"
-                title={entry.url}
-                onClick={() => openHistory(entry)}
-              >
-                <IconGlobe size={13} />
-                <span className="recently-closed-entry-title">
-                  {entry.title || formatUrl(entry.url)}
-                </span>
-                <span className="recently-closed-entry-meta">
-                  {formatClosedTime(entry.visitedAt)}
-                </span>
-              </button>
-            ))}
-          </div>
-        )}
-        <div className="recently-closed-footer">
-          <button type="button" className="recently-closed-text-action" onClick={showAllHistory}>
-            查看全部历史 →
-          </button>
-          {reopenShortcut && <span>{reopenShortcut} 恢复最近一批</span>}
-        </div>
-      </FloatingSurface>
+      {popover}
     </div>
   )
 }

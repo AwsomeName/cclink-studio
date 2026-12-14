@@ -134,8 +134,8 @@ export function registerBrowserIpc(
     browserManager.stopFindInPage(input)
   })
 
-  handle(browserIpcContracts.dispatchFindShortcutForSmoke, (_event, tabId) => {
-    browserManager.dispatchFindShortcutForSmoke(tabId)
+  handle(browserIpcContracts.dispatchFindShortcutForSmoke, (_event, tabId, commandId?) => {
+    browserManager.dispatchFindShortcutForSmoke(tabId, commandId)
   })
 
   handle(browserIpcContracts.getDiagnostics, async (_event, tabId) => {

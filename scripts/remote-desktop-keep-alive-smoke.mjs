@@ -7,6 +7,7 @@ import { mkdir } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { makeRoot, makeHome, firstUse } from './diary-acceptance-lib.mjs'
+import { createFromTabMenu } from './tab-create-menu.mjs'
 
 const PORT = 5987
 const WIDTH = 320
@@ -79,7 +80,7 @@ try {
   await itemA.click()
   await page.locator(`.project-strip-item.active[data-project-path="${projectA}"]`).waitFor()
 
-  await page.getByRole('button', { name: '新建远程桌面' }).click()
+  await createFromTabMenu(page, '远程桌面')
   const desk = page.locator('section.remote-desktop:not([hidden])')
   await desk.getByLabel('主机名或 IP').fill('127.0.0.1')
   await desk.locator('summary').click()
@@ -117,7 +118,7 @@ try {
   assert.equal(stats.closed, 1, 'closing the Tab disconnects')
 
   // Closing a project disconnects its parked desktop at once instead of after ten minutes.
-  await page.getByRole('button', { name: '新建远程桌面' }).click()
+  await createFromTabMenu(page, '远程桌面')
   await desk.getByRole('combobox').selectOption({ label: `127.0.0.1 · 127.0.0.1` })
   await desk.getByRole('button', { name: '连接', exact: true }).click()
   await desk.locator('.remote-desktop-screen canvas').waitFor()

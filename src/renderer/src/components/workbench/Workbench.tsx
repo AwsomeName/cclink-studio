@@ -136,7 +136,8 @@ export function Workbench({
   const otherContentRef = useRef<HTMLDivElement>(null)
   const otherTabBarRef = useRef<HTMLDivElement>(null)
   const [dropZone, setDropZone] = useState<DropZone | null>(null)
-  const [addressFocusRequestTabId, setAddressFocusRequestTabId] = useState<string | null>(null)
+  const addressFocusRequestTabId = useTabStore((s) => s.addressFocusRequestTabId)
+  const clearAddressFocusRequest = useTabStore((s) => s.clearAddressFocusRequest)
 
   const activeTab = tabs.find((tab) => tab.id === activeTabId)
   const isBrowserTab = activeTab?.type === 'browser'
@@ -148,7 +149,17 @@ export function Workbench({
     isBrowserNewTabUrl(activeBrowserState?.url ?? activeTab?.initialUrl)
 
   // 设置项沿用旧键名：开启 = 紧凑工具栏（导航与网站名并入标签行），关闭 = 独立完整地址栏。
+  const settingsLoading = useSettingsStore((s) => s.loading)
   const browserAddressBarAutoHide = useSettingsStore((s) => s.settings.browserAddressBarAutoHide)
+  const tabTwoRowsNoticePending = useSettingsStore((s) => s.settings.tabTwoRowsNoticePending)
+  const updateSettings = useSettingsStore((s) => s.updateSettings)
+  const tabTwoRowsNoticedRef = useRef(false)
+  useEffect(() => {
+    if (settingsLoading || !tabTwoRowsNoticePending || tabTwoRowsNoticedRef.current) return
+    tabTwoRowsNoticedRef.current = true
+    showToast('网址和网页按钮改为单独一行了，可在设置里改回', 'info', { durationMs: 10_000 })
+    void updateSettings({ tabTwoRowsNoticePending: false })
+  }, [settingsLoading, showToast, tabTwoRowsNoticePending, updateSettings])
   const editingAddressTabId = useBrowserAddressBarStore((s) => s.editingTabId)
   const stopEditingAddress = useBrowserAddressBarStore((s) => s.stopEditing)
   const [browserControlsSlot, setBrowserControlsSlot] = useState<HTMLDivElement | null>(null)
@@ -292,7 +303,12 @@ export function Workbench({
 
   const createTab = useCallback(
     async (
-      commandId: 'browser.newTab' | 'workbench.newTab' | 'terminal.newTab' | 'desktop.newTab',
+      commandId:
+        | 'browser.newTab'
+        | 'editor.newMarkdown'
+        | 'workbench.newTab'
+        | 'terminal.newTab'
+        | 'desktop.newTab',
     ): Promise<void> => {
       const result = await executeCommand(commandId, { source: 'toolbar' })
       if (!result.ok) {
@@ -301,7 +317,7 @@ export function Workbench({
       }
       if (commandId === 'browser.newTab') {
         const active = useTabStore.getState().getActiveTab()
-        if (active?.type === 'browser') setAddressFocusRequestTabId(active.id)
+        if (active?.type === 'browser') useTabStore.getState().requestAddressFocus(active.id)
       }
     },
     [executeCommand, showToast],
@@ -310,7 +326,7 @@ export function Workbench({
     useFoldedTabStrip.setState({
       folded: foldStrip,
       handlers: {
-        onNewDocument: () => void createTab('workbench.newTab'),
+        onNewDocument: () => void createTab('editor.newMarkdown'),
         onNewBrowser: () => void createTab('browser.newTab'),
         onNewDesktop: () => void createTab('desktop.newTab'),
         onNewTerminal: () => void createTab('terminal.newTab'),
@@ -319,17 +335,18 @@ export function Workbench({
   }, [foldStrip, createTab])
   useEffect(() => () => useFoldedTabStrip.setState({ folded: false }), [])
 
-  const handleAddressFocusHandled = useCallback((tabId: string): void => {
-    setAddressFocusRequestTabId((requestedTabId) =>
-      requestedTabId === tabId ? null : requestedTabId,
-    )
-  }, [])
+  const handleAddressFocusHandled = useCallback(
+    (tabId: string): void => {
+      clearAddressFocusRequest(tabId)
+    },
+    [clearAddressFocusRequest],
+  )
 
   useEffect(() => {
     if (addressFocusRequestTabId && activeTabId !== addressFocusRequestTabId) {
-      setAddressFocusRequestTabId(null)
+      clearAddressFocusRequest(addressFocusRequestTabId)
     }
-  }, [activeTabId, addressFocusRequestTabId])
+  }, [activeTabId, addressFocusRequestTabId, clearAddressFocusRequest])
 
   const handleCloseTab = useCallback((tabId: string): void => {
     void closeTabWithDraftPolicy(tabId)
@@ -482,17 +499,13 @@ export function Workbench({
     if (zone?.kind === 'group' && opened) moveTab(opened, zone.side)
   }
 
-  const showGroupMenu = (tabId: string | undefined, anchor: HTMLElement): void => {
-    if (!tabId) return
-    const rect = anchor.getBoundingClientRect()
-    void handleShowTabMenu(tabId, rect.left, rect.bottom, anchor)
-  }
-
-  const renderGroup = (group: ResolvedGroup, index: number, count: number): React.ReactElement => {
+  const renderGroup = (group: ResolvedGroup): React.ReactElement => {
     const focused = !groups.split || groups.focused === group.side
     const current = group.current
     const currentIsBrowser = current?.type === 'browser'
-    const isLast = index === count - 1
+    const ensureGroupFocused = (): void => {
+      if (!focused) focusSide(group.side)
+    }
     const flex = groups.split
       ? `${group.side === 'left' ? groups.ratio : 1 - groups.ratio} 1 0`
       : undefined
@@ -521,10 +534,23 @@ export function Workbench({
           onDetachDragStart={handleDetachDragStart}
           onDetachDragCancel={handleDetachDragCancel}
           onDetach={handleDetachTab}
-          onNewDocument={() => void createTab('workbench.newTab')}
-          onNewBrowser={() => void createTab('browser.newTab')}
-          onNewDesktop={() => void createTab('desktop.newTab')}
-          onNewTerminal={() => void createTab('terminal.newTab')}
+          onNewDocument={() => {
+            ensureGroupFocused()
+            void createTab('editor.newMarkdown')
+          }}
+          onNewBrowser={() => {
+            ensureGroupFocused()
+            void createTab('browser.newTab')
+          }}
+          onNewDesktop={() => {
+            ensureGroupFocused()
+            void createTab('desktop.newTab')
+          }}
+          onNewTerminal={() => {
+            ensureGroupFocused()
+            void createTab('terminal.newTab')
+          }}
+          onFocusGroup={ensureGroupFocused}
           onShowMenu={(tabId, x, y, focusReturn) =>
             void handleShowTabMenu(tabId, x, y, focusReturn)
           }
@@ -534,15 +560,22 @@ export function Workbench({
             focused && showBrowserControlsInStrip ? setBrowserControlsSlot : undefined
           }
           browserControlsEditing={focused && editingAddressInStrip}
-          showCreateActions={isLast}
           inactive={!focused}
           groupActions={
             <GroupActions
-              canSplit={group.side === 'left' && Boolean(current && canLeaveLeftGroup(current))}
+              split={groups.split}
+              canSplit={
+                !groups.split &&
+                group.side === 'left' &&
+                Boolean(current && canLeaveLeftGroup(current))
+              }
+              disabledReason={!current ? '标签页已关闭' : '项目首页和固定标签不能拆分'}
               onSplit={() => {
                 if (current) splitRight(current.id)
               }}
-              onMenu={(anchor) => showGroupMenu(current?.id, anchor)}
+              onJoin={() => {
+                void executeCommand('workbench.joinGroups', { source: 'toolbar' })
+              }}
             />
           }
           onDragPoint={handleTabDragPoint}
@@ -555,24 +588,25 @@ export function Workbench({
           <ContentPresentationBar tab={current} />
         )}
 
-        {focused && isBrowserTab && activeTabId && (
+        {/* 分栏时未聚焦的一组也有本页栏；在它上面按下会先聚焦该组，再执行按钮。 */}
+        {currentIsBrowser && current && (
           <BrowserToolbar
-            key={activeTabId}
-            tabId={activeTabId}
-            tab={activeTab}
-            browserState={activeBrowserState}
-            autoFocusAddress={addressFocusRequestTabId === activeTabId}
+            key={current.id}
+            tabId={current.id}
+            tab={current}
+            browserState={browserTabs[current.id]}
+            autoFocusAddress={focused && addressFocusRequestTabId === current.id}
             onAddressFocusHandled={handleAddressFocusHandled}
             onUrlInputChange={setBrowserUrlInput}
             onNavigate={handleNavigate}
             onOpenUrl={openBrowserUrl}
-            compact={showBrowserControlsInStrip}
-            stripSlot={showBrowserControlsInStrip ? browserControlsSlot : null}
-            editingAddress={editingAddressInStrip}
+            compact={focused && showBrowserControlsInStrip}
+            stripSlot={focused && showBrowserControlsInStrip ? browserControlsSlot : null}
+            editingAddress={focused && editingAddressInStrip}
             onStartEditingAddress={() =>
-              useBrowserAddressBarStore.getState().startEditing(activeTabId)
+              useBrowserAddressBarStore.getState().startEditing(current.id)
             }
-            onStopEditingAddress={() => stopEditingAddress(activeTabId)}
+            onStopEditingAddress={() => stopEditingAddress(current.id)}
           />
         )}
 
@@ -639,9 +673,9 @@ export function Workbench({
         className={`editor-groups${groups.split ? ' split' : ' single'}`}
         data-testid="editor-groups"
       >
-        {renderGroup(groupList[0], 0, groupList.length)}
+        {renderGroup(groupList[0])}
         {groups.split && <GroupSash containerRef={groupsRef} />}
-        {groups.split && renderGroup(groupList[1], 1, groupList.length)}
+        {groups.split && renderGroup(groupList[1])}
         <DropOverlay zone={dropZone} hostRef={groupsRef} />
       </div>
     </div>

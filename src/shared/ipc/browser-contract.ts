@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import type { IpcInvokeDefinition } from './contract'
 import { bindIpcParser, ipcArgs } from './contract'
 import { browserDownloadIpc, browserIpc, browserTaskIpc } from './browser'
@@ -103,7 +104,17 @@ export const browserIpcContracts = {
     requireArgs(args, 1, browserIpc.stopFindInPage.channel)
     return ipcArgs(browserStopFindRequestSchema.parse(args[0]))
   }),
-  dispatchFindShortcutForSmoke: bindIdentifier(browserIpc.dispatchFindShortcutForSmoke),
+  dispatchFindShortcutForSmoke: bindBrowserParser(
+    browserIpc.dispatchFindShortcutForSmoke,
+    (args) => {
+      if (args.length < 1 || args.length > 2)
+        throw new Error(`IPC ${browserIpc.dispatchFindShortcutForSmoke.channel} 参数数量不正确`)
+      return ipcArgs(
+        browserIdentifierSchema.parse(args[0]),
+        z.enum(['workbench.find', 'workbench.newTab']).optional().parse(args[1]),
+      )
+    },
+  ),
   getDiagnostics: bindIdentifier(browserIpc.getDiagnostics),
   getRuntimeDiagnostics: bindIdentifier(browserIpc.getRuntimeDiagnostics),
   getSessionDiagnostics: bindBrowserParser(browserIpc.getSessionDiagnostics, (args) => {

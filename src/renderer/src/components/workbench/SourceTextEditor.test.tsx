@@ -10,6 +10,7 @@ import { webcrypto } from 'node:crypto'
 import { EditorView } from '@codemirror/view'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { WorkbenchContent } from './WorkbenchContent'
+import { findSourceTextMatches } from './SourceTextEditor'
 import { createTabContextCommands } from '../../features/context-actions/domains/tab-context-actions'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
 import { getEditorContextSurface } from '../../features/context-actions/editor-context-surface'
@@ -577,7 +578,7 @@ it.each([
 )
 
 it.each(['/notes/snippet.ts', '/notes/page.html', '/notes/old.md.txt'])(
-  'retains the textarea and existing search for %s',
+  'retains the textarea and in-place PageBar search for %s',
   async (path) => {
     disk = 'line one\nline two'
     await mount(path)
@@ -585,11 +586,21 @@ it.each(['/notes/snippet.ts', '/notes/page.html', '/notes/old.md.txt'])(
     expect(area.value).toBe(disk)
     expect(host.querySelector('.cm-editor')).toBeNull()
     expect(host.querySelector('.markdown-mode-toggle')).toBeNull()
+    expect(host.querySelector('.page-bar')).not.toBeNull()
     expect(!!host.querySelector('[title="用浏览器预览"]')).toBe(path.endsWith('.html'))
     area.setSelectionRange(5, 8)
     const surface = getEditorContextSurface(tabId)!
     expect(surface.getSelectionText()).toBe('one')
     await act(async () => surface.openFind())
-    expect(host.querySelector('.markdown-find-bar input')).not.toBeNull()
+    expect(host.querySelector('.page-bar-main .page-bar-find input')).not.toBeNull()
+    expect(host.querySelector('.markdown-find-bar')).toBeNull()
   },
 )
+
+it('matches literal text case-insensitively in findSourceTextMatches', () => {
+  expect(findSourceTextMatches('a+b A+B', '')).toEqual([])
+  expect(findSourceTextMatches('a+b A+B', 'a+b')).toEqual([
+    { from: 0, to: 3 },
+    { from: 4, to: 7 },
+  ])
+})

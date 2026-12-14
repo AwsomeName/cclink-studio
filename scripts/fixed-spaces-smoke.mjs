@@ -9,6 +9,7 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron } from 'playwright-core'
 import electronPath from 'electron'
+import { createFromTabMenu } from './tab-create-menu.mjs'
 
 const repository = resolve(import.meta.dirname, '..')
 const build = resolve(
@@ -492,7 +493,7 @@ try {
     .filter({ hasText: '我的空间' })
     .waitFor()
   pass('关闭最后一个普通空间回到我的空间，固定入口仍保留')
-  await page.getByRole('button', { name: '新建浏览器页', exact: true }).click()
+  await createFromTabMenu(page, '网页')
   await page.getByRole('textbox', { name: '浏览器地址', exact: true }).fill(fixtureUrl)
   await page.getByRole('textbox', { name: '浏览器地址', exact: true }).press('Enter')
   let web = await until(
@@ -547,7 +548,7 @@ try {
   await measure('new-tab')
   await web.evaluate(() => history.pushState({}, '', '#in-page'))
   await measure('in-page')
-  await page.getByRole('button', { name: '文件', exact: true }).click()
+  await page.locator('.activity-bar').getByRole('button', { name: '文件', exact: true }).click()
   await measure('sidebar-open')
   await page.keyboard.press('ControlOrMeta+B')
   await measure('pane-wider')

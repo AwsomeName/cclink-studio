@@ -9,6 +9,7 @@ import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { chromium } from 'playwright-core'
 import { createSmokeRuntime } from './smoke-runtime.mjs'
+import { createFromTabMenu } from './tab-create-menu.mjs'
 
 const { logFile, rendererOrigin, runDir, runRestart } = createSmokeRuntime(import.meta.url)
 const keepRunning = process.argv.includes('--keep-running')
@@ -209,7 +210,7 @@ function tabByTitle(page, title) {
 }
 
 async function openBrowser(page, url, title) {
-  await page.locator('[aria-label="新建浏览器页"]').first().click()
+  await createFromTabMenu(page, '网页')
   const input = page.locator('input[placeholder="搜索或输入网址"]').first()
   await input.waitFor({ timeout: 10_000 })
   await input.fill(url)
@@ -330,7 +331,7 @@ async function main() {
         .catch(() => false)),
       '提示未消失',
     )
-    await page.locator('[aria-label="最近关闭和浏览历史"]').first().click()
+    await createFromTabMenu(page, '最近关闭…')
     const popover = page.locator('.recently-closed-popover')
     await popover.waitFor({ timeout: 5_000 })
     const batchTitle = await popover.locator('.recently-closed-batch-title').first().innerText()
@@ -359,7 +360,7 @@ async function main() {
     await sleep(1_500)
     page = await restartAndReconnect()
     await page.setViewportSize({ width: 1440, height: 900 })
-    await page.locator('[aria-label="最近关闭和浏览历史"]').first().click()
+    await createFromTabMenu(page, '最近关闭…')
     const popover = page.locator('.recently-closed-popover')
     await popover.waitFor({ timeout: 10_000 })
     const batchTitle = await popover.locator('.recently-closed-batch-title').first().innerText()
@@ -372,7 +373,7 @@ async function main() {
   })
 
   await check('“查看全部历史”打开左侧浏览器面板的访问历史', async () => {
-    await page.locator('[aria-label="最近关闭和浏览历史"]').first().click()
+    await createFromTabMenu(page, '最近关闭…')
     await page
       .locator('.recently-closed-popover .recently-closed-text-action', {
         hasText: '查看全部历史',

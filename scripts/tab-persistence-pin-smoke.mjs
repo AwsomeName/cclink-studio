@@ -8,6 +8,7 @@ import { homedir } from 'node:os'
 import { createServer } from 'node:http'
 import { chromium } from 'playwright-core'
 import { createSmokeRuntime } from './smoke-runtime.mjs'
+import { createFromTabMenu } from './tab-create-menu.mjs'
 
 // Isolated userData and local fixture server; never uses the user's websites or login state.
 process.env.CCLINK_STUDIO_SMOKE_RUN_DIR ??= `/tmp/cclink-tab-pin-smoke-${Date.now()}`
@@ -226,7 +227,7 @@ try {
   const pinsBefore = await fixedPositions()
   assert.equal(pinsBefore[0][0], await home.getAttribute('data-workbench-tab-id'))
   for (let index = 0; index < 12; index++) {
-    await page.getByRole('button', { name: '新建 Markdown 草稿', exact: true }).click()
+    await createFromTabMenu(page, 'Markdown')
   }
   const strip = page.locator('.tab-strip')
   const endOffset = await strip.evaluate((el) => el.scrollLeft)

@@ -19,8 +19,10 @@ export interface BrowserViewState {
 
 export interface BrowserFindShortcutSyncInput {
   configVersion: number
-  /** Only the fixed command workbench.find may be forwarded by main. */
+  /** Only the fixed commands workbench.find and workbench.newTab may be forwarded by main. */
   bindings: KeyChord[]
+  /** 主窗口网页内的“新建”快捷键；独立窗口不转发。 */
+  newTabBindings?: KeyChord[]
 }
 
 export interface BrowserFindShortcutSyncResult {
@@ -34,7 +36,7 @@ export interface BrowserRuntimeIdentity {
 }
 
 export interface BrowserFindShortcutTriggeredPayload extends BrowserRuntimeIdentity {
-  commandId: 'workbench.find'
+  commandId: 'workbench.find' | 'workbench.newTab'
   configVersion: number
   triggerSequence: number
 }
@@ -506,7 +508,7 @@ export function parseBrowserFindShortcutTriggeredPayload(
   const payload = parseBrowserEventRecord<Record<string, unknown>>(value)
   return payload &&
     hasBrowserRuntimeIdentity(payload) &&
-    payload['commandId'] === 'workbench.find' &&
+    (payload['commandId'] === 'workbench.find' || payload['commandId'] === 'workbench.newTab') &&
     typeof payload['configVersion'] === 'number' &&
     Number.isFinite(payload['configVersion']) &&
     typeof payload['triggerSequence'] === 'number' &&
@@ -814,7 +816,10 @@ export interface BrowserApiContract {
   getRuntimeIdentity: (tabId: string) => Promise<BrowserRuntimeIdentity | null>
   findInPage: (input: BrowserFindRequest) => Promise<BrowserFindRequestResult>
   stopFindInPage: (input: BrowserStopFindRequest) => Promise<void>
-  dispatchFindShortcutForSmoke: (tabId: string) => Promise<void>
+  dispatchFindShortcutForSmoke: (
+    tabId: string,
+    commandId?: 'workbench.find' | 'workbench.newTab',
+  ) => Promise<void>
   onFindShortcutTriggered: (
     callback: (payload: BrowserFindShortcutTriggeredPayload) => void,
   ) => () => void
@@ -909,9 +914,10 @@ export const browserIpc = {
   ),
   findInPage: defineIpcCall<[BrowserFindRequest], BrowserFindRequestResult>('browser:findInPage'),
   stopFindInPage: defineIpcCall<[BrowserStopFindRequest], void>('browser:stopFindInPage'),
-  dispatchFindShortcutForSmoke: defineIpcCall<[string], void>(
-    'browser:dispatchFindShortcutForSmoke',
-  ),
+  dispatchFindShortcutForSmoke: defineIpcCall<
+    [string, ('workbench.find' | 'workbench.newTab')?],
+    void
+  >('browser:dispatchFindShortcutForSmoke'),
   getDiagnostics: defineIpcCall<[string], BrowserPageDiagnosticSummary | null>(
     'browser:getDiagnostics',
   ),

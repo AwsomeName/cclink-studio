@@ -28,6 +28,8 @@ export interface BrowserTabState {
   url: string
   /** URL 输入框内容 */
   urlInput: string
+  /** 用户输入了还没提交的网址；同一页面的状态更新不能覆盖它。不进入 WorkspaceState。 */
+  addressDraft?: boolean
   /** 页面标题；独立于用户可重命名的 Workbench Tab 标题。 */
   title?: string | null
   /** 页面 favicon；不存在或加载失败时 UI 使用通用浏览器图标。 */
@@ -174,7 +176,7 @@ function saveStoredBrowserTabs(state: BrowserState): void {
     if (isWorkspaceStateRestoring()) return
     const tabs: Record<string, BrowserTabState> = {}
     for (const [id, tab] of Object.entries(state.tabs)) {
-      const { navigation: _navigation, ...persistedTab } = tab
+      const { navigation: _navigation, addressDraft: _addressDraft, ...persistedTab } = tab
       tabs[id] = { ...persistedTab, ready: false }
     }
     const workspaceKey = getWorkspaceStateKey()
@@ -223,7 +225,10 @@ export const useBrowserStore = create<BrowserState>((set, get) => ({
           [tabId]: {
             ...tab,
             url,
-            urlInput: url === EMPTY_TAB_URL ? '' : url,
+            // 页面加载收尾会重复上报同一网址，不能冲掉正在输入的内容；真的换了页面才刷新。
+            ...(tab.addressDraft && url === tab.url
+              ? {}
+              : { urlInput: url === EMPTY_TAB_URL ? '' : url, addressDraft: false }),
             history: nav?.history?.length ? nav.history : tab.history,
             historyIndex:
               typeof nav?.historyIndex === 'number' ? nav.historyIndex : tab.historyIndex,
@@ -236,7 +241,9 @@ export const useBrowserStore = create<BrowserState>((set, get) => ({
     set((state) => {
       const tab = state.tabs[tabId]
       if (!tab) return state
-      return { tabs: { ...state.tabs, [tabId]: { ...tab, urlInput: url } } }
+      return {
+        tabs: { ...state.tabs, [tabId]: { ...tab, urlInput: url, addressDraft: url !== tab.url } },
+      }
     }),
 
   beginNavigation: (tabId, url) =>
@@ -249,6 +256,7 @@ export const useBrowserStore = create<BrowserState>((set, get) => ({
           [tabId]: {
             ...tab,
             urlInput: url,
+            addressDraft: false,
             navigation: { targetUrl: url, status: 'loading', error: null },
           },
         },
@@ -292,6 +300,7 @@ export const useBrowserStore = create<BrowserState>((set, get) => ({
           [tabId]: {
             ...tab,
             urlInput: tab.url === EMPTY_TAB_URL ? '' : tab.url,
+            addressDraft: false,
             navigation: null,
           },
         },

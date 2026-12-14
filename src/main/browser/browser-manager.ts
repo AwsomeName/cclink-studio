@@ -384,7 +384,11 @@ export class BrowserManager {
   private readonly lastHttpAuthByTab = new Map<string, BrowserHttpAuthDiagnosticSummary>()
   private readonly imageDialogQueues = new WeakMap<BrowserWindow, Promise<unknown>>()
   private nextRuntimeGeneration = 1
-  private findShortcutConfig: { configVersion: number; bindings: KeyChord[] } = {
+  private findShortcutConfig: {
+    configVersion: number
+    bindings: KeyChord[]
+    newTabBindings?: KeyChord[]
+  } = {
     configVersion: 0,
     bindings: [],
   }
@@ -397,13 +401,19 @@ export class BrowserManager {
   }
 
   /** Smoke-only native input path; rejected outside an isolated test userData process. */
-  dispatchFindShortcutForSmoke(tabId: string): void {
+  dispatchFindShortcutForSmoke(
+    tabId: string,
+    commandId: 'workbench.find' | 'workbench.newTab' = 'workbench.find',
+  ): void {
     if (!process.env.CCLINK_STUDIO_TEST_USER_DATA_PATH) {
       throw new Error('Browser 快捷键 smoke 输入只允许隔离测试环境')
     }
     const entry = this.requireActiveView(tabId)
-    const binding = this.findShortcutConfig.bindings[0]
-    if (!binding) throw new Error('Browser 查找快捷键尚未同步')
+    const binding =
+      commandId === 'workbench.find'
+        ? this.findShortcutConfig.bindings[0]
+        : this.findShortcutConfig.newTabBindings?.[0]
+    if (!binding) throw new Error('Browser 快捷键尚未同步')
     const keyCode = acceleratorKeyCode(binding.code)
     if (!keyCode) return
     const modifiers: NonNullable<Electron.InputEvent['modifiers']> = []
@@ -1092,20 +1102,21 @@ export class BrowserManager {
         return
       }
       const chord = browserInputToKeyChord(input)
-      if (
-        !chord ||
-        !this.findShortcutConfig.bindings.some(
-          (binding) => keyChordId(binding) === keyChordId(chord),
-        )
-      ) {
-        return
-      }
+      if (!chord) return
+      const matches = (bindings: KeyChord[] | undefined): boolean =>
+        Boolean(bindings?.some((binding) => keyChordId(binding) === keyChordId(chord)))
+      const commandId = matches(this.findShortcutConfig.bindings)
+        ? 'workbench.find'
+        : ownerHost.rendererWindow === this.win() && matches(this.findShortcutConfig.newTabBindings)
+          ? 'workbench.newTab'
+          : null
+      if (!commandId) return
       event.preventDefault()
       console.log(
-        `[BrowserShortcut] 触发 workbench.find config=${this.findShortcutConfig.configVersion} tab=${tabId} generation=${entry.runtimeGeneration}`,
+        `[BrowserShortcut] 触发 ${commandId} config=${this.findShortcutConfig.configVersion} tab=${tabId} generation=${entry.runtimeGeneration}`,
       )
       this.sendToOwner(entry, browserIpcEvents.findShortcutTriggered, {
-        commandId: 'workbench.find',
+        commandId,
         configVersion: this.findShortcutConfig.configVersion,
         triggerSequence: ++this.findShortcutTriggerSequence,
         tabId,
@@ -2438,6 +2449,7 @@ export class BrowserManager {
       this.findShortcutConfig = {
         configVersion: input.configVersion,
         bindings: input.bindings.map(normalizeKeyChord),
+        newTabBindings: input.newTabBindings?.map(normalizeKeyChord),
       }
       console.log(
         `[BrowserShortcut] 已同步 workbench.find config=${input.configVersion} bindings=${input.bindings.length}`,

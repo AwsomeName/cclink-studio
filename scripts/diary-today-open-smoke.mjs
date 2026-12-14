@@ -38,7 +38,7 @@ try {
   // Redesign v3: with only the home tab open the tab strip folds away (its create buttons sit in
   // the editor toolbar) and there is no bottom link row.
   assert.equal(await page.locator('.tab-bar').isVisible(), false)
-  await article.getByRole('button', { name: '新建浏览器页' }).waitFor()
+  await article.getByRole('button', { name: '新建', exact: true }).waitFor()
   assert.equal(await home.locator('.diary-today-foot').count(), 0)
   await page.screenshot({ path: join(shots, 'v3-today-opened-before-time.png') })
   // The status-bar sync item reads exactly like its neighbours (same size and colour).

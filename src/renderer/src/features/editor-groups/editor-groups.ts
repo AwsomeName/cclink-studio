@@ -89,6 +89,12 @@ function neighborAfterLeaving(group: Tab[], tabId: string): Tab | undefined {
   return rest[Math.max(0, index - 1)]
 }
 
+/** The Tab a group shows once its current Tab is closed: the right neighbour, else the left one. */
+function neighborAfterClosing(group: Tab[], tabId: string): Tab | undefined {
+  const index = group.findIndex((tab) => tab.id === tabId)
+  return group[index + 1] ?? group[index - 1]
+}
+
 /**
  * Move a Tab to a group (creating the right group if needed) and focus it there, as dragging a Tab
  * across in VS Code does. Returns null when the move is not allowed.
@@ -190,7 +196,7 @@ export function followTabListChange(
     }
     if (gone.id === prevActiveTabId) {
       const side = groupOf(before, gone.id)
-      const stay = side ? neighborAfterLeaving(before[side].tabs, gone.id) : undefined
+      const stay = side ? neighborAfterClosing(before[side].tabs, gone.id) : undefined
       if (stay && nextIds.has(stay.id)) activeTabId = stay.id
       else if (layout.other && nextIds.has(layout.other)) {
         // Its group is now empty: the other group takes focus and becomes the only one.

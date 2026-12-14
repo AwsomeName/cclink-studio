@@ -46,6 +46,8 @@ const settingsUpdateSchema = z
       .regex(/^$|^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/),
     defaultZoomMode: z.enum(['fit', 'manual']),
     browserAddressBarAutoHide: z.boolean(),
+    tabTwoRowsMigrated: z.boolean(),
+    tabTwoRowsNoticePending: z.boolean(),
     downloadLocationMode: z.enum(DOWNLOAD_LOCATION_MODES),
     browserSearchEngine: z.enum(BROWSER_SEARCH_ENGINES),
     defaultDeviceMode: z.enum(['desktop', 'mobile']),

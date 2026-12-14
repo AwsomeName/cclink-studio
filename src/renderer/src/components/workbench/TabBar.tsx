@@ -4,34 +4,30 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from 'react'
 import type { Tab } from '../../types'
-import { IconClose, IconFile, IconGlobe, IconTerminal, IconMonitor } from '../common/Icons'
+import { IconClose } from '../common/Icons'
 import { useBrowserStore } from '../../stores/browser-store'
-import { getBrowserDisplayTitle } from '../sidebar/browser-sidebar-view-model'
 import { isContextMenuKeyboardEvent } from '../../features/context-actions/context-menu-trigger'
 import { hasExceededTabDragThreshold, shouldRequestTabDetach } from './tab-detach-drag'
 import { RemoteDesktopTabControls } from '../../features/remote-desktop/desktop-controls'
-import {
-  BrowserIdentityIcon,
-  DesktopIdentityIcon,
-  TabTypeIcon,
-  accountBadgeFor,
-  useWebAccountLabels,
-} from '../../features/tab-identity/TabIdentityIcon'
-import { browserMonogram, desktopIdentity } from '../../features/tab-identity/tab-identity'
-import { isBrowserNewTabUrl } from '../../features/browser/browser-new-tab'
+import { useWebAccountLabels } from '../../features/tab-identity/TabIdentityIcon'
 import {
   isDesktopSessionLive,
   useDesktopSessionStore,
 } from '../../features/remote-desktop/desktop-session-store'
-import { TabOverflowMenu } from './TabOverflowMenu'
+import { TabOverflowMenu, WorkbenchTabIcon } from './TabOverflowMenu'
 import { measureTabOverflow, scrollTabsOnWheel } from './tab-strip-overflow'
-import { RecentlyClosedMenu } from './RecentlyClosedMenu'
+import { TabCreateMenu, type TabCreateHandlers } from './TabCreateMenu'
+import { buildTabDisplayLabels } from './tab-labels'
+
+export { TabCreateMenu, WorkbenchTabIcon, type TabCreateHandlers }
 
 function getPointerDropTabId(clientX: number, clientY: number): string | null {
   if (clientX < 0 || clientY < 0 || clientX >= window.innerWidth || clientY >= window.innerHeight) {
@@ -41,54 +37,6 @@ function getPointerDropTabId(clientX: number, clientY: number): string | null {
     .elementFromPoint(clientX, clientY)
     ?.closest<HTMLElement>('[data-workbench-tab-id]')
   return tab?.dataset.homeTab ? null : (tab?.dataset.workbenchTabId ?? null)
-}
-
-export function WorkbenchTabIcon({
-  tab,
-  live,
-  accountLabels,
-}: {
-  tab: Tab
-  live: boolean
-  accountLabels: Record<string, string>
-}): React.ReactElement {
-  const browserTab = useBrowserStore((state) =>
-    tab.type === 'browser' ? state.tabs[tab.id] : undefined,
-  )
-  if (tab.type === 'remote-desktop') {
-    return (
-      <DesktopIdentityIcon
-        live={live}
-        identity={desktopIdentity({
-          tabId: tab.id,
-          title: tab.title,
-          target: tab.desktopTarget,
-          override: tab.desktopIdentity,
-        })}
-      />
-    )
-  }
-  if (tab.type === 'browser') {
-    const url = browserTab?.url ?? tab.initialUrl
-    const accountId = tab.webResourceRef?.accountId
-    const accountLabel = accountId ? accountLabels[accountId] : undefined
-    return (
-      <BrowserIdentityIcon
-        faviconUrl={browserTab?.faviconUrl}
-        monogram={
-          isBrowserNewTabUrl(url)
-            ? null
-            : browserMonogram({
-                url,
-                pageTitle: browserTab?.title,
-                siteName: tab.webResourceRef ? tab.title : null,
-              })
-        }
-        account={accountId && accountLabel ? accountBadgeFor(accountId, accountLabel) : null}
-      />
-    )
-  }
-  return <TabTypeIcon tab={tab} />
 }
 
 interface TabBarProps {
@@ -113,9 +61,11 @@ interface TabBarProps {
   browserControlsSlotRef?: (element: HTMLDivElement | null) => void
   /** 正在标签行内编辑网址：挂载点加宽，标签区让出空间。 */
   browserControlsEditing?: boolean
-  /** Split view: only the rightmost group shows the create buttons. */
+  /** 是否在切页栏显示「＋」新建按钮（分栏时每组都显示）。 */
   showCreateActions?: boolean
-  /** Split view: ◫ 向右拆分 and the group's ⋯ menu, before the create buttons. */
+  /** 点击该组「＋」前先聚焦该组，确保新标签落在本组。 */
+  onFocusGroup?: () => void
+  /** 右侧分栏 / 合并分栏按钮。 */
   groupActions?: React.ReactNode
   /** Split view: this group does not have focus; its current Tab is shown but not highlighted. */
   inactive?: boolean
@@ -146,6 +96,7 @@ export function TabBar({
   browserControlsSlotRef,
   browserControlsEditing = false,
   showCreateActions = true,
+  onFocusGroup,
   groupActions,
   inactive = false,
   onDragPoint,
@@ -153,7 +104,8 @@ export function TabBar({
   onDropOutsideTabs,
 }: TabBarProps): React.ReactElement {
   const setAgentMode = useUIStore((state) => state.setAgentPanelMode)
-  const layout = inactive ? undefined : tabs.find((tab) => tab.id === activeTabId)?.workbenchLayout
+  const activeTab = tabs.find((tab) => tab.id === activeTabId)
+  const layout = inactive ? undefined : activeTab?.workbenchLayout
   useEffect(() => {
     if (layout === 'focus' || layout === 'standard')
       setAgentMode(layout === 'focus' ? 'hidden' : 'right', 'user')
@@ -161,6 +113,10 @@ export function TabBar({
   const browserTabs = useBrowserStore((state) => state.tabs)
   const [draggingId, setDraggingId] = useState<string | null>(null)
   const [dragOverId, setDragOverId] = useState<string | null>(null)
+  const [widthLock, setWidthLock] = useState<{
+    widthsById: Record<string, number>
+    fallbackWidth: number
+  } | null>(null)
   const stripRef = useRef<HTMLDivElement>(null)
   const overflowButtonRef = useRef<HTMLButtonElement>(null)
   const [overflow, setOverflow] = useState({ count: 0, after: false })
@@ -173,6 +129,52 @@ export function TabBar({
   const ordinary = tabs.filter((tab) => !tab.pinned)
   const shellRef = useRef<HTMLDivElement>(null)
   const [shellWidth, setShellWidth] = useState(Infinity)
+
+  const displayLabels = useMemo(() => buildTabDisplayLabels(tabs, browserTabs), [tabs, browserTabs])
+  const tabTitle = useCallback(
+    (tab: Tab): string => displayLabels[tab.id] ?? tab.title,
+    [displayLabels],
+  )
+
+  useEffect(() => {
+    if (ordinary.length === 0 && widthLock) {
+      setWidthLock(null)
+    }
+  }, [ordinary.length, widthLock])
+
+  const captureWidthLock = useCallback((): void => {
+    const strip = stripRef.current
+    if (!strip) return
+    const widthsById: Record<string, number> = {}
+    let inactiveSample: number | null = null
+    let anySample: number | null = null
+    for (const child of Array.from(strip.children)) {
+      if (!(child instanceof HTMLElement)) continue
+      const id = child.dataset.workbenchTabId
+      if (!id) continue
+      const width = Math.round(child.getBoundingClientRect().width)
+      if (width <= 0) continue
+      widthsById[id] = width
+      if (anySample === null) anySample = width
+      if (inactiveSample === null && !child.classList.contains('active')) {
+        inactiveSample = width
+      }
+    }
+    if (anySample === null) return
+    setWidthLock((current) => ({
+      widthsById: current ? { ...widthsById, ...current.widthsById } : widthsById,
+      fallbackWidth: current?.fallbackWidth ?? inactiveSample ?? anySample,
+    }))
+  }, [])
+
+  const closeFromStrip = useCallback(
+    (tabId: string): void => {
+      captureWidthLock()
+      onClose(tabId)
+    },
+    [captureWidthLock, onClose],
+  )
+
   useLayoutEffect(() => {
     const shell = shellRef.current
     if (!shell) return
@@ -182,14 +184,11 @@ export function TabBar({
     observer.observe(shell)
     return () => observer.disconnect()
   }, [])
-  // Reserve space for an ordinary tab and the overflow menu in a narrow group.
-  const slots = Math.max(1, Math.floor((shellWidth - (ordinary.length ? 148 : 0)) / 40))
-  // A live remote desktop pin is wider (status dot and view-mode button): count it as two slots.
-  const pinUnits = pinned.reduce((sum, tab) => sum + (isLiveDesktop(tab) ? 2 : 1), 0)
+  // Reserve space for an ordinary tab, the + create button, and the overflow menu in a narrow group.
+  const slots = Math.max(1, Math.floor((shellWidth - (ordinary.length ? 170 : 36)) / 40))
   // On a pins-only strip both overflow controls share the pin budget.
   const visiblePinSlots = slots - (ordinary.length ? 1 : 2)
-  const visiblePins =
-    pinUnits > slots ? takePins(pinned, Math.max(1, visiblePinSlots), isLiveDesktop) : pinned
+  const visiblePins = pinned.length > slots ? pinned.slice(0, Math.max(1, visiblePinSlots)) : pinned
   const extraPins = pinned.slice(visiblePins.length)
   const activeExtraPin = extraPins.find((tab) => tab.id === activeTabId)
   const tabOrderKey = JSON.stringify(ordinary.map((tab) => tab.id))
@@ -197,7 +196,23 @@ export function TabBar({
   useLayoutEffect(() => {
     const strip = stripRef.current
     if (!strip) return
+    // 当前标签原本看得见时，＋N 变宽等改变标签区宽度后仍要看得见；用户自己滚开的不拉回。
+    let keepActive = true
+    const activeVisible = (): boolean => {
+      const box = strip.getBoundingClientRect()
+      const active = strip.querySelector('.tab.active')?.getBoundingClientRect()
+      return Boolean(active && active.left >= box.left - 1 && active.right <= box.right + 1)
+    }
     const update = (): void => {
+      const inactiveChild = Array.from(strip.children).find(
+        (child): child is HTMLElement =>
+          child instanceof HTMLElement && !child.classList.contains('active'),
+      )
+      strip.classList.toggle(
+        'tight',
+        Boolean(inactiveChild && inactiveChild.getBoundingClientRect().width < 120),
+      )
+      strip.classList.toggle('fade-left', strip.scrollLeft > 1)
       const next = measureTabOverflow(
         Array.from(strip.children, (tab) => tab.getBoundingClientRect()),
         strip.getBoundingClientRect(),
@@ -215,22 +230,30 @@ export function TabBar({
       if (active) {
         const tabBounds = active.getBoundingClientRect()
         const stripBounds = strip.getBoundingClientRect()
-        const right = stripBounds.right - (overflowButtonRef.current?.offsetWidth ?? 0)
-        if (tabBounds.left < stripBounds.left || tabBounds.width > right - stripBounds.left) {
+        if (
+          tabBounds.left < stripBounds.left ||
+          tabBounds.width > stripBounds.right - stripBounds.left
+        ) {
           strip.scrollLeft += tabBounds.left - stripBounds.left
-        } else if (tabBounds.right > right) strip.scrollLeft += tabBounds.right - right
+        } else if (tabBounds.right > stripBounds.right) {
+          strip.scrollLeft += tabBounds.right - stripBounds.right
+        }
       }
     }
     revealActive()
     update()
     const bar = strip.closest('.tab-bar')
     let barWidth = bar?.clientWidth
+    let stripWidth = strip.clientWidth
     const observer = new ResizeObserver(() => {
       // A zoom badge or tab title can resize the strip after the user scrolled away.
       if (bar?.clientWidth !== barWidth) {
         barWidth = bar?.clientWidth
+        setWidthLock(null)
         revealActive()
-      }
+        keepActive = true
+      } else if (stripWidth !== strip.clientWidth && keepActive) revealActive()
+      stripWidth = strip.clientWidth
       update()
     })
     if (bar) observer.observe(bar)
@@ -238,10 +261,14 @@ export function TabBar({
     for (const child of strip.children) observer.observe(child)
     const handleWheel = (event: WheelEvent): void => scrollTabsOnWheel(strip, event)
     strip.addEventListener('wheel', handleWheel, { passive: false })
-    strip.addEventListener('scroll', update, { passive: true })
+    const handleScroll = (): void => {
+      if (strip.clientWidth === stripWidth) keepActive = activeVisible()
+      update()
+    }
+    strip.addEventListener('scroll', handleScroll, { passive: true })
     return () => {
       observer.disconnect()
-      strip.removeEventListener('scroll', update)
+      strip.removeEventListener('scroll', handleScroll)
       strip.removeEventListener('wheel', handleWheel)
     }
   }, [activeTabId, tabOrderKey, extraPins.length, hasOverflow])
@@ -385,26 +412,50 @@ export function TabBar({
     return () => window.removeEventListener('keydown', handleDragCancel, true)
   }, [onDetachDragCancel, onDragEnd, resetPointerDrag])
 
-  function tabTitle(tab: Tab): string {
-    return tab.type === 'browser'
-      ? getBrowserDisplayTitle(tab.title, browserTabs[tab.id]?.title)
-      : tab.title
-  }
-
   function renderTab(tab: Tab): React.ReactElement {
     const title = tabTitle(tab)
     const label = `${title}${tab.pinned ? '（已固定）' : ''}${tab.dirty ? '（未保存）' : ''}`
+    const lockedPx =
+      !tab.pinned && widthLock
+        ? (widthLock.widthsById[tab.id] ??
+          (activeTabId === tab.id
+            ? Math.max(160, widthLock.fallbackWidth)
+            : Math.max(96, widthLock.fallbackWidth)))
+        : null
+    const lockedStyle: CSSProperties | undefined =
+      lockedPx !== null
+        ? {
+            flex: `0 0 ${lockedPx}px`,
+            width: `${lockedPx}px`,
+            minWidth: `${lockedPx}px`,
+            maxWidth: `${lockedPx}px`,
+          }
+        : undefined
+
     return (
       <div
         key={tab.id}
         data-workbench-tab-id={tab.id}
         data-home-tab={tab.type === 'workspace-home' || undefined}
-        className={`tab ${tab.pinned ? 'pinned' : ''} ${isLiveDesktop(tab) ? 'remote-desktop-live' : ''} ${activeTabId === tab.id ? 'active' : ''} ${draggingId === tab.id ? 'dragging' : ''} ${dragOverId === tab.id ? 'drop-target' : ''}`}
+        className={`tab ${tab.pinned ? 'pinned' : ''} ${tab.dirty ? 'dirty' : ''} ${isLiveDesktop(tab) ? 'remote-desktop-live' : ''} ${activeTabId === tab.id ? 'active' : ''} ${draggingId === tab.id ? 'dragging' : ''} ${dragOverId === tab.id ? 'drop-target' : ''}`}
+        style={lockedStyle}
         role="tab"
         title={tab.type === 'workspace-home' ? '项目首页' : label}
         aria-label={tab.type === 'workspace-home' ? '项目首页' : label}
         tabIndex={activeTabId === tab.id ? 0 : -1}
         aria-selected={activeTabId === tab.id}
+        onMouseDown={(event) => {
+          if (event.button === 1) {
+            event.preventDefault()
+          }
+        }}
+        onAuxClick={(event) => {
+          if (event.button !== 1) return
+          event.preventDefault()
+          event.stopPropagation()
+          if (tab.pinned || tab.type === 'workspace-home') return
+          closeFromStrip(tab.id)
+        }}
         onPointerDown={(event) => handlePointerDown(event, tab)}
         onPointerMove={handlePointerMove}
         onPointerUp={(event) => finishPointerDrag(event, false)}
@@ -476,16 +527,20 @@ export function TabBar({
         {!tab.pinned && <span className="tab-title">{title}</span>}
         {tab.type === 'remote-desktop' && <RemoteDesktopTabControls tab={tab} />}
         {tab.dirty && <span className="tab-dirty-dot" aria-hidden="true" />}
-        {!tab.pinned && (
-          <span
+        {!tab.pinned && tab.type !== 'workspace-home' && (
+          <button
+            type="button"
+            tabIndex={-1}
             className="tab-close"
+            title={`关闭 ${title}`}
+            aria-label={`关闭 ${title}`}
             onClick={(event) => {
               event.stopPropagation()
-              onClose(tab.id)
+              closeFromStrip(tab.id)
             }}
           >
             <IconClose size={12} />
-          </span>
+          </button>
         )}
       </div>
     )
@@ -495,13 +550,16 @@ export function TabBar({
     <div
       ref={tabBarRef}
       className={`tab-bar ${conversationDropActive ? 'conversation-drop-target' : ''}${folded ? ' tab-bar-folded' : ''}${inactive ? ' tab-bar-group-inactive' : ''}`}
+      onMouseLeave={() => {
+        if (widthLock) setWidthLock(null)
+      }}
     >
-      <div className="tab-strip-shell" ref={shellRef} role="tablist" aria-label="工作台标签">
+      <div className="tab-strip-shell" ref={shellRef} role="tablist" aria-label="切页栏">
         {visiblePins.map(renderTab)}
         {extraPins.length > 0 && (
           <label
             className={`tab-pin-overflow ${activeExtraPin ? 'active' : ''}`}
-            title={activeExtraPin ? `更多固定标签 · ${activeExtraPin.title}` : '更多固定标签'}
+            title={activeExtraPin ? `更多固定标签 · ${tabTitle(activeExtraPin)}` : '更多固定标签'}
           >
             <span aria-hidden="true">
               {activeExtraPin ? (
@@ -529,7 +587,7 @@ export function TabBar({
               </option>
               {extraPins.map((tab) => (
                 <option key={tab.id} value={tab.id}>
-                  {tab.title}
+                  {tabTitle(tab)}
                 </option>
               ))}
             </select>
@@ -542,16 +600,29 @@ export function TabBar({
           >
             {ordinary.map(renderTab)}
           </div>
-          {hasOverflow && (
-            <TabOverflowMenu
-              buttonRef={overflowButtonRef}
-              count={overflow.count}
-              tabs={tabs}
-              activeTabId={activeTabId}
-              titleFor={tabTitle}
-              onActivate={onActivate}
-            />
+          {showCreateActions && (
+            <div className="tab-strip-plus">
+              <TabCreateMenu
+                onNewBrowser={onNewBrowser}
+                onNewDocument={onNewDocument}
+                onNewTerminal={onNewTerminal}
+                onNewDesktop={onNewDesktop}
+                activeTabType={activeTab?.type}
+                onFocusGroup={onFocusGroup}
+              />
+            </div>
           )}
+          <div className="tab-strip-spacer" />
+          <TabOverflowMenu
+            buttonRef={overflowButtonRef}
+            count={overflow.count}
+            tabs={tabs}
+            activeTabId={activeTabId}
+            titleFor={tabTitle}
+            accountLabels={accountLabels}
+            onActivate={onActivate}
+            onClose={onClose}
+          />
         </div>
       </div>
       {browserControlsSlotRef && (
@@ -561,14 +632,6 @@ export function TabBar({
         />
       )}
       {groupActions}
-      {showCreateActions && (
-        <TabCreateActions
-          onNewBrowser={onNewBrowser}
-          onNewDocument={onNewDocument}
-          onNewTerminal={onNewTerminal}
-          onNewDesktop={onNewDesktop}
-        />
-      )}
       {conversationDropActive && (
         <div className="conversation-tab-drop-hint" aria-hidden="true">
           松开以在中间 Tab 打开会话
@@ -578,83 +641,17 @@ export function TabBar({
   )
 }
 
-function takePins(pins: Tab[], units: number, wide: (tab: Tab) => boolean): Tab[] {
-  const visible: Tab[] = []
-  let used = 0
-  for (const tab of pins) {
-    const cost = wide(tab) ? 2 : 1
-    if (visible.length > 0 && used + cost > units) break
-    visible.push(tab)
-    used += cost
-  }
-  return visible
-}
-
-export interface TabCreateHandlers {
-  onNewDocument: () => void
-  onNewBrowser: () => void
-  onNewDesktop: () => void
-  onNewTerminal: () => void
-}
-
-/** 新建浏览器页 / Markdown / Terminal / 远程桌面，以及最近关闭/历史入口. Also shown in a My Space page toolbar when the
- * tab strip is folded away (only the home tab is open). */
-export function TabCreateActions({
-  onNewDocument,
-  onNewBrowser,
-  onNewDesktop,
-  onNewTerminal,
-}: TabCreateHandlers): React.ReactElement {
-  return (
-    <div className="tab-create-actions" role="group" aria-label="新建">
-      {/* 按各图标的轮廓留白校准到约 13px 可见高度，保持视觉居中。 */}
-      <button
-        type="button"
-        className="tab-create-button tab-new-browser-button"
-        title="新建浏览器页"
-        aria-label="新建浏览器页"
-        onClick={onNewBrowser}
-      >
-        <IconGlobe size={16} />
-      </button>
-      <button
-        type="button"
-        className="tab-create-button"
-        title="新建 Markdown 草稿"
-        aria-label="新建 Markdown 草稿"
-        onClick={onNewDocument}
-      >
-        <IconFile size={13} />
-      </button>
-      <button
-        type="button"
-        className="tab-create-button"
-        title="新建 Terminal"
-        aria-label="新建 Terminal"
-        onClick={onNewTerminal}
-      >
-        <IconTerminal size={17} />
-      </button>
-      <button
-        type="button"
-        className="tab-create-button"
-        title="新建远程桌面"
-        aria-label="新建远程桌面"
-        onClick={onNewDesktop}
-      >
-        <IconMonitor size={16} />
-      </button>
-      <RecentlyClosedMenu />
-    </div>
-  )
-}
-
-/** Set by the workbench; a My Space page shows the create buttons when the strip is folded. */
+/** Set by the workbench; a My Space page shows the create menu when the strip is folded. */
 export const useFoldedTabStrip = create<{ folded: boolean; handlers: TabCreateHandlers | null }>(
   () => ({ folded: false, handlers: null }),
 )
 
 export function FoldedTabCreateActions(): React.ReactElement | null {
   const { folded, handlers } = useFoldedTabStrip()
-  return folded && handlers ? <TabCreateActions {...handlers} /> : null
+  if (!folded || !handlers) return null
+  return (
+    <div className="tab-create-actions">
+      <TabCreateMenu {...handlers} />
+    </div>
+  )
 }

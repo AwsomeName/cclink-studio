@@ -128,6 +128,15 @@ export class SettingsService {
       // 已有安装升级时不冒充“首次安装”；只有真正没有 settings.json 的新安装显示引导页。
       this.store.componentSetupPageSeenVersion = 1
     }
+    const needsTabTwoRowsMigration =
+      settingsFileExists && typeof parsed.tabTwoRowsMigrated !== 'boolean'
+    if (needsTabTwoRowsMigration) {
+      // 老版本默认单行并已写入配置文件；升级后统一迁移到两行一次，仅当确实从 true 改为 false 时提示。
+      const wasSingleRow = this.store.browserAddressBarAutoHide === true
+      this.store.browserAddressBarAutoHide = false
+      this.store.tabTwoRowsMigrated = true
+      this.store.tabTwoRowsNoticePending = wasSingleRow
+    }
 
     const legacySecrets = extractLegacySecrets(parsed)
     const hasLegacySecretFields = Object.keys(parsed).some((key) => SECRET_KEYS.has(key))
@@ -153,6 +162,7 @@ export class SettingsService {
         (hasLegacySecretFields ||
           needsClaudeRuntimeMigration ||
           needsComponentSetupMigration ||
+          needsTabTwoRowsMigration ||
           needsWorkspaceStartupMigration ||
           needsAgentApiMigration)
       ) {
@@ -165,6 +175,9 @@ export class SettingsService {
         }
         if (needsComponentSetupMigration) {
           console.log('[SettingsService] 已有安装的组件配置页状态已迁移')
+        }
+        if (needsTabTwoRowsMigration) {
+          console.log('[SettingsService] 浏览器顶栏两行默认设置已迁移')
         }
         if (needsAgentApiMigration) {
           console.log('[SettingsService] 已移除未实现的 OpenAI Compatible 配置')
@@ -459,6 +472,14 @@ export class SettingsService {
       }
       if (key === 'keybindingOverrides') {
         this.store.keybindingOverrides = normalizeKeybindingOverrides(val)
+        continue
+      }
+      if (
+        key === 'browserAddressBarAutoHide' ||
+        key === 'tabTwoRowsMigrated' ||
+        key === 'tabTwoRowsNoticePending'
+      ) {
+        if (typeof val === 'boolean') this.store[key] = val
         continue
       }
       if (key === 'componentSetupPageSeenVersion') {

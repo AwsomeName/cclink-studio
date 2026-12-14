@@ -1,15 +1,17 @@
 import { MarkdownOpenAs } from './ContentPresentationBar'
+import { formatPageBarFilePath } from './EditorToolbar'
+import { PageBar } from './PageBar'
 import { isMarkdownPath } from '../../utils/content-presentation'
 import { useCommandStore } from '../../stores/command-store'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useEditorStore } from '../../stores/editor-store'
 import { useFsStore } from '../../stores/fs-store'
 import { EditorLoadErrorBody } from './linked-directory-load-error'
-import { EditorPersistenceStatus } from '../../features/markdown/EditorPersistenceStatus'
+import { useEditorPersistenceStatus } from '../../features/markdown/EditorPersistenceStatus'
 import { useSettingsStore } from '../../stores/settings-store'
 import { useTabStore } from '../../stores/tab-store'
 import { isHtmlFilePath } from '../../utils/html-files'
-import { IconGlobe } from '../common/Icons'
+import { IconCheck, IconClose, IconGlobe, IconSearch } from '../common/Icons'
 import { useToastStore } from '../common/Toast'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { workspaceRefKey } from '@shared/workspace-ref'
@@ -19,7 +21,10 @@ import {
   buildKeyboardContextMenuInput,
   isContextMenuKeyboardEvent,
 } from '../../features/context-actions/context-menu-trigger'
-import { registerEditorContextSurface } from '../../features/context-actions/editor-context-surface'
+import {
+  getEditorContextSurface,
+  registerEditorContextSurface,
+} from '../../features/context-actions/editor-context-surface'
 import { copyTextToClipboard } from '../../utils/clipboard'
 
 const MarkdownSourcePane = lazy(async () => ({
@@ -55,7 +60,7 @@ function sourceSelectionRange(
   }
 }
 
-function findSourceTextMatches(
+export function findSourceTextMatches(
   content: string,
   query: string,
 ): Array<{ from: number; to: number }> {
@@ -79,6 +84,10 @@ export function SourceTextEditor({
   const editorFontFamily = useSettingsStore((state) => state.settings.editorFontFamily)
   const editorFontSize = useSettingsStore((state) => state.settings.editorFontSize)
   const editorWordWrap = useSettingsStore((state) => state.settings.editorWordWrap)
+  const markdownAutoSave = useSettingsStore((state) => state.settings.markdownAutoSave)
+  const activeWorkspaceRef = useWorkspaceStore((state) => state.activeWorkspaceRef)
+  const workspacePath = activeWorkspaceRef.kind === 'global' ? null : activeWorkspaceRef.path
+  const persistenceStatus = useEditorPersistenceStatus(filePath, markdown && markdownAutoSave)
   const showToast = useToastStore((state) => state.show)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const findInputRef = useRef<HTMLInputElement>(null)
@@ -359,86 +368,151 @@ export function SourceTextEditor({
 
   const loadError =
     fileState.error && !fileState.savedContent && !fileState.currentContent ? fileState.error : null
+  const inPlaceFindOpen = !markdown && findOpen
+  const displayPath = formatPageBarFilePath(filePath, workspacePath)
+
+  const saveControlNode =
+    persistenceStatus?.kind === 'error' ? (
+      <button
+        type="button"
+        className="page-bar-button page-bar-save-error"
+        title={persistenceStatus.title}
+        aria-label="重试保存"
+        disabled={fileState.saving}
+        onClick={() => void handleSave()}
+      >
+        重试保存
+      </button>
+    ) : persistenceStatus?.kind === 'conflict' ? (
+      <span className="page-bar-save-status error" role="status" title={persistenceStatus.title}>
+        存在冲突
+      </span>
+    ) : fileState.saving ? (
+      <span
+        className="page-bar-save-status"
+        role="status"
+        title={persistenceStatus?.title ?? '正在保存文件…'}
+      >
+        保存中…
+      </span>
+    ) : fileState.dirty ? (
+      <button
+        type="button"
+        className="page-bar-button page-bar-save-action"
+        title="保存"
+        aria-label="保存"
+        onClick={() => void handleSave()}
+      >
+        保存
+      </button>
+    ) : (
+      <span className="page-bar-save-status" role="status" title="所有更改均已保存">
+        <IconCheck size={13} />
+        <span className="page-bar-save-clean-label">已保存</span>
+      </span>
+    )
 
   return (
     <div className="markdown-editor-wrapper source-text-editor">
-      <div className="source-text-toolbar">
-        {markdown ? (
-          <MarkdownOpenAs tabId={tabId} />
+      <PageBar
+        title={inPlaceFindOpen ? undefined : filePath}
+        right={
+          <>
+            {isHtmlFilePath(filePath) && (
+              <button
+                type="button"
+                className="page-bar-button collapsible"
+                onClick={() => void handleOpenPreview()}
+                title="用浏览器预览"
+                aria-label="用浏览器预览"
+              >
+                <IconGlobe size={14} />
+                <span className="page-bar-label">预览</span>
+              </button>
+            )}
+            {saveControlNode}
+            {markdown && <MarkdownOpenAs tabId={tabId} />}
+            <button
+              type="button"
+              className={`page-bar-button collapsible${inPlaceFindOpen ? ' active' : ''}`}
+              title="查找"
+              aria-label="查找"
+              onClick={() => {
+                if (markdown) getEditorContextSurface(tabId)?.openFind()
+                else openFind()
+              }}
+            >
+              <IconSearch size={14} />
+              <span className="page-bar-label">查找</span>
+            </button>
+          </>
+        }
+      >
+        {inPlaceFindOpen ? (
+          <div className="page-bar-find" role="search" aria-label="在源码中查找">
+            <IconSearch size={13} />
+            <input
+              ref={findInputRef}
+              type="text"
+              value={findQuery}
+              aria-label="查找源码文本"
+              placeholder="查找"
+              spellCheck={false}
+              onChange={(event) => setFindQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  moveFindSelection(event.shiftKey ? -1 : 1)
+                } else if (event.key === 'Escape') {
+                  event.preventDefault()
+                  closeFind()
+                }
+              }}
+            />
+            <span
+              className={`page-bar-find-count${findQuery && findMatches.length === 0 ? ' empty' : ''}`}
+              role="status"
+              aria-live="polite"
+            >
+              {findQuery && findMatches.length === 0
+                ? '无结果'
+                : `${findMatches.length === 0 ? 0 : activeFindIndex + 1}/${findMatches.length}`}
+            </span>
+            <button
+              type="button"
+              className="page-bar-button"
+              disabled={findMatches.length === 0}
+              onClick={() => moveFindSelection(-1)}
+              title="上一个匹配项（Shift+Enter）"
+              aria-label="上一个匹配项"
+            >
+              ↑
+            </button>
+            <button
+              type="button"
+              className="page-bar-button"
+              disabled={findMatches.length === 0}
+              onClick={() => moveFindSelection(1)}
+              title="下一个匹配项（Enter）"
+              aria-label="下一个匹配项"
+            >
+              ↓
+            </button>
+            <button
+              type="button"
+              className="page-bar-button"
+              onClick={closeFind}
+              title="关闭（Esc）"
+              aria-label="关闭查找"
+            >
+              <IconClose size={12} />
+            </button>
+          </div>
         ) : (
-          <span className="source-text-mode">
-            {isHtmlFilePath(filePath) ? 'HTML 源码' : '文本 / 源码'}
-          </span>
+          <span className="page-bar-text">{displayPath}</span>
         )}
-        <span className="source-text-path" title={filePath}>
-          {filePath}
-        </span>
-        {isHtmlFilePath(filePath) && (
-          <button type="button" onClick={() => void handleOpenPreview()} title="用浏览器预览">
-            <IconGlobe size={14} />
-            <span>预览</span>
-          </button>
-        )}
-        <button
-          type="button"
-          className={fileState.dirty ? 'dirty' : ''}
-          onClick={() => void handleSave()}
-          title="保存"
-        >
-          {fileState.dirty ? '保存·' : '保存'}
-        </button>
-      </div>
-
-      <EditorPersistenceStatus fileKey={filePath} onSave={() => void handleSave()} />
-      {!markdown && findOpen && (
-        <div className="markdown-find-bar" role="search" aria-label="在源码中查找">
-          <input
-            ref={findInputRef}
-            value={findQuery}
-            aria-label="查找源码文本"
-            placeholder="查找"
-            spellCheck={false}
-            onChange={(event) => setFindQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault()
-                moveFindSelection(event.shiftKey ? -1 : 1)
-              } else if (event.key === 'Escape') {
-                event.preventDefault()
-                closeFind()
-              }
-            }}
-          />
-          <span
-            className={`markdown-find-count ${findQuery && findMatches.length === 0 ? 'empty' : ''}`}
-            role="status"
-            aria-live="polite"
-          >
-            {findQuery && findMatches.length === 0
-              ? '无结果'
-              : `${findMatches.length === 0 ? 0 : activeFindIndex + 1}/${findMatches.length}`}
-          </span>
-          <button
-            type="button"
-            disabled={findMatches.length === 0}
-            onClick={() => moveFindSelection(-1)}
-            aria-label="上一个匹配项"
-          >
-            ↑
-          </button>
-          <button
-            type="button"
-            disabled={findMatches.length === 0}
-            onClick={() => moveFindSelection(1)}
-            aria-label="下一个匹配项"
-          >
-            ↓
-          </button>
-          <button type="button" onClick={closeFind} aria-label="关闭查找">
-            ×
-          </button>
-        </div>
-      )}
+      </PageBar>
 
       {fileState.externalContent !== undefined && (
         <div className="markdown-conflict-banner">
@@ -453,10 +527,20 @@ export function SourceTextEditor({
               <pre>{fileState.externalContent}</pre>
             </div>
           </details>
-          <button type="button" onClick={() => void handleReload()}>
+          <button
+            type="button"
+            title="重新载入"
+            aria-label="重新载入"
+            onClick={() => void handleReload()}
+          >
             重新载入
           </button>
-          <button type="button" onClick={() => void handleOverwrite()}>
+          <button
+            type="button"
+            title="覆盖"
+            aria-label="覆盖"
+            onClick={() => void handleOverwrite()}
+          >
             覆盖
           </button>
         </div>

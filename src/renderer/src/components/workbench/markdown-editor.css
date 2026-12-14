@@ -11,59 +11,6 @@
   background: var(--bg-workbench);
 }
 
-.source-text-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 38px;
-  padding: 0 10px;
-  flex: none;
-  border-bottom: 1px solid var(--border-color);
-  background: var(--bg-toolbar);
-}
-
-.source-text-mode {
-  color: var(--text-primary);
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.source-text-path {
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  color: var(--text-secondary);
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.source-text-toolbar button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  height: 28px;
-  padding: 0 9px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-  font-size: 11px;
-}
-
-.source-text-toolbar button:hover {
-  border-color: var(--border-color);
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
-.source-text-toolbar button.dirty {
-  color: var(--text-accent);
-}
-
 .source-text-area {
   width: 100%;
   min-width: 0;
@@ -268,10 +215,114 @@
   font-size: 10px;
 }
 
-.editor-toolbar .toolbar-diagnostics:hover {
+.editor-toolbar .toolbar-diagnostics:hover,
+.editor-page-bar .toolbar-diagnostics:hover {
   border-color: var(--warning, #cca700);
   background: color-mix(in srgb, var(--warning, #cca700) 10%, transparent);
   color: var(--warning, #cca700);
+}
+
+.editor-page-bar-probe {
+  display: none;
+}
+
+.editor-page-bar .toolbar-group {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 1px;
+}
+
+.editor-page-bar .editor-format-button {
+  padding: 0 5px;
+  font-weight: 600;
+}
+
+.editor-page-bar .page-bar-select.heading {
+  width: 58px;
+}
+
+.editor-page-bar .page-bar-select.language {
+  width: 92px;
+}
+
+.editor-page-bar .toolbar-context-group {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 1px;
+  padding-left: 4px;
+  border-left: 1px solid var(--border-color);
+}
+
+.editor-page-bar .toolbar-context-group button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  height: 26px;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.editor-page-bar .toolbar-context-group button:hover {
+  background: var(--bg-hover);
+  color: var(--text-active);
+}
+
+.editor-page-bar .toolbar-diagnostics {
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid color-mix(in srgb, var(--warning, #cca700) 55%, transparent);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--warning, #cca700);
+  cursor: pointer;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.editor-page-bar .toolbar-trailing-extra {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 2px;
+}
+
+.editor-page-bar .toolbar-trailing-extra > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.editor-page-bar .toolbar-trailing-extra > button:hover,
+.editor-page-bar .toolbar-trailing-extra > button[aria-expanded='true'] {
+  background: var(--bg-hover);
+  color: var(--text-active);
+}
+
+.editor-page-bar .toolbar-save-control {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  padding: 0 4px;
 }
 
 .markdown-find-bar {
@@ -1278,16 +1329,6 @@
 
 /* ====== Tab dirty 标记 ====== */
 
-.tab-dirty-dot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--text-accent);
-  margin-left: 4px;
-  vertical-align: middle;
-}
-
 /* ====== 加载/空状态 ====== */
 
 .editor-loading,
@@ -1302,8 +1343,7 @@
   gap: 8px;
 }
 
-.editor-toolbar .markdown-mode-toggle,
-.source-text-toolbar .markdown-mode-toggle {
+.editor-toolbar .markdown-mode-toggle {
   width: auto;
   flex: 0 0 auto;
   padding: 0 8px;

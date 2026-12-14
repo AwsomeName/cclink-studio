@@ -5,6 +5,7 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron } from 'playwright-core'
 import electronPath from 'electron'
+import { createFromTabMenu } from './tab-create-menu.mjs'
 const root = await realpath(await mkdtemp(join(homedir(), '.cclink-followup-smoke-')))
 const workspace = join(root, 'home/woniu-forward')
 let profile = join(root, 'profile')
@@ -125,7 +126,7 @@ async function file(name) {
     if (await back.isVisible()) await back.click()
     if (await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').isVisible())
       await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').click()
-    await page.getByRole('button', { name: '文件', exact: true }).click()
+    await page.locator('.activity-bar').getByRole('button', { name: '文件', exact: true }).click()
   }
   await target.click()
 }
@@ -318,7 +319,7 @@ try {
   assert.equal(await page.getByLabel('打开方式', { exact: true }).count(), 0)
   await page.screenshot({ path: join(root, 'circuit-view.png') })
   pass('真实 Gerber 图层画布和电路只读打开方式，不显示虚假编辑选项')
-  await page.getByRole('button', { name: '新建 Terminal', exact: true }).click()
+  await createFromTabMenu(page, '终端')
   await page.locator('.terminal-pty-shell .xterm-helper-textarea').waitFor()
   const terminalSession = await page.evaluate(async () =>
     (await window.cclinkStudio.terminal.listSessions()).find((s) => s.status === 'running'),
