@@ -110,7 +110,8 @@ try {
   if (await closeFirstUse.isVisible().catch(() => false)) await closeFirstUse.click()
   // Select only the registered temporary fixture; never the machine's real default space.
   await page.locator(`.project-strip-item[data-project-path=${JSON.stringify(workspace)}]`).click()
-  await page.getByRole('button', { name: '文件', exact: true }).click()
+  const files = page.locator('.activity-bar').getByRole('button', { name: '文件', exact: true })
+  if ((await files.getAttribute('aria-pressed')) !== 'true') await files.click()
   await page.locator('.file-tree-item.file').filter({ hasText: '朗读安装包验收.md' }).click()
   await page.locator('.tiptap[contenteditable=true]').waitFor()
   // The previous release exposed the document button; current UX uses the bottom player.
