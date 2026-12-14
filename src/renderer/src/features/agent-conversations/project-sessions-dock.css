@@ -101,6 +101,7 @@
 }
 .dock-filters {
   display: flex;
+  flex-wrap: wrap;
   gap: 2px;
   padding: 1px 5px 4px;
 }
