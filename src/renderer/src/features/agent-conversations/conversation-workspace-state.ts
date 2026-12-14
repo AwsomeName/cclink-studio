@@ -446,14 +446,18 @@ export function isInitialSeedConversation(
 export function buildAgentConversationWorkspaceSnapshot(
   state: AgentConversationCollection,
   workspaceKey: string | null,
+  options?: { includeConversationIds?: ReadonlySet<string> },
 ): AgentConversationWorkspaceSnapshot {
   const conversations: Record<string, PersistedAgentConversationState> = {}
-  const ids = state.conversationOrder.filter((id) => {
+  const conversationOrder = state.conversationOrder.filter((id) => {
     const conversation = state.conversations[id]
-    return conversation && conversationWorkspaceKey(conversation) === workspaceKey
+    return Boolean(conversation && conversationWorkspaceKey(conversation) === workspaceKey)
   })
+  const inWorkspace = new Set(conversationOrder)
+  const includeIds = options?.includeConversationIds
 
-  for (const id of ids) {
+  for (const id of conversationOrder) {
+    if (includeIds && !includeIds.has(id)) continue
     const conversation = state.conversations[id]
     if (!conversation) continue
     conversations[id] = {
@@ -487,11 +491,13 @@ export function buildAgentConversationWorkspaceSnapshot(
     }
   }
 
-  const conversationOrder = Object.keys(conversations)
+  const activeCandidate = inWorkspace.has(state.activeConversationId)
+    ? state.conversations[state.activeConversationId]
+    : undefined
   const currentActiveConversationId =
     !parseOwnerConversation(state.activeConversationId) &&
-    conversations[state.activeConversationId] &&
-    !conversations[state.activeConversationId].archivedAt
+    activeCandidate &&
+    !activeCandidate.archivedAt
       ? state.activeConversationId
       : null
   if (currentActiveConversationId) {
@@ -500,15 +506,19 @@ export function buildAgentConversationWorkspaceSnapshot(
   const rememberedActiveConversationId = activeConversationByWorkspace.get(
     workspaceActiveSlot(workspaceKey),
   )
+  const rememberedCandidate =
+    rememberedActiveConversationId && inWorkspace.has(rememberedActiveConversationId)
+      ? state.conversations[rememberedActiveConversationId]
+      : undefined
   const activeConversationId =
     currentActiveConversationId ??
     (rememberedActiveConversationId &&
     !parseOwnerConversation(rememberedActiveConversationId) &&
-    conversations[rememberedActiveConversationId] &&
-    !conversations[rememberedActiveConversationId].archivedAt
+    rememberedCandidate &&
+    !rememberedCandidate.archivedAt
       ? rememberedActiveConversationId
       : (conversationOrder.find(
-          (id) => !parseOwnerConversation(id) && !conversations[id].archivedAt,
+          (id) => !parseOwnerConversation(id) && !state.conversations[id]?.archivedAt,
         ) ??
         conversationOrder.find((id) => !parseOwnerConversation(id)) ??
         null))

@@ -356,6 +356,7 @@ export interface CCLinkStudioAPI {
     ) => Promise<import('../shared/ipc/owner-research').ReadmeResult>
     readReadme: (repo: string) => Promise<import('../shared/ipc/owner-research').ReadmeResult>
   }
+  codexRecovery: CodexRecoveryApiContract
   modelUsage: ModelUsageApiContract
 
   mediaProjects: MediaProjectsApiContract
@@ -375,4 +376,5 @@ declare global {
     cclinkAuxiliary?: WorkbenchWindowApiContract
   }
 }
+import type { CodexRecoveryApiContract } from '../shared/ipc/codex-recovery'
 import type { ModelUsageApiContract } from '../shared/ipc/model-usage'

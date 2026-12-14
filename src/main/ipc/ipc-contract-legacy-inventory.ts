@@ -203,6 +203,14 @@ export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] =
     preloadFiles: ['src/preload/voice-input-api.ts'],
   }),
   ...expandInvokeGroup({
+    owner: 'CodexRecovery',
+    definitionFile: 'src/shared/ipc/codex-recovery.ts',
+    definitionName: 'codexRecoveryIpc',
+    definitions: codexRecoveryIpc,
+    handlerFiles: ['src/main/codex-recovery/codex-recovery-ipc.ts'],
+    preloadFiles: ['src/preload/index.ts'],
+  }),
+  ...expandInvokeGroup({
     owner: 'ModelUsage',
     definitionFile: 'src/shared/ipc/model-usage.ts',
     definitionName: 'modelUsageIpc',
@@ -609,4 +617,5 @@ export const legacyIpcNamespaceInventory: readonly LegacyIpcNamespaceInventory[]
 export const legacyIpcEventFlowInventory: readonly LegacyIpcEventFlowInventory[] = []
 
 export const legacyIpcChannels: readonly string[] = []
+import { codexRecoveryIpc } from '../../shared/ipc/codex-recovery'
 import { modelUsageIpc } from '../../shared/ipc/model-usage'

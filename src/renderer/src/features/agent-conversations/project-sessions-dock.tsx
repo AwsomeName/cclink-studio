@@ -19,6 +19,7 @@ import {
   SESSION_ACTIVITY_LABELS,
 } from './local-session-sidebar'
 import { formatRelativeSessionTime } from './session-sidebar-primitives'
+import { CodexRecoveryDialog } from './codex-recovery-dialog'
 import './project-sessions-dock.css'
 
 type Badge = ReturnType<typeof conversationActivityBadge>
@@ -100,6 +101,7 @@ export function ProjectSessionsDock({
   const [filter, setFilter] = useState<'全部' | '待关注' | '已归档'>('全部')
   const [search, setSearch] = useState(false)
   const [query, setQuery] = useState('')
+  const [recovering, setRecovering] = useState(false)
   const conversations = useAgentStore((s) => s.conversations)
   const order = useAgentStore((s) => s.conversationOrder)
   const activeId = useAgentStore((s) => s.activeConversationId)
@@ -281,6 +283,16 @@ export function ProjectSessionsDock({
                       : ''}
                 </button>
               ))}
+              {workspace.kind === 'local' && (
+                <button
+                  type="button"
+                  className="dock-recover"
+                  title="会话缺内容时，从本机 Codex 的记录里找回"
+                  onClick={() => setRecovering(true)}
+                >
+                  从 Codex 找回
+                </button>
+              )}
             </div>
             <div className="dock-session-list">
               {rows.map((row) => (
@@ -318,6 +330,9 @@ export function ProjectSessionsDock({
           </div>
         )}
       </section>
+      {recovering && workspace.kind === 'local' && (
+        <CodexRecoveryDialog workspacePath={workspace.path} onClose={() => setRecovering(false)} />
+      )}
     </>
   )
 }
