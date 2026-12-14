@@ -12,6 +12,7 @@ const disk = vi.hoisted(() => ({
   linkError: '',
   beforeRename: undefined as ((from: string, to: string) => Promise<void> | void) | undefined,
   beforeLink: undefined as ((from: string, to: string) => Promise<void> | void) | undefined,
+  beforeCopy: undefined as ((from: string, to: string) => Promise<void> | void) | undefined,
 }))
 vi.mock('fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
@@ -20,6 +21,10 @@ vi.mock('fs/promises', async (importOriginal) => {
     rename: async (from: string, to: string) => {
       await disk.beforeRename?.(from, to)
       return actual.rename(from, to)
+    },
+    copyFile: async (from: string, to: string, mode?: number) => {
+      await disk.beforeCopy?.(from, to)
+      return actual.copyFile(from, to, mode)
     },
     link: async (from: string, to: string) => {
       await disk.beforeLink?.(from, to)
@@ -46,6 +51,7 @@ beforeEach(async () => {
   disk.linkError = ''
   disk.beforeRename = undefined
   disk.beforeLink = undefined
+  disk.beforeCopy = undefined
 })
 
 afterEach(async () => {
@@ -273,6 +279,19 @@ describe('legacy Markdown asset cleanup', () => {
     const images = (await readdir(assetDir)).filter((name) => name.endsWith('.png'))
     expect(images.sort()).toEqual(['a-1.png', 'a.png'])
     expect(await readFile(join(assetDir, 'a-1.png'), 'utf8')).toBe('a1')
+  })
+
+  it('never overwrites an image that takes the chosen name just before the copy', async () => {
+    await mkdir(assetDir)
+    await writeFile(join(assetDir, 'a.png'), 'other')
+    disk.beforeCopy = async (_from, to) => {
+      if (to === join(assetDir, 'a-1.png')) await writeFile(to, 'late')
+    }
+    const result = await save()
+    expect(result.status).toBe('saved')
+    expect(await readFile(join(assetDir, 'a-1.png'), 'utf8')).toBe('late')
+    expect(await readFile(join(assetDir, 'a-2.png'), 'utf8')).toBe('a1')
+    expect(await readFile(documentPath, 'utf8')).toContain('notes.assets/a-2.png')
   })
 
   it('does not copy the same image again on a second Save As', async () => {

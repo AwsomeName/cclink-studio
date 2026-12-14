@@ -641,19 +641,25 @@ async function mergeLegacyAssets(source: string, target: string): Promise<Legacy
       if (await readManifest(file.absolutePath)) hashes.set(file.relativePath, hash)
       continue
     }
-    let targetPath = join(target, file.relativePath)
-    await mkdir(dirname(targetPath), { recursive: true })
-    if (await pathExists(targetPath)) {
+    const { dir, name, ext } = parse(join(target, file.relativePath))
+    let targetPath = join(dir, `${name}${ext}`)
+    await mkdir(dir, { recursive: true })
+    const sourceHash = await sha256File(file.absolutePath)
+    for (let index = 1; ; index += 1) {
+      const existing = await sha256IfExists(targetPath)
       // An earlier save may already have copied this image under a numbered name: reuse it.
-      const sourceHash = await sha256File(file.absolutePath)
-      const directory = dirname(targetPath)
-      const { name, ext } = parse(targetPath)
-      for (let index = 1; (await sha256IfExists(targetPath)) !== sourceHash; index += 1) {
-        targetPath = join(directory, `${name}-${index}${ext}`)
-        if (!(await pathExists(targetPath))) break
+      if (existing === sourceHash) break
+      if (existing === null) {
+        try {
+          await copyFile(file.absolutePath, targetPath, fsConstants.COPYFILE_EXCL)
+          break
+        } catch (error) {
+          // Another program just took the name; never overwrite it.
+          if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+        }
       }
+      targetPath = join(dir, `${name}-${index}${ext}`)
     }
-    if (!(await pathExists(targetPath))) await copyFile(file.absolutePath, targetPath)
     rewrites.set(file.relativePath, normalizeRelativePath(relative(target, targetPath)))
     // Hash the copy, not the source: the source may have changed while it was being copied.
     hashes.set(file.relativePath, await sha256File(targetPath))
