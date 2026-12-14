@@ -97,7 +97,7 @@ async function openFile(name) {
 }
 const editor = () => page.locator('.tiptap[contenteditable="true"]')
 async function setAutoSave(enabled) {
-  await page.locator('[title="设置"]').first().click()
+  await page.locator('[title="Studio 设置"]').first().click()
   await page.getByText('编辑器', { exact: true }).first().click()
   const toggle = page
     .locator('.settings-row')
