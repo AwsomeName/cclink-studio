@@ -368,6 +368,11 @@ export function MarkdownEditor({
   const editor = useEditor(
     {
       extensions,
+      // Tiptap shares one injected <style> across editors and removes it when an editor
+      // unmounts while no other editor is attached yet (tab switches). Without it the
+      // editor falls back to white-space: normal, trailing spaces become NBSP and
+      // space-triggered shortcuts stop matching. markdown-editor.css owns these rules.
+      injectCSS: false,
       editorProps: {
         attributes: { class: 'tiptap' },
         // A copied cell range pastes into Feishu or Excel as a grid; the HTML flavor is the table.

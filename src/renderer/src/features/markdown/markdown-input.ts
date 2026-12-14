@@ -55,8 +55,8 @@ export const MarkdownInput = Extension.create({
         find: /(?<=[\p{Script=Han}，。、：；！？《》「」【】（）‘’“”…—])~~([^~\s](?:[^~]*?[^~\s])?)~~$/u,
         type: marks.strike,
       }),
-      chineseWrappingRule(/^1。 $/, nodes.orderedList),
-      chineseWrappingRule(/^[》＞] $/, nodes.blockquote),
+      chineseWrappingRule(/^1。[ \u00a0]$/, nodes.orderedList),
+      chineseWrappingRule(/^[》＞][ \u00a0]$/, nodes.blockquote),
     ]
   },
   addProseMirrorPlugins() {
@@ -77,7 +77,7 @@ export const MarkdownInput = Extension.create({
             return (
               from === to &&
               from === view.state.selection.from &&
-              text === ' ' &&
+              (text === ' ' || text === '\u00a0') &&
               !view.composing &&
               (convertFence(view) || applyMarkdownTaskInputShortcut(editor))
             )

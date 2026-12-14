@@ -305,10 +305,15 @@ export async function probeLocalCodex(
     }
     const version = server.getDiagnostic().runtimeVersion ?? null
     // Read-only account facts; refreshToken:false never rotates the login.
-    const accountResult = await server.request('account/read', { refreshToken: false })
+    // A failed account read must not hide quota: the two requests fail independently.
+    const accountRead = await server
+      .request('account/read', { refreshToken: false })
+      .then((result) => ({ ok: true as const, result }))
+      .catch((error: unknown) => ({ ok: false as const, error }))
+    const accountResult = accountRead.ok ? accountRead.result : {}
     const account = record(accountResult['account'])
     const observedAt = now()
-    if (!accountResult['account']) {
+    if (accountRead.ok && !accountResult['account']) {
       return {
         ...baseRuntime('codex', 'Codex', version, observedAt),
         status: 'not-logged-in',
@@ -320,6 +325,7 @@ export async function probeLocalCodex(
       .request('account/rateLimits/read', {})
       .then((result) => ({ ok: true as const, result }))
       .catch((error: unknown) => ({ ok: false as const, error }))
+    if (!accountRead.ok && !limits.ok) throw accountRead.error
     const windows = limits.ok ? parseCodexRateLimits(limits.result, observedAt) : []
     const email = typeof account['email'] === 'string' ? account['email'] : null
     const plan = formatPlan(
@@ -344,9 +350,11 @@ export async function probeLocalCodex(
       ...baseRuntime('codex', 'Codex', version, observedAt),
       status: windows.length > 0 ? quotaStatus(windows) : 'quota-unknown',
       accounts: [runtimeAccount],
-      ...(limits.ok
-        ? {}
-        : { detail: `额度读取失败：${messageOf(limits.error)}`, errorCode: 'UNKNOWN' as const }),
+      ...(!limits.ok
+        ? { detail: `额度读取失败：${messageOf(limits.error)}`, errorCode: 'UNKNOWN' as const }
+        : !accountRead.ok
+          ? { detail: `账号信息读取失败（额度正常）：${messageOf(accountRead.error)}` }
+          : {}),
     }
   } finally {
     signal.removeEventListener('abort', abort)

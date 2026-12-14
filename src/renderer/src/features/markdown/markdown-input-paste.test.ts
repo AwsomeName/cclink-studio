@@ -124,6 +124,14 @@ describe('Chinese inline and block shortcuts', () => {
     press('Backspace')
     expect(editor.state.doc.textContent).toBe(marker + ' ')
   })
+  // Chrome inserts a trailing NBSP when the editor loses white-space: break-spaces.
+  it.each([
+    ['1。', 'orderedList'],
+    ['》', 'blockquote'],
+  ])('converts %s followed by a browser NBSP', (marker, kind) => {
+    type(marker + ' ')
+    expect(editor.isActive(kind)).toBe(true)
+  })
   it.each(['[ ]', '【】'])('replaces only the current list item for %s', (marker) => {
     editor.commands.setContent('- before\n- middle\n- after', { contentType: 'markdown' })
     let pos = 0
