@@ -115,6 +115,19 @@ export async function checkBrowserToolbar({
   }
   await page.getByRole('tab', { selected: true }).waitFor()
   await showBrowserToolbar(page)
+  const bookmark = page.locator('.browser-bookmark-button:visible')
+  await bookmark.waitFor()
+  const wasBookmarked = await bookmark.getAttribute('aria-pressed')
+  await bookmark.click()
+  assert(
+    (await bookmark.getAttribute('aria-pressed')) !== wasBookmarked,
+    '顶部收藏按钮未切换收藏状态',
+  )
+  await bookmark.click()
+  assert(
+    (await bookmark.getAttribute('aria-pressed')) === wasBookmarked,
+    '顶部收藏按钮未恢复原状态',
+  )
   // Merely inspecting the current percentage must not turn off automatic fit.
   await page.evaluate((id) => window.cclinkStudio.browser.fitWidth(id), browserTabId)
   const more = page.getByRole('button', { name: '更多浏览器操作', exact: true })

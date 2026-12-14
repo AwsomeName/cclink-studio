@@ -27,7 +27,7 @@
 .activity-grid .activity-bar-label {
   color: inherit;
   font: inherit;
-  white-space: normal;
+  white-space: nowrap;
 }
 .activity-grid .activity-bar-badge {
   position: absolute;
@@ -36,7 +36,6 @@
 }
 .activity-mode.activity-bar-icon {
   width: 100%;
-  border-top: 1px solid var(--border-color);
 }
 .activity-mode-label {
   overflow: hidden;
@@ -142,7 +141,7 @@
 .activity-calendar:not([open]) .calendar-expanded {
   display: none;
 }
-@container (max-width: 218px) {
+@container (max-width: 202px) {
   .activity-grid,
   .activity-grid.company-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -168,4 +167,19 @@
   .activity-panel .remote-tree-toolbar {
     gap: 2px;
   }
+}
+
+.activity-tools-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  border-top: 1px solid var(--border-color);
+}
+.activity-tools-row .activity-mode {
+  flex: 1;
+  min-width: 0;
+}
+.activity-tools-row .activity-more {
+  width: auto;
+  flex: none;
 }

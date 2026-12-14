@@ -1,6 +1,6 @@
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { useTabStore, useWorkspaceStore } from '../../stores'
-import { useContextMenuStore } from '../context-actions/context-menu-store'
+import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
 
 export async function showTabMenu(
   tabId: string,

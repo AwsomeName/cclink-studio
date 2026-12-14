@@ -648,8 +648,7 @@ try {
       '产品造型',
       '硬件生产',
       '浏览器',
-      'Terminal',
-      '网页事务',
+      '终端记录',
       '定时调度',
       '网站与账号',
       '数据源',
@@ -671,7 +670,9 @@ try {
         else await button.click({ button: 'right' })
         const menu = page.locator('.unified-context-menu')
         await menu.getByRole('menuitem', { name: /打开/ }).first().click()
-        await check()
+        if (name === '浏览器' && !keyboard)
+          assert.equal(await page.locator('.activity-panel[data-panel=browser]').count(), 0)
+        else await check()
       }
       await page.keyboard.press('Escape')
     }

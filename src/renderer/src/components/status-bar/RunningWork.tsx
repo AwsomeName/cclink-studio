@@ -1,7 +1,7 @@
 import { isOwnerConversationId } from '@shared/owner/profile'
 import { getWorkspaceStateOwnerKey } from '../../utils/workspace-state'
 import { conversationNeedsAttention } from '../../features/agent-conversations/project-activity'
-import { inspectWorkspaceWork } from '../../features/running-work/workspace-work'
+import { inspectWorkspaceWork, runningAffairTab } from '../../features/running-work/workspace-work'
 import type { TerminalSessionSnapshot } from '@shared/ipc/terminal'
 import {
   buildTerminalTabDraftFromSession,
@@ -26,7 +26,7 @@ type Row = {
   path: string
   terminal?: TerminalSessionSnapshot
   task?: ScheduledTaskSnapshot
-  affair?: Pick<WebAffair, 'id' | 'title' | 'status'>
+  affair?: Pick<WebAffair, 'id' | 'title' | 'status' | 'kind'>
 }
 /** Read-only summary of the original domain states; never schedules or mutates work. */
 export function RunningWork(): React.ReactElement {
@@ -109,14 +109,7 @@ export function RunningWork(): React.ReactElement {
             )
       }
       if (row.task) useTabStore.getState().openTab(createScheduledTaskTab(row.path, row.task))
-      if (row.affair)
-        useTabStore.getState().openTab({
-          type: 'web-affair',
-          title: row.affair.title,
-          icon: '📋',
-          workspaceRef: ref,
-          webAffair: { affairId: row.affair.id },
-        })
+      if (row.affair) useTabStore.getState().openTab(runningAffairTab(ref, row.affair))
       setOpen(false)
     } catch (error) {
       setError(String(error))

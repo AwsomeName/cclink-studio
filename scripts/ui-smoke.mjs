@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { sidebarEntry } from './sidebar-entry-lib.mjs'
+import { openAffairHistory, sidebarEntry } from './sidebar-entry-lib.mjs'
 import { execFile } from 'node:child_process'
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -300,12 +300,49 @@ async function showProjectNavigation(page) {
   await page.locator('.activity-bar').waitFor({ state: 'visible' })
 }
 
+async function restoreLegacyDraft(page) {
+  assert(
+    (await page.getByRole('button', { name: '新建事务', exact: true }).count()) === 0,
+    'web affairs can no longer be created from the list',
+  )
+  await page.evaluate(async () => {
+    const { useTabStore, useWorkspaceStore } = await import('/src/stores/index.ts')
+    const { createEmptyWebAffairDraft } =
+      await import('/src/features/web-affairs/web-affair-draft.ts')
+    const workspaceRef = useWorkspaceStore.getState().activeWorkspaceRef
+    const store = useTabStore.getState()
+    const id = crypto.randomUUID()
+    const draft = { ...createEmptyWebAffairDraft(), objective: '旧草稿保留的文字' }
+    store.hydrateFromWorkspaceState(
+      {
+        tabs: [
+          ...store.tabs,
+          {
+            id,
+            type: 'web-affair',
+            title: '未提交事务',
+            icon: '📋',
+            workspaceRef,
+            webAffair: { affairId: null, draftKey: id, draft },
+          },
+        ],
+        activeTabId: id,
+      },
+      { workspaceRef },
+    )
+  })
+  assert(
+    (await page.getByLabel('最终目标').inputValue()) === '旧草稿保留的文字',
+    'restored draft lost its text',
+  )
+}
 async function clickByTitle(page, title) {
   if (title === '角色' || title === '网站与账号') {
     await openResourceSettings(page, title)
     return
   }
-  const panels = { 文件: 'files', Terminal: 'terminal', 网页事务: 'affairs' }
+  if (title === '网页事务') return openAffairHistory(page)
+  const panels = { 文件: 'files', Terminal: 'terminal' }
   if (panels[title]) {
     await ensureActivityPanel(page, panels[title], title)
     return
@@ -330,7 +367,7 @@ async function ensureActivityPanel(page, panelId, title) {
   })
   if (state.activePanel !== panelId || !state.sidebarVisible) {
     await showProjectNavigation(page)
-    const button = await sidebarEntry(page, title)
+    const button = await sidebarEntry(page, title === 'Terminal' ? '终端记录' : title)
     await button.click()
   }
 }
@@ -532,12 +569,12 @@ async function main() {
       .evaluateAll((buttons) => buttons.map((el) => el.getAttribute('aria-label')))
     assert(
       JSON.stringify(labels) ===
-        JSON.stringify(['项目首页', '进度', '交办', 'Bot', '文件', '更多', '工作模式']),
+        JSON.stringify(['项目首页', '进度', '交办', 'Bot', '文件', '浏览器', '工作模式', '更多']),
       'navigation grid order',
     )
     for (const [trigger, expected] of [
       ['.activity-mode', ['写作', '文章发布', '视频创作', '产品造型', '硬件生产', '周期值守']],
-      ['.activity-more', ['网页事务', '定时调度', '网站与账号', '数据源']],
+      ['.activity-more', ['终端记录', '网站与账号', '定时调度', '数据源']],
     ]) {
       await bar.locator(trigger).click()
       const items = await page
@@ -1979,7 +2016,7 @@ async function main() {
     await clickByTitle(page, 'Terminal')
     await page.waitForTimeout(200)
     assert(
-      (await page.locator('.sidebar-header-title').innerText()) === 'Terminal',
+      (await page.locator('.sidebar-header-title').innerText()) === '终端记录',
       'terminal panel missing',
     )
     await clickByTitle(page, '文件')
@@ -3445,14 +3482,14 @@ async function main() {
       await clickByTitle(page, '网页事务')
       await page.waitForTimeout(200)
       assert(
-        (await page.locator('.sidebar-header-title').innerText()) === '网页事务',
+        (await page.locator('.sidebar-header-title').innerText()) === '历史网页事务',
         'web affairs panel missing',
       )
 
       const affairTitle = `UI Smoke Web Affair Global v3 ${Date.now()}`
       const affairRow = () => page.locator('.web-affair-row', { hasText: affairTitle })
       if ((await affairRow().count()) === 0) {
-        await page.getByRole('button', { name: '新建事务' }).click()
+        await restoreLegacyDraft(page)
         assert(
           (await page.locator('.web-affairs-form').count()) === 0,
           'transaction creation form leaked into the sidebar',
@@ -3539,7 +3576,7 @@ async function main() {
       const affairTitle = 'UI Smoke Agent Affair Project v2'
       const affairRow = () => page.locator('.web-affair-row', { hasText: affairTitle })
       if ((await affairRow().count()) === 0) {
-        await page.getByRole('button', { name: '新建事务' }).evaluate((element) => element.click())
+        await restoreLegacyDraft(page)
         assert(
           (await page.locator('.web-affairs-form').count()) === 0,
           'transaction creation form leaked into the sidebar',

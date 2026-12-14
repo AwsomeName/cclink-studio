@@ -257,7 +257,6 @@ describe('workspace-open-controller', () => {
       activePanel: 'browser',
       sidebarVisible: false,
       sidebarWidth: 420,
-      openPagesExpanded: false,
       leftSessionsExpanded: true,
       leftSessionsHeight: 275,
       agentPanelWidth: 600,
@@ -267,7 +266,11 @@ describe('workspace-open-controller', () => {
       agentPanelModeSource: 'user',
     }
     const getSnapshot = window.cclinkStudio.workspaceState.get as ReturnType<typeof vi.fn>
-    getSnapshot.mockResolvedValueOnce(snapshot('/workspace/picked', { layout }))
+    getSnapshot.mockResolvedValueOnce(
+      snapshot('/workspace/picked', {
+        layout: { ...layout, openPagesExpanded: false, pinnedTools: ['browser'] },
+      }),
+    )
     const setSection = window.cclinkStudio.workspaceState.setSection as ReturnType<typeof vi.fn>
     await expect(pickLocalWorkspace()).resolves.toBe(true)
     await flushPendingWorkspaceStateWrites()
@@ -294,7 +297,6 @@ describe('workspace-open-controller', () => {
         agentPanelWidth: 620,
         agentContentMode: 'chat',
         agentListWidth: 200,
-        pinnedTools: [],
         hiddenWorkModes: [],
       },
       'local:owner',

@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import type { BrowserHistoryEntry } from '@shared/ipc/browser'
 import { IconHistory } from '../common/Icons'
 import { getBrowserUrlLabel } from './browser-sidebar-view-model'
@@ -19,10 +20,15 @@ export function BrowserHistorySection({
   onClear,
   onRetry,
 }: BrowserHistorySectionProps): React.ReactElement {
+  const [query, setQuery] = useState('')
+  const needle = query.trim().toLowerCase()
+  const filtered = history.filter((entry) =>
+    [entry.title, entry.url].some((value) => value?.toLowerCase().includes(needle)),
+  )
   return (
     <div className="sidebar-section browser-sidebar-history-section">
       <div className="sidebar-section-header browser-sidebar-section-header">
-        <span>访问历史</span>
+        <span>浏览记录</span>
         <span className="browser-sidebar-count">{history.length}</span>
         {history.length > 0 && (
           <button
@@ -36,8 +42,19 @@ export function BrowserHistorySection({
         )}
       </div>
 
+      <input
+        type="search"
+        className="browser-sidebar-history-search"
+        aria-label="搜索浏览记录"
+        placeholder="搜索标题或网址"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+      />
+      {history.length > 0 && !filtered.length && (
+        <div className="project-panel-empty">没有匹配的浏览记录</div>
+      )}
       <div className="browser-sidebar-list browser-sidebar-history-list">
-        {history.map((entry) => (
+        {filtered.map((entry) => (
           <div className="browser-sidebar-row" key={entry.id}>
             <button
               className="browser-sidebar-row-main"

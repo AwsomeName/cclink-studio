@@ -216,9 +216,6 @@ export function WebAffairDraftTab({ tab }: { tab: Tab }): React.ReactElement {
                 <span>01</span>
                 <h2>任务</h2>
               </div>
-              <button type="button" onClick={() => patchDraft({ kind: 'generic' })}>
-                切回普通事务
-              </button>
             </div>
             <div className="web-affair-draft-fields">
               <label>
@@ -299,9 +296,6 @@ export function WebAffairDraftTab({ tab }: { tab: Tab }): React.ReactElement {
       {error ? <div className="web-affair-tab-alert">{error}</div> : null}
 
       <form className="web-affair-draft-form" onSubmit={(event) => void createAffair(event)}>
-        <button type="button" onClick={() => patchDraft({ kind: 'image-research' })}>
-          新建小红书图片调研
-        </button>
         <section className="web-affair-draft-section">
           <div className="web-affair-section-heading">
             <div>

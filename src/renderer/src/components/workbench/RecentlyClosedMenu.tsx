@@ -1,3 +1,4 @@
+import { activateOrFocusTab } from '../../utils/activate-or-focus-tab'
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import type { BrowserHistoryEntry } from '@shared/ipc/browser'
 import { FloatingSurface } from '../common/FloatingSurface'
@@ -177,7 +178,7 @@ export function RecentlyClosedMenu({
       entry.url,
     )
     if (existing) {
-      useTabStore.getState().activateTab(existing.id)
+      void activateOrFocusTab(existing.id)
       return
     }
     void openDefaultBrowserTab(activeWorkspaceRef, {

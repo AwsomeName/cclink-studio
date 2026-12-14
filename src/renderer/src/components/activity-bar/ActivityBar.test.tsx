@@ -65,7 +65,7 @@ describe('ActivityBar', () => {
       [...container.querySelectorAll('.activity-grid button')].map((el) =>
         el.getAttribute('aria-label'),
       ),
-    ).toEqual(['项目首页', '进度', '交办', 'Bot', '文件', '更多'])
+    ).toEqual(['项目首页', '进度', '交办', 'Bot', '文件', '浏览器'])
     expect(button('交办').querySelector('[role=status]')).toBeNull()
     expect(button('工作模式').textContent).toContain('1 待确认')
     click(button('工作模式'))
@@ -87,9 +87,9 @@ describe('ActivityBar', () => {
     expect(button('定时调度').querySelector('[role=status]')?.getAttribute('aria-label')).toBe(
       '1 个任务排队或运行中',
     )
-    for (const label of ['Terminal', '浏览器'])
+    for (const label of ['网页事务', '浏览器'])
       expect(document.querySelector(`.activity-popup [aria-label="${label}"]`)).toBeNull()
-    for (const label of ['网页事务', '数据源', '网站与账号']) expect(button(label)).toBeTruthy()
+    for (const label of ['终端记录', '数据源', '网站与账号']) expect(button(label)).toBeTruthy()
   })
   it.each(['files', 'workspace-home'] as const)(
     'renders progress selection with %s open',

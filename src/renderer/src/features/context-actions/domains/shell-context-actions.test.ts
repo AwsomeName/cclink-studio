@@ -24,7 +24,6 @@ describe('shell context commands', () => {
   it.each([
     'company-workspace',
     'files',
-    'browser',
     'terminal',
     'agent-roles',
     'operations',
@@ -32,7 +31,6 @@ describe('shell context commands', () => {
     'company-accounts',
     'cclink',
     'article-publishing',
-    'affairs',
     'scheduled-tasks',
     'video-creation',
     'production',
@@ -87,7 +85,6 @@ describe('shell context commands', () => {
       })
       expect(useTabStore.getState().tabs.filter((tab) => tab.type === activityId)).toHaveLength(1)
     }
-    if (activityId === 'browser') expect(useUIStore.getState().agentPanelMode).toBe('right')
   })
 
   it('opens settings without adding an activity and rejects unknown and inherited keys', async () => {
@@ -155,4 +152,46 @@ describe('shell context commands', () => {
       sidebarVisible: false,
     })
   })
+})
+
+it('toggles the browser panel while preserving an open page', async () => {
+  const ref = useWorkspaceStore.getState().activeWorkspaceRef
+  useTabStore.getState().openTab({ type: 'browser', title: '网页', icon: '', workspaceRef: ref })
+  const original = useTabStore.getState().activeTabId
+  const command = createShellContextCommands().find((item) => item.id === 'activity.open')!
+  const context = {
+    source: 'context-menu' as const,
+    target: { kind: 'activity' as const, activityId: 'browser' },
+  }
+  await command.action(context)
+  expect(useUIStore.getState()).toMatchObject({ activePanel: 'browser', agentPanelMode: 'right' })
+  await command.action(context)
+  expect(useUIStore.getState().activePanel).toBe('workspace-home')
+  expect(useTabStore.getState().activeTabId).toBe(original)
+})
+
+it('opens one webpage across repeated clicks while the first profile is pending', async () => {
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const beginDraft = vi.fn(async () => {
+    await pending
+    return { success: true, data: { draftId: 'pending', browserProfileId: 'profile' } }
+  })
+  vi.stubGlobal('window', { cclinkStudio: { webResources: { beginDraft } } })
+  const command = createShellContextCommands().find((item) => item.id === 'activity.open')!
+  const context = {
+    source: 'context-menu' as const,
+    target: { kind: 'activity' as const, activityId: 'browser' },
+  }
+  const first = command.action(context)
+  await command.action(context)
+  expect(useUIStore.getState().activePanel).toBe('workspace-home')
+  await command.action(context)
+  expect(useUIStore.getState().activePanel).toBe('browser')
+  release()
+  await first
+  expect(beginDraft).toHaveBeenCalledTimes(1)
+  expect(useTabStore.getState().tabs.filter((tab) => tab.type === 'browser')).toHaveLength(1)
 })

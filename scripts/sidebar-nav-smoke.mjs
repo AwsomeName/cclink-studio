@@ -91,7 +91,7 @@ try {
     '交办',
     'Bot',
     '文件',
-    '更多',
+    '浏览器',
   ])
   const bounds = await bar.boundingBox()
   assert(bounds.height >= 75 && bounds.height <= 95)
@@ -200,8 +200,7 @@ try {
     '硬件生产',
     '周期值守',
     '浏览器',
-    'Terminal',
-    '网页事务',
+    '终端记录',
     '定时调度',
     '网站与账号',
     '数据源',
@@ -232,6 +231,7 @@ try {
     '同步',
     '交办',
     'Bot',
+    '浏览器',
     '更多',
   ])
     assert(await entry(name).isVisible(), name)

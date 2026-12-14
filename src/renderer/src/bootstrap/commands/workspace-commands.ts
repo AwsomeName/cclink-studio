@@ -1,3 +1,5 @@
+import { useAppPageStore } from '../../stores/app-page-store'
+import { useUIStore } from '../../stores/ui-store'
 import { useDiaryNavigation } from '../../features/workspace-open/personal-diary-navigation'
 import type { Command } from '../../stores/command-store'
 import { useWorkspaceOpenStore } from '../../features/workspace-open/workspace-open-store'
@@ -11,6 +13,15 @@ import { showWorkspaceHome } from '../../features/workspace-open/workspace-home-
 
 export function createWorkspaceCommands(): Command[] {
   return [
+    {
+      id: 'workspace.web-affair-history',
+      label: '查看历史网页事务',
+      category: '工作空间',
+      action: () => {
+        useAppPageStore.getState().showWorkbench()
+        useUIStore.getState().showPanel('affairs')
+      },
+    },
     {
       id: 'workspace.new-note',
       label: '新建笔记',

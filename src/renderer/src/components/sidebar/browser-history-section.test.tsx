@@ -31,7 +31,8 @@ describe('BrowserHistorySection', () => {
       />,
     )
 
-    expect(markup).toContain('访问历史')
+    expect(markup).toContain('浏览记录')
+    expect(markup).toContain('搜索浏览记录')
     expect(markup).toContain('Example Docs')
     expect(markup).toContain('example.com')
     expect(markup).toContain('清空')

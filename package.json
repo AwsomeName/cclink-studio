@@ -83,7 +83,7 @@
     "smoke:work-task-part-real": "node scripts/work-task-part-smoke.mjs",
     "smoke:video-project-folder": "node scripts/video-project-folder-smoke.mjs",
     "smoke:work-task-video-real": "node scripts/work-task-video-smoke.mjs",
-    "smoke:open-pages": "electron-vite build --outDir .cache/diary-build && node scripts/open-pages-smoke.mjs",
+    "smoke:nav-entries": "electron-vite build --outDir .cache/diary-build && node scripts/nav-entries-smoke.mjs",
     "smoke:sidebar-nav": "electron-vite build --outDir .cache/diary-build && node scripts/sidebar-nav-smoke.mjs",
     "smoke:ui": "node scripts/ui-smoke.mjs",
     "smoke:altium-preview": "node scripts/altium-preview-smoke.mjs",

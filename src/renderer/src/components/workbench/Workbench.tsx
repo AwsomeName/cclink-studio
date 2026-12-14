@@ -2,7 +2,7 @@ import { isMarkdownPath } from '../../utils/content-presentation'
 import { ContentPresentationBar } from './ContentPresentationBar'
 import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react'
 import { useAgentStore, useBrowserStore, useTabStore, useWorkspaceStore } from '../../stores'
-import { showTabMenu as handleShowTabMenu } from '../../features/open-pages/show-tab-menu'
+import { showTabMenu as handleShowTabMenu } from './show-tab-menu'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { CompanySidebar } from '../../features/company-workspace/CompanySidebar'
 import { AndroidToolbar } from './AndroidToolbar'
@@ -106,11 +106,16 @@ export function Workbench({
 }): React.ReactElement {
   const allTabs = useTabStore((s) => s.tabs)
   const placements = useWorkbenchWindowStore((s) => s.placements)
+  const activeWorkspaceRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  const detachedTabs = allTabs.filter(
+    (tab) =>
+      isDetachedFromMain(placements[tab.id]) &&
+      placements[tab.id]?.workspaceKey === workspaceRefKey(activeWorkspaceRef),
+  )
   const tabs = allTabs.filter((tab) => !isDetachedFromMain(placements[tab.id]))
   const activeTabId = useTabStore((s) => s.activeTabId)
   const activateTab = useTabStore((s) => s.activateTab)
   const reorderTabs = useTabStore((s) => s.reorderTabs)
-  const activeWorkspaceRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const executeCommand = useCommandStore((s) => s.executeCommand)
   const showToast = useToastStore((s) => s.show)
   const browserTabs = useBrowserStore((s) => s.tabs)
@@ -124,6 +129,7 @@ export function Workbench({
   const personalPath = useFixedSpacesStore((state) => state.spaces?.personal?.workspacePath)
   // My Space with only its home tab: fold the strip; its buttons move to the page toolbar.
   const foldStrip =
+    !detachedTabs.length &&
     tabs.length === 1 &&
     tabs[0].type === 'workspace-home' &&
     activeWorkspaceRef.kind === 'local' &&
@@ -527,6 +533,7 @@ export function Workbench({
         <TabBar
           tabBarRef={focused ? tabBarRef : otherTabBarRef}
           tabs={group.tabs}
+          detachedTabs={group.side === 'left' ? detachedTabs : []}
           activeTabId={current?.id ?? null}
           onActivate={activateTab}
           onClose={handleCloseTab}

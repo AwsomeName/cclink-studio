@@ -21,17 +21,7 @@ import {
   workspaceRefKey,
   workspaceRefLabel,
 } from '../../../../shared/workspace-ref'
-import {
-  IconFitWidth,
-  IconBookmark,
-  IconMobile,
-  IconMonitor,
-  IconProjects,
-  IconRefresh,
-  IconLink,
-  IconPlus,
-  IconTerminal,
-} from '../common/Icons'
+import { IconBookmark, IconProjects, IconPlus, IconTerminal } from '../common/Icons'
 import { BrowserFavicon } from '../common/BrowserFavicon'
 import type { ActivityPanel } from '../../types'
 import { FileTree } from './FileTree'
@@ -47,10 +37,10 @@ import {
   buildTerminalTabDraft,
   buildTerminalTabDraftFromSession,
 } from '../../utils/terminal-tab'
+import { activateOrFocusTab } from '../../utils/activate-or-focus-tab'
 import { recordTerminalLifecycleEvent } from '../../utils/terminal-lifecycle'
 import {
   findOrdinaryBrowserTabByUrl,
-  getBrowserDisplayTitle,
   getBrowserTabsForWorkspace,
   getBrowserUrlLabel,
 } from './browser-sidebar-view-model'
@@ -105,11 +95,11 @@ function getSidebarTitle(
     case 'production':
       return '硬件生产'
     case 'terminal':
-      return 'Terminal'
+      return '终端记录'
     case 'operations':
       return '网站与账号'
     case 'affairs':
-      return '网页事务'
+      return '历史网页事务'
     case 'article-publishing':
       return '文章发布'
     case 'bots':
@@ -275,6 +265,17 @@ export function Sidebar(): React.ReactElement {
           <span className="sidebar-header-title" title={workspacePath ?? sidebarTitle}>
             {sidebarTitle}
           </span>
+          {activePanel === 'browser' && (
+            <button
+              type="button"
+              className="sidebar-header-action"
+              aria-label="新建网页"
+              title="新建网页"
+              onClick={() => void openDefaultBrowserTab(activeWorkspaceRef)}
+            >
+              <IconPlus size={14} />
+            </button>
+          )}
           {activePanel === 'terminal' && (
             <button
               className="sidebar-header-action"
@@ -508,39 +509,23 @@ function ProjectsSidebarView({
 
 function BrowserManagementView(): React.ReactElement {
   const tabs = useTabStore((s) => s.tabs)
-  const activeTabId = useTabStore((s) => s.activeTabId)
-  const activateTab = useTabStore((s) => s.activateTab)
   const browserTabs = useBrowserStore((s) => s.tabs)
   const bookmarks = useBrowserStore((s) => s.bookmarks)
-  const addBookmark = useBrowserStore((s) => s.addBookmark)
   const removeBookmark = useBrowserStore((s) => s.removeBookmark)
   const activeWorkspaceRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
-  const showContextMenu = useContextMenuStore((s) => s.show)
   const showToast = useToastStore((s) => s.show)
   const [history, setHistory] = useState<BrowserHistoryEntry[]>([])
   const [historyLoading, setHistoryLoading] = useState(true)
   const [historyError, setHistoryError] = useState<string | null>(null)
-  const workspaceKey = workspaceRefKey(activeWorkspaceRef)
-  const activeTab = tabs.find((tab) => tab.id === activeTabId)
   const browserWorkbenchTabs = useMemo(
     () => getBrowserTabsForWorkspace(tabs, activeWorkspaceRef),
     [activeWorkspaceRef, tabs],
   )
-  const currentBrowserTab =
-    activeTab && browserWorkbenchTabs.some((tab) => tab.id === activeTab.id)
-      ? activeTab
-      : (browserWorkbenchTabs[0] ?? null)
-  const ensureBrowserFocus = (): string | null => {
-    if (!currentBrowserTab) return null
-    activateTab(currentBrowserTab.id)
-    return currentBrowserTab.id
-  }
-
   const loadHistory = useCallback(async (): Promise<void> => {
     setHistoryLoading(true)
     setHistoryError(null)
     try {
-      setHistory(await window.cclinkStudio.browser.listHistory(50))
+      setHistory(await window.cclinkStudio.browser.listHistory(500))
     } catch (error) {
       setHistoryError(error instanceof Error ? error.message : String(error))
     } finally {
@@ -555,14 +540,10 @@ function BrowserManagementView(): React.ReactElement {
     })
   }, [loadHistory])
 
-  const openNewBrowser = (): void => {
-    void openDefaultBrowserTab(activeWorkspaceRef)
-  }
-
   const openBookmark = (bookmark: (typeof bookmarks)[number]): void => {
     const existing = findOrdinaryBrowserTabByUrl(browserWorkbenchTabs, browserTabs, bookmark.url)
     if (existing) {
-      activateTab(existing.id)
+      void activateOrFocusTab(existing.id)
       return
     }
     void openDefaultBrowserTab(activeWorkspaceRef, {
@@ -575,7 +556,7 @@ function BrowserManagementView(): React.ReactElement {
   const openHistoryEntry = (entry: BrowserHistoryEntry): void => {
     const existing = findOrdinaryBrowserTabByUrl(browserWorkbenchTabs, browserTabs, entry.url)
     if (existing) {
-      activateTab(existing.id)
+      void activateOrFocusTab(existing.id)
       return
     }
     void openDefaultBrowserTab(activeWorkspaceRef, {
@@ -601,162 +582,6 @@ function BrowserManagementView(): React.ReactElement {
 
   return (
     <div className="browser-sidebar">
-      <div
-        className="browser-sidebar-scope"
-        title={workspaceRefKey(activeWorkspaceRef) ?? '未归档'}
-      >
-        <IconLink size={12} />
-        <span>{workspaceRefLabel(activeWorkspaceRef)}</span>
-      </div>
-
-      <div className="sidebar-section">
-        <div className="sidebar-section-header browser-sidebar-section-header">
-          <span>已打开</span>
-          <span className="browser-sidebar-count">{browserWorkbenchTabs.length}</span>
-          <button
-            className="browser-sidebar-add"
-            type="button"
-            onClick={openNewBrowser}
-            title="在当前项目新建浏览器"
-            aria-label="在当前项目新建浏览器"
-          >
-            <IconPlus size={14} />
-          </button>
-        </div>
-
-        <div className="browser-sidebar-list">
-          {browserWorkbenchTabs.map((tab) => {
-            const state = browserTabs[tab.id]
-            const title = getBrowserDisplayTitle(tab.title, state?.title)
-            const url = state?.url ?? tab.initialUrl ?? ''
-            const bookmark = bookmarks.find((item) => item.url === url)
-            return (
-              <div
-                className={`browser-sidebar-row ${tab.id === activeTabId ? 'active' : ''}`}
-                key={tab.id}
-              >
-                <button
-                  className="browser-sidebar-row-main"
-                  type="button"
-                  onClick={() => activateTab(tab.id)}
-                  onContextMenu={(event) => {
-                    event.preventDefault()
-                    event.stopPropagation()
-                    showContextMenu({
-                      target: { kind: 'tab', workspaceKey, tabId: tab.id, tabType: tab.type },
-                      x: event.clientX,
-                      y: event.clientY,
-                      focusReturn: event.currentTarget,
-                    })
-                  }}
-                  onKeyDown={(event) => {
-                    if (!isContextMenuKeyboardEvent(event.nativeEvent)) return
-                    event.preventDefault()
-                    event.stopPropagation()
-                    showContextMenu(
-                      buildKeyboardContextMenuInput(
-                        { kind: 'tab', workspaceKey, tabId: tab.id, tabType: tab.type },
-                        event.currentTarget,
-                      ),
-                    )
-                  }}
-                  title={url || title}
-                >
-                  <span className="browser-sidebar-favicon">
-                    <BrowserFavicon src={state?.faviconUrl} size={18} />
-                  </span>
-                  <span className="project-panel-row-main">
-                    <span className="project-panel-row-title">{title}</span>
-                    <span className="project-panel-row-meta">
-                      {url ? getBrowserUrlLabel(url) : '等待浏览器初始化'}
-                    </span>
-                  </span>
-                  {tab.id === activeTabId && <span className="browser-sidebar-current">当前</span>}
-                </button>
-                <button
-                  className={`browser-sidebar-bookmark ${bookmark ? 'active' : ''}`}
-                  type="button"
-                  disabled={!url}
-                  aria-pressed={Boolean(bookmark)}
-                  aria-label={bookmark ? '从当前项目收藏移除' : '收藏到当前项目'}
-                  title={bookmark ? '从当前项目收藏移除' : '收藏到当前项目'}
-                  onClick={() => {
-                    if (!url) return
-                    if (bookmark) {
-                      removeBookmark(bookmark.id)
-                    } else {
-                      addBookmark({
-                        url,
-                        title,
-                        faviconUrl: state?.faviconUrl ?? null,
-                      })
-                    }
-                  }}
-                >
-                  <IconBookmark size={14} />
-                </button>
-              </div>
-            )
-          })}
-          {browserWorkbenchTabs.length === 0 && (
-            <div className="project-panel-empty">当前项目没有浏览器现场</div>
-          )}
-        </div>
-
-        {currentBrowserTab && (
-          <>
-            <div className="project-panel-quick-actions">
-              <button
-                className="project-panel-quick-action"
-                onClick={() => {
-                  const tabId = ensureBrowserFocus()
-                  if (tabId) window.cclinkStudio.browser.reload(tabId)
-                }}
-                title="刷新当前浏览器"
-              >
-                <IconRefresh size={14} />
-                刷新
-              </button>
-              <button
-                className="project-panel-quick-action"
-                onClick={() => {
-                  const tabId = ensureBrowserFocus()
-                  if (tabId) window.cclinkStudio.browser.setDeviceMode(tabId, 'desktop')
-                }}
-                title="切换桌面视图"
-              >
-                <IconMonitor size={14} />
-                桌面
-              </button>
-              <button
-                className="project-panel-quick-action"
-                onClick={() => {
-                  const tabId = ensureBrowserFocus()
-                  if (tabId) window.cclinkStudio.browser.setDeviceMode(tabId, 'mobile')
-                }}
-                title="切换手机视图"
-              >
-                <IconMobile size={14} />
-                手机
-              </button>
-            </div>
-            <div className="project-panel-quick-actions project-panel-quick-actions-single">
-              <button
-                className="project-panel-quick-action"
-                onClick={() => {
-                  const tabId = ensureBrowserFocus()
-                  if (tabId) window.cclinkStudio.browser.fitWidth(tabId)
-                }}
-                title="适应当前侧栏/工作区宽度"
-              >
-                <IconFitWidth size={14} />
-                适应宽度
-              </button>
-            </div>
-          </>
-        )}
-      </div>
-
       <div className="sidebar-section browser-sidebar-bookmarks-section">
         <div className="sidebar-section-header browser-sidebar-section-header">
           <span>项目收藏</span>
@@ -963,10 +788,8 @@ function getTerminalTabWorkspaceKey(
 
 function TerminalSidebarView({ workspaceRef }: { workspaceRef: WorkspaceRef }): React.ReactElement {
   const tabs = useTabStore((s) => s.tabs)
-  const activeTabId = useTabStore((s) => s.activeTabId)
   const openTab = useTabStore((s) => s.openTab)
   const activateTab = useTabStore((s) => s.activateTab)
-  const showContextMenu = useContextMenuStore((s) => s.show)
   const [sessions, setSessions] = useState<TerminalSessionSnapshot[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -987,12 +810,6 @@ function TerminalSidebarView({ workspaceRef }: { workspaceRef: WorkspaceRef }): 
     () => new Set(terminalTabs.map((tab) => tab.terminal?.sessionId).filter(Boolean)),
     [terminalTabs],
   )
-
-  const sessionsById = useMemo(() => {
-    const map = new Map<string, TerminalSessionSnapshot>()
-    sessions.forEach((session) => map.set(session.sessionId, session))
-    return map
-  }, [sessions])
 
   const recoverableSessions = useMemo(
     () =>
@@ -1050,63 +867,6 @@ function TerminalSidebarView({ workspaceRef }: { workspaceRef: WorkspaceRef }): 
 
   return (
     <>
-      {terminalTabs.length > 0 && (
-        <div className="sidebar-section">
-          {terminalTabs.map((tab) => {
-            const sessionId = tab.terminal?.sessionId
-            const session = sessionId ? sessionsById.get(sessionId) : undefined
-            const status = session?.status ?? tab.terminal?.status ?? 'idle'
-            return (
-              <button
-                key={tab.id}
-                className={`project-panel-row ${tab.id === activeTabId ? 'active' : ''}`}
-                onClick={() => activateTab(tab.id)}
-                onContextMenu={(event) => {
-                  event.preventDefault()
-                  event.stopPropagation()
-                  showContextMenu({
-                    target: {
-                      kind: 'tab',
-                      workspaceKey,
-                      tabId: tab.id,
-                      tabType: tab.type,
-                    },
-                    x: event.clientX,
-                    y: event.clientY,
-                    focusReturn: event.currentTarget,
-                  })
-                }}
-                onKeyDown={(event) => {
-                  if (!isContextMenuKeyboardEvent(event.nativeEvent)) return
-                  event.preventDefault()
-                  event.stopPropagation()
-                  showContextMenu(
-                    buildKeyboardContextMenuInput(
-                      {
-                        kind: 'tab',
-                        workspaceKey,
-                        tabId: tab.id,
-                        tabType: tab.type,
-                      },
-                      event.currentTarget,
-                    ),
-                  )
-                }}
-                title={sessionId ?? tab.title}
-              >
-                <IconTerminal size={14} />
-                <span className="project-panel-row-main">
-                  <span className="project-panel-row-title">{tab.title}</span>
-                  <span className="project-panel-row-meta">
-                    {TERMINAL_STATUS_LABEL[status]} · {tab.terminal?.runtime.cwd ?? '默认目录'}
-                  </span>
-                </span>
-              </button>
-            )
-          })}
-        </div>
-      )}
-
       {recoverableSessions.length > 0 && (
         <div className="sidebar-section">
           {recoverableSessions.map((session) => (
@@ -1134,9 +894,9 @@ function TerminalSidebarView({ workspaceRef }: { workspaceRef: WorkspaceRef }): 
         {error ? (
           <div className="project-panel-empty terminal-sidebar-error">{error}</div>
         ) : loading && sessions.length === 0 ? (
-          <div className="project-panel-empty">正在加载 Terminal 记录…</div>
+          <div className="project-panel-empty">正在加载终端记录…</div>
         ) : recordSessions.length === 0 ? (
-          <div className="project-panel-empty">暂无历史 Terminal 记录</div>
+          <div className="project-panel-empty">暂无终端记录</div>
         ) : (
           recordSessions.map((session) => (
             <button

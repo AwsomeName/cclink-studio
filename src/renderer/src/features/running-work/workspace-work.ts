@@ -1,10 +1,11 @@
+import type { WorkspaceRef } from '@shared/workspace-ref'
 import type { ScheduledTaskSnapshot } from '@shared/scheduled-task/scheduled-task-types'
 import type { WebAffair } from '@shared/web-affairs/web-affair-types'
 import type { TerminalSessionSnapshot } from '@shared/ipc/terminal'
 
 export type WorkspaceWork = {
   tasks: ScheduledTaskSnapshot[]
-  affairs: Pick<WebAffair, 'id' | 'title' | 'status'>[]
+  affairs: Pick<WebAffair, 'id' | 'title' | 'status' | 'kind'>[]
   terminals: TerminalSessionSnapshot[]
   errors: string[]
 }
@@ -37,4 +38,25 @@ export async function inspectWorkspaceWork(path: string): Promise<WorkspaceWork>
     )
   } else result.errors.push('终端状态读取失败')
   return result
+}
+
+export function runningAffairTab(
+  workspaceRef: WorkspaceRef,
+  affair: Pick<WebAffair, 'kind' | 'id' | 'title'>,
+) {
+  return affair.kind === 'article-publishing'
+    ? {
+        type: 'article-publishing' as const,
+        title: `发布 · ${affair.title}`,
+        icon: '📰',
+        workspaceRef,
+        articlePublishing: { affairId: affair.id },
+      }
+    : {
+        type: 'web-affair' as const,
+        title: affair.title,
+        icon: '📋',
+        workspaceRef,
+        webAffair: { affairId: affair.id },
+      }
 }

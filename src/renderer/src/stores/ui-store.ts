@@ -42,8 +42,6 @@ export type WorkContext =
   | 'data-source'
 
 export interface WorkspaceLayoutSnapshot {
-  /** 本机当前项目的通用工具固定顺序；不进入可共享项目设置。 */
-  pinnedTools: ActivityPanel[]
   /** 本项目收进「更多工作模式」的做法入口（右键收起）；只在本机生效。 */
   hiddenWorkModes: ActivityPanel[]
   /** 当前激活的 Activity Bar 面板 */
@@ -55,7 +53,6 @@ export interface WorkspaceLayoutSnapshot {
   /** 侧栏宽度 (px) */
   sidebarWidth: number
   /** null follows the panel default (collapsed on the diary overview). */
-  openPagesExpanded: boolean
   leftSessionsExpanded: boolean | null
   leftSessionsHeight: number
   /** Agent 面板宽度 (px) */
@@ -78,7 +75,6 @@ interface UIState extends WorkspaceLayoutSnapshot {
   /** 展开左栏并落到项目导览；当前是子面板时回到项目首页导览。 */
   showProjectNav: () => void
   setAgentDrawerOpen: (open: boolean) => void
-  setPinnedTools: (tools: ActivityPanel[]) => void
   setWorkModeHidden: (panel: ActivityPanel, hidden: boolean) => void
   // --- Actions ---
   setActivePanel: (panel: ActivityPanel) => void
@@ -90,7 +86,6 @@ interface UIState extends WorkspaceLayoutSnapshot {
   setAgentPanelMode: (mode: AgentPanelMode, source?: AgentPanelModeSource) => void
   applySystemWorkContext: (context: WorkContext) => void
   resetAgentLayout: () => void
-  setOpenPagesExpanded: (expanded: boolean) => void
   setLeftSessionsExpanded: (expanded: boolean) => void
   setLeftSessionsHeight: (height: number) => void
   setSidebarWidth: (width: number) => void
@@ -126,13 +121,11 @@ interface UIState extends WorkspaceLayoutSnapshot {
 
 /** UI 状态默认值 */
 export const UI_DEFAULTS: Readonly<WorkspaceLayoutSnapshot> = {
-  pinnedTools: [],
   hiddenWorkModes: [],
   activePanel: 'workspace-home' as ActivityPanel,
   sidebarVisible: true,
   agentPanelVisible: true,
   sidebarWidth: 250,
-  openPagesExpanded: true,
   leftSessionsExpanded: null,
   leftSessionsHeight: 220,
   agentPanelWidth: 350,
@@ -142,17 +135,6 @@ export const UI_DEFAULTS: Readonly<WorkspaceLayoutSnapshot> = {
   agentPanelLastVisibleMode: 'center' as VisibleAgentPanelMode | null,
   agentPanelModeSource: 'system' as AgentPanelModeSource,
 }
-
-export const PINNABLE_TOOLS = new Set<ActivityPanel>([
-  'browser',
-  'terminal',
-  'company-workspace',
-  'company-accounts',
-  'affairs',
-  'scheduled-tasks',
-  'data-sources',
-  'cclink',
-])
 
 /** 工作模式里可以收起的做法入口（周期值守和 Owner 常驻）。 */
 export const HIDEABLE_WORK_MODES = new Set<ActivityPanel>([
@@ -242,20 +224,18 @@ export function normalizeWorkspaceLayout(value: unknown): WorkspaceLayoutSnapsho
   const parsed = value as Partial<UIState>
   const mode = normalizeStoredAgentPanelMode(parsed.agentPanelMode, parsed.agentPanelVisible)
   return {
-    pinnedTools: Array.isArray(parsed.pinnedTools)
-      ? [...new Set(parsed.pinnedTools.filter((id) => PINNABLE_TOOLS.has(id)))]
-      : [],
     hiddenWorkModes: Array.isArray(parsed.hiddenWorkModes)
       ? [...new Set(parsed.hiddenWorkModes.filter((id) => HIDEABLE_WORK_MODES.has(id)))]
       : [],
-    activePanel: normalizeActivityPanel(parsed.activePanel),
+    activePanel:
+      parsed.activePanel === 'affairs'
+        ? 'workspace-home'
+        : normalizeActivityPanel(parsed.activePanel),
     sidebarVisible:
       typeof parsed.sidebarVisible === 'boolean'
         ? parsed.sidebarVisible
         : UI_DEFAULTS.sidebarVisible,
     agentPanelVisible: agentVisibleFromMode(mode),
-    openPagesExpanded:
-      typeof parsed.openPagesExpanded === 'boolean' ? parsed.openPagesExpanded : true,
     leftSessionsExpanded:
       typeof parsed.leftSessionsExpanded === 'boolean' ? parsed.leftSessionsExpanded : null,
     leftSessionsHeight: normalizePaneHeight(
@@ -512,7 +492,6 @@ export const useUIStore = create<UIState>((set) => ({
       agentListWidth: UI_DEFAULTS.agentListWidth,
       agentDrawerOpen: false,
     }),
-  setOpenPagesExpanded: (openPagesExpanded) => set({ openPagesExpanded }),
   setLeftSessionsExpanded: (leftSessionsExpanded) => set({ leftSessionsExpanded }),
   setLeftSessionsHeight: (height) =>
     set({
@@ -600,8 +579,6 @@ export const useUIStore = create<UIState>((set) => ({
       agentDrawerOpen: false,
       sessionActivityFilter: null,
     })),
-  setPinnedTools: (tools) =>
-    set({ pinnedTools: [...new Set(tools.filter((id) => PINNABLE_TOOLS.has(id)))] }),
   setWorkModeHidden: (panel, hidden) =>
     set((state) => {
       if (!HIDEABLE_WORK_MODES.has(panel)) return {}

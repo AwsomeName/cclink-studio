@@ -1,5 +1,4 @@
-import type { WorkspaceRef } from '@shared/workspace-ref'
-import type { Tab, WebAffairDraftState } from '../../types'
+import type { WebAffairDraftState } from '../../types'
 
 export const DEFAULT_WEB_AFFAIR_NODE_TITLES = [
   '确认办理要求',
@@ -23,26 +22,6 @@ export function createEmptyWebAffairDraft(): WebAffairDraftState {
     imageResearchSearchTerms:
       '奥森拍照\n奥海拍照\n奥森湿地拍照\n奥森栈道拍照\n仰山拍照\n奥森拍照姿势',
     imageResearchTargetCount: 30,
-  }
-}
-
-export function createWebAffairDraftTab(workspaceRef: WorkspaceRef): {
-  type: 'web-affair'
-  title: string
-  icon: string
-  workspaceRef: WorkspaceRef
-  webAffair: NonNullable<Tab['webAffair']>
-} {
-  return {
-    type: 'web-affair',
-    title: '新建事务',
-    icon: '📋',
-    workspaceRef,
-    webAffair: {
-      affairId: null,
-      draftKey: crypto.randomUUID(),
-      draft: createEmptyWebAffairDraft(),
-    },
   }
 }
 

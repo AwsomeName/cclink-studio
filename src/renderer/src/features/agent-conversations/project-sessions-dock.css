@@ -10,7 +10,7 @@
   background: var(--accent);
 }
 .project-sessions-dock {
-  margin-top: auto;
+  flex-shrink: 0;
   container-type: inline-size;
   display: flex;
   flex-direction: column;

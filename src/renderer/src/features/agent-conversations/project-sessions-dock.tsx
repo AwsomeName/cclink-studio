@@ -159,7 +159,7 @@ export function ProjectSessionsDock({
 
   return (
     <>
-      {expanded && (
+      {expanded && hasPanel && (
         <div
           className="dock-sash"
           role="separator"
@@ -173,18 +173,14 @@ export function ProjectSessionsDock({
             if (e.button !== 0 || !section.current || !section.current.parentElement) return
             e.preventDefault()
             const actual = section.current.offsetHeight
-            const upper = section.current.parentElement.querySelector(
-              hasPanel ? '.activity-panel' : '.open-pages',
-            )
+            const upper = section.current.parentElement.querySelector('.activity-panel')
             drag.current = {
               y: e.clientY,
-              height: hasPanel ? actual : Math.min(height, actual),
-              max: hasPanel
-                ? Math.min(
-                    section.current.parentElement.clientHeight * 0.7,
-                    actual + (upper?.clientHeight ?? 110) - 110,
-                  )
-                : section.current.parentElement.clientHeight - 123,
+              height: actual,
+              max: Math.min(
+                section.current.parentElement.clientHeight * 0.7,
+                actual + (upper?.clientHeight ?? 110) - 110,
+              ),
             }
             e.currentTarget.setPointerCapture(e.pointerId)
           }}
@@ -207,7 +203,7 @@ export function ProjectSessionsDock({
           onKeyDown={(e) => {
             if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown' && e.key !== 'Home') return
             e.preventDefault()
-            const actual = (hasPanel ? section.current?.offsetHeight : height) ?? height
+            const actual = section.current?.offsetHeight ?? height
             useUIStore
               .getState()
               .setLeftSessionsHeight(
@@ -224,10 +220,6 @@ export function ProjectSessionsDock({
         className={`project-sessions-dock ${expanded && !hasPanel ? 'fill' : ''}`}
         aria-label="项目会话"
         style={{
-          flexBasis:
-            expanded && !hasPanel
-              ? `min(${previewHeight ?? height}px, max(30px, calc(100% - 123px)))`
-              : undefined,
           height: expanded
             ? `clamp(${MIN_LEFT_SESSIONS_HEIGHT}px, ${previewHeight ?? height}px, 70%)`
             : 30,
