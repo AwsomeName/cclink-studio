@@ -20,7 +20,7 @@ export type ExternalToolProbe = (signal: AbortSignal) => Promise<ExternalToolPro
 
 export interface ExternalToolInstaller {
   /** The pinned build Studio may install for this tool, or null when only guidance is offered. */
-  release(toolId: ExternalToolId): UserAppRelease | null
+  release(toolId: ExternalToolId): UserAppRelease | null | Promise<UserAppRelease>
   install(
     release: UserAppRelease,
     signal: AbortSignal,
@@ -98,11 +98,12 @@ export class ExternalToolService {
       return this.startSystemInstall(id, this.options.systemInstall)
     }
     const installer = this.options.installer
-    const release = installer?.release(id)
+    if (this.isBusy(id)) return this.view(id)
+    const release = await installer?.release(id)
     if (!installer || !release) throw new Error('这个工具不支持一键安装，请打开官网手动安装')
     if (this.isBusy(id)) return this.view(id)
     if (!this.statuses.has(id)) await this.check(id)
-    if (this.statuses.get(id)?.state === 'ready') return this.view(id)
+    if (this.isBusy(id) || this.statuses.get(id)?.state === 'ready') return this.view(id)
     const controller = new AbortController()
     this.controllers.set(id, controller)
     // A paused download resumes from its kept bytes; show them until the installer reports.

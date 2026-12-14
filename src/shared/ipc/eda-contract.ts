@@ -1,7 +1,14 @@
 import { z } from 'zod'
 import { bindIpcParser, ipcArgs } from './contract'
 import { edaIpc } from './eda'
-import { libIdSchema, kicadEditRequestSchema, kicadReviewActionSchema } from './eda-schema'
+import {
+  autorouteOptions,
+  sheetContext,
+  hierarchyEditSchema,
+  libIdSchema,
+  kicadEditRequestSchema,
+  kicadReviewActionSchema,
+} from './eda-schema'
 import { fsPathSchema } from './fs-schema'
 
 const pathOnly = <Result>(definition: { channel: string; args?: [string]; result?: Result }) =>
@@ -32,6 +39,22 @@ const pathAndKnownRevision = <Result>(definition: {
   })
 
 export const edaIpcContracts = {
+  autorouteStart: bindIpcParser(edaIpc.autorouteStart, (args) => {
+    const [path, rev, opts] = z
+      .tuple([fsPathSchema, z.number().int().nonnegative(), autorouteOptions])
+      .parse(args)
+    return ipcArgs(path, rev, opts)
+  }),
+  autorouteStatus: pathOnly(edaIpc.autorouteStatus),
+  autorouteCancel: pathOnly(edaIpc.autorouteCancel),
+  schematicPages: bindIpcParser(edaIpc.schematicPages, (args) => {
+    if (!args.length || args.length > 2) throw new Error('schematicPages 需要路径和可选根图')
+    return ipcArgs(fsPathSchema.parse(args[0]), fsPathSchema.optional().parse(args[1]))
+  }),
+  editHierarchy: bindIpcParser(edaIpc.editHierarchy, (args) => {
+    if (args.length !== 1) throw new Error('editHierarchy 需要 1 个参数')
+    return ipcArgs(hierarchyEditSchema.parse(args[0]))
+  }),
   openDocument: pathOnly(edaIpc.openDocument),
   editDocument: bindIpcParser(edaIpc.editDocument, (args) => {
     if (args.length !== 1) throw new Error('IPC eda:editDocument 需要 1 个参数')
@@ -50,7 +73,10 @@ export const edaIpcContracts = {
     if (args.length !== 2) throw new Error('IPC eda:pollDocument 需要 2 个参数')
     return ipcArgs(fsPathSchema.parse(args[0]), z.number().int().min(0).parse(args[1]))
   }),
-  ercSchematic: pathOnly(edaIpc.ercSchematic),
+  ercSchematic: bindIpcParser(edaIpc.ercSchematic, (args) => {
+    if (args.length < 1 || args.length > 2) throw new Error('ERC 需要原理图路径和可选实例')
+    return ipcArgs(fsPathSchema.parse(args[0]), sheetContext.optional().parse(args[1]))
+  }),
   closeDocument: pathAndFlag(edaIpc.closeDocument),
   searchSymbols: bindIpcParser(edaIpc.searchSymbols, (args) => {
     if (args.length !== 2) throw new Error('IPC eda:searchSymbols 需要 2 个参数')

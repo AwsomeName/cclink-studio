@@ -7,10 +7,18 @@
  * (KiCad's rules), the segment under the cursor turns red when it breaks a clearance and says
  * which rule, and such segments and vias are refused unless "allow violations" is on.
  */
+import { usePairRouting } from './use-pair-routing'
 import { useCallback, useMemo, useState } from 'react'
 import type { KicadRequestOp } from '@shared/ipc/eda'
+import { PnsRouter, emptyCopper, posture, type RoutingMode } from '@shared/eda/kicad-pns'
+import type { CopperChanges } from '@shared/eda/kicad-pcb-edit'
 import type { KicadBoard } from '@shared/eda/kicad-pcb'
-import { ClearanceIndex, describeViolation, type Violation } from '@shared/eda/kicad-clearance'
+import {
+  ClearanceIndex,
+  describeViolation,
+  expandViaLayers,
+  type Violation,
+} from '@shared/eda/kicad-clearance'
 import {
   copperLayers,
   insidePad,
@@ -25,6 +33,7 @@ const GRID = 0.05
 const snapGrid = (value: number): number => Math.round(Math.round(value / GRID) * GRID * 1e4) / 1e4
 
 export interface RouteSettings {
+  mode: RoutingMode
   layer: string
   /** Used when `netclassWidth` is off (or there are no rules). */
   width: number
@@ -37,25 +46,14 @@ export interface RouteSettings {
 }
 
 interface Route {
+  source: KicadBoard
+  changes: CopperChanges
+  previous?: Route
   net: string
   width: number
   via: { size: number; drill: number }
   runs: Array<{ layer: string; points: Point[] }>
   vias: Array<{ at: Point; size: number; drill: number }>
-}
-
-/** 90° then 45°: the straight part first, like KiCad's default posture. */
-export function route45(from: Point, to: Point): Point[] {
-  const dx = to.x - from.x
-  const dy = to.y - from.y
-  const adx = Math.abs(dx)
-  const ady = Math.abs(dy)
-  if (adx < 1e-6 || ady < 1e-6 || Math.abs(adx - ady) < 1e-6) return [to]
-  const corner =
-    adx > ady
-      ? { x: snapGrid(from.x + Math.sign(dx) * (adx - ady)), y: from.y }
-      : { x: from.x, y: snapGrid(from.y + Math.sign(dy) * (ady - adx)) }
-  return [corner, to]
 }
 
 function segmentDistance(point: Point, a: Point, b: Point): number {
@@ -94,29 +92,32 @@ export function useBoardRouting({
     () => (active && board && rules ? new ClearanceIndex(board, rules) : null),
     [active, board, rules],
   )
-  const copper = useMemo(() => (board ? copperLayers(board) : []), [board])
 
-  /** Conflicts of new segments through `points` on `layer` (none without rules). */
-  const conflicts = useCallback(
-    (current: Route, layer: string, points: Point[]): Violation[] => {
-      if (!index) return []
-      const found: Violation[] = []
-      for (let at = 1; at < points.length; at += 1) {
-        found.push(
-          ...index.check({
-            type: 'track',
-            net: current.net,
-            layers: [layer],
-            a: points[at - 1],
-            b: points[at],
-            radius: current.width / 2,
-          }),
-        )
-      }
-      return found
-    },
-    [index],
+  const router = useMemo(
+    () => (board && rules && index ? new PnsRouter(board, rules, index) : null),
+    [board, rules, index],
   )
+  const pair = usePairRouting(board, rules, router, pads, settings.mode, edit, notify)
+  const [pairOnly, setPairOnly] = useState(false)
+  const plan = useCallback(
+    (current: Route, at: Point) => {
+      const run = current.runs.at(-1)!
+      const points = posture(run.points.at(-1)!, at)
+      const guards = current.runs
+        .filter((r) => r.points.length > 1)
+        .map((r) => ({ ...r, net: current.net, width: current.width }))
+      return (
+        router?.route(
+          { net: current.net, width: current.width, layer: run.layer, points },
+          settings.mode,
+          current.changes,
+          guards,
+        ) ?? { points, changes: current.changes, problems: [] }
+      )
+    },
+    [router, settings.mode],
+  )
+  const allowViolations = settings.mode === 'highlight' && settings.allowViolations
   /** Pad centres, track ends and vias: where a route snaps and can end. */
   const anchors = useMemo(() => {
     if (!board) return [] as Array<{ at: Point; net: string; layers: string[] }>
@@ -132,14 +133,22 @@ export function useBoardRouting({
     ]
   }, [board, pads])
 
+  const copper = useMemo(() => (board ? copperLayers(board) : []), [board])
   const snap = useCallback(
     (point: Point): { at: Point; anchor: (typeof anchors)[number] | null } => {
       const reach = 8 / Math.max(scale, 0.1)
       let best: (typeof anchors)[number] | null = null
       let distance = reach
+      const layer = route?.runs.at(-1)?.layer ?? settings.layer
       for (const anchor of anchors) {
         const d = Math.hypot(anchor.at.x - point.x, anchor.at.y - point.y)
-        if (d < distance) {
+        if (
+          d < distance ||
+          (best &&
+            Math.abs(d - distance) < 1e-7 &&
+            anchor.layers.includes(layer) &&
+            !best.layers.includes(layer))
+        ) {
           distance = d
           best = anchor
         }
@@ -148,18 +157,24 @@ export function useBoardRouting({
         ? { at: best.at, anchor: best }
         : { at: { x: snapGrid(point.x), y: snapGrid(point.y) }, anchor: null }
     },
-    [anchors, scale],
+    [anchors, scale, settings.layer, route],
   )
 
   /** The net of the copper under a point, if any. */
   const netAt = useCallback(
-    (point: Point): { net: string; layers: string[]; pad?: PlacedPad } | null => {
+    (point: Point, layer?: string): { net: string; layers: string[]; pad?: PlacedPad } | null => {
       if (!board) return null
-      const pad = pads.find((candidate) => candidate.pad.net && insidePad(candidate, point))
+      const pad = pads.find(
+        (candidate) =>
+          candidate.pad.net &&
+          (!layer || candidate.layers.includes(layer)) &&
+          insidePad(candidate, point),
+      )
       if (pad) return { net: pad.pad.net, layers: pad.layers, pad }
       const track = board.tracks.find(
         (candidate) =>
           candidate.net &&
+          (!layer || candidate.layer === layer) &&
           segmentDistance(point, candidate.start, candidate.end) <= candidate.width / 2,
       )
       if (track) return { net: track.net, layers: [track.layer] }
@@ -168,40 +183,76 @@ export function useBoardRouting({
           candidate.net &&
           Math.hypot(point.x - candidate.at.x, point.y - candidate.at.y) <= candidate.size / 2,
       )
-      return via ? { net: via.net, layers: ['*'] } : null
+      return via ? { net: via.net, layers: expandViaLayers(via.layers, copper) } : null
     },
-    [board, pads],
+    [board, pads, copper],
   )
 
   const finish = useCallback(
     async (current: Route | null) => {
-      setRoute(null)
       if (!current) return
+      if (current.source !== board) {
+        setRoute(null)
+        notify('电路板已变化，请重新开始布线')
+        return
+      }
+      for (const via of current.vias) {
+        if (
+          router?.checkVia(current.net, via.at, via.size, via.drill, current.changes).length &&
+          !allowViolations
+        ) {
+          notify('推挤后的铜线与已放置的过孔冲突，请撤回上一段')
+          return
+        }
+      }
+      setRoute(null)
       const runs = current.runs.filter((run) => run.points.length >= 2)
       if (!runs.length && !current.vias.length) return
       await edit([
+        ...(current.changes.tracks.length || current.changes.vias.length
+          ? [{ op: 'reshape_copper' as const, ...current.changes }]
+          : []),
         { op: 'add_route', net: current.net, width: current.width, runs, vias: current.vias },
       ])
     },
-    [edit],
+    [edit, router, board, notify, allowViolations],
   )
 
-  const start = useCallback(() => {
-    setActive(true)
-    setRoute(null)
-  }, [])
+  const start = useCallback(
+    (onlyPair = false) => {
+      setPairOnly(onlyPair)
+      pair.stop()
+      setActive(true)
+      setRoute(null)
+    },
+    [pair],
+  )
   const stop = useCallback(() => {
+    pair.stop()
     setActive(false)
     void finish(route)
-  }, [finish, route])
+  }, [finish, route, pair])
 
   /** Returns true when the click was used. */
   const onPointerDown = useCallback(
     (raw: Point, double: boolean): boolean => {
       if (!active) return false
+      if (!board || !router) {
+        notify('正在读取电路板设计规则，请稍候')
+        return true
+      }
+      if (route && route.source !== board) {
+        setRoute(null)
+        notify('电路板已变化，请重新开始布线')
+        return true
+      }
+      if (pair.active) return pair.click(raw, double)
       const { at, anchor } = snap(raw)
       if (!route) {
-        const under = netAt(at) ?? (anchor ? { net: anchor.net, layers: anchor.layers } : null)
+        const under =
+          netAt(at, settings.layer) ??
+          netAt(at) ??
+          (anchor ? { net: anchor.net, layers: anchor.layers } : null)
         if (!under?.net) {
           notify('从焊盘、走线或过孔开始布线（走线会沿用它的网络）')
           return true
@@ -220,34 +271,50 @@ export function useBoardRouting({
             via: { size: netclass.viaDiameter, drill: netclass.viaDrill },
           }
         }
-        const anchorLayers = anchor && !anchor.layers.includes('*') ? anchor.layers : []
         const layer =
-          padLayers.length === 1
-            ? padLayers[0]
-            : !under.pad && anchorLayers.length === 1
-              ? anchorLayers[0]
-              : settings.layer
-        setRoute({ net: under.net, ...sizes(layer), runs: [{ layer, points: [at] }], vias: [] })
+          under.layers.includes(settings.layer) || under.layers.includes('*')
+            ? settings.layer
+            : (padLayers[0] ?? under.layers[0] ?? settings.layer)
+        if (under.pad && pair.begin(under.pad, layer)) return true
+        if (pairOnly) {
+          notify('请选择差分对焊盘')
+          return true
+        }
+        setRoute({
+          source: board,
+          changes: emptyCopper(),
+          net: under.net,
+          ...sizes(layer),
+          runs: [{ layer, points: [at] }],
+          vias: [],
+        })
         return true
       }
       const run = route.runs[route.runs.length - 1]
-      const last = run.points[run.points.length - 1]
       // Copper the current layer reaches at this point.
       const reaches = (layers: string[]): boolean =>
         layers.includes('*') || layers.includes(run.layer)
-      const there = netAt(at)
-      if (there && there.net !== route.net && reaches(there.layers) && !settings.allowViolations) {
+      const there = netAt(at, run.layer)
+      if (
+        there &&
+        there.net !== route.net &&
+        reaches(there.layers) &&
+        settings.mode !== 'shove' &&
+        !allowViolations
+      ) {
         notify(`这里是网络 ${there.net} 的铜皮，不能接到 ${route.net}`)
         return true
       }
-      const added = route45(last, at)
-      const problems = conflicts(route, run.layer, [last, ...added])
-      if (problems.length && !settings.allowViolations) {
+      const { points, problems, changes } = plan(route, at)
+      const added = points.slice(1)
+      if (problems.length && !allowViolations) {
         notify(`不能放下这一段：${describeViolation(problems[0])}`)
         return true
       }
       const next: Route = {
         ...route,
+        changes,
+        previous: route,
         runs: [...route.runs.slice(0, -1), { ...run, points: [...run.points, ...added] }],
       }
       // Ends on copper of the same net that the current layer reaches.
@@ -258,19 +325,36 @@ export function useBoardRouting({
       else setRoute(next)
       return true
     },
-    [active, conflicts, finish, netAt, notify, route, rules, settings, snap],
+    [
+      active,
+      allowViolations,
+      board,
+      plan,
+      router,
+      finish,
+      netAt,
+      notify,
+      route,
+      rules,
+      settings,
+      pair,
+      pairOnly,
+      snap,
+    ],
   )
 
   const onPointerMove = useCallback(
     (raw: Point) => {
-      if (active) setCursor(snap(raw).at)
+      if (pair.active) pair.move(raw)
+      else if (active) setCursor(snap(raw).at)
     },
-    [active, snap],
+    [active, snap, pair],
   )
 
   const onKey = useCallback(
     (key: string): boolean => {
       if (!active) return false
+      if (pair.key(key)) return true
       if (key === 'Escape') {
         if (route) void finish(route)
         else setActive(false)
@@ -281,36 +365,22 @@ export function useBoardRouting({
         return true
       }
       if (key === 'Backspace' && route) {
-        const run = route.runs[route.runs.length - 1]
-        if (run.points.length > 1) {
-          setRoute({
-            ...route,
-            runs: [...route.runs.slice(0, -1), { ...run, points: run.points.slice(0, -1) }],
-          })
-        } else setRoute(null)
+        setRoute(route.previous ?? null)
         return true
       }
       if ((key === 'v' || key === 'V') && route) {
         const run = route.runs[route.runs.length - 1]
         const last = run.points[run.points.length - 1]
         const layer = run.layer === 'F.Cu' ? 'B.Cu' : 'F.Cu'
-        const problems = index
-          ? index.check({
-              type: 'via',
-              net: route.net,
-              layers: copper,
-              a: last,
-              b: last,
-              radius: route.via.size / 2,
-              drill: route.via.drill / 2,
-            })
-          : []
-        if (problems.length && !settings.allowViolations) {
+        const problems =
+          router?.checkVia(route.net, last, route.via.size, route.via.drill, route.changes) ?? []
+        if (problems.length && !allowViolations) {
           notify(`不能在这里打过孔：${describeViolation(problems[0])}`)
           return true
         }
         setRoute({
           ...route,
+          previous: route,
           vias: [...route.vias, { at: last, ...route.via }],
           runs: [...route.runs, { layer, points: [last] }],
         })
@@ -318,26 +388,42 @@ export function useBoardRouting({
       }
       return false
     },
-    [active, copper, finish, index, notify, route, settings.allowViolations],
+    [active, allowViolations, finish, router, notify, route, pair],
   )
 
   /** Conflicts of the segment(s) to the cursor, shown while moving. */
-  const pending = useMemo((): Violation[] => {
-    if (!route || !cursor) return []
-    const run = route.runs[route.runs.length - 1]
-    const last = run.points[run.points.length - 1]
-    return conflicts(route, run.layer, [last, ...route45(last, cursor)])
-  }, [conflicts, cursor, route])
-
+  const preview = useMemo(
+    () => (route && cursor ? plan(route, cursor) : null),
+    [plan, route, cursor],
+  )
+  const pending: Violation[] = preview?.problems ?? []
+  const changes = preview?.changes ?? route?.changes
   const line = Math.max(0.05, 1.5 / Math.max(scale, 0.1))
   const overlay = active ? (
     <g pointerEvents="none">
+      {changes?.tracks.map((t) => (
+        <polyline
+          data-testid="route-shoved-track"
+          key={t.uuid}
+          points={t.points.map((p) => p.x + ',' + p.y).join(' ')}
+          fill="none"
+          stroke="#f2be4a"
+          strokeWidth={board?.tracks.find((o) => o.uuid === t.uuid)?.width ?? 0.25}
+        />
+      ))}
+      {changes?.vias.map((v) => (
+        <circle
+          data-testid="route-shoved-via"
+          key={v.uuid}
+          cx={v.at.x}
+          cy={v.at.y}
+          r={(board?.vias.find((o) => o.uuid === v.uuid)?.size ?? 0.6) / 2}
+          fill="#f2be4a"
+        />
+      ))}
       {route?.runs.map((run, index) => {
         const isLast = index === route.runs.length - 1
-        const points =
-          isLast && cursor
-            ? [...run.points, ...route45(run.points[run.points.length - 1], cursor)]
-            : run.points
+        const points = isLast && preview ? [...run.points, ...preview.points.slice(1)] : run.points
         return (
           <polyline
             key={index}
@@ -387,7 +473,7 @@ export function useBoardRouting({
     ? null
     : route
       ? pending.length
-        ? `冲突：${describeViolation(pending[0])}${settings.allowViolations ? '（已允许违规）' : ' · 换个位置再点'}`
+        ? `冲突：${describeViolation(pending[0])}${allowViolations ? '（已允许违规）' : ' · 保持最后合规位置，请换个位置'}`
         : `布线 ${route.net} · ${currentLayer} · 线宽 ${route.width} mm · 点击拐点（45°），点到同网络的焊盘/走线结束 · V 打过孔换层 · Backspace 退回 · Esc 结束`
       : `布线 · ${settings.layer} · 点焊盘、走线或过孔开始 · Esc 退出`
 
@@ -398,9 +484,9 @@ export function useBoardRouting({
     onPointerDown,
     onPointerMove,
     onKey,
-    overlay,
-    hint,
-    routing: route !== null,
+    overlay: pair.active ? pair.overlay : overlay,
+    hint: pair.hint ?? hint,
+    routing: route !== null || pair.active,
     /** Conflicts of the segment to the cursor (for tests and the status line). */
     conflicts: pending,
   }

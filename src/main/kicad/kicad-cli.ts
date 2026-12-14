@@ -197,6 +197,11 @@ function stamp(date: Date): string {
  * files, because `kicad-cli` writes a `.kicad_prl` beside whatever it opens; the user's folder
  * only ever receives the finished export folder.
  */
+export interface ReadOnlySheetOverlay {
+  sheet: string
+  files: Array<{ file: string; text: string }>
+}
+
 export class KicadCli {
   private readonly findClis: () => Promise<string[]>
   private readonly run: KicadRun
@@ -593,7 +598,11 @@ export class KicadCli {
     })
   }
 
-  async ercSchematic(sourcePath: string, text: string): Promise<KicadErcResult> {
+  async ercSchematic(
+    sourcePath: string,
+    text: string,
+    overlay?: ReadOnlySheetOverlay,
+  ): Promise<KicadErcResult> {
     const resolved = await this.resolve()
     if (!resolved) return { status: 'missing' }
     if (resolved.problem !== null)
@@ -601,6 +610,17 @@ export class KicadCli {
     const { path: cli, version } = resolved
     return this.withStage(sourcePath, async (staged, work) => {
       await writeFile(staged, text, 'utf8')
+      for (const entry of overlay?.files ?? []) {
+        if (
+          !entry.file.endsWith('.kicad_sch') ||
+          entry.file.startsWith('/') ||
+          entry.file.split(/[\\/]/).includes('..')
+        )
+          throw new Error('子图副本路径无效')
+        const target = join(dirname(staged), entry.file)
+        await mkdir(dirname(target), { recursive: true })
+        await writeFile(target, entry.text, 'utf8')
+      }
       const report = join(work, 'erc.json')
       try {
         await this.run(cli, [
@@ -622,10 +642,12 @@ export class KicadCli {
       // Messages name files in the temporary copy; show the user's project folder instead.
       const stagedDir = dirname(staged)
       const realDir = dirname(sourcePath)
-      const violations = parseErcReport(await readFile(report, 'utf8')).map((violation) => ({
-        ...violation,
-        description: violation.description.split(stagedDir).join(realDir),
-      }))
+      const violations = parseErcReport(await readFile(report, 'utf8'), overlay?.sheet).map(
+        (violation) => ({
+          ...violation,
+          description: violation.description.split(stagedDir).join(realDir),
+        }),
+      )
       return { status: 'ok', version, violations }
     })
   }
@@ -738,7 +760,7 @@ function kicadMessage(error: unknown): string {
 }
 
 /** ERC violations on the root sheet (the file that was checked), positions in mm. */
-export function parseErcReport(json: string): ErcViolation[] {
+export function parseErcReport(json: string, sheetPath?: string): ErcViolation[] {
   const report = JSON.parse(json) as {
     sheets?: Array<{
       path?: string
@@ -750,7 +772,10 @@ export function parseErcReport(json: string): ErcViolation[] {
       }>
     }>
   }
-  const root = report.sheets?.find((sheet) => sheet.path === '/') ?? report.sheets?.[0]
+  const root = sheetPath
+    ? report.sheets?.find((sheet) => (sheet.path?.replace(/\/$/, '') || '/') === sheetPath)
+    : (report.sheets?.find((sheet) => sheet.path === '/') ?? report.sheets?.[0])
+  if (sheetPath && !root) throw new Error('KiCad ERC 报告缺少子图 ' + sheetPath)
   return (root?.violations ?? []).slice(0, 2000).map((violation) => ({
     type: String(violation.type ?? ''),
     severity: violation.severity === 'error' ? 'error' : 'warning',

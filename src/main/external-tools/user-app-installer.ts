@@ -1,3 +1,4 @@
+import { verifyFreeroutingApp } from './freerouting-component'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
@@ -522,7 +523,11 @@ export class UserAppInstaller {
 
   private async verify(installed: string, release: UserAppRelease): Promise<void> {
     const { layout } = release
-    if (layout.kind === 'dmg-app') return this.verifyApp(installed, release.teamId)
+    if (layout.kind === 'dmg-app') {
+      await this.verifyApp(installed, release.teamId)
+      if (release.toolId === 'freerouting') await verifyFreeroutingApp(installed)
+      return
+    }
     if (layout.kind === 'dmg-folder') {
       for (const app of layout.apps) await this.verifyApp(join(installed, app), release.teamId)
       // Shortcuts beside the apps (KiCad's editors link into KiCad.app) must stay inside the
