@@ -3,6 +3,7 @@ import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { chromium } from 'playwright-core'
+import { sidebarEntry } from './sidebar-entry-lib.mjs'
 import { createSmokeRuntime } from './smoke-runtime.mjs'
 
 const { logFile, rendererOrigin, runDir, runRestart } = createSmokeRuntime(import.meta.url)
@@ -1705,10 +1706,8 @@ async function main() {
     }
 
     await showProjectNavigation(page)
-    await page
-      .getByRole('group', { name: '工作模式', exact: true })
-      .getByRole('button', { name: '硬件生产', exact: true })
-      .click()
+    const hardwareEntry = await sidebarEntry(page, '硬件生产')
+    await hardwareEntry.click()
     const production = page.locator('[data-context-target="production"]').first()
     await production.waitFor({ timeout: 15_000 })
     await verifyMouseAndKeyboardMenu(production, 'production.scan', 'production.copy-status')
