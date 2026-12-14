@@ -44,6 +44,8 @@ import type {
 } from '../../shared/ipc/fs'
 
 const MANIFEST_FILE_NAME = 'manifest.json'
+/** Inside `.assets`: originals that were migrated, kept because saving never deletes images. */
+const RETIRED_ASSET_DIRECTORY = '.cclink-migrated'
 const MANIFEST_FORMAT = 'cclink-markdown-resources'
 
 interface MarkdownAssetManifest {
@@ -137,18 +139,24 @@ export class MarkdownDocumentService {
   }
 
   /**
-   * Remove the migrated originals. Other programs can add or change files in the legacy directory
-   * while the document is being saved, so anything without an identical migrated copy stays there
-   * and the next save migrates it.
+   * Put the migrated originals away, without deleting any: another program may still be writing to
+   * one. Files without an identical migrated copy stay, and the next save migrates them. The
+   * document is already on disk here, so a failure is logged instead of reported as a failed save,
+   * which would make the user repeat it.
    */
   async finalizeSave(
     prepared: PreparedMarkdownSave,
     migratedAssetDir = prepared.assetDir,
   ): Promise<void> {
     const { legacyAssetDir, legacyMigration } = prepared
-    if (!legacyMigration || !(await isDirectory(legacyAssetDir))) return
-    await removeMigratedLegacyAssets(legacyAssetDir, migratedAssetDir, legacyMigration)
-    await removeDirectoryIfEmpty(dirname(legacyAssetDir))
+    if (!legacyMigration) return
+    try {
+      await retireMigratedLegacyAssets(legacyAssetDir, migratedAssetDir, legacyMigration)
+    } catch (error) {
+      console.warn('[MarkdownDocument] 旧资源未能整理，原文件保留', {
+        code: (error as NodeJS.ErrnoException).code,
+      })
+    }
   }
 
   async inspect(documentPath: string): Promise<FsMarkdownDocumentInspection> {
@@ -653,62 +661,39 @@ async function mergeLegacyAssets(source: string, target: string): Promise<Legacy
   return { rewrites, hashes }
 }
 
-async function removeMigratedLegacyAssets(
+async function retireMigratedLegacyAssets(
   legacyAssetDir: string,
   migratedAssetDir: string,
   { rewrites, hashes }: LegacyAssetMigration,
 ): Promise<void> {
-  const staged = new Set<string>()
-  const visit = async (directory: string): Promise<void> => {
-    const entries = await readdir(directory, { withFileTypes: true }).catch(
-      (error: NodeJS.ErrnoException) => {
-        // Another program removed it; the document itself is already saved.
-        if (error.code === 'ENOENT') return []
-        throw error
-      },
-    )
-    for (const entry of entries) {
-      const absolutePath = join(directory, entry.name)
-      if (staged.has(absolutePath)) continue
-      if (entry.isDirectory()) {
-        await visit(absolutePath)
-        continue
-      }
-      const relativePath = normalizeRelativePath(relative(legacyAssetDir, absolutePath))
-      const hash = hashes.get(relativePath)
-      if (!entry.isFile() || hash === undefined) continue
-      const migratedPath = rewrites.get(relativePath)
-      if (
-        migratedPath !== undefined &&
-        (await sha256IfExists(join(migratedAssetDir, migratedPath))) !== hash
-      ) {
-        continue
-      }
-      if ((await sha256IfExists(absolutePath)) !== hash) continue
-      // Atomically move the file aside before hashing it: hashing in place and unlinking by path
-      // would delete a replacement written between the two steps.
-      let tempPath = join(directory, `${randomUUID()}-${entry.name}`)
-      while (await pathExists(tempPath)) {
-        tempPath = join(directory, `${randomUUID()}-${entry.name}`)
-      }
-      staged.add(tempPath)
-      try {
-        await rename(absolutePath, tempPath)
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue
-        throw error
-      }
-      const movedHash = await sha256IfExists(tempPath)
-      if (movedHash === null) continue
-      if (movedHash === hash || (await publishNewFile(tempPath, absolutePath))) {
-        await unlink(tempPath).catch((error: NodeJS.ErrnoException) => {
-          if (error.code !== 'ENOENT') throw error
-        })
+  const retiredDir = join(
+    dirname(legacyAssetDir),
+    RETIRED_ASSET_DIRECTORY,
+    `${basename(legacyAssetDir)}-${randomUUID()}`,
+  )
+  for (const [relativePath, hash] of hashes) {
+    const absolutePath = join(legacyAssetDir, relativePath)
+    const migratedPath = rewrites.get(relativePath)
+    if (
+      migratedPath !== undefined &&
+      (await sha256IfExists(join(migratedAssetDir, migratedPath))) !== hash
+    ) {
+      continue
+    }
+    if ((await sha256IfExists(absolutePath)) !== hash) continue
+    const retiredPath = join(retiredDir, relativePath)
+    await mkdir(dirname(retiredPath), { recursive: true })
+    await rename(absolutePath, retiredPath)
+    // Replaced between the check and the move: put the new version back for the next save.
+    if ((await sha256IfExists(retiredPath)) !== hash) {
+      const directory = dirname(absolutePath)
+      if (!(await publishNewFile(retiredPath, absolutePath))) {
+        const fileName = await uniqueFileName(directory, basename(absolutePath))
+        await publishNewFile(retiredPath, join(directory, fileName))
       }
     }
-    await removeDirectoryIfEmpty(directory)
   }
-  await visit(legacyAssetDir)
+  await removeEmptyDirectories(legacyAssetDir)
 }
 
 /** Publish `tempPath` as `diskPath` without ever replacing a file; false when one is there. */
@@ -729,7 +714,10 @@ export async function publishNewFile(tempPath: string, diskPath: string): Promis
 }
 
 /** rmdir refuses a non-empty directory, so a file that arrives meanwhile is never removed. */
-async function removeDirectoryIfEmpty(directory: string): Promise<void> {
+async function removeEmptyDirectories(directory: string): Promise<void> {
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    if (entry.isDirectory()) await removeEmptyDirectories(join(directory, entry.name))
+  }
   await rmdir(directory).catch((error: NodeJS.ErrnoException) => {
     if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes(error.code ?? '')) throw error
   })

@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, writeFileSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, open, readdir, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -86,6 +86,21 @@ describe('legacy Markdown asset cleanup', () => {
   const save = (content = source) =>
     service.saveTextDocument({ filePath: documentPath, content, force: true })
 
+  /** The migrated originals saving put away, by file name. */
+  async function retired(): Promise<Record<string, string>> {
+    const directory = join(root, '.assets', '.cclink-migrated')
+    const entries = await readdir(directory, { recursive: true, withFileTypes: true })
+    const files = entries.filter((entry) => entry.isFile())
+    return Object.fromEntries(
+      await Promise.all(
+        files.map(async (entry) => [
+          entry.name,
+          await readFile(join(entry.parentPath, entry.name), 'utf8'),
+        ]),
+      ),
+    )
+  }
+
   it('keeps files added or changed after the copy and migrates them on the next save', async () => {
     afterMigration(async () => {
       await writeFile(join(legacyDir, 'late.png'), 'late')
@@ -104,7 +119,7 @@ describe('legacy Markdown asset cleanup', () => {
     await save(first.snapshot.content)
     expect(await readFile(join(assetDir, 'late.png'), 'utf8')).toBe('late')
     expect(await readFile(join(assetDir, 'sub', 'b-1.png'), 'utf8')).toBe('b2')
-    expect(existsSync(join(root, '.assets'))).toBe(false)
+    expect(existsSync(legacyDir)).toBe(false)
   })
 
   it('keeps the original when its migrated copy is gone or no longer matches', async () => {
@@ -195,29 +210,57 @@ describe('legacy Markdown asset cleanup', () => {
       expect(first.status).toBe('saved')
       expect(await readFile(target, 'utf8')).toBe('a3')
       const remaining = await readdir(legacyDir)
-      const staged = remaining.find((name) => name !== 'a.png')
-      expect(remaining).toHaveLength(2)
-      expect(staged).toMatch(/^[0-9a-f-]+-a\.png$/)
-      expect(await readFile(join(legacyDir, staged!), 'utf8')).toBe('a2')
+      expect(remaining.sort()).toEqual(['a-1.png', 'a.png'])
+      expect(await readFile(join(legacyDir, 'a-1.png'), 'utf8')).toBe('a2')
       expect(await readFile(join(assetDir, 'a.png'), 'utf8')).toBe('a1')
 
       disk.beforeRename = undefined
       disk.beforeLink = undefined
       if (first.status !== 'saved') throw new Error('unreachable')
       await save(first.snapshot.content)
-      expect(await readFile(join(assetDir, staged!), 'utf8')).toBe('a2')
-      expect(await readFile(join(assetDir, 'a-1.png'), 'utf8')).toBe('a3')
-      expect(existsSync(join(root, '.assets'))).toBe(false)
+      const migrated = (await readdir(assetDir)).filter((name) => name.startsWith('a'))
+      const contents = migrated.map((name) => readFile(join(assetDir, name), 'utf8'))
+      expect((await Promise.all(contents)).sort()).toEqual(['a1', 'a2', 'a3'])
+      expect(existsSync(legacyDir)).toBe(false)
     },
   )
 
-  it('empties and removes the legacy directory after a clean migration', async () => {
+  it('keeps what a program writes to an image it had open while the image was put away', async () => {
+    const handle = await open(join(legacyDir, 'a.png'), 'r+')
+    await save()
+    await handle.write('a2', 0)
+    await handle.close()
+    expect(existsSync(legacyDir)).toBe(false)
+    expect((await retired())['a.png']).toBe('a2')
+  })
+
+  it('migrates an image whose name is almost as long as the disk allows', async () => {
+    const name = `${'n'.repeat(250)}.png`
+    await writeFile(join(legacyDir, name), 'long')
+    expect((await save()).status).toBe('saved')
+    expect(await readFile(join(assetDir, name), 'utf8')).toBe('long')
+    expect(existsSync(legacyDir)).toBe(false)
+  })
+
+  it('reports the save as done when the originals cannot be put away', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    disk.beforeRename = (from) => {
+      if (from.startsWith(legacyDir)) throw Object.assign(new Error('EPERM'), { code: 'EPERM' })
+    }
+    const result = await save()
+    expect(result.status).toBe('saved')
+    expect(await readFile(documentPath, 'utf8')).toContain('notes.assets/a.png')
+    expect(await readFile(join(legacyDir, 'a.png'), 'utf8')).toBe('a1')
+    expect(warn).toHaveBeenCalledOnce()
+  })
+
+  it('puts the originals away instead of deleting them after a clean migration', async () => {
     const result = await save()
     expect(result.status).toBe('saved')
     expect(await readFile(join(assetDir, 'a.png'), 'utf8')).toBe('a1')
     expect(await readFile(join(assetDir, 'sub', 'b.png'), 'utf8')).toBe('b1')
     expect(existsSync(legacyDir)).toBe(false)
-    expect(existsSync(join(root, '.assets'))).toBe(false)
+    expect(await retired()).toEqual({ 'a.png': 'a1', 'b.png': 'b1' })
   })
 })
 
