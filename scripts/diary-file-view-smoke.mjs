@@ -68,21 +68,21 @@ try {
     .first()
     .click()
   // The project strip names 我的空间, so the navigation has no second 我的空间 heading.
-  // Opening 文件 folds the navigation away; 收起文件 brings it back (file-view.md).
-  await page.locator('.diary-inline-files').waitFor()
-  const inline = page.locator('.diary-inline-files')
+  // The navigation and tree share the column.
+  await page.locator('.activity-panel').waitFor()
+  const inline = page.locator('.activity-panel')
   assert.equal(await inline.getByRole('button', { name: '今天', exact: true }).count(), 0)
   assert.equal(await page.getByText('项目导航').count(), 0)
-  await inline.getByRole('button', { name: '收起文件' }).click()
+  await inline.getByRole('button', { name: '关闭面板' }).click()
   const nav = page.locator('.workspace-sidebar-shell .activity-bar')
   await nav.getByRole('button', { name: '今天', exact: true }).waitFor()
-  assert.equal(await page.locator('.diary-inline-files').count(), 0)
+  assert.equal(await page.locator('.activity-panel').count(), 0)
   assert(
-    !(await nav.locator('.activity-bar-group-label').allTextContents()).includes('我的空间'),
+    (await nav.getByText('我的空间', { exact: true }).count()) === 0,
     'duplicate 我的空间 heading',
   )
   await nav.getByRole('button', { name: '文件' }).first().click()
-  await page.locator('.diary-inline-files').waitFor()
+  await page.locator('.activity-panel').waitFor()
   await page.locator('.file-tree-item.selected').filter({ hasText: todayName }).waitFor()
   await page
     .locator('.file-tree-item')

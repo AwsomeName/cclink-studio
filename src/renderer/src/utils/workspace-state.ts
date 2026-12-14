@@ -8,10 +8,20 @@ import { workspaceRefKey } from '../../../shared/workspace-ref'
 import { create } from 'zustand'
 import { RENDERER_WORK_SECTION_SERIALIZE_PREFIX } from '@shared/runtime-lag'
 import { recordRendererWork } from '../features/diagnostics/renderer-work-stats'
+import {
+  buildConversationSaveBatches,
+  type ConversationSaveBatchLimits,
+} from '../features/agent-conversations/conversation-save-batches'
+import type { AgentConversationWorkspaceSnapshot } from '../features/agent-conversations/conversation-workspace-state'
 
 let activeWorkspaceKey: string | null = null
 let activeOwnerKey: string | null = null
 let restoreDepth = 0
+let conversationBatchLimitsOverride: ConversationSaveBatchLimits | undefined
+
+export function setConversationSaveBatchLimitsForTests(limits?: ConversationSaveBatchLimits): void {
+  conversationBatchLimitsOverride = limits
+}
 
 interface SectionWriteRequest {
   workspaceKey: string | null
@@ -40,8 +50,9 @@ interface SectionPersistenceStatus {
 
 /** Projection of acknowledged writes; document content remains in EditorStore/WorkspaceState. */
 export const useWorkspacePersistenceStore = create<{
+  ownerKey: string | null
   sections: Record<string, SectionPersistenceStatus>
-}>(() => ({ sections: {} }))
+}>(() => ({ ownerKey: null, sections: {} }))
 
 export function workspaceSectionPersistenceKey(
   section: string,
@@ -61,9 +72,52 @@ export class WorkspaceStatePersistenceError extends Error {
   constructor(
     readonly code: WorkspaceStatePersistenceFailureCode,
     message: string,
+    readonly failedConversationIds: string[] = [],
   ) {
     super(message)
     this.name = 'WorkspaceStatePersistenceError'
+  }
+}
+
+interface ConversationMapPayload {
+  conversations: Record<string, unknown>
+  conversationOrder?: unknown
+  [key: string]: unknown
+}
+
+function hasConversationMap(value: unknown): value is ConversationMapPayload {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const candidate = value as { conversations?: unknown }
+  return (
+    Boolean(candidate.conversations) &&
+    typeof candidate.conversations === 'object' &&
+    !Array.isArray(candidate.conversations)
+  )
+}
+
+function isBatchableConversationSnapshot(
+  value: unknown,
+): value is AgentConversationWorkspaceSnapshot {
+  return hasConversationMap(value) && Array.isArray(value.conversationOrder)
+}
+
+function mergeQueuedConversationValues(previous: unknown, next: unknown): unknown {
+  if (!hasConversationMap(previous) || !hasConversationMap(next)) return next
+  const rawOrder = Array.isArray(next.conversationOrder) ? next.conversationOrder : null
+  const allowedIds = rawOrder
+    ? new Set(rawOrder.filter((item): item is string => typeof item === 'string'))
+    : null
+  const mergedConversations: Record<string, unknown> = {}
+  for (const [id, conv] of Object.entries(previous.conversations)) {
+    if (!allowedIds || allowedIds.has(id)) mergedConversations[id] = conv
+  }
+  for (const [id, conv] of Object.entries(next.conversations)) {
+    if (!allowedIds || allowedIds.has(id)) mergedConversations[id] = conv
+  }
+  return {
+    ...previous,
+    ...next,
+    conversations: mergedConversations,
   }
 }
 
@@ -82,7 +136,11 @@ function normalizeWorkspaceStateValue(value: unknown, section: string): unknown 
 
 /** 设置后续 WorkspaceState 镜像写入的默认身份 key。 */
 export function setWorkspaceStateOwnerKey(ownerKey: string | null | undefined): void {
-  activeOwnerKey = ownerKey || null
+  const next = ownerKey || null
+  activeOwnerKey = next
+  if (useWorkspacePersistenceStore.getState().ownerKey !== next) {
+    useWorkspacePersistenceStore.setState({ ownerKey: next })
+  }
 }
 
 export function getWorkspaceStateOwnerKey(): string | null {
@@ -174,7 +232,10 @@ export function persistWorkspaceSectionNow(
       ) {
         // 普通快照仍只保留最新值；显式删除/清空是不可合并的边界，必须单独确认。
         // 否则自动保存会吞掉用户授权，主进程历史保护又会把已删除内容补回来。
-        latest.value = value
+        latest.value =
+          section === 'agentConversations'
+            ? mergeQueuedConversationValues(latest.value, value)
+            : value
         latest.options = options
         latest.waiters.push({ resolve, reject })
         return
@@ -196,32 +257,151 @@ export function persistWorkspaceSectionNow(
   }
 }
 
+async function executeAgentConversationBatches(request: SectionWriteRequest): Promise<void> {
+  if (!isBatchableConversationSnapshot(request.value)) {
+    const normalizedValue = normalizeWorkspaceStateValue(request.value, request.section)
+    const result = request.options
+      ? await window.cclinkStudio.workspaceState.setSection(
+          request.workspaceKey,
+          request.section,
+          normalizedValue,
+          request.ownerKey,
+          request.options,
+        )
+      : await window.cclinkStudio.workspaceState.setSection(
+          request.workspaceKey,
+          request.section,
+          normalizedValue,
+          request.ownerKey,
+        )
+    if (!result.success) {
+      throw new WorkspaceStatePersistenceError(
+        result.errorCode ?? 'workspace_flush_failed',
+        result.error || `保存 ${request.section} 失败`,
+      )
+    }
+    return
+  }
+
+  const batches = buildConversationSaveBatches(request.value, conversationBatchLimitsOverride)
+  const mutation = request.options?.conversationHistoryMutation
+  let mutationBatchIndex = -1
+  if (mutation) {
+    if (mutation.type === 'delete-conversation') {
+      mutationBatchIndex = 0
+    } else {
+      const found = batches.findIndex((batch) =>
+        Object.prototype.hasOwnProperty.call(batch.conversations, mutation.conversationId),
+      )
+      mutationBatchIndex = found >= 0 ? found : 0
+    }
+  }
+
+  const failedConversationIds = new Set<string>()
+  let firstErrorMessage: string | null = null
+  let failureCode: WorkspaceStatePersistenceFailureCode = 'workspace_flush_failed'
+
+  for (let index = 0; index < batches.length; index += 1) {
+    const batch = batches[index]!
+    const includeClearActive =
+      index === 0 && request.options?.clearActiveConversationId !== undefined
+    const includeMutation = index === mutationBatchIndex && mutation !== undefined
+    const batchOptions: WorkspaceStateSetSectionOptions | undefined =
+      includeClearActive || includeMutation
+        ? {
+            ...(includeClearActive
+              ? { clearActiveConversationId: request.options!.clearActiveConversationId }
+              : {}),
+            ...(includeMutation ? { conversationHistoryMutation: mutation } : {}),
+          }
+        : undefined
+
+    try {
+      const normalizedBatch = normalizeWorkspaceStateValue(batch, request.section)
+      const result = batchOptions
+        ? await window.cclinkStudio.workspaceState.setSection(
+            request.workspaceKey,
+            request.section,
+            normalizedBatch,
+            request.ownerKey,
+            batchOptions,
+          )
+        : await window.cclinkStudio.workspaceState.setSection(
+            request.workspaceKey,
+            request.section,
+            normalizedBatch,
+            request.ownerKey,
+          )
+      if (!result.success) {
+        throw new WorkspaceStatePersistenceError(
+          result.errorCode ?? 'workspace_flush_failed',
+          result.error || `保存 ${request.section} 失败`,
+        )
+      }
+    } catch (batchError) {
+      if (
+        batchError instanceof WorkspaceStatePersistenceError &&
+        batchError.code === 'agent_conversations_too_large'
+      ) {
+        failureCode = 'agent_conversations_too_large'
+      }
+      if (firstErrorMessage === null) {
+        firstErrorMessage =
+          batchError instanceof Error ? batchError.message : `保存 ${request.section} 失败`
+      }
+      for (const id of Object.keys(batch.conversations)) {
+        failedConversationIds.add(id)
+      }
+      if (includeMutation) {
+        for (let rest = index + 1; rest < batches.length; rest += 1) {
+          for (const id of Object.keys(batches[rest]!.conversations)) {
+            failedConversationIds.add(id)
+          }
+        }
+        break
+      }
+    }
+  }
+
+  if (firstErrorMessage !== null) {
+    throw new WorkspaceStatePersistenceError(
+      failureCode,
+      firstErrorMessage,
+      Array.from(failedConversationIds),
+    )
+  }
+}
+
 async function drainSectionWriteQueue(queueKey: string, queue: SectionWriteQueue): Promise<void> {
   queue.running = true
   try {
     while (queue.pending.length) {
       const request = queue.pending.shift()!
       try {
-        const normalizedValue = normalizeWorkspaceStateValue(request.value, request.section)
-        const result = request.options
-          ? await window.cclinkStudio.workspaceState.setSection(
-              request.workspaceKey,
-              request.section,
-              normalizedValue,
-              request.ownerKey,
-              request.options,
+        if (request.section === 'agentConversations') {
+          await executeAgentConversationBatches(request)
+        } else {
+          const normalizedValue = normalizeWorkspaceStateValue(request.value, request.section)
+          const result = request.options
+            ? await window.cclinkStudio.workspaceState.setSection(
+                request.workspaceKey,
+                request.section,
+                normalizedValue,
+                request.ownerKey,
+                request.options,
+              )
+            : await window.cclinkStudio.workspaceState.setSection(
+                request.workspaceKey,
+                request.section,
+                normalizedValue,
+                request.ownerKey,
+              )
+          if (!result.success) {
+            throw new WorkspaceStatePersistenceError(
+              result.errorCode ?? 'workspace_flush_failed',
+              result.error || `保存 ${request.section} 失败`,
             )
-          : await window.cclinkStudio.workspaceState.setSection(
-              request.workspaceKey,
-              request.section,
-              normalizedValue,
-              request.ownerKey,
-            )
-        if (!result.success) {
-          throw new WorkspaceStatePersistenceError(
-            result.errorCode ?? 'workspace_flush_failed',
-            result.error || `保存 ${request.section} 失败`,
-          )
+          }
         }
         reportSectionPersistence(queueKey, {
           status: queue.pending.length ? 'saving' : 'saved',

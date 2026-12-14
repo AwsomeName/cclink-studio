@@ -103,3 +103,4 @@ ADR 只记录会长期影响安全边界、模块依赖、生命周期、状态�
 - [0054 KiCad 只作后台引擎，窗口都在 Studio](0054-kicad-as-engine-studio-owns-windows.md) 提议中。查看、编辑、设计、交互都在 Studio 标签里；KiCad 只在后台做 ERC/DRC、导出、网表、保存校验；遵守 KiCad 格式与规则自建无损读写和绘制；人工与 Agent 编辑共用一个文档所有者。MVP-1/MVP-2 原理图编辑器、MVP-3 电路板摆放、MVP-4 布线与铺铜已实现（docs/features/kicad-schematic-editor.md、kicad-board-editor.md）。
 - [0055 Bot“完全访问”恢复为真正的完全权限](0055-bot-full-access-unrestricted.md) 已接受。完全访问的 Bot 不受 Studio 全局模式影响，命令在用户登录 shell 中运行（可联网、最长 10 分钟），项目内写入不逐次确认；宪法第 7 条人工卡点保留。
 - [0056 交办是以 Markdown 为本体的通用事务工程](0056-affairs-as-markdown-engineering.md) 已接受。以事务为核心、对话只是通道；一切过程与结果以 Markdown 保存，状态写进文件；同一文件分人和 Bot 的区块；类型即 Markdown 模板，可在 Studio 里生成、复制、改写、设计；完成由验收器判定并写明证明范围；目录写租约；派生与阻塞两种关联。
+- [0057 每个会话单独存一个文件，分批保存](0057-conversations-stored-one-file-each.md) 已接受。会话不再整包保存，取消整个工作空间 32 MiB 的上限；只传变化的会话，一个失败不连累其他；没存上时界面立即提示，打开安装包前也先检查。

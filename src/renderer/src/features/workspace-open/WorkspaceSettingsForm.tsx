@@ -116,14 +116,7 @@ function SidebarPreferences(): React.ReactElement {
           </button>
         </div>
       ))}
-      <button
-        onClick={() => {
-          setPinned([])
-          useUIStore.getState().setToolsExpanded(false)
-        }}
-      >
-        恢复本机侧栏默认
-      </button>
+      <button onClick={() => setPinned([])}>恢复本机侧栏默认</button>
     </section>
   )
 }

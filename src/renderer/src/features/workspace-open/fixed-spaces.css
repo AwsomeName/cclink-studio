@@ -184,33 +184,7 @@
   color: var(--text-secondary);
   flex-shrink: 0;
 }
-.activity-bar-jump {
-  margin-left: auto;
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-.activity-more summary {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
-  cursor: pointer;
-  color: var(--text-secondary);
-  list-style: none;
-}
-.activity-more summary::-webkit-details-marker {
-  display: none;
-}
-.activity-more summary:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-.activity-more .activity-bar-group-label {
-  display: none;
-}
-.activity-bar-compact .activity-bar-jump {
-  display: none;
-}
+
 @media (max-width: 1050px) {
   .workspace-home-actions {
     grid-template-columns: 1fr;
@@ -364,28 +338,11 @@
   flex-direction: column;
   background: var(--bg-sidebar);
 }
-.workspace-sidebar-shell > .diary-inline-files,
-.workspace-sidebar-shell > .activity-bar {
-  flex: 1;
-  min-height: 0;
-}
 .project-sidebar-footer {
   flex: none;
   padding: 6px;
   border-top: 1px solid var(--border-color);
 }
-.workspace-sidebar-shell > .activity-bar {
-  width: 100%;
-  min-width: 0;
-  box-sizing: border-box;
-  background: var(--bg-sidebar);
-  padding: 10px 6px;
-}
-.workspace-sidebar-shell > .sidebar {
-  flex: 1;
-  min-height: 0;
-}
-.sidebar-back,
 .project-home-header button {
   display: flex;
   align-items: center;
@@ -396,22 +353,8 @@
   cursor: pointer;
   padding: 8px 12px;
 }
-.sidebar-back {
-  text-align: left;
-  flex-shrink: 0;
-  border-bottom: 1px solid var(--border-color);
-  height: 38px;
-}
-.sidebar-back:hover,
 .project-home-header button:hover {
   background: var(--bg-hover);
-}
-.activity-bar-main .activity-more {
-  width: 100%;
-}
-.activity-bar-group + .activity-bar-group {
-  border-top: 1px solid var(--border-color);
-  padding-top: 8px;
 }
 .project-home-shell {
   height: 100%;
@@ -452,18 +395,6 @@
 }
 .file-tree-toolbar .file-tree-title {
   margin-right: auto;
-}
-
-.file-tree-back {
-  flex: none;
-  padding: 2px 4px;
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-}
-.file-tree-back:hover {
-  color: var(--text-primary);
-  background: var(--bg-hover);
 }
 
 .diary-root-setup {

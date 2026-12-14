@@ -456,7 +456,7 @@ export function registerWorkspaceStateIpc(
         const snapshot = options
           ? await workspaceStateService.setSection(workspaceKey, section, value, ownerKey, options)
           : await workspaceStateService.setSection(workspaceKey, section, value, ownerKey)
-        return { success: true, snapshot }
+        return section === 'agentConversations' ? { success: true } : { success: true, snapshot }
       } catch (error: unknown) {
         return {
           success: false,

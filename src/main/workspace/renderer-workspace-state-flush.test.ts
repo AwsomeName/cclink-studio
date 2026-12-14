@@ -164,6 +164,33 @@ describe('RendererWorkspaceStateFlushCoordinator', () => {
     await expect(pending).resolves.toBe('agent_conversations_too_large')
   })
 
+  it('shows specific unsaved conversation prompt when closing window hits agent_conversations_too_large', async () => {
+    const window = createWindow()
+    new RendererWorkspaceStateFlushCoordinator(window.value as never, {} as never, {
+      timeoutMs: 100,
+    })
+
+    window.emitClose({ preventDefault: vi.fn() })
+    ipcRegistration.listener?.(
+      {},
+      {
+        requestId: window.lastRequestId(),
+        success: false,
+        failureCode: 'agent_conversations_too_large',
+      },
+    )
+
+    await vi.waitFor(() => expect(dialog.showMessageBox).toHaveBeenCalledOnce())
+    expect(dialog.showMessageBox).toHaveBeenCalledWith(
+      window.value,
+      expect.objectContaining({
+        message: '有会话没存上，尚未关闭窗口。',
+        detail: expect.stringContaining('直接关闭会丢失这些会话的最新内容'),
+      }),
+    )
+    expect(window.close).not.toHaveBeenCalled()
+  })
+
   it('times out instead of blocking application shutdown forever', async () => {
     const window = createWindow()
     const coordinator = new RendererWorkspaceStateFlushCoordinator(

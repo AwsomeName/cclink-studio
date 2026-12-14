@@ -206,13 +206,68 @@ describe('registerWorkspaceStateIpc', () => {
         value,
         null,
       ),
-    ).resolves.toMatchObject({ success: true })
+    ).resolves.toEqual({ success: true })
     expect(service.setSection).toHaveBeenCalledWith(
       '/tmp/project',
       'agentConversations',
       value,
       null,
     )
+  })
+
+  it('validates messageOrder batches and omits snapshot from IPC reply', async () => {
+    const service = createService()
+    service.setSection.mockResolvedValue({
+      sections: {
+        agentConversations: {
+          storage: 'split',
+          conversations: { c1: { id: 'c1', messages: [] } },
+          conversationOrder: ['c1'],
+          activeConversationId: 'c1',
+        },
+      },
+    })
+    registerWorkspaceStateIpc(service as never, createGuard('trusted') as never)
+    const setSection = mockIpcMain.handlers.get('workspaceState:setSection')!
+
+    const validBatch = {
+      schemaVersion: 2,
+      conversations: {
+        c1: {
+          id: 'c1',
+          messages: [{ id: 'm1', role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+          messageOrder: ['m1', 'm2'],
+        },
+      },
+      conversationOrder: ['c1'],
+      activeConversationId: 'c1',
+    }
+    const reply = await setSection(
+      { sender: 'trusted' },
+      '/tmp/project',
+      'agentConversations',
+      validBatch,
+      null,
+    )
+    expect(reply).toEqual({ success: true })
+    expect(reply).not.toHaveProperty('snapshot')
+
+    await expect(
+      setSection(
+        { sender: 'trusted' },
+        '/tmp/project',
+        'agentConversations',
+        {
+          conversations: {
+            c1: { id: 'c1', messages: [], messageOrder: [123] },
+          },
+        },
+        null,
+      ),
+    ).resolves.toMatchObject({
+      success: false,
+      errorCode: 'workspace_flush_failed',
+    })
   })
 
   it('writes a bounded known section for an absolute workspace', async () => {

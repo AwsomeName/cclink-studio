@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { sidebarEntry } from './sidebar-entry-lib.mjs'
 // Real Electron acceptance for W1 短工作 · 写作 (ADR 0035): isolated Studio, real main process and
 // the real local Agent. It walks the six user acceptance steps (plus three follow-ups) of
 // docs/features/work-modes-development-plan.md through the UI.
@@ -162,11 +163,7 @@ async function nav(name) {
       .catch(() => false)
   )
     return
-  const button = page.locator('.activity-bar').getByRole('button', { name, exact: true }).first()
-  if (!(await button.isVisible().catch(() => false))) {
-    await page.locator('[data-project-nav-button]:not([aria-pressed="true"])').click()
-    await button.waitFor({ timeout: 10_000 })
-  }
+  const button = await sidebarEntry(page, name)
   await button.click()
 }
 

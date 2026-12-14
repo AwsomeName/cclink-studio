@@ -48,7 +48,7 @@ async function connectRenderer() {
 
 async function openComponents(page) {
   if ((await page.locator('.settings-page').count()) === 0) {
-    await page.locator('.activity-bar-icon[title="设置"]').click()
+    await page.getByRole('button', { name: 'Studio 设置', exact: true }).click()
     await page.waitForSelector('.settings-page', { timeout: 10_000 })
   }
   const componentsNav = page.locator('.settings-nav-item', { hasText: '组件管理' })

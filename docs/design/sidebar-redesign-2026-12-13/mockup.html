@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width" />
+<title>左侧栏整体设计 · 原型</title>
+<style>
+:root{--title:#323233;--rail:#333333;--side:#252526;--work:#1e1e1e;--tab:#2d2d2d;--line:#3c3c3c;--soft:#2f2f30;--text:#cccccc;--dim:#969696;--strong:#fff;--hover:#2a2d2e;--active:#37373d;--accent:#0078d4;--warn:#d5a541;--run:#58a6df;--ok:#56ac87;--red:#e05a4f;--page:#161616}
+.light{--title:#dddddd;--rail:#e6e6e6;--side:#f3f3f3;--work:#fff;--tab:#ececec;--line:#d4d4d4;--soft:#e2e2e2;--text:#1e1e1e;--dim:#616161;--strong:#000;--hover:#e8e8e8;--active:#d6d6d6;--accent:#0078d4;--warn:#8a5d00;--run:#0b6cad;--ok:#237a52;--red:#c5352a;--page:#fafafa}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;display:flex;flex-direction:column;overflow:hidden;font:13px/1.4 -apple-system,"PingFang SC",sans-serif;background:#0b0b0b}
+button,input{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+svg{flex:none;display:block}
+.ctl{flex:none;display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;padding:7px 12px;background:#f4ead0;color:#40351a;font-size:12px}
+.ctl div{display:flex;gap:2px}.ctl button{padding:3px 9px;border-radius:4px}.ctl button.on{background:#40351a;color:#fff}
+.app{flex:1;min-height:0;display:flex;flex-direction:column;background:var(--work);color:var(--text);position:relative}
+.strip{flex:none;height:36px;display:flex;align-items:center;background:var(--title);padding:0 8px;gap:2px;overflow:hidden;white-space:nowrap}
+.strip button{height:26px;padding:0 10px;border-radius:5px;color:var(--dim);display:flex;align-items:center}
+.strip .on{background:var(--active);color:var(--strong)}.strip .ic{padding:0 7px}
+.body{flex:1;min-height:0;display:flex}
+.status{flex:none;height:22px;background:#007acc;color:#fff;font-size:11px;display:flex;align-items:center;padding:0 10px;gap:14px}
+.side{flex:none;background:var(--side);display:flex;flex-direction:column;border-right:1px solid var(--line);min-height:0}
+.rail{flex:none;width:44px;background:var(--rail);display:flex;flex-direction:column;align-items:center;padding:4px 0;gap:1px;border-right:1px solid var(--line);overflow:hidden auto;scrollbar-width:none}
+.rail button{width:36px;height:34px;flex:none;border-radius:5px;display:grid;place-items:center;color:var(--dim);position:relative}
+.rail button.on{background:var(--active);color:var(--strong)}.rail hr{width:24px;border:0;border-top:1px solid var(--line);margin:3px 0;flex:none}
+.rail .sp{flex:1}
+.badge{font-size:10px;line-height:14px;min-width:14px;padding:0 3px;border-radius:7px;background:var(--active);color:var(--text);text-align:center}
+.badge.red{background:var(--red);color:#fff}.badge.warn{background:none;color:var(--warn)}
+.rail .badge,.tile .badge{position:absolute;top:2px;right:2px}
+.tiles{flex:none;display:grid;grid-template-columns:repeat(var(--c,6),1fr);gap:2px;padding:5px 6px 4px}
+.tile{height:43px;border-radius:5px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:11px;color:var(--dim);position:relative;min-width:0}
+.tile.on{background:var(--active);color:var(--strong)}
+button:hover:not(.on){background:var(--hover)}
+.row{display:flex;align-items:center;gap:8px;height:28px;width:100%;padding:0 8px 0 10px;text-align:left;border-radius:0;position:relative;flex:none}
+.row .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row.on{background:var(--active);color:var(--strong)}.row.on::before{content:'';position:absolute;left:0;top:4px;bottom:4px;width:2px;background:var(--accent)}
+.row .x{width:20px;height:20px;display:grid;place-items:center;border-radius:4px;opacity:0;color:var(--dim)}
+.row:hover .x,.row.on .x,.row:focus-within .x{opacity:1}
+.row .m{color:var(--dim);font-size:11px;flex:none}
+.hd{flex:none;display:flex;align-items:center;gap:5px;height:30px;padding:0 6px 0 8px;font-size:12px;font-weight:600}
+.hd{white-space:nowrap;overflow:hidden}.hd>*{flex:none}.hd .g{flex:1}.hd .n{color:var(--dim);font-weight:400}.hd button{display:flex;align-items:center;gap:4px;height:22px;padding:0 4px;border-radius:4px;font-weight:inherit}
+.sec{display:flex;flex-direction:column;min-height:0;border-top:1px solid var(--line)}
+.grow{flex:1 1 0}.list{flex:1;min-height:0;overflow:auto;scrollbar-width:thin}
+.pins{flex:none;display:flex;gap:4px;padding:0 8px 5px;flex-wrap:wrap}.pins button{width:32px;height:28px;border-radius:5px;background:var(--soft);display:grid;place-items:center}.pins .on{box-shadow:inset 0 0 0 1px var(--accent)}
+.sub{display:flex;align-items:center;height:22px;padding:0 10px;color:var(--dim);font-size:11px}.sub b{color:var(--accent);font-weight:600;margin-left:6px}
+.sash{flex:none;height:5px;margin-bottom:-5px;z-index:2;cursor:ns-resize;touch-action:none}.sash:hover{background:var(--accent)}
+.flt{flex:none;display:flex;gap:2px;padding:0 6px 3px;font-size:11px;color:var(--dim)}.flt span{padding:1px 6px;border-radius:4px}.flt .on{background:var(--active);color:var(--text)}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--dim);flex:none;opacity:.6}.dot.w{background:var(--warn);opacity:1}.dot.r{background:var(--run);opacity:1}.w{color:var(--warn)!important}.r{color:var(--run)!important}
+.foot{flex:none;height:32px;border-top:1px solid var(--line);color:var(--dim)}
+.fav{width:16px;height:16px;border-radius:3px;color:#fff;font-size:10px;font-weight:700;display:grid;place-items:center;flex:none}
+.old{flex:1;min-height:0;overflow:auto;padding:6px 0}.old .row{height:37px;padding-left:16px;font-size:14px;gap:9px}.old .lb{font-size:12px;color:var(--dim);padding:8px 15px 3px;border-top:1px solid var(--line);margin-top:6px}
+.main{flex:1;min-width:0;display:flex}
+.grp{flex:1;min-width:0;display:flex;flex-direction:column}.grp+.grp{border-left:1px solid var(--line)}
+.bar{flex:none;height:36px;display:flex;background:var(--tab);border-bottom:1px solid var(--line);align-items:stretch;min-width:0}
+.tabs{flex:1;display:flex;min-width:0;overflow:hidden}
+.tb{display:flex;align-items:center;gap:6px;padding:0 10px;border-right:1px solid var(--line);color:var(--dim);min-width:0;flex:0 0 176px}
+.tb .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}.tb.on{background:var(--work);color:var(--strong);box-shadow:inset 0 2px var(--accent)}.tb.pin{flex:0 0 40px;justify-content:center;padding:0}
+.soft .tb:not(.pin){flex:1 1 150px;max-width:176px;min-width:96px}
+.more{flex:0 0 44px;border-left:1px solid var(--line)!important}
+.cur{display:flex;align-items:center;gap:7px;padding:0 10px;max-width:260px;flex:0 1 auto;min-width:90px;color:var(--strong);font-weight:600}.cur .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dimcur .cur{color:var(--dim)}
+.addr{flex:1;min-width:0;display:flex;align-items:center;gap:8px;height:26px;margin:auto 6px;padding:0 9px;border:1px solid var(--line);border-radius:13px;background:var(--work);font-size:12px;overflow:hidden;white-space:nowrap}
+.addr.fix{flex:0 0 235px}.ib{flex:none;width:28px;display:grid;place-items:center;color:var(--dim)}
+.gap{flex:1}
+.cont{flex:1;min-height:0;background:var(--page);padding:26px 30px;overflow:hidden;color:var(--text)}.cont h2{margin:0 0 10px;font-size:19px}.cont p{margin:0 0 9px;max-width:620px;color:var(--dim)}
+pre{margin:0;font:13px ui-monospace,Menlo,monospace}
+.pop{position:absolute;z-index:9;min-width:190px;background:var(--tab);border:1px solid var(--line);border-radius:6px;padding:4px;box-shadow:0 8px 24px #0006;max-height:70%;overflow:auto}.pop .row{border-radius:4px}
+.cal{flex:none;border-top:1px solid var(--line);padding:6px 10px;display:grid;grid-template-columns:repeat(7,1fr);text-align:center;font-size:11px;color:var(--dim);row-gap:3px}.cal b{background:var(--accent);color:#fff;border-radius:3px}
+.find{margin:0 8px 5px;height:24px;border:1px solid var(--line);border-radius:4px;padding:0 7px;background:var(--work);font-size:12px;flex:none;cursor:text}
+.tag{font-size:10px;color:var(--dim);border:1px solid var(--line);border-radius:3px;padding:0 3px;flex:none}
+</style>
+</head>
+<body>
+<div class="ctl" id="ctl"></div>
+<div class="app" id="app"></div>
+<script>
+const q=new URLSearchParams(location.search)
+const P={home:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',clock:'M12 3a9 9 0 1 0 .01 0M12 7v5l4 2',task:'M5 6h3l8 12h3M5 18h3l3-4M13 9l3-3h3',bot:'M5 8h14v11H5zM12 8V4M9 13v1M15 13v1',file:'M3 6h6l2 2h10v11H3z',more:'M5 12h.01M12 12h.01M19 12h.01',pen:'M4 20l1-5L16 4l4 4L9 19zM13 7l4 4',send:'M5 3h10l4 4v14H5zM8 11h8M8 15h5',video:'M3 7h18v13H3zM3 11h18M8 3l2 4M14 3l2 4M10 14l5 2-5 2z',cube:'M12 3l8 4v10l-8 4-8-4V7zM4 7l8 4 8-4M12 11v10',chip:'M6 6h12v12H6zM9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4',gear:'M12 9a3 3 0 1 0 .01 0M12 2v4M12 18v4M2 12h4M18 12h4M5 5l3 3M16 16l3 3M19 5l-3 3M8 16l-3 3',globe:'M12 3a9 9 0 1 0 .01 0M3 12h18M12 3c-5 5-5 13 0 18M12 3c5 5 5 13 0 18',term:'M3 5h18v14H3zM7 9l3 3-3 3M12 15h5',md:'M6 3h9l4 4v14H6zM9 12h7M9 16h7',screen:'M3 5h18v11H3zM8 20h8M12 16v4',plus:'M12 5v14M5 12h14',find:'M10 4a6 6 0 1 0 .01 0M15 15l5 5',x:'M6 6l12 12M18 6L6 18',down:'M7 10l5 5 5-5',right:'M10 7l5 5-5 5',side:'M4 5h16v14H4zM9 5v14',split:'M4 5h16v14H4zM12 5v14',back:'M19 12H5M11 6l-6 6 6 6',fwd:'M5 12h14M13 6l6 6-6 6',load:'M19 12a7 7 0 1 1-2-5M19 4v4h-4',star:'M7 4h10v16l-5-4-5 4z',dl:'M12 4v11M7 11l5 5 5-5M5 20h14',user:'M12 4a4 4 0 1 0 .01 0M4 21c1-5 4-7 8-7s7 2 8 7',list:'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01',money:'M12 3a9 9 0 1 0 .01 0M8 7l4 5 4-5M8 13h8M12 12v6',heart:'M12 20S4 15 4 9a4 4 0 0 1 8-1 4 4 0 0 1 8 1c0 6-8 11-8 11z',bowl:'M3 11h18c0 5-4 8-9 8s-9-3-9-8zM8 7V4M12 7V4M16 7V4',mind:'M9 20v-4c-3-1-4-4-4-6a7 7 0 0 1 14 0l2 4h-2v4h-4v2',news:'M4 5h13v14H4zM17 9h3v10h-3M7 9h7M7 13h7',sync:'M4 12a8 8 0 0 1 14-5l2 2M20 12a8 8 0 0 1-14 5l-2-2M20 4v5h-5M4 20v-5h5',db:'M5 6c0-4 14-4 14 0v12c0 4-14 4-14 0zM5 6c0 4 14 4 14 0M5 12c0 4 14 4 14 0',win:'M8 4h12v12H8zM4 8v12h12'}
+const I=(n,s=16)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${n=='more'?3:1.6}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${P[n]}"/></svg>`
+const SITES=[['版','#2b6cb0','中国版权保护中心','ccopyright.com.cn'],['M','#6b46c1','云服务健康检查','api.meetmou.com'],['腾','#1f78d1','轻量应用服务器 - 控制台','console.cloud.tencent.com'],['G','#4a5568','AwsomeName/air-app','github.com'],['知','#1772f6','知乎创作中心','zhihu.com']]
+const FILES=[['pdf','ower.pdf'],['md','项目日志.md'],['term','Terminal · air-app'],['md','power_audio 原理图'],['md','发布说明.md']]
+const EXTRA=['域名解析 - 控制台','证书管理','微信公众平台','博客园后台','嘉立创下单','STM32 数据手册','ADB 命令参考','Flutter 蓝牙权限','百度统计','备案查询','安卓权限说明','蓝牙配网文档','音频功放选型']
+const MODES=[['写作','pen'],['文章发布','send',2],['视频创作','video'],['产品造型','cube'],['硬件生产','chip'],['周期值守','clock']]
+const TOOLS=[['网页事务','task'],['定时调度','clock'],['网站与账号','user'],['数据源','db']]
+const SESS=[['是不是我们云服务到期了，停止服务了','运行中','r'],['检查蓝牙配网失败的日志','待确认','w'],['整理版权登记材料','昨天'],['电源板走线复查','昨天'],['写 0.2 版发布说明','周四'],['核对服务器续费日期','周三'],['首页加载慢的原因','周二'],['安卓端权限申请','周一']]
+const TREE=[['admin',1],['app',1],['board-support',1],['build',1],['cloud',1],['contracts',1],['core',1],['docs',1],['features',1],['gradle',1],['hardware',1],['images',1],['ios',1],['README.md'],['项目日志.md']]
+let S={plan:+(q.get('plan')??2),scene:q.get('scene')||'daily',theme:q.get('theme')||'dark',bare:q.get('bare')=='1'}
+let id=0
+const web=(s,o={})=>({id:++id,k:'web',l:s[0],c:s[1],t:s[2],u:s[3],g:0,...o}),fil=(f,o={})=>({id:++id,k:f[0],t:f[1],g:0,...o})
+function scene(n){
+  S.scene=n;id=0;S.reveal=1;S.kind=n=='diary'?'diary':n=='company'?'company':'general'
+  S.pages=[web(SITES[4],{pin:1}),web(SITES[3],{pin:1}),fil(FILES[0]),web(SITES[0]),web(SITES[1]),fil(FILES[1]),web(SITES[2]),fil(FILES[2]),fil(FILES[3]),fil(FILES[4])]
+  if(n=='many')EXTRA.forEach((t,i)=>S.pages.push(web([t[0],['#2f855a','#b7791f','#9b2c2c','#2c7a7b'][i%4],t,'example.com'])))
+  if(n=='diary')S.pages=[fil(['md','2026-12-13 日记']),web(SITES[0]),fil(['md','商业计划.md'])]
+  S.split=n=='split';if(S.split)S.pages.forEach((p,i)=>{if(!p.pin&&i>5)p.g=1})
+  S.act=[S.pages.find(p=>p.t=='云服务健康检查')?.id||S.pages[0].id,S.pages.find(p=>p.g==1)?.id];S.foc=0
+  S.view=n=='files'?'文件':n=='mode'?'文章发布':'';S.home=false;S.shut=n=='collapsed'
+  S.dock=n=='files'||n=='mode'?150:190;S.dockOpen=n!='diary'&&!(S.view&&innerHeight<760);S.pagesOpen=true;S.modes=false;S.q=null;S.pop=null;S.cal=n=='diary'
+}
+const esc=s=>s.replace(/</g,'&lt;')
+const ic=p=>p.k=='web'?`<span class="fav" style="background:${p.c}">${p.l}</span>`:I({pdf:'send',md:'md',term:'term'}[p.k])
+const isOn=p=>!S.home&&S.act[p.g]==p.id
+const pageRow=p=>`<div class="row ${isOn(p)&&p.g==S.foc?'on':''}" style="${isOn(p)&&p.g!=S.foc?'background:var(--soft)':''}" data-page="${p.id}" title="${esc(p.t)}${p.u?' · '+p.u:''}" role="button" tabindex="0">${ic(p)}<span class="t">${esc(p.t)}</span>${p.win?`<span class="tag">独立窗口</span>`:''}<button class="x" data-close="${p.id}" aria-label="关闭 ${esc(p.t)}">${I('x',12)}</button></div>`
+function pagesSec(style){
+  const list=S.pages.filter(p=>!p.pin&&(!S.q||p.t.includes(S.q))),pins=S.pages.filter(p=>p.pin)
+  const rows=S.split?[0,1].map(g=>`<div class="sub">${g?'右侧':'左侧'}${g==S.foc?'<b>当前</b>':''}</div>`+list.filter(p=>p.g==g).map(pageRow).join('')).join(''):list.map(pageRow).join('')
+  return `<section class="sec ${style=='grow'&&S.pagesOpen?'grow':''}" ${style!='grow'&&S.pagesOpen?`style="flex:0 0 ${style}px"`:''} data-m="pages">
+  <div class="hd"><button data-do="pagesOpen">${I(S.pagesOpen?'down':'right',13)}打开的页面 <span class="n">${S.pages.length}</span></button><span class="g"></span><button data-do="find" title="查找页面" aria-label="查找页面">${I('find',14)}</button><button data-pop="new" title="新建" aria-label="新建页面">${I('plus',15)}</button></div>
+  ${S.pagesOpen?`${S.q!==null?`<input class="find" id="q" placeholder="查找打开的页面" value="${esc(S.q)}">`:''}${pins.length&&!S.q?`<div class="pins">${pins.map(p=>`<button class="${isOn(p)?'on':''}" data-page="${p.id}" title="${p.t}（已固定）">${ic(p)}</button>`).join('')}</div>`:''}<div class="list" id="plist">${rows||'<div class="sub">没有打开的页面，点 + 新建</div>'}</div>`:''}</section>`
+}
+function dock(){return `${S.dockOpen?'<div class="sash" id="sash" title="拖动调整高度"></div>':''}<section class="sec" style="flex:0 0 ${S.dockOpen?S.dock:31}px" data-m="dock"><div class="hd"><button data-do="dockOpen">${I(S.dockOpen?'down':'right',13)}项目会话 <span class="n">8</span></button>${S.dockOpen?'':'<span class="m w" style="font-size:11px;font-weight:400">1 待确认</span><span class="m r" style="font-size:11px;font-weight:400">1 运行</span>'}<span class="g"></span><button aria-label="查找会话">${I('find',14)}</button><button aria-label="新建会话">${I('plus',15)}</button></div>${S.dockOpen?`<div class="flt"><span class="on">全部</span><span>待关注 2</span><span>已归档 8</span></div><div class="list">${SESS.map(s=>`<button class="row"><i class="dot ${s[2]||''}"></i><span class="t">${s[0]}</span><span class="m ${s[2]||''}">${s[1]}</span></button>`).join('')}</div>`:''}</section>`}
+const foot=()=>`<button class="row foot">${I('gear',15)}<span class="t">项目设置</span></button>`
+function viewBody(){
+  const v=S.view
+  if(v=='文件')return TREE.map(f=>`<button class="row" ${f[1]?'':`data-open="${f[0]}"`}><span style="width:12px">${f[1]?I('right',12):''}</span>${I(f[1]?'file':'md',15)}<span class="t">${f[0]}</span></button>`).join('')
+  if(v=='交办')return [['版权登记材料补交','等你处理','w'],['服务器续费提醒','进行中','r'],['整理 12 月发布记录','已完成']].map(r=>`<button class="row"><i class="dot ${r[2]||''}"></i><span class="t">${r[0]}</span><span class="m ${r[2]||''}">${r[1]}</span></button>`).join('')
+  if(v=='Bot')return ['发布助手','资料整理','服务器值守'].map(r=>`<button class="row">${I('bot',15)}<span class="t">${r}</span></button>`).join('')
+  const a=v=='文章发布'?[['蓝牙配网踩坑记录','等你确认','w'],['0.2 版发布说明','草稿']]:[['新的一件'+v,'进行中','r']]
+  return `<div class="sub">正在做</div>${a.map(r=>`<button class="row"><i class="dot ${r[2]||''}"></i><span class="t">${r[0]}</span><span class="m ${r[2]||''}">${r[1]}</span></button>`).join('')}<div class="sub">${v=='文章发布'?'发布记录':'资料'}</div>${(v=='文章发布'?['电源板设计复盘','为什么换功放芯片','air-app 开发周记']:['参考资料','历史记录']).map(t=>`<button class="row">${I('md',15)}<span class="t">${t}</span></button>`).join('')}`
+}
+const viewSec=()=>`<section class="sec grow" data-m="view"><div class="hd"><span style="padding-left:4px">${S.view}</span><span class="g"></span><button aria-label="新建">${I('plus',15)}</button><button data-view="" title="关闭${S.view}" aria-label="关闭${S.view}">${I('x',13)}</button></div><div class="list">${viewBody()}</div></section>`
+const GEN=[['首页','home'],['进度','clock'],['交办','task',1],['Bot','bot'],['文件','file'],['更多','more']]
+const DIA=[['今天','home'],['日记','pen'],['计划','list'],['事务','clock'],['文件','file'],['日报','news'],['定时','clock'],['财务','money'],['健康','heart'],['饮食','bowl'],['心理','mind'],['同步','sync'],['交办','task',1],['Bot','bot'],['更多','more']]
+const COM=[['项目','list'],['推广','send'],['客户','user'],['账目','money']]
+const mainIds=['首页','进度','今天','日记','计划','事务','日报','定时','财务','健康','饮食','心理','同步','项目','推广','客户','账目']
+const on=n=>S.home?S.home==n:S.view==n
+const entry=(c,[n,i,b])=>`<button class="${c} ${on(n)?'on':''}" ${n=='更多'?'data-pop="tools"':mainIds.includes(n)?`data-home="${n}"`:`data-view="${n}"`} title="${n}" aria-label="${n}">${I(i,17)}${c=='tile'?n:''}</button>`
+function sidePlan2(){
+  const mode=MODES.find(m=>m[0]==S.view),t=S.kind=='diary'?DIA:GEN
+  return `<aside class="side" style="width:250px"><nav class="tiles" style="--c:${S.kind=='diary'?5:6}" data-m="tiles">${t.map(e=>entry('tile',e)).join('')}</nav>${S.kind=='company'?`<nav class="tiles" style="--c:4;padding-top:0">${COM.map(e=>entry('tile',e)).join('')}</nav>`:''}
+  <button class="row ${mode?'on':''}" style="height:30px;margin-bottom:3px" data-pop="modes" data-m="mode">${I(mode?mode[1]:'pen',16)}<span class="t">${mode?mode[0]:'工作模式'}</span><span class="badge warn" title="2 件等你确认">2 待确认</span>${I('down',13)}</button>
+  ${S.kind=='diary'?calendar():''}${pagesSec(S.view?(innerHeight<760?118:202):'grow')}${S.view?viewSec():S.pagesOpen?'':'<div class="grow"></div>'}${dock()}${foot()}</aside>`
+}
+const calendar=()=>`<section class="sec"><div class="hd"><button data-do="cal">${I(S.cal?'down':'right',13)}2026 年 12 月</button></div></section>${S.cal?`<div class="cal" style="border:0;padding-top:0">${['一','二','三','四','五','六','日'].map(d=>`<span>${d}</span>`).join('')}<span></span>${Array.from({length:31},(_,i)=>i+1==13?'<b>13</b>':`<span>${i+1}</span>`).join('')}</div>`:''}`
+function sidePlan1(){
+  const t=S.kind=='diary'?DIA.slice(0,-1):GEN.slice(0,-1)
+  return `<nav class="rail">${t.map(e=>entry('',e)).join('')}${S.kind=='company'?'<hr>'+COM.map(e=>entry('',e)).join(''):''}<hr>${MODES.map(m=>`<button class="${on(m[0])?'on':''}" data-view="${m[0]}" title="${m[0]}" aria-label="${m[0]}">${I(m[1],17)}${m[2]?`<span class="badge warn">${m[2]}</span>`:''}</button>`).join('')}<hr><button data-pop="tools" title="更多工具" aria-label="更多工具">${I('more',17)}</button><span class="sp"></span><button title="项目设置" aria-label="项目设置">${I('gear',17)}</button></nav>
+  <aside class="side" style="width:236px">${S.kind=='diary'?calendar():''}${pagesSec(S.view?(innerHeight<760?118:202):'grow')}${S.view?viewSec():S.pagesOpen?'':'<div class="grow"></div>'}${dock()}</aside>`
+}
+function sidePlan0(){
+  const r=(n,i,j)=>`<button class="row ${on(n)?'on':''}" ${mainIds.includes(n)?`data-home="${n}"`:`data-view="${n}"`}>${I(i,18)}<span class="t">${({首页:'项目首页',日报:'科技日报',定时:'定时整理',项目:'业务项目',客户:'客户与售后',账目:'公司账目'})[n]||n}</span>${j?I('right',13):''}</button>`
+  const top=S.view?`<section class="sec grow" style="border:0"><div class="hd"><button data-view="">${I('back',14)} ${S.view}</button></div><div class="list">${viewBody()}</div></section>`:`<nav class="old" data-m="nav">${(S.kind=='diary'?DIA.slice(0,-3).filter(e=>e[0]!='文件'):GEN.slice(0,2)).map(e=>r(...e.slice(0,2))).join('')}${S.kind=='company'?'<div class="lb">公司经营</div>'+COM.map(e=>r(...e)).join(''):''}<div class="lb">工作</div>${r('交办','task')}${r('Bot','bot')}${r('文件','file',1)}<div class="lb">工作模式</div>${MODES.map(m=>r(m[0],m[1])).join('')}<div class="lb"></div><button class="row" data-pop="tools0">${I('gear',18)}<span class="t">工具</span></button></nav>`
+  return `<aside class="side" style="width:250px">${top}${dock()}${foot()}</aside>`
+}
+const plus=`<button class="ib" data-pop="new" title="新建" aria-label="新建">${I('plus',15)}</button>`
+function bar(g){
+  const p=S.pages.find(p=>p.id==S.act[g]),top=S.plan==0||S.shut,isWeb=p&&p.k=='web'&&!S.home
+  const ad=isWeb?`<div class="addr ${top?'fix':''}">${I('back',14)}${I('fwd',14)}${I('load',14)}<span style="color:var(--dim)">|</span><span class="t">${p.u}</span></div>`:''
+  const tail=`${isWeb?`<span class="ib">${I('star',15)}</span><span class="ib">${I('dl',15)}</span><span class="ib">${I('more',15)}</span>`:''}${!S.split?`<button class="ib" data-do="split" title="左右分栏" aria-label="左右分栏">${I('split',15)}</button>`:g?`<button class="ib" data-do="split" title="合并分栏" aria-label="合并分栏">${I('x',14)}</button>`:''}`
+  if(!top)return `<div class="bar ${g!=S.foc?'dimcur':''}">${S.home?`<div class="cur">${S.home}</div>`:p?`<div class="cur">${ic(p)}<span class="t">${esc(p.t)}</span></div>`:''}${ad||'<span class="gap"></span>'}${tail}</div>`
+  const w=(innerWidth-(S.shut?0:250))/(S.split?2:1)-(isWeb?235+12+84:0)-(S.plan==0?28*4:28)-28-44
+  const a=S.pages.filter(x=>x.g==g),pin=a.filter(x=>x.pin),o=a.filter(x=>!x.pin),n=Math.max(1,Math.floor((w-pin.length*40-40)/(S.plan==0?176:96)))
+  let v=o.slice(0,n);if(p&&!p.pin&&!v.includes(p))v[v.length-1]=p
+  const h=o.length-v.length
+  return `<div class="bar"><div class="tabs ${S.plan?'soft':''}"><button class="tb pin ${S.home?'on':''}" data-home="${S.kind=='diary'?'今天':'首页'}" aria-label="首页">${I('home',15)}</button>${pin.map(x=>`<button class="tb pin ${isOn(x)?'on':''}" data-page="${x.id}" title="${x.t}">${ic(x)}</button>`).join('')}${v.map(x=>`<button class="tb ${isOn(x)?'on':''}" data-page="${x.id}" title="${x.t}">${ic(x)}<span class="t">${esc(x.t)}</span></button>`).join('')}</div>${h>0?`<button class="more" data-pop="all">+${h}</button>`:''}${ad}${tail}${S.plan==0?['globe','md','term','screen'].map(i=>`<span class="ib">${I(i,15)}</span>`).join(''):plus}</div>`
+}
+function cont(g){
+  if(S.home)return `<div class="cont"><h2>${S.home}</h2><p>这里照旧显示「${S.home}」页面，本次不改。</p></div>`
+  const p=S.pages.find(p=>p.id==S.act[g]);if(!p)return '<div class="cont"><p>没有打开的页面。</p></div>'
+  if(p.u=='api.meetmou.com')return '<div class="cont"><pre>{"status":"ready"}</pre></div>'
+  if(p.k=='term')return '<div class="cont"><pre>air-app $ git status\nOn branch main\nnothing to commit, working tree clean\nair-app $ ▌</pre></div>'
+  return `<div class="cont"><h2>${esc(p.t)}</h2><p>${p.u?'网页内容显示在这里。':'文件内容显示在这里。'}</p></div>`
+}
+function pop(){
+  const o=S.pop;if(!o)return ''
+  const r=(i,t,a='',m='')=>`<button class="row" ${a}>${I(i,15)}<span class="t">${t}</span>${m}</button>`
+  const b={new:()=>r('globe','网页','data-new="web"')+r('md','Markdown 草稿','data-new="md"')+r('term','终端','data-new="term"')+r('screen','远程桌面')+'<div class="sub">找回</div>'+r('clock','最近关闭与浏览历史')+r('star','收藏'),modes:()=>MODES.map(m=>r(m[1],m[0],`data-view="${m[0]}"`,m[2]?`<span class="m w">${m[2]} 待确认</span>`:'')).join(''),tools:()=>TOOLS.map(t=>r(t[1],t[0])).join(''),tools0:()=>[['浏览器','globe'],['终端','term'],...TOOLS].map(t=>r(t[1],t[0])).join(''),all:()=>S.pages.map(pageRow).join('')}[o.k]()
+  return `<div class="pop" id="pop" style="left:${o.x}px;top:${o.y}px">${b}</div>`
+}
+const SC={daily:'日常',many:'20+ 页面',files:'看文件',mode:'文章发布',collapsed:'左栏收起',split:'左右分栏',diary:'我的空间',company:'公司项目'}
+function render(){
+  const keep=document.getElementById('plist')?.scrollTop||0
+  ctl.style.display=S.bare?'none':''
+  const seg=(k,o)=>`<div>${Object.entries(o).map(([v,l])=>`<button class="${S[k]==v?'on':''}" data-set="${k}:${v}">${l}</button>`).join('')}</div>`
+  ctl.innerHTML=`<b>原型切换</b>${seg('plan',{2:'单列分区（推荐）',1:'图标轨 + 面板',0:'现状'})}${seg('scene',SC)}${seg('theme',{dark:'深色',light:'浅色'})}`
+  app.className='app '+(S.theme=='light'?'light':'')
+  const cur={diary:'',company:'mou 公司',general:'air-app'}[S.kind]
+  app.innerHTML=`<header class="strip"><button class="ic" data-do="shut" title="收起或展开左栏" aria-label="收起或展开左栏">${I('side')}</button><button class="ic ${S.kind=='diary'?'on':''}" title="我的空间" aria-label="我的空间">${I('home')}</button>${(S.kind=='company'?['mou 公司','air-app']:['air-app','研发日记','桌面机器人','neu-risk','临时项目','cclink-studio']).map(n=>`<button class="${n==cur?'on':''}">${n}</button>`).join('')}</header>
+  <div class="body">${S.shut?'':[sidePlan0,sidePlan1,sidePlan2][S.plan]()}<main class="main">${(S.split?[0,1]:[S.foc]).map(g=>`<div class="grp">${bar(g)}${cont(g)}</div>`).join('')}</main></div><footer class="status"><span>main</span><span>已同步</span></footer>${pop()}`
+  const l=document.getElementById('plist');if(l){l.scrollTop=keep;if(S.reveal)l.querySelector('.row.on')?.scrollIntoView({block:'nearest'})}S.reveal=0
+}
+function activate(p){S.reveal=1;S.act[p.g]=p.id;S.foc=p.g;S.home=false}
+document.addEventListener('click',e=>{
+  const b=e.target.closest('[data-close],[data-page],[data-set],[data-do],[data-view],[data-home],[data-pop],[data-new],[data-open]')
+  if(!b){if(S.pop&&!e.target.closest('#pop')){S.pop=null;render()}return}
+  const d=b.dataset,was=S.pop?.k;S.pop=null
+  if(d.close){const i=S.pages.findIndex(p=>p.id==d.close),p=S.pages[i];S.pages.splice(i,1);if(S.act[p.g]==p.id){const s=S.pages.filter(x=>x.g==p.g);S.act[p.g]=(s[Math.min(i,s.length-1)]||{}).id}}
+  else if(d.page)activate(S.pages.find(p=>p.id==d.page))
+  else if(d.set){const[k,v]=d.set.split(':');k=='scene'?scene(v):S[k]=k=='plan'?+v:v}
+  else if(d.do=='find')S.q=S.q===null?'':null
+  else if(d.do=='split'){S.split=!S.split;const a=S.pages.filter(p=>!p.pin);S.pages.forEach(p=>p.g=0);if(S.split&&a.length>1){const r=a.find(p=>p.id!=S.act[S.foc]);const k=S.act[S.foc];r.g=1;S.act=[k,r.id]}else{S.split=false;S.act=[S.act[S.foc]]}S.foc=0}
+  else if(d.do)S[d.do]=!S[d.do]
+  else if(d.view!==undefined){S.view=S.view==d.view?'':d.view;if(innerHeight<760)S.dockOpen=!S.view;S.reveal=1}
+  else if(d.home)S.home=d.home
+  else if(d.new||d.open){const p=d.open?fil(['md',d.open]):d.new=='web'?web(['新','#4a5568','新网页','输入网址或搜索']):fil([d.new,d.new=='md'?'未命名.md':'Terminal 2']);const ex=d.open&&S.pages.find(x=>x.t==d.open);if(ex)activate(ex);else{p.g=S.split?S.foc:0;S.pages.push(p);activate(p)}}
+  else if(d.pop&&was!=d.pop){const r=b.getBoundingClientRect(),o=app.getBoundingClientRect();S.pop={k:d.pop,x:Math.min(r.left,innerWidth-270),y:r.bottom-o.top+3}}
+  render();if(d.do=='find'&&S.q!==null)document.getElementById('q')?.focus()
+})
+document.addEventListener('input',e=>{if(e.target.id=='q'){S.q=e.target.value;render();const i=document.getElementById('q');i.focus();i.setSelectionRange(S.q.length,S.q.length)}})
+document.addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&e.key=='b'){e.preventDefault();S.shut=!S.shut;render()}if(e.key=='Escape'){S.pop=null;S.q=null;render()}if(e.key=='Enter'&&e.target.matches('.row[data-page]'))e.target.click()})
+document.addEventListener('pointerdown',e=>{if(e.target.id!='sash')return;e.preventDefault();const y=e.clientY,h=S.dock,m=v=>{S.dock=Math.max(120,Math.min(innerHeight*.55,h+y-v.clientY));render()};addEventListener('pointermove',m);addEventListener('pointerup',()=>removeEventListener('pointermove',m),{once:true})})
+addEventListener('resize',render)
+const ctl=document.getElementById('ctl'),app=document.getElementById('app')
+scene(S.scene);render()
+</script>
+</body>
+</html>

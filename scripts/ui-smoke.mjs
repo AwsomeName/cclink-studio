@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { sidebarEntry } from './sidebar-entry-lib.mjs'
 import { execFile } from 'node:child_process'
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -328,13 +329,7 @@ async function ensureActivityPanel(page, panelId, title) {
   })
   if (state.activePanel !== panelId || !state.sidebarVisible) {
     await showProjectNavigation(page)
-    const bar = page.locator('.activity-bar')
-    const more = bar.locator('details.activity-more')
-    const selector = `button[aria-label="${title}"]`
-    const button = bar.locator(selector)
-    if ((await more.locator(selector).count()) && !(await button.isVisible())) {
-      await more.locator('summary').click()
-    }
+    const button = await sidebarEntry(page, title)
     await button.click()
   }
 }
@@ -534,39 +529,25 @@ async function main() {
       await bar.getByRole('button', { name: '进度', exact: true }).isVisible(),
       'project progress missing',
     )
+    const labels = await bar
+      .locator('button')
+      .evaluateAll((buttons) => buttons.map((el) => el.getAttribute('aria-label')))
     assert(
-      JSON.stringify(await bar.locator('.activity-bar-group-label').allTextContents()) ===
-        JSON.stringify(['工作', '工作模式', '全部工具']),
-      'visible group headings missing',
+      JSON.stringify(labels) ===
+        JSON.stringify(['项目首页', '进度', '交办', 'Bot', '文件', '更多', '工作模式']),
+      'navigation grid order',
     )
-    const labels = [
-      '交办',
-      'Bot',
-      '文件',
-      '写作',
-      '文章发布',
-      '视频创作',
-      '产品造型',
-      '硬件生产',
-      '周期值守',
-      '工具',
-      '浏览器',
-      '终端',
-      '网页事务',
-      '定时调度',
-      '网站与账号',
-      '数据源',
-    ]
-    const buttonCount = await bar.locator('button').count()
-    assert(
-      buttonCount === labels.length + 1,
-      `expected ${labels.length + 1} navigation buttons, got ${buttonCount}`,
-    )
-    assert(
-      JSON.stringify(await bar.locator('.activity-bar-label').allTextContents()) ===
-        JSON.stringify(labels),
-      'complete labels missing or reordered',
-    )
+    for (const [trigger, expected] of [
+      ['.activity-mode', ['写作', '文章发布', '视频创作', '产品造型', '硬件生产', '周期值守']],
+      ['.activity-more', ['浏览器', 'Terminal', '网页事务', '定时调度', '网站与账号', '数据源']],
+    ]) {
+      await bar.locator(trigger).click()
+      const items = await page
+        .locator('.activity-popup button')
+        .evaluateAll((buttons) => buttons.map((el) => el.getAttribute('aria-label')))
+      assert(JSON.stringify(items) === JSON.stringify(expected), 'popup contents: ' + items)
+      await page.keyboard.press('Escape')
+    }
     const width = await page.evaluate(() => {
       return {
         actual: document.querySelector('.activity-bar').getBoundingClientRect().width,
@@ -574,8 +555,6 @@ async function main() {
       }
     })
     assert(width.actual === width.reserved, `panel width mismatch: ${JSON.stringify(width)}`)
-    const more = bar.locator('details.activity-more')
-    if (!(await more.evaluate((element) => element.open))) await more.locator('summary').click()
     assert(
       await bar.locator('button .activity-bar-label').evaluateAll((labels) =>
         labels.every((label) => {
@@ -585,10 +564,10 @@ async function main() {
           return (
             text.width <= button.width &&
             text.bottom <= button.bottom &&
-            text.left >= icon.right &&
-            Math.abs((text.top + text.bottom) / 2 - (icon.top + icon.bottom) / 2) <= 1 &&
+            text.top >= icon.bottom &&
+            text.right <= button.right &&
             label.scrollWidth <= label.clientWidth &&
-            Number.parseFloat(getComputedStyle(label).fontSize) === 13
+            Number.parseFloat(getComputedStyle(label).fontSize) === 11
           )
         }),
       ),
@@ -672,22 +651,15 @@ async function main() {
     assert(reportText.includes('硬件生产包检查报告'), 'hardware report content missing')
     await page.setViewportSize({ width: 900, height: 420 })
     await showProjectNavigation(page)
-    const shortTools = bar.locator('details.activity-more')
-    if (!(await shortTools.evaluate((element) => element.open)))
-      await shortTools.locator('summary').click()
     try {
-      const navigationSize = await page.locator('.activity-bar-main').evaluate((el) => ({
-        scroll: el.scrollHeight,
-        client: el.clientHeight,
-        viewport: window.innerHeight,
-      }))
+      const last = await sidebarEntry(page, '数据源')
+      await last.scrollIntoViewIfNeeded()
+      const rect = await last.boundingBox()
       assert(
-        navigationSize.scroll > navigationSize.client,
-        `short window did not offer navigation scrolling: ${JSON.stringify(navigationSize)}`,
+        rect && rect.y >= 0 && rect.y + rect.height <= 420,
+        'last tool unreachable at short height',
       )
-      await page.locator('.activity-bar-main').hover()
-      await page.mouse.wheel(0, 1500)
-      await page.waitForFunction(() => document.querySelector('.activity-bar-main').scrollTop > 0)
+      await page.keyboard.press('Escape')
       await ensureActivityPanel(page, 'production', '硬件生产')
       await waitForAsyncFunction(page, async () => {
         const { useUIStore } = await import('/src/stores/ui-store.ts')
@@ -696,15 +668,12 @@ async function main() {
         )
       })
       await showProjectNavigation(page)
-      const toolMenu = bar.locator('details.activity-more')
-      if (!(await toolMenu.evaluate((element) => element.open)))
-        await toolMenu.locator('summary').click()
       assert(
-        await bar.getByRole('button', { name: '硬件生产', exact: true }).isVisible(),
+        await (await sidebarEntry(page, '硬件生产')).isVisible(),
         'hardware tool is unreachable after returning to project navigation',
       )
       await page.screenshot({ path: join(evidenceDir, 'short-window.png') })
-      const video = bar.getByRole('button', { name: '视频创作', exact: true })
+      const video = await sidebarEntry(page, '视频创作')
       await video.focus()
       await video.press('Shift+F10')
       await page.locator('.unified-context-menu').waitFor({ state: 'visible' })
@@ -713,7 +682,7 @@ async function main() {
         'video keyboard context menu has the wrong activity label',
       )
       await page.keyboard.press('Escape')
-      const hardware = bar.getByRole('button', { name: '硬件生产', exact: true })
+      const hardware = await sidebarEntry(page, '硬件生产')
       await hardware.click({ button: 'right' })
       await page.locator('.unified-context-menu').waitFor({ state: 'visible' })
       assert(
