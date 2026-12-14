@@ -23,9 +23,58 @@
 - **旧格式电路板（P1）**：KiCad 9 及更早格式（编号网络表）的板，从原理图更新、布线、铺铜、填充都按文件原有写法写网络（新网络追加编号声明），不改变文件格式。工具栏“升级到 KiCad 10 格式”由 KiCad 在临时副本上整体改写，作为一步可撤销的修改，⌘S 才写盘；不会自动升级。
 - Agent：`board_read`（封装、焊盘网络与坐标、板框、飞线）、`board_edit`（移动、旋转、换面、改位号/值、删除、加板框）、`board_update_from_schematic`、`board_create`、`board_fill_zones`；`board_edit` 还能布线（route：按层给点和过孔）和铺铜（add_zone）。改动标在图上等你审阅，不写盘。
 
+## 手动绕行与推挤（P4）
+
+按 X，从焊盘、过孔或线端起线。工具栏可选“高亮冲突 / 绕行 / 推挤”，默认推挤。高亮冲突保留 P2 的违规提示和显式“允许违规”选项。绕行沿障碍物的间距边界选路；推挤可改变其他网络的直线段、角点或过孔，金色预览显示移动的铜线和过孔。过孔移动时，所跨铜层上的相连线端一起移动。点入同网络的目标铜皮完成。Backspace 回到上一个点击时的布线和推挤状态，完成后按 ⌘Z 同时撤回新线和被推开的铜。
+
+选中直线段，按 D，沿垂直于线段的方向移动鼠标，点击放置。两端用 45° 拐角保持连接。拖动封装时，相连线段按当前模式避让，⌘ 拖动沿用只移封装的操作。推挤遇到焊盘、锁定或成组铜件会尝试绕行。当前实现将已有圆弧当作固定障碍，长度太短的线段、受限布局或在交互搜索预算内找不到解时会拒绝落位。填充覆铜的板在走线或移动过孔后，应先点“填充覆铜”，再保存、运行 DRC。
+
+### 验收
+
+运行 `node scripts/kicad-p4-smoke.mjs`。脚本复制仓库的 video 工程，去掉 20 条不同网络上的指定线段；KiCad 确认产生 20 个未连接。在 Studio 中用鼠标接回这 20 条网络，重填覆铜后保存，用独立的 KiCad 10.0.8 DRC 检查。验收同时在一块小板上用相同起终点分别绕行和推挤，检查障碍物位移并验证 D 拖动和逐字节撤销。旧格式验证在有焊盘、双层走线和通孔的板上比较落线前后的 KiCad 间距和短路报告。 2026-12-14 的整板验收中，12 条网络产生了实际推挤，KiCad 10.0.8 最终报告 0 违规、0 未连接。Jetson 85 MB 板的回归测得后续编辑到重画 531 ms。
+
+### 第三方声明与移植范围
+
+路由几何及推挤搜索源于 KiCad 10.0.8 的 KiRouter。Copyright (C) 2013–2014 CERN，Copyright The KiCad Developers，原作者 Tomasz Wlostowski，原始许可 GPL-3.0-or-later。Studio 在 `kicad-pns-geometry.ts`、`kicad-pns.ts` 中将绕行凸包、两种绕行方向、线段推挤和过孔关节位移适配到 P2 的间距与网络类规则。上游 `pcbnew/router` 的 C++ 源文件及头文件合计 39,125 行，还包含差分对、蛇形线和 KiCad 工具界面等。Studio 使用自己的文档服务提交改动片段。[上游固定版本源代码](https://gitlab.com/kicad/code/kicad/-/tree/e432beac2668303194ba2040274f9e5efe773fc0/pcbnew/router)
+
+## 差分对与长度匹配（P5）
+
+按 X 后点差分焊盘，或直接按 6 选择差分对工具。在同一封装上按 KiCad 的 P/N、+/− 命名配对，网络名末尾可带数字和下划线。点击拐点，按 V 成对放置贯穿过孔，接到另一封装的同极性焊盘即完成。工具提示随鼠标显示耦合长度、未耦合长度和两线长度差。Backspace 退回上一段，Esc 取消当前差分对，⌘Z 可一次撤销整对。线宽、间距和过孔参数来自网络类，按层的差分调谐配置和自定义规则可以覆盖线宽、线间距。
+
+打开“长度”查看网络组，点网络行定位到铜线。表内单位为 mm，越界值标红。悬停可看走线、过孔和焊盘封装内长度。选中未锁定的直线段按 T，移动鼠标拉出 45° 蛇形线，预览到目标即封顶，点击落位。可在表内给某个网络输入临时目标，清空即恢复工程约束。工程文件里的毫米范围取自匹配的 `.kicad_dru` 的 `length` 规则，可按网络类匹配。KiCad 10 的网络类引用 `tuning_profiles`，其中的阻抗值以欧姆计，逐层的线宽、差分间距和传播延时各有独立字段。[KiCad 调谐配置格式](https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/common/project/tuning_profiles.cpp)
+
+Agent 可用 `board_read(lengths: true)` 读取长度及线段 UUID，`board_edit` 的 `route_diff_pair` 和 `tune_length` 与鼠标使用相同几何、文档服务和撤销历史。调长度保留原线段的两个端点，现有圆弧计入长度；直接拉蛇形线仅接受直线段。交互几何适配自 KiCad 10.0.8 的 KiRouter，Copyright (C) 2013–2014 CERN，Copyright The KiCad Developers，原始许可 GPL-3.0-or-later。[差分对](https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/router/pns_diff_pair.cpp) · [蛇形线](https://gitlab.com/kicad/code/kicad/-/blob/10.0.8/pcbnew/router/pns_meander.cpp)
+
+### 真人复验
+
+1. 复制 `scripts/fixtures/kicad-tuning` 文件夹，在 Studio 打开副本的 `usb-ddr.kicad_pcb`。按 6，点左侧 USB1 的正端（10, 10），移到（32, 10.5）按 V，再点底层 USB2 的正端（55, 10）。两条 USB 线连通，⌘Z 一次撤销两条线和两个过孔，再重做。
+2. 退出布线，选中 DQ0 的水平线段，按 T 后在走线旁向下移动鼠标。实时长度在 38.500 mm 停止增长；点击落位。在“长度”面板点 DQ0 可定位到铜线。按 ⌘S，查看 KiCad 的 DRC 结果。
+3. 同样操作已由 `scripts/kicad-p5-smoke.mjs` 驱动真实 Electron 验收。KiCad 10.0.8 报告断线、短路、间距、差分对和长度违规均为 0。独立对照还将 USB 长度限制夹在 Studio 结果上下 0.002 mm，再分别偏移 −0.05 和 +0.05 mm，两次都由 KiCad 对两根 USB 线报错。关闭计算过孔高度，两端各 0.3 mm 的封装内长度仍保留，两根 USB 线各减少 1.580 mm。该自制示例另有 4 条未配置示例封装库的警告、1 条背面丝印未镜像的警告。
+
+## 自动布线（P6）
+
+打开电路板，点击“自动布线…”。对话框列出本机引擎状态、范围与可用铜层。可布全部未布网络、指定网络或选中的两个及以上器件之间的网络。“保留已有走线”默认开启。关闭后仅替换范围内允许移动的走线和过孔，锁定、成组、跨越所选器件范围的铜线继续保留。单层模式禁止新增过孔。点击“开始自动布线”后可查看引擎报告的轮次、剩余连接和布通率，也可取消。
+
+Studio 从当前未保存版本导出 Specctra DSN，后台运行固定引擎，读取 SES 中的网络、线宽、坐标、铜层和过孔。带覆铜的板先在临时副本中用 KiCad 重填，再把走线、过孔及覆铜作为一项改动交给主进程文档服务审阅。运行中修改、重载或关闭文档会使在途结果失效。点击“全部撤销”恢复原文本，“全部保留”后可继续编辑，按 ⌘S 才写盘。导入后自动运行 KiCad DRC。审阅栏列出新增线段、过孔和全板未布通网络数。“查看未布通”打开网络列表，点击网络可定位到一条尚未连接的飞线。面板分别显示 FreeRouting 的违规数和 KiCad 的结论，两者对违规和连接的计数单位不同。
+
+### 固定版本、许可和分发
+
+- 已批准的唯一制品是 **FreeRouting v2.6.0 macOS ARM64 原生 CLI**，官方压缩包 22,967,212 字节，SHA-256 为 `3ddca95100520dcb8390e88c6b35ea0609a33e58c4c1892cc78f37f7a645ff5e`。解包后的 Mach-O SHA-256 为 `d613acc18d9d3a2e1a0807362f24fb25eb4a6c334150f990038bb21450c5f4f0`。验收时已禁止布线进程访问网络，无需系统 Java。**升级版本需用户另行批准**，安装器只读取固定发行标签。[官方下载](https://github.com/freerouting/freerouting/releases/download/v2.6.0/freerouting-cli-2.6.0-macos-arm64.tar.gz) · [官方发行清单](https://github.com/freerouting/freerouting/releases/tag/v2.6.0)
+- 上游许可为 **GPLv3**。独立组件保留许可、版权及来源说明。与组件在同一发行位置提供 `freerouting-2.6.0-corresponding-source.tar.gz`，供用户取得对应版本的完整源码、依赖许可与构建说明，包含生成该版本组件所用的包装脚本。安装器要求同一固定标签中存在对应源码资产。[许可证](https://github.com/freerouting/freerouting/blob/v2.6.0/LICENSE) · [固定版本源码](https://github.com/freerouting/freerouting/tree/v2.6.0)
+- 官方 CLI 只有 ad-hoc 签名，没有发布者 Team ID。也检查了同版 [官方桌面 DMG](https://github.com/freerouting/freerouting/releases/download/v2.6.0/freerouting-2.6.0-macos-arm64.dmg)，实测 SHA-256 为 `59b70a88b5ef5ce692842292efad9620def72803137f170405ed95208ca395bb`，包含 JAR 和 Java 运行时，应用同样只有 ad-hoc 签名，Gatekeeper 返回 rejected。[上游 macOS 打包脚本](https://github.com/freerouting/freerouting/blob/v2.6.0/scripts/build/create-distribution-macos-arm64.sh)
+- 产品采用 **CCLink 独立签名和公证**。受保护的临时 macOS runner 按官方哈希核验 CLI，使用 CCLink Developer ID（Team `H4NAWHF52C`）为后台应用签名，对应用及 DMG 分别公证并装订票据。组件标识、版本和上游哈希写入签名覆盖的 Info.plist。准备入口为 `scripts/kicad-prepare-freerouting-component.sh`。Studio 安装包不内置 FreeRouting。用户点击安装后，共用组件安装器按固定标签 `freerouting-v2.6.0-macos-arm64` 读取独立 DMG 的精确长度和 SHA-256，校验签名和公证后放到 `~/Applications/CCLink FreeRouting 2.6.0.app`。该标签须是不可变稳定发行，避免同版本被替换。布线子进程禁用网络并关闭遥测。
+- **分发状态**：实际对外发布另行授权。本轮尚无公开的 CCLink 签名组件，正式应用的一键安装会提示组件尚未公开。真实应用的功能验收在隔离开发版使用逐字节核验过的官方 CLI；正式应用仅使用通过 CCLink 发布者校验的组件。
+
+### 真人复验
+
+1. 在 `pic_programmer` 工程副本中去除原有 370 段走线、6 个过孔。打开自动布线面板，选择全部网络、F.Cu 和 B.Cu。先启动并取消，检查文件没有改动。
+2. 单选网络 `Net-(C5-Pad1)`，仅允许 F.Cu，完成后检查新增线段的网络和层。点“全部撤销”。再选择“选中的器件之间”，指定 R10 与 C5，重复检查。
+3. 切回全板双层，开始布线，在审阅栏点“全部撤销”检查文件与起点逐字节一致。再次运行，检查布通率、KiCad DRC，点“全部保留”后保存。自动验收入口为 `node scripts/kicad-p6-smoke.mjs`，从官方 Release 获取测试引擎，也可通过 `FREEROUTING_TEST_ARCHIVE` 指定相同哈希的本地缓存。
+4. 真实 Electron 验收中，FreeRouting 报告的待连项从 123 降至 0，布通率 100%，引擎另报 1 项违规。独立运行 KiCad 10.0.8 DRC，未连接从 86 项降至 0，保存后的间距违规与短路均为 0。验收副本布线前后各有 41 条相同类型的示例封装库警告。铜层文字按外包区域避让，复杂板上可能比逐笔画绕行占用更多空间。当前自定义焊盘支持填充多边形图元，其他未支持的自定义图元会中止导出并提示原因。
+
 ## 还不能做
 
-布线时自动绕行和推挤（P4，目前是“高亮冲突”：标红并拒绝落下）；拖动时走线绕让（P4，目前只拉伸连在焊盘上的那一段，可能与旁边的铜冲突，松手后会标出）；差分对、长度匹配（P5）；自动布线（P6）；覆铜挖空（覆铜内部开孔，目前用禁布区代替）；对照 KiCad 出图（KiCad 的电路板 SVG 只裁出板子区域，坐标无法与 Studio 画布对齐）。分期见 [kicad-pro-editing-2026-12-13](../design/kicad-pro-editing-2026-12-13/product-logic.md)。
+覆铜挖空（覆铜内部开孔，目前用禁布区代替）；对照 KiCad 出图（KiCad 的电路板 SVG 只裁出板子区域，坐标无法与 Studio 画布对齐）。分期见 [kicad-pro-editing-2026-12-13](../design/kicad-pro-editing-2026-12-13/product-logic.md)。
 
 ## 实现
 
@@ -89,3 +138,7 @@ MVP-1（17 项）、MVP-2（8 项）真实应用验收回归通过。
 X 布线 R1.2 → D1.2（绕到器件上方，点到目标焊盘自动结束）→ GND 两个焊盘各拉一段线、V 打过孔换到底层 → “铺铜”选 GND / B.Cu，KiCad 填充后 GND 经覆铜连通 → 真实 Agent（本机 Codex）用 `board_read` + `board_edit`（route）在 F.Cu 上用 45° 走线连好 +3V3，再用 `board_fill_zones` 重填覆铜，画布“Agent 改了 2 处 · 未保存”，全部保留 → Studio 飞线 0 → ⌘S“KiCad 10.0.8 校验通过”，DRC“0 错误 · 0 未连接 · 0 与原理图不一致”，KiCad 在副本上独立复核结果相同。
 
 不带 `--agent` 时 +3V3 由鼠标布线，6 项通过。MVP-1（17）、MVP-2（8）、MVP-3（6）回归通过。Agent 运行中有一次 `editor_read`（Markdown 编辑器工具）空参数超时，是 Agent 试错，与电路板工具无关。
+
+## P3 原理图层级回归
+
+打开同一工程的原理图可查看跨页网络并按实例编号，操作及验收见[原理图编辑器](kicad-schematic-editor.md)。电路板继续通过 KiCad 工程网表执行“从原理图更新”。本轮回归在真实 Studio 中运行电路板编辑、手动布线、P1、P2 及大板性能脚本。85 MB Jetson 板两次后续编辑到重画实测 556 和 595 ms，video 板为 123 和 128 ms。

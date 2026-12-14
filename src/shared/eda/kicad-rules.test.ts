@@ -5,6 +5,9 @@ import {
   netClassOf,
   parseBoardRules,
   parseCustomRules,
+  pairDimensions,
+  netConstraint,
+  otherPolarity,
   trackWidthFor,
   wildcardMatch,
 } from './kicad-rules'
@@ -83,7 +86,6 @@ describe('KiCad design rules', () => {
     expect(trackWidthFor(rules, '/SDA', 'F.Cu').width).toBe(0.2)
     expect(rules.unsupported).toEqual([
       "规则 fpga：条件“A.intersectsArea('underFPGA')”Studio 无法实时判断",
-      '规则 len：length 不实时检查',
     ])
   })
 
@@ -120,7 +122,7 @@ describe('KiCad design rules', () => {
 	(constraint clearance (min 1mm))
 )`)
     expect(custom.map((rule) => rule.name)).toEqual(['(85_ohm_inner', '(hs_zone_clearance'])
-    expect(unsupported).toEqual(['规则 (85_ohm_inner：diff_pair_gap 不实时检查'])
+    expect(unsupported).toEqual([])
   })
 
   it('falls back to KiCad defaults without project files', () => {
@@ -128,4 +130,57 @@ describe('KiCad design rules', () => {
     expect(netClassOf(rules, 'X').name).toBe('Default')
     expect(clearanceBetween(rules, track('A'), track('B')).value).toBe(0.2)
   })
+})
+
+it('uses the differential profile on the assigned layer and resolves length limits in millimetres', () => {
+  const rules = parseBoardRules(
+    JSON.stringify({
+      net_settings: {
+        classes: [
+          {
+            name: 'USB',
+            tuning_profile: '90 ohm',
+            diff_pair_width: 0.2,
+            diff_pair_gap: 0.24,
+            clearance: 0.3,
+          },
+        ],
+        netclass_patterns: [{ netclass: 'USB', pattern: 'TX*' }],
+      },
+      tuning_profiles: {
+        tuning_profiles_impedance_geometric: [
+          {
+            type: 1,
+            profile_name: '90 ohm',
+            target_impedance: 90,
+            layer_entries: [
+              { signal_layer: 'F.Cu', width: 188000, diff_pair_gap: 155000, delay: 6.2 },
+            ],
+          },
+        ],
+      },
+    }),
+    `(version 1)(rule "budget" (condition "A.NetClass == 'USB'") (constraint length (min 1in) (max 26mm)))`,
+  )
+  expect(pairDimensions(rules, 'TX_P1', 'F.Cu')).toMatchObject({
+    width: 0.188,
+    gap: 0.155,
+    profile: '90 ohm',
+  })
+  expect(pairDimensions(rules, 'TX_P1', 'B.Cu')).toMatchObject({ width: 0.2, gap: 0.24 })
+  expect(netConstraint(rules, 'TX_N1', 'F.Cu', 'length')).toMatchObject({
+    min: 25.4,
+    max: 26,
+    source: 'budget',
+  })
+  expect(otherPolarity('TX_N1')).toBe('TX_P1')
+  expect(
+    clearanceBetween(
+      rules,
+      { net: 'TX_N1', layer: 'F.Cu', type: 'track' },
+      { net: 'TX_P1', layer: 'F.Cu', type: 'track' },
+    ).value,
+  ).toBe(0.155)
+  expect(otherPolarity('USB+')).toBe('USB-')
+  expect(otherPolarity('CLOCK')).toBeNull()
 })

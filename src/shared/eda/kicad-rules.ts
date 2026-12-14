@@ -20,6 +20,7 @@ export interface NetClassRules {
   viaDrill: number
   diffPairWidth: number
   diffPairGap: number
+  tuningProfile?: string
   diffPairViaGap: number
 }
 
@@ -45,7 +46,7 @@ export interface RuleItem {
 type Condition = (a: RuleItem, b: RuleItem | null) => boolean
 
 interface Constraint {
-  kind: 'clearance' | 'track_width'
+  kind: 'clearance' | 'track_width' | 'diff_pair_gap' | 'length' | 'diff_pair_uncoupled' | 'skew'
   min?: number
   opt?: number
   max?: number
@@ -60,6 +61,12 @@ export interface CustomRule {
 
 export interface BoardRules {
   board: BoardMinimums
+  useViaHeight?: boolean
+  profiles?: Array<{
+    name: string
+    type: number
+    layers: Array<{ layer: string; width: number; gap: number; delay: number }>
+  }>
   classes: NetClassRules[]
   /** Explicit net → class assignments (written by KiCad from schematic directives). */
   assignments: Record<string, string>
@@ -121,19 +128,20 @@ export function parseBoardRules(projectJson: string | null, druText: string | nu
     ),
   }
   const netSettings = (project.net_settings ?? {}) as Record<string, unknown>
-  const classes = (Array.isArray(netSettings.classes) ? netSettings.classes : []).map(
-    (raw: Record<string, unknown>) => ({
-      name: String(raw.name ?? 'Default'),
-      priority: numberOr(raw.priority, raw.name === 'Default' ? DEFAULT_CLASS.priority : 0),
-      clearance: numberOr(raw.clearance, DEFAULT_CLASS.clearance),
-      trackWidth: numberOr(raw.track_width, DEFAULT_CLASS.trackWidth),
-      viaDiameter: numberOr(raw.via_diameter, DEFAULT_CLASS.viaDiameter),
-      viaDrill: numberOr(raw.via_drill, DEFAULT_CLASS.viaDrill),
-      diffPairWidth: numberOr(raw.diff_pair_width, DEFAULT_CLASS.diffPairWidth),
-      diffPairGap: numberOr(raw.diff_pair_gap, DEFAULT_CLASS.diffPairGap),
-      diffPairViaGap: numberOr(raw.diff_pair_via_gap, DEFAULT_CLASS.diffPairViaGap),
-    }),
-  )
+  const classes: NetClassRules[] = (
+    Array.isArray(netSettings.classes) ? netSettings.classes : []
+  ).map((raw: Record<string, unknown>) => ({
+    name: String(raw.name ?? 'Default'),
+    priority: numberOr(raw.priority, raw.name === 'Default' ? DEFAULT_CLASS.priority : 0),
+    clearance: numberOr(raw.clearance, DEFAULT_CLASS.clearance),
+    trackWidth: numberOr(raw.track_width, DEFAULT_CLASS.trackWidth),
+    viaDiameter: numberOr(raw.via_diameter, DEFAULT_CLASS.viaDiameter),
+    viaDrill: numberOr(raw.via_drill, DEFAULT_CLASS.viaDrill),
+    tuningProfile: typeof raw.tuning_profile === 'string' ? raw.tuning_profile : undefined,
+    diffPairWidth: numberOr(raw.diff_pair_width, DEFAULT_CLASS.diffPairWidth),
+    diffPairGap: numberOr(raw.diff_pair_gap, DEFAULT_CLASS.diffPairGap),
+    diffPairViaGap: numberOr(raw.diff_pair_via_gap, DEFAULT_CLASS.diffPairViaGap),
+  }))
   if (!classes.some((item) => item.name === 'Default')) classes.push({ ...DEFAULT_CLASS })
   const assignments: Record<string, string> = {}
   const rawAssignments = netSettings.netclass_assignments
@@ -155,7 +163,34 @@ export function parseBoardRules(projectJson: string | null, druText: string | nu
   const { custom, unsupported } = druText
     ? parseCustomRules(druText)
     : { custom: [], unsupported: [] }
-  return bindRules({ board, classes, assignments, patterns, custom, unsupported })
+  const tuning = (project.tuning_profiles ?? {}) as Record<string, unknown>
+  const entries = tuning.tuning_profiles_impedance_geometric
+  const profiles: BoardRules['profiles'] = Array.isArray(entries)
+    ? entries
+        .filter((p) => p && typeof p.profile_name === 'string' && Array.isArray(p.layer_entries))
+        .map((p) => ({
+          name: p.profile_name,
+          type: p.type,
+          layers: p.layer_entries
+            .filter((e: Record<string, unknown>) => e && typeof e.signal_layer === 'string')
+            .map((e: Record<string, unknown>) => ({
+              layer: String(e.signal_layer),
+              width: numberOr(e.width, 0) / 1e6,
+              gap: numberOr(e.diff_pair_gap, 0) / 1e6,
+              delay: numberOr(e.delay, 0),
+            })),
+        }))
+    : []
+  return bindRules({
+    board,
+    classes,
+    assignments,
+    patterns,
+    custom,
+    unsupported,
+    profiles,
+    useViaHeight: rules.use_height_for_length_calcs !== false,
+  })
 }
 
 /** KiCad wildcard match (`*`, `?`), case-insensitive as KiCad's net class patterns are. */
@@ -226,6 +261,12 @@ export interface RuleValue {
   source: string
 }
 
+/** BOARD::MatchDpSuffix allows trailing bus indices and underscores. */
+export function otherPolarity(net: string): string | null {
+  const m = /^(.*?)([PN+-])([0-9_]*)$/.exec(net)
+  return m ? m[1] + { P: 'N', N: 'P', '+': '-', '-': '+' }[m[2]] + m[3] : null
+}
+
 /** Required copper clearance between `a` and `b` (KiCad: the larger of both sides' rules). */
 export function clearanceBetween(rules: BoardRules, a: RuleItem, b: RuleItem): RuleValue {
   if (b.type === 'edge') {
@@ -242,6 +283,14 @@ export function clearanceBetween(rules: BoardRules, a: RuleItem, b: RuleItem): R
   const classA = netClassOf(rules, a.net)
   const classB = netClassOf(rules, b.net)
   const best = classA.clearance >= classB.clearance ? classA : classB
+  if (a.net && otherPolarity(a.net) === b.net && classA.name === classB.name) {
+    const entry = rules.profiles
+      ?.find((p) => p.type === 1 && p.name === classA.tuningProfile)
+      ?.layers.find((l) => l.layer === a.layer && l.gap > 0)
+    const gap = entry?.gap ?? classA.diffPairGap
+    if (gap < best.clearance)
+      return { value: Math.max(rules.board.clearance, gap), source: `差分对 ${classA.name}` }
+  }
   if (best.clearance >= rules.board.clearance) {
     return { value: best.clearance, source: `网络类 ${best.name}` }
   }
@@ -269,6 +318,44 @@ export function trackWidthFor(
   }
 }
 
+/** Native DRC length, skew and differential coupling limits. A missing rule
+ * leaves the target unset. In particular target_impedance is never a length. */
+export function netConstraint(
+  rules: BoardRules,
+  net: string,
+  layer: string,
+  kind: 'length' | 'skew' | 'diff_pair_uncoupled' | 'diff_pair_gap',
+) {
+  const match = customConstraint(rules, kind, { type: 'track', net, layer }, null)
+  return match ? { ...match.constraint, source: match.rule.name } : null
+}
+
+export function pairDimensions(rules: BoardRules, net: string, layer: string) {
+  const nc = netClassOf(rules, net)
+  const profile = rules.profiles?.find((p) => p.type === 1 && p.name === nc.tuningProfile)
+  const entry = profile?.layers.find((l) => l.layer === layer && l.gap > 0 && l.width > 0)
+  const width = customConstraint(
+    rules,
+    'track_width',
+    { type: 'track', net, layer },
+    null,
+  )?.constraint
+  const gap = netConstraint(rules, net, layer, 'diff_pair_gap')
+  const bounded = (
+    value: number,
+    limits: { min?: number; max?: number } | null | undefined,
+    min: number,
+  ) => Math.min(limits?.max ?? Infinity, Math.max(min, limits?.min ?? 0, value))
+  return {
+    width: bounded(width?.opt ?? entry?.width ?? nc.diffPairWidth, width, rules.board.trackWidth),
+    gap: bounded(gap?.opt ?? entry?.gap ?? nc.diffPairGap, gap, rules.board.clearance),
+    viaSize: nc.viaDiameter,
+    viaDrill: nc.viaDrill,
+    viaGap: nc.diffPairViaGap,
+    profile: entry ? profile?.name : undefined,
+  }
+}
+
 // ---------- .kicad_dru ----------
 
 /** Millimetres from a KiCad rule value (`0.2mm`, `8mil`, `0.2`). */
@@ -286,7 +373,14 @@ function lengthOf(value: string): number | undefined {
         : number
 }
 
-const SUPPORTED_CONSTRAINTS = new Set(['clearance', 'track_width'])
+const SUPPORTED_CONSTRAINTS = new Set([
+  'clearance',
+  'track_width',
+  'diff_pair_gap',
+  'length',
+  'diff_pair_uncoupled',
+  'skew',
+])
 
 export function parseCustomRules(text: string): { custom: CustomRule[]; unsupported: string[] } {
   const custom: CustomRule[] = []

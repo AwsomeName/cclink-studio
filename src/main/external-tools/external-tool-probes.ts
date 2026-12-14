@@ -1,3 +1,4 @@
+import { probeFreerouting } from './freerouting-component'
 import { execFile } from 'node:child_process'
 import { constants } from 'node:fs'
 import { access } from 'node:fs/promises'
@@ -27,6 +28,7 @@ export function createExternalToolProbes(
   deps: ExternalToolProbeDependencies,
 ): Record<ExternalToolId, ExternalToolProbe> {
   return {
+    freerouting: probeFreerouting,
     codex: async (signal) => {
       let executable: string
       try {

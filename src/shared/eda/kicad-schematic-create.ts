@@ -32,11 +32,13 @@ export interface PlaceSymbolOp {
   footprint?: string
   uuid?: string
   /** KiCad project name for the instance path when the sheet has no parts yet. */
+  instances?: Array<{ path: string; reference: string }>
   project?: string
 }
 
 export interface AddWireOp {
   op: 'add_wire'
+  kind?: 'wire' | 'bus'
   points: Point[]
 }
 
@@ -45,7 +47,7 @@ export interface AddLabelOp {
   text: string
   at: Point
   angle?: number
-  kind?: 'label' | 'global_label'
+  kind?: 'label' | 'global_label' | 'hierarchical_label'
   uuid?: string
 }
 
@@ -54,7 +56,18 @@ export interface AddNoConnectOp {
   at: Point
 }
 
-export type SchematicCreateOp = PlaceSymbolOp | AddWireOp | AddLabelOp | AddNoConnectOp
+export interface AddBusEntryOp {
+  op: 'add_bus_entry'
+  at: Point
+  size: Point
+}
+
+export type SchematicCreateOp =
+  | AddBusEntryOp
+  | PlaceSymbolOp
+  | AddWireOp
+  | AddLabelOp
+  | AddNoConnectOp
 
 export class SchematicCreateError extends Error {}
 
@@ -84,7 +97,7 @@ function topLevelInsertion(text: string, schematic: KicadSchematic): number {
   return text.slice(start, target).trim() === '' ? start : target
 }
 
-function insertTopLevel(text: string, schematic: KicadSchematic, nodes: string[]): TextEdit {
+export function insertTopLevel(text: string, schematic: KicadSchematic, nodes: string[]): TextEdit {
   const at = topLevelInsertion(text, schematic)
   return { start: at, end: at, text: nodes.map((node) => `${indentBlock(node, '\t')}\n`).join('') }
 }
@@ -162,7 +175,9 @@ export function placeSymbolEdits(
   const pinNodes = [...new Set(pins.map((pin) => pin.number))].map(
     (number) => `(pin ${quote(number)}\n\t(uuid ${quote(newUuid())})\n)`,
   )
-  const { project, path } = instancePath(text, schematic, op.project)
+  const fallback = instancePath(text, schematic, op.project)
+  const project = op.project ?? fallback.project
+  const instances = op.instances ?? [{ path: fallback.path, reference }]
   const node = [
     '(symbol',
     `\t(lib_id ${quote(op.libId)})`,
@@ -178,10 +193,10 @@ export function placeSymbolEdits(
     ...pinNodes.map((pin) => indentBlock(pin, '\t')),
     '\t(instances',
     `\t\t(project ${quote(project)}`,
-    `\t\t\t(path ${quote(path)}`,
-    `\t\t\t\t(reference ${quote(reference)})`,
-    `\t\t\t\t(unit ${unit})`,
-    '\t\t\t)',
+    ...instances.map(
+      (instance) =>
+        `\t\t\t(path ${quote(instance.path)} (reference ${quote(instance.reference)}) (unit ${unit}))`,
+    ),
     '\t\t)',
     '\t)',
     ')',
@@ -248,8 +263,8 @@ export function addWireEdits(text: string, schematic: KicadSchematic, op: AddWir
     if (a.x !== b.x || a.y !== b.y) segments.push([a, b])
   }
   if (segments.length === 0) throw new SchematicCreateError('导线至少需要两个不同的点')
-  const nodes = segments.map(([a, b]) => wireNode(a, b))
-  for (const at of neededJunctions(schematic, segments)) {
+  const nodes = segments.map(([a, b]) => wireNode(a, b, op.kind))
+  for (const at of neededJunctions(schematic, segments, op.kind ?? 'wire')) {
     nodes.push(
       `(junction\n\t(at ${xy(at)})\n\t(diameter 0)\n\t(color 0 0 0 0)\n\t(uuid ${quote(newUuid())})\n)`,
     )
@@ -262,16 +277,21 @@ export function addWireEdits(text: string, schematic: KicadSchematic, op: AddWir
  * middle of another wire. Checked for the new segments' ends and for existing ends that land
  * on the new segments.
  */
-function neededJunctions(schematic: KicadSchematic, segments: Array<[Point, Point]>): Point[] {
+function neededJunctions(
+  schematic: KicadSchematic,
+  segments: Array<[Point, Point]>,
+  kind: 'wire' | 'bus',
+): Point[] {
   const existing = schematic.wires
-    .filter((wire) => wire.kind === 'wire')
+    .filter((wire) => wire.kind === kind)
     .flatMap((wire) =>
       wire.points.slice(1).map((point, index) => [wire.points[index], point] as [Point, Point]),
     )
   const all = [...existing, ...segments]
-  const pins = schematic.symbols.flatMap((symbol) =>
-    placedPins(schematic, symbol).map((pin) => pin.at),
-  )
+  const pins =
+    kind === 'bus'
+      ? []
+      : schematic.symbols.flatMap((symbol) => placedPins(schematic, symbol).map((pin) => pin.at))
   const junctions = new Set(schematic.junctions.map((junction) => pointKey(junction.at)))
   const candidates = new Map<string, Point>()
   for (const [a, b] of segments) {
@@ -298,6 +318,20 @@ function neededJunctions(schematic: KicadSchematic, segments: Array<[Point, Poin
   return result
 }
 
+export function addBusEntryEdits(
+  text: string,
+  schematic: KicadSchematic,
+  op: AddBusEntryOp,
+): TextEdit[] {
+  if (!op.size.x || Math.abs(op.size.x) !== Math.abs(op.size.y))
+    throw new SchematicCreateError('总线入口须为 45° 斜线')
+  return [
+    insertTopLevel(text, schematic, [
+      `(bus_entry (at ${xy(op.at)}) (size ${xy(op.size)}) (stroke (width 0) (type default)) (uuid ${quote(newUuid())}))`,
+    ]),
+  ]
+}
+
 // ---------- labels and flags ----------
 
 export function addLabelEdits(text: string, schematic: KicadSchematic, op: AddLabelOp): TextEdit[] {
@@ -321,17 +355,21 @@ export function addLabelEdits(text: string, schematic: KicadSchematic, op: AddLa
           ')',
         ].join('\n')
       : [
-          `(global_label ${quote(escapeLabel(value))}`,
+          `(${kind} ${quote(escapeLabel(value))}`,
           '\t(shape bidirectional)',
           `\t(at ${xy(op.at)} ${angle})`,
           '\t(fields_autoplaced yes)',
           effects(right ? 'right' : 'left'),
           `\t(uuid ${quote(uuid)})`,
-          '\t(property "Intersheetrefs" "${INTERSHEET_REFS}"',
-          `\t\t(at ${xy(op.at)} 0)`,
-          '\t\t(hide yes)',
-          '\t\t(effects\n\t\t\t(font\n\t\t\t\t(size 1.27 1.27)\n\t\t\t)\n\t\t)',
-          '\t)',
+          ...(kind === 'global_label'
+            ? [
+                '\t(property "Intersheetrefs" "${INTERSHEET_REFS}"',
+                `\t\t(at ${xy(op.at)} 0)`,
+                '\t\t(hide yes)',
+                '\t\t(effects\n\t\t\t(font\n\t\t\t\t(size 1.27 1.27)\n\t\t\t)\n\t\t)',
+                '\t)',
+              ]
+            : []),
           ')',
         ].join('\n')
   return [insertTopLevel(text, schematic, [node])]
@@ -350,7 +388,7 @@ export function addNoConnectEdits(
 }
 
 /** A blank KiCad schematic (A4), readable by KiCad 9 and later. */
-export function blankSchematic(uuid: string = newUuid()): string {
+export function blankSchematic(uuid: string = newUuid(), root = true): string {
   return [
     '(kicad_sch',
     '\t(version 20250114)',
@@ -359,11 +397,7 @@ export function blankSchematic(uuid: string = newUuid()): string {
     `\t(uuid ${quote(uuid)})`,
     '\t(paper "A4")',
     '\t(lib_symbols)',
-    '\t(sheet_instances',
-    '\t\t(path "/"',
-    '\t\t\t(page "1")',
-    '\t\t)',
-    '\t)',
+    ...(root ? ['\t(sheet_instances', '\t\t(path "/"', '\t\t\t(page "1")', '\t\t)', '\t)'] : []),
     '\t(embedded_fonts no)',
     ')',
     '',

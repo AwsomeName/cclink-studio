@@ -1,3 +1,4 @@
+import { signedFreeroutingRelease } from './freerouting-component'
 import { execFile } from 'node:child_process'
 import { constants } from 'node:fs'
 import { access } from 'node:fs/promises'
@@ -38,7 +39,7 @@ export function createStudioExternalToolService(
   })
   return new ExternalToolService({
     installer: {
-      release: userAppRelease,
+      release: (id) => (id === 'freerouting' ? signedFreeroutingRelease() : userAppRelease(id)),
       install: (release, signal, onProgress) => installer.install(release, signal, onProgress),
       uninstall: (toolId) => installer.uninstall(toolId),
       readReceipt: (toolId) => installer.readReceipt(toolId),

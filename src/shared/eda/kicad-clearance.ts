@@ -29,7 +29,7 @@ export interface Violation {
   uuid: string
 }
 
-type Shape =
+export type ClearanceShape =
   | { kind: 'capsule'; a: Point; b: Point; radius: number }
   | { kind: 'circle'; center: Point; radius: number }
   | { kind: 'polygon'; points: Point[] }
@@ -40,7 +40,7 @@ interface Obstacle {
   net: string
   /** Copper layers it is on ('*' for every layer: edges, holes). */
   layers: Set<string> | '*'
-  shape: Shape
+  shape: ClearanceShape
   box: { minX: number; minY: number; maxX: number; maxY: number }
   label: string
   uuid: string
@@ -76,7 +76,7 @@ function segmentsIntersect(a: Point, b: Point, c: Point, d: Point): boolean {
 }
 
 /** Distance from segment a–b (zero width) to the edge of `shape`; 0 when they overlap. */
-function distanceTo(shape: Shape, a: Point, b: Point): number {
+function distanceTo(shape: ClearanceShape, a: Point, b: Point): number {
   switch (shape.kind) {
     case 'capsule':
       return Math.max(0, segmentSegmentDistance(a, b, shape.a, shape.b) - shape.radius)
@@ -100,7 +100,7 @@ function distanceTo(shape: Shape, a: Point, b: Point): number {
 }
 
 /** Closest point of segment a–b to the shape (for markers). */
-function closestOn(shape: Shape, a: Point, b: Point): Point {
+function closestOn(shape: ClearanceShape, a: Point, b: Point): Point {
   const target =
     shape.kind === 'circle'
       ? shape.center
@@ -136,7 +136,7 @@ function boxOf(points: Point[], pad: number): Obstacle['box'] {
 }
 
 /** An arc start → mid → end as a polyline (KiCad's max error is 5 µm; 32 pieces is finer). */
-function arcPoints(start: Point, mid: Point, end: Point): Point[] {
+export function arcPoints(start: Point, mid: Point, end: Point): Point[] {
   const circle = circleThrough(start, mid, end)
   if (!circle) return [start, end]
   const angle = (p: Point): number => Math.atan2(p.y - circle.center.y, p.x - circle.center.x)
@@ -342,8 +342,20 @@ export class ClearanceIndex {
     return found
   }
 
+  /** Actual colliding obstacle geometry in the same spatial cells used by DRC. */
+  obstacleShapes(copper: NewCopper, violation: Violation): ClearanceShape[] {
+    return this.near(copper.a, copper.b, copper.radius + this.maxClearance + 0.05)
+      .filter(
+        (o) =>
+          o.uuid === violation.uuid &&
+          (o.layers === '*' || copper.layers.some((l) => o.layers !== '*' && o.layers.has(l))) &&
+          distanceTo(o.shape, copper.a, copper.b) <= copper.radius + violation.required + 1e-6,
+      )
+      .map((o) => o.shape)
+  }
+
   /** Every rule the new copper breaks, worst first per other item. */
-  check(copper: NewCopper): Violation[] {
+  check(copper: NewCopper, skip?: ReadonlySet<string>): Violation[] {
     const reach = copper.radius + this.maxClearance + 0.05
     const violations = new Map<string, Violation>()
     const keep = (violation: Violation): void => {
@@ -352,6 +364,7 @@ export class ClearanceIndex {
       if (!existing || violation.actual < existing.actual) violations.set(key, violation)
     }
     for (const obstacle of this.near(copper.a, copper.b, reach)) {
+      if (skip?.has(obstacle.uuid)) continue
       const sharesLayer =
         obstacle.layers === '*' ||
         copper.layers.some((layer) => (obstacle.layers as Set<string>).has(layer))
@@ -456,7 +469,7 @@ function item(copper: NewCopper): RuleItem {
   return { type: copper.type, net: copper.net, layer: copper.layers[0] }
 }
 
-function expandViaLayers(layers: string[], copper: string[]): string[] {
+export function expandViaLayers(layers: string[], copper: string[]): string[] {
   // A through via spans every copper layer between its two named layers.
   if (layers.length < 2) return copper
   const first = copper.indexOf(layers[0])
@@ -465,7 +478,7 @@ function expandViaLayers(layers: string[], copper: string[]): string[] {
   return copper.slice(Math.min(first, last), Math.max(first, last) + 1)
 }
 
-function padShape(center: Point, pad: PcbPad): Shape {
+function padShape(center: Point, pad: PcbPad): ClearanceShape {
   if (pad.shape === 'circle') return { kind: 'circle', center, radius: pad.size.x / 2 }
   return { kind: 'polygon', points: padOutline(center, pad) }
 }

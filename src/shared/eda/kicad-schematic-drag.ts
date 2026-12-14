@@ -37,6 +37,12 @@ export function movingPoints(schematic: KicadSchematic, uuids: string[]): Set<st
   for (const item of [...schematic.labels, ...schematic.junctions, ...schematic.noConnects]) {
     if (selected.has(item.uuid)) keys.add(pointKey(item.at))
   }
+  for (const entry of schematic.busEntries) {
+    if (selected.has(entry.uuid)) {
+      keys.add(pointKey(entry.at))
+      keys.add(pointKey(entry.end))
+    }
+  }
   for (const sheet of schematic.sheets) {
     if (selected.has(sheet.uuid)) for (const pin of sheet.pins) keys.add(pointKey(pin.at))
   }

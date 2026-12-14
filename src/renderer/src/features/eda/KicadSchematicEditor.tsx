@@ -16,7 +16,7 @@ import {
   unescapeKicad,
   type DrawnItem,
 } from '@shared/eda/kicad-schematic-render'
-import { useTabStore } from '../../stores/tab-store'
+import { useSheetContext, useSchematicHierarchy } from './use-schematic-hierarchy'
 import { ExternalToolCard } from '../../components/external-tools/ExternalToolCard'
 import { DrawnItemView } from './SchematicPrimitives'
 import { SchematicLibraryDrawer } from './SchematicLibraryDrawer'
@@ -66,9 +66,12 @@ interface Parsed {
   connectivity: ReturnType<typeof computeConnectivity>
 }
 
-function parse(text: string): Parsed | { error: string } {
+function parse(
+  text: string,
+  instance?: { project: string; path: string },
+): Parsed | { error: string } {
   try {
-    const schematic = parseKicadSchematic(text)
+    const schematic = parseKicadSchematic(text, instance)
     const items = renderSchematic(schematic)
     return {
       schematic,
@@ -95,8 +98,11 @@ export function KicadSchematicEditor({
 }): React.ReactElement {
   const eda = window.cclinkStudio.eda
   // The main-process document service owns the document; this view follows its snapshots.
-  const doc = useKicadDocument(filePath, tabId)
+  const context = useSheetContext(tabId)
+  const doc = useKicadDocument(filePath, tabId, context)
   const { snapshot, loadError, saving, banner, setBanner } = doc
+  const hierarchy = useSchematicHierarchy(snapshot, context, doc.accept, doc.fail)
+  const [frame, setFrame] = useState<{ start: Point; end: Point; done: boolean } | null>(null)
   const [view, setView] = useState<View | null>(null)
   const [size, setSize] = useState({ width: 0, height: 0 })
   const [selection, setSelection] = useState<string[]>([])
@@ -138,7 +144,21 @@ export function KicadSchematicEditor({
 
   // ---------- derived ----------
 
-  const parsed = useMemo(() => (snapshot ? parse(snapshot.text) : null), [snapshot?.text])
+  const projectName = hierarchy.active?.root
+    .split('/')
+    .pop()
+    ?.replace(/\.kicad_sch$/i, '')
+  const instance = useMemo(
+    () =>
+      hierarchy.active && projectName
+        ? { project: projectName, path: hierarchy.active.instance }
+        : undefined,
+    [hierarchy.active?.instance, projectName],
+  )
+  const parsed = useMemo(
+    () => (snapshot ? parse(snapshot.text, instance) : null),
+    [snapshot?.text, instance],
+  )
   const model = parsed && 'schematic' in parsed ? parsed : null
 
   const review = useMemo(() => {
@@ -275,6 +295,7 @@ export function KicadSchematicEditor({
   const tools = useSchematicTools({ model, scale: view?.scale ?? 1, runEdit })
   const chooseTool = (next: ToolMode): void => {
     setLibraryOpen(false)
+    setFrame(null)
     tools.setMode(tools.mode === next ? 'select' : next)
     rootRef.current?.focus()
   }
@@ -311,7 +332,7 @@ export function KicadSchematicEditor({
     setDockOpen(true)
     setDockTab('erc')
     try {
-      const result = await eda.ercSchematic(snapshot.path)
+      const result = await eda.ercSchematic(snapshot.path, context)
       if (result.status === 'ok') {
         setErc({
           status: 'done',
@@ -324,7 +345,7 @@ export function KicadSchematicEditor({
     } catch (error) {
       setErc({ status: 'failed', message: error instanceof Error ? error.message : String(error) })
     }
-  }, [eda, snapshot])
+  }, [eda, snapshot, context])
 
   const save = useCallback(
     async (force = false) => {
@@ -456,6 +477,12 @@ export function KicadSchematicEditor({
       return
     }
     if (event.button !== 0) return
+    if (tools.mode === 'sheet') {
+      const start = tools.snapPoint(point)
+      setFrame({ start, end: start, done: false })
+      event.currentTarget.setPointerCapture(event.pointerId)
+      return
+    }
     if (tools.onPointerDown(point, event.detail >= 2)) return
     const hit = hitTest(model.items, point, 6 / view.scale)
     if (!hit) {
@@ -493,6 +520,10 @@ export function KicadSchematicEditor({
   }
 
   const onPointerMove = (event: React.PointerEvent): void => {
+    if (frame && !frame.done && tools.mode === 'sheet') {
+      setFrame({ ...frame, end: tools.snapPoint(toSheet(event.clientX, event.clientY)) })
+      return
+    }
     tools.onPointerMove(toSheet(event.clientX, event.clientY))
     if (!drag || !view) return
     // No button held any more (released outside the window, or a synthetic move): ignore it,
@@ -518,6 +549,18 @@ export function KicadSchematicEditor({
   }
 
   const onPointerUp = (): void => {
+    if (frame && !frame.done && tools.mode === 'sheet') {
+      if (
+        Math.abs(frame.end.x - frame.start.x) >= 5.079 &&
+        Math.abs(frame.end.y - frame.start.y) >= 5.079
+      )
+        setFrame({ ...frame, done: true })
+      else {
+        setFrame(null)
+        doc.fail('子图框宽高至少为 5.08 mm')
+      }
+      return
+    }
     if (drag?.kind === 'move' && drag.moved && (drag.delta.x !== 0 || drag.delta.y !== 0)) {
       void runEdit([
         {
@@ -559,6 +602,22 @@ export function KicadSchematicEditor({
       case 'A':
         openLibrary()
         break
+      case 's':
+      case 'S':
+        chooseTool('sheet')
+        break
+      case 'b':
+      case 'B':
+        chooseTool('bus')
+        break
+      case 'z':
+      case 'Z':
+        chooseTool('bus_entry')
+        break
+      case 'h':
+      case 'H':
+        chooseTool('hierarchical_label')
+        break
       case 'w':
       case 'W':
         chooseTool('wire')
@@ -585,7 +644,9 @@ export function KicadSchematicEditor({
         break
       case 'Delete':
       case 'Backspace':
-        deleteSelection()
+        if (event.key === 'Backspace' && !selection.length && hierarchy.ancestors.length > 1)
+          hierarchy.showPage(hierarchy.ancestors[hierarchy.ancestors.length - 2])
+        else deleteSelection()
         break
       case 'Escape':
         setSelection([])
@@ -687,6 +748,23 @@ export function KicadSchematicEditor({
         >
           ╱ 连线 <kbd>W</kbd>
         </button>
+        {(
+          [
+            ['sheet', '子图', 'S'],
+            ['bus', '总线', 'B'],
+            ['bus_entry', '总线入口', 'Z'],
+            ['hierarchical_label', '层级标签', 'H'],
+          ] as const
+        ).map(([mode, name, key]) => (
+          <button
+            key={mode}
+            type="button"
+            className={tools.mode === mode ? 'on' : ''}
+            onClick={() => chooseTool(mode)}
+          >
+            {name} <kbd>{key}</kbd>
+          </button>
+        ))}
         <button
           type="button"
           className={tools.mode === 'label' ? 'on' : ''}
@@ -808,6 +886,34 @@ export function KicadSchematicEditor({
         <span className="sch-zoom">{view ? `${Math.round((view.scale / 3.78) * 100)}%` : ''}</span>
       </div>
 
+      <div className="sch-hierarchy">
+        <nav aria-label="原理图层级">
+          {hierarchy.ancestors.map((p, i) => (
+            <span key={p.instance}>
+              {i ? ' › ' : ''}
+              <button type="button" onClick={() => hierarchy.showPage(p)}>
+                {i ? p.name : '根图'} · {p.file.split('/').pop()}
+              </button>
+            </span>
+          ))}
+        </nav>
+        {hierarchy.ancestors.length > 1 && (
+          <button
+            type="button"
+            onClick={() => hierarchy.showPage(hierarchy.ancestors[hierarchy.ancestors.length - 2])}
+          >
+            上一层
+          </button>
+        )}
+        <button
+          type="button"
+          disabled={!hierarchy.active}
+          onClick={() => void hierarchy.act({ kind: 'annotate' })}
+        >
+          全工程重新编号
+        </button>
+        {hierarchy.error && <span role="alert">{hierarchy.error}</span>}
+      </div>
       {snapshot.externalChange && (
         <div className="sch-banner warn">
           文件在 Studio 之外被修改过，而这里还有未保存的修改。
@@ -853,15 +959,10 @@ export function KicadSchematicEditor({
               hit?.kind === 'sheet'
                 ? schematic.sheets.find((candidate) => candidate.uuid === hit.uuid)
                 : null
-            if (sheet?.file) {
-              const dir = snapshot.path.slice(0, snapshot.path.lastIndexOf('/') + 1)
-              useTabStore.getState().openTab({
-                type: 'file-preview',
-                icon: '⌁',
-                title: sheet.file,
-                filePath: dir + sheet.file,
-              })
-            }
+            const child = hierarchy.pages.find(
+              (p) => p.parent === hierarchy.active?.instance && p.sheetUuid === sheet?.uuid,
+            )
+            if (child) hierarchy.showPage(child)
           }}
         >
           <svg
@@ -1011,6 +1112,17 @@ export function KicadSchematicEditor({
                   />
                 )),
               )}
+            {tools.mode === 'sheet' && frame && (
+              <rect
+                x={Math.min(frame.start.x, frame.end.x)}
+                y={Math.min(frame.start.y, frame.end.y)}
+                width={Math.abs(frame.start.x - frame.end.x)}
+                height={Math.abs(frame.start.y - frame.end.y)}
+                fill="none"
+                stroke="#840000"
+                strokeWidth=".3"
+              />
+            )}
             {tools.overlay}
           </svg>
           {libraryOpen && (
@@ -1034,6 +1146,50 @@ export function KicadSchematicEditor({
                 ? '移动：只移动对象，导线不跟随（松开 ⌘ 恢复跟随）'
                 : '拖动：连接的导线跟随 · 按住 ⌘ 只移动对象'}
             </div>
+          )}
+          {tools.mode === 'sheet' && frame?.done && (
+            <form
+              className="sch-sheet-form"
+              onPointerDown={(e) => e.stopPropagation()}
+              onSubmit={async (e) => {
+                e.preventDefault()
+                const data = new FormData(e.currentTarget)
+                const ok = await hierarchy.act({
+                  kind: data.get('mode') === 'reference' ? 'reference' : 'create',
+                  file: String(data.get('file')).trim(),
+                  name: String(data.get('name')).trim(),
+                  at: {
+                    x: Math.min(frame.start.x, frame.end.x),
+                    y: Math.min(frame.start.y, frame.end.y),
+                  },
+                  size: {
+                    x: Math.abs(frame.start.x - frame.end.x),
+                    y: Math.abs(frame.start.y - frame.end.y),
+                  },
+                })
+                if (ok) chooseTool('select')
+              }}
+            >
+              <label>
+                子图名
+                <input autoFocus name="name" required />
+              </label>
+              <label>
+                文件
+                <select name="mode">
+                  <option value="create">新建文件</option>
+                  <option value="reference">引用已有文件</option>
+                </select>
+              </label>
+              <label>
+                文件名
+                <input name="file" placeholder="memory.kicad_sch" required />
+              </label>
+              <button type="submit">添加子图</button>
+              <button type="button" onClick={() => chooseTool('select')}>
+                取消
+              </button>
+            </form>
           )}
           {tools.labelAt && view && (
             <form
@@ -1062,16 +1218,18 @@ export function KicadSchematicEditor({
                   }
                 }}
               />
-              <label>
-                <input
-                  type="checkbox"
-                  checked={labelDraft.global}
-                  onChange={(event) =>
-                    setLabelDraft({ ...labelDraft, global: event.target.checked })
-                  }
-                />
-                全局
-              </label>
+              {tools.mode !== 'hierarchical_label' && (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={labelDraft.global}
+                    onChange={(event) =>
+                      setLabelDraft({ ...labelDraft, global: event.target.checked })
+                    }
+                  />
+                  全局
+                </label>
+              )}
               <button type="submit">添加</button>
             </form>
           )}
@@ -1125,6 +1283,46 @@ export function KicadSchematicEditor({
 
         {inspectorOpen && (
           <aside className="sch-inspector">
+            {netIndex !== null && hierarchy.active?.nets?.[netIndex] && (
+              <section data-testid="sch-project-net">
+                <b>工程网络 {unescapeKicad(hierarchy.active.nets[netIndex].name)}</b>
+                <p>{hierarchy.active.nets[netIndex].pins.join(' · ')}</p>
+              </section>
+            )}
+            {schematic.sheets
+              .filter((s) => selection.includes(s.uuid))
+              .map((sheet) => {
+                const page = hierarchy.pages.find(
+                  (p) => p.parent === hierarchy.active?.instance && p.sheetUuid === sheet.uuid,
+                )
+                if (!page) return null
+                const names = new Set([
+                  ...sheet.pins.map((p) => p.name),
+                  ...page.labels.map((l) => l.text),
+                ])
+                return (
+                  <section key={sheet.uuid}>
+                    <b>子图引脚 ↔ 层级标签</b>
+                    {[...names].map((name) => (
+                      <div key={name}>
+                        {name} ·{' '}
+                        {sheet.pins.some((p) => p.name === name)
+                          ? page.labels.some((l) => l.text === name)
+                            ? '已配对'
+                            : '子图内缺少标签'
+                          : '框上缺少引脚'}
+                      </div>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => void hierarchy.act({ kind: 'import', uuid: sheet.uuid })}
+                    >
+                      导入层级标签
+                    </button>
+                  </section>
+                )
+              })}
+
             <Inspector
               key={selection.join(',') + snapshot.revision}
               model={model}
@@ -1352,6 +1550,7 @@ function describeItem(schematic: KicadSchematic, uuid: string, item: DrawnItem):
     symbol: '器件',
     wire: '导线',
     bus: '总线',
+    bus_entry: '总线入口',
     junction: '连接点',
     no_connect: '不连接标记',
     label: '标签',

@@ -1,0 +1,44 @@
+{
+  "meta": {
+    "filename": "usb-ddr.kicad_pro",
+    "version": 1
+  },
+  "board": {
+    "design_settings": {
+      "rules": {
+        "use_height_for_length_calcs": true,
+        "min_clearance": 0.1
+      }
+    }
+  },
+  "net_settings": {
+    "meta": {
+      "version": 4
+    },
+    "classes": [
+      {
+        "name": "Default",
+        "priority": 2147483647,
+        "clearance": 0.2,
+        "track_width": 0.2,
+        "diff_pair_width": 0.2,
+        "diff_pair_gap": 0.25,
+        "diff_pair_via_gap": 0.35,
+        "via_diameter": 0.65,
+        "via_drill": 0.3
+      },
+      {
+        "name": "DDR",
+        "priority": 0,
+        "track_width": 0.2,
+        "clearance": 0.2
+      }
+    ],
+    "netclass_patterns": [
+      {
+        "netclass": "DDR",
+        "pattern": "DQ*"
+      }
+    ]
+  }
+}

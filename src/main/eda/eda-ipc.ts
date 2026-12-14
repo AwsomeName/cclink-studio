@@ -1,3 +1,4 @@
+import { sheetAccess } from './kicad-sheet-project'
 import { dirname } from 'node:path'
 import { edaIpcContracts } from '../../shared/ipc/eda-contract'
 import type { FileAccessContext } from '../fs/file-service'
@@ -5,7 +6,7 @@ import type { TrustedRendererGuard } from '../ipc/trusted-renderer-guard'
 import { registerTrustedIpcContract } from '../ipc/trusted-renderer-guard'
 import type { KicadSymbolLibraries } from './kicad-symbol-library'
 import type { KicadEditOp, KicadDocumentService } from './kicad-document-service'
-import type { KicadDocumentSnapshot } from '../../shared/ipc/eda'
+import type { KicadDocumentSnapshot, SchematicPageContext } from '../../shared/ipc/eda'
 import { compactSnapshot, type SentDocumentState } from '../../shared/eda/kicad-snapshot-patch'
 
 /**
@@ -16,6 +17,7 @@ const SENT_STATES = 2
 
 export interface EdaIpcFiles {
   withAccess<T>(context: FileAccessContext, operation: () => T): T
+  readDir?: (dir: string) => Promise<{ name: string }[]>
   assertReadableFile(path: string): Promise<string>
 }
 
@@ -56,13 +58,37 @@ export function registerEdaIpc(
   const projectDir = async (event: Electron.IpcMainInvokeEvent, path: string): Promise<string> =>
     dirname(await files.withAccess(access(event), () => files.assertReadableFile(path)))
 
+  registerTrustedIpcContract(
+    edaIpcContracts.autorouteStart,
+    guard,
+    (event, path, revision, options) =>
+      documents.startAutoroute(path, revision, options, access(event)),
+  )
+  registerTrustedIpcContract(edaIpcContracts.autorouteStatus, guard, (_event, path) =>
+    documents.autorouteStatus(path),
+  )
+  registerTrustedIpcContract(edaIpcContracts.autorouteCancel, guard, (_event, path) =>
+    documents.cancelAutoroute(path),
+  )
+  registerTrustedIpcContract(edaIpcContracts.schematicPages, guard, (event, path, root?: string) =>
+    documents.schematicPages(path, sheetAccess(files, access(event)), root),
+  )
+  registerTrustedIpcContract(edaIpcContracts.editHierarchy, guard, (event, request) =>
+    documents.editHierarchy(request, access(event)).then(withSnapshot),
+  )
   registerTrustedIpcContract(edaIpcContracts.openDocument, guard, (event, path) =>
     documents.open(path, access(event)).then(record),
   )
-  registerTrustedIpcContract(edaIpcContracts.editDocument, guard, async (_event, request) => {
+  registerTrustedIpcContract(edaIpcContracts.editDocument, guard, async (event, request) => {
     // Library definitions for placed parts are read here, never taken from the view.
-    const ops = await documents.resolveOps(request.path, request.ops as KicadEditOp[])
-    const outcome = documents.edit(request.path, ops, 'user', request.revision)
+    const outcome = await documents.editRequest(
+      request.path,
+      request.ops as KicadEditOp[],
+      'user',
+      request.revision,
+      sheetAccess(files, access(event)),
+      request.sheet,
+    )
     return send(outcome.snapshot, request.patch ? request.revision : undefined)
   })
   registerTrustedIpcContract(
@@ -91,8 +117,11 @@ export function registerEdaIpc(
   registerTrustedIpcContract(edaIpcContracts.checkDocumentDisk, guard, (event, path) =>
     documents.checkDisk(path, access(event)).then(record),
   )
-  registerTrustedIpcContract(edaIpcContracts.ercSchematic, guard, (_event, path) =>
-    documents.erc(path),
+  registerTrustedIpcContract(
+    edaIpcContracts.ercSchematic,
+    guard,
+    (event, path, sheet?: SchematicPageContext) =>
+      documents.erc(path, sheetAccess(files, access(event)), sheet),
   )
   registerTrustedIpcContract(edaIpcContracts.closeDocument, guard, (_event, path, discard) => {
     documents.close(path, discard)

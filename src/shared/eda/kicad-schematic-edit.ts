@@ -7,12 +7,23 @@
 import { applyTransform, multiply, symbolTransform, type Transform } from './kicad-geometry'
 import {
   addLabelEdits,
+  addBusEntryEdits,
   addNoConnectEdits,
   addWireEdits,
   insertWires,
   placeSymbolEdits,
   type SchematicCreateOp,
 } from './kicad-schematic-create'
+import {
+  addSheetEdits,
+  importSheetPinEdits,
+  setInstanceEdits,
+  setSheetPageEdits,
+  type SetSheetPageOp,
+  type AddSheetOp,
+  type ImportSheetPinsOp,
+  type SetInstanceOp,
+} from './kicad-schematic-hierarchy'
 import { planDrag } from './kicad-schematic-drag'
 import { replacementsOf, type TextChange } from './text-change'
 import {
@@ -35,6 +46,10 @@ import {
 } from './sexpr'
 
 export type SchematicEditOp =
+  | AddSheetOp
+  | ImportSheetPinsOp
+  | SetSheetPageOp
+  | SetInstanceOp
   | SchematicCreateOp
   | { op: 'set_field'; uuid: string; field: string; value: string }
   | { op: 'move'; uuids: string[]; dx: number; dy: number }
@@ -59,9 +74,25 @@ export function applySchematicEditsWithChange(
 ): { text: string; change: TextChange } {
   let current = text
   const change: TextChange = []
-  for (const op of ops) {
+  for (let i = 0; i < ops.length; i++) {
     const schematic = parseKicadSchematic(current)
+    const op = ops[i]
     const edits = editsFor(current, schematic, op)
+    // Each symbol occupies its own byte range. Reparse between occurrences of
+    // the same symbol, since its first edit may create the instances container.
+    if (op.op === 'set_instance_reference') {
+      const symbols = new Map(schematic.symbols.map((s) => [s.uuid, s]))
+      const seen = new Set([op.uuid])
+      while (i + 1 < ops.length) {
+        const next = ops[i + 1]
+        if (next.op !== 'set_instance_reference' || seen.has(next.uuid)) break
+        const symbol = symbols.get(next.uuid)
+        if (!symbol) throw new SchematicEditError('找不到器件 ' + next.uuid)
+        edits.push(...setInstanceEdits(symbol, next))
+        seen.add(next.uuid)
+        i++
+      }
+    }
     change.push(replacementsOf(current, edits))
     current = applyEdits(current, edits)
   }
@@ -70,6 +101,14 @@ export function applySchematicEditsWithChange(
 
 function editsFor(text: string, schematic: KicadSchematic, op: SchematicEditOp): TextEdit[] {
   switch (op.op) {
+    case 'set_sheet_page':
+      return setSheetPageEdits(schematic, op)
+    case 'add_sheet':
+      return addSheetEdits(text, schematic, op)
+    case 'import_sheet_pins':
+      return importSheetPinEdits(schematic, op)
+    case 'set_instance_reference':
+      return setInstanceEdits(requireSymbol(schematic, op.uuid), op)
     case 'set_field':
       return setField(text, requireSymbol(schematic, op.uuid), op.field, op.value)
     case 'move':
@@ -88,6 +127,8 @@ function editsFor(text: string, schematic: KicadSchematic, op: SchematicEditOp):
       return placeSymbolEdits(text, schematic, op)
     case 'add_wire':
       return addWireEdits(text, schematic, op)
+    case 'add_bus_entry':
+      return addBusEntryEdits(text, schematic, op)
     case 'add_label':
       return addLabelEdits(text, schematic, op)
     case 'add_no_connect':
@@ -216,6 +257,7 @@ function moveItem(schematic: KicadSchematic, uuid: string, dx: number, dy: numbe
     ]
   }
   const other = [
+    ...schematic.busEntries,
     ...schematic.labels,
     ...schematic.junctions,
     ...schematic.noConnects,
@@ -365,6 +407,7 @@ function deleteItems(text: string, schematic: KicadSchematic, uuids: string[]): 
     ...schematic.wires,
     ...schematic.junctions,
     ...schematic.noConnects,
+    ...schematic.busEntries,
     ...schematic.labels,
     ...schematic.texts,
     ...schematic.sheets,

@@ -67,7 +67,9 @@ async function main() {
     timeout: 20_000,
   })
 
-  // A fresh profile opens on the settings page.
+  // A fresh profile shows the first-use dialog over the settings page; close both, set up nothing.
+  const firstUse = renderer.getByRole('button', { name: '关闭首次使用' })
+  await firstUse.click({ timeout: 10_000 }).catch(() => undefined)
   const back = renderer.getByRole('button', { name: '返回工作台', exact: true })
   await back.click({ timeout: 10_000 }).catch(() => undefined)
   await renderer.locator('.tab-create-plus-button').first().click()

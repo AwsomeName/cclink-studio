@@ -1,3 +1,6 @@
+import { blankSchematic } from '../../shared/eda/kicad-schematic-create'
+import { parseKicadSchematic } from '../../shared/eda/kicad-schematic'
+import { applySchematicEdits } from '../../shared/eda/kicad-schematic-edit'
 import { createHash } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 import { blankBoard } from '../../shared/eda/kicad-pcb-edit'
@@ -319,4 +322,60 @@ describe('KicadDocumentService on boards', () => {
     release()
     await expect(again).resolves.toMatchObject({ zones: 0 })
   })
+})
+
+it('keeps a sheet port and its parent pin together through review, undo and a closed child tab', async () => {
+  const childPath = '/workspace/board/nested.kicad_sch'
+  const uuid = crypto.randomUUID()
+  const root = blankSchematic()
+  const rootPath = '/' + parseKicadSchematic(root).uuid
+  const parent = applySchematicEdits(root, [
+    {
+      op: 'add_sheet',
+      uuid,
+      project: 'small',
+      pages: [{ parent: rootPath, page: 2 }],
+      file: 'nested.kicad_sch',
+      name: 'Nested',
+      at: { x: 10, y: 10 },
+      size: { x: 20, y: 20 },
+    },
+  ])
+  const child = blankSchematic(undefined, false)
+  const disk = new Map([
+    [PATH, parent],
+    [childPath, child],
+  ])
+  const files: KicadDocumentFileAccess = {
+    withAccess: (_access, fn) => fn(),
+    readTextDocument: async (path) => ({ ...snapshotOf(disk.get(path)!), path }),
+    saveTextDocument: async ({ filePath, content }) => {
+      disk.set(filePath, content)
+      return { status: 'saved', snapshot: { ...snapshotOf(content), path: filePath } }
+    },
+  }
+  const service = new KicadDocumentService(files, {
+    checkSchematic: async () => ({ status: 'ok', version: '10' }),
+    ercSchematic: async () => ({ status: 'missing' }),
+  })
+  await service.open(PATH, access)
+  const snap = await service.open(childPath, access)
+  await service.editRequest(
+    childPath,
+    [{ op: 'add_label', kind: 'hierarchical_label', at: { x: 20, y: 20 }, text: 'CLK' }],
+    'agent',
+    snap.revision,
+    access,
+    { root: PATH, instance: rootPath + '/' + uuid },
+  )
+  expect(service.snapshot(PATH).text).toContain('(pin "CLK"')
+  expect(service.review(childPath, 'revert').text).toBe(child)
+  expect(service.snapshot(PATH).text).toBe(parent)
+  service.undo(PATH)
+  expect(service.snapshot(childPath).text).toContain('(hierarchical_label "CLK"')
+  await service.save(childPath, false, access)
+  service.close(childPath, false)
+  service.undo(PATH)
+  expect(service.snapshot(childPath).text).toBe(child)
+  expect(service.snapshot(PATH).text).toBe(parent)
 })

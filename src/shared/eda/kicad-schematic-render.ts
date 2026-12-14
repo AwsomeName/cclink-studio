@@ -88,6 +88,7 @@ export interface DrawnItem {
     | 'symbol'
     | 'wire'
     | 'bus'
+    | 'bus_entry'
     | 'junction'
     | 'no_connect'
     | 'label'
@@ -132,6 +133,18 @@ export function renderSchematic(schematic: KicadSchematic): DrawnItem[] {
           points: wire.points,
           width: wire.stroke.width || (bus ? DEFAULT_LINE_WIDTH * 2 : DEFAULT_LINE_WIDTH),
           color: bus ? KICAD_COLORS.bus : KICAD_COLORS.wire,
+        },
+      ]),
+    )
+  }
+  for (const entry of schematic.busEntries) {
+    items.push(
+      item(entry.uuid, 'bus_entry', [
+        {
+          kind: 'polyline',
+          points: [entry.at, entry.end],
+          width: entry.stroke.width || DEFAULT_LINE_WIDTH,
+          color: KICAD_COLORS.bus,
         },
       ]),
     )

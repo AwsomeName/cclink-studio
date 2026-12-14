@@ -41,10 +41,11 @@ export interface SchematicConnectivity {
   pinNet: Map<string, number>
   /** Wire/label/junction uuid → index into `nets`. */
   itemNet: Map<string, number>
+  sheetPinNet: Map<string, number>
   pins: PlacedPin[]
 }
 
-class UnionFind {
+export class UnionFind {
   private readonly parent = new Map<string, string>()
 
   find(key: string): string {
@@ -245,5 +246,6 @@ export function computeConnectivity(schematic: KicadSchematic): SchematicConnect
         ? `Net-(${first.reference}-${pinLabel})`
         : `unconnected-(${first.reference}-${pinLabel})`
   }
-  return { nets, pinNet, itemNet, pins }
+  const sheetPinNet = new Map(sheetPinKeys.map(({ key }) => [key, netFor(sets.find(key))]))
+  return { nets, pinNet, itemNet, sheetPinNet, pins }
 }
