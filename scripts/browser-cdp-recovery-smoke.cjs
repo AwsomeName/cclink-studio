@@ -72,8 +72,12 @@ async function main() {
   await firstUse.click({ timeout: 10_000 }).catch(() => undefined)
   const back = renderer.getByRole('button', { name: '返回工作台', exact: true })
   await back.click({ timeout: 10_000 }).catch(() => undefined)
-  await renderer.locator('.tab-create-plus-button').first().click()
-  await renderer.getByRole('menuitem', { name: '网页', exact: true }).click()
+  // Without a project the conversation fills the workbench, so pages are created from the sidebar.
+  await renderer.getByRole('button', { name: '新建页面', exact: true }).click()
+  await renderer
+    .locator('.activity-popup')
+    .getByRole('button', { name: '网页', exact: true })
+    .click()
   const activeTab = renderer.locator('.tab.active[data-workbench-tab-id]')
   await activeTab.waitFor({ state: 'visible', timeout: 10_000 })
   tabId = await activeTab.getAttribute('data-workbench-tab-id')
