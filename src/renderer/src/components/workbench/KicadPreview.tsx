@@ -13,14 +13,15 @@ import './kicad-preview.css'
 
 interface KicadPreviewProps {
   result: KicadPreviewResult
-  onOpenExternal: () => void
 }
 
 /**
  * KiCad board / schematic, drawn by KiCad's own `kicad-cli` in the main process. Read-only: the
  * only thing written is a new export folder beside the board, when the user asks for one.
+ * Nothing here sends the user to the KiCad application (ADR 0054); schematics open in
+ * Studio's own editor and this view is their fallback.
  */
-export function KicadPreview({ result, onOpenExternal }: KicadPreviewProps): React.ReactElement {
+export function KicadPreview({ result }: KicadPreviewProps): React.ReactElement {
   const openTab = useTabStore((state) => state.openTab)
   if (result.kind === 'kicad-project') {
     return (
@@ -30,38 +31,67 @@ export function KicadPreview({ result, onOpenExternal }: KicadPreviewProps): Rea
           fileName={result.fileName}
           filePath={result.path}
           badgeTypeLabel="KiCad 工程"
-          onOpenExternal={onOpenExternal}
-          openExternalLabel="用 KiCad 打开"
         />
         <div className="altium-project-documents">
-          <p>选择电路板或原理图查看。</p>
-          {result.documents.length === 0 && <p>工程目录里没有 .kicad_pcb 或 .kicad_sch 文件。</p>}
+          <p>原理图和电路板都在 Studio 中查看和编辑；KiCad 只在后台做检查、导出和保存校验。</p>
+          {result.documents.length === 0 && (
+            <p>工程目录里还没有原理图或电路板。可以让 Agent 画原理图，画好后会在 Studio 中打开。</p>
+          )}
           {result.documents.map((entry) => (
             <div className="altium-project-document" key={entry.path}>
               <div>
                 <strong>{entry.name}</strong>
-                <span>{entry.documentKind === 'pcb' ? '电路板' : '原理图'}</span>
+                <span>{entry.documentKind === 'pcb' ? '电路板 · 可编辑' : '原理图 · 可编辑'}</span>
               </div>
               <button
                 type="button"
                 onClick={() =>
                   openTab({
                     type: 'file-preview',
-                    icon: '▧',
+                    icon: entry.documentKind === 'pcb' ? '▧' : '⌁',
                     title: entry.name,
                     filePath: entry.path,
                   })
                 }
               >
-                查看
+                打开
               </button>
             </div>
           ))}
+          <NewSchematicForm
+            projectPath={result.path}
+            hasSchematic={result.documents.some((entry) => entry.documentKind === 'schematic')}
+            onCreated={(path) =>
+              openTab({
+                type: 'file-preview',
+                icon: '⌁',
+                title: path.slice(path.lastIndexOf('/') + 1),
+                filePath: path,
+              })
+            }
+          />
+          <NewSchematicForm
+            kind="board"
+            projectPath={result.path}
+            hasSchematic={result.documents.some((entry) => entry.documentKind === 'pcb')}
+            onCreated={(path) =>
+              openTab({
+                type: 'file-preview',
+                icon: '▧',
+                title: path.slice(path.lastIndexOf('/') + 1),
+                filePath: path,
+              })
+            }
+          />
+          <div className="kicad-engine-card">
+            <p>后台引擎</p>
+            <ExternalToolCard toolId="kicad" />
+          </div>
         </div>
       </div>
     )
   }
-  return <KicadDrawing key={result.path} initial={result} onOpenExternal={onOpenExternal} />
+  return <KicadDrawing key={result.path} initial={result} />
 }
 
 type ExportState =
@@ -70,13 +100,7 @@ type ExportState =
   | { status: 'done'; result: KicadExportResult }
   | { status: 'error'; message: string }
 
-function KicadDrawing({
-  initial,
-  onOpenExternal,
-}: {
-  initial: KicadDrawingPreview
-  onOpenExternal: () => void
-}): React.ReactElement {
+function KicadDrawing({ initial }: { initial: KicadDrawingPreview }): React.ReactElement {
   const [drawing, setDrawing] = useState(initial)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -246,8 +270,6 @@ function KicadDrawing({
         }
         onReload={() => void reload()}
         reloadDisabled={loading}
-        onOpenExternal={onOpenExternal}
-        openExternalLabel="用 KiCad 打开"
         sensitivityOption={
           drawing.missingKicad
             ? undefined
@@ -345,7 +367,7 @@ function KicadDrawing({
                 alt={`${initial.fileName} ${showing} 只读图纸`}
                 draggable={false}
                 src={`data:image/svg+xml;base64,${drawing.content}`}
-                onError={() => setError('图纸图像无法显示，请重新加载或用 KiCad 打开')}
+                onError={() => setError('图纸图像无法显示，请重新加载')}
                 style={{ transform }}
               />
             )}
@@ -397,7 +419,7 @@ function KicadExportSummary({
         <li>坐标文件：{result.positionsPath.split('/').pop()}（不含 DNP 器件）</li>
         <li className={errors > 0 ? 'kicad-drc-bad' : undefined}>
           DRC：{errors} 个错误、{warnings} 个警告、{unconnected} 处未连接
-          {errors + unconnected > 0 ? '。下单前请在 KiCad 里核对' : ''}
+          {errors + unconnected > 0 ? '。下单前请先处理这些问题' : ''}
         </li>
       </ul>
       <div className="kicad-export-actions">
@@ -409,5 +431,65 @@ function KicadExportSummary({
         </button>
       </div>
     </div>
+  )
+}
+
+/** Creates a blank schematic beside the project file (named after the project when it is the first). */
+function NewSchematicForm({
+  kind = 'schematic',
+  projectPath,
+  hasSchematic,
+  onCreated,
+}: {
+  kind?: 'schematic' | 'board'
+  projectPath: string
+  hasSchematic: boolean
+  onCreated: (path: string) => void
+}): React.ReactElement {
+  const dir = projectPath.slice(0, projectPath.lastIndexOf('/'))
+  const base = projectPath.slice(projectPath.lastIndexOf('/') + 1).replace(/\.kicad_pro$/i, '')
+  const extension = kind === 'board' ? '.kicad_pcb' : '.kicad_sch'
+  const [name, setName] = useState(
+    hasSchematic ? (kind === 'board' ? 'new_board' : 'new_sheet') : base,
+  )
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const create = async (): Promise<void> => {
+    const clean = name.trim().replace(/\.kicad_(sch|pcb)$/i, '')
+    if (!clean || /[\\/:]/.test(clean)) {
+      setError('文件名不能为空，也不能包含 / \\ :')
+      return
+    }
+    setBusy(true)
+    try {
+      const snapshot = await window.cclinkStudio.eda.createDocument(`${dir}/${clean}${extension}`)
+      setError(null)
+      onCreated(snapshot.path)
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message.replace(/^.*?: /, '') : String(reason))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <form
+      className="kicad-new-schematic"
+      onSubmit={(event) => {
+        event.preventDefault()
+        void create()
+      }}
+    >
+      <span>{kind === 'board' ? '新建电路板' : '新建原理图'}</span>
+      <input
+        value={name}
+        onChange={(event) => setName(event.target.value)}
+        aria-label={kind === 'board' ? '新电路板文件名' : '新原理图文件名'}
+      />
+      <span className="muted">{extension}</span>
+      <button type="submit" disabled={busy}>
+        {busy ? '创建中…' : '新建并打开'}
+      </button>
+      {error && <span className="kicad-new-schematic-error">{error}</span>}
+    </form>
   )
 }

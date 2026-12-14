@@ -4,7 +4,7 @@
 // Owner slice 1): isolated home and profile, real main process.
 //   pnpm exec electron-vite build --outDir .cache/diary-build && node scripts/owner-workbench-smoke.mjs
 // Drafting and replying require an available Owner runtime.
-import { readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { makeRoot, makeHome, firstUse } from './diary-acceptance-lib.mjs'
 
@@ -21,7 +21,20 @@ const assert = (value, message) => {
 const shot = (name) => s.page.screenshot({ path: join(root, name + '.png') })
 
 try {
-  const page = await s.launch()
+  const bin = join(root, 'bin'),
+    config = join(root, 'codex')
+  await mkdir(bin)
+  await mkdir(config)
+  await writeFile(
+    join(bin, 'codex'),
+    '#!' +
+      process.execPath +
+      '\n' +
+      (await readFile(new URL('./fixtures/owner-identity-codex.cjs', import.meta.url), 'utf8')),
+    { mode: 0o700 },
+  )
+  await writeFile(join(config, 'scenario.json'), JSON.stringify({ boardSmoke: 'hold' }))
+  const page = await s.launch({ CODEX_HOME: config, PATH: bin + ':' + process.env.PATH })
   await firstUse(s)
   step('我的空间首次设置完成')
 
@@ -99,26 +112,13 @@ try {
   assert(!(await tree.locator('[data-owner-session]').count()), '会话仍在左栏树中')
   await shot('4-read-only-record')
   step('4 整理视图与只读过程记录都在交办页')
-  // Editing an agreement appends to the responsible desk draft.
-  // Owner drafts the agreement first; its sections get a “改” button once the draft exists.
-  const edit = page
-    .locator('.owner-host-tab')
-    .getByRole('button', { name: '改', exact: true })
-    .first()
-  await edit.waitFor({ timeout: 180000 })
-  await edit.click()
-  await page.waitForTimeout(300)
-  const draft = await deskInput.inputValue()
-  assert(
-    draft.startsWith('留在主聊天的草稿') && draft.includes('改约定'),
-    '“改”没有保留原主聊天草稿：' + draft,
-  )
-  assert(
-    await deskInput.evaluate((el) => el === document.activeElement),
-    '主聊天输入框没有获得焦点',
-  )
+  const edit = agent.getByLabel('验收项 1', { exact: true })
+  await edit.fill('写明资料的日期')
+  await edit.press('Enter')
+  await desk.getByText('必需 · 写明资料的日期').waitFor()
+  assert((await deskInput.inputValue()) === '留在主聊天的草稿', '编辑改变了聊天草稿')
   await deskInput.fill('')
-  step('5 中间“改”聚焦负责 Bot 的主聊天并保留原草稿', { draft })
+  step('5 中栏直接改验收项，待决卡同步，主聊天保留草稿')
 
   // 6. Files panel in the activity bar: center and right stay.
   const currentId = ids[1]
@@ -218,8 +218,9 @@ try {
   )
   step('10 二次重启保留交办页与 global 记录，不重复迁移')
   await writeFile(join(root, 'result.json'), JSON.stringify({ ok: true, observed }, null, 2))
-  console.log(JSON.stringify({ ok: true, root }))
+  console.log('PASS workbench')
   await s.close()
+  await rm(root, { recursive: true, force: true })
 } catch (error) {
   await writeFile(
     join(root, 'result.json'),

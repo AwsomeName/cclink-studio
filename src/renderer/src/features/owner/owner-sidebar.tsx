@@ -194,7 +194,7 @@ export function OwnerAffairChildren({
         className={'own-side-item own-side-main' + (view.active === BOARD ? ' active' : '')}
         onClick={() => activate(a.id, BOARD)}
       >
-        约定
+        方案
       </button>
 
       <h4>参考目录</h4>
@@ -238,7 +238,7 @@ export function OwnerAffairChildren({
             ▱ {busy && !grant ? '等待选择目录…' : '配置参考目录…'}
           </button>
           <small className="own-side-note">
-            只读，仅本事务可见；列入约定的目录由 Bot 读取取证，撤销后立即停止。
+            只读，仅本事务可见；列入方案的目录由 Bot 读取取证，撤销后立即停止。
           </small>
           {sourceError && (
             <small className="own-side-note" role="alert">
@@ -336,12 +336,12 @@ export function OwnerAffairChildren({
                 <b>授权后会发生</b>
                 <ul>
                   <li>你可以在侧栏浏览这个目录，并在中间只读预览文本文件</li>
-                  <li>当前开发版的 Bot 和执行会话还不会读取这里的文件</li>
+                  <li>当前开发版的 Bot 和执行记录还不会读取这里的文件</li>
                 </ul>
                 <b>不会发生</b>
                 <ul>
                   <li>不写入、不删除、不移动这个目录里的任何文件</li>
-                  <li>其他事务看不到；修改约定或手改文档都不能扩大范围</li>
+                  <li>其他事务看不到；修改方案或手改文档都不能扩大范围</li>
                 </ul>
                 {grant.candidate.alreadyGranted && (
                   <p className="own-hint">本事务已授权过这个目录。</p>

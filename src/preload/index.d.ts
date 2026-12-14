@@ -1,3 +1,4 @@
+import type { PlanVersion } from '../shared/owner/affair'
 import type { CompanyWorkspaceApiContract } from '../shared/company-workspace/company-workspace-contract'
 import type { AgentApiContract } from '../shared/ipc/agent'
 import type { AndroidApiContract } from '../shared/ipc/android'
@@ -16,6 +17,7 @@ import type { CredentialsApiContract } from '../shared/ipc/credentials'
 import type { DialogApiContract } from '../shared/ipc/dialog'
 import type { EditorApiContract } from '../shared/ipc/editor'
 import type { AltiumApiContract } from '../shared/ipc/altium'
+import type { EdaApiContract } from '../shared/ipc/eda'
 import type { FsApiContract } from '../shared/ipc/fs'
 import type { GitBackupApiContract } from '../shared/ipc/git-backup'
 import type { GitApiContract } from '../shared/git'
@@ -88,6 +90,7 @@ export interface CCLinkStudioAPI {
   android: AndroidApiContract
 
   altium: AltiumApiContract
+  eda: EdaApiContract
 
   fs: FsApiContract
 
@@ -130,14 +133,24 @@ export interface CCLinkStudioAPI {
       revision: number,
     ) => Promise<import('../shared/owner/affair').Affair>
     pickWriteDirectory: (id: string) => Promise<string | null>
-    confirm: (id: string, revision: number) => Promise<import('../shared/owner/affair').Affair>
+    confirm: (id: string, revision: PlanVersion) => Promise<import('../shared/owner/affair').Affair>
+    editPlan: (
+      id: string,
+      revision: number,
+      planEditStamp: string,
+      edit: import('../shared/owner/desk-revision').BoardEdit,
+    ) => Promise<import('../shared/owner/affair').Affair>
     decideDeskRevision: (
       id: string,
       proposal: string,
-      revision: number,
+      revision: PlanVersion,
       accept: boolean,
     ) => Promise<import('../shared/owner/affair').Affair>
-    amend: (id: string, revision: number) => Promise<import('../shared/owner/affair').Affair>
+    amend: (
+      id: string,
+      revision: PlanVersion,
+      accept?: boolean,
+    ) => Promise<import('../shared/owner/affair').Affair>
     upgrade: (id: string, revision: number) => Promise<import('../shared/owner/affair').Affair>
     retry: (id: string) => Promise<import('../shared/owner/affair').Affair>
     onChanged: (callback: (affairId: string) => void) => () => void
@@ -211,12 +224,12 @@ export interface CCLinkStudioAPI {
     snapshot: () => Promise<import('../shared/owner/research-work-core').OwnerWorkSnapshot>
     converse: (id: string, text: string, retryId: string | null) => Promise<void>
     research: (id: string, reassign: boolean, partial: boolean) => Promise<void>
-    confirmResearch: (id: string) => Promise<void>
+    confirmResearch: (id: string, revision?: PlanVersion) => Promise<void>
     grantSkip: (id: string, skipId: string) => Promise<void>
     declineSkip: (id: string, skipId: string) => Promise<void>
     proposeSources: (id: string) => Promise<void>
-    withdrawProposal: (id: string) => Promise<void>
-    confirmAmendment: (id: string) => Promise<void>
+    withdrawProposal: (id: string, revision?: PlanVersion) => Promise<void>
+    confirmAmendment: (id: string, revision?: PlanVersion) => Promise<void>
     deliverPartial: (id: string) => Promise<void>
     continueSameSources: (id: string) => Promise<void>
     withdrawStep: (decisionId: string) => Promise<void>
@@ -283,6 +296,7 @@ export interface CCLinkStudioAPI {
     confirm: (
       id: string,
       token: string,
+      planOnly?: boolean,
     ) => Promise<import('../shared/ipc/owner-source').OwnerSourceGrant[]>
     revoke: (
       id: string,

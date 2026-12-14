@@ -1,7 +1,7 @@
 # 在 Studio 里设计电路：KiCad 作后台引擎（产品逻辑）
 
 > 文档日期：2026-12-12
-> 状态：待用户确认（确认前不写实现代码）
+> 状态：2026-12-12 用户确认按 MVP-1 开工；MVP-1（原理图审阅与微调）、MVP-2（元件库、放器件、连线、标签、新建原理图）已实现并通过真实应用验收，见 [kicad-schematic-editor.md](../../features/kicad-schematic-editor.md)；MVP-3（电路板摆放、从原理图更新、DRC 与原理图一致性检查）与 MVP-4（交互布线、过孔换层、铺铜由 KiCad 填充）已实现并通过真实应用验收，见 [kicad-board-editor.md](../../features/kicad-board-editor.md)。P5 本期并入工程页与编辑器检查栏，未单独成页。
 > 原则来源：2026-12-12 用户拍板，见 [ADR 0054](../../decisions/0054-kicad-as-engine-studio-owns-windows.md)
 > 效果图：[mockup.html](mockup.html)
 > 相关现状：[kicad-view-export.md](../../features/kicad-view-export.md)（只读查看 + 生产导出，已验收）
@@ -133,7 +133,7 @@ KiCad 软件本体是 GPL-3.0-or-later，可以合法参照甚至移植它的算
 ## 5. 架构边界（宪法检查）
 
 - **能力边界**：新增 `src/main/eda/`（或扩展 `src/main/kicad/`）负责 KiCad 文档模型、读写和后台调用；`src/shared/eda/` 放纯 TS 的 S 表达式解析、模型类型和绘制几何（主进程与渲染进程共用）；渲染进程只负责画布和交互。
-- **状态所有者**：主进程 `SchematicDocumentService` 是打开文档的唯一所有者：模型、脏状态、撤销历史、文件基线哈希。渲染进程拿快照、发编辑指令；Agent 工具发同样的编辑指令。不在渲染进程另存一份可写模型。
+- **状态所有者**：主进程 `KicadDocumentService` 是打开文档的唯一所有者：模型、脏状态、撤销历史、文件基线哈希。渲染进程拿快照、发编辑指令；Agent 工具发同样的编辑指令。不在渲染进程另存一份可写模型。
 - **生命周期**：随 Workbench 标签打开 / 关闭；关闭有未保存改动时提示；项目切换沿用现有标签恢复（缩放、位置、当前图页）。
 - **权限面**：文件读写仍经 `FileService` 授权（工作区内、可读、目录可写）；preload 只新增有界、Zod 校验的文档 IPC（打开、快照、编辑指令、保存、检查）；不暴露文件句柄。
 - **写入安全**：无损写回（只重写改动节点）；保存先写临时文件 → 后台校验 → 原子替换；校验失败保留原文件并给出原因；`kicad-cli` 继续在临时副本上运行，不在工程里留 `.kicad_prl`。

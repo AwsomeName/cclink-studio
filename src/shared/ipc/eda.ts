@@ -1,0 +1,223 @@
+import type { BoardEditOp } from '../eda/kicad-pcb-edit'
+import type { TextChange } from '../eda/text-change'
+import type { PlaceSymbolOp } from '../eda/kicad-schematic-create'
+import type { SchematicEditOp } from '../eda/kicad-schematic-edit'
+import { defineIpcCall } from './contract'
+
+export type { SchematicEditOp }
+
+/**
+ * Operations a view or the Agent may send. `place_symbol` names a library symbol only; the main
+ * process reads its definition from the libraries itself.
+ */
+export type KicadRequestOp =
+  | Exclude<SchematicEditOp, PlaceSymbolOp>
+  | Omit<PlaceSymbolOp, 'symbolText'>
+  /** Board operations; "update from schematic" has its own call. */
+  | Exclude<BoardEditOp, { op: 'update_board' } | { op: 'set_zone_fills' }>
+
+export interface BoardRulesSource {
+  project: string | null
+  dru: string | null
+}
+
+/** A symbol found in the project's or KiCad's own libraries. */
+export interface SymbolLibraryEntry {
+  libId: string
+  library: string
+  name: string
+  description: string
+  keywords: string
+  /** Reference prefix (R, U, #PWR). */
+  reference: string
+  power: boolean
+  source: 'project' | 'kicad'
+}
+
+/** One KiCad ERC finding on the checked sheet; positions in mm, uuid of the item involved. */
+export interface ErcViolation {
+  type: string
+  severity: 'error' | 'warning'
+  description: string
+  items: Array<{ description: string; x: number; y: number; uuid: string }>
+}
+
+/**
+ * The open schematic as its single owner (the main-process document service) holds it. The
+ * renderer draws from `text` and sends edit operations back; it never keeps a writable copy.
+ */
+export interface KicadDocumentSnapshot {
+  path: string
+  fileName: string
+  /** Current text, unsaved edits included. */
+  text: string
+  revision: number
+  dirty: boolean
+  canUndo: boolean
+  canRedo: boolean
+  /**
+   * Changes waiting for review: made by the Agent, or found on disk (another program wrote
+   * the file while it had no unsaved edits here). `baselineText` is the text before them.
+   */
+  review: { origin: 'agent' | 'external'; baselineText: string } | null
+  /** The file changed on disk while there were unsaved edits here. */
+  externalChange: boolean
+  lastSave: { at: number; validation: 'kicad' | 'unchecked'; kicadVersion?: string } | null
+  /**
+   * Set (with `text` empty) when the view said it holds `baseRevision`: the current text is
+   * that text with [start, end) replaced by `text`. See `kicad-snapshot-patch.ts`.
+   */
+  textPatch?: { baseRevision: number; start: number; end: number; text: string }
+  /**
+   * Set (with `text` empty) instead of `textPatch` when the exact pieces are known: the current
+   * text is that of `baseRevision` with `change` applied (`text-change.ts`).
+   */
+  textChange?: { baseRevision: number; change: TextChange }
+  /** The review baseline is the one the view already holds; its text is left out. */
+  reviewUnchanged?: boolean
+}
+
+export type KicadSaveResult =
+  | { status: 'saved'; snapshot: KicadDocumentSnapshot }
+  /** Another program changed the file since it was loaded; nothing was written. */
+  | { status: 'conflict'; snapshot: KicadDocumentSnapshot }
+  /** KiCad could not read the edited file; nothing was written. */
+  | { status: 'invalid'; message: string; snapshot: KicadDocumentSnapshot }
+
+export type BoardDrcResult =
+  | {
+      status: 'ok'
+      kicadVersion: string
+      violations: ErcViolation[]
+      unconnected: ErcViolation[]
+      /** Board vs schematic findings; null when no schematic sits beside the board. */
+      parity: ErcViolation[] | null
+      revision: number
+    }
+  | { status: 'missing'; problem?: string }
+  | { status: 'failed'; kicadVersion: string; message: string }
+
+export interface BoardUpdateSummary {
+  added: string[]
+  updated: string[]
+  netChanges: number
+  issues: string[]
+}
+
+export type SchematicErcResult =
+  | { status: 'ok'; kicadVersion: string; violations: ErcViolation[]; revision: number }
+  | { status: 'missing'; problem?: string }
+  | { status: 'failed'; kicadVersion: string; message: string }
+
+export interface KicadEditRequest {
+  path: string
+  /** Revision the edit was made against; stale edits are rejected. */
+  revision: number
+  ops: KicadRequestOp[]
+  /**
+   * The view holds `revision`: answer with a patch against it (`textPatch`) instead of the
+   * whole text. Only views that apply patches (`expandSnapshot`) set it.
+   */
+  patch?: boolean
+}
+
+export interface EdaApiContract {
+  openDocument: (path: string) => Promise<KicadDocumentSnapshot>
+  editDocument: (request: KicadEditRequest) => Promise<KicadDocumentSnapshot>
+  /** `revision`: the revision the view holds, so the answer can be a patch. */
+  undoDocument: (path: string, revision?: number) => Promise<KicadDocumentSnapshot>
+  redoDocument: (path: string, revision?: number) => Promise<KicadDocumentSnapshot>
+  saveDocument: (path: string, force: boolean) => Promise<KicadSaveResult>
+  /** Drops unsaved edits and loads the file from disk. */
+  reloadDocument: (path: string) => Promise<KicadDocumentSnapshot>
+  /** Keep (`accept`) or undo (`revert`) the changes under review. */
+  reviewDocument: (path: string, action: 'accept' | 'revert') => Promise<KicadDocumentSnapshot>
+  /** Picks up changes another program wrote to the file. */
+  checkDocumentDisk: (path: string) => Promise<KicadDocumentSnapshot>
+  /** The view's periodic check: null when the document is still at `revision`. */
+  pollDocument: (path: string, revision: number) => Promise<KicadDocumentSnapshot | null>
+  ercSchematic: (path: string) => Promise<SchematicErcResult>
+  /** The view closed; `discard` drops unsaved edits. */
+  closeDocument: (path: string, discard: boolean) => Promise<void>
+  /** Searches the project's libraries and KiCad's bundled ones (for the schematic's folder). */
+  searchSymbols: (schematicPath: string, query: string) => Promise<SymbolLibraryEntry[]>
+  /** A library symbol's definition, for previewing it before placing. */
+  getLibrarySymbol: (
+    schematicPath: string,
+    libId: string,
+  ) => Promise<{ entry: SymbolLibraryEntry; text: string }>
+  /** Writes a blank schematic or board at `path` (must not exist) and opens it. */
+  createDocument: (path: string) => Promise<KicadDocumentSnapshot>
+  /** KiCad DRC of an open board (unsaved edits included), with schematic parity. */
+  drcBoard: (path: string) => Promise<BoardDrcResult>
+  /** KiCad fills every copper zone of the open board; the fills come back as one edit. */
+  fillBoardZones: (path: string) => Promise<{ snapshot: KicadDocumentSnapshot; zones: number }>
+  /**
+   * The KiCad files a board's design rules come from (`<project>.kicad_pro`, `.kicad_dru`),
+   * as text; null when absent. The view reads them with `parseBoardRules`.
+   */
+  boardRulesSource: (path: string) => Promise<BoardRulesSource>
+  /** Rewrites an older board in the current KiCad format (one undoable edit, not saved). */
+  upgradeBoardFormat: (path: string) => Promise<KicadDocumentSnapshot>
+  /** Adds missing footprints, updates values and pad nets from the saved schematic. */
+  updateBoardFromSchematic: (
+    path: string,
+  ) => Promise<{ snapshot: KicadDocumentSnapshot; summary: BoardUpdateSummary }>
+  onDocumentChanged: (callback: (event: { path: string; revision: number }) => void) => () => void
+  /** The Agent asked Studio to show a file in the workbench. */
+  onOpenFileRequest: (callback: (path: string) => void) => () => void
+}
+
+export const edaIpc = {
+  openDocument: defineIpcCall<[string], KicadDocumentSnapshot>('eda:openDocument'),
+  editDocument: defineIpcCall<[KicadEditRequest], KicadDocumentSnapshot>('eda:editDocument'),
+  undoDocument: defineIpcCall<[string, number?], KicadDocumentSnapshot>('eda:undoDocument'),
+  redoDocument: defineIpcCall<[string, number?], KicadDocumentSnapshot>('eda:redoDocument'),
+  saveDocument: defineIpcCall<[string, boolean], KicadSaveResult>('eda:saveDocument'),
+  reloadDocument: defineIpcCall<[string], KicadDocumentSnapshot>('eda:reloadDocument'),
+  reviewDocument: defineIpcCall<[string, 'accept' | 'revert'], KicadDocumentSnapshot>(
+    'eda:reviewDocument',
+  ),
+  checkDocumentDisk: defineIpcCall<[string], KicadDocumentSnapshot>('eda:checkDocumentDisk'),
+  pollDocument: defineIpcCall<[string, number], KicadDocumentSnapshot | null>('eda:pollDocument'),
+  ercSchematic: defineIpcCall<[string], SchematicErcResult>('eda:ercSchematic'),
+  closeDocument: defineIpcCall<[string, boolean], void>('eda:closeDocument'),
+  searchSymbols: defineIpcCall<[string, string], SymbolLibraryEntry[]>('eda:searchSymbols'),
+  getLibrarySymbol: defineIpcCall<[string, string], { entry: SymbolLibraryEntry; text: string }>(
+    'eda:getLibrarySymbol',
+  ),
+  createDocument: defineIpcCall<[string], KicadDocumentSnapshot>('eda:createDocument'),
+  drcBoard: defineIpcCall<[string], BoardDrcResult>('eda:drcBoard'),
+  upgradeBoardFormat: defineIpcCall<[string], KicadDocumentSnapshot>('eda:upgradeBoardFormat'),
+  boardRulesSource: defineIpcCall<[string], BoardRulesSource>('eda:boardRulesSource'),
+  fillBoardZones: defineIpcCall<[string], { snapshot: KicadDocumentSnapshot; zones: number }>(
+    'eda:fillBoardZones',
+  ),
+  updateBoardFromSchematic: defineIpcCall<
+    [string],
+    { snapshot: KicadDocumentSnapshot; summary: BoardUpdateSummary }
+  >('eda:updateBoardFromSchematic'),
+} as const
+
+export const edaIpcEvents = {
+  documentChanged: 'eda:documentChanged',
+  openFileRequest: 'eda:openFileRequest',
+} as const
+
+export function parseDocumentChangedEvent(
+  value: unknown,
+): { path: string; revision: number } | null {
+  if (typeof value !== 'object' || value === null) return null
+  const { path, revision } = value as { path?: unknown; revision?: unknown }
+  return typeof path === 'string' &&
+    path.startsWith('/') &&
+    path.length <= 4096 &&
+    typeof revision === 'number' &&
+    Number.isInteger(revision)
+    ? { path, revision }
+    : null
+}
+
+export function parseOpenFileRequest(value: unknown): string | null {
+  return typeof value === 'string' && value.startsWith('/') && value.length <= 4096 ? value : null
+}

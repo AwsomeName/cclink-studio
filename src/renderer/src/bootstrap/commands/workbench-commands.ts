@@ -1,3 +1,4 @@
+import { getKicadSurface } from '../../features/eda/kicad-surface'
 import type { Command } from '../../stores/command-store'
 import { useTabStore } from '../../stores/tab-store'
 import {
@@ -29,6 +30,7 @@ function resolveFindSurface(context?: CommandContext) {
       openFind: () => useBrowserFindStore.getState().open(tab.id),
     }
   }
+  if (tab?.type === 'file-preview') return getKicadSurface(tab.id)
   return null
 }
 
@@ -63,7 +65,8 @@ export function createWorkbenchCommands(): Command[] {
           (tab?.type === 'workspace-home' && Boolean(getEmbeddedEditorSurface()?.save)) ||
           (tab?.type === 'remote-file' && Boolean(getRemoteFileDraft(tab.id))) ||
           (tab?.type === 'media-production' && Boolean(getMediaProjectDraft(tab.id))) ||
-          (tab?.type === 'scheduled-task' && Boolean(getScheduledTaskDraft(tab.id)))
+          (tab?.type === 'scheduled-task' && Boolean(getScheduledTaskDraft(tab.id))) ||
+          (tab?.type === 'file-preview' && Boolean(getKicadSurface(tab.id)))
         return { enabled, reason: '当前内容不支持保存' }
       },
       action: async () => {
@@ -97,6 +100,13 @@ export function createWorkbenchCommands(): Command[] {
           if (!draft) throw new Error('当前定时任务尚未就绪')
           await draft.save()
           return
+        }
+        if (tab?.type === 'file-preview') {
+          const schematic = getKicadSurface(tab.id)
+          if (schematic) {
+            await schematic.save()
+            return
+          }
         }
         throw new Error('当前内容不支持保存')
       },

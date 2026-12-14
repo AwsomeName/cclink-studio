@@ -21,7 +21,9 @@ import {
 import type { AgentMessage } from '../../types'
 import { CodexHostConnectionDialog } from '../../components/settings/compute-slots/CodexHostConnectionDialog'
 import { useAppPageStore } from '../../stores/app-page-store'
+import { useUIStore } from '../../stores/ui-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
+import { AGENT_FOCUS_COMPOSER_EVENT, composerFocusMatches } from '../markdown/markdown-navigation'
 import { startCodexHostSessionSync, useCodexHostSessionStore } from './codexhost-session-store'
 
 /**
@@ -132,6 +134,14 @@ function CodexHostController({
       current = false
     }
   }, [workspaceRef, sessionId, link, probeRevision])
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    const focus = (event: Event): void => {
+      if (composerFocusMatches(event)) inputRef.current?.focus()
+    }
+    window.addEventListener(AGENT_FOCUS_COMPOSER_EVENT, focus)
+    return () => window.removeEventListener(AGENT_FOCUS_COMPOSER_EVENT, focus)
+  }, [])
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -414,6 +424,7 @@ function CodexHostController({
         'AI 运行在那台电脑上，可以读写这个项目。这里只显示在 Studio 里建的会话。支持文字和图片，无法使用 Studio 的本地工具、文件附件、技能和语音。',
     },
     composer: {
+      textareaRef: inputRef,
       voiceDisabled: true,
       maxLength: 100000,
       value: draft,
@@ -769,7 +780,10 @@ function CodexHostSessionsListFor({
 }): React.ReactElement {
   const { entry } = useWorkspaceEntry(workspaceRef)
   const sessions = entry?.data?.sessions ?? []
-  const select = (id: string | null) => useCodexHostSessionStore.getState().select(workspaceRef, id)
+  const select = (id: string | null) => {
+    useCodexHostSessionStore.getState().select(workspaceRef, id)
+    useUIStore.getState().showAgentChat()
+  }
   return (
     <div className="chs-session-list">
       <button type="button" onClick={() => select(null)}>

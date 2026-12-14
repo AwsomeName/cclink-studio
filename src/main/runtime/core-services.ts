@@ -1,3 +1,9 @@
+import { registerEdaIpc } from '../eda/eda-ipc'
+import { KicadFootprintLibraries } from '../eda/kicad-footprint-library'
+import { KicadSymbolLibraries } from '../eda/kicad-symbol-library'
+import { KicadDocumentService } from '../eda/kicad-document-service'
+import { KicadCli } from '../kicad/kicad-cli'
+import { edaIpcEvents } from '../../shared/ipc/eda'
 import { BuiltinAgentRoleRegistry } from '../agent/agent-profile-registry'
 import { affairStatus } from '../../shared/owner/affair-status'
 import { homeLabel, homeOrPersonal, sameHome } from '../../shared/owner/affair'
@@ -775,6 +781,7 @@ export async function bootstrapMainProcessServices(
         const personal = await personalSpace()
         return [join(personal, 'Owner'), app.getPath('userData')]
       },
+      sourceGrants: async (id) => (await ownerSources?.selections(id)) ?? [],
       workActive: (id) =>
         !ownerRuntime.work.interrupted(id) ||
         !!ownerRuntime.work.activeQuestion(id) ||
@@ -884,16 +891,25 @@ export async function bootstrapMainProcessServices(
   registerOwnerDirectories(
     runtime.trustedRendererGuard,
     ownerAffairs,
-    stopOwnerAffairRuns,
+    async (id) => {
+      await stopOwnerAffairRuns(id)
+      await ownerRuntime.waitForPausedWork(id)
+    },
     keepOwnerCache,
     ownerProfiles.list(),
     async (id) => {
       const a = await ownerAffairs.read(id)
-      if (a.confirmed || !a.ownerId) throw Error('只能为负责 Bot 的交办草稿选择可写子目录')
+      if (a.closedAt || !a.ownerId) throw Error('请选择有负责 Bot 的开放事务')
       const root = await ownerProfiles.deskPath(a.ownerId)
-      const picked = await pickDirectory('选择 Bot 所在项目内的可写子目录', '加入约定', root)
+      const picked = await pickDirectory('选择 Bot 所在项目内的可写子目录', '加入方案', root)
       return picked ? selectedProjectSubdir(root, picked) : null
     },
+    (id) =>
+      void ownerRuntime
+        .ready()
+        .then(() => ownerRuntime.work.research(id))
+        .catch((error) => console.warn('[OwnerRuntime] 恢复事务失败', id, error)),
+    ownerRuntime.work.serializeDecision,
   )
   setOwnerAffairWriteHost({
     authority: (context) =>
@@ -1117,6 +1133,36 @@ export async function bootstrapMainProcessServices(
 
   registerFsIpc(runtime.fileService, runtime.settingsService, runtime.trustedRendererGuard)
   registerAltiumIpc(runtime.fileService, runtime.trustedRendererGuard)
+  // ADR 0054: the only owner of open KiCad schematics; KiCad runs headless for checks.
+  const symbolLibraries = new KicadSymbolLibraries()
+  runtime.symbolLibraries = symbolLibraries
+  const fileService = runtime.fileService
+  runtime.kicadDocuments = new KicadDocumentService(
+    {
+      withAccess: (context, operation) => fileService.withAccess(context, operation),
+      readTextDocument: (path) => fileService.readTextDocument(path),
+      saveTextDocument: (input) => fileService.saveTextDocument(input),
+      // Exclusive create: a new schematic never replaces an existing file.
+      statFile: (path) => fileService.stat(path),
+      writeNewFile: (path, content) =>
+        fileService.writeAuthorizedFile(path, content, { exclusive: true }),
+    },
+    new KicadCli(),
+    (event) => {
+      const window = runtime.mainWindow
+      if (window && !window.isDestroyed())
+        window.webContents.send(edaIpcEvents.documentChanged, event)
+    },
+    Date.now,
+    symbolLibraries,
+    new KicadFootprintLibraries(),
+  )
+  registerEdaIpc(
+    runtime.kicadDocuments,
+    runtime.trustedRendererGuard,
+    symbolLibraries,
+    runtime.fileService,
+  )
   console.log('[CCLink Studio] 文件系统 IPC 已注册')
   // ADR 0035: short work (.work.md). Git is looked up lazily so a Git failure only disables
   // the commit on completion, not the task files themselves.

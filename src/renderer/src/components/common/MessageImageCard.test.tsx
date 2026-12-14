@@ -53,3 +53,27 @@ it('offers recovery when the file is missing and hides stale actions', () => {
   expect(html).toContain('重新保存')
   expect(html).not.toMatch(/在 Finder 中显示|复制路径/)
 })
+it('treats a workspace-relative, percent-encoded image as a local file to open in a tab', () => {
+  const html = render({}, '%E4%B8%AA%E4%BA%BA/2026-12-12%20%E4%BB%8E%20AI%20%E7%9C%BC%E9%95%9C.png')
+  expect(html).toContain('本地图片')
+  expect(html).toContain('/ws/个人/2026-12-12 从 AI 眼镜.png')
+  expect(html).toContain('在标签页打开')
+  expect(html).not.toContain('未找到已登记的本地图片')
+})
+it('keeps non-image local links as unregistered placeholders', () => {
+  const html = render({}, 'notes/plan.md')
+  expect(html).toContain('未找到已登记的本地图片')
+  expect(html).not.toContain('在标签页打开')
+})
+it('explains main-process read failures in words a person can act on', async () => {
+  const { localImageError } = await import('./MessageImageCard')
+  const ipc = (text: string) =>
+    new Error("Error invoking remote method 'fs:renderFile': Error: " + text)
+  expect(
+    localImageError(ipc('OUTSIDE_WORKSPACE: 路径的真实目标不属于可信工作空间: /tmp/a.png')),
+  ).toBe('图片不在当前工作空间内，Studio 不能读取；请让 Agent 把图片保存到工作空间里')
+  expect(localImageError(ipc("ENOENT: no such file or directory, stat '/ws/a.png'"))).toBe(
+    '图片文件不存在，可能已被移动或删除',
+  )
+  expect(localImageError(ipc('磁盘读取超时'))).toBe('本地图片读取失败：磁盘读取超时')
+})

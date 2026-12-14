@@ -1,3 +1,4 @@
+import { compactOwnerDispatchText } from '@shared/owner/dispatch-record'
 import { parseOwnerConversation } from '@shared/owner/profile'
 import type { WorkspaceRef } from '@shared/workspace-ref'
 import { workspaceRefKey } from '@shared/workspace-ref'
@@ -190,7 +191,8 @@ export function normalizeConversationSnapshot(
         hasLegacyComposer(id) && typeof conversation.input === 'string' ? conversation.input : '',
       ...(hasLegacyComposer(id) ? { affairDraftLoaded: true } : {}),
       messages: Array.isArray(conversation.messages)
-        ? conversation.messages.map((message) => {
+        ? conversation.messages.map((stored) => {
+            const message = parseOwnerConversation(id) ? compactOwnerDispatch(stored) : stored
             const derivedRawText = deriveAgentMessageRawText(message.content)
             return {
               ...message,
@@ -517,6 +519,26 @@ export function buildAgentConversationWorkspaceSnapshot(
     conversationOrder,
     activeConversationId,
   }
+}
+
+/**
+ * Records saved before dispatch text was compacted still hold whole affair plans in Bot
+ * conversations; restoring them compacts those user turns so the next save is small again.
+ */
+function compactOwnerDispatch(message: PersistedAgentMessage): PersistedAgentMessage {
+  if (message.role !== 'user' || !Array.isArray(message.content)) return message
+  let changed = false
+  const content = message.content.map((block) => {
+    if (block.type !== 'text') return block
+    const text = compactOwnerDispatchText(block.text)
+    if (text === block.text) return block
+    changed = true
+    return { ...block, text }
+  })
+  if (!changed) return message
+  // The stored raw text repeats the same bulk; derive it again from the compacted content.
+  const { rawText: _rawText, ...rest } = message
+  return { ...rest, content }
 }
 
 function stripImagePreview(resource: AgentMountedResource): AgentMountedResource {

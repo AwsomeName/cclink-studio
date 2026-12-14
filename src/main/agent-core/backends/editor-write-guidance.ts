@@ -14,3 +14,20 @@ export const EDITOR_WRITE_GUIDANCE =
   '这些工具在用户有未保存修改时会返回 EDITOR_SESSION_DIRTY，目标已存在时会返回 EEXIST，均不会写入或覆盖；' +
   '收到它们时停止操作并告知用户，不要绕道用 shell 强行覆盖或顺带删除文件。' +
   '源代码文件的内容编辑仍可使用原生补丁工具；仅当需要 git mv 保留 Git 暂存语义或 editor 工具不可用时，才使用 shell。'
+
+/**
+ * Studio shows a Markdown image in a reply inline and opens it in a preview tab, but only reads
+ * files inside the conversation's workspace. Agents left to themselves write images to /tmp, their
+ * own home or a path relative to some other document, which then renders as an unresolvable card.
+ */
+export function agentImageOutputGuidance(workspacePath: string): string {
+  return (
+    '需要在回复中展示图片（绘制的图表、架构图、截图或生成的图片）时，先把图片文件保存到当前工作空间 ' +
+    workspacePath +
+    ' 内：用户指定了目录就用该目录，否则放在与本次任务相关的工作空间子目录；不要保存到 /tmp、用户主目录或工作空间以外。' +
+    '回复中用 Markdown 图片引用该文件的绝对路径，例如 ![标题](<' +
+    workspacePath +
+    '/目录/文件名.png>)：路径整体放在尖括号里，不要手动 URL 编码，也不要写成相对其他文档的路径。' +
+    'Studio 会在对话里直接显示这张图，用户点击即可在标签页打开；工作空间以外的图片无法显示。'
+  )
+}

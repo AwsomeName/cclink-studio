@@ -143,3 +143,40 @@ describe('Agent conversation runtime migration', () => {
     ).toMatchObject({ rawText: text })
   })
 })
+
+describe('Bot dispatch records', () => {
+  const plan = JSON.stringify({ goal: '对比两款开源核', plan: { notes: 'p'.repeat(150_000) } })
+  const dispatch = '〔Bot 派工〕\n你是本事务 Owner。\n' + plan + '\n只输出 JSON 对象。'
+  function snapshotWith(id: string) {
+    const conversation = createAgentConversationState(id)
+    conversation.messages = [
+      {
+        id: 'user-1',
+        role: 'user',
+        content: [{ type: 'text', text: dispatch }],
+        rawText: dispatch,
+        timestamp: 1,
+      },
+    ]
+    return {
+      conversations: { [id]: conversation },
+      conversationOrder: [id],
+      activeConversationId: id,
+    }
+  }
+
+  it('compacts a saved Bot dispatch on restore so the next save is small', () => {
+    const restored = normalizeConversationSnapshot(snapshotWith('owner-affair-1-main'))!
+    const message = restored.conversations['owner-affair-1-main'].messages[0]
+    expect(message.rawText).toBe((message.content[0] as { text: string }).text)
+    expect(message.rawText).toContain('交办目标：对比两款开源核')
+    expect(message.rawText).not.toContain('pppppppp')
+    const saved = JSON.stringify(buildAgentConversationWorkspaceSnapshot(restored, null))
+    expect(saved.length).toBeLessThan(5_000)
+  })
+
+  it('leaves long user messages in ordinary conversations untouched', () => {
+    const restored = normalizeConversationSnapshot(snapshotWith('thread-1'))!
+    expect(restored.conversations['thread-1'].messages[0].rawText).toBe(dispatch)
+  })
+})

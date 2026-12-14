@@ -3,7 +3,9 @@ import { deskContainsProtected, deskPathAccess } from '../owner/owner-desk-files
 import { readWorkspaceSettings } from '../workspace/workspace-settings-files'
 import { PPTX_MAX_FILE_BYTES, presentationPreviewSchema } from '../../shared/ipc/fs-schema'
 import {
+  copyFile,
   cp,
+  link,
   lstat,
   mkdir,
   mkdtemp,
@@ -1399,10 +1401,14 @@ export class FileService {
     await this.writeAuthorizedFile(filePath, '', { exclusive: true })
   }
 
+  /**
+   * `expectedHash` is the version this save replaces: a hash, or `null` when the file must not
+   * exist yet. Leaving it out skips the check, so never use `undefined` to mean "new file".
+   */
   async saveTextDocument(input: {
     filePath: string
     content: string
-    expectedHash?: string
+    expectedHash?: string | null
     force?: boolean
   }): Promise<FsSaveTextDocumentResult> {
     assertNotAltiumText(input.filePath)
@@ -1424,7 +1430,7 @@ export class FileService {
       if (
         !input.force &&
         input.expectedHash !== undefined &&
-        current?.hash !== input.expectedHash
+        (current?.hash ?? null) !== input.expectedHash
       ) {
         return { status: 'conflict', current }
       }
@@ -1452,7 +1458,15 @@ export class FileService {
             return { status: 'conflict', current: latest }
           }
         }
-        await rename(tempPath, diskPath)
+        if (!input.force && input.expectedHash === null) {
+          const published = await publishNewFile(tempPath, diskPath)
+          await unlink(tempPath).catch(() => {})
+          if (!published) {
+            return { status: 'conflict', current: await readTextDocumentIfExists(safe) }
+          }
+        } else {
+          await rename(tempPath, diskPath)
+        }
         if (prepared) await this.markdownDocuments.finalizeSave(prepared)
       } catch (error) {
         await unlink(tempPath).catch(() => {})
@@ -2030,6 +2044,23 @@ async function readTextDocumentIfExists(filePath: string): Promise<FsTextDocumen
     return textDocumentSnapshot(filePath, buffer, fileStat.mtimeMs)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
+}
+
+/** Publish `tempPath` as `diskPath` without ever replacing a file; false when one is there. */
+async function publishNewFile(tempPath: string, diskPath: string): Promise<boolean> {
+  try {
+    try {
+      await link(tempPath, diskPath)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw error
+      // Some volumes (exFAT, network shares) have no hard links.
+      await copyFile(tempPath, diskPath, fsConstants.COPYFILE_EXCL)
+    }
+    return true
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false
     throw error
   }
 }

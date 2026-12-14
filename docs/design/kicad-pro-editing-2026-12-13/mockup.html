@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>CCLink Studio 效果图 — KiCad 专业编辑能力补齐（待确认）</title>
+<style>
+:root {
+  --bg: #1e1e1e; --bar: #14171a; --tab: #2d2d2d; --toolbar: #252526; --panel: #1b1d20; --input: #23272c;
+  --hover: #2e3338; --text: #d4d7dc; --muted: #8e96a0; --border: #363a40; --subtle: #2a2d32;
+  --blue: #38bdf8; --teal: #13c2c2; --amber: #f59e0b; --green: #4ade80; --red: #f87171; --purple: #a78bfa;
+  --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* KiCad 默认电路板配色 */
+  --pcb-bg: #001023; --fcu: #c83434; --bcu: #4d7fc4; --pad: #c2c2c2; --edge: #d0d2cd; --silk: #f2eda1;
+  --via: #a0a0a0; --zone: rgba(200, 52, 52, .28);
+  /* KiCad 默认原理图配色 */
+  --paper: #f5f4ef; --wire: #009600; --bus: #0000c8; --body: #840000; --fill: #ffffc2; --ref: #006464;
+  --sheet: #840084; --hlabel: #6e3700;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font: 13px/1.55 var(--sans); }
+button { font: inherit; color: inherit; cursor: pointer; }
+.demo { height: 44px; background: var(--bar); border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 6px; padding: 0 12px; overflow-x: auto; white-space: nowrap; }
+.demo b { color: #fff; font-size: 12.5px; margin-right: 8px; }
+.demo button { background: transparent; border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px; font-size: 12px; color: var(--muted); }
+.demo button.on { background: rgba(56,189,248,.14); border-color: var(--blue); color: #fff; }
+.app { height: calc(100% - 44px); display: grid; grid-template-rows: 34px 40px 1fr 24px; }
+.tabs { background: var(--tab); display: flex; border-bottom: 1px solid var(--subtle); }
+.tab { padding: 0 14px; display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); border-right: 1px solid var(--subtle); }
+.tab.on { background: var(--bg); color: #fff; box-shadow: inset 0 1px 0 var(--blue); }
+.tab .dot { width: 7px; height: 7px; border-radius: 50%; background: #fff; }
+.toolbar { background: var(--toolbar); border-bottom: 1px solid var(--subtle); display: flex; align-items: center; gap: 4px; padding: 0 8px; overflow: hidden; white-space: nowrap; }
+.tb { border: 1px solid transparent; background: transparent; border-radius: 5px; padding: 3px 8px; font-size: 12px; }
+.tb.on { background: rgba(56,189,248,.16); border-color: var(--blue); color: #fff; }
+.tb kbd { font: 10.5px var(--mono); color: var(--muted); margin-left: 4px; }
+.sep { width: 1px; height: 18px; background: var(--border); margin: 0 6px; }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.seg span { padding: 2px 9px; font-size: 11.5px; color: var(--muted); }
+.seg span.on { background: rgba(56,189,248,.2); color: #fff; }
+.chip { font-size: 11.5px; color: var(--muted); border: 1px solid var(--border); border-radius: 5px; padding: 2px 7px; }
+.body { display: grid; grid-template-columns: 1fr 300px; min-height: 0; }
+.canvas { position: relative; min-width: 0; overflow: hidden; }
+.canvas svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.hint { position: absolute; left: 12px; bottom: 12px; background: rgba(10,14,20,.86); border: 1px solid var(--border); border-radius: 7px; padding: 6px 10px; font-size: 12px; max-width: 70%; }
+.hint em { color: var(--blue); font-style: normal; }
+.float { position: absolute; background: rgba(10,14,20,.92); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 12px; }
+.float .k { color: var(--muted); }
+.float .ok { color: var(--green); }
+.float .bad { color: var(--red); }
+.side { background: var(--panel); border-left: 1px solid var(--subtle); overflow: auto; padding: 10px 12px; font-size: 12.5px; }
+.side h3 { margin: 4px 0 8px; font-size: 11px; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
+.row { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; border-bottom: 1px solid var(--subtle); }
+.row .k { color: var(--muted); }
+.row.bad span:last-child { color: var(--red); }
+.row.ok span:last-child { color: var(--green); }
+.note { margin-top: 10px; padding: 8px 10px; border: 1px dashed var(--border); border-radius: 7px; color: var(--muted); font-size: 12px; }
+.note b { color: var(--text); }
+.status { background: #007acc; color: #fff; display: flex; align-items: center; gap: 16px; padding: 0 10px; font-size: 11.5px; }
+.status .warn { color: #ffe08a; }
+.review { white-space: nowrap; position: absolute; left: 50%; top: 10px; transform: translateX(-50%); background: #2b2412; border: 1px solid #7a5d16; color: #ffe7a3; border-radius: 8px; padding: 6px 10px; display: flex; gap: 10px; align-items: center; font-size: 12.5px; }
+.review button { background: transparent; border: 1px solid #7a5d16; border-radius: 5px; padding: 2px 8px; color: #ffe7a3; }
+.review button.primary { background: #7a5d16; color: #fff; }
+.dialog { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 430px; background: #22262b; border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 16px 48px rgba(0,0,0,.5); }
+.dialog header { padding: 10px 14px; border-bottom: 1px solid var(--subtle); font-weight: 600; color: #fff; }
+.dialog section { padding: 10px 14px; display: grid; gap: 8px; }
+.dialog label { display: flex; gap: 8px; align-items: center; }
+.dialog footer { padding: 10px 14px; border-top: 1px solid var(--subtle); display: flex; justify-content: flex-end; gap: 8px; }
+.dialog footer button { border: 1px solid var(--border); background: transparent; border-radius: 6px; padding: 4px 12px; }
+.dialog footer button.primary { background: var(--blue); border-color: var(--blue); color: #001a26; font-weight: 600; }
+.engine { border: 1px solid var(--border); border-radius: 7px; padding: 8px 10px; background: var(--input); }
+.engine .t { color: #fff; }
+.progress { height: 6px; background: #30353b; border-radius: 4px; overflow: hidden; }
+.progress i { display: block; height: 100%; width: 62%; background: var(--blue); }
+.scene { display: none; }
+.scene.on { display: contents; }
+.crumbs { position: absolute; left: 12px; top: 10px; background: rgba(255,255,255,.92); color: #333; border: 1px solid #ccc; border-radius: 6px; padding: 3px 10px; font-size: 12px; }
+.crumbs b { color: #000; }
+</style>
+</head>
+<body>
+<div class="demo">
+  <b>效果图 · KiCad 专业编辑（待确认）</b>
+  <button data-scene="push" class="on">① 推挤布线</button>
+  <button data-scene="diff">② 差分对</button>
+  <button data-scene="tune">③ 长度匹配</button>
+  <button data-scene="auto">④ 自动布线</button>
+  <button data-scene="drag">⑤ 拖动跟随</button>
+  <button data-scene="shape">⑥ 异形覆铜与板框</button>
+  <button data-scene="bus">⑦ 总线与层级子图</button>
+</div>
+
+<div class="app">
+  <div class="tabs">
+    <div class="tab" id="tab-sch">⚡ demo.kicad_sch</div>
+    <div class="tab on" id="tab-pcb">▦ demo.kicad_pcb <span class="dot"></span></div>
+  </div>
+
+  <!-- 工具栏：按场景切换 -->
+  <div class="toolbar">
+    <div class="scene on" data-for="push diff tune auto drag shape">
+      <button class="tb">选择</button>
+      <button class="tb on" id="tool-route">布线<kbd>X</kbd></button>
+      <button class="tb" id="tool-diff">差分对<kbd>6</kbd></button>
+      <button class="tb" id="tool-tune">调长度<kbd>T</kbd></button>
+      <button class="tb" id="tool-zone">覆铜<kbd>⇧Z</kbd></button>
+      <button class="tb" id="tool-edge">板框<kbd>E</kbd></button>
+      <span class="sep"></span>
+      <span class="seg" title="布线模式（与 KiCad 一致）"><span>高亮冲突</span><span>绕行</span><span class="on">推挤</span></span>
+      <span class="sep"></span>
+      <span class="chip">F.Cu ▾</span><span class="chip">网络类 Default · 线宽 0.2 · 间距 0.2</span>
+      <span class="sep"></span>
+      <button class="tb">自动布线…</button>
+      <button class="tb">DRC</button>
+    </div>
+    <div class="scene" data-for="bus">
+      <button class="tb">选择</button>
+      <button class="tb">器件<kbd>A</kbd></button>
+      <button class="tb">导线<kbd>W</kbd></button>
+      <button class="tb on">总线<kbd>B</kbd></button>
+      <button class="tb">总线入口<kbd>Z</kbd></button>
+      <button class="tb">标签<kbd>L</kbd></button>
+      <button class="tb">层级标签<kbd>H</kbd></button>
+      <button class="tb">子图<kbd>S</kbd></button>
+      <span class="sep"></span>
+      <button class="tb">上一层 ⌫</button>
+      <button class="tb">全工程重新编号</button>
+      <span class="sep"></span>
+      <button class="tb">ERC</button>
+    </div>
+  </div>
+
+  <div class="body">
+    <div class="canvas" id="canvas">
+
+      <!-- ① 推挤布线 -->
+      <div class="scene on" data-for="push">
+        <svg viewBox="0 0 900 620">
+          <rect width="900" height="620" fill="var(--pcb-bg)" />
+          <rect x="60" y="50" width="780" height="520" fill="none" stroke="var(--edge)" stroke-width="2" />
+          <!-- 已有走线：被推挤前（虚影）与推挤后 -->
+          <path d="M120 260 H760" stroke="var(--fcu)" stroke-width="10" opacity=".25" fill="none" stroke-linecap="round" />
+          <path d="M120 300 H760" stroke="var(--fcu)" stroke-width="10" opacity=".25" fill="none" stroke-linecap="round" />
+          <path d="M120 260 H330 L360 230 H560 L590 260 H760" stroke="#ff8a8a" stroke-width="10" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M120 300 H330 L360 330 H560 L590 300 H760" stroke="#ff8a8a" stroke-width="10" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+          <!-- 正在布的线 + 间距光晕 -->
+          <path d="M200 140 V250 L250 280 H700" stroke="rgba(56,189,248,.18)" stroke-width="30" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M200 140 V250 L250 280 H700" stroke="var(--fcu)" stroke-width="10" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+          <circle cx="200" cy="140" r="16" fill="var(--pad)" /><text x="226" y="135" fill="var(--silk)" font-size="13">U3.12 · SDA</text>
+          <circle cx="760" cy="280" r="16" fill="var(--pad)" stroke="var(--green)" stroke-width="3" /><text x="690" y="318" fill="var(--silk)" font-size="13">J2.4 · SDA</text>
+          <!-- 焊盘（不被推动） -->
+          <rect x="430" y="400" width="34" height="22" fill="var(--pad)" /><rect x="480" y="400" width="34" height="22" fill="var(--pad)" />
+          <text x="420" y="448" fill="var(--muted)" font-size="12">焊盘、锁定走线不会被推动</text>
+        </svg>
+        <div class="float" style="right:16px; top:14px">
+          <div><span class="k">推挤</span> 2 条走线（高亮）</div>
+          <div><span class="k">最小间距</span> 0.20 mm <span class="ok">✓ 合规</span></div>
+          <div><span class="k">规则来源</span> 网络类 Default（.kicad_pro）</div>
+        </div>
+        <div class="hint">布线 SDA · F.Cu · <em>推挤模式</em>：线头把其他网络的走线推开并保持间距 · 点到 J2.4 自动结束 · Backspace 退回 · V 打过孔</div>
+      </div>
+
+      <!-- ② 差分对 -->
+      <div class="scene" data-for="diff">
+        <svg viewBox="0 0 900 620">
+          <rect width="900" height="620" fill="var(--pcb-bg)" />
+          <rect x="60" y="50" width="780" height="520" fill="none" stroke="var(--edge)" stroke-width="2" />
+          <path d="M150 200 H420 L470 250 V420 L500 450 H700" stroke="var(--fcu)" stroke-width="8" fill="none" stroke-linejoin="round" />
+          <path d="M150 218 H412 L452 258 V427 L493 468 H700" stroke="var(--fcu)" stroke-width="8" fill="none" stroke-linejoin="round" />
+          <path d="M700 450 H760" stroke="var(--fcu)" stroke-width="8" stroke-dasharray="6 6" opacity=".6" />
+          <path d="M700 468 H760" stroke="var(--fcu)" stroke-width="8" stroke-dasharray="6 6" opacity=".6" />
+          <circle cx="150" cy="200" r="11" fill="var(--pad)" /><circle cx="150" cy="218" r="11" fill="var(--pad)" />
+          <text x="100" y="185" fill="var(--silk)" font-size="13">J1 USB_D+ / USB_D−</text>
+          <circle cx="780" cy="452" r="11" fill="var(--pad)" /><circle cx="780" cy="470" r="11" fill="var(--pad)" />
+          <text x="728" y="505" fill="var(--silk)" font-size="13">U1</text>
+          <path d="M430 320 h40" stroke="var(--blue)" stroke-width="1.5" /><text x="480" y="324" fill="var(--blue)" font-size="12">间距 0.15</text>
+        </svg>
+        <div class="float" style="right:16px; top:14px">
+          <div><span class="k">差分对</span> USB_D+ / USB_D−（后缀 +/−）</div>
+          <div><span class="k">线宽 / 间距</span> 0.20 / 0.15 mm（网络类 USB）</div>
+          <div><span class="k">耦合长度</span> 41.2 mm · <span class="k">未耦合</span> 0.8 mm</div>
+          <div><span class="k">两线长度差</span> <span class="ok">0.06 mm ✓</span></div>
+        </div>
+        <div class="hint">从任一根的焊盘开始即成对布线 · 换层时成对打过孔 · 间距线宽来自网络类的差分对设置</div>
+      </div>
+
+      <!-- ③ 长度匹配 -->
+      <div class="scene" data-for="tune">
+        <svg viewBox="0 0 900 620">
+          <rect width="900" height="620" fill="var(--pcb-bg)" />
+          <rect x="60" y="50" width="780" height="520" fill="none" stroke="var(--edge)" stroke-width="2" />
+          <path d="M120 180 H780" stroke="var(--fcu)" stroke-width="6" fill="none" />
+          <path d="M120 230 H300 v-18 h20 v36 h20 v-36 h20 v36 h20 v-36 h20 v36 h20 v-18 H780" stroke="var(--fcu)" stroke-width="6" fill="none" stroke-linejoin="round" />
+          <path d="M120 280 H780" stroke="var(--fcu)" stroke-width="6" fill="none" opacity=".9" />
+          <path d="M120 330 H780" stroke="var(--fcu)" stroke-width="6" fill="none" opacity=".9" />
+          <rect x="290" y="200" width="140" height="60" fill="none" stroke="var(--blue)" stroke-dasharray="5 4" />
+          <text x="130" y="170" fill="var(--silk)" font-size="12">DQ0</text><text x="130" y="220" fill="var(--silk)" font-size="12">DQ1（正在调）</text>
+          <text x="130" y="270" fill="var(--silk)" font-size="12">DQ2</text><text x="130" y="320" fill="var(--silk)" font-size="12">DQ3</text>
+        </svg>
+        <div class="float" style="left:300px; top:150px">
+          <div>DQ1 <b>38.42</b> / 目标 38.50 ± 0.10 mm <span class="ok">✓</span></div>
+        </div>
+        <div class="hint">选中走线按 <em>T</em>，沿线拖出蛇形线 · 达到目标长度后不再加长 · 长度计入过孔高度与封装内长度（与 KiCad 一致）</div>
+      </div>
+
+      <!-- ④ 自动布线 -->
+      <div class="scene" data-for="auto">
+        <svg viewBox="0 0 900 620">
+          <rect width="900" height="620" fill="var(--pcb-bg)" />
+          <rect x="60" y="50" width="780" height="520" fill="none" stroke="var(--edge)" stroke-width="2" />
+          <g opacity=".5">
+            <path d="M150 150 H500 L540 190 V400" stroke="var(--fcu)" stroke-width="6" fill="none" />
+            <path d="M200 480 H600 L650 430 V200" stroke="var(--bcu)" stroke-width="6" fill="none" />
+            <path d="M300 120 V300 H700" stroke="var(--bcu)" stroke-width="6" fill="none" />
+          </g>
+        </svg>
+        <div class="dialog">
+          <header>自动布线</header>
+          <section>
+            <label><input type="radio" checked /> 全部未布的网络（42）</label>
+            <label><input type="radio" /> 选中的网络（0）</label>
+            <label><input type="checkbox" checked /> 保留已有走线</label>
+            <label><input type="checkbox" checked /> 使用层：F.Cu B.Cu</label>
+            <div class="engine">
+              <div class="t">后台引擎：FreeRouting</div>
+              <div style="color:var(--muted); font-size:12px">首次使用需下载（不打包进 Studio）。规则与网络类由 Studio 导出，结果作为一次可审阅的改动回到这块板，不写盘。</div>
+              <div style="margin-top:6px" class="progress"><i></i></div>
+              <div style="font-size:12px; color:var(--muted); margin-top:4px">第 3 轮 · 已布通 38 / 42</div>
+            </div>
+          </section>
+          <footer><button>取消</button><button class="primary">开始</button></footer>
+        </div>
+        <div class="review" style="top:auto; bottom:14px">自动布线：新增 214 段走线、19 个过孔 · 未布通 2（SDA, INT）<button>查看未布通</button><button>全部撤销</button><button class="primary">全部保留</button></div>
+      </div>
+
+      <!-- ⑤ 拖动跟随 -->
+      <div class="scene" data-for="drag">
+        <svg viewBox="0 0 900 620">
+          <rect width="900" height="620" fill="var(--pcb-bg)" />
+          <rect x="60" y="50" width="780" height="520" fill="none" stroke="var(--edge)" stroke-width="2" />
+          <!-- 原位置虚影 -->
+          <g opacity=".22"><rect x="330" y="240" width="120" height="80" fill="none" stroke="var(--silk)" stroke-width="2" />
+            <rect x="340" y="230" width="20" height="14" fill="var(--pad)" /><rect x="420" y="230" width="20" height="14" fill="var(--pad)" /></g>
+          <!-- 新位置 -->
+          <rect x="470" y="300" width="120" height="80" fill="none" stroke="var(--silk)" stroke-width="2" />
+          <rect x="480" y="290" width="20" height="14" fill="var(--pad)" /><rect x="560" y="290" width="20" height="14" fill="var(--pad)" />
+          <text x="490" y="350" fill="var(--silk)" font-size="14">U5</text>
+          <!-- 跟随的走线：只拉伸最后一段 -->
+          <path d="M150 160 H350 L380 190" stroke="var(--fcu)" stroke-width="6" fill="none" opacity=".25" />
+          <path d="M150 160 H350 L490 297" stroke="var(--fcu)" stroke-width="6" fill="none" stroke-linejoin="round" />
+          <path d="M750 160 H470 L430 200" stroke="var(--fcu)" stroke-width="6" fill="none" opacity=".25" />
+          <path d="M750 160 H620 L570 297" stroke="var(--fcu)" stroke-width="6" fill="none" stroke-linejoin="round" />
+        </svg>
+        <div class="float" style="right:16px; top:14px; width:260px">
+          <div><b>电路板</b>：拖动封装时，终点在其焊盘上的走线跟随（拉伸最后一段，保持连接）；推挤到位后改为整体绕让。</div>
+          <div style="margin-top:6px"><b>原理图</b>：拖动 = KiCad 的 G（导线跟随、自动加拐点），<b>⌥ 拖动</b> = KiCad 的 M（只动器件）。</div>
+        </div>
+        <div class="hint">一次拖动 = 一步撤销 · 跟随后若违反间距，按当前布线模式处理（高亮 / 推挤）</div>
+      </div>
+
+      <!-- ⑥ 异形覆铜与板框 -->
+      <div class="scene" data-for="shape">
+        <svg viewBox="0 0 900 620">
+          <rect width="900" height="620" fill="var(--pcb-bg)" />
+          <!-- 异形板框：多边形 + 圆角 + 开孔 -->
+          <path d="M120 90 H640 Q700 90 700 150 L780 230 V520 H120 Z" fill="none" stroke="var(--edge)" stroke-width="2.5" />
+          <circle cx="200" cy="460" r="26" fill="none" stroke="var(--edge)" stroke-width="2.5" />
+          <!-- 正在画的覆铜多边形 -->
+          <path d="M160 130 H600 L700 230 V480 H260 L160 380 Z" fill="var(--zone)" stroke="var(--fcu)" stroke-width="2" />
+          <!-- 挖空区 -->
+          <rect x="420" y="250" width="140" height="110" fill="none" stroke="#e6e6e6" stroke-width="1.5" stroke-dasharray="6 5" />
+          <text x="430" y="272" fill="#e6e6e6" font-size="12">禁铜区</text>
+          <g fill="#fff" stroke="var(--blue)" stroke-width="2">
+            <rect x="155" y="125" width="10" height="10" /><rect x="595" y="125" width="10" height="10" /><rect x="695" y="225" width="10" height="10" />
+            <rect x="695" y="475" width="10" height="10" /><rect x="255" y="475" width="10" height="10" /><rect x="155" y="375" width="10" height="10" />
+          </g>
+          <circle cx="650" cy="180" r="5" fill="var(--blue)" /><text x="662" y="176" fill="var(--blue)" font-size="12">+ 加顶点</text>
+        </svg>
+        <div class="float" style="right:16px; top:14px; width:250px">
+          <div><b>覆铜</b> GND · F.Cu</div>
+          <div class="k">点顶点画多边形（可选 45° 约束），双击或回到起点闭合；选中后拖动顶点、在边中点加顶点。</div>
+          <div style="margin-top:6px"><b>板框</b>：矩形 / 圆 / 多边形 / 圆弧，可画多个闭合轮廓（开孔、开槽）；不闭合时提示。</div>
+          <div style="margin-top:6px" class="k">保留“按板框铺”快捷选项 · 填充仍由 KiCad 在后台计算</div>
+        </div>
+        <div class="hint">覆铜 · 第 6 个顶点 · <em>Enter</em> 闭合 · Backspace 删上一个顶点 · ⇧ 取消角度约束</div>
+      </div>
+
+      <!-- ⑦ 总线与层级子图 -->
+      <div class="scene" data-for="bus">
+        <svg viewBox="0 0 900 620">
+          <rect width="900" height="620" fill="var(--paper)" />
+          <!-- 子图框 -->
+          <rect x="520" y="140" width="220" height="250" fill="#fff9f0" stroke="var(--sheet)" stroke-width="2" />
+          <text x="520" y="132" fill="var(--sheet)" font-size="13">子图名: 存储器</text>
+          <text x="520" y="408" fill="var(--sheet)" font-size="12">文件: memory.kicad_sch</text>
+          <g fill="var(--hlabel)" font-size="12">
+            <path d="M520 190 l-10 -6 v12 z" /><text x="530" y="194">D[0..7]</text>
+            <path d="M520 240 l-10 -6 v12 z" /><text x="530" y="244">A[0..15]</text>
+            <path d="M520 290 l-10 -6 v12 z" /><text x="530" y="294">/CS</text>
+            <path d="M520 340 l-10 -6 v12 z" /><text x="530" y="344">/WE</text>
+          </g>
+          <!-- 总线 -->
+          <path d="M300 190 H510" stroke="var(--bus)" stroke-width="4" fill="none" />
+          <path d="M300 190 V430" stroke="var(--bus)" stroke-width="4" fill="none" />
+          <text x="370" y="182" fill="var(--bus)" font-size="12">D[0..7]</text>
+          <!-- 总线入口 + 单线 -->
+          <g stroke="var(--wire)" stroke-width="2" fill="none">
+            <path d="M300 230 l-12 12 H180" /><path d="M300 270 l-12 12 H180" /><path d="M300 310 l-12 12 H180" /><path d="M300 350 l-12 12 H180" />
+          </g>
+          <g fill="#000" font-size="11"><text x="220" y="238">D0</text><text x="220" y="278">D1</text><text x="220" y="318">D2</text><text x="220" y="358">D3</text></g>
+          <rect x="90" y="220" width="90" height="170" fill="var(--fill)" stroke="var(--body)" stroke-width="2" />
+          <text x="110" y="212" fill="var(--ref)" font-size="12">U1</text><text x="100" y="405" fill="var(--ref)" font-size="12">MCU</text>
+          <path d="M300 290 H510" stroke="var(--wire)" stroke-width="2" /><path d="M300 340 H510" stroke="var(--wire)" stroke-width="2" />
+        </svg>
+        <div class="crumbs">根图 › <b>demo.kicad_sch</b>（双击子图框进入 memory.kicad_sch）</div>
+        <div class="float" style="right:16px; top:14px; width:250px">
+          <div><b>总线</b>：B 画总线，Z 加总线入口；标签用 KiCad 写法 <code>D[0..7]</code>、<code>{SDA SCL}</code>。</div>
+          <div style="margin-top:6px"><b>子图</b>：S 拖出子图框并新建 / 选择文件；子图内放层级标签，上层子图框自动出现对应引脚，配对不全时提示。</div>
+          <div style="margin-top:6px" class="k">新器件位号在整个工程内唯一；“全工程重新编号”。</div>
+        </div>
+        <div class="hint">总线 · 点击拐点 · 双击结束 · 连到子图引脚 D[0..7] 后两侧网络一致（以 KiCad 网表为准）</div>
+      </div>
+    </div>
+
+    <!-- 右侧面板 -->
+    <div class="side">
+      <div class="scene on" data-for="push drag shape auto">
+        <h3>设计规则（来自 KiCad 工程）</h3>
+        <div class="row"><span class="k">最小间距</span><span>0.20 mm</span></div>
+        <div class="row"><span class="k">最小线宽</span><span>0.15 mm</span></div>
+        <div class="row"><span class="k">铜到板边</span><span>0.30 mm</span></div>
+        <div class="row"><span class="k">网络类</span><span>Default · USB · Power</span></div>
+        <div class="row"><span class="k">.kicad_dru 规则</span><span>6 条</span></div>
+        <div class="row bad"><span class="k">不实时检查</span><span>2 条（保存后 DRC）</span></div>
+        <div class="note"><b>实时判断与 KiCad DRC 不一致视为缺陷。</b>读不懂的自定义规则明确列出，保存后由 KiCad DRC 检查。</div>
+      </div>
+      <div class="scene" data-for="diff">
+        <h3>差分对</h3>
+        <div class="row"><span class="k">USB_D+ / USB_D−</span><span>41.2 / 41.26 mm</span></div>
+        <div class="row ok"><span class="k">长度差</span><span>0.06 mm ✓</span></div>
+        <div class="row"><span class="k">ETH_TX+ / ETH_TX−</span><span>未布</span></div>
+        <div class="note">差分对设置来自网络类（diff_pair_width / gap / via_gap）。</div>
+      </div>
+      <div class="scene" data-for="tune">
+        <h3>长度 · 组 DDR_DQ（目标 38.50 ± 0.10）</h3>
+        <div class="row ok"><span class="k">DQ0</span><span>38.47 ✓</span></div>
+        <div class="row ok"><span class="k">DQ1</span><span>38.42 ✓</span></div>
+        <div class="row bad"><span class="k">DQ2</span><span>36.90 −1.60</span></div>
+        <div class="row bad"><span class="k">DQ3</span><span>37.05 −1.45</span></div>
+        <div class="note">目标来自 KiCad 10 的 tuning profile / 网络类；面板里临时改目标，写回工程文件前需确认。点一行定位到走线。</div>
+      </div>
+      <div class="scene" data-for="bus">
+        <h3>子图引脚 ↔ 层级标签</h3>
+        <div class="row ok"><span class="k">D[0..7]</span><span>已配对</span></div>
+        <div class="row ok"><span class="k">A[0..15]</span><span>已配对</span></div>
+        <div class="row ok"><span class="k">/CS</span><span>已配对</span></div>
+        <div class="row bad"><span class="k">/OE</span><span>子图内有，框上没有</span></div>
+        <div class="note">“导入层级标签”把缺的引脚加到框上（KiCad 同名功能）。</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="status">
+    <span>未保存的修改</span>
+    <span>1125 个封装 · 22151 段走线 · 2 条飞线</span>
+    <span class="warn">推挤模式 · 最小间距 0.20 mm</span>
+    <span style="margin-left:auto">X 布线 · 6 差分对 · T 调长度 · ⇧Z 覆铜 · E 板框</span>
+  </div>
+</div>
+
+<script>
+const buttons = document.querySelectorAll('.demo button')
+const show = (scene) => {
+  buttons.forEach((button) => button.classList.toggle('on', button.dataset.scene === scene))
+  document.querySelectorAll('.scene').forEach((node) => {
+    node.classList.toggle('on', node.dataset.for.split(' ').includes(scene))
+  })
+  const schematic = scene === 'bus'
+  document.getElementById('tab-sch').classList.toggle('on', schematic)
+  document.getElementById('tab-pcb').classList.toggle('on', !schematic)
+  const tools = { push: 'tool-route', drag: null, diff: 'tool-diff', tune: 'tool-tune', auto: null, shape: 'tool-zone' }
+  for (const id of ['tool-route', 'tool-diff', 'tool-tune', 'tool-zone', 'tool-edge'])
+    document.getElementById(id).classList.toggle('on', tools[scene] === id)
+}
+buttons.forEach((button) => button.addEventListener('click', () => show(button.dataset.scene)))
+</script>
+</body>
+</html>

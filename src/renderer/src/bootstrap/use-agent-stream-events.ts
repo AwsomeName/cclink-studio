@@ -1,4 +1,5 @@
 import { isOwnerConversationId } from '@shared/owner/profile'
+import { compactOwnerDispatchText } from '@shared/owner/dispatch-record'
 import { useEffect } from 'react'
 import { useAgentStore } from '../stores/agent-store'
 import { useSettingsStore } from '../stores/settings-store'
@@ -470,7 +471,10 @@ export function applyAgentExternalRunToStore(
     store.addSystemMessage('Bot 发起的运行没有开始：' + event.failed, event.conversationId)
     return
   }
-  store.addUserMessage('〔Bot 派工〕\n' + event.text, event.conversationId)
+  store.addUserMessage(
+    '〔Bot 派工〕\n' + compactOwnerDispatchText(event.text),
+    event.conversationId,
+  )
 }
 
 export function applyAgentRunStatusToStore(
