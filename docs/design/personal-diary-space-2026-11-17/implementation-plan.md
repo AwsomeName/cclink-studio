@@ -1,5 +1,7 @@
 # 我的空间 · 开工与验收计划
 
+> **现状（2026-12-14）：** 文中 `acceptance/v2-ai-change-report.png`、`acceptance/v2-ai-change-undone.png` 两张截图不在仓库；`personal-diary-smoke.mjs` 等旧脚本已移除，当前用 `scripts/diary-*-smoke.mjs`。
+
 2026-11-21。交付对象是 [产品方案](product-proposal.md) 中的单页操作。以下为待执行工单。设计稿、源码已有分支和测试脚本分别提供设计意图、实现线索和验证入口；各阶段完成以本轮真实 Electron 结果为准。
 
 ## 2026-11-21 首批实测

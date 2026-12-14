@@ -5,7 +5,7 @@
 > 当前边界：本文作为本地浏览器、真机设备和 Agent 自动化合规参考；官方账号和消息网络由 CCLink 官方侧接入。
 >
 > Markdown 文章发布的产品闭环、通用内核和平台薄适配器边界见
-> `docs/features/article-platform-publishing.md`；当前仅记录方案，尚未实现。
+> `docs/features/article-platform-publishing.md`；首版已实现，各平台的实际验收范围以该文档为准。
 
 ## 概述
 

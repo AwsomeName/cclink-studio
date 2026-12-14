@@ -1,5 +1,7 @@
 # Desktop Update Xcode Independence Fix
 
+> **现状（2026-12-14）：已随 v0.1.118 发布。** 下方“尚未发布”是 2026-10-16 的记录；故障机上的真实更新结果未补录。
+
 > 状态：`IMPLEMENTED / TARGETED CHECKS PASS / REAL UPDATE PENDING`，2026-10-16。
 > 已按独立评审补齐缓存复验分类、坏包重试状态及当前 App 身份分支，完成源码修复和局部验证；
 > Git 提交和推送记录以仓库为准；修复尚未发布，故障机真实更新仍待验收。

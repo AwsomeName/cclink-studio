@@ -1,6 +1,6 @@
 # KiCad 电路板编辑器（MVP-3 摆放与从原理图更新 + MVP-4 布线与铺铜）
 
-> 决策：[ADR 0054](../decisions/0054-kicad-as-engine-studio-owns-windows.md)（proposed）
+> 决策：[ADR 0054](../decisions/0054-kicad-as-engine-studio-owns-windows.md)（accepted）
 > 产品逻辑与分期：[kicad-native-design-2026-12-12](../design/kicad-native-design-2026-12-12/product-logic.md)
 > 原理图部分：[kicad-schematic-editor.md](kicad-schematic-editor.md)
 

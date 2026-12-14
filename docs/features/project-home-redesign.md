@@ -1,6 +1,6 @@
 # 项目首页重设计（写给自己的项目说明书）
 
-> 状态：**产品设计定稿（仅文档与效果图，尚未改代码）**。适用范围：本地 `general`（通用）与 `electronics`（电子开发）工作空间首页；不包含 `diary`（我的空间）与 `company`（公司）专属首页。
+> 状态：**提案，未实现**。当前应用使用的是 v0.2.78 发布的[项目首页](./project-home-product-logic.md)（`.cclink-studio/workspace-brief.json`），与本文的 `home.md` 方案不同；是否改用本文待用户决定。适用范围：本地 `general`（通用）与 `electronics`（电子开发）工作空间首页；不包含 `diary`（我的空间）与 `company`（公司）专属首页。
 
 ## 1. 唯一职责与旧首页清理
 

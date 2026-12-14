@@ -1,5 +1,7 @@
 # 科技日报效果图 v2（待确认）
 
+> **现状（2026-12-14）：已实现并发布（v0.2.31 起）。** 已做与未做的部分见[科技日报规格](../../../features/personal-techdaily.md)。
+
 > 日期：2026-11-25。规格：[personal-techdaily.md](../../../features/personal-techdaily.md)。
 > v1（独立科技日报页 + 单独设置页）已被用户否决，保留在上一级目录仅作记录。
 

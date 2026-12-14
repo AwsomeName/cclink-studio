@@ -1,5 +1,7 @@
 # “我的空间 / 我的公司”实施计划
 
+> **现状（2026-12-14）：已随 v0.1.144 发布。** 下方“未发布／未打包发布”是 2026-11-13 的记录。
+
 > 日期：2026-11-12，Asia/Shanghai。
 > 状态：2026-11-13 已按用户授权实施；P1、P2 已通过真实 Electron 自动验收，P3 已补定向故障验证。详见[验收记录](../testing/personal-company-spaces.md)。未发布，真人签收待执行。
 > 产品事实源：[产品设计](personal-company-spaces-product-design.md)。视觉：[效果图](../design/personal-company-spaces/README.md)。边界：[ADR 0024](../decisions/0024-personal-company-space-bindings.md)。

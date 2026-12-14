@@ -1,12 +1,25 @@
-# CodexHost 并行接入（设计稿，待确认）
+# CodexHost 远程项目与对话
 
-> 状态：对话部分（本文 §2 的 v1 闭环）是设计稿，未实现，未经真实 CodexHost 验证。
-> 用户功能进度（2026-12-06）：只读部分已上线——在“设置 → 运行时额度”查看 CodexHost 上各 AI
-> 的账号和额度、一键导入本机 CodexHost、粘贴登录链接添加另一台电脑（真实另一台电脑未验收）。
-> 还不能在 Studio 里和 CodexHost 的 Agent 对话，Bot 也不能使用 CodexHost 算力位（ADR 0043 §4）。
-> 设计图：`docs/design/codexhost-runtime-2026-12-03/mockup.html`
-> 对话产品逻辑（2026-12-06，agy 设计、Claude 核对，待拍板）：`docs/design/codexhost-conversation-2026-12-06/README.md`，与本文冲突处以它为准。
-> 远程项目 + 项目内对话（当前方案，已定、未开工）：`docs/design/codexhost-conversation-2026-12-06/remote-project-full.md`；`slice-2-remote-project.md` 与独立频道方案 `slice-1.md` 已被替代。
+> 当前状态（2026-12-14）：**已实现并发布。** 对话自 v0.2.63，跨机、提问卡片和文件搜索／
+> 下载／图片预览自 v0.2.65，Office 等扩展预览自 v0.2.66，统一会话面板自 v0.2.67，新配对流程与发送图片自 v0.2.73。
+>
+> **已实现的操作：** 配对连接本机或另一台电脑的 CodexHost，打开那里的项目，浏览、搜索、预览和下载文件，
+> 新建会话、发消息和图片、停止、审批、回答提问，断线后恢复，并在底栏查看额度。
+>
+> **还不能做：** 在 Studio 里直接修改远程文件、打开远程 Terminal、让 Bot 使用 CodexHost 算力位（ADR 0043 §4）。
+>
+> **验收：** 单机真机脚本已通过；跨两台电脑的连接与断网恢复、远端 Claude Code 对话、提问卡片的真实触发
+> 尚未验收，见
+> [P4 实现记录](../design/codexhost-conversation-2026-12-06/p4-implementation.md)。
+>
+> 现行决策与实现：[ADR 0045](../decisions/0045-codexhost-remote-workspace.md)、
+> [远程项目完整方案](../design/codexhost-conversation-2026-12-06/remote-project-full.md)。
+>
+> **下文是 2026-12 初的接入设计，保留作协议和取舍依据，不代表当前界面。** 其中“v1 只支持本机”“入口在 Agent
+> 面板 Runtime 菜单”和“待确认的决策”已被 ADR 0045 的远程项目方案取代；权限和降级原则仍有效。
+>
+> **凭证以这里为准**（§6 的“不进入 renderer”“只来自手动粘贴”已过时）：手动粘贴时 renderer 输入框会短暂接触
+> 令牌；一键导入本机 CodexHost 时，由主进程在用户确认后读取；已保存的令牌不回传 renderer，也不进入日志或诊断。
 
 ## 1. 目标与定位
 
@@ -15,7 +28,7 @@ Studio 桌面端同时支持两类外部 Agent 宿主，两者互不依赖：
 | 宿主            | 连接方式                                      | 需要 CCLink 登录 | 现状                     |
 | --------------- | --------------------------------------------- | ---------------- | ------------------------ |
 | chatcc-agent    | CCLink 手机号登录 + 腾讯 IM（现有远程功能域） | 是               | 已有代码，待真实在线验收 |
-| CodexHost       | HTTP 客户端通道 v1 + 访问令牌（本文）         | 否               | 本文设计                 |
+| CodexHost       | HTTP 客户端通道 v1 + 访问令牌（本文）         | 否               | 已实现，见文首           |
 | 本机 Codex / CC | Studio 主进程 AgentRuntime（现有）            | 否               | 默认路径，不受影响       |
 
 CodexHost（`BytePioneer-AI/codex-host`，LGPL-3.0）在用户电脑上常驻一个 Host，用 Codex、

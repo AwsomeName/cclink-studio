@@ -1,6 +1,6 @@
 # 三种工作模式与任务文件（.work.md / .longterm.md）
 
-> 状态：整体方案草案，2026-11-30 与用户讨论形成。**已确认**：侧栏（导航新增「工作模式」组、任务树按文件夹组织）与主栏上下分区（上可视化、下进度与信息）。**已定**：第九节四项。**待确认**：第十节。尚未实现。架构决策见 [ADR 0035](../decisions/0035-work-modes-and-task-files.md)（accepted）。
+> 状态（2026-12-14）：已实现写作、板子检查、文章发布、零件修改、AI 视频生成五种短工作和长期任务（基础能力 v0.2.47，自 v0.2.48 齐备）；进度、验收与残余问题见[开发计划](./work-modes-development-plan.md)。本文是 2026-11-30 与用户讨论形成的方案，第十节“待确认”等内容为当时记录。架构决策见 [ADR 0035](../decisions/0035-work-modes-and-task-files.md)（accepted）。
 > 取代：[工作 Tab](./work-tab.md) 与 [ADR 0034](../decisions/0034-work-tab-binds-agent.md)（proposed）中的 Tab 级设定。
 > 讨论记录：[项目备忘 · 2026-11-30 三种工作模式](../project-memo.md)。
 > 效果图：[docs/design/work-modes-2026-11-30/](../design/work-modes-2026-11-30/README.md)，第 8–15 张对应本文（第 9、11 张的整页文档视图已改为第 12–15 张的上下分区）。

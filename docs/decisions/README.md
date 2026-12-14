@@ -41,6 +41,7 @@ ADR 只记录会长期影响安全边界、模块依赖、生命周期、状态�
 - `0006-owned-agent-runtime-model-service-boundary.md`：CCLink 拥有一致的 Agent Runtime，用户只选择受支持的模型服务；ACP、用户自带 Agent 和外部 Agent Registry 不进入当前产品路线。
 - `0007-managed-claude-runtime.md`：允许 Studio 从受限 npm 平台包安装并管理 Claude Runtime，保持 Agent SDK 为完整 App 核心代码，并定义 App 替换复用、会话边界和回滚门禁。
 - `0008-managed-runtime-resources.md`：允许固定目录下载安装 OCCT WASM、scrcpy server 与 agent-device Android Helper，禁止执行下载 JavaScript，并明确各领域激活、App 内回退和 Helper 待宿主支持边界。
+- `0009-single-studio-remote-service-boundary.md`：accepted；Studio 是唯一桌面 App，CCLink 远程能力按入口登录、由服务端授权收费；取代 ADR 0004 的双桌面前提。
 - `0010-thin-runtime-package.md`：Claude Runtime 不再随 `.app` 分发，改为组件页按需安装；旧 bundled 选择迁移到 managed，Agent 缺失不阻断工作台。
 - `0011-release-signing-runtime-keychain-boundary.md`：明确 NO_SYSTEM_KEYCHAIN 只约束 App
   运行时；正式 Release 必须在隔离 CI 中使用临时钥匙串完成 Developer ID 签名和 Apple 公证。
@@ -66,11 +67,12 @@ ADR 只记录会长期影响安全边界、模块依赖、生命周期、状态�
 - `0019-freeze-cclink-agent-runtime-unification.md`：冻结把 `cclink-agent` 继续迁移为 Studio 本地
   默认 Runtime/控制面的路线；保留默认关闭实验和验收证据，未来若恢复则优先从“Studio 控制本地
   Agent、cclink-agent 只转发消息”的边界重新评审。
+- `0020-auto-except-destructive-permission-mode.md`：“除破坏性操作外自动允许”权限模式（与下一条编号重复，引用时请带文件名）。
 - `0020-default-workspace-data-boundary.md`：accepted；默认本地入口、工作空间内业务资料与事务分区、全局账号及本机调度授权边界，以及移动和副本恢复的长期取舍；第一批入口已实现，事务目录化与恢复尚未实现。
-
+- `0021-verified-dmg-transactional-install.md`：校验 DMG 后以事务方式替换 App 的安装更新决策。
 - `0022-codex-default-local-runtime.md`：新本地会话默认 Codex app-server；保留 Claude Code 与旧 ACP，取消 Claude 的全局启动前置条件，允许 Codex 自己使用本机文件登录，保持单一 run/权限所有者。
 - `0023-automatic-task-agent-selection.md`：Studio 自主任务在执行前检测 Codex，再选择已配置的 Claude 备选；显式聊天、原生 Session 和已开始执行的任务保持绑定，复用既有 run 与权限所有权。
-- `0024-personal-company-space-bindings.md`：accepted；“我的空间 / 我的公司”固定入口引用不同的普通本地工作空间，定义旧公司原位关联、混合目录保护和原记录 scope；用户已授权实施，源码及真实 Electron 自动验收已落地，未发布。
+- `0024-personal-company-space-bindings.md`：accepted；“我的空间 / 我的公司”固定入口引用不同的普通本地工作空间，定义旧公司原位关联、混合目录保护和原记录 scope；用户已授权实施，已随 v0.1.144 发布。
 - `0025-company-decision-records.md`：accepted；公司首页“帮我想清楚一个问题”。决策记录归公司数据库（schema v3），思考由该决策专属的本地 Agent 会话完成，公司只保存会话 ID、派工票据和 runId 引用；资料按用户勾选范围只读随委托发出，采纳只写决策、不改账目、客户或推广。
 - `0026-project-sync.md`：accepted；非 Git 项目与公司数据自动双向同步到 GitHub 私有仓库。与我的空间共用同步引擎；不设同步密码，沿用已保存的 GitHub 凭证，每轮上传前确认仓库私有；公司记录以每条一个 JSON 的同步副本进出，数据库仍是唯一事实源；取代“客户数据只留本机”。
 - `0027-owner-runtime-order-by-work-type.md`：accepted；Owner 新会话按设置里工作类型（统筹、检索取证）的运行时顺序做启动探测，原因写入事务分工；其余自主任务保持 ADR 0023 的 Codex 优先。
@@ -91,16 +93,16 @@ ADR 只记录会长期影响安全边界、模块依赖、生命周期、状态�
 - `0042-bot-name-and-affair-home.md`：accepted；界面上 Owner 改叫 Bot（代码 `owner` 命名和磁盘文件夹名不改）；交办新增唯一、必填的所属项目 `workspaceHome`（我的空间按身份、我的公司按 projectId、本机项目按路径加 projectId 记，远程暂不可选），默认是派活时的当前本机项目，否则归“我的空间”，随时可改且走专用主进程接口；归属不授予读取权限；老交办归“我的空间”；顶栏左端「Bot」只换左栏（含“全部交办”），右端「会话列表」只换右栏（推翻 12-04 会话列表放左侧的决定），交办进项目左栏，红点同源计数。
 - `0043-bot-compute-slot-order.md`：accepted（第 1–4 条已实现，Bot 提议未实现）；Bot 运行时分工的列表元素从运行时种类改为算力位（旧值等价于本机算力位）；每个工作类型可选“自动”（按顺序取第一个就绪且能力满足的）或“固定”（不回落，不可用即停下等用户）；交办可显式指定算力位，只影响该交办；按工作类型设能力门槛，v1 的 CodexHost 算力位因无 Studio 工具只能看不能选；只有用户能改，Bot 只能提议；修订 ADR 0027，不修订 0023。
 - `0044-adb-platform-tools-one-click.md`：accepted；用户点击后可一键安装 Google 官方 platform-tools 固定版本到 `userData/android-sdk/platform-tools`（固定 SHA-256 与签名 Team ID 校验，AdbBridge 原本就优先查这里）；只对 platform-tools 例外，仍不做 SDK Manager、AVD、模拟器和托管设备；只卸载 Studio 安装的副本。
-- `0045-codexhost-remote-workspace.md`：accepted（P1 实现中）；`RemoteWorkspaceRef` 新增 `codexhost` transport，以机器 id 加规范化路径为身份；渲染层按 `RemoteCapabilitySet` 而不是 transport 分支（CodexHost 只读、无 PTY）；文件作用域按 Studio 会话、匹配路径的历史 Thread、隐藏的临时钥匙依次选取；主进程强制路径围栏（先 stat 校验解析后的真实路径再读，读后复核），防止 `..` 与指向外部的文件夹符号链接；方法按机器分层放行，对话开关打开后才能发消息、停止和应答；CodexHost 会话由主进程 `CodexHostSessionService` 投影，不进 agent store、不是 `AgentRuntimeBinding`；扩展 ADR 0009，不修改 0043。
+- `0045-codexhost-remote-workspace.md`：accepted（P1–P4 已实现）；`RemoteWorkspaceRef` 新增 `codexhost` transport，以机器 id 加规范化路径为身份；渲染层按 `RemoteCapabilitySet` 而不是 transport 分支（CodexHost 只读、无 PTY）；文件作用域按 Studio 会话、匹配路径的历史 Thread、隐藏的临时钥匙依次选取；主进程强制路径围栏（先 stat 校验解析后的真实路径再读，读后复核），防止 `..` 与指向外部的文件夹符号链接；方法按机器分层放行，对话开关打开后才能发消息、停止和应答；CodexHost 会话由主进程 `CodexHostSessionService` 投影，不进 agent store、不是 `AgentRuntimeBinding`；扩展 ADR 0009，不修改 0043。
 - [0046 底栏 Git 一键同步](0046-git-one-click-sync.md) 已接受。用户显式同步 HTTPS 上游，分叉时合并，冲突时中止合并并保留本地提交。
 - `0047-agy-delegation-project-folder.md`：accepted；会话 Agent 经固定工具 `agy_delegate` 委派本机 agy，授权范围为发起会话所在的本地项目根目录（主进程按 `WorkspaceRef` 解析）；项目内读取照常，改/删/移动全部路径在根目录内才放行，项目外一律拒绝；`edit` 模式可在项目根目录下运行命令（用户接受命令可越出项目的残余风险），`review` 模式只读；修订 0030，只对会话委派用途生效。
 - [0048 Bot 实例绑定项目空间](0048-bot-instance-bound-to-project.md) 已接受。Bot 实例归属一个项目空间，交办沿用该实例的项目归属。
 - [0049 macOS 的 Codex Bot 命令沙箱](0049-macos-bot-command-sandbox.md) 已接受。Studio 主进程为每条获准的 Bot 命令加载单层系统沙箱。
-- [0050 两套 Claude 并行，本机 Agent 用自己的登录](0050-two-claude-lanes-and-local-agent-credentials.md) 已接受。内置 Claude 只用 Studio Key 并保留凭证沙箱；本机 Claude（待实现）与 Codex 用自己的登录、不加沙箱；共享沙箱不再拦截 SecurityServer。
+- [0050 两套 Claude 并行，本机 Agent 用自己的登录](0050-two-claude-lanes-and-local-agent-credentials.md) 已接受。内置 Claude 只用 Studio Key 并保留凭证沙箱；本机 Claude 与 Codex（均已实现） 用自己的登录、不加沙箱；共享沙箱不再拦截 SecurityServer。
 - [0051 新安装默认使用 Studio 管理版本 Claude Code](0051-managed-claude-runtime-default.md) 已接受。新安装默认 managed，已有选择不改写；未安装时不自动下载，发送失败处给出“启用 Studio 管理版本”入口；恢复默认不再被运行时探测卡住。
 - [0052 项目登记表是唯一可信来源，切换项目只换指针](0052-project-registry-trust-and-instant-switch.md) 已接受，第一节已实现。工作台按登记表统一判断能否激活和读取项目，打开项目不再用 2 分钟临时许可；切换只同步保住草稿并换指针，旧项目在后台保存；切换与诊断采集每步限时并留分步日志。
 - [0053 交办文件放在所属项目里](0053-affair-files-live-in-project.md) 已接受（2026-12-13 随 0056 转正，事实源部分由 0056 取代）。交办文件夹在 `<项目>/交办/<标题>/`，位置即归属；删除保存位置、改归属和 `owner-directories` 位置登记；旧交办一次迁完。
-- [0054 KiCad 只作后台引擎，窗口都在 Studio](0054-kicad-as-engine-studio-owns-windows.md) 提议中。查看、编辑、设计、交互都在 Studio 标签里；KiCad 只在后台做 ERC/DRC、导出、网表、保存校验；遵守 KiCad 格式与规则自建无损读写和绘制；人工与 Agent 编辑共用一个文档所有者。MVP-1/MVP-2 原理图编辑器、MVP-3 电路板摆放、MVP-4 布线与铺铜已实现（docs/features/kicad-schematic-editor.md、kicad-board-editor.md）。
+- [0054 KiCad 只作后台引擎，窗口都在 Studio](0054-kicad-as-engine-studio-owns-windows.md) 已接受（2026-12-14），已实现（v0.2.77 起）。查看、编辑、设计、交互都在 Studio 标签里；KiCad 只在后台做 ERC/DRC、导出、网表、保存校验；遵守 KiCad 格式与规则自建无损读写和绘制；人工与 Agent 编辑共用一个文档所有者。MVP-1/MVP-2 原理图编辑器、MVP-3 电路板摆放、MVP-4 布线与铺铜已实现（docs/features/kicad-schematic-editor.md、kicad-board-editor.md）。
 - [0055 Bot“完全访问”恢复为真正的完全权限](0055-bot-full-access-unrestricted.md) 已接受。完全访问的 Bot 不受 Studio 全局模式影响，命令在用户登录 shell 中运行（可联网、最长 10 分钟），项目内写入不逐次确认；宪法第 7 条人工卡点保留。
 - [0056 交办是以 Markdown 为本体的通用事务工程](0056-affairs-as-markdown-engineering.md) 已接受。以事务为核心、对话只是通道；一切过程与结果以 Markdown 保存，状态写进文件；同一文件分人和 Bot 的区块；类型即 Markdown 模板，可在 Studio 里生成、复制、改写、设计；完成由验收器判定并写明证明范围；目录写租约；派生与阻塞两种关联。
 - [0057 每个会话单独存一个文件，分批保存](0057-conversations-stored-one-file-each.md) 已接受。会话不再整包保存，取消整个工作空间 32 MiB 的上限；只传变化的会话，一个失败不连累其他；没存上时界面立即提示，打开安装包前也先检查。

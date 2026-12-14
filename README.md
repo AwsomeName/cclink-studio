@@ -18,7 +18,7 @@
 
 ### 文档就在手边，Agent 共享工作上下文
 
-从本地文件树打开 Markdown，直接编辑并保存。把当前文档、文件或任务资源提供给 Agent，让讨论围绕实际材料展开。新建本地会话默认使用 Codex，也可选择 Claude Code；文件访问与工具操作沿用 Studio 的授权边界。
+从本地文件树打开 Markdown，直接编辑并保存。把当前文档、文件或任务资源提供给 Agent，让讨论围绕实际材料展开。新建本地会话默认使用 Codex，也可选择 Studio 内置 Claude（自配 API）或本机 Claude（你自己的登录）；文件访问与工具操作沿用 Studio 的授权边界。
 
 ![CCLink Studio Markdown 编辑器：本地文件、文档与 Agent 协作](promotion/assets/screenshots/studio-writing.jpg)
 
@@ -40,7 +40,9 @@
 
 *真实工作台（v0.1.134）：PCB 预览与 Agent 解读并排展示。图纸只读，不包含电路编辑、规则检查或制造校验。*
 
-[Altium 图纸预览](docs/features/altium-readonly-preview.md)
+KiCad 工程可以直接在 Studio 里编辑：画原理图、摆放和布线、运行 ERC/DRC、导出生产文件。ERC/DRC、保存校验和导出需要本机装有 KiCad；没装时仍可查看、编辑和保存，但会标明未经校验。
+
+[Altium 图纸预览](docs/features/altium-readonly-preview.md) · [KiCad 原理图](docs/features/kicad-schematic-editor.md) · [KiCad 电路板](docs/features/kicad-board-editor.md)
 
 ### 文章发布，看得见每一步
 
@@ -66,9 +68,13 @@
 
 | 场景 | 你可以做的事 |
 | --- | --- |
+| 把事情交给 Bot | 在项目里新建 Bot，约定目标和完成条件后由它持续推进，卡住时再找你；目前自动执行只支持调研类。[Bot 与交办](docs/features/ai-employees.md) |
+| 按工作模式做事 | 写作、板子检查、文章发布、零件修改、视频生成等短工作，以及长期任务。[工作模式](docs/features/work-modes.md) |
+| 管理个人与公司资料 | “我的空间”和“我的公司”两个固定入口，资料可同步到你的 GitHub 私有仓库。[固定入口](docs/features/personal-company-spaces-product-design.md) · [项目同步](docs/features/project-sync-product-design.md) |
 | 查看模型用量 | 查看已观测的调用与 Token 用量，按工作空间、类别和模型分析。[模型用量](docs/features/model-usage.md) |
 | 连接自己的设备与数据 | 连接 USB / Wi-Fi ADB Android 真机，或只读查询用户配置的数据源。[Android](docs/features/agent-device.md) · [数据源](docs/features/data-sources.md) |
 | 继续远程工作 | 按需登录 CCLink，连接已配对的远程 Agent，使用远程文件、会话和 Terminal；本地工作台独立可用。 |
+| 连接自己的 CodexHost | 免 CCLink 登录，打开另一台电脑上的项目，浏览文件（只读），并与那里的 Agent 对话、审批和停止。[CodexHost](docs/features/codexhost-integration.md) |
 
 <details>
 <summary>项目定位与完整能力边界</summary>
@@ -83,7 +89,10 @@ CCLink 云服务和远程 Agent runtime 仍由各自既有部署与 NPM 发布�
 | -------------------------------------- | ------------ | --------------------------------------------------------------------------- |
 | 内嵌浏览器 + Playwright 自动化         | 保留         | Electron 内嵌 Chromium，Agent 可在用户监视下操作网页。                      |
 | Markdown 编辑器                        | 保留         | Tiptap/ProseMirror，本地文件读写。                                          |
-| 本地 Agent 面板                        | 保留         | 新本地会话默认 Codex；Claude Code 作为用户自配 API 的备选。                 |
+| 本地 Agent 面板                        | 保留         | 新本地会话默认 Codex；可选内置 Claude（自配 API）或本机 Claude（自己登录）。 |
+| Bot 与交办                             | 本地能力     | Bot 归属项目并持续负责交办；当前自动执行只支持调研类交办。                  |
+| KiCad 原理图与电路板                   | 本地能力     | 在 Studio 内编辑；本机 KiCad 只作后台引擎。                                 |
+| CodexHost 远程项目                     | 可选         | 连接用户自己的 CodexHost，不需要 CCLink 登录；远程文件只读。                |
 | 本地文件和工作空间                     | 保留         | 本地目录浏览、文件读写、workspace state 恢复。                              |
 | 统一上下文操作                         | 保留         | 右键、键盘和命令入口复用同一命令事实源，按对象贡献操作并提供脱敏诊断。      |
 | Terminal                               | 本地与远程   | 本地 shell 免登录；远程 PTY 只通过绑定工作空间的 CCLink adapter 接入。      |
@@ -159,18 +168,23 @@ CCLink Studio 不提供模型服务。新建本地会话默认连接本机 Codex
 ChatGPT 文件登录与账号额度；需要本机已安装兼容版本并完成登录。缺少 CLI 或不支持的
 认证方式会明确报错，不自动切换到其他后端。已有 Claude 会话保留原绑定。
 
-Claude Code 作为备选，在首条消息前从 Agent 选择器切换。需要在 `设置 > Agent` 配置
-模型提供商、API 地址和 API Key；Studio 的 Claude 子进程不复用本机 Claude 订阅登录。
-可以选择 `system`、`custom` 或 `managed` Claude Runtime 来源。
+Claude 有两套，彼此独立，在首条消息前从 Agent 选择器切换，鉴权失败不会互相回退：
+
+- **Studio 内置 Claude**：需要在 `设置 > Agent` 配置模型提供商、API 地址和 API Key，不使用本机
+  Claude 的订阅登录。
+- **本机 Claude**：使用你本机已安装的 `claude` 和它自己的登录（含订阅），Studio 不读取或复制其凭证。
+
+内置 Claude 可以选择 `managed`、`system` 或 `custom` Runtime 来源。
 API Key 由主进程 `CredentialService` 保存到
 Electron `userData/credentials/credentials.json`，不会写入工作空间、普通设置或
 诊断日志。
 
-构建链目前会把固定版本 Runtime 放入本地安装包，但新安装默认仍使用 `system`。
-bundled Runtime 的公开再分发尚未批准，公开发布前必须完成
-[`ADR 0002`](docs/decisions/0002-bundled-claude-code-runtime.md) 的许可门禁。
+安装包不包含 Claude Runtime（[ADR 0010](docs/decisions/0010-thin-runtime-package.md)）。新安装默认使用
+Studio 管理的固定版本（`managed`），需要在 `设置 > 组件管理` 点击“安装并启用”后才能使用；
+已有安装保留原来的选择（[ADR 0051](docs/decisions/0051-managed-claude-runtime-default.md)）。
 
-当前默认后端与认证边界见 [ADR 0022](docs/decisions/0022-codex-default-local-runtime.md)；
+当前默认后端与认证边界见 [ADR 0022](docs/decisions/0022-codex-default-local-runtime.md) 和
+[ADR 0050](docs/decisions/0050-two-claude-lanes-and-local-agent-credentials.md)；
 实测范围见 [Codex 验收](docs/testing/codex-default-local-agent.md) 与
 [Claude 认证隔离](docs/testing/claude-auth-isolation.md)。
 
@@ -193,12 +207,15 @@ cclink-studio/
 
 当前不存在额外拆分出的云端或 Agent 独立项目。
 
+以下是维护者机器上的相关仓库，运行本仓库不需要它们：
+
 - `cclink-dev`：迁移期只读参考与云端/发布运维工作区，不拥有第二套桌面源码或发布入口。
 - `/Users/apple/Desktop/chat-cc/deploy`：CCLink 云函数和账号体系。
 - `/Users/apple/Desktop/chat-cc/Agent`：CCLink Agent runtime。
 
 ## 文档
 
+- [完整文档索引](docs/README.md)
 - [架构设计与架构宪法](docs/architecture.md)
 - [已关闭的稳定化阶段](docs/stabilization.md)
 - [开发指南](docs/development.md)
@@ -209,8 +226,9 @@ cclink-studio/
 - [统一上下文操作系统](docs/features/context-action-system.md)
 - [数据源](docs/features/data-sources.md)
 - [Android agent-device](docs/features/agent-device.md)
-- [Runtime 组件与能力插件方案（尚未实现）](docs/features/runtime-components-and-capability-plugins.md)
-- [Runtime 组件与能力插件开发方案](docs/features/runtime-components-and-capability-plugins-development-plan.md)
+- [CodexHost 远程项目与对话](docs/features/codexhost-integration.md)
+- [Runtime 组件（已交付）与能力插件（已暂停）](docs/features/runtime-components-and-capability-plugins.md)
+- [Runtime 组件与能力插件开发方案（已暂停）](docs/features/runtime-components-and-capability-plugins-development-plan.md)
 
 ## 许可证
 

@@ -646,8 +646,7 @@ data_source.run_saved_query
 
 - `src/main/data-source/normalization.ts`
 - `src/main/data-source/normalization.ts`
-- `src/renderer/src/components/data-sources/FieldMappingEditor.tsx`
-- `src/renderer/src/components/data-sources/DataSourceRecordDrawer.tsx`
+- `FieldMappingEditor.tsx`、`DataSourceRecordDrawer.tsx`（计划中的文件，尚未创建）
 
 ### 验收标准
 

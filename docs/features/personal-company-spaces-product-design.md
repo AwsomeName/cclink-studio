@@ -1,5 +1,7 @@
 # “我的空间 / 我的公司”固定入口产品设计
 
+> **现状（2026-12-14）：已随 v0.1.144 发布。** 下方“未发布／未打包发布”是 2026-11-13 的记录。
+
 > 日期：2026-11-12，Asia/Shanghai。
 > 状态：2026-11-13 用户授权实施；双固定入口、原位接回及侧栏已落地源码，真实 Electron 自动验收见[验收记录](../testing/personal-company-spaces.md)。未打包发布，真人签收待执行。
 > 效果图：[交互预览](../design/personal-company-spaces/preview.html)、[图片与场景说明](../design/personal-company-spaces/README.md)。

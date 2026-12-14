@@ -1,5 +1,7 @@
 # 稿件生成 · 从试戴材料到可交出的稿子
 
+> **现状（2026-12-14）：** 文中 `02-verify.png`、`03-image.png`、`04-handoff.png`、`05-received.png` 不在仓库，文件名按原稿保留。
+
 2026-11-28 · 公司项目 → AI 眼镜 → 推广 → 稿件生成 · 推荐设计
 
 [打开可点击原型](prototype.html) · 直达画面：[入口](prototype.html#entry) · [选材料](prototype.html#select) · [核对一句](prototype.html#verify) · [换图改图注](prototype.html#image) · [交稿](prototype.html#handoff) · [文章发布收稿](prototype.html#received) · [交稿后又改了稿](prototype.html#newer)

@@ -1,5 +1,7 @@
 # Owner 第一刀 · 效果图（Claude 与 agy 各一份）
 
+> **现状（2026-12-14）：第一刀已实现（v0.2.51）。** 界面之后又经 ADR 0042、0048 改版。
+
 2026-12-04。依据 [ADR 0038–0041](../../decisions/0038-owner-as-long-lived-responsible.md)。两份效果图互相独立设计，用来对照取舍。都只是效果图，不是实现，确认前不写代码。
 
 - [Claude 方案](claude/mockup.html)

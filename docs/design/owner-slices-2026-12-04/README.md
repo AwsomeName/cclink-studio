@@ -1,5 +1,7 @@
 # Owner 分刀效果图（2026-12-04）
 
+> **现状（2026-12-14）：第一刀已实现（v0.2.51）。** 后续各刀的范围经 ADR 0042–0056 调整，未逐条核对；现行规则以 ADR 0042–0056 为准。
+
 依据 [ADR 0038–0041](../../decisions/0038-owner-as-long-lived-responsible.md)。这里只有效果图，没有实现。
 
 **2026-12-04 用户确认：四刀的划分和顺序照此执行，界面按 agy 方案做。** 第一刀开发计划：[`docs/features/owner-slice-1-development-plan.md`](../../features/owner-slice-1-development-plan.md)。

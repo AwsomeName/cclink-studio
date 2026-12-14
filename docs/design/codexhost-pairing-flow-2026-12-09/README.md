@@ -1,5 +1,7 @@
 # CCLink Studio「添加主机 → CodexHost 配对」全流程重设计
 
+> **现状（2026-12-14）：新的配对流程已实现，随 v0.2.73 发布。** 下文的“现状”和缺口是改版前的情况，未逐项核对设计细节。
+
 > **日期**：2026-12-09 · **范围**：仅产品与交互设计（不修改 `src/` 代码）
 > **交互原型**：[mockup.html](./mockup.html)（单文件零外部依赖，深色 VSCode 风格，支持顶部切换全部 7 个步骤与 9 类错误/分支状态，也支持在输入框内直接试粘）
 > **对照基线**：[CodexHostConnectionDialog.tsx](../../../src/renderer/src/components/settings/compute-slots/CodexHostConnectionDialog.tsx)、[CodexHostHostsPanel.tsx](../../../src/renderer/src/components/settings/compute-slots/CodexHostHostsPanel.tsx)、[codexhost-connection-input.ts](../../../src/main/codexhost/codexhost-connection-input.ts)、[compute-slots-ipc.ts](../../../src/main/compute-slots/compute-slots-ipc.ts)、[架构宪法](../../architecture.md)

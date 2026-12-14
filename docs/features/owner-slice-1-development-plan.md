@@ -1,14 +1,14 @@
 # Owner 第一刀「负责人上岗」开发计划
 
-> 状态：计划稿，2026-12-04。依据 [ADR 0038–0041](../decisions/0038-owner-as-long-lived-responsible.md) 和用户选定的 [agy 第一刀效果图](../design/owner-first-slice-2026-12-03/agy/mockup.html)（会话列表只留左侧）。四刀总览见 [`owner-slices-2026-12-04`](../design/owner-slices-2026-12-04/README.md)。
+> 状态：**已实现，随 v0.2.51 发布**；自动走查记录和待执行的真人验收步骤见 [`docs/testing/owner-slice-1.md`](../testing/owner-slice-1.md)。本文是 2026-12-04 的计划与实施记录，之后的改动以 ADR 0042–0056 为准。依据 [ADR 0038–0041](../decisions/0038-owner-as-long-lived-responsible.md) 和用户选定的 [agy 第一刀效果图](../design/owner-first-slice-2026-12-03/agy/mockup.html)（会话列表只留左侧）。四刀总览见 [`owner-slices-2026-12-04`](../design/owner-slices-2026-12-04/README.md)。
 >
-> **用户现在能做什么、还不能做什么：** 现在只能用 0.1 版 Owner，即一件事务一个 Owner、编排跑在界面里。还不能新建长期存在的 Owner，不能让一个 Owner 负责多件事，Owner 也没有记忆、没有看板。本计划交付的就是这些。
+> **开工前的情况（历史）：** 当时只能用 0.1 版 Owner，即一件事务一个 Owner、编排跑在界面里。还不能新建长期存在的 Owner，不能让一个 Owner 负责多件事，Owner 也没有记忆、没有看板。本计划交付的就是这些。
 
 > 命名（2026-12-05，[ADR 0042](../decisions/0042-bot-name-and-affair-home.md)）：界面上 Owner 已改叫 **Bot**。本文沿用 Owner 指同一个角色；代码、存储和磁盘文件夹名（“我的空间/Owner”“Owner 事务”）不变。
 
 ## 〇、实施状态（2026-12-04）
 
-**代码已完成，等你打包后真人验收。** 提交在本地 main，没有推送。验收步骤和自动走查见 [`docs/testing/owner-slice-1.md`](../testing/owner-slice-1.md)。
+**代码已完成，并已随 v0.2.51 发布。**验收步骤和自动走查见 [`docs/testing/owner-slice-1.md`](../testing/owner-slice-1.md)。
 
 | 阶段                      | 状态                                                                                                                                      |
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |

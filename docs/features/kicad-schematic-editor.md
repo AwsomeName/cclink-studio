@@ -1,6 +1,6 @@
 # KiCad 原理图编辑器
 
-> 决策：[ADR 0054](../decisions/0054-kicad-as-engine-studio-owns-windows.md)（proposed）
+> 决策：[ADR 0054](../decisions/0054-kicad-as-engine-studio-owns-windows.md)（accepted）
 > 产品逻辑与分期：[kicad-native-design-2026-12-12](../design/kicad-native-design-2026-12-12/product-logic.md)
 
 ## 用户现在能做什么

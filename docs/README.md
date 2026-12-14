@@ -1,6 +1,6 @@
 # CCLink Studio 文档索引
 
-> 当前事实源。最后更新：2026-11-17。
+> 当前事实源。最后更新：2026-12-14。
 
 ## 先读这些
 
@@ -36,16 +36,16 @@
   双版本更新/能力插件边界，以及当前启动降级、同 owner 重试与单向模块依赖。
 - `docs/features/npm-updatable-capability-inventory.md`：当前 npm 只用于固定 Runtime 下载的事实清单、暂停项与必须走完整 App 更新的边界。
 - `docs/features/eyewear-step-ai-editing.md`：眼镜 STEP 外壳 AI 加宽/加长的最小闭环；复用 Claude Code、现有查看器与 FreeCAD，只新增计划与修改两个工具、结果回显和基本核验。
-- `docs/features/work-modes-development-plan.md`：三种工作模式开发计划；W0 任务文件底座、W1 写作短工作闭环，其后板子检查、文章发布、零件修改、AI 视频生成与长期任务。
-- `docs/features/work-modes.md`：三种工作模式（短工作、长任务、长期任务）与任务文件 `.work.md` / `.longterm.md` 的整体方案；侧栏、主栏上下分区与四项待定已确认，字段细节与步骤定义待确认，未实现。
-- `docs/features/work-tab.md`：工作 Tab 整体方案；工作件 + 专用界面 + 绑定的 Agent，模式登记表、管家与进度、`工作.json` 目录约束、会话绑定和统一入口；ADR 0034，尚未实现。
-- `docs/features/part-design-tab.md`：零件设计 Tab 产品定稿；一个目录即一件零件，Tab 负责显示文件、提供界面并连接 Agent，第一版只做零件的外形与结构阶段，尚未实现。
-- `docs/features/part-design-tab-development-plan.md`：零件设计 Tab 第一版开发计划；按认出版本、接着改、出结构和入口三个纵向切片推进，尚未开工。
+- `docs/features/work-modes-development-plan.md`：工作模式开发计划与实施记录；写作、板子检查、文章发布、零件修改、AI 视频短工作和长期任务均已有实现，文章公开发布闭环未验收。
+- `docs/features/work-modes.md`：工作模式与任务文件 `.work.md` / `.longterm.md` 的整体方案；基础能力自 v0.2.47，五种短工作与长期任务自 v0.2.48 齐备，各项验收与残余问题见开发计划。
+- `docs/features/work-tab.md`：工作 Tab 旧方案；已被工作模式和 ADR 0035 取代，未按此实现，仅作参考。
+- `docs/features/part-design-tab.md`：零件设计 Tab 产品定稿；S1「认出版本」已实现，S2、S3 未实现；零件修改入口已并入短工作。
+- `docs/features/part-design-tab-development-plan.md`：零件设计 Tab 第一版开发计划；S1 已完成待真人验收，S2、S3 未开工。
 - `docs/features/eyewear-step-ai-editing-development-plan.md`：收缩后的眼镜 STEP AI 修改 P0、E0、M1 最小开发计划；其余能力全部后移且不排期。
 - `docs/design/eyewear-step-ai-editing/pages.html`：收缩后的 STEP 查看、参数快照确认和新版结果自动打开三页效果示意；示例数据不代表当前实现状态。
 - `docs/features/company-accounts-product-design.md`：公司账目首版产品事实源，定义一个月份的导入、核对、汇总、导出和备份闭环。
 - `docs/features/company-workspace-product-design.md`：用户已确认的公司经营首版基线；第一批公司组织与原记录下钻已实现，AI 经营闭环尚待后续批次。
-- `docs/features/personal-company-spaces-product-design.md`：已确认“我的空间 / 我的公司”双固定入口方向；定义顶栏与侧栏、默认落点、旧公司原位关联及混合资料兼容；源码及真实 Electron 自动验收已落地，未发布。
+- `docs/features/personal-company-spaces-product-design.md`：“我的空间 / 我的公司”双固定入口；定义顶栏与侧栏、默认落点、旧公司原位关联及混合资料兼容；已随 v0.1.144 发布。
 - `docs/features/personal-company-spaces-development-plan.md`：双固定入口 P1–P3 实施顺序、唯一状态所有者、兼容提交、中断回退及未执行验收边界。
 - `docs/testing/personal-company-spaces.md`：双固定入口、旧公司接回、侧栏与真实浏览器验收证据及真人操作路径。
 - `docs/design/personal-company-spaces/preview.html`：个人、公司、专项目录、旧公司接回、首次启用及路径恢复六种可交互效果图；全部内容为示意。
@@ -55,7 +55,7 @@
 - `docs/features/company-accounts-development-plan.md`：公司账目最小开发计划与真实业务退出条件。
 - `docs/testing/company-accounts-v1-acceptance.md`：公司账目代表性桌面样本、自动门禁和仍待真实资料关闭的业务验收。
 - `docs/features/robotics-remote-simulation-workbench.md`：通过 frp 连接远程 Ubuntu Robot Runner，在 Studio 启动仿真、推理和训练并查看画面、日志与运行证据的低优先级讨论稿，尚未实现。
-- `docs/features/remote-mac-workspace-discussion.md`：美国 Mac 的真实桌面内嵌、Claude 浏览器登录、现有 chatcc-agent 验证与简化网络接入讨论；记录 Tailscale 复杂度反馈，网络方案未定，尚未实机验收。
+- `docs/features/remote-mac-workspace-discussion.md`：美国 Mac 远程桌面与简化接入讨论；noVNC 远程桌面标签页试验已实现（v0.2.7 起，见 `src/main/remote-desktop`），面向普通用户的网络方案未定。
 - `docs/features/component-management-settings.md`：组件管理配置页、首次安装自动打开、清单字段、状态所有权和页面验收标准。
 - `docs/features/runtime-components-and-capability-plugins-development-plan.md`：已暂停的参考计划；只有重启门禁成立并提交新 ADR 后才可恢复。
 - `docs/ops/stabilization-s0-acceptance.md`：S0 自动化证据和必须真人执行的核心流程验收记录。
@@ -86,7 +86,7 @@
   Browser 身份、回滚、Recovery Host、事件路由与释放证据。
 - `docs/ops/detachable-workbench-tabs-m1-acceptance.md`：Browser-only M1 的生产能力、真实 App 7/7
   自动验收、故障门禁和待执行物理双屏真人签收。
-- `docs/features/git-source-control.md`：已确认、尚未实现的左下角 Git 状态、变更 Diff、可控提交、显式 Push 和旧备份收敛产品事实源。
+- `docs/features/git-source-control.md`：左下角 Git 状态、Diff、提交、推送与一键同步；已有 HTTPS 上游的分支已可用，首次关联远端和旧备份收敛未做。
 - `docs/features/git-source-control-development-plan.md`：Git 状态与提交推送 E0、G1-G5 开发顺序、用户验收、失败矩阵和退出门禁。
 - `docs/features/manual-git-backup.md`：已实现的单用户手动 Git 备份；真实 GitHub 人工验收仍待执行。
 - `docs/features/local-credentials.md`：已确认的 OSS 本地明文凭证产品与架构边界。
@@ -113,10 +113,10 @@
 - `docs/features/promotional-video-workbench.md`：宣发视频工作台产品事实源，定义稿件、分镜、素材、AI 生成、合成和导出的用户闭环与架构边界。
 - `docs/features/promotional-video-development-plan.md`：宣发视频 M0-M6 开发事实源；M0 已完成，后续连续推进 Agent 分镜、素材、国内云视频、合成导出和统一验收。
 - `docs/features/video-hardware-navigation-separation-plan.md`：已通过独立审查并实施的最小导航修复；新增“视频”入口并让现有 `production` 恢复为硬件生产，不改 IPC、工程数据或领域服务。
-- `docs/features/activity-bar-text-navigation-product-design.md`：2026-10-15 用户选定的文字横排导航目标；固定完整名称、稳定入口、状态区分、小窗口宽度取舍及 U1–U8 验收；源码已实现，真实 Electron 自动化通过，真人签收待执行。
+- `docs/features/activity-bar-text-navigation-product-design.md`：2026-10-15 文字横排导航方案，随 v0.1.116 发布；现行左栏以 `docs/design/sidebar-redesign-2026-12-13/README.md` 为准。
 - `docs/features/activity-bar-text-navigation-development-plan.md`：已实施的最小导航方案；包含入口定向修复、完整手势提交、有效栏宽和精简计数夹具；验证见文字横排验收记录。
 - `docs/features/agent-role-configuration.md`：Agent 角色中心事实源；包含已实现待异机验收的会话配置、全局单例配置页、运行回执和 Session 隔离，Skill / `SOUL.md` 内容扩展，以及 AI 员工暂停后的 R0-R4 角色开发里程碑。
-- [Owner 0.1（暂定名）](features/ai-employees.md)：一位 Owner 只负责一件事务，按需管理多个执行会话，不管理其他 Owner；开发版可从右侧对话约定调研范围、委派 A 查公开仓库并交付附出处的简报。
+- [Bot 与交办（代码名 Owner）](features/ai-employees.md)：产品定义；Bot 长期存在、归属项目，可负责多件交办。现行规则以 ADR 0038–0056 为准。
 - [Owner 工作模式、固定侧栏与存储设计](design/owner-0.1/workbench-mode.md) · [事务流程与六步效果图](design/owner-0.1/README.md)：用同一主对话和一段执行会话走通芯片调研的交办、核对、补查与交付；独立调研见 [AgentOp](research/owner-0.1/agentop.md) 和 [pi-missions](research/owner-0.1/pi-missions.md)，与 [Orca](research/owner-0.1/orca.md) 的 Bot/编排对照。固定侧栏工作台的真人验收见 [owner-workbench-sidebar.md](testing/owner-workbench-sidebar.md)。
 - `docs/features/agent-profiles.md`：v0.1.14 旧角色方案的兼容与迁移说明。
 - `docs/features/ai-web-affairs-agent.md`：AI 网页事务代理人产品事实源；网站与账号按 ADR 0014
@@ -141,15 +141,66 @@
   审查指令。
 - `docs/features/agent-device.md`：Android 真机和 agent-device 边界。
 
+## 其余功能文档
+
+以下文档按领域归类，补充上面的清单。“状态”只写代码事实，真人验收情况见各文档。
+
+### 远程、运行时与额度
+
+- [CodexHost 远程项目与对话](features/codexhost-integration.md)：已实现；远程文件只读，Bot 不能使用其算力位。决策见 [ADR 0045](decisions/0045-codexhost-remote-workspace.md)。
+- [Studio 托管 Claude Runtime](features/managed-claude-runtime-development-plan.md) · [受管 Runtime 资源](features/managed-runtime-resources-development-plan.md)：固定版本安装已实现。
+- [第三方工具盘点与安装入口](features/external-tools-inventory.md)：检测、引导与部分一键安装。
+- [模型用量统计](features/model-usage.md)：已实现。
+- [实验性 cclink-agent 后端](features/experimental-cclink-agent-backend.md)：默认关闭，已按 ADR 0019 冻结。
+- [ACP Runtime 最小方案](features/acp-runtime-development-plan.md)：历史；Codex ACP 已由 ADR 0028 停用。
+
+### 会话与 Agent
+
+- [会话待发送消息队列](features/agent-message-queue.md) · [右栏会话列表](features/right-agent-conversation-navigation.md) · [消息中的命令运行](features/conversation-command-run.md)：已实现。
+- [上下文压缩恢复](features/agent-compaction-recovery.md) · [从 Codex 记录找回会话](features/codex-conversation-recovery.md)：已实现。
+- [Agent 与工作台诊断日志](features/agent-diagnostic-log.md)：D0–D3.5 已实现。
+- [Bot 第一刀开发计划](features/owner-slice-1-development-plan.md) · [Bot 面板问题清单](features/bot-panel-gaps-2026-12-08.md)：实施记录。
+- [全局资源统筹](features/global-resources-discussion.md)：未实现（ADR 0036、0037 已接受）。
+
+### 项目、个人与公司
+
+- [项目首页产品逻辑](features/project-home-product-logic.md)：已实现（v0.2.78）。[项目首页重设计](features/project-home-redesign.md) 是另一份未实现的提案，两者取舍待定。
+- [项目日志与进度看板](features/project-journal.md) · [项目同步](features/project-sync-product-design.md) · [Git 同步设置](features/git-sync-settings.md)：已实现。
+- [我的空间主页](features/personal-space-home-redesign.md) · [饮食](features/personal-diet.md) · [科技日报](features/personal-techdaily.md)：已实现，科技日报有明确列出的未实现项。
+- [公司推广与客户愿景](features/company-marketing-product-vision.md)：未实现。[公司经营账讨论](features/company-accounts-discussion.md)：历史讨论。
+- [本地优先身份](features/local-first-identity.md) · [本地链接目录](features/local-linked-directories.md) · [文件复制粘贴](features/file-resource-clipboard.md)：已实现。
+- [左侧导航](features/unified-left-navigation.md)：已实现；现行布局见[左侧栏整体设计](design/sidebar-redesign-2026-12-13/README.md)和[两行顶栏](design/tab-two-rows-2026-12-13/README.md)。
+
+### 文档、网页与发布
+
+- [文档编辑器](features/document-editor.md) · [文档格式总览](features/wysiwyg-editor.md) · [Markdown 稳定化](features/markdown-editor-review-and-stabilization-plan.md) · [自动保存评估](features/document-autosave.md)。
+- [网站与账号重新设计](features/web-accounts-redesign.md) · [Slide Markdown](features/slide-markdown.md)：未实现。
+- [AI 工作浏览器路线](features/ai-work-browser.md) · [v0.1 工单](features/ai-work-browser-v0.1-tasks.md) · [浏览器新窗口接管](features/browser-popup-tabs-development-plan.md)：核心链路已实现。
+- [平台自动化边界](features/platform-automation.md) · [发布恢复规则](features/article-publishing-restart-recovery.md) · [发布恢复开发方案](features/article-publishing-restart-recovery-development-plan.md) · [第 188 天发布记录](features/air-diary-platform-publishing-plan-2026-09-11.md)。
+
+### 硬件、3D 与视频
+
+- [KiCad 原理图](features/kicad-schematic-editor.md) · [KiCad 电路板](features/kicad-board-editor.md) · [KiCad 查看与导出](features/kicad-view-export.md) · [Altium 预览](features/altium-readonly-preview.md)：已实现。
+- [硬件工作区](features/hardware-workspace.md) · [FPC 改版](features/fpc-shape-change-assistant.md) · [CAD 转换](features/cad-conversion-plugins.md)：部分实现。
+- [AI 自由建模](features/ai-free-modeling.md)：首个闭环已实现。
+- [机位稿开发计划](features/camera-layout-development-plan.md)：C0 前置实验已有实测记录，Studio 内的机位稿工作流尚未交付。[视频创作工程设计](features/video-creation-project-design.md) · [首步交付计划](features/video-creation-step-one-plan.md)：部分实现。
+- [数据源](features/data-sources.md) · [数据源开发计划](features/data-sources-development-plan.md) · [工作空间内运营助手](features/workspace-operations-assistant.md)：部分实现或待验收。
+
+### 桌面更新
+
+- [更新前工作现场保存修复](features/desktop-update-workspace-flush-fix.md)（v0.1.107）· [更新去除 Xcode 依赖](features/desktop-update-xcode-independence-fix.md)（v0.1.118）：已发布。
+
 ## 当前边界
 
 CCLink Studio 是唯一桌面 App。本地能力免费免登录；账号、设备、消息 transport 和远程工作区作为可选内置域，只在用户明确进入远程入口，或项目条仍有打开的远程工作空间时按需启动。当前激活本地工作空间与后台打开远程工作空间可以同时成立，连接不会改变本地工作空间类型。云服务、Agent runtime NPM 发布、支付和发布凭证仍保持独立。
 
 Studio 默认可单仓库独立启动，不要求 `cclink-dev`、`chat-cc/deploy` 或 `chat-cc/Agent` 存在。当前凭证实现不依赖系统钥匙串，用户主动配置的第三方凭证保存在本机独立明文文件；发布验收状态见 `docs/features/local-credentials-development-plan.md`。Android 默认只支持用户自有 USB / Wi-Fi ADB 真机；缺少 adb 时只降级设备能力，不阻断启动。
 
-相关代码库位置：
+另有可选的 CodexHost 通道：连接用户自己的 CodexHost，不需要 CCLink 登录。
 
-- Studio：`/Users/apple/Desktop/cclink-dev/cclink-studio`
+相关代码库位置（后三个在维护者机器上，当前机器上可能没有）：
+
+- Studio：本仓库
 - 迁移期只读参考与云端/发布运维工作区：`/Users/apple/Desktop/cclink-dev`
 - CCLink 云函数：`/Users/apple/Desktop/chat-cc/deploy`
 - CCLink Agent runtime：`/Users/apple/Desktop/chat-cc/Agent`

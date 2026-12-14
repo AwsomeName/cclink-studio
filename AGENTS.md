@@ -31,10 +31,8 @@
 - 收到 GitHub 同步、提交推送、正式发版或发布重试请求时，使用项目级 [$cclink-release](.agents/skills/cclink-release/SKILL.md)。只要求同步时，核对本地与远端提交后结束；明确要求发版时，继续执行正式发布入口。
 - AI 执行临时发版验证或 smoke 时，先复用已有 CI 结果。确需本地隔离验证时，将本次创建的副本、依赖和测试数据集中到一个临时目录，记录准确路径。在脚本中使用 `finally` 或 shell 的 `trap` 安排退出清理，先结束本次启动的子进程，再回收本次创建的目录。Git worktree 使用 `git worktree remove` 回收。
 - 验证结束时检查目录是否已回收。遇到未提交改动、独有提交、仍在使用的进程或需复现的失败，先保留必要的源码或补丁和日志，报告剩余路径、大小和保留原因。不得用通配符批量删除其他任务的目录。
-- 版本线约定（2026-11-18 用户确认）：下一次正式版本从 `v0.1.149` 升为 `v0.2.0`，
-  使用 `pnpm release -- --version 0.2.0 --yes`；之后在 `v0.2.x` 内按 patch 递增，
-  不再默认发布 `v0.1.x`。`xxxx` 表示递增的 patch 数字，不补前导零。
-  版本字段由正式发布脚本更新；本约定本身不触发发布，也不提前消耗首个目标版本。
+- 版本线：当前为 `v0.3.x`（`v0.1.149` → `v0.2.0` 的升级已完成）。未指定版本时用 `--patch`
+  递增，patch 不补前导零；升级次版本由用户指定。版本字段由正式发布脚本更新，本条不触发发布。
 - 用户要求“打包发布”“推送新版本”或同义操作时，正式入口统一使用
   `pnpm release -- --patch` 或明确版本的 `pnpm release -- --version X.Y.Z`；不要自行拼装
   版本提交、Tag、签名、公证、上传或 GitHub Release 流程。用户已明确要求发布时即视为
@@ -83,10 +81,12 @@
 
 | 位置                                            | 角色                                                                                        |
 | ----------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `/Users/apple/Desktop/cclink-dev/cclink-studio` | 唯一桌面 App 与最终装配入口；GPL-3.0-only，拥有本地工作台及可选 CCLink 远程客户端。         |
+| 本仓库（`cclink-studio`）                       | 唯一桌面 App 与最终装配入口；GPL-3.0-only，拥有本地工作台及可选远程客户端。                 |
 | `/Users/apple/Desktop/cclink-dev`               | 迁移期只读参考与云端/发布运维工作区；旧 `commercial` overlay 在 Studio 真实验收后停止出包。 |
 | `/Users/apple/Desktop/chat-cc/deploy`           | CCLink 云函数与账号体系。                                                                   |
 | `/Users/apple/Desktop/chat-cc/Agent`            | CCLink Agent runtime。                                                                      |
+
+后三个是维护者机器上的相关仓库，本仓库不依赖它们；当前机器上可能没有，路径不存在时不要猜测或新建。
 
 不存在额外拆分出的云端或 Agent 独立项目。
 
@@ -96,12 +96,16 @@
 - VSCode 风格布局：Activity Bar、Sidebar、Workbench、Agent Panel、Status Bar。
 - 内嵌浏览器和 Playwright 自动化。
 - Markdown/Tiptap 编辑器和本地文件读写。
-- 本地 Claude Code Agent 后端、MCP 工具系统和权限确认。
+- 本地 Agent：默认本机 Codex，另有 Studio 内置 Claude 和本机 Claude；MCP 工具系统和权限确认。
+- Bot 与交办：Bot 归属项目，持续负责交办，可用本机 agy 处理部分步骤（代码里叫 Owner，ADR 0038–0056）。
+- 工作模式：五种短工作（`.work.md`）和长期任务（`.longterm.md`）（ADR 0035）。
+- KiCad 原理图与电路板编辑，以及 Altium、Gerber 只读预览。
+- 我的空间、我的公司、项目首页与项目日志、项目同步、科技日报、语音输入与本地朗读。
 - 本地 Terminal，本地工作区和标签页恢复。
 - 本地数据源只读查询，凭证只由用户本机配置和管理。
 - Android 真机连接：只支持用户自有 USB 或 Wi-Fi ADB 真机。
 
-以上能力全部免费且免登录。CCLink 配置缺失、未登录、token 失效、消息网络离线、远程 Agent 不兼容或云服务故障时，它们必须完整可用。
+以上能力全部免费且免登录。当前完整清单见 [docs/README.md](docs/README.md)。CCLink 配置缺失、未登录、token 失效、消息网络离线、远程 Agent 不兼容或云服务故障时，它们必须完整可用。
 
 ## Studio 内置的 CCLink 远程功能域
 
@@ -114,13 +118,23 @@
 
 该功能域只能拥有账号、设备连接、远程请求和远程会话事实。`RemoteWorkspaceRef`、Workspace、Tab、Workbench、项目条、`WorkspaceState`、RemoteProvider 契约、Terminal adapter 接入点、IPC schema、生命周期和诊断由 Studio 基础层统一拥有。
 
+## CodexHost 远程项目（另一条远程通道）
+
+除 CCLink 外，Studio 也能连接用户自己的 CodexHost（ADR 0045），不需要 CCLink 登录：
+
+- 已实现：配对和连接、打开远程项目、浏览／搜索／预览／下载文件、新建会话、发消息和图片、停止、审批、
+  回答提问、断线恢复、底栏显示远端额度。
+- 限制：远程文件只读（要改只能让远端 Agent 改），没有远程 Terminal，Bot 不能使用 CodexHost 算力位。
+- 会话和运行状态归 CodexHost，Studio 只做投影。真机验收范围和未验项见
+  [P2–P4 实现记录](docs/design/codexhost-conversation-2026-12-06/p4-implementation.md)。
+
 ## 不迁移范围
 
 - WebDAV sync；
 - PricingPage、PaymentModal、ProBadge、套餐比较和桌面支付；
 - 本地浏览器、编辑器等 Pro 门控；
 - 商业层重复 updater、重复本地 Terminal、通用 orchestrator 以及 App、Settings、Sidebar、preload、main.css 整文件快照；
-- AI 员工、商业模板和通用插件平台；
+- 旧商业层的 AI 员工实现、商业模板和通用插件平台（Studio 的 Bot／交办是重新实现的本地能力，不在此列）；
 - Android SDK 下载、AVD 创建、模拟器启动或托管设备服务。
 
 Agent runtime 继续由 `/Users/apple/Desktop/chat-cc/Agent` 现有 NPM 包发布；CCLink 云服务继续由 `/Users/apple/Desktop/chat-cc/deploy` 独立部署。本次不得修改或迁移两者。ADR 0009 取代 ADR 0004 中“双桌面制品长期并存”的前提。
@@ -182,7 +196,7 @@ cclink-studio/
 - 命名：文件名 kebab-case，组件 PascalCase，函数/变量 camelCase。
 - Electron 安全：禁用 `nodeIntegration`，启用 `contextIsolation`。
 - 文件读写：渲染进程不得直连 Node.js，统一通过主进程 IPC。
-- Agent 后端：默认本机 Codex（用其自己的登录）；Claude 两套并行：Studio 内置 Claude 只用 Studio API Key，本机 Claude 用用户自己的登录（ADR 0050，待实现）。官方 runtime 通过官方集成层接入。
+- Agent 后端：默认本机 Codex（用其自己的登录）；Claude 两套并行：Studio 内置 Claude 只用 Studio API Key，本机 Claude 用用户自己的登录（ADR 0050，已实现，待真人验收）。官方 runtime 通过官方集成层接入。
 - UI：遵循 VSCode 风格工作台精神，优先键盘、清晰状态、可审计操作。
 
 ## 常用命令

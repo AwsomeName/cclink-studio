@@ -1,5 +1,7 @@
 # 会话 Agent 委派本机 agy · 方案
 
+> **现状（2026-12-14）：已实现，随 v0.2.63 发布。** 现行决策见 [ADR 0047](../../decisions/0047-agy-delegation-project-folder.md)。
+
 > 2026-12-07。起因：用户在 Studio 本地会话里说"交给 agy 评估一下"，Codex 回答没有协作入口并反问 agy 是什么。方案由 **agy（gemini-4-carbon-high）起草**，Claude 核对代码并给出修正。只是方案，不授权开发。
 
 ## 结论（2026-12-08 按用户决定更新）

@@ -1,5 +1,7 @@
 # 算力位看板（第一版，只读）· 设计
 
+> **现状（2026-12-14）：看板已实现，随 v0.2.56 发布，支持本机与 CodexHost。** CCLink 来源的适配器（`cclink-slot-adapter.ts`）没有实现。
+
 > 2026-12-04。**agy（Antigravity CLI）设计，Claude 核对。** 用户要求由 agy 出方案，Claude 只写题目、核对事实、整理落盘，没有改动 agy 的设计取舍。题目与原始输出留在会话 scratchpad，没有入库。
 >
 > **版本说明**：这是第二版。第一版只按“远端经 SSH 探测”设计；之后用户明确，看板要**同时支持 CCLink（chatcc-agent）、CodexHost、原始 SSH（含 frp 穿透）三种跨机来源，地位平等**，agy 据此重写。第一版已被取代，不再保留。

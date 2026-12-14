@@ -1,5 +1,7 @@
 # Activity Bar 文字横排开发方案
 
+> **现状（2026-12-14）：已随 v0.1.116 发布，其后左栏又经多次改版。** 现行布局见[左侧栏整体设计](../design/sidebar-redesign-2026-12-13/README.md)；下文为当时方案。
+
 > 状态：最小方案代码与测试装配已实现；相关测试和真实 Electron 自动化已通过。真人使用签收及正式发布未执行。
 >
 > 实施证据：[文字横排验收记录](../design/activity-bar-text-navigation/README.md)。

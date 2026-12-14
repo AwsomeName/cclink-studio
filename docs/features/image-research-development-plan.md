@@ -216,7 +216,7 @@ M0 是平台预检，不是产品功能进度。
 
 ## 9. 预计代码落点
 
-- `src/shared/ipc/web-affair.ts`：kind、配置、候选、决定和事件契约；
+- `src/shared/web-affairs/`（计划时写作 `src/shared/ipc/web-affair.ts`）：kind、配置、候选、决定和事件契约；
 - `src/main/web-affairs/`：唯一状态所有者、Store 窄修正、reducer 与恢复；
 - `src/main/image-research/`：小红书 search/resultRef/openResult、token、inspect/propose 和流程服务；
 - `src/main/mcp/`：最小 Agent 工具及服务端权限拒绝；

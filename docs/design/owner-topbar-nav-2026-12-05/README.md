@@ -1,5 +1,7 @@
 # 左边 Bot、右边会话列表，交办归项目（2026-12-05，第三版，待确认效果图）
 
+> **现状（2026-12-14）：主体已实现（v0.2.56），之后又按 [ADR 0048](../../decisions/0048-bot-instance-bound-to-project.md) 调整。** 现行行为见[会话列表说明](../../features/right-agent-conversation-navigation.md)。
+
 这份设计稿只讲产品，不讲实现。效果图用浏览器打开 [mockup.html](mockup.html)，或者直接看截图 f1 到 f7。第一版留在 [mockup-v1.html](mockup-v1.html) 和 v1-f1 到 v1-f5。
 
 ## 这一版改了什么

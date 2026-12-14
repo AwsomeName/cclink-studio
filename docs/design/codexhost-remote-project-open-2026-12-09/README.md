@@ -1,5 +1,7 @@
 # 打开 CodexHost 远程工作空间 · 产品逻辑与全链路页面设计
 
+> **现状（2026-12-14）：打开前的远程目录检查等流程已实现，随 v0.2.73 发布。** 下文的“现状”是改版前的情况，未逐项核对设计细节。
+
 - 日期：2026-12-09
 - 关联决策：[ADR 0045：CodexHost 远程工作空间与外部宿主会话](../../decisions/0045-codexhost-remote-workspace.md)
 - 协议事实依据：[CodexHost 客户端通道本机实测与补测](../../research/codexhost-local-test-2026-12-06.md)、[源码核对](../../research/codexhost-source-check-2026-12-06.md)

@@ -1,5 +1,7 @@
 # 我的空间：日记、计划、定时整理与 Git 验收
 
+> **现状（2026-12-14）：** 文中的 `scripts/personal-diary-smoke.mjs` 已移除，当前用 `scripts/diary-*-smoke.mjs`；原引用和复现命令保留作记录。
+
 ## 2026-11-22　我的空间双向同步
 
 首次在左侧「同步」填写 Git 项目地址并点「保存并同步」。进入空间时和前台整点由 Studio 自动收发；平时可以手动提前同步。产品范围与触发规则见[产品逻辑第 11 节](../design/personal-diary-space-2026-11-17/product-logic.md)。

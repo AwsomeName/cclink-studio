@@ -1,5 +1,7 @@
 # 双固定入口与旧公司资料接回验收
 
+> **现状（2026-12-14）：已随 v0.1.144 发布。** 下文若写“未发布／未合并”，是当时的验收记录。
+
 > 首次验收：2026-11-13；复查：2026-11-15；个人入口修复：2026-11-16，Asia/Shanghai。范围：双固定入口、旧公司原位接回、侧栏及个人工作台进入路径。下列为源码版真实 Electron 自动验收；11-16 的入口修复尚未随安装包发布，使用者真人签收待执行。
 > 产品：[产品设计](../features/personal-company-spaces-product-design.md)。实施：[实施计划](../features/personal-company-spaces-development-plan.md)。边界：[ADR 0024](../decisions/0024-personal-company-space-bindings.md)。
 

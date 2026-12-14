@@ -41,6 +41,8 @@
 - 收起后的 Agent 拖拽 `220 → 240 → 220px` 不改写保存目标 `350px`；主动提交到 `240px` 后，展开左侧仍保持 `240px`。
 - 同轮覆盖图标展开、隐藏内容栏 inert、A→B→A、重启、浅深主题、短窗口、1/1.25 应用缩放、原生 View bounds，以及 page zoom / visual scale 从 30% 恢复到 100%。
 
+（以下链接指向当时机器的系统临时目录，未归档进仓库。）
+
 原始证据：[18 项结果](/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/cclink-workspace-layout-VUHBo9/results.json)、[收起截图](/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/cclink-workspace-layout-VUHBo9/unified-collapsed-1440.png)、[恢复截图](/var/folders/4z/030bqrj52qn9vpf4w6hydk_c0000gn/T/cclink-workspace-layout-VUHBo9/unified-expanded-1440.png)。截图用于导航和面板检查，原生网页几何与缩放以结果目录内的 Browser 诊断 JSON 为证。测试工作空间和本次进程已清理。
 
 首次回归的两个未通过项为测试前置条件：选错实际滚动容器，以及旧文字检查在前一步主动收起后继续运行。已改为实测滚动容器、逐场景区分展开/收起，最终全量重跑通过。补充拖回原位验证时同步区分拖拽有效宽度与保存目标，避免收起后出现宽度跳回。

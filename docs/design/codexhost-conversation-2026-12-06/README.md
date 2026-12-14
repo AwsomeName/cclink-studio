@@ -1,5 +1,7 @@
 # 在 Studio 里和 CodexHost 上的 Agent 对话 · 产品逻辑设计
 
+> **现状（2026-12-14）：已实现并发布。** 最终按[远程项目完整方案](remote-project-full.md)落地，见 [ADR 0045](../../decisions/0045-codexhost-remote-workspace.md)；下文是当时的设计。
+
 > 2026-12-06。用户要求**和 agy（Antigravity CLI）一起设计**。分工：
 >
 > - Claude：出题，把已核实的事实全部写进题目；核对 agy 的结果；补充修正意见。

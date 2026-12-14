@@ -1,5 +1,7 @@
 # KiCad 原生编辑：补齐专业能力（产品逻辑，待确认）
 
+> **现状（2026-12-14）：规则布线、差分对、异形板框等已实现，随 v0.2.77–v0.2.78 发布；自动布线的 Studio 端随 v0.2.78 发布，但正式应用所需的签名引擎尚未公开，现有验收来自隔离开发版。ADR 0054 已于 2026-12-14 由用户确认通过。** 已做范围以 [KiCad 电路板](../../features/kicad-board-editor.md)和[原理图](../../features/kicad-schematic-editor.md)文档为准。
+
 > 日期：2026-12-13 · 上位决策：[ADR 0054](../../decisions/0054-kicad-as-engine-studio-owns-windows.md)（proposed）
 > 前序：[kicad-native-design-2026-12-12](../kicad-native-design-2026-12-12/product-logic.md)（MVP-1～4 已实现）
 > 效果图：[mockup.html](mockup.html)（本地打开，左上切换场景）

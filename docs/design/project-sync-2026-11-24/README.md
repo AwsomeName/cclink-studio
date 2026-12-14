@@ -1,5 +1,7 @@
 # 项目同步效果稿
 
+> **现状（2026-12-14）：第一版已实现，随 v0.2.29 发布。** 现行说明见[项目同步产品设计](../../features/project-sync-product-design.md)。
+
 日期：2026-11-24。状态：用户已确认公司记录和账目也要同步，且不设额外同步密码、只用 GitHub 私有仓库；其余方向待确认；未实现。设计说明与评估见[项目同步产品设计](../../features/project-sync-product-design.md)。数据、账号与设备名为示意。
 
 打开 [sync.html](sync.html)，顶部黄色条逐步演示。URL 参数：`?view=home|setup|running|synced|settings|text|record|binary|deleted|clone|cloned|public|git`、`&theme=light|dark`、`&clean=1`（隐藏演示条）。

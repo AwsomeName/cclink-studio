@@ -1,5 +1,7 @@
 # CodexHost 远程项目 + 项目内对话 · 完整方案
 
+> **现状（2026-12-14）：P1–P4 已实现，对话自 v0.2.63、文件浏览自 v0.2.61、文件搜索与下载自 v0.2.65、Office 预览自 v0.2.66 发布。** 实现与验收见 [P2](p2-implementation.md)、[P3](p3-implementation.md)、[P4](p4-implementation.md)；下文“未开工”是写作时的状态。
+
 > 2026-12-07。用户要求把方案一次讲完整，不再留半成品。页面和产品逻辑由 agy 设计，Claude 核对。
 > 第 1 部分是 Claude 的核对结论（**以它为准**）；第 2 部分是 agy 原文。
 > 依据：[本机实测](../../research/codexhost-local-test-2026-12-06.md)、[源码核对](../../research/codexhost-source-check-2026-12-06.md)，以及本轮对 CodexHost 源码中文件服务（dsh）的复核。

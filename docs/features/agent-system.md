@@ -1,6 +1,6 @@
 # Agent 对话系统
 
-> 当前事实源。最后更新：2026-11-10。
+> 当前事实源。最后更新：2026-12-14。
 
 ## 概述
 
@@ -12,7 +12,7 @@ CCLink Studio 的 Agent 是本地工作台里的 AI 协作入口，能够理解�
 
 新建本地交互会话默认 `{ kind: 'codex' }`，通过本机官方 `codex app-server` 的 stdio 接口运行。
 空会话可选择 Claude Code，首条消息后锁定。旧会话及缺少 runtimeBinding 的历史数据仍按
-Claude Code 读取，旧 ACP 会话保留原适配器。主进程 AgentBridge / AgentRuntime 仍统一拥有
+Claude Code 读取；旧 Codex ACP 会话只可查看历史，继续工作需切换到 Codex 或 Claude Code（ADR 0028）。主进程 AgentBridge / AgentRuntime 仍统一拥有
 会话、run、授权和恢复信任记录；Claude 安装或 Key 缺失不再阻断 Codex。
 
 Codex 自己使用本机 ChatGPT 文件登录和模型配置；默认后端只接入官方账号服务，不回退到
@@ -22,7 +22,7 @@ API Key 或自定义提供商。Studio 不复制 token、不修改本机 Codex �
 或 hooks；原生需审批的命令与补丁请求进入现有权限 broker，拒绝 Full Access、网络扩权和持久批准。
 Codex 会自行放行可信只读命令，因此 Studio 要求确认只读操作时（如严格模式），禁用原生执行器，
 仅开放逐次经过 Studio 授权的 MCP 工具；需要原生命令时可使用 Claude Code 备选。
-Codex 的手动压缩和运行中补充尚未开放；对话、工具、取消和恢复的验收见
+Codex 的手动压缩已支持，运行中补充尚未开放；对话、工具、取消和恢复的验收见
 [Codex 默认本地 Agent](../testing/codex-default-local-agent.md)。
 
 Claude 分两套通道并行（ADR 0050），互不回退：
@@ -63,7 +63,7 @@ macOS 下 Studio 内置 Claude 的进程（含版本探测与连接测试）受�
 
 ### 当前开发阶段
 
-> **当前阶段**：本仓库已经具备 Agent 内核、Claude Code 后端、Runtime
+> **当前阶段**：本仓库已经具备 Agent 内核、Codex 与 Claude 后端、Runtime
 > 选择与探测、设置页、会话持久化、流式事件、工具桥接、权限确认、诊断和图片输入。
 > HTTP API / OpenAI 兼容直连暂不作为完整工具 Agent。
 
@@ -84,7 +84,7 @@ Studio 已经用主进程 `AgentBridge -> AgentRuntime -> LocalClaudeCodeBackend
 - 已实现：旧 Session 恢复严格校验 conversation、工作区、Runtime 和完整配置指纹，
   恢复失败可见且不自动创建新 Session。
 
-第一批只修 Claude Code / Claude Agent SDK 主线，复用现有 `conversationId`、`runId`、IPC、
+第一批（2026-08，早于 Codex 成为默认）只修 Claude Code / Claude Agent SDK 主线，复用现有 `conversationId`、`runId`、IPC、
 Thread 和 Session 字段：主进程原子接受每个 run 并拒绝同 Thread 覆盖；取消先进入
 `cancelling`，确认请求结束后才写 `cancelled`；近期 run
 由主进程原子持久化并可查询唯一 `succeeded/failed/cancelled`；携带非空 Session 的严格续聊
@@ -101,9 +101,10 @@ ADR 0006 已确定产品边界：CCLink 提供一致的 Agent Runtime，拥有 T
 循环、MCP、权限、角色、调度、诊断和用量事实；用户只选择受支持的模型服务、模型和本地
 凭证。更换模型服务不能更换 Agent 产品语义或绕过 Studio 的工具与人工确认边界。
 
-当前 Claude Code backend 仍是唯一已交付的完整工具 Agent。供应商无关的模型 Adapter 与
-自有模型循环是后续目标，尚未实现。ACP、用户自带 Agent 可执行文件、Agent Registry 和
-外部 Agent 框架不进入当前产品路线。
+当前已交付的本地工具 Agent 是 Codex（默认）、Studio 内置 Claude 和本机 Claude。供应商无关的模型
+Adapter 与自有模型循环是后续目标，尚未实现。任意 Agent 可执行文件、Agent Registry 和外部 Agent 框架
+不进入当前产品路线；例外是固定档案 agy，用于 Bot 的纯文本步骤（ADR 0030）和会话内委派（ADR 0047）。
+CodexHost 远程会话由 CodexHost 执行（ADR 0045），不属于本地 Agent。
 
 ## 设计原则
 
@@ -450,9 +451,9 @@ interface AgentContext {
 
 ## AI 模型调用
 
-### 当前方案：Claude Code Runtime 与 Provider 分离
+### Studio 内置 Claude：Runtime 与 Provider 分离
 
-Agent 由本地 Claude Code 驱动。Studio 不代理模型服务，但可以保存用户配置的 Provider API Key，并在创建子进程时注入：
+本节只适用于 Studio 内置 Claude。Studio 不代理模型服务，但可以保存用户配置的 Provider API Key，并在创建子进程时注入：
 
 `LocalClaudeCodeBackend` 和模型连接测试共用 `buildClaudeProcessEnvironment`、
 `prepareClaudeConfigDirectory` 和受保护的进程启动入口。清除所有继承的 `CLAUDE_*`、
@@ -558,8 +559,9 @@ interface Message {
 | 能力                                  | 状态   | 边界                                                                                                |
 | ------------------------------------- | ------ | --------------------------------------------------------------------------------------------------- |
 | Agent Panel、消息和流式事件           | 已实现 | 同一 Thread 可在右侧和 Workbench 展示                                                               |
-| Claude Code backend                   | 已实现 | 当前完整工具 Agent 的唯一主线 backend                                                               |
-| Runtime 来源                          | 已实现 | `system` / `custom` / `bundled`，默认 `system`                                                      |
+| Codex backend                         | 已实现 | 新会话默认后端（ADR 0022） |
+| Claude Code backend                   | 已实现 | Studio 内置 Claude 与本机 Claude 两条通道（ADR 0050） |
+| Runtime 来源                          | 已实现 | 内置 Claude 的 `managed` / `system` / `custom`；新安装默认 `managed`（ADR 0051） |
 | Provider 与 API Key                   | 已实现 | Key 由主进程 `CredentialService` 保存                                                               |
 | 工具调用与权限确认                    | 已实现 | 修改性和高风险操作按权限模型确认                                                                    |
 | Browser、Editor、FS、Terminal 工具    | 已实现 | 通过主进程和 MCP 边界调用                                                                           |
@@ -567,8 +569,8 @@ interface Message {
 | 取消、错误状态和诊断复制              | 已实现 | 精确取消、`cancelling` 和近期持久终态；真实 Runtime 待验收                                          |
 | 图片输入                              | 已实现 | PNG/JPEG/GIF/WebP；单条最多 5 张、原图最多 20MiB，自动处理为单张最多 3MiB；支持发送预览与清晰度确认 |
 | HTTP/OpenAI Compatible 完整工具 Agent | 未实现 | 不与普通 Chat Completion 混为一谈                                                                   |
-| ACP / 用户自带 Agent                  | 非目标 | CCLink 提供 Agent Runtime，用户只选择模型服务                                                       |
-| 多 Agent、跨会话记忆、操作回放        | 未实现 | 需要单独产品规格和架构评审                                                                          |
+| ACP / 用户自带 Agent                  | 非目标 | 不开放任意 Agent；固定档案 agy 例外（ADR 0030、0047） |
+| 多 Agent、跨会话记忆、操作回放        | 部分实现 | Bot 已有跨会话记忆和多会话推进（ADR 0039、0040）；操作回放未实现 |
 
 图片可以通过文件选择、粘贴或拖放加入 Composer。图片正文只进入当前待发送消息，
 发送成功后从 Composer 清除，不写入工作空间或 conversation 持久化快照。当前本地
