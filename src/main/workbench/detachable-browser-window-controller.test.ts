@@ -31,6 +31,9 @@ function fakeWindow() {
     webContents,
     getBounds: vi.fn(() => ({ x: 100, y: 80, width: 1200, height: 800 })),
     show: vi.fn(),
+    isMinimized: vi.fn(() => false),
+    restore: vi.fn(),
+    focus: vi.fn(),
     destroy: vi.fn(),
     isDestroyed: vi.fn(() => false),
     on: vi.fn((event: string, listener: Listener) => {
@@ -148,11 +151,15 @@ function createHarness(
     }),
   }
   const trustedRenderers = {
-    assertRole: vi.fn(() => ({
-      windowId: 'main',
-      role: 'main',
-      webContents: mainWindow.webContents,
-    })),
+    assertRole: vi.fn((event: { sender?: unknown }, allowedRoles: string[]) => {
+      const role = event.sender === auxiliaryWindow.webContents ? 'auxiliary' : 'main'
+      if (!allowedRoles.includes(role)) throw new Error('untrusted role')
+      return {
+        windowId: role === 'main' ? 'main' : 'aux-1',
+        role,
+        webContents: role === 'main' ? mainWindow.webContents : auxiliaryWindow.webContents,
+      }
+    }),
     register: vi.fn(() => {
       if (options.trustRegistrationFails) throw new Error('trust registration failed')
       return vi.fn()
@@ -213,6 +220,44 @@ function createHarness(
 
 describe('DetachableBrowserWindowController', () => {
   beforeEach(() => resetMainDiagnosticLogForTest())
+
+  it.each([true, false])(
+    'focuses the owning auxiliary window (minimized=%s)',
+    async (minimized) => {
+      const h = createHarness({ ready: true })
+      const input = { tabId: 'browser-1', workspaceKey: '/workspace/a' }
+      expect(
+        (
+          await h.controller.moveTabToNewWindow({
+            ...input,
+            sourceWindowId: 'main',
+            expectedGeneration: 0,
+          })
+        ).success,
+      ).toBe(true)
+      h.controller.registerIpc()
+      const focus = h.trustedRenderers.ipcRegistrations.handle.mock.calls.find(
+        ([channel]) => channel === 'workbenchWindow:focusTabWindow',
+      )![1]
+      const main = { sender: h.mainWindow.webContents }
+      const aux = h.auxiliaryWindow
+      aux.show.mockClear()
+      aux.isMinimized.mockReturnValue(minimized)
+      expect(() => focus({ sender: aux.webContents }, input)).toThrow('untrusted role')
+      for (const missing of [
+        { ...input, workspaceKey: '/workspace/b' },
+        { ...input, tabId: 'missing' },
+      ])
+        expect(focus(main, missing)).toMatchObject({ success: false, error: { code: 'not-found' } })
+      expect(aux.focus).not.toHaveBeenCalled()
+      expect(aux.show).not.toHaveBeenCalled()
+      expect(focus(main, input)).toEqual({ success: true })
+      expect(aux.restore).toHaveBeenCalledTimes(minimized ? 1 : 0)
+      expect(aux.show).toHaveBeenCalledOnce()
+      expect(aux.focus).toHaveBeenCalledOnce()
+      h.controller.destroy()
+    },
+  )
 
   it('keeps the main WindowService workspace projection synchronized in the main process', () => {
     const harness = createHarness()

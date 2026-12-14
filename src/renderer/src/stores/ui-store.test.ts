@@ -20,12 +20,18 @@ beforeEach(() => {
 describe('useUIStore', () => {
   it('persists the session dock preference per workspace and resets missing legacy fields', () => {
     const ui = useUIStore.getState()
+    ui.setOpenPagesExpanded(false)
     ui.setLeftSessionsExpanded(false)
     ui.setLeftSessionsHeight(307.6)
     const saved = normalizeWorkspaceLayout(useUIStore.getState())
-    expect(saved).toMatchObject({ leftSessionsExpanded: false, leftSessionsHeight: 308 })
+    expect(saved).toMatchObject({
+      openPagesExpanded: false,
+      leftSessionsExpanded: false,
+      leftSessionsHeight: 308,
+    })
     ui.hydrateFromWorkspaceState({ leftSessionsExpanded: 'true', leftSessionsHeight: Infinity })
     expect(useUIStore.getState()).toMatchObject({
+      openPagesExpanded: true,
       leftSessionsExpanded: null,
       leftSessionsHeight: 220,
     })
@@ -35,6 +41,7 @@ describe('useUIStore', () => {
     expect(useUIStore.getState()).toMatchObject(saved)
     ui.hydrateFromWorkspaceState({})
     expect(useUIStore.getState()).toMatchObject({
+      openPagesExpanded: true,
       leftSessionsExpanded: null,
       leftSessionsHeight: 220,
     })

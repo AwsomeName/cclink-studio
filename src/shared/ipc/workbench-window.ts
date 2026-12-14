@@ -202,9 +202,21 @@ export type WorkbenchWindowCommandResult =
   | { success: true; transferId: string; projection: WorkbenchWindowProjection }
   | { success: false; error: WorkbenchWindowCommandError }
 
+const focusTabWindowSchema = z
+  .object({ tabId: stableIdSchema, workspaceKey: workspaceKeySchema })
+  .strict()
+export type FocusTabWindowInput = z.infer<typeof focusTabWindowSchema>
+export type FocusTabWindowResult =
+  | { success: true }
+  | Extract<WorkbenchWindowCommandResult, { success: false }>
+
 export const workbenchWindowIpc = {
   getBootstrap: defineNoArgsIpc<WorkbenchWindowBootstrap>('workbenchWindow:getBootstrap'),
   getProjection: defineNoArgsIpc<WorkbenchWindowProjection>('workbenchWindow:getProjection'),
+  focusTabWindow: defineIpcInvoke<[FocusTabWindowInput], FocusTabWindowResult>(
+    'workbenchWindow:focusTabWindow',
+    (args) => ipcArgs(focusTabWindowSchema.parse(args[0])),
+  ),
   beginTabDetachDrag: defineIpcInvoke<[WorkbenchTabDetachDragInput], { success: true }>(
     'workbenchWindow:beginTabDetachDrag',
     (args) => ipcArgs(workbenchTabDetachDragInputSchema.parse(args[0])),
@@ -271,6 +283,7 @@ export interface WorkbenchWindowApiContract {
 }
 
 export interface WorkbenchMainWindowApiContract extends WorkbenchWindowApiContract {
+  focusTabWindow: (input: FocusTabWindowInput) => Promise<FocusTabWindowResult>
   beginTabDetachDrag: (input: WorkbenchTabDetachDragInput) => Promise<{ success: true }>
   finishTabDetachDrag: (
     input: WorkbenchTabDetachDragInput,

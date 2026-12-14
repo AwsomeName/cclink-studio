@@ -55,6 +55,7 @@ export interface WorkspaceLayoutSnapshot {
   /** 侧栏宽度 (px) */
   sidebarWidth: number
   /** null follows the panel default (collapsed on the diary overview). */
+  openPagesExpanded: boolean
   leftSessionsExpanded: boolean | null
   leftSessionsHeight: number
   /** Agent 面板宽度 (px) */
@@ -89,6 +90,7 @@ interface UIState extends WorkspaceLayoutSnapshot {
   setAgentPanelMode: (mode: AgentPanelMode, source?: AgentPanelModeSource) => void
   applySystemWorkContext: (context: WorkContext) => void
   resetAgentLayout: () => void
+  setOpenPagesExpanded: (expanded: boolean) => void
   setLeftSessionsExpanded: (expanded: boolean) => void
   setLeftSessionsHeight: (height: number) => void
   setSidebarWidth: (width: number) => void
@@ -130,6 +132,7 @@ export const UI_DEFAULTS: Readonly<WorkspaceLayoutSnapshot> = {
   sidebarVisible: true,
   agentPanelVisible: true,
   sidebarWidth: 250,
+  openPagesExpanded: true,
   leftSessionsExpanded: null,
   leftSessionsHeight: 220,
   agentPanelWidth: 350,
@@ -251,6 +254,8 @@ export function normalizeWorkspaceLayout(value: unknown): WorkspaceLayoutSnapsho
         ? parsed.sidebarVisible
         : UI_DEFAULTS.sidebarVisible,
     agentPanelVisible: agentVisibleFromMode(mode),
+    openPagesExpanded:
+      typeof parsed.openPagesExpanded === 'boolean' ? parsed.openPagesExpanded : true,
     leftSessionsExpanded:
       typeof parsed.leftSessionsExpanded === 'boolean' ? parsed.leftSessionsExpanded : null,
     leftSessionsHeight: normalizePaneHeight(
@@ -507,6 +512,7 @@ export const useUIStore = create<UIState>((set) => ({
       agentListWidth: UI_DEFAULTS.agentListWidth,
       agentDrawerOpen: false,
     }),
+  setOpenPagesExpanded: (openPagesExpanded) => set({ openPagesExpanded }),
   setLeftSessionsExpanded: (leftSessionsExpanded) => set({ leftSessionsExpanded }),
   setLeftSessionsHeight: (height) =>
     set({

@@ -114,14 +114,23 @@ try {
   assert.equal(await badge('产品造型').count(), 0)
 
   // W3: 工具 holds only general tools; the four former tool entries are gone.
-  await sidebarEntry(page, '浏览器')
+  await sidebarEntry(page, '网页事务')
   const tools = page.locator('.activity-popup')
   const toolLabels = await tools
     .locator('.activity-bar-icon')
     .evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label')))
-  for (const name of ['网页事务', '定时调度', '网站与账号', '数据源', '浏览器'])
+  for (const name of ['网页事务', '定时调度', '网站与账号', '数据源'])
     assert.ok(toolLabels.includes(name), `工具里缺「${name}」：${toolLabels}`)
-  for (const name of ['文章发布', '视频创作', '硬件生产', '产品造型', '事务', '定时任务'])
+  for (const name of [
+    '文章发布',
+    '视频创作',
+    '硬件生产',
+    '产品造型',
+    '事务',
+    '定时任务',
+    '浏览器',
+    'Terminal',
+  ])
     assert.ok(!toolLabels.includes(name), `工具里仍有「${name}」`)
   await page.screenshot({ path: join(shots, '1-bar.png') })
 

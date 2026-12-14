@@ -9,6 +9,8 @@ import {
   type WorkbenchAuxiliaryReadyInput,
   type WorkbenchBrowserTabProjection,
   type WorkbenchMoveTabInput,
+  type FocusTabWindowInput,
+  type FocusTabWindowResult,
   type WorkbenchPlacementChanged,
   type WorkbenchReturnTabInput,
   type WorkbenchTabDetachDragInput,
@@ -146,6 +148,10 @@ export class DetachableBrowserWindowController {
     this.handle(workbenchWindowIpc.getProjection, (event) =>
       this.getProjection(this.options.trustedRenderers.assertRole(event, ['main', 'auxiliary'])),
     )
+    this.handle(workbenchWindowIpc.focusTabWindow, (event, input) => {
+      this.options.trustedRenderers.assertRole(event, ['main'])
+      return this.focusTabWindow(input)
+    })
     this.handle(workbenchWindowIpc.beginTabDetachDrag, (event, input) => {
       this.options.trustedRenderers.assertRole(event, ['main'])
       this.beginTabDetachDrag(input)
@@ -219,6 +225,23 @@ export class DetachableBrowserWindowController {
       .filter((placement) => identity.role === 'main' || placement.windowId === identity.windowId)
       .map((placement) => this.toPlacementPayload(placement))
     return { window, tabs: auxiliary ? [auxiliary.tabProjection] : [], placements }
+  }
+
+  private focusTabWindow({ tabId, workspaceKey }: FocusTabWindowInput): FocusTabWindowResult {
+    const placement = this.options.windowService.getPlacement(tabId)
+    const entry = placement && this.auxiliaries.get(placement.windowId)
+    if (
+      !entry ||
+      entry.tabProjection.tabId !== tabId ||
+      entry.tabProjection.workspaceKey !== workspaceKey ||
+      entry.handle.window.isDestroyed()
+    )
+      return notFound()
+    const window = entry.handle.window
+    if (window.isMinimized()) window.restore()
+    window.show()
+    window.focus()
+    return { success: true }
   }
 
   private beginTabDetachDrag(input: WorkbenchTabDetachDragInput): void {
@@ -1194,7 +1217,7 @@ function invalidSource(): WorkbenchWindowCommandResult {
   return { success: false, error: { code: 'invalid-source', message: '窗口 source 已失效' } }
 }
 
-function notFound(): WorkbenchWindowCommandResult {
+function notFound(): Extract<WorkbenchWindowCommandResult, { success: false }> {
   return { success: false, error: { code: 'not-found', message: '辅助窗口或 Tab 已不存在' } }
 }
 

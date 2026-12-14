@@ -6,6 +6,13 @@ export async function sidebarEntry(page, name) {
     .getByRole('button', { name, exact: true })
     .and(page.locator(':not(.activity-mode)'))
   if (await direct.isVisible()) return direct
+  if (name === '浏览器' || name === 'Terminal') {
+    const create = page.getByRole('button', { name: '新建页面', exact: true })
+    if ((await create.getAttribute('aria-expanded')) !== 'true') await create.click()
+    return page
+      .locator('.activity-popup')
+      .getByRole('button', { name: name === '浏览器' ? '收藏与浏览记录' : '终端管理', exact: true })
+  }
   const mode = ['写作', '文章发布', '视频创作', '产品造型', '硬件生产', '周期值守'].includes(name)
   const trigger = bar.locator(mode ? '.activity-mode' : '.activity-more')
   if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click()
