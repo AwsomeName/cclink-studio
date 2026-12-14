@@ -165,6 +165,19 @@ function startPageServer() {
   })
 }
 
+/** 旧版设置：单行是旧默认值，没有迁移标记。 */
+async function writeOldSettings() {
+  const path = join(runDir, 'user-data', 'settings.json')
+  const settings = await readFile(path, 'utf8')
+    .then((value) => JSON.parse(value))
+    .catch(() => ({ componentSetupPageSeenVersion: 1 }))
+  // 其余设置保留，否则首次引导弹窗会再次出现并挡住操作。
+  delete settings.tabTwoRowsMigrated
+  delete settings.tabTwoRowsNoticePending
+  settings.browserAddressBarAutoHide = true
+  await writeFile(path, JSON.stringify(settings))
+}
+
 async function prepareWorkspace(path) {
   await mkdir(path, { recursive: true })
   await writeFile(join(path, '说明.md'), '# A\n\n| 列 | 列 |\n| --- | --- |\n| 1 | 2 |\n', 'utf8')
@@ -180,11 +193,7 @@ async function prepareWorkspace(path) {
   )
   const userDataPath = join(runDir, 'user-data')
   await mkdir(userDataPath, { recursive: true })
-  // 旧版设置：单行是旧默认值，没有迁移标记。
-  await writeFile(
-    join(userDataPath, 'settings.json'),
-    JSON.stringify({ browserAddressBarAutoHide: true, componentSetupPageSeenVersion: 1 }),
-  )
+  await writeOldSettings()
   const statePath = join(userDataPath, 'workspace-state.json')
   const state = await readFile(statePath, 'utf8')
     .then((value) => JSON.parse(value))
@@ -335,7 +344,14 @@ async function main() {
     const result = await window.cclinkStudio.workspaceState.setActiveLocalWorkspace(path)
     if (!result.success) throw new Error(result.error || '无法打开测试项目')
   }, workspaceDir)
-  page = await restartAndReconnect()
+  // 首次启动可能已经提示过并清掉标记：停掉应用，写回旧设置，再验证升级。
+  const logBeforeUpgrade = await readLog()
+  await browserRef.close().catch(() => {})
+  runRestart('stop')
+  killSmokeElectron()
+  await writeOldSettings()
+  runRestart('start')
+  page = await connectRenderer(logBeforeUpgrade)
   await check('旧设置升级：单行改为两行，提示一次', async () => {
     await page.locator('.toast', { hasText: '单独一行' }).waitFor({ timeout: 20_000 })
     const settings = await page.evaluate(async () => {
