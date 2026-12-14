@@ -7,6 +7,7 @@
 import { mkdir, readFile, writeFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { makeRoot, makeHome, firstUse } from './diary-acceptance-lib.mjs'
+import { findCentralConversation, saveStoredConversation } from './stored-conversations.mjs'
 
 const root = await makeRoot('.cclink-owner-workbench-smoke-')
 const s = await makeHome(root, 'owner')
@@ -173,14 +174,12 @@ try {
   const legacy = 'owner-' + ids[0] + '-chat'
   const stateFile = join(s.profile, 'workspace-state.json')
   const state = JSON.parse(await readFile(stateFile, 'utf8'))
-  const globalChat = (file) =>
-    Object.values(file.workspaces).find(
-      (snap) => !snap.workspacePath && snap.sections.agentConversations?.conversations?.[legacy],
-    )?.sections.agentConversations
-  const global = globalChat(state)
-  assert(global, '缺少落在 global 快照的交办过程记录')
-  global.conversations[legacy].input = '旧交办未发送的修订意见'
-  global.activeConversationId = legacy
+  const stored = await findCentralConversation(s.profile, legacy)
+  const global = stored && state.workspaces[stored.workspaceId]
+  assert(global && !global.workspacePath, '缺少落在 global 快照的交办过程记录')
+  stored.conversation.input = '旧交办未发送的修订意见'
+  await saveStoredConversation(stored)
+  global.sections.agentConversations.activeConversationId = legacy
   await writeFile(stateFile, JSON.stringify(state))
 
   const again = await s.launch()
@@ -208,8 +207,12 @@ try {
   step('9 重启后可查看未发送的旧草稿')
 
   await s.close()
-  const saved = globalChat(JSON.parse(await readFile(stateFile, 'utf8')))
-  assert(saved && saved.activeConversationId !== legacy, 'global 迁移标记未清除或历史已丢失')
+  const index = JSON.parse(await readFile(stateFile, 'utf8')).workspaces[stored.workspaceId]
+  assert(
+    (await findCentralConversation(s.profile, legacy)) &&
+      index.sections.agentConversations.activeConversationId !== legacy,
+    'global 迁移标记未清除或历史已丢失',
+  )
   const secondRestart = await s.launch()
   await secondRestart.locator(`.owner-host-tab [data-owner-id="${ids[0]}"]`).waitFor()
   assert(

@@ -294,7 +294,6 @@ describe('workspace-open-controller', () => {
         agentContentMode: 'chat',
         agentListWidth: 200,
         pinnedTools: [],
-        toolsExpanded: false,
         hiddenWorkModes: [],
       },
       'local:owner',

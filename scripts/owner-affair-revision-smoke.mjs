@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdir, readFile, writeFile, rm } from 'node:fs/promises'
 import { delimiter, join } from 'node:path'
 import { firstUse, makeHome, makeRoot } from './diary-acceptance-lib.mjs'
+import { findCentralConversation, saveStoredConversation } from './stored-conversations.mjs'
 
 const root = await makeRoot('.cclink-owner-revision-')
 const s = await makeHome(root, 'revision')
@@ -217,15 +218,11 @@ try {
   await contact.getByRole('button', { name: '看修订员的看板' }).click()
   await page.locator('[data-owner-board]').waitFor()
   await s.close()
-  const statePath = join(s.profile, 'workspace-state.json')
-  const state = JSON.parse(await readFile(statePath, 'utf8'))
   const legacy = 'owner-' + setup.id + '-main'
-  const global = Object.values(state.workspaces).find(
-    (snap) => !snap.workspacePath && snap.sections.agentConversations?.conversations?.[legacy],
-  )
-  assert.ok(global, 'missing persisted coordinating conversation')
-  global.sections.agentConversations.conversations[legacy].input = '旧草稿第一行\n保留第二行'
-  await writeFile(statePath, JSON.stringify(state))
+  const stored = await findCentralConversation(s.profile, legacy)
+  assert.ok(stored, 'missing persisted coordinating conversation')
+  stored.conversation.input = '旧草稿第一行\n保留第二行'
+  await saveStoredConversation(stored)
   const restored = await s.launch(env)
   await restored.locator('[data-owner-board]').waitFor()
   await restored.evaluate(async (id) => {
@@ -277,13 +274,7 @@ try {
     await reopened.getByText('有未发送的交办草稿，可复制到主聊天', { exact: true }).count(),
     0,
   )
-  const cleared = JSON.parse(await readFile(statePath, 'utf8'))
-  assert.equal(
-    Object.values(cleared.workspaces).find(
-      (snap) => !snap.workspacePath && snap.sections.agentConversations?.conversations?.[legacy],
-    ).sections.agentConversations.conversations[legacy].input,
-    '',
-  )
+  assert.equal((await findCentralConversation(s.profile, legacy)).conversation.input, '')
   console.log(
     'PASS 跨项目引用拒绝、随发送卸载、确认中推进、等待暂停、损坏提议可拒绝、外部派工后旧草稿恢复/清除及重启（真实 Electron 与 MCP，离线模型夹具）',
   )

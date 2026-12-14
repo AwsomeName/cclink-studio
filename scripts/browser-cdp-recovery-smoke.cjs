@@ -67,7 +67,8 @@ async function main() {
     timeout: 20_000,
   })
 
-  await renderer.locator('.tab-new-browser-button').click()
+  await renderer.locator('.tab-create-plus-button').first().click()
+  await renderer.getByRole('menuitem', { name: '网页', exact: true }).click()
   const activeTab = renderer.locator('.tab.active[data-workbench-tab-id]')
   await activeTab.waitFor({ state: 'visible', timeout: 10_000 })
   tabId = await activeTab.getAttribute('data-workbench-tab-id')

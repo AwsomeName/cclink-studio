@@ -98,6 +98,7 @@ async function createService(
     openPath?: (path: string) => Promise<string>
     installer?: UpdateServiceOptions['installer']
     installLifecycle?: UpdateServiceOptions['installLifecycle']
+    confirmOpenWithUnsavedWork?: UpdateServiceOptions['confirmOpenWithUnsavedWork']
   } = {},
 ): Promise<{ service: UpdateService; cacheRoot: string }> {
   const cacheRoot = await fs.mkdtemp(join(tmpdir(), 'cclink-update-service-'))
@@ -331,6 +332,8 @@ describe('transactional automatic installation', () => {
           code: 'install_blocked',
           userMessage: expect.stringContaining('工作现场保存失败'),
         })
+        expect(service.getSnapshot().error?.userMessage).toContain('重试保存')
+        expect(service.getSnapshot().error?.userMessage).not.toContain('打开安装包')
       }
       if (step === 'preflight-flush') {
         expect(installer.stage).not.toHaveBeenCalled()
@@ -361,6 +364,8 @@ describe('transactional automatic installation', () => {
       code: 'install_blocked',
       userMessage: expect.stringContaining('Agent 会话历史无法保存'),
     })
+    expect(result.snapshot.error?.userMessage).toContain('重试保存')
+    expect(result.snapshot.error?.userMessage).not.toContain('打开安装包')
     expect(result.snapshot.error?.userMessage).not.toContain('替换权限')
     await service.stop()
   })
@@ -963,6 +968,109 @@ describe('UpdateService', () => {
       snapshot: { phase: 'failed', availableRelease: null },
     })
     await expect(fs.readdir(cacheRoot)).resolves.toEqual([])
+    await service.stop()
+  })
+
+  it('flushes workspace state before opening manual installer and opens directly on success', async () => {
+    const data = Buffer.from('trusted update')
+    const flush = vi.fn().mockResolvedValue(undefined)
+    const confirmOpenWithUnsavedWork = vi.fn()
+    const openPath = vi.fn(async () => '')
+    const { service } = await createService(
+      availableRelease(data),
+      async () => downloadResponse(data),
+      {
+        dmgInspector: { verify: async () => undefined },
+        openPath,
+        installLifecycle: {
+          inspect: async () => [],
+          flush,
+          quit: vi.fn(),
+        },
+        confirmOpenWithUnsavedWork,
+      },
+    )
+    await service.check()
+    await service.startDownload()
+
+    const result = await service.openManualInstaller()
+
+    expect(result.ok).toBe(true)
+    expect(flush).toHaveBeenCalledOnce()
+    expect(confirmOpenWithUnsavedWork).not.toHaveBeenCalled()
+    expect(openPath).toHaveBeenCalledOnce()
+    expect(flush.mock.invocationCallOrder[0]).toBeLessThan(openPath.mock.invocationCallOrder[0])
+    await service.stop()
+  })
+
+  it('keeps readyToInstall and does not open manual installer when flush fails and user cancels', async () => {
+    const data = Buffer.from('trusted update')
+    const flush = vi
+      .fn()
+      .mockRejectedValueOnce(new UpdateInstallFlushError('agent_conversations_too_large'))
+    const confirmOpenWithUnsavedWork = vi.fn().mockResolvedValueOnce(false)
+    const openPath = vi.fn(async () => '')
+    const { service } = await createService(
+      availableRelease(data),
+      async () => downloadResponse(data),
+      {
+        dmgInspector: { verify: async () => undefined },
+        openPath,
+        installLifecycle: {
+          inspect: async () => [],
+          flush,
+          quit: vi.fn(),
+        },
+        confirmOpenWithUnsavedWork,
+      },
+    )
+    await service.check()
+    await service.startDownload()
+
+    const result = await service.openManualInstaller()
+
+    expect(result.ok).toBe(false)
+    expect(confirmOpenWithUnsavedWork).toHaveBeenCalledWith('agent_conversations_too_large')
+    expect(openPath).not.toHaveBeenCalled()
+    expect(result.error).toMatchObject({
+      code: 'install_blocked',
+      userMessage: expect.stringContaining('重试保存'),
+      retryable: true,
+    })
+    expect(result.snapshot.phase).toBe('readyToInstall')
+    await service.stop()
+  })
+
+  it('opens manual installer when flush fails and user explicitly confirms proceeding', async () => {
+    const data = Buffer.from('trusted update')
+    const flush = vi
+      .fn()
+      .mockRejectedValueOnce(new UpdateInstallFlushError('workspace_flush_failed'))
+    const confirmOpenWithUnsavedWork = vi.fn().mockResolvedValueOnce(true)
+    const openPath = vi.fn(async () => '')
+    const { service } = await createService(
+      availableRelease(data),
+      async () => downloadResponse(data),
+      {
+        dmgInspector: { verify: async () => undefined },
+        openPath,
+        installLifecycle: {
+          inspect: async () => [],
+          flush,
+          quit: vi.fn(),
+        },
+        confirmOpenWithUnsavedWork,
+      },
+    )
+    await service.check()
+    await service.startDownload()
+
+    const result = await service.openManualInstaller()
+
+    expect(result.ok).toBe(true)
+    expect(confirmOpenWithUnsavedWork).toHaveBeenCalledWith('workspace_flush_failed')
+    expect(openPath).toHaveBeenCalledOnce()
+    expect(result.snapshot.phase).toBe('readyToInstall')
     await service.stop()
   })
 })

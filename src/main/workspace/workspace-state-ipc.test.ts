@@ -206,13 +206,68 @@ describe('registerWorkspaceStateIpc', () => {
         value,
         null,
       ),
-    ).resolves.toMatchObject({ success: true })
+    ).resolves.toEqual({ success: true })
     expect(service.setSection).toHaveBeenCalledWith(
       '/tmp/project',
       'agentConversations',
       value,
       null,
     )
+  })
+
+  it('validates messageOrder batches and omits snapshot from IPC reply', async () => {
+    const service = createService()
+    service.setSection.mockResolvedValue({
+      sections: {
+        agentConversations: {
+          storage: 'split',
+          conversations: { c1: { id: 'c1', messages: [] } },
+          conversationOrder: ['c1'],
+          activeConversationId: 'c1',
+        },
+      },
+    })
+    registerWorkspaceStateIpc(service as never, createGuard('trusted') as never)
+    const setSection = mockIpcMain.handlers.get('workspaceState:setSection')!
+
+    const validBatch = {
+      schemaVersion: 2,
+      conversations: {
+        c1: {
+          id: 'c1',
+          messages: [{ id: 'm1', role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+          messageOrder: ['m1', 'm2'],
+        },
+      },
+      conversationOrder: ['c1'],
+      activeConversationId: 'c1',
+    }
+    const reply = await setSection(
+      { sender: 'trusted' },
+      '/tmp/project',
+      'agentConversations',
+      validBatch,
+      null,
+    )
+    expect(reply).toEqual({ success: true })
+    expect(reply).not.toHaveProperty('snapshot')
+
+    await expect(
+      setSection(
+        { sender: 'trusted' },
+        '/tmp/project',
+        'agentConversations',
+        {
+          conversations: {
+            c1: { id: 'c1', messages: [], messageOrder: [123] },
+          },
+        },
+        null,
+      ),
+    ).resolves.toMatchObject({
+      success: false,
+      errorCode: 'workspace_flush_failed',
+    })
   })
 
   it('writes a bounded known section for an absolute workspace', async () => {
@@ -424,3 +479,37 @@ function createGuard(trustedSender: unknown) {
     isTrusted: (event: { sender: unknown }) => event.sender === trustedSender,
   }
 }
+
+it.each(['cancel', 'timeout'])(
+  'handles %s before path resolution and releases the renderer slot',
+  async (reason) => {
+    const sender = Object.assign(new (await import('node:events')).EventEmitter(), { id: 42 })
+    const agent = vi.fn(async () => JSON.stringify({ version: 1, summary: '', facts: [] }))
+    registerWorkspaceStateIpc(
+      createService() as never,
+      createGuard(sender) as never,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      agent,
+    )
+    const generate = mockIpcMain.handlers.get('workspaceState:generateBrief')!
+    const cancel = mockIpcMain.handlers.get('workspaceState:cancelBrief')!
+    const id = '11111111-1111-4111-8111-111111111111'
+    vi.useFakeTimers()
+    try {
+      const pending = generate({ sender }, process.cwd(), id)
+      if (reason === 'cancel') await cancel({ sender }, id)
+      else vi.advanceTimersByTime(30_000)
+      await expect(pending).rejects.toThrow(reason === 'timeout' ? '提炼超时' : undefined)
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(agent).not.toHaveBeenCalled()
+    await generate({ sender }, process.cwd(), id)
+    expect(agent).toHaveBeenCalledOnce()
+    expect(sender.listenerCount('destroyed')).toBe(0)
+  },
+)

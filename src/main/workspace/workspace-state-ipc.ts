@@ -13,7 +13,10 @@ import {
 import type { SettingsService } from '../settings/settings-service'
 import type { FileService } from '../fs/file-service'
 import type { WebContents } from 'electron'
-import { isAbsolute } from 'node:path'
+import { generateBrief } from './workspace-brief-ai'
+import { realpath } from 'node:fs/promises'
+import { isAbsolute, join } from 'node:path'
+import type { WorkspaceBriefSnapshot } from '../../shared/workspace-brief'
 import type { DefaultWorkspaceResult } from '../../shared/ipc/workspace-state'
 import type { CompanyWorkspaceService } from '../company-workspace/company-workspace-service'
 
@@ -25,6 +28,7 @@ export function registerWorkspaceStateIpc(
   getCompanyService?: () => CompanyWorkspaceService | null,
   assertDiarySourceChange?: (previous: PersonalDiarySource) => Promise<void>,
   getDiaryChangeTracker?: () => DiaryChangeTracker | null,
+  requestBriefText?: (prompt: string, signal: AbortSignal) => Promise<string>,
 ): void {
   const cleanupBoundSenders = new WeakSet<WebContents>()
   const bindCapabilityCleanup = (sender: WebContents): void => {
@@ -42,6 +46,48 @@ export function registerWorkspaceStateIpc(
       throw new Error('工作空间状态只能访问当前项目或主进程已授权的项目')
     }
   }
+  const drafts = new Map<number, { id: string; controller: AbortController }>()
+  registerTrustedIpcContract(
+    workspaceStateIpcContracts.generateBrief,
+    trustedRendererGuard,
+    async (event, path, id) => {
+      assertWorkspaceAccess(event.sender.id, path)
+      if (!requestBriefText) throw Error('本机 Agent 尚未就绪')
+      if (drafts.has(event.sender.id)) throw Error('已有提炼任务进行中')
+      const sender = event.sender
+      const senderId = sender.id
+      const controller = new AbortController()
+      const abort = () => controller.abort()
+      drafts.set(senderId, { id, controller })
+      sender.once('destroyed', abort)
+      const signal = controller.signal
+      const timeout = setTimeout(() => controller.abort(Error('提炼超时，请重试')), 30_000)
+      const cancelled = new Promise<never>((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+      })
+      async function collect() {
+        const root = await realpath(path)
+        signal.throwIfAborted()
+        assertWorkspaceAccess(senderId, root)
+        return generateBrief(root, (prompt) => requestBriefText!(prompt, signal), signal)
+      }
+      try {
+        return await Promise.race([collect(), cancelled])
+      } finally {
+        clearTimeout(timeout)
+        drafts.delete(senderId)
+        sender.removeListener('destroyed', abort)
+      }
+    },
+  )
+  registerTrustedIpcContract(
+    workspaceStateIpcContracts.cancelBrief,
+    trustedRendererGuard,
+    (event, id) => {
+      const draft = drafts.get(event.sender.id)
+      if (draft?.id === id) draft.controller.abort()
+    },
+  )
   const previousDiarySource = async (workspaceKey: string | null | undefined): Promise<unknown> => {
     if (!workspaceKey || !isAbsolute(workspaceKey)) return undefined
     const config = await workspaceStateService.getWorkspaceSettings(workspaceKey)
@@ -74,6 +120,46 @@ export function registerWorkspaceStateIpc(
     async (event, path, id) => {
       assertWorkspaceAccess(event.sender.id, path)
       await workspaceStateService.verifyLocalIdentity(path, id)
+    },
+  )
+  async function authorizedBrief(senderId: number, result: Promise<WorkspaceBriefSnapshot>) {
+    const snapshot = await result
+    const resolvedPaths: WorkspaceBriefSnapshot['resolvedPaths'] = Object.create(null)
+    if (fileService)
+      await fileService.withAccess({ rendererId: senderId }, async () => {
+        await Promise.all(
+          Object.entries(snapshot.resolvedPaths).map(async ([part, kind]) => {
+            const stat = await fileService.stat(join(snapshot.workspaceKey, part)).catch(() => null)
+            if (stat?.type === (kind === 'dir' ? 'directory' : 'file')) resolvedPaths[part] = kind
+          }),
+        )
+      })
+    return { ...snapshot, resolvedPaths }
+  }
+  registerTrustedIpcContract(
+    workspaceStateIpcContracts.getBrief,
+    trustedRendererGuard,
+    (event, path) => {
+      assertWorkspaceAccess(event.sender.id, path)
+      return authorizedBrief(
+        event.sender.id,
+        workspaceStateService.getBrief(path, (root) =>
+          assertWorkspaceAccess(event.sender.id, root),
+        ),
+      )
+    },
+  )
+  registerTrustedIpcContract(
+    workspaceStateIpcContracts.saveBrief,
+    trustedRendererGuard,
+    (event, input) => {
+      assertWorkspaceAccess(event.sender.id, input.workspacePath)
+      return authorizedBrief(
+        event.sender.id,
+        workspaceStateService.saveBrief(input, (root) =>
+          assertWorkspaceAccess(event.sender.id, root),
+        ),
+      )
     },
   )
   registerTrustedIpcContract(
@@ -370,7 +456,7 @@ export function registerWorkspaceStateIpc(
         const snapshot = options
           ? await workspaceStateService.setSection(workspaceKey, section, value, ownerKey, options)
           : await workspaceStateService.setSection(workspaceKey, section, value, ownerKey)
-        return { success: true, snapshot }
+        return section === 'agentConversations' ? { success: true } : { success: true, snapshot }
       } catch (error: unknown) {
         return {
           success: false,

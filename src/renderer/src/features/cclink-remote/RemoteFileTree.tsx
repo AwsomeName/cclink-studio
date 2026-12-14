@@ -1,3 +1,8 @@
+import {
+  locateRemoteEntry,
+  remoteDirectoryReader,
+  useRemoteTreeLocation,
+} from './remote-tree-location'
 import { useCallback, useEffect, useState } from 'react'
 import { FileTreeHeading } from '../../components/sidebar/file-tree-heading'
 import { CodexHostFileSearch } from '../codexhost-workspace/CodexHostFileSearch'
@@ -75,6 +80,33 @@ export function RemoteFileTree({
     window.addEventListener('codexhost-refresh-tree', refresh)
     return () => window.removeEventListener('codexhost-refresh-tree', refresh)
   }, [loadRoot, workspaceRef])
+
+  const reveal = useRemoteTreeLocation((s) => s.request)
+  useEffect(() => {
+    if (!root || !reveal || reveal.key !== workspaceRefKey(workspaceRef)) return
+    let active = true
+    const read = remoteDirectoryReader(workspaceRef)
+    const directories: Record<string, CclinkTreeNode[]> = {}
+    const collect = (node: CclinkTreeNode) => {
+      directories[node.path] = node.children ?? []
+    }
+    void (async () => {
+      const target = await locateRemoteEntry(workspaceRef, reveal.relative, read, collect)
+      const directory = target?.type === 'directory' ? await read(target.path) : null
+      if (!active) return
+      if (target && directory) {
+        collect(directory)
+        setChildren((current) => ({ ...current, ...directories }))
+        setExpanded((current) => new Set([...current, ...Object.keys(directories)]))
+        setSelected(target)
+      } else setError('远程目录已移动或暂时不可用')
+      if (useRemoteTreeLocation.getState().request === reveal)
+        useRemoteTreeLocation.setState({ request: null })
+    })()
+    return () => {
+      active = false
+    }
+  }, [root, reveal, workspaceRef])
 
   const toggle = async (node: CclinkTreeNode): Promise<void> => {
     setSelected(node)

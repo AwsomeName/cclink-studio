@@ -1,3 +1,5 @@
+import { WorkspaceSettingsForm } from '../../features/workspace-open/WorkspaceSettingsForm'
+import { ProjectProgressView } from '../../features/workspace-open/ProjectProgressView'
 import { CodexHostFileViewer } from '../../features/codexhost-workspace/CodexHostFileViewer'
 import { OwnerTabView } from '../../features/owner/owner-panel'
 import { RemoteDesktopTab } from '../../features/remote-desktop/RemoteDesktopTab'
@@ -140,12 +142,7 @@ export function WorkbenchContent({
           ),
         )}
         {(!activeTab || activeTab.type === 'workspace-home') &&
-          activeWorkspaceRef.kind !== 'global' && (
-            <WorkspaceHome
-              key={activeTab?.id}
-              settings={activeTab?.settingsSection === 'workspace'}
-            />
-          )}
+          activeWorkspaceRef.kind !== 'global' && <WorkspaceHome key={activeTab?.id} />}
         {isBrowserTab && browserPreviewDataUrl && (
           <img
             className="browser-context-preview"
@@ -172,8 +169,19 @@ export function WorkbenchContent({
         {!isBrowserTab && activeTab && (
           <>
             {activeTab.type === 'settings' && activeTab.settingsSection === 'workspace' && (
-              <WorkspaceHome settings />
+              <main className="project-settings-page">
+                <WorkspaceSettingsForm />
+              </main>
             )}
+            {activeTab.type === 'workspace-progress' &&
+              activeTab.workspaceRef?.kind === 'local' && (
+                <main className="workspace-home project-progress-home">
+                  <ProjectProgressView
+                    key={activeTab.id}
+                    workspacePath={activeTab.workspaceRef.path}
+                  />
+                </main>
+              )}
             {activeTab.type === 'agent-role' && <AgentRoleDetailTab tab={activeTab} />}
             {activeTab.type === 'remote-file' &&
               activeTab.remoteFile &&

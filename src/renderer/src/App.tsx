@@ -3,6 +3,7 @@ import { workspaceRefKey } from '../../shared/workspace-ref'
 import { useCommandStore, useFsStore, useTabStore, useUIStore, useWorkspaceStore } from './stores'
 import { useThemeStore } from './stores/theme-store'
 import { openWorkspaceSettings } from './features/workspace-open/WorkspaceSettingsForm'
+import { isProjectNavPanel } from './stores/ui-store'
 import { ActivityBar } from './components/activity-bar/ActivityBar'
 import { Sidebar } from './components/sidebar/Sidebar'
 import { Workbench } from './components/workbench/Workbench'
@@ -11,6 +12,7 @@ import { StatusBar } from './components/status-bar/StatusBar'
 import { ResizeHandle, type PanelResizeEnd } from './components/common/ResizeHandle'
 import { useToastStore } from './components/common/Toast'
 import {
+  IconClose,
   IconConversation,
   IconList,
   IconNewConversation,
@@ -96,7 +98,7 @@ function MainLayout(): React.ReactElement {
   const activeWorkspaceRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const sidebarContentVisible = sidebarVisible
   const diaryWorkspaceType = useWorkspaceStore((s) => s.settingsSnapshot?.settings.type)
-  const showNavigation = activePanel === 'workspace-home' || activePanel === 'company-workspace'
+  const showNavigation = isProjectNavPanel(activePanel)
   // 顶栏「项目导览」三态：在导览时收起，在子面板时返回导览，收着时展开。
   const projectNavLabel =
     appPage === 'workbench' && sidebarVisible && showNavigation
@@ -104,7 +106,6 @@ function MainLayout(): React.ReactElement {
       : appPage === 'workbench' && sidebarVisible
         ? '返回项目导览'
         : '展开项目导览'
-  const inlineDiaryFiles = activePanel === 'files' && diaryWorkspaceType === 'diary'
   useEffect(() => {
     if (workspaceReady) return startMarkdownAutosave()
   }, [workspaceReady, activeWorkspaceRef])
@@ -157,9 +158,7 @@ function MainLayout(): React.ReactElement {
   }
   const activeTab = tabs.find((tab) => tab.id === activeTabId)
   const projectSettingsActive =
-    !agentInCenter &&
-    activeTab?.type === 'workspace-home' &&
-    activeTab.settingsSection === 'workspace'
+    !agentInCenter && activeTab?.type === 'settings' && activeTab.settingsSection === 'workspace'
   const panelLayout = usePanelLayout(
     workspaceRefKey(activeWorkspaceRef),
     {
@@ -482,31 +481,25 @@ function MainLayout(): React.ReactElement {
           <ErrorBoundary
             fallback={(e, retry) => <PanelErrorFallback error={e} retry={retry} title="侧栏" />}
           >
-            {showNavigation ? (
-              <ActivityBar />
-            ) : inlineDiaryFiles ? (
-              // My Space: while 文件 is open the navigation folds away so the tree gets the
-              // whole column; 收起文件 brings the navigation back (file-view.md).
-              <div className="diary-inline-files">
+            {sidebarContentVisible && <ActivityBar />}
+            {!showNavigation && (
+              <section className="activity-panel" data-panel={activePanel} aria-label="当前子面板">
                 <button
                   type="button"
-                  className="sidebar-back"
-                  aria-expanded="true"
-                  aria-controls="diary-inline-files-body"
-                  onClick={() => useUIStore.getState().showPanel('workspace-home')}
+                  className="activity-panel-close"
+                  aria-label="关闭面板"
+                  title="关闭面板"
+                  onClick={() => useUIStore.getState().showProjectNav()}
                 >
-                  ‹　收起文件
+                  <IconClose size={14} />
                 </button>
-                <div id="diary-inline-files-body" className="diary-inline-files-body">
-                  <Sidebar />
-                </div>
-              </div>
-            ) : (
-              <Sidebar />
+                <Sidebar />
+              </section>
             )}
             {activeWorkspaceRef.kind !== 'remote' && (
               <ProjectSessionsDock
                 key={workspaceRefKey(activeWorkspaceRef) ?? 'global'}
+                hasPanel={!showNavigation}
                 workspace={activeWorkspaceRef}
                 defaultExpanded={diaryWorkspaceType !== 'diary' || !showNavigation}
                 revealChatLayout={revealChatLayout}

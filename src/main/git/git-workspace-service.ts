@@ -1198,16 +1198,32 @@ export class GitWorkspaceService {
           `Git 已跟踪禁止共享的 CCLink Studio 本机数据，已停止 Push：${forbiddenIndexPaths.join('、')}`,
         )
       }
+      const url = syncTarget
+        ? await this.pushUrl(repositoryRoot, remote)
+        : (await this.runner.run(repositoryRoot, ['remote', 'get-url', remote])).stdout.trim()
+      if (
+        syncTarget &&
+        (url !== syncTarget.url ||
+          snapshot.branch !== syncTarget.branch ||
+          remote !== syncTarget.remote ||
+          mergeRef !== syncTarget.mergeRef)
+      )
+        throw Error('推送前分支或上游配置已变化，请重新检查远端')
+      const authentication = await this.resolveAuthentication(url)
+      const networkRunner = syncTarget ? this.transferRunner : this.runner
       const baseRef = await resolveKnownRemoteBaseRef(
-        this.runner,
+        networkRunner,
         repositoryRoot,
         remote,
         targetBranch,
+        authentication ?? undefined,
+        syncTarget ? httpsFlags : [],
       )
       const forbiddenHistoryPaths = await inspectCclinkStudioOutgoingHistory(
         this.runner,
         repositoryRoot,
         baseRef,
+        input.expectedHeadOid,
       )
       if (forbiddenHistoryPaths.length > 0) {
         return operationFailure(
@@ -1224,6 +1240,7 @@ export class GitWorkspaceService {
         this.runner,
         repositoryRoot,
         baseRef,
+        input.expectedHeadOid,
       )
       if (invalidSharedTasks.length > 0 || outgoingSharedTaskContent.invalid.length > 0) {
         return operationFailure(
@@ -1237,19 +1254,6 @@ export class GitWorkspaceService {
           `当前或待推送历史中的共享任务疑似包含密码、Token 或密钥，已停止 Push：${Array.from(new Set([...sharedTaskSecrets, ...outgoingSharedTaskContent.sensitive])).join('、')}`,
         )
       }
-      const url = syncTarget
-        ? await this.pushUrl(repositoryRoot, remote)
-        : (await this.runner.run(repositoryRoot, ['remote', 'get-url', remote])).stdout.trim()
-      if (
-        syncTarget &&
-        (url !== syncTarget.url ||
-          snapshot.branch !== syncTarget.branch ||
-          remote !== syncTarget.remote ||
-          mergeRef !== syncTarget.mergeRef)
-      )
-        throw Error('推送前分支或上游配置已变化，请重新检查远端')
-      const authentication = await this.resolveAuthentication(url)
-      const networkRunner = syncTarget ? this.transferRunner : this.runner
       const pushArgs = syncTarget
         ? [
             ...httpsFlags,
@@ -1259,7 +1263,7 @@ export class GitWorkspaceService {
             remote,
             `${input.expectedHeadOid}:${mergeRef}`,
           ]
-        : ['push', remote, `HEAD:${mergeRef}`]
+        : ['push', '--no-follow-tags', '--', remote, `${input.expectedHeadOid}:${mergeRef}`]
       await networkRunner.run(repositoryRoot, pushArgs, authentication ?? undefined)
       snapshot = await this.getSnapshot(input.workspacePath)
       return { success: true, message: 'Push 成功', snapshot }

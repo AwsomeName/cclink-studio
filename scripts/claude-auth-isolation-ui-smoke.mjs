@@ -75,7 +75,7 @@ async function launch() {
 }
 async function openAgentSettings(page) {
   if (!(await page.locator('.settings-page').isVisible()))
-    await page.locator('.activity-bar-icon[title="设置"]').click()
+    await page.getByRole('button', { name: 'Studio 设置', exact: true }).click()
   await page
     .locator('.settings-nav')
     .getByRole('button', { name: 'API Key 与连接', exact: true })

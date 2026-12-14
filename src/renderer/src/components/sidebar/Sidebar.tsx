@@ -841,8 +841,13 @@ function FilesSidebarView({
 
   return (
     <div className="sidebar-section project-files-section">
-      {workspacePath && <DiaryFileShortcuts />}
-      {workspacePath ? <FileTree /> : <div className="project-panel-empty">尚未打开工作空间</div>}
+      {workspacePath ? (
+        <FileTree>
+          <DiaryFileShortcuts />
+        </FileTree>
+      ) : (
+        <div className="project-panel-empty">尚未打开工作空间</div>
+      )}
     </div>
   )
 }

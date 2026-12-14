@@ -190,6 +190,13 @@ export function useShortcutRouter(): ShortcutHelpContext | null {
     const route = (event: KeyboardEvent): void => {
       if (event.target instanceof Element && event.target.closest('[data-remote-desktop-screen]'))
         return
+      if (
+        event.target instanceof Element &&
+        event.target.closest('[data-workspace-brief-editor]') &&
+        (event.metaKey || event.ctrlKey) &&
+        ['s', 'Enter'].includes(event.key)
+      )
+        return
       inputRevision += 1
       if (consumeShortcutCaptureEvent(event)) {
         hold.release()

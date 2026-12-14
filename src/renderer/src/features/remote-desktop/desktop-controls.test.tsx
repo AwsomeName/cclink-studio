@@ -1,6 +1,8 @@
+// @vitest-environment jsdom
 import * as React from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Tab } from '../../types'
 import { RemoteDesktopPageBar, RemoteDesktopTabControls } from './desktop-controls'
 import { useDesktopSessionStore, type DesktopSessionView } from './desktop-session-store'
@@ -8,6 +10,16 @@ import { useDesktopSessionStore, type DesktopSessionView } from './desktop-sessi
 vi.mock('../../components/common/FloatingSurface', () => ({
   FloatingSurface: ({ children }: { children: React.ReactNode }) => children,
 }))
+
+/** 真实挂载再取 HTML：服务端渲染只读 store 的初始状态，看不到 publish 进去的会话。 */
+function renderHtml(element: React.ReactElement): string {
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  act(() => root.render(element))
+  const html = host.innerHTML
+  act(() => root.unmount())
+  return html
+}
 
 function createDesktopTab(patch: Partial<Tab> = {}): Tab {
   return {
@@ -43,6 +55,10 @@ function expectEveryButtonLabelled(html: string): void {
   }
 }
 
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+})
+
 afterEach(() => {
   useDesktopSessionStore.setState({ sessions: {} })
   vi.unstubAllGlobals()
@@ -52,17 +68,17 @@ describe('RemoteDesktopTabControls', () => {
   it('renders nothing when session is missing or idle', () => {
     vi.stubGlobal('React', React)
     const tab = createDesktopTab()
-    expect(renderToStaticMarkup(<RemoteDesktopTabControls tab={tab} />)).toBe('')
+    expect(renderHtml(<RemoteDesktopTabControls tab={tab} />)).toBe('')
 
     useDesktopSessionStore.getState().publish(tab.id, createView({ phase: 'idle' }))
-    expect(renderToStaticMarkup(<RemoteDesktopTabControls tab={tab} />)).toBe('')
+    expect(renderHtml(<RemoteDesktopTabControls tab={tab} />)).toBe('')
   })
 
   it('renders only the status dot inside the tab without any display-mode button', () => {
     vi.stubGlobal('React', React)
     const tab = createDesktopTab()
     useDesktopSessionStore.getState().publish(tab.id, createView({ phase: 'connected' }))
-    const html = renderToStaticMarkup(<RemoteDesktopTabControls tab={tab} />)
+    const html = renderHtml(<RemoteDesktopTabControls tab={tab} />)
 
     expect(html).toContain('remote-desktop-dot connected')
     expect(html).not.toContain('<button')
@@ -74,22 +90,22 @@ describe('RemoteDesktopPageBar', () => {
   it('hides when session is missing, idle, or fullscreen', () => {
     vi.stubGlobal('React', React)
     const tab = createDesktopTab()
-    expect(renderToStaticMarkup(<RemoteDesktopPageBar tab={tab} />)).toBe('')
+    expect(renderHtml(<RemoteDesktopPageBar tab={tab} />)).toBe('')
 
     useDesktopSessionStore.getState().publish(tab.id, createView({ phase: 'idle' }))
-    expect(renderToStaticMarkup(<RemoteDesktopPageBar tab={tab} />)).toBe('')
+    expect(renderHtml(<RemoteDesktopPageBar tab={tab} />)).toBe('')
 
     useDesktopSessionStore
       .getState()
       .publish(tab.id, createView({ phase: 'connected', fullscreen: true }))
-    expect(renderToStaticMarkup(<RemoteDesktopPageBar tab={tab} />)).toBe('')
+    expect(renderHtml(<RemoteDesktopPageBar tab={tab} />)).toBe('')
   })
 
   it('shows device name, status, ViewItems menu, and 取消连接 while connecting', () => {
     vi.stubGlobal('React', React)
     const tab = createDesktopTab()
     useDesktopSessionStore.getState().publish(tab.id, createView({ phase: 'connecting' }))
-    const html = renderToStaticMarkup(<RemoteDesktopPageBar tab={tab} />)
+    const html = renderHtml(<RemoteDesktopPageBar tab={tab} />)
 
     expect(html).toContain('role="toolbar" aria-label="本页栏"')
     expect(html).toContain('美国 Mac')
@@ -102,7 +118,7 @@ describe('RemoteDesktopPageBar', () => {
     vi.stubGlobal('React', React)
     const tab = createDesktopTab({ desktopView: 'original' })
     useDesktopSessionStore.getState().publish(tab.id, createView({ phase: 'connected' }))
-    const html = renderToStaticMarkup(<RemoteDesktopPageBar tab={tab} />)
+    const html = renderHtml(<RemoteDesktopPageBar tab={tab} />)
 
     expect(html).toContain('role="toolbar" aria-label="本页栏"')
     expect(html).toContain('美国 Mac')
@@ -120,7 +136,7 @@ describe('RemoteDesktopPageBar', () => {
     useDesktopSessionStore
       .getState()
       .publish(tab.id, createView({ phase: 'ended', interrupted: true }))
-    const html = renderToStaticMarkup(<RemoteDesktopPageBar tab={tab} />)
+    const html = renderHtml(<RemoteDesktopPageBar tab={tab} />)
 
     expect(html).toContain('已中断')
     expect(html).toContain('重新连接')

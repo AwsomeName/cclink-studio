@@ -201,7 +201,7 @@ try {
   const rail = page.locator('#workspace-sidebar')
   const initialWidth = (await rail.boundingBox()).width
   await rail.getByRole('button', { name: '文件', exact: true }).click()
-  assert.equal(await rail.locator('.activity-bar').count(), 0)
+  assert.equal(await rail.locator('.activity-bar').count(), 1)
   assert.equal((await rail.boundingBox()).width, initialWidth)
   for (const dir of ['000-个人计划', String(now.getFullYear()), month]) {
     const row = rail.getByRole('treeitem', { name: dir, exact: true })
@@ -266,7 +266,10 @@ try {
   await git(workspace, ['push', '-u', 'origin', 'main'])
   // A company and a separate engineering project share files through links, not copies.
   const engineering = await createProject('electronics', '眼镜研发')
-  await page.getByRole('heading', { name: '工程概览', exact: true }).waitFor()
+  await page
+    .locator('.workspace-brief')
+    .getByRole('button', { name: '生产检查', exact: true })
+    .waitFor()
   await settings()
   await page.getByLabel('固定浏览器', { exact: true }).check()
   await page.getByLabel('固定终端', { exact: true }).check()
@@ -329,7 +332,10 @@ try {
   await record.getByText('眼镜研发', { exact: true }).waitFor()
   await page.screenshot({ path: join(root, 'company-linked-engineering.png') })
   await record.getByRole('button', { name: '打开原记录', exact: true }).click()
-  await page.getByRole('heading', { name: '工程概览', exact: true }).waitFor()
+  await page
+    .locator('.workspace-brief')
+    .getByRole('button', { name: '生产检查', exact: true })
+    .waitFor()
   assert.deepEqual(
     await page
       .getByRole('group', { name: '常用工具', exact: true })
@@ -337,6 +343,7 @@ try {
       .allTextContents(),
     ['终端', '浏览器'],
   )
+  await page.locator('.workspace-brief').getByRole('button', { name: '生产检查' }).click()
   await page
     .getByRole('region', { name: '工程文件', exact: true })
     .getByRole('button')
@@ -468,7 +475,7 @@ try {
   await page.screenshot({ path: join(root, 'data-connections-audit.png') })
   await page.locator('.settings-nav').getByText('远程设备与主机', { exact: true }).click()
   await page.getByRole('heading', { name: '远程设备与主机', exact: true }).waitFor()
-  await page.locator('.activity-more > summary').click()
+  await page.locator('.activity-more').click()
   await page.getByRole('button', { name: '数据源', exact: true }).click()
   await page.getByRole('button', { name: '管理数据源连接 →', exact: true }).waitFor()
   assert.equal(
@@ -486,7 +493,10 @@ try {
   await form.getByLabel('新项目名称', { exact: true }).fill('电源研发')
   await form.getByRole('button', { name: '选择父目录', exact: true }).click()
   await form.getByRole('button', { name: '创建并打开', exact: true }).click()
-  await page.getByRole('heading', { name: '工程概览', exact: true }).waitFor()
+  await page
+    .locator('.workspace-brief')
+    .getByRole('button', { name: '生产检查', exact: true })
+    .waitFor()
   await activate(companyTab)
   await page.waitForFunction(() =>
     document.querySelector('.status-bar-workspace')?.textContent.includes('模拟公司'),

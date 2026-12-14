@@ -1,4 +1,18 @@
-import { cp, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'fs/promises'
+import { writeConversationBody } from './conversation-body-store'
+import {
+  chmod,
+  cp,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'fs/promises'
 import { createHash } from 'crypto'
 import { join } from 'path'
 import { tmpdir } from 'os'
@@ -14,6 +28,18 @@ vi.mock('electron', () => ({
   },
 }))
 
+vi.mock('./conversation-body-store', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./conversation-body-store')>()
+  return {
+    ...actual,
+    readConversationBody: vi.fn(actual.readConversationBody),
+    readAllConversations: vi.fn(actual.readAllConversations),
+    writeConversationBody: vi.fn(actual.writeConversationBody),
+    deleteConversationBody: vi.fn(actual.deleteConversationBody),
+  }
+})
+
+import * as conversationBodyStore from './conversation-body-store'
 import { WorkspaceStateService } from './workspace-state-service'
 
 let tempDir = ''
@@ -221,18 +247,27 @@ describe('WorkspaceStateService', () => {
   it('flushes writes that were submitted before shutdown', async () => {
     const service = new WorkspaceStateService()
     await service.loadState()
-
-    const pendingWrite = service.setSection(workspaceA, 'agentConversations', {
+    const expectedConversations = {
+      conversations: {
+        'archived-conversation': {
+          id: 'archived-conversation',
+          createdAt: 1,
+          messages: [{ id: 'm1', rawText: 'flushed' }],
+        },
+      },
+      conversationOrder: ['archived-conversation'],
       activeConversationId: 'archived-conversation',
-    })
+    }
+
+    const pendingWrite = service.setSection(workspaceA, 'agentConversations', expectedConversations)
     await service.flush()
     await pendingWrite
 
     const reloaded = new WorkspaceStateService()
     await reloaded.loadState()
-    expect((await reloaded.getSnapshot(workspaceA)).sections.agentConversations).toEqual({
-      activeConversationId: 'archived-conversation',
-    })
+    expect((await reloaded.getSnapshot(workspaceA)).sections.agentConversations).toEqual(
+      expectedConversations,
+    )
   })
 
   it('keeps workspace scoped state isolated', async () => {
@@ -482,6 +517,13 @@ describe('WorkspaceStateService', () => {
   it('serializes concurrent section writes without losing sections', async () => {
     const service = new WorkspaceStateService()
     await service.loadState()
+    const expectedConversations = {
+      conversations: {
+        'agent-a': { id: 'agent-a', createdAt: 1, messages: [] },
+      },
+      conversationOrder: ['agent-a'],
+      activeConversationId: 'agent-a',
+    }
 
     await Promise.all([
       service.setSection(workspaceA, 'tabs', { activeTabId: 'tab-a' }),
@@ -489,7 +531,7 @@ describe('WorkspaceStateService', () => {
         tabs: { browser: { url: 'https://example.com' } },
       }),
       service.setSection(workspaceA, 'editorDrafts', { files: { draft: { dirty: true } } }),
-      service.setSection(workspaceA, 'agentConversations', { conversationOrder: ['agent-a'] }),
+      service.setSection(workspaceA, 'agentConversations', expectedConversations),
     ])
 
     const reloaded = new WorkspaceStateService()
@@ -499,7 +541,7 @@ describe('WorkspaceStateService', () => {
     expect(sections.tabs).toEqual({ activeTabId: 'tab-a' })
     expect(sections.browserTabs).toEqual({ tabs: { browser: { url: 'https://example.com' } } })
     expect(sections.editorDrafts).toEqual({ files: { draft: { dirty: true } } })
-    expect(sections.agentConversations).toEqual({ conversationOrder: ['agent-a'] })
+    expect(sections.agentConversations).toEqual(expectedConversations)
   })
 
   it('preserves legacy bookmarks when Browser Tab state is rewritten during migration', async () => {
@@ -745,6 +787,27 @@ describe('WorkspaceStateService', () => {
       activeTabId: 'fallback-tab',
     })
     expect(summary?.storage).toBe('fallback')
+  })
+
+  it('still shows fallback conversations while the project identity cannot be read', async () => {
+    await writeFile(join(workspaceA, '.cclink-studio'), 'blocked', 'utf-8')
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    const conversation = { id: 'c1', messages: [{ id: 'm1', rawText: '保留' }] }
+    await service.setSection(
+      workspaceA,
+      'agentConversations',
+      { conversations: { c1: conversation }, conversationOrder: ['c1'] },
+      'local:a',
+    )
+    // The same conversation, saved earlier while the project identity was still readable.
+    const directory = join(tempDir, 'workspace-conversations', workspaceId(workspaceA, 'local:a'))
+    await writeConversationBody(directory, 'c1', 'earlier-project-id', conversation)
+
+    const section = (await service.getSnapshot(workspaceA, 'local:a')).sections
+      .agentConversations as { conversations: Record<string, unknown> }
+
+    expect(section.conversations.c1).toEqual(conversation)
   })
 
   it('falls back to the backup file when the primary state file is corrupted', async () => {
@@ -1035,6 +1098,1359 @@ describe('WorkspaceStateService', () => {
       'state-index-reset',
     )
   })
+
+  it('persists >32 MiB of conversations across batches and reassembles them after restart', async () => {
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    const ownerKey = 'local:large-batches'
+    const ids = ['conv-1', 'conv-2', 'conv-3', 'conv-4', 'conv-5']
+    const sevenPointFiveMiB = 'x'.repeat(7.5 * 1024 * 1024)
+
+    for (const [index, id] of ids.entries()) {
+      await service.setSection(
+        workspaceA,
+        'agentConversations',
+        {
+          schemaVersion: 2,
+          conversations: {
+            [id]: {
+              id,
+              createdAt: index + 1,
+              updatedAt: index + 10,
+              messages: [
+                {
+                  id: `${id}-m1`,
+                  role: 'user',
+                  content: [{ type: 'text', text: `${id}:${sevenPointFiveMiB}` }],
+                  timestamp: index + 1,
+                },
+              ],
+            },
+          },
+          conversationOrder: ids,
+          // Early batches request conv-5 before conv-5's body batch is written.
+          activeConversationId: 'conv-5',
+        },
+        ownerKey,
+      )
+    }
+
+    const ownerStem = createHash('sha256').update(ownerKey).digest('hex').slice(0, 16)
+    const indexFile = JSON.parse(
+      await readFile(join(workspaceA, '.cclink-studio', 'state', `${ownerStem}.json`), 'utf-8'),
+    ) as { snapshot: WorkspaceStateSnapshot }
+    expect(indexFile.snapshot.sections.agentConversations).toEqual({
+      schemaVersion: 2,
+      storage: 'split',
+      conversations: {},
+      conversationOrder: ids,
+      activeConversationId: 'conv-5',
+    })
+
+    const reloaded = new WorkspaceStateService()
+    await reloaded.loadState()
+    const restored = (await reloaded.getSnapshot(workspaceA, ownerKey)).sections
+      .agentConversations as {
+      schemaVersion?: number
+      storage?: unknown
+      conversations: Record<string, { messages: Array<{ content: Array<{ text: string }> }> }>
+      conversationOrder: string[]
+      activeConversationId: string | null
+    }
+
+    expect(restored).not.toHaveProperty('storage')
+    expect(restored.schemaVersion).toBe(2)
+    expect(restored.conversationOrder).toEqual(ids)
+    expect(restored.activeConversationId).toBe('conv-5')
+    let totalChars = 0
+    for (const id of ids) {
+      const text = restored.conversations[id].messages[0].content[0].text
+      expect(text.startsWith(`${id}:`)).toBe(true)
+      totalChars += text.length
+    }
+    expect(totalChars).toBeGreaterThan(36 * 1024 * 1024)
+  })
+
+  it('updates only conversations in a partial payload without deleting or reading others', async () => {
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    const ownerKey = 'local:partial'
+
+    await service.setSection(
+      workspaceA,
+      'agentConversations',
+      {
+        conversations: {
+          a: { id: 'a', createdAt: 200, messages: [{ id: 'a1', rawText: 'alpha' }] },
+          b: { id: 'b', createdAt: 100, messages: [{ id: 'b1', rawText: 'beta' }] },
+          c: { id: 'c', createdAt: 300, messages: [{ id: 'c1', rawText: 'gamma' }] },
+        },
+        conversationOrder: ['a', 'b', 'c'],
+        activeConversationId: 'a',
+      },
+      ownerKey,
+    )
+
+    vi.mocked(conversationBodyStore.readConversationBody).mockClear()
+    vi.mocked(conversationBodyStore.readAllConversations).mockClear()
+    vi.mocked(conversationBodyStore.writeConversationBody).mockClear()
+
+    const partialResult = await service.setSection(
+      workspaceA,
+      'agentConversations',
+      {
+        conversations: {
+          c: {
+            id: 'c',
+            createdAt: 300,
+            messages: [
+              { id: 'c1', rawText: 'gamma' },
+              { id: 'c2', rawText: 'gamma-2' },
+            ],
+          },
+        },
+        conversationOrder: ['c'],
+        activeConversationId: 'a',
+      },
+      ownerKey,
+    )
+    expect(conversationBodyStore.readAllConversations).not.toHaveBeenCalled()
+    expect(
+      vi.mocked(conversationBodyStore.readConversationBody).mock.calls.map((call) => call[1]),
+    ).toEqual(['c'])
+    expect(
+      vi.mocked(conversationBodyStore.writeConversationBody).mock.calls.map((call) => call[1]),
+    ).toEqual(['c'])
+
+    const partialSection = partialResult.sections.agentConversations as {
+      conversations: Record<string, unknown>
+    }
+    expect(Object.keys(partialSection.conversations)).toEqual(['c'])
+
+    const reloaded = new WorkspaceStateService()
+    await reloaded.loadState()
+    const restored = (await reloaded.getSnapshot(workspaceA, ownerKey)).sections
+      .agentConversations as {
+      conversations: Record<string, { messages: Array<{ id: string }> }>
+      conversationOrder: string[]
+      activeConversationId: string | null
+    }
+
+    // Payload order ['c'] first, then unlisted disk files by createdAt (b=100, a=200).
+    expect(restored.conversationOrder).toEqual(['c', 'b', 'a'])
+    expect(restored.activeConversationId).toBe('a')
+    expect(restored.conversations.a.messages.map((m) => m.id)).toEqual(['a1'])
+    expect(restored.conversations.b.messages.map((m) => m.id)).toEqual(['b1'])
+    expect(restored.conversations.c.messages.map((m) => m.id)).toEqual(['c1', 'c2'])
+  })
+
+  it('orders multi-batch messages by messageOrder with identical timestamps', async () => {
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    const ownerKey = 'local:msg-order'
+    const convId = 'conv-ordered'
+    const sameTs = 1_700_000_000_000
+    const fullOrder = ['m1', 'm2', 'm3', 'm4']
+
+    await service.setSection(
+      workspaceA,
+      'agentConversations',
+      {
+        conversations: {
+          [convId]: {
+            id: convId,
+            createdAt: 1,
+            messages: [
+              { id: 'm3', rawText: 'third', timestamp: sameTs },
+              { id: 'm1', rawText: 'first', timestamp: sameTs },
+              { id: 'm-early', rawText: 'early-unlisted', timestamp: sameTs - 10 },
+              { id: 'm-notime', rawText: 'no-timestamp-unlisted' },
+            ],
+            messageOrder: fullOrder,
+          },
+        },
+        conversationOrder: [convId],
+        activeConversationId: convId,
+      },
+      ownerKey,
+    )
+
+    await service.setSection(
+      workspaceA,
+      'agentConversations',
+      {
+        conversations: {
+          [convId]: {
+            id: convId,
+            createdAt: 1,
+            messages: [
+              { id: 'm4', rawText: 'fourth', timestamp: sameTs },
+              { id: 'm2', rawText: 'second', timestamp: sameTs },
+            ],
+            messageOrder: fullOrder,
+          },
+        },
+        conversationOrder: [convId],
+        activeConversationId: convId,
+      },
+      ownerKey,
+    )
+
+    const ownerStem = createHash('sha256').update(ownerKey).digest('hex').slice(0, 16)
+    const bodyFilePath = conversationBodyStore.conversationFilePath(
+      join(workspaceA, '.cclink-studio', 'state', `${ownerStem}.conversations`),
+      convId,
+    )
+    const rawStoredBody = JSON.parse(await readFile(bodyFilePath, 'utf-8')) as {
+      conversation: Record<string, unknown>
+    }
+    expect(rawStoredBody.conversation).not.toHaveProperty('messageOrder')
+
+    const reloaded = new WorkspaceStateService()
+    await reloaded.loadState()
+    let restored = (await reloaded.getSnapshot(workspaceA, ownerKey)).sections
+      .agentConversations as {
+      conversations: Record<string, { messages: Array<{ id: string }> }>
+    }
+    expect(restored.conversations[convId].messages.map((m) => m.id)).toEqual([
+      'm-early',
+      'm1',
+      'm2',
+      'm3',
+      'm4',
+      'm-notime',
+    ])
+
+    // Multi-batch clear-messages: batch 1 clears old history, batch 2 merges normally.
+    await service.setSection(
+      workspaceA,
+      'agentConversations',
+      {
+        conversations: {
+          [convId]: {
+            id: convId,
+            createdAt: 1,
+            messages: [{ id: 'n2', rawText: 'new-second', timestamp: sameTs }],
+            messageOrder: ['n1', 'n2'],
+          },
+        },
+        conversationOrder: [convId],
+        activeConversationId: convId,
+      },
+      ownerKey,
+      { conversationHistoryMutation: { type: 'clear-messages', conversationId: convId } },
+    )
+    await service.setSection(
+      workspaceA,
+      'agentConversations',
+      {
+        conversations: {
+          [convId]: {
+            id: convId,
+            createdAt: 1,
+            messages: [{ id: 'n1', rawText: 'new-first', timestamp: sameTs }],
+            messageOrder: ['n1', 'n2'],
+          },
+        },
+        conversationOrder: [convId],
+        activeConversationId: convId,
+      },
+      ownerKey,
+    )
+
+    restored = (await service.getSnapshot(workspaceA, ownerKey)).sections.agentConversations as {
+      conversations: Record<string, { messages: Array<{ id: string }> }>
+    }
+    expect(restored.conversations[convId].messages.map((m) => m.id)).toEqual(['n1', 'n2'])
+  })
+
+  it('recovers a corrupted conversation body file from its .bak backup', async () => {
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    const ownerKey = 'local:backup-recover'
+
+    await service.setSection(
+      workspaceA,
+      'agentConversations',
+      {
+        conversations: {
+          c1: { id: 'c1', createdAt: 1, messages: [{ id: 'm1', rawText: 'v1' }] },
+          c2: { id: 'c2', createdAt: 2, messages: [{ id: 'm2', rawText: 'ok-2' }] },
+        },
+        conversationOrder: ['c1', 'c2'],
+        activeConversationId: 'c1',
+      },
+      ownerKey,
+    )
+    await service.setSection(
+      workspaceA,
+      'agentConversations',
+      {
+        conversations: {
+          c1: {
+            id: 'c1',
+            createdAt: 1,
+            messages: [
+              { id: 'm1', rawText: 'v1' },
+              { id: 'm1-b', rawText: 'v2' },
+            ],
+          },
+        },
+        conversationOrder: ['c1', 'c2'],
+        activeConversationId: 'c1',
+      },
+      ownerKey,
+    )
+
+    const ownerStem = createHash('sha256').update(ownerKey).digest('hex').slice(0, 16)
+    const c1Path = conversationBodyStore.conversationFilePath(
+      join(workspaceA, '.cclink-studio', 'state', `${ownerStem}.conversations`),
+      'c1',
+    )
+    await writeFile(c1Path, '{corrupted-primary', 'utf-8')
+
+    const reloaded = new WorkspaceStateService()
+    await reloaded.loadState()
+    const restored = (await reloaded.getSnapshot(workspaceA, ownerKey)).sections
+      .agentConversations as {
+      conversations: Record<string, { messages: Array<{ rawText: string }> }>
+    }
+    expect(restored.conversations.c1.messages.map((m) => m.rawText)).toEqual(['v1'])
+    expect(restored.conversations.c2.messages.map((m) => m.rawText)).toEqual(['ok-2'])
+  })
+
+  it('isolates a conversation when both primary and .bak files are corrupted', async () => {
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    const ownerKey = 'local:double-corrupt'
+
+    await service.setSection(
+      workspaceA,
+      'agentConversations',
+      {
+        conversations: {
+          broken: { id: 'broken', createdAt: 1, messages: [{ id: 'b1', rawText: 'lost' }] },
+          healthy: { id: 'healthy', createdAt: 2, messages: [{ id: 'h1', rawText: 'kept' }] },
+        },
+        conversationOrder: ['broken', 'healthy'],
+        activeConversationId: 'broken',
+      },
+      ownerKey,
+    )
+
+    const ownerStem = createHash('sha256').update(ownerKey).digest('hex').slice(0, 16)
+    const brokenPath = conversationBodyStore.conversationFilePath(
+      join(workspaceA, '.cclink-studio', 'state', `${ownerStem}.conversations`),
+      'broken',
+    )
+    await writeFile(brokenPath, '{corrupted-primary', 'utf-8')
+    await writeFile(`${brokenPath}.bak`, '{corrupted-backup', 'utf-8')
+
+    const reloaded = new WorkspaceStateService()
+    await reloaded.loadState()
+    const restored = (await reloaded.getSnapshot(workspaceA, ownerKey)).sections
+      .agentConversations as {
+      conversations: Record<string, { messages: Array<{ rawText: string }> }>
+      conversationOrder: string[]
+      activeConversationId: string | null
+    }
+
+    expect(Object.keys(restored.conversations)).toEqual(['healthy'])
+    expect(restored.conversationOrder).toEqual(['healthy'])
+    expect(restored.activeConversationId).toBe('healthy')
+    expect(restored.conversations.healthy.messages[0].rawText).toBe('kept')
+  })
+
+  it('migrates legacy project conversations with re-entrancy and read-only fallback', async () => {
+    const ownerKey = 'local:migrate'
+    const ownerStem = createHash('sha256').update(ownerKey).digest('hex').slice(0, 16)
+    const projectId = 'proj-legacy-1'
+    const stateDir = join(workspaceA, '.cclink-studio', 'state')
+    const convDir = join(stateDir, `${ownerStem}.conversations`)
+    await mkdir(stateDir, { recursive: true })
+    await writeFile(
+      join(workspaceA, '.cclink-studio', 'project.json'),
+      JSON.stringify({ version: 1, projectId, createdAt: 1 }),
+      'utf-8',
+    )
+
+    // Simulate a previous interrupted migration that already wrote conv-1 with a newer message.
+    await conversationBodyStore.writeConversationBody(convDir, 'conv-1', projectId, {
+      id: 'conv-1',
+      createdAt: 1,
+      updatedAt: 20,
+      messages: [
+        { id: 'm1', rawText: 'from-legacy', timestamp: 1 },
+        { id: 'm2', rawText: 'from-partial-run', timestamp: 2 },
+      ],
+    })
+
+    const legacyProjectPayload = JSON.stringify(
+      {
+        version: 1,
+        projectId,
+        snapshot: {
+          version: 1,
+          workspaceId: workspaceId(workspaceA, ownerKey),
+          ownerKey,
+          workspaceKey: workspaceA,
+          workspacePath: workspaceA,
+          updatedAt: 10,
+          sections: {
+            tabs: { activeTabId: 't1' },
+            agentConversations: {
+              conversations: {
+                'conv-1': {
+                  id: 'conv-1',
+                  createdAt: 1,
+                  updatedAt: 10,
+                  messages: [{ id: 'm1', rawText: 'from-legacy', timestamp: 1 }],
+                },
+                'conv-2': {
+                  id: 'conv-2',
+                  createdAt: 2,
+                  updatedAt: 10,
+                  messages: [{ id: 'm3', rawText: 'second-conv', timestamp: 3 }],
+                },
+              },
+              conversationOrder: ['conv-1', 'conv-2'],
+              activeConversationId: 'conv-2',
+            },
+          },
+        },
+      },
+      null,
+      2,
+    )
+    const stateFilePath = join(stateDir, `${ownerStem}.json`)
+    const preSplitPath = join(stateDir, `${ownerStem}.pre-split.json`)
+    await writeFile(stateFilePath, legacyProjectPayload, 'utf-8')
+
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    const migrated = (await service.getSnapshot(workspaceA, ownerKey)).sections
+      .agentConversations as {
+      conversations: Record<string, { messages: Array<{ id: string }> }>
+      conversationOrder: string[]
+      activeConversationId: string | null
+    }
+
+    expect(migrated.conversationOrder).toEqual(['conv-1', 'conv-2'])
+    expect(migrated.activeConversationId).toBe('conv-2')
+    expect(migrated.conversations['conv-1'].messages.map((m) => m.id)).toEqual(['m1', 'm2'])
+    expect(migrated.conversations['conv-2'].messages.map((m) => m.id)).toEqual(['m3'])
+    expect(await readFile(preSplitPath, 'utf-8')).toBe(legacyProjectPayload)
+
+    // Re-entering migration must not overwrite an existing *.pre-split.json.
+    await writeFile(
+      stateFilePath,
+      legacyProjectPayload.replace('second-conv', 'second-conv-modified'),
+      'utf-8',
+    )
+    const reentered = new WorkspaceStateService()
+    await reentered.loadState()
+    await reentered.getSnapshot(workspaceA, ownerKey)
+    expect(await readFile(preSplitPath, 'utf-8')).toBe(legacyProjectPayload)
+
+    // recoverProjectIdFromStateFiles ignores .pre-split.json and .conversations/ without throwing.
+    await writeFile(join(workspaceA, '.cclink-studio', 'project.json'), '{broken', 'utf-8')
+    await rm(join(workspaceA, '.cclink-studio', 'project.json.bak'), { force: true })
+    const recoveredManifestService = new WorkspaceStateService()
+    await recoveredManifestService.loadState()
+    expect(await recoveredManifestService.getLocalProjectId(workspaceA)).toBe(projectId)
+
+    // Read-only project migrates legacy embedded conversations via central fallback.
+    const roStateDir = join(workspaceB, '.cclink-studio', 'state')
+    await mkdir(roStateDir, { recursive: true })
+    await writeFile(
+      join(workspaceB, '.cclink-studio', 'project.json'),
+      JSON.stringify({ version: 1, projectId: 'proj-ro', createdAt: 1 }),
+      'utf-8',
+    )
+    await writeFile(
+      join(roStateDir, `${ownerStem}.json`),
+      JSON.stringify({
+        version: 1,
+        projectId: 'proj-ro',
+        snapshot: {
+          version: 1,
+          workspaceId: workspaceId(workspaceB, ownerKey),
+          ownerKey,
+          workspaceKey: workspaceB,
+          workspacePath: workspaceB,
+          updatedAt: 5,
+          sections: {
+            agentConversations: {
+              conversations: {
+                'ro-conv': {
+                  id: 'ro-conv',
+                  createdAt: 1,
+                  messages: [{ id: 'ro-1', rawText: 'readonly-body' }],
+                },
+              },
+              conversationOrder: ['ro-conv'],
+              activeConversationId: 'ro-conv',
+            },
+          },
+        },
+      }),
+      'utf-8',
+    )
+    await chmod(roStateDir, 0o555)
+    try {
+      const roService = new WorkspaceStateService()
+      await roService.loadState()
+      const roSnap = await roService.getSnapshot(workspaceB, ownerKey)
+      expect(roSnap.sections.agentConversations).toEqual({
+        conversations: {
+          'ro-conv': {
+            id: 'ro-conv',
+            createdAt: 1,
+            messages: [{ id: 'ro-1', rawText: 'readonly-body' }],
+          },
+        },
+        conversationOrder: ['ro-conv'],
+        activeConversationId: 'ro-conv',
+      })
+    } finally {
+      await chmod(roStateDir, 0o755)
+    }
+  })
+
+  it('merges recover-claude-conversations.mjs output into an already split workspace', async () => {
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    const remoteKey = 'cclink://device/project-1'
+
+    await service.setSection(remoteKey, 'agentConversations', {
+      conversations: {
+        'existing-split': {
+          id: 'existing-split',
+          createdAt: 10,
+          messages: [{ id: 'e1', rawText: 'kept-split' }],
+        },
+      },
+      conversationOrder: ['existing-split'],
+      activeConversationId: 'existing-split',
+    })
+    await service.setSection(workspaceA, 'agentConversations', {
+      conversations: {
+        'local-existing': {
+          id: 'local-existing',
+          createdAt: 5,
+          messages: [{ id: 'le-1', rawText: 'local-split' }],
+        },
+      },
+      conversationOrder: ['local-existing'],
+      activeConversationId: 'local-existing',
+    })
+
+    // Simulate recover-claude-conversations.mjs rewriting workspace-state.json after service stops.
+    const centralPath = join(tempDir, 'workspace-state.json')
+    const rawState = JSON.parse(await readFile(centralPath, 'utf-8')) as {
+      workspaces: Record<string, WorkspaceStateSnapshot>
+    }
+    const wsId = workspaceId(remoteKey)
+    rawState.workspaces[wsId].sections.agentConversations = {
+      conversations: {
+        'agent-claude-recovered': {
+          id: 'agent-claude-recovered',
+          sessionId: 'claude-s1',
+          createdAt: 20,
+          updatedAt: 30,
+          messages: [{ id: 'r1', rawText: 'recovered-from-jsonl' }],
+        },
+      },
+      conversationOrder: ['agent-claude-recovered'],
+      activeConversationId: 'agent-claude-recovered',
+    }
+    rawState.workspaces[wsId].updatedAt = Date.now() + 1_000
+    const scriptLocalId = createHash('sha256').update(`\0${workspaceA}`).digest('hex').slice(0, 16)
+    rawState.workspaces[scriptLocalId] = {
+      version: 1,
+      workspaceId: scriptLocalId,
+      ownerKey: null,
+      workspaceKey: workspaceA,
+      workspacePath: workspaceA,
+      updatedAt: Date.now() + 2_000,
+      sections: {
+        agentConversations: {
+          conversations: {
+            'agent-claude-local': {
+              id: 'agent-claude-local',
+              createdAt: 15,
+              updatedAt: 25,
+              messages: [{ id: 'lr-1', rawText: 'local-recovered' }],
+            },
+          },
+          conversationOrder: ['agent-claude-local'],
+          activeConversationId: 'agent-claude-local',
+        },
+      },
+    }
+    const finalEmbeddedCentral = JSON.stringify(rawState, null, 2)
+    await writeFile(centralPath, finalEmbeddedCentral, 'utf-8')
+
+    const reloaded = new WorkspaceStateService()
+    await reloaded.loadState()
+    expect(await readFile(join(tempDir, 'workspace-state.pre-split.json'), 'utf-8')).toBe(
+      finalEmbeddedCentral,
+    )
+
+    const remoteRestored = (await reloaded.getSnapshot(remoteKey)).sections.agentConversations as {
+      conversations: Record<string, unknown>
+      conversationOrder: string[]
+      activeConversationId: string | null
+    }
+    expect(Object.keys(remoteRestored.conversations).sort()).toEqual([
+      'agent-claude-recovered',
+      'existing-split',
+    ])
+    expect(remoteRestored.conversationOrder).toEqual(['agent-claude-recovered', 'existing-split'])
+    expect(remoteRestored.activeConversationId).toBe('agent-claude-recovered')
+
+    const localRestored = (await reloaded.getSnapshot(workspaceA)).sections.agentConversations as {
+      conversations: Record<string, unknown>
+      conversationOrder: string[]
+      activeConversationId: string | null
+    }
+    expect(Object.keys(localRestored.conversations).sort()).toEqual([
+      'agent-claude-local',
+      'local-existing',
+    ])
+    expect(localRestored.activeConversationId).toBe('agent-claude-local')
+  })
+
+  it('prevents deleted conversations from resurrecting and removes dirs on clear()', async () => {
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    const ownerKey = 'local:delete-test'
+
+    await service.setSection(
+      workspaceA,
+      'agentConversations',
+      {
+        conversations: {
+          doomed: { id: 'doomed', createdAt: 1, messages: [{ id: 'd1', rawText: 'v1' }] },
+          survivor: { id: 'survivor', createdAt: 2, messages: [{ id: 's1', rawText: 'keep' }] },
+        },
+        conversationOrder: ['doomed', 'survivor'],
+        activeConversationId: 'doomed',
+      },
+      ownerKey,
+    )
+    // Second write rotates v1 into .bak.
+    await service.setSection(
+      workspaceA,
+      'agentConversations',
+      {
+        conversations: {
+          doomed: {
+            id: 'doomed',
+            createdAt: 1,
+            messages: [
+              { id: 'd1', rawText: 'v1' },
+              { id: 'd2', rawText: 'v2' },
+            ],
+          },
+        },
+        conversationOrder: ['doomed', 'survivor'],
+        activeConversationId: 'doomed',
+      },
+      ownerKey,
+    )
+
+    const ownerStem = createHash('sha256').update(ownerKey).digest('hex').slice(0, 16)
+    const convDir = join(workspaceA, '.cclink-studio', 'state', `${ownerStem}.conversations`)
+    const doomedPath = conversationBodyStore.conversationFilePath(convDir, 'doomed')
+    await expect(stat(`${doomedPath}.bak`)).resolves.toBeTruthy()
+
+    await service.setSection(
+      workspaceA,
+      'agentConversations',
+      {
+        conversations: {},
+        conversationOrder: ['survivor'],
+        activeConversationId: 'survivor',
+      },
+      ownerKey,
+      { conversationHistoryMutation: { type: 'delete-conversation', conversationId: 'doomed' } },
+    )
+
+    await expect(stat(doomedPath)).rejects.toThrow()
+    await expect(stat(`${doomedPath}.bak`)).rejects.toThrow()
+
+    const restarted = new WorkspaceStateService()
+    await restarted.loadState()
+    const restored = (await restarted.getSnapshot(workspaceA, ownerKey)).sections
+      .agentConversations as {
+      conversations: Record<string, unknown>
+      conversationOrder: string[]
+      activeConversationId: string | null
+    }
+    expect(Object.keys(restored.conversations)).toEqual(['survivor'])
+    expect(restored.conversationOrder).toEqual(['survivor'])
+    expect(restored.activeConversationId).toBe('survivor')
+
+    await restarted.clear(workspaceA, ownerKey)
+    await expect(stat(convDir)).rejects.toThrow()
+  })
+
+  it('ignores conversation files belonging to another projectId without deleting them', async () => {
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    const ownerKey = 'local:project-isolation'
+
+    await service.setSection(
+      workspaceA,
+      'agentConversations',
+      {
+        conversations: {
+          mine: { id: 'mine', createdAt: 1, messages: [{ id: 'm1', rawText: 'own' }] },
+        },
+        conversationOrder: ['mine'],
+        activeConversationId: 'mine',
+      },
+      ownerKey,
+    )
+
+    const ownerStem = createHash('sha256').update(ownerKey).digest('hex').slice(0, 16)
+    const convDir = join(workspaceA, '.cclink-studio', 'state', `${ownerStem}.conversations`)
+    await conversationBodyStore.writeConversationBody(convDir, 'foreign', 'different-project-id', {
+      id: 'foreign',
+      createdAt: 2,
+      messages: [{ id: 'f1', rawText: 'other-project' }],
+    })
+    const foreignPath = conversationBodyStore.conversationFilePath(convDir, 'foreign')
+
+    const restored = (await service.getSnapshot(workspaceA, ownerKey)).sections
+      .agentConversations as {
+      conversations: Record<string, unknown>
+      conversationOrder: string[]
+    }
+    expect(Object.keys(restored.conversations)).toEqual(['mine'])
+    expect(restored.conversationOrder).toEqual(['mine'])
+    await expect(stat(foreignPath)).resolves.toBeTruthy()
+
+    // Copying the project directory forks projectId and ignores inherited conversation body files.
+    await rm(workspaceB, { recursive: true, force: true })
+    await cp(workspaceA, workspaceB, { recursive: true })
+    workspaceB = await realpath(workspaceB)
+    const copiedSnapshot = await service.getSnapshot(workspaceB, ownerKey)
+    expect(copiedSnapshot.sections).toEqual({})
+  })
+
+  it('skips conversation file reads on other sections and skips unchanged writes', async () => {
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    const ownerKey = 'local:no-unneeded-reads'
+    const payload = {
+      conversations: {
+        c1: { id: 'c1', createdAt: 1, messages: [{ id: 'm1', rawText: 'hello' }] },
+      },
+      conversationOrder: ['c1'],
+      activeConversationId: 'c1',
+    }
+    const afterFirstConvWrite = await service.setSection(
+      workspaceA,
+      'agentConversations',
+      payload,
+      ownerKey,
+    )
+
+    vi.mocked(conversationBodyStore.readConversationBody).mockClear()
+    vi.mocked(conversationBodyStore.readAllConversations).mockClear()
+    vi.mocked(conversationBodyStore.writeConversationBody).mockClear()
+
+    await service.setSection(workspaceA, 'layout', { sidebarVisible: false }, ownerKey)
+    await service.setSection(workspaceA, 'tabs', { activeTabId: 'editor-1' }, ownerKey)
+    await service.setSection(null, 'layout', { sidebarVisible: true }, ownerKey)
+
+    expect(conversationBodyStore.readConversationBody).not.toHaveBeenCalled()
+    expect(conversationBodyStore.readAllConversations).not.toHaveBeenCalled()
+    expect(conversationBodyStore.writeConversationBody).not.toHaveBeenCalled()
+
+    const afterNoopConvWrite = await service.setSection(
+      workspaceA,
+      'agentConversations',
+      payload,
+      ownerKey,
+    )
+    expect(conversationBodyStore.writeConversationBody).not.toHaveBeenCalled()
+    expect(afterNoopConvWrite.updatedAt).toBe(
+      (await service.getSnapshot(workspaceA, ownerKey)).updatedAt,
+    )
+    expect(afterFirstConvWrite.updatedAt).toBeLessThanOrEqual(afterNoopConvWrite.updatedAt)
+  })
+
+  it('supports split conversation storage for the global workspace (workspaceKey = null)', async () => {
+    const service = new WorkspaceStateService()
+    await service.loadState()
+
+    await service.setSection(null, 'agentConversations', {
+      schemaVersion: 2,
+      conversations: {
+        g1: { id: 'g1', createdAt: 1, messages: [{ id: 'gm1', rawText: 'global-1' }] },
+        g2: { id: 'g2', createdAt: 2, messages: [{ id: 'gm2', rawText: 'global-2' }] },
+      },
+      conversationOrder: ['g1', 'g2'],
+      activeConversationId: 'g2',
+    })
+    await service.setSection(null, 'agentConversations', {
+      schemaVersion: 2,
+      conversations: {
+        g2: {
+          id: 'g2',
+          createdAt: 2,
+          messages: [
+            { id: 'gm2', rawText: 'global-2' },
+            { id: 'gm3', rawText: 'global-3' },
+          ],
+        },
+      },
+      conversationOrder: ['g1', 'g2'],
+      activeConversationId: 'g2',
+    })
+
+    const central = JSON.parse(await readFile(join(tempDir, 'workspace-state.json'), 'utf-8')) as {
+      workspaces: Record<string, WorkspaceStateSnapshot>
+    }
+    expect(central.workspaces.global.sections.agentConversations).toEqual({
+      schemaVersion: 2,
+      storage: 'split',
+      conversations: {},
+      conversationOrder: ['g1', 'g2'],
+      activeConversationId: 'g2',
+    })
+
+    const reloaded = new WorkspaceStateService()
+    await reloaded.loadState()
+    const restored = (await reloaded.getSnapshot(null)).sections.agentConversations as {
+      schemaVersion?: number
+      storage?: unknown
+      conversations: Record<string, { messages: Array<{ id: string }> }>
+      conversationOrder: string[]
+      activeConversationId: string | null
+    }
+    expect(restored).not.toHaveProperty('storage')
+    expect(restored.conversationOrder).toEqual(['g1', 'g2'])
+    expect(restored.activeConversationId).toBe('g2')
+    expect(restored.conversations.g1.messages.map((m) => m.id)).toEqual(['gm1'])
+    expect(restored.conversations.g2.messages.map((m) => m.id)).toEqual(['gm2', 'gm3'])
+
+    await reloaded.clear(null)
+    await expect(stat(join(tempDir, 'workspace-conversations', 'global'))).rejects.toThrow()
+  })
+
+  it('retains unmerged central fallback across subsequent project writes after a failed merge and merges on next read', async () => {
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    const ownerKey = 'local:unmerged-fallback'
+    const wsId = workspaceId(workspaceA, ownerKey)
+    const stateDir = join(workspaceA, '.cclink-studio', 'state')
+    const centralConvDir = join(tempDir, 'workspace-conversations', wsId)
+
+    await service.setSection(
+      workspaceA,
+      'agentConversations',
+      {
+        conversations: {
+          'proj-1': { id: 'proj-1', createdAt: 1, messages: [{ id: 'p1', rawText: 'from-proj' }] },
+        },
+        conversationOrder: ['proj-1'],
+        activeConversationId: 'proj-1',
+      },
+      ownerKey,
+    )
+
+    // Force a write into central fallback while project state directory is read-only.
+    const projectConvDir = join(
+      stateDir,
+      (await readdir(stateDir)).find((name) => name.endsWith('.conversations'))!,
+    )
+    await chmod(projectConvDir, 0o555)
+    await chmod(stateDir, 0o555)
+    try {
+      await service.setSection(
+        workspaceA,
+        'agentConversations',
+        {
+          conversations: {
+            'fb-1': {
+              id: 'fb-1',
+              createdAt: 2,
+              messages: [{ id: 'f1', rawText: 'from-fallback' }],
+            },
+          },
+          conversationOrder: ['proj-1', 'fb-1'],
+          activeConversationId: 'fb-1',
+        },
+        ownerKey,
+      )
+    } finally {
+      await chmod(stateDir, 0o755)
+      await chmod(projectConvDir, 0o755)
+    }
+
+    const writeBodyMock = vi.mocked(conversationBodyStore.writeConversationBody)
+    const originalWriteBody = writeBodyMock.getMockImplementation()!
+    try {
+      // First merge attempt fails while copying fb-1, then persistLocalSnapshot writes tabs to project.
+      writeBodyMock.mockImplementationOnce(async () => {
+        throw new Error('ENOSPC during merge 1')
+      })
+      await service.setSection(workspaceA, 'tabs', { activeTabId: 'after-failed-merge' }, ownerKey)
+
+      const centralAfterTabs = JSON.parse(
+        await readFile(join(tempDir, 'workspace-state.json'), 'utf-8'),
+      ) as { workspaces: Record<string, unknown> }
+      expect(centralAfterTabs.workspaces[wsId]).toBeDefined()
+      await expect(stat(centralConvDir)).resolves.toBeTruthy()
+
+      // Second merge attempt also fails on fb-1, while project conversation write proj-2 succeeds.
+      writeBodyMock.mockImplementationOnce(async () => {
+        throw new Error('ENOSPC during merge 2')
+      })
+      await service.setSection(
+        workspaceA,
+        'agentConversations',
+        {
+          conversations: {
+            'proj-2': {
+              id: 'proj-2',
+              createdAt: 3,
+              messages: [{ id: 'p2', rawText: 'from-proj-2' }],
+            },
+          },
+          conversationOrder: ['proj-1', 'proj-2'],
+          activeConversationId: 'proj-2',
+        },
+        ownerKey,
+      )
+
+      const centralAfterConv = JSON.parse(
+        await readFile(join(tempDir, 'workspace-state.json'), 'utf-8'),
+      ) as { workspaces: Record<string, unknown> }
+      expect(centralAfterConv.workspaces[wsId]).toBeDefined()
+      await expect(stat(centralConvDir)).resolves.toBeTruthy()
+    } finally {
+      writeBodyMock.mockImplementation(originalWriteBody)
+    }
+
+    // Next read merges the retained fallback into project and cleans up central fallback.
+    const merged = await service.getSnapshot(workspaceA, ownerKey)
+    const convSection = merged.sections.agentConversations as {
+      conversations: Record<string, { messages: Array<{ rawText: string }> }>
+      conversationOrder: string[]
+    }
+    expect(Object.keys(convSection.conversations).sort()).toEqual(['fb-1', 'proj-1', 'proj-2'])
+    expect(convSection.conversations['fb-1'].messages[0].rawText).toBe('from-fallback')
+    expect(convSection.conversations['proj-1'].messages[0].rawText).toBe('from-proj')
+    expect(convSection.conversations['proj-2'].messages[0].rawText).toBe('from-proj-2')
+    expect(merged.sections.tabs).toEqual({ activeTabId: 'after-failed-merge' })
+
+    const centralAfterMerge = JSON.parse(
+      await readFile(join(tempDir, 'workspace-state.json'), 'utf-8'),
+    ) as { workspaces: Record<string, unknown> }
+    expect(centralAfterMerge.workspaces[wsId]).toBeUndefined()
+    await expect(stat(centralConvDir)).rejects.toThrow()
+  })
+
+  it('keeps a damaged conversation file aside instead of overwriting it', async () => {
+    const dir = join(tempDir, 'bodies')
+    await conversationBodyStore.writeConversationBody(dir, 'c', null, { id: 'c', messages: [] })
+    const file = conversationBodyStore.conversationFilePath(dir, 'c')
+    await writeFile(file, '{damaged', 'utf-8')
+    await conversationBodyStore.writeConversationBody(dir, 'c', null, { id: 'c', messages: [1] })
+    const kept = (await readdir(dir)).find((name) => name.includes('.corrupt-'))!
+    expect(await readFile(join(dir, kept), 'utf-8')).toBe('{damaged')
+    expect((await conversationBodyStore.readAllConversations(dir, null)).failures).toEqual([])
+  })
+
+  it('preserves source conversation directory when copyConversationsToDir encounters unreadable files and keeps index order on failed fallback copy', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const readAllMock = vi.mocked(conversationBodyStore.readAllConversations)
+    const originalReadAll = readAllMock.getMockImplementation()!
+    try {
+      const service = new WorkspaceStateService()
+      await service.loadState()
+      const ownerKey = 'local:copy-failures'
+      const wsId = workspaceId(workspaceA, ownerKey)
+      const stateDir = join(workspaceA, '.cclink-studio', 'state')
+      const centralConvDir = join(tempDir, 'workspace-conversations', wsId)
+
+      await service.setSection(
+        workspaceA,
+        'agentConversations',
+        {
+          conversations: {
+            'proj-ok': { id: 'proj-ok', createdAt: 1, messages: [{ id: 'p1', rawText: 'proj' }] },
+          },
+          conversationOrder: ['proj-ok'],
+          activeConversationId: 'proj-ok',
+        },
+        ownerKey,
+      )
+
+      const projectConvDir = join(
+        stateDir,
+        (await readdir(stateDir)).find((name) => name.endsWith('.conversations'))!,
+      )
+      await chmod(projectConvDir, 0o555)
+      await chmod(stateDir, 0o555)
+      try {
+        await service.setSection(
+          workspaceA,
+          'agentConversations',
+          {
+            conversations: {
+              'fb-ok': {
+                id: 'fb-ok',
+                createdAt: 2,
+                messages: [{ id: 'f1', rawText: 'fb-good' }],
+              },
+              'fb-bad': {
+                id: 'fb-bad',
+                createdAt: 3,
+                messages: [{ id: 'f2', rawText: 'fb-bad' }],
+              },
+            },
+            conversationOrder: ['proj-ok', 'fb-ok', 'fb-bad'],
+            activeConversationId: 'fb-ok',
+          },
+          ownerKey,
+        )
+      } finally {
+        await chmod(stateDir, 0o755)
+        await chmod(projectConvDir, 0o755)
+      }
+
+      const badFilePath = conversationBodyStore.conversationFilePath(centralConvDir, 'fb-bad')
+      await writeFile(badFilePath, '{corrupt-fallback-body', 'utf-8')
+      await rm(`${badFilePath}.bak`, { force: true })
+
+      const merged = await service.getSnapshot(workspaceA, ownerKey)
+      const mergedConvs = merged.sections.agentConversations as {
+        conversations: Record<string, unknown>
+        conversationOrder: string[]
+      }
+      expect(Object.keys(mergedConvs.conversations).sort()).toEqual(['fb-ok', 'proj-ok'])
+      // Unreadable file in centralConvDir prevented rm(centralConvDir), preserving it for recovery.
+      expect(await readFile(badFilePath, 'utf-8')).toBe('{corrupt-fallback-body')
+
+      // Part 2: When switching to fallback and copyConversationsToDir fails, warn and keep full index order.
+      const ownerB = 'local:fallback-order'
+      const wsIdB = workspaceId(workspaceB, ownerB)
+      const stateDirB = join(workspaceB, '.cclink-studio', 'state')
+      await service.setSection(
+        workspaceB,
+        'agentConversations',
+        {
+          conversations: {
+            c1: { id: 'c1', createdAt: 1, messages: [{ id: 'm1', rawText: 'one' }] },
+            c2: { id: 'c2', createdAt: 2, messages: [{ id: 'm2', rawText: 'two' }] },
+            c3: { id: 'c3', createdAt: 3, messages: [{ id: 'm3', rawText: 'three' }] },
+          },
+          conversationOrder: ['c1', 'c2', 'c3'],
+          activeConversationId: 'c1',
+        },
+        ownerB,
+      )
+
+      warnSpy.mockClear()
+      await chmod(stateDirB, 0o555)
+      try {
+        readAllMock.mockImplementationOnce(async () => {
+          throw new Error('EIO reading project conversations')
+        })
+        await service.setSection(
+          workspaceB,
+          'agentConversations',
+          {
+            conversations: {
+              c3: {
+                id: 'c3',
+                createdAt: 3,
+                messages: [
+                  { id: 'm3', rawText: 'three' },
+                  { id: 'm4', rawText: 'three-updated' },
+                ],
+              },
+            },
+            conversationOrder: ['c3'],
+            activeConversationId: 'c1',
+          },
+          ownerB,
+        )
+
+        const warnMessages = warnSpy.mock.calls.map((args) => String(args[0]))
+        expect(warnMessages.some((msg) => msg.includes('复制项目会话失败'))).toBe(true)
+
+        const centralRaw = JSON.parse(
+          await readFile(join(tempDir, 'workspace-state.json'), 'utf-8'),
+        ) as { workspaces: Record<string, WorkspaceStateSnapshot> }
+        const storedFallbackIndex = centralRaw.workspaces[wsIdB].sections.agentConversations as {
+          conversationOrder: string[]
+        }
+        expect(storedFallbackIndex.conversationOrder).toEqual(['c1', 'c2', 'c3'])
+
+        // Reading while c1 and c2 are absent from fallback skips missing bodies without throwing.
+        const fallbackRead = (await service.getSnapshot(workspaceB, ownerB)).sections
+          .agentConversations as {
+          conversations: Record<string, { messages: Array<{ id: string }> }>
+          conversationOrder: string[]
+        }
+        expect(fallbackRead.conversationOrder).toEqual(['c3'])
+        expect(fallbackRead.conversations.c3.messages.map((m) => m.id)).toEqual(['m3', 'm4'])
+      } finally {
+        await chmod(stateDirB, 0o755)
+      }
+    } finally {
+      readAllMock.mockImplementation(originalReadAll)
+      warnSpy.mockRestore()
+    }
+  })
+
+  it('serializes concurrent getSnapshot migration and setSection on legacy embedded projects and central workspaces', async () => {
+    const ownerKey = 'local:concurrent-migrate'
+    const ownerStem = createHash('sha256').update(ownerKey).digest('hex').slice(0, 16)
+    const projectId = 'proj-concurrent-1'
+    const stateDir = join(workspaceA, '.cclink-studio', 'state')
+    await mkdir(stateDir, { recursive: true })
+    await writeFile(
+      join(workspaceA, '.cclink-studio', 'project.json'),
+      JSON.stringify({ version: 1, projectId, createdAt: 1 }),
+      'utf-8',
+    )
+    await writeFile(
+      join(stateDir, `${ownerStem}.json`),
+      JSON.stringify({
+        version: 1,
+        projectId,
+        snapshot: {
+          version: 1,
+          workspaceId: workspaceId(workspaceA, ownerKey),
+          ownerKey,
+          workspaceKey: workspaceA,
+          workspacePath: workspaceA,
+          updatedAt: 10,
+          sections: {
+            agentConversations: {
+              conversations: {
+                'legacy-c1': {
+                  id: 'legacy-c1',
+                  createdAt: 1,
+                  updatedAt: 10,
+                  messages: [{ id: 'm1', rawText: 'legacy-msg', timestamp: 1 }],
+                },
+              },
+              conversationOrder: ['legacy-c1'],
+              activeConversationId: 'legacy-c1',
+            },
+          },
+        },
+      }),
+      'utf-8',
+    )
+
+    const service = new WorkspaceStateService()
+    await service.loadState()
+
+    const writeBodyMock = vi.mocked(conversationBodyStore.writeConversationBody)
+    const originalWriteBody = writeBodyMock.getMockImplementation()!
+    try {
+      writeBodyMock.mockImplementationOnce(async (...args) => {
+        await new Promise((resolve) => setTimeout(resolve, 30))
+        return originalWriteBody(...args)
+      })
+
+      await Promise.all([
+        service.getSnapshot(workspaceA, ownerKey),
+        service.setSection(
+          workspaceA,
+          'agentConversations',
+          {
+            conversations: {
+              'legacy-c1': {
+                id: 'legacy-c1',
+                createdAt: 1,
+                updatedAt: 50,
+                messages: [
+                  { id: 'm1', rawText: 'legacy-msg', timestamp: 1 },
+                  { id: 'm2', rawText: 'concurrent-new-msg', timestamp: 2 },
+                ],
+              },
+              'new-c2': {
+                id: 'new-c2',
+                createdAt: 2,
+                updatedAt: 50,
+                messages: [{ id: 'n1', rawText: 'added-during-migrate', timestamp: 3 }],
+              },
+            },
+            conversationOrder: ['legacy-c1', 'new-c2'],
+            activeConversationId: 'new-c2',
+          },
+          ownerKey,
+        ),
+      ])
+    } finally {
+      writeBodyMock.mockImplementation(originalWriteBody)
+    }
+
+    const reloaded = new WorkspaceStateService()
+    await reloaded.loadState()
+    const restored = (await reloaded.getSnapshot(workspaceA, ownerKey)).sections
+      .agentConversations as {
+      conversations: Record<string, { messages: Array<{ id: string; rawText: string }> }>
+      conversationOrder: string[]
+      activeConversationId: string | null
+    }
+    expect(restored.conversationOrder).toEqual(['legacy-c1', 'new-c2'])
+    expect(restored.activeConversationId).toBe('new-c2')
+    expect(restored.conversations['legacy-c1'].messages.map((m) => m.rawText)).toEqual([
+      'legacy-msg',
+      'concurrent-new-msg',
+    ])
+    expect(restored.conversations['new-c2'].messages.map((m) => m.rawText)).toEqual([
+      'added-during-migrate',
+    ])
+  })
+
+  it('degrades to read-only embedded conversations without blocking startup or throwing when central or project migration fails', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const writeBodyMock = vi.mocked(conversationBodyStore.writeConversationBody)
+    const originalWriteBody = writeBodyMock.getMockImplementation()!
+    try {
+      // 1. Central embedded conversations: loadState fails migration -> retains embedded -> retries on getSnapshot.
+      const embeddedGlobal = {
+        conversations: {
+          'g-1': { id: 'g-1', createdAt: 1, messages: [{ id: 'gm-1', rawText: 'global-one' }] },
+          'g-2': { id: 'g-2', createdAt: 2, messages: [{ id: 'gm-2', rawText: 'global-two' }] },
+        },
+        conversationOrder: ['g-1', 'g-2'],
+        activeConversationId: 'g-2',
+      }
+      await writeFile(
+        join(tempDir, 'workspace-state.json'),
+        JSON.stringify({
+          version: 2,
+          workspaces: {
+            global: {
+              version: 1,
+              workspaceId: 'global',
+              ownerKey: null,
+              workspaceKey: null,
+              workspacePath: null,
+              updatedAt: 100,
+              sections: { agentConversations: embeddedGlobal },
+            },
+          },
+          localWorkspaces: {},
+        }),
+        'utf-8',
+      )
+
+      writeBodyMock.mockImplementation(async () => {
+        throw Object.assign(new Error('ENOSPC: disk full'), { code: 'ENOSPC' })
+      })
+
+      const service = new WorkspaceStateService()
+      await expect(service.loadState()).resolves.toBeUndefined()
+      expect(warnSpy).toHaveBeenCalled()
+      const centralEntries = service.getDiagnostics().recoveryTrace?.entries ?? []
+      expect(
+        centralEntries.some(
+          (entry) =>
+            entry.event === 'conversation-write-failed' &&
+            entry.outcome === 'central-embedded-migration-failed',
+        ),
+      ).toBe(true)
+
+      // Retry during getSnapshot still fails -> returns complete embedded conversations read-only.
+      const globalWhileFull = await service.getSnapshot(null)
+      expect(globalWhileFull.sections.agentConversations).toEqual(embeddedGlobal)
+
+      // Disk space recovers -> next getSnapshot completes migration to split storage.
+      writeBodyMock.mockImplementation(originalWriteBody)
+      const globalAfterRecover = await service.getSnapshot(null)
+      expect(globalAfterRecover.sections.agentConversations).toEqual(embeddedGlobal)
+      const centralAfterRecover = JSON.parse(
+        await readFile(join(tempDir, 'workspace-state.json'), 'utf-8'),
+      ) as { workspaces: Record<string, WorkspaceStateSnapshot> }
+      expect(centralAfterRecover.workspaces.global.sections.agentConversations).toMatchObject({
+        storage: 'split',
+        conversationOrder: ['g-1', 'g-2'],
+        activeConversationId: 'g-2',
+      })
+
+      // 2. Project embedded conversations: both project dir and central fallback fail -> returns embedded conversations.
+      const ownerKey = 'local:project-final-fail'
+      const ownerStem = createHash('sha256').update(ownerKey).digest('hex').slice(0, 16)
+      const projectId = 'proj-final-fail'
+      const stateDir = join(workspaceA, '.cclink-studio', 'state')
+      await mkdir(stateDir, { recursive: true })
+      await writeFile(
+        join(workspaceA, '.cclink-studio', 'project.json'),
+        JSON.stringify({ version: 1, projectId, createdAt: 1 }),
+        'utf-8',
+      )
+      const embeddedProject = {
+        conversations: {
+          'p-1': { id: 'p-1', createdAt: 1, messages: [{ id: 'pm-1', rawText: 'project-one' }] },
+          'p-2': { id: 'p-2', createdAt: 2, messages: [{ id: 'pm-2', rawText: 'project-two' }] },
+        },
+        conversationOrder: ['p-1', 'p-2'],
+        activeConversationId: 'p-1',
+      }
+      await writeFile(
+        join(stateDir, `${ownerStem}.json`),
+        JSON.stringify({
+          version: 1,
+          projectId,
+          snapshot: {
+            version: 1,
+            workspaceId: workspaceId(workspaceA, ownerKey),
+            ownerKey,
+            workspaceKey: workspaceA,
+            workspacePath: workspaceA,
+            updatedAt: 200,
+            sections: { agentConversations: embeddedProject },
+          },
+        }),
+        'utf-8',
+      )
+
+      writeBodyMock.mockImplementation(async () => {
+        throw Object.assign(new Error('ENOSPC: disk full everywhere'), { code: 'ENOSPC' })
+      })
+      const projectWhileFull = await service.getSnapshot(workspaceA, ownerKey)
+      expect(projectWhileFull.sections.agentConversations).toEqual(embeddedProject)
+      const projectEntries = service.getDiagnostics().recoveryTrace?.entries ?? []
+      expect(
+        projectEntries.some(
+          (entry) =>
+            entry.event === 'conversation-write-failed' &&
+            entry.outcome === 'project-embedded-migration-failed',
+        ),
+      ).toBe(true)
+
+      // Disk space recovers -> next getSnapshot migrates project conversations cleanly.
+      writeBodyMock.mockImplementation(originalWriteBody)
+      const projectAfterRecover = await service.getSnapshot(workspaceA, ownerKey)
+      expect(projectAfterRecover.sections.agentConversations).toEqual(embeddedProject)
+      const projectIndexOnDisk = JSON.parse(
+        await readFile(join(stateDir, `${ownerStem}.json`), 'utf-8'),
+      ) as { snapshot: WorkspaceStateSnapshot }
+      expect(projectIndexOnDisk.snapshot.sections.agentConversations).toMatchObject({
+        storage: 'split',
+        conversationOrder: ['p-1', 'p-2'],
+        activeConversationId: 'p-1',
+      })
+    } finally {
+      writeBodyMock.mockImplementation(originalWriteBody)
+      warnSpy.mockRestore()
+    }
+  })
 })
 
 it('preserves a retired draft across a cold external run write until its hydrated composer clears it', async () => {
@@ -1054,4 +2470,66 @@ it('preserves a retired draft across a cold external run write until its hydrate
   expect(await read()).toMatchObject({ conversations: { [id]: { input: '旧草稿' } } })
   await save('', true)
   expect(await read()).toMatchObject({ conversations: { [id]: { input: '' } } })
+})
+
+it('authorizes the resolved project before reading or saving through a directory alias', async () => {
+  const alias = join(workspaceA, 'alias')
+  await symlink(workspaceB, alias)
+  const service = new WorkspaceStateService()
+  await service.loadState()
+  const authorize = vi.fn((root: string) => {
+    if (root !== workspaceA) throw Error('denied')
+  })
+  await expect(service.getBrief(alias, authorize)).rejects.toThrow('denied')
+  await expect(
+    service.saveBrief(
+      {
+        workspacePath: alias,
+        expectedGitMode: 'non-git',
+        tracked: false,
+        revision: null,
+        brief: { version: 1, summary: '修改', facts: [] },
+      },
+      authorize,
+    ),
+  ).rejects.toThrow('denied')
+  expect(authorize.mock.calls).toEqual([[workspaceB], [workspaceB]])
+  await expect(
+    readFile(join(workspaceB, '.cclink-studio/workspace-brief.json')),
+  ).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+it('reads a sync-marked brief without creating project metadata and rejects a changed sync policy', async () => {
+  const { execFileSync } = await import('node:child_process')
+  const { markProjectSyncRepository } = await import('../git/project-sync-scope')
+  const { PROJECT_SYNC_SECTION } = await import('../../shared/git/project-sync')
+  execFileSync('git', ['init', '-q'], { cwd: workspaceA })
+  await markProjectSyncRepository(workspaceA)
+  const service = new WorkspaceStateService()
+  await service.loadState()
+  const authorize = vi.fn()
+  const snapshot = await service.getBrief(workspaceA, authorize)
+  expect(snapshot).toMatchObject({ status: 'missing', gitMode: 'git-local' })
+  await expect(readFile(join(workspaceA, '.cclink-studio/project.json'))).rejects.toMatchObject({
+    code: 'ENOENT',
+  })
+  await service.setSection(workspaceA, PROJECT_SYNC_SECTION, {
+    remoteUrl: 'https://example.org/private.git',
+  })
+  await expect(
+    service.saveBrief(
+      {
+        workspacePath: workspaceA,
+        revision: snapshot.revision,
+        expectedGitMode: 'git-local',
+        tracked: false,
+        brief: { version: 1, summary: 'private', facts: [] },
+      },
+      authorize,
+    ),
+  ).rejects.toThrow('确认同步方式')
+  expect(await service.getBrief(workspaceA, authorize)).toMatchObject({
+    status: 'missing',
+    gitMode: 'project-sync',
+  })
 })

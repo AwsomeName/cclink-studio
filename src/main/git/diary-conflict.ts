@@ -1,3 +1,4 @@
+import { isWorkspaceBriefPath } from '../../shared/workspace-brief'
 import { lstat, realpath, readFile, rename, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, join } from 'node:path'
 
@@ -77,6 +78,8 @@ export async function applyDiaryFeedback(
   files?: Record<string, 'local' | 'remote' | 'both'>,
 ): Promise<void> {
   const byFile = (c: Conflict) => (c.hunk === undefined ? files?.[c.path] : undefined)
+  if (conflicts.some((c) => isWorkspaceBriefPath(c.path) && byFile(c) === 'both'))
+    throw Error('请选择保留这台电脑或另一份项目说明')
   const pending = conflicts.filter((c) => !byFile(c))
   // A literal choice works offline; natural-language decisions go to the existing tool-free AI.
   const literal =

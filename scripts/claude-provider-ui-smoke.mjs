@@ -53,7 +53,7 @@ async function launch() {
   })
 }
 async function openSettings() {
-  await page.locator('.activity-bar-icon[title="设置"]').click()
+  await page.getByRole('button', { name: 'Studio 设置', exact: true }).click()
   await page.locator('.settings-nav').getByRole('button', { name: 'Agent', exact: true }).click()
 }
 async function newConversation(runtime = 'Codex') {

@@ -49,7 +49,9 @@ import { registerAgentIpc } from '../ipc/agent-ipc'
 import { registerUpdaterIpc } from '../ipc/updater-ipc'
 import { WorkspaceStateService } from '../workspace/workspace-state-service'
 import { affairHomes } from '../owner/affair-homes'
+import { workspaceStateIpcEvents } from '../../shared/ipc/workspace-state'
 import { registerWorkspaceStateIpc } from '../workspace/workspace-state-ipc'
+import { registerCodexRecoveryIpc } from '../codex-recovery/codex-recovery-ipc'
 import { registerOfficialIpc } from '../ipc/official-ipc'
 import { loadOfficialIntegration } from '../official/official-integration-loader'
 import { createOfficialIntegrationFallback } from '../official/official-integration-loader'
@@ -323,6 +325,7 @@ export async function shutdownStateServices(runtime: CclinkStudioRuntimeState): 
   await runShutdownStep('UsageLedgerService', () => runtime.usageLedgerService?.flush())
   await runShutdownStep('AgentRoleRegistry', () => runtime.agentRoleRegistry?.flush())
   await runShutdownStep('AgentRuntimeStateStore', () => runtime.agentRuntimeStateStore?.flush())
+  runtime.workspaceStateService?.setBriefChangeListener(undefined)
   runtime.workspaceStateService = null
   runtime.workbenchTabModel = null
   runtime.browserBookmarkModel = null
@@ -360,6 +363,10 @@ export async function bootstrapMainProcessServices(
     linkedDirectoryGrantsPath: join(app.getPath('userData'), 'linked-directory-grants.json'),
   })
 
+  runtime.workspaceStateService!.setBriefChangeListener((path) => {
+    const win = runtime.mainWindow
+    if (win && !win.isDestroyed()) win.webContents.send(workspaceStateIpcEvents.briefChanged, path)
+  })
   registerWorkspaceStateIpc(
     runtime.workspaceStateService!,
     runtime.trustedRendererGuard,
@@ -380,7 +387,21 @@ export async function bootstrapMainProcessServices(
         throw Error('原关联仍有启用或运行的任务，请先在原任务中暂停并核对输出位置')
     },
     () => runtime.diaryChangeTracker,
+    async (prompt, signal) => {
+      if (!runtime.agentBridge) throw Error('本机 Agent 尚未就绪')
+      return runtime.agentBridge.requestInternalText({
+        purpose: 'workspace-brief',
+        prompt,
+        signal,
+        timeoutMs: 30000,
+      })
+    },
   )
+  registerCodexRecoveryIpc(runtime.workspaceStateService!, runtime.trustedRendererGuard, {
+    canAccess: (rendererId, path) =>
+      runtime.fileService?.canActivateWorkspace(rendererId, path) ?? false,
+    isConversationBusy: (id) => Boolean(runtime.agentRuntimeStateStore?.getActiveRun(id)),
+  })
   registerWorkbenchTabModelIpc(
     runtime.workbenchTabModel!,
     runtime.browserBookmarkModel!,
@@ -1537,7 +1558,32 @@ export async function bootstrapMainProcessServices(
     dmgInspector,
     openPath: dmgInspector ? (path) => shell.openPath(path) : undefined,
     installer,
-    installLifecycle: installer ? createUpdateInstallLifecycle(runtime) : undefined,
+    installLifecycle: dmgInspector ? createUpdateInstallLifecycle(runtime) : undefined,
+    confirmOpenWithUnsavedWork: dmgInspector
+      ? async (failureCode) => {
+          const messageBoxOptions: Electron.MessageBoxOptions = {
+            type: 'warning',
+            title: '工作现场尚未安全保存',
+            message:
+              failureCode === 'agent_conversations_too_large'
+                ? '有 Agent 会话没存上，是否仍要打开安装包？'
+                : '草稿或工作现场尚未保存成功，是否仍要打开安装包？',
+            detail:
+              failureCode === 'agent_conversations_too_large'
+                ? '建议先在会话面板点“重试保存”。现在覆盖安装或退出当前版本会丢失这些会话的最新内容。'
+                : '建议先保存文档或在会话面板点“重试保存”。现在覆盖安装或退出当前版本会丢失未存上的最新内容。',
+            buttons: ['先不打开', '仍要打开'],
+            defaultId: 0,
+            cancelId: 0,
+            noLink: true,
+          }
+          const { response } =
+            runtime.mainWindow && !runtime.mainWindow.isDestroyed()
+              ? await dialog.showMessageBox(runtime.mainWindow, messageBoxOptions)
+              : await dialog.showMessageBox(messageBoxOptions)
+          return response === 1
+        }
+      : undefined,
     pendingInstallStartup: process.argv.some((value) =>
       /^--cclink-update=[0-9a-f-]{36}$/.test(value),
     ),

@@ -57,7 +57,9 @@ async function main(): Promise<void> {
       },
     ) as never,
   )
-  const entry = pathToFileURL(join(directory, 'index.html')).href
+  const url = pathToFileURL(join(directory, 'index.html'))
+  url.searchParams.set('workspace', workspace)
+  const entry = url.href
   const window = new BrowserWindow({
     width: 400,
     height: 780,

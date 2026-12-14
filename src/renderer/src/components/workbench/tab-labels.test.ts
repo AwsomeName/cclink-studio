@@ -62,7 +62,7 @@ describe('tab-labels', () => {
     })
   })
 
-  it('同名终端使用 cwd 的末级目录并在冲突时继续向上取，完全相同时停在根', () => {
+  it('同名终端使用 cwd 的末级目录并在冲突时继续向上取，目录完全相同时不加前缀', () => {
     const t1 = makeTerminalTab('t1', 'zsh', '~/Desktop/cclink-studio')
     const t2 = makeTerminalTab('t2', 'zsh', '~/Desktop/cclink-studio/packages/web')
     expect(buildTabDisplayLabels([t1, t2])).toEqual({
@@ -73,8 +73,8 @@ describe('tab-labels', () => {
     const sameA = makeTerminalTab('s1', 'zsh', '/srv/app')
     const sameB = makeTerminalTab('s2', 'zsh', '/srv/app')
     expect(buildTabDisplayLabels([sameA, sameB])).toEqual({
-      s1: 'srv/app/zsh',
-      s2: 'srv/app/zsh',
+      s1: 'zsh',
+      s2: 'zsh',
     })
   })
 
