@@ -1,3 +1,4 @@
+import type { MemoryRequest, MemoryView } from '../workspace-memory'
 import type { WorkspaceBriefSnapshot, WorkspaceBrief, SaveBrief } from '../workspace-brief'
 import type {
   CreateWorkspace,
@@ -250,6 +251,7 @@ export interface ConnectCompanySpaceInput {
 }
 
 export interface WorkspaceStateApiContract {
+  memory: (path: string, request: MemoryRequest) => Promise<MemoryView>
   generateBrief: (path: string, requestId: string) => Promise<WorkspaceBrief>
   cancelBrief: (requestId: string) => Promise<void>
   onBriefChanged: (callback: (path: string) => void) => () => void
@@ -298,6 +300,7 @@ export interface WorkspaceStateApiContract {
 }
 
 export const workspaceStateIpc = {
+  memory: defineIpcCall<[string, MemoryRequest], MemoryView>('workspaceState:memory'),
   generateBrief: defineIpcCall<[string, string], WorkspaceBrief>('workspaceState:generateBrief'),
   cancelBrief: defineIpcCall<[string], void>('workspaceState:cancelBrief'),
   getBrief: defineIpcCall<[string], WorkspaceBriefSnapshot>('workspaceState:getBrief'),

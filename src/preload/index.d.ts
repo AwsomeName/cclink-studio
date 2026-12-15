@@ -27,6 +27,7 @@ import type { OfficialApiContract } from '../shared/ipc/official'
 import type { ProjectOpsApiContract } from '../shared/ipc/project-ops'
 import type { SettingsApiContract } from '../shared/ipc/settings'
 import type { PersonalizationApiContract } from '../shared/ipc/personalization'
+import type { CclinkAgentHostApiContract } from '../shared/ipc/cclink-agent-host'
 import type { TerminalApiContract } from '../shared/ipc/terminal'
 import type { UpdateApiContract } from '../shared/ipc/update'
 import type { WechatApiContract } from '../shared/ipc/wechat'
@@ -117,6 +118,8 @@ export interface CCLinkStudioAPI {
 
   settings: SettingsApiContract
   personalization: PersonalizationApiContract
+
+  cclinkAgentHost: CclinkAgentHostApiContract
 
   runtimeComponents: RuntimeComponentsApiContract
 

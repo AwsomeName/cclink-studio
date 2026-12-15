@@ -1,8 +1,8 @@
 /**
  * Renderer-safe shapes of CodexHost conversations inside a remote workspace (ADR 0045 §3).
  *
- * CodexHost owns the conversation; Studio keeps only an index of the sessions it created and
- * shows projections of CodexHost snapshots. Never tokens, scope Threads or raw protocol bodies.
+ * CodexHost owns the conversations and their list (ADR 0058); Studio keeps a cache, marks the
+ * sessions it created, and shows projections. Never tokens, scope Threads or raw protocol bodies.
  */
 
 export const HARNESS_ID_PATTERN = /^(?=.{1,128}$)[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$/u
@@ -41,6 +41,15 @@ export type CodexHostLinkState =
   | 'offline'
   | 'auth-failed'
 
+export type CodexHostSessionOrigin = 'codex-desktop' | 'codexhost' | 'studio' | 'other'
+
+export const CODEXHOST_ORIGIN_LABEL: Record<CodexHostSessionOrigin, string> = {
+  'codex-desktop': 'Codex Desktop',
+  codexhost: 'CodexHost',
+  studio: 'CCLink Studio',
+  other: '其他客户端',
+}
+
 export interface CodexHostSessionSummary {
   /** The CodexHost Thread id. */
   id: string
@@ -49,6 +58,8 @@ export interface CodexHostSessionSummary {
   title: string
   harnessName?: string
   harness: CodexHostSessionHarness
+  /** Client that created the Thread, as that computer reports it. */
+  origin?: CodexHostSessionOrigin
   createdAt: number
   updatedAt: number
   /** Studio-only note and archive mark; the Thread on that computer is untouched. */
@@ -63,11 +74,20 @@ export interface CodexHostWorkspaceSessions {
   /** Studio-side gate: the user confirmed the whole-computer risk for chatting on this machine. */
   chatEnabled: boolean
   link: CodexHostLinkState
+  /** User Threads of this project on that computer, whichever client created them. */
   sessions: CodexHostSessionSummary[]
+  /** Older sessions can be loaded with `more`. */
+  hasMore?: boolean
+  /** Shown from the last sync; that computer has not confirmed it yet. */
+  cached?: boolean
+  /** Why the list could not be read from that computer. */
+  listError?: string
 }
 
 export type CodexHostTurnState =
   | 'running'
+  /** Started by another client (e.g. Codex Desktop) that CodexHost cannot observe. */
+  | 'running-elsewhere'
   | 'waiting-question'
   | 'waiting-approval'
   | 'stopping'

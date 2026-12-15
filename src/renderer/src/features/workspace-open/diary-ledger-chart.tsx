@@ -10,7 +10,9 @@ export const short = (date: string): string =>
 export const dayLabel = (date: string): string =>
   `${short(date)} ${weekdays[new Date(date + 'T00:00:00Z').getUTCDay()]}`
 export const sourceLabel = (row: DiaryLedgerRow): string =>
-  row.source.kind === 'own' ? '手记' : `日记 ${row.source.diaryDate.slice(5).replace('-', '')}`
+  row.source.kind === 'own'
+    ? '手记'
+    : `日记 ${row.source.diaryDate.slice(5).replace('-', '')}${row.source.extracted ? ' · AI' : ''}`
 
 /** The record file's text; a file that does not exist yet reads as empty. */
 export async function readRecordFile(workspacePath: string, name: string): Promise<string> {

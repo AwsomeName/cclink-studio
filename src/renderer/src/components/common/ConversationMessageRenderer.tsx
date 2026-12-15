@@ -898,6 +898,9 @@ function productToolLabel(name: string): string {
     terminal_run: '运行命令',
     web_search: '联网搜索',
     web_fetch: '读取网页',
+    food_purchase_list: '查看采购记录',
+    food_purchase_add: '添加采购记录',
+    food_purchase_update: '修改采购记录',
   }
 
   return labels[normalized] ?? normalized.replace(/_/g, ' ')

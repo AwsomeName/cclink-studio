@@ -1,3 +1,6 @@
+import { WorkspaceMemory } from './WorkspaceMemory'
+import { useMemory } from './use-workspace-memory'
+import logo from '../../../../../resources/icon.png'
 import { REMOTE_ERROR_CODE } from '@shared/remote-error'
 import {
   locateRemoteEntry,
@@ -38,6 +41,7 @@ import {
 } from './workspace-brief-draft'
 import { showWorkspaceHome } from './workspace-home-navigation'
 import './workspace-brief.css'
+import './workspace-memory.css'
 
 type Ref = LocalWorkspaceRef | RemoteWorkspaceRef
 const row = () => ({ id: crypto.randomUUID(), label: '', value: '' })
@@ -100,6 +104,7 @@ export function WorkspaceBriefHome({
   electronics: boolean
   settingsError?: string
 }) {
+  const memoryPaths = useMemory((s) => (s.root === workspace.path ? s.data?.paths : undefined))
   const key = workspaceRefKey(workspace)!
   const [snapshot, setSnapshot] = useState<WorkspaceBriefSnapshot | null>(null)
   const draft = useSyncExternalStore(subscribeBriefDraft, () => briefDrafts.get(key) ?? null)
@@ -279,7 +284,9 @@ export function WorkspaceBriefHome({
           {text}
         </button>
       )
-    const kind = snapshot?.resolvedPaths[text]
+    const kind =
+      snapshot?.resolvedPaths[text] ??
+      (workspace.kind === 'local' ? memoryPaths?.[text] : undefined)
     if (workspace.kind === 'remote' && (kind === 'file' || kind === 'dir'))
       return (
         <button
@@ -337,9 +344,12 @@ export function WorkspaceBriefHome({
       {generating ? '取消提炼' : 'AI 提炼草稿'}
     </button>
   )
+  const memory =
+    local && !draft && snapshot && (snapshot.status === 'saved' || snapshot.status === 'missing')
   return (
-    <main className="workspace-brief">
+    <main className={'workspace-brief' + (memory ? ' memory-home' : '')}>
       <header>
+        {memory && <img src={logo} alt="" width="54" height="54" />}
         <div>
           <h1>
             {name} {electronics && <small>电子开发</small>}
@@ -363,7 +373,7 @@ export function WorkspaceBriefHome({
             </small>
           )}
         </div>
-        {!draft && (filled || !local) && (
+        {!memory && !draft && (filled || !local) && (
           <button
             disabled={!local}
             title={
@@ -386,21 +396,6 @@ export function WorkspaceBriefHome({
             项目设置
           </button>
         </small>
-      )}
-      {!draft && (
-        <nav aria-label="快速开工">
-          <button onClick={() => useUIStore.getState().showPanel('files')}>浏览文件</button>
-          {local && electronics && (
-            <button onClick={() => useUIStore.getState().showPanel('production')}>生产检查</button>
-          )}
-          <button onClick={() => execute('agent.newConversation')}>新建会话</button>
-          {(local || workspace.transport === 'cclink') && (
-            <button onClick={() => execute('terminal.newTab')}>
-              {local ? '终端' : '远程终端'}
-            </button>
-          )}
-          {local && <button onClick={() => execute('workspace.progress')}>项目进度</button>}
-        </nav>
       )}
       {draft ? (
         <fieldset
@@ -491,6 +486,9 @@ export function WorkspaceBriefHome({
           <footer>
             <button onClick={() => void save()}>保存</button>
             <button onClick={cancel}>取消</button>
+            <small>
+              提炼草稿会将目录名、README、协作说明与日志标题发给自动任务模型，可能产生费用。
+            </small>
             {ai}
             {original && (
               <button
@@ -543,6 +541,13 @@ export function WorkspaceBriefHome({
           )}
           <button onClick={() => setReload((n) => n + 1)}>重新加载</button>
         </div>
+      ) : memory ? (
+        <WorkspaceMemory
+          root={workspace.path}
+          brief={brief}
+          onLegacy={edit}
+          valuePart={valuePart}
+        />
       ) : filled && brief ? (
         <>
           {brief.summary && <p className="brief-summary">{brief.summary}</p>}
@@ -571,6 +576,22 @@ export function WorkspaceBriefHome({
           <button onClick={edit}>写说明</button> {ai}
         </div>
       ) : null}
+      {!draft && (
+        <nav aria-label="快速开工">
+          <button onClick={() => useUIStore.getState().showPanel('files')}>浏览文件</button>
+          {local && electronics && (
+            <button onClick={() => useUIStore.getState().showPanel('production')}>生产检查</button>
+          )}
+          <button onClick={() => execute('agent.newConversation')}>新建会话</button>
+          {(local || workspace.transport === 'cclink') && (
+            <button onClick={() => execute('terminal.newTab')}>
+              {local ? '终端' : '远程终端'}
+            </button>
+          )}
+          {local && <button onClick={() => execute('workspace.progress')}>项目进度</button>}
+          {memory && !filled && <button onClick={edit}>写说明</button>}
+        </nav>
+      )}
       {message && <p role="status">{message}</p>}
     </main>
   )

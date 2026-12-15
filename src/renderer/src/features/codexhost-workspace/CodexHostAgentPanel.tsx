@@ -23,7 +23,11 @@ import { CodexHostConnectionDialog } from '../../components/settings/compute-slo
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useUIStore } from '../../stores/ui-store'
 import { AGENT_FOCUS_COMPOSER_EVENT, composerFocusMatches } from '../markdown/markdown-navigation'
-import { startCodexHostSessionSync, useCodexHostSessionStore } from './codexhost-session-store'
+import {
+  sendToCodexHostSession,
+  startCodexHostSessionSync,
+  useCodexHostSessionStore,
+} from './codexhost-session-store'
 
 /**
  * Right-hand panel of a CodexHost remote workspace (ADR 0045). Sessions are projected by the
@@ -42,6 +46,7 @@ const LINK_TEXT: Record<CodexHostLinkState, string> = {
 
 const TURN_TEXT: Record<CodexHostTurnView['state'], string> = {
   running: '执行中',
+  'running-elsewhere': '可能正在另一端执行',
   'waiting-question': '待回答',
   'waiting-approval': '待审批',
   stopping: '正在停止',
@@ -166,11 +171,22 @@ function CodexHostController({
   }, [sessionId])
   const [updating, setUpdating] = useState(false)
   const machineName = entry?.data?.machineName ?? workspaceRef.endpointName ?? 'CodexHost'
-  const session = entry?.data?.sessions.find((item) => item.id === sessionId)
+  const session = entry?.data?.sessions.find((item) => item.id === sessionId) ?? view?.session
   const lastTurn = view?.turns.at(-1)
   const active =
     Boolean(view?.activeTurnId) || (lastTurn ? ACTIVE_STATES.has(lastTurn.state) : false)
   const connected = link === 'online'
+  const queue = useCodexHostSessionStore((state) =>
+    sessionId ? state.outboxes[sessionId] : undefined,
+  )
+  const updateQueue = useCodexHostSessionStore((state) => state.updateOutbox)
+  const enqueue = Boolean(sessionId && (active || queue))
+  const removeQueued = (id: string) =>
+    sessionId &&
+    updateQueue(sessionId, (b) => ({
+      ...b,
+      items: b.items.filter((item) => item.id !== id || item.id === b.dispatchId),
+    }))
   const canSend =
     (sessionId ||
       options.some(
@@ -180,7 +196,7 @@ function CodexHostController({
           (option.verified || acknowledged.current.has(option.id)),
       )) &&
     connected &&
-    !active &&
+    (!enqueue || (entry?.data?.chatEnabled && !viewError && lastTurn?.state !== 'stopping')) &&
     !busy &&
     !view?.removed
   const imageHarness = sessionId ? session?.harness : harness
@@ -217,6 +233,19 @@ function CodexHostController({
       setConsent({ text: message, images: attached })
       return
     }
+    if (sessionId && enqueue) {
+      const item = { id: crypto.randomUUID(), content: message, pendingImages: attached }
+      updateQueue(sessionId, (b) => ({
+        ...b,
+        ...(!b.items.length
+          ? { turnId: view?.activeTurnId ?? lastTurn?.id, epoch: view?.epoch }
+          : {}),
+        items: [...b.items, item],
+      }))
+      setDraft('')
+      setImages([])
+      return
+    }
     const withImages = attached.length > 0 ? { images: attached } : {}
     setBusy(true)
     setError(null)
@@ -225,7 +254,30 @@ function CodexHostController({
       if (sessionId) {
         const cancel = useCodexHostSessionStore.getState().trackLocalSend(sessionId, message)
         try {
-          const result = await api.sendMessage({ sessionId, text: message, ...withImages })
+          const result = await sendToCodexHostSession(sessionId, message, attached, true)
+          if (!result.success && result.error.code === 'BUSY') {
+            // Another client started a turn meanwhile: send after it, not into it.
+            cancel()
+            const store = useCodexHostSessionStore.getState()
+            await store.loadSession(sessionId)
+            const latest = useCodexHostSessionStore.getState().views[sessionId]
+            updateQueue(sessionId, (b) => ({
+              ...b,
+              ...(!b.items.length
+                ? {
+                    turnId: latest?.activeTurnId ?? latest?.turns.at(-1)?.id,
+                    epoch: latest?.epoch,
+                  }
+                : {}),
+              items: [
+                ...b.items,
+                { id: crypto.randomUUID(), content: message, pendingImages: attached },
+              ],
+            }))
+            setDraft('')
+            setImages([])
+            return
+          }
           if (!result.success) throw new Error(result.error.message)
         } catch (error) {
           cancel()
@@ -257,6 +309,7 @@ function CodexHostController({
   const stop = async (): Promise<void> => {
     if (!sessionId) return
     setError(null)
+    if (queue) updateQueue(sessionId, (b) => ({ ...b, pauseReason: '已请求停止，请核对后继续' }))
     const result = await window.cclinkStudio.codexHostWorkspace.interrupt({ sessionId })
     if (!result.success) setError(result.error.message)
     await useCodexHostSessionStore.getState().loadSession(sessionId)
@@ -276,6 +329,15 @@ function CodexHostController({
       id: 'running',
       tone: 'info',
       title: '退出 Studio 不会停止这台电脑上的任务。需要中断本轮时，请点击停止。',
+    })
+  if (lastTurn?.state === 'running-elsewhere')
+    notices.push({
+      id: 'elsewhere',
+      tone: 'info',
+      title:
+        '这一轮可能正在 ' +
+        machineName +
+        ' 的另一个程序里执行，内容会自动更新。结束后可以在这里继续。',
     })
   if (link === 'auth-failed')
     notices.push({
@@ -430,7 +492,7 @@ function CodexHostController({
     empty: {
       title: '在 ' + machineName + ' 上和 AI 对话',
       description:
-        'AI 运行在那台电脑上，可以读写这个项目。这里只显示在 Studio 里建的会话。支持文字和图片，无法使用 Studio 的本地工具、文件附件、技能和语音。',
+        'AI 运行在那台电脑上，可以读写这个项目。会话列表包含在那台电脑的 Codex Desktop、CodexHost 等客户端里建的会话，可以直接接着聊。支持文字和图片，无法使用 Studio 的本地工具、文件附件、技能和语音。',
     },
     composer: {
       textareaRef: inputRef,
@@ -439,10 +501,31 @@ function CodexHostController({
       value: draft,
       onChange: setDraft,
       inputLabel: 'CodexHost 消息',
+      allowQueueWhileRunning: true,
+      submitLabel: enqueue ? '加入队列' : '发送',
+      queue:
+        queue && sessionId
+          ? {
+              ...queue,
+              canEdit: !hasContent && !imageImport.busy,
+              onEdit(id) {
+                const item = queue.items.find((i) => i.id === id)
+                if (!item || hasContent || queue.dispatchId === id) return
+                removeQueued(id)
+                setDraft(item.content)
+                setImages(item.pendingImages)
+                inputRef.current?.focus()
+              },
+              onRemove: removeQueued,
+              onPause: () =>
+                updateQueue(sessionId, (b) => ({ ...b, pauseReason: '已暂停自动发送' })),
+              onResume: () => void useCodexHostSessionStore.getState().advance(sessionId, true),
+            }
+          : undefined,
       placeholder: connected
-        ? active
-          ? '本轮执行中，结束后可以继续发送'
-          : '让 ' + machineName + ' 上的 AI 做点什么…'
+        ? enqueue
+          ? '继续输入，Enter 加入队列；Shift+Enter 换行'
+          : '让 ' + machineName + ' 上的 AI 做点什么… Enter 发送，Shift+Enter 换行'
         : machineName + ' 的 CodexHost ' + LINK_TEXT[link] + '，暂不能发送',
       canSubmit: Boolean(canSend && hasContent && !(images.length > 0 && imageImport.blocked)),
       submitting: active,

@@ -54,10 +54,16 @@ export interface CodexHostWorkspaceApiContract {
   }): Promise<CodexHostWorkspaceResult<CodexHostPrepareOpenResult>>
   listSessions(input: {
     probeHarnesses?: boolean
+    /** Loads the next page of older sessions first. */
+    more?: boolean
     ref: RemoteWorkspaceRef
   }): Promise<CodexHostWorkspaceResult<CodexHostWorkspaceSessions>>
   /** Machines with an open CodexHost workspace; their change streams stay connected. */
-  watch(input: { machineIds: string[] }): Promise<CodexHostWorkspaceResult<null>>
+  watch(input: {
+    machineIds: string[]
+    /** The workspaces themselves; only their session lists are kept current. */
+    refs?: RemoteWorkspaceRef[]
+  }): Promise<CodexHostWorkspaceResult<null>>
   setChatEnabled(input: {
     machineId: string
     enabled: boolean
@@ -73,6 +79,8 @@ export interface CodexHostWorkspaceApiContract {
     sessionId: string
     text: string
     images?: TransientImageAttachment[]
+    /** The user accepted that this session's AI may act without asking. */
+    allowUnattended?: boolean
   }): Promise<CodexHostWorkspaceResult<null>>
   /** `recent` skips older history: enough for a list row's status and preview. */
   readSession(input: {
@@ -132,12 +140,13 @@ export const codexHostWorkspaceIpc = {
     CodexHostWorkspaceResult<CodexHostPrepareOpenResult>
   >('codexhost-workspace:prepare-open'),
   listSessions: defineIpcCall<
-    [{ ref: RemoteWorkspaceRef; probeHarnesses?: boolean }],
+    [{ ref: RemoteWorkspaceRef; probeHarnesses?: boolean; more?: boolean }],
     CodexHostWorkspaceResult<CodexHostWorkspaceSessions>
   >('codexhost-workspace:list-sessions'),
-  watch: defineIpcCall<[{ machineIds: string[] }], CodexHostWorkspaceResult<null>>(
-    'codexhost-workspace:watch',
-  ),
+  watch: defineIpcCall<
+    [{ machineIds: string[]; refs?: RemoteWorkspaceRef[] }],
+    CodexHostWorkspaceResult<null>
+  >('codexhost-workspace:watch'),
   setChatEnabled: defineIpcCall<
     [{ machineId: string; enabled: boolean }],
     CodexHostWorkspaceResult<null>
@@ -154,7 +163,14 @@ export const codexHostWorkspaceIpc = {
     CodexHostWorkspaceResult<CodexHostSessionSummary>
   >('codexhost-workspace:create-session'),
   sendMessage: defineIpcCall<
-    [{ sessionId: string; text: string; images?: TransientImageAttachment[] }],
+    [
+      {
+        sessionId: string
+        text: string
+        images?: TransientImageAttachment[]
+        allowUnattended?: boolean
+      },
+    ],
     CodexHostWorkspaceResult<null>
   >('codexhost-workspace:send-message'),
   readSession: defineIpcCall<

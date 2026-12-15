@@ -57,7 +57,11 @@ export function registerCodexHostSessionIpc(
       codexHostWorkspaceIpc.listSessions,
       one(
         z
-          .object({ ref: codexHostWorkspaceRefSchema, probeHarnesses: z.boolean().optional() })
+          .object({
+            ref: codexHostWorkspaceRefSchema,
+            probeHarnesses: z.boolean().optional(),
+            more: z.boolean().optional(),
+          })
           .strict(),
       ),
       invalid,
@@ -65,7 +69,7 @@ export function registerCodexHostSessionIpc(
     guard,
     (_event, input) =>
       result(async (service) => ({
-        ...service.listWorkspace(input.ref),
+        ...(await service.listWorkspace(input.ref, { more: input.more })),
         ...(input.probeHarnesses
           ? { harnesses: await service.listHarnesses(input.ref.endpointId) }
           : {}),
@@ -74,11 +78,18 @@ export function registerCodexHostSessionIpc(
   registerTrustedIpcContract(
     bindIpcParser(
       codexHostWorkspaceIpc.watch,
-      one(z.object({ machineIds: z.array(z.string().uuid()).max(32) }).strict()),
+      one(
+        z
+          .object({
+            machineIds: z.array(z.string().uuid()).max(32),
+            refs: z.array(codexHostWorkspaceRefSchema).max(128).optional(),
+          })
+          .strict(),
+      ),
       invalid,
     ),
     guard,
-    (_event, input) => result((service) => (service.watch(input.machineIds), null)),
+    (_event, input) => result((service) => (service.watch(input.machineIds, input.refs), null)),
   )
   registerTrustedIpcContract(
     bindIpcParser(
@@ -112,7 +123,14 @@ export function registerCodexHostSessionIpc(
     bindIpcParser(
       codexHostWorkspaceIpc.sendMessage,
       one(
-        z.object({ sessionId: sessionIdSchema, text: textSchema, images: imagesSchema }).strict(),
+        z
+          .object({
+            sessionId: sessionIdSchema,
+            text: textSchema,
+            images: imagesSchema,
+            allowUnattended: z.boolean().optional(),
+          })
+          .strict(),
       ),
       invalid,
     ),

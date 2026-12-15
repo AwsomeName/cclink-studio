@@ -31,6 +31,8 @@ export interface ProjectionHints {
   reasons: Map<string, CodexHostInterruptReason>
   /** Turns Studio is stopping right now. */
   stopping: Set<string>
+  /** A turn another client on that computer is probably still running (ADR 0058 §4). */
+  elsewhere?: string
 }
 
 export function projectSnapshot(snapshot: Record<string, unknown>, hints: ProjectionHints) {
@@ -129,7 +131,10 @@ export function projectSnapshot(snapshot: Record<string, unknown>, hints: Projec
     .filter((turn) => text(turn['id']))
     .map((turn): CodexHostTurnView => {
       const id = text(turn['id'])!
-      let state = turnState(turn, waitingTurns.has(id), hints.stopping.has(id))
+      let state =
+        hints.elsewhere === id
+          ? 'running-elsewhere'
+          : turnState(turn, waitingTurns.has(id), hints.stopping.has(id))
       if (state === 'waiting-approval' && interactions.some((i) => i.turnId === id && i.questions))
         state = 'waiting-question'
       const reason = state === 'interrupted' ? hints.reasons.get(id) : undefined
@@ -175,7 +180,7 @@ function turnState(
  * For runtimes that read images from a file, CodexHost wraps the user's words in a file list
  * ("# Files mentioned by the user: … ## My request: …"); show only the words the user typed.
  */
-function userRequest(value: string): string {
+export function userRequest(value: string): string {
   if (!value.startsWith('# Files mentioned by the user:')) return value
   const marker = '\n## My request:\n'
   const at = value.lastIndexOf(marker)

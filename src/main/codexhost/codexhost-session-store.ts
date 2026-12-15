@@ -1,19 +1,8 @@
-import { randomUUID } from 'node:crypto'
-import {
-  chmodSync,
-  closeSync,
-  existsSync,
-  fsyncSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  renameSync,
-  unlinkSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, readFileSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { HARNESS_ID_PATTERN, type CodexHostSessionSummary } from '../../shared/codexhost-session'
+import { writePrivateJson } from './private-json-file'
 
 /**
  * Index of the CodexHost sessions Studio created, and the per-machine chat switch (ADR 0045 §3).
@@ -67,16 +56,14 @@ const notesSchema = z.object({
 type SessionNotes = z.infer<typeof notesSchema>['notes']
 
 export class CodexHostSessionStore {
-  private readonly directory: string
   private readonly filePath: string
   private readonly notesPath: string
   private cache: SessionFile | null = null
   private notesCache: SessionNotes | null = null
 
   constructor(userDataPath: string) {
-    this.directory = join(userDataPath, 'codexhost')
-    this.filePath = join(this.directory, 'sessions.json')
-    this.notesPath = join(this.directory, 'session-notes.json')
+    this.filePath = join(userDataPath, 'codexhost', 'sessions.json')
+    this.notesPath = join(userDataPath, 'codexhost', 'session-notes.json')
   }
 
   isChatEnabled(machineId: string): boolean {
@@ -145,21 +132,27 @@ export class CodexHostSessionStore {
   }
 
   /** After the machine was removed from 设置 → 远程设备与主机: forget its sessions and chat switch. */
-  forgetMachine(machineId: string): void {
+  forgetMachine(machineId: string, remoteIds: string[] = []): void {
     const file = this.load()
     this.save({
       ...file,
       chatEnabled: file.chatEnabled.filter((entry) => entry.machineId !== machineId),
       sessions: file.sessions.filter((session) => session.machineId !== machineId),
     })
-    this.dropNotes(
-      file.sessions
+    this.dropNotes([
+      ...remoteIds,
+      ...file.sessions
         .filter((session) => session.machineId === machineId)
         .map((session) => session.id),
-    )
+    ])
   }
 
-  private withNotes(session: CodexHostSessionSummary): CodexHostSessionSummary {
+  isHidden(id: string): boolean {
+    return this.loadNotes()[id]?.hidden === true
+  }
+
+  /** Studio's own title, note and archive mark laid over a session from any source. */
+  withNotes(session: CodexHostSessionSummary): CodexHostSessionSummary {
     const { title, annotation, archivedAt } = this.loadNotes()[session.id] ?? {}
     return {
       ...session,
@@ -193,7 +186,7 @@ export class CodexHostSessionStore {
 
   private saveNotes(notes: SessionNotes): void {
     const parsed = notesSchema.parse({ schemaVersion: 1, notes })
-    this.write(this.notesPath, parsed)
+    writePrivateJson(this.notesPath, parsed)
     this.notesCache = parsed.notes
   }
 
@@ -216,26 +209,7 @@ export class CodexHostSessionStore {
 
   private save(file: SessionFile): void {
     const parsed = fileSchema.parse(file)
-    this.write(this.filePath, parsed)
+    writePrivateJson(this.filePath, parsed)
     this.cache = parsed
-  }
-
-  private write(path: string, value: unknown): void {
-    mkdirSync(this.directory, { recursive: true, mode: 0o700 })
-    const temporaryPath = join(this.directory, `.sessions.${process.pid}.${randomUUID()}.tmp`)
-    let descriptor: number | null = null
-    try {
-      descriptor = openSync(temporaryPath, 'wx', 0o600)
-      writeFileSync(descriptor, `${JSON.stringify(value, null, 2)}\n`, 'utf8')
-      fsyncSync(descriptor)
-      closeSync(descriptor)
-      descriptor = null
-      renameSync(temporaryPath, path)
-      chmodSync(path, 0o600)
-    } catch (error) {
-      if (descriptor !== null) closeSync(descriptor)
-      if (existsSync(temporaryPath)) unlinkSync(temporaryPath)
-      throw error
-    }
   }
 }

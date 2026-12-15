@@ -1822,6 +1822,12 @@ export class WorkspaceStateService {
     )
   }
 
+  // Invalidates the active memory reader without retaining conversation bodies.
+  private conversationRevision = 0
+  getConversationRevision(): number {
+    return this.conversationRevision
+  }
+
   async setSection(
     workspaceKey: string | null | undefined,
     section: string,
@@ -1884,6 +1890,7 @@ export class WorkspaceStateService {
     })
     try {
       const snapshot = await this.trackOperation(operation)
+      if (section === 'agentConversations') this.conversationRevision++
       await this.recoveryDiagnostics.flush()
       return snapshot
     } catch (error) {

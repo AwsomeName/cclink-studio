@@ -3,6 +3,7 @@
 - 状态：accepted
 - 日期：2026-08-12
 - 负责人：CCLink Studio
+- 修订：[ADR 0059](0059-cclink-agent-managed-download-follow-latest.md) 只对 `chatcc-agent` 放开固定版本和不执行下载 JavaScript 的限制，其他组件不变。
 
 > 2026-08-15 复审：保留本 ADR 定义的固定版本安装、修复、卸载和领域回退；暂停远程版本目录和真实双版本更新。OCCT JS/WASM、scrcpy client/server 的配套兼容关系仍是不变量。
 

@@ -39,11 +39,13 @@ it('routes the selected AI, machine consent, follow-up, stop and session switchi
     harness: 'cursor-cli',
     harnessName: 'Cursor CLI',
     title: 'hello',
+    origin: 'studio',
     createdAt: 1,
     updatedAt: 1,
   }
   let enabled = false
   let created = false
+  let completed = false
   let running = false
   const ok = (value: unknown) => ({ success: true, value })
   let failProbe: (() => void) | undefined
@@ -76,10 +78,15 @@ it('routes the selected AI, machine consent, follow-up, stop and session switchi
       return ok(session)
     }),
     readSession: vi.fn(async () =>
-      ok({ session, turns: [], interactions: [], activeTurnId: running ? 'turn' : undefined }),
+      ok({
+        session,
+        turns: completed ? [{ id: 'turn', state: 'completed', items: [] }] : [],
+        interactions: [],
+        activeTurnId: running ? (completed ? 'second' : 'turn') : undefined,
+      }),
     ),
     sendMessage: vi.fn(async () => {
-      running = true
+      running = !completed
       return ok(null)
     }),
     interrupt: vi.fn(async () => {
@@ -138,7 +145,28 @@ it('routes the selected AI, machine consent, follow-up, stop and session switchi
     await act(async () => model.composer.onSubmit())
     expect(api.sendMessage).toHaveBeenCalledWith({ sessionId: 's', text: 'continue' })
     expect(model.composer.submitting).toBe(true)
+    expect(model.composer.allowQueueWhileRunning).toBe(true)
+    for (const message of ['next', 'later']) {
+      await act(async () => model.composer.onChange(message))
+      expect(model.composer.canSubmit).toBe(true)
+      await act(async () => model.composer.onSubmit())
+    }
+    expect(api.sendMessage).toHaveBeenCalledTimes(1)
+    expect(model.composer.queue?.items).toHaveLength(2)
+    running = false
+    completed = true
+    await act(async () => useCodexHostSessionStore.getState().loadSession('s'))
+    expect(api.sendMessage).toHaveBeenLastCalledWith({ sessionId: 's', text: 'next' })
+    expect(model.composer.queue?.items).toHaveLength(1)
+    // The first refresh after dispatch still showed the previous completed turn.
+    await act(async () => useCodexHostSessionStore.getState().loadSession('s'))
+    expect(api.sendMessage).toHaveBeenCalledTimes(2)
+    running = true
+    await act(async () => useCodexHostSessionStore.getState().loadSession('s'))
     await act(async () => model.composer.onStop?.())
+    expect(model.composer.queue?.pauseReason).toBeTruthy()
+    expect(api.sendMessage).toHaveBeenCalledTimes(2)
+    await act(async () => model.composer.queue?.onRemove(model.composer.queue.items[0]!.id))
     expect(api.interrupt).toHaveBeenCalledWith({ sessionId: 's' })
     for (const link of ['offline', 'reconnecting', 'auth-failed'] as const) {
       await act(async () => useCodexHostSessionStore.setState({ links: { mac: link } }))
@@ -168,7 +196,13 @@ it('lists sessions like a local project: status, archive, rename and opening one
     path: '/list',
   }
   const key = workspaceRefKey(ref)!
-  const session = { id: 's-list', machineId: 'mac-list', harness: 'codex', title: 'earlier' }
+  const session = {
+    id: 's-list',
+    machineId: 'mac-list',
+    harness: 'codex',
+    title: 'earlier',
+    origin: 'studio',
+  }
   const base = { machineId: 'mac-list', harness: 'codex', createdAt: 1, updatedAt: 1 }
   const other = { ...base, id: 's-other', title: 'other' }
   const archived = { ...base, id: 's-old', title: 'old', archivedAt: 5 }
@@ -255,6 +289,115 @@ it('lists sessions like a local project: status, archive, rename and opening one
     await act(async () => root.unmount())
     useWorkspaceStore.setState(workspace, true)
     useUIStore.setState(ui, true)
+    Reflect.deleteProperty(window, 'cclinkStudio')
+    vi.unstubAllGlobals()
+  }
+})
+
+it('continues another client’s session: older pages, permission, and a turn already running', async () => {
+  vi.stubGlobal('React', React)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const ref: RemoteWorkspaceRef = {
+    kind: 'remote',
+    transport: 'codexhost',
+    endpointId: 'mac-b',
+    workspaceId: '/b',
+    path: '/b',
+  }
+  const key = workspaceRefKey(ref)!
+  const item = (id: string, updatedAt: number) => ({
+    id,
+    machineId: 'mac-b',
+    workspacePath: '/b',
+    harness: 'codex',
+    title: id,
+    origin: 'codex-desktop',
+    createdAt: 1,
+    updatedAt,
+  })
+  const ok = (value: unknown) => ({ success: true, value })
+  let more = false
+  let state = 'completed'
+  const listSessions = vi.fn(async (input: { more?: boolean }) => {
+    more ||= input.more === true
+    return ok({
+      machineName: 'B',
+      chatEnabled: true,
+      link: 'online',
+      cached: !more,
+      hasMore: !more,
+      sessions: [item('desk', 9), ...(more ? [item('older', 2)] : [])],
+    })
+  })
+  const refuse = (code: string) => ({ success: false, error: { code, message: code } })
+  const sendMessage = vi.fn(async (input: { allowUnattended?: boolean }) =>
+    input.allowUnattended ? ok(null) : refuse('UNATTENDED'),
+  )
+  Object.defineProperty(window, 'cclinkStudio', {
+    configurable: true,
+    value: {
+      codexHostWorkspace: {
+        listSessions,
+        sendMessage,
+        readSession: vi.fn(async ({ sessionId }: { sessionId: string }) =>
+          ok({
+            session: item(sessionId, 9),
+            turns: [{ id: 't', state, items: [] }],
+            interactions: [],
+            ...(state === 'running' ? { activeTurnId: 't' } : {}),
+          }),
+        ),
+      },
+    },
+  })
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  try {
+    await act(async () =>
+      root.render(
+        <>
+          <CodexHostSessionsList workspaceRef={ref} />
+          <CodexHostAgentPanel workspaceRef={ref} />
+        </>,
+      ),
+    )
+    expect(useCodexHostSessionStore.getState().workspaces[key]?.selectedSessionId).toBeNull()
+    expect(host.textContent).toContain('来自 Codex Desktop')
+    expect(host.textContent).toContain('上次同步')
+    await act(async () => host.querySelector<HTMLButtonElement>('.codexhost-load-more')!.click())
+    expect(host.querySelector('[data-conversation-id="older"]')).not.toBeNull()
+    expect(host.querySelector('.codexhost-load-more')).toBeNull()
+
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[data-conversation-id="desk"]')!.click(),
+    )
+    await act(async () => model.composer.onChange('go on'))
+    // Declined: nothing is sent and the words stay.
+    await act(async () => void (await model.composer.onSubmit()))
+    expect(sendMessage).toHaveBeenCalledTimes(1)
+    expect(model.composer.value).toBe('go on')
+    confirm.mockReturnValue(true)
+    await act(async () => void (await model.composer.onSubmit()))
+    expect(sendMessage).toHaveBeenLastCalledWith({
+      sessionId: 'desk',
+      text: 'go on',
+      allowUnattended: true,
+    })
+    expect(model.composer.value).toBe('')
+
+    // Another client started a turn a moment ago: the message waits for it.
+    sendMessage.mockImplementationOnce(async () => {
+      state = 'running'
+      return refuse('BUSY')
+    })
+    await act(async () => model.composer.onChange('next'))
+    await act(async () => void (await model.composer.onSubmit()))
+    expect(model.composer.queue?.items.map((entry) => entry.content)).toEqual(['next'])
+    expect(model.composer.value).toBe('')
+  } finally {
+    await act(async () => root.unmount())
+    confirm.mockRestore()
     Reflect.deleteProperty(window, 'cclinkStudio')
     vi.unstubAllGlobals()
   }

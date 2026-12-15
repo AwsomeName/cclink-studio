@@ -30,7 +30,9 @@ export const financeLedger: DiaryLedgerKind = {
   fields: ['花销', '收入'],
 }
 
-export type DiaryLedgerSource = { kind: 'diary'; diaryDate: string } | { kind: 'own' }
+export type DiaryLedgerSource =
+  | { kind: 'diary'; diaryDate: string; /** AI 从正文摘出的，不是开头字段行。 */ extracted?: true }
+  | { kind: 'own' }
 export interface DiaryLedgerRow {
   /** YYYY-MM-DD the values describe. */
   date: string

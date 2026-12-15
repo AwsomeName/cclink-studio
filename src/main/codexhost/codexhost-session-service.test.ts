@@ -109,7 +109,6 @@ describe('CodexHostSessionService', () => {
     service.setChatEnabled(MACHINE, true)
     const session = await service.createSession({ ref, harness: 'codex', text: 'hi' })
     client.chat.mockClear()
-    client.call.mockClear()
     service.updateSession({ sessionId: session.id, title: 'Plan', annotation: 'mine' })
     service.updateSession({ sessionId: session.id, archived: true })
     // Survives a restart, and an older Studio can still parse the strict index.
@@ -125,7 +124,7 @@ describe('CodexHostSessionService', () => {
     expect(store.get(session.id)?.annotation).toBeUndefined()
 
     service.removeSession(session.id)
-    expect(service.listWorkspace(ref).sessions).toEqual([])
+    expect((await service.listWorkspace(ref)).sessions).toEqual([])
     expect(new CodexHostSessionStore(directory).list(MACHINE, ref.path)).toEqual([])
     // Notes do not depend on the index: they survive for Threads it does not hold.
     store.annotate('elsewhere', { annotation: 'kept' })
@@ -134,7 +133,6 @@ describe('CodexHostSessionService', () => {
     expect(notes).toContain('kept')
     expect(notes).not.toContain(session.id)
     expect(client.chat).not.toHaveBeenCalled()
-    expect(client.call).not.toHaveBeenCalled()
   })
 
   it('refuses to start an AI until chat is enabled for the machine', async () => {
@@ -142,7 +140,7 @@ describe('CodexHostSessionService', () => {
       '还没有开启对话',
     )
     expect(client.chat).not.toHaveBeenCalled()
-    expect(service.listWorkspace(ref).chatEnabled).toBe(false)
+    expect((await service.listWorkspace(ref)).chatEnabled).toBe(false)
   })
 
   it('sends images as data-URL input and refuses them for runtimes not known to take images', async () => {
@@ -168,6 +166,7 @@ describe('CodexHostSessionService', () => {
       }),
     )
     expect(session.title).toBe('图片')
+    client.snapshot.mockResolvedValue({ cursor: { epoch: 'e1', sequence: 4 } })
     await service.sendMessage({ sessionId: 'th1', text: '看图', images: [image] })
     expect(client.chat).toHaveBeenLastCalledWith(
       'turn/start',
@@ -233,7 +232,7 @@ describe('CodexHostSessionService', () => {
       expect.objectContaining({ threadId: 'th1', input: [{ type: 'text', text: '写一个文件' }] }),
     )
     expect(session).toMatchObject({ id: 'th1', title: '写一个文件', harness: 'codex' })
-    expect(service.listWorkspace(ref).sessions.map((item) => item.id)).toEqual(['th1'])
+    expect((await service.listWorkspace(ref)).sessions.map((item) => item.id)).toEqual(['th1'])
     expect(service.studioScopeThread(ref)).toBe('th1')
     expect(statSync(join(directory, 'codexhost', 'sessions.json')).mode & 0o777).toBe(0o600)
   })
@@ -490,7 +489,7 @@ describe('CodexHostSessionService', () => {
       service.watch([MACHINE])
       await vi.advanceTimersByTimeAsync(16000)
       expect(events.map((e) => e.link)).toContain('reconnecting')
-      expect(service.listWorkspace(ref).link).toBe('offline')
+      expect((await service.listWorkspace(ref)).link).toBe('offline')
       client.openEvents.mockResolvedValueOnce(
         new ReadableStream({
           start(c) {
@@ -513,7 +512,9 @@ describe('CodexHostSessionService', () => {
   it('resumes a watched machine after replacing rejected credentials', async () => {
     client.openEvents.mockRejectedValueOnce(new CodexHostError('auth', '令牌失效'))
     service.watch([MACHINE])
-    await vi.waitFor(() => expect(service.listWorkspace(ref).link).toBe('auth-failed'))
+    await vi.waitFor(async () =>
+      expect((await service.listWorkspace(ref)).link).toBe('auth-failed'),
+    )
     client.openEvents.mockResolvedValueOnce(
       new ReadableStream({
         start(c) {
@@ -526,7 +527,7 @@ describe('CodexHostSessionService', () => {
       }),
     )
     service.credentialsChanged(MACHINE)
-    await vi.waitFor(() => expect(service.listWorkspace(ref).link).toBe('online'))
+    await vi.waitFor(async () => expect((await service.listWorkspace(ref)).link).toBe('online'))
     expect(events.at(-1)?.sessionIds).toBe('all')
   })
 

@@ -44,6 +44,8 @@ import type { WebSearchService } from '../web-search/web-search-service'
 import type { ComputeSlotService } from '../compute-slots/compute-slot-service'
 import type { TechDailyService } from '../techdaily/techdaily-service'
 import type { DietService } from '../diet/diet-service'
+import type { DiaryDietExtractor } from '../diet/diary-diet-extractor'
+import type { FoodPurchaseService } from '../diet/food-purchase-service'
 import type { TerminalAuditStore } from '../terminal/terminal-audit-store'
 import type { TerminalConfirmationService } from '../terminal/terminal-confirmation-service'
 import type { TerminalSessionRegistry } from '../terminal/terminal-session-registry'
@@ -72,6 +74,7 @@ import type { MediaAssetService } from '../media-production/media-asset-service'
 import type { VideoGenerationService } from '../media-production/video-generation-service'
 import type { MediaRenderService } from '../media-production/media-render-service'
 import type { PersonalizationService } from '../personalization/personalization-service'
+import type { CclinkAgentHostService } from '../agent-host/cclink-agent-host-service'
 import type { WorkbenchTabModel } from '../workbench/workbench-tab-model'
 import type { WorkbenchWindowService } from '../workbench/workbench-window-service'
 import type { BrowserBookmarkModel } from '../workbench/browser-bookmark-model'
@@ -108,6 +111,7 @@ export interface CclinkStudioRuntimeState {
   scrcpyBridge: ScrcpyBridge | null
   settingsService: SettingsService | null
   personalizationService: PersonalizationService | null
+  cclinkAgentHostService: CclinkAgentHostService | null
   credentialService: CredentialService | null
   workspaceStateService: WorkspaceStateService | null
   workbenchTabModel: WorkbenchTabModel | null
@@ -141,6 +145,8 @@ export interface CclinkStudioRuntimeState {
   computeSlotService: ComputeSlotService | null
   techDailyService: TechDailyService | null
   dietService: DietService | null
+  foodPurchaseService: FoodPurchaseService | null
+  diaryDietExtractor: DiaryDietExtractor | null
   terminalAuditStore: TerminalAuditStore | null
   terminalConfirmationService: TerminalConfirmationService | null
   terminalSessionRegistry: TerminalSessionRegistry | null
@@ -210,6 +216,7 @@ export function createRuntimeState(isDev: boolean): CclinkStudioRuntimeState {
     scrcpyBridge: null,
     settingsService: null,
     personalizationService: null,
+    cclinkAgentHostService: null,
     credentialService: null,
     workspaceStateService: null,
     workbenchTabModel: null,
@@ -241,6 +248,8 @@ export function createRuntimeState(isDev: boolean): CclinkStudioRuntimeState {
     computeSlotService: null,
     techDailyService: null,
     dietService: null,
+    foodPurchaseService: null,
+    diaryDietExtractor: null,
     terminalAuditStore: null,
     terminalConfirmationService: null,
     terminalSessionRegistry: null,

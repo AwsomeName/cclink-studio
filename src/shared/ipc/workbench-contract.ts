@@ -1,3 +1,4 @@
+import { memoryRequest } from '../workspace-memory'
 import { saveBriefSchema } from '../workspace-brief'
 import { createWorkspaceSchema, saveWorkspaceSettingsSchema } from '../workspace-settings'
 import { diaryDocumentInputSchema } from '../personal-diary-source'
@@ -286,6 +287,9 @@ const diaryImportPreviewSchema = z
   .strict()
 
 export const workspaceStateIpcContracts = {
+  memory: bindIpcParser(workspaceStateIpc.memory, (args) =>
+    ipcArgs(absolutePathSchema.parse(args[0]), memoryRequest.parse(args[1])),
+  ),
   generateBrief: bindIpcParser(workspaceStateIpc.generateBrief, (args) =>
     ipcArgs(absolutePathSchema.parse(args[0]), z.string().uuid().parse(args[1])),
   ),

@@ -27,12 +27,13 @@ import type { CodexHostConnections } from './codexhost-remote-provider'
 import { parseCodexHostOrigin } from './codexhost-origin'
 import { projectSnapshot } from './codexhost-session-projection'
 import type { CodexHostSessionStore } from './codexhost-session-store'
+import { CodexHostThreadDirectory, type CodexHostThreadList } from './codexhost-thread-directory'
 
 /**
- * Conversations of CodexHost remote workspaces (ADR 0045 §3, §6, §7).
+ * Conversations of CodexHost remote workspaces (ADR 0045 §3, §6, §7; ADR 0058).
  *
- * CodexHost is the source of truth; this service keeps the index of sessions Studio created,
- * gates every method that makes an AI run behind the per-machine chat switch, and watches the
+ * CodexHost is the source of truth: the list is that computer's own Threads of the project,
+ * whichever client created them. This service marks the ones Studio created, gates every method that makes an AI run behind the per-machine chat switch, and watches the
  * Host's change notifications so the renderer re-reads what changed (Web edits included).
  * Tokens stay here. Quitting Studio never interrupts a remote turn.
  */
@@ -43,10 +44,18 @@ const STREAM_IDLE_MS = 90_000
 const OFFLINE_AFTER_MS = 15_000
 const MAX_BACKOFF_MS = 10_000
 const MAX_MESSAGE_CHARS = 100_000
+/** A session Studio just created may take this long to show up in the Host's list. */
+const LISTING_GRACE_MS = 120_000
+/** An unfinished turn this fresh is taken for one running in another client, not a dead one. */
+const ELSEWHERE_MS = 30 * 60_000
+/** Codex modes that stay inside a sandbox; any other may act without asking. */
+const CONFINED_MODES = new Set([':read-only', ':workspace'])
 
 export interface CodexHostSessionServiceOptions {
   connections: CodexHostConnections
   store: CodexHostSessionStore
+  /** Where the last known remote lists are kept for offline use; omitted: memory only. */
+  userDataPath?: string
   emit: (event: CodexHostSessionChangedEvent) => void
   createClient?: (connection: CodexHostConnection) => CodexHostClient
   networkOnline?: () => boolean
@@ -73,11 +82,26 @@ interface SessionRuntime {
   activeTurn?: { id: string; epoch: string }
   reasons: Map<string, CodexHostInterruptReason>
   stopping: Set<string>
+  /** A turn another client is probably running: looked at again on every poll. */
+  elsewhere?: string
+  /** The user accepted that this session's AI may act without asking (this run of Studio). */
+  unattendedAccepted?: boolean
 }
 
 export class CodexHostSessionError extends Error {
   constructor(
-    readonly code: 'CHAT_DISABLED' | 'NOT_FOUND' | 'OFFLINE' | 'STALE' | 'FAILED',
+    readonly code:
+      | 'CHAT_DISABLED'
+      | 'NOT_FOUND'
+      | 'OFFLINE'
+      | 'STALE'
+      | 'FAILED'
+      /** A turn is running: CodexHost would merge the message into it. */
+      | 'BUSY'
+      /** Another program on that computer holds the Thread open for writing. */
+      | 'BUSY_ELSEWHERE'
+      /** The session's permission lets the AI act without asking; the user has to accept. */
+      | 'UNATTENDED',
     message: string,
   ) {
     super(message)
@@ -87,6 +111,7 @@ export class CodexHostSessionError extends Error {
 export class CodexHostSessionService {
   private readonly links = new Map<string, MachineLink>()
   private readonly runtimes = new Map<string, SessionRuntime>()
+  private readonly directory: CodexHostThreadDirectory
   private readonly createClient: (connection: CodexHostConnection) => CodexHostClient
   private readonly now: () => number
   private disposed = false
@@ -96,6 +121,28 @@ export class CodexHostSessionService {
       options.createClient ??
       ((connection) => new CodexHostClient({ origin: connection.origin, token: connection.token }))
     this.now = options.now ?? Date.now
+    this.directory = new CodexHostThreadDirectory({
+      userDataPath: options.userDataPath,
+      now: this.now,
+      client: (machineId) => this.createClient(this.connection(machineId)),
+      reachable: (machineId) =>
+        !['offline', 'auth-failed'].includes(this.links.get(machineId)?.state ?? 'idle'),
+      changed: (machineId, sessionIds) =>
+        options.emit({
+          machineId,
+          link: this.links.get(machineId)?.state ?? 'idle',
+          sessionIds,
+        }),
+      alsoPoll: (machineId) =>
+        [...this.runtimes]
+          .filter(([id, runtime]) => runtime.elsewhere && this.machineOf(id) === machineId)
+          .map(([id]) => id),
+      describeError: (error) => {
+        if (error instanceof CodexHostError && error.code === 'incompatible')
+          return '对端 CodexHost 版本过旧，只能显示本机 Studio 创建的会话'
+        return error instanceof Error ? error.message : '无法读取远端会话列表'
+      },
+    })
   }
 
   /** Most recently active Studio session of a workspace: the first file-scope choice (§4). */
@@ -103,8 +150,14 @@ export class CodexHostSessionService {
     return this.options.store.list(ref.endpointId, ref.path)[0]?.id
   }
 
-  listWorkspace(ref: RemoteWorkspaceRef): CodexHostWorkspaceSessions {
+  async listWorkspace(
+    ref: RemoteWorkspaceRef,
+    options: { more?: boolean } = {},
+  ): Promise<CodexHostWorkspaceSessions> {
     const connection = this.connection(ref.endpointId)
+    const list = options.more
+      ? await this.remote(connection, () => this.directory.more(connection.id, ref.path))
+      : await this.directory.list(connection.id, ref.path)
     return {
       machineName: connection.name,
       ...(parseCodexHostOrigin(connection.origin).kind === 'loopback'
@@ -112,8 +165,53 @@ export class CodexHostSessionService {
         : { remoteHost: new URL(connection.origin).host }),
       chatEnabled: this.options.store.isChatEnabled(connection.id),
       link: this.links.get(connection.id)?.state ?? 'idle',
-      sessions: this.options.store.list(connection.id, ref.path),
+      sessions: this.mergeSessions(connection.id, ref.path, list),
+      hasMore: list.hasMore,
+      cached: list.cached,
+      ...(list.error ? { listError: list.error } : {}),
     }
+  }
+
+  /**
+   * That computer decides which sessions exist. Studio's own index only bridges the moment
+   * before a new session is listed, and the time the list cannot be read at all.
+   */
+  private mergeSessions(
+    machineId: string,
+    path: string,
+    list: CodexHostThreadList,
+  ): CodexHostSessionSummary[] {
+    const { store } = this.options
+    const listed = new Set(list.sessions.map((session) => session.id))
+    const own = store
+      .list(machineId, path)
+      .filter(
+        (session) =>
+          !listed.has(session.id) &&
+          (list.cached || this.now() - session.updatedAt < LISTING_GRACE_MS),
+      )
+    return [
+      ...list.sessions
+        .filter((session) => !store.isHidden(session.id))
+        .map((session) => this.describe(session)),
+      ...own.map((session): CodexHostSessionSummary => ({ ...session, origin: 'studio' })),
+    ].sort((a, b) => b.updatedAt - a.updatedAt)
+  }
+
+  /** A listed Thread with what only Studio knows: its own notes, and that it created it. */
+  private describe(remote: CodexHostSessionSummary): CodexHostSessionSummary {
+    const own = this.options.store.get(remote.id)
+    return this.options.store.withNotes({
+      ...remote,
+      ...(own ? { origin: 'studio' } : {}),
+      ...(own && remote.harness === 'external'
+        ? { harness: own.harness, harnessName: own.harnessName }
+        : {}),
+    })
+  }
+
+  private machineOf(id: string): string | null {
+    return this.directory.machineOf(id) ?? this.options.store.machineOf(id)
   }
 
   linkDiagnostics(machineId: string) {
@@ -211,7 +309,9 @@ export class CodexHostSessionService {
    * Keeps one notification stream per machine that has an open CodexHost workspace and closes
    * the others (§7).
    */
-  watch(machineIds: string[]): void {
+  watch(machineIds: string[], refs?: RemoteWorkspaceRef[]): void {
+    if (refs)
+      this.directory.keepOpen(refs.map((ref) => ({ machineId: ref.endpointId, path: ref.path })))
     const wanted = new Set(machineIds.filter((id) => this.options.connections.get(id)))
     for (const [id, link] of this.links) {
       if (!wanted.has(id)) this.stopLink(id, link)
@@ -267,11 +367,14 @@ export class CodexHostSessionService {
     sessionId: string
     text: string
     images?: TransientImageAttachment[]
+    allowUnattended?: boolean
   }): Promise<void> {
     const session = this.session(input.sessionId)
     const { connection, client } = this.chatClient(session.machineId)
     const images = imageInputs(input.images, session.harness)
     const message = messageText(input.text, images.length > 0)
+    if (input.allowUnattended) this.runtime(session.id).unattendedAccepted = true
+    await this.requireFree(connection, client, session)
     try {
       await this.startTurn(connection, client, session.id, message, images)
     } catch (error) {
@@ -292,6 +395,99 @@ export class CodexHostSessionService {
     this.options.store.touch(session.id)
   }
 
+  /**
+   * Continues the same Thread only when that is safe (ADR 0058 §3). `snapshot` makes the Host
+   * open the Thread for writing, which Codex allows one program at a time.
+   */
+  private async requireFree(
+    connection: CodexHostConnection,
+    client: CodexHostClient,
+    session: CodexHostSessionSummary,
+  ): Promise<void> {
+    const snapshot = await this.remote(connection, () => client.snapshot(session.id))
+    const thread = record(snapshot['thread'])
+    await this.requireOwnCwd(session, thread)
+    if (heldElsewhere(text(thread['nativeSendError']))) throw busyElsewhere()
+    if (text(snapshot['activeTurnId']))
+      throw new CodexHostSessionError('BUSY', '这个会话正在执行，请等它结束后再发送')
+    const mode = text(record(snapshot['configuration'])['effectivePermissionModeId'])
+    const own = this.options.store.get(session.id) !== null
+    const confined =
+      session.harness === 'codex'
+        ? // Studio never starts sessions with wider permissions, so a silent Host is fine there.
+          mode === undefined
+          ? own
+          : CONFINED_MODES.has(mode)
+        : own || (mode !== undefined && !/bypass|danger|full|yolo|never|auto/i.test(mode))
+    if (!confined && !this.runtime(session.id).unattendedAccepted)
+      throw new CodexHostSessionError(
+        'UNATTENDED',
+        mode === undefined
+          ? 'CodexHost 没有说明这个会话的权限。如果它在那台电脑上被设为完全访问，AI 会不经你确认就修改文件或执行命令'
+          : '这个会话的权限不是“只读”或“工作区写入”，AI 可能不经你确认就修改文件或执行命令',
+      )
+  }
+
+  /** The renderer only names a session; what it works on is checked against that computer. */
+  private async requireOwnCwd(
+    session: CodexHostSessionSummary,
+    thread: Record<string, unknown>,
+  ): Promise<void> {
+    const cwd = text(thread['cwd'])
+    // Studio created the others itself, in this very folder.
+    if (!cwd || this.options.store.get(session.id)) return
+    if (!(await this.directory.ownsCwd(session.machineId, session.workspacePath, cwd)))
+      throw new CodexHostSessionError('NOT_FOUND', '这个会话不属于当前项目')
+  }
+
+  /**
+   * Reading must not take a Thread away from Codex Desktop (ADR 0058 §3): one the Host has not
+   * loaded is read from its history; a loaded one from `snapshot`, which also has approvals.
+   */
+  private async readContent(
+    client: CodexHostClient,
+    session: CodexHostSessionSummary,
+    includeHistory: boolean,
+  ): Promise<{ snapshot: Record<string, unknown>; elsewhere?: string }> {
+    let thread: Record<string, unknown> = {}
+    try {
+      thread = record(
+        record(await client.call('thread/read', { threadId: session.id, includeTurns: false }))[
+          'thread'
+        ],
+      )
+    } catch (error) {
+      if (!(error instanceof CodexHostError) || error.code !== 'incompatible') throw error
+    }
+    await this.requireOwnCwd(session, thread)
+    if (record(thread['status'])['type'] !== 'notLoaded')
+      return { snapshot: await client.snapshot(session.id) }
+    const page = record(
+      await client.call('thread/turns/list', {
+        threadId: session.id,
+        limit: includeHistory ? 5 : 1,
+        sortDirection: 'desc',
+        itemsView: 'full',
+      }),
+    )
+    const last = record(Array.isArray(page['data']) ? page['data'][0] : undefined)
+    const lastId = text(last['id'])
+    const updatedAt = Number(thread['updatedAt']) * 1000
+    const elsewhere =
+      last['status'] === 'interrupted' &&
+      last['completedAt'] == null &&
+      this.now() - updatedAt < ELSEWHERE_MS
+        ? lastId
+        : undefined
+    return {
+      snapshot: {
+        cursor: { epoch: this.links.get(session.machineId)?.cursor?.epoch },
+        turnsPage: page,
+      },
+      ...(elsewhere ? { elsewhere } : {}),
+    }
+  }
+
   async readSession(sessionId: string, includeHistory = true): Promise<CodexHostSessionView> {
     const session = this.session(sessionId)
     const connection = this.connection(session.machineId)
@@ -300,8 +496,9 @@ export class CodexHostSessionService {
     if (link === 'auth-failed')
       throw new CodexHostSessionError('FAILED', '令牌失效，请更新登录链接')
     let snapshot: Record<string, unknown>
+    let elsewhere: string | undefined
     try {
-      snapshot = await client.snapshot(session.id)
+      ;({ snapshot, elsewhere } = await this.readContent(client, session, includeHistory))
       const page = record(snapshot['turnsPage'])
       const cursor = text(page['nextCursor'])
       if (includeHistory && cursor) {
@@ -346,6 +543,8 @@ export class CodexHostSessionService {
       }
       runtime.activeTurn = undefined
     }
+    // A turn Studio knows was stopped here, or cut off by a Host restart, runs nowhere.
+    runtime.elsewhere = elsewhere && !runtime.reasons.has(elsewhere) ? elsewhere : undefined
     const projected = projectSnapshot(snapshot, runtime)
     for (const turn of projected.turns) {
       if (!['running', 'waiting-question', 'waiting-approval', 'stopping'].includes(turn.state)) {
@@ -426,16 +625,22 @@ export class CodexHostSessionService {
     const view = await this.readSession(sessionId, false)
     if (!view.removed) throw new CodexHostSessionError('STALE', '远端会话仍然存在')
     this.options.store.forget(sessionId)
+    this.directory.forget(sessionId)
     this.runtimes.delete(sessionId)
   }
 
   async interrupt(sessionId: string): Promise<void> {
     const session = this.session(sessionId)
     const { connection, client } = this.chatClient(session.machineId)
+    const runtime = this.runtime(session.id)
+    if (runtime.elsewhere)
+      throw new CodexHostSessionError(
+        'BUSY_ELSEWHERE',
+        '这一轮由那台电脑上的另一个程序执行，请到那一端停止',
+      )
     const snapshot = await this.remote(connection, () => client.snapshot(session.id))
     const turnId = text(snapshot['activeTurnId'])
     if (!turnId) return
-    const runtime = this.runtime(session.id)
     const restore = this.tentativeReason(runtime, turnId, 'stopped')
     runtime.stopping.add(turnId)
     try {
@@ -532,13 +737,14 @@ export class CodexHostSessionService {
     const link = this.links.get(machineId)
     if (link) this.stopLink(machineId, link)
     for (const id of this.runtimes.keys())
-      if (this.options.store.machineOf(id) === machineId) this.runtimes.delete(id)
-    this.options.store.forgetMachine(machineId)
+      if (this.machineOf(id) === machineId) this.runtimes.delete(id)
+    this.options.store.forgetMachine(machineId, this.directory.forgetMachine(machineId))
   }
 
   dispose(): void {
     this.disposed = true
     for (const [id, link] of this.links) this.stopLink(id, link)
+    this.directory.dispose()
   }
 
   private async startTurn(
@@ -599,6 +805,7 @@ export class CodexHostSessionService {
       if (['unreachable', 'timeout', 'not-ready'].includes(error.code)) {
         return new CodexHostSessionError('OFFLINE', 'CodexHost 当前离线，无法完成操作')
       }
+      if (heldElsewhere(error.message)) return busyElsewhere()
       if (/CH is disconnected/i.test(error.message)) {
         return new CodexHostSessionError('OFFLINE', 'CodexHost 正在重连，请稍后再试')
       }
@@ -614,7 +821,8 @@ export class CodexHostSessionService {
   }
 
   private session(id: string): CodexHostSessionSummary {
-    const session = this.options.store.get(id)
+    const remote = this.directory.get(id)
+    const session = remote ? this.describe(remote) : this.options.store.get(id)
     if (!session) throw new CodexHostSessionError('NOT_FOUND', '找不到这个会话')
     return session
   }
@@ -675,6 +883,7 @@ export class CodexHostSessionService {
     clearTimeout(link.offlineTimer)
     if (link.timer) clearTimeout(link.timer)
     this.links.delete(machineId)
+    this.directory.pause(machineId)
   }
 
   private async runLink(machineId: string, link: MachineLink): Promise<void> {
@@ -786,8 +995,7 @@ export class CodexHostSessionService {
     if (event['type'] === 'hello') {
       if (link.state !== 'online' || event['reset'] === true) {
         for (const [id, runtime] of this.runtimes)
-          if (runtime.history && this.options.store.machineOf(id) === machineId)
-            runtime.history = undefined
+          if (runtime.history && this.machineOf(id) === machineId) runtime.history = undefined
       }
       onOnline()
       const reset = event['reset'] === true || (link.cursor && link.cursor.epoch !== epoch)
@@ -800,7 +1008,9 @@ export class CodexHostSessionService {
     if (event['type'] !== 'changed') return
     if (epoch && sequence !== undefined) link.cursor = { epoch, sequence }
     const threadId = text(event['threadId'])
-    if (threadId && this.options.store.machineOf(threadId) === machineId) {
+    // Other clients' Threads may be new here, or may have moved in the list.
+    this.directory.noteEvent(machineId, text(event['method']))
+    if (threadId && this.machineOf(threadId) === machineId) {
       this.options.emit({ machineId, link: link.state, sessionIds: [threadId] })
     }
   }
@@ -813,6 +1023,8 @@ export class CodexHostSessionService {
   ): void {
     const changed = link.state !== state
     link.state = state
+    if (changed && state === 'online') this.directory.resume(machineId)
+    else if (changed) this.directory.pause(machineId)
     if (state !== 'reconnecting') clearTimeout(link.offlineTimer)
     if (changed || sessionIds === 'all' || sessionIds.length) {
       this.options.emit({ machineId, link: state, sessionIds })
@@ -864,6 +1076,17 @@ export function harnessRoute(route: { harnessId: string; permissionModeId?: stri
   return `codexhost/plugin-v1@${Buffer.from(JSON.stringify(route), 'utf8').toString('hex')}`
 }
 
+/** Codex lets one program write to a Thread at a time; the Host reports who lost. */
+function heldElsewhere(message: string | undefined): boolean {
+  return /\b(?:active|live local) writer\b/i.test(message ?? '')
+}
+
+const busyElsewhere = () =>
+  new CodexHostSessionError(
+    'BUSY_ELSEWHERE',
+    '这个会话正在那台电脑的另一个程序（如 Codex Desktop）里打开。请在那一端切换到别的会话或退出，约 1 分钟后再发送',
+  )
+
 /**
  * The Host no longer has this Thread (deleted on the CodexHost side). Only a Host answer about
  * the Thread itself counts; offline, auth and other errors keep the session.
@@ -872,7 +1095,7 @@ function threadGone(error: unknown): boolean {
   return (
     error instanceof CodexHostError &&
     error.code === 'remote-error' &&
-    /\b(?:thread|rollout|conversation)\b[^\n]{0,80}\bnot found\b|\bunknown thread\b|\bno rollout\b|\bthread[^\n]{0,40}\bdoes not exist\b/i.test(
+    /\b(?:thread|rollout|conversation)\b[^\n]{0,80}\bnot found\b|\bunknown thread\b|\bno rollout\b|\bthread[^\n]{0,40}\bdoes not exist\b|\bthread not loaded\b/i.test(
       error.message,
     )
   )

@@ -4,7 +4,12 @@
 > 下载／图片预览自 v0.2.65，Office 等扩展预览自 v0.2.66，统一会话面板自 v0.2.67，新配对流程与发送图片自 v0.2.73。
 >
 > **已实现的操作：** 配对连接本机或另一台电脑的 CodexHost，打开那里的项目，浏览、搜索、预览和下载文件，
-> 新建会话、发消息和图片、停止、审批、回答提问，断线后恢复，并在底栏查看额度。
+> 新建会话、发消息和图片、停止、审批、回答提问，断线后恢复，并在底栏查看额度。会话列表显示远端当前项目的
+> 全部用户会话（Codex Desktop、CodexHost Web、手机等创建的都在内），可以查看历史并在同一个 Thread 里继续
+> （ADR 0058，2026-12-15 实现，尚未发布）。
+>
+> **接续的限制：** Codex 的每个会话同一时间只允许一端写入。会话正在另一端的独立 Codex Desktop 里打开时，
+> Studio 只能查看，发送会提示先到那一端切走；Studio 发送后约 10 分钟内，那一端的独立 Desktop 也只能查看。
 >
 > **还不能做：** 在 Studio 里直接修改远程文件、打开远程 Terminal、让 Bot 使用 CodexHost 算力位（ADR 0043 §4）。
 >
@@ -13,6 +18,7 @@
 > [P4 实现记录](../design/codexhost-conversation-2026-12-06/p4-implementation.md)。
 >
 > 现行决策与实现：[ADR 0045](../decisions/0045-codexhost-remote-workspace.md)、
+> [ADR 0058](../decisions/0058-codexhost-remote-threads-as-session-list.md)、
 > [远程项目完整方案](../design/codexhost-conversation-2026-12-06/remote-project-full.md)。
 >
 > **下文是 2026-12 初的接入设计，保留作协议和取舍依据，不代表当前界面。** 其中“v1 只支持本机”“入口在 Agent

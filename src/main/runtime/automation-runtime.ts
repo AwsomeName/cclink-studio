@@ -11,6 +11,7 @@ import { registerEditorIpc } from '../ipc/editor-ipc'
 import { MeshyToolModule } from '../mcp/modules/meshy'
 import { ImageGenerationToolModule } from '../mcp/modules/image-generation'
 import { WebSearchToolModule } from '../mcp/modules/web-search'
+import { FoodPurchaseToolModule } from '../mcp/modules/food-purchase'
 import { AgyToolModule } from '../mcp/modules/agy'
 import { AgyDelegationService } from '../agent/agy-delegation-service'
 import { HardwareToolModule } from '../mcp/modules/hardware'
@@ -185,6 +186,15 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
       console.log('[CCLink Studio] web-search MCP 工具模块已注册')
     } catch (error) {
       console.error('[CCLink Studio] web-search MCP 工具模块注册失败:', error)
+    }
+  }
+
+  if (runtime.foodPurchaseService) {
+    try {
+      runtime.toolHost.registerModule(new FoodPurchaseToolModule(runtime.foodPurchaseService))
+      console.log('[CCLink Studio] food-purchase MCP 工具模块已注册')
+    } catch (error) {
+      console.error('[CCLink Studio] food-purchase MCP 工具模块注册失败:', error)
     }
   }
 

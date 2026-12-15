@@ -10,7 +10,11 @@
 export const CODEXHOST_CHANNEL_VERSION = 1
 
 export const CODEXHOST_READ_METHODS = [
+  // Session list and content without loading the Thread on the Host (ADR 0058 §1, §3).
+  'thread/list',
+  'thread/read',
   'thread/turns/list',
+  'codexhost/thread/ownership/list',
   'codexhost/harness/plugins/list',
   'codexhost/harness/inspect',
   'codexhost/harness/accounts/sources',

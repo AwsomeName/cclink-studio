@@ -1,3 +1,4 @@
+import type { TransientImageAttachment } from '@shared/image-attachment'
 import { create } from 'zustand'
 import { clipCodexHostText } from '@shared/codexhost-session'
 import type {
@@ -12,8 +13,8 @@ import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import { useOpenProjectsStore } from '../../stores/open-projects-store'
 
 /**
- * Renderer view of CodexHost conversations (ADR 0045 §3). The main process owns the session
- * index and CodexHost owns the content; this store only caches what is on screen and re-reads it
+ * Renderer view of CodexHost conversations (ADR 0045 §3, ADR 0058). CodexHost owns the list and
+ * the content, the main process caches the list; this store only caches what is on screen and re-reads it
  * when the main process says something changed. It is not the agent store.
  */
 
@@ -27,6 +28,15 @@ export interface WorkspaceEntry {
 interface SyncNotice {
   messageIds: string[]
   closedApproval?: string
+}
+
+interface Outbox {
+  items: { id: string; content: string; pendingImages: TransientImageAttachment[] }[]
+  turnId?: string
+  epoch?: CodexHostSessionView['epoch']
+  previousTurn?: string
+  pauseReason?: string
+  dispatchId?: string
 }
 
 /** Last known state of one session, for list rows. In memory only; CodexHost owns the facts. */
@@ -47,12 +57,17 @@ interface CodexHostSessionState {
   refreshActivities(ref: RemoteWorkspaceRef, force?: boolean): Promise<void>
   updateSession(input: CodexHostSessionUpdate): Promise<void>
   removeSession(sessionId: string): Promise<void>
+  outboxes: Record<string, Outbox>
+  updateOutbox(id: string, change: (box: Outbox) => Outbox): void
+  advance(id: string, resume?: boolean): Promise<void>
   workspaces: Record<string, WorkspaceEntry>
   syncNotices: Record<string, SyncNotice>
   views: Record<string, CodexHostSessionView>
   viewErrors: Record<string, string>
   links: Record<string, CodexHostLinkState>
   loadWorkspace(ref: RemoteWorkspaceRef): Promise<void>
+  /** Older sessions of that computer, one page at a time. */
+  loadMore(ref: RemoteWorkspaceRef): Promise<void>
   select(ref: RemoteWorkspaceRef, sessionId: string | null): void
   trackLocalSend(sessionId: string, text: string): () => void
   forgetView(sessionId: string): void
@@ -74,6 +89,7 @@ const ACTIVITY_LIMIT = 50
 let activityReads = 0
 const activityLanded = new Map<string, number>()
 const activityRunning = new Set<string>()
+const activityPasses = new Map<string, object>()
 
 function activityOf(view: CodexHostSessionView): CodexHostSessionActivity {
   const last = view.turns.at(-1)
@@ -93,7 +109,9 @@ function activityOf(view: CodexHostSessionView): CodexHostSessionActivity {
 
 const isRunning = (state?: CodexHostTurnState) =>
   state !== undefined &&
-  ['running', 'waiting-question', 'waiting-approval', 'stopping'].includes(state)
+  ['running', 'running-elsewhere', 'waiting-question', 'waiting-approval', 'stopping'].includes(
+    state,
+  )
 
 /** Same three labels as local sessions; nothing is claimed while the computer is unreachable. */
 export function codexHostActivityBadge(
@@ -186,8 +204,12 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
   async refreshActivities(ref, force = false) {
     const key = workspaceRefKey(ref)!
     const sessions = get().workspaces[key]?.data?.sessions ?? []
+    const pass = {}
+    activityPasses.set(key, pass)
     // One at a time: a long list must not flood that computer.
     for (const { id } of sessions.filter((item) => !item.archivedAt).slice(0, ACTIVITY_LIMIT)) {
+      // A newer list is being read instead, or the computer is gone.
+      if (activityPasses.get(key) !== pass) return
       if (get().workspaces[key]?.selectedSessionId === id) continue
       if (force || !get().activities[id]) await get().refreshActivity(id)
     }
@@ -213,6 +235,81 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
       ),
     }))
   },
+  outboxes: {},
+  updateOutbox(id, change) {
+    set((state) => {
+      const box = change(state.outboxes[id] ?? { items: [] })
+      return {
+        outboxes: box.items.length ? { ...state.outboxes, [id]: box } : omit(state.outboxes, id),
+      }
+    })
+  },
+  async advance(id, resume = false) {
+    const state = get()
+    const box = state.outboxes[id]
+    if (!box || box.dispatchId || (box.pauseReason && !resume)) return
+    const view = state.views[id]
+    const pause = (pauseReason: string) => state.updateOutbox(id, (b) => ({ ...b, pauseReason }))
+    if (
+      !view ||
+      view.removed ||
+      state.viewErrors[id] ||
+      state.links[view.session.machineId] !== 'online' ||
+      !Object.values(state.workspaces).some(
+        (w) => w.data?.chatEnabled && w.data.sessions.some((s) => s.id === id),
+      )
+    )
+      return pause('请检查远程连接、会话和对话授权后继续')
+    const last = view.turns.at(-1)
+    const running =
+      view.activeTurnId ??
+      (last && ['running', 'waiting-question', 'waiting-approval', 'stopping'].includes(last.state)
+        ? last.id
+        : undefined)
+    const turnId = running ?? last?.id
+    // A successful send may be followed by a snapshot of the preceding turn.
+    if (!resume && box.previousTurn && box.previousTurn === turnId) return
+    if (!resume && (box.epoch !== view.epoch || (box.turnId && box.turnId !== turnId)))
+      return pause('远端会话已变化，请核对后继续')
+    if (running) {
+      if (last?.state === 'stopping') return pause('正在停止，队列已暂停')
+      if (resume || !box.turnId)
+        state.updateOutbox(id, (b) => ({
+          ...b,
+          turnId,
+          epoch: view.epoch,
+          previousTurn: undefined,
+          pauseReason: undefined,
+        }))
+      return
+    }
+    if (!resume && last?.state !== 'completed') return pause('上一轮未正常完成，请检查后继续')
+    const item = box.items[0]!
+    state.updateOutbox(id, (b) => ({ ...b, dispatchId: item.id, pauseReason: undefined }))
+    const cancel = state.trackLocalSend(id, item.content)
+    try {
+      const result = await sendToCodexHostSession(id, item.content, item.pendingImages, resume)
+      if (!result.success) throw new Error(result.error.message)
+    } catch (error) {
+      cancel()
+      state.updateOutbox(id, (b) =>
+        b.dispatchId === item.id
+          ? { ...b, dispatchId: undefined, pauseReason: String(error) + '，请核对后再继续' }
+          : b,
+      )
+      return
+    }
+    if (get().outboxes[id]?.dispatchId !== item.id) return
+    state.updateOutbox(id, (b) => ({
+      ...b,
+      items: b.items.slice(1),
+      dispatchId: undefined,
+      turnId: undefined,
+      previousTurn: turnId,
+      epoch: view.epoch,
+    }))
+    await get().loadSession(id)
+  },
   workspaces: {},
   syncNotices: {},
   views: {},
@@ -230,7 +327,10 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
             selectedSessionId:
               previous?.selectedSessionId !== undefined
                 ? previous.selectedSessionId
-                : (result.value.sessions.find((item) => !item.archivedAt)?.id ?? null),
+                : // Another client's session is opened by the user, not by default.
+                  (result.value.sessions.find(
+                    (item) => !item.archivedAt && item.origin === 'studio',
+                  )?.id ?? null),
           }
         : {
             ...previous,
@@ -250,6 +350,13 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     const selected = get().workspaces[key]?.selectedSessionId
     if (result.success) void get().refreshActivities(ref)
     if (selected) await get().loadSession(selected)
+  },
+  async loadMore(ref) {
+    const key = workspaceRefKey(ref)!
+    const result = await window.cclinkStudio.codexHostWorkspace.listSessions({ ref, more: true })
+    if (!result.success) throw new Error(result.error.message)
+    setWorkspaceData(key, result.value)
+    await get().refreshActivities(ref)
   },
   select(ref, sessionId) {
     const key = workspaceRefKey(ref)!
@@ -284,6 +391,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     readsStarted.set(sessionId, ticket)
     readsLanded.set(sessionId, ticket)
     set((state) => ({
+      outboxes: omit(state.outboxes, sessionId),
       views: omit(state.views, sessionId),
       viewErrors: omit(state.viewErrors, sessionId),
       syncNotices: omit(state.syncNotices, sessionId),
@@ -318,8 +426,39 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
           }
         : { viewErrors: { ...state.viewErrors, [sessionId]: result.error.message } },
     )
+    await get().advance(sessionId)
   },
 }))
+
+function setWorkspaceData(key: string, data: CodexHostWorkspaceSessions): void {
+  useCodexHostSessionStore.setState((state) => ({
+    workspaces: {
+      ...state.workspaces,
+      [key]: {
+        data,
+        selectedSessionId: state.workspaces[key]?.selectedSessionId ?? null,
+      },
+    },
+  }))
+}
+
+/**
+ * Sends into the same Thread. A session whose permission lets the AI act without asking needs
+ * the user's yes first; `ask` is off for automatic sends, which then report why they stopped.
+ */
+export async function sendToCodexHostSession(
+  sessionId: string,
+  text: string,
+  images: TransientImageAttachment[],
+  ask: boolean,
+) {
+  const input = { sessionId, text, ...(images.length ? { images } : {}) }
+  const api = window.cclinkStudio.codexHostWorkspace
+  const result = await api.sendMessage(input)
+  if (result.success || result.error.code !== 'UNATTENDED' || !ask) return result
+  if (!window.confirm(result.error.message + '。\n\n仍要在这个会话里继续？')) return result
+  return api.sendMessage({ ...input, allowUnattended: true })
+}
 
 function syncNotice(
   previous: CodexHostSessionView | undefined,
@@ -399,6 +538,11 @@ export function startCodexHostSessionSync(): void {
     useCodexHostSessionStore.setState((state) => ({
       links: { ...state.links, [event.machineId]: event.link },
     }))
+    if (event.link !== 'online')
+      for (const id of Object.keys(store.outboxes)) {
+        if (store.views[id]?.session.machineId === event.machineId)
+          store.updateOutbox(id, (b) => ({ ...b, pauseReason: '连接中断，请重新连接后继续' }))
+      }
     const shown = new Set(
       Object.values(store.workspaces)
         .map((entry) => entry.selectedSessionId)
@@ -429,23 +573,19 @@ export function startCodexHostSessionSync(): void {
       if (ref.endpointId === event.machineId && store.workspaces[key]) {
         void window.cclinkStudio.codexHostWorkspace.listSessions({ ref }).then((result) => {
           if (!result.success) return
-          useCodexHostSessionStore.setState((state) => ({
-            workspaces: {
-              ...state.workspaces,
-              [key]: { ...state.workspaces[key]!, data: result.value, error: undefined },
-            },
-          }))
-          if (event.sessionIds === 'all' && event.link === 'online')
-            void useCodexHostSessionStore.getState().refreshActivities(ref, true)
+          setWorkspaceData(key, result.value)
+          if (event.link === 'online')
+            void useCodexHostSessionStore
+              .getState()
+              .refreshActivities(ref, event.sessionIds === 'all')
         })
       }
     }
   })
   const syncWatch = (refs: RemoteWorkspaceRef[]): void => {
-    const machineIds = [
-      ...new Set(refs.filter((ref) => ref.transport === 'codexhost').map((ref) => ref.endpointId)),
-    ]
-    void window.cclinkStudio.codexHostWorkspace.watch({ machineIds })
+    const open = refs.filter((ref) => ref.transport === 'codexhost')
+    const machineIds = [...new Set(open.map((ref) => ref.endpointId))]
+    void window.cclinkStudio.codexHostWorkspace.watch({ machineIds, refs: open })
   }
   syncWatch(useOpenProjectsStore.getState().openRemoteWorkspaceRefs)
   useOpenProjectsStore.subscribe((state, previous) => {

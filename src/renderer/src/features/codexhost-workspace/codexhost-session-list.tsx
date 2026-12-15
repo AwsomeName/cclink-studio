@@ -1,5 +1,10 @@
 import { useState } from 'react'
-import { CODEXHOST_HARNESS_LABEL, type CodexHostSessionSummary } from '@shared/codexhost-session'
+import {
+  CODEXHOST_HARNESS_LABEL,
+  CODEXHOST_ORIGIN_LABEL,
+  type CodexHostSessionSummary,
+  type CodexHostWorkspaceSessions,
+} from '@shared/codexhost-session'
 import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import { IconSearch } from '../../components/common/Icons'
 import { useToastStore } from '../../components/common/Toast'
@@ -23,14 +28,20 @@ const harnessLabel = (session: CodexHostSessionSummary): string =>
     ? CODEXHOST_HARNESS_LABEL[session.harness]!
     : session.harness)
 
-/** Sessions Studio created in a CodexHost workspace (ADR 0045 §3), as list rows. */
+/** Which AI, and where the session was started if that was not in this Studio. */
+const sourceLabel = (session: CodexHostSessionSummary): string =>
+  session.origin && session.origin !== 'studio'
+    ? `${harnessLabel(session)} · 来自 ${CODEXHOST_ORIGIN_LABEL[session.origin]}`
+    : harnessLabel(session)
+
+/** Every user session of this project on that computer (ADR 0058), as list rows. */
 export function useCodexHostSessionRows(workspaceRef: RemoteWorkspaceRef) {
   const { entry, link } = useWorkspaceEntry(workspaceRef)
   const activities = useCodexHostSessionStore((state) => state.activities)
   const seenTurns = useCodexHostSessionStore((state) => state.seenTurns)
   const rows = (entry?.data?.sessions ?? []).map((session) => {
     const activity = activities[session.id]
-    const text = [session.title, session.annotation, activity?.preview, harnessLabel(session)]
+    const text = [session.title, session.annotation, activity?.preview, sourceLabel(session)]
       .join(' ')
       .toLowerCase()
     return {
@@ -71,8 +82,50 @@ export function useCodexHostSessionRows(workspaceRef: RemoteWorkspaceRef) {
     rows,
     loaded: Boolean(entry?.data),
     error: entry?.error,
+    notice: listNotice(entry?.data),
+    hasMore: entry?.data?.hasMore === true,
     machineName: entry?.data?.machineName ?? workspaceRef.endpointName ?? 'CodexHost',
   }
+}
+
+function listNotice(data: CodexHostWorkspaceSessions | undefined): string | undefined {
+  if (!data) return undefined
+  if (data.listError) return `会话列表未能更新：${data.listError}`
+  return data.cached && data.sessions.length ? '显示的是上次同步的会话列表' : undefined
+}
+
+/** Shown under a session list while that computer has older sessions. */
+export function LoadMoreSessions({
+  workspaceRef,
+}: {
+  workspaceRef: RemoteWorkspaceRef
+}): React.ReactElement {
+  const [busy, setBusy] = useState(false)
+  const load = async (): Promise<void> => {
+    setBusy(true)
+    try {
+      await useCodexHostSessionStore.getState().loadMore(workspaceRef)
+    } catch (error) {
+      useToastStore
+        .getState()
+        .show(
+          '加载更早的会话失败：' + (error instanceof Error ? error.message : String(error)),
+          'error',
+        )
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <button
+      type="button"
+      className="codexhost-load-more"
+      disabled={busy}
+      onClick={() => void load()}
+    >
+      {busy ? '正在加载…' : '加载更早的会话'}
+    </button>
+  )
 }
 
 /** The right-hand「项目会话列表」of a CodexHost workspace: same rows and tools as a local project. */
@@ -83,11 +136,12 @@ export function CodexHostSessionsList({
   workspaceRef: RemoteWorkspaceRef
   archivedOnly?: boolean
 }): React.ReactElement {
-  const { rows, loaded, error, machineName } = useCodexHostSessionRows(workspaceRef)
+  const { rows, loaded, error, notice, hasMore, machineName } =
+    useCodexHostSessionRows(workspaceRef)
   const [query, setQuery] = useState('')
   const visible = rows
     .filter((row) => Boolean(row.session.archivedAt) === archivedOnly && row.matches(query))
-    .sort((a, b) => b.session.createdAt - a.session.createdAt)
+    .sort((a, b) => b.session.updatedAt - a.session.updatedAt)
   return (
     <div className="sidebar-section">
       <label className="session-sidebar-search" title="搜索项目会话标题、标注或摘要">
@@ -101,6 +155,11 @@ export function CodexHostSessionsList({
       {error && (
         <div role="alert" className="project-panel-empty">
           {error}
+        </div>
+      )}
+      {notice && !error && (
+        <div role="status" className="project-panel-empty">
+          {notice}
         </div>
       )}
       {visible.map(({ session, activity, badge, active, actions, open }) => {
@@ -138,7 +197,7 @@ export function CodexHostSessionsList({
               active={active}
               muted={archivedOnly}
               time={formatRelativeSessionTime(session.updatedAt)}
-              preview={[badge, harnessLabel(session), session.annotation || activity?.preview]
+              preview={[badge, sourceLabel(session), session.annotation || activity?.preview]
                 .filter(Boolean)
                 .join(' · ')}
               compactStatus={status.label}
@@ -159,6 +218,7 @@ export function CodexHostSessionsList({
                 : '当前工作空间暂无会话'}
         </div>
       )}
+      {hasMore && !archivedOnly && <LoadMoreSessions workspaceRef={workspaceRef} />}
     </div>
   )
 }

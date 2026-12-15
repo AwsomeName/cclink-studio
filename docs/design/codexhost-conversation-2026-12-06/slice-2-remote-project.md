@@ -128,7 +128,7 @@ CodexHost 远程项目在 Studio 里是一个复用远程工作空间机制的�
 
 #### 6. 项目内对话
 
-- **右侧会话列表显示范围**：第一版**仅显示 Studio 自己在该项目下创建的 Thread**（由主进程按 `endpointId + path` 持久化映射表 **（推测）**）。原因：`thread/list` 会带出本机 Codex Desktop 全部历史会话，数量庞大且来源混杂，首版直接展示极易误触正在 Desktop/手机进行的对话。列表底部展示一行说明：「仅显示本 Studio 创建的会话」。文件树后台借用的历史 `threadId` 绝不出现在此列表。
+- **右侧会话列表显示范围**（已由 [ADR 0058](../../decisions/0058-codexhost-remote-threads-as-session-list.md) 取代，现为远端当前项目的全部用户会话）：第一版**仅显示 Studio 自己在该项目下创建的 Thread**（由主进程按 `endpointId + path` 持久化映射表 **（推测）**）。原因：`thread/list` 会带出本机 Codex Desktop 全部历史会话，数量庞大且来源混杂，首版直接展示极易误触正在 Desktop/手机进行的对话。列表底部展示一行说明：「仅显示本 Studio 创建的会话」。文件树后台借用的历史 `threadId` 绝不出现在此列表。
 - **新建会话与延迟创建**：点击「+ 新建会话」进入本地草稿态，**用户发出第一条消息时才调用 `thread/start{cwd}` + `turn/start`**，防止误点新建污染远端会话列表。机器与目录由当前项目自动锁定并只读展示，用户只需在输入框上方选择 AI：
   - `Codex（默认）`：不传 `model`，沿用原生 Codex 默认只读沙箱（读命令直跑、写命令审批）。
   - `agy`：通过 `thread/start{model: route({harnessId, permissionModeId})}` 路由，锁定安全权限模式、默认模型、不自动批准。

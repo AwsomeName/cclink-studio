@@ -2,6 +2,7 @@
 
 - 状态：accepted（2026-12-07 用户确认）。P1–P4 已实现（对话自 v0.2.63，文件搜索、下载和图片预览自 v0.2.65，Office 预览自 v0.2.66）；一台电脑上的真机验收已通过，跨两台电脑、Claude Code 和提问卡片等未验项见 [P4 实现记录](../design/codexhost-conversation-2026-12-06/p4-implementation.md)。
 - 日期：2026-12-07
+- 部分修订：会话列表、借用作用域的核对方法、方法放行和同步已由 [ADR 0058](./0058-codexhost-remote-threads-as-session-list.md) 修订（2026-12-15）。下文相应处保留原文并标注。
 - 依据：
   - [CodexHost 远程项目完整方案](../design/codexhost-conversation-2026-12-06/remote-project-full.md)
   - [本机实测 1–18 与符号链接补测](../research/codexhost-local-test-2026-12-06.md)
@@ -61,14 +62,14 @@ CodexHost 和 CCLink 的差别在协议上，不能用 CCLink 的路径去套：
 | 会话内容、轮次、审批                      | CodexHost 本身（事实源）；Studio 只做投影，断线后重新拉取  |
 
 - CodexHost 会话**不进** agent store，也**不是**新的 `AgentRuntimeBinding`。右侧「会话」面板通过一个只读投影接口显示它们，复用 `AgentPanelView` 的展示组件，但不复用本地 Agent 的状态。
-- 持久化只保存会话索引：threadId、所属工作空间、标题、AI、最后已知状态。消息正文不落盘，重新打开时从 CodexHost 拉取。
+- （已由 0058 修订：列表来自远端 `thread/list`，本地索引只作来源标记和缓存。）持久化只保存会话索引：threadId、所属工作空间、标题、AI、最后已知状态。消息正文不落盘，重新打开时从 CodexHost 拉取。
 
 ### 4. 文件作用域
 
 主进程按以下顺序为每个工作空间取一个 scope threadId，取得后只在主进程内使用，不交给渲染层：
 
 1. 这个工作空间里 Studio 建的会话，取最近活跃的一个；
-2. manifest 里该项目的历史 Thread，从新到旧最多试 3 个，要求 `snapshot` 的 `thread.cwd` 与规范化路径完全相等；
+2. manifest 里该项目的历史 Thread，从新到旧最多试 3 个，要求 `thread/read` 的 `thread.cwd`（0058 修订，原为 `snapshot`，会占住写入权）与规范化路径完全相等；
 3. 都没有时，调用 `thread/start{cwd}` 建一个临时钥匙：不传 model，也不调用 `turn/start`。
    - 实测：临时钥匙不出现在 `thread/list` 里，也不在磁盘上留下记录。
    - 临时钥匙不显示在会话列表里，不能拿来发消息。用户发第一句话时照常新建会话，之后改用这个会话作为 scope。
@@ -120,7 +121,7 @@ CodexHost 协议允许读取根目录以外的文件。实测：传 `../outside/
 - 自动批准。
 - Bot 使用 CodexHost 算力位。
 - 在打开目录时调用 `project/create`。
-- 列出 Codex Desktop 的全部历史会话。
+- ~~列出 Codex Desktop 的全部历史会话。~~（已由 0058 撤销：列出当前项目的全部用户会话。）
 - 使用 CodexHost Web 的内部草稿接口。
 
 ## 考虑过的替代方案

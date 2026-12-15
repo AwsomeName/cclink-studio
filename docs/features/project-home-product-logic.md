@@ -1,6 +1,6 @@
 # CCLink Studio「项目首页」产品逻辑
 
-> 状态：**已实现并发布（v0.2.78）**；首页内容保存在项目内 `.cclink-studio/workspace-brief.json`。另有一份未实现的后续提案[项目首页重设计](./project-home-redesign.md)（改用 `home.md`），两者取舍待用户决定，当前以本文和代码为准。
+> 当前本地首页见[项目记忆](./workspace-memory.md)。本文保留原项目说明的存储、编辑和远程只读兼容规则。
 > 适用范围：普通工作空间（本地 `general` 通用、本地 `electronics` 电子开发、远程 `cclink` / `codexhost` 工作空间）。`diary`（我的空间 / 日记）与 `company`（我的公司）继续使用各自既有专属首页，不在本文变更范围。
 
 ---

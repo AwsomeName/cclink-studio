@@ -1,0 +1,237 @@
+.workspace-brief.memory-home {
+  max-width: 950px;
+  container-type: inline-size;
+  position: relative;
+  padding: clamp(24px, 5vh, 62px) 5% 30px;
+  line-height: 1.75;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.memory-home header {
+  justify-content: flex-start;
+  gap: 12px;
+  padding-right: 90px;
+  margin-bottom: 19px;
+}
+.memory-home header div {
+  min-width: 0;
+}
+.memory-home h1 {
+  font-size: 25px;
+  line-height: 1.35;
+  letter-spacing: -0.7px;
+  margin: 0;
+}
+.memory-home .brief-coordinate {
+  font:
+    12px Menlo,
+    monospace;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.memory-home .memory-edit,
+.memory-home footer button:not(.memory-toggle, .memory-sources) {
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  padding: 4px 11px;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+.memory-home .memory-edit {
+  position: absolute;
+  right: 5%;
+  top: calc(clamp(24px, 5vh, 62px) + 10px);
+}
+.memory-home .memory-intro,
+.memory-home .brief-summary {
+  max-width: 680px;
+  font-size: 15px;
+  margin: 0 0 28px;
+  white-space: pre-line;
+}
+.memory-grid {
+  border-top: 1px solid var(--border-color);
+  padding: 27px 0;
+}
+.memory-grid.split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+  gap: 40px;
+}
+.memory-grid.split aside {
+  border-left: 1px solid var(--border-color);
+  padding-left: 28px;
+}
+.memory-home h2 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 15px;
+  margin: 0 0 13px;
+}
+.memory-home h2 svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: #deaf68;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.memory-grid strong {
+  display: block;
+  font-size: 18px;
+  line-height: 1.55;
+  margin-bottom: 8px;
+}
+.memory-grid p {
+  margin: 0;
+  white-space: pre-line;
+}
+.memory-home section + section {
+  margin-top: 30px;
+}
+.memory-home ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.memory-home li {
+  padding: 5px 0 5px 19px;
+  position: relative;
+}
+.memory-home li:before {
+  content: '';
+  position: absolute;
+  left: 1px;
+  top: 13px;
+  width: 7px;
+  height: 7px;
+  border: 1px solid #dfb477;
+  border-radius: 50%;
+}
+.memory-home aside > div {
+  margin-bottom: 13px;
+}
+.memory-home aside button,
+.memory-home aside .brief-path,
+.memory-home aside .brief-command {
+  color: var(--accent);
+  text-align: left;
+  background: none;
+  border: 0;
+  padding: 0;
+  font:
+    13px/1.75 Menlo,
+    monospace;
+  overflow-wrap: anywhere;
+}
+.memory-home .brief-command:after {
+  content: '　⧉';
+}
+.memory-home footer {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  gap: 12px;
+}
+.memory-home .memory-toggle {
+  color: var(--accent);
+}
+.memory-home .memory-sources {
+  margin-left: auto;
+}
+.memory-home nav {
+  margin: 20px 0 0;
+  border: 0;
+  font-size: 12px;
+}
+.memory-home dialog {
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  padding: 24px;
+  width: min(480px, 90vw);
+  max-height: 80vh;
+  overflow: auto;
+  box-shadow: 0 15px 60px #0006;
+}
+.memory-home dialog::backdrop {
+  background: #0008;
+}
+.memory-home dialog footer {
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+.memory-home dialog select {
+  color: inherit;
+  background: var(--bg-secondary);
+  padding: 4px;
+}
+.memory-home dialog textarea {
+  margin: 12px 0;
+}
+.memory-home .memory-disclosure {
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+@container (max-width:630px) {
+  .memory-grid.split {
+    display: flex;
+    flex-direction: column;
+    gap: 25px;
+  }
+  .memory-grid.split aside {
+    border: 0;
+    border-top: 1px solid var(--border-color);
+    padding: 20px 0 0;
+  }
+  .memory-home header img {
+    width: 38px;
+    height: 38px;
+  }
+  .memory-home h1 {
+    font-size: 21px;
+  }
+  .memory-home .brief-coordinate {
+    font-size: 10px;
+  }
+}
+.workspace-brief.memory-home header {
+  justify-content: flex-start;
+  align-items: center;
+  margin-bottom: 19px;
+}
+.workspace-brief.memory-home footer > .memory-toggle,
+.workspace-brief.memory-home footer > .memory-sources {
+  background: none;
+  border: 0;
+  padding: 4px 0;
+  font-weight: 500;
+}
+.workspace-brief.memory-home footer > .memory-toggle {
+  color: #9ad3b2;
+}
+.workspace-brief.memory-home footer > .memory-sources {
+  color: var(--text-secondary);
+}
+.workspace-brief.memory-home aside button {
+  color: #a8cefa;
+}
+.workspace-brief.memory-home nav {
+  margin: 8px 0 0;
+  border: 0;
+  padding: 0;
+  opacity: 0.8;
+}
+.memory-home .memory-grid section + section {
+  margin-top: 26px;
+}
+
+[data-theme='light'] .workspace-brief.memory-home footer > .memory-toggle {
+  color: #236447;
+}
+[data-theme='light'] .workspace-brief.memory-home aside button {
+  color: #165b97;
+}

@@ -32,6 +32,10 @@ const MODULE_CATALOG: Record<string, { label: string; description: string }> = {
     description:
       '会话 Agent 可把任务委派给本机 Antigravity CLI（agy）：能读写当前项目文件夹、在项目目录运行命令，内容会发往 Antigravity 云端。关闭后会话不再提供该工具。',
   },
+  'food-purchase': {
+    label: '食物采购记录',
+    description: '在“我的空间”会话里查看、添加和修改「饮食」页的食物采购记录（食物采购.md）。',
+  },
   'scheduled-task': {
     label: '定时任务',
     description: '只读查询当前工作空间的 Studio 定时任务、运行状态和历史。',

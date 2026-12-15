@@ -1,0 +1,431 @@
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { CodexHostSessionChangedEvent } from '../../shared/codexhost-session'
+import type { RemoteWorkspaceRef } from '../../shared/workspace-ref'
+import { CodexHostError, type CodexHostClient } from './codexhost-client'
+import type { CodexHostConnection } from './codexhost-connection-store'
+import { CodexHostSessionService } from './codexhost-session-service'
+import { CodexHostSessionStore } from './codexhost-session-store'
+
+/** ADR 0058, against a Host that answers like CodexHost 0.41.0 was measured to. */
+
+const MACHINES = ['0b7f6c62-55a5-4a0d-9d7e-2f5a7f0c1a11', '1b7f6c62-55a5-4a0d-9d7e-2f5a7f0c1a22']
+const MACHINE = MACHINES[0]!
+const workspace = (path = '/w/proj', endpointId = MACHINE): RemoteWorkspaceRef => ({
+  kind: 'remote',
+  transport: 'codexhost',
+  endpointId,
+  workspaceId: path,
+  path,
+})
+const ref = workspace()
+type Thread = Record<string, unknown> & { id: string; updatedAt: number }
+const NOW_SEC = 1_800_000_000
+
+const thread = (id: string, updatedAt: number, extra: Record<string, unknown> = {}): Thread => ({
+  id,
+  cwd: '/w/proj',
+  preview: `first words of ${id}`,
+  name: null,
+  originator: 'Codex Desktop',
+  source: 'vscode',
+  threadSource: null,
+  parentThreadId: null,
+  ephemeral: false,
+  modelProvider: 'openai',
+  status: { type: 'notLoaded' },
+  createdAt: updatedAt,
+  updatedAt: NOW_SEC - 100_000 + updatedAt,
+  ...extra,
+})
+
+class FakeHost {
+  threads: Thread[] = []
+  turns: Record<string, Record<string, unknown>[]> = {}
+  filters = true
+  /** Threads another program on that computer has open for writing. */
+  held = new Set<string>()
+  snapshotExtra: Record<string, unknown> = {
+    configuration: { effectivePermissionModeId: ':read-only' },
+  }
+  failure: Error | null = null
+  events: ReadableStreamDefaultController<Uint8Array> | null = null
+
+  call = vi.fn(async (method: string, params: Record<string, unknown>) => {
+    if (this.failure) throw this.failure
+    if (method === 'thread/list') {
+      const at = params['cursor'] ? Number(String(params['cursor']).split(':')[1]) : 0
+      if (Number.isNaN(at))
+        throw new CodexHostError('remote-error', 'CodexHost：thread/list cursor does not match')
+      const limit = params['limit'] as number
+      const rows = this.threads
+        .filter(
+          (item) =>
+            !this.filters ||
+            item['cwd'] === params['cwd'] ||
+            (item['cwd'] === '/real/proj' && params['cwd'] === '/w/proj'),
+        )
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+      return {
+        data: rows.slice(at, at + limit),
+        nextCursor: rows.length > at + limit ? `c:${at + limit}` : null,
+      }
+    }
+    if (method === 'codexhost/thread/ownership/list')
+      return {
+        threads: (params['threadIds'] as string[]).map((threadId) => ({
+          threadId,
+          owner: 'external',
+          harnessId: 'claude-code',
+        })),
+      }
+    const found = this.threads.find((item) => item.id === params['threadId'])
+    if (!found) throw new CodexHostError('remote-error', 'CodexHost：thread not loaded: x')
+    if (method === 'thread/read') return { thread: found }
+    if (method === 'thread/turns/list')
+      return { data: (this.turns[found.id] ?? []).slice(0, params['limit'] as number) }
+    throw new CodexHostError('incompatible', method)
+  })
+  snapshot = vi.fn(async (id: string) => ({
+    cursor: { epoch: 'e1', sequence: 1 },
+    thread: {
+      ...this.threads.find((item) => item.id === id),
+      ...(this.held.has(id)
+        ? { nativeSendError: `thread ${id} already has an active writer` }
+        : {}),
+    },
+    turnsPage: { data: this.turns[id] ?? [] },
+    ...this.snapshotExtra,
+  }))
+  chat = vi.fn(async (_method: string, _params: Record<string, unknown>) => ({}))
+  respond = vi.fn()
+  openEvents = vi.fn(
+    async () =>
+      new ReadableStream<Uint8Array>({
+        start: (controller) => {
+          this.events = controller
+          this.send({ type: 'hello', cursor: { epoch: 'e1', sequence: 1 } })
+        },
+      }),
+  )
+  send(event: unknown): void {
+    this.events!.enqueue(new TextEncoder().encode(JSON.stringify(event) + '\n'))
+  }
+}
+
+describe('CodexHost remote Threads', () => {
+  let directory: string
+  let store: CodexHostSessionStore
+  let hosts: Map<string, FakeHost>
+  let host: FakeHost
+  let events: CodexHostSessionChangedEvent[]
+  let service: CodexHostSessionService
+
+  const start = (): CodexHostSessionService =>
+    new CodexHostSessionService({
+      connections: {
+        list: () => [],
+        get: (id): CodexHostConnection | null =>
+          hosts.has(id)
+            ? {
+                id,
+                name: 'Mac',
+                origin: 'http://127.0.0.1:4410',
+                token: 'secret-token',
+                addedAt: 1,
+              }
+            : null,
+      },
+      store,
+      userDataPath: directory,
+      emit: (event) => events.push(event),
+      createClient: (connection) => hosts.get(connection.id) as unknown as CodexHostClient,
+    })
+  const ids = async (target = ref) =>
+    (await service.listWorkspace(target)).sessions.map((session) => session.id)
+
+  beforeEach(() => {
+    vi.useFakeTimers({ now: NOW_SEC * 1000 })
+    directory = mkdtempSync(join(tmpdir(), 'codexhost-threads-'))
+    store = new CodexHostSessionStore(directory)
+    hosts = new Map(MACHINES.map((id) => [id, new FakeHost()]))
+    host = hosts.get(MACHINE)!
+    events = []
+    service = start()
+    service.setChatEnabled(MACHINE, true)
+  })
+  afterEach(() => {
+    service.dispose()
+    vi.useRealTimers()
+    rmSync(directory, { recursive: true, force: true })
+  })
+
+  it('lists every client’s user Threads, newest first, with their title and origin', async () => {
+    host.threads = [
+      thread('desk', 1),
+      thread('web', 3, { originator: 'codexhost_web', name: 'Named' }),
+      thread('ext', 2, { modelProvider: 'codexhost', originator: undefined }),
+    ]
+    const list = await service.listWorkspace(ref)
+    expect(list.sessions).toMatchObject([
+      { id: 'web', title: 'Named', origin: 'codexhost', harness: 'codex' },
+      { id: 'ext', origin: 'codexhost', harness: 'claude-code', harnessName: 'Claude Code' },
+      { id: 'desk', title: 'first words of desk', origin: 'codex-desktop' },
+    ])
+    expect(list).toMatchObject({ hasMore: false, cached: false })
+    expect(host.snapshot).not.toHaveBeenCalled()
+  })
+
+  it('leaves out scope Threads, sub-agents and Studio’s own background work', async () => {
+    host.threads = [
+      thread('ok', 1),
+      thread('scope', 9, { preview: '' }),
+      thread('child', 8, { parentThreadId: 'ok' }),
+      thread('role', 7, { agentNickname: 'Ada' }),
+      thread('source', 6, { source: { subAgent: 'review' } }),
+      thread('kind', 5, { threadSource: 'subagent' }),
+      thread('temp', 4, { ephemeral: true }),
+      thread('bot', 3, { originator: 'cclink_studio', preview: '你是本事务的负责人。' }),
+      thread('quote', 2, { preview: '你是本事务的负责人，这句话怎么改？' }),
+    ]
+    expect(await ids()).toEqual(['quote', 'ok'])
+  })
+
+  it('loads older pages, keeps them, and starts over when the Host rejects the position', async () => {
+    host.threads = Array.from({ length: 120 }, (_, i) => thread(`t${i}`, i))
+    expect(await ids()).toHaveLength(50)
+    const second = await service.listWorkspace(ref, { more: true })
+    expect(second.sessions).toHaveLength(100)
+    expect(second.hasMore).toBe(true)
+    expect(await ids()).toHaveLength(100)
+    const last = await service.listWorkspace(ref, { more: true })
+    expect(last.sessions).toHaveLength(120)
+    expect(new Set(last.sessions.map((item) => item.id)).size).toBe(120)
+    expect(last.hasMore).toBe(false)
+
+    service.dispose()
+    service = start()
+    await service.listWorkspace(ref)
+    await vi.waitFor(async () => expect((await service.listWorkspace(ref)).cached).toBe(false))
+    host.call.mockImplementationOnce(async () => {
+      throw new CodexHostError('remote-error', 'thread/list cursor does not match the query')
+    })
+    expect((await service.listWorkspace(ref, { more: true })).sessions).toHaveLength(50)
+  })
+
+  it('keeps machines and projects apart, aliases together, and refuses foreign Threads', async () => {
+    host.threads = [
+      thread('here', 1),
+      thread('alias', 2, { cwd: '/real/proj' }),
+      thread('sibling', 3, { cwd: '/w/proj-2' }),
+      thread('nested', 4, { cwd: '/w/proj/sub' }),
+    ]
+    hosts.get(MACHINES[1]!)!.threads = [thread('other-mac', 5)]
+    expect(await ids()).toEqual(['alias', 'here'])
+    expect(await ids(workspace('/w/proj', MACHINES[1]))).toEqual(['other-mac'])
+    await expect(service.readSession('sibling')).rejects.toThrow('找不到这个会话')
+    await expect(service.sendMessage({ sessionId: 'sibling', text: 'x' })).rejects.toThrow()
+    expect((await service.readSession('alias')).session.id).toBe('alias')
+    // Moved to another folder after it was listed.
+    host.threads.find((item) => item.id === 'here')!['cwd'] = '/secret'
+    await expect(service.readSession('here')).rejects.toThrow('不属于当前项目')
+    await expect(service.sendMessage({ sessionId: 'here', text: 'x' })).rejects.toThrow(
+      '不属于当前项目',
+    )
+    expect(host.chat).not.toHaveBeenCalled()
+  })
+
+  it('accepts only the exact folder from a Host that ignores the filter', async () => {
+    host.filters = false
+    host.threads = [thread('here', 1, { cwd: '/w/proj/' }), thread('x', 2, { cwd: '/else' })]
+    expect(await ids()).toEqual(['here'])
+  })
+
+  it('reads an unloaded Thread without taking it from the client that wrote it', async () => {
+    host.threads = [thread('desk', 1)]
+    host.turns['desk'] = [
+      {
+        id: 't1',
+        status: 'completed',
+        startedAt: 1,
+        completedAt: 2,
+        items: [{ id: 'a', type: 'agentMessage', text: 'from Desktop' }],
+      },
+    ]
+    await service.listWorkspace(ref)
+    const view = await service.readSession('desk')
+    expect(view.turns).toMatchObject([{ state: 'completed', items: [{ text: 'from Desktop' }] }])
+    expect(host.snapshot).not.toHaveBeenCalled()
+    host.threads[0]!['status'] = { type: 'idle' }
+    await service.readSession('desk')
+    expect(host.snapshot).toHaveBeenCalledTimes(1)
+  })
+
+  it('continues the same Thread', async () => {
+    host.threads = [thread('desk', 1)]
+    await service.listWorkspace(ref)
+    await service.sendMessage({ sessionId: 'desk', text: 'go on' })
+    expect(host.chat).toHaveBeenCalledTimes(1)
+    expect(host.chat).toHaveBeenCalledWith(
+      'turn/start',
+      expect.objectContaining({ threadId: 'desk', input: [{ type: 'text', text: 'go on' }] }),
+    )
+  })
+
+  it('does not send into a Thread that is held, running, or allowed to act without asking', async () => {
+    host.threads = [thread('desk', 1)]
+    await service.listWorkspace(ref)
+    const send = (allowUnattended?: boolean) =>
+      service.sendMessage({ sessionId: 'desk', text: 'x', allowUnattended })
+    host.held.add('desk')
+    await expect(send()).rejects.toMatchObject({ code: 'BUSY_ELSEWHERE' })
+    host.held.clear()
+    host.snapshotExtra = { activeTurnId: 't1' }
+    await expect(send(true)).rejects.toMatchObject({ code: 'BUSY' })
+    // The lock can also be lost between the check and the send.
+    host.snapshotExtra = { configuration: { effectivePermissionModeId: ':workspace' } }
+    host.chat.mockRejectedValueOnce(
+      new CodexHostError('remote-error', 'thread desk already has an active writer'),
+    )
+    await expect(send()).rejects.toMatchObject({ code: 'BUSY_ELSEWHERE' })
+    host.chat.mockClear()
+
+    service.dispose()
+    service = start()
+    await service.listWorkspace(ref)
+    for (const extra of [
+      { configuration: { effectivePermissionModeId: ':danger-full-access' } },
+      { configuration: { effectivePermissionModeId: ':codexhost-approve-for-me' } },
+      {},
+    ]) {
+      host.snapshotExtra = extra
+      await expect(send()).rejects.toMatchObject({ code: 'UNATTENDED' })
+    }
+    expect(host.chat).not.toHaveBeenCalled()
+    await send(true)
+    await send()
+    expect(host.chat).toHaveBeenCalledTimes(2)
+  })
+
+  it('follows a turn run by another program until it ends', async () => {
+    host.threads = [thread('desk', 99_990)]
+    host.turns['desk'] = [
+      { id: 't1', status: 'interrupted', startedAt: 1, completedAt: null, items: [] },
+    ]
+    service.watch([MACHINE], [ref])
+    await service.listWorkspace(ref)
+    await vi.advanceTimersByTimeAsync(10)
+    expect((await service.readSession('desk')).turns[0]?.state).toBe('running-elsewhere')
+    await expect(service.interrupt('desk')).rejects.toMatchObject({ code: 'BUSY_ELSEWHERE' })
+    events.length = 0
+    await vi.advanceTimersByTimeAsync(5_100)
+    expect(events).toContainEqual(expect.objectContaining({ sessionIds: ['desk'] }))
+    host.turns['desk'] = [
+      { id: 't1', status: 'completed', startedAt: 1, completedAt: 2, items: [] },
+    ]
+    expect((await service.readSession('desk')).turns[0]?.state).toBe('completed')
+    events.length = 0
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(events).toEqual([])
+  })
+
+  it('does not call an old unfinished turn running', async () => {
+    host.threads = [thread('desk', 1)]
+    host.turns['desk'] = [
+      { id: 't1', status: 'interrupted', startedAt: 1, completedAt: null, items: [] },
+    ]
+    await service.listWorkspace(ref)
+    expect((await service.readSession('desk')).turns[0]?.state).toBe('interrupted')
+  })
+
+  it('finds new, changed and archived Threads by polling, and stops when the project closes', async () => {
+    host.threads = [thread('a', 1), thread('b', 2)]
+    service.watch([MACHINE], [ref])
+    expect(await ids()).toEqual(['b', 'a'])
+    await vi.advanceTimersByTimeAsync(10)
+    events.length = 0
+    host.threads.push(thread('new', 5))
+    await vi.advanceTimersByTimeAsync(5_100)
+    expect(events).toEqual([expect.objectContaining({ sessionIds: ['new'] })])
+    expect(await ids()).toEqual(['new', 'b', 'a'])
+    host.threads = host.threads.filter((item) => item.id !== 'b')
+    host.threads.find((item) => item.id === 'a')!.updatedAt = NOW_SEC
+    await vi.advanceTimersByTimeAsync(5_100)
+    expect(await ids()).toEqual(['a', 'new'])
+    service.watch([MACHINE], [])
+    host.call.mockClear()
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(host.call).not.toHaveBeenCalled()
+  })
+
+  it('reads the list again soon after an event of a Thread it does not know', async () => {
+    service.watch([MACHINE], [ref])
+    await service.listWorkspace(ref)
+    await vi.advanceTimersByTimeAsync(10)
+    host.threads = [thread('phone', 5)]
+    host.send({
+      type: 'changed',
+      method: 'turn/started',
+      threadId: 'phone',
+      cursor: { epoch: 'e1', sequence: 2 },
+    })
+    await vi.advanceTimersByTimeAsync(700)
+    expect(await ids()).toEqual(['phone'])
+  })
+
+  it('shows the last list offline and confirms it when the computer is back', async () => {
+    host.threads = [thread('desk', 1)]
+    await service.listWorkspace(ref)
+    const cache = join(directory, 'codexhost', 'remote-threads.json')
+    expect(statSync(cache).mode & 0o777).toBe(0o600)
+    expect(readFileSync(cache, 'utf8')).not.toContain('secret-token')
+    service.dispose()
+    service = start()
+    host.failure = new CodexHostError('unreachable', 'down')
+    expect(await service.listWorkspace(ref)).toMatchObject({
+      cached: true,
+      sessions: [{ id: 'desk' }],
+    })
+    await vi.advanceTimersByTimeAsync(10)
+    expect((await service.listWorkspace(ref)).listError).toBeTruthy()
+    host.failure = null
+    host.threads.push(thread('later', 2))
+    service.watch([MACHINE], [ref])
+    await vi.advanceTimersByTimeAsync(10)
+    const list = await service.listWorkspace(ref)
+    expect(list).toMatchObject({ cached: false, sessions: [{ id: 'later' }, { id: 'desk' }] })
+    expect(list.listError).toBeUndefined()
+  })
+
+  it('falls back to Studio’s own sessions on a Host without the list', async () => {
+    const own = { id: 'own', machineId: MACHINE, workspacePath: '/w/proj', title: 'Own' }
+    store.upsert({ ...own, harness: 'codex', createdAt: 1, updatedAt: 1 })
+    host.failure = new CodexHostError('incompatible', 'no method')
+    expect(await service.listWorkspace(ref)).toMatchObject({
+      sessions: [{ id: 'own', origin: 'studio' }],
+      listError: expect.stringContaining('版本过旧'),
+    })
+    // Once that computer answers, it decides: the Thread was deleted there.
+    host.failure = null
+    expect(await ids()).toEqual([])
+  })
+
+  it('keeps Studio’s title, note and hidden mark for any client’s Thread', async () => {
+    host.threads = [thread('desk', 1), thread('gone', 2)]
+    await service.listWorkspace(ref)
+    service.updateSession({ sessionId: 'desk', title: 'Mine', annotation: 'note' })
+    service.removeSession('gone')
+    expect((await service.listWorkspace(ref)).sessions).toMatchObject([
+      { id: 'desk', title: 'Mine', annotation: 'note' },
+    ])
+    service.forgetMachine(MACHINE)
+    expect(readFileSync(join(directory, 'codexhost', 'session-notes.json'), 'utf8')).not.toContain(
+      'desk',
+    )
+    expect(readFileSync(join(directory, 'codexhost', 'remote-threads.json'), 'utf8')).not.toContain(
+      'desk',
+    )
+  })
+})

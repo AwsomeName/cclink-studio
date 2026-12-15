@@ -17,6 +17,8 @@ import {
 } from './diary-ledger-chart'
 import { useDiaryNavigation } from './personal-diary-navigation'
 import { DietSections } from './DiaryDietView'
+import { FoodPurchases } from './FoodPurchases'
+import { useDiaryDietExtract, withExtracted } from './use-diary-diet-extract'
 import { MindSections } from './DiaryMindView'
 import { composeMood } from './diary-mind'
 import { editorSessionState } from '../editor-save-target'
@@ -872,6 +874,13 @@ export function DiaryLedgerView({
   const recordPath = `${workspacePath}/${kind.file}`
   const recent = diaries.slice(0, LEDGER_DIARY_LIMIT)
   const key = recent.map((file) => file.path).join('\n')
+  const extracted = useDiaryDietExtract({
+    enabled: kind.title === '饮食',
+    workspacePath,
+    diaries,
+    today,
+    revision,
+  })
   useEffect(() => setDate(today), [today])
   useEffect(() => {
     let alive = true
@@ -964,7 +973,8 @@ export function DiaryLedgerView({
       }
       openFile({ path: recordPath, name: kind.file })
     })().catch((e) => setError(String(e)))
-  const rows = diaryRows && own ? mergeRows(diaryRows, own.rows) : null
+  const rows =
+    diaryRows && own ? mergeRows(withExtracted(diaryRows, extracted.rows), own.rows) : null
   /** One more week of details; weeks with nothing in them are skipped. */
   const nextWeek = (from: string | null): string => {
     let next = shiftDate(from ?? shiftDate(today, 1), -7)
@@ -1004,7 +1014,9 @@ export function DiaryLedgerView({
     <div className="diary-ledger" aria-label={kind.title}>
       <header className="diary-ledger-head">
         <h2>{kind.title}</h2>
-        <span className="muted">日记开头的{kind.fields.join('、')} + 自己记的</span>
+        <span className="muted">
+          日记{kind.title === '饮食' ? '里' : '开头'}的{kind.fields.join('、')} + 自己记的
+        </span>
         {mind && (
           <span
             className="diary-mind-private"
@@ -1092,7 +1104,20 @@ export function DiaryLedgerView({
         ) : (
           <MoneyChart rows={rows} today={today} />
         ))}
-      {rows && !rows.length && (
+      {extracted.pending > 0 && (
+        <p className="muted" role="status">
+          AI 正在从日记正文里找饮食，还有 {extracted.pending} 篇…
+        </p>
+      )}
+      {extracted.error && (
+        <p className="muted">
+          没能从日记正文提取饮食：{extracted.error}{' '}
+          <button type="button" className="diary-link" onClick={extracted.retry}>
+            再试提取
+          </button>
+        </p>
+      )}
+      {rows && !rows.length && !extracted.pending && (
         <p className="muted">
           还没有{kind.fields.join('、')}记录。在上面记一条，或在日记开头对应的行里填写。
         </p>
@@ -1158,6 +1183,14 @@ export function DiaryLedgerView({
             已显示 {short(shownFrom)} 以来 · {shown.length} 条 / 共 {rows.length} 条
           </span>
         </div>
+      )}
+      {kind.title === '饮食' && (
+        <FoodPurchases
+          workspacePath={workspacePath}
+          today={today}
+          revision={revision}
+          openFile={openFile}
+        />
       )}
     </div>
   )

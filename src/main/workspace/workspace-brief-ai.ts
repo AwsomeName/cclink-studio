@@ -5,7 +5,7 @@ import { workspaceBriefSchema } from '../../shared/workspace-brief'
 import { JOURNAL_FILE_PATTERN, PROJECT_JOURNAL_DIR } from '../../shared/project-journal'
 import { containsBriefSecretText } from '../git/cclink-studio-path-policy'
 
-function stripUrlCredentials(text: string, truncated = false) {
+export function stripUrlCredentials(text: string, truncated = false) {
   // Browsers also accept HTTP(S) addresses without the two leading slashes.
   // When an authority is cut before its @, discard the incomplete fragment.
   if (truncated) text = text.replace(/(?:https?:[\\/]*|\/\/)[^/?#\r\n]*$/i, '')
@@ -21,7 +21,7 @@ function inspectionLine(line: string) {
     .trim()
 }
 
-function filterAgentEvidence(text: string) {
+export function filterAgentEvidence(text: string) {
   if (text.includes('\0')) return ''
   const kept: string[] = []
   let privateKey = false
@@ -94,7 +94,7 @@ function filterAgentEvidence(text: string) {
   return kept.join('\n')
 }
 
-async function excerpt(file: string, limit: number) {
+export async function excerpt(file: string, limit: number) {
   if ((await realpath(file).catch(() => null)) !== file) return ''
   const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {

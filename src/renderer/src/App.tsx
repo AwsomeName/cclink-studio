@@ -1,3 +1,4 @@
+import { useWorkspaceMemory } from './features/workspace-open/use-workspace-memory'
 import { ProjectSessionsDock } from './features/agent-conversations/project-sessions-dock'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { workspaceRefKey } from '../../shared/workspace-ref'
@@ -216,6 +217,14 @@ function MainLayout(): React.ReactElement {
   useMainProcessEvents()
   useEditorAgentRequests()
   useAgentStreamEvents()
+  useWorkspaceMemory(
+    workspaceReady &&
+      activeWorkspaceRef.kind === 'local' &&
+      diaryWorkspaceType !== 'diary' &&
+      diaryWorkspaceType !== 'company'
+      ? activeWorkspaceRef.path
+      : '',
+  )
   useAgentConversationRestore(workspaceReady)
   useRemoteConversationRestore(workspaceReady)
   useTerminalEvents()

@@ -41,7 +41,7 @@ type Files = Record<
 function fakeClient(options: { threadIds?: string[]; files: Files; workspaceFiles?: boolean }) {
   const scopeThreads: string[] = []
   const client = {
-    snapshot: vi.fn(async () => ({ thread: { cwd: ref.path } })),
+    call: vi.fn(async () => ({ thread: { cwd: ref.path } })),
     manifestDetails: vi.fn(async () => ({
       version: '0.37.1',
       officePreview: true,

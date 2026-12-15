@@ -106,3 +106,5 @@ ADR 只记录会长期影响安全边界、模块依赖、生命周期、状态�
 - [0055 Bot“完全访问”恢复为真正的完全权限](0055-bot-full-access-unrestricted.md) 已接受。完全访问的 Bot 不受 Studio 全局模式影响，命令在用户登录 shell 中运行（可联网、最长 10 分钟），项目内写入不逐次确认；宪法第 7 条人工卡点保留。
 - [0056 交办是以 Markdown 为本体的通用事务工程](0056-affairs-as-markdown-engineering.md) 已接受。以事务为核心、对话只是通道；一切过程与结果以 Markdown 保存，状态写进文件；同一文件分人和 Bot 的区块；类型即 Markdown 模板，可在 Studio 里生成、复制、改写、设计；完成由验收器判定并写明证明范围；目录写租约；派生与阻塞两种关联。
 - [0057 每个会话单独存一个文件，分批保存](0057-conversations-stored-one-file-each.md) 已接受。会话不再整包保存，取消整个工作空间 32 MiB 的上限；只传变化的会话，一个失败不连累其他；没存上时界面立即提示，打开安装包前也先检查。
+- [0058 CodexHost 远程项目列出远端全部用户会话](0058-codexhost-remote-threads-as-session-list.md) 已接受。会话列表来自远端 `thread/list`，不限创建客户端；查看不占写入权，发送才占；独立 Codex Desktop 的变化靠轻量轮询；修订 0045。
+- [0059 CCLink Agent 在设置里下载，独立跟随 npm latest](0059-cclink-agent-managed-download-follow-latest.md) 已接受，Studio 侧在分支中实现，未验收。默认关闭，启用后由 Studio 下载、校验、空闲时更新并在启动失败时回退；在独立子进程中运行，随 Studio 启停；只对 `chatcc-agent` 修订 0008，不改变 0019。

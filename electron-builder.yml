@@ -46,6 +46,7 @@ mac:
   identity: '-'
   binaries:
     - Contents/Resources/update-helper/cclink-update-helper
+    - Contents/Resources/agent-host/chatcc-file-atomic
   # 默认三项 + 麦克风（语音输入）。renderer/utility 子进程同样需要，故 inherit 用同一份。
   entitlements: resources/entitlements.mac.plist
   entitlementsInherit: resources/entitlements.mac.plist
@@ -54,6 +55,8 @@ mac:
   extraResources:
     - from: out/update-helper/cclink-update-helper
       to: update-helper/cclink-update-helper
+    - from: out/agent-host/chatcc-file-atomic
+      to: agent-host/chatcc-file-atomic
 win:
   icon: resources/icon.png
   executableName: cclink-studio

@@ -14,6 +14,18 @@ fi
 : "${CSC_KEY_PASSWORD:?CSC_KEY_PASSWORD is required}"
 : "${CSC_NAME:?CSC_NAME is required}"
 
+# Verify the embedded Agent helper before submitting the disk image.
+app_path="$(find dist -maxdepth 3 -type d -name '*.app' -print -quit)"
+test -n "$app_path"
+expected_team_id="${CSC_NAME##*(}"
+expected_team_id="${expected_team_id%)}"
+test -n "$expected_team_id"
+agent_file_helper="$app_path/Contents/Resources/agent-host/chatcc-file-atomic"
+test -x "$agent_file_helper"
+codesign --verify --strict --verbose=2 \
+  -R "=anchor apple generic and certificate leaf[subject.OU] = \"$expected_team_id\"" \
+  "$agent_file_helper"
+
 certificate_path="$RUNNER_TEMP/developer-id-dmg.p12"
 keychain_path="$RUNNER_TEMP/dmg-signing.keychain-db"
 keychain_password="$(uuidgen)"

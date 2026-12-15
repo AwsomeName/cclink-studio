@@ -1,3 +1,5 @@
+import { WorkspaceMemory } from './workspace-memory'
+import type { Evidence } from './workspace-memory-evidence'
 import {
   type PersonalDiarySource,
   personalDiarySourceSchema,
@@ -29,7 +31,37 @@ export function registerWorkspaceStateIpc(
   assertDiarySourceChange?: (previous: PersonalDiarySource) => Promise<void>,
   getDiaryChangeTracker?: () => DiaryChangeTracker | null,
   requestBriefText?: (prompt: string, signal: AbortSignal) => Promise<string>,
+  businessEvidence?: (root: string) => Promise<Evidence>,
 ): void {
+  const memory = new WorkspaceMemory()
+  registerTrustedIpcContract(
+    workspaceStateIpcContracts.memory,
+    trustedRendererGuard,
+    async (event, path, request) => {
+      const active = () =>
+        workspaceStateService.getActiveLocalWorkspace().workspacePath === path &&
+        !event.sender.isDestroyed()
+      if (
+        !fileService ||
+        !requestBriefText ||
+        !businessEvidence ||
+        (!active() && request.action !== 'stop')
+      )
+        throw Error('仅限当前本地项目')
+      assertWorkspaceAccess(event.sender.id, path)
+      const root = await realpath(path)
+      assertWorkspaceAccess(event.sender.id, root)
+      return memory.request(
+        root,
+        request,
+        event.sender,
+        fileService,
+        active,
+        () => fileService.withAccess({ rendererId: event.sender.id }, () => businessEvidence(root)),
+        requestBriefText,
+      )
+    },
+  )
   const cleanupBoundSenders = new WeakSet<WebContents>()
   const bindCapabilityCleanup = (sender: WebContents): void => {
     if (!fileService || cleanupBoundSenders.has(sender) || typeof sender.once !== 'function') return

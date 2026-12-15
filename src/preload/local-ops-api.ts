@@ -66,6 +66,7 @@ export const cadApi: CadApiContract = {
 }
 
 export const workspaceStateApi: WorkspaceStateApiContract = {
+  memory: (path, request) => invokeIpcContract(workspaceStateIpc.memory, path, request),
   generateBrief: (path, id) => invokeIpcContract(workspaceStateIpc.generateBrief, path, id),
   cancelBrief: (id) => invokeIpcContract(workspaceStateIpc.cancelBrief, id),
   onBriefChanged: (callback) => {

@@ -2,7 +2,7 @@
 // Isolated home/profile and simulated diaries; nothing touches the real My Space.
 //   pnpm exec electron-vite build --outDir .cache/diary-build && node scripts/diary-diet-smoke.mjs
 import assert from 'node:assert/strict'
-import { mkdir, readFile, rm } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { makeRoot, makeHome, writeDiary, firstUse } from './diary-acceptance-lib.mjs'
 
@@ -72,6 +72,10 @@ try {
   await buy.getByRole('alert').waitFor()
   await buy.getByRole('button', { name: '再试一次' }).waitFor()
 
+  // Extraction from diary text also says why it failed, and header lines still count.
+  await diet.getByText(/没能从日记正文提取饮食/).waitFor()
+  await diet.getByRole('button', { name: '再试提取' }).waitFor()
+
   // 近 30 天吃了什么: 4 × 30 cells with role="img" and exact aria-label states.
   const matrix = diet.getByRole('figure', { name: '近 30 天吃了什么' })
   await matrix.getByRole('img', { name: `${d3.iso} 水果 吃了` }).waitFor()
@@ -111,7 +115,7 @@ try {
   await matrix.getByRole('img', { name: `${d0.iso} 外卖外食 没提到` }).waitFor()
 
   // Same-day diary + own record merge: d1's diary had no fruit; adding an own record merges both.
-  await diet.getByLabel('日期').fill(d1.iso)
+  await diet.getByLabel('日期', { exact: true }).fill(d1.iso)
   await input.fill('睡前补吃了半个蜜柚')
   await diet.getByRole('button', { name: '记一条' }).click()
   await matrix.getByRole('img', { name: `${d1.iso} 水果 吃了` }).waitFor()
@@ -129,6 +133,40 @@ try {
   await frequent.getByRole('button', { name: /^柚子\s*2$/ }).click()
   await frequent.getByText('「睡前补吃了半个蜜柚」').waitFor()
   await frequent.getByText(/红心柚半个/).waitFor()
+
+  // 食物采购: add on the page, lowest price per 斤, edit, outside changes, delete.
+  const buys = diet.getByRole('figure', { name: '食物采购' })
+  const buyFile = join(space, '食物采购.md')
+  await buys.getByText('还没有采购记录。').waitFor()
+  const form = buys.getByRole('form', { name: '记一笔采购' })
+  const buyRows = buys.getByRole('table', { name: '食物采购记录' }).locator('tbody tr')
+  const buyOne = async (date, food, price, channel) => {
+    await form.getByLabel('采购日期').fill(date)
+    await form.getByLabel('食物').fill(food)
+    await form.getByLabel('价格').fill(price)
+    await form.getByLabel('渠道').fill(channel)
+    await form.getByRole('button', { name: '记一笔' }).click()
+    await buyRows.filter({ hasText: price }).first().waitFor()
+  }
+  await buyOne(d4.iso, '脐橙', '9元/公斤', '菜市场')
+  await buyOne(d1.iso, '脐橙', '5.9元/斤', '盒马')
+  assert.match(await buyRows.nth(0).innerText(), /5\.9元\/斤[\s\S]*盒马[\s\S]*4\.5 元\/斤 · 菜市场/)
+  await buyRows.nth(0).getByRole('button', { name: '修改' }).click()
+  const edit = buys.getByRole('form', { name: '修改采购记录' })
+  await edit.getByLabel('价格').fill('3.9元/斤')
+  await edit.getByRole('button', { name: '保存' }).click()
+  await buyRows.filter({ hasText: /3\.9 元\/斤 · 盒马/ }).waitFor()
+  // The Agent's file tools and the editor write the same file; the page follows by itself.
+  const written = await readFile(buyFile, 'utf8')
+  assert(written.includes(`| ${d1.iso} | 脐橙 | 3.9元/斤 | 盒马 |  |`), written)
+  await writeFile(buyFile, `${written}| ${d0.iso} | 大白菜 | 1.2元/斤 | 菜市场 | 外部写入 |\n`)
+  await buyRows.filter({ hasText: '外部写入' }).waitFor()
+  await buys.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: join(shots, 'food-purchases.png') })
+  await buyRows.filter({ hasText: '外部写入' }).getByRole('button', { name: '删除' }).click()
+  await buys.getByRole('button', { name: '确认删除' }).click()
+  await buyRows.filter({ hasText: '外部写入' }).waitFor({ state: 'detached' })
+  assert(!(await readFile(buyFile, 'utf8')).includes('大白菜'))
 
   await page.screenshot({ path: join(shots, 'diet.png'), fullPage: true })
   passed = true

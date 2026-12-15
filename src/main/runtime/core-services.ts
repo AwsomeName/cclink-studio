@@ -1,3 +1,4 @@
+import { conversationEvidence, type Evidence } from '../workspace/workspace-memory-evidence'
 import { registerEdaIpc } from '../eda/eda-ipc'
 import { KicadFootprintLibraries } from '../eda/kicad-footprint-library'
 import { KicadSymbolLibraries } from '../eda/kicad-symbol-library'
@@ -113,6 +114,10 @@ import { RendererWorkspaceStateFlushCoordinator } from '../workspace/renderer-wo
 import { RuntimeComponentManager } from '../runtime-components/runtime-component-manager'
 import { registerRuntimeComponentsIpc } from '../runtime-components/runtime-components-ipc'
 import { createStudioExternalToolService } from '../external-tools/studio-external-tools'
+import {
+  createCclinkAgentHostService,
+  registerCclinkAgentHostIpc,
+} from '../agent-host/cclink-agent-host-runtime'
 import { CclinkAuthService } from '../cclink-remote/auth-service'
 import { CclinkRemoteService } from '../cclink-remote/cclink-remote-service'
 import { CclinkRuntimeStateStore } from '../cclink-remote/runtime-state-store'
@@ -165,6 +170,9 @@ import { TechDailyService } from '../techdaily/techdaily-service'
 import { registerTechDailyIpc } from '../techdaily/techdaily-ipc'
 import { DietService } from '../diet/diet-service'
 import { registerDietIpc } from '../diet/diet-ipc'
+import type { AiText } from '../techdaily/ai-json'
+import { DiaryDietExtractor } from '../diet/diary-diet-extractor'
+import { FoodPurchaseService } from '../diet/food-purchase-service'
 import { registerWorkTaskIpc } from '../work-task/work-task-ipc'
 import { LongtermTaskService } from '../work-task/longterm-task-service'
 import { PublishingTaskFollower } from '../work-task/publishing-task-follower'
@@ -320,6 +328,8 @@ export async function bootstrapStateServices(runtime: CclinkStudioRuntimeState):
 export async function shutdownStateServices(runtime: CclinkStudioRuntimeState): Promise<void> {
   runtime.mediaProjectIpcUnsubscribe?.()
   runtime.mediaProjectIpcUnsubscribe = null
+  await runShutdownStep('CclinkAgentHostService', () => runtime.cclinkAgentHostService?.shutdown())
+  runtime.cclinkAgentHostService = null
   await runShutdownStep('ProxyCoreService', async () => {
     await getProxyCoreService()?.stop()
   })
@@ -375,6 +385,7 @@ export async function bootstrapMainProcessServices(
     const win = runtime.mainWindow
     if (win && !win.isDestroyed()) win.webContents.send(workspaceStateIpcEvents.briefChanged, path)
   })
+  let recentReplies: { root: string; revision: number; rows: Evidence } | undefined
   registerWorkspaceStateIpc(
     runtime.workspaceStateService!,
     runtime.trustedRendererGuard,
@@ -401,8 +412,48 @@ export async function bootstrapMainProcessServices(
         purpose: 'workspace-brief',
         prompt,
         signal,
-        timeoutMs: 30000,
+        timeoutMs: 90000,
       })
+    },
+    async (root) => {
+      const rows: Evidence = []
+      const revision = runtime.workspaceStateService!.getConversationRevision()
+      const cached =
+        recentReplies?.root === root && recentReplies.revision === revision
+          ? recentReplies.rows
+          : null
+      const [works, longterm, affairs, snapshot] = await Promise.all([
+        workTaskService.list(root).catch(() => []),
+        longtermTaskService.list(root).catch(() => []),
+        ownerAffairs.list().catch(() => null),
+        cached ? null : runtime.workspaceStateService!.getSnapshot(root).catch(() => null),
+      ])
+      for (const w of works.filter((w) => !w.error).slice(0, 12))
+        rows.push(['工作 ' + w.relativePath, w.title + ' · ' + w.status])
+      for (const w of longterm.filter((w) => !w.error).slice(0, 6))
+        rows.push(['长期任务 ' + w.relativePath, w.title])
+      for (const a of affairs?.items
+        .filter((a) => a.workspaceHome?.kind === 'local' && a.workspaceHome.path === root)
+        .slice(0, 8) ?? [])
+        rows.push([
+          '交办 ' + a.id,
+          a.title +
+            ' · ' +
+            (a.paused ? '暂停' : a.result ? '有回执' : a.confirmed ? '已确认' : '待确认') +
+            ' · ' +
+            a.updated,
+        ])
+      let running = false
+      const replies =
+        cached ??
+        conversationEvidence(snapshot?.sections.agentConversations, (id) => {
+          const busy = !!runtime.agentRuntimeStateStore?.getActiveRun(id)
+          if (busy) running = true
+          return busy
+        })
+      if (snapshot && !running) recentReplies = { root, revision, rows: replies }
+      rows.push(...replies)
+      return rows
     },
   )
   registerCodexRecoveryIpc(runtime.workspaceStateService!, runtime.trustedRendererGuard, {
@@ -475,6 +526,7 @@ export async function bootstrapMainProcessServices(
       networkOnline: () => net.isOnline(),
       connections: codexHostConnections,
       store: new CodexHostSessionStore(app.getPath('userData')),
+      userDataPath: app.getPath('userData'),
       emit: (event) => sendCodexHostSessionChanged(() => runtime.mainWindow, event),
     })
     runtime.codexHostSessionService = codexHostSessions
@@ -603,27 +655,50 @@ export async function bootstrapMainProcessServices(
   }
 
   try {
+    const personalRoot = (): string | null => {
+      try {
+        return runtime.workspaceStateService?.getFixedSpaces().personal?.workspacePath ?? null
+      } catch {
+        return null
+      }
+    }
+    const ai: AiText = async (purpose, prompt, timeoutMs) => {
+      if (!runtime.agentBridge) throw new Error('本机 AI 未就绪')
+      return runtime.agentBridge.requestInternalText({ purpose, prompt, timeoutMs })
+    }
+    const purchases = new FoodPurchaseService(personalRoot)
+    runtime.foodPurchaseService = purchases
+    runtime.diaryDietExtractor = new DiaryDietExtractor({
+      dataDirectory: join(app.getPath('userData'), 'diet'),
+      readDiary: async (workspacePath, path) => {
+        if (!runtime.workspaceStateService) throw new Error('工作区服务未就绪')
+        const input = { action: 'read' as const, path, workspacePath }
+        return (await runtime.workspaceStateService.diaryDocument(input)).content
+      },
+      assertPersonalRoot: (path) => {
+        if (!purchases.isPersonalRoot(path)) throw new Error('只在“我的空间”中可用')
+      },
+      ai,
+    })
     runtime.dietService = new DietService({
       dataDirectory: join(app.getPath('userData'), 'diet'),
-      personalRoot: () => {
-        try {
-          return runtime.workspaceStateService?.getFixedSpaces().personal?.workspacePath ?? null
-        } catch {
-          return null
-        }
-      },
+      personalRoot,
       timezone: async (root) =>
         (await readWorkspaceSettings(root, 'diary')).settings.diary?.timezone ??
         defaultDiaryTimezone,
-      ai: async (purpose, prompt, timeoutMs) => {
-        if (!runtime.agentBridge) throw new Error('本机 AI 未就绪')
-        return runtime.agentBridge.requestInternalText({ purpose, prompt, timeoutMs })
-      },
+      ai,
     })
-    registerDietIpc(() => runtime.dietService, runtime.trustedRendererGuard)
+    registerDietIpc(
+      () => runtime.dietService,
+      () => runtime.diaryDietExtractor,
+      () => runtime.foodPurchaseService,
+      runtime.trustedRendererGuard,
+    )
     console.log('[CCLink Studio] 饮食推荐 IPC 已注册')
   } catch (error) {
     runtime.dietService = null
+    runtime.foodPurchaseService = null
+    runtime.diaryDietExtractor = null
     console.error('[CCLink Studio] 饮食推荐初始化失败，其他本地能力继续启动:', error)
   }
 
@@ -1097,6 +1172,12 @@ export async function bootstrapMainProcessServices(
     }),
   })
   console.log('[CCLink Studio] Runtime 组件管理 IPC 已注册')
+
+  runtime.cclinkAgentHostService = createCclinkAgentHostService()
+  registerCclinkAgentHostIpc(runtime.cclinkAgentHostService, runtime.trustedRendererGuard)
+  void runtime.cclinkAgentHostService
+    .initialize()
+    .catch((error) => console.error('[CCLink Agent] 启动失败，不影响本地功能:', error))
 
   try {
     const cclinkStateRoot = join(app.getPath('userData'), 'cclink-remote')
@@ -1694,6 +1775,8 @@ export async function shutdownMainProcessServices(
   runtime.techDailyService?.close()
   runtime.techDailyService = null
   runtime.dietService = null
+  runtime.foodPurchaseService = null
+  runtime.diaryDietExtractor = null
   runtime.meshyService = null
   runtime.imageGenerationService = null
   runtime.markdownIllustrationService = null

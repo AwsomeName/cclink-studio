@@ -41,6 +41,7 @@ import {
   CodexHostError,
   type CodexHostManifestDetails,
   type CodexHostWorkspaceFileResult,
+  record,
 } from './codexhost-client'
 import type { CodexHostConnection, CodexHostConnectionSummary } from './codexhost-connection-store'
 import {
@@ -942,8 +943,11 @@ export class CodexHostRemoteProvider implements RemoteProvider {
     }
     for (const candidate of candidates) {
       if (candidate.source === 'borrowed') {
-        const snapshot = await client.snapshot(candidate.threadId).catch(() => null)
-        if ((snapshot?.thread as { cwd?: unknown } | undefined)?.cwd !== root) continue
+        // Not `snapshot`: it would take the Thread's writer away from Codex Desktop (ADR 0058 §3).
+        const read = await client
+          .call('thread/read', { threadId: candidate.threadId, includeTurns: false })
+          .catch(() => null)
+        if (record(record(read)['thread'])['cwd'] !== root) continue
       }
       const scope = await this.tryScope(
         client,

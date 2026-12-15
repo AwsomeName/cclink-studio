@@ -1,5 +1,7 @@
 # CodexHost 远程项目 + 项目内对话 · 完整方案
 
+> **2026-12-15 修订：** 会话列表不再只恢复 Studio 创建的会话，改为显示远端当前项目的全部用户会话，见 [ADR 0058](../../decisions/0058-codexhost-remote-threads-as-session-list.md)。下文「从本地索引恢复」的描述已过时。
+
 > **现状（2026-12-14）：P1–P4 已实现，对话自 v0.2.63、文件浏览自 v0.2.61、文件搜索与下载自 v0.2.65、Office 预览自 v0.2.66 发布。** 实现与验收见 [P2](p2-implementation.md)、[P3](p3-implementation.md)、[P4](p4-implementation.md)；下文“未开工”是写作时的状态。
 
 > 2026-12-07。用户要求把方案一次讲完整，不再留半成品。页面和产品逻辑由 agy 设计，Claude 核对。

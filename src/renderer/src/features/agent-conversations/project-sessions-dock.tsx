@@ -22,7 +22,10 @@ import {
 import { formatRelativeSessionTime } from './session-sidebar-primitives'
 import { CodexRecoveryDialog } from './codex-recovery-dialog'
 import { RemoteSessionsSidebar } from '../cclink-remote/RemoteSessionsSidebar'
-import { useCodexHostSessionRows } from '../codexhost-workspace/codexhost-session-list'
+import {
+  LoadMoreSessions,
+  useCodexHostSessionRows,
+} from '../codexhost-workspace/codexhost-session-list'
 import './project-sessions-dock.css'
 
 type Badge = ReturnType<typeof conversationActivityBadge>
@@ -337,7 +340,7 @@ function CodexHostDockContent({
   workspace: RemoteWorkspaceRef
   revealChatLayout: () => void
 }): React.ReactElement {
-  const { rows, loaded, error } = useCodexHostSessionRows(workspace)
+  const { rows, loaded, error, notice, hasMore } = useCodexHostSessionRows(workspace)
   const toRow = (row: (typeof rows)[number]): DockSession => ({
     ...row,
     title: row.session.title,
@@ -354,7 +357,8 @@ function CodexHostDockContent({
       current={sorted.filter((row) => !row.session.archivedAt).map(toRow)}
       closed={closed.map(toRow)}
       closedCount={closed.length}
-      notice={error ?? (loaded ? undefined : '正在加载会话…')}
+      notice={error ?? notice ?? (loaded ? undefined : '正在加载会话…')}
+      more={hasMore ? <LoadMoreSessions workspaceRef={workspace} /> : undefined}
     />
   )
 }
@@ -369,6 +373,7 @@ function DockContent({
   closedCount,
   extraFilter,
   notice,
+  more,
 }: DockFrame & {
   current: DockSession[]
   closed: DockSession[]
@@ -376,6 +381,8 @@ function DockContent({
   extraFilter?: React.ReactNode
   /** Loading or failure text; replaces the empty state, never existing rows. */
   notice?: string
+  /** Loads sessions older than the listed ones. */
+  more?: React.ReactNode
 }): React.ReactElement {
   const [filter, setFilter] = useState<'全部' | '待关注' | '已归档'>('全部')
   const [search, setSearch] = useState(false)
@@ -478,6 +485,7 @@ function DockContent({
                 )}
               </div>
             )}
+            {filter === '全部' && more}
           </div>
         </div>
       )}
