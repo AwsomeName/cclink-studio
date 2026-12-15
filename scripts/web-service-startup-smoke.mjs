@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { openBrowserAddressInput } from './browser-toolbar-check.mjs'
 import { openAffairHistory, sidebarEntry } from './sidebar-entry-lib.mjs'
 // Uses the built Studio and real state files in an isolated profile. No live accounts or model calls.
 import assert from 'node:assert/strict'
@@ -149,7 +150,7 @@ try {
   assert.match(failed.file.content, /Local workspace remains available/)
   await (await sidebarEntry(page, '浏览器')).click()
   await page.locator('.browser-new-tab').waitFor()
-  const urlInput = page.getByPlaceholder('输入 URL...')
+  const urlInput = await openBrowserAddressInput(page)
   await urlInput.fill(`http://127.0.0.1:${server.address().port}/`)
   await urlInput.press('Enter')
   await page.waitForFunction(async () => {

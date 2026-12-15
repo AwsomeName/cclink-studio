@@ -834,6 +834,12 @@ describe('ScheduledTaskService', () => {
       confirmedExecutionDigest: first.task!.definition.executionDigest,
     })
 
+    // Pausing here is the user's choice: reading the task again must not call it changed elsewhere.
+    await serviceB.setEnabled({ workspacePath: workspaceB, taskId, enabled: false })
+    const paused = await serviceB.list(workspaceB)
+    expect(paused.tasks[0].activation).toMatchObject({ enabled: false, suspensionReason: null })
+    await serviceB.setEnabled({ workspacePath: workspaceB, taskId, enabled: true })
+
     // A title-only edit bumps the revision without changing what runs: B stays enabled.
     await serviceA.save({
       ...createInput(true),

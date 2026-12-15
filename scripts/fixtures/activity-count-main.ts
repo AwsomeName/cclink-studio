@@ -24,6 +24,8 @@ async function main(): Promise<void> {
   void gate.catch(() => {})
   const workspaces = new WorkspaceStateService()
   await workspaces.loadState()
+  // Opening a project registers it; the counter only reads tasks of registered projects.
+  await workspaces.setSection(workspace, 'layout', {})
   const service = new ScheduledTaskService(workspaces, {
     userDataPath: directory,
     runExecutor: {

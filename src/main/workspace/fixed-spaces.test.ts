@@ -121,6 +121,33 @@ describe('fixed personal/company spaces preserve original data', () => {
     )
   })
 
+  it('creates and reads a diary after the project settings saved a plan folder', async () => {
+    const project = join(paths.root, '日记项目')
+    await mkdir(join(project, '个人计划'), { recursive: true })
+    await service.getSnapshot(project)
+    await service.saveWorkspaceSettings({
+      workspacePath: project,
+      revision: null,
+      settings: {
+        version: 1,
+        name: '日记项目',
+        type: 'diary',
+        diary: {
+          directory: '个人计划',
+          planDirectory: '计划',
+          timezone: 'Asia/Shanghai',
+          taskIds: [],
+        },
+      },
+    })
+    const prepared = await service.diaryDocument({ action: 'prepare', workspacePath: project })
+    expect(prepared.created).toBe(true)
+    const path = prepared.path.slice(project.length + 1)
+    await expect(
+      service.diaryDocument({ action: 'read', workspacePath: project, path }),
+    ).resolves.toMatchObject({ path: prepared.path })
+  })
+
   it('drops an old binding to another project folder without touching that folder', async () => {
     const project = join(paths.root, '旧项目')
     await mkdir(project)

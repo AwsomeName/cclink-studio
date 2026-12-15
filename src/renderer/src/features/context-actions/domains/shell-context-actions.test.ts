@@ -87,6 +87,16 @@ describe('shell context commands', () => {
     }
   })
 
+  it.each([
+    ['handoffs', '打开交办'],
+    ['bots', '打开Bot'],
+  ])('names the %s entry as the sidebar does', (activityId, label) => {
+    const command = createShellContextCommands().find((item) => item.id === 'activity.open')!
+    expect(
+      command.contextLabel?.({ source: 'context-menu', target: { kind: 'activity', activityId } }),
+    ).toBe(label)
+  })
+
   it('opens settings without adding an activity and rejects unknown and inherited keys', async () => {
     const command = createShellContextCommands().find((item) => item.id === 'activity.open')!
     await command.action({

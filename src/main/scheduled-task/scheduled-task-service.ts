@@ -1811,7 +1811,14 @@ export class ScheduledTaskService {
         }
         continue
       }
-      if (definition.source === 'shared' && !isActivationRunnable(activation, definition)) {
+      // A task the user simply paused here has nothing to suspend; it is not "changed elsewhere".
+      const pausedByUser =
+        !activation.enabled && activation.nextRunAt === null && activation.suspensionReason === null
+      if (
+        definition.source === 'shared' &&
+        !pausedByUser &&
+        !isActivationRunnable(activation, definition)
+      ) {
         if (
           activation.enabled ||
           activation.nextRunAt !== null ||

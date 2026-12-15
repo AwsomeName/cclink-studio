@@ -166,6 +166,15 @@ describe('GitWorkspaceService', () => {
     expect(snapshot.ignoredSharedTaskDefinitions).toEqual([
       { path: taskPath, rule: expect.stringContaining('.gitignore') },
     ])
+
+    // A later "!" rule keeps the file, so nothing is reported any more.
+    await writeFile(
+      join(workspacePath, '.gitignore'),
+      '/.cclink-studio/*\n!/.cclink-studio/shared/\n!/.cclink-studio/shared/scheduled-tasks/*.json\n',
+      'utf-8',
+    )
+    const kept = await createService(workspacePath).getSnapshot(workspacePath)
+    expect(kept.ignoredSharedTaskDefinitions ?? []).toEqual([])
   })
 
   it('commits existing staged content without absorbing an unselected partial worktree change', async () => {

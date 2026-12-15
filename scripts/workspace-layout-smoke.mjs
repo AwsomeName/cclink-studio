@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { closeFirstUseDialog } from './first-use-dialog.mjs'
 import { sidebarEntry } from './sidebar-entry-lib.mjs'
 import { createServer } from 'node:http'
 import { spawn } from 'node:child_process'
@@ -163,6 +164,7 @@ async function connect(previousLog = '') {
   browser = { contexts: () => [electronApp.context()], close: () => electronApp.close() }
   page = await electronApp.firstWindow()
   await page.waitForSelector('.main-window', { timeout: 30_000 })
+  await closeFirstUseDialog(page)
   await resizeWindow(1440)
 }
 
@@ -574,16 +576,17 @@ try {
       await page.keyboard.press('ControlOrMeta+B')
       const agentWidth = () =>
         page.locator('.agent-side-shell').evaluate((el) => el.getBoundingClientRect().width)
-      await until(agentWidth, (width) => width === 220, 'Compact Agent stays at 220px')
+      // 900 - 250 sidebar - 2 × 4 handles - 320 minimum workbench.
+      await until(agentWidth, (width) => width === 322, 'Compact Agent stays at 322px')
       const box = await page.getByRole('separator', { name: 'Agent 面板宽度' }).boundingBox()
       await page.mouse.move(box.x + 2, box.y + 50)
       await page.mouse.down()
       await page.mouse.move(box.x - 18, box.y + 50)
-      await until(agentWidth, (width) => Math.abs(width - 240) < 1, 'Retained Agent previews drag')
+      await until(agentWidth, (width) => Math.abs(width - 342) < 1, 'Retained Agent previews drag')
       await page.mouse.move(box.x + 2, box.y + 50)
       await until(
         agentWidth,
-        (width) => Math.abs(width - 220) < 1,
+        (width) => Math.abs(width - 322) < 1,
         'Returning pointer restores retained display',
       )
       await page.mouse.up()
@@ -595,17 +598,17 @@ try {
       await page.mouse.down()
       await page.mouse.move(box.x - 18, box.y + 50)
       await page.mouse.up()
-      await until(agentWidth, (width) => Math.abs(width - 240) < 1, 'Explicit Agent resize commits')
-      assert((await stored(a)).agentPanelWidth === 240, 'Explicit resize not saved')
+      await until(agentWidth, (width) => Math.abs(width - 342) < 1, 'Explicit Agent resize commits')
+      assert((await stored(a)).agentPanelWidth === 342, 'Explicit resize not saved')
       await page.keyboard.press('ControlOrMeta+B')
       await until(
         agentWidth,
-        (width) => Math.abs(width - 240) < 1,
+        (width) => Math.abs(width - 342) < 1,
         'Expansion retains explicitly resized Agent',
       )
       await resizeWindow(1440)
       await setLayout(layoutA)
-      return { before: 220, preview: 240, returned: 220, savedAfterReturn: 350, committed: 240 }
+      return { before: 322, preview: 342, returned: 322, savedAfterReturn: 350, committed: 342 }
     },
   )
   await check('window shrink/grow never overwrites the saved target width', async () => {
@@ -669,9 +672,10 @@ try {
         if (keyboard) await button.press('Shift+F10')
         else await button.click({ button: 'right' })
         const menu = page.locator('.unified-context-menu')
-        await menu.getByRole('menuitem', { name: /打开/ }).first().click()
+        // An open panel shows its entry as a checked item.
+        await menu.locator('[role^="menuitem"]', { hasText: /打开/ }).first().click()
         if (name === '浏览器' && !keyboard)
-          assert.equal(await page.locator('.activity-panel[data-panel=browser]').count(), 0)
+          assert((await page.locator('.activity-panel[data-panel=browser]').count()) === 0, name)
         else await check()
       }
       await page.keyboard.press('Escape')
@@ -824,7 +828,7 @@ try {
     try {
       await setLayout({ ...layoutA, sidebarWidth: 250, agentPanelWidth: 700 })
       await resizeWindow(900, 560)
-      await until(agentWidth, (width) => Math.abs(width - 528) < 1, 'Agent 528px clamp')
+      await until(agentWidth, (width) => Math.abs(width - 576) < 1, 'Agent 576px clamp')
       const before = await snapshot()
       assert(before.saved.agentPanelWidth === 700, 'Agent target precondition not 700px')
       const box = await page.getByRole('separator', { name: 'Agent 面板宽度' }).boundingBox()
@@ -833,7 +837,7 @@ try {
       await page.mouse.move(x, y)
       await page.mouse.down()
       await page.mouse.move(x + 20, y)
-      await until(agentWidth, (width) => Math.abs(width - 508) < 1, 'Agent 508px preview')
+      await until(agentWidth, (width) => Math.abs(width - 556) < 1, 'Agent 556px preview')
       const preview = await snapshot()
       assert(preview.activeDrag, 'Agent preview has no active gesture')
       assert(preview.saved.agentPanelWidth === 700, 'Preview overwrote Agent target')
@@ -844,7 +848,7 @@ try {
       })
       await until(
         agentWidth,
-        (width) => Math.abs(width - 528) < 1,
+        (width) => Math.abs(width - 576) < 1,
         'Agent returns to its pre-drag width after sidebar toggle',
       )
       const cancelled = await snapshot()
@@ -972,18 +976,19 @@ try {
         await page.waitForSelector('[data-agent-navigation="chat"]')
         await measure(browserATabId, urlA, 'restart-a')
         await open(b)
-        await assertLayout(b, navigationB)
-        await page.waitForSelector('[data-agent-navigation="list"]')
-        const listOnlyWidth = await until(
+        // The conversation list is a temporary view: reopening a project returns to the chat.
+        await assertLayout(b, { ...navigationB, agentContentMode: 'chat' })
+        await page.waitForSelector('[data-agent-navigation="chat"]')
+        const restoredWidth = await until(
           () => page.locator('.agent-side-shell').evaluate((element) => element.clientWidth),
           (width) => Math.abs(width - navigationB.agentPanelWidth) < 2,
-          'B restored list width after layout transition',
+          'B restored Agent width after layout transition',
         )
         await open(a)
         await assertLayout(a, navigationA)
         await page.waitForSelector('[data-agent-navigation="chat"]')
         await page.screenshot({ path: join(evidenceDir, 'restored-layout.png') })
-        return { expandedWidth: 700, listWidthA: 240, listWidthB: listOnlyWidth }
+        return { widthA: 700, widthB: restoredWidth }
       } finally {
         await open(b)
         await setLayout(layoutB)
@@ -1083,9 +1088,10 @@ try {
             )
             await page.keyboard.press('Escape')
             await page.locator('.activity-mode').focus()
+            // Every expanded file row is a Tab stop, and the tree fixture has 80 of them.
             for (
               let index = 0;
-              index < 100 &&
+              index < 250 &&
               !(await page
                 .locator('.project-sidebar-footer button')
                 .evaluate((el) => el === document.activeElement));
@@ -1137,38 +1143,34 @@ try {
       await setLayout(layoutA)
     },
   )
-  await check(
-    'preserved Settings stays visible after system layout restore; user mode wins',
-    async () => {
-      const preserved = await page.evaluate(async (targetPath) => {
-        const { useTabStore } = await import('/src/stores/tab-store.ts')
-        const { openWorkspaceRef } =
-          await import('/src/features/workspace-open/workspace-open-controller.ts')
-        useTabStore.getState().openTab({ type: 'settings', title: '设置', icon: '⚙️' })
-        const settingsTab = useTabStore.getState().getActiveTab()
-        await openWorkspaceRef({ kind: 'local', path: targetPath })
-        return {
-          sameTab: useTabStore.getState().getActiveTab() === settingsTab,
-          activeTabId: useTabStore.getState().activeTabId,
-        }
-      }, settingsDefault)
-      assert(preserved.sameTab, 'The same global Settings Tab was not retained')
-      await page.waitForFunction(async () => {
-        const { useUIStore } = await import('/src/stores/ui-store.ts')
-        const ui = useUIStore.getState()
-        return ui.agentPanelMode === 'right' && ui.agentPanelModeSource === 'system'
-      })
-      await page.locator('.settings-page').waitFor({ state: 'visible' })
-      const systemLayout = await layout()
-      await open(b)
-      await assertLayout(b, layoutB)
-      await page.locator('.settings-page').waitFor({ state: 'visible' })
-      const userLayout = await layout()
-      assert(userLayout.agentPanelModeSource === 'user', 'Settings context overwrote user source')
-      await page.screenshot({ path: join(evidenceDir, 'settings-preserved.png') })
-      return { preserved, systemLayout, userLayout }
-    },
-  )
+  await check('Studio settings cover the workbench without touching project layouts', async () => {
+    await open(settingsDefault)
+    await page.waitForFunction(async () => {
+      const { useUIStore } = await import('/src/stores/ui-store.ts')
+      const ui = useUIStore.getState()
+      return ui.agentPanelMode === 'right' && ui.agentPanelModeSource === 'system'
+    })
+    const systemLayout = await layout()
+    const settings = page.locator('#studio-settings-page')
+    await page.getByRole('button', { name: 'Studio 设置', exact: true }).click()
+    await settings.waitFor({ state: 'visible' })
+    await page.screenshot({ path: join(evidenceDir, 'settings-open.png') })
+    // Picking a project in the top bar leaves the settings page, as a user would.
+    await page.locator('.app-topbar').getByText(basename(b), { exact: true }).click()
+    await settings.waitFor({ state: 'detached' })
+    await until(layout, (current) => current.workspaceKey === b, 'Project B opened')
+    await assertLayout(b, layoutB)
+    const userLayout = await layout()
+    assert(userLayout.agentPanelModeSource === 'user', 'Settings overwrote the user layout')
+    await open(settingsDefault)
+    const reopened = await layout()
+    assert(
+      reopened.agentPanelMode === systemLayout.agentPanelMode &&
+        reopened.sidebarWidth === systemLayout.sidebarWidth,
+      'Settings changed the default project layout',
+    )
+    return { systemLayout, userLayout }
+  })
   await check('real scheduled Runtime query/event counter without Agent calls', async () =>
     runActivityCountSmoke({ evidenceDir, workspaceRoot, rootDir }),
   )

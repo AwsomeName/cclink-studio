@@ -1348,6 +1348,8 @@ export class GitWorkspaceService {
       try {
         const result = await this.runner.run(repositoryRoot, ['check-ignore', '-v', '--', path])
         const rule = result.stdout.trim().split('\t')[0] || '未知 Git ignore 规则'
+        // With -v Git also reports (and exits 0 for) a "!" rule, which keeps the file.
+        if (/^.*?:\d+:!/.test(rule)) continue
         ignored.push({ path, rule })
       } catch (error) {
         if (error instanceof GitBackupError && error.code === 'GIT_COMMAND_FAILED') continue

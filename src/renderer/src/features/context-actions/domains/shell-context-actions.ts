@@ -47,7 +47,8 @@ const ACTIVITY_LABELS: Record<string, string> = {
   writing: '写作',
   'product-shape': '产品造型',
   longterm: '周期值守',
-  owner: '交办',
+  handoffs: '交办',
+  bots: 'Bot',
   settings: '设置',
 }
 

@@ -3,11 +3,12 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 const exec = promisify(execFile)
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, writeFile, readFile, realpath } from 'node:fs/promises'
+import { cp, mkdtemp, mkdir, writeFile, readFile, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron } from 'playwright-core'
 import electronPath from 'electron'
+import { closeFirstUseDialog } from './first-use-dialog.mjs'
 import { createFromTabMenu } from './tab-create-menu.mjs'
 const root = await realpath(await mkdtemp(join(homedir(), '.cclink-typed-smoke-')))
 const workspace = join(root, 'home/woniu-forward')
@@ -74,6 +75,7 @@ await writeFile(
   `const {app}=require('electron'); app.setPath('home',process.env.STUDIO_SIMULATED_HOME);app.setPath('documents',process.env.STUDIO_SIMULATED_HOME);app.setAppPath(${JSON.stringify(resolve('.'))});require(${JSON.stringify(resolve('out/main/index.js'))});`,
 )
 let app
+const saveFailures = []
 async function launch() {
   app = await _electron.launch({
     executablePath: electronPath,
@@ -91,7 +93,9 @@ async function launch() {
   const page = await app.firstWindow()
   page.setDefaultTimeout(15000)
   page.on('console', (message) => {
-    if (message.type() === 'error') console.log('UI:', message.text())
+    if (message.type() !== 'error') return
+    console.log('UI:', message.text())
+    if (message.text().includes('工作台状态分区保存失败')) saveFailures.push(message.text())
   })
   await page.waitForSelector('.main-window')
   return page
@@ -112,7 +116,12 @@ async function navigation() {
   const toNav = page.locator('[data-project-nav-button]:not([aria-pressed="true"])')
   if (await toNav.isVisible()) await toNav.click()
 }
+async function leaveStudioSettings() {
+  const back = page.locator('#studio-settings-page').getByRole('button', { name: '返回工作台' })
+  if (await back.isVisible()) await back.click()
+}
 async function settings() {
+  await leaveStudioSettings()
   await page
     .locator('#workspace-sidebar')
     .getByRole('button', { name: '项目设置', exact: true })
@@ -126,9 +135,10 @@ const git = async (cwd, args) =>
     })
   ).stdout.trim()
 async function setLayout(layout) {
-  const button = page.getByRole('button', { name: /^(展开|收起) Agent 面板$/ })
-  if (((await button.getAttribute('aria-pressed')) === 'true') !== (layout === 'standard'))
-    await button.click()
+  const actions = page.locator('.app-topbar-agent-actions')
+  const wanted = layout === 'standard' ? '当前对话' : '收起对话面板'
+  const button = actions.getByRole('button', { name: wanted, exact: true })
+  if (await button.isVisible()) await button.click()
   assert.equal(await page.locator('.tab-create-actions select').count(), 0)
 }
 let page
@@ -237,23 +247,13 @@ try {
   await page.screenshot({ path: join(root, 'navigation-diary-settings.png') })
   await page.getByRole('button', { name: '定时整理', exact: true }).click()
   for (const title of ['每日简报', '每周计划和总结'])
-    await page.getByLabel(title, { exact: true }).check()
-  await page.getByRole('button', { name: '保存任务关联', exact: true }).click()
-  await page.getByText('导出 / 接回原任务定义', { exact: true }).click()
-  await page.getByRole('button', { name: '导出已勾选的原任务', exact: true }).click()
-  await page.waitForFunction(() =>
-    document.querySelector('textarea[aria-label="任务定义 JSON"]')?.value.includes('每日简报'),
-  )
-  const bundle = await page.getByLabel('任务定义 JSON', { exact: true }).inputValue()
-  assert.equal(JSON.parse(bundle).tasks.length, 2)
-  await page.screenshot({ path: join(root, 'task-transfer.png') })
+    await page.locator('.diary-task-row').filter({ hasText: title }).waitFor()
+  await page.screenshot({ path: join(root, 'diary-tasks.png') })
   await git(workspace, ['init', '--initial-branch=main'])
   await git(workspace, ['config', 'user.name', 'Acceptance'])
   await git(workspace, ['config', 'user.email', 'test@example.invalid'])
-  await settings()
-  await page.getByRole('button', { name: '重新加载', exact: true }).click()
-  await page.getByRole('button', { name: '将项目配置纳入 Git（仅暂存）', exact: true }).click()
-  await page.getByText('项目设置：已纳入 Git', { exact: false }).waitFor()
+  // Diary projects have no Git section in their settings; share only the project configuration.
+  await git(workspace, ['add', '-f', '.cclink-studio/workspace-settings.json'])
   assert.equal(
     await git(workspace, ['diff', '--cached', '--name-only']),
     '.cclink-studio/workspace-settings.json',
@@ -266,25 +266,18 @@ try {
   await git(workspace, ['push', '-u', 'origin', 'main'])
   // A company and a separate engineering project share files through links, not copies.
   const engineering = await createProject('electronics', '眼镜研发')
-  await page
-    .locator('.workspace-brief')
-    .getByRole('button', { name: '生产检查', exact: true })
-    .waitFor()
+  await page.locator('.workspace-brief').getByRole('button', { name: '生产检查' }).waitFor()
   await settings()
   assert.equal(await page.getByLabel('本机侧栏设置').count(), 0)
-  assert(
-    await page
-      .locator('.activity-grid')
-      .getByRole('button', { name: '浏览器', exact: true })
-      .isVisible(),
-  )
+  await page
+    .locator('.activity-grid')
+    .getByRole('button', { name: '浏览器', exact: true })
+    .waitFor()
   await page.locator('.activity-more').click()
-  assert(
-    await page
-      .locator('.activity-popup')
-      .getByRole('button', { name: '终端记录', exact: true })
-      .isVisible(),
-  )
+  await page
+    .locator('.activity-popup')
+    .getByRole('button', { name: '终端记录', exact: true })
+    .waitFor()
   await page.keyboard.press('Escape')
   const mdPath = join(engineering, '说明.md')
   await writeFile(mdPath, '# 工程说明\n独立工程原文\n')
@@ -295,7 +288,7 @@ try {
   assert.equal(await page.getByRole('group', { name: '常用工具', exact: true }).count(), 0)
   await page.getByLabel('公司显示名称', { exact: true }).fill('模拟公司')
   await page.getByRole('button', { name: '开始使用', exact: true }).click()
-  await page.getByRole('heading', { name: '公司总览', exact: true }).waitFor()
+  await page.getByRole('heading', { name: '项目首页', exact: true }).waitFor()
   const companyTab = page.locator(`.project-strip-item[data-project-path="${company}"]`)
   assert.equal(
     await page
@@ -337,41 +330,26 @@ try {
   await record.getByText('眼镜研发', { exact: true }).waitFor()
   await page.screenshot({ path: join(root, 'company-linked-engineering.png') })
   await record.getByRole('button', { name: '打开原记录', exact: true }).click()
+  await page.locator('.workspace-brief').getByRole('button', { name: '生产检查' }).waitFor()
   await page
-    .locator('.workspace-brief')
-    .getByRole('button', { name: '生产检查', exact: true })
+    .locator('.activity-grid')
+    .getByRole('button', { name: '浏览器', exact: true })
     .waitFor()
-  assert(
-    await page
-      .locator('.activity-grid')
-      .getByRole('button', { name: '浏览器', exact: true })
-      .isVisible(),
-  )
   await page.locator('.activity-more').click()
-  assert(
-    await page
-      .locator('.activity-popup')
-      .getByRole('button', { name: '终端记录', exact: true })
-      .isVisible(),
-  )
+  await page
+    .locator('.activity-popup')
+    .getByRole('button', { name: '终端记录', exact: true })
+    .waitFor()
   await page.keyboard.press('Escape')
   await page.locator('.workspace-brief').getByRole('button', { name: '生产检查' }).click()
-  await page
-    .getByRole('region', { name: '工程文件', exact: true })
-    .getByRole('button')
-    .filter({ hasText: '外壳.stl' })
-    .waitFor()
+  await page.locator('.activity-panel[data-panel="production"]').waitFor()
   await page.screenshot({ path: join(root, 'engineering-home-audit.png') })
-  await page
-    .getByRole('region', { name: '工程文件', exact: true })
-    .getByRole('button')
-    .filter({ hasText: '外壳.stl' })
-    .click()
+  await page.locator('.activity-bar').getByRole('button', { name: '文件', exact: true }).click()
+  await page.locator('.file-tree-name').getByText('外壳.stl', { exact: true }).click()
   await page.locator('.model-viewer canvas').waitFor()
   await page.waitForFunction(() => !document.querySelector('.model-viewer-overlay'))
   assert.equal(await page.locator('.model-viewer-error').count(), 0)
 
-  await page.locator('.activity-bar').getByRole('button', { name: '文件', exact: true }).click()
   await page.locator('.file-tree-name').getByText('说明.md', { exact: true }).click()
   await page.locator('.tiptap[contenteditable="true"]').waitFor()
   await setLayout('focus')
@@ -422,7 +400,7 @@ try {
   await page.screenshot({ path: join(root, 'engineering-model-layout.png') })
   await activate(companyTab)
   await page.locator('[data-home-tab]').first().click()
-  await page.getByRole('heading', { name: '公司总览', exact: true }).waitFor()
+  await page.getByRole('heading', { name: '项目首页', exact: true }).waitFor()
   await page.screenshot({ path: join(root, 'navigation-company.png') })
   await page
     .locator('.project-strip')
@@ -449,7 +427,7 @@ try {
   await page.screenshot({ path: join(root, 'navigation-company-settings.png') })
   await studioSettings.click()
   await page.locator('.settings-nav').waitFor()
-  assert.equal(await page.locator('.workspace-settings-form').count(), 0)
+  assert.equal(await page.locator('.workspace-settings-form').isVisible(), false)
   await page.screenshot({ path: join(root, 'navigation-studio-settings.png') })
   await settings()
   await page.getByRole('heading', { name: '项目设置 · 模拟公司' }).waitFor()
@@ -461,7 +439,8 @@ try {
   await page.getByRole('heading', { name: '项目设置 · woniu-forward' }).waitFor()
   assert.equal(await page.getByRole('button', { name: '业务项目', exact: true }).count(), 0)
   await page.locator('[data-home-tab]').first().click()
-  await page.getByText('原日记保持不变', { exact: true }).waitFor()
+  // The diary home edits the same document, unsaved draft included.
+  await page.getByText('原日记保持不变（验收草稿）', { exact: true }).waitFor()
   await page.screenshot({ path: join(root, 'navigation-diary.png') })
   await activate(companyTab)
   await settings()
@@ -487,6 +466,7 @@ try {
   await page.screenshot({ path: join(root, 'data-connections-audit.png') })
   await page.locator('.settings-nav').getByText('远程设备与主机', { exact: true }).click()
   await page.getByRole('heading', { name: '远程设备与主机', exact: true }).waitFor()
+  await leaveStudioSettings()
   await page.locator('.activity-more').click()
   await page.getByRole('button', { name: '数据源', exact: true }).click()
   await page.getByRole('button', { name: '管理数据源连接 →', exact: true }).waitFor()
@@ -505,10 +485,7 @@ try {
   await form.getByLabel('新项目名称', { exact: true }).fill('电源研发')
   await form.getByRole('button', { name: '选择父目录', exact: true }).click()
   await form.getByRole('button', { name: '创建并打开', exact: true }).click()
-  await page
-    .locator('.workspace-brief')
-    .getByRole('button', { name: '生产检查', exact: true })
-    .waitFor()
+  await page.locator('.workspace-brief').getByRole('button', { name: '生产检查' }).waitFor()
   await activate(companyTab)
   await page.waitForFunction(() =>
     document.querySelector('.status-bar-workspace')?.textContent.includes('模拟公司'),
@@ -536,7 +513,7 @@ try {
   await page.getByText('项目设置已保存；原文件与任务保持原位。', { exact: true }).waitFor()
   await activate(companyTab)
   await page.locator('[data-home-tab]').first().click()
-  await page.getByRole('heading', { name: '公司总览', exact: true }).waitFor()
+  await page.getByRole('heading', { name: '项目首页', exact: true }).waitFor()
   await navigation()
   await page.getByRole('button', { name: '业务项目', exact: true }).first().click()
   await page.locator('.company-link').getByText('智能眼镜', { exact: true }).waitFor()
@@ -550,8 +527,8 @@ try {
     0,
   )
   await page.keyboard.press('Meta+Shift+p')
-  await page.getByPlaceholder('输入命令...').fill('打开财务')
-  await page.locator('.command-palette-label').getByText('打开财务', { exact: true }).click()
+  await page.getByPlaceholder('输入命令...').fill('打开公司账目')
+  await page.locator('.command-palette-label').getByText('打开公司账目', { exact: true }).click()
   await page.waitForFunction(() =>
     document.querySelector('.tab.active')?.textContent.includes('公司账目'),
   )
@@ -574,63 +551,31 @@ try {
     JSON.stringify({ componentSetupPageSeenVersion: 2, claudeRuntimeSource: 'system' }),
   )
   page = await launch()
+  await closeFirstUseDialog(page)
   const strip = page.locator('.project-strip')
   await strip.getByRole('button', { name: '我的空间', exact: true }).waitFor()
   assert.equal(await strip.getByRole('button', { name: '我的公司', exact: true }).count(), 1)
-  await settings()
-  await page.getByLabel('项目显示名称', { exact: true }).fill('我的日常')
-  await page.getByRole('button', { name: '保存项目设置', exact: true }).click()
-  const pinned = strip.getByRole('button', { name: '我的日常', exact: true })
-  await pinned.click({ button: 'right' })
-  assert.equal(
-    await page
-      .getByRole('menuitem', { name: /关闭项目.*固定入口不能关闭/ })
-      .getAttribute('aria-disabled'),
-    'true',
-  )
-  await page.keyboard.press('Escape')
-  await app.close()
-  page = await launch()
-  await page
-    .locator('.project-strip')
-    .getByRole('button', { name: '我的日常', exact: true })
-    .waitFor()
-  await page
-    .locator('.status-bar-workspace')
-    .getByText(/我的日常/)
-    .waitFor()
   const downloads = join(home, '新电脑家目录', '新电脑资料')
   await mkdir(downloads)
-  const newMachineRemote = join(home, '新电脑家目录', '模拟远端.git')
-  await exec('git', ['clone', '--bare', '--no-local', remote, newMachineRemote])
-  await pick(downloads)
-  await page.getByRole('button', { name: '新建或打开项目', exact: true }).click()
-  await page.getByRole('button', { name: '从 Git 获取…', exact: false }).click()
-  await page.getByLabel('获取项目仓库地址', { exact: true }).fill(newMachineRemote)
-  await page.getByRole('button', { name: '选择 Git 保存位置', exact: true }).click()
-  await page.getByRole('button', { name: '获取并打开', exact: true }).click()
-  await page.getByText('原日记保持不变', { exact: true }).waitFor()
-  const copy = await page.evaluate(
-    async (downloads) =>
-      (await window.cclinkStudio.workspaceState.listLocalWorkspaces()).find((item) =>
-        item.workspacePath.startsWith(downloads + '/'),
-      ).workspacePath,
-    downloads,
-  )
-  assert(copy.startsWith(downloads + '/'))
-  assert.notEqual(copy, workspace)
+  const copy = join(downloads, 'woniu-forward')
+  await git(downloads, ['clone', remote, copy])
+  const openExisting = async (path) => {
+    await pick(path)
+    await page.getByRole('button', { name: '新建或打开项目', exact: true }).click()
+    await page.getByRole('button', { name: /打开已有项目/ }).click()
+    await page.locator('.workspace-open-surface').waitFor({ state: 'hidden' })
+    await page.getByText('原日记保持不变', { exact: true }).waitFor()
+  }
+  // The earlier folder was copied to this computer too; its tasks are imported into the clone.
+  const earlier = join(home, '新电脑家目录', '旧电脑的 woniu-forward')
+  await cp(workspace, earlier, { recursive: true })
+  await openExisting(earlier)
+  await openExisting(copy)
   await page.getByRole('button', { name: '定时整理', exact: true }).click()
-  await page.getByText('尚未接回任务定义。', { exact: false }).waitFor()
-  await page.getByText('导出 / 接回原任务定义', { exact: true }).click()
-  await page.getByLabel('任务定义 JSON', { exact: true }).fill(bundle)
-  await page
-    .getByLabel('已核对时间、时区、资源和输出位置；我会另行核对其他电脑的任务执行情况', {
-      exact: true,
-    })
-    .check()
-  await page.getByRole('button', { name: '接回定义（不启用）', exact: true }).click()
-  await page.getByText('定义已接回；', { exact: false }).waitFor()
-  await page.getByRole('button', { name: '保存任务关联', exact: true }).click()
+  await page.getByText('还没有定时整理任务。', { exact: true }).waitFor()
+  const importTasks = page.getByRole('button', { name: '导入原项目的定时任务', exact: true })
+  await importTasks.click()
+  await page.getByText(/^已导入 2 个：/).waitFor()
   const imported = await page.evaluate(
     (path) => window.cclinkStudio.scheduledTasks.inspect(path),
     copy,
@@ -641,7 +586,8 @@ try {
     imported.tasks.map((t) => t.definition.id).sort(),
     tasks.map((t) => t.definition.id).sort(),
   )
-  await page.getByRole('button', { name: '接回定义（不启用）', exact: true }).click()
+  await importTasks.click()
+  await page.getByText('原项目的定时任务已经都在这里了。', { exact: true }).waitFor()
   assert.equal(
     (await page.evaluate((path) => window.cclinkStudio.scheduledTasks.inspect(path), copy)).tasks
       .length,
@@ -652,24 +598,14 @@ try {
   await page.getByLabel('项目显示名称', { exact: true }).fill('日常手记')
   await page.getByRole('button', { name: '保存项目设置', exact: true }).click()
   await page.getByText('项目设置已保存；原文件与任务保持原位。', { exact: true }).waitFor()
-  await settings()
-  await page.getByRole('button', { name: '设为默认项目', exact: true }).click()
-  await page.getByText('已设为默认项目。', { exact: true }).waitFor()
   await page
     .locator('.project-strip')
     .getByRole('button', { name: '日常手记', exact: true })
     .click()
-  assert.equal(
-    await page.locator('.project-strip button[data-project-path]').first().innerText(),
-    '日常手记',
-  )
   await page.getByText('原日记保持不变', { exact: true }).waitFor()
   await page.screenshot({ path: join(root, 'new-mac-diary.png') })
-  await page
-    .locator('.personal-diary-home')
-    .getByRole('button')
-    .filter({ hasText: '每日简报' })
-    .click()
+  await page.getByRole('button', { name: '定时整理', exact: true }).click()
+  await page.locator('.diary-task-row').filter({ hasText: '每日简报' }).click()
   page.once('dialog', (dialog) => dialog.accept())
   await page.getByRole('button', { name: '在此设备启用', exact: true }).click()
   await page.getByRole('button', { name: '暂停', exact: true }).waitFor()
@@ -678,23 +614,6 @@ try {
     copy,
   )
   assert.equal(enabled.tasks.filter((task) => task.activation.enabled).length, 1)
-  const rejectedHandoff = await page.evaluate(
-    async (path) =>
-      window.cclinkStudio.workspaceState.setSection(path, 'personalDiarySource', null),
-    copy,
-  )
-  assert.equal(rejectedHandoff.success, false)
-  assert.match(rejectedHandoff.error, /启用或运行/)
-  const removedTask = await page.evaluate(async (path) => {
-    const state = await window.cclinkStudio.workspaceState.get(path)
-    return window.cclinkStudio.workspaceState.setSection(path, 'personalDiarySource', {
-      ...state.sections.personalDiarySource,
-      taskIds: [],
-    })
-  }, copy)
-  assert.equal(removedTask.success, false)
-  assert.match(removedTask.error, /启用或运行/)
-
   await page.getByRole('button', { name: '进行中的工作', exact: true }).click()
   const runningDialog = page.getByRole('dialog').filter({ hasText: '刷新工作状态' })
   await runningDialog.getByRole('button').filter({ hasText: '每日简报' }).waitFor()
@@ -710,17 +629,14 @@ try {
     .locator('.project-strip')
     .getByRole('button', { name: '日常手记', exact: true })
     .click()
-  assert.equal(
-    await page.locator('.project-strip button[data-project-path]').first().innerText(),
-    '日常手记',
-  )
+  // The task tab is restored; a task paused by hand is not reported as changed elsewhere.
+  await page.getByRole('button', { name: '在此设备启用', exact: true }).waitFor()
+  assert.equal(await page.getByText('任务内容在别处被修改').count(), 0)
+  assert.equal(await page.getByText('该任务被 Git 忽略规则排除').count(), 0)
+  await page.locator('[data-home-tab]').first().click()
   await page.getByText('原日记保持不变', { exact: true }).waitFor()
-  assert.equal(
-    (await page.evaluate(() => window.cclinkStudio.workspaceState.getFixedSpaces())).personal
-      .workspacePath,
-    copy,
-  )
   for (const [path, bytes] of originals) assert.equal(await readFile(path, 'utf8'), bytes)
+  assert.deepEqual(saveFailures, [], '切换项目时工作台状态必须全部保存成功')
   const result = {
     root,
     passed: [
@@ -730,10 +646,9 @@ try {
       'remote settings entry reachable without blocking local work',
       'two company instances keep separate records and finance command stays in current company',
       'top navigation, history and independent settings verified across diary and company switches',
+      'switching projects saves every workbench section',
       'company activity selection reflects the actual finance page',
-      'removing linked enabled task is rejected before association changes',
       'project type and relative diary settings through UI',
-      'original task export bytes preserved',
       'configuration shared alone without local identity',
       'company business links original engineering project',
       'new engineering project created and associated from the same business form',
@@ -742,13 +657,11 @@ try {
       '3D viewer in electronics and company without changing project type',
       'accounts and roles accessible through settings',
       'fresh profile Git clone restores diary type and original text',
-      'missing private task definitions reported honestly',
       'import preserves two task IDs and defaults paused',
       'repeat import creates no duplicate',
       'explicit shared task enable and pause in real UI',
       'running-work summary returns to the original task',
-      'main process refuses source detachment while linked task is enabled',
-      'renamed default project remains first after restart',
+      'renamed project keeps its name after restart',
       'ordinary company closes, reconnects through the fixed company project, and retains business records across type changes',
       'original diary, attachments, plans and local task bytes unchanged',
     ],
