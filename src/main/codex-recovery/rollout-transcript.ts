@@ -198,6 +198,36 @@ export function splitCodexDesktopPrompt(raw: string): { request: string; files: 
   }
 }
 
+/**
+ * Codex also starts turns by itself. Scheduled heartbeats are noise; any other reply continues the
+ * previous turn, and would otherwise vanish because nobody typed a prompt for it.
+ */
+function foldUnpromptedReplies(turns: readonly MutableTurn[]): void {
+  let previous: MutableTurn | undefined
+  for (const turn of turns) {
+    if (turn.user?.text) {
+      previous = turn
+      continue
+    }
+    const replied = turn.content.some(
+      (block) => block.type === 'text' && !/^\s*<heartbeat>/.test(block.text),
+    )
+    if (!previous || !replied) continue
+    previous.content.push(...visibleContent(turn))
+    previous.lastAt = Math.max(previous.lastAt, turn.lastAt)
+    previous.completedAt = Math.max(previous.completedAt ?? 0, turn.completedAt ?? turn.lastAt)
+  }
+}
+
+function visibleContent(turn: MutableTurn): RecoveryContentBlock[] {
+  if (!turn.hasToolItems) return turn.content
+  return turn.content.filter(
+    (block) =>
+      !(block.type === 'tool_use' && turn.wrapperCallIds.has(block.id)) &&
+      !(block.type === 'tool_result' && turn.wrapperCallIds.has(block.tool_use_id)),
+  )
+}
+
 function cleanDesktopPrompt(raw: string): string {
   const { request, files } = splitCodexDesktopPrompt(raw)
   return [request, files].filter(Boolean).join('\n\n') || raw
@@ -1137,19 +1167,14 @@ export async function parseRolloutTranscript(
   const firstPrompt = allTurns.find((turn) => turn.user?.text)?.user?.text
   const fallbackTitle =
     source === 'codex' && firstPrompt ? splitCodexDesktopPrompt(firstPrompt).request : undefined
+  if (source === 'codex') foldUnpromptedReplies(allTurns)
   const turns: RolloutTurn[] = allTurns
     .filter((turn): turn is MutableTurn & { user: { text: string } } => Boolean(turn.user?.text))
     .map((turn) => ({
       turnId: turn.turnId,
       startedAt: turn.startedAt,
       user: source === 'codex' ? { text: cleanDesktopPrompt(turn.user.text) } : turn.user,
-      content: turn.hasToolItems
-        ? turn.content.filter(
-            (block) =>
-              !(block.type === 'tool_use' && turn.wrapperCallIds.has(block.id)) &&
-              !(block.type === 'tool_result' && turn.wrapperCallIds.has(block.tool_use_id)),
-          )
-        : turn.content,
+      content: visibleContent(turn),
       completedAt: turn.completed || source === 'codex' ? (turn.completedAt ?? turn.lastAt) : null,
       completed: turn.completed,
     }))

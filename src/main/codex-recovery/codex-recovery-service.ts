@@ -1,5 +1,5 @@
 import { homedir } from 'node:os'
-import { realpath, readdir, readFile, lstat } from 'node:fs/promises'
+import { realpath, readdir, readFile, stat } from 'node:fs/promises'
 import { basename, resolve, join, isAbsolute } from 'node:path'
 import {
   codexRecoveryApplyResultSchema,
@@ -187,7 +187,7 @@ export class CodexRecoveryService {
       'projects',
     )
     try {
-      if ((await lstat(projects)).isDirectory()) {
+      if ((await stat(projects)).isDirectory()) {
         for (const dir of await readdir(projects, { withFileTypes: true })) {
           if (!dir.isDirectory()) continue
           const folder = join(projects, dir.name)
@@ -335,10 +335,9 @@ export class CodexRecoveryService {
         working[targetIndex] = {
           ...current,
           messages: plan.messages,
-          ...(plan.importedFrom ? { importedFrom: plan.importedFrom } : {}),
-          updatedAt: plan.importedFrom
-            ? plan.lastAt
-            : Math.max((current.updatedAt ?? 0) + 1, plan.lastAt),
+          // Asking for new content in an archived copy means the user wants to see it again.
+          ...(plan.importedFrom ? { importedFrom: plan.importedFrom, archivedAt: null } : {}),
+          updatedAt: Math.max((current.updatedAt ?? 0) + 1, plan.lastAt),
         }
         changedIds.add(current.id)
         results.push({
