@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { openAffairHistory, sidebarEntry } from './sidebar-entry-lib.mjs'
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { homedir } from 'node:os'
@@ -381,6 +382,28 @@ async function runGit(cwd, args) {
   return execFileAsync('git', args, { cwd, encoding: 'utf8' })
 }
 
+/**
+ * Pages left by an earlier run change which login a new page reuses, so every run starts clean.
+ * Project state is stored per identity: only this smoke profile's own files are removed, never
+ * those of a real Studio profile that has the same project open.
+ */
+async function clearPreviousRun() {
+  runRestart('stop')
+  const userDataPath = join(runDir, 'user-data')
+  const localId = await readFile(join(userDataPath, 'local-identity.json'), 'utf8')
+    .then((value) => JSON.parse(value).identity?.localId)
+    .catch(() => null)
+  if (localId) {
+    const owner = createHash('sha256').update(`local:${localId}`).digest('hex').slice(0, 16)
+    for (const suffix of ['.json', '.json.bak', '.conversations'])
+      await rm(join(rootDir, '.cclink-studio', 'state', `${owner}${suffix}`), {
+        recursive: true,
+        force: true,
+      })
+  }
+  await rm(userDataPath, { recursive: true, force: true })
+}
+
 async function prepareSmokeWorkspaceCapabilities() {
   const userDataPath = join(runDir, 'user-data')
   await mkdir(userDataPath, { recursive: true })
@@ -416,6 +439,8 @@ async function prepareSmokeWorkspaceCapabilities() {
     .then((value) => JSON.parse(value))
     .catch(() => ({}))
   settings.lastWorkspacePath = rootDir
+  // Otherwise a clean profile opens on the component setup page instead of the workbench.
+  settings.componentSetupPageSeenVersion = 99
   settings.recentWorkspacePaths = Array.from(
     new Set([rootDir, workspaceFixtureRoot, ...(settings.recentWorkspacePaths ?? [])]),
   )
@@ -423,6 +448,7 @@ async function prepareSmokeWorkspaceCapabilities() {
 }
 
 async function main() {
+  await clearPreviousRun()
   await prepareSmokeWorkspaceCapabilities()
   const initialLog = await readLog()
   runRestart('restart')

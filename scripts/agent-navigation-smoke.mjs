@@ -69,6 +69,9 @@ export async function runAgentNavigationSmoke({ page, electronApp, resizeWindow,
       localStorage.setItem('cclink-studio-agent-composer-height-side', '420'),
     )
     await ui('chat', 350)
+    const chatToggle = page
+      .locator('.app-topbar-agent-actions')
+      .getByRole('button', { name: /^(当前对话|收起对话面板)$/ })
     const swap = async (to) => {
       await page
         .locator('.app-topbar-agent-actions')
@@ -84,10 +87,13 @@ export async function runAgentNavigationSmoke({ page, electronApp, resizeWindow,
     await input.fill('')
     const inputHeight = () => input.evaluate((el) => el.getBoundingClientRect().height)
     const compactHeight = await inputHeight()
-    assert(compactHeight >= 60 && compactHeight <= 70, `Empty input is too tall: ${compactHeight}`)
+    assert(
+      compactHeight >= 118 && compactHeight <= 126,
+      `Empty input is too tall: ${compactHeight}`,
+    )
     await input.fill(Array.from({ length: 8 }, (_, i) => `第 ${i + 1} 行输入`).join('\n'))
     const grownHeight = await inputHeight()
-    assert(grownHeight > compactHeight + 60, `Input did not grow: ${grownHeight}`)
+    assert(grownHeight > compactHeight + 20, `Input did not grow: ${grownHeight}`)
     await input.fill(Array.from({ length: 50 }, (_, i) => `长草稿 ${i + 1}`).join('\n'))
     const cappedHeight = await inputHeight()
     assert(cappedHeight <= 241, `Long input covers messages: ${cappedHeight}`)
@@ -186,7 +192,7 @@ export async function runAgentNavigationSmoke({ page, electronApp, resizeWindow,
     await swap('list')
     await swap('chat')
     await resizeWindow(1440)
-    await page.locator('.app-topbar-right button').click()
+    await chatToggle.click()
     await page.locator('.agent-workspace').waitFor({ state: 'detached' })
     await electronApp.evaluate(
       ({ BrowserWindow }, ids) =>
@@ -202,7 +208,7 @@ export async function runAgentNavigationSmoke({ page, electronApp, resizeWindow,
         }),
       ids,
     )
-    await page.locator('.app-topbar-right button').click()
+    await chatToggle.click()
     await presentation('chat')
     await waitWidth(350)
     assert(

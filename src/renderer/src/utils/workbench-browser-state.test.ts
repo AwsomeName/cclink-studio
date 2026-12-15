@@ -13,6 +13,7 @@ describe('toWorkbenchBrowserProjection', () => {
         history: ['https://example.com'],
         historyIndex: 0,
         ready: true,
+        addressDraft: true,
         navigation: {
           targetUrl: 'https://pending.example',
           status: 'loading',

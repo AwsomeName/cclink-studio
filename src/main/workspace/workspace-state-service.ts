@@ -1160,11 +1160,15 @@ export class WorkspaceStateService {
     if (!input.workspacePath) throw Error('请先打开日记项目')
     const config = await this.getWorkspaceSettings(input.workspacePath)
     if (!config.settings.diary) throw Error('此项目未配置日记目录')
+    // The plan folder is a project setting too, but not part of the diary source.
+    const { directory, timezone, taskIds } = config.settings.diary
     const source = personalDiarySourceSchema.parse({
       version: 1,
       workspacePath: input.workspacePath,
       projectId: await this.getLocalProjectId(input.workspacePath),
-      ...config.settings.diary,
+      directory,
+      timezone,
+      taskIds,
     })
     await this.verifyLocalIdentity(source.workspacePath, source.projectId)
     return accessDiaryDocument(source, input)

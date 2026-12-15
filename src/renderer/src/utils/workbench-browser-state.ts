@@ -153,7 +153,7 @@ async function drainBookmarkQueue(
 }
 
 function applyBrowserInput(projection: WorkbenchBrowserStateSnapshot, input: BrowserSyncInput) {
-  const tabs = input.tabs as Record<string, WorkbenchBrowserProjection & { navigation?: unknown }>
+  const tabs = input.tabs as Record<string, WorkbenchBrowserProjection & TransientBrowserState>
   const upserts = Object.entries(tabs).flatMap(([tabId, candidate]) => {
     const current = projection.tabs[tabId]
     const persistentCandidate = toWorkbenchBrowserProjection(candidate)
@@ -174,10 +174,16 @@ function applyBrowserInput(projection: WorkbenchBrowserStateSnapshot, input: Bro
   })
 }
 
+/** Renderer-only fields; the strict main-process schema rejects the whole write if one leaks. */
+interface TransientBrowserState {
+  navigation?: unknown
+  addressDraft?: unknown
+}
+
 export function toWorkbenchBrowserProjection(
-  candidate: WorkbenchBrowserProjection & { navigation?: unknown },
+  candidate: WorkbenchBrowserProjection & TransientBrowserState,
 ): WorkbenchBrowserProjection {
-  const { navigation: _navigation, ...persistentCandidate } = candidate
+  const { navigation: _navigation, addressDraft: _addressDraft, ...persistentCandidate } = candidate
   return { ...persistentCandidate, ready: false }
 }
 

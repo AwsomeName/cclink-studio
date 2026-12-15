@@ -134,8 +134,15 @@ export function PersonalDiaryHome(): React.ReactElement {
     if (ownerPath && config?.workspacePath !== ownerPath) return
     void (async () => {
       // A diary project's files are always in its own folder, under its configured directory.
-      const items = await window.cclinkStudio.workspaceState.listLocalWorkspaces()
-      const root = items.find((item) => item.workspacePath === ownerPath)
+      const api = window.cclinkStudio.workspaceState
+      const registered = async () =>
+        (await api.listLocalWorkspaces()).find((item) => item.workspacePath === ownerPath)
+      let root = await registered()
+      if (!root && ownerPath) {
+        // First opening on this computer: reading the project's state registers its identity.
+        await api.get(ownerPath)
+        root = await registered()
+      }
       const link: PersonalDiarySource | null =
         ownerPath &&
         root?.projectId &&
