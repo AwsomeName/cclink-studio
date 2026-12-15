@@ -1,207 +1,276 @@
-import { isOwnerConversationId } from '@shared/owner/profile'
-import { getWorkspaceStateOwnerKey } from '../../utils/workspace-state'
-import { conversationNeedsAttention } from '../../features/agent-conversations/project-activity'
-import { inspectWorkspaceWork, runningAffairTab } from '../../features/running-work/workspace-work'
-import type { TerminalSessionSnapshot } from '@shared/ipc/terminal'
-import {
-  buildTerminalTabDraftFromSession,
-  buildTerminalRecordTabDraft,
-} from '../../utils/terminal-tab'
 import { useEffect, useRef, useState } from 'react'
-import { FloatingSurface } from '../common/FloatingSurface'
-import { IconList } from '../common/Icons'
 import { useAgentStore } from '../../stores/agent-store'
 import { useTabStore } from '../../stores/tab-store'
+import { useWorkspaceStore } from '../../stores/workspace-store'
 import { openWorkspaceRef } from '../../features/workspace-open/workspace-open-controller'
 import { openConversationInWorkbench } from '../../features/agent-conversations/conversation-workbench'
+import { createScheduledTaskTab } from '../../features/scheduled-tasks/scheduled-task-view-model'
+import { runningAffairTab } from '../../features/running-work/workspace-work'
 import {
-  createScheduledTaskTab,
-  formatRunStatus,
-} from '../../features/scheduled-tasks/scheduled-task-view-model'
-import { WEB_AFFAIR_STATUS_LABELS } from '../../features/web-affairs/web-affair-view-model'
-import type { ScheduledTaskSnapshot } from '@shared/scheduled-task/scheduled-task-types'
-import type { WebAffair } from '@shared/web-affairs/web-affair-types'
+  classifyWork,
+  labels,
+  rememberFailure,
+  type Group,
+  type WorkRow,
+} from '../../features/running-work/background-work'
+import { useProjectWork } from '../../features/running-work/use-project-work'
+import { useOwnerAttention, visitOwnerAffair } from '../../features/owner/owner-attention'
+import { useAffairSelection } from '../../features/owner/use-affair-selection'
+import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
+import { FloatingSurface } from '../common/FloatingSurface'
+import { IconChevronDown, IconChevronRight } from '../common/Icons'
+import './running-work.css'
 
-type Row = {
-  path: string
-  terminal?: TerminalSessionSnapshot
-  task?: ScheduledTaskSnapshot
-  affair?: Pick<WebAffair, 'id' | 'title' | 'status' | 'kind'>
+const preference = 'cclink.background-work.ignored.v1'
+function readIgnored(): string[] {
+  try {
+    const data: unknown = JSON.parse(localStorage.getItem(preference) ?? '[]')
+    return Array.isArray(data) ? data.filter((id) => typeof id === 'string').slice(-200) : []
+  } catch {
+    return []
+  }
 }
-/** Read-only summary of the original domain states; never schedules or mutates work. */
-export function RunningWork(): React.ReactElement {
-  const [open, setOpen] = useState(false)
-  const [rows, setRows] = useState<Row[]>([])
-  const [error, setError] = useState('')
-  const [loading, setLoading] = useState(false)
-  const [revision, setRevision] = useState(0)
-  const anchor = useRef<HTMLButtonElement>(null)
-  const conversations = useAgentStore((state) => state.conversations)
-  const running = Object.values(conversations).filter(
-    (c) => !isOwnerConversationId(c.id) && conversationNeedsAttention(c),
+const paths = {
+  pending: 'M3 4H21V17H10L5 21V17H3ZM12 7V11M12 14H12.1',
+  failed: 'M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12M9 9L15 15M15 9L9 15',
+  running: 'M12 2A10 10 0 1 1 2 12M3 8L4 6M7 4L8 3',
+  warning: 'M12 3L23 21H1ZM12 9V14M12 17H12.1',
+  empty: 'M2 7L12 2L22 7L12 12ZM2 12L12 17L22 12M2 17L12 22L22 17',
+}
+function Mark({ kind, size = 16 }: { kind: keyof typeof paths; size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      className={'work-' + kind}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d={paths[kind]} />
+    </svg>
   )
-  const label = running.length ? `进行中的工作 · ${running.length} 个会话` : '进行中的工作'
-  useEffect(() => {
-    if (!open) return
-    let alive = true
-    setLoading(true)
+}
+const folder = (path: string) => path.split(/[\\/]/u).filter(Boolean).at(-1) ?? path
+async function visit({ target, path }: WorkRow) {
+  if ('owner' in target) return visitOwnerAffair(target.owner)
+  if ('conversation' in target) {
+    const c = target.conversation
+    const ref = c.runtime.workspaceRef
+    if (ref && ref.kind !== 'global') await openWorkspaceRef(ref)
+    if (!openConversationInWorkbench(c.id)) throw Error('会话不可用')
+    return
+  }
+  const ref = await openWorkspaceRef({ kind: 'local', path })
+  if ('task' in target) useTabStore.getState().openTab(createScheduledTaskTab(path, target.task))
+  if ('web' in target) useTabStore.getState().openTab(runningAffairTab(ref, target.web))
+}
+
+export function RunningWork({
+  contextProps,
+}: {
+  contextProps?: React.HTMLAttributes<HTMLElement>
+}) {
+  const [open, setOpen] = useState(false)
+  const [details, setDetails] = useState(false)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [ignored, setIgnored] = useState(readIgnored)
+  const anchor = useRef<HTMLButtonElement>(null)
+  const panel = useRef<HTMLDivElement>(null)
+  const conversations = useAgentStore((s) => s.conversations)
+  const generation = useWorkspaceStore((s) => s.generation)
+  const { owners, bots, workspace } = useOwnerAttention()
+  const { projects, loading, unavailable } = useProjectWork(open, workspace)
+  const rows = classifyWork(
+    { owners, bots, conversations: Object.values(conversations), projects },
+    ignored,
+  )
+  const unread = projects.filter((p) => p.reason)
+  const selection = useAffairSelection(
+    open ? rows.flatMap((r) => ('owner' in r.target ? [r.target.owner] : [])) : [],
+    'attention',
+  )
+  const counts = (Object.keys(labels) as Group[])
+    .map((group) => ({ group, count: rows.filter((r) => r.group === group).length }))
+    .filter((v) => v.count)
+  const label = ['后台工作', ...counts.map(({ group, count }) => count + ' ' + labels[group])].join(
+    ' · ',
+  )
+  useEffect(() => setOpen(false), [generation])
+  async function navigate(action: () => Promise<unknown>) {
+    setBusy(true)
     setError('')
-    void (async () => {
-      const projects = await window.cclinkStudio.workspaceState.listLocalWorkspaces(
-        getWorkspaceStateOwnerKey(),
-      )
-      const failures: string[] = []
-      const groups = await Promise.all(
-        projects.map(async (project) => {
-          const path = project.workspacePath
-          const work = await inspectWorkspaceWork(path)
-          failures.push(...work.errors.map((error) => path + '：' + error))
-          const result: Row[] = [
-            ...work.tasks.map((task) => ({ path, task })),
-            ...work.affairs.map((affair) => ({ path, affair })),
-            ...work.terminals.map((terminal) => ({ path, terminal })),
-          ]
-          return result
-        }),
-      )
-      if (alive) {
-        setRows(groups.flat())
-        setError(failures.join('；'))
-      }
-    })()
-      .catch((error) => {
-        if (alive) setError(String(error))
-      })
-      .finally(() => {
-        if (alive) setLoading(false)
-      })
-    const unsubscribe = window.cclinkStudio.scheduledTasks.onChanged(() =>
-      setRevision((value) => value + 1),
-    )
-    const offAffair = window.cclinkStudio.webAffairs.onChanged(() =>
-      setRevision((value) => value + 1),
-    )
-    const offTerminal = window.cclinkStudio.terminal.onExecutionEvent((event) => {
-      if (event.kind !== 'output') setRevision((value) => value + 1)
-    })
-    return () => {
-      offTerminal()
-      alive = false
-      unsubscribe()
-      offAffair()
-    }
-  }, [open, revision])
-  const visit = async (row: Row): Promise<void> => {
     try {
-      const ref = await openWorkspaceRef({ kind: 'local', path: row.path })
-      if (row.terminal) {
-        const existing = useTabStore
-          .getState()
-          .tabs.find((tab) => tab.terminal?.sessionId === row.terminal!.sessionId)
-        if (existing) useTabStore.getState().activateTab(existing.id)
-        else
-          useTabStore
-            .getState()
-            .openTab(
-              row.terminal.attachable
-                ? buildTerminalTabDraftFromSession(row.terminal)
-                : buildTerminalRecordTabDraft(row.terminal),
-            )
-      }
-      if (row.task) useTabStore.getState().openTab(createScheduledTaskTab(row.path, row.task))
-      if (row.affair) useTabStore.getState().openTab(runningAffairTab(ref, row.affair))
+      await action()
       setOpen(false)
-    } catch (error) {
-      setError(String(error))
+    } catch {
+      setError('暂时无法打开，请检查项目位置和访问权限后重试')
+    } finally {
+      setBusy(false)
     }
   }
+  function ignore(key: string) {
+    const next = rememberFailure(ignored, key)
+    setIgnored(next)
+    try {
+      localStorage.setItem(preference, JSON.stringify(next))
+    } catch {
+      setError('无法保存忽略记录，本次窗口内有效')
+    }
+    requestAnimationFrame(() =>
+      (
+        panel.current?.querySelector<HTMLButtonElement>('.work-ignore') ??
+        panel.current?.querySelector('button') ??
+        panel.current
+      )?.focus(),
+    )
+  }
+  function renderRow(row: WorkRow) {
+    const { target, group, path, title, bot, failure } = row
+    const owner = 'owner' in target ? target.owner : undefined
+    const name = folder(path) + (bot ? ' · ' + bot : '')
+    return (
+      <div key={row.key} className="work-row" {...(owner ? selection.row(owner.id) : {})}>
+        <button
+          className="work-visit"
+          disabled={busy}
+          data-attention-affair={owner?.id}
+          aria-label={labels[group] + ' ' + title + ' ' + name}
+          title={title}
+          onClick={() => {
+            if ('repair' in target) {
+              setError('请恢复项目目录 ' + path + '，或从顶栏打开移动后的原项目。')
+              return
+            }
+            void navigate(() => visit(row))
+          }}
+        >
+          <Mark kind={group} />
+          <span>{title}</span>
+          <small title={path}>{name}</small>
+        </button>
+        {failure && (
+          <button
+            className="work-ignore"
+            aria-label={'忽略' + title}
+            onClick={() => ignore(failure)}
+          >
+            忽略
+          </button>
+        )}
+      </div>
+    )
+  }
+  const attention = rows.filter((r) => r.group !== 'running')
+  const running = rows.filter((r) => r.group === 'running')
   return (
     <>
       <button
         ref={anchor}
         type="button"
         className="status-bar-item status-bar-running-work"
-        onClick={() => setOpen((value) => !value)}
+        {...contextProps}
+        onClick={() => {
+          setError('')
+          setDetails(false)
+          setOpen(!open)
+        }}
         title={label}
         aria-label={label}
         aria-haspopup="dialog"
         aria-expanded={open}
       >
-        <IconList size={12} />
-        <span className="status-bar-text">{label}</span>
+        {counts.length ? (
+          counts.map(({ group, count }) => (
+            <span className="work-count" key={group}>
+              <Mark kind={group} size={13} />
+              {count}
+              <span className="status-bar-text">{labels[group]}</span>
+            </span>
+          ))
+        ) : (
+          <>
+            <Mark kind="empty" size={13} />
+            <span className="status-bar-text">后台工作</span>
+          </>
+        )}
       </button>
       <FloatingSurface
         anchorRef={anchor}
+        initialFocusRef={panel}
         open={open}
-        onRequestClose={() => setOpen(false)}
-        placement="top-start"
-        role="dialog"
-        className="workspace-settings-form"
-        style={{
-          width: 520,
-          maxHeight: '70vh',
-          overflow: 'auto',
-          background: 'var(--bg-secondary)',
-          border: '1px solid var(--border-color)',
-          color: 'var(--text-primary)',
-          zIndex: 10080,
+        onRequestClose={() => {
+          if (!useContextMenuStore.getState().open) {
+            setOpen(false)
+            anchor.current?.focus()
+          }
         }}
+        placement="top-start"
+        gap={5}
+        role="dialog"
+        className="background-work"
+        style={{ maxHeight: '70vh', zIndex: 10080 }}
       >
-        <h2>进行中的工作</h2>
-        <p>
-          切换项目或版面不改变原工作归属。停止操作请回到原任务。本机定时任务只在 Studio 运行时调度。
-        </p>
-        <button disabled={loading} onClick={() => setRevision((value) => value + 1)}>
-          刷新工作状态
-        </button>
-        {loading && <p role="status">正在读取原任务状态…</p>}
-        {running.map((item) => (
-          <button
-            key={item.id}
-            onClick={() => {
-              void (async () => {
-                const ref = item.runtime.workspaceRef
-                if (ref && ref.kind !== 'global') await openWorkspaceRef(ref)
-                if (openConversationInWorkbench(item.id)) setOpen(false)
-                else setError('原会话暂不可打开，请从原项目会话列表恢复')
-              })().catch((error) => setError(String(error)))
-            }}
-          >
-            {item.title} · {item.runStatus}
-            <small>
-              {item.runtime.workspaceRef?.kind === 'local'
-                ? item.runtime.workspaceRef.path
-                : '远程会话：连接状态以原会话为准'}
-            </small>
-          </button>
-        ))}
-        {rows.map((row) => (
-          <button
-            key={
-              row.path +
-              ':' +
-              (row.task?.definition.id ?? row.terminal?.sessionId ?? row.affair!.id)
-            }
-            onClick={() => void visit(row)}
-          >
-            {row.task
-              ? row.task.definition.title +
-                ' · ' +
-                (row.task.latestRun
-                  ? formatRunStatus(row.task.latestRun.status)
-                  : row.task.activation.enabled
-                    ? '本机已启用，等待触发'
-                    : '未启用')
-              : row.terminal
-                ? 'Terminal · ' + row.terminal.status
-                : row.affair!.title + ' · ' + WEB_AFFAIR_STATUS_LABELS[row.affair!.status]}
-            <small>{row.path}</small>
-          </button>
-        ))}
-        {!loading && !rows.length && !running.length && !error && (
-          <p>已读取的本机项目没有进行中或待处理工作。</p>
-        )}
-        {error && <p role="alert">{error}</p>}
+        <div ref={panel} tabIndex={-1} role="region" aria-label="后台工作">
+          {attention.length > 0 && (
+            <section>
+              <h3>需要你处理</h3>
+              {attention.map(renderRow)}
+            </section>
+          )}
+          {running.length > 0 && (
+            <section>
+              <h3>进行中</h3>
+              {running.map(renderRow)}
+            </section>
+          )}
+          {!rows.length && !unavailable && !unread.length && (
+            <div className="work-note">
+              {loading && !projects.length ? '正在读取…' : '没有需要处理的事'}
+            </div>
+          )}
+          {unavailable && (
+            <div className="work-note" role="status">
+              暂时读不到项目列表
+            </div>
+          )}
+          {unread.length > 0 && (
+            <>
+              <button
+                className="work-unread"
+                aria-expanded={details}
+                onClick={() => setDetails(!details)}
+              >
+                <Mark kind="warning" />
+                {unread.length} 个项目读不到<span>{details ? '收起' : '查看'}</span>
+                {details ? <IconChevronDown /> : <IconChevronRight />}
+              </button>
+              {details &&
+                unread.map(({ path, reason }) => (
+                  <div className="work-reason" key={path}>
+                    <strong title={path}>{folder(path)}</strong>
+                    {reason}
+                    <button
+                      disabled={busy}
+                      onClick={() => void navigate(() => openWorkspaceRef({ kind: 'local', path }))}
+                    >
+                      打开项目
+                    </button>
+                  </div>
+                ))}
+            </>
+          )}
+          {error && (
+            <div role="alert" className="work-note">
+              {error}
+            </div>
+          )}
+        </div>
       </FloatingSurface>
     </>
   )

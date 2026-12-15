@@ -134,7 +134,10 @@ try {
   })
   await mkdir(landingProject)
   await launch(landingProfile)
-  await page.locator('.status-bar-workspace').filter({ hasText: '专项研发' }).waitFor()
+  await page
+    .locator('.status-bar-workspace')
+    .filter({ hasText: '专项研发' })
+    .waitFor({ state: 'attached' })
   await clickFixed('我的空间')
   await page.getByRole('heading', { name: '我的空间', exact: true }).waitFor()
   await page.getByRole('button', { name: /新建笔记/ }).waitFor()

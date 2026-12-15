@@ -33,6 +33,27 @@ afterEach(async () => {
 })
 
 describe('ScheduledTaskService', () => {
+  it('distinguishes a missing known folder from missing identity without creating either', async () => {
+    const gone = join(tempDir, 'gone')
+    const service = createService(
+      undefined,
+      undefined,
+      new Map([
+        [workspacePath, 'project-1'],
+        [gone, 'project-2'],
+      ]),
+    )
+    await service.load()
+    expect((await service.inspect(gone)).error?.code).toBe('SCHEDULED_TASK_WORKSPACE_MISSING')
+    expect((await service.inspect(workspacePath)).error?.code).toBe(
+      'SCHEDULED_TASK_WORKSPACE_UNAVAILABLE',
+    )
+    await expect(realpath(gone)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(
+      realpath(join(workspacePath, '.cclink-studio/project.json')),
+    ).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
   it('exports original definitions unchanged and imports identities once without enabling or overwriting', async () => {
     const service = createService()
     await service.load()

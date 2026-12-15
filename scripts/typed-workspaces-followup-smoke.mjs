@@ -131,10 +131,8 @@ async function file(name) {
   await target.click()
 }
 async function running(title) {
-  await page.getByRole('button', { name: '进行中的工作', exact: true }).click()
-  const dialog = page
-    .getByRole('dialog')
-    .filter({ has: page.getByRole('heading', { name: '进行中的工作', exact: true }) })
+  await page.getByRole('button', { name: /^后台工作/ }).click()
+  const dialog = page.getByRole('region', { name: '后台工作' })
   await dialog.getByRole('button').filter({ hasText: title }).first().click()
   await dialog.waitFor({ state: 'hidden' })
 }
@@ -333,8 +331,11 @@ try {
       (s) => s.sessionId === terminalSession.sessionId && s.status === 'running',
     ),
   )
-  await running('Terminal')
-  await page.locator('.terminal-pty-shell').waitFor()
+  await page.getByRole('button', { name: /^后台工作/ }).click()
+  const summary = page.getByRole('region', { name: '后台工作' })
+  await summary.waitFor()
+  assert.equal(await summary.getByText(/Terminal/).count(), 0)
+  await page.keyboard.press('Escape')
   assert.equal(
     (await page.evaluate(() => window.cclinkStudio.terminal.listSessions())).filter(
       (s) => s.status === 'running',
@@ -346,7 +347,7 @@ try {
     terminalSession.sessionId,
   )
   assert(terminated.success)
-  pass('真实本地 PTY 关闭视图保留进程，汇总重新附着同一 session，显式终止成功')
+  pass('真实本地 PTY 关闭视图保留进程，后台工作不列终端，显式终止成功')
   // Real service creates one simulation task, without enabling recurring execution.
   const task = await page.evaluate(async (workspacePath) => {
     const result = await window.cclinkStudio.scheduledTasks.save({

@@ -93,7 +93,10 @@ async function companySnapshot(path) {
 try {
   const fresh = await prepare('fresh')
   await launch(fresh)
-  await page.locator('.status-bar-workspace').filter({ hasText: '默认工作空间' }).waitFor()
+  await page
+    .locator('.status-bar-workspace')
+    .filter({ hasText: '默认工作空间' })
+    .waitFor({ state: 'attached' })
   await company()
   await page.getByRole('heading', { name: '启用公司视图', exact: true }).waitFor()
   assert.equal(
@@ -145,7 +148,10 @@ try {
   await close()
 
   await launch(profile)
-  await page.locator('.status-bar-workspace').filter({ hasText: '默认工作空间' }).waitFor()
+  await page
+    .locator('.status-bar-workspace')
+    .filter({ hasText: '默认工作空间' })
+    .waitFor({ state: 'attached' })
   await company()
   await page.getByRole('heading', { name: '公司总览', exact: true }).waitFor()
   const restarted = await companySnapshot(profile.defaultPath)
@@ -162,7 +168,10 @@ try {
   }, other)
   await page.getByRole('button', { name: '新建或打开项目', exact: true }).click()
   await page.getByRole('button', { name: /本地文件夹/ }).click()
-  await page.locator('.status-bar-workspace').filter({ hasText: '其他资料空间' }).waitFor()
+  await page
+    .locator('.status-bar-workspace')
+    .filter({ hasText: '其他资料空间' })
+    .waitFor({ state: 'attached' })
   await company()
   await page.getByRole('heading', { name: '启用公司视图', exact: true }).waitFor()
   assert.equal(await page.locator('.workspace-data-location').getAttribute('title'), other)

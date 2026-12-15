@@ -172,7 +172,7 @@ async function verifyClockLayout() {
       },
     }))
   })
-  const runningWork = page.getByRole('button', { name: '进行中的工作 · 1 个会话', exact: true })
+  const runningWork = page.getByRole('button', { name: /^后台工作 · 1 进行中$/ })
   for (const width of [1470, 1400, 1125, 1124, 1100, 900, 785, 784, 760, 640, 480]) {
     await app.evaluate(
       ({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setContentSize(width, 780),
@@ -219,6 +219,7 @@ async function verifyClockLayout() {
     assert.equal(await page.locator('.status-bar-edition').isVisible(), width > 784)
     assert.equal(await page.locator('.status-bar-url').isVisible(), width > 784)
     assert(await runningWork.isVisible())
+    assert.equal(await runningWork.locator('.status-bar-text').isVisible(), width > 1124)
     for (const side of layout.sides) {
       assert(side.side === 'left' ? side.right < layout.clock.left : side.left > layout.clock.right)
       let previous = side.left
@@ -232,7 +233,10 @@ async function verifyClockLayout() {
     pass(`width ${width}: centered, 22px high, correct format, long labels contained`)
   }
   await runningWork.click()
-  await page.getByRole('dialog').getByRole('heading', { name: '进行中的工作' }).waitFor()
+  await page
+    .getByRole('region', { name: '后台工作' })
+    .getByRole('heading', { name: '进行中' })
+    .waitFor()
   await page.keyboard.press('Escape')
   pass('running work remains accessible at the narrowest width')
   await app.evaluate(({ BrowserWindow }) =>

@@ -432,17 +432,35 @@ export class ScheduledTaskService {
       const known = this.workspaceStateService
         .listLocalWorkspaces(await this.getLocalOwnerKey?.())
         .find((item) => item.workspacePath === workspacePath)
-      if (!known?.projectId) throw new Error('请先打开来源工作空间以确认原身份')
+      if (!known)
+        throw new ScheduledTaskServiceError('SCHEDULED_TASK_WORKSPACE_UNAVAILABLE', '来源未登记')
+      let root: string
+      try {
+        root = await realpath(workspacePath)
+      } catch (error) {
+        if (isMissingFileError(error))
+          throw new ScheduledTaskServiceError(
+            'SCHEDULED_TASK_WORKSPACE_MISSING',
+            '项目目录已不存在',
+          )
+        throw error
+      }
       const manifestPath = join(workspacePath, '.cclink-studio', 'project.json')
-      if (
-        (await realpath(workspacePath)) !== workspacePath ||
-        (await realpath(manifestPath)) !== manifestPath
+      const identityError = new ScheduledTaskServiceError(
+        'SCHEDULED_TASK_WORKSPACE_UNAVAILABLE',
+        '请先打开来源工作空间以确认原身份',
       )
-        throw new Error('来源身份路径发生变化，请重新确认')
-      const metadata = await lstat(manifestPath)
-      if (!metadata.isFile() || metadata.size > 16384) throw new Error('来源身份文件无效')
-      const manifest = JSON.parse(await readFile(manifestPath, 'utf-8'))
-      if (manifest.projectId !== known.projectId) throw new Error('来源身份已变化，请重新连接')
+      if (!known.projectId || root !== workspacePath) throw identityError
+      try {
+        if ((await realpath(manifestPath)) !== manifestPath) throw identityError
+        const metadata = await lstat(manifestPath)
+        if (!metadata.isFile() || metadata.size > 16384) throw identityError
+        const manifest = JSON.parse(await readFile(manifestPath, 'utf-8'))
+        if (manifest?.projectId !== known.projectId) throw identityError
+      } catch (error) {
+        if (isMissingFileError(error) || error instanceof SyntaxError) throw identityError
+        throw error
+      }
       this.assertActivationStoreAvailable()
       const { definitions, issues } = await this.readDefinitions(workspacePath, false)
       return {
@@ -451,6 +469,16 @@ export class ScheduledTaskService {
         tasks: definitions.map((definition) => this.createSnapshot(definition, known.projectId!)),
       }
     } catch (error) {
+      if (
+        error instanceof Error &&
+        'code' in error &&
+        (error.code === 'EACCES' || error.code === 'EPERM')
+      )
+        return {
+          success: false,
+          tasks: [],
+          error: { code: 'SCHEDULED_TASK_WORKSPACE_DENIED', message: '没有读取项目的权限' },
+        }
       return { success: false, tasks: [], error: toFailure(error) }
     }
   }
