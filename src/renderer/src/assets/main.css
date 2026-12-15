@@ -6016,6 +6016,19 @@ body.is-resizing-panels .main-area > div {
   flex: 0 1 min(736px, calc(62% + 56px));
 }
 
+/* 已挂到会话的标签：图标右下角的小圆点，提示里写明是哪个会话。 */
+.tab-icon.in-conversation::after {
+  content: '';
+  position: absolute;
+  right: -3px;
+  bottom: -2px;
+  width: 6px;
+  height: 6px;
+  border: 1px solid var(--bg-tab);
+  border-radius: 50%;
+  background: var(--success, #3fb950);
+}
+
 .tab.pinned .tab-dirty-dot {
   position: absolute;
   top: 5px;
@@ -15141,6 +15154,11 @@ button.file-tree-item {
   -webkit-app-region: no-drag;
   min-width: 200px;
   max-width: min(360px, calc(100vw - 16px));
+}
+
+.unified-context-menu .context-menu-items {
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
 }
 
 .unified-context-menu.renaming {

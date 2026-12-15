@@ -158,7 +158,7 @@
 ### 会话与 Agent
 
 - [会话待发送消息队列](features/agent-message-queue.md) · [右栏会话列表](features/right-agent-conversation-navigation.md) · [消息中的命令运行](features/conversation-command-run.md)：已实现。
-- [上下文压缩恢复](features/agent-compaction-recovery.md) · [从 Codex 记录找回会话](features/codex-conversation-recovery.md)：已实现。
+- [上下文压缩恢复](features/agent-compaction-recovery.md) · [Studio 缺失的内容](features/codex-conversation-recovery.md) · [导入会话](features/conversation-import.md)。
 - [Agent 与工作台诊断日志](features/agent-diagnostic-log.md)：D0–D3.5 已实现。
 - [Bot 第一刀开发计划](features/owner-slice-1-development-plan.md) · [Bot 面板问题清单](features/bot-panel-gaps-2026-12-08.md)：实施记录。
 - [全局资源统筹](features/global-resources-discussion.md)：未实现（ADR 0036、0037 已接受）。

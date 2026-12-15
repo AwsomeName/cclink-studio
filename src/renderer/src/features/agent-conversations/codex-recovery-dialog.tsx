@@ -25,7 +25,7 @@ type Phase =
 const errorText = (error: unknown): string =>
   error instanceof Error && error.message ? error.message : '操作失败，请重试'
 
-/** Compares this project's conversations with Codex's local records and restores what is missing. */
+/** Imports selected local transcripts after a fresh main-process comparison. */
 export function CodexRecoveryDialog({
   workspacePath,
   onClose,
@@ -100,7 +100,7 @@ export function CodexRecoveryDialog({
         titles: new Map(result.items.map((item) => [item.threadId, item.title])),
         outcome: response.value.map((item) =>
           item.conversationId && skipped.has(item.conversationId)
-            ? { ...item, message: '已找回，重新打开项目后显示' }
+            ? { ...item, message: '已导入，重新打开项目后显示' }
             : item,
         ),
       })
@@ -120,7 +120,7 @@ export function CodexRecoveryDialog({
         />
         <span className="codex-recovery-title">{item.title}</span>
         <span className="codex-recovery-meta">
-          缺 {item.missingTurns} 轮 · {formatRelativeSessionTime(item.lastAt)}
+          {item.totalTurns} 轮 · {formatRelativeSessionTime(item.lastAt)}
         </span>
         {item.note && <small>{item.note}</small>}
       </label>
@@ -135,14 +135,37 @@ export function CodexRecoveryDialog({
       aria-labelledby="codex-recovery-title"
     >
       <div className="codex-recovery-dialog">
-        <h3 id="codex-recovery-title">从 Codex 找回会话</h3>
-        <p>对照本机 Codex 的记录，补回这个项目里缺的对话。思考过程和图片找不回来。</p>
-        {phase.step === 'scanning' && <p role="status">正在读取本机 Codex 记录…</p>}
+        <h3 id="codex-recovery-title">导入会话</h3>
+        <p>从本机 Codex 和 Claude 导入当前项目的会话，不含思考过程和图片。</p>
+        {phase.step === 'scanning' && <p role="status">正在读取本机会话记录…</p>}
         {phase.step === 'failed' && <p role="alert">{phase.message}</p>}
         {(phase.step === 'choosing' || phase.step === 'applying') && (
           <>
-            {phase.result.items.length > 0 && <ul>{phase.result.items.map(row)}</ul>}
+            {phase.result.items.length > 0 && (
+              <ul>
+                {(['studio', 'codex', 'claude'] as const).flatMap((source) => {
+                  const items = phase.result.items.filter((item) => item.source === source)
+                  return items.length
+                    ? [
+                        <li key={'group:' + source}>
+                          <strong>
+                            {source === 'studio'
+                              ? 'Studio 缺失的内容'
+                              : source === 'codex'
+                                ? 'Codex'
+                                : 'Claude'}
+                          </strong>
+                        </li>,
+                        ...items.map(row),
+                      ]
+                    : []
+                })}
+              </ul>
+            )}
             {phase.result.message && <p>{phase.result.message}</p>}
+            {phase.result.hiddenCount > 0 && (
+              <p>已隐藏 {phase.result.hiddenCount} 条自动任务或子 Agent 会话</p>
+            )}
           </>
         )}
         {phase.step === 'done' && (
@@ -169,7 +192,7 @@ export function CodexRecoveryDialog({
                 disabled={busy || selected.size === 0}
                 onClick={() => void apply(phase.result)}
               >
-                {busy ? '正在找回…' : `找回所选（${selected.size}）`}
+                {busy ? '正在导入…' : `导入（${selected.size}）`}
               </button>
             )}
         </div>

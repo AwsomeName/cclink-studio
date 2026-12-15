@@ -12,6 +12,8 @@ import {
   IconRobot,
   IconTerminal,
 } from '../../components/common/Icons'
+import { useTabStore } from '../../stores/tab-store'
+import { operatedBrowserResourceId } from './tab-mounts'
 import { MountedSkillChip } from './mounted-skill-strip'
 
 export interface MountedResourceBarProps {
@@ -98,6 +100,10 @@ export function MountedResourceBar({
         return { ...item, label: '交办：' + (affair?.title ?? item.ref.affairId) }
       })
     : mounted
+  const tabs = useTabStore((state) => state.tabs)
+  const pageCount = mounted.filter((item) => item.kind === 'browser' && item.ref.tabId).length
+  const operatedId =
+    pageCount > 1 ? operatedBrowserResourceId(mounted, new Set(tabs.map((tab) => tab.id))) : null
   if (!compact) {
     return (
       <div className="agent-resource-bar" title="当前会话已挂载资源">
@@ -115,6 +121,7 @@ export function MountedResourceBar({
               >
                 {resourceIcon(resource.kind, false)}
                 <span className="agent-resource-chip-main">@ {resource.label}</span>
+                {resource.id === operatedId ? <OperatedPageTag /> : null}
                 <button
                   type="button"
                   onClick={(event) => {
@@ -136,6 +143,7 @@ export function MountedResourceBar({
   return (
     <CompactResourceSkillCluster
       resources={resources}
+      operatedId={operatedId}
       onRemove={onRemove}
       onOpen={onOpen}
       skills={skills}
@@ -148,6 +156,7 @@ export function MountedResourceBar({
 
 function CompactResourceSkillCluster({
   resources,
+  operatedId,
   onRemove,
   onOpen,
   skills,
@@ -155,6 +164,7 @@ function CompactResourceSkillCluster({
   onRemoveSkill,
   onOpenResourceMenu,
 }: Required<Pick<MountedResourceBarProps, 'resources' | 'onRemove'>> & {
+  operatedId: string | null
   onOpen?: (resource: AgentMountedResource) => void
   skills: AgentMountedSkill[]
   availableSkills: AgentSkillSummary[]
@@ -259,6 +269,7 @@ function CompactResourceSkillCluster({
             >
               {resourceIcon(resource.kind, true)}
               <span className="agent-resource-chip-name">{formatted.name}</span>
+              {resource.id === operatedId ? <OperatedPageTag /> : null}
               {formatted.rangeBadge ? (
                 <span className="agent-resource-range-badge">{formatted.rangeBadge}</span>
               ) : null}
@@ -314,6 +325,15 @@ function CompactResourceSkillCluster({
         </button>
       ) : null}
     </div>
+  )
+}
+
+/** Shown only when several pages are mounted, so it is clear which one the Agent acts on. */
+function OperatedPageTag(): ReactElement {
+  return (
+    <span className="agent-resource-range-badge" title="挂了多个网页，Agent 操作最后发送的这一个">
+      操作此页
+    </span>
   )
 }
 

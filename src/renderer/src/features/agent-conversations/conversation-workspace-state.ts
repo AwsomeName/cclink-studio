@@ -5,6 +5,7 @@ import { workspaceRefKey } from '@shared/workspace-ref'
 import {
   AGENT_CONVERSATION_SNAPSHOT_SCHEMA_VERSION,
   deriveAgentMessageRawText,
+  importedFromSchema,
 } from '@shared/agent-conversation-persistence'
 import type { AgentMessage, AgentMountedSkill, AgentMountedResource } from '../../types'
 import {
@@ -108,6 +109,7 @@ export function normalizeConversationSnapshot(
     const createdAt = Number.isFinite(conversation.createdAt) ? conversation.createdAt : updatedAt
     conversations[id] = {
       ...conversation,
+      importedFrom: importedFromSchema.safeParse(conversation.importedFrom).data,
       createdAt,
       updatedAt,
       surface: conversation.surface ?? 'assistant-panel',

@@ -1,3 +1,4 @@
+import { createZstdDecompress } from 'node:zlib'
 import { createReadStream } from 'node:fs'
 import type { RecoveryContentBlock } from '../../shared/codex-recovery'
 import { STUDIO_CODEX_ORIGINATOR } from '../usage/model-usage-codex-import'
@@ -13,6 +14,11 @@ export interface RolloutTurn {
 }
 
 export interface RolloutTranscript {
+  source?: 'studio' | 'codex' | 'claude'
+  title?: string
+  /** The typed request without the file list that Codex desktop puts before it. */
+  fallbackTitle?: string
+  createdAt?: number
   threadId: string
   cwd: string
   turns: RolloutTurn[]
@@ -21,7 +27,13 @@ export interface RolloutTranscript {
 }
 
 export interface ParseRolloutOptions {
-  acceptMeta?: (meta: { threadId: string; cwd: string }) => boolean | Promise<boolean>
+  includeExternal?: boolean
+  acceptMeta?: (meta: {
+    threadId: string
+    cwd: string
+    source: 'studio' | 'codex' | 'claude'
+    hidden: boolean
+  }) => boolean | Promise<boolean>
 }
 
 type UserChannel = 'response_item' | 'user_message' | 'item_completed'
@@ -146,7 +158,7 @@ function stripCodexInjectedBlocks(raw: string): string {
   let current = raw
   while (current.length > 0) {
     const xmlMatch = current.match(
-      /^\s*<(environment_context|user_instructions|permissions(?:\s+instructions)?|collaboration_mode|skills_instructions|turn_aborted|subagent_notification|system-reminder|user_shell_command)\b[^>]*>[\s\S]*?<\/\1>\s*/i,
+      /^\s*<(environment_context|user_instructions|permissions(?:\s+instructions)?|collaboration_mode|skills_instructions|turn_aborted|subagent_notification|system-reminder|user_shell_command|recommended_plugins)\b[^>]*>[\s\S]*?<\/\1>\s*/i,
     )
     if (xmlMatch) {
       current = current.slice(xmlMatch[0].length)
@@ -170,6 +182,55 @@ function stripCodexInjectedBlocks(raw: string): string {
  */
 export function isCodexInjectedUserText(raw: string): boolean {
   return stripCodexInjectedBlocks(raw).trim().length === 0
+}
+
+const FILES_HEADER = /^\s*# Files mentioned by the user:?[^\S\n]*\n/
+const REQUEST_HEADER = /^## My request(?: for Codex)?:?[^\S\n]*$/m
+
+/** Splits the Codex desktop wrapper into the typed request and the files it mentions. */
+export function splitCodexDesktopPrompt(raw: string): { request: string; files: string } {
+  const header = raw.match(FILES_HEADER)
+  const marker = header ? raw.match(REQUEST_HEADER) : null
+  if (!header || !marker) return { request: raw.trim(), files: '' }
+  return {
+    request: raw.slice(marker.index! + marker[0].length).trim(),
+    files: raw.slice(header[0].length, marker.index).trim(),
+  }
+}
+
+/**
+ * Codex also starts turns by itself. Scheduled heartbeats are noise; any other reply continues the
+ * previous turn, and would otherwise vanish because nobody typed a prompt for it.
+ */
+function foldUnpromptedReplies(turns: readonly MutableTurn[]): void {
+  let previous: MutableTurn | undefined
+  for (const turn of turns) {
+    if (turn.user?.text) {
+      previous = turn
+      continue
+    }
+    const replied = turn.content.some(
+      (block) => block.type === 'text' && !/^\s*<heartbeat>/.test(block.text),
+    )
+    if (!previous || !replied) continue
+    previous.content.push(...visibleContent(turn))
+    previous.lastAt = Math.max(previous.lastAt, turn.lastAt)
+    previous.completedAt = Math.max(previous.completedAt ?? 0, turn.completedAt ?? turn.lastAt)
+  }
+}
+
+function visibleContent(turn: MutableTurn): RecoveryContentBlock[] {
+  if (!turn.hasToolItems) return turn.content
+  return turn.content.filter(
+    (block) =>
+      !(block.type === 'tool_use' && turn.wrapperCallIds.has(block.id)) &&
+      !(block.type === 'tool_result' && turn.wrapperCallIds.has(block.tool_use_id)),
+  )
+}
+
+function cleanDesktopPrompt(raw: string): string {
+  const { request, files } = splitCodexDesktopPrompt(raw)
+  return [request, files].filter(Boolean).join('\n\n') || raw
 }
 
 /**
@@ -512,13 +573,20 @@ function parseCustomToolInput(rawInput: unknown): Record<string, unknown> {
 
 /**
  * Stream-parses a single Codex rollout JSONL file line by line.
- * Stops on line 1 if the rollout was not originated by CCLink Studio or fails `acceptMeta`.
+ * Rejects unrelated records at the metadata boundary before parsing turns.
  */
 export async function parseRolloutTranscript(
   filePath: string,
   options: ParseRolloutOptions = {},
 ): Promise<RolloutTranscript | null> {
-  const input = createReadStream(filePath)
+  const file = createReadStream(filePath, { highWaterMark: 1024 * 1024 })
+  const input = filePath.endsWith('.zst')
+    ? file.pipe(createZstdDecompress({ chunkSize: 1024 * 1024 }))
+    : file
+  if (input !== file) file.on('error', (error) => input.destroy(error))
+  let source: 'studio' | 'codex' = 'studio'
+  let hidden = false
+  let createdAt = 0
   let decided = false
   let metaAccepted = false
   let threadId = ''
@@ -741,24 +809,40 @@ export async function parseRolloutTranscript(
   try {
     for await (const item of transcriptLines(input, 0, true)) {
       if (!decided) {
-        decided = true
-        if (!item.line.trim()) return null
+        if (!item.line.trim()) continue
         let firstRecord: unknown
         try {
           firstRecord = JSON.parse(item.line)
         } catch {
-          return null
+          invalidLines++
+          continue
         }
+        decided = true
         if (!isRecord(firstRecord) || firstRecord.type !== 'session_meta') return null
         const meta = asRecord(firstRecord.payload)
-        if (meta.originator !== STUDIO_CODEX_ORIGINATOR) return null
+        if (meta.originator !== STUDIO_CODEX_ORIGINATOR) {
+          if (!options.includeExternal) return null
+          source = 'codex'
+        }
+        const origin = asString(meta.originator) ?? ''
+        const channel = asString(meta.source) ?? ''
+        hidden =
+          channel === 'exec' ||
+          /^sub[_-]?agent/i.test(channel) ||
+          Object.keys(asRecord(meta.source)).some((key) => /^sub[_-]?agent/i.test(key)) ||
+          origin === 'codexhost_identity_reader' ||
+          origin === 'codex_exec'
+        createdAt = parseTimestamp(meta.timestamp, parseTimestamp(firstRecord.timestamp, 0))
         const resolvedThreadId = asString(meta.id) ?? asString(meta.session_id)
         if (!resolvedThreadId) return null
         threadId = resolvedThreadId
         cwd = asString(meta.cwd) ?? ''
         lastTimestamp = parseTimestamp(firstRecord.timestamp, 0)
         if (cwd) {
-          if (options.acceptMeta && !(await options.acceptMeta({ threadId, cwd }))) {
+          if (
+            options.acceptMeta &&
+            !(await options.acceptMeta({ threadId, cwd, source, hidden }))
+          ) {
             return null
           }
           metaAccepted = true
@@ -797,7 +881,10 @@ export async function parseRolloutTranscript(
         const turnCwd = asString(payload.cwd)
         if (!cwd && turnCwd) {
           cwd = turnCwd
-          if (options.acceptMeta && !(await options.acceptMeta({ threadId, cwd }))) {
+          if (
+            options.acceptMeta &&
+            !(await options.acceptMeta({ threadId, cwd, source, hidden }))
+          ) {
             return null
           }
           metaAccepted = true
@@ -1065,32 +1152,38 @@ export async function parseRolloutTranscript(
     }
   } finally {
     input.destroy()
+    file.destroy()
   }
 
   if (!decided || !threadId || !cwd) return null
-  if (!metaAccepted && options.acceptMeta && !(await options.acceptMeta({ threadId, cwd }))) {
+  if (
+    !metaAccepted &&
+    options.acceptMeta &&
+    !(await options.acceptMeta({ threadId, cwd, source, hidden }))
+  ) {
     return null
   }
 
+  const firstPrompt = allTurns.find((turn) => turn.user?.text)?.user?.text
+  const fallbackTitle =
+    source === 'codex' && firstPrompt ? splitCodexDesktopPrompt(firstPrompt).request : undefined
+  if (source === 'codex') foldUnpromptedReplies(allTurns)
   const turns: RolloutTurn[] = allTurns
     .filter((turn): turn is MutableTurn & { user: { text: string } } => Boolean(turn.user?.text))
     .map((turn) => ({
       turnId: turn.turnId,
       startedAt: turn.startedAt,
-      user: turn.user,
-      content: turn.hasToolItems
-        ? turn.content.filter(
-            (block) =>
-              !(block.type === 'tool_use' && turn.wrapperCallIds.has(block.id)) &&
-              !(block.type === 'tool_result' && turn.wrapperCallIds.has(block.tool_use_id)),
-          )
-        : turn.content,
-      completedAt: turn.completed ? (turn.completedAt ?? turn.lastAt) : null,
+      user: source === 'codex' ? { text: cleanDesktopPrompt(turn.user.text) } : turn.user,
+      content: visibleContent(turn),
+      completedAt: turn.completed || source === 'codex' ? (turn.completedAt ?? turn.lastAt) : null,
       completed: turn.completed,
     }))
 
   return {
     threadId,
+    source,
+    fallbackTitle,
+    createdAt,
     cwd,
     turns,
     invalidLines,

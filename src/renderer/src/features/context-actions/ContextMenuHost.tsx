@@ -12,6 +12,14 @@ import { resolveContextMenu, type ResolvedContextMenuItem } from './resolve-cont
 import { useContextActionDiagnosticsStore } from './context-action-diagnostics'
 import { useEscapeDismiss } from '../../components/common/dismissable-layer'
 
+type MenuRow = ResolvedContextMenuItem & {
+  key?: string
+  icon?: string
+  /** Set on a second-level row. */
+  choice?: string
+  back?: boolean
+}
+
 export function ContextMenuHost(): React.ReactElement | null {
   const open = useContextMenuStore((state) => state.open)
   const menuId = useContextMenuStore((state) => state.menuId)
@@ -19,6 +27,8 @@ export function ContextMenuHost(): React.ReactElement | null {
   const y = useContextMenuStore((state) => state.y)
   const target = useContextMenuStore((state) => state.target)
   const editingContributionId = useContextMenuStore((state) => state.editingContributionId)
+  const choosingContributionId = useContextMenuStore((state) => state.choosingContributionId)
+  const setChoosing = useContextMenuStore((state) => state.setChoosing)
   const inputValue = useContextMenuStore((state) => state.inputValue)
   const workspaceKeyAtOpen = useContextMenuStore((state) => state.workspaceKeyAtOpen)
   const hide = useContextMenuStore((state) => state.hide)
@@ -42,6 +52,10 @@ export function ContextMenuHost(): React.ReactElement | null {
       })
       return
     }
+    if (choosingContributionId) {
+      setChoosing(null)
+      return
+    }
     hide('escape')
   })
 
@@ -54,7 +68,22 @@ export function ContextMenuHost(): React.ReactElement | null {
     if (!context) return { items: [], failures: [] }
     return resolveContextMenu({ contributions, commands, context })
   }, [commands, context, contributions])
-  const items = resolution.items
+  // A second-level list reuses the same rows, so focus and keyboard handling stay identical.
+  const items = useMemo<MenuRow[]>(() => {
+    const parent = resolution.items.find((item) => item.contribution.id === choosingContributionId)
+    const choices = parent && context ? parent.contribution.choices?.(context) : null
+    if (!parent || !choices?.length) return resolution.items
+    return [
+      { ...parent, key: `${parent.contribution.id}:back`, label: '返回', icon: '‹', back: true },
+      ...choices.map((choice) => ({
+        ...parent,
+        key: `${parent.contribution.id}:${choice.value}`,
+        label: choice.label,
+        icon: '',
+        choice: choice.value,
+      })),
+    ]
+  }, [choosingContributionId, context, resolution.items])
 
   useEffect(() => {
     if (!open || !target) return
@@ -144,6 +173,16 @@ export function ContextMenuHost(): React.ReactElement | null {
     }
   }
 
+  const activate = (item: MenuRow): void => {
+    if (!item.enabled) return
+    if (item.back) setChoosing(null)
+    else if (item.choice !== undefined) void execute(item, item.choice)
+    else if (item.contribution.inlineInput)
+      beginInlineEdit(item.contribution.id, item.contribution.inlineInput.initialValue(context))
+    else if (item.contribution.choices?.(context)?.length) setChoosing(item.contribution.id)
+    else void execute(item)
+  }
+
   const moveSelection = (direction: 1 | -1): void => {
     const menuItems = menuRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]')
     const focusedIndex = menuItems
@@ -217,23 +256,13 @@ export function ContextMenuHost(): React.ReactElement | null {
       case 'Enter': {
         event.preventDefault()
         const item = items[selectedIndex]
-        if (!item?.enabled) break
-        if (item.contribution.inlineInput) {
-          beginInlineEdit(item.contribution.id, item.contribution.inlineInput.initialValue(context))
-        } else {
-          void execute(item)
-        }
+        if (item) activate(item)
         break
       }
       case ' ': {
         event.preventDefault()
         const item = items[selectedIndex]
-        if (!item?.enabled) break
-        if (item.contribution.inlineInput) {
-          beginInlineEdit(item.contribution.id, item.contribution.inlineInput.initialValue(context))
-        } else {
-          void execute(item)
-        }
+        if (item) activate(item)
         break
       }
     }
@@ -255,7 +284,7 @@ export function ContextMenuHost(): React.ReactElement | null {
           previousGroup = item.contribution.group
           const editing = editingContributionId === item.contribution.id
           return (
-            <div key={item.contribution.id}>
+            <div key={item.key ?? item.contribution.id}>
               {separator && <div className="context-menu-separator" role="separator" />}
               {editing ? (
                 <form
@@ -287,25 +316,16 @@ export function ContextMenuHost(): React.ReactElement | null {
                       ? `${item.label}，不可用：${item.disabledReason}`
                       : item.label
                   }
-                  data-context-action={item.contribution.id}
+                  data-context-action={item.key ?? item.contribution.id}
                   className={`context-menu-item ${index === selectedIndex ? 'selected' : ''} ${item.risk === 'destructive' ? 'danger' : ''}`}
                   disabled={!item.enabled}
                   title={item.disabledReason}
                   onFocus={() => setSelectedIndex(index)}
                   onMouseEnter={() => setSelectedIndex(index)}
-                  onClick={() => {
-                    if (item.contribution.inlineInput) {
-                      beginInlineEdit(
-                        item.contribution.id,
-                        item.contribution.inlineInput.initialValue(context),
-                      )
-                    } else {
-                      void execute(item)
-                    }
-                  }}
+                  onClick={() => activate(item)}
                 >
-                  {item.contribution.icon && (
-                    <span className="context-menu-icon">{item.contribution.icon}</span>
+                  {(item.icon ?? item.contribution.icon) !== undefined && (
+                    <span className="context-menu-icon">{item.icon ?? item.contribution.icon}</span>
                   )}
                   <span className="context-menu-label">
                     <span>{item.label}</span>

@@ -1,3 +1,14 @@
+import { z } from 'zod'
+
+export const importedFromSchema = z
+  .object({
+    source: z.enum(['codex', 'claude']),
+    sessionId: z.string().min(1).max(200),
+    lastTurnId: z.string().min(1).max(512),
+  })
+  .strict()
+export type ImportedFrom = z.infer<typeof importedFromSchema>
+
 export const AGENT_CONVERSATION_SNAPSHOT_SCHEMA_VERSION = 2 as const
 
 /**

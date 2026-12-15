@@ -206,7 +206,7 @@ src/renderer/src/features/<domain>/context-actions.ts
 | Activity Bar         | 打开面板、显示/隐藏侧栏                                                | 隐藏入口、恢复默认顺序       | 不允许隐藏唯一恢复入口                 |
 | Sidebar 容器         | 刷新、新建当前领域对象                                                 | 折叠全部、复制工作空间信息   | 刷新失败只降级当前面板                 |
 | 文件/目录            | 打开方式、新建、重命名、复制/粘贴、复制路径、发送给 Agent、Finder 显示 | 多选、剪切                   | 删除统一移到废纸篓并确认               |
-| Workbench Tab        | 重命名、固定/解除固定、复制、关闭其他、关闭右侧、关闭                  | 恢复关闭项                   | 关闭草稿继续使用现有保存确认           |
+| Workbench Tab        | 发送到当前/其他会话、从会话移除、重命名、固定、复制、关闭其他/右侧、关闭 | 恢复关闭项                   | 关闭草稿继续使用现有保存确认           |
 | 编辑器正文           | 剪切、复制、粘贴、全选、发送选区给 Agent                               | 格式、链接和图片动作         | 不覆盖系统输入法与密码字段行为         |
 | Browser 页面         | 后退、前进、刷新、复制选区/链接、在新 Tab 打开、发送给 Agent           | 保存图片、查看页面诊断       | 不使用 CDP；下载和外部协议继续校验     |
 | Browser 侧栏 Tab     | 激活、刷新、复制 URL、复制 Tab、关闭                                   | Profile 信息、页面诊断       | Profile 变更必须走现有绑定规则         |
@@ -366,6 +366,9 @@ Browser `WebContentsView` 位于 renderer 视图之外，普通 React 浮层可�
 - 文件菜单与文件树快捷键复用 `fileTree.copyEntry` / `fileTree.pasteEntry`；文件剪贴板由 `fs-store` 单独拥有，主进程复制契约分别校验源和目标工作区，同名自动生成副本且不覆盖。
 - Tab 已增加关闭其他、关闭右侧，按顺序复用现有草稿保存、Terminal 视图关闭和 Conversation 视图生命周期；用户取消一次确认后停止后续关闭。
 - 任意 React 上下文菜单打开时都会暂时卸载 Browser View，避免 Electron `WebContentsView` 遮挡框架菜单；Tab 菜单仍保留页面截图预览。
+- Tab 可发送到当前会话、本项目其他会话或新会话，只挂载不发送消息；挂载后一直保留到用户移除，不另设“绑定”。
+  已挂载的 Tab 图标带圆点，提示写明会话名。一个会话挂了多个网页时，Agent 操作最后发送且仍打开的那个，
+  资源条标出“操作此页”。没有可挂载内容的 Tab（设置、首页、远程桌面、远程文件等）不显示入口，远程项目显示禁用原因。
 - 单元测试覆盖工作区路径保护、通用废纸篓、Finder 显示、Tab 批量关闭、键盘触发和框架布局命令。
 - 2026-07-22 全新 detached worktree 门禁：`pnpm install --frozen-lockfile`、`pnpm verify` 通过（148 files / 893 tests），`pnpm smoke:standalone` 通过（local 9/9、UI 6/6、workflow 6/6、restore 4/4）。
 

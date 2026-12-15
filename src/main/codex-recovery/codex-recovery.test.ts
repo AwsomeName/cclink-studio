@@ -1146,6 +1146,7 @@ describe('CodexRecoveryService', () => {
     const busyIds = new Set(['conv-busy'])
     const service = new CodexRecoveryService({
       codexHome,
+      claudeConfigDir: join(tempRoot, 'claude'),
       readConversations: async () => stored,
       writeConversations: async (_path, next) => {
         for (const item of next) {
@@ -1199,13 +1200,13 @@ describe('CodexRecoveryService', () => {
           kind: 'append',
           conversationId: 'conv-append',
           recoveredTurns: 1,
-          message: '已补回 1 轮对话',
+          message: '已导入 1 轮对话',
         },
         {
           threadId: 'thread-err',
           ok: false,
           status: 'failed',
-          message: '读取 Codex 记录失败',
+          message: '读取会话记录失败',
         },
       ])
 

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import type { AgentSendResource } from '../../shared/ipc/agent'
 import { AgentBridge } from './agent-bridge'
 
 describe('AgentBridge browser send plan', () => {
@@ -37,6 +38,29 @@ describe('AgentBridge browser send plan', () => {
       workspaceKey: '/workspace/a',
     })
     expect(waitForActiveViewForWorkspace).not.toHaveBeenCalled()
+  })
+
+  it('operates the page sent last, even when its view does not exist yet', () => {
+    const open = new Set(['browser-a', 'browser-b'])
+    const bridge = createBridge(
+      { kind: 'all' },
+      { getViewWorkspaceKey: (id: string) => (open.has(id) ? '/workspace/a' : undefined) },
+    )
+    const page = (tabId: string) => ({
+      id: `browser:${tabId}`,
+      kind: 'browser' as const,
+      label: tabId,
+      ref: { type: 'browser' as const, tabId, workspaceKey: '/workspace/a' },
+    })
+    const operated = () =>
+      bridge.resolveSendPlan('conversation-a', {
+        workspaceRef: { kind: 'local', path: '/workspace/a' },
+        resources: [page('browser-a'), page('browser-b')],
+      }).browserTabId
+
+    expect(operated()).toBe('browser-b')
+    open.delete('browser-b')
+    expect(operated()).toBe('browser-b')
   })
 
   it('still binds a browser explicitly selected by scope', () => {
@@ -404,7 +428,7 @@ function createBridge(
 ): {
   resolveSendPlan: (
     conversationId: string,
-    context?: { workspaceRef?: { kind: 'local'; path: string } },
+    context?: { workspaceRef?: { kind: 'local'; path: string }; resources?: AgentSendResource[] },
   ) => {
     options: { forceVisibleBrowser: boolean }
     browserTabId: string | null

@@ -14,7 +14,6 @@ import {
 import type { CommandContext, ContextTarget } from '../context-target'
 import { confirmDiaryPathChange } from '../../workspace-open/diary-files'
 import type { MenuContribution } from '../menu-contribution-registry'
-import { isMarkdownDocumentPath } from '@shared/markdown-document'
 import { isWorkTaskPath } from '@shared/work-task/work-task-file'
 import { isLongtermPath } from '@shared/work-task/longterm-task-file'
 import {
@@ -22,10 +21,7 @@ import {
   openNewWorkTaskForm,
   projectRelativePath,
 } from '../../work-task/work-task-actions'
-import {
-  attachMarkdownImages,
-  describeMarkdownImageAttach,
-} from '../../agent-conversations/markdown-image-attachments'
+import { mountFileResource } from '../../agent-conversations/mount-file'
 
 type FileTarget = Extract<ContextTarget, { kind: 'file' }>
 type TabTarget = Extract<ContextTarget, { kind: 'tab' }>
@@ -318,25 +314,8 @@ export function createFileContextCommands(): Command[] {
           detail: target.path,
           ref: { type: kind, path: target.path },
         }
-        const agentStore = useAgentStore.getState()
-        const conversationId = agentStore.activeConversationId
-        agentStore.addMountedResource(resource, conversationId)
-        if (kind !== 'file' || !isMarkdownDocumentPath(target.path)) {
-          useToastStore.getState().show('已发送到当前会话资源栏', 'success')
-          return
-        }
-        // A Markdown file's local pictures go along as images (first ones within the limit).
-        const file = await window.cclinkStudio.fs.readFile(target.path)
-        const images =
-          file.encoding === 'utf-8'
-            ? await attachMarkdownImages({
-                conversationId,
-                markdown: file.content,
-                documentPath: target.path,
-                workspaceRoot: target.workspaceKey,
-              })
-            : null
-        const extra = images ? describeMarkdownImageAttach(images) : ''
+        const conversationId = useAgentStore.getState().activeConversationId
+        const extra = await mountFileResource(resource, conversationId, target.workspaceKey)
         useToastStore
           .getState()
           .show(extra ? `已发送到当前会话资源栏，${extra}` : '已发送到当前会话资源栏', 'success')
