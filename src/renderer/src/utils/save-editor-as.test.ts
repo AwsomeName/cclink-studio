@@ -1,0 +1,176 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { useToastStore } from '../components/common/Toast'
+import { useEditorStore, type EditorFileState } from '../stores/editor-store'
+import { useFsStore } from '../stores/fs-store'
+import { useTabStore } from '../stores/tab-store'
+import { saveEditorAs } from './save-editor-as'
+
+const file = (content: string, dirty = false): EditorFileState => ({
+  savedContent: dirty ? 'old' : content,
+  currentContent: content,
+  dirty,
+  loading: false,
+})
+const snapshot = (path: string, content: string) => ({
+  path,
+  content,
+  hash: 'hash',
+  modifiedAt: 1,
+  size: content.length,
+})
+const editorTab = (id: string, filePath?: string) => ({
+  id,
+  type: 'editor' as const,
+  title: filePath?.split('/').pop() ?? '未命名.md',
+  icon: '📄',
+  filePath,
+})
+
+let disk: Record<string, string>
+const showSaveDialog = vi.fn()
+const saveMarkdownDocumentAs = vi.fn()
+const saveTextDocument = vi.fn()
+const pick = (filePath: string) => showSaveDialog.mockResolvedValue({ canceled: false, filePath })
+const tab = (id: string) => useTabStore.getState().tabs.find((item) => item.id === id)
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  disk = { '/p/a.md': 'old' }
+  saveMarkdownDocumentAs.mockImplementation(async ({ targetPath, content }) => {
+    disk[targetPath] = content
+    return { filePath: targetPath, copiedAssets: 0, snapshot: snapshot(targetPath, content) }
+  })
+  saveTextDocument.mockImplementation(async ({ filePath, content }) => {
+    disk[filePath] = content
+    return { status: 'saved', snapshot: snapshot(filePath, content) }
+  })
+  vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn(), removeItem: vi.fn() })
+  vi.stubGlobal('window', {
+    cclinkStudio: {
+      dialog: { showSaveDialog },
+      fs: {
+        saveMarkdownDocumentAs,
+        saveTextDocument,
+        readTextDocument: async (path: string) => snapshot(path, disk[path]),
+      },
+    },
+  })
+  useToastStore.setState({ show: vi.fn() })
+  useFsStore.setState({ workspacePath: '/p', tree: [], selectedPath: null, lastSelectedPath: null })
+  useEditorStore.setState({ files: { '/p/a.md': file('edited', true) }, pendingUpdates: [] })
+  useTabStore.setState({ tabs: [editorTab('a', '/p/a.md')], activeTabId: 'a' })
+})
+
+describe('saveEditorAs', () => {
+  it('opens beside the original, switches the tab and leaves the original on disk', async () => {
+    pick('/p/sub/b.md')
+    expect(await saveEditorAs({ tabId: 'a', filePath: '/p/a.md' })).toBe(true)
+    expect(showSaveDialog.mock.calls[0][0].defaultPath).toBe('/p/a.md')
+    expect(disk).toEqual({ '/p/a.md': 'old', '/p/sub/b.md': 'edited' })
+    expect(tab('a')).toMatchObject({ filePath: '/p/sub/b.md', title: 'b.md' })
+    expect(useEditorStore.getState().files['/p/sub/b.md']).toMatchObject({
+      currentContent: 'edited',
+      dirty: false,
+    })
+    expect(useEditorStore.getState().files['/p/a.md']).toBeUndefined()
+  })
+
+  it('changes nothing when cancelled', async () => {
+    showSaveDialog.mockResolvedValue({ canceled: true, filePath: '' })
+    expect(await saveEditorAs({ tabId: 'a', filePath: '/p/a.md' })).toBe(false)
+    expect(disk).toEqual({ '/p/a.md': 'old' })
+    expect(useEditorStore.getState().files['/p/a.md'].dirty).toBe(true)
+  })
+
+  it('saves in place when the same file is chosen', async () => {
+    pick('/p/a.md')
+    expect(await saveEditorAs({ tabId: 'a', filePath: '/p/a.md' })).toBe(true)
+    expect(saveMarkdownDocumentAs).not.toHaveBeenCalled()
+    expect(disk['/p/a.md']).toBe('edited')
+  })
+
+  it('refuses a target that is open with unsaved changes', async () => {
+    useEditorStore.setState((state) => ({
+      files: { ...state.files, '/p/b.md': file('other draft', true) },
+    }))
+    pick('/p/b.md')
+    expect(await saveEditorAs({ tabId: 'a', filePath: '/p/a.md' })).toBe(false)
+    expect(disk['/p/b.md']).toBeUndefined()
+    expect(useEditorStore.getState().files['/p/b.md'].currentContent).toBe('other draft')
+    expect(tab('a')?.filePath).toBe('/p/a.md')
+  })
+
+  it('replaces the tab of a target that is open without changes', async () => {
+    useEditorStore.setState((state) => ({ files: { ...state.files, '/p/b.md': file('b') } }))
+    useTabStore.setState({
+      tabs: [editorTab('a', '/p/a.md'), editorTab('b', '/p/b.md')],
+      activeTabId: 'a',
+    })
+    pick('/p/b.md')
+    expect(await saveEditorAs({ tabId: 'a', filePath: '/p/a.md' })).toBe(true)
+    expect(useTabStore.getState().tabs.map((item) => item.filePath)).toEqual(['/p/b.md'])
+    expect(useEditorStore.getState().files['/p/b.md'].currentContent).toBe('edited')
+  })
+
+  it('keeps the tab on the original when writing fails', async () => {
+    saveMarkdownDocumentAs.mockRejectedValueOnce(new Error('磁盘已满'))
+    pick('/p/b.md')
+    expect(await saveEditorAs({ tabId: 'a', filePath: '/p/a.md' })).toBe(false)
+    expect(tab('a')?.filePath).toBe('/p/a.md')
+    expect(useEditorStore.getState().files['/p/a.md'].currentContent).toBe('edited')
+  })
+
+  it('writes other text files directly, keeping their extension in the dialog', async () => {
+    useEditorStore.setState({ files: { '/p/a.json': file('{}', true) } })
+    useTabStore.setState({ tabs: [editorTab('a', '/p/a.json')], activeTabId: 'a' })
+    pick('/p/b.json')
+    expect(await saveEditorAs({ tabId: 'a', filePath: '/p/a.json' })).toBe(true)
+    expect(showSaveDialog.mock.calls[0][0].filters[0].extensions).toEqual(['json'])
+    expect(saveMarkdownDocumentAs).not.toHaveBeenCalled()
+    expect(disk['/p/b.json']).toBe('{}')
+  })
+
+  it('only writes a copy for an editor embedded in a page', async () => {
+    pick('/p/b.md')
+    expect(await saveEditorAs({ tabId: 'plan:/p/a.md', filePath: '/p/a.md' })).toBe(true)
+    expect(disk['/p/b.md']).toBe('edited')
+    expect(useEditorStore.getState().files['/p/a.md'].dirty).toBe(true)
+  })
+
+  it('keeps text typed while the file is being written', async () => {
+    saveMarkdownDocumentAs.mockImplementationOnce(async ({ targetPath, content }) => {
+      useEditorStore.getState().updateContent('/p/a.md', 'edited more')
+      return { filePath: targetPath, copiedAssets: 0, snapshot: snapshot(targetPath, content) }
+    })
+    pick('/p/b.md')
+    expect(await saveEditorAs({ tabId: 'a', filePath: '/p/a.md' })).toBe(true)
+    expect(useEditorStore.getState().files['/p/b.md']).toMatchObject({
+      savedContent: 'edited',
+      currentContent: 'edited more',
+      dirty: true,
+    })
+  })
+
+  it('stays on the project file when the copy goes outside the project', async () => {
+    pick('/Downloads/b.md')
+    expect(await saveEditorAs({ tabId: 'a', filePath: '/p/a.md' })).toBe(true)
+    expect(disk['/Downloads/b.md']).toBe('edited')
+    expect(tab('a')?.filePath).toBe('/p/a.md')
+    expect(useEditorStore.getState().files['/p/a.md'].dirty).toBe(true)
+  })
+
+  it('brings an outside file into the project after its grant expired', async () => {
+    const outside = '/Downloads/a.md'
+    useEditorStore.setState({ files: { [outside]: file('![x](a.assets/x.png)', true) } })
+    useTabStore.setState({ tabs: [editorTab('a', outside)], activeTabId: 'a' })
+    saveMarkdownDocumentAs.mockRejectedValueOnce(new Error('OUTSIDE_WORKSPACE: 没有授权'))
+    pick('/p/b.md')
+    expect(await saveEditorAs({ tabId: 'a', filePath: outside })).toBe(true)
+    expect(disk['/p/b.md']).toBe('![x](a.assets/x.png)')
+    expect(tab('a')?.filePath).toBe('/p/b.md')
+    expect(useToastStore.getState().show).toHaveBeenCalledWith(
+      expect.stringContaining('图片没有一起复制'),
+      'info',
+    )
+  })
+})

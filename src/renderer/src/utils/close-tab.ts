@@ -2,6 +2,7 @@ import type { Tab } from '../types'
 import { useEditorStore } from '../stores/editor-store'
 import { useTabStore } from '../stores/tab-store'
 import { resolveConversationTab } from './conversation-tab'
+import { resolveDraftSavePath } from './draft-save-location'
 import { recordTerminalLifecycleEvent } from './terminal-lifecycle'
 import { runEditorSaveGuard } from '../features/editor-save-guard'
 import { clearRemoteFileDraft, getRemoteFileDraft } from './remote-file-draft-registry'
@@ -43,7 +44,7 @@ async function saveVirtualDraftAsFile(tab: Tab, fileKey: string): Promise<boolea
   const current = editorStore.files[fileKey]?.currentContent ?? ''
   const result = await window.cclinkStudio.dialog.showSaveDialog({
     title: '保存草稿',
-    defaultPath: getDefaultDraftName(tab),
+    defaultPath: resolveDraftSavePath(getDefaultDraftName(tab)),
     filters: [{ name: 'Markdown', extensions: ['md'] }],
   })
   if (result.canceled || !result.filePath) return false

@@ -87,7 +87,7 @@ import {
   setMarkdownSearchHighlights,
   type MarkdownSearchMatch,
 } from '../../features/markdown/markdown-search'
-import { registerEditorSaveGuard, runEditorSaveGuard } from '../../features/editor-save-guard'
+import { registerEditorSaveGuard } from '../../features/editor-save-guard'
 import {
   resetMarkdownUndoHistory,
   isMarkdownHydrationPending,
@@ -107,6 +107,7 @@ import {
   selectionRecordMarkdown,
 } from '../../features/markdown/markdown-selection-text'
 import { copyTextToClipboard } from '../../utils/clipboard'
+import { saveEditorAs } from '../../utils/save-editor-as'
 import { copyImageBlobToClipboard } from '../../utils/image-clipboard'
 import {
   canCopyMarkdownImageBytes,
@@ -1039,37 +1040,10 @@ export function MarkdownEditor({
     }
   }, [editor])
 
-  const handleSaveAs = useCallback(async () => {
-    try {
-      await runEditorSaveGuard(fileKey)
-      const content = useEditorStore.getState().files[fileKey]?.currentContent ?? ''
-      const result = await window.cclinkStudio.dialog.showSaveDialog({
-        title: '另存为',
-        defaultPath: filePath?.split('/').pop() ?? '未命名.md',
-        filters: [{ name: 'Markdown', extensions: ['md', 'markdown'] }],
-      })
-      if (result.canceled || !result.filePath) return false
-      const saved = await window.cclinkStudio.fs.saveMarkdownDocumentAs({
-        ...(filePath ? { sourcePath: filePath } : {}),
-        targetPath: result.filePath,
-        content,
-      })
-      useEditorStore.getState().rebaseFilePaths(fileKey, saved.filePath)
-      await useEditorStore.getState().reloadFile(saved.filePath)
-      useTabStore.getState().updateTabFilePath(tabId, result.filePath)
-      useTabStore.getState().updateTabTitle(tabId, saved.filePath.split('/').pop() ?? 'Markdown')
-      showToast(
-        saved.copiedAssets > 0
-          ? `Markdown 与 ${saved.copiedAssets} 个资源已保存`
-          : 'Markdown 已保存',
-        'success',
-      )
-      return true
-    } catch (error) {
-      showToast(error instanceof Error ? error.message : '另存为失败', 'error')
-      return false
-    }
-  }, [fileKey, filePath, showToast, tabId])
+  const handleSaveAs = useCallback(() => saveEditorAs({ tabId, filePath }), [filePath, tabId])
+  const ownsTab = useTabStore((state) =>
+    state.tabs.some((tab) => tab.id === tabId && tab.type === 'editor'),
+  )
 
   const handleSave = useCallback(async () => {
     try {
@@ -1502,6 +1476,7 @@ export function MarkdownEditor({
           }
           onCopyDiagnostics={() => void handleCopyDiagnosticLog()}
           onSave={() => void handleSave()}
+          onSaveAs={ownsTab && filePath ? () => void handleSaveAs() : undefined}
           onInsertLink={handleInsertLink}
           onInsertImage={() => void handleInsertImage()}
           onInsertTable={handleInsertTable}

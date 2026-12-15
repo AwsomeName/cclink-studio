@@ -128,6 +128,7 @@ export const contextActionContributions = [
 export const contextActionExternalCommandIds = new Set([
   'workbench.moveTabToNewWindow',
   'workbench.closeTab',
+  'workbench.saveAs',
   'workbench.reopenClosedTab',
   'workbench.find',
   'workbench.toggleSidebar',

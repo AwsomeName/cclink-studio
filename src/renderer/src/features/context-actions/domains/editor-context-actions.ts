@@ -449,4 +449,17 @@ export const editorMenuContributions: MenuContribution[] = [
     order: 20,
     commandId: RECORD_TO_HOME_COMMAND_ID,
   },
+  {
+    id: 'editor.save-as',
+    targetKinds: ['editor', 'markdown-selection'],
+    group: '90-manage',
+    order: 10,
+    commandId: 'workbench.saveAs',
+    icon: '💾',
+    // 今天、计划等页面里的编辑器固定对应自己的文件
+    when: (context) => {
+      const tabId = editorTarget(context)?.tabId
+      return useTabStore.getState().tabs.some((tab) => tab.id === tabId && tab.type === 'editor')
+    },
+  },
 ]

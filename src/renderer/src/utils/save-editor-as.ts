@@ -1,0 +1,142 @@
+import type { FsTextDocumentSnapshot } from '@shared/ipc/fs'
+import { isMarkdownDocumentPath } from '@shared/markdown-document'
+import { useToastStore } from '../components/common/Toast'
+import { runEditorSaveGuard } from '../features/editor-save-guard'
+import { useEditorStore } from '../stores/editor-store'
+import { useFsStore } from '../stores/fs-store'
+import { useTabStore } from '../stores/tab-store'
+import { resolveDraftSavePath } from './draft-save-location'
+
+interface SaveEditorAsInput {
+  tabId: string
+  /** 未命名草稿没有路径 */
+  filePath?: string
+}
+
+const baseName = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
+
+function dialogFilters(filePath?: string): Array<{ name: string; extensions: string[] }> {
+  if (!filePath || isMarkdownDocumentPath(filePath))
+    return [{ name: 'Markdown', extensions: ['md', 'markdown'] }]
+  const extension = /[^.]\.([^.]+)$/.exec(baseName(filePath))?.[1]
+  return extension ? [{ name: `${extension.toUpperCase()} 文件`, extensions: [extension] }] : []
+}
+
+/** 项目外的文件只有系统选择器给的短时授权（ADR 0052），不能当作可以一直编辑的文件。 */
+function isInProject(path: string): boolean {
+  const root = useFsStore.getState().workspacePath?.replace(/\/+$/, '')
+  return Boolean(root && path.startsWith(`${root}/`))
+}
+
+async function writeCopy(
+  filePath: string | undefined,
+  targetPath: string,
+  content: string,
+): Promise<{ snapshot: FsTextDocumentSnapshot; copiedAssets: number; assetsSkipped?: boolean }> {
+  const fs = window.cclinkStudio.fs
+  if (!filePath || isMarkdownDocumentPath(filePath)) {
+    if (!filePath) return fs.saveMarkdownDocumentAs({ targetPath, content })
+    try {
+      return await fs.saveMarkdownDocumentAs({ sourcePath: filePath, targetPath, content })
+    } catch (error) {
+      // 项目外原文件的授权已过期：正文还在编辑器里，仍然让用户存下来，只是读不到它旁边的图片
+      if (isInProject(filePath) || !String(error).includes('OUTSIDE_WORKSPACE')) throw error
+      const saved = await fs.saveMarkdownDocumentAs({ targetPath, content })
+      return { ...saved, assetsSkipped: /\.assets\//.test(content) }
+    }
+  }
+  // 系统保存窗口已经确认过替换
+  const result = await fs.saveTextDocument({ filePath: targetPath, content, force: true })
+  if (result.status !== 'saved') throw new Error('另存为时发生文件冲突')
+  return { snapshot: result.snapshot, copiedAssets: 0 }
+}
+
+/** 把编辑状态接到刚写好的新文件上；写入期间又输入的内容保留为未保存修改。 */
+function continueEditing(
+  fileKey: string,
+  targetPath: string,
+  written: string,
+  snapshot: FsTextDocumentSnapshot,
+): void {
+  useEditorStore.setState((state) => {
+    const file = state.files[fileKey]
+    if (!file) return state
+    const dirty = file.currentContent !== written
+    return { files: { ...state.files, [fileKey]: { ...file, savedContent: written, dirty } } }
+  })
+  useEditorStore.getState().relocateMarkdownFile(fileKey, targetPath, snapshot)
+}
+
+/**
+ * 另存为：把当前内容写到用户选的位置，标签页随后编辑新文件，原文件留在磁盘上不再改动。
+ * 两种情况只写出副本、不切换：嵌在页面里的编辑器（今天、计划等）固定对应自己的文件；
+ * 从项目内存到项目外时，新文件很快会失去写入授权，切过去会导致后续保存失败。
+ * 返回是否已保存；取消和失败都返回 false，失败会提示。
+ */
+export async function saveEditorAs({ tabId, filePath }: SaveEditorAsInput): Promise<boolean> {
+  const toast = useToastStore.getState().show
+  const fileKey = filePath ?? `virtual:${tabId}`
+  try {
+    // 重启后还没点开过的标签页没有载入内容
+    if (filePath && !useEditorStore.getState().files[fileKey])
+      await useEditorStore.getState().openFile(filePath)
+    await runEditorSaveGuard(fileKey)
+    const opened = useEditorStore.getState().files[fileKey]
+    if (filePath && (!opened || opened.loading)) throw new Error('文件还没有载入完成，请稍后再试')
+    if (opened?.error && !opened.savedContent && !opened.currentContent)
+      throw new Error('文件没有成功载入，无法另存为')
+
+    const result = await window.cclinkStudio.dialog.showSaveDialog({
+      title: '另存为',
+      defaultPath: filePath ?? resolveDraftSavePath('未命名.md'),
+      filters: dialogFilters(filePath),
+    })
+    if (result.canceled || !result.filePath) return false
+    const targetPath = result.filePath
+
+    if (targetPath === filePath) {
+      const status = await useEditorStore.getState().saveFile(filePath, { force: true })
+      if (status !== 'saved') throw new Error('文件在保存期间已移动，请在新位置重新保存')
+      toast('已保存', 'success')
+      return true
+    }
+    if (useEditorStore.getState().files[targetPath]?.dirty)
+      throw new Error(`“${baseName(targetPath)}”正打开着且有未保存的修改，请先保存它或换个文件名`)
+
+    const content = useEditorStore.getState().files[fileKey]?.currentContent ?? ''
+    const saved = await writeCopy(filePath, targetPath, content)
+    const name = baseName(targetPath)
+    const assets = saved.copiedAssets > 0 ? `，并复制了 ${saved.copiedAssets} 个资源` : ''
+
+    const tabs = useTabStore.getState().tabs
+    const ownsTab = tabs.some((tab) => tab.id === tabId && tab.type === 'editor')
+    const external = !isInProject(targetPath)
+    if (!ownsTab || (external && filePath && isInProject(filePath))) {
+      toast(
+        `已另存副本“${name}”${assets}${ownsTab ? '。它在当前项目外，这里继续编辑原文件' : ''}`,
+        'success',
+      )
+      return true
+    }
+    // 目标文件原来的标签页显示的是被替换前的内容
+    for (const tab of tabs)
+      if (tab.id !== tabId && tab.type === 'editor' && tab.filePath === targetPath)
+        useTabStore.getState().closeTab(tab.id)
+    useEditorStore.getState().closeFile(targetPath)
+    continueEditing(fileKey, targetPath, content, saved.snapshot)
+    useTabStore.getState().updateTabFilePath(tabId, targetPath)
+    useTabStore.getState().updateTabTitle(tabId, name)
+    if (external) toast(`已保存到“${name}”。它在当前项目外，稍后继续修改可能需要重新另存`, 'info')
+    else if (saved.assetsSkipped)
+      toast(`已另存为“${name}”，但原文件旁的图片没有一起复制，请手动移动`, 'info')
+    else
+      toast(
+        filePath ? `已另存为“${name}”${assets}，原文件保留` : `Markdown 已保存${assets}`,
+        'success',
+      )
+    return true
+  } catch (error) {
+    toast(error instanceof Error ? error.message : '另存为失败', 'error')
+    return false
+  }
+}

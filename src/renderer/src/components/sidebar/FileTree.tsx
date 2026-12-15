@@ -476,7 +476,9 @@ export function FileTree({ children }: { children?: React.ReactNode }): React.Re
         className={`file-tree ${dropTargetPath === workspacePath ? 'drop-target-root' : ''}`}
         ref={treeRef}
         onClick={(event) => {
-          if (event.target === event.currentTarget) setSelectedPath(null)
+          if (event.target !== event.currentTarget) return
+          setSelectedPath(null)
+          useFsStore.setState({ lastSelectedPath: null })
         }}
         onKeyDown={(event) => {
           const shortcut = resolveFileTreeClipboardShortcut({

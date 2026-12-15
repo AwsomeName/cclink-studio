@@ -462,6 +462,18 @@ export const tabMenuContributions: MenuContribution[] = [
     icon: '📋',
   },
   {
+    id: 'tab.save-as',
+    targetKinds: ['tab'],
+    group: '40-copy',
+    order: 15,
+    commandId: 'workbench.saveAs',
+    icon: '💾',
+    when: (context) => {
+      const tabId = tabIdFromContext(context)
+      return useTabStore.getState().tabs.find((tab) => tab.id === tabId)?.type === 'editor'
+    },
+  },
+  {
     id: 'tab.copy-absolute-path',
     targetKinds: ['tab'],
     group: '40-copy',

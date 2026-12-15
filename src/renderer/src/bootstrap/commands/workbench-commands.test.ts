@@ -101,3 +101,35 @@ describe('workbench.find', () => {
     unregister()
   })
 })
+
+describe('workbench.saveAs', () => {
+  it('follows the right-clicked editor and skips editors embedded in a page', () => {
+    useTabStore.setState({
+      tabs: [
+        { id: 'home', type: 'workspace-home', title: '首页', icon: '' },
+        { id: 'note', type: 'editor', title: 'a.md', icon: '', filePath: '/p/a.md' },
+      ],
+      activeTabId: 'note',
+    })
+    const command = createWorkbenchCommands().find((item) => item.id === 'workbench.saveAs')!
+    const enabled = (tabId: string) =>
+      command.enabled?.({
+        source: 'context-menu',
+        target: {
+          kind: 'editor',
+          workspaceKey: null,
+          tabId,
+          filePath: '/p/a.md',
+          editorKind: 'markdown',
+          range: null,
+          dirty: false,
+        },
+      })
+    try {
+      expect(enabled('note')).toMatchObject({ enabled: true })
+      expect(enabled('plan:/p/a.md')).toMatchObject({ enabled: false })
+    } finally {
+      useTabStore.setState({ tabs: [], activeTabId: null })
+    }
+  })
+})

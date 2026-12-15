@@ -4,7 +4,7 @@ import { PageBar } from './PageBar'
 import { type Editor, useEditorState } from '@tiptap/react'
 import { formatKeyChord, isMacPlatform } from '@shared/keybindings'
 import { FloatingSurface } from '../common/FloatingSurface'
-import { IconCheck, IconClose, IconLink, IconSearch } from '../common/Icons'
+import { IconCheck, IconClose, IconFile, IconLink, IconSearch } from '../common/Icons'
 import { useCommandStore } from '../../stores/command-store'
 import { useSettingsStore } from '../../stores/settings-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
@@ -40,6 +40,8 @@ interface EditorToolbarProps {
   find?: EditorToolbarFindProps
   onCopyDiagnostics: () => void
   onSave: () => void
+  /** Shown in the overflow menu for a saved file in its own tab; drafts use the save button. */
+  onSaveAs?: () => void
   onInsertLink: () => void
   onInsertImage: () => void
   onInsertTable: () => void
@@ -168,6 +170,7 @@ export function EditorToolbar({
   find,
   onCopyDiagnostics,
   onSave,
+  onSaveAs,
   onInsertLink,
   onInsertImage,
   onInsertTable,
@@ -567,7 +570,7 @@ export function EditorToolbar({
         : buttons
   const collapseSelectsAndImage = Boolean(editor) && layout.formatTier === 'collapsed'
   const hasCollapsedFormatting = collapsedButtons.length > 0 || collapseSelectsAndImage
-  const hasOverflowMenu = Boolean(find) || hasCollapsedFormatting
+  const hasOverflowMenu = Boolean(find) || Boolean(onSaveAs) || hasCollapsedFormatting
 
   const pageBarSaveBlock = (
     <div
@@ -726,7 +729,7 @@ export function EditorToolbar({
                     </button>
                   )
                 })}
-                {hasCollapsedFormatting && find && (
+                {hasCollapsedFormatting && (find || onSaveAs) && (
                   <div className="page-bar-menu-divider" role="separator" />
                 )}
                 {find && (
@@ -750,6 +753,31 @@ export function EditorToolbar({
                     <span className="page-bar-menu-shortcut">
                       {shortcutForCommand('editor.find') || (mac ? '⌘F' : 'Ctrl+F')}
                     </span>
+                  </button>
+                )}
+                {onSaveAs && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="page-bar-menu-item"
+                    title={titleWithShortcut('另存为…', 'workbench.saveAs')}
+                    aria-label="另存为…"
+                    onClick={() => {
+                      setMoreOpen(false)
+                      onSaveAs()
+                    }}
+                  >
+                    <span className="page-bar-menu-item-lead">
+                      <span className="page-bar-menu-glyph">
+                        <IconFile size={13} />
+                      </span>
+                      <span>另存为…</span>
+                    </span>
+                    {shortcutForCommand('workbench.saveAs') && (
+                      <span className="page-bar-menu-shortcut">
+                        {shortcutForCommand('workbench.saveAs')}
+                      </span>
+                    )}
                   </button>
                 )}
               </FloatingSurface>

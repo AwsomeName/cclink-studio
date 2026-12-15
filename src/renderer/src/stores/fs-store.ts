@@ -369,6 +369,8 @@ interface FsState {
   expandedPaths: string[]
   /** 当前选中的文件/目录路径 */
   selectedPath: string | null
+  /** 文件树失焦后仍保留的最后选中项，用作草稿首次保存的默认位置；不持久化 */
+  lastSelectedPath: string | null
   /** 会话内文件剪贴板；实际写磁盘只发生在 pasteClipboardEntry。 */
   clipboardEntry: FileClipboardEntry | null
   /** 最近打开的工作空间路径（工程侧仍是 workspace） */
@@ -513,7 +515,12 @@ export function fileTreeRelocationProjection(workspacePath: string, expandTarget
           )
         const expandedPaths = new Set(state.expandedPaths.map((path) => rebase(path)!))
         if (expandTarget) expandedPaths.add(expandTarget)
-        return { tree, expandedPaths: [...expandedPaths], selectedPath: rebase(state.selectedPath) }
+        return {
+          tree,
+          expandedPaths: [...expandedPaths],
+          selectedPath: rebase(state.selectedPath),
+          lastSelectedPath: rebase(state.lastSelectedPath),
+        }
       })
     },
     async verifyFileSystemProjection() {
@@ -557,6 +564,7 @@ export const useFsStore = create<FsState>((set, get) => ({
   newFolderParent: null,
   expandedPaths: initialFsPanelState.expandedPaths,
   selectedPath: initialFsPanelState.selectedPath,
+  lastSelectedPath: initialFsPanelState.selectedPath,
   clipboardEntry: null,
   recentWorkspacePaths: [],
   linkGrantVersion: 0,
@@ -1052,7 +1060,7 @@ export const useFsStore = create<FsState>((set, get) => ({
   },
 
   setSelectedPath: (path) => {
-    set({ selectedPath: path })
+    set(path ? { selectedPath: path, lastSelectedPath: path } : { selectedPath: null })
     saveFsPanelState(
       { expandedPaths: get().expandedPaths, selectedPath: path },
       get().workspacePath,
@@ -1194,6 +1202,7 @@ export const useFsStore = create<FsState>((set, get) => ({
           tree: applyExpandedFlags(state.tree, new Set(expandedPaths)),
           expandedPaths,
           selectedPath: result.destinationPath,
+          lastSelectedPath: result.destinationPath,
           operationError: null,
         }
       })
@@ -1325,7 +1334,7 @@ export const useFsStore = create<FsState>((set, get) => ({
     try {
       await window.cclinkStudio.fs.createFile(newPath)
       await get().refreshDir(parentPath)
-      set({ selectedPath: newPath, operationError: null })
+      set({ selectedPath: newPath, lastSelectedPath: newPath, operationError: null })
       saveFsPanelState(
         { expandedPaths: get().expandedPaths, selectedPath: newPath },
         get().workspacePath,

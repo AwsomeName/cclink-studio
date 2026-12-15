@@ -26,6 +26,7 @@ import {
   registerEditorContextSurface,
 } from '../../features/context-actions/editor-context-surface'
 import { copyTextToClipboard } from '../../utils/clipboard'
+import { saveEditorAs } from '../../utils/save-editor-as'
 
 const MarkdownSourcePane = lazy(async () => ({
   default: (await import('../../features/markdown/markdown-source-pane')).MarkdownSourcePane,
@@ -534,6 +535,14 @@ export function SourceTextEditor({
             onClick={() => void handleReload()}
           >
             重新载入
+          </button>
+          <button
+            type="button"
+            title="另存为"
+            aria-label="另存为"
+            onClick={() => void saveEditorAs({ tabId, filePath })}
+          >
+            另存为
           </button>
           <button
             type="button"

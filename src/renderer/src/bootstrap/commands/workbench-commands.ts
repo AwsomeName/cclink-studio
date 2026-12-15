@@ -8,6 +8,7 @@ import {
 import { getTerminalContextSurface } from '../../features/context-actions/terminal-context-surface'
 import type { CommandContext } from '../../features/context-actions/context-target'
 import { useCommandStore } from '../../stores/command-store'
+import { saveEditorAs } from '../../utils/save-editor-as'
 import { getRemoteFileDraft } from '../../utils/remote-file-draft-registry'
 import { useBrowserFindStore } from '../../features/browser/browser-find-store'
 import { getMediaProjectDraft } from '../../features/media-production/media-project-draft-registry'
@@ -32,6 +33,17 @@ function resolveFindSurface(context?: CommandContext) {
   }
   if (tab?.type === 'file-preview') return getKicadSurface(tab.id)
   return null
+}
+
+/** 右键菜单用它指向的标签页，其他入口用当前标签页；嵌在页面里的编辑器没有自己的标签页，不支持。 */
+function resolveSaveAsTab(context?: CommandContext) {
+  const target = context?.target
+  const { tabs, getActiveTab } = useTabStore.getState()
+  const tab =
+    target?.kind === 'tab' || target?.kind === 'editor' || target?.kind === 'markdown-selection'
+      ? tabs.find((item) => item.id === target.tabId)
+      : getActiveTab()
+  return tab?.type === 'editor' ? tab : null
 }
 
 export function createWorkbenchCommands(): Command[] {
@@ -109,6 +121,23 @@ export function createWorkbenchCommands(): Command[] {
           }
         }
         throw new Error('当前内容不支持保存')
+      },
+    },
+    {
+      id: 'workbench.saveAs',
+      label: '另存为…',
+      category: '文件',
+      configurable: true,
+      // ⌘⇧S 已是 Markdown 删除线，不设默认快捷键，由用户在设置里绑定
+      shortcutPolicy: { scope: 'workbench', inputPolicy: 'allow', defaultBindings: [] },
+      enabled: (context) => ({
+        enabled: Boolean(resolveSaveAsTab(context)),
+        reason: '当前内容不支持另存为',
+      }),
+      action: async (context) => {
+        const tab = resolveSaveAsTab(context)
+        if (!tab) throw new Error('当前内容不支持另存为')
+        await saveEditorAs({ tabId: tab.id, filePath: tab.filePath })
       },
     },
     {
