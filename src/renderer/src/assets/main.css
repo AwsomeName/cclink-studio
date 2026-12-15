@@ -135,7 +135,7 @@
 }
 
 .cclink-login-card input:focus {
-  border-color: var(--accent-color);
+  border-color: var(--accent);
 }
 .cclink-code-row {
   display: grid;
@@ -162,7 +162,7 @@
   border: 0;
   border-radius: 4px;
   color: white;
-  background: var(--accent-color);
+  background: var(--accent);
 }
 
 .cclink-primary:disabled {
@@ -16012,15 +16012,15 @@ h6.file-preview-office-heading {
 }
 
 .component-table th:nth-child(3) {
-  width: 22%;
+  width: 18%;
 }
 
 .component-table th:nth-child(4) {
-  width: 12%;
+  width: 15%;
 }
 
 .component-table th:nth-child(5) {
-  width: 12%;
+  width: 13%;
 }
 
 .component-table th:nth-child(6) {

@@ -457,6 +457,7 @@ export function ComponentManagementSettings(): React.ReactElement {
 
   return (
     <section className="settings-section component-management-settings">
+      <h2>组件管理</h2>
       <div className="component-table-shell">
         <table className="component-table">
           <thead>

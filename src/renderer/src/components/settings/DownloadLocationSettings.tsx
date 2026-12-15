@@ -32,14 +32,14 @@ export function DownloadLocationControls({
   }
   return (
     <section className="settings-section download-location">
-      <h2>
+      <h3>
         下载{' '}
         {status && (
           <small className={'download-location-health' + (issue ? ' degraded' : '')}>
             {issue ? '目录不可用' : mode === 'custom' ? '已验证可写' : '已就绪'}
           </small>
         )}
-      </h2>
+      </h3>
       <div className="settings-group">
         <div className="settings-row download-location-row">
           <fieldset disabled={busy}>

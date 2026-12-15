@@ -227,7 +227,6 @@ export function AgentCapabilitiesSettings({
     <section className="settings-section agent-capabilities-settings">
       <div className="agent-capabilities-heading">
         <div>
-          <h2>Agent 能力</h2>
           <p>统一管理 SDK 可见的内置工具、外部 MCP 和操作确认策略。</p>
         </div>
         <button

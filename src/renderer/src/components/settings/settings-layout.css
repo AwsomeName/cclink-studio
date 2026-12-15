@@ -1,0 +1,122 @@
+/* Shared layout of every settings surface: Studio 设置, 项目设置 and Bot 设置.
+   One centred column of the same width, content flush with the column edges,
+   one page-title size. Sections must not set their own max-width or side padding,
+   and responsive rules query the settings-content container rather than the
+   window, because the nav and Agent panel take an unknown share.
+   Checked by scripts/settings-width-smoke.mjs. */
+.settings-page .settings-content,
+.project-settings-page,
+.own-instance-layout .own-instance-body {
+  /* Keeps the column in place between sections with and without a scrollbar. */
+  scrollbar-gutter: stable;
+}
+.settings-page .settings-content {
+  min-width: 0;
+}
+.settings-page .settings-content > *,
+.own-instance-layout .own-instance-body > * {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 960px;
+  margin-inline: auto;
+}
+.project-settings-page > .workspace-settings-form {
+  box-sizing: content-box;
+  max-width: 960px;
+  margin-inline: auto;
+  padding: 24px 32px;
+}
+
+.settings-page .settings-content > .settings-section > h2,
+.settings-page .settings-header h2,
+.settings-page .connections-header h1,
+.settings-page .own-settings > h1,
+.project-settings-page > .workspace-settings-form > h2 {
+  font-size: 20px;
+  font-weight: 600;
+}
+
+/* Title row of the sections that share 恢复所有设置; the button must not push the title down. */
+.settings-page .settings-header h2 {
+  margin: 0;
+  color: var(--text-primary);
+}
+.settings-page .settings-header .settings-reset-all {
+  margin-block: -3px;
+}
+.settings-page .settings-content > .settings-section > h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.settings-page .download-location {
+  margin-bottom: 24px;
+}
+
+/* Rows keep their hover padding outside the column, so labels and controls
+   line up with the page title. */
+.settings-page .settings-row {
+  margin-inline: -16px;
+}
+/* These rows have no side padding to hang outside. */
+.settings-page .connections-advanced .settings-row {
+  margin-inline: 0;
+}
+.settings-page .keybindings-category {
+  padding-inline: 0;
+}
+
+/* Bot 全局默认 reuses the Bot page component. */
+.settings-page .own-settings {
+  max-width: none;
+  padding: 0;
+}
+.settings-page .own-settings > h1 {
+  margin: 0 0 16px;
+}
+.settings-page .own-settings select {
+  padding: 4px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--bg-sidebar);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+/* Panels shared with the sidebar bring their own gutters; the column has one already. */
+.settings-page .agent-role-sidebar,
+.settings-page .cclink-login-card,
+.settings-page .cclink-server-panel,
+.settings-page .web-resources-toolbar,
+.settings-page .web-resources-form,
+.settings-page .web-resource-groups,
+.settings-page .data-source-panel .sidebar-section-header,
+.settings-page .data-source-panel .data-source-empty,
+.settings-page .data-source-panel .data-source-form,
+.settings-page .data-source-panel .data-source-actions {
+  padding-inline: 0;
+}
+.settings-page .web-resources-error,
+.settings-page .web-resources-success,
+.settings-page .web-resources-empty,
+.settings-page .web-resources-boundary,
+.settings-page .data-source-panel .data-source-error,
+.settings-page .agent-role-list-label {
+  margin-inline: 0;
+}
+/* Rows with a hover background keep a small inset so the text does not touch its edge. */
+.settings-page .data-source-panel .project-panel-row {
+  padding-inline: 8px;
+}
+.settings-page .cclink-login-heading {
+  justify-content: flex-start;
+}
+
+/* Bot 设置: groups without their own style would show the browser's default frame. */
+.own-instance-layout .own-instance-body fieldset:not([class]) {
+  min-width: 0;
+  margin: 10px 0 0;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+}

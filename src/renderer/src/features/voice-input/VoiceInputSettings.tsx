@@ -150,7 +150,6 @@ export function VoiceInputSettings({
   const microphone = status?.microphone
   return (
     <section className="settings-section voice-settings">
-      <h2>语音输入</h2>
       <div className="settings-group">
         <div className="settings-row">
           <div className="settings-label">
