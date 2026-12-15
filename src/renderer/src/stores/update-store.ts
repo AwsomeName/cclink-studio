@@ -23,6 +23,8 @@ interface UpdateState {
   installPreparation: UpdateInstallPreparation | null
   installBusy: boolean
   installAndRestart: () => Promise<void>
+  /** Ends exactly the terminals listed in the panel, then installs without asking again. */
+  endTerminalsAndInstall: () => Promise<void>
   setSnapshot: (snapshot: UpdateSnapshot) => void
   openPanel: () => void
   closePanel: () => void
@@ -62,6 +64,28 @@ export const useUpdateStore = create<UpdateState>((set, get) => {
         set({ panelOpen: false, manualInstallerError: null, installPreparation: null })
         if (hadConfirmation) void window.cclinkStudio.update.defer().catch(() => undefined)
       }
+    },
+    endTerminalsAndInstall: async () => {
+      const { installPreparation, installBusy, manualInstallerBusy } = get()
+      const sessionIds = endableTerminalIds(installPreparation)
+      if (!installPreparation || sessionIds.length === 0 || installBusy || manualInstallerBusy)
+        return
+      set({ installBusy: true, manualInstallerError: null })
+      try {
+        for (const sessionId of sessionIds) {
+          const result = await window.cclinkStudio.terminal.terminatePty(sessionId)
+          if (!result.success) throw new Error(result.error)
+        }
+        const preparation = await window.cclinkStudio.update.prepareInstall()
+        set({ snapshot: preparation.snapshot, installPreparation: preparation })
+        if (!preparation.ok) return
+      } catch {
+        set({ manualInstallerError: '有终端没能结束，请点“查看”处理后重试' })
+        return
+      } finally {
+        set({ installBusy: false })
+      }
+      await get().installAndRestart()
     },
     installAndRestart: async () => {
       const { snapshot, installBusy, manualInstallerBusy, installPreparation } = get()
@@ -139,3 +163,11 @@ export const useUpdateStore = create<UpdateState>((set, get) => {
     },
   }
 })
+
+/** Empty unless ending these terminals is all that stands between the user and the install. */
+export function endableTerminalIds(preparation: UpdateInstallPreparation | null): string[] {
+  const blocked = preparation?.impacts.filter((impact) => impact.severity === 'blocked') ?? []
+  return blocked.every((impact) => impact.terminal?.canEnd)
+    ? blocked.map((impact) => impact.terminal!.sessionId)
+    : []
+}

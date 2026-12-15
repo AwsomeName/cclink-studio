@@ -33,6 +33,7 @@ const { useEscapeDismiss, useFloatingSurfaceRegistration, updateState } = vi.hoi
     installPreparation: null as import('@shared/update').UpdateInstallPreparation | null,
     installBusy: false,
     installAndRestart: vi.fn(),
+    endTerminalsAndInstall: vi.fn(),
   },
 }))
 
@@ -44,7 +45,9 @@ vi.mock('react', async (importOriginal) => ({
 vi.mock('../common/dismissable-layer', () => ({ useEscapeDismiss }))
 vi.mock('../common/floating-surface-registry', () => ({ useFloatingSurfaceRegistration }))
 
-vi.mock('../../stores/update-store', () => ({
+vi.mock('../../features/terminal/view-terminal-session', () => ({ viewTerminalSession: vi.fn() }))
+vi.mock('../../stores/update-store', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../stores/update-store')>()),
   useUpdateStore: (selector: (state: typeof updateState) => unknown) => selector(updateState),
 }))
 
@@ -168,6 +171,43 @@ describe('UpdatePanel native browser occlusion', () => {
     const installing = renderToStaticMarkup(React.createElement(UpdatePanel))
     expect(installing).toContain('正在准备安装并重启')
     expect(useEscapeDismiss).toHaveBeenLastCalledWith(false, updateState.closePanel)
+  })
+})
+
+describe('UpdatePanel terminals', () => {
+  it('names each busy terminal and offers to end them only when nothing else blocks', () => {
+    const impact = {
+      kind: 'terminal',
+      severity: 'blocked',
+      label: '终端 · shop',
+      detail: '/code/shop\n正在运行：pnpm dev',
+      terminal: { sessionId: 't1', canEnd: true },
+    } as const
+    updateState.panelOpen = true
+    updateState.snapshot = {
+      ...availableSnapshot(),
+      phase: 'readyToInstall',
+      canInstallAutomatically: true,
+    }
+    const prepare = (
+      impacts: import('@shared/update').UpdateInstallPreparation['impacts'],
+    ): string => {
+      updateState.installPreparation = {
+        ok: false,
+        confirmationToken: null,
+        snapshot: updateState.snapshot,
+        impacts,
+      }
+      return renderToStaticMarkup(React.createElement(UpdatePanel))
+    }
+    const markup = prepare([impact])
+    expect(markup).toContain('终端 · shop')
+    expect(markup).toContain('pnpm dev')
+    expect(markup).toContain('查看')
+    expect(markup).toContain('结束这些命令并安装')
+    expect(
+      prepare([impact, { kind: 'editor', severity: 'blocked', label: 'a.md', detail: '未保存' }]),
+    ).not.toContain('结束这些命令并安装')
   })
 })
 

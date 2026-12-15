@@ -2,7 +2,10 @@ import { useEffect } from 'react'
 import { IconClose, IconCloud, IconRefresh } from '../common/Icons'
 import { useEscapeDismiss } from '../common/dismissable-layer'
 import { useFloatingSurfaceRegistration } from '../common/floating-surface-registry'
-import { useUpdateStore } from '../../stores/update-store'
+import { endableTerminalIds, useUpdateStore } from '../../stores/update-store'
+import { viewTerminalSession } from '../../features/terminal/view-terminal-session'
+import { useToastStore } from '../common/Toast'
+import './update-panel-terminals.css'
 
 export function UpdatePanel(): React.ReactElement | null {
   const snapshot = useUpdateStore((state) => state.snapshot)
@@ -20,7 +23,9 @@ export function UpdatePanel(): React.ReactElement | null {
   const preparation = useUpdateStore((state) => state.installPreparation)
   const installBusy = useUpdateStore((state) => state.installBusy)
   const installAndRestart = useUpdateStore((state) => state.installAndRestart)
+  const endTerminalsAndInstall = useUpdateStore((state) => state.endTerminalsAndInstall)
   const installing = snapshot.phase === 'installing'
+  const endableCount = endableTerminalIds(preparation).length
 
   useEffect(() => {
     if (!installing) return
@@ -159,7 +164,7 @@ export function UpdatePanel(): React.ReactElement | null {
               title="更新已下载并通过校验"
               detail={
                 snapshot.canInstallAutomatically
-                  ? '点击“安装并重启”后，Studio 会检查并保存工作现场，复验安装包，再自动重新打开。'
+                  ? '点击“安装并重启”后，Studio 会保存工作现场并自动重新打开；空闲的终端会一并关闭。'
                   : '打开前会再次核对完整性、Apple 公证、发布者、版本和 arm64 架构。macOS 打开后，将 CCLink Studio 开源版拖入“应用程序”完成替换。'
               }
             />
@@ -175,11 +180,30 @@ export function UpdatePanel(): React.ReactElement | null {
                   ? '将保存工作台状态并正常退出。若新版启动失败，会恢复旧版。'
                   : '当前版本不会退出。'}
               </p>
-              {preparation.impacts.map((impact, index) => (
-                <p key={index}>
-                  {impact.label}：{impact.detail}
-                </p>
-              ))}
+              {preparation.impacts.map((impact, index) => {
+                const terminal = impact.terminal
+                if (!terminal)
+                  return (
+                    <p key={index}>
+                      {impact.label}：{impact.detail}
+                    </p>
+                  )
+                return (
+                  <div key={terminal.sessionId} className="update-terminal">
+                    <div>
+                      <strong>{impact.label}</strong>
+                      <span>{impact.detail}</span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={installBusy}
+                      onClick={() => void viewTerminal(terminal.sessionId, close)}
+                    >
+                      查看
+                    </button>
+                  </div>
+                )
+              })}
             </div>
           )}
 
@@ -271,6 +295,15 @@ export function UpdatePanel(): React.ReactElement | null {
               >
                 {manualInstallerBusy ? '正在安全检查…' : '打开安装包'}
               </button>
+              {snapshot.canInstallAutomatically && endableCount > 0 && (
+                <button
+                  type="button"
+                  disabled={manualInstallerBusy || installBusy}
+                  onClick={() => void endTerminalsAndInstall()}
+                >
+                  结束这些命令并安装
+                </button>
+              )}
               {snapshot.canInstallAutomatically && (
                 <button
                   type="button"
@@ -278,7 +311,13 @@ export function UpdatePanel(): React.ReactElement | null {
                   disabled={manualInstallerBusy || installBusy}
                   onClick={() => void installAndRestart()}
                 >
-                  {installBusy ? '正在检查…' : preparation?.ok ? '确认安装并重启' : '安装并重启'}
+                  {installBusy
+                    ? '正在检查…'
+                    : preparation?.ok
+                      ? '确认安装并重启'
+                      : endableCount > 0
+                        ? '重新检查'
+                        : '安装并重启'}
                 </button>
               )}
             </>
@@ -315,4 +354,15 @@ function formatDateTime(value: string): string {
     dateStyle: 'medium',
     timeStyle: 'short',
   }).format(new Date(value))
+}
+
+async function viewTerminal(sessionId: string, close: () => void): Promise<void> {
+  try {
+    await viewTerminalSession(sessionId)
+    close()
+  } catch (error) {
+    useToastStore
+      .getState()
+      .show(error instanceof Error ? error.message : '没能打开这个终端', 'error')
+  }
 }

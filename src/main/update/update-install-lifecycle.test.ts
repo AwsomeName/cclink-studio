@@ -9,16 +9,45 @@ import { createUpdateInstallLifecycle, inspectMainUpdateImpacts } from './update
 import { UpdateInstallFlushError } from './update-installer'
 import { createRuntimeState } from '../runtime/app-runtime'
 
+const PROCESSES = [
+  { pid: 100, ppid: 1, pgid: 100, tpgid: 120, command: '/bin/zsh -l -i' },
+  { pid: 120, ppid: 100, pgid: 120, tpgid: 120, command: 'pnpm dev' },
+  { pid: 200, ppid: 1, pgid: 200, tpgid: 200, command: '/bin/zsh -l -i' },
+]
+const terminal = (sessionId: string, processId: number): object => ({
+  sessionId,
+  processId,
+  status: 'running',
+  runtime: {
+    location: 'local',
+    cwd: '/code/shop',
+    workspaceRef: { kind: 'local', path: '/code/shop' },
+  },
+})
+
 describe('update installation work protection', () => {
-  it('blocks live terminals, browser downloads and background tasks rather than cancelling them', () => {
+  it('blocks live terminals, browser downloads and background tasks rather than cancelling them', async () => {
     const runtime = createRuntimeState(false)
-    runtime.terminalSessionRegistry = { list: () => [{ status: 'idle' }] } as never
+    runtime.terminalSessionRegistry = { list: () => [terminal('busy', 100)] } as never
     runtime.browserDownloadStore = { listDownloads: () => [{ status: 'downloading' }] } as never
     runtime.mediaRenderService = { hasActiveWork: () => true } as never
-    expect(inspectMainUpdateImpacts(runtime).map((impact) => impact.kind)).toEqual([
-      'terminal',
-      'browser',
-      'long_task',
+    const impacts = await inspectMainUpdateImpacts(runtime, async () => PROCESSES)
+    expect(impacts.map((impact) => impact.kind)).toEqual(['terminal', 'browser', 'long_task'])
+  })
+
+  it('lets idle shells through and names the terminal that is running something', async () => {
+    const runtime = createRuntimeState(false)
+    runtime.terminalSessionRegistry = {
+      list: () => [terminal('quiet', 200), terminal('busy', 100)],
+    } as never
+    expect(await inspectMainUpdateImpacts(runtime, async () => PROCESSES)).toEqual([
+      {
+        kind: 'terminal',
+        severity: 'blocked',
+        label: '终端 · shop',
+        detail: '/code/shop\n正在运行：pnpm dev',
+        terminal: { sessionId: 'busy', canEnd: true },
+      },
     ])
   })
 

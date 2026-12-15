@@ -21,6 +21,7 @@ import {
   type TerminalPermissionRisk,
   type TerminalRuntimeRef,
 } from '../../shared/terminal'
+import { inspectTerminalActivities } from '../terminal/terminal-activity'
 import type { TerminalAuditStore } from '../terminal/terminal-audit-store'
 import type { TerminalCommandOrchestrator } from '../terminal/terminal-command-orchestrator'
 import type { TerminalConfirmationService } from '../terminal/terminal-confirmation-service'
@@ -79,6 +80,13 @@ export function registerTerminalIpc(
   handle(terminalIpc.listAuditEvents, async (_event, filter?: TerminalAuditListFilter) => {
     if (!terminalAuditStore) return []
     return terminalAuditStore.listEvents(normalizeAuditFilter(filter))
+  })
+
+  handle(terminalIpc.inspectActivity, async (_event, terminalSessionId) => {
+    const session = terminalSessionRegistry?.get(terminalSessionId)
+    if (!session) return { state: 'idle' }
+    const activities = await inspectTerminalActivities([session])
+    return activities.get(terminalSessionId) ?? { state: 'idle' }
   })
 
   handle(terminalIpc.listSessions, async () => {

@@ -8,6 +8,7 @@ import {
 import { isBoundedIpcEventPayload } from './event-payload'
 import {
   terminalIpc,
+  type TerminalActivity,
   type TerminalAuditListFilter,
   type TerminalLifecycleAuditInput,
   type TerminalOperationResult,
@@ -236,6 +237,14 @@ export const terminalIpcContracts = {
       success: false,
       error: 'terminalSessionId 不能为空',
     }),
+  ),
+  inspectActivity: bindIpcParser(
+    terminalIpc.inspectActivity,
+    (args) => {
+      requireArgs(args, 1, terminalIpc.inspectActivity.channel)
+      return ipcArgs(terminalIdSchema.parse(args[0]))
+    },
+    async (): Promise<TerminalActivity> => ({ state: 'unknown' }),
   ),
   listSessions: bindLegacyNoArgs(terminalIpc.listSessions),
   listAuditEvents: bindIpcParser(terminalIpc.listAuditEvents, (args) => {
