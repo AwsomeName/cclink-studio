@@ -33,3 +33,19 @@ export function scrollTabsOnWheel(strip: HTMLElement, event: WheelEvent): void {
   event.preventDefault()
   strip.scrollLeft += event.deltaY * unit
 }
+
+/** A resize can only clamp the old offset to the new scroll range. */
+export function shouldKeepActiveTab(
+  keepActive: boolean,
+  previousLeft: number,
+  {
+    scrollLeft,
+    scrollWidth,
+    clientWidth,
+  }: Pick<HTMLElement, 'scrollLeft' | 'scrollWidth' | 'clientWidth'>,
+  activeVisible: boolean,
+): boolean {
+  const maxLeft = Math.max(0, scrollWidth - clientWidth)
+  const clamped = previousLeft > maxLeft && Math.abs(scrollLeft - maxLeft) <= 1
+  return scrollLeft === previousLeft || clamped ? keepActive : activeVisible
+}

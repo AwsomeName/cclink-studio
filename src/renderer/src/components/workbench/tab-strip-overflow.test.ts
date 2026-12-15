@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { measureTabOverflow, scrollTabsOnWheel } from './tab-strip-overflow'
+import { measureTabOverflow, scrollTabsOnWheel, shouldKeepActiveTab } from './tab-strip-overflow'
 
 describe('tab overflow', () => {
   const tabs = [
@@ -49,4 +49,29 @@ describe('vertical wheel on a tab strip', () => {
       expect(event.preventDefault).toHaveBeenCalledTimes(expected ? 1 : 0)
     },
   )
+})
+
+describe('active tab visibility during resize', () => {
+  const narrow = { scrollWidth: 1472, clientWidth: 84, scrollLeft: 0 }
+
+  it('respects scrolling to the start as the badge shrinks the strip from 128 to 84', () => {
+    const afterScroll = shouldKeepActiveTab(true, 1344, narrow, false)
+    expect(afterScroll).toBe(false)
+    expect(shouldKeepActiveTab(afterScroll, 0, narrow, false)).toBe(false)
+  })
+
+  it('reveals a tab clipped by narrowing alone', () => {
+    expect(shouldKeepActiveTab(true, 1344, { ...narrow, scrollLeft: 1344 }, false)).toBe(true)
+  })
+
+  it('preserves intent when widening clamps the offset, even if the tab becomes visible', () => {
+    const wider = { ...narrow, clientWidth: 256, scrollLeft: 1216 }
+    expect(shouldKeepActiveTab(false, 1344, wider, true)).toBe(false)
+    expect(shouldKeepActiveTab(true, 1344, wider, false)).toBe(true)
+    expect(shouldKeepActiveTab(true, 1344, { ...wider, scrollLeft: 1100 }, false)).toBe(false)
+  })
+
+  it('resumes tracking when the user scrolls back to the active tab', () => {
+    expect(shouldKeepActiveTab(false, 0, { ...narrow, scrollLeft: 500 }, true)).toBe(true)
+  })
 })

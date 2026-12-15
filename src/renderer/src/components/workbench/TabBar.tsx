@@ -23,7 +23,7 @@ import {
   useDesktopSessionStore,
 } from '../../features/remote-desktop/desktop-session-store'
 import { TabOverflowMenu, WorkbenchTabIcon } from './TabOverflowMenu'
-import { measureTabOverflow, scrollTabsOnWheel } from './tab-strip-overflow'
+import { measureTabOverflow, scrollTabsOnWheel, shouldKeepActiveTab } from './tab-strip-overflow'
 import { TabCreateMenu, type TabCreateHandlers } from './TabCreateMenu'
 import { buildTabDisplayLabels } from './tab-labels'
 
@@ -209,11 +209,16 @@ export function TabBar({
   const activeExtraPin = extraPins.find((tab) => tab.id === activeTabId)
   const tabOrderKey = JSON.stringify(ordinary.map((tab) => tab.id))
 
+  // Overflow and pin layout changes can recreate the observer without changing tabs.
+  const scrollState = useRef({ keepActive: true, left: 0 })
+  useLayoutEffect(() => {
+    scrollState.current = { keepActive: true, left: stripRef.current?.scrollLeft ?? 0 }
+  }, [activeTabId, tabOrderKey])
+
   useLayoutEffect(() => {
     const strip = stripRef.current
     if (!strip) return
-    // 当前标签原本看得见时，＋N 变宽等改变标签区宽度后仍要看得见；用户自己滚开的不拉回。
-    let keepActive = true
+    const state = scrollState.current
     const activeVisible = (): boolean => {
       const box = strip.getBoundingClientRect()
       const active = strip.querySelector('.tab.active')?.getBoundingClientRect()
@@ -256,19 +261,29 @@ export function TabBar({
         }
       }
     }
-    revealActive()
+    // Either callback can observe a user scroll first. Record our own reveal immediately.
+    const trackScroll = (): void => {
+      if (strip.scrollLeft === state.left) return
+      state.keepActive = shouldKeepActiveTab(state.keepActive, state.left, strip, activeVisible())
+      state.left = strip.scrollLeft
+    }
+    const restoreVisibility = (): void => {
+      trackScroll()
+      if (state.keepActive) revealActive()
+      state.left = strip.scrollLeft
+    }
+    restoreVisibility()
     update()
     const bar = strip.closest('.tab-bar')
     let barWidth = bar?.clientWidth
     let stripWidth = strip.clientWidth
     const observer = new ResizeObserver(() => {
-      // A zoom badge or tab title can resize the strip after the user scrolled away.
-      if (bar?.clientWidth !== barWidth) {
+      const barResized = bar?.clientWidth !== barWidth
+      if (barResized) {
         barWidth = bar?.clientWidth
         setWidthLock(null)
-        revealActive()
-        keepActive = true
-      } else if (stripWidth !== strip.clientWidth && keepActive) revealActive()
+      }
+      if (barResized || stripWidth !== strip.clientWidth) restoreVisibility()
       stripWidth = strip.clientWidth
       update()
     })
@@ -278,7 +293,7 @@ export function TabBar({
     const handleWheel = (event: WheelEvent): void => scrollTabsOnWheel(strip, event)
     strip.addEventListener('wheel', handleWheel, { passive: false })
     const handleScroll = (): void => {
-      if (strip.clientWidth === stripWidth) keepActive = activeVisible()
+      trackScroll()
       update()
     }
     strip.addEventListener('scroll', handleScroll, { passive: true })
