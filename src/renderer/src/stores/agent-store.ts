@@ -2393,11 +2393,18 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         const existing = conversation.mountedResources.some((item) => item.id === resource.id)
         return {
           ...conversation,
-          mountedResources: existing
-            ? conversation.mountedResources.map((item) =>
-                item.id === resource.id ? resource : item,
-              )
-            : [...conversation.mountedResources, resource],
+          // The Agent operates the browser page sent last, so sending one again moves it to the end.
+          mountedResources:
+            resource.kind === 'browser'
+              ? [
+                  ...conversation.mountedResources.filter((item) => item.id !== resource.id),
+                  resource,
+                ]
+              : existing
+                ? conversation.mountedResources.map((item) =>
+                    item.id === resource.id ? resource : item,
+                  )
+                : [...conversation.mountedResources, resource],
           updatedAt: Date.now(),
         }
       }),

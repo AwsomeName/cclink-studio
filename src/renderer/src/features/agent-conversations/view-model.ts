@@ -934,7 +934,8 @@ function formatDateTime(timestamp: number): string {
   }).format(new Date(timestamp))
 }
 
-function tabResourceCandidate(tab: Tab): AgentResourceCandidate | null {
+/** What a Tab mounts as, or null when the Tab has nothing an Agent can use. */
+export function tabResourceCandidate(tab: Tab): AgentResourceCandidate | null {
   switch (tab.type) {
     case 'editor':
       return createResourceCandidate({
@@ -1015,9 +1016,30 @@ function tabResourceCandidate(tab: Tab): AgentResourceCandidate | null {
         source: 'open-tab',
         ref: { type: 'tab', tabId: tab.id },
       })
-    default:
+    case 'remote-file':
       return null
+    case 'part':
+      // A part is a directory.
+      return tab.filePath ? pathResourceCandidate(tab, tab.filePath, 'folder') : null
+    default:
+      if (!tab.filePath || tab.remoteFile) return null
+      return pathResourceCandidate(tab, tab.filePath, 'file')
   }
+}
+
+function pathResourceCandidate(
+  tab: Tab,
+  path: string,
+  kind: 'file' | 'folder',
+): AgentResourceCandidate {
+  return createResourceCandidate({
+    id: `${kind}:${path}`,
+    kind,
+    label: tab.title,
+    detail: path,
+    source: 'open-tab',
+    ref: { type: kind, path, tabId: tab.id },
+  })
 }
 
 function createResourceCandidate(input: {

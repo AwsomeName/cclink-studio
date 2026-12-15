@@ -17,6 +17,8 @@ import {
 } from '../../stores/agent-store'
 import { buildAgentSendPayload, isTransientMount, transientMessageResources } from './payload'
 import { conversationQueueContextKey, type QueuedAgentMessage } from './conversation-state'
+import { useTabStore } from '../../stores/tab-store'
+import { withOperatedPageLast } from './tab-mounts'
 import { followUpUnavailableReason } from './follow-up-actions'
 
 export type ConversationCommandIgnoreReason =
@@ -265,7 +267,10 @@ export function createConversationRunController({
         text,
         {
           ...getStore().conversations[conversationId],
-          mountedResources: conversation.mountedResources,
+          mountedResources: withOperatedPageLast(
+            conversation.mountedResources,
+            new Set(useTabStore.getState().tabs.map((tab) => tab.id)),
+          ),
           pendingImages: images,
         },
         runId,

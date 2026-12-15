@@ -26,6 +26,9 @@ import { TabOverflowMenu, WorkbenchTabIcon } from './TabOverflowMenu'
 import { measureTabOverflow, scrollTabsOnWheel, shouldKeepActiveTab } from './tab-strip-overflow'
 import { TabCreateMenu, type TabCreateHandlers } from './TabCreateMenu'
 import { buildTabDisplayLabels } from './tab-labels'
+import { useAgentStore } from '../../stores/agent-store'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+import { tabMounts } from '../../features/agent-conversations/tab-mounts'
 
 function getPointerDropTabId(clientX: number, clientY: number): string | null {
   if (clientX < 0 || clientY < 0 || clientX >= window.innerWidth || clientY >= window.innerHeight) {
@@ -135,6 +138,17 @@ export function TabBar({
     () => buildTabDisplayLabels([...tabs, ...detachedTabs], browserTabs),
     [tabs, detachedTabs, browserTabs],
   )
+  const workspaceRef = useWorkspaceStore((state) => state.activeWorkspaceRef)
+  // A string keeps the strip from re-rendering while a conversation streams.
+  const mountKey = useAgentStore((state) =>
+    JSON.stringify(
+      tabs.flatMap((tab) => {
+        const titles = tabMounts(tab, state.conversations, workspaceRef).map((item) => item.title)
+        return titles.length ? [[tab.id, titles]] : []
+      }),
+    ),
+  )
+  const mountedIn = useMemo(() => new Map<string, string[]>(JSON.parse(mountKey)), [mountKey])
   const tabTitle = useCallback(
     (tab: Tab): string => displayLabels[tab.id] ?? tab.title,
     [displayLabels],
@@ -445,7 +459,8 @@ export function TabBar({
 
   function renderTab(tab: Tab): React.ReactElement {
     const title = tabTitle(tab)
-    const label = `${title}${tab.pinned ? '（已固定）' : ''}${tab.dirty ? '（未保存）' : ''}`
+    const conversations = mountedIn.get(tab.id)
+    const label = `${title}${tab.pinned ? '（已固定）' : ''}${tab.dirty ? '（未保存）' : ''}${conversations ? `（已挂到会话：${conversations.join('、')}）` : ''}`
     const lockedPx =
       !tab.pinned && widthLock
         ? (widthLock.widthsById[tab.id] ??
@@ -552,7 +567,7 @@ export function TabBar({
           )
         }}
       >
-        <span className="tab-icon">
+        <span className={`tab-icon${conversations ? ' in-conversation' : ''}`}>
           <WorkbenchTabIcon tab={tab} live={isLiveDesktop(tab)} accountLabels={accountLabels} />
         </span>
         {!tab.pinned && <span className="tab-title">{title}</span>}

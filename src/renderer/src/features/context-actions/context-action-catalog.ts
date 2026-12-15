@@ -6,6 +6,10 @@ import {
   messageImageCommands,
   messageImageContributions,
 } from './domains/message-image-context-actions'
+import {
+  createTabConversationCommands,
+  tabConversationContributions,
+} from './domains/tab-conversation-actions'
 import { createTabContextCommands, tabMenuContributions } from './domains/tab-context-actions'
 import {
   createEditorGroupCommands,
@@ -75,6 +79,7 @@ export const contextActionCommands = [
   ...ownerAffairCommands,
   ...createTtsCommands(),
   ...createTabContextCommands(),
+  ...createTabConversationCommands(),
   ...createEditorGroupCommands(),
   ...createFileContextCommands(),
   ...createProjectContextCommands(),
@@ -99,6 +104,7 @@ export const contextActionContributions = [
   ...ownerAffairContributions,
   ...ttsMenuContributions,
   ...tabMenuContributions,
+  ...tabConversationContributions,
   ...editorGroupMenuContributions,
   ...fileMenuContributions,
   ...projectMenuContributions,

@@ -30,10 +30,12 @@ interface ContextMenuState {
   browserPreviewDataUrl: string | null
   workspaceKeyAtOpen: string | null
   editingContributionId: string | null
+  choosingContributionId: string | null
   inputValue: string
   show: (input: ShowContextMenuInput) => void
   hide: (reason?: ContextMenuCloseReason) => void
   beginInlineEdit: (contributionId: string, initialValue: string) => void
+  setChoosing: (contributionId: string | null) => void
   setInputValue: (value: string) => void
   cancelInlineEdit: () => void
   clearBrowserPreview: () => void
@@ -51,6 +53,7 @@ export const useContextMenuStore = create<ContextMenuState>((set, get) => ({
   browserPreviewDataUrl: null,
   workspaceKeyAtOpen: null,
   editingContributionId: null,
+  choosingContributionId: null,
   inputValue: '',
 
   show: ({ target, x, y, focusReturn = null, browserPreviewDataUrl = null }) =>
@@ -64,6 +67,7 @@ export const useContextMenuStore = create<ContextMenuState>((set, get) => ({
       browserPreviewDataUrl,
       workspaceKeyAtOpen: workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef),
       editingContributionId: null,
+      choosingContributionId: null,
       inputValue: '',
     }),
 
@@ -76,6 +80,7 @@ export const useContextMenuStore = create<ContextMenuState>((set, get) => ({
       target: null,
       focusReturn: null,
       editingContributionId: null,
+      choosingContributionId: null,
       inputValue: '',
     })
     if (reason !== 'execute' && focusReturn?.isConnected) {
@@ -85,6 +90,7 @@ export const useContextMenuStore = create<ContextMenuState>((set, get) => ({
 
   beginInlineEdit: (editingContributionId, inputValue) =>
     set({ editingContributionId, inputValue }),
+  setChoosing: (choosingContributionId) => set({ choosingContributionId }),
   setInputValue: (inputValue) => set({ inputValue }),
   cancelInlineEdit: () => set({ editingContributionId: null, inputValue: '' }),
   clearBrowserPreview: () => set({ browserPreviewDataUrl: null }),

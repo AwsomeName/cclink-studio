@@ -1,6 +1,12 @@
 import { create } from 'zustand'
 import type { CommandContext, ContextTargetKind } from './context-target'
 
+/** One row of a second-level list; its value reaches the command as `inputValue`. */
+export interface MenuChoice {
+  value: string
+  label: string
+}
+
 export interface MenuContribution {
   id: string
   targetKinds: ContextTargetKind[]
@@ -13,6 +19,8 @@ export interface MenuContribution {
     ariaLabel: string
     initialValue: (context: CommandContext) => string
   }
+  /** Opens a list in the same menu. Null or empty runs the command directly. */
+  choices?: (context: CommandContext) => MenuChoice[] | null
 }
 
 interface MenuContributionRegistryState {

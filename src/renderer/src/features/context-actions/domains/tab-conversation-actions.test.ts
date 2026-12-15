@@ -1,0 +1,134 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { useAgentStore } from '../../../stores/agent-store'
+import { useTabStore } from '../../../stores/tab-store'
+import { useWorkspaceStore } from '../../../stores/workspace-store'
+import { createConversationRuntimeForWorkspace } from '../../../features/agent-conversations/view-model'
+import {
+  operatedBrowserResourceId,
+  withOperatedPageLast,
+} from '../../agent-conversations/tab-mounts'
+import { resolveContextMenu } from '../resolve-context-menu'
+import {
+  createTabConversationCommands,
+  tabConversationContributions,
+} from './tab-conversation-actions'
+
+const workspace = { kind: 'local' as const, path: '/project' }
+const commands = createTabConversationCommands()
+
+function conversation(path = '/project'): string {
+  return useAgentStore.getState().createConversation({
+    runtime: createConversationRuntimeForWorkspace({ kind: 'local', path }),
+  })
+}
+
+function openTab(
+  type: 'browser' | 'remote-desktop' | 'file-preview' | 'part',
+  title: string,
+  filePath?: string,
+) {
+  useTabStore
+    .getState()
+    .openTab({ type, title, icon: '', filePath, forceNew: true, workspaceRef: workspace })
+  return useTabStore.getState().tabs.at(-1)!
+}
+
+const context = (tabId: string, inputValue?: string) => ({
+  source: 'context-menu' as const,
+  target: { kind: 'tab' as const, workspaceKey: '/project', tabId, tabType: 'browser' },
+  inputValue,
+})
+const menu = (tabId: string) =>
+  resolveContextMenu({
+    contributions: tabConversationContributions,
+    commands,
+    context: context(tabId),
+  }).items
+const run = (id: string, tabId: string, value?: string) =>
+  commands.find((item) => item.id === id)!.action(context(tabId, value))
+const mounted = (id: string) =>
+  useAgentStore.getState().conversations[id].mountedResources.map((item) => item.id)
+
+beforeEach(() => {
+  vi.stubGlobal('requestAnimationFrame', vi.fn())
+  useTabStore.setState(useTabStore.getInitialState(), true)
+  useAgentStore.setState(useAgentStore.getInitialState(), true)
+  useWorkspaceStore.setState({ activeWorkspaceRef: workspace })
+})
+
+describe('sending a Tab to a conversation', () => {
+  it('mounts on the current conversation, then offers removal by name', async () => {
+    const id = conversation()
+    const tab = openTab('browser', '知乎')
+    expect(menu(tab.id).map((item) => item.label)).toEqual(['发送到当前会话', '发送到其他会话…'])
+
+    await run('workbench.sendTabToConversation', tab.id)
+    expect(mounted(id)).toEqual([`browser:${tab.id}`])
+    expect(menu(tab.id).at(-1)!.label).toBe('从会话「新会话」移除')
+
+    await run('workbench.removeTabFromConversation', tab.id)
+    expect(mounted(id)).toEqual([])
+  })
+
+  it('sends to another conversation of this project only, and switches to it', async () => {
+    const foreign = conversation('/other')
+    const other = conversation()
+    const current = conversation()
+    const tab = openTab('file-preview', 'a.png', '/project/a.png')
+    const choices = tabConversationContributions[1].choices!(context(tab.id))!
+    expect(choices.map((item) => item.value)).toEqual(['new', other])
+
+    await run('workbench.sendTabToOtherConversation', tab.id, other)
+    expect(mounted(other)).toEqual(['file:/project/a.png'])
+    expect(mounted(current)).toEqual([])
+    expect(useAgentStore.getState().activeConversationId).toBe(other)
+    await expect(run('workbench.sendTabToOtherConversation', tab.id, foreign)).rejects.toThrow(
+      '会话已不存在',
+    )
+  })
+
+  it('hides the entries for Tabs with nothing to mount and explains remote projects', () => {
+    conversation()
+    expect(menu(openTab('remote-desktop', '桌面').id)).toEqual([])
+    const tab = openTab('browser', '网页')
+    useWorkspaceStore.setState({
+      activeWorkspaceRef: {
+        kind: 'remote',
+        transport: 'cclink',
+        endpointId: 'e',
+        workspaceId: 'w',
+        path: '/r',
+      },
+    })
+    expect(menu(tab.id).map((item) => item.enabled)).toEqual([false, false])
+    expect(menu(tab.id)[0].disabledReason).toContain('远程会话')
+  })
+
+  it('makes the page sent last the operated one, also when it is sent again', async () => {
+    const id = conversation()
+    const first = openTab('browser', '一')
+    const second = openTab('browser', '二')
+    for (const tab of [first, second, first]) await run('workbench.sendTabToConversation', tab.id)
+    const resources = useAgentStore.getState().conversations[id].mountedResources
+    expect(mounted(id)).toEqual([`browser:${second.id}`, `browser:${first.id}`])
+    expect(operatedBrowserResourceId(resources, new Set([first.id, second.id]))).toBe(
+      `browser:${first.id}`,
+    )
+    // The last page was closed: the page marked in the composer is also the one sent last to main.
+    expect(operatedBrowserResourceId(resources, new Set([second.id]))).toBe(`browser:${second.id}`)
+    expect(withOperatedPageLast(resources, new Set([second.id])).map((item) => item.id)).toEqual([
+      `browser:${first.id}`,
+      `browser:${second.id}`,
+    ])
+  })
+
+  it('sends a part as a folder', async () => {
+    const id = conversation()
+    const tab = openTab('part', '支架', '/project/parts/支架')
+    await run('workbench.sendTabToConversation', tab.id)
+    expect(useAgentStore.getState().conversations[id].mountedResources[0].ref).toMatchObject({
+      type: 'folder',
+      path: '/project/parts/支架',
+    })
+  })
+})

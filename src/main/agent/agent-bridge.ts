@@ -902,7 +902,9 @@ export class AgentBridge {
     context: AgentSendMessageContext | undefined,
     workspaceKey: string | null,
   ): string | null {
-    for (const resource of context?.resources ?? []) {
+    // The renderer sends the page to operate last. Never fall back to another page here: a Tab not
+    // visited since a restart has no view yet, and the tools must refuse rather than use a wrong one.
+    for (const resource of [...(context?.resources ?? [])].reverse()) {
       if ((resource.kind === 'browser' || resource.ref.type === 'browser') && resource.ref.tabId) {
         if (resource.ref.workspaceKey !== undefined && resource.ref.workspaceKey !== workspaceKey) {
           throw new Error('挂载的浏览器资源不属于当前会话项目，已拒绝跨项目操作')
