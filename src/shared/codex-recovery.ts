@@ -46,6 +46,8 @@ export const codexRecoveryItemSchema = z
   .object({
     threadId: boundedId,
     conversationId: boundedId.nullable(),
+    source: z.enum(['studio', 'codex', 'claude']),
+    totalTurns: z.number().int().positive(),
     title: shortText,
     kind: codexRecoveryKindSchema,
     missingTurns: z.number().int().positive().max(1_000_000),
@@ -61,6 +63,7 @@ export type CodexRecoveryItem = z.infer<typeof codexRecoveryItemSchema>
 export const codexRecoveryScanResultSchema = z
   .object({
     items: z.array(codexRecoveryItemSchema),
+    hiddenCount: z.number().int().nonnegative(),
     failedFiles: z.number().int().nonnegative(),
     message: shortText.optional(),
   })

@@ -62,6 +62,7 @@ import { summarizeWorkspaceConversationSnapshot } from '../../shared/workspace-c
 import {
   AGENT_CONVERSATION_SNAPSHOT_SCHEMA_VERSION,
   deriveAgentMessageRawText,
+  importedFromSchema,
 } from '../../shared/agent-conversation-persistence'
 import { getUserDataPathDiagnostics } from '../runtime/user-data-path'
 import {
@@ -341,6 +342,11 @@ function sanitizeIncomingConversation(raw: Record<string, unknown>): {
   const rawOrder = (raw as ConversationShape).messageOrder
   const messageOrder = Array.isArray(rawOrder) ? normalizeStringOrder(rawOrder) : undefined
   const { messageOrder: _omitted, ...rest } = raw
+  if ('importedFrom' in rest) {
+    const parsed = importedFromSchema.safeParse(rest.importedFrom)
+    if (parsed.success) rest.importedFrom = parsed.data
+    else delete rest.importedFrom
+  }
   if (messageOrder && Array.isArray(rest.messages)) {
     return {
       conversation: {

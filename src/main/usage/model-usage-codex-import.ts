@@ -15,7 +15,11 @@ export function codexHomeDirectory(env: NodeJS.ProcessEnv = process.env): string
   return env.CODEX_HOME || join(homedir(), '.codex')
 }
 
-export async function codexRolloutFiles(codexHome: string, threadIds?: string[]) {
+export async function codexRolloutFiles(
+  codexHome: string,
+  threadIds?: string[],
+  includeCompressed = false,
+) {
   const found: string[] = []
   async function visit(path: string): Promise<void> {
     for (const entry of await readdir(path, { withFileTypes: true })) {
@@ -25,7 +29,8 @@ export async function codexRolloutFiles(codexHome: string, threadIds?: string[])
       else if (
         entry.isFile() &&
         entry.name.startsWith('rollout-') &&
-        entry.name.endsWith('.jsonl') &&
+        (entry.name.endsWith('.jsonl') ||
+          (includeCompressed && entry.name.endsWith('.jsonl.zst'))) &&
         (!threadIds || threadIds.some((id) => entry.name.endsWith(`-${id}.jsonl`)))
       )
         found.push(next)

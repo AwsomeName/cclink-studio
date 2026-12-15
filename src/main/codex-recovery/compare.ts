@@ -1,4 +1,8 @@
-import { deriveAgentMessageRawText } from '../../shared/agent-conversation-persistence'
+import { randomUUID } from 'node:crypto'
+import {
+  deriveAgentMessageRawText,
+  type ImportedFrom,
+} from '../../shared/agent-conversation-persistence'
 import {
   createDefaultAgentConversationConfiguration,
   type AgentConversationConfiguration,
@@ -28,6 +32,7 @@ export interface PersistedRecoveryMessage {
 export interface SavedConversationInput {
   id: string
   title?: string
+  importedFrom?: ImportedFrom
   sessionId?: string | null
   messages?: PersistedRecoveryMessage[]
   surface?: 'assistant-panel' | 'workbench-tab'
@@ -105,7 +110,8 @@ export type CodexRecoveryPlan =
       title: string
       missingTurns: number
       lastAt: number
-      preselected: true
+      preselected: boolean
+      importedFrom?: ImportedFrom
       messages: PersistedRecoveryMessage[]
     }
   | {
@@ -221,12 +227,12 @@ function createMonotonicClock(initialLastTimestamp: number): (preferred: number)
 }
 
 function deriveConversationTitle(transcript: RolloutTranscript, workspacePath: string): string {
-  const firstPrompt = transcript.turns[0]?.user.text ?? ''
+  const firstPrompt = transcript.fallbackTitle || (transcript.turns[0]?.user.text ?? '')
   let oneLine = firstPrompt.replace(/\s+/g, ' ').trim()
   if (workspacePath && oneLine.startsWith(workspacePath)) {
     oneLine = oneLine.slice(workspacePath.length).replace(/^[\s/,，:：-]+/, '')
   }
-  if (!oneLine) return '找回的 Codex 会话'
+  if (!oneLine) return '导入的会话'
   return oneLine.length > 28 ? `${oneLine.slice(0, 28)}...` : oneLine
 }
 
@@ -565,11 +571,15 @@ export function compareRolloutTranscript(
   }
 
   const workspacePath = options.workspacePath ?? transcript.cwd
+  if (transcript.source === 'codex' || transcript.source === 'claude') {
+    return compareExternal(transcript, transcript.source, conversations, workspacePath)
+  }
   const existingIds = new Set(conversations.map((conversation) => conversation.id))
   const lastTurn = transcript.turns[transcript.turns.length - 1]!
   // A recovered conversation may have moved on to a new Codex session, so recognise it by the
   // turn ids it already holds before looking at session ids.
   const recovered = conversations.find((conversation) => {
+    if (conversation.importedFrom) return false
     const has = (id: string) => conversation.messages?.some((message) => message.id === id) ?? false
     return (
       has(codexRecoveredUserMessageId(lastTurn.turnId)) &&
@@ -688,4 +698,85 @@ export function compareRolloutTranscript(
     note: COPY_NOTE,
     conversation: copied,
   }
+}
+
+/** Compare only the imported prefix. A local follow-up must never become a fuzzy anchor. */
+function compareExternal(
+  transcript: RolloutTranscript,
+  source: ImportedFrom['source'],
+  conversations: readonly SavedConversationInput[],
+  workspacePath: string,
+): CodexRecoveryPlan {
+  const { threadId, turns } = transcript
+  const last = turns.at(-1)!
+  const lastAt = turnLastTimestamp(last)
+  const importedFrom = { source, sessionId: threadId, lastTurnId: last.turnId }
+  const title =
+    transcript.title?.trim().slice(0, 200) || deriveConversationTitle(transcript, workspacePath)
+  const existing = conversations.find(
+    (c) =>
+      c.sessionId === threadId ||
+      c.id === (source === 'claude' ? 'agent-claude-' : 'codex-') + threadId,
+  )
+  if (existing) return { kind: 'up-to-date', threadId, conversationId: existing.id }
+  const copies = conversations.filter(
+    (c) => c.importedFrom?.source === source && c.importedFrom.sessionId === threadId,
+  )
+  let append: AppendEvaluation | undefined
+  for (const copy of copies) {
+    const marker = copy.importedFrom!.lastTurnId
+    if (!turns.some((t) => t.turnId === marker)) continue
+    const messages = copy.messages ?? []
+    const index = messages.findIndex((m) => m.id === codexRecoveredUserMessageId(marker))
+    if (index < 0) continue
+    const end =
+      index + (messages[index + 1]?.id === codexRecoveredAssistantMessageId(marker) ? 2 : 1)
+    const continued =
+      !!copy.sessionId ||
+      messages.slice(end).some((m) => m.role === 'user' || m.role === 'assistant')
+    const evaluation = evaluateMatchedConversation(
+      continued ? { ...copy, messages: messages.slice(0, end) } : copy,
+      transcript,
+      lastAt,
+    )
+    if (evaluation.status === 'up-to-date')
+      return { kind: 'up-to-date', threadId, conversationId: copy.id }
+    if (
+      !continued &&
+      evaluation.status === 'append' &&
+      (!append || evaluation.anchorIndex > append.anchorIndex)
+    ) {
+      append = evaluation
+    }
+  }
+  const common = { threadId, title, lastAt, preselected: false as const }
+  if (append)
+    return {
+      ...common,
+      kind: 'append',
+      conversationId: append.conversation.id,
+      messages: append.messages,
+      missingTurns: append.missingTurns,
+      importedFrom,
+    }
+  const conversation = createRecoveredConversation({
+    id: 'agent-' + randomUUID(),
+    title,
+    threadId,
+    workspacePath,
+    turns,
+  })
+  conversation.sessionId = null
+  conversation.importedFrom = importedFrom
+  conversation.createdAt = transcript.createdAt || turns[0]!.startedAt
+  conversation.updatedAt = lastAt
+  const full = { ...common, conversation, missingTurns: turns.length }
+  if (copies.length)
+    return {
+      ...full,
+      kind: 'copy',
+      conversationId: copies.at(-1)!.id,
+      note: '将另建副本，原会话不动',
+    }
+  return { ...full, kind: 'create', conversationId: null, note: '新导入' }
 }

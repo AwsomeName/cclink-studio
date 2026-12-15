@@ -314,10 +314,10 @@ function LocalDockContent({
             <button
               type="button"
               className="dock-recover"
-              title="会话缺内容时，从本机 Codex 的记录里找回"
+              title="导入会话"
               onClick={() => setRecovering(true)}
             >
-              从 Codex 找回
+              导入会话
             </button>
           )
         }

@@ -164,23 +164,37 @@ export async function importTranscripts(
 }
 
 export async function* transcriptLines(
-  input: ReturnType<typeof createReadStream>,
+  input: import('node:stream').Readable,
   start: number,
   incremental: boolean,
 ) {
-  let pending = Buffer.alloc(0)
+  // Long lines span many chunks, so join them once at the newline instead of on every chunk.
+  let pending: Buffer[] = []
+  let pendingLength = 0
   let offset = start
   for await (const chunk of input) {
-    pending = Buffer.concat([pending, Buffer.from(chunk)])
+    const buffer: Buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    let from = 0
     let newline: number
-    while ((newline = pending.indexOf(10)) >= 0) {
-      const line = pending.subarray(0, newline).toString('utf8').replace(/\r$/, '')
-      offset += newline + 1
-      pending = pending.subarray(newline + 1)
-      yield { line, end: offset, partial: false }
+    while ((newline = buffer.indexOf(10, from)) >= 0) {
+      const tail = buffer.subarray(from, newline)
+      const bytes = pendingLength > 0 ? Buffer.concat([...pending, tail]) : tail
+      pending = []
+      pendingLength = 0
+      from = newline + 1
+      offset += bytes.length + 1
+      yield { line: bytes.toString('utf8').replace(/\r$/, ''), end: offset, partial: false }
     }
-    if (pending.length > 32 * 1024 * 1024) throw new Error('TRANSCRIPT_LINE_TOO_LARGE')
+    if (from < buffer.length) {
+      pending.push(buffer.subarray(from))
+      pendingLength += buffer.length - from
+    }
+    if (pendingLength > 32 * 1024 * 1024) throw new Error('TRANSCRIPT_LINE_TOO_LARGE')
   }
-  if (pending.length)
-    yield { line: pending.toString('utf8'), end: offset + pending.length, partial: incremental }
+  if (pendingLength > 0)
+    yield {
+      line: Buffer.concat(pending).toString('utf8'),
+      end: offset + pendingLength,
+      partial: incremental,
+    }
 }

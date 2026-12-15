@@ -49,6 +49,22 @@ function makeSnapshot(
 }
 
 describe('buildConversationSaveBatches', () => {
+  it('carries the import cursor in every message batch', () => {
+    const snapshot = makeSnapshot([
+      {
+        id: 'c',
+        messages: [
+          { id: 'u', text: 'a'.repeat(4000) },
+          { id: 'a', text: 'b'.repeat(4000) },
+        ],
+      },
+    ])
+    const origin = { source: 'codex' as const, sessionId: 'session', lastTurnId: 'turn' }
+    snapshot.conversations.c!.importedFrom = origin
+    const batches = buildConversationSaveBatches(snapshot, { maxBytes: 6500 })
+    expect(batches).toHaveLength(2)
+    for (const batch of batches) expect(batch.conversations.c?.importedFrom).toEqual(origin)
+  })
   it('默认上限为 8MiB 与 5 万 JSON 节点，小会话合并为单批', () => {
     expect(MAX_CONVERSATION_SAVE_BATCH_BYTES).toBe(8 * 1024 * 1024)
     expect(MAX_CONVERSATION_SAVE_BATCH_NODES).toBe(50_000)
