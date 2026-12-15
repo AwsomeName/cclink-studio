@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, appendFileSync } from 'node:fs'
+import {
+  mkdtempSync,
+  mkdirSync,
+  writeFileSync,
+  rmSync,
+  appendFileSync,
+  renameSync,
+  symlinkSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { zstdCompressSync } from 'node:zlib'
@@ -259,6 +267,69 @@ describe('transcript regressions', () => {
       'next',
     ])
     expect(turns?.[0]?.content).toEqual([{ type: 'text', text: 'first reply' }])
+  })
+  it('keeps the reply to an image without text in its own turn', async () => {
+    writeFileSync(
+      file,
+      lines(
+        row('user', 'u', null, 'first'),
+        row('assistant', 'a', 'u', 'one'),
+        row('user', 'i', 'a', [{ type: 'image', source: {} }]),
+        row('assistant', 'b', 'i', 'two', { message: { id: 'second', content: 'two' } }),
+      ),
+    )
+    expect(
+      (await parseClaudeTranscript(file))?.turns.map((t) => [t.user.text, t.content.length]),
+    ).toEqual([
+      ['first', 1],
+      ['（图片）', 1],
+    ])
+  })
+  it('continues the previous Codex turn with unprompted replies but hides heartbeats', async () => {
+    const turn = (id: string, text: string, prompt?: string) => [
+      { type: 'event_msg', payload: { type: 'task_started', turn_id: id } },
+      ...(prompt
+        ? [{ type: 'event_msg', payload: { type: 'user_message', message: prompt } }]
+        : []),
+      { type: 'event_msg', payload: { type: 'agent_message', message: text } },
+      { type: 'event_msg', payload: { type: 'task_complete', turn_id: id } },
+    ]
+    writeFileSync(
+      join(root, 'sessions', 'rollout-auto.jsonl'),
+      lines(
+        {
+          type: 'session_meta',
+          payload: { id: 'auto', cwd: root, originator: 'Codex Desktop', source: 'vscode' },
+        },
+        ...turn('1', 'answer', 'question'),
+        ...turn('2', '<heartbeat>\nquiet</heartbeat>'),
+        ...turn('3', 'follow-up'),
+      ),
+    )
+    await service.apply(root, ['codex:auto'])
+    expect([...saved.values()][0]?.messages?.map((m) => m.content)).toEqual([
+      [{ type: 'text', text: 'question' }],
+      [
+        { type: 'text', text: 'answer' },
+        { type: 'text', text: 'follow-up' },
+      ],
+    ])
+    expect((await service.scan(root)).items).toEqual([])
+  })
+  it('brings an archived copy back without moving its update time backwards', async () => {
+    writeFileSync(file, lines(row('user', 'u', null, 'one')))
+    await service.apply(root, ['claude:demo'])
+    const copy = [...saved.values()][0]!
+    Object.assign(copy, { archivedAt: 9000, updatedAt: 9000 })
+    appendFileSync(file, lines(row('user', 'u2', 'u', 'two')))
+    await service.apply(root, ['claude:demo'])
+    expect(saved.get(copy.id)).toMatchObject({ archivedAt: null, updatedAt: 9001 })
+  })
+  it('follows a linked Claude projects folder', async () => {
+    writeFileSync(file, lines(row('user', 'u', null, 'one')))
+    renameSync(join(root, 'projects'), join(root, 'elsewhere'))
+    symlinkSync(join(root, 'elsewhere'), join(root, 'projects'))
+    expect((await service.scan(root)).items).toHaveLength(1)
   })
   it('does not rejoin a branch abandoned by editing the first message', async () => {
     writeFileSync(

@@ -21,13 +21,15 @@ function text(value: unknown) {
     .join('\n')
 }
 function userPrompt(value: unknown) {
-  return text(value)
+  const prompt = text(value)
     .replace(
       /<(task-notification|system-reminder|(?:local-)?command-[\w-]+)\b[^>]*>[\s\S]*?<\/\1>/gi,
       '',
     )
     .replace(/<\/?pasted_content\b[^>]*>/gi, '')
     .trim()
+  // Images are not imported, but the reply still needs the question it belongs to.
+  return prompt || (blocks(value).some((b) => b.type === 'image') ? '（图片）' : '')
 }
 
 /** Stands in for the question when a record begins with a compaction summary and then a reply. */
