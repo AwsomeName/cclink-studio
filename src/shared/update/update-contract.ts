@@ -223,6 +223,11 @@ export const installImpactSchema = z
     severity: z.enum(['attention', 'blocked']),
     label: z.string().min(1).max(256),
     detail: z.string().max(2_000),
+    /** Lets the panel open this terminal, and end it when the user chooses to. */
+    terminal: z
+      .object({ sessionId: z.string().min(1).max(256), canEnd: z.boolean() })
+      .strict()
+      .optional(),
   })
   .strict()
 

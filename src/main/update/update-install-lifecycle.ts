@@ -1,6 +1,8 @@
 import { app, BrowserWindow } from 'electron'
 import type { UpdateInstallImpact } from '../../shared/update'
 import type { CclinkStudioRuntimeState } from '../runtime/app-runtime'
+import { inspectTerminalActivities, type ListProcesses } from '../terminal/terminal-activity'
+import { workspaceRefLabel } from '../../shared/workspace-ref'
 import { UpdateInstallFlushError, type UpdateInstallLifecycle } from './update-installer'
 
 export function createUpdateInstallLifecycle(
@@ -11,7 +13,7 @@ export function createUpdateInstallLifecycle(
       const acknowledgement = await runtime.rendererWorkspaceStateFlush?.requestInstallReadiness()
       if (!acknowledgement?.success || !acknowledgement.updateInstallImpacts)
         throw new Error('Renderer readiness unavailable')
-      return [...acknowledgement.updateInstallImpacts, ...inspectMainUpdateImpacts(runtime)]
+      return [...acknowledgement.updateInstallImpacts, ...(await inspectMainUpdateImpacts(runtime))]
     },
     acquire: () => {
       const agent = runtime.agentBridge
@@ -54,7 +56,10 @@ export function createUpdateInstallLifecycle(
   }
 }
 
-export function inspectMainUpdateImpacts(runtime: CclinkStudioRuntimeState): UpdateInstallImpact[] {
+export async function inspectMainUpdateImpacts(
+  runtime: CclinkStudioRuntimeState,
+  listProcesses?: ListProcesses,
+): Promise<UpdateInstallImpact[]> {
   const impacts: UpdateInstallImpact[] = []
   const block = (kind: UpdateInstallImpact['kind'], label: string, detail: string): void => {
     impacts.push({ kind, severity: 'blocked', label, detail })
@@ -65,12 +70,7 @@ export function inspectMainUpdateImpacts(runtime: CclinkStudioRuntimeState): Upd
     block('agent', 'Agent 仍在运行', '请等待或自行停止所有 Agent 任务。')
   if (runtime.cclinkRemoteService?.hasActiveWork())
     block('agent', '远程任务或上传尚未结束', '请等待远程操作结束后再安装。')
-  if (
-    runtime.terminalSessionRegistry
-      ?.list()
-      .some((session) => session.status !== 'exited' && session.status !== 'error')
-  )
-    block('terminal', '终端会话尚未关闭', '请先结束命令并关闭终端；安装不会强制终止会话。')
+  impacts.push(...(await inspectTerminalImpacts(runtime, listProcesses)))
   if (
     runtime.browserTaskRuntime
       ?.listTasks()
@@ -94,4 +94,40 @@ export function inspectMainUpdateImpacts(runtime: CclinkStudioRuntimeState): Upd
   )
     block('long_task', '生成或渲染任务尚未结束', '请等待任务完成后再安装。')
   return impacts
+}
+
+/** Idle shells end with the app, as on any quit; only terminals with work in them block. */
+async function inspectTerminalImpacts(
+  runtime: CclinkStudioRuntimeState,
+  listProcesses?: ListProcesses,
+): Promise<UpdateInstallImpact[]> {
+  const sessions = runtime.terminalSessionRegistry?.list() ?? []
+  if (sessions.length === 0) return []
+  const activities = await inspectTerminalActivities(sessions, listProcesses)
+  return sessions.flatMap((session): UpdateInstallImpact[] => {
+    const activity = activities.get(session.sessionId)
+    if (!activity || activity.state === 'idle') return []
+    const command = activity.command ? `：${activity.command}` : ''
+    const what =
+      activity.state === 'busy'
+        ? `正在运行${command}`
+        : activity.state === 'awaiting-confirmation'
+          ? `有命令等你确认${command}`
+          : session.runtime.location === 'remote'
+            ? '远程终端，无法判断里面是否有命令在跑'
+            : '无法判断里面是否有命令在跑'
+    const where = session.runtime.cwd ? `${session.runtime.cwd.slice(0, 1_000)}\n` : ''
+    return [
+      {
+        kind: 'terminal',
+        severity: 'blocked',
+        label: `终端 · ${workspaceRefLabel(session.runtime.workspaceRef)}`.slice(0, 256),
+        detail: `${where}${what}`,
+        terminal: {
+          sessionId: session.sessionId,
+          canEnd: activity.state !== 'awaiting-confirmation' && session.processId !== undefined,
+        },
+      },
+    ]
+  })
 }

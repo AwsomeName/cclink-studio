@@ -430,6 +430,8 @@ const terminalApi: TerminalApiContract = {
   resizePty: (input) => invokeIpcContract(terminalIpc.resizePty, input),
   terminatePty: (terminalSessionId) =>
     invokeIpcContract(terminalIpc.terminatePty, terminalSessionId),
+  inspectActivity: (terminalSessionId) =>
+    invokeIpcContract(terminalIpc.inspectActivity, terminalSessionId),
   listSessions: () => invokeIpcContract(terminalIpc.listSessions),
   listAuditEvents: (filter) => invokeIpcContract(terminalIpc.listAuditEvents, filter),
   clearAuditSession: (terminalSessionId) =>

@@ -196,6 +196,27 @@ function terminalHasActiveProcess(tab: Tab): boolean {
   return ['starting', 'running', 'blocked'].includes(tab.terminal?.status ?? 'idle')
 }
 
+/** An idle shell ends with its tab; a running command is the user's call. */
+async function chooseLocalTerminalClose(sessionId: string): Promise<'end' | 'keep' | 'cancel'> {
+  const activity = await window.cclinkStudio.terminal
+    .inspectActivity(sessionId)
+    .catch(() => ({ state: 'unknown' as const, command: undefined }))
+  if (activity.state === 'idle') return 'end'
+  const { response } = await window.cclinkStudio.dialog.showMessageBox({
+    type: 'question',
+    title: '关闭终端',
+    message:
+      activity.state === 'unknown' ? '这个终端里可能还有命令在跑。' : '这个终端里还有命令没结束。',
+    detail: [activity.command, '留在后台的终端可以从左侧终端面板重新打开。']
+      .filter(Boolean)
+      .join('\n\n'),
+    buttons: ['结束并关闭', '留在后台', '取消'],
+    defaultId: 1,
+    cancelId: 2,
+  })
+  return response === 0 ? 'end' : response === 1 ? 'keep' : 'cancel'
+}
+
 async function closeTerminalView(tab: Tab): Promise<boolean> {
   const terminal = tab.terminal
   if (
@@ -228,6 +249,32 @@ async function closeTerminalView(tab: Tab): Promise<boolean> {
         return false
       }
       await recordTerminalLifecycleEvent(terminal, 'closed', '远程 Terminal 已终止并关闭')
+      useTabStore.getState().closeTab(tab.id)
+      return true
+    }
+  }
+  if (
+    terminal?.runtime.location === 'local' &&
+    terminal.sessionId &&
+    terminalHasActiveProcess(tab)
+  ) {
+    const choice = await chooseLocalTerminalClose(terminal.sessionId)
+    if (choice === 'cancel') return false
+    if (choice === 'end') {
+      const result = await window.cclinkStudio.terminal.terminatePty(terminal.sessionId)
+      if (!result.success) {
+        await window.cclinkStudio.dialog.showMessageBox({
+          type: 'error',
+          title: '终端没有关闭',
+          message: '没能结束这个终端',
+          detail: result.error || '请稍后重试。',
+          buttons: ['知道了'],
+          defaultId: 0,
+          cancelId: 0,
+        })
+        return false
+      }
+      await recordTerminalLifecycleEvent(terminal, 'closed', 'Terminal 已结束并关闭')
       useTabStore.getState().closeTab(tab.id)
       return true
     }

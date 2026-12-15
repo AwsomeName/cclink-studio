@@ -152,4 +152,42 @@ describe('update store', () => {
     expect(api.prepareInstall).toHaveBeenCalledTimes(2)
     expect(api.installAndRestart).toHaveBeenCalledWith({ confirmationToken: 'one-time' })
   })
+
+  const busyTerminal = {
+    kind: 'terminal',
+    severity: 'blocked',
+    label: '终端 · shop',
+    detail: '正在运行：pnpm dev',
+    terminal: { sessionId: 't1', canEnd: true },
+  } as const
+
+  it('ends only the listed terminals and then installs without another click', async () => {
+    const api = setupInstall([busyTerminal])
+    const terminatePty = vi.fn(async () => ({ success: true }))
+    Object.assign(window.cclinkStudio, { terminal: { terminatePty } })
+    await useUpdateStore.getState().installAndRestart()
+    api.prepareInstall.mockResolvedValueOnce({
+      ok: true,
+      confirmationToken: 'after-end',
+      impacts: [],
+      snapshot: ready,
+    })
+    await useUpdateStore.getState().endTerminalsAndInstall()
+    expect(terminatePty.mock.calls).toEqual([['t1']])
+    expect(api.installAndRestart).toHaveBeenCalledWith({ confirmationToken: 'after-end' })
+  })
+
+  it('does not install when a terminal could not be ended or new work appeared', async () => {
+    const api = setupInstall([busyTerminal])
+    const terminatePty = vi.fn(async () => ({ success: false }))
+    Object.assign(window.cclinkStudio, { terminal: { terminatePty } })
+    await useUpdateStore.getState().installAndRestart()
+    await useUpdateStore.getState().endTerminalsAndInstall()
+    expect(useUpdateStore.getState().manualInstallerError).toContain('没能结束')
+    terminatePty.mockResolvedValue({ success: true })
+    await useUpdateStore.getState().endTerminalsAndInstall()
+    expect(useUpdateStore.getState().installPreparation?.ok).toBe(false)
+    expect(api.installAndRestart).not.toHaveBeenCalled()
+    expect(useUpdateStore.getState().installBusy).toBe(false)
+  })
 })

@@ -22,6 +22,7 @@ beforeEach(() => {
       terminal: {
         recordLifecycleEvent: vi.fn().mockResolvedValue({ success: true }),
         terminatePty: vi.fn().mockResolvedValue({ success: true }),
+        inspectActivity: vi.fn().mockResolvedValue({ state: 'idle' }),
       },
       webResources: {
         cancelDraft: vi.fn().mockResolvedValue({
@@ -389,7 +390,54 @@ describe('closeTabWithDraftPolicy terminal lifecycle', () => {
     expect(useTabStore.getState().tabs.some((tab) => tab.id === tabId)).toBe(false)
   })
 
-  it('关闭 running Terminal Tab 不弹确认，直接关闭视图', async () => {
+  it.each([
+    { activity: 'idle', response: null, ended: true, closed: true },
+    { activity: 'busy', response: 0, ended: true, closed: true },
+    { activity: 'busy', response: 2, ended: false, closed: false },
+    { activity: 'unknown', response: 1, ended: false, closed: true },
+  ])('关闭本地 Terminal：$activity / $response', async ({ activity, response, ended, closed }) => {
+    vi.mocked(window.cclinkStudio.terminal.inspectActivity).mockResolvedValueOnce({
+      state: activity as 'idle' | 'busy' | 'unknown',
+      command: 'pnpm dev',
+    })
+    if (response !== null)
+      vi.mocked(window.cclinkStudio.dialog.showMessageBox).mockResolvedValueOnce({
+        response,
+        checkboxChecked: false,
+      })
+    useTabStore.getState().openTab({
+      type: 'terminal',
+      title: 'Terminal',
+      icon: '⌨️',
+      forceNew: true,
+      terminal: {
+        runtime: {
+          location: 'local',
+          transport: 'local',
+          backend: 'local-shell',
+          workspaceRef: { kind: 'local', path: '/workspace' },
+        },
+        permissionPolicy: { mode: 'ask-every-command', requireConfirmationFor: [] },
+        status: 'running',
+        closePolicy: 'terminate-process',
+        sessionId: 'local-1',
+      },
+    })
+    const tabId = useTabStore.getState().activeTabId!
+    expect(await closeTabWithDraftPolicy(tabId)).toBe(closed)
+    expect(window.cclinkStudio.dialog.showMessageBox).toHaveBeenCalledTimes(
+      response === null ? 0 : 1,
+    )
+    expect(window.cclinkStudio.terminal.terminatePty).toHaveBeenCalledTimes(ended ? 1 : 0)
+    expect(useTabStore.getState().tabs.some((tab) => tab.id === tabId)).toBe(!closed)
+  })
+
+  it('有命令在跑时可以把本地 Terminal 留在后台', async () => {
+    vi.mocked(window.cclinkStudio.terminal.inspectActivity).mockResolvedValueOnce({ state: 'busy' })
+    vi.mocked(window.cclinkStudio.dialog.showMessageBox).mockResolvedValueOnce({
+      response: 1,
+      checkboxChecked: false,
+    })
     const runtime = {
       location: 'local' as const,
       transport: 'local' as const,
@@ -427,7 +475,7 @@ describe('closeTabWithDraftPolicy terminal lifecycle', () => {
 
     await closeTabWithDraftPolicy(tabId)
 
-    expect(window.cclinkStudio.dialog.showMessageBox).not.toHaveBeenCalled()
+    expect(window.cclinkStudio.terminal.terminatePty).not.toHaveBeenCalled()
     expect(window.cclinkStudio.terminal.recordLifecycleEvent).toHaveBeenCalledWith({
       terminalSessionId: 'terminal-running',
       workspaceKey: '/workspace',

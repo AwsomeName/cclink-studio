@@ -134,7 +134,7 @@ describe('registerTerminalIpc', () => {
 
     const dispose = registerTerminalIpc(null, undefined, undefined, undefined, { onEvent } as never)
 
-    expect(mockIpcMain.handle).toHaveBeenCalledTimes(11)
+    expect(mockIpcMain.handle).toHaveBeenCalledTimes(12)
     expect(onEvent).toHaveBeenCalledOnce()
     dispose()
     dispose()

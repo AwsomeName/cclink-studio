@@ -217,6 +217,12 @@ export type TerminalSubmitCommandResult =
   | TerminalSubmitCommandAcceptedResult
   | TerminalSubmitCommandRejectedResult
 
+/** Whether ending this terminal would interrupt something. */
+export interface TerminalActivity {
+  state: 'idle' | 'busy' | 'awaiting-confirmation' | 'unknown'
+  command?: string
+}
+
 export interface TerminalApiContract {
   onRequestCommandConfirmation(
     callback: (request: TerminalCommandConfirmationRequest) => void,
@@ -229,6 +235,7 @@ export interface TerminalApiContract {
   writePty(input: TerminalPtyWriteInput): Promise<TerminalOperationResult>
   resizePty(input: TerminalPtyResizeInput): Promise<TerminalOperationResult>
   terminatePty(terminalSessionId: string): Promise<TerminalOperationResult>
+  inspectActivity(terminalSessionId: string): Promise<TerminalActivity>
   listSessions(): Promise<TerminalSessionSnapshot[]>
   listAuditEvents(filter?: TerminalAuditListFilter): Promise<TerminalAuditEvent[]>
   clearAuditSession(terminalSessionId: string): Promise<TerminalOperationResult>
@@ -258,6 +265,9 @@ export const terminalIpc = {
   ),
   terminatePty: defineIpcCall<[terminalSessionId: string], TerminalOperationResult>(
     'terminal:terminatePty',
+  ),
+  inspectActivity: defineIpcCall<[terminalSessionId: string], TerminalActivity>(
+    'terminal:inspectActivity',
   ),
   listSessions: defineIpcCall<[], TerminalSessionSnapshot[]>('terminal:listSessions'),
   listAuditEvents: defineIpcCall<[filter?: TerminalAuditListFilter], TerminalAuditEvent[]>(
