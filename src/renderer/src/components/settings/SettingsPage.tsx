@@ -54,6 +54,7 @@ import { CodexHostHostsPanel } from './compute-slots/CodexHostHostsPanel'
 import { ApiConnectionsSettings, connectionServiceFromSection } from './api-connections-settings'
 import type { ConnectionServiceId } from './api-connections-settings'
 import './api-connections-settings.css'
+import './settings-layout.css'
 import { WebSearchUsageSection } from './model-usage/web-search-usage'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
 import {
@@ -743,6 +744,14 @@ export function SettingsPage({
   }
 
   const resetAll = async (): Promise<void> => {
+    if (
+      !window.confirm(
+        '把所有设置恢复为默认值？不只是本页，无法撤销。\n\n' +
+          '会删除已保存的 Claude Code 和 Meshy 密钥，并清空 GitHub 用户名、自定义快捷键、网络代理和最近项目列表。' +
+          '项目文件不受影响。',
+      )
+    )
+      return
     await resetSettings()
 
     await refreshSecretStatus()
@@ -839,11 +848,14 @@ export function SettingsPage({
           'roles',
         ].includes(activeSection) && (
           <div className="settings-header">
-            <div>
-              <p>管理本机工作台的外观、工具和使用偏好。</p>
-            </div>
-            <button type="button" className="settings-reset-all" onClick={() => void resetAll()}>
-              恢复默认
+            <h2>{SETTINGS_SECTIONS.find((section) => section.id === activeSection)?.label}</h2>
+            <button
+              type="button"
+              className="settings-reset-all"
+              title="把所有设置页恢复为默认值，不只是本页"
+              onClick={() => void resetAll()}
+            >
+              恢复所有设置
             </button>
           </div>
         )}
@@ -893,7 +905,6 @@ export function SettingsPage({
         {activeSection === 'diagnostics' && <DiagnosticsSettings navigate={navigateSettings} />}
         {activeSection === 'appearance' && (
           <section className="settings-section">
-            <h2>外观</h2>
             <div className="settings-group">
               <div className="settings-row">
                 <div className="settings-label">
@@ -963,7 +974,6 @@ export function SettingsPage({
 
         {activeSection === 'updates' && (
           <section className="settings-section">
-            <h2>更新</h2>
             <div className="settings-group">
               <SettingsRow settingKey="updateTrack" settings={settings} onReset={resetOne}>
                 <div className="settings-label">
@@ -1377,7 +1387,7 @@ export function SettingsPage({
         {activeSection === 'browser' && <DownloadLocationSettings />}
         {activeSection === 'browser' && (
           <section className="settings-section">
-            <h2>浏览器</h2>
+            <h3>网页</h3>
             <div className="settings-group">
               <SettingsRow settingKey="defaultZoomMode" settings={settings} onReset={resetOne}>
                 <div className="settings-label">
@@ -1474,7 +1484,6 @@ export function SettingsPage({
 
         {activeSection === 'editor' && (
           <section className="settings-section">
-            <h2>编辑器与文件</h2>
             <div className="settings-group">
               <SettingsRow settingKey="markdownAutoSave" settings={settings} onReset={resetOne}>
                 <div className="settings-label">
@@ -1553,7 +1562,6 @@ export function SettingsPage({
 
         {activeSection === 'git-backup' && (
           <section className="settings-section">
-            <h2>Git 备份</h2>
             <p className="settings-description">
               GitHub 账号与 Token 统一在“API Key 与连接”管理。现有仓库绑定和备份配置保留。
             </p>
@@ -1571,7 +1579,6 @@ export function SettingsPage({
 
         {activeSection === 'cad' && (
           <section className="settings-section">
-            <h2>硬件与 CAD</h2>
             <div className="settings-group">
               <SettingsRow settingKey="cadBackend" settings={settings} onReset={resetOne}>
                 <div className="settings-label">
@@ -1699,14 +1706,12 @@ export function SettingsPage({
 
         {activeSection === 'shortcuts' && (
           <section className="settings-section">
-            <h2>快捷键</h2>
             <KeybindingsSettings />
           </section>
         )}
 
         {activeSection === 'about' && (
           <section className="settings-section">
-            <h2>关于</h2>
             <div className="settings-group">
               <div className="settings-row">
                 <div className="settings-label">
