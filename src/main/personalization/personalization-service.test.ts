@@ -1,0 +1,263 @@
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { AliasLocation, FinderAliasAdapter } from './finder-alias'
+import { PersonalizationService } from './personalization-service'
+
+const DEFAULT_NAME = 'CCLink Studio 开源版'
+
+/** 内存版桌面：键是路径，owner 为 null 代表用户自己的文件。 */
+function fakeDesktop() {
+  const files = new Map<string, { owner: string | null; target: string; icon: string | null }>()
+  const place = (from: string | null, candidates: string[]): string => {
+    const path = candidates.find((candidate) => candidate === from || !files.has(candidate))
+    if (!path) throw new Error('no free name')
+    return path
+  }
+  let nextId = 0
+  const adapter: FinderAliasAdapter = {
+    create: vi.fn(async ({ app, iconPath, candidates }) => {
+      const id = `alias-${++nextId}`
+      const path = place(null, candidates)
+      files.set(path, { owner: id, target: app, icon: iconPath })
+      return { id, path, reference: null }
+    }),
+    find: vi.fn(async (location: AliasLocation) => {
+      for (const [path, file] of files) if (file.owner === location.id) return path
+      return null
+    }),
+    target: vi.fn(async (path: string) => files.get(path)?.target ?? null),
+    update: vi.fn(async ({ location, app, iconPath, candidates }) => {
+      const file = files.get(location.path)!
+      files.delete(location.path)
+      const path = candidates.length ? place(null, candidates) : location.path
+      files.set(path, { ...file, target: app, icon: iconPath })
+      return { ...location, path }
+    }),
+  }
+  return { files, adapter }
+}
+
+describe('PersonalizationService', () => {
+  let directory: string
+  let settings: { workbenchName: string; workbenchIconFile: string }
+  let desktop: ReturnType<typeof fakeDesktop>
+  const apply = vi.fn()
+
+  const create = (app: string | null = '/Applications/Studio.app') =>
+    new PersonalizationService({
+      settings: {
+        getAll: () => settings,
+        saveWorkbenchAppearance: async (workbenchName, workbenchIconFile) => {
+          settings = { workbenchName, workbenchIconFile }
+        },
+      },
+      directory,
+      desktopDirectory: '/Desktop',
+      defaultName: DEFAULT_NAME,
+      appBundlePath: app,
+      aliasUnsupportedReason: app ? null : '不支持',
+      alias: desktop.adapter,
+      renderIcon: async (path) => Buffer.from(`png:${path}`),
+      toDataUrl: (png) => {
+        if (!png.length) throw new Error('damaged')
+        return `data:${png.toString()}`
+      },
+      apply,
+    })
+  const names = (): string[] => [...desktop.files.keys()].map((path) => basename(path))
+
+  beforeEach(async () => {
+    directory = await mkdtemp(join(tmpdir(), 'cclink-personalization-'))
+    settings = { workbenchName: '', workbenchIconFile: '' }
+    desktop = fakeDesktop()
+    apply.mockClear()
+  })
+  afterEach(() => rm(directory, { recursive: true, force: true }))
+
+  it('keeps the default appearance and creates nothing when unconfigured', async () => {
+    const service = create()
+    await service.load()
+    await service.repairDesktopAlias()
+    expect(service.getAppearance()).toEqual({ name: '', iconDataUrl: null })
+    expect(await service.getDesktopAlias()).toEqual({ supported: true, status: 'none' })
+    expect(names()).toEqual([])
+  })
+
+  it('persists the name and icon across restarts without needing the source picture', async () => {
+    const service = create()
+    const { draftId } = await service.prepareIcon('/pictures/a.png')
+    expect(service.getAppearance().iconDataUrl).toBeNull()
+    await service.save({ name: '  我的 \n 工作台 ', icon: { kind: 'draft', draftId } })
+
+    const restarted = create()
+    await restarted.load()
+    expect(restarted.getAppearance()).toEqual({
+      name: '我的 工作台',
+      iconDataUrl: 'data:png:/pictures/a.png',
+    })
+  })
+
+  it('updates the existing alias instead of creating another one', async () => {
+    const service = create()
+    await service.save({ name: '甲', icon: { kind: 'keep' } })
+    await service.createDesktopAlias()
+    await service.createDesktopAlias()
+    const { draftId } = await service.prepareIcon('/b.png')
+    const result = await service.save({ name: '乙', icon: { kind: 'draft', draftId } })
+    expect(names()).toEqual(['乙'])
+    expect(result.alias).toEqual({ supported: true, status: 'synced', fileName: '乙' })
+    expect(desktop.adapter.create).toHaveBeenCalledTimes(1)
+  })
+
+  it('never takes over a user file that has the same name', async () => {
+    const own = { owner: null, target: 'user', icon: null }
+    desktop.files.set('/Desktop/甲', own)
+    desktop.files.set('/Desktop/乙', own)
+    const service = create()
+    await service.save({ name: '甲', icon: { kind: 'keep' } })
+    await service.createDesktopAlias()
+    expect(names()).toEqual(['甲', '乙', '甲 2'])
+    await service.save({ name: '乙', icon: { kind: 'keep' } })
+    expect(names()).toEqual(['甲', '乙', '乙 2'])
+    expect(desktop.files.get('/Desktop/乙')).toBe(own)
+  })
+
+  it('restores the default name and icon on the alias too', async () => {
+    const service = create()
+    const { draftId } = await service.prepareIcon('/a.png')
+    await service.save({ name: '甲', icon: { kind: 'draft', draftId } })
+    await service.createDesktopAlias()
+    await service.save({ name: '', icon: { kind: 'default' } })
+    expect(desktop.files.get(`/Desktop/${DEFAULT_NAME}`)?.icon).toBeNull()
+    expect(settings).toEqual({ workbenchName: '', workbenchIconFile: '' })
+    expect((await readdir(directory)).filter((file) => file.endsWith('.png'))).toEqual([])
+    expect(apply).toHaveBeenLastCalledWith({ name: '', iconPng: null })
+  })
+
+  it('keeps a name the user gave the alias in Finder until the Studio name changes', async () => {
+    const service = create()
+    await service.save({ name: '甲', icon: { kind: 'keep' } })
+    await service.createDesktopAlias()
+    const file = desktop.files.get('/Desktop/甲')!
+    desktop.files.delete('/Desktop/甲')
+    desktop.files.set('/Desktop/用户改名', file)
+    const { draftId } = await service.prepareIcon('/a.png')
+    await service.save({ name: '甲', icon: { kind: 'draft', draftId } })
+    expect(names()).toEqual(['用户改名'])
+    await service.save({ name: '乙', icon: { kind: 'keep' } })
+    expect(names()).toEqual(['乙'])
+  })
+
+  it('does not bring back an alias the user deleted', async () => {
+    const service = create()
+    await service.createDesktopAlias()
+    desktop.files.clear()
+    const result = await service.save({ name: '甲', icon: { kind: 'keep' } })
+    await service.repairDesktopAlias()
+    expect(result).toMatchObject({ success: true, alias: { status: 'missing' } })
+    expect(names()).toEqual([])
+    await service.createDesktopAlias()
+    expect(names()).toEqual(['甲'])
+  })
+
+  it('points the alias at the app again after the app moved', async () => {
+    await create('/Downloads/Studio.app').createDesktopAlias()
+    const moved = create('/Applications/Studio.app')
+    expect((await moved.getDesktopAlias()).status).toBe('outdated')
+    await moved.repairDesktopAlias()
+    expect([...desktop.files.values()][0].target).toBe('/Applications/Studio.app')
+    expect((await moved.getDesktopAlias()).status).toBe('synced')
+  })
+
+  it('reports an alias failure without losing the saved settings', async () => {
+    const service = create()
+    await service.createDesktopAlias()
+    vi.mocked(desktop.adapter.update).mockRejectedValueOnce(
+      Object.assign(new Error('x'), { code: 'EPERM' }),
+    )
+    const result = await service.save({ name: '甲', icon: { kind: 'keep' } })
+    expect(result.success).toBe(true)
+    expect(result.warning).toContain('隐私与安全性')
+    expect(result.alias?.status).toBe('outdated')
+    expect(settings.workbenchName).toBe('甲')
+  })
+
+  it('applies the saved name while macOS is still asking for Desktop access', async () => {
+    const service = create()
+    await service.createDesktopAlias()
+    let answer = (): void => undefined
+    vi.mocked(desktop.adapter.find).mockImplementationOnce(
+      () => new Promise((resolve) => (answer = () => resolve(null))),
+    )
+    const checking = service.getDesktopAlias()
+    const saving = service.save({ name: '甲', icon: { kind: 'keep' } })
+    await vi.waitFor(() => expect(apply).toHaveBeenCalledWith({ name: '甲', iconPng: null }))
+    expect(settings.workbenchName).toBe('甲')
+    answer()
+    expect((await checking).status).toBe('missing')
+    expect((await saving).alias).toMatchObject({ status: 'synced', fileName: '甲' })
+  })
+
+  it('does not call the alias deleted when Desktop access is denied', async () => {
+    const service = create()
+    await service.createDesktopAlias()
+    vi.mocked(desktop.adapter.find).mockRejectedValue(
+      Object.assign(new Error('denied'), { code: 'EPERM' }),
+    )
+    expect((await service.getDesktopAlias()).status).toBe('outdated')
+    expect((await service.createDesktopAlias()).error).toContain('隐私与安全性')
+    expect(desktop.adapter.create).toHaveBeenCalledTimes(1)
+  })
+
+  it('finishes a settings reset while macOS is still asking for Desktop access', async () => {
+    const service = create()
+    await service.save({ name: '甲', icon: { kind: 'keep' } })
+    await service.createDesktopAlias()
+    let answer = (): void => undefined
+    const path = [...desktop.files.keys()][0]
+    vi.mocked(desktop.adapter.find).mockClear()
+    vi.mocked(desktop.adapter.find).mockImplementationOnce(
+      () => new Promise((resolve) => (answer = () => resolve(path))),
+    )
+    settings = { workbenchName: '', workbenchIconFile: '' }
+    await service.handleSettingsReset()
+    expect(apply).toHaveBeenLastCalledWith({ name: '', iconPng: null })
+    expect(names()).toEqual(['甲'])
+    await vi.waitFor(() => expect(desktop.adapter.find).toHaveBeenCalled())
+    answer()
+    expect((await service.getDesktopAlias()).status).toBe('synced')
+    expect(names()).not.toContain('甲')
+  })
+
+  it('starts with the default icon when the stored one is damaged', async () => {
+    settings = { workbenchName: '甲', workbenchIconFile: 'icon-0123456789abcdef.png' }
+    await writeFile(join(directory, settings.workbenchIconFile), '')
+    const service = create()
+    await service.load()
+    expect(service.getAppearance()).toEqual({ name: '甲', iconDataUrl: null })
+  })
+
+  it('rejects an expired picture and falls back when the stored icon is gone', async () => {
+    const service = create()
+    expect(
+      await service.save({ name: '甲', icon: { kind: 'draft', draftId: 'old' } }),
+    ).toMatchObject({ success: false })
+    settings = { workbenchName: '甲', workbenchIconFile: 'icon-0123456789abcdef.png' }
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    await service.load()
+    warn.mockRestore()
+    expect(service.getAppearance()).toEqual({ name: '甲', iconDataUrl: null })
+  })
+
+  it('ignores a damaged alias record', async () => {
+    await writeFile(join(directory, 'desktop-alias.json'), '{broken')
+    expect((await create().getDesktopAlias()).status).toBe('none')
+    expect(await readFile(join(directory, 'desktop-alias.json'), 'utf8')).toBe('{broken')
+  })
+
+  it('explains why aliases are unavailable in development', async () => {
+    expect(await create(null).createDesktopAlias()).toEqual({ success: false, error: '不支持' })
+  })
+})

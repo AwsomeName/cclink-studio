@@ -34,6 +34,8 @@ import { ContextMenuHost } from './features/context-actions/ContextMenuHost'
 import { useContextMenuStore } from './features/context-actions/context-menu-store'
 import { useRegisterContextActions } from './features/context-actions/use-register-context-actions'
 import { useConversationSelectionMenu } from './features/context-actions/use-conversation-selection-menu'
+import { usePersonalizationStore } from './features/personalization/personalization-store'
+import { WorkbenchBrand } from './features/personalization/WorkbenchBrand'
 import LoadingScreen from './components/loading/LoadingScreen'
 import { useAgentWorkContext } from './bootstrap/use-agent-work-context'
 import { useAgentStreamEvents } from './bootstrap/use-agent-stream-events'
@@ -328,6 +330,7 @@ function MainLayout(): React.ReactElement {
               <IconPanelLeft size={15} />
             )}
           </button>
+          <WorkbenchBrand />
         </div>
         <ProjectStrip
           openButton={
@@ -598,6 +601,9 @@ function MainApp(): React.ReactElement {
     Boolean(window.cclinkStudio?.identity && window.cclinkStudio?.settings)
 
   const appSessionReady = useAppSession(cclinkStudioApiAvailable)
+  useEffect(() => {
+    if (cclinkStudioApiAvailable) void usePersonalizationStore.getState().load()
+  }, [cclinkStudioApiAvailable])
 
   if (!cclinkStudioApiAvailable) {
     return (

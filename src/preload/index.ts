@@ -76,6 +76,7 @@ import {
 import { parseCodexHostSessionChangedEvent } from '../shared/codexhost-session'
 import { techDailyApi } from './techdaily-api'
 import { dietApi } from './diet-api'
+import { personalizationApi } from './personalization-api'
 import { workTaskApi } from './work-task-api'
 import { companyWorkspaceApi } from './company-workspace-api'
 import { altiumApi } from './altium-api'
@@ -551,6 +552,7 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
 
   // 应用设置
   settings: settingsApi,
+  personalization: personalizationApi,
 
   runtimeComponents: runtimeComponentsApi,
 
