@@ -1,0 +1,185 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>CCLink Studio · 后台工作</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#171717;font:13px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:#ccc}
+main{width:1440px;height:900px;position:relative;display:grid;grid-template-rows:44px 36px 1fr 22px;background:#1e1e1e;overflow:hidden}
+svg{width:16px;height:16px;flex:none;vertical-align:middle}
+header,nav,footer,.line,.tools,.tab,button,.item{display:flex;align-items:center;gap:8px;white-space:nowrap}
+header{background:#323233;padding:0 14px;gap:16px;border-bottom:1px solid #2b2b2b}
+.lights{width:12px;height:12px;background:#ff6059;box-shadow:20px 0 #ffbd44,40px 0 #29c940;border-radius:50%;margin-right:44px}
+.push{margin-left:auto}
+.project{background:#484849;padding:6px 11px;border-radius:5px;color:white}
+nav{background:#2d2d2d;gap:0;padding-right:14px}
+.tab{height:36px;border-right:1px solid #202020;padding:0 16px;color:#aaa}
+.active{background:#1e1e1e;color:#eee;box-shadow:inset 0 1px #3794ff}
+.blue{color:#75beff}.muted,small{color:#aaa}small{font-size:12px}
+section{display:grid;grid-template-columns:250px 1fr 350px;min-height:0}
+aside,article{min-width:0;overflow:hidden}
+aside{background:#252526;border-right:1px solid #3c3c3c}
+.grid{display:grid;grid-template-columns:repeat(6,1fr);padding:4px}
+.grid div{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;height:43px;font-size:11px}
+.selected{background:#37373d;color:white;border-radius:4px}
+.tools{padding:0 14px;height:40px;gap:14px;border-bottom:1px solid #383838;background:#252526}
+.file{height:25px;padding-left:12px;gap:6px}
+.file svg{width:15px}
+.current{background:#094771;color:white}
+.paper{margin:32px auto;width:83%;max-width:688px;font-size:15px;line-height:1.85}
+h1,h2{color:#eee;line-height:1.4}h1{font-size:29px;margin:0 0 12px}h2{font-size:20px;margin:26px 0 8px}
+p{margin:8px 0 14px}
+code,pre{font:14px/1.7 Menlo,monospace;background:#282828;border-radius:5px}
+code{color:#9cdcfe;padding:2px 5px}
+pre{padding:16px 20px;color:#9cdcfe;border:1px solid #363636;overflow:hidden}
+em{color:#ce9178;font-style:normal}
+.flow{background:#232425;border:1px solid #373839;border-radius:6px;display:flex;align-items:center;justify-content:space-evenly;height:136px}
+.node{width:25%;text-align:center;font-size:13px;color:var(--c)}
+.node svg{width:24px;height:24px;display:block;margin:0 auto 6px}
+.node small{display:block;color:#bbb}
+.flow>svg{width:28px;color:#868b92}
+.chat{border-left:1px solid #3c3c3c;display:flex;flex-direction:column;line-height:1.75}
+.messages{padding:18px 16px}
+.ask{margin:14px 0 22px 25px;background:#343436;border-radius:9px;padding:10px 13px;color:#eee}
+.event{font-size:12px;color:#aaa;margin:12px 0}
+.input{margin:auto 12px 12px;border:1px solid #505050;padding:12px;border-radius:8px;background:#2d2d2d;color:#aaa}
+.send{background:#007acc;color:white;border-radius:50%;padding:5px;display:flex}
+footer{background:#007acc;color:white;font-size:12px;padding:0 12px;gap:16px}
+footer svg{width:13px;height:13px}
+footer .line{gap:5px}time{position:absolute;left:50%;transform:translateX(-50%)}
+button{border:0;background:none;color:inherit;font:inherit;cursor:pointer;padding:0;text-align:left}
+button:focus-visible{outline:2px solid #67baff;outline-offset:-2px}
+#entry{height:100%;gap:5px;outline-color:white}
+#entry:hover{background:#ffffff19}
+#panel{position:absolute;bottom:27px;left:12px;width:424px;border:1px solid #484848;border-radius:6px;background:#252526;box-shadow:0 8px 32px #0009;overflow:hidden;color:#e1e1e1}
+h3{font-size:12px;margin:0;height:33px;display:flex;align-items:center;padding:0 14px;color:#bdbdbd;font-weight:600}
+.group{padding-bottom:6px}
+.group+.group,.warn{border-top:1px solid #3c3c3c}
+.item{height:33px;gap:0;position:relative}
+.item:hover,.warn:hover,.reason:hover{background:#303335}
+.go,.warn{width:100%;height:100%;padding:0 14px;gap:9px}
+.go span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.go small{margin-left:auto;flex:none}
+.ignore,.reason button{font-size:12px;color:#b5b5b5;padding:6px 14px 6px 0}
+.ignore:hover,.reason button:hover{color:white;text-decoration:underline}
+.warn{height:38px;color:#c2c2c2;font-size:12px}
+.reason{height:31px;padding-left:14px;display:flex;align-items:center;gap:8px;font-size:12px;color:#bbb}
+.reason strong{width:46px;color:#ddd}
+.reason button{margin-left:auto;color:#83c6ff}
+.empty{padding:15px}
+.narrow{width:900px}.narrow section{grid-template-columns:193px 1fr 248px}
+.narrow .extra{display:none}.narrow footer{gap:9px}.narrow .paper{width:90%;font-size:14px}.narrow .tools{gap:9px}
+.narrow .grid{grid-template-columns:repeat(3,1fr)}.narrow .tab{padding:0 9px}.narrow .node{width:29%}.narrow .messages{padding:12px}
+
+.go{flex:1;min-width:0}.ignore{flex:none}
+.narrow time{position:static;transform:none;margin-left:auto}
+.narrow #entry{gap:3px}
+.narrow .messages{line-height:1.55}
+.narrow pre{font-size:12px;padding:12px}
+.narrow .paper{margin-top:20px;line-height:1.6}
+.narrow h2{margin-top:18px}
+.narrow .flow{height:110px}
+</style>
+<main><header></header><nav></nav><section><aside id="files"></aside><article></article><aside class="chat"></aside></section><footer></footer><div id="panel" aria-label="后台工作" role="region"></div></main>
+<script>
+const q=new URLSearchParams(location.search),s=q.get('s')||'open',remote=s==='remote',quiet=s.startsWith('quiet'),narrow=q.get('w')==='narrow'
+const $=x=>document.querySelector(x)
+if(narrow)$('main').className='narrow'
+const paths={
+folder:'M2 6Q2 4 4 4H9L12 7H20Q22 7 22 9V18Q22 20 20 20H4Q2 20 2 18Z',
+file:'M5 2H14L20 8V22H5ZM14 2V8H20M9 13H16M9 17H15',
+home:'M2 11L12 3L22 11M5 9V21H10V14H14V21H19V9',
+plus:'M5 12H19M12 5V19',x:'M6 6L18 18M6 18L18 6',down:'M6 9L12 15L18 9',right:'M9 6L15 12L9 18',
+box:'M3 4H21V20H3ZM9 4V20',search:'M16 16L22 22M18 10A8 8 0 1 1 2 10A8 8 0 1 1 18 10',
+git:'M6 4V15M9 18A3 3 0 1 1 3 18A3 3 0 1 1 9 18M6 15Q18 15 18 9M21 6A3 3 0 1 1 15 6A3 3 0 1 1 21 6',
+globe:'M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12M2 12H22M12 2Q4 12 12 22Q20 12 12 2',
+list:'M9 6H21M9 12H21M9 18H21M3 6H4M3 12H4M3 18H4',
+clock:'M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12M12 6V12L16 14',
+more:'M4 12H5M11 12H12M18 12H19',chat:'M3 4H21V17H9L3 21Z',
+wait:'M3 4H21V17H10L5 21V17H3ZM12 7V11M12 14H12.1',
+fail:'M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12M9 9L15 15M15 9L9 15',
+run:'M12 2A10 10 0 1 1 2 12M3 8L4 6M7 4L8 3',
+warn:'M12 3L23 21H1ZM12 9V14M12 17H12.1',
+arrow:'M2 12H22M16 6L22 12L16 18',up:'M12 20V4M5 11L12 4L19 11',
+db:'M3 6C3 1 21 1 21 6S3 11 3 6V18C3 23 21 23 21 18V6M3 12C3 17 21 17 21 12',
+layers:'M2 7L12 2L22 7L12 12ZM2 12L12 17L22 12M2 17L12 22L22 17',
+mic:'M9 5A3 3 0 0 1 15 5V12A3 3 0 0 1 9 12ZM5 11A7 7 0 0 0 19 11M12 18V22',
+meter:'M3 19A10 10 0 1 1 21 19ZM12 15L17 9',
+download:'M12 3V15M7 10L12 15L17 10M3 16V21H21V16',
+undo:'M8 5L3 10L8 15M3 10H15Q21 10 21 19',
+link:'M10 14L14 10M8 11L5 14A4 4 0 0 0 11 20L14 17M10 7L13 4A4 4 0 0 1 19 10L16 13',
+bot:'M3 7H21V20H3ZM12 7V3M8 12V14M16 12V14M1 12V16M23 12V16',
+md:'M1 5H23V19H1ZM5 15V9L8 12L11 9V15M17 9V15M14 12L17 15L20 12'
+}
+const i=(k,c='currentColor')=>`<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="${c}" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[k]}"/></svg>`
+const md=i('md','#75beff'),more=i('more'),plus=i('plus'),down=i('down')
+$('header').innerHTML=`<div class="lights"></div>${i('box')}<div class="line">${i('home')} 我的空间</div><div class="line project">${i(remote?'globe':'folder','#84c7fc')} cclink-studio ${down}</div><span>air-app</span><span>研发日记</span><span class="extra">woniu-forward</span>${plus}<div class="push line">${i('search')} 搜索</div>${i('box')}${more}`
+$('nav').innerHTML=`<div class="tab">${i('home')} 项目首页</div><div class="tab active">${md} architecture.md ${i('x')}</div><div class="tab">${md} README.md</div><div class="tab extra">${i('file','#e2bf74')} package.json</div>　${plus}<div class="push line">${i('box')} ${more}</div>`
+$('#files').innerHTML='<div class="grid">'+['文件','进度','浏览器','工作','值守','更多'].map((t,j)=>`<div class="${j?'':'selected'}">${i(['folder','list','globe','layers','clock','more'][j])}${t}</div>`).join('')+`</div><div class="tools"><b>文件</b><span class="push"></span>${i('search')}${plus}${more}</div><div class="line file">${down}<b>cclink-studio</b></div>`+
+['.agents','.github','build','docs',' decisions',' design',' features',' testing',' architecture.md',' README.md',' stabilization.md','resources','scripts','src','AGENTS.md','LICENSE','package.json','README.md','tsconfig.json'].map(a=>{
+let t=a.trim(),f=t.includes('.')&&!t.startsWith('.')||t==='LICENSE'
+return `<div class="file line ${t==='architecture.md'?'current':''}" style="padding-left:${a===t?21:37}px">${f?(t.endsWith('.md')?md:i('file','#dcb771')):(t==='docs'?down:i('right'))+i('folder','#baac8f')}${t}</div>`}).join('')
+$('article').innerHTML=`<div class="tools">${i('undo')}<span style="transform:scaleX(-1)">${i('undo')}</span>正文 ${down}<b>B</b><i>I</i><s>S</s>${i('link')}${i('list')}<span class="extra">〈/〉</span><span class="push"></span>${more}</div>
+<div class="paper"><h1>CCLink Studio 架构</h1><small>设计文档　 /　 工作台　 /　 2026 年 12 月 14 日</small>
+<h2>工作区与项目</h2><p>工作区是文件、标签页和会话共享的项目上下文。切换项目时，工作台保留原项目的打开记录，并恢复目标项目上次使用的视图。</p>
+<div class="flow">${[['box','工作台','Workbench','#86bdf2'],['layers','工作区','Workspace','#b4a1e8'],['db','数据提供方','Provider','#72ceba']].map(([k,t,en,c])=>`<div class="node" style="--c:${c}">${i(k)}<b>${t}</b><small>${en}</small></div>`).join(i('arrow'))}</div>
+<h2>统一项目引用</h2><p>本机项目与远程项目通过 <code>WorkspaceRef</code> 区分。工作台根据引用选择对应的文件访问方式，视图层只关心当前项目可用的能力。</p>
+<pre><span style="color:#c586c0">type</span> <span style="color:#4ec9b0">WorkspaceRef</span> =
+  | { kind: <em>'local'</em>, root: <span class="blue">string</span> }
+  | { kind: <em>'remote'</em>, projectId: <span class="blue">string</span> }</pre>
+<h2>会话恢复</h2><p>重新打开项目时，先恢复标签页，再按需连接会话。远程连接不可用时，用户仍可切换回本机项目继续工作。</p></div>`
+$('.chat').innerHTML=`<div class="tools"><b>会话</b>${down}<span class="push"></span>${plus}${i('clock')}${more}</div>
+<div class="messages"><div class="line"><b>梳理工作区架构</b><small class="push">11:48</small></div>
+<div class="ask">切换项目时，原来打开的文件和会话会怎样？帮我梳理一下。</div>
+<div class="line">${i('bot','#89c6ff')}<b>Codex</b></div>
+<div class="line event">${i('right')}${i('search')} 搜索工作区定义</div><div class="line event">${i('right')}${md} 阅读 architecture.md</div>
+<p>每个项目都有自己的标签页和会话记录。切换项目时，可以分两部分看。</p>
+<b>文件与标签页</b><p>切回原项目后，工作台会恢复上次打开的标签页，并选中你离开时正在看的文件。</p>
+<b>会话</b><p>会话仍归原项目。要继续之前的对话，切回对应项目，从会话列表里打开即可。</p>
+<div class="line blue">${md} architecture.md</div></div>
+<div class="input"><div class="line">${md} architecture.md ${i('x')}</div><p>输入消息，@ 引用文件</p><br><div class="line">${plus} Codex ${down}<span class="push"></span>${i('mic')}<span class="send">${i('up')}</span></div></div>`
+const panel=$('#panel')
+$('footer').innerHTML=`<button id="entry" aria-controls="panel"></button><div class="line">${remote?i('globe')+'远程 · appledeMacBook-Air · 已连接':i('git')+'main'}</div><span class="extra">${i('mic')}</span>
+<time>${narrow?'12/14':'2026/12/14 周一'} · 12:10</time><div class="push line">${i('meter')} Codex　5h 32%　7天 18%</div><div class="line">${i('list')}框架日志</div><div class="line">${i('download')}检查更新</div><span class="extra">CCLink Studio 开源版 v0.3.0</span>`
+const entry=$('#entry')
+let show=['open','quiet-open','unread'].includes(s),detail=s==='unread'
+const tasks=quiet?[]:[
+['确认戒指板打样清单','air-app · 小芯'],
+['审核下一期选题','研发日记 · 小研'],
+['请接手“戒子鼠标（ESP32-C3 戒指板）”的…','air-app','会话'],
+['AIR每日小红书软文','研发日记','定时任务'],
+['每周计划和总结','woniu-forward','定时任务'],
+['每日简报','woniu-forward','定时任务'],
+['罗斯福的核心精神动力：他最深的信念是什么？','woniu-forward']]
+const ignored=new Set()
+function draw(){
+const count=4-ignored.size
+entry.innerHTML=quiet?i('layers')+'后台工作':i('wait','#ffe59c')+'2 待决'+(count?'<span style="width:6px"></span>'+i('fail','#fff')+count+' 失败':'')+'<span style="width:6px"></span>'+i('run')+'1 进行中'
+entry.setAttribute('aria-expanded',show)
+panel.hidden=!show
+const rows=tasks.map(([title,project,type],j)=>{
+if(ignored.has(j))return ''
+const n=j<2?0:j<6?1:2,label=['待决','失败','进行中'][n]
+return `<div class="item"><button class="go" data-id="${j}" title="${label} · ${type||project} · ${title}" aria-label="${label} ${title} ${project} ${type||''}">${i(['wait','fail','run'][n],['#f9ce75','#f48780','#72bcfa'][n])}<span>${title}</span><small>${project}</small></button>${n===1?`<button class="ignore" data-ignore="${j}" aria-label="忽略${title}">忽略</button>`:''}</div>`
+})
+panel.innerHTML=quiet?'<div class="empty">没有需要处理的事</div>':`
+<div class="group"><h3>需要你处理</h3>${rows.slice(0,6).join('')}</div>
+<div class="group"><h3>进行中</h3>${rows[6]}</div>
+<button class="warn" aria-expanded="${detail}">${i('warn','#cbb780')}2 个项目读不到<span class="push">${detail?'收起':'查看'}</span>${i(detail?'down':'right')}</button>
+${detail?['生产','xAgent'].map(t=>`<div class="reason"><strong>${t}</strong>找不到项目文件夹，可能移动过<button>重新选择文件夹</button></div>`).join('')+'<div style="height:6px"></div>':''}`
+}
+function closePanel(){show=false;draw();entry.focus()}
+entry.onclick=()=>{show=!show;draw()}
+panel.onclick=e=>{
+const b=e.target.closest('button')
+if(!b)return
+if(b.matches('.warn')){detail=!detail;draw();$('.warn').focus()}
+if(b.matches('.ignore')){ignored.add(+b.dataset.ignore);draw();($('.ignore')||$('.warn')).focus()}
+if(b.matches('.go')){
+const [title,project,type]=tasks[b.dataset.id]
+$('.project').innerHTML=i('folder','#84c7fc')+project.split(' · ')[0]+down
+$('section').innerHTML=`<aside><div class="tools">${i('folder')}${project}</div></aside><article><div class="tools">${i('layers')}${type||'工作'}</div><div class="paper"><h2>${title}</h2></div></article><aside class="chat"><div class="tools">会话</div></aside>`
+$('nav').innerHTML=`<div class="tab active">${i('home')}项目首页</div>`
+closePanel()
+}
+}
+document.onkeydown=e=>{if(show&&e.key==='Escape')closePanel()}
+document.addEventListener('click',e=>{if(show&&!e.composedPath().includes(panel)&&!entry.contains(e.target))closePanel()})
+draw()
+</script></html>

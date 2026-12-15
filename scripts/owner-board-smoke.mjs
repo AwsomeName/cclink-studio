@@ -132,7 +132,7 @@ try {
   await pending.waitFor({ state: 'detached' })
   await desk.getByText(/已确认「.*」的方案，开始执行。/).waitFor()
   assert.equal(await tree.locator('.own-tree-dot').count(), 0)
-  assert.equal(await page.locator('[data-employee-status]').count(), 0)
+  assert.equal(await page.locator('.status-bar-running-work .work-pending').count(), 0)
   const deadline = Date.now() + 30000
   while (!(await readFile(join(config, 'board-running'), 'utf8').catch(() => ''))) {
     if (Date.now() > deadline) throw Error('Bot 未开始执行')
@@ -233,7 +233,7 @@ try {
     .locator('.project-strip-item[aria-current="page"]')
     .filter({ hasText: '其他项目' })
     .waitFor()
-  const otherPending = page.getByRole('button', { name: '其他项目待决 · 1' })
+  const otherPending = page.getByRole('button', { name: /^后台工作 · 1 待决/ })
   const projectMark = page.getByTitle('项目有待决事务')
   assert.equal(await otherPending.count(), 0)
   assert.equal(await projectMark.count(), 0)

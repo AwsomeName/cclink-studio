@@ -413,7 +413,7 @@ try {
     '其他项目 Bot 的交办出现在了此看板',
   )
   assert(!(await affairCard.locator('[data-affair-home]').count()), '正常卡片重复显示归属')
-  await page.locator('[data-employee-status]').waitFor()
+  await page.locator('.status-bar-running-work .work-pending').waitFor()
   await shot('7b-board-cards')
   await board.getByLabel('看板更多操作').click()
   await board.getByRole('button', { name: '暂停名下全部交办' }).click()
@@ -436,10 +436,13 @@ try {
   // listed anywhere and needs no repair; it comes back with the project.
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
   // Only the Bot whose project is gone needs repair; affairs never do.
-  await page.locator('[data-employee-status]').getByText(/需修复：1/).click()
-  const repairs = page.getByRole('region', { name: '需修复归属' })
+  await page.getByRole('button', { name: /^后台工作/ }).click()
+  const repairs = page
+    .getByRole('region', { name: '后台工作' })
+    .getByRole('button', { name: /需修复归属/ })
   await repairs.waitFor()
-  assert(!(await repairs.locator('[data-home-lost]').count()), '交办不应出现在需修复里')
+  await repairs.click()
+  await page.getByRole('alert').filter({ hasText: '请恢复项目目录' }).waitFor()
   await page.keyboard.press('Escape')
   assert(
     !(await page.evaluate(async (id) => {

@@ -1,0 +1,139 @@
+import { isOwnerConversationId } from '@shared/owner/profile'
+import type { Affair } from '@shared/owner/affair'
+import type { ScheduledTaskSnapshot } from '@shared/scheduled-task/scheduled-task-types'
+import type { WebAffair } from '@shared/web-affairs/web-affair-types'
+import type { AgentConversationState } from '../../stores/agent-store'
+
+export type ProjectWork = {
+  path: string
+  tasks: ScheduledTaskSnapshot[]
+  affairs: Pick<WebAffair, 'id' | 'kind' | 'status' | 'title' | 'updatedAt'>[]
+  reason?: string
+}
+type Conversation = Pick<
+  AgentConversationState,
+  'id' | 'title' | 'lastRunId' | 'updatedAt' | 'runStatus' | 'loading' | 'archivedAt' | 'runtime'
+>
+type OwnerItem = {
+  affair: Affair
+  title: string
+  path: string
+  bot: string
+  current: boolean
+  notifyOutsideDesk: boolean
+}
+type Bot = { id: string; name: string; path: string; missing: boolean; updatedAt: number }
+type Target =
+  | { conversation: Conversation }
+  | { task: ScheduledTaskSnapshot }
+  | { web: ProjectWork['affairs'][number] }
+  | { owner: Affair }
+  | { repair: string }
+export const labels = { pending: '待决', failed: '失败', running: '进行中' }
+export type Group = keyof typeof labels
+export type WorkRow = {
+  key: string
+  group: Group
+  title: string
+  path: string
+  bot?: string
+  time: number
+  failure?: string
+  target: Target
+}
+export function rememberFailure(previous: string[], key: string) {
+  return [...previous.filter((id) => id !== key), key].slice(-200)
+}
+export function classifyWork(
+  input: {
+    conversations: Conversation[]
+    projects: ProjectWork[]
+    owners: OwnerItem[]
+    bots: Bot[]
+  },
+  ignored: readonly string[] = [],
+) {
+  const rows: WorkRow[] = []
+  for (const { affair, title, path, bot, current, notifyOutsideDesk } of input.owners) {
+    if (!current && notifyOutsideDesk)
+      rows.push({
+        key: 'owner:' + affair.id,
+        group: 'pending',
+        title,
+        path,
+        bot,
+        time: affair.updated,
+        target: { owner: affair },
+      })
+  }
+  for (const bot of input.bots) {
+    if (bot.missing)
+      rows.push({
+        key: 'bot:' + bot.id,
+        group: 'pending',
+        title: bot.name + ' 需修复归属',
+        path: bot.path,
+        bot: bot.name,
+        time: bot.updatedAt,
+        target: { repair: bot.id },
+      })
+  }
+  for (const c of input.conversations) {
+    if (c.archivedAt != null || isOwnerConversationId(c.id)) continue
+    const failed = c.runStatus === 'failed' || c.runStatus === 'interrupted'
+    if (!failed && !c.loading && !['starting', 'running', 'cancelling'].includes(c.runStatus ?? ''))
+      continue
+    const ref = c.runtime.workspaceRef
+    const key = 'conversation:' + c.id
+    rows.push({
+      key,
+      group: failed ? 'failed' : 'running',
+      title: c.title,
+      path: ref && ref.kind !== 'global' ? ref.path : '未归档',
+      time: c.updatedAt,
+      failure: failed ? JSON.stringify([key, c.lastRunId ?? c.updatedAt]) : undefined,
+      target: { conversation: c },
+    })
+  }
+  for (const { path, tasks, affairs } of input.projects) {
+    for (const task of tasks) {
+      const run = task.latestRun
+      if (!run) continue
+      const failed = run.status === 'failed' || run.status === 'interrupted'
+      if (!failed && run.status !== 'queued' && run.status !== 'running') continue
+      rows.push({
+        key: JSON.stringify(['task', path, task.definition.id]),
+        group: failed ? 'failed' : 'running',
+        title: task.definition.title,
+        path,
+        time: run.finishedAt ?? run.startedAt ?? run.createdAt,
+        failure: failed ? JSON.stringify(['run', run.workspaceId, run.id]) : undefined,
+        target: { task },
+      })
+    }
+    for (const web of affairs) {
+      const group =
+        web.status === 'needs-attention'
+          ? 'pending'
+          : web.status === 'failed'
+            ? 'failed'
+            : ['active', 'waiting-external', 'paused'].includes(web.status)
+              ? 'running'
+              : null
+      if (!group) continue
+      rows.push({
+        key: 'web:' + web.id,
+        group,
+        title: web.title,
+        path,
+        time: Date.parse(web.updatedAt),
+        failure: group === 'failed' ? JSON.stringify(['web', web.id, web.updatedAt]) : undefined,
+        target: { web },
+      })
+    }
+  }
+  const rank = { pending: 0, failed: 1, running: 2 }
+  return rows
+    .filter((row) => !row.failure || !ignored.includes(row.failure))
+    .sort((a, b) => rank[a.group] - rank[b.group] || b.time - a.time)
+}

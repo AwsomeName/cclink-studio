@@ -614,12 +614,12 @@ try {
     copy,
   )
   assert.equal(enabled.tasks.filter((task) => task.activation.enabled).length, 1)
-  await page.getByRole('button', { name: '进行中的工作', exact: true }).click()
-  const runningDialog = page.getByRole('dialog').filter({ hasText: '刷新工作状态' })
-  await runningDialog.getByRole('button').filter({ hasText: '每日简报' }).waitFor()
+  await page.getByRole('button', { name: /^后台工作/ }).click()
+  const runningDialog = page.getByRole('region', { name: '后台工作' })
+  await runningDialog.waitFor()
+  assert.equal(await runningDialog.getByText('每日简报').count(), 0)
   await page.screenshot({ path: join(root, 'running-work.png') })
-  await runningDialog.getByRole('button').filter({ hasText: '每日简报' }).click()
-
+  await page.keyboard.press('Escape')
   await page.getByRole('button', { name: '暂停', exact: true }).click()
   await page.getByRole('button', { name: '在此设备启用', exact: true }).waitFor()
   await app.close()
@@ -660,7 +660,7 @@ try {
       'import preserves two task IDs and defaults paused',
       'repeat import creates no duplicate',
       'explicit shared task enable and pause in real UI',
-      'running-work summary returns to the original task',
+      'background work excludes tasks that are only enabled',
       'renamed project keeps its name after restart',
       'ordinary company closes, reconnects through the fixed company project, and retains business records across type changes',
       'original diary, attachments, plans and local task bytes unchanged',

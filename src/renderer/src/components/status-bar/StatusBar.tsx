@@ -8,7 +8,6 @@ import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-
 import { useDiaryNavigation } from '../../features/workspace-open/personal-diary-navigation'
 import { showWorkspaceHome } from '../../features/workspace-open/workspace-home-navigation'
 import { RunningWork } from './RunningWork'
-import { EmployeeStatusItem } from '../../features/owner/owner-attention'
 import { ProjectSyncStatus, useProjectSyncPath } from '../../features/project-sync/ProjectSyncCard'
 import { useGitFetchSchedule } from '../../features/project-sync/git-remote-updates'
 import {
@@ -31,14 +30,11 @@ import {
   IconClipboard,
   IconLink,
   IconProjects,
+  IconGlobe,
   IconRefresh,
 } from '../common/Icons'
 import { Toast, useToastStore } from '../common/Toast'
-import {
-  workspaceRefKey,
-  workspaceRefLabel,
-  workspaceRefSourceLabel,
-} from '../../../../shared/workspace-ref'
+import { workspaceRefKey, workspaceRefLabel } from '../../../../shared/workspace-ref'
 import { APP_EDITION_LABEL } from '../../app-metadata'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
 import { UpdatePanel } from '../update/UpdatePanel'
@@ -150,8 +146,11 @@ export function StatusBar(): React.ReactElement {
     <>
       <div className="status-bar">
         <div className="status-bar-left">
-          <RunningWork />
-          <EmployeeStatusItem />
+          <RunningWork
+            contextProps={
+              activeWorkspaceRef.kind === 'local' ? statusContextProps('workspace') : undefined
+            }
+          />
           {switchingPath && (
             <span
               className="status-bar-item status-bar-workspace-switch"
@@ -168,17 +167,22 @@ export function StatusBar(): React.ReactElement {
           <span
             className="status-bar-item status-bar-workspace"
             title={workspaceKey ?? '未归档'}
-            {...statusContextProps('workspace')}
+            {...(activeWorkspaceRef.kind === 'local'
+              ? { style: { display: 'none' } }
+              : statusContextProps('workspace'))}
           >
+            {activeWorkspaceRef.kind === 'remote' && <IconGlobe size={12} />}
             <span className="status-bar-text">
-              {workspaceRefSourceLabel(activeWorkspaceRef)} ·{' '}
+              {activeWorkspaceRef.kind === 'remote' ? '远程 · ' : ''}
               {activeWorkspaceRef.kind === 'local' &&
               activeWorkspaceRef.path === personal?.workspacePath
                 ? '我的空间'
                 : activeWorkspaceRef.kind === 'local' &&
                     projectSettings?.workspacePath === activeWorkspaceRef.path
                   ? projectSettings.settings.name
-                  : workspaceRefLabel(activeWorkspaceRef)}
+                  : activeWorkspaceRef.kind === 'remote' && activeWorkspaceRef.endpointName
+                    ? activeWorkspaceRef.endpointName
+                    : workspaceRefLabel(activeWorkspaceRef)}
             </span>
           </span>
 

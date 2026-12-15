@@ -67,7 +67,7 @@ try {
   const desk = page.locator('[data-owner-desk="' + bot.id + '"]')
   const asks = desk.locator('[data-desk-asks="1"]')
   await asks.waitFor()
-  const total = page.locator('[data-employee-status]')
+  const total = page.locator('.status-bar-running-work .work-pending')
   await total.waitFor({ state: 'detached' })
   await desk.getByRole('button', { name: '覆写验收 · 设置' }).click()
   const settings = page.locator('[data-owner-settings="' + bot.id + '"]')

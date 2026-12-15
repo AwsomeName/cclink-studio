@@ -441,7 +441,7 @@ try {
   )
   assert.ok(archiveSnapshot.archivedAt && archiveSnapshot.messages.length)
   await page.getByRole('button', { name: '返回工作台' }).click()
-  await page.locator('[data-employee-status]').waitFor({ state: 'detached' })
+  await page.locator('.status-bar-running-work .work-pending').waitFor({ state: 'detached' })
   assert.equal(await page.getByRole('tab', { name: '资料测试 · 设置', exact: true }).count(), 0)
   assert.equal(await page.getByRole('tab', { name: '资料测试', exact: true }).count(), 0)
   const nav = page.locator('[data-project-nav-button]:not([aria-pressed=true])')

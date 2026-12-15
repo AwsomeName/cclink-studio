@@ -49,7 +49,7 @@ try {
       const st = getComputedStyle(el)
       return { size: st.fontSize, color: st.color, family: st.fontFamily }
     }
-    return { sync: pick('.status-bar .diary-sync'), workspace: pick('.status-bar-workspace') }
+    return { sync: pick('.status-bar .diary-sync'), workspace: pick('.status-bar-running-work') }
   })
   assert.deepEqual(look.sync, look.workspace, JSON.stringify(look))
   console.log('PASS today opens before the scheduled time')

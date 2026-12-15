@@ -108,7 +108,7 @@ try {
     .locator('[data-handoff-group="active"] [data-owner-row="' + a.id + '"]')
     .getByText('权限待批')
     .waitFor()
-  assert.equal(await page.locator('[data-employee-status]').count(), 0)
+  assert.equal(await page.locator('.status-bar-running-work .work-pending').count(), 0)
   if (process.env.OWNER_BOARD_SCREENS)
     await page.screenshot({ path: join(process.env.OWNER_BOARD_SCREENS, '08-permission.png') })
   await asks.getByRole('button', { name: '跳过 / 拒绝' }).click()

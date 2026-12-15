@@ -230,7 +230,10 @@ try {
   assert((await notice.count()) === 1, '交付回执重复')
   const deliveryCard = desk.locator('[data-desk-ask="' + delivery + '"]')
   await deliveryCard.getByRole('button', { name: '接受缺口并结束' }).waitFor()
-  assert(!(await page.locator('[data-employee-status]').count()), '本项目交付重复提醒')
+  assert(
+    !(await page.locator('.status-bar-running-work .work-pending').count()),
+    '本项目交付重复提醒',
+  )
   await notice.getByRole('button', { name: '打开报告' }).click()
   await page.locator('[data-owner-doc]').getByText('已核验', { exact: false }).first().waitFor()
   await deliveryCard.getByRole('button', { name: '接受缺口并结束' }).click()
@@ -288,7 +291,7 @@ try {
   assert(!(await blockedBot.getByRole('status').count()), 'Bot 列表重复提醒')
   await nav.click()
   assert(!(await botEntry.getByRole('status').count()), '导航重复提醒')
-  const total = page.getByRole('button', { name: '其他项目待决 · 1' })
+  const total = page.getByRole('button', { name: /^后台工作 · 1 待决/ })
   assert(!(await total.count()), '底栏重复本项目事务')
   step('待决卡打开交办页，停用 Bot 后导航和底栏保持安静')
   const path = join(s.home, '本地项目')
@@ -425,7 +428,7 @@ try {
   await page.getByRole('button', { name: '交办', exact: true }).click()
   const handoffs = page.locator('.own-exec-tree')
   assert(!(await handoffs.locator('[data-select-affair]').count()), '远程项目列出了本机交办')
-  await page.getByRole('button', { name: '其他项目待决 · 1' }).click()
+  await page.getByRole('button', { name: /^后台工作 · 1 待决/ }).click()
   const remoteChoice = page.locator('[data-attention-affair]').filter({ hasText: '等待确认' })
   await remoteChoice.click({ button: 'right' })
   const send = page.getByRole('menuitem', { name: '发送到当前会话（1 件交办）' })
