@@ -7,7 +7,8 @@ import type { AgentPanelViewModel } from '../../components/agent-panel/agent-pan
 import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import { useUIStore } from '../../stores/ui-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
-import { CodexHostAgentPanel, CodexHostSessionsList } from './CodexHostAgentPanel'
+import { CodexHostAgentPanel } from './CodexHostAgentPanel'
+import { CodexHostSessionsList } from './codexhost-session-list'
 import { useCodexHostSessionStore } from './codexhost-session-store'
 
 let model: AgentPanelViewModel
@@ -156,7 +157,7 @@ it('routes the selected AI, machine consent, follow-up, stop and session switchi
   }
 })
 
-it('returns to the chat when a session or a new session is picked from the list', async () => {
+it('lists sessions like a local project: status, archive, rename and opening one', async () => {
   vi.stubGlobal('React', React)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const ref: RemoteWorkspaceRef = {
@@ -167,16 +168,46 @@ it('returns to the chat when a session or a new session is picked from the list'
     path: '/list',
   }
   const key = workspaceRefKey(ref)!
-  const session = { id: 's-list', harness: 'codex', title: 'earlier', updatedAt: 1 }
+  const session = { id: 's-list', machineId: 'mac-list', harness: 'codex', title: 'earlier' }
+  const base = { machineId: 'mac-list', harness: 'codex', createdAt: 1, updatedAt: 1 }
+  const other = { ...base, id: 's-other', title: 'other' }
+  const archived = { ...base, id: 's-old', title: 'old', archivedAt: 5 }
   const ok = (value: unknown) => ({ success: true, value })
+  const updateSession = vi.fn(async (input: { sessionId: string; archived?: boolean }) =>
+    ok({
+      ...(input.sessionId === 's-old' ? archived : { ...base, ...session }),
+      archivedAt: input.archived ? 9 : undefined,
+    }),
+  )
   Object.defineProperty(window, 'cclinkStudio', {
     configurable: true,
     value: {
       codexHostWorkspace: {
         listSessions: vi.fn(async () =>
-          ok({ machineName: 'Mac', chatEnabled: true, link: 'online', sessions: [session] }),
+          ok({
+            machineName: 'Mac',
+            chatEnabled: true,
+            link: 'online',
+            sessions: [{ ...base, ...session }, other, archived],
+          }),
         ),
-        readSession: vi.fn(async () => ok({ session, turns: [], interactions: [] })),
+        readSession: vi.fn(async ({ sessionId }: { sessionId: string }) =>
+          ok({
+            session: { ...base, id: sessionId },
+            turns:
+              sessionId === 's-other'
+                ? [
+                    {
+                      id: 't',
+                      state: 'running',
+                      items: [{ kind: 'user', id: 'u', text: 'hi  there' }],
+                    },
+                  ]
+                : [],
+            interactions: [],
+          }),
+        ),
+        updateSession,
       },
     },
   })
@@ -187,18 +218,39 @@ it('returns to the chat when a session or a new session is picked from the list'
   const selected = () => useCodexHostSessionStore.getState().workspaces[key]?.selectedSessionId
   try {
     useWorkspaceStore.setState({ activeWorkspaceRef: ref })
-    await act(async () => root.render(<CodexHostSessionsList />))
+    await act(async () => root.render(<CodexHostSessionsList workspaceRef={ref} />))
     expect(selected()).toBe('s-list')
-    const [create, existing] = host.querySelectorAll('button')
-    for (const [button, expected] of [
-      [create, null],
-      [existing, 's-list'],
-    ] as const) {
-      useUIStore.setState({ agentContentMode: 'list' })
-      await act(async () => button!.click())
-      expect(selected()).toBe(expected)
-      expect(useUIStore.getState().agentContentMode).toBe('chat')
-    }
+    const row = (id: string) =>
+      host.querySelector<HTMLButtonElement>('[data-conversation-id="' + id + '"]')
+    expect(row('s-old')).toBeNull()
+    // The list reads the other session's state by itself, without opening it.
+    expect(row('s-other')!.textContent).toContain('运行中 · Codex · hi there')
+    expect(
+      row('s-other')!.parentElement!.querySelector<HTMLButtonElement>('[aria-label="归档会话"]')!
+        .disabled,
+    ).toBe(true)
+
+    useUIStore.setState({ agentContentMode: 'list' })
+    await act(async () => row('s-other')!.click())
+    expect(selected()).toBe('s-other')
+    expect(useUIStore.getState().agentContentMode).toBe('chat')
+
+    await act(async () => row('s-list')!.click())
+    await act(async () =>
+      row('s-list')!
+        .parentElement!.querySelector<HTMLButtonElement>('[aria-label="归档会话"]')!
+        .click(),
+    )
+    expect(updateSession).toHaveBeenCalledWith({ sessionId: 's-list', archived: true })
+    expect(row('s-list')).toBeNull()
+    expect(selected()).toBe('s-other')
+
+    await act(async () => root.render(<CodexHostSessionsList workspaceRef={ref} archivedOnly />))
+    useUIStore.setState({ agentContentMode: 'list' })
+    await act(async () => row('s-old')!.click())
+    expect(updateSession).toHaveBeenLastCalledWith({ sessionId: 's-old', archived: false })
+    expect(selected()).toBe('s-old')
+    expect(useUIStore.getState().agentContentMode).toBe('chat')
   } finally {
     await act(async () => root.unmount())
     useWorkspaceStore.setState(workspace, true)

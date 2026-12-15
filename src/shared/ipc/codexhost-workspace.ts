@@ -23,6 +23,12 @@ interface PreviewInput {
   path: string
   options?: import('../altium-preview').AltiumRenderOptions
 }
+export interface CodexHostSessionUpdate {
+  sessionId: string
+  title?: string
+  annotation?: string
+  archived?: boolean
+}
 export interface CodexHostWorkspaceApiContract {
   closeMedia(id: string): Promise<CodexHostWorkspaceResult<null>>
   directories(input: {
@@ -68,7 +74,17 @@ export interface CodexHostWorkspaceApiContract {
     text: string
     images?: TransientImageAttachment[]
   }): Promise<CodexHostWorkspaceResult<null>>
-  readSession(input: { sessionId: string }): Promise<CodexHostWorkspaceResult<CodexHostSessionView>>
+  /** `recent` skips older history: enough for a list row's status and preview. */
+  readSession(input: {
+    sessionId: string
+    recent?: boolean
+  }): Promise<CodexHostWorkspaceResult<CodexHostSessionView>>
+  /** Title, note and archive mark in Studio's own index; never changes the remote Thread. */
+  updateSession(
+    input: CodexHostSessionUpdate,
+  ): Promise<CodexHostWorkspaceResult<CodexHostSessionSummary>>
+  /** Hides the session in Studio; the remote Thread stays. */
+  removeSession(input: { sessionId: string }): Promise<CodexHostWorkspaceResult<null>>
   forgetRemoved(input: { sessionId: string }): Promise<CodexHostWorkspaceResult<null>>
   interrupt(input: { sessionId: string }): Promise<CodexHostWorkspaceResult<null>>
   respond(input: {
@@ -142,9 +158,16 @@ export const codexHostWorkspaceIpc = {
     CodexHostWorkspaceResult<null>
   >('codexhost-workspace:send-message'),
   readSession: defineIpcCall<
-    [{ sessionId: string }],
+    [{ sessionId: string; recent?: boolean }],
     CodexHostWorkspaceResult<CodexHostSessionView>
   >('codexhost-workspace:read-session'),
+  updateSession: defineIpcCall<
+    [CodexHostSessionUpdate],
+    CodexHostWorkspaceResult<CodexHostSessionSummary>
+  >('codexhost-workspace:update-session'),
+  removeSession: defineIpcCall<[{ sessionId: string }], CodexHostWorkspaceResult<null>>(
+    'codexhost-workspace:remove-session',
+  ),
   forgetRemoved: defineIpcCall<[{ sessionId: string }], CodexHostWorkspaceResult<null>>(
     'codexhost-workspace:forget-removed',
   ),

@@ -22,7 +22,6 @@ import type { AgentMessage } from '../../types'
 import { CodexHostConnectionDialog } from '../../components/settings/compute-slots/CodexHostConnectionDialog'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useUIStore } from '../../stores/ui-store'
-import { useWorkspaceStore } from '../../stores/workspace-store'
 import { AGENT_FOCUS_COMPOSER_EVENT, composerFocusMatches } from '../markdown/markdown-navigation'
 import { startCodexHostSessionSync, useCodexHostSessionStore } from './codexhost-session-store'
 
@@ -70,7 +69,7 @@ const itemStatus = (status: string): string => ITEM_STATUS_TEXT[status] ?? statu
 
 const ACTIVE_STATES = new Set(['running', 'waiting-question', 'waiting-approval', 'stopping'])
 
-function useWorkspaceEntry(workspaceRef: RemoteWorkspaceRef) {
+export function useWorkspaceEntry(workspaceRef: RemoteWorkspaceRef) {
   const key = workspaceRefKey(workspaceRef)!
   const entry = useCodexHostSessionStore((state) => state.workspaces[key])
   const link = useCodexHostSessionStore((state) => state.links[workspaceRef.endpointId])
@@ -103,6 +102,14 @@ function CodexHostController({
   const viewError = useCodexHostSessionStore((state) =>
     sessionId ? state.viewErrors[sessionId] : undefined,
   )
+  const chatVisible = useUIStore((state) => state.agentContentMode !== 'list')
+  const activity = useCodexHostSessionStore((state) =>
+    sessionId ? state.activities[sessionId] : undefined,
+  )
+  useEffect(() => {
+    if (sessionId && activity && chatVisible)
+      useCodexHostSessionStore.getState().markSeen(sessionId)
+  }, [sessionId, activity, chatVisible])
   const [harness, setHarness] = useState<CodexHostSessionHarness>('codex')
   const [probeRevision, setProbeRevision] = useState(0)
   const [external, setExternal] = useState<CodexHostHarnessOption[] | null>(null)
@@ -408,7 +415,9 @@ function CodexHostController({
         value: sessionId ?? '',
         options: [
           { value: '', label: '＋ 新会话' },
-          ...(entry?.data?.sessions ?? []).map((item) => ({ value: item.id, label: item.title })),
+          ...(entry?.data?.sessions ?? [])
+            .filter((item) => !item.archivedAt || item.id === sessionId)
+            .map((item) => ({ value: item.id, label: item.title })),
         ],
         onChange: select,
       },
@@ -760,55 +769,6 @@ function ChatConsentDialog({
           </button>
         </div>
       </div>
-    </div>
-  )
-}
-
-/** Session list of a CodexHost workspace: only sessions Studio created (ADR 0045 §3). */
-export function CodexHostSessionsList(): React.ReactElement {
-  const workspaceRef = useWorkspaceStore((state) => state.activeWorkspaceRef)
-  if (workspaceRef.kind !== 'remote' || workspaceRef.transport !== 'codexhost') {
-    return <div className="cclink-panel-state">当前不是 CodexHost 工作空间</div>
-  }
-  return <CodexHostSessionsListFor workspaceRef={workspaceRef} />
-}
-
-function CodexHostSessionsListFor({
-  workspaceRef,
-}: {
-  workspaceRef: RemoteWorkspaceRef
-}): React.ReactElement {
-  const { entry } = useWorkspaceEntry(workspaceRef)
-  const sessions = entry?.data?.sessions ?? []
-  const select = (id: string | null) => {
-    useCodexHostSessionStore.getState().select(workspaceRef, id)
-    useUIStore.getState().showAgentChat()
-  }
-  return (
-    <div className="chs-session-list">
-      <button type="button" onClick={() => select(null)}>
-        ＋ 新会话
-      </button>
-      {sessions.length === 0 && (
-        <div className="cclink-panel-state">还没有在 Studio 里建的 CodexHost 会话</div>
-      )}
-      {sessions.map((session) => (
-        <button
-          type="button"
-          key={session.id}
-          className={entry?.selectedSessionId === session.id ? 'active' : undefined}
-          onClick={() => select(session.id)}
-        >
-          <strong>{session.title}</strong>
-          <small>
-            {session.harnessName ??
-              (Object.hasOwn(CODEXHOST_HARNESS_LABEL, session.harness)
-                ? CODEXHOST_HARNESS_LABEL[session.harness]
-                : session.harness)}{' '}
-            · {new Date(session.updatedAt).toLocaleString()}
-          </small>
-        </button>
-      ))}
     </div>
   )
 }

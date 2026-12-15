@@ -9,7 +9,8 @@ import {
   type WorkspaceConversationGroups,
 } from '../../features/agent-conversations/local-session-sidebar'
 import { RemoteSessionsSidebar } from '../../features/cclink-remote/RemoteSessionsSidebar'
-import { CodexHostSessionsList } from '../../features/codexhost-workspace/CodexHostAgentPanel'
+import { CodexHostSessionsList } from '../../features/codexhost-workspace/codexhost-session-list'
+import { useCodexHostSessionStore } from '../../features/codexhost-workspace/codexhost-session-store'
 import type { SessionActivityFilter } from '../../stores/ui-store'
 import { AgentPanel } from './AgentPanel'
 import { OtherSessionCounts } from '../../features/agent-conversations/other-session-updates'
@@ -32,7 +33,9 @@ export function AgentWorkspace({
   const workspace = useWorkspaceStore((state) => state.activeWorkspaceRef)
   const workspaceKey = workspaceRefKey(workspace) ?? 'global'
   const listVisible = useUIStore((state) => state.agentContentMode === 'list')
-  const filter = useUIStore((state) => state.sessionActivityFilter)
+  const codexHost = workspace.kind === 'remote' && workspace.transport === 'codexhost'
+  const activityFilter = useUIStore((state) => state.sessionActivityFilter)
+  const filter = codexHost ? null : activityFilter
   const archived = useUIStore((state) => state.agentArchivedOnly)
   const scrollRef = useRef<HTMLDivElement>(null)
   const conversations = useAgentStore((state) => state.conversations)
@@ -40,6 +43,12 @@ export function AgentWorkspace({
   const activeId = useAgentStore((state) => state.activeConversationId)
   const pending = useAgentStore((state) => state.pendingConfirmations)
   const groups = projectConversationGroups(order, conversations, workspace)
+  const codexHostArchived = useCodexHostSessionStore((state) =>
+    codexHost
+      ? (state.workspaces[workspaceKey]?.data?.sessions.filter((item) => item.archivedAt).length ??
+        0)
+      : 0,
+  )
   const byStatus = conversationsByActivity(groups.current, activeId, pending)
   const active = conversations[activeId]
   useEffect(() => {
@@ -88,7 +97,7 @@ export function AgentWorkspace({
           >
             <div className="agent-navigation-list-heading">
               <span>项目会话列表</span>
-              {workspace.kind !== 'remote' &&
+              {(workspace.kind !== 'remote' || codexHost) &&
                 (filter ? (
                   <>
                     <span>
@@ -108,7 +117,7 @@ export function AgentWorkspace({
                       aria-pressed={archived}
                       onClick={() => showFilter(null, true)}
                     >
-                      已归档 <span>{groups.closed.length}</span>
+                      已归档 <span>{codexHost ? codexHostArchived : groups.closed.length}</span>
                     </button>
                   </div>
                 ))}
@@ -156,7 +165,7 @@ function AgentSessionList({
   const tabs = useTabStore((state) => state.tabs)
   const agent = useAgentStore.getState()
   if (workspace.kind === 'remote' && workspace.transport === 'codexhost')
-    return <CodexHostSessionsList />
+    return <CodexHostSessionsList workspaceRef={workspace} archivedOnly={archivedOnly} />
   if (workspace.kind === 'remote')
     return (
       <RemoteSessionsSidebar

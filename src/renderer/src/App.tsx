@@ -496,15 +496,13 @@ function MainLayout(): React.ReactElement {
                 <Sidebar />
               </section>
             )}
-            {activeWorkspaceRef.kind !== 'remote' && (
-              <ProjectSessionsDock
-                key={workspaceRefKey(activeWorkspaceRef)}
-                workspace={activeWorkspaceRef}
-                hasPanel={!showNavigation}
-                defaultExpanded={diaryWorkspaceType !== 'diary' || !showNavigation}
-                revealChatLayout={revealChatLayout}
-              />
-            )}
+            <ProjectSessionsDock
+              key={workspaceRefKey(activeWorkspaceRef)}
+              workspace={activeWorkspaceRef}
+              hasPanel={!showNavigation}
+              defaultExpanded={diaryWorkspaceType !== 'diary' || !showNavigation}
+              revealChatLayout={revealChatLayout}
+            />
             {activeWorkspaceRef.kind === 'local' && (
               <footer className="project-sidebar-footer">
                 <button

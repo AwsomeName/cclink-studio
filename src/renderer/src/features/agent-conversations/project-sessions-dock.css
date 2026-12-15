@@ -211,3 +211,7 @@
     gap: 1px;
   }
 }
+
+.dock-remote {
+  overflow: auto;
+}

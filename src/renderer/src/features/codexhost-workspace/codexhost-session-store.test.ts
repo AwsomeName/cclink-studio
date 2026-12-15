@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CodexHostSessionView } from '@shared/codexhost-session'
 import type { RemoteWorkspaceRef } from '@shared/workspace-ref'
-import { useCodexHostSessionStore } from './codexhost-session-store'
+import { codexHostActivityBadge, useCodexHostSessionStore } from './codexhost-session-store'
 
 const ref: RemoteWorkspaceRef = {
   kind: 'remote',
@@ -121,6 +121,33 @@ describe('CodexHost session store', () => {
       }
     },
   )
+
+  it('reports a turn that finishes after the user looked at it and moved on', async () => {
+    let state: 'running' | 'completed' = 'completed'
+    let id = 'old'
+    const readSession = vi.fn(async () => ({
+      success: true,
+      value: { ...view(0), turns: [{ id, state, items: [] }] },
+    }))
+    vi.stubGlobal('window', { cclinkStudio: { codexHostWorkspace: { readSession } } })
+    const badge = () => {
+      const { activities, seenTurns } = useCodexHostSessionStore.getState()
+      return codexHostActivityBadge(activities.th1, seenTurns.th1, 'online')
+    }
+    const { refreshActivity, markSeen } = useCodexHostSessionStore.getState()
+    await refreshActivity('th1')
+    expect(badge()).toBeNull() // ended before Studio first looked
+    id = 'next'
+    state = 'running'
+    await refreshActivity('th1')
+    markSeen('th1')
+    expect(badge()).toBe('运行中')
+    state = 'completed'
+    await refreshActivity('th1')
+    expect(badge()).toBe('新完成')
+    markSeen('th1')
+    expect(badge()).toBeNull()
+  })
 
   it('keeps the link state from notifications over an older session list', async () => {
     const listSessions = vi.fn(async () => ({

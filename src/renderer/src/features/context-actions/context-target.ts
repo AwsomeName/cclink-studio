@@ -67,6 +67,11 @@ export type ContextTarget =
       workspaceId: string
     }
   | {
+      kind: 'codexhost-thread'
+      workspaceKey: string
+      sessionId: string
+    }
+  | {
       kind: 'message'
       workspaceKey: string | null
       conversationId: string
@@ -192,6 +197,7 @@ export const CONTEXT_TARGET_KINDS = [
   'layout',
   'thread',
   'remote-thread',
+  'codexhost-thread',
   'message',
   'editor',
   'terminal',

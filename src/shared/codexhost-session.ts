@@ -51,6 +51,9 @@ export interface CodexHostSessionSummary {
   harness: CodexHostSessionHarness
   createdAt: number
   updatedAt: number
+  /** Studio-only note and archive mark; the Thread on that computer is untouched. */
+  annotation?: string
+  archivedAt?: number
 }
 
 export interface CodexHostWorkspaceSessions {

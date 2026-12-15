@@ -17,6 +17,7 @@ import { conversationWorkspaceKey } from './conversation-workspace-state'
 import { recordConversationNavigation } from '../diagnostics/conversation-context-diagnostics'
 import { writeConversationDragData } from './conversation-workbench'
 import { useContextMenuStore } from '../context-actions/context-menu-store'
+import type { ContextTarget } from '../context-actions/context-target'
 import {
   buildKeyboardContextMenuInput,
   isContextMenuKeyboardEvent,
@@ -304,23 +305,34 @@ function ConversationGroup({
   )
 }
 
-export function conversationRowActions(conversation: AgentConversationState) {
-  const target = {
-    kind: 'thread' as const,
-    workspaceKey: conversationWorkspaceKey(conversation),
-    conversationId: conversation.id,
-    activeRunId: conversation.activeRunId,
-  }
+export type SessionRowActions = ReturnType<typeof sessionRowActions>
+
+export function conversationRowActions(conversation: AgentConversationState): SessionRowActions {
+  return sessionRowActions(
+    {
+      kind: 'thread',
+      workspaceKey: conversationWorkspaceKey(conversation),
+      conversationId: conversation.id,
+      activeRunId: conversation.activeRunId,
+    },
+    conversation.archivedAt
+      ? undefined
+      : (event) => writeConversationDragData(event.dataTransfer, conversation.id),
+  )
+}
+
+/** Right click, keyboard menu key and the「⋯」button all open the same context menu. */
+export function sessionRowActions(
+  target: ContextTarget,
+  onDragStart?: (event: React.DragEvent<HTMLButtonElement>) => void,
+) {
   const menu = useContextMenuStore.getState().show
   const showMore = (button: HTMLButtonElement) =>
     menu(buildKeyboardContextMenuInput(target, button))
   return {
     showMore,
     rowProps: {
-      onDragStart: conversation.archivedAt
-        ? undefined
-        : (event: React.DragEvent<HTMLButtonElement>) =>
-            writeConversationDragData(event.dataTransfer, conversation.id),
+      onDragStart,
       onContextMenu(event: React.MouseEvent<HTMLButtonElement>) {
         event.preventDefault()
         event.stopPropagation()
@@ -360,61 +372,25 @@ function ConversationRow({
   const activity = getConversationActivity(conversation)
   const preview = getConversationPreview(conversation)
   const { rowProps } = conversationRowActions(conversation)
-  const [editing, setEditing] = useState(false)
-  const [confirm, setConfirm] = useState(false)
-  const [pending, setPending] = useState(false)
   const requests = useAgentStore((state) => state.pendingConfirmations)
   const badge = conversationActivityBadge(conversation, requests)
-  const busy = badge === '运行中' || badge === '待确认'
-  const invoke = async (action?: () => void) => {
-    if (!action || busy || pending) return
-    setPending(true)
-    try {
-      await action()
-      if (action === onDelete) useToastStore.getState().show('会话已删除', 'success')
-      setConfirm(false)
-    } catch (error) {
-      setConfirm(false)
-      useToastStore
-        .getState()
-        .show(
-          (action === onDelete ? '删除会话失败：' : '会话操作失败：') +
-            (error instanceof Error ? error.message : String(error)),
-          'error',
-        )
-    } finally {
-      setPending(false)
-    }
-  }
-  if (editing)
-    return (
-      <ConversationTitleEditor
-        title={conversation.title}
-        annotation={conversation.annotation}
-        onCancel={() => setEditing(false)}
-        onSave={(name, note) => {
-          onRename?.(conversation.id, name, note)
-          setEditing(false)
-        }}
-      />
-    )
-  if (confirm)
-    return (
-      <div className="conversation-inline-form" role="group" aria-label="删除确认">
-        <strong>删除「{conversation.title}」？</strong>
-        <p>消息和标注将永久删除，工作区文件不受影响。</p>
-        <div>
-          <button disabled={pending} onClick={() => setConfirm(false)}>
-            取消
-          </button>
-          <button disabled={pending || busy} onClick={() => void invoke(onDelete)}>
-            确认删除
-          </button>
-        </div>
-      </div>
-    )
   return (
-    <div className="conversation-managed-row">
+    <ManagedSessionRow
+      title={conversation.title}
+      annotation={conversation.annotation}
+      busy={badge === '运行中' || badge === '待确认'}
+      removal={{
+        label: '删除会话',
+        question: `删除「${conversation.title}」？`,
+        consequence: '消息和标注将永久删除，工作区文件不受影响。',
+        confirm: '确认删除',
+        done: '会话已删除',
+      }}
+      onRename={onRename && ((name, note) => onRename(conversation.id, name, note))}
+      onArchive={onArchive}
+      onRestore={onRestore}
+      onDelete={onDelete}
+    >
       <SessionSidebarRow
         title={conversation.title}
         conversationId={conversation.id}
@@ -439,6 +415,94 @@ function ConversationRow({
         }`}
         onOpen={onOpen}
       />
+    </ManagedSessionRow>
+  )
+}
+
+/** One list row with its edit, archive and delete tools; shared with CodexHost sessions. */
+export function ManagedSessionRow({
+  title,
+  annotation,
+  busy,
+  removal,
+  onRename,
+  onArchive,
+  onRestore,
+  onDelete,
+  children,
+}: {
+  title: string
+  annotation?: string
+  busy: boolean
+  removal: { label: string; question: string; consequence: string; confirm: string; done: string }
+  onRename?: (title: string, note: string) => unknown
+  onArchive?: () => unknown
+  onRestore?: () => unknown
+  onDelete?: () => unknown
+  children: React.ReactNode
+}): React.ReactElement {
+  const [editing, setEditing] = useState(false)
+  const [confirm, setConfirm] = useState(false)
+  const [pending, setPending] = useState(false)
+  const invoke = async (action?: () => unknown) => {
+    if (!action || pending || busy) return
+    setPending(true)
+    try {
+      await action()
+      if (action === onDelete) useToastStore.getState().show(removal.done, 'success')
+      setConfirm(false)
+    } catch (error) {
+      setConfirm(false)
+      useToastStore
+        .getState()
+        .show(
+          (action === onDelete ? removal.label + '失败：' : '会话操作失败：') +
+            (error instanceof Error ? error.message : String(error)),
+          'error',
+        )
+    } finally {
+      setPending(false)
+    }
+  }
+  const rename = async (name: string, note: string) => {
+    try {
+      await onRename?.(name, note)
+    } catch (error) {
+      useToastStore
+        .getState()
+        .show('会话操作失败：' + (error instanceof Error ? error.message : String(error)), 'error')
+    }
+  }
+  if (editing)
+    return (
+      <ConversationTitleEditor
+        title={title}
+        annotation={annotation}
+        onCancel={() => setEditing(false)}
+        onSave={(name, note) => {
+          setEditing(false)
+          void rename(name, note)
+        }}
+      />
+    )
+  if (confirm)
+    return (
+      <div className="conversation-inline-form" role="group" aria-label={removal.label + '确认'}>
+        <strong>{removal.question}</strong>
+        <p>{removal.consequence}</p>
+        <div>
+          <button disabled={pending} onClick={() => setConfirm(false)}>
+            取消
+          </button>
+          <button disabled={pending || busy} onClick={() => void invoke(onDelete)}>
+            {removal.confirm}
+          </button>
+        </div>
+      </div>
+    )
+  return (
+    <div className="conversation-managed-row">
+      {children}
       <div className="conversation-row-tools">
         {[
           {
@@ -454,7 +518,7 @@ function ConversationRow({
             disabled: busy || pending,
           },
           {
-            label: '删除会话',
+            label: removal.label,
             path: 'M2 5h14 M7 5V3h4v2 M4 5l1 11h8l1-11 M7 8v5 M11 8v5',
             click: () => setConfirm(true),
             disabled: busy || pending || !onDelete,

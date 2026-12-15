@@ -398,6 +398,30 @@ export class CodexHostSessionService {
     return [...turns.values()]
   }
 
+  /** Studio-side bookkeeping only: the Thread keeps its own title and stays on that computer. */
+  updateSession(input: {
+    sessionId: string
+    title?: string
+    annotation?: string
+    archived?: boolean
+  }): CodexHostSessionSummary {
+    const session = this.session(input.sessionId)
+    this.options.store.annotate(session.id, {
+      ...(input.title ? { title: input.title } : {}),
+      ...(input.annotation !== undefined ? { annotation: input.annotation || undefined } : {}),
+      ...(input.archived !== undefined
+        ? { archivedAt: input.archived ? this.now() : undefined }
+        : {}),
+    })
+    return this.session(session.id)
+  }
+
+  /** Hides the session in Studio for good; the Thread itself is never deleted (§6). */
+  removeSession(sessionId: string): void {
+    this.options.store.annotate(this.session(sessionId).id, { hidden: true })
+    this.runtimes.delete(sessionId)
+  }
+
   async forgetRemoved(sessionId: string): Promise<void> {
     const view = await this.readSession(sessionId, false)
     if (!view.removed) throw new CodexHostSessionError('STALE', '远端会话仍然存在')

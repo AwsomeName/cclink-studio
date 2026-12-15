@@ -16929,31 +16929,6 @@ h6.file-preview-office-heading {
   padding-left: 18px;
   color: var(--text-secondary);
 }
-.chs-session-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 6px;
-}
-.chs-session-list button {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  padding: 6px 8px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  color: var(--text-primary);
-  background: transparent;
-  text-align: left;
-}
-.chs-session-list button.active,
-.chs-session-list button:hover {
-  background: var(--bg-hover);
-}
-.chs-session-list small {
-  color: var(--text-secondary);
-  font-size: 11px;
-}
 .chs-panel select {
   min-width: 0;
   max-width: 12em;

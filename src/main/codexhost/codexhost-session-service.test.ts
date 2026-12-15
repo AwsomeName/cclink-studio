@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, statSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -103,6 +103,38 @@ describe('CodexHostSessionService', () => {
   afterEach(() => {
     service.dispose()
     rmSync(directory, { recursive: true, force: true })
+  })
+
+  it('renames, annotates, archives and removes a session only in Studio', async () => {
+    service.setChatEnabled(MACHINE, true)
+    const session = await service.createSession({ ref, harness: 'codex', text: 'hi' })
+    client.chat.mockClear()
+    client.call.mockClear()
+    service.updateSession({ sessionId: session.id, title: 'Plan', annotation: 'mine' })
+    service.updateSession({ sessionId: session.id, archived: true })
+    // Survives a restart, and an older Studio can still parse the strict index.
+    const reopened = new CodexHostSessionStore(directory).get(session.id)
+    expect(reopened).toMatchObject({ title: 'Plan', annotation: 'mine' })
+    expect(reopened?.archivedAt).toBeGreaterThan(0)
+    const index = readFileSync(join(directory, 'codexhost', 'sessions.json'), 'utf8')
+    expect(index).not.toMatch(/annotation|archivedAt|Plan/)
+    expect(statSync(join(directory, 'codexhost', 'session-notes.json')).mode & 0o777).toBe(0o600)
+    store.touch(session.id)
+    service.updateSession({ sessionId: session.id, archived: false, annotation: '' })
+    expect(store.get(session.id)?.archivedAt).toBeUndefined()
+    expect(store.get(session.id)?.annotation).toBeUndefined()
+
+    service.removeSession(session.id)
+    expect(service.listWorkspace(ref).sessions).toEqual([])
+    expect(new CodexHostSessionStore(directory).list(MACHINE, ref.path)).toEqual([])
+    // Notes do not depend on the index: they survive for Threads it does not hold.
+    store.annotate('elsewhere', { annotation: 'kept' })
+    store.forget(session.id)
+    const notes = readFileSync(join(directory, 'codexhost', 'session-notes.json'), 'utf8')
+    expect(notes).toContain('kept')
+    expect(notes).not.toContain(session.id)
+    expect(client.chat).not.toHaveBeenCalled()
+    expect(client.call).not.toHaveBeenCalled()
   })
 
   it('refuses to start an AI until chat is enabled for the machine', async () => {

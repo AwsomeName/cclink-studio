@@ -29,6 +29,10 @@ import {
   createRemoteThreadContextCommands,
   remoteThreadMenuContributions,
 } from './domains/remote-thread-context-actions'
+import {
+  codexHostThreadMenuContributions,
+  createCodexHostThreadContextCommands,
+} from './domains/codexhost-thread-context-actions'
 import { createShellContextCommands, shellMenuContributions } from './domains/shell-context-actions'
 import {
   createEditorContextCommands,
@@ -77,6 +81,7 @@ export const contextActionCommands = [
   ...createSelectionContextCommands(),
   ...createThreadContextCommands(),
   ...createRemoteThreadContextCommands(),
+  ...createCodexHostThreadContextCommands(),
   ...createShellContextCommands(),
   ...createEditorContextCommands(),
   ...createTerminalContextCommands(),
@@ -100,6 +105,7 @@ export const contextActionContributions = [
   ...selectionMenuContributions,
   ...threadMenuContributions,
   ...remoteThreadMenuContributions,
+  ...codexHostThreadMenuContributions,
   ...shellMenuContributions,
   ...editorMenuContributions,
   ...terminalMenuContributions,

@@ -122,11 +122,39 @@ export function registerCodexHostSessionIpc(
   registerTrustedIpcContract(
     bindIpcParser(
       codexHostWorkspaceIpc.readSession,
+      one(z.object({ sessionId: sessionIdSchema, recent: z.boolean().optional() }).strict()),
+      invalid,
+    ),
+    guard,
+    (_event, input) =>
+      result((service) => service.readSession(input.sessionId, input.recent !== true)),
+  )
+  registerTrustedIpcContract(
+    bindIpcParser(
+      codexHostWorkspaceIpc.updateSession,
+      one(
+        z
+          .object({
+            sessionId: sessionIdSchema,
+            title: z.string().trim().min(1).max(200).optional(),
+            annotation: z.string().trim().max(200).optional(),
+            archived: z.boolean().optional(),
+          })
+          .strict(),
+      ),
+      invalid,
+    ),
+    guard,
+    (_event, input) => result((service) => service.updateSession(input)),
+  )
+  registerTrustedIpcContract(
+    bindIpcParser(
+      codexHostWorkspaceIpc.removeSession,
       one(z.object({ sessionId: sessionIdSchema }).strict()),
       invalid,
     ),
     guard,
-    (_event, input) => result((service) => service.readSession(input.sessionId)),
+    (_event, input) => result((service) => (service.removeSession(input.sessionId), null)),
   )
   registerTrustedIpcContract(
     bindIpcParser(

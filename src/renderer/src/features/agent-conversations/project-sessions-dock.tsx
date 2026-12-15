@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
+import { workspaceRefKey, type RemoteWorkspaceRef, type WorkspaceRef } from '@shared/workspace-ref'
 import { useAgentStore, useCommandStore, useUIStore } from '../../stores'
 import type { AgentConversationState } from '../../stores/agent-store'
 import { MIN_LEFT_SESSIONS_HEIGHT, UI_DEFAULTS } from '../../stores/ui-store'
@@ -13,6 +13,7 @@ import { useToastStore } from '../../components/common/Toast'
 import {
   conversationActivityBadge,
   conversationRowActions,
+  type SessionRowActions,
   matchesConversationSearch,
   openProjectConversation,
   projectConversationGroups,
@@ -20,6 +21,8 @@ import {
 } from './local-session-sidebar'
 import { formatRelativeSessionTime } from './session-sidebar-primitives'
 import { CodexRecoveryDialog } from './codex-recovery-dialog'
+import { RemoteSessionsSidebar } from '../cclink-remote/RemoteSessionsSidebar'
+import { useCodexHostSessionRows } from '../codexhost-workspace/codexhost-session-list'
 import './project-sessions-dock.css'
 
 type Badge = ReturnType<typeof conversationActivityBadge>
@@ -43,39 +46,47 @@ export function sortedSessionRows(
     )
 }
 
-function CompactSessionRow({
-  conversation,
-  badge,
-  active,
-  onOpen,
-}: SessionRow & {
+/** One dock row, whichever store the session lives in. */
+export interface DockSession {
+  id: string
+  title: string
+  badge: Badge
+  updatedAt: number
   active: boolean
-  onOpen: () => void
+  matches: (query: string) => boolean
+  open: () => void
+  actions: SessionRowActions
+}
+
+function CompactSessionRow({
+  session: { id, title, badge, updatedAt, active, open, actions },
+}: {
+  session: DockSession
 }): React.ReactElement {
-  const { rowProps, showMore } = conversationRowActions(conversation)
+  const { rowProps, showMore } = actions
   return (
     <div className={'dock-session-row' + (active ? ' active' : '')}>
       <button
         type="button"
         className="dock-session-open"
-        data-conversation-id={conversation.id}
+        data-conversation-id={id}
         aria-current={active || undefined}
-        title={[conversation.title, badge].filter(Boolean).join(' · ')}
+        title={[title, badge].filter(Boolean).join(' · ')}
         draggable={Boolean(rowProps.onDragStart)}
         {...rowProps}
-        onClick={onOpen}
+        onClick={open}
       >
         <i aria-hidden="true" className={'dock-dot ' + (badge ? statusClass[badge] : '')} />
-        <span className="dock-session-title">{conversation.title}</span>
+        <span className="dock-session-title">{title}</span>
         <span className={'dock-session-meta ' + (badge ? statusClass[badge] : '')}>
-          {badge ?? formatRelativeSessionTime(conversation.updatedAt)}
+          {badge ?? formatRelativeSessionTime(updatedAt)}
         </span>
       </button>
       <button
         type="button"
         className="dock-more"
         title="更多会话操作"
-        aria-label={conversation.title + '的更多操作'}
+        aria-label={title + '的更多操作'}
         onClick={(event) => showMore(event.currentTarget)}
       >
         ⋯
@@ -90,7 +101,7 @@ export function ProjectSessionsDock({
   defaultExpanded,
   revealChatLayout,
 }: {
-  workspace: Exclude<WorkspaceRef, { kind: 'remote' }>
+  workspace: WorkspaceRef
   hasPanel?: boolean
   defaultExpanded: boolean
   revealChatLayout: () => void
@@ -114,31 +125,6 @@ export function ProjectSessionsDock({
   const [previewHeight, setPreviewHeight] = useState<number | null>(null)
   const section = useRef<HTMLElement>(null)
   const drag = useRef<{ y: number; height: number; max: number } | null>(null)
-  const [filter, setFilter] = useState<'全部' | '待关注' | '已归档'>('全部')
-  const [search, setSearch] = useState(false)
-  const [query, setQuery] = useState('')
-  const [recovering, setRecovering] = useState(false)
-  const conversations = useAgentStore((s) => s.conversations)
-  const order = useAgentStore((s) => s.conversationOrder)
-  const activeId = useAgentStore((s) => s.activeConversationId)
-  const pending = useAgentStore((s) => s.pendingConfirmations)
-  const groups = useMemo(
-    () => projectConversationGroups(order, conversations, workspace),
-    [order, conversations, workspace],
-  )
-  const current = useMemo(() => sortedSessionRows(groups.current, pending), [groups, pending])
-  const counts = { 待确认: 0, 运行中: 0, 新完成: 0 }
-  for (const { badge } of current) if (badge) counts[badge]++
-  const attention = counts.待确认 + counts.运行中 + counts.新完成
-  const rows = useMemo(() => {
-    if (!expanded) return []
-    const source = filter === '已归档' ? sortedSessionRows(groups.closed, pending) : current
-    return source.filter(
-      (row) =>
-        (filter !== '待关注' || row.badge) && matchesConversationSearch(row.conversation, query),
-    )
-  }, [expanded, filter, groups, pending, current, query])
-
   const newConversation = async () => {
     revealChatLayout()
     const result = await useCommandStore.getState().executeCommand('agent.newConversation', {
@@ -147,11 +133,25 @@ export function ProjectSessionsDock({
     })
     if (!result.ok) useToastStore.getState().show(result.message ?? '新建项目会话失败', 'error')
   }
-  const open = (conversation: AgentConversationState) =>
-    openProjectConversation(conversation, () => {
-      revealChatLayout()
-      useUIStore.getState().showAgentChat()
-    })
+  const heading = (count?: number) => (
+    <button
+      type="button"
+      className="dock-heading"
+      aria-expanded={expanded}
+      aria-controls="project-sessions-body"
+      onClick={() =>
+        compact ? setManual(!expanded) : useUIStore.getState().setLeftSessionsExpanded(!expanded)
+      }
+    >
+      {expanded ? <IconChevronDown size={12} /> : <IconChevronRight size={12} />}
+      项目会话 {count !== undefined && <span>{count}</span>}
+    </button>
+  )
+  const newButton = (
+    <button type="button" title="新建项目会话" aria-label="新建项目会话" onClick={newConversation}>
+      <IconPlus size={14} />
+    </button>
+  )
   const draggedHeight = (y: number) => {
     const start = drag.current!
     return Math.max(MIN_LEFT_SESSIONS_HEIGHT, Math.min(start.max, start.height + start.y - y))
@@ -225,133 +225,261 @@ export function ProjectSessionsDock({
             : 30,
         }}
       >
-        <header>
-          <button
-            type="button"
-            className="dock-heading"
-            aria-expanded={expanded}
-            aria-controls="project-sessions-body"
-            onClick={() =>
-              compact
-                ? setManual(!expanded)
-                : useUIStore.getState().setLeftSessionsExpanded(!expanded)
-            }
-          >
-            {expanded ? <IconChevronDown size={12} /> : <IconChevronRight size={12} />}
-            项目会话 <span>{current.length}</span>
-          </button>
-          <div className="dock-counts">
-            {SESSION_ACTIVITY_LABELS.filter((label) => counts[label]).map((label) => (
-              <span
-                key={label}
-                title={label + ' ' + counts[label]}
-                aria-label={label + ' ' + counts[label]}
-              >
-                <i className={'dock-dot ' + statusClass[label]} />
-                {counts[label]}
-                <small>{label === '待确认' ? '确认' : label === '运行中' ? '运行' : '新'}</small>
-              </span>
-            ))}
-          </div>
-          {expanded && (
-            <button
-              type="button"
-              title="搜索项目会话"
-              aria-pressed={search}
-              onClick={() => {
-                setSearch(!search)
-                setQuery('')
-              }}
-            >
-              <IconSearch size={13} />
-            </button>
-          )}
-          <button
-            type="button"
-            title="新建项目会话"
-            aria-label="新建项目会话"
-            onClick={newConversation}
-          >
-            <IconPlus size={14} />
-          </button>
-        </header>
-        {expanded && (
-          <div id="project-sessions-body">
-            {search && (
-              <input
-                autoFocus
-                type="search"
-                aria-label="搜索项目会话"
-                placeholder="搜索项目会话"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-            )}
-            <div className="dock-filters" role="group" aria-label="筛选项目会话">
-              {(['全部', '待关注', '已归档'] as const).map((label) => (
-                <button
-                  type="button"
-                  key={label}
-                  aria-pressed={filter === label}
-                  onClick={() => setFilter(label)}
-                >
-                  {label}
-                  {label === '待关注'
-                    ? ' ' + attention
-                    : label === '已归档'
-                      ? ' ' + groups.closed.length
-                      : ''}
-                </button>
-              ))}
-              {workspace.kind === 'local' && (
-                <button
-                  type="button"
-                  className="dock-recover"
-                  title="会话缺内容时，从本机 Codex 的记录里找回"
-                  onClick={() => setRecovering(true)}
-                >
-                  从 Codex 找回
-                </button>
-              )}
-            </div>
-            <div className="dock-session-list">
-              {rows.map((row) => (
-                <CompactSessionRow
-                  {...row}
-                  key={row.conversation.id}
-                  active={row.conversation.id === activeId}
-                  onOpen={() => void open(row.conversation)}
+        {workspace.kind === 'remote' && workspace.transport === 'codexhost' ? (
+          <CodexHostDockContent
+            {...{ workspace, expanded, heading, newButton, newConversation, revealChatLayout }}
+          />
+        ) : workspace.kind === 'remote' ? (
+          <>
+            <header>
+              {heading()}
+              <div className="dock-counts" />
+              {newButton}
+            </header>
+            {expanded && (
+              <div id="project-sessions-body" className="dock-remote">
+                <RemoteSessionsSidebar
+                  workspaceRef={workspace}
+                  onOpened={() => {
+                    revealChatLayout()
+                    useUIStore.getState().showAgentChat()
+                  }}
                 />
-              ))}
-              {!rows.length && (
-                <div className="dock-empty">
-                  {query.trim()
-                    ? '没有匹配的会话'
-                    : filter === '已归档'
-                      ? '暂无已归档会话'
-                      : filter === '待关注'
-                        ? '暂无待关注会话'
-                        : '暂无项目会话'}
-                  {!query.trim() && filter === '全部' && (
-                    <>
-                      <button type="button" onClick={newConversation}>
-                        + 新建项目会话
-                      </button>
-                      {groups.closed.length > 0 && (
-                        <button type="button" onClick={() => setFilter('已归档')}>
-                          查看已归档 ({groups.closed.length})
-                        </button>
-                      )}
-                    </>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
+              </div>
+            )}
+          </>
+        ) : (
+          <LocalDockContent
+            {...{ workspace, expanded, heading, newButton, newConversation, revealChatLayout }}
+          />
         )}
       </section>
+    </>
+  )
+}
+
+interface DockFrame {
+  expanded: boolean
+  heading: (count?: number) => React.ReactElement
+  newConversation: () => Promise<void>
+  newButton: React.ReactElement
+}
+
+function LocalDockContent({
+  workspace,
+  revealChatLayout,
+  ...frame
+}: DockFrame & {
+  workspace: Exclude<WorkspaceRef, { kind: 'remote' }>
+  revealChatLayout: () => void
+}): React.ReactElement {
+  const [recovering, setRecovering] = useState(false)
+  const conversations = useAgentStore((s) => s.conversations)
+  const order = useAgentStore((s) => s.conversationOrder)
+  const activeId = useAgentStore((s) => s.activeConversationId)
+  const pending = useAgentStore((s) => s.pendingConfirmations)
+  const groups = useMemo(
+    () => projectConversationGroups(order, conversations, workspace),
+    [order, conversations, workspace],
+  )
+  const current = useMemo(() => sortedSessionRows(groups.current, pending), [groups, pending])
+  const { expanded } = frame
+  const closed = useMemo(
+    () => (expanded ? sortedSessionRows(groups.closed, pending) : []),
+    [expanded, groups, pending],
+  )
+  const toRow = ({ conversation, badge }: SessionRow): DockSession => ({
+    id: conversation.id,
+    title: conversation.title,
+    badge,
+    updatedAt: conversation.updatedAt,
+    active: conversation.id === activeId,
+    matches: (query) => matchesConversationSearch(conversation, query),
+    open: () =>
+      void openProjectConversation(conversation, () => {
+        revealChatLayout()
+        useUIStore.getState().showAgentChat()
+      }),
+    actions: conversationRowActions(conversation),
+  })
+  return (
+    <>
+      <DockContent
+        {...frame}
+        current={current.map(toRow)}
+        closed={closed.map(toRow)}
+        closedCount={groups.closed.length}
+        extraFilter={
+          workspace.kind === 'local' && (
+            <button
+              type="button"
+              className="dock-recover"
+              title="会话缺内容时，从本机 Codex 的记录里找回"
+              onClick={() => setRecovering(true)}
+            >
+              从 Codex 找回
+            </button>
+          )
+        }
+      />
       {recovering && workspace.kind === 'local' && (
         <CodexRecoveryDialog workspacePath={workspace.path} onClose={() => setRecovering(false)} />
+      )}
+    </>
+  )
+}
+
+function CodexHostDockContent({
+  workspace,
+  revealChatLayout,
+  ...frame
+}: DockFrame & {
+  workspace: RemoteWorkspaceRef
+  revealChatLayout: () => void
+}): React.ReactElement {
+  const { rows, loaded, error } = useCodexHostSessionRows(workspace)
+  const toRow = (row: (typeof rows)[number]): DockSession => ({
+    ...row,
+    title: row.session.title,
+    updatedAt: row.session.updatedAt,
+    open: () => void row.open(revealChatLayout),
+  })
+  const sorted = [...rows].sort(
+    (a, b) => priority(a.badge) - priority(b.badge) || b.session.updatedAt - a.session.updatedAt,
+  )
+  const closed = sorted.filter((row) => row.session.archivedAt)
+  return (
+    <DockContent
+      {...frame}
+      current={sorted.filter((row) => !row.session.archivedAt).map(toRow)}
+      closed={closed.map(toRow)}
+      closedCount={closed.length}
+      notice={error ?? (loaded ? undefined : '正在加载会话…')}
+    />
+  )
+}
+
+function DockContent({
+  expanded,
+  heading,
+  newButton,
+  newConversation,
+  current,
+  closed,
+  closedCount,
+  extraFilter,
+  notice,
+}: DockFrame & {
+  current: DockSession[]
+  closed: DockSession[]
+  closedCount: number
+  extraFilter?: React.ReactNode
+  /** Loading or failure text; replaces the empty state, never existing rows. */
+  notice?: string
+}): React.ReactElement {
+  const [filter, setFilter] = useState<'全部' | '待关注' | '已归档'>('全部')
+  const [search, setSearch] = useState(false)
+  const [query, setQuery] = useState('')
+  const counts = { 待确认: 0, 运行中: 0, 新完成: 0 }
+  for (const { badge } of current) if (badge) counts[badge]++
+  const attention = counts.待确认 + counts.运行中 + counts.新完成
+  const rows = expanded
+    ? (filter === '已归档' ? closed : current).filter(
+        (row) => (filter !== '待关注' || row.badge) && row.matches(query),
+      )
+    : []
+  return (
+    <>
+      <header>
+        {heading(current.length)}{' '}
+        <div className="dock-counts">
+          {SESSION_ACTIVITY_LABELS.filter((label) => counts[label]).map((label) => (
+            <span
+              key={label}
+              title={label + ' ' + counts[label]}
+              aria-label={label + ' ' + counts[label]}
+            >
+              <i className={'dock-dot ' + statusClass[label]} />
+              {counts[label]}
+              <small>{label === '待确认' ? '确认' : label === '运行中' ? '运行' : '新'}</small>
+            </span>
+          ))}
+        </div>
+        {expanded && (
+          <button
+            type="button"
+            title="搜索项目会话"
+            aria-pressed={search}
+            onClick={() => {
+              setSearch(!search)
+              setQuery('')
+            }}
+          >
+            <IconSearch size={13} />
+          </button>
+        )}
+        {newButton}{' '}
+      </header>
+      {expanded && (
+        <div id="project-sessions-body">
+          {search && (
+            <input
+              autoFocus
+              type="search"
+              aria-label="搜索项目会话"
+              placeholder="搜索项目会话"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          )}
+          <div className="dock-filters" role="group" aria-label="筛选项目会话">
+            {(['全部', '待关注', '已归档'] as const).map((label) => (
+              <button
+                type="button"
+                key={label}
+                aria-pressed={filter === label}
+                onClick={() => setFilter(label)}
+              >
+                {label}
+                {label === '待关注' ? ' ' + attention : label === '已归档' ? ' ' + closedCount : ''}
+              </button>
+            ))}
+            {extraFilter}
+          </div>
+          <div className="dock-session-list">
+            {rows.map((row) => (
+              <CompactSessionRow key={row.id} session={row} />
+            ))}
+            {notice && (
+              <div className="dock-empty" role="status">
+                {notice}
+              </div>
+            )}
+            {!rows.length && !notice && (
+              <div className="dock-empty">
+                {query.trim()
+                  ? '没有匹配的会话'
+                  : filter === '已归档'
+                    ? '暂无已归档会话'
+                    : filter === '待关注'
+                      ? '暂无待关注会话'
+                      : '暂无项目会话'}
+                {!query.trim() && filter === '全部' && (
+                  <>
+                    <button type="button" onClick={newConversation}>
+                      + 新建项目会话
+                    </button>
+                    {closedCount > 0 && (
+                      <button type="button" onClick={() => setFilter('已归档')}>
+                        查看已归档 ({closedCount})
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
       )}
     </>
   )
