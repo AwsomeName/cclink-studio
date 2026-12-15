@@ -27,6 +27,8 @@ export class WorkspaceRecoveryDiagnostics {
   private droppedCount = 0
   private documentStatus: WorkspaceRecoveryTraceSnapshot['documentStatus'] = 'pending'
   private saveQueue: Promise<void> = Promise.resolve()
+  private documentWriting = false
+  private documentOutdated = false
 
   constructor(
     private readonly filePath: string,
@@ -62,11 +64,16 @@ export class WorkspaceRecoveryDiagnostics {
       this.droppedCount += overflow
     }
     this.saveQueue = this.saveQueue.then(
-      () => this.save(),
-      () => this.save(),
+      () => this.saveTraceFile(),
+      () => this.saveTraceFile(),
     )
+    this.updateDocument()
   }
 
+  /**
+   * 只等应用自己目录里的记录。“文稿”副本不在其中：新装应用首次写“文稿”时，
+   * macOS 可能把写入挂起很久（例如等用户回答权限询问），启动、切换项目和退出都不能等它。
+   */
   async flush(): Promise<void> {
     await this.saveQueue.catch(() => {})
   }
@@ -82,20 +89,27 @@ export class WorkspaceRecoveryDiagnostics {
     }
   }
 
-  private async save(): Promise<void> {
-    const [traceResult, documentResult] = await Promise.allSettled([
-      this.saveTraceFile(),
-      this.saveDocumentFile(),
-    ])
-    this.documentStatus = documentResult.status === 'fulfilled' ? 'ok' : 'unavailable'
-    if (documentResult.status === 'rejected') {
-      const errorCode =
-        documentResult.reason && typeof documentResult.reason === 'object'
-          ? String((documentResult.reason as { code?: unknown }).code ?? 'unknown')
-          : 'unknown'
-      console.warn(`[WorkspaceRecoveryDiagnostics] 固定诊断文档写入失败: ${errorCode}`)
+  /** 后台更新“文稿”副本，同时只写一份；写入期间的新记录合并到下一次，内容总是由完整记录重新生成。 */
+  private updateDocument(): void {
+    this.documentOutdated = true
+    if (this.documentWriting) return
+    this.documentWriting = true
+    void this.writeOutdatedDocument()
+  }
+
+  private async writeOutdatedDocument(): Promise<void> {
+    while (this.documentOutdated) {
+      this.documentOutdated = false
+      try {
+        await this.saveDocumentFile()
+        this.documentStatus = 'ok'
+      } catch (error) {
+        this.documentStatus = 'unavailable'
+        const errorCode = String((error as { code?: unknown } | null)?.code ?? 'unknown')
+        console.warn(`[WorkspaceRecoveryDiagnostics] 固定诊断文档写入失败: ${errorCode}`)
+      }
     }
-    if (traceResult.status === 'rejected') throw traceResult.reason
+    this.documentWriting = false
   }
 
   private async saveTraceFile(): Promise<void> {

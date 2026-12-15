@@ -859,6 +859,10 @@ describe('WorkspaceStateService', () => {
     await service.loadState()
     await service.setSection(workspaceA, 'tabs', { activeTabId: 'tab-a' })
 
+    // The Documents copy is written in the background.
+    await vi.waitFor(() =>
+      expect(service.getDiagnostics().recoveryTrace?.documentStatus).toBe('ok'),
+    )
     const diagnostics = service.getDiagnostics()
 
     expect(diagnostics.userDataPath).toBe(tempDir)
@@ -872,7 +876,6 @@ describe('WorkspaceStateService', () => {
     expect(diagnostics.recoveryTrace?.documentFilePath).toBe(
       join(tempDir, 'Documents', 'CCLink Studio', 'Diagnostics', 'conversation-recovery-log.md'),
     )
-    expect(diagnostics.recoveryTrace?.documentStatus).toBe('ok')
   })
 
   it('compare-clears a migrated global selection on disk and keeps its process transcript', async () => {
@@ -958,6 +961,9 @@ describe('WorkspaceStateService', () => {
     expect(serialized).not.toContain('private prompt')
     expect(serialized).not.toContain('private-session')
 
+    await vi.waitFor(() =>
+      expect(reloaded.getDiagnostics().recoveryTrace?.documentStatus).toBe('ok'),
+    )
     const document = await readFile(
       join(tempDir, 'Documents', 'CCLink Studio', 'Diagnostics', 'conversation-recovery-log.md'),
       'utf-8',
@@ -1093,7 +1099,9 @@ describe('WorkspaceStateService', () => {
       expect.objectContaining({ sections: { tabs: { activeTabId: 'safe' } } }),
     )
 
-    expect(service.getDiagnostics().recoveryTrace?.documentStatus).toBe('unavailable')
+    await vi.waitFor(() =>
+      expect(service.getDiagnostics().recoveryTrace?.documentStatus).toBe('unavailable'),
+    )
     expect(await readFile(join(tempDir, 'workspace-recovery-diagnostics.json'), 'utf-8')).toContain(
       'state-index-reset',
     )
