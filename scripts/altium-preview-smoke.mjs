@@ -269,6 +269,29 @@ try {
         '视图选项',
       )
     }
+    if (name === 'type-c_in_mipi_out.SchDoc') {
+      // Tidying moves text but never litters the sheet with marks unless asked.
+      const marks = page.locator('.altium-overlap-mark')
+      await page.getByRole('button', { name: '整理文字（只读）', exact: true }).click()
+      await page.getByText(/^已挪开 \d+ 段文字/).waitFor()
+      assert.equal(await marks.count(), 0)
+      await capture(page, 'type-c-tidied')
+      await page.getByRole('button', { name: '视图选项', exact: true }).click()
+      await page.getByLabel(/标出重叠文字（\d+ 处）/).check()
+      await page.keyboard.press('Escape')
+      assert((await marks.count()) > 0)
+      assert.equal(await marks.locator('text').count(), 0)
+      await capture(page, 'type-c-tidied-marked')
+      await marks.first().click()
+      await page.getByRole('region', { name: '重叠文字逐项展开' }).waitFor()
+      await page.getByRole('button', { name: '关闭', exact: true }).click()
+      await page.getByRole('button', { name: '视图选项', exact: true }).click()
+      await page.getByLabel(/标出重叠文字（\d+ 处）/).uncheck()
+      await page.keyboard.press('Escape')
+      await page.getByRole('button', { name: '看原图排版', exact: true }).click()
+      // Opening an overlap zooms in on it.
+      await page.getByRole('button', { name: '适合窗口', exact: true }).click()
+    }
     await page.getByRole('button', { name: '放大图纸', exact: true }).click()
     assert.equal(await page.getByLabel('图纸缩放', { exact: true }).textContent(), '125%')
     await page.getByRole('button', { name: '适合窗口', exact: true }).click()
@@ -300,13 +323,10 @@ try {
   )
   await page.getByRole('button', { name: '适合窗口', exact: true }).click()
   await page.setViewportSize({ width: 720, height: 900 })
-  await waitFor(
-    async () => {
-      const box = await page.locator('[data-testid="altium-drawing"]').boundingBox()
-      return box && box.width < 560
-    },
-    'narrow container < 560px',
-  )
+  await waitFor(async () => {
+    const box = await page.locator('[data-testid="altium-drawing"]').boundingBox()
+    return box && box.width < 560
+  }, 'narrow container < 560px')
   const narrowToolbar = await page.getByRole('toolbar', { name: '图纸工具栏' }).boundingBox()
   assert.equal(Math.round(narrowToolbar.height), 40)
   assert.equal(await page.locator('.cv-statusbar').isVisible(), false)
@@ -473,8 +493,9 @@ try {
     .locator('[data-testid="altium-part-highlight-layer"] [data-highlighted-designator="LW2"]')
     .waitFor()
   await page.getByTestId('altium-part-callout').filter({ hasText: 'LW2' }).waitFor()
-  const lw2Labels = await page.locator('.altium-hl-label-box')
-    .evaluateAll(nodes => nodes.map(node => node.getAttribute('data-label-text')))
+  const lw2Labels = await page
+    .locator('.altium-hl-label-box')
+    .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-label-text')))
   assert.deepEqual(lw2Labels.sort(), ['1.5uH', 'LW2'])
   const lw2Zoom = Number.parseInt(
     (await page.getByLabel('图纸缩放', { exact: true }).textContent()) ?? '0',
@@ -484,20 +505,27 @@ try {
   await page.locator('.altium-stage[data-locating]').waitFor({ state: 'detached' })
   const centerDelta = await page.evaluate(() => {
     const stageEl = document.querySelector('.altium-stage')
-    const boxes = [
-      ...document.querySelectorAll('.altium-hl-symbol-box, .altium-hl-label-box'),
-    ].map((el) => el.getBoundingClientRect())
+    const boxes = [...document.querySelectorAll('.altium-hl-symbol-box, .altium-hl-label-box')].map(
+      (el) => el.getBoundingClientRect(),
+    )
     const sr = stageEl.getBoundingClientRect()
     const left = Math.min(...boxes.map((b) => b.left))
     const right = Math.max(...boxes.map((b) => b.right))
     const top = Math.min(...boxes.map((b) => b.top))
     const bottom = Math.max(...boxes.map((b) => b.bottom))
-    return Math.hypot((left + right) / 2 - (sr.left + sr.right) / 2, (top + bottom) / 2 - (sr.top + sr.bottom) / 2)
+    return Math.hypot(
+      (left + right) / 2 - (sr.left + sr.right) / 2,
+      (top + bottom) / 2 - (sr.top + sr.bottom) / 2,
+    )
   })
   assert(centerDelta < 24, `expected LW2 focus box centered in stage, delta=${centerDelta}`)
-  const screenStrokeWidth = await page.locator('.altium-hl-symbol-box')
-    .evaluate(el => parseFloat(getComputedStyle(el).strokeWidth) *
-      new DOMMatrix(getComputedStyle(el.ownerSVGElement).transform).a)
+  const screenStrokeWidth = await page
+    .locator('.altium-hl-symbol-box')
+    .evaluate(
+      (el) =>
+        parseFloat(getComputedStyle(el).strokeWidth) *
+        new DOMMatrix(getComputedStyle(el.ownerSVGElement).transform).a,
+    )
   assert(screenStrokeWidth <= 2.5, `symbol stroke obscures LW2 at ${lw2Zoom}% zoom`)
   await page.locator('.altium-hl-pulse-ring').waitFor({ state: 'detached' })
   await capture(page, 'part-link-lw2')
@@ -508,7 +536,10 @@ try {
     .locator('[data-testid="altium-part-highlight-layer"] [data-highlighted-designator="U6"]')
     .waitFor()
   const u6CalloutText = await page.getByTestId('altium-part-callout').innerText()
-  assert(u6CalloutText.includes('U6') && u6CalloutText.includes('EA3059C'), `U6 callout: ${u6CalloutText}`)
+  assert(
+    u6CalloutText.includes('U6') && u6CalloutText.includes('EA3059C'),
+    `U6 callout: ${u6CalloutText}`,
+  )
 
   // Cross-document candidate R49 (present in power_audio.SchDoc and LCD.PcbDoc) -> switch to PCB -> Esc clear.
   await page.locator('.conversation-markdown-part-link[data-part-designator="R49"]').click()
@@ -536,7 +567,9 @@ try {
     const { useUIStore } = await import('/src/stores/ui-store.ts')
     useUIStore.getState().setAgentPanelMode('hidden')
   })
-  console.log('PASS conversation part links cold-open, adaptive center, 3-layer highlight and PCB switch')
+  console.log(
+    'PASS conversation part links cold-open, adaptive center, 3-layer highlight and PCB switch',
+  )
   assert.deepEqual(await hashes(), before)
   assert.deepEqual(errors, [])
   await writeFile(

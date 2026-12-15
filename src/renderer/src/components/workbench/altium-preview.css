@@ -835,21 +835,12 @@
 .altium-overlap-mark rect {
   fill: rgba(250, 140, 22, 0.06);
   stroke: #fa8c16;
-  stroke-width: calc(1.5px * var(--overlap-px, 1));
+  stroke-width: calc(1px * var(--overlap-px, 1));
   vector-effect: non-scaling-stroke;
 }
 .altium-overlap-mark:hover rect,
 .altium-overlap-mark.open rect {
   stroke-width: calc(2.5px * var(--overlap-px, 1));
-}
-.altium-overlap-mark text {
-  fill: #ad4e00;
-  font-family: var(--font-sans, sans-serif);
-  font-weight: 600;
-  paint-order: stroke;
-  stroke: #fffcf8;
-  stroke-width: calc(3px * var(--overlap-px, 1));
-  vector-effect: non-scaling-stroke;
 }
 /* Members and owners are outlines only: the text underneath must stay readable. */
 .altium-overlap-member {

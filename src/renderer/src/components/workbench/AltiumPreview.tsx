@@ -169,13 +169,12 @@ function AltiumDrawing({
   const [error, setError] = useState<string | null>(null)
   const [view, setView] = useState(remembered?.view ?? { scale: 1, x: 0, y: 0 })
   const [guideIndex, setGuideIndex] = useState<number | null>(null)
-  // Overlapping text: marked on request; the sheet itself is never re-laid out.
+  // Overlapping text: marked only on request, in the original and the tidied layout alike.
   const [showOverlaps, setShowOverlaps] = useState(false)
   const [clusterIndex, setClusterIndex] = useState<number | null>(null)
   const [hoverMember, setHoverMember] = useState<number | null>(null)
   // 整理文字（只读）: off by default; the Tab remembers its own choice.
   const [tidy, setTidy] = useState(remembered?.tidy ?? false)
-  const [markTidyOverlaps, setMarkTidyOverlaps] = useState(true)
   const [channel, setChannel] = useState<AudioChannel>('left')
   const beforeGuide = useRef(view)
   const latest = useRef({
@@ -356,8 +355,6 @@ function AltiumDrawing({
         : originalOverlaps,
     [tidyView.result, tidyView.texts, originalOverlaps],
   )
-  const marksVisible = tidyView.result ? markTidyOverlaps : showOverlaps
-  const changeMarks = tidyView.result ? setMarkTidyOverlaps : setShowOverlaps
   const cluster = clusterIndex === null ? undefined : overlaps.clusters[clusterIndex]
   const clusterAt = (element: EventTarget | null): number | null => {
     const raw =
@@ -369,7 +366,7 @@ function AltiumDrawing({
   const openCluster = (index: number | null): void => {
     setClusterIndex(index)
     setHoverMember(null)
-    if (index !== null) changeMarks(true)
+    if (index !== null) setShowOverlaps(true)
   }
   // Bring the open overlap into view, zoomed in enough to read it.
   useEffect(() => {
@@ -394,14 +391,6 @@ function AltiumDrawing({
     })
     // Only opening another overlap moves the view.
   }, [cluster])
-  // About 13px on screen at any zoom: SVG units shown per pixel shrink as the sheet grows.
-  const stageWidth = stage.current?.clientWidth ?? 0
-  const stageHeight = stage.current?.clientHeight ?? 0
-  const sheetFit =
-    geometry && stageWidth && stageHeight
-      ? Math.min(stageWidth / geometry.width, stageHeight / geometry.height)
-      : 0.4
-  const badgeSize = 13 / (sheetFit * view.scale)
   const hoveredOwner = hoverMember === null ? undefined : drawing.texts?.[hoverMember]?.owner
   const hoveredPart =
     hoveredOwner?.kind === 'component'
@@ -678,9 +667,9 @@ function AltiumDrawing({
           overlaps.clusters.length > 0
             ? {
                 count: overlaps.clusters.length,
-                checked: marksVisible,
+                checked: showOverlaps,
                 onChange: (checked) => {
-                  changeMarks(checked)
+                  setShowOverlaps(checked)
                   if (!checked) openCluster(null)
                 },
               }
@@ -887,7 +876,7 @@ function AltiumDrawing({
                 }}
               />
             )}
-            {marksVisible && geometry && overlaps.clusters.length > 0 && (
+            {showOverlaps && geometry && overlaps.clusters.length > 0 && (
               <svg
                 className="altium-overlaps"
                 viewBox={`0 0 ${geometry.width} ${geometry.height}`}
@@ -916,9 +905,6 @@ function AltiumDrawing({
                         height={box.y2 - box.y1 + 3}
                         rx={1.5}
                       />
-                      <text x={box.x2 + 1} y={box.y1 - 1} fontSize={badgeSize}>
-                        叠×{item.members.length}
-                      </text>
                     </g>
                   )
                 })}
