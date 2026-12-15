@@ -193,6 +193,11 @@ export interface AppSettings {
 
   // ─── 外观增强 ───
 
+  /** 工作台自定义名称；空串＝使用默认名称。只能通过个性化接口修改。 */
+  workbenchName: string
+  /** 自定义图标在 userData/personalization 下的文件名；空串＝默认图标。 */
+  workbenchIconFile: string
+
   /** 应用缩放级别（Electron webFrame zoom level, 0 = 100%） */
   appZoomLevel: number
   /** 状态栏时钟和编辑器插入时间戳使用的 IANA 时区，system 表示跟随系统 */
@@ -341,6 +346,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   voiceInputSilenceTimeoutSec: 60,
 
   // 外观
+  workbenchName: '',
+  workbenchIconFile: '',
   appZoomLevel: 0,
   clockTimeZone: 'system',
 

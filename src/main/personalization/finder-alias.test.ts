@@ -1,0 +1,117 @@
+import { execFileSync } from 'node:child_process'
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+} from 'node:fs'
+import { existsSync, readdirSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { macFinderAlias } from './finder-alias'
+
+// 真实调用 macOS 生成替身；不 mock 系统行为。
+describe.runIf(process.platform === 'darwin')('macFinderAlias', () => {
+  let root: string
+  let app: string
+  let desktop: string
+  let work: string
+  const icon = join(process.cwd(), 'resources/icon.png')
+  const listApp = (): string => execFileSync('/usr/bin/find', [app], { encoding: 'utf8' })
+  const attributes = (path: string): string =>
+    execFileSync('/usr/bin/xattr', [path], { encoding: 'utf8' })
+
+  beforeAll(() => {
+    root = realpathSync(mkdtempSync(join(tmpdir(), 'cclink-alias-')))
+    app = join(root, 'Studio.app')
+    desktop = join(root, 'Desktop')
+    work = join(root, 'work')
+    mkdirSync(join(app, 'Contents'), { recursive: true })
+    writeFileSync(join(app, 'Contents/Info.plist'), '<plist/>')
+    mkdirSync(desktop)
+    mkdirSync(work)
+  })
+  afterAll(() => rmSync(root, { recursive: true, force: true }))
+
+  it('creates, updates, relocates and restores one alias without touching the app', async () => {
+    const before = listApp()
+    writeFileSync(join(desktop, '我的台'), '用户文件')
+    const created = await macFinderAlias.create({
+      app,
+      iconPath: icon,
+      candidates: [join(desktop, '我的台'), join(desktop, '我的台 2')],
+      workDirectory: work,
+    })
+    expect(created.path).toBe(join(desktop, '我的台 2'))
+    expect(readFileSync(join(desktop, '我的台'), 'utf8')).toBe('用户文件')
+    expect(readdirSync(work)).toEqual([])
+    expect(readFileSync(created.path).subarray(0, 4).toString()).toBe('book')
+    expect(attributes(created.path)).toContain('com.apple.ResourceFork')
+    expect(await macFinderAlias.target(created.path)).toBe(app)
+
+    // 用户在 Finder 里改名后仍能找到。
+    const renamed = join(desktop, '用户改名')
+    renameSync(created.path, renamed)
+    expect(await macFinderAlias.find(created)).toBe(renamed)
+
+    // 更新安装：旧包移走、新包放到同一路径。
+    cpSync(app, join(root, 'next.app'), { recursive: true })
+    rmSync(app, { recursive: true })
+    renameSync(join(root, 'next.app'), app)
+    expect(await macFinderAlias.target(renamed)).toBe(app)
+
+    // 应用搬家后重新指向，同时换名称并恢复默认图标。
+    const movedApp = join(root, 'Applications', 'Studio.app')
+    mkdirSync(join(root, 'Applications'))
+    cpSync(app, movedApp, { recursive: true })
+    const updated = await macFinderAlias.update({
+      location: { ...created, path: renamed },
+      app: movedApp,
+      retarget: true,
+      iconPath: null,
+      candidates: [join(desktop, '新名')],
+    })
+    expect(updated.path).toBe(join(desktop, '新名'))
+    expect(existsSync(renamed)).toBe(false)
+    expect(await macFinderAlias.target(updated.path)).toBe(movedApp)
+    expect(await macFinderAlias.find(updated)).toBe(updated.path)
+    expect(listApp()).toBe(before)
+
+    // 不重写书签、只清图标。
+    const flags = (path: string): string =>
+      execFileSync('/usr/bin/xattr', ['-px', 'com.apple.FinderInfo', path], { encoding: 'utf8' })
+        .replace(/\s/g, '')
+        .slice(16, 20)
+    const plain = { location: updated, app: movedApp, retarget: false, candidates: [] }
+    await macFinderAlias.update({ ...plain, iconPath: icon })
+    expect(parseInt(flags(updated.path), 16) & 0x0400).toBe(0x0400)
+    await macFinderAlias.update({ ...plain, iconPath: null })
+    expect(parseInt(flags(updated.path), 16) & 0x0400).toBe(0)
+    await macFinderAlias.update({ ...plain, iconPath: null })
+
+    // 只改大小写不会变成“名称 2”。
+    const lower = await macFinderAlias.update({
+      location: updated,
+      app: movedApp,
+      retarget: false,
+      iconPath: icon,
+      candidates: [join(desktop, 'studio'), join(desktop, 'studio 2')],
+    })
+    const upper = await macFinderAlias.update({
+      location: lower,
+      app: movedApp,
+      retarget: false,
+      iconPath: icon,
+      candidates: [join(desktop, 'Studio'), join(desktop, 'Studio 2')],
+    })
+    expect(readdirSync(desktop)).toContain('Studio')
+    expect(upper.path).toBe(join(desktop, 'Studio'))
+
+    rmSync(upper.path)
+    expect(await macFinderAlias.find(upper)).toBeNull()
+  }, 60_000)
+})

@@ -25,6 +25,10 @@ import type { SettingsSecretKey } from '../../shared/ipc/settings'
 import type { SettingsSecretStatus } from '../../shared/ipc/settings'
 import type { ClaudeConnectionInput } from '../../shared/ipc/settings'
 import { parseClaudeConnectionInput } from '../../shared/ipc/settings-schema'
+import {
+  normalizeWorkbenchName,
+  WORKBENCH_ICON_FILE_PATTERN,
+} from '../personalization/workbench-name'
 import { CredentialService } from '../credentials/credential-service'
 import type { AgentRoleRef } from '../../shared/agent-role'
 import { normalizeKeybindingOverrides } from '../../shared/keybindings'
@@ -238,6 +242,15 @@ export class SettingsService {
     })
   }
 
+  saveWorkbenchAppearance(name: string, iconFile: string): Promise<AppSettings> {
+    return this.enqueueMutation(async () => {
+      const next = { ...this.store, workbenchName: name, workbenchIconFile: iconFile }
+      await this.saveState(next)
+      this.store = next
+      return this.getAll()
+    })
+  }
+
   /** 获取所有设置（浅拷贝） */
   getAll(): AppSettings {
     return {
@@ -353,6 +366,8 @@ export class SettingsService {
   async set(partial: Partial<AppSettings>): Promise<AppSettings> {
     if ('customDownloadDirectory' in partial || 'lastDownloadDirectory' in partial)
       throw new Error('下载目录只能通过系统选择器设置')
+    if ('workbenchName' in partial || 'workbenchIconFile' in partial)
+      throw new Error('工作台名称和图标只能通过个性化设置修改')
     assertSupportedAgentApiUpdate(partial)
     if (Object.keys(partial).some((key) => SECRET_KEYS.has(key))) {
       throw new Error('敏感设置必须通过专用凭证接口更新')
@@ -452,6 +467,15 @@ export class SettingsService {
           !val.includes('\0')
         )
           this.store[key] = val
+        continue
+      }
+      if (key === 'workbenchName') {
+        this.store.workbenchName = normalizeWorkbenchName(val)
+        continue
+      }
+      if (key === 'workbenchIconFile') {
+        if (typeof val === 'string' && WORKBENCH_ICON_FILE_PATTERN.test(val))
+          this.store.workbenchIconFile = val
         continue
       }
       if (key === 'defaultWorkspacePath') {

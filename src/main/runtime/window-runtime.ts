@@ -12,6 +12,7 @@ import { AdbBridge } from '../android/adb-bridge'
 import { ActiveDeviceManager } from '../android/active-device-manager'
 import { PhysicalDeviceManager } from '../android/physical-device-manager'
 import { ScrcpyBridge } from '../android/scrcpy-bridge'
+import { registerPersonalizationIpc } from '../personalization/personalization-runtime'
 import { createMainWindow } from './main-window'
 import { installRendererHangMonitor } from '../diagnostics/renderer-hang-monitor'
 import { getRuntimeLagSampler } from '../diagnostics/runtime-lag-sampler'
@@ -50,6 +51,7 @@ export function createWindowRuntime(
     rendererUrl: options.rendererUrl,
     rendererHtmlPath: options.rendererHtmlPath,
     appZoomLevel: runtime.settingsService?.getAll().appZoomLevel ?? 0,
+    title: runtime.personalizationService?.getAppearance().name,
   })
   installRendererHangMonitor(runtime.mainWindow)
   getRuntimeLagSampler()?.attachMainWindow(runtime.mainWindow)
@@ -82,6 +84,14 @@ export function createWindowRuntime(
 
   registerDialogIpc(runtime.mainWindow, runtime.trustedRendererGuard, () => runtime.fileService)
   registerWindowIpc(runtime.mainWindow, runtime.trustedRendererGuard)
+  if (runtime.personalizationService) {
+    // 启动页就要用到名称和图标，因此随窗口一起注册，不等后续服务。
+    registerPersonalizationIpc(runtime.personalizationService, runtime.trustedRendererGuard)
+    runtime.personalizationService.applyAppearance()
+    void runtime.personalizationService
+      .repairDesktopAlias()
+      .catch((error) => console.warn('[Personalization] 桌面替身自检失败:', error))
+  }
   bootstrapWindowCapabilities(runtime)
   if (
     runtime.browserManager &&

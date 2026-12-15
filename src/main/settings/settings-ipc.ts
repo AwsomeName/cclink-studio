@@ -69,6 +69,7 @@ export function registerSettingsIpc(
   applyUpdateTrack: (track: 'stable' | 'beta') => Promise<void> = async () => undefined,
   applyNetworkProxy: (settings: AppSettings) => Promise<unknown> = async () => undefined,
   getDownloadStore: () => BrowserDownloadStore | null = () => null,
+  applyPersonalizationReset: () => Promise<void> = async () => undefined,
 ): AgentCredentialMutation {
   let modelConnectionTestPending = false
 
@@ -339,6 +340,7 @@ export function registerSettingsIpc(
       await applyUpdateTrack(settings.updateTrack)
       applyAppZoomLevel(settings.appZoomLevel)
       await applyNetworkProxy(settings)
+      await applyPersonalizationReset()
       // 重置权限模式为默认值
       permissionManager.setMode(settings.permissionMode)
       applyToolModuleSettings(getToolHost(), settings.disabledAgentToolModules)

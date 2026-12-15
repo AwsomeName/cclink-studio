@@ -1,0 +1,343 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
+import type {
+  DesktopAliasState,
+  PersonalizationResult,
+  PersonalizationSaveInput,
+  WorkbenchAppearance,
+} from '../../shared/ipc/personalization'
+import type { AliasLocation, FinderAliasAdapter } from './finder-alias'
+import {
+  aliasFileName,
+  aliasFileNameCandidate,
+  normalizeWorkbenchName,
+  WORKBENCH_ICON_FILE_PATTERN,
+} from './workbench-name'
+
+const MAX_NAME_ATTEMPTS = 50
+
+interface AliasRecord extends AliasLocation {
+  /** 上次同步时由 Studio 决定的名称；用户自己在 Finder 里改的名不在此记录 */
+  appliedName: string
+  appliedIconFile: string
+}
+
+export interface PersonalizationSettingsPort {
+  getAll(): { workbenchName: string; workbenchIconFile: string }
+  saveWorkbenchAppearance(name: string, iconFile: string): Promise<unknown>
+}
+
+export interface PersonalizationServiceOptions {
+  settings: PersonalizationSettingsPort
+  /** userData/personalization */
+  directory: string
+  desktopDirectory: string
+  defaultName: string
+  /** 当前运行的 .app；开发模式或非 macOS 为 null */
+  appBundlePath: string | null
+  aliasUnsupportedReason: string | null
+  alias: FinderAliasAdapter
+  renderIcon(sourcePath: string): Promise<Buffer>
+  toDataUrl(png: Buffer): string
+  /** 把名称和图标应用到窗口标题与运行时 Dock */
+  apply(appearance: { name: string; iconPng: Buffer | null }): void
+}
+
+/** 工作台名称、图标与桌面替身的唯一所有者；名称和图标文件名存放在 settings.json。 */
+export class PersonalizationService {
+  private iconPng: Buffer | null = null
+  private iconDataUrl: string | null = null
+  private loadedIconFile = ''
+  private draft: { id: string; png: Buffer } | null = null
+  /** 名称、图标的写入 */
+  private settingsQueue: Promise<unknown> = Promise.resolve()
+  /** 替身操作单独排队：macOS 询问桌面权限时会一直等用户回答，不能堵住设置保存 */
+  private aliasQueue: Promise<unknown> = Promise.resolve()
+
+  constructor(private readonly options: PersonalizationServiceOptions) {}
+
+  /** 启动时调用；图标丢失或损坏时退回默认图标，不影响启动。 */
+  async load(): Promise<void> {
+    const file = this.options.settings.getAll().workbenchIconFile
+    this.setIcon('', null)
+    if (file) {
+      try {
+        this.setIcon(file, await readFile(this.iconPath(file)))
+      } catch (error) {
+        console.warn('[Personalization] 自定义图标读取失败，使用默认图标:', error)
+      }
+    }
+  }
+
+  getAppearance(): WorkbenchAppearance {
+    return {
+      name: this.options.settings.getAll().workbenchName,
+      iconDataUrl: this.iconDataUrl,
+    }
+  }
+
+  /** 重新应用到当前窗口和 Dock（启动、窗口重建时调用）。 */
+  applyAppearance(): void {
+    this.options.apply({
+      name: this.options.settings.getAll().workbenchName,
+      iconPng: this.iconPng,
+    })
+  }
+
+  async prepareIcon(sourcePath: string): Promise<{ draftId: string; previewDataUrl: string }> {
+    const png = await this.options.renderIcon(sourcePath)
+    const previewDataUrl = this.options.toDataUrl(png)
+    this.draft = { id: randomUUID(), png }
+    return { draftId: this.draft.id, previewDataUrl }
+  }
+
+  async save(input: PersonalizationSaveInput): Promise<PersonalizationResult> {
+    const failure = await this.enqueueSettings(async () => {
+      const name = normalizeWorkbenchName(input.name)
+      let iconFile = this.loadedIconFile
+      let png = this.iconPng
+      if (input.icon.kind === 'default') {
+        iconFile = ''
+        png = null
+      } else if (input.icon.kind === 'draft') {
+        if (this.draft?.id !== input.icon.draftId)
+          return { success: false, error: '所选图片已失效，请重新选择' }
+        png = this.draft.png
+        iconFile = `icon-${createHash('sha256').update(png).digest('hex').slice(0, 16)}.png`
+        await this.writeAtomically(this.iconPath(iconFile), png)
+      }
+      await this.options.settings.saveWorkbenchAppearance(
+        name === this.options.defaultName ? '' : name,
+        iconFile,
+      )
+      this.draft = null
+      this.setIcon(iconFile, png)
+      this.applyAppearance()
+      return null
+    })
+    return failure ?? this.syncAfterChange()
+  }
+
+  /**
+   * “恢复所有设置”已把名称和图标清空后，同步界面、Dock 和替身。
+   * 替身在后台更新：它可能在等用户回答桌面权限，不能挡住其余设置的恢复。
+   */
+  async handleSettingsReset(): Promise<void> {
+    await this.enqueueSettings(async () => {
+      await this.load()
+      this.applyAppearance()
+    })
+    void this.syncAfterChange().catch((error) =>
+      console.warn('[Personalization] 恢复默认后的清理失败:', error),
+    )
+  }
+
+  getDesktopAlias(): Promise<DesktopAliasState> {
+    return this.enqueueAlias(() => this.aliasState())
+  }
+
+  createDesktopAlias(): Promise<PersonalizationResult> {
+    return this.enqueueAlias(async () => {
+      const { appBundlePath, aliasUnsupportedReason } = this.options
+      if (!appBundlePath || aliasUnsupportedReason)
+        return { success: false, error: aliasUnsupportedReason ?? '当前环境不支持桌面替身' }
+      try {
+        if (!(await this.syncAlias())) await this.createAlias(appBundlePath)
+      } catch (error) {
+        return this.result({ success: false, error: aliasError(error) })
+      }
+      return this.result({ success: true })
+    })
+  }
+
+  /** 返回替身当前位置，供 Finder 中显示。 */
+  locateDesktopAlias(): Promise<string | null> {
+    return this.enqueueAlias(async () => {
+      const record = await this.readRecord()
+      return record ? this.options.alias.find(record) : null
+    })
+  }
+
+  /** 启动时自检：应用被移动或更新后替身失效时自动修复；用户删掉的不会重新创建。 */
+  repairDesktopAlias(): Promise<void> {
+    return this.enqueueAlias(async () => {
+      if (!this.options.appBundlePath || this.options.aliasUnsupportedReason) return
+      if (!(await this.readRecord())) return
+      if ((await this.aliasState()).status === 'outdated') await this.syncAlias()
+    })
+  }
+
+  private syncAfterChange(): Promise<PersonalizationResult> {
+    return this.enqueueAlias(async () => {
+      let warning: string | undefined
+      if (this.options.appBundlePath && !this.options.aliasUnsupportedReason) {
+        try {
+          await this.syncAlias()
+        } catch (error) {
+          console.warn('[Personalization] 桌面替身同步失败:', error)
+          warning = `名称和图标已保存，但桌面替身没有更新：${aliasError(error)}`
+        }
+      }
+      // 放在替身更新之后：更新过程还要读取图标文件。
+      await this.enqueueSettings(() => this.removeUnusedIcons())
+      return this.result({ success: true, warning })
+    })
+  }
+
+  private async result(base: {
+    success: boolean
+    error?: string
+    warning?: string
+  }): Promise<PersonalizationResult> {
+    return { ...base, appearance: this.getAppearance(), alias: await this.aliasState() }
+  }
+
+  private async aliasState(): Promise<DesktopAliasState> {
+    const { appBundlePath, aliasUnsupportedReason, alias } = this.options
+    if (!appBundlePath || aliasUnsupportedReason)
+      return {
+        supported: false,
+        reason: aliasUnsupportedReason ?? '当前环境不支持桌面替身',
+        status: 'none',
+      }
+    const record = await this.readRecord()
+    if (!record) return { supported: true, status: 'none' }
+    try {
+      const path = await alias.find(record)
+      if (!path) return { supported: true, status: 'missing' }
+      const current =
+        record.appliedName === this.desiredAliasName() &&
+        record.appliedIconFile === this.loadedIconFile &&
+        (await alias.target(path)) === appBundlePath
+      return {
+        supported: true,
+        status: current ? 'synced' : 'outdated',
+        fileName: basename(path),
+      }
+    } catch (error) {
+      console.warn('[Personalization] 桌面替身状态读取失败:', error)
+      return { supported: true, status: 'outdated', fileName: basename(record.path) }
+    }
+  }
+
+  private async createAlias(app: string): Promise<void> {
+    await mkdir(this.options.directory, { recursive: true, mode: 0o700 })
+    const name = this.desiredAliasName()
+    const iconFile = this.loadedIconFile
+    const location = await this.options.alias.create({
+      app,
+      iconPath: iconFile ? this.iconPath(iconFile) : null,
+      candidates: candidatePaths(this.options.desktopDirectory, name),
+      workDirectory: this.options.directory,
+    })
+    await this.writeRecord({
+      ...location,
+      appliedName: name,
+      appliedIconFile: iconFile,
+    })
+  }
+
+  /** 更新已有替身；没有可更新的替身时返回 false。 */
+  private async syncAlias(): Promise<boolean> {
+    const record = await this.readRecord()
+    if (!record) return false
+    const { alias, appBundlePath } = this.options
+    const path = await alias.find(record)
+    if (!path || !appBundlePath) return false
+    const name = this.desiredAliasName()
+    const iconFile = this.loadedIconFile
+    const location = await alias.update({
+      location: { ...record, path },
+      app: appBundlePath,
+      retarget: (await alias.target(path)) !== appBundlePath,
+      iconPath: iconFile ? this.iconPath(iconFile) : null,
+      // 只有 Studio 里的名称变了才改文件名，用户在 Finder 里自己改的名保持不动。
+      candidates: name === record.appliedName ? [] : candidatePaths(dirname(path), name),
+    })
+    await this.writeRecord({ ...location, appliedName: name, appliedIconFile: iconFile })
+    return true
+  }
+
+  private desiredAliasName(): string {
+    return aliasFileName(this.options.settings.getAll().workbenchName, this.options.defaultName)
+  }
+
+  private setIcon(file: string, png: Buffer | null): void {
+    // 先转换：图片损坏时会抛错，不能留下一半的状态。
+    this.iconDataUrl = png ? this.options.toDataUrl(png) : null
+    this.loadedIconFile = file
+    this.iconPng = png
+  }
+
+  private iconPath(file: string): string {
+    return join(this.options.directory, file)
+  }
+
+  private get recordPath(): string {
+    return join(this.options.directory, 'desktop-alias.json')
+  }
+
+  private async readRecord(): Promise<AliasRecord | null> {
+    try {
+      const value = JSON.parse(await readFile(this.recordPath, 'utf8')) as Partial<AliasRecord>
+      if (typeof value?.id !== 'string' || typeof value.path !== 'string') return null
+      return {
+        id: value.id,
+        path: value.path,
+        reference: typeof value.reference === 'string' ? value.reference : null,
+        appliedName: String(value.appliedName ?? ''),
+        appliedIconFile: String(value.appliedIconFile ?? ''),
+      }
+    } catch {
+      return null
+    }
+  }
+
+  private writeRecord(record: AliasRecord): Promise<void> {
+    return this.writeAtomically(this.recordPath, JSON.stringify(record, null, 2))
+  }
+
+  private async writeAtomically(path: string, content: Buffer | string): Promise<void> {
+    await mkdir(this.options.directory, { recursive: true, mode: 0o700 })
+    const temporary = `${path}.tmp-${randomUUID()}`
+    try {
+      await writeFile(temporary, content, { mode: 0o600 })
+      await rename(temporary, path)
+    } finally {
+      await rm(temporary, { force: true })
+    }
+  }
+
+  private async removeUnusedIcons(): Promise<void> {
+    const files = await readdir(this.options.directory).catch(() => [])
+    for (const file of files)
+      if (WORKBENCH_ICON_FILE_PATTERN.test(file) && file !== this.loadedIconFile)
+        await rm(this.iconPath(file), { force: true }).catch(() => undefined)
+  }
+
+  private enqueueSettings<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.settingsQueue.then(operation, operation)
+    this.settingsQueue = result.catch(() => undefined)
+    return result
+  }
+
+  private enqueueAlias<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.aliasQueue.then(operation, operation)
+    this.aliasQueue = result.catch(() => undefined)
+    return result
+  }
+}
+
+function candidatePaths(directory: string, name: string): string[] {
+  return Array.from({ length: MAX_NAME_ATTEMPTS }, (_, index) =>
+    join(directory, aliasFileNameCandidate(name, index + 1)),
+  )
+}
+
+function aliasError(error: unknown): string {
+  const code = (error as NodeJS.ErrnoException | null)?.code
+  if (code === 'EPERM' || code === 'EACCES')
+    return '没有桌面文件夹的访问权限。请在「系统设置 → 隐私与安全性 → 文件与文件夹」中允许 Studio 访问桌面，再重试'
+  return '系统没有完成替身操作，请重试'
+}

@@ -9,6 +9,8 @@ interface CreateMainWindowOptions {
   rendererUrl?: string
   rendererHtmlPath: string
   appZoomLevel?: number
+  /** 用户自定义的工作台名称；空串或缺省时使用默认名称 */
+  title?: string
 }
 
 /** 创建 CCLink Studio 主窗口并加载 renderer，不负责业务 runtime 装配。 */
@@ -18,7 +20,7 @@ export function createMainWindow(options: CreateMainWindowOptions): BrowserWindo
     width: 1400,
     height: 900,
     show: false,
-    title: APP_DISPLAY_NAME,
+    title: options.title || APP_DISPLAY_NAME,
     titleBarStyle: 'hiddenInset',
     webPreferences: {
       preload: options.preloadPath,
@@ -32,6 +34,8 @@ export function createMainWindow(options: CreateMainWindowOptions): BrowserWindo
   window.webContents.on('will-navigate', (event, targetUrl) => {
     if (!isAllowedMainRendererUrl(targetUrl, rendererEntryUrl)) event.preventDefault()
   })
+  // 标题由主进程统一决定，不让页面 <title> 覆盖自定义名称。
+  window.on('page-title-updated', (event) => event.preventDefault())
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.setZoomLevel(options.appZoomLevel ?? 0)
 

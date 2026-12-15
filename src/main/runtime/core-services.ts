@@ -41,6 +41,7 @@ import { registerArticlePublishingIpc } from '../article-publishing/article-publ
 import { registerWechatIPC } from '../ipc/wechat-ipc'
 import { SettingsService } from '../settings/settings-service'
 import { activateInstalledManagedClaude, registerSettingsIpc } from '../settings/settings-ipc'
+import { createPersonalizationService } from '../personalization/personalization-runtime'
 import { CredentialService } from '../credentials/credential-service'
 import { registerCredentialsIpc } from '../credentials/credentials-ipc'
 import { PermissionManager } from '../mcp/permission'
@@ -202,6 +203,12 @@ export async function bootstrapStateServices(runtime: CclinkStudioRuntimeState):
   await runtime.settingsService.loadState()
   console.log('[CCLink Studio] 设置系统已初始化')
 
+  runtime.personalizationService = createPersonalizationService(
+    runtime.settingsService,
+    () => runtime.mainWindow,
+  )
+  await runtime.personalizationService.load()
+
   const restoredDefaultRole = await runtime.agentRoleRegistry?.restoreArchivedDefault(
     runtime.settingsService.getAll().defaultAgentRoleRef,
   )
@@ -325,6 +332,7 @@ export async function shutdownStateServices(runtime: CclinkStudioRuntimeState): 
   await runShutdownStep('UsageLedgerService', () => runtime.usageLedgerService?.flush())
   await runShutdownStep('AgentRoleRegistry', () => runtime.agentRoleRegistry?.flush())
   await runShutdownStep('AgentRuntimeStateStore', () => runtime.agentRuntimeStateStore?.flush())
+  runtime.personalizationService = null
   runtime.workspaceStateService?.setBriefChangeListener(undefined)
   runtime.workspaceStateService = null
   runtime.workbenchTabModel = null
@@ -1505,6 +1513,12 @@ export async function bootstrapMainProcessServices(
     },
     (settings) => applyNetworkRouting(settings),
     () => runtime.browserDownloadStore,
+    async () => {
+      // 外观恢复失败不能中断后面的权限模式等重置。
+      await runtime.personalizationService
+        ?.handleSettingsReset()
+        .catch((error) => console.warn('[Personalization] 恢复默认失败:', error))
+    },
   )
   registerNetworkProxyIpc(runtime.trustedRendererGuard, () => runtime.settingsService!.getAll())
   console.log('[CCLink Studio] 设置 IPC 已注册')

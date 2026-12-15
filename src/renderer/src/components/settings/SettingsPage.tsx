@@ -44,6 +44,8 @@ import {
   IconTool,
 } from '../common/Icons'
 import { Toggle } from '../common/Toggle'
+import { PersonalizationSettings } from '../../features/personalization/PersonalizationSettings'
+import { usePersonalizationStore } from '../../features/personalization/personalization-store'
 import { VoiceInputSettings } from '../../features/voice-input/VoiceInputSettings'
 import { AgentCapabilitiesSettings } from './AgentCapabilitiesSettings'
 import { ComponentManagementSettings } from './ComponentManagementSettings'
@@ -196,6 +198,23 @@ const SETTINGS_SEARCH_INDEX: Array<{
     label: '主题、字号与时区',
     description: '调整主题、界面字号、缩放和状态栏时钟时区。',
     keywords: ['theme', 'font', 'zoom', 'timezone', '主题', '字号', '缩放', '时间', '时区'],
+  },
+  {
+    sectionId: 'appearance',
+    label: '工作台个性化',
+    description: '自定义工作台名称和图标，创建桌面替身。',
+    keywords: [
+      'name',
+      'icon',
+      'alias',
+      'dock',
+      '名称',
+      '图标',
+      '替身',
+      '桌面',
+      '快捷方式',
+      '启动页',
+    ],
   },
   {
     sectionId: 'updates',
@@ -747,12 +766,16 @@ export function SettingsPage({
     if (
       !window.confirm(
         '把所有设置恢复为默认值？不只是本页，无法撤销。\n\n' +
-          '会删除已保存的 Claude Code 和 Meshy 密钥，并清空 GitHub 用户名、自定义快捷键、网络代理和最近项目列表。' +
+          '会删除已保存的 Claude Code 和 Meshy 密钥，并清空工作台名称和图标、GitHub 用户名、自定义快捷键、网络代理和最近项目列表。' +
           '项目文件不受影响。',
       )
     )
       return
     await resetSettings()
+    await Promise.all([
+      usePersonalizationStore.getState().load(),
+      usePersonalizationStore.getState().loadAlias(),
+    ])
 
     await refreshSecretStatus()
     await refreshCredentialStatus()
@@ -903,8 +926,10 @@ export function SettingsPage({
           </section>
         )}
         {activeSection === 'diagnostics' && <DiagnosticsSettings navigate={navigateSettings} />}
+        {activeSection === 'appearance' && <PersonalizationSettings />}
         {activeSection === 'appearance' && (
           <section className="settings-section">
+            <h3>界面</h3>
             <div className="settings-group">
               <div className="settings-row">
                 <div className="settings-label">

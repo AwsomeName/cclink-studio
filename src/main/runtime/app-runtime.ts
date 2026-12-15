@@ -71,6 +71,7 @@ import type { MediaProjectService } from '../media-production/media-project-serv
 import type { MediaAssetService } from '../media-production/media-asset-service'
 import type { VideoGenerationService } from '../media-production/video-generation-service'
 import type { MediaRenderService } from '../media-production/media-render-service'
+import type { PersonalizationService } from '../personalization/personalization-service'
 import type { WorkbenchTabModel } from '../workbench/workbench-tab-model'
 import type { WorkbenchWindowService } from '../workbench/workbench-window-service'
 import type { BrowserBookmarkModel } from '../workbench/browser-bookmark-model'
@@ -106,6 +107,7 @@ export interface CclinkStudioRuntimeState {
   agentDeviceManager: AgentDeviceManager | null
   scrcpyBridge: ScrcpyBridge | null
   settingsService: SettingsService | null
+  personalizationService: PersonalizationService | null
   credentialService: CredentialService | null
   workspaceStateService: WorkspaceStateService | null
   workbenchTabModel: WorkbenchTabModel | null
@@ -207,6 +209,7 @@ export function createRuntimeState(isDev: boolean): CclinkStudioRuntimeState {
     agentDeviceManager: null,
     scrcpyBridge: null,
     settingsService: null,
+    personalizationService: null,
     credentialService: null,
     workspaceStateService: null,
     workbenchTabModel: null,
