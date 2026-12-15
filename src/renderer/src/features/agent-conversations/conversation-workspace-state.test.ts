@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { buildAgentSendPayload } from './payload'
 import { createAgentConversationState } from './conversation-state'
 import {
   buildAgentConversationWorkspaceSnapshot,
@@ -6,6 +7,35 @@ import {
 } from './conversation-workspace-state'
 
 describe('Agent conversation runtime migration', () => {
+  it('retains provenance in a partial save and reload without resuming the source', () => {
+    const c = createAgentConversationState('imported')
+    c.messages = [
+      {
+        role: 'user',
+        id: 'codex-t-user',
+        content: [{ type: 'text', text: '之前的问题' }],
+        rawText: '之前的问题',
+        timestamp: 1,
+      },
+    ]
+    c.importedFrom = { source: 'claude', sessionId: 'external', lastTurnId: 't' }
+    const snapshot = buildAgentConversationWorkspaceSnapshot(
+      {
+        conversations: { imported: c },
+        conversationOrder: ['imported'],
+        activeConversationId: 'imported',
+      },
+      null,
+      { includeConversationIds: new Set(['imported']) },
+    )
+    const restored = normalizeConversationSnapshot(JSON.parse(JSON.stringify(snapshot)))
+      ?.conversations.imported
+    expect(restored).toMatchObject({ importedFrom: c.importedFrom, sessionId: null })
+    expect(buildAgentSendPayload('继续', restored)).toMatchObject({
+      sessionId: null,
+      continuity: { recentMessages: [{ role: 'user', text: '之前的问题' }] },
+    })
+  })
   it('persists sent image references without image bytes and restores those references', () => {
     const conversation = createAgentConversationState('image-thread')
     conversation.messages = [

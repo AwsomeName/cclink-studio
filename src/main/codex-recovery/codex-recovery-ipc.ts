@@ -21,7 +21,7 @@ interface ConversationSection {
   activeConversationId?: string | null
 }
 
-/** Reads Studio's own Codex records and writes recovered turns back through WorkspaceState. */
+/** Reads local conversation records and writes recovered turns back through WorkspaceState. */
 export function registerCodexRecoveryIpc(
   workspaceState: Pick<WorkspaceStateService, 'getSnapshot' | 'setSection'>,
   guard: TrustedRendererGuard,
@@ -29,6 +29,7 @@ export function registerCodexRecoveryIpc(
     canAccess: (rendererId: number, workspacePath: string) => boolean
     isConversationBusy: (id: string) => boolean
     codexHome?: string
+    claudeConfigDir?: string
   },
 ): void {
   const read = async (path: string, ownerKey: string | null): Promise<ConversationSection> =>
@@ -37,6 +38,7 @@ export function registerCodexRecoveryIpc(
   const service = (ownerKey: string | null) =>
     new CodexRecoveryService({
       codexHome: deps.codexHome,
+      claudeConfigDir: deps.claudeConfigDir,
       isConversationBusy: deps.isConversationBusy,
       readConversations: async (path) =>
         Object.values((await read(path, ownerKey)).conversations ?? {}),
@@ -65,10 +67,11 @@ export function registerCodexRecoveryIpc(
     action: () => Promise<T>,
   ): Promise<CodexRecoveryIpcResult<T>> => {
     try {
-      if (!deps.canAccess(rendererId, path)) throw new Error('只能找回当前项目的会话')
+      if (!deps.canAccess(rendererId, path))
+        return { success: false, error: '只能导入当前项目的会话' }
       return { success: true, value: await action() }
-    } catch (error) {
-      return { success: false, error: error instanceof Error ? error.message : '找回失败' }
+    } catch {
+      return { success: false, error: '导入会话失败，请重试' }
     }
   }
 
