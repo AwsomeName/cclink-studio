@@ -10,6 +10,7 @@ import {
   IconBookmark,
   IconChevronDown,
   IconClose,
+  IconEraser,
   IconError,
   IconGlobe,
   IconHistory,
@@ -167,6 +168,7 @@ export function BrowserToolbar({
   const zoomInputRef = useRef<HTMLInputElement>(null)
   const [displayName, setDisplayName] = useState('')
   const [saving, setSaving] = useState(false)
+  const [clearingCache, setClearingCache] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [duplicateAccountId, setDuplicateAccountId] = useState<string | null>(null)
   const [accountLabel, setAccountLabel] = useState<string | null>(null)
@@ -835,6 +837,36 @@ export function BrowserToolbar({
     </button>
   )
 
+  const clearCache = async (): Promise<void> => {
+    if (clearingCache) return
+    setClearingCache(true)
+    try {
+      await window.cclinkStudio.browser.clearCacheAndReload(tabId)
+      showToast('已清理缓存并重新加载，登录状态已保留', 'success')
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      showToast(`清理缓存失败：${message}`, 'error')
+    } finally {
+      setClearingCache(false)
+    }
+  }
+
+  const renderClearCacheButton = (showLabel = false): React.ReactNode =>
+    bookmarkable && (
+      <button
+        type="button"
+        className="page-bar-button browser-clear-cache-button"
+        title="清理缓存并重新加载（保留登录状态）"
+        aria-label="清理缓存并重新加载"
+        aria-busy={clearingCache}
+        disabled={clearingCache}
+        onClick={() => void clearCache()}
+      >
+        <IconEraser size={15} />
+        {showLabel && <span>清理缓存</span>}
+      </button>
+    )
+
   const zoomSummaryButton = (
     <button
       type="button"
@@ -907,6 +939,7 @@ export function BrowserToolbar({
     <>
       <BrowserOpenAs tab={tab} />
       {zoomPercent !== 100 && zoomSummaryButton}
+      {renderClearCacheButton()}
       {bookmarkButton}
       <BrowserDownloadsMenu />
       {accountButton}
@@ -1174,6 +1207,7 @@ export function BrowserToolbar({
               <IconBrowserForward size={15} />
               <span>前进</span>
             </button>
+            {renderClearCacheButton(true)}
             {bookmarkButton}
             <BrowserDownloadsMenu />
             <BrowserHistoryMenu onOpenUrl={onOpenUrl} showLabel />

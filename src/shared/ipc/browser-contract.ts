@@ -84,6 +84,7 @@ export const browserIpcContracts = {
   goBack: bindIdentifier(browserIpc.goBack),
   goForward: bindIdentifier(browserIpc.goForward),
   reload: bindIdentifier(browserIpc.reload),
+  clearCacheAndReload: bindIdentifier(browserIpc.clearCacheAndReload),
   capturePage: bindIdentifier(browserIpc.capturePage),
   getCurrentURL: bindIdentifier(browserIpc.getCurrentURL),
   getActiveViewId: bindBrowserParser(browserIpc.getActiveViewId, (args) => {

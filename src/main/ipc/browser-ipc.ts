@@ -104,6 +104,10 @@ export function registerBrowserIpc(
     browserManager.reload(tabId)
   })
 
+  handle(browserIpcContracts.clearCacheAndReload, (_event, tabId) => {
+    return browserManager.clearCacheAndReload(tabId)
+  })
+
   handle(browserIpcContracts.capturePage, (_event, tabId) => {
     return browserManager.capturePage(tabId)
   })

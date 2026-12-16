@@ -14,6 +14,10 @@ const electronMocks = vi.hoisted(() => {
     },
     webRequest: { onBeforeSendHeaders: vi.fn() },
     flushStorageData: vi.fn().mockResolvedValue(undefined),
+    clearCache: vi.fn().mockResolvedValue(undefined),
+    clearCodeCaches: vi.fn().mockResolvedValue(undefined),
+    clearHostResolverCache: vi.fn().mockResolvedValue(undefined),
+    clearStorageData: vi.fn().mockResolvedValue(undefined),
   })
 
   const defaultSession = makeSession()
@@ -60,6 +64,7 @@ const electronMocks = vi.hoisted(() => {
       goBack: vi.fn(),
       goForward: vi.fn(),
       reload: vi.fn(),
+      reloadIgnoringCache: vi.fn(),
       undo: vi.fn(),
       redo: vi.fn(),
       cut: vi.fn(),
@@ -228,6 +233,32 @@ describe('BrowserManager popup adoption', () => {
     expect(session.removeListener).not.toHaveBeenCalled()
     manager.destroy()
     expect(session.removeListener).toHaveBeenCalledWith('will-download', expect.any(Function))
+  })
+
+  it('clears only re-downloadable data of the tab session, then reloads without cache', async () => {
+    const { manager, source } = await createSource()
+    source.currentUrl = 'https://mp.weixin.qq.com/cgi-bin/home'
+
+    await manager.clearCacheAndReload('source-tab')
+
+    expect(source.session).not.toBe(electronMocks.defaultSession)
+    expect(source.session.clearCache).toHaveBeenCalledTimes(1)
+    expect(electronMocks.defaultSession.clearCache).not.toHaveBeenCalled()
+    // 登录状态所在的 cookies / localstorage / indexdb 不得出现在清理范围内。
+    expect(source.session.clearStorageData.mock.calls).toEqual([
+      [{ origin: 'https://mp.weixin.qq.com', storages: ['serviceworkers', 'cachestorage'] }],
+    ])
+    expect(source.reloadIgnoringCache).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not reload a tab closed while its cache was being cleared', async () => {
+    const { manager, source } = await createSource()
+    source.session.clearCache.mockImplementationOnce(async () => manager.destroyView('source-tab'))
+
+    await manager.clearCacheAndReload('source-tab')
+
+    expect(source.reloadIgnoringCache).not.toHaveBeenCalled()
+    await expect(manager.clearCacheAndReload('source-tab')).rejects.toThrow('尚未就绪')
   })
 
   it('selects the ordinary environment for an Agent even when an account Tab is active', async () => {

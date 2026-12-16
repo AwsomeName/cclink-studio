@@ -3022,6 +3022,33 @@ export class BrowserManager {
     else wc?.reload()
   }
 
+  /**
+   * 清理当前 Tab 所在登录环境的网页缓存后重新加载。
+   * 只清可重新下载的内容（HTTP / 代码 / DNS 缓存，以及当前站点的 Service Worker 缓存）；
+   * Cookie、localStorage、IndexedDB 承载登录状态和网页草稿，不在此清理。
+   */
+  async clearCacheAndReload(tabId: string): Promise<void> {
+    const entry = this.views.get(tabId)
+    if (!entry || entry.view.webContents.isDestroyed()) {
+      throw new Error(`浏览器视图尚未就绪: ${tabId}`)
+    }
+    const wc = entry.view.webContents
+    const browserSession = wc.session
+    const url = wc.getURL()
+    await browserSession.clearCache()
+    await browserSession.clearCodeCaches({})
+    await browserSession.clearHostResolverCache()
+    if (/^https?:\/\//i.test(url)) {
+      await browserSession.clearStorageData({
+        origin: new URL(url).origin,
+        storages: ['serviceworkers', 'cachestorage'],
+      })
+    }
+    // 清理期间 Tab 可能已关闭或重建，不再操作旧页面。
+    if (this.views.get(tabId) !== entry || wc.isDestroyed()) return
+    this.reload(tabId, true)
+  }
+
   /** 捕获当前网页画面，供原生 View 暂时隐藏时作为无闪烁占位。 */
   async capturePage(tabId: string): Promise<string | null> {
     for (let attempt = 1; attempt <= 3; attempt += 1) {

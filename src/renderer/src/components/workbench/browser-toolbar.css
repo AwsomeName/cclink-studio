@@ -292,6 +292,7 @@
 }
 .browser-toolbar-shell .browser-options-row > .browser-downloads-menu,
 .browser-toolbar-shell .browser-options-row > .browser-bookmark-button,
+.browser-toolbar-shell .browser-options-row > .browser-clear-cache-button,
 .browser-toolbar-shell .browser-forward-compact {
   display: none;
 }
@@ -340,7 +341,23 @@
   height: 24px;
 }
 
-/* 窄栏按栏宽依次收起：1. 下载 → 2. 收藏 → 3. 前进；收起项在 ••• 面板显示。 */
+/* 并入标签行时空间紧，清理缓存只放在 ••• 面板。 */
+.browser-toolbar-shell.compact .browser-options-row > .browser-clear-cache-button {
+  display: inline-flex;
+}
+
+/* 窄栏按栏宽依次收起：1. 清理缓存 → 2. 下载 → 3. 收藏 → 4. 前进；收起项在 ••• 面板显示。 */
+@container page-bar (max-width: 740px) {
+  .browser-page-bar .page-bar-right > .browser-clear-cache-button {
+    display: none;
+  }
+}
+@container browser-row (max-width: 740px) {
+  .browser-toolbar-shell:not(.compact) .browser-options-row > .browser-clear-cache-button {
+    display: inline-flex;
+  }
+}
+
 @container page-bar (max-width: 660px) {
   .browser-page-bar .page-bar-right > .browser-downloads-menu {
     display: none;

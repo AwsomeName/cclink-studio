@@ -490,6 +490,20 @@ export function IconRefresh(p: IconProps = defaults): React.ReactElement {
   )
 }
 
+/** 橡皮擦（清理缓存） */
+export function IconEraser(p: IconProps = defaults): React.ReactElement {
+  return I(
+    p,
+    <path
+      d="M5.5 13.5 2.4 10.4a1 1 0 0 1 0-1.4L8.9 2.5a1 1 0 0 1 1.4 0l3.2 3.2a1 1 0 0 1 0 1.4l-6.4 6.4H5.5ZM5.6 5.8l4.6 4.6M7.1 13.5h6.4"
+      stroke="currentColor"
+      strokeWidth="1.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />,
+  )
+}
+
 /** 桌面显示器 */
 export function IconMonitor(p: IconProps = defaults): React.ReactElement {
   return I(

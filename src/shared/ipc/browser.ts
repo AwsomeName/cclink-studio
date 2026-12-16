@@ -809,6 +809,8 @@ export interface BrowserApiContract {
   goBack: (tabId: string) => Promise<void>
   goForward: (tabId: string) => Promise<void>
   reload: (tabId: string) => Promise<void>
+  /** 清理当前登录环境的网页缓存并重新加载；不清 Cookie、本地存储和登录状态。 */
+  clearCacheAndReload: (tabId: string) => Promise<void>
   capturePage: (tabId: string) => Promise<string | null>
   getCurrentURL: (tabId: string) => Promise<string>
   getActiveViewId: (workspaceKey?: string | null) => Promise<string | null>
@@ -901,6 +903,7 @@ export const browserIpc = {
   goBack: defineIpcCall<[string], void>('browser:goBack'),
   goForward: defineIpcCall<[string], void>('browser:goForward'),
   reload: defineIpcCall<[string], void>('browser:reload'),
+  clearCacheAndReload: defineIpcCall<[string], void>('browser:clearCacheAndReload'),
   capturePage: defineIpcCall<[string], string | null>('browser:capturePage'),
   getCurrentURL: defineIpcCall<[string], string>('browser:getCurrentURL'),
   getActiveViewId: defineIpcCall<[workspaceKey?: string | null], string | null>(

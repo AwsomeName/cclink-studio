@@ -39,6 +39,7 @@ export const browserApi: BrowserApiContract = {
   goBack: (tabId) => invokeIpcContract(browserIpc.goBack, tabId),
   goForward: (tabId) => invokeIpcContract(browserIpc.goForward, tabId),
   reload: (tabId) => invokeIpcContract(browserIpc.reload, tabId),
+  clearCacheAndReload: (tabId) => invokeIpcContract(browserIpc.clearCacheAndReload, tabId),
   capturePage: (tabId) => invokeIpcContract(browserIpc.capturePage, tabId),
   getCurrentURL: (tabId) => invokeIpcContract(browserIpc.getCurrentURL, tabId),
   getActiveViewId: (workspaceKey) => invokeIpcContract(browserIpc.getActiveViewId, workspaceKey),
