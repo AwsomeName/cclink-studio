@@ -208,8 +208,8 @@ export function ActivityBar(): React.ReactElement {
       void window.cclinkStudio.workTask
         .list()
         .then((result) => {
-          if (!disposed && requested === generation && result.success)
-            setWorkCounts(countWorkByMode(result.data))
+          if (!disposed && requested === generation)
+            setWorkCounts(result.success && !result.warning ? countWorkByMode(result.data) : null)
         })
         .catch(() => undefined)
     }

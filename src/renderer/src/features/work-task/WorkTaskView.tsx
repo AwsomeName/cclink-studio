@@ -1,3 +1,4 @@
+import { gitStep } from './git-step'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   WORK_TASK_MODE_LABEL,
@@ -50,7 +51,6 @@ const STEPS: Array<{
   },
   { key: 'agent', label: 'Agent 修改可写资源', doneAt: ['waiting', 'done'], activeAt: ['running'] },
   { key: 'confirm', label: '你确认结果', doneAt: ['done'], activeAt: ['waiting'] },
-  { key: 'commit', label: '提交到 Git', doneAt: ['done'], activeAt: [] },
 ]
 
 /** Hunks only: Git's file header repeats the path (escaped for non-ASCII) and adds nothing. */
@@ -96,9 +96,12 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
   const [goalDraft, setGoalDraft] = useState<string | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const toast = useToastStore((state) => state.show)
+  const request = useRef(0)
 
   const load = useCallback(async () => {
+    const ticket = ++request.current
     const result = await window.cclinkStudio.workTask.read({ path })
+    if (ticket !== request.current) return
     if (!result.success) {
       setLoadError(result.error)
       return
@@ -106,6 +109,7 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
     setLoadError(null)
     setSnapshot(result.data)
     const file = await window.cclinkStudio.fs.readFile(path).catch(() => null)
+    if (ticket !== request.current) return
     setRaw(file && file.encoding === 'utf-8' ? file.content : '')
     const title = result.data.document?.properties.title
     if (title && title !== tab.title) useTabStore.getState().updateTabTitle(tab.id, title)
@@ -132,13 +136,14 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
   const isBoard = properties?.mode === 'board-check'
   const isPublishing = properties?.mode === 'publishing'
   const isPart = properties?.mode === 'part-edit'
+  const commitStep = gitStep(status, snapshot?.git)
   const part = usePartEdit(path, root, writable[0]?.path ?? null, snapshot?.hash ?? '', isPart)
-  const partSteps = isPart ? partEditSteps(status, part) : []
+  const partSteps = isPart ? partEditSteps(status, part, snapshot?.git) : []
   const partVerified = partSteps.find((step) => step.key === 'verify')?.state === 'done'
   const isVideo = properties?.mode === 'ai-video'
   const video = useAiVideo(path, root, writable[0]?.path ?? null, snapshot?.hash ?? '', isVideo)
   const autoRender = useAutoRender(video, root, isVideo ? status : null)
-  const videoSteps = isVideo ? aiVideoSteps(status, video, autoRender.error) : []
+  const videoSteps = isVideo ? aiVideoSteps(status, video, autoRender.error, snapshot?.git) : []
   const videoRendered = videoSteps.find((step) => step.key === 'render')?.state === 'done'
   const videoRenderStuck = ['failed', 'pending'].includes(
     videoSteps.find((step) => step.key === 'render')?.state ?? '',
@@ -242,7 +247,7 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
       toast(
         result.data.commit
           ? `已完成并提交 ${result.data.commit.slice(0, 7)}`
-          : '已完成；没有生成 Git 提交，原因见记录',
+          : '已确认工作成果，未取得 Git 提交编号，请查看记录',
         result.data.commit ? 'success' : 'info',
       )
     })
@@ -681,6 +686,19 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
                       </li>
                     )
                   })}
+                  <li className={commitStep.state === 'pending' ? '' : commitStep.state}>
+                    <span className="work-task-step-mark">
+                      {commitStep.state === 'done'
+                        ? '✓'
+                        : commitStep.state === 'failed'
+                          ? '✕'
+                          : '○'}
+                    </span>
+                    <span className="work-task-step-label">
+                      {commitStep.label}
+                      {commitStep.evidence && <small>{commitStep.evidence}</small>}
+                    </span>
+                  </li>
                 </ol>
                 {isBoard && <BoardCheckResults check={check} />}
                 {diffs && diffs.length > 0 && !isPart && !isVideo && (

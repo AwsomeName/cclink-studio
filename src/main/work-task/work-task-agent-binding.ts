@@ -192,7 +192,13 @@ export class WorkTaskAgentBinding {
    */
   async reconcile(snapshot: WorkTaskSnapshot, root: string): Promise<WorkTaskSnapshot> {
     const properties = snapshot.document?.properties
-    if (properties?.status !== 'running' || this.hasLiveRun(properties.id)) return snapshot
+    // Publishing runs live in WebAffair, never in this process-local short-work map.
+    if (
+      properties?.mode === 'publishing' ||
+      properties?.status !== 'running' ||
+      this.hasLiveRun(properties.id)
+    )
+      return snapshot
     try {
       const next = await this.options.service.transition(
         snapshot.path,
@@ -294,7 +300,8 @@ export class WorkTaskAgentBinding {
   async getAffair(snapshot: WorkTaskSnapshot): Promise<string | null> {
     const id = snapshot.document?.properties.id
     if (!id) return null
-    return (await this.load()).tasks[id]?.affairId ?? null
+    const entry = (await this.load()).tasks[id]
+    return entry?.taskPath === snapshot.path ? (entry.affairId ?? null) : null
   }
 
   async bindAffair(snapshot: WorkTaskSnapshot, root: string, affairId: string): Promise<void> {

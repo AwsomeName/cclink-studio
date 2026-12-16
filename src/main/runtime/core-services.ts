@@ -953,6 +953,7 @@ export async function bootstrapMainProcessServices(
     window: () => runtime.mainWindow ?? null,
     sessionsFile: join(app.getPath('userData'), 'owners', 'sessions.json'),
   })
+  runtime.ownerRuntime = ownerRuntime
   const stopOwnerAffairRuns = (id: string) => ownerRuntime.stopAffairRuns(id)
   runtime.ownerAffairTools = new OwnerAffairTools(
     ownerAffairs,
@@ -1303,8 +1304,8 @@ export async function bootstrapMainProcessServices(
     runtime.fileService,
     () => runtime.scheduledTaskService ?? null,
   )
-  longtermTaskService.start()
-  registerWorkTaskIpc({
+  runtime.workTaskCleanup = registerWorkTaskIpc({
+    publishing: runtime.publishingTaskFollower,
     longterm: longtermTaskService,
     service: workTaskService,
     fileService: runtime.fileService,
@@ -1313,6 +1314,7 @@ export async function bootstrapMainProcessServices(
     getMainWindow: () => runtime.mainWindow ?? null,
     guard: runtime.trustedRendererGuard,
   })
+  longtermTaskService.start()
 
   try {
     runtime.gitWorkspaceService = new GitWorkspaceService(runtime.workspaceStateService!, {
@@ -1738,6 +1740,15 @@ export async function shutdownMainProcessServices(
 ): Promise<void> {
   if (runtime.ownerArchiveTimer) clearInterval(runtime.ownerArchiveTimer)
   runtime.ownerArchiveTimer = null
+  await runShutdownStep('OwnerRuntime', () => runtime.ownerRuntime?.dispose())
+  runtime.ownerRuntime = null
+  runtime.ownerAffairTools = null
+  runtime.ownerMemoryTools = null
+  runtime.ownerIdentity = null
+  await runShutdownStep('WorkTask', () => runtime.workTaskCleanup?.())
+  runtime.workTaskCleanup = null
+  runtime.workTaskAgentBinding = null
+  runtime.publishingTaskFollower = null
   await runShutdownStep('CodexDiagnostics', () => runtime.diagnosticsIpcCleanup?.())
   runtime.diagnosticsIpcCleanup = null
   await runShutdownStep('RendererWorkspaceStateFlush', async () => {

@@ -63,10 +63,11 @@ describe('LongtermTaskService', () => {
     await rm(root, { recursive: true, force: true })
   })
 
-  const create = (trialRun: boolean) =>
+  const create = (trialRun: boolean, folder?: string) =>
     access(() =>
       service().create({
         root,
+        folder,
         title: '主板资料周检',
         duty: '确认主板 BOM 和坐标一致',
         resources: ['主板'],
@@ -75,6 +76,17 @@ describe('LongtermTaskService', () => {
         trialRun,
       }),
     )
+
+  it('lists and reconciles a deep schedule after restart', async () => {
+    const { snapshot } = await create(false, 'a/b/c/d/e/f/g/h/i')
+    const next = service()
+    expect((await access(() => next.list(root))).map((item) => item.path)).toEqual([snapshot.path])
+    await next.reconcile(root)
+    expect(scheduled.listRuns).toHaveBeenCalledWith(
+      root,
+      snapshot.document?.properties.scheduled_task,
+    )
+  })
 
   it('writes the file, registers a shared schedule, enables it here and runs once', async () => {
     const { snapshot, problem } = await create(true)
@@ -197,6 +209,60 @@ describe('LongtermTaskService', () => {
       '- 2026-12-01 09:05 手动运行 · 完成 · 结论：发现问题 → [结果](<运行结果/主板资料周检/2026-12-01-0905.md>)（运行 1234abcd）',
     ])
     expect(text).not.toContain('运行 ffff0000')
+  })
+
+  it('drains pending runs before restart and ignores late notifications from the old service', async () => {
+    const { snapshot } = await create(false)
+    const listeners = new Set<(path: string) => void>()
+    const onChanged = (fn: (path: string) => void) => {
+      listeners.add(fn)
+      return () => listeners.delete(fn)
+    }
+    const scheduler = { ...scheduled, onChanged }
+    const createService = () => new LongtermTaskService(files, () => scheduler as never)
+    const notify = vi.fn()
+    for (let i = 0; i < 2; i++) {
+      const current = createService()
+      current.onChanged(notify)
+      current.start()
+      current.start()
+      expect(listeners.size).toBe(1)
+      const [changed] = listeners
+      runs.push({
+        id: 'abc0000' + i,
+        trigger: 'manual',
+        status: 'completed',
+        createdAt: i + 1,
+      } as ScheduledTaskRun)
+      let finish!: () => void
+      const blocked = new Promise<void>((resolve) => {
+        finish = resolve
+      })
+      scheduled.listRuns.mockImplementationOnce(async () => {
+        await blocked
+        return { success: true, runs }
+      })
+      changed(root)
+      changed(root)
+      await vi.waitFor(() => expect(scheduled.listRuns).toHaveBeenCalled())
+      let stopped = false
+      const stopping = Promise.resolve(current.stop()).then(() => {
+        stopped = true
+      })
+      await Promise.resolve()
+      expect(stopped).toBe(false)
+      expect(listeners.size).toBe(0)
+      finish()
+      await stopping
+      expect(current['reconciling'].size).toBe(0)
+      expect(notify).toHaveBeenCalledTimes(i + 1)
+      scheduled.listRuns.mockClear()
+      changed(root)
+      await current.stop()
+      expect(scheduled.listRuns).not.toHaveBeenCalled()
+    }
+    const text = await readFile(snapshot.path, 'utf8')
+    expect(text.match(/运行 abc0000[01]/g)).toEqual(['运行 abc00000', '运行 abc00001'])
   })
 
   it('does not overwrite a same-named file that appears while creating', async () => {

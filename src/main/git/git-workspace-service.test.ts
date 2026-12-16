@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -610,6 +611,59 @@ async function gitOutput(cwd: string, args: string[]): Promise<string> {
 }
 
 describe('commitPaths (ADR 0035)', () => {
+  it('requires the current task revision, scope and trailer on the active branch after restart', async () => {
+    const root = join(tempDir, 'receipt')
+    await mkdir(root)
+    const path = join(root, '稿件[1].work.md')
+    const input = {
+      workspacePath: root,
+      taskId: '1234',
+      paths: [path],
+      taskHash: createHash('sha256').update('done').digest('hex'),
+    }
+    const verify = () => createService(root).verifyWorkCommit(input)
+    expect((await verify()).state).toBe('not-repository')
+    await git(root, ['init', '-b', 'main'])
+    await git(root, ['config', 'user.name', 'Studio Test'])
+    await git(root, ['config', 'user.email', 'test@example.invalid'])
+    await writeFile(path, 'done')
+    await writeFile(join(root, 'other'), 'out of scope')
+    await git(root, ['add', '.'])
+    await git(root, ['commit', '-m', 'Studio-Work: 1234'])
+    expect((await verify()).state).toBe('unverified')
+    await writeFile(path, 'pending')
+    await git(root, ['commit', '-am', 'not a receipt'])
+    expect((await verify()).state).toBe('unverified')
+    await writeFile(path, 'done')
+    await git(root, ['commit', '-am', 'Studio-Work: 1234'])
+    const head = (await gitOutput(root, ['rev-parse', 'HEAD'])).trim()
+    await git(root, ['commit', '--allow-empty', '-m', 'unrelated'])
+    expect(await verify()).toEqual({ state: 'committed', commit: head })
+    expect((await createService(root).verifyWorkCommit({ ...input, taskId: '123' })).state).toBe(
+      'unverified',
+    )
+    expect(
+      (await createService(root).verifyWorkCommit({ ...input, taskHash: '0'.repeat(64) })).state,
+    ).toBe('unverified')
+  })
+  it('limits the commit to a literal task path even when its title contains brackets', async () => {
+    const root = join(tempDir, 'literal')
+    await mkdir(root)
+    await git(root, ['init', '-b', 'main'])
+    await git(root, ['config', 'user.name', 'Studio Test'])
+    await git(root, ['config', 'user.email', 'test@example.invalid'])
+    const path = join(root, 'draft[1].work.md')
+    await writeFile(path, 'done')
+    await writeFile(join(root, 'draft1.work.md'), 'unrelated')
+    const result = await createService(root).commitPaths({
+      workspacePath: root,
+      paths: [path],
+      message: 'Studio-Work: 1234',
+    })
+    expect(result.success).toBe(true)
+    expect(await gitOutput(root, ['ls-tree', '--name-only', 'HEAD'])).toBe('draft[1].work.md\n')
+  })
+
   it('commits only the given paths and leaves other staged and modified files alone', async () => {
     const workspacePath = join(tempDir, 'paths-workspace')
     await mkdir(join(workspacePath, '任务'), { recursive: true })

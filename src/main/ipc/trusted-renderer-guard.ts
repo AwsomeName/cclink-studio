@@ -85,6 +85,11 @@ export class TrustedIpcRegistrationScope {
     this.disposers.push(() => ipcMain.removeListener(channel, listener))
   }
 
+  onDispose(cleanup: () => void): void {
+    this.assertActive()
+    this.disposers.push(cleanup)
+  }
+
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
@@ -249,9 +254,6 @@ export function registerTrustedIpcContract<Args extends unknown[], Result>(
   guard: TrustedRendererGuard,
   handler: (event: IpcMainInvokeEvent, ...args: Args) => Result | Promise<Result>,
 ): void {
-  localHandlers.set(contract.channel, (...args) =>
-    handler(LOCAL_EVENT, ...contract.parseArgs(args)),
-  )
   registerTrustedIpcHandler<unknown[], Result | Promise<Result>>(
     contract.channel,
     guard,
@@ -266,6 +268,13 @@ export function registerTrustedIpcContract<Args extends unknown[], Result>(
       return handler(event, ...parsedArgs)
     },
   )
+  // Publish the in-process route only after registration succeeds. An old window must
+  // neither retain its services nor unregister a replacement window's route.
+  const local = (...args: unknown[]) => handler(LOCAL_EVENT, ...contract.parseArgs(args))
+  localHandlers.set(contract.channel, local)
+  guard.ipcRegistrations?.onDispose(() => {
+    if (localHandlers.get(contract.channel) === local) localHandlers.delete(contract.channel)
+  })
 }
 
 export function createTrustedIpcRegistrar(guard: TrustedRendererGuard): TrustedIpcRegistrar {

@@ -53,6 +53,10 @@ describe('publishing outcome', () => {
       publishingOutcome(affair({ status: 'waiting-human', currentStepId: 'save-draft' })),
     ).toMatchObject({ status: 'waiting', reason: expect.stringContaining('需要你处理') })
     expect(publishingOutcome(affair({ status: 'draft' }))).toBeNull()
+    expect(publishingOutcome(affair({ status: 'result-unknown' }))).toMatchObject({
+      status: 'waiting',
+      reason: expect.stringContaining('只允许核验'),
+    })
   })
 })
 
@@ -80,6 +84,30 @@ describe('PublishingTaskFollower', () => {
     await rm(root, { recursive: true, force: true })
   })
 
+  it('drains accepted updates before stopping and ignores events after shutdown', async () => {
+    const getAffair = vi.fn(() => affair({ status: 'running', currentStepId: 'save-draft' }))
+    const follower = new PublishingTaskFollower({ service: tasks, binding, getAffair })
+    let unblock!: () => void
+    const blocked = new Promise<void>((resolve) => {
+      unblock = resolve
+    })
+    vi.spyOn(binding, 'tasksForAffair').mockImplementationOnce(async () => {
+      await blocked
+      return []
+    })
+    const pending = follower.affairChanged(AFFAIR)
+    let stopped = false
+    const stopping = follower.stop().then(() => {
+      stopped = true
+    })
+    await vi.waitFor(() => expect(getAffair).toHaveBeenCalledTimes(1))
+    expect(stopped).toBe(false)
+    unblock()
+    await Promise.all([pending, stopping])
+    await follower.affairChanged(AFFAIR)
+    expect(getAffair).toHaveBeenCalledTimes(1)
+  })
+
   it('moves the linked task from draft to waiting once the draft is held, logging once', async () => {
     const task = await access(() =>
       tasks.create({
@@ -101,6 +129,35 @@ describe('PublishingTaskFollower', () => {
     let read = await access(() => tasks.read(task.path, root))
     expect(read.document?.properties.status).toBe('running')
 
+    // The list and detail endpoints both reconcile a snapshot on read.
+    read = await access(() => binding.reconcile(read, root))
+    expect(read.document?.properties.status).toBe('running')
+    expect(read.document?.records.at(-1)?.text).not.toContain('中断')
+    // A file written by an older Studio may have drifted since the last event.
+    await access(() => tasks.transition(task.path, root, 'waiting', '旧版误报中断'))
+    await follower.affairChanged(AFFAIR)
+    const recovered = await access(() => tasks.read(task.path, root))
+    expect(recovered.document?.properties.status).toBe('running')
+    await follower.affairChanged(AFFAIR)
+    expect((await access(() => tasks.read(task.path, root))).hash).toBe(recovered.hash)
+
+    current = affair({ status: 'interrupted', currentStepId: 'save-draft' })
+    const restarted = new PublishingTaskFollower({
+      service: tasks,
+      binding: new WorkTaskAgentBinding({
+        storePath: join(root, 'userData', 'sessions.json'),
+        service: tasks,
+        files,
+      }),
+      getAffair: () => current,
+    })
+    const interrupted = await access(() => restarted.reconcile(recovered, root))
+    expect(interrupted.document?.properties.status).toBe('waiting')
+    expect(interrupted.document?.records.at(-1)?.text).toContain('发布执行中断')
+    current = affair({ status: 'checking-runtime', currentStepId: 'save-draft' })
+    expect(
+      (await access(() => restarted.reconcile(interrupted, root))).document?.properties.status,
+    ).toBe('running')
     current = affair({ status: 'waiting-human', currentStepId: 'publish' })
     await follower.affairChanged(AFFAIR)
     await follower.affairChanged(AFFAIR)

@@ -23,7 +23,7 @@ import { ownerPreferencesIpc } from '../../shared/ipc/owner-preferences'
 import { ownerMemoryIpc } from '../../shared/ipc/owner-memory'
 import { ownerRuntimeIpc, ownerRuntimeIpcEvents } from '../../shared/ipc/owner-runtime'
 import {
-  invokeTrustedLocally as call,
+  invokeTrustedLocally,
   registerTrustedIpcContract,
   type TrustedRendererGuard,
 } from '../ipc/trusted-renderer-guard'
@@ -34,6 +34,9 @@ import type { OwnerProfileService } from './owner-profiles'
 
 const kindSchema = z.enum(['codex', 'claude-code', 'agy'])
 const sessionsSchema = z.object({ version: z.literal(1), kinds: z.record(z.string(), kindSchema) })
+// Only an unfinished worker can resume by checking the original ticket (ADR 0039).
+const MAX_RECOVERABLE = 16
+const RECOVERY_MS = 3 * 60_000
 const TERMINAL = new Set(['succeeded', 'failed', 'cancelled', 'interrupted'])
 
 export interface OwnerRuntimeDeps {
@@ -64,15 +67,17 @@ export class OwnerRuntime {
   private readonly cache = new Map<string, Affair>()
   private readonly disabled = new Set<string>()
   private kinds: Record<string, OwnerAgentKind> = {}
-  private readonly replies = new Map<string, string>()
-  private readonly watched = new Set<string>()
+  private readonly watched = new Map<string, { reply?: string }>()
+  private readonly recovery = new Map<string, ReturnType<typeof setTimeout>>()
+  private readonly unsubscribeWork: () => void
+  private disposed = false
   private unsubscribe: (() => void) | null = null
   private loaded: Promise<void> | null = null
   readonly work: OwnerWork
 
   constructor(private readonly deps: OwnerRuntimeDeps) {
     this.work = createOwnerWork(this.port())
-    this.work.subscribeWork(() => this.broadcastState())
+    this.unsubscribeWork = this.work.subscribeWork(() => this.broadcastState())
   }
 
   /** Reads affairs, Owner states and session runtimes once; safe to call repeatedly. */
@@ -135,8 +140,31 @@ export class OwnerRuntime {
     }
   }
   dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    this.unsubscribeWork()
+    this.work.dispose()
     this.unsubscribe?.()
     this.unsubscribe = null
+    for (const timer of this.recovery.values()) clearTimeout(timer)
+    this.recovery.clear()
+    this.watched.clear()
+  }
+
+  private release(key: string, recoverable = false): void {
+    const timer = this.recovery.get(key)
+    if (recoverable && this.watched.has(key)) {
+      if (timer) return
+      const oldest = this.recovery.keys().next().value
+      if (oldest && this.recovery.size >= MAX_RECOVERABLE) this.release(oldest)
+      const expiry = setTimeout(() => this.release(key), RECOVERY_MS)
+      expiry.unref()
+      this.recovery.set(key, expiry)
+      return
+    }
+    if (timer) clearTimeout(timer)
+    this.recovery.delete(key)
+    this.watched.delete(key)
   }
 
   /** Drop native continuity, including disk-only sessions. Visible transcripts remain in workspace state. */
@@ -205,6 +233,7 @@ export class OwnerRuntime {
   }
 
   private notifyAffair(id: string) {
+    if (this.disposed) return
     const window = this.deps.window()
     if (window && !window.isDestroyed())
       window.webContents.send(ownerDirectoryIpcEvents.changed, id)
@@ -214,23 +243,31 @@ export class OwnerRuntime {
     if (window && !window.isDestroyed())
       window.webContents.send(ownerRuntimeIpcEvents.state, this.work.snapshot())
   }
-  /** Keeps the final reply of every run the runtime started, for its receipt check. */
+  /** Accept only the first final reply for this exact outstanding run. */
   private watch(bridge: AgentBridge) {
     if (this.unsubscribe) return
     this.unsubscribe = bridge.onRuntimeEvent((event: AgentRuntimeEvent) => {
-      if (event.type !== 'complete' || !event.runId) return
+      if (!event.runId || (event.type !== 'complete' && event.type !== 'error')) return
       const key = event.conversationId + '\0' + event.runId
-      if (!this.watched.has(key)) return
+      const entry = this.watched.get(key)
+      if (!entry) return
+      if (event.type === 'error') return this.release(key)
+      if (entry.reply !== undefined) return
       const result =
         event.data && typeof event.data === 'object'
           ? (event.data as { result?: unknown }).result
           : null
-      this.replies.set(key, typeof result === 'string' ? result : '')
+      entry.reply = typeof result === 'string' ? result : ''
     })
   }
 
   private port(): OwnerWorkPort {
+    const call: typeof invokeTrustedLocally = (contract, ...args) => {
+      if (this.disposed) throw Error('Bot 运行时已停止')
+      return invokeTrustedLocally(contract, ...args)
+    }
     const bridge = () => {
+      if (this.disposed) throw Error('Bot 运行时已停止')
       const b = this.deps.bridge()
       if (!b) throw Error('Agent 服务未就绪')
       this.watch(b)
@@ -313,7 +350,8 @@ export class OwnerRuntime {
           if (b.isBusy(id)) return { status: 'ignored', reason: 'busy' }
           const kind = this.kinds[id] ?? 'codex'
           const runId = 'run-' + randomUUID()
-          this.watched.add(id + '\0' + runId)
+          const key = id + '\0' + runId
+          this.watched.set(key, {})
           try {
             const parsed = parseOwnerConversation(id)
             const affair = parsed ? await this.deps.affairs.read(parsed.affairId) : null
@@ -346,6 +384,7 @@ export class OwnerRuntime {
                 (this.cache.get(affair.id) ?? affair).paused?.at !== pausedAt)
             )
               throw Error('交办暂停状态已变化')
+            if (this.disposed) throw Error('Bot 运行时已停止')
             await b.startStudioRun({
               conversationId: id,
               title,
@@ -383,19 +422,31 @@ export class OwnerRuntime {
             })
             return { status: 'accepted', runId, memoryUsed: notes?.used }
           } catch (e) {
-            this.watched.delete(id + '\0' + runId)
+            this.release(key)
             return { status: 'failed', error: e instanceof Error ? e.message : String(e) }
           }
         },
         getStatus: async (id) => ({ busy: bridge().isBusy(id) }),
-        getRunStatus: async (id, runId) => bridge().getRunStatus(id, runId),
-        replies: (id, runId) => {
+        getRunStatus: async (id, runId) => {
+          const state = bridge().getRunStatus(id, runId)
+          if (state && TERMINAL.has(state.status) && state.status !== 'succeeded')
+            this.release(id + '\0' + runId)
+          return state
+        },
+        releaseReceipt: (id, runId, recoverable) => this.release(id + '\0' + runId, recoverable),
+        replies: (id, runId, worker) => {
           const key = id + '\0' + runId
-          const reply = this.replies.get(key)
-          if (reply !== undefined) return [reply]
+          const entry = this.watched.get(key)
+          if (entry?.reply !== undefined) {
+            if (!worker) this.release(key)
+            return [entry.reply]
+          }
           const run = this.deps.bridge()?.getRunStatus(id, runId)
-          // A run from before a restart left no reply here; the loop treats that as unmatched.
-          return run && TERMINAL.has(run.status) && !this.watched.has(key) ? [] : null
+          // A success can precede its complete event. Older runs have no local reply.
+          if (!run || !TERMINAL.has(run.status)) return null
+          if (entry && run.status === 'succeeded') return null
+          this.release(key)
+          return []
         },
       },
     }

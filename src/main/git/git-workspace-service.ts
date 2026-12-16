@@ -1,3 +1,4 @@
+import type { WorkTaskGitResult } from '../../shared/ipc/work-task'
 import { readWorkspaceSettings } from '../workspace/workspace-settings-files'
 import { workspaceSettingsPath } from '../../shared/workspace-settings'
 import {
@@ -1061,6 +1062,66 @@ export class GitWorkspaceService {
     }
   }
 
+  /** Verify the task revision and path scope against this branch, including after restart.
+   * Never infer success from a task's editable frontmatter or a matching message alone. */
+  async verifyWorkCommit(input: {
+    workspacePath: string
+    taskId: string
+    taskHash: string
+    paths: string[]
+  }): Promise<WorkTaskGitResult> {
+    const unknown = { state: 'unverified', message: '未核实这次 Git 提交' } as const
+    try {
+      const workspace = await this.workspaceStateService.resolveLocalWorkspace(input.workspacePath)
+      if (!workspace.valid || !workspace.workspacePath || !input.paths.length) return unknown
+      const root = await realpath(workspace.workspacePath)
+      const top = await this.runner.run(root, ['rev-parse', '--show-toplevel'])
+      if ((await realpath(top.stdout.trim())) !== root) return unknown
+      const paths = input.paths.map((path) =>
+        relative(resolve(input.workspacePath), path).split(sep).join('/'),
+      )
+      if (paths.some((p) => !p || p.startsWith('../') || isAbsolute(p))) return unknown
+      const task = paths[0]
+      const log = await this.runner.run(root, [
+        '--literal-pathspecs',
+        'log',
+        '-1',
+        '--format=%H%x00%B',
+        '--',
+        task,
+      ])
+      const [commit, body] = log.stdout.split('\0')
+      if (
+        !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit) ||
+        !body?.split('\n').includes('Studio-Work: ' + input.taskId)
+      )
+        return unknown
+      const changed = await this.runner.run(root, [
+        'diff-tree',
+        '--no-commit-id',
+        '--root',
+        '--no-renames',
+        '-r',
+        '-z',
+        '--name-only',
+        commit,
+      ])
+      const names = changed.stdout.split('\0').filter(Boolean)
+      if (
+        !names.includes(task) ||
+        names.some((name) => !paths.some((p) => p === name || name.startsWith(p + '/')))
+      )
+        return unknown
+      const blob = await this.transferRunner.readPolicyBlob(root, commit + ':' + task)
+      if (createHash('sha256').update(blob).digest('hex') !== input.taskHash) return unknown
+      return { state: 'committed', commit }
+    } catch (error) {
+      return isNotRepositoryError(error)
+        ? { state: 'not-repository', message: '当前项目未使用 Git，无须提交' }
+        : unknown
+    }
+  }
+
   /**
    * Commits exactly the given paths (ADR 0035 short work completion). Other staged or modified
    * files are left as they were; paths outside the repository are refused.
@@ -1111,17 +1172,11 @@ export class GitWorkspaceService {
       return { success: false, message: '当前仓库正在执行 Git 操作，请稍候', commit: null }
     this.activeOperations.add(repositoryRoot)
     try {
-      await this.runner.run(repositoryRoot, ['add', '-A', '--', ...relativePaths])
+      // A task title like draft[1] must never select a second file named draft1.
+      const pathspecs = relativePaths.map((path) => ':(literal)' + path)
+      await this.runner.run(repositoryRoot, ['add', '-A', '--', ...pathspecs])
       const changed = await this.runner
-        .run(repositoryRoot, [
-          'diff',
-          '--cached',
-          '--name-only',
-          '-z',
-          'HEAD',
-          '--',
-          ...relativePaths,
-        ])
+        .run(repositoryRoot, ['diff', '--cached', '--name-only', '-z', 'HEAD', '--', ...pathspecs])
         .catch(() =>
           // A repository without commits has no HEAD yet; everything staged under the paths counts.
           this.runner.run(repositoryRoot, [
@@ -1130,7 +1185,7 @@ export class GitWorkspaceService {
             '--name-only',
             '-z',
             '--',
-            ...relativePaths,
+            ...pathspecs,
           ]),
         )
       if (!changed.stdout.split('\0').some(Boolean)) {
@@ -1143,7 +1198,7 @@ export class GitWorkspaceService {
         '-m',
         input.message,
         '--',
-        ...relativePaths,
+        ...pathspecs,
       ])
       const head = await this.runner.run(repositoryRoot, ['rev-parse', 'HEAD'])
       return { success: true, message: '提交成功', commit: head.stdout.trim() }

@@ -1,5 +1,5 @@
 import type { WebAffair } from '../../shared/web-affairs/web-affair-types'
-import type { WorkTaskService } from './work-task-service'
+import type { WorkTaskService, WorkTaskSnapshot } from './work-task-service'
 import type { WorkTaskAgentBinding } from './work-task-agent-binding'
 
 /**
@@ -64,7 +64,7 @@ export function publishingOutcome(affair: WebAffair): PublishingOutcome | null {
 
 /** Moves linked short works when their publishing task changes. */
 export class PublishingTaskFollower {
-  private readonly applied = new Map<string, string>()
+  private stopped = false
   private queue: Promise<void> = Promise.resolve()
 
   constructor(
@@ -75,12 +75,29 @@ export class PublishingTaskFollower {
     },
   ) {}
 
+  stop(): Promise<void> {
+    this.stopped = true
+    return this.queue
+  }
+
   affairChanged(affairId: string): Promise<void> {
+    if (this.stopped) return this.queue
     this.queue = this.queue
       .catch(() => undefined)
       .then(() => this.follow(affairId))
       .catch((error: unknown) => console.warn('[WorkTask] 跟随发布任务失败:', error))
     return this.queue
+  }
+
+  /** Catch up from the owner after a restart or missed event. Never restart a publish. */
+  async reconcile(snapshot: WorkTaskSnapshot, root: string): Promise<WorkTaskSnapshot> {
+    const props = snapshot.document?.properties
+    if (props?.mode !== 'publishing' || props.status === 'done' || props.status === 'dropped')
+      return snapshot
+    const id = await this.options.binding.getAffair(snapshot)
+    if (!id) return snapshot
+    await this.affairChanged(id)
+    return this.options.service.read(snapshot.path, root)
   }
 
   private async follow(affairId: string): Promise<void> {
@@ -90,13 +107,16 @@ export class PublishingTaskFollower {
     if (!outcome) return
     const { service, binding } = this.options
     for (const task of await binding.tasksForAffair(affairId)) {
-      const key = `${outcome.status}|${outcome.reason}`
-      if (this.applied.get(task.taskId) === key) continue
+      const reason = outcome.reason.replace(/\s*\n\s*/g, ' ').trim()
       const changed = await binding.withRoot(task.root, async () => {
         const snapshot = await service.read(task.taskPath, task.root)
-        const status = snapshot.document?.properties.status
-        if (!status || status === 'done' || status === 'dropped') return false
-        if (snapshot.document?.records.at(-1)?.text.endsWith(outcome.reason)) return false
+        const props = snapshot.document?.properties
+        if (props?.id !== task.taskId || props.mode !== 'publishing') return false
+        const status = props.status
+        if (status === 'done' || status === 'dropped') return false
+        // Deduplicate against the actual file, including changes made by an older Studio.
+        if (status === outcome.status && snapshot.document?.records.at(-1)?.text.endsWith(reason))
+          return false
         if (outcome.status === 'running') {
           if (status === 'running')
             await service.appendRecord(task.taskPath, task.root, outcome.reason)
@@ -111,7 +131,6 @@ export class PublishingTaskFollower {
         }
         return true
       })
-      this.applied.set(task.taskId, key)
       if (changed) binding.notifyChanged(task.root)
     }
   }

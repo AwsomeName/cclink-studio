@@ -56,6 +56,60 @@ describe('WorkTaskService', () => {
     expect(await readdir(join(root, '任务', '短工作'))).toEqual(['整理需求说明.work.md'])
   })
 
+  it('finds deep and default work after an earlier directory with 5000 ordinary files', async () => {
+    const normal = await create()
+    const deep = await create('九层', '1/2/3/4/5/6/7/8/9')
+    const bulk = join(root, '000-bulk')
+    await mkdir(bulk)
+    const original = files.readDir.bind(files)
+    vi.spyOn(files, 'readDir').mockImplementation(async (dir) =>
+      dir === bulk
+        ? Array.from({ length: 5000 }, (_, i) => ({
+            name: String(i),
+            path: join(dir, String(i)),
+            type: 'file' as const,
+          }))
+        : original(dir),
+    )
+    const listed = await access(() => new WorkTaskService(files).list(root))
+    expect(listed.map((item) => item.path).sort()).toEqual([normal.path, deep.path].sort())
+  })
+
+  it('prioritizes default work and reports truncation when directory budget runs out', async () => {
+    const task = await create()
+    const original = files.readDir.bind(files)
+    const readDir = vi.spyOn(files, 'readDir').mockImplementation(async (dir) => {
+      if (dir === root)
+        return [
+          ...Array.from({ length: 5001 }, (_, i) => ({
+            name: String(i),
+            path: join(dir, String(i)),
+            type: 'directory' as const,
+          })),
+          ...(await original(dir)),
+        ]
+      return dir.startsWith(join(root, '任务')) ? original(dir) : []
+    })
+    const warn = vi.fn()
+    expect(await access(() => tasks.list(root, warn))).toMatchObject([{ path: task.path }])
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('已达到扫描上限'))
+    expect(readDir.mock.calls.length).toBeLessThanOrEqual(5000)
+  })
+
+  it('reports unreadable subtrees and keeps accessible work', async () => {
+    const task = await create()
+    const bad = join(root, 'denied')
+    await mkdir(bad)
+    const original = files.readDir.bind(files)
+    vi.spyOn(files, 'readDir').mockImplementation(async (dir) => {
+      if (dir === bad) throw Error('EACCES')
+      return original(dir)
+    })
+    const warn = vi.fn()
+    expect(await access(() => tasks.list(root, warn))).toMatchObject([{ path: task.path }])
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('1 个目录读取失败'))
+  })
+
   it('numbers same-titled tasks and lists them across folders, skipping build folders', async () => {
     await create()
     const second = await create()

@@ -1,3 +1,4 @@
+import { gitStep } from './git-step'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
@@ -6,6 +7,7 @@ import {
   cadScriptVersionLabel,
   type CadScriptRevision,
 } from '@shared/cad/cad-script'
+import type { WorkTaskGitResult } from '@shared/ipc/work-task'
 import type { WorkTaskStatus } from '@shared/work-task/work-task-file'
 import { useAgentStore } from '../../stores'
 import { useToastStore } from '../../components/common/Toast'
@@ -440,7 +442,11 @@ export interface PartStep {
 }
 
 /** 开始 → 生成 → 核验 → 等你确认 → 提交, each from task status and the part files on disk. */
-export function partEditSteps(status: WorkTaskStatus | null, state: PartEditState): PartStep[] {
+export function partEditSteps(
+  status: WorkTaskStatus | null,
+  state: PartEditState,
+  git?: WorkTaskGitResult,
+): PartStep[] {
   const generated = partGenerated(state)
   const measurements = state.after?.revision?.measurements
   const verified = Boolean(generated && measurements?.valid && measurements.solidCount >= 1)
@@ -482,7 +488,7 @@ export function partEditSteps(status: WorkTaskStatus | null, state: PartEditStat
       evidence:
         status === 'waiting' && verified ? '在上面叠加对比改前改后，没问题就确认并提交' : undefined,
     },
-    { key: 'commit', label: '提交到 Git', state: finished ? 'done' : 'pending' },
+    gitStep(status, git),
   ]
 }
 
