@@ -32,6 +32,7 @@ import { authIpc } from '../../shared/ipc/auth'
 import { browserDownloadIpc, browserIpc, browserTaskIpc } from '../../shared/ipc/browser'
 import { cadIpc } from '../../shared/ipc/cad'
 import { cclinkIpc } from '../../shared/ipc/cclink'
+import { cclinkAgentHostIpc } from '../../shared/ipc/cclink-agent-host'
 import { companyAccountsIpc } from '../../shared/ipc/company-accounts'
 import { credentialsIpc } from '../../shared/ipc/credentials'
 import { dataSourceIpc } from '../../shared/ipc/data-source'
@@ -442,6 +443,14 @@ export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] =
     definitions: dietIpc,
     handlerFiles: ['src/main/diet/diet-ipc.ts'],
     preloadFiles: ['src/preload/diet-api.ts'],
+  }),
+  ...expandInvokeGroup({
+    owner: 'CclinkAgentHost',
+    definitionFile: 'src/shared/ipc/cclink-agent-host.ts',
+    definitionName: 'cclinkAgentHostIpc',
+    definitions: cclinkAgentHostIpc,
+    handlerFiles: ['src/main/agent-host/cclink-agent-host-runtime.ts'],
+    preloadFiles: ['src/preload/cclink-agent-host-api.ts'],
   }),
   ...expandInvokeGroup({
     owner: 'Personalization',

@@ -57,6 +57,10 @@ export default defineConfig({
             resolve(__dirname, 'src/main/local-tts/tts-worker.cjs'),
             resolve(outDir, 'tts-worker.cjs'),
           )
+          copyFileSync(
+            resolve(__dirname, 'src/main/agent-host/agent-host-shim.cjs'),
+            resolve(outDir, 'agent-host-shim.cjs'),
+          )
           for (const file of ['asr-worker.cjs', 'asr-segmenter.cjs'])
             copyFileSync(resolve(__dirname, 'src/main/voice-input', file), resolve(outDir, file))
         },

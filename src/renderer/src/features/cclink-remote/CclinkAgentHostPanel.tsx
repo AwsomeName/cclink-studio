@@ -1,0 +1,216 @@
+import { useCallback, useEffect, useState } from 'react'
+import type {
+  CclinkAgentHostPhase,
+  CclinkAgentHostResult,
+  CclinkAgentHostStatus,
+} from '@shared/ipc/cclink-agent-host'
+import { Toggle } from '../../components/common/Toggle'
+
+const PHASE_LABEL: Record<CclinkAgentHostPhase, string> = {
+  disabled: '未开启',
+  installing: '正在下载…',
+  unpaired: '等待配对',
+  starting: '正在连接…',
+  online: '已连接，手机可以使用这台电脑',
+  waiting: '暂时未连接',
+  conflict: '已有另一份 Agent 在运行',
+  failed: '没有启动成功',
+}
+
+type Action = 'enable' | 'disable' | 'pair' | 'update' | 'restart'
+
+/** 设置 → 远程设备与主机 → 允许远程访问这台电脑（ADR 0059）。 */
+export function CclinkAgentHostPanel(): React.ReactElement | null {
+  const api = window.cclinkStudio.cclinkAgentHost
+  const [status, setStatus] = useState<CclinkAgentHostStatus | null>(null)
+  const [busy, setBusy] = useState<Action | null>(null)
+  const [confirming, setConfirming] = useState(false)
+  const [setupCode, setSetupCode] = useState('')
+  const [notice, setNotice] = useState<{ error: boolean; text: string } | null>(null)
+
+  const refresh = useCallback(() => {
+    void api
+      .getStatus()
+      .then(setStatus)
+      .catch(() => undefined)
+  }, [api])
+
+  useEffect(() => {
+    refresh()
+    const timer = setInterval(refresh, 1_500)
+    return () => clearInterval(timer)
+  }, [refresh])
+
+  const run = async (
+    action: Action,
+    operation: () => Promise<CclinkAgentHostResult>,
+    done?: (status: CclinkAgentHostStatus) => string,
+  ): Promise<void> => {
+    setBusy(action)
+    setNotice(null)
+    try {
+      const result = await operation()
+      setStatus(result.status)
+      if (!result.success) setNotice({ error: true, text: result.error ?? '操作失败' })
+      else {
+        if (action === 'pair') setSetupCode('')
+        if (done) setNotice({ error: false, text: done(result.status) })
+      }
+    } catch (error) {
+      const text = error instanceof Error ? error.message : String(error)
+      setNotice({
+        error: true,
+        text: text.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''),
+      })
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  if (!status?.supported) return null
+  const canPair = status.enabled && !['installing', 'conflict', 'failed'].includes(status.phase)
+
+  return (
+    <>
+      <h3>允许远程访问这台电脑</h3>
+      <div className="settings-group">
+        <div className="settings-row">
+          <div className="settings-label">
+            <span>允许手机远程使用这台电脑</span>
+            <span className="settings-description" role="status">
+              {PHASE_LABEL[status.phase]}
+              {status.detail ? ` · ${status.detail}` : ''}
+            </span>
+            <span className="settings-description">
+              需要手机上的 CCLink App。退出 Studio 后不能远程访问。
+            </span>
+          </div>
+          <Toggle
+            checked={status.enabled}
+            disabled={busy !== null && busy !== 'enable'}
+            onChange={(next) => {
+              if (next) setConfirming(true)
+              else void run('disable', api.disable)
+            }}
+          />
+        </div>
+
+        {confirming && !status.enabled && (
+          <div className="settings-row" role="alertdialog" aria-label="确认开启远程访问">
+            <div className="settings-label">
+              <span>开启前请确认</span>
+              <span className="settings-description">
+                配对后的手机可以在这台电脑上运行 AI 任务、读写文件和使用终端。Studio 会从 npm 下载
+                CCLink Agent 并自动更新到最新版；Agent 会把脱敏后的警告和错误日志上传到 CCLink。
+              </span>
+            </div>
+            <div className="settings-input-group">
+              <button className="settings-secondary-btn" onClick={() => setConfirming(false)}>
+                取消
+              </button>
+              <button
+                className="settings-secondary-btn"
+                onClick={() => {
+                  setConfirming(false)
+                  void run('enable', api.enable)
+                }}
+              >
+                开启
+              </button>
+            </div>
+          </div>
+        )}
+
+        {canPair && (
+          <form
+            className="settings-row"
+            onSubmit={(event) => {
+              event.preventDefault()
+              void run(
+                'pair',
+                () => api.pair(setupCode.trim()),
+                () => '配对成功。',
+              )
+            }}
+          >
+            <div className="settings-label">
+              <span>{status.phase === 'unpaired' ? '配对手机' : '再配对一台手机'}</span>
+              <span className="settings-description">
+                在手机 CCLink App 中生成配对码，然后粘贴到这里。
+              </span>
+            </div>
+            <div className="settings-input-group">
+              <input
+                className="settings-input settings-input-wide"
+                size={24}
+                aria-label="配对码"
+                placeholder="CC-XXXX@环境名"
+                autoComplete="off"
+                spellCheck={false}
+                value={setupCode}
+                onChange={(event) => setSetupCode(event.target.value)}
+              />
+              <button
+                type="submit"
+                className="settings-secondary-btn"
+                style={{ flexShrink: 0, whiteSpace: 'nowrap' }}
+                disabled={busy !== null || !setupCode.trim()}
+              >
+                {busy === 'pair' ? '正在配对…' : '配对'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {status.enabled && (
+          <div className="settings-row">
+            <div className="settings-label">
+              <span>CCLink Agent {status.version ?? ''}</span>
+              <span className="settings-description">
+                {status.pendingVersion
+                  ? `${status.pendingVersion} 已下载，会在没有远程任务时自动切换。`
+                  : status.updateError
+                    ? `更新检查：${status.updateError}`
+                    : status.lastCheckedAt
+                      ? `已是最新，${new Date(status.lastCheckedAt).toLocaleString()} 检查。`
+                      : '自动跟随最新版本。'}
+              </span>
+            </div>
+            <div className="settings-input-group">
+              <button
+                className="settings-secondary-btn"
+                disabled={busy !== null}
+                onClick={() =>
+                  void run('update', api.checkForUpdate, (next) =>
+                    next.pendingVersion ? `已下载 ${next.pendingVersion}。` : '没有更新的版本。',
+                  )
+                }
+              >
+                {busy === 'update' ? '正在检查…' : '检查更新'}
+              </button>
+              <button
+                className="settings-secondary-btn"
+                disabled={busy !== null}
+                title="会中断正在运行的远程任务和终端"
+                onClick={() => void run('restart', api.restart)}
+              >
+                {busy === 'restart'
+                  ? '正在重启…'
+                  : status.pendingVersion
+                    ? '立即切换'
+                    : ['waiting', 'conflict', 'failed'].includes(status.phase)
+                      ? '重试'
+                      : '重启 Agent'}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+      {notice && (
+        <p className={notice.error ? 'settings-error' : 'settings-description'} role="status">
+          {notice.text}
+        </p>
+      )}
+    </>
+  )
+}

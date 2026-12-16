@@ -113,6 +113,10 @@ import { RendererWorkspaceStateFlushCoordinator } from '../workspace/renderer-wo
 import { RuntimeComponentManager } from '../runtime-components/runtime-component-manager'
 import { registerRuntimeComponentsIpc } from '../runtime-components/runtime-components-ipc'
 import { createStudioExternalToolService } from '../external-tools/studio-external-tools'
+import {
+  createCclinkAgentHostService,
+  registerCclinkAgentHostIpc,
+} from '../agent-host/cclink-agent-host-runtime'
 import { CclinkAuthService } from '../cclink-remote/auth-service'
 import { CclinkRemoteService } from '../cclink-remote/cclink-remote-service'
 import { CclinkRuntimeStateStore } from '../cclink-remote/runtime-state-store'
@@ -320,6 +324,8 @@ export async function bootstrapStateServices(runtime: CclinkStudioRuntimeState):
 export async function shutdownStateServices(runtime: CclinkStudioRuntimeState): Promise<void> {
   runtime.mediaProjectIpcUnsubscribe?.()
   runtime.mediaProjectIpcUnsubscribe = null
+  await runShutdownStep('CclinkAgentHostService', () => runtime.cclinkAgentHostService?.shutdown())
+  runtime.cclinkAgentHostService = null
   await runShutdownStep('ProxyCoreService', async () => {
     await getProxyCoreService()?.stop()
   })
@@ -1097,6 +1103,12 @@ export async function bootstrapMainProcessServices(
     }),
   })
   console.log('[CCLink Studio] Runtime 组件管理 IPC 已注册')
+
+  runtime.cclinkAgentHostService = createCclinkAgentHostService()
+  registerCclinkAgentHostIpc(runtime.cclinkAgentHostService, runtime.trustedRendererGuard)
+  void runtime.cclinkAgentHostService
+    .initialize()
+    .catch((error) => console.error('[CCLink Agent] 启动失败，不影响本地功能:', error))
 
   try {
     const cclinkStateRoot = join(app.getPath('userData'), 'cclink-remote')

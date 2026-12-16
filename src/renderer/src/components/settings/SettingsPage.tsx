@@ -3,6 +3,7 @@ import { DownloadLocationSettings } from './DownloadLocationSettings'
 import { NetworkProxySettings } from './NetworkProxySettings'
 import { DiagnosticsSettings } from './DiagnosticsSettings'
 import { DataSourcesPanel } from '../data-sources/DataSourcesPanel'
+import { CclinkAgentHostPanel } from '../../features/cclink-remote/CclinkAgentHostPanel'
 import { CclinkPanel } from '../../features/cclink-remote/CclinkPanel'
 import { WebResourcesSidebar } from '../../features/web-resources/WebResourcesSidebar'
 import { AgentRolesSidebar } from '../../features/agent-roles/AgentRolesSidebar'
@@ -158,7 +159,7 @@ const SETTINGS_SEARCH_INDEX: Array<{
     sectionId: 'remote-devices',
     label: '远程设备与主机',
     description:
-      '添加、更新或移除另一台电脑的 CodexHost 主机（粘贴登录链接），以及 CCLink 账号与设备。',
+      '添加、更新或移除另一台电脑的 CodexHost 主机（粘贴登录链接），CCLink 账号与设备，以及允许手机远程使用这台电脑。',
     keywords: [
       'codexhost',
       'remote',
@@ -183,6 +184,10 @@ const SETTINGS_SEARCH_INDEX: Array<{
       '添加机器',
       '登录链接',
       '远程工作空间',
+      '远程访问这台电脑',
+      '手机',
+      '配对码',
+      'agent',
       'cclink',
       '设备',
     ],
@@ -917,12 +922,12 @@ export function SettingsPage({
           <section className="settings-section">
             <h2>远程设备与主机</h2>
             <p className="settings-description">
-              连接其他电脑：上面是 CodexHost 主机，下面是 CCLink
-              账号与设备。连接只保存在本机，不写入项目文件或 Git。
+              连接其他电脑，或让手机远程使用这台电脑。连接只保存在本机，不写入项目文件或 Git。
             </p>
             <CodexHostHostsPanel onOpenQuota={() => navigateSettings('compute-slots')} />
             <h3>CCLink 账号与设备</h3>
             <CclinkPanel configuration />
+            <CclinkAgentHostPanel />
           </section>
         )}
         {activeSection === 'diagnostics' && <DiagnosticsSettings navigate={navigateSettings} />}
