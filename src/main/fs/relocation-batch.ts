@@ -44,23 +44,36 @@ const inside = (path: string, root: string) =>
 
 const nested = (a: string, b: string) => a !== b && (inside(a, b) || inside(b, a))
 
-async function check(root: string, path: string, entry: boolean, validate: Validate) {
+/** `root` resolves relative paths; `scope` is how far the batch may reach (ADR 0060). */
+async function check(
+  root: string,
+  scope: string,
+  path: string,
+  entry: boolean,
+  validate: Validate,
+) {
   const absolute = resolve(root, path)
-  if (!inside(absolute, root)) throw new Error('OUTSIDE_WORKSPACE: ' + path)
+  if (!inside(absolute, scope)) throw new Error('OUTSIDE_WORKSPACE: ' + path)
   if (absolute === root) throw new Error('EINVAL: 不能搬移工作空间根目录')
   const canonical = await validate(absolute, entry)
   return { path: absolute, key: pathKey(canonical) }
 }
 
-async function planDirectory(path: string, root: string, validate: Validate, missing: Set<string>) {
-  if (path === root || missing.has(path)) return
-  await check(root, path, false, validate)
+async function planDirectory(
+  path: string,
+  root: string,
+  scope: string,
+  validate: Validate,
+  missing: Set<string>,
+) {
+  if (path === root || path === scope || missing.has(path)) return
+  await check(root, scope, path, false, validate)
   const existing = await info(path)
   if (existing) {
     if (!(await stat(path)).isDirectory()) throw new Error('ENOTDIR: ' + path)
     return
   }
-  await planDirectory(dirname(path), root, validate, missing)
+  await planDirectory(dirname(path), root, scope, validate, missing)
   missing.add(path)
 }
 
@@ -113,6 +126,7 @@ export async function mkdirBatch(
   paths: string[],
   validate: Validate,
   signal?: AbortSignal,
+  scope = root,
 ) {
   const missing = new Set<string>()
   const alreadyExisted = new Set<string>()
@@ -120,7 +134,7 @@ export async function mkdirBatch(
   const undo: (() => Promise<void>)[] = []
   for (const input of paths) {
     const path = resolve(root, input)
-    if (path !== root) await planDirectory(path, root, validate, missing)
+    if (path !== root) await planDirectory(path, root, scope, validate, missing)
     if (!missing.has(path)) alreadyExisted.add(path)
   }
   try {
@@ -148,7 +162,13 @@ async function caseRename(source: string, target: string) {
   return !names.includes(basename(target)) && names.includes(basename(source))
 }
 
-async function planMoves(root: string, moves: Move[], createParents: boolean, validate: Validate) {
+async function planMoves(
+  root: string,
+  scope: string,
+  moves: Move[],
+  createParents: boolean,
+  validate: Validate,
+) {
   const missing = new Set<string>()
   const planned: PlannedMove[] = []
   const unchanged: string[] = []
@@ -156,8 +176,8 @@ async function planMoves(root: string, moves: Move[], createParents: boolean, va
   const endpoints: { source: string; target: string }[] = []
   const conflicts = new Set<string>()
   async function reserve(move: Move, companion = false) {
-    const source = await check(root, move.sourcePath, true, validate)
-    const target = await check(root, move.targetPath, true, validate)
+    const source = await check(root, scope, move.sourcePath, true, validate)
+    const target = await check(root, scope, move.targetPath, true, validate)
     const details = await lstat(source.path)
     if (!details.isFile() && !details.isDirectory() && !details.isSymbolicLink())
       throw new Error('EINVAL: 不支持移动特殊设备或管道')
@@ -187,7 +207,7 @@ async function planMoves(root: string, moves: Move[], createParents: boolean, va
     )
       throw new Error('EINVAL: 不能把目录移入自身')
     if (companion && !details.isDirectory()) throw new Error('EINVAL: 配套资源路径必须是普通目录')
-    await planDirectory(dirname(target.path), root, validate, missing)
+    await planDirectory(dirname(target.path), root, scope, validate, missing)
     return {
       sourcePath: source.path,
       targetPath: target.path,
@@ -228,6 +248,7 @@ async function planMoves(root: string, moves: Move[], createParents: boolean, va
 
 export async function relocateBatch(input: {
   root: string
+  scope?: string
   moves: Move[]
   createParents: boolean
   validate: Validate
@@ -238,6 +259,7 @@ export async function relocateBatch(input: {
   const { root, validate, hooks, journal } = input
   const { planned, missing, unchanged, identities } = await planMoves(
     root,
+    input.scope ?? root,
     input.moves,
     input.createParents,
     validate,
@@ -252,7 +274,15 @@ export async function relocateBatch(input: {
   ])
   await hooks.prepare(planned)
   hooks.signal?.throwIfAborted()
-  await journal.begin({ operationId, workspacePath: root, moves }, true)
+  await journal.begin(
+    {
+      operationId,
+      workspacePath: root,
+      ...(input.scope && input.scope !== root ? { machineAccess: true as const } : {}),
+      moves,
+    },
+    true,
+  )
   const undo: (() => Promise<void>)[] = []
   async function step(source: string, target: string) {
     const from = await validate(source, true)

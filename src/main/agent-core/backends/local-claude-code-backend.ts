@@ -47,7 +47,9 @@ import type {
 } from '../../../shared/agent-protocol.js'
 import type { ContextCompactionFailureCode } from '../../../shared/agent-failure.js'
 import type { McpToolHost } from '../tools/tool-host.js'
-import type { ToolDefinition, ToolExecutionContext } from '../tools/types.js'
+import type { MachineAccessGrant, ToolDefinition, ToolExecutionContext } from '../tools/types.js'
+import { machineWriteProtected } from '../../fs/machine-access'
+import { MACHINE_ACCESS_GUIDANCE } from './machine-access-guidance'
 import type {
   IAgentBackend,
   AgentBackendStatus,
@@ -383,11 +385,15 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     if (workspacePath) {
       sections.push(
         '### 当前工作区边界',
-        `- 当前会话唯一可信的工作区根目录：${workspacePath}`,
-        ...(options?.ownerDeskFiles ? ['- Studio 列出的名下交办目录也可以只读查阅。'] : []),
-        '- 文件任务只能从当前工作区或用户本轮显式挂载的资源中定位目标。来自旧记忆、旧工具参数或其他机器且不在当前工作区内的绝对路径，均视为失效信息，不得使用。',
-        '- 用户说“继续”“下一篇”等续接指令时，先结合当前会话连续性快照和当前工作区内已完成结果判断下一步；仍不明确时，只列出当前工作区的相关目录，不要搜索用户主目录或猜测其他项目名。',
-        '- 如果工具提示某个外部目录不存在或无权限，立即放弃该外部路径并回到当前工作区，不要扩大到主目录继续搜索。',
+        ...(options?.machineAccess && !options.ownerDeskFiles
+          ? [`- 当前工作空间：${workspacePath}`, `- ${MACHINE_ACCESS_GUIDANCE}`]
+          : [
+              `- 当前会话唯一可信的工作区根目录：${workspacePath}`,
+              ...(options?.ownerDeskFiles ? ['- Studio 列出的名下交办目录也可以只读查阅。'] : []),
+              '- 文件任务只能从当前工作区或用户本轮显式挂载的资源中定位目标。来自旧记忆、旧工具参数或其他机器且不在当前工作区内的绝对路径，均视为失效信息，不得使用。',
+              '- 用户说“继续”“下一篇”等续接指令时，先结合当前会话连续性快照和当前工作区内已完成结果判断下一步；仍不明确时，只列出当前工作区的相关目录，不要搜索用户主目录或猜测其他项目名。',
+              '- 如果工具提示某个外部目录不存在或无权限，立即放弃该外部路径并回到当前工作区，不要扩大到主目录继续搜索。',
+            ]),
         `- ${EDITOR_WRITE_GUIDANCE}`,
         `- ${agentImageOutputGuidance(workspacePath)}`,
         '',
@@ -928,6 +934,8 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     toolExecutionContext: ToolExecutionContext,
   ): HookCallback {
     const workspaceRoot = workspacePath ? resolve(workspacePath) : null
+    const trusted = toolExecutionContext.trustedWorkspace
+    const machineAccess = trusted?.kind === 'local' ? trusted.machineAccess : undefined
     return async (input, toolUseID) => {
       if (input.hook_event_name !== 'PreToolUse') return { continue: true }
       if (visibleBrowserOnly && isInvisibleWebTool(input.tool_name)) {
@@ -964,7 +972,13 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
           input.tool_input,
           workspaceRoot,
           toolExecutionContext.ownerDeskFiles,
+          machineAccess,
         )
+        if (machineAccess && pathPolicy.escapedPath) {
+          const reason = `不能修改 Studio 自己的数据目录：${pathPolicy.escapedPath}`
+          console.warn(`[ClaudeCodeBackend] ${reason}`)
+          return denyPreToolUse(reason)
+        }
         if (pathPolicy.escapedPath || pathPolicy.error) {
           const reason =
             `${pathPolicy.error ? '无法安全验证文件路径' : `已阻止跨工作区文件访问：${pathPolicy.escapedPath}`}\n` +
@@ -1549,6 +1563,9 @@ function createTrustedWorkspaceContext(
         (resourceWorkspace.rootPath ?? workspacePath) || resourceWorkspace.ref.path,
       ),
       workspaceKey: resourceWorkspace.key ?? resourceWorkspace.ref.path,
+      ...(options?.machineAccess && !options.ownerDeskFiles
+        ? { machineAccess: options.machineAccess }
+        : {}),
     }
   }
   if (workspacePath) {
@@ -1614,8 +1631,11 @@ async function resolveWorkspaceToolInput(
   input: unknown,
   workspaceRoot: string,
   desk?: ToolExecutionContext['ownerDeskFiles'],
+  machine?: MachineAccessGrant,
 ): Promise<WorkspaceToolPathPolicyResult> {
   if (!isWorkspaceFileTool(toolName) || !input || typeof input !== 'object') return {}
+  // ADR 0060: Studio's file service applies the same grant to its own editor tools.
+  if (machine && !desk && !BUILTIN_WORKSPACE_FILE_TOOLS.has(toolName)) return {}
 
   const original = input as Record<string, unknown>
   const updatedInput = { ...original }
@@ -1698,6 +1718,10 @@ async function resolveWorkspaceToolInput(
             (access) => access === 'deny' || (!reading && access !== 'write'),
           )
         )
+          return { escapedPath: candidate }
+      } else if (machine) {
+        const reading = recursive || toolName === 'Read'
+        if (!reading && machineWriteProtected(machine, projectedPath))
           return { escapedPath: candidate }
       } else if (
         pathFromWorkspace !== '' &&

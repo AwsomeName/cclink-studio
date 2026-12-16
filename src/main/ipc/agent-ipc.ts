@@ -6,6 +6,7 @@
  * - 旧 Playwright 兼容入口（无项目归属，保留协议但禁用执行）
  */
 
+import type { MachineAccessGrant } from '../agent-core/tools/types'
 import { ClaudeRuntimeUnavailableError } from '../agent-core/backends/claude-runtime-unavailable-error'
 import type { IpcMainInvokeEvent } from 'electron'
 import type { AgentBridge } from '../agent/agent-bridge'
@@ -62,6 +63,11 @@ interface AgentIpcDeps {
     workspace: WorkspaceRef,
   ) => Promise<NonNullable<AgentSendResource['ref']['affair']>>
   ownerDeskPath: (ownerId: string) => Promise<string>
+  /** ADR 0060: decides whether this user message may use the whole machine. */
+  issueMachineAccess?: (
+    conversationId: string,
+    workspace: WorkspaceRef,
+  ) => Promise<MachineAccessGrant | undefined>
   resolveLocalWorkspace: (workspacePath: string) => Promise<WorkspaceStateResolveResult>
   setToolModuleEnabled?: (
     moduleId: string,
@@ -343,6 +349,10 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
     if (payload.images?.length) {
       console.info(`[AgentIPC] 图片附件已接收: ${formatImageAttachmentDiagnostics(payload.images)}`)
     }
+    const machineAccess = await deps.issueMachineAccess?.(
+      resolvedConversationId,
+      trustedWorkspaceRef,
+    )
     let configurationReceipt: Awaited<ReturnType<typeof agentBridge.sendMessage>>
     try {
       configurationReceipt = await agentBridge.sendMessage(
@@ -361,6 +371,7 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
           configuration: payload.configuration,
           workspaceRef: trustedWorkspaceRef,
           continuity: payload.continuity,
+          ...(machineAccess ? { machineAccess } : {}),
         },
       )
     } catch (error) {

@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createInterface, type Interface } from 'node:readline'
 import { access } from 'node:fs/promises'
 import { constants } from 'node:fs'
@@ -85,6 +85,54 @@ export function codexEnvironment(): NodeJS.ProcessEnv {
   env.NO_PROXY = noProxy
   env.no_proxy = noProxy
   return env
+}
+
+/**
+ * macOS apps opened from Finder/Dock do not inherit the shell's proxy variables, while the
+ * Codex CLI only honours environment proxies. Without one, account and quota requests that reach
+ * chatgpt.com fail as opaque RPC errors. Read the system HTTP(S) proxy (`scutil --proxy`) and
+ * apply it only when no proxy variable is already present; PAC-only setups are left untouched.
+ */
+export function parseScutilProxy(output: string): string | null {
+  const field = (key: string) => output.match(new RegExp(`^\\s*${key}\\s*:\\s*(\\S+)`, 'm'))?.[1]
+  for (const scheme of ['HTTPS', 'HTTP']) {
+    if (field(`${scheme}Enable`) !== '1') continue
+    const host = field(`${scheme}Proxy`)
+    const port = Number(field(`${scheme}Port`))
+    if (
+      host &&
+      /^[A-Za-z0-9.:[\]-]+$/.test(host) &&
+      Number.isInteger(port) &&
+      port > 0 &&
+      port < 65536
+    )
+      return `http://${host.includes(':') && !host.startsWith('[') ? `[${host}]` : host}:${port}`
+  }
+  return null
+}
+
+const PROXY_KEYS = [
+  'HTTPS_PROXY',
+  'https_proxy',
+  'HTTP_PROXY',
+  'http_proxy',
+  'ALL_PROXY',
+  'all_proxy',
+]
+
+export async function withSystemProxy(
+  env: NodeJS.ProcessEnv,
+  readSystemProxy: () => Promise<string> = () =>
+    new Promise((resolve) =>
+      execFile('/usr/sbin/scutil', ['--proxy'], { timeout: 2_000 }, (error, stdout) =>
+        resolve(error ? '' : stdout),
+      ),
+    ),
+  platform: NodeJS.Platform = process.platform,
+): Promise<NodeJS.ProcessEnv> {
+  if (platform !== 'darwin' || PROXY_KEYS.some((key) => env[key])) return env
+  const proxy = parseScutilProxy(await readSystemProxy().catch(() => ''))
+  return proxy ? { ...env, HTTPS_PROXY: proxy, HTTP_PROXY: proxy } : env
 }
 
 /** Owned stdio connection; never attaches to or mutates another Codex app's server. */
@@ -194,7 +242,8 @@ export class CodexAppServer {
     this.diagnostic.executable = sanitizeDiagnosticText(executable, 500)
     this.diagnostic.stage = 'spawn'
     if (this.closed) throw new Error('Codex 运行已取消')
-    const env = codexEnvironment()
+    const env = await withSystemProxy(codexEnvironment())
+    if (this.closed) throw new Error('Codex 运行已取消')
     this.diagnostic.customCodexHome = Boolean(env.CODEX_HOME)
     this.diagnostic.modelRequestSent = false
     const args = [
@@ -311,7 +360,11 @@ export class CodexAppServer {
               pending.method === 'thread/resume' ? thread?.id === pending.sessionId : null
             this.diagnostic.thread.mismatches = codexPermissionMismatches(
               response,
-              this.diagnostic.thread.requested.sandboxType === 'workspace-write',
+              this.diagnostic.thread.requested.sandboxType === 'danger-full-access'
+                ? 'dangerFullAccess'
+                : this.diagnostic.thread.requested.sandboxType === 'workspace-write'
+                  ? 'workspaceWrite'
+                  : 'readOnly',
             )
           }
           pending.resolve(message.result)

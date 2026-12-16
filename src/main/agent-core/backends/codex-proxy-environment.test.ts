@@ -3,7 +3,12 @@ import { createServer } from 'node:http'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CodexAppServer, codexEnvironment } from './codex-app-server'
+import {
+  CodexAppServer,
+  codexEnvironment,
+  parseScutilProxy,
+  withSystemProxy,
+} from './codex-app-server'
 import { McpToolHost } from '../tools/tool-host'
 
 afterEach(() => vi.unstubAllEnvs())
@@ -145,4 +150,42 @@ describe.skipIf(process.env.CCLINK_CODEX_REAL_SMOKE !== '1')('real Codex MCP rou
     },
     60_000,
   )
+})
+
+describe('macOS system proxy fallback for Finder-launched Studio', () => {
+  const scutil = `<dictionary> {
+  HTTPEnable : 1
+  HTTPPort : 7897
+  HTTPProxy : 127.0.0.1
+  HTTPSEnable : 1
+  HTTPSPort : 7898
+  HTTPSProxy : 127.0.0.1
+  ProxyAutoConfigEnable : 0
+}`
+
+  it('prefers the enabled HTTPS proxy, then HTTP, and ignores disabled entries', () => {
+    expect(parseScutilProxy(scutil)).toBe('http://127.0.0.1:7898')
+    expect(parseScutilProxy(scutil.replace('HTTPSEnable : 1', 'HTTPSEnable : 0'))).toBe(
+      'http://127.0.0.1:7897',
+    )
+    expect(parseScutilProxy('<dictionary> {\n  HTTPEnable : 0\n}')).toBeNull()
+    expect(parseScutilProxy(scutil.replace(/HTTPS?Port : \d+/g, 'HTTPSPort : 0'))).toBeNull()
+  })
+
+  it('applies the system proxy only when the environment carries none', async () => {
+    const read = vi.fn(async () => scutil)
+    const filled = await withSystemProxy({ NO_PROXY: 'localhost' }, read, 'darwin')
+    expect(filled).toMatchObject({
+      HTTPS_PROXY: 'http://127.0.0.1:7898',
+      HTTP_PROXY: 'http://127.0.0.1:7898',
+      NO_PROXY: 'localhost',
+    })
+    const own = { https_proxy: 'http://mine:1' }
+    expect(await withSystemProxy(own, read, 'darwin')).toBe(own)
+    expect(await withSystemProxy({}, read, 'linux')).toEqual({})
+    expect(await withSystemProxy({}, async () => Promise.reject(new Error('x')), 'darwin')).toEqual(
+      {},
+    )
+    expect(read).toHaveBeenCalledTimes(1)
+  })
 })

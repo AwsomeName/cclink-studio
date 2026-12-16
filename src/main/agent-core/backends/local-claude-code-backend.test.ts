@@ -2,6 +2,7 @@ import * as commandSandbox from './owner-command-sandbox'
 import { buildAgentResourceContext } from '../../agent/resource-context'
 import { DEFAULT_SETTINGS } from '../../settings/types'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { randomUUID } from 'node:crypto'
 import { access, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { execFile, spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
@@ -1187,6 +1188,51 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
           `当前会话工作区是 ${workspacePath}`,
         )
       }
+    } finally {
+      await rm(rootPath, { recursive: true, force: true })
+    }
+  })
+
+  it('lets a granted My Space run use other folders but not change Studio data', async () => {
+    const rootPath = await realpath(await mkdtemp(join(tmpdir(), 'cclink-machine-access-')))
+    const workspacePath = join(rootPath, 'space')
+    const data = join(rootPath, 'data')
+    await Promise.all([mkdir(workspacePath), mkdir(data)])
+    await symlink(data, join(workspacePath, 'link'))
+    try {
+      const { backend } = createBackendFixture(undefined, workspacePath)
+      const decide = async (tool_name: string, tool_input: Record<string, unknown>) =>
+        (
+          await getLastQueryParams().options.hooks.PreToolUse[0].hooks[0](
+            { hook_event_name: 'PreToolUse', tool_name, tool_input, tool_use_id: randomUUID() },
+            undefined,
+            { signal: new AbortController().signal },
+          )
+        ).hookSpecificOutput?.permissionDecision
+      const send = (granted: boolean) =>
+        backend.sendMessage('整理下载文件夹', {
+          resourceContext: {
+            workspace: {
+              ref: { kind: 'local', path: workspacePath },
+              key: workspacePath,
+              rootPath: workspacePath,
+              writable: true,
+            },
+          } as never,
+          ...(granted ? { machineAccess: { protectedRoots: [data] } } : {}),
+        })
+      await send(true)
+      expect(JSON.stringify(getLastQueryParams().options.systemPrompt)).toContain('整台电脑')
+      expect(await decide('Read', { file_path: '../Downloads/a.txt' })).toBe('allow')
+      expect(await decide('Write', { file_path: join(rootPath, 'b.txt'), content: 'b' })).toBe(
+        'allow',
+      )
+      expect(await decide('Read', { file_path: join(data, 'settings.json') })).toBe('allow')
+      expect(await decide('Write', { file_path: join(data, 'x'), content: 'x' })).toBe('deny')
+      expect(await decide('Edit', { file_path: 'link/settings.json' })).toBe('deny')
+      await send(false)
+      expect(JSON.stringify(getLastQueryParams().options.systemPrompt)).not.toContain('整台电脑')
+      expect(await decide('Read', { file_path: join(rootPath, 'b.txt') })).toBe('deny')
     } finally {
       await rm(rootPath, { recursive: true, force: true })
     }

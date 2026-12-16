@@ -33,6 +33,7 @@ interface PermissionConfirmationInput {
   toolName: string
   params: Record<string, unknown>
   workspaceRoot?: string
+  machineAccess?: boolean
   riskLevel: 'read' | 'write' | 'destructive'
   reason?: string
   allowAlways?: boolean
@@ -168,7 +169,14 @@ export class PermissionManager {
         toolName: req.toolName,
         riskLevel: req.riskLevel,
         summary:
-          req.summary ?? summarizeToolConfirmation(req.toolName, req.params, req.workspaceRoot),
+          req.summary ??
+          summarizeToolConfirmation(
+            req.toolName,
+            req.params,
+            req.workspaceRoot,
+            undefined,
+            req.machineAccess,
+          ),
         ...(req.allowAlways === false ? { allowAlways: false } : {}),
         // guard 是主进程生成的静态守卫说明；按 IPC 契约截断到有界长度。
         ...(req.guard ? { guard: req.guard.slice(0, 128) } : {}),

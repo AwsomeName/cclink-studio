@@ -38,6 +38,7 @@ import {
 } from './composer-view-model'
 import { AgentRoleIcon } from '../agent-roles/agent-role-presentation'
 import { AgentPermissionModeMenu } from './agent-permission-mode-menu'
+import type { MachineAccessControl } from './use-machine-access'
 
 export type CompactContextUsageTone =
   | 'normal'
@@ -298,6 +299,7 @@ export interface AgentComposerToolbarProps {
   roles?: AgentRoleSummary[]
   onRoleChange?: (role: AgentRoleSummary) => void
   permissionMode: PermissionMode
+  machineAccess?: MachineAccessControl
   settings: AppSettings
   runtimeBinding: AgentRuntimeBinding
   canChangeRuntime: boolean
@@ -340,6 +342,7 @@ export function AgentComposerToolbarView({
   roles = [],
   onRoleChange,
   permissionMode,
+  machineAccess,
   settings,
   runtimeBinding,
   canChangeRuntime,
@@ -484,6 +487,7 @@ export function AgentComposerToolbarView({
     <AgentPermissionModeMenu
       compact={compact}
       mode={permissionMode}
+      machineAccess={machineAccess}
       disabled={loading}
       onChange={onPermissionModeChange}
       open={openMenu === 'permission'}
