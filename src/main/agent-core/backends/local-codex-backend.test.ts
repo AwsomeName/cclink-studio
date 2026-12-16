@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import {
   LocalCodexBackend,
   codexContextUsageSnapshot,
-  codexPatchStaysInWorkspace,
+  codexPatchAllowed,
 } from './local-codex-backend'
 import { McpToolHost } from '../tools/tool-host'
 import { codexEnvironment } from './codex-app-server'
@@ -40,20 +40,13 @@ it('validates both patch paths and rename destinations through symlinked parents
     { path, kind: { type: 'update', move_path } },
   ]
   try {
-    expect(await codexPatchStaysInWorkspace(change('file.txt', 'nested/new.txt'), cwd)).toBe(true)
-    expect(await codexPatchStaysInWorkspace(change('file.txt', '../outside/new.txt'), cwd)).toBe(
-      false,
-    )
+    expect(await codexPatchAllowed(change('file.txt', 'nested/new.txt'), cwd)).toBe(true)
+    expect(await codexPatchAllowed(change('file.txt', '../outside/new.txt'), cwd)).toBe(false)
+    expect(await codexPatchAllowed(change('file.txt', join(outside, 'new.txt')), cwd)).toBe(false)
+    expect(await codexPatchAllowed(change('escape/new.txt'), cwd)).toBe(false)
+    expect(await codexPatchAllowed(change('file.txt', 'escape/new.txt'), cwd)).toBe(false)
     expect(
-      await codexPatchStaysInWorkspace(change('file.txt', join(outside, 'new.txt')), cwd),
-    ).toBe(false)
-    expect(await codexPatchStaysInWorkspace(change('escape/new.txt'), cwd)).toBe(false)
-    expect(await codexPatchStaysInWorkspace(change('file.txt', 'escape/new.txt'), cwd)).toBe(false)
-    expect(
-      await codexPatchStaysInWorkspace(
-        [{ path: 'file.txt', kind: { type: 'future-operation' } }],
-        cwd,
-      ),
+      await codexPatchAllowed([{ path: 'file.txt', kind: { type: 'future-operation' } }], cwd),
     ).toBe(false)
   } finally {
     await rm(root, { recursive: true, force: true })

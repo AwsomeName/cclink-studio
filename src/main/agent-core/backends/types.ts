@@ -122,6 +122,8 @@ export interface AgentSendOptions {
   imageResearchPolicy?: import('../tools/types.js').ToolExecutionContext['imageResearchPolicy']
   /** 短工作写入边界（ADR 0035）；只能由 main 按任务文件注入。 */
   workTaskPolicy?: import('../tools/types.js').ToolExecutionContext['workTaskPolicy']
+  /** “我的空间”全机访问（ADR 0060）；只能由 main 按用户发送的消息签发。 */
+  machineAccess?: import('../tools/types.js').MachineAccessGrant
   /** 主进程解析后的内置角色；renderer 不得直接提供 system instructions。 */
   agentProfile?: {
     ref: import('../../../shared/agent-role').AgentRoleRef

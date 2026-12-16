@@ -28,7 +28,13 @@ export function summarizeToolConfirmation(
   params: Record<string, unknown>,
   workspaceRoot?: string,
   facts?: { directories: number; missing: string[] },
+  /** ADR 0060: paths anywhere on this Mac are in scope, so the reader must see which one. */
+  machineAccess = false,
 ): ToolConfirmationSummaryRow[] {
+  const summarizePath = (value: string, root?: string): string =>
+    machineAccess && isAbsolute(value) && projectPath(value, root).startsWith('…')
+      ? value
+      : projectPath(value, root)
   if (toolName === 'editor_move' || toolName === 'editor_mkdir') {
     const pathLabel = (path: string) =>
       summarizePath(workspaceRoot ? resolve(workspaceRoot, path) : path, workspaceRoot).slice(
@@ -185,7 +191,7 @@ function summarizeCadModification(
     return typeof value === 'number' && Number.isFinite(value) ? `${value}${suffix}` : '参数无效'
   }
   const safePath = (key: string): string =>
-    typeof params[key] === 'string' ? summarizePath(params[key], workspaceRoot) : '参数无效'
+    typeof params[key] === 'string' ? projectPath(params[key], workspaceRoot) : '参数无效'
   const sourceHash = params.sourceHash
   const hashSummary =
     typeof sourceHash === 'string' && /^[a-f0-9]{64}$/u.test(sourceHash)
@@ -216,7 +222,7 @@ function summarizeCadModification(
   ]
 }
 
-function summarizePath(value: string, workspaceRoot?: string): string {
+function projectPath(value: string, workspaceRoot?: string): string {
   if (workspaceRoot && isAbsolute(value)) {
     const relativePath = relative(workspaceRoot, value)
     if (

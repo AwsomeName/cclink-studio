@@ -62,9 +62,13 @@ vi.mock('./codex-app-server', () => ({
           approvalPolicy: 'untrusted',
           approvalsReviewer: 'user',
           sandbox: {
-            type: params.sandbox === 'read-only' ? 'readOnly' : 'workspaceWrite',
-            networkAccess: false,
-            writableRoots: [],
+            ...(params.sandbox === 'danger-full-access'
+              ? { type: 'dangerFullAccess' }
+              : {
+                  type: params.sandbox === 'read-only' ? 'readOnly' : 'workspaceWrite',
+                  networkAccess: false,
+                  writableRoots: [],
+                }),
           },
           ...fake.policyExtras,
         }
@@ -161,6 +165,49 @@ describe('Codex lifecycle and authorization', () => {
       await run
     },
   )
+
+  it('follows the My Space grant per run: full access, then back to the workspace', async () => {
+    const { backend, host } = fixture()
+    host.authorizeClassifiedTool.mockResolvedValue({ behavior: 'allow' })
+    const grant = { protectedRoots: ['/studio-data'] }
+    const patch = async (path: string) => {
+      fake.incoming?.({
+        method: 'item/started',
+        params: {
+          threadId: 'native-thread',
+          turnId: 'native-turn',
+          item: { id: 'patch', type: 'fileChange', changes: [{ path, kind: { type: 'add' } }] },
+        },
+      })
+      const replies = fake.replies.length
+      request('item/fileChange/requestApproval', { itemId: 'patch' })
+      await vi.waitFor(() => expect(fake.replies.length).toBe(replies + 1))
+      return (fake.replies.at(-1) as { decision: string }).decision
+    }
+    for (const [method, machineAccess, sandbox] of [
+      ['thread/start', grant, 'danger-full-access'],
+      ['thread/resume', undefined, 'workspace-write'],
+    ] as const) {
+      fake.messages = []
+      const run = backend.sendMessage('go', { workspacePath: '/my-space', machineAccess })
+      await started()
+      const params = fake.messages.find((message) => message.method === method)!.params
+      expect(params).toMatchObject({ cwd: '/my-space', sandbox, approvalPolicy: 'untrusted' })
+      expect(String(params.developerInstructions).includes('整台电脑')).toBe(!!machineAccess)
+      expect(await patch('/other-place/a.txt')).toBe(machineAccess ? 'accept' : 'decline')
+      expect(await patch('/studio-data/settings.json')).toBe('decline')
+      complete()
+      await run
+    }
+  })
+
+  it('stops when Codex reports full access that this run was not granted', async () => {
+    fake.policyExtras = { sandbox: { type: 'dangerFullAccess' } }
+    await fixture()
+      .backend.sendMessage('go', { workspacePath: '/project' })
+      .catch(() => undefined)
+    expect(fake.messages.some((message) => message.method === 'turn/start')).toBe(false)
+  })
 
   it('pins runtime roots to the current workspace on both create and resume', async () => {
     const { backend } = fixture()

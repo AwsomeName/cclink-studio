@@ -319,7 +319,13 @@ export class EditorToolModule implements ToolModule {
       { trustedWorkspace: context.trustedWorkspace, ownerDeskFiles: context.ownerDeskFiles },
       () => this.fileAccess.moveSummaryFacts?.(params),
     )
-    const summary = summarizeToolConfirmation(toolName, params, root, facts)
+    const summary = summarizeToolConfirmation(
+      toolName,
+      params,
+      root,
+      facts,
+      !!context.trustedWorkspace.machineAccess,
+    )
     const reason = await this.fileAccess.withAccess(
       { trustedWorkspace: context.trustedWorkspace, ownerDeskFiles: context.ownerDeskFiles },
       () => this.fileAccess.moveConfirmationReason!(params),

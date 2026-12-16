@@ -11,17 +11,19 @@ import {
 } from './macos-owner-command'
 import { runOwnerArgv, runOwnerShellCommand } from './owner-shell-command'
 import { deskPathAccess } from '../../owner/owner-desk-files'
+import { machineWriteProtected } from '../../fs/machine-access'
 import { randomUUID } from 'node:crypto'
 import { isOwnerConversationId } from '../../../shared/owner/profile'
 import { backendWorkspacePath } from './workspace-path'
 import { resolve, relative, isAbsolute, sep, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { McpToolHost } from '../tools/tool-host'
-import type { ToolExecutionContext } from '../tools/types'
+import type { MachineAccessGrant, ToolExecutionContext } from '../tools/types'
 import { filterToolsByScope, type AgentScope } from '../runtime/scope'
 import type { AgentEventHandler, AgentSendOptions, IAgentBackend } from './types'
 import { CodexAppServer, type CodexMessage } from './codex-app-server'
 import { EDITOR_WRITE_GUIDANCE, agentImageOutputGuidance } from './editor-write-guidance'
+import { MACHINE_ACCESS_GUIDANCE } from './machine-access-guidance'
 import {
   CodexRuntimeError,
   assertCodexPermissionBoundary,
@@ -71,10 +73,11 @@ export function codexContextUsageSnapshot(
 }
 
 /** Validate both ends of a native rename, including missing destinations behind symlinks. */
-export async function codexPatchStaysInWorkspace(
+export async function codexPatchAllowed(
   changes: Record<string, unknown>[],
   cwd: string,
   desk?: ToolExecutionContext['ownerDeskFiles'],
+  machine?: MachineAccessGrant,
 ): Promise<boolean> {
   if (!changes.length) return false
   try {
@@ -88,6 +91,10 @@ export async function codexPatchStaysInWorkspace(
         if (typeof path !== 'string' || !path.trim()) return false
         const target = await resolveProjectedSymlinkTarget(resolve(cwd, path))
         if (desk && deskPathAccess(desk, target) !== 'write') return false
+        if (machine && !desk) {
+          if (machineWriteProtected(machine, target)) return false
+          continue
+        }
         const rel = relative(root, target)
         if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return false
       }
@@ -217,6 +224,7 @@ export class LocalCodexBackend implements IAgentBackend {
       options.ownerExecutionId && brokeredCommand && options.allowedTools
         ? [...options.allowedTools, 'owner_command']
         : options.allowedTools
+    const machine = options.ownerDeskFiles ? undefined : options.machineAccess
     this.context = {
       conversationId: options.conversationId,
       agentRunId: options.runId,
@@ -228,7 +236,12 @@ export class LocalCodexBackend implements IAgentBackend {
       ownerSession: options.ownerSession,
       ownerDeskFiles: options.ownerDeskFiles,
       trustedWorkspace: workspacePath
-        ? { kind: 'local', rootPath: this.cwd, workspaceKey: workspaceKey ?? this.cwd }
+        ? {
+            kind: 'local',
+            rootPath: this.cwd,
+            workspaceKey: workspaceKey ?? this.cwd,
+            ...(machine ? { machineAccess: machine } : {}),
+          }
         : { kind: 'global', workspaceKey: null },
       scheduledTaskPolicy: options.scheduledTaskPolicy,
       articlePublishingPolicy: options.articlePublishingPolicy,
@@ -239,6 +252,7 @@ export class LocalCodexBackend implements IAgentBackend {
       agentBackend: 'codex',
       ...(options.forceVisibleBrowser ? { forceVisibleBrowser: true } : {}),
     }
+    const fullMachine = this.nativeToolsAllowed && !!machine
     const server = new CodexAppServer(
       (event) => this.handleMessage(event),
       (error) => this.finish?.(error),
@@ -433,7 +447,13 @@ export class LocalCodexBackend implements IAgentBackend {
         approvalsReviewer: 'user',
         ...(desk
           ? { permissions: profileId }
-          : { sandbox: this.nativeToolsAllowed ? 'workspace-write' : 'read-only' }),
+          : {
+              sandbox: fullMachine
+                ? 'danger-full-access'
+                : this.nativeToolsAllowed
+                  ? 'workspace-write'
+                  : 'read-only',
+            }),
         config,
         developerInstructions: [
           global ? '当前会话未绑定项目。' : '你在 CCLink Studio 内运行。当前工作空间：' + this.cwd,
@@ -444,7 +464,7 @@ export class LocalCodexBackend implements IAgentBackend {
                 ? '命令统一使用 owner_command，以完全访问在你的登录 shell 中运行，可联网，单条最长 10 分钟。文件写入使用 editor_write，建目录使用 editor_mkdir。'
                 : '命令统一使用 owner_command，由 Studio 授权后在本轮命令沙箱运行。文件写入使用 editor_write，建目录使用 editor_mkdir。'
               : this.nativeToolsAllowed
-                ? '当前允许使用 Codex 原生命令与补丁工具处理工作空间代码；它们的授权同样由 Studio 宿主处理，被拒绝后停止。'
+                ? '当前允许使用 Codex 原生命令与补丁工具处理文件；它们的授权同样由 Studio 宿主处理，被拒绝后停止。'
                 : '当前作用域或权限模式不允许原生命令或补丁写入，只使用本次开放的 Studio MCP 工具；需要原生命令的任务请说明限制，不能绕过。'),
           this.nativeToolsAllowed
             ? EDITOR_WRITE_GUIDANCE
@@ -452,7 +472,9 @@ export class LocalCodexBackend implements IAgentBackend {
           global ? '' : agentImageOutputGuidance(this.cwd),
           (desk
             ? '本项目可写，Studio 列出的名下交办目录可只读查阅。'
-            : '文件操作限当前工作空间及用户显式挂载的资源。') +
+            : machine
+              ? MACHINE_ACCESS_GUIDANCE
+              : '文件操作限当前工作空间及用户显式挂载的资源。') +
             '网页操作必须使用 Studio 可视浏览器；验证码、支付及人工专属操作暂停请用户处理。',
           '需要澄清时用普通文本向用户说明。不能改变沙箱、申请持久权限、绕过拒绝或调用其他 MCP。',
           '当前作用域：' + JSON.stringify(this.scope),
@@ -477,7 +499,10 @@ export class LocalCodexBackend implements IAgentBackend {
           'thread',
         )
       server.recordValidation('permissions')
-      assertCodexPermissionBoundary(response, this.nativeToolsAllowed)
+      assertCodexPermissionBoundary(
+        response,
+        fullMachine ? 'dangerFullAccess' : this.nativeToolsAllowed ? 'workspaceWrite' : 'readOnly',
+      )
       if (
         desk &&
         (record(response.activePermissionProfile).id !== profileId ||
@@ -819,8 +844,7 @@ export class LocalCodexBackend implements IAgentBackend {
       input = { command: params.command, cwd: params.cwd }
     } else if (method === 'item/fileChange/requestApproval') {
       const changes = Array.isArray(item.changes) ? item.changes.map(record) : []
-      if (!(await codexPatchStaysInWorkspace(changes, this.cwd, this.context.ownerDeskFiles)))
-        return { decision: 'decline' }
+      if (!(await this.patchAllowed(changes))) return { decision: 'decline' }
       const deleted = changes.some((change) => record(change.kind).type === 'delete')
       const result = await this.toolHost.authorizeClassifiedTool({
         toolName: 'Codex 文件修改',
@@ -831,9 +855,7 @@ export class LocalCodexBackend implements IAgentBackend {
       await this.explainDenial(result)
       return {
         decision:
-          !this.cancelled &&
-          result.behavior === 'allow' &&
-          (await codexPatchStaysInWorkspace(changes, this.cwd, this.context.ownerDeskFiles))
+          !this.cancelled && result.behavior === 'allow' && (await this.patchAllowed(changes))
             ? 'accept'
             : 'decline',
       }
@@ -869,6 +891,16 @@ export class LocalCodexBackend implements IAgentBackend {
         ],
       })
       .catch(() => console.warn('[LocalCodexBackend] 未能把拒绝理由告知 Codex'))
+  }
+
+  private patchAllowed(changes: Record<string, unknown>[]): Promise<boolean> {
+    const workspace = this.context.trustedWorkspace
+    return codexPatchAllowed(
+      changes,
+      this.cwd,
+      this.context.ownerDeskFiles,
+      workspace?.kind === 'local' ? workspace.machineAccess : undefined,
+    )
   }
 
   private emit(event: Record<string, unknown>): void {

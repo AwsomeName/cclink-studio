@@ -178,6 +178,7 @@ export function buildAgentDiagnosticMarkdown(input: AgentDiagnosticReportInput):
     )}`,
     `- 流式消息：${conversation?.streamingMessageId ? '进行中' : '无'}`,
     `- 权限模式：${input.permissionMode}`,
+    `- 最近一次运行的文件范围：${formatFileScope(input.agentRuntime?.fileScope)}`,
     `- 待确认操作：${input.pendingConfirmationCount}`,
     `- 任务状态：${input.browserTask?.status ?? '无浏览器任务'}`,
     `- 任务归因：${formatBrowserTaskAttribution(input)}`,
@@ -238,6 +239,11 @@ function formatAgentRuntime(input: AgentDiagnosticReportInput): string {
   return binding?.kind === 'acp'
     ? `acp/${binding.implementationId}`
     : (binding?.kind ?? 'claude-code')
+}
+
+function formatFileScope(scope: AgentStatus['fileScope']): string {
+  if (!scope) return '尚未运行'
+  return scope === 'machine' ? '全机' : '当前工作空间'
 }
 
 function formatSessionCompatibilityFingerprint(value: string | null | undefined): string {

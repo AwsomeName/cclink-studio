@@ -1,3 +1,4 @@
+import { retainMachineAccess } from './personal-space-access'
 import { detectLocalClaudeForOwnLogin } from './claude-code-detector'
 import { tmpdir } from 'node:os'
 import {
@@ -203,6 +204,7 @@ export class AgentBridge {
   private readonly rendererSuppressedConversationIds = new Set<string>()
   private readonly runtimeStateStore: AgentRuntimeStateStore
   private readonly conversationWorkspaceKeys = new Map<string, string | null>()
+  private readonly conversationFileScopes = new Map<string, 'machine' | 'workspace'>()
   private readonly cancellingRuns = new Map<string, Promise<void>>()
   private readonly refreshOwnerSessionSnapshots: AgentBridgeOptions['refreshOwnerSessionSnapshots']
   private readonly ownerRoleChanges = new Set<string>()
@@ -509,6 +511,9 @@ export class AgentBridge {
       )
       const ownerSession = desk?.session ?? context?.ownerSession
       if (desk) ownerNotes = await this.ownerIdentity!.notes(desk.session, message, conversationId)
+      const machineAccess =
+        workTask || desk || ownerSession ? undefined : retainMachineAccess(conversationId, context)
+      this.conversationFileScopes.set(conversationId, machineAccess ? 'machine' : 'workspace')
       const studioContext =
         workTask?.contextText ??
         (desk && ownerNotes
@@ -602,6 +607,7 @@ export class AgentBridge {
             resourceContext.activeBrowser?.title
           ),
           ...(workTask ? { workTaskPolicy: workTask.policy } : {}),
+          ...(machineAccess ? { machineAccess } : {}),
           agentProfile: this.toAgentRoleContext(binding.role),
         },
       )
@@ -1101,6 +1107,7 @@ export class AgentBridge {
     runtimeProvenance: ClaudeRuntimeProvenance | null
     conversationConfiguration: AgentConversationConfiguration
     profilePromptCompilerVersion: number
+    fileScope?: 'machine' | 'workspace'
     sessionRef: string | null
     ready: boolean
     codexDiagnostic?: import('../../shared/codex-runtime').CodexRuntimeDiagnostic
@@ -1116,6 +1123,7 @@ export class AgentBridge {
       sessionCompatibilityFingerprint: this.getConversationCompatibilityFingerprint(conversationId),
       conversationConfiguration,
       profilePromptCompilerVersion: AGENT_PROFILE_PROMPT_COMPILER_VERSION,
+      fileScope: this.conversationFileScopes.get(conversationId),
       runtimeProvenance:
         this.runtime.getBackendType(conversationId) === 'local-claude-code' &&
         this.getConversationRuntimeBinding(conversationId).kind !== 'claude-local'
@@ -1288,6 +1296,7 @@ export class AgentBridge {
       await this.refreshOwnerSessionSnapshots?.(retired.workspaceKey)
     }
     this.conversationWorkspaceKeys.delete(conversationId)
+    this.conversationFileScopes.delete(conversationId)
     this.conversationConfigurations.delete(conversationId)
     this.conversationSkills.delete(conversationId)
     this.conversationRuntimeBindings.delete(conversationId)
@@ -1467,6 +1476,7 @@ export class AgentBridge {
     this.conversationSkills.clear()
     this.conversationRuntimeBindings.clear()
     this.conversationWorkspaceKeys.clear()
+    this.conversationFileScopes.clear()
     this.cancellingRuns.clear()
     this.trustedClaudeSessions.clear()
   }

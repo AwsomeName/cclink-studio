@@ -157,6 +157,29 @@ describe('registerAgentIpc', () => {
     )
   })
 
+  it('takes the full-machine grant from the main process only', async () => {
+    const deps = createDeps()
+    const grant = { protectedRoots: ['/data'] }
+    const issueMachineAccess = vi.fn().mockResolvedValueOnce(grant).mockResolvedValue(undefined)
+    registerAgentIpc({ ...deps, issueMachineAccess } as never)
+    const workspaceRef = { kind: 'local', path: '/tmp/project' }
+    const send = async (extra: object) =>
+      mockIpcMain.handlers.get('agent:sendMessage')?.({ sender: 'trusted' }, 'chat', {
+        message: 'hi',
+        workspaceRef,
+        ...extra,
+      })
+    const sent = () =>
+      (deps.agentBridge.sendMessage.mock.calls as unknown[][]).map((call) => call[2])
+    await send({})
+    expect(issueMachineAccess).toHaveBeenCalledWith('chat', workspaceRef)
+    expect(sent()[0]).toMatchObject({ machineAccess: grant })
+    await send({ machineAccess: { protectedRoots: [] } }).catch(() => undefined)
+    expect(sent().slice(1)).not.toContainEqual(
+      expect.objectContaining({ machineAccess: expect.anything() }),
+    )
+  })
+
   it('resolves affair ids on each send and rejects stale references before starting a run', async () => {
     const deps = createDeps()
     const id = '3f2b6c1e-8a4d-4c2e-9b1a-0d5e7f6a8b9c'

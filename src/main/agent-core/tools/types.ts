@@ -32,6 +32,15 @@ export interface ToolDefinition {
   annotations: ToolAnnotations
 }
 
+/**
+ * ADR 0060: this run may use any path the macOS user can. Issued by the main process for one
+ * user-sent message in My Space; IPC, tool inputs and session history can never provide it.
+ */
+export interface MachineAccessGrant {
+  /** Canonical folders Studio's own file tools may read but never write (Studio's userData). */
+  protectedRoots: readonly string[]
+}
+
 /** 单轮 MCP 调用的宿主归属；工具不得用当前可见项目覆盖这里的来源。 */
 export interface ToolExecutionContext {
   /** Assigned by OwnerRuntime only; binds this worker run to its responsible Bot. */
@@ -53,6 +62,7 @@ export interface ToolExecutionContext {
         rootPath: string
         /** Canonical constraints on a single broker-authorized editor mutation. */
         writeBoundary?: { root: string; protectedPaths: string[] }
+        machineAccess?: MachineAccessGrant
         workspaceKey: string
       }
     | {

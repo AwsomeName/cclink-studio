@@ -38,6 +38,8 @@ export interface AgentSendMessageContext {
   articlePublishingPolicy?: import('../agent-core/tools/types.js').ToolExecutionContext['articlePublishingPolicy']
   /** main-owned image research identity; renderer IPC never accepts this field. */
   imageResearchPolicy?: import('../agent-core/tools/types.js').ToolExecutionContext['imageResearchPolicy']
+  /** main-owned full-machine grant (ADR 0060); renderer IPC never accepts this field. */
+  machineAccess?: import('../agent-core/tools/types.js').MachineAccessGrant
   /**
    * BrowserTask 已创建、但 Agent 尚未获得 MCP 工具前调用。产品编排必须在这里
    * 先持久化 Runtime binding，禁止“先执行、结束后才登记 owner”。

@@ -19,7 +19,10 @@ Codex 自己使用本机 ChatGPT 文件登录和模型配置；默认后端只�
 API Key 或自定义提供商。Studio 不复制 token、不修改本机 Codex 配置、不使用
 系统钥匙串。它会消耗所登录 Codex 账号的额度，原生会话也保存在该 Codex 的会话目录；这不是
 与本机 Codex 的身份隔离。每次运行只接入受作用域限制的 Studio MCP，不继承外部 MCP、插件
-或 hooks；原生需审批的命令与补丁请求进入现有权限 broker，拒绝 Full Access、网络扩权和持久批准。
+或 hooks；原生需审批的命令与补丁请求进入现有权限 broker，拒绝网络扩权和持久批准。
+默认拒绝 Full Access；唯一例外是用户在“我的空间”亲自发起的普通对话（ADR 0060）：由主进程逐条消息
+签发全机授权，Codex 以 Full Access 沙箱运行，Claude 与 Studio 文件工具可读写工作空间外路径；
+危险操作仍按当前权限模式确认或审核，且不得改写 Studio 数据目录。Bot、短工作、定时任务、发布和其他项目不适用。
 Codex 会自行放行可信只读命令，因此 Studio 要求确认只读操作时（如严格模式），禁用原生执行器，
 仅开放逐次经过 Studio 授权的 MCP 工具；需要原生命令时可使用 Claude Code 备选。
 Codex 的手动压缩已支持，运行中补充尚未开放；对话、工具、取消和恢复的验收见
@@ -556,21 +559,21 @@ interface Message {
 
 ## 当前能力矩阵
 
-| 能力                                  | 状态   | 边界                                                                                                |
-| ------------------------------------- | ------ | --------------------------------------------------------------------------------------------------- |
-| Agent Panel、消息和流式事件           | 已实现 | 同一 Thread 可在右侧和 Workbench 展示                                                               |
-| Codex backend                         | 已实现 | 新会话默认后端（ADR 0022） |
-| Claude Code backend                   | 已实现 | Studio 内置 Claude 与本机 Claude 两条通道（ADR 0050） |
-| Runtime 来源                          | 已实现 | 内置 Claude 的 `managed` / `system` / `custom`；新安装默认 `managed`（ADR 0051） |
-| Provider 与 API Key                   | 已实现 | Key 由主进程 `CredentialService` 保存                                                               |
-| 工具调用与权限确认                    | 已实现 | 修改性和高风险操作按权限模型确认                                                                    |
-| Browser、Editor、FS、Terminal 工具    | 已实现 | 通过主进程和 MCP 边界调用                                                                           |
-| 工作空间 Thread 持久化                | 已实现 | 可见消息可恢复；Runtime Session 按主进程信任严格恢复                                                |
-| 取消、错误状态和诊断复制              | 已实现 | 精确取消、`cancelling` 和近期持久终态；真实 Runtime 待验收                                          |
-| 图片输入                              | 已实现 | PNG/JPEG/GIF/WebP；单条最多 5 张、原图最多 20MiB，自动处理为单张最多 3MiB；支持发送预览与清晰度确认 |
-| HTTP/OpenAI Compatible 完整工具 Agent | 未实现 | 不与普通 Chat Completion 混为一谈                                                                   |
-| ACP / 用户自带 Agent                  | 非目标 | 不开放任意 Agent；固定档案 agy 例外（ADR 0030、0047） |
-| 多 Agent、跨会话记忆、操作回放        | 部分实现 | Bot 已有跨会话记忆和多会话推进（ADR 0039、0040）；操作回放未实现 |
+| 能力                                  | 状态     | 边界                                                                                                |
+| ------------------------------------- | -------- | --------------------------------------------------------------------------------------------------- |
+| Agent Panel、消息和流式事件           | 已实现   | 同一 Thread 可在右侧和 Workbench 展示                                                               |
+| Codex backend                         | 已实现   | 新会话默认后端（ADR 0022）                                                                          |
+| Claude Code backend                   | 已实现   | Studio 内置 Claude 与本机 Claude 两条通道（ADR 0050）                                               |
+| Runtime 来源                          | 已实现   | 内置 Claude 的 `managed` / `system` / `custom`；新安装默认 `managed`（ADR 0051）                    |
+| Provider 与 API Key                   | 已实现   | Key 由主进程 `CredentialService` 保存                                                               |
+| 工具调用与权限确认                    | 已实现   | 修改性和高风险操作按权限模型确认                                                                    |
+| Browser、Editor、FS、Terminal 工具    | 已实现   | 通过主进程和 MCP 边界调用                                                                           |
+| 工作空间 Thread 持久化                | 已实现   | 可见消息可恢复；Runtime Session 按主进程信任严格恢复                                                |
+| 取消、错误状态和诊断复制              | 已实现   | 精确取消、`cancelling` 和近期持久终态；真实 Runtime 待验收                                          |
+| 图片输入                              | 已实现   | PNG/JPEG/GIF/WebP；单条最多 5 张、原图最多 20MiB，自动处理为单张最多 3MiB；支持发送预览与清晰度确认 |
+| HTTP/OpenAI Compatible 完整工具 Agent | 未实现   | 不与普通 Chat Completion 混为一谈                                                                   |
+| ACP / 用户自带 Agent                  | 非目标   | 不开放任意 Agent；固定档案 agy 例外（ADR 0030、0047）                                               |
+| 多 Agent、跨会话记忆、操作回放        | 部分实现 | Bot 已有跨会话记忆和多会话推进（ADR 0039、0040）；操作回放未实现                                    |
 
 图片可以通过文件选择、粘贴或拖放加入 Composer。图片正文只进入当前待发送消息，
 发送成功后从 Composer 清除，不写入工作空间或 conversation 持久化快照。当前本地

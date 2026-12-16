@@ -1,4 +1,5 @@
 import { resolveProjectedSymlinkTarget } from './projected-realpath'
+import { machineEntryProtected, machineWriteProtected } from './machine-access'
 import { deskContainsProtected, deskPathAccess } from '../owner/owner-desk-files'
 import { readWorkspaceSettings } from '../workspace/workspace-settings-files'
 import { PPTX_MAX_FILE_BYTES, presentationPreviewSchema } from '../../shared/ipc/fs-schema'
@@ -120,6 +121,8 @@ export interface FileAccessContext {
     kind: 'local' | 'remote' | 'global'
     rootPath?: string
     writeBoundary?: { root: string; protectedPaths: string[] }
+    /** ADR 0060: main-issued; the whole machine instead of only `rootPath`. */
+    machineAccess?: import('../agent-core/tools/types').MachineAccessGrant
   }
 }
 
@@ -305,6 +308,13 @@ export class FileService {
   ): Promise<string> {
     const resolved = resolve(targetPath)
     const context = this.accessContexts.getStore()
+    const machine = this.currentMachineAccess()
+    if (machine) {
+      const canonical = await resolveProjectedSymlinkTarget(resolved)
+      if (intent === 'write' && machineWriteProtected(machine, canonical))
+        throw new Error('PROTECTED_PATH: 不能修改 Studio 自己的数据目录')
+      return canonicalResult ? canonical : resolved
+    }
     const activeRoot =
       context?.trustedWorkspace?.kind === 'local' && context.trustedWorkspace.rootPath
         ? resolve(context.trustedWorkspace.rootPath)
@@ -531,7 +541,8 @@ export class FileService {
   /** Rename/trash operate on the link entry, never on its referent (including broken links). */
   private async validateEntryPath(targetPath: string): Promise<string> {
     const path = resolve(targetPath)
-    const root = this.getCurrentAccessRoot()
+    const machine = this.currentMachineAccess()
+    const root = machine ? parse(path).root : this.getCurrentAccessRoot()
     if (root && path !== resolve(root) && isPathWithin(resolve(root), path)) {
       await this.validatePath(dirname(path), 'write')
       try {
@@ -539,6 +550,14 @@ export class FileService {
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
       }
+    }
+    if (machine) {
+      // Moving or trashing a parent folder would carry these folders along with it.
+      const canonical = await resolveProjectedSymlinkTarget(path)
+      if (machineEntryProtected(machine, canonical))
+        throw new Error('PROTECTED_PATH: 不能移动或删除 Studio 自己的数据目录')
+      if (isPathWithin(canonical, await realpath(this.agentRelocationRoot())))
+        throw new Error('EINVAL: 不能搬移工作空间根目录')
     }
     return this.validatePath(path, 'write')
   }
@@ -919,8 +938,21 @@ export class FileService {
     return resolve(workspace.rootPath)
   }
 
-  private async validateBatchPath(path: string, entry: boolean) {
+  private currentMachineAccess() {
+    const context = this.accessContexts.getStore()
+    return context?.ownerDeskFiles || context?.trustedWorkspace?.writeBoundary
+      ? undefined
+      : context?.trustedWorkspace?.machineAccess
+  }
+
+  /** How far a batch may reach. Relative paths still start at the workspace root. */
+  private agentRelocationScope() {
     const root = this.agentRelocationRoot()
+    return this.currentMachineAccess() ? parse(root).root : root
+  }
+
+  private async validateBatchPath(path: string, entry: boolean) {
+    const root = this.agentRelocationScope()
     if (!isPathWithin(root, path)) throw new Error('OUTSIDE_WORKSPACE')
     let canonical: string
     if (entry) {
@@ -947,19 +979,20 @@ export class FileService {
 
   async moveSummaryFacts(input: unknown) {
     const root = this.agentRelocationRoot()
+    const scope = this.agentRelocationScope()
     const { moves, createParents } = editorMoveSchema.parse(input)
     let directories = 0
     const missing = new Set<string>()
     for (const move of moves) {
       const source = resolve(root, move.sourcePath)
       const target = resolve(root, move.targetPath)
-      if (!isPathWithin(root, source) || !isPathWithin(root, target))
+      if (!isPathWithin(scope, source) || !isPathWithin(scope, target))
         throw new Error('OUTSIDE_WORKSPACE')
       if (source === root || target === root) throw new Error('EINVAL: 不能搬移工作空间根目录')
       await this.validateBatchPath(source, true)
       if ((await lstat(source)).isDirectory()) directories++
       let parent = dirname(target)
-      while (createParents && isPathWithin(root, parent) && parent !== root) {
+      while (createParents && isPathWithin(scope, parent) && parent !== scope) {
         await this.validateBatchPath(parent, false)
         if (await entryExists(parent)) break
         missing.add(parent)
@@ -971,6 +1004,7 @@ export class FileService {
 
   async moveConfirmationReason(input: unknown) {
     const root = this.agentRelocationRoot()
+    const scope = this.agentRelocationScope()
     const { moves } = editorMoveSchema.parse(input)
     if (moves.length >= 6) return `批量移动 ${moves.length} 项（不删除、不覆盖）需要本次确认`
     const diaryDirectory = (await readWorkspaceSettings(root)).settings.diary?.directory
@@ -984,7 +1018,7 @@ export class FileService {
       const source = resolve(root, move.sourcePath)
       const target = resolve(root, move.targetPath)
       if (source === target) continue
-      if (!isPathWithin(root, source) || !isPathWithin(root, target))
+      if (!isPathWithin(scope, source) || !isPathWithin(scope, target))
         throw new Error('OUTSIDE_WORKSPACE')
       await this.validateBatchPath(source, true)
       if (diaryEntry(source) && !diaryEntry(target)) return '移动将改变日记路径格式，需要本次确认'
@@ -1031,6 +1065,7 @@ export class FileService {
       editorMkdirSchema.parse(input).paths,
       (path, entry) => this.validateBatchPath(path, entry),
       signal,
+      this.agentRelocationScope(),
     )
   }
 
@@ -1039,6 +1074,7 @@ export class FileService {
     const { moves, createParents } = editorMoveSchema.parse(input)
     return relocateBatch({
       root,
+      scope: this.agentRelocationScope(),
       moves,
       createParents,
       hooks,

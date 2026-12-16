@@ -298,6 +298,8 @@ export interface AgentStatus {
   conversationConfiguration?: import('./agent-role').AgentConversationConfiguration
   /** Version of the trusted main-process compiler that injects the role prompt. */
   profilePromptCompilerVersion?: number
+  /** Files the latest run could reach (ADR 0060); absent before the first run. */
+  fileScope?: 'machine' | 'workspace'
   /** Safe, path-free facts for status UI and copied diagnostics. */
   runtimeProvenance?: import('./claude-runtime').ClaudeRuntimeProvenance | null
   /** Process-local random reference for redacted diagnostic correlation. */
