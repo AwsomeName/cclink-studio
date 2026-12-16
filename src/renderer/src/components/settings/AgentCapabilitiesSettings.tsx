@@ -293,6 +293,15 @@ export function AgentCapabilitiesSettings({
         <p className="agent-capabilities-note">
           付款、验证码、扫码、人脸、电子签名、法律声明、账号与权限变更、浏览器对外提交及启用外来内容保护后的逐项确认仍由人处理。远程和终端面板确认不变。
         </p>
+        <label className="agent-capabilities-note">
+          <input
+            type="checkbox"
+            checked={settings.personalSpaceFullAccess}
+            onChange={(event) => updateSettings({ personalSpaceFullAccess: event.target.checked })}
+          />{' '}
+          “我的空间”的对话可访问全机：可读写这台电脑上你能访问的文件，命令可联网。不影响普通项目、Bot
+          和定时任务。读到恶意内容时，Agent 可能被诱导读取或外发敏感文件。
+        </label>
         <h4>最近的 AI 审核</h4>
         <AiReviews />
       </div>

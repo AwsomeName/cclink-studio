@@ -132,3 +132,31 @@ it('sets a damaged history aside instead of denying every later operation', asyn
   expect(reviews.list()).toHaveLength(1)
   expect(readdirSync(dir).some((name) => name.startsWith('history.corrupt-'))).toBe(true)
 })
+
+it.each([
+  ['auto', 1, 0],
+  ['categorized', 0, 1],
+] as const)(
+  'routes an outside delete of a granted run in %s mode',
+  async (mode, reviewed, asked) => {
+    const { broker, model, reviews, card } = setup(mode)
+    reviews.remember('c', '删除下载里的 a.txt')
+    await broker.authorizeSdkTool({
+      ...input,
+      context: {
+        ...context,
+        trustedWorkspace: {
+          kind: 'local',
+          rootPath: '/space',
+          workspaceKey: '/space',
+          machineAccess: { protectedRoots: ['/data'] },
+        },
+      },
+      authorizationId: 'outside',
+    })
+    expect(model).toHaveBeenCalledTimes(reviewed)
+    expect(card).toHaveBeenCalledTimes(asked)
+    if (reviewed) expect(model.mock.calls[0][0].prompt).toContain('用户已允许本次对话访问整台电脑')
+    else expect(card).toHaveBeenCalledWith(expect.objectContaining({ machineAccess: true }))
+  },
+)

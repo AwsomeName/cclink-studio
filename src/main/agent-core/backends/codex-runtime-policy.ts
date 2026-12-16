@@ -1,5 +1,8 @@
 import type { CodexDiagnosticStage, CodexDiagnosticState } from '../../../shared/codex-runtime'
-import { codexPermissionMismatches } from './codex-permission-diagnostics'
+import {
+  codexPermissionMismatches,
+  type CodexExpectedSandbox,
+} from './codex-permission-diagnostics'
 
 /** Start-up stages fail before any thread exists; a fixed cause label is safe and actionable there. */
 const CAUSE_STAGES: readonly CodexDiagnosticStage[] = ['initialize', 'account', 'config']
@@ -115,10 +118,9 @@ function record(value: unknown): Record<string, unknown> {
 /** Compare the effective native policy before any model turn; export only fixed labels. */
 export function assertCodexPermissionBoundary(
   response: Record<string, unknown>,
-  nativeToolsAllowed: boolean,
+  expectedSandbox: CodexExpectedSandbox,
 ): void {
   const sandbox = record(response.sandbox)
-  const expectedSandbox = nativeToolsAllowed ? 'workspaceWrite' : 'readOnly'
   const enumLabel = (value: unknown, allowed: string[]) =>
     value === undefined
       ? 'missing'
@@ -126,7 +128,7 @@ export function assertCodexPermissionBoundary(
         ? value
         : 'other'
   const failures: string[] = []
-  const mismatches = codexPermissionMismatches(response, nativeToolsAllowed)
+  const mismatches = codexPermissionMismatches(response, expectedSandbox)
   if (mismatches.includes('approvalPolicy'))
     failures.push(
       `approvalPolicy: expected=untrusted, actual=${enumLabel(response.approvalPolicy, ['untrusted', 'on-failure', 'on-request', 'never'])}`,

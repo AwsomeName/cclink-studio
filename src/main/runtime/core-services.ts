@@ -50,6 +50,7 @@ import { registerCredentialsIpc } from '../credentials/credentials-ipc'
 import { PermissionManager } from '../mcp/permission'
 import { McpClientManager } from '../mcp/client-manager'
 import { registerAgentIpc } from '../ipc/agent-ipc'
+import { issuePersonalSpaceAccess } from '../agent/personal-space-access'
 import { registerUpdaterIpc } from '../ipc/updater-ipc'
 import { WorkspaceStateService } from '../workspace/workspace-state-service'
 import { affairHomes } from '../owner/affair-homes'
@@ -1576,6 +1577,15 @@ export async function bootstrapMainProcessServices(
       }
     },
     ownerDeskPath: (id) => ownerProfiles.deskPath(id),
+    issueMachineAccess: (conversationId, workspace) =>
+      issuePersonalSpaceAccess({
+        conversationId,
+        workspace,
+        enabled: () => runtime.settingsService!.getAll().personalSpaceFullAccess,
+        personalPath: () =>
+          runtime.workspaceStateService!.getFixedSpaces().personal?.workspacePath ?? null,
+        protectedRoots: [app.getPath('userData')],
+      }),
     getActiveLocalWorkspace: () => runtime.workspaceStateService!.getActiveLocalWorkspace(),
     resolveLocalWorkspace: (workspacePath) =>
       runtime.workspaceStateService!.resolveLocalWorkspace(workspacePath),

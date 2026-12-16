@@ -311,7 +311,11 @@ export class CodexAppServer {
               pending.method === 'thread/resume' ? thread?.id === pending.sessionId : null
             this.diagnostic.thread.mismatches = codexPermissionMismatches(
               response,
-              this.diagnostic.thread.requested.sandboxType === 'workspace-write',
+              this.diagnostic.thread.requested.sandboxType === 'danger-full-access'
+                ? 'dangerFullAccess'
+                : this.diagnostic.thread.requested.sandboxType === 'workspace-write'
+                  ? 'workspaceWrite'
+                  : 'readOnly',
             )
           }
           pending.resolve(message.result)

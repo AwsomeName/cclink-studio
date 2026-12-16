@@ -501,7 +501,11 @@ export function fileTreeRelocationProjection(workspacePath: string, expandTarget
   return {
     applyFileSystemProjection(moves: FileRelocationMove[]) {
       parents = new Set(
-        moves.flatMap((move) => [parentDir(move.sourcePath), parentDir(move.targetPath)]),
+        moves
+          .flatMap((move) => [parentDir(move.sourcePath), parentDir(move.targetPath)])
+          // My Space may move files to or from elsewhere on this Mac (ADR 0060); the tree only
+          // shows, refreshes and verifies folders of this workspace.
+          .filter((path) => path === workspacePath || path.startsWith(workspacePath + '/')),
       )
       useFsStore.setState((state) => {
         const tree = moves.reduce(

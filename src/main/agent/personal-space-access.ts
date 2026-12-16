@@ -1,0 +1,62 @@
+import { realpath } from 'node:fs/promises'
+import type { WorkspaceRef } from '../../shared/workspace-ref'
+import { isOwnerConversationId } from '../../shared/owner/profile'
+import type { AgentSendMessageContext } from './message-context'
+import type { MachineAccessGrant } from '../agent-core/tools/types'
+import { resolveProjectedSymlinkTarget } from '../fs/projected-realpath'
+
+/** Product runs keep their own boundary even when the user replies inside their conversation. */
+const PRODUCT_CONVERSATION = /^(?:article-publishing|image-research)-/
+
+/**
+ * ADR 0060: the one place that decides whether a message the user sent may use the whole machine.
+ * Everything downstream consumes the grant and never asks "is this My Space?" again.
+ */
+export async function issuePersonalSpaceAccess(input: {
+  conversationId: string
+  workspace: WorkspaceRef
+  enabled: () => boolean
+  personalPath: () => string | null
+  protectedRoots: string[]
+}): Promise<MachineAccessGrant | undefined> {
+  const { conversationId, workspace } = input
+  if (
+    workspace.kind !== 'local' ||
+    isOwnerConversationId(conversationId) ||
+    PRODUCT_CONVERSATION.test(conversationId)
+  )
+    return undefined
+  try {
+    const personal = input.personalPath()
+    if (!personal || (await realpath(personal)) !== (await realpath(workspace.path)))
+      return undefined
+    if (!input.enabled()) {
+      console.info('[MachineAccess] 未签发：开关已关闭')
+      return undefined
+    }
+    const protectedRoots = await Promise.all(
+      input.protectedRoots.map((root) => resolveProjectedSymlinkTarget(root)),
+    )
+    console.info('[MachineAccess] 已签发全机访问', { conversationId })
+    return { protectedRoots }
+  } catch {
+    console.warn('[MachineAccess] 未签发：无法核对“我的空间”目录，按普通项目权限运行')
+    return undefined
+  }
+}
+
+/** Product, Bot and text-only runs never keep a grant, whoever passed it in. */
+export function retainMachineAccess(
+  conversationId: string,
+  context: AgentSendMessageContext | undefined,
+): MachineAccessGrant | undefined {
+  return isOwnerConversationId(conversationId) ||
+    context?.ownerExecutionId ||
+    context?.ownerSession ||
+    context?.articlePublishingPolicy ||
+    context?.imageResearchPolicy ||
+    context?.allowedTools ||
+    context?.disableBuiltinTools
+    ? undefined
+    : context?.machineAccess
+}

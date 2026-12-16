@@ -26,6 +26,7 @@ export interface ToolConfirmationInput {
   toolName: string
   params: Record<string, unknown>
   workspaceRoot?: string
+  machineAccess?: boolean
   riskLevel: 'read' | 'write' | 'destructive'
   reason?: string
   allowAlways?: boolean
@@ -281,7 +282,10 @@ export class AgentToolAuthorizationBroker {
         params: request.params,
         summary: request.executionPolicy?.summary,
         ...(request.context.trustedWorkspace?.kind === 'local'
-          ? { workspaceRoot: request.context.trustedWorkspace.rootPath }
+          ? {
+              workspaceRoot: request.context.trustedWorkspace.rootPath,
+              ...(request.context.trustedWorkspace.machineAccess ? { machineAccess: true } : {}),
+            }
           : {}),
         riskLevel: plan.riskLevel,
         ...(plan.reason ? { reason: plan.reason } : {}),

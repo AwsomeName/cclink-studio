@@ -26,6 +26,7 @@ const settingsUpdateSchema = z
     agentEngine: z.literal('local-claude-code'),
     backendType: z.literal('claude-code'),
     permissionMode: z.enum(PERMISSION_MODES),
+    personalSpaceFullAccess: z.boolean(),
     disabledAgentToolModules: z.array(z.string().min(1).max(256)).max(128),
     defaultAgentRoleRef: z
       .object({

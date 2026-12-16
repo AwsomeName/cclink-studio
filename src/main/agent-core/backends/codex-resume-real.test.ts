@@ -77,10 +77,10 @@ describe.skipIf(process.env.CCLINK_CODEX_RESUME_REAL_SMOKE !== '1')('real Codex 
           })
           if (narrowed) {
             expect(response.sandbox).toMatchObject({ writableRoots: [], networkAccess: false })
-            expect(() => assertCodexPermissionBoundary(response, true)).not.toThrow()
+            expect(() => assertCodexPermissionBoundary(response, 'workspaceWrite')).not.toThrow()
           } else {
             expect(response.sandbox).toMatchObject({ writableRoots: [extra] })
-            expect(() => assertCodexPermissionBoundary(response, true)).toThrow(
+            expect(() => assertCodexPermissionBoundary(response, 'workspaceWrite')).toThrow(
               'sandbox.writableRoots',
             )
           }

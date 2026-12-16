@@ -157,7 +157,7 @@ describe('read-only Codex diagnostics through the actual app-server transport', 
         server.recordValidation('permissions')
         let failure: unknown
         try {
-          assertCodexPermissionBoundary(result, true)
+          assertCodexPermissionBoundary(result, 'workspaceWrite')
         } catch (error) {
           failure = error
         }

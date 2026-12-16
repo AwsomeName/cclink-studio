@@ -41,6 +41,17 @@ describe('summarizeToolConfirmation', () => {
     ])
   })
 
+  it('shows the full outside path when the run may reach the whole Mac', () => {
+    const rows = summarizeToolConfirmation(
+      'Write',
+      { filePath: '/workspace/a/note.md', sourcePath: '/Users/alice/Downloads/a.txt' },
+      '/workspace/a',
+      undefined,
+      true,
+    )
+    expect(rows.map((row) => row.value)).toEqual(['./note.md', '/Users/alice/Downloads/a.txt'])
+  })
+
   it('shows the complete CAD parameter snapshot without applying the generic row limit', () => {
     const rows = summarizeToolConfirmation(
       'cad_modify_step',

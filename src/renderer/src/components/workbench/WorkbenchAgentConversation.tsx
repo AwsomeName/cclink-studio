@@ -1,3 +1,4 @@
+import { useMachineAccess } from '../../features/agent-composer/use-machine-access'
 import { canChangeConversationRuntime } from '../../features/agent-conversations/conversation-state'
 import {
   useCallback,
@@ -345,6 +346,7 @@ export function WorkbenchAgentConversation({
     },
     [conversationId, removeMountedSkill, showToast],
   )
+  const machineAccess = useMachineAccess(conversationId)
   const handlePermissionModeChange = useCallback(
     async (nextMode: PermissionMode) => {
       if (nextMode === permissionMode) return
@@ -669,6 +671,7 @@ export function WorkbenchAgentConversation({
                 roles={roles}
                 onRoleChange={(role) => void handleRoleChange(role)}
                 permissionMode={permissionMode}
+                machineAccess={machineAccess}
                 settings={settings}
                 runtimeBinding={runtimeBinding}
                 canChangeRuntime={canChangeRuntime}

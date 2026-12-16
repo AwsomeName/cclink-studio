@@ -112,6 +112,8 @@ export interface AppSettings {
   backendType: BackendType
   /** Agent 权限模式 */
   permissionMode: PermissionMode
+  /** “我的空间”里用户亲自发起的对话可访问全机（ADR 0060）。 */
+  personalSpaceFullAccess: boolean
   /** 被用户禁用的内置 Agent 工具模块 */
   disabledAgentToolModules: string[]
   /** 新建 Agent 会话默认使用的内置角色。 */
@@ -301,6 +303,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   agentEngine: 'local-claude-code',
   backendType: 'claude-code',
   permissionMode: 'auto',
+  personalSpaceFullAccess: true,
   disabledAgentToolModules: [],
   defaultAgentRoleRef: DEFAULT_AGENT_ROLE_REF,
   // 新安装默认使用 Studio 管理版本（ADR 0051）；已有安装保存的 system/custom 不改写。

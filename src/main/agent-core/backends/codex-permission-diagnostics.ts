@@ -47,7 +47,7 @@ export function codexPermissionFacts(
     approvalPolicy: label(value.approvalPolicy, ['untrusted', 'on-failure', 'on-request', 'never']),
     approvalsReviewer: label(value.approvalsReviewer, ['user', 'guardian']),
     sandboxType: requested
-      ? label(requestedSandbox, ['workspace-write', 'read-only'])
+      ? label(requestedSandbox, ['workspace-write', 'read-only', 'danger-full-access'])
       : label(sandbox.type, ['workspaceWrite', 'readOnly', 'dangerFullAccess', 'externalSandbox']),
     networkAccess: flag(
       requested ? config['sandbox_workspace_write.network_access'] : sandbox.networkAccess,
@@ -68,20 +68,22 @@ export function codexPermissionFacts(
   }
 }
 
+export type CodexExpectedSandbox = 'workspaceWrite' | 'readOnly' | 'dangerFullAccess'
+
 /** These are the existing permission gate's conditions, shared with diagnostic reporting. */
 export function codexPermissionMismatches(
   value: Record<string, unknown>,
-  nativeToolsAllowed: boolean,
+  expected: CodexExpectedSandbox,
 ): string[] {
   const sandbox = record(value.sandbox)
+  // ADR 0060: full access reports no network or writable-root fields of its own.
+  const full = expected === 'dangerFullAccess'
   return [
     ...(value.approvalPolicy !== 'untrusted' ? ['approvalPolicy'] : []),
     ...(value.approvalsReviewer !== 'user' ? ['approvalsReviewer'] : []),
-    ...(sandbox.type !== (nativeToolsAllowed ? 'workspaceWrite' : 'readOnly')
-      ? ['sandbox.type']
-      : []),
-    ...(sandbox.networkAccess !== false ? ['sandbox.networkAccess'] : []),
-    ...(Array.isArray(sandbox.writableRoots) && sandbox.writableRoots.length > 0
+    ...(sandbox.type !== expected ? ['sandbox.type'] : []),
+    ...(!full && sandbox.networkAccess !== false ? ['sandbox.networkAccess'] : []),
+    ...(!full && Array.isArray(sandbox.writableRoots) && sandbox.writableRoots.length > 0
       ? ['sandbox.writableRoots']
       : []),
   ]

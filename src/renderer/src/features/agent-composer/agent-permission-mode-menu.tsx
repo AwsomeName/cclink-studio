@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import type { PermissionMode } from '../../types'
 import { FloatingSurface } from '../../components/common/FloatingSurface'
 import { IconCheck, IconChevronDown, IconCircle } from '../../components/common/Icons'
+import type { MachineAccessControl } from './use-machine-access'
 import { getPermissionModeOption, PERMISSION_MODE_OPTIONS } from './composer-view-model'
 
 export function AgentPermissionModeMenu({
@@ -11,7 +12,10 @@ export function AgentPermissionModeMenu({
   onChange,
   open,
   onOpenChange,
+  machineAccess,
 }: {
+  /** Present only for a plain conversation in My Space (ADR 0060). */
+  machineAccess?: MachineAccessControl
   compact?: boolean
   mode: PermissionMode
   disabled?: boolean
@@ -36,6 +40,7 @@ export function AgentPermissionModeMenu({
         {compact ? null : <IconCircle size={8} filled color={selected.color} />}
         <span className="agent-mode-btn-label">
           {compact ? '权限：' : null}
+          {machineAccess?.enabled ? '全机 · ' : null}
           {selected.label}
         </span>
         <IconChevronDown size={12} />
@@ -65,6 +70,32 @@ export function AgentPermissionModeMenu({
             {option.value === mode && <IconCheck size={11} />}
           </button>
         ))}
+        {machineAccess && (
+          <>
+            <div className="agent-composer-menu-title">文件范围 · 仅“我的空间”</div>
+            <button
+              role="switch"
+              aria-checked={machineAccess.enabled}
+              data-agent-action="machineAccess"
+              className={machineAccess.enabled ? 'selected' : ''}
+              onClick={() => {
+                setOpen(false)
+                machineAccess.onChange(!machineAccess.enabled)
+              }}
+            >
+              <IconCircle size={8} filled color={machineAccess.enabled ? '#f97316' : '#6b7280'} />
+              <span>
+                <strong>全机访问：{machineAccess.enabled ? '已开启' : '已关闭'}</strong>
+                <em>
+                  {machineAccess.enabled
+                    ? '可读写全机文件并联网；点击关闭'
+                    : '文件工具限“我的空间”；点击开启'}
+                </em>
+              </span>
+              {machineAccess.enabled && <IconCheck size={11} />}
+            </button>
+          </>
+        )}
       </FloatingSurface>
     </div>
   )

@@ -1,3 +1,4 @@
+import { useMachineAccess } from '../../features/agent-composer/use-machine-access'
 import { useEffect, useRef, useCallback, useState, useMemo } from 'react'
 import { canChangeConversationRuntime } from '../../features/agent-conversations/conversation-state'
 import {
@@ -568,6 +569,7 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
     [removePendingConfirmation],
   )
 
+  const machineAccess = useMachineAccess(activeConversationId)
   // 切换权限模式：统一走 settings:set 持久化（ADR 0020），两个入口显示一致
   const handlePermissionModeChange = useCallback(
     async (nextMode: PermissionMode) => {
@@ -1465,6 +1467,7 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
               roles,
               onRoleChange: (role) => void handleRoleChange(role),
               permissionMode,
+              machineAccess,
               settings,
               runtimeBinding: activeConversation.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING,
               canChangeRuntime,

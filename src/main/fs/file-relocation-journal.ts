@@ -9,6 +9,8 @@ export interface FileRelocationJournalMove {
 export interface FileRelocationJournalEntry {
   operationId: string
   workspacePath: string
+  /** ADR 0060: a full-machine batch may name paths outside `workspacePath`. */
+  machineAccess?: true
   moves: FileRelocationJournalMove[]
   state: 'prepared' | 'disk-committed' | 'conflict'
   createdAt: number
@@ -91,10 +93,12 @@ export class FileRelocationJournal {
       if (!entry) throw new Error('FILE_RELOCATION_JOURNAL_OPERATION_NOT_FOUND')
       if (
         entry.workspacePath !== workspacePath ||
-        moves.some(
-          (move) =>
-            !isWithin(workspacePath, move.sourcePath) || !isWithin(workspacePath, move.targetPath),
-        )
+        (!entry.machineAccess &&
+          moves.some(
+            (move) =>
+              !isWithin(workspacePath, move.sourcePath) ||
+              !isWithin(workspacePath, move.targetPath),
+          ))
       ) {
         throw new Error('FILE_RELOCATION_JOURNAL_WORKSPACE_MISMATCH')
       }
@@ -193,7 +197,7 @@ export class FileRelocationJournal {
                   typeof path === 'string' &&
                   isAbsolute(path) &&
                   path !== entry.workspacePath &&
-                  isWithin(entry.workspacePath, path),
+                  (entry.machineAccess === true || isWithin(entry.workspacePath, path)),
               ),
             ),
         )
