@@ -32,7 +32,8 @@ beforeEach(async () => {
 afterEach(async () => {
   await service.flush()
   await company.dispose()
-  await rm(paths.root, { recursive: true, force: true })
+  // The recovery log copy may still be written in the background.
+  await rm(paths.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
 })
 async function original(name = '旧公司'): Promise<string> {
   const path = join(paths.root, name)

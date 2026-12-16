@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { access, constants, readdir, rm } from 'node:fs/promises'
+import { rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
+import { assertFolderReadable, assertFolderWritable } from '../runtime/protected-folder'
 
 const run = promisify(execFile)
 
@@ -88,16 +89,10 @@ async function invoke<T>(command: string, input: unknown): Promise<T> {
   return JSON.parse(stdout) as T
 }
 
-/** 先用普通文件访问触发或确认桌面授权，权限问题才能给出准确提示。 */
-async function assertWritable(directory: string): Promise<void> {
-  await readdir(directory)
-  await access(directory, constants.W_OK)
-}
-
 /** 没有授权时要报权限问题，不能当成替身已被删除；文件夹不存在则照常按“找不到”处理。 */
 async function assertReadable(directory: string): Promise<void> {
   try {
-    await readdir(directory)
+    await assertFolderReadable(directory)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
   }
@@ -157,7 +152,8 @@ export interface FinderAliasAdapter {
 export const macFinderAlias: FinderAliasAdapter = {
   async create({ app, iconPath, candidates, workDirectory }) {
     const id = randomUUID()
-    await assertWritable(dirname(candidates[0]))
+    // 先确认桌面授权，权限问题才能给出准确提示。
+    await assertFolderWritable(dirname(candidates[0]))
     // 先在数据目录里做完整，再一次移到桌面：失败时桌面上不会留下半成品。
     const draft = join(workDirectory, `alias-${id}`)
     try {
@@ -189,7 +185,7 @@ export const macFinderAlias: FinderAliasAdapter = {
   },
 
   async update({ location, app, retarget, iconPath, candidates }) {
-    await assertWritable(dirname(location.path))
+    await assertFolderWritable(dirname(location.path))
     try {
       await invoke('update', { app, path: location.path, icon: iconPath, retarget })
     } catch (error) {
