@@ -337,6 +337,8 @@ try {
     await page.keyboard.press('Enter')
     await page.keyboard.type('》 引用内容', { delay: 40 })
     const quote = await editor().locator('blockquote').count()
+    // Opened after another tab's editor unmounted; must keep the ProseMirror base style.
+    const whiteSpace = await editor().evaluate((el) => getComputedStyle(el).whiteSpace)
     await save()
     const text = await disk('s2.md')
     await shot('P0-2')
@@ -344,6 +346,8 @@ try {
       strong === 1 &&
       ol === 1 &&
       quote === 1 &&
+      whiteSpace === 'break-spaces' &&
+      !text.includes('\u00a0') &&
       /这是\*\*重点\*\*和user\\?_id\\?_list/.test(text) &&
       text.includes('1. 第一项') &&
       text.includes('> 引用内容')
@@ -351,6 +355,7 @@ try {
       strong,
       ol,
       quote,
+      whiteSpace,
       underscoreEscaped: text.includes('user\\_id'),
       disk: text,
     })
