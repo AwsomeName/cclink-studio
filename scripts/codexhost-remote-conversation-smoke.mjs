@@ -95,6 +95,11 @@ let app
 let page
 const shot = (name) => page.screenshot({ path: join(evidence, name) })
 const lastTurnState = () => page.locator('.chs-panel .agent-timeline-status').last()
+// As in local chats a completed turn has no line of its own: the reply stands and nothing runs.
+const finished = () =>
+  page.locator(
+    '.chs-panel:not(:has([data-agent-action="stop"])) .agent-messages > .agent-message.assistant:nth-last-child(2):not(.streaming)',
+  )
 
 async function sendInPanel(text) {
   await page.getByLabel('CodexHost 消息').fill(text)
@@ -108,8 +113,8 @@ try {
   ;({ app, page } = await launch())
   await page.getByRole('button', { name: '新建或打开项目' }).click()
   await page.getByRole('button', { name: /CodexHost 远程/ }).click()
-  await page.getByLabel('远端目录路径').fill(project)
-  await page.getByRole('button', { name: '打开', exact: true }).click()
+  await page.getByLabel('搜索项目名或粘贴路径').fill(project)
+  await page.getByText('打开这个路径').click()
   const panel = page.locator('.chs-panel')
   await panel.waitFor()
   await panel.locator('[data-agent-action="runtime"]').click()
@@ -151,22 +156,22 @@ try {
   // 3. Allow once: the file is written and the turn completes.
   await sendInPanel(ask)
   for (let round = 0; round < 5; round += 1) {
-    const done = lastTurnState().filter({ hasText: /^已完成/ })
+    const done = finished()
     const approval = page.locator('.chs-panel .tool-confirmation-card').first()
     await Promise.race([done.waitFor({ timeout: 120_000 }), approval.waitFor({ timeout: 120_000 })])
     if (await done.isVisible()) break
     await approval.getByRole('button', { name: '仅本次允许' }).click()
     await approval.waitFor({ state: 'detached', timeout: 30_000 }).catch(() => {})
   }
-  await lastTurnState()
-    .filter({ hasText: /^已完成/ })
-    .waitFor({ timeout: 120_000 })
+  await finished().waitFor({ timeout: 120_000 })
   assert.equal((await readFile(target, 'utf8')).trim(), 'hello')
   const studioMessages = panel.locator('.agent-message.user', { hasText: ask })
   assert.equal(await studioMessages.count(), 2)
   assert.equal(await studioMessages.filter({ hasText: '同步追加 ·' }).count(), 0)
   await shot('c5-allowed.png')
   pass('“仅本次允许” lets Codex write test-p1.txt (hello) and the turn ends 已完成')
+
+  assert.equal(await panel.getByText('远端已结束此审批').count(), 0, 'Studio answered it itself')
 
   // 4. A message sent from the CodexHost Web side shows up without touching Studio.
   const index = JSON.parse(await readFile(join(profile, 'codexhost', 'sessions.json'), 'utf8'))
@@ -191,9 +196,7 @@ try {
   pass('a message added from the CodexHost Web side appears in Studio by itself')
 
   // 5. Stop a long turn.
-  await lastTurnState()
-    .filter({ hasText: /^已完成/ })
-    .waitFor({ timeout: 120_000 })
+  await finished().waitFor({ timeout: 120_000 })
   await sendInPanel('运行 shell 命令 sleep 120，然后回复 done。')
   const stopButton = page
     .locator('.chs-panel [data-agent-landmark="action-bar"]')

@@ -112,11 +112,14 @@ export type CodexHostItemView =
       output?: string
     }
   | { kind: 'file-change'; id: string; paths: string[]; status: string }
-  | { kind: 'other'; id: string; label: string }
+  | { kind: 'reasoning'; id: string; text: string }
+  /** Any other step of the AI; `status` only when that computer reports one. */
+  | { kind: 'other'; id: string; label: string; detail?: string; status?: string }
 
 export interface CodexHostTurnView {
   id: string
   state: CodexHostTurnState
+  startedAt?: number
   interruptReason?: CodexHostInterruptReason
   error?: string
   /** Too much to read in full: steps, and messages the user added mid-turn, are left out. */

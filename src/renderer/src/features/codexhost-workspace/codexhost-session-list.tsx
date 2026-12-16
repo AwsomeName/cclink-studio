@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   CODEXHOST_HARNESS_LABEL,
   CODEXHOST_ORIGIN_LABEL,
@@ -8,7 +8,7 @@ import {
 import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import { IconSearch } from '../../components/common/Icons'
 import { useToastStore } from '../../components/common/Toast'
-import { useUIStore } from '../../stores/ui-store'
+import { useUIStore, type SessionActivityFilter } from '../../stores/ui-store'
 import { ManagedSessionRow, sessionRowActions } from '../agent-conversations/local-session-sidebar'
 import {
   formatRelativeSessionTime,
@@ -88,6 +88,33 @@ export function useCodexHostSessionRows(workspaceRef: RemoteWorkspaceRef) {
   }
 }
 
+/** How many other sessions of the project need the user, run, or just ended (as local projects). */
+export function useCodexHostActivityCounts(
+  workspaceRef: RemoteWorkspaceRef | null,
+): Record<SessionActivityFilter, number> {
+  const entry = useCodexHostSessionStore((state) =>
+    workspaceRef ? state.workspaces[workspaceRefKey(workspaceRef)!] : undefined,
+  )
+  const link = useCodexHostSessionStore((state) =>
+    workspaceRef ? state.links[workspaceRef.endpointId] : undefined,
+  )
+  const activities = useCodexHostSessionStore((state) => state.activities)
+  const seenTurns = useCodexHostSessionStore((state) => state.seenTurns)
+  return useMemo(() => {
+    const counts = { 待确认: 0, 运行中: 0, 新完成: 0 }
+    for (const { id, archivedAt } of entry?.data?.sessions ?? []) {
+      if (archivedAt || id === entry?.selectedSessionId) continue
+      const badge = codexHostActivityBadge(
+        activities[id],
+        seenTurns[id],
+        link ?? entry?.data?.link ?? 'idle',
+      )
+      if (badge) counts[badge] += 1
+    }
+    return counts
+  }, [entry, link, activities, seenTurns])
+}
+
 function listNotice(data: CodexHostWorkspaceSessions | undefined): string | undefined {
   if (!data) return undefined
   if (data.listError) return `会话列表未能更新：${data.listError}`
@@ -132,15 +159,22 @@ export function LoadMoreSessions({
 export function CodexHostSessionsList({
   workspaceRef,
   archivedOnly = false,
+  activityFilter = null,
 }: {
   workspaceRef: RemoteWorkspaceRef
   archivedOnly?: boolean
+  activityFilter?: SessionActivityFilter | null
 }): React.ReactElement {
   const { rows, loaded, error, notice, hasMore, machineName } =
     useCodexHostSessionRows(workspaceRef)
   const [query, setQuery] = useState('')
   const visible = rows
-    .filter((row) => Boolean(row.session.archivedAt) === archivedOnly && row.matches(query))
+    .filter(
+      (row) =>
+        (activityFilter
+          ? row.badge === activityFilter && !row.active
+          : Boolean(row.session.archivedAt) === archivedOnly) && row.matches(query),
+    )
     .sort((a, b) => b.session.updatedAt - a.session.updatedAt)
   return (
     <div className="sidebar-section">
@@ -213,12 +247,16 @@ export function CodexHostSessionsList({
             ? '正在加载会话…'
             : query.trim()
               ? '没有匹配的会话'
-              : archivedOnly
-                ? '暂无已归档会话'
-                : '当前工作空间暂无会话'}
+              : activityFilter
+                ? `暂无${activityFilter}会话`
+                : archivedOnly
+                  ? '暂无已归档会话'
+                  : '当前工作空间暂无会话'}
         </div>
       )}
-      {hasMore && !archivedOnly && <LoadMoreSessions workspaceRef={workspaceRef} />}
+      {hasMore && !archivedOnly && !activityFilter && (
+        <LoadMoreSessions workspaceRef={workspaceRef} />
+      )}
     </div>
   )
 }

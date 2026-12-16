@@ -240,6 +240,15 @@ describe.skipIf(!realDemo)('KicadCli with the real kicad-cli', () => {
     const root = await scratch()
     const project = join(root, 'pic')
     await cp(DEMO, project, { recursive: true })
+    // The demo itself is clean; a loose track gives DRC one real problem to report, whether or
+    // not this machine has KiCad's footprint library table.
+    const boardPath = join(project, 'pic_programmer.kicad_pcb')
+    const demoBoard = await readFile(boardPath, 'utf8')
+    const looseTrack =
+      '\n\t(segment (start 100 100) (end 110 100) (width 0.5) (layer "F.Cu") (net "GND"))'
+    const boardWithLooseTrack = demoBoard.replace('\n\t(segment', `${looseTrack}\n\t(segment`)
+    expect(boardWithLooseTrack).not.toBe(demoBoard)
+    await writeFile(boardPath, boardWithLooseTrack)
     const before = await hashes(project)
     const namesBefore = await readdir(project)
     const cli = new KicadCli({ now: () => new Date(2026, 11, 6, 15, 30) })
@@ -267,6 +276,10 @@ describe.skipIf(!realDemo)('KicadCli with the real kicad-cli', () => {
     expect(await readFile(exported.bomPath!, 'utf8')).toContain('"Refs"')
     expect(await readFile(exported.positionsPath, 'utf8')).toContain('Ref,Val')
     expect(exported.drc.warnings).toBeGreaterThan(0)
+    const drcReport = JSON.parse(await readFile(exported.drc.reportPath, 'utf8')) as {
+      violations: Array<{ type: string }>
+    }
+    expect(drcReport.violations.map((violation) => violation.type)).toContain('track_dangling')
     await expect(
       cli.exportManufacturing(join(project, 'pic_programmer.kicad_pcb')),
     ).rejects.toThrow('导出目录已存在')

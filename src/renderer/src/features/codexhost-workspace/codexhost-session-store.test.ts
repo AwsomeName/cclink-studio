@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CodexHostSessionView } from '@shared/codexhost-session'
 import type { RemoteWorkspaceRef } from '@shared/workspace-ref'
-import { codexHostActivityBadge, useCodexHostSessionStore } from './codexhost-session-store'
+import {
+  settleHere,
+  codexHostActivityBadge,
+  useCodexHostSessionStore,
+} from './codexhost-session-store'
 
 const ref: RemoteWorkspaceRef = {
   kind: 'remote',
@@ -88,6 +92,34 @@ describe('CodexHost session store', () => {
     })
     await store.loadSession('th1')
     expect(useCodexHostSessionStore.getState().syncNotices.th1).toEqual({ messageIds: [] })
+  })
+
+  it('reports an approval closed elsewhere only, and only during its turn', async () => {
+    const turns = (id: string): CodexHostSessionView['turns'] => [
+      { id, state: 'completed', items: [] },
+    ]
+    const open = { ...view(1), epoch: 'e1', turns: turns('t1') }
+    const closed = { ...view(0), epoch: 'e1', turns: turns('t1') }
+    const next = { ...view(0), epoch: 'e1', turns: turns('t2') }
+    const readSession = vi.fn()
+    for (const value of [open, closed, closed, next, open, closed])
+      readSession.mockResolvedValueOnce({ success: true, value })
+    vi.stubGlobal('window', { cclinkStudio: { codexHostWorkspace: { readSession } } })
+    const read = async () => {
+      await useCodexHostSessionStore.getState().loadSession('th-closed')
+      return useCodexHostSessionStore.getState().syncNotices['th-closed']?.closedApproval
+    }
+    // `view` names its session th1; notices are kept under the id that was read.
+    expect([await read(), await read(), await read(), await read()]).toEqual([
+      undefined,
+      'Allow?',
+      'Allow?',
+      undefined,
+    ])
+    await read()
+    const undo = settleHere('th1', open.interactions)
+    expect(await read()).toBeUndefined()
+    undo()
   })
 
   it.each(['first snapshot', 'expiry', 'forget', 'failed send'] as const)(

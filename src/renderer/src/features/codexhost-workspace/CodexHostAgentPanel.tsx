@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   CODEXHOST_HARNESS_LABEL,
   CODEXHOST_IMAGE_HARNESSES,
   NATIVE_CODEX_OPTION,
   type CodexHostHarnessOption,
   type CodexHostInteractionView,
+  type CodexHostItemView,
   type CodexHostLinkState,
   type CodexHostSessionHarness,
   type CodexHostTurnView,
@@ -23,9 +24,15 @@ import type { AgentMessage } from '../../types'
 import { CodexHostConnectionDialog } from '../../components/settings/compute-slots/CodexHostConnectionDialog'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useUIStore } from '../../stores/ui-store'
+import { useToastStore } from '../../components/common/Toast'
+import { copyTextToClipboard } from '../../utils/clipboard'
+import { useComposerHistory } from '../agent-composer/use-composer-history'
+import { collectUnifiedDiagnosticReport } from '../diagnostics/unified-diagnostic-report'
 import { AGENT_FOCUS_COMPOSER_EVENT, composerFocusMatches } from '../markdown/markdown-navigation'
 import {
+  EMPTY_DRAFT,
   sendToCodexHostSession,
+  settleHere,
   startCodexHostSessionSync,
   useCodexHostSessionStore,
 } from './codexhost-session-store'
@@ -165,20 +172,31 @@ function CodexHostController({
     window.addEventListener(AGENT_FOCUS_COMPOSER_EVENT, focus)
     return () => window.removeEventListener(AGENT_FOCUS_COMPOSER_EVENT, focus)
   }, [])
-  const [draft, setDraft] = useState('')
+  const draftKey = sessionId ?? 'new:' + workspaceRefKey(workspaceRef)
+  const { text: draft, images } =
+    useCodexHostSessionStore((state) => state.drafts[draftKey]) ?? EMPTY_DRAFT
+  const updateDraft = useCodexHostSessionStore((state) => state.updateDraft)
+  const setDraft = useCallback(
+    (text: string) => updateDraft(draftKey, (current) => ({ ...current, text })),
+    [updateDraft, draftKey],
+  )
+  const setImages = useCallback(
+    (change: (images: TransientImageAttachment[]) => TransientImageAttachment[]) =>
+      updateDraft(draftKey, (current) => ({ ...current, images: change(current.images) })),
+    [updateDraft, draftKey],
+  )
+  const clearDraft = () => updateDraft(draftKey, () => EMPTY_DRAFT)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [consent, setConsent] = useState<null | {
     text: string
     images: TransientImageAttachment[]
   }>(null)
-  const [images, setImages] = useState<TransientImageAttachment[]>([])
   const imagesRef = useRef(images)
   imagesRef.current = images
   useEffect(() => {
     setConsent(null)
     setError(null)
-    setImages([])
   }, [sessionId])
   const [updating, setUpdating] = useState(false)
   const machineName = entry?.data?.machineName ?? workspaceRef.endpointName ?? 'CodexHost'
@@ -218,10 +236,15 @@ function CodexHostController({
   const imageImport = useImageImport(
     'codexhost:' + workspaceRefKey(workspaceRef) + ':' + (sessionId ?? 'new'),
     images,
-    useCallback(() => imagesRef.current, []),
-    useCallback((added: TransientImageAttachment[]) => {
-      setImages((current) => [...current, ...added])
-    }, []),
+    // Of the session the pictures were added in, even when another one is open by then.
+    useCallback(
+      () => (useCodexHostSessionStore.getState().drafts[draftKey] ?? EMPTY_DRAFT).images,
+      [draftKey],
+    ),
+    useCallback(
+      (added: TransientImageAttachment[]) => setImages((current) => [...current, ...added]),
+      [setImages],
+    ),
     imagesUnavailable,
   )
   const addImages = (files: File[]): void => {
@@ -253,8 +276,7 @@ function CodexHostController({
           : {}),
         items: [...b.items, item],
       }))
-      setDraft('')
-      setImages([])
+      clearDraft()
       return
     }
     const withImages = attached.length > 0 ? { images: attached } : {}
@@ -285,8 +307,7 @@ function CodexHostController({
                 { id: crypto.randomUUID(), content: message, pendingImages: attached },
               ],
             }))
-            setDraft('')
-            setImages([])
+            clearDraft()
             return
           }
           if (!result.success) throw new Error(result.error.message)
@@ -308,8 +329,7 @@ function CodexHostController({
         store.select(workspaceRef, result.value.id)
         await store.loadWorkspace(workspaceRef)
       }
-      setDraft('')
-      setImages([])
+      clearDraft()
     } catch (sendError) {
       setError(sendError instanceof Error ? sendError.message : String(sendError))
     } finally {
@@ -321,9 +341,36 @@ function CodexHostController({
     if (!sessionId) return
     setError(null)
     if (queue) updateQueue(sessionId, (b) => ({ ...b, pauseReason: '已请求停止，请核对后继续' }))
+    const unsettle = settleHere(sessionId, view?.interactions ?? [])
     const result = await window.cclinkStudio.codexHostWorkspace.interrupt({ sessionId })
-    if (!result.success) setError(result.error.message)
+    if (!result.success) {
+      unsettle()
+      setError(result.error.message)
+    }
     await useCodexHostSessionStore.getState().loadSession(sessionId)
+  }
+
+  // Facts only, as ADR 0045 §8 allows: no titles, messages, commands, paths or tokens.
+  const copyDiagnostics = async (): Promise<void> => {
+    const toast = useToastStore.getState()
+    try {
+      const agentReport = [
+        '# CCLink Studio CodexHost 对话诊断日志',
+        '',
+        '- 连接状态：' + link,
+        '- 对话授权：' + (entry?.data?.chatEnabled ? '已开启' : '未开启'),
+        '- AI：' + (session?.harness ?? (sessionId ? '未知' : harness + '（新会话）')),
+        '- 已读取轮次：' + (view?.turns.length ?? 0),
+        '- 最后一轮状态：' + (lastTurn?.state ?? '无'),
+        '- 待处理交互：' + (view?.interactions.length ?? 0),
+        '- 排队消息：' + (queue?.items.length ?? 0),
+        '- 会话读取：' + (viewError ? '失败' : view ? '正常' : '未读取'),
+      ].join('\n')
+      await copyTextToClipboard(await collectUnifiedDiagnosticReport({ agentReport }))
+      toast.show('完整诊断日志已复制', 'success')
+    } catch (copyError) {
+      toast.show('复制诊断日志失败: ' + String(copyError), 'error')
+    }
   }
 
   const select = (id: string) =>
@@ -335,12 +382,6 @@ function CodexHostController({
         ? CODEXHOST_HARNESS_LABEL[session.harness]
         : session.harness))
   const notices: AgentPanelViewModel['notices'] = []
-  if (active)
-    notices.push({
-      id: 'running',
-      tone: 'info',
-      title: '退出 Studio 不会停止这台电脑上的任务。需要中断本轮时，请点击停止。',
-    })
   if (lastTurn?.state === 'running-elsewhere')
     notices.push({
       id: 'elsewhere',
@@ -433,18 +474,32 @@ function CodexHostController({
     ['probe', probeError],
   ])
     if (message) notices.push({ id: id!, tone: 'error', title: message })
-  const timeline = projectTurns(
-    view?.turns ?? [],
-    sessionId ?? '',
-    workspaceRefKey(workspaceRef),
-    notice?.messageIds,
+  const turns = view?.turns
+  const syncedIds = notice?.messageIds
+  // Typing re-renders this panel; the messages only change with the session.
+  const projected = useMemo(
+    () => projectTurns(turns ?? [], sessionId ?? '', workspaceRefKey(workspaceRef), syncedIds),
+    [turns, sessionId, workspaceRef, syncedIds],
   )
+  const messages = useMemo(
+    () => projected.flatMap((item) => (item.kind === 'message' ? [item.message] : [])),
+    [projected],
+  )
+  const timeline = [...projected]
+  const historyKeyDown = useComposerHistory({
+    conversationId: draftKey,
+    messages,
+    value: draft,
+    onValueChange: setDraft,
+    textareaRef: inputRef,
+  })
   const permissions: AgentPanelPermissionModel[] = []
   for (const interaction of view?.interactions ?? []) {
     const respond = async (actionId: string, answers?: Record<string, string[]>) => {
       if (!sessionId || busy) return
       setBusy(true)
       setError(null)
+      const unsettle = settleHere(sessionId, [interaction])
       try {
         const result = await window.cclinkStudio.codexHostWorkspace.respond({
           sessionId,
@@ -453,9 +508,13 @@ function CodexHostController({
           actionId,
           answers,
         })
-        if (!result.success) setError(result.error.message)
+        if (!result.success) {
+          unsettle()
+          setError(result.error.message)
+        }
         await useCodexHostSessionStore.getState().loadSession(sessionId)
       } catch {
+        unsettle()
         setError('无法提交，请刷新会话后重试')
       } finally {
         setBusy(false)
@@ -493,17 +552,10 @@ function CodexHostController({
         label: LINK_TEXT[link],
         detail: machineName,
       },
-      diagnostics: { state: 'hidden', label: '', onInvoke: () => {} },
-      selector: {
-        label: '切换 CodexHost 会话',
-        value: sessionId ?? '',
-        options: [
-          { value: '', label: '＋ 新会话' },
-          ...(entry?.data?.sessions ?? [])
-            .filter((item) => !item.archivedAt || item.id === sessionId)
-            .map((item) => ({ value: item.id, label: item.title })),
-        ],
-        onChange: select,
+      diagnostics: {
+        state: 'enabled',
+        label: '复制完整诊断日志',
+        onInvoke: () => void copyDiagnostics(),
       },
     },
     contextChips: [],
@@ -534,7 +586,7 @@ function CodexHostController({
                 if (!item || hasContent || queue.dispatchId === id) return
                 removeQueued(id)
                 setDraft(item.content)
-                setImages(item.pendingImages)
+                setImages(() => item.pendingImages)
                 inputRef.current?.focus()
               },
               onRemove: removeQueued,
@@ -580,7 +632,9 @@ function CodexHostController({
           preparation: imageImport,
         },
       },
+      onKeyDownBeforeSubmit: historyKeyDown,
       onStop: stop,
+      stopLabel: lastTurn?.state === 'stopping' ? '正在停止' : '停止',
       stopCapability: {
         state: connected && lastTurn?.state !== 'stopping' ? 'enabled' : 'disabled',
       },
@@ -590,7 +644,7 @@ function CodexHostController({
         location: {
           label: '在 ' + machineName + ' 上运行',
           detail:
-            'AI 运行在那台电脑上，可以读写这个项目；不能使用 Studio 的本地工具、文件附件和技能。',
+            'AI 运行在那台电脑上，可以读写这个项目；不能使用 Studio 的本地工具、文件附件和技能。退出 Studio 不会停止那台电脑上的任务。',
         },
         ...(imagesUnavailable
           ? {}
@@ -738,6 +792,13 @@ export function projectInteraction(
       : undefined
   return { permission, question }
 }
+/** Turn states the messages, the cards and the composer already show, as in a local chat. */
+const QUIET_STATES = new Set(['completed', 'waiting-question', 'waiting-approval'])
+
+/**
+ * Like a local chat: everything the AI did between two user messages is one message, with its
+ * steps folded into one「执行过程」group, and only an ending worth knowing gets a status line.
+ */
 export function projectTurns(
   turns: CodexHostTurnView[],
   conversationId: string,
@@ -747,64 +808,59 @@ export function projectTurns(
   const timeline: AgentPanelTimelineItem[] = []
   for (const [index, turn] of turns.entries()) {
     if (turns[index - 1]?.summaryOnly && !turn.summaryOnly) timeline.push(summaryNotice(turn.id))
-    for (const item of turn.items) {
-      const id = JSON.stringify([turn.id, item.id])
-      let content: AgentMessage['content']
-      let rawText = ''
-      if (item.kind === 'user' || item.kind === 'assistant') {
-        rawText =
-          (item.kind === 'user' && synced?.includes(item.id) ? '同步追加 · ' : '') +
-          item.text +
-          (item.kind === 'user' && item.images
-            ? (item.text ? '\n\n' : '') + '🖼 ' + item.images + ' 张图片'
-            : '')
-        content = [{ type: 'text', text: rawText }]
-      } else if (item.kind === 'other') {
-        timeline.push({ kind: 'status', id, label: item.label })
-        continue
-      } else {
-        const result =
-          itemStatus(item.status) +
-          (item.kind === 'command' && item.exitCode !== undefined
-            ? ' · 退出码 ' + item.exitCode
-            : '') +
-          (item.kind === 'command' && item.output ? '\n' + item.output : '')
-        content = [
-          {
-            type: 'tool_use',
-            id,
-            name: item.kind === 'command' ? '执行命令' : '修改文件',
-            input: {
-              ...(item.kind === 'command' ? { command: item.command } : { paths: item.paths }),
-              状态: itemStatus(item.status),
-            },
-          },
-        ]
-        if (['completed', 'failed', 'declined', 'cancelled', 'interrupted'].includes(item.status))
-          content.push({
-            type: 'tool_result',
-            tool_use_id: id,
-            content: result,
-            is_error: item.status !== 'completed',
-          })
-        else if (item.kind === 'command' && item.output)
-          content.push({ type: 'text', text: item.output })
-      }
+    const running = ACTIVE_STATES.has(turn.state) || turn.state === 'running-elsewhere'
+    let reply: AgentMessage | undefined
+    const push = (message: AgentMessage): AgentMessage => {
       timeline.push({
         kind: 'message',
         detached: true,
-        id,
+        id: message.id,
         conversationId,
         workspaceKey,
-        message: {
-          id,
-          role: item.kind === 'user' ? 'user' : 'assistant',
-          timestamp: 0,
-          content,
-          rawText,
-        },
+        message,
       })
+      return message
     }
+    for (const item of turn.items) {
+      const id = JSON.stringify([turn.id, item.id])
+      if (item.kind === 'user') {
+        reply = undefined
+        push({
+          id,
+          role: 'user',
+          timestamp: turn.startedAt ?? 0,
+          content: [
+            {
+              type: 'text',
+              text:
+                (synced?.includes(item.id) ? '同步追加 · ' : '') +
+                item.text +
+                (item.images ? (item.text ? '\n\n' : '') + '🖼 ' + item.images + ' 张图片' : ''),
+            },
+          ],
+          // What the user typed: copying and the ↑ history must not pick up our own marks.
+          rawText: item.text,
+        })
+        continue
+      }
+      reply ??= push({
+        id,
+        role: 'assistant',
+        timestamp: turn.startedAt ?? 0,
+        content: [],
+        rawText: '',
+      })
+      if (item.kind === 'assistant') {
+        reply.content.push({ type: 'text', text: item.text })
+        reply.rawText += (reply.rawText ? '\n\n' : '') + item.text
+      } else if (item.kind === 'reasoning') {
+        reply.content.push({ type: 'thinking', thinking: item.text })
+      } else {
+        reply.content.push(...projectStep(id, item, running && item === turn.items.at(-1)))
+      }
+    }
+    if (running && reply && timeline.at(-1)?.id === reply.id) reply.isStreaming = true
+    if (QUIET_STATES.has(turn.state) || (turn.state === 'running' && reply?.isStreaming)) continue
     timeline.push({
       kind: 'status',
       id: 'turn:' + turn.id,
@@ -829,6 +885,47 @@ function summaryNotice(id: string): AgentPanelTimelineItem {
     id: 'summary:' + id,
     label: '以上内容较多，已精简：执行过程和部分追加提问未显示',
   }
+}
+
+const ENDED_STEP = new Set(['completed', 'failed', 'declined', 'cancelled', 'interrupted'])
+
+function projectStep(
+  id: string,
+  item: Extract<CodexHostItemView, { kind: 'command' | 'file-change' | 'other' }>,
+  pending: boolean,
+): AgentMessage['content'] {
+  // Some steps report no status: they are over once the AI has moved on.
+  const status = item.status || (pending ? 'inProgress' : 'completed')
+  const exitCode =
+    item.kind === 'command' && item.exitCode !== undefined ? ' · 退出码 ' + item.exitCode : ''
+  const output = item.kind === 'command' && item.output ? '\n' + item.output : ''
+  const use = {
+    type: 'tool_use' as const,
+    id,
+    name:
+      item.kind === 'command' ? '执行命令' : item.kind === 'file-change' ? '修改文件' : item.label,
+    input: {
+      ...(item.kind === 'command'
+        ? { command: item.command }
+        : item.kind === 'file-change'
+          ? { paths: item.paths }
+          : item.detail
+            ? { 内容: item.detail }
+            : {}),
+      // Output so far; once the step ends it belongs to the result.
+      ...(!ENDED_STEP.has(status) && output ? { 输出: output.trim() } : {}),
+    },
+  }
+  if (!ENDED_STEP.has(status)) return [use]
+  return [
+    use,
+    {
+      type: 'tool_result',
+      tool_use_id: id,
+      content: itemStatus(status) + exitCode + output,
+      is_error: status !== 'completed',
+    },
+  ]
 }
 
 function ChatConsentDialog({

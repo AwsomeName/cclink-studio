@@ -176,8 +176,12 @@ it('routes the selected AI, machine consent, follow-up, stop and session switchi
         model.notices.some((n) => n.id === (link === 'auth-failed' ? 'auth' : 'offline')),
       ).toBe(true)
     }
-    await act(async () => model.header.selector?.onChange(''))
+    await act(async () => model.composer.onChange('unsent'))
+    await act(async () => useCodexHostSessionStore.getState().select(ref, null))
     expect(model.header.title).toBe('新会话')
+    expect(model.composer.value).toBe('')
+    await act(async () => useCodexHostSessionStore.getState().select(ref, 's'))
+    expect(model.composer.value).toBe('unsent')
   } finally {
     await act(async () => root.unmount())
     confirm.mockRestore()

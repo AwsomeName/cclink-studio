@@ -49,7 +49,7 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
   author?: { name: string; avatar?: React.ReactNode }
   /**
    * The message is a projection of another feature's record, not an Agent store message: the
-   * store-backed context menu and read-aloud are left out, and a zero timestamp shows no time.
+   * store-backed context menu is left out, and a zero timestamp shows no time.
    */
   detached?: boolean
 }): React.ReactElement {
@@ -157,8 +157,7 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
         </button>
       )}
       {isUserImageMessage && imageList}
-      {!detached &&
-        !message.isStreaming &&
+      {!message.isStreaming &&
         message.content.some((block) => block.type === 'text' && block.text.trim()) && (
           <div className="tts-message-action">
             <TtsButton
