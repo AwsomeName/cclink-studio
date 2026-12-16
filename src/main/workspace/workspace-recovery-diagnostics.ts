@@ -5,6 +5,7 @@ import type {
   WorkspaceRecoveryTraceEntry,
   WorkspaceRecoveryTraceSnapshot,
 } from '../../shared/ipc/workspace-state'
+import { replaceFileFrom } from '../runtime/protected-folder'
 
 interface WorkspaceRecoveryTraceFile {
   version: 1
@@ -125,13 +126,17 @@ export class WorkspaceRecoveryDiagnostics {
   }
 
   private async saveDocumentFile(): Promise<void> {
+    const content = formatWorkspaceRecoveryDocument(this.entries, this.droppedCount)
+    if (process.platform !== 'win32') {
+      const draft = `${this.filePath}.document.md`
+      await mkdir(dirname(draft), { recursive: true })
+      await writeFile(draft, content, 'utf-8')
+      await replaceFileFrom(draft, this.documentFilePath)
+      return
+    }
     const tempPath = `${this.documentFilePath}.tmp`
     await mkdir(dirname(this.documentFilePath), { recursive: true })
-    await writeFile(
-      tempPath,
-      formatWorkspaceRecoveryDocument(this.entries, this.droppedCount),
-      'utf-8',
-    )
+    await writeFile(tempPath, content, 'utf-8')
     await rename(tempPath, this.documentFilePath)
   }
 }

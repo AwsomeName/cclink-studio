@@ -1,9 +1,11 @@
-import { execFileSync } from 'node:child_process'
-import { lstat, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { copyFile, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { replaceFileFrom } from '../runtime/protected-folder'
 import { WorkspaceRecoveryDiagnostics } from './workspace-recovery-diagnostics'
+
+vi.mock('../runtime/protected-folder', { spy: true })
 
 const empty = {
   workspaceRef: null,
@@ -27,8 +29,11 @@ describe('WorkspaceRecoveryDiagnostics', () => {
     async () => {
       const trace = join(directory, 'trace.json')
       const document = join(directory, 'log.md')
-      // Opening a pipe nobody reads blocks, like a write that waits for the permission answer.
-      execFileSync('/usr/bin/mkfifo', [`${document}.tmp`])
+      let answer = (): void => undefined
+      vi.mocked(replaceFileFrom).mockImplementationOnce(async (source, target) => {
+        await new Promise<void>((resolve) => (answer = resolve))
+        await copyFile(source, target)
+      })
       const diagnostics = new WorkspaceRecoveryDiagnostics(trace, document, '1.0.0')
 
       diagnostics.record({ event: 'state-index-loaded', outcome: 'primary', ...empty })
@@ -39,10 +44,13 @@ describe('WorkspaceRecoveryDiagnostics', () => {
       expect(diagnostics.getSnapshot().documentStatus).toBe('pending')
 
       // Answered: the blocked write finishes, and everything recorded meanwhile is written too.
-      await readFile(`${document}.tmp`)
-      await vi.waitFor(async () => expect((await lstat(document)).isFile()).toBe(true))
-      expect(await readFile(document, 'utf-8')).toContain('shutdown-flush')
-      expect(diagnostics.getSnapshot().documentStatus).toBe('ok')
+      await vi.waitFor(() => expect(replaceFileFrom).toHaveBeenCalledTimes(1))
+      answer()
+      await vi.waitFor(() => expect(replaceFileFrom).toHaveBeenCalledTimes(2))
+      await vi.waitFor(async () =>
+        expect(await readFile(document, 'utf-8')).toContain('shutdown-flush'),
+      )
+      await vi.waitFor(() => expect(diagnostics.getSnapshot().documentStatus).toBe('ok'))
     },
   )
 })

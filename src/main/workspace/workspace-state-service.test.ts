@@ -65,7 +65,8 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  if (tempDir) await rm(tempDir, { recursive: true, force: true })
+  // The recovery log copy may still be written in the background.
+  if (tempDir) await rm(tempDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
 })
 
 describe('WorkspaceStateService', () => {
