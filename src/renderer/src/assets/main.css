@@ -8991,6 +8991,10 @@ body.is-resizing-panels .main-area > div {
   color: inherit;
 }
 
+.agent-panel-side .agent-composer-menu-wrap:has(> .agent-profile-btn) {
+  flex: 0 0 28px;
+}
+
 .agent-panel-side .agent-profile-btn {
   width: 28px;
   padding: 0;
