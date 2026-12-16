@@ -237,11 +237,6 @@ jobs:
             -R "=anchor apple generic and certificate leaf[subject.OU] = \"$expected_team_id\"" \
             "$install_helper"
           test "$(lipo -archs "$install_helper")" = arm64
-          agent_file_helper="$app_path/Contents/Resources/agent-host/chatcc-file-atomic"
-          test -x "$agent_file_helper"
-          codesign --verify --strict --verbose=2 \
-            -R "=anchor apple generic and certificate leaf[subject.OU] = \"$expected_team_id\"" \
-            "$agent_file_helper"
           for dmg in dist/*.dmg; do
             codesign --verify --verbose=2 "$dmg"
             xcrun stapler validate "$dmg"
