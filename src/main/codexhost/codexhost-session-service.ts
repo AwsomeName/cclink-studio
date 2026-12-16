@@ -27,6 +27,7 @@ import type { CodexHostConnections } from './codexhost-remote-provider'
 import { parseCodexHostOrigin } from './codexhost-origin'
 import { projectSnapshot } from './codexhost-session-projection'
 import type { CodexHostSessionStore } from './codexhost-session-store'
+import { RECENT_TURNS, readOlderTurns, readTurnPage } from './codexhost-turn-history'
 import { CodexHostThreadDirectory, type CodexHostThreadList } from './codexhost-thread-directory'
 
 /**
@@ -44,6 +45,8 @@ const STREAM_IDLE_MS = 90_000
 const OFFLINE_AFTER_MS = 15_000
 const MAX_BACKOFF_MS = 10_000
 const MAX_MESSAGE_CHARS = 100_000
+/** Older turns have ended and their cursor moves with new ones, so they are rarely read again. */
+const HISTORY_TTL_MS = 5 * 60_000
 /** A session Studio just created may take this long to show up in the Host's list. */
 const LISTING_GRACE_MS = 120_000
 /** An unfinished turn this fresh is taken for one running in another client, not a dead one. */
@@ -462,14 +465,7 @@ export class CodexHostSessionService {
     await this.requireOwnCwd(session, thread)
     if (record(thread['status'])['type'] !== 'notLoaded')
       return { snapshot: await client.snapshot(session.id) }
-    const page = record(
-      await client.call('thread/turns/list', {
-        threadId: session.id,
-        limit: includeHistory ? 5 : 1,
-        sortDirection: 'desc',
-        itemsView: 'full',
-      }),
-    )
+    const page = await readTurnPage(client, session.id, includeHistory ? RECENT_TURNS : 1)
     const last = record(Array.isArray(page['data']) ? page['data'][0] : undefined)
     const lastId = text(last['id'])
     const updatedAt = Number(thread['updatedAt']) * 1000
@@ -514,8 +510,8 @@ export class CodexHostSessionService {
           history = {
             epoch,
             cursor,
-            until: this.now() + 30_000,
-            pages: this.historyPages(client, sessionId, cursor),
+            until: this.now() + HISTORY_TTL_MS,
+            pages: readOlderTurns(client, sessionId, cursor),
           }
           runtime.history = history
         }
@@ -562,39 +558,6 @@ export class CodexHostSessionService {
       interactions: projected.interactions,
       ...(projected.activeTurnId ? { activeTurnId: projected.activeTurnId } : {}),
     }
-  }
-
-  private async historyPages(client: CodexHostClient, threadId: string, firstCursor: string) {
-    const turns = new Map<string, Record<string, unknown>>()
-    const seen = new Set<string>()
-    let cursor: string | undefined = firstCursor
-    let bytes = 0
-    while (cursor) {
-      if (seen.has(cursor) || seen.size >= 64)
-        throw new CodexHostSessionError('FAILED', '历史分页异常或过长，请在 CodexHost Web 查看')
-      seen.add(cursor)
-      const page = record(
-        await client.call('thread/turns/list', {
-          threadId,
-          cursor,
-          limit: 50,
-          sortDirection: 'desc',
-          itemsView: 'full',
-        }),
-      )
-      const data = page['data']
-      if (!Array.isArray(data)) throw new CodexHostSessionError('FAILED', '会话历史页无效')
-      bytes += Buffer.byteLength(JSON.stringify(data))
-      if (bytes > 16 * 1024 * 1024)
-        throw new CodexHostSessionError('FAILED', '会话历史超出显示上限，请在 CodexHost Web 查看')
-      for (const raw of data) {
-        const turn = record(raw)
-        const id = text(turn['id'])
-        if (id && !turns.has(id)) turns.set(id, turn)
-      }
-      cursor = text(page['nextCursor'])
-    }
-    return [...turns.values()]
   }
 
   /** Studio-side bookkeeping only: the Thread keeps its own title and stays on that computer. */

@@ -340,11 +340,13 @@ try {
   )
 
   // P3: Claude Code is offered only when ready; this Host has no claude CLI.
-  const runtime = page.getByLabel('选择 AI')
+  const runtime = page.locator('.chs-panel button[data-agent-action="runtime"]')
   if (await runtime.count()) {
-    const option = runtime.locator('option[value="claude-code"]')
+    await runtime.click()
+    const option = page.locator('[data-runtime-option="claude-code"]')
     assert.equal(await option.isDisabled(), true)
     pass('Claude Code is greyed out: “' + (await option.innerText()) + '”')
+    await page.keyboard.press('Escape')
   } else {
     console.log('SKIP no runtime select visible before a session starts')
   }

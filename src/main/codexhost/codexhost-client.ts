@@ -127,11 +127,20 @@ export interface CodexHostRequestOptions {
 
 const DEFAULT_TIMEOUT_MS = 15_000
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+/** A snapshot cannot be paged, and a running turn's tool output comes untruncated. */
+const MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024
 const MAX_ERROR_BODY_CHARS = 2048
 /** CodexHost counts failed sign-ins per minute and sends no Retry-After. */
 const DEFAULT_RETRY_AFTER_SEC = 60
 
 export class OfficePreviewError extends Error {}
+
+/** The answer exceeded its size limit; asking for less may work. */
+export class CodexHostTooLargeError extends CodexHostError {
+  constructor() {
+    super('protocol', 'CodexHost 响应过大')
+  }
+}
 
 export class CodexHostClient {
   private readonly fetchImpl: typeof fetch
@@ -416,6 +425,7 @@ export class CodexHostClient {
         '/api/ch/v1/snapshot',
         { threadId, truncateToolOutput: true },
         options,
+        MAX_SNAPSHOT_BYTES,
       ),
     )
     if (body['error'] !== undefined) {
@@ -508,6 +518,7 @@ export class CodexHostClient {
     path: string,
     json: unknown,
     options: CodexHostRequestOptions,
+    maxBytes = MAX_RESPONSE_BYTES,
   ): Promise<unknown> {
     if (options.signal?.aborted) throw cancelled()
     const controller = new AbortController()
@@ -528,7 +539,7 @@ export class CodexHostClient {
         redirect: 'error',
         signal,
       })
-      return await this.parseReply(response)
+      return await this.parseReply(response, maxBytes)
     } catch (error) {
       if (error instanceof CodexHostError) throw error
       if (options.signal?.aborted) throw cancelled()
@@ -546,7 +557,7 @@ export class CodexHostClient {
     }
   }
 
-  private async parseReply(response: Response): Promise<unknown> {
+  private async parseReply(response: Response, maxBytes: number): Promise<unknown> {
     if (response.status === 401 || response.status === 403) {
       // Only matched against known wording; the body itself is never kept or logged.
       const body = await readErrorBody(response)
@@ -572,7 +583,7 @@ export class CodexHostClient {
     if (response.status === 503) {
       throw new CodexHostError('not-ready', 'CodexHost 正在启动，请稍后刷新')
     }
-    const raw = await boundedBody(response, MAX_RESPONSE_BYTES)
+    const raw = await boundedBody(response, maxBytes)
     if (this.options.token && raw.includes(this.options.token))
       throw new CodexHostError('protocol', 'CodexHost 返回了含凭据的响应')
     if (!response.ok) {
@@ -620,7 +631,7 @@ async function boundedBody(response: Response, limit: number): Promise<string> {
     size += part.value.byteLength
     if (size > limit) {
       await reader.cancel()
-      throw new CodexHostError('protocol', 'CodexHost 响应过大')
+      throw new CodexHostTooLargeError()
     }
     chunks.push(part.value)
   }

@@ -1346,10 +1346,25 @@
 .agent-chat-compact .agent-composer-queue-hint {
   margin: 5px 0 0;
 }
-.agent-composer-hint {
-  font-size: 10.5px;
+.agent-input-location {
+  min-width: 0;
+  min-height: 21px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   color: var(--chat-muted);
+  font-size: 10.5px;
+}
+.agent-input-location > svg {
+  flex-shrink: 0;
+}
+.agent-input-location > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
+}
+.agent-model-btn.agent-model-fixed {
+  cursor: default;
 }
 
 .agent-chat-compact .conversation-markdown {

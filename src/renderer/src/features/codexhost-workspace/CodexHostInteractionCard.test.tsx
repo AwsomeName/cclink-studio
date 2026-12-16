@@ -66,3 +66,18 @@ it('projects synchronized messages and unknown outcomes', () => {
     { kind: 'status', label: '结果未知' },
   ])
 })
+it('says below the turns read as summaries that they are shortened', () => {
+  const turn = (id: string, summaryOnly?: boolean) => ({
+    id,
+    state: 'completed' as const,
+    summaryOnly,
+    items: [{ id: 'u' + id, kind: 'user' as const, text: id }],
+  })
+  const notices = (...turns: ReturnType<typeof turn>[]) =>
+    projectTurns(turns, 's', null)
+      .map((item) => item.id)
+      .filter((id) => id.startsWith('summary:'))
+  expect(notices(turn('a', true), turn('b', true), turn('c'))).toEqual(['summary:c'])
+  expect(notices(turn('a'), turn('b', true))).toEqual(['summary:end'])
+  expect(notices(turn('a'))).toEqual([])
+})

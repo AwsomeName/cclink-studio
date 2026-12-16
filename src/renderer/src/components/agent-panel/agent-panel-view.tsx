@@ -32,14 +32,18 @@ import {
   IconCircle,
   IconClipboard,
   IconError,
+  IconMonitor,
+  IconPaperclip,
   IconPencil,
   IconPlus,
+  IconRefresh,
   IconRobot,
   IconSend,
   IconSparkle,
   IconStop,
   IconTool,
 } from '../common/Icons'
+import { FloatingSurface } from '../common/FloatingSurface'
 import { AgentContextBar } from '../../features/agent-conversations/agent-context-bar'
 import {
   ResourceCandidateMenu,
@@ -85,7 +89,7 @@ export interface AgentPanelCapability {
 export interface AgentPanelSelect {
   label: string
   value: string
-  options: Array<{ value: string; label: string; disabled?: boolean }>
+  options: Array<{ value: string; label: string; detail?: string; disabled?: boolean }>
   onChange(value: string): void
 }
 function PanelSelect({ model }: { model: AgentPanelSelect }): ReactElement {
@@ -293,6 +297,8 @@ export interface AgentPanelComposerModel {
         selector?: AgentPanelSelect
         action?: AgentPanelActivityAction
         hint: string
+        /** Where the AI runs; shown in the card's top slot of the side chat. */
+        location?: { label: string; detail: string }
         /** Shown only when the runtime accepts images; files go through the panel's own import. */
         addImages?: { disabled?: boolean; onAdd(files: File[]): void }
       }
@@ -426,7 +432,10 @@ export function AgentPanelView({ model }: { model: AgentPanelViewModel }): React
     )
     .concat(model.permissions.map((permission) => permission.id))
     .join('|')
-  const compact = model.variant === 'side' && model.runtime === 'local'
+  // CodexHost chats look the same as local ones; only CCLink's own remote toolbar keeps the old chrome.
+  const compact =
+    model.variant === 'side' &&
+    (model.runtime === 'local' || model.composer.actionBar.kind === 'simple')
   const conversationScroll = useConversationScroll(model.timelineKey, timelineRevision)
 
   return (
@@ -1115,6 +1124,7 @@ export function ComposerFrame({
 
   const enhancements = model.enhancements
   const localToolbar = model.actionBar.kind === 'local' ? model.actionBar.toolbar : null
+  const location = model.actionBar.kind === 'simple' ? model.actionBar.location : undefined
   const toolbarMenu = useComposerMenu(localToolbar?.menuRequest)
   const showCompactTopSlot =
     compact &&
@@ -1199,6 +1209,14 @@ export function ComposerFrame({
           />
         ) : null}
         <div className={`agent-input-card${cardToneClass}`}>
+          {compact && location ? (
+            <div className="agent-input-top-slot">
+              <span className="agent-input-location" title={location.detail}>
+                <IconMonitor size={12} />
+                <span>{location.label}</span>
+              </span>
+            </div>
+          ) : null}
           {showCompactTopSlot ? (
             <div className={`agent-input-top-slot${cardToneClass}`}>
               <MountedResourceBar
@@ -1259,13 +1277,13 @@ export function ComposerFrame({
             placeholder={model.placeholder}
             rows={2}
           />
-          {model.actionBar.kind !== 'simple' && <VoiceInputStrip owner={voice.owner} />}
+          {!model.voiceDisabled && <VoiceInputStrip owner={voice.owner} />}
           <ActionBar
             toolbarMenu={toolbarMenu}
             compact={compact}
             model={model}
             submit={submit}
-            voice={model.actionBar.kind === 'simple' ? undefined : voice}
+            voice={model.voiceDisabled ? undefined : voice}
           />
         </div>
         {model.allowQueueWhileRunning && (model.hint || model.queue?.pauseReason) ? (
@@ -1275,6 +1293,84 @@ export function ComposerFrame({
         ) : null}
       </div>
     </>
+  )
+}
+
+/** The AI choice of a conversation that has not started, in the same menu style as local chats. */
+function SimpleRuntimeMenu({
+  selector,
+  action,
+}: {
+  selector: AgentPanelSelect
+  action?: AgentPanelActivityAction
+}): ReactElement {
+  const anchorRef = useRef<HTMLDivElement>(null)
+  const [open, setOpen] = useState(false)
+  const selected = selector.options.find((option) => option.value === selector.value)
+  const unavailable = selector.options.filter((option) => option.disabled)
+  const renderOption = (option: AgentPanelSelect['options'][number]): ReactElement => (
+    <button
+      key={option.value}
+      type="button"
+      className={option.value === selector.value ? 'selected' : ''}
+      data-runtime-option={option.value}
+      disabled={option.disabled}
+      title={option.detail ?? option.label}
+      onClick={() => {
+        setOpen(false)
+        selector.onChange(option.value)
+      }}
+    >
+      <IconRobot size={13} />
+      <span>
+        <strong>{option.label}</strong>
+        {option.detail && <em>{option.detail}</em>}
+      </span>
+      {option.value === selector.value && <IconCheck size={11} />}
+    </button>
+  )
+  return (
+    <div className="agent-composer-menu-wrap" ref={anchorRef}>
+      <button
+        type="button"
+        className="agent-model-btn"
+        data-agent-action="runtime"
+        aria-label={selector.label}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        title={selector.label}
+        onClick={() => setOpen(!open)}
+      >
+        <span className="agent-runtime-label">{selected?.label ?? selector.label}</span>
+        <IconChevronDown size={12} />
+      </button>
+      <FloatingSurface
+        anchorRef={anchorRef}
+        open={open}
+        placement="top-end"
+        className="agent-composer-menu agent-runtime-menu align-right"
+        style={{ maxHeight: 360 }}
+        role="dialog"
+        onRequestClose={() => setOpen(false)}
+      >
+        <div className="agent-composer-menu-title">{selector.label}</div>
+        {selector.options.filter((option) => !option.disabled).map(renderOption)}
+        {action && (
+          <button type="button" disabled={action.disabled} onClick={action.onInvoke}>
+            <IconRefresh size={13} />
+            <span>
+              <strong>{action.label}</strong>
+            </span>
+          </button>
+        )}
+        {unavailable.length > 0 && (
+          <>
+            <div className="agent-composer-menu-title">暂不可用</div>
+            {unavailable.map(renderOption)}
+          </>
+        )}
+      </FloatingSurface>
+    </div>
   )
 }
 
@@ -1447,23 +1543,22 @@ export function ActionBar({
                 aria-label="添加图片"
                 onClick={() => remoteImageInputRef.current?.click()}
               >
-                <IconPlus size={16} />
+                {compact ? <IconPaperclip size={14} /> : <IconPlus size={16} />}
               </button>
             </>
           )}
-          {model.actionBar.selector && <PanelSelect model={model.actionBar.selector} />}
-          {model.actionBar.action && (
-            <button
-              type="button"
-              disabled={model.actionBar.action.disabled}
-              onClick={model.actionBar.action.onInvoke}
-            >
-              {model.actionBar.action.label}
-            </button>
-          )}
-          <span className="agent-composer-hint">{model.actionBar.hint}</span>
         </div>
         <div className="agent-composer-tools">
+          {model.actionBar.selector ? (
+            <SimpleRuntimeMenu
+              selector={model.actionBar.selector}
+              action={model.actionBar.action}
+            />
+          ) : model.actionBar.hint ? (
+            <span className="agent-model-btn agent-model-fixed" title="会话开始后不能更换 AI">
+              <span className="agent-runtime-label">{model.actionBar.hint}</span>
+            </span>
+          ) : null}
           <span className="agent-composer-send-slot">{primaryAction}</span>
         </div>
       </div>

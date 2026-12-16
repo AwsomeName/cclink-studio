@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CodexHostSessionChangedEvent } from '../../shared/codexhost-session'
 import type { RemoteWorkspaceRef } from '../../shared/workspace-ref'
-import { CodexHostError, type CodexHostClient } from './codexhost-client'
+import { CodexHostError, CodexHostTooLargeError, type CodexHostClient } from './codexhost-client'
 import type { CodexHostConnection } from './codexhost-connection-store'
 import { CodexHostSessionService, harnessRoute } from './codexhost-session-service'
 import { CodexHostSessionStore } from './codexhost-session-store'
@@ -467,6 +467,28 @@ describe('CodexHostSessionService', () => {
       nextCursor: null,
     })
     expect((await service.readSession('th1')).turns.map((t) => t.id)).toEqual(['older', 't1'])
+  })
+
+  it('marks turns that were too large to read in full', async () => {
+    service.setChatEnabled(MACHINE, true)
+    await service.createSession({ ref, harness: 'codex', text: 'hi' })
+    const snapshot = approvalSnapshot()
+    client.snapshot.mockResolvedValue({
+      ...snapshot,
+      turnsPage: { ...snapshot.turnsPage, nextCursor: 'history' },
+    })
+    client.call.mockImplementation(async (_method: string, params: Record<string, unknown>) => {
+      if (params?.['itemsView'] === 'full') throw new CodexHostTooLargeError()
+      return {
+        data: [{ id: 'huge', startedAt: 0, status: 'completed', itemsView: 'summary', items: [] }],
+        nextCursor: null,
+      }
+    })
+    const { turns } = await service.readSession('th1')
+    expect(turns.map((turn) => [turn.id, turn.summaryOnly])).toEqual([
+      ['huge', true],
+      ['t1', undefined],
+    ])
   })
 
   it('replays from the final event cursor across reconnecting, offline and online', async () => {

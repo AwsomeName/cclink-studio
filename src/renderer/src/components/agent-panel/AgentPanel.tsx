@@ -136,7 +136,7 @@ export function AgentPanel({ variant = 'side' }: AgentPanelProps): React.ReactEl
   const workspaceGeneration = useWorkspaceStore((state) => state.generation)
 
   if (activeWorkspaceRef.kind === 'remote' && activeWorkspaceRef.transport === 'codexhost') {
-    return <CodexHostAgentPanel workspaceRef={activeWorkspaceRef} />
+    return <CodexHostAgentPanel workspaceRef={activeWorkspaceRef} variant={variant} />
   }
 
   if (activeWorkspaceRef.kind === 'remote') {

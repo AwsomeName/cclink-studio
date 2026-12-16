@@ -162,11 +162,28 @@ describe('AgentPanelView product contract', () => {
   it('keeps only text and send controls in the simple affair composer', () => {
     const view = model('local', 'idle')
     view.composer.actionBar = { kind: 'simple', hint: '文字补充' }
+    view.composer.voiceDisabled = true
     view.composer.maxLength = 1500
     const html = renderToStaticMarkup(<AgentPanelView model={view} />)
     expect(html).toMatch(/maxLength="1500"/i)
     expect(html).toContain('data-agent-action="send"')
     expect(html).not.toMatch(/data-agent-action="(?:voice-input|addContext)"/)
+  })
+
+  it('gives a CodexHost side chat the same compact chrome as a local chat', () => {
+    const view = model('remote', 'idle')
+    view.composer.actionBar = {
+      kind: 'simple',
+      hint: 'Codex',
+      location: { label: '在 Mac B 上运行', detail: '' },
+      addImages: { onAdd: () => {} },
+    }
+    const html = renderToStaticMarkup(<AgentPanelView model={view} />)
+    expect(html).toContain('agent-chat-compact')
+    expect(html).toContain('agent-input-top-slot')
+    expect(html).toContain('在 Mac B 上运行')
+    expect(html).toContain('data-agent-action="voice-input"')
+    expect(html).not.toContain('<select')
   })
 
   it('shows image upload progress and exposes a dedicated cancel action', () => {

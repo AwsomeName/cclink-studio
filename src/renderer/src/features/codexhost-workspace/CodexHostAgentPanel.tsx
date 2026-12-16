@@ -14,6 +14,7 @@ import type { TransientImageAttachment } from '@shared/image-attachment'
 import { useImageImport } from '../agent-conversations/use-image-import'
 import {
   AgentPanelView,
+  type AgentPanelVariant,
   type AgentPanelViewModel,
   type AgentPanelTimelineItem,
   type AgentPanelPermissionModel,
@@ -87,16 +88,26 @@ export function useWorkspaceEntry(workspaceRef: RemoteWorkspaceRef) {
 
 export function CodexHostAgentPanel({
   workspaceRef,
+  variant = 'side',
 }: {
   workspaceRef: RemoteWorkspaceRef
+  variant?: AgentPanelVariant
 }): React.ReactElement {
-  return <CodexHostController key={workspaceRefKey(workspaceRef)} workspaceRef={workspaceRef} />
+  return (
+    <CodexHostController
+      key={workspaceRefKey(workspaceRef)}
+      workspaceRef={workspaceRef}
+      variant={variant}
+    />
+  )
 }
 
 function CodexHostController({
   workspaceRef,
+  variant,
 }: {
   workspaceRef: RemoteWorkspaceRef
+  variant: AgentPanelVariant
 }): React.ReactElement {
   const { entry, link } = useWorkspaceEntry(workspaceRef)
   const sessionId = entry?.selectedSessionId ?? null
@@ -461,10 +472,21 @@ function CodexHostController({
   }
   const model: AgentPanelViewModel = {
     runtime: 'remote',
-    variant: 'side',
+    variant,
     timelineKey: JSON.stringify([workspaceRefKey(workspaceRef), sessionId]),
     header: {
       title: session?.title ?? '新会话',
+      editTitle: session && {
+        id: session.id,
+        annotation: session.annotation,
+        save: (title, annotation) =>
+          void useCodexHostSessionStore
+            .getState()
+            .updateSession({ sessionId: session.id, title, annotation })
+            .catch((saveError) =>
+              setError(saveError instanceof Error ? saveError.message : String(saveError)),
+            ),
+      },
       runtimeLabel: [currentName, machineName].filter(Boolean).join(' · '),
       status: {
         tone: connected ? 'ready' : link === 'connecting' ? 'connecting' : 'unavailable',
@@ -492,11 +514,10 @@ function CodexHostController({
     empty: {
       title: '在 ' + machineName + ' 上和 AI 对话',
       description:
-        'AI 运行在那台电脑上，可以读写这个项目。会话列表包含在那台电脑的 Codex Desktop、CodexHost 等客户端里建的会话，可以直接接着聊。支持文字和图片，无法使用 Studio 的本地工具、文件附件、技能和语音。',
+        'AI 运行在那台电脑上，可以读写这个项目。会话列表包含在那台电脑的 Codex Desktop、CodexHost 等客户端里建的会话，可以直接接着聊。支持文字和图片，无法使用 Studio 的本地工具、文件附件和技能。',
     },
     composer: {
       textareaRef: inputRef,
-      voiceDisabled: true,
       maxLength: 100000,
       value: draft,
       onChange: setDraft,
@@ -525,7 +546,9 @@ function CodexHostController({
       placeholder: connected
         ? enqueue
           ? '继续输入，Enter 加入队列；Shift+Enter 换行'
-          : '让 ' + machineName + ' 上的 AI 做点什么… Enter 发送，Shift+Enter 换行'
+          : imagesUnavailable
+            ? '继续提问…'
+            : '继续提问，或粘贴图片…'
         : machineName + ' 的 CodexHost ' + LINK_TEXT[link] + '，暂不能发送',
       canSubmit: Boolean(canSend && hasContent && !(images.length > 0 && imageImport.blocked)),
       submitting: active,
@@ -564,6 +587,11 @@ function CodexHostController({
       actionBar: {
         kind: 'simple',
         hint: currentName ?? '',
+        location: {
+          label: '在 ' + machineName + ' 上运行',
+          detail:
+            'AI 运行在那台电脑上，可以读写这个项目；不能使用 Studio 的本地工具、文件附件和技能。',
+        },
         ...(imagesUnavailable
           ? {}
           : { addImages: { disabled: !connected || imageImport.busy, onAdd: addImages } }),
@@ -575,10 +603,11 @@ function CodexHostController({
                 options: [
                   ...options.map((o) => ({
                     value: o.id,
-                    label:
-                      o.name +
-                      (o.verified ? '' : '（未验证）') +
-                      (o.reason ? ' · ' + o.reason : ''),
+                    label: o.name,
+                    detail:
+                      [o.verified ? '' : '未经 Studio 验证', o.reason]
+                        .filter(Boolean)
+                        .join(' · ') || undefined,
                     disabled: !o.ready,
                   })),
                   ...(probeError || (connected && external === null)
@@ -716,7 +745,8 @@ export function projectTurns(
   synced?: string[],
 ): AgentPanelTimelineItem[] {
   const timeline: AgentPanelTimelineItem[] = []
-  for (const turn of turns) {
+  for (const [index, turn] of turns.entries()) {
+    if (turns[index - 1]?.summaryOnly && !turn.summaryOnly) timeline.push(summaryNotice(turn.id))
     for (const item of turn.items) {
       const id = JSON.stringify([turn.id, item.id])
       let content: AgentMessage['content']
@@ -788,7 +818,17 @@ export function projectTurns(
           : turn.error,
     })
   }
+  if (turns.at(-1)?.summaryOnly) timeline.push(summaryNotice('end'))
   return timeline
+}
+
+/** Stands below the turns that were too large to read in full. */
+function summaryNotice(id: string): AgentPanelTimelineItem {
+  return {
+    kind: 'status',
+    id: 'summary:' + id,
+    label: '以上内容较多，已精简：执行过程和部分追加提问未显示',
+  }
 }
 
 function ChatConsentDialog({

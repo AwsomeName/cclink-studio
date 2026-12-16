@@ -143,6 +143,7 @@ export function projectSnapshot(snapshot: Record<string, unknown>, hints: Projec
         id,
         state,
         ...(reason ? { interruptReason: reason } : {}),
+        ...(turn['itemsView'] === 'summary' ? { summaryOnly: true } : {}),
         ...(state === 'failed' && error ? { error: clip(error, 500) } : {}),
         items: (Array.isArray(turn['items']) ? turn['items'] : [])
           .map((item) => projectItem(record(item)))
