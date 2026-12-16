@@ -16,7 +16,7 @@ const TASK_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f-]{27,35}$/i
 const TIME_PATTERN = /^(?:[01]\d|2[0-3]):[0-5]\d$/
 const TIMEZONE_PATTERN = /^[A-Za-z][A-Za-z0-9_+\-/]{0,63}$/
 const MAX_TITLE_LENGTH = 120
-const MAX_INSTRUCTION_LENGTH = 32_000
+export const MAX_INSTRUCTION_LENGTH = 32_000
 const MAX_RESOURCE_COUNT = 100
 const MAX_RELATIVE_PATH_LENGTH = 512
 
@@ -253,6 +253,7 @@ export function parseSaveScheduledTaskInput(value: unknown): SaveScheduledTaskIn
       'expectedExecutionDigest',
       'title',
       'instruction',
+      'expectedInstruction',
       'schedule',
       'resources',
       'outputPolicy',
@@ -286,6 +287,12 @@ export function parseSaveScheduledTaskInput(value: unknown): SaveScheduledTaskIn
     expectedExecutionDigest = input.expectedExecutionDigest
   }
   if (expectedExecutionDigest !== undefined && !taskId) throw new Error('新任务不能指定执行摘要')
+  if (
+    input.expectedInstruction !== undefined &&
+    (typeof input.expectedInstruction !== 'string' ||
+      input.expectedInstruction.length > MAX_INSTRUCTION_LENGTH)
+  )
+    throw new Error('预期任务内容无效')
   if (typeof input.enable !== 'boolean') throw new Error('本机启用状态无效')
   return {
     workspacePath: parseWorkspacePath(input.workspacePath),
@@ -294,6 +301,9 @@ export function parseSaveScheduledTaskInput(value: unknown): SaveScheduledTaskIn
     ...(expectedExecutionDigest !== undefined ? { expectedExecutionDigest } : {}),
     title: parseTitle(input.title),
     instruction: parseInstruction(input.instruction),
+    ...(input.expectedInstruction !== undefined
+      ? { expectedInstruction: input.expectedInstruction as string }
+      : {}),
     schedule: parseScheduledTaskSchedule(input.schedule),
     resources: parseResources(input.resources),
     outputPolicy: parseOutputPolicy(input.outputPolicy),

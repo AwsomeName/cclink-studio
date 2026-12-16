@@ -232,7 +232,7 @@ async function main() {
     git(workspaceA, ['status', '--porcelain', '--', sharedPath]).includes(sharedPath),
     'shared JSON is not visible to Git',
   )
-  git(workspaceA, ['add', sharedPath])
+  git(workspaceA, ['add', '-A', '--', sharedPath, '定时任务'])
   git(workspaceA, ['commit', '-m', 'share scheduled task'])
   git(workspaceA, ['push', '-u', 'origin', 'main'])
   await stop()
@@ -308,7 +308,7 @@ async function main() {
         expectedRevision: 1,
         title: '跨电脑周报',
         instruction: '读取 README.md 并生成更新后的简短 Markdown 周报。',
-        schedule: { kind: 'daily', time: '23:59', timezone: 'UTC' },
+        schedule: { kind: 'daily', time: '23:58', timezone: 'UTC' },
         resources: [{ kind: 'workspace' }, { kind: 'file', path: 'README.md' }],
         outputPolicy: {
           directory: '.cclink-studio/scheduled-task-results',
@@ -321,7 +321,7 @@ async function main() {
     { path: workspaceA, id: taskId },
   )
   assert(updatedA.success && updatedA.task.definition.revision === 2, 'computer A update failed')
-  git(workspaceA, ['add', sharedPath])
+  git(workspaceA, ['add', '-A', '--', sharedPath, '定时任务'])
   git(workspaceA, ['commit', '-m', 'update scheduled task'])
   git(workspaceA, ['push'])
   await stop()
@@ -375,7 +375,7 @@ async function main() {
     { path: workspaceA, id: taskId },
   )
   assert(deletedA.success, deletedA.error?.message || 'computer A delete failed')
-  git(workspaceA, ['add', sharedPath])
+  git(workspaceA, ['add', '-A', '--', sharedPath, '定时任务'])
   git(workspaceA, ['commit', '-m', 'remove scheduled task'])
   git(workspaceA, ['push'])
   await stop()

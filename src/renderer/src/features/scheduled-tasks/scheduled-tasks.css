@@ -582,3 +582,12 @@
   padding: 0;
   border: 0;
 }
+
+.scheduled-task-instruction-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}

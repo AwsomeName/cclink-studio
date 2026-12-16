@@ -3,6 +3,7 @@ import { lstat, mkdir, open, readdir, realpath } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 import {
   blankDiaryTemplate,
+  renderDiaryTemplate,
   diaryDateParts,
   diaryDayLocation,
   diaryDocumentInputSchema,
@@ -16,6 +17,8 @@ export async function accessDiaryDocument(
   source: PersonalDiarySource,
   raw: DiaryDocumentInput,
   now = new Date(),
+  /** The user's template from 每日起草; read only when today's file has to be created. */
+  readTemplate?: () => Promise<string | null>,
 ): Promise<DiaryDocument> {
   const input = diaryDocumentInputSchema.parse(raw)
   const root = await realpath(source.workspacePath)
@@ -53,7 +56,8 @@ export async function accessDiaryDocument(
     if (existing.length > 1) throw Error('今天有多份日记，请在日记列表中选择原文件')
     path = join(folder, existing[0] ?? location.filename)
     if (!existing.length) {
-      const template = blankDiaryTemplate(date)
+      const own = await readTemplate?.().catch(() => null)
+      const template = own ? renderDiaryTemplate(own, date) : blankDiaryTemplate(date)
       try {
         const handle = await open(
           path,

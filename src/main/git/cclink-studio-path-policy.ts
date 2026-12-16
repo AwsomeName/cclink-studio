@@ -25,6 +25,8 @@ export const CCLINK_STUDIO_EXCLUDE_RULES = [
   '!/.cclink-studio/shared/scheduled-tasks/',
   '/.cclink-studio/shared/scheduled-tasks/*',
   '!/.cclink-studio/shared/scheduled-tasks/*.json',
+  // Instructions of tasks kept on this computer (docs/features/scheduled-tasks.md).
+  '/定时任务/本机/',
   // Project journal (docs/features/project-journal.md): one Markdown file per day.
   '!/.cclink-studio/shared/journal/',
   '/.cclink-studio/shared/journal/*',

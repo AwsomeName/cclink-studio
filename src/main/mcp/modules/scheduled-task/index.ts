@@ -16,7 +16,7 @@ const TOOLS: ToolDefinition[] = [
   {
     name: 'scheduled_task_list',
     description:
-      '列出当前 Agent 会话所绑定本地工作空间中的 Studio 定时任务。返回名称、revision、本机启用状态、下次运行和最近运行摘要；不返回任务指令、资源正文或其他工作空间路径。',
+      '列出当前 Agent 会话所绑定本地工作空间中的 Studio 定时任务。返回名称、instructionFile、revision、本机启用状态、下次运行和最近运行摘要；不返回任务指令正文、资源正文或其他工作空间路径。instructionFile 是保存该任务要求的 Markdown 文件（相对工作空间）：用户要改定时任务做什么、每日起草的要求、日记模板或日记里的固定提醒时，先用本工具找到它，再用 editor_read / editor_write 直接改这个文件，下次运行生效。「每日起草」的文件里，第一条分隔线以上是起草要求，以下是每天日记的模板，固定提醒写在模板里；还没有分隔线时，在文末空一行加 --- 再写完整模板。时间、资源和输出位置只能由用户在定时任务页修改。',
     inputSchema: { type: 'object', properties: {} },
     annotations: { readOnlyHint: true, destructiveHint: false },
   },
@@ -105,6 +105,10 @@ function summarizeTask(task: ScheduledTaskSnapshot) {
   return {
     taskId: task.definition.id,
     title: task.definition.title,
+    instructionFile: task.definition.instructionFile ?? null,
+    ...(task.definition.instructionProblem
+      ? { instructionProblem: task.definition.instructionProblem }
+      : {}),
     revision: task.definition.revision,
     enabled: task.activation.enabled,
     nextRunAt: task.activation.nextRunAt,

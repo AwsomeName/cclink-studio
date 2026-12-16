@@ -14,6 +14,7 @@ import {
 } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import {
+  MAX_INSTRUCTION_LENGTH,
   materializeScheduledTaskDefinition,
   parseStoredScheduledTaskDefinition,
   parseScheduledTaskId,
@@ -63,6 +64,18 @@ import {
   type BuiltInDailyPlan,
 } from './built-in-daily-flow'
 import { computeScheduledTaskExecutionDigest } from './scheduled-task-definition-digest'
+import {
+  composeDiaryInstruction,
+  dailyDraftDirectory,
+  inlineInstructionEquivalents,
+  isDailyDiaryDraft,
+  isLocalTaskInstructionPath,
+  isLongtermInstruction,
+  parseTaskInstructionPointer,
+  splitDiaryInstruction,
+  taskInstructionPath,
+  taskInstructionPointer,
+} from '../../shared/scheduled-task/task-instruction-file'
 import {
   containsObviousSecretText,
   updateCclinkStudioExcludeBlock,
@@ -131,6 +144,8 @@ export class ScheduledTaskService {
   private runExecutor: ScheduledTaskRunExecutor | null
   private activationFile: ActivationFile = { schemaVersion: 2, activations: {} }
   private activationLoadError: Error | null = null
+  /** A confirmation was carried over to a task's file-based definition and is not on disk yet. */
+  private activationAdopted = false
   private runStoreLoadError: Error | null = null
   private mutationQueue: Promise<unknown> = Promise.resolve()
   private readonly changeListeners = new Set<(workspacePath: string) => void>()
@@ -487,6 +502,7 @@ export class ScheduledTaskService {
     try {
       const context = await this.resolveWorkspace(workspacePath, false)
       this.assertActivationStoreAvailable()
+      await this.moveInstructionsToFiles(context.workspacePath, context.workspaceId)
       const { definitions, issues } = await this.readDefinitions(context.workspacePath)
       await this.reconcileDefinitionActivations(context.workspaceId, definitions, issues)
       return {
@@ -524,7 +540,8 @@ export class ScheduledTaskService {
       const tasks = [...new Set(taskIds)].map((id) => {
         const task = inspected.tasks.find((item) => item.definition.id === id)
         if (!task) throw Error('原任务已不存在，请刷新')
-        const stored = toStoredDefinition(task.definition)
+        if (task.definition.instructionProblem) throw Error(task.definition.instructionProblem)
+        const stored = toBundledDefinition(task.definition)
         if (containsObviousSecret(stored)) throw Error('任务包含疑似凭证，请移除后再导出')
         return stored
       })
@@ -564,7 +581,7 @@ export class ScheduledTaskService {
         if (existing.issues.length) throw Error('项目中有任务冲突，请先处理')
         for (const task of tasks) {
           const previous = existing.definitions.find((item) => item.id === task.id)
-          if (previous && JSON.stringify(toStoredDefinition(previous)) !== JSON.stringify(task))
+          if (previous && JSON.stringify(toBundledDefinition(previous)) !== JSON.stringify(task))
             throw Error('同一任务已有不同定义，未覆盖：' + task.title)
         }
         const directory = definitionsDirectory(context.workspacePath, 'shared')
@@ -579,11 +596,22 @@ export class ScheduledTaskService {
             throw Error('任务目录不是普通目录')
         }
         await assertDefinitionDirectorySafe(context.workspacePath, directory)
+        const known = [...existing.definitions]
         for (const task of tasks) {
-          if (existing.definitions.some((item) => item.id === task.id)) continue
+          if (known.some((item) => item.id === task.id)) continue
+          const definition = materializeScheduledTaskDefinition(
+            task,
+            context.workspacePath,
+            'shared',
+            computeScheduledTaskExecutionDigest(task),
+          )
+          const stored = toStoredDefinition(
+            await this.giveInstructionFile(context.workspacePath, definition, known),
+          )
+          known.push(definition)
           await writeFile(
             join(directory, task.id + '.json'),
-            JSON.stringify(task, null, 2) + '\n',
+            JSON.stringify(stored, null, 2) + '\n',
             { encoding: 'utf8', flag: 'wx', mode: 0o600 },
           )
         }
@@ -619,32 +647,45 @@ export class ScheduledTaskService {
 
         const timestamp = this.now()
         const source = input.definitionSource ?? previous?.source ?? 'local'
-        const storedDefinition: StoredScheduledTaskDefinitionV2 = {
+        const instruction = this.resolveSavedInstruction(input, previous)
+        const content: StoredScheduledTaskDefinitionV2 = {
           schemaVersion: 2,
           id: previous?.id ?? randomUUID(),
           revision: previous ? previous.revision + 1 : 1,
           title: input.title,
-          instruction: input.instruction,
+          instruction,
           schedule: input.schedule,
           resources: input.resources,
           outputPolicy: input.outputPolicy,
           createdAt: previous?.createdAt ?? timestamp,
           updatedAt: timestamp,
         }
-        const definition = materializeScheduledTaskDefinition(
-          storedDefinition,
-          context.workspacePath,
-          source,
-          computeScheduledTaskExecutionDigest(storedDefinition),
-        )
-        if (source === 'shared' && containsObviousSecret(storedDefinition)) {
+        if (source === 'shared' && containsObviousSecret(content)) {
           throw new ScheduledTaskServiceError(
             'SCHEDULED_TASK_INVALID',
             '共享任务定义疑似包含密码、Token 或密钥，已阻止保存',
             '移除秘密值，改为由当前设备的凭证配置提供后重试',
           )
         }
+        const keptFile = previous?.source === source ? previous.instructionFile : undefined
+        const inline = materializeScheduledTaskDefinition(
+          content,
+          context.workspacePath,
+          source,
+          computeScheduledTaskExecutionDigest(content),
+        )
+        const definition = isLongtermInstruction(instruction)
+          ? inline
+          : await this.giveInstructionFile(
+              context.workspacePath,
+              keptFile ? { ...inline, instructionFile: keptFile } : inline,
+              (await this.readDefinitions(context.workspacePath)).definitions,
+              previous?.instruction,
+            )
         await this.writeDefinition(context.workspacePath, definition, previous?.source)
+        await retireLegacyDiaryTemplate(context.workspacePath, definition)
+        if (previous?.instructionFile && previous.instructionFile !== definition.instructionFile)
+          await this.removeInstructionFile(context.workspacePath, previous)
         await this.cancelQueuedRunsForChangedDefinition(definition)
 
         const activation = this.createActivation(definition, context.workspaceId, input.enable)
@@ -729,6 +770,7 @@ export class ScheduledTaskService {
             `${definition.id}.json`,
           ),
         )
+        await this.removeInstructionFile(context.workspacePath, definition)
         delete this.activationFile.activations[activationKey(context.workspaceId, definition.id)]
         await this.writeActivationFile()
         this.armScheduler()
@@ -769,6 +811,12 @@ export class ScheduledTaskService {
             '检查任务内容后点击“在此设备启用”',
           )
         }
+        if (definition.instructionProblem)
+          throw new ScheduledTaskServiceError(
+            'SCHEDULED_TASK_INVALID',
+            definition.instructionProblem,
+            '恢复该文件，或在任务页重新填写任务内容并保存',
+          )
         const duplicate = this.runStore
           .list(context.workspacePath, definition.id)
           .find((run) => run.status === 'queued' || run.status === 'running')
@@ -1192,7 +1240,27 @@ export class ScheduledTaskService {
       void this.processQueue()
       return
     }
-    const unsupportedCapability = findUnsupportedCapability(definition.instruction)
+    if (definition.instructionProblem) {
+      await this.updateRun(run, {
+        status: 'failed',
+        currentStep: definition.instructionProblem,
+        finishedAt: this.now(),
+        error: {
+          code: 'SCHEDULED_TASK_INVALID',
+          message: definition.instructionProblem,
+          recovery: '恢复该文件，或在任务页重新填写任务内容并保存',
+        },
+      })
+      this.currentRunId = null
+      void this.processQueue()
+      return
+    }
+    // A diary template is text to keep ("少用手机"), not something the AI is asked to operate.
+    const unsupportedCapability = findUnsupportedCapability(
+      isDailyDiaryDraft(definition)
+        ? splitDiaryInstruction(definition.instruction).request
+        : definition.instruction,
+    )
     if (unsupportedCapability) {
       await this.updateRun(run, {
         status: 'failed',
@@ -1596,12 +1664,252 @@ export class ScheduledTaskService {
       throw new Error('共享任务只允许可移植的 v2 定义')
     }
     const portable = stored.schemaVersion === 1 ? toPortableStoredDefinition(stored) : stored
-    return materializeScheduledTaskDefinition(
+    const definition = materializeScheduledTaskDefinition(
       portable,
       workspacePath,
       source,
       computeScheduledTaskExecutionDigest(portable),
     )
+    const instructionFile = parseTaskInstructionPointer(portable.instruction)
+    if (!instructionFile) return definition
+    definition.instructionFile = instructionFile
+    try {
+      definition.instruction = await readInstructionFile(workspacePath, instructionFile)
+      this.adoptInlineConfirmation(definition)
+    } catch (error) {
+      definition.instruction = ''
+      definition.instructionProblem = isMissingFileError(error)
+        ? `找不到任务内容文件 ${instructionFile}`
+        : `任务内容文件 ${instructionFile} 不可用：${error instanceof Error ? error.message : String(error)}`
+    }
+    return definition
+  }
+
+  /** The diary template in this workspace's 每日起草 task, for a blank day; null = built-in. */
+  async readDiaryTemplate(workspacePath: string): Promise<string | null> {
+    const { definitions } = await this.readDefinitions(workspacePath, false)
+    const drafts = definitions.filter(isDailyDiaryDraft)
+    const enabled = drafts.find((definition) =>
+      Object.values(this.activationFile.activations).some(
+        (activation) =>
+          activation.enabled &&
+          activation.taskId === definition.id &&
+          activation.workspaceRef.path === workspacePath,
+      ),
+    )
+    const draft = enabled ?? drafts[0]
+    return draft ? splitDiaryInstruction(draft.instruction).template : null
+  }
+
+  /** What to store: the saved text, unless the file changed elsewhere and this edit did not. */
+  private resolveSavedInstruction(
+    input: SaveScheduledTaskInput,
+    previous: ScheduledTaskDefinition | null,
+  ): string {
+    if (
+      !previous?.instructionFile ||
+      previous.instructionProblem ||
+      input.expectedInstruction === undefined
+    )
+      return input.instruction
+    const expected = normalizeInstruction(input.expectedInstruction)
+    if (previous.instruction === expected) return input.instruction
+    if (normalizeInstruction(input.instruction) === expected) return previous.instruction
+    if (normalizeInstruction(input.instruction) === previous.instruction) return input.instruction
+    throw new ScheduledTaskServiceError(
+      'SCHEDULED_TASK_REVISION_CONFLICT',
+      `${previous.instructionFile} 已在其他位置修改，未覆盖`,
+      '重新载入任务并合并修改后再保存',
+    )
+  }
+
+  /**
+   * Writes the task's instruction to its Markdown file, choosing the file for a task that has none.
+   * The caller stores the returned definition; until then nothing refers to a newly made file.
+   */
+  private async giveInstructionFile(
+    workspacePath: string,
+    definition: ScheduledTaskDefinition,
+    others: ScheduledTaskDefinition[],
+    previousInstruction?: string,
+  ): Promise<ScheduledTaskDefinition> {
+    let instruction = normalizeInstruction(definition.instruction)
+    if (!definition.instructionFile && isDailyDiaryDraft(definition)) {
+      const directory = dailyDraftDirectory(definition)
+      const template = await readInstructionFile(
+        workspacePath,
+        legacyDiaryTemplatePath(definition),
+      ).catch(() => null)
+      instruction = composeDiaryInstruction(instruction, directory, template)
+    }
+    if (instruction.length > MAX_INSTRUCTION_LENGTH)
+      throw new ScheduledTaskServiceError(
+        'SCHEDULED_TASK_INVALID',
+        `任务内容超过 ${MAX_INSTRUCTION_LENGTH} 字`,
+        '缩短任务内容后重试',
+      )
+    let path = definition.instructionFile
+    if (!path) {
+      const taken = new Set(
+        others.filter((item) => item.id !== definition.id).map((item) => item.instructionFile),
+      )
+      for (const suffix of ['', ` ${shortId(definition.id)}`]) {
+        const candidate = taskInstructionPath(definition.title, definition.source, suffix)
+        if (taken.has(candidate)) continue
+        const existing = await readInstructionFile(workspacePath, candidate).catch((error) =>
+          isMissingFileError(error) ? null : undefined,
+        )
+        // Same text: another computer already moved this task here.
+        if (existing === null || existing === instruction) {
+          path = candidate
+          break
+        }
+      }
+      if (!path) throw new Error(`定时任务文件夹里已有同名文件：${definition.title}`)
+    }
+    if (isLocalTaskInstructionPath(path)) await this.ensureDefinitionExcluded(workspacePath)
+    await this.writeInstructionFile(workspacePath, definition.id, path, instruction, {
+      changed: previousInstruction !== instruction,
+    })
+    const next: ScheduledTaskDefinition = { ...definition, instruction, instructionFile: path }
+    next.executionDigest = computeScheduledTaskExecutionDigest(toStoredDefinition(next))
+    return next
+  }
+
+  private async writeInstructionFile(
+    workspacePath: string,
+    taskId: string,
+    path: string,
+    instruction: string,
+    { changed }: { changed: boolean },
+  ): Promise<void> {
+    const filePath = join(workspacePath, path)
+    const current = await readInstructionFile(workspacePath, path).catch((error) => {
+      // Missing or emptied files are simply written again; anything else is not ours to replace.
+      if (isMissingFileError(error) || error instanceof EmptyInstructionError) return null
+      throw error
+    })
+    if (current === instruction) return
+    if (changed && current !== null) {
+      const session = await this.editorSessionState?.(filePath).catch(() => null)
+      if (session?.dirty || session?.conflict)
+        throw new ScheduledTaskServiceError(
+          'SCHEDULED_TASK_REVISION_CONFLICT',
+          `你正在编辑器里修改 ${path}，未覆盖`,
+          '先保存或放弃编辑器里的修改，再保存任务',
+        )
+    }
+    let parent = workspacePath
+    for (const part of dirname(path).split('/')) {
+      parent = join(parent, part)
+      await mkdir(parent).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'EEXIST') throw error
+      })
+      const metadata = await lstat(parent)
+      if (!metadata.isDirectory() || metadata.isSymbolicLink())
+        throw new Error('定时任务文件夹不是普通目录')
+    }
+    await this.backupInstruction(workspacePath, taskId, current)
+    await writeTextAtomically(filePath, `${instruction}\n`)
+  }
+
+  /** One previous copy per task, next to this computer's private task data. */
+  private async backupInstruction(
+    workspacePath: string,
+    taskId: string,
+    contents: string | null,
+  ): Promise<void> {
+    if (contents === null) return
+    const directory = definitionsDirectory(workspacePath, 'local')
+    await mkdir(directory, { recursive: true })
+    await assertDefinitionDirectorySafe(workspacePath, directory)
+    await writeTextAtomically(join(directory, `${taskId}.md.bak`), `${contents}\n`)
+  }
+
+  /** Removes a file its task no longer uses; kept when another task names the same file. */
+  private async removeInstructionFile(
+    workspacePath: string,
+    definition: ScheduledTaskDefinition,
+  ): Promise<void> {
+    const path = definition.instructionFile
+    if (!path) return
+    try {
+      const { definitions } = await this.readDefinitions(workspacePath)
+      if (definitions.some((item) => item.instructionFile === path)) return
+      const contents = await readInstructionFile(workspacePath, path)
+      await this.backupInstruction(workspacePath, definition.id, contents)
+      await unlink(join(workspacePath, path))
+    } catch (error) {
+      if (!isMissingFileError(error))
+        console.warn('[ScheduledTaskService] 任务内容文件未能移除:', error)
+    }
+  }
+
+  /** Tasks saved before instructions had files: move each one once, keeping its enablement. */
+  private async moveInstructionsToFiles(workspacePath: string, workspaceId: string): Promise<void> {
+    const needsMove = (definition: ScheduledTaskDefinition): boolean =>
+      !definition.instructionFile &&
+      !isLongtermInstruction(definition.instruction) &&
+      // A run in progress is pinned to the definition it was claimed with.
+      !this.runStore
+        .list(workspacePath, definition.id)
+        .some((run) => run.status === 'queued' || run.status === 'running')
+    if (!(await this.readDefinitions(workspacePath)).definitions.some(needsMove)) return
+    await this.enqueue(async () => {
+      const { definitions, issues } = await this.readDefinitions(workspacePath)
+      const blocked = new Set(issues.map((issue) => issue.taskId))
+      // Stable order, so colliding titles get the same names on every computer.
+      for (const definition of definitions.sort((a, b) => a.id.localeCompare(b.id))) {
+        if (!needsMove(definition) || blocked.has(definition.id)) continue
+        try {
+          const moved = await this.giveInstructionFile(workspacePath, definition, definitions)
+          const activation =
+            this.activationFile.activations[activationKey(workspaceId, definition.id)]
+          const confirmed = activation?.confirmedExecutionDigest === definition.executionDigest
+          await this.writeDefinition(workspacePath, moved)
+          await retireLegacyDiaryTemplate(workspacePath, moved)
+          Object.assign(definition, moved)
+          if (activation && confirmed) {
+            activation.confirmedExecutionDigest = moved.executionDigest
+            await this.writeActivationFile()
+          }
+        } catch (error) {
+          // The inline text still works; the next listing tries again.
+          console.warn(
+            `[ScheduledTaskService] 任务内容未能移到 md 文件: task=${shortId(definition.id)}`,
+            error,
+          )
+        }
+      }
+    })
+  }
+
+  /**
+   * Another computer (or an interrupted upgrade) moved the text into a file: this device already
+   * confirmed the same task, so its enablement carries over instead of asking again.
+   */
+  private adoptInlineConfirmation(definition: ScheduledTaskDefinition): void {
+    if (definition.source !== 'shared') return
+    for (const activation of Object.values(this.activationFile.activations)) {
+      if (
+        activation.taskId !== definition.id ||
+        activation.workspaceRef.path !== definition.workspaceRef.path ||
+        !activation.enabled ||
+        activation.suspensionReason !== null ||
+        activation.confirmedExecutionDigest === definition.executionDigest
+      )
+        continue
+      if (
+        inlineInstructionEquivalents(definition).some(
+          (instruction) =>
+            computeScheduledTaskExecutionDigest({ ...definition, instruction }) ===
+            activation.confirmedExecutionDigest,
+        )
+      ) {
+        activation.confirmedExecutionDigest = definition.executionDigest
+        this.activationAdopted = true
+      }
+    }
   }
 
   private async ensureDefinitionExcluded(workspacePath: string): Promise<void> {
@@ -1797,7 +2105,7 @@ export class ScheduledTaskService {
     definitions: ScheduledTaskDefinition[],
     issues: ScheduledTaskDefinitionIssue[],
   ): Promise<void> {
-    let changed = false
+    let changed = this.activationAdopted
     const byId = new Map(definitions.map((definition) => [definition.id, definition]))
     const conflictingIds = new Set(issues.flatMap((issue) => issue.taskId ?? []))
     for (const activation of Object.values(this.activationFile.activations)) {
@@ -1839,6 +2147,8 @@ export class ScheduledTaskService {
         }
         continue
       }
+      // The file may still be on its way from another computer; runs report it until it arrives.
+      if (definition.instructionProblem) continue
       // A task the user simply paused here has nothing to suspend; it is not "changed elsewhere".
       const pausedByUser =
         !activation.enabled && activation.nextRunAt === null && activation.suspensionReason === null
@@ -2017,6 +2327,7 @@ export class ScheduledTaskService {
         { encoding: 'utf-8', mode: 0o600 },
       )
       await rename(this.activationTempPath, this.activationFilePath)
+      this.activationAdopted = false
     } catch {
       throw new ScheduledTaskServiceError(
         'SCHEDULED_TASK_WRITE_FAILED',
@@ -2221,12 +2532,69 @@ function toStoredDefinition(definition: ScheduledTaskDefinition): StoredSchedule
     id: definition.id,
     revision: definition.revision,
     title: definition.title,
-    instruction: definition.instruction,
+    instruction: definition.instructionFile
+      ? taskInstructionPointer(definition.instructionFile)
+      : definition.instruction,
     schedule: definition.schedule,
     resources: definition.resources,
     outputPolicy: definition.outputPolicy,
     createdAt: definition.createdAt,
     updatedAt: definition.updatedAt,
+  }
+}
+
+/** Self-contained form for moving a task to another project: the text travels inside it. */
+function toBundledDefinition(definition: ScheduledTaskDefinition): StoredScheduledTaskDefinitionV2 {
+  return { ...toStoredDefinition(definition), instruction: definition.instruction }
+}
+
+class EmptyInstructionError extends Error {}
+
+const normalizeInstruction = (text: string): string =>
+  text
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n/g, '\n')
+    .trim()
+
+/** Reads a task's Markdown as an ordinary file inside the workspace, never through a link. */
+async function readInstructionFile(workspacePath: string, path: string): Promise<string> {
+  const filePath = join(workspacePath, path)
+  const metadata = await lstat(filePath)
+  if (!metadata.isFile() || metadata.isSymbolicLink()) throw new Error('不是普通文件')
+  if (metadata.size > 128 * 1024) throw new Error('超过 128 KiB')
+  const directory = await realpath(dirname(filePath))
+  if (directory !== join(await realpath(workspacePath), dirname(path)))
+    throw new Error('通过符号链接指向了别处')
+  const text = normalizeInstruction(await readFile(filePath, 'utf-8'))
+  if (!text) throw new EmptyInstructionError('内容为空')
+  if (text.length > MAX_INSTRUCTION_LENGTH) throw new Error(`超过 ${MAX_INSTRUCTION_LENGTH} 字`)
+  return text
+}
+
+const legacyDiaryTemplatePath = (definition: ScheduledTaskDefinition): string =>
+  `${dailyDraftDirectory(definition)}/模板/日记模板.md`
+
+/**
+ * Once a stored task holds the old template's text, that file no longer has any effect; its name
+ * says so instead of inviting edits that would be ignored. Nothing is deleted.
+ */
+async function retireLegacyDiaryTemplate(
+  workspacePath: string,
+  definition: ScheduledTaskDefinition,
+): Promise<void> {
+  if (!definition.instructionFile || !isDailyDiaryDraft(definition)) return
+  const path = legacyDiaryTemplatePath(definition)
+  const text = await readInstructionFile(workspacePath, path).catch(() => null)
+  if (text === null || splitDiaryInstruction(definition.instruction).template !== text) return
+  const source = join(workspacePath, path)
+  const target = join(
+    dirname(source),
+    `旧日记模板（已并入 ${definition.instructionFile.replaceAll('/', '-').replace(/\.md$/, '')}）.md`,
+  )
+  try {
+    await lstat(target)
+  } catch (error) {
+    if (isMissingFileError(error)) await rename(source, target).catch(() => undefined)
   }
 }
 
@@ -2422,17 +2790,6 @@ function findUnsupportedCapability(instruction: string): string | null {
     [/(?:运行|执行|调用|使用|查询).{0,16}(?:数据源|database|数据库)/i, '数据源'],
   ]
   return patterns.find(([pattern]) => pattern.test(instruction))?.[1] ?? null
-}
-
-/** The built-in daily draft shape: daily schedule writing the dated diary file for the day. */
-export function isDailyDiaryDraft(definition: ScheduledTaskDefinition): boolean {
-  return (
-    definition.schedule.kind === 'daily' &&
-    ['{monthDay}_{weekday}.md', '{monthDay}-{weekday}.md'].includes(
-      definition.outputPolicy.fileNameTemplate,
-    ) &&
-    /\{year\}\/\{month\}$/.test(definition.outputPolicy.directory)
-  )
 }
 
 function sameScheduleDay(timezone: string, left: number, right: number): boolean {

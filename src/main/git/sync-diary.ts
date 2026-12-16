@@ -6,6 +6,10 @@ import type { GitTransferInput, GitTransferSnapshot } from '../../shared/git'
 import type { ProjectSyncConflictFile, ProjectSyncSkippedFile } from '../../shared/git/project-sync'
 import { workspaceSettingsPath } from '../../shared/workspace-settings'
 import type { TransferContext } from './git-transfer'
+import {
+  isLocalTaskInstructionPath,
+  TASK_INSTRUCTION_DIRECTORY,
+} from '../../shared/scheduled-task/task-instruction-file'
 import { findSensitiveFiles } from '../git-backup/git-backup-validation'
 import {
   findForbiddenCclinkStudioPaths,
@@ -55,9 +59,15 @@ export function diaryScope(diary: { directory: string; planDirectory?: string })
   return {
     noun: '空间',
     commitMessage: '同步我的空间',
-    pathspecs: [...roots, workspaceSettingsPath, '.cclink-studio/shared/scheduled-tasks'],
+    pathspecs: [
+      ...roots,
+      TASK_INSTRUCTION_DIRECTORY,
+      workspaceSettingsPath,
+      '.cclink-studio/shared/scheduled-tasks',
+    ],
     shareable: (p) =>
       roots.some((r) => p.startsWith(r + '/')) ||
+      (p.startsWith(TASK_INSTRUCTION_DIRECTORY + '/') && !isLocalTaskInstructionPath(p)) ||
       p === workspaceSettingsPath ||
       /^\.cclink-studio\/shared\/scheduled-tasks\/[\da-f-]+\.json$/i.test(p),
     textConflict: /\.md$/i,
@@ -144,19 +154,22 @@ export async function syncScoped(
   const requiredFiles = (scope.requiredFiles ?? []).filter(
     (path) => !skipped.some((file) => file.path === path),
   )
-  const changed = async () => [
-    ...new Set([
-      ...(requiredFiles.length
-        ? listed(await git(['ls-files', '--others', '-z', '--', ...requiredFiles])).filter((path) =>
-            requiredFiles.includes(path),
-          )
-        : []),
-      ...listed(await git(['diff', '--no-renames', '--name-only', '-z', '--', ...scope.pathspecs])),
-      ...listed(
-        await git(['ls-files', '--others', '--exclude-standard', '-z', '--', ...scope.pathspecs]),
-      ),
-    ]),
-  ]
+  const changed = async () =>
+    [
+      ...new Set([
+        ...(requiredFiles.length
+          ? listed(await git(['ls-files', '--others', '-z', '--', ...requiredFiles])).filter(
+              (path) => requiredFiles.includes(path),
+            )
+          : []),
+        ...listed(
+          await git(['diff', '--no-renames', '--name-only', '-z', '--', ...scope.pathspecs]),
+        ),
+        ...listed(
+          await git(['ls-files', '--others', '--exclude-standard', '-z', '--', ...scope.pathspecs]),
+        ),
+      ]),
+    ].filter((path) => !isLocalTaskInstructionPath(path))
   const paths = await changed()
   checkPaths(paths)
   await scope.checkChanged?.(paths)

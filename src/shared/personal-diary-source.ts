@@ -94,5 +94,19 @@ export function diaryDayLocation(date: ReturnType<typeof diaryDateParts>) {
  * it holds nothing the user wrote, so the daily draft may fill it instead of skipping the day.
  */
 export function blankDiaryTemplate(date: ReturnType<typeof diaryDateParts>): string {
-  return `# ${date.year}-${date.month}-${date.day} ${date.weekday}\n\n今日体重：\n昨日睡眠：\n昨日花销：\nAI 剩余额度：\n昨日办公地点：\n昨日运动：\n昨日收入：\n昨日身体情况：\n昨日大便：\n昨日饮食：\n\n## 昨日总结\n\n\n## 今日待做\n\n\n## 强调事项\n\n\n## 今日打卡\n\n按时间、事项、详细记录填写；尚未填写的事实保持空白。\n`
+  return renderDiaryTemplate(defaultDiaryTemplate, date)
+}
+
+/** The diary template 每日起草 starts with; the user's own copy lives in that task's file. */
+export const defaultDiaryTemplate =
+  '# YYYY-MM-DD 周X\n\n今日体重：\n昨日睡眠：\n昨日花销：\nAI 剩余额度：\n昨日办公地点：\n昨日运动：\n昨日收入：\n昨日身体情况：\n昨日大便：\n昨日饮食：\n\n## 昨日总结\n\n\n## 今日待做\n\n\n## 强调事项\n\n\n## 今日打卡\n\n按时间、事项、详细记录填写；尚未填写的事实保持空白。\n'
+
+export function renderDiaryTemplate(
+  template: string,
+  date: ReturnType<typeof diaryDateParts>,
+): string {
+  const text = template
+    .replaceAll('YYYY-MM-DD', `${date.year}-${date.month}-${date.day}`)
+    .replaceAll('周X', date.weekday)
+  return `${text.trim()}\n`
 }

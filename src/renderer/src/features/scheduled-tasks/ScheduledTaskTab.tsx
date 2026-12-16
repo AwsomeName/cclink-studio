@@ -18,6 +18,7 @@ import { useCommandStore } from '../../stores/command-store'
 import { useToastStore } from '../../components/common/Toast'
 import { copyTextToClipboard } from '../../utils/clipboard'
 import { describeSchedule, formatNextRun } from './scheduled-task-view-model'
+import { openTaskInstructionFile } from './open-task-instruction-file'
 import { normalizeWorkspaceRelativePath } from './scheduled-task-paths'
 import { registerScheduledTaskDraft } from './scheduled-task-draft-registry'
 import {
@@ -87,6 +88,10 @@ const WEEKDAYS = [
 
 const EMPTY_TASKS: ScheduledTaskSnapshot[] = []
 
+/** Changes whenever the definition or the text in its Markdown file does. */
+const taskVersionKey = ({ definition }: ScheduledTaskSnapshot): string =>
+  `${definition.id}:${definition.revision}:${definition.executionDigest}:${definition.instructionProblem ?? ''}:${definition.instruction}`
+
 export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
   const workspacePath = tab.workspaceRef?.kind === 'local' ? tab.workspaceRef.path : null
   const taskId = tab.scheduledTask?.taskId ?? null
@@ -123,6 +128,7 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
   const baseSignatureRef = useRef(formSignature(form))
   const loadedRevisionRef = useRef<number | undefined>(undefined)
   const loadedDigestRef = useRef<string | undefined>(undefined)
+  const loadedInstructionRef = useRef<string | undefined>(undefined)
   const [saving, setSaving] = useState(false)
   const [runningAction, setRunningAction] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -147,6 +153,22 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
     })
   }, [load, loadRuns, taskId, workspacePath])
 
+  // The task's text is an ordinary file: edits made in the editor or by the Agent show up here.
+  const instructionFile = task?.definition.instructionFile
+  useEffect(() => {
+    if (!workspacePath || !instructionFile) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const stop = window.cclinkStudio.fs.watchDir(workspacePath, ({ filePath }) => {
+      if (!filePath.replaceAll('\\', '/').endsWith(instructionFile)) return
+      clearTimeout(timer)
+      timer = setTimeout(() => void load(workspacePath), 250)
+    })
+    return () => {
+      clearTimeout(timer)
+      void stop.then((unwatch) => unwatch()).catch(() => undefined)
+    }
+  }, [instructionFile, load, workspacePath])
+
   useEffect(() => {
     if (!workspacePath || !task || task.definition.source !== 'shared') {
       setGitSharingHint(null)
@@ -169,7 +191,7 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
 
   useEffect(() => {
     const sourceKey = task
-      ? `${task.definition.id}:${task.definition.revision}:${task.definition.executionDigest}`
+      ? taskVersionKey(task)
       : taskId
         ? null
         : `draft:${tab.scheduledTask?.draftKey ?? tab.id}`
@@ -185,6 +207,7 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
     initializedFrom.current = sourceKey
     loadedRevisionRef.current = task?.definition.revision
     loadedDigestRef.current = task?.definition.executionDigest
+    loadedInstructionRef.current = task?.definition.instruction
     setExternalUpdatePending(false)
   }, [hasUnsavedChanges, tab.id, tab.scheduledTask?.draftKey, task, taskId, updateTabDirty])
   const fileNamePreview = useMemo(
@@ -230,6 +253,7 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
           expectedExecutionDigest: task ? loadedDigestRef.current : undefined,
           title: form.title,
           instruction: form.instruction,
+          expectedInstruction: task ? loadedInstructionRef.current : undefined,
           schedule: scheduleFromForm(form),
           resources: resourcesFromForm(form, workspacePath),
           outputPolicy: outputPolicyFromForm(form, workspacePath),
@@ -240,9 +264,10 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
         const nextSignature = formSignature(nextForm)
         baseSignatureRef.current = nextSignature
         setForm(nextForm)
-        initializedFrom.current = `${snapshot.definition.id}:${snapshot.definition.revision}:${snapshot.definition.executionDigest}`
+        initializedFrom.current = taskVersionKey(snapshot)
         loadedRevisionRef.current = snapshot.definition.revision
         loadedDigestRef.current = snapshot.definition.executionDigest
+        loadedInstructionRef.current = snapshot.definition.instruction
         setExternalUpdatePending(false)
         updateTabScheduledTask(tab.id, {
           taskId: snapshot.definition.id,
@@ -538,9 +563,10 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
               const next = formFromTask(task)
               setForm(next)
               baseSignatureRef.current = formSignature(next)
-              initializedFrom.current = `${task.definition.id}:${task.definition.revision}:${task.definition.executionDigest}`
+              initializedFrom.current = taskVersionKey(task)
               loadedRevisionRef.current = task.definition.revision
               loadedDigestRef.current = task.definition.executionDigest
+              loadedInstructionRef.current = task.definition.instruction
               setExternalUpdatePending(false)
               updateTabDirty(tab.id, false)
             }}
@@ -575,6 +601,21 @@ export function ScheduledTaskTab({ tab }: { tab: Tab }): React.ReactElement {
                 onChange={(event) => setForm({ ...form, instruction: event.target.value })}
               />
             </label>
+            {task?.definition.instructionProblem && (
+              <p role="alert">{task.definition.instructionProblem}</p>
+            )}
+            {instructionFile && (
+              <p className="scheduled-task-instruction-file">
+                <span>保存在 {instructionFile}，也可以让 Agent 直接改</span>
+                <button
+                  type="button"
+                  onClick={() => openTaskInstructionFile(task!.definition)}
+                  disabled={Boolean(task?.definition.instructionProblem)}
+                >
+                  打开文件
+                </button>
+              </p>
+            )}
           </TaskSection>
 
           <TaskSection title="共享范围">

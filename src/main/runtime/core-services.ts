@@ -289,6 +289,10 @@ export async function bootstrapStateServices(runtime: CclinkStudioRuntimeState):
       return identity ? `local:${identity.localId}` : null
     },
   })
+  const scheduledTasks = runtime.scheduledTaskService
+  runtime.workspaceStateService.setDiaryTemplateReader((root) =>
+    scheduledTasks.readDiaryTemplate(root),
+  )
   await runtime.scheduledTaskService.load()
   console.log('[CCLink Studio] 定时任务定义与本机启用状态已初始化（尚未启动调度）')
 

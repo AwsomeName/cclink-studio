@@ -1161,6 +1161,13 @@ export class WorkspaceStateService {
     }
   }
 
+  private diaryTemplateReader: ((root: string) => Promise<string | null>) | null = null
+
+  /** The diary template belongs to the 每日起草 task; without it blank days use the built-in one. */
+  setDiaryTemplateReader(reader: (root: string) => Promise<string | null>): void {
+    this.diaryTemplateReader = reader
+  }
+
   async diaryDocument(input: DiaryDocumentInput): Promise<DiaryDocument> {
     // A diary project's files always live in its own folder, under its configured directory.
     if (!input.workspacePath) throw Error('请先打开日记项目')
@@ -1177,7 +1184,9 @@ export class WorkspaceStateService {
       taskIds,
     })
     await this.verifyLocalIdentity(source.workspacePath, source.projectId)
-    return accessDiaryDocument(source, input)
+    return accessDiaryDocument(source, input, undefined, async () =>
+      this.diaryTemplateReader ? this.diaryTemplateReader(source.workspacePath) : null,
+    )
   }
 
   async verifyLocalIdentity(path: string, projectId: string): Promise<void> {

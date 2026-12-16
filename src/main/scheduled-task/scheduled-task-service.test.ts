@@ -813,7 +813,11 @@ describe('ScheduledTaskService', () => {
     const sharedA = join(workspacePath, sharedRelativePath)
     const sharedB = join(workspaceB, sharedRelativePath)
     await mkdir(join(workspaceB, '.cclink-studio/shared/scheduled-tasks'), { recursive: true })
+    const mdA = join(workspacePath, first.task!.definition.instructionFile!)
+    const mdB = join(workspaceB, first.task!.definition.instructionFile!)
+    await mkdir(join(workspaceB, '定时任务'))
     await copyFile(sharedA, sharedB)
+    await copyFile(mdA, mdB)
     expect(await readFile(sharedA, 'utf-8')).not.toContain('workspaceRef')
     expect(await readFile(sharedA, 'utf-8')).not.toContain(workspacePath)
 
@@ -884,9 +888,23 @@ describe('ScheduledTaskService', () => {
       instruction: '读取工作空间资料并生成新版 Markdown 周报。',
     })
     await copyFile(sharedA, sharedB)
+    await copyFile(mdA, mdB)
+    // New text alone keeps B enabled; a new time, scope or output place does not.
+    expect((await serviceB.list(workspaceB)).tasks[0]).toMatchObject({
+      definition: { revision: 4, instruction: '读取工作空间资料并生成新版 Markdown 周报。' },
+      activation: { enabled: true, suspensionReason: null },
+    })
+    await serviceA.save({
+      ...createInput(true),
+      taskId,
+      expectedRevision: 4,
+      definitionSource: 'shared',
+      schedule: { ...createInput(true).schedule, time: '10:00' },
+    })
+    await copyFile(sharedA, sharedB)
     const refreshed = await serviceB.list(workspaceB)
     expect(refreshed.tasks[0]).toMatchObject({
-      definition: { revision: 4 },
+      definition: { revision: 5 },
       activation: { enabled: false, suspensionReason: 'definition-changed' },
     })
     await serviceB.stopRuntime()

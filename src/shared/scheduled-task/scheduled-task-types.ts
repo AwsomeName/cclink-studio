@@ -82,7 +82,12 @@ export interface ScheduledTaskDefinition {
   executionDigest: string
   revision: number
   title: string
+  /** What to do; read from `instructionFile` when the task has one. */
   instruction: string
+  /** Workspace-relative Markdown file that owns the instruction. */
+  instructionFile?: string
+  /** Why `instructionFile` could not be read; such a task is kept but does not run. */
+  instructionProblem?: string
   schedule: ScheduledTaskSchedule
   resources: ScheduledTaskResourceRef[]
   outputPolicy: ScheduledTaskOutputPolicy
@@ -179,6 +184,8 @@ export interface SaveScheduledTaskInput {
   expectedExecutionDigest?: string
   title: string
   instruction: string
+  /** The instruction this edit started from; a file changed elsewhere since is not overwritten. */
+  expectedInstruction?: string
   schedule: ScheduledTaskSchedule
   resources: ScheduledTaskResourceRef[]
   outputPolicy: ScheduledTaskOutputPolicy

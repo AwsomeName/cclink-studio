@@ -14,6 +14,11 @@ import {
 } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, relative, resolve } from 'node:path'
 import type { AgentRuntimeEvent } from '../agent-core/runtime/agent-runtime'
+import {
+  isDailyDiaryDraft,
+  renderBlankDiary,
+  splitDiaryInstruction,
+} from '../../shared/scheduled-task/task-instruction-file'
 import type { AgentBridge } from '../agent/agent-bridge'
 import type {
   ScheduledTaskArtifact,
@@ -112,7 +117,11 @@ export class ScheduledTaskAgentRunner implements ScheduledTaskRunExecutor {
     const output = await resolveOutput(definition, workspaceRoot, occurrenceAt, input.runId)
     const dayParts = diaryDateParts(definition.schedule.timezone, new Date(occurrenceAt))
     const day = diaryDayLocation(dayParts)
-    const blank = blankDiaryTemplate(dayParts)
+    // Today's blank may come from the task's own template or the built-in one.
+    const blanks = [
+      blankDiaryTemplate(dayParts),
+      renderBlankDiary(splitDiaryInstruction(definition.instruction).template, dayParts),
+    ]
     const diaryOutput =
       definition.schedule.kind === 'daily' &&
       ['{monthDay}_{weekday}.md', '{monthDay}-{weekday}.md'].includes(
@@ -123,8 +132,9 @@ export class ScheduledTaskAgentRunner implements ScheduledTaskRunExecutor {
     // the draft fills that file. Anything the user typed keeps the day as theirs (skipped).
     let blankTarget: string | null = null
     const isUntouchedBlank = async (name: string): Promise<boolean> =>
-      (await readFile(resolve(output.canonicalDirectory, name), 'utf-8').catch(() => null)) ===
-      blank
+      blanks.includes(
+        await readFile(resolve(output.canonicalDirectory, name), 'utf-8').catch(() => ''),
+      )
     const checkDiaryCollision = async (): Promise<void> => {
       if (!diaryOutput) return
       const matches = (await readdir(output.canonicalDirectory).catch(() => [] as string[])).filter(
@@ -398,6 +408,11 @@ function buildScheduledPrompt(
   return [
     '你正在执行 CCLink Studio 的受限定时任务。',
     `任务：${definition.instruction}`,
+    ...(isDailyDiaryDraft(definition) && splitDiaryInstruction(definition.instruction).template
+      ? [
+          '任务中第一条分隔线以下是用户的日记模板。按它的章节和顺序写，固定文字和固定提醒逐字保留；与分隔线以上或其他要求冲突时以模板为准。YYYY-MM-DD 和 周X 换成当天的日期和星期。不要输出分隔线以上的内容。',
+        ]
+      : []),
     `允许读取的资源：${resources}`,
     `目标产物：${relativeOutputPath}`,
     ...(definition.outputPolicy.failureTemplate

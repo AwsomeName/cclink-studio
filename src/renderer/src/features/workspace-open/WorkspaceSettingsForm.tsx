@@ -22,7 +22,8 @@ import { useToastStore } from '../../components/common/Toast'
 import { useDiaryNavigation } from './personal-diary-navigation'
 import { showWorkspaceHome } from './workspace-home-navigation'
 import { openWorkspaceRef } from './workspace-open-controller'
-import { useTabStore } from '../../stores/tab-store'
+import { findDailyDraft } from './diary-builtin-tasks'
+import { openTaskInstructionFile } from '../scheduled-tasks/open-task-instruction-file'
 import './workspace-settings.css'
 import { TechDailySettingsSection } from '../techdaily/TechDailySettingsSection'
 
@@ -237,29 +238,16 @@ export function WorkspaceSettingsForm(): React.ReactElement {
           <div className="workspace-diary-extras">
             <button
               onClick={() => {
-                const dir = draft.diary?.directory ?? defaultDiaryDirectory
-                const target = `${ref.path}/${dir}/模板/日记模板.md`
-                void window.cclinkStudio.fs
-                  .readDir(`${ref.path}/${dir}/模板`)
-                  .catch(async () => {
-                    await window.cclinkStudio.fs.mkdir(`${ref.path}/${dir}/模板`)
-                    return []
+                void window.cclinkStudio.scheduledTasks
+                  .list(ref.path)
+                  .then((listed) => {
+                    const daily = findDailyDraft(listed.tasks)
+                    if (!listed.success) throw Error(listed.error?.message || '任务读取失败')
+                    if (!daily?.definition.instructionFile)
+                      throw Error('还没有「每日起草」任务，请先在定时整理里创建')
+                    openTaskInstructionFile(daily.definition)
                   })
-                  .then(async (entries) => {
-                    if (!entries.some((entry) => entry.name === '日记模板.md'))
-                      await window.cclinkStudio.fs.writeFile(
-                        target,
-                        '# YYYY-MM-DD 周X\n\n## 昨日总结\n\n## 今日待做\n\n## 强调事项\n\n## 今日打卡\n\n| 时间 | 事项 | 详细记录 |\n| --- | --- | --- |\n',
-                      )
-                    useTabStore.getState().openTab({
-                      type: 'editor',
-                      title: '日记模板.md',
-                      filePath: target,
-                      workspaceRef: ref,
-                      icon: '📄',
-                    })
-                  })
-                  .catch((e) => setError(String(e)))
+                  .catch((e) => setError(e instanceof Error ? e.message : String(e)))
               }}
             >
               编辑日记模板

@@ -3,16 +3,14 @@ import type {
   ScheduledTaskSnapshot,
 } from '@shared/scheduled-task/scheduled-task-types'
 
+import {
+  composeDiaryInstruction,
+  isDailyDiaryDraft,
+  previousDailyDraftInstruction,
+} from '@shared/scheduled-task/task-instruction-file'
+
 /** Built-in tasks use ordinary shared definitions. */
-export function isDailyDraftTask(definition: ScheduledTaskDefinition): boolean {
-  return (
-    definition.schedule.kind === 'daily' &&
-    ['{monthDay}_{weekday}.md', '{monthDay}-{weekday}.md'].includes(
-      definition.outputPolicy.fileNameTemplate,
-    ) &&
-    /\{year\}\/\{month\}$/.test(definition.outputPolicy.directory)
-  )
-}
+export const isDailyDraftTask = isDailyDiaryDraft
 
 export function isWeeklyReviewTask(definition: ScheduledTaskDefinition): boolean {
   return (
@@ -27,12 +25,6 @@ export function findDailyDraft(tasks: ScheduledTaskSnapshot[]): ScheduledTaskSna
   const daily = tasks.filter((task) => isDailyDraftTask(task.definition))
   return daily.find((task) => task.activation.enabled) ?? daily[0]
 }
-
-export const dailyDraftInstruction = (directory: string): string =>
-  `读取 ${directory} 中昨天的日记、本周计划和「模板/日记模板.md」（如有），为今天起草日记。` +
-  '顶部一级标题为“YYYY-MM-DD 周X”，然后依次写四个二级章节：「昨日总结」「今日待做」「强调事项」「今日打卡」。' +
-  '昨日总结只依据昨天日记；今日待做用 - [ ] 任务清单，结合本周计划和昨天未完成事项；' +
-  '今日打卡用表格，列为 时间 | 事项 | 详细记录，暂无内容时只保留表头。未知事实写“待核实”，不要编造。'
 
 export interface BuiltInTaskChoice {
   daily: { enable: boolean; time: string }
@@ -87,7 +79,11 @@ export async function ensureBuiltInDiaryTasks(
       api.save({
         workspacePath,
         title: '每日起草',
-        instruction: dailyDraftInstruction(directory),
+        instruction: composeDiaryInstruction(
+          previousDailyDraftInstruction(directory),
+          directory,
+          null,
+        ),
         schedule: { kind: 'daily', time: choice.daily.time, timezone },
         resources,
         outputPolicy: {
