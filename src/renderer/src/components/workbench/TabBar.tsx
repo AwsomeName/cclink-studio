@@ -653,18 +653,6 @@ export function TabBar({
           >
             {ordinary.map(renderTab)}
           </div>
-          {showCreateActions && (
-            <div className="tab-strip-plus">
-              <TabCreateMenu
-                onNewBrowser={onNewBrowser}
-                onNewDocument={onNewDocument}
-                onNewTerminal={onNewTerminal}
-                onNewDesktop={onNewDesktop}
-                activeTabType={activeTab?.type}
-                onFocusGroup={onFocusGroup}
-              />
-            </div>
-          )}
           <div className="tab-strip-spacer" />
           <TabOverflowMenu
             buttonRef={overflowButtonRef}
@@ -677,6 +665,18 @@ export function TabBar({
             onActivate={onActivate}
             onClose={onClose}
           />
+          {showCreateActions && (
+            <div className="tab-strip-plus">
+              <TabCreateMenu
+                onNewBrowser={onNewBrowser}
+                onNewDocument={onNewDocument}
+                onNewTerminal={onNewTerminal}
+                onNewDesktop={onNewDesktop}
+                activeTabType={activeTab?.type}
+                onFocusGroup={onFocusGroup}
+              />
+            </div>
+          )}
         </div>
       </div>
       {browserControlsSlotRef && (
