@@ -35,13 +35,15 @@
 - `docs/features/runtime-components-and-capability-plugins.md`：已交付的固定 Runtime 管理、已暂停的
   双版本更新/能力插件边界，以及当前启动降级、同 owner 重试与单向模块依赖。
 - `docs/features/npm-updatable-capability-inventory.md`：当前 npm 只用于固定 Runtime 下载的事实清单、暂停项与必须走完整 App 更新的边界。
-- `docs/features/eyewear-step-ai-editing.md`：眼镜 STEP 外壳 AI 加宽/加长的最小闭环；复用 Claude Code、现有查看器与 FreeCAD，只新增计划与修改两个工具、结果回显和基本核验。
+- [产品设计 · STEP 与眼镜外壳调试](features/step-product-design.md)已接入曲面开槽、直线与弯曲走线、静态合盖、镜腿开合、跨铰链软线检查、[拉力与循环寿命评估](design/hinge-load-2026-12-16/README.md)和试装记录。真实镜腿、盖板、喇叭与软线试验待验证。
+- [产品设计开发计划](features/step-product-design-development-plan.md)：本周优先完成单件定位、开槽和复核，分列软件验收、实物试装与后续整机能力。
+- [眼镜 STEP 截面修改](features/eyewear-step-ai-editing.md)：现有加宽、加长功能与真实左镜框验收记录。
 - `docs/features/work-modes-development-plan.md`：工作模式开发计划与实施记录；写作、板子检查、文章发布、零件修改、AI 视频短工作和长期任务均已有实现，文章公开发布闭环未验收。
 - `docs/features/work-modes.md`：工作模式与任务文件 `.work.md` / `.longterm.md` 的整体方案；基础能力自 v0.2.47，五种短工作与长期任务自 v0.2.48 齐备，各项验收与残余问题见开发计划。
 - `docs/features/work-tab.md`：工作 Tab 旧方案；已被工作模式和 ADR 0035 取代，未按此实现，仅作参考。
 - `docs/features/part-design-tab.md`：零件设计 Tab 产品定稿；S1「认出版本」已实现，S2、S3 未实现；零件修改入口已并入短工作。
 - `docs/features/part-design-tab-development-plan.md`：零件设计 Tab 第一版开发计划；S1 已完成待真人验收，S2、S3 未开工。
-- `docs/features/eyewear-step-ai-editing-development-plan.md`：收缩后的眼镜 STEP AI 修改 P0、E0、M1 最小开发计划；其余能力全部后移且不排期。
+- [眼镜 STEP 截面修改开发与验收记录](features/eyewear-step-ai-editing-development-plan.md)：原单件截面插入范围及回归依据。
 - `docs/design/eyewear-step-ai-editing/pages.html`：收缩后的 STEP 查看、参数快照确认和新版结果自动打开三页效果示意；示例数据不代表当前实现状态。
 - `docs/features/company-accounts-product-design.md`：公司账目首版产品事实源，定义一个月份的导入、核对、汇总、导出和备份闭环。
 - `docs/features/company-workspace-product-design.md`：用户已确认的公司经营首版基线；第一批公司组织与原记录下钻已实现，AI 经营闭环尚待后续批次。

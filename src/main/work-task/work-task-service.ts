@@ -225,8 +225,13 @@ export class WorkTaskService {
     return this.read(path, root)
   }
 
-  async appendRecord(path: string, root: string, text: string): Promise<WorkTaskSnapshot> {
-    const current = await this.load(path, root)
+  async appendRecord(
+    path: string,
+    root: string,
+    text: string,
+    expectedHash?: string,
+  ): Promise<WorkTaskSnapshot> {
+    const current = await this.load(path, root, expectedHash)
     const body = appendWorkTaskRecord(current.document.body, `${timestamp(this.now())} ${text}`)
     await this.save(path, serializeWorkTask(current.document.properties, body), current.hash)
     return this.read(path, root)

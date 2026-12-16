@@ -4,6 +4,10 @@ import { dirname, join } from 'node:path'
 import vm from 'node:vm'
 import type { CadScriptMeasurements, CadScriptWorkerResult } from '../../../shared/cad/cad-script'
 
+import { inspectMotion } from './hinge-motion'
+import { references, buildPocket, section, checkContact, locateSurface } from './speaker-geometry'
+import type { DesignJob } from '../../../shared/cad/speaker-fit'
+
 const require = createRequire(import.meta.url)
 
 /* The modelling kernel is loosely typed on purpose: scripts are untrusted JS anyway. */
@@ -11,6 +15,9 @@ type Replicad = Record<string, any>
 type OpenCascade = Record<string, any>
 
 export interface CadScriptJob {
+  lidPath?: string
+  framePath?: string
+  design?: DesignJob
   code: string
   jobDir: string
   /** Absolute path of a STEP copy inside jobDir; exposed to the script as `base`. */
@@ -129,6 +136,86 @@ export async function runCadScript(job: CadScriptJob): Promise<CadScriptWorkerRe
   const { r, oc, engine } = loaded
   try {
     const base = job.basePath ? await r.importSTEP(new Blob([await readFile(job.basePath)])) : null
+    if (job.design) {
+      if (!base) throw Error('缺少 STEP')
+      const measurements = measure(base, r, oc)
+      if (!measurements.valid || measurements.solidCount !== 1 || !(measurements.volumeMm3 > 0))
+        throw Error('需要一个有效封闭单件，请从装配中导出单件 STEP')
+      const common = { ok: true as const, measurements, engine, logs }
+      if (job.design.kind === 'measure') {
+        return { ...common, sections: section(r, base, job.design.point, job.design.axis) }
+      }
+      if (job.design.kind === 'surface')
+        return { ...common, surface: locateSurface(r, base, job.design.point) }
+      let lid: Replicad | undefined
+      if ('fit' in job.design && job.design.fit?.lid) {
+        if (!job.lidPath) throw Error('请选择已定位的盖板 STEP')
+        lid = (await r.importSTEP(new Blob([await readFile(job.lidPath)]))) as Replicad
+        const info = measure(lid, r, oc)
+        if (!info.valid || info.solidCount !== 1 || !(info.volumeMm3 > 0))
+          throw Error('盖板需要一个有效封闭实体')
+        const mesh = await lid.blobSTL({ tolerance: 0.03, angularTolerance: 0.15 })
+        await writeFile(join(job.jobDir, 'lid.stl'), Buffer.from(await mesh.arrayBuffer()))
+      }
+      const hinge =
+        job.design.kind === 'motion'
+          ? job.design.hinge
+          : 'fit' in job.design
+            ? job.design.fit?.hinge
+            : undefined
+      let frame: Replicad | undefined
+      if (hinge) {
+        if (!job.framePath) throw Error('缺少固定镜框 STEP')
+        frame = (await r.importSTEP(new Blob([await readFile(job.framePath)]))) as Replicad
+        const info = measure(frame, r, oc)
+        if (!info.valid || info.solidCount !== 1 || !(info.volumeMm3 > 0))
+          throw Error('固定件需要一个有效封闭实体')
+        const mesh = await frame.blobSTL({ tolerance: 0.03, angularTolerance: 0.15 })
+        await writeFile(join(job.jobDir, 'frame.stl'), Buffer.from(await mesh.arrayBuffer()))
+      }
+      const fit = 'fit' in job.design ? job.design.fit : null
+      const checkMovement = (shell: Replicad) => {
+        if (!fit || !hinge || !frame) return
+        const refs = references(r, fit)
+        return inspectMotion(r, hinge, frame, {
+          镜腿: shell,
+          喇叭: refs.speaker,
+          线束: refs.wire,
+          盖板: lid ?? null,
+        })
+      }
+      if (job.design.kind === 'motion') {
+        if (fit) {
+          const mesh = await base.blobSTL({ tolerance: 0.03, angularTolerance: 0.15 })
+          await writeFile(join(job.jobDir, 'trial.stl'), Buffer.from(await mesh.arrayBuffer()))
+        }
+        return {
+          ...common,
+          motion: fit
+            ? checkMovement(base)
+            : inspectMotion(r, job.design.hinge, frame!, { 镜腿: base }),
+        }
+      }
+      if (job.design.kind === 'check')
+        return {
+          ...common,
+          contact: { ...checkContact(r, base, job.design.fit, lid), motion: checkMovement(base) },
+        }
+      const pocket =
+        job.design.kind === 'pocket'
+          ? await buildPocket(r, base, job.design.fit, (shape) => measure(shape, r, oc), lid)
+          : null
+      if (pocket && hinge) pocket.report.motion = checkMovement(pocket.shape)
+      const model = pocket?.shape ?? base
+      const mesh = await model.blobSTL({ tolerance: 0.03, angularTolerance: 0.15 })
+      await writeFile(join(job.jobDir, 'model.stl'), Buffer.from(await mesh.arrayBuffer()))
+      if (pocket) await writeFile(join(job.jobDir, 'model.step'), pocket.bytes)
+      return {
+        ...common,
+        fitReport: pocket?.report,
+        measurements: pocket?.measurements ?? measurements,
+      }
+    }
     // Isolation here only prevents accidents (no require/process/fs in scope). The hard
     // limits are the worker's terminate timeout and memory cap; the tool still asks the
     // user before each run because a determined script can reach the host realm.

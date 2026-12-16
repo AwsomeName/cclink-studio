@@ -1,0 +1,882 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>镜腿开合 · 软线实测</title>
+    <style>
+      body {
+        margin: 0;
+        color-scheme: light dark;
+        background: light-dark(#f0f2f4, #141517);
+      }
+      main {
+        max-width: 850px;
+        margin: 3vh auto;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div id="hinge-bench" class="viz-dotted-background">
+        <style>
+          #hinge-bench {
+            color-scheme: light dark;
+            --base: light-dark(#fff, #202225);
+            --soft: light-dark(#f5f7f9, #282b2f);
+            --plane: light-dark(#f0f4f8, #191c20);
+            --text: light-dark(#182534, #edf0f3);
+            --muted: light-dark(#506071, #b0bdcc);
+            --line: light-dark(#d4dce4, #414851);
+            --blue: light-dark(#1768ae, #6ab5fc);
+            --green: light-dark(#087260, #55d1b1);
+            --red: light-dark(#b33721, #ff9381);
+            --metal: light-dark(#c3ced9, #515e70);
+            --arm: light-dark(#abdbfc, #235b89);
+            --active: light-dark(#0a67ae, #1366a7);
+            --paper: light-dark(#fff, #fff);
+            font:
+              13px/1.52 -apple-system,
+              BlinkMacSystemFont,
+              'PingFang SC',
+              sans-serif;
+            font-variant-numeric: tabular-nums;
+            color: var(--text);
+            padding: 5px;
+            container-type: inline-size;
+          }
+          #hinge-bench * {
+            box-sizing: border-box;
+          }
+          #hinge-bench [hidden] {
+            display: none !important;
+          }
+          #hinge-bench .frame {
+            background: var(--base);
+            border: 1px solid var(--line);
+            border-radius: 9px;
+            overflow: hidden;
+          }
+          #hinge-bench .row,
+          #hinge-bench header,
+          #hinge-bench nav {
+            display: flex;
+            align-items: center;
+            gap: 9px;
+            flex-wrap: wrap;
+          }
+          #hinge-bench header {
+            padding: 12px 14px 6px;
+          }
+          #hinge-bench nav {
+            padding: 0 12px;
+            border-bottom: 1px solid var(--line);
+          }
+          #hinge-bench button,
+          #hinge-bench select,
+          #hinge-bench textarea,
+          #hinge-bench input[type='number'] {
+            font: inherit;
+            color: var(--text);
+            background: var(--soft);
+            border: 1px solid var(--line);
+            padding: 5px 9px;
+            border-radius: 5px;
+            min-height: 32px;
+            max-width: 100%;
+          }
+          #hinge-bench button,
+          #hinge-bench select,
+          #hinge-bench [type='range'] {
+            cursor: pointer;
+          }
+          #hinge-bench button:hover {
+            border-color: var(--blue);
+          }
+          #hinge-bench nav button {
+            border-radius: 0;
+            border: 0;
+            background: none;
+            border-bottom: 2px solid transparent;
+            padding: 9px 3px;
+          }
+          #hinge-bench nav button[aria-pressed='true'] {
+            color: var(--blue);
+            border-color: var(--blue);
+            font-weight: 600;
+          }
+          #hinge-bench .primary {
+            color: var(--paper);
+            background: var(--active);
+            border-color: var(--active);
+          }
+          #hinge-bench small,
+          #hinge-bench .muted {
+            color: var(--muted);
+            font-size: 12px;
+          }
+          #hinge-bench .alert {
+            color: var(--red);
+          }
+          #hinge-bench .blue {
+            color: var(--blue);
+          }
+          #hinge-bench .green {
+            color: var(--green);
+          }
+          #hinge-bench .spread {
+            justify-content: space-between;
+          }
+          #hinge-bench .page {
+            padding: 13px 14px;
+            display: grid;
+            gap: 12px;
+          }
+          #hinge-bench .track {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) 186px;
+            gap: 12px;
+          }
+          #hinge-bench .track > div {
+            min-width: 0;
+          }
+          #hinge-bench .pose {
+            background: var(--plane);
+            border-radius: 6px;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            padding: 6px;
+          }
+          #hinge-bench .pose svg {
+            width: 100%;
+            height: 146px;
+          }
+          #hinge-bench .plot {
+            height: 156px;
+            width: 100%;
+            display: block;
+            overflow: visible;
+          }
+          #hinge-bench svg text {
+            font:
+              12px -apple-system,
+              BlinkMacSystemFont,
+              sans-serif;
+            fill: var(--muted);
+          }
+          #hinge-bench input[type='range'] {
+            width: 100%;
+            accent-color: var(--blue);
+            margin: 2px 0;
+          }
+          #hinge-bench input[type='number'] {
+            width: 92px;
+          }
+          #hinge-bench .big {
+            font-size: 23px;
+            font-weight: 560;
+            letter-spacing: -0.6px;
+          }
+          #hinge-bench .summary {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            flex-wrap: wrap;
+          }
+          #hinge-bench .readout {
+            border-top: 1px solid var(--line);
+            padding-top: 10px;
+          }
+          #hinge-bench .unit {
+            font-size: 12px;
+            font-weight: 400;
+          }
+          #hinge-bench .note {
+            padding: 9px 14px;
+            background: var(--soft);
+            border-top: 1px solid var(--line);
+            font-size: 12px;
+          }
+          #hinge-bench .empty {
+            padding: 28px 16px;
+            display: grid;
+            gap: 12px;
+          }
+          #hinge-bench .entry {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 12px;
+          }
+          #hinge-bench .entry label {
+            min-width: 0;
+          }
+          #hinge-bench textarea {
+            width: 100%;
+            display: block;
+            margin-top: 6px;
+            font:
+              13px/1.5 ui-monospace,
+              monospace;
+            resize: vertical;
+            background: var(--plane);
+          }
+          #hinge-bench .list {
+            display: grid;
+            gap: 8px;
+          }
+          #hinge-bench .sample {
+            display: grid;
+            grid-template-columns: 48px 1fr 130px;
+            align-items: center;
+            gap: 10px;
+          }
+          #hinge-bench .bar {
+            height: 8px;
+            background: var(--soft);
+            position: relative;
+          }
+          #hinge-bench .bar i {
+            display: block;
+            height: 100%;
+            background: var(--green);
+            border-radius: 1px;
+          }
+          #hinge-bench .bar i.fail {
+            background: var(--red);
+          }
+          #hinge-bench .bar b {
+            display: block;
+            width: 2px;
+            position: absolute;
+            top: -5px;
+            bottom: -5px;
+            background: var(--text);
+          }
+          #hinge-bench .num {
+            text-align: right;
+          }
+          #hinge-bench .answers {
+            display: flex;
+            gap: 15px;
+            flex-wrap: wrap;
+            align-items: center;
+          }
+          #hinge-bench .legend {
+            display: inline-block;
+            vertical-align: middle;
+            width: 17px;
+            border-top: 2px solid currentColor;
+            margin-right: 4px;
+          }
+          #hinge-bench .return {
+            border-top-style: dashed;
+          }
+          @container (max-width:550px) {
+            #hinge-bench .track,
+            #hinge-bench .entry {
+              grid-template-columns: minmax(0, 1fr);
+            }
+            #hinge-bench .pose {
+              display: grid;
+              grid-template-columns: 1fr 1fr;
+              gap: 8px;
+            }
+            #hinge-bench .pose svg {
+              height: 92px;
+            }
+            #hinge-bench .sample {
+              grid-template-columns: 37px 1fr 110px;
+              gap: 5px;
+              font-size: 12px;
+            }
+            #hinge-bench .page {
+              padding: 10px;
+            }
+            #hinge-bench .big {
+              font-size: 21px;
+            }
+          }
+          @media (pointer: coarse) {
+            #hinge-bench button,
+            #hinge-bench select,
+            #hinge-bench input {
+              min-height: 44px;
+            }
+            #hinge-bench input,
+            #hinge-bench textarea {
+              font-size: 16px;
+            }
+          }
+        </style>
+        <section class="frame" aria-label="跨铰链软线试验原型">
+          <header>
+            <strong>跨铰链软线</strong><span class="muted">/　拉力与寿命</span>
+            <select id="hb-mode" aria-label="试验数据来源">
+              <option value="demo">示例记录</option>
+              <option value="none">只有 STEP</option>
+              <option value="edit" disabled>手填试算</option>
+            </select>
+          </header>
+          <nav aria-label="试验项目">
+            <button data-view="force" aria-pressed="true">开合拉力</button>
+            <button data-view="life" aria-pressed="false">疲劳寿命</button>
+            <button data-view="input" aria-pressed="false">录入记录</button>
+          </nav>
+          <div class="empty" id="hb-empty" hidden>
+            <strong id="hb-missing"></strong>
+            <div class="muted" id="hb-need"></div>
+            <div><button id="hb-go">录入记录</button></div>
+          </div>
+          <section class="page" id="hb-force">
+            <div class="row spread">
+              <div>
+                <small id="hb-place">镜腿端 B · 记录峰值</small>
+                <div class="summary">
+                  <span class="big" id="hb-peak"></span><span id="hb-over"></span>
+                </div>
+              </div>
+              <label
+                >拉力上限
+                <input
+                  type="number"
+                  min="0"
+                  max="10000"
+                  step="any"
+                  value="0.75"
+                  id="hb-cap"
+                  aria-label="拉力上限"
+                />
+                N</label
+              >
+            </div>
+            <div class="track">
+              <div>
+                <div class="row">
+                  <span class="blue"><i class="legend"></i>收拢</span
+                  ><span class="green"><i class="legend return"></i>展开</span
+                  ><span class="muted">采样点 · N</span>
+                </div>
+                <svg
+                  class="plot"
+                  id="hb-trace"
+                  role="img"
+                  aria-label="收拢和展开拉力随角度变化"
+                ></svg>
+              </div>
+              <div class="pose">
+                <svg viewBox="0 0 180 150" role="img" aria-label="镜腿随角度转动示意">
+                  <g transform="translate(79 61)">
+                    <path
+                      d="M-73 -28H-45L4 -6Q14 0 4 8L-53 -5H-73Z"
+                      fill="var(--metal)"
+                      stroke="var(--muted)"
+                    />
+                    <path
+                      d="M54 0A54 54 0 0 1 0 54"
+                      fill="none"
+                      stroke="var(--muted)"
+                      stroke-dasharray="3 4"
+                    />
+                    <g id="hb-arm">
+                      <path
+                        d="M0 -8L65 -11L80 -8V9L61 11L0 8Z"
+                        fill="var(--arm)"
+                        stroke="var(--blue)"
+                      />
+                      <circle cx="53" r="5" fill="var(--blue)" />
+                    </g>
+                    <circle r="8" fill="var(--base)" stroke="var(--muted)" />
+                    <circle r="3" fill="var(--metal)" />
+                    <path
+                      id="hb-cable"
+                      fill="none"
+                      stroke="var(--green)"
+                      stroke-width="4"
+                      stroke-linecap="round"
+                    />
+                    <circle cx="-43" cy="-16" r="4" fill="var(--text)" />
+                  </g>
+                </svg>
+                <div>
+                  <strong id="hb-angle"></strong>
+                  <div class="muted">镜腿姿态示意</div>
+                </div>
+              </div>
+            </div>
+            <input type="range" id="hb-at" min="0" max="9" step="1" aria-label="开合采样点" />
+            <div class="row spread">
+              <div class="row" aria-live="polite">
+                <strong id="hb-current"></strong><span class="blue" id="hb-close"></span
+                ><span class="green" id="hb-open"></span>
+              </div>
+              <button class="primary" id="hb-find">定位峰值</button>
+            </div>
+            <div class="row spread readout">
+              <span id="hb-coverage" class="muted"></span
+              ><button id="hb-next">查看疲劳寿命 →</button>
+            </div>
+          </section>
+          <section class="page" id="hb-life" hidden>
+            <div class="row spread">
+              <div>
+                <small>中位寿命估计 · 完整开合</small>
+                <div id="hb-median" class="big"></div>
+              </div>
+              <label
+                >目标
+                <input
+                  type="number"
+                  min="1"
+                  max="1000000000"
+                  step="1"
+                  value="30000"
+                  id="hb-goal"
+                  aria-label="目标次数"
+                />
+                次</label
+              >
+            </div>
+            <div class="answers" id="hb-summary" aria-live="polite"></div>
+            <div id="hb-bars" class="list"></div>
+            <div class="row spread muted">
+              <span>竖线为目标次数</span><span id="hb-count"></span>
+            </div>
+            <div class="readout" id="hb-survival"></div>
+            <small>未失效停测仅计入已观察的次数。小样本结果仅供试验对照。</small>
+          </section>
+          <section class="page" id="hb-input" hidden>
+            <div class="row spread">
+              <strong>同一装配与工况 · 粘贴或手填</strong><small>单次往返为 1 次</small>
+            </div>
+            <div class="entry">
+              <label
+                >镜腿端 B · 拉力记录<br /><small>角度°, 收拢 N, 展开 N</small>
+                <textarea
+                  rows="10"
+                  aria-label="拉力记录"
+                  id="hb-readings"
+                  spellcheck="false"
+                  maxlength="12000"
+                ></textarea>
+              </label>
+              <label
+                >逐件开合试验<br /><small>样件, 次数, 失效或未失效</small>
+                <textarea
+                  rows="10"
+                  aria-label="循环记录"
+                  id="hb-trials"
+                  spellcheck="false"
+                  maxlength="12000"
+                ></textarea>
+              </label>
+            </div>
+            <small
+              >每行一条，无表头，逗号或制表符分隔。失效填首次断线的准确次数，未失效填最后确认正常的次数。任一组可留空。</small
+            >
+            <div role="alert" class="alert" id="hb-error"></div>
+            <div class="row">
+              <button class="primary" id="hb-apply">按录入值试算</button
+              ><button id="hb-clear">清空输入</button>
+            </div>
+          </section>
+          <div class="note" id="hb-note"></div>
+        </section>
+        <script>
+          ;(() => {
+            const root = document.getElementById('hinge-bench')
+            const q = (id) => root.querySelector('#hb-' + id)
+            const put = (id, t) => (q(id).textContent = t)
+            const tabs = Array.from(root.querySelectorAll('[data-view]'))
+            const example = [
+              [0, 0.07, 0.06],
+              [10, 0.14, 0.11],
+              [20, 0.32, 0.22],
+              [30, 0.61, 0.41],
+              [40, 0.86, 0.58],
+              [50, 0.7, 0.67],
+              [60, 0.48, 0.42],
+              [70, 0.22, 0.27],
+              [80, 0.12, 0.15],
+              [90, 0.09, 0.08],
+            ]
+            const batch = [
+              ['A01', 12000, '失效'],
+              ['A02', 20000, '未失效'],
+              ['A03', 24500, '失效'],
+              ['A04', 36000, '失效'],
+              ['A05', 40000, '未失效'],
+              ['A06', 48000, '未失效'],
+            ]
+            let readings = example,
+              trials = batch,
+              view = 'force'
+            const num = (n) => n.toLocaleString('zh-CN')
+            const nl = String.fromCharCode(10)
+            const format = (n) => Number(n.toFixed(5)) + ' N'
+            const cap = () =>
+              q('cap').valueAsNumber > 0 && q('cap').validity.valid ? q('cap').valueAsNumber : null
+            const goal = () =>
+              q('goal').valueAsNumber > 0 && q('goal').validity.valid
+                ? q('goal').valueAsNumber
+                : null
+            function save() {
+              const data = {
+                view,
+                mode: q('mode').value,
+                at: q('at').valueAsNumber,
+                cap: cap(),
+                goal: goal(),
+              }
+              if (data.mode === 'edit') {
+                data.mode = 'none'
+                data.at = 0
+                data.cap = null
+                data.goal = null
+              }
+              window.openai
+                ?.setWidgetState?.({ modelContent: null, privateContent: data })
+                ?.catch(() => {})
+            }
+            function peak() {
+              let result = { at: 0, k: 1, n: -1 }
+              readings.forEach((r, i) => {
+                for (const k of [1, 2]) if (r[k] > result.n) result = { at: i, k, n: r[k] }
+              })
+              return result
+            }
+            function cursor(i) {
+              q('at').max = readings.length - 1
+              q('at').value = Math.max(0, Math.min(readings.length - 1, i))
+            }
+            function plot() {
+              if (!readings.length || view !== 'force') return
+              const svg = q('trace'),
+                w = svg.clientWidth
+              if (w < 90) return
+              const max = peak(),
+                idx = q('at').valueAsNumber,
+                [a, c, o] = readings[idx]
+              const top = Math.max(max.n, cap() ?? 0, 0.01) * 1.12
+              const x = (v) => 40 + ((w - 57) * v) / 90,
+                y = (v) => 130 - (116 * v) / top
+              svg.setAttribute('viewBox', '0 0 ' + w + ' 156')
+              svg.replaceChildren()
+              function mark(type, attrs, text) {
+                const node = document.createElementNS('http://www.w3.org/2000/svg', type)
+                for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v)
+                if (text != null) node.textContent = text
+                svg.append(node)
+              }
+              const line = (a, b, c, d, color, dash = '') =>
+                mark('line', {
+                  x1: a,
+                  y1: b,
+                  x2: c,
+                  y2: d,
+                  stroke: color,
+                  'stroke-dasharray': dash,
+                })
+              for (let i = 0; i <= 3; i++) {
+                const v = (top * i) / 3
+                line(40, y(v), w - 17, y(v), 'var(--line)')
+                mark('text', { x: 34, y: y(v) + 4, 'text-anchor': 'end' }, Number(v.toPrecision(2)))
+              }
+              for (const t of [0, 30, 60, 90])
+                mark('text', { x: x(t), y: 150, 'text-anchor': 'middle' }, t + '°')
+              if (cap() !== null) line(40, y(cap()), w - 17, y(cap()), 'var(--red)', '4 4')
+              line(x(a), 9, x(a), 130, 'var(--muted)', '2 2')
+              for (const k of [1, 2]) {
+                const color = k === 1 ? 'var(--blue)' : 'var(--green)'
+                mark('polyline', {
+                  points: readings.map((r) => [x(r[0]), y(r[k])].join(',')).join(' '),
+                  stroke: color,
+                  'stroke-width': 2,
+                  'stroke-dasharray': k === 2 ? '5 3' : '',
+                  fill: 'none',
+                })
+                readings.forEach((r, i) =>
+                  mark('circle', {
+                    cx: x(r[0]),
+                    cy: y(r[k]),
+                    r: i === idx ? 5 : 2.8,
+                    stroke: 'var(--base)',
+                    'stroke-width': 1,
+                    fill: cap() !== null && r[k] > cap() ? 'var(--red)' : color,
+                  }),
+                )
+              }
+              const t = (a * Math.PI) / 180
+              q('arm').setAttribute('transform', 'rotate(' + a + ')')
+              q('cable').setAttribute(
+                'd',
+                'M-43 -16 Q-5 12 ' + 53 * Math.cos(t) + ' ' + 53 * Math.sin(t),
+              )
+              q('cable').setAttribute(
+                'stroke',
+                cap() !== null && Math.max(c, o) > cap() ? 'var(--red)' : 'var(--green)',
+              )
+              put('current', a + '°')
+              put('angle', a + '°')
+              put('close', '收拢 ' + format(c))
+              put('open', '展开 ' + format(o))
+              q('at').setAttribute('aria-valuetext', a + '°')
+              put('peak', format(max.n))
+              put(
+                'place',
+                '镜腿端 B · ' +
+                  (max.k === 1 ? '收拢' : '展开') +
+                  ' ' +
+                  readings[max.at][0] +
+                  '° 峰值',
+              )
+              const over = cap() !== null && max.n > cap()
+              put(
+                'over',
+                cap() === null
+                  ? '上限未设'
+                  : over
+                    ? '超出 ' + format(max.n - cap())
+                    : '已录点未超限',
+              )
+              q('over').className = over ? 'alert' : 'muted'
+              put(
+                'coverage',
+                readings.length +
+                  ' 个角度 · ' +
+                  (readings[0][0] === 0 && readings.at(-1)[0] === 90
+                    ? '仅比较已录点'
+                    : '行程未覆盖') +
+                  (cap() !== null ? ' · 红虚线为上限' : ''),
+              )
+            }
+            function life() {
+              if (!trials.length) return
+              const g = goal()
+              const sorted = [...trials].sort((a, b) => a[1] - b[1])
+              const last = sorted.at(-1)[1],
+                max = Math.max(last, g || 0)
+              let survival = 1,
+                median = null,
+                observed = null
+              for (let i = 0; i < sorted.length; ) {
+                const n = sorted[i][1],
+                  risk = sorted.length - i
+                let failures = 0
+                while (i < sorted.length && sorted[i][1] === n) {
+                  if (sorted[i][2] === '失效') failures++
+                  i++
+                }
+                survival *= 1 - failures / risk
+                if (median === null && survival <= 0.5 + 1e-12) median = n
+                if (g && n <= g) observed = survival
+              }
+              put('median', median ? num(median) + ' 次' : '尚未观测到')
+              const failed = trials.filter((r) => r[2] === '失效' && r[1] <= g).length
+              const stopped = trials.filter((r) => r[2] === '未失效' && r[1] < g).length
+              const reached = trials.length - failed - stopped
+              const totalFailures = trials.filter((r) => r[2] === '失效').length
+              put('count', trials.length + ' 件 · 最长观察 ' + num(last) + ' 次')
+              put(
+                'summary',
+                g
+                  ? '截至目标　' +
+                      failed +
+                      ' 件失效　' +
+                      reached +
+                      ' 件达标　' +
+                      stopped +
+                      ' 件提前停测'
+                  : '请填写正整数目标次数',
+              )
+              q('summary').className = 'answers ' + (!g || failed ? 'alert' : '')
+              q('bars').replaceChildren()
+              for (const [id, cycles, status] of sorted) {
+                const row = document.createElement('div'),
+                  name = document.createElement('span'),
+                  bar = document.createElement('div'),
+                  fill = document.createElement('i'),
+                  note = document.createElement('span')
+                row.className = 'sample'
+                name.textContent = id
+                bar.className = 'bar'
+                fill.style.width = (cycles / max) * 100 + '%'
+                bar.append(fill)
+                if (g) {
+                  const tick = document.createElement('b')
+                  tick.style.left = (g / max) * 100 + '%'
+                  bar.append(tick)
+                }
+                const f = status === '失效'
+                fill.className = f ? 'fail' : ''
+                note.textContent = num(cycles) + ' · ' + (f ? '失效' : '停测')
+                note.className = 'num ' + (f ? 'alert' : 'muted')
+                row.append(name, bar, note)
+                q('bars').append(row)
+              }
+              const n = trials.filter((r) => r[1] >= g).length
+              put(
+                'survival',
+                !g
+                  ? '目标次数待补'
+                  : g > last
+                    ? '超过现有试验范围，暂不推算。'
+                    : !totalFailures
+                      ? '记录中没有失效样件，寿命上限未知。'
+                      : '目标时估计存活率 ' +
+                        ((observed ?? 1) * 100).toFixed(1) +
+                        '% · 到达该次前仍在观察 ' +
+                        n +
+                        ' 件',
+              )
+            }
+            function show(next) {
+              view = next
+              for (const el of tabs)
+                el.setAttribute('aria-pressed', String(el.dataset.view === view))
+              const empty = view === 'life' ? !trials.length : view === 'force' && !readings.length
+              for (const key of ['force', 'life', 'input']) q(key).hidden = empty || view !== key
+              q('empty').hidden = !empty
+              if (empty) {
+                put('missing', view === 'force' ? '实际拉力未测' : '尚无循环试验记录')
+                put(
+                  'need',
+                  view === 'force'
+                    ? '需要指定线端的测力读数与对应开合角度。'
+                    : '需要同工况各样件的首次失效次数或最后正常次数。',
+                )
+              }
+              put(
+                'note',
+                q('mode').value === 'demo'
+                  ? '示例数据 · 右镜腿 B 版 · 0–90° · 不代表实物结果'
+                  : q('mode').value === 'edit'
+                    ? '手填试算 · 未核验仪器与工况 · 不写入设计'
+                    : '仅有几何信息 · 未载入试验记录',
+              )
+              if (!empty && view === 'force') plot()
+              if (!empty && view === 'life') life()
+            }
+            function load(mode) {
+              q('mode').value = mode
+              readings = mode === 'demo' ? example : []
+              trials = mode === 'demo' ? batch : []
+              for (const [id, items] of [
+                ['readings', readings],
+                ['trials', trials],
+              ])
+                q(id).value = items.map((r) => r.join(',')).join(nl)
+              q('cap').value = mode === 'demo' ? '0.75' : ''
+              q('goal').value = mode === 'demo' ? '30000' : ''
+              put('error', '')
+              cursor(peak().at)
+            }
+            function parse(id) {
+              const raw = q(id).value.trim()
+              if (!raw) return []
+              const lines = raw.split(nl),
+                seen = new Set(),
+                force = id === 'readings'
+              if (lines.length > 250) throw Error('原型每组最多 250 行')
+              const decimal = (v) => /^[0-9]+([.][0-9]{1,5})?$/.test(v) && +v <= 10000
+              return lines.map((line, i) => {
+                const [a, b, c, ...rest] = line.split(/[,，\t]/).map((s) => s.trim())
+                const msg = (force ? '拉力' : '循环') + '第 ' + (i + 1) + ' 行'
+                if (!a || !b || !c || rest.length) throw Error(msg + '需要三列')
+                const key = force ? +a : a
+                if (seen.has(key)) throw Error(msg + (force ? '角度重复' : '样件编号重复'))
+                seen.add(key)
+                if (force) {
+                  if (!decimal(a) || +a > 90 || !decimal(b) || !decimal(c))
+                    throw Error(msg + '请核对 0–90° 的角度及非负读数')
+                  return [+a, +b, +c]
+                }
+                if (
+                  !/^[a-zA-Z0-9一-龥_-]{1,6}$/.test(a) ||
+                  !/^[1-9][0-9]{0,8}$/.test(b) ||
+                  !['失效', '未失效'].includes(c)
+                )
+                  throw Error(msg + '请核对编号（1–6 字）、正整数次数和状态')
+                return [a, +b, c]
+              })
+            }
+            for (const b of tabs)
+              b.onclick = () => {
+                show(b.dataset.view)
+                save()
+              }
+            q('mode').onchange = () => {
+              load(q('mode').value)
+              show(view)
+              save()
+            }
+            q('find').onclick = () => {
+              cursor(peak().at)
+              plot()
+              save()
+            }
+            q('at').oninput = plot
+            q('cap').oninput = plot
+            q('goal').oninput = life
+            for (const key of ['at', 'cap', 'goal']) q(key).onchange = save
+            q('go').onclick = () => {
+              show('input')
+              save()
+            }
+            q('next').onclick = () => {
+              show('life')
+              save()
+            }
+            q('clear').onclick = () => {
+              q('trials').value = ''
+              q('readings').value = ''
+              put('error', '')
+            }
+            q('apply').onclick = () => {
+              try {
+                const a = parse('readings').sort((a, b) => a[0] - b[0]),
+                  b = parse('trials')
+                if (!a.length && !b.length) throw Error('至少填写一组记录')
+                if (q('mode').value === 'demo') {
+                  q('goal').value = ''
+                  q('cap').value = ''
+                }
+                q('mode').value = 'edit'
+                readings = a
+                trials = b
+                put('error', '')
+                cursor(peak().at)
+                show(a.length ? 'force' : 'life')
+                save()
+              } catch (error) {
+                put('error', error.message)
+              }
+            }
+            function restore(s) {
+              const v = s?.privateContent
+              load(v?.mode === 'none' ? 'none' : 'demo')
+              if (v) {
+                for (const key of ['cap', 'goal']) {
+                  const value = v[key]
+                  if (value === null) q(key).value = ''
+                  else if (Number.isFinite(value) && q(key).valueAsNumber !== value)
+                    q(key).value = value
+                }
+                if (Number.isInteger(v.at)) cursor(v.at)
+              }
+              show(['input', 'life'].includes(v?.view) ? v.view : 'force')
+            }
+            restore(window.openai?.widgetState)
+            window.addEventListener('openai:set_globals', (e) => {
+              const g = e.detail?.globals
+              if (g && 'widgetState' in g && q('mode').value !== 'edit' && view !== 'input')
+                restore(g.widgetState)
+            })
+            new ResizeObserver(plot).observe(q('trace'))
+          })()
+        </script>
+      </div>
+    </main>
+  </body>
+</html>

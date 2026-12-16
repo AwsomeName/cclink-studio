@@ -1,3 +1,4 @@
+import { StepEntry } from '../../features/work-task/StepEntry'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
@@ -454,6 +455,7 @@ export function ModelViewer({
           {conversionNotice && <span className="model-viewer-meta">{conversionNotice}</span>}
         </div>
         <div className="model-viewer-actions">
+          {!loadContent && isStepExtension(getExtension(filePath)) && <StepEntry path={filePath} />}
           <button onClick={resetCamera} title="重置视角">
             重置视角
           </button>

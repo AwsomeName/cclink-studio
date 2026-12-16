@@ -1,3 +1,4 @@
+import { designAction } from '../cad/speaker-fit'
 import { z } from 'zod'
 import { bindIpcParser, ipcArgs, type IpcInvokeDefinition } from './contract'
 import { workTaskIpc } from './work-task'
@@ -112,6 +113,7 @@ export const workTaskIpcContracts = {
   bindAffair: bind(workTaskIpc.bindAffair, (args) =>
     one(args, z.strictObject({ path: taskPath, affairId: z.uuid() })),
   ),
+  designStep: bind(workTaskIpc.designStep, (args) => one(args, designAction)),
   partBaseline: bind(workTaskIpc.partBaseline, (args) =>
     one(args, z.strictObject({ path: taskPath })),
   ),

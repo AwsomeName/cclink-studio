@@ -1,4 +1,6 @@
+import { benchTag } from '@shared/cad/cable-bench'
 import { gitStep } from './git-step'
+import { lastFit } from '@shared/cad/speaker-fit'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   WORK_TASK_MODE_LABEL,
@@ -151,10 +153,14 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
   const publishing = usePublishingAffair(path, workspaceRef, isPublishing)
   // The publishing page takes the space; 详情/记录 stay one click away below the strip.
   useEffect(() => {
+    if (isPart && writable[0]?.path.startsWith('产品设计/')) {
+      setBottomCollapsed(true)
+      return
+    }
     if (!isPublishing) return
     setBottomCollapsed(true)
     setBottom('records')
-  }, [isPublishing])
+  }, [isPublishing, isPart])
   const check = useBoardCheck(
     root,
     resources.filter((item) => item.access === 'read').map((item) => item.path),
@@ -445,9 +451,14 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
         <h2 title={snapshot.relativePath}>{properties.title}</h2>
         <span className="work-task-chip">{WORK_TASK_MODE_LABEL[properties.mode]}</span>
         <span className={`work-task-chip work-task-status-${status}`} role="status">
+          {isPart ? 'AI 工作 · ' : ''}
           {status ? WORK_TASK_STATUS_LABEL[status] : ''}
         </span>
-        <span className="work-task-header-path">{snapshot.relativePath}</span>
+        {isPart && lastFit(document.records) ? (
+          <span className="work-task-header-path">有试装件 · 查看试配记录</span>
+        ) : (
+          <span className="work-task-header-path">{snapshot.relativePath}</span>
+        )}
         {!finished && (
           <button
             type="button"
@@ -518,20 +529,24 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
               3D
             </button>
           )}
-          {resources.map((item) => (
-            <button
-              type="button"
-              role="tab"
-              key={item.path}
-              aria-selected={item.path === resource}
-              className={item.path === resource ? 'active' : ''}
-              onClick={() => setResource(item.path)}
-              title={item.path}
-            >
-              {item.path.split('/').pop()}
-              <small>{item.access === 'write' ? '可写' : '只读'}</small>
-            </button>
-          ))}
+          {resources
+            .filter(
+              (item) => !(isPart && item.access === 'write' && item.path.startsWith('产品设计/')),
+            )
+            .map((item) => (
+              <button
+                type="button"
+                role="tab"
+                key={item.path}
+                aria-selected={item.path === resource}
+                className={item.path === resource ? 'active' : ''}
+                onClick={() => setResource(item.path)}
+                title={item.path}
+              >
+                {item.path.split('/').pop()}
+                <small>{item.access === 'write' ? '可写' : '只读'}</small>
+              </button>
+            ))}
         </div>
         <div className="work-task-top-body">
           {resource === BOARD_TAB ? (
@@ -539,7 +554,16 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
           ) : resource === VIDEO_TAB ? (
             <AiVideoTop state={video} />
           ) : resource === PART_TAB ? (
-            <PartEditTop state={part} taskPath={path} title={properties.title} />
+            <PartEditTop
+              partDir={root + '/' + writable[0]?.path}
+              key={properties.id}
+              state={part}
+              taskPath={path}
+              title={properties.title}
+              hash={snapshot.hash}
+              records={document.records}
+              status={properties.status}
+            />
           ) : !activeResource || !resourcePath ? (
             <p className="work-task-empty">这件工作还没有资源。在「详情」里添加。</p>
           ) : isMarkdownDocumentPath(resourcePath) ? (
@@ -556,7 +580,7 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
                 type="button"
                 onClick={() =>
                   useTabStore.getState().openTab({
-                    type: 'file-preview',
+                    type: /\.ste?p$/i.test(activeResource.path) ? 'model' : 'file-preview',
                     title: activeResource.path.split('/').pop() ?? activeResource.path,
                     icon: '📄',
                     filePath: resourcePath,
@@ -811,7 +835,7 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
             {bottom === 'records' && (
               <ol className="work-task-records">
                 {document.records.map((record, index) => (
-                  <li key={index}>{record.text}</li>
+                  <li key={index}>{record.text.split(benchTag, 1)[0]}</li>
                 ))}
                 {document.records.length === 0 && <li className="muted">还没有记录</li>}
               </ol>

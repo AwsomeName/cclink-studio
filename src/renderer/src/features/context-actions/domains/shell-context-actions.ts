@@ -45,7 +45,7 @@ const ACTIVITY_LABELS: Record<string, string> = {
   'scheduled-tasks': '定时调度',
   'short-work': '写作',
   writing: '写作',
-  'product-shape': '产品造型',
+  'product-shape': '产品设计',
   longterm: '周期值守',
   handoffs: '交办',
   bots: 'Bot',

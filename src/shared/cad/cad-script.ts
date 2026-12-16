@@ -79,6 +79,11 @@ export type CadScriptRevision = z.infer<typeof cadScriptRevision>
 
 /** Everything the worker sends back on success; files are already in the job directory. */
 export interface CadScriptWorkerSuccess {
+  motion?: import('./hinge').MotionReport
+  surface?: import('./speaker-fit').SurfacePoint
+  contact?: Extract<import('./speaker-fit').DesignResult, { kind: 'check' }>
+  fitReport?: import('./speaker-fit').FitReport
+  sections?: [number, number][]
   ok: true
   measurements: CadScriptMeasurements
   engine: string

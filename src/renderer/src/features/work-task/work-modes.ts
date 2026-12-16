@@ -43,9 +43,9 @@ export const WORK_MODE_ENTRIES: readonly WorkModeEntry[] = [
   {
     panel: 'product-shape',
     mode: 'part-edit',
-    label: '产品造型',
-    hint: '产品造型：按要求改 3D 零件，叠加显示改前改后',
-    library: '造型',
+    label: '产品设计',
+    hint: '产品设计：打开 STEP、测量、试装喇叭和修改零件',
+    library: '设计工具',
   },
   {
     panel: 'production',

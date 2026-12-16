@@ -1,0 +1,732 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>镜腿开合 · 跨铰链软线</title>
+    <style>
+      body {
+        margin: 0;
+        color-scheme: light dark;
+        background: light-dark(#eef1f5, #171819);
+      }
+      main {
+        max-width: 900px;
+        margin: 3vh auto;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div id="flexlead-demo" class="viz-dotted-background">
+        <style>
+          #flexlead-demo {
+            color-scheme: light dark;
+            --base: light-dark(#fff, #212326);
+            --view: light-dark(#f4f7fa, #191b1e);
+            --ink: light-dark(#202a36, #e5e9ef);
+            --dim: light-dark(#526273, #acb6c2);
+            --edge: light-dark(#d7dfe6, #3e444a);
+            --metal: light-dark(#bdcbd7, #475565);
+            --arm: light-dark(#90c6ef, #265d88);
+            --blue: light-dark(#095f9d, #83c7ff);
+            --red: light-dark(#bc2d33, #ff7979);
+            --gold: light-dark(#ae5b00, #ffc056);
+            --wire: light-dark(#007873, #53d7bf);
+            --act: light-dark(#0568ab, #176eae);
+            --white: light-dark(#fff, #fff);
+            font:
+              13px/1.54 -apple-system,
+              BlinkMacSystemFont,
+              'PingFang SC',
+              sans-serif;
+            color: var(--ink);
+            font-variant-numeric: tabular-nums;
+            container-type: inline-size;
+            padding: 6px;
+          }
+          #flexlead-demo * {
+            box-sizing: border-box;
+          }
+          #flexlead-demo .work {
+            background: var(--base);
+            overflow: hidden;
+            border: 1px solid var(--edge);
+            border-radius: 9px;
+          }
+          #flexlead-demo header,
+          #flexlead-demo .spread {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            flex-wrap: wrap;
+          }
+          #flexlead-demo header {
+            border-bottom: 1px solid var(--edge);
+            padding: 11px 14px;
+            justify-content: start;
+          }
+          #flexlead-demo .dim {
+            color: var(--dim);
+            font-size: 12px;
+          }
+          #flexlead-demo .body {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) 222px;
+          }
+          #flexlead-demo .stage {
+            background-color: var(--view);
+            background-image: radial-gradient(var(--edge) 0.75px, transparent 1px);
+            background-size: 15px 15px;
+            position: relative;
+            display: grid;
+            place-items: center;
+            min-height: 220px;
+            flex: 1;
+          }
+          #flexlead-demo .left {
+            display: flex;
+            flex-direction: column;
+            min-width: 0;
+          }
+          #flexlead-demo .scene {
+            width: 100%;
+            max-height: 332px;
+            display: block;
+          }
+          #flexlead-demo svg text {
+            font-family: inherit;
+            fill: var(--ink);
+            font-size: 14px;
+            font-weight: 500;
+          }
+          #flexlead-demo .tag {
+            position: absolute;
+            top: 9px;
+            left: 11px;
+            color: var(--dim);
+            background: var(--view);
+            font-size: 12px;
+          }
+          #flexlead-demo .playback {
+            border-top: 1px solid var(--edge);
+            padding: 12px 14px;
+            display: grid;
+            gap: 8px;
+          }
+          #flexlead-demo aside {
+            border-left: 1px solid var(--edge);
+            padding: 12px;
+            display: flex;
+            flex-direction: column;
+            gap: 9px;
+          }
+          #flexlead-demo button {
+            font: inherit;
+            cursor: pointer;
+            color: var(--ink);
+            background: var(--base);
+            border: 1px solid var(--edge);
+            padding: 5px 9px;
+            border-radius: 5px;
+            min-height: 31px;
+          }
+          #flexlead-demo button:hover {
+            background: var(--view);
+            border-color: var(--blue);
+          }
+          #flexlead-demo .main {
+            background: var(--act);
+            color: var(--white);
+            border-color: var(--act);
+            min-width: 70px;
+          }
+          #flexlead-demo .main:hover {
+            background: var(--act);
+            filter: brightness(1.1);
+          }
+          #flexlead-demo input {
+            display: block;
+            width: 100%;
+            accent-color: var(--blue);
+            margin: 0;
+            height: 20px;
+            cursor: pointer;
+          }
+          #flexlead-demo .bandrow {
+            display: grid;
+            grid-template-columns: 51px minmax(0, 1fr);
+            gap: 8px;
+            align-items: center;
+            font-size: 12px;
+          }
+          #flexlead-demo .bandrow button {
+            padding: 2px 0;
+            min-height: 26px;
+            font-size: 12px;
+          }
+          #flexlead-demo .rail {
+            height: 9px;
+            position: relative;
+            margin: 0 7px;
+            border-radius: 2px;
+            background: var(--edge);
+          }
+          #flexlead-demo .rail i,
+          #flexlead-demo .rail b {
+            position: absolute;
+            top: 0;
+            height: 100%;
+          }
+          #flexlead-demo .rail b {
+            width: 2px;
+            height: 17px;
+            top: -4px;
+            background: var(--ink);
+            z-index: 1;
+            transform: translateX(-1px);
+          }
+          #flexlead-demo footer {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            border-top: 1px solid var(--edge);
+          }
+          #flexlead-demo .item {
+            padding: 12px 14px;
+            display: grid;
+            gap: 4px;
+            align-content: start;
+          }
+          #flexlead-demo .item + .item {
+            border-left: 1px solid var(--edge);
+          }
+          #flexlead-demo .item button {
+            margin-top: 5px;
+            color: var(--blue);
+          }
+          #flexlead-demo .section {
+            background: var(--view);
+            border-radius: 5px;
+            padding: 8px;
+            flex: 1;
+            display: grid;
+            align-content: center;
+          }
+          #flexlead-demo .section svg {
+            display: block;
+            width: 100%;
+            max-height: 104px;
+          }
+          #flexlead-demo .tone {
+            color: var(--wire);
+          }
+          #flexlead-demo .warn {
+            color: var(--gold);
+          }
+          #flexlead-demo .bad {
+            color: var(--red);
+          }
+          #flexlead-demo .read {
+            font-weight: 550;
+          }
+          #flexlead-demo label {
+            display: block;
+          }
+          #flexlead-demo .line {
+            padding: 8px 14px;
+            border-top: 1px solid var(--edge);
+            background: var(--view);
+          }
+          #flexlead-demo .now {
+            min-height: 22px;
+          }
+          @container (max-width:614px) {
+            #flexlead-demo .body {
+              grid-template-columns: 1fr;
+            }
+            #flexlead-demo aside {
+              display: grid;
+              grid-template-columns: 1fr 1fr;
+              border: 0;
+              border-top: 1px solid var(--edge);
+              gap: 8px;
+            }
+            #flexlead-demo .section {
+              grid-column: 2;
+              grid-row: 1/4;
+            }
+            #flexlead-demo .scene {
+              max-height: 280px;
+            }
+            #flexlead-demo .stage {
+              padding-top: 17px;
+            }
+          }
+          @container (max-width:410px) {
+            #flexlead-demo .item {
+              padding: 9px;
+            }
+            #flexlead-demo .item .spread {
+              display: grid;
+              gap: 1px;
+            }
+            #flexlead-demo .section {
+              padding: 5px;
+            }
+            #flexlead-demo .playback {
+              padding: 10px;
+            }
+            #flexlead-demo .scene text {
+              font-size: 18px;
+            }
+            #flexlead-demo aside {
+              padding: 9px;
+            }
+            #flexlead-demo .section svg text {
+              font-size: 17px;
+            }
+          }
+          @media (pointer: coarse) {
+            #flexlead-demo button,
+            #flexlead-demo .bandrow button {
+              min-height: 44px;
+            }
+            #flexlead-demo label {
+              min-height: 44px;
+            }
+          }
+        </style>
+        <div class="work">
+          <header>
+            <strong>镜腿开合</strong><span class="dim">/</span>跨铰链软线
+            <span class="dim">· 试配示例</span>
+          </header>
+          <div class="body">
+            <div class="left">
+              <div class="stage">
+                <span class="tag">俯视 · 轴帽上方走线</span>
+                <svg
+                  class="scene"
+                  viewBox="0 0 460 310"
+                  role="img"
+                  aria-label="软线从镜框固定点 A 连至绕铰链旋转的镜腿固定点 B。虚线表示缺线，圆环标出夹口。"
+                >
+                  <g transform="translate(209 134)">
+                    <path
+                      d="M124 0 A124 124 0 0 1 0 124"
+                      fill="none"
+                      stroke="var(--dim)"
+                      stroke-dasharray="4 5"
+                    />
+                    <path
+                      d="M-201 -103 H-108 Q-87 -103 -69 -82 L9 -18 Q25 1 9 17 Q-2 29 -22 16 L-112 -37 Q-122 -42 -142 -42 H-201 Z"
+                      fill="var(--metal)"
+                      stroke="var(--dim)"
+                      stroke-width="1.4"
+                    />
+                    <path
+                      d="M-201 -89 H-126 Q-107 -89 -90 -72 L-19 -13"
+                      stroke="var(--dim)"
+                      fill="none"
+                      stroke-width="2"
+                    />
+                    <path
+                      d="M-201 -51 H-132 Q-117 -51 -97 -42 L-12 10"
+                      stroke="var(--dim)"
+                      fill="none"
+                    />
+                    <g id="fl-arm">
+                      <path
+                        d="M-8 -18 Q0 -22 24 -22 L112 -27 Q126 -29 151 -23 L166 -19 V20 L120 26 L12 22 Q-16 22 -19 5 Q-21 -9 -8 -18Z"
+                        fill="var(--arm)"
+                        stroke="var(--blue)"
+                        stroke-width="1.5"
+                      />
+                      <path
+                        d="M18 -13 H100 L130 -17 H166 M18 13 H100 L130 17 H166"
+                        stroke="var(--blue)"
+                        opacity=".6"
+                        fill="none"
+                      />
+                      <path d="M110 0H166" stroke="var(--view)" stroke-width="16" />
+                      <path d="M110 0H166" stroke="var(--wire)" stroke-width="10.8" />
+                      <rect
+                        x="113"
+                        y="-12"
+                        width="10"
+                        height="24"
+                        rx="3"
+                        fill="var(--base)"
+                        stroke="var(--blue)"
+                      />
+                    </g>
+                    <circle r="19" fill="var(--metal)" stroke="var(--dim)" stroke-width="2" />
+                    <circle r="11" fill="var(--view)" stroke="var(--dim)" />
+                    <path d="M-6 -5L6 5" stroke="var(--dim)" stroke-width="3" />
+                    <path
+                      d="M61.7 73.5 A96 96 0 0 1 6.7 95.8"
+                      fill="none"
+                      stroke="var(--gold)"
+                      stroke-width="31"
+                      opacity=".18"
+                    />
+                    <path
+                      d="M61.7 73.5 A96 96 0 0 1 6.7 95.8"
+                      fill="none"
+                      stroke="var(--gold)"
+                      stroke-dasharray="4 4"
+                      stroke-width="2"
+                    />
+                    <path id="fl-cable" fill="none" stroke-linecap="round" />
+                    <path
+                      id="fl-break"
+                      stroke="var(--base)"
+                      stroke-width="3"
+                      stroke-dasharray="3 3"
+                      fill="none"
+                    />
+                    <circle
+                      cx="-84"
+                      cy="-60"
+                      r="7.5"
+                      fill="var(--base)"
+                      stroke="var(--wire)"
+                      stroke-width="3"
+                    />
+                    <text x="-180" y="-65">镜框 A</text>
+                    <g id="fl-guide">
+                      <circle r="17" fill="none" stroke-width="2.5" id="fl-halo" />
+                      <circle r="7.5" fill="var(--base)" stroke="var(--blue)" stroke-width="3" />
+                    </g>
+                    <path id="fl-call" fill="none" stroke="var(--dim)" />
+                    <text id="fl-blabel">镜腿 B</text>
+                    <text x="-181" y="127" id="fl-angle" style="font-size: 28px">68°</text>
+                    <text x="-181" y="149" style="fill: var(--dim)">开合角</text>
+                  </g>
+                </svg>
+              </div>
+              <div class="playback">
+                <div class="spread">
+                  <button id="fl-play" class="main">播放开合</button
+                  ><span id="fl-now" class="now"></span>
+                </div>
+                <label class="bandrow"
+                  ><span>0–90°</span
+                  ><input
+                    type="range"
+                    id="fl-position"
+                    min="0"
+                    max="90"
+                    step="0.1"
+                    value="68"
+                    aria-label="开合角度"
+                /></label>
+                <div class="bandrow">
+                  <button id="fl-stretch" aria-label="定位最缺线处">拉伸</button>
+                  <div class="rail" id="fl-r1"></div>
+                </div>
+                <div class="bandrow">
+                  <button id="fl-pinch" aria-label="定位最窄夹口">夹线</button>
+                  <div class="rail" id="fl-r2"></div>
+                </div>
+              </div>
+            </div>
+            <aside>
+              <label
+                ><span class="spread">自由线长 <output id="fl-lv"></output></span
+                ><input
+                  type="range"
+                  min="15"
+                  max="19"
+                  step=".1"
+                  value="16.3"
+                  id="fl-l"
+                  aria-label="自由线长"
+              /></label>
+              <label
+                ><span class="spread">线外径 <output id="fl-dv"></output></span
+                ><input
+                  type="range"
+                  min=".5"
+                  max="1.4"
+                  step=".05"
+                  value=".9"
+                  id="fl-d"
+                  aria-label="线外径"
+              /></label>
+              <label
+                ><span class="spread">槽底让位 <output id="fl-hv"></output></span
+                ><input
+                  type="range"
+                  min="0"
+                  max="1.2"
+                  step=".05"
+                  value="0"
+                  id="fl-h"
+                  aria-label="槽底让位"
+              /></label>
+              <div class="section">
+                <span class="dim">B 点过线口 · 剖面</span>
+                <svg
+                  viewBox="0 0 168 116"
+                  role="img"
+                  aria-label="上方为镜框凸筋，下方为镜腿槽底，中间的圆形是线材原始截面"
+                >
+                  <path id="fl-top" fill="var(--metal)" stroke="var(--dim)" />
+                  <text x="15" y="17">镜框凸筋</text>
+                  <path id="fl-floor" fill="var(--arm)" stroke="var(--blue)" />
+                  <text x="15" y="111">镜腿槽底</text>
+                  <circle id="fl-circle" cx="64" fill-opacity=".40" stroke-width="2" />
+                  <path id="fl-dim" fill="none" stroke="var(--dim)" stroke-width="1.4" />
+                  <text x="129" id="fl-mm" text-anchor="middle"></text>
+                </svg>
+                <div id="fl-gap"></div>
+                <span class="dim">要求余量 ≥ 0.15 mm</span>
+              </div>
+            </aside>
+          </div>
+          <footer>
+            <div class="item">
+              <div class="spread"><strong>两端最远处</strong><span>35.5°</span></div>
+              <div id="fl-short" class="read"></div>
+              <div id="fl-zone1" class="dim"></div>
+              <button id="fl-add">试留 17 mm 线长</button>
+            </div>
+            <div class="item">
+              <div class="spread"><strong>夹口最窄处</strong><span>68°</span></div>
+              <div id="fl-tight" class="read"></div>
+              <div id="fl-zone2" class="dim"></div>
+              <button id="fl-more">试让位 0.6 mm</button>
+            </div>
+          </footer>
+          <div class="line dim" id="fl-status" role="status" aria-live="polite"></div>
+        </div>
+        <script>
+          ;(() => {
+            const host = document.getElementById('flexlead-demo')
+            const el = (id) => host.querySelector('#fl-' + id)
+            const num = (id) => el(id).valueAsNumber
+            const attr = (id, kv) => {
+              for (const [k, v] of Object.entries(kv)) el(id).setAttribute(k, v)
+            }
+            const put = (id, s, tone) => {
+              const node = el(id)
+              node.textContent = s
+              if (tone !== undefined) node.className = tone
+            }
+            const mm = (x) => x.toFixed(2) + ' mm'
+            const rad = Math.PI / 180
+            const maxAt = Math.atan2(5, 7) / rad
+            const limit = 8 + Math.hypot(7, 5)
+            const angle = (t) => Number(t.toFixed(1)) + '°'
+            const length = (t) => Math.hypot(7 + 8 * Math.cos(t * rad), 5 + 8 * Math.sin(t * rad))
+            const height = (t) => 1.65 + num('h') - 1.05 * Math.max(0, 1 - Math.abs(t - 68) / 18)
+            const pinch = (t) => height(t) - num('d')
+            const risk = (g) => (g <= 1e-8 ? 2 : g < 0.15 - 1e-8 ? 1 : 0)
+            const palette = ['var(--wire)', 'var(--gold)', 'var(--red)']
+            const tones = ['tone', 'warn', 'bad']
+            let raf = 0,
+              paused = null
+            const fields = ['l', 'd', 'h', 'position']
+            function save() {
+              const modelContent = Object.fromEntries(fields.map((id) => [id, num(id)]))
+              window.openai
+                ?.setWidgetState?.({ modelContent, privateContent: null })
+                ?.catch(() => {})
+            }
+            function stop() {
+              paused = null
+              cancelAnimationFrame(raf)
+              raf = 0
+              put('play', '播放开合')
+            }
+            function rail(id, test) {
+              const node = el(id)
+              node.replaceChildren()
+              let prev = 0,
+                lo = 0,
+                first = null,
+                last = 0
+              for (let i = 0; i <= 901; i++) {
+                const s = i <= 900 ? test(i / 10) : 0
+                if (s) {
+                  if (first === null) first = i
+                  last = i
+                }
+                if (s !== prev) {
+                  if (prev) {
+                    const bar = document.createElement('i')
+                    bar.style.background = palette[prev]
+                    bar.style.left = (100 * lo) / 901 + '%'
+                    bar.style.width = (100 * (i - lo)) / 901 + '%'
+                    node.append(bar)
+                  }
+                  prev = s
+                  lo = i
+                }
+              }
+              node.append(document.createElement('b'))
+              return first === null ? '' : angle(first / 10) + ' – ' + angle(last / 10)
+            }
+            function report() {
+              const delta = num('l') - limit
+              const gap = pinch(68)
+              const a = rail('r1', (t) => (length(t) > num('l') + 1e-8 ? 2 : 0))
+              const b = rail('r2', (t) => risk(pinch(t)))
+              for (const id of ['l', 'd', 'h']) put(id + 'v', mm(num(id)))
+              put(
+                'short',
+                delta < 0 ? '至少缺 ' + mm(-delta) : '直线余长 ' + mm(delta),
+                'read ' + (delta < 0 ? 'bad' : 'tone'),
+              )
+              put('zone1', a || '未检出直线缺长')
+              put(
+                'tight',
+                gap < -1e-8 ? '比线径窄 ' + mm(-gap) : '夹口余量 ' + mm(Math.max(0, gap)),
+                'read ' + tones[risk(gap)],
+              )
+              put('zone2', b || '示例夹口余量足够')
+              const problems = [
+                a ? '线长不足' : '',
+                b ? (risk(gap) === 2 ? '有夹线风险' : '夹口余量不足') : '',
+              ].filter(Boolean)
+              put(
+                'status',
+                (problems.length ? problems.join(' · ') : '两项示例均未检出风险') +
+                  '　｜　仅示意，未检查实际 STEP',
+              )
+              paint()
+            }
+            function paint() {
+              const t = num('position'),
+                L = num('l'),
+                d = num('d'),
+                g = pinch(t),
+                kind = risk(g)
+              const x = 96 * Math.cos(t * rad),
+                y = 96 * Math.sin(t * rad),
+                chord = length(t),
+                slack = L - chord
+              const line = 'M-84 -60 L' + x + ' ' + y
+              let path = line
+              if (slack > 1e-7) {
+                let low = 0,
+                  high = Math.PI
+                for (let j = 0; j < 36; j++) {
+                  const a = (low + high) / 2
+                  if (Math.sin(a) / a > chord / L) low = a
+                  else high = a
+                }
+                const radius = (6 * L) / high
+                path = 'M-84 -60 A' + radius + ' ' + radius + ' 0 0 0 ' + x + ' ' + y
+              }
+              attr('arm', { transform: 'rotate(' + t + ')' })
+              attr('guide', { transform: 'translate(' + x + ' ' + y + ')' })
+              attr('halo', { stroke: palette[kind] })
+              attr('cable', { d: path, stroke: palette[slack < 0 ? 2 : 0], 'stroke-width': 12 * d })
+              attr('break', { d: slack < 0 ? line : '' })
+              attr('call', { d: 'M' + (x + 15) + ' ' + (y - 14) + ' l20 -24 h8' })
+              attr('blabel', { x: x + 48, y: y - 33 })
+              put('angle', angle(t))
+              put(
+                'now',
+                [
+                  slack < 0 ? '此时缺线 ' + mm(-slack) : '此时余线 ' + mm(slack),
+                  ['夹口有余量', '余量不足', '夹线风险'][kind],
+                ].join(' · '),
+                tones[slack < 0 ? 2 : kind],
+              )
+              for (const id of ['r1', 'r2'])
+                el(id).lastElementChild.style.left = (t / 90) * 100 + '%'
+              const bot = 64 + 23 * num('h'),
+                top = bot - height(t) * 23,
+                mid = (bot + top) / 2
+              attr('top', { d: 'M6 2 H106 V21 H88 V' + top + ' H40 V21 H6 Z' })
+              attr('floor', { d: 'M6 59 H34 V' + bot + ' H94 V59 H106 V115 H6 Z' })
+              attr('circle', { cy: mid, r: d * 11.5, stroke: palette[kind], fill: palette[kind] })
+              attr('dim', {
+                d: 'M91 ' + top + ' H121 M98 ' + bot + ' H121 M114 ' + top + ' V' + bot,
+              })
+              attr('mm', { y: mid + 5, x: 144 })
+              put('mm', height(t).toFixed(2))
+              put(
+                'gap',
+                g < -1e-8 ? '夹口欠 ' + mm(-g) : '夹口余 ' + mm(Math.max(0, g)),
+                tones[kind],
+              )
+              el('position').setAttribute('aria-valuetext', angle(t))
+            }
+            function jump(t) {
+              stop()
+              el('position').value = t
+              paint()
+              save()
+            }
+            function set(id, v) {
+              stop()
+              el(id).value = v
+              report()
+              save()
+            }
+            el('stretch').onclick = () => jump(maxAt)
+            el('pinch').onclick = () => jump(68)
+            el('add').onclick = () => set('l', 17)
+            el('more').onclick = () => set('h', 0.6)
+            for (const id of fields) {
+              el(id).oninput = () => {
+                stop()
+                id === 'position' ? paint() : report()
+              }
+              el(id).onchange = save
+            }
+            el('play').onclick = () => {
+              if (raf) {
+                const phase = paused
+                stop()
+                paused = phase
+                put('play', '继续')
+                save()
+                return
+              }
+              const start = performance.now() - 4500 * (paused ?? 0)
+              put('play', '暂停')
+              function frame(now) {
+                const progress = Math.max(0, (now - start) / 4500)
+                paused = progress
+                if (progress >= 2) {
+                  jump(0)
+                  return
+                }
+                el('position').value = 90 * (progress < 1 ? progress : 2 - progress)
+                paint()
+                raf = requestAnimationFrame(frame)
+              }
+              raf = requestAnimationFrame(frame)
+            }
+            function restore(state) {
+              stop()
+              for (const id of fields) {
+                const v = state?.modelContent?.[id],
+                  n = el(id)
+                if (
+                  Number.isFinite(v) &&
+                  v >= Number(n.min) &&
+                  v <= Number(n.max) &&
+                  n.valueAsNumber !== v
+                )
+                  n.value = v
+              }
+              report()
+            }
+            restore(window.openai?.widgetState)
+            window.addEventListener('openai:set_globals', (e) => {
+              const g = e.detail?.globals
+              if (g && 'widgetState' in g) restore(g.widgetState)
+            })
+          })()
+        </script>
+      </div>
+    </main>
+  </body>
+</html>

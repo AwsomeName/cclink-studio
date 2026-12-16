@@ -1,3 +1,4 @@
+import { designStep } from './step-design'
 import { workTaskIpcContracts } from '../../shared/ipc/work-task-contract'
 import {
   workTaskIpcEvents,
@@ -90,6 +91,22 @@ export function registerWorkTaskIpc(options: {
       }),
     )
 
+  registerTrustedIpcContract(workTaskIpcContracts.designStep, guard, (event, input) =>
+    inWorkspace(
+      event,
+      async (root) => {
+        const controller = new AbortController()
+        const cancel = () => controller.abort()
+        event.sender.once('destroyed', cancel)
+        try {
+          return await designStep(fileService, service, root, input, controller.signal)
+        } finally {
+          event.sender.removeListener('destroyed', cancel)
+        }
+      },
+      ['import', 'export', 'trial', 'bench'].includes(input.kind),
+    ),
+  )
   registerTrustedIpcContract(workTaskIpcContracts.list, guard, async (event) => {
     let warning: string | undefined
     const result = await inWorkspace(

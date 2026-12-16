@@ -95,7 +95,7 @@ try {
   const labels = await modes
     .locator('.activity-bar-icon')
     .evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label')))
-  assert.deepEqual(labels, ['写作', '文章发布', '视频创作', '产品造型', '硬件生产', '周期值守'])
+  assert.deepEqual(labels, ['写作', '文章发布', '视频创作', '产品设计', '硬件生产', '周期值守'])
   const barText = [await bar.innerText(), await modes.innerText()].join(' ')
   for (const old of ['短工作', '长期任务']) assert.ok(!barText.includes(old), `左栏仍有「${old}」`)
 
@@ -111,7 +111,7 @@ try {
   assert.equal(await badge('文章发布').innerText(), '1')
   assert.equal(await badge('写作').innerText(), '1')
   assert.equal(await badge('写作').getAttribute('class'), 'activity-bar-badge')
-  assert.equal(await badge('产品造型').count(), 0)
+  assert.equal(await badge('产品设计').count(), 0)
 
   // W3: 工具 holds only general tools; the four former tool entries are gone.
   await sidebarEntry(page, '终端记录')
@@ -125,7 +125,7 @@ try {
     '文章发布',
     '视频创作',
     '硬件生产',
-    '产品造型',
+    '产品设计',
     '事务',
     '定时任务',
     '浏览器',

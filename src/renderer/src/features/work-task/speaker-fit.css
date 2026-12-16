@@ -1,0 +1,163 @@
+.step-picker,
+.speaker-fit fieldset,
+.speaker-fit label:not(:has([type='checkbox'])) {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.step-picker {
+  margin-bottom: 14px;
+}
+.step-picker button:not(.sidebar-primary-button) {
+  text-align: left;
+  background: transparent;
+  color: var(--text-primary);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  border: 0;
+  padding: 4px;
+  cursor: pointer;
+}
+.step-picker button:hover {
+  background: var(--bg-hover);
+}
+.part-edit-stage {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.part-edit-stage .part-edit-canvas {
+  min-width: 0;
+}
+.speaker-fit {
+  flex: 0 0 min(255px, 47%);
+  overflow: auto;
+  border-left: 1px solid var(--border-color);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.speaker-fit fieldset {
+  border: 0;
+  padding: 0 12px 14px;
+  margin: 0;
+  gap: 8px;
+}
+.speaker-fit h4 {
+  margin: 10px 0 0;
+  border-top: 1px solid var(--border-color);
+  padding-top: 10px;
+}
+.speaker-fit h4:first-child {
+  border: 0;
+  padding: 0;
+}
+.speaker-fit :is(input:not([type='checkbox']), select) {
+  width: 100%;
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 4px 5px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font: inherit;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+}
+.speaker-fit input[type='number'] {
+  appearance: textfield;
+}
+.speaker-fit input::-webkit-inner-spin-button {
+  appearance: none;
+}
+.speaker-fit .fit-row,
+.speaker-fit .fit-actions {
+  display: flex;
+  align-items: end;
+  gap: 5px;
+}
+.speaker-fit .fit-row > *,
+.speaker-fit .fit-actions > * {
+  flex: 1;
+  min-width: 0;
+}
+.speaker-fit p {
+  margin: 0;
+  background: var(--bg-secondary);
+  padding: 6px;
+  user-select: text;
+}
+.speaker-fit small {
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+.speaker-fit [role='alert'] {
+  color: var(--error-color, #e87670);
+}
+.speaker-fit button {
+  cursor: pointer;
+  font: inherit;
+  color: var(--text-primary);
+  padding: 5px;
+  border-radius: 4px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+}
+.speaker-fit button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.speaker-fit button:not(:disabled):hover {
+  border-color: var(--accent-color);
+}
+.speaker-fit button.primary {
+  background: var(--accent-color);
+  color: white;
+}
+
+.speaker-fit .motion-track {
+  height: 7px;
+  position: relative;
+  background: var(--bg-secondary);
+  margin: 2px 7px;
+}
+.speaker-fit .motion-track i,
+.speaker-fit .motion-track b {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  min-width: 2px;
+  background: #9299a1;
+}
+.speaker-fit .motion-track i[data-status='contact'] {
+  background: #f56064;
+  z-index: 2;
+}
+.speaker-fit .motion-track i[data-status='gap'] {
+  background: #eba942;
+  z-index: 1;
+}
+.speaker-fit .motion-track b {
+  background: var(--text-primary);
+  top: -3px;
+  bottom: -3px;
+  z-index: 3;
+}
+.speaker-fit .motion-error {
+  color: var(--error-color, #e87670);
+}
+.speaker-fit .cable-section {
+  background: var(--bg-secondary);
+  padding: 6px;
+}
+.speaker-fit .cable-section svg {
+  display: block;
+  width: 100%;
+}
+.speaker-fit button.cable-band {
+  text-align: left;
+  border-left: 3px solid #de9254;
+}

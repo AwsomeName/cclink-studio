@@ -29,7 +29,7 @@ describe('工作模式 entries', () => {
       '写作',
       '文章发布',
       '视频创作',
-      '产品造型',
+      '产品设计',
       '硬件生产',
     ])
     expect(new Set(WORK_MODE_ENTRIES.map((entry) => entry.mode)).size).toBe(5)

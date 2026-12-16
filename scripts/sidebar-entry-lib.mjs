@@ -6,7 +6,7 @@ export async function sidebarEntry(page, name) {
     .getByRole('button', { name, exact: true })
     .and(page.locator(':not(.activity-mode)'))
   if (await direct.isVisible()) return direct
-  const mode = ['写作', '文章发布', '视频创作', '产品造型', '硬件生产', '周期值守'].includes(name)
+  const mode = ['写作', '文章发布', '视频创作', '产品设计', '硬件生产', '周期值守'].includes(name)
   const trigger = bar.locator(mode ? '.activity-mode' : '.activity-more')
   if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click()
   const popup = page.locator('.activity-popup')

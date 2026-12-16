@@ -147,6 +147,7 @@ export function ShortWorkSidebar({
   const hiddenCount = (items?.length ?? 0) - visible.length
 
   const startNew = (): void => openNewWorkTaskForm([], mode, { lockMode: true, label })
+  const createLabel = mode === 'part-edit' ? '使用已有零件目录（高级）' : '新建' + label
 
   const toggle = (path: string): void =>
     setCollapsed((current) => {
@@ -218,8 +219,8 @@ export function ShortWorkSidebar({
           className="sidebar-header-action"
           onClick={startNew}
           disabled={!local}
-          title={`新建${label}`}
-          aria-label={`新建${label}`}
+          title={createLabel}
+          aria-label={createLabel}
         >
           <IconPlus size={14} />
         </button>
@@ -274,11 +275,17 @@ export function ShortWorkSidebar({
         ) : items.length === 0 ? (
           warning ? null : (
             <div className="work-task-empty">
-              <p>这个项目还没有{label}的工作。</p>
-              <button type="button" className="sidebar-primary-button" onClick={startNew}>
-                新建{label}
-              </button>
-              <p className="muted">也可以在文件树里右键一个文件，选「对它发起工作」。</p>
+              {mode === 'part-edit' ? (
+                <p>从下方「打开 STEP」选择要调整的零件，原件保留。</p>
+              ) : (
+                <>
+                  <p>这个项目还没有{label}的工作。</p>
+                  <button type="button" className="sidebar-primary-button" onClick={startNew}>
+                    新建{label}
+                  </button>
+                  <p className="muted">也可以在文件树里右键一个文件，选「对它发起工作」。</p>
+                </>
+              )}
             </div>
           )
         ) : visible.length === 0 ? (

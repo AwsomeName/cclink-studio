@@ -599,7 +599,7 @@ async function main() {
       'navigation grid order',
     )
     for (const [trigger, expected] of [
-      ['.activity-mode', ['写作', '文章发布', '视频创作', '产品造型', '硬件生产', '周期值守']],
+      ['.activity-mode', ['写作', '文章发布', '视频创作', '产品设计', '硬件生产', '周期值守']],
       ['.activity-more', ['终端记录', '网站与账号', '定时调度', '数据源']],
     ]) {
       await bar.locator(trigger).click()

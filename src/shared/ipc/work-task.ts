@@ -1,3 +1,4 @@
+import type { DesignAction, DesignResult } from '../cad/speaker-fit'
 import { defineIpcCall } from './contract'
 import type {
   WorkTaskDocument,
@@ -119,6 +120,7 @@ export interface WorkTaskApiContract {
   getAffair(input: { path: string }): Promise<WorkTaskResult<string | null>>
   bindAffair(input: { path: string; affairId: string }): Promise<WorkTaskResult<null>>
   /** 零件修改短工作：第一次运行前的零件外形（这台电脑上保存），或 null。 */
+  designStep(input: DesignAction): Promise<WorkTaskResult<DesignResult>>
   partBaseline(input: { path: string }): Promise<WorkTaskResult<WorkTaskPartBaselineDto | null>>
   /** The task's current Agent conversation on this device, or null. */
   getSession(input: { path: string }): Promise<WorkTaskResult<string | null>>
@@ -177,6 +179,7 @@ export const workTaskIpc = {
   bindAffair: defineIpcCall<[{ path: string; affairId: string }], WorkTaskResult<null>>(
     'work-task:bind-affair',
   ),
+  designStep: defineIpcCall<[DesignAction], WorkTaskResult<DesignResult>>('work-task:design-step'),
   partBaseline: defineIpcCall<[{ path: string }], WorkTaskResult<WorkTaskPartBaselineDto | null>>(
     'work-task:part-baseline',
   ),

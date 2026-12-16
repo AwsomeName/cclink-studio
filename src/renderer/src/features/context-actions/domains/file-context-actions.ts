@@ -254,6 +254,10 @@ export function createFileContextCommands(): Command[] {
           ? projectRelativePath(target.workspaceKey, target.path)
           : null
         if (!relative) throw new Error('只能对当前项目里的文件发起工作')
+        if (target.fileType === 'file' && /\.ste?p$/i.test(target.path)) {
+          const { startStepDesign } = await import('../../work-task/StepEntry')
+          return startStepDesign(target.path)
+        }
         // A folder with model.step is a part to edit in place.
         const isPart =
           target.fileType === 'directory' &&

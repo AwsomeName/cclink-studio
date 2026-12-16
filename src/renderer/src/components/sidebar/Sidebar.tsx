@@ -1,3 +1,4 @@
+import { StepPicker } from '../../features/work-task/StepEntry'
 import {
   useUIStore,
   useTabStore,
@@ -114,7 +115,7 @@ function getSidebarTitle(
     case 'writing':
       return '写作'
     case 'product-shape':
-      return '产品造型'
+      return '产品设计'
     case 'longterm':
       return '周期值守'
     case 'owner':
@@ -696,7 +697,8 @@ function WorkModeLibrary({
     case 'product-shape':
       return (
         <div className="work-mode-library-empty">
-          <p>从一句描述生成新的产品造型（不建工作）。</p>
+          {workspacePath && <StepPicker key={workspacePath} root={workspacePath} />}
+          <p>从描述新建简单直壁外壳</p>
           <button
             type="button"
             className="sidebar-primary-button"
@@ -709,7 +711,7 @@ function WorkModeLibrary({
               })
             }
           >
-            新建产品造型
+            新建设计 · 简单造型
           </button>
         </div>
       )

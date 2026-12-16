@@ -1,0 +1,979 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>右镜腿 · 喇叭试配原型</title>
+    <style>
+      body {
+        margin: 0;
+        background: light-dark(#e7ebef, #141619);
+        color-scheme: light dark;
+      }
+      main {
+        max-width: 1160px;
+        margin: 4vh auto;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div id="temple-fit-review">
+        <style>
+          #temple-fit-review {
+            color-scheme: light dark;
+            --work: light-dark(#fff, #202225);
+            --tool: light-dark(#f5f7fa, #26292d);
+            --ink: light-dark(#19232e, #f0f2f5);
+            --dim: light-dark(#526071, #aab5c2);
+            --edge: light-dark(#d9dfe6, #3b3f46);
+            --blue: light-dark(#105eb7, #69afff);
+            --ok: light-dark(#07745c, #56d7b2);
+            --risk: light-dark(#c72b38, #ff7676);
+            --warn: light-dark(#985300, #ffbc58);
+            --face: light-dark(#d4eafb, #2c5066);
+            --rim: light-dark(#4f8cbb, #79c3f1);
+            --metal: light-dark(#d2dae4, #545e6b);
+            --board: light-dark(#f7f9fb, #191c20);
+            container-type: inline-size;
+            background: var(--work);
+            color: var(--ink);
+            border: 1px solid var(--edge);
+            font:
+              13px/1.55 -apple-system,
+              BlinkMacSystemFont,
+              'PingFang SC',
+              sans-serif;
+            font-variant-numeric: tabular-nums;
+            overflow-wrap: anywhere;
+          }
+          #temple-fit-review * {
+            box-sizing: border-box;
+            min-width: 0;
+          }
+          #temple-fit-review [hidden] {
+            display: none !important;
+          }
+          #temple-fit-review .row {
+            display: flex;
+            align-items: center;
+            gap: 9px;
+            flex-wrap: wrap;
+          }
+          #temple-fit-review .bar {
+            background: var(--tool);
+            padding: 12px 16px;
+            border-bottom: 1px solid var(--edge);
+          }
+          #temple-fit-review .bar svg {
+            width: 18px;
+            stroke: var(--blue);
+            fill: none;
+            stroke-width: 1.6;
+          }
+          #temple-fit-review small,
+          #temple-fit-review .dim {
+            font-size: 12px;
+            color: var(--dim);
+          }
+          #temple-fit-review .tabrow {
+            display: flex;
+            gap: 20px;
+            padding: 0 15px;
+            border-bottom: 1px solid var(--edge);
+          }
+          #temple-fit-review button {
+            font: inherit;
+            background: var(--work);
+            color: var(--ink);
+            border-radius: 5px;
+            padding: 6px 10px;
+            border: 1px solid var(--edge);
+            cursor: pointer;
+          }
+          #temple-fit-review button:hover {
+            border-color: var(--blue);
+          }
+          #temple-fit-review .tabrow button {
+            border: 0;
+            border-bottom: 2px solid transparent;
+            border-radius: 0;
+            padding: 10px 0;
+            color: var(--dim);
+          }
+          #temple-fit-review .tabrow button[aria-pressed='true'] {
+            color: var(--blue);
+            border-color: var(--blue);
+            font-weight: 600;
+          }
+          #temple-fit-review button.primary {
+            background: #1469c6;
+            border-color: #1469c6;
+            color: white;
+          }
+          #temple-fit-review .desk {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) 261px;
+          }
+          #temple-fit-review aside {
+            border-left: 1px solid var(--edge);
+            background: var(--tool);
+            padding: 17px 15px;
+            display: flex;
+            flex-direction: column;
+            gap: 13px;
+          }
+          #temple-fit-review .view {
+            background-color: var(--board);
+            background-image: radial-gradient(var(--edge) 0.8px, transparent 0.8px);
+            background-size: 17px 17px;
+          }
+          #temple-fit-review .caption {
+            justify-content: space-between;
+            padding: 12px 15px 0;
+          }
+          #temple-fit-review canvas {
+            display: block;
+            width: 100%;
+            height: clamp(232px, 32cqw, 340px);
+            touch-action: none;
+          }
+          #temple-fit-review canvas[data-mode='wire'] {
+            cursor: ns-resize;
+          }
+          #temple-fit-review .readings {
+            padding: 12px 16px;
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+            border-block: 1px solid var(--edge);
+          }
+          #temple-fit-review .reading {
+            flex: 1 1 96px;
+            display: grid;
+            gap: 2px;
+          }
+          #temple-fit-review .reading strong {
+            font-size: 17px;
+            font-weight: 550;
+          }
+          #temple-fit-review .inputs {
+            padding: 14px 16px;
+            display: grid;
+            gap: 14px;
+            grid-template-columns: repeat(auto-fit, minmax(143px, 1fr));
+          }
+          #temple-fit-review label {
+            display: block;
+          }
+          #temple-fit-review output {
+            color: var(--blue);
+            float: right;
+          }
+          #temple-fit-review input[type='range'] {
+            width: 100%;
+            margin: 10px 0 0;
+            display: block;
+            accent-color: var(--blue);
+          }
+          #temple-fit-review .wide {
+            grid-column: 1/-1;
+          }
+          #temple-fit-review .risk {
+            color: var(--risk);
+          }
+          #temple-fit-review .safe {
+            color: var(--ok);
+          }
+          #temple-fit-review .warn {
+            color: var(--warn);
+          }
+          #temple-fit-review .report {
+            display: grid;
+            gap: 7px;
+          }
+          #temple-fit-review .report b {
+            font-size: 15px;
+          }
+          #temple-fit-review .divider {
+            border-top: 1px solid var(--edge);
+            padding-top: 12px;
+          }
+          #temple-fit-review .checks {
+            display: grid;
+            gap: 7px;
+          }
+          #temple-fit-review .checks button {
+            display: flex;
+            justify-content: space-between;
+            gap: 6px;
+            align-items: center;
+            text-align: left;
+          }
+          #temple-fit-review .checks button span {
+            font-size: 12px;
+          }
+          #temple-fit-review .track {
+            height: 8px;
+            background: var(--edge);
+            border-radius: 2px;
+            margin-top: 9px;
+            position: relative;
+          }
+          #temple-fit-review .track i {
+            position: absolute;
+            top: -3px;
+            bottom: -3px;
+            background: var(--ink);
+            width: 2px;
+          }
+          #temple-fit-review .steps {
+            display: flex;
+            justify-content: space-between;
+            margin: 3px 0 6px;
+          }
+          #temple-fit-review .foot {
+            padding: 8px 15px;
+            border-top: 1px solid var(--edge);
+            justify-content: space-between;
+          }
+          @container (max-width:740px) {
+            #temple-fit-review .desk {
+              grid-template-columns: 1fr;
+            }
+            #temple-fit-review aside {
+              border: 0;
+              border-top: 1px solid var(--edge);
+            }
+            #temple-fit-review .checks {
+              grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+            }
+          }
+          @media (pointer: coarse) {
+            #temple-fit-review button {
+              min-height: 44px;
+            }
+            #temple-fit-review input {
+              min-height: 26px;
+            }
+          }
+        </style>
+        <div class="bar row">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 2 22 7.5v10L12 23 2 17.5v-10ZM2 7.5l10 6 10-6M12 13.5V23M7 5l10 5.5" />
+          </svg>
+          产品设计 <span class="dim">/</span> <b>右镜腿.step</b> <span class="dim">/ 喇叭安装</span>
+          <small>交互原型 · 示例尺寸</small>
+        </div>
+        <div class="tabrow">
+          <button data-go="wire" aria-pressed="true">弯曲走线</button>
+          <button data-go="fold" aria-pressed="false">镜腿开合</button>
+        </div>
+        <div class="desk">
+          <div>
+            <div class="view">
+              <div class="caption row"><b id="tf-caption"></b><small id="tf-tip"></small></div>
+              <canvas id="tf-canvas" role="img" aria-label="镜腿内腔和喇叭走线示意"></canvas>
+            </div>
+            <div id="tf-stats" class="readings"></div>
+            <div class="inputs" id="tf-wire">
+              <label
+                >绕行偏移 <output id="tf-do"></output
+                ><input
+                  aria-label="绕行偏移"
+                  id="tf-d"
+                  type="range"
+                  min="-5.6"
+                  max="5.6"
+                  step=".1"
+                  value="0"
+              /></label>
+              <label
+                >弯段跨度 <output id="tf-lo"></output
+                ><input
+                  aria-label="弯段跨度"
+                  id="tf-l"
+                  type="range"
+                  min="12"
+                  max="28"
+                  step="1"
+                  value="16"
+              /></label>
+              <label
+                >要求最小半径 <output id="tf-ro"></output
+                ><input
+                  aria-label="要求最小半径"
+                  id="tf-r"
+                  type="range"
+                  min="2"
+                  max="9"
+                  step=".5"
+                  value="4"
+              /></label>
+            </div>
+            <div class="inputs" id="tf-fold" hidden>
+              <div class="wide">
+                <label
+                  >当前折叠角 <output id="tf-ao"></output
+                  ><input
+                    aria-label="当前折叠角"
+                    id="tf-a"
+                    type="range"
+                    min="0"
+                    max="92"
+                    step=".1"
+                    value="0"
+                /></label>
+                <div class="track" id="tf-band"><i id="tf-needle"></i></div>
+                <div class="steps dim">
+                  <span>展开 0°</span><span id="tf-interval"></span><span>收拢 92°</span>
+                </div>
+                <div class="row">
+                  <button id="tf-play">播放开合</button><button id="tf-first">定位首碰</button
+                  ><button id="tf-worst">最小间距</button>
+                </div>
+              </div>
+              <label
+                >线夹距轴 <output id="tf-po"></output
+                ><input
+                  aria-label="线夹距轴"
+                  id="tf-p"
+                  type="range"
+                  min="7"
+                  max="10"
+                  step=".1"
+                  value="8.5"
+              /></label>
+              <label
+                >要求净距 <output id="tf-co"></output
+                ><input
+                  aria-label="要求净距"
+                  id="tf-c"
+                  type="range"
+                  min="0"
+                  max="1"
+                  step=".1"
+                  value=".3"
+              /></label>
+            </div>
+          </div>
+          <aside>
+            <div class="row"><b>AI 试配建议</b><small>模拟</small></div>
+            <div class="report" aria-live="polite">
+              <b id="tf-title"></b>
+              <div id="tf-detail"></div>
+            </div>
+            <button class="primary" id="tf-suggest"></button>
+            <button id="tf-undo" hidden>撤回上次调整</button>
+            <div class="divider checks">
+              <small>本轮检查</small>
+              <button data-go="wire">线槽与螺丝柱<span id="tf-wstate"></span></button>
+              <button data-go="fold">线夹与镜框凸台<span id="tf-fstate"></span></button>
+            </div>
+            <div id="tf-scope" class="dim"></div>
+          </aside>
+        </div>
+        <div class="row foot dim">
+          <span id="tf-result"></span><span>平面示意 · 不写入 STEP</span>
+        </div>
+        <script>
+          ;(() => {
+            const root = document.getElementById('temple-fit-review')
+            const el = (k) => root.querySelector('#tf-' + k)
+            const view = el('canvas'),
+              ctx = view.getContext('2d')
+            const keys = ['d', 'l', 'r', 'a', 'p', 'c']
+            const read = () => Object.fromEntries(keys.map((k) => [k, +el(k).value]))
+            const write = (o) => {
+              for (const k of keys) if (Number.isFinite(o?.[k])) el(k).value = o[k]
+            }
+            const pi = Math.PI,
+              rad = pi / 180,
+              hyp = Math.hypot
+            const fmt = (n) => Number(n.toFixed(2)).toString()
+            const mm = (n) => fmt(n) + ' mm'
+            let mode = 'wire',
+              undo = null,
+              tick = 0,
+              drag = false,
+              scale = 1,
+              origin = 0,
+              opening = false
+            function save() {
+              const modelContent = { mode, ...read() }
+              window.openai
+                ?.setWidgetState?.({ modelContent, privateContent: null })
+                ?.catch(() => {})
+            }
+            function restore(s) {
+              const q = s?.modelContent
+              if (q) {
+                stop()
+                mode = q.mode === 'fold' ? 'fold' : 'wire'
+                write(q)
+                undo = null
+              }
+              render()
+            }
+
+            function data() {
+              const { d, l, r, a, p, c } = read()
+              const y = (x) =>
+                Math.abs(x - 28) > l / 2 ? 0 : (d * (1 + Math.cos((2 * pi * (x - 28)) / l))) / 2
+              const radius = d === 0 ? Infinity : (l * l) / (2 * pi * pi * Math.abs(d))
+              let length = 0,
+                near = Infinity,
+                hit = 28,
+                prev = 0
+              for (let j = 0; j <= 560; j++) {
+                const x = 14 + j / 20,
+                  v = y(x),
+                  distance = hyp(x - 28, v) - 2.8
+                if (distance < near) {
+                  near = distance
+                  hit = x
+                }
+                if (j) length += hyp(0.05, v - prev)
+                prev = v
+              }
+              const edge = 5.7 - Math.abs(d)
+              const faults = []
+              if (near < 0.4 - 1e-7) faults.push(near < 0 ? '线槽切入螺丝柱' : '柱边留量不足')
+              if (radius < r) faults.push('弯曲半径不足')
+              if (edge < 0.4 - 1e-7) faults.push('槽边离内壁太近')
+              const gap = (t) =>
+                hyp(
+                  p * Math.cos(t * rad) - 7 * Math.cos(48 * rad),
+                  p * Math.sin(t * rad) - 7 * Math.sin(48 * rad),
+                ) - 2.1
+              const span = (threshold) => {
+                const z = (p * p + 49 - (2.1 + threshold) ** 2) / (14 * p)
+                if (z > 1 + 1e-10) return null
+                const q = Math.acos(Math.min(1, z)) / rad
+                return [Math.max(0, 48 - q), Math.min(92, 48 + q)]
+              }
+              const collision = span(0),
+                worst = gap(48),
+                warning = worst < c - 1e-8 || collision ? span(c) : null
+              const ok = worst >= c - 1e-8 && worst > 1e-8
+              return {
+                d,
+                l,
+                r,
+                p,
+                a,
+                c,
+                y,
+                near,
+                hit,
+                edge,
+                radius,
+                length,
+                faults,
+                gap: gap(a),
+                collision,
+                warning,
+                worst,
+                ok,
+              }
+            }
+            function draw(s) {
+              const w = view.clientWidth,
+                h = view.clientHeight
+              if (!w || !h) return
+              const z = Math.min(devicePixelRatio || 1, 2)
+              if (view.width !== Math.round(w * z) || view.height !== Math.round(h * z)) {
+                view.width = Math.round(w * z)
+                view.height = Math.round(h * z)
+              }
+              const g = ctx
+              g.setTransform(z, 0, 0, z, 0, 0)
+              g.clearRect(0, 0, w, h)
+              const theme = {}
+              for (const k of [
+                'ink',
+                'dim',
+                'edge',
+                'blue',
+                'ok',
+                'risk',
+                'warn',
+                'face',
+                'rim',
+                'metal',
+                'board',
+                'work',
+              ]) {
+                const probe = el('caption')
+                probe.style.color = 'var(--' + k + ')'
+                theme[k] = getComputedStyle(probe).color
+              }
+              el('caption').style.removeProperty('color')
+              const { ink, dim, blue, ok, risk, warn, face, rim, metal, board, work } = theme
+              const line = (points, col, width = 1, dash = []) => {
+                g.beginPath()
+                points.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)))
+                g.strokeStyle = col
+                g.lineWidth = width
+                g.lineJoin = 'round'
+                g.lineCap = 'round'
+                g.setLineDash(dash)
+                g.stroke()
+                g.setLineDash([])
+              }
+              const circle = (x, y, r, fill, stroke, width = 1) => {
+                g.beginPath()
+                g.arc(x, y, r, 0, 2 * pi)
+                if (fill) {
+                  g.fillStyle = fill
+                  g.fill()
+                }
+                if (stroke) {
+                  g.lineWidth = width
+                  g.strokeStyle = stroke
+                  g.stroke()
+                }
+              }
+              const box = (x, y, b, t, rr, fill, stroke) => {
+                g.beginPath()
+                g.roundRect(x, y, b, t, rr)
+                g.fillStyle = fill
+                g.fill()
+                if (stroke) {
+                  g.lineWidth = 1
+                  g.strokeStyle = stroke
+                  g.stroke()
+                }
+              }
+              const text = (str, x, y, col = ink, align = 'center', size = 12) => {
+                g.font = '500 ' + size + 'px -apple-system,BlinkMacSystemFont,sans-serif'
+                g.textAlign = align
+                g.textBaseline = 'middle'
+                g.fillStyle = col
+                g.fillText(str, x, y)
+              }
+
+              if (mode === 'wire') {
+                const u = Math.min((w - 25) / 53, (h - 92) / 15),
+                  X = (x) => w / 2 + (x - 27) * u,
+                  Y = (y) => h / 2 - y * u
+                scale = u
+                origin = h / 2
+                box(X(1), Y(7.3), 52 * u, 14.6 * u, 4.6 * u, face, rim)
+                box(X(1.8), Y(6.5), 50.4 * u, 13 * u, 3.8 * u, board, rim)
+                for (const yy of [6.5, -6.5])
+                  line(
+                    [
+                      [X(6), Y(yy)],
+                      [X(48), Y(yy)],
+                    ],
+                    rim,
+                    1,
+                  )
+                box(X(4), Y(4.5), 10 * u, 9 * u, 1.1 * u, face, rim)
+                for (let i = 0; i < 5; i++) box(X(5), Y(3.3 - i * 1.5), 1.1 * u, 0.65 * u, 1, ok)
+                for (let j = 0; j < 2; j++) box(X(7.7), Y(3.5 - j * 3.8), 3.9 * u, 3 * u, 2, metal)
+                box(X(12.3), Y(1.5), 1.7 * u, 3 * u, 2, warn)
+                circle(X(46), Y(0), 4.55 * u, face, rim)
+                circle(X(46), Y(0), 4 * u, work, ok, 2)
+                circle(X(46), Y(0), 3.2 * u, face, ok)
+                circle(X(46), Y(0), 1.55 * u, ok)
+                circle(X(28), Y(0), 2.4 * u, null, s.near < 0.4 ? risk : dim, 1)
+                circle(X(28), Y(0), 2 * u, metal, dim)
+                circle(X(28), Y(0), 1 * u, board, dim)
+                const points = Array.from({ length: 141 }, (_, j) => [
+                  X(14 + j / 5),
+                  Y(s.y(14 + j / 5)),
+                ])
+                const col = s.faults.length ? risk : ok
+                line(points, metal, 1.6 * u)
+                line(points, warn, 1.1 * u)
+                if (s.near < 0.4 - 1e-7)
+                  line(
+                    points.filter((v, i) => hyp(14 + i / 5 - 28, s.y(14 + i / 5)) < 3.2),
+                    risk,
+                    1.12 * u,
+                  )
+                if (s.radius < s.r) line(points.slice(65, 76), risk, 0.9 * u)
+                for (const j of [-1, 1]) circle(X(28 + (j * s.l) / 2), Y(0), 3.5, work, dim)
+                circle(X(28), Y(s.d), 8, work, col, 2)
+                circle(X(28), Y(s.d), 3, col)
+                const high = s.d >= 0 ? -1 : 1
+                const labY = h / 2 + high * (7.3 * u + 24),
+                  opY = h - labY
+                line(
+                  [
+                    [X(28), Y(s.d) + high * 10],
+                    [X(28), labY - high * 12],
+                  ],
+                  col,
+                  1,
+                  [3, 3],
+                )
+                text(
+                  s.d === 0
+                    ? '拖动绕行点'
+                    : (s.radius < s.r ? '弯曲过急' : '绕行点') + '  ' + mm(s.d),
+                  X(28),
+                  labY,
+                  col,
+                )
+                for (const [x, name] of [
+                  [9, '接线端'],
+                  [28, '螺丝柱'],
+                  [46, '喇叭'],
+                ]) {
+                  line(
+                    [
+                      [X(x), Y(high * (x === 28 ? 2 : 4.6))],
+                      [X(x), opY + high * 12],
+                    ],
+                    dim,
+                    1,
+                  )
+                  text(name, X(x), opY, dim)
+                }
+              } else {
+                const u = Math.min((w - 44) / 24, (h - 33) / 19),
+                  ox = w * 0.39,
+                  oy = 4.1 * u + 7
+                const pt = (angle, r) => [
+                  ox + r * u * Math.cos(angle * rad),
+                  oy + r * u * Math.sin(angle * rad),
+                ]
+                const arc = (r, from, to) =>
+                  Array.from({ length: 81 }, (_, j) => pt(from + ((to - from) * j) / 80, r))
+                const body = (angle, bg, border, alpha = 1) => {
+                  g.save()
+                  g.globalAlpha = alpha
+                  g.translate(ox, oy)
+                  g.rotate(angle * rad)
+                  box(-1.5 * u, -1.7 * u, 15 * u, 3.4 * u, 1.7 * u, bg, border)
+                  line(
+                    [
+                      [2 * u, 0],
+                      [12 * u, 0],
+                    ],
+                    border,
+                    1,
+                    [3, 4],
+                  )
+                  g.restore()
+                }
+                body(0, board, dim, 0.36)
+                body(92, board, dim, 0.36)
+                box(ox - 4.4 * u, oy - 1.55 * u, 4.4 * u, 15 * u, 1.45 * u, metal, dim)
+                const fixed = pt(48, 7),
+                  moving = pt(s.a, s.p)
+                line([[ox - 2 * u, oy + 5.2 * u], fixed], metal, 2.4 * u)
+                line(arc(s.p, 0, 92), dim, 1, [3, 4])
+                if (s.warning && !s.ok) line(arc(s.p, ...s.warning), warn, 6)
+                if (s.collision) line(arc(s.p, ...s.collision), risk, 4)
+                body(s.a, face, rim, 0.86)
+                circle(ox, oy, 1.1 * u, work, rim, 2)
+                circle(ox, oy, 0.5 * u, metal, dim)
+                line(
+                  [
+                    [ox - 1.6 * u, oy],
+                    [ox + 1.6 * u, oy],
+                  ],
+                  dim,
+                )
+                line(
+                  [
+                    [ox, oy - 1.6 * u],
+                    [ox, oy + 1.6 * u],
+                  ],
+                  dim,
+                )
+                circle(...fixed, 1.2 * u, metal, ink, 1.5)
+                circle(...moving, 0.9 * u, s.gap < 0 ? risk : s.gap < s.c ? warn : ok, work, 1.5)
+                if (s.gap < 0) circle(...moving, 1.35 * u, null, risk, 1.5)
+                line([fixed, [ox - 1.4 * u, fixed[1]], [ox - 2.5 * u, fixed[1] + 2 * u]], dim, 1)
+                text('固定凸台', ox - 3.3 * u, fixed[1] + 3.1 * u, ink)
+                text('铰链轴', ox, oy - 2.9 * u, dim)
+                const labelX = w - 13,
+                  labelY = Math.min(h - 23, moving[1] + (s.a < 36 ? 3.2 : -2.6) * u)
+                line(
+                  [moving, [moving[0] + 1.6 * u, labelY], [labelX - 55, labelY]],
+                  s.gap < 0 ? risk : ok,
+                )
+                text('随动线夹', labelX, labelY, s.gap < 0 ? risk : ink, 'right')
+                text(fmt(s.a) + '°', 14, 20, blue, 'left', 19)
+                text('俯视', 14, 44, dim, 'left')
+              }
+            }
+            function render() {
+              const s = data(),
+                wire = mode === 'wire',
+                pass = !s.faults.length
+              const fmtRange = (v) => fmt(v[0]) + '°–' + fmt(v[1]) + '°'
+              const set = (id, str, cls = '') => {
+                el(id).textContent = str
+                el(id).className = cls
+              }
+              const tags = (id, good, bad) =>
+                set(id, good ? '✓ 示例通过' : bad, good ? 'safe' : 'risk')
+              for (const btn of root.querySelectorAll('.tabrow button'))
+                btn.setAttribute('aria-pressed', String(btn.dataset.go === mode))
+              el('wire').hidden = !wire
+              el('fold').hidden = wire
+              view.dataset.mode = mode
+              view.setAttribute(
+                'aria-label',
+                wire
+                  ? '内腔俯视，黄色线束从喇叭接到电路板'
+                  : '铰链俯视，线夹随右镜腿转动，灰色凸台固定',
+              )
+              set('caption', wire ? '镜腿内腔 · 走线路径' : '右铰链 · 局部放大')
+              set('tip', wire ? '拖动圆点绕柱 · 槽宽 1.6 mm' : '灰色固定 · 蓝色随动')
+              tags('wstate', pass, s.faults[0])
+              tags('fstate', s.ok, s.collision ? '中途碰撞' : '净距不足')
+              set(
+                'result',
+                pass && s.ok
+                  ? '已通过两项示例检查'
+                  : '仍有 ' + (Number(!pass) + Number(!s.ok)) + ' 项需要调整',
+                pass && s.ok ? 'safe' : 'risk',
+              )
+              const stats = wire
+                ? [
+                    ['最小弯曲半径', s.d ? mm(s.radius) : '直线', s.radius < s.r],
+                    ['槽边到柱', mm(s.near), s.near < 0.4 - 1e-7],
+                    ['槽边到内壁', mm(s.edge), s.edge < 0.4 - 1e-7],
+                    ['路径长度', mm(s.length), false],
+                  ]
+                : [
+                    ['当前净距', mm(s.gap), s.gap < s.c],
+                    ['全程最小净距', mm(s.worst), !s.ok],
+                    ['最小净距角度', '48°', false],
+                  ]
+              el('stats').replaceChildren(
+                ...stats.map(([name, value, bad]) => {
+                  const cell = document.createElement('div'),
+                    label = document.createElement('small'),
+                    num = document.createElement('strong')
+                  cell.className = 'reading'
+                  label.textContent = name
+                  num.textContent = value
+                  num.className = bad ? 'risk' : ''
+                  cell.append(label, num)
+                  return cell
+                }),
+              )
+              for (const key of keys)
+                el(key + 'o').textContent = key === 'a' ? fmt(s.a) + '°' : mm(s[key])
+              if (wire) {
+                set(
+                  'title',
+                  pass ? '螺丝柱和弯曲半径均满足要求' : s.faults.join(' · '),
+                  pass ? 'safe' : 'risk',
+                )
+                set(
+                  'detail',
+                  pass
+                    ? '两端保持原位。槽边到柱和内壁均留足 0.4 mm。再检查镜腿折叠时线夹会不会撞到镜框。'
+                    : s.near < 0.4
+                      ? '保持接线端和喇叭不动，绕开中间的螺丝柱。槽边到柱和内壁都要保留 0.4 mm。'
+                      : s.edge < 0.4
+                        ? '减小绕行偏移，避免挤占内壁。'
+                        : '延长弯段，保持两端和绕行方向。最小弯曲半径需达到 ' + mm(s.r) + '。',
+                )
+                set(
+                  'suggest',
+                  pass ? '查看镜腿开合' : s.near < 0.4 ? '预览绕柱方案' : '预览平缓走线',
+                  'primary',
+                )
+                set('scope', '示例线束两端均在镜腿内。未计算跨铰链软线的拉伸和夹线。', 'dim')
+              } else {
+                set(
+                  'title',
+                  s.ok
+                    ? '全程达到设定净距'
+                    : s.collision
+                      ? '两端无碰撞，中途碰撞'
+                      : '没有重叠，最小净距不足',
+                  s.ok ? 'safe' : 'risk',
+                )
+                set(
+                  'detail',
+                  s.ok
+                    ? '线夹与凸台最接近时仍有 ' + mm(s.worst) + '。可拖动角度查看任意姿态。'
+                    : (s.collision
+                        ? '线夹在 ' + fmtRange(s.collision) + ' 接触或撞到镜框凸台。'
+                        : '要求至少 ' + mm(s.c) + '。') +
+                        '建议沿镜腿将线夹移至距轴 10 mm 的备选安装位。',
+                )
+                set(
+                  'suggest',
+                  s.ok ? '返回弯曲走线' : s.p === 10 ? '查看最小间距' : '预览线夹移位',
+                  'primary',
+                )
+                set(
+                  'scope',
+                  '示例只检查凸台与线夹。负值表示重叠，黄色区间为净距不足，红色区间为接触或干涉。',
+                  'dim',
+                )
+                if (!s.ok && s.p === 10)
+                  set(
+                    'detail',
+                    '线夹已在最远示例安装位，仍达不到 ' +
+                      mm(s.c) +
+                      '。需要更改安装结构或另选线夹。',
+                  )
+                const pc = (x) => (100 * x) / 92 + '%'
+                const segments = ['var(--edge) 0%']
+                for (const [range, col] of [
+                  [s.warning, 'var(--warn)'],
+                  [s.collision, 'var(--risk)'],
+                ]) {
+                  if (range)
+                    segments.push(
+                      (segments.length === 1 ? 'var(--edge)' : 'var(--warn)') + ' ' + pc(range[0]),
+                      col + ' ' + pc(range[0]),
+                    )
+                }
+                if (s.collision)
+                  segments.push(
+                    'var(--risk) ' + pc(s.collision[1]),
+                    'var(--warn) ' + pc(s.collision[1]),
+                  )
+                if (s.warning)
+                  segments.push(
+                    'var(--warn) ' + pc(s.warning[1]),
+                    'var(--edge) ' + pc(s.warning[1]),
+                  )
+                segments.push('var(--edge) 100%')
+                el('band').style.background = 'linear-gradient(to right,' + segments.join(',') + ')'
+                el('needle').style.left = pc(s.a)
+                set(
+                  'interval',
+                  s.collision
+                    ? fmtRange(s.collision)
+                    : s.warning
+                      ? fmtRange(s.warning)
+                      : '全程留有间隙',
+                  s.collision ? 'risk' : s.warning ? 'warn' : 'safe',
+                )
+                el('first').hidden = !s.collision
+              }
+              el('undo').hidden = !undo
+              draw(s)
+            }
+            function stop() {
+              cancelAnimationFrame(tick)
+              tick = 0
+              el('play').textContent = '播放开合'
+            }
+            function change(next) {
+              stop()
+              mode = next
+              render()
+              save()
+            }
+            function angle(a) {
+              stop()
+              el('a').value = a
+              render()
+              save()
+            }
+            for (const button of root.querySelectorAll('[data-go]'))
+              button.onclick = () => change(button.dataset.go)
+            for (const k of keys) {
+              el(k).oninput = () => {
+                stop()
+                if (k !== 'a') undo = null
+                else opening = false
+                render()
+              }
+              el(k).onchange = save
+            }
+            el('suggest').onclick = () => {
+              const s = data()
+              if (mode === 'wire' && !s.faults.length) return change('fold')
+              if (mode === 'fold' && s.ok) return change('wire')
+              stop()
+              if (mode === 'fold' && s.p === 10) return angle(48)
+              undo = { mode, values: read() }
+              if (mode === 'wire')
+                write({
+                  d: s.d < 0 ? -3.8 : 3.8,
+                  l: Math.max(s.l, 24, Math.ceil(Math.sqrt(2 * pi * pi * 3.8 * s.r))),
+                })
+              else write({ p: 10, a: 48 })
+              render()
+              save()
+            }
+            el('undo').onclick = () => {
+              if (undo) {
+                const old = undo
+                undo = null
+                write(old.values)
+                change(old.mode)
+              }
+            }
+            el('first').onclick = () => angle(Math.ceil(data().collision[0] * 10) / 10)
+            el('worst').onclick = () => angle(48)
+            el('play').onclick = () => {
+              if (tick) {
+                stop()
+                save()
+                return
+              }
+              const initial = Math.acos(1 - (2 * Number(el('a').value)) / 92) / (2 * pi)
+              const phase = opening && initial > 0 ? 1 - initial : initial
+              const start = performance.now() - phase * 6000
+              el('play').textContent = '暂停'
+              const step = (now) => {
+                const t = Math.max(0, Math.min(1, (now - start) / 6000))
+                opening = t > 0.5 && t < 1
+                el('a').value = (92 * (1 - Math.cos(2 * pi * t))) / 2
+                render()
+                if (t < 1) tick = requestAnimationFrame(step)
+                else {
+                  stop()
+                  save()
+                }
+              }
+              tick = requestAnimationFrame(step)
+            }
+            function hypotDistance(e, box) {
+              return hyp(
+                e.clientX - box.left - box.width / 2 - scale,
+                e.clientY - box.top - origin + Number(el('d').value) * scale,
+              )
+            }
+            function move(e) {
+              if (!drag) return
+              el('d').value = (origin - e.clientY + view.getBoundingClientRect().top) / scale
+              undo = null
+              render()
+            }
+            view.onpointerdown = (e) => {
+              if (mode === 'wire') {
+                const box = view.getBoundingClientRect()
+                if (hypotDistance(e, box) > 22) return
+                view.setPointerCapture(e.pointerId)
+                drag = true
+                move(e)
+              }
+            }
+            view.onpointermove = move
+            view.onlostpointercapture = () => {
+              drag = false
+              save()
+            }
+            window.addEventListener('openai:set_globals', (e) => {
+              if (e.detail?.globals?.widgetState) restore(e.detail.globals.widgetState)
+            })
+            restore(window.openai?.widgetState)
+            new ResizeObserver(() => draw(data())).observe(view)
+            matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () =>
+              draw(data()),
+            )
+          })()
+        </script>
+      </div>
+    </main>
+  </body>
+</html>

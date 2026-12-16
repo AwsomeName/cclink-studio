@@ -1,0 +1,74 @@
+.cable-bench {
+  border-block: 1px solid var(--border-color);
+  padding-block: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.cable-bench summary {
+  cursor: pointer;
+}
+.cable-bench > summary {
+  font-weight: 600;
+}
+.cable-bench > div,
+.speaker-fit .cable-bench fieldset.bench-form {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+  padding: 0;
+}
+.cable-bench > div {
+  margin-top: 8px;
+}
+.cable-bench svg {
+  width: 100%;
+  background: var(--bg-secondary);
+  border-radius: 4px;
+  fill: currentColor;
+  font-size: 11px;
+}
+.cable-bench svg circle {
+  cursor: pointer;
+}
+.speaker-fit .cable-bench button[aria-pressed] {
+  font-size: 11px;
+  padding-inline: 0;
+}
+.speaker-fit .cable-bench button[aria-pressed='true'] {
+  border-color: var(--accent-color);
+  font-weight: 600;
+}
+.cable-bench textarea {
+  box-sizing: border-box;
+  width: 100%;
+  resize: vertical;
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  font: 12px/1.5 monospace;
+  padding: 5px;
+}
+.bench-list {
+  max-height: 200px;
+  overflow: auto;
+}
+.bench-list button {
+  width: 100%;
+}
+.bench-bar {
+  position: relative;
+  background: var(--bg-secondary);
+  height: 4px;
+  margin: 4px 0 8px;
+}
+.bench-bar i {
+  display: block;
+  height: 100%;
+}
+.bench-bar b {
+  position: absolute;
+  top: -2px;
+  height: 8px;
+  border-left: 1px solid currentColor;
+}

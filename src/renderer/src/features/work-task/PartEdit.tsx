@@ -1,4 +1,8 @@
+import { cablePath } from '@shared/cad/hinge-cable'
+import { hingeAxis } from '@shared/cad/hinge'
 import { gitStep } from './git-step'
+import { useSpeakerFit, emptyFixture, type Fixture } from './SpeakerFitPanel'
+import { makeSpeaker, cutPlane, wireSection } from './speaker-scene'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
@@ -138,18 +142,37 @@ export function PartEditTop({
   state,
   taskPath,
   title,
+  hash,
+  records,
+  status,
+  partDir,
 }: {
   state: PartEditState
   taskPath: string
   title: string
+  hash: string
+  records: { text: string }[]
+  status: WorkTaskStatus
+  partDir: string
 }): React.ReactElement {
   const [view, setView] = useState<View>('overlay')
   const [picked, setPicked] = useState<Vec | null>(null)
   const toast = useToastStore((s) => s.show)
+  const [fitOpen, setFitOpen] = useState(false)
+  const speaker = useSpeakerFit({
+    taskPath,
+    title,
+    hash,
+    records,
+    picked,
+    partPath: partDir,
+    disabled: status === 'running' || status === 'dropped',
+  })
+  const fixture = fitOpen ? speaker.fixture : emptyFixture
   const before = state.before
   const after = state.after
   const generated = partGenerated(state)
-  const effectiveView: View = !generated ? 'after' : view
+  const effectiveView: View = fitOpen || !generated ? 'after' : view
   const beforeSize = size(before?.revision)
   const afterSize = size(after?.revision)
 
@@ -174,8 +197,16 @@ export function PartEditTop({
   return (
     <div className="part-edit-top">
       <div className="part-edit-bar" role="toolbar" aria-label="零件视图">
-        <strong>{after?.revision ? cadScriptVersionLabel(after.revision) : state.partPath}</strong>
-        {generated && (
+        {after?.revision && <strong>{cadScriptVersionLabel(after.revision)}</strong>}
+        <button
+          type="button"
+          aria-pressed={fitOpen}
+          className={fitOpen ? 'primary' : ''}
+          onClick={() => setFitOpen(!fitOpen)}
+        >
+          {fitOpen ? '收起试配' : '测量 · 喇叭安装'}
+        </button>
+        {generated && !fitOpen && (
           <span className="part-edit-views" role="radiogroup" aria-label="显示">
             {(
               [
@@ -213,52 +244,79 @@ export function PartEditTop({
           )}
         </span>
       </div>
-      <div className="part-edit-canvas">
-        {state.error ? (
-          <p className="work-task-empty">读取零件失败：{state.error}</p>
-        ) : !after?.stl && !before?.stl ? (
-          <p className="work-task-empty">
-            这个零件目录还没有 model.stl 预览；Agent 第一次生成后这里显示 3D 外形。
-          </p>
-        ) : (
-          <PartViewer
-            current={effectiveView === 'before' ? null : (after?.stl ?? null)}
-            ghost={
-              effectiveView === 'after' ? null : effectiveView === 'before' ? null : before?.stl
-            }
-            solidBefore={effectiveView === 'before' ? (before?.stl ?? null) : null}
-            picked={picked}
-            onPick={setPicked}
-          />
-        )}
-        {generated && beforeSize && afterSize && (
-          <div className="part-edit-badges" aria-label="尺寸变化">
-            {(['x', 'y', 'z'] as const).map((axis) => {
-              const delta = afterSize[axis] - beforeSize[axis]
-              return (
-                <span key={axis} className={Math.abs(delta) >= 0.01 ? 'changed' : ''}>
-                  {axis.toUpperCase()} {mm(afterSize[axis])}
-                  {Math.abs(delta) >= 0.01 && <b> {signed(delta)}</b>}
-                </span>
-              )
-            })}
-            <span>
-              体积{' '}
-              {signed(
-                (after!.revision!.measurements.volumeMm3 -
-                  before!.revision!.measurements.volumeMm3) /
-                  1000,
-              )}{' '}
-              cm³
-            </span>
-          </div>
-        )}
-        {generated && effectiveView === 'overlay' && (
-          <div className="part-edit-legend">
-            <span className="after">改后</span>
-            <span className="before">改前</span>
-          </div>
-        )}
+      <div className="part-edit-stage">
+        <div className="part-edit-canvas">
+          {state.error ? (
+            <p className="work-task-empty">读取零件失败：{state.error}</p>
+          ) : !after?.stl && !before?.stl ? (
+            <p className="work-task-empty">
+              这个零件目录还没有 model.stl 预览；Agent 第一次生成后这里显示 3D 外形。
+            </p>
+          ) : (
+            <PartViewer
+              fixture={fixture}
+              current={
+                fixture.candidate ?? (effectiveView === 'before' ? null : (after?.stl ?? null))
+              }
+              ghost={
+                fixture.candidate && fixture.overlay
+                  ? after?.stl
+                  : effectiveView === 'after'
+                    ? null
+                    : effectiveView === 'before'
+                      ? null
+                      : before?.stl
+              }
+              solidBefore={effectiveView === 'before' ? (before?.stl ?? null) : null}
+              picked={picked}
+              onPick={setPicked}
+            />
+          )}
+          {generated && !fitOpen && beforeSize && afterSize && (
+            <div className="part-edit-badges" aria-label="尺寸变化">
+              {(['x', 'y', 'z'] as const).map((axis) => {
+                const delta = afterSize[axis] - beforeSize[axis]
+                return (
+                  <span key={axis} className={Math.abs(delta) >= 0.01 ? 'changed' : ''}>
+                    {axis.toUpperCase()} {mm(afterSize[axis])}
+                    {Math.abs(delta) >= 0.01 && <b> {signed(delta)}</b>}
+                  </span>
+                )
+              })}
+              <span>
+                体积{' '}
+                {signed(
+                  (after!.revision!.measurements.volumeMm3 -
+                    before!.revision!.measurements.volumeMm3) /
+                    1000,
+                )}{' '}
+                cm³
+              </span>
+            </div>
+          )}
+          {generated && effectiveView === 'overlay' && (
+            <div className="part-edit-legend">
+              <span className="after">改后</span>
+              <span className="before">改前</span>
+            </div>
+          )}
+          {fitOpen && (
+            <div className="part-edit-legend">
+              <span>
+                {fixture.sweep
+                  ? (fixture.sweep.trialMesh ? fixture.sweep.scope?.file + ' · ' : '镜腿开合 · ') +
+                    Number(fixture.pose.angle.toFixed(2)) +
+                    '°'
+                  : fixture.draftCable
+                    ? '软线路径预览 · 尚未复核'
+                    : fixture.candidate
+                      ? '开槽候选 · 仅供试配'
+                      : '工作件'}
+              </span>
+            </div>
+          )}
+        </div>
+        {fitOpen && speaker.panel}
       </div>
     </div>
   )
@@ -273,12 +331,14 @@ function meshFrom(buffer: ArrayBuffer, material: THREE.Material): THREE.Mesh {
  * and is never scaled, so a picked point is exactly where the script's EdgeFinder will look.
  */
 function PartViewer({
+  fixture,
   current,
   ghost,
   solidBefore,
   picked,
   onPick,
 }: {
+  fixture: Fixture
   current: ArrayBuffer | null
   ghost: ArrayBuffer | null | undefined
   solidBefore: ArrayBuffer | null
@@ -292,8 +352,12 @@ function PartViewer({
     camera: THREE.PerspectiveCamera
     controls: OrbitControls
     marker: THREE.Mesh
+    renderer: THREE.WebGLRenderer
     fitted: boolean
   } | null>(null)
+  const pickingRef = useRef(fixture.picking)
+  pickingRef.current = fixture.picking
+  const frameMesh = useRef<THREE.Mesh | null>(null)
   const onPickRef = useRef(onPick)
   onPickRef.current = onPick
 
@@ -317,7 +381,7 @@ function PartViewer({
     marker.renderOrder = 10
     marker.visible = false
     part.add(marker)
-    sceneRef.current = { scene, part, camera, controls, marker, fitted: false }
+    sceneRef.current = { scene, part, camera, controls, marker, renderer, fitted: false }
 
     // A click (not a drag) picks the surface point of 改后 (or 改前 when only it is shown).
     let down: { x: number; y: number } | null = null
@@ -336,12 +400,22 @@ function PartViewer({
         ),
         camera,
       )
-      const targets = part.children.filter(
-        (child) => child !== marker && child.userData.pickable === true,
-      )
-      const hit = raycaster.intersectObjects(targets, false)[0]
+      const picking = pickingRef.current
+      const fixed = picking?.end === 'fixed'
+      const targets = fixed
+        ? frameMesh.current
+          ? [frameMesh.current]
+          : []
+        : part.children.filter((child) => child !== marker && child.userData.pickable === true)
+      const hit = raycaster
+        .intersectObjects(targets, false)
+        .find((h) => renderer.clippingPlanes.every((p) => p.distanceToPoint(h.point) >= 0))
       if (!hit) return
-      const local = part.worldToLocal(hit.point.clone())
+      const local = (fixed ? hit.object : part).worldToLocal(hit.point.clone())
+      if (picking) {
+        picking.apply(local.toArray())
+        return
+      }
       onPickRef.current({ x: local.x, y: local.y, z: local.z })
     }
     renderer.domElement.addEventListener('pointerdown', onDown)
@@ -408,7 +482,10 @@ function PartViewer({
       const sphere = box.getBoundingSphere(new THREE.Sphere())
       marker.scale.setScalar(Math.max(sphere.radius * 0.025, 0.2))
       if (!view.fitted) {
-        const distance = sphere.radius / Math.sin((camera.fov * Math.PI) / 360)
+        const aspect = Math.min(1, Math.max(0.4, camera.aspect))
+        const distance =
+          (sphere.radius / Math.sin(Math.atan(Math.tan((camera.fov * Math.PI) / 360) * aspect))) *
+          1.12
         camera.position.copy(
           sphere.center
             .clone()
@@ -423,6 +500,217 @@ function PartViewer({
       }
     }
   }, [current, ghost, solidBefore])
+
+  useEffect(() => {
+    const view = sceneRef.current
+    if (!view || !fixture.lid) return
+    const lid = meshFrom(
+      fixture.lid,
+      new THREE.MeshStandardMaterial({
+        color: 0xb69dfc,
+        transparent: true,
+        opacity: 0.32,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    )
+    lid.renderOrder = 4
+    view.part.add(lid)
+    return () => {
+      view.part.remove(lid)
+      disposeObject(lid)
+    }
+  }, [fixture.lid, current, ghost, solidBefore])
+  const sweep = fixture.sweep
+  const rig = sweep ?? fixture.reference
+  const pose = fixture.pose
+  useEffect(() => {
+    const view = sceneRef.current
+    if (!view || !rig) return
+    const { scene, part, controls, camera } = view
+    const fixed = new THREE.Group()
+    fixed.rotation.x = -Math.PI / 2
+    const mesh = meshFrom(
+      rig.mesh,
+      new THREE.MeshStandardMaterial({
+        color: 0x9eabb6,
+        transparent: true,
+        opacity: 0.58,
+        side: THREE.DoubleSide,
+      }),
+    )
+    const a = new THREE.Vector3(...rig.hinge.from)
+    const axis = new THREE.Vector3(...hingeAxis(rig.hinge))
+    const bounds = new THREE.Box3().setFromObject(mesh)
+    const length = Math.max(6, bounds.getSize(new THREE.Vector3()).length() * 0.12)
+    const line = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints([
+        a.clone().addScaledVector(axis, -length),
+        a.clone().addScaledVector(axis, length),
+      ]),
+      new THREE.LineBasicMaterial({ color: 0xffbd40, depthTest: false }),
+    )
+    line.renderOrder = 11
+    frameMesh.current = mesh
+    fixed.add(mesh, line)
+    scene.add(fixed)
+    const oldTarget = controls.target.clone(),
+      oldPosition = camera.position.clone()
+    const box = new THREE.Box3().setFromObject(fixed).union(new THREE.Box3().setFromObject(part))
+    const movingBox = new THREE.Box3().setFromObject(part)
+    const pivot = a.clone().applyQuaternion(fixed.quaternion)
+    const worldAxis = axis.clone().applyQuaternion(fixed.quaternion)
+    for (let i = 1; i <= 12; i++) {
+      const turn = new THREE.Matrix4()
+        .makeTranslation(...pivot.toArray())
+        .multiply(
+          new THREE.Matrix4().makeRotationAxis(worldAxis, (rig.hinge.angle * Math.PI * i) / 2160),
+        )
+        .multiply(new THREE.Matrix4().makeTranslation(-pivot.x, -pivot.y, -pivot.z))
+      box.union(movingBox.clone().applyMatrix4(turn))
+    }
+    // Fit to the working length of the cable, not an entire frame hundreds of mm wide.
+    const lead = sweep?.hinge.cable
+    if (lead && sweep) {
+      box.makeEmpty()
+      for (let i = 0; i <= 16; i++) {
+        const cable = cablePath(sweep.hinge, lead, (sweep.hinge.angle * i) / 16)
+        for (let j = 0; j <= 8; j++)
+          box.expandByPoint(new THREE.Vector3(...cable.at(j / 8)).applyQuaternion(fixed.quaternion))
+      }
+      box.expandByScalar(Math.max(lead.diameter, lead.length * 0.08))
+    }
+    const center = box.getCenter(new THREE.Vector3())
+    const dist =
+      box.getBoundingSphere(new THREE.Sphere()).radius /
+      Math.sin(Math.atan(Math.tan((camera.fov * Math.PI) / 360) * Math.min(camera.aspect, 1)))
+    camera.position
+      .copy(oldPosition)
+      .sub(oldTarget)
+      .normalize()
+      .multiplyScalar(dist * 1.12)
+      .add(center)
+    controls.target.copy(center)
+    controls.update()
+    return () => {
+      frameMesh.current = null
+      scene.remove(fixed)
+      disposeObject(fixed)
+      controls.target.copy(oldTarget)
+      camera.position.copy(oldPosition)
+      controls.update()
+    }
+  }, [rig])
+  useEffect(() => {
+    const view = sceneRef.current
+    if (!view) return
+    const part = view.part
+    part.position.set(0, 0, 0)
+    part.rotation.set(-Math.PI / 2, 0, 0)
+    if (!sweep) return
+    const pivot = new THREE.Vector3(...sweep.hinge.from)
+    const world = pivot.clone().applyQuaternion(part.quaternion)
+    part.rotateOnAxis(new THREE.Vector3(...hingeAxis(sweep.hinge)), (pose.angle * Math.PI) / 180)
+    part.position.copy(world.sub(pivot.applyQuaternion(part.quaternion)))
+    part.updateMatrixWorld(true)
+    if (!pose.point) return
+    const point = new THREE.Mesh(
+      new THREE.SphereGeometry(0.65, 16, 12),
+      new THREE.MeshBasicMaterial({ color: 0xff3d45, depthTest: false, transparent: true }),
+    )
+    point.position.set(...pose.point).applyAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2)
+    point.renderOrder = 12
+    view.scene.add(point)
+    return () => {
+      view.scene.remove(point)
+      disposeObject(point)
+    }
+  }, [sweep, pose.angle, pose.point])
+  useEffect(() => {
+    const view = sceneRef.current
+    const hinge = sweep?.hinge ?? fixture.draftCable
+    const c = hinge?.cable
+    if (!view || !hinge || !c) return
+    const cable = new THREE.Group()
+    cable.rotation.x = -Math.PI / 2
+    const path = cablePath(hinge, c, sweep ? pose.angle : 0)
+    const active =
+      sweep?.report.cable?.bands.filter((b) => (pose.angle - b.from) * (pose.angle - b.to) <= 0) ??
+      []
+    const color =
+      !path.valid || !sweep
+        ? 0x999999
+        : path.d > c.length || active.some((b) => b.issue === 'pinch' || b.issue === 'rub')
+          ? 0xf74c57
+          : active.length
+            ? 0xffad3e
+            : 0x26d8ba
+    if (path.d > 1e-6) {
+      class Lead extends THREE.Curve<THREE.Vector3> {
+        constructor() {
+          super()
+        }
+        getPoint(t: number, target = new THREE.Vector3()) {
+          return target.set(...path.at(t))
+        }
+      }
+      const tube = new THREE.Mesh(
+        new THREE.TubeGeometry(new Lead(), 48, c.diameter / 2, 12, false),
+        new THREE.MeshBasicMaterial({
+          color,
+          depthTest: false,
+          depthWrite: false,
+          transparent: true,
+          opacity: 0.95,
+        }),
+      )
+      tube.renderOrder = 9
+      cable.add(tube)
+    }
+    for (const [i, p] of [path.a, path.b].entries()) {
+      const anchor = new THREE.Mesh(
+        new THREE.SphereGeometry(Math.max(0.22, c.diameter * 0.68), 16, 12),
+        new THREE.MeshBasicMaterial({
+          color: i ? 0x3887ff : 0xbcc6cf,
+          depthTest: false,
+          transparent: true,
+        }),
+      )
+      anchor.position.set(...p)
+      anchor.renderOrder = 10
+      cable.add(anchor)
+    }
+    view.scene.add(cable)
+    return () => {
+      view.scene.remove(cable)
+      disposeObject(cable)
+    }
+  }, [sweep, pose.angle, fixture.draftCable])
+  const axis = fixture.clip
+  const origin = fixture.point
+  useEffect(() => {
+    const view = sceneRef.current
+    if (!view) return
+    if (sweep) {
+      view.renderer.clippingPlanes = []
+      return
+    }
+    if (axis === 'wire') {
+      view.renderer.clippingPlanes = fixture.fit?.wire
+        ? [wireSection(fixture.fit, view.camera)]
+        : []
+    } else view.renderer.clippingPlanes = axis && origin ? [cutPlane(axis, origin)] : []
+  }, [axis, origin?.x, origin?.y, origin?.z, fixture.fit, sweep])
+  useEffect(() => {
+    const view = sceneRef.current
+    if (!view || !fixture.fit || !fixture.show) return
+    const speaker = makeSpeaker(fixture.fit)
+    view.part.add(speaker)
+    return () => {
+      view.part.remove(speaker)
+      disposeObject(speaker)
+    }
+  }, [fixture.fit, fixture.show, current, ghost, solidBefore])
 
   useEffect(() => {
     const marker = sceneRef.current?.marker
