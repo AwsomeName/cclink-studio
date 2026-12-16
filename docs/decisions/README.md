@@ -108,3 +108,4 @@ ADR 只记录会长期影响安全边界、模块依赖、生命周期、状态�
 - [0057 每个会话单独存一个文件，分批保存](0057-conversations-stored-one-file-each.md) 已接受。会话不再整包保存，取消整个工作空间 32 MiB 的上限；只传变化的会话，一个失败不连累其他；没存上时界面立即提示，打开安装包前也先检查。
 - [0058 CodexHost 远程项目列出远端全部用户会话](0058-codexhost-remote-threads-as-session-list.md) 已接受。会话列表来自远端 `thread/list`，不限创建客户端；查看不占写入权，发送才占；独立 Codex Desktop 的变化靠轻量轮询；修订 0045。
 - [0059 CCLink Agent 在设置里下载，独立跟随 npm latest](0059-cclink-agent-managed-download-follow-latest.md) 已接受，Studio 侧在分支中实现，未验收。默认关闭，启用后由 Studio 下载、校验、空闲时更新并在启动失败时回退；在独立子进程中运行，随 Studio 启停；只对 `chatcc-agent` 修订 0008，不改变 0019。
+- [0061 “自动”档由独立 AI 审核代替人工确认](0061-auto-mode-ai-self-review.md) 已接受，已实现；本机 Codex 真实验收通过，Claude 与 Bot 待验收。规则放行的照旧；原本弹卡的改由独立、无工具的隐藏会话审核，不通过即拒绝并说明理由；付款、验证码、对外提交等仍由人处理；Bot“代批”同用此审核；每次留记录；修订 0020、0041、0055。
