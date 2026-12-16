@@ -828,6 +828,7 @@ export class LocalCodexBackend implements IAgentBackend {
         riskLevel: deleted ? 'destructive' : 'write',
         context: this.context,
       })
+      await this.explainDenial(result)
       return {
         decision:
           !this.cancelled &&
@@ -844,7 +845,30 @@ export class LocalCodexBackend implements IAgentBackend {
       reason: text(params.reason),
       authorizationId: text(params.approvalId) || text(params.itemId),
     })
+    await this.explainDenial(result)
     return { decision: !this.cancelled && result.behavior === 'allow' ? 'accept' : 'decline' }
+  }
+
+  /**
+   * Codex approval answers carry no reason and always read as "rejected by user". Steer the real
+   * one into the running turn before declining, so the Agent can change course or explain it.
+   */
+  private async explainDenial(result: { behavior: string; reason?: string }): Promise<void> {
+    if (result.behavior !== 'deny' || !result.reason || result.reason.startsWith('用户拒绝')) return
+    if (!this.active || this.cancelled || !this.server || !this.sessionId || !this.turnId) return
+    await this.server
+      .request('turn/steer', {
+        threadId: this.sessionId,
+        expectedTurnId: this.turnId,
+        input: [
+          {
+            type: 'text',
+            text: `[Studio 权限提示，不是用户消息] 刚才的操作未执行，也不是用户拒绝的。${result.reason}。请换成符合用户要求的做法，或向用户说明原因；不要绕过。`,
+            text_elements: [],
+          },
+        ],
+      })
+      .catch(() => console.warn('[LocalCodexBackend] 未能把拒绝理由告知 Codex'))
   }
 
   private emit(event: Record<string, unknown>): void {

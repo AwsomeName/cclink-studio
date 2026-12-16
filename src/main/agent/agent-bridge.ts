@@ -563,6 +563,9 @@ export class AgentBridge {
         browserTaskRunId: browserTask?.id ?? null,
       })
       this.finishRunPreparation(conversationId, preparation, true)
+      if (context?.ownerSession?.affairId) this.permissionManager.reviews?.forget(conversationId)
+      for (const original of context?.reviewUserMessages ?? [])
+        this.permissionManager.reviews?.remember(conversationId, original)
       await this.runtime.sendMessage(
         buildAgentMessageWithContext(studioContext ? `${studioContext}\n${message}` : message, {
           resources: context?.resources,
@@ -950,7 +953,10 @@ export class AgentBridge {
     }
     const backend = this.runtime.getBackend(conversationId)
     if (!backend.supplement) return { status: 'rejected', error: '当前 Runtime 不支持补充当前任务' }
-    return backend.supplement(input)
+    const result = await backend.supplement(input)
+    if (result.status === 'received')
+      this.permissionManager.reviews?.remember(conversationId, input.content)
+    return result
   }
 
   /** 精确取消指定 run；命令只发起取消，终态由 Runtime 结束确认后写入。 */
@@ -1271,6 +1277,7 @@ export class AgentBridge {
     this.cancelActiveBrowserTask(conversationId)
     if (status) this.sessionDiagnosticRefs.delete(status.sessionId)
     await this.runtime.closeConversation(conversationId)
+    this.permissionManager.reviews?.forget(conversationId)
     const retired = isOwnerConversationId(conversationId)
       ? this.runtimeStateStore.getSession(conversationId)
       : null

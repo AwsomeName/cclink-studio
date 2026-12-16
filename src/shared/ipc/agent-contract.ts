@@ -211,6 +211,7 @@ export const agentIpcContracts = {
       z.boolean().optional().parse(args[2]),
     )
   }),
+  listReviews: bindNoArgsIpc(agentIpc.listReviews),
   getPermissionMode: bindNoArgsIpc(agentIpc.getPermissionMode),
   setPermissionMode: bindIpcParser(agentIpc.setPermissionMode, (args) => {
     requireArgs(args, 1, agentIpc.setPermissionMode.channel)

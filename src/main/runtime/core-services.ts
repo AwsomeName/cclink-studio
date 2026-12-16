@@ -1,3 +1,5 @@
+import { AiReviews } from '../agent-core/tools/ai-review'
+import { agentIpcEvents } from '../../shared/ipc/agent'
 import { conversationEvidence, type Evidence } from '../workspace/workspace-memory-evidence'
 import { registerEdaIpc } from '../eda/eda-ipc'
 import { KicadFootprintLibraries } from '../eda/kicad-footprint-library'
@@ -1509,7 +1511,20 @@ export async function bootstrapMainProcessServices(
     console.error('[CCLink Studio] 微信格式转换 IPC 注册失败，其他本地能力继续启动:', error)
   }
 
-  runtime.permissionManager = new PermissionManager(runtime.mainWindow)
+  runtime.permissionManager = new PermissionManager(
+    runtime.mainWindow,
+    new AiReviews(
+      join(app.getPath('userData'), 'ai-reviews.json'),
+      (input) => {
+        if (!runtime.agentBridge) throw Error('审核不可用')
+        return runtime.agentBridge.requestInternalText(input)
+      },
+      () => {
+        const win = runtime.mainWindow
+        if (win && !win.isDestroyed()) win.webContents.send(agentIpcEvents.reviewsChanged, true)
+      },
+    ),
+  )
   runtime.permissionManager.setMode(runtime.settingsService.getAll().permissionMode)
 
   runtime.mcpClientMgr = new McpClientManager(runtime.credentialService)

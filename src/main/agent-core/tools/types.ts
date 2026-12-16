@@ -132,6 +132,7 @@ export interface ToolExecutionContext {
 
 export interface ToolExecutionPolicy {
   requireConfirmation: boolean
+  humanOnly?: boolean
   riskLevel?: 'read' | 'write' | 'destructive'
   reason?: string
   summary?: import('../../../shared/agent-protocol').ToolConfirmationSummaryRow[]

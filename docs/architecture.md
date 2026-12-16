@@ -14,12 +14,12 @@ CCLink Studio 是 CCLink 唯一的 GPL-3.0-only 桌面 App。它不是“开源�
 
 ## 项目边界
 
-| 位置                                            | 角色                                                                             |
-| ----------------------------------------------- | -------------------------------------------------------------------------------- |
-| 本仓库（`cclink-studio`）                       | 唯一桌面 App、生命周期与最终装配入口；包含免费本地能力和可选远程功能域。         |
-| `/Users/apple/Desktop/cclink-dev`               | 迁移期只读实现参考与云端/发布运维工作区；不再作为长期桌面源码覆盖层。            |
-| `/Users/apple/Desktop/chat-cc/deploy`           | CCLink 云函数与账号体系。                                                        |
-| `/Users/apple/Desktop/chat-cc/Agent`            | CCLink Agent runtime。                                                           |
+| 位置                                  | 角色                                                                     |
+| ------------------------------------- | ------------------------------------------------------------------------ |
+| 本仓库（`cclink-studio`）             | 唯一桌面 App、生命周期与最终装配入口；包含免费本地能力和可选远程功能域。 |
+| `/Users/apple/Desktop/cclink-dev`     | 迁移期只读实现参考与云端/发布运维工作区；不再作为长期桌面源码覆盖层。    |
+| `/Users/apple/Desktop/chat-cc/deploy` | CCLink 云函数与账号体系。                                                |
+| `/Users/apple/Desktop/chat-cc/Agent`  | CCLink Agent runtime。                                                   |
 
 后三个是维护者机器上的相关仓库，不是运行本仓库的前提，当前机器上可能没有。
 
@@ -263,7 +263,8 @@ CCLink Studio 免费、免登录保留这些本地能力：
 - VSCode 风格布局：Activity Bar、Sidebar、Workbench、Agent Panel、Status Bar。
 - 本地工作空间、标签页、浏览器、Markdown 编辑器、Android/设备视图、Terminal。
 - 本地 Agent 会话：默认本机 Codex，另有 Studio 内置 Claude 与本机 Claude 两条独立通道（ADR 0022、
-  0050）；MCP 工具系统和权限确认。
+  0050）；MCP 工具系统和权限确认。“自动”档与 Bot“代批”原本要确认的操作交给独立 AI 审核，未通过即拒绝；
+  付款、验证码、浏览器对外提交等仍由人处理（ADR 0061）。
 - Agent 产品边界由 Studio 统一拥有，不开放任意 Agent 可执行文件或外部 Agent Registry。例外只有固定
   档案 agy：用于 Bot 的纯文本步骤（ADR 0030）和会话内委派（ADR 0047）。
 - Bot 与交办、五种短工作和长期任务（ADR 0035、0038–0056）。
@@ -443,19 +444,19 @@ CCLink remote feature domain (optional and degradable)
 
 稳定化后的状态边界如下。运行事实不能由 renderer 的恢复快照反向覆盖；工作空间切换只改变可见投影，后台运行是否继续由各自主进程事实源决定。
 
-| 状态域             | 运行事实                                             | renderer 投影                        | 持久化与恢复                                                     |
-| ------------------ | ---------------------------------------------------- | ------------------------------------ | ---------------------------------------------------------------- |
-| workspace/tab      | `workspace-transition` 的 generation 与单一提交事务  | `workspace-store` / `tab-store`      | `WorkspaceStateService` 按 workspace 分区                        |
-| Agent conversation | main Agent runtime 的 run/session                    | `agent-store` 的消息与可见运行状态   | workspace conversation snapshot；恢复后与 main 状态对账          |
-| Browser/Profile    | `BrowserManager` 的 Tab 绑定与 Electron 持久 Session | Browser Tab 的 URL/Profile/View 状态 | 默认 partition 恢复普通登录；账号 Profile partition 隔离持久化   |
-| BrowserTask        | `BrowserTaskRuntime` 的 task/action 状态             | `browser-task-store`                 | 当前进程内可诊断任务；终态不伪装为持久后台任务                   |
-| Terminal           | `TerminalSessionRegistry` / `TerminalSessionStore`   | Terminal Tab 与 renderer store       | 主进程 session record；工作空间恢复后通过 `listSessions` 对账    |
-| Usage              | `UsageLedgerService` 的追加事件                      | 会话费用与 credits 的只读投影        | `{userData}/usage-events.jsonl`；统计失败不得阻断能力调用        |
-| WebResource        | `WebResourceService` 的全局账号、矩阵和 Profile 引用 | 全局侧栏与工作空间 Browser Tab 投影  | `{userData}/web-resources/`；v2→v3 原子迁移和备份恢复            |
-| WebAffair          | `WebAffairService` 的流程版本、Attempt、等待和证据   | 事务列表、流程图与节点详情只读投影   | `{userData}/web-affairs/web-affairs.json`；v1 迁移、原子备份恢复 |
-| 工作任务           | 任务文件服务（ADR 0035）                             | 工作模式页面与任务列表               | 项目内 `.work.md` / `.longterm.md`                               |
+| 状态域             | 运行事实                                                    | renderer 投影                        | 持久化与恢复                                                     |
+| ------------------ | ----------------------------------------------------------- | ------------------------------------ | ---------------------------------------------------------------- |
+| workspace/tab      | `workspace-transition` 的 generation 与单一提交事务         | `workspace-store` / `tab-store`      | `WorkspaceStateService` 按 workspace 分区                        |
+| Agent conversation | main Agent runtime 的 run/session                           | `agent-store` 的消息与可见运行状态   | workspace conversation snapshot；恢复后与 main 状态对账          |
+| Browser/Profile    | `BrowserManager` 的 Tab 绑定与 Electron 持久 Session        | Browser Tab 的 URL/Profile/View 状态 | 默认 partition 恢复普通登录；账号 Profile partition 隔离持久化   |
+| BrowserTask        | `BrowserTaskRuntime` 的 task/action 状态                    | `browser-task-store`                 | 当前进程内可诊断任务；终态不伪装为持久后台任务                   |
+| Terminal           | `TerminalSessionRegistry` / `TerminalSessionStore`          | Terminal Tab 与 renderer store       | 主进程 session record；工作空间恢复后通过 `listSessions` 对账    |
+| Usage              | `UsageLedgerService` 的追加事件                             | 会话费用与 credits 的只读投影        | `{userData}/usage-events.jsonl`；统计失败不得阻断能力调用        |
+| WebResource        | `WebResourceService` 的全局账号、矩阵和 Profile 引用        | 全局侧栏与工作空间 Browser Tab 投影  | `{userData}/web-resources/`；v2→v3 原子迁移和备份恢复            |
+| WebAffair          | `WebAffairService` 的流程版本、Attempt、等待和证据          | 事务列表、流程图与节点详情只读投影   | `{userData}/web-affairs/web-affairs.json`；v1 迁移、原子备份恢复 |
+| 工作任务           | 任务文件服务（ADR 0035）                                    | 工作模式页面与任务列表               | 项目内 `.work.md` / `.longterm.md`                               |
 | Bot / 交办         | `OwnerProfileService`、`OwnerRuntime`、`OwnerMemoryService` | Bot 看板、交办页与主聊天             | 档案和索引在 `{userData}`，交办文件在所属项目（ADR 0053、0056）  |
-| CodexHost 会话     | CodexHost；Studio 不写终态                           | CodexHost 会话快照                   | 连接与会话索引在 `{userData}/codexhost/`                         |
+| CodexHost 会话     | CodexHost；Studio 不写终态                                  | CodexHost 会话快照                   | 连接与会话索引在 `{userData}/codexhost/`                         |
 
 网页事务的 BrowserTask、AgentRun、Profile、定时唤醒、模板和平台适配器都只保存自身事实或
 关联 ID，不能拥有事务节点状态。进程内 Attempt 在应用重启后必须对账为中断或人工处理；外部

@@ -346,7 +346,7 @@ describe('AgentToolAuthorizationBroker in auto-except-destructive mode', () => {
     expect(requestConfirmation).not.toHaveBeenCalled()
   })
 
-  it('still confirms annotation-destructive tools in legacy auto mode', async () => {
+  it('does not show a card for annotation-destructive tools in auto mode', async () => {
     const { broker, requestConfirmation } = createBroker({ mode: 'auto' })
 
     await broker.authorizeInternalTool({
@@ -356,7 +356,7 @@ describe('AgentToolAuthorizationBroker in auto-except-destructive mode', () => {
       executionPolicy: null,
       context,
     })
-    expect(requestConfirmation).toHaveBeenCalledOnce()
+    expect(requestConfirmation).not.toHaveBeenCalled()
   })
 
   it('confirms structured delete tools in guarded mode even when they are annotation-writes', async () => {
@@ -442,7 +442,7 @@ describe('AgentToolAuthorizationBroker in auto-except-destructive mode', () => {
     expect(requestConfirmation).toHaveBeenCalledOnce()
   })
 
-  it('auto-allows a Codex file patch in auto mode but still confirms deletions', async () => {
+  it('auto-allows a Codex file patch in auto mode but denies deletions without a reviewer', async () => {
     const { broker, requestConfirmation } = createBroker({ mode: 'auto' })
     const patch = { changes: [{ path: '/workspace/a.h', kind: { type: 'update' } }] }
 
@@ -463,10 +463,8 @@ describe('AgentToolAuthorizationBroker in auto-except-destructive mode', () => {
         riskLevel: 'destructive',
         context,
       }),
-    ).resolves.toMatchObject({ behavior: 'allow', confirmationGranted: true })
-    expect(requestConfirmation).toHaveBeenCalledWith(
-      expect.objectContaining({ riskLevel: 'destructive', allowAlways: false }),
-    )
+    ).resolves.toMatchObject({ behavior: 'deny', reason: expect.stringContaining('AI 审核拒绝') })
+    expect(requestConfirmation).not.toHaveBeenCalled()
   })
 
   it.each<PermissionMode>(['categorized', 'strict'])(

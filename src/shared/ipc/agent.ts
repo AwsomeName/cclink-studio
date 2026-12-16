@@ -272,6 +272,7 @@ export const agentIpc = {
     [id: string, approved: boolean, alwaysAllow?: boolean],
     void
   >('agent:resolveToolConfirmation'),
+  listReviews: defineIpcCall<[], import('../ai-review').ReviewRow[]>('agent:listReviews'),
   getPermissionMode: defineIpcCall<[], AgentPermissionMode>('agent:getPermissionMode'),
   setPermissionMode: defineIpcCall<[mode: AgentPermissionMode], void>('agent:setPermissionMode'),
 } as const
@@ -294,6 +295,7 @@ export const agentIpcEvents = {
   runStatus: 'agent:runStatus',
   requestConfirmation: 'agent:requestConfirmation',
   confirmationsInvalidated: 'agent:confirmationsInvalidated',
+  reviewsChanged: 'agent:reviewsChanged',
   externalRun: 'agent:externalRun',
 } as const
 
@@ -304,6 +306,7 @@ export interface AgentIpcEventPayloads {
   [agentIpcEvents.runStatus]: AgentRuntimeRunRecord
   [agentIpcEvents.requestConfirmation]: ToolConfirmationRequest
   [agentIpcEvents.confirmationsInvalidated]: AgentConfirmationsInvalidatedEvent
+  [agentIpcEvents.reviewsChanged]: true
   [agentIpcEvents.externalRun]: AgentExternalRunEvent
 }
 

@@ -1,3 +1,4 @@
+import { reviewSchema } from '../shared/ai-review'
 import { ipcRenderer } from 'electron'
 import {
   agentIpc,
@@ -160,6 +161,18 @@ export const agentApi: AgentApiContract = {
   },
   resolveToolConfirmation: (id, approved, alwaysAllow) =>
     invokeIpcContract(agentIpc.resolveToolConfirmation, id, approved, alwaysAllow),
+  listReviews: async () =>
+    reviewSchema
+      .array()
+      .max(500)
+      .parse(await invokeIpcContract(agentIpc.listReviews)),
+  onReviewsChanged: (callback) => {
+    const listener = (_: unknown, value: unknown) => {
+      if (value === true) callback()
+    }
+    ipcRenderer.on(agentIpcEvents.reviewsChanged, listener)
+    return () => ipcRenderer.removeListener(agentIpcEvents.reviewsChanged, listener)
+  },
   getPermissionMode: () => invokeIpcContract(agentIpc.getPermissionMode),
   setPermissionMode: (mode) => invokeIpcContract(agentIpc.setPermissionMode, mode),
   listMcpServers: () => invokeIpcContract(agentMcpIpc.listServers),

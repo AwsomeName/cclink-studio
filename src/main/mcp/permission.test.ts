@@ -303,3 +303,20 @@ describe('PermissionManager.requestDecision', () => {
     vi.useRealTimers()
   })
 })
+
+it('cancels reviews only on actual mode changes or the exact cancelled run', async () => {
+  const { AiReviews } = await import('../agent-core/tools/ai-review')
+  const reviews = new AiReviews(
+    'unused',
+    async () => '',
+    () => {},
+  )
+  const cancel = vi.spyOn(reviews, 'cancel')
+  const manager = new PermissionManager({} as Electron.BrowserWindow, reviews)
+  manager.setMode('auto')
+  expect(cancel).not.toHaveBeenCalled()
+  manager.setMode('strict')
+  expect(cancel).toHaveBeenCalledWith()
+  manager.cancelForRun('chat', 'run')
+  expect(cancel).toHaveBeenCalledWith('chat', 'run')
+})

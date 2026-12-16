@@ -12,7 +12,7 @@ import {
 
 describe('composer-view-model', () => {
   it('uses explicit permission mode labels', () => {
-    expect(getPermissionModeOption('auto').label).toBe('自动')
+    expect(getPermissionModeOption('auto').label).toBe('自动（AI 自评）')
     expect(getPermissionModeOption('categorized').label).toBe('分类')
     expect(getPermissionModeOption('strict').label).toBe('严格')
   })

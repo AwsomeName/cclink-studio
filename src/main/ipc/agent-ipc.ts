@@ -350,6 +350,7 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
         typeof conversationId === 'string' ? conversationId : undefined,
         {
           ...(payload.toolAccess === 'none' ? { allowedTools: [], disableBuiltinTools: true } : {}),
+          reviewUserMessages: [payload.message],
           runId: payload.runId,
           runtimeBinding: payload.runtimeBinding,
           resources,
@@ -651,6 +652,7 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
   })
 
   // 获取当前权限模式
+  handle(agentIpc.listReviews, () => permissionManager.reviews?.list() ?? [])
   handle(agentIpc.getPermissionMode, () => {
     return permissionManager.getMode()
   })

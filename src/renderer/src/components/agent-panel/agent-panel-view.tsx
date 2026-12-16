@@ -1,3 +1,4 @@
+import { AiReviews } from '../AiReviews'
 import { ConversationTitleEditor } from '../../features/agent-conversations/conversation-title-editor'
 import {
   createContext,
@@ -450,6 +451,9 @@ export function AgentPanelView({ model }: { model: AgentPanelViewModel }): React
           onOpenFilePath={model.onOpenFilePath}
         />
         {model.costLabel ? <div className="agent-cost">{model.costLabel}</div> : null}
+        {model.composer.commandTarget?.conversationId && (
+          <AiReviews conversationId={model.composer.commandTarget.conversationId} />
+        )}
         <ComposerFrame compact={compact} model={model.composer} mainRef={mainRef} />
       </div>
     </div>

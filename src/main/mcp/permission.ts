@@ -60,7 +60,10 @@ export class PermissionManager {
   private alwaysAllowed: Set<string> = new Set()
   private readonly modeListeners = new Set<() => void>()
 
-  constructor(mainWindow: BrowserWindow) {
+  constructor(
+    mainWindow: BrowserWindow,
+    readonly reviews?: import('../agent-core/tools/ai-review').AiReviews,
+  ) {
     this.mainWindow = mainWindow
   }
 
@@ -70,6 +73,7 @@ export class PermissionManager {
     this.mode = mode
     console.log(`[PermissionManager] 权限模式切换为: ${mode}`)
     if (!changed) return
+    this.reviews?.cancel()
     this.invalidatePendingConfirmations('权限模式已切换，等待中的确认已失效并按拒绝处理')
     for (const listener of this.modeListeners) listener()
   }
@@ -224,6 +228,7 @@ export class PermissionManager {
   }
 
   cancelForRun(conversationId: string, runId: string): void {
+    this.reviews?.cancel(conversationId, runId)
     for (const [id, pending] of this.pending) {
       if (pending.request.conversationId !== conversationId || pending.request.runId !== runId) {
         continue

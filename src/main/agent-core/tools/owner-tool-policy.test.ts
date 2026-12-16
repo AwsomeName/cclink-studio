@@ -73,9 +73,11 @@ it.each<OwnerLevel>(['ask', 'edits', 'delegate'])(
       'ls --directory=/tmp',
     ]) {
       expect((await bash(command)).behavior).toBe('deny')
-      expect(confirmation).toHaveBeenLastCalledWith(
-        expect.objectContaining({ allowAlways: false, guard: expect.stringContaining('路径') }),
-      )
+      if (level === 'delegate') expect(confirmation).not.toHaveBeenCalled()
+      else
+        expect(confirmation).toHaveBeenLastCalledWith(
+          expect.objectContaining({ allowAlways: false, guard: expect.stringContaining('路径') }),
+        )
     }
     expect((await bash('touch x', root)).behavior).toBe('deny')
     expect(audit).not.toHaveBeenCalled()
@@ -225,6 +227,12 @@ it.each(['auto', 'auto-except-destructive', 'strict', 'categorized'] as const)(
           expect((await call()).behavior).toBe('allow')
           expect(confirmation).not.toHaveBeenCalled()
           expect(audit).toHaveBeenCalledOnce()
+        } else if (level === 'delegate' && studioMode.startsWith('auto')) {
+          expect(await call()).toMatchObject({
+            behavior: 'deny',
+            reason: expect.stringContaining('AI 审核拒绝'),
+          })
+          expect(confirmation).not.toHaveBeenCalled()
         } else {
           confirmation.mockResolvedValueOnce(true)
           expect(await call()).toMatchObject({ behavior: 'allow', confirmationGranted: true })
@@ -304,5 +312,43 @@ it.each(['desk', 'worker'])(
     auth.confirmAfterExternalRead = false
     expect((await tool('Bash', { command: 'touch after' })).behavior).toBe('allow')
     broker.finishRun(ctx.conversationId, ctx.agentRunId)
+  },
+)
+
+it.each<OwnerLevel>(['full', 'delegate', 'ask', 'edits'])(
+  'routes an out-of-project write at %s and rechecks authority',
+  async (level) => {
+    const { AiReviews } = await import('./ai-review')
+    auth.level = level
+    const model = vi.fn(async () => JSON.stringify({ decision: 'allow', reason: '符合要求' }))
+    const reviews = new AiReviews(join(root, 'audit.json'), model, () => {})
+    const gate = new AgentToolAuthorizationBroker({
+      reviews,
+      getMode: () => mode,
+      needsConfirmation: () => false,
+      requestConfirmation: confirmation,
+    })
+    const run = () =>
+      gate.authorizeInternalTool({
+        context,
+        toolName: 'editor_write',
+        params: { filePath: join(root, 'other.md'), content: 'x' },
+        annotations: { readOnlyHint: false, destructiveHint: false },
+        executionPolicy: null,
+      })
+    const result = await run()
+    if (level === 'full' || level === 'delegate') {
+      expect(result).toMatchObject({ behavior: 'allow', confirmationGranted: true })
+      expect(confirmation).not.toHaveBeenCalled()
+      expect(model).toHaveBeenCalledOnce()
+      model.mockImplementationOnce(async () => {
+        auth = { ...auth, ownerId: 'other' }
+        return JSON.stringify({ decision: 'allow', reason: '允许' })
+      })
+      expect((await run()).behavior).toBe('deny')
+    } else {
+      expect(confirmation).toHaveBeenCalledOnce()
+      expect(model).not.toHaveBeenCalled()
+    }
   },
 )

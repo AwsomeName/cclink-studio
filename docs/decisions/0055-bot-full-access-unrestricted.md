@@ -6,6 +6,7 @@
 - 修订：
   - [ADR 0041](./0041-owner-permissions-orca-aligned.md)：§1 表格中“完全访问”一行的限制条件（“只有交办执行会话在 Studio `auto` 模式下，且本轮系统沙箱及受保护路径已验证，脚本才可免确认；主聊天及其他模式逐次询问”），以及 §3 第 4 条“事务写入范围以外的破坏性删除和批量影响”。
   - [ADR 0049](./0049-macos-bot-command-sandbox.md)：对“完全访问”级别的 Bot，命令不再进入单层系统沙箱。其他级别不变。
+- 修订于 2026-12-16：[ADR 0061](./0061-auto-mode-ai-self-review.md) 把项目外 `editor_*` 写入的逐次确认改为独立 AI 审核。
 - 不修订：[`docs/architecture.md`](../architecture.md) 架构宪法第 7 条；ADR 0041 §2（谁能找 Bot）、§3 第 1、2、3、5 条、§4 审计、§6 外来内容开关。
 
 ## 问题

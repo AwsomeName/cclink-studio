@@ -302,7 +302,10 @@ it('applies the four authorization modes to a single, six-entry, large directory
       expect(answer.behavior).toBe(
         guarded || mode === 'strict' || mode === 'categorized' ? 'deny' : 'allow',
       )
-      if (guarded)
+      if (guarded && mode === 'auto') {
+        expect(confirm).not.toHaveBeenCalled()
+        expect(answer.reason).toContain('AI 审核拒绝')
+      } else if (guarded)
         expect(confirm).toHaveBeenCalledWith(
           expect.objectContaining({ allowAlways: false, guard: expect.any(String) }),
         )

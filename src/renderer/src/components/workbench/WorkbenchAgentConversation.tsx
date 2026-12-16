@@ -27,6 +27,7 @@ import {
 } from '../../../../shared/workspace-ref'
 import { IconCheck, IconError, IconSend, IconStop, IconTool } from '../common/Icons'
 import { ConversationShell, type ConversationShellBadgeKind } from './ConversationShell'
+import { AiReviews } from '../AiReviews'
 import { AgentComposerToolbar } from '../../features/agent-composer/AgentComposerToolbar'
 import { DEFAULT_AGENT_RUNTIME_BINDING, supportsManualCompaction } from '@shared/agent-runtime'
 import {
@@ -627,6 +628,7 @@ export function WorkbenchAgentConversation({
               availableSkills={availableSkills}
               onRemove={handleRemoveMountedSkill}
             />
+            <AiReviews conversationId={conversationId} />
             <div className="conversation-input-card">
               <ImageAttachmentStrip
                 images={pendingImages}

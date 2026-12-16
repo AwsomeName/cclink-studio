@@ -407,6 +407,26 @@ describe('Codex lifecycle and authorization', () => {
     await run
   })
 
+  it.each([
+    ['AI 审核拒绝：范围过大', true],
+    ['用户拒绝了操作：Bash', false],
+  ])('steers the reason into the turn before declining: %s', async (reason, steered) => {
+    const { backend, host } = fixture()
+    host.authorizeSdkTool.mockResolvedValue({ behavior: 'deny', reason } as never)
+    const run = backend.sendMessage('delete')
+    await started()
+    request('item/commandExecution/requestApproval', { command: 'rm a', itemId: 'command' })
+    await vi.waitFor(() => expect(fake.replies.at(-1)).toEqual({ decision: 'decline' }))
+    const steer = fake.messages.find((r) => r.method === 'turn/steer')
+    expect(!!steer).toBe(steered)
+    if (steered) {
+      expect(steer?.params).toMatchObject({ expectedTurnId: 'native-turn' })
+      expect(JSON.stringify(steer?.params)).toContain(reason)
+    }
+    complete()
+    await run
+  })
+
   it('cancels its process and drains tools before reporting idle, without a late success', async () => {
     const { backend, host, events } = fixture()
     const run = backend.sendMessage('work')

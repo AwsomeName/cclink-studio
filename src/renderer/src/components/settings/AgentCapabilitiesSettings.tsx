@@ -1,3 +1,4 @@
+import { AiReviews } from '../AiReviews'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type {
   AgentCapabilityStatus,
@@ -279,19 +280,21 @@ export function AgentCapabilitiesSettings({
               updateSettings({ permissionMode: event.target.value as PermissionMode })
             }
           >
-            <option value="auto">自动</option>
+            <option value="auto">自动（AI 自评）</option>
             <option value="auto-except-destructive">除删除/终止外自动</option>
             <option value="categorized">按风险确认</option>
             <option value="strict">每次确认</option>
           </select>
         </div>
         <p className="agent-capabilities-note">
-          本地与远程共用 Studio
-          权限模式。自动模式仍尊重强制确认策略；除删除/终止外自动模式允许常规操作连续执行，删除、终止和额外风险仍需确认。远程工具未知、参数不完整或目标范围不明确时保留本次确认；权限模式不会改变工具本身的可用范围。
+          选“自动（AI 自评）”时，常规操作直接放行，有风险的由 AI
+          审核，不再逐次问你。每次独立审核会消耗模型额度，超时或失败会拒绝。模型可能误判，脚本内部行为不可见，删除可能无法恢复。希望亲自确认删除和终止，请选“除删除/终止外自动”。
         </p>
         <p className="agent-capabilities-note">
-          删除/终止识别基于命令行文本。无法可靠判断的动态命令、条件和循环语句仍需确认；脚本文件内容与构建工具内部行为无法静态透视，不承诺绝对保证。验证码、付款、法律声明等人工卡点不受权限模式影响。
+          付款、验证码、扫码、人脸、电子签名、法律声明、账号与权限变更、浏览器对外提交及启用外来内容保护后的逐项确认仍由人处理。远程和终端面板确认不变。
         </p>
+        <h4>最近的 AI 审核</h4>
+        <AiReviews />
       </div>
 
       <div className="agent-capabilities-block">

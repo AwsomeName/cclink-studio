@@ -364,6 +364,11 @@ export class OwnerRuntime {
                 runtimeBinding:
                   kind === 'agy' ? { kind: 'acp', implementationId: 'agy' } : { kind },
                 ownerSession: session,
+                // Only questions saved by converse. Exclude synthesized user-labelled decisions and amendments.
+                reviewUserMessages: affair?.research?.chat
+                  .filter((m) => m.who === '你' && m.questionId)
+                  .slice(-3)
+                  .map((m) => m.text),
                 ownerNotes: notes ?? undefined,
                 ...(writable
                   ? {

@@ -202,6 +202,7 @@ describe('BrowserToolModule 可视浏览器同步', () => {
       module.getExecutionPolicy('browser_click', { selector: '#submit' }),
     ).resolves.toEqual({
       requireConfirmation: true,
+      humanOnly: true,
       riskLevel: 'destructive',
       reason: 'V2EX 最终发布动作（创建主题）',
       allowAlways: false,
@@ -215,6 +216,7 @@ describe('BrowserToolModule 可视浏览器同步', () => {
       }),
     ).resolves.toEqual({
       requireConfirmation: true,
+      humanOnly: true,
       riskLevel: 'destructive',
       reason: 'V2EX 发布页面脚本执行（可能绕过可见提交控件）',
       allowAlways: false,

@@ -743,6 +743,7 @@ export class BrowserToolModule implements ToolModule {
     if (!reason) return null
     return {
       requireConfirmation: true,
+      humanOnly: true,
       riskLevel: 'destructive',
       reason,
       allowAlways: false,
