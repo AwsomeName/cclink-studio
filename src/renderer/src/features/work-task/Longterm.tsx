@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   describeLongtermSchedule,
   type LongtermProperties,
@@ -78,22 +78,30 @@ export function LongtermSidebar({
 }): React.ReactElement {
   const root = localRoot(workspaceRef)
   const [items, setItems] = useState<LongtermListItemDto[] | null>(null)
+  const [warning, setWarning] = useState<string>()
   const [error, setError] = useState<string | null>(null)
   const scheduled = useScheduled(root)
   const activePath = useTabStore(
     (state) => state.tabs.find((tab) => tab.id === state.activeTabId)?.filePath,
   )
 
+  const request = useRef(0)
   const refresh = useCallback(async () => {
+    const ticket = ++request.current
     if (!root) return
     const result = await window.cclinkStudio.workTask.listLongterm()
+    if (ticket !== request.current) return
     if (result.success) {
       setItems(result.data)
+      setWarning(result.warning)
       setError(null)
     } else setError(result.error)
   }, [root])
 
   useEffect(() => {
+    setItems(null)
+    setWarning(undefined)
+    setError(null)
     void refresh()
     const unsubscribe = window.cclinkStudio.workTask.onChanged((changed) => {
       if (changed === root) void refresh()
@@ -127,6 +135,11 @@ export function LongtermSidebar({
           <IconRefresh size={14} />
         </button>
       </div>
+      {root && !error && warning && (
+        <p role="alert" className="work-task-error">
+          {warning}
+        </p>
+      )}
       <div className="work-task-tree" role="tree" aria-label="周期值守列表">
         {!root ? (
           <p className="work-task-empty">周期值守属于本地项目，请先打开一个本地项目。</p>
@@ -135,17 +148,19 @@ export function LongtermSidebar({
         ) : items === null ? (
           <p className="work-task-empty">正在读取…</p>
         ) : items.length === 0 ? (
-          <div className="work-task-empty">
-            <p>这个项目还没有周期值守。</p>
-            <button
-              type="button"
-              className="sidebar-primary-button"
-              onClick={() => openNewLongtermForm()}
-            >
-              新建周期值守
-            </button>
-            <p className="muted">也可以在文件树里右键一个文件夹，选「为它建周期值守」。</p>
-          </div>
+          warning ? null : (
+            <div className="work-task-empty">
+              <p>这个项目还没有周期值守。</p>
+              <button
+                type="button"
+                className="sidebar-primary-button"
+                onClick={() => openNewLongtermForm()}
+              >
+                新建周期值守
+              </button>
+              <p className="muted">也可以在文件树里右键一个文件夹，选「为它建周期值守」。</p>
+            </div>
+          )
         ) : (
           items.map((item) => {
             const task = item.scheduledTask ? scheduled.byId.get(item.scheduledTask) : undefined

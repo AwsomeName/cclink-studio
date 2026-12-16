@@ -88,6 +88,8 @@ export interface OwnerWorkSnapshot {
 }
 
 export function createOwnerWork(port: OwnerWorkPort) {
+  let disposed = false
+  const receiptWaiters = new Set<() => void>()
   let busy: ReadonlySet<string> = new Set()
   const activeWork = () => busy
   const listeners = new Set<() => void>()
@@ -99,7 +101,7 @@ export function createOwnerWork(port: OwnerWorkPort) {
   }
   const notify = () => listeners.forEach((f) => f())
 
-  const current = (id: string) => port.affair(id)
+  const current = (id: string) => (disposed ? undefined : port.affair(id))
   const changes = new Map<string, Promise<unknown>>()
   function serializeChange<T>(id: string, update: () => Promise<T>, decision = false) {
     const promise = (changes.get(id) ?? Promise.resolve()).then(update)
@@ -179,6 +181,7 @@ export function createOwnerWork(port: OwnerWorkPort) {
     question: boolean,
     externalInput = false,
   ) {
+    if (disposed) throw Error('Bot 运行时已停止')
     const worker = mode !== 'main' && mode !== CHAT
     if (worker && (!current(a.id)?.confirmed || current(a.id)?.directory?.error))
       throw Error('未取得生效约定，不能派工')
@@ -249,53 +252,77 @@ export function createOwnerWork(port: OwnerWorkPort) {
       throw new NotStarted('会话正在运行、压缩或已有排队消息。待会话空闲后可重试。')
     if (res.status !== 'accepted')
       throw Error(res.status === 'failed' ? res.error : '会话没有接受委托：' + res.status)
-    if (res.memoryUsed?.length) {
-      const receipt = res.memoryUsed.map((u) => u.id + ' v' + u.version).join('、')
-      await change(a.id, (r) => event(r, '本轮参考的记忆：' + receipt)).catch(() => {})
-    }
-    console.info('[Owner] 会话已接收', { affairId: a.id, session: mode, runId: res.runId })
-    if (!question)
-      await change(a.id, (r, v) => {
-        if (worker) {
-          const order = r.decisions?.at(-1)
-          if (order && order.kind !== 'deliver') order.workerRunId = res.runId
-          event(r, '执行会话 ' + workerLabel(mode) + ' 已接收本轮委托')
-        }
-        v.run = res.runId ?? null
-      })
-    return awaitReceipt(id, res.runId, ticket)
-  }
-  async function awaitReceipt(id: string, runId: string, ticket: string) {
-    const until = Date.now() + 180000
-    while (Date.now() < until) {
-      await new Promise((resolve) => setTimeout(resolve, 650))
-      const state = await port.agent.getRunStatus(id, runId)
-      if (!state || state.conversationId !== id || state.runId !== runId) continue
-      if (['starting', 'running', 'cancelling'].includes(state.status)) continue
-      if (state.status !== 'succeeded')
-        throw Error(state.errorMessage || '运行未完成：' + state.status)
-      const replies = port.agent.replies(id, runId)
-      if (!replies) continue
-      for (const reply of replies) {
-        const text = reply
-          .trim()
-          .replace(/^\x60{3}(?:json)?\s*/i, '')
-          .replace(/\s*\x60{3}$/, '')
-        try {
-          const val = JSON.parse(text)
-          if (val?.ticket === ticket) return val as Record<string, unknown>
-        } catch {
-          /* not a structured receipt */
-        }
+    try {
+      if (res.memoryUsed?.length) {
+        const receipt = res.memoryUsed.map((u) => u.id + ' v' + u.version).join('、')
+        await change(a.id, (r) => event(r, '本轮参考的记忆：' + receipt)).catch(() => {})
       }
-      throw Error('未找到与本轮委托匹配的结构化回复。')
+      console.info('[Owner] 会话已接收', { affairId: a.id, session: mode, runId: res.runId })
+      if (!question)
+        await change(a.id, (r, v) => {
+          if (worker) {
+            const order = r.decisions?.at(-1)
+            if (order && order.kind !== 'deliver') order.workerRunId = res.runId
+            event(r, '执行会话 ' + workerLabel(mode) + ' 已接收本轮委托')
+          }
+          v.run = res.runId ?? null
+        })
+    } catch (error) {
+      // The run was accepted, but its id could not be recorded for recovery.
+      port.agent.releaseReceipt?.(id, res.runId)
+      throw error
     }
-    throw Error('等待运行回执超时；未重复派工。')
+    return awaitReceipt(id, res.runId, ticket, worker)
+  }
+  async function awaitReceipt(id: string, runId: string, ticket: string, worker: boolean) {
+    const until = Date.now() + 180000
+    let recoverable = false
+    try {
+      while (Date.now() < until && !disposed) {
+        await new Promise<void>((resolve) => {
+          const wake = () => {
+            clearTimeout(timer)
+            receiptWaiters.delete(wake)
+            resolve()
+          }
+          const timer = setTimeout(wake, 650)
+          receiptWaiters.add(wake)
+        })
+        if (disposed) throw Error('Bot 运行时已停止')
+        const state = await port.agent.getRunStatus(id, runId)
+        if (!state || state.conversationId !== id || state.runId !== runId) continue
+        if (['starting', 'running', 'cancelling'].includes(state.status)) continue
+        if (state.status !== 'succeeded')
+          throw Error(state.errorMessage || '运行未完成：' + state.status)
+        const replies = port.agent.replies(id, runId, worker)
+        if (!replies) continue
+        for (const reply of replies) {
+          const text = reply
+            .trim()
+            .replace(/^\x60{3}(?:json)?\s*/i, '')
+            .replace(/\s*\x60{3}$/, '')
+          try {
+            const val = JSON.parse(text)
+            if (val?.ticket === ticket) {
+              recoverable = worker
+              return val as Record<string, unknown>
+            }
+          } catch {
+            /* not a structured receipt */
+          }
+        }
+        throw Error('未找到与本轮委托匹配的结构化回复。')
+      }
+      recoverable = worker && !disposed
+      throw Error('等待运行回执超时；未重复派工。')
+    } finally {
+      port.agent.releaseReceipt?.(id, runId, recoverable)
+    }
   }
   // ADR 0039: at most this many affairs advance at once; the rest wait their turn.
   const queued = new Map<string, (proceed: boolean) => void>()
   async function work(id: string, fn: () => Promise<void>) {
-    if (busy.has(id) || queued.has(id)) return
+    if (disposed || busy.has(id) || queued.has(id)) return
     if (busy.size >= OWNER_MAX_ACTIVE) {
       const proceed = await new Promise<boolean>((resolve) => {
         queued.set(id, (go) => {
@@ -311,6 +338,7 @@ export function createOwnerWork(port: OwnerWorkPort) {
     try {
       if (!current(id)?.paused) await fn()
     } catch (e) {
+      if (disposed) return
       console.warn('[Owner] 执行停止', {
         affairId: id,
         error: e instanceof Error ? e.message : String(e),
@@ -338,7 +366,7 @@ export function createOwnerWork(port: OwnerWorkPort) {
   const holding = (decisionId?: string) => !!decisionId && holds.has(decisionId)
   /** Resolves true when the window ends or the user dispatches now, false when they withdraw. */
   function hold(affairId: string, decisionId: string, until: number) {
-    if (current(affairId)?.paused) return Promise.resolve(false)
+    if (disposed || current(affairId)?.paused) return Promise.resolve(false)
     return new Promise<boolean>((resolve) => {
       const settle = (go: boolean) => {
         if (holds.get(decisionId)?.settle !== settle) return
@@ -912,6 +940,7 @@ export function createOwnerWork(port: OwnerWorkPort) {
             port.agent.conversation(a, key),
             prior.workerRunId!,
             prior.workerTicket!,
+            true,
           )
         : await sendRun(
             a,
@@ -960,7 +989,7 @@ export function createOwnerWork(port: OwnerWorkPort) {
       const selected = files.filter((file) =>
         candidates.some((c) => c.repo === file.repo && c.paths.includes(file.path)),
       )
-      await change(a.id, (r) => {
+      const saved = await change(a.id, (r) => {
         const dispatch = r.decisions?.at(-1)
         if (!dispatch?.workerRunId) throw Error('缺少本轮委托的运行记录')
         dispatch.workerReturned = true
@@ -969,6 +998,9 @@ export function createOwnerWork(port: OwnerWorkPort) {
           if (!selected.includes(file))
             event(r, workerLabel(key) + ' 选择的路径未在该来源的候选中找到：' + file.path)
       })
+      // Only now can recovery continue from workerFiles without the original reply.
+      const runId = saved.research?.decisions?.at(-1)?.workerRunId
+      if (runId) port.agent.releaseReceipt?.(port.agent.conversation(a, key), runId)
       return selected
     }
     const files = prior?.workerFiles ?? (await selectFiles())
@@ -1193,6 +1225,7 @@ export function createOwnerWork(port: OwnerWorkPort) {
             r.decisions!.at(-1)!.collectionClosed = true
             event(r, '用户决定重新取证，结束对原委托回执的等待')
           })
+          if (prior.workerRunId) port.agent.releaseReceipt?.(conversationId, prior.workerRunId)
         } else {
           if (
             !prior.requests ||
@@ -1898,6 +1931,13 @@ export function createOwnerWork(port: OwnerWorkPort) {
   }
   return {
     snapshot,
+    dispose: () => {
+      disposed = true
+      listeners.clear()
+      for (const waiting of queued.values()) waiting(false)
+      for (const entry of holds.values()) entry.settle(false)
+      for (const wake of receiptWaiters) wake()
+    },
     serializeDecision: (id: string, decide: () => Promise<Affair>) =>
       serializeChange(id, decide, true),
     interrupted,

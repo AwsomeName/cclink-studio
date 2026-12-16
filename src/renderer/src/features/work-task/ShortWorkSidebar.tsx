@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   WORK_TASK_STATUS_LABEL,
   type WorkTaskMode,
@@ -82,6 +82,7 @@ export function ShortWorkSidebar({
   label?: string
 }): React.ReactElement {
   const [items, setItems] = useState<WorkTaskListItemDto[] | null>(null)
+  const [warning, setWarning] = useState<string>()
   const [error, setError] = useState<string | null>(null)
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
   const [filter, setFilterState] = useState<Filter>(() => {
@@ -99,17 +100,23 @@ export function ShortWorkSidebar({
   const local = workspaceRef.kind === 'local'
   const root = workspaceRef.kind === 'local' ? workspaceRef.path : null
 
+  const request = useRef(0)
   const refresh = useCallback(async () => {
+    const ticket = ++request.current
     if (!local) return
     const result = await window.cclinkStudio.workTask.list()
+    if (ticket !== request.current) return
     if (result.success) {
       setItems(mode ? result.data.filter((item) => belongsToMode(item, mode)) : result.data)
+      setWarning(result.warning)
       setError(null)
     } else setError(result.error)
   }, [local, mode])
 
   useEffect(() => {
     setItems(null)
+    setWarning(undefined)
+    setError(null)
     void refresh()
     // 外部编辑器改了任务文件时，回到 Studio 就重新读取。
     const onFocus = (): void => void refresh()
@@ -252,6 +259,11 @@ export function ShortWorkSidebar({
           ))}
         </div>
       )}
+      {root && !error && warning && (
+        <p role="alert" className="work-task-error">
+          {warning}
+        </p>
+      )}
       <div className="work-task-tree" role="tree" aria-label={`${label}列表`}>
         {!local ? (
           <p className="work-task-empty">工作属于本地项目，请先打开一个本地项目。</p>
@@ -260,13 +272,15 @@ export function ShortWorkSidebar({
         ) : items === null ? (
           <p className="work-task-empty">正在读取…</p>
         ) : items.length === 0 ? (
-          <div className="work-task-empty">
-            <p>这个项目还没有{label}的工作。</p>
-            <button type="button" className="sidebar-primary-button" onClick={startNew}>
-              新建{label}
-            </button>
-            <p className="muted">也可以在文件树里右键一个文件，选「对它发起工作」。</p>
-          </div>
+          warning ? null : (
+            <div className="work-task-empty">
+              <p>这个项目还没有{label}的工作。</p>
+              <button type="button" className="sidebar-primary-button" onClick={startNew}>
+                新建{label}
+              </button>
+              <p className="muted">也可以在文件树里右键一个文件，选「对它发起工作」。</p>
+            </div>
+          )
         ) : visible.length === 0 ? (
           <p className="work-task-empty">
             没有{filter === 'waiting' ? '等你确认' : '未完成'}的工作。

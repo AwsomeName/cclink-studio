@@ -1,3 +1,4 @@
+import { scanTaskFiles } from './task-file-scan'
 import { randomUUID } from 'node:crypto'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import {
@@ -21,9 +22,6 @@ import {
 import type { FileService } from '../fs/file-service'
 
 export const DEFAULT_WORK_TASK_DIR = '任务/短工作'
-const SKIP_DIRS = new Set(['.git', 'node_modules', '.cclink-studio', 'dist', 'out', 'build'])
-const MAX_DEPTH = 8
-const MAX_ENTRIES = 5000
 
 export interface WorkTaskSnapshot {
   /** Absolute path of the .work.md file. */
@@ -109,27 +107,10 @@ export class WorkTaskService {
   }
 
   /** Every .work.md under the project, bounded and skipping build/VCS folders. */
-  async list(root: string): Promise<WorkTaskListItem[]> {
-    const found: string[] = []
-    let visited = 0
-    const walk = async (dir: string, depth: number): Promise<void> => {
-      if (depth > MAX_DEPTH || visited > MAX_ENTRIES) return
-      const entries = await this.files.readDir(dir).catch(() => [])
-      for (const entry of entries) {
-        visited++
-        if (visited > MAX_ENTRIES) return
-        if (entry.type === 'directory') {
-          if (SKIP_DIRS.has(entry.name) || entry.name.startsWith('.') || entry.symbolicLink)
-            continue
-          await walk(entry.path, depth + 1)
-        } else if (isWorkTaskPath(entry.name)) {
-          found.push(entry.path)
-        }
-      }
-    }
-    await walk(root, 0)
+  async list(root: string, warn?: (message: string) => void): Promise<WorkTaskListItem[]> {
+    const found = await scanTaskFiles(this.files, root, isWorkTaskPath, warn)
     const items: WorkTaskListItem[] = []
-    for (const path of found.sort()) {
+    for (const path of found) {
       const snapshot = await this.read(path, root).catch((error: unknown) => ({
         path,
         relativePath: toPosix(relative(root, path)),

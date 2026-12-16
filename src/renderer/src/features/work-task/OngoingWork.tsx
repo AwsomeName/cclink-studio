@@ -16,22 +16,26 @@ const MAX_ROWS = 8
  */
 export function OngoingWork({ root }: { root: string }): React.ReactElement {
   const [items, setItems] = useState<WorkTaskListItemDto[] | null>(null)
+  const [warning, setWarning] = useState<string>()
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    let disposed = false
+    let generation = 0
     const refresh = (): void => {
+      const request = ++generation
       void window.cclinkStudio.workTask
         .list()
         .then((result) => {
-          if (disposed) return
+          if (request !== generation) return
           if (result.success) {
             setItems(result.data)
+            setWarning(result.warning)
             setError(null)
           } else setError(result.error)
         })
         .catch((reason: unknown) => {
-          if (!disposed) setError(reason instanceof Error ? reason.message : String(reason))
+          if (request === generation)
+            setError(reason instanceof Error ? reason.message : String(reason))
         })
     }
     refresh()
@@ -39,7 +43,7 @@ export function OngoingWork({ root }: { root: string }): React.ReactElement {
       if (changed === root) refresh()
     })
     return () => {
-      disposed = true
+      generation++
       unsubscribe()
     }
   }, [root])
@@ -63,12 +67,15 @@ export function OngoingWork({ root }: { root: string }): React.ReactElement {
           </span>
         )}
       </h2>
+      {!error && warning && <p role="alert">{warning}</p>}
       {error ? (
         <p role="alert">{error}</p>
       ) : items === null ? (
         <p>正在读取…</p>
       ) : open.length === 0 ? (
-        <p>没有进行中的工作。从左侧「工作模式」选一种做法新建。</p>
+        warning ? null : (
+          <p>没有进行中的工作。从左侧「工作模式」选一种做法新建。</p>
+        )
       ) : (
         <>
           {open.slice(0, MAX_ROWS).map((item) => (

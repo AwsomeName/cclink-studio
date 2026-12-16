@@ -59,7 +59,19 @@ describe('part edit steps', () => {
     })
     expect(marks(partEditSteps('done', state(revision(AFTER, 65))))).toMatchObject({
       confirm: 'done',
-      commit: 'done',
+      commit: 'pending',
     })
+    expect(
+      marks(
+        partEditSteps('done', state(revision(AFTER, 65)), {
+          state: 'committed',
+          commit: 'a'.repeat(40),
+        }),
+      ).commit,
+    ).toBe('done')
+    expect(
+      marks(partEditSteps('done', state(revision(AFTER, 65)), { state: 'failed', message: '冲突' }))
+        .commit,
+    ).toBe('failed')
   })
 })

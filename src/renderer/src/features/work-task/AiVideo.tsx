@@ -1,9 +1,11 @@
+import { gitStep } from './git-step'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { MediaProject, MediaProjectScene } from '@shared/media-production/media-project-types'
 import type {
   MediaRenderRuntimeStatus,
   MediaRenderTask,
 } from '@shared/media-production/media-render-types'
+import type { WorkTaskGitResult } from '@shared/ipc/work-task'
 import type { WorkTaskStatus } from '@shared/work-task/work-task-file'
 import { ExternalToolCard } from '../../components/external-tools/ExternalToolCard'
 
@@ -332,6 +334,7 @@ export function aiVideoSteps(
   status: WorkTaskStatus | null,
   state: AiVideoState,
   renderError: string | null,
+  git?: WorkTaskGitResult,
 ): VideoStep[] {
   const edited = storyboardEdited(state)
   const changes = sceneChanges(state.before, state.project)
@@ -406,12 +409,9 @@ export function aiVideoSteps(
               : undefined
           : undefined,
     },
-    {
-      key: 'commit',
-      label: '提交到 Git',
-      state: finished ? 'done' : 'pending',
-      evidence: '工程文件夹（分镜、素材、成片）+ 任务文件',
-    },
+    status === 'done'
+      ? gitStep(status, git)
+      : { ...gitStep(status), evidence: '工程文件夹（分镜、素材、成片）+ 任务文件' },
   ]
 }
 

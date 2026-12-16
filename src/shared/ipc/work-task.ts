@@ -10,7 +10,15 @@ import type { LongtermDocument, LongtermSchedule } from '../work-task/longterm-t
 
 export type WorkTaskResult<T> = { success: true; data: T } | { success: false; error: string }
 
+export type WorkListResult<T> = WorkTaskResult<T[]> & { warning?: string }
+
+export type WorkTaskGitResult =
+  | { state: 'committed'; commit: string }
+  | { state: 'not-repository' | 'unverified' | 'failed'; message: string }
+
 export interface WorkTaskSnapshotDto {
+  /** Only supplied for completed work. An absent result never proves a commit. */
+  git?: WorkTaskGitResult
   path: string
   relativePath: string
   hash: string
@@ -85,7 +93,7 @@ export interface UpdateLongtermRequest {
 export type WorkTaskUserTransition = 'dropped'
 
 export interface WorkTaskApiContract {
-  list(): Promise<WorkTaskResult<WorkTaskListItemDto[]>>
+  list(): Promise<WorkListResult<WorkTaskListItemDto>>
   read(input: { path: string }): Promise<WorkTaskResult<WorkTaskSnapshotDto>>
   create(input: CreateWorkTaskRequest): Promise<WorkTaskResult<WorkTaskSnapshotDto>>
   updateGoal(input: {
@@ -115,7 +123,7 @@ export interface WorkTaskApiContract {
   /** The task's current Agent conversation on this device, or null. */
   getSession(input: { path: string }): Promise<WorkTaskResult<string | null>>
   bindSession(input: { path: string; conversationId: string }): Promise<WorkTaskResult<null>>
-  listLongterm(): Promise<WorkTaskResult<LongtermListItemDto[]>>
+  listLongterm(): Promise<WorkListResult<LongtermListItemDto>>
   readLongterm(input: { path: string }): Promise<WorkTaskResult<LongtermSnapshotDto>>
   /** Writes the file and registers its schedule; `problem` says what did not happen. */
   createLongterm(
@@ -142,7 +150,7 @@ export interface WorkTaskPartBaselineDto {
 }
 
 export const workTaskIpc = {
-  list: defineIpcCall<[], WorkTaskResult<WorkTaskListItemDto[]>>('work-task:list'),
+  list: defineIpcCall<[], WorkListResult<WorkTaskListItemDto>>('work-task:list'),
   read: defineIpcCall<[{ path: string }], WorkTaskResult<WorkTaskSnapshotDto>>('work-task:read'),
   create: defineIpcCall<[CreateWorkTaskRequest], WorkTaskResult<WorkTaskSnapshotDto>>(
     'work-task:create',
@@ -178,7 +186,7 @@ export const workTaskIpc = {
   bindSession: defineIpcCall<[{ path: string; conversationId: string }], WorkTaskResult<null>>(
     'work-task:bind-session',
   ),
-  listLongterm: defineIpcCall<[], WorkTaskResult<LongtermListItemDto[]>>('work-task:list-longterm'),
+  listLongterm: defineIpcCall<[], WorkListResult<LongtermListItemDto>>('work-task:list-longterm'),
   readLongterm: defineIpcCall<[{ path: string }], WorkTaskResult<LongtermSnapshotDto>>(
     'work-task:read-longterm',
   ),

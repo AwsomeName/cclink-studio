@@ -1,3 +1,4 @@
+import { scanTaskFiles } from './task-file-scan'
 import { randomUUID } from 'node:crypto'
 import { basename, dirname, join, posix, relative, sep } from 'node:path'
 import {
@@ -22,9 +23,6 @@ import type { FileService } from '../fs/file-service'
 import type { ScheduledTaskService } from '../scheduled-task/scheduled-task-service'
 
 export const DEFAULT_LONGTERM_DIR = '任务/长期任务'
-const SKIP_DIRS = new Set(['.git', 'node_modules', '.cclink-studio', 'dist', 'out', 'build'])
-const MAX_DEPTH = 8
-const MAX_ENTRIES = 5000
 
 type Scheduled = Pick<ScheduledTaskService, 'save' | 'get' | 'runNow' | 'listRuns' | 'onChanged'>
 
@@ -124,6 +122,7 @@ export function longtermInstruction(document: LongtermDocument, relativeTaskPath
 export class LongtermTaskService {
   private readonly listeners = new Set<(root: string) => void>()
   private readonly reconciling = new Map<string, Promise<void>>()
+  private stopped = false
   private unsubscribe: (() => void) | null = null
 
   constructor(
@@ -132,6 +131,8 @@ export class LongtermTaskService {
     private readonly now: () => Date = () => new Date(),
   ) {}
 
+  // Background run records need their own notification. The IPC mutation wrapper
+  // already notifies once for create/update, including a partially saved definition.
   onChanged(listener: (root: string) => void): () => void {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
@@ -140,14 +141,22 @@ export class LongtermTaskService {
   /** Follow scheduled-task changes so finished runs are logged even with no view open. */
   start(): void {
     if (this.unsubscribe) return
+    this.stopped = false
     const service = this.scheduled()
     if (!service) return
-    this.unsubscribe = service.onChanged((root) => void this.reconcile(root))
+    const unsubscribe = service.onChanged((root) => {
+      if (this.unsubscribe === unsubscribe) void this.reconcile(root)
+    })
+    this.unsubscribe = unsubscribe
   }
 
-  stop(): void {
-    this.unsubscribe?.()
+  async stop(): Promise<void> {
+    this.stopped = true
+    const unsubscribe = this.unsubscribe
     this.unsubscribe = null
+    unsubscribe?.()
+    // Finish already accepted writes before a replacement can read the same files.
+    await Promise.all(this.reconciling.values())
   }
 
   private withRoot<T>(root: string, operation: () => Promise<T>): Promise<T> {
@@ -167,24 +176,10 @@ export class LongtermTaskService {
     }
   }
 
-  async list(root: string): Promise<LongtermListItem[]> {
-    const found: string[] = []
-    let visited = 0
-    const walk = async (dir: string, depth: number): Promise<void> => {
-      if (depth > MAX_DEPTH || visited > MAX_ENTRIES) return
-      const entries = await this.files.readDir(dir).catch(() => [])
-      for (const entry of entries) {
-        if (++visited > MAX_ENTRIES) return
-        if (entry.type === 'directory') {
-          if (SKIP_DIRS.has(entry.name) || entry.name.startsWith('.') || entry.symbolicLink)
-            continue
-          await walk(entry.path, depth + 1)
-        } else if (isLongtermPath(entry.name)) found.push(entry.path)
-      }
-    }
-    await walk(root, 0)
+  async list(root: string, warn?: (message: string) => void): Promise<LongtermListItem[]> {
+    const found = await scanTaskFiles(this.files, root, isLongtermPath, warn)
     const items: LongtermListItem[] = []
-    for (const path of found.sort()) {
+    for (const path of found) {
       const snapshot = await this.read(path, root).catch(
         (error: unknown): LongtermSnapshot => ({
           path,
@@ -335,7 +330,6 @@ export class LongtermTaskService {
       const run = await scheduled.runNow({ workspacePath: input.root, taskId })
       if (!run.success) return problem(`试运行没有开始：${run.error?.message ?? '未知原因'}`)
     }
-    this.emit(input.root)
     return { snapshot, problem: null }
   }
 
@@ -376,15 +370,11 @@ export class LongtermTaskService {
       text: string,
     ): Promise<{ snapshot: LongtermSnapshot; problem: string }> => {
       await this.appendRun(input.path, input.root, `${stamp(this.now())} ${text}`)
-      this.emit(input.root)
       return { snapshot: await this.read(input.path, input.root), problem: text }
     }
     const taskId = properties.scheduled_task
     const scheduled = this.scheduled()
-    if (!taskId) {
-      this.emit(input.root)
-      return { snapshot: next, problem: null }
-    }
+    if (!taskId) return { snapshot: next, problem: null }
     if (!scheduled) return problem('本机定时任务服务不可用，计划没有同步到定时调度')
     const current = await scheduled.get(input.root, taskId)
     if (!current.success || !current.task)
@@ -409,7 +399,6 @@ export class LongtermTaskService {
     const saved = await scheduled.save(saveInput)
     if (!saved.success) return problem(`同步定时任务失败：${saved.error?.message ?? '未知原因'}`)
     next = await this.read(input.path, input.root)
-    this.emit(input.root)
     return { snapshot: next, problem: null }
   }
 
@@ -419,11 +408,15 @@ export class LongtermTaskService {
 
   /** Appends one 运行记录 line per finished run that the file does not mention yet. */
   reconcile(root: string): Promise<void> {
+    if (this.stopped) return Promise.resolve()
     const previous = this.reconciling.get(root) ?? Promise.resolve()
     const next = previous
       .catch(() => undefined)
       .then(() => this.withRoot(root, () => this.reconcileNow(root)))
       .catch((error: unknown) => console.warn('[LongtermTask] 运行记录对账失败:', error))
+      .finally(() => {
+        if (this.reconciling.get(root) === next) this.reconciling.delete(root)
+      })
     this.reconciling.set(root, next)
     return next
   }

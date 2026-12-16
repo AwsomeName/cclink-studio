@@ -1,5 +1,9 @@
 import { workTaskIpcContracts } from '../../shared/ipc/work-task-contract'
-import { workTaskIpcEvents, type WorkTaskResult } from '../../shared/ipc/work-task'
+import {
+  workTaskIpcEvents,
+  type WorkTaskResult,
+  type WorkTaskSnapshotDto,
+} from '../../shared/ipc/work-task'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { cadScriptRevision } from '../../shared/cad/cad-script'
@@ -10,6 +14,7 @@ import {
   registerTrustedIpcContract,
   type TrustedRendererGuard,
 } from '../ipc/trusted-renderer-guard'
+import type { PublishingTaskFollower } from './publishing-task-follower'
 import type { WorkTaskService } from './work-task-service'
 import type { WorkTaskAgentBinding } from './work-task-agent-binding'
 import type { LongtermTaskService } from './longterm-task-service'
@@ -48,18 +53,25 @@ export function registerWorkTaskIpc(options: {
   fileService: FileService
   git: () => GitWorkspaceService | null
   binding: WorkTaskAgentBinding
+  publishing: PublishingTaskFollower
   longterm: LongtermTaskService
   getMainWindow: () => Electron.BrowserWindow | null
   guard: TrustedRendererGuard
-}): void {
+}): () => Promise<void> {
+  let stopped = false
   const { service, fileService, guard, binding } = options
   const notify = (root: string): void => {
+    if (stopped) return
     const window = options.getMainWindow()
     if (window && !window.isDestroyed()) window.webContents.send(workTaskIpcEvents.changed, root)
   }
-  binding.onChanged(notify)
-  options.longterm.onChanged(notify)
   const { longterm } = options
+  const reconcile = async (path: string, root: string) => {
+    const snapshot = await service.read(path, root)
+    return snapshot.document?.properties.mode === 'publishing'
+      ? options.publishing.reconcile(snapshot, root)
+      : binding.reconcile(snapshot, root)
+  }
   const inWorkspace = <T>(
     event: Electron.IpcMainInvokeEvent,
     operation: (root: string) => Promise<T>,
@@ -67,6 +79,7 @@ export function registerWorkTaskIpc(options: {
   ): Promise<WorkTaskResult<T>> =>
     run(() =>
       fileService.withAccess({ rendererId: event.sender.id }, async () => {
+        if (stopped) throw Error('工作服务已停止')
         const root = fileService.getCurrentAccessRoot()
         if (!root) throw new Error('短工作必须属于当前本地项目')
         try {
@@ -77,26 +90,56 @@ export function registerWorkTaskIpc(options: {
       }),
     )
 
-  registerTrustedIpcContract(workTaskIpcContracts.list, guard, (event) =>
-    inWorkspace(
+  registerTrustedIpcContract(workTaskIpcContracts.list, guard, async (event) => {
+    let warning: string | undefined
+    const result = await inWorkspace(
       event,
       async (root) => {
-        const items = await service.list(root)
-        // A task left 进行中 without a live run was interrupted: it now waits for you.
+        const items = await service.list(root, (message) => {
+          warning = message
+        })
         for (const item of items) {
-          if (item.status !== 'running') continue
-          const snapshot = await binding.reconcile(await service.read(item.path, root), root)
+          if (
+            item.status !== 'running' &&
+            (item.mode !== 'publishing' || item.status === 'done' || item.status === 'dropped')
+          )
+            continue
+          const snapshot = await reconcile(item.path, root)
           item.status = snapshot.document?.properties.status ?? item.status
         }
         return items
       },
       false,
-    ),
-  )
+    )
+    return warning ? { ...result, warning } : result
+  })
   registerTrustedIpcContract(workTaskIpcContracts.read, guard, (event, input) =>
     inWorkspace(
       event,
-      async (root) => binding.reconcile(await service.read(input.path, root), root),
+      async (root): Promise<WorkTaskSnapshotDto> => {
+        const snapshot = await reconcile(input.path, root)
+        const document = snapshot.document
+        if (document?.properties.status !== 'done') return snapshot
+        const git = options.git()
+        const receipt = await git?.verifyWorkCommit({
+          workspacePath: root,
+          taskId: document.properties.id,
+          taskHash: snapshot.hash,
+          paths: service.writablePaths(snapshot, root),
+        })
+        const failed = document.records
+          .at(-1)
+          ?.text.match(/^\d{4}-\d\d-\d\d \d\d:\d\d 未提交到 Git：(.*)$/)
+        return {
+          ...snapshot,
+          git:
+            receipt?.state === 'committed' || receipt?.state === 'not-repository'
+              ? receipt
+              : failed
+                ? { state: 'failed', message: failed[1] }
+                : (receipt ?? { state: 'unverified', message: 'Git 服务不可用，提交待核对' }),
+        }
+      },
       false,
     ),
   )
@@ -117,17 +160,21 @@ export function registerWorkTaskIpc(options: {
       false,
     ),
   )
-  registerTrustedIpcContract(workTaskIpcContracts.listLongterm, guard, (event) =>
-    inWorkspace(
+  registerTrustedIpcContract(workTaskIpcContracts.listLongterm, guard, async (event) => {
+    let warning: string | undefined
+    const result = await inWorkspace(
       event,
       async (root) => {
         // Catch up on runs that finished while no change was observed (e.g. before a restart).
         void longterm.reconcile(root)
-        return longterm.list(root)
+        return longterm.list(root, (message) => {
+          warning = message
+        })
       },
       false,
-    ),
-  )
+    )
+    return warning ? { ...result, warning } : result
+  })
   registerTrustedIpcContract(workTaskIpcContracts.readLongterm, guard, (event, input) =>
     inWorkspace(event, (root) => longterm.read(input.path, root), false),
   )
@@ -199,16 +246,36 @@ export function registerWorkTaskIpc(options: {
         `${properties.title}\n\n短工作（${WORK_TASK_MODE_LABEL[properties.mode]}）完成。\n\n` +
         `Studio-Work: ${properties.id}`
       const git = options.git()
-      if (!git) return { snapshot: done, commit: null, commitMessage }
-      const result = await git.commitPaths({
-        workspacePath: root,
-        paths: service.writablePaths(done, root),
-        message: commitMessage,
-      })
+      const result = git
+        ? await git
+            .commitPaths({
+              workspacePath: root,
+              paths: service.writablePaths(done, root),
+              message: commitMessage,
+            })
+            .catch(() => ({
+              success: false,
+              commit: null,
+              message: 'Git 操作异常，请核对仓库历史',
+            }))
+        : { success: false, commit: null, message: 'Git 服务不可用' }
       const snapshot = result.success
         ? done
         : await service.appendRecord(input.path, root, `未提交到 Git：${result.message}`)
-      return { snapshot, commit: result.commit, commitMessage }
+      return { snapshot, commit: result.success ? result.commit : null, commitMessage }
     }),
   )
+
+  // Subscribe only after every handler registered, so registration failures leave no listeners.
+  const offBinding = binding.onChanged(notify)
+  const offLongterm = longterm.onChanged(notify)
+  let stopping: Promise<void> | undefined
+  return () => {
+    if (stopping) return stopping
+    stopped = true
+    offBinding()
+    offLongterm()
+    stopping = Promise.all([longterm.stop(), options.publishing.stop()]).then(() => {})
+    return stopping
+  }
 }

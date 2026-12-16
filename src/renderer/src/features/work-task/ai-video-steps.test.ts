@@ -44,6 +44,17 @@ const marks = (steps: ReturnType<typeof aiVideoSteps>) =>
   Object.fromEntries(steps.map((step) => [step.key, step.state]))
 
 describe('AI video steps', () => {
+  it('does not infer a commit from acceptance alone', () => {
+    expect(marks(aiVideoSteps('done', state({}), null)).commit).toBe('pending')
+    expect(
+      marks(aiVideoSteps('done', state({}), null, { state: 'committed', commit: 'a'.repeat(40) }))
+        .commit,
+    ).toBe('done')
+    expect(
+      marks(aiVideoSteps('done', state({}), null, { state: 'not-repository', message: '非仓库' }))
+        .commit,
+    ).toBe('pending')
+  })
   it('lists per-scene changes against 改前', () => {
     expect(sceneChanges(before, after)).toEqual([
       {

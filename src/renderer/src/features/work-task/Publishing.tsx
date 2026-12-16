@@ -280,7 +280,11 @@ export function usePublishingAffair(
     const link = await window.cclinkStudio.workTask.getAffair({ path })
     if (!link.success) return setError(link.error)
     setAffairId(link.data)
-    if (!link.data) return setAffair(null)
+    if (!link.data) {
+      setAffair(null)
+      setError('本机未找到关联的发布任务，发布状态待核对')
+      return
+    }
     const snapshot = await window.cclinkStudio.webAffairs.getSnapshot({ workspaceRef })
     if (!snapshot.success) return setError(snapshot.error.message)
     const found = snapshot.data.affairs.find((item) => item.id === link.data) ?? null

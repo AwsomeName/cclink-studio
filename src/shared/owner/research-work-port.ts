@@ -69,6 +69,8 @@ export interface OwnerWorkPort {
     getStatus(id: string): Promise<{ busy: boolean }>
     getRunStatus(id: string, runId: string): Promise<AgentRuntimeRunRecord | null>
     /** The run's assistant texts, newest first; null while the reply is still being written. */
-    replies(id: string, runId: string): string[] | null
+    replies(id: string, runId: string, untilWorkerSave?: boolean): string[] | null
+    /** Release ephemeral replies. Only a resumable worker may need a late receipt. */
+    releaseReceipt?(id: string, runId: string, recoverable?: boolean): void
   }
 }
