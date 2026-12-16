@@ -92,23 +92,7 @@ export interface AgentPanelSelect {
   options: Array<{ value: string; label: string; detail?: string; disabled?: boolean }>
   onChange(value: string): void
 }
-function PanelSelect({ model }: { model: AgentPanelSelect }): ReactElement {
-  return (
-    <select
-      aria-label={model.label}
-      value={model.value}
-      onChange={(event) => model.onChange(event.target.value)}
-    >
-      {model.options.map((option) => (
-        <option key={option.value} value={option.value} disabled={option.disabled}>
-          {option.label}
-        </option>
-      ))}
-    </select>
-  )
-}
 export interface AgentPanelHeaderModel {
-  selector?: AgentPanelSelect
   editTitle?: { id: string; annotation?: string; save: (title: string, note: string) => void }
   title: string
   runtimeLabel: string
@@ -450,7 +434,7 @@ export function AgentPanelView({ model }: { model: AgentPanelViewModel }): React
         ) : (
           <PanelHeader key={model.timelineKey} model={model.header} compact={compact} />
         )}
-        {!compact && <ContextBar chips={model.contextChips} />}
+        {!compact && model.contextChips.length > 0 && <ContextBar chips={model.contextChips} />}
         <NoticePermissionArea notices={model.notices} activities={[]} permissions={[]} />
         <MessageTimeline
           items={timeline}
@@ -605,7 +589,6 @@ export function PanelHeader({
         )}
         <span>{model.runtimeLabel}</span>
       </div>
-      {model.selector && <PanelSelect model={model.selector} />}
       {statusAndDiagnostics}
     </header>
   )

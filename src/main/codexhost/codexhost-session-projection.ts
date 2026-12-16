@@ -14,6 +14,16 @@ import { record, text } from './codexhost-client'
  */
 
 const MAX_OUTPUT = 8_000
+const STEP_LABEL: Record<string, string> = {
+  webSearch: '联网搜索',
+  mcpToolCall: '调用工具',
+  dynamicToolCall: '调用工具',
+  collabAgentToolCall: '协作 Agent',
+  imageView: '查看图片',
+  imageGeneration: '生成图片',
+  enteredReviewMode: '开始审查',
+  exitedReviewMode: '结束审查',
+}
 const NATIVE_APPROVALS = new Set([
   'item/commandExecution/requestApproval',
   'item/fileChange/requestApproval',
@@ -142,6 +152,9 @@ export function projectSnapshot(snapshot: Record<string, unknown>, hints: Projec
       return {
         id,
         state,
+        ...(typeof turn['startedAt'] === 'number' && turn['startedAt'] > 0
+          ? { startedAt: Math.round(turn['startedAt'] * 1000) }
+          : {}),
         ...(reason ? { interruptReason: reason } : {}),
         ...(turn['itemsView'] === 'summary' ? { summaryOnly: true } : {}),
         ...(state === 'failed' && error ? { error: clip(error, 500) } : {}),
@@ -235,13 +248,30 @@ function projectItem(item: Record<string, unknown>): CodexHostItemView | null {
           .slice(0, 50),
         status: text(item['status']) ?? '',
       }
-    case 'reasoning':
+    case 'reasoning': {
+      // Only the summary the AI publishes, as local chats show; never its raw reasoning.
+      const summary = (Array.isArray(item['summary']) ? item['summary'] : [])
+        .filter((part): part is string => typeof part === 'string' && Boolean(part.trim()))
+        .join('\n\n')
+      return summary ? { kind: 'reasoning', id, text: clip(summary, MAX_OUTPUT) } : null
+    }
+    case 'plan':
+      return text(item['text']) ? { kind: 'assistant', id, text: clip(text(item['text'])!) } : null
     case 'contextCompaction':
       return null
-    default:
-      return typeof item['type'] === 'string'
-        ? { kind: 'other', id, label: clip(item['type'], 80) }
-        : null
+    default: {
+      const type = text(item['type'])
+      if (!type) return null
+      const detail = text(item['query']) ?? text(item['tool'])
+      const status = text(item['status'])
+      return {
+        kind: 'other',
+        id,
+        label: clip(Object.hasOwn(STEP_LABEL, type) ? STEP_LABEL[type]! : type, 80),
+        ...(detail ? { detail: clip(detail, 200) } : {}),
+        ...(status ? { status } : {}),
+      }
+    }
   }
 }
 

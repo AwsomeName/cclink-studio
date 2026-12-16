@@ -1,4 +1,6 @@
 import { expect, it, vi } from 'vitest'
+import type { CodexHostTurnView } from '@shared/codexhost-session'
+import { buildContentRenderUnits } from '../../components/common/ConversationMessageRenderer'
 import { projectInteraction, projectTurns } from './CodexHostAgentPanel'
 
 it('keeps question IDs, free text and multi-select answers across the controller boundary', () => {
@@ -62,9 +64,51 @@ it('projects synchronized messages and unknown outcomes', () => {
       ['u'],
     ),
   ).toMatchObject([
-    { kind: 'message', message: { rawText: '同步追加 · from web' } },
+    {
+      kind: 'message',
+      message: { rawText: 'from web', content: [{ text: '同步追加 · from web' }] },
+    },
     { kind: 'status', label: '结果未知' },
   ])
+})
+it('shows a finished turn like a local chat: one reply, folded steps, no status line', () => {
+  const items: CodexHostTurnView['items'] = [
+    { id: 'u', kind: 'user', text: 'go' },
+    { id: 'r', kind: 'reasoning', text: 'thinking' },
+    { id: 'c1', kind: 'command', command: 'ls', status: 'completed', exitCode: 0, output: 'a' },
+    { id: 'c2', kind: 'command', command: 'no', status: 'failed', exitCode: 1 },
+    { id: 'w', kind: 'other', label: '联网搜索', detail: 'q' },
+    { id: 'a', kind: 'assistant', text: 'done' },
+  ]
+  const done = projectTurns([{ id: 't', state: 'completed', startedAt: 5, items }], 's', null)
+  expect(done).toMatchObject([
+    { kind: 'message', message: { role: 'user', timestamp: 5 } },
+    { kind: 'message', message: { role: 'assistant', timestamp: 5, rawText: 'done' } },
+  ])
+  const reply = done[1]!
+  if (reply.kind !== 'message') throw new Error('expected a message')
+  expect(reply.message.isStreaming).toBeUndefined()
+  expect(buildContentRenderUnits(reply.message.content).map((unit) => unit.type)).toEqual([
+    'thinking_group',
+    'tool_group',
+    'block',
+  ])
+  expect(reply.message.content.filter((block) => block.type === 'tool_result')).toMatchObject([
+    { is_error: false, content: '完成 · 退出码 0\na' },
+    { is_error: true },
+    { is_error: false },
+  ])
+
+  // Still running: the reply streams and its last step waits for a result.
+  const live = projectTurns([{ id: 't', state: 'running', items: items.slice(0, 5) }], 's', null)
+  expect(live).toHaveLength(2)
+  expect(live[1]).toMatchObject({ message: { isStreaming: true } })
+  expect(
+    projectTurns([{ id: 't', state: 'running', items: items.slice(0, 1) }], 's', null).at(-1),
+  ).toMatchObject({ kind: 'status', label: '执行中' })
+  expect(projectTurns([{ id: 't', state: 'failed', error: 'x', items }], 's', null).at(-1)).toEqual(
+    expect.objectContaining({ kind: 'status', label: '执行失败', detail: 'x' }),
+  )
 })
 it('says below the turns read as summaries that they are shortened', () => {
   const turn = (id: string, summaryOnly?: boolean) => ({

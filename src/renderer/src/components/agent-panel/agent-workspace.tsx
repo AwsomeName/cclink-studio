@@ -9,7 +9,10 @@ import {
   type WorkspaceConversationGroups,
 } from '../../features/agent-conversations/local-session-sidebar'
 import { RemoteSessionsSidebar } from '../../features/cclink-remote/RemoteSessionsSidebar'
-import { CodexHostSessionsList } from '../../features/codexhost-workspace/codexhost-session-list'
+import {
+  CodexHostSessionsList,
+  useCodexHostActivityCounts,
+} from '../../features/codexhost-workspace/codexhost-session-list'
 import { useCodexHostSessionStore } from '../../features/codexhost-workspace/codexhost-session-store'
 import type { SessionActivityFilter } from '../../stores/ui-store'
 import { AgentPanel } from './AgentPanel'
@@ -34,8 +37,7 @@ export function AgentWorkspace({
   const workspaceKey = workspaceRefKey(workspace) ?? 'global'
   const listVisible = useUIStore((state) => state.agentContentMode === 'list')
   const codexHost = workspace.kind === 'remote' && workspace.transport === 'codexhost'
-  const activityFilter = useUIStore((state) => state.sessionActivityFilter)
-  const filter = codexHost ? null : activityFilter
+  const filter = useUIStore((state) => state.sessionActivityFilter)
   const archived = useUIStore((state) => state.agentArchivedOnly)
   const scrollRef = useRef<HTMLDivElement>(null)
   const conversations = useAgentStore((state) => state.conversations)
@@ -50,6 +52,9 @@ export function AgentWorkspace({
       : 0,
   )
   const byStatus = conversationsByActivity(groups.current, activeId, pending)
+  const codexHostCounts = useCodexHostActivityCounts(codexHost ? workspace : null)
+  const countOf = (label: SessionActivityFilter): number =>
+    codexHost ? codexHostCounts[label] : byStatus[label].length
   const active = conversations[activeId]
   useEffect(() => {
     if (
@@ -67,8 +72,8 @@ export function AgentWorkspace({
       scrollRef.current.scrollTop = filter ? 0 : (listScrollPositions.get(workspaceKey) ?? 0)
   }, [workspaceKey, listVisible, filter])
   const otherSessionCounts =
-    variant === 'side' && !listVisible && workspace.kind !== 'remote'
-      ? SESSION_ACTIVITY_LABELS.map((label) => ({ label, count: byStatus[label].length })).filter(
+    variant === 'side' && !listVisible && (workspace.kind !== 'remote' || codexHost)
+      ? SESSION_ACTIVITY_LABELS.map((label) => ({ label, count: countOf(label) })).filter(
           ({ count }) => count > 0,
         )
       : []
@@ -101,7 +106,7 @@ export function AgentWorkspace({
                 (filter ? (
                   <>
                     <span>
-                      {filter} · {byStatus[filter].length}
+                      {filter} · {countOf(filter)}
                     </span>
                     <button type="button" onClick={() => showFilter(null)}>
                       查看全部
@@ -165,7 +170,13 @@ function AgentSessionList({
   const tabs = useTabStore((state) => state.tabs)
   const agent = useAgentStore.getState()
   if (workspace.kind === 'remote' && workspace.transport === 'codexhost')
-    return <CodexHostSessionsList workspaceRef={workspace} archivedOnly={archivedOnly} />
+    return (
+      <CodexHostSessionsList
+        workspaceRef={workspace}
+        archivedOnly={archivedOnly}
+        activityFilter={activityFilter}
+      />
+    )
   if (workspace.kind === 'remote')
     return (
       <RemoteSessionsSidebar

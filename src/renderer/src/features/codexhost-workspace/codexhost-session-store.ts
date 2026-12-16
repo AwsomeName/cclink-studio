@@ -48,7 +48,16 @@ export interface CodexHostSessionActivity {
   removed?: boolean
 }
 
+interface Draft {
+  text: string
+  images: TransientImageAttachment[]
+}
+export const EMPTY_DRAFT: Draft = { text: '', images: [] }
+
 interface CodexHostSessionState {
+  /** Unsent input per session (or per workspace for a new one). In memory only. */
+  drafts: Record<string, Draft>
+  updateDraft(key: string, change: (draft: Draft) => Draft): void
   activities: Record<string, CodexHostSessionActivity>
   /** Latest turn the user has seen per session; a completed turn beyond it is「新完成」. */
   seenTurns: Record<string, string>
@@ -80,6 +89,21 @@ const readsLanded = new Map<string, number>()
 
 type LocalSend = { text: string; cancel: () => void }
 const localSends = new Map<string, Set<LocalSend>>()
+
+/** Requests Studio itself answered or stopped: their closing is no news to the user. */
+const settledHere = new Set<string>()
+const requestKey = (sessionId: string, epoch: string | undefined, requestId: string): string =>
+  JSON.stringify([sessionId, epoch, requestId])
+
+/** Call before answering; the returned function takes it back when the answer did not go through. */
+export function settleHere(
+  sessionId: string,
+  requests: { epoch?: string; requestId: string }[],
+): () => void {
+  const keys = requests.map((item) => requestKey(sessionId, item.epoch, item.requestId))
+  for (const key of keys) settledHere.add(key)
+  return () => keys.forEach((key) => settledHere.delete(key))
+}
 
 function clearLocalSends(sessionId: string) {
   for (const entry of localSends.get(sessionId) ?? []) entry.cancel()
@@ -178,6 +202,18 @@ function leaveSession(sessionId: string): void {
 }
 
 export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get) => ({
+  drafts: {},
+  updateDraft(key, change) {
+    set((state) => {
+      const draft = change(state.drafts[key] ?? EMPTY_DRAFT)
+      return {
+        drafts:
+          draft.text || draft.images.length
+            ? { ...state.drafts, [key]: draft }
+            : omit(state.drafts, key),
+      }
+    })
+  },
   activities: {},
   seenTurns: {},
   markSeen(sessionId) {
@@ -391,6 +427,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     readsStarted.set(sessionId, ticket)
     readsLanded.set(sessionId, ticket)
     set((state) => ({
+      drafts: omit(state.drafts, sessionId),
       outboxes: omit(state.outboxes, sessionId),
       views: omit(state.views, sessionId),
       viewErrors: omit(state.viewErrors, sessionId),
@@ -481,13 +518,19 @@ function syncNotice(
   if (!previous || !sameEpoch || next.removed) return { messageIds: [] }
   const marked = new Set(old?.messageIds)
   const closed = previous.interactions.find(
-    (i) => !i.questions && !next.interactions.some((n) => n.requestId === i.requestId),
+    (i) =>
+      !i.questions &&
+      !next.interactions.some((n) => n.requestId === i.requestId) &&
+      !settledHere.has(requestKey(sessionId, i.epoch, i.requestId)),
   )
+  // It is about the turn it happened in, not about the ones after it.
+  const sameTurn = previous.turns.at(-1)?.id === next.turns.at(-1)?.id
   return {
     messageIds: messages(next)
       .map((i) => i.id)
       .filter((id) => marked.has(id) || appended.has(id)),
-    closedApproval: closed?.title ?? (next.interactions.length ? undefined : old?.closedApproval),
+    closedApproval:
+      closed?.title ?? (sameTurn && !next.interactions.length ? old?.closedApproval : undefined),
   }
 }
 

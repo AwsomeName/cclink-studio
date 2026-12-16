@@ -130,7 +130,11 @@ const row = (id) => page.locator(`.project-sessions-dock [data-conversation-id="
 const panel = () => page.locator('.chs-panel')
 const answer = (text) => panel().locator('.agent-message.assistant', { hasText: text })
 const asked = (text) => panel().locator('.agent-message.user', { hasText: text })
-const status = (text) => panel().locator('.agent-timeline-status').last().filter({ hasText: text })
+// As in local chats a completed turn has no line of its own: the reply stands and nothing runs.
+const finished = () =>
+  page.locator(
+    '.chs-panel:not(:has([data-agent-action="stop"])) .agent-messages > .agent-message.assistant:nth-last-child(2):not(.streaming)',
+  )
 const send = async (text) => {
   await page.getByLabel('CodexHost 消息').fill(text)
   await panel()
@@ -207,7 +211,7 @@ try {
     .getByRole('button', { name: '发送' })
     .click()
   await answer(`studio-${tag}`).waitFor({ timeout: 120_000 })
-  await status('已完成').waitFor()
+  await finished().waitFor()
   assert.ok(questions.length <= 1 && questions.every((text) => text.includes('仍要在这个会话里')))
   await shot('t4-continued.png')
   desktop = await openDesktop()
@@ -233,9 +237,9 @@ try {
   await shot('t5-running-elsewhere.png')
   await second.done()
   await answer(`live-${tag}`).waitFor({ timeout: 60_000 })
-  await status('已完成').waitFor()
+  await finished().waitFor()
   await shot('t6-finished.png')
-  pass('the state changes to 已完成 in A when B’s turn ends')
+  pass('the state changes to finished in A when B’s turn ends')
 
   const { thread } = await web('thread/start', { cwd: project })
   await page.waitForTimeout(8000)

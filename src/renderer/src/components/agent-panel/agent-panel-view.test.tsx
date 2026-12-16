@@ -186,6 +186,15 @@ describe('AgentPanelView product contract', () => {
     expect(html).not.toContain('<select')
   })
 
+  it('shows a center chat title once and no empty context row', () => {
+    const view = { ...model('remote', 'idle'), variant: 'center' as const, contextChips: [] }
+    view.header = { ...view.header, title: '远程会话标题' }
+    const html = renderToStaticMarkup(<AgentPanelView model={view} />)
+    expect(html.split('远程会话标题')).toHaveLength(2)
+    expect(html).not.toContain('<select')
+    expect(html).not.toContain('agent-context-bar')
+  })
+
   it('shows image upload progress and exposes a dedicated cancel action', () => {
     const uploadModel = model('remote', 'running')
     uploadModel.composer.uploadProgress = { label: '正在上传第 1/2 张图片', percent: 42 }
