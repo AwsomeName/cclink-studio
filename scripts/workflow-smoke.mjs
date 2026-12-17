@@ -1476,7 +1476,8 @@ async function main() {
       JSON.stringify(beforeOtherSettings) === JSON.stringify(afterOtherSettings),
       'restoring shortcut defaults changed unrelated settings',
     )
-    assert((await findRow.locator('kbd').innerText()).includes('F'), 'find default did not return')
+    // The settings IPC can reflect the reset before React renders the restored binding.
+    await findRow.locator('kbd', { hasText: /F/ }).waitFor({ state: 'visible', timeout: 5_000 })
 
     await page.locator('#studio-settings-page').getByRole('button', { name: '返回工作台' }).click()
     await page.getByRole('tab', { name: /notes\.md/ }).click()
