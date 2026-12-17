@@ -34,7 +34,7 @@ export interface WorkspaceBootstrapDeps {
   hydrateFileTree: (value: unknown) => void
   hydrateAgentConversations: (
     value: unknown,
-    options?: { workspaceRef?: WorkspaceRef; merge?: boolean },
+    options?: { workspaceRef?: WorkspaceRef; merge?: boolean; versions?: [string, string][] },
   ) => void
   getHydratedAgentConversations?: () => unknown
   initWorkspace: (
@@ -146,6 +146,7 @@ export async function restoreWorkspaceState(
     deps.hydrateAgentConversations(scopedAgentSnapshot.value, {
       workspaceRef,
       merge: true,
+      ...(snapshot.conversationFiles ? { versions: snapshot.conversationFiles.versions } : {}),
     })
     const saved = sections.agentConversations as { activeConversationId?: unknown } | undefined
     try {

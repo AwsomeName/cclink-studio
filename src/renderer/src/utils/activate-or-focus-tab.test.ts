@@ -11,7 +11,10 @@ describe('activateOrFocusTab', () => {
   beforeEach(() => {
     focusTabWindow.mockReset().mockResolvedValue({ success: true, data: null })
     vi.stubGlobal('window', { cclinkStudio: { workbenchWindow: { focusTabWindow } } })
-    useTabStore.setState({ activeTabId: 'note' })
+    useTabStore.setState({
+      tabs: ['note', 'page'].map((id) => ({ id, type: 'browser', icon: 'B', title: id })),
+      activeTabId: 'note',
+    })
     useWorkbenchWindowStore.setState({ placements: {} })
   })
 

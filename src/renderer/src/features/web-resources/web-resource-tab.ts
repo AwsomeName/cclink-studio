@@ -1,11 +1,13 @@
 import type { WebResourceLaunchDescriptor } from '@shared/web-resources/web-resource-types'
-import type { WorkspaceRef } from '@shared/workspace-ref'
-import { useTabStore } from '../../stores'
+import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
+import { currentTabWorkspace, useTabStore } from '../../stores/tab-store'
 
 export function openResolvedWebResourceTab(
   descriptor: WebResourceLaunchDescriptor,
   workspaceRef: WorkspaceRef,
 ): string {
+  if (workspaceRefKey(currentTabWorkspace()) !== workspaceRefKey(workspaceRef))
+    throw new Error('来源项目已切换')
   const store = useTabStore.getState()
   store.openTab({
     type: 'browser',

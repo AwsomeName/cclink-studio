@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { dietLedger, parseDiaryRows } from './diary-ledger'
-import { parseDiet } from './diary-diet'
+import { dietLedger, parseDiaryRows } from '../space-views/diary-ledger'
+import { parseDiet } from '../space-views/diary-diet'
 
 describe('parseDiet', () => {
   it('parses a typical daily diet line with categories and eatenOut', () => {

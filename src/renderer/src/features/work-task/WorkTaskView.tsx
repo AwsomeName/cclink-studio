@@ -137,6 +137,7 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
   const writable = resources.filter((item) => item.access === 'write')
   const isBoard = properties?.mode === 'board-check'
   const isPublishing = properties?.mode === 'publishing'
+  const isActive = useTabStore((s) => s.activeTabId === tab.id)
   const isPart = properties?.mode === 'part-edit'
   const commitStep = gitStep(status, snapshot?.git)
   const part = usePartEdit(path, root, writable[0]?.path ?? null, snapshot?.hash ?? '', isPart)
@@ -169,10 +170,10 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
 
   // Entering the task shows its own conversation on the right (no new session just by looking).
   useEffect(() => {
-    if (!properties) return
+    if (!properties || !isActive) return
     void showWorkTaskConversation(path, properties.title, { create: false }).catch(() => undefined)
     // Only when the task (not every refresh) changes.
-  }, [path, properties?.id])
+  }, [path, properties?.id, isActive])
 
   useEffect(() => {
     if (!resource && isBoard) setResource(BOARD_TAB)

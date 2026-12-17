@@ -1,3 +1,4 @@
+import { tabMatchesWorkspace } from '@shared/tab-workspace'
 import type { WorkspaceRef } from '@shared/workspace-ref'
 import { globalWorkspaceRef, localWorkspaceRef, workspaceRefKey } from '@shared/workspace-ref'
 
@@ -183,46 +184,8 @@ function isTabCompatibleWithWorkspace(
   tab: Record<string, unknown>,
   workspaceRef: WorkspaceRef,
 ): boolean {
-  if (tab.type === 'settings' && tab.settingsSection !== 'workspace') return true
-  if (tab.workspaceRef && typeof tab.workspaceRef === 'object') {
-    const existingKey = workspaceRefKey(tab.workspaceRef as WorkspaceRef)
-    if (existingKey !== workspaceRefKey(workspaceRef)) return false
-  }
-  if (workspaceRef.kind !== 'local') return true
-  if (tab.type === 'browser' && !tab.workspaceRef) return false
-
-  if (typeof tab.filePath === 'string' && !isPathInside(tab.filePath, workspaceRef.path)) {
-    return false
-  }
-  if (tab.hardwareGerber && typeof tab.hardwareGerber === 'object') {
-    const workspacePath = (tab.hardwareGerber as { workspacePath?: unknown }).workspacePath
-    if (typeof workspacePath === 'string' && workspacePath !== workspaceRef.path) return false
-  }
-  if (tab.conversation && typeof tab.conversation === 'object') {
-    const runtime = (tab.conversation as { runtime?: unknown }).runtime
-    if (
-      runtime &&
-      typeof runtime === 'object' &&
-      !isRuntimeCompatibleWithWorkspace(runtime as Record<string, unknown>, workspaceRef)
-    ) {
-      return false
-    }
-  }
-  for (const key of ['terminal', 'terminalRecord'] as const) {
-    const value = tab[key]
-    if (!value || typeof value !== 'object') continue
-    const runtime = (value as { runtime?: unknown }).runtime
-    if (!runtime || typeof runtime !== 'object') continue
-    const ref = (runtime as { workspaceRef?: unknown }).workspaceRef
-    if (
-      ref &&
-      typeof ref === 'object' &&
-      workspaceRefKey(ref as WorkspaceRef) !== workspaceRef.path
-    ) {
-      return false
-    }
-  }
-  return true
+  if (tab.type === 'browser' && !tab.workspaceRef && workspaceRef.kind === 'local') return false
+  return tabMatchesWorkspace(tab, workspaceRefKey(workspaceRef))
 }
 
 function isRuntimeCompatibleWithWorkspace(

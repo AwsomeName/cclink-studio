@@ -10,6 +10,8 @@ import type { AgentSkillRef } from '../../shared/agent-role'
 import type { AgentRuntimeBinding } from '../../shared/agent-runtime'
 
 export interface AgentSendMessageContext {
+  /** Main-issued only for an interactive message from the local workbench. */
+  interactiveLocalMessage?: true
   reviewUserMessages?: string[]
   /** Studio-owned task only. Never accepted from renderer IPC. */
   /** Assigned by OwnerRuntime only; binds this worker run to its responsible Bot. */

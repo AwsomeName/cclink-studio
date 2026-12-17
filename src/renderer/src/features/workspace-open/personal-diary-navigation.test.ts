@@ -109,6 +109,8 @@ describe('personal-diary-navigation & ActivityBar diary order', () => {
 
     expect(getFeatureLabels().slice(0, 3)).toEqual(['今天', '主页', '日记'])
 
+    expect(getFeatureLabels().slice(12)).toEqual(['同步', '交办', 'Bot', '浏览器', '个性化'])
+
     // 2. Another independent diary workspace (not fixed My Space)
     await act(async () => {
       useWorkspaceStore.setState({
@@ -123,5 +125,6 @@ describe('personal-diary-navigation & ActivityBar diary order', () => {
     })
 
     expect(getFeatureLabels().slice(0, 3)).toEqual(['今天', '主页', '日记'])
+    expect(getFeatureLabels()).not.toContain('个性化')
   })
 })

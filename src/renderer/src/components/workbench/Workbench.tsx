@@ -1,3 +1,4 @@
+import { belongsToWorkspace } from '../../stores/tab-store'
 import { isMarkdownPath } from '../../utils/content-presentation'
 import { ContentPresentationBar } from './ContentPresentationBar'
 import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react'
@@ -112,7 +113,11 @@ export function Workbench({
       isDetachedFromMain(placements[tab.id]) &&
       placements[tab.id]?.workspaceKey === workspaceRefKey(activeWorkspaceRef),
   )
-  const tabs = allTabs.filter((tab) => !isDetachedFromMain(placements[tab.id]))
+  const tabs = allTabs.filter(
+    (tab) =>
+      belongsToWorkspace(tab, workspaceRefKey(activeWorkspaceRef)) &&
+      !isDetachedFromMain(placements[tab.id]),
+  )
   const activeTabId = useTabStore((s) => s.activeTabId)
   const activateTab = useTabStore((s) => s.activateTab)
   const reorderTabs = useTabStore((s) => s.reorderTabs)

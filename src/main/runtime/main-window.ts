@@ -1,6 +1,6 @@
 import { BrowserWindow } from 'electron'
 import { pathToFileURL } from 'node:url'
-import { APP_DISPLAY_NAME } from './app-metadata'
+import { appDisplayName } from './app-metadata'
 import { isAllowedMainRendererUrl } from '../ipc/trusted-renderer-guard'
 
 interface CreateMainWindowOptions {
@@ -20,7 +20,7 @@ export function createMainWindow(options: CreateMainWindowOptions): BrowserWindo
     width: 1400,
     height: 900,
     show: false,
-    title: options.title || APP_DISPLAY_NAME,
+    title: options.title || appDisplayName(options.isDev),
     titleBarStyle: 'hiddenInset',
     webPreferences: {
       preload: options.preloadPath,

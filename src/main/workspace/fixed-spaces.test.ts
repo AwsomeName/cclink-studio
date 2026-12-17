@@ -14,7 +14,12 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const paths = vi.hoisted(() => ({ root: '' }))
-vi.mock('electron', () => ({ app: { getPath: () => paths.root } }))
+vi.mock('electron', () => ({
+  app: {
+    // The background recovery log lives under Documents, separate from the home space root.
+    getPath: (name: string) => (name === 'documents' ? join(paths.root, 'Documents') : paths.root),
+  },
+}))
 import { WorkspaceStateService } from './workspace-state-service'
 import { CompanyWorkspaceService } from '../company-workspace/company-workspace-service'
 let service: WorkspaceStateService

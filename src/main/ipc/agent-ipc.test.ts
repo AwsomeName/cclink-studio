@@ -153,7 +153,10 @@ describe('registerAgentIpc', () => {
     expect(deps.agentBridge.sendMessage).toHaveBeenCalledWith(
       'hello',
       'conversation-1',
-      expect.objectContaining({ workspaceRef: { kind: 'local', path: '/tmp/project' } }),
+      expect.objectContaining({
+        interactiveLocalMessage: true,
+        workspaceRef: { kind: 'local', path: '/tmp/project' },
+      }),
     )
   })
 

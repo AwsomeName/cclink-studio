@@ -111,7 +111,7 @@
     "smoke:update-recovery": "node scripts/update-recovery-smoke.mjs",
     "lint": "eslint src/",
     "format": "prettier --write 'src/**/*.{ts,tsx,css}'",
-    "format:check": "prettier --check 'src/**/*.{ts,tsx,css}'",
+    "format:check": "node scripts/vendor-space.mjs --check && prettier --check 'src/**/*.{ts,tsx,css}'",
     "dev:bg": "bash scripts/restart.sh start",
     "dev:stop": "bash scripts/restart.sh stop",
     "dev:status": "bash scripts/restart.sh status",

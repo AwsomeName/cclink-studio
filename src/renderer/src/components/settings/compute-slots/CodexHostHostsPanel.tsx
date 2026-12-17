@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { ComputeSlotNode } from '@shared/compute-slots'
+import { useEscapeDismiss } from '../../common/dismissable-layer'
 import { NODE_STATUS } from './compute-slots-view'
 import { useRuntimeQuotaStore } from '../../../features/runtime-quota/runtime-quota-store'
 import { LocalCodexHostImportDialog } from '../../../features/runtime-quota/LocalCodexHostImportDialog'
@@ -13,7 +14,7 @@ import './compute-slots.css'
 
 /**
  * 设置 → 资源管理 → 远程设备与主机 → CodexHost 主机: where computers are paired, updated and
- * removed. Same store and dialogs as the 运行时额度 board, which only shows the quotas.
+ * removed. The read-only quota board uses the same store.
  */
 export function CodexHostHostsPanel({
   onOpenQuota,
@@ -37,21 +38,25 @@ export function CodexHostHostsPanel({
     void store().discoverLocal()
   }, [store])
 
-  // This is where hosts are managed, so the local offer shows even after “暂不提示” elsewhere.
   const offer = candidate && !candidate.existingNodeId ? candidate : null
+  const local = board?.nodes.find((node) => node.source === 'local')
   const hosts = (board?.nodes ?? []).filter((node) => node.source === 'codexhost')
   const otherComputers = hosts.filter((node) => !node.thisMachine).length
-  const refreshing = busy.has('*')
+  const refreshing =
+    busy.has('*') || hosts.some((node) => busy.has(node.nodeId) || node.status === 'probing')
 
   return (
     <div className="compute-slots cs-hosts">
       <div className="cs-header">
         <div>
           <h3>CodexHost 主机</h3>
+          {local && (
+            <p>
+              当前电脑　<strong>{local.endpointSummary}</strong>
+            </p>
+          )}
           <p className="cs-muted">
-            用来打开远程工作空间、查看那台电脑上 AI 的额度。另一台电脑：点“＋ 添加主机”，粘贴它
-            CodexHost 里“复制登录链接”得到的链接。本机：CodexHost
-            启动后这里会出现“一键接入”，不用粘贴本机链接。
+            添加其他电脑时，粘贴那台电脑的 CodexHost 登录链接。本机启动 CodexHost 后可一键接入。
           </p>
         </div>
         <div className="cs-actions">
@@ -59,11 +64,11 @@ export function CodexHostHostsPanel({
           <button
             disabled={refreshing}
             onClick={() => {
-              void store().refreshAll()
+              void store().refreshNodes(hosts.map((node) => node.nodeId))
               void store().discoverLocal()
             }}
           >
-            {refreshing ? '正在检查…' : '检查连接'}
+            {refreshing ? '正在检查…' : '检查全部连接'}
           </button>
           <button className="cs-primary" onClick={() => setConnecting({ kind: 'add' })}>
             ＋ 添加主机
@@ -100,52 +105,33 @@ export function CodexHostHostsPanel({
         </p>
       )}
 
-      {hosts.map((node) => {
-        const status = busy.has(node.nodeId) ? NODE_STATUS.probing : NODE_STATUS[node.status]
-        const broken = node.status === 'auth-failed' || node.status === 'unreachable'
-        return (
-          <section key={node.nodeId} className="cs-node cs-host" aria-label={node.name}>
-            <header className="cs-node-head">
-              <div className="cs-node-title">
-                <strong>{node.name}</strong>
-                <span className={`cs-pill cs-${status.tone}`}>{status.label}</span>
-                <span className="cs-muted cs-small">
-                  {node.endpointSummary}
-                  {node.sourceVersion ? ` · v${node.sourceVersion}` : ''}
-                </span>
-              </div>
-              <div className="cs-actions">
-                {node.thisMachine &&
-                  node.status === 'auth-failed' &&
-                  candidate?.existingNodeId === node.nodeId && (
-                    <button onClick={() => setImporting(true)}>重新读取本机令牌</button>
-                  )}
-                {node.capabilities.canUpdateAuth && !node.thisMachine && (
-                  <button
-                    className={broken ? 'cs-primary' : undefined}
-                    onClick={() =>
-                      setConnecting({
-                        kind: 'update',
-                        nodeId: node.nodeId,
-                        name: node.name,
-                        host: node.endpointSummary.split(' · ')[0],
-                      })
-                    }
-                  >
-                    更新连接
-                  </button>
-                )}
-                {node.capabilities.canRemove && (
-                  <button onClick={() => setRemoving(node)}>移除</button>
-                )}
-              </div>
-            </header>
-            {node.detail && (
-              <p className={`cs-node-detail cs-${node.online ? 'warn' : 'bad'}`}>{node.detail}</p>
-            )}
-          </section>
-        )
-      })}
+      {hosts.map((node) => (
+        <HostCard
+          key={node.nodeId}
+          node={node}
+          busy={busy.has(node.nodeId) || node.status === 'probing'}
+          detectedHere={candidate?.existingNodeId === node.nodeId}
+          onCheck={() => void store().refreshNodes([node.nodeId])}
+          onCancel={() => store().cancel(node.nodeId)}
+          onRename={async (name) => {
+            const ok = await run('rename:' + node.nodeId, () =>
+              api.renameNode({ nodeId: node.nodeId, name }),
+            )
+            if (ok) setCompleted(null)
+            return ok
+          }}
+          onImport={() => setImporting(true)}
+          onUpdate={() =>
+            setConnecting({
+              kind: 'update',
+              nodeId: node.nodeId,
+              name: node.name,
+              host: node.endpointSummary.split(' · ')[0],
+            })
+          }
+          onRemove={() => setRemoving(node)}
+        />
+      ))}
 
       {connecting && (
         <CodexHostConnectionDialog
@@ -177,6 +163,7 @@ export function CodexHostHostsPanel({
             void run(nodeId, () => api.removeNode({ nodeId })).then((ok) => {
               if (!ok) return
               setRemoving(null)
+              setCompleted(null)
               // A removed local CodexHost can be imported again: look for it afresh.
               void store().discoverLocal()
             })
@@ -192,10 +179,144 @@ export function CodexHostHostsPanel({
           onConfirm={() => {
             void store()
               .importLocal(candidate.origin)
-              .then((ok) => ok && setImporting(false))
+              .then((ok) => {
+                if (!ok) return
+                setImporting(false)
+                setCompleted(null)
+              })
           }}
         />
       )}
     </div>
+  )
+}
+
+function HostCard({
+  node,
+  busy,
+  detectedHere,
+  onCheck,
+  onCancel,
+  onRename,
+  onImport,
+  onUpdate,
+  onRemove,
+}: {
+  node: ComputeSlotNode
+  busy: boolean
+  detectedHere: boolean
+  onCheck: () => void
+  onCancel: () => void
+  onRename: (name: string) => Promise<boolean>
+  onImport: () => void
+  onUpdate: () => void
+  onRemove: () => void
+}): React.ReactElement {
+  const [draft, setDraft] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [showDiagnostics, setShowDiagnostics] = useState(false)
+  const status = busy ? NODE_STATUS.probing : NODE_STATUS[node.status]
+  const broken = node.status === 'auth-failed' || node.status === 'unreachable'
+  const name = draft?.trim()
+  const [address, ...hostname] = node.endpointSummary.split(' · ')
+  useEscapeDismiss(draft !== null, () => {
+    if (!saving) setDraft(null)
+  })
+
+  async function saveName(event: React.FormEvent): Promise<void> {
+    event.preventDefault()
+    if (!name || name === node.name || saving) return
+    setSaving(true)
+    try {
+      if (await onRename(name)) setDraft(null)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <section className="cs-node cs-host" aria-label={node.name}>
+      <header className="cs-node-head">
+        <div className="cs-node-title">
+          <strong>{node.name}</strong>
+          <span className={`cs-badge cs-source-${node.thisMachine ? 'local' : 'codexhost'}`}>
+            {detectedHere ? '本机' : node.thisMachine ? '本机回环' : '远程'}
+          </span>
+          <span className={`cs-pill cs-${status.tone}`}>{status.label}</span>
+        </div>
+        {draft === null && (
+          <div className="cs-actions">
+            {node.capabilities.canRename && (
+              <button onClick={() => setDraft(node.name)}>重命名</button>
+            )}
+            {busy ? (
+              <button onClick={onCancel}>取消检查</button>
+            ) : (
+              <button onClick={onCheck}>检查连接</button>
+            )}
+            {node.thisMachine && node.status === 'auth-failed' && detectedHere && (
+              <button onClick={onImport}>重新读取本机令牌</button>
+            )}
+            {node.capabilities.canUpdateAuth && !node.thisMachine && (
+              <button className={broken ? 'cs-primary' : undefined} onClick={onUpdate}>
+                更新连接
+              </button>
+            )}
+            {node.capabilities.canRemove && <button onClick={onRemove}>移除</button>}
+          </div>
+        )}
+      </header>
+      <div className="cs-muted cs-small">
+        连接地址　{address}
+        {hostname.length > 0 && `　·　主机名　${hostname.join(' · ')}`}
+        {node.sourceVersion && `　·　CodexHost v${node.sourceVersion}`}
+      </div>
+      {draft !== null && (
+        <form className="cs-actions cs-rename" onSubmit={saveName}>
+          <input
+            aria-label="主机名称"
+            autoFocus
+            maxLength={64}
+            value={draft}
+            disabled={saving}
+            onFocus={(event) => event.currentTarget.select()}
+            onChange={(event) => setDraft(event.currentTarget.value)}
+          />
+          <button
+            className="cs-primary"
+            type="submit"
+            disabled={saving || !name || name === node.name}
+          >
+            {saving ? '保存中…' : '保存'}
+          </button>
+          <button type="button" disabled={saving} onClick={() => setDraft(null)}>
+            取消
+          </button>
+          <span className="cs-muted cs-small">只修改本机 Studio 中的显示名称。</span>
+        </form>
+      )}
+      {node.detail && (
+        <p className={`cs-node-detail cs-${node.online ? 'warn' : 'bad'}`}>{node.detail}</p>
+      )}
+      {node.diagnostics.length > 0 && (
+        <button
+          className="cs-link"
+          aria-expanded={showDiagnostics}
+          onClick={() => setShowDiagnostics(!showDiagnostics)}
+        >
+          {showDiagnostics ? '收起诊断' : '查看诊断'}
+        </button>
+      )}
+      {showDiagnostics && node.diagnostics.length > 0 && (
+        <ul className="cs-diagnostics">
+          {node.diagnostics.map((entry, index) => (
+            <li key={index}>
+              {entry.step} · {entry.errorCode ?? 'OK'}
+              {entry.detail ? ` · ${entry.detail}` : ''}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   )
 }

@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, appendFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync, appendFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -109,7 +110,8 @@ describe('codex recovery IPC', () => {
         },
       ])
     } finally {
-      rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+      // flush() intentionally excludes the background Documents copy. Let it finish during retries.
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
     }
   })
 

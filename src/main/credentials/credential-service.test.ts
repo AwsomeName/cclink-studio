@@ -92,7 +92,7 @@ describe('CredentialService', () => {
         expect.objectContaining({
           id: 'git:github',
           fieldNames: ['token'],
-          consumers: ['Git 备份', 'Bot 调研'],
+          consumers: ['Git 备份', 'Bot 调研', '项目管理'],
         }),
         expect.objectContaining({
           id: 'extension:jimeng:default',

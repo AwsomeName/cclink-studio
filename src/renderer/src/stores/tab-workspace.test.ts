@@ -1,0 +1,163 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { localWorkspaceRef } from '@shared/workspace-ref'
+import { parseOpenFileRequest } from '@shared/ipc/eda'
+import type { TabType } from '../types'
+import { useAppPageStore } from './app-page-store'
+import { openAgentFileTab, useTabStore } from './tab-store'
+import { useWorkspaceStore } from './workspace-store'
+import { flushPendingWorkbenchTabWrites } from '../utils/workbench-tab-model'
+import { setWorkspaceStateOwnerKey } from '../utils/workspace-state'
+
+const air = localWorkspaceRef('/air')
+const space = localWorkspaceRef('/space')
+const focus = {
+  id: 'focus',
+  type: 'editor' as const,
+  title: 'Focus',
+  icon: 'F',
+  workspaceRef: space,
+}
+const model = { type: 'model' as const, title: '装配.step', icon: 'M', filePath: '/air/装配.step' }
+const allTypes = {
+  'workspace-progress': 1,
+  'workspace-home': 1,
+  browser: 1,
+  editor: 1,
+  settings: 1,
+  preview: 1,
+  'file-preview': 1,
+  'remote-desktop': 1,
+  android: 1,
+  model: 1,
+  'product-shape': 1,
+  part: 1,
+  conversation: 1,
+  'remote-conversation': 1,
+  'hardware-gerber': 1,
+  terminal: 1,
+  'terminal-record': 1,
+  'data-source-query': 1,
+  'data-source-result': 1,
+  'scheduled-task': 1,
+  'web-resource': 1,
+  'web-affair': 1,
+  'article-publishing': 1,
+  'agent-role': 1,
+  'remote-file': 1,
+  'media-production': 1,
+  'company-accounts': 1,
+  'company-workspace': 1,
+  'work-task': 1,
+  owner: 1,
+} satisfies Record<TabType, 1>
+
+beforeEach(() => {
+  useWorkspaceStore.getState().commitActiveWorkspace(space)
+  setWorkspaceStateOwnerKey('local:test')
+  useTabStore.setState({ tabs: [focus], activeTabId: focus.id })
+  useAppPageStore.getState().openSettings('editor')
+})
+afterEach(() => {
+  vi.unstubAllGlobals()
+  setWorkspaceStateOwnerKey(null)
+})
+
+describe('workspace isolation', () => {
+  it.each(Object.keys(allTypes) as TabType[])(
+    'rejects late %s requests before changing page, focus or tabs',
+    (type) => {
+      useTabStore
+        .getState()
+        .openTab({ type, title: 'foreign', icon: 'F', workspaceRef: air, forceNew: true })
+      expect(useAppPageStore.getState().page).toBe('settings')
+      expect(useTabStore.getState()).toMatchObject({ tabs: [focus], activeTabId: focus.id })
+    },
+  )
+
+  it('discards legacy path-only events, sibling prefixes, traversal and missing source', () => {
+    for (const payload of [
+      model.filePath,
+      { path: model.filePath },
+      { workspaceKey: '/air', path: '/air-copy/a' },
+      { workspaceKey: '/air', path: '/air/../space/a' },
+    ])
+      expect(parseOpenFileRequest(payload)).toBeNull()
+    expect(parseOpenFileRequest({ workspaceKey: '/air', path: model.filePath })).toEqual({
+      workspaceKey: '/air',
+      path: model.filePath,
+    })
+    useTabStore.getState().openTab(model)
+    expect(useTabStore.getState().activeTabId).toBe(focus.id)
+  })
+
+  it('never focuses, reuses or closes over a detached tab from another project', () => {
+    const detached = {
+      ...focus,
+      type: 'owner' as const,
+      id: 'detached',
+      workspaceRef: air,
+      ownerAffair: { affairId: 'same' },
+    }
+    useTabStore.setState({ tabs: [focus, detached] })
+    useTabStore.getState().activateTab(detached.id)
+    expect(useTabStore.getState().activeTabId).toBe(focus.id)
+    useTabStore.getState().openTab({ ...detached, workspaceRef: space })
+    const opened = useTabStore.getState().getActiveTab()!
+    expect(opened.id).not.toBe(detached.id)
+    expect(opened.workspaceRef).toEqual(space)
+    useTabStore.getState().closeTab(opened.id)
+    expect(useTabStore.getState().activeTabId).toBe(focus.id)
+  })
+
+  it('retries a concurrent source update without deleting its tabs or taking focus', async () => {
+    const previous = { ...focus, workspaceRef: air }
+    const projection = {
+      workspaceKey: air.path,
+      ownerKey: 'local:test',
+      revision: 0,
+      tabs: [],
+      activeTabId: null,
+    }
+    const getProjection = vi
+      .fn()
+      .mockResolvedValueOnce(projection)
+      .mockResolvedValue({ ...projection, revision: 1, tabs: [previous], activeTabId: previous.id })
+    const applyDelta = vi
+      .fn()
+      .mockResolvedValueOnce({ success: false, error: { code: 'stale-revision' } })
+      .mockImplementation(async (delta) => ({
+        success: true,
+        projection: {
+          ...projection,
+          tabs: [previous, ...delta.upserts],
+          activeTabId: delta.activeTabId,
+          revision: 2,
+        },
+      }))
+    vi.stubGlobal('window', { cclinkStudio: { workbenchTabs: { getProjection, applyDelta } } })
+    openAgentFileTab(model, air.path)
+    openAgentFileTab(model, air.path)
+    await flushPendingWorkbenchTabWrites()
+    expect(applyDelta).toHaveBeenCalledTimes(2)
+    expect(applyDelta.mock.calls[1][0]).toMatchObject({
+      workspaceKey: air.path,
+      ownerKey: 'local:test',
+      expectedRevision: 1,
+      removedTabIds: [],
+      orderedTabIds: [previous.id, expect.any(String)],
+      upserts: [{ ...model, workspaceRef: air }],
+    })
+    expect(useTabStore.getState()).toMatchObject({ tabs: [focus], activeTabId: focus.id })
+    expect(useAppPageStore.getState().page).toBe('settings')
+  })
+})
+
+it('leaves focus and the current page alone for another Agent in this workspace', () => {
+  const draft = { ...model, filePath: '/space/local.step' }
+  openAgentFileTab(draft, space.path)
+  expect(useAppPageStore.getState().page).toBe('settings')
+  useAppPageStore.getState().showWorkbench()
+  openAgentFileTab(draft, space.path, false)
+  expect(useTabStore.getState().activeTabId).toBe(focus.id)
+  expect(useTabStore.getState().tabs).toHaveLength(2)
+})

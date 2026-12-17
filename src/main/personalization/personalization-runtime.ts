@@ -5,7 +5,6 @@ import {
   registerTrustedIpcContract,
   type TrustedRendererGuard,
 } from '../ipc/trusted-renderer-guard'
-import { APP_DISPLAY_NAME } from '../runtime/app-metadata'
 import { macFinderAlias } from './finder-alias'
 import { ICON_SOURCE_EXTENSIONS, renderIconFromFile } from './icon-image'
 import { PersonalizationService, type PersonalizationSettingsPort } from './personalization-service'
@@ -18,12 +17,13 @@ export function createPersonalizationService(
   getMainWindow: () => BrowserWindow | null,
 ): PersonalizationService {
   const appBundlePath = currentAppBundlePath()
+  const defaultName = app.getName()
   let dockCustomized = false
   return new PersonalizationService({
     settings,
     directory: join(app.getPath('userData'), 'personalization'),
     desktopDirectory: app.getPath('desktop'),
-    defaultName: APP_DISPLAY_NAME,
+    defaultName,
     appBundlePath,
     aliasUnsupportedReason: aliasUnsupportedReason(process.platform, appBundlePath),
     alias: macFinderAlias,
@@ -37,7 +37,7 @@ export function createPersonalizationService(
     },
     apply: ({ name, iconPng }) => {
       const window = getMainWindow()
-      if (window && !window.isDestroyed()) window.setTitle(name || APP_DISPLAY_NAME)
+      if (window && !window.isDestroyed()) window.setTitle(name || defaultName)
       if (!app.dock) return
       if (iconPng) {
         app.dock.setIcon(nativeImage.createFromBuffer(iconPng))

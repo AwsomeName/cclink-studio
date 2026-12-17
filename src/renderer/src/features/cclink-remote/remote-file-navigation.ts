@@ -1,12 +1,13 @@
-import type { RemoteWorkspaceRef } from '@shared/workspace-ref'
-import { useTabStore } from '../../stores/tab-store'
+import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
+import { currentTabWorkspace, useTabStore } from '../../stores/tab-store'
 
 export function openRemoteFileFromConversation(
   workspaceRef: RemoteWorkspaceRef,
   candidate: string,
 ): boolean {
   const filePath = resolveRemoteWorkspaceFilePath(workspaceRef, candidate)
-  if (!filePath) return false
+  if (!filePath || workspaceRefKey(currentTabWorkspace()) !== workspaceRefKey(workspaceRef))
+    return false
 
   useTabStore.getState().openTab({
     type: 'remote-file',

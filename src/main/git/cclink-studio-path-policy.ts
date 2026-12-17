@@ -27,6 +27,9 @@ export const CCLINK_STUDIO_EXCLUDE_RULES = [
   '!/.cclink-studio/shared/scheduled-tasks/*.json',
   // Instructions of tasks kept on this computer (docs/features/scheduled-tasks.md).
   '/定时任务/本机/',
+  // Only Studio's output names. Existing tracked clips and unrelated assets stay untouched.
+  '/录屏/????-??-??_??-??-??*.mp4',
+  '/录屏/.studio-recording-*.part',
   // Project journal (docs/features/project-journal.md): one Markdown file per day.
   '!/.cclink-studio/shared/journal/',
   '/.cclink-studio/shared/journal/*',

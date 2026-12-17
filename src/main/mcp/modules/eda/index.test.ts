@@ -27,8 +27,8 @@ function setup() {
     checkSchematic: vi.fn(),
     ercSchematic: vi.fn(),
   })
-  const opened: string[] = []
-  const module = new EdaToolModule(documents, files, (path) => opened.push(path), {
+  const opened: { workspaceKey: string; path: string }[] = []
+  const module = new EdaToolModule(documents, files, (request) => opened.push(request), {
     search: async () => [],
   })
   return { module, documents, files, opened }
@@ -66,13 +66,31 @@ describe('EDA tools for the Agent', () => {
     expect(snapshot).toMatchObject({ dirty: true, review: { origin: 'agent' } })
     expect(snapshot.text).toContain('"4.7k"')
     expect(files.saveTextDocument).not.toHaveBeenCalled()
-    expect(opened).toEqual([PATH])
+    expect(opened).toEqual([{ workspaceKey: '/workspace', path: PATH }])
   })
 
   it('opens files in the workbench instead of an outside program', async () => {
     const { module, opened } = setup()
-    await module.execute('workbench_open_file', { filePath: '/workspace/board.kicad_pcb' }, context)
-    expect(opened).toEqual(['/workspace/board.kicad_pcb'])
+    await module.execute(
+      'workbench_open_file',
+      { filePath: '/workspace/board.kicad_pcb', workspaceKey: '/other', conversationId: 'forged' },
+      { ...context, conversationId: 'source' },
+    )
+    expect(opened).toEqual([
+      { workspaceKey: '/workspace', path: '/workspace/board.kicad_pcb', conversationId: 'source' },
+    ])
+  })
+
+  it('never routes a readable out-of-project file or accepts an Agent-supplied workspace', async () => {
+    const { module, opened } = setup()
+    await expect(
+      module.execute(
+        'workbench_open_file',
+        { filePath: '/workspace-b/a.step', workspaceKey: '/workspace-b' },
+        context,
+      ),
+    ).rejects.toThrow('来源项目')
+    expect(opened).toEqual([])
   })
 
   it('refuses remote workspaces and relative paths', async () => {

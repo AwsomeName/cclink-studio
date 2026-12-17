@@ -1,0 +1,131 @@
+.personal-app-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: 13px;
+}
+.personal-app-panel > header,
+.personal-app-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.personal-app-panel > header {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-color);
+}
+.personal-app-panel > header strong {
+  margin-right: auto;
+}
+.personal-app-panel button {
+  font: inherit;
+  background: var(--bg-secondary);
+  color: inherit;
+  border: 1px solid var(--border-color);
+  padding: 5px 10px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.personal-app-panel button:hover {
+  background: var(--bg-hover);
+}
+.personal-app-panel button.primary {
+  background: #2065ad;
+  color: white;
+  border-color: transparent;
+}
+.personal-app-panel button:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+.personal-app-panel p {
+  color: var(--text-secondary);
+  line-height: 1.65;
+}
+.personal-app-panel > p,
+.personal-app-panel > [role='alert'] {
+  margin: 0;
+  padding: 7px 16px;
+  background: var(--bg-secondary);
+}
+.personal-app-panel > [role='alert'] {
+  color: var(--error-color, #d47850);
+}
+.personal-app-intro {
+  width: min(500px, 85%);
+  margin: clamp(24px, 8vh, 100px) auto;
+}
+.personal-app-intro h2 {
+  font-size: 22px;
+  margin: 10px 0 14px;
+}
+.personal-app-intro small {
+  color: var(--text-secondary);
+}
+.personal-app-intro dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 15px 22px;
+  margin: 23px 0;
+  padding: 20px 0;
+  border-block: 1px solid var(--border-color);
+}
+.personal-app-intro dt {
+  color: var(--text-secondary);
+}
+.personal-app-intro dd {
+  margin: 0;
+}
+.personal-guest-slot {
+  flex: 1;
+  min-height: 80px;
+}
+.personal-action-slot {
+  flex: none;
+  height: 32px;
+  min-width: 0;
+}
+.home-topbar-right > .personal-action-slot {
+  width: min(152px, 30cqw);
+}
+.plan-detail-topbar .personal-action-slot {
+  display: none;
+}
+
+.personal-app-intro {
+  overflow: auto;
+}
+.personal-layout-summary {
+  padding: 0 16px;
+  max-height: 24%;
+  overflow: auto;
+}
+.space-preview-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.space-preview-nav span {
+  padding: 4px 9px;
+  background: var(--bg-secondary);
+  border-radius: 4px;
+}
+.space-page-note {
+  color: var(--text-secondary);
+  padding: 8px 12px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.space-permission {
+  padding: 8px 16px;
+  line-height: 1.6;
+}
+
+.personal-workspace-home .personal-action-slot:not(.home-topbar-right > *, .plan-detail-topbar *) {
+  display: inline-block;
+  width: min(152px, 100%);
+  vertical-align: middle;
+}

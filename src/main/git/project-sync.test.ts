@@ -83,6 +83,9 @@ describe('project sync with real Git (ADR 0026)', { timeout: 60_000 }, () => {
     await write(first, '.env', 'TOKEN=1')
     await write(first, 'node_modules/pkg/index.js', 'x')
     await write(first, '.DS_Store', 'x')
+    await write(first, '录屏/2026-12-17_10-11-12.mp4', 'local')
+    await write(first, '录屏/2026-12-17_10-11-12-1.mp4', 'local')
+    await write(first, '录屏/.studio-recording-working.part', 'local')
     await write(first, '视频/演示 [最终].mov', '')
     await truncate(join(first, '视频/演示 [最终].mov'), 50 * 1024 * 1024 + 1)
 

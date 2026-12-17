@@ -1,0 +1,479 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Studio 录屏 · 交互原型</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #202021;
+      color: #ebebec;
+      font:
+        13px/1.55 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+      display: grid;
+      height: 100dvh;
+      grid-template-rows: 44px 1fr 26px;
+      overflow: hidden;
+      font-variant-numeric: tabular-nums;
+    }
+    button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      cursor: pointer;
+      font: inherit;
+      border: 0;
+      border-radius: 5px;
+      color: inherit;
+      background: transparent;
+      padding: 5px 10px;
+    }
+    button:hover {
+      background: #ffffff18;
+    }
+    button:focus-visible {
+      outline: 2px solid #a9d9ff;
+      outline-offset: -2px;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    header,
+    footer,
+    .row,
+    nav,
+    .meta {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    header {
+      padding: 0 12px;
+      background: #303031;
+      border-bottom: 1px solid #161617;
+    }
+    .lights {
+      width: 12px;
+      height: 12px;
+      box-shadow:
+        18px 0 #f7bf4f,
+        36px 0 #62c550;
+      border-radius: 50%;
+      background: #fa6964;
+      margin-right: 52px;
+    }
+    nav button {
+      color: #c8c8cb;
+      padding: 5px 14px;
+    }
+    nav button[aria-pressed='true'] {
+      color: white;
+      background: #49494b;
+      box-shadow: inset 0 -2px #38a8ff;
+    }
+    .demo {
+      margin-left: auto;
+      color: #c5c5c7;
+      font-size: 12px;
+    }
+    #skip {
+      background: #414145;
+      border: 1px solid #646467;
+      font-size: 12px;
+    }
+    main {
+      position: relative;
+      overflow: hidden;
+    }
+    .scene {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+    }
+    .scene img {
+      display: block;
+      width: 100%;
+      height: 107.07%;
+      object-fit: fill;
+      position: absolute;
+      top: -4.71%;
+      pointer-events: none;
+    }
+    #cad img {
+      height: 108.17%;
+      top: -5.29%;
+    }
+    footer {
+      background: #0876ba;
+      padding: 0 10px;
+      color: #fff;
+      font-size: 12px;
+      gap: 15px;
+      white-space: nowrap;
+      position: relative;
+    }
+    #entry {
+      margin-left: auto;
+      height: 100%;
+      border-radius: 0;
+      padding: 0 10px;
+      background: #0001;
+    }
+    #entry:hover,
+    #entry[aria-expanded='true'] {
+      background: #ffffff28;
+    }
+    #entry.live {
+      background: #a72633;
+    }
+    .dot {
+      width: 12px;
+      height: 12px;
+      display: inline-grid;
+      place-items: center;
+      border-radius: 100%;
+      border: 1.4px solid currentColor;
+    }
+    .dot:after {
+      content: '';
+      height: 6px;
+      width: 6px;
+      background: currentColor;
+      border-radius: 100%;
+    }
+    .live .dot {
+      background: white;
+      border: 0;
+      width: 8px;
+      height: 8px;
+    }
+    .square {
+      width: 9px;
+      height: 9px;
+      border-radius: 1px;
+      background: white;
+      margin-left: 4px;
+    }
+    section {
+      position: absolute;
+      bottom: 34px;
+      right: 12px;
+      width: min(350px, 100vw - 24px);
+      background: #262629;
+      border: 1px solid #505055;
+      box-shadow:
+        0 12px 36px #0009,
+        0 2px 6px #0005;
+      border-radius: 10px;
+      padding: 15px 17px 17px;
+      font-size: 13px;
+      white-space: normal;
+      max-height: calc(100dvh - 84px);
+      overflow: auto;
+    }
+    .row {
+      justify-content: space-between;
+    }
+    strong {
+      font-size: 15px;
+      font-weight: 550;
+    }
+    .close {
+      color: #ccc;
+      font-size: 19px;
+      line-height: 20px;
+      padding: 3px 6px;
+      margin-right: -4px;
+    }
+    .meta {
+      color: #bbbcc3;
+      font-size: 12px;
+      margin: 2px 0 15px;
+    }
+    #speeds {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 2px;
+      padding: 3px;
+      border-radius: 6px;
+      background: #18181b;
+      margin: 7px 0 8px;
+    }
+    #speeds button {
+      padding: 5px 0;
+      color: #ddd;
+    }
+    #speeds button[aria-pressed='true'] {
+      background: #125e99;
+      box-shadow: inset 0 0 0 1px #388cd2;
+      color: #fff;
+    }
+    #example {
+      font-size: 12px;
+      color: #c2c5cb;
+    }
+    #estimate {
+      color: #83caff;
+      font-weight: 500;
+    }
+    .path {
+      border-top: 1px solid #414145;
+      padding: 12px 0;
+      margin-top: 14px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: #e3e3e6;
+    }
+    svg {
+      width: 16px;
+      height: 16px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.5;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex: none;
+    }
+    #start {
+      background: #0875bc;
+      width: 100%;
+      padding: 7px;
+      color: white;
+    }
+    #start:hover {
+      background: #1285d2;
+    }
+    #result {
+      width: min(378px, 100vw - 24px);
+    }
+    #file {
+      overflow-wrap: anywhere;
+      margin: 10px 0 5px;
+      color: #92ceff;
+    }
+    #summary {
+      color: #ccc;
+    }
+    #result .row:last-child {
+      margin-top: 14px;
+    }
+    #again {
+      background: #414146;
+    }
+    #list {
+      list-style: none;
+      margin: 10px 0 0;
+      padding: 0;
+      max-height: 145px;
+      overflow: auto;
+    }
+    li {
+      border-top: 1px solid #46464c;
+      padding: 7px 0;
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    @media (max-width: 750px) {
+      .optional,
+      .lights {
+        display: none;
+      }
+      header {
+        padding: 0 6px;
+      }
+      nav button {
+        padding: 5px 7px;
+      }
+      footer {
+        gap: 6px;
+      }
+    }
+    @media (max-width: 510px) {
+      .demo,
+      #current {
+        display: none;
+      }
+      #skip {
+        margin-left: auto;
+      }
+      .scene img {
+        width: auto;
+        min-width: 100%;
+        left: 50%;
+        transform: translateX(-50%);
+      }
+    }
+  </style>
+  <header>
+    <span class="lights"></span>
+    <nav aria-label="切换项目">
+      <button aria-pressed="true">PCB 调试</button><button aria-pressed="false">眼镜结构</button>
+    </nav>
+    <span class="demo">交互原型 · 不采集画面，不写文件</span>
+    <button id="skip" hidden>模拟 +30 分钟</button>
+  </header>
+  <main>
+    <div class="scene" id="pcb">
+      <img src="../workbench-split-2026-12-06/current-app-pcb.png" alt="PCB 调试示例" />
+    </div>
+    <div class="scene" id="cad" hidden>
+      <img src="../eyewear-step-ai-editing/view.png" alt="眼镜结构示例" />
+    </div>
+  </main>
+  <footer>
+    <span>☷　后台工作</span><span id="current"></span><span class="optional">本地项目</span>
+    <button id="entry" aria-expanded="true" aria-controls="setup">
+      <i class="dot"></i><span id="label">录屏</span><i class="square" hidden></i>
+    </button>
+    <span class="optional">CCLink Studio</span>
+    <section id="setup" aria-label="录屏设置">
+      <div class="row">
+        <strong>录制整个 Studio 窗口</strong><button class="close" aria-label="关闭设置">×</button>
+      </div>
+      <div class="meta">静音 · 30 fps · MP4　<span>切换项目后继续录制</span></div>
+      <div class="row"><span>延时摄影</span><span id="mode"></span></div>
+      <div id="speeds" role="group" aria-label="成片倍速"></div>
+      <div id="example">录制 30 分钟　→　成片 <span id="estimate"></span></div>
+      <div class="path">
+        <svg viewBox="0 0 20 20"><path d="M2 6V4h6l2 2h8v10H2z" /></svg>保存到
+        <span id="destination"></span>
+      </div>
+      <button id="start"><i class="dot"></i>开始录制</button>
+    </section>
+    <section id="result" hidden aria-label="录屏结果">
+      <div class="row">
+        <strong>模拟保存完成</strong><button class="close" aria-label="关闭结果">×</button>
+      </div>
+      <div id="file"></div>
+      <div id="summary" aria-live="polite"></div>
+      <ul id="list" hidden></ul>
+      <div class="row">
+        <button id="folder">查看录屏目录</button><button id="again">再录一段</button>
+      </div>
+    </section>
+  </footer>
+  <script>
+    const $ = (selector) => document.querySelector(selector)
+    const tabs = [...document.querySelectorAll('nav button')]
+    const clips = []
+    let project = tabs[0].textContent,
+      speed = 1,
+      recording = null,
+      timer
+    const pad = (number) => String(number).padStart(2, '0')
+    function duration(seconds) {
+      return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, Math.floor(seconds) % 60]
+        .map(pad)
+        .join(':')
+    }
+    function setup(open) {
+      $('#result').hidden = true
+      $('#setup').hidden = !open
+      $('#entry').setAttribute('aria-expanded', String(open))
+      $('#destination').textContent = project + '/录屏/'
+    }
+    tabs.forEach(
+      (tab, i) =>
+        (tab.onclick = () => {
+          project = tab.textContent
+          tabs.forEach((t) => t.setAttribute('aria-pressed', String(t === tab)))
+          $('#pcb').hidden = i === 1
+          $('#cad').hidden = i === 0
+          $('#current').textContent = project
+          setup(!$('#setup').hidden)
+        }),
+    )
+    tabs[0].click()
+    for (const factor of [1, 2, 5, 10, 30, 60]) {
+      const button = document.createElement('button')
+      button.textContent = factor + '×'
+      button.onclick = () => {
+        speed = factor
+        for (const b of $('#speeds').children) b.setAttribute('aria-pressed', String(b === button))
+        $('#mode').textContent = speed === 1 ? '正常速度' : speed + ' 倍速'
+        $('#estimate').textContent = speed === 60 ? '30 秒' : 30 / speed + ' 分钟'
+      }
+      $('#speeds').append(button)
+    }
+    $('#speeds button').click()
+    function update() {
+      const seconds = (performance.now() - recording.start) / 1000 + recording.extra
+      $('#label').textContent = duration(seconds) + '　' + speed + '×　停止'
+      $('#entry').title =
+        '保存到 ' + recording.project + '/录屏/ · 预计成片 ' + duration(seconds / speed)
+      return seconds
+    }
+    function live(value) {
+      $('#entry').classList.toggle('live', value)
+      $('.square').hidden = $('#skip').hidden = !value
+    }
+    $('#start').onclick = () => {
+      const date = new Date()
+      const name =
+        [date.getFullYear(), pad(date.getMonth() + 1), pad(date.getDate())].join('-') +
+        '_' +
+        [date.getHours(), date.getMinutes(), date.getSeconds()].map(pad).join('-')
+      recording = { project, start: performance.now(), extra: 0, name }
+      setup(false)
+      live(true)
+      update()
+      timer = setInterval(update, 250)
+      $('#entry').focus()
+    }
+    $('#skip').onclick = () => {
+      recording.extra += 1800
+      update()
+    }
+    $('#entry').onclick = () => {
+      if (!recording) return setup($('#setup').hidden)
+      clearInterval(timer)
+      const seconds = update()
+      const length = seconds / speed < 1 ? '不足 1 秒' : duration(seconds / speed)
+      let name = recording.name + '.mp4',
+        n = 1
+      while (clips.some((c) => c.project === recording.project && c.name === name))
+        name = recording.name + '-' + n++ + '.mp4'
+      clips.unshift({ project: recording.project, name, length })
+      $('#file').textContent = recording.project + '/录屏/' + name
+      $('#summary').textContent =
+        '录制 ' + duration(seconds) + '　·　' + speed + '×　·　成片 ' + length
+      recording = null
+      live(false)
+      $('#label').textContent = '录屏'
+      $('#entry').title = '录屏'
+      $('#result').hidden = false
+      $('#list').hidden = true
+      $('#folder').textContent = '查看录屏目录'
+    }
+    $('#folder').onclick = () => {
+      const list = $('#list')
+      list.replaceChildren()
+      for (const clip of clips.filter((c) => c.project === clips[0].project)) {
+        const row = document.createElement('li')
+        for (const text of [clip.name, clip.length]) {
+          const item = document.createElement('span')
+          item.textContent = text
+          row.append(item)
+        }
+        list.append(row)
+      }
+      list.hidden = !list.hidden
+      $('#folder').textContent = list.hidden ? '查看录屏目录' : '收起目录'
+    }
+    $('#again').onclick = () => setup(true)
+    document.querySelectorAll('.close').forEach((b) => (b.onclick = () => setup(false)))
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') setup(false)
+    })
+    $('main').onclick = () => setup(false)
+  </script>
+</html>

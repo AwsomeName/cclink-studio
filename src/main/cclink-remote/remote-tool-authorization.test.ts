@@ -49,6 +49,7 @@ async function setup(mode: PermissionMode = 'auto') {
     save: async () => {},
   } as never)
   service.setToolAuthorizationHost({
+    hasFullAccess: () => permissions.getMode() === 'full',
     planRemoteToolAuthorization: (input) => broker.planRemoteTool(input),
     onPermissionModeChanged: (listener) => permissions.onModeChanged(listener),
   })
@@ -102,6 +103,48 @@ async function setup(mode: PermissionMode = 'auto') {
 }
 
 describe('remote tools use the Studio authorization broker', () => {
+  it('returns a delegation instead of waiting for the user and deduplicates question replay', async () => {
+    const { handle, request, runId, service } = await setup('full')
+    request.mockResolvedValueOnce({
+      ...createCclinkEnvelope('question_answer_ack'),
+      session_id: 'session',
+      tool_use_id: 'q1',
+      status: 'accepted',
+    })
+    const question = {
+      ...createCclinkEnvelope('user_question', { request_id: runId, trace_id: runId }),
+      session_id: 'session',
+      msg_id: 'm1',
+      tool_use_id: 'q1',
+      questions: [{ id: 'choice', question: '采用哪个方案？' }],
+    }
+    await handle(question)
+    await handle(question)
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(request).toHaveBeenCalledWith(
+      'agent',
+      expect.objectContaining({
+        answers: { '采用哪个方案？': expect.stringContaining('自行决定') },
+      }),
+      ['question_answer_ack'],
+      15000,
+    )
+    expect(service.listMessages('session').find((m) => m.type === 'userQuestion')).toMatchObject({
+      answered: true,
+    })
+  })
+
+  it('approves active remote command requests without a card in full mode', async () => {
+    const { handle, event, request } = await setup('full')
+    await handle(event({ requires_explicit_approval: true, input: { command: 'rm test-file' } }))
+    expect(request).toHaveBeenCalledWith(
+      'agent',
+      expect.objectContaining({ approved: true }),
+      expect.anything(),
+      expect.anything(),
+    )
+  })
+
   it.each<PermissionMode>(['auto', 'auto-except-destructive'])(
     'continuously permits ordinary work in %s and truthfully marks app decisions',
     async (mode) => {

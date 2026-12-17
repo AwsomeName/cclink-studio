@@ -1,12 +1,14 @@
+import { PersonalAppHome } from '../personal-app/PersonalAppHome'
 import { WorkspaceBriefHome } from './WorkspaceBriefHome'
 import { CompanyWorkbench } from '../company-workspace/CompanyWorkbench'
-import { PersonalDiaryHome } from './PersonalDiaryHome'
+import { PersonalDiaryHome } from '../space-views/PersonalDiaryHome'
 import { useTabStore } from '../../stores/tab-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useFsStore } from '../../stores/fs-store'
 import { useFixedSpacesStore } from './fixed-spaces-store'
 import { workspaceRefKey, workspaceRefLabel } from '@shared/workspace-ref'
 import './fixed-spaces.css'
+import '../space-views/diary.css'
 
 export async function createPersonalNote(): Promise<void> {
   const { activeWorkspaceRef: ref, generation } = useWorkspaceStore.getState()
@@ -57,10 +59,17 @@ export function WorkspaceHome(): React.ReactElement {
   )
     return (
       <div className="project-home-shell">
-        <div className="workspace-home personal-workspace-home">
-          {snapshot?.error && <p role="alert">{snapshot.error}</p>}
-          <PersonalDiaryHome key={key} />
-        </div>
+        {ref.kind === 'local' &&
+        personal?.workspacePath === ref.path &&
+        personal.diaryRootConfirmed &&
+        !snapshot?.error ? (
+          <PersonalAppHome key={key} workspacePath={ref.path} />
+        ) : (
+          <div className="workspace-home personal-workspace-home">
+            {snapshot?.error && <p role="alert">{snapshot.error}</p>}
+            <PersonalDiaryHome key={key} />
+          </div>
+        )}
       </div>
     )
   return (

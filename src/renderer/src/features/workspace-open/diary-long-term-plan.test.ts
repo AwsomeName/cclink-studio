@@ -11,7 +11,7 @@ import {
   scanMarkdownRecordDates,
   sortLongTermPlanEntries,
   validateLongTermPlanName,
-} from './diary-long-term-plan'
+} from '../space-views/diary-long-term-plan'
 
 describe('isValidCalendarDate', () => {
   it('accepts real Gregorian YYYY-MM-DD dates including leap days', () => {

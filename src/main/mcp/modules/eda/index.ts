@@ -3,7 +3,11 @@
  * the workbench shows; edits stay unsaved and highlighted for the user to review and save.
  */
 import { basename, dirname, isAbsolute } from 'node:path'
-import type { SchematicPageInfo } from '../../../../shared/ipc/eda'
+import {
+  parseOpenFileRequest,
+  type WorkbenchOpenFileRequest,
+  type SchematicPageInfo,
+} from '../../../../shared/ipc/eda'
 import { sheetAccess } from '../../../eda/kicad-sheet-project'
 import { computeConnectivity, displayReference } from '../../../../shared/eda/kicad-connectivity'
 import { parseKicadSchematic, type SchSymbol } from '../../../../shared/eda/kicad-schematic'
@@ -344,7 +348,7 @@ export class EdaToolModule implements ToolModule {
   constructor(
     private readonly documents: KicadDocumentService,
     private readonly files: EdaToolFiles,
-    private readonly requestOpen: (path: string) => void,
+    private readonly requestOpen: (request: WorkbenchOpenFileRequest) => void,
     private readonly libraries: Pick<KicadSymbolLibraries, 'search'>,
   ) {}
 
@@ -370,13 +374,25 @@ export class EdaToolModule implements ToolModule {
   ): Promise<unknown> {
     const filePath = typeof params.filePath === 'string' ? params.filePath : ''
     if (!filePath || !isAbsolute(filePath)) throw new Error('filePath 必须是绝对路径')
-    const access = sheetAccess(this.files, accessFor(context))
+    const workspace = context?.trustedWorkspace
+    if (workspace?.kind !== 'local') throw new Error('原理图工具只支持本地项目')
+    const access = sheetAccess(this.files, {
+      trustedWorkspace: workspace,
+      ownerDeskFiles: context?.ownerDeskFiles,
+    })
+    const workspaceKey = workspace.workspaceKey
+    const conversationId = context?.conversationId
+    const requestOpen = (path: string) => {
+      const request = parseOpenFileRequest({ workspaceKey, path, conversationId })
+      if (!request) throw new Error('不能在来源项目之外打开文件')
+      this.requestOpen(request)
+    }
     switch (toolName) {
       case 'workbench_open_file': {
         const safe = await this.files.withAccess(access, () =>
           this.files.assertReadableFile(filePath),
         )
-        this.requestOpen(safe)
+        requestOpen(safe)
         return { opened: safe }
       }
       case 'schematic_read': {
@@ -424,7 +440,7 @@ export class EdaToolModule implements ToolModule {
           access,
           page,
         )
-        this.requestOpen(snapshot.path)
+        requestOpen(snapshot.path)
         return {
           applied: ops.length,
           changed: outcome.changed,
@@ -472,7 +488,7 @@ export class EdaToolModule implements ToolModule {
           parseBoardRules(source.project, source.dru),
         )
         const outcome = this.documents.edit(snapshot.path, ops, 'agent')
-        this.requestOpen(snapshot.path)
+        requestOpen(snapshot.path)
         return {
           applied: ops.length,
           changed: outcome.changed,
@@ -483,39 +499,33 @@ export class EdaToolModule implements ToolModule {
       case 'board_fill_zones': {
         const snapshot = await this.documents.attach(filePath, access)
         const result = await this.documents.fillZones(snapshot.path, 'agent')
-        this.requestOpen(snapshot.path)
+        requestOpen(snapshot.path)
         return { zones: result.zones, saved: false }
       }
       case 'board_update_from_schematic': {
         const snapshot = await this.documents.attach(filePath, access)
         const result = await this.documents.updateBoardFromSchematic(snapshot.path, 'agent')
-        this.requestOpen(snapshot.path)
+        requestOpen(snapshot.path)
         return { ...result.summary, saved: false }
       }
       case 'board_create': {
         if (!filePath.toLowerCase().endsWith('.kicad_pcb'))
           throw new Error('board_create 只新建 .kicad_pcb')
         const snapshot = await this.documents.create(filePath, access)
-        this.requestOpen(snapshot.path)
+        requestOpen(snapshot.path)
         return { created: snapshot.path }
       }
       case 'schematic_create': {
         if (!filePath.toLowerCase().endsWith('.kicad_sch'))
           throw new Error('schematic_create 只新建 .kicad_sch')
         const snapshot = await this.documents.create(filePath, access)
-        this.requestOpen(snapshot.path)
+        requestOpen(snapshot.path)
         return { created: snapshot.path }
       }
       default:
         throw new Error(`未知原理图工具: ${toolName}`)
     }
   }
-}
-
-function accessFor(context: ToolExecutionContext | undefined): FileAccessContext {
-  const workspace = context?.trustedWorkspace
-  if (workspace?.kind !== 'local') throw new Error('原理图工具只支持本地项目')
-  return { trustedWorkspace: workspace, ownerDeskFiles: context?.ownerDeskFiles }
 }
 
 function describeSchematic(text: string, unsaved: boolean, page: SchematicPageInfo) {

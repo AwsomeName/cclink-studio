@@ -36,11 +36,14 @@ export interface WorkspaceStateSnapshot {
   workspacePath: string | null
   updatedAt: number
   sections: Record<string, unknown>
+  /** IPC-only fingerprints of split files, never persisted in the workspace index. */
+  conversationFiles?: { versions: [string, string][]; reused: string[] }
 }
 
 export interface WorkspaceStateSetSectionResult {
   success: boolean
   snapshot?: WorkspaceStateSnapshot
+  retryFullConversationSnapshot?: boolean
   error?: string
   errorCode?: WorkspaceStatePersistenceFailureCode
 }
@@ -227,6 +230,9 @@ export interface DiaryImportResult {
 }
 
 export interface FixedSpaces {
+  /** Read-only data source, never a workspace permission or activation target. */
+  hubDirectory?: string
+  hubRepository?: string
   version: 1
   personal: FixedSpaceRef | null
   company: FixedSpaceRef | null
@@ -262,6 +268,9 @@ export interface WorkspaceStateApiContract {
   createWorkspace: (input: CreateWorkspace) => Promise<WorkspaceSettingsSnapshot>
   diaryDocument: (input: DiaryDocumentInput) => Promise<DiaryDocument>
   verifyLocalIdentity: (path: string, projectId: string) => Promise<void>
+  hubOverview: (
+    action: import('../project-hub').HubAction,
+  ) => Promise<import('../project-hub').HubOverview | null>
   getFixedSpaces: () => Promise<FixedSpaces>
   inspectDiaryImport: (path: string) => Promise<DiaryImportPreview>
   importDiaryHistory: (preview: DiaryImportPreview) => Promise<DiaryImportResult>
@@ -281,7 +290,11 @@ export interface WorkspaceStateApiContract {
     workspacePath: string | null,
     intent?: WorkspaceActivationIntent,
   ) => Promise<ActiveLocalWorkspaceResult>
-  get: (workspaceKey?: string | null, ownerKey?: string | null) => Promise<WorkspaceStateSnapshot>
+  get: (
+    workspaceKey?: string | null,
+    ownerKey?: string | null,
+    known?: [string, string][],
+  ) => Promise<WorkspaceStateSnapshot>
   setSection: (
     workspaceKey: string | null | undefined,
     section: WorkspaceStateSection,
@@ -314,6 +327,10 @@ export const workspaceStateIpc = {
   ),
   diaryDocument: defineIpcCall<[DiaryDocumentInput], DiaryDocument>('workspaceState:diaryDocument'),
   verifyLocalIdentity: defineIpcCall<[string, string], void>('workspaceState:verifyLocalIdentity'),
+  hubOverview: defineIpcCall<
+    [action: import('../project-hub').HubAction],
+    import('../project-hub').HubOverview | null
+  >('workspaceState:hubOverview'),
   getFixedSpaces: defineIpcCall<[], FixedSpaces>('workspaceState:getFixedSpaces'),
   inspectDiaryImport: defineIpcCall<[string], DiaryImportPreview>(
     'workspaceState:inspectDiaryImport',
@@ -352,7 +369,11 @@ export const workspaceStateIpc = {
     ActiveLocalWorkspaceResult
   >('workspaceState:setActiveLocalWorkspace'),
   get: defineIpcCall<
-    [workspaceKey: string | null | undefined, ownerKey: string | null | undefined],
+    [
+      workspaceKey: string | null | undefined,
+      ownerKey: string | null | undefined,
+      known: [string, string][] | undefined,
+    ],
     WorkspaceStateSnapshot
   >('workspaceState:get'),
   setSection: defineIpcCall<

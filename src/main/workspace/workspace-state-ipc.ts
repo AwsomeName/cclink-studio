@@ -6,7 +6,7 @@ import {
   personalDiarySourceSection,
 } from '../../shared/personal-diary-source'
 import { workspaceStateIpcContracts } from '../../shared/ipc/workbench-contract'
-import { WorkspaceStateService } from './workspace-state-service'
+import { MissingConversationBaseError, WorkspaceStateService } from './workspace-state-service'
 import type { DiaryChangeTracker } from './diary-change-tracker'
 import {
   registerTrustedIpcContract,
@@ -302,6 +302,22 @@ export function registerWorkspaceStateIpc(
       return fixed
     },
   )
+  registerTrustedIpcContract(
+    workspaceStateIpcContracts.hubOverview,
+    trustedRendererGuard,
+    async (event, action) => {
+      if (action !== 'choose') return workspaceStateService.requestHub(action)
+      const { dialog, BrowserWindow } = await import('electron')
+      const parent = BrowserWindow.fromWebContents(event.sender)
+      if (!parent) return null
+      const result = await dialog.showOpenDialog(parent, {
+        title: '选择汇总仓库根目录',
+        properties: ['openDirectory'],
+      })
+      if (result.canceled || !result.filePaths[0] || event.sender.isDestroyed()) return null
+      return workspaceStateService.requestHub('choose', result.filePaths[0])
+    },
+  )
   registerTrustedIpcContract(workspaceStateIpcContracts.getFixedSpaces, trustedRendererGuard, () =>
     workspaceStateService.getFixedSpaces(),
   )
@@ -467,9 +483,9 @@ export function registerWorkspaceStateIpc(
   registerTrustedIpcContract(
     workspaceStateIpcContracts.get,
     trustedRendererGuard,
-    async (event, workspaceKey, ownerKey) => {
+    async (event, workspaceKey, ownerKey, known) => {
       assertWorkspaceAccess(event.sender.id, workspaceKey)
-      return workspaceStateService.getSnapshot(workspaceKey, ownerKey)
+      return workspaceStateService.getSnapshot(workspaceKey, ownerKey, known ?? [])
     },
   )
 
@@ -492,6 +508,9 @@ export function registerWorkspaceStateIpc(
       } catch (error: unknown) {
         return {
           success: false,
+          ...(error instanceof MissingConversationBaseError
+            ? { retryFullConversationSnapshot: true }
+            : {}),
           error: `保存 ${section} 失败：${error instanceof Error ? error.message : String(error)}`,
           errorCode: 'workspace_flush_failed' as const,
         }

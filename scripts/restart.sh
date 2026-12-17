@@ -59,6 +59,7 @@ find_project_electron_pids() {
       *"$ROOT_DIR"/node_modules/*/electron*/dist/Electron.app/Contents/MacOS/Electron\ .*)
         printf '%s\n' "$pid"
         ;;
+      *"$ROOT_DIR"/.cache/electron-dev/*/CCLink\ Studio\ Dev.app/Contents/MacOS/Electron\ .*|\
       *"$ROOT_DIR"/.cache/electron-dev/*/CCLink\ Studio\ 开源版.app/Contents/MacOS/Electron\ .*)
         printf '%s\n' "$pid"
         ;;
@@ -98,12 +99,12 @@ kill_tree_force() {
 # SingletonLock makes every new launch hand off to it and exit silently, so smoke never sees CDP.
 # Only that lock holder is ended, and only when it runs from this checkout.
 run_user_data_dir() {
-  if [[ -n "${CCLINK_STUDIO_TEST_USER_DATA_PATH:-}" ]]; then
+  if [[ "${CCLINK_STUDIO_TEST_USER_DATA_PATH:-}" == /* ]]; then
     printf '%s\n' "$CCLINK_STUDIO_TEST_USER_DATA_PATH"
   elif [[ "$(uname -s)" == "Darwin" ]]; then
-    printf '%s\n' "$HOME/Library/Application Support/CCLink Studio"
+    printf '%s\n' "$HOME/Library/Application Support/CCLink Studio Dev"
   else
-    printf '%s\n' "${XDG_CONFIG_HOME:-$HOME/.config}/CCLink Studio"
+    printf '%s\n' "${XDG_CONFIG_HOME:-$HOME/.config}/CCLink Studio Dev"
   fi
 }
 

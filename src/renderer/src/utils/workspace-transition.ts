@@ -1,9 +1,11 @@
+import { tabMatchesWorkspace } from '@shared/tab-workspace'
+import { confirmAgentRoleDraftExit } from '../features/agent-roles/agent-role-draft-policy'
 import { briefDrafts, protectBriefDraft } from '../features/workspace-open/workspace-brief-draft'
 import type { WorkspaceStateSnapshot } from '@shared/ipc/workspace-state'
 import type { BrowserViewBinding } from '@shared/ipc/browser'
 import type { WorkspaceRef } from '../../../shared/workspace-ref'
 import { workspaceRefKey } from '../../../shared/workspace-ref'
-import { useAgentStore } from '../stores/agent-store'
+import { readWorkspaceForSwitch, useAgentStore } from '../stores/agent-store'
 import { useBrowserTaskStore } from '../stores/browser-task-store'
 import { useTabStore } from '../stores/tab-store'
 import { useWorkspaceStore } from '../stores/workspace-store'
@@ -22,6 +24,8 @@ import {
 import { flushMountedMarkdownViewStates } from '../features/markdown/markdown-view-state-lifecycle'
 import { captureWorkspaceLayout, persistCapturedWorkspaceLayout } from '../stores/ui-store'
 import { cancelActivePanelResize } from './panel-layout-drag-lifecycle'
+import { backgroundTabRevision, flushPendingWorkbenchTabWrites } from './workbench-tab-model'
+import { flushPendingWorkbenchBrowserWrites } from './workbench-browser-state'
 import { persistEditorDrafts } from '../stores/editor-store'
 import { flushMarkdownAutosaves } from '../features/markdown/markdown-autosave'
 import { useToastStore } from '../components/common/Toast'
@@ -34,7 +38,9 @@ import {
 async function protectEditorDraftsBeforeSwitch(label: string): Promise<void> {
   await traceSwitchStep(`保存 Markdown 自动保存（${label}）`, () => flushMarkdownAutosaves())
   try {
-    await traceSwitchStep(`保存编辑器草稿（${label}）`, () => persistEditorDrafts())
+    await traceSwitchStep(`保存编辑器草稿（${label}）`, () =>
+      persistEditorDrafts({ switching: true }),
+    )
   } catch (error) {
     if (error instanceof WorkspaceSwitchStepTimeoutError) throw error
     const reason = error instanceof Error ? error.message : String(error)
@@ -49,6 +55,7 @@ export interface WorkspaceRuntimeTransition {
   key: string | null
   snapshot: WorkspaceStateSnapshot | null
   generation: number
+  backgroundRevision?: number
   outgoingOwnership: WorkspaceRuntimeResourceOwnership
 }
 
@@ -142,7 +149,10 @@ export function collectWorkspaceRuntimeResourceOwnership(
   }
 }
 
-function getIncomingBrowserViews(snapshot: WorkspaceStateSnapshot | null): BrowserViewBinding[] {
+function getIncomingBrowserViews(
+  snapshot: WorkspaceStateSnapshot | null,
+  workspaceKey: string | null,
+): BrowserViewBinding[] {
   const tabsSection = snapshot?.sections.tabs
   if (!tabsSection || typeof tabsSection !== 'object') return []
   const tabs = (tabsSection as { tabs?: unknown }).tabs
@@ -150,6 +160,7 @@ function getIncomingBrowserViews(snapshot: WorkspaceStateSnapshot | null): Brows
 
   return tabs.flatMap((tab) => {
     if (!tab || typeof tab !== 'object') return []
+    if (!tabMatchesWorkspace(tab, workspaceKey)) return []
     const candidate = tab as { id?: unknown; type?: unknown; browserProfile?: unknown }
     if (candidate.type !== 'browser' || typeof candidate.id !== 'string') return []
     if (
@@ -178,7 +189,7 @@ async function bindBrowserRuntimeToWorkspace(
   try {
     await reconcileViews({
       workspaceKey,
-      views: getIncomingBrowserViews(snapshot),
+      views: getIncomingBrowserViews(snapshot, workspaceKey),
       activeTabId: null,
     })
   } catch (error) {
@@ -197,6 +208,11 @@ export async function prepareWorkspaceRuntimeTransition(
   const outgoingOwnership = collectWorkspaceRuntimeResourceOwnership(currentKey)
   if (isWorkspaceRuntimeTransitionCurrent(generation)) cancelActivePanelResize()
 
+  if (key !== currentKey) {
+    const role = useTabStore.getState().tabs.find((t) => t.type === 'agent-role' && t.dirty)
+    if (role && !(await confirmAgentRoleDraftExit(role.id)))
+      throw new Error('已取消切换，保留角色草稿')
+  }
   if (options.persistCurrent !== false && key !== currentKey) {
     // Markdown 滚动位置在组件内防抖；项目切换前必须先采样 DOM，
     // 再由统一 WorkspaceState 所有者持久化出站快照。
@@ -204,30 +220,45 @@ export async function prepareWorkspaceRuntimeTransition(
     await protectBriefDraft(currentKey)
     await protectEditorDraftsBeforeSwitch('切换前')
     // Optional view snapshots may degrade; editor content is guarded separately above.
-    const layout = isWorkspaceRuntimeTransitionCurrent(generation)
-      ? traceSwitchSyncStep('采样当前布局', () => captureWorkspaceLayout())
-      : null
-    await traceSwitchStep('保存当前项目现场', () =>
+    if (!isWorkspaceRuntimeTransitionCurrent(generation))
+      throw new Error('工作空间已发生变化，请重试')
+    const layout = traceSwitchSyncStep('采样当前布局', () => captureWorkspaceLayout())
+    // Each writer captures its own workspace and value before yielding. Leave its
+    // acknowledgement in the existing queues for a rapid return and shutdown.
+    void traceSwitchStep(
+      '后台保存原项目现场',
+      async () => {
+        const [result] = await Promise.all([
+          persistRuntimeSections(currentKey, currentRef, { skipDrafts: true }),
+          persistCapturedWorkspaceLayout(layout),
+        ])
+        if (!result.success) throw new Error(result.failures.map((f) => f.section).join('、'))
+      },
+      { timeoutMs: null },
+    ).catch((error: unknown) => {
+      console.error('[WorkspaceSwitch] 原项目后台保存失败', error)
+      useToastStore.getState().show('原项目部分状态保存失败，请检查磁盘空间并重试保存', 'error')
+    })
+  }
+
+  const ownerKey = getWorkspaceStateOwnerKey()
+  const backgroundRevision = backgroundTabRevision(key, ownerKey)
+  if (key !== currentKey) {
+    await traceSwitchStep('等待目标项目待写状态', () =>
       Promise.all([
-        persistRuntimeSections(currentKey, currentRef),
-        ...(layout ? [persistCapturedWorkspaceLayout(layout).catch(() => {})] : []),
+        flushPendingWorkspaceSectionWrites('layout', key, ownerKey),
+        flushPendingWorkspaceSectionWrites('editorDrafts', key, ownerKey),
+        flushPendingWorkspaceSectionWrites('agentConversations', key, ownerKey),
+        flushPendingWorkbenchTabWrites({ workspaceKey: key, ownerKey }),
+        flushPendingWorkbenchBrowserWrites({ workspaceKey: key, ownerKey }),
       ]),
     )
   }
-
-  // A 离开前最后一次调整可能仍在写入；快速切回时必须先等待目标 layout，再读取磁盘快照。
-  const ownerKey = getWorkspaceStateOwnerKey()
-  // 同工作空间重开不 hydrate layout，继续保留内存值，无需等待其未使用的磁盘布局。
-  if (key !== currentKey) {
-    await traceSwitchStep('等待目标项目布局写入', () =>
-      flushPendingWorkspaceSectionWrites('layout', key, ownerKey),
-    )
-  }
   const snapshot = await traceSwitchStep('读取目标项目快照', () =>
-    window.cclinkStudio.workspaceState.get(key, ownerKey),
+    readWorkspaceForSwitch(key, ownerKey),
   )
 
-  return { ref, key, snapshot, generation, outgoingOwnership }
+  return { ref, key, snapshot, generation, outgoingOwnership, backgroundRevision }
 }
 
 export async function applyWorkspaceRuntimeTransition(
@@ -283,6 +314,22 @@ export async function applyWorkspaceRuntimeTransition(
       await protectBriefDraft(outgoingKey)
       if (!isWorkspaceRuntimeTransitionCurrent(transition.generation)) return false
       await protectEditorDraftsBeforeSwitch('提交前')
+      const target = { workspaceKey: transition.key, ownerKey: getWorkspaceStateOwnerKey() }
+      // A late Agent open must survive the incoming snapshot and its immediate write-back.
+      while (
+        transition.backgroundRevision !== undefined &&
+        transition.backgroundRevision !==
+          backgroundTabRevision(target.workspaceKey, target.ownerKey) &&
+        transition.ref.kind === 'local'
+      ) {
+        transition.backgroundRevision = backgroundTabRevision(target.workspaceKey, target.ownerKey)
+        await flushPendingWorkbenchTabWrites(target)
+        const { tabs, activeTabId } = await window.cclinkStudio.workbenchTabs.getProjection(target)
+        if (!isWorkspaceRuntimeTransitionCurrent(transition.generation)) return false
+        if (transition.snapshot) transition.snapshot.sections.tabs = { tabs, activeTabId }
+      }
+      if (useTabStore.getState().tabs.some((tab) => tab.type === 'agent-role' && tab.dirty))
+        throw new Error('角色草稿有新的修改，已取消切换')
       if (outgoingKey && briefDrafts.get(outgoingKey)?.dirty)
         throw Error('项目说明有新的修改，已取消切换')
     } catch (error) {
@@ -337,7 +384,10 @@ export async function applyWorkspaceRuntimeTransition(
   )
 
   if (options.hydrate !== false) {
-    hydrateRuntimeSections(transition.snapshot, transition.ref, { restoreLayout })
+    hydrateRuntimeSections(transition.snapshot, transition.ref, {
+      restoreLayout,
+      restoreDrafts: restoreLayout,
+    })
     if (terminalSessions) {
       traceSwitchSyncStep('恢复终端状态', () =>
         applyTerminalRuntimeStatuses(terminalSessions, transition.key),
@@ -355,7 +405,7 @@ export async function applyWorkspaceRuntimeTransition(
   if (options.flush !== false) {
     void traceSwitchStep(
       '保存目标项目现场',
-      () => persistRuntimeSections(transition.key, transition.ref),
+      () => persistRuntimeSections(transition.key, transition.ref, { skipDrafts: true }),
       {
         timeoutMs: null,
       },

@@ -16,7 +16,7 @@ import { useEditorStore } from '../../stores/editor-store'
 import { useGitStore } from '../../stores/git-store'
 import { useTabStore } from '../../stores/tab-store'
 import { useToastStore } from '../../components/common/Toast'
-import { DiaryAffairsView } from './DiaryAffairsView'
+import { DiaryAffairsView } from '../space-views/DiaryAffairsView'
 
 /** Local calendar day, YYYY-MM-DD. */
 export function localDay(now = new Date()): string {

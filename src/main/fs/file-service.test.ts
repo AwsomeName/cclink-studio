@@ -93,6 +93,50 @@ describe('linked directories in the local file tree', () => {
     return { workspace, outside, link, grants, service, ui }
   }
 
+  it('grants external files only to the full-access Agent call, including a Bot desk', async () => {
+    const { workspace, outside, link, service, ui } = await fixture()
+    for (const desk of [
+      undefined,
+      { workspace, readRoots: [], deniedRoots: [join(await realpath(outside), 'private')] },
+    ]) {
+      await service.withAccess(
+        {
+          trustedWorkspace: {
+            kind: 'local',
+            rootPath: workspace,
+            fullLocalAccess: true,
+            ...(desk
+              ? { writeBoundary: { root: workspace, protectedPaths: desk.deniedRoots } }
+              : {}),
+          },
+          ownerDeskFiles: desk,
+        },
+        async () => {
+          expect(await service.readDir(link)).toContainEqual(
+            expect.objectContaining({ name: 'note.md' }),
+          )
+          const file = join(link, 'note.md')
+          const opened = await service.readTextDocument(file)
+          expect(
+            await service.saveTextDocument({
+              filePath: file,
+              expectedHash: opened.hash,
+              content: 'saved',
+            }),
+          ).toMatchObject({ status: 'saved' })
+          expect((await service.readFile(join(outside, 'note.md'))).content).toBe('saved')
+          await service.mkdirEntries({ paths: [join(outside, 'new', 'nested')] })
+          if (desk)
+            await expect(service.createFile(join(link, 'private'))).rejects.toThrow(
+              'OUTSIDE_WORKSPACE',
+            )
+        },
+      )
+    }
+    await expect(ui(() => service.readDir(link))).rejects.toThrow('OUTSIDE_WORKSPACE')
+    await expect(service.readDir(link)).rejects.toThrow('OUTSIDE_WORKSPACE')
+  })
+
   it('lists directory links and supports approved browse, read, save and restart', async () => {
     const { workspace, outside, link, grants, service, ui } = await fixture()
     expect(await ui(() => service.readDir(workspace))).toContainEqual({

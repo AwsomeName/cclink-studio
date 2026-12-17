@@ -76,6 +76,7 @@ import {
 import { parseCodexHostSessionChangedEvent } from '../shared/codexhost-session'
 import { techDailyApi } from './techdaily-api'
 import { dietApi } from './diet-api'
+import { personalAppApi } from './personal-app-api'
 import { personalizationApi } from './personalization-api'
 import { cclinkAgentHostApi } from './cclink-agent-host-api'
 import { workTaskApi } from './work-task-api'
@@ -553,6 +554,7 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
 
   // 应用设置
   settings: settingsApi,
+  personalApp: personalAppApi,
   personalization: personalizationApi,
   cclinkAgentHost: cclinkAgentHostApi,
 

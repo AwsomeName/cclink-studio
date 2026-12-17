@@ -1,9 +1,10 @@
+import type { Tab } from '../../types'
 import { FileTreeHeading } from './file-tree-heading'
 import { useRef, useState, useEffect, useCallback, type DragEvent } from 'react'
 import { isMacPlatform } from '@shared/keybindings'
 import { isWorkTaskPath } from '@shared/work-task/work-task-file'
 import { isLongtermPath } from '@shared/work-task/longterm-task-file'
-import { openWorkTaskTab } from '../../features/work-task/work-task-actions'
+import { workTaskTitleFromPath } from '../../features/work-task/work-task-actions'
 import { FileTreeDisplayName } from '../../features/cad/CadScriptVersionName'
 import { useFsStore, useTabStore } from '../../stores'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
@@ -119,32 +120,37 @@ function getFileIcon(node: FileTreeNode): string {
 /** Open a file from the tree the way a click does (also used for drops onto the workbench). */
 export function openFileTreeNode(node: FileTreeNode, workspacePath: string | null): void {
   if (node.type !== 'file' || node.symbolicLink?.error) return
-  const { openTab } = useTabStore.getState()
+  useTabStore.getState().openTab({
+    ...fileTabDraft(node, workspacePath),
+    ...(workspacePath ? { workspaceRef: { kind: 'local', path: workspacePath } } : {}),
+  })
+}
+
+export function fileTabDraft(node: FileTreeNode, workspacePath: string | null): Omit<Tab, 'id'> {
   if (workspacePath && isGerberFileExtension(node.extension)) {
-    openTab({
+    return {
       type: 'hardware-gerber',
       title: node.name,
       icon: getFileIcon(node),
       filePath: node.path,
       hardwareGerber: { workspacePath, packagePath: node.path, entry: node.name },
-    })
-    return
+    }
   }
-  if (isHtmlFileExtension(node.extension)) {
-    openTab(buildHtmlBrowserTabDraft(node.path, node.name))
-    return
-  }
-  // 短工作文件（ADR 0035）原地识别：打开为短工作 Tab，而不是普通 Markdown。
+  if (isHtmlFileExtension(node.extension)) return buildHtmlBrowserTabDraft(node.path, node.name)
   if (isWorkTaskPath(node.name) || isLongtermPath(node.name)) {
-    openWorkTaskTab(node.path)
-    return
+    return {
+      type: 'work-task',
+      title: workTaskTitleFromPath(node.path),
+      icon: '◎',
+      filePath: node.path,
+    }
   }
-  openTab({
+  return {
     type: getTabTypeForFile(node.extension),
     title: node.name,
     icon: getFileIcon(node),
     filePath: node.path,
-  })
+  }
 }
 
 function buildFileTarget(node: FileTreeNode, workspacePath: string | null): ContextTarget {

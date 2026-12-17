@@ -101,7 +101,10 @@ Pointer Capture 和主进程原生 mouse-up 双结束信号，并为每次会话
 BrowserManager 现仅在 WebContents 已实际到达目标 URL 时将该取消结果视为非致命；仍停在旧页的
 abort 和真实网络失败继续上报，辅助窗口不再把成功导航描述成失败。
 
-2026-08-20 异常路径复审已关闭五项发布阻断：主窗口关闭会先释放辅助窗口拦截器再退出；主 renderer
+macOS 点击主窗口红色关闭按钮只隐藏主窗口，独立窗口继续可用，点击 Dock 图标可恢复主窗口。
+显式退出 Studio 时才统一清理窗口，见 [ADR 0061](../decisions/0061-macos-main-window-close.md)。
+
+2026-08-20 异常路径复审已关闭五项发布阻断：主窗口销毁时会先释放辅助窗口拦截器再退出；主 renderer
 刷新会先水合 placement 投影，避免重复 Tab；同工作空间关闭辅助窗口后，Tab 高亮服从实际 active
 Browser View；已提交迁移后的窗口失效走 Recovery Host 与递增 generation；旧书签迁移失败时保留
 legacy 数据并重试。真实 App smoke 已扩为 12/12，完整 `pnpm verify` 已通过。以上仍不能替代物理
@@ -147,6 +150,11 @@ Browser 草稿问题，不能用本缺陷的通过结果替代整个 M1 验收�
 
 - 用户可以通过右键命令或把 Tab 拖到当前窗口外，将其移动到独立辅助窗口。
 - 辅助窗口可以自由移动到副屏，并持续显示、操作原 Tab。
+- 所有工作台 Tab 都按工作空间隔离。创建、复用、激活、批量关闭和恢复时核对归属，包括仍在独立窗口中的 Tab。
+  Agent 打开文件时，主进程使用运行时绑定的工作空间。后台请求通过原工作空间的 Tab 写入队列合并，
+  不切换前台工作空间。同一工作空间内，非当前会话的文件不抢焦点。
+  回归脚本 `node scripts/tab-workspace-isolation-smoke.mjs` 在隔离的 Electron 实例中模拟主进程文件请求，
+  覆盖跨工作空间打开、重复请求、切回和重启。
 - 移动不改变 Tab 的 workspace、Profile、session、conversation、terminalSessionId 或其他稳定
   领域引用。
 - Browser、Terminal 和 Agent 的后台事实不因窗口迁移、主窗口切换工作空间或辅助窗口失焦而

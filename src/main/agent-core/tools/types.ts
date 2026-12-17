@@ -60,6 +60,8 @@ export interface ToolExecutionContext {
     | {
         kind: 'local'
         rootPath: string
+        /** Set only by ToolHost for an authorized local call, never by IPC or tool arguments. */
+        fullLocalAccess?: true
         /** Canonical constraints on a single broker-authorized editor mutation. */
         writeBoundary?: { root: string; protectedPaths: string[] }
         machineAccess?: MachineAccessGrant
@@ -72,6 +74,7 @@ export interface ToolExecutionContext {
     | {
         kind: 'global'
         workspaceKey: null
+        fullLocalAccess?: true
       }
   /** 当前 Agent Run，用于把首次工具调用关联到可诊断的任务。 */
   agentRunId?: string | null
@@ -128,6 +131,8 @@ export interface ToolExecutionContext {
   }
   /** 启动本次 MCP session 的本地 Agent；由宿主写入，模型不能覆盖。 */
   agentBackend?: 'codex' | 'claude-code'
+  /** Native CLI MCP calls only, never populated by renderer or MCP arguments. */
+  nativeMcp?: true
   /** 本轮任务绑定可视浏览器；不可见的联网搜索等工具不出现。 */
   forceVisibleBrowser?: boolean
   /** 联网搜索的调用来源（用量统计）；Owner / 公司决策由宿主签发。 */

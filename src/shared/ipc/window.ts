@@ -1,3 +1,4 @@
+import { parseRecordingCommand, type RecordingCommand, type RecordingSnapshot } from '../recording'
 import { isValidKeyChord, type KeyChord, type ShortcutModifier } from '../keybindings'
 import { defineIpcInvoke, defineNoArgsIpc } from './contract'
 import { isBoundedIpcEventPayload } from './event-payload'
@@ -57,6 +58,7 @@ export function parseShortcutCaptureInputEvent(value: unknown): ShortcutCaptureI
 }
 
 export interface WindowApiContract {
+  recording: (command: RecordingCommand) => Promise<RecordingSnapshot>
   toggleFullscreen: () => Promise<ToggleFullscreenResult>
   setFullscreen: (fullscreen: boolean) => Promise<SetFullscreenResult>
   toggleDevtools: () => Promise<WindowOperationResult>
@@ -71,6 +73,10 @@ export interface WindowApiContract {
 }
 
 export const windowIpc = {
+  recording: defineIpcInvoke<[RecordingCommand], RecordingSnapshot>(
+    'window:recording',
+    parseRecordingCommand,
+  ),
   toggleFullscreen: defineNoArgsIpc<ToggleFullscreenResult>('window:toggleFullscreen'),
   setFullscreen: defineIpcInvoke<[boolean], SetFullscreenResult>('window:setFullscreen', (args) => {
     if (args.length !== 1 || typeof args[0] !== 'boolean') {

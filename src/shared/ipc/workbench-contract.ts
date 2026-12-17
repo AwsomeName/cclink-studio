@@ -1,3 +1,4 @@
+import { hubAction } from '../project-hub'
 import { memoryRequest } from '../workspace-memory'
 import { saveBriefSchema } from '../workspace-brief'
 import { createWorkspaceSchema, saveWorkspaceSettingsSchema } from '../workspace-settings'
@@ -319,6 +320,9 @@ export const workspaceStateIpcContracts = {
   verifyLocalIdentity: bindIpcParser(workspaceStateIpc.verifyLocalIdentity, (args) =>
     ipcArgs(absolutePathSchema.parse(args[0]), z.string().min(1).max(128).parse(args[1])),
   ),
+  hubOverview: bindIpcParser(workspaceStateIpc.hubOverview, (args) =>
+    ipcArgs(hubAction.parse(args[0])),
+  ),
   getFixedSpaces: bindLegacyNoArgs(workspaceStateIpc.getFixedSpaces),
   inspectDiaryImport: bindIpcParser(workspaceStateIpc.inspectDiaryImport, (args) =>
     ipcArgs(absolutePathSchema.parse(args[0])),
@@ -377,6 +381,11 @@ export const workspaceStateIpcContracts = {
       ipcArgs(
         workspaceStateWorkspaceKeySchema.parse(args[0]),
         workspaceStateOwnerKeySchema.parse(args[1]),
+        z
+          .array(z.tuple([z.string().min(1).max(1024), z.string().regex(/^[a-f0-9]{64}$/)]))
+          .max(1024)
+          .optional()
+          .parse(args[2]),
       ),
     rejectAsync,
   ),

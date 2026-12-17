@@ -18,8 +18,8 @@ Claude Code 读取；旧 Codex ACP 会话只可查看历史，继续工作需切
 Codex 自己使用本机 ChatGPT 文件登录和模型配置；默认后端只接入官方账号服务，不回退到
 API Key 或自定义提供商。Studio 不复制 token、不修改本机 Codex 配置、不使用
 系统钥匙串。它会消耗所登录 Codex 账号的额度，原生会话也保存在该 Codex 的会话目录；这不是
-与本机 Codex 的身份隔离。每次运行只接入受作用域限制的 Studio MCP，不继承外部 MCP、插件
-或 hooks；原生需审批的命令与补丁请求进入现有权限 broker，拒绝网络扩权和持久批准。
+与本机 Codex 的身份隔离。Studio MCP 继续按本轮作用域授权。Codex 不继承插件或 hooks，
+普通对话可以使用原生 MCP（[ADR 0064](../decisions/0064-native-cli-mcp.md)）。原生需审批的命令与补丁请求进入现有权限 broker，拒绝网络扩权和持久批准。
 默认拒绝 Full Access；唯一例外是用户在“我的空间”亲自发起的普通对话（ADR 0060）：由主进程逐条消息
 签发全机授权，Codex 以 Full Access 沙箱运行，Claude 与 Studio 文件工具可读写工作空间外路径；
 危险操作仍按当前权限模式确认或审核，且不得改写 Studio 数据目录。Bot、短工作、定时任务、发布和其他项目不适用。
@@ -33,6 +33,15 @@ Claude 分两套通道并行（ADR 0050），互不回退：
 - **Studio 内置 Claude（现有）**：直接使用 Claude Agent SDK。Runtime 来源（系统、自定义、内置、Studio 管理版本）与模型凭证是两件事，所有来源都只使用 Studio 配置的 Provider API Key；登录、配置和会话目录隔离到 `userData/agent-runtime/claude-api`；缺少 Key 时拒绝请求，鉴权失败不回退到订阅登录。
 - **本机 Claude（已实现，待真人验收）**：使用用户本机 `claude` CLI 自己的登录（含 Pro/Max 订阅）和默认目录；Studio 不读取、复制、展示或迁移其凭证，不登录、不退出，不加凭证沙箱。
 - Studio 不提供 CCLink 模型服务，不代理 Claude.ai Free/Pro/Max 登录材料。
+
+**使用本机 CLI 已启用的 MCP**
+
+在普通本地对话选择「全部」，使用本机 Codex 或「本机 Claude（我的登录）」，直接要求调用指定服务器的工具。新消息和续接都会重新加载。严格模式可拒绝或仅允许这一次，自动档交给独立 AI 审核，完全访问档沿用用户已有的授权。服务可能在第一次工具审批之前就启动，启用前应确认来源可信。
+
+- Codex 采用 app-server 的有效配置，保留禁用项、工具过滤和凭证来源。请将 `cclink_studio` 留给 Studio 内部工具。
+- 本机 Claude 读取用户级来源（`user`），不加载项目或 `local` 设置、仓库 `.mcp.json` 和自动发现的云端连接器。CLI 的项目级禁用状态按它识别的项目根目录生效。
+- 绑定可视浏览器、指定工具范围、Bot、短工作、定时任务、文章发布、图片调研和内部审核等均不继承。Studio 内置 Claude 继续使用独立配置。设置页单独保存的外部服务器不参与这条链路。
+
 
 ```
 ┌──────────┐    IPC    ┌────────────┐   stdin/stdout   ┌──────────────┐
@@ -144,7 +153,7 @@ CodexHost 远程会话由 CodexHost 执行（ADR 0045），不属于本地 Agent
 详细产品模型和推进里程碑见 `docs/features/agent-panel-product-model.md`。
 
 内置角色是会话配置。当前应用提供 Composer 快速选择、Activity Bar“角色”入口、角色
-Sidebar 和全局唯一的只读角色配置 Tab；点击不同角色只原位切换该 Tab 的查看目标，切换
+Sidebar 和工作空间内唯一的角色配置 Tab；点击不同角色只原位切换该 Tab 的查看目标，切换
 已应用角色时保留同一用户会话和可见历史，只重建目标会话的内部 Runtime Session。角色
 定义归主进程只读 Registry，会话绑定归
 `AgentConversationState.configuration`，每轮运行通过主进程配置回执对账。详细事实和

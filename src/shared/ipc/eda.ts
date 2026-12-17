@@ -1,3 +1,4 @@
+import { isWorkspaceFile } from '../tab-workspace'
 import type { AutorouteOptions } from '../eda/kicad-specctra'
 import type { BoardEditOp } from '../eda/kicad-pcb-edit'
 import type { TextChange } from '../eda/text-change'
@@ -222,7 +223,7 @@ export interface EdaApiContract {
   ) => Promise<{ snapshot: KicadDocumentSnapshot; summary: BoardUpdateSummary }>
   onDocumentChanged: (callback: (event: { path: string; revision: number }) => void) => () => void
   /** The Agent asked Studio to show a file in the workbench. */
-  onOpenFileRequest: (callback: (path: string) => void) => () => void
+  onOpenFileRequest: (callback: (request: WorkbenchOpenFileRequest) => void) => () => void
 }
 
 export const edaIpc = {
@@ -287,6 +288,25 @@ export function parseDocumentChangedEvent(
     : null
 }
 
-export function parseOpenFileRequest(value: unknown): string | null {
-  return typeof value === 'string' && value.startsWith('/') && value.length <= 4096 ? value : null
+export interface WorkbenchOpenFileRequest {
+  conversationId?: string
+  workspaceKey: string
+  path: string
+}
+
+export function parseOpenFileRequest(value: unknown): WorkbenchOpenFileRequest | null {
+  if (!value || typeof value !== 'object') return null
+  const { workspaceKey, path, conversationId } = value as Partial<WorkbenchOpenFileRequest>
+  if (
+    conversationId !== undefined &&
+    (typeof conversationId !== 'string' || !conversationId || conversationId.length > 1024)
+  )
+    return null
+  return typeof workspaceKey === 'string' &&
+    workspaceKey.length <= 4096 &&
+    typeof path === 'string' &&
+    path.length <= 4096 &&
+    isWorkspaceFile(path, workspaceKey)
+    ? { workspaceKey, path, ...(conversationId ? { conversationId } : {}) }
+    : null
 }

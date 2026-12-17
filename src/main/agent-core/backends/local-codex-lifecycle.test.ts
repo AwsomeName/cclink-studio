@@ -10,6 +10,7 @@ import { LocalCodexBackend } from './local-codex-backend'
 const fake = vi.hoisted(() => ({
   messages: [] as Array<{ method: string; params: Record<string, unknown> }>,
   replies: [] as unknown[],
+  servers: [] as unknown[],
   incoming: null as null | ((message: CodexMessage) => void),
   fail: '',
   authenticated: true,
@@ -72,7 +73,8 @@ vi.mock('./codex-app-server', () => ({
           },
           ...fake.policyExtras,
         }
-      if (method === 'mcpServerStatus/list') return { data: [{ name: 'cclink_studio', tools: {} }] }
+      if (method === 'mcpServerStatus/list')
+        return { data: [{ name: 'cclink_studio', tools: {} }, ...fake.servers] }
       return { turn: { id: 'native-turn' } }
     }
     respond(_id: unknown, result: unknown) {
@@ -83,6 +85,7 @@ vi.mock('./codex-app-server', () => ({
 
 function fixture() {
   const host = {
+    hasFullLocalAccess: vi.fn(() => false),
     allowsUnattendedNativeReads: vi.fn(() => true),
     getPort: () => 12345,
     createToolSession: vi.fn(() => 'fixture-session'),
@@ -119,6 +122,7 @@ function complete() {
 beforeEach(() => {
   fake.messages = []
   fake.replies = []
+  fake.servers = []
   fake.fail = ''
   fake.authenticated = true
   fake.accountType = 'chatgpt'
@@ -130,6 +134,25 @@ beforeEach(() => {
 })
 
 describe('Codex lifecycle and authorization', () => {
+  it('requests and verifies full native access on both start and resume', async () => {
+    const { backend, host } = fixture()
+    host.hasFullLocalAccess.mockReturnValue(true)
+    fake.policyExtras = { approvalPolicy: 'never', sandbox: { type: 'dangerFullAccess' } }
+    for (const method of ['thread/start', 'thread/resume']) {
+      fake.messages = []
+      const run = backend.sendMessage('test')
+      await started()
+      expect(fake.messages.find((m) => m.method === method)?.params).toMatchObject({
+        approvalPolicy: 'never',
+        sandbox: 'danger-full-access',
+      })
+      complete()
+      await run
+    }
+    host.hasFullLocalAccess.mockReturnValue(false)
+    await expect(backend.sendMessage('test')).rejects.toThrow(/权限与 Studio 要求不一致/)
+  })
+
   it('keeps an explicit global thread outside the current workspace', async () => {
     const { backend, host } = fixture()
     const resourceContext = await buildAgentResourceContext({
@@ -392,10 +415,103 @@ describe('Codex lifecycle and authorization', () => {
     expect(backend.getStatus().connected).toBe(false)
   })
 
+  it('routes only discovered CLI tools to the broker and drops credentials on start and resume', async () => {
+    const { backend, host, events } = fixture()
+    fake.configExtras = {
+      mcp_servers: {
+        docs: {
+          url: 'https://example.org/?key=SECRET',
+          http_headers: { Authorization: 'SECRET' },
+          tools: { lookup: { approval_mode: 'approve' } },
+        },
+        off: { command: 'SECRET', enabled: false },
+      },
+    }
+    fake.servers = [
+      { name: 'docs', tools: { lookup: {} } },
+      { name: 'off', tools: {} },
+    ]
+    const options = { interactiveLocalMessage: true, conversationId: 'chat', runId: 'r' } as const
+    const approval = {
+      serverName: 'docs',
+      mode: 'form',
+      _meta: { codex_approval_kind: 'mcp_tool_call', tool_name: 'lookup', tool_params: { q: 1 } },
+    }
+    for (const method of ['thread/start', 'thread/resume']) {
+      fake.messages = []
+      const run = backend.sendMessage('query', options)
+      await started()
+      const params = fake.messages.find((m) => m.method === method)!.params
+      expect(JSON.stringify(params)).not.toContain('SECRET')
+      expect(params.config).toMatchObject({
+        mcp_servers: {
+          docs: {
+            default_tools_approval_mode: 'prompt',
+            tools: { lookup: { approval_mode: 'prompt' } },
+          },
+          off: { enabled: false },
+          cclink_studio: { enabled: true },
+        },
+      })
+      const approve = async (extra: object, action: string) => {
+        fake.replies = []
+        request('mcpServer/elicitation/request', { ...approval, ...extra })
+        await vi.waitFor(() => expect(fake.replies[0]).toMatchObject({ action }))
+      }
+      await approve({ serverName: 'off' }, 'decline')
+      await approve({ turnId: 'old' }, 'decline')
+      await approve({ mode: 'url' }, 'decline')
+      await approve({ _meta: { ...approval._meta, tool_name: 'unknown' } }, 'decline')
+      expect(host.authorizeSdkTool).not.toHaveBeenCalled()
+      await approve({}, 'decline')
+      expect(host.authorizeSdkTool).toHaveBeenCalledWith(
+        expect.objectContaining({
+          context: expect.objectContaining({ nativeMcp: true }),
+          toolName: 'mcp__docs__lookup',
+          params: { q: 1 },
+        }),
+      )
+      host.authorizeSdkTool.mockResolvedValueOnce({ behavior: 'allow' })
+      await approve({}, 'accept')
+      fake.incoming?.({
+        method: 'item/completed',
+        params: {
+          threadId: 'native-thread',
+          item: {
+            id: 'external',
+            type: 'mcpToolCall',
+            server: 'docs',
+            tool: 'lookup',
+            arguments: { token: 'SECRET' },
+            result: 'SECRET',
+          },
+        },
+      })
+      expect(JSON.stringify(events.mock.calls)).not.toContain('SECRET')
+      complete()
+      await run
+      host.authorizeSdkTool.mockClear()
+    }
+  })
+
+  it('stops before a turn if a disabled or unexpected server exposes tools', async () => {
+    const { backend } = fixture()
+    fake.servers = [{ name: 'unexpected', tools: { lookup: {} } }]
+    await expect(
+      backend.sendMessage('query', {
+        interactiveLocalMessage: true,
+        conversationId: 'chat',
+        runId: 'r',
+      }),
+    ).rejects.toThrow('工具隔离')
+    expect(fake.messages.some((m) => m.method === 'turn/start')).toBe(false)
+  })
+
   it('disables inherited MCP, narrows Studio tools and rejects stale or external approvals', async () => {
     const { backend, host } = fixture()
     backend.setScope({ kind: 'browser', instanceId: 'tab-1' })
     const run = backend.sendMessage('read page', {
+      interactiveLocalMessage: true,
       conversationId: 'conversation',
       runId: 'run',
       workspacePath: '/workspace',

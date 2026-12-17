@@ -281,17 +281,25 @@ export function AgentCapabilitiesSettings({
             }
           >
             <option value="auto">自动（AI 自评）</option>
+            <option value="full">完全访问</option>
             <option value="auto-except-destructive">除删除/终止外自动</option>
             <option value="categorized">按风险确认</option>
             <option value="strict">每次确认</option>
           </select>
         </div>
         <p className="agent-capabilities-note">
+          “完全访问”允许本机 Agent 和所有 Bot
+          以你的系统权限跨项目读写、删除、联网和执行命令，跳过人工审批和 AI 审核。此档覆盖 Bot
+          原有权限级别和外来内容确认，切回后恢复。在 CodexHost
+          发送消息会开启该主机的对话。远程命令和文件修改会自动批准，提问交由 Agent
+          自行处理。恶意网页或文件可能诱导 Agent 泄露数据或误删文件。
+        </p>
+        <p className="agent-capabilities-note">
           选“自动（AI 自评）”时，常规操作直接放行，有风险的由 AI
           审核，不再逐次问你。每次独立审核会消耗模型额度，超时或失败会拒绝。模型可能误判，脚本内部行为不可见，删除可能无法恢复。希望亲自确认删除和终止，请选“除删除/终止外自动”。
         </p>
         <p className="agent-capabilities-note">
-          付款、验证码、扫码、人脸、电子签名、法律声明、账号与权限变更、浏览器对外提交及启用外来内容保护后的逐项确认仍由人处理。远程和终端面板确认不变。
+          付款、验证码、扫码、人脸、电子签名、法律声明、账号与权限变更、浏览器未授权的对外提交仍由人处理，完全访问下遇到这些操作直接返回原因，不弹审批。远程服务自身的权限要求不变。
         </p>
         <label className="agent-capabilities-note">
           <input

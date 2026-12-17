@@ -87,6 +87,8 @@ export interface IAgentBackend {
 
 /** 单轮发送策略：由宿主根据 @ 资源 / scope 判定。 */
 export interface AgentSendOptions {
+  /** Main-issued only for an interactive message from the local workbench. */
+  interactiveLocalMessage?: true
   /** 用户原始消息，用于工具任务标题。 */
   agentGoal?: string
   ownerSession?: import('../../owner/owner-identity-context').OwnerSession

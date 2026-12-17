@@ -26,6 +26,7 @@ import type { IdentityApiContract } from '../shared/ipc/identity'
 import type { OfficialApiContract } from '../shared/ipc/official'
 import type { ProjectOpsApiContract } from '../shared/ipc/project-ops'
 import type { SettingsApiContract } from '../shared/ipc/settings'
+import type { PersonalAppApi } from '../shared/ipc/personal-app'
 import type { PersonalizationApiContract } from '../shared/ipc/personalization'
 import type { CclinkAgentHostApiContract } from '../shared/ipc/cclink-agent-host'
 import type { TerminalApiContract } from '../shared/ipc/terminal'
@@ -117,6 +118,7 @@ export interface CCLinkStudioAPI {
   terminal: TerminalApiContract
 
   settings: SettingsApiContract
+  personalApp: PersonalAppApi
   personalization: PersonalizationApiContract
 
   cclinkAgentHost: CclinkAgentHostApiContract

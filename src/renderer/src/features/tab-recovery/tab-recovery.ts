@@ -1,6 +1,7 @@
+import { tabMatchesWorkspace } from '@shared/tab-workspace'
 import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
 import { useBrowserStore } from '../../stores/browser-store'
-import { useTabStore } from '../../stores/tab-store'
+import { belongsToWorkspace, useTabStore } from '../../stores/tab-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useToastStore } from '../../components/common/Toast'
 import { reconcileTerminalRuntimeStatuses } from '../../utils/workspace-runtime'
@@ -54,6 +55,8 @@ export function captureTabsBeforeClose(tabIds: string[], reason: TabCloseReason)
     const index = tabs.findIndex((tab) => tab.id === tabId)
     if (index < 0) continue
     const tab = tabs[index]
+    if (!belongsToWorkspace(tab, workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef)))
+      continue
     const browserState = browserTabs[tab.id]
     const entry = captureClosedTabEntry(
       tab,
@@ -224,14 +227,29 @@ function openSnapshotEntry(entry: ClosedTabEntry, context: RestoreContext): stri
 }
 
 async function openEntry(entry: ClosedTabEntry, context: RestoreContext): Promise<string | null> {
+  const key = workspaceRefKey(context.workspaceRef)
+  const isCurrent = () => workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef) === key
+  if (
+    !isCurrent() ||
+    !tabMatchesWorkspace(
+      {
+        ...entry.snapshot,
+        type: entry.tabType,
+        filePath: entry.filePath ?? entry.snapshot?.filePath,
+      },
+      key,
+    )
+  )
+    return null
   if (entry.snapshot) {
     if (entry.snapshot.filePath && !(await fileExists(entry.snapshot.filePath))) return null
+    if (!isCurrent()) return null
     const tabId = openSnapshotEntry(entry, context)
     if (tabId && entry.tabType === 'terminal') void reconcileTerminalRuntimeStatuses()
     return tabId
   }
   if (entry.tabType === 'browser') return openBrowserEntry(entry, context)
-  if (!entry.filePath || !(await fileExists(entry.filePath))) return null
+  if (!entry.filePath || !(await fileExists(entry.filePath)) || !isCurrent()) return null
   useTabStore.getState().openTab({
     type: entry.tabType,
     title: entry.title,
@@ -276,10 +294,11 @@ export async function restoreClosedBatch(
   try {
     return await restoreEntries(batch, entries, workspaceRef)
   } finally {
-    useRecentlyClosedStore.getState().remove(
-      batch.id,
-      entries.map((entry) => entry.id),
-    )
+    if (useRecentlyClosedStore.getState().workspaceKey === store.workspaceKey)
+      useRecentlyClosedStore.getState().remove(
+        batch.id,
+        entries.map((entry) => entry.id),
+      )
     for (const entry of entries) restoring.delete(`${batch.id}:${entry.id}`)
   }
 }
@@ -297,6 +316,11 @@ async function restoreEntries(
   for (const entry of entries) {
     try {
       const tabId = await openEntry(entry, context)
+      if (
+        workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef) !==
+        workspaceRefKey(workspaceRef)
+      )
+        return { restored: reopened.size, missing }
       if (!tabId) {
         missing += 1
         continue

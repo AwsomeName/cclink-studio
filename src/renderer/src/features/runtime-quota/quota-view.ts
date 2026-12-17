@@ -4,7 +4,6 @@ import type {
   ComputeSlotPeriodType,
   ComputeSlotQuotaWindow,
   ComputeSlotRuntime,
-  LocalCodexHostCandidate,
 } from '@shared/compute-slots'
 
 import {
@@ -798,262 +797,27 @@ export function popoverSections(board: ComputeSlotBoard | null): PopoverSections
   }
 }
 
-export type ClaudeSubscriptionCardModel =
-  | {
-      kind: 'active'
-      host: ComputeSlotNode
-      runtime: ComputeSlotRuntime
-    }
-  | {
-      kind: 'discovered'
-      candidate: LocalCodexHostCandidate
-      pill: string
-      tone: 'info'
-      text: string
-      actionLabel: string
-    }
-  | {
-      kind: 'signed-out'
-      host: ComputeSlotNode
-      runtime: ComputeSlotRuntime | null
-      pill: string
-      tone: 'warn' | 'muted' | 'bad'
-      text: string
-      action: 'import' | null
-      actionLabel: string | null
-    }
-  | {
-      kind: 'unconnected'
-      pill: string
-      tone: 'muted'
-      text: string
-      actionLabel: string
-    }
+export interface ClaudeSubscriptionCardModel {
+  host: ComputeSlotNode
+  runtime: ComputeSlotRuntime
+}
 
-/**
- * Four-state presentation model for the popover's "Claude 订阅" card.
- * Studio never reads `~/.claude` or system credentials; Claude Pro/Max subscription windows come
- * exclusively through CodexHost.
- */
+/** Only show a subscription with observed windows. Prefer a live host to cached results. */
 export function claudeSubscriptionCard(
   board: ComputeSlotBoard | null,
-  candidate: LocalCodexHostCandidate | null,
-): ClaudeSubscriptionCardModel {
-  const hosts = (board?.nodes ?? []).filter((node) => node.source !== 'local' && node.thisMachine)
-  const activeHost =
-    hosts.find(
-      (host) =>
-        host.online &&
-        host.runtimes.some(
-          (rt) =>
-            rt.runtimeId === 'claude-code' &&
-            !isPayAsYouGoRuntime(rt) &&
-            rt.accounts.some((account) => account.windows.length > 0),
-        ),
-    ) ??
-    hosts.find((host) =>
-      host.runtimes.some(
-        (rt) =>
-          rt.runtimeId === 'claude-code' &&
-          !isPayAsYouGoRuntime(rt) &&
-          rt.accounts.some((account) => account.windows.length > 0),
-      ),
-    )
-
-  if (activeHost) {
-    const runtime = activeHost.runtimes.find(
+): ClaudeSubscriptionCardModel | null {
+  let previous: ClaudeSubscriptionCardModel | null = null
+  for (const host of board?.nodes ?? []) {
+    if (host.source === 'local' || !host.thisMachine) continue
+    const runtime = host.runtimes.find(
       (rt) =>
         rt.runtimeId === 'claude-code' &&
         !isPayAsYouGoRuntime(rt) &&
         rt.accounts.some((account) => account.windows.length > 0),
-    )!
-    return { kind: 'active', host: activeHost, runtime }
+    )
+    if (!runtime) continue
+    if (host.online) return { host, runtime }
+    previous ??= { host, runtime }
   }
-
-  if (hosts.length === 0) {
-    if (candidate && !candidate.existingNodeId) {
-      return {
-        kind: 'discovered',
-        candidate,
-        pill: '可连接',
-        tone: 'info',
-        text: '已检测到本机 CodexHost，连接后显示 Claude Pro/Max 订阅余量',
-        actionLabel: '一键连接',
-      }
-    }
-    return {
-      kind: 'unconnected',
-      pill: '未接入',
-      tone: 'muted',
-      text: 'Studio 内置 Claude 只走按量 API、不读取本机订阅登录；接入本机或远端 CodexHost 后显示订阅余量',
-      actionLabel: '接入指引 ↗',
-    }
-  }
-
-  const host = hosts.find((item) => item.online) ?? hosts[0]
-  const claude = host.runtimes.find((rt) => rt.runtimeId === 'claude-code') ?? null
-
-  if (host.status === 'auth-failed' && candidate?.existingNodeId === host.nodeId) {
-    return {
-      kind: 'signed-out',
-      host,
-      runtime: claude,
-      pill: '需重连',
-      tone: 'bad',
-      text: '本机 CodexHost 访问令牌已变更，重新连接后显示 Claude Pro/Max 订阅余量',
-      action: 'import',
-      actionLabel: '一键连接',
-    }
-  }
-
-  if (host.probedAt === null) {
-    return {
-      kind: 'signed-out',
-      host,
-      runtime: claude,
-      pill: '待检查',
-      tone: 'muted',
-      text: '已连接本机 CodexHost，刷新后显示 Claude Pro/Max 订阅余量',
-      action: null,
-      actionLabel: null,
-    }
-  }
-
-  if (!host.online) {
-    if (candidate && !candidate.existingNodeId) {
-      return {
-        kind: 'discovered',
-        candidate,
-        pill: '可连接',
-        tone: 'info',
-        text: '已检测到本机 CodexHost，连接后显示 Claude Pro/Max 订阅余量',
-        actionLabel: '一键连接',
-      }
-    }
-    return {
-      kind: 'signed-out',
-      host,
-      runtime: claude,
-      pill: '宿主离线',
-      tone: 'muted',
-      text: `本机 CodexHost 当前不可达${host.detail ? `（${host.detail}）` : ''}，启动后刷新即可显示订阅余量`,
-      action: null,
-      actionLabel: null,
-    }
-  }
-
-  if (claude?.status === 'not-installed') {
-    return {
-      kind: 'signed-out',
-      host,
-      runtime: claude,
-      pill: '未安装 CLI',
-      tone: 'muted',
-      text: '本机 CodexHost 没找到独立安装的 claude 命令行（Claude Desktop 自带的不算），安装并登录订阅后刷新即可查看',
-      action: null,
-      actionLabel: null,
-    }
-  }
-
-  if (
-    !claude ||
-    claude.status === 'not-logged-in' ||
-    claude.accounts.length === 0 ||
-    claude.accounts.every((account) => account.authState === 'unauthenticated')
-  ) {
-    return {
-      kind: 'signed-out',
-      host,
-      runtime: claude,
-      pill: '未登录',
-      tone: 'warn',
-      text: '本机 claude 命令行未登录 Claude Pro/Max 订阅账号，登录订阅后刷新即可显示余量',
-      action: null,
-      actionLabel: null,
-    }
-  }
-
-  return {
-    kind: 'signed-out',
-    host,
-    runtime: claude,
-    pill: claude.status === 'probe-failed' ? '探测失败' : '暂无窗口',
-    tone: claude.status === 'probe-failed' ? 'warn' : 'muted',
-    text: `本机 CodexHost 暂未报告 Claude 订阅余量${claude.detail ? `：${claude.detail}` : ''}`,
-    action: null,
-    actionLabel: null,
-  }
-}
-
-export interface ClaudeSubscriptionHint {
-  /** One line for the settings board. */
-  short: string
-  /** Full explanation, shown on hover or below the settings row. */
-  text: string
-  action: 'import' | 'guide' | null
-}
-
-/**
- * Where this computer's Claude subscription quota can be seen on the settings board. Studio itself
- * only uses its API key and never reads Claude's sign-in, so the subscription is observed through
- * local CodexHost.
- */
-export function claudeSubscriptionHint(
-  board: ComputeSlotBoard | null,
-  candidate: LocalCodexHostCandidate | null,
-): ClaudeSubscriptionHint {
-  const hosts = (board?.nodes ?? []).filter((node) => node.source !== 'local' && node.thisMachine)
-  const claude = hosts
-    .flatMap((node) => node.runtimes)
-    .find((runtime) => runtime.runtimeId === 'claude-code')
-  if (claude) {
-    if (claude.accounts.some((account) => account.windows.length > 0)) {
-      return {
-        short: '本机订阅额度见下方 CodexHost ↓',
-        text: '本机 Claude 订阅额度见下方“本机 CodexHost”',
-        action: null,
-      }
-    }
-    if (claude.status === 'not-installed') {
-      return {
-        short: '本机 CodexHost 没找到 claude 命令行',
-        text: '本机 CodexHost 没找到独立安装的 claude 命令行（Claude Desktop 自带的不算），暂时读不到订阅额度',
-        action: null,
-      }
-    }
-    if (claude.status === 'not-logged-in') {
-      return {
-        short: '本机 claude 命令行未登录订阅',
-        text: '本机 claude 命令行未登录订阅账号，读不到订阅额度',
-        action: null,
-      }
-    }
-    return {
-      short: '本机 CodexHost 暂未报告订阅额度',
-      text: `本机 CodexHost 暂未报告 Claude 订阅额度${claude.detail ? `：${claude.detail}` : ''}`,
-      action: null,
-    }
-  }
-  if (hosts.length > 0) {
-    const probed = hosts.some((node) => node.probedAt !== null)
-    return {
-      short: probed ? '本机 CodexHost 没有报告 Claude Code' : '刷新后可看本机订阅额度',
-      text: probed
-        ? '本机 CodexHost 没有报告 Claude Code'
-        : '刷新本机 CodexHost 后可查看本机 Claude 订阅额度',
-      action: null,
-    }
-  }
-  if (candidate && !candidate.existingNodeId) {
-    return {
-      short: '检测到本机 CodexHost，接入后可看订阅额度',
-      text: '检测到本机 CodexHost，接入后可查看本机 Claude 订阅额度',
-      action: 'import',
-    }
-  }
-  return {
-    short: '订阅额度需经 CodexHost 查看',
-    text: 'Studio 内置 Claude 只走按量 API、不读取本机订阅登录；接入本机或远端 CodexHost 后显示订阅余量',
-    action: 'guide',
-  }
+  return previous
 }

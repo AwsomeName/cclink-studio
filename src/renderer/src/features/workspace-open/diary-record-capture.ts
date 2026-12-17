@@ -19,7 +19,7 @@ import {
   planDisplayName,
   sortLongTermPlanEntries,
   validateLongTermPlanName,
-} from './diary-long-term-plan'
+} from '../space-views/diary-long-term-plan'
 import { useDiaryNavigation } from './personal-diary-navigation'
 import { showWorkspaceHome } from './workspace-home-navigation'
 

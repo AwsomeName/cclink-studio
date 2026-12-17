@@ -365,6 +365,7 @@ export class CodexAppServer {
                 : this.diagnostic.thread.requested.sandboxType === 'workspace-write'
                   ? 'workspaceWrite'
                   : 'readOnly',
+              this.diagnostic.thread.requested.approvalPolicy === 'never',
             )
           }
           pending.resolve(message.result)

@@ -1,6 +1,6 @@
 import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
 import { useBrowserStore } from '../../stores/browser-store'
-import { useTabStore } from '../../stores/tab-store'
+import { currentTabWorkspace, useTabStore } from '../../stores/tab-store'
 import { browserSiteKey } from '../browser/browser-site-key'
 import { getBrowserTabMode } from '../browser/browser-tab-mode'
 
@@ -39,6 +39,19 @@ function openBrowserTab(
   options: OpenDefaultBrowserTabOptions,
   binding?: { browserProfile: string; draftId: string },
 ): OpenBrowserTabResult {
+  if (workspaceRefKey(currentTabWorkspace()) !== workspaceRefKey(workspaceRef)) {
+    if (binding && workspaceRef.kind === 'local') {
+      // No native view was ever created for this new draft.
+      void window.cclinkStudio.webResources
+        .cancelDraft({
+          workspaceRef,
+          draftId: binding.draftId,
+          tabId: 'unopened-' + binding.draftId,
+        })
+        .catch(() => undefined)
+    }
+    return { tabId: '', saveable: false, error: '来源项目已切换' }
+  }
   useTabStore.getState().openTab({
     type: 'browser',
     title: options.title?.trim() || '浏览器',
@@ -104,6 +117,8 @@ export async function openDefaultBrowserTab(
   workspaceRef: WorkspaceRef,
   options: OpenDefaultBrowserTabOptions = {},
 ): Promise<OpenBrowserTabResult> {
+  if (workspaceRefKey(currentTabWorkspace()) !== workspaceRefKey(workspaceRef))
+    return { tabId: '', saveable: false, error: '来源项目已切换' }
   if (workspaceRef.kind === 'local') {
     // 同站已有登录现场时共用它，避免“新开一个 Tab 就掉登录”；共享方式与网页 popup 相同，
     // 关闭时只有最后一个 Tab 才清理草稿。
@@ -149,13 +164,11 @@ export async function openWebAccountDraftTab(
   try {
     const result = await window.cclinkStudio.webResources.beginDraft({ workspaceRef })
     if (!result.success) return { tabId: '', success: false, error: result.error.message }
-    return {
-      ...openBrowserTab(workspaceRef, options, {
-        browserProfile: result.data.browserProfileId,
-        draftId: result.data.draftId,
-      }),
-      success: true,
-    }
+    const opened = openBrowserTab(workspaceRef, options, {
+      browserProfile: result.data.browserProfileId,
+      draftId: result.data.draftId,
+    })
+    return { ...opened, success: !!opened.tabId }
   } catch (error) {
     return {
       tabId: '',

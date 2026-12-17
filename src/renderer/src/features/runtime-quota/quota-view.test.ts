@@ -9,7 +9,6 @@ import type {
 } from '@shared/compute-slots'
 import {
   claudeSubscriptionCard,
-  claudeSubscriptionHint,
   compareWindowsByUrgency,
   formatQuotaBucket,
   formatQuotaWindowLabel,
@@ -657,78 +656,20 @@ describe('popoverSections & claudeSubscriptionCard', () => {
     expect(localPaygClaudeProvider(value)).toBe('deepseek')
   })
 
-  it('覆盖 Claude 订阅状态卡全部四种状态', () => {
-    const candidate = { origin: 'http://127.0.0.1:4400', version: '0.35.1', existingNodeId: null }
-
-    // 1. 已接入本机 CodexHost 且有窗口
-    const activeBoard = board([
-      node('local', []),
-      node('codexhost:near', [
-        runtime('claude-code', 'Claude Code', [
-          window(24, { periodType: 'five_hour', label: '5 小时' }),
-          window(48, { periodType: 'weekly', label: '每周' }),
-        ]),
-      ]),
+  it('只展示本机已观测的 Claude 订阅窗口，优先在线数据，缺失时不引导接入', () => {
+    const offline = node(
+      'codexhost:cached',
+      [runtime('claude-code', 'Claude Code', [window(55)])],
+      { online: false },
+    )
+    const active = node('codexhost:near', [runtime('claude-code', 'Claude Code', [window(24)])])
+    const signedOut = node('codexhost:signed-out', [
+      runtime('claude-code', 'Claude Code', [], { status: 'not-logged-in', accounts: [] }),
     ])
-    const active = claudeSubscriptionCard(activeBoard, candidate)
-    expect(active.kind).toBe('active')
-
-    // 2. 已检测到本机 CodexHost 但未连接
-    const discovered = claudeSubscriptionCard(board([node('local', [])]), candidate)
-    expect(discovered).toMatchObject({
-      kind: 'discovered',
-      text: '已检测到本机 CodexHost，连接后显示 Claude Pro/Max 订阅余量',
-      actionLabel: '一键连接',
-    })
-
-    // 3. 未发现本机 CodexHost
-    const unconnected = claudeSubscriptionCard(board([node('local', [])]), null)
-    expect(unconnected).toMatchObject({
-      kind: 'unconnected',
-      text: 'Studio 内置 Claude 只走按量 API、不读取本机订阅登录；接入本机或远端 CodexHost 后显示订阅余量',
-      actionLabel: '接入指引 ↗',
-    })
-
-    // 4. 已连接本机 CodexHost 但 claude 未登录
-    const signedOutBoard = board([
-      node('local', []),
-      node('codexhost:near', [
-        runtime('claude-code', 'Claude Code', [], { status: 'not-logged-in', accounts: [] }),
-      ]),
-    ])
-    const signedOut = claudeSubscriptionCard(signedOutBoard, null)
-    expect(signedOut).toMatchObject({
-      kind: 'signed-out',
-      pill: '未登录',
-    })
-    if (signedOut.kind === 'signed-out') {
-      expect(signedOut.text).toContain('未登录')
-    }
-  })
-})
-
-describe('claudeSubscriptionHint', () => {
-  it('按真实情况说明本机 Claude 订阅额度在哪、为什么看不到', () => {
-    const candidate = { origin: 'http://127.0.0.1:4400', version: '0.35.1', existingNodeId: null }
-    expect(claudeSubscriptionHint(board([node('local', [])]), candidate)).toMatchObject({
-      action: 'import',
-    })
-    expect(claudeSubscriptionHint(board([node('local', [])]), null)).toMatchObject({
-      text: 'Studio 内置 Claude 只走按量 API、不读取本机订阅登录；接入本机或远端 CodexHost 后显示订阅余量',
-      action: 'guide',
-    })
-    const notInstalled = board([
-      node('local', []),
-      node('codexhost:near', [
-        runtime('claude-code', 'Claude Code', [], { status: 'not-installed', accounts: [] }),
-      ]),
-    ])
-    expect(claudeSubscriptionHint(notInstalled, null).text).toContain('没找到独立安装的 claude')
-    const observed = board([
-      node('local', []),
-      node('codexhost:near', [runtime('claude-code', 'Claude Code', [window(10)])]),
-    ])
-    expect(claudeSubscriptionHint(observed, null).text).toContain('见下方')
+    expect(claudeSubscriptionCard(board([node('local', []), signedOut]))).toBeNull()
+    expect(claudeSubscriptionCard(board([offline]))?.host).toBe(offline)
+    expect(claudeSubscriptionCard(board([offline, active]))?.host).toBe(active)
+    expect(claudeSubscriptionCard(board([{ ...active, thisMachine: false }]))).toBeNull()
   })
 })
 

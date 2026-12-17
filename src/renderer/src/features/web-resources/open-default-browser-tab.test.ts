@@ -1,3 +1,4 @@
+import { useWorkspaceStore } from '../../stores/workspace-store'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { globalWorkspaceRef, localWorkspaceRef } from '@shared/workspace-ref'
 import { useBrowserStore } from '../../stores/browser-store'
@@ -12,6 +13,7 @@ const workspaceRef = localWorkspaceRef('/workspace/current')
 const beginDraft = vi.fn()
 
 beforeEach(() => {
+  useWorkspaceStore.getState().commitActiveWorkspace(workspaceRef)
   beginDraft.mockReset()
   beginDraft.mockResolvedValue({
     success: true,
@@ -87,6 +89,7 @@ describe('openDefaultBrowserTab', () => {
   })
 
   it('keeps ordinary browsing available outside a local project', async () => {
+    useWorkspaceStore.getState().commitActiveWorkspace(globalWorkspaceRef())
     const result = await openDefaultBrowserTab(globalWorkspaceRef())
 
     expect(beginDraft).not.toHaveBeenCalled()
@@ -206,4 +209,17 @@ describe('same-site login reuse', () => {
     expect(findReusableDraftBinding(workspaceRef, 'https://www.jlc.com/')).toBeNull()
     expect(findReusableDraftBinding(workspaceRef, 'about:blank')).toBeNull()
   })
+})
+
+it('does not activate or report an unrelated tab when a login draft arrives late', async () => {
+  const cancelDraft = vi.fn().mockResolvedValue({ success: true })
+  Object.assign(window.cclinkStudio.webResources, { cancelDraft })
+  const opening = openDefaultBrowserTab(workspaceRef)
+  useWorkspaceStore.getState().commitActiveWorkspace(localWorkspaceRef('/other'))
+  useTabStore.getState().openTab({ type: 'editor', title: 'keep', icon: 'F' })
+  expect((await opening).tabId).toBe('')
+  expect(useTabStore.getState().getActiveTab()?.title).toBe('keep')
+  expect(cancelDraft).toHaveBeenCalledWith(
+    expect.objectContaining({ workspaceRef, draftId: 'ordinary-draft' }),
+  )
 })

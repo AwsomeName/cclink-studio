@@ -84,7 +84,7 @@ export class BrowserBookmarkModel {
       else if (existing.legacyCleanupPending) await this.tryCleanupLegacy(existing)
       return existing
     }
-    const snapshot = await this.workspaceStateService.getSnapshot(workspaceKey, ownerKey)
+    const snapshot = await this.workspaceStateService.getWorkbenchSnapshot(workspaceKey, ownerKey)
     const hasIndependentSection = hasBookmarkSection(snapshot.sections.browserBookmarks)
     const current = normalizeBookmarks(snapshot.sections.browserBookmarks)
     const legacy = normalizeBookmarks(snapshot.sections.browserTabs)

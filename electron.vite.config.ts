@@ -1,7 +1,10 @@
+import { spaceComponents } from './scripts/vite/space-components'
 import { pptxFrame } from './scripts/vite/pptx-frame'
 import { pdfjsAssets } from './scripts/vite/pdfjs-assets'
 import { resolve, sep } from 'path'
-import { copyFileSync } from 'fs'
+import { copyFileSync, cpSync, readFileSync, writeFileSync } from 'fs'
+import { createRequire } from 'node:module'
+import { execFileSync } from 'node:child_process'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import type { Plugin } from 'vite'
@@ -48,7 +51,56 @@ export default defineConfig({
         // 复制静态资源到构建输出（test-page.html 等）
         name: 'copy-static-assets',
         writeBundle(options) {
+          // A drifted template would switch freshly enabled spaces to the isolated UI.
+          execFileSync(process.execPath, [
+            resolve(__dirname, 'scripts/vendor-space.mjs'),
+            '--check',
+          ])
           const outDir = options.dir ?? resolve(__dirname, 'out/main')
+          // Package a fixed, offline compiler and React runtime. No dependency installation at launch.
+          const bundle = resolve(outDir, 'personal-app')
+          const tools = createRequire(resolve(__dirname, 'package.json'))
+          cpSync(resolve(__dirname, 'resources/personal-app'), bundle, { recursive: true })
+          copyFileSync(tools.resolve('typescript'), resolve(bundle, 'typescript.cjs'))
+          copyFileSync(
+            tools.resolve('typescript/LICENSE.txt'),
+            resolve(bundle, 'typescript-LICENSE.txt'),
+          )
+          cpSync(
+            resolve(__dirname, 'src/renderer/src/features/space-views'),
+            resolve(bundle, 'template/space-views'),
+            { recursive: true },
+          )
+          // Same cascade order as the workbench. The project's own style.css wins last.
+          copyFileSync(
+            resolve(__dirname, 'src/renderer/src/features/workspace-open/fixed-spaces.css'),
+            resolve(bundle, 'base.css'),
+          )
+          writeFileSync(
+            resolve(bundle, 'space.css'),
+            [
+              'src/renderer/src/assets/main.css',
+              'src/renderer/src/components/workbench/markdown-editor.css',
+              'resources/personal-app/space.css',
+            ]
+              .map((path) => readFileSync(resolve(__dirname, path), 'utf8'))
+              .join('\n'),
+          )
+          const esbuild = createRequire(tools.resolve('vite'))('esbuild')
+          esbuild.buildSync({
+            entryPoints: ['vendor.js', 'markdown.js'].map((name) =>
+              resolve(__dirname, 'resources/personal-app', name),
+            ),
+            outdir: bundle,
+            allowOverwrite: true,
+            external: ['/space-views/*'],
+            alias: { '@shared': resolve(__dirname, 'src/shared') },
+            platform: 'browser',
+            bundle: true,
+            minify: true,
+            format: 'esm',
+            define: { 'process.env.NODE_ENV': '"production"' },
+          })
           copyFileSync(
             resolve(__dirname, 'src/main/playwright/test-page.html'),
             resolve(outDir, 'test-page.html'),
@@ -121,6 +173,12 @@ export default defineConfig({
         { find: '@shared', replacement: resolve('src/shared') },
       ],
     },
-    plugins: [pptxFrame(), pdfjsAssets(), reloadRendererOnStoreUpdate(), react()],
+    plugins: [
+      pptxFrame(),
+      pdfjsAssets(),
+      reloadRendererOnStoreUpdate(),
+      spaceComponents(),
+      react(),
+    ],
   },
 })

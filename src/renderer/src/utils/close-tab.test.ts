@@ -1,3 +1,5 @@
+import { useWorkspaceStore } from '../stores/workspace-store'
+import { setWorkspaceStatePath } from './workspace-state'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAgentStore } from '../stores/agent-store'
 import { useEditorStore } from '../stores/editor-store'
@@ -7,6 +9,8 @@ import { registerMediaProjectDraft } from '../features/media-production/media-pr
 import { registerEditorSaveGuard } from '../features/editor-save-guard'
 
 beforeEach(() => {
+  useWorkspaceStore.setState(useWorkspaceStore.getInitialState(), true)
+  setWorkspaceStatePath(null)
   vi.restoreAllMocks()
   useAgentStore.setState(useAgentStore.getInitialState(), true)
   useEditorStore.setState(useEditorStore.getInitialState(), true)
@@ -346,6 +350,7 @@ describe('closeTabWithDraftPolicy conversation lifecycle', () => {
 })
 
 describe('closeTabWithDraftPolicy terminal lifecycle', () => {
+  beforeEach(() => setWorkspaceStatePath('/workspace'))
   it('关闭 idle Terminal Tab 不弹确认', async () => {
     const runtime = {
       location: 'local' as const,
@@ -513,6 +518,7 @@ describe('closeTabWithDraftPolicy terminal lifecycle', () => {
       cwd: '/srv/project',
       endpointId: 'agent-1',
     }
+    useWorkspaceStore.getState().commitActiveWorkspace(runtime.workspaceRef)
     useTabStore.getState().openTab({
       type: 'terminal',
       title: '远程 Terminal',

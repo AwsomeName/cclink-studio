@@ -1,3 +1,4 @@
+import { useWorkspaceStore } from '../../../stores/workspace-store'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAgentStore } from '../../../stores/agent-store'
 import { useFsStore } from '../../../stores/fs-store'
@@ -149,6 +150,9 @@ describe('tab management context commands', () => {
 })
 
 describe('file-backed tab path context commands', () => {
+  beforeEach(() =>
+    useWorkspaceStore.getState().commitActiveWorkspace({ kind: 'local', path: '/project' }),
+  )
   it('copies the absolute and workspace-relative file paths through the shared file commands', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     vi.stubGlobal('navigator', { clipboard: { writeText } })
@@ -187,11 +191,18 @@ describe('file-backed tab path context commands', () => {
       filePath: '/project/note.md',
       workspaceRef: { kind: 'local', path: '/project' },
     })
+    useWorkspaceStore.getState().commitActiveWorkspace({
+      kind: 'remote',
+      transport: 'cclink',
+      endpointId: 'endpoint-1',
+      workspaceId: 'workspace-1',
+      path: '/remote',
+    })
     useTabStore.getState().openTab({
       type: 'remote-file',
       title: 'remote.md',
       icon: '📄',
-      filePath: '/remote.md',
+      filePath: '/remote/remote.md',
       workspaceRef: {
         kind: 'remote',
         transport: 'cclink',
@@ -203,7 +214,7 @@ describe('file-backed tab path context commands', () => {
         serverId: 'endpoint-1',
         workspaceId: 'workspace-1',
         workspacePath: '/remote',
-        path: '/remote.md',
+        path: '/remote/remote.md',
       },
     })
     const [localTab, remoteTab] = useTabStore.getState().tabs

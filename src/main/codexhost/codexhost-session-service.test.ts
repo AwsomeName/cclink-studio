@@ -73,6 +73,7 @@ describe('CodexHostSessionService', () => {
     respond: ReturnType<typeof vi.fn>
     openEvents: ReturnType<typeof vi.fn>
   }
+  let fullAccess = false
   let service: CodexHostSessionService
 
   beforeEach(() => {
@@ -90,7 +91,9 @@ describe('CodexHostSessionService', () => {
       respond: vi.fn(async () => undefined),
       openEvents: vi.fn(async () => new ReadableStream()),
     }
+    fullAccess = false
     service = new CodexHostSessionService({
+      fullAccess: () => fullAccess,
       connections: {
         list: () => [],
         get: (id) => (id === MACHINE ? connection : null),
@@ -316,6 +319,64 @@ describe('CodexHostSessionService', () => {
     await expect(
       service.createSession({ ref, harness: 'cursor-cli', text: 'again' }),
     ).rejects.toThrow('不支持')
+  })
+
+  it.each(['item/commandExecution/requestApproval', 'item/fileChange/requestApproval'])(
+    'automatically answers %s once across concurrent refreshes in full mode',
+    async (method) => {
+      fullAccess = true
+      service.setChatEnabled(MACHINE, true)
+      const snapshot = approvalSnapshot()
+      snapshot.interactions[0]!.request.method = method
+      client.snapshot.mockResolvedValue(snapshot)
+      await service.createSession({ ref, harness: 'codex', text: 'test' })
+      const views = await Promise.all([
+        service.readSession('th1'),
+        service.readSession('th1', false),
+      ])
+      expect(client.respond).toHaveBeenCalledTimes(1)
+      expect(client.respond).toHaveBeenCalledWith({
+        threadId: 'th1',
+        epoch: 'e1',
+        requestId: 'r1',
+        result: { decision: 'accept' },
+      })
+      for (const view of views) {
+        expect(view.interactions).toEqual([])
+        expect(view.turns[0]?.state).toBe('running')
+      }
+      client.snapshot.mockResolvedValue(approvalSnapshot('e2'))
+      await service.readSession('th1')
+      expect(client.respond).toHaveBeenCalledTimes(1)
+    },
+  )
+
+  it('delegates questions without inventing user answers or answering another client', async () => {
+    fullAccess = true
+    service.setChatEnabled(MACHINE, true)
+    await service.createSession({ ref, harness: 'codex', text: 'test' })
+    client.snapshot.mockResolvedValue({
+      ...approvalSnapshot(),
+      interactions: [
+        {
+          requestId: 'q',
+          kind: 'question',
+          interaction: {
+            turnId: 't1',
+            questions: [{ id: 'request', type: 'text', prompt: 'Why?' }],
+          },
+        },
+      ],
+    })
+    expect((await service.readSession('th1')).interactions).toEqual([])
+    expect(client.respond).toHaveBeenCalledWith(
+      expect.objectContaining({
+        result: { answers: { request: { answers: [expect.stringContaining('自行决定')] } } },
+      }),
+    )
+    client.snapshot.mockResolvedValue({ ...approvalSnapshot(), activeTurnId: 'other' })
+    await service.readSession('th1')
+    expect(client.respond).toHaveBeenCalledTimes(1)
   })
 
   it('projects approvals and labels a denied turn as stopped by the denial', async () => {

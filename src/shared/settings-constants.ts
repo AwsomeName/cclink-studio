@@ -26,10 +26,11 @@ export const MANAGED_CLAUDE_RUNTIME_VERSION = '2.1.211'
 
 /**
  * 权限模式唯一声明源（ADR 0020）。
- * `auto-except-destructive` 表示除删除/终止类操作外自动放行；删除/终止类在所有模式下逐次确认。
+ * `auto-except-destructive` 表示除删除/终止类操作外自动放行；full 为用户主动开启的本机完全访问。
  */
 export const PERMISSION_MODES = [
   'auto',
+  'full',
   'auto-except-destructive',
   'categorized',
   'strict',

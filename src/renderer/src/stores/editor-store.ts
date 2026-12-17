@@ -26,7 +26,8 @@ import {
   getWorkspaceStateKey,
   getWorkspaceStateOwnerKey,
   isWorkspaceStateRestoring,
-  persistWorkspaceSection,
+  useWorkspacePersistenceStore,
+  workspaceSectionPersistenceKey,
   persistWorkspaceSectionNow,
 } from '../utils/workspace-state'
 
@@ -239,31 +240,86 @@ function getPersistableEditorFiles(
   return result
 }
 
-function saveStoredEditorFiles(state: EditorState): void {
-  try {
-    if (isWorkspaceStateRestoring()) return
-    const files = getPersistableEditorFiles(state.files)
-    persistWorkspaceSection('editorDrafts', { files, markdownViewStates: state.markdownViewStates })
-  } catch {
-    // WorkspaceState 镜像失败不应影响当前编辑器状态。
+// The subscription, both switch checks and shutdown share one acknowledgement for
+// the exact immutable editor revision. A failed or superseded revision is never reused.
+let latestDraft:
+  | {
+      key: string
+      files: EditorState['files']
+      views: EditorState['markdownViewStates']
+      completion: Promise<void>
+      protectsContent: boolean
+    }
+  | undefined
+
+function submitDraft(state: EditorState, protectsContent: boolean): Promise<void> {
+  const key = workspaceSectionPersistenceKey('editorDrafts')
+  const completion = persistWorkspaceSectionNow('editorDrafts', {
+    files: getPersistableEditorFiles(state.files),
+    markdownViewStates: state.markdownViewStates,
+  })
+  const revision = {
+    key,
+    files: state.files,
+    views: state.markdownViewStates,
+    completion,
+    protectsContent,
   }
+  latestDraft = revision
+  void completion.then(
+    () => {
+      revision.protectsContent = false
+    },
+    () => {
+      if (latestDraft === revision) latestDraft = undefined
+    },
+  )
+  return completion
+}
+
+function hasDraftContent(files: EditorState['files']): boolean {
+  return Object.entries(files).some(([key, file]) => key.startsWith('virtual:') || file.dirty)
+}
+
+function saveStoredEditorFiles(state: EditorState, previous: EditorState): void {
+  if (
+    isWorkspaceStateRestoring() ||
+    typeof window === 'undefined' ||
+    !window.cclinkStudio?.workspaceState
+  )
+    return
+  const key = workspaceSectionPersistenceKey('editorDrafts')
+  // Clearing the last draft is also a content write. Do not resurrect it on a quick return.
+  const protectsContent =
+    hasDraftContent(state.files) ||
+    hasDraftContent(previous.files) ||
+    (latestDraft?.key === key && latestDraft.protectsContent) ||
+    Boolean(useWorkspacePersistenceStore.getState().sections[key]?.error)
+  void submitDraft(state, protectsContent)
 }
 
 /** Retry the current draft snapshot and include edits made while the write was in flight. */
-export async function persistEditorDrafts(): Promise<void> {
+export async function persistEditorDrafts(options: { switching?: boolean } = {}): Promise<void> {
   const workspaceKey = getWorkspaceStateKey()
   const ownerKey = getWorkspaceStateOwnerKey()
+  const key = workspaceSectionPersistenceKey('editorDrafts')
   for (;;) {
     const state = useEditorStore.getState()
-    await persistWorkspaceSectionNow(
-      'editorDrafts',
-      {
-        files: getPersistableEditorFiles(state.files),
-        markdownViewStates: state.markdownViewStates,
-      },
-      workspaceKey,
-      ownerKey,
+    const currentWrite =
+      latestDraft?.key === key &&
+      latestDraft.files === state.files &&
+      latestDraft.views === state.markdownViewStates
+        ? latestDraft
+        : undefined
+    if (
+      options.switching &&
+      !currentWrite?.protectsContent &&
+      !hasDraftContent(state.files) &&
+      !useWorkspacePersistenceStore.getState().sections[key]?.error
     )
+      return
+    if (isWorkspaceStateRestoring()) throw new Error('工作空间仍在恢复，请稍后重试')
+    await (currentWrite?.completion ?? submitDraft(state, true))
     const current = useEditorStore.getState()
     if (current.files === state.files && current.markdownViewStates === state.markdownViewStates)
       return
@@ -889,6 +945,15 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   hydrateFromWorkspaceState: (value) => {
     const snapshot = normalizeEditorWorkspaceSnapshot(value)
     if (!snapshot) return
+    latestDraft = isWorkspaceStateRestoring()
+      ? {
+          key: workspaceSectionPersistenceKey('editorDrafts'),
+          files: snapshot.files,
+          views: snapshot.markdownViewStates,
+          completion: Promise.resolve(),
+          protectsContent: false,
+        }
+      : undefined
     set(snapshot)
   },
 
@@ -925,7 +990,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
 useEditorStore.subscribe((state, previous) => {
   if (state.files !== previous.files || state.markdownViewStates !== previous.markdownViewStates)
-    saveStoredEditorFiles(state)
+    saveStoredEditorFiles(state, previous)
 })
 
 async function readTextSnapshot(filePath: string): Promise<FsTextDocumentSnapshot> {

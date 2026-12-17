@@ -1,3 +1,5 @@
+import { useWorkspaceStore } from './workspace-store'
+import { setWorkspaceStatePath } from '../utils/workspace-state'
 import { describe, it, expect, beforeEach } from 'vitest'
 import { useTabStore } from './tab-store'
 import { useAppPageStore } from './app-page-store'
@@ -18,6 +20,8 @@ const browserTab = (overrides: Partial<BrowserTabState> = {}): BrowserTabState =
 })
 
 beforeEach(() => {
+  setWorkspaceStatePath(null)
+  useWorkspaceStore.setState(useWorkspaceStore.getInitialState(), true)
   useTabStore.setState({
     tabs: [{ id: 'browser', type: 'browser', title: '浏览器', icon: '🌐' }],
     activeTabId: 'browser',
@@ -121,7 +125,14 @@ describe('useTabStore', () => {
     })
 
     it('远程文件按 endpoint、workspace 和路径去重', () => {
-      const openRemoteFile = (endpointId: string, workspaceId: string) =>
+      const openRemoteFile = (endpointId: string, workspaceId: string) => {
+        useWorkspaceStore.getState().commitActiveWorkspace({
+          kind: 'remote',
+          transport: 'cclink',
+          endpointId,
+          workspaceId,
+          path: '/workspace',
+        })
         useTabStore.getState().openTab({
           type: 'remote-file',
           title: 'README.md',
@@ -141,7 +152,7 @@ describe('useTabStore', () => {
             path: '/workspace/README.md',
           },
         })
-
+      }
       openRemoteFile('agent-1', 'workspace-1')
       const firstId = useTabStore.getState().activeTabId
       useTabStore.getState().updateTabDirty(firstId!, true)
@@ -197,6 +208,7 @@ describe('useTabStore', () => {
     })
 
     it('本地 Browser Tab 允许普通模式并拒绝 Profile-only', () => {
+      setWorkspaceStatePath('/workspace')
       expect(() =>
         useTabStore.getState().openTab({
           type: 'browser',
@@ -226,6 +238,7 @@ describe('useTabStore', () => {
     })
 
     it('同一工作空间的宣发视频工程只打开一个 Tab', () => {
+      setWorkspaceStatePath('/project')
       const draft = {
         type: 'media-production' as const,
         title: '产品发布',
@@ -271,7 +284,7 @@ describe('useTabStore', () => {
       expect(useAppPageStore.getState().page).toBe('workbench')
     })
 
-    it('不同角色复用同一个全局配置 Tab，并只切换查看目标', () => {
+    it('不同角色复用工作空间内的同一个配置 Tab，并只切换查看目标', () => {
       const firstDraft = {
         type: 'agent-role' as const,
         title: '角色配置',
@@ -294,7 +307,7 @@ describe('useTabStore', () => {
       expect(roleTabs[0].id).toBe(firstId)
       expect(roleTabs[0].title).toBe('角色配置')
       expect(roleTabs[0].agentRole).toEqual({ roleId: 'public-governance', version: 1 })
-      expect(roleTabs[0].workspaceRef).toBeUndefined()
+      expect(roleTabs[0].workspaceRef).toEqual({ kind: 'global' })
       expect(useTabStore.getState().activeTabId).toBe(firstId)
     })
 
@@ -507,6 +520,7 @@ describe('useTabStore', () => {
     })
 
     it('网站账号浏览器 Tab 在各工作空间按全局 accountId 聚焦复用', () => {
+      setWorkspaceStatePath('/tmp/project-a')
       const workspaceRef = { kind: 'local' as const, path: '/tmp/project-a' }
       useTabStore.getState().openTab({
         type: 'browser',
@@ -530,6 +544,7 @@ describe('useTabStore', () => {
       })
       expect(useTabStore.getState().activeTabId).toBe(firstId)
 
+      setWorkspaceStatePath('/tmp/project-b')
       useTabStore.getState().openTab({
         type: 'browser',
         title: 'Same account id in another project',
@@ -547,6 +562,7 @@ describe('useTabStore', () => {
     })
 
     it('网站账号草稿在原 Browser Tab 原地绑定正式资源', () => {
+      setWorkspaceStatePath('/tmp/project-a')
       useTabStore.getState().openTab({
         type: 'browser',
         title: '未保存的网站账号',
@@ -648,6 +664,7 @@ describe('useTabStore', () => {
     })
 
     it('同一工作空间只保留一个新事务草稿，并可原地绑定持久事务', () => {
+      setWorkspaceStatePath('/tmp/project-a')
       const workspaceRef = { kind: 'local' as const, path: '/tmp/project-a' }
       useTabStore.getState().openTab({
         type: 'web-affair',
@@ -863,6 +880,7 @@ describe('useTabStore', () => {
 
   describe('duplicateTab', () => {
     it('浏览器 → 克隆当前 URL，并继承同一个账号草稿和登录环境', () => {
+      setWorkspaceStatePath('/workspace')
       useTabStore.setState({
         tabs: [
           {
@@ -1231,6 +1249,7 @@ describe('useTabStore', () => {
     })
 
     it('同一文章发布事务只打开一个控制 Tab', () => {
+      setWorkspaceStatePath('/workspace')
       const options = {
         type: 'article-publishing' as const,
         title: '发布 · Article',

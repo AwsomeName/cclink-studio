@@ -6,6 +6,7 @@ import { BrowserAuthProcessService } from '../browser/browser-auth-process-servi
 import { registerBrowserIpc } from '../ipc/browser-ipc'
 import { BrowserInstanceStore } from '../persistence/browser-instance-store'
 import { registerDialogIpc } from '../ipc/dialog-ipc'
+import { WindowRecorder } from '../recording/window-recorder'
 import { registerWindowIpc } from '../ipc/window-ipc'
 import { registerAndroidIpc } from '../ipc/android-ipc'
 import { AdbBridge } from '../android/adb-bridge'
@@ -83,7 +84,11 @@ export function createWindowRuntime(
   })
 
   registerDialogIpc(runtime.mainWindow, runtime.trustedRendererGuard, () => runtime.fileService)
-  registerWindowIpc(runtime.mainWindow, runtime.trustedRendererGuard)
+  runtime.windowRecorder = new WindowRecorder(
+    runtime.mainWindow,
+    () => runtime.workspaceStateService?.getActiveLocalWorkspace().workspacePath ?? null,
+  )
+  registerWindowIpc(runtime.mainWindow, runtime.trustedRendererGuard, runtime.windowRecorder)
   if (runtime.personalizationService) {
     // 启动页就要用到名称和图标，因此随窗口一起注册，不等后续服务。
     registerPersonalizationIpc(runtime.personalizationService, runtime.trustedRendererGuard)
@@ -155,6 +160,8 @@ export function applyWindowZoomLevel(runtime: CclinkStudioRuntimeState, zoomLeve
 }
 
 export async function destroyWindowRuntime(runtime: CclinkStudioRuntimeState): Promise<void> {
+  await runShutdownStep('WindowRecorder', () => runtime.windowRecorder?.dispose())
+  runtime.windowRecorder = null
   await runShutdownStep('AgentWebResourceLaunchCoordinator', () =>
     runtime.agentWebResourceLaunchCoordinator?.dispose(),
   )

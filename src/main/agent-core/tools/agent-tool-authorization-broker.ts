@@ -11,7 +11,7 @@ import { isOwnerConversationId } from '../../../shared/owner/profile'
 import { isOwnerMemoryConversation, OWNER_MEMORY_TOOLS } from '../../mcp/modules/owner-memory'
 import { OWNER_AFFAIR_TOOLS } from '../../mcp/modules/owner-affair'
 import { deskPathAccess } from '../../owner/owner-desk-files'
-import { ownerToolPlan } from './owner-tool-policy'
+import { effectiveOwnerAuthority, ownerToolPlan } from './owner-tool-policy'
 import {
   ownerWriteHost,
   ownerAffairConflicts,
@@ -168,6 +168,11 @@ export class AgentToolAuthorizationBroker {
     const allow = { behavior: 'allow' as const, confirmationGranted: true }
     if (input.conversationId?.startsWith('internal-ai-review-'))
       return { behavior: 'deny', reason: '审核会话不可请求确认' }
+    if (this.currentMode() === 'full') {
+      return humanOnly
+        ? { behavior: 'deny', reason: input.reason ?? '此操作需要本人完成，完全访问下不弹出审批' }
+        : allow
+    }
     if (automatic && !humanOnly) {
       const result = await this.permissionController.reviews?.review(input, signal)
       return result?.decision === 'allow'
@@ -184,10 +189,25 @@ export class AgentToolAuthorizationBroker {
     return this.permissionController.getMode?.()
   }
 
+  /** ADR 0062. Restricted task runs never inherit the interactive user's file grant. */
+  hasFullLocalAccess(context: ToolExecutionContext): boolean {
+    return (
+      this.currentMode() === 'full' &&
+      (context.agentBackend === 'codex' || context.agentBackend === 'claude-code') &&
+      (context.trustedWorkspace?.kind === 'local' || context.trustedWorkspace?.kind === 'global') &&
+      !context.scheduledTaskPolicy &&
+      !context.workTaskPolicy &&
+      !context.articlePublishingPolicy &&
+      !context.imageResearchPolicy &&
+      !context.conversationId?.startsWith('internal-ai-review-')
+    )
+  }
+
   /** Remote transport owns the pending request/card; the same broker owns the decision. */
   planRemoteTool(request: RemoteToolAuthorizationInput): RemoteToolAuthorizationPlan {
     const humanExclusiveReason = humanExclusiveReasonFor(request.toolName)
     if (humanExclusiveReason) return { behavior: 'deny', reason: humanExclusiveReason }
+    if (this.currentMode() === 'full') return { behavior: 'allow' }
     const guard = remoteToolConfirmationReason(request)
     if (guard) return { behavior: 'confirm', reason: guard }
     const annotations = sdkToolAnnotations(
@@ -273,6 +293,8 @@ export class AgentToolAuthorizationBroker {
     })
     if (isOwnerConversationId(context.conversationId))
       return this.authorizeOwner(request, annotations, plan)
+    if (this.hasFullLocalAccess(context) && !executionPolicy?.humanOnly)
+      return { behavior: 'allow', confirmationGranted: true }
     if (plan.allowed) return { behavior: 'allow' }
     const outcome = await this.confirm(
       {
@@ -321,7 +343,8 @@ export class AgentToolAuthorizationBroker {
     const host = ownerWriteHost()
     if (!host?.authority) return { behavior: 'deny', reason: 'Bot 授权服务尚未就绪' }
     try {
-      const authority = await host.authority(context)
+      const fullLocal = this.hasFullLocalAccess(context)
+      const authority = effectiveOwnerAuthority(await host.authority(context), fullLocal)
       const runKey = context.conversationId + '/' + context.agentRunId
       const read = !!annotations.readOnlyHint && !annotations.destructiveHint
       const memoryTool = OWNER_MEMORY_TOOLS.some((name) => name === toolName)
@@ -372,7 +395,8 @@ export class AgentToolAuthorizationBroker {
       const command = toolName === 'Bash' || toolName === 'owner_command'
       const fullAccess = authority.level === 'full' && !authority.memoryOnly
       const workerAuto =
-        fullAccess && (command || !executionPolicy?.requireConfirmation) && !owner.confirm
+        fullAccess &&
+        (fullLocal || ((command || !executionPolicy?.requireConfirmation) && !owner.confirm))
       const studioAsks = !fullAccess && (mode === 'strict' || (mode === 'categorized' && !read))
       const levelAsks =
         authority.level === 'ask' ||
@@ -380,7 +404,7 @@ export class AgentToolAuthorizationBroker {
         (authority.level === 'edits' && !read)
       const reason =
         (afterExternalRead() ? '本次运行已接触外来内容，后续写入和命令须逐项确认' : undefined) ??
-        owner.confirm ??
+        (fullLocal ? undefined : owner.confirm) ??
         (owner.interpreter && !fullAccess ? '本次会话运行脚本需要逐次确认' : undefined) ??
         (levelAsks ? 'Bot 权限级别要求你逐次确认' : undefined)
       if (executionPolicy?.humanOnly || studioAsks || (!plan.allowed && !workerAuto) || reason) {
@@ -403,7 +427,10 @@ export class AgentToolAuthorizationBroker {
           context.abortSignal,
         )
         if (outcome.behavior === 'deny') return outcome
-        const latest = await host.authority(context)
+        const latest = effectiveOwnerAuthority(
+          await host.authority(context),
+          this.hasFullLocalAccess(context),
+        )
         const check = await ownerToolPlan(latest, toolName, params, read)
         if (
           check.deny ||
@@ -442,7 +469,11 @@ export class AgentToolAuthorizationBroker {
         await host.audit(authority, text)
       }
       if (mayReadExternal) this.externalReads.add(runKey)
-      return { behavior: 'allow', ...fileAccess }
+      return {
+        behavior: 'allow',
+        ...fileAccess,
+        ...(fullLocal ? { confirmationGranted: true } : {}),
+      }
     } catch (error) {
       return {
         behavior: 'deny',
@@ -492,9 +523,12 @@ export class AgentToolAuthorizationBroker {
     const cacheKey = [
       request.context.conversationId ?? '',
       request.context.agentRunId ?? '',
+      this.currentMode() ?? '',
       request.toolName,
       request.authorizationId,
-      ...(isOwnerConversationId(request.context.conversationId)
+      request.context.nativeMcp ? 'native-mcp' : '',
+      ...(isOwnerConversationId(request.context.conversationId) ||
+      request.toolName.startsWith('mcp__')
         ? [createHash('sha256').update(JSON.stringify(request.params)).digest('hex')]
         : []),
     ].join('\u0000')
@@ -523,18 +557,46 @@ export class AgentToolAuthorizationBroker {
     if (ownerGate) return ownerGate
 
     if (request.toolName.startsWith('mcp__cclink_studio__')) {
+      // A CLI server called cclink_studio__other must not masquerade as our transport.
+      if (
+        request.context.nativeMcp &&
+        request.toolName.slice('mcp__cclink_studio__'.length).includes('__')
+      )
+        return { behavior: 'deny', reason: '外部 MCP 名称与 Studio 保留名称冲突' }
       // Studio 内部 MCP 在 loopback ToolHost 执行前再次经过 authorizeInternalTool。
       return { behavior: 'allow' }
     }
     if (request.toolName.startsWith('mcp__')) {
-      return {
-        behavior: 'deny',
-        reason: '外部 MCP 工具尚未建立登记分类和有界授权策略，已默认拒绝',
-      }
+      const { context, toolName, params } = request
+      if (
+        !context.nativeMcp ||
+        !context.conversationId ||
+        !context.agentRunId ||
+        ownerSession ||
+        (context.trustedWorkspace?.kind !== 'local' &&
+          context.trustedWorkspace?.kind !== 'global') ||
+        toolName.length > 200 ||
+        !/^mcp__[A-Za-z0-9_.-]+__[A-Za-z0-9_.-]+$/.test(toolName)
+      )
+        return { behavior: 'deny', reason: '本轮未授权此外部 MCP 工具' }
+      return this.confirm(
+        {
+          conversationId: context.conversationId,
+          runId: context.agentRunId,
+          toolName,
+          params,
+          riskLevel: 'destructive',
+          guard: '本机外部 MCP，可能访问文件或外部服务，仅授权本次调用',
+          allowAlways: false,
+        },
+        undefined,
+        false,
+        context.abortSignal,
+      )
     }
 
     // 内置 WebFetch 只读抓取在所有权限模式下直接放行，不按 URL 逐次确认。
-    // 仅匹配 SDK 精确工具名；同名外部 MCP 仍遵循上面的默认拒绝策略。
+    // 仅匹配 SDK 精确工具名；同名外部 MCP 仍需单独授权。
     if (request.toolName === 'WebFetch' && !isOwnerConversationId(request.context.conversationId))
       return { behavior: 'allow' }
 

@@ -27,6 +27,16 @@ export interface OwnerToolAuthority {
   externalEvidence: boolean
 }
 
+// A temporary global override never rewrites the profile or unlocks memory-only sessions.
+export function effectiveOwnerAuthority(
+  auth: OwnerToolAuthority,
+  fullLocal: boolean,
+): OwnerToolAuthority {
+  return fullLocal && !auth.memoryOnly
+    ? { ...auth, level: 'full', confirmAfterExternalRead: false }
+    : auth
+}
+
 export const workerEditorTools = ['editor_mkdir', 'editor_write', 'editor_append', 'editor_insert']
 export const workerMcpTool = (name: string) =>
   workerEditorTools.includes(name.replace(/^mcp__cclink_studio__/, ''))

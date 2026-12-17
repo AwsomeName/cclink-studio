@@ -59,6 +59,7 @@ import { OwnerBackground } from './features/owner/owner-panel'
 import './features/owner/owner-desk-surface'
 import { BotTopbarActions, showBotList } from './features/owner/bot-topbar-actions'
 import { useOtherConversationsWaiting } from './features/agent-conversations/local-session-sidebar'
+import { ProjectHub } from './features/project-hub/ProjectHub'
 import { StudioSettingsPanel } from './components/settings/StudioSettingsPanel'
 import { useAppPageStore } from './stores/app-page-store'
 import { ProjectStrip } from './components/project-strip/ProjectStrip'
@@ -476,6 +477,7 @@ function MainLayout(): React.ReactElement {
       )}
       <OwnerBackground />
       <StudioSettingsPanel />
+      {appPage === 'project-hub' && <ProjectHub />}
       <div className="main-area" style={appPage !== 'workbench' ? { display: 'none' } : undefined}>
         <div
           id="workspace-sidebar"

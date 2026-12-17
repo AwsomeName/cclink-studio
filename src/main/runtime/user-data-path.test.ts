@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -22,11 +22,15 @@ describe('configureFixedUserDataPath', () => {
     }
   })
 
-  it('pins userData to the fixed CCLink Studio app data directory', () => {
+  it.each([
+    { isPackaged: true, directory: 'CCLink Studio', name: 'CCLink Studio 开源版' },
+    { isPackaged: false, directory: 'CCLink Studio Dev', name: 'CCLink Studio Dev' },
+  ])('pins $name to its own profile before startup', ({ isPackaged, directory, name }) => {
     const appData = join(tempDir, 'Application Support')
     const setName = vi.fn()
     const setPath = vi.fn()
     const app = {
+      isPackaged,
       getPath: vi.fn((name: string) => {
         if (name === 'appData') return appData
         throw new Error(`unexpected path: ${name}`)
@@ -37,11 +41,29 @@ describe('configureFixedUserDataPath', () => {
 
     const fixedPath = configureFixedUserDataPath(app as never)
 
-    expect(fixedPath).toBe(join(appData, 'CCLink Studio'))
+    expect(fixedPath).toBe(join(appData, directory))
     expect(existsSync(fixedPath)).toBe(true)
-    expect(setName).toHaveBeenCalledWith('CCLink Studio 开源版')
-    expect(setPath).toHaveBeenCalledWith('userData', join(appData, 'CCLink Studio'))
+    expect(setName).toHaveBeenCalledWith(name)
+    expect(setPath).toHaveBeenCalledWith('userData', fixedPath)
     expect(getUserDataPathDiagnostics()).toEqual({ fixedUserDataPath: fixedPath })
+  })
+
+  it('keeps existing packaged data in place across development launches', async () => {
+    const app = { getPath: () => tempDir, setName: vi.fn(), setPath: vi.fn() }
+    const packaged = { ...app, isPackaged: true }
+    const dev = { ...app, isPackaged: false }
+    const original = configureFixedUserDataPath(packaged as never)
+    await writeFile(join(original, 'settings.json'), 'original')
+
+    const isolated = configureFixedUserDataPath(dev as never, 'relative-path')
+    expect(isolated).toBe(join(tempDir, 'CCLink Studio Dev'))
+    expect(existsSync(join(isolated, 'settings.json'))).toBe(false)
+    await writeFile(join(isolated, 'settings.json'), 'development')
+
+    expect(configureFixedUserDataPath(packaged as never)).toBe(original)
+    expect(await readFile(join(original, 'settings.json'), 'utf8')).toBe('original')
+    expect(configureFixedUserDataPath(dev as never)).toBe(isolated)
+    expect(await readFile(join(isolated, 'settings.json'), 'utf8')).toBe('development')
   })
 
   it('uses an absolute test profile override for an unpackaged smoke runtime', () => {
@@ -49,6 +71,7 @@ describe('configureFixedUserDataPath', () => {
     const setName = vi.fn()
     const setPath = vi.fn()
     const app = {
+      isPackaged: false,
       getPath: vi.fn(() => join(tempDir, 'Application Support')),
       setName,
       setPath,

@@ -26,7 +26,12 @@ export async function refreshFixedSpaces(): Promise<FixedSpaces> {
 }
 
 export async function openPersonalSpace(): Promise<void> {
-  useDiaryNavigation.getState().setPage('今天')
+  const nav = useDiaryNavigation.getState()
+  const home =
+    nav.personal?.path === useFixedSpacesStore.getState().spaces?.personal?.workspacePath
+      ? nav.personal?.layout.home
+      : undefined
+  nav.setPage(home && home !== '文件' ? home : '今天')
   const generation = beginWorkspaceRuntimeTransition()
   const spaces = await window.cclinkStudio.workspaceState.ensurePersonalSpace().catch((error) => {
     useFsStore.setState({ error: '我的空间暂时打不开，资料已保留：' + String(error) })

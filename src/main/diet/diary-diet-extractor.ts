@@ -98,7 +98,12 @@ export class DiaryDietExtractor {
     return join(this.deps.dataDirectory, 'diary-extracts.json')
   }
 
-  private async run(input: DietExtractInput): Promise<DietExtractResult> {
+  /** Only look up known quotes. A sandbox page cannot start a model run. */
+  readCached(input: DietExtractInput): Promise<DietExtractResult> {
+    return this.run(input, true)
+  }
+
+  private async run(input: DietExtractInput, cacheOnly = false): Promise<DietExtractResult> {
     this.deps.assertPersonalRoot(input.workspacePath)
     const entries = await this.readCache()
     const diaries: Diary[] = []
@@ -114,7 +119,7 @@ export class DiaryDietExtractor {
     const missing = diaries.filter((diary) => !entries[diary.hash])
     const pending = missing.filter((diary) => input.retry || !this.failed.has(diary.hash))
     let error = missing.map((diary) => this.failed.get(diary.hash)).find(Boolean)
-    if (pending.length) {
+    if (!cacheOnly && pending.length) {
       try {
         const found = await this.ask(pending)
         for (const diary of pending) {
@@ -135,7 +140,7 @@ export class DiaryDietExtractor {
         text: meal.text,
       })),
     )
-    return { rows, ...(error ? { error } : {}) }
+    return { rows, ...(!cacheOnly && error ? { error } : {}) }
   }
 
   private async ask(diaries: Diary[]): Promise<Map<string, Meals>> {

@@ -39,6 +39,34 @@ function createMockPty(pid = 1234) {
 }
 
 describe('PtyExecutionAdapter', () => {
+  it('adds the Git path default after merging inherited and session configuration', async () => {
+    const spawnPty = vi.fn((_input: PtySpawnInput) => createMockPty())
+    const adapter = new PtyExecutionAdapter({ spawnPty })
+    vi.stubEnv('GIT_CONFIG_COUNT', '1')
+    vi.stubEnv('GIT_CONFIG_KEY_0', 'color.ui')
+    vi.stubEnv('GIT_CONFIG_VALUE_0', 'auto')
+    vi.stubEnv('GIT_CONFIG_KEY_1', undefined)
+    vi.stubEnv('GIT_CONFIG_VALUE_1', undefined)
+    try {
+      await adapter.start({
+        sessionId: 'terminal-git',
+        runtime: createRuntime(),
+        env: { GIT_CONFIG_VALUE_0: 'never' },
+      })
+      expect(spawnPty.mock.calls[0][0].env).toMatchObject({
+        GIT_CONFIG_COUNT: '2',
+        GIT_CONFIG_KEY_0: 'color.ui',
+        GIT_CONFIG_VALUE_0: 'never',
+        GIT_CONFIG_KEY_1: 'core.quotepath',
+        GIT_CONFIG_VALUE_1: 'false',
+      })
+      expect(process.env.GIT_CONFIG_COUNT).toBe('1')
+      expect(process.env.GIT_CONFIG_KEY_1).toBeUndefined()
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('passes a required cwd unchanged to the OS even if it disappeared', async () => {
     const spawnPty = vi.fn((_input: PtySpawnInput) => {
       throw new Error('chdir failed')

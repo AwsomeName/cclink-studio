@@ -43,18 +43,20 @@ export interface LocalSlotProbes {
   claude(): ComputeSlotRuntime
 }
 
-const DESCRIPTOR: ComputeSlotNodeDescriptor = {
-  nodeId: LOCAL_NODE_ID,
-  name: '本机',
-  endpointSummary: '这台电脑',
-  thisMachine: true,
-  capabilities: {
-    canRename: false,
-    canRemove: false,
-    canUpdateAuth: false,
-    reportsAccounts: true,
-    reportsQuotas: true,
-  },
+function localDescriptor(): ComputeSlotNodeDescriptor {
+  return {
+    nodeId: LOCAL_NODE_ID,
+    name: '本机',
+    endpointSummary: hostname(),
+    thisMachine: true,
+    capabilities: {
+      canRename: false,
+      canRemove: false,
+      canUpdateAuth: false,
+      reportsAccounts: true,
+      reportsQuotas: true,
+    },
+  }
 }
 
 /** This computer: agents Studio itself runs (agy, Codex, Claude Code with Studio's API key). */
@@ -80,7 +82,7 @@ export class LocalSlotAdapter implements ComputeSlotSourceAdapter {
   }
 
   async listNodes(): Promise<ComputeSlotNodeDescriptor[]> {
-    return [DESCRIPTOR]
+    return [localDescriptor()]
   }
 
   async probeNode(
@@ -100,7 +102,7 @@ export class LocalSlotAdapter implements ComputeSlotSourceAdapter {
     if (options.signal.aborted) {
       if (options.signal.reason?.name === 'TimeoutError') {
         return failedNode(
-          DESCRIPTOR,
+          localDescriptor(),
           'local',
           'timeout',
           'TIMEOUT',
@@ -115,17 +117,13 @@ export class LocalSlotAdapter implements ComputeSlotSourceAdapter {
     const failed = runtimes.filter((runtime) => runtime.status === 'probe-failed')
     return {
       source: 'local',
-      nodeId: LOCAL_NODE_ID,
-      name: DESCRIPTOR.name,
+      ...localDescriptor(),
       online: true,
       status: failed.length > 0 ? 'degraded' : 'online',
       observedAt: probedAt,
       probedAt,
-      endpointSummary: `这台电脑（${hostname()}）`,
-      thisMachine: true,
       platform: platform(),
       sourceVersion: null,
-      capabilities: DESCRIPTOR.capabilities,
       runtimes,
       errorCode: failed.length > 0 ? 'PARTIAL_FAILURE' : null,
       detail:

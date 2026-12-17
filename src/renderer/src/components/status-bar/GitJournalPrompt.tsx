@@ -10,13 +10,13 @@ import { editorSessionState } from '../../features/editor-save-target'
 import { useEditorStore } from '../../stores/editor-store'
 import { useGitStore } from '../../stores/git-store'
 import { localDay, readPreviousJournal } from '../../features/workspace-open/ProjectProgressView'
-import { readForWrite, writeDay } from '../../features/workspace-open/DiaryAffairsView'
+import { readForWrite, writeDay } from '../../features/space-views/DiaryAffairsView'
 import {
   affairKey,
   parseAffairsSection,
   plainText,
   writeAffair,
-} from '../../features/workspace-open/diary-affairs'
+} from '../../features/space-views/diary-affairs'
 import { requestJournalDraft, type JournalDraft } from './journal-draft'
 import './git-journal-prompt.css'
 

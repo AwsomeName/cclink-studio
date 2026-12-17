@@ -88,8 +88,8 @@ const SERVICES = [
     name: 'GitHub',
     group: '开发服务',
     credential: 'git:github',
-    description: '配置 GitHub 账号和 Token，供 Git 备份和 Bot 调研读取公开仓库使用。',
-    usage: '账号认证通过不代表具有目标仓库写入权限；仓库选择仍在 Git 备份中完成。',
+    description: '配置 GitHub 账号和 Token，供 Git 备份、Bot 调研和项目管理使用。',
+    usage: '项目管理需要汇总仓库和各项目的内容读取权限。Git 备份另需目标仓库的写入权限。',
   },
   {
     id: 'datasource',

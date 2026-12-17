@@ -1,0 +1,81 @@
+{
+  "weChatBridge": {
+    "collection-100": {
+      "files": 2,
+      "txt": 1,
+      "headers": 100,
+      "display_names": 1
+    },
+    "collection-86": {
+      "files": 2,
+      "txt": 1,
+      "headers": 86,
+      "display_names": 1
+    },
+    "group-a": {
+      "files": 4,
+      "txt": 1,
+      "headers": 8,
+      "display_names": 3
+    },
+    "group-a-later": {
+      "files": 2,
+      "txt": 1,
+      "headers": 3,
+      "display_names": 3
+    },
+    "interleave": {
+      "files": 1,
+      "txt": 1,
+      "headers": 2,
+      "display_names": 2
+    },
+    "files-only": {
+      "files": 1,
+      "txt": 0,
+      "headers": 0,
+      "display_names": 0
+    },
+    "text-note": {
+      "files": 1,
+      "txt": 1,
+      "headers": 0,
+      "display_names": 0
+    },
+    "not-wechat": {
+      "files": 1,
+      "txt": 1,
+      "headers": 0,
+      "display_names": 0
+    }
+  },
+  "same_conversation_hypothesis": {
+    "raw_rows": 186,
+    "same_name_minute_body": 85,
+    "unique_name_minute_body": 101,
+    "same_name_minute": 86,
+    "unique_name_minute": 100,
+    "same_name_minute_different_body": 1
+  },
+  "chatlab": {
+    "group": {
+      "platform": "whatsapp",
+      "members": 2,
+      "messages": 2,
+      "ids": 2,
+      "resolved_replies": 1
+    },
+    "private": {
+      "platform": "qq",
+      "members": 2,
+      "messages": 1,
+      "ids": 0,
+      "resolved_replies": 0
+    },
+    "jsonl": {
+      "header": 1,
+      "member": 2,
+      "message": 3
+    }
+  }
+}

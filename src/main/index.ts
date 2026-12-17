@@ -74,6 +74,10 @@ function startCleanBrowserChild(): void {
 
 function startMainApplication(): void {
   protocol.registerSchemesAsPrivileged([
+    {
+      scheme: 'studio-personal',
+      privileges: { standard: true, secure: true, supportFetchAPI: true },
+    },
     { scheme: MEDIA_SCHEME, privileges: { standard: true, secure: true, stream: true } },
   ])
   configureFixedUserDataPath(app, resolveMainUserDataOverride(app.isPackaged))
@@ -89,6 +93,23 @@ function startMainApplication(): void {
   networkProxyController.installSessionTracking(app)
 
   const runtime = createRuntimeState(!app.isPackaged)
+  if (process.platform === 'darwin') {
+    app.on('before-quit', (event) => {
+      if (!runtime.mainWindow || !runtime.rendererWorkspaceStateFlush) return
+      // 先保存主窗口。真正 closed 后会清空 mainWindow 并再次调用 app.quit()。
+      event.preventDefault()
+      runtime.rendererWorkspaceStateFlush.requestCloseAfterFlush()
+    })
+  }
+
+  function showMainWindow(): void {
+    const window = runtime.mainWindow
+    if (!window || window.isDestroyed()) return
+    if (window.isMinimized()) window.restore()
+    if (!window.isVisible()) window.show()
+    window.focus()
+  }
+
   installMediaPermissionPolicy(app, {
     mainWebContentsId: () => {
       const window = runtime.mainWindow
@@ -113,6 +134,10 @@ function startMainApplication(): void {
     await runtime.updateService?.acknowledgeStartup(process.argv)
 
     app.on('activate', async () => {
+      if (runtime.mainWindow && !runtime.mainWindow.isVisible()) {
+        showMainWindow()
+        return
+      }
       if (BrowserWindow.getAllWindows().length === 0) {
         try {
           await rebuildRuntime(runtime)
@@ -128,10 +153,7 @@ function startMainApplication(): void {
         runtime.browserAuthProcessService?.openExternalUrl(terminalUrl)
         return
       }
-      if (runtime.mainWindow) {
-        if (runtime.mainWindow.isMinimized()) runtime.mainWindow.restore()
-        runtime.mainWindow.focus()
-      }
+      showMainWindow()
     })
   })
 

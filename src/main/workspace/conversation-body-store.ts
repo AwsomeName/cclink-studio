@@ -1,5 +1,18 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { copyFile, mkdir, readFile, readdir, rename, rm, unlink, writeFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import {
+  appendFile,
+  truncate,
+  copyFile,
+  mkdir,
+  readFile,
+  readdir,
+  stat,
+  rename,
+  rm,
+  unlink,
+  writeFile,
+} from 'node:fs/promises'
 import { join } from 'node:path'
 
 export const CONVERSATION_BODY_FILE_VERSION = 1 as const
@@ -53,10 +66,15 @@ export interface ReadAllConversationsResult {
 
 export interface ReadConversationOptions {
   allowNullProjectId?: boolean
+  reuse?: {
+    known: Map<string, string>
+    versions: [string, string][]
+    reused: string[]
+  }
 }
 
 type RawFileReadResult =
-  | { status: 'ok'; value: StoredConversationBodyFile }
+  | { status: 'ok'; value: StoredConversationBodyFile; bytes?: Buffer }
   | { status: 'missing' }
   | { status: 'invalid'; error: unknown }
   | { status: 'unavailable'; error: unknown }
@@ -96,13 +114,50 @@ export async function writeConversationBody(
     version: CONVERSATION_BODY_FILE_VERSION,
     conversationId,
     projectId,
-    conversation,
+    // Keep older messages ahead of frequently changing metadata. This changes
+    // only JSON field order, so older installations still read the same file.
+    conversation: { messages: conversation.messages, ...conversation },
   }
 
   await mkdir(dirPath, { recursive: true })
-  await writeFile(tempPath, JSON.stringify(payload), 'utf-8')
+  const serialized = JSON.stringify(payload)
   try {
-    const current = await readRawConversationFile(primaryPath, conversationId)
+    // On copy-on-write volumes keep unchanged history blocks in the private
+    // clone. Compare bytes of the actual clone, never offsets from a stale read.
+    // Darwin libuv rejects FICLONE_FORCE. Request best-effort cloning there;
+    // a normal copy still provides an isolated staging file on other volumes.
+    const cloned =
+      serialized.length >= 512 * 1024 &&
+      (await copyFile(
+        primaryPath,
+        tempPath,
+        (process.platform === 'darwin'
+          ? constants.COPYFILE_FICLONE
+          : constants.COPYFILE_FICLONE_FORCE) | constants.COPYFILE_EXCL,
+      ).then(
+        () => true,
+        () => false,
+      ))
+    const current = await readRawConversationFile(
+      cloned ? tempPath : primaryPath,
+      conversationId,
+      cloned,
+    )
+    if (cloned && current.status === 'ok' && current.bytes) {
+      const next = Buffer.from(serialized)
+      const block = 64 * 1024
+      let offset = 0
+      const common = Math.min(current.bytes.length, next.length)
+      while (
+        offset + block <= common &&
+        current.bytes.subarray(offset, offset + block).equals(next.subarray(offset, offset + block))
+      )
+        offset += block
+      await truncate(tempPath, offset)
+      await appendFile(tempPath, next.subarray(offset))
+    } else {
+      await writeFile(tempPath, serialized, 'utf-8')
+    }
     if (
       current.status === 'ok' &&
       (current.value.projectId === projectId || current.value.projectId === null)
@@ -129,6 +184,26 @@ export async function deleteConversationBody(
   const hadBackup = await unlinkIfExists(`${primaryPath}.bak`)
   const hadPrimary = await unlinkIfExists(primaryPath)
   return hadBackup || hadPrimary
+}
+
+// This is a freshness hint, never a file selector. Only compare regular files
+// discovered by readdir inside the already resolved project and owner directory.
+async function fileVersion(path: string, projectId: string | null): Promise<string | undefined> {
+  const info = await stat(path, { bigint: true }).catch(() => null)
+  if (!info?.isFile()) return
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        path,
+        projectId,
+        String(info.dev),
+        String(info.ino),
+        String(info.size),
+        String(info.mtimeNs),
+        String(info.ctimeNs),
+      ]),
+    )
+    .digest('hex')
 }
 
 export async function readAllConversations(
@@ -161,7 +236,22 @@ export async function readAllConversations(
   const failures: ConversationBodyReadFailure[] = []
   let ignoredCount = 0
 
+  const reuse = options?.reuse
+  const knownFiles = new Map(
+    Array.from(reuse?.known.keys() ?? [], (id) => [conversationFileName(id), id]),
+  )
   for (const fileName of Array.from(candidateFiles).sort()) {
+    const path = join(dirPath, fileName)
+    const version = reuse && (await fileVersion(path, expectedProjectId))
+    const knownId = knownFiles.get(fileName)
+    if (reuse && knownId && version && reuse.known.get(knownId) === version) {
+      // Preserve index order and active selection. The renderer fills in these
+      // entries from the retained immutable references before hydration.
+      conversations[knownId] = { id: knownId }
+      reuse.reused.push(knownId)
+      reuse.versions.push([knownId, version])
+      continue
+    }
     const result = await readConversationFilePair(
       join(dirPath, fileName),
       expectedProjectId,
@@ -174,6 +264,15 @@ export async function readAllConversations(
         continue
       }
       conversations[result.conversationId] = result.conversation
+      if (
+        reuse &&
+        version &&
+        canonicalName === fileName &&
+        result.source === 'primary' &&
+        version === (await fileVersion(path, expectedProjectId))
+      ) {
+        reuse.versions.push([result.conversationId, version])
+      }
       if (result.source === 'backup' && result.primaryStatus !== 'ok') {
         recoveredFromBackup.push({
           fileName,
@@ -249,12 +348,32 @@ async function readConversationFilePair(
   }
 }
 
+// Retain only a character count for the freshly parsed body. No history is
+// retained here, and diagnostics can avoid stringifying large files again.
+const bodyLengths = new WeakMap<object, number>()
+
+export function assembledCharacterCount(section: {
+  conversations: Record<string, unknown>
+}): number {
+  let extra = 0
+  const entries = Object.entries(section.conversations).map(([id, body]) => {
+    const length = body && typeof body === 'object' ? bodyLengths.get(body) : undefined
+    if (length === undefined) return [id, body]
+    extra += length - 4 // null in the envelope
+    return [id, null]
+  })
+  return JSON.stringify({ ...section, conversations: Object.fromEntries(entries) }).length + extra
+}
+
 async function readRawConversationFile(
   filePath: string,
   expectedConversationId?: string,
+  keepBytes = false,
 ): Promise<RawFileReadResult> {
   try {
-    const parsed = JSON.parse(await readFile(filePath, 'utf-8')) as unknown
+    const buffer = await readFile(filePath)
+    const raw = buffer.toString('utf-8')
+    const parsed = JSON.parse(raw) as unknown
     if (!isPlainObject(parsed)) {
       return { status: 'invalid', error: new Error('会话文件格式无效') }
     }
@@ -270,8 +389,17 @@ async function readRawConversationFile(
     ) {
       return { status: 'invalid', error: new Error('会话文件字段无效') }
     }
+    const prefix =
+      JSON.stringify({
+        version: candidate.version,
+        conversationId: candidate.conversationId,
+        projectId: candidate.projectId,
+      }).slice(0, -1) + ',"conversation":'
+    if (raw.startsWith(prefix) && raw.endsWith('}}'))
+      bodyLengths.set(candidate.conversation, raw.length - prefix.length - 1)
     return {
       status: 'ok',
+      bytes: keepBytes ? buffer : undefined,
       value: {
         version: CONVERSATION_BODY_FILE_VERSION,
         conversationId: candidate.conversationId,

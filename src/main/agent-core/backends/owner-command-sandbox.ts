@@ -6,13 +6,18 @@ import { randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { containsPath, type OwnerToolAuthority } from '../tools/owner-tool-policy'
+import {
+  containsPath,
+  effectiveOwnerAuthority,
+  type OwnerToolAuthority,
+} from '../tools/owner-tool-policy'
 import { ownerWriteHost } from '../tools/owner-affair-write-guard'
 import type { ToolExecutionContext } from '../tools/types'
 
-export async function ownerCommandBoundary(context: ToolExecutionContext) {
+export async function ownerCommandBoundary(context: ToolExecutionContext, fullLocal = false) {
   if (!context.ownerExecutionId && !context.ownerDeskFiles) return
-  return ownerWriteHost()?.authority?.(context)
+  const authority = await ownerWriteHost()?.authority?.(context)
+  return authority && effectiveOwnerAuthority(authority, fullLocal)
 }
 
 // A named profile uses most-specific-path wins. An optional project subdirectory

@@ -18,6 +18,7 @@ import type { TerminalSessionRegistry } from './terminal-session-registry'
 import type { TerminalSessionState } from './terminal-session-state'
 
 export interface TerminalCommandOrchestratorOptions {
+  fullAgentAccess?: () => boolean
   sessionRegistry: Pick<TerminalSessionRegistry, 'get' | 'transition'>
   confirmationService: Pick<TerminalConfirmationService, 'requestConfirmation'>
   executionAdapter?: Pick<TerminalExecutionAdapter, 'start' | 'write'>
@@ -37,7 +38,10 @@ export class TerminalCommandOrchestrator {
   private readonly now: () => number
   private readonly idFactory: () => string
 
+  private readonly fullAgentAccess?: () => boolean
+
   constructor(options: TerminalCommandOrchestratorOptions) {
+    this.fullAgentAccess = options.fullAgentAccess
     this.sessionRegistry = options.sessionRegistry
     this.confirmationService = options.confirmationService
     this.executionAdapter = options.executionAdapter
@@ -121,7 +125,7 @@ export class TerminalCommandOrchestrator {
       }
     }
 
-    if (decision.action === 'confirm') {
+    if (decision.action === 'confirm' && !(input.actor === 'agent' && this.fullAgentAccess?.())) {
       const previousStatus = session.status
       this.sessionRegistry.transition(input.terminalSessionId, 'blocked', {
         lastCommand: input.command,

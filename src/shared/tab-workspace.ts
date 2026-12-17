@@ -1,0 +1,54 @@
+import { workspaceRefKey, type WorkspaceRef } from './workspace-ref'
+
+/** Lexical check for already resolved paths. File access and realpath checks stay in main. */
+export function isWorkspaceFile(path: string, root: string): boolean {
+  if (!root || path.includes('\0') || root.includes('\0')) return false
+  const windows = /^[a-z]:[\\/]/i.test(root)
+  const normalize = (value: string) => (windows ? value.replaceAll('\\', '/') : value)
+  const base = normalize(root).replace(/\/+$/, '')
+  const file = normalize(path)
+  return (
+    (windows || root.startsWith('/')) &&
+    file.startsWith(base + '/') &&
+    !file.split('/').some((part) => part === '..' || part === '.')
+  )
+}
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' ? (value as Record<string, unknown>) : undefined
+}
+
+/** Missing top-level bindings are allowed only for migration of older workspace snapshots. */
+export function tabMatchesWorkspace(value: object, key: string | null): boolean {
+  const tab = value as Record<string, unknown>
+  const matches = (ref: unknown) =>
+    ref === undefined || (!!record(ref) && workspaceRefKey(ref as WorkspaceRef) === key)
+  if (!matches(tab.workspaceRef)) return false
+  for (const item of [tab.conversation, tab.terminal, tab.terminalRecord]) {
+    if (!matches(record(record(item)?.runtime)?.workspaceRef)) return false
+  }
+  const remote = record(tab.remoteFile)
+  const ref = record(tab.workspaceRef)
+  if (key && /^(cclink|codexhost):\/\//.test(key)) {
+    if (ref && ref.kind !== 'remote') return false
+    if (remote)
+      return (
+        ref?.endpointId === remote.serverId &&
+        ref?.workspaceId === remote.workspaceId &&
+        ref?.path === remote.workspacePath &&
+        typeof remote.path === 'string' &&
+        (tab.filePath === undefined || tab.filePath === remote.path)
+      )
+    return !tab.filePath && tab.type !== 'remote-file'
+  }
+  if (remote || tab.type === 'remote-file' || tab.type === 'remote-conversation') return false
+  if (key === null) return true
+  if (typeof tab.filePath === 'string' && !isWorkspaceFile(tab.filePath, key)) return false
+  const gerber = record(tab.hardwareGerber)
+  return (
+    !gerber ||
+    (gerber.workspacePath === key &&
+      typeof gerber.packagePath === 'string' &&
+      isWorkspaceFile(gerber.packagePath, key))
+  )
+}

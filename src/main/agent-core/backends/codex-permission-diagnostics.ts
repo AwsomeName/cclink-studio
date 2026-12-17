@@ -74,16 +74,19 @@ export type CodexExpectedSandbox = 'workspaceWrite' | 'readOnly' | 'dangerFullAc
 export function codexPermissionMismatches(
   value: Record<string, unknown>,
   expected: CodexExpectedSandbox,
+  fullAccess = false,
 ): string[] {
   const sandbox = record(value.sandbox)
   // ADR 0060: full access reports no network or writable-root fields of its own.
   const full = expected === 'dangerFullAccess'
   return [
-    ...(value.approvalPolicy !== 'untrusted' ? ['approvalPolicy'] : []),
+    ...(value.approvalPolicy !== (fullAccess ? 'never' : 'untrusted') ? ['approvalPolicy'] : []),
     ...(value.approvalsReviewer !== 'user' ? ['approvalsReviewer'] : []),
     ...(sandbox.type !== expected ? ['sandbox.type'] : []),
     ...(!full && sandbox.networkAccess !== false ? ['sandbox.networkAccess'] : []),
-    ...(!full && Array.isArray(sandbox.writableRoots) && sandbox.writableRoots.length > 0
+    ...((!full || fullAccess) &&
+    Array.isArray(sandbox.writableRoots) &&
+    sandbox.writableRoots.length > 0
       ? ['sandbox.writableRoots']
       : []),
   ]

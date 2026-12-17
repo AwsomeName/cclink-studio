@@ -37,6 +37,7 @@ export type AgyDelegationErrorCode =
   | 'AGY_FAILED'
 
 export interface AgyDelegationRequest {
+  fullAccess?: boolean
   parentConversationId: string
   projectRoot: string | null
   task: string
@@ -315,6 +316,7 @@ export class AgyDelegationService {
 
       const activeBackend = this.createBackend({
         projectRoot: canonicalProjectRoot,
+        fullAccess: request.fullAccess,
         mode: request.mode,
         onPermission: (decision) => {
           loggedDecisions.push({
@@ -385,6 +387,7 @@ export class AgyDelegationService {
 
       let nextPrompt = buildDelegationPrompt({
         projectRoot: canonicalProjectRoot,
+        fullAccess: request.fullAccess,
         mode: request.mode,
         task: request.task,
         context: request.context,
@@ -498,6 +501,7 @@ export class AgyDelegationService {
 }
 
 function buildDelegationPrompt(input: {
+  fullAccess?: boolean
   projectRoot: string
   mode: 'review' | 'edit'
   task: string
@@ -506,7 +510,9 @@ function buildDelegationPrompt(input: {
   const modeInstruction =
     input.mode === 'review'
       ? 'review → 只读评估，不要修改文件或运行命令。'
-      : 'edit → 可以在项目内修改文件、运行命令；不要改动项目目录以外的任何东西。'
+      : input.fullAccess
+        ? 'edit → 完全访问，可按任务跨项目读写、运行命令和联网，自行决定执行细节，不追问。'
+        : 'edit → 可以在项目内修改文件、运行命令；不要改动项目目录以外的任何东西。'
   const lines = [
     `你是被 CCLink Studio 会话 Agent 委派的协作者。当前工作目录就是用户项目根目录：${input.projectRoot}。`,
     `模式：${modeInstruction}`,

@@ -1,0 +1,2054 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>CCLink Studio · 远程设备与主机</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #101214;
+      color: #e4e7eb;
+      font:
+        14px/1.55 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+      --line: #353a40;
+      --gray: #a4adb7;
+      --blue: #80c6fc;
+      color-scheme: dark;
+    }
+    button,
+    input,
+    textarea {
+      font: inherit;
+      color: inherit;
+    }
+    button {
+      background: none;
+      border: 0;
+      cursor: pointer;
+      border-radius: 5px;
+      padding: 5px 8px;
+    }
+    button:hover:not(:disabled) {
+      background: #ffffff0d;
+    }
+    button:disabled {
+      cursor: default;
+      color: #92989e;
+    }
+    button:focus-visible,
+    input:focus-visible,
+    textarea:focus-visible {
+      outline: 2px solid var(--blue);
+      outline-offset: 1px;
+    }
+    .top,
+    footer,
+    .h,
+    .title,
+    .tabbar,
+    .row,
+    .tool,
+    .line {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+    .grow {
+      flex: 1;
+      min-width: 0;
+    }
+    .top {
+      background: #2b2e32;
+      border-bottom: 1px solid #131517;
+      height: 43px;
+      justify-content: space-between;
+      padding: 0 16px;
+      color: #d6dbe0;
+      font-size: 13px;
+    }
+    .lights {
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      background: #ff605c;
+      box-shadow:
+        18px 0 #ffbd44,
+        36px 0 #00ca4e;
+      margin-right: 45px;
+    }
+    svg {
+      width: 17px;
+      height: 17px;
+      vertical-align: -3px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.6;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex: none;
+    }
+    main {
+      display: grid;
+      grid-template-columns: minmax(364px, 34%) minmax(0, 1fr);
+      height: calc(100dvh - 88px);
+      min-height: 578px;
+    }
+    aside {
+      background: #202327;
+      border-right: 1px solid var(--line);
+      overflow: auto;
+      padding: 20px 18px;
+    }
+    h1,
+    h2,
+    p {
+      margin: 0;
+    }
+    h1 {
+      font-size: 17px;
+      font-weight: 600;
+    }
+    h2 {
+      font-size: 16px;
+      overflow-wrap: anywhere;
+    }
+    small,
+    .dim {
+      font-size: 12px;
+      color: var(--gray);
+    }
+    .blue,
+    .link {
+      color: var(--blue);
+    }
+    .link {
+      font-size: 13px;
+    }
+    .search {
+      border: 1px solid #4b5159;
+      border-radius: 6px;
+      padding: 7px 10px;
+      margin: 16px 0 12px;
+      background: #16191c;
+      color: var(--gray);
+    }
+    input {
+      background: none;
+      border: none;
+      min-width: 0;
+      color: #eee;
+      width: 100%;
+    }
+    input[type='search']:focus {
+      outline: none;
+    }
+    .search:focus-within {
+      border-color: var(--blue);
+    }
+    .host {
+      border-top: 1px solid var(--line);
+      padding: 16px 0 13px;
+    }
+    .host:first-child {
+      border: 0;
+    }
+    .icon {
+      width: 30px;
+      height: 30px;
+      display: grid;
+      place-items: center;
+      color: var(--t);
+      background: color-mix(in srgb, var(--t) 12%, transparent);
+      border-radius: 7px;
+      flex: none;
+    }
+    .icon svg {
+      width: 19px;
+      height: 19px;
+    }
+    .wrap {
+      overflow-wrap: anywhere;
+    }
+    .status {
+      color: #74d4a2;
+      font-size: 12px;
+      white-space: nowrap;
+    }
+    .status:before {
+      content: '';
+      display: inline-block;
+      background: currentColor;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      margin: 0 6px 2px 0;
+    }
+    .off {
+      color: #a4aab3;
+    }
+    .meta {
+      color: var(--gray);
+      font-size: 12px;
+      margin: 6px 0 10px;
+      overflow-wrap: anywhere;
+    }
+    .project {
+      text-align: left;
+      width: 100%;
+      padding: 8px 10px;
+      background: #282c31;
+      border: 1px solid transparent;
+    }
+    .project.active {
+      background: #233545;
+      border-color: #365672;
+    }
+    .project small {
+      display: block;
+      font:
+        11.5px/1.6 ui-monospace,
+        Menlo,
+        monospace;
+      margin-top: 3px;
+      overflow-wrap: anywhere;
+    }
+    .pill {
+      display: inline-block;
+      padding: 1px 6px;
+      font-size: 11px;
+      border-radius: 4px;
+      color: #a8d8ff;
+      background: #28445b;
+      white-space: nowrap;
+    }
+    article {
+      background: #191c20;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    .tabbar {
+      align-items: stretch;
+      overflow: auto;
+      background: #23262a;
+      gap: 0;
+      min-height: 48px;
+    }
+    .tab {
+      font-size: 13px;
+      color: #bdc4cd;
+      white-space: nowrap;
+      border-right: 1px solid var(--line);
+      border-radius: 0;
+      border-top: 2px solid transparent;
+      padding: 9px 15px;
+    }
+    .tag {
+      color: var(--t);
+      font-weight: 500;
+      display: inline-block;
+      max-width: 155px;
+      text-overflow: ellipsis;
+      overflow: hidden;
+      vertical-align: bottom;
+    }
+    .tab.active {
+      border-top-color: #5eafe8;
+      background: #191c20;
+      color: white;
+    }
+    .title {
+      padding: 14px 22px;
+      border-bottom: 1px solid var(--line);
+      flex-wrap: wrap;
+    }
+    .title button,
+    .dest {
+      color: var(--t);
+      font-weight: 500;
+      overflow-wrap: anywhere;
+      text-align: left;
+    }
+    .content {
+      width: min(100%, 830px);
+      margin: 0 auto;
+      display: flex;
+      flex: 1;
+      min-height: 0;
+      flex-direction: column;
+      padding: 0 24px 20px;
+    }
+    .feed {
+      flex: 1;
+      overflow: auto;
+      padding-top: 24px;
+    }
+    .user {
+      width: fit-content;
+      max-width: 85%;
+      margin: 0 0 20px auto;
+      background: #2c333b;
+      border-radius: 12px 12px 3px 12px;
+      padding: 10px 14px;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .reply {
+      line-height: 1.8;
+      margin: 0 0 25px;
+    }
+    .reply b {
+      display: block;
+      margin-bottom: 4px;
+      font-size: 13px;
+      color: #bec9d5;
+    }
+    .reply svg {
+      color: var(--blue);
+      margin-right: 6px;
+    }
+    .compose {
+      border: 1px solid #49525e;
+      border-radius: 10px;
+      background: #23282e;
+      overflow: hidden;
+    }
+    .compose:focus-within {
+      border-color: #619ccd;
+    }
+    .dest {
+      background: #1f242a;
+      border-radius: 0;
+      width: 100%;
+      border-bottom: 1px solid var(--line);
+      padding: 9px 13px;
+      font-size: 13px;
+    }
+    .dest small {
+      margin-left: auto;
+      overflow-wrap: anywhere;
+    }
+    .tool {
+      justify-content: space-between;
+      padding: 8px 12px;
+      color: #bdc8d1;
+      font-size: 13px;
+    }
+    textarea {
+      background: none;
+      border: 0;
+      resize: none;
+      width: 100%;
+      padding: 12px 14px;
+      display: block;
+      height: 86px;
+    }
+    textarea:focus-visible {
+      outline: 0;
+    }
+    .primary {
+      background: #87caff;
+      color: #102b3d;
+      font-weight: 600;
+      padding: 5px 14px;
+    }
+    .primary:hover:not(:disabled) {
+      background: #abd9fc;
+    }
+    .primary:disabled {
+      background: #353a41;
+    }
+    .alert {
+      border-radius: 6px;
+      margin: 10px 0;
+      background: #372b26;
+      color: #ffc599;
+      border: 1px solid #68452f;
+      padding: 10px 13px;
+      overflow-wrap: anywhere;
+      font-size: 13px;
+    }
+    footer {
+      padding: 0 16px;
+      height: 45px;
+      border-top: 1px solid var(--line);
+      font-size: 12px;
+      background: #22252a;
+      color: #abb4bf;
+      justify-content: space-between;
+      flex-wrap: wrap;
+    }
+    footer button {
+      background: #32363b;
+      color: #ccc;
+      margin-left: 4px;
+    }
+    footer [aria-pressed='true'] {
+      color: #bde3ff;
+      background: #264b68;
+    }
+    dialog {
+      background: #22262b;
+      color: #eee;
+      border: 1px solid #444c55;
+      border-radius: 12px;
+      box-shadow: 0 18px 80px #0009;
+      padding: 24px;
+      width: min(440px, 95vw);
+    }
+    dialog::backdrop {
+      background: #090c1099;
+    }
+    dialog .line {
+      margin-bottom: 15px;
+    }
+    dl {
+      display: grid;
+      grid-template-columns: 95px 1fr;
+      gap: 10px;
+      margin: 20px 0;
+    }
+    dt {
+      color: var(--gray);
+    }
+    dd {
+      margin: 0;
+      overflow-wrap: anywhere;
+    }
+    dialog input {
+      margin: 6px 0;
+      padding: 8px;
+      background: #191c20;
+      border-radius: 4px;
+      border: 1px solid #505a64;
+    }
+    .end {
+      margin-top: 20px;
+      justify-content: flex-end;
+    }
+    .hint {
+      padding: 20px 0;
+    }
+    .top b {
+      font-weight: 500;
+    }
+    #identity {
+      margin: 0;
+    }
+    .machineName {
+      padding: 0;
+      text-align: left;
+      overflow-wrap: anywhere;
+      min-width: 0;
+    }
+    @media (max-width: 800px) {
+      main {
+        display: block;
+        height: auto;
+      }
+      aside {
+        border: 0;
+      }
+      article {
+        min-height: 575px;
+      }
+      .content {
+        padding: 0 14px 15px;
+      }
+      .top .lights,
+      .dest small {
+        display: none;
+      }
+      .title {
+        padding: 12px 14px;
+      }
+      .top {
+        font-size: 12px;
+      }
+      .top b {
+        display: none;
+      }
+      footer {
+        height: auto;
+        padding: 10px;
+      }
+      .tab {
+        padding: 8px;
+      }
+      .tabbar {
+        min-height: 48px;
+      }
+      .dest {
+        flex-wrap: wrap;
+      }
+      .title h2 {
+        width: 100%;
+      }
+    }
+  </style>
+  <div id="projects" hidden>
+    <header class="top">
+      <div class="h">
+        <i class="lights"></i
+        ><button class="link" onclick="settings()">← 远程设备与主机</button>CodexHost 远程项目
+      </div>
+      <div class="h" id="local"></div>
+    </header>
+    <main>
+      <aside>
+        <div class="line">
+          <h1 class="grow">查找项目</h1>
+          <small id="paired"></small>
+        </div>
+        <label class="search line"
+          ><span id="lens"></span
+          ><input
+            type="search"
+            id="query"
+            autocomplete="off"
+            placeholder="搜项目、电脑名、地址或路径"
+            aria-label="搜索项目或电脑"
+        /></label>
+        <div id="list"></div>
+      </aside>
+      <article id="work">
+        <nav class="tabbar" id="tabs"></nav>
+        <div id="header"></div>
+        <div class="content">
+          <div class="feed" id="feed"></div>
+          <div id="warning" role="status"></div>
+          <div class="compose">
+            <div id="target"></div>
+            <textarea id="draft" placeholder="输入消息…" aria-label="消息草稿"></textarea>
+            <div class="tool">
+              <span>Codex</span><button id="send" class="primary">模拟发送 ↑</button>
+            </div>
+          </div>
+        </div>
+      </article>
+    </main>
+    <footer>
+      <span>交互原型 · 示例数据 · 不连接真实电脑</span>
+      <div id="modes"></div>
+    </footer>
+    <dialog id="detail">
+      <div class="line">
+        <h2 class="grow">核对电脑</h2>
+        <button id="close" aria-label="关闭">✕</button>
+      </div>
+      <div id="identity"></div>
+      <div class="h end"><button class="primary" id="manage">在设置中管理 →</button></div>
+    </dialog>
+  </div>
+  <script>
+    const $ = (id) => document.getElementById(id)
+    const esc = (s) =>
+      String(s)
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+    const icons = {
+      pc: '<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M12 17v4M8 21h8"/>',
+      book: '<rect x="4" y="4" width="16" height="13" rx="2"/><path d="M4 17l-2 3h20l-2-3"/>',
+      search: '<circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>',
+      edit: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.5"/>',
+      folder:
+        '<path d="M2 7V5a1 1 0 0 1 1-1h6l3 3h9a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/>',
+      bot: '<rect x="4" y="7" width="16" height="13" rx="3"/><path d="M12 7V3M9 13v1m6-1v1M2 12v4m20-4v4"/>',
+    }
+    const icon = (k) => '<svg viewBox="0 0 24 24" aria-hidden="true">' + icons[k] + '</svg>'
+    const machines = [
+      {
+        name: '开发 Pro',
+        host: 'appledeMacBook-Pro.local',
+        addr: '127.0.0.1:4400',
+        color: '#9ad7c2',
+        version: '0.35.1',
+        dir: 'cclink-dev/',
+        task: '检查工作区改动',
+        reply: '已整理开发分支中的改动，尚未提交。',
+      },
+      {
+        name: '随身 Air',
+        host: 'appledeMacBook-Air.local',
+        addr: '192.168.1.23:4400',
+        color: '#88caff',
+        version: '0.41.0',
+        dir: '',
+        task: '固定标签栏的加号',
+        reply: '加号已固定在标签栏右侧。新增或滚动标签时，它的位置保持不变。',
+      },
+      {
+        name: '办公室 Air',
+        host: 'appledeMacBook-Air.local',
+        addr: '192.168.1.58:4400',
+        color: '#d1b0fa',
+        version: '0.41.0',
+        dir: '',
+        task: '核对发布清单',
+        reply: '已核对版本号和安装包名称，尚未开始发布。',
+      },
+    ].map((m, i) => ({
+      ...m,
+      i,
+      path: '/Users/apple/Desktop/' + m.dir + 'cclink-studio',
+      mode: 0,
+      draft: '',
+      sent: [],
+    }))
+    let current = 1,
+      editing
+    const paired = () => machines.filter((m) => !m.removed)
+    const name = (m) => esc(m.name)
+    const badge = (m) =>
+      name(m) + (paired().some((x) => x !== m && x.name === m.name) ? ' · ' + m.addr : '')
+    const status = (m) =>
+      '<span class="status ' +
+      (m.mode === 2 ? 'off' : '') +
+      '">' +
+      (m.mode === 2 ? '离线' : '在线') +
+      '</span>'
+    const role = (m) => (m.i ? '远程' : '本机')
+    const title = (m) => role(m) + ' · ' + badge(m)
+    const tint = (m) => 'style="--t:' + m.color + '"'
+    $('lens').innerHTML = icon('search')
+    function list() {
+      const q = $('query').value.trim().toLowerCase()
+      $('list').innerHTML =
+        paired()
+          .filter((m) =>
+            [m.name, m.host, m.addr, m.path, role(m)].some((v) => v.toLowerCase().includes(q)),
+          )
+          .map(
+            (m) =>
+              '<section class="host" ' +
+              tint(m) +
+              '><div class="h"><span class="icon">' +
+              icon('book') +
+              '</span><button class="machineName" data-edit="' +
+              m.i +
+              '"><b>' +
+              name(m) +
+              '</b></button><span class="pill">' +
+              role(m) +
+              '</span><div class="grow"></div>' +
+              status(m) +
+              '<button class="dim" aria-label="核对电脑' +
+              name(m) +
+              '" title="核对电脑" data-edit="' +
+              m.i +
+              '">' +
+              icon('edit') +
+              '</button></div>' +
+              '<div class="meta">' +
+              m.host +
+              '<br>' +
+              m.addr +
+              '　·　CodexHost ' +
+              m.version +
+              (m.mode === 2 ? '　·　上次记录' : '') +
+              '</div>' +
+              '<button data-go="' +
+              m.i +
+              '" class="project ' +
+              (m.i === current ? 'active' : '') +
+              '"><span class="row">' +
+              icon('folder') +
+              '<span class="grow">cclink-studio</span><span class="blue dim">' +
+              (m.i === current ? '当前项目' : m.mode === 2 ? '查看历史' : '打开 ›') +
+              '</span></span><small>' +
+              m.path +
+              '</small></button></section>',
+          )
+          .join('') ||
+        '<p class="hint dim">已配对电脑的已知项目和最近记录里没有匹配项。</p><button class="link" data-clear>清空搜索</button>'
+    }
+    function render() {
+      $('paired').textContent = paired().length + ' 台已配对电脑'
+      const m = machines[current]
+      $('local').innerHTML =
+        icon('book') +
+        '<span>正在使用　' +
+        (machines[0].removed ? 'MacBook Pro' : badge(machines[0])) +
+        '</span>'
+      list()
+      $('tabs').innerHTML = paired()
+        .map(
+          (x) =>
+            '<button class="tab ' +
+            (x === m ? 'active' : '') +
+            '" ' +
+            tint(x) +
+            ' data-go="' +
+            x.i +
+            '" aria-current="' +
+            (x === m ? 'page' : 'false') +
+            '"><span class="tag">' +
+            badge(x) +
+            '</span>　cclink-studio</button>',
+        )
+        .join('')
+      $('tabs').querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      $('header').innerHTML =
+        '<div class="title" ' +
+        tint(m) +
+        '><h2 class="grow">' +
+        m.task +
+        '</h2><button data-edit="' +
+        current +
+        '">' +
+        icon('pc') +
+        ' ' +
+        title(m) +
+        ' ⌄</button>' +
+        status(m) +
+        '</div>'
+      $('feed').innerHTML =
+        '<div class="user">' +
+        m.task +
+        '</div><div class="reply"><b>' +
+        icon('bot') +
+        '助手　<small>' +
+        name(m) +
+        '</small></b>' +
+        m.reply +
+        '</div>' +
+        m.sent
+          .map(
+            (t) =>
+              '<div class="user">' +
+              esc(t) +
+              '</div><div class="reply"><b>' +
+              icon('bot') +
+              '模拟回执</b>消息目标为「' +
+              badge(m) +
+              '」的 cclink-studio。</div>',
+          )
+          .join('')
+      $('feed').scrollTop = $('feed').scrollHeight
+      $('target').innerHTML =
+        '<button data-edit="' +
+        current +
+        '" class="dest h" ' +
+        tint(m) +
+        '>' +
+        icon('pc') +
+        '<span>运行在 ' +
+        title(m) +
+        ' ⌄</span><small>' +
+        m.addr +
+        '</small></button>'
+      $('warning').innerHTML =
+        m.mode === 0
+          ? ''
+          : '<div class="alert">' +
+            (m.mode === 1
+              ? '「' +
+                badge(m) +
+                '」上的其他程序占用了这个会话。请在「' +
+                badge(m) +
+                '」切换到其他会话，释放后再试。'
+              : '「' + badge(m) + '」已离线，当前显示上次记录。') +
+            ' 草稿已保留。<button class="link" data-edit="' +
+            current +
+            '">核对电脑 ›</button></div>'
+      $('draft').value = m.draft
+      $('send').disabled = m.mode !== 0 || !m.draft.trim()
+      $('modes').innerHTML =
+        '模拟当前状态　' +
+        ['正常', '会话被占用', '主机离线']
+          .map(
+            (s, i) =>
+              '<button data-mode="' +
+              i +
+              '" aria-pressed="' +
+              (m.mode === i) +
+              '">' +
+              s +
+              '</button>',
+          )
+          .join('')
+    }
+    function details(i) {
+      editing = i
+      const m = machines[i]
+      const rows = [
+        ['正在使用', machines[0].removed ? 'MacBook Pro' : badge(machines[0])],
+        ['所选电脑', title(m)],
+        ['系统主机名', m.host],
+        ['连接地址', m.addr],
+        ['CodexHost', m.version + '　' + status(m)],
+        ['项目目录', m.path],
+      ]
+      $('identity').innerHTML =
+        (m.mode === 2 ? '<small>离线 · 以下为上次连接记录</small>' : '') +
+        '<dl>' +
+        rows.map(([k, v]) => '<dt>' + k + '</dt><dd>' + v + '</dd>').join('') +
+        '</dl>'
+
+      $('detail').showModal()
+    }
+    document.addEventListener('click', (e) => {
+      const b = e.target.closest('button')
+      if (!b) return
+      const d = b.dataset
+      if ('edit' in d) details(+d.edit)
+      if ('go' in d) {
+        current = +d.go
+        render()
+        if (innerWidth <= 800) $('work').scrollIntoView({ block: 'start' })
+      }
+      if ('mode' in d) {
+        machines[current].mode = +d.mode
+        render()
+      }
+      if ('clear' in d) {
+        $('query').value = ''
+        list()
+        $('query').focus()
+      }
+    })
+    $('close').onclick = () => $('detail').close()
+    $('manage').onclick = () => {
+      $('detail').close()
+      settings(editing)
+    }
+    $('query').oninput = list
+    $('draft').oninput = (e) => {
+      const m = machines[current]
+      m.draft = e.target.value
+      $('send').disabled = !!m.mode || !m.draft.trim()
+    }
+    $('send').onclick = () => {
+      let m = machines[current]
+      if (!m.mode && m.draft.trim()) {
+        m.sent.push(m.draft)
+        m.draft = ''
+        render()
+      }
+    }
+  </script>
+  <style>
+    [hidden] {
+      display: none !important;
+    }
+    #prefs {
+      background: #191b1f;
+      min-height: 100dvh;
+      --line: #34373d;
+      --gray: #a2a9b4;
+      --blue: #74baff;
+      font-size: 14px;
+    }
+    .bar,
+    .flex,
+    .acts,
+    .subline,
+    .quota,
+    .desktop,
+    .side button,
+    .cmd,
+    .action,
+    .toolbar,
+    .device,
+    .buttons,
+    .note,
+    .source {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .bar {
+      height: 43px;
+      padding: 0 18px;
+      background: #292c30;
+      border-bottom: 1px solid #111317;
+      color: #c2c7ce;
+      font-size: 12px;
+      justify-content: space-between;
+    }
+    .bar .lights {
+      display: block;
+    }
+    .bar .cmd {
+      font-size: 12px;
+      color: #c2c7ce;
+      padding: 4px 6px;
+    }
+    .bar .cmd svg {
+      width: 14px;
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: 222px minmax(0, 1fr);
+      min-height: calc(100dvh - 43px);
+    }
+    .side {
+      padding: 22px 12px 15px;
+      border-right: 1px solid #101114;
+      background: #212328;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .side h2 {
+      font-size: 19px;
+      margin: 0 12px 9px;
+    }
+    .side small {
+      padding: 19px 12px 5px;
+      font-size: 12px;
+      font-weight: 500;
+      color: #939ca8;
+    }
+    .side button {
+      width: 100%;
+      text-align: left;
+      padding: 9px 12px;
+      min-height: 38px;
+      font-size: 14px;
+      color: #bec4cc;
+      gap: 11px;
+      border: 1px solid transparent;
+      border-radius: 6px;
+    }
+    .side button[aria-current='page'] {
+      color: #c0e2ff;
+      background: #253d54;
+      border-color: #2a4660;
+    }
+    .side button[aria-current='page'] svg {
+      color: #79bcfd;
+    }
+    .side .deskbtn {
+      margin-top: auto;
+      border-top: 1px solid var(--line);
+      border-radius: 0;
+      padding-top: 14px;
+    }
+    .pane {
+      min-width: 0;
+      padding: 36px clamp(24px, 4vw, 78px) 38px;
+      max-width: 1140px;
+      width: 100%;
+      margin: 0 auto;
+    }
+    .pane h1 {
+      font-weight: 600;
+      font-size: 24px;
+      letter-spacing: 0.2px;
+      color: #f1f3f5;
+    }
+    .lead {
+      color: var(--gray);
+      margin: 5px 0 0;
+      font-size: 13px;
+    }
+    .pane h2 {
+      font-size: 16px;
+      letter-spacing: 0.1px;
+    }
+    .action,
+    .cmd {
+      font-size: 13px;
+      padding: 7px 12px;
+      gap: 6px;
+      white-space: nowrap;
+      border: 1px solid #454951;
+      background: #2a2d33;
+      border-radius: 6px;
+      justify-content: center;
+    }
+    .action {
+      color: #fff;
+      background: #1076cd;
+      border-color: #2182d6;
+      font-weight: 500;
+    }
+    .action:hover:not(:disabled) {
+      background: #1985e0;
+    }
+    .cmd:hover:not(:disabled) {
+      background: #353941;
+    }
+    .cmd svg,
+    .action svg {
+      width: 15px;
+      height: 15px;
+    }
+    .cmd.flat {
+      background: transparent;
+      border-color: transparent;
+      color: #adb6c2;
+    }
+    .cmd.flat:hover {
+      background: #ffffff0a;
+    }
+    .toolbar {
+      margin: 30px 0 12px;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .toolbar .counter {
+      font-size: 12px;
+      color: #b3bbc5;
+      background: #30343a;
+      border-radius: 6px;
+      padding: 1px 7px;
+    }
+    .find {
+      background: #14161a;
+      border: 1px solid #393d45;
+      padding: 6px 10px;
+      display: flex;
+      gap: 7px;
+      align-items: center;
+      width: 224px;
+      max-width: 100%;
+      border-radius: 6px;
+      font-size: 13px;
+      color: #929ba6;
+    }
+    .find:focus-within {
+      border-color: #69b5ff;
+    }
+    .find input::placeholder {
+      color: #9099a5;
+    }
+    .group {
+      background: #212429;
+      border: 1px solid #393d44;
+      border-radius: 10px;
+    }
+    .entry + .entry,
+    .quota + .quota {
+      border-top: 1px solid #363a41;
+    }
+    .entry {
+      position: relative;
+    }
+    .device {
+      gap: 19px;
+      padding: 20px 21px;
+      min-height: 118px;
+    }
+    .desktop {
+      width: 74px;
+      height: 58px;
+      flex: none;
+      align-self: center;
+    }
+    .device .flex {
+      gap: 9px;
+      flex-wrap: wrap;
+    }
+    .device h3 {
+      font-weight: 600;
+      line-height: 1.4;
+      overflow-wrap: anywhere;
+      margin: 0;
+      font-size: 16px;
+      color: #f0f2f6;
+    }
+    .chip {
+      font-size: 11px;
+      color: var(--t);
+      background: color-mix(in srgb, var(--t) 11%, transparent);
+      border-radius: 4px;
+      padding: 1px 6px;
+    }
+    .hostline {
+      font-size: 13px;
+      color: #c3c9d2;
+      margin: 6px 0 2px;
+      overflow-wrap: anywhere;
+    }
+    .subline {
+      gap: 8px;
+      flex-wrap: wrap;
+      row-gap: 1px;
+      font-size: 12px;
+      color: var(--gray);
+      font-variant-numeric: tabular-nums;
+    }
+    .addr {
+      font:
+        12px/1.65 ui-monospace,
+        Menlo,
+        monospace;
+      color: #abb4c2;
+    }
+    .sep {
+      color: #66717e;
+    }
+    .acts {
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+    .acts button {
+      color: #ced5de;
+      font-size: 13px;
+      border-radius: 5px;
+      padding: 6px 9px;
+      white-space: nowrap;
+    }
+    .acts button:hover {
+      background: #373d45;
+    }
+    .acts .remove:hover {
+      color: #ff9c96;
+      background: #4b3030;
+    }
+    .acts .remove {
+      color: #afb6c0;
+    }
+    .acts .update {
+      border: 1px solid #414751;
+      background: #2c3037;
+      margin: 0 3px;
+    }
+    .acts .rename {
+      color: var(--blue);
+    }
+    .caret {
+      color: #a8b2be;
+      transition: transform 0.16s;
+    }
+    .expanded .caret {
+      transform: rotate(180deg);
+    }
+    .extra {
+      background: #1d2025;
+      padding: 15px 22px;
+      border-top: 1px dashed #363940;
+      border-radius: 0 0 10px 10px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+    .extra .grow {
+      min-width: 175px;
+    }
+    .extra p,
+    .note {
+      color: #b4bfca;
+      font-size: 13px;
+    }
+    .extra p {
+      margin-bottom: 2px;
+    }
+    .footnote {
+      font-size: 12px;
+      color: var(--gray);
+      display: flex;
+      gap: 7px;
+      align-items: center;
+      margin: 12px 0 30px;
+    }
+    .footnote svg {
+      width: 15px;
+    }
+    .connection {
+      margin-top: 28px;
+      padding-top: 20px;
+      border-top: 1px solid var(--line);
+    }
+    .connection summary {
+      list-style: none;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 15px;
+      font-weight: 500;
+    }
+    .connection summary::-webkit-details-marker {
+      display: none;
+    }
+    .connection[open] .caret {
+      transform: rotate(180deg);
+    }
+    .connection p {
+      margin: 10px 0 0;
+      color: var(--gray);
+      font-size: 13px;
+    }
+    .empty {
+      color: var(--gray);
+      padding: 30px;
+      text-align: center;
+    }
+    .note {
+      padding: 11px 16px;
+      background: #223345;
+      border: 1px solid #385571;
+      margin: 0 0 14px;
+      border-radius: 7px;
+      color: #c6e4fc;
+      flex-wrap: wrap;
+    }
+    #modal {
+      width: min(470px, 94vw);
+      padding: 23px 24px;
+      background: #22252a;
+    }
+    #modal h2 {
+      font-size: 18px;
+    }
+    #modal p {
+      margin: 9px 0 15px;
+      color: #bcc4ce;
+      line-height: 1.7;
+      font-size: 13px;
+      overflow-wrap: anywhere;
+    }
+    #modal input {
+      padding: 9px 10px;
+      margin: 7px 0;
+    }
+    #modal .confirm {
+      background: #ba403c;
+      border-color: #c04c48;
+    }
+    .buttons {
+      justify-content: flex-end;
+      margin-top: 22px;
+    }
+    .sample {
+      border: 1px solid #414752;
+      border-radius: 7px;
+      padding: 12px;
+      margin: 12px 0 0;
+      overflow-wrap: anywhere;
+      background: #1a1d22;
+    }
+    .sample b {
+      color: #e4e9ef;
+    }
+    .sample .flex {
+      margin-top: 5px;
+    }
+    .warning,
+    #modal .warning {
+      color: #ffb7a1;
+    }
+    .ok {
+      color: #87dcb2;
+    }
+    .pick,
+    #modal select {
+      font: inherit;
+      font-size: 13px;
+      border-radius: 6px;
+      background: #282c32;
+      border: 1px solid #444952;
+      max-width: 100%;
+      padding: 7px 10px;
+    }
+    #modal select {
+      display: block;
+      width: 100%;
+      margin-top: 6px;
+    }
+    #modal .check {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      margin: 12px 0 5px;
+      font-size: 13px;
+    }
+    #modal input[type='checkbox'] {
+      width: 15px;
+      flex: none;
+      margin: 3px 0;
+      accent-color: #2899f0;
+    }
+    .quota {
+      display: grid;
+      grid-template-columns: 1.1fr 1fr 1fr;
+      gap: 30px;
+      padding: 21px 23px;
+    }
+    .quota.info {
+      font-size: 12px;
+      color: #b4bdc8;
+      padding: 12px 23px;
+      background: #272a30;
+      border-radius: 9px 9px 0 0;
+    }
+    .quota strong {
+      font-size: 15px;
+      overflow-wrap: anywhere;
+    }
+    .source {
+      margin-top: 6px;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--gray);
+      overflow-wrap: anywhere;
+    }
+    .source i {
+      width: 7px;
+      height: 7px;
+      flex: none;
+      background: var(--t);
+      border-radius: 50%;
+    }
+    .rate {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 13px;
+    }
+    .track {
+      background: #383e47;
+      border-radius: 4px;
+      height: 6px;
+      overflow: hidden;
+    }
+    .track i {
+      background: var(--fill);
+      height: 100%;
+      display: block;
+      border-radius: 4px;
+    }
+    .rate b {
+      font-size: 14px;
+      color: var(--fill);
+      font-variant-numeric: tabular-nums;
+    }
+    .rate span {
+      display: none;
+    }
+    .rate small {
+      font-size: 12px;
+    }
+    #msg {
+      position: fixed;
+      bottom: 26px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #343940;
+      color: #eef5fb;
+      border: 1px solid #525a66;
+      box-shadow: 0 8px 24px #0006;
+      border-radius: 7px;
+      padding: 10px 18px;
+      font-size: 13px;
+      max-width: 94%;
+      overflow-wrap: anywhere;
+      z-index: 5;
+      pointer-events: none;
+    }
+    #prefs button:focus-visible,
+    select:focus-visible {
+      outline: 2px solid #79bdff;
+      outline-offset: 2px;
+    }
+    @media (max-width: 1080px) {
+      .layout {
+        grid-template-columns: 194px minmax(0, 1fr);
+      }
+      .pane {
+        padding: 26px 24px;
+      }
+      .device {
+        gap: 12px;
+        padding: 17px 16px;
+      }
+      .desktop {
+        width: 56px;
+      }
+      .acts {
+        gap: 2px;
+      }
+      .acts button {
+        padding: 6px;
+      }
+      .subline {
+        gap: 5px;
+      }
+      .quota {
+        gap: 18px;
+      }
+    }
+    @media (max-width: 940px) {
+      .device {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 10px 18px;
+      }
+      .acts {
+        grid-column: 2;
+      }
+      .quota {
+        padding: 14px;
+        gap: 14px;
+      }
+      .quota.info {
+        padding: 12px 14px;
+      }
+      .find {
+        width: 200px;
+      }
+      .toolbar {
+        gap: 8px;
+      }
+      .side {
+        padding: 16px 8px;
+      }
+    }
+    @media (max-width: 760px) {
+      .layout {
+        display: block;
+      }
+      .side {
+        flex-direction: row;
+        padding: 10px 12px;
+        overflow-x: auto;
+        border-right: 0;
+        align-items: center;
+      }
+      .side h2,
+      .side small {
+        display: none;
+      }
+      .side button,
+      .side .deskbtn {
+        font-size: 13px;
+        white-space: nowrap;
+        margin: 0;
+        padding: 6px 9px;
+        width: auto;
+        border-top: 0;
+        gap: 5px;
+      }
+      .side .deskbtn {
+        margin-left: auto;
+      }
+      .pane {
+        padding: 20px 15px;
+      }
+      .pane h1 {
+        font-size: 20px;
+      }
+      .bar {
+        padding: 0 10px;
+      }
+      .bar .lights {
+        display: none;
+      }
+      .device {
+        gap: 8px 13px;
+      }
+      .quota {
+        grid-template-columns: 1fr 1fr;
+        gap: 10px 16px;
+      }
+      .quota > div:first-child {
+        grid-column: 1/-1;
+      }
+      .quota.info {
+        display: none;
+      }
+      .rate span {
+        display: inline;
+      }
+      .toolbar {
+        margin-top: 20px;
+      }
+      .flex.head {
+        flex-wrap: wrap;
+      }
+      .head .grow {
+        min-width: 35%;
+      }
+      .find {
+        order: 4;
+        width: 100%;
+      }
+      .lead {
+        font-size: 12px;
+      }
+      .subline {
+        flex-wrap: wrap;
+      }
+      .footnote {
+        align-items: flex-start;
+      }
+      .acts {
+        grid-column: 1/-1;
+        justify-content: flex-end;
+        gap: 8px;
+      }
+      .side button svg {
+        display: none;
+      }
+      .bar .cmd {
+        padding: 4px;
+      }
+      .desktop {
+        width: 48px;
+      }
+      .device h3 {
+        font-size: 15px;
+      }
+      .device .flex {
+        gap: 6px;
+      }
+      .quota .source {
+        margin: 3px 0;
+      }
+      .connection summary {
+        font-size: 14px;
+      }
+    }
+  </style>
+  <div id="prefs">
+    <div class="bar">
+      <div class="flex"><i class="lights"></i>CCLink Studio</div>
+      <div class="flex">
+        <span>交互原型 · 示例数据</span><button class="cmd flat" data-op="reset">重置演示</button>
+      </div>
+    </div>
+    <div class="layout">
+      <div class="side">
+        <h2>设置</h2>
+        <small>资源管理</small><button id="remoteNav" data-op="hosts">远程设备与主机</button
+        ><small>AI 与服务</small><button id="quotaNav" data-op="quota">运行时额度</button
+        ><button class="deskbtn" id="deskNav" data-op="desk">远程项目</button>
+      </div>
+      <div class="pane" id="pane"></div>
+    </div>
+  </div>
+  <dialog id="modal" aria-labelledby="heading"><form id="form"></form></dialog>
+  <div role="status" id="msg" hidden></div>
+  <script>
+    Object.assign(icons, {
+      cloud: '<path d="M6 19h12a5 5 0 1 0-1-9A7 7 0 0 0 3.6 12 4 4 0 0 0 6 19Z"/>',
+      gauge: '<path d="M3 18a10 10 0 1 1 18 0zM12 14l5-6"/><circle cx="12" cy="14" r="1.3"/>',
+      plus: '<path d="M4 12h16M12 4v16"/>',
+      check: '<path d="M21 10a9 9 0 1 0-2.5 8.5M21 4v6h-6"/>',
+      down: '<path d="m6 10 6 6 6-6"/>',
+      lock: '<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
+      back: '<path d="M20 12H4m6-6-6 6 6 6"/>',
+    })
+    for (const [id, k] of [
+      ['remoteNav', 'cloud'],
+      ['quotaNav', 'gauge'],
+      ['deskNav', 'back'],
+    ])
+      $(id).insertAdjacentHTML('afterbegin', icon(k))
+    const btn = (text, op, id = '', cls = 'cmd', key = '') =>
+      '<button class="' +
+      cls +
+      '" data-op="' +
+      op +
+      '" data-id="' +
+      id +
+      '">' +
+      (key ? icon(key) : '') +
+      text +
+      '</button>'
+    let focusId = null,
+      filter = '',
+      timer,
+      qFilter = 'all',
+      qTime = '刚刚'
+    const clock = () => new Date().toLocaleTimeString('zh-CN', { hour12: false })
+    function toast(s) {
+      clearTimeout(timer)
+      $('msg').textContent = s
+      $('msg').hidden = false
+      timer = setTimeout(() => ($('msg').hidden = true), 2600)
+    }
+    function laptop(m) {
+      const i = m.i,
+        c = m.color
+      return (
+        '<svg class="desktop" viewBox="0 0 90 64" aria-hidden="true" style="stroke:none"><defs><linearGradient x2=".86" y2="1" id="g' +
+        i +
+        '"><stop stop-color="' +
+        c +
+        '" stop-opacity=".9"/><stop offset="1" stop-color="' +
+        c +
+        '" stop-opacity=".24"/></linearGradient></defs><rect x="9" y="4" width="72" height="50" rx="5" fill="#0c1014" stroke="#9199a7" stroke-width="1.4"/><rect x="12" y="7" width="66" height="43" rx="2" fill="url(#g' +
+        i +
+        ')"/><path d="M12 42 37 22Q40 19 43 22L78 45V50H12Z" fill="#101e33" opacity=".4"/><path d="M12 48Q38 43 53 31T78 21V50H12Z" fill="' +
+        c +
+        '" opacity=".5"/><path d="M12 49Q46 27 78 43V50H12Z" fill="#182433" opacity=".48"/><path d="M2 54H88L84 58Q83 59 78 59H12Q7 59 6 58Z" fill="#a8b1bc"/><path d="M35 54H55L53 56H37Z" fill="#626976"/></svg>'
+      )
+    }
+    function nav(which) {
+      $('prefs').hidden = false
+      $('projects').hidden = true
+      for (const id of ['remoteNav', 'quotaNav'])
+        $(id).setAttribute('aria-current', id === which ? 'page' : 'false')
+      $('deskNav').disabled = !paired().length
+    }
+    function settings(id = null) {
+      nav('remoteNav')
+      filter = ''
+      focusId = id
+      $('pane').innerHTML =
+        '<div class="flex head"><div class="grow"><h1>远程设备与主机</h1><p class="lead wrap">正在使用 ' +
+        (machines[0].removed ? 'MacBook Pro' : badge(machines[0])) +
+        ' · ' +
+        machines[0].host +
+        '</p></div>' +
+        btn('添加主机', 'add', '', 'action', 'plus') +
+        '</div>' +
+        '<div class="toolbar"><div class="flex grow"><h2>CodexHost 主机</h2><span class="counter">' +
+        paired().length +
+        '</span></div><label class="find">' +
+        icon('search') +
+        '<input id="find" type="search" aria-label="查找主机" placeholder="搜索名称或地址"></label>' +
+        btn('检查全部连接', 'probe', '', 'cmd', 'check') +
+        '</div>' +
+        (machines[0].removed
+          ? '<div class="note"><span class="grow">已发现本机 CodexHost</span>' +
+            btn('接入本机', 'local', 0) +
+            '</div>'
+          : '') +
+        '<div id="devices" class="group"></div><div class="footnote">' +
+        icon('lock') +
+        '主机备注和连接信息仅保存在这台电脑上。</div>' +
+        '<details class="connection"><summary>' +
+        icon('cloud') +
+        '<span class="grow">CCLink 账号与设备</span><small>未登录</small><span class="caret">' +
+        icon('down') +
+        '</span></summary><p>保留原有的 CCLink 登录、设备配对和本机托管功能。本原型仅演示 CodexHost 主机管理。</p></details>'
+      $('find').oninput = () => {
+        filter = $('find').value.trim().toLowerCase()
+        devices()
+      }
+      devices()
+      if (id != null) $('device' + id)?.scrollIntoView({ block: 'nearest' })
+    }
+    function devices() {
+      const view = paired().filter((m) =>
+        [m.name, m.host, m.addr, role(m)].some((t) => t.toLowerCase().includes(filter)),
+      )
+      $('devices').innerHTML =
+        view
+          .map((m) => {
+            const i = m.i,
+              expanded = focusId === i
+            return (
+              '<section class="entry ' +
+              (expanded ? 'expanded' : '') +
+              '" id="device' +
+              i +
+              '" ' +
+              tint(m) +
+              '><div class="device">' +
+              laptop(m) +
+              '<div class="grow"><div class="flex"><h3>' +
+              name(m) +
+              '</h3><span class="chip">' +
+              role(m) +
+              '</span>' +
+              status(m) +
+              '</div><div class="hostline">' +
+              m.host +
+              '</div><div class="subline"><span class="addr">' +
+              m.addr +
+              '</span><span class="sep">·</span>' +
+              (i ? '局域网' : '本机直连') +
+              '<span class="sep">·</span>v' +
+              m.version +
+              '</div></div>' +
+              '<div class="acts">' +
+              btn('重命名', 'rename', i, 'rename') +
+              btn(i ? '更新连接' : '重新接入', i ? 'update' : 'local', i, 'update') +
+              btn('移除', 'remove', i, 'remove') +
+              '<button class="caret" data-op="expand" data-id="' +
+              i +
+              '" aria-label="' +
+              name(m) +
+              ' 连接详情" aria-expanded="' +
+              expanded +
+              '">' +
+              icon('down') +
+              '</button></div></div>' +
+              (expanded
+                ? '<div class="extra"><div class="grow"><p>' +
+                  (m.mode === 2
+                    ? '连接超时，请检查这台电脑是否休眠或网络是否可用。'
+                    : '已识别为' + (i ? '远程电脑' : '当前电脑') + ' · CodexHost ' + m.version) +
+                  '</p><small>' +
+                  (m.checked ? '上次检查 ' + m.checked : '尚未手动检查') +
+                  '</small></div>' +
+                  btn('检查连接', 'probe', i, 'cmd', 'check') +
+                  '</div>'
+                : '') +
+              '</section>'
+            )
+          })
+          .join('') ||
+        '<div class="empty">' +
+          (filter ? '没有匹配的主机。' + btn('清空搜索', 'clear') : '还没有添加主机。') +
+          '</div>'
+    }
+
+    const sample = (m) =>
+      '<div class="sample"><b>' +
+      title(m) +
+      '</b><div class="hostline">' +
+      m.host +
+      '</div><span class="addr">' +
+      m.addr +
+      '</span></div>'
+    function popup(title, body, save, onSave, danger = false) {
+      $('form').innerHTML =
+        '<div class="flex"><h2 id="heading" class="grow">' +
+        title +
+        '</h2><button type="button" aria-label="关闭" id="dismiss">✕</button></div>' +
+        body +
+        '<div class="buttons"><button type="button" class="cmd" id="abort">取消</button><button class="action ' +
+        (danger ? 'confirm' : '') +
+        '" id="approve" type="submit">' +
+        save +
+        '</button></div>'
+      $('abort').onclick = $('dismiss').onclick = () => $('modal').close()
+      $('form').onsubmit = (e) => {
+        e.preventDefault()
+        onSave()
+      }
+      if (!$('modal').open) $('modal').showModal()
+    }
+    function done(msg, i = null) {
+      $('modal').close()
+      settings(i)
+      toast(msg)
+    }
+    function renameHost(m) {
+      popup(
+        '重命名主机',
+        sample(m) +
+          '<p>仅修改本机显示的备注，系统主机名和项目路径保持不变。</p><label>主机备注<input id="nick" required maxlength="64" autocomplete="off" value="' +
+          name(m) +
+          '"></label><small id="nickHint"></small>',
+        '保存',
+        () => {
+          const s = $('nick').value.trim()
+          if (!s) return
+          m.name = s
+          done('已更新主机备注', m.i)
+        },
+      )
+      const field = $('nick')
+      field.oninput = () => {
+        const s = field.value.trim()
+        $('approve').disabled = !s || s === m.name
+        $('nickHint').textContent = !s
+          ? '请输入主机备注'
+          : paired().some((x) => x !== m && x.name === s)
+            ? '已有同名电脑，工作台会附上连接地址区分。'
+            : ''
+      }
+      field.oninput()
+      field.focus()
+      field.select()
+    }
+    function removeHost(m) {
+      popup(
+        '移除这台主机？',
+        sample(m) +
+          '<p>将删除本机保存的连接和访问令牌。远端文件、会话与运行中的任务都会保留。移除后需要重新接入才能继续访问。</p><p>如需撤销其他设备的访问权限，请在对应的 CodexHost 中重新生成令牌。</p>',
+        '确认移除',
+        () => {
+          m.removed = true
+          if (current === m.i) current = paired()[0]?.i ?? 0
+          qFilter = 'all'
+          done('已从 Studio 移除该连接')
+        },
+        true,
+      )
+    }
+    const consent =
+      '<label class="check"><input type="checkbox" required><span>我了解登录链接具有主机控制权限，同意在本机保存连接。项目对话仍需单独授权。</span></label>'
+    function localHost(m) {
+      const title = m.removed ? '接入本机 CodexHost' : '重新接入本机 CodexHost'
+      popup(
+        title,
+        sample(m) +
+          '<p>从当前电脑读取 CodexHost 连接信息，核对主机身份后再保存。原型仅使用模拟数据。</p>' +
+          consent,
+        '确认接入',
+        () => {
+          m.removed = false
+          m.mode = 0
+          m.checked = clock()
+          done('已接入本机 CodexHost', m.i)
+        },
+      )
+    }
+    function pair(m) {
+      const other = paired().find((x) => x.i > 0 && x !== m)
+      const newIP =
+        '192.168.1.' + (100 + machines.length + machines.filter((x) => x.updated).length) + ':4400'
+      const fresh = machines.find((x) => x.i > 0 && x.removed)
+      const x = m
+        ? { ...m, addr: m.addr === newIP ? newIP.replace('192.168.1.', '192.168.2.') : newIP }
+        : fresh || {
+            i: machines.length,
+            name: '工作室 Mac ' + (machines.length + 1),
+            host: 'studio-mac-' + (machines.length + 1) + '.local',
+            addr: newIP,
+            color: '#ffbd8d',
+            version: '0.41.0',
+            task: '核对项目目录',
+            reply: '已打开工作室 Mac 上的项目。',
+            mode: 0,
+            draft: '',
+            sent: [],
+            path: '/Users/apple/Desktop/cclink-studio',
+          }
+      const opts = m
+        ? '<option value="pass">同一台电脑 · 新地址</option><option value="wrong">链接来自另一台电脑</option>'
+        : '<option value="pass">' +
+          (fresh ? '重新添加已移除的主机' : '添加新的电脑') +
+          '</option>' +
+          (other ? '<option value="repeat">已添加的电脑</option>' : '')
+      popup(
+        m ? '更新连接' : '添加 CodexHost 主机',
+        (m ? sample(m) : '') +
+          '<p>在目标电脑的 CodexHost 中打开「设置 → 连接设备」，复制登录链接。这里使用示例链接，不需要粘贴真实凭据。</p><label>选择演示链接<select id="scenario">' +
+          opts +
+          '<option value="fail">主机暂时无法访问</option></select></label><div id="result" aria-live="polite"></div>',
+        '测试连接',
+        () => {
+          const scenario = $('scenario').value
+          if (scenario === 'repeat' && $('approve').dataset.stage === 'locate') {
+            done('已定位到已有主机', other.i)
+            return
+          }
+          if ($('approve').dataset.stage === 'save') {
+            if (m) {
+              m.addr = x.addr
+              m.updated = true
+              m.mode = m.mode === 2 ? 0 : m.mode
+            } else {
+              x.name = $('newName').value.trim()
+              if (!x.name) return
+              x.removed = false
+              x.mode = 0
+              if (!fresh) machines.push(x)
+            }
+            machines[x.i].checked = clock()
+            done(m ? '已更新连接，项目和会话归属不变' : '已添加主机', x.i)
+            return
+          }
+          let msg = ''
+          if (scenario === 'wrong') msg = '主机身份不匹配。该链接属于另一台电脑，原连接已保留。'
+          if (scenario === 'fail') msg = '连接超时。请检查目标电脑的网络与 CodexHost 服务。'
+          if (msg) {
+            $('result').innerHTML = '<p class="warning">' + msg + '</p>'
+            $('approve').textContent = '重新测试'
+            return
+          }
+          if (scenario === 'repeat') {
+            $('result').innerHTML = sample(other) + '<p>这台电脑已经添加，保留现有连接。</p>'
+            $('approve').textContent = '定位到已有主机'
+            $('approve').dataset.stage = 'locate'
+            return
+          }
+          $('result').innerHTML =
+            '<p class="ok">✓ 已核验' +
+            (m ? '为同一台主机' : '主机身份') +
+            '</p>' +
+            sample(x) +
+            (m
+              ? ''
+              : '<label>主机备注<input id="newName" maxlength="64" required value="' +
+                name(x) +
+                '"></label>') +
+            consent
+          $('approve').textContent = m ? '确认更新' : '确认添加'
+          $('approve').dataset.stage = 'save'
+        },
+      )
+      $('scenario').onchange = () => {
+        $('result').innerHTML = ''
+        $('approve').dataset.stage = ''
+        $('approve').textContent = '测试连接'
+      }
+    }
+    function quotaName(m) {
+      return (
+        name(m) +
+        (paired().some((x) => x !== m && x.name === m.name)
+          ? ' · ' + role(m) + ' #' + (m.i + 1)
+          : '')
+      )
+    }
+    function quota() {
+      nav('quotaNav')
+      const options = [['all', '全部电脑'], ...paired().map((m) => [String(m.i), quotaName(m)])]
+      if (machines[0].removed) options.push(['0', '本机直用'])
+      if (!options.some((o) => o[0] === qFilter)) qFilter = 'all'
+      $('pane').innerHTML =
+        '<div class="flex head"><div class="grow"><h1>运行时额度</h1><p class="lead">查看各账号的剩余额度和重置时间。</p></div>' +
+        btn('刷新额度', 'refresh', '', 'cmd', 'check') +
+        '</div><div class="toolbar"><select class="pick" id="qpick" aria-label="按电脑筛选">' +
+        options
+          .map(
+            ([v, t]) =>
+              '<option value="' +
+              v +
+              '" ' +
+              (v === qFilter ? 'selected' : '') +
+              '>' +
+              t +
+              '</option>',
+          )
+          .join('') +
+        '</select><span class="grow"></span><small>上次刷新　' +
+        qTime +
+        '</small></div><div class="group" id="rates"></div><div class="footnote">额度按账号统计，同一账号在多台电脑上的余量不累加。</div>'
+      $('qpick').onchange = () => {
+        qFilter = $('qpick').value
+        drawRates()
+      }
+      drawRates()
+    }
+    function rate(n, label, t) {
+      if (n == null)
+        return '<div class="rate"><span>' + label + '</span><small>暂无数据</small></div>'
+      return (
+        '<div class="rate" style="--fill:' +
+        (n < 20 ? '#f4b674' : '#79c3fa') +
+        '"><div class="flex"><span>' +
+        label +
+        '</span><b>剩余 ' +
+        n +
+        '%</b></div><div class="track"><i style="width:' +
+        n +
+        '%"></i></div><small>' +
+        t +
+        ' 重置</small></div>'
+      )
+    }
+    function drawRates() {
+      const rows = [
+        [0, 'Codex', 'a•••@example.com', 72, 56, '18:20', '周五 09:00'],
+        [0, 'Claude Code', 'd•••@example.com', 35, 78, '20:00', '周日 12:00'],
+        [1, 'Codex', 't•••@example.com', 14, 38, '16:45', '周六 09:00'],
+        [2, 'Codex', 'o•••@example.com', 91, 67, '19:20', '周一 11:00'],
+      ]
+      for (const m of machines.slice(3)) rows.push([m.i, 'Codex', '暂无账号数据'])
+      $('rates').innerHTML =
+        '<div class="quota info"><div>运行时与账号</div><div>5 小时额度</div><div>每周额度</div></div>' +
+        rows
+          .filter(
+            ([i, k]) =>
+              (!machines[i].removed || (!i && k === 'Codex')) &&
+              (qFilter === 'all' || qFilter === String(i)),
+          )
+          .map(([i, k, user, a, b, t, r]) => {
+            const m = machines[i],
+              old = m.mode === 2 && a != null && !m.removed
+            return (
+              '<div class="quota" ' +
+              tint(m) +
+              '><div><strong>' +
+              k +
+              '</strong><div class="source"><i></i>' +
+              (m.removed ? '本机直用' : quotaName(m)) +
+              ' · ' +
+              user +
+              '</div>' +
+              (old ? '<small class="warning">上次记录 · 未更新</small>' : '') +
+              '</div>' +
+              rate(a, '5 小时', t) +
+              rate(b, '每周', r) +
+              '</div>'
+            )
+          })
+          .join('')
+    }
+    function work() {
+      if (!paired().length) return
+      if (!machines[current] || machines[current].removed) current = paired()[0].i
+      $('prefs').hidden = true
+      $('projects').hidden = false
+      $('query').value = ''
+      render()
+    }
+    $('prefs').onclick = (e) => {
+      const b = e.target.closest('button[data-op]')
+      if (!b) return
+      const op = b.dataset.op,
+        id = b.dataset.id,
+        m = machines[Number(id)]
+      switch (op) {
+        case 'reset':
+          location.reload()
+          break
+        case 'hosts':
+          settings()
+          break
+        case 'quota':
+          quota()
+          break
+        case 'desk':
+          work()
+          break
+        case 'add':
+          pair()
+          break
+        case 'local':
+          localHost(m)
+          break
+        case 'update':
+          pair(m)
+          break
+        case 'remove':
+          removeHost(m)
+          break
+        case 'rename':
+          renameHost(m)
+          break
+        case 'expand':
+          focusId = focusId === m.i ? null : m.i
+          devices()
+          break
+        case 'clear':
+          settings()
+          break
+        case 'refresh':
+          qTime = clock()
+          quota()
+          toast('已刷新可用的额度数据')
+          break
+        case 'probe': {
+          const found = id === '' ? paired() : [m]
+          if (!found.length) return toast('暂无已接入的主机')
+          const t = clock()
+          found.forEach((x) => (x.checked = t))
+          devices()
+          toast(
+            '已检查 ' +
+              found.length +
+              ' 台 · ' +
+              found.filter((x) => x.mode !== 2).length +
+              ' 台在线 · ' +
+              t,
+          )
+          break
+        }
+      }
+    }
+    if (location.hash === '#quota') quota()
+    else if (location.hash === '#projects') work()
+    else settings()
+  </script>
+</html>

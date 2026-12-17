@@ -45,6 +45,7 @@ import {
 import { useCommandStore } from '../../stores/command-store'
 import { GitStatusBarItem } from './GitStatusBarItem'
 import { AiStatusBarItem } from './AiStatusBarItem'
+import { RecordingStatusItem } from './RecordingStatusItem'
 import { StatusBarClock } from './StatusBarClock'
 import { GitOperationDialog } from './GitOperationDialog'
 import { useEscapeDismiss } from '../common/dismissable-layer'
@@ -230,6 +231,11 @@ export function StatusBar(): React.ReactElement {
         </div>
 
         <div className="status-bar-right">
+          <RecordingStatusItem
+            workspacePath={
+              activeWorkspaceRef.kind === 'local' && !switchingPath ? activeWorkspaceRef.path : null
+            }
+          />
           <QuotaStatusItem />
 
           <button

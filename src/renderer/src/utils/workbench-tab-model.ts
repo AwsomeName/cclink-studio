@@ -1,3 +1,5 @@
+import { isHtmlFilePath } from './html-files'
+import type { Tab } from '../types'
 import type {
   WorkbenchTabDescriptor,
   WorkbenchTabProjection,
@@ -18,7 +20,10 @@ interface TabProjectionSnapshot {
 }
 
 interface PendingSync {
-  snapshot: TabProjectionSnapshot
+  workspaceKey: string | null
+  ownerKey: string | null
+  snapshot?: TabProjectionSnapshot
+  additions: WorkbenchTabDescriptor[]
   waiters: Array<{ resolve: () => void; reject: (error: Error) => void }>
 }
 
@@ -36,10 +41,34 @@ export function syncWorkbenchTabProjection(snapshot: TabProjectionSnapshotInput)
 }
 
 export function syncWorkbenchTabProjectionNow(snapshot: TabProjectionSnapshotInput): Promise<void> {
-  const api = window.cclinkStudio?.workbenchTabs
-  if (!api) return Promise.resolve()
-  const normalized = normalizeSnapshot(snapshot)
-  const key = queueKey(normalized.workspaceKey, normalized.ownerKey)
+  if (!window.cclinkStudio?.workbenchTabs) return Promise.resolve()
+  return enqueue(snapshot.workspaceKey, snapshot.ownerKey, normalizeSnapshot(snapshot))
+}
+
+// An incoming workspace may already have been read when a background file arrives.
+const backgroundRevisions = new Map<string, number>()
+export function backgroundTabRevision(
+  workspaceKey: string | null,
+  ownerKey: string | null,
+): number {
+  return backgroundRevisions.get(queueKey(workspaceKey, ownerKey)) ?? 0
+}
+
+export function appendBackgroundFileTab(tab: Tab, ownerKey: string | null): Promise<void> {
+  if (tab.workspaceRef?.kind !== 'local' || !tab.filePath || !window.cclinkStudio?.workbenchTabs)
+    return Promise.reject(new Error('后台文件标签缺少工作空间或工作台服务'))
+  const key = queueKey(tab.workspaceRef.path, ownerKey)
+  backgroundRevisions.set(key, (backgroundRevisions.get(key) ?? 0) + 1)
+  return enqueue(tab.workspaceRef.path, ownerKey, undefined, JSON.parse(JSON.stringify(tab)))
+}
+
+function enqueue(
+  workspaceKey: string | null,
+  ownerKey: string | null,
+  snapshot?: TabProjectionSnapshot,
+  addition?: WorkbenchTabDescriptor,
+): Promise<void> {
+  const key = queueKey(workspaceKey, ownerKey)
   const queue = queues.get(key) ?? {
     running: false,
     projection: null,
@@ -48,21 +77,28 @@ export function syncWorkbenchTabProjectionNow(snapshot: TabProjectionSnapshotInp
   }
   queues.set(key, queue)
   const completion = new Promise<void>((resolve, reject) => {
-    if (queue.pending) {
-      queue.pending.snapshot = normalized
-      queue.pending.waiters.push({ resolve, reject })
-    } else {
-      queue.pending = { snapshot: normalized, waiters: [{ resolve, reject }] }
-    }
+    const pending = (queue.pending ??= { workspaceKey, ownerKey, additions: [], waiters: [] })
+    if (snapshot) pending.snapshot = snapshot
+    if (addition) pending.additions.push(addition)
+    pending.waiters.push({ resolve, reject })
   })
   if (!queue.running) void drainQueue(key, queue)
   return completion
 }
 
-export async function flushPendingWorkbenchTabWrites(): Promise<void> {
-  while ([...queues.values()].some((queue) => queue.running || queue.pending)) {
+export async function flushPendingWorkbenchTabWrites(target?: {
+  workspaceKey: string | null
+  ownerKey: string | null
+}): Promise<void> {
+  const selected = () =>
+    target
+      ? [queues.get(queueKey(target.workspaceKey, target.ownerKey))].filter(
+          (q): q is ProjectionQueue => !!q,
+        )
+      : [...queues.values()]
+  while (selected().some((queue) => queue.running || queue.pending)) {
     await Promise.all(
-      [...queues.values()].map(
+      selected().map(
         (queue) =>
           new Promise<void>((resolve) => {
             if (!queue.running && !queue.pending) resolve()
@@ -81,16 +117,16 @@ async function drainQueue(key: string, queue: ProjectionQueue): Promise<void> {
       queue.pending = null
       try {
         queue.projection ??= await window.cclinkStudio.workbenchTabs.getProjection({
-          workspaceKey: pending.snapshot.workspaceKey,
-          ownerKey: pending.snapshot.ownerKey,
+          workspaceKey: pending.workspaceKey,
+          ownerKey: pending.ownerKey,
         })
-        let result = await applySnapshot(queue.projection, pending.snapshot)
+        let result = await applySnapshot(queue.projection, pending)
         if (!result.success && result.error.code === 'stale-revision') {
           queue.projection = await window.cclinkStudio.workbenchTabs.getProjection({
-            workspaceKey: pending.snapshot.workspaceKey,
-            ownerKey: pending.snapshot.ownerKey,
+            workspaceKey: pending.workspaceKey,
+            ownerKey: pending.ownerKey,
           })
-          result = await applySnapshot(queue.projection, pending.snapshot)
+          result = await applySnapshot(queue.projection, pending)
         }
         if (!result.success) throw new Error(result.error.message)
         queue.projection = result.projection
@@ -111,7 +147,19 @@ async function drainQueue(key: string, queue: ProjectionQueue): Promise<void> {
   }
 }
 
-function applySnapshot(projection: WorkbenchTabProjection, snapshot: TabProjectionSnapshot) {
+function applySnapshot(projection: WorkbenchTabProjection, pending: PendingSync) {
+  // Merge against the latest acknowledged projection, including on a stale-revision retry.
+  const base = pending.snapshot ?? projection
+  const snapshot = { ...base, tabs: [...base.tabs] }
+  for (const tab of pending.additions) {
+    const existing = snapshot.tabs.find(
+      (t) =>
+        t.filePath === tab.filePath &&
+        (!isHtmlFilePath(String(tab.filePath)) || t.type === tab.type),
+    )
+    if (!existing) snapshot.tabs.push(tab)
+    snapshot.activeTabId = String((existing ?? tab).id)
+  }
   const currentById = new Map(projection.tabs.map((tab) => [String(tab.id), tab]))
   const nextById = new Map(snapshot.tabs.map((tab) => [String(tab.id), tab]))
   const upserts = snapshot.tabs.filter((tab) => {

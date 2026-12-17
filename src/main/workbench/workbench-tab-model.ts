@@ -1,3 +1,4 @@
+import { tabMatchesWorkspace } from '../../shared/tab-workspace'
 import type { WorkspaceStateService } from '../workspace/workspace-state-service'
 import {
   workbenchBrowserProjectionSchema,
@@ -66,6 +67,8 @@ export class WorkbenchTabModel {
       for (const tabId of delta.removedTabIds) next.descriptors.delete(tabId)
       for (const descriptor of delta.upserts) {
         const parsed = workbenchTabDescriptorSchema.parse(descriptor)
+        if (!tabMatchesWorkspace(parsed, delta.workspaceKey))
+          throw new WorkbenchTabModelError('invalid-delta', 'Tab 不属于目标工作空间')
         next.descriptors.set(String(parsed.id), parsed)
       }
       this.validateOrder(next.descriptors, delta.orderedTabIds, delta.activeTabId)
@@ -158,8 +161,8 @@ export class WorkbenchTabModel {
     const key = stateKey(workspaceKey, ownerKey)
     const existing = this.states.get(key)
     if (existing) return existing
-    const snapshot = await this.workspaceStateService.getSnapshot(workspaceKey, ownerKey)
-    const section = normalizePersistedTabs(snapshot.sections.tabs)
+    const snapshot = await this.workspaceStateService.getWorkbenchSnapshot(workspaceKey, ownerKey)
+    const section = normalizePersistedTabs(snapshot.sections.tabs, workspaceKey)
     const state: WorkspaceTabState = {
       workspaceKey,
       ownerKey,
@@ -179,7 +182,7 @@ export class WorkbenchTabModel {
     const key = stateKey(workspaceKey, ownerKey)
     const existing = this.browserStates.get(key)
     if (existing) return existing
-    const snapshot = await this.workspaceStateService.getSnapshot(workspaceKey, ownerKey)
+    const snapshot = await this.workspaceStateService.getWorkbenchSnapshot(workspaceKey, ownerKey)
     const section = normalizePersistedBrowserTabs(snapshot.sections.browserTabs)
     const state: WorkspaceBrowserState = {
       workspaceKey,
@@ -262,7 +265,10 @@ function normalizePersistedBrowserTabs(value: unknown): Record<string, Workbench
   )
 }
 
-function normalizePersistedTabs(value: unknown): {
+function normalizePersistedTabs(
+  value: unknown,
+  workspaceKey: string | null,
+): {
   tabs: WorkbenchTabDescriptor[]
   activeTabId: string | null
 } {
@@ -271,7 +277,7 @@ function normalizePersistedTabs(value: unknown): {
   const tabs = Array.isArray(candidate.tabs)
     ? candidate.tabs.flatMap((tab) => {
         const parsed = workbenchTabDescriptorSchema.safeParse(tab)
-        return parsed.success ? [parsed.data] : []
+        return parsed.success && tabMatchesWorkspace(parsed.data, workspaceKey) ? [parsed.data] : []
       })
     : []
   const ids = new Set(tabs.map((tab) => String(tab.id)))

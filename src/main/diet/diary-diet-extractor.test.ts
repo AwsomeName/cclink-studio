@@ -78,3 +78,16 @@ describe('DiaryDietExtractor', () => {
     await expect(make().extract({ ...input(), workspacePath: '/other' })).rejects.toThrow()
   })
 })
+
+it('sandbox only projects quotes already cached for the matching diary version', async () => {
+  const extractor = make()
+  expect(await extractor.readCached(input(true))).toEqual({ rows: [] })
+  expect(ai).not.toHaveBeenCalled()
+  ai.mockResolvedValue(answer([{ day: '昨日', quotes: ['中午点了外卖牛肉面'] }]))
+  const actual = await extractor.extract(input())
+  expect(actual.rows).toHaveLength(1)
+  expect(await extractor.readCached(input())).toEqual(actual)
+  contents['a.md'] += 'changed'
+  expect(await extractor.readCached(input())).toEqual({ rows: [] })
+  expect(ai).toHaveBeenCalledTimes(1)
+})

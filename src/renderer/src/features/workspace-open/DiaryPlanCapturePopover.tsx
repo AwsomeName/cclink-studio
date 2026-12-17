@@ -7,7 +7,7 @@ import { useToastStore } from '../../components/common/Toast'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { fitMenuPosition } from '../context-actions/menu-position'
 import { ipcMessage } from './DiaryImport'
-import { planDisplayName } from './diary-long-term-plan'
+import { planDisplayName } from '../space-views/diary-long-term-plan'
 import {
   appendRecordToPlanFile,
   createLongTermPlanFile,
@@ -15,7 +15,7 @@ import {
   listLongTermPlanFiles,
   useDiaryRecordCaptureStore,
 } from './diary-record-capture'
-import './diary-long-term-home.css'
+import '../space-views/diary-long-term-home.css'
 
 export function DiaryPlanCapturePopover(): React.ReactElement | null {
   const capture = useDiaryRecordCaptureStore((state) => state.capture)

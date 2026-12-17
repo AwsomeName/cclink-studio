@@ -261,10 +261,10 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
         new EdaToolModule(
           runtime.kicadDocuments,
           runtime.fileService,
-          (path) => {
+          (request) => {
             const window = runtime.mainWindow
             if (window && !window.isDestroyed())
-              window.webContents.send(edaIpcEvents.openFileRequest, path)
+              window.webContents.send(edaIpcEvents.openFileRequest, request)
           },
           runtime.symbolLibraries,
         ),

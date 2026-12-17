@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
 import { mkdtemp, mkdir, writeFile, rm, readFile, stat } from 'node:fs/promises'
-import { networkInterfaces, tmpdir } from 'node:os'
+import { hostname, networkInterfaces, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron } from 'playwright-core'
 import electronPath from 'electron'
@@ -120,6 +120,13 @@ const office = fakeCodexHost({
   nodeId: 'fake-node-office',
   token: officeToken,
 })
+const localServer = fakeCodexHost({
+  hostname: 'Fake-Local-Mac',
+  nodeId: 'fake-node-local',
+  token: localToken,
+})
+await new Promise((done) => localServer.listen(0, '127.0.0.1', done))
+const localPort = localServer.address().port
 const studyPort = await listen(study)
 const secondPort = await listen(studyViaRelay)
 const officePort = await listen(office)
@@ -142,7 +149,7 @@ await writeFile(
 const {app} = require('electron');
 app.setPath('documents', ${JSON.stringify(join(temporary, 'documents'))});
 app.setAppPath(${JSON.stringify(repository)});
-require(${JSON.stringify(join(repository, 'out/main/index.js'))});
+require(${JSON.stringify(resolve(repository, process.env.CCLINK_HOST_SMOKE_OUT ?? 'out', 'main/index.js'))});
 `,
 )
 const connectionsFile = join(profile, 'codexhost', 'connections.json')
@@ -185,23 +192,34 @@ try {
   await page.locator('.rq-popover').getByRole('button', { name: '完整看板 ↗' }).click()
   await page.locator('.compute-slots h2', { hasText: '运行时额度' }).waitFor()
   assert.equal(await page.getByRole('button', { name: /添加机器|添加主机/ }).count(), 0)
-  await page
-    .locator('.cs-banner', { hasText: '还没有接入其他电脑的 CodexHost 主机' })
-    .getByRole('button', { name: '去远程设备与主机添加 ↗' })
-    .click()
+  const quota = page.locator('.compute-slots')
+  const assertReadOnly = async (panel) => {
+    assert.equal(
+      await panel
+        .getByRole('button', {
+          name: /接入|更新连接|管理远程|添加主机|添加远程|移除|重命名|检查连接|查看诊断/,
+        })
+        .count(),
+      0,
+    )
+  }
+  await assertReadOnly(quota)
+  const manage = page.locator('.settings-nav').getByRole('button', { name: '远程设备与主机' })
+  await manage.click()
   await page.getByRole('heading', { name: '远程设备与主机', exact: true }).waitFor()
   await page.locator('.cs-hosts h3', { hasText: 'CodexHost 主机' }).waitFor()
   await page.locator('.cs-hosts', { hasText: '还没有添加其他电脑' }).waitFor()
   assert.ok(
     await page
       .locator('.cs-hosts')
-      .getByRole('button', { name: /^(检查连接|正在检查…)$/ })
+      .getByRole('button', { name: /^(检查全部连接|正在检查…)$/ })
       .isVisible(),
   )
   assert.ok(
     await page.locator('.settings-nav').getByRole('button', { name: '远程设备与主机' }).isVisible(),
   )
-  pass('运行时额度 has no add button; its empty notice opens 设置 → 远程设备与主机')
+  assert.ok((await page.locator('.cs-hosts .cs-header').innerText()).includes(hostname()))
+  pass('运行时额度 has no host actions; settings navigation opens 远程设备与主机')
 
   const search = page.getByPlaceholder('搜索设置')
   for (const [query, section] of [
@@ -211,6 +229,9 @@ try {
     ['添加远程主机', '远程设备与主机'],
     ['远程连接', '远程设备与主机'],
     ['接入', '远程设备与主机'],
+    ['重命名主机', '远程设备与主机'],
+    ['查看 IP', '远程设备与主机'],
+    ['检查连接', '远程设备与主机'],
     ['额度', '运行时额度'],
   ]) {
     await search.fill(query)
@@ -350,6 +371,7 @@ try {
   await popover.waitFor()
   const localSwitcher = popover.getByRole('button', { name: '选择主机：本机' })
   await localSwitcher.waitFor()
+  await assertReadOnly(popover)
   assert.equal((await localSwitcher.innerText()).replace(/\s+/g, ' ').trim(), '● 本机 ▾')
   await popover.locator('.rq-foot').waitFor()
   assert.equal(await popover.locator('[data-claude-subscription]').count(), 0)
@@ -358,6 +380,7 @@ try {
   await localSwitcher.click()
   const hostMenu = popover.locator('.rq-host-menu')
   await hostMenu.waitFor()
+  await assertReadOnly(popover)
   const boxWithMenu = await popover.boundingBox()
   assert.ok(boxWithMenu)
   assert.ok(Math.abs(boxWithMenu.height - boxBeforeMenu.height) <= 1)
@@ -427,9 +450,37 @@ try {
   pass(
     'Testing then adding verifies, names the card after the host, probes it, stores 0600 with nodeId',
   )
-  await page.getByRole('button', { name: '管理远程主机 ↗' }).click()
+  await assertReadOnly(quota)
+  assert.ok(!(await quota.innerText()).includes(lanIp))
+  await manage.click()
   await card.waitFor()
-  pass('the new host shows on 远程设备与主机 and its quota on 运行时额度, linked both ways')
+  await card.getByText('远程', { exact: true }).waitFor()
+  assert.ok((await card.innerText()).includes(lanIp + ':' + studyPort))
+  await card.getByRole('button', { name: '检查连接' }).click()
+  await card.getByText('在线', { exact: true }).waitFor()
+  await card.getByRole('button', { name: '重命名' }).click()
+  const rename = card.getByRole('textbox', { name: '主机名称' })
+  await rename.fill('取消的名字')
+  await rename.press('Escape')
+  await rename.waitFor({ state: 'hidden' })
+  assert.equal(
+    JSON.parse(await readFile(connectionsFile, 'utf8')).connections[0].name,
+    'Fake-Study-Mac',
+  )
+  await card.getByRole('button', { name: '重命名' }).click()
+  await rename.fill('  书房 Air  ')
+  await rename.press('Enter')
+  await card.getByText('书房 Air', { exact: true }).waitFor()
+  const renamed = JSON.parse(await readFile(connectionsFile, 'utf8')).connections[0]
+  assert.deepEqual(renamed, { ...saved.connections[0], name: '书房 Air' })
+  await page.locator('.settings-nav').getByRole('button', { name: '运行时额度' }).click()
+  await quota.getByText('书房 Air', { exact: true }).waitFor()
+  await assertReadOnly(quota)
+  await manage.click()
+  await card.waitFor()
+  pass(
+    'the host card owns connection checks and rename; Escape cancels, Enter saves only the name and the quota view follows',
+  )
 
   await page.getByRole('button', { name: '＋ 添加主机' }).click()
   await paste(`URL: ${secondOrigin}\nToken: ${remoteToken}`)
@@ -480,6 +531,54 @@ try {
     ),
   )
   assert.equal(await domHasSecret(), false)
+  // The same three-host view must identify the local server without a real login link.
+  const localDir = join(temporary, '.codexhost')
+  await mkdir(localDir, { mode: 0o700 })
+  const localOrigin = 'http://127.0.0.1:' + localPort
+  await writeFile(
+    join(localDir, 'web-service-ready.json'),
+    JSON.stringify({
+      web_pid: process.pid,
+      version: '0.35.1',
+      address: localOrigin,
+      loginUrl: localOrigin + '/?token=' + localToken,
+    }),
+    { mode: 0o600 },
+  )
+  const checkAll = page
+    .locator('.cs-hosts .cs-header')
+    .getByRole('button', { name: '检查全部连接', exact: true })
+  await checkAll.click()
+  await page.locator('.cs-hosts').getByRole('button', { name: '一键接入' }).click()
+  const confirmImport = page.getByRole('dialog', { name: '接入本机 CodexHost' })
+  await confirmImport.waitFor()
+  assert.equal(JSON.parse(await readFile(connectionsFile, 'utf8')).connections.length, 2)
+  await confirmImport.getByRole('button', { name: '确认接入' }).click()
+  const here = page.locator('.cs-hosts .cs-host', { hasText: localOrigin.slice(7) })
+  await here.getByText('本机', { exact: true }).waitFor()
+  assert.equal(await page.locator('.cs-hosts .cs-host').count(), 3)
+  await page.screenshot({ path: join(evidence, '6a-three-hosts.png') })
+  await page.locator('.settings-nav').getByRole('button', { name: '运行时额度' }).click()
+  await quota.getByText('书房 Air', { exact: true }).waitFor()
+  await assertReadOnly(quota)
+  await page.screenshot({ path: join(evidence, '6b-quota.png') })
+  await manage.click()
+  await here.getByRole('button', { name: '移除' }).click()
+  await page
+    .getByRole('dialog', { name: '移除 本机 CodexHost' })
+    .getByRole('button', { name: '移除', exact: true })
+    .click()
+  await here.waitFor({ state: 'detached' })
+  await page.locator('.cs-hosts').getByRole('button', { name: '一键接入' }).waitFor()
+  await rm(join(localDir, 'web-service-ready.json'))
+  await checkAll.click()
+  await page
+    .locator('.cs-hosts')
+    .getByRole('button', { name: '一键接入' })
+    .waitFor({ state: 'hidden' })
+  pass(
+    'three host cards distinguish local from remote; local import requires confirmation and returns after removal',
+  )
   await officeCard.getByRole('button', { name: '移除' }).click()
   await page
     .getByRole('dialog', { name: '移除 Fake-Office-Linux' })
@@ -550,7 +649,7 @@ try {
   throw error
 } finally {
   await app?.close().catch(() => {})
-  for (const server of [study, studyViaRelay, office]) server.close()
+  for (const server of [study, studyViaRelay, office, localServer]) server.close()
   await rm(temporary, { recursive: true, force: true })
   console.log('cleaned', temporary)
 }

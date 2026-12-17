@@ -29,6 +29,11 @@ import {
 import { invokeIpcContract } from './ipc-contract-client'
 
 export const windowApi: WindowApiContract = {
+  recording: (command) => {
+    if (command.action === 'start' && !navigator.userActivation.isActive)
+      return Promise.resolve({ phase: 'failed', message: '请点击开始录制' })
+    return invokeIpcContract(windowIpc.recording, command)
+  },
   toggleFullscreen: () => invokeIpcContract(windowIpc.toggleFullscreen),
   setFullscreen: (fullscreen) => invokeIpcContract(windowIpc.setFullscreen, fullscreen),
   toggleDevtools: () => invokeIpcContract(windowIpc.toggleDevtools),

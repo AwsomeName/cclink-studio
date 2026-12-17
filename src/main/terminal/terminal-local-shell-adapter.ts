@@ -13,6 +13,7 @@ import type {
   TerminalStartResult,
   TerminalWriteInput,
 } from './terminal-execution-adapter'
+import { withTerminalGitDefaults } from './terminal-git-environment'
 
 interface LocalShellSession {
   process: ChildProcessWithoutNullStreams
@@ -64,11 +65,11 @@ export class LocalShellExecutionAdapter implements TerminalExecutionAdapter {
     const child = this.spawnShell({
       shell: input.runtime.shell || getDefaultShell(),
       cwd,
-      env: {
+      env: withTerminalGitDefaults({
         ...process.env,
         ...input.env,
         TERM: process.env.TERM || 'xterm-256color',
-      },
+      }),
     })
 
     this.sessions.set(input.sessionId, { process: child, runtimeCwd: cwd })

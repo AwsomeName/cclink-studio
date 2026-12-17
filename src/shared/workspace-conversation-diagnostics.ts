@@ -18,6 +18,7 @@ export interface WorkspaceConversationSnapshotSummary {
  */
 export function summarizeWorkspaceConversationSnapshot(
   value: unknown,
+  measureSize = true,
 ): WorkspaceConversationSnapshotSummary {
   const empty: WorkspaceConversationSnapshotSummary = {
     orderedConversationCount: 0,
@@ -30,7 +31,7 @@ export function summarizeWorkspaceConversationSnapshot(
     systemMessageCount: 0,
     streamingMessageCount: 0,
     textCharacterCount: 0,
-    serializedCharacterCount: safeSerializedLength(value),
+    serializedCharacterCount: measureSize ? safeSerializedLength(value) : -1,
     activeConversationPresent: false,
   }
   if (!value || typeof value !== 'object') return empty
@@ -93,7 +94,7 @@ export function summarizeWorkspaceConversationSnapshot(
   return summary
 }
 
-function safeSerializedLength(value: unknown): number {
+export function safeSerializedLength(value: unknown): number {
   try {
     return JSON.stringify(value)?.length ?? 0
   } catch {

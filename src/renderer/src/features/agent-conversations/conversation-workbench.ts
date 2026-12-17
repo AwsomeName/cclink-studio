@@ -1,7 +1,7 @@
 import { isOwnerConversationId } from '@shared/owner/profile'
 import { useAgentStore } from '../../stores/agent-store'
 import { useCclinkStore } from '../../stores/cclink-store'
-import { useTabStore } from '../../stores/tab-store'
+import { currentTabWorkspace, useTabStore } from '../../stores/tab-store'
 import type { RemoteWorkspaceRef } from '@shared/workspace-ref'
 import { workspaceRefKey } from '@shared/workspace-ref'
 
@@ -71,6 +71,11 @@ export function openConversationInWorkbench(conversationId: string): boolean {
   if (!conversation || conversation.archivedAt || isOwnerConversationId(conversationId))
     return false
 
+  if (
+    conversation.runtime.workspaceRef &&
+    workspaceRefKey(conversation.runtime.workspaceRef) !== workspaceRefKey(currentTabWorkspace())
+  )
+    return false
   useTabStore.getState().openTab({
     type: 'conversation',
     title: conversation.title === '新会话' ? '新工作会话' : conversation.title,
@@ -98,7 +103,8 @@ export function openRemoteConversationInWorkbench(
         candidate.serverId === workspaceRef.endpointId &&
         candidate.workspaceId === workspaceRef.workspaceId,
     )
-  if (!session) return false
+  if (!session || workspaceRefKey(workspaceRef) !== workspaceRefKey(currentTabWorkspace()))
+    return false
 
   useTabStore.getState().openTab({
     type: 'remote-conversation',

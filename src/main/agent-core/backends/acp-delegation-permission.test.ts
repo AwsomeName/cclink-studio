@@ -20,6 +20,21 @@ function createFakeRealpath(
 }
 
 describe('decideAcpDelegationPermission (ADR 0047)', () => {
+  it('honours the full grant for delegated edits while preserving review-only tasks', async () => {
+    const input = {
+      kind: 'edit',
+      locations: [{ path: '../note.md' }],
+      projectRoot: PROJECT_ROOT,
+      fullAccess: true,
+      realpath: createFakeRealpath({}),
+    }
+    expect(await decideAcpDelegationPermission({ ...input, mode: 'edit' })).toMatchObject({
+      allowed: true,
+    })
+    expect(await decideAcpDelegationPermission({ ...input, mode: 'review' })).toMatchObject({
+      allowed: false,
+    })
+  })
   it('allows read and search inside project and when locations are omitted', async () => {
     const realpath = createFakeRealpath({
       '/Users/dev/project-a/src/index.ts': '/Users/dev/project-a/src/index.ts',

@@ -233,7 +233,7 @@ function createWorkspaceState(
   browserBookmarks?: unknown,
 ) {
   return {
-    getSnapshot: vi.fn(async () => ({
+    getWorkbenchSnapshot: vi.fn(async () => ({
       sections: { tabs: tabsSection, browserTabs, browserBookmarks },
     })),
     setSection: vi.fn(async () => ({ sections: { tabs: tabsSection } })),
@@ -265,3 +265,29 @@ function bookmark(id: string) {
     createdAt: 1,
   }
 }
+
+it('filters misfiled descriptors on load and refuses to commit them', async () => {
+  const tab = {
+    id: 'air',
+    type: 'model',
+    title: 'air.step',
+    icon: 'M',
+    workspaceRef: { kind: 'local', path: '/space' },
+    filePath: '/air/air.step',
+  }
+  const workspaceState = createWorkspaceState({ tabs: [tab], activeTabId: tab.id })
+  const model = new WorkbenchTabModel(workspaceState as never)
+  expect(await model.getProjection('/space')).toMatchObject({ tabs: [], activeTabId: null })
+  await expect(
+    model.applyDelta({
+      workspaceKey: '/space',
+      ownerKey: null,
+      expectedRevision: 0,
+      upserts: [tab],
+      removedTabIds: [],
+      orderedTabIds: [tab.id],
+      activeTabId: tab.id,
+    }),
+  ).rejects.toMatchObject({ code: 'invalid-delta' })
+  expect(workspaceState.setSection).not.toHaveBeenCalled()
+})

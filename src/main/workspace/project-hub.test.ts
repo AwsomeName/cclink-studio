@@ -1,0 +1,107 @@
+import { mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { readHubOverview } from './project-hub'
+import { WorkspaceStateService } from './workspace-state-service'
+const home = vi.hoisted(() => ({ path: '' }))
+vi.mock('electron', () => ({ app: { getPath: () => home.path } }))
+vi.mock('./project-hub-cli', async () => {
+  const { HubReadError } = await import('./project-hub-github')
+  return {
+    readGithubCliBoard: async () => {
+      throw new HubReadError('GitHub CLI 未登录')
+    },
+  }
+})
+const projects = [
+  { id: 'app', repo: 'demo/app', state: 'existing', scope: '客户端' },
+  { id: 'cloud', repo: null, state: 'unlinked', scope: '服务端' },
+]
+let root: string
+beforeEach(async () => {
+  home.path = await realpath(await mkdtemp(join(tmpdir(), 'hub-test-')))
+  root = join(home.path, 'hub')
+  await mkdir(join(root, 'projects'), { recursive: true })
+  await writeFile(join(root, 'projects', 'registry.json'), JSON.stringify({ projects }))
+})
+afterEach(async () => {
+  await rm(home.path, { recursive: true, force: true, maxRetries: 3 })
+})
+it('remembers only a valid choice across restarts without activating or registering a writable workspace', async () => {
+  const service = new WorkspaceStateService()
+  await service.loadState()
+  expect(await service.hubOverview()).toBeNull()
+  const original = service.listLocalWorkspaces()
+  expect((await service.hubOverview(root))?.projects).toEqual(projects)
+  await expect(service.hubOverview(home.path)).rejects.toThrow('registry.json')
+  await service.flush()
+  const second = new WorkspaceStateService()
+  await second.loadState()
+  expect((await second.hubOverview())?.directory).toBe(root)
+  expect(second.listLocalWorkspaces()).toEqual(original)
+  expect(await readdir(root)).toEqual(['projects'])
+  await second.flush()
+})
+it('keeps readable changes when a file is malformed, oversized or linked outside', async () => {
+  const dir = join(root, 'changes')
+  await mkdir(dir)
+  const change = {
+    id: 'CHG-20261201-001',
+    status: 'agreed',
+    goal: '支持时区',
+    projects: ['cloud', 'app'],
+    owner: 'cloud',
+    evidence: { cloud: 'demo' },
+    contracts: [],
+    acceptance: '跨日导出',
+    order: '先服务端',
+    rollback: '保留旧版',
+    result: '',
+  }
+  await writeFile(join(dir, change.id + '.json'), JSON.stringify(change))
+  await writeFile(join(dir, 'CHG-20261201-002.json'), '{')
+  await writeFile(join(dir, 'CHG-20261201-003.json'), ' '.repeat(524289))
+  await writeFile(join(home.path, 'outside'), JSON.stringify({ ...change, id: 'CHG-20261201-004' }))
+  await symlink(join(home.path, 'outside'), join(dir, 'CHG-20261201-004.json'))
+  const data = await readHubOverview(root)
+  expect(data.changes).toEqual([change])
+  expect(data.issues).toHaveLength(3)
+})
+it('refuses links in the registry path and duplicate IDs', async () => {
+  await writeFile(
+    join(root, 'projects', 'registry.json'),
+    JSON.stringify({ projects: [...projects, ...projects] }),
+  )
+  await expect(readHubOverview(root)).rejects.toThrow('重复')
+  const other = join(home.path, 'other')
+  await mkdir(other)
+  await symlink(join(root, 'projects'), join(other, 'projects'), 'dir')
+  await expect(readHubOverview(other)).rejects.toThrow('目录不可用')
+})
+
+it('restores a scoped offline cache on restart and keeps the original binding after an invalid switch', async () => {
+  const { writeHubCache } = await import('./project-hub-cache')
+  const profile = { repository: 'demo/hub', cards: [] }
+  await writeFile(join(home.path, 'project-board.json'), JSON.stringify(profile))
+  const cached = {
+    ...(await readHubOverview(root)),
+    directory: '',
+    repository: 'demo/hub',
+    revision: 'a'.repeat(40),
+  }
+  await writeHubCache(home.path, cached)
+  const service = new WorkspaceStateService()
+  await service.loadState()
+  expect(await service.requestHub('read')).toMatchObject({ offline: true, readAt: cached.readAt })
+  const stale = await service.requestHub('refresh')
+  expect(stale?.issues[0]).toMatch(/GitHub CLI/)
+  expect(stale?.readAt).toEqual(cached.readAt)
+  await expect(service.requestHub({ connect: 'demo/other' })).rejects.toThrow('GitHub CLI')
+  expect((await service.requestHub('read'))?.repository).toBe('demo/hub')
+  await service.requestHub('choose', root)
+  expect((await service.requestHub('refresh'))?.directory).toBe(root)
+  service.stopHubReads()
+  await expect(service.requestHub('read')).rejects.toThrow('关闭')
+  await service.flush()
+})

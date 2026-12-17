@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { app } from 'electron'
 import { registerWindowIpc } from './window-ipc'
 
 const mockIpcMain = vi.hoisted(() => ({
@@ -9,6 +10,7 @@ const mockIpcMain = vi.hoisted(() => ({
 }))
 
 vi.mock('electron', () => ({
+  app: { quit: vi.fn() },
   ipcMain: mockIpcMain,
 }))
 
@@ -58,14 +60,15 @@ describe('registerWindowIpc', () => {
     expect(webContents.focus).not.toHaveBeenCalled()
   })
 
-  it('routes a trusted close request through BrowserWindow.close', () => {
+  it('preserves explicit shutdown for trusted programmatic close requests', () => {
     const webContents = createWebContents()
     const mainWindow = createMainWindow(webContents)
     registerWindowIpc(mainWindow as never, createGuard(webContents) as never)
 
     const handler = mockIpcMain.handlers.get('window:requestClose')
     expect(handler?.({ sender: webContents })).toEqual({ success: true })
-    expect(mainWindow.close).toHaveBeenCalledOnce()
+    if (process.platform === 'darwin') expect(app.quit).toHaveBeenCalledOnce()
+    else expect(mainWindow.close).toHaveBeenCalledOnce()
   })
 
   it('intercepts Cmd+W while recording and forwards the captured chord', () => {

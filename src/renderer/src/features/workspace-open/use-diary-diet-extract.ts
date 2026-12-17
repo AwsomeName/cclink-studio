@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { DIET_EXTRACT_BATCH, type DietExtractRow } from '@shared/diet/diary-diet-extract'
-import { shiftDate, type DiaryLedgerRow } from './diary-ledger'
+import { shiftDate, type DiaryLedgerRow } from '../space-views/diary-ledger'
 
 /** Same span as the 饮食 page's charts, plus the next morning's diary that describes the last day. */
 const DAYS = 30

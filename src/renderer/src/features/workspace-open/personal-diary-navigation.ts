@@ -1,5 +1,14 @@
+import { spaceSchema, type SpaceLayout } from '@shared/personal-space'
+import { space } from '../../../../../resources/personal-app/template/App'
 import { create } from 'zustand'
 
+export const defaultSpace = spaceSchema.parse(space)
+export const standaloneSpace: SpaceLayout = {
+  version: 1,
+  home: '应用',
+  calendar: false,
+  pages: [{ id: '应用' }, { id: '文件' }, { id: 'Git', label: '同步' }],
+}
 export const diaryPages = [
   '今天',
   '主页',
@@ -14,9 +23,10 @@ export const diaryPages = [
   '心理',
   '导入历史',
   'Git',
+  '个性化',
 ] as const
 
-export type DiaryPage = (typeof diaryPages)[number]
+export type DiaryPage = (typeof diaryPages)[number] | '应用' | `custom:${string}`
 
 /**
  * UI navigation only (in-memory); source, files and task facts remain owned by their existing
@@ -24,6 +34,7 @@ export type DiaryPage = (typeof diaryPages)[number]
  * `'主页'` per workspace root so switching projects never carries an open plan across workspaces.
  */
 export const useDiaryNavigation = create<{
+  personal?: { path: string; layout: SpaceLayout; calendar?: Record<string, boolean> }
   page: DiaryPage
   setPage: (page: DiaryPage) => void
   openPlanByWorkspace: Record<string, string | null>

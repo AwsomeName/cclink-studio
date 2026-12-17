@@ -1,0 +1,1356 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>项目首页 · Studio 交互原型</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    :root {
+      color-scheme: dark;
+      --bg: #181a1e;
+      --surface: #202329;
+      --line: #343840;
+      --fg: #f1f3f6;
+      --soft: #ccd1da;
+      --muted: #9da6b5;
+      --hover: #272c34;
+      --brand: #78c4ff;
+      --amber: #ffbc6c;
+      --mint: #6dd7b1;
+    }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font:
+        14px/1.58 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        'Microsoft YaHei',
+        sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    button,
+    input,
+    textarea,
+    select {
+      font: inherit;
+      color: inherit;
+    }
+    button,
+    select {
+      cursor: pointer;
+    }
+    button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      background: none;
+      padding: 5px 8px;
+      border: 0;
+      border-radius: 6px;
+      color: var(--soft);
+      text-align: left;
+    }
+    button:hover,
+    button:focus-visible {
+      background: var(--hover);
+      color: var(--fg);
+    }
+    :focus-visible {
+      outline: 2px solid var(--brand);
+      outline-offset: 2px;
+    }
+    svg {
+      display: block;
+      flex: none;
+    }
+    .icon {
+      width: 16px;
+      height: 16px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.65;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .push {
+      margin-left: auto;
+    }
+    header {
+      background: #111317;
+      border-bottom: 1px solid #2c3038;
+    }
+    header > div {
+      margin: auto;
+      max-width: 1230px;
+      padding: 0 20px;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      height: 46px;
+      overflow: auto;
+      scrollbar-width: none;
+      white-space: nowrap;
+      font-size: 13px;
+    }
+    header button {
+      height: 33px;
+      padding: 0 13px;
+      flex: none;
+      color: var(--muted);
+    }
+    header button[aria-pressed='true'] {
+      background: #292f38;
+      color: var(--fg);
+    }
+    header button[aria-pressed='true'] svg {
+      color: var(--brand);
+    }
+    .demo {
+      font-size: 11.5px;
+      color: var(--muted);
+      letter-spacing: 1px;
+      padding: 0 13px 0 0;
+      border-right: 1px solid var(--line);
+      margin-right: 7px;
+    }
+    main {
+      max-width: 1160px;
+      margin: auto;
+      padding: 0 clamp(20px, 4.6vw, 58px) 25px;
+      --brand: #7bc8ff;
+    }
+    main.studio {
+      --brand: #b7adff;
+    }
+    main.remote {
+      --brand: #78dfc9;
+    }
+    .hero {
+      position: relative;
+      isolation: isolate;
+      padding: 33px 0 27px;
+      border-bottom: 1px solid var(--line);
+    }
+    .visual {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      right: 0;
+      width: 40%;
+      z-index: -1;
+      color: var(--brand);
+      background: radial-gradient(
+        ellipse at 55% 50%,
+        color-mix(in srgb, var(--brand) 11%, transparent),
+        transparent 69%
+      );
+    }
+    .visual:before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background:
+        linear-gradient(0deg, currentColor 1px, transparent 1px),
+        linear-gradient(90deg, currentColor 1px, transparent 1px);
+      background-size: 20px 20px;
+      opacity: 0.11;
+      mask-image: radial-gradient(ellipse, black, transparent 74%);
+    }
+    .visual svg {
+      height: 100%;
+      width: 100%;
+      max-height: 218px;
+      position: absolute;
+      inset: 0;
+      margin: auto;
+    }
+    .identity {
+      max-width: 60%;
+    }
+    h1,
+    h2,
+    h3,
+    p {
+      margin: 0;
+      overflow-wrap: anywhere;
+    }
+    h1 {
+      font-size: clamp(24px, 3vw, 31px);
+      letter-spacing: -0.65px;
+      font-weight: 650;
+      line-height: 1.26;
+    }
+    h2 {
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: 0.1px;
+    }
+    h3 {
+      font-size: 15px;
+    }
+    .kind {
+      color: var(--brand);
+      font-size: 11.5px;
+      border: 1px solid color-mix(in srgb, currentColor 26%, transparent);
+      border-radius: 4px;
+      padding: 1px 6px;
+      margin-left: 5px;
+    }
+    .path {
+      font:
+        12px/1.5 ui-monospace,
+        Menlo,
+        monospace;
+      color: var(--muted);
+      overflow-wrap: anywhere;
+      margin-top: 8px;
+    }
+    .desc {
+      font-size: 15px;
+      line-height: 1.72;
+      margin: 14px 0 0;
+      white-space: pre-line;
+      color: var(--soft);
+    }
+    small,
+    .small {
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .quick {
+      margin: 18px 0 0 -7px;
+      font-size: 13px;
+      gap: 3px;
+    }
+    .quick button {
+      padding: 4px 7px;
+    }
+    .quick svg {
+      color: var(--muted);
+      width: 15px;
+    }
+    .sep {
+      height: 12px;
+      width: 1px;
+      background: var(--line);
+      margin: 0 5px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: minmax(0, 2.12fr) minmax(238px, 1fr);
+      gap: clamp(24px, 4.4vw, 56px);
+      padding-top: 25px;
+    }
+    .grid > * {
+      min-width: 0;
+    }
+    aside {
+      border-left: 1px solid var(--line);
+      padding-left: clamp(20px, 3vw, 36px);
+    }
+    .filters {
+      display: flex;
+      align-items: center;
+      gap: clamp(14px, 2vw, 26px);
+      border-bottom: 1px solid var(--line);
+      white-space: nowrap;
+      overflow: auto;
+      scrollbar-width: none;
+      font-size: 13px;
+    }
+    .filters button {
+      position: relative;
+      color: var(--muted);
+      border-radius: 0;
+      padding: 4px 0 12px;
+      flex: none;
+    }
+    .filters button[aria-pressed='true'] {
+      font-weight: 600;
+      color: var(--fg);
+    }
+    .filters button[aria-pressed='true']:after {
+      content: '';
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      height: 2px;
+      background: var(--brand);
+    }
+    .filters button:hover {
+      background: none;
+      color: var(--fg);
+    }
+    .filters span {
+      font-size: 11.5px;
+      font-variant-numeric: tabular-nums;
+      color: var(--muted);
+    }
+    .filters .all {
+      font-size: 16px;
+      line-height: 20px;
+    }
+    .work {
+      position: relative;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      column-gap: 12px;
+      align-items: center;
+      padding: 16px 0;
+      border-bottom: 1px solid var(--line);
+    }
+    .work .meta,
+    .meta {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      color: var(--muted);
+      font-size: 12px;
+      gap: 8px;
+    }
+    .status {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--state);
+      font-weight: 500;
+    }
+    .status:before {
+      content: '';
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    .work .title {
+      font-size: 16px;
+      font-weight: 550;
+      justify-content: flex-start;
+      color: var(--fg);
+      padding: 0;
+      margin: 6px 0 3px;
+      overflow-wrap: anywhere;
+    }
+    .work .title:hover {
+      color: var(--brand);
+      background: none;
+    }
+    .work p {
+      font-size: 13.5px;
+      color: var(--soft);
+    }
+    .cta {
+      border: 1px solid #40454e;
+      padding: 6px 11px;
+      font-size: 13px;
+      white-space: nowrap;
+    }
+    .primary {
+      background: var(--brand);
+      color: #111c29;
+      border-color: transparent;
+      font-weight: 550;
+    }
+    .primary:hover {
+      background: color-mix(in srgb, var(--brand) 82%, white);
+      color: #13171d;
+    }
+    .cta svg,
+    .link svg {
+      width: 14px;
+    }
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-height: 28px;
+      margin-bottom: 13px;
+    }
+    .link,
+    .quiet {
+      color: var(--muted);
+      font-size: 12.5px;
+      padding: 4px 6px;
+    }
+    .link {
+      color: var(--brand);
+    }
+    .doc {
+      display: flex;
+      width: calc(100% + 14px);
+      margin-left: -7px;
+      padding: 10px 7px;
+      gap: 11px;
+      justify-content: flex-start;
+    }
+    .doc > .icon {
+      width: 18px;
+      height: 18px;
+      color: var(--brand);
+    }
+    .doc span {
+      min-width: 0;
+      flex: 1;
+    }
+    .doc b,
+    .doc small {
+      display: block;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-weight: 400;
+    }
+    .doc small {
+      margin-top: 1px;
+      font:
+        11.7px/1.55 ui-monospace,
+        Menlo,
+        monospace;
+    }
+    .doc > .icon:last-child {
+      width: 14px;
+      color: var(--muted);
+    }
+    .memo {
+      margin-top: 20px;
+      border-top: 1px solid var(--line);
+      padding-top: 19px;
+    }
+    .memo p,
+    .memory p {
+      color: var(--soft);
+      white-space: pre-wrap;
+      font-size: 14px;
+      line-height: 1.8;
+    }
+    .memory {
+      padding: 20px 0 0;
+    }
+    .memory .section-head {
+      margin-bottom: 8px;
+    }
+    .memory h2 {
+      font-size: 15px;
+    }
+    .memory h2 svg {
+      color: var(--brand);
+    }
+    .foot {
+      margin-top: 10px;
+      gap: 4px;
+    }
+    .note {
+      margin: 14px 0;
+      line-height: 1.8;
+      color: var(--soft);
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .warn {
+      color: var(--amber);
+      font-size: 13px;
+      padding-top: 14px;
+    }
+    .empty {
+      padding: 38px 0;
+      max-width: 540px;
+    }
+    .empty p {
+      margin: 10px 0 17px;
+      color: var(--muted);
+    }
+    dialog {
+      color: var(--fg);
+      background: var(--surface);
+      border: 1px solid #414650;
+      border-radius: 14px;
+      padding: 24px;
+      width: min(540px, 94vw);
+      max-height: 90dvh;
+      box-shadow: 0 22px 80px #0006;
+    }
+    dialog::backdrop {
+      background: #06090e9c;
+      backdrop-filter: blur(2px);
+    }
+    dialog h2 {
+      font-size: 19px;
+    }
+    dialog footer {
+      display: flex;
+      justify-content: flex-end;
+      gap: 10px;
+      margin-top: 22px;
+    }
+    .paper {
+      background: var(--bg);
+      border-radius: 8px;
+      padding: 15px;
+      margin: 14px 0;
+      color: var(--soft);
+      white-space: pre-line;
+      overflow-wrap: anywhere;
+    }
+    .paper svg {
+      max-width: 100%;
+      margin: auto;
+    }
+    label {
+      display: block;
+      margin: 14px 0 6px;
+      color: var(--soft);
+    }
+    textarea,
+    select {
+      display: block;
+      width: 100%;
+      background: var(--bg);
+      border: 1px solid #484e58;
+      padding: 9px;
+      border-radius: 6px;
+      resize: vertical;
+    }
+    input {
+      accent-color: var(--brand);
+    }
+    #message {
+      position: fixed;
+      bottom: 15px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 9px 18px;
+      border: 1px solid #404651;
+      background: var(--hover);
+      border-radius: 8px;
+    }
+    #message:empty {
+      display: none;
+    }
+    @media (max-width: 850px) {
+      .grid {
+        gap: 24px;
+        grid-template-columns: minmax(0, 1fr) 218px;
+      }
+      .identity {
+        max-width: 63%;
+      }
+      .visual {
+        width: 36%;
+      }
+      .work {
+        column-gap: 6px;
+      }
+      .quick {
+        gap: 0;
+      }
+      .quick button {
+        padding: 5px 6px;
+      }
+      .hero {
+        padding: 26px 0 20px;
+      }
+      .cta {
+        padding: 6px 9px;
+      }
+      aside {
+        padding-left: 20px;
+      }
+    }
+    @media (max-width: 740px) {
+      .grid {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      aside {
+        border: 0;
+        border-top: 1px solid var(--line);
+        padding: 18px 0 0;
+      }
+      .files {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 0 20px;
+      }
+      .visual {
+        height: 140px;
+      }
+      .quick {
+        width: 156%;
+      }
+      .demo {
+        display: none;
+      }
+      header > div {
+        padding: 0 10px;
+      }
+      .desc {
+        font-size: 14px;
+      }
+      .work {
+        padding: 14px 0;
+      }
+      .grid {
+        padding-top: 18px;
+      }
+    }
+    @media (max-width: 540px) {
+      .identity {
+        max-width: none;
+      }
+      .visual {
+        height: 88px;
+        width: 31%;
+        top: 4px;
+      }
+      .identity > .row:first-child {
+        max-width: 70%;
+      }
+      .kind {
+        display: none;
+      }
+      .hero {
+        padding: 20px 0 14px;
+      }
+      .path {
+        font-size: 11px;
+        max-width: 69%;
+      }
+      .desc {
+        margin-top: 19px;
+      }
+      .quick {
+        width: auto;
+        margin-top: 10px;
+      }
+      .filters {
+        gap: 14px;
+        font-size: 12px;
+      }
+      .filters .all {
+        font-size: 14px;
+      }
+      .work {
+        display: block;
+      }
+      .work .cta {
+        margin-top: 9px;
+      }
+      .work .title {
+        font-size: 15px;
+      }
+      .files {
+        display: block;
+      }
+      .section-head {
+        flex-wrap: wrap;
+      }
+      .foot {
+        gap: 1px;
+      }
+      main {
+        padding: 0 16px 20px;
+      }
+      dialog {
+        padding: 18px;
+      }
+    }
+  </style>
+  <header><div id="switcher" aria-label="原型示例"></div></header>
+  <main id="home"></main>
+  <dialog id="panel" aria-labelledby="caption"></dialog>
+  <div id="message" role="status"></div>
+  <script>
+    const paths = {
+      glasses:
+        'M2 13 4 6q1-2 3-1m15 8-2-7q-1-2-3-1M10 14q2-2 4 0M2 12h8v3a4 4 0 0 1-8 0zm12 0h8v3a4 4 0 0 1-8 0z',
+      code: 'M8 6l-6 6 6 6m8-12 6 6-6 6M14 3l-4 18',
+      cloud: 'M7 19a5 5 0 1 1 0-10 6 6 0 0 1 12 1 4.5 4.5 0 0 1-1 9Z',
+      folder: 'M2 6q0-2 2-2h6l3 3h7q2 0 2 2v9q0 2-2 2H4q-2 0-2-2zM2 10h20',
+      file: 'M5 2h9l5 5v15H5zM14 2v6h5M9 12h6m-6 4h6',
+      board: 'M4 4h16v16H4zM8 8h8v8H8zM9 1v3m6-3v3m0 16v3m-6-3v3M1 9h3m-3 6h3m16 0h3m-3-6h3',
+      chat: 'M3 4h18v13H9l-6 4zM8 10h8m-4-4v8',
+      log: 'M2 12a10 10 0 1 0 3-7L2 8m0-6v6h6m4-1v6l4 2',
+      edit: 'M4 16 17 3q1-1 3 1t1 3L8 20l-5 1zM14 6l4 4',
+      arrow: 'M5 12h14m-6-6 6 6-6 6',
+      up: 'M6 18 18 6M7 6h11v11',
+      x: 'M6 6l12 12M6 18 18 6',
+      terminal: 'M3 6l6 6-6 6m9 0h9',
+      pin: 'M8 3h8l-1 7 4 4v1H5v-1l4-4zM12 15v7',
+      ai: 'M10 3q0 9 8 10-8 1-8 9-1-8-9-9 9-1 9-10zm9-2v7m-3.5-3.5h7',
+      copy: 'M8 8h12v13H8zM4 16H3V3h12v1',
+      settings: 'M3 6h9m5 0h4M3 12h3m5 0h10M3 18h10m5 0h3M12 4v4h5V4zM6 10v4h5v-4zM13 16v4h5v-4z',
+    }
+    const icon = (n) =>
+      '<svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><path d="' + paths[n] + '"/></svg>'
+    const esc = (s) =>
+      String(s)
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+    const btn = (act, txt, cls = '', attr = '') =>
+      '<button type="button" data-action="' +
+      act +
+      '" class="' +
+      cls +
+      '" ' +
+      attr +
+      '>' +
+      txt +
+      '</button>'
+    const tag = (n) => ['等我处理', '进行中', '最近交付'][n]
+    const status = (n) =>
+      '<span class="status" style="--state:' +
+      ['var(--amber)', 'var(--brand)', 'var(--mint)'][n] +
+      '">' +
+      tag(n) +
+      '</span>'
+
+    function art(key) {
+      const drawing = {
+        glasses: `<g transform="translate(3 3) rotate(-6 200 100)" stroke-linejoin="round">
+<g fill="none" opacity=".52" stroke-width=".7" stroke-dasharray="4 4"><path d="M18 43h362M18 158h362M58 21v156M256 21v156M351 21v156M12 82l369 76M9 93l362 77"/></g>
+<path d="M59 70 181 36q10-3 22 1l65 25q9 4 9 14l-6 1-6-5-65-22q-10-3-17 0L60 90Z" fill="#1e3444"/>
+<path d="m64 78 120-36q10-3 19 0l63 24m-121-12 7 6-1 4" fill="none" opacity=".65"/>
+<path d="m251 106 94-53q10-5 17 0l22 25q7 10 0 13l-8-2-21-20-4-1-99 66Z" fill="#213646"/>
+<path d="m259 115 88-55q9-5 14 0l22 25m-77-9 6 2v16m5-24 6 2v14m-51 24 25-15" fill="none"/>
+<path d="M53 68q10-4 23-2l56 11q9 2 15 10l15 3q8-3 18-2l70 15 8 5-1 22-6 4q-8 35-32 34l-26-4q-25-5-31-33l-5-19q-4-9-13-4l-4 10q-8 25-32 19l-26-6q-19-6-22-29l-7-8Z" fill="#1a2b3a" stroke-width="1.7"/>
+<path d="M60 75q40 4 78 15 7 2 11 10l10 2q7-6 18-5l72 16 1 21M148 98l-8 14m25-13-5 12" fill="none"/>
+<path d="M70 87q0-6 9-5l48 10q11 2 8 14-4 27-24 24l-23-5q-19-3-18-38Zm101 26q0-10 14-7l49 11q11 2 9 13-4 33-26 31l-24-5q-20-4-22-43Z" fill="url(#lens)" stroke-width="1.35"/>
+<path d="m73 88 55 11m47 14 63 13m-148-6 9-31m-4 33 9-31m94 61 12-38m-6 39 11-38" stroke-width=".75" opacity=".5" fill="none"/>
+<circle cx="61" cy="84" r="3" fill="none"/><circle cx="250" cy="121" r="3" fill="currentColor"/>
+<g stroke-width=".85" fill="none"><path d="M305 92v54h62m-294-40-35 24H9m182-85V23H99"/><circle cx="305" cy="92" r="3"/><circle cx="73" cy="106" r="3"/><circle cx="191" cy="45" r="3"/></g></g>`,
+        studio: `<g transform="translate(78 10) skewY(-6)" fill="#25243c" stroke-linejoin="round">
+<rect x="53" y="56" width="210" height="122" rx="7" opacity=".4"/><rect x="35" y="49" width="210" height="122" rx="7" opacity=".75"/>
+<rect x="17" y="42" width="210" height="122" rx="7"/><path d="M17 60h210M72 60v104M168 60v104M17 126h55"/>
+<path stroke-width="3" stroke-linecap="round" d="M27 51h1m6 0h1m6 0h1M30 73h24m-24 9h30m-30 9h15m-15 48h29m-29 10h20M84 75h41m-32 9h46m-46 9h23m-23 9h56m-55 9h36m-46 9h16" opacity=".7"/>
+<rect x="145" y="97" width="108" height="60" rx="6" fill="#302d50"/><path d="m160 113 12 11-12 11m19 0h22" fill="none" stroke-width="2"/></g>`,
+        remote:
+          '<path d="M130 135a36 36 0 1 1 6-71 56 56 0 0 1 109 13 30 30 0 1 1 0 58Z" fill="url(#lens)" stroke-width="2"/><path d="M185 135v27h-79m101-27v27h80M184 84l-14 14 14 14m24 0 14-14-14-14" fill="none"/>',
+      }
+      return drawing[key]
+        ? '<div class="visual" aria-hidden="true"><svg viewBox="0 0 400 200" stroke="currentColor" fill="none"><defs><linearGradient id="lens" x2=".85" y2="1"><stop stop-color="currentColor" stop-opacity=".4"/><stop offset="1" stop-color="currentColor" stop-opacity=".025"/></linearGradient></defs>' +
+            drawing[key] +
+            '</svg></div>'
+        : ''
+    }
+    const projects = [
+      {
+        key: 'glasses',
+        ico: 'glasses',
+        name: 'AI 眼镜',
+        kind: '电子开发',
+        path: '~/Hardware/air-glasses',
+        intro:
+          '第二代样机，左镜腿装电池，右镜腿装主板。B 版打样前，还要核对排线方向和折叠间隙。',
+        memo: '打样只用 Rev B 目录。左右镜腿的排线方向相反，发给板厂前要对照实物。',
+        fixed: true,
+        work: [
+          [
+            0,
+            '确认右镜腿 J3 的排线方向',
+            '原理图标了下接，采购表写的是上接。',
+            '生产检查',
+            '今天 09:42',
+            '查看差异',
+            'Rev B · J3 核对记录',
+            '右镜腿原理图第 2 页标注下接。采购清单第 18 行为上接。还缺实物照片，不能确定应改哪一份。',
+            '等你对照样件照片，在原检查中标注正确方向。',
+            '硬件检查 · 我',
+          ],
+          [
+            1,
+            '测量折叠时的排线间隙',
+            '已记录展开和半折状态，正在检查完全折叠。',
+            '结构试装',
+            '今天 09:18',
+            '回到试装',
+            'hinge-b.step · 试装记录',
+            '展开 1.2 mm，半折 0.8 mm。完全折叠的最小间隙尚未记录。',
+            '查看折叠位置，测量排线与壳体的最小距离。',
+            '结构试装 · 我',
+          ],
+          [
+            2,
+            '左镜腿电源板检查报告',
+            '已输出 6 处测试点的位置和对应网络。',
+            '硬件检查',
+            '昨天 18:36',
+            '打开报告',
+            '左镜腿电源板检查.md',
+            'Rev B · 电源板\nTP1  VBAT　TP2  3V3　TP3  GND\nTP4  SDA　 TP5  SCL　 TP6  EN\n\n报告仅覆盖测试点位置，尚未实测电压。',
+            '对照板图核对测试点，再安排上电。',
+            '硬件检查 · 我',
+          ],
+          [
+            1,
+            '整理两款连接器的规格',
+            '已找到 FPC 间距，正在核对装配高度。',
+            '调研交办',
+            '昨天 16:20',
+            '查看交办',
+            '连接器选型 · 调研记录',
+            '两份数据手册均标注间距 0.5 mm，装配高度需要核对机械图。',
+            '等待调研结果，在交办里查看手册对应页。',
+            '调研 Bot',
+          ],
+        ],
+        docs: [
+          [
+            'board',
+            '右镜腿原理图',
+            'temple-r.kicad_sch',
+            'Rev B · 第 2 页\nJ3　FPC 连接器 / 12 位 / 下接\n第 1 脚连接 3V3，第 12 脚接地。',
+          ],
+          [
+            'file',
+            '采购清单',
+            'BOM-rev-b.csv',
+            '第 18 行　J3 / 12 位 / 0.5 mm / 上接\n第 19 行　C14 / 100 nF / 0402',
+          ],
+          ['folder', '打样资料', 'release/rev-b/', 'BOM-rev-b.csv\n装配说明.md\n位置坐标.csv'],
+          [
+            'file',
+            '结构试装记录',
+            'hinge-b.step',
+            '右镜腿 · B 版装配\n展开和半折状态已测量，仍缺完全折叠数据。',
+          ],
+        ],
+        ai: true,
+        time: '12 月 16 日 18:40',
+        summary:
+          '左右镜腿已换成 B 版板框。左侧电源板的测试点已标出，右侧还要核对排线和外壳的间隙。',
+        source:
+          '12 月 16 日 · 研发日志\n「两边板框均已换成 B 版，左板测试点标完。右边排线折起来会不会碰壳还得量。」',
+        journal:
+          '12 月 16 日　换用 B 版板框，标注左板测试点。\n12 月 15 日　确定电池位于左镜腿，主板位于右镜腿。',
+      },
+      {
+        key: 'studio',
+        ico: 'code',
+        name: 'CCLink Studio',
+        kind: '本地项目',
+        path: '~/Desktop/cclink-dev/cclink-studio',
+        intro:
+          '本地优先的桌面工作台，把项目文件、Agent 和专业工具放在一起。当前重点是让人隔天回来，还能接着昨天的工作。',
+        memo: '验收时用同一个项目和同一份文件，从首页回到原工作，核对版本和证据。',
+        fixed: true,
+        work: [
+          [
+            0,
+            '核对重启后恢复的工作',
+            '需确认报告中的文件版本与重启前一致。',
+            '工作验收',
+            '今天 10:06',
+            '查看记录',
+            '核心产品与架构评估 · 接续能力',
+            '已有证据覆盖了板上定位与按范围提交，另有写作任务重启恢复记录。同一件板子检查跨重启、交给 Bot 负责、从首页回到证据尚未整体走通。',
+            '重启后打开同一份检查报告，核实项目、文件与版本。',
+            '工作验收 · 我',
+          ],
+          [
+            1,
+            '整理工作台的入口说明',
+            '已核对首页和进度页，正在梳理交办入口。',
+            '文档写作',
+            '今天 09:50',
+            '回到文稿',
+            '入口说明.work.md',
+            '首页负责接续，进度页展示每日记录。交办由项目内的 Bot 持续负责。',
+            '补上交办的使用示例。',
+            '写作 · 我',
+          ],
+          [
+            2,
+            '核心产品与架构评估',
+            '报告记录了各项能力的验证范围和缺口。',
+            '调研',
+            '12 月 16 日',
+            '打开报告',
+            'core-product-architecture-2026-12-16.md',
+            '首页记忆适合解释项目背景。关闭 AI 自动维护后也应能找回未完事项。',
+            '用真实工作检查从首页回到证据的路径。',
+            '调研 · 我',
+          ],
+        ],
+        docs: [
+          [
+            'file',
+            '项目备忘录',
+            'docs/project-memo.md',
+            '打开项目、开始工作、验收成果。\n工作能跨会话延续，目标、步骤、证据、决定与成果随工作保留。',
+          ],
+          [
+            'file',
+            '架构约束',
+            'docs/architecture.md',
+            'Studio 是本地优先的 Electron 桌面工作台，必须可以单仓库、免 CCLink 账号启动并完整使用本地能力。',
+          ],
+          [
+            'folder',
+            '功能文档',
+            'docs/features/',
+            'workspace-memory.md\nproject-journal.md\nwork-modes.md',
+          ],
+          ['terminal', '启动开发环境', 'pnpm dev', ''],
+        ],
+        ai: false,
+        journal:
+          '本地 Git 历史 · 节选\n12 月 17 日　82179ad8　chore: prepare v0.3.5\n12 月 16 日　aa740f1e　统一 STEP 产品设计入口，接入镜腿喇叭试装、开合与软线试验评估。\n\n版本提交仅表示源码变更。',
+      },
+      {
+        key: 'remote',
+        ico: 'cloud',
+        name: '远程网关',
+        kind: '远程只读',
+        path: 'CodexHost · Mac mini / gateway',
+        intro: '管理眼镜与手机之间的消息转发。设备协议和调试样例都在这个仓库。',
+        docs: [
+          ['file', '设备协议', 'protocol.md', '配对完成后，网关通过心跳检测设备连接。'],
+          ['folder', '调试样例', 'examples/', 'heartbeat.json\npairing.json'],
+        ],
+      },
+      {
+        key: 'empty',
+        ico: 'folder',
+        name: '新项目',
+        kind: '本地项目',
+        path: '~/Projects/sensor-lab',
+        intro: '',
+        memo: '',
+        docs: [],
+        work: [],
+        ai: false,
+        journal: '尚未启用项目日志。',
+      },
+    ]
+    const $ = (id) => document.getElementById(id),
+      home = $('home'),
+      panel = $('panel')
+    const j3Evidence = projects[0].docs.slice(0, 2)
+    let p = projects[0],
+      timer
+    function notify(s) {
+      $('message').textContent = s
+      clearTimeout(timer)
+      timer = setTimeout(() => ($('message').textContent = ''), 2600)
+    }
+    function render() {
+      $('switcher').innerHTML =
+        '<span class="demo">原型示例</span>' +
+        projects
+          .map((v, i) =>
+            btn('pick:' + i, icon(v.ico) + v.name, '', 'aria-pressed="' + (v === p) + '"'),
+          )
+          .join('') +
+        btn('demo', icon('settings') + '场景', 'push')
+      home.className = p.key
+      const remote = p.key === 'remote',
+        hardware = p.key === 'glasses'
+      const actions = [
+        ['files', 'folder', '文件'],
+        ['chat', 'chat', '新建会话'],
+        ...(hardware ? [['production', 'board', '生产检查']] : []),
+        ...(!remote
+          ? [
+              ['terminal', 'terminal', '终端'],
+              ['journal', 'log', '进度'],
+            ]
+          : []),
+      ]
+      home.innerHTML = `<div class="hero">${art(p.key)}
+ <div class="identity">
+ <div class="row"><h1>${p.name}</h1><span class="kind">${p.kind}</span>${remote ? '' : btn('edit', icon('edit'), 'quiet', 'aria-label="编辑首页" title="编辑首页"')}</div>
+ <div class="path">${p.path}</div>
+ ${p.intro ? '<p class="desc">' + esc(p.intro) + '</p>' : '<p class="desc">' + btn('edit', icon('edit') + '写项目说明', 'cta') + '</p>'}
+ <div class="row quick">${actions.map(([a, i, t]) => btn(a, icon(i) + t)).join('')}</div></div></div>
+ ${remote ? remoteView() : localView()}`
+    }
+    function docs() {
+      return (
+        '<div class="files">' +
+        p.docs
+          .map(([i, t, path], n) =>
+            btn(
+              'doc:' + n,
+              icon(i) +
+                '<span><b>' +
+                esc(t) +
+                '</b><small>' +
+                esc(path) +
+                '</small></span>' +
+                icon(i === 'terminal' ? 'copy' : 'up'),
+              'doc',
+              'title="' + esc(path) + '"',
+            ),
+          )
+          .join('') +
+        '</div>'
+      )
+    }
+    function remoteView() {
+      return p.partial
+        ? '<div class="empty"><h2>远端连接已断开</h2><p>上次读取的说明仅供参考。重新连接后可打开远端资料。</p>' +
+            btn('retry', '重新连接', 'cta') +
+            '</div>'
+        : '<div class="empty"><h2>远程资料</h2><p>来自 Mac mini，当前项目说明只读。</p>' +
+            docs() +
+            '</div>'
+    }
+    function localView() {
+      const filter = p.filter ?? -1,
+        work = p.work.filter((w) => !p.partial || (w[3] !== '调研交办' && w[0] !== 2))
+      const list =
+        filter === -1
+          ? [0, 1, 2].map((n) => work.find((w) => w[0] === n)).filter(Boolean)
+          : work.filter((w) => w[0] === filter)
+      const tabs =
+        '<div class="filters" aria-label="筛选工作">' +
+        [-1, 0, 1, 2]
+          .map((n) =>
+            btn(
+              'filter:' + n,
+              n === -1
+                ? '项目工作'
+                : tag(n) +
+                    ' <span>' +
+                    (p.partial ? '…' : work.filter((w) => w[0] === n).length) +
+                    '</span>',
+              n === -1 ? 'all' : '',
+              'aria-pressed="' + (filter === n) + '"',
+            ),
+          )
+          .join('') +
+        '</div>'
+      const warning = p.partial
+        ? '<div class="warn">部分记录读取失败，仅显示已读取的工作。 ' +
+          btn('retry', '重新读取', 'link') +
+          '</div>'
+        : ''
+      const rows = list
+        .map((w) => {
+          const [n, title, line, who, time, action] = w,
+            k = p.work.indexOf(w)
+          return `<article class="work"><div><div class="meta">${status(n)}<span>·</span>${who}<span>·</span>${w[9].split(' · ').at(-1)}<span>·</span>${time}</div>${btn('task:' + k, title, 'title')}<p>${line}</p></div>${btn((n === 1 ? 'task:' : 'proof:') + k, action + icon(n === 0 ? 'arrow' : 'up'), 'cta ' + (n === 0 ? 'primary' : ''))}</article>`
+        })
+        .join('')
+      const blank =
+        '<div class="empty"><h2>' +
+        (p.partial
+          ? '本组记录尚未读全'
+          : p.work.length
+            ? '这里暂时没有工作'
+            : '这个项目还没有工作记录') +
+        '</h2><p>' +
+        (p.work.length
+          ? '可以切回项目工作，查看其他记录。'
+          : '可以直接打开项目文件，或从一段新会话开始。') +
+        '</p>' +
+        (p.work.length
+          ? btn('filter:-1', '查看项目工作', 'cta')
+          : btn('files', icon('folder') + '浏览文件', 'cta') +
+            ' ' +
+            btn('chat', icon('chat') + '新建会话', 'cta primary')) +
+        '</div>'
+      const rail = `<aside><div class="section-head"><h2>常用资料</h2>${btn('resources', icon('edit'), 'quiet', 'aria-label="编辑常用资料"')}</div>
+ ${p.docs.length ? docs() : btn('resources', '＋ 添加资料', 'link')}
+ <div class="memo"><div class="section-head"><h2 class="row">项目备忘 ${p.fixed ? '<small class="row">' + icon('pin') + '已固定</small>' : ''}</h2>${btn('memo', icon('edit'), 'quiet', 'aria-label="编辑备忘"')}</div>
+ ${p.memo ? '<p>' + esc(p.memo) + '</p>' : btn('memo', '＋ 写备忘', 'link')}</div></aside>`
+      return (
+        '<div class="grid"><section>' +
+        tabs +
+        warning +
+        (rows || blank) +
+        memory() +
+        '</section>' +
+        rail +
+        '</div>'
+      )
+    }
+    function memory() {
+      return `<div class="memory"><div class="section-head"><h2 class="row">${icon('ai')}项目回顾</h2>${btn('ai', 'AI 自动维护 · ' + (p.ai ? '已开启' : '未开启'), 'quiet')}</div>
+${p.summary ? '<p>' + esc(p.summary) + '</p><div class="row foot"><small>AI 摘要 · ' + p.time + '</small>' + btn('source', '查看依据', 'link') + btn('journal', '查看进度 ' + icon('up'), 'quiet push') + '</div>' : '<small>暂无 AI 摘要。' + btn('journal', '查看项目记录 ' + icon('up'), 'link') + '</small>'}</div>`
+    }
+
+    function show(title, content, actions = '') {
+      panel.innerHTML =
+        '<div class="section-head"><h2 id="caption">' +
+        esc(title) +
+        '</h2>' +
+        btn('close', icon('x'), 'quiet', 'aria-label="关闭"') +
+        '</div>' +
+        content +
+        '<footer>' +
+        (actions || btn('close', '返回首页', 'cta')) +
+        '</footer>'
+      if (!panel.open) panel.showModal()
+      panel.scrollTop = 0
+    }
+    const paper = (t) => '<div class="paper">' + esc(t) + '</div>'
+    const note = (t) => '<p class="note">' + esc(t) + '</p>'
+    const go = (act, t) => btn(act, t + icon('arrow'), 'cta primary')
+    function diagram() {
+      return `<div class="paper"><svg viewBox="0 0 430 145" role="img" aria-label="原理图下接，采购表上接，橙色标记显示触点位置">
+<g font-size="14" text-anchor="middle" fill="#cfd9e6"><text x="102" y="24">原理图 · 第 2 页</text><text x="328" y="24">采购表 · 第 18 行</text>
+<path stroke="#424b56" stroke-dasharray="4 4" d="M215 2v140"/>
+${[0, 226].map((v, i) => '<g transform="translate(' + v + ' 0)"><path d="M32 49h101v10H54v30h79v10H32Z" fill="#465e72" stroke="#89bde5"/><rect x="62" y="68" width="118" height="12" fill="#8da1b0"/><rect x="62" y="' + (i ? 63 : 80) + '" width="59" height="5" fill="#ffbc6c"/><text x="102" y="130" fill="#ffbc6c">J3 · ' + (i ? '上接' : '下接') + '</text></g>').join('')}</g></svg></div>`
+    }
+    function edit(field) {
+      const resources = field === 'docs',
+        memo = field === 'memo',
+        t = resources ? '常用资料' : memo ? '项目备忘' : '项目说明'
+      const value = resources
+        ? p.docs.map((d) => d[1] + ' | ' + (d[0] === 'terminal' ? '$ ' : '') + d[2]).join('\n')
+        : p[field]
+      show(
+        '编辑' + t,
+        '<label for="draft">' +
+          (resources ? '每行一项，按「名称 | 路径、网址或 $ 命令」填写' : t) +
+          '</label><textarea id="draft" rows="6" maxlength="' +
+          (field === 'intro' ? 300 : 2400) +
+          '">' +
+          esc(value) +
+          '</textarea>' +
+          (memo
+            ? '<label><input type="checkbox" id="fixed" ' +
+              (p.fixed ? 'checked' : '') +
+              '> 固定备忘，防止 AI 覆盖</label>'
+            : '') +
+          '<small>仅在本次预览保留，刷新后还原。</small><p role="alert" class="warn" id="error"></p>',
+        btn('close', '取消') + btn('save:' + field, '保存', 'cta primary'),
+      )
+      $('draft').focus()
+      if (memo)
+        $('draft').oninput = () => {
+          $('fixed').checked = true
+        }
+    }
+    function save(field) {
+      const val = $('draft').value.trim()
+      if (field === 'docs') {
+        const lines = val
+          .split('\n')
+          .filter((l) => l.trim())
+          .map((l) => l.split('|').map((s) => s.trim()))
+        if (lines.some((line) => line.length !== 2 || !line[0] || !line[1])) {
+          $('error').textContent = '请为每行填写名称和内容，用 | 隔开。'
+          return
+        }
+        p.docs = lines.map(([t, r]) => {
+          const cmd = r.startsWith('$ '),
+            path = cmd ? r.slice(2) : r
+          const old = p.docs.find((d) => d[2] === path && cmd === (d[0] === 'terminal'))
+          return old
+            ? [old[0], t, path, old[3]]
+            : [
+                cmd ? 'terminal' : path.endsWith('/') ? 'folder' : 'file',
+                t,
+                path,
+                '原型未连接真实文件与网站，无法预览这个目标。',
+              ]
+        })
+      } else p[field] = val
+      if (field === 'memo') p.fixed = $('fixed').checked
+      panel.close()
+      render()
+      notify('已保存至本次预览')
+    }
+    function task(k, proof) {
+      const w = p.work[k]
+      const meta = '<div class="meta">' + status(w[0]) + ' · ' + w[9] + ' · ' + w[4] + '</div>'
+      const j3 = p.key === 'glasses' && k === 0
+      if (proof) {
+        show(
+          w[6],
+          meta +
+            (j3 ? diagram() : '') +
+            note(w[7]) +
+            (j3
+              ? btn('ref:0', icon('board') + '原理图', 'cta') +
+                ' ' +
+                btn('ref:1', icon('file') + '采购表', 'cta')
+              : ''),
+          btn('close', '返回首页') + go('task:' + k, '回到原工作'),
+        )
+      } else {
+        show(
+          w[1],
+          meta +
+            note(w[2]) +
+            '<h3>下一步</h3>' +
+            note(w[8]) +
+            btn('proof:' + k, icon('file') + w[6] + icon('up'), 'link') +
+            note('这里模拟原工作页。预览不会执行任务或更改验收状态。'),
+        )
+      }
+    }
+    async function act(a) {
+      const [what, key] = a.split(':'),
+        k = Number(key)
+      if (what === 'close') {
+        panel.close()
+        return
+      }
+      if (what === 'pick') {
+        p = projects[k]
+        $('message').textContent = ''
+        render()
+        document
+          .querySelector('[data-action="pick:' + k + '"]')
+          .scrollIntoView({ block: 'nearest', inline: 'nearest' })
+        return
+      }
+      if (what === 'filter') {
+        p.filter = k
+        render()
+        return
+      }
+      if (what === 'task' || what === 'proof') {
+        task(k, what === 'proof')
+        return
+      }
+      if (what === 'demo') {
+        show(
+          '演示场景',
+          note('当前为「' + p.name + '」。顶部可以换项目，所有工作、操作和时间均为示例。') +
+            note(
+              p.key === 'remote'
+                ? '模拟远程设备掉线和恢复。'
+                : '模拟部分工作记录读取失败，其他资料仍可查看。',
+            ),
+          btn('reset', '还原全部示例', 'cta') +
+            btn(
+              'fail',
+              p.partial ? '恢复正常' : p.key === 'remote' ? '模拟断线' : '模拟读取不全',
+              'cta primary',
+            ),
+        )
+        return
+      }
+      if (what === 'reset') {
+        location.reload()
+        return
+      }
+      if (what === 'retry' || what === 'fail') {
+        p.partial = what === 'fail' ? !p.partial : false
+        panel.close()
+        render()
+        return
+      }
+      if (what === 'save') {
+        save(key)
+        return
+      }
+      if (what === 'edit' || what === 'resources' || what === 'memo') {
+        edit({ edit: 'intro', resources: 'docs', memo: 'memo' }[what])
+        return
+      }
+      if (what === 'doc' || what === 'ref') {
+        const [type, t, path, content] = what === 'ref' ? j3Evidence[k] : p.docs[k]
+        if (type === 'terminal') {
+          try {
+            await navigator.clipboard.writeText(path)
+            notify('命令已复制，未执行')
+          } catch {
+            show('复制命令', paper(path) + note('请选中命令手动复制。'))
+          }
+        } else
+          show(
+            t,
+            '<div class="path">' + esc(path) + '</div>' + paper(content),
+            what === 'ref' ? go('proof:0', '返回差异') : btn('close', '返回首页', 'cta'),
+          )
+        return
+      }
+      if (what === 'ai') {
+        show(
+          'AI 自动维护',
+          note(
+            '仅作用于「' +
+              p.name +
+              '」。模型可读取目录名、核心文档和日志摘录、Git 提交标题、工作状态及 Agent 回复片段。材料可能含私有信息，生成会消耗额度并可能产生费用。',
+          ) +
+            note('项目记忆保存在本机。关闭后保留旧摘要，未完工作和常用资料照常显示。') +
+            '<small>原型只切换示例状态，不调用模型。</small>',
+          btn('close', '取消') +
+            btn('toggle', p.ai ? '关闭自动维护' : '启用自动维护', 'cta primary'),
+        )
+        return
+      }
+      if (what === 'toggle') {
+        p.ai = !p.ai
+        if (p.ai && p.key === 'studio') {
+          p.time = '12 月 17 日 10:00'
+          p.summary = '版本记录已更新至 v0.3.5，STEP 产品设计入口已统一。'
+          p.source = p.journal
+        }
+        panel.close()
+        render()
+        return
+      }
+      if (what === 'source') {
+        show(
+          '摘要依据',
+          note(p.summary) +
+            paper(p.source) +
+            '<small>上次生成于 ' +
+            p.time +
+            '，工作现状以原记录为准。</small>',
+        )
+        return
+      }
+      if (what === 'journal') {
+        show('项目进度 · ' + p.name, paper(p.journal))
+        return
+      }
+      if (what === 'production') {
+        task(0, false)
+        return
+      }
+      if (p.partial && p.key === 'remote') {
+        show('远端连接已断开', note('请先恢复与 Mac mini 的连接。'), go('retry', '重新连接'))
+        return
+      }
+      if (what === 'files') {
+        show(
+          '项目文件',
+          '<div class="path">' +
+            esc(p.path) +
+            '</div>' +
+            (p.docs.length ? docs() : note('示例目录为空。')),
+        )
+        return
+      }
+      if (what === 'chat') {
+        show(
+          '新建会话 · ' + p.name,
+          '<label for="prompt">发送到当前项目</label><textarea rows="4" id="prompt" placeholder="想在这个项目里做什么？"></textarea><small>这里只预览会话入口，内容不会发送。</small>',
+        )
+        return
+      }
+      if (what === 'terminal') {
+        show(
+          '终端 · ' + p.name,
+          paper(p.path + '  %  ▏') + '<small>这里只预览入口，不运行命令。</small>',
+        )
+      }
+    }
+    document.addEventListener('click', (event) => {
+      const target = event.target.closest('[data-action]')
+      if (target) void act(target.dataset.action)
+    })
+    render()
+  </script>
+</html>

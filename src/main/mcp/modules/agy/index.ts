@@ -159,6 +159,9 @@ export class AgyToolModule implements ToolModule {
 
     return this.service.delegate({
       parentConversationId,
+      ...(context?.trustedWorkspace?.kind === 'local' && context.trustedWorkspace.fullLocalAccess
+        ? { fullAccess: true }
+        : {}),
       projectRoot,
       task: params.task,
       ...(params.context !== undefined ? { context: params.context } : {}),

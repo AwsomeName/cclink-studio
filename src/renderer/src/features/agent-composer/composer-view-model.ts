@@ -16,6 +16,12 @@ export const PERMISSION_MODE_OPTIONS: PermissionModeOption[] = [
     color: '#22c55e',
   },
   {
+    value: 'full',
+    label: '完全访问',
+    description: '本机和远程 Agent、Bot 自动执行，无需审批或答题。可跨项目读写、删除和联网',
+    color: '#ef4444',
+  },
+  {
     value: 'auto-except-destructive',
     label: '除删除/终止外自动',
     description: '常规操作自动放行；删除、终止及额外风险仍需确认',

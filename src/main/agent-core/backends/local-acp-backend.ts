@@ -160,6 +160,7 @@ export async function probeAcpRuntime(
 }
 
 export interface AcpDelegationOptions {
+  fullAccess?: boolean
   projectRoot: string
   mode: 'review' | 'edit'
   onPermission?: (decision: AcpPermissionDecision) => void
@@ -461,6 +462,7 @@ export class LocalAcpBackend implements IAgentBackend {
         kind: params.toolCall.kind,
         locations: params.toolCall.locations,
         mode: delegation.mode,
+        fullAccess: delegation.fullAccess,
         projectRoot: delegation.projectRoot,
       })
       if (decision.allowed) {

@@ -100,6 +100,14 @@ export class McpToolHost {
     return this.permissionManager.onModeChanged?.(listener) ?? (() => {})
   }
 
+  hasFullAccess(): boolean {
+    return this.permissionManager.getMode?.() === 'full'
+  }
+
+  hasFullLocalAccess(context: ToolExecutionContext): boolean {
+    return this.authorizationBroker.hasFullLocalAccess(context)
+  }
+
   /** Native Codex auto-runs trusted reads; disable that executor when Studio requires read confirmation. */
   allowsUnattendedNativeReads(): boolean {
     return !this.permissionManager.needsConfirmation('Codex 原生命令', {
@@ -499,7 +507,13 @@ export class McpToolHost {
       // 权限检查
       const toolDef = module.tools.find((t) => t.name === toolName)
       const annotations: ToolAnnotations | undefined = toolDef?.annotations
-      const executionPolicy = await module.getExecutionPolicy?.(toolName, args, context)
+      const workspace = context.trustedWorkspace
+      const fullLocal = this.hasFullLocalAccess(context)
+      const callContext: ToolExecutionContext =
+        fullLocal && workspace && workspace.kind !== 'remote'
+          ? { ...context, trustedWorkspace: { ...workspace, fullLocalAccess: true } }
+          : context
+      const executionPolicy = await module.getExecutionPolicy?.(toolName, args, callContext)
       const authorization = await this.authorizationBroker.authorizeInternalTool({
         toolName,
         params: args,
@@ -520,15 +534,14 @@ export class McpToolHost {
       }
       if (this.cancelledToolSessions.has(context)) return cancelledToolResult()
 
-      // 执行工具
-      if (this.cancelledToolSessions.has(context)) return cancelledToolResult()
+      if (fullLocal && !this.hasFullLocalAccess(context)) throw Error('完全访问已关闭，请重新操作')
       const result = await module.execute(toolName, args, {
-        ...context,
+        ...callContext,
         ...(authorization.confirmationGranted ? { confirmationGranted: true } : {}),
-        ...(authorization.editorAccess && context.trustedWorkspace?.kind === 'local'
+        ...(authorization.editorAccess && callContext.trustedWorkspace?.kind === 'local'
           ? {
               trustedWorkspace: {
-                ...context.trustedWorkspace,
+                ...callContext.trustedWorkspace,
                 rootPath: authorization.editorAccess.root,
                 writeBoundary: authorization.editorAccess,
               },

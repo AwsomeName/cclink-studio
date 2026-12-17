@@ -9,6 +9,7 @@ import type {
   ComputeSlotQuotaWindow,
   ComputeSlotRuntime,
 } from '@shared/compute-slots'
+import { CodexHostHostsPanel } from '../../components/settings/compute-slots/CodexHostHostsPanel'
 import { ComputeSlotsSettings } from '../../components/settings/compute-slots/ComputeSlotsSettings'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { QuotaStatusItem } from './QuotaStatusItem'
@@ -240,6 +241,8 @@ describe('QuotaStatusItem & QuotaPopover interactions', () => {
       warning?.click()
     })
     expect(switcher?.textContent?.replace(/\s+/g, ' ').trim()).toBe('● prod-gpu ▾')
+    expect(document.body.textContent).not.toMatch(/去更新连接|管理远程主机|添加远程主机/)
+    expect(useRuntimeQuotaStore.getState().discoverLocal).not.toHaveBeenCalled()
     const localWarning = document.body.querySelector<HTMLButtonElement>('.rq-warning')
     expect(localWarning?.textContent?.replace(/\s+/g, ' ').trim()).toBe('! 本机：失败')
   })
@@ -453,32 +456,87 @@ describe('QuotaStatusItem & QuotaPopover interactions', () => {
     expect(openSettings).toHaveBeenCalledWith('model-usage')
   })
 
-  it('设置页运行时额度看板将本机内置 Claude Code 标注为「Studio 直用 · 按量，见模型用量」并提供接入指引', () => {
-    const onManageHosts = vi.fn()
+  it('运行时额度只展示账号与额度，发现本机、认证失败或空列表都不提供主机操作', () => {
+    const host = makeNode('codexhost:air', [makeRuntime('codex', 'Codex', [makeWindow(18)])], {
+      online: false,
+      status: 'auth-failed',
+      detail: '请更新连接',
+      name: '随身 Air',
+    })
     useRuntimeQuotaStore.setState({
-      board: makeBoard([makeNode('local', [makePaygClaude('deepseek')])]),
-      candidate: null,
+      board: makeBoard([makeNode('local', [makePaygClaude()]), host]),
+      candidate: { origin: 'http://127.0.0.1:4400', version: '0.41.0', existingNodeId: null },
     })
     root = createRoot(container)
-    act(() => {
-      root?.render(<ComputeSlotsSettings onManageHosts={onManageHosts} />)
-    })
-
+    act(() => root?.render(<ComputeSlotsSettings />))
     expect(container.textContent).toContain('Studio 直用 · 按量，见模型用量')
-    expect(container.textContent).toContain(
-      'Studio 内置 Claude 只走按量 API、不读取本机订阅登录；接入本机或远端 CodexHost 后显示订阅余量',
+    expect(container.textContent).toContain('随身 Air')
+    expect(container.textContent).toContain('18%')
+    expect(container.textContent).toContain('上次记录')
+    expect(container.textContent).not.toMatch(
+      /接入|重命名|远程设备|管理远程|移除|更新连接|查看诊断|192\.168|127\.0|没有额度窗口数据|额度未知/,
     )
-    expect(container.textContent).not.toContain('codexhost web')
-    expect(container.textContent).not.toContain('没有额度窗口数据')
-    expect(container.textContent).not.toContain('额度未知')
-
-    const guideBtn = Array.from(container.querySelectorAll('button')).find((btn) =>
-      btn.textContent?.includes('接入指引 ↗'),
-    )
-    expect(guideBtn).toBeDefined()
     act(() => {
-      guideBtn?.click()
+      useRuntimeQuotaStore.setState({ board: makeBoard([]) })
     })
-    expect(onManageHosts).toHaveBeenCalledOnce()
+    expect(container.textContent).not.toMatch(/接入|远程设备|管理远程|添加主机/)
+    expect(useRuntimeQuotaStore.getState().discoverLocal).not.toHaveBeenCalled()
+  })
+
+  it('主机管理按连接区分同名电脑，显示地址和本机标识，允许单机检查和重试改名', async () => {
+    const local = makeNode('codexhost:local', [], {
+      name: 'Mac',
+      thisMachine: true,
+      endpointSummary: '127.0.0.1:4400 · Mac.local',
+    })
+    const remote = makeNode('codexhost:air', [], {
+      name: 'Mac',
+      endpointSummary: '192.168.1.20:4400 · Mac.local',
+    })
+    const rename = vi
+      .fn()
+      .mockResolvedValueOnce({ success: false, error: { message: '保存失败' } })
+      .mockResolvedValueOnce({
+        success: true,
+        value: makeBoard([local, { ...remote, name: '出差用 Air' }]),
+      })
+    window.cclinkStudio.computeSlots.renameNode = rename
+    useRuntimeQuotaStore.setState({
+      board: makeBoard([local, remote]),
+      candidate: {
+        origin: 'http://127.0.0.1:4400',
+        version: '0.41.0',
+        existingNodeId: local.nodeId,
+      },
+    })
+    root = createRoot(container)
+    act(() => root?.render(<CodexHostHostsPanel onOpenQuota={vi.fn()} />))
+    const [first, second] = container.querySelectorAll('.cs-host')
+    expect(first.textContent).toContain('本机')
+    expect(first.textContent).toContain('127.0.0.1:4400')
+    expect(second.textContent).toContain('远程')
+    expect(second.textContent).toContain('192.168.1.20:4400')
+    const button = (text: string) =>
+      Array.from(second.querySelectorAll('button')).find((btn) => btn.textContent === text)!
+    act(() => button('检查连接').click())
+    expect(useRuntimeQuotaStore.getState().refreshNodes).toHaveBeenCalledWith([remote.nodeId])
+    act(() => button('重命名').click())
+    const input = second.querySelector('input')!
+    const change = (text: string) =>
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text)
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+    change('  ')
+    expect(button('保存').disabled).toBe(true)
+    change(' 出差用 Air ')
+    await act(async () => button('保存').click())
+    expect(container.textContent).toContain('保存失败')
+    expect(input.value).toBe(' 出差用 Air ')
+    await act(async () => button('保存').click())
+    expect(rename).toHaveBeenCalledWith({ nodeId: remote.nodeId, name: '出差用 Air' })
+    expect(second.querySelector('input')).toBeNull()
+    expect(second.querySelector('strong')?.textContent).toBe('出差用 Air')
+    expect(first.querySelector('strong')?.textContent).toBe('Mac')
   })
 })

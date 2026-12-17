@@ -66,6 +66,15 @@ function hasLegacyComposer(id: string): boolean {
   return mode === 'main' || mode === 'chat'
 }
 
+function localComposerText(id: string, conversation: PersistedAgentConversationState): string {
+  const local =
+    conversation.runtime?.location === 'local' &&
+    conversation.runtime.workspaceRef?.kind === 'local'
+  return (hasLegacyComposer(id) || local) && typeof conversation.input === 'string'
+    ? conversation.input
+    : ''
+}
+
 export function normalizeConversationSnapshot(
   value: unknown,
   workspaceRef?: WorkspaceRef,
@@ -189,8 +198,7 @@ export function normalizeConversationSnapshot(
       streamingMessageId: awaitingRuntimeReconciliation
         ? (conversation.streamingMessageId ?? null)
         : null,
-      input:
-        hasLegacyComposer(id) && typeof conversation.input === 'string' ? conversation.input : '',
+      input: localComposerText(id, conversation),
       ...(hasLegacyComposer(id) ? { affairDraftLoaded: true } : {}),
       messages: Array.isArray(conversation.messages)
         ? conversation.messages.map((stored) => {
@@ -387,6 +395,18 @@ export function mergeWorkspaceConversationSnapshot(
               affairDraftLoaded: true,
             }
           : conversation
+    } else if (
+      !hasLegacyComposer(conversation.id) &&
+      (conversation.input || conversation.pendingImages?.length)
+    ) {
+      // A newer externally recovered transcript must not replace a live composer.
+      mergedTargetConversations[conversation.id] = {
+        ...restored,
+        input: conversation.input,
+        pendingImages: conversation.pendingImages,
+        mountedResources: conversation.mountedResources,
+        mountedSkills: conversation.mountedSkills,
+      }
     }
   }
 
@@ -436,6 +456,7 @@ export function isInitialSeedConversation(
     !conversation.sessionId &&
     conversation.lastCost === null &&
     conversation.input === '' &&
+    !conversation.pendingImages?.length &&
     !conversation.queuedMessages?.length &&
     conversation.mountedResources.length === 0 &&
     conversation.mountedSkills.length === 0 &&
@@ -467,8 +488,7 @@ export function buildAgentConversationWorkspaceSnapshot(
       loading: false,
       backendState: conversation.loading ? 'connected' : conversation.backendState,
       streamingMessageId: null,
-      input:
-        hasLegacyComposer(id) && typeof conversation.input === 'string' ? conversation.input : '',
+      input: localComposerText(id, conversation),
       pendingImages: [],
       activeImageDraft: undefined,
       queuedMessageDispatchId: null,

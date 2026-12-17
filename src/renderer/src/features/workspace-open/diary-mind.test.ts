@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { appendRecord, parseDiaryRows, parseRecordFile } from './diary-ledger'
+import { appendRecord, parseDiaryRows, parseRecordFile } from '../space-views/diary-ledger'
 import {
   appendThought,
   composeMood,
@@ -9,7 +9,7 @@ import {
   parseMood,
   parseThoughts,
   thoughtPrompt,
-} from './diary-mind'
+} from '../space-views/diary-mind'
 
 describe('心理 values', () => {
   it('reads the user-written score, word and reason', () => {

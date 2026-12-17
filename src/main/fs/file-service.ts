@@ -120,6 +120,7 @@ export interface FileAccessContext {
   trustedWorkspace?: {
     kind: 'local' | 'remote' | 'global'
     rootPath?: string
+    fullLocalAccess?: true
     writeBoundary?: { root: string; protectedPaths: string[] }
     /** ADR 0060: main-issued; the whole machine instead of only `rootPath`. */
     machineAccess?: import('../agent-core/tools/types').MachineAccessGrant
@@ -297,6 +298,15 @@ export class FileService {
     return true
   }
 
+  private hasFullAgentAccess(): boolean {
+    const context = this.accessContexts.getStore()
+    return (
+      context?.rendererId === undefined &&
+      context?.trustedWorkspace?.kind !== 'remote' &&
+      context?.trustedWorkspace?.fullLocalAccess === true
+    )
+  }
+
   /**
    * 安全校验：确保目标路径在允许的根目录下
    * 防止目录穿越攻击（如 ../../etc/passwd）和路径前缀攻击（如 /Users/testuser）
@@ -339,7 +349,9 @@ export class FileService {
       trustedRoot && isPathWithin(trustedRoot, resolved)
         ? null
         : this.findPickerCapability(context?.rendererId, resolved, intent)
-    if (!trustedRoot && !pickerCapability) {
+    const fullAccess = this.hasFullAgentAccess()
+    if (fullAccess && !trustedRoot && !isAbsolute(targetPath)) throw Error('请提供本机绝对路径')
+    if (!trustedRoot && !pickerCapability && !fullAccess) {
       throw new Error('OUTSIDE_WORKSPACE: 当前操作没有可信本地工作空间或文件选择器授权')
     }
     const canonical = context?.ownerDeskFiles
@@ -349,7 +361,7 @@ export class FileService {
     if (boundary && intent === 'write') {
       const fold = (path: string) => path.normalize('NFC').toLowerCase()
       if (
-        !isPathWithin(boundary.root, canonical) ||
+        (!fullAccess && !isPathWithin(boundary.root, canonical)) ||
         boundary.protectedPaths.some((p) => isPathWithin(fold(p), fold(canonical)))
       )
         throw Error('OUTSIDE_WORKSPACE: 实际写入目标不符合本次 Bot 授权')
@@ -360,13 +372,13 @@ export class FileService {
         return intent === 'write' ? access === 'write' : access !== 'deny'
       }
       if (
-        !allowed(deskPathAccess(desk, resolved, 'lexical')) ||
-        !allowed(deskPathAccess(desk, canonical))
+        !allowed(deskPathAccess(desk, resolved, 'lexical', fullAccess)) ||
+        !allowed(deskPathAccess(desk, canonical, 'physical', fullAccess))
       )
         throw Error('OUTSIDE_WORKSPACE: Bot 只能写本项目，只能读取自己的交办目录')
       return canonicalResult ? canonical : resolved
     }
-    if (trustedRoot && !pickerCapability) {
+    if (trustedRoot && !pickerCapability && !fullAccess) {
       const canonicalRoot = await realpath(trustedRoot)
       if (
         !isPathWithin(canonicalRoot, canonical) &&
@@ -825,7 +837,16 @@ export class FileService {
     return (
       await Promise.all(
         entries
-          .filter((e) => !desk || deskPathAccess(desk, join(directory, e.name)) !== 'deny')
+          .filter(
+            (e) =>
+              !desk ||
+              deskPathAccess(
+                desk,
+                join(directory, e.name),
+                'physical',
+                this.hasFullAgentAccess(),
+              ) !== 'deny',
+          )
           .filter((e) => options?.showHiddenFiles || !e.name.startsWith('.'))
           .map(async (e): Promise<DirEntry> => {
             const path = join(safe, e.name)
@@ -953,7 +974,8 @@ export class FileService {
 
   private async validateBatchPath(path: string, entry: boolean) {
     const root = this.agentRelocationScope()
-    if (!isPathWithin(root, path)) throw new Error('OUTSIDE_WORKSPACE')
+    if (!this.hasFullAgentAccess() && !isPathWithin(root, path))
+      throw new Error('OUTSIDE_WORKSPACE')
     let canonical: string
     if (entry) {
       await this.validateEntryPath(path)
@@ -965,7 +987,8 @@ export class FileService {
     if (
       entry &&
       desk &&
-      (deskPathAccess(desk, canonical) !== 'write' || deskContainsProtected(desk, canonical))
+      (deskPathAccess(desk, canonical, 'physical', this.hasFullAgentAccess()) !== 'write' ||
+        deskContainsProtected(desk, canonical))
     )
       throw Error('不能搬移或覆盖 Bot 交办目录及其上级目录')
     if (
@@ -1065,7 +1088,7 @@ export class FileService {
       editorMkdirSchema.parse(input).paths,
       (path, entry) => this.validateBatchPath(path, entry),
       signal,
-      this.agentRelocationScope(),
+      this.hasFullAgentAccess() ? parse(root).root : this.agentRelocationScope(),
     )
   }
 

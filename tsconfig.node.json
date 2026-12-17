@@ -10,6 +10,7 @@
     "baseUrl": "."
   },
   "include": [
+    "resources/cclink-space.json",
     "src/main/**/*.ts",
     "src/main/local-tts/kokoro-files.json",
     "src/main/agent-core/backends/claude-native-scheduling-policy.json",

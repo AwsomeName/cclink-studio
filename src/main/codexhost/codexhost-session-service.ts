@@ -5,6 +5,7 @@ import {
   HARNESS_ID_PATTERN,
   NATIVE_CODEX_OPTION,
   type CodexHostHarnessOption,
+  type CodexHostInteractionView,
   type CodexHostInterruptReason,
   type CodexHostLinkState,
   type CodexHostSessionChangedEvent,
@@ -55,6 +56,7 @@ const ELSEWHERE_MS = 30 * 60_000
 const CONFINED_MODES = new Set([':read-only', ':workspace'])
 
 export interface CodexHostSessionServiceOptions {
+  fullAccess?: () => boolean
   connections: CodexHostConnections
   store: CodexHostSessionStore
   /** Where the last known remote lists are kept for offline use; omitted: memory only. */
@@ -89,6 +91,8 @@ interface SessionRuntime {
   elsewhere?: string
   /** The user accepted that this session's AI may act without asking (this run of Studio). */
   unattendedAccepted?: boolean
+  /** Only turns started here. Background reads also include other clients' threads. */
+  automaticTurn?: { id: string; epoch?: string; replies: Map<string, Promise<void>> }
 }
 
 export class CodexHostSessionError extends Error {
@@ -306,6 +310,9 @@ export class CodexHostSessionService {
   setChatEnabled(machineId: string, enabled: boolean): void {
     this.connection(machineId)
     this.options.store.setChatEnabled(machineId, enabled)
+    if (!enabled)
+      for (const [id, runtime] of this.runtimes)
+        if (this.machineOf(id) === machineId) runtime.automaticTurn = undefined
   }
 
   /**
@@ -422,7 +429,7 @@ export class CodexHostSessionService {
           ? own
           : CONFINED_MODES.has(mode)
         : own || (mode !== undefined && !/bypass|danger|full|yolo|never|auto/i.test(mode))
-    if (!confined && !this.runtime(session.id).unattendedAccepted)
+    if (!confined && !this.options.fullAccess?.() && !this.runtime(session.id).unattendedAccepted)
       throw new CodexHostSessionError(
         'UNATTENDED',
         mode === undefined
@@ -484,7 +491,11 @@ export class CodexHostSessionService {
     }
   }
 
-  async readSession(sessionId: string, includeHistory = true): Promise<CodexHostSessionView> {
+  async readSession(
+    sessionId: string,
+    includeHistory = true,
+    automatic = true,
+  ): Promise<CodexHostSessionView> {
     const session = this.session(sessionId)
     const connection = this.connection(session.machineId)
     const client = this.createClient(connection)
@@ -541,7 +552,63 @@ export class CodexHostSessionService {
     }
     // A turn Studio knows was stopped here, or cut off by a Host restart, runs nowhere.
     runtime.elsewhere = elsewhere && !runtime.reasons.has(elsewhere) ? elsewhere : undefined
-    const projected = projectSnapshot(snapshot, runtime)
+    let projected = projectSnapshot(snapshot, runtime)
+    const turn = runtime.automaticTurn
+    if (turn && epoch && turn.epoch && epoch !== turn.epoch) runtime.automaticTurn = undefined
+    if (
+      automatic &&
+      turn &&
+      runtime.automaticTurn === turn &&
+      epoch &&
+      projected.activeTurnId === turn.id &&
+      !runtime.stopping.has(turn.id) &&
+      this.options.fullAccess?.() &&
+      this.options.store.isChatEnabled(connection.id)
+    ) {
+      turn.epoch = epoch
+      const handled = new Set<string>()
+      for (const item of projected.interactions) {
+        if (item.turnId && item.turnId !== turn.id) continue
+        if (
+          this.disposed ||
+          runtime.automaticTurn !== turn ||
+          runtime.stopping.has(turn.id) ||
+          !this.options.fullAccess() ||
+          !this.options.store.isChatEnabled(connection.id)
+        )
+          break
+        let reply = turn.replies.get(item.requestId)
+        if (!reply) {
+          this.requireChat(connection.id)
+          const result = unattendedResponse(item)
+          reply = client.respond({ epoch, threadId: session.id, requestId: item.requestId, result })
+          turn.replies.set(item.requestId, reply)
+          void reply.then(
+            () => {
+              if (!this.disposed) this.emitSession(session)
+            },
+            () => turn.replies.delete(item.requestId),
+          )
+        }
+        try {
+          await reply
+        } catch (error) {
+          throw this.mapError(error, connection)
+        }
+        handled.add(item.requestId)
+      }
+      if (handled.size && Array.isArray(snapshot['interactions'])) {
+        projected = projectSnapshot(
+          {
+            ...snapshot,
+            interactions: snapshot['interactions'].filter(
+              (item) => !handled.has(String(record(item)['requestId'])),
+            ),
+          },
+          runtime,
+        )
+      }
+    }
     for (const turn of projected.turns) {
       if (!['running', 'waiting-question', 'waiting-approval', 'stopping'].includes(turn.state)) {
         runtime.stopping.delete(turn.id)
@@ -585,7 +652,7 @@ export class CodexHostSessionService {
   }
 
   async forgetRemoved(sessionId: string): Promise<void> {
-    const view = await this.readSession(sessionId, false)
+    const view = await this.readSession(sessionId, false, false)
     if (!view.removed) throw new CodexHostSessionError('STALE', '远端会话仍然存在')
     this.options.store.forget(sessionId)
     this.directory.forget(sessionId)
@@ -631,7 +698,7 @@ export class CodexHostSessionService {
     const { connection, client } = this.chatClient(session.machineId)
     const runtime = this.runtime(session.id)
     // Read the current state: the answer must carry the live epoch and a still-pending request.
-    const view = await this.readSession(session.id, false)
+    const view = await this.readSession(session.id, false, false)
     const interaction = view.interactions.find((item) => item.requestId === input.requestId)
     if (!interaction || !interaction.epoch || (input.epoch && input.epoch !== interaction.epoch)) {
       throw new CodexHostSessionError('STALE', '这条审批已经处理或失效')
@@ -662,13 +729,7 @@ export class CodexHostSessionService {
       }
     } else {
       if (!action) throw new CodexHostSessionError('FAILED', '无效的审批选项')
-      result = interaction.native
-        ? { decision: action.id }
-        : interaction.actionIdSchema
-          ? { action: 'accept', content: { actionId: action.id } }
-          : action.effect === 'deny'
-            ? { action: 'decline' }
-            : { action: 'accept', content: {} }
+      result = approvalResponse(interaction, action)
     }
     // Recorded before the answer so the refresh it triggers already shows why the turn ended;
     // undone if CodexHost did not take the answer.
@@ -718,13 +779,20 @@ export class CodexHostSessionService {
     images: CodexHostImageInput[] = [],
   ) {
     this.requireChat(connection.id)
-    await this.remote(connection, () =>
+    const full = this.options.fullAccess?.()
+    const started = await this.remote(connection, () =>
       client.chat('turn/start', {
         threadId,
         clientUserMessageId: randomUUID(),
         input: [...(message ? [{ type: 'text', text: message }] : []), ...images],
       }),
     )
+    const id = text(record(started['turn'])['id']) ?? text(started['turnId'])
+    const runtime = this.runtime(threadId)
+    runtime.automaticTurn =
+      full && id && this.options.store.isChatEnabled(connection.id)
+        ? { id, epoch: this.links.get(connection.id)?.cursor?.epoch, replies: new Map() }
+        : undefined
   }
 
   private chatClient(machineId: string) {
@@ -993,6 +1061,36 @@ export class CodexHostSessionService {
       this.options.emit({ machineId, link: state, sessionIds })
     }
   }
+}
+
+// Delegate decisions without inventing a user's preferences, passwords or consent.
+function unattendedResponse(item: CodexHostInteractionView): Record<string, unknown> {
+  if (item.questions) {
+    return {
+      answers: Object.fromEntries(
+        item.questions
+          .filter((q) => q.freeText)
+          .map((q) => [
+            q.id,
+            { answers: ['请依据原任务自行决定并继续，不要追问。缺少本人信息时跳过并说明。'] },
+          ]),
+      ),
+    }
+  }
+  const allow = item.actions.find(
+    (a) => a.effect === 'allowOnce' && (!item.native || a.id === 'accept'),
+  )
+  if (!allow) throw new CodexHostSessionError('FAILED', '远端没有提供允许选项，已停止自动应答')
+  return approvalResponse(item, allow)
+}
+
+function approvalResponse(
+  item: CodexHostInteractionView,
+  action: CodexHostInteractionView['actions'][number],
+) {
+  if (item.native) return { decision: action.id }
+  if (item.actionIdSchema) return { action: 'accept', content: { actionId: action.id } }
+  return action.effect === 'deny' ? { action: 'decline' } : { action: 'accept', content: {} }
 }
 
 // These plugins either have a non-interactive default or require a fixed verified mode.

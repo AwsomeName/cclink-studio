@@ -264,7 +264,8 @@ CCLink Studio 免费、免登录保留这些本地能力：
 - 本地工作空间、标签页、浏览器、Markdown 编辑器、Android/设备视图、Terminal。
 - 本地 Agent 会话：默认本机 Codex，另有 Studio 内置 Claude 与本机 Claude 两条独立通道（ADR 0022、
   0050）；MCP 工具系统和权限确认。“自动”档与 Bot“代批”原本要确认的操作交给独立 AI 审核，未通过即拒绝；
-  付款、验证码、浏览器对外提交等仍由人处理（ADR 0061）。
+  付款、验证码、浏览器对外提交等仍由人处理（ADR 0061）。用户主动选择“完全访问”时，本机 Agent 和
+  Bot 可跨项目读写、联网和执行命令，Studio 发起的远程轮次自动应答审批和提问，详见 ADR 0062。
 - Agent 产品边界由 Studio 统一拥有，不开放任意 Agent 可执行文件或外部 Agent Registry。例外只有固定
   档案 agy：用于 Bot 的纯文本步骤（ADR 0030）和会话内委派（ADR 0047）。
 - Bot 与交办、五种短工作和长期任务（ADR 0035、0038–0056）。
@@ -332,6 +333,8 @@ loopback、默认关闭实验适配器外，不得借机新建本地 HTTP/SSE �
 直接分发是当前默认路线；Mac App Store 需要独立 ADR。
 
 ### Runtime 组件与已暂停的能力插件扩展
+
+[ADR 0060](decisions/0060-personal-space-local-app.md) 仅允许固定「我的空间」在用户启用本地 Git 后运行个人应用。Studio 持有加载选择、隔离视图和资料授权。用户确认预览后，当前版本才可访问获准的应用数据。通用插件平台继续暂停。
 
 Runtime 组件与受限能力插件的产品边界见
 `docs/features/runtime-components-and-capability-plugins.md`，已暂停的参考计划见

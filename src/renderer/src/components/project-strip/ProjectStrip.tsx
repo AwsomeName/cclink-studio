@@ -33,6 +33,7 @@ import {
   isContextMenuKeyboardEvent,
 } from '../../features/context-actions/context-menu-trigger'
 import { openWorkspaceRef } from '../../features/workspace-open/workspace-open-controller'
+import { useAppPageStore } from '../../stores/app-page-store'
 import { useEscapeDismiss } from '../common/dismissable-layer'
 import { useFloatingSurfaceRegistration } from '../common/floating-surface-registry'
 
@@ -148,7 +149,8 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
   })
 
   const settingsSnapshot = useWorkspaceStore((state) => state.settingsSnapshot)
-  const activePath = activeWorkspaceRef.kind === 'local' ? activeWorkspaceRef.path : null
+  const inHub = useAppPageStore((s) => s.page === 'project-hub')
+  const activePath = !inHub && activeWorkspaceRef.kind === 'local' ? activeWorkspaceRef.path : null
   const activeWorkspaceKey = workspaceRefKey(activeWorkspaceRef)
   const workspaceBusy = workspaceLoading || workspacePicking || switchingPath !== null
   const [projectNames, setProjectNames] = useState<Record<string, string>>({})
@@ -379,6 +381,18 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
               </button>
             )
           })}
+          <button
+            type="button"
+            className={'project-strip-item project-strip-space' + (inHub ? ' active' : '')}
+            aria-current={inHub ? 'page' : undefined}
+            title="项目管理"
+            aria-label="项目管理"
+            disabled={workspaceBusy}
+            onClick={() => useAppPageStore.getState().openProjectHub()}
+          >
+            <IconProjects size={14} />
+            {inHub && <span>项目管理</span>}
+          </button>
         </div>
         <span className="project-strip-sep" aria-hidden="true" />
         <div
@@ -400,7 +414,7 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
                   : { kind: 'remote-workspace', workspaceKey: key }
               const menuHandlers = projectMenuHandlers(target)
               if (ref.kind === 'remote') {
-                const active = key === activeWorkspaceKey
+                const active = !inHub && key === activeWorkspaceKey
                 return (
                   <div key={key} className="project-strip-remote-item">
                     <button

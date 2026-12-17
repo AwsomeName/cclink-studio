@@ -421,6 +421,17 @@
   margin: 20px 0 28px;
 }
 
+.cs-host {
+  overflow-wrap: anywhere;
+}
+.cs-rename {
+  margin-top: 8px;
+}
+.cs-rename input {
+  min-width: 0;
+  flex: 1 1 180px;
+}
+
 .cs-dialog.cs-connect-dialog {
   width: min(820px, 94vw);
 }

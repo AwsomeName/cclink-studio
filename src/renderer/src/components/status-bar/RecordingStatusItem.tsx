@@ -1,0 +1,214 @@
+import { useEffect, useRef, useState } from 'react'
+import {
+  recordingFps,
+  recordingSpeeds,
+  type RecordingCommand,
+  type RecordingSnapshot,
+  type RecordingSpeed,
+} from '../../../../shared/recording'
+import { useEscapeDismiss } from '../common/dismissable-layer'
+import { useFloatingSurfaceRegistration } from '../common/floating-surface-registry'
+import { IconClose, IconFolder } from '../common/Icons'
+import './recording-status.css'
+
+function duration(seconds: number): string {
+  return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, Math.floor(seconds) % 60]
+    .map((n) => String(n).padStart(2, '0'))
+    .join(':')
+}
+
+export function RecordingStatusItem({
+  workspacePath,
+}: {
+  workspacePath: string | null
+}): React.ReactElement {
+  const [speed, setSpeed] = useState<RecordingSpeed>(1)
+  const [snapshot, setSnapshot] = useState<RecordingSnapshot>({ phase: 'idle' })
+  const [panel, setPanel] = useState<'setup' | 'result' | null>(null)
+  const [pending, setPending] = useState(false)
+  const root = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const sequence = useRef(0)
+  const live = snapshot.phase === 'recording'
+  const busy = snapshot.phase === 'starting' || snapshot.phase === 'saving'
+  const open = !!panel
+  useFloatingSurfaceRegistration(open)
+  useEscapeDismiss(open, () => {
+    setPanel(null)
+    trigger.current?.focus()
+  })
+
+  useEffect(() => {
+    if (!open) return
+    const close = (event: PointerEvent) => {
+      if (!root.current?.contains(event.target as Node)) setPanel(null)
+    }
+    document.addEventListener('pointerdown', close)
+    return () => document.removeEventListener('pointerdown', close)
+  }, [open])
+
+  useEffect(() => {
+    let cancelled = false
+    let timeout: ReturnType<typeof setTimeout>
+    const poll = async () => {
+      const token = sequence.current
+      try {
+        const state = await window.cclinkStudio.window.recording({ action: 'status' })
+        if (cancelled || token !== sequence.current) return
+        if (state.phase !== 'idle' || snapshot.phase !== 'idle') setSnapshot(state)
+        if (state.phase === 'saved' || state.phase === 'failed') setPanel('result')
+      } catch {
+        if (!cancelled && token === sequence.current) timeout = setTimeout(poll, 1000)
+      }
+    }
+    if (!pending && (live || busy || snapshot.phase === 'idle')) {
+      timeout = setTimeout(poll, snapshot.phase === 'idle' ? 0 : 350)
+    }
+    return () => {
+      cancelled = true
+      clearTimeout(timeout)
+    }
+  }, [pending, snapshot, live, busy])
+
+  async function send(command: RecordingCommand) {
+    sequence.current++
+    setPending(true)
+    setPanel(null)
+    try {
+      const state = await window.cclinkStudio.window.recording(command)
+      setSnapshot(state)
+      if (state.phase === 'failed' || (state.phase === 'saved' && command.action !== 'reveal'))
+        setPanel('result')
+    } catch {
+      setSnapshot({ phase: 'failed', message: '录屏服务暂时不可用，请重试' })
+      setPanel('result')
+    } finally {
+      setPending(false)
+    }
+  }
+
+  const directory = workspacePath?.split(/[\\/]/).filter(Boolean).at(-1)
+  const label = live
+    ? '停止录制'
+    : snapshot.phase === 'saving'
+      ? '正在保存'
+      : snapshot.phase === 'starting'
+        ? '准备录制'
+        : '录屏'
+  return (
+    <div className="recording-root" ref={root}>
+      <button
+        ref={trigger}
+        type="button"
+        className={'status-bar-item recording-trigger' + (live ? ' live' : '')}
+        aria-label={label}
+        aria-expanded={open}
+        disabled={busy || pending}
+        title={live ? '停止并保存到 ' + snapshot.workspacePath + '/录屏/' : label}
+        onClick={() =>
+          live ? void send({ action: 'stop', id: snapshot.id }) : setPanel(open ? null : 'setup')
+        }
+      >
+        <span className="recording-dot" />
+        {live ? (
+          <>
+            <span>{duration(snapshot.elapsedMs / 1000)}</span>
+            <span className="recording-speed">{snapshot.speed}×</span> ■ 停止
+          </>
+        ) : (
+          label
+        )}
+      </button>
+      {panel && (
+        <div
+          className="recording-popover"
+          role="dialog"
+          aria-label={panel === 'setup' ? '录屏设置' : '录屏结果'}
+        >
+          <div className="recording-heading">
+            <strong>
+              {panel === 'setup'
+                ? '录制整个 Studio 窗口'
+                : snapshot.phase === 'saved'
+                  ? '录屏已保存'
+                  : '录屏提示'}
+            </strong>
+            <button type="button" aria-label="关闭录屏面板" onClick={() => setPanel(null)}>
+              <IconClose size={15} />
+            </button>
+          </div>
+          {panel === 'setup' ? (
+            <>
+              <div className="recording-hint">静音 · 30 fps · MP4　 切换项目后继续录制</div>
+              <div className="recording-heading">
+                延时摄影<span>{speed === 1 ? '正常速度' : speed + ' 倍速'}</span>
+              </div>
+              <div className="recording-options" role="group" aria-label="成片倍速">
+                {recordingSpeeds.map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    aria-pressed={n === speed}
+                    onClick={() => setSpeed(n)}
+                  >
+                    {n}×
+                  </button>
+                ))}
+              </div>
+              <div className="recording-hint">
+                录制 30 分钟　→　成片 <b>{speed === 60 ? '30 秒' : 30 / speed + ' 分钟'}</b>
+              </div>
+              <div className="recording-location" title={workspacePath ?? ''}>
+                <IconFolder size={15} />
+                <span>
+                  {directory ? '保存到　' + directory + '/录屏/' : '请先打开可写的本地项目'}
+                </span>
+              </div>
+              <button
+                className="recording-primary"
+                type="button"
+                disabled={!directory}
+                onClick={() => {
+                  if (workspacePath) void send({ action: 'start', workspacePath, speed })
+                }}
+              >
+                <span className="recording-dot" />
+                开始录制
+              </button>
+            </>
+          ) : (
+            <>
+              {snapshot.phase === 'saved' && (
+                <>
+                  <div className="recording-path">
+                    {snapshot.workspacePath}/录屏/{snapshot.fileName}
+                  </div>
+                  <div className="recording-hint">
+                    录制 {duration(snapshot.elapsedMs / 1000)}　·　{snapshot.speed}×　·　成片{' '}
+                    {snapshot.frames < recordingFps
+                      ? '不足 1 秒'
+                      : duration(snapshot.frames / recordingFps)}
+                  </div>
+                </>
+              )}
+              {'message' in snapshot && snapshot.message && <p role="alert">{snapshot.message}</p>}
+              <div className="recording-heading">
+                {snapshot.phase === 'saved' && (
+                  <button
+                    type="button"
+                    onClick={() => void send({ action: 'reveal', id: snapshot.id })}
+                  >
+                    查看录屏目录
+                  </button>
+                )}
+                <button type="button" onClick={() => setPanel('setup')}>
+                  {snapshot.phase === 'saved' ? '再录一段' : '返回设置'}
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}

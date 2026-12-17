@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ensureElectronRuntime } from './ensure-electron-runtime.mjs'
 
-const APP_DISPLAY_NAME = 'CCLink Studio 开源版'
+const APP_DISPLAY_NAME = 'CCLink Studio Dev'
 const DEV_BUNDLE_ID = 'com.cclink.studio.dev'
 const { electronPackageDir, electronRelativePath, electronVersion } = ensureElectronRuntime()
 const sourceExecutable = join(electronPackageDir, 'dist', electronRelativePath)

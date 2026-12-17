@@ -21,8 +21,8 @@ import {
   type AgentPanelPermissionModel,
 } from '../../components/agent-panel/agent-panel-view'
 import type { AgentMessage } from '../../types'
-import { CodexHostConnectionDialog } from '../../components/settings/compute-slots/CodexHostConnectionDialog'
 import { useAppPageStore } from '../../stores/app-page-store'
+import { useSettingsStore } from '../../stores/settings-store'
 import { useUIStore } from '../../stores/ui-store'
 import { useToastStore } from '../../components/common/Toast'
 import { copyTextToClipboard } from '../../utils/clipboard'
@@ -137,6 +137,7 @@ function CodexHostController({
   const [probeRevision, setProbeRevision] = useState(0)
   const [external, setExternal] = useState<CodexHostHarnessOption[] | null>(null)
   const options: CodexHostHarnessOption[] = [NATIVE_CODEX_OPTION, ...(external ?? [])]
+  const fullAccess = useSettingsStore((state) => state.settings.permissionMode === 'full')
   const acknowledged = useRef(new Set<string>())
   const [probeError, setProbeError] = useState('')
   useEffect(() => {
@@ -198,7 +199,6 @@ function CodexHostController({
     setConsent(null)
     setError(null)
   }, [sessionId])
-  const [updating, setUpdating] = useState(false)
   const machineName = entry?.data?.machineName ?? workspaceRef.endpointName ?? 'CodexHost'
   const session = entry?.data?.sessions.find((item) => item.id === sessionId) ?? view?.session
   const lastTurn = view?.turns.at(-1)
@@ -263,7 +263,7 @@ function CodexHostController({
     const message = text.trim()
     if ((!message && attached.length === 0) || !canSend) return
     if (attached.length > 0 && imageImport.blocked) return
-    if (!chatConfirmed && !entry?.data?.chatEnabled) {
+    if (!fullAccess && !chatConfirmed && !entry?.data?.chatEnabled) {
       setConsent({ text: message, images: attached })
       return
     }
@@ -284,6 +284,15 @@ function CodexHostController({
     setError(null)
     try {
       const api = window.cclinkStudio.codexHostWorkspace
+      // Sending the first message is the explicit user action. Merely viewing a machine never starts chat.
+      if (fullAccess && !entry?.data?.chatEnabled) {
+        const result = await api.setChatEnabled({
+          machineId: workspaceRef.endpointId,
+          enabled: true,
+        })
+        if (!result.success) throw new Error(result.error.message)
+        await useCodexHostSessionStore.getState().loadWorkspace(workspaceRef)
+      }
       if (sessionId) {
         const cancel = useCodexHostSessionStore.getState().trackLocalSend(sessionId, message)
         try {
@@ -399,11 +408,8 @@ function CodexHostController({
       actions: [
         {
           id: 'update',
-          label: '更新登录链接',
-          onInvoke: () =>
-            entry?.data?.remoteHost
-              ? setUpdating(true)
-              : useAppPageStore.getState().openSettings('remote-devices'),
+          label: '前往远程设备与主机更新连接 ↗',
+          onInvoke: () => useAppPageStore.getState().openSettings('remote-devices'),
         },
       ],
     })
@@ -417,7 +423,9 @@ function CodexHostController({
     notices.push({
       id: 'gate',
       tone: 'info',
-      title: '当前只能查看文件。发送第一句话时会请你确认开启这台电脑的对话。',
+      title: fullAccess
+        ? '完全访问已开启。发送消息将开启这台电脑的对话，命令和修改自动执行。'
+        : '当前只能查看文件。发送第一句话时会请你确认开启这台电脑的对话。',
     })
   if (view?.removed)
     notices.push({
@@ -671,7 +679,7 @@ function CodexHostController({
                 onChange: (id: string) => {
                   const option = options.find((o) => o.id === id && o.ready)
                   if (!option) return
-                  if (!option.verified && !acknowledged.current.has(id)) {
+                  if (!fullAccess && !option.verified && !acknowledged.current.has(id)) {
                     if (
                       !window.confirm(
                         '审批与提问行为未经 Studio 验证，可能卡在等待审批。继续使用 ' +
@@ -699,20 +707,6 @@ function CodexHostController({
   return (
     <div className="chs-panel" data-codexhost-agent-panel={workspaceRef.endpointId}>
       <AgentPanelView model={model} />
-      {updating && entry?.data?.remoteHost && (
-        <CodexHostConnectionDialog
-          mode={{
-            kind: 'update',
-            nodeId: 'codexhost:' + workspaceRef.endpointId,
-            name: machineName,
-            host: entry.data.remoteHost,
-          }}
-          localCandidate={null}
-          onUseLocalImport={() => useAppPageStore.getState().openSettings('remote-devices')}
-          onSaved={() => setUpdating(false)}
-          onClose={() => setUpdating(false)}
-        />
-      )}
       {consent && (
         <ChatConsentDialog
           machineId={workspaceRef.endpointId}
@@ -955,7 +949,7 @@ function ChatConsentDialog({
             CodexHost 登录令牌拥有这台电脑的完整控制权限，与 Web、手机端共用，无法单独吊销 Studio。
           </li>
           <li>这个开关只是 Studio 侧的确认，不是系统级的安全隔离。</li>
-          <li>Studio 不会自动批准任何写入或命令执行，每次都需要你审批。</li>
+          <li>“完全访问”下，Studio 会自动批准从这里发起的命令和文件修改，并让 AI 自行处理提问。</li>
         </ol>
         <label>
           <input

@@ -26,6 +26,52 @@ function createBroker(
 }
 
 describe('AgentToolAuthorizationBroker', () => {
+  it('full mode runs destructive commands without a review or card, and stops human-only actions without prompting', async () => {
+    const { broker, requestConfirmation } = createBroker({ mode: 'full', needsConfirmation: true })
+    const local = { ...context, agentBackend: 'codex' as const }
+    expect(
+      (
+        await broker.authorizeSdkTool({
+          context: local,
+          toolName: 'Bash',
+          params: { command: 'rm test-file' },
+        })
+      ).behavior,
+    ).toBe('allow')
+    expect(
+      (
+        await broker.authorizeInternalTool({
+          context: local,
+          toolName: 'browser_click',
+          params: {},
+          annotations: { readOnlyHint: false, destructiveHint: true },
+          executionPolicy: { requireConfirmation: true, humanOnly: true },
+        })
+      ).behavior,
+    ).toBe('deny')
+    expect(requestConfirmation).not.toHaveBeenCalled()
+    expect(
+      broker.hasFullLocalAccess({
+        ...local,
+        trustedWorkspace: { kind: 'remote', workspaceKey: 'r' },
+      }),
+    ).toBe(false)
+    expect(
+      broker.hasFullLocalAccess({
+        ...local,
+        scheduledTaskPolicy: {
+          origin: 'scheduled-task',
+          workspaceRoot: '/w',
+          runId: 'r',
+          taskRevision: 1,
+          taskId: 't',
+          allowedTools: [],
+          readRoots: [],
+        },
+      }),
+    ).toBe(false)
+  })
+
   it.each<PermissionMode>(['auto', 'categorized', 'strict', 'auto-except-destructive'])(
     'allows built-in WebFetch across URLs and runs without confirmation in %s mode',
     async (mode) => {
@@ -105,6 +151,41 @@ describe('AgentToolAuthorizationBroker', () => {
       reason: 'Android 任意 shell 不向普通 Agent 开放；请由用户在可见 Terminal/ADB 中人工接管',
     })
     expect(requestConfirmation).not.toHaveBeenCalled()
+  })
+
+  it('requires one scoped decision for an external MCP even with a built-in name', async () => {
+    const { broker, requestConfirmation } = createBroker({ mode: 'strict', approved: false })
+    const request = {
+      toolName: 'mcp__docs__WebFetch',
+      params: { query: 'a' },
+      authorizationId: 'call',
+      context: { ...context, agentBackend: 'claude-code' as const, nativeMcp: true as const },
+    }
+    for (let i = 0; i < 2; i++)
+      expect((await broker.authorizeSdkTool(request)).behavior).toBe('deny')
+    expect(requestConfirmation).toHaveBeenCalledTimes(1)
+    expect(requestConfirmation).toHaveBeenCalledWith(
+      expect.objectContaining({ allowAlways: false, runId: 'run-a' }),
+    )
+    await broker.authorizeSdkTool({ ...request, params: { query: 'b' } })
+    expect(requestConfirmation).toHaveBeenCalledTimes(2)
+  })
+
+  it('never treats an ambiguous external server name as Studio or reuses an interactive grant', async () => {
+    const { broker, requestConfirmation } = createBroker({ mode: 'strict' })
+    const request = {
+      toolName: 'mcp__docs__lookup',
+      params: {},
+      authorizationId: 'call',
+      context: { ...context, agentBackend: 'codex' as const, nativeMcp: true as const },
+    }
+    expect((await broker.authorizeSdkTool(request)).behavior).toBe('allow')
+    expect((await broker.authorizeSdkTool({ ...request, context })).behavior).toBe('deny')
+    expect(
+      (await broker.authorizeSdkTool({ ...request, toolName: 'mcp__cclink_studio__other__lookup' }))
+        .behavior,
+    ).toBe('deny')
+    expect(requestConfirmation).toHaveBeenCalledTimes(1)
   })
 
   it('rejects unclassified external MCP and unknown SDK tools by default', async () => {

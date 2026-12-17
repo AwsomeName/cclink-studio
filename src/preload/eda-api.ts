@@ -48,8 +48,8 @@ export const edaApi: EdaApiContract = {
   },
   onOpenFileRequest: (callback) => {
     const handler = (_event: Electron.IpcRendererEvent, value: unknown): void => {
-      const path = parseOpenFileRequest(value)
-      if (path) callback(path)
+      const request = parseOpenFileRequest(value)
+      if (request) callback(request)
     }
     ipcRenderer.on(edaIpcEvents.openFileRequest, handler)
     return () => ipcRenderer.removeListener(edaIpcEvents.openFileRequest, handler)

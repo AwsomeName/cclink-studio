@@ -1180,6 +1180,124 @@ describe('WorkspaceStateService', () => {
     expect(totalChars).toBeGreaterThan(36 * 1024 * 1024)
   })
 
+  it('patches a large multibyte tail without touching the previous body or its backup', async () => {
+    const dir = join(workspaceA, 'history')
+    const first = {
+      id: 'x',
+      messages: [
+        { id: 'a', text: '历史😀'.repeat(280000) },
+        { id: 'tail', text: '原文'.repeat(5000) },
+      ],
+    }
+    const second = { ...first, messages: [first.messages[0], { id: 'tail', text: '修订😀' }] }
+    await writeConversationBody(dir, 'x', null, first)
+    await writeConversationBody(dir, 'x', null, second)
+    const file = conversationBodyStore.conversationFilePath(dir, 'x')
+    expect(JSON.parse(await readFile(file, 'utf8')).conversation).toEqual(second)
+    expect(JSON.parse(await readFile(file + '.bak', 'utf8')).conversation).toEqual(first)
+    await writeFile(file, '{broken')
+    expect(await conversationBodyStore.readConversationBody(dir, 'x', null)).toMatchObject({
+      source: 'backup',
+      conversation: first,
+    })
+    await writeConversationBody(dir, 'x', null, second)
+    expect(JSON.parse(await readFile(file, 'utf8')).conversation).toEqual(second)
+    expect(JSON.parse(await readFile(file + '.bak', 'utf8')).conversation).toEqual(first)
+    expect((await readdir(dir)).some((f) => f.endsWith('.tmp'))).toBe(false)
+  })
+
+  it('reuses only unchanged files for the same owner and never loads bodies for workbench projections', async () => {
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    const save = (owner: string, text: string) =>
+      service.setSection(
+        workspaceA,
+        'agentConversations',
+        {
+          conversations: {
+            a: { id: 'a', messages: [{ id: 'one', rawText: text }] },
+            b: { id: 'b', messages: [{ id: 'two', rawText: 'history' }] },
+          },
+          conversationOrder: ['a', 'b'],
+          activeConversationId: 'b',
+        },
+        owner,
+      )
+    await save('one', 'original')
+    vi.mocked(conversationBodyStore.readAllConversations).mockClear()
+    await service.getWorkbenchSnapshot(workspaceA, 'one')
+    expect(conversationBodyStore.readAllConversations).not.toHaveBeenCalled()
+    const first = await service.getSnapshot(workspaceA, 'one', [])
+    expect(
+      conversationBodyStore.assembledCharacterCount(
+        first.sections.agentConversations as { conversations: Record<string, unknown> },
+      ),
+    ).toBe(JSON.stringify(first.sections.agentConversations).length)
+    const versions = first.conversationFiles!.versions
+    expect(versions).toHaveLength(2)
+    await save('one', 'updated history')
+    const partial = await service.getSnapshot(workspaceA, 'one', versions)
+    expect(partial.conversationFiles?.reused).toEqual(['b'])
+    expect(partial.sections.agentConversations).toMatchObject({
+      conversations: { a: { messages: [{ rawText: 'updated history' }] }, b: { id: 'b' } },
+      conversationOrder: ['a', 'b'],
+      activeConversationId: 'b',
+    })
+    await save('two', 'different owner')
+    const other = await service.getSnapshot(workspaceA, 'two', versions)
+    expect(other.conversationFiles?.reused).toEqual([])
+    expect(other.sections.agentConversations).toMatchObject({
+      conversations: { a: { messages: [{ rawText: 'different owner' }] } },
+    })
+    const cold = await service.getSnapshot(workspaceA, 'one')
+    expect(cold.sections.agentConversations).toMatchObject({
+      conversations: { b: { messages: [{ rawText: 'history' }] } },
+    })
+  })
+
+  it('merges message deltas in order, rejects missing bases and restores complete history after restart', async () => {
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    const save = (body: unknown) =>
+      service.setSection(
+        workspaceA,
+        'agentConversations',
+        {
+          conversations: { a: body },
+          conversationOrder: ['a'],
+          activeConversationId: 'a',
+        },
+        'owner',
+      )
+    const delta = {
+      id: 'a',
+      messageOrder: ['old', 'new', 'last'],
+      messageDelta: true,
+      messages: [{ id: 'new', rawText: 'new' }],
+    }
+    await expect(save(delta)).rejects.toThrow('完整会话')
+    await save({ id: 'a', messages: [{ id: 'old', rawText: 'old' }] })
+    await expect(save(delta)).rejects.toThrow('完整会话')
+    await save({
+      id: 'a',
+      messages: [
+        { id: 'old', rawText: 'old' },
+        { id: 'last', rawText: 'last' },
+      ],
+    })
+    await save(delta)
+    const restarted = new WorkspaceStateService()
+    await restarted.loadState()
+    const section = (await restarted.getSnapshot(workspaceA, 'owner')).sections.agentConversations
+    expect(section).toMatchObject({
+      conversations: {
+        a: { messages: [{ rawText: 'old' }, { rawText: 'new' }, { rawText: 'last' }] },
+      },
+    })
+    expect(section).not.toHaveProperty('conversations.a.messageDelta')
+    expect(section).not.toHaveProperty('conversations.a.messageOrder')
+  })
+
   it('updates only conversations in a partial payload without deleting or reading others', async () => {
     const service = new WorkspaceStateService()
     await service.loadState()

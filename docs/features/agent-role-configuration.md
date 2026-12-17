@@ -10,7 +10,7 @@
 > `docs/features/agent-system.md`、`docs/features/context-action-system.md`。
 
 已确认以下产品决策：切换角色保留同一用户会话和完整可见历史，但重建内部 Runtime
-Session；中间 Workbench 全局只保留一个“角色配置”Tab，点击左侧列表只切换这个 Tab
+Session；每个工作空间的 Workbench 只保留一个“角色配置”Tab，点击左侧列表只切换这个 Tab
 正在查看的角色；内置角色只读且可复制，本地角色在同一 Tab 编辑并以不可变版本保存；只提供
 全局“新会话默认角色”，暂不增加工作空间级默认值。
 
@@ -203,10 +203,10 @@ Sidebar 当前包含“我的角色”“内置角色”和可折叠的“已归
 
 ### 角色配置 Tab
 
-Tab 类型为 `agent-role`，全局最多只能存在一个，不按 `roleId@version` 分页。Tab 内的
+Tab 类型为 `agent-role`，每个工作空间最多保留一个，不按 `roleId@version` 分页。Tab 内的
 `agentRole` 引用只是“正在查看哪个角色”的瞬时界面状态；点击左侧角色行会原位更新它，
-不会新建 Tab，也不会修改会话配置。该 Tab 不属于某个工作空间，但所有“应用”动作必须
-明确显示当前目标会话和工作空间。
+不会新建 Tab，也不会修改会话配置。该 Tab 随工作空间保存和恢复。角色定义仍全局共享，所有“应用”动作必须
+明确显示当前目标会话和工作空间。切换工作空间时，未保存的角色修改须先保存、放弃或取消切换。
 
 Tab 展示：
 
@@ -463,8 +463,7 @@ flowchart TB
 - 角色 Manifest 只引用 Skill；Skill Registry 拥有定义和可用状态，会话拥有用户实际挂载的
   Skill。缺少 Skill 时不得把引用复制成一份角色内 Skill 定义。
 - `AgentConversationState.configuration` 是会话绑定的唯一持久状态。
-- 唯一角色配置 Tab 的 `agentRole` / `selectedRoleRef` 只属于 renderer 视图状态，不写入
-  WorkspaceState，也不能覆盖 `AgentConversationState.configuration.roleRef`。
+- 角色配置 Tab 只在当前工作空间的标签列表中保存所查看角色的引用。它不能覆盖 `AgentConversationState.configuration.roleRef`。
 - `AgentBridge` 的角色 Map 只能是当前进程的派生运行缓存，不能接受独立修改，也不能在
   renderer 缺字段时静默回退默认角色。
 - 角色变更使用显式异步 command，并立即调用原子持久化，不依赖普通消息更新顺带落盘。
@@ -598,7 +597,7 @@ configuration: {
 
 - C1 已实现：新旧快照双读、新配置单写；同会话切换角色；运行 Session 失效；每轮发送
   配置回执；持久化失败回滚。
-- C2 已实现：Activity Bar“角色”、角色 Sidebar、全局唯一且可原位切换查看目标的只读
+- C2 已实现：Activity Bar“角色”、角色 Sidebar、工作空间内唯一且可原位切换查看目标的只读
   “角色配置”Tab、Composer 快速选择和统一领域命令入口。
 - C3 首版已实现：全局新会话默认角色、缺失版本显式不可用/迁移、列表重试和诊断投影。
 - C4 / R1 内容实现候选已完成：七个内置角色均具备结构化 Manifest、内置只读 `SOUL.md`、
@@ -696,7 +695,7 @@ IPC、测试和构建只作为工程门禁，不单独计为产品进度。AI �
 ### R3：本地自定义角色（研发候选已实现）
 
 - 左侧增加“我的角色”和“新建角色”；内置角色只读，但可复制为本地角色。
-- 继续复用全局唯一角色配置 Tab，编辑名称、简介、目标、场景、行为规则、边界、示例、
+- 继续复用工作空间内唯一的角色配置 Tab，编辑名称、简介、目标、场景、行为规则、边界、示例、
   `SOUL.md` 和建议 Skill 引用。
 - 保存产生不可变新版本；已有会话固定旧版本，升级必须由用户显式触发。
 - 支持复制、归档、恢复和“在新会话试用”；被会话引用的版本不能直接物理删除。
@@ -739,7 +738,7 @@ R3 持久化模型落地。最终产品完成仍按 R0-R4 的真人动作一起�
 1. 角色定义是可版本化内容；“当前会话使用哪个角色”才是会话配置。角色不是会话本身，
    也不是 Skill。
 2. 切换角色不创建新用户会话，但必须隔离不兼容的 Claude Runtime Session。
-3. Workbench 全局只有一个角色配置 Tab；左侧角色列表只切换它的查看目标。
+3. 每个工作空间只有一个角色配置 Tab。左侧角色列表只切换当前工作空间的查看目标。
 4. Activity、Sidebar、配置 Tab 和 Composer 必须共享一个配置命令和一个会话状态所有者。
 5. `SOUL.md` 属于角色内容，Skill 属于流程能力；角色只引用建议 Skill，不能复制 Skill
    定义或隐式挂载。

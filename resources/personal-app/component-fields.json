@@ -1,0 +1,8 @@
+{
+  "DiaryDayView": ["selected", "today", "entries.length", "dated.length"],
+  "DiaryLongTermHome": ["list.length"],
+  "DiaryPlans": ["today", "dated.length", "tasks.length"],
+  "DiaryLedgerView": ["today", "kind.title", "diaries.length", "kind.fields.length"],
+  "DiaryTasksView": ["tasks.length"],
+  "DiaryAffairsView": ["today", "diaries.length"]
+}

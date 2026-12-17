@@ -29,6 +29,18 @@ function ActivityIcon(
   )
 }
 
+export function ActivityPersonalizationIcon(props: ActivityIconProps): ReactElement {
+  return ActivityIcon(
+    props,
+    <>
+      <path d="M3 5h4m5 0h9M3 12h10m6 0h2M3 19h1m5 0h12" />
+      <circle cx="9.5" cy="5" r="2.5" />
+      <circle cx="16" cy="12" r="2.5" />
+      <circle cx="6.5" cy="19" r="2.5" />
+    </>,
+  )
+}
+
 export function ActivityProjectsIcon(props: ActivityIconProps): ReactElement {
   return ActivityIcon(
     props,

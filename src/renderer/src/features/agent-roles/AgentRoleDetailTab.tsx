@@ -151,7 +151,13 @@ export function AgentRoleDetailTab({ tab }: { tab: Tab }): React.ReactElement {
     }
     if (openEditor) editAfterCopyRoleId.current = result.role.roleId
     notifyAgentRolesChanged()
-    openTab({ type: 'agent-role', title: '角色配置', icon: '◇', agentRole: result.role })
+    openTab({
+      type: 'agent-role',
+      workspaceRef: activeWorkspaceRef,
+      title: '角色配置',
+      icon: '◇',
+      agentRole: result.role,
+    })
     showToast(
       openEditor
         ? `已创建可编辑副本「${result.role.label}」`

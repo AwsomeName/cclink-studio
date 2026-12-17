@@ -1,3 +1,4 @@
+import { markConversationDelta } from '../features/agent-conversations/conversation-save-batches'
 import { deskRuntimeBinding } from '@shared/owner/overrides'
 import { isTransientMount } from '../features/agent-conversations/payload'
 import { isOwnerConversationId, parseOwnerConversation } from '@shared/owner/profile'
@@ -32,7 +33,10 @@ import type {
 } from '@shared/agent-protocol'
 import type { AgentImageAttachment } from '@shared/ipc/agent'
 import type { AgentMessageImageAsset } from '@shared/image-attachment'
-import type { WorkspaceStateSetSectionOptions } from '@shared/ipc/workspace-state'
+import type {
+  WorkspaceStateSetSectionOptions,
+  WorkspaceStateSnapshot,
+} from '@shared/ipc/workspace-state'
 import {
   DEFAULT_AGENT_RUNTIME_BINDING,
   agentRuntimeBindingsEqual,
@@ -250,7 +254,7 @@ interface AgentState {
   removeMountedSkill: (skill: AgentMountedSkill, conversationId?: string) => Promise<boolean>
   hydrateFromWorkspaceState: (
     value: unknown,
-    options?: { workspaceRef?: WorkspaceRef; merge?: boolean },
+    options?: { workspaceRef?: WorkspaceRef; merge?: boolean; versions?: [string, string][] },
   ) => void
 }
 
@@ -657,6 +661,48 @@ function clearAllConversationPersistenceTracking(): void {
   }
 }
 
+// Retain no second collection. A changed or released conversation automatically
+// loses the read hint. The main process also validates the file before omitting it.
+const fileVersions = new WeakMap<
+  AgentConversationState,
+  { ownerKey: string | null; version: string }
+>()
+
+export async function readWorkspaceForSwitch(
+  key: string | null,
+  ownerKey: string | null,
+): Promise<WorkspaceStateSnapshot> {
+  const known: [string, string][] = []
+  const retained = new Map<string, AgentConversationState>()
+  for (const conversation of Object.values(useAgentStore.getState().conversations)) {
+    const hint = fileVersions.get(conversation)
+    if (
+      !hint ||
+      hint.ownerKey !== ownerKey ||
+      conversationWorkspaceKey(conversation) !== key ||
+      !conversation.id ||
+      conversation.id.length > 1024
+    )
+      continue
+    known.push([conversation.id, hint.version])
+    retained.set(conversation.id, conversation)
+    if (known.length === 1024) break
+  }
+  const api = window.cclinkStudio.workspaceState
+  if (!known.length) return api.get(key, ownerKey)
+  const snapshot = await api.get(key, ownerKey, known)
+  const section = snapshot.sections.agentConversations as
+    | { conversations?: Record<string, unknown> }
+    | undefined
+  for (const id of snapshot.conversationFiles?.reused ?? []) {
+    const ref = retained.get(id)
+    if (!ref || !section?.conversations || !Object.hasOwn(section.conversations, id))
+      return api.get(key, ownerKey)
+    section.conversations[id] = ref
+  }
+  return snapshot
+}
+
 function persistConversationCollectionNow(
   collection: AgentConversationCollection,
   workspaceKey: string | null,
@@ -699,6 +745,19 @@ function persistConversationCollectionNow(
   const payload = buildAgentConversationWorkspaceSnapshot(collection, workspaceKey, {
     includeConversationIds: changedIds,
   })
+  // Only diff against a confirmed revision, never a queued one. History edits
+  // and retries retain the full snapshot and their original ordering guarantees.
+  if (!options && !behavior?.forceSend) {
+    for (const [id, ref] of attemptedRefs) {
+      const snapshot = payload.conversations[id]
+      if (snapshot)
+        markConversationDelta(
+          snapshot,
+          ref.messages,
+          () => acknowledgedByBucket.get(bucketKey)?.conversations.get(id)?.messages,
+        )
+    }
+  }
   recordRendererWork(
     RENDERER_WORK_CONVERSATION_SNAPSHOT,
     performance.now() - snapshotStartedAt,
@@ -1831,7 +1890,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         const messages = [
           ...conversation.messages,
           {
-            id: `user-${Date.now()}`,
+            id: `user-${crypto.randomUUID()}`,
             role: 'user' as const,
             content: [{ type: 'text' as const, text: content }],
             rawText: content,
@@ -1878,7 +1937,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         messages: [
           ...conversation.messages,
           {
-            id: `system-${Date.now()}`,
+            id: `system-${crypto.randomUUID()}`,
             role: 'system' as const,
             content: [{ type: 'text' as const, text: content }],
             rawText: content,
@@ -2620,6 +2679,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
 
     if (rawSnapshot?.conversations && parsed) {
       const ownerKey = getWorkspaceStateOwnerKey()
+      const versions = new Map(options?.versions)
       const hydratedIdsForTarget: string[] = []
       const allIdsForTarget: string[] = []
       for (const id of next.conversationOrder) {
@@ -2640,6 +2700,8 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         ) {
           const bucketKey = conversationSaveBucketKey(convWorkspaceKey, ownerKey)
           getOrCreateAcknowledgedBucket(bucketKey).conversations.set(id, conversation)
+          const version = versions.get(id)
+          if (version) fileVersions.set(conversation, { ownerKey, version })
           if (convWorkspaceKey === targetWorkspaceKey) {
             hydratedIdsForTarget.push(id)
           }

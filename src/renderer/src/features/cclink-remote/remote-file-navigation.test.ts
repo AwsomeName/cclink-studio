@@ -1,3 +1,4 @@
+import { useWorkspaceStore } from '../../stores/workspace-store'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { RemoteWorkspaceRef } from '@shared/workspace-ref'
 import { useTabStore } from '../../stores/tab-store'
@@ -15,6 +16,7 @@ const workspaceRef: RemoteWorkspaceRef = {
 }
 
 beforeEach(() => {
+  useWorkspaceStore.getState().commitActiveWorkspace(workspaceRef)
   useTabStore.setState({ tabs: [], activeTabId: null })
 })
 

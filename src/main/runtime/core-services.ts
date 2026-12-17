@@ -44,6 +44,7 @@ import { registerArticlePublishingIpc } from '../article-publishing/article-publ
 import { registerWechatIPC } from '../ipc/wechat-ipc'
 import { SettingsService } from '../settings/settings-service'
 import { activateInstalledManagedClaude, registerSettingsIpc } from '../settings/settings-ipc'
+import { PersonalAppRuntime } from '../personal-app/personal-app-runtime'
 import { createPersonalizationService } from '../personalization/personalization-runtime'
 import { CredentialService } from '../credentials/credential-service'
 import { registerCredentialsIpc } from '../credentials/credentials-ipc'
@@ -257,6 +258,7 @@ export async function bootstrapStateServices(runtime: CclinkStudioRuntimeState):
     (id, sessionId) =>
       !runtime.agentBridge ||
       runtime.agentRuntimeStateStore?.getSession(id)?.sessionId === sessionId,
+    () => runtime.credentialService?.resolveCredential('git:github')?.token ?? null,
   )
   await runtime.workspaceStateService.loadState()
   runtime.workbenchTabModel = new WorkbenchTabModel(runtime.workspaceStateService)
@@ -345,6 +347,7 @@ export async function shutdownStateServices(runtime: CclinkStudioRuntimeState): 
   await runShutdownStep('MediaAssetService', () => runtime.mediaAssetService?.flush())
   await runShutdownStep('VideoGenerationService', () => runtime.videoGenerationService?.flush())
   await runShutdownStep('MediaRenderService', () => runtime.mediaRenderService?.flush())
+  runtime.workspaceStateService?.stopHubReads()
   await runShutdownStep('WorkspaceStateService', () => runtime.workspaceStateService?.flush())
   await runShutdownStep('UsageLedgerService', () => runtime.usageLedgerService?.flush())
   await runShutdownStep('AgentRoleRegistry', () => runtime.agentRoleRegistry?.flush())
@@ -388,6 +391,13 @@ export async function bootstrapMainProcessServices(
     linkedDirectoryGrantsPath: join(app.getPath('userData'), 'linked-directory-grants.json'),
   })
 
+  runtime.personalApp = new PersonalAppRuntime(
+    runtime.mainWindow,
+    runtime.workspaceStateService!,
+    runtime.fileService,
+    runtime.trustedRendererGuard,
+    runtime,
+  )
   runtime.workspaceStateService!.setBriefChangeListener((path) => {
     const win = runtime.mainWindow
     if (win && !win.isDestroyed()) win.webContents.send(workspaceStateIpcEvents.briefChanged, path)
@@ -476,7 +486,7 @@ export async function bootstrapMainProcessServices(
   runtime.rendererWorkspaceStateFlush = new RendererWorkspaceStateFlushCoordinator(
     runtime.mainWindow,
     runtime.trustedRendererGuard,
-    { isDev: runtime.isDev },
+    { isDev: runtime.isDev, hideOnClose: process.platform === 'darwin' },
   )
   console.log('[CCLink Studio] 工作台状态 IPC 已注册')
 
@@ -530,6 +540,7 @@ export async function bootstrapMainProcessServices(
     const codexHostAdapter = new CodexHostSlotAdapter(codexHostConnections)
     // ADR 0045: same connection store; the provider is the only reader of tokens for files.
     const codexHostSessions = new CodexHostSessionService({
+      fullAccess: () => runtime.permissionManager?.getMode() === 'full',
       networkOnline: () => net.isOnline(),
       connections: codexHostConnections,
       store: new CodexHostSessionStore(app.getPath('userData')),
@@ -959,6 +970,7 @@ export async function bootstrapMainProcessServices(
     ownerAffairs,
     (a) => ownerRuntime.saved(a, true),
     async (title, context) =>
+      runtime.permissionManager?.getMode() === 'full' ||
       (await runtime.permissionManager?.requestConfirmation({
         conversationId: context.conversationId,
         runId: context.agentRunId ?? undefined,
@@ -1081,8 +1093,7 @@ export async function bootstrapMainProcessServices(
   registerOwnerSources(runtime.trustedRendererGuard, ownerSources, ownerFiles, async (req) => {
     const permissions = runtime.permissionManager
     if (!permissions) return 'denied'
-    // Owner's prompt goes through the shared mechanism; the path comes from a note, so it is
-    // always asked, shown in full and never remembered as "always allow".
+    if (permissions.getMode() === 'full') return 'approved'
     return permissions.requestDecision({
       conversationId: req.conversationId,
       toolName: 'owner_read_local_file',
@@ -1098,6 +1109,7 @@ export async function bootstrapMainProcessServices(
     async (req) => {
       const permissions = runtime.permissionManager
       if (!permissions) return 'denied'
+      if (permissions.getMode() === 'full') return 'approved'
       return permissions.requestDecision({
         conversationId: req.conversationId,
         toolName: 'owner_web_more',
@@ -1791,6 +1803,8 @@ export async function shutdownMainProcessServices(
   runtime.cclinkAuthService = null
   runtime.cclinkRemoteService = null
   runtime.officialIntegration = null
+  runtime.personalApp?.dispose()
+  runtime.personalApp = null
   runtime.fileService = null
   runtime.gitWorkspaceService = null
   runtime.gitBackupService = null

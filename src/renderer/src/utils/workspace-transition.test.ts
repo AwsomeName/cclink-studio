@@ -124,7 +124,68 @@ afterEach(() => {
 })
 
 describe('workspace-transition', () => {
+  it('can switch away during a stalled layout save without writing unchanged drafts', async () => {
+    let release!: () => void
+    const stalled = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const write = vi.mocked(window.cclinkStudio.workspaceState.setSection)
+    write.mockImplementation(async (key, section) => {
+      if (key === '/workspace/a' && section === 'layout') await stalled
+      return { success: true }
+    })
+    write.mockClear()
+    try {
+      const transition = await prepareWorkspaceRuntimeTransition(localWorkspaceRef('/workspace/b'))
+      expect(await applyWorkspaceRuntimeTransition(transition)).toBe(true)
+      expect(
+        write.mock.calls.some(([key, section]) => key === '/workspace/a' && section === 'layout'),
+      ).toBe(true)
+      expect(write.mock.calls.some(([, section]) => section === 'editorDrafts')).toBe(false)
+    } finally {
+      release()
+    }
+  })
+
+  it('shares the pending draft save, includes late edits and does not write it a third time', async () => {
+    const write = vi.mocked(window.cclinkStudio.workspaceState.setSection)
+    let release!: () => void
+    const stalled = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    write.mockImplementation(async (_key, section) => {
+      if (section === 'editorDrafts') await stalled
+      return { success: true }
+    })
+    write.mockClear()
+    const editor = useEditorStore.getState()
+    editor.initVirtualFile('virtual:note', 'first')
+    const preparing = prepareWorkspaceRuntimeTransition(localWorkspaceRef('/workspace/b'))
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(window.cclinkStudio.workspaceState.get).not.toHaveBeenCalled()
+      editor.updateContent('virtual:note', 'final')
+    } finally {
+      release()
+    }
+    expect(await applyWorkspaceRuntimeTransition(await preparing)).toBe(true)
+    const drafts = write.mock.calls.filter(([, section]) => section === 'editorDrafts')
+    expect(drafts).toHaveLength(2)
+    expect(drafts.at(-1)?.[2]).toMatchObject({
+      files: { 'virtual:note': { currentContent: 'final' } },
+    })
+  })
+
+  it('keeps edits when reopening the current workspace while it is being activated', async () => {
+    const transition = await prepareWorkspaceRuntimeTransition(localWorkspaceRef('/workspace/a'))
+    useEditorStore.getState().initVirtualFile('virtual:note', 'late')
+    await applyWorkspaceRuntimeTransition(transition)
+    expect(useEditorStore.getState().files['virtual:note'].currentContent).toBe('late')
+  })
+
   it('retains the current workspace and dirty content when draft persistence fails', async () => {
+    const setSection = vi.mocked(window.cclinkStudio.workspaceState.setSection)
+    setSection.mockResolvedValue({ success: false, error: '磁盘已满' })
     useEditorStore.setState({
       files: {
         '/workspace/a/note.md': {
@@ -135,8 +196,6 @@ describe('workspace-transition', () => {
         },
       },
     })
-    const setSection = vi.mocked(window.cclinkStudio.workspaceState.setSection)
-    setSection.mockResolvedValue({ success: false, error: '磁盘已满' })
     await expect(
       prepareWorkspaceRuntimeTransition(localWorkspaceRef('/workspace/b')),
     ).rejects.toThrow('草稿未能保存')
@@ -611,4 +670,41 @@ describe('workspace-transition', () => {
       '[WorkspaceTransition] Terminal runtime reconciliation timed out',
     )
   })
+})
+
+it('preserves a background open arriving after the target snapshot was read', async () => {
+  const ref = localWorkspaceRef('/workspace/b')
+  const transition = await prepareWorkspaceRuntimeTransition(ref)
+  const stored = { id: 'b', type: 'editor', title: 'B', icon: 'B', workspaceRef: ref }
+  const initial = {
+    workspaceKey: ref.path,
+    ownerKey: 'local:owner-1',
+    revision: 1,
+    tabs: [stored],
+    activeTabId: stored.id,
+  }
+  const getProjection = vi.fn().mockResolvedValue(initial)
+  const applyDelta = vi.fn(async (delta) => {
+    const projection = {
+      ...initial,
+      revision: 2,
+      tabs: [stored, ...delta.upserts],
+      activeTabId: delta.activeTabId,
+    }
+    getProjection.mockResolvedValue(projection)
+    return { success: true, projection }
+  })
+  Object.assign(window.cclinkStudio, { workbenchTabs: { getProjection, applyDelta } })
+  const { openAgentFileTab } = await import('../stores/tab-store')
+  openAgentFileTab(
+    { type: 'model', title: 'late.step', icon: 'M', filePath: ref.path + '/late.step' },
+    ref.path,
+  )
+  expect(useTabStore.getState().activeTabId).toBe('browser-a')
+  expect(await applyWorkspaceRuntimeTransition(transition, { flush: false })).toBe(true)
+  expect(useTabStore.getState().getActiveTab()).toMatchObject({
+    title: 'late.step',
+    workspaceRef: ref,
+  })
+  expect(useTabStore.getState().tabs).toContainEqual(stored)
 })

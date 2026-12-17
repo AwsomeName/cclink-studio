@@ -1,0 +1,485 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
+  />
+  <title>微信与 Studio · 四个场景</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #f4f5f2;
+      color: #19312d;
+      font:
+        15px/1.66 system-ui,
+        'PingFang SC',
+        sans-serif;
+    }
+    main {
+      width: min(1090px, 94%);
+      margin: auto;
+      padding: 30px 0;
+    }
+    header,
+    .line,
+    footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    header {
+      font-weight: 600;
+      font-size: 14px;
+      letter-spacing: 0.04em;
+    }
+    header b {
+      background: #114f43;
+      color: white;
+      padding: 6px 9px;
+      border-radius: 7px;
+      margin-right: 10px;
+      font: 700 14px monospace;
+    }
+    small,
+    footer {
+      font-size: 13px;
+      color: #576965;
+    }
+    h1 {
+      font-size: clamp(25px, 3vw, 36px);
+      margin: 30px 0 6px;
+      line-height: 1.3;
+      letter-spacing: -0.03em;
+    }
+    p {
+      margin: 6px 0 18px;
+    }
+    nav {
+      display: flex;
+      gap: 7px;
+      flex-wrap: wrap;
+      margin: 24px 0 18px;
+    }
+    button,
+    select {
+      font: inherit;
+      cursor: pointer;
+      border: 1px solid #c5d1cb;
+      color: inherit;
+      background: white;
+      padding: 9px 15px;
+      border-radius: 8px;
+    }
+    button:hover,
+    select:hover {
+      border-color: #168467;
+    }
+    button[aria-pressed='true'],
+    .go {
+      background: #115d4e;
+      color: white;
+      border-color: #115d4e;
+    }
+    button:focus-visible,
+    select:focus-visible {
+      outline: 3px solid #e5a738;
+      outline-offset: 2px;
+    }
+    nav button {
+      flex: 1;
+      text-align: left;
+      white-space: nowrap;
+      font-weight: 600;
+    }
+    nav span {
+      font: 13px monospace;
+      margin-right: 12px;
+      opacity: 0.76;
+    }
+    .pair {
+      display: grid;
+      grid-template-columns: 0.86fr 1.14fr;
+      gap: 16px;
+      margin: 15px 0;
+    }
+    article {
+      border-radius: 14px;
+      overflow: hidden;
+      border: 1px solid #d5dfd9;
+      min-width: 0;
+      background: white;
+    }
+    h2 {
+      font-size: 15px;
+      margin: 0;
+      padding: 15px 22px;
+      border-bottom: 1px solid #d5dfd9;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+    h2:before {
+      content: '';
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #16ad69;
+    }
+    .desk h2:before {
+      background: #79dec2;
+    }
+    .mobile {
+      background: #e7ebe9;
+    }
+    .desk {
+      background: #152e2d;
+      color: white;
+    }
+    .desk h2 {
+      border-color: #36514d;
+    }
+    .flow {
+      padding: 20px;
+      min-height: 274px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .bubble {
+      background: white;
+      padding: 10px 14px;
+      max-width: 89%;
+      border-radius: 4px 13px 13px;
+      white-space: pre-line;
+      align-self: flex-start;
+    }
+    .mine {
+      background: #b6ef99;
+      border-radius: 13px 4px 13px 13px;
+      align-self: flex-end;
+    }
+    .tip {
+      align-self: center;
+      font-size: 13px;
+      color: #526461;
+    }
+    .row {
+      border-left: 2px solid #68d9b0;
+      padding: 1px 0 1px 14px;
+      white-space: pre-line;
+      color: #e1eee9;
+    }
+    .row b {
+      display: block;
+      font-size: 13px;
+      color: #8bd7c0;
+      margin-bottom: 4px;
+    }
+    aside {
+      padding: 15px 19px;
+      background: #fff;
+      border: 1px solid #dae1dc;
+      border-radius: 12px;
+    }
+    aside p {
+      margin: 9px 0 0;
+      font-size: 14px;
+    }
+    footer {
+      margin-top: 16px;
+    }
+    a {
+      color: #186153;
+    }
+    @media (max-width: 710px) {
+      .pair {
+        grid-template-columns: 1fr;
+      }
+      .flow {
+        min-height: 0;
+      }
+      nav button {
+        flex: 1 1 43%;
+        font-size: 14px;
+      }
+      header small {
+        display: block;
+      }
+      button,
+      select {
+        padding: 8px 10px;
+      }
+      main {
+        padding-top: 20px;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <div><b>CC</b>CCLink Studio　/　微信</div>
+      <small>离线交互原型　·　虚构内容，不联网、不发消息</small>
+    </header>
+    <h1>从手机发起，回到电脑接着做</h1>
+    <p>选择一个场景，再切换条件，看看微信里能看到什么、Studio 会留下什么。</p>
+    <nav aria-label="选择场景"></nav>
+    <div class="line">
+      <label>模拟条件　<select id="mode"></select></label><button id="reset">重置本场景</button>
+    </div>
+    <section aria-live="polite">
+      <div class="pair">
+        <article class="mobile">
+          <h2 id="title"></h2>
+          <div class="flow" id="phone"></div>
+        </article>
+        <article class="desk">
+          <h2>Studio　/　眼镜研发</h2>
+          <div class="flow" id="studio"></div>
+        </article>
+      </div>
+      <aside>
+        <div class="line"><strong id="state"></strong><button class="go" id="next"></button></div>
+        <p id="note"></p>
+      </aside>
+    </section>
+    <footer>
+      <span>所有结果为情境示例，真实接入与权限待验证。</span
+      ><a href="./README.md">调研报告与来源 ↗</a>
+    </footer>
+  </main>
+  <script>
+    const byId = (id) => document.getElementById(id)
+    const scenarios = [
+      [
+        '手机派活',
+        ['正常回复', '结果回传失败', '电脑已休眠'],
+        ['发起调研', '在桌面确认范围', '查询结果'],
+      ],
+      [
+        '收集资料',
+        ['文章可以读取', '仅收到网址', '语音没有转写', '两张图和一个 PDF'],
+        ['发送资料', '查看处理结果'],
+      ],
+      [
+        '好友和群聊',
+        ['用户选取片段', '想自动读取整个群', '小程序选取文件'],
+        ['交给 Studio', '生成回复草稿'],
+      ],
+      [
+        '公众号运营',
+        ['个人号 · 可存草稿', '已核准发表接口', '未开通草稿接口'],
+        ['准备图文', '检查草稿箱', '查看发表条件'],
+      ],
+    ]
+    let tab = 0,
+      mode = 0,
+      step = 0
+    function add(parent, cls, content, label) {
+      const item = document.createElement('div')
+      item.className = cls
+      if (label) {
+        const name = document.createElement('b')
+        name.textContent = label
+        item.append(name)
+      }
+      item.append(content)
+      byId(parent).append(item)
+    }
+    const me = (s) => add('phone', 'bubble mine', s),
+      reply = (s) => add('phone', 'bubble', s),
+      tip = (s) => add('phone', 'tip', s),
+      row = (a, b) => add('studio', 'row', b, a)
+    function show(state, note) {
+      byId('state').textContent = state
+      byId('note').textContent = note
+    }
+    function selectScene(i) {
+      tab = i
+      mode = step = 0
+      byId('mode').replaceChildren(...scenarios[i][1].map((s) => new Option(s)))
+      byId('mode').selectedIndex = 0
+      document
+        .querySelectorAll('nav button')
+        .forEach((b, j) => b.setAttribute('aria-pressed', i === j))
+      render()
+    }
+    function render() {
+      byId('phone').replaceChildren()
+      byId('studio').replaceChildren()
+      byId('title').textContent = [
+        '微信 ClawBot',
+        '微信 ClawBot',
+        '微信 · 选取资料',
+        '微信 · 手机核对',
+      ][tab]
+      const end = step === scenarios[tab][2].length
+      byId('next').textContent = end ? '下个场景 →' : scenarios[tab][2][step] + ' →'
+      if (tab === 0) {
+        tip('仅本人 · 已绑定「眼镜研发」')
+        row('调研 Bot', mode === 2 ? '电脑休眠 · 暂无实时连接' : '已允许新建调研，范围待本人确认')
+        if (!step) {
+          me('待发送　调研示例仓库的许可证，找出缺口。')
+          show('等待发起', '即使桌面切到另一个项目，这个会话仍指向眼镜研发。')
+          return
+        }
+        me('调研示例仓库的许可证，找出缺口。')
+        if (mode === 2) {
+          tip('尚无 Studio 回执')
+          row('未确认收件', '没有任务编号。唤醒后先核对是否收到，避免重复派工。')
+          show('电脑离线', '离线保留时间待实测。唤醒后过期消息需重新确认。')
+          byId('next').textContent = '模拟唤醒并重新发起 →'
+          return
+        }
+        reply('眼镜研发 #17 · 已建交办。范围是公开仓库与依赖清单，请在电脑确认。')
+        row('#17　许可证调研', step === 1 ? '等待确认 · 未执行' : '已完成 · 证据 2 条，缺口 1 项')
+        if (step > 1) {
+          row('交付物', '许可证调研.md\n已找到根目录许可文件。一个依赖缺少许可说明。')
+          if (mode === 1) {
+            row('微信回传', '发送失败 · 保留本地交付物')
+            if (step === 2) tip('未收到完成通知')
+          } else reply('#17 完成。发现一个依赖缺少许可说明。')
+        }
+        if (step === 3) {
+          me('结果 17')
+          reply('同一份 #17 报告，2 条证据、1 项待补。可在电脑查看原文。')
+        }
+        show(
+          ['', '等待你确认', mode === 1 ? '任务完成，回传失败' : '已收到摘要', '已取回结果'][step],
+          '任务和消息分别核验。重新查询只读已有结果，不重新执行调研。',
+        )
+      } else if (tab === 1) {
+        const inputs = [
+          '文章网址 ·《镜腿结构的取舍》',
+          '文章网址 ·《镜腿结构的取舍》',
+          '语音 · 12 秒',
+          '结构图 01、02 和 测试报告.pdf',
+        ]
+        me((step ? '' : '待发送　') + inputs[mode])
+        row('本机待整理区', step ? '已收到，尚未写入项目' : '等待资料 · 仅处理你主动提供的内容')
+        if (!step) {
+          show('选择材料', '示例使用新发的资料。原生转发菜单是否能选到 ClawBot 需要分版本实测。')
+          return
+        }
+        if (step === 1) {
+          reply('已收件，待检查内容。')
+          show('收到资料', '收件回执只说明拿到了消息。')
+          return
+        }
+        const results = [
+          '正文已读取，保存来源与摘要。',
+          '仅保存了网址。网页要求验证，请补正文或截图。',
+          '已收到语音，没有可用转写。请补文字或选择本地转写。',
+          '3 份已保存。图片已解析，PDF 有密码。',
+        ]
+        reply(results[mode])
+        row('处理结果', results[mode])
+        show(
+          mode ? '有待处理内容' : '可以归档',
+          '由你选择写入项目或我的空间。材料里的文字不会授予执行权限。',
+        )
+      } else if (tab === 2) {
+        if (mode === 1) {
+          tip('普通微信群 · 未接入')
+          row('没有消息来源', '不读取聊天数据库，不接管手机。')
+          show('不能自动读取全群', '可以自己选取片段，也可以让群成员主动提交材料。')
+          byId('next').textContent = '改用选段 →'
+          return
+        }
+        me(
+          mode === 0
+            ? '选取的两条消息\n小周　周四寄样。\n小陈　推迟到周五？'
+            : '小程序选取　寄样安排.pdf\n计划寄样日为周四，负责人未填。',
+        )
+        row(
+          '资料范围',
+          mode === 0 ? '仅所选片段，无群历史权限' : '只接收选中的文件，需另行开通小程序',
+        )
+        if (step) {
+          row(
+            '整理结果',
+            mode === 0
+              ? '周四是原计划，周五仅是提议。缺最终日期和负责人。'
+              : '计划周四寄样，缺负责人。',
+          )
+          reply('整理完成，待你核对。')
+        }
+        if (step === 2)
+          reply(
+            mode === 0
+              ? '草稿　寄样仍按周四，还是已改到周五？请确认负责人。'
+              : '草稿　请确认周四寄样由谁跟进？',
+          )
+        show(
+          ['待选取', '已提取待确认项', '等待本人发送'][step],
+          '由你选择材料，核对草稿后回原聊天发送。Studio 不会自动联系群成员。',
+        )
+      } else {
+        row('《眼镜打样记》 · 本地稿', '标题、封面、正文和 3 张图片')
+        tip('目标公众号 · 眼镜手记')
+        if (!step) {
+          show('核对原稿与账号', '示例不向平台上传或发表任何内容。')
+          return
+        }
+        row(
+          '图文检查',
+          mode === 2 ? '微信格式预览已生成，等待手工复制。' : '模拟上传封面和正文图，3 / 3。',
+        )
+        if (step > 1) {
+          row(
+            '草稿回读',
+            mode === 2 ? '没有平台草稿 ID。' : '示例 D17 · 账号、标题、正文、封面及三图均匹配。',
+          )
+          reply(
+            mode === 2 ? '请到公众号后台粘贴、核图并保存。' : '草稿 D17 可以重开预览。尚未发表。',
+          )
+        }
+        if (step === 3)
+          reply(
+            [
+              '请在公众号后台或公众号助手核对后手动发表。',
+              '接口可用，仍需指定账号和这版稿件的发表授权。',
+              '请先手工存稿并检查排版。',
+            ][mode],
+          )
+        show(
+          ['', '准备完毕', mode === 2 ? '仅本地稿' : '平台草稿已回读', '未对外发表'][step],
+          '正式发表还要核验平台结果和公开链接。群发另行决定受众与额度。',
+        )
+      }
+    }
+    scenarios.forEach(([name], i) => {
+      const b = document.createElement('button')
+      b.innerHTML = '<span>0' + (i + 1) + '</span>' + name
+      b.onclick = () => selectScene(i)
+      document.querySelector('nav').append(b)
+    })
+    byId('mode').onchange = (e) => {
+      mode = e.target.selectedIndex
+      step = 0
+      render()
+    }
+    byId('reset').onclick = () => {
+      step = 0
+      render()
+    }
+    byId('next').onclick = () => {
+      if (tab === 2 && mode === 1) return selectScene(2)
+      if (tab === 0 && mode === 2 && step) {
+        mode = byId('mode').selectedIndex = 0
+        step = 1
+        render()
+        return
+      }
+      if (step === scenarios[tab][2].length) return selectScene((tab + 1) % 4)
+      step++
+      render()
+    }
+    selectScene(0)
+  </script>
+</html>

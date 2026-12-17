@@ -1,3 +1,8 @@
+import { readHubOverview, readHubPreset } from './project-hub'
+import { readGithubCliBoard } from './project-hub-cli'
+import { githubTransport, HubReadError, readGithubBoard } from './project-hub-github'
+import { readHubCache, writeHubCache } from './project-hub-cache'
+import { hubRepo, type HubOverview, type HubAction } from '../../shared/project-hub'
 import { readBrief, writeBrief } from './workspace-brief-files'
 import { PROJECT_SYNC_SECTION } from '../../shared/git/project-sync'
 import { updateCclinkStudioExcludeBlock } from '../git/cclink-studio-path-policy'
@@ -58,7 +63,10 @@ import type {
 } from '../../shared/ipc/workspace-state'
 import { CompanyWorkspaceService } from '../company-workspace/company-workspace-service'
 import type { WorkspaceStateSetSectionOptions } from '../../shared/ipc/workspace-state'
-import { summarizeWorkspaceConversationSnapshot } from '../../shared/workspace-conversation-diagnostics'
+import {
+  summarizeWorkspaceConversationSnapshot,
+  safeSerializedLength,
+} from '../../shared/workspace-conversation-diagnostics'
 import {
   AGENT_CONVERSATION_SNAPSHOT_SCHEMA_VERSION,
   deriveAgentMessageRawText,
@@ -71,6 +79,7 @@ import {
   type WorkspaceRecoveryTraceInput,
 } from './workspace-recovery-diagnostics'
 import {
+  assembledCharacterCount,
   deleteConversationBody,
   readAllConversations,
   readConversationBody,
@@ -335,13 +344,19 @@ function preserveIndexOrderOnIncompleteCopy(
   }
 }
 
+export class MissingConversationBaseError extends Error {
+  constructor() {
+    super('会话历史已变化，需要重新提交完整会话')
+  }
+}
+
 function sanitizeIncomingConversation(raw: Record<string, unknown>): {
   conversation: Record<string, unknown>
   messageOrder: string[] | undefined
 } {
   const rawOrder = (raw as ConversationShape).messageOrder
   const messageOrder = Array.isArray(rawOrder) ? normalizeStringOrder(rawOrder) : undefined
-  const { messageOrder: _omitted, ...rest } = raw
+  const { messageOrder: _omitted, messageDelta: _delta, ...rest } = raw
   if ('importedFrom' in rest) {
     const parsed = importedFromSchema.safeParse(rest.importedFrom)
     if (parsed.success) rest.importedFrom = parsed.data
@@ -568,6 +583,13 @@ function migrateWorkspaceStateFile(raw: unknown): WorkspaceStateFile {
   const file = current as Partial<WorkspaceStateFile>
   if (file.fixedSpaces !== undefined) {
     const fixed = file.fixedSpaces
+    if (fixed.hubRepository !== undefined && !hubRepo.safeParse(fixed.hubRepository).success)
+      delete fixed.hubRepository
+    if (
+      fixed.hubDirectory !== undefined &&
+      (typeof fixed.hubDirectory !== 'string' || !isAbsolute(fixed.hubDirectory))
+    )
+      delete fixed.hubDirectory
     const validRef = (ref: FixedSpaceRef | null): boolean =>
       ref === null ||
       Boolean(
@@ -773,7 +795,12 @@ export class WorkspaceStateService {
   private readonly pendingOperations = new Set<Promise<unknown>>()
   private readonly fixedSpacesListeners = new Set<() => void>()
 
-  constructor(private readonly isOwnerSessionCurrent?: (id: string, sessionId: string) => boolean) {
+  private hubQueue: Promise<unknown> = Promise.resolve()
+  private readonly hubStop = new AbortController()
+  constructor(
+    private readonly isOwnerSessionCurrent?: (id: string, sessionId: string) => boolean,
+    private readonly githubToken: () => string | null = () => null,
+  ) {
     this.stateFilePath = join(app.getPath('userData'), 'workspace-state.json')
     this.backupFilePath = `${this.stateFilePath}.bak`
     this.tempFilePath = `${this.stateFilePath}.${process.pid}.tmp`
@@ -971,6 +998,72 @@ export class WorkspaceStateService {
     return this.trackOperation(operation)
   }
 
+  // Network reads must never hold the fixed-spaces queue or delay opening personal/company data.
+  requestHub(action: HubAction, chosen?: string): Promise<HubOverview | null> {
+    const operation = this.hubQueue.then(async () => {
+      if (this.hubStop.signal.aborted) throw Error('项目管理已关闭')
+      if (action === 'choose') return chosen ? this.hubOverview(chosen) : null
+      const root = dirname(this.stateFilePath)
+      const preset = await readHubPreset(root)
+      const { hubRepository, hubDirectory } = this.getFixedSpaces()
+      if (typeof action === 'string' && !hubRepository && hubDirectory) return this.hubOverview()
+      const repo =
+        typeof action === 'object' ? action.connect : (hubRepository ?? preset?.repository)
+      if (!repo) return null
+      const previous = await readHubCache(root, repo)
+      if (action === 'read' && previous) return { ...previous, offline: true }
+      const signal = AbortSignal.any([this.hubStop.signal, AbortSignal.timeout(60000)])
+      let overview: HubOverview
+      try {
+        const token = this.githubToken()
+        overview = token
+          ? await readGithubBoard(githubTransport(token, signal), repo, preset, previous)
+          : await readGithubCliBoard(signal, repo, preset, previous)
+        if (signal.aborted || this.githubToken() !== token)
+          throw new HubReadError('连接已改变，请刷新。')
+      } catch (e) {
+        const message =
+          e instanceof HubReadError ? e.message : 'GitHub 返回数据异常或读取中断，请重试。'
+        if (previous && typeof action === 'string')
+          return { ...previous, offline: true, issues: [message, ...previous.issues] }
+        throw Error(message)
+      }
+      if (typeof action === 'object' && repo !== hubRepository) {
+        await this.fixedOperation(() =>
+          this.commitFixedSpaces({ ...this.getFixedSpaces(), hubRepository: repo }, false),
+        )
+      }
+      await writeHubCache(root, overview).catch(() => overview.issues.push('无法保存离线缓存'))
+      return overview
+    })
+    this.hubQueue = operation.catch(() => {})
+    return this.trackOperation(operation)
+  }
+
+  stopHubReads(): void {
+    this.hubStop.abort()
+  }
+
+  async hubOverview(selected?: string): Promise<HubOverview | null> {
+    return this.fixedOperation(async () => {
+      const fixed = this.getFixedSpaces()
+      const directory = selected ? await realpath(selected) : fixed.hubDirectory
+      if (!directory) return null
+      const overview = await readHubOverview(
+        directory,
+        await readHubPreset(dirname(this.stateFilePath)),
+      ).catch(() => {
+        throw Error('无法读取项目登记，请选择含有效 projects/registry.json 的汇总仓库根目录。')
+      })
+      if (selected && (directory !== fixed.hubDirectory || fixed.hubRepository))
+        await this.commitFixedSpaces(
+          { ...fixed, hubDirectory: directory, hubRepository: undefined },
+          false,
+        )
+      return overview
+    })
+  }
+
   getFixedSpaces(): FixedSpaces {
     this.assertCentralStateAvailable()
     return structuredClone(
@@ -995,7 +1088,10 @@ export class WorkspaceStateService {
     return this.trackOperation(operation)
   }
 
-  private async commitFixedSpaces(next: FixedSpaces): Promise<FixedSpaces> {
+  private async commitFixedSpaces(
+    next: FixedSpaces,
+    notifyWorkspaceChange = true,
+  ): Promise<FixedSpaces> {
     this.assertCentralStateAvailable()
     this.saveQueue = this.saveQueue
       .catch(() => {})
@@ -1004,6 +1100,7 @@ export class WorkspaceStateService {
         this.state.fixedSpaces = next
       })
     await this.saveQueue
+    if (!notifyWorkspaceChange) return this.getFixedSpaces()
     for (const listener of this.fixedSpacesListeners) {
       try {
         listener()
@@ -1697,15 +1794,23 @@ export class WorkspaceStateService {
   async getSnapshot(
     workspaceKey?: string | null,
     ownerKey?: string | null,
+    known?: [string, string][],
   ): Promise<WorkspaceStateSnapshot> {
-    const snapshot = await this.readAssembledSnapshot(workspaceKey, ownerKey, true)
+    const snapshot = await this.readAssembledSnapshot(workspaceKey, ownerKey, true, false, known)
     return this.reconcileSnapshot(snapshot)
+  }
+
+  /** Tab, browser and bookmark models never consume conversation bodies. */
+  async getWorkbenchSnapshot(workspaceKey: string | null, ownerKey: string | null) {
+    return this.readAssembledSnapshot(workspaceKey, ownerKey, false, true)
   }
 
   private async readAssembledSnapshot(
     workspaceKey: string | null | undefined,
     ownerKey: string | null | undefined,
     diagnoseSelection: boolean,
+    indexOnly = false,
+    known?: [string, string][],
   ): Promise<WorkspaceStateSnapshot> {
     if (!workspaceKey || !isAbsolute(workspaceKey)) {
       this.assertCentralStateAvailable()
@@ -1728,6 +1833,7 @@ export class WorkspaceStateService {
             }
           }
           const indexSnapshot = this.getCentralSnapshot(workspaceKey, ownerKey)
+          if (indexOnly) return indexSnapshot
           const assembled = await this.assembleConversationSection(
             indexSnapshot.sections.agentConversations,
             this.getCentralConversationsDirPath(workspaceId),
@@ -1758,12 +1864,28 @@ export class WorkspaceStateService {
               diagnoseSelection,
               true,
             )
+            if (indexOnly) return local.snapshot
             const convDir =
               local.storage === 'project'
                 ? this.getProjectConversationsDirPath(workspacePath, ownerKey)
                 : this.getCentralConversationsDirPath(getWorkspaceId(workspacePath, ownerKey))
-            const readOptions =
-              local.storage === 'project' ? undefined : { allowNullProjectId: true }
+            const section = local.snapshot.sections.agentConversations
+            const reuse: ReadConversationOptions['reuse'] =
+              known && isSplitConversationIndex(section) && Array.isArray(section.conversationOrder)
+                ? {
+                    known: new Map(
+                      known.filter(
+                        ([id]) =>
+                          !isOwnerConversationId(id) &&
+                          id !== 'agent-default' &&
+                          section.conversationOrder.includes(id),
+                      ),
+                    ),
+                    versions: [],
+                    reused: [],
+                  }
+                : undefined
+            const readOptions = { allowNullProjectId: local.storage !== 'project', reuse }
             const traceSource: WorkspaceRecoveryTraceEntry['source'] =
               local.source === 'empty'
                 ? local.storage === 'project'
@@ -1780,6 +1902,8 @@ export class WorkspaceStateService {
                 : undefined,
             )
             const snapshot = withAssembledConversations(local.snapshot, assembled)
+            if (reuse && assembled)
+              snapshot.conversationFiles = { versions: reuse.versions, reused: reuse.reused }
             if (diagnoseSelection) {
               if (local.source === 'project-primary' || local.source === 'project-backup') {
                 this.recordRecoveryTrace({
@@ -1788,9 +1912,12 @@ export class WorkspaceStateService {
                   workspaceKey: workspacePath,
                   ownerKey,
                   source: local.source,
-                  summary: summarizeWorkspaceConversationSnapshot(
-                    snapshot.sections.agentConversations,
-                  ),
+                  summary: assembled
+                    ? {
+                        ...summarizeWorkspaceConversationSnapshot(assembled, false),
+                        serializedCharacterCount: assembledCharacterCount(assembled),
+                      }
+                    : summarizeWorkspaceConversationSnapshot(undefined),
                   primaryStatus: local.primaryStatus,
                   backupStatus: local.backupStatus,
                 })
@@ -2824,6 +2951,23 @@ export class WorkspaceStateService {
         })
       }
       const currentConv = existing.status === 'ok' ? existing.conversation : undefined
+      if (rawNext.messageDelta === true) {
+        // A backup can predate the acknowledged history. Never accept a delta
+        // against it or a partial file. Request a full replay within the same queue.
+        if (
+          existing.status !== 'ok' ||
+          existing.source !== 'primary' ||
+          !Array.isArray(currentConv?.messages) ||
+          !Array.isArray(rawNext.messages) ||
+          !Array.isArray(rawNext.messageOrder) ||
+          mutation
+        )
+          throw new MissingConversationBaseError()
+        const available = new Set([...currentConv.messages, ...rawNext.messages].map(messageId))
+        if (!rawNext.messageOrder.every((id) => typeof id === 'string' && available.has(id))) {
+          throw new MissingConversationBaseError()
+        }
+      }
       if (currentConv) previousInvolved[convId] = currentConv
 
       let candidateConv: Record<string, unknown>
@@ -3640,8 +3784,10 @@ export class WorkspaceStateService {
       activeConversationId: nextIndex.activeConversationId,
       conversations: nextConversations,
     }
-    const previousSummary = summarizeWorkspaceConversationSnapshot(previousView)
-    const summary = summarizeWorkspaceConversationSnapshot(nextView)
+    // Most streaming writes produce no trace. Measure serialized sizes only
+    // for the checkpoints we actually emit.
+    const previousSummary = summarizeWorkspaceConversationSnapshot(previousView, false)
+    const summary = summarizeWorkspaceConversationSnapshot(nextView, false)
     const regressed =
       deletedConversation ||
       summary.storedConversationCount < previousSummary.storedConversationCount ||
@@ -3659,6 +3805,8 @@ export class WorkspaceStateService {
       Math.floor(summary.textCharacterCount / 4_096) !==
       Math.floor(previousSummary.textCharacterCount / 4_096)
     if (!regressed && !structuralChange && !crossedTextCheckpoint) return
+    summary.serializedCharacterCount = safeSerializedLength(nextView)
+    previousSummary.serializedCharacterCount = safeSerializedLength(previousView)
     this.recordRecoveryTrace({
       event: regressed ? 'conversation-write-regression' : 'conversation-write',
       outcome: regressed

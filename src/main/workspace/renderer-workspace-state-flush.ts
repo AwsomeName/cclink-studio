@@ -34,7 +34,7 @@ export class RendererWorkspaceStateFlushCoordinator {
   constructor(
     private readonly mainWindow: BrowserWindow,
     trustedRendererGuard: TrustedRendererGuard,
-    private readonly options: { isDev?: boolean; timeoutMs?: number } = {},
+    private readonly options: { isDev?: boolean; timeoutMs?: number; hideOnClose?: boolean } = {},
   ) {
     registerTrustedIpcListener(
       workspaceStateIpcEvents.flushAcknowledged,
@@ -131,8 +131,15 @@ export class RendererWorkspaceStateFlushCoordinator {
   private readonly handleWindowClose = (event: Event): void => {
     if (this.closeAllowed) return
     event.preventDefault()
-    if (this.closeFlushPromise) return
+    if (this.options.hideOnClose) {
+      if (!this.closeFlushPromise) this.mainWindow.hide()
+      return
+    }
+    this.requestCloseAfterFlush()
+  }
 
+  requestCloseAfterFlush(): void {
+    if (this.closeFlushPromise || this.mainWindow.isDestroyed()) return
     this.closeFlushPromise = this.flushBeforeClose()
     void this.closeFlushPromise.finally(() => {
       this.closeFlushPromise = null
@@ -145,6 +152,7 @@ export class RendererWorkspaceStateFlushCoordinator {
         const outcome = await this.requestFlush()
         if (this.mainWindow.isDestroyed()) return
         if (outcome === 'flushed') break
+        if (this.options.hideOnClose && !this.mainWindow.isVisible()) this.mainWindow.show()
         if (this.options.isDev) {
           if (outcome === 'timeout' && this.preloadFailed) {
             console.warn('[WorkspaceStateService] 调试窗口 preload 加载失败，关闭未启动的工作台')
@@ -177,8 +185,14 @@ export class RendererWorkspaceStateFlushCoordinator {
         if (response === 0) return
         if (response === 2) break
       }
-      this.closeAllowed = true
-      if (!this.mainWindow.isDestroyed()) this.mainWindow.close()
+      if (!this.mainWindow.isDestroyed()) {
+        this.closeAllowed = true
+        try {
+          this.mainWindow.close()
+        } finally {
+          this.closeAllowed = false
+        }
+      }
     } catch (error) {
       console.error('[WorkspaceStateService] 关闭前保存失败，窗口已保留:', error)
     }

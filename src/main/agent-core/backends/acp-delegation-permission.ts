@@ -11,6 +11,7 @@ export interface AcpPermissionDecision {
     | 'review-mode'
     | 'execute-allowed'
     | 'kind-denied'
+    | 'full-access'
   paths: string[]
 }
 
@@ -21,6 +22,7 @@ export async function decideAcpDelegationPermission(input: {
   kind: string | null | undefined
   locations: ReadonlyArray<{ path: string }> | null | undefined
   mode: 'review' | 'edit'
+  fullAccess?: boolean
   projectRoot: string
   realpath?: (p: string) => Promise<string>
 }): Promise<AcpPermissionDecision> {
@@ -37,6 +39,12 @@ export async function decideAcpDelegationPermission(input: {
       resolveWithExistingAncestor(resolve(canonicalRoot, rawPath), realpathFn),
     ),
   )
+
+  if (
+    input.fullAccess &&
+    (input.mode === 'edit' || ['read', 'search', 'fetch', 'think'].includes(kind ?? ''))
+  )
+    return { kind, allowed: true, reason: 'full-access', paths }
 
   const allInProject =
     paths.length > 0 && paths.every((candidate) => isWithinProject(canonicalRoot, candidate))

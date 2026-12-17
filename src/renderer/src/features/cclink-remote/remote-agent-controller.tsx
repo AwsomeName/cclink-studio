@@ -433,6 +433,7 @@ export function RemoteAgentController({
   const conversationId = activeSession?.id ?? `remote:${workspaceRef.workspaceId}`
   const timeline = activeMessages.flatMap((message): AgentPanelTimelineItem[] => {
     if (message.type === 'userQuestion') {
+      if (permissionMode === 'full' && message.answered) return []
       return [
         {
           kind: 'question',

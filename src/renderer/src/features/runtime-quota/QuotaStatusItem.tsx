@@ -12,7 +12,6 @@ import {
   RUNTIME_STATUS,
 } from '../../components/settings/compute-slots/compute-slots-view'
 import { useAppPageStore } from '../../stores/app-page-store'
-import { LocalCodexHostImportDialog } from './LocalCodexHostImportDialog'
 import { RuntimeIcon } from './RuntimeIcon'
 import {
   claudeSubscriptionCard,
@@ -22,7 +21,6 @@ import {
   isWindowStale,
   localHostRow,
   localPaygClaudeProvider,
-  needsRemoteRepair,
   popoverSections,
   quotaLevel,
   quotaStatusSummary,
@@ -116,7 +114,6 @@ function createFallbackRemoteHost(
 export function QuotaStatusItem(): React.ReactElement {
   const board = useRuntimeQuotaStore((s) => s.board)
   const load = useRuntimeQuotaStore((s) => s.load)
-  const candidate = useRuntimeQuotaStore((s) => s.candidate)
   const busy = useRuntimeQuotaStore((s) => s.busy)
   const error = useRuntimeQuotaStore((s) => s.error)
   const [open, setOpen] = useState(false)
@@ -125,7 +122,6 @@ export function QuotaStatusItem(): React.ReactElement {
   const remoteRef = useRef<HTMLButtonElement>(null)
   const opener = useRef<HTMLButtonElement | null>(null)
   const lastSelectedRef = useRef<RemoteHostItem | null>(null)
-  const [importing, setImporting] = useState(false)
   const [now, setNow] = useState(() => Date.now())
   const cancelSubscription = useRef<(() => void) | null>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -335,32 +331,9 @@ export function QuotaStatusItem(): React.ReactElement {
               setMenuOpen(false)
               setOpen(false)
             }}
-            onImport={() => {
-              setMenuOpen(false)
-              setOpen(false)
-              setImporting(true)
-            }}
           />
         )}
       </FloatingSurface>
-      {importing && candidate && (
-        <LocalCodexHostImportDialog
-          candidate={candidate}
-          busy={busy.has('import')}
-          error={error}
-          onClose={() => setImporting(false)}
-          onConfirm={() => {
-            void useRuntimeQuotaStore
-              .getState()
-              .importLocal(candidate.origin)
-              .then((ok) => {
-                if (!ok) return
-                setImporting(false)
-                setOpen(true)
-              })
-          }}
-        />
-      )}
     </>
   )
 }
@@ -485,7 +458,6 @@ function QuotaPopover({
   refreshError,
   onRefresh,
   onClose,
-  onImport,
 }: {
   summary: QuotaStatusSummary
   selected: RemoteHostItem | undefined
@@ -498,17 +470,14 @@ function QuotaPopover({
   refreshError: string | null
   onRefresh: () => void
   onClose: () => void
-  onImport: () => void
 }): React.ReactElement {
   const board = useRuntimeQuotaStore((s) => s.board)
-  const candidate = useRuntimeQuotaStore((s) => s.candidate)
   const store = useRuntimeQuotaStore.getState
   const [showDuplicates, setShowDuplicates] = useState(false)
   const now = Date.now()
 
   useEffect(() => {
     store().refreshIfStale('this-machine')
-    void store().discoverLocal()
   }, [store])
 
   const sections = popoverSections(board)
@@ -554,9 +523,7 @@ function QuotaPopover({
     ...remoteHosts.map((host) => ({
       id: host.node.nodeId,
       name: host.node.name,
-      title: host.node.endpointSummary
-        ? `${host.node.name}（${host.node.endpointSummary}）`
-        : host.node.name,
+      title: host.node.name,
       warning: host.warning,
       segment: host.best?.segment,
       state: host.state,
@@ -577,9 +544,9 @@ function QuotaPopover({
       {row.checking ? '◌' : row.online || row.id === null || row.warning ? '●' : '○'}
     </span>
   )
-  const claudeCard = claudeSubscriptionCard(board, candidate)
+  const claudeCard = claudeSubscriptionCard(board)
   const paygProvider = localPaygClaudeProvider(board)
-  const openBoard = (section: 'compute-slots' | 'model-usage' | 'remote-devices') => {
+  const openBoard = (section: 'compute-slots' | 'model-usage') => {
     onClose()
     useAppPageStore.getState().openSettings(section)
   }
@@ -710,9 +677,6 @@ function QuotaPopover({
                 </button>
               ))}
             </div>
-            <button type="button" className="rq-link" onClick={() => openBoard('remote-devices')}>
-              管理远程主机 ↗
-            </button>
           </div>
         )}
       </header>
@@ -752,14 +716,7 @@ function QuotaPopover({
                 ))
               )}
               {/* Claude subscription is reported only when real data exists; no placeholder card. */}
-              {claudeCard.kind === 'active' && (
-                <ClaudeSubscriptionCard
-                  model={claudeCard}
-                  now={now}
-                  onImport={onImport}
-                  onOpenGuide={() => openBoard('remote-devices')}
-                />
-              )}
+              {claudeCard && <ClaudeSubscriptionCard model={claudeCard} now={now} />}
             </section>
 
             {sections.hosts.map(({ node, unique, duplicates }) => (
@@ -767,7 +724,7 @@ function QuotaPopover({
                 <div className="rq-section-title">
                   经本机 CodexHost（{node.name}）
                   {!node.online && node.probedAt !== null && (
-                    <span className="rq-bad-text"> · {node.detail ?? '不可达'}</span>
+                    <span className="rq-bad-text"> · {NODE_STATUS[node.status].label}</span>
                   )}
                 </div>
                 {node.probedAt === null && <p className="rq-muted">还没有检查。</p>}
@@ -811,7 +768,6 @@ function QuotaPopover({
               runtimes={selected.runtimes}
               checking={selected.checking}
               now={now}
-              onRepair={() => openBoard('remote-devices')}
             />
             {selected.node.probedAt === null && !selected.checking && <p>尚未检查该主机额度</p>}
             {(!selected.node.online || selected.node.probedAt === null) && (
@@ -826,11 +782,6 @@ function QuotaPopover({
           </>
         )}
       </div>
-      {!hasMenu && (
-        <button type="button" className="rq-link" onClick={() => openBoard('remote-devices')}>
-          + 添加远程主机 ↗
-        </button>
-      )}
       <footer className="rq-foot">
         <span className="rq-muted rq-foot-payg">
           {`内置 Claude 走按量 API${paygProvider ? `（${paygProvider}）· ` : ' · '}`}
@@ -849,13 +800,11 @@ function RemoteHost({
   now,
   runtimes,
   checking,
-  onRepair,
 }: {
   node: ComputeSlotNode
   now: number
   runtimes: ComputeSlotRuntime[]
   checking?: boolean
-  onRepair: () => void
 }): React.ReactElement {
   return (
     <div className={`rq-remote-host${node.online ? '' : ' rq-remote-offline'}`}>
@@ -865,17 +814,12 @@ function RemoteHost({
             ? '检查中…'
             : node.online
               ? '暂无快照'
-              : `${node.detail ?? NODE_STATUS[node.status].label}${
+              : `${NODE_STATUS[node.status].label}${
                   node.observedAt === null
                     ? ''
                     : ` · 上次 ${new Date(node.observedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })}，已离线`
                 }`}
         </p>
-      )}
-      {needsRemoteRepair(node) && (
-        <button type="button" className="rq-link" onClick={onRepair}>
-          去更新连接 ↗
-        </button>
       )}
       {runtimes.length === 0 ? (
         <p className="rq-muted">{checking ? '正在检查该主机额度…' : '没有可显示的运行时。'}</p>
@@ -891,66 +835,32 @@ function RemoteHost({
 function ClaudeSubscriptionCard({
   model,
   now,
-  onImport,
-  onOpenGuide,
 }: {
   model: ClaudeSubscriptionCardModel
   now: number
-  onImport: () => void
-  onOpenGuide: () => void
 }): React.ReactElement {
-  if (model.kind === 'active') {
-    const offline = !model.host.online
-    const status = offline
-      ? { label: '机器离线', tone: 'muted' as const }
-      : RUNTIME_STATUS[model.runtime.status]
-    const account = model.runtime.accounts[0]
-    const windows = sortedCardWindows(model.runtime)
-    const worst = worstLiveUsedPercent(windows, now)
-    const cardLevel = offline || worst === null ? 'unknown' : quotaLevel(worst)
-    return (
-      <div className={`rq-card rq-card-level-${cardLevel}`} data-claude-subscription="active">
-        <div className="rq-runtime-head">
-          <RuntimeIcon runtimeId="claude-code" name="Claude" size={14} />
-          <strong>Claude 订阅</strong>
-          <span className={`rq-pill rq-tone-${status.tone}`}>{status.label}</span>
-          <span className="rq-spacer" />
-          <span className="rq-muted rq-ellipsis" title={account?.displayLabel ?? model.host.name}>
-            {account
-              ? `${account.displayLabel}${account.plan ? ` · ${account.plan}` : ''}`
-              : `经 ${model.host.name}`}
-          </span>
-        </div>
-        <QuotaWindowRows windows={windows} now={now} offline={offline} />
-      </div>
-    )
-  }
-
+  const offline = !model.host.online
+  const status = offline
+    ? { label: '机器离线', tone: 'muted' as const }
+    : RUNTIME_STATUS[model.runtime.status]
+  const account = model.runtime.accounts[0]
+  const windows = sortedCardWindows(model.runtime)
+  const worst = worstLiveUsedPercent(windows, now)
+  const cardLevel = offline || worst === null ? 'unknown' : quotaLevel(worst)
   return (
-    <div className="rq-card rq-card-level-unknown" data-claude-subscription={model.kind}>
+    <div className={`rq-card rq-card-level-${cardLevel}`} data-claude-subscription="active">
       <div className="rq-runtime-head">
         <RuntimeIcon runtimeId="claude-code" name="Claude" size={14} />
         <strong>Claude 订阅</strong>
-        <span className={`rq-pill rq-tone-${model.tone}`}>{model.pill}</span>
+        <span className={`rq-pill rq-tone-${status.tone}`}>{status.label}</span>
+        <span className="rq-spacer" />
+        <span className="rq-muted rq-ellipsis" title={account?.displayLabel ?? model.host.name}>
+          {account
+            ? `${account.displayLabel}${account.plan ? ` · ${account.plan}` : ''}`
+            : `经 ${model.host.name}`}
+        </span>
       </div>
-      <p className="rq-hint">
-        {model.text}
-        {model.kind === 'discovered' && (
-          <button type="button" className="rq-primary rq-inline-action" onClick={onImport}>
-            {model.actionLabel}
-          </button>
-        )}
-        {model.kind === 'unconnected' && (
-          <button type="button" className="rq-link" onClick={onOpenGuide}>
-            {model.actionLabel}
-          </button>
-        )}
-        {model.kind === 'signed-out' && model.action === 'import' && model.actionLabel && (
-          <button type="button" className="rq-link" onClick={onImport}>
-            {model.actionLabel}
-          </button>
-        )}
-      </p>
+      <QuotaWindowRows windows={windows} now={now} offline={offline} />
     </div>
   )
 }

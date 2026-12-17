@@ -1,3 +1,4 @@
+import { useWorkspaceStore } from '../../stores/workspace-store'
 // @vitest-environment jsdom
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -21,6 +22,7 @@ it('moves an existing read-only file tab to the next chosen hit', () => {
     workspaceId: '/project',
     path: '/project',
   } as const
+  useWorkspaceStore.getState().commitActiveWorkspace(workspaceRef)
   const file = {
     serverId: 'm',
     workspaceId: '/project',

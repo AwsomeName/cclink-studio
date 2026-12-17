@@ -587,6 +587,9 @@ export class AgentBridge {
         conversationId,
         {
           ...sendPlan.options,
+          ...(context?.interactiveLocalMessage && !context.automaticRuntime
+            ? { interactiveLocalMessage: true }
+            : {}),
           agentGoal: message,
           ownerSession,
           ownerDeskFiles: desk?.files,

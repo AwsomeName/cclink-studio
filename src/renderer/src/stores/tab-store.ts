@@ -1,3 +1,5 @@
+import { tabMatchesWorkspace } from '@shared/tab-workspace'
+import { useWorkspaceStore } from './workspace-store'
 import { create } from 'zustand'
 import type { ConversationTabRef, Tab, TabType } from '../types'
 import type { TerminalSessionSnapshot } from '@shared/ipc/terminal'
@@ -10,7 +12,7 @@ import {
   getWorkspaceStateOwnerKey,
   isWorkspaceStateRestoring,
 } from '../utils/workspace-state'
-import { syncWorkbenchTabProjection } from '../utils/workbench-tab-model'
+import { appendBackgroundFileTab, syncWorkbenchTabProjection } from '../utils/workbench-tab-model'
 import { workspaceRefFromKey } from '../utils/conversation-workspace'
 import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
 import { isHtmlFilePath } from '../utils/html-files'
@@ -71,9 +73,48 @@ function normalizeFileTab(tab: Tab): Tab {
   }
 }
 
-function isProjectTab(tab: Tab): boolean {
+export function currentTabWorkspace(): WorkspaceRef {
+  const active = useWorkspaceStore.getState().activeWorkspaceRef
+  const key = getWorkspaceStateKey()
+  return key && workspaceRefKey(active) !== key ? workspaceRefFromKey(key) : active
+}
+
+export function belongsToWorkspace(tab: Tab, key: string | null): boolean {
   return (
-    (tab.type !== 'settings' || tab.settingsSection === 'workspace') && tab.type !== 'agent-role'
+    workspaceRefKey(tab.workspaceRef ?? workspaceRefFromKey(null)) === key &&
+    tabMatchesWorkspace(tab, key)
+  )
+}
+
+export function openAgentFileTab(
+  draft: Omit<Tab, 'id'>,
+  workspacePath: string,
+  activate = true,
+): void {
+  const workspaceRef = { kind: 'local' as const, path: workspacePath }
+  const tab = { ...draft, workspaceRef }
+  if (!tab.filePath || !tabMatchesWorkspace(tab, workspacePath)) return
+  if (workspaceRefKey(currentTabWorkspace()) === workspacePath) {
+    if (activate && useAppPageStore.getState().page === 'workbench') {
+      useTabStore.getState().openTab(tab)
+    } else {
+      useTabStore.setState((state) => {
+        if (
+          state.tabs.some(
+            (t) =>
+              belongsToWorkspace(t, workspacePath) &&
+              t.filePath === tab.filePath &&
+              (!isHtmlFilePath(tab.filePath) || t.type === tab.type),
+          )
+        )
+          return state
+        return { tabs: [...state.tabs, { ...tab, id: generateTabId() }] }
+      })
+    }
+    return
+  }
+  void appendBackgroundFileTab({ ...tab, id: generateTabId() }, getWorkspaceStateOwnerKey()).catch(
+    (error) => console.error('[Workbench] 后台文件标签保存失败', error),
   )
 }
 
@@ -160,6 +201,8 @@ function normalizeTabsSnapshot(
     .filter((tab): tab is Tab => Boolean(tab?.id && tab.type && tab.title && tab.icon))
     // 普通浏览使用默认 Session；Profile-only 或引用冲突的非法旧状态仍不得恢复。
     .filter(isRestorableBrowserTab)
+    .filter((tab) => !workspaceRef || tabMatchesWorkspace(tab, workspaceRefKey(workspaceRef)))
+    .map((tab) => (workspaceRef && !tab.workspaceRef ? { ...tab, workspaceRef } : tab))
     .filter(
       (tab) =>
         tab.type !== 'scheduled-task' ||
@@ -210,10 +253,7 @@ function saveStoredTabs(state: TabState): void {
       .map(normalizePersistedTab)
     const activeWorkspaceKey = getWorkspaceStateKey()
     const projectTabs = allTabs.filter(
-      (tab) =>
-        isProjectTab(tab) &&
-        Boolean(tab.workspaceRef) &&
-        workspaceRefKey(tab.workspaceRef!) === activeWorkspaceKey,
+      (tab) => Boolean(tab.workspaceRef) && belongsToWorkspace(tab, activeWorkspaceKey),
     )
     const projectActiveTabId =
       state.activeTabId && projectTabs.some((tab) => tab.id === state.activeTabId)
@@ -459,16 +499,34 @@ export const useTabStore = create<TabState>((set, get) => ({
     forceNew,
     workspaceRef,
   }) => {
+    const active = currentTabWorkspace()
+    const resolvedWorkspaceRef = workspaceRef ?? active
+    const key = workspaceRefKey(active)
+    if (
+      !tabMatchesWorkspace(
+        {
+          type,
+          workspaceRef: resolvedWorkspaceRef,
+          filePath,
+          hardwareGerber,
+          remoteFile,
+          terminal,
+          terminalRecord,
+          conversation,
+        },
+        key,
+      )
+    )
+      return
     // Studio 设置是顶栏独立页面，不再作为 Tab 打开；项目设置（workspace）仍是项目 Tab。
     if (type === 'settings' && settingsSection !== 'workspace') {
       useAppPageStore.getState().openSettings(settingsSection)
       return
     }
     // 与原先设置 Tab 的行为一致：从设置页里打开其它 Tab 时回到工作台显示它。
-    if (!restore && useAppPageStore.getState().page === 'settings') {
+    if (!restore && useAppPageStore.getState().page !== 'workbench') {
       useAppPageStore.getState().showWorkbench()
     }
-    const resolvedWorkspaceRef = workspaceRef ?? workspaceRefFromKey(getWorkspaceStateKey())
     if (
       type === 'browser' &&
       resolvedWorkspaceRef.kind === 'local' &&
@@ -478,12 +536,14 @@ export const useTabStore = create<TabState>((set, get) => ({
       throw new Error('拒绝创建 Browser Profile 与账号归属不一致的本地 Tab')
     }
     set((state) => {
-      // 角色配置是全局唯一视图。点击不同角色只切换该视图的查看目标，
+      // Detached windows may keep another project's descriptors alive.
+      const scoped = state.tabs.filter((tab) => belongsToWorkspace(tab, key))
+      // 角色配置在当前工作空间内唯一。点击不同角色只切换该视图的查看目标，
       // 即使调用方传入 forceNew 也不能创建第二个角色配置 Tab。
       if (type === 'agent-role' && agentRole) {
         const existing =
-          state.tabs.find((tab) => tab.id === state.activeTabId && tab.type === 'agent-role') ??
-          state.tabs.find((tab) => tab.type === 'agent-role')
+          scoped.find((tab) => tab.id === state.activeTabId && tab.type === 'agent-role') ??
+          scoped.find((tab) => tab.type === 'agent-role')
         if (existing) {
           if (
             existing.dirty &&
@@ -493,7 +553,12 @@ export const useTabStore = create<TabState>((set, get) => ({
             return { activeTabId: existing.id }
           }
           const nextTabs = state.tabs
-            .filter((tab) => tab.type !== 'agent-role' || tab.id === existing.id)
+            .filter(
+              (tab) =>
+                tab.type !== 'agent-role' ||
+                !belongsToWorkspace(tab, key) ||
+                tab.id === existing.id,
+            )
             .map((tab) =>
               tab.id === existing.id
                 ? {
@@ -516,12 +581,7 @@ export const useTabStore = create<TabState>((set, get) => ({
           type === 'company-workspace' ||
           type === 'workspace-home'
         ) {
-          const existing = state.tabs.find(
-            (tab) =>
-              tab.type === type &&
-              workspaceRefKey(tab.workspaceRef ?? workspaceRefFromKey(null)) ===
-                workspaceRefKey(resolvedWorkspaceRef),
-          )
+          const existing = scoped.find((tab) => tab.type === type)
           if (existing)
             return {
               tabs: state.tabs.map((tab) =>
@@ -541,7 +601,7 @@ export const useTabStore = create<TabState>((set, get) => ({
         // Boards, instance settings and home views each keep their own Tab.
         if (type === 'owner') {
           const key = ownerTabKey(ownerAffair)
-          const existing = state.tabs.find(
+          const existing = scoped.find(
             (tab) => tab.type === 'owner' && ownerTabKey(tab.ownerAffair) === key,
           )
           if (existing)
@@ -553,29 +613,20 @@ export const useTabStore = create<TabState>((set, get) => ({
             }
         }
         if (type === 'browser' && webResourceRef) {
-          const existing = state.tabs.find(
+          const existing = scoped.find(
             (tab) =>
-              tab.type === 'browser' &&
-              tab.webResourceRef?.accountId === webResourceRef.accountId &&
-              workspaceRefKey(tab.workspaceRef ?? workspaceRefFromKey(null)) ===
-                workspaceRefKey(workspaceRef ?? workspaceRefFromKey(null)),
+              tab.type === 'browser' && tab.webResourceRef?.accountId === webResourceRef.accountId,
           )
           if (existing) return { activeTabId: existing.id }
         }
         // 零件选择页（尚未指定零件目录）每个工作空间只保留一个。
         if (type === 'part' && !filePath) {
-          const existing = state.tabs.find(
-            (tab) =>
-              tab.type === 'part' &&
-              !tab.filePath &&
-              workspaceRefKey(tab.workspaceRef ?? workspaceRefFromKey(null)) ===
-                workspaceRefKey(workspaceRef ?? workspaceRefFromKey(getWorkspaceStateKey())),
-          )
+          const existing = scoped.find((tab) => tab.type === 'part' && !tab.filePath)
           if (existing) return { activeTabId: existing.id }
         }
         // HTML 可同时保留浏览器预览和源码文本；其他文件仍按 filePath 去重。
         if (filePath) {
-          const existing = state.tabs.find((tab) => {
+          const existing = scoped.find((tab) => {
             if (type === 'remote-file' && remoteFile) {
               return (
                 tab.type === 'remote-file' &&
@@ -624,13 +675,11 @@ export const useTabStore = create<TabState>((set, get) => ({
             return { tabs: nextTabs, activeTabId: existing.id }
           }
         } else if (type === 'settings') {
-          const existing = state.tabs.find(
+          const existing = scoped.find(
             (t) =>
               t.type === 'settings' &&
               (settingsSection === 'workspace'
-                ? t.settingsSection === 'workspace' &&
-                  workspaceRefKey(t.workspaceRef ?? resolvedWorkspaceRef) ===
-                    workspaceRefKey(resolvedWorkspaceRef)
+                ? t.settingsSection === 'workspace'
                 : t.settingsSection !== 'workspace'),
           )
           if (existing) {
@@ -649,20 +698,20 @@ export const useTabStore = create<TabState>((set, get) => ({
         } else if (type === 'conversation' && conversation) {
           // 会话按来源和会话 ID 去重。
           const targetKey = getConversationKey({ type, conversation })
-          const existing = state.tabs.find((tab) => getConversationKey(tab) === targetKey)
+          const existing = scoped.find((tab) => getConversationKey(tab) === targetKey)
           if (existing) {
             return { activeTabId: existing.id }
           }
         } else if (type === 'remote-conversation' && remoteConversation) {
           const targetKey = getRemoteConversationKey({
             type,
-            workspaceRef: workspaceRef ?? workspaceRefFromKey(getWorkspaceStateKey()),
+            workspaceRef: resolvedWorkspaceRef,
             remoteConversation,
           })
-          const existing = state.tabs.find((tab) => getRemoteConversationKey(tab) === targetKey)
+          const existing = scoped.find((tab) => getRemoteConversationKey(tab) === targetKey)
           if (existing) return { activeTabId: existing.id }
         } else if (type === 'hardware-gerber' && hardwareGerber) {
-          const existing = state.tabs.find(
+          const existing = scoped.find(
             (t) =>
               t.type === 'hardware-gerber' &&
               t.hardwareGerber?.workspacePath === hardwareGerber.workspacePath &&
@@ -674,7 +723,7 @@ export const useTabStore = create<TabState>((set, get) => ({
           }
         } else if (type === 'data-source-query' && dataSourceQuery) {
           const targetKey = getDataSourceQueryKey(dataSourceQuery)
-          const existing = state.tabs.find(
+          const existing = scoped.find(
             (t) =>
               t.type === 'data-source-query' &&
               getDataSourceQueryKey(t.dataSourceQuery) === targetKey,
@@ -683,51 +732,38 @@ export const useTabStore = create<TabState>((set, get) => ({
             return { activeTabId: existing.id }
           }
         } else if (type === 'scheduled-task' && scheduledTask?.taskId) {
-          const existing = state.tabs.find(
+          const existing = scoped.find(
             (tab) =>
-              tab.type === 'scheduled-task' &&
-              tab.scheduledTask?.taskId === scheduledTask.taskId &&
-              workspaceRefKey(tab.workspaceRef ?? workspaceRefFromKey(null)) ===
-                workspaceRefKey(workspaceRef ?? workspaceRefFromKey(getWorkspaceStateKey())),
+              tab.type === 'scheduled-task' && tab.scheduledTask?.taskId === scheduledTask.taskId,
           )
           if (existing) return { activeTabId: existing.id }
         } else if (type === 'web-resource' && webResource) {
-          const existing = state.tabs.find(
+          const existing = scoped.find(
             (tab) =>
               tab.type === 'web-resource' && tab.webResource?.accountId === webResource.accountId,
           )
           if (existing) return { activeTabId: existing.id }
         } else if (type === 'web-affair' && webAffair) {
-          const existing = state.tabs.find((tab) => {
+          const existing = scoped.find((tab) => {
             if (tab.type !== 'web-affair' || !tab.webAffair) return false
             if (webAffair.affairId) return tab.webAffair.affairId === webAffair.affairId
-            return (
-              tab.webAffair.affairId === null &&
-              workspaceRefKey(tab.workspaceRef ?? workspaceRefFromKey(null)) ===
-                workspaceRefKey(workspaceRef ?? workspaceRefFromKey(getWorkspaceStateKey()))
-            )
+            return tab.webAffair.affairId === null
           })
           if (existing) return { activeTabId: existing.id }
         } else if (type === 'article-publishing' && articlePublishing) {
-          const existing = state.tabs.find((tab) => {
+          const existing = scoped.find((tab) => {
             if (tab.type !== 'article-publishing' || !tab.articlePublishing) return false
             if (articlePublishing.affairId) {
               return tab.articlePublishing.affairId === articlePublishing.affairId
             }
-            return (
-              tab.articlePublishing.affairId === null &&
-              workspaceRefKey(tab.workspaceRef ?? workspaceRefFromKey(null)) ===
-                workspaceRefKey(workspaceRef ?? workspaceRefFromKey(getWorkspaceStateKey()))
-            )
+            return tab.articlePublishing.affairId === null
           })
           if (existing) return { activeTabId: existing.id }
         } else if (type === 'media-production' && mediaProject) {
-          const existing = state.tabs.find(
+          const existing = scoped.find(
             (tab) =>
               tab.type === 'media-production' &&
-              tab.mediaProject?.projectId === mediaProject.projectId &&
-              workspaceRefKey(tab.workspaceRef ?? workspaceRefFromKey(null)) ===
-                workspaceRefKey(workspaceRef ?? workspaceRefFromKey(getWorkspaceStateKey())),
+              tab.mediaProject?.projectId === mediaProject.projectId,
           )
           if (existing) return { activeTabId: existing.id }
         }
@@ -739,9 +775,7 @@ export const useTabStore = create<TabState>((set, get) => ({
         type,
         title,
         icon,
-        ...((type === 'settings' && settingsSection !== 'workspace') || type === 'agent-role'
-          ? {}
-          : { workspaceRef: resolvedWorkspaceRef }),
+        workspaceRef: resolvedWorkspaceRef,
         filePath,
         remoteFile,
         initialContent,
@@ -790,6 +824,7 @@ export const useTabStore = create<TabState>((set, get) => ({
     workspaceRef,
     activate,
   }) => {
+    if (workspaceRefKey(workspaceRef) !== workspaceRefKey(currentTabWorkspace())) return false
     let accepted = false
     set((state) => {
       const bindingIsValid = isValidBrowserTabMode({
@@ -838,7 +873,13 @@ export const useTabStore = create<TabState>((set, get) => ({
       if (closedIdx === -1 || state.tabs[closedIdx].type === 'workspace-home') return state
       const tabs = state.tabs.filter((t) => t.id !== id)
       // 关闭当前 Tab 后优先激活右邻，无右邻则激活左邻。
-      const nextNeighbor = tabs[closedIdx] ?? tabs[closedIdx - 1]
+      const key = workspaceRefKey(currentTabWorkspace())
+      const nextNeighbor =
+        tabs.slice(closedIdx).find((t) => belongsToWorkspace(t, key)) ??
+        tabs
+          .slice(0, closedIdx)
+          .reverse()
+          .find((t) => belongsToWorkspace(t, key))
       const activeTabId = state.activeTabId === id ? (nextNeighbor?.id ?? null) : state.activeTabId
       const addressFocusRequestTabId =
         state.addressFocusRequestTabId === id ? null : state.addressFocusRequestTabId
@@ -854,13 +895,18 @@ export const useTabStore = create<TabState>((set, get) => ({
     })),
 
   activateTab: (id) =>
-    set((state) => ({
-      activeTabId: id,
-      addressFocusRequestTabId:
-        state.addressFocusRequestTabId && state.addressFocusRequestTabId !== id
-          ? null
-          : state.addressFocusRequestTabId,
-    })),
+    set((state) => {
+      const target = state.tabs.find((tab) => tab.id === id)
+      if (!target || !belongsToWorkspace(target, workspaceRefKey(currentTabWorkspace())))
+        return state
+      return {
+        activeTabId: id,
+        addressFocusRequestTabId:
+          state.addressFocusRequestTabId && state.addressFocusRequestTabId !== id
+            ? null
+            : state.addressFocusRequestTabId,
+      }
+    }),
 
   reorderTabs: (fromId, toId) => {
     if (fromId === toId) return
@@ -869,6 +915,12 @@ export const useTabStore = create<TabState>((set, get) => ({
       const toIdx = state.tabs.findIndex((t) => t.id === toId)
       if (fromIdx === -1 || toIdx === -1) return state
       if (tabGroup(state.tabs[fromIdx]) !== tabGroup(state.tabs[toIdx])) return state
+      const key = workspaceRefKey(currentTabWorkspace())
+      if (
+        !belongsToWorkspace(state.tabs[fromIdx], key) ||
+        !belongsToWorkspace(state.tabs[toIdx], key)
+      )
+        return state
       const next = [...state.tabs]
       const [moved] = next.splice(fromIdx, 1)
       next.splice(toIdx, 0, moved)
@@ -962,6 +1014,7 @@ export const useTabStore = create<TabState>((set, get) => ({
         return {
           ...tab,
           title: path.split(/[\\/]/u).filter(Boolean).pop() ?? path,
+          filePath: path,
           remoteFile: { ...remoteFile, path },
         }
       }),
@@ -984,14 +1037,19 @@ export const useTabStore = create<TabState>((set, get) => ({
         tabs,
         activeTabId: tabs.some((tab) => tab.id === state.activeTabId)
           ? state.activeTabId
-          : (tabs[tabs.length - 1]?.id ?? null),
+          : (tabs
+              .slice()
+              .reverse()
+              .find((tab) => belongsToWorkspace(tab, workspaceRefKey(currentTabWorkspace())))?.id ??
+            null),
       }
     }),
 
   updateTabTerminal: (id, terminal) =>
     set((state) => ({
       tabs: state.tabs.map((tab) =>
-        tab.id === id
+        tab.id === id &&
+        (!tab.workspaceRef || tabMatchesWorkspace({ terminal }, workspaceRefKey(tab.workspaceRef)))
           ? {
               ...tab,
               terminal,
@@ -1005,7 +1063,13 @@ export const useTabStore = create<TabState>((set, get) => ({
   reconcileTerminalSession: (session) =>
     set((state) => ({
       tabs: state.tabs.map((tab) => {
-        if (tab.type !== 'terminal' || tab.terminal?.sessionId !== session.sessionId) return tab
+        if (
+          tab.type !== 'terminal' ||
+          tab.terminal?.sessionId !== session.sessionId ||
+          (tab.workspaceRef &&
+            !tabMatchesWorkspace({ terminalRecord: session }, workspaceRefKey(tab.workspaceRef)))
+        )
+          return tab
         return {
           ...tab,
           terminal: {
@@ -1020,7 +1084,15 @@ export const useTabStore = create<TabState>((set, get) => ({
 
   updateTabFilePath: (id, filePath) =>
     set((state) => ({
-      tabs: state.tabs.map((t) => (t.id === id ? { ...t, filePath } : t)),
+      tabs: state.tabs.map((t) =>
+        t.id === id &&
+        tabMatchesWorkspace(
+          { ...t, filePath },
+          workspaceRefKey(t.workspaceRef ?? workspaceRefFromKey(null)),
+        )
+          ? { ...t, filePath }
+          : t,
+      ),
     })),
 
   updateTabScheduledTask: (id, scheduledTask) =>
@@ -1036,9 +1108,20 @@ export const useTabStore = create<TabState>((set, get) => ({
   promoteOwnerDraftTab: (id, affairId, title) => {
     const state = get()
     const draft = state.tabs.find((tab) => tab.id === id)
-    if (draft?.type !== 'owner' || draft.ownerAffair?.home !== 'new') return false
+    const key = workspaceRefKey(currentTabWorkspace())
+    if (
+      !draft ||
+      !belongsToWorkspace(draft, key) ||
+      draft.type !== 'owner' ||
+      draft.ownerAffair?.home !== 'new'
+    )
+      return false
     const existing = state.tabs.find(
-      (tab) => tab.id !== id && tab.type === 'owner' && tab.ownerAffair?.affairId === affairId,
+      (tab) =>
+        tab.id !== id &&
+        belongsToWorkspace(tab, key) &&
+        tab.type === 'owner' &&
+        tab.ownerAffair?.affairId === affairId,
     )
     if (existing) {
       set({ tabs: state.tabs.filter((tab) => tab.id !== id), activeTabId: existing.id })
@@ -1123,7 +1206,13 @@ export const useTabStore = create<TabState>((set, get) => ({
     }
     set((state) => ({
       tabs: state.tabs.map((tab) => {
+        if (tab.remoteFile) return tab
         const filePath = rebasePath(tab.filePath)
+        if (
+          tab.workspaceRef &&
+          !tabMatchesWorkspace({ ...tab, filePath }, workspaceRefKey(tab.workspaceRef))
+        )
+          return tab
         const packagePath = rebasePath(tab.hardwareGerber?.packagePath)
         if (filePath === tab.filePath && packagePath === tab.hardwareGerber?.packagePath) return tab
         return {
@@ -1139,7 +1228,7 @@ export const useTabStore = create<TabState>((set, get) => ({
 
   duplicateTab: (id) => {
     const tab = get().tabs.find((t) => t.id === id)
-    if (!tab) return
+    if (!tab || !belongsToWorkspace(tab, workspaceRefKey(currentTabWorkspace()))) return
 
     if (tab.type === 'browser') {
       // 浏览器：克隆当前 URL（从 browser-store 读取）
@@ -1176,7 +1265,11 @@ export const useTabStore = create<TabState>((set, get) => ({
   },
 
   hydrateFromWorkspaceState: (value, options) => {
-    const next = normalizeTabsSnapshot(value, options?.workspaceRef)
+    const active = currentTabWorkspace()
+    const next = normalizeTabsSnapshot(
+      value,
+      options?.workspaceRef ?? (active.kind === 'global' ? undefined : active),
+    )
     if (!next) return
     const legacy = next.tabs.filter(
       (tab) => tab.type === 'owner' && tab.ownerAffair?.home === 'settings',
@@ -1188,15 +1281,14 @@ export const useTabStore = create<TabState>((set, get) => ({
       useAppPageStore.getState().openSettings('owner-defaults')
     }
     set((state) => {
-      const globalTabs = state.tabs.filter((tab) => !isProjectTab(tab))
       const incomingIds = new Set(next.tabs.map((tab) => tab.id))
       const preserveTabIds = new Set(options?.preserveTabIds ?? [])
       const preservedDetachedTabs = state.tabs.filter(
-        (tab) => isProjectTab(tab) && preserveTabIds.has(tab.id) && !incomingIds.has(tab.id),
+        (tab) => preserveTabIds.has(tab.id) && !incomingIds.has(tab.id),
       )
-      const tabs = [...globalTabs, ...preservedDetachedTabs, ...next.tabs].sort(compareTabGroups)
+      const tabs = [...preservedDetachedTabs, ...next.tabs].sort(compareTabGroups)
       const ref = options?.workspaceRef
-      if (ref && ref.kind !== 'global' && !tabs.some((tab) => tab.type === 'workspace-home')) {
+      if (ref && ref.kind !== 'global' && !next.tabs.some((tab) => tab.type === 'workspace-home')) {
         tabs.unshift({
           id: generateTabId(),
           type: 'workspace-home',
@@ -1207,10 +1299,8 @@ export const useTabStore = create<TabState>((set, get) => ({
         })
       }
       const activeTabId =
-        state.activeTabId && globalTabs.some((tab) => tab.id === state.activeTabId)
-          ? state.activeTabId
-          : (next.activeTabId ?? globalTabs[0]?.id ?? tabs[0]?.id ?? null)
-      return { tabs, activeTabId }
+        next.activeTabId ?? tabs.find((t) => !preserveTabIds.has(t.id))?.id ?? null
+      return { tabs, activeTabId, addressFocusRequestTabId: null }
     })
   },
 }))

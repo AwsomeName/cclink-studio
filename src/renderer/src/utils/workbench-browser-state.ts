@@ -52,8 +52,11 @@ export function syncWorkbenchBookmarksNow(input: BookmarkSyncInput): Promise<voi
   return enqueue(bookmarkQueues, normalized, drainBookmarkQueue)
 }
 
-export async function flushPendingWorkbenchBrowserWrites(): Promise<void> {
-  await Promise.all([flushQueues(browserQueues), flushQueues(bookmarkQueues)])
+export async function flushPendingWorkbenchBrowserWrites(target?: {
+  workspaceKey: string | null
+  ownerKey: string | null
+}): Promise<void> {
+  await Promise.all([flushQueues(browserQueues, target), flushQueues(bookmarkQueues, target)])
 }
 
 function enqueue<
@@ -220,10 +223,17 @@ function finishQueue<TInput, TProjection>(
 
 async function flushQueues<TInput, TProjection>(
   queues: Map<string, Queue<TInput, TProjection>>,
+  target?: { workspaceKey: string | null; ownerKey: string | null },
 ): Promise<void> {
-  while ([...queues.values()].some((queue) => queue.running || queue.pending)) {
+  const selected = () =>
+    target
+      ? [queues.get(queueKey(target.workspaceKey, target.ownerKey))].filter(
+          (q): q is Queue<TInput, TProjection> => !!q,
+        )
+      : [...queues.values()]
+  while (selected().some((queue) => queue.running || queue.pending)) {
     await Promise.all(
-      [...queues.values()].map(
+      selected().map(
         (queue) =>
           new Promise<void>((resolve) => {
             if (!queue.running && !queue.pending) resolve()

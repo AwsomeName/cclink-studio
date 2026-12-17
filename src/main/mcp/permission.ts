@@ -1,7 +1,7 @@
 /**
  * PermissionManager — 工具权限管理器
  *
- * 管理四种权限模式（auto / auto-except-destructive / categorized / strict，ADR 0020），
+ * 管理权限模式（ADR 0020、0061、0062），
  * 在 MCP tool call 执行前检查是否需要用户确认。
  * 策略判定入口是 AgentToolAuthorizationBroker；本类负责模式运行时状态、
  * 用户确认交互与会话内 Always 记忆。
@@ -123,6 +123,7 @@ export class PermissionManager {
     }
 
     switch (this.mode) {
+      case 'full':
       case 'auto':
         // 全部放行
         return false

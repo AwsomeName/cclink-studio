@@ -360,6 +360,9 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
         typeof conversationId === 'string' ? conversationId : undefined,
         {
           ...(payload.toolAccess === 'none' ? { allowedTools: [], disableBuiltinTools: true } : {}),
+          ...(trustedWorkspaceRef.kind === 'local' || trustedWorkspaceRef.kind === 'global'
+            ? { interactiveLocalMessage: true }
+            : {}),
           reviewUserMessages: [payload.message],
           runId: payload.runId,
           runtimeBinding: payload.runtimeBinding,
@@ -670,11 +673,17 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
 
   // 设置权限模式（ADR 0020：与 settings:set 一样落盘，避免两个入口状态分叉）
   handle(agentIpc.setPermissionMode, async (_event, mode) => {
-    const settingsService = deps.getSettingsService?.() ?? null
-    if (settingsService) {
-      await settingsService.set({ permissionMode: mode })
+    // Native executors capture the full-access policy at startup, just like settings:set.
+    const bridge =
+      mode === 'full' || permissionManager.getMode() === 'full' ? requireAgentBridge() : null
+    if (bridge && !bridge.beginConfigurationChange())
+      throw Error('RUNTIME_SWITCH_PENDING: 请在 Agent 运行结束后切换完全访问')
+    try {
+      await deps.getSettingsService?.()?.set({ permissionMode: mode })
+      permissionManager.setMode(mode)
+    } finally {
+      bridge?.endConfigurationChange()
     }
-    permissionManager.setMode(mode)
   })
 
   // ─── 外部 MCP Server 管理 ──────────────────────────

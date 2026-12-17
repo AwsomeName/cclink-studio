@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url'
 import type { WorkbenchWindowDropPoint } from '../../shared/ipc/workbench-window'
 import { isAllowedMainRendererUrl } from '../ipc/trusted-renderer-guard'
 import { buildMainRendererCsp } from '../runtime/main-window'
-import { APP_DISPLAY_NAME } from '../runtime/app-metadata'
+import { appDisplayName } from '../runtime/app-metadata'
 import {
   defaultAuxiliaryWindowSize,
   resolveAuxiliaryWindowBounds,
@@ -43,7 +43,7 @@ export function createAuxiliaryBrowserWindow(
     minWidth: Math.min(560, initialBounds.width),
     minHeight: Math.min(360, initialBounds.height),
     show: false,
-    title: `${APP_DISPLAY_NAME} — 浏览器`,
+    title: `${appDisplayName(options.isDev)} — 浏览器`,
     titleBarStyle: 'hiddenInset',
     webPreferences: {
       preload: options.preloadPath,

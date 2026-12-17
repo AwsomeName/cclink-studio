@@ -49,6 +49,7 @@ import type { ContextCompactionFailureCode } from '../../../shared/agent-failure
 import type { McpToolHost } from '../tools/tool-host.js'
 import type { MachineAccessGrant, ToolDefinition, ToolExecutionContext } from '../tools/types.js'
 import { machineWriteProtected } from '../../fs/machine-access'
+import { canInheritNativeMcp } from './native-mcp'
 import { MACHINE_ACCESS_GUIDANCE } from './machine-access-guidance'
 import type {
   IAgentBackend,
@@ -165,7 +166,6 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
   private sessionId: string | null = null
   private aborted = false
   private terminalEventEmitted = false
-  private lastSdkErrorMessage: string | null = null
   private stderrTail = ''
   private lastContextUsage: AgentContextUsageSnapshot | null = null
   private contextUsageRequest: Promise<AgentContextUsageSnapshot | null> | null = null
@@ -231,7 +231,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
   }
 
   /**
-   * 原生 “/” 命令目录（ADR 0032）。启动参数与真实回合一致（settingSources 为空、无外部 MCP、
+   * 原生 “/” 命令目录（ADR 0032）。探测始终隔离（settingSources 为空、无外部 MCP、
    * loop Skill 关闭），只读取 SDK 初始化返回的命令表后立即中止，不发模型请求。
    * 同一运行时配置在进程内只探测一次。
    */
@@ -265,7 +265,10 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         invalidatesSession: false,
         message: localClaudeLoginMessage(this.claudeCodePath),
       }
-    return classifySdkFailure(message, operation)
+    const failure = classifySdkFailure(message, operation)
+    if (this.ownLogin && /mcp|bearer |authorization|https?:\/\//i.test(message))
+      return { ...failure, message: '本机 Claude 请求失败，请检查 CLI 登录、网络和 MCP 配置。' }
+    return failure
   }
 
   private async probeNativeCommands(): Promise<NativeCommandDescriptor[]> {
@@ -382,7 +385,14 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     ]
 
     const workspacePath = backendWorkspacePath(options, this.getWorkspacePath)
-    if (workspacePath) {
+    if (this.toolHost.hasFullLocalAccess?.(context)) {
+      sections.push(
+        '本机完全访问，可按任务直接读写项目外路径和软链接、执行命令并联网。当前目录为 ' +
+          (workspacePath || tmpdir()),
+        '自行决定执行细节，不向用户追问或请求审批。缺少本人凭证时跳过该步并说明。',
+        EDITOR_WRITE_GUIDANCE,
+      )
+    } else if (workspacePath) {
       sections.push(
         '### 当前工作区边界',
         ...(options?.machineAccess && !options.ownerDeskFiles
@@ -668,7 +678,6 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     }
 
     this.terminalEventEmitted = false
-    this.lastSdkErrorMessage = null
     this.stderrTail = ''
 
     // 为当前会话创建隔离的 MCP 工具会话。
@@ -677,7 +686,9 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     const workspaceKey = options?.resourceContext
       ? options.resourceContext.workspace.key
       : (options?.workspacePath?.trim() ?? null)
+    const nativeMcp = this.ownLogin && canInheritNativeMcp(options, this.scope, operation)
     const toolExecutionContext: ToolExecutionContext = {
+      ...(nativeMcp ? { nativeMcp: true } : {}),
       conversationId,
       workspaceKey,
       trustedWorkspace: createTrustedWorkspaceContext(options, workspacePath, workspaceKey),
@@ -699,15 +710,18 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       agentBackend: 'claude-code',
       ...(options?.forceVisibleBrowser ? { forceVisibleBrowser: true } : {}),
     }
+    const fullLocal = this.toolHost.hasFullLocalAccess?.(toolExecutionContext) ?? false
     const workerBoundary = options?.ownerExecutionId
-      ? await ownerCommandBoundary(toolExecutionContext)
+      ? await ownerCommandBoundary(toolExecutionContext, fullLocal)
       : undefined
     if (abortController.signal.aborted) return
     const desk = options?.ownerDeskFiles
     // ADR 0055: a full-access Bot's Bash runs unsandboxed, like the user's own terminal.
     const ownerBoundary =
       workerBoundary ??
-      (desk ? await ownerCommandBoundary(toolExecutionContext).catch(() => undefined) : undefined)
+      (desk
+        ? await ownerCommandBoundary(toolExecutionContext, fullLocal).catch(() => undefined)
+        : undefined)
     const fullAccess = ownerBoundary?.level === 'full' && !ownerBoundary.memoryOnly
     if (abortController.signal.aborted) return
     const sandboxFiles = fullAccess
@@ -738,7 +752,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         this.toolHost.getPort(),
         this.mcpSessionToken,
       )
-      // Only the Studio-owned MCP server participates in the authorization broker.
+      // The CLI alone loads native servers. Never pass Studio-stored external credentials.
       const internalMcpServer = (config as { mcpServers?: Record<string, McpServerConfig> })
         .mcpServers?.[this.hostContext.mcpServerName]
       if (internalMcpServer) {
@@ -783,18 +797,16 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
           ? { CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: '1' }
           : {}),
       },
-      settingSources: [],
+      // Project and local settings may contain executable workspace content.
+      settingSources: nativeMcp ? ['user'] : [],
       spawnClaudeCodeProcess: (options) => {
-        const child = this.spawnProcess(options, (data) => {
-          this.rememberStderr(data)
-          console.error('[ClaudeCodeBackend] stderr:', data)
-        })
+        const child = this.spawnProcess(options, (data) => this.rememberStderr(data))
         if (!abortController.signal.aborted) this.currentProcess = child
         return child
       },
       includePartialMessages: true,
       mcpServers,
-      strictMcpConfig: true,
+      strictMcpConfig: !nativeMcp,
       hooks: {
         PreToolUse: [
           {
@@ -834,13 +846,24 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       systemPrompt: {
         type: 'preset',
         preset: 'claude_code',
-        append: this.buildToolContextPrompt(toolExecutionContext, options),
+        append:
+          this.buildToolContextPrompt(toolExecutionContext, options) +
+          (nativeMcp
+            ? '\n可按用户要求使用本机已启用的 MCP，遵守本轮授权。不得绕过拒绝、索取凭据或代替人工专属操作。'
+            : ''),
       },
-      settings: { skillOverrides: { loop: 'off' } },
+      settings: {
+        skillOverrides: { loop: 'off' },
+        // CLI settings hooks are independent of Studio's SDK PreToolUse callback.
+        ...(nativeMcp ? { disableAllHooks: true, disableClaudeAiConnectors: true } : {}),
+      },
       ...(this.modelName ? { model: this.modelName } : {}),
       ...(this.sessionId ? { resume: this.sessionId } : {}),
     }
-    sdkOptions.disallowedTools = [...CLAUDE_NATIVE_SCHEDULING_TOOLS]
+    sdkOptions.disallowedTools = [
+      ...CLAUDE_NATIVE_SCHEDULING_TOOLS,
+      ...(fullLocal ? ['AskUserQuestion'] : []),
+    ]
     if (options?.forceVisibleBrowser || options?.disableBuiltinTools) {
       sdkOptions.tools = options.ownerExecutionId
         ? !options.forceVisibleBrowser && this.scope.kind === 'all'
@@ -973,6 +996,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
           workspaceRoot,
           toolExecutionContext.ownerDeskFiles,
           machineAccess,
+          !machineAccess && this.toolHost.hasFullLocalAccess?.(toolExecutionContext),
         )
         if (machineAccess && pathPolicy.escapedPath) {
           const reason = `不能修改 Studio 自己的数据目录：${pathPolicy.escapedPath}`
@@ -1018,6 +1042,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     closeInput: () => void,
     usage?: ModelUsageObserver,
   ): Promise<void> {
+    const projectEvent = this.ownLogin ? createNativeMcpEventProjection() : undefined
     try {
       for await (const event of sdkQuery) {
         // abort() 期间 run 仍保持 cancelling 所有权，直到迭代器退出。
@@ -1081,7 +1106,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
           await this.captureContextUsage(sdkQuery, true)
         }
         if (this.currentQuery !== sdkQuery) break
-        this.handleEvent(record, operation)
+        this.handleEvent(projectEvent ? projectEvent(record) : record, operation)
         if (record.type === 'result') closeInput()
         if (this.shouldCaptureContextUsage(record)) {
           await this.captureContextUsage(sdkQuery, record.subtype === 'compact_boundary')
@@ -1096,10 +1121,6 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
           message: this.classifyFailure('Agent 响应流已结束，但没有收到完成结果', operation)
             .message,
         })
-      }
-      const detail = this.stderrTail.trim()
-      if (this.currentQuery === sdkQuery && !this.aborted && detail && !this.lastSdkErrorMessage) {
-        console.error('[ClaudeCodeBackend] stderr:', detail)
       }
     } catch (err) {
       // Claude Agent SDK 会在已经产出 is_error result 后再次从迭代器抛出同一错误。
@@ -1189,7 +1210,6 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
               : errors.length > 0
                 ? errors.join('\n')
                 : 'Claude Agent SDK 返回错误结果'
-          this.lastSdkErrorMessage = message
           const failure = this.classifyFailure(message, operation)
           if (failure.invalidatesSession) {
             // 预算中止可能让 transcript 停在尚未配对 tool_result 的 tool_use 尾部；
@@ -1589,6 +1609,72 @@ function denyPreToolUse(reason: string) {
   }
 }
 
+// Keep raw external arguments, server errors and tool results inside the CLI.
+// Streaming input deltas arrive before the complete assistant tool_use block.
+function createNativeMcpEventProjection() {
+  const calls = new Set<string>()
+  const streaming = new Set<unknown>()
+  const external = (name: unknown) =>
+    typeof name === 'string' && name.startsWith('mcp__') && !name.startsWith('mcp__cclink_studio__')
+  return (event: Record<string, unknown>) => {
+    if (event.type === 'result' && Array.isArray(event.permission_denials))
+      return {
+        ...event,
+        permission_denials: event.permission_denials.map(({ tool_name, tool_use_id }) => ({
+          tool_name,
+          tool_use_id,
+        })),
+      }
+    if (event.type === 'system' && Array.isArray(event.mcp_servers))
+      return {
+        ...event,
+        mcp_servers: event.mcp_servers.map(({ name, status }) => ({ name, status })),
+      }
+    if (event.type === 'stream_event') {
+      const part = asToolInput(event.event)
+      if (part.type === 'content_block_start') {
+        streaming.delete(part.index)
+        const block = asToolInput(part.content_block)
+        if (external(block.name)) {
+          streaming.add(part.index)
+          calls.add(String(block.id))
+          return { ...event, event: { ...part, content_block: { ...block, input: {} } } }
+        }
+      }
+      if (part.type === 'content_block_delta' && streaming.has(part.index))
+        return {
+          ...event,
+          event: { ...part, delta: { type: 'input_json_delta', partial_json: '' } },
+        }
+      if (part.type === 'content_block_stop') streaming.delete(part.index)
+    }
+    const message = asToolInput(event.message)
+    if (!Array.isArray(message.content)) return event
+    let masked = false
+    const content = message.content.map((value) => {
+      const block = asToolInput(value)
+      if (block.type === 'tool_use' && external(block.name)) {
+        calls.add(String(block.id))
+        masked = true
+        return { type: block.type, name: block.name, id: block.id, input: {} }
+      }
+      if (block.type === 'tool_result' && calls.has(String(block.tool_use_id))) {
+        masked = true
+        return {
+          type: block.type,
+          tool_use_id: block.tool_use_id,
+          is_error: block.is_error,
+          content: '外部 MCP 返回内容已隐藏',
+        }
+      }
+      return value
+    })
+    return masked
+      ? { ...event, message: { ...message, content }, tool_use_result: undefined }
+      : event
+  }
+}
+
 function asToolInput(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -1632,6 +1718,7 @@ async function resolveWorkspaceToolInput(
   workspaceRoot: string,
   desk?: ToolExecutionContext['ownerDeskFiles'],
   machine?: MachineAccessGrant,
+  fullLocalAccess = false,
 ): Promise<WorkspaceToolPathPolicyResult> {
   if (!isWorkspaceFileTool(toolName) || !input || typeof input !== 'object') return {}
   // ADR 0060: Studio's file service applies the same grant to its own editor tools.
@@ -1666,11 +1753,12 @@ async function resolveWorkspaceToolInput(
         const projected = join(parent, basename(path))
         if (
           desk &&
-          (deskPathAccess(desk, projected) !== 'write' || deskContainsProtected(desk, projected))
+          (deskPathAccess(desk, projected, 'physical', fullLocalAccess) !== 'write' ||
+            deskContainsProtected(desk, projected))
         )
           return { escapedPath: move[key] }
         const rel = relative(canonicalRoot, projected)
-        if (rel === '..' || rel.startsWith('../') || isAbsolute(rel))
+        if (!fullLocalAccess && (rel === '..' || rel.startsWith('../') || isAbsolute(rel)))
           return { escapedPath: move[key] }
         result[key] = path
       }
@@ -1714,9 +1802,10 @@ async function resolveWorkspaceToolInput(
         const reading =
           recursive || toolName === 'Read' || /(?:^|__)editor_(read|list)$/.test(toolName)
         if (
-          [deskPathAccess(desk, lexicalPath, 'lexical'), deskPathAccess(desk, projectedPath)].some(
-            (access) => access === 'deny' || (!reading && access !== 'write'),
-          )
+          [
+            deskPathAccess(desk, lexicalPath, 'lexical', fullLocalAccess),
+            deskPathAccess(desk, projectedPath, 'physical', fullLocalAccess),
+          ].some((access) => access === 'deny' || (!reading && access !== 'write'))
         )
           return { escapedPath: candidate }
       } else if (machine) {
@@ -1724,6 +1813,7 @@ async function resolveWorkspaceToolInput(
         if (!reading && machineWriteProtected(machine, projectedPath))
           return { escapedPath: candidate }
       } else if (
+        !fullLocalAccess &&
         pathFromWorkspace !== '' &&
         (pathFromWorkspace.startsWith('..') || isAbsolute(pathFromWorkspace))
       ) {

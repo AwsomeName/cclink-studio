@@ -12,7 +12,7 @@ import {
   parseAffairsSection,
   summarizeAffairs,
   writeAffair,
-} from './diary-affairs'
+} from '../space-views/diary-affairs'
 
 const diary = (rows: string, extra = ''): string => `今日体重：
 

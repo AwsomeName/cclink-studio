@@ -64,6 +64,12 @@ async function activateBrowserRequestWorkspace(
 }
 
 export async function openRequestedBrowserTab(request: BrowserOpenTabRequest): Promise<void> {
+  // Only a user opening a link from a detached browser may bring its workspace forward.
+  if (
+    !(request.forceNew && request.sourceTabId) &&
+    workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef) !== request.workspaceKey
+  )
+    return
   const activeWorkspaceRef = await activateBrowserRequestWorkspace(request.workspaceKey)
   if (!activeWorkspaceRef) return
   const tabState = useTabStore.getState()

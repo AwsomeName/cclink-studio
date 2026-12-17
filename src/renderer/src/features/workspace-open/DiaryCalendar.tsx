@@ -8,13 +8,17 @@ import { useTechDailyCalendar } from '../techdaily/techdaily-calendar-store'
 export function DiaryCalendar(): React.ReactElement | null {
   const diary = useDiaryCalendar()
   const techDaily = useTechDailyCalendar()
+  const active = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  const personal = useDiaryNavigation((s) =>
+    active.kind === 'local' && s.personal?.path === active.path ? s.personal : undefined,
+  )
   const page = useDiaryNavigation((state) => state.page)
   // On the 科技日报 page the same calendar marks days that have a report instead.
   const tech = page === '科技日报'
   const { today, month, selected, setMonth, select } = tech ? techDaily : diary
-  const days: Record<string, unknown> = tech ? techDaily.days : diary.days
+  const days: Record<string, unknown> = tech ? techDaily.days : (personal?.calendar ?? diary.days)
   const dayPage = tech ? '科技日报' : '日记'
-  if (!month) return null
+  if (!month || (personal && !personal.layout.pages.some((p) => p.id === dayPage))) return null
   const [year, monthNumber] = month.split('-').map(Number)
   const first = new Date(Date.UTC(year, monthNumber - 1, 1))
   const count = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate()

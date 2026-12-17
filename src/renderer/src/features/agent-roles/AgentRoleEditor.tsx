@@ -120,6 +120,7 @@ export function AgentRoleEditor({ tabId, role }: AgentRoleEditorProps): React.Re
       notifyAgentRolesChanged()
       openTab({
         type: 'agent-role',
+        workspaceRef: activeWorkspaceRef,
         title: '角色配置',
         icon: '◇',
         agentRole: result.role,
@@ -137,7 +138,7 @@ export function AgentRoleEditor({ tabId, role }: AgentRoleEditorProps): React.Re
     } finally {
       setSaving(false)
     }
-  }, [canSave, draft, openTab, role, saving, showToast, tabId, updateTabDirty])
+  }, [activeWorkspaceRef, canSave, draft, openTab, role, saving, showToast, tabId, updateTabDirty])
 
   const discard = useCallback((): void => {
     setDraft(structuredClone(initialDraft))

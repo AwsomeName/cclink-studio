@@ -44,6 +44,7 @@ export function deskPathAccess(
   files: OwnerDeskFiles,
   path: string,
   spelling: 'physical' | 'lexical' = 'physical',
+  fullLocalAccess = false,
 ): 'write' | 'read' | 'deny' {
   const grants = (root: string) =>
     spelling === 'lexical' ||
@@ -63,7 +64,9 @@ export function deskPathAccess(
   }
   if (strongestRead >= 0 || strongestDeny >= 0)
     return strongestRead > strongestDeny ? 'read' : 'deny'
-  return withinDeskRoot(files.workspace, path) && grants(files.workspace) ? 'write' : 'deny'
+  return fullLocalAccess || (withinDeskRoot(files.workspace, path) && grants(files.workspace))
+    ? 'write'
+    : 'deny'
 }
 
 export function deskContainsProtected(files: OwnerDeskFiles, path: string) {

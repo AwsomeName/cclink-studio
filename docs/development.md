@@ -1,6 +1,6 @@
 # CCLink Studio 开发指南
 
-> 当前事实源。最后更新：2026-12-14。
+> 当前事实源。最后更新：2026-12-16。
 
 ## 结论
 
@@ -54,6 +54,19 @@ pnpm studio:stop
 `pnpm studio:start` 是本地实测入口，会在缺少 `node_modules` 时先安装依赖，然后重启后台开发进程并输出状态。底层进程控制仍由 `scripts/restart.sh` 承接。
 
 启动成功后，renderer dev server 默认在 `http://localhost:5173/`。本仓库默认启动不依赖 `cclink-dev`、`chat-cc/deploy` 或 `chat-cc/Agent`。
+
+### 与安装版同时运行
+
+保持安装版打开，运行 `pnpm dev` 或 `pnpm studio:start`。macOS 上可通过 Dock 中的
+`CCLink Studio Dev` 识别开发版。两者在申请单实例锁前选择各自的 Electron 用户数据目录。
+
+| 启动方式                   | macOS 默认数据目录                                 |
+| -------------------------- | -------------------------------------------------- |
+| 安装版（含本地打包的 App） | `~/Library/Application Support/CCLink Studio/`     |
+| 源码开发版                 | `~/Library/Application Support/CCLink Studio Dev/` |
+
+原有设置、会话和浏览器数据留在安装版目录，开发版首次启动不复制这些数据。重启开发版时，
+安装版应保持可操作。两个版本如果打开同一项目，仍会读写同一份项目文件，请避免同时编辑同一文件。
 
 本地打包：
 

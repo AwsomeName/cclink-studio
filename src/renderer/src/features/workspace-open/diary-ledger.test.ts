@@ -12,7 +12,7 @@ import {
   parseSleep,
   parseWeight,
   shiftDate,
-} from './diary-ledger'
+} from '../space-views/diary-ledger'
 
 const diary = `# 2026-11-25 周三
 

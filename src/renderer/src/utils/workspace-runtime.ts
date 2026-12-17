@@ -5,7 +5,7 @@ import type { TerminalSessionSnapshot } from '@shared/ipc/terminal'
 import { persistConversationWorkspaceByKey, useAgentStore } from '../stores/agent-store'
 import { useBrowserStore } from '../stores/browser-store'
 import { persistEditorDrafts, useEditorStore } from '../stores/editor-store'
-import { useTabStore } from '../stores/tab-store'
+import { belongsToWorkspace, useTabStore } from '../stores/tab-store'
 import { RECENTLY_CLOSED_SECTION } from '../features/tab-recovery/recently-closed-model'
 import { hydrateRecentlyClosedTabs } from '../features/tab-recovery/recently-closed-store'
 import { useWorkspaceStore } from '../stores/workspace-store'
@@ -41,7 +41,7 @@ function isWorkspaceTab(tab: ReturnType<typeof useTabStore.getState>['tabs'][num
 export function hydrateRuntimeSections(
   snapshot: WorkspaceStateSnapshot | null,
   workspaceRefOverride?: WorkspaceRef,
-  options: { restoreLayout?: boolean } = {},
+  options: { restoreLayout?: boolean; restoreDrafts?: boolean } = {},
 ): void {
   const sections = snapshot?.sections ?? {}
   const workspaceRef =
@@ -104,18 +104,20 @@ export function hydrateRuntimeSections(
       parkLiveDesktopTabs(tabsBefore.filter((tab) => !tabIdsAfter.has(tab.id)))
       unparkDesktopTabs(tabIdsAfter)
     })
-    traceSwitchSyncStep('恢复编辑器草稿', () =>
-      useEditorStore
-        .getState()
-        .hydrateFromWorkspaceState(
-          scopeWorkspaceEditorDraftSnapshot(sections.editorDrafts ?? { files: {} }, workspaceRef),
-        ),
-    )
+    if (options.restoreDrafts !== false)
+      traceSwitchSyncStep('恢复编辑器草稿', () =>
+        useEditorStore
+          .getState()
+          .hydrateFromWorkspaceState(
+            scopeWorkspaceEditorDraftSnapshot(sections.editorDrafts ?? { files: {} }, workspaceRef),
+          ),
+      )
     if (workspaceRef?.kind !== 'remote') {
       traceSwitchSyncStep('恢复 Agent 会话', () =>
         useAgentStore.getState().hydrateFromWorkspaceState(scopedAgentSnapshot.value, {
           workspaceRef,
           merge: true,
+          versions: snapshot?.conversationFiles?.versions,
         }),
       )
       restoreAffairSelection(
@@ -141,6 +143,7 @@ export interface WorkspaceRuntimePersistenceResult {
 export async function persistRuntimeSections(
   workspaceKey?: string | null,
   workspaceRefOverride?: WorkspaceRef,
+  options: { skipDrafts?: boolean } = {},
 ): Promise<WorkspaceRuntimePersistenceResult> {
   const targetWorkspaceKey = workspaceKey === undefined ? getWorkspaceStateKey() : workspaceKey
   const activeWorkspaceRef = useWorkspaceStore.getState().activeWorkspaceRef
@@ -154,7 +157,7 @@ export async function persistRuntimeSections(
     (tab) =>
       isWorkspaceTab(tab) &&
       Boolean(tab.workspaceRef) &&
-      workspaceRefKey(tab.workspaceRef!) === targetWorkspaceKey,
+      belongsToWorkspace(tab, targetWorkspaceKey),
   )
   const browserTabIds = new Set(
     workspaceTabs.flatMap((tab) => (tab.type === 'browser' ? [tab.id] : [])),
@@ -163,13 +166,6 @@ export async function persistRuntimeSections(
     Object.entries(useBrowserStore.getState().tabs).filter(([tabId]) => browserTabIds.has(tabId)),
   )
   const browserBookmarks = useBrowserStore.getState().bookmarks
-  const editorDrafts = scopeWorkspaceEditorDraftSnapshot(
-    {
-      files: useEditorStore.getState().files,
-      markdownViewStates: useEditorStore.getState().markdownViewStates,
-    },
-    targetWorkspaceRef,
-  )
   const activeTabId =
     tabState.activeTabId && workspaceTabs.some((tab) => tab.id === tabState.activeTabId)
       ? tabState.activeTabId
@@ -201,13 +197,27 @@ export async function persistRuntimeSections(
         bookmarks: browserBookmarks,
       }),
     },
-    {
-      section: 'editorDrafts' as const,
-      promise:
-        targetWorkspaceKey === getWorkspaceStateKey()
-          ? persistEditorDrafts()
-          : persistWorkspaceSectionNow('editorDrafts', editorDrafts, targetWorkspaceKey),
-    },
+    ...(options.skipDrafts
+      ? []
+      : [
+          {
+            section: 'editorDrafts' as const,
+            promise:
+              targetWorkspaceKey === getWorkspaceStateKey()
+                ? persistEditorDrafts()
+                : persistWorkspaceSectionNow(
+                    'editorDrafts',
+                    scopeWorkspaceEditorDraftSnapshot(
+                      {
+                        files: useEditorStore.getState().files,
+                        markdownViewStates: useEditorStore.getState().markdownViewStates,
+                      },
+                      targetWorkspaceRef,
+                    ),
+                    targetWorkspaceKey,
+                  ),
+          },
+        ]),
     ...(targetWorkspaceRef?.kind === 'remote'
       ? []
       : [

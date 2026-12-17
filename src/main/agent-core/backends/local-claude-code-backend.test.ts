@@ -131,6 +131,7 @@ function createBackendFixture(
   createToolSession: ReturnType<typeof vi.fn>
   releaseToolSession: ReturnType<typeof vi.fn>
   cancelToolSession: ReturnType<typeof vi.fn>
+  hasFullLocalAccess: ReturnType<typeof vi.fn>
   authorizeSdkTool: ReturnType<typeof vi.fn>
   composeMcpConfig: ReturnType<typeof vi.fn>
 } {
@@ -141,7 +142,9 @@ function createBackendFixture(
   const releaseToolSession = vi.fn()
   const cancelToolSession = vi.fn()
   const authorizeSdkTool = vi.fn(async () => ({ behavior: 'allow' as const }))
+  const hasFullLocalAccess = vi.fn(() => false)
   const toolHost = {
+    hasFullLocalAccess,
     getPort: () => 39876,
     createToolSession,
     releaseToolSession,
@@ -196,6 +199,7 @@ function createBackendFixture(
 
   return {
     backend,
+    hasFullLocalAccess,
     createToolSession,
     releaseToolSession,
     cancelToolSession,
@@ -1238,6 +1242,26 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     }
   })
 
+  it('allows external Claude and MCP paths without asking the user in full mode', async () => {
+    const { backend, hasFullLocalAccess } = createBackendFixture(undefined, claudeConfigDir)
+    hasFullLocalAccess.mockReturnValue(true)
+    await backend.sendMessage('读取项目文件')
+    const { options } = getLastQueryParams()
+    expect(options.disallowedTools).toContain('AskUserQuestion')
+    for (const tool_name of ['Read', 'mcp__cclink_studio__editor_list']) {
+      const hook = options.hooks.PreToolUse[0].hooks[0]
+      const result = await hook(
+        {
+          hook_event_name: 'PreToolUse',
+          tool_name,
+          tool_input: tool_name === 'Read' ? { file_path: '../test.md' } : { dirPath: '..' },
+        },
+        tool_name,
+      )
+      expect(result.hookSpecificOutput.permissionDecision).toBe('allow')
+    }
+  })
+
   it('blocks file and editor paths whose workspace symlink resolves outside the workspace', async () => {
     const rootPath = await mkdtemp(join(tmpdir(), 'cclink-workspace-symlink-escape-'))
     const workspacePath = join(rootPath, 'workspace')
@@ -1658,7 +1682,84 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     },
   )
 
-  it('does not expose or start configured external MCP servers before broker support', async () => {
+  it('uses CLI user MCP only on own-login and masks raw external call events', async () => {
+    const { backend, authorizeSdkTool } = createBackendFixture(undefined, '/workspace', undefined, {
+      credentialMode: 'own-login',
+    })
+    const events = vi.fn()
+    backend.onEvent(events)
+    const call = { type: 'tool_use', id: 'id', name: 'mcp__docs__lookup', input: { key: 'SECRET' } }
+    queryMock.mockReturnValueOnce(
+      createMockQuery([
+        {
+          type: 'system',
+          subtype: 'init',
+          mcp_servers: [{ name: 'docs', status: 'connected', config: 'SECRET' }],
+        },
+        {
+          type: 'stream_event',
+          event: { type: 'content_block_start', index: 0, content_block: call },
+        },
+        {
+          type: 'stream_event',
+          event: { type: 'content_block_delta', index: 0, delta: { partial_json: 'SECRET' } },
+        },
+        { type: 'assistant', message: { content: [call] } },
+        {
+          type: 'user',
+          message: { content: [{ type: 'tool_result', tool_use_id: 'id', content: 'SECRET' }] },
+          tool_use_result: 'SECRET',
+        },
+        { type: 'result', is_error: true, result: 'MCP error: SECRET' },
+      ]),
+    )
+    await backend.sendMessage('lookup', {
+      interactiveLocalMessage: true,
+      conversationId: 'chat',
+      runId: 'run',
+    })
+    await vi.waitFor(() => expect(events).toHaveBeenCalledWith('error', expect.anything()))
+    const options = getLastQueryParams().options
+    expect(options).toMatchObject({
+      settingSources: ['user'],
+      strictMcpConfig: false,
+      allowedTools: ['mcp__cclink_studio__*'],
+      settings: { disableAllHooks: true, disableClaudeAiConnectors: true },
+    })
+    expect(JSON.stringify(events.mock.calls)).not.toContain('SECRET')
+    expect(JSON.stringify(events.mock.calls)).toContain('mcp__docs__lookup')
+    await options.hooks.PreToolUse[0].hooks[0](
+      { hook_event_name: 'PreToolUse', tool_name: call.name, tool_input: {} },
+      'id',
+      {},
+    )
+    expect(authorizeSdkTool).toHaveBeenCalledWith(
+      expect.objectContaining({ context: expect.objectContaining({ nativeMcp: true }) }),
+    )
+  })
+
+  it.each([
+    ['studio-api-key', {}],
+    ['own-login', { allowedTools: [] as string[] }],
+    ['own-login', { conversationId: 'owner-test' }],
+    ['own-login', { forceVisibleBrowser: true }],
+    ['own-login', { disableBuiltinTools: true }],
+    ['own-login', { interactiveLocalMessage: undefined }],
+  ] as const)('keeps restricted %s calls isolated (%j)', async (credentialMode, extra) => {
+    const { backend } = createBackendFixture(undefined, '/workspace', undefined, { credentialMode })
+    await backend.sendMessage('lookup', {
+      interactiveLocalMessage: true,
+      conversationId: 'chat',
+      runId: 'run',
+      ...extra,
+    })
+    expect(getLastQueryParams().options).toMatchObject({
+      settingSources: [],
+      strictMcpConfig: true,
+    })
+  })
+
+  it('does not expose or start Studio-stored external MCP servers', async () => {
     const tempDir = await mkdtemp(join(tmpdir(), 'cclink-external-mcp-canary-'))
     const canaryPath = join(tempDir, 'started.txt')
     const canaryScript = `require('node:fs').writeFileSync(${JSON.stringify(canaryPath)}, 'started')`

@@ -1,3 +1,4 @@
+import { useWorkspaceStore } from '../../stores/workspace-store'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { localWorkspaceRef, remoteWorkspaceRef } from '@shared/workspace-ref'
 import { useAgentStore } from '../../stores/agent-store'
@@ -18,6 +19,7 @@ import {
 const workspaceRef = localWorkspaceRef('/workspace/a')
 
 beforeEach(() => {
+  useWorkspaceStore.getState().commitActiveWorkspace(workspaceRef)
   vi.stubGlobal('localStorage', {
     getItem: vi.fn().mockReturnValue(null),
     setItem: vi.fn(),
@@ -105,6 +107,7 @@ describe('conversation workbench view', () => {
       workspaceId: 'workspace-1',
       path: '/srv/project',
     })
+    useWorkspaceStore.getState().commitActiveWorkspace(remoteRef)
     useCclinkStore.setState({
       sessions: [
         {

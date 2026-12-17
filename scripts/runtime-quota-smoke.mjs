@@ -1,9 +1,9 @@
-// Real Electron acceptance for the runtime quota entry (status bar, popover, local CodexHost
-// import, Agent runtime menu, settings board). Run `pnpm build` first. Disposable profile; probes
-// the real local Codex / agy / CodexHost on this computer, read-only. Screenshots go to argv[2]
+// Real Electron acceptance for the runtime quota entry (status bar, popover,
+// Agent runtime menu, settings board). Run `pnpm build` first. Disposable profile; probes
+// the real local Codex / agy on this computer, read-only. Screenshots go to argv[2]
 // (default docs/design/runtime-quota-2026-12-06/acceptance).
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, writeFile, rm, readFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { execSync } from 'node:child_process'
@@ -108,37 +108,13 @@ try {
   pass(`popover refreshed this machine; status bar now “${label.trim()}”`)
   await page.screenshot({ path: join(evidence, '2-popover-after-refresh.png') })
 
-  const discovery = popover.locator('.rq-discovery')
-  if (await discovery.isVisible()) {
-    pass('local CodexHost was detected and offered for import')
-    const connections = join(profile, 'codexhost', 'connections.json')
-    const before = await readFile(connections, 'utf8').catch(() => null)
-    assert.equal(before, null, 'nothing is saved before confirmation')
-    await discovery.getByRole('button', { name: '一键接入' }).click()
-    const dialog = page.locator('.rq-dialog')
-    await dialog.waitFor()
-    await page.screenshot({ path: join(evidence, '3-import-confirm.png') })
-    assert.equal(await readFile(connections, 'utf8').catch(() => null), null)
-    pass('the confirmation dialog shows and nothing is saved yet')
-    await dialog.getByRole('button', { name: '确认接入' }).click()
-    await dialog.waitFor({ state: 'hidden', timeout: 30000 })
-    await popover.waitFor()
-    await page.waitForFunction(
-      () => document.querySelector('.rq-popover')?.textContent?.includes('本机 CodexHost'),
-      null,
-      { timeout: 30000 },
-    )
-    await page.waitForTimeout(1500)
-    const saved = await readFile(connections, 'utf8')
-    assert.match(saved, /127\.0\.0\.1:4400/)
-    const after = await popover.innerText()
-    console.log('---- popover after import ----\n' + after + '\n-----------------')
-    assert.doesNotMatch(after, /token=/)
-    pass('confirmed import saves the loopback node and shows it in the popover')
-    await page.screenshot({ path: join(evidence, '4-popover-with-codexhost.png') })
-  } else {
-    console.log('SKIP local CodexHost not running or already imported')
-  }
+  assert.equal(
+    await popover
+      .getByRole('button', { name: /接入|管理远程|添加主机|添加远程|更新连接|重命名|移除/ })
+      .count(),
+    0,
+  )
+  pass('popover only shows quota actions; host management is covered by codexhost-paste-link-smoke')
 
   await page.keyboard.press('Escape')
   await popover.waitFor({ state: 'hidden' })

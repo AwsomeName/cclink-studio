@@ -86,6 +86,7 @@ export const workspaceStateApi: WorkspaceStateApiContract = {
   diaryDocument: (input) => invokeIpcContract(workspaceStateIpc.diaryDocument, input),
   verifyLocalIdentity: (path, id) =>
     invokeIpcContract(workspaceStateIpc.verifyLocalIdentity, path, id),
+  hubOverview: (action) => invokeIpcContract(workspaceStateIpc.hubOverview, action),
   getFixedSpaces: () => invokeIpcContract(workspaceStateIpc.getFixedSpaces),
   inspectDiaryImport: (path) => invokeIpcContract(workspaceStateIpc.inspectDiaryImport, path),
   importDiaryHistory: (preview) => invokeIpcContract(workspaceStateIpc.importDiaryHistory, preview),
@@ -105,8 +106,8 @@ export const workspaceStateApi: WorkspaceStateApiContract = {
     invokeIpcContract(workspaceStateIpc.resolveLocalWorkspace, workspacePath),
   setActiveLocalWorkspace: (workspacePath, intent) =>
     invokeIpcContract(workspaceStateIpc.setActiveLocalWorkspace, workspacePath, intent),
-  get: (workspacePath, ownerKey) =>
-    invokeIpcContract(workspaceStateIpc.get, workspacePath, ownerKey),
+  get: (workspacePath, ownerKey, known) =>
+    invokeIpcContract(workspaceStateIpc.get, workspacePath, ownerKey, known),
   setSection: (workspacePath, section, value, ownerKey, options) =>
     invokeIpcContract(
       workspaceStateIpc.setSection,

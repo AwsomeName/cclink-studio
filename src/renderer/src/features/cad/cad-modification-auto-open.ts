@@ -1,6 +1,6 @@
 import type { WorkspaceRef } from '@shared/workspace-ref'
 import { useAgentStore } from '../../stores/agent-store'
-import { useTabStore } from '../../stores/tab-store'
+import { openAgentFileTab } from '../../stores/tab-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 
 export interface CadAutoOpenStreamEvent {
@@ -119,13 +119,20 @@ function isWithinWorkspace(workspaceRoot: string, outputPath: string): boolean {
   return target === root || target.startsWith(`${root}/`)
 }
 
-function defaultRuntime(): CadAutoOpenRuntime {
+function defaultRuntime(event: CadAutoOpenStreamEvent): CadAutoOpenRuntime {
   const agent = useAgentStore.getState()
-  const activeConversation = agent.conversations[agent.activeConversationId]
+  const source = event.conversationId && agent.conversations[event.conversationId]
+  const active = useWorkspaceStore.getState().activeWorkspaceRef
+  // A different conversation in the same workspace must not take the foreground.
+  const background =
+    source &&
+    source.runtime.workspaceRef?.kind === 'local' &&
+    (active.kind !== 'local' || active.path !== source.runtime.workspaceRef.path)
+  const activeConversation = background ? source : agent.conversations[agent.activeConversationId]
   return {
-    activeConversationId: agent.activeConversationId,
+    activeConversationId: activeConversation?.id ?? '',
     activeRunId: activeConversation?.activeRunId,
-    workspaceRef: useWorkspaceStore.getState().activeWorkspaceRef,
+    workspaceRef: activeConversation?.runtime.workspaceRef ?? { kind: 'global' },
     findToolName: (toolUseId) => {
       for (const message of activeConversation?.messages ?? []) {
         for (const block of message.content) {
@@ -136,13 +143,16 @@ function defaultRuntime(): CadAutoOpenRuntime {
     },
     openModel: (outputPath, workspaceRef, label) => {
       const title = label || (outputPath.split('/').filter(Boolean).at(-1) ?? outputPath)
-      useTabStore.getState().openTab({
-        type: 'model',
-        title,
-        icon: '⚙',
-        filePath: outputPath,
-        workspaceRef,
-      })
+      if (workspaceRef.kind !== 'local') return
+      openAgentFileTab(
+        {
+          type: 'model',
+          title,
+          icon: '⚙',
+          filePath: outputPath,
+        },
+        workspaceRef.path,
+      )
     },
     consumedToolUseIds,
   }
@@ -150,7 +160,7 @@ function defaultRuntime(): CadAutoOpenRuntime {
 
 export function handleCadModificationStreamEvent(
   event: CadAutoOpenStreamEvent,
-  runtime: CadAutoOpenRuntime = defaultRuntime(),
+  runtime: CadAutoOpenRuntime = defaultRuntime(event),
 ): boolean {
   if (
     !event.conversationId ||

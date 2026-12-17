@@ -1,12 +1,13 @@
 # CCLink Studio 文档索引
 
-> 当前事实源。最后更新：2026-12-14。
+> 当前事实源。最后更新：2026-12-16。
 
 ## 先读这些
 
 - `README.md`：仓库定位和快速开始。
 - `AGENTS.md`：给 Codex/Agent 的项目边界和协作规则。
 - `docs/architecture.md`：当前架构事实源。
+- [核心功能与核心设计备忘](project-memo.md) · [2026-12-16 核心产品与架构评估](reviews/core-product-architecture-2026-12-16.md)。按工作接续、证据核验与交付审查目录、代码和验收缺口。
 - `docs/stabilization.md`：已关闭的 S0-S4 稳定化阶段、工作包和退出证据。
 - `docs/reviews/landed-function-independent-review-correction-2026-08-31.md`：当前已落地功能独立审查
   修订后的施工事实源；新增外部 MCP 自动放行、Browser Cookie 明文返回两项 P0 和本机 MCP token
@@ -48,6 +49,7 @@
 - `docs/features/company-accounts-product-design.md`：公司账目首版产品事实源，定义一个月份的导入、核对、汇总、导出和备份闭环。
 - `docs/features/company-workspace-product-design.md`：用户已确认的公司经营首版基线；第一批公司组织与原记录下钻已实现，AI 经营闭环尚待后续批次。
 - `docs/features/personal-company-spaces-product-design.md`：“我的空间 / 我的公司”双固定入口；定义顶栏与侧栏、默认落点、旧公司原位关联及混合资料兼容；已随 v0.1.144 发布。
+- [项目管理](design/project-management-2026-12-16/README.md) 作为第三个固定入口，提供项目看板、GitHub 默认分支提交、研发日记、变更依据和项目资料的只读查看。
 - `docs/features/personal-company-spaces-development-plan.md`：双固定入口 P1–P3 实施顺序、唯一状态所有者、兼容提交、中断回退及未执行验收边界。
 - `docs/testing/personal-company-spaces.md`：双固定入口、旧公司接回、侧栏与真实浏览器验收证据及真人操作路径。
 - `docs/design/personal-company-spaces/preview.html`：个人、公司、专项目录、旧公司接回、首次启用及路径恢复六种可交互效果图；全部内容为示意。
@@ -118,7 +120,7 @@
 - `docs/features/video-hardware-navigation-separation-plan.md`：已通过独立审查并实施的最小导航修复；新增“视频”入口并让现有 `production` 恢复为硬件生产，不改 IPC、工程数据或领域服务。
 - `docs/features/activity-bar-text-navigation-product-design.md`：2026-10-15 文字横排导航方案，随 v0.1.116 发布；现行左栏以 `docs/design/sidebar-redesign-2026-12-13/README.md` 为准。
 - `docs/features/activity-bar-text-navigation-development-plan.md`：已实施的最小导航方案；包含入口定向修复、完整手势提交、有效栏宽和精简计数夹具；验证见文字横排验收记录。
-- `docs/features/agent-role-configuration.md`：Agent 角色中心事实源；包含已实现待异机验收的会话配置、全局单例配置页、运行回执和 Session 隔离，Skill / `SOUL.md` 内容扩展，以及 AI 员工暂停后的 R0-R4 角色开发里程碑。
+- `docs/features/agent-role-configuration.md`：Agent 角色中心事实源；包含已实现待异机验收的会话配置、工作空间内单例配置页、运行回执和 Session 隔离，Skill / `SOUL.md` 内容扩展，以及 AI 员工暂停后的 R0-R4 角色开发里程碑。
 - [Bot 与交办（代码名 Owner）](features/ai-employees.md)：产品定义；Bot 长期存在、归属项目，可负责多件交办。现行规则以 ADR 0038–0056 为准。
 - [Owner 工作模式、固定侧栏与存储设计](design/owner-0.1/workbench-mode.md) · [事务流程与六步效果图](design/owner-0.1/README.md)：用同一主对话和一段执行会话走通芯片调研的交办、核对、补查与交付；独立调研见 [AgentOp](research/owner-0.1/agentop.md) 和 [pi-missions](research/owner-0.1/pi-missions.md)，与 [Orca](research/owner-0.1/orca.md) 的 Bot/编排对照。固定侧栏工作台的真人验收见 [owner-workbench-sidebar.md](testing/owner-workbench-sidebar.md)。
 - `docs/features/agent-profiles.md`：v0.1.14 旧角色方案的兼容与迁移说明。

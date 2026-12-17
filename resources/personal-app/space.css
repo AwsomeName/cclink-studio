@@ -1,0 +1,63 @@
+#root {
+  overflow: auto;
+}
+.space-inline-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  background: var(--bg-workbench);
+  color: var(--text-primary);
+}
+.space-inline-actions button {
+  font: inherit;
+  color: inherit;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  padding: 3px 7px;
+  cursor: pointer;
+}
+.space-editor textarea {
+  flex: 1;
+  resize: none;
+  width: 100%;
+  height: 100%;
+  outline: none;
+  padding: 18px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  border: none;
+  font:
+    14px/1.8 ui-monospace,
+    monospace;
+}
+.space-notice {
+  position: fixed;
+  bottom: 20px;
+  right: 18px;
+  max-width: 80%;
+  padding: 10px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+}
+
+.space-editor {
+  position: relative;
+}
+.space-outline {
+  position: absolute;
+  top: 44px;
+  right: 0;
+  max-height: 75%;
+  overflow: auto;
+  z-index: 5;
+  display: grid;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  padding: 8px;
+  gap: 6px;
+}
+.space-outline button {
+  text-align: left;
+}

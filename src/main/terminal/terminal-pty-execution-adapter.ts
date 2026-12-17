@@ -14,6 +14,7 @@ import type {
   TerminalStartResult,
   TerminalWriteInput,
 } from './terminal-execution-adapter'
+import { withTerminalGitDefaults } from './terminal-git-environment'
 
 interface PtySession {
   process: PtyProcess
@@ -122,7 +123,7 @@ export class PtyExecutionAdapter implements TerminalExecutionAdapter {
       shell: launch.shell,
       args: launch.args,
       cwd,
-      env,
+      env: withTerminalGitDefaults(env),
       columns: size.columns,
       rows: size.rows,
     })

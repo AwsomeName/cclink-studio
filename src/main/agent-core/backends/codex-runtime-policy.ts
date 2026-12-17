@@ -119,6 +119,7 @@ function record(value: unknown): Record<string, unknown> {
 export function assertCodexPermissionBoundary(
   response: Record<string, unknown>,
   expectedSandbox: CodexExpectedSandbox,
+  fullAccess = false,
 ): void {
   const sandbox = record(response.sandbox)
   const enumLabel = (value: unknown, allowed: string[]) =>
@@ -128,10 +129,10 @@ export function assertCodexPermissionBoundary(
         ? value
         : 'other'
   const failures: string[] = []
-  const mismatches = codexPermissionMismatches(response, expectedSandbox)
+  const mismatches = codexPermissionMismatches(response, expectedSandbox, fullAccess)
   if (mismatches.includes('approvalPolicy'))
     failures.push(
-      `approvalPolicy: expected=untrusted, actual=${enumLabel(response.approvalPolicy, ['untrusted', 'on-failure', 'on-request', 'never'])}`,
+      `approvalPolicy: expected=${fullAccess ? 'never' : 'untrusted'}, actual=${enumLabel(response.approvalPolicy, ['untrusted', 'on-failure', 'on-request', 'never'])}`,
     )
   if (mismatches.includes('approvalsReviewer'))
     failures.push(

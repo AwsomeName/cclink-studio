@@ -2,7 +2,7 @@ import type { GitChangeArea, GitChangeEntry } from '@shared/git'
 import { useAgentStore } from '../../stores/agent-store'
 import { createConversationRunController } from '../../features/agent-conversations/conversation-run-controller'
 import { createConversationRuntimeForWorkspace } from '../../features/agent-conversations/view-model'
-import { affairKey, plainText } from '../../features/workspace-open/diary-affairs'
+import { affairKey, plainText } from '../../features/space-views/diary-affairs'
 
 /**
  * Commit-time journal draft (docs/features/project-journal.md §5): the user's own Agent reads

@@ -8,7 +8,7 @@ import { runEditorSaveGuard } from '../../editor-save-guard'
 import type { Command } from '../../../stores/command-store'
 import { useAgentStore } from '../../../stores/agent-store'
 import { useFsStore } from '../../../stores/fs-store'
-import { useTabStore } from '../../../stores/tab-store'
+import { belongsToWorkspace, useTabStore } from '../../../stores/tab-store'
 import { resolveConversationTab } from '../../../utils/conversation-tab'
 import { closeTabsWithDraftPolicy } from '../../../utils/close-tab'
 import {
@@ -24,6 +24,11 @@ import {
   normalizeTabShortName,
 } from '../../tab-identity/tab-identity'
 import type { MenuContribution } from '../menu-contribution-registry'
+
+function currentTabs() {
+  const key = workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef)
+  return useTabStore.getState().tabs.filter((tab) => belongsToWorkspace(tab, key))
+}
 
 function tabIdFromContext(context?: CommandContext): string | null {
   return context?.target?.kind === 'tab' ? context.target.tabId : null
@@ -301,14 +306,12 @@ export function createTabContextCommands(): Command[] {
       category: 'Tab',
       contextLabel: (context) => {
         const tabId = tabIdFromContext(context)
-        const count = useTabStore
-          .getState()
-          .tabs.filter((tab) => tab.id !== tabId && !tab.pinned).length
+        const count = currentTabs().filter((tab) => tab.id !== tabId && !tab.pinned).length
         return count > 0 ? `关闭其他 Tab（${count} 个）` : '关闭其他 Tab'
       },
       enabled: (context) => {
         const tabId = tabIdFromContext(context)
-        const tabs = useTabStore.getState().tabs
+        const tabs = currentTabs()
         return {
           enabled: Boolean(
             tabId &&
@@ -321,7 +324,8 @@ export function createTabContextCommands(): Command[] {
       action: async (context) => {
         const tabId = tabIdFromContext(context)
         if (!tabId) throw new Error('标签页已不存在')
-        const tabs = useTabStore.getState().tabs
+        const tabs = currentTabs()
+        if (!tabs.some((tab) => tab.id === tabId)) return
         const ids = tabs
           .filter((tab) => tab.id !== tabId && !tab.pinned)
           .map((tab) => tab.id)
@@ -336,14 +340,14 @@ export function createTabContextCommands(): Command[] {
       category: 'Tab',
       contextLabel: (context) => {
         const tabId = tabIdFromContext(context)
-        const tabs = useTabStore.getState().tabs
+        const tabs = currentTabs()
         const index = tabs.findIndex((tab) => tab.id === tabId)
         const count = index < 0 ? 0 : tabs.slice(index + 1).filter((tab) => !tab.pinned).length
         return count > 0 ? `关闭右侧 Tab（${count} 个）` : '关闭右侧 Tab'
       },
       enabled: (context) => {
         const tabId = tabIdFromContext(context)
-        const tabs = useTabStore.getState().tabs
+        const tabs = currentTabs()
         const index = tabs.findIndex((tab) => tab.id === tabId)
         return {
           enabled: index >= 0 && tabs.slice(index + 1).some((tab) => !tab.pinned),
@@ -352,7 +356,7 @@ export function createTabContextCommands(): Command[] {
       },
       action: async (context) => {
         const tabId = tabIdFromContext(context)
-        const tabs = useTabStore.getState().tabs
+        const tabs = currentTabs()
         const index = tabs.findIndex((tab) => tab.id === tabId)
         if (index < 0) throw new Error('标签页已不存在')
         await closeTabsWithDraftPolicy(

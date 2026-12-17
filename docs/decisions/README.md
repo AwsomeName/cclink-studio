@@ -100,7 +100,7 @@ ADR 只记录会长期影响安全边界、模块依赖、生命周期、状态�
 - [0049 macOS 的 Codex Bot 命令沙箱](0049-macos-bot-command-sandbox.md) 已接受。Studio 主进程为每条获准的 Bot 命令加载单层系统沙箱。
 - [0050 两套 Claude 并行，本机 Agent 用自己的登录](0050-two-claude-lanes-and-local-agent-credentials.md) 已接受。内置 Claude 只用 Studio Key 并保留凭证沙箱；本机 Claude 与 Codex（均已实现） 用自己的登录、不加沙箱；共享沙箱不再拦截 SecurityServer。
 - [0051 新安装默认使用 Studio 管理版本 Claude Code](0051-managed-claude-runtime-default.md) 已接受。新安装默认 managed，已有选择不改写；未安装时不自动下载，发送失败处给出“启用 Studio 管理版本”入口；恢复默认不再被运行时探测卡住。
-- [0052 项目登记表是唯一可信来源，切换项目只换指针](0052-project-registry-trust-and-instant-switch.md) 已接受，第一节已实现。工作台按登记表统一判断能否激活和读取项目，打开项目不再用 2 分钟临时许可；切换只同步保住草稿并换指针，旧项目在后台保存；切换与诊断采集每步限时并留分步日志。
+- [0052 项目登记表是唯一可信来源，切换项目只换指针](0052-project-registry-trust-and-instant-switch.md) 已接受，登记表和后台保存已实现，原故障项目待真人验收。工作台按登记表统一判断能否激活和读取项目，打开项目不再用 2 分钟临时许可；切换只同步保住草稿并换指针，旧项目在后台保存；切换与诊断采集每步限时并留分步日志。
 - [0053 交办文件放在所属项目里](0053-affair-files-live-in-project.md) 已接受（2026-12-13 随 0056 转正，事实源部分由 0056 取代）。交办文件夹在 `<项目>/交办/<标题>/`，位置即归属；删除保存位置、改归属和 `owner-directories` 位置登记；旧交办一次迁完。
 - [0054 KiCad 只作后台引擎，窗口都在 Studio](0054-kicad-as-engine-studio-owns-windows.md) 已接受（2026-12-14），已实现（v0.2.77 起）。查看、编辑、设计、交互都在 Studio 标签里；KiCad 只在后台做 ERC/DRC、导出、网表、保存校验；遵守 KiCad 格式与规则自建无损读写和绘制；人工与 Agent 编辑共用一个文档所有者。MVP-1/MVP-2 原理图编辑器、MVP-3 电路板摆放、MVP-4 布线与铺铜已实现（docs/features/kicad-schematic-editor.md、kicad-board-editor.md）。
 - [0055 Bot“完全访问”恢复为真正的完全权限](0055-bot-full-access-unrestricted.md) 已接受。完全访问的 Bot 不受 Studio 全局模式影响，命令在用户登录 shell 中运行（可联网、最长 10 分钟），项目内写入不逐次确认；宪法第 7 条人工卡点保留。
@@ -109,4 +109,9 @@ ADR 只记录会长期影响安全边界、模块依赖、生命周期、状态�
 - [0058 CodexHost 远程项目列出远端全部用户会话](0058-codexhost-remote-threads-as-session-list.md) 已接受。会话列表来自远端 `thread/list`，不限创建客户端；查看不占写入权，发送才占；独立 Codex Desktop 的变化靠轻量轮询；修订 0045。
 - [0059 CCLink Agent 在设置里下载，独立跟随 npm latest](0059-cclink-agent-managed-download-follow-latest.md) 已接受，Studio 侧在分支中实现，未验收。默认关闭，启用后由 Studio 下载、校验、空闲时更新并在启动失败时回退；在独立子进程中运行，随 Studio 启停；只对 `chatcc-agent` 修订 0008，不改变 0019。
 - [0060 “我的空间”的对话 Agent 可访问全机](0060-personal-space-full-machine-access.md) 已接受，尚未实现。只对用户在“我的空间”亲自发起的对话放开全机读写和联网命令，由主进程逐次签发，默认打开、可关闭；删除和终止类操作按权限模式由独立 AI 审核（0061）或用户确认；修订 0022 的“不允许 Full Access”。
+- [0060 我的空间在同一 Git 项目中运行用户可修改的应用](0060-personal-space-local-app.md) 已接受（2026-12-15）。个性化要求本地 Git，源码和资料同项目，Studio 隔离运行并提供切回默认入口，不备份用户源码。
 - [0061 “自动”档由独立 AI 审核代替人工确认](0061-auto-mode-ai-self-review.md) 已接受，已实现；本机 Codex 真实验收通过，Claude 与 Bot 待验收。规则放行的照旧；原本弹卡的改由独立、无工具的隐藏会话审核，不通过即拒绝并说明理由；付款、验证码、对外提交等仍由人处理；Bot“代批”同用此审核；每次留记录；修订 0020、0041、0055。
+- [0061 macOS 关闭主窗口时保留 Studio](0061-macos-main-window-close.md) 按用户要求调整 0017 的主窗口关闭行为，显式退出仍需先保存现场。
+- [0062 Agent 完全访问](0062-agent-full-access.md) 按用户明确要求增加完全访问档，本机 Agent 和 Bot 可跨项目读写与执行命令，远程轮次自动应答审批和提问。
+- [0063 在 Studio 内请求远端 Desktop 共享启动](0063-codexhost-shared-desktop.md) proposed。仅在有受信任的远端专用能力时，用户可在 Studio 确认一次正常重开并接续原会话。现有 0.41.0 通道未证实支持，未授权实现。
+- [0064 本机对话使用各自 CLI 的外部 MCP](0064-native-cli-mcp.md) 用户已确认。限普通本机对话，保留专用任务与凭证隔离。

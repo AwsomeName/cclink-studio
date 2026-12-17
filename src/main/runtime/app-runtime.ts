@@ -2,6 +2,7 @@ import type { KicadSymbolLibraries } from '../eda/kicad-symbol-library'
 import type { KicadDocumentService } from '../eda/kicad-document-service'
 import type { LocalClaudeQuotaStore } from '../compute-slots/local-claude-quota-store'
 import type { CompanyWorkspaceService } from '../company-workspace/company-workspace-service'
+import type { WindowRecorder } from '../recording/window-recorder'
 import type { BrowserWindow } from 'electron'
 import type { BrowserManager } from '../browser/browser-manager'
 import type { BrowserTaskRuntime } from '../browser/browser-task-runtime'
@@ -73,6 +74,7 @@ import type { MediaProjectService } from '../media-production/media-project-serv
 import type { MediaAssetService } from '../media-production/media-asset-service'
 import type { VideoGenerationService } from '../media-production/video-generation-service'
 import type { MediaRenderService } from '../media-production/media-render-service'
+import type { PersonalAppRuntime } from '../personal-app/personal-app-runtime'
 import type { PersonalizationService } from '../personalization/personalization-service'
 import type { CclinkAgentHostService } from '../agent-host/cclink-agent-host-service'
 import type { WorkbenchTabModel } from '../workbench/workbench-tab-model'
@@ -110,6 +112,7 @@ export interface CclinkStudioRuntimeState {
   agentDeviceManager: AgentDeviceManager | null
   scrcpyBridge: ScrcpyBridge | null
   settingsService: SettingsService | null
+  personalApp: PersonalAppRuntime | null
   personalizationService: PersonalizationService | null
   cclinkAgentHostService: CclinkAgentHostService | null
   credentialService: CredentialService | null
@@ -174,6 +177,7 @@ export interface CclinkStudioRuntimeState {
   mediaProjectService: MediaProjectService | null
   mediaAssetService: MediaAssetService | null
   videoGenerationService: VideoGenerationService | null
+  windowRecorder: WindowRecorder | null
   mediaRenderService: MediaRenderService | null
   mediaProjectIpcUnsubscribe: (() => void) | null
   diagnosticsIpcCleanup: (() => Promise<void>) | null
@@ -217,6 +221,7 @@ export function createRuntimeState(isDev: boolean): CclinkStudioRuntimeState {
     agentDeviceManager: null,
     scrcpyBridge: null,
     settingsService: null,
+    personalApp: null,
     personalizationService: null,
     cclinkAgentHostService: null,
     credentialService: null,
@@ -277,6 +282,7 @@ export function createRuntimeState(isDev: boolean): CclinkStudioRuntimeState {
     mediaProjectService: null,
     mediaAssetService: null,
     videoGenerationService: null,
+    windowRecorder: null,
     mediaRenderService: null,
     mediaProjectIpcUnsubscribe: null,
     diagnosticsIpcCleanup: null,

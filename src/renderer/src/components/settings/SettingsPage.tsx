@@ -159,7 +159,7 @@ const SETTINGS_SEARCH_INDEX: Array<{
     sectionId: 'remote-devices',
     label: '远程设备与主机',
     description:
-      '添加、更新或移除另一台电脑的 CodexHost 主机（粘贴登录链接），CCLink 账号与设备，以及允许手机远程使用这台电脑。',
+      '管理 CodexHost 主机，识别本机、查看连接地址、重命名和检查连接。管理 CCLink 账号与设备，允许手机远程使用这台电脑。',
     keywords: [
       'codexhost',
       'remote',
@@ -181,6 +181,14 @@ const SETTINGS_SEARCH_INDEX: Array<{
       '多机',
       '配对',
       '添加主机',
+      '主机管理',
+      '重命名主机',
+      '主机改名',
+      '查看 IP',
+      'IP 地址',
+      '检查连接',
+      '更新连接',
+      '移除主机',
       '添加机器',
       '登录链接',
       '远程工作空间',
@@ -1047,10 +1055,7 @@ export function SettingsPage({
         )}
         {activeSection === 'components' && <ComponentManagementSettings />}
         {activeSection === 'compute-slots' && (
-          <ComputeSlotsSettings
-            onOpenModelUsage={() => navigateSettings('model-usage')}
-            onManageHosts={() => navigateSettings('remote-devices')}
-          />
+          <ComputeSlotsSettings onOpenModelUsage={() => navigateSettings('model-usage')} />
         )}
         {activeSection === 'model-usage' && (
           <>

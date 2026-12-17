@@ -105,6 +105,7 @@ afterEach(() => {
 
 describe('workspace-runtime', () => {
   it('保存和恢复工作空间运行态时，项目 Tab 与工作会话跟随工作空间快照切换', async () => {
+    setWorkspaceStatePath('/workspace/a')
     const conversationId = useAgentStore.getState().createConversation({
       surface: 'workbench-tab',
       runtime: {
@@ -142,7 +143,12 @@ describe('workspace-runtime', () => {
     const tabsPayload = applyDelta.mock.calls.at(-1)?.[0]
     const agentPayload = setSection.mock.calls.find((call) => call[1] === 'agentConversations')?.[2]
 
-    expect(tabsPayload.upserts.map((tab: { type: string }) => tab.type)).toEqual(['conversation'])
+    expect(
+      applyDelta.mock.calls.flatMap(([delta]) =>
+        delta.upserts.map((tab: { type: string }) => tab.type),
+      ),
+    ).toEqual(expect.arrayContaining(['conversation', 'agent-role']))
+    expect(tabsPayload.workspaceKey).toBe('/workspace/a')
     expect(agentPayload.conversations[conversationId].surface).toBe('workbench-tab')
 
     hydrateRuntimeSections({
@@ -179,13 +185,10 @@ describe('workspace-runtime', () => {
 
     expect(useTabStore.getState().tabs.map((tab) => tab.type)).toEqual([
       'workspace-home',
-      'agent-role',
       'browser',
     ])
     expect(useTabStore.getState().tabs.some((tab) => tab.id === 'browser-b')).toBe(true)
-    expect(useTabStore.getState().activeTabId).toBe(
-      useTabStore.getState().tabs.find((tab) => tab.type === 'agent-role')?.id,
-    )
+    expect(useTabStore.getState().activeTabId).toBe('browser-b')
   })
 
   it('hydrate 期间不触发 store 订阅持久化，避免恢复中间态写回', () => {
@@ -304,6 +307,7 @@ describe('workspace-runtime', () => {
     setSection.mockClear()
     setLocalStorage.mockClear()
 
+    setWorkspaceStatePath('/workspace/a')
     useBrowserStore.getState().ensureTab('browser-a', 'https://example.com')
     useTabStore.getState().openTab({
       type: 'browser',

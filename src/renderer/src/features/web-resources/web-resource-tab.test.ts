@@ -1,3 +1,4 @@
+import { useWorkspaceStore } from '../../stores/workspace-store'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { WebResourceLaunchDescriptor } from '@shared/web-resources/web-resource-types'
 import { useTabStore } from '../../stores'
@@ -14,6 +15,7 @@ const launch: WebResourceLaunchDescriptor = {
 }
 
 beforeEach(() => {
+  useWorkspaceStore.getState().commitActiveWorkspace(workspaceRef)
   useTabStore.setState({ tabs: [], activeTabId: null })
 })
 

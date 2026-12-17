@@ -13,6 +13,7 @@ import {
 import type { ContentBlock } from '../types'
 import { localWorkspaceRef } from '../../../shared/workspace-ref'
 import { createAgentConversationState } from '../features/agent-conversations/conversation-state'
+import { isInitialSeedConversation } from '../features/agent-conversations/conversation-workspace-state'
 import { utf8ByteLength } from '../features/agent-conversations/conversation-save-batches'
 import { useSettingsStore } from './settings-store'
 import {
@@ -1467,6 +1468,17 @@ describe('useAgentStore', () => {
       expect(Object.keys(snapshot.conversations)).toHaveLength(25)
     })
 
+    it('仅粘贴图片的初始会话切换时不能作为空会话丢弃', () => {
+      const agent = useAgentStore.getState()
+      const id = agent.activeConversationId
+      expect(isInitialSeedConversation(agent.conversations[id]!)).toBe(true)
+      agent.addPendingImages(
+        [{ id: 'image', name: 'test.png', mediaType: 'image/png', data: 'AA==', size: 1 }],
+        id,
+      )
+      expect(isInitialSeedConversation(useAgentStore.getState().conversations[id]!)).toBe(false)
+    })
+
     it('待发送图片正文不会写入项目会话快照', () => {
       const workspacePath = '/workspace/a'
       const conversationId = useAgentStore.getState().createConversation({
@@ -1671,6 +1683,58 @@ describe('useAgentStore', () => {
   })
 
   describe('增量保存、失败重发与删除不复活', () => {
+    it('diffs a queued update against the last successful save even when the preceding write failed', async () => {
+      const setSection = vi.fn().mockResolvedValue({ success: true })
+      vi.stubGlobal('window', { cclinkStudio: { workspaceState: { setSection } } })
+      const agent = useAgentStore.getState()
+      const id = agent.activeConversationId
+      agent.addUserMessage('confirmed', id)
+      await flushAgentConversationWorkspaceState()
+      setSection.mockClear()
+      let release!: () => void
+      setSection.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            release = () => resolve({ success: false, error: 'disk full' })
+          }),
+      )
+      agent.addUserMessage('first', id)
+      agent.addUserMessage('second', id)
+      release()
+      await flushAgentConversationWorkspaceState()
+      expect(setSection).toHaveBeenCalledTimes(2)
+      const final = setSection.mock.calls[1][2].conversations[id]
+      expect(final.messageDelta).toBe(true)
+      expect(final.messages).toMatchObject([
+        { content: [{ text: 'first' }] },
+        { content: [{ text: 'second' }] },
+      ])
+      expect(useConversationSaveStatusStore.getState().buckets).toEqual({})
+    })
+
+    it('sends only changed messages and replays the complete snapshot on a missing base', async () => {
+      const setSection = vi.fn().mockResolvedValue({ success: true })
+      vi.stubGlobal('window', { cclinkStudio: { workspaceState: { setSection } } })
+      const agent = useAgentStore.getState()
+      const id = agent.activeConversationId
+      agent.addUserMessage('old'.repeat(500000), id)
+      await flushAgentConversationWorkspaceState()
+      setSection.mockClear()
+      setSection.mockResolvedValueOnce({ success: false, retryFullConversationSnapshot: true })
+      agent.addUserMessage('new', id)
+      await flushAgentConversationWorkspaceState()
+      expect(setSection).toHaveBeenCalledTimes(2)
+      const delta = setSection.mock.calls[0][2].conversations[id]
+      expect(delta.messageDelta).toBe(true)
+      expect(JSON.stringify(delta).length).toBeLessThan(10000)
+      expect(delta.messages).toHaveLength(1)
+      const complete = setSection.mock.calls[1][2].conversations[id]
+      expect(complete.messageDelta).toBeUndefined()
+      expect(complete.messages.map((m: { id: string }) => m.id)).toEqual(delta.messageOrder)
+      expect(complete.messages).toHaveLength(3)
+      expect(complete.messages[1].content[0].text.length).toBe(1500000)
+    })
+
     it('普通保存只发送变化过的会话，顺序和活动会话完整；全未变时不发送', async () => {
       const setSection = vi.fn().mockResolvedValue({ success: true })
       vi.stubGlobal('window', { cclinkStudio: { workspaceState: { setSection } } })

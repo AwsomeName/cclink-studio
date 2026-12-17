@@ -1,0 +1,837 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Studio · 接续原会话</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #191c20;
+        --edge: #343941;
+        --small: #a4afbc;
+        --text: #e5e9ed;
+        --sky: #94d2fe;
+        --green: #7edab6;
+        --amber: #f3c483;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #111317;
+        color: var(--text);
+        font:
+          14px/1.65 -apple-system,
+          BlinkMacSystemFont,
+          'PingFang SC',
+          sans-serif;
+      }
+      button,
+      textarea {
+        font: inherit;
+        color: inherit;
+      }
+      button {
+        cursor: pointer;
+        border: 1px solid var(--edge);
+        border-radius: 6px;
+        padding: 6px 12px;
+        background: #292e35;
+        font-size: 13px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+      }
+      button:hover {
+        filter: brightness(1.2);
+      }
+      button:disabled {
+        opacity: 0.43;
+        cursor: default;
+      }
+      button:focus-visible,
+      textarea:focus-visible {
+        outline: 2px solid var(--sky);
+        outline-offset: 2px;
+      }
+      svg {
+        flex-shrink: 0;
+        width: 17px;
+        height: 17px;
+        stroke: currentColor;
+        stroke-width: 1.65;
+        fill: none;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      header,
+      .flex,
+      footer {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+      }
+      body > header {
+        height: 54px;
+        border-bottom: 1px solid var(--edge);
+        padding: 0 3.2%;
+        background: #191c20;
+      }
+      .logo {
+        height: 27px;
+        width: 27px;
+        display: grid;
+        place-items: center;
+        background: #18679c;
+        border-radius: 7px;
+        color: #fff;
+      }
+      header b {
+        font-size: 14px;
+        letter-spacing: 0.15px;
+      }
+      .right {
+        margin-left: auto;
+      }
+      small,
+      .muted {
+        color: var(--small);
+        font-size: 12px;
+      }
+      .tag {
+        border: 1px solid #394651;
+        background: #242e37;
+        color: #b4d1e4;
+        border-radius: 5px;
+        font-size: 11px;
+        padding: 2px 7px;
+      }
+      .flat {
+        background: transparent;
+        border-color: transparent;
+        color: #bbc7d1;
+        padding: 4px 6px;
+      }
+      .flat:hover {
+        background: #2e343c;
+      }
+      main {
+        display: grid;
+        grid-template-columns: minmax(250px, 292px) minmax(0, 1fr);
+        max-width: 1160px;
+        margin: auto;
+        gap: 26px;
+        padding: clamp(16px, 4vh, 44px) 26px;
+        min-height: calc(100dvh - 54px);
+      }
+      aside {
+        padding: 10px 0;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      h1 {
+        font-size: 23px;
+        line-height: 1.4;
+        margin: 0 0 4px;
+        letter-spacing: 0.4px;
+      }
+      p {
+        margin: 0;
+        color: #afb8c3;
+        font-size: 13px;
+      }
+      aside > p {
+        margin: 0 12px 12px 0;
+      }
+      .mode {
+        justify-content: flex-start;
+        align-items: flex-start;
+        text-align: left;
+        gap: 11px;
+        background: transparent;
+        border-color: transparent;
+        line-height: 1.55;
+        padding: 11px 12px;
+        border-radius: 8px;
+        color: #ccd3db;
+      }
+      .mode svg {
+        margin-top: 3px;
+      }
+      .mode b {
+        display: block;
+        font-size: 14px;
+        font-weight: 550;
+      }
+      .mode small {
+        display: block;
+        margin-top: 2px;
+      }
+      .mode[aria-pressed='true'] {
+        background: #1b3041;
+        color: var(--sky);
+        border-color: #34526a;
+      }
+      .mode[aria-pressed='true'] small {
+        color: #b7c9d8;
+      }
+      hr {
+        border: 0;
+        border-top: 1px solid var(--edge);
+        margin: 12px 0;
+        width: 100%;
+      }
+      #controls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin: 7px 0 4px;
+      }
+      #tip {
+        min-height: 44px;
+      }
+      .audit {
+        margin-top: auto;
+        padding-top: 20px;
+      }
+      dl {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 6px 8px;
+        margin: 11px 0 0;
+        font-size: 12px;
+      }
+      dt {
+        color: var(--small);
+      }
+      dd {
+        text-align: right;
+        margin: 0;
+        font-variant-numeric: tabular-nums;
+      }
+      section {
+        display: flex;
+        flex-direction: column;
+        background: var(--bg);
+        border: 1px solid #3a4047;
+        border-radius: 11px;
+        overflow: hidden;
+        min-height: 620px;
+        height: calc(100dvh - 54px - clamp(32px, 8vh, 88px));
+        box-shadow: 0 12px 34px #0002;
+      }
+      section header {
+        border-bottom: 1px solid var(--edge);
+        padding: 15px 20px;
+        min-height: 57px;
+      }
+      section header b {
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+      .online {
+        color: var(--green);
+        font-size: 12px;
+        white-space: nowrap;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .online:before {
+        content: '';
+        border-radius: 50%;
+        background: currentColor;
+        width: 7px;
+        height: 7px;
+      }
+      #log {
+        overflow: auto;
+        flex: 1;
+        padding: 22px 22px 0;
+        scrollbar-width: thin;
+      }
+      .message {
+        margin: 0 0 22px;
+        line-height: 1.8;
+        overflow-wrap: anywhere;
+        white-space: pre-wrap;
+        color: #d6dce3;
+      }
+      .user {
+        margin-left: auto;
+        max-width: 84%;
+        width: fit-content;
+        background: #2c343b;
+        border: 1px solid #343f48;
+        padding: 10px 14px;
+        border-radius: 11px 11px 3px 11px;
+      }
+      .who {
+        display: flex;
+        gap: 7px;
+        align-items: center;
+        color: #b1c1ce;
+        font-size: 12px;
+        margin-bottom: 6px;
+      }
+      .who svg,
+      .sky {
+        color: var(--sky);
+      }
+      .process {
+        font-size: 12px;
+        color: #98a4af;
+        margin: 10px 0 0;
+      }
+      .tray {
+        padding: 14px;
+        border-top: 1px solid var(--edge);
+      }
+      #notice {
+        margin: 0 2px 12px;
+        display: flex;
+        gap: 10px;
+        font-size: 13px;
+        align-items: flex-start;
+      }
+      #notice > svg {
+        margin-top: 3px;
+      }
+      #notice b {
+        font-weight: 550;
+      }
+      #notice p {
+        font-size: 12px;
+        margin-top: 2px;
+      }
+      #buttons {
+        display: flex;
+        gap: 8px;
+        margin-top: 9px;
+        flex-wrap: wrap;
+      }
+      #buttons:empty {
+        display: none;
+      }
+      .compose {
+        border: 1px solid #535e69;
+        border-radius: 10px;
+        background: #22272d;
+        overflow: hidden;
+      }
+      .compose:focus-within {
+        border-color: #80bae3;
+      }
+      .device {
+        padding: 8px 12px;
+        border-bottom: 1px solid #353b43;
+        font-size: 12px;
+        color: #b7c2ce;
+        background: #1f242a;
+      }
+      .device svg {
+        width: 15px;
+        height: 15px;
+      }
+      textarea {
+        width: 100%;
+        display: block;
+        resize: none;
+        border: 0;
+        outline: 0 !important;
+        padding: 10px 13px;
+        background: transparent;
+        line-height: 1.65;
+        height: 88px;
+      }
+      textarea:read-only {
+        color: #bfcbd4;
+      }
+      footer {
+        padding: 6px 10px 10px;
+        color: var(--small);
+        font-size: 12px;
+      }
+      .primary {
+        background: var(--sky);
+        color: #112333;
+        border-color: transparent;
+        font-weight: 600;
+      }
+      #send {
+        padding: 5px 10px;
+        border-radius: 7px;
+      }
+      dialog {
+        color: var(--text);
+        background: #22272d;
+        border: 1px solid #48525d;
+        border-radius: 12px;
+        max-width: min(440px, 92vw);
+        padding: 24px;
+        box-shadow: 0 18px 62px #0008;
+      }
+      dialog::backdrop {
+        background: #030609ab;
+      }
+      dialog h2 {
+        font-size: 18px;
+        margin: 11px 0;
+      }
+      dialog p {
+        font-size: 14px;
+        color: #c0c8d2;
+        margin: 10px 0;
+      }
+      blockquote {
+        margin: 14px 0;
+        padding: 10px 14px;
+        border-left: 2px solid var(--sky);
+        background: #191e24;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        max-height: 180px;
+        overflow: auto;
+      }
+      dialog .flex {
+        justify-content: flex-end;
+        margin-top: 20px;
+        flex-wrap: wrap;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      @media (min-width: 781px) and (max-height: 880px) {
+        main {
+          padding-block: 16px;
+        }
+        section {
+          height: calc(100dvh - 86px);
+        }
+        aside {
+          padding: 0;
+          gap: 4px;
+        }
+        aside > p {
+          margin-bottom: 6px;
+        }
+        .mode {
+          padding-block: 7px;
+        }
+        aside hr {
+          margin-block: 7px;
+        }
+        .audit {
+          padding-top: 6px;
+        }
+        dl {
+          gap: 3px 7px;
+          margin-top: 5px;
+        }
+        #controls button {
+          padding: 5px 9px;
+        }
+      }
+      @media (max-width: 780px) {
+        body > header {
+          padding: 0 14px;
+        }
+        main {
+          display: flex;
+          flex-direction: column;
+          gap: 12px;
+          padding: 14px;
+        }
+        aside {
+          padding: 0;
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 5px;
+        }
+        aside > *:not(.mode) {
+          grid-column: 1/-1;
+        }
+        .mode {
+          padding: 7px;
+          gap: 7px;
+        }
+        .mode small,
+        .audit,
+        aside > p,
+        aside hr,
+        .narrowHide {
+          display: none;
+        }
+        h1 {
+          font-size: 18px;
+        }
+        #tip {
+          min-height: 0;
+          display: block;
+          margin: 4px 0;
+        }
+        section {
+          height: 74dvh;
+          min-height: 560px;
+        }
+        #controls {
+          margin: 0;
+        }
+        section header {
+          padding: 12px;
+        }
+        #log {
+          padding: 15px 13px 0;
+        }
+        .tray {
+          padding: 9px;
+        }
+        .message {
+          font-size: 13px;
+          margin-bottom: 15px;
+        }
+        .user {
+          max-width: 94%;
+        }
+        textarea {
+          height: 72px;
+        }
+        .device {
+          font-size: 11px;
+        }
+        .mode b {
+          font-size: 13px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <span class="logo" data-i="link"></span><b>CCLink Studio</b><span class="tag">交互原型</span
+      ><small class="narrowHide">仅模拟，不连接真实设备</small
+      ><button id="reset" class="flat right"><i data-i="reset"></i>重置</button>
+    </header>
+    <main>
+      <aside>
+        <h1>接续原会话</h1>
+        <p>选场景后点「发送」。切换场景会重置。</p>
+        <button class="mode" data-mode="held">
+          <i data-i="clock"></i
+          ><span><b>独立 Desktop 占用</b><small>模拟 Air 的 0.41.0 连接</small></span>
+        </button>
+        <button class="mode" data-mode="shared">
+          <i data-i="link"></i
+          ><span><b>已共用 CodexHost</b><small>两端在同一会话交替发送</small></span>
+        </button>
+        <button class="mode" data-mode="switch">
+          <i data-i="switch"></i
+          ><span><b>支持切换共享启动</b><small>提案 · 需要新增远端能力</small></span>
+        </button>
+        <button class="mode" data-mode="lost">
+          <i data-i="net"></i><span><b>发送后断线</b><small>回执丢失，只核对、不重发</small></span>
+        </button>
+        <hr />
+        <small class="flex"><i data-i="screen"></i>模拟远端事件</small>
+        <div id="controls"></div>
+        <p id="tip"></p>
+        <div class="audit">
+          <small>演示核对</small>
+          <hr style="margin: 6px 0" />
+          <dl>
+            <dt>原会话 ID</dt>
+            <dd>01a2…7e31</dd>
+            <dt>新增会话</dt>
+            <dd>0</dd>
+            <dt>本次提交次数</dt>
+            <dd id="count">0</dd>
+            <dt>已核实的轮次</dt>
+            <dd id="turns">1</dd>
+          </dl>
+        </div>
+      </aside>
+      <section>
+        <header>
+          <i data-i="chat"></i><b>固定标签栏右侧的加号</b
+          ><span id="online" class="online right">已连接</span>
+        </header>
+        <div id="log" role="log"></div>
+        <div class="tray">
+          <div id="notice" role="status">
+            <i id="icon"></i>
+            <div>
+              <b id="state"></b>
+              <p id="detail"></p>
+              <div id="buttons"></div>
+            </div>
+          </div>
+          <div class="compose">
+            <div class="device flex">
+              <i data-i="screen"></i>在 appledeMacBook-Air.local 上运行<span
+                class="right narrowHide"
+                >cclink-studio</span
+              >
+            </div>
+            <textarea
+              id="draft"
+              aria-label="CodexHost 消息"
+              placeholder="继续这条会话…"
+              maxlength="1500"
+            ></textarea>
+            <footer>
+              <i data-i="code"></i>Codex<span class="right" id="hint"></span
+              ><button class="primary" id="send">发送<i data-i="up"></i></button>
+            </footer>
+          </div>
+        </div>
+      </section>
+    </main>
+    <dialog id="confirm" aria-labelledby="title">
+      <span class="tag">模拟操作 · 需要远端支持</span>
+      <h2 id="title">在 Air 上重新打开 Codex Desktop？</h2>
+      <p>
+        将正常退出这台 Air 上的整个 Codex Desktop，再通过 CodexHost
+        打开。其他窗口也会关闭。发现正在运行的任务、未保存内容或无法确认安全时，会停止切换。
+      </p>
+      <p>重新核对后，只在「固定标签栏右侧的加号」里发送以下消息。</p>
+      <blockquote id="preview"></blockquote>
+      <small>仅限这一次，不更改默认启动方式。</small>
+      <div class="flex">
+        <button id="cancel">继续等待</button><button id="accept" class="primary">切换并发送</button>
+      </div>
+    </dialog>
+    <script>
+      const $ = (id) => document.getElementById(id)
+      const icons = {
+        link: 'M9 14l6-6M7 10l-2 2a5 5 0 0 0 7 7l2-2M17 14l2-2a5 5 0 0 0-7-7l-2 2',
+        screen: 'M3 4h18v13H3zM12 17v4M8 21h8',
+        reset: 'M3 4v6h6M4 10a8.5 8.5 0 1 1 1 7',
+        clock: 'M12 3a9 9 0 1 0 .01 0M12 7v5l4 2',
+        switch: 'M4 8h15l-4-4M20 16H5l4 4',
+        chat: 'M3 4h18v13H9l-5 4v-4H3zM7 9h10M7 13h6',
+        net: 'M3 3l18 18M3 9l2-1M10 6a17 17 0 0 1 11 3M6 13l3-1M15 12l3 1M10 17l2-1 2 1M12 20h.01',
+        code: 'M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16',
+        up: 'M12 20V4M5 11l7-7 7 7',
+        check: 'M4 12l5 5L20 6',
+        warn: 'M12 3L2 20h20zM12 9v4M12 16h.1',
+        bot: 'M4 7h16v12H4zM12 7V3M9 12v2M15 12v2M1 11v4M23 11v4',
+      }
+      const svg = (k) =>
+        '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="' + icons[k] + '"/></svg>'
+      document.querySelectorAll('[data-i]').forEach((el) => (el.outerHTML = svg(el.dataset.i)))
+      const sample = '继续检查，标签太多需要横向滚动时，加号还固定在右侧吗？'
+      let mode, phase, held, busy, turns, count, pending
+      function msg(who, text, extra) {
+        const el = document.createElement('div')
+        el.className = 'message ' + who
+        if (who !== 'user') {
+          const h = document.createElement('div')
+          h.className = 'who'
+          h.innerHTML = svg(who === 'bot' ? 'bot' : 'screen')
+          h.append(who === 'bot' ? '助手' : '来自 Air 的新消息')
+          el.append(h)
+        }
+        el.append(text)
+        if (extra) {
+          const p = document.createElement('div')
+          p.className = 'process flex'
+          p.innerHTML = svg('check')
+          p.append(extra)
+          el.append(p)
+        }
+        $('log').append(el)
+        $('log').scrollTop = $('log').scrollHeight
+      }
+      function btn(id, text, action, primary = false) {
+        const b = document.createElement('button')
+        b.textContent = text
+        b.onclick = action
+        if (primary) b.className = 'primary'
+        $(id).append(b)
+      }
+      function reset(next) {
+        if ($('confirm').open) $('confirm').close()
+        mode = next
+        held = mode === 'held' || mode === 'switch'
+        phase = 'draft'
+        busy = false
+        turns = 1
+        count = 0
+        pending = ''
+        document
+          .querySelectorAll('.mode')
+          .forEach((b) => b.setAttribute('aria-pressed', b.dataset.mode === mode))
+        $('log').replaceChildren()
+        msg('user', '这个加号应该固定在右侧，不要跟着标签移动。')
+        msg(
+          'bot',
+          '已将「＋」固定在标签栏右侧，分栏按钮左边。新增或关闭标签时，它的位置保持不变。',
+          '13 项标签栏测试通过 · 尚未验证实际滚动效果',
+        )
+        $('draft').value = sample
+        render()
+      }
+      function send() {
+        if ($('send').disabled) return
+        pending = $('draft').value.trim()
+        if (held) phase = 'wait'
+        else dispatch()
+        render()
+      }
+      function dispatch() {
+        count++
+        if (mode === 'lost') {
+          phase = 'lost'
+          return
+        }
+        delivered()
+      }
+      function delivered() {
+        msg('user', pending)
+        msg(
+          'bot',
+          pending === sample
+            ? '横向滚动时，标签列表会移动，「＋」仍在分栏按钮左边。'
+            : '收到，已在原会话中接续。',
+          '演示回复 · 两端显示同一轮',
+        )
+        turns++
+        pending = ''
+        $('draft').value = ''
+        phase = 'done'
+      }
+      function release() {
+        held = false
+        busy = false
+        if (phase === 'wait') dispatch()
+        render()
+      }
+      function change() {
+        msg('remote', '先别改代码，只检查实际界面。')
+        msg('bot', '好的，接下来只做界面检查。')
+        turns++
+        if (phase === 'wait') {
+          pending = ''
+          phase = 'changed'
+        }
+        render()
+      }
+      function render() {
+        const wait = phase === 'wait',
+          unknown = ['lost', 'unknown'].includes(phase)
+        $('count').textContent = count
+        $('turns').textContent = turns
+        $('online').textContent = phase === 'lost' ? '已断开' : '已连接'
+        $('online').style.color = phase === 'lost' ? 'var(--amber)' : ''
+        $('buttons').replaceChildren()
+        $('controls').replaceChildren()
+        const notice = (icon, title, detail, color = 'sky') => {
+          $('icon').innerHTML = svg(icon)
+          $('state').textContent = title
+          $('detail').textContent = detail
+          $('notice').style.color = 'var(--' + color + ')'
+        }
+        let tip = '可编辑预填的示例消息。所有收发均为本地模拟。'
+        if (held) {
+          btn('controls', '释放占用', release)
+          btn('controls', '追加一轮', change)
+          if (mode === 'switch')
+            btn('controls', busy ? '其他任务已结束' : '其他窗口有任务', () => {
+              busy = !busy
+              render()
+            })
+          if (wait)
+            btn('controls', '等待超时', () => {
+              phase = 'timeout'
+              pending = ''
+              render()
+            })
+        } else if (!unknown) btn('controls', 'Air 追加一轮', change)
+        if (wait) {
+          const individual = mode === 'held'
+          notice(
+            'clock',
+            '等待原会话可写 · 尚未发送',
+            individual
+              ? '另一程序正在占用。两分钟内解除占用就自动发送，超时保留草稿。'
+              : busy
+                ? '其他窗口有任务，已停止切换。任务结束后可再试。'
+                : '解除占用后自动发送。也可在这里确认重开 Air 上的 Desktop。',
+            'amber',
+          )
+          if (!individual && !busy)
+            btn(
+              'buttons',
+              '切换共享启动…',
+              () => {
+                $('preview').textContent = pending
+                $('confirm').showModal()
+              },
+              true,
+            )
+          btn('buttons', '取消待发', () => {
+            pending = ''
+            phase = 'cancelled'
+            render()
+            $('draft').focus()
+          })
+          tip = individual
+            ? '点「释放占用」模拟远端自然释放，或点「追加一轮」检查误发保护。'
+            : '右侧的切换操作是提案。普通 0.41.0 连接没有这个入口。'
+        } else if (unknown) {
+          notice(
+            'net',
+            '正在核对这条消息',
+            phase === 'lost'
+              ? '发送后连接断开，结果还未确认。恢复连接后只查原会话，不会重发。'
+              : '暂未查到对应回执。保留原文并继续核对，避免重复执行。',
+            'amber',
+          )
+          btn('controls', '找到对应回执', () => {
+            delivered()
+            render()
+          })
+          btn('controls', '暂无回执', () => {
+            phase = 'unknown'
+            render()
+          })
+          tip = '模拟重连后的回读结果。留意「本次提交次数」应一直为 1。'
+        } else if (phase === 'done')
+          notice('check', '已在原会话接续', 'Air 已返回新一轮的回复。', 'green')
+        else if (phase === 'changed')
+          notice('warn', 'Air 有新内容，已暂停发送', '请核对最新一轮，编辑后再发送。', 'amber')
+        else if (phase === 'cancelled')
+          notice('check', '已取消待发', '消息已退回草稿，不会自动发送。')
+        else if (phase === 'timeout')
+          notice('clock', '等待超时，草稿已保留', '尚未发送。可以继续编辑或重新发送。', 'amber')
+        else notice('link', '继续当前会话', '发送到 Air 上的原会话，保留全部历史。')
+        $('tip').textContent = tip
+        $('draft').readOnly = wait || unknown
+        $('hint').textContent = wait ? '待发送' : unknown ? '待核对' : 'Enter 发送'
+        $('send').disabled = $('draft').readOnly || !$('draft').value.trim()
+      }
+      $('accept').onclick = () => {
+        $('confirm').close()
+        if (phase === 'wait' && mode === 'switch' && !busy) release()
+      }
+      $('cancel').onclick = () => $('confirm').close()
+      $('draft').oninput = () => {
+        $('send').disabled = $('draft').readOnly || !$('draft').value.trim()
+      }
+      $('draft').onkeydown = (e) => {
+        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+          e.preventDefault()
+          send()
+        }
+      }
+      $('send').onclick = send
+      $('reset').onclick = () => reset(mode)
+      document.querySelectorAll('.mode').forEach((b) => (b.onclick = () => reset(b.dataset.mode)))
+      reset('held')
+    </script>
+  </body>
+</html>

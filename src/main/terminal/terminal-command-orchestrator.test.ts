@@ -29,6 +29,7 @@ const readOnlyPolicy: TerminalPermissionPolicy = {
 
 function createOrchestrator(
   options: {
+    fullAgentAccess?: () => boolean
     registry?: TerminalSessionRegistry
     requestConfirmation?: ReturnType<typeof vi.fn>
     recordEvent?: ReturnType<typeof vi.fn>
@@ -45,6 +46,7 @@ function createOrchestrator(
   const recordEvent = options.recordEvent ?? vi.fn(async () => undefined)
   const orchestrator = new TerminalCommandOrchestrator({
     sessionRegistry: registry,
+    fullAgentAccess: options.fullAgentAccess,
     confirmationService: { requestConfirmation },
     executionAdapter: options.executionAdapter,
     auditStore: { recordEvent },
@@ -154,6 +156,24 @@ describe('TerminalCommandOrchestrator', () => {
       status: 'idle',
       lastCommand: 'pwd',
     })
+  })
+
+  it('submits agent commands without a confirmation in full access', async () => {
+    const adapter = { start: vi.fn(), write: vi.fn() }
+    const { registry, orchestrator, requestConfirmation } = createOrchestrator({
+      fullAgentAccess: () => true,
+      executionAdapter: adapter,
+    })
+    registry.register({ sessionId: 'terminal-1', runtime })
+    const result = await orchestrator.submitCommand({
+      terminalSessionId: 'terminal-1',
+      command: 'rm test-file',
+      actor: 'agent',
+      permissionPolicy: askRiskyPolicy,
+    })
+    expect(result.success).toBe(true)
+    expect(adapter.write).toHaveBeenCalledTimes(1)
+    expect(requestConfirmation).not.toHaveBeenCalled()
   })
 
   it('blocks active sessions while waiting for risky command confirmation', async () => {

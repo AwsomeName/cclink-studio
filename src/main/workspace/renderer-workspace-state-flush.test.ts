@@ -28,6 +28,49 @@ import { RendererWorkspaceStateFlushCoordinator } from './renderer-workspace-sta
 describe('RendererWorkspaceStateFlushCoordinator', () => {
   beforeEach(() => vi.clearAllMocks())
 
+  it('hides without flushing, then saves once on explicit quit from the background', async () => {
+    const window = createWindow()
+    const coordinator = new RendererWorkspaceStateFlushCoordinator(
+      window.value as never,
+      {} as never,
+      { hideOnClose: true },
+    )
+    const preventDefault = vi.fn()
+    window.emitClose({ preventDefault })
+    expect(preventDefault).toHaveBeenCalledOnce()
+    expect(window.value.hide).toHaveBeenCalledOnce()
+    expect(window.value.webContents.send).not.toHaveBeenCalled()
+    expect(window.close).not.toHaveBeenCalled()
+
+    const finalClose = { preventDefault: vi.fn() }
+    window.close.mockImplementation(() => window.emitClose(finalClose))
+    coordinator.requestCloseAfterFlush()
+    coordinator.requestCloseAfterFlush()
+    expect(window.value.webContents.send).toHaveBeenCalledOnce()
+    ipcRegistration.listener?.({}, { requestId: window.lastRequestId(), success: true })
+    await vi.waitFor(() => expect(window.close).toHaveBeenCalledOnce())
+    expect(finalClose.preventDefault).not.toHaveBeenCalled()
+    expect(window.value.show).not.toHaveBeenCalled()
+  })
+
+  it('reveals a hidden window on save failure and still hides on close after cancelling quit', async () => {
+    const window = createWindow()
+    const coordinator = new RendererWorkspaceStateFlushCoordinator(
+      window.value as never,
+      {} as never,
+      { hideOnClose: true },
+    )
+    window.emitClose({ preventDefault: vi.fn() })
+    coordinator.requestCloseAfterFlush()
+    ipcRegistration.listener?.({}, { requestId: window.lastRequestId(), success: false })
+    await vi.waitFor(() => expect(dialog.showMessageBox).toHaveBeenCalledOnce())
+    expect(window.value.show).toHaveBeenCalledOnce()
+    window.emitClose({ preventDefault: vi.fn() })
+    expect(window.value.hide).toHaveBeenCalledTimes(2)
+    expect(window.close).not.toHaveBeenCalled()
+    expect(window.value.webContents.send).toHaveBeenCalledOnce()
+  })
+
   it.each(['timeout', 'failed'])(
     'keeps the debug workbench open without a dialog on %s and allows a retry',
     async (outcome) => {
@@ -210,6 +253,9 @@ function createWindow() {
   return {
     value: {
       isDestroyed: () => false,
+      hide: vi.fn(),
+      show: vi.fn(),
+      isVisible: () => false,
       webContents: Object.assign(new EventEmitter(), { isDestroyed: () => false, send }),
       on: (event: string, listener: (event: { preventDefault: () => void }) => void) => {
         if (event === 'close') closeListeners.add(listener)

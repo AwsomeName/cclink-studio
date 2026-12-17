@@ -11,7 +11,6 @@ import type {
  * mirror; it follows `computeSlots.onChanged` and never probes by itself.
  */
 export const AUTO_REFRESH_AFTER_MS = 60_000
-const DISMISSED_KEY = 'cclink.runtimeQuota.dismissedLocalCodexHost'
 
 interface RuntimeQuotaState {
   board: ComputeSlotBoard | null
@@ -21,7 +20,6 @@ interface RuntimeQuotaState {
   lastThisMachineRefreshAt: number
   lastFullRefreshAt: number
   candidate: LocalCodexHostCandidate | null
-  dismissedOrigins: readonly string[]
   /** Reads the snapshot (no probe) and starts following changes. */
   load(): Promise<void>
   run(key: string, action: () => Promise<ComputeSlotResult<ComputeSlotBoard>>): Promise<boolean>
@@ -34,19 +32,9 @@ interface RuntimeQuotaState {
   cancel(nodeId?: string): void
   discoverLocal(): Promise<void>
   importLocal(origin: string): Promise<boolean>
-  dismissLocal(origin: string): void
 }
 
 let subscribed = false
-
-function readDismissed(): string[] {
-  try {
-    const value: unknown = JSON.parse(window.localStorage.getItem(DISMISSED_KEY) ?? '[]')
-    return Array.isArray(value) ? value.filter((item) => typeof item === 'string').slice(0, 8) : []
-  } catch {
-    return []
-  }
-}
 
 function api() {
   return window.cclinkStudio.computeSlots
@@ -73,7 +61,6 @@ export const useRuntimeQuotaStore = create<RuntimeQuotaState>((set, get) => {
     lastThisMachineRefreshAt: 0,
     lastFullRefreshAt: 0,
     candidate: null,
-    dismissedOrigins: readDismissed(),
 
     async load() {
       if (!subscribed) {
@@ -145,23 +132,5 @@ export const useRuntimeQuotaStore = create<RuntimeQuotaState>((set, get) => {
       if (ok) await get().discoverLocal()
       return ok
     },
-
-    dismissLocal(origin) {
-      const next = [...new Set([origin, ...get().dismissedOrigins])].slice(0, 8)
-      set({ dismissedOrigins: next })
-      try {
-        window.localStorage.setItem(DISMISSED_KEY, JSON.stringify(next))
-      } catch {
-        // Remembering the dismissal is a convenience only.
-      }
-    },
   }
 })
-
-/** Whether to show the “detected local CodexHost” bar. */
-export function shouldOfferLocalImport(
-  candidate: LocalCodexHostCandidate | null,
-  dismissedOrigins: readonly string[],
-): candidate is LocalCodexHostCandidate {
-  return !!candidate && !candidate.existingNodeId && !dismissedOrigins.includes(candidate.origin)
-}

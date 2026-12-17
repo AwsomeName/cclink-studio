@@ -1,4 +1,4 @@
-import type { WorkspaceRef } from '@shared/workspace-ref'
+import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
 import { useTabStore } from '../../stores/tab-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useToastStore } from '../../components/common/Toast'
@@ -44,6 +44,12 @@ export async function openHttpUrlInNewBrowserTab(input: {
   const sourceWorkspaceRef: WorkspaceRef =
     sourceTab?.workspaceRef ?? useWorkspaceStore.getState().activeWorkspaceRef
 
+  if (input.sourceTabId && !sourceTab) return false
+  if (
+    workspaceRefKey(sourceWorkspaceRef) !==
+    workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef)
+  )
+    return false
   if (sourceTab?.type === 'browser') {
     const mode = getBrowserTabMode(sourceTab)
     if (mode === 'invalid') {
@@ -64,10 +70,10 @@ export async function openHttpUrlInNewBrowserTab(input: {
     return true
   }
 
-  await openDefaultBrowserTab(sourceWorkspaceRef, {
+  const opened = await openDefaultBrowserTab(sourceWorkspaceRef, {
     initialUrl: url,
     title: input.title?.trim().slice(0, 40) || '链接',
     reuseSiteLogin: true,
   })
-  return true
+  return !!opened.tabId
 }

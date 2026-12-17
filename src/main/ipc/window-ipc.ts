@@ -9,7 +9,8 @@
  * - window:focusRenderer    — 从内嵌视图把原生焦点切回工作台
  */
 
-import type { BrowserWindow } from 'electron'
+import { app, type BrowserWindow } from 'electron'
+import type { WindowRecorder } from '../recording/window-recorder'
 import { windowIpc } from '../../shared/ipc/window'
 import { windowIpcEvents } from '../../shared/ipc/window'
 import { keyChordFromKeyboardEvent, type KeyChord } from '../../shared/keybindings'
@@ -19,7 +20,13 @@ import { registerTrustedIpcContract } from './trusted-renderer-guard'
 export function registerWindowIpc(
   mainWindow: BrowserWindow,
   trustedRendererGuard: TrustedRendererGuard,
+  recorder?: WindowRecorder,
 ): void {
+  registerTrustedIpcContract(windowIpc.recording, trustedRendererGuard, (event, command) => {
+    if (!recorder || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents)
+      return { phase: 'failed' as const, message: '仅支持 Studio 主窗口录屏' }
+    return recorder.command(command)
+  })
   let shortcutCaptureSession: { id: string; expiresAt: number } | null = null
   let shortcutCaptureTimer: NodeJS.Timeout | null = null
   const clearShortcutCapture = (): void => {
@@ -136,7 +143,9 @@ export function registerWindowIpc(
 
   registerTrustedIpcContract(windowIpc.requestClose, trustedRendererGuard, () => {
     if (mainWindow.isDestroyed()) return { success: false }
-    mainWindow.close()
+    // 既有受信任的程序化关闭请求用于完整退出，保留保存和清理流程。
+    if (process.platform === 'darwin') app.quit()
+    else mainWindow.close()
     return { success: true }
   })
 

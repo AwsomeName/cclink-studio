@@ -17,6 +17,7 @@
   },
   "include": [
     "package.json",
+    "resources/personal-app/template/App.tsx",
     "src/renderer/**/*.ts",
     "src/renderer/**/*.tsx",
     "src/shared/**/*.ts",

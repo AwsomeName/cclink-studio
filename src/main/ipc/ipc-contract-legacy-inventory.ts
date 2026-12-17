@@ -13,6 +13,7 @@ import { computeSlotsIpc } from '../../shared/ipc/compute-slots'
 import { codexHostWorkspaceIpc } from '../../shared/ipc/codexhost-workspace'
 import { techDailyIpc } from '../../shared/ipc/techdaily'
 import { dietIpc } from '../../shared/ipc/diet'
+import { personalAppIpc } from '../../shared/ipc/personal-app'
 import { personalizationIpc } from '../../shared/ipc/personalization'
 import { workTaskIpc } from '../../shared/ipc/work-task'
 import { localTtsIpc } from '../../shared/local-tts'
@@ -451,6 +452,14 @@ export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] =
     definitions: cclinkAgentHostIpc,
     handlerFiles: ['src/main/agent-host/cclink-agent-host-runtime.ts'],
     preloadFiles: ['src/preload/cclink-agent-host-api.ts'],
+  }),
+  ...expandInvokeGroup({
+    owner: 'PersonalApp',
+    definitionFile: 'src/shared/ipc/personal-app.ts',
+    definitionName: 'personalAppIpc',
+    definitions: personalAppIpc,
+    handlerFiles: ['src/main/personal-app/personal-app-runtime.ts'],
+    preloadFiles: ['src/preload/personal-app-api.ts'],
   }),
   ...expandInvokeGroup({
     owner: 'Personalization',

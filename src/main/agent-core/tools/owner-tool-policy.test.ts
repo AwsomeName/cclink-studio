@@ -61,6 +61,28 @@ afterEach(async () => {
   setOwnerAffairWriteHost(null)
   await rm(root, { recursive: true, force: true })
 })
+it('overrides Bot approvals and external-read prompts only during the full-access mode', async () => {
+  mode = 'full'
+  auth.level = 'ask'
+  auth.confirmAfterExternalRead = true
+  const result = await broker.authorizeInternalTool({
+    context: {
+      ...context,
+      agentBackend: 'codex',
+      ownerExternalInput: true,
+      trustedWorkspace: { kind: 'local', rootPath: auth.cwd, workspaceKey: 'w' },
+    },
+    toolName: 'editor_write',
+    params: { filePath: join(root, 'out.md') },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+    executionPolicy: null,
+  })
+  expect(result.behavior).toBe('allow')
+  expect(confirmation).not.toHaveBeenCalled()
+  expect(audit).toHaveBeenCalledTimes(1)
+  expect(auth.level).toBe('ask')
+})
+
 it.each<OwnerLevel>(['ask', 'edits', 'delegate'])(
   'holds command escapes at level %s, including reads and redirects',
   async (level) => {

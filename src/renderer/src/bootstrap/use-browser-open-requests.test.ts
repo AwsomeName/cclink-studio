@@ -705,3 +705,15 @@ describe('browser popup projection', () => {
     expect(useTabStore.getState().activeTabId).toBeNull()
   })
 })
+
+it('does not switch projects for a background Agent browser request, even with a preferred account tab', async () => {
+  await openRequestedBrowserTab({
+    workspaceKey: '/workspace/b',
+    profileId: 'profile-b',
+    accountId: 'account-b',
+    sourceTabId: 'tab-b',
+  })
+  await openRequestedBrowserTab({ workspaceKey: '/workspace/b', ordinaryOnly: true })
+  expect(workspaceOpenMocks.openWorkspaceRef).not.toHaveBeenCalled()
+  expect(useTabStore.getState().tabs).toEqual([])
+})

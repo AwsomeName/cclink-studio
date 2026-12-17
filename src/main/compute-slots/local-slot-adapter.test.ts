@@ -1,3 +1,4 @@
+import { hostname } from 'node:os'
 import { describe, expect, it, vi } from 'vitest'
 import {
   LocalSlotAdapter,
@@ -98,6 +99,13 @@ describe('localClaudeRuntime', () => {
 })
 
 describe('LocalSlotAdapter', () => {
+  it('列出本机系统名称不需要先探测本机运行时', async () => {
+    const adapter = new LocalSlotAdapter(() => ({ apiKeyConfigured: false, provider: '' }))
+    expect(await adapter.listNodes()).toMatchObject([
+      { thisMachine: true, endpointSummary: hostname() },
+    ])
+  })
+
   const ready = (runtimeId: string): ComputeSlotRuntime => ({
     runtimeId,
     name: runtimeId,

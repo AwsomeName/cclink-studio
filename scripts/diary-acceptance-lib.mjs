@@ -85,9 +85,12 @@ export async function writeDiary(projectRoot, diaryDir, rel, body) {
 /**
  * Completes the one-page first use. My Space always uses its fixed folder; `importFrom`
  * copies a history folder in, `url` sets its own Git address. Returns the My Space root.
- * `dailyTime` defaults late so confirming does not start an immediate AI draft.
+ * Visiting 今天 can trigger a draft at any hour. Use disableAutomation for unrelated tests.
  */
-export async function firstUse(s, { importFrom, url, dailyTime = '23:59', shot } = {}) {
+export async function firstUse(
+  s,
+  { importFrom, url, dailyTime = '23:59', shot, disableAutomation = false } = {},
+) {
   const page = s.page
   const wizard = page.getByRole('dialog', { name: '设置我的空间' })
   if (!(await wizard.isVisible().catch(() => false)))
@@ -104,6 +107,11 @@ export async function firstUse(s, { importFrom, url, dailyTime = '23:59', shot }
     await wizard.getByLabel('Git 项目地址').fill(url)
   }
   await wizard.getByLabel('每日起草时间').fill(dailyTime)
+  if (disableAutomation) {
+    for (const text of ['AI 自动起草今天的日记', 'AI 生成下周计划']) {
+      await wizard.locator('label').filter({ hasText: text }).getByRole('checkbox').uncheck()
+    }
+  }
   if (shot) await page.screenshot({ path: shot })
   await wizard.getByRole('button', { name: '开始使用' }).click()
   await wizard.waitFor({ state: 'detached', timeout: 30000 })

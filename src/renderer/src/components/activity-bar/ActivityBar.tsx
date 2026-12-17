@@ -1,5 +1,9 @@
 import { toggleBrowserPanel } from '../../features/browser/toggle-browser-panel'
-import { useDiaryNavigation } from '../../features/workspace-open/personal-diary-navigation'
+import type { SpacePage } from '@shared/personal-space'
+import {
+  defaultSpace,
+  useDiaryNavigation,
+} from '../../features/workspace-open/personal-diary-navigation'
 import { showWorkspaceHome } from '../../features/workspace-open/workspace-home-navigation'
 import { openCompanyWorkspace } from '../../features/company-workspace/company-workspace-commands'
 import { FloatingSurface } from '../common/FloatingSurface'
@@ -40,6 +44,7 @@ import {
   ActivityBrowserIcon,
   ActivityDataSourcesIcon,
   ActivityFilesIcon,
+  ActivityPersonalizationIcon,
   ActivityProductionIcon,
   ActivityProjectsIcon,
   ActivityRolesIcon,
@@ -187,6 +192,19 @@ export function ActivityBar(): React.ReactElement {
   const activeRef = useWorkspaceStore((state) => state.activeWorkspaceRef)
   const personalPath = useFixedSpacesStore((state) => state.spaces?.personal?.workspacePath)
   const isPersonal = activeRef.kind === 'local' && activeRef.path === personalPath
+  const personal = useDiaryNavigation((state) => state.personal)
+  const layout =
+    isPersonal && personal && personal.path === personalPath ? personal.layout : defaultSpace
+  const pages: SpacePage[] = isPersonal
+    ? layout.pages
+    : [
+        { id: '今天' },
+        { id: '主页' },
+        { id: '日记' },
+        { id: '计划' },
+        { id: '文件' },
+        { id: '定时整理', short: '定时' },
+      ]
   const activeTab = useTabStore((state) => state.tabs.find((tab) => tab.id === state.activeTabId))
   const activePanel = useUIStore((s) => s.activePanel)
   const sidebarVisible = useUIStore((s) => s.sidebarVisible)
@@ -351,6 +369,53 @@ export function ActivityBar(): React.ReactElement {
       )}
     </button>
   )
+  const renderDiaryPage = ({
+    id: page,
+    label: caption,
+    short,
+  }: SpacePage | { id: '个性化'; label?: string; short?: string }) => {
+    if (page === '文件') return renderItem(FILE_ENTRY)
+    const icons = {
+      今天: ActivityProjectsIcon,
+      主页: IconHome,
+      日记: IconPencil,
+      计划: IconClipboard,
+      事务: IconHistory,
+      科技日报: IconNewspaper,
+      定时整理: IconClock,
+      财务: IconDollar,
+      健康: IconHeart,
+      饮食: IconDiet,
+      心理: IconMind,
+      Git: IconRefresh,
+      个性化: ActivityPersonalizationIcon,
+      应用: ActivityProjectsIcon,
+    }
+    const Icon = icons[page as keyof typeof icons] ?? ActivityProjectsIcon
+    const label = caption ?? (page === 'Git' ? '同步' : page)
+    const selected =
+      isProjectNavPanel(activePanel) &&
+      activeTab?.type === 'workspace-home' &&
+      !activeTab.settingsSection &&
+      diaryPage === page
+    return (
+      <button
+        key={page}
+        aria-label={label}
+        title={label}
+        aria-current={selected ? 'page' : undefined}
+        className={`activity-bar-icon ${selected ? 'active' : ''}`}
+        onClick={() => {
+          useDiaryNavigation.getState().setPage(page)
+          if (page === '今天') handleClick('workspace-home')
+          else showWorkspaceHome(activeRef)
+        }}
+      >
+        <Icon size={18} />
+        {short ?? label}
+      </button>
+    )
+  }
   const renderWorkMode = ({ panel, mode, label, hint }: WorkModeEntry) =>
     renderItem({
       id: panel,
@@ -376,58 +441,7 @@ export function ActivityBar(): React.ReactElement {
       <div className="activity-bar-main">
         <div className="activity-grid" role="group" aria-label="项目功能">
           {workspaceType === 'diary' ? (
-            <>
-              {/* Product logic §3: 今天 is the default entry, then 主页 → 日记 and the rest. */}
-              {(
-                [
-                  ['今天', ActivityProjectsIcon],
-                  ['主页', IconHome],
-                  ['日记', IconPencil],
-                  ['计划', IconClipboard],
-                  // 事务 reads My Space's 「项目进度与计划」 diary section.
-                  ...(isPersonal ? ([['事务', IconHistory]] as const) : []),
-                  ['文件', ActivityFilesIcon],
-                  ...(isPersonal ? ([['科技日报', IconNewspaper]] as const) : []),
-                  ['定时整理', IconClock],
-                  // 财务、健康、饮食、心理 gather My Space's diary header lines; sync is its own Git address
-                  // (other diary projects use the Git panel).
-                  ...(isPersonal
-                    ? ([
-                        ['财务', IconDollar],
-                        ['健康', IconHeart],
-                        ['饮食', IconDiet],
-                        ['心理', IconMind],
-                        ['Git', IconRefresh],
-                      ] as const)
-                    : []),
-                ] as const
-              ).map(([page, Icon]) => {
-                if (page === '文件') return renderItem(FILE_ENTRY)
-                const label = page === 'Git' ? '同步' : page
-                const selected =
-                  isProjectNavPanel(activePanel) &&
-                  activeTab?.type === 'workspace-home' &&
-                  !activeTab.settingsSection &&
-                  diaryPage === page
-                return (
-                  <button
-                    key={page}
-                    aria-label={label}
-                    title={label}
-                    aria-current={selected ? 'page' : undefined}
-                    className={`activity-bar-icon ${selected ? 'active' : ''}`}
-                    onClick={() => {
-                      useDiaryNavigation.getState().setPage(page)
-                      if (page === '今天') handleClick('workspace-home')
-                      else showWorkspaceHome(activeRef)
-                    }}
-                  >
-                    <Icon size={18} />
-                    {page === '科技日报' ? '日报' : page === '定时整理' ? '定时' : label}
-                  </button>
-                )
-              })}
-            </>
+            pages.map(renderDiaryPage)
           ) : (
             <>
               <button
@@ -461,6 +475,7 @@ export function ActivityBar(): React.ReactElement {
           {COMMON_ENTRIES.map(renderItem)}
           {workspaceType !== 'diary' && renderItem(FILE_ENTRY)}
           {renderItem({ id: 'browser', Icon: ActivityBrowserIcon, label: '浏览器' })}
+          {workspaceType === 'diary' && isPersonal && renderDiaryPage({ id: '个性化' })}
         </div>
         <div className="activity-tools-row">
           {activeRef.kind === 'local' && (
@@ -561,7 +576,7 @@ export function ActivityBar(): React.ReactElement {
           </div>
         )}
       </div>
-      {workspaceType === 'diary' && sidebarVisible && nav && (
+      {workspaceType === 'diary' && (!isPersonal || layout.calendar) && sidebarVisible && nav && (
         <details open className="activity-calendar">
           <summary>
             <IconChevronRight size={12} className="calendar-collapsed" />

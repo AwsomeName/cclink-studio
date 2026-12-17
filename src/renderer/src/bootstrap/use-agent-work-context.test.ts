@@ -15,7 +15,7 @@ import {
 } from '../utils/workspace-transition'
 import { useAgentWorkContext } from './use-agent-work-context'
 
-// 复现 React effect 的 Object.is 依赖比较；保留同一个全局 Tab 时不能靠每次强制执行 effect 掩盖问题。
+// 复现 React effect 的 Object.is 依赖比较，切换工作空间后按目标项目的 Tab 重新计算布局。
 const effectState = vi.hoisted(() => ({
   deps: null as readonly unknown[] | null,
   pending: [] as Array<() => void>,
@@ -110,7 +110,7 @@ afterEach(async () => {
 })
 
 describe('Agent system layout after workspace commit', () => {
-  it('recomputes system layout for the exact same preserved global role Tab', async () => {
+  it('recomputes system layout for the incoming home without carrying the role Tab across workspaces', async () => {
     useTabStore.getState().openTab({
       type: 'agent-role',
       title: '角色配置',
@@ -122,7 +122,11 @@ describe('Agent system layout after workspace commit', () => {
     expect(useUIStore.getState().agentPanelMode).toBe('right')
     const transition = await prepareWorkspaceRuntimeTransition(localWorkspaceRef('/workspace/b'))
     expect(await applyWorkspaceRuntimeTransition(transition, { flush: false })).toBe(true)
-    expect(useTabStore.getState().getActiveTab()).toBe(settingsTab)
+    expect(useTabStore.getState().tabs).not.toContain(settingsTab)
+    expect(useTabStore.getState().getActiveTab()).toMatchObject({
+      type: 'workspace-home',
+      workspaceRef: localWorkspaceRef('/workspace/b'),
+    })
     expect(useUIStore.getState()).toMatchObject({
       agentPanelMode: 'center',
       agentPanelModeSource: 'system',
@@ -148,7 +152,11 @@ describe('Agent system layout after workspace commit', () => {
       targetSections = { layout: { agentPanelMode: mode, agentPanelModeSource: 'user' } }
       const transition = await prepareWorkspaceRuntimeTransition(localWorkspaceRef('/workspace/b'))
       expect(await applyWorkspaceRuntimeTransition(transition, { flush: false })).toBe(true)
-      expect(useTabStore.getState().getActiveTab()).toBe(settingsTab)
+      expect(useTabStore.getState().tabs).not.toContain(settingsTab)
+      expect(useTabStore.getState().getActiveTab()).toMatchObject({
+        type: 'workspace-home',
+        workspaceRef: localWorkspaceRef('/workspace/b'),
+      })
       renderEffect()
       expect(useUIStore.getState()).toMatchObject({
         agentPanelMode: mode,

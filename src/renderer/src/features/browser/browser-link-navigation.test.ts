@@ -68,6 +68,7 @@ describe('browser link navigation', () => {
 
   it('opens Agent and Markdown links in ordinary browsing when the source is not a Browser', async () => {
     const documentWorkspace = localWorkspaceRef('/workspace/document')
+    useWorkspaceStore.getState().commitActiveWorkspace(documentWorkspace)
     useTabStore.setState({
       tabs: [
         {
@@ -102,6 +103,7 @@ describe('browser link navigation', () => {
 
   it('inherits the source Browser account environment when opening a new tab', async () => {
     const sourceWorkspace = localWorkspaceRef('/workspace/source')
+    useWorkspaceStore.getState().commitActiveWorkspace(sourceWorkspace)
     useTabStore.setState({
       tabs: [
         {

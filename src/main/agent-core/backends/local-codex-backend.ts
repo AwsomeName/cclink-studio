@@ -14,6 +14,7 @@ import { deskPathAccess } from '../../owner/owner-desk-files'
 import { machineWriteProtected } from '../../fs/machine-access'
 import { randomUUID } from 'node:crypto'
 import { isOwnerConversationId } from '../../../shared/owner/profile'
+import { canInheritNativeMcp } from './native-mcp'
 import { backendWorkspacePath } from './workspace-path'
 import { resolve, relative, isAbsolute, sep, join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -127,6 +128,7 @@ export class LocalCodexBackend implements IAgentBackend {
   /** Final answer only: the last agent message item, matching Claude Code's `result`. */
   private finalText = ''
   private textItemId: unknown = null
+  private externalTools = new Map<string, Set<string>>()
   private allowedStudioTools = new Set<string>()
   private runDone: Promise<void> | null = null
   private diagnostic: CodexRuntimeDiagnostic | undefined
@@ -199,6 +201,7 @@ export class LocalCodexBackend implements IAgentBackend {
     this.finalText = ''
     this.textItemId = null
     this.items.clear()
+    this.externalTools.clear()
     const workspacePath = backendWorkspacePath(options, this.getWorkspacePath)
     const global = options.resourceContext?.workspace.ref.kind === 'global'
     this.cwd = resolve(workspacePath || tmpdir())
@@ -210,13 +213,6 @@ export class LocalCodexBackend implements IAgentBackend {
       this.scope.kind === 'all' &&
       !options.forceVisibleBrowser &&
       (!options.disableBuiltinTools || !!options.ownerExecutionId)
-    this.nativeToolsAllowed =
-      !bot &&
-      !global &&
-      this.scope.kind === 'all' &&
-      !options.forceVisibleBrowser &&
-      !options.disableBuiltinTools &&
-      unattendedReads
     const workspaceKey = options?.resourceContext
       ? options.resourceContext.workspace.key
       : (options?.workspacePath?.trim() ?? null)
@@ -250,9 +246,19 @@ export class LocalCodexBackend implements IAgentBackend {
       ownerExternalInput: options.ownerExternalInput,
       ...(options.workTaskPolicy ? { workTaskPolicy: options.workTaskPolicy } : {}),
       agentBackend: 'codex',
+      ...(canInheritNativeMcp(options, this.scope, operation) ? { nativeMcp: true } : {}),
       ...(options.forceVisibleBrowser ? { forceVisibleBrowser: true } : {}),
     }
-    const fullMachine = this.nativeToolsAllowed && !!machine
+    const fullLocal = this.toolHost.hasFullLocalAccess?.(this.context) ?? false
+    this.nativeToolsAllowed =
+      !bot &&
+      (!global || fullLocal) &&
+      this.scope.kind === 'all' &&
+      !options.forceVisibleBrowser &&
+      !options.disableBuiltinTools &&
+      unattendedReads
+    const unrestrictedNative = fullLocal && this.nativeToolsAllowed && !machine
+    const fullMachine = this.nativeToolsAllowed && (!!machine || unrestrictedNative)
     const server = new CodexAppServer(
       (event) => this.handleMessage(event),
       (error) => this.finish?.(error),
@@ -260,7 +266,9 @@ export class LocalCodexBackend implements IAgentBackend {
     this.server = server
     const desk = options.ownerDeskFiles
     try {
-      const authority = brokeredCommand ? await ownerCommandBoundary(this.context) : undefined
+      const authority = brokeredCommand
+        ? await ownerCommandBoundary(this.context, fullLocal)
+        : undefined
       // ADR 0055: a full-access Bot runs commands in the user's login shell, not a sandbox.
       const fullAccess = !!authority && authority.level === 'full' && !authority.memoryOnly
       this.ownerFullAccess = fullAccess
@@ -321,7 +329,7 @@ export class LocalCodexBackend implements IAgentBackend {
             throw Error('原生命令运行已结束')
           if (!verified && !confirmed) throw Error('此命令需要逐次确认')
           if (macRunner) {
-            const current = await ownerCommandBoundary(this.context)
+            const current = await ownerCommandBoundary(this.context, fullLocal)
             if (
               !current ||
               current.cwd !== authority.cwd ||
@@ -347,7 +355,7 @@ export class LocalCodexBackend implements IAgentBackend {
         this.context.runOwnerCommand = async (command, _confirmed, signal) => {
           if (this.server !== server || !this.active || this.cancelled)
             throw Error('原生命令运行已结束')
-          const current = await ownerCommandBoundary(this.context)
+          const current = await ownerCommandBoundary(this.context, fullLocal)
           if (!current || current.level !== 'full' || current.cwd !== authority.cwd)
             throw Error('Bot 的权限级别或工作目录已变化，请开始新一轮运行')
           return runOwnerShellCommand(
@@ -375,17 +383,43 @@ export class LocalCodexBackend implements IAgentBackend {
           (argv) => (macRunner ? macRunner.run(argv, 5000) : runOwnerArgv(argv, this.cwd, 5000)),
         )
       }
-      const mcpServers: Record<string, unknown> = Object.fromEntries(
-        Object.entries(record(record(loaded.config).mcp_servers)).map(([name, value]) => [
-          name,
-          {
-            ...(typeof record(value).url === 'string'
-              ? { url: record(value).url }
-              : { command: text(record(value).command) || 'studio-disabled-mcp' }),
-            enabled: false,
-          },
-        ]),
-      )
+      // app-server deep-merges thread overrides. Never reserialize inherited headers,
+      // environment, arguments or URLs. Leave the CLI's tool filters and transport intact.
+      const mcpServers: Record<string, unknown> = Object.create(null)
+      const inherited = new Set<string>()
+      for (const [name, value] of Object.entries(record(record(loaded.config).mcp_servers))) {
+        if (name === 'cclink_studio' || name.startsWith('cclink_studio__'))
+          throw new CodexRuntimeError(
+            'CODEX_TOOL_ISOLATION_FAILED',
+            '本机 Codex 配置占用了 Studio 保留的 MCP 名称 cclink_studio，请重命名后重试。',
+            'run-failed',
+            'tools',
+          )
+        const settings = record(value)
+        if (!this.context.nativeMcp || settings.enabled === false) {
+          mcpServers[name] = { enabled: false, required: false }
+          continue
+        }
+        inherited.add(name)
+        // "never" rejects prompts outright. Only the broker's explicit full-access
+        // grant can run without them. Never relax a per-tool deny.
+        const approval = unrestrictedNative ? 'approve' : 'prompt'
+        mcpServers[name] = {
+          default_tools_approval_mode:
+            settings.default_tools_approval_mode === 'deny' ? 'deny' : approval,
+          tools: Object.fromEntries(
+            Object.entries(record(settings.tools)).map(([tool, policy]) => [
+              tool,
+              {
+                approval_mode:
+                  (record(policy).approval_mode ?? settings.default_tools_approval_mode) === 'deny'
+                    ? 'deny'
+                    : approval,
+              },
+            ]),
+          ),
+        }
+      }
       config.mcp_servers = mcpServers
       const noTools = options.disableBuiltinTools && allowed?.length === 0
       if (!noTools) this.sessionToken = this.toolHost.createToolSession(this.context)
@@ -414,7 +448,7 @@ export class LocalCodexBackend implements IAgentBackend {
       config['features.shell_tool'] = this.nativeToolsAllowed
       config['features.unified_exec'] = this.nativeToolsAllowed
       config['web_search'] = 'disabled'
-      config['sandbox_workspace_write.network_access'] = false
+      config['sandbox_workspace_write.network_access'] = unrestrictedNative
       config['sandbox_workspace_write.writable_roots'] = []
       config['sandbox_workspace_write.exclude_tmpdir_env_var'] = true
       config['sandbox_workspace_write.exclude_slash_tmp'] = true
@@ -443,7 +477,7 @@ export class LocalCodexBackend implements IAgentBackend {
         // despite sandbox_workspace_write.writable_roots being explicitly empty.
         runtimeWorkspaceRoots: [this.cwd],
         modelProvider: 'openai',
-        approvalPolicy: 'untrusted',
+        approvalPolicy: unrestrictedNative ? 'never' : 'untrusted',
         approvalsReviewer: 'user',
         ...(desk
           ? { permissions: profileId }
@@ -470,13 +504,20 @@ export class LocalCodexBackend implements IAgentBackend {
             ? EDITOR_WRITE_GUIDANCE
             : '目录整理使用 editor_mkdir、editor_move；先列出文件并说明方案，再一次提交搬移清单。',
           global ? '' : agentImageOutputGuidance(this.cwd),
-          (desk
-            ? '本项目可写，Studio 列出的名下交办目录可只读查阅。'
-            : machine
-              ? MACHINE_ACCESS_GUIDANCE
-              : '文件操作限当前工作空间及用户显式挂载的资源。') +
+          (machine
+            ? MACHINE_ACCESS_GUIDANCE
+            : fullLocal
+              ? '完全访问，可直接读写项目外路径和软链接、执行命令并联网。'
+              : desk
+                ? '本项目可写，Studio 列出的名下交办目录可只读查阅。'
+                : '文件操作限当前工作空间及用户显式挂载的资源。') +
             '网页操作必须使用 Studio 可视浏览器；验证码、支付及人工专属操作暂停请用户处理。',
-          '需要澄清时用普通文本向用户说明。不能改变沙箱、申请持久权限、绕过拒绝或调用其他 MCP。',
+          inherited.size
+            ? '用户已启用本机 MCP，可按用户要求使用其工具。不可绕过拒绝、替代人工专属操作或索取凭据。'
+            : '仅使用本轮开放的 Studio MCP，不能调用其他 MCP。',
+          fullLocal
+            ? '自行决定执行细节，不追问或请求审批。缺少本人凭证时跳过该步并说明。'
+            : '需要澄清时用普通文本向用户说明。不能改变沙箱、申请持久权限、绕过拒绝。',
           '当前作用域：' + JSON.stringify(this.scope),
           options.agentProfile?.systemInstructions ?? '',
           options.resourceContext ? '宿主资源事实：' + JSON.stringify(options.resourceContext) : '',
@@ -502,6 +543,7 @@ export class LocalCodexBackend implements IAgentBackend {
       assertCodexPermissionBoundary(
         response,
         fullMachine ? 'dangerFullAccess' : this.nativeToolsAllowed ? 'workspaceWrite' : 'readOnly',
+        unrestrictedNative,
       )
       if (
         desk &&
@@ -546,7 +588,7 @@ export class LocalCodexBackend implements IAgentBackend {
         (!noTools && !servers.some((entry) => entry.name === 'cclink_studio')) ||
         servers.some(
           (entry) =>
-            (noTools || entry.name !== 'cclink_studio') &&
+            (noTools || (entry.name !== 'cclink_studio' && !inherited.has(text(entry.name)))) &&
             Object.keys(record(entry.tools)).length > 0,
         )
       ) {
@@ -558,6 +600,11 @@ export class LocalCodexBackend implements IAgentBackend {
         )
       }
       if (this.cancelled) return
+      for (const entry of servers) {
+        const name = text(entry.name)
+        if (inherited.has(name))
+          this.externalTools.set(name, new Set(Object.keys(record(entry.tools))))
+      }
       this.sessionId = establishedSessionId
       this.model = text(response.model) || null
       try {
@@ -723,7 +770,12 @@ export class LocalCodexBackend implements IAgentBackend {
         },
         () => {
           if (this.server === server && this.context === context && !this.cancelled)
-            server?.respond(message.id!, { decision: 'decline' })
+            server?.respond(
+              message.id!,
+              message.method === 'mcpServer/elicitation/request'
+                ? { action: 'decline' }
+                : { decision: 'decline' },
+            )
         },
       )
       return
@@ -778,17 +830,23 @@ export class LocalCodexBackend implements IAgentBackend {
       case 'item/started':
       case 'item/completed': {
         const item = record(params.item)
-        this.items.set(text(item.id), item)
+        if (item.type === 'fileChange') this.items.set(text(item.id), item)
         if (!['mcpToolCall', 'commandExecution', 'fileChange'].includes(text(item.type))) break
+        const external = item.type === 'mcpToolCall' && item.server !== 'cclink_studio'
+        const name = external
+          ? `mcp__${text(item.server)}__${text(item.tool)}`
+          : (item.tool ?? item.type)
         this.emit({
           type: 'tool',
           action: message.method === 'item/started' ? 'start' : 'update',
           toolCallId: item.id,
-          name: item.tool ?? item.type,
-          title: item.command ?? item.tool ?? item.type,
+          name,
+          title: external ? name : (item.command ?? name),
           status: item.status === 'declined' ? 'failed' : item.status,
-          input: item.arguments ?? { command: item.command, changes: item.changes },
-          output: item.result ?? item.aggregatedOutput ?? item.error,
+          ...(!external && {
+            input: item.arguments ?? { command: item.command, changes: item.changes },
+            output: item.result ?? item.aggregatedOutput ?? item.error,
+          }),
         })
         break
       }
@@ -814,11 +872,29 @@ export class LocalCodexBackend implements IAgentBackend {
         !this.cancelled &&
         params.threadId === this.sessionId &&
         (!params.turnId || params.turnId === this.turnId) &&
-        params.serverName === 'cclink_studio' &&
         params.mode === 'form' &&
-        meta.codex_approval_kind === 'mcp_tool_call' &&
-        this.allowedStudioTools.has(text(meta.tool_name))
-      return admitted ? { action: 'accept', content: {} } : { action: 'decline' }
+        meta.codex_approval_kind === 'mcp_tool_call'
+      if (!admitted) return { action: 'decline' }
+      const server = text(params.serverName)
+      const tool = text(meta.tool_name)
+      if (server === 'cclink_studio')
+        return this.allowedStudioTools.has(tool)
+          ? { action: 'accept', content: {} }
+          : { action: 'decline' }
+      if (
+        !this.turnId ||
+        params.turnId !== this.turnId ||
+        !this.externalTools.get(server)?.has(tool)
+      )
+        return { action: 'decline' }
+      const result = await this.toolHost.authorizeSdkTool({
+        toolName: `mcp__${server}__${tool}`,
+        params: record(meta.tool_params),
+        context: this.context,
+      })
+      return !this.cancelled && params.turnId === this.turnId && result.behavior === 'allow'
+        ? { action: 'accept', content: {} }
+        : { action: 'decline' }
     }
     if (method === 'item/permissions/requestApproval') return { permissions: {}, scope: 'turn' }
     if (

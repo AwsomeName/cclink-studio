@@ -8,6 +8,40 @@ type PersistedMessage = PersistedConversation['messages'][number]
 
 export type AgentConversationBatchConversation = PersistedConversation & {
   messageOrder?: string[]
+  messageDelta?: true
+}
+
+// A hint is valid only for this immutable snapshot. Keep the complete value in
+// the queue so a missing/corrupt base can be retried before any later write.
+const deltas = new WeakMap<PersistedConversation, () => AgentConversationBatchConversation>()
+
+export function markConversationDelta(
+  snapshot: PersistedConversation,
+  messages: readonly PersistedMessage[],
+  confirmed: () => readonly PersistedMessage[] | undefined,
+): void {
+  deltas.set(snapshot, () => {
+    const acknowledged = confirmed()
+    if (!acknowledged) return snapshot
+    const messageOrder = messages.map((m) => m.id)
+    if (
+      !acknowledged.length ||
+      !messageOrder.every(
+        (id) => typeof id === 'string' && id.length > 0 && id.length <= 1024 && !id.includes('\0'),
+      ) ||
+      new Set(messageOrder).size !== messageOrder.length
+    )
+      return snapshot
+    const prior = new Set(acknowledged)
+    const changed = snapshot.messages.filter((_, index) => !prior.has(messages[index]!))
+    if (changed.length === messages.length) return snapshot
+    return {
+      ...snapshot,
+      messages: changed,
+      messageOrder,
+      messageDelta: true,
+    }
+  })
 }
 
 export interface AgentConversationSaveBatch {
@@ -74,6 +108,7 @@ function orderedConversationIds(snapshot: AgentConversationWorkspaceSnapshot): s
 export function buildConversationSaveBatches(
   snapshot: AgentConversationWorkspaceSnapshot,
   limits: ConversationSaveBatchLimits = {},
+  allowDelta = false,
 ): AgentConversationSaveBatch[] {
   const maxBytes = limits.maxBytes ?? MAX_CONVERSATION_SAVE_BATCH_BYTES
   const maxNodes = limits.maxNodes ?? MAX_CONVERSATION_SAVE_BATCH_NODES
@@ -113,8 +148,9 @@ export function buildConversationSaveBatches(
   }
 
   for (const id of ids) {
-    const conversation = snapshot.conversations[id]
-    if (!conversation) continue
+    const original = snapshot.conversations[id]
+    if (!original) continue
+    const conversation = allowDelta ? (deltas.get(original)?.() ?? original) : original
 
     const keyPrefixBytes = utf8ByteLength(serializeOnce(id)) + 1
     const shell: PersistedConversation = { ...conversation, messages: [] }
@@ -155,6 +191,9 @@ export function buildConversationSaveBatches(
       continue
     }
 
+    // The receiver verifies all omitted IDs in one call. Revert to ordinary
+    // bounded batches if a delta itself would have to be split.
+    if (conversation !== original) return buildConversationSaveBatches(snapshot, limits)
     // 单个会话超限：先落盘已积攒的小会话，再按消息拆批。
     flushCurrent()
 

@@ -257,7 +257,10 @@ export function persistWorkspaceSectionNow(
   }
 }
 
-async function executeAgentConversationBatches(request: SectionWriteRequest): Promise<void> {
+async function executeAgentConversationBatches(
+  request: SectionWriteRequest,
+  allowDelta = true,
+): Promise<void> {
   if (!isBatchableConversationSnapshot(request.value)) {
     const normalizedValue = normalizeWorkspaceStateValue(request.value, request.section)
     const result = request.options
@@ -283,7 +286,11 @@ async function executeAgentConversationBatches(request: SectionWriteRequest): Pr
     return
   }
 
-  const batches = buildConversationSaveBatches(request.value, conversationBatchLimitsOverride)
+  const batches = buildConversationSaveBatches(
+    request.value,
+    conversationBatchLimitsOverride,
+    allowDelta && !request.options,
+  )
   const mutation = request.options?.conversationHistoryMutation
   let mutationBatchIndex = -1
   if (mutation) {
@@ -332,6 +339,16 @@ async function executeAgentConversationBatches(request: SectionWriteRequest): Pr
             normalizedBatch,
             request.ownerKey,
           )
+      if (
+        !result.success &&
+        allowDelta &&
+        !request.options &&
+        Object.values(batch.conversations).some((c) => c.messageDelta) &&
+        (result.retryFullConversationSnapshot ||
+          result.errorCode === 'agent_conversations_too_large')
+      ) {
+        return executeAgentConversationBatches(request, false)
+      }
       if (!result.success) {
         throw new WorkspaceStatePersistenceError(
           result.errorCode ?? 'workspace_flush_failed',
@@ -414,6 +431,9 @@ async function drainSectionWriteQueue(queueKey: string, queue: SectionWriteQueue
         reportSectionPersistence(queueKey, { status: 'error', error: normalizedError })
         for (const waiter of request.waiters) waiter.reject(normalizedError)
       }
+      // Let AgentStore apply this acknowledgement (including partial failures)
+      // before computing the next queued message delta.
+      if (queue.pending.length && request.section === 'agentConversations') await Promise.resolve()
     }
   } finally {
     queue.running = false

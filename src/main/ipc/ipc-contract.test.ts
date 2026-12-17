@@ -387,10 +387,6 @@ describe('IPC invoke contracts', () => {
       'relocationAbort',
     ])
 
-    expect(workspaceStateIpcContracts.get.parseArgs(['/workspace', undefined])).toEqual([
-      '/workspace',
-      undefined,
-    ])
     expect(gitBackupIpcContracts.backup.parseArgs([{ workspacePath: '/workspace' }])).toEqual([
       { workspacePath: '/workspace' },
     ])
@@ -410,6 +406,28 @@ describe('IPC invoke contracts', () => {
         captureError(() => wechatIpcContracts.convert.parseArgs([{ markdown: 42 }])),
       ),
     ).resolves.toMatchObject({ error: expect.any(String) })
+  })
+
+  it('preserves optional conversation fingerprints in workspaceState.get and bounds their size', () => {
+    const { parseArgs } = workspaceStateIpcContracts.get
+    const digest = 'ab'.repeat(32)
+    const known = [['conversation-1', digest]]
+    expect(parseArgs(['/workspace', undefined])).toStrictEqual(['/workspace', undefined, undefined])
+    expect(parseArgs(['/workspace', undefined, known])).toStrictEqual([
+      '/workspace',
+      undefined,
+      known,
+    ])
+
+    for (const invalid of [
+      [['', digest]],
+      [['x'.repeat(1025), digest]],
+      [['conversation-1', 'a'.repeat(63)]],
+      [['conversation-1', 'z'.repeat(64)]],
+      Array.from({ length: 1025 }, (_, i) => [String(i), digest]),
+    ]) {
+      expect(() => parseArgs(['/workspace', undefined, invalid])).toThrow()
+    }
   })
 
   it('binds every Agent and MCP definition to a bounded runtime parser', () => {

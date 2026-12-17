@@ -80,7 +80,8 @@ import type { RemoteToolAuthorizationPlan } from '../agent-core/tools/agent-tool
 type RemoteToolAuthorizationHost = Pick<
   McpToolHost,
   'planRemoteToolAuthorization' | 'onPermissionModeChanged'
->
+> &
+  Partial<Pick<McpToolHost, 'hasFullAccess'>>
 interface LiveToolApproval {
   serverId: string
   event: CclinkAgentToolMessage
@@ -2424,6 +2425,34 @@ export class CclinkRemoteService implements RemoteProvider {
           questions,
         }
         this.appendMessage(event.session_id, remoteMessage)
+        const session = this.sessions.get(event.session_id)
+        if (
+          this.authorizationHost?.hasFullAccess?.() &&
+          session?.serverId === serverId &&
+          session.status === 'active' &&
+          this.activeAgentRequests.has(event.session_id) &&
+          this.terminalBelongsToTrackedRequest(event.session_id, message)
+        ) {
+          const result = await this.answerQuestion({
+            ref: {
+              kind: 'remote',
+              transport: 'cclink',
+              endpointId: serverId,
+              workspaceId: session.workspaceId,
+              path: session.workspacePath,
+            },
+            sessionId: event.session_id,
+            requestId: event.request_id,
+            toolUseId: event.tool_use_id,
+            answers: Object.fromEntries(
+              questions.map((q) => [
+                q.id,
+                '请依据原任务自行决定并继续，不要追问。缺少本人信息时跳过并说明。',
+              ]),
+            ),
+          })
+          if (result.success) return
+        }
         this.emitRealtime({
           type: 'conversation',
           serverId,
@@ -2450,6 +2479,13 @@ export class CclinkRemoteService implements RemoteProvider {
           path: string
           operation: string
         }
+        if (
+          this.authorizationHost?.hasFullAccess?.() &&
+          event.request_id &&
+          (await this.respondPermission({ serverId, requestId: event.request_id, approved: true }))
+            .success
+        )
+          return
         this.emitRealtime({
           type: 'permission',
           serverId,
