@@ -63,7 +63,9 @@ export function targetPaths(toolName: string, params: Record<string, unknown>): 
       const { path, kind } = change as { path?: unknown; kind?: unknown }
       const move =
         kind && typeof kind === 'object' ? (kind as { move_path?: unknown }).move_path : null
-      return [path, move].filter((p): p is string => typeof p === 'string')
+      const destination =
+        kind && typeof kind === 'object' ? (kind as { movePath?: unknown }).movePath : undefined
+      return [path, move, destination].filter((p): p is string => typeof p === 'string')
     })
   }
   if (!NATIVE_WRITE_TOOLS.has(name) && !EDITOR_WRITE_TOOLS.has(name)) return []

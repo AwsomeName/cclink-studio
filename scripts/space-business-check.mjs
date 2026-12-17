@@ -68,9 +68,9 @@ export async function checkBusiness({ app, page, space, source, click, guest, wa
     assert(text.includes(from), from)
     await writeFile(path, text.replace(from, to))
   }
-  await click('预览我的应用')
+  await click('预览修改')
   await page.locator('.space-permission').waitFor({ timeout: 12000 })
-  const confirm = page.getByRole('button', { name: '确认应用', exact: true })
+  const confirm = page.locator('.space-confirm button.primary')
   assert(await confirm.isDisabled())
   await until("document.querySelector('.tiptap')?.innerText.includes('示例日记')")
   assert.equal(
@@ -81,6 +81,8 @@ export async function checkBusiness({ app, page, space, source, click, guest, wa
   )
   await page.locator('.space-permission input').check()
   await confirm.click()
+  await page.locator('.space-permission').waitFor({ state: 'hidden' })
+  await select('今天')
   await until("document.querySelector('.tiptap')?.innerText.includes('启用后继续编辑')")
   const rpc = (body) =>
     guest(
@@ -155,7 +157,8 @@ export async function checkBusiness({ app, page, space, source, click, guest, wa
   await until("document.querySelector('.diary-ledger-add input[placeholder=花销]').value===''")
   assert.match(await readFile(join(space, '财务.md'), 'utf8'), /138/)
   await select('个性化')
-  await click('切回默认')
+  await page.getByRole('switch', { name: '使用我的 Git 代码' }).click()
+  await page.getByRole('switch', { name: '使用我的 Git 代码', checked: false }).waitFor()
   await select('财务')
   await page
     .locator('.diary-ledger')
@@ -170,10 +173,11 @@ export async function checkBusiness({ app, page, space, source, click, guest, wa
 export async function checkPageCodex({ page, space, click, guest, waitGuest, actionCodex }) {
   await click('个性化')
   await click('启用本地 Git')
-  await click('开启个性化')
+  await page.getByRole('switch', { name: '使用我的 Git 代码' }).click()
   await page.locator('.space-permission input').check()
-  await click('确认应用')
+  await page.locator('.space-confirm button.primary').click()
   await page.locator('.space-permission').waitFor({ state: 'hidden' })
+  await click('今天')
   await page.locator('.personal-diary-home').waitFor()
   await click('个性化')
   const file = actionCodex
@@ -193,15 +197,16 @@ export async function checkPageCodex({ page, space, click, guest, waitGuest, act
   if (actionCodex) assert.match(updated, /export const actions\s*=/)
   await click('个性化')
   await click('预览修改')
-  await page.locator('.personal-app-actions').getByText('主页', { exact: true }).click()
+  await page.getByLabel('预览页面').selectOption('主页')
   await waitGuest('课题计数 0')
   await page
     .locator('.space-permission')
     .filter({ hasText: actionCodex ? '新增控件 · 主页。' : '局部组件 · 主页。' })
     .waitFor()
   await page.locator('.space-permission input').check()
-  await click('确认应用')
+  await page.locator('.space-confirm button.primary').click()
   await page.locator('.space-permission').waitFor({ state: 'hidden' })
+  await click('今天')
   await page.locator('.personal-diary-home').waitFor()
   assert.equal(await guest('true'), null)
   await click('主页')
@@ -217,6 +222,7 @@ export async function checkPageCodex({ page, space, click, guest, waitGuest, act
     .getByRole('radio', { name: /使用已有仓库地址/ })
     .waitFor()
   assert.equal(await guest('true'), null)
+  await click('今天')
   await click('今天')
   await page.locator('.personal-diary-home').waitFor()
   assert.equal(await guest('true'), null)
@@ -253,39 +259,18 @@ export async function checkOriginalHome({ page, space, guest }) {
 }
 
 export async function sendSpaceEdit(page, click, request) {
-  await click('让 AI 修改')
-  const input = page.locator('[data-agent-landmark="composer"] textarea:visible').last()
-  const label = await page.locator('[data-agent-action="runtime"]:visible').last().innerText()
-  assert.match(label, /Codex/)
-  const prefix = await input.inputValue()
-  assert.match(prefix, /应用\/README.md/)
-  await input.fill(prefix + request)
-  await page.evaluate(() => {
-    const api = window.cclinkStudio.agent
-    window.__businessCheck = { started: false, done: false }
-    api.onStreamEvent((e) => {
-      if (e.type === 'system' && e.subtype === 'init' && e.session_id)
-        window.__businessCheck.started = true
-    })
-    api.onComplete(() => {
-      window.__businessCheck.done = true
-    })
-    api.onError((e) => {
-      window.__businessCheck.error = e.code || 'agent error'
-    })
-  })
-  await page.locator('[data-agent-action="send"]:visible').last().click()
-  console.log('Sent one isolated page edit through', label)
-  for (let i = 0; i < 240; i++) {
-    await page.waitForTimeout(1000)
-    const state = await page.evaluate(() => window.__businessCheck)
-    if (state.error) throw Error(state.error)
-    if (state.done) {
-      assert(state.started)
-      break
-    }
-    if (await page.locator('.tool-confirmation-card:visible').count())
-      throw Error('Codex needs approval')
-    if (i === 239) throw Error('Timed out waiting for local Codex')
-  }
+  await click('打开定制 Agent')
+  const panel = page.locator('.space-agent')
+  const input = panel.getByLabel('空间定制需求')
+  const replies = panel.locator('[role=log] > div:not(.user)')
+  const count = await replies.count()
+  await input.fill(request)
+  await panel.getByRole('button', { name: '发送', exact: true }).click()
+  await replies.nth(count).waitFor({ timeout: 260000 })
+  if (!(await panel.locator('code').count()))
+    throw Error(await panel.locator('[role=log] p').last().innerText())
+  if (process.env.SPACE_AGENT_SCREENSHOT)
+    await page.screenshot({ path: process.env.SPACE_AGENT_SCREENSHOT })
+  console.log('PASS dedicated panel', await panel.locator('code').allInnerTexts())
+  await panel.getByLabel('关闭定制对话').click()
 }

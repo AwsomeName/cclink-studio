@@ -126,7 +126,7 @@ try {
   }, home)
   await page.getByRole('button', { name: '新建或打开项目', exact: true }).click()
   await page.getByRole('button', { name: '新建项目…', exact: false }).click()
-  await page.getByLabel('项目类型', { exact: true }).selectOption('diary')
+  await page.locator('.wo-types').getByRole('button', { name: '日记' }).click()
   await page.getByLabel('新项目名称', { exact: true }).fill('独立日记')
   await page.getByRole('button', { name: '选择父目录', exact: true }).click()
   await page.getByRole('button', { name: '创建并打开', exact: true }).click()

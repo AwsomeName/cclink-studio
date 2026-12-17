@@ -1,6 +1,6 @@
 # CCLink Studio 工作空间系统
 
-> 当前事实源。最后更新：2026-11-04。
+> 当前事实源。项目入口更新于 2026-12-17。
 
 > 默认入口与资料归属的后续调整见[默认工作空间与业务数据归属设计](default-workspace-data-design.md)及[实施计划](default-workspace-data-development-plan.md)。第一批默认本地入口及原功能保存恢复已实现，见[真实 App 自动验收](../testing/default-workspace-first-batch.md)；事务目录化、备份移动与副本恢复仍未实现。Home 保持全局 Tab，global 保持未归档归属。
 
@@ -36,7 +36,7 @@ CCLink Studio 以本地工作空间组织工作，以 Tab 承载当前操作，�
 
 ## 命名约束
 
-产品文案、代码和持久化结构统一使用“工作空间 / workspace”，例如
+打开入口沿用项目条的「项目」文案。底层代码和持久化结构统一使用“工作空间 / workspace”，例如
 `workspacePath`、`workspaceId`、`WorkspaceStateService`、`workspace-state` 和
 `workspace.json`。
 
@@ -49,6 +49,15 @@ CCLink Studio 以本地工作空间组织工作，以 Tab 承载当前操作，�
 `workspacePath` 只表示本地工作空间路径。远程身份使用 Agent 返回的、不透明的
 `RemoteWorkspaceRef.workspaceId`，不得按路径或设备 ID 在客户端重算。跨本地/远程的统一入口
 使用 `WorkspaceRef`，不能把远程路径塞进 `workspacePath`。
+
+## 打开或新建项目
+
+顶栏「＋」、历史菜单、侧栏及命令面板调用同一个 `workspace.open`。居中面板展示「打开文件夹」「新建项目」和最近五项，搜索覆盖最近列表中的本地和远程记录。展示时间由实际打开动作记录，老记录没有时间时留空。打开已有目录沿用工作台恢复流程，新建后进入项目首页。
+
+- 新建时选通用、电子开发、日记或公司。窗口内记住上次成功创建的父目录，仍需主进程授权。首次创建或授权失效时用系统选择器选择。只读预览与最终独占建目录分开，同名不能覆盖，链接或文件不能当作已有目录直接打开。
+- 路径丢失时保留最近记录。通过「重新定位」选择目录，原登记身份与所选目录经复核一致、原路径仍缺失、切换成功后才替换旧记录。证据不足时只提供单独打开。
+- 「从 Git 下载」区分已保存账号的私有仓库与其他 Git 地址。「远程项目」分 CodexHost 与 CCLink。公司资料接回及未归档在「更多方式」。
+- [新建同步选择](project-sync-product-design.md)和[验收步骤](../design/project-open-2026-12-17/README.md)。隔离测试运行 `node scripts/workspace-open-smoke.mjs <构建目录>`。
 
 ## 产品结构
 

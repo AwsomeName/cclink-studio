@@ -48,7 +48,25 @@ const launch = async () => {
     page = s.page = await s.app.firstWindow()
     await page.waitForSelector('.main-window')
     console.log('PASS isolated packaged app')
-  } else page = await s.launch(env)
+  } else {
+    try {
+      page = await s.launch(env)
+    } catch (error) {
+      if (s.page)
+        console.error(
+          'startup',
+          s.page.url(),
+          (
+            await s.page
+              .locator('body')
+              .innerText({ timeout: 1500 })
+              .catch(() => '')
+          ).slice(0, 500),
+          (await s.page.pageErrors()).map((e) => e.stack?.slice(0, 450)),
+        )
+      throw error
+    }
+  }
   await s.app.evaluate(({ app }) => {
     globalThis.guestErrors = []
     app.on('web-contents-created', (_e, w) => {
@@ -66,11 +84,26 @@ const launch = async () => {
 }
 const button = (name) => page.getByRole('button', { name, exact: true }).first()
 const click = async (name) => button(name).click()
+const settings = async () => {
+  if (!(await page.locator('.space-settings').isVisible())) await click('个性化')
+}
+const applySample = async () => {
+  await page.locator('.space-confirm button.primary').click()
+  await page.locator('.space-confirm').waitFor({ state: 'hidden' })
+  await page.getByRole('tab', { name: '项目首页' }).first().click()
+}
+const restoreDefault = async () => {
+  await settings()
+  await page.getByRole('switch', { name: '使用我的 Git 代码', checked: true }).click()
+  await page.getByRole('switch', { name: '使用我的 Git 代码', checked: false }).waitFor()
+  await page.getByRole('tab', { name: '项目首页' }).first().click()
+}
 const guest = (code) =>
   s.app.evaluate(async ({ BrowserWindow }, code) => {
     const v = BrowserWindow.getAllWindows()
       .flatMap((w) => w.contentView.children)
-      .find((child) => child.webContents?.getURL().startsWith('studio-personal://'))
+      .filter((child) => child.webContents?.getURL().startsWith('studio-personal://'))
+      .sort((a, b) => b.webContents.id - a.webContents.id)[0]
     if (!v) return null
     return v.webContents.executeJavaScript(code)
   }, code)
@@ -94,7 +127,7 @@ async function add(name) {
   await waitGuest(name)
 }
 async function scriptedEdits(space, source, data) {
-  console.log('PASS AI edit prompt (not sent)')
+  console.log('PASS legacy standalone app')
   await add('陈同学')
   assert.equal(JSON.parse(await readFile(data, 'utf8')).data.students.length, 1)
   const code = await readFile(source, 'utf8')
@@ -110,9 +143,10 @@ async function scriptedEdits(space, source, data) {
     )
     .replace('</main>', '</section>}</main>')
   await writeFile(source, withNav)
+  await settings()
   await click('预览修改')
   await waitGuest('学生名册')
-  await click('确认应用')
+  await applySample()
   await waitGuest('陈同学')
   await guest("document.querySelector('nav button').click()")
   await waitGuest('小组共 1 人')
@@ -132,9 +166,10 @@ async function scriptedEdits(space, source, data) {
  }}/></label><span>{row.graduation||'毕业日期待填写'}</span>`,
     )
   await writeFile(source, revised)
+  await settings()
   await click('预览修改')
   await waitGuest('毕业名单')
-  await click('确认应用')
+  await applySample()
   await waitGuest('毕业日期待填写')
   await guest(`(()=>{
  const input=document.querySelector('[aria-label=毕业日期]')
@@ -159,25 +194,26 @@ async function scriptedEdits(space, source, data) {
     }
   })
   await enterName('未保存')
-  await page
-    .locator('.personal-app-panel button:disabled')
-    .filter({ hasText: '打开源码' })
-    .waitFor()
-  await click('切回默认')
-  await page.locator('.personal-app-panel button:enabled').filter({ hasText: '切回默认' }).waitFor()
+  await settings()
+  await page.getByRole('switch', { name: '使用我的 Git 代码', checked: true }).click()
+  await page.getByText(/切换已取消/).waitFor()
+  await page.getByRole('tab', { name: '项目首页' }).first().click()
+  await waitGuest('陈同学')
   assert.equal(await guest("document.querySelector('input').value"), '未保存')
   await add('吴同学')
   console.log('PASS cancelling default preserves draft')
   const broken = revised + '\nconst bad = <'
   await writeFile(source, broken)
+  await settings()
   await click('预览修改')
   await page.locator('.personal-app-panel [role=alert]').filter({ hasText: '编译失败' }).waitFor()
+  await page.getByRole('tab', { name: '项目首页' }).first().click()
   await waitGuest('陈同学')
   const status = () =>
     execFileSync('git', ['-C', space, 'status', '--porcelain', '-uall'], { encoding: 'utf8' })
   const before = status(),
     payload = await readFile(data, 'utf8')
-  await click('切回默认')
+  await restoreDefault()
   await page.locator('.personal-diary-home').first().waitFor()
   assert.equal(await readFile(source, 'utf8'), broken)
   assert.equal(await readFile(data, 'utf8'), payload)
@@ -186,10 +222,11 @@ async function scriptedEdits(space, source, data) {
   console.log('PASS syntax error, default, source/data/Git untouched')
   await writeFile(source, revised)
   await click('个性化')
-  await click('预览我的应用')
+  await settings()
+  await click('预览修改')
   await waitGuest('毕业名单')
   assert.equal(await guest("document.body.innerText.includes('陈同学')"), false)
-  await click('确认应用')
+  await applySample()
   await waitGuest('陈同学')
   await waitGuest('吴同学')
   await waitGuest('2028-07-01')
@@ -198,9 +235,11 @@ async function scriptedEdits(space, source, data) {
   await writeFile(source, revised.replace('学生名册', '学生档案'))
   await launch()
   await click('我的空间')
-  await page.getByText('应用源码已变化，请先预览并确认', { exact: true }).waitFor()
+  await settings()
+  await page.getByText(/定制源码需重新预览确认/).waitFor()
   assert.equal(await guest('true'), null)
-  await click('预览我的应用')
+  await settings()
+  await click('预览修改')
   await waitGuest('学生档案')
   assert.equal(await guest("document.body.innerText.includes('陈同学')"), false)
   await writeFile(source, revised)
@@ -210,9 +249,11 @@ async function scriptedEdits(space, source, data) {
   await rename(join(space, '.git'), join(root, 'disabled-git'))
   await launch()
   await click('我的空间')
+  await settings()
   await page.getByText('请先启用 Git', { exact: true }).waitFor()
   assert.equal(await guest('true'), null)
   await click('切回默认')
+  await page.getByRole('tab', { name: '项目首页' }).first().click()
   await page.locator('.personal-diary-home').first().waitFor()
   assert.equal(await readFile(data, 'utf8'), payload)
   console.log('PASS Git disabled prevents loading approved code and preserves data')
@@ -261,7 +302,10 @@ try {
     if (componentCodex) await waitGuest('阅读计数 0')
     else await page.getByRole('heading', { name: /阅读笔记/ }).waitFor()
     await click('个性化')
-    await click('切回默认')
+    const toggle = page.getByRole('switch', { name: '使用我的 Git 代码' })
+    await toggle.click()
+    await page.getByRole('switch', { name: '使用我的 Git 代码', checked: false }).waitFor()
+    await click('日记')
     await page.locator('.personal-diary-home').waitFor()
     await click('日记')
     await editor.getByText('局部组件原文验证').first().waitFor()
@@ -282,7 +326,10 @@ try {
     assert.equal(await editor.evaluate((node) => getComputedStyle(node).maxWidth), '516px')
     assert.equal(await guest('true'), null)
     await click('个性化')
-    await click('切回默认')
+    const toggle = page.getByRole('switch', { name: '使用我的 Git 代码' })
+    await toggle.click()
+    await page.getByRole('switch', { name: '使用我的 Git 代码', checked: false }).waitFor()
+    await click('日记')
     await page.locator('.personal-diary-home').waitFor()
     await click('日记')
     await editor.getByText('布局后原文保存').first().waitFor()
@@ -302,17 +349,28 @@ try {
     console.log('PASS real AI business page after launch')
   } else {
     const { checkParity } = await import('./space-parity-check.mjs')
-    const differences = await checkParity({
-      page,
-      space,
-      source,
-      data,
-      click,
-      guest,
-      waitGuest,
-    })
+    const legacy = process.argv.includes('--legacy')
+    if (legacy) {
+      await settings()
+      await click('启用本地 Git')
+      await page.getByRole('switch', { name: '使用我的 Git 代码' }).click()
+      await page.locator('.space-permission input').check()
+      await applySample()
+      await restoreDefault()
+    }
+    const differences = legacy
+      ? []
+      : await checkParity({
+          page,
+          space,
+          source,
+          data,
+          click,
+          guest,
+          waitGuest,
+        })
     const { checkBusiness } = await import('./space-business-check.mjs')
-    await checkBusiness({ app: s.app, page, space, source, click, guest, waitGuest })
+    if (!legacy) await checkBusiness({ app: s.app, page, space, source, click, guest, waitGuest })
     // Use a legacy fixture only in this disposable workspace, after verifying the actual default.
     for (const name of ['App.tsx', 'style.css', 'README.md']) {
       await writeFile(
@@ -321,7 +379,8 @@ try {
       )
     }
     await click('个性化')
-    await click('预览我的应用')
+    await settings()
+    await click('预览修改')
     await waitGuest('学生管理')
     assert.deepEqual(await guest('[typeof require,typeof window.cclinkStudio,typeof process]'), [
       'undefined',
@@ -333,14 +392,8 @@ try {
     await add('预览学生')
     assert(!existsSync(data))
     console.log('PASS Git gate, preview isolation')
-    await click('确认应用')
-    await page.getByText('我的应用', { exact: true }).waitFor()
-    await click('让 AI 修改')
-    await page.waitForFunction(() =>
-      Array.from(document.querySelectorAll('textarea,[contenteditable=true]')).some((el) =>
-        (el.value || el.innerText).includes('应用/README.md'),
-      ),
-    )
+    await applySample()
+    await waitGuest('学生管理')
     if (realCodex) {
       const { checkCodexEdits } = await import('./personal-app-codex-check.mjs')
       await checkCodexEdits({ page, source, data, click, waitGuest, guest, add })

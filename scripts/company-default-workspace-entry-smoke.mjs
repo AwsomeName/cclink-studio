@@ -76,6 +76,7 @@ async function company() {
 }
 async function unfiled() {
   await page.getByRole('button', { name: '新建或打开项目', exact: true }).click()
+  await page.getByRole('button', { name: '更多方式' }).click()
   await page.getByRole('button', { name: '进入未归档', exact: true }).click()
   await page.locator('.status-bar-workspace[title="未归档"]').waitFor()
 }

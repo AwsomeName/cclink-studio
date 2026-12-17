@@ -223,12 +223,36 @@ export function registerWorkspaceStateIpc(
     },
   )
   registerTrustedIpcContract(
+    workspaceStateIpcContracts.inspectWorkspaceEntry,
+    trustedRendererGuard,
+    (event, path) => {
+      if (!fileService) throw Error('文件服务未就绪')
+      assertWorkspaceAccess(event.sender.id, path)
+      return workspaceStateService.inspectWorkspaceEntry(path, (root) =>
+        assertWorkspaceAccess(event.sender.id, root),
+      )
+    },
+  )
+  registerTrustedIpcContract(
+    workspaceStateIpcContracts.previewWorkspaceDestination,
+    trustedRendererGuard,
+    (event, parent, name) => {
+      if (!fileService) throw Error('文件服务未就绪')
+      assertWorkspaceAccess(event.sender.id, parent)
+      return workspaceStateService.previewWorkspaceDestination(parent, name, (root) =>
+        assertWorkspaceAccess(event.sender.id, root),
+      )
+    },
+  )
+  registerTrustedIpcContract(
     workspaceStateIpcContracts.createWorkspace,
     trustedRendererGuard,
     async (event, input) => {
       if (!fileService?.canActivateWorkspace(event.sender.id, input.parentPath))
         throw Error('请先通过目录选择器选择父目录')
-      const result = await workspaceStateService.createWorkspace(input)
+      const result = await workspaceStateService.createWorkspace(input, (root) =>
+        assertWorkspaceAccess(event.sender.id, root),
+      )
       grant(event.sender, [result.workspacePath])
       return result
     },

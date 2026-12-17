@@ -21,60 +21,9 @@ export interface OpenWebAccountDraftTabResult {
 export interface OpenDefaultBrowserTabOptions {
   initialUrl?: string
   title?: string
-  /**
-   * 用户亲自发起的打开（书签、历史、新标签页输入、网页“在新标签打开”）才复用同站登录现场；
-   * Agent/主进程发起的无账号请求仍按架构约定新建普通草稿环境，不借用用户的登录现场。
-   */
+  /** 来自 BrowserManager 的可见新页请求，不能由工具参数指定。 */
+  newTabId?: string
   reuseSiteLogin?: boolean
-}
-
-function getOpenedTabId(): string {
-  const tabId = useTabStore.getState().activeTabId
-  if (!tabId) throw new Error('浏览器 Tab 创建失败')
-  return tabId
-}
-
-function openBrowserTab(
-  workspaceRef: WorkspaceRef,
-  options: OpenDefaultBrowserTabOptions,
-  binding?: { browserProfile: string; draftId: string },
-): OpenBrowserTabResult {
-  if (workspaceRefKey(currentTabWorkspace()) !== workspaceRefKey(workspaceRef)) {
-    if (binding && workspaceRef.kind === 'local') {
-      // No native view was ever created for this new draft.
-      void window.cclinkStudio.webResources
-        .cancelDraft({
-          workspaceRef,
-          draftId: binding.draftId,
-          tabId: 'unopened-' + binding.draftId,
-        })
-        .catch(() => undefined)
-    }
-    return { tabId: '', saveable: false, error: '来源项目已切换' }
-  }
-  useTabStore.getState().openTab({
-    type: 'browser',
-    title: options.title?.trim() || '浏览器',
-    icon: '🌐',
-    ...(binding
-      ? {
-          browserProfile: binding.browserProfile,
-          webResourceDraftRef: { draftId: binding.draftId },
-        }
-      : { browserProfile: null }),
-    workspaceRef,
-    initialUrl: options.initialUrl ?? EMPTY_BROWSER_TAB_URL,
-    forceNew: true,
-  })
-  return { tabId: getOpenedTabId(), saveable: Boolean(binding) }
-}
-
-/** 打开不带登录草稿的默认环境 Tab；供 Agent 使用，草稿 Profile 不能交给 Agent。 */
-export function openOrdinaryBrowserTab(
-  workspaceRef: WorkspaceRef,
-  options: OpenDefaultBrowserTabOptions = {},
-): OpenBrowserTabResult {
-  return openBrowserTab(workspaceRef, options)
 }
 
 export interface ReusableDraftBinding {
@@ -94,7 +43,7 @@ export function findReusableDraftBinding(
 ): ReusableDraftBinding | null {
   const siteKey = browserSiteKey(targetUrl)
   const workspaceKey = workspaceRefKey(workspaceRef)
-  if (!siteKey || workspaceRef.kind !== 'local' || !workspaceKey) return null
+  if (!siteKey) return null
   const browserTabs = useBrowserStore.getState().tabs
   const candidates = new Map<string, ReusableDraftBinding>()
   for (const tab of useTabStore.getState().tabs) {
@@ -109,71 +58,119 @@ export function findReusableDraftBinding(
   return candidates.size === 1 ? [...candidates.values()][0] : null
 }
 
-/**
- * 打开普通 Browser Tab。对本地工作空间，预先分配一个持久 Profile 草稿：用户可以先正常
- * 浏览和登录，再把当前 Tab 原地保存成账号；保存过程不会切换 Profile 或要求再次登录。
- */
-export async function openDefaultBrowserTab(
-  workspaceRef: WorkspaceRef,
-  options: OpenDefaultBrowserTabOptions = {},
-): Promise<OpenBrowserTabResult> {
-  if (workspaceRefKey(currentTabWorkspace()) !== workspaceRefKey(workspaceRef))
-    return { tabId: '', saveable: false, error: '来源项目已切换' }
-  if (workspaceRef.kind === 'local') {
-    // 同站已有登录现场时共用它，避免“新开一个 Tab 就掉登录”；共享方式与网页 popup 相同，
-    // 关闭时只有最后一个 Tab 才清理草稿。
-    const reusable = options.reuseSiteLogin
-      ? findReusableDraftBinding(workspaceRef, options.initialUrl)
-      : null
-    if (reusable) return openBrowserTab(workspaceRef, options, reusable)
-    try {
-      const result = await window.cclinkStudio.webResources.beginDraft({ workspaceRef })
-      if (result.success) {
-        return openBrowserTab(workspaceRef, options, {
-          browserProfile: result.data.browserProfileId,
-          draftId: result.data.draftId,
-        })
-      }
-      return {
-        ...openBrowserTab(workspaceRef, options),
-        error: result.error.message,
-      }
-    } catch (error) {
-      return {
-        ...openBrowserTab(workspaceRef, options),
-        error: error instanceof Error ? error.message : String(error),
-      }
-    }
-  }
+type DraftAllocation = { binding: ReusableDraftBinding } | { error: string }
 
-  return {
-    ...openBrowserTab(workspaceRef, options),
-    error: '请先打开一个本地项目',
+async function allocateDraft(workspaceRef: WorkspaceRef): Promise<DraftAllocation> {
+  try {
+    const result = await window.cclinkStudio.webResources.beginDraft({ workspaceRef })
+    if (!result.success) return { error: result.error.message || '账号服务暂不可用' }
+    return {
+      binding: { browserProfile: result.data.browserProfileId, draftId: result.data.draftId },
+    }
+  } catch (error) {
+    return { error: (error instanceof Error ? error.message : String(error)) || '账号服务暂不可用' }
   }
 }
 
-/** 从账号管理入口添加账号；与普通 Browser 使用同一种“先浏览登录、后原地保存”模型。 */
+function discardUnopened(workspaceRef: WorkspaceRef, draftId: string): void {
+  void window.cclinkStudio.webResources
+    .cancelDraft({
+      workspaceRef,
+      draftId,
+      tabId: 'unopened-' + draftId,
+    })
+    .catch(() => undefined)
+}
+
+function draftFields(allocation: DraftAllocation) {
+  if ('error' in allocation) return { browserProfile: null, browserSaveError: allocation.error }
+  return {
+    browserProfile: allocation.binding.browserProfile,
+    webResourceDraftRef: { draftId: allocation.binding.draftId },
+  }
+}
+
+/** 所有入口只在这里申请登录环境。账号管理要求成功，普通网页在服务故障时仍能浏览。 */
+async function openBrowserTab(
+  workspaceRef: WorkspaceRef,
+  options: OpenDefaultBrowserTabOptions,
+  requireSaveable: boolean,
+): Promise<OpenBrowserTabResult> {
+  const current = () => workspaceRefKey(currentTabWorkspace()) === workspaceRefKey(workspaceRef)
+  const stale = { tabId: '', saveable: false, error: '来源项目已切换' }
+  if (!current()) return stale
+  const reusable =
+    !requireSaveable && options.reuseSiteLogin
+      ? findReusableDraftBinding(workspaceRef, options.initialUrl)
+      : null
+  const allocation = reusable ? { binding: reusable } : await allocateDraft(workspaceRef)
+  if ('error' in allocation && requireSaveable)
+    return { tabId: '', saveable: false, error: allocation.error }
+  const tab = {
+    title: options.title?.trim() || '浏览器',
+    initialUrl: options.initialUrl ?? EMPTY_BROWSER_TAB_URL,
+    workspaceRef,
+    ...draftFields(allocation),
+  }
+  const store = useTabStore.getState()
+  if (
+    !current() ||
+    (options.newTabId &&
+      !store.adoptBrowserRuntimeTab({
+        ...tab,
+        id: options.newTabId,
+        activate: true,
+      }))
+  ) {
+    if (!reusable && 'binding' in allocation)
+      discardUnopened(workspaceRef, allocation.binding.draftId)
+    return stale
+  }
+  if (!options.newTabId) store.openTab({ ...tab, type: 'browser', icon: '🌐', forceNew: true })
+  const tabId = options.newTabId ?? useTabStore.getState().activeTabId
+  if (!tabId) throw new Error('浏览器 Tab 创建失败')
+  return 'error' in allocation
+    ? { tabId, saveable: false, error: allocation.error }
+    : { tabId, saveable: true }
+}
+
+export function openDefaultBrowserTab(
+  workspaceRef: WorkspaceRef,
+  options: OpenDefaultBrowserTabOptions = {},
+): Promise<OpenBrowserTabResult> {
+  return openBrowserTab(workspaceRef, options, false)
+}
+
 export async function openWebAccountDraftTab(
   workspaceRef: WorkspaceRef,
   options: OpenDefaultBrowserTabOptions = {},
 ): Promise<OpenWebAccountDraftTabResult> {
-  if (workspaceRef.kind !== 'local') {
-    return { tabId: '', success: false, error: '请先打开一个本地项目' }
-  }
+  const result = await openBrowserTab(workspaceRef, options, true)
+  return { ...result, success: result.saveable }
+}
 
-  try {
-    const result = await window.cclinkStudio.webResources.beginDraft({ workspaceRef })
-    if (!result.success) return { tabId: '', success: false, error: result.error.message }
-    const opened = openBrowserTab(workspaceRef, options, {
-      browserProfile: result.data.browserProfileId,
-      draftId: result.data.draftId,
+// 旧快照和本地 HTML 预览可能没有绑定。在首次创建 View 前补齐，绝不切换正在使用的 Session。
+const pendingBindings = new Map<string, Promise<void>>()
+
+export function ensureBrowserTabBinding(tabId: string, workspaceRef: WorkspaceRef): Promise<void> {
+  const pending = pendingBindings.get(tabId)
+  if (pending) return pending
+  const request = allocateDraft(workspaceRef)
+    .then((allocation) => {
+      const store = useTabStore.getState()
+      const tab = store.tabs.find((item) => item.id === tabId)
+      if (
+        !tab?.workspaceRef ||
+        tab.type !== 'browser' ||
+        getBrowserTabMode(tab) !== 'ordinary' ||
+        workspaceRefKey(tab.workspaceRef) !== workspaceRefKey(workspaceRef)
+      ) {
+        if ('binding' in allocation) discardUnopened(workspaceRef, allocation.binding.draftId)
+        return
+      }
+      store.bindBrowserEnvironment(tabId, draftFields(allocation))
     })
-    return { ...opened, success: !!opened.tabId }
-  } catch (error) {
-    return {
-      tabId: '',
-      success: false,
-      error: error instanceof Error ? error.message : String(error),
-    }
-  }
+    .finally(() => pendingBindings.delete(tabId))
+  pendingBindings.set(tabId, request)
+  return request
 }

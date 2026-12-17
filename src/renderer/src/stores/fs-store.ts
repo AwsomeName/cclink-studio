@@ -683,7 +683,7 @@ export const useFsStore = create<FsState>((set, get) => ({
     try {
       const result = await window.cclinkStudio.dialog.showOpenDialog({
         selectDirectory: true,
-        title: '选择工作空间文件夹',
+        title: '选择项目文件夹',
       })
       if (result.canceled || result.filePaths.length === 0) return false
       const path = await resolveWorkspaceCandidate(result.filePaths[0]!)

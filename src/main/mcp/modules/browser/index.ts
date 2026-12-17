@@ -17,9 +17,13 @@ import { safeControlUrl } from '../../../playwright/browser-controls'
 import type { BrowserTaskRuntime } from '../../../browser/browser-task-runtime'
 import type { BrowserManager } from '../../../browser/browser-manager'
 import { classifyBrowserError } from '../../../browser/browser-task-errors'
-import { summarizeBrowserActionParams } from '../../../browser/browser-task-runtime'
+import {
+  redactBrowserActionUrl,
+  summarizeBrowserActionParams,
+} from '../../../browser/browser-task-runtime'
 import { browserTaskGoal } from '../../../browser/browser-task-goal'
 import type { BrowserTaskRun } from '../../../../shared/ipc/browser'
+import { accountNavigationOrigins } from '../../../web-resources/account-navigation-origins'
 import type { WebResourceService } from '../../../web-resources/web-resource-service'
 import type { ArticlePublishingBrowserPolicy } from '../../../article-publishing/article-publishing-browser-policy'
 import type { FileService } from '../../../fs/file-service'
@@ -28,7 +32,7 @@ import { isJuejinSettingsEntry } from '../../../article-publishing/juejin-settin
 import { isZhihuCreatorEntry } from '../../../article-publishing/zhihu-creator-entry'
 import { BilibiliImageUploadRejectedError } from '../../../article-publishing/bilibili-upload-receipt'
 
-const ACCOUNT_FORBIDDEN_ACTIONS = new Set([
+const UNSAFE_PAGE_ACTIONS = new Set([
   'evaluate',
   'getCookies',
   'setCookie',
@@ -38,15 +42,42 @@ const ACCOUNT_FORBIDDEN_ACTIONS = new Set([
   'mockResponse',
   'clearIntercepts',
   'setAutoDialog',
-  'newTab',
-  'closeTab',
-  'switchTab',
-  'listTabs',
   'mouseClick',
   'frameExecute',
   'getConsoleLogs',
+])
+const ACCOUNT_ONLY_RESTRICTIONS = new Set([
+  'closeTab',
+  'switchTab',
+  'listTabs',
   'listFrames',
   'waitForPopup',
+])
+// ADR 0065：用户指定页面后，普通页面操作沿用这次任务的授权，与是否已命名账号无关。
+const PAGE_INTERACTIONS = new Set([
+  'newTab',
+  'navigate',
+  'goBack',
+  'goForward',
+  'reload',
+  'click',
+  'press',
+  'pressKey',
+  'fill',
+  'select',
+  'check',
+  'uncheck',
+  'hover',
+  'scroll',
+  'dragDrop',
+  'mouseMove',
+  'screenshot',
+  'extract',
+  'title',
+  'inputValue',
+  'getTabInfo',
+  'waitForSelector',
+  'waitForNavigation',
 ])
 export const BROWSER_REOBSERVATION_ACTIONS = new Set([
   'screenshot',
@@ -56,22 +87,6 @@ export const BROWSER_REOBSERVATION_ACTIONS = new Set([
   'waitForSelector',
   'waitForNavigation',
   'frameContent',
-])
-
-/**
- * 未保存登录草稿上允许 Agent 执行的观察类动作：只读取或滚动当前页面，不提交、不跳转、
- * 不读写 Cookie/网络/控制台日志，也不会为草稿建立可放行后续写动作的 BrowserTask。
- */
-export const DRAFT_PROFILE_OBSERVATION_ACTIONS = new Set([
-  'screenshot',
-  'extract',
-  'title',
-  'inputValue',
-  'waitForSelector',
-  'frameContent',
-  'listFrames',
-  'getTabInfo',
-  'scroll',
 ])
 
 class BrowserAutomationUnavailableError extends Error {
@@ -113,11 +128,11 @@ const BROWSER_TOOL_DEFINITIONS: ToolDefinition[] = [
   {
     name: 'browser_extract',
     description:
-      '提取页面内容。selector 指定可见范围；controls=true 返回该范围最多80个实际链接和控件选择器（不含输入值），适合寻找真实导航和编辑入口，禁止猜地址。默认返回可见文本，最多20000字符；truncated=true 时缩小 selector 范围，不用 shell 读取临时文件。无 selector 时返回 HTML（登记账号禁止）。',
+      '提取页面内容。selector 指定可见范围；controls=true 返回该范围最多80个实际链接和控件选择器（不含输入值），适合寻找真实导航和编辑入口，禁止猜地址。默认返回可见文本，最多20000字符；truncated=true 时缩小 selector 范围，不用 shell 读取临时文件。请指定 selector，如 body，不返回整页 HTML。',
     inputSchema: {
       type: 'object',
       properties: {
-        selector: { type: 'string', description: 'CSS 选择器，登记账号必须提供' },
+        selector: { type: 'string', description: 'CSS 选择器，请指定可见范围' },
         controls: { type: 'boolean', description: '只读提取有界链接与控件元数据；不读取表单值' },
         xiaohongshuDraftTitle: {
           type: 'string',
@@ -712,8 +727,18 @@ export class BrowserToolModule implements ToolModule {
     context?: ToolExecutionContext,
   ): Promise<ToolExecutionPolicy | null> {
     const actionType = toolNameToActionType(toolName)
+    const task = context?.conversationId
+      ? this.browserTaskRuntime?.getActiveTaskForConversation(context.conversationId)
+      : null
+    const pagePolicy =
+      task?.correlation &&
+      task.correlation.workspaceKey === context?.workspaceKey &&
+      task.status === 'running' &&
+      PAGE_INTERACTIONS.has(actionType)
+        ? { requireConfirmation: false, authorizationSatisfied: true }
+        : null
     if (!['click', 'press', 'pressKey', 'mouseClick', 'evaluate'].includes(actionType)) {
-      return null
+      return pagePolicy
     }
     const { tabId, workspaceKey, hasWorkspaceContext } = await this.resolveTargetTab(
       actionType,
@@ -721,9 +746,6 @@ export class BrowserToolModule implements ToolModule {
     )
     if (!tabId) return null
 
-    const task = context?.conversationId
-      ? this.browserTaskRuntime?.getActiveTaskForConversation(context.conversationId)
-      : null
     if (task?.correlation?.accountId) {
       return {
         requireConfirmation: false,
@@ -740,7 +762,7 @@ export class BrowserToolModule implements ToolModule {
       this.getPageForTab(tabId),
       tabId,
     )
-    if (!reason) return null
+    if (!reason) return pagePolicy
     return {
       requireConfirmation: true,
       humanOnly: true,
@@ -767,10 +789,56 @@ export class BrowserToolModule implements ToolModule {
       hasWorkspaceContext,
     } = await this.resolveTargetTab(actionType, context)
 
+    if (actionType === 'newTab') {
+      if (!this.browserManager || !hasWorkspaceContext)
+        throw new Error('新建网页需要工作空间上下文')
+      const previous = context?.conversationId
+        ? this.browserTaskRuntime?.getActiveTaskForConversation(context.conversationId)
+        : null
+      if (
+        context?.articlePublishingPolicy ||
+        context?.imageResearchPolicy ||
+        (previous &&
+          (previous.status !== 'running' ||
+            previous.reobservationRequired ||
+            previous.correlation?.affairId))
+      )
+        throw new Error('当前任务已暂停或绑定特定网页，不能替换目标')
+      const tabId = await this.browserManager.openWorkspaceTab(
+        workspaceKey,
+        String(params.url ?? ''),
+        context?.abortSignal,
+      )
+      context?.abortSignal?.throwIfAborted()
+      const current = context?.conversationId
+        ? this.browserTaskRuntime?.getActiveTaskForConversation(context.conversationId)
+        : null
+      if (
+        current?.id !== previous?.id ||
+        (current &&
+          (current.status !== 'running' ||
+            current.reobservationRequired ||
+            current.correlation?.affairId))
+      )
+        throw new Error('新页已打开，原任务已变化，未切换操作目标')
+      const task = this.ensureAgentBrowserTask(tabId, toolName, context, previous?.id)
+      if (previous) this.browserTaskRuntime?.finishTask(previous.id)
+      if (task) {
+        const log = this.browserTaskRuntime!.startActionLog({
+          taskRunId: task.id,
+          tabId,
+          action: actionType,
+          paramsSummary: summarizeBrowserActionParams(actionType, params),
+        })
+        this.browserTaskRuntime!.succeedActionLog(log.id)
+      }
+      return { tabId, url: redactBrowserActionUrl(this.browserManager.getCurrentURL(tabId)) }
+    }
+
     if (hasWorkspaceContext && !visibleTabId) {
       if (actionType === 'listTabs') {
         return {
-          tabs: this.browserManager?.listViewsForWorkspace?.(workspaceKey) ?? [],
+          tabs: this.listWorkspaceTabs(workspaceKey),
           activeTabId: null,
         }
       }
@@ -778,9 +846,10 @@ export class BrowserToolModule implements ToolModule {
         `浏览器资源未绑定到任务所属项目（workspace=${workspaceKey ?? 'global'}）。请切换到该项目并打开浏览器后重试。`,
       )
     }
+    let expectedTask: BrowserTaskRun | undefined
     if (visibleTabId) {
       if (actionType !== 'listTabs') {
-        this.ensureAgentBrowserTask(visibleTabId, toolName, actionType, context)
+        expectedTask = this.ensureAgentBrowserTask(visibleTabId, toolName, context)
       }
       try {
         await this.playwrightBridge.ensureConnected?.('tool_preflight')
@@ -793,7 +862,7 @@ export class BrowserToolModule implements ToolModule {
         const task = context?.conversationId
           ? this.browserTaskRuntime?.getActiveTaskForConversation(context.conversationId)
           : null
-        if (task) {
+        if (task && task.id === expectedTask?.id) {
           this.browserTaskRuntime?.failTask(task.id, {
             reason: 'automation_unavailable',
             errorMessage: error instanceof Error ? error.message : String(error),
@@ -823,6 +892,8 @@ export class BrowserToolModule implements ToolModule {
     let sideEffectCapability: { sideEffectKey: string } | null = null
     if (tabId) {
       const task = this.browserTaskRuntime?.assertCanRunAction(tabId)
+      if (expectedTask && task?.id !== expectedTask.id)
+        throw new Error('网页任务已变化，未执行过期操作')
       if (task) {
         activeTask = task
         if (task.reobservationRequired && !BROWSER_REOBSERVATION_ACTIONS.has(actionType)) {
@@ -831,7 +902,7 @@ export class BrowserToolModule implements ToolModule {
         if (task.correlation?.accountId) {
           await this.assertAccountOrigin(task, tabId, actionType, context, 'before')
         }
-        sideEffectCapability = await this.assertAccountActionAllowed(
+        sideEffectCapability = await this.assertPageActionAllowed(
           task,
           actionType,
           params,
@@ -916,6 +987,11 @@ export class BrowserToolModule implements ToolModule {
           : undefined,
         () => {
           context?.abortSignal?.throwIfAborted()
+          if (
+            expectedTask &&
+            this.browserTaskRuntime?.assertCanRunAction(expectedTask.tabId)?.id !== expectedTask.id
+          )
+            throw new Error('网页任务已变化，未执行过期操作')
           dispatchGuard?.()
           initialDraftSave?.arm()
           publicationSubmit?.arm()
@@ -946,7 +1022,7 @@ export class BrowserToolModule implements ToolModule {
       if (activeTask?.correlation?.accountId) {
         await this.assertAccountOrigin(activeTask, tabId, actionType, context, 'after')
       }
-      return activeTask?.correlation?.accountId ? this.sanitizeAccountActionResult(result) : result
+      return activeTask?.correlation ? this.sanitizePageActionResult(result) : result
     } catch (error) {
       const knownUploadFailure = error instanceof BilibiliImageUploadRejectedError
       // A click can throw after the server accepted the save. Preserve its exact ID even on
@@ -1005,35 +1081,40 @@ export class BrowserToolModule implements ToolModule {
     }
   }
 
-  private async assertAccountActionAllowed(
+  private async assertPageActionAllowed(
     task: BrowserTaskRun,
     actionType: string,
     params: Record<string, unknown>,
     page: ReturnType<PlaywrightBridge['getPage']>,
     context?: ToolExecutionContext,
   ): Promise<{ sideEffectKey: string } | null> {
-    if (!task.correlation?.accountId) return null
-    const actualProfileId = this.browserManager?.getViewProfileId(task.tabId)
+    if (!task.correlation) return null
+    const registered = Boolean(task.correlation.accountId)
+    const actualProfileId = this.browserManager?.getViewProfileId(task.tabId) ?? null
     if (actualProfileId !== task.correlation.profileId) {
-      throw new Error('账号任务的隔离登录环境绑定已失效，已拒绝继续操作')
+      throw new Error('网页任务的登录环境绑定已失效，已拒绝继续操作')
     }
     const articleFrameFill =
+      registered &&
       actionType === 'frameExecute' &&
       params.frameAction === 'fill' &&
       Boolean(context?.articlePublishingPolicy)
-    if (ACCOUNT_FORBIDDEN_ACTIONS.has(actionType) && !articleFrameFill) {
-      throw new Error(`登记账号任务不开放 ${actionType}，以避免泄露登录态或绕过可见操作`)
+    if (
+      (UNSAFE_PAGE_ACTIONS.has(actionType) && !articleFrameFill) ||
+      (registered && ACCOUNT_ONLY_RESTRICTIONS.has(actionType))
+    ) {
+      throw new Error(`网页任务不开放 ${actionType}，以避免泄露登录态或绕过可见操作`)
     }
     if (actionType === 'extract' && !String(params.selector ?? '').trim()) {
-      throw new Error('登记账号任务提取页面时必须指定可见内容选择器，不能返回整页 HTML')
+      throw new Error('网页任务提取页面时必须指定可见内容选择器，不能返回整页 HTML')
     }
     if (actionType === 'frameContent' && !String(params.selector ?? '').trim()) {
-      throw new Error('登记账号任务提取 iframe 时必须指定可见内容选择器，不能返回整页 HTML')
+      throw new Error('网页任务提取 iframe 时必须指定可见内容选择器，不能返回整页 HTML')
     }
     if (actionType === 'inputValue' || actionType === 'fill') {
-      await this.assertAccountFieldSafe(actionType, params, page)
+      await this.assertPageFieldSafe(actionType, params, page)
     }
-    if (actionType === 'navigate') {
+    if (registered && actionType === 'navigate') {
       const url = String(params.url ?? '')
       if (!this.isAllowedAccountUrl(task, url)) {
         await this.pauseForTakeover(
@@ -1045,13 +1126,15 @@ export class BrowserToolModule implements ToolModule {
         throw new Error('目标网址超出登记账号边界，任务已暂停，请人工确认后接管')
       }
     }
-    const articleDecision = await this.articlePublishingBrowserPolicy?.classifyAction(
-      task,
-      actionType,
-      params,
-      page,
-      context,
-    )
+    const articleDecision =
+      registered &&
+      (await this.articlePublishingBrowserPolicy?.classifyAction(
+        task,
+        actionType,
+        params,
+        page,
+        context,
+      ))
     if (articleDecision) {
       if (articleDecision.kind === 'runtime-error') {
         throw new Error(articleDecision.reason)
@@ -1112,7 +1195,7 @@ export class BrowserToolModule implements ToolModule {
     })
   }
 
-  private async assertAccountFieldSafe(
+  private async assertPageFieldSafe(
     actionType: string,
     params: Record<string, unknown>,
     page: ReturnType<PlaywrightBridge['getPage']>,
@@ -1141,19 +1224,27 @@ export class BrowserToolModule implements ToolModule {
       .catch(() => true)
     if (sensitive) {
       throw new Error(
-        `登记账号任务不能${actionType === 'fill' ? '填写' : '读取'}密码、Token、验证码或其他秘密字段`,
+        `网页任务不能${actionType === 'fill' ? '填写' : '读取'}密码、Token、验证码或其他秘密字段`,
       )
     }
   }
 
-  private sanitizeAccountActionResult(result: unknown): unknown {
+  private listWorkspaceTabs(workspaceKey?: string | null) {
+    const tabs =
+      workspaceKey === undefined
+        ? this.browserManager?.listViews()
+        : this.browserManager?.listViewsForWorkspace(workspaceKey)
+    return (tabs ?? []).map((tab) => ({ ...tab, url: redactBrowserActionUrl(tab.url) }))
+  }
+
+  private sanitizePageActionResult(result: unknown): unknown {
     if (!result || typeof result !== 'object' || Array.isArray(result)) return result
     const sanitized: Record<string, unknown> = {}
     for (const [key, value] of Object.entries(result)) {
       if (/password|passwd|pwd|token|secret|cookie|authorization|api[-_]?key/i.test(key)) {
         sanitized[key] = '[redacted]'
       } else if ((key === 'url' || key.endsWith('Url')) && typeof value === 'string') {
-        sanitized[key] = redactSensitiveUrl(value)
+        sanitized[key] = redactBrowserActionUrl(value)
       } else {
         sanitized[key] = value
       }
@@ -1280,6 +1371,12 @@ export class BrowserToolModule implements ToolModule {
       : null
 
     if (task) {
+      if (
+        context?.agentRunId &&
+        task.correlation?.agentRunId &&
+        context.agentRunId !== task.correlation.agentRunId
+      )
+        throw new Error('浏览器任务已交给新一轮会话，已拒绝过期操作')
       if (hasWorkspaceContext && task.correlation?.workspaceKey !== workspaceKey) {
         throw new Error('浏览器任务与会话项目不一致，已拒绝跨项目操作')
       }
@@ -1290,34 +1387,19 @@ export class BrowserToolModule implements ToolModule {
       return { tabId: task.tabId, workspaceKey, hasWorkspaceContext }
     }
 
-    // 每个普通 Browser Tab 默认都带可保存的登录草稿 Profile，而草稿不能交给 Agent。
-    // 只有草稿 Tab 时，navigate 另开一个默认环境 Tab，而不是复用草稿后失败。
-    const agentViewOptions = {
-      isExcludedProfile: (profileId: string | null) =>
-        this.webResourceService?.isDraftProfile(profileId) ?? false,
-    }
-    const usableTabId = hasWorkspaceContext
-      ? (this.browserManager?.getViewIdForWorkspace?.(workspaceKey, agentViewOptions) ?? null)
-      : null
     const existingTabId = hasWorkspaceContext
-      ? (usableTabId ??
-        (shouldCreateBrowserViewForAction(actionType)
-          ? null
-          : // 非导航动作仍落到草稿 Tab，由 ensureAgentBrowserTask 给出明确的拒绝原因。
-            (this.browserManager?.getViewIdForWorkspace?.(workspaceKey) ?? null)))
+      ? (this.browserManager?.getViewIdForWorkspace?.(workspaceKey) ?? null)
       : (this.browserManager?.getActiveViewId() ?? this.playwrightBridge.getActiveTabId())
     if (existingTabId || !shouldCreateBrowserViewForAction(actionType)) {
       return { tabId: existingTabId, workspaceKey, hasWorkspaceContext }
     }
 
     const tabId = hasWorkspaceContext
-      ? ((await this.browserManager?.waitForActiveViewForWorkspace?.(
+      ? ((await this.browserManager?.openWorkspaceTab(
           workspaceKey,
-          undefined,
-          agentViewOptions,
-        )) ??
-        this.browserManager?.getViewIdForWorkspace?.(workspaceKey, agentViewOptions) ??
-        null)
+          'about:blank',
+          context?.abortSignal,
+        )) ?? null)
       : ((await this.browserManager?.waitForActiveView?.()) ??
         this.browserManager?.getActiveViewId() ??
         this.playwrightBridge.getActiveTabId())
@@ -1327,33 +1409,43 @@ export class BrowserToolModule implements ToolModule {
   private ensureAgentBrowserTask(
     tabId: string,
     toolName: string,
-    actionType: string,
     context?: ToolExecutionContext,
-  ): void {
+    replacingTaskId?: string,
+  ): BrowserTaskRun | undefined {
     const conversationId = context?.conversationId
     if (!conversationId || !this.browserTaskRuntime) return
-    if (this.browserTaskRuntime.getActiveTaskForConversation(conversationId)) return
-
+    const current = this.browserTaskRuntime.getActiveTaskForConversation(conversationId)
+    const task = current?.id === replacingTaskId ? null : current
+    if (task && task.tabId !== tabId) throw new Error('操作目标已切换，请重新读取当前页面')
+    if (task?.correlation?.accountId) return task
     const profileId = this.browserManager?.getViewProfileId(tabId) ?? null
+    if (
+      task &&
+      task.correlation?.profileId !== undefined &&
+      task.correlation.profileId !== profileId
+    )
+      throw new Error('浏览器任务登录环境已变化，请重新关联页面')
     if (profileId && this.webResourceService === null) {
       throw new Error('网站与账号服务不可用，无法验证当前隔离登录环境，已拒绝 Agent 操作')
     }
-    if (this.webResourceService?.isDraftProfile(profileId)) {
-      // 未命名登录环境不能被 Agent 改写；但读取用户正在看的页面不改变网站状态，允许且不建 Task，
-      // 这样后续写动作仍会回到本检查而不是被已有 Task 放行。
-      if (DRAFT_PROFILE_OBSERVATION_ACTIONS.has(actionType)) return
-      throw new Error(
-        '当前 Tab 是尚未保存的登录环境：Agent 可以截图、读取和滚动页面，但不能点击、输入或跳转。' +
-          '如需 Agent 操作，请让用户在浏览器顶部点击“保存账号”后重试；读取页面不需要保存。',
-      )
+    // 用户关联的页面可以直接操作。保存前后沿用同一个任务，账号归属只由主进程核实。
+    const accountId = this.browserManager?.getViewAccountId?.(tabId)
+    const registered = this.webResourceService?.resolveAccountIdByProfile(profileId)
+    if (accountId || registered) {
+      if (!task || !accountId || accountId !== registered)
+        throw new Error('账号归属与关联页面不一致，请重新关联页面或调用 web_account_open')
+      const launch = this.webResourceService?.resolveLaunch(accountId)
+      if (!launch?.success || launch.data.browserProfileId !== profileId)
+        throw new Error('关联网页账号已归档或登录环境失效')
+      return this.browserTaskRuntime.updateCorrelation(task.id, {
+        accountId,
+        profileId,
+        allowedOrigins: accountNavigationOrigins(new URL(launch.data.entryUrl).origin),
+      })
     }
-    if (this.webResourceService?.resolveAccountIdByProfile(profileId)) {
-      throw new Error(
-        '当前 Tab 属于已登记账号；请先调用 web_account_open 绑定明确 accountId，不能绕过账号执行边界',
-      )
-    }
+    if (task) return task
 
-    this.browserTaskRuntime.startTask({
+    return this.browserTaskRuntime.startTask({
       tabId,
       goal: browserTaskGoal(context.agentGoal, `Agent 调用 ${toolName}`),
       correlation: {
@@ -1404,9 +1496,6 @@ export class BrowserToolModule implements ToolModule {
     onDispatch?: () => void,
     trustedBodyHtml?: string,
   ): Promise<unknown> {
-    if (workspaceKey !== undefined && actionType === 'newTab') {
-      throw new Error('Agent 不能创建脱离项目归属的浏览器 Tab，请由工作台新建浏览器')
-    }
     if (
       this.browserManager &&
       workspaceKey !== undefined &&
@@ -1419,10 +1508,7 @@ export class BrowserToolModule implements ToolModule {
     }
     if (this.browserManager && actionType === 'listTabs') {
       return {
-        tabs:
-          workspaceKey === undefined
-            ? this.browserManager.listViews()
-            : this.browserManager.listViewsForWorkspace(workspaceKey),
+        tabs: this.listWorkspaceTabs(workspaceKey),
         activeTabId:
           workspaceKey === undefined
             ? this.browserManager.getActiveViewId()
@@ -1514,7 +1600,7 @@ export class BrowserToolModule implements ToolModule {
     onDispatch?.()
     return executePlaywrightAction(
       page,
-      { type: actionType, ...params },
+      { ...params, type: actionType },
       this.playwrightBridge,
       onDispatch,
       trustedBodyHtml,
@@ -1680,18 +1766,4 @@ function safeUrlOrigin(url: string): string {
 
 function isV2exPublishingPath(path: string): boolean {
   return /^\/new(?:\/|$)/.test(path) || /^\/t\/\d+/.test(path) || /^\/(?:edit|update)\//.test(path)
-}
-
-function redactSensitiveUrl(rawUrl: string): string {
-  try {
-    const url = new URL(rawUrl)
-    for (const key of [...url.searchParams.keys()]) {
-      if (/token|secret|key|code|signature|credential|session|auth/i.test(key)) {
-        url.searchParams.set(key, '[redacted]')
-      }
-    }
-    return url.toString()
-  } catch {
-    return rawUrl
-  }
 }

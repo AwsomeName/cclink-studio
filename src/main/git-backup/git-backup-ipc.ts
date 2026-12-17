@@ -34,9 +34,14 @@ export function registerGitBackupIpc(
     service.backup(input),
   )
   registerTrustedIpcContract(
+    gitBackupIpcContracts.checkPrivateRepository,
+    trustedRendererGuard,
+    (_event, url) => service.assertPrivateRepository(url),
+  )
+  registerTrustedIpcContract(
     gitBackupIpcContracts.createPrivateRepository,
     trustedRendererGuard,
-    (_event, name) => service.createPrivateRepository(name),
+    (_event, name, exclusive) => service.createPrivateRepository(name, exclusive),
   )
   registerTrustedIpcContract(
     gitBackupIpcContracts.listPrivateRepositories,

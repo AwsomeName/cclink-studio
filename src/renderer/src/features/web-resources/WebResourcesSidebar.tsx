@@ -115,10 +115,6 @@ export function WebResourcesSidebar({
   }, [refreshLoginStatuses])
 
   const beginDraft = async (): Promise<void> => {
-    if (workspaceRef.kind !== 'local') {
-      setLoadError('请先打开一个本地项目，再添加网站与账号')
-      return
-    }
     setSaving(true)
     setLoadError(null)
     try {
@@ -133,10 +129,6 @@ export function WebResourcesSidebar({
 
   const openAccount = async ({ account }: AccountRow): Promise<void> => {
     setLoadError(null)
-    if (workspaceRef.kind !== 'local') {
-      setLoadError(`请先打开本地项目，再打开账号“${account.label}”`)
-      return
-    }
     try {
       await resolveAndOpenWebResourceTab(account.id, workspaceRef)
     } catch (error) {
@@ -281,11 +273,7 @@ export function WebResourcesSidebar({
     <div className="web-resources-sidebar">
       <p className="workspace-data-location">网站与账号 · 本机全局</p>
       <div className="web-resources-toolbar">
-        <button
-          type="button"
-          disabled={saving || workspaceRef.kind !== 'local'}
-          onClick={() => void beginDraft()}
-        >
+        <button type="button" disabled={saving} onClick={() => void beginDraft()}>
           <IconPlus size={14} />
           {saving ? '正在打开…' : '添加网站与账号'}
         </button>
@@ -307,10 +295,6 @@ export function WebResourcesSidebar({
           ) : null}
         </span>
       </div>
-
-      {workspaceRef.kind !== 'local' ? (
-        <div className="web-resources-empty">全局账号可查看；打开本地项目后可添加或打开账号。</div>
-      ) : null}
 
       {showGroupForm ? (
         <form className="web-resources-form" onSubmit={(event) => void saveGroup(event)}>

@@ -7,8 +7,9 @@ import { SPACE_DIARY } from './diary-acceptance-lib.mjs'
 export async function checkDiaryLayout({ page, space, click, guest, real }) {
   const apply = async () => {
     await page.locator('.space-permission input').check()
-    await click('确认应用')
+    await page.locator('.space-confirm button.primary').click()
     await page.locator('.space-permission').waitFor({ state: 'hidden' })
+    await click('今天')
     await page.locator('.personal-diary-home').waitFor()
   }
   const today = page.locator('.diary-today-editor .tiptap').first()
@@ -21,7 +22,7 @@ export async function checkDiaryLayout({ page, space, click, guest, real }) {
     await today.waitFor()
     await click('个性化')
     await click('启用本地 Git')
-    await click('开启个性化')
+    await page.getByRole('switch', { name: '使用我的 Git 代码' }).click()
   } else await click('预览修改')
   await apply()
   await today.waitFor()
@@ -74,7 +75,7 @@ export async function checkDiaryLayout({ page, space, click, guest, real }) {
     .filter({ hasText: '局部布局 · 日记。保留原编辑器和保存流程' })
     .waitFor()
   const sample = async (name, width) => {
-    await page.locator('.personal-app-actions').getByText(name, { exact: true }).click()
+    await page.getByLabel('预览页面').selectOption(name)
     for (let i = 0; i < 60; i++) {
       const result = await guest(
         "document.querySelector('.tiptap') && getComputedStyle(document.querySelector('.tiptap')).maxWidth",

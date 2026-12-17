@@ -35,7 +35,11 @@ import {
 } from '../features/remote-desktop/desktop-keep-alive'
 
 function isWorkspaceTab(tab: ReturnType<typeof useTabStore.getState>['tabs'][number]): boolean {
-  return tab.type !== 'settings' || tab.settingsSection === 'workspace'
+  return (
+    tab.type !== 'settings' ||
+    tab.settingsSection === 'workspace' ||
+    tab.settingsSection === 'personalization'
+  )
 }
 
 export function hydrateRuntimeSections(

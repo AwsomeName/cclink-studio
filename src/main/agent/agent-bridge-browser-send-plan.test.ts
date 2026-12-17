@@ -25,8 +25,8 @@ describe('AgentBridge browser send plan', () => {
   })
 
   it('keeps all-scope messages unbound instead of opening a browser from message text', () => {
-    const waitForActiveViewForWorkspace = vi.fn()
-    const bridge = createBridge({ kind: 'all' }, { waitForActiveViewForWorkspace })
+    const openWorkspaceTab = vi.fn()
+    const bridge = createBridge({ kind: 'all' }, { openWorkspaceTab })
 
     const plan = bridge.resolveSendPlan('conversation-a', {
       workspaceRef: { kind: 'local', path: '/workspace/a' },
@@ -37,7 +37,7 @@ describe('AgentBridge browser send plan', () => {
       browserTabId: null,
       workspaceKey: '/workspace/a',
     })
-    expect(waitForActiveViewForWorkspace).not.toHaveBeenCalled()
+    expect(openWorkspaceTab).not.toHaveBeenCalled()
   })
 
   it('operates the page sent last, even when its view does not exist yet', () => {
@@ -79,7 +79,7 @@ describe('AgentBridge browser send plan', () => {
     })
   })
 
-  it('defers a registered account Tab to web_account_open instead of creating a task without an origin lease', () => {
+  it('pins the mounted account Tab before the first tool resolves its account lease', () => {
     const startTask = vi.fn(() => ({ id: 'task-a' }))
     const bridge = createBridge(
       { kind: 'browser', instanceId: 'browser-a' },
@@ -95,7 +95,6 @@ describe('AgentBridge browser send plan', () => {
         tabId: string,
         workspaceKey: string,
         runId: string,
-        deferAccountLease?: boolean,
       ) => { id: string } | null
     }
 
@@ -107,8 +106,16 @@ describe('AgentBridge browser send plan', () => {
       'run-a',
     )
 
-    expect(task).toBeNull()
-    expect(startTask).not.toHaveBeenCalled()
+    expect(task?.id).toBe('task-a')
+    expect(startTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tabId: 'browser-a',
+        correlation: expect.objectContaining({
+          profileId: 'profile-a',
+          workspaceKey: '/workspace/a',
+        }),
+      }),
+    )
   })
 
   it('finishes a browser task lazily created by the first browser tool call', () => {

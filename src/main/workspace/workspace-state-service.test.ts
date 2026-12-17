@@ -70,6 +70,49 @@ afterEach(async () => {
 })
 
 describe('WorkspaceStateService', () => {
+  it('previews a bounded unique folder without touching existing data or following links', async () => {
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    const authorize = vi.fn()
+    await mkdir(join(workspaceA, 'demo'))
+    await writeFile(join(workspaceA, 'demo 2'), 'kept')
+    await symlink(workspaceB, join(workspaceA, 'link'))
+    expect(await service.previewWorkspaceDestination(workspaceA, 'demo', authorize)).toEqual({
+      status: 'directory',
+      path: join(workspaceA, 'demo'),
+      displayParent: expect.stringContaining('workspace-a'),
+      suggestion: 'demo 3',
+    })
+    expect(await service.previewWorkspaceDestination(workspaceA, 'link', authorize)).toMatchObject({
+      status: 'occupied',
+    })
+    expect(
+      await service.previewWorkspaceDestination(workspaceA, 'demo 3', authorize),
+    ).toMatchObject({ status: 'available' })
+    expect(authorize).toHaveBeenCalledWith(workspaceA)
+    await expect(
+      service.previewWorkspaceDestination(workspaceA, '../escape', authorize),
+    ).rejects.toThrow()
+    await expect(
+      service.previewWorkspaceDestination(workspaceA, 'demo', () => {
+        throw Error('denied')
+      }),
+    ).rejects.toThrow('denied')
+    await expect(
+      service.createWorkspace({
+        parentPath: workspaceA,
+        directoryName: 'demo',
+        settings: { version: 1, type: 'general', name: 'demo' },
+      }),
+    ).rejects.toMatchObject({ code: 'EEXIST' })
+    expect(await readdir(join(workspaceA, 'demo'))).toEqual([])
+    expect(await service.inspectWorkspaceEntry(join(workspaceA, 'demo 3'), authorize)).toBeNull()
+    expect(await service.inspectWorkspaceEntry(workspaceB, authorize)).toMatchObject({
+      projectId: null,
+      type: 'general',
+    })
+    expect(await readdir(workspaceB)).toEqual([])
+  })
   it('retires native IDs on disk for an inactive project and filters a delayed renderer write', async () => {
     const id = 'owner-desk-test'
     let trusted: string | null = 'old'

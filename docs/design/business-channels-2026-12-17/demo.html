@@ -1,0 +1,700 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"
+    />
+    <title>Studio · 客户与售后 / 渠道试用</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #edf1f4;
+        color: #1d2c3c;
+        font:
+          14px/1.65 -apple-system,
+          BlinkMacSystemFont,
+          'PingFang SC',
+          sans-serif;
+      }
+      header,
+      nav,
+      .row,
+      .between,
+      .bar,
+      .item {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .between,
+      header {
+        justify-content: space-between;
+      }
+      header {
+        background: #192731;
+        color: #fff;
+        padding: 13px 3vw;
+      }
+      header span {
+        color: #bbccd7;
+      }
+      header strong {
+        letter-spacing: 0.4px;
+      }
+      main {
+        max-width: 1350px;
+        margin: auto;
+        padding: 28px 3vw;
+      }
+      button,
+      select,
+      textarea {
+        font: inherit;
+        color: inherit;
+        padding: 7px 12px;
+        border: 1px solid #d6dfe4;
+        border-radius: 6px;
+        background: white;
+      }
+      button,
+      select {
+        cursor: pointer;
+      }
+      button:hover {
+        background: #edf5f6;
+        border-color: #89afb1;
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+      .primary {
+        background: #036b60;
+        color: white;
+        border-color: #036b60;
+      }
+      .primary:hover {
+        background: #00544c;
+      }
+      small,
+      .muted {
+        font-size: 13px;
+        color: #607084;
+      }
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: 25px;
+      }
+      h2 {
+        font-size: 18px;
+      }
+      h3 {
+        font-size: 14px;
+      }
+      nav {
+        margin: 18px 0 12px;
+      }
+      nav button {
+        background: transparent;
+        border: none;
+      }
+      nav button[aria-pressed='true'] {
+        color: #00695f;
+        background: white;
+        box-shadow: 0 1px 4px #28384615;
+        font-weight: 600;
+      }
+      nav small {
+        margin-left: auto;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: 242px minmax(0, 1fr) 285px;
+        background: white;
+        border: 1px solid #dce3e8;
+        border-radius: 10px;
+        box-shadow: 0 4px 24px #30435008;
+        overflow: hidden;
+      }
+      aside {
+        background: #f8fafb;
+        padding: 18px 12px;
+        border-right: 1px solid #e1e8eb;
+      }
+      aside h3 {
+        padding: 0 9px;
+        margin-bottom: 14px;
+      }
+      .item {
+        border: 1px solid transparent;
+        background: none;
+        padding: 12px 8px;
+        width: 100%;
+        text-align: left;
+        margin-bottom: 5px;
+        flex-wrap: nowrap;
+      }
+      .item[aria-pressed='true'] {
+        background: #e2f3f0;
+        border-color: #b9e0db;
+      }
+      .item small {
+        display: block;
+      }
+      .icon {
+        display: grid;
+        place-items: center;
+        border-radius: 10px;
+        background: var(--c);
+        color: #fff;
+        font-weight: 700;
+        width: 35px;
+        height: 35px;
+        flex-shrink: 0;
+      }
+      .content,
+      section {
+        padding: 22px;
+        min-width: 0;
+      }
+      section {
+        border-left: 1px solid #e1e8eb;
+      }
+      section p {
+        margin: 6px 0 20px;
+        color: #506174;
+      }
+      section select {
+        width: 100%;
+        margin: 8px 0 18px;
+      }
+      hr {
+        border: 0;
+        border-top: 1px solid #e0e7ec;
+        margin: 17px 0;
+      }
+      .tag {
+        padding: 3px 9px;
+        border-radius: 5px;
+        font-size: 12px;
+        color: #006d61;
+        background: #e3f5ee;
+      }
+      .warm {
+        background: #fff1d6;
+        color: #865413;
+      }
+      .msg {
+        padding: 13px 16px;
+        margin: 8px 0 15px;
+        background: #f0f4f7;
+        border-radius: 2px 12px 12px;
+        max-width: 92%;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      .mine {
+        margin-left: auto;
+        background: #dbf2ea;
+        border-radius: 12px 2px 12px 12px;
+      }
+      .box {
+        margin: 18px 0 12px;
+        border: 1px solid #cbd9de;
+        border-radius: 8px;
+        padding: 14px;
+      }
+      .box textarea {
+        padding: 0;
+        margin: 9px 0;
+        border: 0;
+        resize: vertical;
+        display: block;
+        min-height: 96px;
+        width: 100%;
+        line-height: 1.8;
+      }
+      .box textarea:focus {
+        outline: 2px solid #b6ded6;
+      }
+      .hint {
+        padding: 11px 14px;
+        background: #f5f8fa;
+        border-radius: 6px;
+        color: #45586c;
+        font-size: 13px;
+        margin: 12px 0;
+      }
+      .caps {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+        font-size: 13px;
+        margin-bottom: 16px;
+      }
+      .caps div {
+        background: #f4f7f9;
+        padding: 8px;
+        border-radius: 5px;
+      }
+      .caps small {
+        display: block;
+      }
+      footer {
+        padding: 14px 0;
+        color: #637484;
+        font-size: 12px;
+      }
+      .bar {
+        margin-top: 14px;
+      }
+      .bar button {
+        font-size: 13px;
+      }
+      #notice {
+        color: #00695f;
+      }
+      @media (max-width: 1050px) {
+        .grid {
+          grid-template-columns: 214px minmax(0, 1fr);
+        }
+        section {
+          grid-column: 1/-1;
+          border-left: 0;
+          border-top: 1px solid #e1e8eb;
+        }
+        .caps {
+          grid-template-columns: repeat(4, 1fr);
+        }
+      }
+      @media (max-width: 720px) {
+        main {
+          padding: 14px 3vw;
+        }
+        .grid {
+          display: block;
+        }
+        aside {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 3px;
+          padding: 7px;
+        }
+        aside h3 {
+          display: none;
+        }
+        .item {
+          font-size: 13px;
+          padding: 6px;
+          gap: 6px;
+        }
+        .item small {
+          font-size: 11px;
+        }
+        .icon {
+          height: 26px;
+          width: 26px;
+          border-radius: 6px;
+        }
+        .content,
+        section {
+          padding: 15px;
+        }
+        .caps {
+          grid-template-columns: 1fr 1fr;
+        }
+        nav small {
+          margin: 0;
+        }
+        nav {
+          gap: 4px;
+        }
+        nav button {
+          padding: 6px 8px;
+        }
+        .row {
+          gap: 6px;
+        }
+        select {
+          max-width: 100%;
+        }
+        header {
+          font-size: 12px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="row"><strong>CCLink Studio</strong><span> / 我的公司 / 客户与售后</span></div>
+      <span>离线原型 · 仅模拟数据 · 不会外发</span>
+    </header>
+    <main>
+      <div class="between">
+        <div>
+          <h1>渠道收件箱</h1>
+          <p class="muted">星屿光学 · AR 眼镜一代</p>
+        </div>
+        <button id="reset">重置演示</button>
+      </div>
+      <nav id="roles" aria-label="模拟账号类型"></nav>
+      <div class="grid">
+        <aside id="list"></aside>
+        <div class="content" id="work"></div>
+        <section id="info"></section>
+      </div>
+      <footer>
+        所有会话、订单、权限及回执都是示例。文案来自本页预设，复制仅写入本机剪贴板。刷新后清空。
+      </footer>
+    </main>
+    <script>
+      const $ = (id) => document.getElementById(id)
+      const data = [
+        {
+          title: '淘宝 · 千牛',
+          icon: '淘',
+          color: '#cd531c',
+          name: '小满',
+          shop: '淘宝旗舰店',
+          msg: '眼镜左边的镜腿有点松，怎么处理？',
+          draft:
+            '您好，先请暂停使用，麻烦发一段能看清松动位置的短视频。我们会根据实际情况和订单记录核对售后方案。',
+          source: '售后手册 §2 · 先确认故障，避免承诺换新',
+        },
+        {
+          title: '闲鱼',
+          icon: '鱼',
+          color: '#99760c',
+          name: '松子',
+          shop: '闲鱼店',
+          msg: '这副展示机有什么配件？能便宜 200 吗？',
+          draft: '您好，这副展示机附带眼镜盒和充电线。价格需要店主确认，我先帮您核实一下。',
+          source: '展示机清单 · 包含眼镜盒和充电线，议价由店主决定',
+        },
+        {
+          title: '微信客服',
+          icon: '微',
+          color: '#15835b',
+          name: '陈先生',
+          shop: '官网咨询',
+          msg: '眼镜盒里有充电线吗？',
+          draft: '您好，AR 眼镜一代的标准包装里有一根 USB-C 充电线。',
+          source: '产品说明 v3 · 标准包装清单 · 已审核',
+        },
+        {
+          title: '企业微信',
+          icon: '企',
+          color: '#386ca3',
+          name: '值班负责人',
+          shop: '内部协作',
+          msg: '请把需要人工判断的咨询发给我。',
+        },
+      ]
+      const roles = ['普通卖家', '企业 / ERP 商家', '服务商 ISV']
+      let role = 0,
+        idx = 0,
+        states
+      function reset() {
+        states = data.map((d) => ({
+          mode: 0,
+          stage: 'draft',
+          draft: d.draft,
+          order: false,
+          extra: '',
+          memo: '',
+        }))
+        render()
+      }
+      function render() {
+        const d = data[idx],
+          s = states[idx],
+          tb = idx === 0,
+          fish = idx === 1,
+          kf = idx === 2,
+          team = idx === 3
+        const direct = kf || (tb && s.mode === 2),
+          panel = tb && s.mode === 1,
+          order = (tb || (fish && role !== 0)) && s.order
+        $('roles').innerHTML =
+          roles
+            .map(
+              (v, i) =>
+                '<button data-role="' +
+                i +
+                '" aria-pressed="' +
+                (i === role) +
+                '">' +
+                v +
+                '</button>',
+            )
+            .join('') + '<small>切换身份会重置演示，权限按店铺独立核对</small>'
+        $('list').innerHTML =
+          '<h3>外部咨询</h3>' +
+          data
+            .map(
+              (a, i) =>
+                (i === 3 ? '<hr><h3>团队</h3>' : '') +
+                '<button class="item" data-idx="' +
+                i +
+                '" aria-pressed="' +
+                (idx === i) +
+                '"><span class="icon" style="--c:' +
+                a.color +
+                '">' +
+                a.icon +
+                '</span><span><b>' +
+                a.title +
+                '</b><small>' +
+                (i === 3
+                  ? '内部待办'
+                  : a.name +
+                    ' · ' +
+                    {
+                      draft: '待处理',
+                      pending: '待核对',
+                      verified: '客户已确认',
+                      human: '人工接管',
+                      stale: '草稿失效',
+                      refund: '退款待处理',
+                      placed: '等你发送',
+                    }[states[i].stage]) +
+                '</small></span></button>',
+            )
+            .join('')
+        if (team) {
+          const tasks = states
+            .slice(0, 3)
+            .map((v, i) =>
+              ['human', 'refund'].includes(v.stage)
+                ? '<div class="hint">' +
+                  data[i].shop +
+                  ' · ' +
+                  (v.stage === 'refund' ? '退款待本人处理' : '需要人工接手') +
+                  '<div class="bar"><button data-idx="' +
+                  i +
+                  '">查看原咨询</button></div></div>'
+                : '',
+            )
+            .join('')
+          $('work').innerHTML =
+            '<h2>值班负责人 <span class="tag">内部</span></h2><hr><p>仅显示店铺和待办类型。负责人回到 Studio 核对详情。</p>' +
+            (tasks ||
+              '<div class="hint">暂无待办。在外部咨询里选择「人工接管」，再回这里查看。</div>')
+          $('info').innerHTML =
+            '<h3>内部通知权限</h3><p>只向授权的值班人展示待办。不能替客户发消息，也不能在群里同意退款。</p><h3>可替换渠道</h3><p>钉钉或飞书可以承载同类提醒。</p>'
+          return
+        }
+        const advice = tb
+          ? [
+              '先查店铺已有的服务应用。没有批准的聊天权限时，只使用手动摘录。',
+              '商家自研面板曾被列为关闭。已有应用要分别核验接口授权和允许的数据用途。',
+              '先核验现有服务商的机器人权限与合作范围。面板资质和机器人授权分开检查。',
+            ][role]
+          : fish
+            ? [
+                '普通店铺只做手动摘录和拟稿。',
+                '闲管家可按授权提供订单数据，聊天仍由闲鱼处理。',
+                '逐店核验 ERP 授权。闲鱼同城的专项接口需另行准入。',
+              ][role]
+            : [
+                '此处模拟已获授权的独立客服号。个人微信不能充当该账号。',
+                '在独立客服号上试用，先确认谁在接待及如何恢复原分配。',
+                '按企业、客服号和客户隔离。须逐企业授权消息与分配会话。',
+              ][role]
+        $('info').innerHTML =
+          '<h3>模拟授权 · ' +
+          roles[role] +
+          '</h3>' +
+          (tb
+            ? '<select aria-label="千牛权限" id="mode">' +
+              ['无聊天权限', '已有千牛面板', '已有机器人收发授权']
+                .map(
+                  (t, i) =>
+                    '<option value="' +
+                    i +
+                    '" ' +
+                    (s.mode === i ? 'selected' : '') +
+                    '>' +
+                    t +
+                    '</option>',
+                )
+                .join('') +
+              '</select>'
+            : '<hr>') +
+          '<div class="caps">' +
+          [
+            ['消息来源', direct ? '授权事件' : panel ? '面板摘录' : '手动摘录'],
+            ['回复位置', direct ? '原会话' : tb ? '千牛' : '闲鱼'],
+            ['聊天记录', direct ? '接入后留存' : '仅摘录'],
+            ['订单', order ? '已关联' : '未获取'],
+          ]
+            .map(([k, v]) => '<div><small>' + k + '</small>' + v + '</div>')
+            .join('') +
+          '</div><p>' +
+          advice +
+          '</p>' +
+          (tb || (fish && role !== 0)
+            ? '<button id="order">' +
+              (order ? '移除订单授权' : '模拟独立授权并关联订单') +
+              '</button>'
+            : '') +
+          (order
+            ? '<p>订单尾号 ' +
+              (tb ? '8721 · 已签收' : '3602 · 待付款') +
+              '<br>店员手动关联 · 仅本店可见</p>'
+            : '') +
+          '<hr><h3>处理规则</h3><p>' +
+          (direct
+            ? '复核接待权、最新消息和回复窗口。请求受理后等待核对，避免重复回复。'
+            : panel
+              ? '经批准的插件可在千牛里追加草稿，发送前检查原输入框。'
+              : '请在原应用确认店铺与收件人，手动粘贴并发送。') +
+          '</p>'
+        const editable = s.stage === 'draft',
+          waiting = s.stage === 'pending',
+          done = s.stage === 'verified'
+        $('work').innerHTML =
+          '<div class="between"><h2>' +
+          d.name +
+          ' <small> / ' +
+          d.shop +
+          '</small></h2><span class="tag ' +
+          (direct ? '' : 'warm') +
+          '">' +
+          (direct ? '模拟双向接入' : panel ? '千牛面板辅助' : '手动摘录') +
+          '</span></div><hr><small>' +
+          d.title +
+          '　·　10:28</small><div class="msg">' +
+          d.msg +
+          '</div>' +
+          (s.extra ? '<div class="msg">' + s.extra + '</div>' : '') +
+          (editable
+            ? '<div class="box"><div class="between"><b>AI 建议回复</b><small>示例 · 可编辑</small></div><textarea aria-label="回复草稿" id="draft"></textarea><small>依据　' +
+              (s.extra ? '最新问题 · 转人工核对' : d.source) +
+              '</small></div><div class="row"><button class="primary" id="act">' +
+              (direct ? '确认并模拟回复' : panel ? '模拟在千牛追加草稿' : '复制草稿') +
+              '</button>' +
+              (kf && !s.extra ? '<button id="auto">试用已审核 FAQ 自动答复</button>' : '') +
+              '</div><div id="notice" role="status"></div>'
+            : (waiting || done || s.stage === 'placed'
+                ? '<div class="msg mine" id="submitted"></div>'
+                : '') +
+              (done ? '<div class="msg">收到，谢谢。</div>' : '') +
+              '<div class="hint">' +
+              {
+                stale: '对方补充了新消息，旧草稿已失效。',
+                human: '已暂停 AI，待办已进入企业微信演示列表。',
+                refund: '退款待本人回原平台处理。内部待办已更新，没有执行退款。',
+                pending:
+                  (s.memo || '人工确认') + ' · 平台已受理，客户是否收到仍待核对。禁止重复发送。',
+                verified: '已通过客户回复核对收到。',
+                placed: '草稿已在模拟千牛输入框中追加，仍需在千牛内手动核对并发送。',
+              }[s.stage] +
+              '</div>' +
+              (waiting
+                ? '<button id="verify">模拟客户确认收到</button>'
+                : s.stage === 'stale'
+                  ? '<button id="redo">按新消息重新拟稿</button>'
+                  : '')) +
+          '<div class="bar">' +
+          (editable && !s.extra
+            ? '<button id="newmsg">' + (direct ? '模拟买家追问' : '补录买家追问') + '</button>'
+            : '') +
+          (!['human', 'refund', 'pending'].includes(s.stage)
+            ? '<button id="take">人工接管</button>'
+            : '') +
+          (!waiting && s.stage !== 'refund' && !kf
+            ? '<button id="refund">模拟退款申请</button>'
+            : '') +
+          '</div>'
+        if ($('submitted')) $('submitted').textContent = s.draft
+        if ($('draft')) {
+          $('draft').value = s.draft
+          $('draft').oninput = (e) => {
+            s.draft = e.target.value
+            $('act').disabled = !s.draft.trim()
+            if ($('auto')) $('auto').disabled = s.draft !== d.draft
+          }
+          $('act').disabled = !s.draft.trim()
+          if ($('auto')) $('auto').disabled = s.draft !== d.draft
+        }
+        if ($('mode'))
+          $('mode').onchange = (e) => {
+            Object.assign(s, {
+              mode: +e.target.value,
+              stage: 'draft',
+              extra: '',
+              draft: d.draft,
+              memo: '',
+            })
+            render()
+          }
+        const on = (id, fn) => {
+          if ($(id))
+            $(id).onclick = () => {
+              fn()
+              render()
+            }
+        }
+        on('order', () => (s.order = !s.order))
+        on('take', () => (s.stage = 'human'))
+        on('refund', () => (s.stage = 'refund'))
+        on('newmsg', () => {
+          s.extra = '还有一个问题，能直接给我换一副吗？'
+          s.stage = 'stale'
+        })
+        on('redo', () => {
+          s.draft = '关于换货，需要先核对订单和具体情况。我帮您转给售后同事确认。'
+          s.stage = 'draft'
+        })
+        on('verify', () => (s.stage = 'verified'))
+        on('auto', () => {
+          s.memo = '已审核 FAQ 自动答复'
+          s.stage = 'pending'
+        })
+        if (direct || panel) on('act', () => (s.stage = direct ? 'pending' : 'placed'))
+        else if ($('act'))
+          $('act').onclick = async () => {
+            const n = $('notice'),
+              a = $('draft')
+            try {
+              await navigator.clipboard.writeText(a.value)
+              n.textContent = '已复制，请回' + (tb ? '千牛' : '闲鱼') + '核对并发送。'
+            } catch {
+              a.select()
+              n.textContent = '已选中，请按 ⌘C 或 Ctrl+C 复制。'
+            }
+          }
+      }
+      document.addEventListener('click', (e) => {
+        const b = e.target.closest('button')
+        if (!b) return
+        if (b.hasAttribute('data-idx')) {
+          idx = +b.dataset.idx
+          render()
+        }
+        if (b.hasAttribute('data-role') && role !== +b.dataset.role) {
+          role = +b.dataset.role
+          reset()
+        }
+      })
+      $('reset').onclick = () => {
+        role = idx = 0
+        reset()
+      }
+      reset()
+    </script>
+  </body>
+</html>

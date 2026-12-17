@@ -71,13 +71,7 @@ import {
   resolveProjectedSymlinkTarget,
 } from './claude-native-scheduling-policy.js'
 
-const VISIBLE_BROWSER_DISALLOWED_TOOLS = [
-  'mcp__cclink_studio__browser_new_tab',
-  'AskUserQuestion',
-  'WebSearch',
-  'webReader',
-] as const
-const DISALLOWED_TOOL_NAMES = new Set(['browser_new_tab'])
+const VISIBLE_BROWSER_DISALLOWED_TOOLS = ['AskUserQuestion', 'WebSearch', 'webReader'] as const
 const INTERNAL_MCP_TOOL_TIMEOUT_MS = 300_000
 const ARTICLE_PUBLISHING_MCP_TOOL_TIMEOUT_MS = 120_000
 type AgentQueryOperation = 'message' | 'compact'
@@ -359,9 +353,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     const currentUrl = page?.url() ?? 'about:blank'
 
     // 按作用域过滤工具表（all = 全部；其余只列该域）
-    const scopedTools = filterToolsByScope(this.toolHost.getToolsVisibleTo(context), scope).filter(
-      (tool) => !(forceVisibleBrowser && DISALLOWED_TOOL_NAMES.has(tool.name)),
-    )
+    const scopedTools = filterToolsByScope(this.toolHost.getToolsVisibleTo(context), scope)
 
     const toolLines = scopedTools.map((tool: ToolDefinition) => {
       const params = Object.entries(tool.inputSchema.properties ?? {})
@@ -480,7 +472,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
               '- WebFetch 可直接用于读取网页资料；它不能证明可见 Tab 已导航、已登录或已完成提交，页面操作和结果核验仍须使用 browser_* 工具',
               '- 不要使用 Claude Code 内置 WebSearch 或其他不可见搜索；需要搜索时就在可视浏览器里的搜索引擎页面完成',
               '- 不要调用 AskUserQuestion；需要用户选择、输入验证码或手动操作时，直接用普通 assistant 文本向用户说明并停止等待',
-              '- browser_new_tab 当前被禁用，因为它会创建不可见后台页；如确需多页，请提示用户手动新建可视浏览器 Tab',
+              '- 需要多页时用 browser_new_tab 创建 Studio 可见网页，后续操作将绑定新页',
             ]
           : [
               '- 用户显式要求操作页面，或 @ 挂载了浏览器 Tab 时，优先使用 browser_navigate / browser_fill / browser_click 等可视浏览器工具',

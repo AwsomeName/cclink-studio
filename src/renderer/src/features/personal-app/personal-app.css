@@ -6,20 +6,6 @@
   color: var(--text-primary);
   font-size: 13px;
 }
-.personal-app-panel > header,
-.personal-app-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-}
-.personal-app-panel > header {
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--border-color);
-}
-.personal-app-panel > header strong {
-  margin-right: auto;
-}
 .personal-app-panel button {
   font: inherit;
   background: var(--bg-secondary);
@@ -54,31 +40,6 @@
 .personal-app-panel > [role='alert'] {
   color: var(--error-color, #d47850);
 }
-.personal-app-intro {
-  width: min(500px, 85%);
-  margin: clamp(24px, 8vh, 100px) auto;
-}
-.personal-app-intro h2 {
-  font-size: 22px;
-  margin: 10px 0 14px;
-}
-.personal-app-intro small {
-  color: var(--text-secondary);
-}
-.personal-app-intro dl {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 15px 22px;
-  margin: 23px 0;
-  padding: 20px 0;
-  border-block: 1px solid var(--border-color);
-}
-.personal-app-intro dt {
-  color: var(--text-secondary);
-}
-.personal-app-intro dd {
-  margin: 0;
-}
 .personal-guest-slot {
   flex: 1;
   min-height: 80px;
@@ -95,24 +56,6 @@
   display: none;
 }
 
-.personal-app-intro {
-  overflow: auto;
-}
-.personal-layout-summary {
-  padding: 0 16px;
-  max-height: 24%;
-  overflow: auto;
-}
-.space-preview-nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.space-preview-nav span {
-  padding: 4px 9px;
-  background: var(--bg-secondary);
-  border-radius: 4px;
-}
 .space-page-note {
   color: var(--text-secondary);
   padding: 8px 12px;
@@ -128,4 +71,241 @@
   display: inline-block;
   width: min(152px, 100%);
   vertical-align: middle;
+}
+.space-settings {
+  width: 100%;
+  max-width: 1024px;
+  margin-inline: auto;
+  padding: 24px 32px;
+  container-type: inline-size;
+}
+.space-settings h1 {
+  font-size: 20px;
+  margin: 0 0 18px;
+}
+.space-row,
+.space-buttons,
+.space-agent header,
+.space-agent footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.space-row {
+  padding: 15px 0;
+  border-bottom: 1px solid var(--border-color);
+}
+.space-row strong {
+  font-size: 14px;
+  font-weight: 550;
+}
+.space-row p,
+.space-settings > .space-hint,
+.space-agent p {
+  margin: 4px 0 0;
+  line-height: 1.7;
+  color: var(--text-secondary);
+}
+.space-row b {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+.space-buttons {
+  gap: 7px;
+  color: var(--text-secondary);
+}
+.space-title {
+  padding-bottom: 10px;
+}
+.space-title span {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.space-toggle {
+  padding: 18px 20px;
+  background: var(--bg-secondary);
+  border-radius: 7px;
+  border: 1px solid var(--border-color);
+  margin-bottom: 12px;
+}
+.space-toggle.live {
+  background: color-mix(in srgb, #2584d4 12%, var(--bg-primary));
+  border-color: color-mix(in srgb, #2584d4 46%, var(--border-color));
+}
+.space-toggle.live b,
+.space-toggle.live .space-buttons {
+  color: var(--text-link, #579fdf);
+}
+.space-toggle button[role='switch'] {
+  background: #67676a;
+  border-radius: 25px;
+  border: none;
+  display: flex;
+  align-items: center;
+  width: 44px;
+  height: 24px;
+  padding: 3px;
+}
+.space-toggle button[role='switch']:before {
+  content: '';
+  border-radius: 50%;
+  width: 18px;
+  height: 18px;
+  background: white;
+  box-shadow: 0 1px 3px #0004;
+}
+.space-toggle button[role='switch'][aria-checked='true'] {
+  background: #1585dc;
+  justify-content: flex-end;
+}
+.space-settings > .space-hint {
+  background: transparent;
+  font-size: 12px;
+  padding: 10px 0;
+}
+.space-settings > .space-forget {
+  align-self: flex-start;
+}
+.space-settings .space-toolbar {
+  padding: 9px 12px;
+  margin-top: 15px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 6px 6px 0 0;
+}
+.space-toolbar select {
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  padding: 4px 8px;
+  border-radius: 4px;
+  color: inherit;
+}
+.space-toolbar [aria-pressed='true'] {
+  background: #30587b;
+  color: #fff;
+}
+.space-settings .personal-guest-slot {
+  min-height: 215px;
+  border: 1px solid var(--border-color);
+  margin-bottom: 10px;
+}
+.space-settings .space-permission {
+  padding: 6px 0;
+}
+.space-settings .space-confirm {
+  justify-content: flex-end;
+  padding: 8px 0 15px;
+}
+.space-settings > * {
+  flex-shrink: 0;
+}
+.space-agent {
+  background: var(--bg-agent);
+  border-left: 1px solid var(--border-color);
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+.space-agent header,
+.space-agent small {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-color);
+}
+.space-agent header strong {
+  margin-right: auto;
+}
+.space-agent small,
+.space-agent footer {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.space-agent [role='log'] {
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+  padding: 14px;
+  overflow-wrap: anywhere;
+}
+.space-agent p {
+  white-space: pre-wrap;
+  color: inherit;
+}
+.space-agent .user {
+  background: var(--bg-secondary);
+  padding: 6px 12px 9px;
+  border: 1px solid var(--border-color);
+  margin: 18px 0 14px auto;
+  width: fit-content;
+  max-width: 92%;
+  border-radius: 8px;
+}
+.space-agent code {
+  display: block;
+  margin: 10px 0;
+  color: var(--text-secondary);
+}
+.space-agent form {
+  margin: 12px;
+  padding: 10px;
+  background: var(--bg-secondary);
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+}
+.space-agent textarea {
+  resize: vertical;
+  min-height: 68px;
+  width: 100%;
+  border: 0;
+  outline: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+.space-agent form:focus-within {
+  border-color: #4389c6;
+}
+.space-settings-link,
+.space-agent button {
+  background: none;
+  color: var(--text-link, #579fdf);
+  cursor: pointer;
+  border: 0;
+  font: inherit;
+}
+.space-agent header button {
+  color: inherit;
+  font-size: 18px;
+}
+.space-agent footer button {
+  background: #166ab3;
+  color: white;
+  border-radius: 5px;
+  padding: 5px 12px;
+}
+.space-agent button:disabled {
+  opacity: 0.5;
+}
+@container (max-width:500px) {
+  .space-settings .space-toggle {
+    padding: 12px;
+  }
+  .space-row {
+    gap: 8px;
+  }
+}
+
+.space-title .git-ready:before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #65cc96;
+  margin-right: 7px;
 }

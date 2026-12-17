@@ -242,10 +242,10 @@ try {
   await s.pickDirectory(s.home)
   await chooser.click()
   await page.getByRole('button', { name: /新建项目…/ }).click()
-  await page.getByLabel('项目类型', { exact: true }).selectOption('company')
+  await page.locator('.wo-types').getByRole('button', { name: '公司' }).click()
   await page.getByLabel('新项目名称', { exact: true }).fill('公司示例')
   await page.getByRole('button', { name: '选择父目录', exact: true }).click()
-  await page.getByRole('button', { name: '创建并打开', exact: true }).click()
+  await page.getByRole('button', { name: '仅在本机创建', exact: true }).click()
   for (const name of ['业务项目', '推广', '客户与售后', '公司账目']) {
     await entry(name).click()
     await page.waitForFunction(

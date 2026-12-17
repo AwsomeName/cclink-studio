@@ -44,6 +44,7 @@ import { registerArticlePublishingIpc } from '../article-publishing/article-publ
 import { registerWechatIPC } from '../ipc/wechat-ipc'
 import { SettingsService } from '../settings/settings-service'
 import { activateInstalledManagedClaude, registerSettingsIpc } from '../settings/settings-ipc'
+import { bindSpaceSource } from '../agent-core/tools/space-source-protection'
 import { PersonalAppRuntime } from '../personal-app/personal-app-runtime'
 import { createPersonalizationService } from '../personalization/personalization-runtime'
 import { CredentialService } from '../credentials/credential-service'
@@ -261,6 +262,14 @@ export async function bootstrapStateServices(runtime: CclinkStudioRuntimeState):
     () => runtime.credentialService?.resolveCredential('git:github')?.token ?? null,
   )
   await runtime.workspaceStateService.loadState()
+  // Native process policies are fixed at launch. Cover the canonical folder even
+  // when an Agent starts before the first-use wizard creates the personal space.
+  const personalRoot = await runtime.workspaceStateService.personalRootPath()
+  bindSpaceSource(() =>
+    process.platform === 'darwin'
+      ? personalRoot
+      : runtime.workspaceStateService?.getFixedSpaces().personal?.workspacePath,
+  )
   runtime.workbenchTabModel = new WorkbenchTabModel(runtime.workspaceStateService)
   runtime.browserBookmarkModel = new BrowserBookmarkModel(runtime.workspaceStateService)
   const restoredWorkspacePath = runtime.settingsService.getAll().lastWorkspacePath.trim()

@@ -388,7 +388,12 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
             title="项目管理"
             aria-label="项目管理"
             disabled={workspaceBusy}
-            onClick={() => useAppPageStore.getState().openProjectHub()}
+            onClick={() => {
+              const ui = useUIStore.getState()
+              if (!ui.sidebarVisible) ui.toggleSidebar()
+              ui.showAgentChat()
+              useAppPageStore.getState().openProjectHub()
+            }}
           >
             <IconProjects size={14} />
             {inHub && <span>项目管理</span>}

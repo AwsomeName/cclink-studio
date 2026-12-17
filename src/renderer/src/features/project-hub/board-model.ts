@@ -66,7 +66,7 @@ function excerpt(text: string) {
       .find((t) => t.trim().length > 4) ?? plain(text)
   return first.length > 80 ? first.slice(0, 79) + '…' : first
 }
-function diaryTitle(body: string, day: string) {
+export function diaryTitle(body: string, day: string) {
   const name = plain(body.match(/^# (.+)/m)?.[1] ?? '')
     .replaceAll(day, '')
     .replace(/^[｜ ·—：]+|[｜ ·—：]+$/g, '')
@@ -126,7 +126,7 @@ export function projectCards(data: HubOverview) {
         commits,
         cover: profile?.cover ?? (self ? 'layers' : undefined),
         index: data.projects.indexOf(p),
-        archived: profile?.archived ?? /^历史来源/.test(p.scope),
+        archived: profile?.archived ?? p.archived ?? /^历史来源/.test(p.scope),
       }
     })
 }
@@ -151,6 +151,7 @@ export function projectContent(p: BoardCard, data: HubOverview) {
       contracts.has(f) ||
       f.startsWith('projects/' + p.id + '/') ||
       f.startsWith('knowledge/' + p.id + '/') ||
+      f.startsWith('reports/' + p.id + '/') ||
       (p.self &&
         /^(knowledge\/|reports\/|journals\/|README\.md|projects\/registry\.json)/.test(f)) ||
       (folder && f.startsWith(folder) && !logs.some((l) => l.path === f)),

@@ -311,6 +311,17 @@ export const workspaceStateIpcContracts = {
       saveWorkspaceSettingsSchema.extend({ workspacePath: absolutePathSchema }).parse(args[0]),
     ),
   ),
+  inspectWorkspaceEntry: bindIpcParser(workspaceStateIpc.inspectWorkspaceEntry, (args) =>
+    ipcArgs(absolutePathSchema.parse(args[0])),
+  ),
+  previewWorkspaceDestination: bindIpcParser(
+    workspaceStateIpc.previewWorkspaceDestination,
+    (args) =>
+      ipcArgs(
+        absolutePathSchema.parse(args[0]),
+        createWorkspaceSchema.shape.directoryName.parse(args[1]),
+      ),
+  ),
   createWorkspace: bindIpcParser(workspaceStateIpc.createWorkspace, (args) =>
     ipcArgs(createWorkspaceSchema.extend({ parentPath: absolutePathSchema }).parse(args[0])),
   ),
@@ -454,8 +465,11 @@ export const gitBackupIpcContracts = {
     ipcArgs(gitBackupWorkspacePathSchema.parse(args[0])),
   ),
   backup: bindIpcParser(gitBackupIpc.backup, (args) => ipcArgs(gitBackupRunSchema.parse(args[0]))),
+  checkPrivateRepository: bindIpcParser(gitBackupIpc.checkPrivateRepository, (args) =>
+    ipcArgs(z.string().max(512).parse(args[0])),
+  ),
   createPrivateRepository: bindIpcParser(gitBackupIpc.createPrivateRepository, (args) =>
-    ipcArgs(gitHubRepositoryNameSchema.parse(args[0])),
+    ipcArgs(gitHubRepositoryNameSchema.parse(args[0]), z.boolean().optional().parse(args[1])),
   ),
   listPrivateRepositories: bindLegacyNoArgs(gitBackupIpc.listPrivateRepositories),
 } as const

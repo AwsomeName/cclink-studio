@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { webResourcesIpcContracts } from '../../shared/web-resources/web-resource-contract'
 import type {
   ClaimLegacyWebConnectionsSummary,
@@ -73,7 +74,7 @@ export function registerWebResourceIpc(
     async (_event, input) => {
       const service = getService()
       const browserManager = getBrowserManager()
-      const projectId = await resolveProjectId(input, getWorkspaceStateService())
+      const projectId = await resolveBrowserScope(input, getWorkspaceStateService())
       if (!service) return unavailable()
       if (!projectId.success) return projectId
       const adoptableProfileId = input.tabId
@@ -111,7 +112,7 @@ export function registerWebResourceIpc(
     async (_event, input) => {
       const service = getService()
       const browserManager = getBrowserManager()
-      const projectId = await resolveProjectId(input, getWorkspaceStateService())
+      const projectId = await resolveBrowserScope(input, getWorkspaceStateService())
       if (!service || !browserManager) return unavailable()
       if (!projectId.success) return projectId
       const runtime = await browserManager.getRuntimeDiagnostics(input.tabId)
@@ -129,7 +130,7 @@ export function registerWebResourceIpc(
     async (_event, input) => {
       const service = getService()
       const browserManager = getBrowserManager()
-      const projectId = await resolveProjectId(input, getWorkspaceStateService())
+      const projectId = await resolveBrowserScope(input, getWorkspaceStateService())
       if (!service || !browserManager) return unavailable()
       if (!projectId.success) return projectId
       const runtime = await browserManager.getRuntimeDiagnostics(input.tabId)
@@ -144,7 +145,7 @@ export function registerWebResourceIpc(
     trustedRendererGuard,
     async (_event, input) => {
       const service = getService()
-      const projectId = await resolveProjectId(input, getWorkspaceStateService())
+      const projectId = await resolveBrowserScope(input, getWorkspaceStateService())
       if (!service) return unavailable()
       if (!projectId.success) return projectId
       return service.resolveLaunch(input.accountId)
@@ -301,6 +302,16 @@ export function registerWebResourceIpc(
     trustedRendererGuard,
     async (_event, input) => getService()?.mergeAccounts(input) ?? unavailable(),
   )
+}
+
+// 浏览器始终运行在本机。非本地工作空间只参与草稿隔离，不读取远端文件，也不向远端发送会话。
+async function resolveBrowserScope(
+  input: WebResourceProjectScopeInput,
+  workspaceStateService: WorkspaceStateService | null,
+): Promise<WebResourceOperationResult<string>> {
+  if (input.workspaceRef.kind === 'local') return resolveProjectId(input, workspaceStateService)
+  const key = workspaceRefKey(input.workspaceRef) ?? 'global'
+  return { success: true, data: 'browser:' + createHash('sha256').update(key).digest('hex') }
 }
 
 async function resolveProjectId(

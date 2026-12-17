@@ -334,7 +334,7 @@ async function closeMediaProjectView(tab: Tab): Promise<boolean> {
 
 async function closeWebResourceDraft(tab: Tab, options: CloseOptions): Promise<boolean> {
   const draftId = tab.webResourceDraftRef?.draftId
-  if (!draftId || tab.workspaceRef?.kind !== 'local') return false
+  if (!draftId || !tab.workspaceRef) return false
   const sharedDraftTabs = useTabStore
     .getState()
     .tabs.filter((item) => item.id !== tab.id && item.webResourceDraftRef?.draftId === draftId)

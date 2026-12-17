@@ -1,6 +1,14 @@
+import { BrowserTaskRuntime } from '../../../browser/browser-task-runtime'
 import { describe, it, expect, vi } from 'vitest'
 import { toolNameToActionType, BrowserToolModule } from './index'
 import { PLAYWRIGHT_ACTION_TYPES } from '../../../playwright/playwright-actions'
+
+function createBrowserRuntime() {
+  return new BrowserTaskRuntime({
+    isDestroyed: () => false,
+    webContents: { send: vi.fn() },
+  } as never)
+}
 
 // ─── toolNameToActionType ────────────────────────────
 
@@ -858,6 +866,7 @@ describe('BrowserToolModule 可视浏览器同步', () => {
         assertCanRunAction: () => task,
       } as any,
       {
+        getViewProfileId: () => null,
         getViewWorkspaceKey: () => '/workspace/a',
         isWorkspaceActive: () => true,
         setActive: vi.fn(),
@@ -999,7 +1008,7 @@ describe('BrowserToolModule 可视浏览器同步', () => {
   it('list tabs does not create a browser when the workspace has none', async () => {
     const browserManager = {
       getViewIdForWorkspace: vi.fn().mockReturnValue(null),
-      waitForActiveViewForWorkspace: vi.fn(),
+      openWorkspaceTab: vi.fn(),
       listViewsForWorkspace: vi.fn().mockReturnValue([]),
     }
     const module = new BrowserToolModule(mockBridge, null, browserManager as any)
@@ -1011,7 +1020,7 @@ describe('BrowserToolModule 可视浏览器同步', () => {
         { conversationId: 'conversation-a', workspaceKey: '/workspace/a' },
       ),
     ).resolves.toEqual({ tabs: [], activeTabId: null })
-    expect(browserManager.waitForActiveViewForWorkspace).not.toHaveBeenCalled()
+    expect(browserManager.openWorkspaceTab).not.toHaveBeenCalled()
   })
 
   it('lets an Agent without an account use the ordinary browser session', async () => {
@@ -1026,14 +1035,11 @@ describe('BrowserToolModule 可视浏览器同步', () => {
         .mockRejectedValueOnce(new Error('not claimed yet'))
         .mockResolvedValue(undefined),
     }
-    const browserTaskRuntime = {
-      getActiveTaskForConversation: vi.fn().mockReturnValue(null),
-      startTask: vi.fn().mockReturnValue({ id: 'task-a' }),
-      assertCanRunAction: vi.fn().mockReturnValue(null),
-    }
+    const browserTaskRuntime = createBrowserRuntime()
+    vi.spyOn(browserTaskRuntime, 'startTask')
     const browserManager = {
       getViewIdForWorkspace: vi.fn().mockReturnValue(null),
-      waitForActiveViewForWorkspace: vi.fn().mockResolvedValue('browser-a'),
+      openWorkspaceTab: vi.fn().mockResolvedValue('browser-a'),
       isWorkspaceActive: vi.fn().mockReturnValue(true),
       setActive: vi.fn(),
       navigate: vi.fn().mockResolvedValue(undefined),
@@ -1067,10 +1073,10 @@ describe('BrowserToolModule 可视浏览器同步', () => {
       url: 'https://example.com/',
       title: 'Example',
     })
-    expect(browserManager.waitForActiveViewForWorkspace).toHaveBeenCalledWith(
+    expect(browserManager.openWorkspaceTab).toHaveBeenCalledWith(
       '/workspace/a',
+      'about:blank',
       undefined,
-      expect.objectContaining({ isExcludedProfile: expect.any(Function) }),
     )
     expect(browserTaskRuntime.startTask).toHaveBeenCalledWith({
       tabId: 'browser-a',
@@ -1098,7 +1104,7 @@ describe('BrowserToolModule 可视浏览器同步', () => {
       mockBridge,
       browserTaskRuntime as any,
       browserManager as any,
-      { isDraftProfile: () => false, resolveAccountIdByProfile: () => 'account-a' } as any,
+      { resolveAccountIdByProfile: () => 'account-a' } as any,
     )
 
     await expect(
@@ -1107,11 +1113,11 @@ describe('BrowserToolModule 可视浏览器同步', () => {
         { url: 'https://example.com/' },
         { conversationId: 'conversation-a', workspaceKey: '/workspace/a' },
       ),
-    ).rejects.toThrow('请先调用 web_account_open')
+    ).rejects.toThrow('账号归属与关联页面不一致')
     expect(browserTaskRuntime.startTask).not.toHaveBeenCalled()
   })
 
-  it('opens a fresh ordinary Tab for navigate instead of reusing an unsaved login draft', async () => {
+  it('navigates directly in an unsaved login page without opening a second session', async () => {
     const page = { url: () => 'https://www.jlc.com/', isClosed: () => false }
     const bridge = {
       getPage: () => page,
@@ -1119,27 +1125,17 @@ describe('BrowserToolModule 可视浏览器同步', () => {
       getActiveTabId: () => null,
       switchToPage: vi.fn().mockResolvedValue(undefined),
     }
-    const browserTaskRuntime = {
-      getActiveTaskForConversation: vi.fn().mockReturnValue(null),
-      startTask: vi.fn().mockReturnValue({ id: 'task-a' }),
-      assertCanRunAction: vi.fn().mockReturnValue(null),
-    }
-    const profiles: Record<string, string | null> = {
-      'draft-tab': 'web-draft-a',
-      'fresh-tab': null,
-    }
+    const browserTaskRuntime = createBrowserRuntime()
+    vi.spyOn(browserTaskRuntime, 'startTask')
     const browserManager = {
-      getViewIdForWorkspace: vi.fn(
-        (_key: string, options?: { isExcludedProfile?: (id: string | null) => boolean }) =>
-          options?.isExcludedProfile?.(profiles['draft-tab']) ? null : 'draft-tab',
-      ),
-      waitForActiveViewForWorkspace: vi.fn().mockResolvedValue('fresh-tab'),
+      getViewIdForWorkspace: vi.fn(() => 'draft-tab'),
+      openWorkspaceTab: vi.fn().mockResolvedValue('fresh-tab'),
       isWorkspaceActive: vi.fn().mockReturnValue(true),
       setActive: vi.fn(),
       navigate: vi.fn().mockResolvedValue(undefined),
       getCurrentURL: vi.fn().mockReturnValue('https://www.jlc.com/'),
       getTitle: vi.fn().mockReturnValue('嘉立创'),
-      getViewProfileId: vi.fn((tabId: string) => profiles[tabId] ?? null),
+      getViewProfileId: vi.fn(() => 'web-draft-a'),
       ensurePlaywrightPage: vi.fn().mockResolvedValue(undefined),
     }
     const module = new BrowserToolModule(
@@ -1147,7 +1143,6 @@ describe('BrowserToolModule 可视浏览器同步', () => {
       browserTaskRuntime as any,
       browserManager as any,
       {
-        isDraftProfile: (id: string | null) => id === 'web-draft-a',
         resolveAccountIdByProfile: () => null,
       } as any,
     )
@@ -1158,14 +1153,217 @@ describe('BrowserToolModule 可视浏览器同步', () => {
         { url: 'https://www.jlc.com/' },
         { conversationId: 'conversation-a', workspaceKey: '/workspace/a' },
       ),
-    ).resolves.toMatchObject({ tabId: 'fresh-tab' })
-    expect(browserManager.navigate).toHaveBeenCalledWith('fresh-tab', 'https://www.jlc.com/')
+    ).resolves.toMatchObject({ tabId: 'draft-tab' })
+    expect(browserManager.navigate).toHaveBeenCalledWith('draft-tab', 'https://www.jlc.com/')
     expect(browserTaskRuntime.startTask).toHaveBeenCalledWith(
-      expect.objectContaining({ tabId: 'fresh-tab' }),
+      expect.objectContaining({ tabId: 'draft-tab' }),
     )
   })
 
-  it('keeps unsaved login drafts and unverifiable isolated profiles fail-closed', async () => {
+  it('keeps one real BrowserTask across new tab, fill, click, saving the account and continuing', async () => {
+    const runtime = createBrowserRuntime()
+    const context = { conversationId: 'chat', agentRunId: 'run', workspaceKey: '/workspace' }
+    const url = 'https://example.test/editor'
+    let saved = false
+    const page = {
+      url: () => url,
+      fill: vi.fn(),
+      click: vi.fn(),
+      title: async () => 'Editor',
+      evaluate: async () => false,
+      locator: () => ({
+        count: async () => 1,
+        evaluate: async () => ({ sensitive: false, label: '展开' }),
+      }),
+    }
+    const bridge = { getPageById: () => page, switchToPage: vi.fn() }
+    const manager = {
+      getViewIdForWorkspace: () => null,
+      getViewWorkspaceKey: () => context.workspaceKey,
+      getViewAccountId: () => (saved ? 'account' : null),
+      getViewProfileId: () => 'profile',
+      openWorkspaceTab: vi.fn().mockResolvedValue('workbench-tab'),
+      getCurrentURL: () => url,
+    }
+    const service = {
+      resolveAccountIdByProfile: () => (saved ? 'account' : null),
+      resolveLaunch: () => ({
+        success: true,
+        data: { entryUrl: url, browserProfileId: 'profile' },
+      }),
+    }
+    const module = new BrowserToolModule(
+      bridge as never,
+      runtime,
+      manager as never,
+      service as never,
+    )
+    await expect(module.execute('browser_new_tab', { url }, context)).resolves.toEqual({
+      tabId: 'workbench-tab',
+      url,
+    })
+    expect(manager.openWorkspaceTab).toHaveBeenCalledWith('/workspace', url, undefined)
+    const task = runtime.getActiveTaskForConversation('chat')!
+    expect(task.correlation?.profileId).toBe('profile')
+    await expect(
+      module.getExecutionPolicy('browser_click', { selector: '#expand' }, context),
+    ).resolves.toMatchObject({ authorizationSatisfied: true })
+    await expect(
+      module.getExecutionPolicy('browser_fill', { selector: '#text' }, context),
+    ).resolves.toMatchObject({ authorizationSatisfied: true })
+    await module.execute('browser_fill', { selector: '#text', value: 'first' }, context)
+    await module.execute('browser_click', { selector: '#expand' }, context)
+    saved = true
+    await module.execute('browser_fill', { selector: '#text', value: 'second' }, context)
+    await module.execute('browser_click', { selector: '#expand' }, context)
+    expect(runtime.getActiveTaskForConversation('chat')).toMatchObject({
+      id: task.id,
+      tabId: 'workbench-tab',
+      correlation: {
+        accountId: 'account',
+        profileId: 'profile',
+        allowedOrigins: ['https://example.test'],
+      },
+    })
+    expect(page.click).toHaveBeenCalledTimes(2)
+    expect(page.fill).toHaveBeenCalledTimes(2)
+    expect(runtime.listActionLogs(task.id).map((log) => log.status)).toEqual(
+      Array(5).fill('succeeded'),
+    )
+  })
+
+  it('keeps the current task until the requested new page is bound and redacts login redirects', async () => {
+    const runtime = createBrowserRuntime()
+    const context = { conversationId: 'chat', agentRunId: 'run', workspaceKey: '/workspace' }
+    const task = runtime.startTask({
+      tabId: 'first',
+      goal: 'read',
+      correlation: { ...context, agentSessionRef: null, profileId: 'draft-a' },
+    })
+    const url = 'https://example.test/callback?code=fixture-code&item=12#access_token=fixture-token'
+    let registered = true
+    const manager = {
+      getViewWorkspaceKey: () => context.workspaceKey,
+      getViewProfileId: () => 'draft-b',
+      getViewAccountId: () => (registered ? 'other-account' : null),
+      openWorkspaceTab: vi.fn().mockResolvedValue('second'),
+      getCurrentURL: () => url,
+    }
+    const module = new BrowserToolModule(
+      mockBridge,
+      runtime,
+      manager as never,
+      {
+        resolveAccountIdByProfile: () => (registered ? 'other-account' : null),
+      } as never,
+    )
+    await expect(module.execute('browser_new_tab', { url }, context)).rejects.toThrow('账号归属')
+    expect(runtime.getActiveTaskForConversation('chat')?.id).toBe(task.id)
+    registered = false
+    const response = await module.execute('browser_new_tab', { url }, context)
+    expect(manager.openWorkspaceTab).toHaveBeenCalledWith(context.workspaceKey, url, undefined)
+    expect(runtime.getTask(task.id)?.status).toBe('completed')
+    const next = runtime.getActiveTaskForConversation('chat')!
+    expect(next.tabId).toBe('second')
+    for (const value of [
+      JSON.stringify(response),
+      runtime.listActionLogs(next.id)[0].paramsSummary,
+    ]) {
+      expect(value).toContain('item=12')
+      expect(value).not.toContain('fixture-')
+    }
+  })
+
+  it('checks unsaved pages for secret fields and final actions before dispatch', async () => {
+    const runtime = createBrowserRuntime()
+    const context = { conversationId: 'chat', agentRunId: 'run', workspaceKey: '/workspace' }
+    const url = 'https://example.test/editor'
+    const page = {
+      url: () => url,
+      inputValue: vi.fn(),
+      fill: vi.fn(),
+      click: vi.fn(),
+      evaluate: vi.fn().mockResolvedValue(true),
+      locator: () => ({
+        count: async () => 1,
+        evaluate: async () => ({ sensitive: true, label: '付款' }),
+      }),
+    }
+    const module = new BrowserToolModule(
+      { getPageById: () => page, switchToPage: vi.fn() } as never,
+      runtime,
+      {
+        getViewIdForWorkspace: () => 'draft',
+        getViewWorkspaceKey: () => context.workspaceKey,
+        getViewProfileId: () => 'profile',
+        getCurrentURL: () => url,
+      } as never,
+      { resolveAccountIdByProfile: () => null } as never,
+    )
+    await expect(
+      module.execute('browser_input_value', { selector: '#password' }, context),
+    ).rejects.toThrow('不能读取密码')
+    await expect(
+      module.execute('browser_fill', { selector: '#otp', value: 'fixture' }, context),
+    ).rejects.toThrow('不能填写密码')
+    await expect(module.execute('browser_evaluate', {}, context)).rejects.toThrow('不开放 evaluate')
+    await expect(module.execute('browser_click', { selector: '#pay' }, context)).rejects.toThrow(
+      '付款',
+    )
+    expect(runtime.getActiveTaskForConversation('chat')?.status).toBe('paused')
+    expect(page.inputValue).not.toHaveBeenCalled()
+    expect(page.fill).not.toHaveBeenCalled()
+    expect(page.click).not.toHaveBeenCalled()
+  })
+
+  it('keeps the owner of a draft and rejects late dispatches from an old run', async () => {
+    const runtime = createBrowserRuntime()
+    const context = { conversationId: 'chat', agentRunId: 'run', workspaceKey: '/workspace' }
+    const url = 'https://example.test/editor'
+    const correlation = { ...context, profileId: 'profile', agentSessionRef: null }
+    const task = runtime.startTask({ tabId: 'draft', goal: 'read', correlation })
+    const page = {
+      url: () => url,
+      click: vi.fn(),
+      locator: () => ({
+        count: async () => 1,
+        evaluate: async () => {
+          runtime.finishTask(task.id)
+          return { sensitive: false, label: '展开' }
+        },
+      }),
+    }
+    const bridge = { getPageById: () => page, switchToPage: vi.fn() }
+    const module = new BrowserToolModule(
+      bridge as never,
+      runtime,
+      {
+        getViewIdForWorkspace: () => 'draft',
+        getViewWorkspaceKey: () => context.workspaceKey,
+        getViewProfileId: () => 'profile',
+        getCurrentURL: () => url,
+      } as never,
+      { resolveAccountIdByProfile: () => null } as never,
+    )
+    await expect(
+      module.execute(
+        'browser_click',
+        { selector: '#expand' },
+        { ...context, conversationId: 'other' },
+      ),
+    ).rejects.toThrow('另一会话')
+    await expect(
+      module.execute('browser_click', { selector: '#expand' }, { ...context, agentRunId: 'old' }),
+    ).rejects.toThrow('过期操作')
+    expect(bridge.switchToPage).not.toHaveBeenCalled()
+    expect(runtime.getActiveTaskForTab('draft')?.id).toBe(task.id)
+    await expect(module.execute('browser_click', { selector: '#expand' }, context)).rejects.toThrow(
+      '过期操作',
+    )
+    expect(page.click).not.toHaveBeenCalled()
+  })
+
+  it('keeps unverifiable isolated profiles fail-closed', async () => {
     const browserTaskRuntime = {
       getActiveTaskForConversation: vi.fn().mockReturnValue(null),
       startTask: vi.fn(),
@@ -1175,25 +1373,6 @@ describe('BrowserToolModule 可视浏览器同步', () => {
       getViewProfileId: () => 'web-draft-a',
     }
     const context = { conversationId: 'conversation-a', workspaceKey: '/workspace/a' }
-    const draftModule = new BrowserToolModule(
-      mockBridge,
-      browserTaskRuntime as any,
-      browserManager as any,
-      { isDraftProfile: () => true, resolveAccountIdByProfile: () => null } as any,
-    )
-    await expect(
-      draftModule.execute('browser_navigate', { url: 'https://example.com/' }, context),
-    ).rejects.toThrow('尚未保存的登录环境')
-    expect(browserTaskRuntime.startTask).not.toHaveBeenCalled()
-
-    // 读取用户正在看的草稿页面不改写网站状态：不被草稿边界拒绝，也不建立会放行写动作的 Task。
-    const observationError = await draftModule.execute('browser_screenshot', {}, context).then(
-      () => null,
-      (error: unknown) => error,
-    )
-    expect(String((observationError as Error | null)?.message ?? '')).not.toContain('登录环境')
-    expect(browserTaskRuntime.startTask).not.toHaveBeenCalled()
-
     const unavailableModule = new BrowserToolModule(
       mockBridge,
       browserTaskRuntime as any,
@@ -1385,7 +1564,7 @@ describe('BrowserToolModule 可视浏览器同步', () => {
       getActiveTabId: () => 'project-b-tab',
     }
     const browserManager = {
-      waitForActiveViewForWorkspace: vi.fn().mockResolvedValue(null),
+      openWorkspaceTab: vi.fn().mockResolvedValue(null),
       getViewIdForWorkspace: vi.fn().mockReturnValue(null),
       getActiveViewId: vi.fn().mockReturnValue('project-b-tab'),
       setActive: vi.fn(),
@@ -1414,7 +1593,7 @@ describe('BrowserToolModule 可视浏览器同步', () => {
       switchToPage: vi.fn().mockResolvedValue(undefined),
     }
     const browserManager = {
-      waitForActiveViewForWorkspace: vi.fn().mockResolvedValue('project-a-tab'),
+      openWorkspaceTab: vi.fn().mockResolvedValue('project-a-tab'),
       getViewIdForWorkspace: vi.fn().mockReturnValue('project-a-tab'),
       isWorkspaceActive: vi.fn().mockReturnValue(false),
       setActive: vi.fn(),
@@ -1456,22 +1635,20 @@ describe('BrowserToolModule 可视浏览器同步', () => {
       getActiveTabId: () => 'project-b-tab',
       switchToPage: vi.fn().mockResolvedValue(undefined),
     }
-    const browserTaskRuntime = {
-      getActiveTaskForConversation: vi.fn().mockReturnValue({
-        id: 'task-a',
-        tabId: 'project-a-tab',
-        goal: 'read A',
-        status: 'running',
-        startedAt: 1,
-        downloadIds: [],
-        correlation: {
-          workspaceKey: '/workspace/a',
-          conversationId: 'conversation-a',
-        },
-      }),
-      assertCanRunAction: vi.fn().mockReturnValue(null),
-    }
+    const browserTaskRuntime = createBrowserRuntime()
+    browserTaskRuntime.startTask({
+      tabId: 'project-a-tab',
+      goal: 'read A',
+      correlation: {
+        workspaceKey: '/workspace/a',
+        conversationId: 'conversation-a',
+        profileId: null,
+        agentRunId: 'run-a',
+        agentSessionRef: null,
+      },
+    })
     const browserManager = {
+      getViewProfileId: () => null,
       getViewWorkspaceKey: vi.fn((tabId: string) =>
         tabId === 'project-a-tab' ? '/workspace/a' : '/workspace/b',
       ),
@@ -1508,7 +1685,7 @@ describe('BrowserToolModule 可视浏览器同步', () => {
       switchToPage: vi.fn().mockResolvedValue(undefined),
     }
     const browserManager = {
-      waitForActiveViewForWorkspace: vi.fn().mockResolvedValue('project-a-tab'),
+      openWorkspaceTab: vi.fn().mockResolvedValue('project-a-tab'),
       getViewIdForWorkspace: vi.fn().mockReturnValue('project-a-tab'),
       getViewWorkspaceKey: vi.fn((tabId: string) =>
         tabId === 'project-a-tab' ? '/workspace/a' : '/workspace/b',

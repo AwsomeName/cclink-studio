@@ -15,7 +15,7 @@ const MAX_BYTES = 8 * 1024 * 1024
 export const REGISTRY = 'projects/registry.json'
 export const BOARD = 'projects/board.json'
 const POST_FILE = 'publishing/发布记录.csv'
-const ROOTS = ['changes', 'journals', 'publishing', 'contracts', 'knowledge', 'reports']
+const ROOTS = ['products', 'changes', 'journals', 'publishing', 'contracts', 'knowledge', 'reports']
 const validChange = /^changes\/CHG-\d{8}-\d{3}\.json$/
 const safeName = (p: string) =>
   p.length <= 512 &&
@@ -47,17 +47,19 @@ export function selectText(files: HubFile[], issues: string[]): HubFile[] {
       ? 0
       : p === BOARD
         ? 1
-        : validChange.test(p)
+        : /^(?:products|projects)\/[^/]+\/status\.json$/.test(p)
           ? 2
-          : p === POST_FILE
-            ? 3
-            : p.endsWith('/研发记录.md')
-              ? 4
-              : p.startsWith('contracts/')
-                ? 5
-                : p.startsWith('knowledge/')
-                  ? 8
-                  : 6
+          : validChange.test(p)
+            ? 2
+            : p === POST_FILE
+              ? 3
+              : p.endsWith('/研发记录.md')
+                ? 4
+                : p.startsWith('contracts/')
+                  ? 5
+                  : p.startsWith('knowledge/')
+                    ? 8
+                    : 6
   const selected: HubFile[] = []
   for (const f of files
     .filter(
@@ -169,6 +171,7 @@ export function parseHub(
   }
   changes.sort((a, b) => b.id.localeCompare(a.id))
   return {
+    readerVersion: 2,
     directory,
     repository,
     revision,

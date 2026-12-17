@@ -102,8 +102,12 @@ export interface GitBackupApiContract {
   testAccount(input?: GitBackupTestAccountInput): Promise<GitBackupOperationResult>
   getProjectStatus(workspacePath: string): Promise<GitBackupProjectStatus>
   backup(input: GitBackupRunInput): Promise<GitBackupRunResult>
-  /** Creates (or reuses a writable) private GitHub repository with the saved account. */
-  createPrivateRepository(name: string): Promise<GitBackupCreateRepositoryResult>
+  checkPrivateRepository(url: string): Promise<{ fullName: string }>
+  /** New workspaces set exclusive to prevent silently linking to an existing repository. */
+  createPrivateRepository(
+    name: string,
+    exclusive?: boolean,
+  ): Promise<GitBackupCreateRepositoryResult>
   /** Private repositories the saved account can write to, newest first (at most 100). */
   listPrivateRepositories(): Promise<GitBackupListRepositoriesResult>
 }
@@ -122,9 +126,13 @@ export const gitBackupIpc = {
     'gitBackup:getProjectStatus',
   ),
   backup: defineIpcCall<[input: GitBackupRunInput], GitBackupRunResult>('gitBackup:backup'),
-  createPrivateRepository: defineIpcCall<[name: string], GitBackupCreateRepositoryResult>(
-    'gitBackup:createPrivateRepository',
+  checkPrivateRepository: defineIpcCall<[string], { fullName: string }>(
+    'gitBackup:checkPrivateRepository',
   ),
+  createPrivateRepository: defineIpcCall<
+    [name: string, exclusive: boolean | undefined],
+    GitBackupCreateRepositoryResult
+  >('gitBackup:createPrivateRepository'),
   listPrivateRepositories: defineIpcCall<[], GitBackupListRepositoriesResult>(
     'gitBackup:listPrivateRepositories',
   ),

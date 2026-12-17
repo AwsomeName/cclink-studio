@@ -37,7 +37,7 @@ const response = z.object({
 })
 const blob = z.object({ oid: sha, isTruncated: z.literal(false), text: z.string().max(MAX_FILE) })
 const historyFields =
-  'defaultBranchRef{name target{... on Commit{oid history(first:12){nodes{oid committedDate messageHeadline}}}}}'
+  'latestRelease{tagName publishedAt} defaultBranchRef{name target{... on Commit{oid history(first:12){nodes{oid committedDate messageHeadline}}}}}'
 const field = (repo: string) => {
   const [owner, name] = hubRepo.parse(repo).split('/')
   return 'repository(owner:"' + owner + '",name:"' + name + '")'
@@ -99,13 +99,32 @@ async function query(api: HubTransport, fields: string) {
   return result.data ?? {}
 }
 function history(repo: string, input: unknown): HubHistory {
-  const parsed = z.object({ defaultBranchRef: branch.nullable() }).safeParse(input)
+  const parsed = z
+    .object({
+      defaultBranchRef: branch.nullable(),
+      latestRelease: z
+        .object({
+          tagName: z.string().min(1).max(255),
+          publishedAt: z.iso.datetime({ offset: true }),
+        })
+        .nullish()
+        .catch(null),
+    })
+    .safeParse(input)
   if (!parsed.success) throw new HubReadError('仓库不存在或没有读取权限')
   const ref = parsed.data.defaultBranchRef
   if (ref && ref.target.history.nodes[0]?.oid !== ref.target.oid)
     throw new HubReadError('默认分支提交不完整')
   return {
     repo,
+    ...(parsed.data.latestRelease
+      ? {
+          release: {
+            tag: parsed.data.latestRelease.tagName,
+            date: parsed.data.latestRelease.publishedAt,
+          },
+        }
+      : {}),
     branch: ref?.name ?? '',
     checkedAt: Date.now(),
     commits:
@@ -179,7 +198,11 @@ export async function readGithubBoard(
   const prior = previous?.repository === repo ? previous : undefined
   // Re-check business repositories even when the Hub itself hasn't changed.
   const data =
-    prior?.revision === revision && !prior.issues.length
+    prior?.revision === revision &&
+    prior.readerVersion === 2 &&
+    !prior.issues.length &&
+    (prior.files.includes('projects/board.json') ||
+      JSON.stringify(prior.catalog) === JSON.stringify(preset))
       ? { ...prior, readAt: Date.now(), histories: {}, offline: false }
       : await getDocuments(api, repo, revision, preset)
   const histories: HubOverview['histories'] = {}

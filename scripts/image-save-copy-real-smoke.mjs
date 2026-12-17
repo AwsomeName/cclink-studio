@@ -768,9 +768,9 @@ try {
   const openBrowserTab = async (url) =>
     page.evaluate(
       async ({ url, ws }) => {
-        const { openOrdinaryBrowserTab } =
+        const { openDefaultBrowserTab } =
           await import('/src/features/web-resources/open-default-browser-tab.ts')
-        return openOrdinaryBrowserTab({ kind: 'local', path: ws }, { initialUrl: url }).tabId
+        return (await openDefaultBrowserTab({ kind: 'local', path: ws }, { initialUrl: url })).tabId
       },
       { url, ws: workspace },
     )

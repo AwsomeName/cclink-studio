@@ -115,7 +115,6 @@ export function BrowserNewTabPage({
       accounts={accounts}
       accountsLoading={accountsLoading}
       accountsError={accountsError}
-      canOpenAccounts={workspaceRef.kind === 'local'}
       onOpenUrl={onOpenUrl}
       onOpenAccount={onOpenAccount}
       onAddAccount={onAddAccount}
@@ -132,7 +131,6 @@ export function BrowserNewTabContent({
   accounts = [],
   accountsLoading = false,
   accountsError = false,
-  canOpenAccounts = true,
   onOpenUrl,
   onOpenAccount = () => undefined,
   onAddAccount = () => undefined,
@@ -145,7 +143,6 @@ export function BrowserNewTabContent({
   accounts?: BrowserNewTabAccount[]
   accountsLoading?: boolean
   accountsError?: boolean
-  canOpenAccounts?: boolean
   onOpenUrl: (url: string) => void
   onOpenAccount?: (accountId: string) => void
   onAddAccount?: () => void
@@ -167,9 +164,8 @@ export function BrowserNewTabContent({
             <button
               type="button"
               className="browser-new-tab-add-account"
-              disabled={!canOpenAccounts}
               onClick={onAddAccount}
-              title={canOpenAccounts ? '添加新的账号环境' : '请先打开本地工作空间'}
+              title="添加账号"
             >
               添加账号
             </button>
@@ -182,7 +178,6 @@ export function BrowserNewTabContent({
                   type="button"
                   className="browser-new-tab-card"
                   key={account.id}
-                  disabled={!canOpenAccounts}
                   title={`${account.websiteName} · ${account.entryUrl}`}
                   onClick={() => onOpenAccount(account.id)}
                 >

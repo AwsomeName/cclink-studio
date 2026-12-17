@@ -82,6 +82,7 @@ try {
     page.evaluate((secret) => document.documentElement.outerHTML.includes(secret), token)
 
   await page.getByRole('button', { name: '新建或打开项目' }).click()
+  await page.locator('.wo-panel').getByRole('button', { name: '远程项目', exact: true }).click()
   await page.getByRole('button', { name: /CodexHost 远程/ }).click()
   await page.locator('.chs-picker-title', { hasText: 'Acceptance Mac' }).waitFor()
   await page.getByRole('button', { name: '连接详情 ▸' }).click()

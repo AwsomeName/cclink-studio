@@ -157,8 +157,9 @@ function getDataSourceQueryKey(query: Tab['dataSourceQuery']): string | null {
 }
 
 function normalizePersistedTab(tab: Tab): Tab {
+  const { browserSaveError: _error, ...persisted } = tab
   return {
-    ...tab,
+    ...persisted,
     ...(tab.type === 'workspace-home' ? { settingsSection: undefined } : {}),
     dirty: false,
     webResourceRef: tab.webResourceRef ? { accountId: tab.webResourceRef.accountId } : undefined,
@@ -166,9 +167,7 @@ function normalizePersistedTab(tab: Tab): Tab {
 }
 
 function isRestorableBrowserTab(tab: Tab): boolean {
-  if (tab.type !== 'browser') return true
-  if (tab.filePath || tab.workspaceRef?.kind === 'remote') return true
-  return isValidBrowserTabMode(tab)
+  return tab.type !== 'browser' || isValidBrowserTabMode(tab)
 }
 
 function tabGroup(tab: Tab): number {
@@ -199,7 +198,7 @@ function normalizeTabsSnapshot(
   const parsed = value as { tabs?: Tab[]; activeTabId?: string | null }
   const restored = (parsed.tabs ?? [])
     .filter((tab): tab is Tab => Boolean(tab?.id && tab.type && tab.title && tab.icon))
-    // 普通浏览使用默认 Session；Profile-only 或引用冲突的非法旧状态仍不得恢复。
+    // 旧快照未绑定的页面在首次创建 View 前申请可保存环境；Profile-only 或引用冲突的非法旧状态仍不得恢复。
     .filter(isRestorableBrowserTab)
     .filter((tab) => !workspaceRef || tabMatchesWorkspace(tab, workspaceRefKey(workspaceRef)))
     .map((tab) => (workspaceRef && !tab.workspaceRef ? { ...tab, workspaceRef } : tab))
@@ -284,6 +283,7 @@ interface OpenTabOptions {
   initialUrl?: string
   /** 浏览器持久化 Profile，用于隔离平台登录态。 */
   browserProfile?: string | null
+  browserSaveError?: string
   /** 项目网站账号资源引用。 */
   webResourceRef?: Tab['webResourceRef']
   /** 尚未保存的网站账号草稿引用。 */
@@ -353,6 +353,7 @@ interface TabState {
     title: string
     initialUrl: string
     browserProfile: string | null
+    browserSaveError?: string
     webResourceRef?: Tab['webResourceRef']
     webResourceDraftRef?: Tab['webResourceDraftRef']
     workspaceRef: NonNullable<Tab['workspaceRef']>
@@ -423,6 +424,10 @@ interface TabState {
     id: string,
     articlePublishing: NonNullable<Tab['articlePublishing']>,
   ) => void
+  bindBrowserEnvironment: (
+    id: string,
+    fields: Pick<Tab, 'browserProfile' | 'webResourceDraftRef' | 'browserSaveError'>,
+  ) => void
   /** 将网站账号草稿原地转为正式 Browser Tab。 */
   bindWebResourceDraft: (
     id: string,
@@ -476,6 +481,7 @@ export const useTabStore = create<TabState>((set, get) => ({
     initialContent,
     initialUrl,
     browserProfile,
+    browserSaveError,
     webResourceRef,
     webResourceDraftRef,
     restore,
@@ -519,7 +525,11 @@ export const useTabStore = create<TabState>((set, get) => ({
     )
       return
     // Studio 设置是顶栏独立页面，不再作为 Tab 打开；项目设置（workspace）仍是项目 Tab。
-    if (type === 'settings' && settingsSection !== 'workspace') {
+    if (
+      type === 'settings' &&
+      settingsSection !== 'workspace' &&
+      settingsSection !== 'personalization'
+    ) {
       useAppPageStore.getState().openSettings(settingsSection)
       return
     }
@@ -529,8 +539,6 @@ export const useTabStore = create<TabState>((set, get) => ({
     }
     if (
       type === 'browser' &&
-      resolvedWorkspaceRef.kind === 'local' &&
-      !filePath &&
       !isValidBrowserTabMode({ browserProfile, webResourceRef, webResourceDraftRef })
     ) {
       throw new Error('拒绝创建 Browser Profile 与账号归属不一致的本地 Tab')
@@ -676,11 +684,7 @@ export const useTabStore = create<TabState>((set, get) => ({
           }
         } else if (type === 'settings') {
           const existing = scoped.find(
-            (t) =>
-              t.type === 'settings' &&
-              (settingsSection === 'workspace'
-                ? t.settingsSection === 'workspace'
-                : t.settingsSection !== 'workspace'),
+            (t) => t.type === 'settings' && t.settingsSection === settingsSection,
           )
           if (existing) {
             const nextTabs = state.tabs.map((tab) =>
@@ -781,6 +785,7 @@ export const useTabStore = create<TabState>((set, get) => ({
         initialContent,
         initialUrl,
         browserProfile,
+        browserSaveError,
         webResourceRef,
         webResourceDraftRef,
         restore,
@@ -819,6 +824,7 @@ export const useTabStore = create<TabState>((set, get) => ({
     title,
     initialUrl,
     browserProfile,
+    browserSaveError,
     webResourceRef,
     webResourceDraftRef,
     workspaceRef,
@@ -832,7 +838,7 @@ export const useTabStore = create<TabState>((set, get) => ({
         webResourceRef,
         webResourceDraftRef,
       })
-      if (workspaceRef.kind === 'local' && !bindingIsValid) {
+      if (!bindingIsValid) {
         return state
       }
       const existing = state.tabs.find((tab) => tab.id === id)
@@ -853,6 +859,7 @@ export const useTabStore = create<TabState>((set, get) => ({
         icon: '🌐',
         initialUrl,
         browserProfile,
+        browserSaveError,
         webResourceRef,
         webResourceDraftRef,
         workspaceRef,
@@ -1170,6 +1177,11 @@ export const useTabStore = create<TabState>((set, get) => ({
       tabs: state.tabs.map((tab) =>
         tab.id === id ? { ...tab, articlePublishing, dirty: false } : tab,
       ),
+    })),
+
+  bindBrowserEnvironment: (id, fields) =>
+    set((state) => ({
+      tabs: state.tabs.map((tab) => (tab.id === id ? { ...tab, ...fields } : tab)),
     })),
 
   bindWebResourceDraft: (id, binding) =>

@@ -14,10 +14,7 @@ import { useUIStore } from '../stores/ui-store'
 import { useContextMenuStore } from '../features/context-actions/context-menu-store'
 import { focusAgentComposer } from '../features/markdown/markdown-navigation'
 import { useToastStore } from '../components/common/Toast'
-import {
-  openDefaultBrowserTab,
-  openOrdinaryBrowserTab,
-} from '../features/web-resources/open-default-browser-tab'
+import { openDefaultBrowserTab } from '../features/web-resources/open-default-browser-tab'
 import { openWorkspaceRef } from '../features/workspace-open/workspace-open-controller'
 import { getBrowserTabMode } from '../features/browser/browser-tab-mode'
 
@@ -89,9 +86,7 @@ export async function openRequestedBrowserTab(request: BrowserOpenTabRequest): P
     }
     const mode = getBrowserTabMode(tab)
     if (!hasRequestedProfile) {
-      return request.ordinaryOnly
-        ? mode === 'ordinary'
-        : mode === 'ordinary' || mode === 'account-draft'
+      return mode === 'account-draft'
     }
     if (
       tab.browserProfile !== request.profileId ||
@@ -168,14 +163,10 @@ export async function openRequestedBrowserTab(request: BrowserOpenTabRequest): P
     return
   }
 
-  if (request.ordinaryOnly) {
-    // 登录草稿不能交给 Agent；这里只开默认环境 Tab，不预分配可保存 Profile。
-    openOrdinaryBrowserTab(activeWorkspaceRef, { initialUrl: request.initialUrl })
-    return
-  }
-
   await openDefaultBrowserTab(activeWorkspaceRef, {
     initialUrl: request.initialUrl,
+    newTabId: request.newTabId,
+    reuseSiteLogin: true,
   })
 }
 
@@ -211,6 +202,7 @@ export async function adoptRequestedBrowserPopup(
     browserProfile: payload.profileId,
     ...(inheritsWebResource
       ? {
+          browserSaveError: sourceTab.browserSaveError,
           webResourceRef: sourceTab.webResourceRef,
           webResourceDraftRef: sourceTab.webResourceDraftRef,
         }

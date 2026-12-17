@@ -1,4 +1,10 @@
 import {
+  protectedSource,
+  withinSource,
+  guardAgentCommand,
+  assertAgentTarget,
+} from '../tools/space-source-protection'
+import {
   codexCommandProfile,
   ownerCommandBoundary,
   verifyCodexCommandSandbox,
@@ -87,10 +93,12 @@ export async function codexPatchAllowed(
       const kind = record(change.kind)
       if (!['add', 'delete', 'update'].includes(text(kind.type))) return false
       const paths = [change.path]
-      if (kind.move_path !== null && kind.move_path !== undefined) paths.push(kind.move_path)
+      for (const destination of [kind.move_path, kind.movePath])
+        if (destination !== null && destination !== undefined) paths.push(destination)
       for (const path of paths) {
         if (typeof path !== 'string' || !path.trim()) return false
         const target = await resolveProjectedSymlinkTarget(resolve(cwd, path))
+        await assertAgentTarget(target, true)
         if (desk && deskPathAccess(desk, target) !== 'write') return false
         if (machine && !desk) {
           if (machineWriteProtected(machine, target)) return false
@@ -123,6 +131,7 @@ export class LocalCodexBackend implements IAgentBackend {
   private context: ToolExecutionContext = {}
   private cwd = ''
   private nativeToolsAllowed = true
+  private preventEscalation = false
   private items = new Map<string, Record<string, unknown>>()
   private currentText = ''
   /** Final answer only: the last agent message item, matching Claude Code's `result`. */
@@ -290,7 +299,13 @@ export class LocalCodexBackend implements IAgentBackend {
         unattendedReads,
       })
       if (this.cancelled) return
-      await server.start(this.cwd, commandProfile)
+      const source = protectedSource()
+      const restricted = source && !fullMachine && this.nativeToolsAllowed
+      this.preventEscalation = !!restricted
+      if (restricted && withinSource(await resolveProjectedSymlinkTarget(this.cwd), source))
+        throw Error('请从个性化设置打开空间定制 Agent')
+      if (fullMachine && source) await server.start(this.cwd, commandProfile, true)
+      else await server.start(this.cwd, commandProfile)
       if (authority && (macRunner || commandProfile)) {
         this.context.ownerCommandStatus = macRunner?.status
         const run =
@@ -401,10 +416,18 @@ export class LocalCodexBackend implements IAgentBackend {
           continue
         }
         inherited.add(name)
+        const guarded =
+          source && !fullMachine && typeof settings.command === 'string'
+            ? guardAgentCommand(
+                settings.command,
+                Array.isArray(settings.args) ? (settings.args as string[]) : [],
+              )
+            : undefined
         // "never" rejects prompts outright. Only the broker's explicit full-access
         // grant can run without them. Never relax a per-tool deny.
         const approval = unrestrictedNative ? 'approve' : 'prompt'
         mcpServers[name] = {
+          ...guarded,
           default_tools_approval_mode:
             settings.default_tools_approval_mode === 'deny' ? 'deny' : approval,
           tools: Object.fromEntries(
@@ -428,14 +451,13 @@ export class LocalCodexBackend implements IAgentBackend {
         this.scope,
       ).filter(
         (tool) =>
-          (!options.forceVisibleBrowser || tool.name !== 'browser_new_tab') &&
-          (!allowed ||
-            allowed.some((pattern) => {
-              const name = `mcp__cclink_studio__${tool.name}`
-              return pattern.endsWith('*')
-                ? name.startsWith(pattern.slice(0, -1))
-                : name === pattern || tool.name === pattern
-            })),
+          !allowed ||
+          allowed.some((pattern) => {
+            const name = `mcp__cclink_studio__${tool.name}`
+            return pattern.endsWith('*')
+              ? name.startsWith(pattern.slice(0, -1))
+              : name === pattern || tool.name === pattern
+          }),
       )
       this.allowedStudioTools = new Set(tools.map((tool) => tool.name))
       mcpServers.cclink_studio = {
@@ -454,10 +476,10 @@ export class LocalCodexBackend implements IAgentBackend {
       config['sandbox_workspace_write.exclude_slash_tmp'] = true
       // Named profiles distinguish read grants from runtimeWorkspaceRoots (writable on resume).
       const profileId = 'studio-owner-' + randomUUID()
-      if (desk) {
+      if (desk || restricted) {
         config['permissions.' + profileId] = {
           filesystem: {
-            ':minimal': 'read',
+            ...(desk ? { ':minimal': 'read' } : { ':root': 'read' }),
             ':workspace_roots': {
               '.': this.nativeToolsAllowed ? 'write' : 'read',
               '.git': 'read',
@@ -465,8 +487,9 @@ export class LocalCodexBackend implements IAgentBackend {
               '.codex': 'read',
               '.aws': 'read',
             },
-            ...Object.fromEntries(desk.readRoots.map((root) => [root, 'read'])),
-            ...Object.fromEntries(desk.deniedRoots.map((root) => [root, 'deny'])),
+            ...(restricted ? { [source]: 'read' } : {}),
+            ...Object.fromEntries((desk?.readRoots ?? []).map((root) => [root, 'read'])),
+            ...Object.fromEntries((desk?.deniedRoots ?? []).map((root) => [root, 'deny'])),
           },
           network: { enabled: false },
         }
@@ -479,7 +502,7 @@ export class LocalCodexBackend implements IAgentBackend {
         modelProvider: 'openai',
         approvalPolicy: unrestrictedNative ? 'never' : 'untrusted',
         approvalsReviewer: 'user',
-        ...(desk
+        ...(desk || restricted
           ? { permissions: profileId }
           : {
               sandbox: fullMachine
@@ -546,7 +569,7 @@ export class LocalCodexBackend implements IAgentBackend {
         unrestrictedNative,
       )
       if (
-        desk &&
+        (desk || restricted) &&
         (record(response.activePermissionProfile).id !== profileId ||
           !Array.isArray(response.runtimeWorkspaceRoots) ||
           response.runtimeWorkspaceRoots.length !== 1 ||
@@ -915,7 +938,8 @@ export class LocalCodexBackend implements IAgentBackend {
     if (method === 'item/commandExecution/requestApproval') {
       // A native command approval can escalate the filesystem grant. The desk keeps its
       // sandboxed commands and brokered project file tools; it cannot approve escalation.
-      if (!text(params.command) || this.context.ownerDeskFiles) return { decision: 'decline' }
+      if (!text(params.command) || this.context.ownerDeskFiles || this.preventEscalation)
+        return { decision: 'decline' }
       toolName = 'Bash'
       input = { command: params.command, cwd: params.cwd }
     } else if (method === 'item/fileChange/requestApproval') {

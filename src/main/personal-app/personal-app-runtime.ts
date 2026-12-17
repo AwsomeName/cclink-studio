@@ -1,3 +1,5 @@
+import { customizeSpace, type CustomTurn } from './space-customizer'
+import type { AgentBridge } from '../agent/agent-bridge'
 import { app, dialog, type BrowserWindow, type Rectangle } from 'electron'
 import {
   componentPages,
@@ -32,6 +34,7 @@ import {
   seed,
   sourceDirectory,
   sources,
+  readSourceTree,
 } from './personal-project'
 import { compile, PersonalViews, type PersonalView, resources } from './personal-view'
 
@@ -49,12 +52,16 @@ type Mount = {
   watcher?: FSWatcher
   changed: boolean
   gitCheck?: number
+  editing?: AbortController
 }
 
 export class PersonalAppRuntime {
   private readonly choice = new AppChoice(join(app.getPath('userData'), 'personal-app'))
   private views?: PersonalViews
   private mount?: Mount
+  private settings?: Mount
+  private turns: CustomTurn[] = []
+  private historyId?: string
   private pending = Promise.resolve()
   private disposed = false
   private unsubscribe: () => void
@@ -64,10 +71,11 @@ export class PersonalAppRuntime {
     private spaces: WorkspaceStateService,
     private files: FileService,
     guard: TrustedRendererGuard,
-    private runtime: SpaceServices,
+    private runtime: SpaceServices & { agentBridge?: AgentBridge | null },
   ) {
     this.unsubscribe = spaces.onFixedSpacesChanged(() => {
-      if (this.mount && !this.valid(this.mount)) this.end()
+      if ((this.mount && !this.valid(this.mount)) || (this.settings && !this.valid(this.settings)))
+        this.end()
     })
     win.webContents.on('render-process-gone', this.end)
     win.webContents.on('did-start-loading', this.end)
@@ -76,9 +84,9 @@ export class PersonalAppRuntime {
       if (this.disposed || this.win.isDestroyed() || event.sender !== this.win.webContents)
         throw new Error('无权访问个人应用')
       if (input.action === 'route' || input.action === 'bounds' || input.action === 'close') {
-        const m = this.mount
+        const m = this.settings?.instance === input.instance ? this.settings : this.mount
         if (m?.instance === input.instance) {
-          if (input.action === 'close' || !this.valid(m)) this.end()
+          if (input.action === 'close' || !this.valid(m)) this.release(m)
           else if (input.action === 'route') {
             const targets = m.state.mode === 'preview' ? m.state.pages : m.state.isolatedPages
             if (m.view && m.state.layout) {
@@ -97,12 +105,13 @@ export class PersonalAppRuntime {
         return initial()
       }
       // Serialize activation and confirmation, but revoke immediately on unmount.
-      if (input.action === 'open') {
-        this.end()
+      if (input.action === 'open' || input.action === 'settings') {
+        const key = input.action === 'open' ? 'mount' : 'settings'
+        if (this[key]) this.release(this[key]!)
         const fixed = this.spaces.getFixedSpaces().personal
         if (!fixed?.diaryRootConfirmed || fixed.workspacePath !== input.workspacePath)
           throw new Error('仅限已设置的我的空间')
-        this.mount = {
+        this[key] = {
           root: fixed.workspacePath,
           id: fixed.projectId,
           generation: this.spaces.getActiveLocalWorkspace().generation,
@@ -112,9 +121,22 @@ export class PersonalAppRuntime {
           changed: false,
         }
       }
-      const m = this.mount
+      const m = this.settings?.instance === input.instance ? this.settings : this.mount
       if (!m || m.instance !== input.instance || m.root !== input.workspacePath)
         throw new Error('个人应用已关闭')
+      if (input.action === 'stopEdit') {
+        m.editing?.abort()
+        return this.status(m)
+      }
+      if (input.action === 'customize') {
+        if (this.settings !== m || m.editing || !this.valid(m))
+          throw new ProjectProblem('请在个性化设置中打开定制 Agent')
+        const abort = new AbortController()
+        m.editing = abort
+        return this.edit(m, input.request, abort.signal).finally(() => {
+          m.editing = undefined
+        })
+      }
       const operation = this.pending
         .then(() => this.control(m, input))
         .catch((err) => {
@@ -132,7 +154,7 @@ export class PersonalAppRuntime {
     const active = this.spaces.getActiveLocalWorkspace()
     const fixed = this.spaces.getFixedSpaces().personal
     return (
-      this.mount === m &&
+      (this.mount === m || this.settings === m) &&
       !this.disposed &&
       active.workspacePath === m.root &&
       active.generation === m.generation &&
@@ -148,20 +170,77 @@ export class PersonalAppRuntime {
     )
       throw new ProjectProblem('个人空间已切换，请重新打开')
   }
+  private async edit(m: Mount, request: string, signal: AbortSignal): Promise<PersonalAppStatus> {
+    try {
+      const { agentBridge, editorModule } = this.runtime
+      if (!agentBridge || !editorModule) throw new ProjectProblem('本机 Agent 或编辑器尚未就绪')
+      if (this.historyId !== m.id) {
+        this.turns = []
+        this.historyId = m.id
+      }
+      const edit = await customizeSpace({
+        root: m.root,
+        request,
+        history: this.turns,
+        signal,
+        bridge: agentBridge,
+        instructions: join(resources, 'template', 'README.md'),
+        compile,
+        verify: () => this.verify(m),
+        clean: async (path) => {
+          const session = await editorModule.querySessionState(path)
+          return !session.dirty && !session.conflict
+        },
+        files: {
+          saveTextDocument: (input) =>
+            this.files.withAccess(
+              {
+                spaceEdit: { path: input.filePath, active: () => this.valid(m) && !signal.aborted },
+              },
+              () => this.files.saveTextDocument(input),
+            ),
+        },
+      })
+      if (this.valid(m)) {
+        this.turns = [...this.turns.slice(-9), edit]
+        if (edit.paths.length) m.changed = true
+      }
+      return { ...this.status(m), edit }
+    } catch (e) {
+      return {
+        ...this.status(m),
+        error: signal.aborted
+          ? '已停止定制'
+          : e instanceof ProjectProblem
+            ? e.message
+            : '定制失败，请检查本机 Agent、返回格式及源码状态后重试。',
+      }
+    }
+  }
   private status(m: Mount): PersonalAppStatus {
     const v = m.view
     return {
       ...m.state,
+      usingSource:
+        m === this.settings
+          ? !!(m.state.git && m.state.enabled && this.mount?.state.mode === 'live')
+          : m.state.mode === 'live',
       dirty: v?.dirty,
-      changed: m.changed,
+      changed:
+        m.changed || (m === this.settings && m.state.mode !== 'preview' && !!this.mount?.changed),
       ...(v?.failed ? { error: '应用运行出错，请修复源码或切回默认' } : {}),
     }
   }
   private end = () => {
-    const m = this.mount
-    this.mount = undefined
-    m?.watcher?.close()
-    m?.view?.close()
+    if (this.settings) this.release(this.settings)
+    if (this.mount) this.release(this.mount)
+  }
+  private release(m: Mount) {
+    if (m === this.settings) this.settings = undefined
+    if (m === this.mount) this.mount = undefined
+    m.editing?.abort()
+    m.watcher?.close()
+    m.view?.close()
   }
   dispose() {
     this.disposed = true
@@ -203,7 +282,10 @@ export class PersonalAppRuntime {
         return this.status(m)
       }
     }
-    if (action === 'check' && (!m.changed || m.state.mode !== 'preview' || m.view?.dirty)) {
+    if (
+      action === 'check' &&
+      (m.state.comparing || !m.changed || m.state.mode !== 'preview' || m.view?.dirty)
+    ) {
       const status = this.status(m)
       delete m.state.intent
       return status
@@ -211,6 +293,20 @@ export class PersonalAppRuntime {
     await this.verify(m)
     const approved = await this.choice.read(m.id)
     m.state.enabled = !!approved
+    if (m === this.settings && (action === 'default' || action === 'apply') && this.mount) {
+      if (action === 'apply' && this.mount.view?.dirty)
+        throw new ProjectProblem('请先保存当前页面，再应用代码')
+      if (!(await this.canReplace(this.mount)))
+        throw new ProjectProblem('切换已取消，请先处理当前页面的草稿。')
+    }
+    if (action === 'cancel') {
+      m.view?.close()
+      m.view = undefined
+      m.watcher?.close()
+      m.state = initial()
+      m.state.enabled = !!approved
+      m.changed = false
+    }
     if (action === 'default') {
       if (!(await this.canReplace(m))) return this.status(m)
       await this.choice.set(m.id, '')
@@ -219,6 +315,14 @@ export class PersonalAppRuntime {
       m.watcher?.close()
       m.changed = false
       m.state = initial()
+      if (m === this.settings) {
+        this.mount?.view?.show(null)
+        try {
+          Object.assign(m.state, await checkGit(m.root), { exists: await hasApp(m.root) })
+        } catch {
+          m.state.error = '已切回默认，无法读取应用目录。'
+        }
+      }
       return this.status(m)
     }
     if (action === 'open' && !approved) return this.status(m)
@@ -233,7 +337,22 @@ export class PersonalAppRuntime {
       return this.status(m)
     }
     m.state.exists = await hasApp(m.root)
-    if (action === 'initGit' || action === 'status') return this.status(m)
+    if (
+      action === 'initGit' ||
+      action === 'status' ||
+      action === 'settings' ||
+      action === 'cancel'
+    ) {
+      if (m === this.settings && m.state.exists) {
+        m.changed = !!(
+          this.mount?.changed ||
+          (approved && !approved.startsWith((await sources(m.root)).digest))
+        )
+        if (action === 'settings' && approved && this.mount?.state.mode === 'default')
+          throw new ProjectProblem('定制源码需重新预览确认，当前使用默认代码。')
+      }
+      return this.status(m)
+    }
     if (action === 'addViews') {
       if (!m.state.exists || !m.state.layout || m.state.hasViews)
         throw new ProjectProblem('请先预览旧版空间')
@@ -247,7 +366,10 @@ export class PersonalAppRuntime {
     }
     const live = action === 'apply' || action === 'open'
     m.changed = false
-    const source = await sources(m.root)
+    const comparing = action === 'compare'
+    const source = comparing
+      ? await readSourceTree(join(resources, 'template'))
+      : await sources(m.root)
     if (action === 'check' && source.digest === m.state.digest && !m.view?.failed)
       return this.status(m)
     const hasViews = !!source.files['space-views/PersonalDiaryHome.tsx']
@@ -256,6 +378,7 @@ export class PersonalAppRuntime {
     if (
       input.action === 'apply' &&
       (m.state.mode !== 'preview' ||
+        m.state.comparing ||
         m.view?.failed ||
         input.digest !== m.state.digest ||
         source.digest !== input.digest)
@@ -335,7 +458,11 @@ export class PersonalAppRuntime {
       throw new ProjectProblem('请单独确认本版业务页的资料访问范围')
     let api: SpaceApi | undefined
     let candidate: PersonalView | undefined
-    if (!needsViews && (!live || !layout || isolated.length || actionPages.length)) {
+    if (
+      !(m === this.settings && live) &&
+      !needsViews &&
+      (!live || !layout || isolated.length || actionPages.length)
+    ) {
       if (cfg && live && isolated.length)
         api = new SpaceApi(
           this.win,
@@ -399,16 +526,22 @@ export class PersonalAppRuntime {
       }
       if (
         candidate?.failed ||
-        (await sources(m.root)).digest !== source.digest ||
+        (!comparing && (await sources(m.root)).digest !== source.digest) ||
         !(await checkGit(m.root)).git
       )
         throw new ProjectProblem('代码或 Git 状态发生变化，请重新预览')
       if (!this.valid(m) || m.view?.saving) throw new ProjectProblem('空间状态已改变，请重试')
-      if (action === 'apply') await this.choice.set(m.id, approval)
+      if (action === 'apply') {
+        if (m === this.settings && (this.mount?.view?.saving || this.mount?.view?.dirty))
+          throw new ProjectProblem('请先保存当前页面')
+        await this.choice.set(m.id, approval)
+      }
       if (!this.valid(m)) throw new ProjectProblem('个人空间已切换')
+      if (action === 'apply' && this.settings === m) this.mount?.view?.show(null)
       m.view?.close()
       m.view = candidate
       m.state.mode = live ? 'live' : 'preview'
+      m.state.comparing = comparing
       m.state.digest = source.digest
       m.state.build = build
       m.state.isolatedPages = isolated
@@ -437,7 +570,7 @@ export class PersonalAppRuntime {
       // Never expose the previous preview's rectangle on top of a stock page.
       // A routed guest needs both a current sandbox route and a visible slot.
       if (!layout) candidate?.show(m.rect)
-      return this.status(m)
+      return { ...this.status(m), ...(action === 'apply' ? { usingSource: true } : {}) }
     } catch (error) {
       candidate?.close()
       throw error

@@ -28,7 +28,7 @@ import { useUIStore } from '../../stores/ui-store'
 import { useCommandStore } from '../../stores/command-store'
 import { useTabStore } from '../../stores/tab-store'
 import { openFileTreeNode } from '../../components/sidebar/FileTree'
-import { openOrdinaryBrowserTab } from '../web-resources/open-default-browser-tab'
+import { openDefaultBrowserTab } from '../web-resources/open-default-browser-tab'
 import { revealInFileTree } from './diary-files'
 import {
   confirmEmptyBrief,
@@ -280,7 +280,11 @@ export function WorkspaceBriefHome({
       )
     if (/^https?:\/\//i.test(text) && URL.canParse(text))
       return (
-        <button onClick={() => openOrdinaryBrowserTab(workspace, { initialUrl: text })}>
+        <button
+          onClick={() =>
+            void openDefaultBrowserTab(workspace, { initialUrl: text, reuseSiteLogin: true })
+          }
+        >
           {text}
         </button>
       )

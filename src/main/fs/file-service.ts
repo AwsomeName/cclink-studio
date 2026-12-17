@@ -1,3 +1,4 @@
+import { assertAgentTarget } from '../agent-core/tools/space-source-protection'
 import { resolveProjectedSymlinkTarget } from './projected-realpath'
 import { machineEntryProtected, machineWriteProtected } from './machine-access'
 import { deskContainsProtected, deskPathAccess } from '../owner/owner-desk-files'
@@ -115,6 +116,8 @@ const SEARCH_IGNORED_DIRECTORIES = new Set([
 const DEFAULT_SEARCH_RESULT_LIMIT = 200
 
 export interface FileAccessContext {
+  /** Internal, exact target for a compiled edit. Never populated by Agent tools or IPC. */
+  spaceEdit?: { path: string; active: () => boolean }
   ownerDeskFiles?: import('../owner/owner-identity-context').OwnerDeskFiles
   rendererId?: number
   trustedWorkspace?: {
@@ -318,6 +321,13 @@ export class FileService {
   ): Promise<string> {
     const resolved = resolve(targetPath)
     const context = this.accessContexts.getStore()
+    if (intent === 'write' && context?.spaceEdit) {
+      const target = await resolveProjectedSymlinkTarget(resolved)
+      if (target !== context.spaceEdit.path || target !== resolved || !context.spaceEdit.active())
+        throw Error('空间源码路径或会话已变化')
+    }
+    if (intent === 'write' && (context?.trustedWorkspace || context?.ownerDeskFiles))
+      await assertAgentTarget(resolved)
     const machine = this.currentMachineAccess()
     if (machine) {
       const canonical = await resolveProjectedSymlinkTarget(resolved)
@@ -973,6 +983,7 @@ export class FileService {
   }
 
   private async validateBatchPath(path: string, entry: boolean) {
+    await assertAgentTarget(path, entry)
     const root = this.agentRelocationScope()
     if (!this.hasFullAgentAccess() && !isPathWithin(root, path))
       throw new Error('OUTSIDE_WORKSPACE')

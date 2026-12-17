@@ -388,14 +388,14 @@ export function FileTree({ children }: { children?: React.ReactNode }): React.Re
       <>
         {children}
         <div className="file-tree-empty">
-          <div className="file-tree-empty-title">无法打开工作空间</div>
+          <div className="file-tree-empty-title">无法打开项目</div>
           <div className="file-tree-empty-hint">{error}</div>
           <button
             className="file-tree-empty-btn"
             onClick={showWorkspaceOpen}
             disabled={loading || picking}
           >
-            重新选择工作空间
+            重新选择项目
           </button>
         </div>
       </>
@@ -408,14 +408,14 @@ export function FileTree({ children }: { children?: React.ReactNode }): React.Re
         {children}
         <div className="file-tree-empty">
           <IconFolder size={28} />
-          <div className="file-tree-empty-title">尚未打开工作空间</div>
+          <div className="file-tree-empty-title">尚未打开项目</div>
           <div className="file-tree-empty-hint">打开本地文件夹或 CCLink 远程目录</div>
           <button
             className="file-tree-empty-btn"
             onClick={showWorkspaceOpen}
             disabled={loading || picking}
           >
-            打开工作空间
+            打开项目
           </button>
         </div>
       </>

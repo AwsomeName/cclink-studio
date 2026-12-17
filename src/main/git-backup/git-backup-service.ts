@@ -222,7 +222,10 @@ export class GitBackupService {
   }
 
   /** My Space sync: a private repository under the saved GitHub account, never a public one. */
-  async createPrivateRepository(name: string): Promise<GitBackupCreateRepositoryResult> {
+  async createPrivateRepository(
+    name: string,
+    exclusive = false,
+  ): Promise<GitBackupCreateRepositoryResult> {
     try {
       const username = normalizeGitHubUsername(this.settingsService.getAll().gitBackupUsername)
       const token = this.getToken()
@@ -230,7 +233,7 @@ export class GitBackupService {
         throw new GitBackupError('ACCOUNT_NOT_CONFIGURED', '请先在设置中保存 GitHub 账号和 Token')
       const github = this.githubClientFactory(token)
       await github.verifyAccount(username)
-      const repository = await github.getOrCreatePrivateRepository(username, name)
+      const repository = await github.getOrCreatePrivateRepository(username, name, exclusive)
       return { success: true, cloneUrl: repository.cloneUrl, fullName: repository.fullName }
     } catch (error: unknown) {
       const failure = toGitBackupError(error)

@@ -181,7 +181,7 @@ try {
   await pageB.getByRole('button', { name: '新建或打开项目' }).click()
   await pageB.getByRole('button', { name: /从 GitHub 下载项目/ }).click()
   const download = pageB.getByRole('region', { name: '从 GitHub 下载项目' })
-  await download.getByRole('radio', { name: /woniu-company/ }).check()
+  await download.getByRole('button', { name: /woniu-company/ }).click()
   await B.pickDirectory(B.home)
   await download.getByRole('button', { name: '选择保存位置' }).click()
   await download.getByLabel('项目文件夹名').fill('蜗牛眼镜')

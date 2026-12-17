@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { anyRemoteWorkspaceRefSchema } from '../ipc/remote-workspace-ref-schema'
 import { BROWSER_PROFILE_ID_MAX_LENGTH, BROWSER_PROFILE_ID_PATTERN } from '../browser-profile'
 
 const trimmedText = (maxLength: number, label: string): z.ZodString =>
@@ -19,6 +20,8 @@ const workspaceRefSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('local'), path: trimmedText(4_096, '项目路径') }).strict(),
   z.object({ kind: z.literal('global') }).strict(),
 ])
+
+const browserWorkspaceRefSchema = z.union([workspaceRefSchema, anyRemoteWorkspaceRefSchema])
 
 const agentWorkspaceRefSchema = z
   .object({ kind: z.literal('local'), path: trimmedText(4_096, '项目路径') })
@@ -55,19 +58,19 @@ export const createWebConnectionInputSchema = z
   .strict()
 
 export const webResourceProjectScopeInputSchema = z
-  .object({ workspaceRef: workspaceRefSchema })
+  .object({ workspaceRef: browserWorkspaceRefSchema })
   .strict()
 
 export const beginWebResourceDraftInputSchema = z
   .object({
-    workspaceRef: workspaceRefSchema,
+    workspaceRef: browserWorkspaceRefSchema,
     tabId: trimmedText(160, '浏览器标签页').optional(),
   })
   .strict()
 
 export const saveWebResourceDraftInputSchema = z
   .object({
-    workspaceRef: workspaceRefSchema,
+    workspaceRef: browserWorkspaceRefSchema,
     draftId: uuidSchema,
     tabId: trimmedText(160, '浏览器标签页'),
     displayName: trimmedText(160, '账号名称'),
@@ -77,14 +80,14 @@ export const saveWebResourceDraftInputSchema = z
 
 export const cancelWebResourceDraftInputSchema = z
   .object({
-    workspaceRef: workspaceRefSchema,
+    workspaceRef: browserWorkspaceRefSchema,
     draftId: uuidSchema,
     tabId: trimmedText(160, '浏览器标签页'),
   })
   .strict()
 
 export const resolveWebResourceLaunchInputSchema = z
-  .object({ workspaceRef: workspaceRefSchema, accountId: uuidSchema })
+  .object({ workspaceRef: browserWorkspaceRefSchema, accountId: uuidSchema })
   .strict()
 
 export const agentWebResourceLaunchRequestSchema = z

@@ -111,6 +111,16 @@ describe('personal-diary-navigation & ActivityBar diary order', () => {
 
     expect(getFeatureLabels().slice(12)).toEqual(['同步', '交办', 'Bot', '浏览器', '个性化'])
 
+    await act(async () => {
+      useDiaryNavigation.getState().setPage('日记')
+      const entry = container!.querySelector<HTMLButtonElement>('button[aria-label="个性化"]')!
+      entry.click()
+      entry.click()
+    })
+    expect(useDiaryNavigation.getState().page).toBe('日记')
+    expect(
+      useTabStore.getState().tabs.filter((t) => t.settingsSection === 'personalization'),
+    ).toHaveLength(1)
     // 2. Another independent diary workspace (not fixed My Space)
     await act(async () => {
       useWorkspaceStore.setState({

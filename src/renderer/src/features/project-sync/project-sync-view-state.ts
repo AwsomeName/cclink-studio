@@ -143,6 +143,7 @@ export const useProjectSyncDraft = create<{ path: string | null; choice?: Projec
 export async function setupProjectSync(
   path: string,
   choice: ProjectSyncSetupChoice,
+  exclusive = false,
 ): Promise<boolean> {
   if (choice.mode === 'none') {
     await deferProjectSync(path)
@@ -154,11 +155,12 @@ export async function setupProjectSync(
     try {
       const created = await window.cclinkStudio.gitBackup.createPrivateRepository(
         choice.name.trim(),
+        exclusive,
       )
       if (!created.success || !created.cloneUrl)
         throw Error(
           created.errorCode === 'REMOTE_CONFLICT'
-            ? `GitHub 上已有公开仓库 ${choice.name.trim()}，项目只能同步到私有仓库。请换一个仓库名。`
+            ? created.error || '同名仓库已存在，请换一个仓库名或选择已有私有仓库。'
             : `仓库没有建成：${(created.error || '连不上 GitHub').replace(/[。.]$/, '')}。可以稍后重试，或先选“暂不同步”，之后在项目设置里开启。`,
         )
       url = created.cloneUrl

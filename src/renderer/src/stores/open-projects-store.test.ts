@@ -336,6 +336,26 @@ describe('open-projects-store', () => {
     )
   })
 
+  it('keeps a moved folder recoverable until the new path has opened', async () => {
+    vi.mocked(window.cclinkStudio.workspaceState.resolveLocalWorkspace).mockResolvedValue({
+      valid: false,
+      workspacePath: null,
+      error: 'ENOENT',
+    })
+    await restoreOpenProjects(null, ['/workspace/old'])
+    const store = useOpenProjectsStore.getState()
+    expect(store.openProjectPaths).toEqual([])
+    expect(store.recentWorkspaceRefs).toEqual([{ kind: 'local', path: '/workspace/old' }])
+    store.replaceMovedWorkspace('/workspace/old', '/workspace/new')
+    expect(useOpenProjectsStore.getState().recentWorkspaceRefs).toEqual(store.recentWorkspaceRefs)
+    store.addProject('/workspace/new')
+    store.replaceMovedWorkspace('/workspace/old', '/workspace/new')
+    expect(useOpenProjectsStore.getState().recentWorkspaceRefs).toEqual([
+      { kind: 'local', path: '/workspace/new' },
+    ])
+    expect(useOpenProjectsStore.getState().openedAt['/workspace/new']).toBeGreaterThan(0)
+  })
+
   it('keeps one recency order across local and remote workspaces', () => {
     const remote = {
       kind: 'remote' as const,

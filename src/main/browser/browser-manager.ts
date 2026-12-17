@@ -325,11 +325,6 @@ function acceleratorKeyCode(code: string): string | null {
   return named[code] ?? null
 }
 
-/** Agent 选择普通浏览器时的附加过滤；草稿 Profile 由网站账号服务判定，不由 BrowserManager 持有。 */
-export interface BrowserAgentViewOptions {
-  isExcludedProfile?: (profileId: string | null) => boolean
-}
-
 /**
  * 内嵌浏览器管理器（多视图）
  *
@@ -1752,6 +1747,12 @@ export class BrowserManager {
   private ensureLoaded(tabId: string): void {
     const entry = this.views.get(tabId)
     if (!entry || entry.boundsReceived) return
+    this.prepareFirstLoad(entry)
+    void entry.view.webContents.loadURL(entry.pendingUrl)
+  }
+
+  /** 空白页可先收到显式导航，首次挂到窗口时不能再请求同一地址。 */
+  private prepareFirstLoad(entry: ViewEntry): void {
     entry.boundsReceived = true
     // 即使 renderer 尚未上报真实 bounds，也先用 1x1 临时区域加载页面。
     // 否则 Electron 会暴露一个空 URL 的 CDP target，Playwright connectOverCDP 可能卡住。
@@ -1761,7 +1762,6 @@ export class BrowserManager {
         ? hostBounds
         : { x: 0, y: 0, width: 1, height: 1 }
     entry.view.setBounds(bounds)
-    void entry.view.webContents.loadURL(entry.pendingUrl)
   }
 
   /** renderer 已收到 popup 并开始切换项目；将 10 秒首次响应窗切换为有界完成租约。 */
@@ -2593,23 +2593,18 @@ export class BrowserManager {
     return null
   }
 
-  /**
-   * 返回项目内可供未指定网站账号的 Agent 使用的普通浏览器。
-   * 普通可保存草稿可以被复用；已登记账号只能由显式账号调用链选择。
-   */
-  getViewIdForWorkspace(
-    workspaceKey: string | null,
-    options: BrowserAgentViewOptions = {},
-  ): string | null {
-    const isUsable = (entry: { accountId: string | null; profileId: string | null } | undefined) =>
-      entry?.accountId === null && !options.isExcludedProfile?.(entry.profileId)
+  /** 未指定网页时只使用当前页或唯一候选，不能按创建顺序猜测登录身份。 */
+  getViewIdForWorkspace(workspaceKey: string | null): string | null {
     const activeTabId = this.getActiveViewIdForWorkspace(workspaceKey)
-    if (activeTabId && isUsable(this.views.get(activeTabId))) return activeTabId
-    return (
-      [...this.views].find(
-        ([, entry]) => entry.workspaceKey === workspaceKey && isUsable(entry),
-      )?.[0] ?? null
+    if (activeTabId) return this.views.get(activeTabId)?.accountId ? null : activeTabId
+    const candidates = [...this.views].filter(
+      ([, entry]) =>
+        entry.workspaceKey === workspaceKey &&
+        !entry.accountId &&
+        entry.profileId !== null &&
+        (!entry.popup || entry.popup.adoptionState === 'adopted'),
     )
+    return candidates.length === 1 ? candidates[0][0] : null
   }
 
   isWorkspaceActive(workspaceKey: string | null): boolean {
@@ -2807,30 +2802,40 @@ export class BrowserManager {
     return this.activeViewId
   }
 
-  /** 等待指定项目的普通浏览器；已登记账号不能满足未指定账号的 Agent 请求。 */
-  async waitForActiveViewForWorkspace(
+  /** 只接收本次请求创建的工作台页面，避免把并发打开的其他页面交给工具。 */
+  async openWorkspaceTab(
     workspaceKey: string | null,
-    timeoutMs = 2500,
-    options: BrowserAgentViewOptions = {},
-  ): Promise<string | null> {
-    const deadline = Date.now() + timeoutMs
-    let lastRequestAt = 0
-    let tabId = this.getViewIdForWorkspace(workspaceKey, options)
-    const mainHost = this.hosts.get(MAIN_BROWSER_HOST_ID)
-    if (!tabId && mainHost?.workspaceKey !== workspaceKey) return null
-    while (!tabId && Date.now() < deadline) {
-      if (mainHost?.workspaceKey === workspaceKey && Date.now() - lastRequestAt >= 500) {
-        this.win()?.webContents.send(browserIpcEvents.requestOpenTab, {
-          initialUrl: DEFAULT_URL,
-          workspaceKey,
-          ...(options.isExcludedProfile ? { ordinaryOnly: true } : {}),
-        })
-        lastRequestAt = Date.now()
-      }
+    url: string,
+    signal?: AbortSignal,
+  ): Promise<string> {
+    signal?.throwIfAborted()
+    if (this.getHostWorkspaceKey() !== workspaceKey) throw new Error('来源项目已切换')
+    const initialUrl = url || 'about:blank'
+    if (initialUrl !== 'about:blank' && !['http:', 'https:'].includes(new URL(initialUrl).protocol))
+      throw new Error('新网页仅支持 HTTP 或 HTTPS 地址')
+    const newTabId = 'browser-request-' + randomUUID()
+    const win = this.win()
+    if (!win) throw new Error('工作台窗口不可用')
+    win.webContents.send(browserIpcEvents.requestOpenTab, {
+      workspaceKey,
+      initialUrl,
+      newTabId,
+      forceNew: true,
+    })
+    const deadline = Date.now() + 8000
+    while (Date.now() < deadline) {
+      signal?.throwIfAborted()
+      if (this.getHostWorkspaceKey() !== workspaceKey) throw new Error('来源项目已切换')
+      const entry = this.views.get(newTabId)
+      if (
+        entry &&
+        entry.workspaceKey === workspaceKey &&
+        (initialUrl === 'about:blank' || this.isViewVisible(newTabId))
+      )
+        return newTabId
       await new Promise((resolve) => setTimeout(resolve, 50))
-      tabId = this.getViewIdForWorkspace(workspaceKey, options)
     }
-    return tabId
+    throw new Error('工作台未能创建指定浏览器标签页')
   }
 
   /** 等待 renderer 把指定账号 Tab 绑定到精确的项目和隔离 Profile。 */
@@ -2966,6 +2971,8 @@ export class BrowserManager {
     if (!entry) throw new Error(`浏览器视图尚未就绪: ${tabId}`)
     if (this.routeBrowserAuth(tabId, entry, url)) return
     await assertBrowserUrlAccess(url, entry.workspaceKey)
+    if (this.views.get(tabId) !== entry) throw new Error('导航目标已关闭或已切换')
+    if (!entry.boundsReceived) this.prepareFirstLoad(entry)
     entry.pendingUrl = url
     entry.url = url
     try {

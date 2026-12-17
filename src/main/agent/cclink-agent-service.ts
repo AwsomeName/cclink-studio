@@ -1,3 +1,4 @@
+import { guardAgentCommand } from '../agent-core/tools/space-source-protection'
 import { randomUUID } from 'node:crypto'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { request } from 'node:http'
@@ -52,24 +53,21 @@ export class CclinkAgentService {
 
     const token = `mock:studio-${randomUUID()}:runtime:run runtime:probe:${this.options.workspaceRoot}`
     const baseUrl = `http://127.0.0.1:${this.options.port}`
-    const child = spawn(
-      this.options.executablePath,
-      [
-        'cclink-studio',
-        '--host',
-        '127.0.0.1',
-        '--port',
-        String(this.options.port),
-        '--workspace',
-        this.options.workspaceRoot,
-        '--allow-mock-token',
-      ],
-      {
-        cwd: this.options.workspaceRoot,
-        env: process.env,
-        stdio: ['pipe', 'pipe', 'pipe'],
-      },
-    )
+    const launch = guardAgentCommand(this.options.executablePath, [
+      'cclink-studio',
+      '--host',
+      '127.0.0.1',
+      '--port',
+      String(this.options.port),
+      '--workspace',
+      this.options.workspaceRoot,
+      '--allow-mock-token',
+    ])
+    const child = spawn(launch.command, launch.args, {
+      cwd: this.options.workspaceRoot,
+      env: process.env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
     child.stdin.end()
     this.child = child
     this.stderrTail = ''

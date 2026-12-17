@@ -1834,6 +1834,7 @@ async function main() {
       await opener.getByRole('button', { name: /打开已有项目/ }).isVisible(),
       'local workspace source is missing',
     )
+    await opener.getByRole('button', { name: '远程项目' }).click()
     assert(
       await opener.getByRole('button', { name: /CCLink 远程/ }).isVisible(),
       'CCLink remote source is missing',
@@ -1846,7 +1847,8 @@ async function main() {
       .waitFor({ state: 'visible', timeout: 10_000 })
     assert(await page.locator('.main-window').isVisible(), 'remote source replaced the local shell')
 
-    await opener.getByRole('button', { name: '← 返回', exact: true }).click()
+    await opener.getByRole('button', { name: '返回上一步' }).click()
+    await opener.getByRole('button', { name: '返回上一步' }).click()
     await opener.getByRole('button', { name: /打开已有项目/ }).waitFor({ state: 'visible' })
     await opener.getByRole('button', { name: '关闭打开工作空间' }).click()
     await opener.waitFor({ state: 'hidden' })

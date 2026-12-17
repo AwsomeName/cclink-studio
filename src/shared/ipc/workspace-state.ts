@@ -181,6 +181,20 @@ export interface WorkspaceStateLocalWorkspaceSummary {
   projectId?: string | null
 }
 
+export interface WorkspaceEntry {
+  displayPath: string
+  name: string
+  type: WorkspaceSettingsSnapshot['settings']['type']
+  projectId: string | null
+}
+
+export interface WorkspaceDestination {
+  displayParent: string
+  path: string
+  status: 'available' | 'directory' | 'occupied'
+  suggestion?: string
+}
+
 export interface WorkspaceStateResolveResult {
   valid: boolean
   workspacePath: string | null
@@ -265,6 +279,8 @@ export interface WorkspaceStateApiContract {
   saveBrief: (input: SaveBrief) => Promise<WorkspaceBriefSnapshot>
   getSettings: (workspacePath: string) => Promise<WorkspaceSettingsSnapshot>
   saveSettings: (input: SaveWorkspaceSettings) => Promise<WorkspaceSettingsSnapshot>
+  inspectWorkspaceEntry: (path: string) => Promise<WorkspaceEntry | null>
+  previewWorkspaceDestination: (parent: string, name: string) => Promise<WorkspaceDestination>
   createWorkspace: (input: CreateWorkspace) => Promise<WorkspaceSettingsSnapshot>
   diaryDocument: (input: DiaryDocumentInput) => Promise<DiaryDocument>
   verifyLocalIdentity: (path: string, projectId: string) => Promise<void>
@@ -321,6 +337,12 @@ export const workspaceStateIpc = {
   getSettings: defineIpcCall<[string], WorkspaceSettingsSnapshot>('workspaceState:getSettings'),
   saveSettings: defineIpcCall<[SaveWorkspaceSettings], WorkspaceSettingsSnapshot>(
     'workspaceState:saveSettings',
+  ),
+  inspectWorkspaceEntry: defineIpcCall<[string], WorkspaceEntry | null>(
+    'workspaceState:inspectWorkspaceEntry',
+  ),
+  previewWorkspaceDestination: defineIpcCall<[string, string], WorkspaceDestination>(
+    'workspaceState:previewWorkspaceDestination',
   ),
   createWorkspace: defineIpcCall<[CreateWorkspace], WorkspaceSettingsSnapshot>(
     'workspaceState:createWorkspace',

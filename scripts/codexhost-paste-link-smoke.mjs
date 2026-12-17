@@ -626,6 +626,7 @@ try {
 
   await page.getByRole('button', { name: '返回工作台' }).click()
   await page.getByRole('button', { name: '新建或打开项目' }).click()
+  await page.locator('.wo-panel').getByRole('button', { name: '远程项目', exact: true }).click()
   await page.getByRole('button', { name: /CodexHost 远程/ }).click()
   await page.getByText('一键接入本机 CodexHost，或粘贴登录链接添加另一台电脑').waitFor()
   await page.getByRole('button', { name: '＋ 添加电脑' }).first().click()

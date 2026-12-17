@@ -59,6 +59,8 @@ import type {
   ActiveLocalWorkspaceSnapshot,
   WorkspaceStateLocalWorkspaceSummary,
   WorkspaceStateResolveResult,
+  WorkspaceDestination,
+  WorkspaceEntry,
   WorkspaceStateSnapshot,
 } from '../../shared/ipc/workspace-state'
 import { CompanyWorkspaceService } from '../company-workspace/company-workspace-service'
@@ -1178,13 +1180,12 @@ export class WorkspaceStateService {
         watchGeneration: generation,
         errorCode: ['invalid', 'unavailable'].includes(snapshot.status) ? snapshot.status : null,
       }
+    return { ...snapshot, displayPath: this.displayWorkspacePath(snapshot.workspaceKey) }
+  }
+
+  private displayWorkspacePath(root: string): string {
     const home = app.getPath('home')
-    const root = snapshot.workspaceKey
-    return {
-      ...snapshot,
-      displayPath:
-        root === home || root.startsWith(home + sep) ? '~' + root.slice(home.length) : root,
-    }
+    return root === home || root.startsWith(home + sep) ? '~' + root.slice(home.length) : root
   }
   async getBrief(path: string, authorize: (root: string) => void) {
     const generation = this.activeLocalWorkspace.generation
@@ -1231,9 +1232,66 @@ export class WorkspaceStateService {
     )
   }
 
-  async createWorkspace(input: CreateWorkspace): Promise<WorkspaceSettingsSnapshot> {
+  /** Read only. Opening the chooser must never initialize folders, repair identity or change Git excludes. */
+  async inspectWorkspaceEntry(
+    path: string,
+    authorize: (root: string) => void,
+  ): Promise<WorkspaceEntry | null> {
+    let root: string
+    try {
+      root = await this.resolveLocalWorkspacePath(path)
+    } catch (error) {
+      if (isMissingFileError(error)) return null
+      throw error
+    }
+    authorize(root)
+    const { settings } = await readWorkspaceSettings(root)
+    const identity = await this.inspectFixedIdentity(root).catch(() => null)
+    return {
+      name: settings.name,
+      type: settings.type,
+      displayPath: this.displayWorkspacePath(root),
+      projectId: identity?.projectId ?? null,
+    }
+  }
+
+  async previewWorkspaceDestination(
+    parent: string,
+    name: string,
+    authorize: (root: string) => void,
+  ): Promise<WorkspaceDestination> {
+    const root = await this.resolveLocalWorkspacePath(parent)
+    authorize(root)
+    const leaf = createWorkspaceSchema.shape.directoryName.parse(name)
+    const path = join(root, leaf)
+    const probe = (candidate: string) =>
+      lstat(candidate).catch((error: unknown) => {
+        if (isMissingFileError(error)) return null
+        throw error
+      })
+    const entry = await probe(path)
+    const displayParent = this.displayWorkspacePath(root)
+    if (!entry) return { path, displayParent, status: 'available' }
+    const result: WorkspaceDestination = {
+      path,
+      displayParent,
+      status: entry.isDirectory() ? 'directory' : 'occupied',
+    }
+    for (let index = 2; index <= 100; index++) {
+      const suffix = ' ' + index
+      const suggestion = leaf.slice(0, 80 - suffix.length).replace(/[\uD800-\uDBFF]$/u, '') + suffix
+      if (!(await probe(join(root, suggestion)))) return { ...result, suggestion }
+    }
+    return result
+  }
+
+  async createWorkspace(
+    input: CreateWorkspace,
+    authorize?: (root: string) => void,
+  ): Promise<WorkspaceSettingsSnapshot> {
     const value = createWorkspaceSchema.parse(input)
     const parent = await this.resolveLocalWorkspacePath(value.parentPath)
+    authorize?.(parent)
     const root = join(parent, value.directoryName)
     await mkdir(root) // exclusive: an existing destination is never merged or removed
     try {

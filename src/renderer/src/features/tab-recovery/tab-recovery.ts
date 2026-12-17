@@ -201,7 +201,15 @@ async function openBrowserEntry(
     }
     return result.tabId
   }
-  tabStore.openTab({ ...common, browserProfile: null, forceNew: !entry.filePath })
+  if (!entry.filePath) {
+    const result = await openDefaultBrowserTab(context.workspaceRef, {
+      initialUrl: entry.url,
+      title: entry.title,
+      reuseSiteLogin: true,
+    })
+    return result.tabId
+  }
+  tabStore.openTab(common)
   return activeTabId()
 }
 

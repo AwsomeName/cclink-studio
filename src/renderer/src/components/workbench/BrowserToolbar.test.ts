@@ -66,7 +66,9 @@ describe('shouldNavigateBrowserAddress', () => {
 
 describe('getBrowserEnvironmentLabel', () => {
   it('distinguishes ordinary browsing, new accounts, and saved accounts', () => {
-    expect(getBrowserEnvironmentLabel({ title: '浏览器', browserProfile: null })).toBe('默认环境')
+    expect(getBrowserEnvironmentLabel({ title: '浏览器', browserProfile: null })).toBe(
+      '当前页面暂不可保存账号',
+    )
     expect(
       getBrowserEnvironmentLabel({
         title: '登录页',

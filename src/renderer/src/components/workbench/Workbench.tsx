@@ -413,10 +413,6 @@ export function Workbench({
 
   const openBrowserAccount = useCallback(
     (accountId: string): void => {
-      if (activeWorkspaceRef.kind !== 'local') {
-        showToast('请先打开本地工作空间，再打开已保存账号', 'error')
-        return
-      }
       const blankTabId = showBrowserNewTab ? activeTabId : null
       void resolveAndOpenWebResourceTab(accountId, activeWorkspaceRef)
         .then(() => {
@@ -430,10 +426,6 @@ export function Workbench({
   )
 
   const addBrowserAccount = useCallback((): void => {
-    if (activeWorkspaceRef.kind !== 'local') {
-      showToast('请先打开本地工作空间，再添加账号', 'error')
-      return
-    }
     const blankTabId = showBrowserNewTab ? activeTabId : null
     void openWebAccountDraftTab(activeWorkspaceRef).then((result) => {
       if (!result.success) {

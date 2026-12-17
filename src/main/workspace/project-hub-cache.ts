@@ -14,6 +14,7 @@ const hash = z.string().regex(/^[a-f0-9]{40}$/)
 const history = z.object({
   repo: hubRepo,
   checkedAt: z.number(),
+  release: z.object({ tag: z.string(), date: z.iso.datetime({ offset: true }) }).optional(),
   branch: z.string(),
   error: z.string().optional(),
   commits: z
@@ -21,6 +22,7 @@ const history = z.object({
     .max(12),
 })
 const snapshot = hubRegistry.extend({
+  readerVersion: z.number().optional(),
   repository: hubRepo,
   revision: hash,
   directory: z.literal(''),

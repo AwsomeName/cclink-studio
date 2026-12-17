@@ -197,10 +197,10 @@ Codex ACP。供应商无关的 Model Adapter 与自有模型循环尚未交付�
   收藏；“网站与账号”Activity 入口保留，用于管理已命名账号和运营矩阵。两个入口共享同一个
   Tab Store、`BrowserManager`、popup/新标签链路和恢复生命周期，不得创建第二种 Browser Tab、
   第二套窗口或第二个 Session owner。
-- 本地普通 Browser Tab 创建时即由 `WebResourceService` 分配可持久化的草稿 Profile。用户可先
+- 所有工作空间的普通 Browser Tab 在首次加载前统一由 `WebResourceService` 分配可持久化的草稿 Profile。用户可先
   正常浏览和登录，点击“保存账号和登录状态”时只把当前草稿 Profile 原地登记为正式账号；不得
-  reload、切换 partition、复制 Cookie 或要求再次登录。不同普通 Tab 的草稿 Profile 相互独立，
-  因而可以分别保存同站不同账号；popup 和网页新标签继承来源 Tab 的 Profile 与草稿引用。
+  reload、切换 partition、复制 Cookie 或要求再次登录。同站仅有一个未保存登录环境时可在当前项目复用，
+  「添加账号」始终新建独立草稿。popup 和网页新标签继承来源 Tab 的 Profile 与草稿引用。
 - `WebResourceService` 缺失或创建草稿失败时，普通浏览必须降级到 `BrowserManager` 默认 Session
   并继续可用；降级 Tab 不得伪装成可保存账号。已保存账号始终复用保存前的同一 Profile，关闭
   Tab、切换工作空间和重启 Studio 都不得改变其登录环境。
@@ -233,7 +233,9 @@ Codex ACP。供应商无关的 Model Adapter 与自有模型循环尚未交付�
   可见 Browser Tab 执行读取、点击、填写、上传和下载。账号目录可见本身仍不是执行授权；
   账号有歧义、已归档、实时身份无法核验或运行关联不完整时必须 fail-closed。
 - Agent 账号执行必须复用人工启动的同一账号解析和 Workspace/Tab 投影入口：主进程校验
-  `accountId`，renderer 只负责在当前工作空间创建或激活可见 Tab，BrowserTask 在创建时固定
+  `accountId`，renderer 只负责在当前工作空间创建或激活可见 Tab。依据 ADR 0065，用户直接关联
+  的网页先固定 Tab，首次操作已保存账号时主进程自动校验并取得账号租约，保存中的任务沿用同一
+  Profile。账号操作前固定
   `accountId + tabId + profileId + conversationId + agentRunId`。模型永远不取得 Profile、密码、
   Cookie、Token 或验证码，也不得通过全局活跃页面、URL 或 Cookie 猜测账号。
 - 用户明确任务覆盖普通网页操作；对外提交、发布、发送、删除、注销、法律声明、付款、

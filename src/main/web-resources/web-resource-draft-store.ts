@@ -31,7 +31,7 @@ const snapshotSchema = z
         z
           .object({
             id: z.uuid(),
-            workspaceId: z.uuid(),
+            workspaceId: z.union([z.uuid(), z.string().regex(/^browser:[a-f0-9]{64}$/)]),
             browserProfileId: z
               .string()
               .min(1)

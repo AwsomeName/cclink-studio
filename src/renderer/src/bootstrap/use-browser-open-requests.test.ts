@@ -51,7 +51,7 @@ afterEach(() => {
 })
 
 describe('openRequestedBrowserTab', () => {
-  it('opens an ordinary Tab without a login draft when the Agent requires one', async () => {
+  it('opens an exact, saveable new workbench Tab for browser_new_tab', async () => {
     useTabStore.setState({
       tabs: [
         {
@@ -70,15 +70,18 @@ describe('openRequestedBrowserTab', () => {
     await openRequestedBrowserTab({
       initialUrl: 'about:blank',
       workspaceKey: '/workspace/a',
-      ordinaryOnly: true,
+      forceNew: true,
+      newTabId: 'browser-request-49b7ff30-c96a-4c2c-80fd-ababb8279c72',
     })
 
     const state = useTabStore.getState()
     const opened = state.tabs.find((tab) => tab.id === state.activeTabId)
-    expect(opened?.id).not.toBe('login-draft')
-    expect(opened).toMatchObject({ type: 'browser', browserProfile: null })
-    expect(opened?.webResourceDraftRef).toBeUndefined()
-    expect(window.cclinkStudio.webResources.beginDraft).not.toHaveBeenCalled()
+    expect(opened).toMatchObject({
+      id: 'browser-request-49b7ff30-c96a-4c2c-80fd-ababb8279c72',
+      browserProfile: 'profile-request',
+      webResourceDraftRef: { draftId: 'draft-request' },
+    })
+    expect(window.cclinkStudio.webResources.beginDraft).toHaveBeenCalledOnce()
   })
 
   it.each(['publishing-control', 'account-home'])(
@@ -162,7 +165,15 @@ describe('openRequestedBrowserTab', () => {
     useTabStore.setState({
       tabs: [
         { id: 'file-a', type: 'editor', title: '文件', icon: 'F', workspaceRef },
-        { id: 'browser-a', type: 'browser', title: '浏览器', icon: 'B', workspaceRef },
+        {
+          id: 'browser-a',
+          type: 'browser',
+          title: '浏览器',
+          icon: 'B',
+          workspaceRef,
+          browserProfile: 'draft-a',
+          webResourceDraftRef: { draftId: 'draft-a' },
+        },
       ],
       activeTabId: 'file-a',
     })
@@ -176,7 +187,7 @@ describe('openRequestedBrowserTab', () => {
     expect(useTabStore.getState().tabs).toHaveLength(2)
   })
 
-  it('ignores the active account Tab and activates the existing ordinary Tab for Agent browsing', async () => {
+  it('does not select an old shared session or an unrelated account for Agent navigation', async () => {
     useTabStore.setState({
       tabs: [
         {
@@ -205,8 +216,10 @@ describe('openRequestedBrowserTab', () => {
       workspaceKey: '/workspace/a',
     })
 
-    expect(useTabStore.getState().activeTabId).toBe('browser-default')
-    expect(useTabStore.getState().tabs).toHaveLength(2)
+    expect(useTabStore.getState().getActiveTab()?.webResourceDraftRef?.draftId).toBe(
+      'draft-request',
+    )
+    expect(useTabStore.getState().tabs).toHaveLength(3)
   })
 
   it('reuses the active saveable ordinary draft for Agent browsing', async () => {
@@ -713,7 +726,7 @@ it('does not switch projects for a background Agent browser request, even with a
     accountId: 'account-b',
     sourceTabId: 'tab-b',
   })
-  await openRequestedBrowserTab({ workspaceKey: '/workspace/b', ordinaryOnly: true })
+  await openRequestedBrowserTab({ workspaceKey: '/workspace/b', forceNew: true })
   expect(workspaceOpenMocks.openWorkspaceRef).not.toHaveBeenCalled()
   expect(useTabStore.getState().tabs).toEqual([])
 })

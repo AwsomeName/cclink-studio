@@ -1,21 +1,33 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { hubRepo, type HubOverview, type HubAction } from '@shared/project-hub'
-import { useFloatingSurfaceRegistration } from '../../components/common/floating-surface-registry'
+import { useHub } from './hub-context'
+import { ResearchPage, pageName } from './ResearchPages'
 import {
   IconArrowLeft,
   IconBranch,
   IconRefresh,
   IconSearch,
+  IconProjects,
+  IconChevronRight,
+  IconChevronDown,
+  IconList,
+  IconFile,
+  IconFolder,
+  IconCube,
+  IconHome,
+  IconDatabase,
+  IconClose,
   IconSettings,
 } from '../../components/common/Icons'
 import { useAppPageStore } from '../../stores/app-page-store'
-import { useToastStore } from '../../components/common/Toast'
-import { dateTime, projectCards, type BoardCard } from './board-model'
-import { HubDetails, coverUrl } from './HubDetails'
+
+import { dateTime } from './board-model'
+
 import './project-hub.css'
 
 type Load = (action: HubAction) => Promise<void>
 function Sources({ data, load, busy }: { data: HubOverview | null; load: Load; busy: boolean }) {
+  const { research } = useHub()
   const [value, setValue] = useState(data?.repository ?? data?.catalog?.repository ?? '')
   const repo = value
     .trim()
@@ -66,7 +78,7 @@ function Sources({ data, load, busy }: { data: HubOverview | null; load: Load; b
             {data.repository ?? data.directory}　{data.revision?.slice(0, 7)}　
             {dateTime(data.readAt)}（北京时间）
           </p>
-          {data.issues.map((i, j) => (
+          {[...data.issues, ...(research?.issues ?? [])].map((i, j) => (
             <p className="hub-warning" key={j}>
               {i}
             </p>
@@ -84,287 +96,213 @@ function Sources({ data, load, busy }: { data: HubOverview | null; load: Load; b
     </div>
   )
 }
-function Board({
-  data,
-  busy,
-  load,
-  settings,
+function Tree({
+  title,
+  children,
+  expanded = true,
 }: {
-  data: HubOverview
-  busy: boolean
-  load: Load
-  settings: () => void
+  title: string
+  children: React.ReactNode
+  expanded?: boolean
 }) {
-  const key = 'studio.project-board.archive.' + (data.repository ?? data.directory)
-  const [archive, setArchive] = useState<Record<string, boolean>>(() => {
-    try {
-      const v = JSON.parse(localStorage.getItem(key) ?? '{}')
-      if (v && typeof v === 'object' && !Array.isArray(v)) return v
-    } catch {
-      /* Storage can be disabled. */
-    }
-    return {}
-  })
-  const [archived, setArchived] = useState(false)
-  const [search, setSearch] = useState('')
-  const [id, select] = useState('')
-  const list = useRef<HTMLDivElement>(null)
-  const scroll = useRef(0)
-  const cards = projectCards(data)
-  const project = cards.find((p) => p.id === id)
-  const hidden = (p: BoardCard) => (typeof archive[p.id] === 'boolean' ? archive[p.id] : p.archived)
-  const count = cards.filter(hidden).length
-  const visible = cards.filter(
-    (p) =>
-      hidden(p) === archived &&
-      [p.id, p.repo, p.name, p.description, p.scope]
-        .join(' ')
-        .toLowerCase()
-        .includes(search.trim().toLowerCase()),
-  )
-  function back() {
-    select('')
-    requestAnimationFrame(() => {
-      if (list.current) {
-        list.current.scrollTop = scroll.current
-        list.current
-          .querySelector<HTMLElement>('[data-selected=true]')
-          ?.focus({ preventScroll: true })
-      }
-    })
-  }
-  const [last, remember] = useState('')
-  function move(p: BoardCard) {
-    const next = { ...archive, [p.id]: !hidden(p) }
-    try {
-      localStorage.setItem(key, JSON.stringify(next))
-    } catch {
-      useToastStore.getState().show('无法保存本机归档偏好', 'error')
-      return
-    }
-    setArchive(next)
-    back()
-    useToastStore.getState().show(p.name + (hidden(p) ? ' 已恢复' : ' 已归档到本机列表'), 'info')
-  }
-  const failures = Object.values(data.histories).filter((h) => h.error)
-  const status = data.offline
-    ? '离线快照'
-    : data.cliLogin
-      ? 'GitHub CLI · ' + data.cliLogin
-      : data.repository
-        ? 'GitHub · Studio'
-        : '本机目录 · 含未提交内容'
-  const refresh = (
-    <button
-      className="hub-btn"
-      aria-label="刷新"
-      title="刷新"
-      disabled={busy}
-      onClick={() => void load('refresh')}
-    >
-      <IconRefresh size={18} />
-    </button>
-  )
+  const [open, toggle] = useState(expanded)
   return (
-    <div className="hub-view" ref={list} key={project?.id ?? 'board'}>
-      <header className="hub-flex hub-crumb">
-        {project ? (
-          <>
-            <button onClick={back}>
-              <IconArrowLeft />
-              项目看板
-            </button>{' '}
-            / <span>{project.name}</span>
-            <div className="hub-grow" />
-            {refresh}
-          </>
-        ) : (
-          <>
-            <button onClick={settings} title={data.repository ?? data.directory}>
-              {data.catalog?.title ?? data.repository?.split('/')[0] ?? '本机'}　/　
-              <IconBranch />
-              {data.repository?.split('/')[1] ?? data.directory.split(/[/\\]/).pop()}
-            </button>
-            <div className="hub-grow" />
-          </>
-        )}
-        <button onClick={() => useAppPageStore.getState().showWorkbench()}>返回工作台</button>
-        <button aria-label="数据来源" title="数据来源" onClick={settings}>
-          <IconSettings size={18} />
-        </button>
-      </header>
-      {project ? (
-        <HubDetails p={project} data={data} archived={hidden(project)} move={() => move(project)} />
-      ) : (
-        <>
-          <div className="hub-flex hub-toolbar">
-            <h1>项目看板</h1>
-            <button className="hub-btn" aria-pressed={!archived} onClick={() => setArchived(false)}>
-              全部 {cards.length - count}
-            </button>
-            <button className="hub-btn" aria-pressed={archived} onClick={() => setArchived(true)}>
-              已归档 {count}
-            </button>
-            <div className="hub-grow" />
-            <label>
-              <IconSearch size={18} />
-              <input
-                type="search"
-                aria-label="搜索项目"
-                placeholder="搜索项目"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-            </label>
-            {refresh}
-          </div>
-          <div className="hub-grid">
-            {visible.map((p) => {
-              const head = p.commits[0]
-              const summary =
-                head?.summary ??
-                (!p.repo
-                  ? '待登记 GitHub 地址'
-                  : !data.repository
-                    ? '本机目录 · 未连接 GitHub'
-                    : (p.history?.error ?? '暂无提交'))
-              return (
-                <button
-                  type="button"
-                  className="hub-card"
-                  key={p.id}
-                  data-selected={last === p.id}
-                  onClick={() => {
-                    scroll.current = list.current?.scrollTop ?? 0
-                    remember(p.id)
-                    select(p.id)
-                  }}
-                >
-                  <img alt="" src={coverUrl(p)} />
-                  {p.unconfirmed && <small className="hub-flag">日记关联</small>}
-                  <span className="hub-copy">
-                    <strong>
-                      <span>{p.name}</span>↗
-                    </strong>
-                    <span title={p.scope}>{p.description}</span>
-                    <span title={head?.title ?? summary}>{summary}</span>
-                    <small>
-                      <IconBranch size={15} />
-                      <code>{head?.sha.slice(0, 7) ?? '—'}</code>
-                      <span className="hub-grow" />
-                      {p.history?.error && (
-                        <em title={p.history.error}>{head ? '缓存' : '读取失败'}</em>
-                      )}
-                      {head && (
-                        <time title={dateTime(head.date) + ' 北京时间'}>
-                          {dateTime(head.date).slice(5).replace('-', '/')}
-                        </time>
-                      )}
-                    </small>
-                  </span>
-                </button>
-              )
-            })}
-          </div>
-          {!visible.length && (
-            <p className="hub-blank">
-              {search ? '没有匹配的项目' : archived ? '没有已归档项目' : '没有在列项目'}
-            </p>
-          )}
-        </>
-      )}
-      <footer className="hub-flex">
-        <IconBranch />
-        {data.repository ? '最近提交 · 默认分支' : '本地只读'}
-        <div className="hub-grow" />
-        <button
-          className={data.offline || data.issues.length || failures.length ? 'hub-warning' : ''}
-          onClick={settings}
-        >
-          {busy
-            ? '刷新中…'
-            : data.offline
-              ? '查看离线原因'
-              : failures.length
-                ? failures.length + ' 个仓库失败'
-                : data.issues.length
-                  ? data.issues.length + ' 个读取提示'
-                  : ''}
-          <span>
-            {status} · {dateTime(data.readAt)}
-          </span>
-        </button>
-      </footer>
+    <div className="hub-tree">
+      <button aria-expanded={open} onClick={() => toggle(!open)}>
+        {open ? <IconChevronDown /> : <IconChevronRight />}
+        {title}
+      </button>
+      {open && <div>{children}</div>}
     </div>
   )
 }
-
-export function ProjectHub(): React.ReactElement {
-  useFloatingSurfaceRegistration(true)
-  const [data, setData] = useState<HubOverview | null>(null)
-  const [busy, setBusy] = useState(true)
-  const [error, setError] = useState('')
-  const [show, setShow] = useState(false)
-  const request = useRef(0)
-  async function load(action: HubAction) {
-    const id = ++request.current
-    setBusy(true)
-    setError('')
-    try {
-      const next = await window.cclinkStudio.workspaceState.hubOverview(action)
-      if (id !== request.current || !next) return
-      setData(next)
-      if (action === 'read' && next.offline) {
-        await load('refresh')
-        return
-      }
-      if (action === 'choose' || typeof action === 'object') setShow(false)
-    } catch (e) {
-      if (id === request.current) setError(e instanceof Error ? e.message : String(e))
-    } finally {
-      if (id === request.current) setBusy(false)
-    }
+export function HubSidebar() {
+  const { research: r, route, go, hidden, setShow } = useHub()
+  function row(dest: string, label: string, icon = <IconFile />) {
+    return (
+      <button
+        key={dest}
+        title={label}
+        onClick={() => go(dest)}
+        aria-current={route === dest ? 'page' : undefined}
+      >
+        {icon}
+        <span>{label}</span>
+      </button>
+    )
   }
-  useEffect(() => {
-    const timer = setTimeout(() => void load('read'), 0)
-    return () => {
-      clearTimeout(timer)
-      request.current++
-    }
-  }, [])
+  return (
+    <aside className="hub-sidebar" aria-label="研发导览">
+      <header>
+        <IconProjects />
+        项目管理
+        <span className="hub-grow" />
+        <button
+          aria-label="查找项目"
+          onClick={() => {
+            go('projects')
+            requestAnimationFrame(() =>
+              document.querySelector<HTMLInputElement>('.hub-search input')?.focus(),
+            )
+          }}
+        >
+          <IconSearch />
+        </button>
+      </header>
+      {r && (
+        <>
+          <div className="hub-tree-body">
+            {row('home', '研发总览', <IconHome />)}
+            {!!r.groups.length && (
+              <Tree title="产品矩阵">
+                {r.groups.map((g) => row('product:' + g.id, g.name, <IconCube />))}
+              </Tree>
+            )}
+            {!!r.services.length && (
+              <Tree title="公共服务">
+                {r.services
+                  .filter((p) => !hidden(p))
+                  .map((p) => row('project:' + p.id, p.name, <IconDatabase />))}
+              </Tree>
+            )}
+            <Tree title="研发项目" expanded={false}>
+              {row('projects', '全部项目', <IconProjects />)}
+              {r.projects
+                .filter((p) => !hidden(p))
+                .map((p) => row('project:' + p.id, p.name, <IconFolder />))}
+            </Tree>
+            <Tree title="研发管理">
+              {['daily', 'plans', 'changes', 'contracts'].map((id) =>
+                row(id, pageName(r, id), <IconList />),
+              )}
+            </Tree>
+            {row('knowledge', '研发知识库', <IconFolder />)}
+            {row('repos', 'Git 仓库', <IconBranch />)}
+          </div>
+          <footer>
+            {row('file:projects/registry.json', '项目登记表')}
+            <button title={r.data.repository ?? r.data.directory} onClick={() => setShow(true)}>
+              <IconBranch />
+              {(r.data.repository ?? r.data.directory).split('/').at(-1)}
+            </button>
+          </footer>
+        </>
+      )}
+    </aside>
+  )
+}
+
+export function ProjectHub() {
+  const {
+    research: r,
+    busy,
+    error,
+    setError,
+    show,
+    setShow,
+    load,
+    go,
+    back,
+    path,
+    route,
+  } = useHub()
+  const data = r?.data
+  const exit = () => useAppPageStore.getState().showWorkbench()
+  const count = (data?.issues.length ?? 0) + (r?.issues.length ?? 0)
+  const failures = data && Object.values(data.histories).filter((h) => h.error).length
+  const status = data?.offline
+    ? '离线快照'
+    : data?.cliLogin
+      ? 'GitHub CLI · ' + data.cliLogin
+      : data?.repository
+        ? 'GitHub · Studio'
+        : '本机目录 · 含未提交内容'
   return (
     <section className="project-hub" aria-label="项目管理">
-      {data && (
-        <div className="hub-frame" hidden={show}>
-          <Board
-            data={data}
-            busy={busy}
-            key={data.repository ?? data.directory}
-            load={load}
-            settings={() => setShow(true)}
-          />
-        </div>
-      )}
-      {(!data || show) && (
+      {!r || show ? (
         <div className="hub-view">
-          <header className="hub-flex hub-crumb">
+          <header className="hub-flex hub-toolbar">
             <button
               onClick={() => {
                 setError('')
                 if (data) setShow(false)
-                else useAppPageStore.getState().showWorkbench()
+                else exit()
               }}
             >
               <IconArrowLeft />
-              {data ? '项目看板' : '返回工作台'}
+              {data ? '返回' : '返回工作台'}
             </button>
           </header>
           {!data && busy ? (
-            <p className="hub-blank">正在读取项目登记…</p>
+            <p>正在读取项目登记…</p>
           ) : (
-            <Sources data={data} load={load} busy={busy} />
+            <Sources data={data ?? null} busy={busy} load={load} />
           )}
         </div>
+      ) : (
+        <>
+          <header className="hub-flex hub-toolbar">
+            <div className="hub-tabs">
+              {path.slice(-4).map((id) => (
+                <button
+                  key={id}
+                  aria-pressed={id === route}
+                  title={pageName(r, id)}
+                  onClick={() => go(id)}
+                >
+                  <span>{pageName(r, id)}</span>
+                </button>
+              ))}
+              {route !== 'home' && (
+                <button aria-label="项目看板" title="返回上级" onClick={back}>
+                  <IconClose />
+                </button>
+              )}
+            </div>
+            <span className="hub-grow" />
+            <button title="返回工作台" aria-label="返回工作台" onClick={exit}>
+              <IconArrowLeft />
+            </button>
+            <button aria-label="数据来源" title="数据来源" onClick={() => setShow(true)}>
+              <IconSettings />
+            </button>
+            <button
+              aria-label="刷新"
+              title="刷新"
+              disabled={busy}
+              onClick={() => void load('refresh')}
+            >
+              <IconRefresh />
+            </button>
+          </header>
+          <div className="hub-view" key={route}>
+            <ResearchPage r={r} />
+          </div>
+          <footer className="hub-flex">
+            <IconBranch />
+            <span title={data?.revision}>
+              {data?.repository ? data.revision?.slice(0, 7) : '本地只读'}
+            </span>
+            <span className="hub-grow" />
+            <button
+              className={data?.offline || count || failures ? 'hub-warning' : ''}
+              onClick={() => setShow(true)}
+            >
+              {busy
+                ? '刷新中…'
+                : data?.offline
+                  ? '查看离线原因'
+                  : failures
+                    ? failures + ' 个仓库失败'
+                    : count
+                      ? count + ' 个读取提示'
+                      : ''}
+              <span>
+                {status} · {dateTime(r.data.readAt)}
+              </span>
+            </button>
+          </footer>
+        </>
       )}
       {error && (
         <button className="hub-error" role="alert" onClick={() => setError('')}>

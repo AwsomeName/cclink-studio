@@ -178,7 +178,7 @@ describe('conversation-run-controller', () => {
       cancelImageImport('local:agent-1')
     }
   })
-  it('挂载未保存登录环境的浏览器 Tab 时仍可启动 Agent，由工具层只放开读取', async () => {
+  it('挂载未保存登录环境的浏览器 Tab 时可启动 Agent', async () => {
     const conversation = createConversation({
       scope: { kind: 'browser', instanceId: 'draft-tab' },
       mountedResources: [
@@ -335,6 +335,24 @@ describe('conversation-run-controller', () => {
     })
     expect(store.enqueueMessage).toHaveBeenCalledWith('稍后执行', 'agent-1')
     expect(agentApi.sendMessage).not.toHaveBeenCalled()
+  })
+
+  it('attaches reading references only on the explicit text turn and leaves them out of the user transcript', async () => {
+    const { controller, store, agentApi } = createHarness(createConversation())
+    const reference = { materials: '{"source":"registry.json"}', label: '示例产品' }
+    await expect(controller.send('查阅资料', reference)).resolves.toMatchObject({
+      status: 'accepted',
+    })
+    expect(agentApi.sendMessage).toHaveBeenCalledWith(
+      'agent-1',
+      expect.objectContaining({
+        toolAccess: 'none',
+        message: expect.stringContaining(reference.materials),
+      }),
+    )
+    expect(store.setInput).toHaveBeenCalledWith('', 'agent-1')
+    expect(store.addUserMessage.mock.calls[0][0]).toBe('查阅资料\n\n〔资料 · 示例产品〕')
+    expect(store.enqueueMessage).not.toHaveBeenCalled()
   })
 
   it('refuses a text-only dispatch during running work instead of queuing a detached job', async () => {

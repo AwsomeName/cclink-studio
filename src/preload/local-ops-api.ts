@@ -29,7 +29,9 @@ export const gitBackupApi: GitBackupApiContract = {
   getProjectStatus: (workspacePath) =>
     invokeIpcContract(gitBackupIpc.getProjectStatus, workspacePath),
   backup: (input) => invokeIpcContract(gitBackupIpc.backup, input),
-  createPrivateRepository: (name) => invokeIpcContract(gitBackupIpc.createPrivateRepository, name),
+  checkPrivateRepository: (url) => invokeIpcContract(gitBackupIpc.checkPrivateRepository, url),
+  createPrivateRepository: (name, exclusive) =>
+    invokeIpcContract(gitBackupIpc.createPrivateRepository, name, exclusive),
   listPrivateRepositories: () => invokeIpcContract(gitBackupIpc.listPrivateRepositories),
 }
 
@@ -82,6 +84,9 @@ export const workspaceStateApi: WorkspaceStateApiContract = {
   saveBrief: (input) => invokeIpcContract(workspaceStateIpc.saveBrief, input),
   getSettings: (path) => invokeIpcContract(workspaceStateIpc.getSettings, path),
   saveSettings: (input) => invokeIpcContract(workspaceStateIpc.saveSettings, input),
+  inspectWorkspaceEntry: (path) => invokeIpcContract(workspaceStateIpc.inspectWorkspaceEntry, path),
+  previewWorkspaceDestination: (parent, name) =>
+    invokeIpcContract(workspaceStateIpc.previewWorkspaceDestination, parent, name),
   createWorkspace: (input) => invokeIpcContract(workspaceStateIpc.createWorkspace, input),
   diaryDocument: (input) => invokeIpcContract(workspaceStateIpc.diaryDocument, input),
   verifyLocalIdentity: (path, id) =>

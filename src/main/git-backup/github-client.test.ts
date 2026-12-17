@@ -11,6 +11,25 @@ function response(status: number, body: unknown) {
 }
 
 describe('GitHubClient', () => {
+  it('does not reuse an existing private repository when creating a new workspace', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      response(200, {
+        name: 'demo',
+        full_name: 'user/demo',
+        private: true,
+        clone_url: 'https://github.com/user/demo.git',
+        permissions: { push: true },
+      }),
+    )
+    const client = new GitHubClient('token', fetchMock)
+    await expect(client.getOrCreatePrivateRepository('user', 'demo', true)).rejects.toMatchObject({
+      code: 'REMOTE_CONFLICT',
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    await expect(client.getOrCreatePrivateRepository('user', 'demo')).resolves.toMatchObject({
+      fullName: 'user/demo',
+    })
+  })
   it('creates repository names as private repositories', async () => {
     const fetchMock = vi
       .fn()

@@ -48,6 +48,19 @@ export class BrowserTaskRuntime {
 
   startTask(options: StartBrowserTaskOptions): BrowserTaskRun {
     const accountId = options.correlation?.accountId
+    const existing = this.getActiveTaskForTab(options.tabId)
+    // 先校验目标页归属，再释放任何账号租约。首次工具调用也可能直接走到这里。
+    if (
+      existing?.correlation?.conversationId &&
+      existing.correlation.conversationId !== options.correlation?.conversationId &&
+      !(
+        accountId &&
+        existing.correlation.accountId === accountId &&
+        resumesSameAffairAttempt(existing, options)
+      )
+    ) {
+      throw new Error('此网页正在由另一会话操作，请先结束该任务')
+    }
     if (accountId) {
       const owner = this.getLiveAccountLeaseOwner(accountId)
       if (owner?.kind === 'recovery') {
@@ -55,22 +68,16 @@ export class BrowserTaskRuntime {
       }
       const leasedTask = owner?.kind === 'task' ? this.tasks.get(owner.taskRunId) : undefined
       if (leasedTask && !FINAL_STATUSES.has(leasedTask.status)) {
-        const resumesSameAffairAttempt =
-          leasedTask.status === 'paused' &&
-          Boolean(options.correlation?.affairId) &&
-          leasedTask.correlation?.affairId === options.correlation?.affairId &&
-          leasedTask.correlation?.affairAttemptId === options.correlation?.affairAttemptId
         if (
           leasedTask.correlation?.conversationId !== options.correlation?.conversationId &&
-          !resumesSameAffairAttempt
+          !resumesSameAffairAttempt(leasedTask, options)
         ) {
           throw new Error('该账号正在由另一个 Agent 任务使用，请先完成或取消原任务')
         }
         this.cancelTask(leasedTask.id)
       }
     }
-    const existing = this.getActiveTaskForTab(options.tabId)
-    if (existing && !FINAL_STATUSES.has(existing.status)) {
+    if (existing && this.getActiveTaskForTab(options.tabId)?.id === existing.id) {
       this.cancelTask(existing.id)
     }
 
@@ -493,6 +500,18 @@ export class BrowserTaskRuntime {
   }
 }
 
+function resumesSameAffairAttempt(task: BrowserTaskRun, options: StartBrowserTaskOptions): boolean {
+  const next = options.correlation
+  return (
+    task.status === 'paused' &&
+    Boolean(next?.affairId && next.affairAttemptId) &&
+    task.correlation?.affairId === next?.affairId &&
+    task.correlation?.affairAttemptId === next?.affairAttemptId &&
+    task.correlation?.workspaceKey === next?.workspaceKey &&
+    task.correlation?.profileId === next?.profileId
+  )
+}
+
 function cloneTask(task: BrowserTaskRun): BrowserTaskRun {
   return {
     ...task,
@@ -510,6 +529,25 @@ function cloneTask(task: BrowserTaskRun): BrowserTaskRun {
 
 const SENSITIVE_KEY_RE = /(password|passwd|pwd|token|secret|cookie|authorization|api[-_]?key)/i
 
+// 打开页面时使用原 URL，交给模型和动作日志的副本不能携带登录回调凭证。
+export function redactBrowserActionUrl(raw: string): string {
+  if (!raw) return raw
+  try {
+    const url = new URL(raw)
+    url.username = ''
+    url.password = ''
+    const sensitive =
+      /token|secret|key|code|signature|credential|session|auth|password|passwd|cookie|ticket/iu
+    for (const key of [...url.searchParams.keys()]) {
+      if (sensitive.test(key)) url.searchParams.set(key, '[redacted]')
+    }
+    if (sensitive.test(url.hash) && url.hash.includes('=')) url.hash = '[redacted]'
+    return url.href
+  } catch {
+    return '[redacted]'
+  }
+}
+
 export function summarizeBrowserActionParams(
   action: string,
   params: Record<string, unknown>,
@@ -518,6 +556,10 @@ export function summarizeBrowserActionParams(
 
   for (const [key, value] of Object.entries(params)) {
     if (key === 'type') continue
+    if ((key === 'url' || key.endsWith('Url')) && typeof value === 'string') {
+      summary[key] = redactBrowserActionUrl(value)
+      continue
+    }
     if (SENSITIVE_KEY_RE.test(key)) {
       summary[key] = '[redacted]'
       continue

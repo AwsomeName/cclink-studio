@@ -186,7 +186,7 @@ vi.mock('electron', () => ({
   },
 }))
 
-import { browserIpcEvents } from '../../shared/ipc/browser'
+import { browserIpcEvents, parseBrowserOpenTabRequest } from '../../shared/ipc/browser'
 import { BrowserManager, FIT_WIDTH_MEASUREMENT_SCRIPT } from './browser-manager'
 
 const popupDetails = (overrides: Record<string, unknown> = {}) => ({
@@ -221,6 +221,39 @@ describe('BrowserManager popup adoption', () => {
     })
     return { manager, source: electronMocks.createdViews[0].webContents }
   }
+
+  it('requires the requested visible workbench view for Agent new tabs', async () => {
+    const { manager } = await createSource()
+    const workspaceKey = '/workspace/a'
+    const url = 'https://example.test/'
+    await expect(manager.openWorkspaceTab(workspaceKey, 'file:///tmp/example')).rejects.toThrow(
+      'HTTP',
+    )
+    const opened = manager.openWorkspaceTab(workspaceKey, url)
+    const request = electronMocks.mainWindow.webContents.send.mock.calls.find(
+      ([channel]) => channel === browserIpcEvents.requestOpenTab,
+    )
+    const parsed = parseBrowserOpenTabRequest(request?.[1])
+    expect(parsed).toMatchObject({ forceNew: true, workspaceKey, initialUrl: url })
+    const id = parsed!.newTabId!
+    expect(id).toMatch(/^browser-request-/)
+    await manager.createView(id, url, { workspaceKey, profileId: 'draft-profile' })
+    vi.spyOn(manager, 'isViewVisible').mockImplementation((tab) => tab === id)
+    await expect(opened).resolves.toBe(id)
+    expect(manager.getViewProfileId(id)).toBe('draft-profile')
+    manager.destroy()
+  })
+
+  it('loads the first navigation only once when the blank tab becomes visible', async () => {
+    const manager = new BrowserManager(electronMocks.mainWindow as never)
+    const workspaceKey = '/workspace/a'
+    const url = 'https://example.test/editor'
+    await manager.createView('blank', 'about:blank', { workspaceKey, profileId: 'draft' })
+    await manager.navigate('blank', url)
+    manager.setRendererProjectionActive('blank')
+    expect(electronMocks.createdViews[0].webContents.loadURL.mock.calls).toEqual([[url]])
+    manager.destroy()
+  })
 
   it('binds manual downloads as soon as a view exists and releases the last shared session without CDP', async () => {
     const manager = new BrowserManager(electronMocks.mainWindow as never)
@@ -261,7 +294,7 @@ describe('BrowserManager popup adoption', () => {
     await expect(manager.clearCacheAndReload('source-tab')).rejects.toThrow('尚未就绪')
   })
 
-  it('selects the ordinary environment for an Agent even when an account Tab is active', async () => {
+  it('does not silently select a different login when an account Tab is active', async () => {
     const manager = new BrowserManager(electronMocks.mainWindow as never)
     manager.reconcileViews({
       workspaceKey: '/workspace/a',
@@ -289,7 +322,29 @@ describe('BrowserManager popup adoption', () => {
     })
 
     expect(manager.getActiveViewIdForWorkspace('/workspace/a')).toBe('account-tab')
-    expect(manager.getViewIdForWorkspace('/workspace/a')).toBe('ordinary-tab')
+    expect(manager.getViewIdForWorkspace('/workspace/a')).toBeNull()
+    manager.destroy()
+  })
+
+  it('never guesses between multiple background drafts by creation order', async () => {
+    const { manager } = await createSource()
+    const workspaceKey = '/workspace/a'
+    expect(manager.getViewIdForWorkspace(workspaceKey)).toBe('source-tab')
+    await manager.createView('second', 'https://example.test/', {
+      workspaceKey,
+      profileId: 'second-profile',
+    })
+    expect(manager.getViewIdForWorkspace(workspaceKey)).toBeNull()
+    manager.reconcileViews({
+      workspaceKey,
+      views: [
+        { tabId: 'source-tab', profileId: 'wechat' },
+        { tabId: 'second', profileId: 'second-profile' },
+      ],
+      activeTabId: 'second',
+    })
+    expect(manager.getViewIdForWorkspace(workspaceKey)).toBe('second')
+    manager.destroy()
   })
 
   it('does not treat an account environment as an ordinary Agent target', async () => {

@@ -1,0 +1,2413 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>CCLink Studio · 项目首页原型</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #1e1e1e;
+        --side: #252526;
+        --tab: #2d2d2d;
+        --hover: #2a2d2e;
+        --line: #3c3c3c;
+        --rule: #313131;
+        --text: #ccc;
+        --title: #e0e0e0;
+        --dim: #a2a2a2;
+        --link: #9cbfd8;
+        --accent: #007acc;
+        --mono: 'SF Mono', Menlo, monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font:
+          14px/1.65 -apple-system,
+          BlinkMacSystemFont,
+          'Segoe UI',
+          'PingFang SC',
+          sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      button,
+      a {
+        font: inherit;
+        color: inherit;
+        background: none;
+        text-decoration: none;
+        padding: 0;
+        border: 0;
+        cursor: pointer;
+        display: inline-flex;
+        gap: 6px;
+        align-items: center;
+        text-align: left;
+        min-width: 0;
+        border-radius: 3px;
+      }
+      button:hover,
+      a:hover {
+        color: #fff;
+        background: var(--hover);
+      }
+      button:focus-visible,
+      a:focus-visible {
+        outline: 1px solid #548db5;
+        outline-offset: 1px;
+      }
+      svg {
+        width: 16px;
+        height: 16px;
+        flex: none;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.6;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      h1,
+      h2,
+      h3 {
+        font-weight: 600;
+        color: var(--title);
+      }
+      h1 {
+        font-size: 23px;
+        line-height: 1.3;
+        letter-spacing: -0.42px;
+      }
+      h2 {
+        font-size: 14px;
+      }
+      small,
+      .mini {
+        font-size: 12px;
+        color: var(--dim);
+      }
+      code {
+        font: 12px/1.6 var(--mono);
+      }
+      .line {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        flex-wrap: wrap;
+      }
+      .spacer {
+        margin-left: auto;
+      }
+      .rail {
+        position: sticky;
+        top: 0;
+        z-index: 3;
+        height: 36px;
+        display: flex;
+        align-items: center;
+        background: var(--tab);
+        font-size: 13px;
+      }
+      #tabs {
+        display: flex;
+        min-width: 0;
+        overflow: auto;
+        scrollbar-width: none;
+        height: 100%;
+      }
+      .tab {
+        display: flex;
+        align-items: center;
+        flex: none;
+        border-right: 1px solid var(--side);
+        color: var(--dim);
+        position: relative;
+        padding-right: 5px;
+      }
+      .tab.active {
+        box-shadow: inset 0 2px var(--accent);
+        background: var(--bg);
+        color: var(--title);
+      }
+      .tab button {
+        padding: 0 10px;
+        height: 100%;
+        white-space: nowrap;
+      }
+      .tab .x {
+        padding: 3px;
+        height: auto;
+      }
+      .tab .x svg {
+        width: 13px;
+        height: 13px;
+      }
+      .tab:first-child {
+        padding: 0;
+      }
+      .tab:first-child button {
+        padding: 0 13px;
+      }
+      .snapshot {
+        margin: 0 14px 0 auto;
+        padding: 3px 7px;
+        color: var(--dim);
+        white-space: nowrap;
+        flex: none;
+        font-size: 12px;
+      }
+      .snapshot svg {
+        width: 14px;
+      }
+      main {
+        max-width: 1060px;
+        margin: auto;
+        padding: clamp(22px, 4vh, 38px) clamp(20px, 4.3vw, 52px) 28px;
+      }
+      .intro {
+        display: flex;
+        align-items: center;
+        gap: 13px;
+      }
+      .intro img {
+        width: 46px;
+        height: 46px;
+        flex: none;
+      }
+      .name {
+        min-width: 0;
+      }
+      .path {
+        font: 12px/1.6 var(--mono);
+        margin-top: 3px;
+        color: var(--dim);
+        overflow-wrap: anywhere;
+      }
+      .version {
+        font: 12px var(--mono);
+        color: var(--dim);
+        align-self: center;
+        padding: 4px 0;
+      }
+      .branch {
+        font: 12px var(--mono);
+        color: var(--dim);
+        gap: 5px;
+      }
+      .outline {
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        padding: 5px 10px;
+        font-size: 12.5px;
+      }
+      .about {
+        margin-top: 15px;
+        line-height: 1.8;
+        text-wrap: pretty;
+        max-width: 800px;
+      }
+      .tools {
+        margin: 12px 0 21px -6px;
+        color: #b6b6b6;
+        font-size: 13px;
+        gap: 5px;
+      }
+      .tools button,
+      .tools a {
+        padding: 3px 6px;
+      }
+      .tools svg {
+        color: var(--dim);
+        width: 15px;
+      }
+      .tools .split {
+        width: 1px;
+        background: var(--line);
+        height: 12px;
+        margin: 0 5px;
+      }
+      .content {
+        display: grid;
+        grid-template-columns: minmax(0, 2.12fr) minmax(217px, 1fr);
+        column-gap: clamp(25px, 3.7vw, 44px);
+        border-top: 1px solid var(--line);
+        padding-top: 21px;
+      }
+      section,
+      aside {
+        min-width: 0;
+      }
+      aside {
+        border-left: 1px solid var(--line);
+        padding-left: clamp(18px, 3vw, 34px);
+      }
+      .filters {
+        display: flex;
+        align-items: center;
+        gap: clamp(12px, 2.3vw, 25px);
+        min-height: 33px;
+        white-space: nowrap;
+        font-size: 13px;
+        color: var(--dim);
+        overflow: auto;
+        scrollbar-width: none;
+      }
+      .filters button {
+        gap: 5px;
+        border-radius: 0;
+        padding: 0 0 9px;
+        flex: none;
+        border-bottom: 1px solid transparent;
+      }
+      .filters button:hover {
+        background: none;
+      }
+      .filters [aria-pressed='true'] {
+        color: var(--title);
+        border-bottom-color: #9bafbd;
+        font-weight: 550;
+      }
+      .filters span {
+        font-size: 11px;
+        color: #9a9a9a;
+        font-weight: 400;
+      }
+      .filters button:first-child {
+        font-size: 14px;
+      }
+
+      .state {
+        font-size: 12px;
+        display: inline-flex;
+        gap: 6px;
+        align-items: center;
+        white-space: nowrap;
+        color: #ababab;
+      }
+      .state svg {
+        width: 15px;
+        height: 15px;
+      }
+      .state.wait {
+        color: #cdb184;
+      }
+      .state.check {
+        color: #9eb6c7;
+      }
+      .state.merged {
+        color: #9eb8aa;
+      }
+
+      .link {
+        color: var(--link);
+        font-size: 12.5px;
+        white-space: nowrap;
+      }
+      .link svg {
+        width: 13px;
+        height: 13px;
+      }
+      .sources {
+        margin-top: 2px;
+        line-height: 1.7;
+        font-size: 12px;
+        color: var(--dim);
+        display: flex;
+        gap: 7px;
+        align-items: center;
+      }
+      .sources svg {
+        width: 14px;
+      }
+      .sidehead {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        min-height: 23px;
+        margin-bottom: 11px;
+        gap: 10px;
+      }
+      .sidehead .mini {
+        color: var(--link);
+      }
+      .doc {
+        width: calc(100% + 12px);
+        margin-left: -6px;
+        gap: 10px;
+        padding: 7px 6px;
+        font-size: 13.5px;
+      }
+      .doc svg {
+        color: #a8a8a8;
+      }
+      .doc > span {
+        min-width: 0;
+        flex: 1;
+      }
+      .doc code {
+        color: var(--dim);
+        display: block;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        overflow: hidden;
+        font-size: 11.5px;
+      }
+      .doc svg:last-child {
+        width: 13px;
+        opacity: 0.65;
+      }
+      .memo {
+        margin-top: 20px;
+        border-top: 1px solid var(--line);
+        padding-top: 17px;
+      }
+      .memo p {
+        line-height: 1.85;
+        font-size: 13.5px;
+        color: #c2c2c2;
+        text-wrap: pretty;
+      }
+
+      .commit {
+        display: grid;
+        grid-template-columns: 48px 77px 1fr auto;
+        width: calc(100% + 12px);
+        margin-left: -6px;
+        padding: 5px 6px;
+        gap: 10px;
+        font-size: 13px;
+      }
+      .commit time {
+        color: var(--dim);
+        font: 12px var(--mono);
+      }
+      .commit code {
+        color: var(--link);
+      }
+      .commit svg {
+        width: 14px;
+        color: var(--dim);
+      }
+      #toast {
+        position: fixed;
+        bottom: 12px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: #303030;
+        border: 1px solid #484848;
+        font-size: 13px;
+        padding: 7px 14px;
+        box-shadow: 0 3px 16px #0004;
+        border-radius: 4px;
+      }
+      #toast:empty {
+        display: none;
+      }
+      #page {
+        max-width: 905px;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      .back {
+        color: var(--dim);
+        font-size: 13px;
+      }
+      #page h1 {
+        margin-top: 20px;
+      }
+      #page .path {
+        display: block;
+        white-space: normal;
+        line-height: 1.8;
+      }
+      #page .lead {
+        margin: 20px 0;
+        line-height: 1.9;
+      }
+      #page .line {
+        margin-top: 14px;
+      }
+      #page h2 {
+        font-size: 15px;
+        margin: 26px 0 10px;
+      }
+      #page p {
+        white-space: pre-line;
+        overflow-wrap: anywhere;
+        line-height: 1.85;
+      }
+      #page .quote {
+        font-size: 14px;
+        background: var(--side);
+        padding: 15px 17px;
+        border-left: 2px solid #5d6970;
+        margin: 10px 0;
+      }
+      #page .quote + .quote {
+        margin-top: 16px;
+      }
+      #page .file {
+        color: var(--link);
+        font: 12px/1.7 var(--mono);
+        overflow-wrap: anywhere;
+        display: block;
+        white-space: normal;
+      }
+      #page .file:hover {
+        text-decoration: underline;
+        background: transparent;
+      }
+      #page .file svg {
+        display: inline;
+        vertical-align: middle;
+        width: 13px;
+        margin-left: 6px;
+      }
+      #page .mini {
+        margin: 16px 0;
+      }
+      #page .commit {
+        border-bottom: 1px solid var(--rule);
+        padding: 10px 6px;
+      }
+      @media (min-width: 761px) and (max-width: 880px) {
+        .content {
+          column-gap: 22px;
+        }
+        aside {
+          padding-left: 18px;
+        }
+        .filters {
+          gap: 16px;
+        }
+        .state {
+          gap: 4px;
+        }
+      }
+      @media (max-width: 760px) {
+        .content {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        aside {
+          border: 0;
+          border-top: 1px solid var(--line);
+          margin-top: 22px;
+          padding: 17px 0 0;
+        }
+        .doclist {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 3px 20px;
+        }
+        .intro img {
+          width: 41px;
+          height: 41px;
+        }
+        .tools {
+          margin-bottom: 16px;
+        }
+      }
+      @media (max-width: 540px) {
+        main {
+          padding: 21px 17px;
+        }
+        .intro {
+          gap: 9px;
+        }
+        .intro .branch {
+          display: none;
+        }
+        .intro img {
+          width: 36px;
+          height: 36px;
+        }
+        h1 {
+          font-size: 20px;
+        }
+
+        .doclist {
+          display: block;
+        }
+        .tools .split {
+          display: none;
+        }
+        .tools {
+          gap: 2px;
+        }
+        .commit {
+          grid-template-columns: 42px auto 1fr;
+          gap: 6px;
+        }
+        .commit svg {
+          display: none;
+        }
+        .filters {
+          gap: 15px;
+        }
+        .filters button {
+          gap: 3px;
+        }
+        .snapshot {
+          margin-right: 4px;
+        }
+        .snapshot time {
+          display: none;
+        }
+        .path {
+          font-size: 11px;
+        }
+        .about {
+          font-size: 13.5px;
+        }
+        .content {
+          padding-top: 17px;
+        }
+        .version {
+          font-size: 11px;
+        }
+      }
+      .plan {
+        margin-top: 23px;
+        border-top: 1px solid var(--line);
+        padding-top: 17px;
+      }
+      .plan .sidehead {
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .plan .outline {
+        padding: 3px 9px;
+      }
+
+      .stage-nav {
+        gap: 1px;
+        color: var(--dim);
+        font-size: 12px;
+      }
+      .stage-nav button {
+        padding: 4px 6px;
+      }
+      .stage-nav #prev svg {
+        transform: rotate(180deg);
+      }
+      .stage-nav button:disabled {
+        opacity: 0.3;
+        cursor: default;
+        background: transparent;
+      }
+      #stage-scroll {
+        position: relative;
+        overflow-x: auto;
+        scrollbar-width: thin;
+        scrollbar-color: #484848 transparent;
+        padding: 6px 0;
+      }
+      #schedule {
+        display: flex;
+        list-style: none;
+        padding: 0;
+        margin: 0;
+        position: relative;
+      }
+
+      .axis {
+        display: block;
+        position: relative;
+        height: 32px;
+      }
+      .axis:before,
+      .axis:after {
+        content: '';
+        position: absolute;
+        top: 15px;
+        height: 2px;
+        left: 0;
+        right: 0;
+        background: var(--track);
+      }
+      .axis:after {
+        left: auto;
+        right: -1px;
+        top: 11px;
+        z-index: 1;
+        width: 8px;
+        height: 8px;
+        transform: rotate(45deg);
+        background: none;
+        border: solid var(--track);
+        border-width: 2px 2px 0 0;
+      }
+      li:first-child .axis:before {
+        left: 10%;
+      }
+      li:last-child .axis:before {
+        right: 10%;
+      }
+      li:last-child .axis:after {
+        right: 10%;
+        width: 11px;
+        height: 11px;
+        top: 9.5px;
+      }
+      .present .axis:before {
+        background: var(--track);
+      }
+      .present .axis:after {
+        border-color: #686d70;
+      }
+
+      .axis b {
+        position: absolute;
+        z-index: 2;
+        left: 50%;
+        top: 50%;
+        transform: translate(-50%, -50%);
+        height: 10px;
+        width: 10px;
+        background: #a2b5c1;
+        border-radius: 50%;
+        box-shadow: 0 0 0 3px var(--bg);
+      }
+      .present .axis b {
+        width: 12px;
+        height: 12px;
+        background: #9ac9e8;
+        box-shadow:
+          0 0 0 3px var(--bg),
+          0 0 0 4px #6891ab;
+      }
+
+      #schedule > li {
+        position: relative;
+        flex: 1 0 142px;
+        min-width: 0;
+        --track: #74818a;
+      }
+      #schedule .date {
+        display: block;
+        font: 15px/24px var(--mono);
+        color: #c8cdd1;
+      }
+      #schedule .present .date {
+        color: #afd3ed;
+        font-weight: 600;
+      }
+      #schedule > li + li:before {
+        content: '';
+        position: absolute;
+        left: 0;
+        top: 78px;
+        bottom: 15px;
+        width: 1px;
+        background: #333638;
+        pointer-events: none;
+      }
+      #schedule > li:has([aria-pressed='true']):before,
+      #schedule > li:has([aria-pressed='true']) + li:before {
+        opacity: 0;
+      }
+      .node {
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 0;
+        width: 100%;
+        height: 100%;
+        padding: 12px 0 16px;
+        text-align: center;
+        border-radius: 4px;
+      }
+      .node:focus-visible {
+        outline-offset: -1px;
+      }
+      .node:hover {
+        background: #252729;
+      }
+      .node[aria-pressed='true'] {
+        background: #252c31;
+        box-shadow: inset 0 -2px #7a98ae;
+      }
+      #schedule .node[aria-pressed='true'] .date,
+      .node[aria-pressed='true'] .stage-name {
+        color: #b7d5ec;
+      }
+      .stage-name {
+        display: block;
+        font-size: 15px;
+        font-weight: 550;
+        line-height: 28px;
+        color: var(--title);
+        margin: 2px 0 8px;
+        overflow-wrap: anywhere;
+      }
+      .stage-lines {
+        display: grid;
+        align-self: center;
+        width: min(100%, 146px);
+        gap: 5px;
+        padding: 0 9px;
+        text-align: left;
+        color: #c1c4c6;
+        font-size: 13px;
+        line-height: 1.65;
+      }
+      .stage-task {
+        display: grid;
+        grid-template-columns: 4px minmax(0, 1fr);
+        gap: 8px;
+        align-items: baseline;
+        overflow-wrap: anywhere;
+        text-wrap: pretty;
+      }
+      .stage-task:before {
+        content: '';
+        display: block;
+        width: 4px;
+        height: 4px;
+        border-radius: 50%;
+        background: #78858c;
+        transform: translateY(-0.22em);
+      }
+      .node[aria-pressed='true'] .stage-task:before {
+        background: #99bbd1;
+      }
+      .node[aria-pressed='true'] .stage-lines {
+        color: #d0d8df;
+      }
+      #schedule .future .axis b {
+        background: var(--bg);
+        border: 2px solid #8499a6;
+        width: 11px;
+        height: 11px;
+      }
+      #schedule .node[aria-pressed='true'] .axis b {
+        background: #9ac9e8;
+        border-color: #9ac9e8;
+      }
+      #range {
+        color: #b4bec6;
+        font-size: 12px;
+      }
+      #range span {
+        color: var(--dim);
+      }
+      #stage-info {
+        font-size: 13px;
+        line-height: 1.8;
+        padding: 9px 4px 7px;
+        overflow-wrap: anywhere;
+      }
+      .stage-heading {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px 10px;
+      }
+      .stage-heading strong {
+        color: var(--title);
+        font-size: 14px;
+      }
+      .stage-heading .mini {
+        color: var(--link);
+        font-size: 12.5px;
+      }
+      .stage-heading .line {
+        gap: 16px;
+      }
+      .stage-heading svg {
+        height: 14px;
+        width: 14px;
+      }
+      #stage-info p {
+        margin-top: 4px;
+        color: #c0c2c3;
+        text-wrap: pretty;
+      }
+      #stage-info p span {
+        color: var(--dim);
+        margin-right: 12px;
+      }
+      @media (min-width: 620px) and (max-width: 820px) {
+        #schedule > li {
+          flex-basis: 111px;
+        }
+        #schedule .date {
+          font-size: 13px;
+        }
+        .stage-name {
+          font-size: 14px;
+        }
+        .stage-lines {
+          padding-inline: 5px;
+          width: min(100%, 120px);
+          font-size: clamp(11.6px, 1.8vw, 12.5px);
+        }
+        .stage-task {
+          gap: 4px;
+          grid-template-columns: 3px minmax(0, 1fr);
+        }
+        .stage-task:before {
+          width: 3px;
+          height: 3px;
+        }
+      }
+      @media (max-width: 619px) {
+        #schedule > li {
+          flex-basis: calc(100% / 3);
+        }
+        #schedule .date {
+          font-size: 13px;
+        }
+        .stage-lines {
+          padding-inline: 6px;
+          font-size: 12px;
+          width: min(100%, 126px);
+        }
+        .stage-task {
+          gap: 5px;
+        }
+        #home .plan .sidehead {
+          gap: 5px;
+        }
+        #home .stage-nav button {
+          padding: 3px;
+        }
+        #home #new-stage {
+          padding: 3px 5px;
+        }
+        #range span {
+          display: none;
+        }
+        #stage-info {
+          padding-inline: 0;
+        }
+      }
+      @media (max-width: 425px) {
+        #schedule > li {
+          flex-basis: 50%;
+        }
+        #stage-editor .fields {
+          grid-template-columns: 1fr;
+        }
+        #home .plan .sidehead > .line:first-child {
+          width: 100%;
+          justify-content: space-between;
+        }
+        #home .plan .sidehead .stage-nav {
+          margin-left: 0;
+        }
+        #range span {
+          display: inline;
+        }
+        .stage-heading .line {
+          margin-left: 0;
+          width: 100%;
+        }
+      }
+
+      #stage-editor {
+        width: min(550px, 94vw);
+      }
+      #stage-editor .fields {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+      }
+
+      .work {
+        padding: 16px 0 15px;
+        border-top: 1px solid var(--rule);
+      }
+      .workhead,
+      .rowlinks {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .workhead h3 {
+        flex: 1;
+        min-width: 0;
+        font-size: 15px;
+        line-height: 1.6;
+        font-weight: 550;
+        overflow-wrap: anywhere;
+      }
+      .workhead h3 button {
+        display: inline;
+        overflow-wrap: anywhere;
+      }
+      .workhead .state {
+        flex: none;
+      }
+      .work p {
+        font-size: 13.5px;
+        line-height: 1.75;
+        color: #bdbdbd;
+        margin-top: 7px;
+        overflow-wrap: anywhere;
+        white-space: pre-line;
+      }
+      .work p.target {
+        font-size: 13px;
+        color: var(--dim);
+      }
+      .date-control {
+        font-size: 12.5px;
+        flex: none;
+        padding: 3px 6px;
+        color: var(--link);
+      }
+      .rowlinks {
+        margin-top: 8px;
+        gap: 18px;
+        flex-wrap: wrap;
+      }
+      .rowlinks button {
+        font-size: 12px;
+        color: #a8b6c0;
+      }
+      .rowlinks svg,
+      .date-control svg {
+        width: 14px;
+        height: 14px;
+      }
+      .rowlinks button:hover,
+      .workhead h3 button:hover {
+        background: transparent;
+        text-decoration: underline;
+        text-underline-offset: 3px;
+        color: #d4dce2;
+      }
+      .empty {
+        font-size: 13px;
+        color: var(--dim);
+        padding: 22px 0;
+      }
+      #list .commit {
+        padding: 10px 6px;
+        border-top: 1px solid var(--rule);
+      }
+      #list .commit span {
+        overflow-wrap: anywhere;
+        min-width: 0;
+      }
+      #list .commit time {
+        font-size: 11px;
+      }
+      #list .commit code {
+        font-size: 11.5px;
+      }
+      #draft {
+        width: min(540px, 94vw);
+      }
+      #draft-text {
+        margin-top: 16px;
+        line-height: 1.65;
+      }
+      #home .tools {
+        border-top: 1px solid var(--line);
+        padding-top: 14px;
+        margin: 20px 0 0;
+        gap: 6px;
+      }
+      #home .tools button,
+      #home .tools a {
+        font-size: 12.5px;
+      }
+      #home .tools .sources {
+        margin: 0 0 0 auto;
+        font-size: 12px;
+      }
+      #home .content {
+        margin-top: 11px;
+        padding-top: 18px;
+      }
+      #home .plan {
+        margin-top: 19px;
+        padding-top: 16px;
+      }
+      #home .plan .sidehead {
+        margin-bottom: 2px;
+      }
+      #schedule {
+        margin-top: 6px;
+      }
+      #home .memo p {
+        font-size: 13px;
+      }
+
+      @media (max-width: 540px) {
+        .workhead {
+          flex-wrap: wrap;
+          gap: 5px;
+        }
+        .workhead h3 {
+          order: 3;
+          flex-basis: 100%;
+          font-size: 14px;
+        }
+        .workhead .date-control,
+        .workhead small {
+          margin-left: auto;
+        }
+        #home .tools .sources {
+          margin-left: 0;
+        }
+        #home .filters {
+          gap: 11px;
+          font-size: 12px;
+        }
+        #home .filters button:first-child {
+          font-size: 12px;
+        }
+      }
+      .tools {
+        margin-top: 10px;
+        margin-bottom: 14px;
+      }
+
+      dialog {
+        width: min(440px, 92vw);
+        background: var(--side);
+        color: var(--text);
+        border: 1px solid #494949;
+        border-radius: 6px;
+        padding: 22px;
+        box-shadow: 0 12px 38px #0007;
+      }
+      dialog::backdrop {
+        background: #0008;
+      }
+      dialog label {
+        display: block;
+        margin-top: 13px;
+        font-size: 13px;
+      }
+      dialog input,
+      dialog textarea {
+        display: block;
+        width: 100%;
+        margin-top: 5px;
+        font: inherit;
+        background: var(--bg);
+        border: 1px solid #484848;
+        color: var(--title);
+        padding: 6px 8px;
+        resize: vertical;
+      }
+      dialog footer {
+        margin-top: 18px;
+        display: flex;
+        gap: 12px;
+        align-items: center;
+      }
+      dialog small {
+        display: block;
+        margin-top: 10px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="rail">
+      <nav id="tabs" aria-label="工作台标签"></nav>
+      <button class="snapshot" data-id="snapshot">
+        <i data-svg="info"></i>原型快照<time>12 月 17 日</time>
+      </button>
+    </div>
+    <main id="home">
+      <header>
+        <div class="intro">
+          <img src="../../../resources/icon.png" alt="" />
+          <div class="name">
+            <div class="line">
+              <h1>CCLink Studio</h1>
+              <button class="version" data-id="faac219e">v0.3.6</button>
+            </div>
+            <div class="path">~/Desktop/cclink-dev/cclink-studio</div>
+          </div>
+          <button data-id="history" class="branch spacer"><i data-svg="branch"></i>main</button>
+        </div>
+        <p class="about">
+          本地优先的桌面工作台。把文件、网页和文档放在一起，和 Agent
+          协作完成工作，回到原文件核对结果。
+        </p>
+      </header>
+      <section class="plan" aria-labelledby="plan-title">
+        <div class="sidehead">
+          <div class="line">
+            <h2 id="plan-title">开发计划</h2>
+            <small id="range">建议排期<span> · 按预计完成日排列</span></small>
+          </div>
+          <div class="line stage-nav spacer">
+            <button id="prev" aria-label="上一阶段"><i data-svg="right"></i></button>
+            <button id="current-stage" title="回到当前阶段">当前阶段</button>
+            <button id="next" aria-label="下一阶段"><i data-svg="right"></i></button>
+          </div>
+          <button class="outline" id="new-stage">＋ 添加阶段</button>
+        </div>
+        <div id="stage-scroll">
+          <ol id="schedule" aria-label="开发计划，节点日期为建议的预计完成日"></ol>
+        </div>
+        <div id="stage-info" aria-live="polite"></div>
+      </section>
+      <div class="content">
+        <section>
+          <nav id="filters" class="filters" aria-label="项目近况"></nav>
+          <div id="list" aria-live="polite"></div>
+        </section>
+        <aside>
+          <div class="sidehead">
+            <h2>常用资料</h2>
+            <button class="mini" data-id="guide">全部文档</button>
+          </div>
+          <div class="doclist" id="docs"></div>
+          <div class="memo">
+            <div class="sidehead">
+              <h2>项目约定</h2>
+              <button class="mini" data-id="rules">查看原文</button>
+            </div>
+            <p>交互改版先确认可操作的原型。验收时要能按步骤亲手试一遍，自动测试单独记录。</p>
+          </div>
+        </aside>
+      </div>
+      <nav class="line tools" aria-label="项目快捷入口">
+        <button data-id="readme"><i data-svg="book"></i>项目说明</button>
+        <button data-id="guide"><i data-svg="folder"></i>文档目录</button>
+        <a
+          href="https://github.com/AwsomeName/cclink-studio"
+          target="_blank"
+          rel="noopener noreferrer"
+          ><i data-svg="repo"></i>GitHub</a
+        >
+        <span class="split"></span>
+        <button id="copy" title="仅复制启动命令，不执行">
+          <i data-svg="terminal"></i><code>pnpm dev</code><i data-svg="copy"></i>
+        </button>
+        <button data-id="snapshot" class="sources"><i data-svg="info"></i>快照依据</button>
+      </nav>
+    </main>
+    <dialog id="draft" aria-labelledby="draft-heading">
+      <h2 id="draft-heading">给 Agent 的指令草稿</h2>
+      <textarea aria-label="指令草稿" rows="12" id="draft-text"></textarea>
+      <small>按项目记录拼好的草稿，可修改后复制。本次预览不会发送消息或调用模型。</small>
+      <footer>
+        <button id="draft-close" class="spacer">关闭</button
+        ><button id="draft-copy" class="outline">复制指令</button>
+      </footer>
+    </dialog>
+    <dialog id="stage-editor" aria-labelledby="stage-heading">
+      <form id="stage-form">
+        <h2 id="stage-heading">添加阶段</h2>
+        <div class="fields">
+          <label
+            >阶段名称<input id="stage-name" required maxlength="8" placeholder="最多 8 个字"
+          /></label>
+          <label
+            >预计完成日期<input type="date" id="stage-date" min="2026-12-17" max="9999-12-31"
+          /></label>
+        </div>
+
+        <label
+          >时间轴上的工作（每行一项）<textarea
+            id="stage-goal"
+            required
+            rows="5"
+            maxlength="400"
+          ></textarea>
+        </label>
+        <label
+          >如何验收<textarea id="stage-result" required rows="3" maxlength="240"></textarea>
+        </label>
+        <small>建议日期可调整。留空表示待排期，其他阶段不会自动改期。刷新后恢复原稿。</small>
+        <footer>
+          <button type="button" id="delete-stage">移除阶段</button
+          ><button type="button" id="cancel-stage" class="spacer">取消</button
+          ><button class="outline" type="submit">保存阶段</button>
+        </footer>
+      </form>
+    </dialog>
+    <dialog id="editor" aria-labelledby="edit-heading">
+      <form id="plan-form">
+        <h2 id="edit-heading">添加事项</h2>
+        <label>开发事项<input id="subject" required maxlength="60" /></label>
+        <label
+          >目标时间<input id="target-date" type="date" min="2026-12-17" max="9999-12-26"
+        /></label>
+        <label>目标与验收<textarea id="goal" rows="3" required maxlength="240"></textarea></label>
+        <small>日期留空表示待排期。更改仅在本次预览中保留。</small>
+        <footer>
+          <button type="button" id="remove-plan">移除事项</button
+          ><button type="button" class="spacer" id="cancel-plan">取消</button
+          ><button type="submit" class="outline">保存事项</button>
+        </footer>
+      </form>
+    </dialog>
+    <main id="page" hidden></main>
+    <div id="toast" role="status"></div>
+    <script>
+      const paths = {
+        calendar: 'M3 5h18v16H3zM7 2v6m10-6v6M3 11h18m-12 5h4',
+        chat: 'M3 4h18v13H9l-6 4zM8 10h8',
+        home: 'M3 10 12 3l9 7M5 9v12h5v-7h4v7h5V9',
+        book: 'M12 6Q7 3 2 5v15q5-2 10 1 5-3 10-1V5q-5-2-10 1v15',
+        folder: 'M2 6q0-2 2-2h6l3 3h7q2 0 2 2v9q0 2-2 2H4q-2 0-2-2zM2 10h20',
+        repo: 'M6 3h13v18H6q-3 0-3-3V6q0-3 3-3ZM3 18q0-3 3-3h13M8 7h6M8 10h4',
+        branch:
+          'M6 3v12m3 3q8 0 8-9M9 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0m11-12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+        log: 'M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v6l4 2',
+        info: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 11v5m0-9v.5',
+        wait: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M9 9q.3-3 3-3 3 0 3 3t-3 4v1m0 3v.2',
+        check: 'M8 3H5v18h14V3h-3M9 2h6v4H9zM8 13l3 3 5-6',
+        merged:
+          'M6 3v12m3 3h4q5 0 5-5V9M9 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0m12-12a3 3 0 1 1-6 0 3 3 0 1 1 6 0M6 7q0 5 5 5h7',
+        file: 'M5 2h9l5 5v15H5zM14 2v6h5M9 12h6m-6 4h6',
+        up: 'M6 18 18 6M7 6h11v11',
+        right: 'm9 5 7 7-7 7',
+        x: 'M6 6l12 12M6 18 18 6',
+        terminal: 'M3 6l6 6-6 6m9 0h9',
+        copy: 'M8 8h12v13H8zM4 16H3V3h12v1',
+        back: 'M20 12H4m6-6-6 6 6 6',
+      }
+      const icon = (n) =>
+        '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="' + paths[n] + '"/></svg>'
+      const esc = (t) =>
+        String(t)
+          .replaceAll('&', '&amp;')
+          .replaceAll('<', '&lt;')
+          .replaceAll('>', '&gt;')
+          .replaceAll('"', '&quot;')
+      const $ = (id) => document.getElementById(id)
+      document.querySelectorAll('[data-svg]').forEach((el) => (el.outerHTML = icon(el.dataset.svg)))
+      const btn = (id, txt, cls = '') =>
+        '<button class="' + cls + '" data-id="' + id + '">' + txt + '</button>'
+
+      const docs = {
+        origin: {
+          title: '首次开源时的项目说明',
+          path: 'README.md',
+          ref: '460f8d0ae115f06cab8e8cadde2fcb8c1598c793',
+          quotes: [
+            [3, "**An open-source AI-powered desktop workspace — embedded browser, document editor, and AI agent, all in one.**"],
+            [18, "| 🖥️ 内嵌浏览器 + Playwright 自动化 | ✅ OSS Core | Electron 窗口内运行完整 Chrome，AI 可直接操控网页 |"],
+            [19, "| 📝 所见即所得文档编辑器 | ✅ OSS Core | Tiptap/ProseMirror 富文本编辑，支持 Markdown |"],
+            [20, "| 🤖 AI Agent 对话 | ✅ OSS Core | 可插拔后端（Claude Code CLI / HTTP API / BYOK） |"],
+          ],
+        },
+        layout: {
+          title: '工作区布局恢复记录',
+          path: 'docs/testing/workspace-layout-memory.md',
+          quotes: [
+            [
+              5,
+              '> 2026-10-16：用户初步确认本地可用，按请求收尾；逐项验收、在线远程验收与事故页真人复验未全部签收。',
+            ],
+            [
+              7,
+              '当前开发代码支持 A、B 分别保存并恢复左右栏宽度、可见性和 Agent 模式，中央区域弹性填充。',
+            ],
+            [8, '完整本地打开流程不会再强制展开恢复为收起状态的文件侧栏。'],
+          ],
+        },
+        codex: {
+          title: '本机 Codex 验收',
+          path: 'docs/testing/codex-default-local-agent.md',
+          quotes: [
+            [
+              3,
+              '日期：2026-11-10。实现决策见 [ADR 0022](../decisions/0022-codex-default-local-runtime.md)。',
+            ],
+            [
+              13,
+              '1. 打开 Studio 的一个本地工作空间，新建会话；输入框的 Agent 选择器应显示 Codex。',
+            ],
+            [
+              14,
+              '2. 在工作空间准备 `marker.md`，让 Agent 通过 Studio 工具读取，再创建 `result.md`；核对文件内容。',
+            ],
+            [15, '3. 关闭并重启 Studio，继续询问上一轮内容；保持原会话与 Codex 绑定。'],
+            [
+              27,
+              '| Studio MCP 读写        | `editor_read` 读取固定标记，`editor_write` 创建文件且磁盘内容正确 |',
+            ],
+            [
+              28,
+              '| 重启恢复               | 原生 Codex thread ID 完全一致；继续回复前文标记                   |',
+            ],
+          ],
+        },
+        board: {
+          title: '生产资料检查实测',
+          path: 'docs/features/work-modes-development-plan.md',
+          quotes: [
+            [148, '### 进度（2026-12-01）'],
+            [
+              150,
+              '用户现在能做的：对一块带 Altium PCB、BOM、坐标文件的板子做上述四步。真实验收（`pnpm smoke:work-task-board-real`）用 `生产/AR单眼方案_4cm` 的真实 PCB，删掉 U5 的坐标行制造一个真实缺陷：',
+            ],
+            [152, '- 板上标出 93 个器件，U5 标红；'],
+            [153, '- 点问题里的 U5，板子定位到 LT6911C，下面显示「坐标文件里没有这个位号」；'],
+            [
+              155,
+              '- 真实 Codex 写出检查报告，除了 U5，还指出 TP1 和 U9 料号与封装疑似错配；确认后提交只含报告和任务文件。',
+            ],
+          ],
+        },
+        homeProposal: {
+          title: '单项目首页提案',
+          path: 'docs/design/workspace-home-2026-12-17/README.md',
+          ref: 'ce38c3cc60b7a6e429331d2b64246c66cb3e82d0',
+          quotes: [
+            [
+              3,
+              '[打开交互原型](./index.html) · 2026-12-17 · 待确认。顶栏用来换样例，下面是工作台中央的首页。原型采用示例任务与资料，Studio 的文档摘录和提交号取自本仓库。编辑只影响这次预览。',
+            ],
+            [
+              14,
+              '切回单个项目时，先认出它，再找到上次那件事，最后回原处继续。入口沿用项目内固定的房子标签和左栏首页。顶栏的「项目管理」、我的空间、我的公司、工作台外壳均不改。启动和切换仍按原规则恢复页签，不强制跳首页。',
+            ],
+          ],
+        },
+        browser: {
+          path: 'docs/design/navigation-review-2026-12-14/README.md',
+          title: '浏览器入口',
+          quotes: [
+            [
+              4,
+              '- 状态：用户已确认；三刀已实现，Claude 已在真实应用里验收（2026-12-14，[截图](./acceptance/)）；已合并进本地 main',
+            ],
+            [
+              10,
+              '**左栏管这个项目里有什么；顶部管现在打开了哪些页面、当前页怎么操作。同一份列表不在两处出现。**',
+            ],
+          ],
+        },
+        memory: {
+          path: 'docs/features/workspace-memory.md',
+          title: '项目记忆',
+          quotes: [
+            [
+              3,
+              '在本地通用或电子项目打开首页，阅读范围与费用提示后点击「启用 AI 自动维护」。首次生成后可从「查看依据」对照每条结论的来源和原文。切到编辑器修改 README，等待自动检查后回到首页，对照进展、下一步和更新时间。远程项目继续只读，我的空间、我的公司使用各自首页。',
+            ],
+            [
+              7,
+              '- 有依据时显示简介、当前进展、接下来、重要资料、备忘。文件在工作台打开，目录在文件树定位，网址在内嵌浏览器打开，启动命令只复制。',
+            ],
+          ],
+        },
+        readme: {
+          title: '项目说明',
+          path: 'README.md',
+          quotes: [
+            [3, '**把文件、网页、文档和 Agent 放在同一个桌面工作空间。**'],
+            [
+              11,
+              '打开本地目录，边看资料、边写文档，与 Agent 协作处理手头的工作。本地工作台免费，免 CCLink 登录；模型使用你自己的账号或 API，远程服务按需登录。',
+            ],
+          ],
+          local: false,
+        },
+        guide: {
+          title: '文档目录',
+          path: 'docs/README.md',
+          quotes: [
+            [3, '> 当前事实源。最后更新：2026-12-16。'],
+            [
+              52,
+              '- [项目管理](design/project-management-2026-12-16/README.md) 作为第三个固定入口，提供项目看板、GitHub 默认分支提交、研发日记、变更依据和项目资料的只读查看。',
+            ],
+          ],
+          local: false,
+        },
+        architecture: {
+          title: '架构说明',
+          path: 'docs/architecture.md',
+          quotes: [
+            [
+              71,
+              '- Studio 是本地优先的 Electron 桌面工作台，必须可以单仓库、免 CCLink 账号启动并完整使用本地能力。',
+            ],
+            [
+              72,
+              '- CCLink 账号、设备/消息网络和 RemoteProvider 是 Studio 内置但可选、可降级的远程功能域；不得成为默认启动前置条件。',
+            ],
+            [73, '- 登录只在用户进入远程入口时触发，禁止全局 LoginPage 守卫。'],
+          ],
+          local: false,
+        },
+        development: {
+          title: '开发指南',
+          path: 'docs/development.md',
+          quotes: [
+            [
+              7,
+              '本仓库是唯一 CCLink Studio 桌面 App。本地能力默认启动、免费且免登录；CCLink 账号、设备和远程工作区作为可选内置功能域，只在用户打开远程入口后初始化。缺配置、未登录和远程故障都不得影响本地功能。',
+            ],
+            [17, '用户自己的 CodexHost 是另一条可选远程通道，会话状态归 CodexHost（ADR 0045）。'],
+          ],
+          local: false,
+        },
+        rules: {
+          title: '协作规则',
+          path: 'AGENTS.md',
+          quotes: [
+            [
+              14,
+              '- 涉及新产品功能或产品交互改版时，先提交产品逻辑和可查看、可操作的原型，等用户明确确认原型后再开发。讨论方案、要求细化或缩小范围不等于确认原型。未确认前只改设计稿和原型，不改应用实现。',
+            ],
+            [
+              19,
+              '- 产品完成声明必须附真人可执行验收步骤和结果。只有 mock、CI、脚本或文档通过时，只能声明对应工程门禁通过。',
+            ],
+          ],
+          local: false,
+        },
+        memo: {
+          title: '项目备忘',
+          path: 'docs/project-memo.md',
+          quotes: [
+            [
+              8,
+              '**产品定位建议**　CCLink Studio 是以项目为中心、让人和 AI 共同完成工作的本地优先桌面工作台。用户只需记住三个动作，打开项目、开始工作、验收成果。本条记录产品方向，保留现有入口和已接受的架构决策。实现范围见[核心产品与架构评估](reviews/core-product-architecture-2026-12-16.md)。',
+            ],
+            [
+              12,
+              '用户打开眼镜研发项目，选择生产资料，说明要检查什么、可以改什么、怎样算完成。用户可以边看图纸边指挥 Agent，也可以把受支持的工作交给 Bot。中途离开或重启后，从项目找回原任务、已完成的步骤、阻塞原因和下一步。点击报告中的问题可定位到图纸和原始记录，确认后只交付约定的文件。换会话后仍能理解这项工作，无须重述背景。',
+            ],
+            [
+              32,
+              '5. **结果回到原始对象核验。** 进度来自实际执行与核验。建议首页汇总“等我处理、进行中、最近交付”，点击回原工作办理。日志、工作文件、Bot、网页事务各自持有事实，首页不另写状态。',
+            ],
+          ],
+          local: false,
+        },
+        review: {
+          title: '核心产品与架构评估',
+          path: 'docs/reviews/core-product-architecture-2026-12-16.md',
+          quotes: [
+            [
+              113,
+              '| 2　让用户次日能接着做    | 关闭 AI 摘要也能从首页找到待处理工作，点回原任务和证据              | 用同一个真实项目跑开头的板子检查，切换、退出、重启后核对任务、文件和版本。只增加只读汇总，保留原入口                               |',
+            ],
+            [
+              114,
+              '| 3　验证 Bot 能跨专业交付 | 指定 Bot 负责一次限定范围的板子检查，补资料后继续，用户核对后收报告 | 先用一个非调研场景验证授权、暂停、恢复、验收及失败说明。复用现有检查服务和运行时，保留手动检查。同步治理回执与订阅，不新建执行平台 |',
+            ],
+            [
+              15,
+              '已有证据覆盖了板上定位与按范围提交，另有写作任务重启恢复记录。**同一件板子检查跨重启、交给 Bot 负责、从首页回到证据**尚未整体走通。下面每一行按独立用户动作判断，历史实测仅对应当时的样本和版本。',
+            ],
+            [
+              36,
+              '建议保留各入口及日志独立性。首页把“等我处理、进行中、最近交付”放在 AI 摘要旁，明确标出实时状态、摘要时间和读取失败。每条只显示工作名、负责人、下一步和原始证据链接。发布工作按已绑定的事务去重，长期任务按关联的调度记录去重。点击回原工作，Bot 决策仍在右栏。关闭 AI 自动维护后也能找回未完事项。首页只读汇总，不引入第二份可写进度。',
+            ],
+          ],
+          local: false,
+        },
+        channels: {
+          title: '商业消息渠道',
+          path: 'docs/design/business-channels-2026-12-17/README.md',
+          quotes: [
+            [
+              3,
+              '2026-12-17 · 产品提案，待确认 · [打开离线原型](demo.html) · [公司产品愿景](../../features/company-marketing-product-vision.md) · [既有售后设计](../company-home-aftersales-2026-11-22/README.md)',
+            ],
+            [
+              7,
+              '当前交付是设计与可点的演示。所有平台均未使用真实商家身份登录、收发或实测授权。下文把平台文档、项目实现与建议分开。账号资质尚未确定，按自用卖家、企业或 ERP 商家、服务商分别做选择。',
+            ],
+            [
+              17,
+              '**商业优先级与研发顺序分开。** 淘宝、闲鱼是首批业务样本。首个自动收发样本选有授权的微信客服。若已有能合法向 Studio 提供消息事件和原会话回复能力的淘宝合作方，优先用淘宝替换这个样本。没有合作方也能先用回复辅助。一个人开店时第三项低于第一、二项。',
+            ],
+          ],
+          local: true,
+        },
+        host: {
+          title: '接续远端原会话',
+          path: 'docs/design/codexhost-continue-2026-12-17/README.md',
+          quotes: [
+            [
+              3,
+              '[操作原型](./prototype.html) · 2026-12-17 · 待确认。页面内的设备和事件都是模拟数据，打开页面不会连接电脑或发送消息。',
+            ],
+            [
+              9,
+              '3. **关键未验项**：Air 一直打开独立 Desktop 并持有写入权。在支持受控切换的设备上，用户只在 Studio 一次性确认让这台 Air 正常重开 Desktop。先核实没有别的运行、待审批或未保存工作，再切换到共享服务，核对原会话并发送。设备不支持、状态未知或退出被拒绝则不重开。这个分支须在两台电脑上实测，不能用第 2 条替代。',
+            ],
+            [
+              34,
+              '因此，共享后接续与占用解除后的自动发送具备协议依据。把**已经独立启动**的 Desktop 安全切换到共享服务是剩余阻塞。不能仅凭「在线」声称已具备切换能力。下一项工程实验必须在隔离 Mac 上验证受控切换的能力来源和完整回读，失败则停止该分支，保留现有原会话与待发消息。',
+            ],
+          ],
+          local: false,
+        },
+        record: {
+          title: '录屏与延时摄影',
+          path: 'docs/design/studio-recording-2026-12-17/README.md',
+          quotes: [
+            [
+              26,
+              '- 30× 录制 30.27 秒、60× 录制 60.26 秒，均得到 31 帧，时长约 1.03 秒。2× 调整窗口尺寸、10× 叠加内嵌视图、5× 正常退出中收尾，视频解码均通过。',
+            ],
+            [
+              28,
+              '- 未做半小时以上连续录制、极端负载、强制断电恢复和 Windows 真机验收。30 fps 是输出帧率，采集跟不上时会重复上一帧。',
+            ],
+            [
+              8,
+              '2. 切到「眼镜结构」旋转模型，点底栏红色「停止」。从结果打开目录，核对视频仅出现在「PCB 调试/录屏/」，回放确认两个项目的操作都在，30 分钟约成片 1 分钟，其他应用没有入镜。',
+            ],
+          ],
+          local: false,
+        },
+        space: {
+          title: '我的空间个性化',
+          path: 'docs/design/personal-space-app-2026-12-15/README.md',
+          quotes: [
+            [
+              52,
+              '在拆仓前的 Mac Studio 开发版中，从「让 AI 修改」进入本机 Codex（CLI 0.177.4），通过 Studio 会话发送两轮请求。第一轮把学生管理改为研究组名册，能切换学生和总览，显示一位学生。第二轮让原记录支持毕业日期，选择 `2028-07-01` 后自动保存，重启后姓名和日期均保留。两轮都核对了 `应用/App.tsx` 内容发生变化、原资料文件在 AI 修改期间保持不变，并通过 Studio 的「预览修改 → 确认应用」启用新版。过程中没有重新构建 Studio。',
+            ],
+            [
+              54,
+              '运行 `node scripts/personal-app-smoke.mjs --real-codex` 可复测。此模式使用本机 Codex 登录并消耗模型额度。测试通过界面自动发送请求、点击预览和确认，源码只由 Codex 修改。首次实测时默认的日记起草也在临时空间运行，复测脚本已取消勾选自动整理。测试没有操作用户实际空间，未验证断网或正式安装版下的真人操作。',
+            ],
+          ],
+          local: false,
+        },
+        hub: {
+          title: '项目看板',
+          path: 'docs/design/project-management-2026-12-16/README.md',
+          quotes: [
+            [
+              13,
+              '项目管理沿用固定入口、AppPage、可信 IPC 和 WorkspaceStateService。Hub 管理项目登记、跨仓变更和文档，GitHub 默认分支管理提交。只读获取，不改源码、Hub 或工作空间，不调度、不发布。GitHub 授权来自 Studio 现有连接或本机 GitHub CLI，主进程限定 API 主机、仓库和读取预算。归档是本机展示偏好。网络访问只从项目管理触发，单仓失败独立降级。',
+            ],
+            [
+              19,
+              '已在本机 GitHub CLI 登录 github.com 的用户无需重复配置。若已在「设置 → API Key 与连接 → GitHub」保存 Token，优先使用该连接，失效时提示修复，避免自动切换到另一账号。进入「项目管理」，点击右上角「数据来源」，输入汇总仓库的 GitHub 地址或 owner/repo。首次成功读取后记住来源。选择本地目录会切换为纯本地模式，只有显式连接 GitHub 后才恢复联网读取。',
+            ],
+          ],
+          local: false,
+        },
+        wechat: {
+          title: '微信选段调研',
+          path: 'docs/research/wechat-2026-12-17/mac.md',
+          quotes: [
+            [
+              11,
+              '立即试用可以直接将几段微信原文贴到 Studio 普通对话。需筛选历史时，用浏览器打开[选段页](./local-reader.html)，载入解压后的聊天记录 TXT、Markdown 或粘贴原文。搜「周四」并勾选，再搜「周五」追加。右侧检查已选原话，复制给 Studio，让 Agent 列证据并单独拟一条可发送的回复。回原私聊或群核对对象，由本人发送。需要群成员、其他好友、以前的聊天时，在原版微信查找和补充。',
+            ],
+            [
+              15,
+              '**已验证**　在 Chrome 用虚构对话加载 4 条、搜索命中 2 条、排除未选内容、重新加载两条带多行及 HTML 字符的 TXT，确认没有执行聊天内容、旧勾选已清除。1250 和 390 像素宽均无横向溢出。清空后原文和提示内容为空，测试过程无外部请求。页面只生成提示词，不内置模型。未测试系统剪贴板写入和真实模型回复。粘贴给联网模型后，所选原文可能发给模型服务商。',
+            ],
+          ],
+          local: true,
+        },
+      }
+      const commits = [
+        {
+          sha: 'faac219e282e7a9d079935cb16004a5b46373d7d',
+          date: '2026-12-17 11:30:45',
+          title: 'chore: prepare v0.3.6',
+          id: 'faac219e',
+        },
+        {
+          sha: '974443cd3ed0da1e37010d7ca0274f2253056133',
+          date: '2026-12-17 10:56:53',
+          title:
+            'fix(ci): clarify the WeChat reference and wait for the restored shortcut to render',
+          id: '974443cd',
+        },
+        {
+          sha: 'ce38c3cc60b7a6e429331d2b64246c66cb3e82d0',
+          date: '2026-12-17 10:48:52',
+          title: 'feat: 集成个人空间、项目看板、录屏、Agent 权限与本机 MCP 支持',
+          id: 'ce38c3cc',
+        },
+        {
+          sha: '82179ad8ab831cd338c9ffefc4de3a15f66a0e19',
+          date: '2026-12-17 02:00:24',
+          title: 'chore: prepare v0.3.5',
+          id: '82179ad8',
+        },
+        {
+          sha: 'ced507e961d53c5ff79b16e6a4580d2fd20829d6',
+          date: '2026-12-17 00:37:53',
+          title: 'chore: prepare v0.3.4',
+          id: 'ced507e9',
+        },
+        {
+          sha: '6099c767a19f83e30eed9d8abf8b660cbdd842ca',
+          date: '2026-12-16 23:50:03',
+          title: 'Merge codex/windows-package history already integrated in main',
+          id: '6099c767',
+        },
+        {
+          sha: '096ed09d281262c3200812896fb0b791e4a5f559',
+          date: '2026-12-16 23:50:03',
+          title: 'Merge GitHub main with local STEP product design',
+          id: '096ed09d',
+        },
+        {
+          sha: 'aa740f1e8f300cda49fea7bc4b75e825e351addd',
+          date: '2026-12-16 23:13:03',
+          title: 'feat(cad): 统一 STEP 产品设计入口，接入镜腿喇叭试装、开合与软线试验评估',
+          id: 'aa740f1e',
+        },
+        {
+          sha: '04fa9b1723e9d007ac913a27f0e5769200bfd45f',
+          date: '2026-12-16 23:12:03',
+          title: 'fix: 修复工作状态误判、任务漏列和 Bot 回执与订阅清理问题',
+          id: '04fa9b17',
+        },
+      ]
+      const sections = { all: '项目近况', wait: '待确认', check: '待验证', merged: '已合入' }
+      const items = [
+        {
+          id: 'channels',
+          group: 'wait',
+          name: '淘宝、闲鱼的咨询怎么接入 Studio？',
+          body: '先让 AI 拟稿，店主回原会话发送。双向收发拟用微信客服验证。',
+          action: '看方案',
+        },
+        {
+          id: 'record',
+          group: 'check',
+          name: '录屏能否连续录满 30 分钟？',
+          body: '30 倍速录了 30.27 秒，成片约 1 秒。长时录制和 Windows 真机还没测。',
+          action: '看实测',
+        },
+        {
+          id: 'hub',
+          group: 'merged',
+          name: '项目看板支持复用 GitHub 登录',
+          body: '本机已登录 GitHub CLI 就能读取项目提交，无需另填 Token。',
+          action: '看说明',
+        },
+        {
+          id: 'host',
+          group: 'wait',
+          name: '远端 Desktop 占用会话时如何接续？',
+          body: '释放占用后的接续已有隔离验证。由 Studio 请求远端重开 Desktop 的方案仍待确认。',
+          action: '看提案',
+        },
+        {
+          id: 'space',
+          group: 'merged',
+          name: '「我的空间」支持个性化修改',
+          body: '可用本机 Codex 修改页面，预览后再应用。开发版已验证两轮修改和重启后的数据保留。',
+          action: '看记录',
+        },
+      ]
+      const demoPaths = {
+        channels: '../business-channels-2026-12-17/demo.html',
+        host: '../codexhost-continue-2026-12-17/prototype.html',
+        record: '../studio-recording-2026-12-17/prototype.html',
+        wechat: '../../research/wechat-2026-12-17/local-reader.html',
+      }
+      const titles = { home: '项目首页', snapshot: '快照依据', history: '提交历史' }
+      const labels = {
+        faac219e: '将项目版本更新至 v0.3.6',
+        '974443cd': '修正微信文档引用，等待恢复的快捷入口渲染完成',
+        ce38c3cc: '集成个人空间、项目看板、录屏、Agent 权限与本机 MCP 支持',
+      }
+      const nameOf = (id) => titles[id] || docs[id]?.title || id
+      const openFile = (path, label, cls = 'file') =>
+        '<a class="' +
+        cls +
+        '" target="_blank" rel="noopener noreferrer" href="' +
+        esc(path) +
+        '">' +
+        esc(label) +
+        icon('up') +
+        '</a>'
+      let selected = 'next',
+        tabs = ['home'],
+        current = 'home'
+      const positions = {}
+      const action = (op, label, cls = '') =>
+        '<button class="' + cls + '" data-action="' + op + '">' + label + '</button>'
+      const prettyDate = (iso) =>
+        (iso.startsWith('2026-') ? '' : iso.slice(0, 4) + '/') +
+        Number(iso.slice(5, 7)) +
+        '/' +
+        Number(iso.slice(8))
+      const notes = {
+        record: [
+          '跨项目连续录屏 30 分钟',
+          '30 倍速已测 30.27 秒。长测时切换项目，核对成片时长和保存位置。',
+          '实测记录',
+          '根据现有实测记录拟一份可复现的验收步骤。列出需要我亲自操作的环节，先不要开始录屏。',
+        ],
+        host: [
+          '远端会话被占用时，如何接着聊？',
+          '隔离测试中，释放占用后可以续聊。两台 Mac 同时开着时还需实测。',
+          '实验记录',
+          '对照实验记录，找出仍缺少的双机验证条件，列出保留草稿的失败路径。不要连接或重启远端。',
+        ],
+        channels: [
+          '淘宝和闲鱼的首版回复流程',
+          '提案建议先由 AI 拟稿，店主回原会话发送。还没用真实店铺验证。',
+          '本机提案',
+          '整理一个只使用脱敏样本的试用流程，列出需要店主决定的问题。不要登录或发送消息。',
+        ],
+      }
+      function workRow(p) {
+        const i = plans.indexOf(p)
+        const [title, body, proof] = notes[p.source] || [p.name, p.goal, '']
+        const type = p.past ? 'merged' : p.state === '待确认' ? 'wait' : 'check'
+        const state = p.past ? p.state : p.state || '计划中'
+        const fact = p.past ? p.goal : body
+        const name = p.past ? p.name : title
+        const titleAction = p.source ? btn(p.source, esc(name)) : action('edit:' + i, esc(name))
+        const when = p.date ? prettyDate(p.date) : '安排日期'
+        const dateControl = p.past
+          ? '<small>' + when + '</small>'
+          : action('edit:' + i, icon('calendar') + when, 'date-control')
+        const inspect = p.source ? btn(p.source, icon('file') + (proof || '查看依据'), 'mini') : ''
+        const draft = p.past ? '' : action('agent:' + i, icon('chat') + '起草 Agent 指令', 'mini')
+        return (
+          '<article class="work"><div class="workhead"><span class="state ' +
+          type +
+          '">' +
+          icon(type) +
+          state +
+          '</span><h3>' +
+          titleAction +
+          '</h3>' +
+          dateControl +
+          '</div><p>' +
+          esc(fact) +
+          '</p>' +
+          (p.source && !p.past && (p.date || p.changed)
+            ? '<p class="target">验收　' + esc(p.goal) + '</p>'
+            : '') +
+          '<div class="rowlinks">' +
+          inspect +
+          draft +
+          '</div></article>'
+        )
+      }
+      function drawItems() {
+        const pending = plans
+          .filter((p) => !p.past)
+          .sort((a, b) => (a.date || 'z').localeCompare(b.date || 'z'))
+        const choices = [
+          ['next', '项目待办 <span>' + pending.length + '</span>'],
+          ['recent', '项目记录'],
+          ['git', '最近提交'],
+        ]
+        $('filters').innerHTML = choices
+          .map(
+            ([id, label]) =>
+              '<button data-group="' +
+              id +
+              '" aria-pressed="' +
+              (selected === id) +
+              '">' +
+              label +
+              '</button>',
+          )
+          .join('')
+
+        if (selected === 'git') {
+          $('list').innerHTML = commits.map((c) => commitRow(c)).join('')
+          return
+        }
+        const rows =
+          selected === 'next'
+            ? pending
+            : plans.filter((p) => p.past).sort((a, b) => b.date.localeCompare(a.date))
+        $('list').innerHTML =
+          rows.map(workRow).join('') +
+          (selected === 'next' ? action('add', '＋ 添加事项', 'mini') : '')
+      }
+      function showDraft(index) {
+        const p = plans[index],
+          source = docs[p.source]
+        const context = notes[p.source]
+        const content = [
+          '项目　CCLink Studio',
+          '事项　' + (context?.[0] || p.name),
+          p.date ? '目标日期　' + p.date : '',
+          source
+            ? '请先阅读 ' +
+              source.path +
+              '，重点看第 ' +
+              source.quotes.map((q) => q[0]).join('、') +
+              ' 行。'
+            : '',
+          context?.[1] || '',
+          '验收目标　' + p.goal,
+          context?.[3] || '请先给出执行步骤和验证方法。',
+        ]
+          .filter(Boolean)
+          .join('\n\n')
+        $('draft-text').value = content
+        $('draft-copy').textContent = '复制指令'
+        $('draft').showModal()
+      }
+      $('draft-close').onclick = () => $('draft').close()
+      $('draft-copy').onclick = async () => {
+        const t = $('draft-text')
+        try {
+          await navigator.clipboard.writeText(t.value)
+          $('draft-copy').textContent = '已复制'
+        } catch {
+          t.focus()
+          t.select()
+          $('draft-copy').textContent = '请手动复制'
+        }
+      }
+      function switchView(mode) {
+        selected = mode
+        drawItems()
+      }
+      document.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-action]')
+        if (!b) return
+        const [op, value] = b.dataset.action.split(':')
+        if (op === 'edit') editPlan(Number(value))
+        if (op === 'agent') showDraft(Number(value))
+        if (op === 'add') editPlan(null)
+        if (op === 'revise') stageEditor(activeStage)
+      })
+      const docRow = (id, sub) =>
+        btn(
+          id,
+          icon('file') +
+            '<span>' +
+            docs[id].title +
+            '<code>' +
+            esc(sub || docs[id].path) +
+            '</code></span>' +
+            icon('right'),
+          'doc',
+        )
+      const commitRow = (c) =>
+        btn(
+          c.id,
+          '<time>' +
+            c.date.slice(5, 10) +
+            '</time><code>' +
+            c.id +
+            '</code><span>' +
+            esc(c.title) +
+            '</span>' +
+            icon('right'),
+          'commit',
+        )
+      const guide = () =>
+        Object.keys(docs)
+          .filter((d) => d !== 'guide')
+          .map((id) => docRow(id))
+          .join('')
+      function detail(id) {
+        const d = docs[id],
+          row = items.find((it) => it.id === id),
+          c = commits.find((it) => it.id === id)
+        if (c)
+          return (
+            '<h1>' +
+            esc(c.title) +
+            '</h1><div class="path">main · ' +
+            c.date +
+            ' +08:00</div><p class="lead">' +
+            esc(labels[id] || c.title) +
+            '</p>' +
+            openFile('https://github.com/AwsomeName/cclink-studio/commit/' + c.sha, c.sha) +
+            '<div class="line">' +
+            btn('history', '提交历史', 'outline') +
+            (id === 'ce38c3cc'
+              ? ['hub', 'space', 'record'].map((id) => btn(id, docs[id].title, 'outline')).join('')
+              : '') +
+            '</div>'
+          )
+        if (id === 'history')
+          return (
+            '<h1>最近提交</h1><p class="mini">main　·　按第一父提交回溯　·　北京时间</p>' +
+            commits.map((c) => commitRow(c)).join('')
+          )
+        if (id === 'snapshot')
+          return (
+            '<h1>这份首页用了哪些记录？</h1><p class="lead">2026 年 12 月 17 日 18:27（北京时间）　·　静态原型</p><h2>项目与版本</h2><p>项目介绍来自 README，版本来自 package.json 与本地标签 v0.3.6。main 当时指向 faac219e，点开一条提交可核对原始标题、时间和完整提交号。</p><div class="line">' +
+            btn('readme', '项目说明', 'outline') +
+            btn('history', '提交历史', 'outline') +
+            '</div><h2>开发计划</h2><p>本次把首页提案、核心产品评估第 113–114 行和项目备忘整理为五个阶段。原始资料给出了使用场景和建议顺序，没有明确日期。时间轴上的日期是设计稿建议的完成时间，尚未排入正式开发计划。当前阶段取本次评审主题。</p><p>按预计完成日排列，待排期的阶段放在最后。日期经过、编辑计划或提交代码都不会改变实际验收状态。历史里程碑已归入「项目记录」。</p>' +
+            docRow('review') +
+            docRow('homeProposal') +
+            '<h2>项目近况</h2><p>事项按自己的日期排列。调整事项日期不会移动阶段，合入代码也不会自动通过验收。未读取实时任务队列。</p>' +
+            items
+              .map((it) =>
+                docRow(it.id, (docs[it.id].local ? '本机草稿 · ' : '') + sections[it.group]),
+              )
+              .join('') +
+            '<h2>本地资料</h2><p>商业消息渠道方案和微信选段调研来自工作区未提交文件。常用资料由本次原型选取。项目约定摘自 AGENTS.md。</p>' +
+            docRow('wechat') +
+            docRow('memo')
+          )
+        if (id === 'guide')
+          return (
+            '<h1>项目文档</h1><p class="mini">本次首页引用的资料</p>' +
+            openFile('../../../docs/README.md', '打开完整文档索引') +
+            guide()
+          )
+        const state = row ? sections[row.group] + '　·　' : ''
+        const provenance = d.ref
+          ? '历史快照 · ' + d.ref.slice(0, 8)
+          : d.local
+            ? '本机草稿，尚未提交'
+            : 'main · faac219e'
+        return (
+          '<h1>' +
+          esc(row?.name || d.title) +
+          '</h1><div class="path">' +
+          state +
+          provenance +
+          '</div>' +
+          (row ? '<p class="lead">' + esc(row.body) + '</p>' : '') +
+          '<div class="line">' +
+          (demoPaths[id] ? openFile(demoPaths[id], '打开原型', 'outline') : '') +
+          (row && ['merged', 'check'].includes(row.group)
+            ? btn('ce38c3cc', icon('branch') + '合入提交 ce38c3cc', 'outline')
+            : '') +
+          '</div>' +
+          '<h2>原文摘录</h2>' +
+          openFile(
+            d.ref
+              ? 'https://github.com/AwsomeName/cclink-studio/blob/' + d.ref + '/' + d.path
+              : '../../../' + d.path,
+            d.path,
+          ) +
+          d.quotes
+            .map(
+              ([n, v]) =>
+                '<p class="quote"><small>第 ' +
+                n +
+                ' 行</small><br>' +
+                esc(
+                  v
+                    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+                    .replace(/\*\*|\x60/g, '')
+                    .replace(/^- /, ''),
+                ) +
+                '</p>',
+            )
+            .join('') +
+          '<p class="mini">摘录保留快照时的内容。历史版本链接指向对应提交，其他路径打开本地文件。</p>'
+        )
+      }
+      function drawTabs() {
+        $('tabs').innerHTML = tabs
+          .map(
+            (id) =>
+              '<div class="tab ' +
+              (current === id ? 'active' : '') +
+              '">' +
+              btn(id, icon(id === 'home' ? 'home' : 'file') + esc(nameOf(id))) +
+              (id === 'home'
+                ? ''
+                : '<button class="x" data-close="' +
+                  id +
+                  '" aria-label="关闭' +
+                  esc(nameOf(id)) +
+                  '">' +
+                  icon('x') +
+                  '</button>') +
+              '</div>',
+          )
+          .join('')
+        $('tabs').querySelector('.active').scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      }
+      function navigate(id) {
+        positions[current] = window.scrollY
+        current = id
+        if (!tabs.includes(id)) tabs.push(id)
+        drawTabs()
+        $('page').hidden = id === 'home'
+        $('home').hidden = id !== 'home'
+        if (id !== 'home')
+          $('page').innerHTML = btn('home', icon('back') + '返回项目首页', 'back') + detail(id)
+        window.scrollTo(0, positions[id] || 0)
+      }
+      document.addEventListener('click', (e) => {
+        const b = e.target.closest('button')
+        if (!b) return
+        const { group, id, close } = b.dataset
+        if (group) {
+          switchView(group)
+          $('filters').querySelector('[aria-pressed=true]').focus({ preventScroll: true })
+        }
+        if (id) navigate(id)
+        if (close) {
+          tabs = tabs.filter((t) => t !== close)
+          if (close === current) navigate('home')
+          else drawTabs()
+          delete positions[close]
+        }
+      })
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && current !== 'home') navigate('home')
+      })
+      let timer
+      $('copy').onclick = async () => {
+        try {
+          await navigator.clipboard.writeText('pnpm dev')
+          $('toast').textContent = '已复制 pnpm dev，未执行'
+        } catch {
+          const r = document.createRange()
+          r.selectNodeContents($('copy').querySelector('code'))
+          const s = window.getSelection()
+          s.removeAllRanges()
+          s.addRange(r)
+          $('toast').textContent = '命令已选中，请手动复制'
+        }
+        clearTimeout(timer)
+        timer = setTimeout(() => ($('toast').textContent = ''), 2400)
+      }
+      $('docs').innerHTML = ['architecture', 'development', 'memo', 'review']
+        .map((id) => docRow(id, id === 'review' ? '2026-12-16 · 评估报告' : undefined))
+        .join('')
+
+      const plans = [
+        {
+          date: '2026-12-14',
+          name: '固定浏览器入口',
+          source: 'browser',
+          goal: '左侧栏常驻浏览器入口。',
+          state: '已验收',
+          past: true,
+        },
+        {
+          date: '2026-12-15',
+          name: '项目记忆',
+          source: 'memory',
+          goal: '从首页阅读进展和下一步，并核对原始依据。',
+          state: '已合入',
+          past: true,
+        },
+        {
+          date: '2026-12-16',
+          source: 'space',
+          name: '我的空间个性化',
+          goal: '用 Codex 连改两轮，重启后仍保留修改和原有资料。',
+          state: '已实测',
+          past: true,
+        },
+        {
+          date: '2026-12-17',
+          source: 'hub',
+          name: '项目看板',
+          goal: '复用本机 GitHub 登录，查看各仓库提交和研发日记。',
+          state: '已合入',
+          past: true,
+        },
+        {
+          date: '',
+          source: 'record',
+          name: '录屏长时间验证',
+          goal: '以 30 倍速连续录制 30 分钟，回放核对成片约 1 分钟。',
+          state: '待验证',
+        },
+        {
+          date: '',
+          source: 'host',
+          name: '远端原会话接续',
+          goal: '在两台 Mac 上核对原会话，确认消息只发送一次。',
+          state: '待确认',
+        },
+        {
+          date: '',
+          source: 'channels',
+          name: '店铺咨询回复辅助',
+          goal: '选取脱敏问题，核对 AI 草稿，由店主回原会话发送。',
+          state: '待确认',
+        },
+      ]
+      let editing = null
+      const today = '2026-12-17'
+      plans.push({
+        date: today,
+        source: 'record',
+        past: true,
+        name: '录屏与延时摄影短测',
+        goal: '30 倍速录制 30.27 秒，60 倍速录制 60.26 秒，两段成片均约 1.03 秒。',
+        state: '已实测',
+      })
+      const archived = [
+        {
+          date: '2026-07-13',
+          name: '本地工作台',
+          kind: '首次开源',
+          source: 'origin',
+          goal: '在一个窗口里查网页、写文档，随时请 AI 协助。',
+          result: '首份开源说明记录了浏览器、编辑器和 Agent 的设计方向。',
+        },
+        {
+          date: '2026-10-16',
+          name: '工作区恢复',
+          kind: '本地初验',
+          source: 'layout',
+          goal: '每个项目记住自己的布局，切换时不用重新摆放面板。',
+          result: '本地使用获初步确认。切回项目可恢复侧栏宽度、显隐和 Agent 模式，远程场景待验。',
+        },
+        {
+          date: '2026-11-10',
+          name: '本机 AI 协作',
+          kind: '本机实测',
+          source: 'codex',
+          goal: '让本机 Codex 在项目里读写文件，重启后接着上次的对话。',
+          result: '在真实 Studio 中核对了生成的文件。重启后会话 ID 一致，能答出之前的标记。',
+        },
+        {
+          date: '2026-12-01',
+          name: '生产资料检查',
+          kind: '样本实测',
+          source: 'board',
+          goal: '点检查报告中的问题器件，直接在板图和坐标表上核对。',
+          result:
+            '样本中删去 U5 坐标后，板图能定位并标红 U5。确认提交后，只有报告和任务文件发生变化。',
+        },
+      ]
+      plans.push(
+        ...archived.map((s) => ({
+          name: s.name,
+          source: s.source,
+          past: true,
+          date: s.date,
+          state: s.kind,
+          goal: s.result,
+        })),
+      )
+      const milestones = [
+        {
+          date: '2026-12-30',
+          name: '项目首页',
+          kind: '原型待确认',
+          source: 'homeProposal',
+          goal: '列出阶段和交付日\n新增阶段或改期\n从待办查原始依据',
+          result: '调整交付日期，再从待办查看依据。返回后，各阶段的工作和新日期都直接可见。',
+        },
+        {
+          date: '2027-01-15',
+          name: '工作接续',
+          kind: '拟议阶段',
+          source: 'review',
+          goal: '列出未完成任务\n标明负责人和卡点\n重启后回到原任务',
+          result:
+            '检查主板途中退出 Studio，重启后从首页打开同一项检查，无需翻聊天记录就能找到下一步。',
+        },
+        {
+          date: '2027-01-29',
+          name: '证据核对',
+          kind: '拟议阶段',
+          source: 'review',
+          goal: '打开原始检查报告\n按位号定位器件\n对照板图和坐标表',
+          result:
+            '重启后打开原报告，点 U5 回到板图，核对缺少坐标的原始记录。切换版本后能辨认报告所用的版本。',
+        },
+        {
+          date: '2027-02-26',
+          name: 'Bot 交办',
+          kind: '拟议阶段',
+          source: 'review',
+          goal: '授权 Bot 只写报告\n缺资料时提醒补齐\n补齐后继续检查',
+          result: '漏选坐标表时，Bot 暂停并提示补充。补齐后原任务继续，生产资料保持不变。',
+        },
+        {
+          date: '2027-03-19',
+          name: '成果验收',
+          kind: '拟议阶段',
+          source: 'memo',
+          goal: '核对交付文件\n退回并保留批注\n接收并记录版本',
+          result:
+            '退回一次报告，核对修订内容后接收。重新打开项目，能找到交付版本，并确认没有额外文件被交付。',
+        },
+      ]
+      const present = milestones[0]
+      let activeStage = present
+      let editingStage = null
+      function orderedStages() {
+        return [...milestones].sort((a, b) => (a.date || 'z').localeCompare(b.date || 'z'))
+      }
+      function stamp(s) {
+        return s.date ? s.date.replaceAll('-', '.') : '待排期'
+      }
+      function drawSchedule() {
+        const stages = orderedStages(),
+          i = stages.indexOf(activeStage)
+        $('prev').disabled = i === 0
+        $('next').disabled = i === stages.length - 1
+        $('schedule').innerHTML = stages
+          .map(
+            (s, index) =>
+              '<li class="' +
+              (s === present ? 'present' : 'future') +
+              '"><button class="node" data-stage="' +
+              index +
+              '" aria-pressed="' +
+              (s === activeStage) +
+              '" ' +
+              (s === present ? 'aria-current="step"' : '') +
+              '><span class="date">' +
+              stamp(s) +
+              '</span><span class="axis" aria-hidden="true"><b></b></span><span class="stage-name">' +
+              esc(s.name) +
+              '</span><span class="stage-lines">' +
+              s.goal
+                .split('\n')
+                .map((x) => x.trim())
+                .filter(Boolean)
+                .map((x) => '<span class="stage-task">' + esc(x) + '</span>')
+                .join('') +
+              '</span></button></li>',
+          )
+          .join('')
+
+        const s = activeStage
+        $('stage-info').innerHTML =
+          '<div class="stage-heading"><strong>' +
+          esc(s.name) +
+          '</strong><small>' +
+          (s === present ? '当前 · ' : '') +
+          s.kind +
+          '</small><div class="line spacer">' +
+          (s.source ? btn(s.source, icon('file') + '查看依据', 'mini') : '') +
+          action('revise', icon('calendar') + '调整计划', 'mini') +
+          '</div></div><p><span>验收方式</span>' +
+          esc(s.result) +
+          '</p>'
+        centerStage()
+      }
+      function centerStage() {
+        const el = $('schedule').querySelector('[aria-pressed=true]')
+        const port = $('stage-scroll')
+        if (el && el.offsetWidth) {
+          const count = Math.max(
+            1,
+            Math.floor((port.clientWidth + 1) / el.getBoundingClientRect().width),
+          )
+          port.scrollLeft =
+            el.offsetLeft - Math.floor((count - 1) / 2) * el.getBoundingClientRect().width
+        }
+      }
+      function chooseStage(s, focus = false) {
+        if (!s) return
+        activeStage = s
+        drawSchedule()
+        if (focus) $('schedule').querySelector('[aria-pressed=true]').focus({ preventScroll: true })
+      }
+      function step(n, focus = false) {
+        const list = orderedStages()
+        chooseStage(list[list.indexOf(activeStage) + n], focus)
+      }
+      $('prev').onclick = () => step(-1)
+      $('next').onclick = () => step(1)
+      $('current-stage').onclick = () => chooseStage(present)
+      $('schedule').onclick = (e) => {
+        const item = e.target.closest('[data-stage]')
+        if (item) chooseStage(orderedStages()[Number(item.dataset.stage)], true)
+      }
+      $('schedule').onkeydown = (e) => {
+        if (!['ArrowLeft', 'ArrowRight', 'End', 'Home'].includes(e.key)) return
+        e.preventDefault()
+        if (e.key === 'Home') chooseStage(orderedStages()[0], true)
+        else if (e.key === 'End') chooseStage(orderedStages().at(-1), true)
+        else step(e.key === 'ArrowLeft' ? -1 : 1, true)
+      }
+      window.addEventListener('resize', centerStage)
+      function stageEditor(s) {
+        editingStage = s
+        $('stage-heading').textContent = s ? '调整阶段计划' : '添加阶段'
+        for (const key of ['name', 'date', 'goal', 'result'])
+          $('stage-' + key).value = s?.[key] || ''
+        $('delete-stage').hidden = !s || !!s.source
+        $('stage-editor').showModal()
+        if (s) $('stage-date').focus()
+      }
+      $('new-stage').onclick = () => stageEditor(null)
+      $('cancel-stage').onclick = () => $('stage-editor').close()
+      $('delete-stage').onclick = () => {
+        if (!editingStage || editingStage.source) return
+        milestones.splice(milestones.indexOf(editingStage), 1)
+        $('stage-editor').close()
+        chooseStage(present)
+      }
+      $('stage-form').onsubmit = (e) => {
+        e.preventDefault()
+        const record = {}
+        for (const key of ['name', 'date', 'goal', 'result']) {
+          const field = $('stage-' + key)
+          record[key] = field.value.trim()
+          if (field.required && !record[key]) {
+            field.value = ''
+            field.reportValidity()
+            return
+          }
+        }
+        record.kind = '预览计划'
+        if (editingStage) Object.assign(editingStage, record)
+        else milestones.push(record)
+        $('stage-editor').close()
+        chooseStage(editingStage || record)
+      }
+
+      function editPlan(index, day = '') {
+        editing = index
+        const plan = plans[index]
+        $('edit-heading').textContent = plan ? '编辑事项' : '添加事项'
+        $('subject').value = plan?.name || ''
+        $('subject').readOnly = Boolean(plan?.source)
+        $('target-date').value = plan?.date || day
+        $('goal').value = plan?.goal || ''
+        $('remove-plan').hidden = !plan || Boolean(plan.source)
+        $('editor').showModal()
+        if (plan) $('target-date').focus()
+      }
+
+      $('cancel-plan').onclick = () => $('editor').close()
+      $('remove-plan').onclick = () => {
+        if (editing === null || plans[editing]?.source) return
+        plans.splice(editing, 1)
+        drawItems()
+        $('editor').close()
+      }
+      $('plan-form').onsubmit = (e) => {
+        e.preventDefault()
+        for (const input of [$('subject'), $('goal')]) {
+          if (!input.value.trim()) {
+            input.value = ''
+            input.reportValidity()
+            return
+          }
+        }
+        const changes = {
+          name: $('subject').value.trim(),
+          date: $('target-date').value,
+          goal: $('goal').value.trim(),
+        }
+        if (editing === null) plans.push(changes)
+        else Object.assign(plans[editing], changes, { changed: true })
+        switchView('next')
+        $('editor').close()
+      }
+      drawSchedule()
+      drawItems()
+      drawTabs()
+    </script>
+  </body>
+</html>

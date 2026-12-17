@@ -1,6 +1,14 @@
 import { create } from 'zustand'
 
-export type WorkspaceOpenStep = 'sources' | 'remote' | 'codexhost' | 'create' | 'git'
+export type WorkspaceOpenStep =
+  | 'sources'
+  | 'remote'
+  | 'codexhost'
+  | 'create'
+  | 'git'
+  | 'more'
+  | 'devices'
+  | 'git-url'
 
 interface WorkspaceOpenState {
   open: boolean

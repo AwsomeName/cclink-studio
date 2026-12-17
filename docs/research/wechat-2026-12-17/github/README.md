@@ -2,6 +2,8 @@
 
 2026-12-17 · [公开样本结果](./observations.json) · [复核脚本](./probe.py) · [原报告中的 ClawBot 与公众号部分](../README.md)
 
+**更新**　[当前 Mac 两个发布包的签名、首次连接、MCP 和三种使用方案](../mac.md)
+
 ## 结论先看
 
 建议把**手机上的控制对话、个人聊天的只读资料、向原聊天发言**分开。三者可以在 Studio 里同时出现，授权和数据来源各自独立。最接近全套产品的参考是 TraceMemo，最适合先在这台 Mac 验证的是微信原生合并转发包。希望持续收到群消息时，还得有持续在线的来源。能收新消息的客户端未必有过去几年的历史。
@@ -109,7 +111,7 @@
 | --- | --- |
 | Mac 分享与手工导入 | 先接用户选定文件，再考虑独立签名的 macOS Share Extension。参考 [Apple 共享容器](https://developer.apple.com/library/archive/documentation/General/Conceptual/ExtensibilityPG/ExtensionScenarios.html) 和上游扩展。只把选中文件交给本机临时区，应用未启动也能待收。主进程检查来源、体积、解压路径、重复文件、恶意链接，用户确认工作空间后再入库。无需模拟按键或依赖微信当前焦点 |
 | 只读检索 | [DataSourceType](../../../../src/shared/data-source.ts) 目前仅含 elasticsearch，集合也固定为 index。[Adapter](../../../../src/main/data-source/adapters/adapter.ts) 已有测试、列集合、查找和按 ID 读取。可复用查询与审计思路，要补会话范围、时间窗、来源证据、附件授权和覆盖状态。个人聊天不应默认上传 ES |
-| 外部 MCP | [本机 Codex 后端](../../../../src/main/agent-core/backends/local-codex-backend.ts#L382-L418) 禁用继承的外部 MCP，只开放受限 Studio 工具。[数据源工具](../../../../src/main/mcp/modules/data-source/index.ts) 可查记录，但 [既有权限缺口](../../../features/data-sources-development-plan.md) 和会话级范围须先解决。不能教用户把外部微信 MCP 加进 Codex 配置就声称 Studio 接通 |
+| 外部 MCP | [ADR 0064](../../../decisions/0064-native-cli-mcp.md) 已允许普通本机 Codex 和本机 Claude 对话继承对应 CLI 启用的 MCP。专用任务等仍隔离。安装版本与 WeFlow 的授权、首连门槛见[本机复核](../mac.md) |
 | 数据归属 | 用户选择的原档是证据。主进程维护可重建索引，原始聊天默认不写 Git、项目同步、Agent 长期记忆或可改写的个人应用。联系人卡、话题、待办候选记录引用关系。删除来源要同时清索引、附件缓存、向量及衍生摘要，并列出用户先前已独立导出的副本 |
 | 派活与状态 | [腾讯通道](https://github.com/Tencent/openclaw-weixin/blob/main/src/channel.ts#L224) 仅 direct。[CodeBuddy](https://cloud.tencent.com/document/product/1831/137450) 和 [Qwen Code](https://qwenlm.github.io/qwen-code-docs/zh/users/features/channels/weixin/) 有同类产品。绑定时固定本人、设备、允许的项目和会话。先支持进度、暂停、结果和新建限定任务，[OwnerRuntime](../../../../src/main/owner/owner-runtime.ts) 与 [交办目录](../../../../src/main/owner/affair-directory.ts) 持有交办事实，普通 Agent 使用已有 Thread。微信回传失败只补结果。独立客户端发行条件仍需核对 [腾讯仓库提问](https://github.com/Tencent/openclaw-weixin/issues/265) |
 | 智能整理 | 先以时间、会话、明确联系人和原文检索缩小范围，再给获准模型最少上下文。引用卡需指到本地具体来源、原始序号和消息时间。只有文字相似度时不能认定同一个人或合并承诺。权限不足时退回本地检索。定时摘要只走现有定时任务生命周期 |

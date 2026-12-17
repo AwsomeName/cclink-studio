@@ -1,3 +1,4 @@
+import { guardAgentCommand } from '../tools/space-source-protection'
 import { spawn } from 'node:child_process'
 import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -68,7 +69,8 @@ export function spawnOwnLoginClaudeProcess(
   options: SpawnOptions,
   onStderr?: (data: string) => void,
 ): SpawnedProcess {
-  const child = spawn(options.command, options.args, {
+  const launch = guardAgentCommand(options.command, options.args)
+  const child = spawn(launch.command, launch.args, {
     cwd: options.cwd,
     env: options.env,
     signal: options.signal,

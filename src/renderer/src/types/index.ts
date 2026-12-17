@@ -221,6 +221,8 @@ export interface Tab {
   initialUrl?: string
   /** 浏览器持久化 Profile，用于隔离平台登录态。 */
   browserProfile?: string | null
+  /** 仅本次打开有效，恢复时重新申请登录环境。 */
+  browserSaveError?: string
   /** 全局网站账号资源引用；Browser Tab 只是当前工作空间的可关闭运行投影。 */
   webResourceRef?: {
     accountId: string

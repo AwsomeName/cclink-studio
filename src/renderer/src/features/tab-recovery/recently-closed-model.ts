@@ -102,7 +102,10 @@ function isSnapshotType(type: TabType): boolean {
 }
 
 function isRestorableSnapshot(type: TabType, snapshot: ClosedTabSnapshot): boolean {
-  if (type === 'settings') return snapshot.settingsSection === 'workspace'
+  if (type === 'settings')
+    return (
+      snapshot.settingsSection === 'workspace' || snapshot.settingsSection === 'personalization'
+    )
   if (type === 'scheduled-task') return Boolean(snapshot.scheduledTask?.taskId)
   if (type === 'article-publishing') return Boolean(snapshot.articlePublishing?.affairId)
   return true

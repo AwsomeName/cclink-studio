@@ -1,0 +1,338 @@
+.wo-overlay {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  z-index: 10060;
+  background: rgba(0, 0, 0, 0.36);
+  -webkit-app-region: no-drag;
+}
+.workspace-open-surface.wo-panel {
+  width: min(552px, calc(100vw - 24px));
+  max-height: calc(100vh - 44px);
+  overflow: auto;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-overlay);
+  background: var(--bg-sidebar);
+  font-size: 13px;
+  color: var(--text-primary);
+  overscroll-behavior: contain;
+}
+.wo-panel,
+.wo-form {
+  --wo-pad: 22px;
+  --wo-link: color-mix(in srgb, var(--accent) 56%, var(--text-active));
+}
+.wo-heading,
+.wo-inline-heading,
+.wo-search,
+.wo-place,
+.wo-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.wo-heading {
+  padding: 14px calc(var(--wo-pad) - 5px) 14px var(--wo-pad);
+  position: sticky;
+  top: 0;
+  background: var(--bg-sidebar);
+  z-index: 1;
+}
+.wo-heading h2,
+.wo-inline-heading h2 {
+  font-size: 17px;
+  line-height: 1.5;
+  margin: 0;
+  flex: 1;
+  font-weight: 600;
+  color: var(--text-active);
+}
+:is(.wo-heading, .wo-search, .wo-form, .wo-menu, .wo-actions, .wo-recover) button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 10px;
+  font: inherit;
+  cursor: pointer;
+  background: none;
+  color: var(--text-primary);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+}
+:is(.wo-heading, .wo-search, .wo-form, .wo-menu, .wo-actions, .wo-recover) button:enabled:hover {
+  background: var(--bg-active);
+}
+:is(.wo-heading, .wo-search, .wo-form, .wo-menu, .wo-actions, .wo-recover) button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.wo-heading button,
+.wo-search button {
+  padding: 5px;
+  color: var(--text-secondary);
+}
+.wo-heading button:first-child {
+  margin-left: -6px;
+}
+.wo-main,
+.wo-menu,
+.wo-recover {
+  padding: 0 var(--wo-pad) 18px;
+}
+.wo-hero {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.wo-hero .workspace-open-source-card {
+  padding: 14px;
+  gap: 12px;
+  font-size: 14px;
+  background: var(--bg-secondary);
+  border-radius: var(--radius-md);
+}
+.wo-hero .workspace-open-source-card:hover:enabled {
+  background: var(--bg-hover);
+  border-color: var(--accent);
+}
+.wo-hero button > svg:first-child,
+.wo-menu button > svg:first-child {
+  color: var(--wo-link);
+}
+.wo-hero .workspace-open-source-card small,
+.wo-panel .wo-main .workspace-open-recent small,
+.wo-form small,
+.wo-menu small,
+.wo-recover small {
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-weight: 400;
+  line-height: 1.5;
+  display: block;
+}
+.wo-search {
+  margin: 14px -5px 4px 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.wo-search span,
+.wo-place span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.wo-main .workspace-open-recent {
+  margin: 0 -8px;
+}
+.wo-main .workspace-open-recent button {
+  gap: 13px;
+  padding: 9px 8px;
+  font-size: 13px;
+}
+.wo-main .workspace-open-recent button > svg {
+  color: var(--text-secondary);
+  margin: 0 4px;
+}
+.wo-main .workspace-open-recent strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+.wo-main .workspace-open-recent em {
+  color: var(--wo-link);
+  font-size: 12px;
+}
+.wo-main .workspace-open-recent .wo-warning,
+.wo-form [role='alert'] {
+  color: var(--error-color, #e59067);
+  overflow-wrap: anywhere;
+}
+.wo-menu button {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 12px;
+  padding: 12px 8px;
+  text-align: left;
+  font-weight: 500;
+}
+.wo-menu span {
+  flex: 1;
+}
+.wo-form {
+  min-width: 0;
+  color: var(--text-primary);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.wo-fields {
+  border: 0;
+  padding: 0 var(--wo-pad) 18px;
+  margin: 0;
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.wo-fields label {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.wo-form input,
+.wo-form select,
+.wo-search input {
+  font: inherit;
+  min-width: 0;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  color: var(--text-active);
+}
+.wo-search input {
+  padding: 6px 8px;
+}
+.wo-place,
+.wo-types {
+  margin-top: 7px;
+}
+.wo-place {
+  border: 1px solid var(--border-color);
+  padding: 5px 7px 5px 10px;
+  border-radius: var(--radius-md);
+  background: var(--bg-primary);
+}
+.wo-place > svg,
+.wo-menu svg {
+  flex: none;
+}
+.wo-types {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+  margin-bottom: 6px;
+}
+.wo-types button,
+.wo-actions button {
+  background: var(--bg-secondary);
+  border-color: var(--border-color);
+  padding: 8px;
+}
+.wo-types button[aria-pressed='true'] {
+  color: var(--text-active);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg-secondary));
+}
+.wo-preview {
+  display: grid;
+  gap: 5px;
+  background: var(--bg-primary);
+  border-radius: var(--radius-md);
+  padding: 11px 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  color: var(--text-secondary);
+}
+.wo-solutions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.wo-solutions button {
+  overflow-wrap: anywhere;
+}
+.wo-preview strong {
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.wo-form button.wo-link,
+.wo-recover button.wo-link {
+  color: var(--wo-link);
+  padding: 4px 6px;
+  justify-self: start;
+}
+.wo-actions {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--border-color);
+  padding: 13px var(--wo-pad);
+  background: var(--bg-toolbar);
+}
+.wo-actions small {
+  flex: 1;
+  min-width: 138px;
+  margin-right: auto;
+}
+.wo-actions button.wo-primary,
+.wo-panel .workspace-settings-form button.primary {
+  background: var(--accent);
+  color: white;
+  border-color: transparent;
+}
+.wo-actions button.wo-primary:hover:enabled,
+.wo-panel .workspace-settings-form button.primary:hover:enabled {
+  background: var(--accent-hover);
+}
+.wo-links {
+  justify-content: space-between;
+  padding: 9px calc(var(--wo-pad) - 8px);
+}
+.wo-links button {
+  background: transparent;
+  border: none;
+  padding: 7px 8px;
+}
+.wo-links svg {
+  color: var(--text-secondary);
+}
+.wo-recover {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  overflow-wrap: anywhere;
+}
+.wo-recover .wo-actions,
+.wo-recover .wo-preview {
+  width: 100%;
+}
+.wo-inline-heading {
+  padding: 16px var(--wo-pad);
+}
+.wo-panel .workspace-settings-form {
+  padding: 0 var(--wo-pad) 16px;
+}
+@media (max-width: 510px) {
+  .wo-panel,
+  .wo-form {
+    --wo-pad: 14px;
+  }
+  .wo-types {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .wo-hero {
+    gap: 8px;
+  }
+  .wo-hero .workspace-open-source-card {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    text-align: center;
+    padding: 10px 4px;
+    gap: 4px;
+  }
+  .wo-hero .workspace-open-source-card svg:last-child {
+    display: none;
+  }
+  .wo-links button {
+    flex-direction: column;
+    font-size: 12px;
+    padding: 5px;
+  }
+  .wo-actions small {
+    flex-basis: 100%;
+  }
+}

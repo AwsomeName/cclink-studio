@@ -14,6 +14,7 @@ export type HubAction = z.infer<typeof hubAction>
 const project = z.object({
   id,
   repo: hubRepo.nullable(),
+  archived: z.boolean().optional(),
   state: z.enum(['active', 'existing', 'reserved', 'unlinked']),
   scope: label,
 })
@@ -68,6 +69,26 @@ export const hubCard = z.object({
 export const hubCatalog = z.object({
   title: z.string().max(128).optional(),
   repository: hubRepo,
+  groups: z
+    .array(
+      z.object({
+        id,
+        name: label,
+        projects: z.array(id).max(1000),
+        journal: z
+          .string()
+          .regex(/^[^/.\\]{1,120}$/)
+          .optional(),
+        knowledge: z
+          .string()
+          .regex(/^[^/.\\]{1,120}$/)
+          .optional(),
+        services: z.array(id).max(100).optional(),
+      }),
+    )
+    .max(250)
+    .optional(),
+  services: z.array(id).max(100).optional(),
   cards: z.array(hubCard).max(1000).default([]),
 })
 export type HubCatalog = z.infer<typeof hubCatalog>
@@ -80,6 +101,7 @@ export interface HubCommit {
 }
 export interface HubHistory {
   repo: string
+  release?: { tag: string; date: string }
   branch: string
   commits: HubCommit[]
   checkedAt: number
@@ -106,6 +128,7 @@ export interface HubOverview {
   documents: Record<string, string>
   posts: HubPost[]
   histories: Record<string, HubHistory>
+  readerVersion?: number
   offline?: boolean
   cliLogin?: string
 }

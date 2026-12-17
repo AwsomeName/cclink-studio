@@ -94,7 +94,9 @@ export function scopeWorkspaceTabSnapshot(
     if (!isTabCompatibleWithWorkspace(tab, workspaceRef)) return []
 
     const nextTab: Record<string, unknown> =
-      tab.type === 'settings' && tab.settingsSection !== 'workspace'
+      tab.type === 'settings' &&
+      tab.settingsSection !== 'workspace' &&
+      tab.settingsSection !== 'personalization'
         ? { ...tab }
         : { ...tab, workspaceRef }
 

@@ -171,6 +171,7 @@ try {
     await overlay.waitFor({ state: 'hidden' })
   }
   await page.getByRole('button', { name: '新建或打开项目' }).click()
+  await page.locator('.wo-panel').getByRole('button', { name: '远程项目', exact: true }).click()
   await page.getByRole('button', { name: /CodexHost 远程/ }).click()
   await page.getByLabel('搜索项目名或粘贴路径').fill(project)
   await page.getByText('打开这个路径').click()

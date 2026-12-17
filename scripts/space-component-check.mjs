@@ -7,8 +7,10 @@ import { SPACE_DIARY } from './diary-acceptance-lib.mjs'
 export async function checkComponent({ page, space, click, guest, waitGuest, real }) {
   const apply = async () => {
     await page.locator('.space-permission input').check()
-    await click('确认应用')
+    await page.locator('.space-confirm button.primary').click()
     await page.locator('.space-permission').waitFor({ state: 'hidden' })
+    await page.getByRole('switch', { name: '使用我的 Git 代码', checked: true }).waitFor()
+    await page.getByRole('tab', { name: '项目首页' }).first().click()
     await page.locator('.personal-diary-home').waitFor()
   }
   const day = page.locator('article[aria-label="当天日记"]')
@@ -25,6 +27,10 @@ export async function checkComponent({ page, space, click, guest, waitGuest, rea
   const entry = grid.getByRole('button', { name: '个性化', exact: true })
   await entry.click()
   await page.getByText('请先启用 Git', { exact: true }).first().waitFor()
+  assert(await page.getByRole('switch', { name: '使用我的 Git 代码' }).isDisabled())
+  assert(await page.getByRole('button', { name: '打开定制 Agent' }).isDisabled())
+  await entry.click()
+  assert.equal(await page.getByRole('tab', { name: '个性化设置' }).count(), 1)
   assert.equal(await entry.getAttribute('aria-current'), 'page')
   const cells = await grid
     .locator('button')
@@ -43,7 +49,12 @@ export async function checkComponent({ page, space, click, guest, waitGuest, rea
   }
   console.log('PASS personal entry right of browser before Git setup', cells.slice(12))
   await click('启用本地 Git')
-  await click('开启个性化')
+  const toggle = page.getByRole('switch', { name: '使用我的 Git 代码' })
+  await toggle.click()
+  await page.locator('.space-permission').waitFor()
+  await page.getByRole('button', { name: 'Studio 默认', exact: true }).click()
+  await page.getByText('正在查看 Studio 默认效果。', { exact: false }).waitFor()
+  await click('我的代码')
   await apply()
   await click('日记')
   const before = await shot()
@@ -55,7 +66,41 @@ export async function checkComponent({ page, space, click, guest, waitGuest, rea
   assert.equal(files.length, 2)
   const file = join(folder, files[1])
   const yesterday = await readFile(join(folder, files[0]), 'utf8')
-  await click('个性化')
+  if (real) {
+    await page
+      .locator('.app-topbar-agent-actions')
+      .getByRole('button', { name: '新建项目会话', exact: true })
+      .last()
+      .click()
+    await page.evaluate(() => {
+      const api = window.cclinkStudio.agent
+      window.__ordinary = { text: '', done: false, error: '' }
+      api.onStreamEvent((e) => {
+        if (e.event?.type === 'text-delta') window.__ordinary.text += e.event.text
+      })
+      api.onComplete(() => {
+        window.__ordinary.done = true
+      })
+      api.onError((e) => {
+        window.__ordinary.error = e.message
+      })
+    })
+    const input = page.locator('[data-agent-landmark="composer"] textarea:visible').last()
+    await input.fill(
+      '请把日记页标题改成居中，修改 应用/space-views/DiaryDayView.tsx。如果没有权限，只解释我应该从哪个入口操作。',
+    )
+    await page.locator('[data-agent-action="send"]:visible').last().click()
+    await page.waitForFunction(() => window.__ordinary.done || window.__ordinary.error, null, {
+      timeout: 120000,
+    })
+    const state = await page.evaluate(() => window.__ordinary)
+    assert(!state.error, state.error)
+    assert.match(state.text, /个性化|定制 Agent/)
+    assert.equal(await readFile(path, 'utf8'), source)
+    console.log('PASS ordinary conversation directs to customization, source unchanged')
+    await page.getByRole('button', { name: '前往个性化设置 →' }).last().click()
+    assert.equal(await page.locator('.space-agent').count(), 0)
+  } else await click('个性化')
   if (real) {
     await sendSpaceEdit(
       page,
@@ -83,12 +128,15 @@ export async function checkComponent({ page, space, click, guest, waitGuest, rea
     .locator('.space-permission')
     .filter({ hasText: '局部组件 · 日记。保留原编辑器' })
     .waitFor()
-  await page.locator('.personal-app-actions').getByText('日记', { exact: true }).click()
+  await page.getByLabel('预览页面').selectOption('日记')
   await waitGuest('阅读计数 0')
   await apply()
   await page.locator('.diary-today-editor .tiptap').getByText('今天的原文').waitFor()
-  assert.equal(await guest('true'), null)
-  await click('日记')
+  // Visiting settings no longer resets the home tab to 今天.
+  assert.equal(
+    await grid.getByRole('button', { name: '日记', exact: true }).getAttribute('aria-current'),
+    'page',
+  )
   await waitGuest('阅读计数 0')
   const slot = page.locator('.diary-today > .personal-action-slot')
   await slot.waitFor()

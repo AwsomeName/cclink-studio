@@ -1,0 +1,395 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>我的空间 · 个性化设置标签页原型</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#1e1e1e;color:#ccc;font:13px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
+header,footer,.line,.tab{display:flex;align-items:center;gap:7px}
+header{height:34px;background:#323233;padding:0 12px;color:#aaa;font-size:12px}
+header b{font-weight:500;color:#ddd}
+.shell{display:grid;grid-template-columns:312px minmax(0,1fr);height:calc(100dvh - 36px)}
+aside{background:#252526;border-right:2px solid #171717;padding:4px}
+.grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr))}
+.grid>*,button{color:inherit;border:0;font:inherit;border-radius:4px}
+.grid>*{display:flex;align-items:center;justify-content:center;gap:1px;height:43px;padding:2px;color:#a0a0a0;flex-direction:column;font-size:11px;line-height:13px;position:relative;background:transparent}
+.grid button:hover,.grid button[aria-current]{color:white;background:#26343c}
+.grid button[aria-current]::before{content:"";position:absolute;left:0;top:7px;height:18px;width:3px;background:#007acc;border-radius:0 2px 2px 0}
+button{cursor:pointer;padding:5px 13px;background:#393939}
+button:hover{background:#464646}
+button:focus-visible{outline:1px solid #51a9eb;outline-offset:-2px}
+button:disabled{opacity:.48;cursor:default}
+.primary{color:#fff;background:#1472bb}
+.primary:hover{background:#1c83cf}
+.line{color:#a0a0a0;border-top:1px solid #3c3c3c;padding:0 9px;height:34px}
+.push{margin-left:auto}
+summary{cursor:pointer;padding:4px 7px;font-size:12px}
+.month{border-top:1px solid #3c3c3c;padding:12px 10px;color:#bbb}
+.days{display:grid;grid-template-columns:repeat(7,1fr);text-align:center;font-size:12px;line-height:28px}
+.days span:nth-child(-n+7){color:#888}
+.days .today{color:white;background:#0e639c;border-radius:5px}
+[hidden]{display:none!important}
+:root{color-scheme:dark;--rule:#39393b;--dim:#aaaeb3;--blue:#78bcfa}
+aside{overflow:auto}
+main{display:flex;flex-direction:column;min-width:0;min-height:0;container-type:inline-size}
+.strip,.tabwrap,.row,.group,.actions,.foot,.control,.pair,.navtitle,.source,.demo,.top{display:flex;align-items:center}
+.strip{height:41px;flex:none;background:#2b2b2c;gap:1px;overflow-x:auto}
+.tabwrap{height:100%;background:#2d2d2e;border-right:1px solid #222;color:#aaa;box-shadow:inset 0 2px transparent}
+.tabwrap.selected{background:#1e1e1e;box-shadow:inset 0 2px #078ce5;color:#eee}
+.tabwrap.selected svg{color:#57aff8}
+button,select{font-family:inherit}
+button{display:inline-flex;align-items:center;justify-content:center;gap:7px;white-space:nowrap;line-height:20px}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #65adf4;outline-offset:2px}
+button:disabled{cursor:not-allowed}
+.strip button{height:100%;border-radius:0;background:none;padding:0 12px}
+.strip .close{height:21px;width:21px;padding:0;margin-right:8px;font-size:18px;color:#bbb;border-radius:4px}
+.strip button:hover{color:white}
+.strip .close:hover{background:#474747}
+#homeTab{padding:0 15px}
+.top{gap:7px}
+svg{flex:none}
+.view{flex:1;min-height:0;overflow:auto}
+.inner{max-width:1024px;margin:auto;padding:24px 32px 32px}
+h1,h2,h3,p{margin:0}
+h1{font-size:20px;font-weight:600;color:#f1f1f1}
+h2{font-weight:550;font-size:15px;color:#e9e9ea}
+h3{font-size:14px;font-weight:500;color:#e1e1e3}
+p,.muted{font-size:13px;color:var(--dim);line-height:1.7}
+.row{justify-content:space-between;gap:16px}
+.group{gap:9px}
+.actions{gap:8px;flex-wrap:wrap}
+.control{gap:11px;color:#bbb;flex:none}
+.setting{margin:16px 0 22px;border-radius:7px;background:#282829;border:1px solid #404042;padding:18px 20px}
+.setting p{margin-top:4px}
+.setting strong{font-weight:500;color:#e7e7e7}
+.setting.on{background:#212d37;border-color:#335978}
+.setting.on .control,.setting.on strong{color:#83c7ff}
+[role=switch]{width:44px;height:24px;padding:3px;background:#67676a;border-radius:30px;justify-content:flex-start}
+[role=switch]:hover:enabled{background:#77777b}
+[role=switch][aria-checked=true]{background:#1384db}
+[role=switch][aria-checked=true]:hover{background:#2194ef}
+[role=switch]::before{content:"";width:18px;height:18px;border-radius:50%;background:white;box-shadow:0 1px 3px #0005;transition:transform .15s}
+[role=switch][aria-checked=true]::before{transform:translateX(20px)}
+.navtitle{font-size:13px;font-weight:500;color:#d1d1d1;height:41px;padding:0 12px;border-bottom:1px solid #303030;gap:8px}
+.navtitle svg{color:#979ca1}
+.item{padding:15px 0;border-bottom:1px solid var(--rule)}
+.item>div:first-child{min-width:0}
+.item p{margin-top:3px}
+.item .actions{flex:none}
+.titleline{border-bottom:1px solid var(--rule);padding-bottom:10px}
+.source{gap:7px;color:#c1c1c1;font-size:12px}
+.dot{width:7px;height:7px;border-radius:50%;background:#66c796}
+.folder{color:#dda858}
+.lineicon{color:#b1b5bc}
+.primary{background:#166ab3}
+.outline{background:#303032;border:1px solid #454548;padding:4px 12px}
+.link{padding:2px;background:transparent;color:var(--blue)}
+.link:hover{background:none;text-decoration:underline}
+.hint{font-size:12px;margin-top:13px;display:flex;align-items:center;gap:6px;color:#989da4}
+.warning{color:#efbd7a}
+#notice{margin-top:12px;color:#8fcdab}
+#notice.warn{color:#efbd7a}
+#review{margin-top:22px}
+.bar{padding:10px 14px;background:#29292b;border:1px solid #414143;border-radius:7px 7px 0 0;flex-wrap:wrap;gap:10px}
+.bar small{font-size:12px;color:#aaa}
+select{font:inherit;border:1px solid #49494a;background:#303032;border-radius:4px;padding:3px 6px;color:#ddd}
+.pair{background:#1e1e1e;border:1px solid #414143;border-radius:5px;padding:2px}
+.pair button{font-size:12px;padding:2px 12px;background:none;color:#aaa}
+.pair button[aria-pressed=true]{background:#384d60;color:#c5e4ff}
+.pair button:hover{color:#eee}
+#sample{background:#1b1b1c;border:1px solid #414143;border-top:0;border-radius:0 0 7px 7px;padding:20px 26px;min-height:150px}
+#sample h2,.note h2{font-size:21px;margin:8px 0}
+#sample p,.note p{color:#c8c8c8}
+#sample small,.note small{color:#a3a5a7;font-size:12px}
+#sample.center h2,.note.center h2{text-align:center}
+#summary{font-size:13px;color:#c3c5c9;margin-top:12px}
+.foot{gap:12px;margin-top:12px;flex-wrap:wrap}
+.foot label{display:flex;align-items:center;gap:7px;cursor:pointer}
+input{margin:0;accent-color:#1680cd}
+.note{padding-top:18px}
+textarea{resize:vertical;width:100%;height:230px;border:none;background:none;color:#ddd;font-family:inherit;font-size:15px;line-height:1.8;padding:0;margin:16px 0;outline:none}
+dialog{width:min(440px,95vw);background:#252526;color:#ddd;border:1px solid #49494a;border-radius:9px;padding:22px;box-shadow:0 12px 40px #0006}
+dialog::backdrop{background:#0008}
+dialog p{margin:12px 0 20px}
+dialog blockquote,pre{padding:12px;background:#1d1d1e;border:1px solid #39393b;border-radius:5px;margin:14px 0;color:#ddd;white-space:pre-wrap}
+.demo{height:36px;background:#2a2a2b;border-top:1px solid #383839;color:#aaa;font-size:12px;padding:0 13px;gap:13px}
+.demo button{font-size:12px;background:none;padding:2px;color:#c6c6c6}
+.demo button:hover{color:white}
+.demo select{padding:1px 5px}
+@container (max-width:650px){
+ .inner{padding:20px}.item{flex-wrap:wrap;gap:12px}.setting{padding:15px;gap:8px}.item .actions{flex:auto}.setting p{max-width:260px}.foot{align-items:flex-start}
+}
+@container (max-width:420px){
+ .inner{padding:16px}.control span{display:none}.setting{padding:12px}.tabwrap button{padding:0 6px}.source{font-size:11px}.hint{align-items:start}.bar{padding:10px}.titleline{gap:6px}.lineicon{display:none}
+}
+@media(max-width:900px){.shell{grid-template-columns:268px minmax(0,1fr)}}
+@media(max-width:700px){.shell{display:flex;flex-direction:column}aside{flex:none;border:0;padding:2px}.navtitle,aside details,.line,.demo>span{display:none}.grid>*{height:36px}main{flex:1}.demo{gap:8px}}
+</style>
+<div class="shell">
+<aside>
+<nav aria-label="项目功能" class="grid"><button><svg aria-hidden="true" fill="none" focusable="false" height="18" style="flex-shrink:0" viewBox="0 0 24 24" width="18" xmlns="http://www.w3.org/2000/svg"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><rect height="6" rx="1.4" width="7" x="3" y="4"></rect><rect height="6" rx="1.4" width="7" x="14" y="4"></rect><rect height="6" rx="1.4" width="7" x="3" y="14"></rect><rect height="6" rx="1.4" width="7" x="14" y="14"></rect></g></svg>今天</button>
+<button><svg width="18" height="18" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" style="flex-shrink:0"><path d="M1.8 7 8 2l6.2 5M3.5 6v7.5h9V6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"></path></svg>主页</button>
+<button><svg width="18" height="18" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" style="flex-shrink:0"><path d="m3 10 7.8-7.8 2.1 2.1L5 12l-3 .7z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"></path></svg>日记</button>
+<span><svg width="18" height="18" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" style="flex-shrink:0"><rect x="4" y="3.5" width="9" height="11" rx="1.2" stroke="currentColor" stroke-width="1.1"></rect><path d="M6.2 3.5v-1A1.2 1.2 0 0 1 7.4 1.3h2.2a1.2 1.2 0 0 1 1.2 1.2v1" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"></path><path d="M6.5 7h4M6.5 9.5h4M6.5 12h2.5" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.72"></path><path d="M3 5.5H2.5A1.2 1.2 0 0 0 1.3 6.7v5.8" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"></path></svg>计划</span>
+<span><svg width="18" height="18" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" style="flex-shrink:0"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.1"></circle><path d="M8 4.5V8l2.5 1.5" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"></path></svg>事务</span>
+<span><svg aria-hidden="true" fill="none" focusable="false" height="18" style="flex-shrink:0" viewBox="0 0 24 24" width="18" xmlns="http://www.w3.org/2000/svg"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><path d="M3 6.5a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-11Z"></path><path d="M8 10v6M8 12.5h4M12 12.5v3M12 15.5h3"></path><path d="M8 10h.01M8 16h.01M15 15.5h.01" stroke-width="2.4"></path></g></svg>文件</span>
+<span><svg width="18" height="18" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" style="flex-shrink:0"><path d="M2.5 3.5h9v9a1.5 1.5 0 0 0 1.5 1.5H4a1.5 1.5 0 0 1-1.5-1.5v-9Z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"></path><path d="M11.5 6h2v6.5a1.5 1.5 0 0 1-1.5 1.5" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"></path><path d="M4.5 6h5M4.5 8.5h5M4.5 11h3" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"></path></svg>日报</span>
+<span><svg width="18" height="18" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" style="flex-shrink:0"><circle cx="8" cy="8" r="5.75" stroke="currentColor" stroke-width="1.2"></circle><path d="M8 4.5v3.8l2.7 1.6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"></path></svg>定时</span>
+<span><svg width="18" height="18" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" style="flex-shrink:0"><path d="M8 1v14" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"></path><path d="M11.5 4.5H6.75a2.25 2.25 0 0 0 0 4.5h2.5a2.25 2.25 0 0 1 0 4.5H4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"></path></svg>财务</span>
+<span><svg width="18" height="18" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" style="flex-shrink:0"><path d="M8 13.5C8 13.5 2 9.7 2 5.8 2 4 3.3 2.7 5 2.7c1.3 0 2.4.8 3 1.9.6-1.1 1.7-1.9 3-1.9 1.7 0 3 1.3 3 3.1 0 3.9-6 7.7-6 7.7Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"></path></svg>健康</span>
+<span><svg width="18" height="18" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" style="flex-shrink:0"><path d="M8 5.2C6.8 4.4 5.2 4.5 4.1 5.5 2.7 6.8 2.6 9.3 3.8 11.4c.8 1.5 1.9 2.6 3.1 2.6.5 0 .8-.2 1.1-.2s.6.2 1.1.2c1.2 0 2.3-1.1 3.1-2.6 1.2-2.1 1.1-4.6-.3-5.9-1.1-1-2.7-1.1-3.9-.3Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"></path><path d="M8 5.1c0-1.4.8-2.5 2.1-2.9" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"></path></svg>饮食</span>
+<span><svg width="18" height="18" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" style="flex-shrink:0"><circle cx="8" cy="8" r="5.8" stroke="currentColor" stroke-width="1.2"></circle><path d="M8 2.2a5.8 5.8 0 0 0 0 11.6Z" fill="currentColor"></path></svg>心理</span>
+<span><svg width="18" height="18" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" style="flex-shrink:0"><path d="M13.5 8A5.5 5.5 0 1 1 8 2.5M13.5 2.5v3h-3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"></path></svg>同步</span>
+<span><svg aria-hidden="true" fill="none" focusable="false" height="18" style="flex-shrink:0" viewBox="0 0 24 24" width="18" xmlns="http://www.w3.org/2000/svg"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><circle cx="5" cy="6" r="2"></circle><circle cx="5" cy="18" r="2"></circle><circle cx="13" cy="12" r="2"></circle><path d="M7 6h2a4 4 0 0 1 4 4M7 18h2a4 4 0 0 0 4-4M15 12h2.5"></path><path d="m17.5 12 1.8 1.8 3.2-4"></path></g></svg>交办</span>
+<span><svg aria-hidden="true" fill="none" focusable="false" height="18" style="flex-shrink:0" viewBox="0 0 24 24" width="18" xmlns="http://www.w3.org/2000/svg"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><path d="M3 4.5c2.4-.8 4.8-.8 7 0v6c0 2.4-1.4 4.3-3.5 5.4C4.4 14.8 3 12.9 3 10.5v-6Z"></path><path d="M5 8h.01M8 8h.01M5.1 11.4c.9.6 1.8.6 2.7 0"></path><path d="M11.5 6.5c3-.8 5.8-.8 8.5 0v7c0 3-1.7 5.2-4.25 6.4-2.55-1.2-4.25-3.4-4.25-6.4v-7Z"></path><path d="M14 11h.01M17.5 11h.01M13.9 15c1.2-.9 2.5-.9 3.7 0"></path></g></svg>Bot</span>
+<span><svg aria-hidden="true" fill="none" focusable="false" height="18" style="flex-shrink:0" viewBox="0 0 24 24" width="18" xmlns="http://www.w3.org/2000/svg"><g stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65"><rect height="16" rx="2" width="19" x="2.5" y="4"></rect><path d="M2.5 8.5h19M6 6.25h.01M9 6.25h.01"></path><circle cx="12" cy="14" r="3.4"></circle><path d="M8.6 14h6.8M12 10.6c1 1 1.5 2.1 1.5 3.4s-.5 2.4-1.5 3.4M12 10.6c-1 1-1.5 2.1-1.5 3.4s.5 2.4 1.5 3.4"></path></g></svg>浏览器</span>
+<button><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M2 4h3m4 0h7M2 9h8m4 0h2M2 14h1m4 0h9"/><circle cx="7" cy="4" r="1.7"/><circle cx="12" cy="9" r="1.7"/><circle cx="5" cy="14" r="1.7"/></svg>个性化</button></nav>
+<div class="line"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" style="flex-shrink:0"><path d="M6 4h8M6 8h8M6 12h8M2 4h.3M2 8h.3M2 12h.3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"></path></svg>工作模式<span class="push">⌄</span><svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" style="flex-shrink:0"><path d="M13.5 4.5l-2 2-2-2 2-2a3.5 3.5 0 0 0-4 4.5L3 9.5a1.5 1.5 0 0 0 2 2L9.5 7a3.5 3.5 0 0 0 4-2.5z" stroke="currentColor" stroke-width="1.0" stroke-linejoin="round"></path></svg>更多</div>
+<details open><summary>日历</summary><div class="month">2026 年 12 月<div class="days"></div></div></details>
+</aside>
+<main>
+<div class="strip" role="tablist" aria-label="工作台">
+  <div class="tabwrap"><button id="homeTab" role="tab" aria-label="主页" title="主页" aria-controls="home"></button></div>
+  <div class="tabwrap" id="settingsWrap">
+    <button id="settingsTab" role="tab" aria-controls="settings">个性化设置</button>
+    <button class="close" aria-label="关闭个性化设置" title="关闭个性化设置">×</button>
+  </div>
+</div>
+<div id="home" class="view" role="tabpanel" aria-labelledby="homeTab" hidden>
+ <div class="inner">
+  <div class="row titleline"><h1 id="homeTitle">日记</h1><span class="muted" id="homeSource"></span></div>
+  <div id="plan" hidden style="padding-top:20px"><h2>长期计划</h2><p>阅读计划　　已读 3 本，共 12 本</p></div>
+  <section class="note">
+   <small>2026 年 12 月 17 日　星期四</small>
+   <h2>今天的阅读笔记</h2>
+   <textarea aria-label="日记正文" spellcheck="false">整理完昨天的摘录，选出了三条想继续研究的问题。</textarea>
+   <div class="row"><p id="saveState">已保存</p><button id="save" class="outline">保存日记</button></div>
+  </section>
+ </div>
+</div>
+<div id="settings" class="view" role="tabpanel" aria-labelledby="settingsTab">
+ <div class="inner">
+  <h1>个性化设置</h1>
+  <div class="row setting">
+   <div><h2 id="switchLabel">使用我的 Git 代码</h2><p id="current"></p></div>
+   <div class="control"><span id="switchStatus"></span><button role="switch" aria-labelledby="switchLabel" aria-describedby="current"></button></div>
+  </div>
+  <div class="titleline row"><h2>空间源码</h2><span class="source" id="gitState"></span></div>
+  <div class="item row" id="files">
+   <div><h3 class="group" id="path">我的空间 / 应用/</h3><p id="pathInfo"></p></div>
+   <div class="actions"><button id="init" class="primary">启用本地 Git</button><button id="code" class="outline">打开源码</button><button id="ai" class="primary">让 AI 修改</button></div>
+  </div>
+  <div id="previewRow" class="item row">
+   <div><h3>预览与应用</h3><p id="previewInfo"></p></div>
+   <button id="preview" class="outline">预览修改</button>
+  </div>
+  <p class="hint" id="hint">关闭个性化只切回默认代码，保留源码、资料和 Git 历史。</p>
+  <div id="notice" role="status"></div>
+  <section id="review" hidden aria-label="预览与应用">
+    <div class="bar row">
+      <div class="group"><select id="page" aria-label="预览页面"><option>日记</option><option>今天</option><option>主页</option></select><small>示例资料</small></div>
+      <div class="pair"><button id="original">Studio 默认</button><button id="mine">我的代码</button></div>
+    </div>
+    <div id="sample"></div>
+    <p id="summary"></p>
+    <div class="foot">
+     <label><input type="checkbox" id="consent">确认沿用当前空间的资料和编辑器</label>
+     <div class="actions push"><button id="cancel" class="outline">取消</button><button id="apply" class="primary" disabled>确认开启</button></div>
+    </div>
+  </section>
+ </div>
+</div>
+</main>
+</div>
+<footer class="demo"><span>交互原型 · 仅使用示例数据</span>
+ <label class="push">演示场景　<select id="scenario"><option value="changed">已有自定义代码</option><option value="live">已开启个性化</option><option value="first">首次使用</option><option value="nogit">未启用 Git</option><option value="broken">代码出错</option></select></label>
+ <button id="reset">重置演示</button>
+</footer>
+<dialog aria-labelledby="dialogTitle"></dialog>
+<script>
+const $=s=>document.querySelector(s)
+$('.days').innerHTML=[...'一二三四五六日','',...Array.from({length:31},(_,i)=>i+1)].map(day=>'<span class="'+(day===17?'today':'')+'">'+day+'</span>').join('')
+
+const icon=path=>'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+path+'</svg>'
+const house=icon('<path d="m3 11 9-8 9 8M5 10v10h14V10"/>')
+const settingsIcon=$('nav button:last-child svg').cloneNode(true)
+$('#homeTab').innerHTML=house
+$('#settingsTab').prepend(settingsIcon)
+$('aside').insertAdjacentHTML('afterbegin','<div class="navtitle">'+house+'我的空间</div>')
+const addIcon=(id,path)=>$(id).insertAdjacentHTML('afterbegin',icon(path))
+addIcon('#path','<path stroke="#dcb074" d="M2 7V5a1 1 0 0 1 1-1h6l2 3h10a1 1 0 0 1 1 1v11H2V7h19"/>')
+addIcon('#ai','<path d="m10 4 2.2 6.8L19 13l-6.8 2.2L10 22l-2.2-6.8L1 13l6.8-2.2L10 4ZM19 2v6m-3-3h6"/>')
+addIcon('#code','<path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/>')
+addIcon('#preview','<path d="M1 12q11-16 22 0-11 16-22 0Z"/><circle cx="12" cy="12" r="3"/>')
+addIcon('#hint','<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.5"/>')
+const toggle=$('[role=switch]'),review=$('#review'),dialog=$('dialog'),draft=$('textarea')
+const initial=draft.value
+let git,exists,broken,live,centered,activeStyle,dirty,saved,mine,homeTitle
+const source=()=>live?'我的 Git 代码':'Studio 默认代码'
+function tab(settings){
+  if(settings) $('#settingsWrap').hidden=false
+  for(const id of ['home','settings']){
+    const selected=settings===(id==='settings')
+    const button=$('#'+id+'Tab')
+    button.setAttribute('aria-selected',String(selected))
+    button.parentElement.classList.toggle('selected',selected)
+    button.tabIndex=selected?0:-1
+    $('#'+id).hidden=!selected
+  }
+  $('#plan').hidden=homeTitle!=='主页'
+  $('.note').hidden=homeTitle==='主页'
+  $('#homeTitle').textContent=homeTitle
+  $('#homeSource').textContent=source()
+  $('.note').classList.toggle('center',live&&activeStyle&&homeTitle==='日记')
+  for(const button of document.querySelectorAll('nav button')){
+    if(button.textContent.trim()===(settings?'个性化':homeTitle))button.setAttribute('aria-current','page')
+    else button.removeAttribute('aria-current')
+  }
+}
+function closeSettings(){
+  review.hidden=true
+  $('#settingsWrap').hidden=true
+  $('#settings').scrollTop=0
+  refresh()
+  tab(false)
+  $('#homeTab').focus()
+}
+$('.close').onclick=closeSettings
+$('#homeTab').onclick=()=>tab(false)
+$('#settingsTab').onclick=()=>tab(true)
+$('.strip').onkeydown=e=>{
+  if(e.key==='Delete'&&document.activeElement===$('#settingsTab'))closeSettings()
+  if(['ArrowLeft','ArrowRight'].includes(e.key)&&!$('#settingsWrap').hidden){
+    const toSettings=$('#settings').hidden
+    tab(toSettings)
+    $(toSettings?'#settingsTab':'#homeTab').focus()
+  }
+}
+for(const el of document.querySelectorAll('nav button'))el.onclick=()=>{
+  const name=el.textContent.trim()
+  if(name!=='个性化')homeTitle=name
+  tab(name==='个性化')
+}
+function trackDraft(){
+  dirty=saved!==draft.value
+  $('#saveState').textContent=dirty?'有未保存的修改':'已保存'
+  $('#save').disabled=!dirty
+}
+draft.oninput=trackDraft
+$('#save').onclick=()=>{saved=draft.value;trackDraft();notice('')}
+function notice(text,warn=false){
+  $('#notice').classList.toggle('warn',warn)
+  $('#notice').textContent=text
+}
+function refresh(){
+  $('.setting').classList.toggle('on',live)
+  $('#current').innerHTML='当前使用 <strong>'+source()+'</strong>'+(live||!git||broken?'。':'，预览并确认后才会切换。')
+  toggle.disabled=!git
+  toggle.setAttribute('aria-checked',String(live))
+  $('#switchStatus').textContent=live?'已开启':'已关闭'
+  $('#gitState').innerHTML=git?'<span class="dot"></span>本地 Git 已启用':'<span class="warning">本地 Git 未启用</span>'
+  $('#init').hidden=git
+  $('#code').hidden=$('#ai').hidden=!exists
+  $('#pathInfo').textContent=!git?'请先启用本地 Git，无需登录或上传资料。':!exists?'首次打开开关时，Studio 会将默认源码放入这个目录。':'源码由你自行提交，Studio 不自动备份。'
+  $('#previewRow').hidden=!exists||!review.hidden
+  $('#hint').hidden=!review.hidden
+  $('#previewInfo').textContent=broken?'应用/App.tsx 编译失败。请修复后再预览。':live&&activeStyle!==centered?'有新的修改。确认应用前，仍使用上次确认的版本。':'用示例资料对比页面效果，不会修改你的真实资料。'
+  $('#previewInfo').classList.toggle('warning',broken)
+  notice('')
+}
+function showSample(useMine){
+  mine=useMine
+  $('#original').setAttribute('aria-pressed',String(!mine))
+  $('#mine').setAttribute('aria-pressed',String(mine))
+  const page=$('#page').value
+  $('#sample').classList.toggle('center',page==='日记'&&mine&&centered)
+  $('#sample').innerHTML=page==='日记'?'<small>2026 年 12 月 17 日　星期四</small><h2>今天的阅读笔记</h2><p>整理完昨天的摘录，选出了三条想继续研究的问题。</p>':page==='今天'?'<small>12 月 17 日　星期四</small><h2>今日待做</h2><p>☐　阅读　　☐　整理本周笔记</p>':'<small>我的空间</small><h2>长期计划</h2><p>阅读计划　　已读 3 本，共 12 本</p>'
+  $('#summary').textContent=centered?'仅日记标题改为居中。编辑器和保存方式保持不变。':'这份代码与 Studio 默认版本一致。'
+}
+$('#page').onchange=()=>showSample(mine)
+$('#original').onclick=()=>showSample(false)
+$('#mine').onclick=()=>showSample(true)
+function preview(){
+  if(broken){notice('预览失败，仍使用 Studio 默认代码。',true);return}
+  exists=true
+  review.hidden=false
+  $('#page').value='日记'
+  $('#consent').checked=false
+  $('#apply').disabled=true
+  $('#apply').textContent=live?'确认应用':'确认开启'
+  refresh()
+  showSample(true)
+  if(review.getBoundingClientRect().bottom>$('#settings').getBoundingClientRect().bottom-14)$('#settings').scrollTop=$('#settings').scrollHeight
+}
+function guardDraft(){
+  if(!dirty)return false
+  notice('主页有未保存的日记，请先回到主页保存，再切换代码。',true)
+  $('#notice').scrollIntoView({block:'nearest'})
+  return true
+}
+$('#preview').onclick=preview
+$('#consent').onchange=()=>$('#apply').disabled=!$('#consent').checked
+$('#apply').onclick=()=>{
+  if(guardDraft())return
+  live=true
+  activeStyle=centered
+  review.hidden=true
+  refresh()
+  $('#settings').scrollTop=0
+  notice('已应用我的 Git 代码。可以切回主页查看效果。')
+}
+$('#cancel').onclick=()=>{
+  review.hidden=true
+  refresh()
+  $('#settings').scrollTop=0
+  toggle.focus()
+}
+toggle.onclick=()=>{
+  if(guardDraft())return
+  if(live){
+    live=false
+    review.hidden=true
+    refresh()
+    notice('已切回 Studio 默认代码，源码和资料已保留。')
+  }else preview()
+}
+$('#init').onclick=()=>{git=true;refresh();toggle.focus()}
+function details(ai){
+  dialog.innerHTML='<h2 id="dialogTitle">'+(ai?'让 AI 修改':'我的空间 / 应用/')+'</h2>'+
+    (ai?'<blockquote>'+(broken?'修复 App.tsx 编译错误。':centered?'把日记标题改回左对齐，保留正文和保存逻辑。':'仅把日记标题改为居中。')+'</blockquote><p>这是示例请求，只在原型中模拟修改。</p>':'<pre>应用/\n  App.tsx\n  README.md\n  space-views/</pre><p>原型仅展示示例目录。实际使用时会打开 App.tsx。</p>')+
+    '<div class="actions"><button class="outline push" id="back">返回</button>'+(ai?'<button id="simulate" class="primary">模拟修改</button>':'')+'</div>'
+  $('#back').onclick=()=>dialog.close()
+  if(ai)$('#simulate').onclick=()=>{
+    if(broken)broken=false
+    else centered=!centered
+    dialog.close()
+    review.hidden=true
+    refresh()
+    notice('示例源码已修改。点击「预览修改」查看效果。')
+  }
+  dialog.showModal()
+}
+$('#ai').onclick=()=>details(true)
+$('#code').onclick=()=>details(false)
+function reset(){
+  const scene=$('#scenario').value
+  git=scene!=='nogit'
+  exists=git&&scene!=='first'
+  broken=scene==='broken'
+  live=scene==='live'
+  centered=exists
+  activeStyle=live
+  homeTitle='日记'
+  saved=draft.value=initial
+  trackDraft()
+  review.hidden=true
+  refresh()
+  tab(true)
+  $('#settings').scrollTop=0
+}
+$('#reset').onclick=()=>{$('#scenario').value='changed';reset()}
+$('#scenario').onchange=reset
+reset()
+</script>
+</html>

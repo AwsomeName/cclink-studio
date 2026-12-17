@@ -195,7 +195,8 @@ export class WebResourceService {
       const websiteName = browserState.title?.trim().slice(0, 120) || url.hostname
       const created = await this.createConnectionNow(
         {
-          workspaceRef: input.workspaceRef,
+          workspaceRef:
+            input.workspaceRef.kind === 'remote' ? { kind: 'global' } : input.workspaceRef,
           websiteName,
           entryUrl: url.toString(),
           principalKind: 'organization',
@@ -319,12 +320,6 @@ export class WebResourceService {
       this.snapshot?.accounts.find((account) => account.browserProfileId === browserProfileId)
         ?.id ?? null
     )
-  }
-
-  /** 未保存登录草稿永远不能成为 Agent 执行目标。 */
-  isDraftProfile(browserProfileId: string | null | undefined): boolean {
-    if (!browserProfileId) return false
-    return this.drafts.some((draft) => draft.browserProfileId === browserProfileId)
   }
 
   getSnapshot(): WebResourceOperationResult<WebResourceSnapshot> {

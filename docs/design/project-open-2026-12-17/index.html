@@ -1,0 +1,1788 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>打开与新建项目 · CCLink Studio</title>
+    <style>
+      body {
+        margin: 0;
+        background: light-dark(#f4f5f6, #18191b);
+        color-scheme: light dark;
+      }
+      body #cc-open {
+        min-height: 100dvh;
+        border: 0;
+        border-radius: 0;
+      }
+      body #cc-open button:enabled,
+      body #cc-open select {
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <!--preview-->
+    <div id="cc-open" lang="zh-CN" aria-label="CCLink Studio 项目入口">
+      <div class="top"></div>
+      <div class="stage">
+        <div class="desk"></div>
+        <div class="veil">
+          <section
+            class="panel"
+            aria-modal="true"
+            aria-labelledby="cp-title"
+            role="dialog"
+          ></section>
+        </div>
+      </div>
+      <div class="foot"></div>
+    </div>
+    <style>
+      #cc-open {
+        color-scheme: light dark;
+        --base: light-dark(#fff, #1e1e1e);
+        --bar: light-dark(#f5f6f8, #252526);
+        --pop: light-dark(#fff, #28292c);
+        --fg: light-dark(#21252b, #eceef2);
+        --sub: light-dark(#616977, #afb4bd);
+        --rule: light-dark(#e1e4ea, #414348);
+        --edge: light-dark(#d0d5dd, #53555b);
+        --shade: light-dark(#f2f5f9, #33363b);
+        --a: light-dark(#1466be, #8bc1ff);
+        --b: light-dark(#087860, #6ed5b0);
+        --c: light-dark(#7757ba, #c3a6ff);
+        --d: light-dark(#a96309, #f1bb73);
+        --warn: light-dark(#b04c12, #ffbb7b);
+        --blue: light-dark(#1268c9, #166ec3);
+        --wash: color-mix(in srgb, var(--a) 10%, var(--pop));
+        font:
+          14px/1.5 -apple-system,
+          BlinkMacSystemFont,
+          'PingFang SC',
+          'Microsoft YaHei',
+          sans-serif;
+        -webkit-font-smoothing: antialiased;
+        color: var(--fg);
+        background: var(--base);
+        border: 1px solid var(--edge);
+        border-radius: 12px;
+        display: flex;
+        flex-direction: column;
+        container-type: inline-size;
+        text-align: left;
+        overflow: clip;
+      }
+      #cc-open * {
+        box-sizing: border-box;
+        min-width: 0;
+      }
+      #cc-open :is(button, select, input) {
+        font: inherit;
+        color: inherit;
+        letter-spacing: normal;
+        margin: 0;
+      }
+      #cc-open button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+        border: 0;
+        border-radius: 6px;
+        padding: 6px 10px;
+        text-align: left;
+        background: none;
+        transition: background 0.12s;
+      }
+      #cc-open button:enabled:hover {
+        background: var(--shade);
+      }
+      #cc-open button:disabled {
+        opacity: 0.48;
+      }
+      #cc-open :is(h1, h2, h3, p) {
+        margin: 0;
+        color: inherit;
+        font-family: inherit;
+        line-height: 1.45;
+        letter-spacing: normal;
+      }
+      #cc-open h2 {
+        font-size: 20px;
+        font-weight: 620;
+      }
+      #cc-open h3 {
+        font-size: 14px;
+        font-weight: 570;
+      }
+      #cc-open b {
+        font-weight: 560;
+      }
+      #cc-open small,
+      #cc-open .sub {
+        font-size: 12px;
+        color: var(--sub);
+        font-weight: 400;
+      }
+      #cc-open small {
+        display: block;
+      }
+      #cc-open svg {
+        width: 17px;
+        height: 17px;
+        flex: none;
+        display: block;
+      }
+      #cc-open .row,
+      #cc-open .top,
+      #cc-open .foot,
+      #cc-open .line {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+      }
+      #cc-open .grow {
+        flex: 1;
+      }
+      #cc-open .wrap {
+        flex-wrap: wrap;
+      }
+      #cc-open .end {
+        justify-content: flex-end;
+      }
+      #cc-open .cut {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      #cc-open .path {
+        overflow-wrap: anywhere;
+      }
+      #cc-open .top {
+        background: var(--bar);
+        padding: 6px 14px;
+        gap: 5px;
+        border-bottom: 1px solid var(--rule);
+        font-size: 13px;
+        min-height: 46px;
+      }
+      #cc-open .top .plus[aria-expanded='true'] {
+        box-shadow: inset 0 0 0 1px var(--a);
+      }
+      #cc-open .lights {
+        width: 11px;
+        height: 11px;
+        background: #ff615a;
+        box-shadow:
+          18px 0 #ffbd44,
+          36px 0 #27c841;
+        flex: none;
+        border-radius: 50%;
+        margin: 0 47px 0 3px;
+      }
+      #cc-open .brand {
+        margin-right: 13px;
+        white-space: nowrap;
+      }
+      #cc-open .top button {
+        padding: 6px 9px;
+        max-width: 180px;
+      }
+      #cc-open .top .active {
+        background: var(--base);
+        box-shadow: 0 0 0 1px var(--rule);
+      }
+      #cc-open .top .plus {
+        color: var(--a);
+        background: var(--wash);
+        padding: 6px;
+        flex: none;
+      }
+      #cc-open .top .pair {
+        margin: 0 9px;
+        color: var(--sub);
+        display: flex;
+        gap: 14px;
+      }
+      #cc-open .stage {
+        display: grid;
+        flex: 1;
+        isolation: isolate;
+        min-height: 548px;
+      }
+      #cc-open .desk,
+      #cc-open .veil {
+        grid-area: 1/1;
+      }
+      #cc-open .desk {
+        position: relative;
+        display: grid;
+        grid-template-columns: 44px clamp(152px, 19cqw, 228px) 1fr clamp(178px, 21cqw, 310px);
+      }
+      #cc-open .rail,
+      #cc-open .side,
+      #cc-open .agent {
+        background: var(--bar);
+        border-right: 1px solid var(--rule);
+        padding: 15px 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+        font-size: 13px;
+      }
+      #cc-open .rail {
+        align-items: center;
+        gap: 25px;
+        color: var(--sub);
+      }
+      #cc-open .rail svg {
+        width: 20px;
+        height: 20px;
+      }
+      #cc-open .rail svg:first-child {
+        color: var(--a);
+      }
+      #cc-open .side .line {
+        padding: 5px 8px;
+      }
+      #cc-open .side button {
+        justify-content: start;
+        padding: 6px 8px;
+      }
+      #cc-open .side .sel {
+        background: var(--wash);
+        color: var(--a);
+      }
+      #cc-open .agent {
+        border: 0;
+        border-left: 1px solid var(--rule);
+        padding: 15px;
+      }
+      #cc-open .agent .prompt {
+        padding: 12px;
+        background: var(--base);
+        border: 1px solid var(--rule);
+        border-radius: 8px;
+        min-height: 88px;
+      }
+      #cc-open .tabs {
+        background: var(--bar);
+        display: flex;
+        font-size: 13px;
+        align-items: stretch;
+      }
+      #cc-open .tabs button {
+        padding: 9px 14px;
+        border-radius: 0;
+        border-top: 2px solid transparent;
+        border-right: 1px solid var(--rule);
+      }
+      #cc-open .tabs .chosen {
+        border-top-color: var(--a);
+        background: var(--base);
+      }
+      #cc-open .sheet {
+        padding: clamp(18px, 4cqw, 55px);
+        max-width: 890px;
+        margin: auto;
+        overflow-wrap: anywhere;
+      }
+      #cc-open .sheet h1 {
+        font-size: 24px;
+        font-weight: 600;
+      }
+      #cc-open .sheet h3 {
+        margin: 24px 0 12px;
+      }
+      #cc-open .sheet p {
+        margin-top: 16px;
+        white-space: pre-line;
+      }
+      #cc-open .sheet .line {
+        padding: 12px 0;
+        border-bottom: 1px solid var(--rule);
+      }
+      #cc-open .foot {
+        padding: 4px 13px;
+        background: var(--bar);
+        border-top: 1px solid var(--rule);
+        font-size: 12px;
+        color: var(--sub);
+        gap: 14px;
+        min-height: 29px;
+      }
+      #cc-open .foot svg {
+        width: 14px;
+        height: 14px;
+      }
+      #cc-open .foot button {
+        padding: 1px 3px;
+      }
+      #cc-open .veil {
+        z-index: 2;
+        background: light-dark(#101d3436, #05070c72);
+        display: grid;
+        align-items: center;
+        justify-items: center;
+        padding: 25px 14px;
+        backdrop-filter: blur(1.4px);
+      }
+      #cc-open [hidden] {
+        display: none !important;
+      }
+      #cc-open .panel {
+        width: min(552px, 100%);
+        background: var(--pop);
+        border: 1px solid var(--edge);
+        border-radius: 15px;
+        box-shadow:
+          0 22px 70px #080f2036,
+          0 3px 12px #080f2014;
+        overflow: hidden;
+        --pad: 24px;
+      }
+      #cc-open .head {
+        padding: 19px var(--pad) 16px;
+        gap: 7px;
+      }
+      #cc-open .icon {
+        color: var(--sub);
+        padding: 6px;
+        flex: none;
+      }
+      #cc-open .head .icon:first-child {
+        margin-left: -8px;
+      }
+      #cc-open .head .icon:last-child {
+        margin-right: -6px;
+      }
+      #cc-open .content {
+        padding: 0 var(--pad) 20px;
+        display: grid;
+        gap: 17px;
+        grid-template-columns: minmax(0, 1fr);
+      }
+      #cc-open .hero {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+      }
+      #cc-open .hero button {
+        --ink: var(--a);
+        display: flex;
+        gap: 12px;
+        justify-content: start;
+        border: 1px solid color-mix(in srgb, var(--ink) 26%, var(--pop));
+        border-radius: 10px;
+        padding: 17px 13px;
+        background: color-mix(in srgb, var(--ink) 7%, var(--pop));
+      }
+      #cc-open .hero button + button {
+        --ink: var(--b);
+      }
+      #cc-open .hero button:hover {
+        border-color: var(--ink);
+        background: color-mix(in srgb, var(--ink) 13%, var(--pop));
+      }
+      #cc-open .hero b {
+        display: block;
+        font-size: 15px;
+        font-weight: 600;
+        margin-bottom: 3px;
+      }
+      #cc-open .hero .art {
+        width: 42px;
+        height: 42px;
+      }
+      #cc-open .hero svg:last-child {
+        color: var(--ink);
+        width: 15px;
+        margin-left: auto;
+      }
+      #cc-open .minihead {
+        gap: 5px;
+        margin: 0 0 5px;
+        color: var(--sub);
+        font-size: 13px;
+      }
+      #cc-open .minihead .icon {
+        padding: 4px;
+        margin-right: -3px;
+      }
+      #cc-open .minihead input {
+        padding: 5px 9px;
+        font-size: 13px;
+      }
+      #cc-open .entries {
+        margin: 0 -8px;
+      }
+      #cc-open .entry {
+        display: flex;
+        width: 100%;
+        gap: 12px;
+        justify-content: start;
+        padding: 9px 8px;
+      }
+      #cc-open .entry small {
+        margin-top: 2px;
+      }
+      #cc-open .entry .meta {
+        flex: none;
+        font-size: 12px;
+        color: var(--sub);
+      }
+      #cc-open .entry .now {
+        color: var(--a);
+      }
+      #cc-open .entry .issue,
+      #cc-open .issue {
+        color: var(--warn);
+      }
+      #cc-open .tile {
+        --ink: var(--a);
+        width: 34px;
+        height: 34px;
+        border-radius: 8px;
+        color: var(--ink);
+        background: color-mix(in srgb, var(--ink) 11%, var(--pop));
+        display: grid;
+        place-items: center;
+        flex: none;
+      }
+      #cc-open .tile svg {
+        width: 19px;
+        height: 19px;
+      }
+      #cc-open .bottom {
+        padding: 13px var(--pad);
+        background: color-mix(in srgb, var(--bar) 64%, var(--pop));
+        border-top: 1px solid var(--rule);
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      #cc-open .links {
+        font-size: 13px;
+        gap: 3px;
+        justify-content: space-between;
+        padding: 10px calc(var(--pad) - 8px);
+      }
+      #cc-open .links button {
+        padding: 7px 8px;
+      }
+      #cc-open .links svg {
+        color: var(--sub);
+      }
+      #cc-open .field {
+        display: grid;
+        gap: 7px;
+        font-size: 13px;
+        font-weight: 530;
+      }
+      #cc-open input,
+      #cc-open select {
+        display: block;
+        background: var(--base);
+        border: 1px solid var(--edge);
+        padding: 9px 11px;
+        border-radius: 7px;
+        width: 100%;
+        font-size: 14px;
+        font-weight: 400;
+      }
+      #cc-open input:focus {
+        border-color: var(--a);
+        box-shadow: 0 0 0 2px var(--wash);
+      }
+      #cc-open .soft,
+      #cc-open .primary {
+        padding: 8px 14px;
+        font-size: 13px;
+        border: 1px solid var(--edge);
+        background: var(--pop);
+        font-weight: 520;
+      }
+      #cc-open .soft:hover {
+        border-color: var(--sub);
+      }
+      #cc-open .primary {
+        background: var(--blue);
+        border-color: var(--blue);
+        color: white;
+      }
+      #cc-open .primary:hover:enabled {
+        background: color-mix(in srgb, var(--blue) 90%, black);
+      }
+      #cc-open .text {
+        color: var(--a);
+        padding: 3px 6px;
+        font-size: 13px;
+      }
+      #cc-open .choices {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 7px;
+      }
+      #cc-open .choices button {
+        border: 1px solid var(--rule);
+        padding: 9px 4px;
+        font-size: 13px;
+      }
+      #cc-open [aria-pressed='true'] {
+        border-color: var(--a) !important;
+        color: var(--a);
+        background: var(--wash) !important;
+      }
+      #cc-open .note {
+        background: var(--shade);
+        border-radius: 8px;
+        padding: 12px 14px;
+        font-size: 13px;
+        overflow-wrap: anywhere;
+      }
+      #cc-open .note small {
+        margin-top: 5px;
+      }
+      #cc-open .notice,
+      #cc-open .problem button {
+        overflow-wrap: anywhere;
+      }
+      #cc-open .problem {
+        background: color-mix(in srgb, var(--warn) 9%, var(--pop));
+        color: var(--warn);
+      }
+      #cc-open .notice {
+        color: var(--b);
+        background: color-mix(in srgb, var(--b) 10%, var(--pop));
+        padding: 10px 14px;
+        font-size: 13px;
+      }
+      #cc-open .location {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        font-weight: 400;
+        padding: 6px 8px 6px 11px;
+        border: 1px solid var(--edge);
+        border-radius: 7px;
+      }
+      #cc-open .location button {
+        flex: none;
+      }
+      #cc-open .indent {
+        margin-left: 14px;
+      }
+      #cc-open .gap {
+        display: grid;
+        gap: 9px;
+      }
+      #cc-open .blank {
+        padding: 22px 12px;
+        text-align: center;
+      }
+      @container (max-width:850px) {
+        #cc-open .desk {
+          grid-template-columns: 42px 155px 1fr;
+        }
+        #cc-open .agent,
+        #cc-open .pair,
+        #cc-open .top .pair {
+          display: none;
+        }
+      }
+      @container (max-width:640px) {
+        #cc-open .desk {
+          display: block;
+        }
+        #cc-open .rail,
+        #cc-open .side,
+        #cc-open .wide,
+        #cc-open .lights {
+          display: none;
+        }
+        #cc-open .top {
+          padding: 6px 9px;
+        }
+        #cc-open .top .brand {
+          font-size: 12px;
+          margin-right: 5px;
+        }
+        #cc-open .veil {
+          padding: 14px 8px;
+        }
+        #cc-open .panel {
+          --pad: 16px;
+          border-radius: 12px;
+        }
+        #cc-open .hero button {
+          gap: 8px;
+          padding: 14px 10px;
+        }
+        #cc-open .hero .art {
+          width: 32px;
+          height: 32px;
+        }
+        #cc-open .hero button svg:last-child {
+          display: none;
+        }
+        #cc-open .foot {
+          gap: 6px;
+          padding: 6px 9px;
+        }
+        #cc-open .choices {
+          grid-template-columns: repeat(2, 1fr);
+        }
+        #cc-open .links {
+          font-size: 12px;
+        }
+        #cc-open .links button {
+          gap: 4px;
+          padding: 7px 4px;
+        }
+      }
+      @container (max-width:450px) {
+        #cc-open .hero {
+          gap: 8px;
+        }
+        #cc-open .hero button {
+          flex-direction: column;
+          text-align: center;
+          padding: 12px 4px;
+          gap: 4px;
+        }
+        #cc-open .hero b {
+          font-size: 14px;
+        }
+        #cc-open .hero small {
+          font-size: 11px;
+        }
+        #cc-open .entry {
+          gap: 8px;
+        }
+        #cc-open .entry .tile {
+          width: 29px;
+          height: 29px;
+        }
+        #cc-open .links button {
+          flex-direction: column;
+          gap: 3px;
+        }
+        #cc-open .bottom .soft,
+        #cc-open .bottom .primary {
+          padding: 9px;
+        }
+        #cc-open .bottom .sub {
+          flex-basis: 100%;
+        }
+        #cc-open .foot .status-extra {
+          display: none;
+        }
+        #cc-open .top .brand {
+          max-width: 85px;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        #cc-open .head {
+          padding-block: 14px 12px;
+        }
+        #cc-open .head h2 {
+          font-size: 18px;
+        }
+      }
+      @media (pointer: coarse) {
+        #cc-open button {
+          min-height: 44px;
+        }
+        #cc-open input,
+        #cc-open select {
+          font-size: 16px;
+        }
+      }
+    </style>
+    <script>
+      ;(() => {
+        const root = document.getElementById('cc-open')
+        const $ = (selector) => root.querySelector(selector)
+        const icons = {
+          add: 'M5 12h14M12 5v14',
+          close: 'M6 6l12 12M18 6 6 18',
+          back: 'M19 12H5m6-6-6 6 6 6',
+          right: 'm9 6 6 6-6 6',
+          down: 'm6 9 6 6 6-6',
+          folder:
+            'M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10h18',
+          search: 'M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0ZM15 15l6 6',
+          chip: 'M5 5h14v14H5zM9 9h6v6H9ZM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3',
+          git: 'M6 8v8m0 0c0-6 12-1 12-8M9 5a3 3 0 1 0-6 0 3 3 0 0 0 6 0Zm12 0a3 3 0 1 0-6 0 3 3 0 0 0 6 0ZM9 19a3 3 0 1 0-6 0 3 3 0 0 0 6 0Z',
+          desktop: 'M4 4h16q2 0 2 2v9q0 2-2 2H4q-2 0-2-2V6q0-2 2-2ZM12 17v3m-5 1h10',
+          book: 'M7 3h13v18H7a3 3 0 0 1-3-3V6q0-3 3-3ZM4 18q0-3 3-3h13M9 7h6',
+          company: 'M4 21V3h11v18M15 8h5v13M2 21h20M8 7h3M8 11h3M8 15h3',
+          home: 'M3 11 12 3l9 8m-16-2v12h5v-7h4v7h5V9',
+          file: 'M5 3h9l5 5v13H5ZM14 3v6h5M9 13h6m-6 4h6',
+          code: 'm7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16',
+          cloud: 'M6 19a5 5 0 0 1 0-10 7 7 0 0 1 13 2 4 4 0 0 1-1 8Z',
+          clock: 'M21 12a9 9 0 1 0-18 0 9 9 0 0 0 18 0ZM12 7v5l3 2',
+          more: 'M4 12h.2m7.7 0h.2m7.7 0h.2M5 12a1 1 0 1 0-2 0 1 1 0 0 0 2 0Zm8 0a1 1 0 1 0-2 0 1 1 0 0 0 2 0Zm8 0a1 1 0 1 0-2 0 1 1 0 0 0 2 0Z',
+          check: 'm4 12 5 5L20 6',
+          alert: 'M12 3 2 21h20ZM12 9v5m0 3v.2',
+          chat: 'M4 4h16v13H9l-5 4ZM8 9h8m-8 4h4',
+          user: 'M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM4 21a8 7 0 0 1 16 0',
+          lock: 'M5 10h14v11H5ZM8 10V7a4 4 0 0 1 8 0v3m-4 5v2',
+          link: 'M9 15l6-6m-9 3-2 2a4 4 0 0 0 6 6l3-3m-2-10 3-3a4 4 0 0 1 6 6l-2 2',
+          archive: 'M3 4h18v5H3ZM5 9v11h14V9m-9 4h4',
+        }
+        const ic = (k) =>
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' +
+          icons[k] +
+          '"/></svg>'
+        const art = (open) =>
+          '<svg class="art" viewBox="0 0 48 48" aria-hidden="true">' +
+          (open
+            ? '<path fill="#307eda" d="M3 12q0-4 4-4h11l5 5h16q4 0 4 4v20q0 4-4 4H7q-4 0-4-4Z"/><rect x="7" y="16" width="32" height="19" rx="2" fill="#dcedff"/><path fill="#66b0fb" d="M3.5 37 8 23q.6-2 4-2h31q4 0 3 4l-4 13q-1 3-5 3H7q-4 0-3.5-4Z"/><path d="M10 22h34" fill="none" stroke="#9dd6ff" stroke-width="1.4"/>'
+            : '<rect x="4" y="10" width="28" height="33" rx="4" fill="#218a7c" transform="rotate(-9 18 26)"/><path d="M15 5h15l9 9v23q0 4-4 4H15q-4 0-4-4V9q0-4 4-4" fill="#6ed3b3"/><path d="M29 5v7q0 3 3 3h7" fill="#d1f8e8"/><path d="M18 19h11m-11 5h8" stroke="#fff" stroke-width="2" stroke-linecap="round"/><circle cx="36" cy="34" r="10.5" fill="#0a957c" stroke="#a9f1d9"/><path d="M31 34h10m-5-5v10" stroke="white" stroke-width="2" stroke-linecap="round"/>') +
+          '</svg>'
+        const esc = (v) =>
+          String(v ?? '').replace(
+            /[&<>"']/g,
+            (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' })[c],
+          )
+        const btn = (act, body, cl = '', attrs = '') =>
+          '<button type="button" class="cursor-interaction ' +
+          cl +
+          '" data-do="' +
+          act +
+          '" ' +
+          attrs +
+          '>' +
+          body +
+          '</button>'
+        const iconBtn = (action, k, label, cl = 'icon') =>
+          btn(action, ic(k), cl, 'aria-label="' + label + '" data-tooltip="' + label + '"')
+        const tile = (k, t = 'a') =>
+          '<span class="tile" style="--ink:var(--' + t + ')">' + ic(k) + '</span>'
+        const row = (id, k, t, name, info, meta = '', style = '') =>
+          btn(
+            id,
+            tile(k, t) +
+              '<span class="grow"><b class="cut" style="display:block">' +
+              esc(name) +
+              '</b><small class="cut">' +
+              esc(info) +
+              '</small></span><span class="meta ' +
+              style +
+              '">' +
+              (meta ? esc(meta) : ic('right')) +
+              '</span>',
+            'entry',
+            'aria-label="' +
+              esc(name + ' ' + info + ' ' + meta) +
+              '" data-tooltip="' +
+              esc(info) +
+              '"',
+          )
+        const places = ['~/Documents/项目', '~/Desktop', '~/Downloads', '~/Developer']
+        const types = ['通用', '电子开发', '日记', '公司']
+        const glyph = ['folder', 'chip', 'book', 'company']
+        const colors = ['a', 'b', 'c', 'd']
+        const hints = [
+          '项目说明、常用资料和会话',
+          '设计文件、生产资料和生产检查',
+          '日记与计划，独立于「我的空间」',
+          '公司经营与账目，打开后再启用公司视图',
+        ]
+        const initial = [
+          {
+            name: 'CCLink Studio',
+            path: '~/Developer/cclink-studio',
+            type: 0,
+            git: true,
+            time: '刚刚',
+            files: ['docs', 'scripts', 'src', 'README.md'],
+            doc: 'README.md',
+            copy: '本地优先的桌面工作台。把文件、网页和文档放在一起，和 Agent 协作完成工作。',
+          },
+          {
+            name: 'AI 眼镜',
+            path: places[0] + '/AI 眼镜',
+            type: 1,
+            time: '12 分钟前',
+            doc: '打样清单.md',
+            reading: true,
+            files: ['硬件设计', '生产资料', '打样清单.md'],
+            copy: '第二版样机 · 送厂前检查',
+            lines: ['确认 J3 的针脚方向', '核对采购表中的连接器型号', '导出贴片坐标与装配图'],
+          },
+          {
+            name: '产品手记',
+            path: places[0] + '/产品手记',
+            type: 2,
+            time: '昨天',
+            files: ['个人计划', '计划'],
+            copy: '今天 · 记录想法和安排',
+          },
+          {
+            name: '设计系统',
+            path: 'Mac mini · ~/work/design-kit',
+            remote: 'CodexHost',
+            type: 0,
+            time: '周二',
+            files: ['tokens', 'components', 'README.md'],
+            copy: '在 Mac mini 上查看组件文档与设计规范。',
+          },
+          {
+            name: '展会资料',
+            path: '~/Desktop/展会资料',
+            type: 0,
+            missing: true,
+            time: '上周',
+            files: ['展位图.pdf', '参展清单.md'],
+            copy: '参展资料与展位安排',
+          },
+        ]
+        const extra = [
+          {
+            name: '品牌素材',
+            path: '~/Desktop/品牌素材',
+            type: 0,
+            raw: true,
+            files: ['图标', '字体', '使用规范.pdf'],
+          },
+          {
+            name: '声学实验',
+            path: '~/Developer/声学实验',
+            type: 0,
+            raw: true,
+            git: true,
+            files: ['src', 'README.md'],
+          },
+          {
+            name: '光屿科技',
+            path: '~/Documents/光屿科技',
+            type: 3,
+            company: true,
+            files: ['业务资料', '公司账目'],
+          },
+          {
+            name: '设备调试',
+            path: '工作站 · /work/device',
+            type: 1,
+            remote: 'CCLink',
+            files: ['PCB', '原理图'],
+          },
+          {
+            name: '桌面助手',
+            path: '笔记本 · ~/code/helper',
+            type: 0,
+            remote: 'CodexHost',
+            offline: true,
+          },
+        ]
+        const fresh = () => ({ name: '', type: 0, place: 0, existing: false, repo: '', url: '' })
+        let projects = structuredClone(initial),
+          current = 0,
+          prev = 1,
+          view = 'main',
+          history = [],
+          draft = fresh(),
+          selected = null,
+          notice = '',
+          query = '',
+          find = false,
+          syncTarget = null,
+          folder = 0
+        const recoveryFolders = [
+          { name: '展会资料', path: places[0] + '/展会资料', type: 0, recovered: true },
+          { name: '展会资料', path: '~/Downloads/展会资料', type: 0, files: ['宣传册.pdf'] },
+        ]
+        const all = () =>
+          projects
+            .concat(
+              [...extra, ...recoveryFolders].filter(
+                (x) => !projects.some((p) => !p.missing && p.path === x.path),
+              ),
+            )
+            .filter((p) => !p.remote && !p.missing && !p.unfiled)
+        const dest = () => places[draft.place] + '/' + draft.name.trim()
+        const cmp = (s) => s.trim().normalize().toLowerCase()
+        const conflict = () => all().find((x) => cmp(x.path) === cmp(dest()))
+        function save() {
+          const privateContent = {
+            version: 1,
+            projects,
+            current,
+            prev,
+            view,
+            history,
+            draft,
+            selected,
+            notice,
+            query,
+            find,
+            syncTarget,
+            folder,
+          }
+          if (JSON.stringify(privateContent).length < 14800)
+            window.openai
+              ?.setWidgetState?.({
+                modelContent: { page: view, projectType: types[draft.type] },
+                privateContent,
+              })
+              ?.catch(() => {})
+        }
+        function load(x) {
+          const state = x?.privateContent
+          if (
+            state?.version !== 1 ||
+            !Array.isArray(state.projects) ||
+            !state.projects[state.current] ||
+            !state.draft ||
+            !Array.isArray(state.history)
+          )
+            return
+          ;({
+            projects,
+            current,
+            prev,
+            view,
+            history,
+            draft,
+            selected,
+            notice,
+            query,
+            find,
+            syncTarget,
+            folder,
+          } = state)
+        }
+        function chrome() {
+          const p = projects[current],
+            last = projects[prev]
+          const tab = (q, i, cl) =>
+            btn(
+              'project' + i,
+              ic(q.remote ? 'desktop' : q.unfiled ? 'archive' : glyph[q.type]) +
+                '<span class="cut">' +
+                esc(q.name) +
+                '</span>',
+              cl,
+              'data-tooltip="' + esc(q.path) + '"',
+            )
+          $('.top').innerHTML =
+            '<span class="lights"></span><b class="brand">CCLink Studio</b><span class="pair">' +
+            ic('user') +
+            ic('company') +
+            '</span>' +
+            tab(p, current, 'active') +
+            (last && last !== p ? tab(last, prev, 'wide') : '') +
+            iconBtn('main', 'add', '新建或打开项目', 'plus') +
+            iconBtn('history', 'down', '历史项目') +
+            '<span class="grow"></span>'
+          const home = !p.reading,
+            mode = p.unfiled ? '未归档' : p.remote || types[p.type]
+          const local = !p.unfiled && !p.remote
+          const syncable = local && !p.git && p.type !== 2
+          const files = (p.files || [])
+            .map(
+              (f) =>
+                '<div class="line cut">' +
+                ic(f.includes('.') ? 'file' : 'folder') +
+                esc(f) +
+                '</div>',
+            )
+            .join('')
+          const typeIcon = tile(
+            p.unfiled ? 'archive' : p.remote ? 'desktop' : glyph[p.type],
+            colors[p.type],
+          )
+          const hero =
+            '<div class="row">' +
+            typeIcon +
+            '<div class="grow"><h1>' +
+            esc(p.name) +
+            '</h1><small>' +
+            esc(p.path) +
+            '</small></div></div>'
+          const doc =
+            '<h1>' +
+            esc(p.doc) +
+            '</h1><p>' +
+            esc(p.copy) +
+            '</p>' +
+            (p.lines || [])
+              .map((t, i) => '<div class="line">' + (i + 1) + '. ' + esc(t) + '</div>')
+              .join('')
+          const summary =
+            hero +
+            '<p>' +
+            esc(p.copy || hints[p.type]) +
+            '</p><h3>' +
+            (p.unfiled ? '项目' : p.type === 2 ? '日记与计划' : '项目文件') +
+            '</h3>' +
+            (files ||
+              '<small>' +
+                (p.unfiled ? '选择一个项目继续工作。' : '文件夹里还没有资料。') +
+                '</small>') +
+            '<p>' +
+            btn('main', ic('add') + '新建或打开项目', 'soft') +
+            '</p>'
+          $('.desk').innerHTML =
+            '<div class="rail">' +
+            ['home', 'folder', 'search', 'git', 'chat'].map(ic).join('') +
+            '</div><div class="side"><b class="line cut">' +
+            esc(p.name) +
+            '</b>' +
+            btn('home', ic('home') + '项目首页', home ? 'sel' : '') +
+            '<div class="line sub">' +
+            ic('down') +
+            '文件</div><div class="indent">' +
+            files +
+            '</div><div class="grow"></div>' +
+            btn('main', ic('folder') + '打开项目') +
+            '</div><div><div class="tabs">' +
+            btn('home', ic('home') + '项目首页', home ? 'chosen' : '') +
+            (p.doc ? btn('doc', ic('file') + esc(p.doc), home ? '' : 'chosen') : '') +
+            '</div>' +
+            (notice
+              ? '<div role="status" class="row notice"><span class="grow">' +
+                esc(notice) +
+                '</span>' +
+                iconBtn('dismiss', 'close', '关闭提示') +
+                '</div>'
+              : '') +
+            '<div class="sheet">' +
+            (home ? summary : doc) +
+            '</div></div><div class="agent"><b class="row">' +
+            ic('chat') +
+            '项目会话</b><div class="line sub">' +
+            esc(p.doc ? '最近会话' : '暂无会话') +
+            '</div>' +
+            (p.doc
+              ? '<div class="line">' +
+                ic('chat') +
+                (p.type === 1 ? '核对打样清单' : '整理项目文档') +
+                '</div>'
+              : '') +
+            '<div class="grow"></div><div class="prompt sub">发消息给 Agent…</div><small>本机 Codex</small></div>'
+          $('.foot').innerHTML =
+            '<span class="row status-extra">' +
+            ic(p.remote ? 'desktop' : 'folder') +
+            esc(mode) +
+            '</span>' +
+            (syncable
+              ? btn('configure', ic('cloud') + (p.synced ? '已同步 · 示例' : '仅本机 · 设置同步'))
+              : p.git
+                ? '<span class="row">' + ic('git') + 'main</span>'
+                : '') +
+            '<span class="grow"></span><span>交互原型 · 示例数据</span>'
+        }
+        const foot = (body, cl = '') => '<div class="row bottom ' + cl + '">' + body + '</div>'
+        const info = (s) => '<div class="note">' + s + '</div>'
+        const err = (s) => '<div role="alert" class="note problem">' + s + '</div>'
+        const list = (rows) => '<div class="entries">' + rows.join('') + '</div>'
+        const back = () => btn('back', '返回', 'soft')
+        const loc = () =>
+          '<div class="field">保存位置<div class="location">' +
+          ic('folder') +
+          '<span class="grow path">' +
+          places[draft.place] +
+          '</span>' +
+          btn('place', '更改…', 'text') +
+          '</div></div>'
+        function recent() {
+          const ranked = projects
+            .map((p, i) => ({ ...p, i }))
+            .filter(
+              (p) =>
+                !p.unfiled &&
+                cmp(p.name + ' ' + p.path + ' ' + (p.remote || '')).includes(cmp(query)),
+            )
+          return (
+            list(
+              ranked
+                .slice(0, view === 'history' || query ? 20 : 5)
+                .map((p) =>
+                  row(
+                    'project' + p.i,
+                    p.remote ? 'desktop' : p.git ? 'code' : glyph[p.type],
+                    p.remote ? 'd' : colors[p.type],
+                    p.name,
+                    p.path,
+                    p.i === current ? '当前' : p.missing ? '重新定位' : p.time || '刚刚',
+                    p.i === current ? 'now' : p.missing ? 'issue' : '',
+                  ),
+                ),
+            ) || ''
+          )
+        }
+        function results() {
+          const rows = recent()
+          return rows.includes('<button') ? rows : '<div class="blank sub">没找到匹配的项目</div>'
+        }
+        function picker() {
+          const items = all().filter((x) => x.path.startsWith(places[folder] + '/'))
+          return (
+            '<div class="field"><label for="cp-dir">所在文件夹</label><select id="cp-dir" class="cursor-interaction">' +
+            places
+              .map(
+                (x, i) =>
+                  '<option value="' +
+                  i +
+                  '" ' +
+                  (folder === i ? 'selected' : '') +
+                  '>' +
+                  x +
+                  '</option>',
+              )
+              .join('') +
+            '</select></div>' +
+            (items.length
+              ? list(
+                  items.map((x) =>
+                    row(
+                      'folder' + all().indexOf(x),
+                      'folder',
+                      'a',
+                      x.path.split('/').pop(),
+                      x.raw
+                        ? '普通文件夹 · 打开时添加 Studio 配置'
+                        : types[x.type] + '项目 · ' + x.name,
+                    ),
+                  ),
+                )
+              : info('此处没有可选的示例文件夹。'))
+          )
+        }
+        function screen() {
+          let title = '',
+            body = '',
+            actions = ''
+          switch (view) {
+            case 'main':
+            case 'history': {
+              const first = view === 'main'
+              title = first ? '打开或新建项目' : '历史项目'
+              const hero =
+                '<div class="hero">' +
+                btn(
+                  'picker',
+                  art(true) +
+                    '<span><b>打开文件夹</b><small>使用已有文件夹</small></span>' +
+                    ic('right'),
+                ) +
+                btn(
+                  'create',
+                  art(false) +
+                    '<span><b>新建项目</b><small>创建一个新文件夹</small></span>' +
+                    ic('right'),
+                ) +
+                '</div>'
+              body =
+                (first ? hero : '') +
+                '<div><div class="row minihead">' +
+                (find || !first
+                  ? '<input id="cp-search" aria-label="搜索项目" placeholder="搜索项目名称或路径" value="' +
+                    esc(query) +
+                    '">' +
+                    iconBtn('search', 'close', '清除搜索')
+                  : ic('clock') +
+                    '<span class="grow">最近打开</span>' +
+                    iconBtn('search', 'search', '搜索最近项目')) +
+                '</div><div id="cp-list" aria-live="polite">' +
+                results() +
+                '</div></div>'
+              actions = first
+                ? foot(
+                    btn('git', ic('git') + '从 Git 下载') +
+                      btn('remote', ic('desktop') + '远程项目') +
+                      btn('more', ic('more') + '更多方式'),
+                    'links',
+                  )
+                : foot(btn('main', ic('add') + '新建或打开项目', 'text'))
+              break
+            }
+            case 'picker':
+              title = '打开文件夹'
+              body =
+                picker() + '<small>模拟系统选择器。普通文件夹可直接打开，原文件保留在原位。</small>'
+              actions = foot(btn('back', '取消', 'soft'), 'end')
+              break
+            case 'place':
+              title = '选择保存位置'
+              body = list(
+                places.map((v, i) =>
+                  row(
+                    'place' + i,
+                    'folder',
+                    'a',
+                    v,
+                    i === draft.place ? '当前保存位置' : '在此目录下新建文件夹',
+                    i === draft.place ? '已选' : '',
+                  ),
+                ),
+              )
+              break
+            case 'create': {
+              title = '新建项目'
+              const choices = types
+                .map((t, i) =>
+                  btn(
+                    'type' + i,
+                    ic(glyph[i]) + t,
+                    '',
+                    'aria-pressed="' + (draft.type === i) + '"',
+                  ),
+                )
+                .join('')
+              body =
+                '<div class="field"><label for="cp-name">项目名称</label><input id="cp-name" value="' +
+                esc(draft.name) +
+                '" autocomplete="off" placeholder="输入名称，例如 智能门锁"></div>' +
+                loc() +
+                '<div class="field">项目类型<div class="choices">' +
+                choices +
+                '</div><small>' +
+                hints[draft.type] +
+                '</small></div><div id="cp-dest" aria-live="polite"></div>'
+              actions = foot(
+                draft.type === 2
+                  ? '<small class="grow sub">同时创建「个人计划」目录</small>' +
+                      btn('local', '创建并打开', 'primary', 'data-submit')
+                  : '<small class="grow sub">仅本机时，手机和 iPad 看不到项目</small>' +
+                      btn('local', '仅在本机创建', 'soft', 'data-submit') +
+                      btn('sync', '设置同步' + ic('right'), 'primary', 'data-submit'),
+                'end',
+              )
+              break
+            }
+            case 'sync': {
+              const p = syncTarget === null ? null : projects[syncTarget]
+              title = p ? '项目同步' : '设置同步'
+              body =
+                '<div class="row">' +
+                tile('lock', 'b') +
+                '<div class="grow path"><b>' +
+                esc(p ? p.name : draft.name.trim()) +
+                '</b><small>GitHub · 已连接示例账号 lin-studio</small></div></div>' +
+                '<div class="field"><label for="cp-mode">同步到</label><select id="cp-mode" class="cursor-interaction"><option value="new">新建 GitHub 私有仓库</option><option value="existing" ' +
+                (draft.existing ? 'selected' : '') +
+                '>使用已有私有仓库</option></select></div>' +
+                (draft.existing
+                  ? '<div class="field"><label for="cp-url">仓库地址</label><input id="cp-url" placeholder="https://github.com/lin-studio/notes" value="' +
+                    esc(draft.url) +
+                    '">' +
+                    btn('example', '填入示例私有仓库地址', 'text') +
+                    '</div>'
+                  : '<div class="field"><label for="cp-repo">仓库名</label><div class="row"><span>lin-studio /</span><input class="grow" id="cp-repo" value="' +
+                    esc(draft.repo) +
+                    '"></div></div>') +
+                '<div id="cp-check" aria-live="polite"></div>' +
+                info(
+                  '<b>上传范围</b><small>项目文件和项目设置会同步。' +
+                    ((p?.type ?? draft.type) === 3 ? '公司业务记录、账目和原件也会上传。' : '') +
+                    '仓库成员都能查看。登录凭证和 Agent 会话留在本机。</small>',
+                )
+              actions = foot(
+                (p ? back() : btn('local', '仅在本机创建', 'soft')) +
+                  btn('synced', p ? '保存并同步' : '创建并同步', 'primary', 'data-submit'),
+                'end',
+              )
+              break
+            }
+            case 'missing':
+              title = '重新定位项目'
+              body =
+                err('找不到原文件夹 <b>' + esc(selected.path) + '</b>。历史记录会保留。') +
+                list([
+                  row(
+                    'repair',
+                    'folder',
+                    'a',
+                    '展会资料',
+                    '~/Documents/项目/展会资料',
+                    '身份匹配',
+                    'now',
+                  ),
+                  row(
+                    'wrong',
+                    'folder',
+                    'd',
+                    '展会资料',
+                    '~/Downloads/展会资料',
+                    '不同项目',
+                    'issue',
+                  ),
+                ])
+              break
+            case 'wrong':
+              title = '这是另一个同名项目'
+              body = err('项目标识与原记录不同。可以单独打开，原有记录和会话继续保留。')
+              actions = foot(back() + btn('separate', '作为独立项目打开', 'primary'), 'end')
+              break
+            case 'more':
+              title = '更多方式'
+              body = list([
+                row(
+                  'company',
+                  'company',
+                  'd',
+                  '接回公司资料',
+                  '从已有公司目录恢复「我的公司」入口',
+                ),
+                row('unfiled', 'archive', 'c', '进入未归档', '暂时离开当前项目'),
+              ])
+              break
+            case 'company':
+              title = '接回公司资料'
+              body =
+                info('已识别公司目录 <b>光屿科技</b><small>~/Documents/光屿科技</small>') +
+                '<p>将「我的公司」切换到光屿科技。原公司的资料和任务保留在原处。</p>'
+              actions = foot(back() + btn('attach', '接回并打开', 'primary'), 'end')
+              break
+            case 'remote':
+              title = '远程项目'
+              body = list([
+                row('codex', 'desktop', 'a', 'CodexHost', '使用已配对的电脑，无需登录 CCLink'),
+                row('cc', 'cloud', 'b', 'CCLink 远程', '使用 CCLink 账号和已配对设备'),
+              ])
+              break
+            case 'codex':
+            case 'cc':
+              title = view === 'cc' ? 'CCLink 远程' : 'CodexHost'
+              body =
+                '<small>' +
+                (view === 'cc' ? '示例账号已登录 · 已配对设备' : '已配对的电脑 · 文件只读') +
+                '</small>' +
+                list(
+                  projects
+                    .concat(extra)
+                    .filter(
+                      (p, i, a) =>
+                        p.remote === (view === 'cc' ? 'CCLink' : 'CodexHost') &&
+                        a.findIndex((q) => q.path === p.path) === i,
+                    )
+                    .map((p) =>
+                      row(
+                        'device' + projects.concat(extra).indexOf(p),
+                        'desktop',
+                        'a',
+                        p.name,
+                        p.path,
+                        p.offline ? '离线' : '在线',
+                        p.offline ? 'issue' : 'now',
+                      ),
+                    ),
+                )
+              break
+            case 'offline':
+              title = '设备暂时离线'
+              body = err('笔记本未连接。远程目录暂时不可用，可以返回选择其他设备，或打开本地项目。')
+              actions = foot(back() + btn('picker', '打开本地文件夹', 'primary'), 'end')
+              break
+            case 'git':
+              title = '从 Git 下载'
+              body = list([
+                row(
+                  'download',
+                  'lock',
+                  'b',
+                  '产品调研',
+                  'lin-studio/research · GitHub 私有仓库',
+                  '已同步',
+                ),
+                row('giturl', 'git', 'a', '其他 Git 地址', '用仓库地址下载独立副本'),
+              ])
+              break
+            case 'download':
+            case 'giturl':
+              title = '下载到本机'
+              body =
+                (view === 'download'
+                  ? info('<b>lin-studio/research</b><small>下载后自动同步到此私有仓库</small>')
+                  : '<div class="field"><label for="cp-git">Git 仓库地址</label><input id="cp-git" value="' +
+                    esc(draft.url) +
+                    '" placeholder="https://github.com/example/project.git"><small>示例支持 HTTPS 地址，下载后由 Git 管理。</small></div>') +
+                loc() +
+                '<div id="cp-dest" aria-live="polite"></div>'
+              actions = foot(back() + btn('clone', '下载并打开', 'primary', 'data-submit'), 'end')
+              break
+          }
+          return (
+            '<div class="row head">' +
+            (history.length ? iconBtn('back', 'back', '返回上一步') : '') +
+            '<h2 id="cp-title" class="grow">' +
+            title +
+            '</h2>' +
+            iconBtn('close', 'close', '关闭') +
+            '</div><div class="content">' +
+            body +
+            '</div>' +
+            actions
+          )
+        }
+        const gitPattern = /^https:\/\/[A-Za-z0-9.-]+(?::[0-9]+)?\/(?:[\w.-]+\/)+([\w.-]+)$/i
+        function check() {
+          let bad = false
+          if ($('#cp-dest')) {
+            if (view === 'giturl')
+              draft.name = (draft.url.trim().match(gitPattern)?.[1] || '').replace(/\.git$/i, '')
+            const n = draft.name.trim(),
+              hit = conflict()
+            const invalid =
+              !n || n.length > 80 || ['.', '..'].includes(n) || /[\\/:\x00-\x1f]/.test(n)
+            bad = invalid || !!hit
+            $('#cp-dest').innerHTML = !n
+              ? '<small>' +
+                (view === 'giturl'
+                  ? '填写完整的 HTTPS 仓库地址。'
+                  : '将在所选位置创建同名文件夹。') +
+                '</small>'
+              : invalid
+                ? err('请用 1 至 80 个字符，避开斜杠、反斜杠、冒号和特殊路径名。')
+                : hit
+                  ? err(
+                      '<b>此位置已有同名文件夹</b><small>' +
+                        esc(hit.path) +
+                        ' · 不会覆盖原文件。</small><div class="row wrap">' +
+                        btn('reuse', '打开已有文件夹', 'text') +
+                        (view === 'create'
+                          ? btn('rename', '改用「' + esc(unique()) + '」', 'text')
+                          : btn('place', '换个位置', 'text')) +
+                        '</div>',
+                    )
+                  : info(
+                      '<small style="margin:0">将创建</small><div class="row path">' +
+                        ic('folder') +
+                        '<b>' +
+                        esc(dest()) +
+                        '</b></div>',
+                    )
+          }
+          if ($('#cp-check')) {
+            const valid = draft.existing
+              ? draft.url.trim() === 'https://github.com/lin-studio/notes'
+              : /^[\w.-]{1,100}$/.test(draft.repo.trim()) &&
+                !['.', '..', 'notes', 'research'].includes(draft.repo.trim().toLowerCase())
+            bad = !valid
+            $('#cp-check').innerHTML = valid
+              ? '<small class="row">' +
+                ic('lock') +
+                (draft.existing ? '示例仓库已核对 · 私有且可写' : '将创建私有仓库') +
+                '</small>'
+              : draft.existing
+                ? err('仅示例地址可以模拟核验。未确认私有和写入权限前不会上传。')
+                : err('请输入未使用的仓库名，可用英文、数字、点、下划线和短横线。')
+          }
+          root.querySelectorAll('[data-submit]').forEach((b) => (b.disabled = bad))
+          return !bad
+        }
+        function unique() {
+          let i = 2,
+            stem = draft.name.trim().slice(0, 75)
+          while (all().some((p) => cmp(p.path) === cmp(places[draft.place] + '/' + stem + ' ' + i)))
+            i++
+          return stem + ' ' + i
+        }
+        function render(focus = true) {
+          chrome()
+          const open = view !== 'desk'
+          for (const n of ['.desk', '.foot']) $(n).inert = open
+          $('.plus').setAttribute('aria-expanded', String(open))
+          $('.veil').hidden = !open
+          $('.panel').innerHTML = open ? screen() : ''
+          check()
+          if (focus) {
+            const field =
+              $('#cp-name') || $('#cp-search') || $('#cp-git') || $('#cp-url') || $('#cp-repo')
+            const target =
+              field || $('.hero button') || $('.content button') || $('.panel button') || $('.plus')
+            target?.focus({ preventScroll: true })
+          }
+        }
+        function go(next) {
+          if (view !== 'desk' && next !== 'main') history.push(view)
+          if (next === 'main' || next === 'desk' || next === 'history') {
+            history = []
+            query = ''
+            find = false
+            draft = fresh()
+            syncTarget = null
+          }
+          view = next
+          render()
+        }
+        function backOne() {
+          const v = history.pop()
+          if (!v) return go('desk')
+          view = v
+          render()
+        }
+        function activate(p, msg) {
+          const old = projects[current]
+          if (p.recovered) {
+            selected = projects.find((q) => q.missing)
+            if (selected) return go('missing')
+          }
+          if (p.missing) {
+            selected = p
+            return go('missing')
+          }
+          const item = projects.find(
+            (q) => q.path === p.path && !q.missing && q.remote === p.remote,
+          ) ?? { ...p }
+          if (item.offline) return go('offline')
+          if (item === old && !msg) return go('desk')
+          const restored = projects.includes(item)
+          projects = projects.filter((q) => q !== item)
+          item.time = '刚刚'
+          projects.unshift(item)
+          current = 0
+          prev = Math.max(0, projects.indexOf(old))
+          notice =
+            msg ||
+            (item.raw && !restored
+              ? '已在原目录打开，并添加项目配置。'
+              : restored && item.reading
+                ? '已恢复上次打开的 ' + item.doc
+                : '已打开「' + item.name + '」')
+          go('desk')
+        }
+        function submit(sync, clone = false) {
+          if (!check()) return
+          if (sync && syncTarget !== null) {
+            const p = projects[syncTarget]
+            p.synced = true
+            p.repo = draft.existing ? draft.url : draft.repo
+            notice = '已模拟同步至 ' + p.repo
+            return go('desk')
+          }
+          if (!draft.name.trim() || conflict()) return
+          const p = {
+            name: clone && view === 'download' ? '产品调研' : draft.name.trim(),
+            path: dest(),
+            type: draft.type,
+            files: clone ? ['README.md', '资料'] : draft.type === 2 ? ['个人计划'] : [],
+            synced: sync,
+            git: view === 'giturl',
+            repo: sync ? (clone ? 'research' : draft.existing ? draft.url : draft.repo) : '',
+          }
+          activate(
+            p,
+            clone
+              ? '已下载独立副本 · ' + (sync ? '已关联私有仓库' : '由 Git 管理')
+              : sync
+                ? '已创建项目 · 已模拟同步至 ' + p.repo
+                : '已在本机创建「' + p.name + '」',
+          )
+        }
+        function startSync() {
+          const p = syncTarget === null ? null : projects[syncTarget]
+          const n = p ? p.name : draft.name
+          if (!draft.repo)
+            draft.repo =
+              p?.repo && !p.repo.startsWith('https:')
+                ? p.repo
+                : n
+                    .toLowerCase()
+                    .replace(/[^a-z0-9._-]+/g, '-')
+                    .replace(/^-+|-+$/g, '') || 'studio-project-' + (projects.length + 1)
+          if (p?.repo?.startsWith('https:')) {
+            draft.url = p.repo
+            draft.existing = true
+          }
+          go('sync')
+        }
+        function action(a) {
+          const m = a.match(/^([a-z]+)([0-9]+)$/)
+          if (m) {
+            const i = Number(m[2])
+            switch (m[1]) {
+              case 'project':
+                return activate(projects[i])
+              case 'place':
+                draft.place = i
+                return backOne()
+              case 'folder':
+                return activate(all()[i])
+              case 'type':
+                draft.type = i
+                render(false)
+                return $('[data-do="' + a + '"]').focus()
+              case 'device':
+                return activate(projects.concat(extra)[i])
+            }
+          }
+          switch (a) {
+            case 'back':
+              return backOne()
+            case 'close':
+              return go('desk')
+            case 'dismiss':
+              notice = ''
+              return render(false)
+            case 'doc':
+            case 'home':
+              projects[current].reading = a === 'doc'
+              return render(false)
+            case 'search':
+              find = !find
+              query = ''
+              return render()
+            case 'picker':
+              folder = 1
+              return go(a)
+            case 'create':
+              draft = fresh()
+              syncTarget = null
+              return go(a)
+            case 'sync':
+              if (check()) startSync()
+              return
+            case 'configure':
+              draft = fresh()
+              syncTarget = current
+              return startSync()
+            case 'local':
+              return submit(false)
+            case 'synced':
+              return submit(true)
+            case 'example':
+              draft.url = 'https://github.com/lin-studio/notes'
+              return render()
+            case 'rename':
+              draft.name = unique()
+              return render()
+            case 'reuse':
+              return activate(conflict())
+            case 'repair': {
+              const p = projects.find((q) => q.missing && q.path === selected.path)
+              if (!p) return go('main')
+              p.path = recoveryFolders[0].path
+              p.missing = false
+              return activate(p, '项目标识一致，已更新文件夹位置。')
+            }
+            case 'separate':
+              return activate(recoveryFolders[1], '已独立打开，原项目记录已保留。')
+            case 'attach':
+              return activate(extra[2], '已接回光屿科技 · 原公司资料保留在原处。')
+            case 'unfiled':
+              return activate({
+                name: '未归档',
+                path: '未归档',
+                unfiled: true,
+                type: 0,
+                copy: '当前未进入项目。',
+              })
+            case 'download':
+            case 'giturl':
+              draft = fresh()
+              draft.name = a === 'download' ? 'research' : ''
+              return go(a)
+            case 'clone':
+              return submit(view === 'download', true)
+            default:
+              return go(a)
+          }
+        }
+        root.addEventListener('click', (e) => {
+          const target = e.target.closest('[data-do]')
+          const a =
+            target?.closest('.top') && view !== 'desk' && target.classList.contains('plus')
+              ? 'close'
+              : target?.dataset.do
+          if (a) action(a)
+          else if (e.target === $('.veil')) go('desk')
+          else return
+          save()
+        })
+        root.addEventListener('input', (e) => {
+          const t = e.target
+          switch (t.id) {
+            case 'cp-search':
+              query = t.value
+              $('#cp-list').innerHTML = results()
+              break
+            case 'cp-name':
+              draft.name = t.value
+              draft.repo = ''
+              break
+            case 'cp-url':
+            case 'cp-git':
+              draft.url = t.value
+              break
+            case 'cp-repo':
+              draft.repo = t.value
+              break
+            case 'cp-mode':
+              draft.existing = t.value === 'existing'
+              render()
+              break
+            case 'cp-dir':
+              folder = Number(t.value)
+              render(false)
+              $('#cp-dir').focus()
+              break
+            default:
+              return
+          }
+          check()
+          save()
+        })
+        document.addEventListener('keydown', (e) => {
+          if (!root.contains(e.target) && e.target !== document.body) return
+          if (e.isComposing) return
+          if (e.key === 'Escape' && view !== 'desk') {
+            e.preventDefault()
+            if (view === 'main' && find) action('search')
+            else backOne()
+            save()
+          }
+          if (e.key === 'Enter' && e.target.id === 'cp-search') $('#cp-list button')?.click()
+          if (e.key === 'Enter' && e.target.id === 'cp-name') $('.bottom button:enabled')?.focus()
+          if (e.key === 'Tab' && view !== 'desk') {
+            const choices = [...$('.panel').querySelectorAll('button:enabled,input,select')]
+            const first = choices[0],
+              last = choices.at(-1)
+            if (e.shiftKey && e.target === first) {
+              e.preventDefault()
+              last.focus()
+            }
+            if (!e.shiftKey && e.target === last) {
+              e.preventDefault()
+              first.focus()
+            }
+          }
+        })
+        load(window.openai?.widgetState)
+        render(false)
+        window.addEventListener('openai:set_globals', (event) => {
+          const data = event.detail?.globals?.widgetState
+          if (data) {
+            load(data)
+            render(false)
+          }
+        })
+        if (globalThis.Tweak) {
+          const look = { showPaths: true, dense: false }
+          const tweak = new Tweak({
+            container: root,
+            onChange: () => {
+              root.style.setProperty('--cp-paths', look.showPaths ? 'block' : 'none')
+              root.style.setProperty('--cp-space', look.dense ? '5px' : '9px')
+            },
+          })
+          tweak.addToggle(look, 'showPaths', { label: '显示最近项目路径' })
+          tweak.addToggle(look, 'dense', { label: '紧凑列表' })
+        }
+      })()
+    </script>
+    <style>
+      #cc-open #cp-list .entry small {
+        display: var(--cp-paths, block);
+      }
+      #cc-open #cp-list .entry {
+        padding-block: var(--cp-space, 9px);
+      }
+    </style>
+    <!--endpreview-->
+  </body>
+</html>

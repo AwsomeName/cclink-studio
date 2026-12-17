@@ -4,6 +4,7 @@ import { globalWorkspaceRef, localWorkspaceRef } from '@shared/workspace-ref'
 import { useBrowserStore } from '../../stores/browser-store'
 import { useTabStore } from '../../stores/tab-store'
 import {
+  ensureBrowserTabBinding,
   findReusableDraftBinding,
   openDefaultBrowserTab,
   openWebAccountDraftTab,
@@ -88,16 +89,14 @@ describe('openDefaultBrowserTab', () => {
     })
   })
 
-  it('keeps ordinary browsing available outside a local project', async () => {
+  it('allocates the same saveable browser outside a local project', async () => {
     useWorkspaceStore.getState().commitActiveWorkspace(globalWorkspaceRef())
     const result = await openDefaultBrowserTab(globalWorkspaceRef())
 
-    expect(beginDraft).not.toHaveBeenCalled()
+    expect(beginDraft).toHaveBeenCalledWith({ workspaceRef: globalWorkspaceRef() })
     expect(result.tabId).toBeTruthy()
-    expect(result.saveable).toBe(false)
-    expect(useTabStore.getState().tabs[0]).toEqual(
-      expect.objectContaining({ initialUrl: 'about:blank', browserProfile: null }),
-    )
+    expect(result.saveable).toBe(true)
+    expect(useTabStore.getState().tabs[0].webResourceDraftRef?.draftId).toBe('ordinary-draft')
   })
 
   it('keeps browser access available when the account service is degraded', async () => {
@@ -109,7 +108,10 @@ describe('openDefaultBrowserTab', () => {
     const result = await openDefaultBrowserTab(workspaceRef)
 
     expect(result).toMatchObject({ saveable: false, error: '网站与账号服务尚未就绪' })
-    expect(useTabStore.getState().tabs[0]).toMatchObject({ browserProfile: null })
+    expect(useTabStore.getState().tabs[0]).toMatchObject({
+      browserProfile: null,
+      browserSaveError: '网站与账号服务尚未就绪',
+    })
   })
 })
 
@@ -144,14 +146,17 @@ describe('openWebAccountDraftTab', () => {
     expect(useTabStore.getState().tabs).toEqual([])
   })
 
-  it('does not open a tab when account creation has no local project', async () => {
-    await expect(openWebAccountDraftTab(globalWorkspaceRef())).resolves.toEqual({
-      tabId: '',
-      success: false,
-      error: '请先打开一个本地项目',
-    })
-    expect(beginDraft).not.toHaveBeenCalled()
-    expect(useTabStore.getState().tabs).toEqual([])
+  it('keeps remote workspace browser sessions local and saveable', async () => {
+    const remote = {
+      kind: 'remote' as const,
+      transport: 'codexhost' as const,
+      endpointId: 'host',
+      workspaceId: 'project',
+      path: '/workspace',
+    }
+    useWorkspaceStore.getState().commitActiveWorkspace(remote)
+    await expect(openWebAccountDraftTab(remote)).resolves.toMatchObject({ success: true })
+    expect(beginDraft).toHaveBeenCalledWith({ workspaceRef: remote })
   })
 })
 
@@ -219,6 +224,40 @@ it('does not activate or report an unrelated tab when a login draft arrives late
   useTabStore.getState().openTab({ type: 'editor', title: 'keep', icon: 'F' })
   expect((await opening).tabId).toBe('')
   expect(useTabStore.getState().getActiveTab()?.title).toBe('keep')
+  expect(cancelDraft).toHaveBeenCalledWith(
+    expect.objectContaining({ workspaceRef, draftId: 'ordinary-draft' }),
+  )
+})
+
+it('repairs legacy sessionless tabs once before View creation and keeps the original tab id', async () => {
+  useTabStore.getState().openTab({
+    type: 'browser',
+    title: 'GitHub',
+    icon: 'B',
+    initialUrl: 'https://github.com/',
+    workspaceRef,
+  })
+  const tabId = useTabStore.getState().activeTabId!
+  await Promise.all([
+    ensureBrowserTabBinding(tabId, workspaceRef),
+    ensureBrowserTabBinding(tabId, workspaceRef),
+  ])
+  expect(beginDraft).toHaveBeenCalledOnce()
+  expect(useTabStore.getState().getActiveTab()).toMatchObject({
+    id: tabId,
+    browserProfile: 'ordinary-profile',
+    webResourceDraftRef: { draftId: 'ordinary-draft' },
+  })
+})
+
+it('releases a pending allocation if the restored tab closes before it arrives', async () => {
+  const cancelDraft = vi.fn().mockResolvedValue({ success: true })
+  Object.assign(window.cclinkStudio.webResources, { cancelDraft })
+  useTabStore.getState().openTab({ type: 'browser', title: 'GitHub', icon: 'B', workspaceRef })
+  const tabId = useTabStore.getState().activeTabId!
+  const opening = ensureBrowserTabBinding(tabId, workspaceRef)
+  useTabStore.setState({ tabs: [], activeTabId: null })
+  await opening
   expect(cancelDraft).toHaveBeenCalledWith(
     expect.objectContaining({ workspaceRef, draftId: 'ordinary-draft' }),
   )

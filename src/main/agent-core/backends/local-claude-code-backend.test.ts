@@ -1605,7 +1605,6 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
       'CronList',
       'ScheduleWakeup',
       'RemoteTrigger',
-      'mcp__cclink_studio__browser_new_tab',
       'AskUserQuestion',
       'WebSearch',
       'webReader',
@@ -1616,7 +1615,7 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     expect(prompt).toContain('页面操作和结果核验仍须使用 browser_* 工具')
     expect(prompt).toContain('只有 URL host 已匹配目标站点时')
     expect(prompt).toContain('不要调用 AskUserQuestion')
-    expect(prompt).not.toContain('| browser_new_tab |')
+    expect(prompt).toContain('| browser_new_tab |')
 
     const hook = params.options.hooks.PreToolUse[0].hooks[0]
     await expect(

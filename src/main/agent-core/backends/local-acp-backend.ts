@@ -1,3 +1,4 @@
+import { guardAgentCommand } from '../tools/space-source-protection'
 import {
   PROTOCOL_VERSION,
   client,
@@ -349,7 +350,8 @@ export class LocalAcpBackend implements IAgentBackend {
     )()
     if (!executable) throw new Error(`未找到 ${profile.executableName}；${profile.loginHint}`)
     const cwd = await this.workspaceDir()
-    const child = spawn(executable, profile.args, {
+    const launch = guardAgentCommand(executable, profile.args)
+    const child = spawn(launch.command, launch.args, {
       cwd,
       env: buildAcpEnvironment(),
       shell: false,

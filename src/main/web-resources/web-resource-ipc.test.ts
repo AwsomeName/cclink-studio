@@ -151,6 +151,31 @@ describe('registerWebResourceIpc', () => {
     })
   })
 
+  it('isolates global and remote desktop browser drafts without local project lookup', async () => {
+    const service = { beginDraft: vi.fn(async () => ({ success: true, data: {} })) }
+    registerWebResourceIpc(
+      () => service as never,
+      () => null,
+      () => null,
+      createGuard('trusted') as never,
+    )
+    const begin = (workspaceRef: unknown) =>
+      mockIpcMain.handlers.get('webResources:beginDraft')?.({ sender: 'trusted' }, { workspaceRef })
+    const remote = {
+      kind: 'remote',
+      transport: 'codexhost',
+      endpointId: 'host',
+      workspaceId: 'remote',
+      path: '/project',
+    }
+    for (const ref of [{ kind: 'global' }, remote, { ...remote, endpointId: 'other' }, remote])
+      await expect(begin(ref)).resolves.toMatchObject({ success: true })
+    const scopes = service.beginDraft.mock.calls.map((call) => (call as unknown[])[0])
+    expect(new Set(scopes).size).toBe(3)
+    expect(scopes[1]).toBe(scopes[3])
+    expect(scopes[1]).toMatch(/^browser:[a-f0-9]{64}$/)
+  })
+
   it('derives an ordinary tab Profile in main before creating its save draft', async () => {
     const service = { beginDraft: vi.fn(async () => ({ success: true, data: {} })) }
     const browserManager = {

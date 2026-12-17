@@ -142,6 +142,9 @@ export async function addViews(
 export async function sources(root: string) {
   const dir = await directory(root, sourceDirectory)
   if (!dir) throw new ProjectProblem('未找到应用目录')
+  return readSourceTree(dir)
+}
+export async function readSourceTree(dir: string) {
   const files: Record<string, string> = {}
   let total = 0
   const views = await directory(dir, 'space-views')

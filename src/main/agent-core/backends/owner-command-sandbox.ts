@@ -1,3 +1,4 @@
+import { protectedSource, withinSource } from '../tools/space-source-protection'
 import { claudeProcessCommand } from '../runtime/claude-process-launch'
 import { constants } from 'node:fs'
 import { access, lstat, readlink, unlink } from 'node:fs/promises'
@@ -36,8 +37,11 @@ export function ownerCommandFilesystem(
 ) {
   const desk = authority.deskFiles
   const filesystem: Record<string, 'read' | 'write' | 'deny'> = { ':minimal': 'read' }
+  const source = protectedSource()
   for (const root of commandWritableRoots(authority)) {
+    if (source && withinSource(root, source)) continue
     filesystem[root] = 'write'
+    if (source && withinSource(source, root)) filesystem[source] = 'deny'
     for (const dir of ['.git', '.agents', '.codex', '.aws']) filesystem[join(root, dir)] = 'read'
   }
   for (const root of desk?.readRoots ?? []) filesystem[root] = 'read'

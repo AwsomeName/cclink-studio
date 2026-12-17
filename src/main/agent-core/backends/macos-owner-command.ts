@@ -1,3 +1,4 @@
+import { sourceDenyRules } from '../tools/space-source-protection'
 import { spawn } from 'node:child_process'
 import { lstat } from 'node:fs/promises'
 import { realpathSync } from 'node:fs'
@@ -108,7 +109,7 @@ export function macOwnerCommandPolicy(
   for (const p of ancestors)
     rules.push('(deny file-write-unlink (literal ' + JSON.stringify(p) + '))')
   return {
-    profile: rules.join('\n'),
+    profile: [...rules, ...sourceDenyRules()].join('\n'),
     cwd: authority.cwd,
     env: { HOME: homedir(), PATH: path.join(delimiter), LANG: 'en_US.UTF-8' },
   }

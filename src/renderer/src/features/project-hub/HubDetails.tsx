@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import MarkdownIt from 'markdown-it'
 import type { HubOverview, HubChange } from '@shared/project-hub'
 import {
@@ -13,9 +13,11 @@ import {
   IconSparkle,
 } from '../../components/common/Icons'
 import { useToastStore } from '../../components/common/Toast'
-import { useAppPageStore } from '../../stores/app-page-store'
-import { openHttpUrlInNewBrowserTab } from '../browser/browser-link-navigation'
-import { projectContent, openChange, dateTime, type BoardCard } from './board-model'
+import { visit } from './navigation'
+import { Records } from './Records'
+import { useHub } from './hub-context'
+import type { Member } from './research-model'
+import { openChange, dateTime, type BoardCard } from './board-model'
 
 const covers = import.meta.glob<string>('./covers/*.png', {
   eager: true,
@@ -28,11 +30,6 @@ export function coverUrl(p: BoardCard) {
     Object.values(covers)[p.index % Object.keys(covers).length]
   )
 }
-async function visit(url: string, title: string) {
-  const ok = await openHttpUrlInNewBrowserTab({ url, title }).catch(() => false)
-  if (ok) useAppPageStore.getState().showWorkbench()
-  else useToastStore.getState().show('未能打开链接，请检查工作台浏览器。', 'error')
-}
 const stages: Record<HubChange['status'], string> = {
   proposed: '提议',
   agreed: '已约定',
@@ -41,9 +38,15 @@ const stages: Record<HubChange['status'], string> = {
   closed: '已关闭',
   cancelled: '已取消',
 }
-function ChangeRow({ change: c }: { change: HubChange }): React.ReactElement {
+export function ChangeRow({
+  change: c,
+  expanded,
+}: {
+  change: HubChange
+  expanded?: boolean
+}): React.ReactElement {
   return (
-    <details className="hub-change">
+    <details className="hub-change" open={expanded}>
       <summary>
         <span className="hub-line">
           <strong data-open={openChange(c)}>{stages[c.status]}</strong>
@@ -79,7 +82,7 @@ function ChangeRow({ change: c }: { change: HubChange }): React.ReactElement {
   )
 }
 
-const tabs = ['项目概览', '提交记录', '研发日记', '宣发记录', '项目资料'] as const
+const tabs = ['项目概览', '提交记录', '研发日记', '测试与变更', '宣发记录', '项目资料'] as const
 type Tab = (typeof tabs)[number]
 function Timeline({ p, all, more }: { p: BoardCard; all: boolean; more: () => void }) {
   const list = all ? p.commits : p.commits.slice(0, 4)
@@ -160,7 +163,7 @@ const reader = new MarkdownIt({ html: false, linkify: false }).disable([
   'link',
   'autolink',
 ])
-function FilePreview({ path, data }: { path: string; data: HubOverview }) {
+export function FilePreview({ path, data }: { path: string; data: HubOverview }) {
   const body = data.documents[path]
   const [plain, toggle] = useState(false)
   const markdown = /\.md$/i.test(path)
@@ -194,7 +197,7 @@ function FilePreview({ path, data }: { path: string; data: HubOverview }) {
     </article>
   )
 }
-function reserved(label: string) {
+export function reserved(label: string) {
   useToastStore.getState().show(label + '入口已预留，暂未开放。', 'info')
 }
 export function HubDetails({
@@ -203,7 +206,7 @@ export function HubDetails({
   archived,
   move,
 }: {
-  p: BoardCard
+  p: Member
   data: HubOverview
   archived: boolean
   move: () => void
@@ -213,7 +216,8 @@ export function HubDetails({
   const [path, open] = useState('')
   const [filter, search] = useState('')
   const [full, expand] = useState(false)
-  const content = useMemo(() => projectContent(p, data), [p, data])
+  const content = p.content
+  const { setFile, go: openPage, research } = useHub()
   const { changes, files, logs, posts, latest, progress, done, todo } = content
   function go(next: Tab, file = '') {
     setTab(next)
@@ -235,13 +239,26 @@ export function HubDetails({
     (f.path + ' ' + f.title).toLowerCase().includes(filter.toLowerCase()),
   )
   const selected = path || visible[0]?.path
+  const reading = tab === '项目资料' || tab === '研发日记' ? (selected ?? '') : ''
+  useEffect(() => {
+    setFile(reading)
+    return () => setFile('')
+  }, [reading, setFile])
   return (
     <>
       <div className="hub-hero hub-flex">
         <img alt="" src={coverUrl(p)} />
         <div className="hub-grow">
-          <h1>{p.name}</h1>
+          <h1>
+            {p.name} <small>{p.stage}</small>
+          </h1>
           <p title={p.scope}>{p.scope}</p>
+          {p.release && (
+            <small>
+              GitHub Release · {p.release.tag} · {dateTime(p.release.date)}
+              {p.history?.error ? ' · 缓存' : ''}
+            </small>
+          )}
           <div className="hub-flex">
             {p.repo ? (
               <button
@@ -299,10 +316,32 @@ export function HubDetails({
           <Timeline p={p} all={!overview} more={() => go('提交记录')} />
           {overview && (
             <div className="hub-side">
+              {p.status && (
+                <section>
+                  <h2>项目档案 · {p.status.updated}</h2>
+                  <p>{p.status.summary}</p>
+                  {p.status.commit && (
+                    <p>
+                      档案提交 · {p.status.commit.date} · {p.status.commit.sha.slice(0, 7)}　
+                      {p.status.commit.subject}
+                    </p>
+                  )}
+                  <Records status={p.status} section="work" />
+                  <Records status={p.status} section="dependencies" />
+                </section>
+              )}
+              {research?.groups
+                .filter((g) => g.members.includes(p))
+                .map((g) => (
+                  <button key={g.id} onClick={() => openPage('product:' + g.id)}>
+                    {g.status ? '所属产品' : '资料归组'} · {g.name} ›
+                  </button>
+                ))}
               <section className="hub-panel">
                 <h2>
                   <IconClipboard size={22} />
-                  项目进展{latest && <small className="hub-day">{latest.day} 日记</small>}
+                  {p.status ? '历史记录' : '项目进展'}
+                  {latest && <small className="hub-day">{latest.day} 日记</small>}
                   <span className="hub-grow" />
                   <button aria-expanded={full} onClick={() => expand(!full)}>
                     {full ? '收起' : '查看依据'}
@@ -374,6 +413,26 @@ export function HubDetails({
             </div>
           )}
         </div>
+      ) : tab === '测试与变更' ? (
+        <section>
+          {p.status ? (
+            <>
+              <Records status={p.status} section="tests" />
+              <Records status={p.status} section="decisions" />
+            </>
+          ) : (
+            <p>
+              尚未登记独立测试记录。
+              {latest && (
+                <button onClick={() => go('研发日记', latest.path)}>查阅日记 · {latest.day}</button>
+              )}
+            </p>
+          )}
+          <h2>跨项目变更 · {changes.length}</h2>
+          {changes.map((c) => (
+            <ChangeRow key={c.id} change={c} />
+          ))}
+        </section>
       ) : tab === '宣发记录' ? (
         <section className="hub-panel">
           <h2>宣发记录 · {posts.length}</h2>

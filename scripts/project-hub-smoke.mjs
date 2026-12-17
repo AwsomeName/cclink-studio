@@ -101,6 +101,42 @@ try {
   assert.equal(await card().count(), 2)
   assert.deepEqual((await readdir(source)).sort(), ['changes', 'projects'])
   assert.equal(await readFile(registry, 'utf8'), JSON.stringify({ projects }))
+  const product = join(source, 'products', 'field')
+  await mkdir(product, { recursive: true })
+  await writeFile(
+    join(product, 'status.json'),
+    JSON.stringify({
+      schema: 1,
+      id: 'field',
+      name: '外勤报表',
+      owner: 'reports',
+      projects: ['reports', 'mobile'],
+      updated: '2026-12-16',
+      summary: '在现场导出报表',
+      questions: [],
+      tests: [],
+      needs: [{ id: 'timezone', title: '跨区外勤', source: '合成资料', status: 'confirmed' }],
+      features: [
+        {
+          id: 'export',
+          need: 'timezone',
+          title: '按当地时区导出',
+          projects: ['reports', 'mobile'],
+          acceptance: '跨日导出',
+          status: 'done',
+          next: '真机跨日核验',
+          evidence: ['changes/' + change.id + '.json'],
+        },
+      ],
+    }),
+  )
+  await click('刷新')
+  await session.page.locator('.hub-sidebar').getByText('研发总览', { exact: true }).click()
+  await hub.locator('button.hub-columns').filter({ hasText: '待验收' }).click()
+  await click('产品规划')
+  await hub.getByText('按当地时区导出', { exact: true }).waitFor()
+  await click('产品概览')
+  assert.equal(await card().count(), 2)
   await session.close()
   session = await makeHome(root, 'remote')
   await mkdir(join(session.profile, 'credentials'))
@@ -164,12 +200,12 @@ try {
   }, projects)
   await hub.getByLabel('GitHub 汇总仓库').fill('https://github.com/demo/hub')
   await click('连接 GitHub')
-  await hub.getByText('仓库提交 1').waitFor()
+  await card().getByText('仓库提交 1').waitFor()
   await click('刷新')
-  await hub.getByText('仓库提交 2').waitFor()
+  await card().getByText('仓库提交 2').waitFor()
   await click('刷新')
   await hub.getByText('缓存', { exact: true }).waitFor()
-  assert.equal(await hub.getByText('仓库提交 2').count(), 1)
+  assert.equal(await card().getByText('仓库提交 2').count(), 1)
   assert.equal(
     await session.page.evaluate(
       async () => (await window.cclinkStudio.workspaceState.getFixedSpaces()).hubRepository,
@@ -197,7 +233,6 @@ try {
     hub = await open()
     await hub.getByText(/查看离线原因/).waitFor()
     const count = profile.cards.filter((p) => !p.archived).length
-    assert.equal(await card().count(), count)
     assert.equal(await hub.getByText('宣发中心').count(), 0)
     const size = async (w, h) => {
       await session.app.evaluate(
@@ -217,11 +252,56 @@ try {
           .evaluate((el) => [el.clientWidth, el.scrollWidth, el.clientHeight, el.scrollHeight]),
       )
       if (process.argv[3])
-        await session.page.screenshot({ path: join(process.argv[3], label + '.png') })
+        await session.page.screenshot({ scale: 'css', path: join(process.argv[3], label + '.png') })
     }
     await size(1440, 900)
     await capture('studio-board-live')
-    assert.ok(await hub.locator('.hub-view').evaluate((el) => el.scrollHeight === el.clientHeight))
+    assert.ok(await hub.locator('.hub-view').evaluate((el) => el.scrollWidth === el.clientWidth))
+    const projects = async () => {
+      const list = hub.getByRole('button', { name: /研发项目 \d+/ })
+      if (await list.count()) await list.click()
+      await card().first().waitFor()
+      assert.equal(await card().count(), count)
+    }
+    const checkResearch = async () => {
+      const page = session.page
+      const row = hub.locator('button.hub-columns').first()
+      await row.waitFor()
+      await page.locator('.hub-sidebar').waitFor()
+      const scope = page.getByLabel('AI 资料范围')
+      await scope.waitFor()
+      await row.click()
+      const name = await hub.locator('h1').first().innerText()
+      assert.ok((await scope.locator('option:checked').innerText()).includes(name))
+      await click('研发日记')
+      await click('产品概览')
+      await capture('studio-product')
+      await card().first().click()
+      await capture('studio-project')
+      await click('测试与变更')
+      await click('项目概览')
+      await page.getByRole('button', { name: '引用预览' }).click()
+      const preview = page.locator('.hub-context pre')
+      const current = JSON.parse(await preview.innerText())
+      assert.equal(current.记录.filter((x) => x.项目).length, 1)
+      await scope.selectOption('all')
+      assert.ok(JSON.parse(await preview.innerText()).记录.filter((x) => x.项目).length > 1)
+      await scope.selectOption('auto')
+      await page.getByRole('button', { name: '收起', exact: true }).click()
+      await page.locator('.hub-prompt').click()
+      await page.locator('.hub-agent textarea').first().waitFor()
+      assert.match(await page.locator('.hub-agent textarea').first().inputValue(), /标明依据/)
+      await page.locator('.hub-agent textarea').first().fill('')
+      await page.locator('.hub-sidebar').getByText('研发总览', { exact: true }).click()
+      await page.getByRole('button', { name: '收起项目导览', exact: true }).click()
+      await page.getByRole('button', { name: '展开项目导览', exact: true }).click()
+      await page.getByRole('button', { name: '收起对话面板', exact: true }).click()
+      await page.getByRole('button', { name: '当前对话', exact: true }).click()
+      await scope.waitFor()
+      await row.waitFor()
+    }
+    if (await hub.locator('button.hub-columns').count()) await checkResearch()
+    await projects()
     assert.equal(
       await card()
         .locator('img')
@@ -321,6 +401,7 @@ try {
       )
       await size(1440, 900)
       await capture('studio-gh-online')
+      await checkResearch()
       console.log(
         'Live GitHub CLI PASS',
         refreshed.cliLogin,
@@ -347,7 +428,7 @@ try {
         .getByText(/本地只读/)
         .first()
         .waitFor()
-      assert.equal(await card().count(), count)
+      await projects()
     }
   }
   console.log('PASS')

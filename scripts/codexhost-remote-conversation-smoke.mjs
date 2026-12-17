@@ -112,6 +112,7 @@ async function sendInPanel(text) {
 try {
   ;({ app, page } = await launch())
   await page.getByRole('button', { name: '新建或打开项目' }).click()
+  await page.locator('.wo-panel').getByRole('button', { name: '远程项目', exact: true }).click()
   await page.getByRole('button', { name: /CodexHost 远程/ }).click()
   await page.getByLabel('搜索项目名或粘贴路径').fill(project)
   await page.getByText('打开这个路径').click()
@@ -250,6 +251,7 @@ try {
   pass(`after CodexHost quits the workspace shows 离线 in ${offlineAfter}s and cannot send`)
 
   await page.getByRole('button', { name: '新建或打开项目' }).click()
+  await page.getByRole('button', { name: '更多方式' }).click()
   await page.getByRole('button', { name: '进入未归档' }).click()
   await page.getByText('我们应该在 未归档 中构建什么').waitFor()
   assert.ok(

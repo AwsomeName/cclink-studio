@@ -38,6 +38,9 @@ export interface SpaceComponents {
 
 export interface PersonalAppStatus {
   git: boolean
+  usingSource?: boolean
+  comparing?: boolean
+  edit?: { reply: string; paths: string[] }
   canInit: boolean
   exists: boolean
   enabled: boolean

@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'"
+  />
+  <title>Studio · 微信首次连接模拟</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #f5f6f8;
+      color: #182c32;
+      font:
+        15px/1.65 -apple-system,
+        BlinkMacSystemFont,
+        sans-serif;
+    }
+    main {
+      max-width: 1080px;
+      margin: 42px auto;
+      padding: 0 22px;
+    }
+    header,
+    .line {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    small,
+    p {
+      color: #526871;
+      font-size: 14px;
+    }
+    h1 {
+      font-size: 25px;
+      letter-spacing: -0.4px;
+      margin: 0;
+    }
+    h2 {
+      font-size: 17px;
+      margin: 0;
+    }
+    article,
+    aside {
+      border: 1px solid #dce2e5;
+      border-radius: 14px;
+      background: white;
+      min-width: 0;
+      padding: 22px;
+    }
+    section {
+      display: grid;
+      grid-template-columns: 1.16fr 1fr;
+      gap: 18px;
+      margin-top: 20px;
+    }
+    button,
+    select {
+      font: inherit;
+      font-size: 14px;
+      border: 1px solid #c5d1d4;
+      background: white;
+      border-radius: 7px;
+      color: inherit;
+      padding: 7px 12px;
+      max-width: 100%;
+    }
+    button {
+      cursor: pointer;
+    }
+    button:hover {
+      background: #ecf5ef;
+    }
+    button.run {
+      background: #076a53;
+      color: white;
+      border-color: #076a53;
+    }
+    button:disabled {
+      opacity: 0.48;
+      cursor: default;
+    }
+    b {
+      color: #08614d;
+    }
+    span {
+      font-size: 13px;
+      color: #854a11;
+      background: #fff3df;
+      padding: 2px 8px;
+      border-radius: 5px;
+    }
+    span.ok {
+      background: #e3f5eb;
+      color: #08614d;
+    }
+    hr {
+      border: 0;
+      border-top: 1px solid #e4e9eb;
+      margin: 22px 0;
+    }
+    #feed div {
+      padding: 14px 0;
+      border-bottom: 1px solid #edf0f2;
+      overflow-wrap: anywhere;
+    }
+    #feed p {
+      margin: 3px 0;
+    }
+    #draft {
+      background: #f3f7f6;
+      margin-top: 15px;
+      padding: 14px;
+      border-radius: 8px;
+      white-space: pre-wrap;
+    }
+    a {
+      color: #08614d;
+    }
+    footer {
+      margin-top: 17px;
+      color: #526871;
+      font-size: 13px;
+    }
+    @media (max-width: 760px) {
+      main {
+        margin: 18px auto;
+        padding: 0 12px;
+      }
+      section {
+        grid-template-columns: 1fr;
+      }
+      article,
+      aside {
+        padding: 16px;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <h1>个人微信 · 首次连接</h1>
+      <button id="reset">重置模拟</button>
+    </header>
+    <p>交互原型，全部内容为虚构示例。不会申请系统权限、连接微信或调用模型。</p>
+    <section>
+      <article>
+        <div class="line">
+          <h2>1　关注一个聊天窗口</h2>
+          <span id="ws">未选择</span>
+        </div>
+        <p>
+          在微信中打开会话，再用系统选择器指定这个窗口。只识别屏幕上出现的内容。切换会话时应暂停，等待重新确认。
+        </p>
+        <div class="line">
+          <select id="window" aria-label="窗口状态">
+            <option>试产群可见</option>
+            <option>微信在运行，但无窗口</option>
+            <option>会话已切换</option>
+            <option>系统授权已撤销</option></select
+          ><button class="run" id="see">模拟窗口检查</button>
+        </div>
+        <hr />
+        <div class="line">
+          <h2>2　接收后台提醒</h2>
+          <span id="ns">可选</span>
+        </div>
+        <p>
+          需单独授予范围较广的辅助功能权限。只处理能确认来源的微信横幅。静音、隐藏预览和系统合并都会造成缺失。
+        </p>
+        <div class="line">
+          <select id="notice" aria-label="通知状态">
+            <option>有消息预览</option>
+            <option>隐藏正文</option>
+            <option>群已免打扰，无横幅</option>
+            <option>无法确认来源</option></select
+          ><button id="notify">模拟一次来信</button>
+        </div>
+        <hr />
+        <div class="line">
+          <h2>3　补充一段历史</h2>
+          <span id="hs">可选</span>
+        </div>
+        <p>
+          在微信「多选 → 合并转发 → 转发到其他应用」中选
+          Studio。确认目标会话后入库。示例只包含昨日的两条原文。
+        </p>
+        <div class="line">
+          <button id="share">模拟导入试产群历史</button
+          ><a href="./local-reader.html">用自己的 TXT 试选段</a>
+        </div>
+      </article>
+      <aside aria-live="polite">
+        <div class="line">
+          <h2>试产群</h2>
+          <small>模拟数据</small>
+        </div>
+        <p id="cover"></p>
+        <div id="feed"></div>
+        <p id="reason"></p>
+        <button class="run" id="suggest" disabled>预览拟回复</button>
+        <div id="draft" hidden></div>
+      </aside>
+    </section>
+    <footer>
+      没有自动操作微信。通知只作提醒，未经核对的识别结果不覆盖导入原文。清空模拟后页面不保留数据。
+    </footer>
+  </main>
+  <script>
+    const el = (id) => document.getElementById(id)
+    let w = -1,
+      n = -1,
+      h = false
+    function paint() {
+      const ws = ['当前窗口识别中', '等待打开窗口', '已暂停', '已停止']
+      const ns = ['仅有预览', '无正文', '无横幅', '丢弃未识别来源']
+      for (const [target, value, ok] of [
+        ['ws', ws[w] || '未选择', w === 0],
+        ['ns', ns[n] || '可选', n === 0],
+        ['hs', h ? '已导入 2 条' : '可选', h],
+      ]) {
+        el(target).textContent = value
+        el(target).className = ok ? 'ok' : ''
+      }
+      el('cover').textContent =
+        (h ? '昨日选段 2 条' : '昨日未导入') +
+        ' · ' +
+        (w === 0 ? '可见文字 1 条' : '无当前窗口文字') +
+        ' · 非完整记录'
+      const feed = el('feed')
+      feed.replaceChildren()
+      function row(source, body) {
+        const block = document.createElement('div'),
+          head = document.createElement('b'),
+          text = document.createElement('p')
+        head.textContent = source
+        text.textContent = body
+        block.append(head, text)
+        feed.append(block)
+      }
+      if (h) {
+        row('昨日 15:10　原文 · 林工', '周四交样，数量 120 件。')
+        row('昨日 15:14　原文 · 小杜', '收到，我先按周四安排。')
+      }
+      if (w === 0) row('今日 09:05　窗口识别 · 请核对', '小杜：能改到周五吗？还没确认。')
+      if (n === 0) row('今日 09:12　通知预览 · 可能截断', '试产群 · 林工：先别发货，等我……')
+      if (n === 1) row('微信提醒 · 未归入试产群', '你收到了一条消息。没有可用正文。')
+      const reasons = [
+        w === 1
+          ? '请打开目标聊天并重新选择。'
+          : w === 2
+            ? '新会话内容不会并入旧聊天。'
+            : w === 3
+              ? '窗口读取已停止。'
+              : '',
+        n === 2
+          ? 'Studio 未观察到事件，不能推断群里没来信。'
+          : n === 3
+            ? '来源无法核对，内容未保留。'
+            : '',
+      ]
+      el('reason').textContent =
+        reasons.filter(Boolean).join(' ') ||
+        (!h && w !== 0 ? '选择窗口或导入原文后可预览拟回复。' : '请在原群核实最新消息再发送。')
+      el('suggest').disabled = !h && w !== 0
+      el('draft').hidden = true
+    }
+    el('see').onclick = () => {
+      w = el('window').selectedIndex
+      paint()
+    }
+    el('notify').onclick = () => {
+      n = el('notice').selectedIndex
+      paint()
+    }
+    el('share').onclick = () => {
+      h = true
+      paint()
+    }
+    el('suggest').onclick = () => {
+      el('draft').hidden = false
+      el('draft').textContent =
+        '示例草稿 · 由本人核对后发送\n' +
+        (n === 0 ? '林工，麻烦确认一下现在是否暂停发货？' : '') +
+        (h && w === 0
+          ? '之前定的 120 件是周四交样，改到周五的提议确认了吗？'
+          : h
+            ? '请确认一下，120 件仍按周四交样吗？'
+            : '改到周五的提议确认了吗？')
+    }
+    el('reset').onclick = () => {
+      w = n = -1
+      h = false
+      el('window').selectedIndex = el('notice').selectedIndex = 0
+      paint()
+    }
+    paint()
+  </script>
+</html>

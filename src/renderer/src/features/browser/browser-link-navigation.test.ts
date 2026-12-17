@@ -33,6 +33,12 @@ beforeEach(() => {
   vi.stubGlobal('Element', FakeElement)
   vi.stubGlobal('window', {
     cclinkStudio: {
+      webResources: {
+        beginDraft: vi.fn().mockResolvedValue({
+          success: true,
+          data: { browserProfileId: 'link-profile', draftId: 'link-draft' },
+        }),
+      },
       workspaceState: { setSection: vi.fn().mockResolvedValue({ success: true }) },
     },
   })
@@ -96,7 +102,8 @@ describe('browser link navigation', () => {
         title: '文章链接',
         initialUrl: 'https://example.com/article',
         workspaceRef: documentWorkspace,
-        browserProfile: null,
+        browserProfile: 'link-profile',
+        webResourceDraftRef: { draftId: 'link-draft' },
       }),
     )
   })

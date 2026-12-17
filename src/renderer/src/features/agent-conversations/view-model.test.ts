@@ -734,7 +734,7 @@ describe('agent conversation view model', () => {
     })
   })
 
-  it('does not offer an unsaved login draft as an Agent browser resource', () => {
+  it('offers both unsaved and saved browser pages to the Agent', () => {
     const candidates = buildResourceCandidates({
       activeWorkspaceRef: workspace,
       tabs: [
@@ -756,7 +756,7 @@ describe('agent conversation view model', () => {
     })
 
     expect(candidates.map((candidate) => candidate.id)).toContain('browser:saved-browser')
-    expect(candidates.map((candidate) => candidate.id)).not.toContain('browser:draft-browser')
+    expect(candidates.map((candidate) => candidate.id)).toContain('browser:draft-browser')
   })
 
   it('builds data source candidates when filtering by @ query', () => {

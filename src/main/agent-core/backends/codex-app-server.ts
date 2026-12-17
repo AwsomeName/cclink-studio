@@ -1,3 +1,4 @@
+import { guardAgentCommand } from '../tools/space-source-protection'
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createInterface, type Interface } from 'node:readline'
 import { access } from 'node:fs/promises'
@@ -233,6 +234,7 @@ export class CodexAppServer {
   async start(
     cwd: string,
     commandProfile?: { id: string; filesystem: Record<string, 'read' | 'write' | 'deny'> },
+    guardProcess = false,
   ): Promise<void> {
     const candidates = codexExecutableCandidates()
     this.diagnostic.searchedPaths = candidates
@@ -286,7 +288,10 @@ export class CodexAppServer {
     ])
       args.push('-c', `features.${feature}=false`)
     // Codex is the user's own local CLI with its own login (ADR 0050): no credential sandbox.
-    const child = spawn(executable, args, {
+    const launch = guardProcess
+      ? guardAgentCommand(executable, args)
+      : { command: executable, args }
+    const child = spawn(launch.command, launch.args, {
       cwd,
       env,
       stdio: ['pipe', 'pipe', 'pipe'],

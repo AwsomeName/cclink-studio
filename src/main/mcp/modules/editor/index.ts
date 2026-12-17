@@ -1,3 +1,4 @@
+import { assertAgentTarget } from '../../../agent-core/tools/space-source-protection'
 import {
   editorMoveSchema,
   editorMkdirSchema,
@@ -523,6 +524,7 @@ export class EditorToolModule implements ToolModule {
         case 'list':
           return this.listDirectory(params)
         case 'save':
+          if (typeof params.filePath === 'string') await assertAgentTarget(params.filePath.trim())
           return this.requestSave(params)
         default:
           throw new Error(`未知编辑器工具: ${toolName}`)

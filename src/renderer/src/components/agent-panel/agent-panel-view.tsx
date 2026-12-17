@@ -1,6 +1,10 @@
+import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
+import { showWorkspaceHome } from '../../features/workspace-open/workspace-home-navigation'
+import { useWorkspaceStore } from '../../stores/workspace-store'
 import { AiReviews } from '../AiReviews'
 import { ConversationTitleEditor } from '../../features/agent-conversations/conversation-title-editor'
 import {
+  Fragment,
   createContext,
   useContext,
   useCallback,
@@ -751,6 +755,27 @@ function PermissionCard({ model }: { model: AgentPanelPermissionModel }): ReactE
   )
 }
 
+// Navigation only. An assistant reply cannot open or authorize a customizer session.
+function PersonalizationLink({ workspaceKey }: { workspaceKey: string | null }) {
+  const space = useFixedSpacesStore((s) => s.spaces?.personal)
+  const ref = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  if (
+    !space?.diaryRootConfirmed ||
+    ref.kind !== 'local' ||
+    ref.path !== space.workspacePath ||
+    ref.path !== workspaceKey
+  )
+    return null
+  return (
+    <button
+      className="space-settings-link"
+      onClick={() => showWorkspaceHome(ref, 'user', 'personalization')}
+    >
+      前往个性化设置 →
+    </button>
+  )
+}
+
 export function MessageTimeline({
   items,
   empty,
@@ -794,15 +819,23 @@ export function MessageTimeline({
         items.map((item) => {
           if (item.kind === 'message') {
             return (
-              <ConversationMessageRenderer
-                key={item.id}
-                detached={item.detached}
-                showAuthor={showAuthor}
-                message={item.message}
-                conversationId={item.conversationId}
-                workspaceKey={item.workspaceKey}
-                onOpenFilePath={onOpenFilePath}
-              />
+              <Fragment key={item.id}>
+                <ConversationMessageRenderer
+                  detached={item.detached}
+                  showAuthor={showAuthor}
+                  message={item.message}
+                  conversationId={item.conversationId}
+                  workspaceKey={item.workspaceKey}
+                  onOpenFilePath={onOpenFilePath}
+                />
+                {item.message.role === 'assistant' &&
+                  !item.message.isStreaming &&
+                  item.message.content.some(
+                    (block) =>
+                      block.type === 'text' &&
+                      /个性化设置|定制\s*Agent|个性化.{0,16}定制/u.test(block.text),
+                  ) && <PersonalizationLink workspaceKey={item.workspaceKey} />}
+              </Fragment>
             )
           }
           if (item.kind === 'question') {

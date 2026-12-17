@@ -345,6 +345,7 @@ try {
   pass('A01/B04 完整重启恢复默认身份、公司、原稿、账目关联与任务定义')
   await page.screenshot({ path: join(evidence, 'restored-operations.png') })
   await chooser()
+  await page.getByRole('button', { name: '更多方式' }).click()
   await page.getByRole('button', { name: '进入未归档', exact: true }).click()
   await close()
   await launch()

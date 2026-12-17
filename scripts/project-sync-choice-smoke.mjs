@@ -106,14 +106,6 @@ async function connectGitHub(session) {
   await session.page.evaluate(() => window.dispatchEvent(new Event('focus')))
 }
 
-async function checked(locator) {
-  for (let i = 0; i < 50; i++) {
-    if (await locator.isChecked().catch(() => false)) return
-    await new Promise((r) => setTimeout(r, 200))
-  }
-  assert.fail('option was not selected by default')
-}
-
 const syncStatus = (page) => page.getByRole('button', { name: /^同步：/ })
 
 const S = await makeHome(root, 'mac')
@@ -163,10 +155,9 @@ try {
   await form.getByLabel('新项目名称').fill('design-notes')
   await S.pickDirectory(S.home)
   await form.getByRole('button', { name: '选择父目录' }).click()
-  const where = form.getByRole('region', { name: '同步到哪里' })
-  await where.getByRole('radio', { name: /在 GitHub 新建私有仓库/ }).waitFor()
-  await checked(where.getByRole('radio', { name: /在 GitHub 新建私有仓库/ }))
-  assert.equal(await where.getByLabel('GitHub 仓库名').inputValue(), 'design-notes')
+  await form.getByRole('button', { name: '设置同步' }).click()
+  assert.equal(await form.getByLabel('同步到').inputValue(), 'create')
+  assert.equal(await form.getByLabel('GitHub 仓库名').inputValue(), 'design-notes')
   await page.screenshot({ path: join(shots, '1-new-project.png') })
   await form.getByRole('button', { name: '创建并同步' }).click()
   await syncStatus(page).click()

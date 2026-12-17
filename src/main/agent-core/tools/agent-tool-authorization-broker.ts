@@ -1,3 +1,4 @@
+import { sourceDenial } from './space-source-protection'
 import { createHash } from 'node:crypto'
 import type {
   PermissionMode,
@@ -243,6 +244,8 @@ export class AgentToolAuthorizationBroker {
   async authorizeInternalTool(
     request: InternalToolAuthorizationRequest,
   ): Promise<ToolAuthorizationResult> {
+    const denied = await sourceDenial(request)
+    if (denied) return { behavior: 'deny', reason: denied }
     const humanExclusiveReason = humanExclusiveReasonFor(request.toolName)
     if (humanExclusiveReason) return { behavior: 'deny', reason: humanExclusiveReason }
 
@@ -543,6 +546,8 @@ export class AgentToolAuthorizationBroker {
   private async evaluateSdkTool(
     request: SdkToolAuthorizationRequest,
   ): Promise<ToolAuthorizationResult> {
+    const denied = await sourceDenial(request)
+    if (denied) return { behavior: 'deny', reason: denied }
     const humanExclusiveReason = humanExclusiveReasonFor(request.toolName)
     if (humanExclusiveReason) return { behavior: 'deny', reason: humanExclusiveReason }
 

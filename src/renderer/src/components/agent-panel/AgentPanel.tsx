@@ -1,5 +1,6 @@
 import { useMachineAccess } from '../../features/agent-composer/use-machine-access'
-import { useEffect, useRef, useCallback, useState, useMemo } from 'react'
+import { ReadingContext } from '../../features/agent-conversations/reading-context'
+import { useContext, useEffect, useRef, useCallback, useState, useMemo } from 'react'
 import { canChangeConversationRuntime } from '../../features/agent-conversations/conversation-state'
 import {
   useAgentStore,
@@ -204,7 +205,9 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
   const restoreArchivedConversation = useAgentStore((s) => s.restoreArchivedConversation)
   const setRuntimeBinding = useAgentStore((s) => s.setRuntimeBinding)
   const tabs = useTabStore((s) => s.tabs)
-  const activeTabId = useTabStore((s) => s.activeTabId)
+  const reading = useContext(ReadingContext)
+  const selectedTabId = useTabStore((s) => s.activeTabId)
+  const activeTabId = reading ? null : selectedTabId
   const openTab = useTabStore((s) => s.openTab)
   const settings = useSettingsStore((s) => s.settings)
   const loadSettings = useSettingsStore((s) => s.loadSettings)
@@ -473,9 +476,15 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
 
   const handleSend = useCallback(async () => {
     setPicker(null)
-    const result = await runController.send(input)
+    if (reading && (!reading.materials || reading.conversationId !== activeConversationId)) {
+      showToast('请先选择可用的资料会话。', 'error')
+      return
+    }
+    const result = await runController.send(input, reading ?? undefined)
+    if (reading && result.status === 'ignored' && result.reason !== 'empty')
+      showToast('当前会话忙或不可用，请在本轮结束后重试。', 'info')
     if (result.status === 'failed') showToast(result.error, 'error')
-  }, [input, runController, showToast])
+  }, [input, runController, showToast, reading, activeConversationId])
 
   const handleCompactContext = useCallback(
     async (instructions: string) => {
@@ -1220,6 +1229,7 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
     editorFiles,
   })
   const canSubmit =
+    !(reading && (loading || contextCompacting || !reading.materials)) &&
     (Boolean(input.trim()) || pendingImages.length > 0) &&
     Boolean(activeRole) &&
     !imageImport.blocked &&
@@ -1354,11 +1364,12 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
               },
             }
           }),
-          submitLabel:
-            loading ||
-            contextCompacting ||
-            activeConversation.queuedMessages?.length ||
-            activeConversation.messageQueuePauseReason
+          submitLabel: reading
+            ? '发送'
+            : loading ||
+                contextCompacting ||
+                activeConversation.queuedMessages?.length ||
+                activeConversation.messageQueuePauseReason
               ? '加入队列'
               : '发送',
           queue: {
@@ -1395,8 +1406,11 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
                 : contextCompacting
                   ? { state: 'hidden', reason: '上下文压缩期间不能停止 Agent' }
                   : { state: 'hidden' },
-          placeholder:
-            loading || contextCompacting
+          placeholder: reading
+            ? loading
+              ? '本轮结束后可继续提问'
+              : '根据所选资料提问，仅发送文字…'
+            : loading || contextCompacting
               ? '继续输入，Enter 加入队列；Shift+Enter 换行'
               : variant === 'side'
                 ? '继续提问，或用 @ 引用资源…'

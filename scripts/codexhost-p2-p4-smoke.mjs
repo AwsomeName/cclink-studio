@@ -133,6 +133,7 @@ try {
   const shot = (name) => page.screenshot({ path: join(evidence, name) })
   const openPicker = async () => {
     await page.getByRole('button', { name: '新建或打开项目' }).click()
+    await page.locator('.wo-panel').getByRole('button', { name: '远程项目', exact: true }).click()
     await page.getByRole('button', { name: /CodexHost 远程/ }).click()
     await page.getByText(/Acceptance Mac · CodexHost \d/).waitFor()
   }

@@ -32,10 +32,13 @@ export async function checkParity({ page, space, source, data, click, guest, wai
   await writeFile(join(reports, month + day + '.md'), '# 空间日报测试\n', { flag: 'wx' })
   const nav = page.locator('.activity-grid[aria-label="项目功能"]').first()
   let homeEdited = false
-  const apply = async () => {
+  const toggle = page.getByRole('switch', { name: '使用我的 Git 代码' })
+  const apply = async (target = '今天') => {
     await page.locator('.space-permission input').check()
-    await click('确认应用')
+    await page.locator('.space-confirm button.primary').click()
     await page.locator('.space-permission').waitFor({ state: 'hidden' })
+    if (target) await nav.getByRole('button', { name: target, exact: true }).click()
+    else await page.getByRole('tab', { name: '项目首页' }).first().click()
   }
   const select = async (name) => {
     await nav.getByRole('button', { name, exact: true }).click()
@@ -160,9 +163,9 @@ export async function checkParity({ page, space, source, data, click, guest, wai
   await select('个性化')
   await page.getByText('请先启用 Git', { exact: true }).waitFor()
   assert(!existsSync(source))
-  assert(await page.getByRole('button', { name: '开启个性化' }).isDisabled())
+  assert(await toggle.isDisabled())
   await click('启用本地 Git')
-  await page.getByText('已启用', { exact: true }).first().waitFor()
+  await page.getByText('本地 Git 已启用', { exact: true }).first().waitFor()
   const exercise = async () => {
     await select('今天')
     await select('文件')
@@ -217,8 +220,8 @@ export async function checkParity({ page, space, source, data, click, guest, wai
   const before = await snapshot()
   console.log('PASS default pages', Object.keys(before))
   await select('个性化')
-  await click('开启个性化')
-  await page.getByText('预览 · 临时数据', { exact: true }).waitFor()
+  await toggle.click()
+  await page.getByLabel('预览页面').waitFor()
   await waitGuest('示例日记')
   assert(!existsSync(data))
   assert.deepEqual((await readdir(join(space, '应用'))).sort(), [
@@ -233,8 +236,7 @@ export async function checkParity({ page, space, source, data, click, guest, wai
   await apply()
   await today.getByText('空间日记测试').first().waitFor()
   await select('个性化')
-  await page.getByText('已启用个性化', { exact: true }).waitFor()
-  await page.getByText(/使用与项目源码一致的随包版本/).waitFor()
+  await page.getByRole('switch', { name: '使用我的 Git 代码', checked: true }).waitFor()
   assert.deepEqual(await exercise(), controlsBefore)
   console.log(
     'PASS file tree, calendar, long-term plan form, week/month switch, task details and Git form before and after activation',
@@ -383,8 +385,11 @@ export async function checkParity({ page, space, source, data, click, guest, wai
       .replace("{ id: '计划' }", "{ id: '计划', label:'课题', note:'项目计划' }"),
   )
   await click('预览修改')
-  await page.locator('.space-preview-nav').getByText('课题', { exact: true }).waitFor()
-  await apply()
+  await page
+    .getByLabel('预览页面')
+    .locator('option', { hasText: '课题' })
+    .waitFor({ state: 'attached' })
+  await apply('主页')
   await page.locator('.diary-long-term-home').waitFor()
   assert.equal(await guest('true'), null)
   await select('课题')
@@ -404,12 +409,12 @@ export async function checkParity({ page, space, source, data, click, guest, wai
       "\nexport default function App({studio}){return <main>{studio.preview?'预览实验室':'正式实验室'}</main>}",
   )
   await click('预览修改')
-  await page.getByText('预览 · 临时数据', { exact: true }).waitFor()
+  await page.getByLabel('预览页面').waitFor()
   await waitGuest('学生名单')
   await guest("document.querySelector('main button').click()")
   await waitGuest('课程清单')
   assert.equal(await nav.getByRole('button', { name: '课程', exact: true }).count(), 0)
-  await apply()
+  await apply('学生')
   await waitGuest('学生名单')
   await guest("document.querySelector('main button').click()")
   await waitGuest('课程清单')
@@ -456,7 +461,9 @@ export async function checkParity({ page, space, source, data, click, guest, wai
   const { checkOriginalHome } = await import('./space-business-check.mjs')
   await checkOriginalHome({ page, space, guest })
   await select('个性化')
-  await click('切回默认')
+  await toggle.click()
+  await page.getByRole('switch', { checked: false }).first().waitFor()
+  await select('今天')
   await today.getByText('启用后继续编辑').first().waitFor()
   assert((await readFile(source, 'utf8')).includes('计划计数'))
   assert(!existsSync(data))

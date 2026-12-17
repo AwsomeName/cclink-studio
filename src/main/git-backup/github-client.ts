@@ -63,12 +63,18 @@ export class GitHubClient {
   async getOrCreatePrivateRepository(
     username: string,
     repositoryName: string,
+    exclusive = false,
   ): Promise<GitHubRepository> {
     const owner = normalizeGitHubUsername(username)
     const existing = await this.requestOptional<GitHubRepositoryResponse>(
       `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repositoryName)}`,
     )
     if (existing) {
+      if (exclusive)
+        throw new GitBackupError(
+          'REMOTE_CONFLICT',
+          '同名仓库已存在，请更换仓库名或明确使用已有私有仓库',
+        )
       if (existing.private !== true) {
         throw new GitBackupError(
           'REMOTE_CONFLICT',

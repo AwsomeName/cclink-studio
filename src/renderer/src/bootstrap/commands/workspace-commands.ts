@@ -78,7 +78,7 @@ export function createWorkspaceCommands(): Command[] {
     },
     {
       id: 'workspace.open',
-      label: '打开工作空间',
+      label: '打开项目',
       category: '工作空间',
       action: () => useWorkspaceOpenStore.getState().show(),
     },

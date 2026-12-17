@@ -10,6 +10,9 @@ import {
   useDesktopKeepAliveStore,
 } from '../../features/remote-desktop/desktop-keep-alive'
 import { CompanyWorkbench } from '../../features/company-workspace/CompanyWorkbench'
+import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
+import { PersonalAppHome } from '../../features/personal-app/PersonalAppHome'
+import { useSpacePanel } from '../../features/personal-app/SpaceAgentPanel'
 import { WorkspaceHome } from '../../features/workspace-open/WorkspaceHome'
 import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react'
 import { Terminal as XtermTerminal } from '@xterm/xterm'
@@ -120,6 +123,21 @@ export function WorkbenchContent({
   const clearBrowserPreview = useContextMenuStore((state) => state.clearBrowserPreview)
   const activeWorkspaceRef = useWorkspaceStore((state) => state.activeWorkspaceRef)
   const workspaceGeneration = useWorkspaceStore((state) => state.generation)
+  const personal = useFixedSpacesStore((s) => s.spaces?.personal)
+  const spacePath =
+    activeWorkspaceRef.kind === 'local' &&
+    personal?.diaryRootConfirmed &&
+    personal.workspacePath === activeWorkspaceRef.path
+      ? personal.workspacePath
+      : undefined
+  const personalSettings =
+    spacePath &&
+    (groupTabs ?? tabs).find(
+      (t) => t.type === 'settings' && t.settingsSection === 'personalization',
+    )
+  const homeTab = (groupTabs ?? tabs).find((t) => t.type === 'workspace-home')
+  const showHome = !activeTab || activeTab.type === 'workspace-home'
+  const revision = useSpacePanel((s) => s.revision)
 
   useEffect(() => {
     if (contextMenuOpen || !browserPreviewDataUrl) return
@@ -141,8 +159,26 @@ export function WorkbenchContent({
             <RemoteDesktopTab key={tab.id} tab={tab} active={activeTab?.id === tab.id} />
           ),
         )}
-        {(!activeTab || activeTab.type === 'workspace-home') &&
-          activeWorkspaceRef.kind !== 'global' && <WorkspaceHome key={activeTab?.id} />}
+        {(showHome ||
+          (spacePath && homeTab && tabs.some((t) => t.settingsSection === 'personalization'))) &&
+          activeWorkspaceRef.kind !== 'global' && (
+            <div style={showHome ? { display: 'contents' } : { display: 'none' }}>
+              <WorkspaceHome key={(homeTab?.id ?? '') + (spacePath ? revision : '')} />
+            </div>
+          )}
+        {personalSettings && spacePath && (
+          <div
+            className="project-home-shell"
+            style={personalSettings.id === activeTab?.id ? undefined : { display: 'none' }}
+          >
+            <PersonalAppHome
+              key={personalSettings.id + spacePath}
+              workspacePath={spacePath}
+              settings
+              active={personalSettings.id === activeTab?.id}
+            />
+          </div>
+        )}
         {isBrowserTab && browserPreviewDataUrl && (
           <img
             className="browser-context-preview"

@@ -190,7 +190,8 @@ describe('批量关闭后的撤销与恢复', () => {
     await reopenLastClosedTabs()
     const reopened = useTabStore.getState().getActiveTab()
     expect(reopened?.initialUrl).toBe('http://127.0.0.1:8765/book/chapter-2')
-    expect(reopened?.browserProfile ?? null).toBeNull()
+    expect(reopened?.browserProfile).toBe('profile-new')
+    expect(reopened?.webResourceDraftRef?.draftId).toBe('draft-new')
   })
 
   it('skips files that no longer exist and reports them', async () => {

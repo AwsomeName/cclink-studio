@@ -131,7 +131,7 @@ export function getBrowserEnvironmentLabel(
   accountLabel?: string | null,
 ): string {
   const mode = getBrowserTabMode(tab)
-  if (mode === 'ordinary') return '默认环境'
+  if (mode === 'ordinary') return '当前页面暂不可保存账号'
   if (mode === 'account-draft') return '普通浏览器 · 登录可保存'
   if (mode === 'account') return `账号 · ${accountLabel?.trim() || tab.title}`
   return '环境异常'
@@ -198,7 +198,9 @@ export function BrowserToolbar({
   const [highlightedSuggestion, setHighlightedSuggestion] = useState(0)
   const [historySources, setHistorySources] = useState<BrowserAddressSuggestionSource[]>([])
   const historyLoadedRef = useRef(false)
-  const environmentLabel = getBrowserEnvironmentLabel(tab, accountLabel)
+  const environmentLabel = tab.browserSaveError
+    ? '暂不可保存账号，' + tab.browserSaveError
+    : getBrowserEnvironmentLabel(tab, accountLabel)
 
   const closePanel = (): void => {
     if (saving) return
@@ -361,7 +363,7 @@ export function BrowserToolbar({
   }
 
   const saveDraft = async (duplicateResolution?: 'save-another'): Promise<void> => {
-    if (!draftId || tab.workspaceRef?.kind !== 'local') return
+    if (!draftId || !tab.workspaceRef) return
     const normalizedDisplayName = displayName.trim()
     if (!normalizedDisplayName) {
       setSaveError('请输入账号显示名称')
@@ -415,14 +417,14 @@ export function BrowserToolbar({
   }
 
   const prepareSave = (): void => {
-    if (!draftId || tab.workspaceRef?.kind !== 'local' || tab.webResourceRef) return
+    if (!draftId || !tab.workspaceRef || tab.webResourceRef) return
     setDisplayName((current) => current || inferWebResourceDisplayName(browserState))
     setSaveError(null)
     setExpandedPanel('save')
   }
 
   const openExistingAccount = async (): Promise<void> => {
-    if (!draftId || !duplicateAccountId || tab.workspaceRef?.kind !== 'local') return
+    if (!draftId || !duplicateAccountId || !tab.workspaceRef) return
     setSaving(true)
     setSaveError(null)
     try {
@@ -903,7 +905,7 @@ export function BrowserToolbar({
     >
       <IconUser size={16} />
       <span>
-        {draftId ? '保存账号' : tab.webResourceRef ? accountLabel || tab.title : '默认环境'}
+        {draftId ? '保存账号' : tab.webResourceRef ? accountLabel || tab.title : '暂不可保存'}
       </span>
     </button>
   )

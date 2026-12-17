@@ -394,10 +394,12 @@ export function ActivityBar(): React.ReactElement {
     const Icon = icons[page as keyof typeof icons] ?? ActivityProjectsIcon
     const label = caption ?? (page === 'Git' ? '同步' : page)
     const selected =
-      isProjectNavPanel(activePanel) &&
-      activeTab?.type === 'workspace-home' &&
-      !activeTab.settingsSection &&
-      diaryPage === page
+      page === '个性化'
+        ? activeTab?.type === 'settings' && activeTab.settingsSection === 'personalization'
+        : isProjectNavPanel(activePanel) &&
+          activeTab?.type === 'workspace-home' &&
+          !activeTab.settingsSection &&
+          diaryPage === page
     return (
       <button
         key={page}
@@ -406,6 +408,10 @@ export function ActivityBar(): React.ReactElement {
         aria-current={selected ? 'page' : undefined}
         className={`activity-bar-icon ${selected ? 'active' : ''}`}
         onClick={() => {
+          if (page === '个性化') {
+            showWorkspaceHome(activeRef, 'user', 'personalization')
+            return
+          }
           useDiaryNavigation.getState().setPage(page)
           if (page === '今天') handleClick('workspace-home')
           else showWorkspaceHome(activeRef)

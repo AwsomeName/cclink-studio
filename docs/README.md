@@ -49,7 +49,7 @@
 - `docs/features/company-accounts-product-design.md`：公司账目首版产品事实源，定义一个月份的导入、核对、汇总、导出和备份闭环。
 - `docs/features/company-workspace-product-design.md`：用户已确认的公司经营首版基线；第一批公司组织与原记录下钻已实现，AI 经营闭环尚待后续批次。
 - `docs/features/personal-company-spaces-product-design.md`：“我的空间 / 我的公司”双固定入口；定义顶栏与侧栏、默认落点、旧公司原位关联及混合资料兼容；已随 v0.1.144 发布。
-- [项目管理](design/project-management-2026-12-16/README.md) 作为第三个固定入口，提供项目看板、GitHub 默认分支提交、研发日记、变更依据和项目资料的只读查看。
+- [项目管理](design/project-management-2026-12-16/README.md) 作为第三个固定入口，提供研发总览、产品和项目详情、GitHub 提交与发布、日记和变更依据，支持在右侧会话中引用所选资料。
 - `docs/features/personal-company-spaces-development-plan.md`：双固定入口 P1–P3 实施顺序、唯一状态所有者、兼容提交、中断回退及未执行验收边界。
 - `docs/testing/personal-company-spaces.md`：双固定入口、旧公司接回、侧栏与真实浏览器验收证据及真人操作路径。
 - `docs/design/personal-company-spaces/preview.html`：个人、公司、专项目录、旧公司接回、首次启用及路径恢复六种可交互效果图；全部内容为示意。

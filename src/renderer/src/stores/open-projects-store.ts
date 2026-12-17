@@ -8,6 +8,7 @@ const MAX_RECENT_WORKSPACES = 12
 
 export interface ProjectStripSnapshot {
   version: 3
+  openedAt?: Record<string, number>
   pinnedWorkspaceKeys?: string[]
   openProjectPaths: string[]
   openRemoteWorkspaceRefs?: RemoteWorkspaceRef[]
@@ -19,6 +20,9 @@ export interface ProjectStripSnapshot {
 type DropPlacement = 'before' | 'after'
 
 interface OpenProjectsState {
+  openedAt: Record<string, number>
+  lastCreationParent: string
+  replaceMovedWorkspace: (previous: string, current: string) => void
   pinnedWorkspaceKeys: string[]
   toggleWorkspacePinned: (key: string) => void
   openProjectPaths: string[]
@@ -87,8 +91,10 @@ function persistOpenProjects(
   remoteRefs = useOpenProjectsStore.getState().openRemoteWorkspaceRefs,
   recentRefs = useOpenProjectsStore.getState().recentWorkspaceRefs,
 ): void {
-  const { pinnedWorkspaceKeys } = useOpenProjectsStore.getState()
+  const { pinnedWorkspaceKeys, openedAt } = useOpenProjectsStore.getState()
+  const recentTimes = recentTimestamps(recentRefs, openedAt)
   const snapshot: ProjectStripSnapshot = {
+    ...(Object.keys(recentTimes).length ? { openedAt: recentTimes } : {}),
     ...(pinnedWorkspaceKeys.length ? { pinnedWorkspaceKeys } : {}),
     version: 3,
     openProjectPaths: paths,
@@ -175,7 +181,41 @@ function readRecentProjectStripSnapshot(value: unknown): OpenableWorkspaceRef[] 
   return normalizeRecentWorkspaceRefs((value as Partial<ProjectStripSnapshot>).recentWorkspaceRefs)
 }
 
+function recentTimestamps(
+  refs: OpenableWorkspaceRef[],
+  times?: Record<string, number>,
+  opened?: string,
+): Record<string, number> {
+  const result: Record<string, number> = {}
+  for (const ref of refs) {
+    const key = workspaceRefKey(ref)!
+    const time = key === opened ? Date.now() : times?.[key]
+    if (time && Number.isSafeInteger(time) && time > 0 && time <= Date.now()) result[key] = time
+  }
+  return result
+}
+
 export const useOpenProjectsStore = create<OpenProjectsState>((set, get) => ({
+  openedAt: {},
+  lastCreationParent: '',
+  replaceMovedWorkspace: (previous, current) => {
+    const state = get()
+    if (previous === current || !state.openProjectPaths.includes(current)) return
+    const replace = (paths: string[]) => [
+      ...new Set(paths.map((p) => (p === previous ? current : p))),
+    ]
+    const openProjectPaths = replace(state.openProjectPaths)
+    const recentWorkspaceRefs = state.recentWorkspaceRefs.filter(
+      (ref) => ref.kind !== 'local' || ref.path !== previous,
+    )
+    set({
+      openProjectPaths,
+      recentWorkspaceRefs,
+      pinnedWorkspaceKeys: replace(state.pinnedWorkspaceKeys),
+      openedAt: recentTimestamps(recentWorkspaceRefs, state.openedAt),
+    })
+    persistOpenProjects(openProjectPaths)
+  },
   pinnedWorkspaceKeys: [],
   toggleWorkspacePinned: (key) => {
     const { openProjectPaths, openRemoteWorkspaceRefs, pinnedWorkspaceKeys } = get()
@@ -210,7 +250,15 @@ export const useOpenProjectsStore = create<OpenProjectsState>((set, get) => ({
       get().recentWorkspaceRefs,
       localWorkspaceRef(normalized),
     )
-    set({ openProjectPaths, recentWorkspaceRefs })
+    set({
+      openProjectPaths,
+      recentWorkspaceRefs,
+      openedAt: recentTimestamps(
+        recentWorkspaceRefs,
+        get().openedAt,
+        workspaceRefKey(localWorkspaceRef(normalized))!,
+      ),
+    })
     persistOpenProjects(openProjectPaths, get().openRemoteWorkspaceRefs, recentWorkspaceRefs)
   },
 
@@ -222,7 +270,11 @@ export const useOpenProjectsStore = create<OpenProjectsState>((set, get) => ({
       ? get().openRemoteWorkspaceRefs
       : [...get().openRemoteWorkspaceRefs, ref]
     const recentWorkspaceRefs = promoteRecentWorkspace(get().recentWorkspaceRefs, ref)
-    set({ openRemoteWorkspaceRefs, recentWorkspaceRefs })
+    set({
+      openRemoteWorkspaceRefs,
+      recentWorkspaceRefs,
+      openedAt: recentTimestamps(recentWorkspaceRefs, get().openedAt, key!),
+    })
     persistOpenProjects(get().openProjectPaths, openRemoteWorkspaceRefs, recentWorkspaceRefs)
   },
 
@@ -333,6 +385,12 @@ async function resolveRecentWorkspaceRefs(
       const result = await window.cclinkStudio.workspaceState
         .resolveLocalWorkspace(ref.path)
         .catch(() => ({ valid: false, workspacePath: null }))
+      // A moved folder stays recoverable in history, but is never restored as an active tab.
+      if (
+        'error' in result &&
+        /ENOENT|ENOTDIR|no such file|not a directory/i.test(String(result.error))
+      )
+        return ref
       return result.valid && result.workspacePath ? localWorkspaceRef(result.workspacePath) : null
     }),
   )
@@ -393,13 +451,18 @@ export async function restoreOpenProjects(
     ).map(localWorkspaceRef),
     ...(persistedRecentRemoteRefs.length > 0 ? persistedRecentRemoteRefs : persistedRemoteRefs),
   ])
+  // New snapshots record actual opening times, preserving remote/local ordering.
   // The local settings list remains the compatibility/recovery source for
   // installations that predate the unified v3 project-strip snapshot. Merge it
   // before validating paths: a v3 snapshot can contain only stale temporary or
   // deleted paths, and choosing it solely because it is non-empty would hide a
   // still-valid local project from History.
   let recentWorkspaceRefs = await resolveRecentWorkspaceRefs(
-    normalizeRecentWorkspaceRefs([...migrationRecentRefs, ...persistedRecentRefs]),
+    normalizeRecentWorkspaceRefs(
+      (strip as Partial<ProjectStripSnapshot> | undefined)?.openedAt
+        ? [...persistedRecentRefs, ...migrationRecentRefs]
+        : [...migrationRecentRefs, ...persistedRecentRefs],
+    ),
   )
   if (currentWorkspacePath && openProjectPaths.includes(currentWorkspacePath)) {
     recentWorkspaceRefs = promoteRecentWorkspace(
@@ -414,6 +477,10 @@ export async function restoreOpenProjects(
   ).filter((key) => openKeys.has(key))
   useOpenProjectsStore.setState({
     hydrated: true,
+    openedAt: recentTimestamps(
+      recentWorkspaceRefs,
+      (strip as Partial<ProjectStripSnapshot> | undefined)?.openedAt,
+    ),
     openProjectPaths,
     pinnedWorkspaceKeys,
     openRemoteWorkspaceRefs: persistedRemoteRefs,

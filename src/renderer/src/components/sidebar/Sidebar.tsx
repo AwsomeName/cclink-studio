@@ -358,7 +358,10 @@ function ProjectSidebarContent({
   }
   const projectTabs = tabs.filter(
     (tab) =>
-      (tab.type !== 'settings' || tab.settingsSection === 'workspace') && tab.type !== 'agent-role',
+      (tab.type !== 'settings' ||
+        tab.settingsSection === 'workspace' ||
+        tab.settingsSection === 'personalization') &&
+      tab.type !== 'agent-role',
   )
   return (
     <>
@@ -482,9 +485,9 @@ function ProjectsSidebarView({
           className="project-panel-open-button"
           onClick={showWorkspaceOpen}
           disabled={loading || picking || switching}
-          title="打开工作空间"
+          title="打开项目"
         >
-          打开工作空间
+          打开项目
         </button>
       </div>
       <div className="sidebar-section project-panel-list-section">
@@ -672,7 +675,7 @@ function FilesSidebarView({
           <DiaryFileShortcuts />
         </FileTree>
       ) : (
-        <div className="project-panel-empty">尚未打开工作空间</div>
+        <div className="project-panel-empty">尚未打开项目</div>
       )}
     </div>
   )
@@ -1051,11 +1054,11 @@ function ProjectListSection({
           className="project-panel-project-item add"
           onClick={showWorkspaceOpen}
           disabled={loading || picking || switching}
-          title="打开工作空间"
+          title="打开项目"
         >
           <IconPlus size={14} />
           <span className="project-panel-row-main">
-            <span className="project-panel-row-title">打开工作空间</span>
+            <span className="project-panel-row-title">打开项目</span>
             <span className="project-panel-row-meta">选择本地文件夹或 CCLink 远程目录</span>
           </span>
         </button>

@@ -42,7 +42,8 @@ it('accepts a single confirm click during a poll and ignores the stale preview r
   })
   const control = vi.fn(async (req: PersonalAppRequest) => {
     if (req.action === 'check') return poll
-    if (req.action === 'apply') return { ...preview, mode: 'live', enabled: true }
+    if (req.action === 'apply')
+      return { ...preview, mode: 'live', enabled: true, usingSource: true }
     return preview
   })
   vi.stubGlobal('cclinkStudio', { personalApp: { control } })
@@ -51,20 +52,23 @@ it('accepts a single confirm click during a poll and ignores the stale preview r
   document.body.append(el)
   const root = createRoot(el)
   try {
-    original.setPage('个性化')
-    await act(async () => root.render(<PersonalAppHome workspacePath="/fixture" />))
+    original.setPage('日记')
+    await act(async () => root.render(<PersonalAppHome workspacePath="/fixture" settings />))
     await act(async () => el.querySelector('input')!.click())
     await act(async () => {
       vi.advanceTimersByTime(1000)
     })
     expect(control).toHaveBeenCalledWith(expect.objectContaining({ action: 'check' }))
-    await act(async () => el.querySelector<HTMLButtonElement>('button.primary')!.click())
+    await act(async () =>
+      el.querySelector<HTMLButtonElement>('.space-confirm button.primary')!.click(),
+    )
     expect(control).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'apply', digest: preview.digest, records: true }),
     )
     await act(async () => finish(preview))
-    expect(el.textContent).toBe('原空间')
-    expect(useDiaryNavigation.getState().page).toBe('今天')
+    expect(el.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true')
+    expect(el.textContent).toContain('当前使用 我的 Git 代码')
+    expect(useDiaryNavigation.getState().page).toBe('日记')
   } finally {
     await act(async () => root.unmount())
     el.remove()

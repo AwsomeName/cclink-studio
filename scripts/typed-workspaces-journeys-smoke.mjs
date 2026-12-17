@@ -161,11 +161,12 @@ async function createProject(type, name) {
   await page.getByRole('button', { name: '新建项目…', exact: false }).click()
   await page
     .getByRole('region', { name: '新建项目表单' })
-    .getByLabel('项目类型', { exact: true })
-    .selectOption(type)
+    .locator('.wo-types')
+    .getByRole('button', { name: type === 'electronics' ? '电子开发' : '公司' })
+    .click()
   await page.getByLabel('新项目名称', { exact: true }).fill(name)
   await page.getByRole('button', { name: '选择父目录', exact: true }).click()
-  await page.getByRole('button', { name: '创建并打开', exact: true }).click()
+  await page.getByRole('button', { name: '仅在本机创建', exact: true }).click()
   await page.locator('.workspace-open-surface').waitFor({ state: 'hidden' })
   return join(home, name)
 }
@@ -305,7 +306,8 @@ try {
   await page.locator('.project-strip-history-wrap').getByText('模拟公司', { exact: true }).waitFor()
   await history.click()
   await page.getByRole('button', { name: '新建或打开项目', exact: true }).click()
-  await page.getByText('接回公司资料…', { exact: true }).click()
+  await page.getByRole('button', { name: '更多方式' }).click()
+  await page.getByRole('button', { name: /接回公司资料/ }).click()
   await page.getByRole('dialog').getByText('模拟公司', { exact: true }).click()
   await page.locator('.fixed-space-dialog footer button').last().click()
   await companyTab.waitFor()
@@ -481,10 +483,13 @@ try {
   await page.getByRole('button', { name: '新建工程并关联', exact: true }).click()
   await pick(home)
   const form = page.getByRole('region', { name: '新建项目表单' })
-  assert.equal(await form.getByLabel('项目类型', { exact: true }).inputValue(), 'electronics')
+  assert.equal(
+    await form.getByRole('button', { name: '电子开发' }).getAttribute('aria-pressed'),
+    'true',
+  )
   await form.getByLabel('新项目名称', { exact: true }).fill('电源研发')
   await form.getByRole('button', { name: '选择父目录', exact: true }).click()
-  await form.getByRole('button', { name: '创建并打开', exact: true }).click()
+  await form.getByRole('button', { name: '仅在本机创建', exact: true }).click()
   await page.locator('.workspace-brief').getByRole('button', { name: '生产检查' }).waitFor()
   await activate(companyTab)
   await page.waitForFunction(() =>

@@ -1,0 +1,281 @@
+{
+  "date": "2026-12-17",
+  "note": "GitHub repository search, first seven queries only. Counts include irrelevant results and repositories with common ancestry. Keywords are neither verification nor endorsement. README screening also includes xerlxzx/Wechat-MCP found via web search.",
+  "total": 104,
+  "distinct": 96,
+  "searches": [
+    {
+      "query": "微信 \"无需关闭 SIP\" macOS in:readme",
+      "count": 18,
+      "repositories": [
+        "1c7/chinese-independent-developer",
+        "3211562528/WeTypeGlass",
+        "AiLabZC/spacectl",
+        "LilaHuuu/Double-MacWechat",
+        "RmondJone/mac_nfts_pro",
+        "Vtous/RazerStage",
+        "WalterLuo/duo-rings",
+        "WuJiaChang/wxRevoke",
+        "ddmasato1/wx-antirecall",
+        "delu543/wechat-local-export",
+        "glameyzhou/wechat-text-exporter",
+        "r266-tech/wxkey",
+        "xinx1n/wetype-switch",
+        "xiongwilee/WeChatGroupExporter",
+        "yushu-ing/MacOverseas",
+        "yx3110/wechat-market-pulse",
+        "zengtianli/WeChatUnrevoke",
+        "zzanzifeng/wechat-export"
+      ]
+    },
+    {
+      "query": "微信 \"不需要关闭 SIP\" macOS in:readme",
+      "count": 33,
+      "repositories": [
+        "0x-howard/wx-cli",
+        "0xYu4n/MacSMSForwarder",
+        "1303234678-pixel/ColorPass",
+        "DJY-web/wx-cli-docker",
+        "GuobaPei/wechat-memories",
+        "Hyper-jiawei/macOS-27.3-hide-protection-override-indicator",
+        "LilaHuuu/Double-MacWechat",
+        "RedoRosetta/RightDisplay",
+        "Rotion-lab/wx-cli-again",
+        "ZJYzhujinyuan/BackQ",
+        "bitmanzzz/wx-cli",
+        "damifan3/ccrichardChatPlugin",
+        "detyse/wx-cli-again",
+        "dlyqs/WeChat-Reply-Agent",
+        "haiwz/wx-cli-again",
+        "happy-valor/wechat-exporter",
+        "harrywl/wx-cli-again",
+        "huoyiming/wx-cli-again",
+        "iamnotannpc/wx-cli-again",
+        "iknowu-dev/wx-cli",
+        "jackwener/wx-cli-again",
+        "jko257/mac-hidpi-fix",
+        "liangyeshier/wechat-exporter",
+        "linlicaozen/wechat-voice-export",
+        "look00002a-web/imessage-exporter",
+        "r266-tech/wxkey",
+        "solopole/wx-cli-again",
+        "tommy-ca/wx-cli-again",
+        "umonaca/wx-cli-again",
+        "vhay6357/default-folder-x",
+        "xin-osaka-u/intel-mac-optimizer",
+        "zen-xu/weiji",
+        "zengpu987-ctrl/dsh-wechat-daily"
+      ]
+    },
+    {
+      "query": "微信 \"免 SIP\" macOS in:readme",
+      "count": 2,
+      "repositories": [
+        "LiJiaHeer/trackpad-deadzone",
+        "Zeo0811/wechat-pharser"
+      ]
+    },
+    {
+      "query": "微信 \"270390\" 聊天记录 in:readme",
+      "count": 5,
+      "repositories": [
+        "DamonBBQ/wechatIseeyou",
+        "X1a0He/X1a0HeWeChatPlugin",
+        "cresseelia/X1a0HeWeChatPlugin",
+        "ddmasato1/wx-antirecall",
+        "fzlzjerry/wechat-antirecall"
+      ]
+    },
+    {
+      "query": "微信 \"4.2.0.54\" macOS 记录 in:readme",
+      "count": 7,
+      "repositories": [
+        "DamonBBQ/wechatIseeyou",
+        "Soul6666/WCRefine-For-Mac-Intel",
+        "X1a0He/X1a0HeWeChatPlugin",
+        "cresseelia/X1a0HeWeChatPlugin",
+        "ddmasato1/wx-antirecall",
+        "fzlzjerry/wechat-antirecall",
+        "plumblossom26/WCRefine-For-Mac"
+      ]
+    },
+    {
+      "query": "WeChat \"SIP enabled\" chat mac in:readme",
+      "count": 15,
+      "repositories": [
+        "J1ezds/some-star",
+        "Popcornnnnnnnn/wechat-mcp",
+        "Songkunda/wechat-Ma",
+        "XIAZY/wcctl",
+        "aeilot/awesome",
+        "aiastia123/awesome-stars",
+        "chloe4ai/wechat-mcp-bridge",
+        "duty9527/stars",
+        "lycfyi/wechat-pipeline",
+        "missuo/awesome-stars",
+        "nomoat/wechat-agent",
+        "pandorafuture/wx-cli",
+        "sbraveyoung/openstage",
+        "uhub/awesome-shell",
+        "wangjiezhe/awesome-stars"
+      ]
+    },
+    {
+      "query": "微信 \"不改微信\" 群聊 读取 macOS in:readme",
+      "count": 24,
+      "repositories": [
+        "001zxl/WeChat_11",
+        "001zxl/win-wechat_1120",
+        "ChuckChouCn/wechat-read",
+        "DesolateYH/wechat-tail",
+        "MelodyZJ/whale-girl-3.50",
+        "QwQyyy050105/xiaoxi-wechat-companion",
+        "RadRebelSam/awesome-jev",
+        "Stephen-creater/wechat-mac-export-markdown",
+        "THEROCKSSS/awesome-jev",
+        "abedonl/whale-girl-WeChat",
+        "cocohahaha/wechat-local-mcp",
+        "hellogumbo/awesome-jev",
+        "huahai10086-eng/wechat-workbench",
+        "itslezhi/chatseek",
+        "kiliter/qundao",
+        "lldwb/openclaw-traceid-plugin",
+        "luoluo-sen/xiaoai-archive",
+        "qzz0518/Dukou",
+        "scarlet20252025-cloud/KunFish",
+        "shibanyu333/wechat-chat-export",
+        "shibanyu333/wechat-chat-export-archive",
+        "sssssjw11/attention-guard",
+        "yuansenzhou123/whale-companion",
+        "yunduogongchang/wechat-liquid-glass-metal"
+      ]
+    }
+  ],
+  "readme_screen": [
+    {
+      "repo": "zzanzifeng/wechat-export",
+      "chars": 971
+    },
+    {
+      "repo": "xiongwilee/WeChatGroupExporter",
+      "chars": 2139
+    },
+    {
+      "repo": "delu543/wechat-local-export",
+      "chars": 6673
+    },
+    {
+      "repo": "glameyzhou/wechat-text-exporter",
+      "chars": 10219
+    },
+    {
+      "repo": "jackwener/wx-cli-again",
+      "chars": 12360
+    },
+    {
+      "repo": "happy-valor/wechat-exporter",
+      "chars": 5081
+    },
+    {
+      "repo": "liangyeshier/wechat-exporter",
+      "chars": 4295
+    },
+    {
+      "repo": "GuobaPei/wechat-memories",
+      "chars": 3682
+    },
+    {
+      "repo": "zen-xu/weiji",
+      "chars": 11161
+    },
+    {
+      "repo": "Zeo0811/wechat-pharser",
+      "chars": 1474
+    },
+    {
+      "repo": "DamonBBQ/wechatIseeyou",
+      "chars": 24840
+    },
+    {
+      "repo": "plumblossom26/WCRefine-For-Mac",
+      "chars": 5202
+    },
+    {
+      "repo": "pandorafuture/wx-cli",
+      "chars": 8639
+    },
+    {
+      "repo": "XIAZY/wcctl",
+      "chars": 10998
+    },
+    {
+      "repo": "Popcornnnnnnnn/wechat-mcp",
+      "chars": 19965
+    },
+    {
+      "repo": "nomoat/wechat-agent",
+      "chars": 19820
+    },
+    {
+      "repo": "lycfyi/wechat-pipeline",
+      "chars": 10469
+    },
+    {
+      "repo": "chloe4ai/wechat-mcp-bridge",
+      "chars": 12613
+    },
+    {
+      "repo": "ChuckChouCn/wechat-read",
+      "chars": 6216
+    },
+    {
+      "repo": "shibanyu333/wechat-chat-export",
+      "chars": 12243
+    },
+    {
+      "repo": "cocohahaha/wechat-local-mcp",
+      "chars": 14187
+    },
+    {
+      "repo": "Stephen-creater/wechat-mac-export-markdown",
+      "chars": 1402
+    },
+    {
+      "repo": "luoluo-sen/xiaoai-archive",
+      "chars": 3655
+    },
+    {
+      "repo": "DesolateYH/wechat-tail",
+      "chars": 1982
+    },
+    {
+      "repo": "shibanyu333/wechat-chat-export-archive",
+      "chars": 5640
+    },
+    {
+      "repo": "kiliter/qundao",
+      "chars": 5618
+    },
+    {
+      "repo": "itslezhi/chatseek",
+      "chars": 7796
+    },
+    {
+      "repo": "huahai10086-eng/wechat-workbench",
+      "chars": 3844
+    },
+    {
+      "repo": "xerlxzx/Wechat-MCP",
+      "chars": 8282
+    }
+  ],
+  "exact_version_matches": [
+    "DamonBBQ/wechatIseeyou",
+    "Soul6666/WCRefine-For-Mac-Intel",
+    "X1a0He/X1a0HeWeChatPlugin",
+    "cresseelia/X1a0HeWeChatPlugin",
+    "ddmasato1/wx-antirecall",
+    "fzlzjerry/wechat-antirecall",
+    "plumblossom26/WCRefine-For-Mac"
+  ]
+}

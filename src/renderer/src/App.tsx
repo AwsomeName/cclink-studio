@@ -9,6 +9,7 @@ import { isProjectNavPanel } from './stores/ui-store'
 import { ActivityBar } from './components/activity-bar/ActivityBar'
 import { Sidebar } from './components/sidebar/Sidebar'
 import { Workbench } from './components/workbench/Workbench'
+import { SpaceAgentPanel, useSpacePanel } from './features/personal-app/SpaceAgentPanel'
 import { AgentWorkspace } from './components/agent-panel/agent-workspace'
 import { StatusBar } from './components/status-bar/StatusBar'
 import { ResizeHandle, type PanelResizeEnd } from './components/common/ResizeHandle'
@@ -59,7 +60,9 @@ import { OwnerBackground } from './features/owner/owner-panel'
 import './features/owner/owner-desk-surface'
 import { BotTopbarActions, showBotList } from './features/owner/bot-topbar-actions'
 import { useOtherConversationsWaiting } from './features/agent-conversations/local-session-sidebar'
-import { ProjectHub } from './features/project-hub/ProjectHub'
+import { HubAgent } from './features/project-hub/HubAgent'
+import { HubProvider } from './features/project-hub/hub-context'
+import { ProjectHub, HubSidebar } from './features/project-hub/ProjectHub'
 import { StudioSettingsPanel } from './components/settings/StudioSettingsPanel'
 import { useAppPageStore } from './stores/app-page-store'
 import { ProjectStrip } from './components/project-strip/ProjectStrip'
@@ -79,6 +82,7 @@ import { EditorDraftFailureBanner } from './features/markdown/EditorPersistenceS
 /** 主布局。 */
 function MainLayout(): React.ReactElement {
   const appPage = useAppPageStore((s) => s.page)
+  const inHub = appPage === 'project-hub'
   const workspaceReady = useWorkspaceBootstrap()
   useComponentSetupOnboarding(workspaceReady)
   useWorkspaceStateFlush()
@@ -105,7 +109,7 @@ function MainLayout(): React.ReactElement {
   const showNavigation = isProjectNavPanel(activePanel)
   // 顶栏「项目导览」三态：在导览时收起，在子面板时返回导览，收着时展开。
   const projectNavLabel =
-    appPage === 'workbench' && sidebarVisible && showNavigation
+    sidebarVisible && (inHub || (appPage === 'workbench' && showNavigation))
       ? '收起项目导览'
       : appPage === 'workbench' && sidebarVisible
         ? '返回项目导览'
@@ -141,8 +145,8 @@ function MainLayout(): React.ReactElement {
   const workspaceOpenButtonRef = useRef<HTMLButtonElement>(null)
   const tabs = useTabStore((s) => s.tabs)
   const activeTabId = useTabStore((s) => s.activeTabId)
-  const agentInCenter = agentPanelMode === 'center'
-  const agentInRight = agentPanelMode === 'right'
+  const agentInCenter = !inHub && agentPanelMode === 'center'
+  const agentInRight = agentPanelMode === 'right' || (inHub && agentPanelMode === 'center')
   const agentPanelVisible = agentPanelMode !== 'hidden'
   const listVisible = agentPanelVisible && agentContentMode === 'list'
   const chatVisible = agentPanelVisible && agentContentMode === 'chat'
@@ -150,17 +154,20 @@ function MainLayout(): React.ReactElement {
   const agentCollapsible = !agentInCenter || tabs.length > 0
   const otherConversationsWaiting = useOtherConversationsWaiting()
   function revealChatLayout(): void {
+    if (inHub) return
     const { tabs, activeTabId, setTabLayout } = useTabStore.getState()
     if (activeTabId && tabs.find((tab) => tab.id === activeTabId)?.workbenchLayout === 'focus')
       setTabLayout(activeTabId, 'standard')
   }
   /** 顶栏开关键收起右栏后，当前 Tab 记为专注布局，切回该 Tab 时不被 TabBar 重新展开。 */
   function syncCollapsedTabLayout(): void {
+    if (inHub) return
     const { activeTabId, setTabLayout } = useTabStore.getState()
     if (activeTabId && useUIStore.getState().agentPanelMode === 'hidden')
       setTabLayout(activeTabId, 'focus')
   }
   const activeTab = tabs.find((tab) => tab.id === activeTabId)
+  const spacePanel = useSpacePanel((s) => s.panel)
   const projectSettingsActive =
     !agentInCenter && activeTab?.type === 'settings' && activeTab.settingsSection === 'workspace'
   const panelLayout = usePanelLayout(
@@ -213,7 +220,7 @@ function MainLayout(): React.ReactElement {
   useRegisterContextActions()
   useConversationSelectionMenu()
   const shortcutHelp = useShortcutRouter()
-  const inlineShortcutHelp = activeTab?.type === 'browser' && !agentInCenter
+  const inlineShortcutHelp = !inHub && activeTab?.type === 'browser' && !agentInCenter
   useBrowserFindBridge()
   useMainProcessEvents()
   useEditorAgentRequests()
@@ -233,7 +240,7 @@ function MainLayout(): React.ReactElement {
   useBrowserOpenRequests(workspaceReady)
   useAgentWebResourceLaunchRequests(workspaceReady)
   useBrowserViewLifecycle(
-    agentInCenter || floatingSurfaceOpen || panelResizing || contextMenuOpen
+    inHub || agentInCenter || floatingSurfaceOpen || panelResizing || contextMenuOpen
       ? undefined
       : activeTab,
     tabs,
@@ -309,6 +316,13 @@ function MainLayout(): React.ReactElement {
         onClickCapture={(e) => {
           if (appPage === 'workbench' || !(e.target instanceof Element)) return
           const button = e.target.closest('button')
+          if (
+            inHub &&
+            button?.closest(
+              '.app-topbar-agent-actions,[data-project-nav-button],[aria-label="项目管理"]',
+            )
+          )
+            return
           if (!button || button.closest('[aria-controls="studio-settings-page"]')) return
           useAppPageStore.getState().showWorkbench()
           // 从 Studio 设置回来时只显示对应的左栏视图，不收起（ADR 0042 §3）。必须在捕获阶段处理：
@@ -328,7 +342,11 @@ function MainLayout(): React.ReactElement {
             type="button"
             data-project-nav-button
             className={`app-topbar-icon ${projectNavLabel === '收起项目导览' ? 'active' : ''}`}
-            onClick={() => useUIStore.getState().toggleProjectNav()}
+            onClick={() =>
+              inHub
+                ? useUIStore.getState().toggleSidebar()
+                : useUIStore.getState().toggleProjectNav()
+            }
             title={projectNavLabel}
             aria-label={projectNavLabel}
             aria-pressed={projectNavLabel === '收起项目导览'}
@@ -412,7 +430,9 @@ function MainLayout(): React.ReactElement {
               }
               onClick={() => {
                 revealChatLayout()
-                useUIStore.getState().toggleAgentSessions(useTabStore.getState().tabs.length > 0)
+                useUIStore
+                  .getState()
+                  .toggleAgentSessions(inHub || useTabStore.getState().tabs.length > 0)
                 syncCollapsedTabLayout()
               }}
             >
@@ -450,7 +470,9 @@ function MainLayout(): React.ReactElement {
               aria-label={chatVisible && agentCollapsible ? '收起对话面板' : '当前对话'}
               onClick={() => {
                 revealChatLayout()
-                useUIStore.getState().toggleAgentChat(useTabStore.getState().tabs.length > 0)
+                useUIStore
+                  .getState()
+                  .toggleAgentChat(inHub || useTabStore.getState().tabs.length > 0)
                 syncCollapsedTabLayout()
               }}
             >
@@ -477,125 +499,157 @@ function MainLayout(): React.ReactElement {
       )}
       <OwnerBackground />
       <StudioSettingsPanel />
-      {appPage === 'project-hub' && <ProjectHub />}
-      <div className="main-area" style={appPage !== 'workbench' ? { display: 'none' } : undefined}>
+      <HubProvider active={inHub}>
         <div
-          id="workspace-sidebar"
-          className={`workspace-sidebar-shell ${sidebarContentVisible ? '' : 'collapsed'}`}
-          inert={!sidebarContentVisible}
-          style={{
-            display: 'flex',
-            overflow: 'hidden',
-            transition: 'width 200ms ease-out, opacity 200ms ease-out',
-            width: panelLayout.sidebarWidth,
-            minWidth: panelLayout.sidebarWidth,
-            opacity: sidebarContentVisible ? 1 : 0,
-          }}
+          className={inHub ? 'main-area hub-active' : 'main-area'}
+          style={appPage === 'settings' ? { display: 'none' } : undefined}
         >
-          <ErrorBoundary
-            fallback={(e, retry) => <PanelErrorFallback error={e} retry={retry} title="侧栏" />}
+          <div
+            id="workspace-sidebar"
+            className={`workspace-sidebar-shell ${sidebarContentVisible ? '' : 'collapsed'}`}
+            inert={!sidebarContentVisible}
+            style={{
+              display: 'flex',
+              overflow: 'hidden',
+              transition: 'width 200ms ease-out, opacity 200ms ease-out',
+              width: panelLayout.sidebarWidth,
+              minWidth: panelLayout.sidebarWidth,
+              opacity: sidebarContentVisible ? 1 : 0,
+            }}
           >
-            {sidebarContentVisible && <ActivityBar />}
-            {!showNavigation && (
-              <section className="activity-panel" data-panel={activePanel} aria-label="当前子面板">
-                <button
-                  type="button"
-                  className="activity-panel-close"
-                  aria-label="关闭面板"
-                  title="关闭面板"
-                  onClick={() => useUIStore.getState().showProjectNav()}
-                >
-                  <IconClose size={14} />
-                </button>
-                <Sidebar />
-              </section>
-            )}
-            <ProjectSessionsDock
-              key={workspaceRefKey(activeWorkspaceRef)}
-              workspace={activeWorkspaceRef}
-              hasPanel={!showNavigation}
-              defaultExpanded={diaryWorkspaceType !== 'diary' || !showNavigation}
-              revealChatLayout={revealChatLayout}
-            />
-            {activeWorkspaceRef.kind === 'local' && (
-              <footer className="project-sidebar-footer">
-                <button
-                  type="button"
-                  className={`activity-bar-icon ${projectSettingsActive ? 'active' : ''}`}
-                  aria-current={projectSettingsActive ? 'page' : undefined}
-                  disabled={workspaceLoading || workspacePicking || workspaceSwitching}
-                  onClick={openWorkspaceSettings}
-                >
-                  <IconSettings size={18} />
-                  项目设置
-                </button>
-              </footer>
-            )}
-          </ErrorBoundary>
-        </div>
-
-        {sidebarContentVisible && (
-          <ResizeHandle
-            area="sidebar"
-            side="left"
-            onResize={previewPanelResize}
-            onResizeStart={() => beginPanelResize('sidebar')}
-            onResizeEnd={finishPanelResize}
-          />
-        )}
-
-        {agentInCenter ? (
-          <div className="agent-panel-center-shell">
             <ErrorBoundary
-              fallback={(e, retry) => (
-                <PanelErrorFallback error={e} retry={retry} title="Agent 面板" />
-              )}
+              fallback={(e, retry) => <PanelErrorFallback error={e} retry={retry} title="侧栏" />}
             >
-              <AgentWorkspace variant="center" />
+              {inHub ? (
+                <HubSidebar />
+              ) : (
+                <>
+                  {sidebarContentVisible && <ActivityBar />}
+                  {!showNavigation && (
+                    <section
+                      className="activity-panel"
+                      data-panel={activePanel}
+                      aria-label="当前子面板"
+                    >
+                      <button
+                        type="button"
+                        className="activity-panel-close"
+                        aria-label="关闭面板"
+                        title="关闭面板"
+                        onClick={() => useUIStore.getState().showProjectNav()}
+                      >
+                        <IconClose size={14} />
+                      </button>
+                      <Sidebar />
+                    </section>
+                  )}
+                  <ProjectSessionsDock
+                    key={workspaceRefKey(activeWorkspaceRef)}
+                    workspace={activeWorkspaceRef}
+                    hasPanel={!showNavigation}
+                    defaultExpanded={diaryWorkspaceType !== 'diary' || !showNavigation}
+                    revealChatLayout={revealChatLayout}
+                  />
+                  {activeWorkspaceRef.kind === 'local' && (
+                    <footer className="project-sidebar-footer">
+                      <button
+                        type="button"
+                        className={`activity-bar-icon ${projectSettingsActive ? 'active' : ''}`}
+                        aria-current={projectSettingsActive ? 'page' : undefined}
+                        disabled={workspaceLoading || workspacePicking || workspaceSwitching}
+                        onClick={openWorkspaceSettings}
+                      >
+                        <IconSettings size={18} />
+                        项目设置
+                      </button>
+                    </footer>
+                  )}
+                </>
+              )}
             </ErrorBoundary>
           </div>
-        ) : (
-          <ErrorBoundary
-            fallback={(e, retry) => <PanelErrorFallback error={e} retry={retry} title="主区域" />}
-          >
-            <Workbench shortcutHelp={inlineShortcutHelp ? shortcutHelp : null} />
-          </ErrorBoundary>
-        )}
 
-        {agentInRight && (
-          <ResizeHandle
-            area="agent"
-            side="right"
-            onResize={previewPanelResize}
-            onResizeStart={() => beginPanelResize('agent')}
-            onResizeEnd={finishPanelResize}
-          />
-        )}
+          {sidebarContentVisible && (
+            <ResizeHandle
+              area="sidebar"
+              side="left"
+              onResize={previewPanelResize}
+              onResizeStart={() => beginPanelResize('sidebar')}
+              onResizeEnd={finishPanelResize}
+            />
+          )}
 
-        <div
-          className={`agent-side-shell ${agentInRight ? '' : 'collapsed'}`}
-          inert={!agentInRight}
-          style={{
-            display: 'flex',
-            overflow: 'hidden',
-            transition: 'opacity 200ms ease-out',
-            width: panelLayout.agentPanelWidth,
-            minWidth: panelLayout.agentPanelWidth,
-            opacity: agentInRight ? 1 : 0,
-          }}
-        >
-          {agentInRight && (
+          {inHub && (
             <ErrorBoundary
               fallback={(e, retry) => (
-                <PanelErrorFallback error={e} retry={retry} title="Agent 面板" />
+                <PanelErrorFallback error={e} retry={retry} title="项目管理" />
               )}
             >
-              <AgentWorkspace />
+              <ProjectHub />
             </ErrorBoundary>
           )}
-        </div>
-      </div>
+          {agentInCenter ? (
+            <div className="agent-panel-center-shell">
+              <ErrorBoundary
+                fallback={(e, retry) => (
+                  <PanelErrorFallback error={e} retry={retry} title="Agent 面板" />
+                )}
+              >
+                <AgentWorkspace variant="center" />
+              </ErrorBoundary>
+            </div>
+          ) : (
+            <ErrorBoundary
+              fallback={(e, retry) => <PanelErrorFallback error={e} retry={retry} title="主区域" />}
+            >
+              <Workbench shortcutHelp={inlineShortcutHelp ? shortcutHelp : null} />
+            </ErrorBoundary>
+          )}
 
+          {agentInRight && (
+            <ResizeHandle
+              area="agent"
+              side="right"
+              onResize={previewPanelResize}
+              onResizeStart={() => beginPanelResize('agent')}
+              onResizeEnd={finishPanelResize}
+            />
+          )}
+
+          <div
+            className={`agent-side-shell ${agentInRight ? '' : 'collapsed'}`}
+            inert={!agentInRight}
+            style={{
+              display: 'flex',
+              overflow: 'hidden',
+              transition: 'opacity 200ms ease-out',
+              width: panelLayout.agentPanelWidth,
+              minWidth: panelLayout.agentPanelWidth,
+              opacity: agentInRight ? 1 : 0,
+            }}
+          >
+            {agentInRight && (
+              <ErrorBoundary
+                fallback={(e, retry) => (
+                  <PanelErrorFallback error={e} retry={retry} title="Agent 面板" />
+                )}
+              >
+                <HubAgent active={inHub}>
+                  {!inHub &&
+                  spacePanel &&
+                  activeTab?.settingsSection === 'personalization' &&
+                  activeWorkspaceRef.kind === 'local' &&
+                  activeWorkspaceRef.path === spacePanel.workspacePath ? (
+                    <SpaceAgentPanel panel={spacePanel} />
+                  ) : (
+                    <AgentWorkspace />
+                  )}
+                </HubAgent>
+              </ErrorBoundary>
+            )}
+          </div>
+        </div>
+      </HubProvider>
       <StatusBar />
       <CommandPalette />
       <ShortcutHelp context={inlineShortcutHelp ? null : shortcutHelp} />

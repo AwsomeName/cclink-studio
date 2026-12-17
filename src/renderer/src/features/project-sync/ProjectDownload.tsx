@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { GitHubPrivateRepositorySummary } from '@shared/ipc/git-backup'
+import { IconLock, IconChevronRight } from '../../components/common/Icons'
 import { useTabStore } from '../../stores/tab-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { openWorkspaceRef } from '../workspace-open/workspace-open-controller'
@@ -11,11 +12,20 @@ import './project-sync.css'
  * 另一台电脑：从 GitHub 下载项目（效果稿 clone）。Lists the saved account's private
  * repositories, downloads one into a new folder and keeps syncing it with the same address.
  */
-export function ProjectDownload({ onOpened }: { onOpened(): void }): React.ReactElement {
+export function ProjectDownload({
+  onOpened,
+  onBusy,
+  chosen,
+  setChosen,
+}: {
+  chosen: GitHubPrivateRepositorySummary | null
+  setChosen: (repo: GitHubPrivateRepositorySummary) => void
+  onOpened(): void
+  onBusy?: (busy: boolean) => void
+}): React.ReactElement {
   const [repos, setRepos] = useState<GitHubPrivateRepositorySummary[] | null>(null)
   const [username, setUsername] = useState('')
   const [listError, setListError] = useState('')
-  const [chosen, setChosen] = useState<GitHubPrivateRepositorySummary | null>(null)
   const [parent, setParent] = useState('')
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
@@ -40,6 +50,7 @@ export function ProjectDownload({ onOpened }: { onOpened(): void }): React.React
   const download = async () => {
     if (!chosen) return
     setBusy(true)
+    onBusy?.(true)
     setError('')
     try {
       const result = await window.cclinkStudio.git.transfer({
@@ -59,24 +70,30 @@ export function ProjectDownload({ onOpened }: { onOpened(): void }): React.React
       setError(e instanceof Error ? e.message : String(e))
     } finally {
       setBusy(false)
+      onBusy?.(false)
     }
   }
   return (
     <section className="workspace-settings-form project-download" aria-label="从 GitHub 下载项目">
-      <h2>从 GitHub 下载项目</h2>
-      {listError ? (
+      {chosen ? (
+        <div className="wo-preview">
+          <strong>{chosen.fullName}</strong>
+          <small>下载后自动同步到此私有仓库</small>
+        </div>
+      ) : listError ? (
         <p role="alert">
           {listError}{' '}
           <button
             className="project-sync-link"
-            onClick={() =>
+            onClick={() => {
+              onOpened()
               useTabStore.getState().openTab({
                 type: 'settings',
                 title: '设置',
                 icon: '⚙️',
-                settingsSection: 'connections',
+                settingsSection: 'connections:github',
               })
-            }
+            }}
           >
             去设置
           </button>
@@ -88,19 +105,20 @@ export function ProjectDownload({ onOpened }: { onOpened(): void }): React.React
       ) : (
         <>
           <p className="muted">使用已保存的 GitHub 账号 {username}，只列出私有仓库。</p>
-          <div className="project-download-list" role="radiogroup" aria-label="私有仓库">
+          <div className="project-download-list wo-menu" role="group" aria-label="私有仓库">
             {repos.map((repo) => (
-              <label key={repo.fullName} className={chosen?.fullName === repo.fullName ? 'on' : ''}>
-                <input
-                  type="radio"
-                  checked={chosen?.fullName === repo.fullName}
-                  onChange={() => {
-                    setChosen(repo)
-                    setName(repo.name)
-                  }}
-                />
+              <button
+                type="button"
+                key={repo.fullName}
+                onClick={() => {
+                  setError('')
+                  setChosen(repo)
+                  setName(repo.name)
+                }}
+              >
+                <IconLock size={16} />
                 <span>
-                  <b>{repo.name}</b>
+                  <b>{repo.fullName}</b>
                   <small>
                     私有
                     {repo.updatedAt
@@ -109,7 +127,8 @@ export function ProjectDownload({ onOpened }: { onOpened(): void }): React.React
                     {repo.description ? ' · ' + repo.description : ''}
                   </small>
                 </span>
-              </label>
+                <IconChevronRight size={14} />
+              </button>
             ))}
           </div>
         </>
@@ -148,13 +167,15 @@ export function ProjectDownload({ onOpened }: { onOpened(): void }): React.React
         </>
       )}
       {error && <p role="alert">{error}</p>}
-      <button
-        className="primary"
-        disabled={busy || !chosen || !parent || !name.trim()}
-        onClick={() => void download()}
-      >
-        {busy ? '正在下载…' : '下载并打开'}
-      </button>
+      {chosen && (
+        <button
+          className="primary"
+          disabled={busy || !chosen || !parent || !name.trim()}
+          onClick={() => void download()}
+        >
+          {busy ? '正在下载…' : '下载并打开'}
+        </button>
+      )}
     </section>
   )
 }

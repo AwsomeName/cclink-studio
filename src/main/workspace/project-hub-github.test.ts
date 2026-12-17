@@ -9,6 +9,7 @@ const head = '1'.repeat(40)
 const fileId = '2'.repeat(40)
 function ref(oid: string) {
   return {
+    latestRelease: { tagName: 'v1.2.3', publishedAt: '2026-12-02T12:00:00Z' },
     defaultBranchRef: {
       name: 'main',
       target: {
@@ -62,6 +63,7 @@ it('pins the tree, omits links, refreshes unchanged Hub histories independently 
   expect(a.files).toEqual(['projects/registry.json'])
   expect(a.histories['another/app'].error).toContain('跨组织')
   expect(a.histories['demo/mobile'].commits[0].sha).toBe('a'.repeat(40))
+  expect(a.histories['demo/mobile'].release?.tag).toBe('v1.2.3')
   deny = true
   const b = await readGithubBoard(api, repo, catalog, a)
   expect(calls.length).toBe(6)
@@ -70,6 +72,9 @@ it('pins the tree, omits links, refreshes unchanged Hub histories independently 
     error: expect.any(String),
   })
   expect(b.histories['demo/diary'].commits[0].sha).toBe('b'.repeat(40))
+  const migrated = await readGithubBoard(api, repo, catalog, { ...a, readerVersion: undefined })
+  expect(calls.filter((path) => path.includes('/git/trees/'))).toHaveLength(2)
+  expect(migrated.readerVersion).toBe(2)
 })
 it('rejects truncated Hub snapshots and malformed IPC repository identifiers', async () => {
   await expect(

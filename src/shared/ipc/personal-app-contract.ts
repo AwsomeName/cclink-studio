@@ -13,6 +13,10 @@ export const requestSchema = z.union([
     .extend({
       action: z.enum([
         'open',
+        'settings',
+        'cancel',
+        'compare',
+        'stopEdit',
         'status',
         'initGit',
         'start',
@@ -23,6 +27,9 @@ export const requestSchema = z.union([
         'check',
       ]),
     })
+    .strict(),
+  base
+    .extend({ action: z.literal('customize'), request: z.string().trim().min(1).max(8000) })
     .strict(),
   base
     .extend({

@@ -1,11 +1,4 @@
-import { parseGitHubHttpsRepository } from '@shared/git'
-import { DiarySyncChoice, diarySyncChoiceReady } from './DiarySyncChoice'
-import { defaultRepositoryName } from '../project-sync/ProjectSyncSettings'
-import {
-  deferProjectSync,
-  setupProjectSync,
-  type ProjectSyncSetupChoice,
-} from '../project-sync/project-sync-view-state'
+export { WorkspaceCreationForm } from './WorkspaceCreationForm'
 import { useProjectSyncPath } from '../project-sync/ProjectSyncCard'
 import { ProjectSyncSettings } from '../project-sync/ProjectSyncSettings'
 import { defaultDiaryDirectory, defaultDiaryTimezone } from '@shared/personal-diary-source'
@@ -297,127 +290,13 @@ export function WorkspaceSettingsForm(): React.ReactElement {
   )
 }
 
-export function WorkspaceCreationForm({
+export function WorkspaceGitAcquire({
   onOpened,
-  initialType = 'general',
-  onCreated,
+  onBusy,
 }: {
   onOpened: () => void
-  initialType?: WorkspaceType
-  onCreated?: (path: string) => Promise<void>
+  onBusy?: (busy: boolean) => void
 }): React.ReactElement {
-  const [type, setType] = useState<WorkspaceType>(initialType)
-  const [name, setName] = useState('')
-  const [parent, setParent] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  // 同步到哪里（效果稿 ①）：已保存 GitHub 账号时 DiarySyncChoice 默认选“新建私有仓库”。
-  const [sync, setSync] = useState<ProjectSyncSetupChoice>({ mode: 'none', name: '', url: '' })
-  const [repoTouched, setRepoTouched] = useState(false)
-  const [syncSettled, setSyncSettled] = useState(false)
-  const syncChoice = type === 'diary' ? { ...sync, mode: 'none' as const } : sync
-  const repoName = repoTouched ? sync.name : defaultRepositoryName(name.trim() || 'studio-project')
-  const syncReady =
-    syncChoice.mode === 'none' ||
-    (diarySyncChoiceReady({ ...syncChoice, name: repoName }) &&
-      (syncChoice.mode !== 'url' || Boolean(parseGitHubHttpsRepository(syncChoice.url))))
-  const create = async (): Promise<void> => {
-    setBusy(true)
-    setError('')
-    try {
-      const result = await window.cclinkStudio.workspaceState.createWorkspace({
-        parentPath: parent,
-        directoryName: name,
-        settings: { version: 1, name, type },
-      })
-      await onCreated?.(result.workspacePath)
-      const ref = await openWorkspaceRef({ kind: 'local', path: result.workspacePath })
-      await useWorkspaceStore.getState().refreshSettings()
-      if (ref.kind === 'local' && type !== 'diary') {
-        // 暂不同步 is recorded before the home shows; a sync choice runs in the background and,
-        // if GitHub is unreachable, the home choice shows why with 重试 / 改为暂不同步 (效果稿 ⑤).
-        if (syncChoice.mode === 'none') await deferProjectSync(ref.path).catch(() => {})
-        else void setupProjectSync(ref.path, { ...syncChoice, name: repoName })
-      }
-      useDiaryNavigation.getState().setPage('今天')
-      showWorkspaceHome(ref)
-      onOpened()
-    } catch (e) {
-      setError(String(e))
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <section className="workspace-settings-form" aria-label="新建项目表单">
-      <h2>新建项目</h2>
-      <TypeSelector value={type} onChange={setType} />
-      <label>
-        名称
-        <input aria-label="新项目名称" value={name} onChange={(e) => setName(e.target.value)} />
-      </label>
-      <label>
-        父目录
-        <input aria-label="项目父目录" readOnly value={parent} />
-      </label>
-      <button
-        disabled={busy}
-        onClick={() => {
-          void window.cclinkStudio.dialog
-            .showOpenDialog({ selectDirectory: true, title: '选择新项目的父目录' })
-            .then((r) => {
-              if (!r.canceled) setParent(r.filePaths[0] ?? '')
-            })
-            .catch((e) => setError(String(e)))
-        }}
-      >
-        选择父目录
-      </button>
-      <p>将创建：{parent && name ? `${parent}/${name}` : '请选择位置并填写名称'}</p>
-      <p>只创建新目录和项目配置。资料、模板与任务在首页按需接回或创建。</p>
-      {type !== 'diary' && (
-        <section className="project-sync-create" aria-label="同步到哪里">
-          <h3>
-            同步到哪里 <span className="muted">（必选）</span>
-          </h3>
-          <DiarySyncChoice
-            value={{ ...sync, name: repoName }}
-            onChange={(value) => {
-              if (value.name !== repoName) setRepoTouched(true)
-              setSync(value)
-            }}
-            disabled={busy}
-            noneLabel="暂不同步"
-            noneHint="只在这台电脑；手机和 iPad 上看不到，之后可在项目设置里开启"
-            onDefaultSettled={() => setSyncSettled(true)}
-          />
-          {sync.mode === 'url' && sync.url.trim() && !parseGitHubHttpsRepository(sync.url) && (
-            <p role="alert">
-              只接受 GitHub 私有仓库地址，例如 https://github.com/你的账号/仓库.git
-            </p>
-          )}
-          {sync.mode !== 'none' && (
-            <span className="muted">
-              选了同步，手机和 iPad
-              也能打开这个项目。仓库只能是私有的；新项目几乎没有文件，创建后直接完成第一次同步。
-            </span>
-          )}
-        </section>
-      )}
-      {error && <p role="alert">{error}</p>}
-      <button
-        disabled={
-          busy || !parent || !name.trim() || !syncReady || (type !== 'diary' && !syncSettled)
-        }
-        onClick={() => void create()}
-      >
-        {busy ? '正在创建…' : syncChoice.mode === 'none' ? '创建并打开' : '创建并同步'}
-      </button>
-    </section>
-  )
-}
-
-export function WorkspaceGitAcquire({ onOpened }: { onOpened: () => void }): React.ReactElement {
   const [url, setUrl] = useState('')
   const [parent, setParent] = useState('')
   const [username, setUsername] = useState('')
@@ -427,6 +306,7 @@ export function WorkspaceGitAcquire({ onOpened }: { onOpened: () => void }): Rea
   const [error, setError] = useState('')
   const acquire = async (): Promise<void> => {
     setBusy(true)
+    onBusy?.(true)
     setError('')
     try {
       const result = await window.cclinkStudio.git.transfer({
@@ -447,12 +327,12 @@ export function WorkspaceGitAcquire({ onOpened }: { onOpened: () => void }): Rea
       setError(String(e))
     } finally {
       setBusy(false)
+      onBusy?.(false)
       setToken('')
     }
   }
   return (
     <section className="workspace-settings-form" aria-label="从 Git 获取项目">
-      <h2>从 Git 获取</h2>
       <label>
         仓库地址
         <input aria-label="获取项目仓库地址" value={url} onChange={(e) => setUrl(e.target.value)} />
@@ -499,7 +379,7 @@ export function WorkspaceGitAcquire({ onOpened }: { onOpened: () => void }): Rea
       </details>
       {error && <p role="alert">{error}</p>}
       <button disabled={busy || !url.trim() || !parent} onClick={() => void acquire()}>
-        {busy ? '正在获取…' : '获取并打开'}
+        {busy ? '正在下载…' : '下载并打开'}
       </button>
     </section>
   )

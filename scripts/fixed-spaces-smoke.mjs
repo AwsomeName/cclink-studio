@@ -476,6 +476,7 @@ try {
     assert(await (await sidebarEntry(page, name)).isVisible())
   await page.keyboard.press('Escape')
   await page.getByRole('button', { name: '新建或打开项目', exact: true }).click()
+  await page.locator('.wo-panel').getByRole('button', { name: '远程项目' }).click()
   assert(await page.getByRole('button', { name: /CCLink 远程/ }).isVisible())
   await page.getByRole('button', { name: '关闭打开工作空间' }).click()
   pass('公司页内导航、窗口/主题组合、收放及工具可达')

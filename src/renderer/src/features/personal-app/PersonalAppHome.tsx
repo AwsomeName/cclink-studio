@@ -1,3 +1,5 @@
+import { useEditorStore } from '../../stores/editor-store'
+import { showCustomizer, hideCustomizer, useSpacePanel } from './SpaceAgentPanel'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PersonalAppRequest, PersonalAppStatus } from '@shared/ipc/personal-app'
 import { useWorkspaceStore } from '../../stores/workspace-store'
@@ -26,7 +28,10 @@ import { showWorkspaceHome } from '../workspace-open/workspace-home-navigation'
 import { askAi } from '../workspace-open/diary-ai'
 import './personal-app.css'
 
-type Action = Exclude<PersonalAppRequest['action'], 'bounds' | 'close' | 'route'>
+type Action = Exclude<
+  PersonalAppRequest['action'],
+  'bounds' | 'close' | 'route' | 'customize' | 'stopEdit'
+>
 type Request = Pick<PersonalAppRequest, 'workspacePath' | 'instance'>
 const dark = () => !document.querySelector('[data-theme="light"]')
 const control = (request: PersonalAppRequest) => window.cclinkStudio.personalApp.control(request)
@@ -73,14 +78,27 @@ function GuestSlot({ binding, compact = false }: { binding: Request; compact?: b
   return <div ref={slot} className={compact ? 'personal-action-slot' : 'personal-guest-slot'} />
 }
 
-export function PersonalAppHome({ workspacePath }: { workspacePath: string }) {
+export function PersonalAppHome({
+  workspacePath,
+  settings = false,
+  active: visible = true,
+}: {
+  workspacePath: string
+  settings?: boolean
+  active?: boolean
+}) {
   const page = useDiaryNavigation((s) => s.page)
   const active = useDiaryNavigation((s) =>
     s.personal?.path === workspacePath ? s.personal.layout : defaultSpace,
   )
   const [binding] = useState(() => ({ workspacePath, instance: crypto.randomUUID() }))
+  const panelOpen = useSpacePanel((s) => s.panel?.instance === binding.instance)
+  useEffect(() => {
+    if (settings) return () => hideCustomizer(binding.instance)
+  }, [settings, binding, visible])
   const [state, setState] = useState<PersonalAppStatus>()
   const [permission, allow] = useState('')
+  const [previewRevision, setPreviewRevision] = useState(0)
   const [sample, setSample] = useState('')
   const [sync, setSync] = useState(false)
   const [notice, setNotice] = useState('')
@@ -95,6 +113,16 @@ export function PersonalAppHome({ workspacePath }: { workspacePath: string }) {
       // Main serializes requests and verifies the preview digest at apply time.
       // A background poll must neither swallow a click nor replace its result.
       if (inflight.current && (action === 'check' || inflight.current !== 'check')) return
+      if (
+        settings &&
+        (action === 'default' || action === 'apply') &&
+        Object.entries(useEditorStore.getState().files).some(
+          ([path, file]) => path.startsWith(workspacePath + '/') && file.dirty,
+        )
+      ) {
+        setNotice('请先保存我的空间中未保存的修改，再切换代码。')
+        return
+      }
       const pending = ++epoch.current
       const previous = latest.current
       inflight.current = action
@@ -119,7 +147,7 @@ export function PersonalAppHome({ workspacePath }: { workspacePath: string }) {
         const nav = useDiaryNavigation.getState()
         if (action !== 'check' || result.digest !== previous?.digest) {
           allow('')
-          setSample('')
+          if (action !== 'compare' && action !== 'preview') setSample('')
           setSync(false)
           setNotice('')
         }
@@ -130,6 +158,17 @@ export function PersonalAppHome({ workspacePath }: { workspacePath: string }) {
           result.pages?.includes(result.intent.page)
         )
           setSample(result.intent.page)
+        if (settings) {
+          // Refresh and compare may recreate the guest with a byte-identical source tree.
+          if (action !== 'check' && result.mode === 'preview') setPreviewRevision((n) => n + 1)
+          if ((action === 'default' && !result.enabled) || (action === 'apply' && !result.error)) {
+            useSpacePanel.setState((s) => ({ revision: s.revision + 1 }))
+            setNotice(action === 'default' ? '已切回默认。自定义源码和资料已保留。' : '')
+          }
+          if (action === 'start' || action === 'addViews')
+            void useFsStore.getState().refreshWorkspace()
+          return
+        }
         if (action === 'check' && result.mode === 'live' && result.intent) {
           if (
             result.layout &&
@@ -227,16 +266,6 @@ export function PersonalAppHome({ workspacePath }: { workspacePath: string }) {
           useDiaryNavigation.setState({ personal: undefined })
           if (nav.page === '应用' || nav.page.startsWith('custom:')) nav.setPage('今天')
         }
-        if (
-          result.mode === 'preview' &&
-          (action === 'start' || action === 'preview') &&
-          nav.page !== '应用'
-        )
-          nav.setPage('个性化')
-        if (action === 'start' || action === 'addViews')
-          void useFsStore.getState().refreshWorkspace()
-        if (action === 'default' && result.mode === 'default' && !result.error)
-          useDiaryNavigation.getState().setPage('今天')
       } catch {
         if (epoch.current === pending)
           setState({
@@ -254,11 +283,11 @@ export function PersonalAppHome({ workspacePath }: { workspacePath: string }) {
         }
       }
     },
-    [binding, workspacePath],
+    [binding, workspacePath, settings],
   )
 
   useEffect(() => {
-    void run('open')
+    void run(settings ? 'settings' : 'open')
     return () => {
       epoch.current++
       inflight.current = undefined
@@ -266,10 +295,7 @@ export function PersonalAppHome({ workspacePath }: { workspacePath: string }) {
       setState(undefined)
       void control({ ...binding, action: 'close' }).catch(() => {})
     }
-  }, [binding, run])
-  useEffect(() => {
-    if (page === '个性化' && state?.mode === 'default' && !state.enabled) void run('status')
-  }, [page, state?.mode, state?.enabled, run])
+  }, [binding, run, settings])
   const loaded = state?.mode === 'preview' || state?.mode === 'live'
   const business = !!state?.folders
   const preview = state?.mode === 'preview'
@@ -291,6 +317,7 @@ export function PersonalAppHome({ workspacePath }: { workspacePath: string }) {
       ? page
       : ''
   useEffect(() => {
+    if (settings) return
     setNotice('')
     setSync(false)
     if (!customPage) {
@@ -300,9 +327,9 @@ export function PersonalAppHome({ workspacePath }: { workspacePath: string }) {
     }
     if (page === '科技日报' && business && customPage)
       void useTechDailyCalendar.getState().load(workspacePath)
-  }, [page, business, workspacePath, customPage])
+  }, [page, business, workspacePath, customPage, settings])
   useEffect(() => {
-    if (!routed) return
+    if (!routed || (settings && !preview)) return
     const date = preview
       ? undefined
       : route === '日记'
@@ -311,13 +338,13 @@ export function PersonalAppHome({ workspacePath }: { workspacePath: string }) {
           ? report || undefined
           : undefined
     void control({ ...binding, action: 'route', page: route, date }).catch(() => {})
-  }, [binding, routed, preview, route, selected, report, state?.digest])
+  }, [binding, routed, preview, route, selected, report, state?.digest, settings, previewRevision])
 
   useEffect(() => {
-    if (!loaded) return
+    if (!loaded && (!settings || !visible || !state?.git)) return
     const timer = window.setInterval(() => void run('check'), business && routed ? 350 : 900)
     return () => window.clearInterval(timer)
-  }, [run, loaded, business, routed])
+  }, [run, loaded, business, routed, settings, visible, state?.git])
   if (!state) return <div className="personal-app-panel">正在打开我的空间…</div>
   const labels = (ids: string[]) =>
     state.layout?.pages
@@ -335,13 +362,30 @@ export function PersonalAppHome({ workspacePath }: { workspacePath: string }) {
         ]
           .filter(Boolean)
           .join('。')
-  const needsReview = state.mode === 'default' && state.enabled
-  if (
-    page !== '个性化' &&
-    (page !== '应用' || (state.layout && state.mode === 'live')) &&
-    !needsReview &&
-    !preview
-  ) {
+  if (!settings) {
+    if (state.mode === 'live' && !state.layout && page === '应用')
+      return (
+        <div className="personal-app-panel">
+          {state.error ? (
+            <div role="alert">
+              {state.error}
+              <button
+                onClick={() =>
+                  showWorkspaceHome(
+                    { kind: 'local', path: workspacePath },
+                    'user',
+                    'personalization',
+                  )
+                }
+              >
+                打开个性化
+              </button>
+            </div>
+          ) : (
+            <GuestSlot binding={binding} />
+          )}
+        </div>
+      )
     const note = active.pages.find((p) => p.id === page)?.note
     if (state.mode === 'live' && state.layout && customPage)
       return (
@@ -361,7 +405,15 @@ export function PersonalAppHome({ workspacePath }: { workspacePath: string }) {
           ) : state.error || !route ? (
             <div role="alert">
               {state.error ?? '该页面未在应用中启用'}
-              <button onClick={() => useDiaryNavigation.getState().setPage('个性化')}>
+              <button
+                onClick={() =>
+                  showWorkspaceHome(
+                    { kind: 'local', path: workspacePath },
+                    'user',
+                    'personalization',
+                  )
+                }
+              >
                 打开个性化
               </button>
               <button onClick={() => void run('default')}>切回默认</button>
@@ -397,200 +449,217 @@ export function PersonalAppHome({ workspacePath }: { workspacePath: string }) {
       icon: '</>',
       workspaceRef: { kind: 'local', path: workspacePath },
     })
-  const ai = () =>
-    askAi(
-      '请先读「应用/README.md」，只修改「应用/」内目标页对应的 TSX、TS 或 CSS。只改布局、间距、宽度、顺序或排版时，只编辑“应用/页面id-布局.css”（如 应用/日记-布局.css），使用原组件的类名，如 .tiptap { max-width: 640px; margin-inline: auto; }。仅用类选择器、常规尺寸、间距、flex 或 grid 布局属性，不能用 !important、函数、定位或全局选择器。不要为改布局改 TSX、整页或共享样式。直接修改 React 业务组件时，在目标 TSX 原位置改文字、调整元素顺序或添加独立小组件。新增交互优先在同一文件定义一个无参数大写命名的 function 组件，状态放在该组件内，直接插入 <组件名 />，不引用原页面的局部变量，不改原有逻辑、不另写 actions。仅要求在工具栏新增小控件时优先在 App.tsx 的 export const actions 对象中按页面 id 注册 React 组件（主页工具栏，其余页顶部，高 32px），保留原页。改现有业务时优先改专用文件。App.tsx 的 actions 和 pages 直接用对象的键指定范围，不要加范围注释。其他共享文件的局部改动须在首行用 /* @space-pages 财务 */ 这样的注释列出实际影响的页面 id（空格分隔，保留已有页面），并在组件或样式里限定作用范围。不要改动无关页面、已有资料和 Git。我的需求是：',
-    )
+  const live = !!state.usingSource
   return (
-    <section className="personal-app-panel" aria-label="空间个性化">
-      <header>
-        <strong>
-          {preview
-            ? guest
-              ? '预览 · 临时数据'
-              : '预览空间布局'
-            : state.mode === 'live'
-              ? '我的应用'
-              : '空间个性化'}
-        </strong>
-        {state.exists && (
-          <>
-            <button
-              onClick={source}
-              disabled={state.dirty && !state.error}
-              title={state.dirty ? '请先保存填写的内容' : undefined}
-            >
-              打开源码
-            </button>
-            <button onClick={ai}>让 AI 修改</button>
-          </>
-        )}
-        {loaded && state.needsViews && (
-          <button disabled={busy} onClick={() => void run('addViews')}>
-            补齐业务页源码
-          </button>
-        )}
-        {loaded && (
-          <button disabled={busy} onClick={() => void run('preview')}>
-            {preview ? '刷新预览' : '预览修改'}
-          </button>
-        )}
-        {preview && (
+    <section className="personal-app-panel space-settings" aria-label="个性化设置">
+      <h1>个性化设置</h1>
+      <div className={'space-row space-toggle' + (live ? ' live' : '')}>
+        <div>
+          <strong>使用我的 Git 代码</strong>
+          <p>
+            当前使用 <b>{live ? '我的 Git 代码' : 'Studio 默认代码'}</b>
+            {live ? '。' : '，预览并确认后才会切换。'}
+          </p>
+        </div>
+        <div className="space-buttons">
+          {live ? '已开启' : '已关闭'}
           <button
-            className="primary"
-            disabled={
-              busy ||
-              state.needsViews ||
-              !!state.error ||
-              state.changed ||
-              (business && permission !== state.digest)
-            }
-            onClick={() => void run('apply', permission === state.digest)}
-          >
-            确认应用
-          </button>
-        )}
-        {(loaded || state.enabled) && (
-          <button disabled={busy} onClick={() => void run('default')}>
-            切回默认
-          </button>
-        )}
-      </header>
+            role="switch"
+            aria-label="使用我的 Git 代码"
+            aria-checked={live}
+            disabled={busy || (!live && !state.git)}
+            onClick={() => void run(live ? 'default' : state.exists ? 'preview' : 'start')}
+          />
+        </div>
+      </div>
       {state.error && <div role="alert">{state.error}</div>}
-      {preview && routed && (
-        <>
-          {business && (
-            <label className="space-permission">
-              <input
-                type="checkbox"
-                checked={permission === state.digest}
-                onChange={(event) => allow(event.target.checked ? (state.digest ?? '') : '')}
-              />
-              {state.build === 'bundled' ? (
-                '项目源码与随包版本一致。确认沿用当前空间的资料、编辑器和自动任务设置。预览只用示例资料。'
-              ) : !isolated.length && actionPages.length ? (
-                <>
-                  {description}
-                  。保留原编辑器和保存流程。新增控件只能读写应用数据，不能读写日记、计划或手记。预览只用示例资料。
-                </>
-              ) : !isolated.length && (styled.length || patched.length) ? (
-                <>
-                  {description}
-                  。保留原编辑器和保存流程。局部改动不授予资料访问权限。预览只用示例资料。
-                </>
-              ) : !isolated.length ? (
-                '确认应用导航设置。业务页面沿用原版，保留现有资料和操作。'
-              ) : (
-                <>
-                  {description}。定制页面会整页替换，编辑器和保存流程可能变化。只想改局部时，请先让
-                  AI 缩小改动再预览。允许定制代码读写「
-                  {state.folders?.join('」「')}
-                  」、日报、财务、健康、饮食、采购、心理和应用数据，读取任务状态与日记草稿。保存到可同步文件前还会确认。预览只用示例资料。
-                </>
-              )}
-            </label>
+      {notice && <p role="status">{notice}</p>}
+      <div className="space-row space-title">
+        <strong>空间源码</strong>
+        <span className={state.git ? 'git-ready' : ''}>
+          {state.git ? '本地 Git 已启用' : '本地 Git 未启用'}
+        </span>
+      </div>
+      <div className="space-row">
+        <div>
+          <strong>我的空间 / 应用/</strong>
+          <p>
+            {!state.git
+              ? '启用本地 Git 无需登录或上传资料。'
+              : state.exists
+                ? '源码由你自行提交，Studio 不自动备份。'
+                : '首次打开开关时会在这里创建默认源码。'}
+          </p>
+        </div>
+        <div className="space-buttons">
+          {state.canInit && (
+            <button className="primary" disabled={busy} onClick={() => void run('initGit')}>
+              启用本地 Git
+            </button>
           )}
-          <div className="personal-app-actions">
-            {(state.pages ?? []).map((name) => (
-              <button
-                key={name}
-                className={name === route ? 'primary' : ''}
-                onClick={() => setSample(name)}
-              >
-                {state.layout?.pages.find((item) => item.id === name)?.label ?? name}
+          {!state.git && (
+            <button disabled={busy} onClick={() => void run('status')}>
+              重新检查
+            </button>
+          )}
+          {state.exists && <button onClick={source}>打开源码</button>}
+          {state.needsViews && (
+            <button disabled={busy} onClick={() => void run('addViews')}>
+              补齐业务页源码
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="space-row">
+        <div>
+          <strong>空间定制 Agent</strong>
+          <p>
+            {!state.exists
+              ? '创建源码后即可使用。'
+              : '只有这个 Agent 能修改页面源码。修改后由你确认应用。'}
+          </p>
+        </div>
+        <button
+          className="primary"
+          disabled={!state.git || !state.exists || busy}
+          onClick={() => showCustomizer({ ...binding, preview: () => void run('preview') })}
+        >
+          {panelOpen ? '继续对话' : '打开定制 Agent'}
+        </button>
+      </div>
+      {state.enabled && !live && (
+        <button className="space-forget" disabled={busy} onClick={() => void run('default')}>
+          切回默认
+        </button>
+      )}
+      {!preview ? (
+        <>
+          {state.exists && (
+            <div className="space-row">
+              <div>
+                <strong>预览与应用</strong>
+                <p>
+                  {state.changed
+                    ? '源码已修改。预览并确认后才会生效。'
+                    : '用示例资料对比页面效果，不会修改你的真实资料。'}
+                </p>
+              </div>
+              <button disabled={!state.git || busy} onClick={() => void run('preview')}>
+                预览修改
               </button>
-            ))}
+            </div>
+          )}
+          <p className="space-hint">关闭个性化只切回默认代码，保留源码、资料和 Git 历史。</p>
+        </>
+      ) : (
+        <>
+          <div className="space-row space-toolbar">
+            <div className="space-buttons">
+              {routed && (
+                <select
+                  aria-label="预览页面"
+                  value={route}
+                  onChange={(e) => setSample(e.target.value)}
+                >
+                  {state.pages?.map((id) => (
+                    <option key={id} value={id}>
+                      {state.layout?.pages.find((item) => item.id === id)?.label ?? id}
+                    </option>
+                  ))}
+                </select>
+              )}{' '}
+              示例资料
+            </div>
+            <div className="space-buttons">
+              <button
+                disabled={busy}
+                aria-pressed={!!state.comparing}
+                onClick={() => void run('compare')}
+              >
+                Studio 默认
+              </button>
+              <button
+                disabled={busy}
+                aria-pressed={!state.comparing}
+                onClick={() => void run('preview')}
+              >
+                我的代码
+              </button>
+              <button disabled={busy} onClick={() => void run('preview')}>
+                刷新预览
+              </button>
+            </div>
+          </div>
+          {guest ? (
+            <GuestSlot binding={binding} />
+          ) : (
+            <p>
+              首页 · {state.layout?.home}　日历 · {state.layout?.calendar ? '显示' : '隐藏'}　
+              {state.layout?.pages.map((p) => p.short ?? p.label ?? p.id).join('、')}
+            </p>
+          )}
+          {state.comparing ? (
+            <p>正在查看 Studio 默认效果。请切换到「我的代码」再确认。</p>
+          ) : (
+            <>
+              {business && (
+                <label className="space-permission">
+                  <input
+                    type="checkbox"
+                    checked={permission === state.digest}
+                    onChange={(event) => allow(event.target.checked ? (state.digest ?? '') : '')}
+                  />
+                  {state.build === 'bundled' ? (
+                    '项目源码与随包版本一致。确认沿用当前空间的资料、编辑器和自动任务设置。预览只用示例资料。'
+                  ) : !isolated.length && actionPages.length ? (
+                    <>
+                      {description}
+                      。保留原编辑器和保存流程。新增控件只能读写应用数据，不能读写日记、计划或手记。预览只用示例资料。
+                    </>
+                  ) : !isolated.length && (styled.length || patched.length) ? (
+                    <>
+                      {description}
+                      。保留原编辑器和保存流程。局部改动不授予资料访问权限。预览只用示例资料。
+                    </>
+                  ) : !isolated.length ? (
+                    '确认应用导航设置。业务页面沿用原版，保留现有资料和操作。'
+                  ) : (
+                    <>
+                      {description}
+                      。定制页面会整页替换，编辑器和保存流程可能变化。只想改局部时，请先让 AI
+                      缩小改动再预览。允许定制代码读写「
+                      {state.folders?.join('」「')}
+                      」、日报、财务、健康、饮食、采购、心理和应用数据，读取任务状态与日记草稿。保存到可同步文件前还会确认。预览只用示例资料。
+                    </>
+                  )}
+                </label>
+              )}
+              {guest && !business && (
+                <p>确认后，此版本可读写「应用数据/个人应用.json」，无法访问其他资料。</p>
+              )}
+            </>
+          )}
+          <div className="space-buttons space-confirm">
+            <button disabled={busy} onClick={() => void run('cancel')}>
+              取消
+            </button>
+            <button
+              className="primary"
+              disabled={
+                busy ||
+                state.comparing ||
+                state.needsViews ||
+                !!state.error ||
+                state.changed ||
+                (business && permission !== state.digest)
+              }
+              onClick={() => void run('apply', permission === state.digest)}
+            >
+              {live ? '确认应用' : '确认开启'}
+            </button>
           </div>
         </>
       )}
-      {preview && guest && !business && (
-        <p>预览不写入项目。确认后，此版本可读写「应用数据/个人应用.json」，无法访问其他资料。</p>
-      )}
-      {state.changed && !state.error && (
-        <p>源码已修改。{state.dirty ? '请先处理未保存的内容。' : '预览后再确认使用。'}</p>
-      )}
-      {loaded && state.layout && (
-        <div className={guest ? 'personal-layout-summary' : 'personal-app-intro'}>
-          {state.needsViews && <p>旧版项目只有导航。请点击「补齐业务页源码」，再预览并确认。</p>}
-          {!guest && <h2>{preview ? '确认空间布局' : '已启用个性化'}</h2>}
-          {state.hasViews && !preview && (
-            <p>
-              {description} · 应用/space-views/
-              {business
-                ? '　页面 ' +
-                  state.layout.pages
-                    .filter((p) => p.id !== '文件')
-                    .map((p) => p.label ?? p.id)
-                    .join('、')
-                : ''}
-            </p>
-          )}
-          <p>
-            首页 ·{' '}
-            {state.layout.pages.find((p) => p.id === state.layout?.home)?.label ??
-              state.layout.home}
-            　日历 · {state.layout.calendar ? '显示' : '隐藏'}
-          </p>
-          <div className="space-preview-nav">
-            {state.layout.pages.map((p) => (
-              <span key={p.id}>{p.short ?? p.label ?? p.id}</span>
-            ))}
-          </div>
-          {state.layout.pages
-            .filter((p) => p.note)
-            .map((p) => (
-              <p key={p.id}>
-                {p.label ?? p.id} · {p.note}
-              </p>
-            ))}
-          {!guest && (
-            <p>
-              {preview
-                ? '确认后将回到首页。原有页面继续使用同一份资料，预览不会启动任务。'
-                : '导航在「应用/App.tsx」，业务页面在「应用/space-views/」。修改后点击「预览修改」。切回默认会保留源码和资料。'}
-            </p>
-          )}
-        </div>
-      )}
-      {guest ? (
-        <GuestSlot binding={binding} />
-      ) : !loaded ? (
-        <div className="personal-app-intro">
-          <small>我的空间 / 个性化</small>
-          <h2>定制我的空间</h2>
-          <p>
-            开启后保留现在的首页、导航和资料。可以让 AI 调整布局、增加页面，也可以随时切回默认。
-          </p>
-          <dl>
-            <dt>本地 Git</dt>
-            <dd>{state.git ? '已启用' : '未就绪'}</dd>
-            <dt>应用源码</dt>
-            <dd>{state.exists ? '应用/App.tsx' : '首次开启时创建在「应用/」'}</dd>
-            <dt>版本管理</dt>
-            <dd>由你自行提交，Studio 不备份源码。</dd>
-          </dl>
-          <div className="personal-app-actions">
-            {state.canInit && (
-              <button className="primary" disabled={busy} onClick={() => void run('initGit')}>
-                启用本地 Git
-              </button>
-            )}
-            {!state.git && (
-              <button disabled={busy} onClick={() => void run('status')}>
-                重新检查
-              </button>
-            )}
-            <button
-              className={state.git ? 'primary' : ''}
-              disabled={!state.git || busy}
-              onClick={() => void run(state.exists ? 'preview' : 'start')}
-            >
-              {state.exists ? '预览我的应用' : '开启个性化'}
-            </button>
-          </div>
-          {!state.git && <p>启用本地 Git 不会上传资料，也不需要 GitHub 账号。</p>}
-        </div>
-      ) : null}
     </section>
   )
 }

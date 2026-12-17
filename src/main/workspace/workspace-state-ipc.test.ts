@@ -16,6 +16,26 @@ describe('registerWorkspaceStateIpc', () => {
     mockIpcMain.handlers.clear()
   })
 
+  it('restricts entry inspection and creation previews to the trusted renderer and authorized roots', () => {
+    const sender = { id: 17 }
+    const inspectWorkspaceEntry = vi.fn()
+    const previewWorkspaceDestination = vi.fn()
+    registerWorkspaceStateIpc(
+      { ...createService(), inspectWorkspaceEntry, previewWorkspaceDestination } as never,
+      createGuard(sender) as never,
+      undefined,
+      { canActivateWorkspace: (_id: number, path: string) => path === '/allowed' } as never,
+    )
+    const preview = mockIpcMain.handlers.get('workspaceState:previewWorkspaceDestination')!
+    const inspect = mockIpcMain.handlers.get('workspaceState:inspectWorkspaceEntry')!
+    expect(() => preview({ sender: { id: 18 } }, '/allowed', 'name')).toThrow('untrusted')
+    expect(() => inspect({ sender }, '/outside')).toThrow('已授权')
+    expect(() => preview({ sender }, '/outside', 'name')).toThrow('已授权')
+    expect(() => preview({ sender }, '/allowed', '../escape')).toThrow()
+    expect(inspectWorkspaceEntry).not.toHaveBeenCalled()
+    expect(previewWorkspaceDestination).not.toHaveBeenCalled()
+  })
+
   it('guards relative diary settings and removal of linked tasks before writing', async () => {
     const id = '11111111-1111-4111-8111-111111111111'
     const source = {

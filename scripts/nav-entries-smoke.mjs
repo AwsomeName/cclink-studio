@@ -327,10 +327,10 @@ try {
   await s.pickDirectory(s.home)
   await button('新建或打开项目').click()
   await page.getByRole('button', { name: /新建项目…/ }).click()
-  await page.getByLabel('项目类型', { exact: true }).selectOption('company')
+  await page.locator('.wo-types').getByRole('button', { name: '公司' }).click()
   await page.getByLabel('新项目名称', { exact: true }).fill('公司示例')
   await button('选择父目录').click()
-  await button('创建并打开').click()
+  await button('仅在本机创建').click()
   await page
     .locator('.company-grid')
     .getByRole('button', { name: '业务项目', exact: true })

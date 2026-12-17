@@ -559,8 +559,6 @@ export class AgentBridge {
         sendPlan.browserTabId,
         sendPlan.workspaceKey,
         runId,
-        context?.articlePublishingPolicy?.origin === 'article-publishing' ||
-          context?.imageResearchPolicy?.origin === 'image-research',
       )
       await context?.onRunPrepared?.({
         conversationId,
@@ -1604,7 +1602,7 @@ export class AgentBridge {
       event,
       'visible_browser_action_not_verified',
       'Agent 没有在绑定的可见浏览器 Tab 完成任何可验证操作，本轮已判定失败。' +
-        '页面没有被打开或修改；请检查登录草稿是否已保存，或根据浏览器工具的失败信息处理。',
+        '页面没有被打开或修改，请根据浏览器工具的失败信息处理。',
     )
   }
 
@@ -1655,7 +1653,6 @@ export class AgentBridge {
     browserTabId: string | null = null,
     workspaceKey: string | null = null,
     agentRunId: string | null = null,
-    deferAccountLease = false,
   ): BrowserTaskRun | null {
     const scope = this.runtime.getScope(conversationId)
     const tabId = browserTabId ?? (scope.kind === 'browser' ? scope.instanceId : null)
@@ -1665,14 +1662,8 @@ export class AgentBridge {
 
     const goal = browserTaskGoal(message, '浏览器任务')
     const sessionId = this.runtime.getStatus(conversationId).sessionId
-    const accountId = deferAccountLease
-      ? null
-      : (this.deps.browserManager?.getViewAccountId(tabId) ?? null)
-    // A mounted Tab is context, not an account execution lease. web_account_open
-    // resolves the registered origin/Profile and creates the authorized task.
-    // Creating an account task here without allowedOrigins falsely pauses even
-    // its own website, and claiming an origin from the current page is unsafe.
-    if (accountId) return null
+    // 先固定用户指定的 Tab，首次网页工具调用再从账号服务核实归属并取得租约。
+    // 发布和图片任务仍由各自的启动过程补全精确的事务绑定。
     const task = runtime.startTask({
       tabId,
       goal,
@@ -1682,7 +1673,6 @@ export class AgentBridge {
         agentRunId,
         agentSessionRef: this.getSessionDiagnosticRef(sessionId),
         profileId: this.deps.browserManager?.getViewProfileId(tabId) ?? null,
-        ...(accountId ? { accountId } : {}),
       },
     })
     this.activeBrowserTaskIds.set(conversationId, task.id)
@@ -1758,8 +1748,8 @@ export class AgentBridge {
 
   private resolveActiveBrowserTaskId(conversationId: string): string | null {
     return (
-      this.activeBrowserTaskIds.get(conversationId) ??
       this.deps.browserTaskRuntime?.getActiveTaskForConversation(conversationId)?.id ??
+      this.activeBrowserTaskIds.get(conversationId) ??
       null
     )
   }
