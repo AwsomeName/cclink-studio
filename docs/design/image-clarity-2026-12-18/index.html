@@ -1,0 +1,547 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>图片发送 · CCLink Studio 交互原型</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #191c20;
+      color: #e0e6ec;
+      font:
+        13px/1.55 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+      color-scheme: dark;
+    }
+    main {
+      width: min(940px, 95%);
+      margin: clamp(20px, 8vh, 88px) auto;
+    }
+    header,
+    nav,
+    .row,
+    .tools,
+    .bar,
+    .right,
+    .actions,
+    footer {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    header {
+      margin-bottom: 18px;
+      flex-wrap: wrap;
+    }
+    h1 {
+      font-size: 18px;
+      letter-spacing: 0.3px;
+      font-weight: 600;
+      margin: 0;
+    }
+    small,
+    footer,
+    .bar,
+    .tools {
+      font-size: 12px;
+      color: #a3afbb;
+    }
+    nav {
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-bottom: 18px;
+    }
+    button,
+    textarea {
+      color: inherit;
+      background: transparent;
+      border: 0;
+      font: inherit;
+    }
+    button {
+      cursor: pointer;
+      padding: 5px 10px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      border-radius: 6px;
+      white-space: nowrap;
+    }
+    button:hover {
+      background: #ffffff10;
+      color: white;
+    }
+    button:focus-visible,
+    textarea:focus-visible {
+      outline: 2px solid #70c1ff;
+      outline-offset: -2px;
+    }
+    button:disabled {
+      cursor: default;
+      opacity: 0.4;
+    }
+    button[aria-pressed='true'] {
+      background: #253d52;
+      color: #93d2ff;
+    }
+    nav button {
+      color: #afbdc9;
+    }
+    svg {
+      vertical-align: middle;
+      flex: none;
+    }
+    .push {
+      margin-left: auto;
+    }
+    #panel {
+      max-width: 100%;
+      margin: auto;
+      container-type: inline-size;
+    }
+    #panel.narrow {
+      width: 360px;
+    }
+    #composer {
+      background: #252a30;
+      border: 1px solid #48535d;
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: 0 8px 28px #0002;
+    }
+    .bar {
+      background: #20252b;
+      border-bottom: 1px solid #353d46;
+      padding: 7px 13px;
+      color: #8c9aa9;
+    }
+    .bar b {
+      color: #8bc6ed;
+    }
+    .meter {
+      border: 1px solid #394550;
+      border-radius: 5px;
+      padding: 2px 7px;
+      font-size: 11px;
+      color: #bac7d4;
+    }
+    #strip {
+      display: flex;
+      gap: 8px;
+      padding: 13px 13px 0;
+      overflow-x: auto;
+      scrollbar-width: thin;
+    }
+    #strip:empty {
+      display: none;
+    }
+    .tile {
+      position: relative;
+      width: 88px;
+      height: 88px;
+      flex-shrink: 0;
+      background: #14171b;
+      border: 1px solid #44505a;
+      border-radius: 9px;
+      overflow: hidden;
+    }
+    .tile.pending {
+      border-color: #c39854;
+    }
+    .thumb {
+      width: 100%;
+      height: 100%;
+      padding: 0;
+      cursor: zoom-in;
+    }
+    .thumb img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+    .tag {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      font-size: 11px;
+      line-height: 20px;
+      background: #12161be8;
+      color: #e3eaf2;
+    }
+    .pending .tag {
+      color: #ffcf80;
+      background: #332b1ef7;
+    }
+    .remove {
+      position: absolute;
+      top: 4px;
+      right: 4px;
+      background: #171a1eed;
+      border: 1px solid #ffffff50;
+      width: 20px;
+      height: 20px;
+      padding: 0;
+      border-radius: 99px;
+      color: white;
+    }
+    .remove:hover {
+      background: #424952;
+    }
+    textarea {
+      width: 100%;
+      display: block;
+      resize: vertical;
+      min-height: 70px;
+      height: 105px;
+      padding: 12px 14px;
+      line-height: 1.65;
+    }
+    textarea:focus-visible {
+      outline: none;
+    }
+    #composer:focus-within {
+      border-color: #537795;
+    }
+    #notices:not(:empty) {
+      margin: 4px 10px 6px;
+      display: grid;
+      gap: 5px;
+    }
+    .row {
+      border: 1px solid #685539;
+      background: #342f27;
+      padding: 7px 9px;
+      border-radius: 7px;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .reason {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: 1 1 280px;
+      font-size: 12.5px;
+      color: #f6e4c7;
+    }
+    .reason svg {
+      color: #ffc368;
+    }
+    .actions {
+      margin-left: auto;
+      gap: 6px;
+    }
+    .preview {
+      color: #bcdfff;
+    }
+    .primary,
+    .send:not(:disabled) {
+      background: #1975bc;
+      color: white;
+    }
+    .primary:hover,
+    .send:hover:not(:disabled) {
+      background: #1f85d6;
+    }
+    .tools {
+      padding: 7px 11px 10px;
+      gap: 12px;
+      min-height: 46px;
+    }
+    .icon {
+      padding: 3px;
+    }
+    .send {
+      background: #363e47;
+      padding: 6px;
+      border-radius: 8px;
+    }
+    .right {
+      margin-left: auto;
+    }
+    footer {
+      margin-top: 16px;
+      justify-content: space-between;
+      flex-wrap: wrap;
+    }
+    #result {
+      margin-bottom: 14px;
+      border-left: 2px solid #6dc9a6;
+      background: #202e2b;
+      padding: 9px 12px;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    dialog {
+      width: min(640px, 92vw);
+      padding: 16px;
+      background: #22272d;
+      color: inherit;
+      border: 1px solid #495460;
+      border-radius: 12px;
+    }
+    dialog::backdrop {
+      background: #090c10b8;
+    }
+    #view {
+      margin: 12px 0;
+      max-height: 58vh;
+      overflow: auto;
+      background: #15191d;
+    }
+    #view img {
+      display: block;
+      margin: auto;
+      width: min(100%, 380px);
+    }
+    #view.full img {
+      width: auto;
+    }
+    #legend {
+      color: #b8c5d0;
+      font-size: 12px;
+    }
+    @container (max-width:500px) {
+      .optional {
+        display: none;
+      }
+      .tools {
+        gap: 6px;
+      }
+      .row {
+        gap: 6px;
+      }
+      .reason {
+        flex-basis: 100%;
+      }
+      .bar {
+        padding: 7px 9px;
+      }
+      .meter {
+        font-size: 10px;
+      }
+    }
+    @media (max-width: 540px) {
+      nav .push {
+        margin-left: 0;
+      }
+      header small {
+        display: none;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <h1>图片发送</h1>
+      <small>CCLink Studio　/　交互原型</small><button class="push" id="reset">↻　重置示例</button>
+    </header>
+    <nav aria-label="示例场景">
+      <button data-case="long">超长截图</button><button data-case="normal">普通原图</button
+      ><button data-case="mix">多图混发</button><button data-case="limit">超出张数</button
+      ><button class="push" id="width" aria-pressed="false">窄面板</button>
+    </nav>
+    <section id="panel">
+      <div id="result" role="status" hidden></div>
+      <div id="composer">
+        <div class="bar">
+          <span><b>@</b>　挂载文件、Tab 或任务资源</span
+          ><span class="meter push">19% · 49k / 258k ﹀</span>
+        </div>
+        <div id="strip"></div>
+        <textarea
+          aria-label="消息正文"
+          id="message"
+          placeholder="输入消息…"
+          spellcheck="false"
+        ></textarea>
+        <div id="notices" aria-live="polite"></div>
+        <div class="tools">
+          <button
+            class="icon"
+            id="add"
+            title="添加一张示例长图"
+            aria-label="添加一张示例长图"
+          ></button
+          ><span>本机 Codex ﹀</span><span class="optional">权限：自动（AI 自评） ﹀</span>
+          <div class="right">
+            <span id="mic"></span><button class="send" id="send" aria-label="发送"></button>
+          </div>
+        </div>
+      </div>
+      <footer><span>点击回形针可追加示例长图</span><span>仅模拟发送，不上传图片</span></footer>
+    </section>
+  </main>
+  <dialog id="dialog">
+    <div class="tools">
+      <strong id="caption"></strong><button class="push" id="close">关闭</button>
+    </div>
+    <div id="view"></div>
+    <div id="legend"></div>
+    <button id="zoom">查看原尺寸</button>
+  </dialog>
+  <script>
+    const $ = (id) => document.getElementById(id)
+    const icon = (path, size = 16) =>
+      `<svg aria-hidden="true" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg>`
+    $('add').innerHTML = icon('M20 11 11 20a6 6 0 0 1-8-9l9-9a4 4 0 0 1 6 6L9 17a2 2 0 0 1-3-3l8-8')
+    $('mic').innerHTML = icon(
+      'M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0z M5 11a7 7 0 0 0 14 0M12 18v4M9 22h6',
+    )
+    $('send').innerHTML = icon('M12 20V4m-7 7 7-7 7 7', 17)
+    const warn = icon(
+      'M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3zM12 9v5m0 3v.3',
+      17,
+    )
+    const cross = icon('M6 6l12 12M18 6 6 18', 13)
+    let items = [],
+      serial = 0,
+      scene = 'long'
+    const make = (name, count = 1) => ({ name, count, id: ++serial })
+    function reset(next = scene) {
+      scene = next
+      document
+        .querySelectorAll('[data-case]')
+        .forEach((b) => b.setAttribute('aria-pressed', b.dataset.case === scene))
+      const long = make('商品详情.png', scene === 'mix' ? 2 : 3)
+      items =
+        scene === 'normal'
+          ? [make('开发板.jpg')]
+          : scene === 'mix'
+            ? [long, make('开发板.jpg'), make('接口说明.png', 2)]
+            : scene === 'limit'
+              ? [long, make('正面.jpg'), make('背面.jpg'), make('接线.jpg')]
+              : [long]
+      $('message').value =
+        '这是淘宝店的商品详情。帮我评估一下这块开发板，看看能否用它验证通信和定位，再决定要不要自己设计底板。'
+      $('result').hidden = true
+      render()
+    }
+    function sample(item) {
+      const h = 540,
+        n = item.part ? 1 : item.count
+      const blocks = Array.from({ length: n }, (_, k) => {
+        const i = item.part || k + 1
+        const pads = Array.from(
+          { length: 12 },
+          (_, j) =>
+            `<circle cx="${109 + j * 24}" cy="203" r="6" fill="#eac082"/><circle cx="${109 + j * 24}" cy="360" r="6" fill="#eac082"/>`,
+        ).join('')
+        return `<g transform="translate(0 ${k * h})"><rect width="480" height="540" fill="${i % 2 ? '#edf2f7' : '#dce5ef'}"/>
+    <rect width="480" height="64" fill="#1d3955"/><text x="32" y="42" font-size="22" fill="white">DEV BOARD　 /　0${i}</text>
+    <text x="32" y="130" font-size="30" fill="#203249" font-weight="bold">${['', '通信与定位开发板', '接口与引脚说明', '核心板安装尺寸'][i]}</text>
+    <rect x="78" y="176" width="324" height="210" rx="15" fill="${['', '#18696f', '#2b5689', '#354862'][i]}"/>${pads}
+    <rect x="131" y="229" width="130" height="105" rx="4" fill="#d5dbe1" stroke="#748090" stroke-width="5"/><text x="150" y="288" font-size="20" fill="#354862">MODULE</text>
+    <path stroke="#d4ac5a" stroke-width="5" fill="none" d="M275 250h40v55h37v-77h-16v52h-6v-52h-20"/><rect x="63" y="249" width="43" height="60" fill="#9ba6b1"/>
+    <text x="32" y="449" font-size="19" fill="#394e64">${['', '双排针接口　·　USB 供电', 'UART　 /　 GPIO　 /　 I²C', '安装孔位与排针间距'][i]}</text>
+    <text x="32" y="496" font-size="16" fill="#596b81">产品示意图　 /　仅供交互演示</text></g>`
+      }).join('')
+      return (
+        'data:image/svg+xml;charset=utf-8,' +
+        encodeURIComponent(
+          `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="${h * n}" font-family="sans-serif">${blocks}</svg>`,
+        )
+      )
+    }
+    function preview(item) {
+      $('caption').textContent = item.name
+      $('view').className = ''
+      $('zoom').textContent = '查看原尺寸'
+      $('view').innerHTML = `<img src="${sample(item)}" alt="示意图">`
+      $('legend').textContent =
+        item.count > 1
+          ? `将按从上到下的顺序分为 ${item.count} 张，保留原始像素。关闭后在输入框内确认。`
+          : '示例图片 · 发送时保留原始像素'
+      $('dialog').showModal()
+      $('view').scrollTop = 0
+    }
+    function replace(item, replacements) {
+      const index = items.indexOf(item)
+      if (index < 0) return
+      items.splice(index, 1, ...replacements)
+      render()
+      $('message').focus()
+    }
+    function updateSend() {
+      const blocked = items.some((i) => i.count > 1)
+      $('send').disabled = blocked || (!items.length && !$('message').value.trim())
+      $('send').title = blocked ? '请先处理待确认的图片' : '发送'
+      $('add').disabled = items.length >= 5
+    }
+    function render() {
+      $('strip').replaceChildren()
+      $('notices').replaceChildren()
+      for (const item of items) {
+        const pending = item.count > 1
+        const tile = document.createElement('div')
+        tile.className = 'tile' + (pending ? ' pending' : '')
+        const label = pending ? '待确认' : item.part ? `分段 ${item.part}/${item.total}` : '原图'
+        tile.innerHTML = `<button class="thumb" aria-label="预览 ${item.name}" title="${item.name}"><img src="${sample(item)}" alt=""><span class="tag">${label}</span></button><button class="remove" aria-label="移除 ${item.name}">${cross}</button>`
+        tile.firstChild.onclick = () => preview(item)
+        tile.lastChild.onclick = () => replace(item, [])
+        $('strip').append(tile)
+        if (!pending) continue
+        const available = 5 - (items.length - 1)
+        const fits = item.count <= available
+        const title = items.length > 1 ? item.name + ' · ' : ''
+        const reason = fits
+          ? `${title}长图超出单张限制，按原尺寸分成 ${item.count} 张可保留清晰度。`
+          : `${title}需分成 ${item.count} 张，当前只剩 ${available} 个位置。请移除其他图片或分批添加。`
+        const row = document.createElement('div')
+        row.className = 'row'
+        row.innerHTML = `<div class="reason">${warn}<span>${reason}</span></div><div class="actions"><button class="preview">预览</button><button class="primary">${fits ? '确认分段' : '移除此图'}</button></div>`
+        row.querySelector('.preview').onclick = () => preview(item)
+        row.querySelector('.primary').onclick = () =>
+          replace(
+            item,
+            fits
+              ? Array.from({ length: item.count }, (_, j) => ({
+                  ...make(item.name + ' · ' + (j + 1)),
+                  part: j + 1,
+                  total: item.count,
+                }))
+              : [],
+          )
+        $('notices').append(row)
+      }
+      updateSend()
+    }
+    function submit() {
+      if ($('send').disabled) return
+      $('result').textContent = '已模拟发送 · ' + items.length + ' 张图片\n' + $('message').value
+      $('result').hidden = false
+      items = []
+      $('message').value = ''
+      render()
+    }
+    $('message').oninput = updateSend
+    $('message').onkeydown = (e) => {
+      if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229 || e.shiftKey) return
+      e.preventDefault()
+      if (e.repeat) return
+      const action = document.querySelector('.primary')
+      if (action) action.focus()
+      else submit()
+    }
+    $('send').onclick = submit
+    $('add').onclick = () => {
+      items.push(make('补充截图 ' + (serial + 1) + '.png', 2))
+      render()
+    }
+    $('width').onclick = () =>
+      $('width').setAttribute('aria-pressed', $('panel').classList.toggle('narrow'))
+    $('reset').onclick = () => reset()
+    $('close').onclick = () => $('dialog').close()
+    $('zoom').onclick = () =>
+      ($('zoom').textContent = $('view').classList.toggle('full') ? '适应预览' : '查看原尺寸')
+    document
+      .querySelectorAll('[data-case]')
+      .forEach((b) => (b.onclick = () => reset(b.dataset.case)))
+    reset()
+  </script>
+</html>

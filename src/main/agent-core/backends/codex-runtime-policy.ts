@@ -90,6 +90,13 @@ export function codexRpcError(
     /(?:HTTP(?:\s+status)?|status(?:\s+code)?)\s*[:=]?\s*([45]\d\d)\b/i,
   )?.[1]
   const mcp = /mcp|cclink_studio/i.test(detail)
+  if (!http && method === 'mcpServerStatus/list' && code === -32603)
+    return new CodexRuntimeError(
+      'CODEX_RPC_-32603',
+      '本机 Codex 读取工具列表失败（RPC -32603）。本次请求尚未发送给模型，请稍后重试。',
+      state,
+      stage,
+    )
   const cause = CAUSE_STAGES.includes(stage) ? codexStartupCause(detail) : ''
   const operation =
     method === 'thread/resume'

@@ -593,10 +593,25 @@ export class LocalCodexBackend implements IAgentBackend {
           'thread',
         )
       server.recordValidation('tools')
-      const status = await server.request('mcpServerStatus/list', {
-        threadId: establishedSessionId,
-        limit: 100,
-        detail: 'toolsAndAuthOnly',
+      const listTools = () =>
+        server.request('mcpServerStatus/list', {
+          threadId: establishedSessionId,
+          limit: 100,
+          detail: 'toolsAndAuthOnly',
+        })
+      // Only repeat the read, on the same thread. Never replay thread/start or turn/start.
+      const status = await listTools().catch(async (error: unknown) => {
+        if (
+          this.cancelled ||
+          !(error instanceof CodexRuntimeError) ||
+          error.stage !== 'tools' ||
+          error.code !== 'CODEX_RPC_-32603'
+        )
+          throw error
+        console.warn('[LocalCodex] mcpServerStatus/list RPC -32603, retrying once')
+        await new Promise((resolve) => setTimeout(resolve, 250))
+        if (this.cancelled) throw error
+        return listTools()
       })
       const servers = Array.isArray(status.data) ? status.data.map(record) : []
       server.recordTools({

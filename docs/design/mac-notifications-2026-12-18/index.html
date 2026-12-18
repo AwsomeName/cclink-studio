@@ -1,0 +1,1253 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>时刻提醒 · CCLink Studio 交互原型</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    :root {
+      color-scheme: dark;
+      font:
+        14px/1.55 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+      background: #101215;
+      color: #dce0e5;
+      --line: #353941;
+      --muted: #a1a8b3;
+      --blue: #77beff;
+    }
+    body,
+    h1,
+    h2,
+    p {
+      margin: 0;
+    }
+    body {
+      max-width: 1480px;
+      margin: auto;
+      padding: 22px 3vw 32px;
+    }
+    button,
+    input,
+    select {
+      font: inherit;
+      color: inherit;
+      border-radius: 6px;
+      border: 1px solid #414650;
+      background: #292c32;
+      padding: 6px 12px;
+      max-width: 100%;
+    }
+    button,
+    select,
+    input[type='checkbox'],
+    label:has(input) {
+      cursor: pointer;
+    }
+    button:hover:not(:disabled),
+    select:hover {
+      background: #373d46;
+    }
+    button:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+    button:focus-visible,
+    input:focus-visible,
+    select:focus-visible {
+      outline: 2px solid var(--blue);
+      outline-offset: 2px;
+    }
+    button.primary {
+      background: #1076c9;
+      border-color: #2382d3;
+      color: white;
+      font-weight: 500;
+    }
+    button.primary:hover:not(:disabled) {
+      background: #1988df;
+    }
+    button.link {
+      background: none;
+      border: none;
+      color: var(--blue);
+      padding: 4px 6px;
+    }
+    input[type='checkbox'] {
+      accent-color: #208ee9;
+      width: 15px;
+      height: 15px;
+      margin: 0;
+      vertical-align: middle;
+    }
+    h1 {
+      font-size: 19px;
+      font-weight: 600;
+    }
+    h2 {
+      font-size: 16px;
+      margin: 14px 0 10px;
+    }
+    small,
+    .muted {
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .flex,
+    header,
+    nav,
+    .bar,
+    .line,
+    .tools,
+    form {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    header,
+    .line,
+    .tools {
+      justify-content: space-between;
+      flex-wrap: wrap;
+    }
+    header {
+      margin-bottom: 20px;
+    }
+    nav {
+      gap: 3px;
+      background: #1d2025;
+      padding: 4px;
+      border: 1px solid #30343b;
+      border-radius: 9px;
+      flex-wrap: wrap;
+    }
+    nav button {
+      padding: 6px 14px;
+      border: none;
+      background: transparent;
+      color: #b2b7c1;
+    }
+    nav button[aria-pressed='true'] {
+      background: #353b44;
+      color: white;
+      box-shadow: 0 1px 4px #0003;
+    }
+    svg {
+      vertical-align: middle;
+      flex-shrink: 0;
+    }
+    main {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(355px, 34%);
+      gap: 20px;
+      align-items: start;
+    }
+    .window,
+    aside {
+      overflow: hidden;
+      border-radius: 12px;
+      background: #1b1e22;
+      border: 1px solid #343840;
+      box-shadow: 0 10px 32px #0002;
+      min-width: 0;
+    }
+    .bar {
+      background: #26292e;
+      padding: 11px 18px;
+      border-bottom: 1px solid #34373e;
+      font-size: 13px;
+      color: #bdc3cc;
+    }
+    .dots {
+      display: inline-block;
+      width: 11px;
+      height: 11px;
+      background: #fa625c;
+      border-radius: 50%;
+      box-shadow:
+        17px 0 #f6bc42,
+        34px 0 #34ca55;
+      margin-right: 42px;
+    }
+    .sep {
+      color: #717782;
+    }
+    section {
+      padding: 20px 24px;
+    }
+    .avatar {
+      width: 24px;
+      height: 24px;
+      object-fit: contain;
+    }
+    .author {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-weight: 600;
+      margin-bottom: 10px;
+    }
+    .author small {
+      font-weight: 400;
+    }
+    .table {
+      margin: 10px 0 14px;
+      overflow: auto;
+      border-radius: 6px;
+      border: 1px solid #383c42;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+      font-size: 13px;
+      font-variant-numeric: tabular-nums;
+    }
+    th,
+    td {
+      padding: 7px 11px;
+      border-bottom: 1px solid #34383e;
+    }
+    th {
+      background: #282b30;
+      color: #c3c9d1;
+      font-size: 12px;
+      font-weight: 500;
+      white-space: nowrap;
+    }
+    td:first-child,
+    th:first-child {
+      text-align: center;
+      width: 42px;
+      padding-right: 5px;
+    }
+    td:nth-child(2),
+    td:last-child {
+      white-space: nowrap;
+    }
+    td:nth-child(2) {
+      width: 24%;
+    }
+    td:last-child {
+      color: var(--muted);
+      width: 18%;
+    }
+    tr:last-child td {
+      border-bottom: 0;
+    }
+    tr.selected {
+      background: #1e2a35;
+    }
+    tr.selected td:last-child {
+      color: #90caff;
+    }
+    tr.off {
+      color: #8d939e;
+    }
+    tr.highlight {
+      background: #253e53;
+      box-shadow: inset 3px 0 var(--blue);
+    }
+    tr:has(input:enabled):hover {
+      background: #273643;
+      cursor: pointer;
+    }
+    .tools {
+      font-size: 13px;
+      gap: 8px;
+    }
+    .tools select {
+      padding: 5px 8px;
+    }
+    .hint {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 10px;
+    }
+    form {
+      border-top: 1px solid var(--line);
+      margin-top: 16px;
+      padding-top: 16px;
+    }
+    form input {
+      min-width: 0;
+      flex: 1;
+      background: #14171a;
+      padding: 9px 12px;
+    }
+    form button {
+      flex: none;
+    }
+    .box {
+      padding: 16px;
+      border-radius: 8px;
+      background: #21262c;
+      border: 1px solid #38414a;
+      margin: 14px 0;
+    }
+    .box p {
+      margin: 6px 0 12px;
+    }
+    .box input:not([type='checkbox']) {
+      background: #16191c;
+      flex: 1;
+      min-width: 100px;
+    }
+    .row {
+      padding: 13px 0;
+      border-bottom: 1px solid var(--line);
+    }
+    .row:last-child {
+      border: none;
+    }
+    .row small {
+      display: block;
+      margin-top: 3px;
+    }
+    .row > span {
+      flex: 1;
+      min-width: 180px;
+    }
+    .note {
+      padding: 10px 12px;
+      background: #1e3240;
+      border-radius: 6px;
+      margin: 12px 0;
+      color: #aedaff;
+    }
+    aside {
+      position: sticky;
+      top: 16px;
+    }
+    .desktop {
+      position: relative;
+      height: 286px;
+      isolation: isolate;
+      background: linear-gradient(150deg, #466cb2, #a8c7f4 48%, #f4c7aa 82%);
+      color: white;
+      overflow: hidden;
+    }
+    .mountains {
+      z-index: -1;
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+    .menu {
+      padding: 5px 14px;
+      background: #14274845;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 12px;
+    }
+    .menu time {
+      margin-left: auto;
+      font-variant-numeric: tabular-nums;
+    }
+    #banner {
+      display: flex;
+      text-align: left;
+      position: absolute;
+      right: 12px;
+      top: 41px;
+      width: min(356px, calc(100% - 24px));
+      gap: 11px;
+      padding: 13px;
+      align-items: center;
+      background: #f7f9ffdf;
+      backdrop-filter: blur(20px);
+      border: 1px solid #ffffff88;
+      border-radius: 18px;
+      color: #141924;
+      font-size: 13px;
+      line-height: 1.45;
+      box-shadow: 0 5px 22px #1129523b;
+      animation: show 0.22s ease-out;
+    }
+    #banner:hover {
+      background: #f5f8ff;
+    }
+    #banner img {
+      width: 40px;
+      height: 40px;
+    }
+    #banner span {
+      display: block;
+      overflow-wrap: anywhere;
+      flex: 1;
+    }
+    #banner b {
+      display: block;
+      font-size: 14px;
+    }
+    #banner small {
+      color: #545f70;
+      float: right;
+      font-weight: 400;
+      font-size: 12px;
+    }
+    @keyframes show {
+      from {
+        transform: translateX(14px);
+        opacity: 0.25;
+      }
+    }
+    .stamp {
+      position: absolute;
+      left: 16px;
+      bottom: 12px;
+      font-size: 12px;
+      letter-spacing: 0.04em;
+      color: #e3eafa;
+    }
+    aside section {
+      padding: 18px 20px;
+    }
+    aside h2 {
+      margin: 0 0 6px;
+    }
+    aside p {
+      font-size: 13px;
+      color: #bac1cc;
+      margin: 4px 0 14px;
+    }
+    .wide {
+      width: 100%;
+      padding: 9px;
+    }
+    .tip {
+      border-top: 1px solid var(--line);
+      margin-top: 17px;
+      padding-top: 14px;
+    }
+    .tip small {
+      display: block;
+      margin: 6px 0 0;
+    }
+    .foot {
+      margin-top: 15px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12px;
+      color: #969eaa;
+    }
+    .inline {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .status {
+      color: #88d8bb;
+      font-size: 13px;
+    }
+    @media (max-width: 960px) {
+      main {
+        grid-template-columns: 1fr;
+      }
+      aside {
+        position: static;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+      }
+      .desktop {
+        height: 100%;
+        min-height: 265px;
+      }
+      header {
+        gap: 14px;
+      }
+    }
+    @media (max-width: 650px) {
+      body {
+        padding: 12px;
+      }
+      nav {
+        width: 100%;
+        gap: 0;
+      }
+      nav button {
+        font-size: 13px;
+        padding: 6px 2px;
+        flex: 1;
+        white-space: nowrap;
+      }
+      section {
+        padding: 14px;
+      }
+      .bar {
+        padding: 10px;
+        font-size: 12px;
+      }
+      aside {
+        display: block;
+      }
+      th,
+      td {
+        padding: 7px 4px;
+        font-size: 12px;
+      }
+      td:first-child,
+      th:first-child {
+        width: 26px;
+      }
+      .flex {
+        flex-wrap: wrap;
+      }
+      .tools button {
+        flex: 1;
+      }
+      form {
+        flex-wrap: wrap;
+      }
+      form input {
+        flex-basis: 190px;
+      }
+      .desktop {
+        height: 220px;
+        min-height: 0;
+      }
+      .foot {
+        align-items: start;
+      }
+      .foot button {
+        flex-shrink: 0;
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      * {
+        animation: none !important;
+      }
+    }
+    summary,
+    tr:has(.link) {
+      cursor: pointer;
+    }
+    td .link {
+      font-size: 14px;
+      line-height: 1.1;
+      padding: 2px 8px;
+    }
+    summary {
+      font-size: 13px;
+      color: var(--blue);
+      margin: 5px 0;
+    }
+  </style>
+  <header>
+    <div class="flex">
+      <svg
+        width="23"
+        height="23"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="#76baff"
+        stroke-width="1.8"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="M4 17c3-4 1-7 3-11a6 6 0 0 1 10 0c2 4 0 7 3 11zM10 20q2 3 4 0" />
+      </svg>
+      <h1>Mac 通知</h1>
+      <small>交互原型</small>
+    </div>
+    <nav aria-label="体验场景"></nav>
+  </header>
+  <main>
+    <div class="window">
+      <div class="bar">
+        <i class="dots"></i>CCLink Studio <span class="sep">/</span><span id="context"></span>
+      </div>
+      <section id="app"></section>
+    </div>
+    <aside>
+      <div class="desktop">
+        <div class="menu"><b>访达</b> 文件　编辑　显示 <time id="clock"></time></div>
+        <svg
+          class="mountains"
+          viewBox="0 0 460 300"
+          preserveAspectRatio="xMidYMax slice"
+          aria-hidden="true"
+        >
+          <defs>
+            <linearGradient id="ridge" x2=".3" y2="1">
+              <stop stop-color="#8797cd" />
+              <stop offset="1" stop-color="#e9c7ca" />
+            </linearGradient>
+            <linearGradient id="lake" x2="0" y2="1">
+              <stop stop-color="#b0d5f6" />
+              <stop offset="1" stop-color="#38629b" />
+            </linearGradient>
+            <linearGradient id="hill" x2=".45" y2=".95">
+              <stop stop-color="#142952" />
+              <stop offset="1" stop-color="#4774a6" />
+            </linearGradient>
+          </defs>
+          <circle cx="104" cy="132" r="33" fill="#fff2dc" opacity=".87" />
+          <path fill="url(#ridge)" d="M0 128Q72 177 131 156T224 124Q281 143 298 133T460 73V233H0" />
+          <path fill="#627eb2" d="M0 158Q96 150 146 176T259 171Q328 128 371 138T460 107V229H0" />
+          <path fill="url(#lake)" d="M0 192H460V300H0z" />
+          <path
+            fill="url(#hill)"
+            d="M460 120Q418 150 371 155C317 160 317 182 206 194L460 202ZM0 124Q42 153 70 159T160 191Q212 194 235 209L0 221Z"
+          />
+          <path fill="#244675" d="M460 180Q377 195 348 211Q305 220 268 222L460 233Z" />
+          <path
+            fill="#dfeaff"
+            opacity=".55"
+            d="M228 214h88l-64 2zm-82 12h96l-80 2zm116 12h72l-47 2z"
+          />
+          <path fill="#142e57" d="M0 196Q35 209 75 217C144 231 153 246 260 255L460 284V300H0" />
+          <path fill="#0f2447" d="M460 217Q405 245 319 250T118 300H460Z" />
+        </svg>
+        <div id="bubble" aria-live="polite"></div>
+        <span class="stamp">这台 Mac　·　模拟桌面</span>
+      </div>
+      <section id="guide" aria-live="polite"></section>
+    </aside>
+  </main>
+  <div class="foot">
+    <span>仅在此页模拟，刷新后重置。不会更改 Mac 设置或发送真实通知。</span
+    ><button class="link" onclick="location.reload()">重置演示</button>
+  </div>
+  <script>
+    const $ = (id) => document.getElementById(id)
+    const esc = (s) =>
+      String(s)
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+    const icon = '../../../resources/icon.png'
+    const tabs = ['时刻提醒', '后台工作', '主动消息', '通知设置']
+    const rows = [
+      ['07:30', '08:00', '自然醒，缓一缓'],
+      ['08:00', '08:45', '起床、洗漱、早餐'],
+      ['08:45', '09:00', '确认当天开发目标'],
+      ['09:00', '10:30', '深度开发，攻克最难的问题'],
+      ['10:30', '10:45', '起身活动、喝水'],
+      ['10:45', '12:15', '深度开发，功能实现'],
+      ['12:15', '14:00', '午饭、散步、午睡'],
+      ['14:00', '15:30', '开发、联调、解决问题'],
+      ['15:30', '16:00', '下午茶、户外活动'],
+      ['23:00', '', '睡觉'],
+    ]
+    const mins = (s) => Number(s.split(':')[0]) * 60 + Number(s.split(':')[1])
+    const two = (n) => String(n).padStart(2, '0')
+    const hm = (n) => two(Math.floor(n / 60) % 24) + ':' + two(n % 60)
+    const day = (n) => Math.floor(n / 1440)
+    const date = (n) => {
+      const d = new Date(Date.UTC(2026, 11, 18 + day(n)))
+      return d.getUTCMonth() + 1 + ' 月 ' + d.getUTCDate() + ' 日'
+    }
+    const stamp = (n) => date(n) + ' ' + hm(n)
+    const duration = ['仅今天', '连续 3 天', '每天']
+    let tab = 0,
+      now = 520,
+      lead = 0,
+      repeat = 0,
+      start = 0,
+      active = false,
+      chosen = new Set([3, 4, 5, 6, 7, 8, 9]),
+      skips = {},
+      states = {},
+      single = null,
+      draft = null,
+      highlight = '',
+      notice = '',
+      banner = null,
+      manual = '',
+      source = 0,
+      authorized = false,
+      sent = false,
+      foreground = false,
+      blocked = false,
+      muted = false,
+      seen = null
+    const prefs = {
+      schedule: true,
+      approval: true,
+      done: true,
+      fail: true,
+      custom: true,
+      preview: true,
+    }
+    const events = {
+      approval: ['需要你确认', '有一项工具操作待审批，超时将自动拒绝。'],
+      done: ['Agent 已回复', '本轮已结束，点击查看结果。'],
+      fail: ['本轮运行失败', '点击查看原因和可用的重试方式。'],
+    }
+    const names = ['Agent', '调研 Bot']
+    const progressMessages = [
+      '第一版已整理好，可以先看提纲了。',
+      '已找到 3 份原始资料，可以先看来源清单。',
+    ]
+    const btn = (title, action, cls = '', disabled = false) =>
+      '<button class="' +
+      cls +
+      '" onclick="' +
+      action +
+      '" ' +
+      (disabled ? 'disabled' : '') +
+      '>' +
+      title +
+      '</button>'
+    function enter(i) {
+      tab = i
+      notice = ''
+      highlight = ''
+      banner = null
+      draw()
+    }
+    function nextTime(i) {
+      const first = active ? start : day(now)
+      const end = repeat === 2 ? day(now) + 2 : first + (repeat === 1 ? 2 : 0)
+      for (let d = Math.max(first, day(now)); d <= end; d++) {
+        const at = d * 1440 + mins(rows[i][0]) - lead
+        if (at > now && at > (skips[i] ?? -1)) return at
+      }
+      return null
+    }
+    function upcoming() {
+      const list = []
+      if (active)
+        for (const i of chosen) {
+          const at = nextTime(i)
+          if (at !== null) list.push({ at, i, text: rows[i][2] })
+        }
+      if (single && single.at > now) list.push(single)
+      return list.sort((a, b) => a.at - b.at)
+    }
+    function toggle(i) {
+      chosen.has(i) ? chosen.delete(i) : chosen.add(i)
+      draw()
+    }
+    function commit() {
+      chosen = new Set([...chosen].filter((i) => nextTime(i) !== null))
+      if (!chosen.size) return
+      active = true
+      start = day(now)
+      states = {}
+      skips = {}
+      highlight = ''
+      notice = ''
+      draw()
+    }
+    function edit() {
+      active = false
+      banner = null
+      skips = {}
+      notice = '已撤销这组提醒。重新选择并确认后生效。'
+      highlight = ''
+      draw()
+    }
+    function changeItem(i, skip) {
+      if (skip) {
+        skips[i] = nextTime(i)
+        states[i] = '已跳过'
+      } else chosen.delete(i)
+      banner = null
+      notice = skip ? '已跳过下次提醒。' : '已取消「' + rows[i][2] + '」。'
+      highlight = ''
+      draw()
+    }
+    function parseText(e) {
+      e.preventDefault()
+      manual = $('request').value.trim()
+      const rel = manual.match(/^(半小时|\d{1,3}分钟)后\s*提醒我(.+)$/)
+      const abs = manual.match(/^(今天|明天)?\s*([01]?\d|2[0-3])[:：]([0-5]\d)\s*提醒我(.+)$/)
+      const at = rel
+        ? now + (rel[1] === '半小时' ? 30 : parseInt(rel[1]))
+        : abs
+          ? (day(now) + (abs[1] === '明天' ? 1 : 0)) * 1440 + Number(abs[2]) * 60 + Number(abs[3])
+          : 0
+      const text = (rel?.[2] || abs?.[4] || '').trim()
+      if (!text || at <= now) {
+        draft = null
+        notice =
+          at && at <= now
+            ? '这个时刻已过，请明确下一个时间。'
+            : '试试「半小时后提醒我喝水」或「明天 09:00 提醒我开会」。'
+      } else {
+        draft = { at, text, i: -1 }
+        notice = ''
+      }
+      draw()
+      $('manual').scrollIntoView({ block: 'nearest' })
+    }
+    function saveSingle() {
+      if (draft && draft.at > now) {
+        single = draft
+        draft = null
+        manual = ''
+        notice = ''
+      } else notice = '确认时已过期，请重新输入时间。'
+      draw()
+    }
+    function schedule() {
+      const usable = rows.map((_, i) => i).filter((i) => nextTime(i) !== null)
+      const picked = usable.filter((i) => chosen.has(i))
+      const earliest = Math.min(...picked.map(nextTime))
+      const select = (label, items, key, val) =>
+        '<select aria-label="' +
+        label +
+        '" onchange="' +
+        key +
+        '=Number(this.value);draw()">' +
+        items
+          .map(
+            ([v, t]) =>
+              '<option value="' + v + '" ' + (val === v ? 'selected' : '') + '>' + t + '</option>',
+          )
+          .join('') +
+        '</select>'
+      const check = (i, label, on, disabled, action) =>
+        '<input aria-label="' +
+        label +
+        '" type="checkbox" ' +
+        (on ? 'checked ' : '') +
+        (disabled ? 'disabled ' : '') +
+        'onclick="event.stopPropagation();' +
+        action +
+        '">'
+      const all = usable.length > 0 && picked.length === usable.length
+      const range =
+        repeat === 2
+          ? '每天'
+          : repeat === 1
+            ? date(start * 1440) + ' 至 ' + date((start + 2) * 1440)
+            : date(start * 1440)
+      return (
+        '<div class="author"><img class="avatar" src="' +
+        icon +
+        '" alt="">Agent <small>08:35</small></div>' +
+        '<p>建议这几天白天集中开发，晚上轻量收尾，23 点睡觉。</p>' +
+        '<div class="line"><h2>每天的时间安排</h2>' +
+        (active
+          ? '<span class="status">' +
+            range +
+            ' · ' +
+            (lead ? '提前 ' + lead + ' 分钟' : '准点提醒') +
+            '</span>'
+          : '<span class="muted">勾选要提醒的时段</span>') +
+        '</div>' +
+        '<div class="table"><table><thead><tr><th>' +
+        (active
+          ? ''
+          : check(
+              -1,
+              '全选可用时段',
+              all,
+              !usable.length,
+              'chosen=new Set([' + (all ? '' : usable.join(',')) + ']);draw()',
+            )) +
+        '</th><th>时间</th><th>安排</th><th>提醒时间</th></tr></thead><tbody>' +
+        rows
+          .map(([from, to, t], i) => {
+            const at = nextTime(i),
+              on = chosen.has(i) && (at !== null || active),
+              selected = highlight === 'r' + i
+            const label =
+              at === null
+                ? active && on
+                  ? states[i] || '已到时'
+                  : '已过'
+                : on
+                  ? (day(at) > day(now)
+                      ? day(at) === day(now) + 1
+                        ? '明天 '
+                        : date(at) + ' '
+                      : '') + hm(at)
+                  : '—'
+            const action = active
+              ? on
+                ? "highlight=highlight==='r" + i + "'?'':'r" + i + "';draw()"
+                : ''
+              : at === null
+                ? ''
+                : 'toggle(' + i + ')'
+            return (
+              '<tr id="r' +
+              i +
+              '" class="' +
+              (selected ? 'highlight' : on ? 'selected' : at === null ? 'off' : '') +
+              '" onclick="' +
+              action +
+              '"><td>' +
+              (active
+                ? on
+                  ? '<button class="link" aria-label="管理' +
+                    t +
+                    '" onclick="event.stopPropagation();' +
+                    action +
+                    '">' +
+                    (selected ? '⌄' : '›') +
+                    '</button>'
+                  : ''
+                : check(i, t, on, at === null, action)) +
+              '</td><td>' +
+              from +
+              (to ? '–' + to : '') +
+              '</td><td>' +
+              t +
+              '</td><td>' +
+              label +
+              '</td></tr>' +
+              (selected && active
+                ? '<tr><td colspan="4"><div class="line"><small>' +
+                  (at === null ? '没有后续提醒' : '下次 · ' + stamp(at)) +
+                  '</small><div>' +
+                  (at !== null && repeat
+                    ? btn('跳过下一次', 'changeItem(' + i + ',true)', 'link')
+                    : '') +
+                  (at !== null ? btn('取消此项', 'changeItem(' + i + ',false)', 'link') : '') +
+                  '</div></div></td></tr>'
+                : '')
+            )
+          })
+          .join('') +
+        '</tbody></table></div>' +
+        (active
+          ? '<div class="tools"><span class="muted">点已选时段管理提醒</span>' +
+            btn('撤销整组并重选', 'edit()') +
+            '</div>'
+          : '<div class="tools"><div class="flex">' +
+            select(
+              '重复范围',
+              duration.map((t, i) => [i, t]),
+              'repeat',
+              repeat,
+            ) +
+            select(
+              '提前时间',
+              [
+                [0, '开始时'],
+                [5, '提前 5 分钟'],
+                [10, '提前 10 分钟'],
+              ],
+              'lead',
+              lead,
+            ) +
+            '</div>' +
+            btn('创建 ' + picked.length + ' 项提醒', 'commit()', 'primary', !picked.length) +
+            '</div><div class="hint">' +
+            (picked.length
+              ? '首次 ' +
+                stamp(earliest) +
+                ' · 上海时间 · ' +
+                (repeat === 1 ? '含今天，至 ' + date((day(now) + 2) * 1440) : duration[repeat]) +
+                ' · 已过时刻自动跳过'
+              : '请选择还有未来触发时间的时段。') +
+            '</div>') +
+        '<div id="manual">' +
+        (single
+          ? '<div class="box ' +
+            (highlight === 'single' ? 'note' : '') +
+            '"><div class="line"><strong>' +
+            esc(single.text) +
+            '</strong>' +
+            btn('移除', 'single=null;banner=null;draw()', 'link') +
+            '</div>' +
+            stamp(single.at) +
+            ' · ' +
+            (single.at > now ? '仅一次' : single.state) +
+            '</div>'
+          : '') +
+        '<form onsubmit="parseText(event)"><input id="request" aria-label="对话设置提醒" maxlength="88" value="' +
+        esc(manual) +
+        '" oninput="manual=this.value;draft=null;document.getElementById(\'confirm\')?.remove()" placeholder="半小时后提醒我看构建结果">' +
+        btn('预览提醒', "if(!manual){manual=$('request').placeholder;$('request').value=manual}") +
+        '</form>' +
+        (draft
+          ? '<div class="box" id="confirm"><b>' +
+            esc(draft.text) +
+            '</b><p>' +
+            stamp(draft.at) +
+            ' · 上海时间 · 仅一次</p>' +
+            btn(single ? '替换单次提醒' : '确认创建', 'saveSingle()', 'primary') +
+            ' ' +
+            btn('取消', 'draft=null;draw()') +
+            '</div>'
+          : '') +
+        '</div>'
+      )
+    }
+    function push(kind, title, text, target) {
+      banner = null
+      notice = ''
+      if (kind !== 'test' && !prefs[kind]) notice = '这类通知已关闭，消息保留在 Studio。'
+      else if (kind in events && foreground) notice = '正在查看当前会话，仅在 Studio 内显示。'
+      else if (kind === 'custom' && source && muted)
+        notice = '该 Bot 正在免打扰，消息只在交办里显示。'
+      else if (blocked) notice = '模拟系统已阻止通知。请在系统设置的「通知」中允许 CCLink Studio。'
+      else banner = { title, text, target, tab }
+      draw()
+      if (innerWidth <= 960) document.querySelector('aside').scrollIntoView({ block: 'start' })
+    }
+    function advance(miss) {
+      const list = upcoming()
+      if (!list.length) return
+      const end = miss ? Math.max(list[0].at, day(now) * 1440 + 750) : list[0].at
+      const due = list.filter((a) => a.at <= end)
+      for (const item of due) states[item.i] = miss ? '已错过' : '已到时'
+      now = end
+      highlight = ''
+      if (single && due.includes(single)) single.state = miss ? '已错过' : '已到时'
+      const item = due[0],
+        r = rows[item.i]
+      if (miss) {
+        banner = null
+        notice = '已模拟重新打开 Studio。错过 ' + due.length + ' 项提醒，未补弹。'
+        draw()
+        return
+      }
+      const extra = r ? r[0] + (r[1] ? '–' + r[1] : '') + ' · ' : ''
+      push(
+        'schedule',
+        due.length > 1 ? due.length + ' 项提醒到时间了' : item.text,
+        extra + (due.length > 1 ? due.map((x) => x.text).join('、') : '点击查看原安排'),
+        item.i === -1 ? 'single' : 'r' + item.i,
+      )
+    }
+    function visit() {
+      if (!banner) return
+      const b = banner
+      banner = null
+      tab = b.tab
+      highlight = b.target
+      notice =
+        '已回到' +
+        (tab === 0
+          ? '提醒来源'
+          : tab === 1
+            ? '原会话，未执行任何审批'
+            : tab === 2
+              ? '原任务'
+              : '通知设置') +
+        '。'
+      draw()
+      const el = $(highlight) || $('app')
+      el.scrollIntoView({ block: 'center' })
+    }
+    function work() {
+      return (
+        '<h2>整理本周开发记录</h2><p class="muted">Agent 会话　·　工作台</p><div class="box"><strong>你</strong><p>根据本周的修改整理一份周报，保存为草稿。</p><strong>Agent</strong><p>我会先核对修改记录，再整理成文档。</p>' +
+        (seen
+          ? '<div id="result" class="' +
+            (highlight === 'result' ? 'note' : 'box') +
+            '"><b>' +
+            events[seen][0] +
+            '</b><p>' +
+            {
+              approval: '写入周报草稿需要你允许。60 秒未处理将自动拒绝。',
+              done: '周报草稿已整理好，共 4 项进展，2 项待跟进。',
+              fail: '写入未完成，目标目录不可用。请检查目录后再试。',
+            }[seen] +
+            '</p>' +
+            (seen === 'approval'
+              ? btn('模拟拒绝', 'resolveRequest(false)') +
+                ' ' +
+                btn('模拟允许一次', 'resolveRequest(true)', 'primary')
+              : '') +
+            '</div>'
+          : '<small>正在整理…</small>') +
+        '</div>' +
+        '<label class="inline"><input type="checkbox" ' +
+        (foreground ? 'checked' : '') +
+        ' onchange="foreground=this.checked;banner=null;notice=\'\';draw()">模拟正在查看此会话</label>'
+      )
+    }
+    function resolveRequest(allow) {
+      seen = null
+      banner = null
+      notice = allow ? '已模拟允许一次。' : '已模拟拒绝。'
+      draw()
+    }
+    function custom() {
+      return (
+        '<h2>整理行业调研资料</h2><div class="flex">' +
+        names
+          .map((n, i) =>
+            btn(
+              n,
+              'source=' + i + ';sent=authorized=false;enter(2)',
+              source === i ? 'primary' : '',
+            ),
+          )
+          .join('') +
+        '</div><div class="box"><strong>你</strong><p>' +
+        (source ? '找到 3 份原始资料时' : '第一版整理好时') +
+        '就发条 Mac 消息给我，不用等全部完成。</p><strong>' +
+        names[source] +
+        '</strong><p>我会在达到这个条件时给这台 Mac 发一次消息。</p>' +
+        btn(
+          authorized ? '撤销本次授权' : sent ? '再次演示' : '仅允许本次任务',
+          'authorized=!authorized;sent=false;enter(2)',
+          authorized ? '' : 'primary',
+        ) +
+        (sent
+          ? '<div id="message" class="note">' +
+            progressMessages[source] +
+            '<br><small>任务仍在进行中</small></div>'
+          : '') +
+        '</div>' +
+        (source
+          ? '<label class="inline"><input type="checkbox" ' +
+            (muted ? 'checked' : '') +
+            ' onchange="muted=this.checked;draw()">单 Bot 免打扰</label>'
+          : '')
+      )
+    }
+    function settings() {
+      const options = {
+        schedule: ['时刻提醒', '按已确认的时间发送，前台也提醒。'],
+        approval: ['需要我处理', '工具审批等有明确请求的操作。'],
+        done: ['Agent 已回复', '仅提醒后台会话的本轮结束。'],
+        fail: ['运行失败', '主动停止不提醒。'],
+        custom: ['Agent 和 Bot 主动消息', '仍需本次任务授权，遵守单 Bot 免打扰。'],
+        preview: ['显示通知内容', '关闭后只显示 Studio 名称和通用提示。'],
+      }
+      return (
+        '<h2>通用　/　通知与提醒</h2>' +
+        Object.entries(options)
+          .map(
+            ([k, [title, info]]) =>
+              '<label class="row line"><span>' +
+              title +
+              '<small>' +
+              info +
+              '</small></span><input type="checkbox" ' +
+              (prefs[k] ? 'checked' : '') +
+              ' onchange="prefs[\'' +
+              k +
+              '\']=this.checked;enter(3)"></label>',
+          )
+          .join('') +
+        '<p class="hint">仅在这台 Mac 生效。关闭系统横幅不会取消计划或更改任务。</p>'
+      )
+    }
+    function guide() {
+      const list = upcoming(),
+        first = list[0]
+      let h = ''
+      if (tab === 0) {
+        h = first
+          ? '<h2>下次提醒　' +
+            hm(first.at) +
+            '</h2><p>' +
+            date(first.at) +
+            ' · ' +
+            esc(first.text) +
+            '</p>' +
+            btn('模拟到 ' + hm(first.at), 'advance(false)', 'primary wide') +
+            '<div class="line">' +
+            btn('模拟退出并错过提醒', 'advance(true)', 'link') +
+            '</div><details id="list"><summary>查看提醒（' +
+            list.length +
+            '）</summary>' +
+            list
+              .map((a) => '<div class="row">' + stamp(a.at) + '　' + esc(a.text) + '</div>')
+              .join('') +
+            '</details>'
+          : '<h2>' +
+            (active ? '没有待触发的提醒' : '从时间表创建提醒') +
+            '</h2><p>' +
+            (active
+              ? '可以撤销整组并重选，或在对话里再设一条。'
+              : '勾选时段并创建提醒，再把模拟时钟调到下一个提醒时间。') +
+            '</p>'
+        h +=
+          '<div class="tip">也可以直接说<small>' +
+          btn(
+            '「半小时后提醒我看构建结果」',
+            "manual=this.textContent.slice(1,-1);draw();$('request').form.requestSubmit()",
+            'link',
+          ) +
+          '</small><small>Studio 需保持运行，可以最小化。睡眠或完全退出期间错过的提醒，恢复时汇总显示。</small></div>'
+      } else if (tab === 1) {
+        h =
+          '<h2>模拟会话状态变化</h2><p>切到其他应用时，点击横幅返回原会话。</p><div class="flex">' +
+          Object.keys(events)
+            .map((k) =>
+              btn(
+                { approval: '待审批', done: '已回复', fail: '失败' }[k],
+                "seen='" + k + "';highlight='';push(seen,...events[seen],'result')",
+                k === 'approval' ? 'primary' : '',
+              ),
+            )
+            .join('') +
+          '</div>'
+      } else if (tab === 2) {
+        h =
+          '<h2>模拟任务进展</h2><p>' +
+          names[source] +
+          ' 想发来一条消息<br>「' +
+          progressMessages[source] +
+          '」</p>' +
+          btn(
+            sent ? '本次消息已发起' : '模拟满足条件',
+            "sent=true;authorized=false;push('custom',names[source]+' · 调研进展',progressMessages[source],'message')",
+            'primary wide',
+            !authorized,
+          ) +
+          '<div class="tip"><small>本次授权只允许发送一条进展消息。点击通知只打开来源。</small></div>'
+      } else {
+        h =
+          '<h2>测试系统通知</h2><p>正式版需在 macOS 允许通知。原型只在上方模拟。</p>' +
+          btn(
+            '发送测试通知',
+            "push('test','测试通知','你可以在这台 Mac 上收到 Studio 的提醒。','app')",
+            'primary wide',
+          ) +
+          '<div class="tip"><label class="inline"><input type="checkbox" ' +
+          (blocked ? 'checked' : '') +
+          ' onchange="blocked=this.checked;enter(3)">模拟系统阻止通知</label></div>'
+      }
+      return (
+        (banner ? '<p class="status">点击上方通知，回到 Studio 查看来源。</p>' : '') +
+        (notice ? '<div class="note">' + esc(notice) + '</div>' : '') +
+        h
+      )
+    }
+    function draw() {
+      document.querySelector('nav').innerHTML = tabs
+        .map(
+          (t, i) =>
+            '<button aria-pressed="' +
+            (i === tab) +
+            '" onclick="enter(' +
+            i +
+            ')">' +
+            t +
+            '</button>',
+        )
+        .join('')
+      $('clock').textContent = stamp(now)
+      $('context').textContent = [
+        '会话　/　这几天的作息安排',
+        '会话　/　整理本周开发记录',
+        source ? 'Bot 交办　/　调研' : '会话　/　调研',
+        'Studio 设置　/　通用',
+      ][tab]
+      $('app').innerHTML = [schedule, work, custom, settings][tab]()
+      $('guide').innerHTML = guide()
+      $('bubble').innerHTML = banner
+        ? '<button id="banner" onclick="visit()"><img src="' +
+          icon +
+          '" alt=""><span><small>现在</small><b>' +
+          (prefs.preview ? esc(banner.title) : 'CCLink Studio') +
+          '</b>' +
+          (prefs.preview ? esc(banner.text) : '你有一条新通知，点击查看。') +
+          '</span></button>'
+        : ''
+    }
+    draw()
+  </script>
+</html>

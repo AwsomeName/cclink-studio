@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CodexMessage } from './codex-app-server'
+import { codexRpcError } from './codex-runtime-policy'
 import { McpToolHost } from '../tools/tool-host'
 import { LocalCodexBackend } from './local-codex-backend'
 
@@ -11,6 +12,7 @@ const fake = vi.hoisted(() => ({
   messages: [] as Array<{ method: string; params: Record<string, unknown> }>,
   replies: [] as unknown[],
   servers: [] as unknown[],
+  toolListFailures: [] as Error[],
   incoming: null as null | ((message: CodexMessage) => void),
   fail: '',
   authenticated: true,
@@ -73,8 +75,11 @@ vi.mock('./codex-app-server', () => ({
           },
           ...fake.policyExtras,
         }
-      if (method === 'mcpServerStatus/list')
+      if (method === 'mcpServerStatus/list') {
+        const failure = fake.toolListFailures.shift()
+        if (failure) throw failure
         return { data: [{ name: 'cclink_studio', tools: {} }, ...fake.servers] }
+      }
       return { turn: { id: 'native-turn' } }
     }
     respond(_id: unknown, result: unknown) {
@@ -123,6 +128,7 @@ beforeEach(() => {
   fake.messages = []
   fake.replies = []
   fake.servers = []
+  fake.toolListFailures = []
   fake.fail = ''
   fake.authenticated = true
   fake.accountType = 'chatgpt'
@@ -291,6 +297,63 @@ describe('Codex lifecycle and authorization', () => {
     await expect(backend.sendMessage('first run')).rejects.toThrow('fixture failure')
     expect(backend.getSessionId()).toBeNull()
     expect(backend.getStatus().connected).toBe(false)
+    expect(fake.messages.filter((m) => m.method === 'mcpServerStatus/list')).toHaveLength(1)
+  })
+  describe('MCP status internal error before model submission', () => {
+    const failure = () => codexRpcError(-32603, 'SECRET', 'tools', 'mcpServerStatus/list')
+    const calls = (method: string) => fake.messages.filter((m) => m.method === method)
+
+    it('rechecks the same thread, then submits the image exactly once', async () => {
+      fake.toolListFailures.push(failure())
+      const { backend } = fixture()
+      const run = backend.sendMessage('check', {
+        images: [{ id: 'img', name: 'test.jpg', mediaType: 'image/jpeg', data: 'AQID', size: 3 }],
+      })
+      await started()
+      complete()
+      await run
+      expect(calls('thread/start')).toHaveLength(1)
+      const reads = calls('mcpServerStatus/list')
+      expect(reads).toHaveLength(2)
+      expect(reads[0]?.params.threadId).toBe('native-thread')
+      expect(reads[1]).toEqual(reads[0])
+      expect(calls('turn/start')).toHaveLength(1)
+      expect(calls('turn/start')[0]?.params.input).toContainEqual({
+        type: 'image',
+        url: 'data:image/jpeg;base64,AQID',
+      })
+    })
+    it('stops after a second failure without sending or exposing the RPC payload', async () => {
+      fake.toolListFailures.push(failure(), failure())
+      const { backend, host } = fixture()
+      const error = await backend.sendMessage('check').catch((e: Error) => e)
+      expect(error).toMatchObject({ code: 'CODEX_RPC_-32603', stage: 'tools' })
+      expect((error as Error).message).toContain('尚未发送给模型')
+      expect((error as Error).message).not.toContain('SECRET')
+      expect(calls('mcpServerStatus/list')).toHaveLength(2)
+      expect(calls('turn/start')).toHaveLength(0)
+      expect(backend.getSessionId()).toBeNull()
+      expect(host.cancelToolSession).toHaveBeenCalledWith('fixture-session')
+    })
+    it('still enforces tool isolation on the second response', async () => {
+      fake.toolListFailures.push(failure())
+      fake.servers.push({ name: 'unexpected', tools: { shell: {} } })
+      const { backend } = fixture()
+      await expect(backend.sendMessage('check')).rejects.toMatchObject({
+        code: 'CODEX_TOOL_ISOLATION_FAILED',
+      })
+      expect(calls('turn/start')).toHaveLength(0)
+    })
+    it('cancels without another read or a turn', async () => {
+      fake.toolListFailures.push(failure())
+      const { backend } = fixture()
+      const run = backend.sendMessage('check')
+      await vi.waitFor(() => expect(calls('mcpServerStatus/list')).toHaveLength(1))
+      await backend.abort()
+      await run
+      expect(calls('mcpServerStatus/list')).toHaveLength(1)
+      expect(calls('turn/start')).toHaveLength(0)
+    })
   })
   it.each([
     { accountType: 'apiKey', requiresOpenaiAuth: true, config: {} },

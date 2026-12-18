@@ -1,0 +1,489 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>文章发布 · 取消任务交互原型</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    :root {
+      color-scheme: dark;
+      font:
+        14px/1.55 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+      color: #d5d5d5;
+      background: #1e1e1e;
+    }
+    body,
+    h1,
+    h2,
+    p {
+      margin: 0;
+    }
+    body {
+      height: 100dvh;
+      display: grid;
+      grid-template-rows: auto 1fr auto;
+    }
+    button,
+    select {
+      font: inherit;
+      color: inherit;
+      background: #333;
+      border: 1px solid #484848;
+      padding: 6px 13px;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    button:hover,
+    select:hover {
+      background: #414141;
+    }
+    button:focus-visible,
+    select:focus-visible {
+      outline: 2px solid #56b5ff;
+      outline-offset: 2px;
+    }
+    button.primary {
+      background: #0878bf;
+      color: white;
+      border-color: transparent;
+    }
+    button.primary:hover {
+      background: #168bd4;
+    }
+    header,
+    nav,
+    footer,
+    section,
+    form,
+    .line {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    header {
+      background: #303030;
+      font-size: 13px;
+      padding: 9px 16px;
+      flex-wrap: wrap;
+      border-bottom: 1px solid #151515;
+    }
+    header b,
+    .push {
+      margin-right: auto;
+    }
+    header button,
+    select {
+      padding: 3px 9px;
+    }
+    header b {
+      color: #f0f0f0;
+    }
+    small,
+    label,
+    dt,
+    p,
+    .muted {
+      color: #aeaeae;
+    }
+    main {
+      display: grid;
+      grid-template-columns: 245px minmax(0, 1fr);
+      min-height: 0;
+    }
+    aside {
+      background: #252526;
+      padding: 16px 10px;
+      border-right: 1px solid #171717;
+    }
+    aside h2 {
+      margin: 0 6px 14px;
+      font-size: 14px;
+    }
+    aside button {
+      display: grid;
+      gap: 6px;
+      text-align: left;
+      width: 100%;
+      background: #263c4b;
+      border: 1px solid #357399;
+      padding: 11px;
+    }
+    aside span:first-child {
+      font-weight: 550;
+    }
+    aside small {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    #history {
+      color: #91cfff;
+    }
+    article {
+      display: grid;
+      grid-template-rows: auto minmax(0, 1fr) auto;
+      min-height: 0;
+    }
+    nav {
+      background: #292929;
+      font-size: 13px;
+    }
+    nav span {
+      padding: 9px 18px;
+      background: #1e1e1e;
+      border-top: 2px solid #008de0;
+    }
+    .content {
+      overflow: auto;
+      padding: 24px clamp(16px, 4vw, 52px);
+    }
+    .wrap,
+    section {
+      max-width: 980px;
+      margin: auto;
+      width: 100%;
+    }
+    h1 {
+      font-size: clamp(18px, 2vw, 24px);
+      margin: 4px 0;
+    }
+    h2 {
+      font-size: 15px;
+    }
+    .card {
+      margin: 20px 0 0;
+      padding: 18px;
+      background: #2c2c2c;
+      border-radius: 8px;
+      border: 1px solid #3b3b3b;
+    }
+    dl {
+      margin: 14px 0 0;
+      display: grid;
+      gap: 10px;
+      grid-template-columns: 1fr 1fr;
+    }
+    dl div {
+      padding: 11px 13px;
+      background: #1e1e1e;
+      border: 1px solid #414141;
+      border-radius: 5px;
+    }
+    .wide {
+      grid-column: 1/-1;
+    }
+    dt {
+      font-size: 13px;
+      margin-bottom: 5px;
+    }
+    dd {
+      margin: 0;
+      font-weight: 550;
+      overflow-wrap: anywhere;
+    }
+    dd small {
+      display: block;
+      font-weight: 400;
+      margin-top: 4px;
+    }
+    section {
+      padding: 16px clamp(16px, 4vw, 52px);
+      flex-wrap: wrap;
+      border-top: 1px solid #383838;
+    }
+    #notice {
+      width: 100%;
+      color: #ffb697;
+    }
+    #state {
+      display: flex;
+      gap: 9px;
+      align-items: center;
+    }
+    #state:before {
+      content: '';
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #aaa;
+    }
+    body[data-status='running'] #state:before {
+      background: #4fb7ff;
+    }
+    footer {
+      position: relative;
+      background: #007acc;
+      color: white;
+      font-size: 12px;
+      padding: 0 14px 0 6px;
+    }
+    footer button {
+      padding: 4px 9px;
+      background: transparent;
+      border: none;
+      border-radius: 0;
+    }
+    footer button:hover,
+    footer button[aria-expanded='true'] {
+      background: #ffffff22;
+    }
+    #panel {
+      position: absolute;
+      bottom: calc(100% + 5px);
+      left: 10px;
+      width: min(398px, 95vw);
+      padding: 14px;
+      color: #ddd;
+      background: #2c2c2c;
+      border: 1px solid #444;
+      border-radius: 6px;
+      box-shadow: 0 6px 28px #0007;
+    }
+    #panel button {
+      display: block;
+      width: 100%;
+      text-align: left;
+      padding: 8px 0 0;
+      font-size: 14px;
+    }
+    dialog {
+      width: min(424px, 90vw);
+      background: #292929;
+      color: inherit;
+      padding: 22px;
+      border-radius: 8px;
+      border: 1px solid #555;
+      box-shadow: 0 18px 60px #0008;
+    }
+    dialog::backdrop {
+      background: #0008;
+    }
+    dialog h2 {
+      font-size: 18px;
+    }
+    dialog p {
+      margin: 12px 0 20px;
+      line-height: 1.8;
+      color: #ccc;
+    }
+    form {
+      justify-content: flex-end;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    @media (max-width: 760px) {
+      main {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: auto minmax(0, 1fr);
+      }
+      aside {
+        padding: 8px 12px;
+      }
+      aside h2,
+      nav,
+      footer .version,
+      .path {
+        display: none;
+      }
+      aside button {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 6px 9px;
+        font-size: 12px;
+      }
+      aside small {
+        white-space: nowrap;
+      }
+      header {
+        gap: 6px;
+      }
+      header b {
+        width: 100%;
+      }
+      section {
+        gap: 8px;
+      }
+      section button {
+        padding: 6px 9px;
+      }
+      .content {
+        padding: 14px;
+      }
+      dl {
+        grid-template-columns: 1fr;
+      }
+      .card {
+        padding: 12px;
+      }
+    }
+  </style>
+  <header>
+    <b>文章发布 · 交互原型</b>
+    <label for="scene">模拟取消结果</label>
+    <select id="scene">
+      <option value="normal">正常取消</option>
+      <option value="race">确认时已在别处启动</option>
+      <option value="fail">首次保存失败</option>
+    </select>
+    <button id="reset">重置示例</button>
+  </header>
+  <main>
+    <aside>
+      <h2>文章发布</h2>
+      <button id="entry" aria-label="打开发布记录">
+        <span>罗斯福的核心精神动力：他最深的信念是什么？</span
+        ><small>CSDN <span id="history">草稿</span></small>
+      </button>
+    </aside>
+    <article>
+      <nav><span>发布 · 罗斯福的核心精神动力</span></nav>
+      <div class="content">
+        <div class="wrap">
+          <p>CSDN · 持久发布事务</p>
+          <h1>罗斯福的核心精神动力：他最深的信念是什么？</h1>
+          <p class="path">woniu-forward / 06-人物调研 / 罗斯福 / 公众号文章</p>
+          <div class="card">
+            <h2>已保存配置</h2>
+            <dl>
+              <div class="wide">
+                <dt>Markdown 文件</dt>
+                <dd>01-罗斯福的核心精神动力.md</dd>
+              </div>
+              <div>
+                <dt>网站</dt>
+                <dd>首页-CSDN创作中心<small>https://mp.csdn.net</small></dd>
+              </div>
+              <div>
+                <dt>账号</dt>
+                <dd>CSDN<small>示例账号</small></dd>
+              </div>
+              <div class="wide">
+                <dt>发布标题</dt>
+                <dd>罗斯福的核心精神动力：他最深的信念是什么？</dd>
+              </div>
+              <div class="wide">
+                <dt>平台草稿</dt>
+                <dd>尚未锁定平台草稿</dd>
+              </div>
+              <div>
+                <dt>标签</dt>
+                <dd>未填写</dd>
+              </div>
+              <div>
+                <dt>分类</dt>
+                <dd>未填写</dd>
+              </div>
+            </dl>
+          </div>
+        </div>
+      </div>
+      <section aria-label="发布操作">
+        <div id="notice" role="alert" hidden></div>
+        <span class="push" id="state" role="status"></span>
+        <button id="cancel">取消任务</button>
+        <button id="start" class="primary">开始执行</button>
+        <button id="stop" hidden>终止任务</button>
+      </section>
+    </article>
+  </main>
+  <footer>
+    <button id="work" aria-controls="panel" aria-expanded="false"></button>
+    <span class="push">AI 就绪　⑂ main</span><span class="version">CCLink Studio</span>
+    <div id="panel" hidden></div>
+  </footer>
+  <dialog id="question" aria-labelledby="heading" aria-describedby="description">
+    <h2 id="heading">取消这条发布任务？</h2>
+    <p id="description">
+      取消后，这条任务将保留在发布历史中，不能再启动。原始 Markdown、图片和平台草稿都会保留。
+    </p>
+    <form method="dialog">
+      <button value="keep" autofocus>保留任务</button
+      ><button class="primary" value="confirm">确认取消</button>
+    </form>
+  </dialog>
+  <script>
+    const byId = (id) => document.getElementById(id)
+    const work = byId('work'),
+      panel = byId('panel'),
+      question = byId('question')
+    let status, failedOnce
+    function togglePanel(open) {
+      panel.hidden = !open
+      work.setAttribute('aria-expanded', String(open))
+    }
+    function show(next, message = '') {
+      status = document.body.dataset.status = next
+      const running = status === 'running'
+      byId('history').textContent = {
+        draft: '草稿',
+        running: '执行中',
+        cancelled: '已取消',
+        stopped: '已终止',
+      }[next]
+      byId('state').textContent = {
+        draft: '尚未开始',
+        running: '执行中 · 核验账号',
+        cancelled: '已取消 · 已保留原稿和发布记录',
+        stopped: '已终止',
+      }[next]
+      byId('cancel').hidden = byId('start').hidden = status !== 'draft'
+      byId('stop').hidden = !running
+      byId('notice').textContent = message
+      byId('notice').hidden = !message
+      work.textContent = running ? '◴  1 进行中' : '后台工作'
+      panel.textContent = running ? '进行中' : '没有需要处理的事'
+      if (running) {
+        const row = document.createElement('button')
+        row.textContent = byId('entry').firstElementChild.textContent
+        row.onclick = focusTask
+        panel.append(row)
+      }
+      togglePanel(false)
+    }
+    function focusTask() {
+      togglePanel(false)
+      document.querySelector('.content').scrollTop = 0
+      byId(status === 'draft' ? 'cancel' : status === 'running' ? 'stop' : 'entry').focus()
+    }
+    function reset() {
+      failedOnce = false
+      show('draft')
+    }
+    byId('entry').onclick = focusTask
+    byId('reset').onclick = byId('scene').onchange = reset
+    byId('start').onclick = () => show('running')
+    byId('stop').onclick = () => show('stopped')
+    byId('cancel').onclick = () => {
+      question.returnValue = 'keep'
+      question.showModal()
+    }
+    question.onclose = () => {
+      if (question.returnValue !== 'confirm' || status !== 'draft') return
+      const scene = byId('scene').value
+      if (scene === 'race')
+        show('running', '任务已在别处启动，未取消。如需停止，请选择“终止任务”。')
+      else if (scene === 'fail' && !failedOnce) {
+        failedOnce = true
+        show('draft', '取消失败，未能保存变更。请重试。')
+      } else show('cancelled')
+    }
+    work.onclick = () => togglePanel(panel.hidden)
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('footer')) togglePanel(false)
+    })
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !panel.hidden) {
+        togglePanel(false)
+        work.focus()
+      }
+    })
+    reset()
+  </script>
+</html>
