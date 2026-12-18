@@ -7,7 +7,22 @@
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 :root{color-scheme:dark;--bg:#1e1e1e;--side:#252526;--line:#3c3c3c;--dim:#9da1a6;--blue:#1472bb;--link:#5aa9f0;--ok:#4ec98f;--warn:#d7ba7d}
-body{margin:0;background:var(--bg);color:#ccc;font:13px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;height:100dvh;display:flex;flex-direction:column}
+body{margin:0;background:var(--bg);color:#ccc;font:13px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;height:100dvh;display:grid;grid-template-columns:260px minmax(0,1fr);grid-template-rows:100dvh;overflow:hidden}
+.app{display:flex;flex-direction:column;min-width:0;min-height:0;height:100dvh}
+.plan{background:#17181a;border-right:1px solid #333;overflow:auto;padding:14px 14px 20px}
+.plan h2{margin:0 0 2px;font-size:15px;color:#eee}
+.plan>p{margin:0 0 10px;color:var(--dim);font-size:12px}
+.phase{margin-top:14px}
+.phase h3{margin:0 0 6px;font-size:13px;color:#eee;display:flex;gap:6px;align-items:center}
+.tag{font-size:11px;padding:0 6px;border-radius:3px;background:#1472bb;color:#fff}
+.tag.p1{background:#7a5bbf}.tag.p2{background:#555}
+.item{border:1px solid #2e2f31;border-radius:6px;padding:7px 9px;margin:5px 0;background:#1d1e20}
+.item b{color:#e6e6e6;font-weight:550}
+.item p{margin:2px 0 4px;color:var(--dim);font-size:12px;line-height:1.55}
+.item button{font-size:12px;padding:1px 9px}
+.item.cur{border-color:#1472bb;background:#1b2530}
+.flash{animation:flash 1.6s ease 2}
+@keyframes flash{0%,100%{box-shadow:none}50%{box-shadow:0 0 0 3px #f0c05a}}
 button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer;border:0;border-radius:4px;background:#393939;padding:4px 11px}
 button:hover{background:#464646}
@@ -17,8 +32,8 @@ button.primary:hover{background:#1c83cf}
 button.link{background:none;color:var(--link);padding:2px 0}
 button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid #65adf4;outline-offset:1px}
 .topbar{height:34px;flex:none;background:#323233;display:flex;align-items:center;padding:0 12px;gap:10px;font-size:12px;color:#aaa}
-.topbar .demo{margin-left:auto;display:flex;gap:12px;align-items:center;color:#d7ba7d}
-.shell{flex:1;display:grid;grid-template-columns:48px 200px minmax(0,1fr) 400px;min-height:0}
+.topbar .demo{margin-left:auto;white-space:nowrap;display:flex;gap:12px;align-items:center;color:#d7ba7d}
+.shell{flex:1;display:grid;grid-template-columns:40px 130px minmax(0,1fr) 360px;min-height:0}
 .act{background:#333;display:flex;flex-direction:column;align-items:center;padding-top:8px;gap:14px;color:#888}
 .act span.on{color:#fff}
 .side{background:var(--side);border-right:1px solid #171717;padding:8px}
@@ -92,9 +107,27 @@ th{background:#2a2a2b;color:#ddd;font-weight:500}
 .cfoot .push{margin-left:auto}
 .hint{font-size:11px;color:#777;padding:0 12px 8px}
 .plain{padding:20px;color:var(--dim)}
-.ann{position:fixed;left:60px;bottom:14px;max-width:300px;background:#3a3420;color:#e9d9a8;border-radius:6px;padding:8px 10px;font-size:12px;box-shadow:0 2px 10px #0008}
 </style>
 <body>
+<aside class="plan" aria-label="改版清单">
+  <h2>改版清单 · 请确认</h2>
+  <p>每项点「演示」，右侧原型会切到对应状态，黄框标出改动位置。进度步骤在原型里用计时模拟，实际由后端真实阶段推进。</p>
+  <div class="phase"><h3><span class="tag">P0</span>入口与基础能力</h3>
+    <div class="item" data-i="1"><b>1. 页面上的「✎ 定制」按钮</b><p>在「我的空间」页面右上角直接打开定制会话，不用再进设置。设置里的入口保留。</p><button data-demo="1">演示</button></div>
+    <div class="item" data-i="2"><b>2. 右侧面板「Agent ｜ 空间定制」切换</b><p>停在这个空间时随时切换，定制会话不再因为离开设置页而消失。</p><button data-demo="2">演示</button></div>
+    <div class="item" data-i="3"><b>3. 面板里就地准备源码</b><p>没启用 Git、没有源码时，在面板里点两下完成，不跳设置页。</p><button data-demo="3">演示</button></div>
+    <div class="item" data-i="4"><b>4. 发送图片</b><p>粘贴、拖入或点 📎 选图，最多 4 张，可移除。算力位不支持图片时直接提示。</p><button data-demo="4">演示</button></div>
+    <div class="item" data-i="5"><b>5. 真实处理进度</b><p>替换现在的「正在处理源码…」，显示读了哪些文件、生成修改、编译检查、写入；失败停在对应步骤并写原因。</p><button data-demo="5">演示</button></div>
+  </div>
+  <div class="phase"><h3><span class="tag p1">P1</span>先方案后动手、改完可撤</h3>
+    <div class="item" data-i="6"><b>6. 新功能先出方案卡</b><p>如「添加出车日记」：先列页面名、导航位置、记录字段、数据存放位置，卡里可改，点「按此方案生成」才写源码。改布局、改文字不出方案卡。</p><button data-demo="6">演示</button></div>
+    <div class="item" data-i="7"><b>7. 结果卡：看改动、左侧预览、撤销</b><p>列出改动文件并可展开差异；「在左侧预览」不跳页；「撤销这次修改」恢复本轮前源码。</p><button data-demo="7">演示</button></div>
+  </div>
+  <div class="phase"><h3><span class="tag p2">P2</span>会话保留</h3>
+    <div class="item" data-i="8"><b>8. 重启后对话还在</b><p>保存在本机该空间里，不上传、不进 Git。原型无法演示。</p></div>
+  </div>
+</aside>
+<div class="app">
 <div class="topbar">
   <b style="color:#ddd">CCLink Studio</b> · 我的空间
   <div class="demo">原型场景：
@@ -133,7 +166,7 @@ th{background:#2a2a2b;color:#ddd;font-weight:500}
     <div id="composerWrap"></div>
   </aside>
 </div>
-<div class="ann" id="ann">原型说明：页面工具栏「✎ 定制」与面板顶部分段切换是新入口；步骤推进在原型中用计时模拟，实际由后端阶段事件驱动。</div>
+</div>
 <input type="file" id="picker" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
 <script>
 const $=s=>document.querySelector(s)
@@ -278,6 +311,20 @@ $('#notReady').onchange=e=>{S.ready=!e.target.checked;S.git=0;S.src=0;renderPane
 $('#noVision').onchange=()=>renderComposer()
 $('#exitPreview').onclick=()=>{if(S.preview==='出车日记'&&!S.applied['出车日记'])S.pages=S.pages.filter(p=>p!=='出车日记');if(S.preview==='日记'&&!S.applied['日记'])S.centered=false;S.preview=null;S.current='日记';renderPage()}
 $('#applyBtn').onclick=()=>{S.applied[S.preview]=true;S.preview=null;renderPage()}
+
+function flash(sel){const el=document.querySelector(sel);if(!el)return;el.classList.remove('flash');void el.offsetWidth;el.classList.add('flash')}
+function reset(){S.entries=[];S.draft='';S.images=[];S.busy=false;S.preview=null;S.centered=false;S.applied={};S.pages=['今天','日记','主页','计划','财务'];S.current='日记';S.plan=null;S.ready=true;$('#notReady').checked=false;$('#noVision').checked=false;$('#composerWrap').innerHTML='';renderPage()}
+function sample(){const c=document.createElement('canvas');c.width=160;c.height=100;const g=c.getContext('2d');g.fillStyle='#2b2b2c';g.fillRect(0,0,160,100);g.fillStyle='#1472bb';g.fillRect(10,10,140,14);g.fillStyle='#888';for(let i=0;i<4;i++)g.fillRect(10,34+i*14,100-i*12,8);return c.toDataURL()}
+const demos={
+ 1:async()=>{reset();setMode('agent');flash('#customBtn');await wait(900);setMode('space');flash('#customBtn')},
+ 2:async()=>{reset();setMode('space');flash('.seg');await wait(900);setMode('agent');flash('.seg');await wait(900);setMode('space')},
+ 3:async()=>{reset();$('#notReady').checked=true;S.ready=false;S.git=0;S.src=0;setMode('space');flash('.prep')},
+ 4:async()=>{reset();setMode('space');S.images=[sample(),sample()];S.draft='照这张截图改主页的配色';renderComposer();flash('#comp')},
+ 5:async()=>{reset();setMode('space');S.draft='把日记标题居中，正文保持不变';renderComposer();send();await wait(50);flash('.steps')},
+ 6:async()=>{reset();setMode('space');S.draft='我想在这里添加一个出车日记';renderComposer();await send();flash('#goPlan')},
+ 7:async()=>{reset();setMode('space');S.draft='我想在这里添加一个出车日记';renderComposer();await send();$('#goPlan').click();await wait(3000);const e=S.entries.at(-1);e.open=0;renderPanel();flash('#log .card:last-child')}
+}
+document.querySelectorAll('[data-demo]').forEach(b=>b.onclick=()=>{document.querySelectorAll('.item').forEach(x=>x.classList.toggle('cur',x.dataset.i===b.dataset.demo));demos[b.dataset.demo]()})
 renderPage();setMode('agent')
 </script>
 </body>
