@@ -996,6 +996,9 @@ export class BrowserToolModule implements ToolModule {
           initialDraftSave?.arm()
           publicationSubmit?.arm()
           imageUpload?.arm?.()
+          if (actionType === 'closeTab' && actionLogId && expectedTask) {
+            this.browserTaskRuntime!.beginAgentTabClose(actionLogId, String(params.tabId))
+          }
           dispatched = true
         },
         trustedBodyHtml,

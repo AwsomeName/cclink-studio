@@ -1,3 +1,9 @@
+import {
+  ordinaryAgentChat,
+  handoffLabels,
+  type HandoffRequest,
+  type HandoffResult,
+} from '../../shared/agent-handoff'
 import { retainMachineAccess } from './personal-space-access'
 import { detectLocalClaudeForOwnLogin } from './claude-code-detector'
 import { tmpdir } from 'node:os'
@@ -416,6 +422,7 @@ export class AgentBridge {
     conversationId = DEFAULT_CONVERSATION_ID,
     context?: AgentSendMessageContext,
   ): Promise<AgentRunConfigurationReceipt> {
+    if (this.switching.has(conversationId)) throw Error('正在切换算力位，请稍候')
     const requestedRuntime = context?.automaticRuntime
       ? this.automaticTaskBinding(conversationId)
       : context?.runtimeBinding
@@ -423,6 +430,7 @@ export class AgentBridge {
       requestedRuntime ?? this.conversationRuntimeBindings.get(conversationId),
     )
     if (effectiveRuntime.kind === 'claude-local') await this.prepareLocalClaude()
+    if (this.switching.has(conversationId)) throw Error('正在切换算力位，请稍候')
     this.checkOwnerRoleChange(conversationId)
     if (this.configurationChangePending) {
       throw new Error('Agent 配置正在切换，请稍后重试')
@@ -572,6 +580,14 @@ export class AgentBridge {
       await this.runtime.sendMessage(
         buildAgentMessageWithContext(studioContext ? `${studioContext}\n${message}` : message, {
           resources: context?.resources,
+          reviewContext:
+            context?.interactiveLocalMessage &&
+            ordinaryAgentChat(conversationId) &&
+            !context.automaticRuntime &&
+            !context.ownerSession &&
+            !workTask
+              ? context.reviewContext
+              : undefined,
           skills: resolvedSkills.map((skill) => ({
             skillId: skill.skillId,
             version: skill.version,
@@ -601,6 +617,14 @@ export class AgentBridge {
           articlePublishingPolicy: context?.articlePublishingPolicy,
           imageResearchPolicy: context?.imageResearchPolicy,
           ownerExecutionId: context?.ownerExecutionId,
+          ...(context?.interactiveLocalMessage &&
+          ordinaryAgentChat(conversationId) &&
+          context.images?.length &&
+          !context.ownerExternalInput &&
+          !resourceContext.mountedResourceIds.length &&
+          !resourceContext.activeBrowser?.title
+            ? { onlyImageAttachments: true as const }
+            : {}),
           ownerExternalInput: !!(
             context?.ownerExternalInput ||
             resourceContext.mountedResourceIds.length ||
@@ -1140,12 +1164,17 @@ export class AgentBridge {
 
   /** 后端是否正在处理一条消息（响应进行中） */
   isBusy(conversationId = DEFAULT_CONVERSATION_ID): boolean {
-    return this.preparingRuns.has(conversationId) || this.runtime.isBusy(conversationId)
+    return (
+      this.switching.has(conversationId) ||
+      this.preparingRuns.has(conversationId) ||
+      this.runtime.isBusy(conversationId)
+    )
   }
 
   beginConfigurationChange(): boolean {
     if (
       this.configurationChangePending ||
+      this.switching.size > 0 ||
       this.runtimeStateStore.hasActiveRuns() ||
       this.runtime
         .getConversationIds()
@@ -1159,6 +1188,113 @@ export class AgentBridge {
 
   endConfigurationChange(): void {
     this.configurationChangePending = false
+  }
+
+  private readonly switching = new Set<string>()
+
+  async handoff(
+    id: string,
+    request: HandoffRequest,
+    stillCurrent: () => boolean,
+  ): Promise<HandoffResult> {
+    const workspace = request.workspaceRef
+    if (
+      !ordinaryAgentChat(id) ||
+      !workspace ||
+      workspace.kind === 'remote' ||
+      this.switching.has(id) ||
+      this.runtimeStateStore.hasActiveRuns(id)
+    )
+      throw Error('只能交接已停止的普通本机会话')
+    const key = workspaceRefKey(workspace)
+    const check = () => {
+      const live = this.runtime.getStatus(id)
+      const source = this.conversationRuntimeBindings.get(id)
+      const previous = this.runtimeStateStore.getSession(id)
+      if (
+        !stillCurrent() ||
+        this.configurationChangePending ||
+        this.runtimeStateStore.hasActiveRuns(id) ||
+        live.connected ||
+        live.runId ||
+        this.preparingRuns.has(id) ||
+        (source && source.kind !== request.from) ||
+        (previous && previous.workspaceKey !== key) ||
+        (this.conversationWorkspaceKeys.has(id) && this.conversationWorkspaceKeys.get(id) !== key)
+      )
+        throw Error('原会话仍在运行，或工作空间和运行环境已变化')
+      if (request.quotaRunId) {
+        const run = this.runtimeStateStore.getRun(id, request.quotaRunId)
+        if (
+          !source ||
+          this.runtimeStateStore.latestRunId(id) !== request.quotaRunId ||
+          run?.status !== 'failed' ||
+          run.workspaceKey !== key ||
+          run.errorCode !== 'quota_exhausted'
+        )
+          throw Error('未确认当前任务额度耗尽')
+      }
+    }
+    this.switching.add(id)
+    try {
+      await this.runtime.getBackend(id).waitForTerminalCleanup?.()
+      check()
+      const skipped: string[] = []
+      for (const target of new Set(request.targets)) {
+        // A manually selected Host may precede the still-bound local runtime.
+        // Only reconsider that local slot through its normal readiness and billing checks.
+        if (target === request.from && (!request.returningFromHost || request.quotaRunId)) continue
+        // CodexHost owns its own thread. Keep the local binding for the next local turn.
+        if (target === 'codexhost') {
+          if (!request.quotaRunId) throw Error('远端接力需要确认本轮额度耗尽')
+          check()
+          return { target, skipped }
+        }
+        try {
+          if (target === 'claude-local') {
+            await this.prepareLocalClaude()
+            if (!this.localClaudeStatus?.installed) throw Error('未安装')
+          } else {
+            if (target === 'claude-code') {
+              const settings = this.deps.getSettingsSnapshot?.() ?? DEFAULT_SETTINGS
+              if (
+                request.api?.provider !== settings.provider ||
+                request.api.modelName !== settings.modelName ||
+                request.api.apiBaseUrl !== settings.apiBaseUrl
+              )
+                throw Error('请确认当前服务商和 API 计费')
+            }
+            await selectAutomaticTaskAgent({
+              workspacePath: workspace.kind === 'local' ? workspace.path : undefined,
+              claudeConfig: this.defaultAgentConfig,
+              signal: AbortSignal.timeout(16000),
+              order: [target],
+            })
+          }
+        } catch (error) {
+          skipped.push(handoffLabels[target] + ' · ' + this.extractErrorMessage(error))
+          continue
+        }
+        check()
+        const oldSession = this.runtimeStateStore.getSession(id)
+        await this.runtimeStateStore.clearSession(id)
+        try {
+          check()
+        } catch (error) {
+          if (oldSession) await this.runtimeStateStore.rememberSession(oldSession)
+          throw error
+        }
+        this.sessionDiagnosticRefs.delete(this.runtime.getStatus(id).sessionId)
+        this.trustedClaudeSessions.delete(id)
+        this.runtime.resetSession(id)
+        this.bindConversationRuntime(id, { kind: target })
+        this.conversationWorkspaceKeys.set(id, key)
+        return { target, skipped }
+      }
+      throw Error(skipped.join('；') || '没有其他可用算力位')
+    } finally {
+      this.switching.delete(id)
+    }
   }
 
   /** 重置会话 */
@@ -1181,6 +1317,7 @@ export class AgentBridge {
     workspaceKey: string | null = null,
   ): void | Promise<void> {
     const restore = () => {
+      if (this.switching.has(conversationId)) throw Error('正在切换算力位')
       this.checkOwnerRoleChange(conversationId)
       if (this.preparingRuns.has(conversationId))
         throw new Error('Agent 正在启动，不能恢复或切换会话')
@@ -1273,6 +1410,7 @@ export class AgentBridge {
 
   /** 销毁一个会话 backend（关闭历史会话时释放资源） */
   async closeConversation(conversationId = DEFAULT_CONVERSATION_ID): Promise<void> {
+    if (this.switching.has(conversationId)) throw Error('正在切换算力位')
     const status = this.runtime.getConversationIds().includes(conversationId)
       ? this.runtime.getStatus(conversationId)
       : undefined
@@ -1578,7 +1716,11 @@ export class AgentBridge {
       return this.browserCompletionError(
         event,
         'browser_task_not_successful',
-        `关联 BrowserTask 已${task.status === 'failed' ? '失败' : '取消'}，Agent 本轮不能标记成功。`,
+        task.failureReason === 'tab_closed'
+          ? '任务完成前网页已关闭，本轮操作中断。'
+          : task.status === 'cancelled'
+            ? '浏览器任务已终止。'
+            : task.errorMessage || '浏览器操作失败，请检查网页后重试。',
       )
     }
     if (task.status === 'paused' && task.takeoverReason) {

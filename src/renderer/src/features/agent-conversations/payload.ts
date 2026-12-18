@@ -122,10 +122,36 @@ export function buildAgentSendPayload(
     sessionCompatibilityFingerprint: conversation?.sessionCompatibilityFingerprint ?? null,
     configuration: conversation?.configuration,
     continuity: buildConversationContinuity(conversation, message),
+    reviewContext: latestReviewContext(conversation),
     ...(conversation?.runtime.workspaceRef
       ? { workspaceRef: conversation.runtime.workspaceRef }
       : {}),
   }
+}
+
+function latestReviewContext(conversation?: AgentConversationState): string | undefined {
+  if (!conversation) return
+  const messages = conversation.messages
+  const reviews: string[] = []
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]
+    if (m.role === 'system' && m.id.startsWith('workspace-binding-')) break
+    if (
+      conversation.sessionId &&
+      m.role === 'assistant' &&
+      !m.isStreaming &&
+      getContinuityMessageText(m)
+    )
+      break
+    if (m.role === 'system' && m.id.startsWith('review-')) {
+      reviews.unshift(m.rawText.trim())
+      if (reviews.length === 3) break
+    }
+    if (!conversation.sessionId && i <= messages.length - 10) break
+  }
+  if (!reviews.length) return
+  const text = reviews.join('\n\n')
+  return text.length <= 12000 ? text : '[前文已截断]\n' + text.slice(-11990)
 }
 
 function formatBytes(bytes: number): string {
@@ -149,9 +175,11 @@ export function buildConversationContinuity(
   }
 
   const continuityCandidates = messages.flatMap((message, index) => {
+    if (message.id.startsWith('review-')) return []
     const text = getContinuityMessageText(message)
     return text ? [{ index, role: message.role, text: truncateContinuityText(text) }] : []
   })
+  const anchor = continuityCandidates.find(({ role }) => role === 'user')
   const selectedMessageIndexes = new Set([
     ...continuityCandidates.slice(-MAX_CONTINUITY_RECENT_MESSAGES).map(({ index }) => index),
     ...continuityCandidates
@@ -163,6 +191,48 @@ export function buildConversationContinuity(
     .filter(({ index }) => selectedMessageIndexes.has(index))
     .slice(-MAX_CONTINUITY_MESSAGES)
     .map(({ role, text }) => ({ role, text }))
+  if (
+    anchor &&
+    !selectedMessageIndexes.has(anchor.index) &&
+    messages.some((m) => m.id.startsWith('handoff-'))
+  ) {
+    if (recentMessages.length === MAX_CONTINUITY_MESSAGES) recentMessages.shift()
+    recentMessages.unshift({ role: 'user', text: anchor.text })
+  }
+  // Preserve only tool names, affected paths and reported outcomes. Never replay arguments,
+  // command text, raw tool output or thinking as instructions.
+  if (
+    !conversation.sessionId &&
+    messages.some((m) => m.role === 'system' && m.id.startsWith('handoff-'))
+  ) {
+    const blocks = messages.slice(-30).flatMap((m) => m.content)
+    const results = new Map(
+      blocks.flatMap((b) =>
+        b.type === 'tool_result' ? [[b.tool_use_id, b.is_error ? '失败' : '已返回'] as const] : [],
+      ),
+    )
+    const actions = blocks
+      .flatMap((b) => {
+        if (b.type !== 'tool_use') return []
+        const path = b.input?.file_path ?? b.input?.path
+        return [
+          b.name +
+            (typeof path === 'string' ? ' ' + path.slice(0, 180) : '') +
+            ' · ' +
+            (results.get(b.id) ?? '结果待核对'),
+        ]
+      })
+      .slice(-6)
+    if (actions.length) {
+      if (recentMessages.length === MAX_CONTINUITY_MESSAGES) recentMessages.splice(1, 1)
+      recentMessages.push({
+        role: 'system',
+        text: truncateContinuityText(
+          '交接前的工具记录，先核实现状，不要重复执行：' + actions.join('；'),
+        ),
+      })
+    }
+  }
   const tasks = findLatestTasks(messages)
 
   return recentMessages.length > 0 || tasks.length > 0 ? { recentMessages, tasks } : undefined

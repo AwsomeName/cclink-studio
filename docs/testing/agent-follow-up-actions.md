@@ -1,5 +1,23 @@
 # Agent 后续消息操作验收
 
+## 2026-12-18 会话中改变方向
+
+### 用户功能进度
+
+1. 在本机 Codex 会话选择“编辑器”范围，发送“列举 20 个软件设计原则，最后回复 ORIGINAL_DONE，不调用工具”。运行期间用 Enter 排入 B、C，再点“暂停队列”便于检查顺序。
+2. 在当前会话输入“停止列举，最终只回复 STEER_OK”，按 ⌘ Enter。立刻在输入框写新草稿。右侧、居中和工作台标签页均在真实 Electron 中得到 STEER_OK，收到补充回执，只有一个 Studio Run，原队列仍按 B、C 暂停，新草稿保留。
+3. 已开启对话的回环 CodexHost 上重复操作，排入 B 后暂停。真实 Codex 返回原轮次回执并回复 STEER_OK，队列和后写草稿保留。尚未验证跨设备网络及其他远端 AI 的实际行为。CCLink 远程留待下个版本。
+4. 本机 Codex 默认“全部”范围两次在模型启动前遇到 MCP 配置加载 RPC -32603，未进入转向步骤。未绕开权限校验。
+5. 本机 Claude 在“编辑器”范围用同类文字任务复验。运行时报告支持补充，120 秒内未返回对应接收回执，Studio 显示接收未确认，保留补充内容和两条队列项。未验证模型实际采纳。Studio API 通道本轮只做自动化回归。
+
+### 工程准备度
+
+主进程和渲染进程类型检查、改动文件的 ESLint、上下文操作边界检查通过。相关 16 个测试文件共 458 项通过，另有 1 项需单独开启的本机 Codex MCP 测试跳过。
+
+运行 `node scripts/agent-follow-up-smoke.mjs --supplement --codex --editor`。居中模式加 `--center`，标签页加 `--workbench`。设置 `STUDIO_TEST_HOST_RUNTIME` 为本机 CodexHost 的 `web-server.mjs` 路径可复验回环主机。脚本使用隔离工作目录和 Studio 配置，CLI 沿用其自身登录及原生会话存储。会消耗对应账号的模型额度。测试后关闭进程并清理本次隔离目录。
+
+## 2026-11-06 Claude 历史验收
+
 日期：2026-11-06（Asia/Shanghai）。产品规则见[设计文档](../features/agent-follow-up-actions.md)，[效果图](../design/agent-follow-up-actions/README.md)仍作为设计原型单独保存。
 
 ## 用户功能进度

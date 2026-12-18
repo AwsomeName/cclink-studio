@@ -80,6 +80,29 @@ it('refuses links in the registry path and duplicate IDs', async () => {
   await expect(readHubOverview(other)).rejects.toThrow('目录不可用')
 })
 
+it('keeps Hub documents but drops machine overrides and individual histories from v2 caches', async () => {
+  const { readHubCache } = await import('./project-hub-cache')
+  const repository = 'demo/hub'
+  const history = { repo: 'demo/app', checkedAt: 1, branch: 'main', commits: [] }
+  const legacy = {
+    ...(await readHubOverview(root)),
+    directory: '',
+    repository,
+    readerVersion: 2,
+    revision: 'a'.repeat(40),
+    documents: { 'projects/app/README.md': 'Hub description' },
+    catalog: { repository, cards: [{ id: 'app', name: 'Local name' }] },
+    histories: { app: history },
+    hubHistory: history,
+  }
+  await writeFile(join(home.path, 'project-board-cache.json'), JSON.stringify(legacy))
+  const cached = await readHubCache(home.path, repository)
+  expect(cached?.documents).toEqual(legacy.documents)
+  expect(cached?.catalog).toBeUndefined()
+  expect(cached?.hubHistory).toBeUndefined()
+  expect(cached).not.toHaveProperty('histories')
+})
+
 it('restores a scoped offline cache on restart and keeps the original binding after an invalid switch', async () => {
   const { writeHubCache } = await import('./project-hub-cache')
   const profile = { repository: 'demo/hub', cards: [] }

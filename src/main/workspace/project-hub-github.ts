@@ -1,10 +1,5 @@
 import { z } from 'zod'
-import {
-  hubRepo,
-  type HubHistory,
-  type HubOverview,
-  type HubCatalog,
-} from '../../shared/project-hub'
+import { hubRepo, type HubHistory, type HubOverview } from '../../shared/project-hub'
 import { knownFile, parseHub, selectText, MAX_FILE, type HubFile } from './project-hub'
 
 const sha = z.string().regex(/^[a-f0-9]{40}$/)
@@ -135,18 +130,10 @@ function history(repo: string, input: unknown): HubHistory {
       })) ?? [],
   }
 }
-function stale(repo: string, prior: HubHistory | undefined, error: unknown): HubHistory {
-  return {
-    ...(prior?.repo === repo ? prior : { repo, commits: [], branch: '', checkedAt: 0 }),
-    error: error instanceof HubReadError ? error.message : '读取失败，请稍后刷新',
-  }
-}
-
 async function getDocuments(
   api: HubTransport,
   repo: string,
   revision: string,
-  preset: HubCatalog | undefined,
 ): Promise<HubOverview> {
   const listing = tree.safeParse(
     await api('repos/' + repo + '/git/trees/' + revision + '?recursive=1'),
@@ -181,7 +168,7 @@ async function getDocuments(
     })
   }
   try {
-    return parseHub('', files, texts, issues, preset, repo, revision)
+    return parseHub('', files, texts, issues, repo, revision)
   } catch {
     throw new HubReadError('未找到有效的 projects/registry.json，请检查汇总仓库。')
   }
@@ -189,59 +176,16 @@ async function getDocuments(
 export async function readGithubBoard(
   api: HubTransport,
   repo: string,
-  preset?: HubCatalog,
   previous?: HubOverview,
 ): Promise<HubOverview> {
   const head = history(repo, (await query(api, field(repo) + '{' + historyFields + '}')).repository)
   const revision = head.commits[0]?.sha
   if (!revision) throw new HubReadError('Hub 默认分支没有提交。')
   const prior = previous?.repository === repo ? previous : undefined
-  // Re-check business repositories even when the Hub itself hasn't changed.
+  // Registry URLs are navigation targets only. Never query repositories listed in a Hub.
   const data =
-    prior?.revision === revision &&
-    prior.readerVersion === 2 &&
-    !prior.issues.length &&
-    (prior.files.includes('projects/board.json') ||
-      JSON.stringify(prior.catalog) === JSON.stringify(preset))
-      ? { ...prior, readAt: Date.now(), histories: {}, offline: false }
-      : await getDocuments(api, repo, revision, preset)
-  const histories: HubOverview['histories'] = {}
-  const repos = new Set<string>()
-  for (const p of data.projects) {
-    // An unlinked repo may only be added explicitly by the machine's owner, not by a Markdown link.
-    const reference =
-      preset?.repository === repo ? preset.cards.find((c) => c.id === p.id)?.reference : undefined
-    const target = p.repo ?? reference
-    if (!target) continue
-    if (target.toLowerCase() === repo.toLowerCase()) histories[target] = head
-    else if (target.split('/')[0].toLowerCase() !== repo.split('/')[0].toLowerCase())
-      histories[target] = stale(target, undefined, new HubReadError('跨组织仓库未授权'))
-    else if (repos.size < 100) repos.add(target)
-    else
-      histories[target] = stale(
-        target,
-        prior?.histories[target],
-        new HubReadError('超过 100 个仓库读取上限'),
-      )
-  }
-  const todo = Array.from(repos)
-  while (todo.length) {
-    const batch = todo.splice(0, 20)
-    try {
-      const values = await query(
-        api,
-        batch.map((r, i) => 'r' + i + ':' + field(r) + '{' + historyFields + '}').join(' '),
-      )
-      batch.forEach((r, i) => {
-        try {
-          histories[r] = history(r, values['r' + i])
-        } catch (e) {
-          histories[r] = stale(r, prior?.histories[r], e)
-        }
-      })
-    } catch (e) {
-      for (const r of batch) histories[r] = stale(r, prior?.histories[r], e)
-    }
-  }
-  return { ...data, histories, readAt: Date.now() }
+    prior?.revision === revision && prior.readerVersion === 3 && !prior.issues.length
+      ? { ...prior, offline: false, cliLogin: undefined }
+      : await getDocuments(api, repo, revision)
+  return { ...data, hubHistory: head, readAt: Date.now() }
 }

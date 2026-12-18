@@ -9,7 +9,7 @@ import { useUIStore } from '../../stores/ui-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useToastStore } from '../common/Toast'
 import { useCommandShortcutLabel } from '../../features/shortcuts/use-command-shortcut-label'
-import { observeBrowserHistoryChanged } from '../../features/browser/browser-history-events'
+import { useBrowserHistory } from '../../features/browser/use-browser-history'
 import { openDefaultBrowserTab } from '../../features/web-resources/open-default-browser-tab'
 import { findOrdinaryBrowserTabByUrl } from '../sidebar/browser-sidebar-view-model'
 import { useRecentlyClosedStore } from '../../features/tab-recovery/recently-closed-store'
@@ -99,7 +99,7 @@ export function RecentlyClosedMenu({
     },
     [isControlled, onOpenChange],
   )
-  const [history, setHistory] = useState<BrowserHistoryEntry[]>([])
+  const { history } = useBrowserHistory(HISTORY_PREVIEW_LIMIT, open)
   const [missingFiles, setMissingFiles] = useState<Set<string>>(new Set())
   const internalAnchorRef = useRef<HTMLDivElement>(null)
   const anchorRef = externalAnchorRef ?? internalAnchorRef
@@ -110,20 +110,6 @@ export function RecentlyClosedMenu({
   const reopenShortcut = useCommandShortcutLabel('workbench.reopenClosedTab')
   const showToast = useToastStore((state) => state.show)
   const visibleBatches = storeWorkspaceKey && activeWorkspaceRef.kind === 'local' ? batches : []
-
-  const loadHistory = useCallback(async (): Promise<void> => {
-    try {
-      setHistory(await window.cclinkStudio.browser.listHistory(HISTORY_PREVIEW_LIMIT))
-    } catch {
-      setHistory([])
-    }
-  }, [])
-
-  useEffect(() => {
-    if (!open) return
-    void loadHistory()
-    return observeBrowserHistoryChanged(() => void loadHistory())
-  }, [open, loadHistory])
 
   useEffect(() => {
     if (!open) return

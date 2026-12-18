@@ -37,3 +37,29 @@ it('projects times, reasoning summaries and named steps, never raw reasoning', (
     },
   ])
 })
+
+it('only permits replay after a typed Host hard limit on a complete, untouched user turn', () => {
+  const user = { type: 'userMessage', id: 'u', content: [{ type: 'text', text: 'hello' }] }
+  const turn = {
+    status: 'failed',
+    error: { message: 'usageLimitExceeded', codexErrorInfo: 'usageLimitExceeded' },
+    items: [user],
+  }
+  const data = [
+    turn,
+    { ...turn, items: [user, { type: 'mcpToolCall' }] },
+    { ...turn, itemsView: 'summary' },
+    { ...turn, error: { message: 'usageLimitExceeded', codexErrorInfo: 'rateLimitExceeded' } },
+    { ...turn, status: 'interrupted' },
+    { ...turn, items: [user, { type: 'agentMessage' }] },
+  ].map((t, i) => ({ ...t, id: 't' + i }))
+  const view = projectSnapshot({ turnsPage: { data } }, { reasons: new Map(), stopping: new Set() })
+  expect(view.turns.map((t) => t.quota)).toEqual([
+    'exhausted',
+    'review',
+    'review',
+    undefined,
+    undefined,
+    'review',
+  ])
+})

@@ -5,6 +5,8 @@
 - 负责人：CCLink Studio Maintainers
 - 复审：ADR 0006 中“ACP Client 与外部 Agent 协议是非目标”的条款
 
+> 适用范围更新（2026-12-18）。下文的 Full Access 限制及复审条件针对当时的 `codex-acp`，该运行时已由 [ADR 0028](./0028-retire-codex-acp-runtime.md) 停用。后续固定 ACP 实现按各自决策核验权限。现有 agy 的纯文本、委派及编辑权限分别见 [0030](./0030-curated-acp-runtimes-agy.md)、[0047](./0047-agy-delegation-project-folder.md) 和 [0062](./0062-agent-full-access.md)。新增实现仍需单独确认。
+
 ## 问题
 
 Studio 当前以本地 Claude Code / Claude Agent SDK 作为唯一完整工具 Agent。用户需要在保留
@@ -43,7 +45,7 @@ ADR 0006 为避免任意 Agent、公共 Registry 和第二套产品状态进入 
    中性事件，不先重写 Claude backend。
 7. Codex ACP 使用独立 `CredentialService` 凭证。子进程使用隔离 `CODEX_HOME`、`NO_BROWSER=1`
    和工作空间受限模式，不继承其他模型凭证，不读取 `~/.codex`，不设置 `CODEX_PATH`。
-8. ACP 权限首版只允许一次性批准和拒绝；只有不扩张 workspace、network 或命令策略边界时才
+8. 已停用的 Codex ACP 首版只允许一次性批准和拒绝；只有不扩张 workspace、network 或命令策略边界时才
    可允许会话级批准。Full Access、额外 writable root、网络和策略 amendment 不进入首版。
 
 ## 不变量

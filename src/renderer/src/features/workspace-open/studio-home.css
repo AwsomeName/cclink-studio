@@ -1,0 +1,394 @@
+.studio-home {
+  --sh-link: color-mix(in srgb, var(--text-primary) 62%, var(--accent));
+  --sh-line: color-mix(in srgb, var(--text-secondary) 75%, var(--bg-workbench));
+  --sh-rule: color-mix(in srgb, var(--text-secondary) 23%, var(--bg-workbench));
+  box-sizing: border-box;
+  max-width: 1100px;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  margin: auto;
+  overflow: auto;
+  padding: clamp(22px, 4vh, 38px) 4% 24px;
+  container-type: inline-size;
+  color: var(--text-primary);
+  font-size: 14px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.studio-home :is(h1, h2, p, ul, ol) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.studio-home :is(h1, h2) {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.studio-home h1 {
+  font-size: 23px;
+  line-height: 1.3;
+}
+.studio-home h2 {
+  font-size: 14px;
+}
+.studio-home button,
+.workspace-brief .studio-home-create button,
+.workspace-brief .studio-home-back {
+  font: inherit;
+  cursor: pointer;
+  border: 0;
+  border-radius: 3px;
+  padding: 2px 5px;
+  background: transparent;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+.studio-home button:hover,
+.studio-home-create button:hover {
+  color: var(--text-active);
+  background: var(--bg-hover);
+}
+.studio-home button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.studio-home button:focus-visible,
+.studio-home-create button:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+.studio-home small,
+.studio-home footer {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+.sh-bar,
+.sh-controls,
+.studio-home footer,
+.studio-home-create > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.sh-bar > :last-child:not(small) {
+  margin-left: auto;
+}
+.studio-home header.sh-bar {
+  gap: 13px;
+  flex-wrap: nowrap;
+}
+.studio-home header.sh-bar div {
+  min-width: 0;
+}
+.studio-home header.sh-bar small {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-family: monospace;
+  margin-top: 4px;
+}
+.studio-home header.sh-bar button,
+.studio-home-create > div button:first-of-type {
+  font-size: 12.5px;
+  flex: none;
+  border: 1px solid var(--border-color);
+  padding: 4px 10px;
+}
+.studio-home .sh-summary {
+  margin-top: 15px;
+  line-height: 1.8;
+}
+.studio-home .sh-plan,
+.studio-home .sh-grid,
+.studio-home > section:not(.sh-plan),
+.studio-home footer {
+  margin-top: 19px;
+  padding-top: 16px;
+  border-top: 1px solid var(--sh-rule);
+}
+.sh-controls {
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.sh-controls button[aria-label] {
+  font-size: 19px;
+  line-height: 1;
+}
+.studio-home .sh-stages {
+  display: flex;
+  position: relative;
+  overflow-x: auto;
+  margin: 12px 0;
+  scrollbar-width: thin;
+}
+.sh-stages > li {
+  flex: 1 0 165px;
+  min-width: 0;
+  position: relative;
+}
+.sh-stages li + li:before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 77px;
+  bottom: 15px;
+  border-left: 1px solid var(--sh-rule);
+  pointer-events: none;
+}
+.sh-stages li > button {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  width: 100%;
+  height: 100%;
+  padding: 12px 0 16px;
+  text-align: center;
+}
+.sh-stages button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--sh-link) 9%, var(--bg-workbench));
+  box-shadow: inset 0 -2px var(--sh-link);
+}
+.sh-date {
+  font:
+    14px/24px ui-monospace,
+    Menlo,
+    monospace;
+}
+.sh-stages strong {
+  font-size: 15px;
+  font-weight: 550;
+  line-height: 28px;
+  margin: 2px 0 8px;
+}
+.sh-stages button:is([aria-pressed='true'], [aria-current='step']) :is(.sh-date, strong) {
+  color: var(--sh-link);
+}
+.sh-axis {
+  position: relative;
+  height: 32px;
+}
+.sh-axis:before,
+.sh-axis:after,
+.sh-axis i {
+  position: absolute;
+  content: '';
+}
+.sh-axis:before {
+  top: 15px;
+  left: 0;
+  right: 0;
+  border-top: 2px solid var(--sh-line);
+}
+.sh-axis:after {
+  right: 0;
+  top: 11px;
+  height: 8px;
+  width: 8px;
+  border: solid var(--sh-line);
+  border-width: 2px 2px 0 0;
+  transform: rotate(45deg);
+  z-index: 1;
+}
+.sh-stages li:first-child .sh-axis:before {
+  left: 10%;
+}
+
+.sh-stages li:last-child .sh-axis:before,
+.sh-stages li:last-child .sh-axis:after {
+  right: 10%;
+}
+.sh-axis i {
+  width: 11px;
+  height: 11px;
+  box-sizing: border-box;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  border: 2px solid var(--sh-line);
+  background: var(--bg-workbench);
+  box-shadow: 0 0 0 3px var(--bg-workbench);
+}
+.sh-stages [aria-pressed='true'] .sh-axis i,
+.sh-stages [aria-current='step'] .sh-axis i {
+  background: var(--sh-link);
+  border-color: var(--sh-link);
+}
+.sh-stages [aria-current='step'] .sh-axis i {
+  box-shadow:
+    0 0 0 3px var(--bg-workbench),
+    0 0 0 4px var(--sh-link);
+}
+.sh-tasks {
+  display: grid;
+  align-self: center;
+  width: min(100%, 172px);
+  box-sizing: border-box;
+  padding-inline: 9px;
+  gap: 5px;
+  text-align: left;
+  font-size: 13px;
+}
+.sh-tasks > span {
+  display: flex;
+  gap: 7px;
+  text-wrap: pretty;
+}
+.sh-tasks > span:before {
+  content: '';
+  margin-top: 0.72em;
+  flex: none;
+  border-radius: 50%;
+  width: 4px;
+  height: 4px;
+  background: var(--sh-line);
+}
+.sh-detail {
+  font-size: 13px;
+  line-height: 1.8;
+}
+.sh-detail small,
+.studio-home h2 small {
+  margin-right: 9px;
+}
+.studio-home h2 small {
+  margin-left: 7px;
+}
+.studio-home .sh-detail p {
+  margin-top: 4px;
+}
+.sh-detail .sh-link,
+.studio-home .sh-link {
+  color: var(--sh-link);
+  padding-inline: 0;
+}
+.sh-detail .sh-link + .sh-link {
+  margin-left: 12px;
+}
+.sh-grid:has(> section):has(aside section) {
+  display: grid;
+  grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr);
+  gap: 4%;
+}
+.sh-grid > section + aside:has(section) {
+  border-left: 1px solid var(--sh-rule);
+  padding-left: 10%;
+}
+.sh-grid aside section + section {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--sh-rule);
+}
+.sh-grid ul,
+.studio-home > section:not(.sh-plan) ul {
+  margin-top: 8px;
+}
+.sh-grid li {
+  padding: 4px 0;
+  font-size: 13px;
+}
+.sh-grid li span {
+  display: block;
+}
+.sh-grid > section li {
+  border-top: 1px solid var(--sh-rule);
+  padding: 13px 0;
+  font-size: 13.5px;
+}
+.sh-grid > section li .sh-link {
+  font-size: 15px;
+  color: var(--text-primary);
+  font-weight: 550;
+  margin-bottom: 4px;
+}
+.studio-home > section:not(.sh-plan) ul {
+  display: flex;
+  gap: 18px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.studio-home-alert,
+.workspace-brief .studio-home-create {
+  padding: 12px;
+  margin: 12px 0;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  font-size: 13px;
+  line-height: 1.65;
+}
+.studio-home-create textarea {
+  display: block;
+  width: 100%;
+  resize: vertical;
+  box-sizing: border-box;
+  background: var(--bg-workbench);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  padding: 9px;
+  font: 13px/1.55 monospace;
+  user-select: text;
+}
+.studio-home-create > div {
+  margin-top: 10px;
+}
+.studio-home-create p {
+  margin: 6px 0;
+}
+@container (max-width:825px) {
+  .sh-stages > li {
+    flex-basis: 140px;
+  }
+  .sh-tasks {
+    padding-inline: 7px;
+    font-size: 12.5px;
+  }
+  .sh-tasks > span {
+    gap: 4px;
+  }
+  .sh-date {
+    font-size: 13px;
+  }
+}
+@container (max-width:699px) {
+  .sh-stages > li {
+    flex-basis: 112px;
+  }
+  .sh-tasks {
+    font-size: 12px;
+    padding-inline: 6px;
+  }
+  .sh-stages strong {
+    font-size: 14px;
+  }
+  .sh-grid:has(> section):has(aside section) {
+    display: block;
+  }
+  .sh-grid > section + aside:has(section) {
+    border: 0;
+    padding: 15px 0 0;
+  }
+}
+@container (max-width:559px) {
+  .sh-stages > li {
+    flex-basis: max(145px, 33.333%);
+  }
+  .sh-bar small {
+    max-width: 100%;
+  }
+  .studio-home h1 {
+    font-size: 20px;
+  }
+}
+@container (max-width:429px) {
+  .sh-stages > li {
+    flex-basis: max(138px, 50%);
+  }
+}

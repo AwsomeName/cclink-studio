@@ -68,6 +68,8 @@ export type ContextTarget =
     }
   | {
       kind: 'codexhost-thread'
+      turnId?: string
+      epoch?: string
       workspaceKey: string
       sessionId: string
     }

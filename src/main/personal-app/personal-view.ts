@@ -13,9 +13,9 @@ export const resources = join(__dirname, 'personal-app')
 const scheme = 'studio-personal'
 type Files = Record<string, string>
 
-export async function compile(files: Files) {
+export async function compile(files: Files, custom = false) {
   const worker = new Worker(join(resources, 'compiler.cjs'), {
-    workerData: { files, edited: editedComponents(files) },
+    workerData: { files, edited: custom ? [] : editedComponents(files) },
     resourceLimits: { maxOldGenerationSizeMb: 128 },
   })
   try {
@@ -78,6 +78,12 @@ export async function compile(files: Files) {
 }
 
 interface ViewOptions {
+  custom?: {
+    page: string
+    home: string
+    align: string
+    documents: (body: unknown) => Promise<unknown>
+  }
   preview: boolean
   dark: boolean
   digest: string
@@ -314,9 +320,16 @@ export class PersonalView {
           },
         })
       }
+      if (name === 'route' && this.options.custom)
+        return Response.json({
+          page: this.options.custom.page,
+          align: this.options.custom.align,
+          visible: this.mounted,
+        })
       if (name === 'route') return Response.json(this.mounted ? this.route : { page: '' })
       if (name === 'data')
         return Response.json({
+          custom: this.options.custom?.home,
           data: this.options.data,
           preview: this.options.preview,
           pages: this.options.pages,
@@ -343,7 +356,7 @@ export class PersonalView {
     if (
       req.method !== 'POST' ||
       !req.body ||
-      !['save', 'dirty', 'records', 'navigate'].includes(name)
+      !['save', 'dirty', 'records', 'navigate', 'files'].includes(name)
     )
       return deny()
     const reader = req.body.getReader()
@@ -361,6 +374,17 @@ export class PersonalView {
     }
     const body = JSON.parse(Buffer.concat(chunks).toString())
     if (this.closed || !this.options.valid()) return deny()
+    if (name === 'files') {
+      if (!this.options.custom || !this.mounted || this.options.preview || this.saving)
+        return deny()
+      this.saving = body?.op === 'write'
+      try {
+        const result = await this.options.custom.documents(body)
+        return this.closed || !this.options.valid() ? deny() : Response.json(result)
+      } finally {
+        this.saving = false
+      }
+    }
     if (name === 'navigate') {
       if (!this.mounted || typeof body !== 'string' || !this.options.pages.includes(body))
         return deny()

@@ -148,6 +148,9 @@ describe('PlaywrightBridge diagnostics', () => {
     ).resolves.toBe(page)
     await bridge.switchToPage('baidu-tab')
 
+    expect(bridge.getActiveTabId()).toBe('baidu-tab')
+    expect(bridge.getPage()).toBe(page)
+    expect(page.bringToFront).not.toHaveBeenCalled()
     expect(bridge.getContext()).toBe(targetContext)
     expect(emptyContext.on).toHaveBeenCalledWith('page', expect.any(Function))
     expect(targetContext.on).toHaveBeenCalledWith('page', expect.any(Function))

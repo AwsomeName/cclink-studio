@@ -352,3 +352,110 @@ describe('main-owned automatic Agent tasks', () => {
     },
   )
 })
+
+describe('ordinary chat handoff', () => {
+  const id = 'agent-123-abc'
+  const workspaceRef = { kind: 'local' as const, path: '/workspace/task' }
+  const request = {
+    from: 'codex' as const,
+    targets: ['claude-code' as const],
+    workspaceRef,
+    api: {
+      apiBaseUrl: 'https://api.anthropic.com',
+      provider: 'anthropic',
+      modelName: 'claude-sonnet-4-6',
+    },
+  }
+  it('checks readiness before detaching, changes the backend and retains the logical conversation', async () => {
+    await bridge.sendMessage('first', id, { workspaceRef, runtimeBinding: { kind: 'codex' } })
+    select.mockRejectedValueOnce(Error('no key'))
+    await expect(bridge.handoff(id, request, () => true)).rejects.toThrow('no key')
+    expect(bridge.getStatus(id).runtimeBinding?.kind).toBe('codex')
+    await expect(bridge.handoff(id, request, () => true)).resolves.toMatchObject({
+      target: 'claude-code',
+    })
+    const continuity = { recentMessages: [{ role: 'user' as const, text: 'first' }], tasks: [] }
+    await bridge.sendMessage('second', id, {
+      workspaceRef,
+      runtimeBinding: { kind: 'claude-code' },
+      sessionId: null,
+      continuity,
+    })
+    expect(fixture.sends.at(-1)).toMatchObject({
+      type: 'local-claude-code',
+      options: { conversationId: id, continuity },
+    })
+    await bridge.handoff(id, { ...request, from: 'claude-code', targets: ['codex'] }, () => true)
+    expect(bridge.getStatus(id).runtimeBinding?.kind).toBe('codex')
+  })
+  it('only offers a remote turn on a verified latest hard quota and leaves the local binding intact', async () => {
+    await bridge.sendMessage('first', id, { workspaceRef, runtimeBinding: { kind: 'codex' } })
+    const remote = { ...request, targets: ['codexhost' as const] }
+    await expect(bridge.handoff(id, remote, () => true)).rejects.toThrow('额度耗尽')
+    for (const code of ['quota_exhausted_review', 'quota_exhausted']) {
+      await state.beginRun({ conversationId: id, runId: code, workspaceKey: workspaceRef.path })
+      await state.finishRun(id, code, 'failed', { code })
+      const offer = bridge.handoff(id, { ...remote, quotaRunId: code }, () => true)
+      if (code === 'quota_exhausted_review') await expect(offer).rejects.toThrow('额度耗尽')
+      else await expect(offer).resolves.toEqual({ target: 'codexhost', skipped: [] })
+    }
+    expect(bridge.getStatus(id).runtimeBinding?.kind).toBe('codex')
+    await state.beginRun({ conversationId: id, runId: 'later', workspaceKey: workspaceRef.path })
+    await state.finishRun(id, 'later', 'succeeded')
+    await expect(
+      bridge.handoff(id, { ...remote, quotaRunId: 'quota_exhausted' }, () => true),
+    ).rejects.toThrow('额度耗尽')
+  })
+  it('checks local readiness when a manually selected Host exhausts before the original local slot', async () => {
+    await bridge.sendMessage('first', id, { workspaceRef, runtimeBinding: { kind: 'codex' } })
+    const back = { ...request, targets: ['codex' as const], returningFromHost: true as const }
+    select.mockRejectedValueOnce(Error('not ready'))
+    await expect(bridge.handoff(id, back, () => true)).rejects.toThrow('not ready')
+    await expect(bridge.handoff(id, back, () => true)).resolves.toEqual({
+      target: 'codex',
+      skipped: [],
+    })
+  })
+  it.each([true, false])(
+    'keeps image input external for tools and gates replay on additional external context (%s)',
+    async (extra) => {
+      await bridge.sendMessage('看图', id, {
+        workspaceRef,
+        interactiveLocalMessage: true,
+        runtimeBinding: { kind: 'codex' },
+        images: [{ id: 'card', name: 'card.png', mediaType: 'image/png', data: 'AQID', size: 3 }],
+        ownerExternalInput: extra,
+      })
+      const options = fixture.sends[0].options
+      expect(options?.ownerExternalInput).toBe(true)
+      expect(!!options?.onlyImageAttachments).toBe(!extra)
+    },
+  )
+  it('quotes remote results in turn input without changing the user goal or system instructions', async () => {
+    await bridge.sendMessage('复述代号', id, {
+      workspaceRef,
+      interactiveLocalMessage: true,
+      runtimeBinding: { kind: 'codex' },
+      reviewContext: 'X/R127832',
+    })
+    expect(fixture.messages[0]).toContain('X/R127832')
+    expect(fixture.messages[0]).toMatch(/本轮用户请求\n复述代号$/)
+    expect(fixture.sends[0].options?.agentGoal).toBe('复述代号')
+    expect(fixture.sends[0].options?.continuity).toBeUndefined()
+    await bridge.sendMessage('only this', 'task', {
+      workspaceRef,
+      runtimeBinding: { kind: 'codex' },
+      reviewContext: 'ignored',
+    })
+    expect(fixture.messages[1]).toBe('only this')
+  })
+  it('refuses busy, product-owned, drifted and unapproved API switches', async () => {
+    await expect(bridge.handoff('owner-desk-x', request, () => true)).rejects.toThrow()
+    await expect(bridge.handoff(id, request, () => false)).rejects.toThrow()
+    await expect(bridge.handoff(id, { ...request, api: undefined }, () => true)).rejects.toThrow(
+      '计费',
+    )
+    await state.beginRun({ conversationId: id, runId: 'run', workspaceKey: workspaceRef.path })
+    await expect(bridge.handoff(id, request, () => true)).rejects.toThrow()
+  })
+})

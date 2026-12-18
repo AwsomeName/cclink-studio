@@ -122,6 +122,7 @@ export interface CodexHostTurnView {
   startedAt?: number
   interruptReason?: CodexHostInterruptReason
   error?: string
+  quota?: 'exhausted' | 'review'
   /** Too much to read in full: steps, and messages the user added mid-turn, are left out. */
   summaryOnly?: boolean
   items: CodexHostItemView[]

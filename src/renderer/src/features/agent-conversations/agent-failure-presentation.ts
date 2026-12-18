@@ -50,6 +50,9 @@ export function agentFailurePresentation(code?: string | null): {
         title,
         detail: '未能完成上下文压缩，请展开原始错误查看模型服务或 Runtime 返回的原因。',
       }
+    case 'browser_task_not_successful':
+    case 'visible_browser_action_not_verified':
+      return { title: '浏览器任务未完成', detail: '' }
     case 'browser_task_waiting_human':
       return { title: '任务暂停', detail: '' }
     case 'browser_reobservation_required':

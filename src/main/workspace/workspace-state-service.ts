@@ -1,4 +1,6 @@
-import { readHubOverview, readHubPreset } from './project-hub'
+import { AppChoice } from '../personal-app/personal-project'
+import { studioHomeFile } from '../../shared/studio-home'
+import { readHubOverview, readHubBinding } from './project-hub'
 import { readGithubCliBoard } from './project-hub-cli'
 import { githubTransport, HubReadError, readGithubBoard } from './project-hub-github'
 import { readHubCache, writeHubCache } from './project-hub-cache'
@@ -1006,11 +1008,12 @@ export class WorkspaceStateService {
       if (this.hubStop.signal.aborted) throw Error('项目管理已关闭')
       if (action === 'choose') return chosen ? this.hubOverview(chosen) : null
       const root = dirname(this.stateFilePath)
-      const preset = await readHubPreset(root)
       const { hubRepository, hubDirectory } = this.getFixedSpaces()
       if (typeof action === 'string' && !hubRepository && hubDirectory) return this.hubOverview()
       const repo =
-        typeof action === 'object' ? action.connect : (hubRepository ?? preset?.repository)
+        typeof action === 'object'
+          ? action.connect
+          : (hubRepository ?? (await readHubBinding(root)))
       if (!repo) return null
       const previous = await readHubCache(root, repo)
       if (action === 'read' && previous) return { ...previous, offline: true }
@@ -1019,8 +1022,8 @@ export class WorkspaceStateService {
       try {
         const token = this.githubToken()
         overview = token
-          ? await readGithubBoard(githubTransport(token, signal), repo, preset, previous)
-          : await readGithubCliBoard(signal, repo, preset, previous)
+          ? await readGithubBoard(githubTransport(token, signal), repo, previous)
+          : await readGithubCliBoard(signal, repo, previous)
         if (signal.aborted || this.githubToken() !== token)
           throw new HubReadError('连接已改变，请刷新。')
       } catch (e) {
@@ -1051,10 +1054,7 @@ export class WorkspaceStateService {
       const fixed = this.getFixedSpaces()
       const directory = selected ? await realpath(selected) : fixed.hubDirectory
       if (!directory) return null
-      const overview = await readHubOverview(
-        directory,
-        await readHubPreset(dirname(this.stateFilePath)),
-      ).catch(() => {
+      const overview = await readHubOverview(directory).catch(() => {
         throw Error('无法读取项目登记，请选择含有效 projects/registry.json 的汇总仓库根目录。')
       })
       if (selected && (directory !== fixed.hubDirectory || fixed.hubRepository))
@@ -1130,8 +1130,11 @@ export class WorkspaceStateService {
     const changed = () => {
       if (this.activeLocalWorkspace.generation === generation) this.briefChanged?.(workspacePath)
     }
-    watchFile(file, { interval: 500, persistent: false }, changed)
-    this.unwatchBrief = () => unwatchFile(file, changed)
+    const files = [file, join(workspacePath, studioHomeFile)]
+    for (const path of files) watchFile(path, { interval: 500, persistent: false }, changed)
+    this.unwatchBrief = () => {
+      for (const path of files) unwatchFile(path, changed)
+    }
   }
   private async briefSyncEnabled(root: string) {
     if (!(await isProjectSyncRepository(root))) return false
@@ -1204,7 +1207,18 @@ export class WorkspaceStateService {
       )
     })
   }
+  // Local-only metadata. A downloaded workspace-settings.json cannot enable code.
+  get customChoices() {
+    return new AppChoice(join(app.getPath('userData'), 'custom-workspaces'))
+  }
   async getWorkspaceSettings(path: string): Promise<WorkspaceSettingsSnapshot> {
+    const snapshot = await this.readSettingsSnapshot(path)
+    if (await this.customChoices.read(snapshot.workspacePath).catch(() => ''))
+      return { ...snapshot, customSpace: true }
+    return snapshot
+  }
+
+  private async readSettingsSnapshot(path: string): Promise<WorkspaceSettingsSnapshot> {
     const root = await this.resolveLocalWorkspacePath(path)
     return this.enqueueWorkspaceMutation(`settings:${root}`, async () => {
       let fallback: WorkspaceType = 'general'

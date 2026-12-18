@@ -201,6 +201,14 @@
   }
 }
 
+/* Let Today and the diary use the full editor pane, including both table layers
+   capped by the shared space template. Keep the reader layout for Tech Daily. */
+.diary-today:not(.techdaily-day) .tiptap-editor .tiptap,
+.diary-today:not(.techdaily-day) .tiptap-editor .tiptap .tableWrapper,
+.diary-today:not(.techdaily-day) .tiptap-editor .tiptap table {
+  max-width: none;
+}
+
 .personal-diary-home nav {
   display: flex;
   flex-wrap: wrap;

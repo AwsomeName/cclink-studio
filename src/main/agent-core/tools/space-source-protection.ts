@@ -6,12 +6,17 @@ import { targetPaths } from './owner-affair-write-guard'
 import type { ToolExecutionContext } from './types'
 
 export const spaceDenial =
-  '普通 Agent 不能修改页面源码。请从「我的空间 → 个性化设置」打开空间定制 Agent。'
+  '普通 Agent 不能修改页面源码。请从该空间的「个性化设置」打开空间定制 Agent。'
 let binding: (() => string | undefined) | undefined
-export function bindSpaceSource(getRoot: () => string | undefined) {
+let area: { parent: string; metadata: string } | undefined
+export function bindSpaceSource(getRoot: () => string | undefined, custom?: typeof area) {
+  area = custom
   binding = getRoot
   return () => {
-    if (binding === getRoot) binding = undefined
+    if (binding === getRoot) {
+      binding = undefined
+      area = undefined
+    }
   }
 }
 
@@ -31,10 +36,44 @@ export function withinSource(path: string, source: string) {
     b = fold(source)
   return a === b || a.startsWith(b + sep)
 }
+// Named profiles use the most specific path. A command in a parent workspace
+// must not acquire write access to any future child workspace.
+export function protectsCustomSpaces(parent: string) {
+  return (
+    !!area &&
+    process.platform === 'darwin' &&
+    fold(area.parent) === fold(parent) &&
+    !!protectedSource()
+  )
+}
+export function customReadRoots(cwd: string) {
+  if (!area) return []
+  const { parent, metadata } = area
+  const child = withinSource(cwd, parent)
+    ? resolve(cwd)
+        .slice(parent.length + 1)
+        .split(sep)[0]
+    : undefined
+  return [child ? join(parent, child, '应用') : parent, metadata]
+}
 export async function assertAgentTarget(path: string, moving = false) {
   const source = protectedSource()
   if (!source) return
   const check = (p: string) => {
+    if (area) {
+      const { parent, metadata } = area
+      if (
+        withinSource(p, metadata) ||
+        (moving && (withinSource(metadata, p) || withinSource(parent, p)))
+      )
+        throw Error(spaceDenial)
+      if (withinSource(p, parent)) {
+        const parts = fold(p)
+          .slice(fold(parent).length + 1)
+          .split(sep)
+        if (parts[1] === '应用' || (moving && parts.length <= 1)) throw Error(spaceDenial)
+      }
+    }
     if (withinSource(p, source) || (moving && withinSource(source, p))) throw Error(spaceDenial)
   }
   check(path)
@@ -47,7 +86,11 @@ export async function assertAgentTarget(path: string, moving = false) {
   }
   const stat = await lstat(canonical).catch(missing)
   if (!stat?.isFile() || stat.nlink < 2) return
-  for (const folder of [source, join(source, 'space-views')]) {
+  const roots = area ? [source, area.metadata] : [source]
+  if (area)
+    for (const entry of (await readdir(area.parent, { withFileTypes: true }).catch(missing)) ?? [])
+      if (entry.isDirectory()) roots.push(join(area.parent, entry.name, '应用'))
+  for (const folder of roots.flatMap((r) => [r, join(r, 'space-views')])) {
     if (!(await lstat(folder).catch(missing))?.isDirectory()) continue
     for (const entry of await readdir(folder, { withFileTypes: true })) {
       if (!entry.isFile()) continue
@@ -83,6 +126,18 @@ export function sourceDenyRules(path = protectedSource()) {
   const rules = ['(deny file-write* file-link (subpath ' + JSON.stringify(path) + '))']
   for (let p = dirname(path); p !== dirname(p); p = dirname(p))
     rules.push('(deny file-write-unlink (literal ' + JSON.stringify(p) + '))')
+  if (area) {
+    const prefix = area.parent.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    rules.push(
+      '(deny file-write* file-link (regex #' +
+        JSON.stringify('^' + prefix + '/[^/]+/应用(/|$)') +
+        '))',
+      '(deny file-write-unlink (regex #' + JSON.stringify('^' + prefix + '(/[^/]+)?$') + '))',
+      '(deny file-write* file-link (subpath ' + JSON.stringify(area.metadata) + '))',
+    )
+    for (let p = dirname(area.metadata); p !== dirname(p); p = dirname(p))
+      rules.push('(deny file-write-unlink (literal ' + JSON.stringify(p) + '))')
+  }
   return rules
 }
 export function guardAgentCommand(command: string, args: readonly string[]) {

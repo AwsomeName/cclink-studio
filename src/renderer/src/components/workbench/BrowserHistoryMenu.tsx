@@ -1,8 +1,7 @@
-import { useCallback, useRef, useState } from 'react'
-import type { BrowserHistoryEntry } from '@shared/ipc/browser'
+import { useRef, useState } from 'react'
 import { IconGlobe, IconHistory } from '../common/Icons'
 import { FloatingSurface } from '../common/FloatingSurface'
-import { notifyBrowserHistoryChanged } from '../../features/browser/browser-history-events'
+import { useBrowserHistory } from '../../features/browser/use-browser-history'
 
 interface BrowserHistoryMenuProps {
   showLabel?: boolean
@@ -14,30 +13,12 @@ export function BrowserHistoryMenu({
   showLabel = false,
 }: BrowserHistoryMenuProps): React.ReactElement {
   const [open, setOpen] = useState(false)
-  const [history, setHistory] = useState<BrowserHistoryEntry[]>([])
+  const { history, loading, error, clear, clearState } = useBrowserHistory(20, open)
   const wrapRef = useRef<HTMLDivElement>(null)
-
-  const load = useCallback(async (): Promise<void> => {
-    const historyList = await window.cclinkStudio.browser.listHistory(20)
-    setHistory(historyList)
-  }, [])
-
-  const toggle = useCallback((): void => {
-    setOpen((next) => {
-      if (!next) void load()
-      return !next
-    })
-  }, [load])
-
-  const clearHistory = async (): Promise<void> => {
-    await window.cclinkStudio.browser.clearHistory()
-    setHistory([])
-    notifyBrowserHistoryChanged()
-  }
 
   return (
     <div className="browser-history-menu" ref={wrapRef}>
-      <button onClick={toggle} title="浏览历史" aria-label="浏览历史">
+      <button onClick={() => setOpen(!open)} title="浏览历史" aria-label="浏览历史">
         <IconHistory size={showLabel ? 15 : 16} />
         {showLabel && <span>历史</span>}
       </button>
@@ -53,10 +34,21 @@ export function BrowserHistoryMenu({
         <div className="browser-history-section">
           <div className="browser-history-header">
             <span>浏览历史</span>
-            {history.length > 0 && <button onClick={() => void clearHistory()}>清空</button>}
+            {history.length > 0 && (
+              <button disabled={loading || clearState === 'clearing'} onClick={() => void clear()}>
+                清空
+              </button>
+            )}
           </div>
+          {clearState === 'failed' && (
+            <div className="browser-history-empty" role="alert">
+              清空失败，请重试。
+            </div>
+          )}
           {history.length === 0 ? (
-            <div className="browser-history-empty">暂无记录</div>
+            <div className="browser-history-empty">
+              {loading ? '正在加载…' : (error ?? '暂无记录')}
+            </div>
           ) : (
             history.map((item) => (
               <button

@@ -383,6 +383,8 @@ export interface AgentMessage {
   resources?: AgentMountedResource[]
   /** 系统消息附带的修复入口；只由主进程返回的错误码决定（ADR 0051）。 */
   remedy?: AgentMessageRemedy
+  /** 用于将同一轮的浏览器错误与任务提示合并展示。 */
+  browserFailureRunId?: string
 }
 
 export type AgentMessageRemedy = 'enable-managed-claude'

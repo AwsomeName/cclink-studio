@@ -63,6 +63,8 @@ export interface IAgentBackend {
   /** 后端原生 “/” 命令目录（ADR 0032）；不支持的后端不实现。 */
   listNativeCommands?(): Promise<import('../../../shared/agent-command').NativeCommandDescriptor[]>
 
+  waitForTerminalCleanup?(): Promise<void>
+
   /** 中止当前响应 */
   abort(): Promise<void>
 
@@ -114,6 +116,8 @@ export interface AgentSendOptions {
   ownerExecutionId?: string
   /** This turn includes mounted resources or external research results. */
   ownerExternalInput?: boolean
+  /** Ordinary chat, with no external context beyond the prepared user images. */
+  onlyImageAttachments?: true
   allowedTools?: string[]
   /** 禁用 Claude Code 内置工具，只保留免确认的只读 WebFetch。 */
   disableBuiltinTools?: boolean

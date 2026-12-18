@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>清空浏览历史 · 本地浏览器交互原型</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #1e1e1e;
+      color: #ededed;
+      --muted: #aaa;
+      --line: #3b3b3b;
+      --panel: #252526;
+      --tile: #303033;
+      --blue: #66b9f3;
+      --red: #ff958b;
+      color-scheme: dark;
+      font:
+        13px/1.45 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+    }
+    main {
+      width: min(760px, calc(100% - 48px));
+      margin: clamp(28px, 7vh, 90px) auto;
+    }
+    header,
+    article,
+    button,
+    footer,
+    label {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    header {
+      margin-bottom: 20px;
+    }
+    section + section {
+      margin-top: 32px;
+    }
+    h2,
+    p {
+      margin: 0;
+    }
+    h2 {
+      font-size: 18px;
+      font-weight: 600;
+    }
+    p,
+    footer {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    p {
+      margin-top: 3px;
+    }
+    svg {
+      width: 18px;
+      height: 18px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.7;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    i {
+      display: grid;
+      place-items: center;
+      width: 36px;
+      height: 36px;
+      flex: none;
+      background: #007acc25;
+      border-radius: 10px;
+      color: var(--blue);
+    }
+    button,
+    .placeholder {
+      font: inherit;
+      border: 1px solid var(--line);
+      border-radius: 5px;
+      background: transparent;
+      color: inherit;
+      padding: 6px 10px;
+      white-space: nowrap;
+      gap: 6px;
+      cursor: pointer;
+    }
+    header button,
+    .placeholder {
+      margin-left: auto;
+    }
+    .placeholder {
+      border-color: #007acc;
+      color: var(--blue);
+      cursor: default;
+    }
+    button svg {
+      width: 15px;
+      height: 15px;
+    }
+    button:hover:enabled {
+      background: var(--tile);
+    }
+    #clear:hover:enabled,
+    #clear:focus-visible {
+      border-color: var(--red);
+      color: var(--red);
+    }
+    button:disabled {
+      color: #888;
+      cursor: default;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    article {
+      min-width: 0;
+      min-height: 68px;
+      padding: 12px 14px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+    }
+    article i {
+      width: 34px;
+      height: 34px;
+      border-radius: 8px;
+      background: var(--tile);
+    }
+    article div {
+      min-width: 0;
+      font-weight: 500;
+    }
+    article p {
+      font-size: 11px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-weight: 400;
+    }
+    #empty {
+      padding: 28px 16px;
+      border: 1px dashed var(--line);
+      border-radius: 8px;
+      text-align: center;
+    }
+    #error {
+      color: var(--red);
+      margin: 0 0 12px;
+    }
+    footer {
+      flex-wrap: wrap;
+      margin-top: 36px;
+      border-top: 1px solid var(--line);
+      padding-top: 16px;
+    }
+    footer span {
+      margin-right: auto;
+    }
+    label {
+      gap: 4px;
+      cursor: pointer;
+    }
+    @media (max-width: 720px) {
+      .grid {
+        grid-template-columns: 1fr;
+      }
+    }
+    @media (max-width: 520px) {
+      main {
+        width: calc(100% - 28px);
+      }
+      header {
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      header div {
+        flex: 1;
+        min-width: 150px;
+      }
+      header button {
+        margin-left: 44px;
+      }
+    }
+  </style>
+  <svg width="0" height="0" style="position: absolute; width: 0; height: 0" aria-hidden="true">
+    <symbol id="globe" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9.5" />
+      <ellipse cx="12" cy="12" rx="4" ry="9.5" />
+      <path d="M3 12h18" />
+    </symbol>
+    <symbol id="clock" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9.5" />
+      <path d="M12 6v6l4 2" />
+    </symbol>
+    <symbol id="trash" viewBox="0 0 24 24">
+      <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7" />
+    </symbol>
+  </svg>
+  <main>
+    <section>
+      <header>
+        <i
+          ><svg><use href="#globe" /></svg
+        ></i>
+        <div>
+          <h2>已保存账号</h2>
+          <p>在同一个浏览器中打开独立的登录环境</p>
+        </div>
+        <span class="placeholder">添加账号</span>
+      </header>
+      <div class="grid" id="accounts"></div>
+    </section>
+    <section>
+      <header>
+        <i
+          ><svg><use href="#clock" /></svg
+        ></i>
+        <div>
+          <h2>最近访问</h2>
+          <p id="scope">清空会删除本机所有工作空间的浏览记录，无法撤销。</p>
+        </div>
+        <button id="clear" aria-describedby="scope">
+          <svg aria-hidden="true"><use href="#trash" /></svg><span>清空浏览历史</span>
+        </button>
+      </header>
+      <p id="error" role="alert" hidden>清空失败，浏览记录已保留。请重试。</p>
+      <div class="grid" id="recent"></div>
+      <div role="status"><p id="empty" hidden>已清空浏览历史，登录状态和收藏已保留。</p></div>
+    </section>
+    <footer>
+      <span>交互原型 · 仅使用示例数据</span>
+      <label><input type="checkbox" id="fail" />模拟下次清空失败</label>
+      <button id="reset">重置示例</button>
+    </footer>
+  </main>
+  <script>
+    const get = (id) => document.getElementById(id)
+    const clearButton = get('clear')
+    const examples = [
+      ['React 中文文档', 'zh-hans.react.dev/learn'],
+      ['GitHub · Pull requests', 'github.com/pulls'],
+      ['MDN Web Docs', 'developer.mozilla.org/zh-CN'],
+      ['Vite 使用指南', 'cn.vite.dev/guide'],
+      ['TypeScript Handbook', 'typescriptlang.org/docs'],
+      ['Electron 文档', 'electronjs.org/zh/docs'],
+      ['Playwright · 测试指南', 'playwright.dev/docs/intro'],
+      ['设计资源', 'figma.com/community'],
+      ['Node.js', 'nodejs.org'],
+      ['CSS 布局', 'web.dev/learn/css'],
+    ]
+    function cards(rows) {
+      return rows
+        .map(
+          ([title, subtitle]) =>
+            '<article><i><svg><use href="#globe"/></svg></i><div>' +
+            title +
+            '<p>' +
+            subtitle +
+            '</p></div></article>',
+        )
+        .join('')
+    }
+    get('accounts').innerHTML = cards([
+      ['工作账号', 'GitHub'],
+      ['设计团队', 'Figma'],
+    ])
+    let historyRows
+    function render() {
+      const empty = !historyRows.length
+      get('recent').innerHTML = cards(historyRows.slice(0, 8))
+      get('empty').hidden = !empty
+      get('scope').hidden = empty
+      clearButton.disabled = empty
+      clearButton.querySelector('span').textContent = '清空浏览历史'
+      get('fail').disabled = empty
+      get('reset').disabled = false
+    }
+    function reset() {
+      historyRows = examples.slice()
+      get('error').hidden = true
+      get('fail').checked = false
+      render()
+    }
+    clearButton.onclick = async () => {
+      get('error').hidden = true
+      clearButton.disabled = get('fail').disabled = get('reset').disabled = true
+      clearButton.querySelector('span').textContent = '正在清空…'
+      await new Promise((resolve) => setTimeout(resolve, 450))
+      if (get('fail').checked) {
+        get('fail').checked = false
+        get('error').hidden = false
+      } else {
+        historyRows = []
+      }
+      render()
+      if (!clearButton.disabled) clearButton.focus()
+    }
+    get('reset').onclick = reset
+    reset()
+  </script>
+</html>

@@ -16,7 +16,6 @@ const history = z.object({
   checkedAt: z.number(),
   release: z.object({ tag: z.string(), date: z.iso.datetime({ offset: true }) }).optional(),
   branch: z.string(),
-  error: z.string().optional(),
   commits: z
     .array(z.object({ sha: hash, date: z.iso.datetime({ offset: true }), title: z.string() }))
     .max(12),
@@ -42,7 +41,7 @@ const snapshot = hubRegistry.extend({
       link: z.string().optional(),
     }),
   ),
-  histories: z.record(hubRepo, history),
+  hubHistory: history.optional(),
 })
 const limit = 16 * 1024 * 1024
 const filename = 'project-board-cache.json'
@@ -54,7 +53,12 @@ export async function readHubCache(root: string, repo: string): Promise<HubOverv
     const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     try {
       const data = snapshot.parse(JSON.parse(await file.readFile('utf8')))
-      if (data.repository === repo) return data
+      if (data.repository !== repo) return
+      // v2 mixed per-machine card overrides with Hub files. Keep the original
+      // documents for offline use, but never project those overrides or old repo histories.
+      if (data.readerVersion !== 3) return { ...data, catalog: undefined, hubHistory: undefined }
+      if (data.hubHistory && data.hubHistory.repo !== repo) return
+      return data
     } finally {
       await file.close()
     }

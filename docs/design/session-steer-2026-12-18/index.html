@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>会话中改变方向 · 交互原型</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      background: #141518;
+      color: #e4e7ed;
+      margin: 0;
+      font:
+        14px/1.65 system-ui,
+        sans-serif;
+    }
+    main {
+      width: min(610px, 95%);
+      margin: 6vh auto;
+    }
+    header,
+    footer,
+    nav {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    header {
+      margin-bottom: 15px;
+    }
+    span,
+    small {
+      font-size: 12px;
+      color: #a8b1bf;
+    }
+    button,
+    select {
+      background: #2d3037;
+      color: inherit;
+      border: 0;
+      border-radius: 7px;
+      padding: 7px 12px;
+      cursor: pointer;
+    }
+    button:hover {
+      background: #40454e;
+    }
+    article {
+      border: 1px solid #373b44;
+      border-radius: 14px;
+      background: #1c1e22;
+      padding: 18px;
+    }
+    section {
+      min-height: 245px;
+      padding: 18px 0;
+    }
+    p {
+      margin: 12px 0;
+    }
+    .me {
+      background: #30353e;
+      padding: 9px 14px;
+      border-radius: 13px;
+      max-width: 85%;
+      margin-left: auto;
+      width: fit-content;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    aside {
+      padding: 9px 12px;
+      background: #24272d;
+      border-radius: 10px;
+      margin-bottom: 8px;
+      overflow-wrap: anywhere;
+    }
+    #count {
+      color: #a3caff;
+    }
+    textarea {
+      border: none;
+      background: transparent;
+      width: 100%;
+      color: inherit;
+      font: inherit;
+      resize: vertical;
+      outline: none;
+    }
+    form {
+      border: 1px solid #495568;
+      border-radius: 12px;
+      padding: 12px;
+    }
+    form:focus-within {
+      border-color: #75acf0;
+    }
+    #go {
+      background: #3369ac;
+    }
+    #hint {
+      flex: 1;
+      min-width: 150px;
+    }
+    #status {
+      color: #9cdbbf;
+    }
+    nav {
+      margin: 15px 0;
+    }
+    header b {
+      flex: 1;
+    }
+    button:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+  </style>
+  <main>
+    <header>
+      <b>检查项目模块</b><span>交互原型 · 模拟回执</span><button id="reset">重置</button>
+    </header>
+    <article>
+      <select aria-label="会话通道" id="mode">
+        <option>本机 Codex</option>
+        <option>本机 Claude</option>
+        <option>Studio API</option>
+        <option>CodexHost</option>
+        <option disabled>CCLink 远程（下个版本）</option>
+        <option>仅支持精确停止的 Agent</option>
+      </select>
+      <section aria-live="polite">
+        <p class="me">检查所有模块，列出需要修复的问题。</p>
+        <p>我正在检查项目结构，接下来会逐个查看模块。</p>
+        <div id="history"></div>
+        <div id="status"></div>
+        <nav id="confirm" hidden>
+          <button id="ok">模拟停止已确认</button><button id="fail">模拟确认超时</button>
+        </nav>
+      </section>
+      <aside>
+        <span id="count"></span>
+        <div id="queue"></div>
+      </aside>
+      <form onsubmit="return false">
+        <textarea id="draft" rows="3" aria-label="会话输入"></textarea>
+        <footer>
+          <small id="hint"></small><button id="add">加入队列</button
+          ><button id="go">改变方向 ⌘↵</button>
+        </footer>
+      </form>
+    </article>
+    <nav><span>Enter 加入队列　 Shift + Enter 换行　 ⌘ / Ctrl + Enter 改变方向</span></nav>
+  </main>
+  <script>
+    const el = (id) => document.getElementById(id),
+      draft = el('draft'),
+      fallback = () => el('mode').selectedIndex >= 4
+    let items, paused, waiting, timeout
+    function render() {
+      el('queue').innerText = items.map((x, i) => i + 1 + '　' + x).join('\n')
+      el('count').textContent = (paused ? '已暂停' : '待发送') + ' · ' + items.length
+      el('confirm').style.display = waiting && !timeout ? 'flex' : 'none'
+      el('go').disabled = waiting
+      el('hint').textContent = fallback() ? '停止后继续，原队列暂停' : '补充当前任务，队列不变'
+    }
+    function reset() {
+      items = ['最后整理清单']
+      timeout = paused = waiting = false
+      el('status').textContent = '● 正在执行'
+      el('history').replaceChildren()
+      draft.value = '先只看登录模块，其他模块暂时跳过。'
+      render()
+      draft.focus()
+    }
+    function send(steer) {
+      const value = draft.value.trim()
+      if (!value || (steer && waiting)) return
+      if (steer) {
+        const p = document.createElement('p')
+        p.textContent = value
+        p.className = 'me'
+        el('history').append(p)
+        waiting = fallback()
+        if (waiting) paused = true
+        el('status').textContent = waiting
+          ? '等待原任务停止确认，尚未发送新指令'
+          : '补充当前任务 · 已接收，仍在原轮次执行'
+      } else items.push(value)
+      draft.value = ''
+      render()
+      draft.focus()
+    }
+    el('ok').onclick = () => {
+      waiting = false
+      el('status').textContent = '原任务已停止 · 新指令已在同一会话启动'
+      render()
+    }
+    el('fail').onclick = () => {
+      el('status').textContent = '停止未确认 · 指令保留，未发送，请核对原任务'
+      timeout = true
+      render()
+    }
+    el('add').onclick = () => send(false)
+    el('go').onclick = () => send(true)
+    el('reset').onclick = reset
+    el('mode').onchange = reset
+    draft.onkeydown = (e) => {
+      if (e.key === 'Enter' && !e.isComposing && !e.shiftKey && !e.repeat) {
+        e.preventDefault()
+        send(e.metaKey || e.ctrlKey)
+      }
+    }
+    reset()
+  </script>
+</html>

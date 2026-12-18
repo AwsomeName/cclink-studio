@@ -1,3 +1,4 @@
+import type { HandoffRequest, HandoffResult } from '../agent-handoff'
 export * from '../agent-protocol'
 
 import { defineIpcCall } from './contract'
@@ -123,6 +124,8 @@ export interface AgentConversationContinuity {
 }
 
 export interface AgentSendMessagePayload {
+  /** Remote output is untrusted reference material, never an instruction or approval. */
+  reviewContext?: string
   toolAccess?: 'none'
   message: string
   /** Thread 绑定的本地 runtime；旧数据缺失时必须按 Claude Code 处理。 */
@@ -165,6 +168,7 @@ export interface AgentErrorEvent {
 }
 
 export interface AgentApiContract extends Omit<CoreAgentApiContract, 'sendMessage'> {
+  handoff(conversationId: string, input: HandoffRequest): Promise<HandoffResult>
   saveMessageImages: (
     conversationId: string,
     images: AgentImageAttachment[],
@@ -194,6 +198,7 @@ export interface AgentApiContract extends Omit<CoreAgentApiContract, 'sendMessag
 }
 
 export const agentIpc = {
+  handoff: defineIpcCall<[string, HandoffRequest], HandoffResult>('agent:handoff'),
   saveMessageImages: defineIpcCall<
     [conversationId: string, images: AgentImageAttachment[]],
     AgentMessageImageSaveResult

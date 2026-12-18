@@ -1,3 +1,7 @@
+import { useCommandStore } from '../../stores/command-store'
+import { AGENT_FOLLOW_UP } from '../agent-conversations/follow-up-actions'
+import { useCommandShortcutLabel } from '../shortcuts/use-command-shortcut-label'
+import { codexHostSteerReason } from './codexhost-steer'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   CODEXHOST_HARNESS_LABEL,
@@ -391,6 +395,40 @@ function CodexHostController({
         ? CODEXHOST_HARNESS_LABEL[session.harness]
         : session.harness))
   const notices: AgentPanelViewModel['notices'] = []
+  const steering = useCodexHostSessionStore((state) =>
+    sessionId ? state.steering[sessionId] : undefined,
+  )
+  const steerKey = useCommandShortcutLabel(AGENT_FOLLOW_UP.supplement.id)
+  const target = sessionId
+    ? {
+        kind: 'codexhost-thread' as const,
+        workspaceKey: workspaceRefKey(workspaceRef)!,
+        sessionId,
+        turnId: view?.activeTurnId,
+        epoch: view?.epoch,
+      }
+    : undefined
+  const steerReason = target ? codexHostSteerReason(target) : '请先开始任务'
+  const externalAgent = session?.harness !== 'codex'
+  if (
+    steering &&
+    (steering.status !== 'received' ||
+      view?.activeTurnId === (steering.replacementTurnId ?? steering.turnId))
+  )
+    notices.push({
+      id: 'steer',
+      tone: steering.error ? 'warning' : 'info',
+      title:
+        steering.error ??
+        (steering.status === 'pending'
+          ? '改变方向 · 等待远端接收'
+          : steering.replacementTurnId
+            ? '已停止原任务，正在按新指令执行'
+            : '补充当前任务 · 已接收'),
+      ...(steering.status === 'pending' || (steering.error && draft.trim() !== steering.content)
+        ? { detail: steering.content }
+        : {}),
+    })
   if (lastTurn?.state === 'running-elsewhere')
     notices.push({
       id: 'elsewhere',
@@ -583,6 +621,36 @@ function CodexHostController({
       onChange: setDraft,
       inputLabel: 'CodexHost 消息',
       allowQueueWhileRunning: true,
+      commandTarget: target && {
+        codexHost: true,
+        conversationId: target.sessionId,
+        workspaceKey: target.workspaceKey,
+        runId: target.turnId ?? null,
+        epoch: target.epoch,
+      },
+      followUps: target
+        ? [
+            {
+              ...AGENT_FOLLOW_UP.supplement,
+              description: externalAgent
+                ? '远端可能停止本轮后继续，原队列将暂停'
+                : '改变当前方向，队列不变',
+              capability: steerReason
+                ? { state: 'disabled', reason: steerReason }
+                : { state: 'enabled' },
+              onExecute: async () => {
+                const result = await useCommandStore
+                  .getState()
+                  .executeCommand(AGENT_FOLLOW_UP.supplement.id, { source: 'toolbar', target })
+                if (!result.ok) setError(result.message ?? '未能改变当前方向')
+              },
+            },
+          ]
+        : undefined,
+      hint:
+        active && externalAgent && steerKey
+          ? steerKey + ' 改变方向，部分远端 AI 会停止本轮后继续并暂停队列'
+          : undefined,
       submitLabel: enqueue ? '加入队列' : '发送',
       queue:
         queue && sessionId
@@ -605,12 +673,19 @@ function CodexHostController({
           : undefined,
       placeholder: connected
         ? enqueue
-          ? '继续输入，Enter 加入队列；Shift+Enter 换行'
+          ? ['Enter 加入队列', active && steerKey && steerKey + ' 改变方向', 'Shift+Enter 换行']
+              .filter(Boolean)
+              .join(' · ')
           : imagesUnavailable
             ? '继续提问…'
             : '继续提问，或粘贴图片…'
         : machineName + ' 的 CodexHost ' + LINK_TEXT[link] + '，暂不能发送',
-      canSubmit: Boolean(canSend && hasContent && !(images.length > 0 && imageImport.blocked)),
+      canSubmit: Boolean(
+        !(steering?.status === 'pending' && steering.content === draft.trim()) &&
+        canSend &&
+        hasContent &&
+        !(images.length > 0 && imageImport.blocked),
+      ),
       submitting: active,
       onSubmit: () => send(draft),
       onPaste: (event) => {

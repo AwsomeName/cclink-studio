@@ -827,14 +827,14 @@ export class PlaywrightBridge {
   }
 
   /**
-   * 切换活跃 Tab
+   * 只切换自动化目标。每次工具调用和导航后重新绑定都会走这里，
+   * bringToFront 会把工作台的原生键盘焦点转给网页。
    */
   async switchToPage(tabId: string): Promise<void> {
     const page = this.pages.get(tabId)
-    if (!page) throw new Error(`Tab 不存在: ${tabId}`)
+    if (!page || page.isClosed()) throw new Error(`Tab 不存在: ${tabId}`)
     this.activeTabId = tabId
     this.page = page
-    await page.bringToFront()
   }
 
   /**

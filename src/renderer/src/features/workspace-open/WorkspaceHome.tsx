@@ -1,5 +1,5 @@
 import { PersonalAppHome } from '../personal-app/PersonalAppHome'
-import { WorkspaceBriefHome } from './WorkspaceBriefHome'
+import { StudioHome } from './StudioHome'
 import { CompanyWorkbench } from '../company-workspace/CompanyWorkbench'
 import { PersonalDiaryHome } from '../space-views/PersonalDiaryHome'
 import { useTabStore } from '../../stores/tab-store'
@@ -73,7 +73,7 @@ export function WorkspaceHome(): React.ReactElement {
       </div>
     )
   return (
-    <WorkspaceBriefHome
+    <StudioHome
       key={key + ':' + generation}
       workspace={ref}
       name={snapshot?.settings.name ?? workspaceRefLabel(ref)}

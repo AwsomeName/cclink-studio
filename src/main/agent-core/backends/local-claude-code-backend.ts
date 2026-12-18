@@ -1,3 +1,4 @@
+import { needsQuotaReview, claudeUsageLimit } from './quota-handoff'
 import type { ClaudeRuntimeErrorCode } from '../../../shared/claude-runtime'
 import { ClaudeRuntimeUnavailableError } from './claude-runtime-unavailable-error'
 import {
@@ -159,6 +160,8 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
   private abortController: AbortController | null = null
   private sessionId: string | null = null
   private aborted = false
+  private subscriptionRejected = false
+  private sawTool = false
   private terminalEventEmitted = false
   private stderrTail = ''
   private lastContextUsage: AgentContextUsageSnapshot | null = null
@@ -565,6 +568,21 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     }
   }
 
+  async waitForTerminalCleanup(): Promise<void> {
+    if (!this.terminalEventEmitted || !this.currentQueryDone) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([
+        this.currentQueryDone,
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, 5000)
+        }),
+      ])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   async sendMessage(userMessage: string, options?: AgentSendOptions): Promise<void> {
     await this.startQuery(userMessage, options, 'message')
   }
@@ -669,6 +687,8 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       }
     }
 
+    this.subscriptionRejected = false
+    this.sawTool = needsQuotaReview(options)
     this.terminalEventEmitted = false
     this.stderrTail = ''
 
@@ -917,7 +937,13 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       this.unstartedSupplementIds.clear()
       this.currentOperation = operation
       this.abortController = abortController
-      const queryDone = this.consumeQuery(sdkQuery, operation, sdkInput.close, usage)
+      const queryDone = this.consumeQuery(
+        sdkQuery,
+        operation,
+        sdkInput.close,
+        usage,
+        options?.interactiveLocalMessage,
+      )
       this.currentQueryDone = queryDone
       void queryDone
     } catch (err) {
@@ -953,6 +979,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     const machineAccess = trusted?.kind === 'local' ? trusted.machineAccess : undefined
     return async (input, toolUseID) => {
       if (input.hook_event_name !== 'PreToolUse') return { continue: true }
+      this.sawTool = true
       if (visibleBrowserOnly && isInvisibleWebTool(input.tool_name)) {
         const reason =
           '当前任务已绑定 CCLink Studio 可见浏览器 Tab，禁止使用站外 WebReader/WebSearch。' +
@@ -1033,6 +1060,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     operation: AgentQueryOperation,
     closeInput: () => void,
     usage?: ModelUsageObserver,
+    interactive = false,
   ): Promise<void> {
     const projectEvent = this.ownLogin ? createNativeMcpEventProjection() : undefined
     try {
@@ -1041,6 +1069,8 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         // 这些检查仍要保留，防止传输层在 query 被替换或销毁后转发迟到事件。
         if (this.currentQuery !== sdkQuery) break
         if (event.type === 'rate_limit_event') {
+          this.subscriptionRejected =
+            this.ownLogin && operation === 'message' && claudeUsageLimit(event.rate_limit_info)
           try {
             this.onRateLimit?.(event.rate_limit_info)
           } catch {
@@ -1048,10 +1078,19 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
           }
         }
         const record = event as Record<string, unknown>
+        if (
+          record.type === 'tool_progress' ||
+          (event.type === 'assistant' &&
+            Array.isArray(event.message.content) &&
+            event.message.content.some((b) => b.type === 'tool_use'))
+        )
+          this.sawTool = true
         if (record.type === 'system' && record.subtype === 'init') {
           this.supplementSupported =
             Array.isArray(record.capabilities) && record.capabilities.includes('msg_lifecycle_v1')
           record.supplementSupported = this.supplementSupported && operation === 'message'
+          record.supplementViaRestart =
+            interactive && operation === 'message' && !this.supplementSupported
         }
         if (
           record.type === 'command_lifecycle' &&
@@ -1212,7 +1251,12 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
           this.emit('error', {
             type: 'error',
             operation,
-            code: failure.code,
+            code:
+              this.subscriptionRejected && failure.code !== 'AUTH_REQUIRED'
+                ? this.sawTool
+                  ? 'quota_exhausted_review'
+                  : 'quota_exhausted'
+                : failure.code,
             message: failure.message,
           })
         } else {

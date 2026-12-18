@@ -3,9 +3,9 @@
  * workspace-files endpoint).
  *
  * Studio only calls CodexHost over HTTP and never links its (LGPL) code. Every call goes through
- * an allowlist enforced here (ADR 0045 §6): read methods, read-only workspace files, and one
- * scope Thread (`thread/start{cwd}` with nothing else, which never runs an AI). Nothing in Studio
- * can steer, delete or reconfigure work on that computer through this client.
+ * an allowlist enforced here (ADR 0045 §6 and 0069). Reading workspace files and creating
+ * a scope thread do not authorize chat. Only the session service can start, steer or interrupt
+ * a turn on a machine where chat is enabled.
  */
 export const CODEXHOST_CHANNEL_VERSION = 1
 
@@ -34,7 +34,12 @@ export type CodexHostReadMethod = (typeof CODEXHOST_READ_METHODS)[number]
  * Methods that make an AI run on that computer (ADR 0045 §6). Only `CodexHostSessionService`
  * calls them, and only after the user turned on chat for that machine.
  */
-export const CODEXHOST_CHAT_METHODS = ['thread/start', 'turn/start', 'turn/interrupt'] as const
+export const CODEXHOST_CHAT_METHODS = [
+  'thread/start',
+  'turn/start',
+  'turn/interrupt',
+  'turn/steer',
+] as const
 export type CodexHostChatMethod = (typeof CODEXHOST_CHAT_METHODS)[number]
 
 export interface CodexHostEventCursor {

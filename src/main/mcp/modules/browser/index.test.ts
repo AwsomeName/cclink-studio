@@ -10,6 +10,96 @@ function createBrowserRuntime() {
   } as never)
 }
 
+describe('Agent 主动关页', () => {
+  function setup(close: (runtime: BrowserTaskRuntime, id: string) => void) {
+    const runtime = createBrowserRuntime()
+    const context = { conversationId: 'conversation', agentRunId: 'run', workspaceKey: '/project' }
+    const task = runtime.startTask({
+      goal: '读取网页',
+      tabId: 'bound',
+      correlation: { ...context, agentSessionRef: null, profileId: null },
+    })
+    const page = { url: () => 'https://example.test', close: async () => close(runtime, task.id) }
+    const tools = new BrowserToolModule(
+      { switchToPage: vi.fn(), getPageById: () => page, unregisterPage: vi.fn() } as never,
+      runtime,
+      {
+        getCurrentURL: page.url,
+        getViewWorkspaceKey: () => context.workspaceKey,
+        getViewProfileId: () => null,
+      } as never,
+    )
+    return {
+      runtime,
+      task,
+      run: (tabId = 'bound') => tools.execute('browser_close_tab', { tabId }, context),
+    }
+  }
+
+  it.each(['before', 'after'])('handles destruction %s close resolves', async (order) => {
+    const { runtime, task, run } = setup((owner, id) => {
+      if (order === 'before') owner.cancelTasksForTab('bound')
+      expect(owner.getTask(id)?.status).toBe('running')
+    })
+    await run()
+    if (order === 'after') runtime.cancelTasksForTab('bound')
+    expect(runtime.getTask(task.id)?.status).toBe('completed')
+    expect(runtime.listActionLogs(task.id)).toMatchObject([
+      { action: 'closeTab', status: 'succeeded' },
+    ])
+  })
+
+  it('does not hide destruction if close fails', async () => {
+    const { runtime, task, run } = setup((owner) => {
+      owner.cancelTasksForTab('bound')
+      throw new Error('close failed')
+    })
+    await expect(run()).rejects.toThrow('close failed')
+    expect(runtime.getTask(task.id)).toMatchObject({
+      status: 'cancelled',
+      failureReason: 'tab_closed',
+    })
+  })
+
+  it('does not override explicit cancellation during close', async () => {
+    const { runtime, task, run } = setup((owner, id) => owner.cancelTask(id))
+    await run()
+    expect(runtime.getTask(task.id)).toMatchObject({
+      status: 'cancelled',
+      failureReason: 'user_interrupted',
+    })
+  })
+
+  it.each([false, true])(
+    'keeps a failed read unless a retry succeeded (retry=%s)',
+    async (retry) => {
+      const { runtime, task, run } = setup((owner) => owner.cancelTasksForTab('bound'))
+      const read = () =>
+        runtime.startActionLog({
+          taskRunId: task.id,
+          tabId: task.tabId,
+          action: 'extract',
+          paramsSummary: 'body',
+        })
+      runtime.failActionLog(read().id, {
+        reason: 'selector_missing',
+        errorMessage: '没有读取到正文',
+      })
+      if (retry) runtime.succeedActionLog(read().id)
+      await run()
+      expect(runtime.getTask(task.id)?.status).toBe(retry ? 'completed' : 'failed')
+    },
+  )
+
+  it('does not treat closing another tab as completion of the bound task', async () => {
+    const { runtime, task, run } = setup((owner) => owner.cancelTasksForTab('other'))
+    await run('other')
+    expect(runtime.getTask(task.id)?.status).toBe('running')
+    runtime.cancelTasksForTab('bound')
+    expect(runtime.getTask(task.id)?.failureReason).toBe('tab_closed')
+  })
+})
+
 // ─── toolNameToActionType ────────────────────────────
 
 describe('toolNameToActionType', () => {

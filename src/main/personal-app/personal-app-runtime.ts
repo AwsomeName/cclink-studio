@@ -1,5 +1,6 @@
+import { CustomRuntime } from './custom-runtime'
+import type { CustomHost } from './custom-project'
 import { customizeSpace, type CustomTurn } from './space-customizer'
-import type { AgentBridge } from '../agent/agent-bridge'
 import { app, dialog, type BrowserWindow, type Rectangle } from 'electron'
 import {
   componentPages,
@@ -58,6 +59,7 @@ type Mount = {
 export class PersonalAppRuntime {
   private readonly choice = new AppChoice(join(app.getPath('userData'), 'personal-app'))
   private views?: PersonalViews
+  private readonly custom: CustomRuntime
   private mount?: Mount
   private settings?: Mount
   private turns: CustomTurn[] = []
@@ -71,8 +73,20 @@ export class PersonalAppRuntime {
     private spaces: WorkspaceStateService,
     private files: FileService,
     guard: TrustedRendererGuard,
-    private runtime: SpaceServices & { agentBridge?: AgentBridge | null },
+    private runtime: SpaceServices & CustomHost,
   ) {
+    this.custom = new CustomRuntime(
+      win,
+      spaces,
+      files,
+      runtime,
+      () => (this.views ??= new PersonalViews()),
+    )
+    registerTrustedIpcContract(personalAppIpcContracts.workspace, guard, (event, input) => {
+      if (this.disposed || win.isDestroyed() || event.sender !== win.webContents)
+        throw Error('无权访问自定义空间')
+      return this.custom.handle(input)
+    })
     this.unsubscribe = spaces.onFixedSpacesChanged(() => {
       if ((this.mount && !this.valid(this.mount)) || (this.settings && !this.valid(this.settings)))
         this.end()
@@ -232,6 +246,7 @@ export class PersonalAppRuntime {
     }
   }
   private end = () => {
+    this.custom.end()
     if (this.settings) this.release(this.settings)
     if (this.mount) this.release(this.mount)
   }
@@ -244,6 +259,7 @@ export class PersonalAppRuntime {
   }
   dispose() {
     this.disposed = true
+    this.custom.dispose()
     this.end()
     this.unsubscribe()
     this.win.removeListener('closed', this.end)

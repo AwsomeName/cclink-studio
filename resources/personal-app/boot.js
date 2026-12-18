@@ -31,7 +31,20 @@ try {
   const { data, preview, pages } = info
   let currentPage = ''
   let snapshot = data
+  let files = info.custom ? data : {}
   const studio = Object.freeze({
+    get files() {
+      return files
+    },
+    ...(info.custom
+      ? {
+          async writeFile(path, content, hash) {
+            const result = await call('files', { op: 'write', path, content, hash })
+            setDirty(false)
+            return result
+          },
+        }
+      : {}),
     get data() {
       return snapshot
     },
@@ -53,7 +66,59 @@ try {
   const { default: App, Space, pages: components = {}, actions = {} } = await import('./App.tsx')
   if (info.records) document.getElementById('root').classList.add('project-home-shell')
   const renderer = createRoot(document.getElementById('root'), { onUncaughtError: report })
-  if (pages.length) {
+  if (info.custom) {
+    let last = '',
+      sentReady = false
+    const style = document.createElement('style')
+    document.head.append(style)
+    function Loaded({ children }) {
+      useLayoutEffect(() => {
+        if (!sentReady) {
+          sentReady = true
+          void call('ready')
+        }
+      }, [])
+      return children
+    }
+    let nextRead = 0
+    async function update() {
+      const route = await call('route')
+      if (
+        route.visible &&
+        !preview &&
+        Object.keys(files).length &&
+        Date.now() > nextRead &&
+        !dirty
+      ) {
+        nextRead = Date.now() + 900
+        try {
+          files = await call('files', { op: 'read' })
+        } catch {
+          /* Host rejects expired or hidden views. */
+        }
+      }
+      const key = JSON.stringify([route.page, files])
+      const css =
+        route.page === info.custom ? '#root h1{text-align:' + route.align + ' !important}' : ''
+      if (style.textContent !== css) style.textContent = css
+      if (key !== last) {
+        if (currentPage !== route.page) setDirty(false)
+        currentPage = route.page
+        const Page = Object.hasOwn(components, currentPage) ? components[currentPage] : App
+        if (typeof Page !== 'function') throw Error('缺少页面组件')
+        renderer.render(
+          createElement(
+            Loaded,
+            null,
+            createElement(Page, { key: currentPage, page: currentPage, studio }),
+          ),
+        )
+        last = key
+      }
+      setTimeout(() => update().catch(report), 180)
+    }
+    await update()
+  } else if (pages.length) {
     if (info.records) initSpace(info, call, setDirty)
     const DefaultPage = info.records
       ? (await import('./space-views/PersonalDiaryHome.tsx')).PersonalDiaryHome

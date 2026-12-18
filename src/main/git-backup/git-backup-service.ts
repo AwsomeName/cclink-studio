@@ -225,12 +225,15 @@ export class GitBackupService {
   async createPrivateRepository(
     name: string,
     exclusive = false,
+    expectedAccount?: string,
   ): Promise<GitBackupCreateRepositoryResult> {
     try {
       const username = normalizeGitHubUsername(this.settingsService.getAll().gitBackupUsername)
       const token = this.getToken()
       if (!token)
         throw new GitBackupError('ACCOUNT_NOT_CONFIGURED', '请先在设置中保存 GitHub 账号和 Token')
+      if (expectedAccount && username !== expectedAccount)
+        throw new GitBackupError('ACCOUNT_NOT_CONFIGURED', 'GitHub 账号已变化，请重新核对')
       const github = this.githubClientFactory(token)
       await github.verifyAccount(username)
       const repository = await github.getOrCreatePrivateRepository(username, name, exclusive)

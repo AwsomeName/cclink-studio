@@ -1,0 +1,126 @@
+.project-strip-space.custom-add {
+  color: #a4d4ff;
+  background: #284861;
+}
+dialog.custom-new:not([open]) {
+  display: none;
+}
+dialog.custom-new {
+  width: min(498px, 95vw);
+  padding: 20px 24px;
+  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  box-shadow: 0 12px 44px #0006;
+  -webkit-app-region: no-drag;
+}
+dialog.custom-new::backdrop {
+  background: #0007;
+}
+.custom-new fieldset {
+  margin: 0;
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+.custom-new h2 {
+  font-size: 18px;
+  margin: 0 0 15px;
+}
+.custom-new label,
+.custom-new details {
+  display: block;
+  margin-top: 12px;
+}
+.custom-new input,
+.custom-review select {
+  padding: 8px 9px;
+  color: inherit;
+  background: var(--bg-primary);
+  border-radius: 5px;
+  font: inherit;
+  border: 1px solid var(--border-color);
+}
+.custom-new input {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 6px 0;
+}
+.custom-new small,
+.custom-origin {
+  font-size: 12px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.custom-choices {
+  display: flex;
+  gap: 3px;
+  background: var(--bg-primary);
+  padding: 3px;
+  margin-bottom: 14px;
+  border-radius: 7px;
+}
+.custom-choices button {
+  flex: 1;
+  border: none;
+  background: none;
+}
+.custom-choices button[aria-pressed='true'] {
+  background: #3e5269;
+  color: white;
+}
+.custom-new .space-buttons {
+  justify-content: flex-end;
+}
+.custom-hint,
+.custom-review {
+  background: color-mix(in srgb, #448adc 10%, var(--bg-primary));
+  border-left: 2px solid #448adc;
+  padding: 12px 14px;
+}
+.custom-new [role='alert'] {
+  color: var(--error-color, #ef9677);
+  overflow-wrap: anywhere;
+}
+.custom-home {
+  height: 100%;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  width: 100%;
+  box-sizing: border-box;
+}
+.custom-origin,
+.custom-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.custom-status {
+  justify-content: space-between;
+  color: var(--text-secondary);
+  padding: 4px 12px;
+  font-size: 12px;
+  border-bottom: 1px solid var(--border-color);
+}
+.custom-status button,
+.custom-origin button {
+  border: none;
+  background: none;
+  color: var(--text-link, #609ee3);
+}
+.custom-review .space-buttons,
+.custom-review .custom-origin {
+  margin-top: 8px;
+}
+.custom-empty {
+  padding: 28px 7%;
+}
+.space-agent .custom-suggestion {
+  display: block;
+  text-align: left;
+  margin-top: 10px;
+}

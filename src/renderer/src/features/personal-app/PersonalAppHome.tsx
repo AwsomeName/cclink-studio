@@ -37,9 +37,21 @@ const dark = () => !document.querySelector('[data-theme="light"]')
 const control = (request: PersonalAppRequest) => window.cclinkStudio.personalApp.control(request)
 
 // A native guest must yield its entire slot to workbench overlays and hidden panes.
-function GuestSlot({ binding, compact = false }: { binding: Request; compact?: boolean }) {
+export function GuestSlot({
+  binding,
+  compact = false,
+  custom = false,
+}: {
+  binding: Request
+  compact?: boolean
+  custom?: boolean
+}) {
   const slot = useRef<HTMLDivElement>(null)
   useEffect(() => {
+    const bounds = (rect: { x: number; y: number; width: number; height: number } | null) =>
+      custom
+        ? window.cclinkStudio.personalApp.workspace({ ...binding, action: 'bounds', rect })
+        : control({ ...binding, action: 'bounds', rect })
     const el = slot.current!
     let previous = ''
     const measure = () => {
@@ -63,7 +75,7 @@ function GuestSlot({ binding, compact = false }: { binding: Request; compact?: b
       const key = JSON.stringify(rect)
       if (previous === key) return
       previous = key
-      void control({ ...binding, action: 'bounds', rect }).catch(() => {})
+      void bounds(rect).catch(() => {})
     }
     const observer = new ResizeObserver(measure)
     observer.observe(el)
@@ -72,9 +84,9 @@ function GuestSlot({ binding, compact = false }: { binding: Request; compact?: b
     return () => {
       observer.disconnect()
       window.clearInterval(interval)
-      void control({ ...binding, action: 'bounds', rect: null }).catch(() => {})
+      void bounds(null).catch(() => {})
     }
-  }, [binding])
+  }, [binding, custom])
   return <div ref={slot} className={compact ? 'personal-action-slot' : 'personal-guest-slot'} />
 }
 

@@ -906,6 +906,8 @@ export class BrowserManager {
       webPreferences: {
         sandbox: true,
         contextIsolation: true,
+        // 导航可能来自 Agent，不能让 Chromium 把键盘焦点从工作台转给网页。
+        focusOnNavigation: false,
         ...(viewSession ? { session: viewSession } : {}),
       },
     })
@@ -1304,6 +1306,7 @@ export class BrowserManager {
           sandbox: true,
           contextIsolation: true,
           nodeIntegration: false,
+          focusOnNavigation: false,
         },
       },
       createWindow: (options) => this.createPopupView(sourceTabId, sourceEntry, details, options),
@@ -1337,6 +1340,7 @@ export class BrowserManager {
             sandbox: true,
             contextIsolation: true,
             nodeIntegration: false,
+            focusOnNavigation: false,
             session: sourceEntry.view.webContents.session,
           },
         })
@@ -1924,7 +1928,7 @@ export class BrowserManager {
     win.contentView.addChildView(entry.view)
     entry.view.setBounds(host.currentBounds)
     host.activeViewId = tabId
-    entry.view.webContents.focus()
+    // Agent 新建页面或重新挂载 View 时只更新可见性，用户点击网页时由 Electron 接管焦点。
     void this.playwrightBridge?.switchToPage(tabId).catch(() => {
       // 页面尚未 claim 时由 did-finish-load 完成绑定和激活。
     })

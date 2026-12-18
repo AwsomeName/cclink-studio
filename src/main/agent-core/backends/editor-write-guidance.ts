@@ -5,7 +5,7 @@
  * conflict in the editor stays the safety net for writes that bypass it.
  */
 export const EDITOR_WRITE_GUIDANCE =
-  '「我的空间」的应用/目录仅限空间定制 Agent 修改。用户要求定制空间页面时，请引导其点击「个性化 → 打开定制 Agent」，不要尝试写入。' +
+  '「我的空间」和自定义空间的应用/目录仅限空间定制 Agent 修改。用户要求定制空间页面时，请引导其点击「个性化 → 打开定制 Agent」，不要尝试写入。' +
   '修改工作空间里的 Markdown、日记、计划等文本文档时，使用 cclink_studio 的 editor_write、editor_append 或 editor_insert，' +
   '不要用 shell 命令、重定向或补丁直接改写：用户可能正在 Studio 编辑器里修改同一文件。' +
   '整理目录、新建文件夹、移动或重命名工作空间内的任何文件或文件夹（包括文档、图纸、图片、压缩包等）时，' +

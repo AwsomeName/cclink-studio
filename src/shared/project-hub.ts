@@ -63,31 +63,11 @@ export const hubCard = z.object({
     .regex(/^[^/\\.\x00-\x1f]{1,120}$/)
     .optional(),
   archived: z.boolean().optional(),
-  reference: hubRepo.optional(),
   captions: z.record(z.string().regex(/^[a-f0-9]{40}$/), z.string().max(120)).optional(),
 })
 export const hubCatalog = z.object({
   title: z.string().max(128).optional(),
   repository: hubRepo,
-  groups: z
-    .array(
-      z.object({
-        id,
-        name: label,
-        projects: z.array(id).max(1000),
-        journal: z
-          .string()
-          .regex(/^[^/.\\]{1,120}$/)
-          .optional(),
-        knowledge: z
-          .string()
-          .regex(/^[^/.\\]{1,120}$/)
-          .optional(),
-        services: z.array(id).max(100).optional(),
-      }),
-    )
-    .max(250)
-    .optional(),
   services: z.array(id).max(100).optional(),
   cards: z.array(hubCard).max(1000).default([]),
 })
@@ -105,7 +85,6 @@ export interface HubHistory {
   branch: string
   commits: HubCommit[]
   checkedAt: number
-  error?: string
 }
 export interface HubPost {
   article: string
@@ -127,7 +106,7 @@ export interface HubOverview {
   files: string[]
   documents: Record<string, string>
   posts: HubPost[]
-  histories: Record<string, HubHistory>
+  hubHistory?: HubHistory
   readerVersion?: number
   offline?: boolean
   cliLogin?: string

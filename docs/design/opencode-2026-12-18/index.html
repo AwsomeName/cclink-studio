@@ -1,0 +1,2323 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>OpenCode · CCLink Studio 交互原型</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    :root {
+      color-scheme: dark;
+      --bg: #191b20;
+      --soft: #21242b;
+      --line: #32353e;
+      --muted: #a4abb9;
+      --blue: #92bcff;
+      --green: #6cd6ae;
+      --warn: #f4bd75;
+      --mono: 'SF Mono', Menlo, monospace;
+    }
+    body {
+      margin: 0;
+      background: #101115;
+      color: #e5e8ee;
+      font:
+        13px/1.6 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+    }
+    button,
+    textarea,
+    select {
+      font: inherit;
+      color: inherit;
+      border: 0;
+      background: transparent;
+    }
+    button,
+    select {
+      cursor: pointer;
+    }
+    button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 5px 8px;
+      border-radius: 6px;
+      white-space: nowrap;
+    }
+    button:hover:not(:disabled),
+    select:hover {
+      background-color: #ffffff10;
+      color: white;
+    }
+    button:disabled {
+      cursor: default;
+      opacity: 0.5;
+    }
+    button:focus-visible,
+    select:focus-visible {
+      outline: 2px solid var(--blue);
+    }
+    select,
+    .border {
+      background: #22252c;
+      border: 1px solid #3b3e48;
+      border-radius: 6px;
+      padding: 5px 10px;
+    }
+    option {
+      background: #22252c;
+    }
+    svg {
+      width: 16px;
+      height: 16px;
+      flex: none;
+      vertical-align: -3px;
+    }
+    h1,
+    h2,
+    p {
+      margin: 0;
+    }
+    b,
+    strong {
+      font-weight: 600;
+    }
+    small,
+    .small {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .blue {
+      color: var(--blue);
+    }
+    .green {
+      color: var(--green);
+    }
+    .warn {
+      color: var(--warn);
+    }
+    .grow {
+      flex: 1;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+    .muted {
+      color: var(--muted);
+    }
+    #page {
+      max-width: 1570px;
+      padding: 0 clamp(12px, 2.3vw, 38px) 22px;
+      margin: auto;
+    }
+    #demo {
+      height: 72px;
+      gap: 12px;
+    }
+    #demo strong {
+      font-size: 15px;
+    }
+    .pill {
+      color: #aac8ff;
+      background: #21314d;
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 4px;
+    }
+    .tiny {
+      font-size: 11px;
+    }
+    #app {
+      border: 1px solid #3a3d45;
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: 0 20px 52px #0004;
+      display: grid;
+      grid-template-rows: 41px minmax(0, 1fr) 26px;
+      height: calc(100dvh - 94px);
+      min-height: 648px;
+      background: var(--bg);
+    }
+    #title {
+      background: #202329;
+      border-bottom: 1px solid var(--line);
+      padding: 0 15px;
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      color: #c4cad6;
+      font-size: 12px;
+    }
+    #lights {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    #lights i {
+      display: block;
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      background: #fb675f;
+    }
+    #lights i + i {
+      background: #efb84e;
+    }
+    #lights i + i + i {
+      background: #5cc369;
+    }
+    #title .row:last-child {
+      justify-content: end;
+    }
+    #body {
+      display: grid;
+      grid-template-columns: 46px minmax(0, 1fr) clamp(500px, 43%, 660px);
+      min-height: 0;
+    }
+    #rail {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 13px 0 14px;
+      gap: 24px;
+      border-right: 1px solid var(--line);
+      color: #9299a8;
+      background: #1d1f25;
+    }
+    #rail svg {
+      width: 21px;
+      height: 21px;
+    }
+    #rail svg:first-child {
+      color: #eaeef7;
+    }
+    #edit {
+      display: grid;
+      min-width: 0;
+      min-height: 0;
+      grid-template-rows: 40px 32px minmax(0, 1fr) auto;
+      background: #181a1f;
+    }
+    #tabs {
+      background: #1e2127;
+      border-bottom: 1px solid var(--line);
+      overflow: auto;
+      display: flex;
+    }
+    #tabs button {
+      padding: 0 15px;
+      color: #a6adbb;
+      border-radius: 0;
+      border-right: 1px solid var(--line);
+      border-top: 2px solid transparent;
+      gap: 9px;
+    }
+    #tabs button.sel {
+      color: white;
+      background: #181a1f;
+      border-top-color: var(--blue);
+    }
+    .ts {
+      font: 700 11px var(--mono);
+      color: #66b1fa;
+    }
+    #crumb {
+      padding: 6px 18px;
+      color: #a7afbf;
+      font-size: 12px;
+    }
+    #source {
+      overflow: auto;
+      padding: 7px 0 24px;
+      counter-reset: line;
+      color: #cdd6e3;
+      font: 13px/1.85 var(--mono);
+      white-space: pre;
+    }
+    .line {
+      display: block;
+      min-width: max-content;
+      counter-increment: line;
+      padding-right: 16px;
+    }
+    .line:before {
+      display: inline-block;
+      color: #6e7687;
+      text-align: right;
+      width: 33px;
+      margin: 0 23px 0 5px;
+      content: counter(line);
+    }
+    .line.add {
+      background: #20382f;
+      box-shadow: inset 3px 0 #52b68a;
+    }
+    .line.del {
+      background: #40272f;
+      box-shadow: inset 3px 0 #cc6977;
+      counter-increment: none;
+    }
+    .line.del:before {
+      content: '−';
+      color: #ed929c;
+    }
+    .k {
+      color: #c59bed;
+    }
+    .f {
+      color: #8bbaff;
+    }
+    .str {
+      color: #eac28f;
+    }
+    .com {
+      color: #82959e;
+    }
+    .type {
+      color: #6ecdca;
+    }
+    #terminal {
+      border-top: 1px solid var(--line);
+      height: clamp(140px, 20vh, 210px);
+      padding: 0 18px;
+      overflow: auto;
+    }
+    #terminal .row {
+      height: 38px;
+      font-size: 12px;
+      color: var(--muted);
+      gap: 22px;
+    }
+    #terminal b {
+      color: #e2e5ec;
+      border-bottom: 1px solid var(--blue);
+      padding: 6px 0;
+    }
+    #log {
+      font: 12px/1.85 var(--mono);
+      white-space: pre-wrap;
+    }
+    #chat {
+      position: relative;
+      display: flex;
+      min-height: 0;
+      min-width: 0;
+      flex-direction: column;
+      border-left: 1px solid #383b44;
+      background: #1d2026;
+    }
+    #head {
+      height: 41px;
+      border-bottom: 1px solid var(--line);
+      padding: 0 15px;
+      flex: none;
+    }
+    #head strong {
+      font-size: 13px;
+    }
+    #head button {
+      color: #c1c7d2;
+      padding: 5px;
+    }
+    #msgs {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      padding: 18px 21px 6px;
+      line-height: 1.75;
+      font-size: 14px;
+    }
+    .user {
+      background: #2b3c56;
+      border-radius: 14px 14px 4px 14px;
+      padding: 10px 14px;
+      width: fit-content;
+      margin: 0 0 19px auto;
+      max-width: 88%;
+      overflow-wrap: anywhere;
+      white-space: pre-wrap;
+    }
+    .answer {
+      margin-bottom: 19px;
+    }
+    .answer p {
+      margin: 7px 0;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .who {
+      font-size: 13px;
+      margin-bottom: 7px;
+    }
+    .who small {
+      font-weight: 400;
+    }
+    .mark {
+      display: inline-flex;
+      width: 19px;
+      height: 19px;
+      background: #e4e7ed;
+      color: #1d2026;
+      border-radius: 5px;
+      align-items: center;
+      justify-content: center;
+      font: 900 12px var(--mono);
+    }
+    .mark.oc:before {
+      content: '';
+      width: 7px;
+      height: 9px;
+      border: 2px solid #20232a;
+      box-shadow: inset 0 3px #878b99;
+    }
+    .tool {
+      display: flex;
+      width: 100%;
+      justify-content: start;
+      text-align: left;
+      gap: 9px;
+      color: #bcc4d0;
+      font-size: 12px;
+      padding: 4px 0;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    .tool svg:first-child {
+      color: var(--green);
+      width: 14px;
+    }
+    .changes {
+      border: 1px solid #3a3f48;
+      border-radius: 8px;
+      overflow: hidden;
+      margin: 11px 0;
+      background: #20232a;
+    }
+    .changes button {
+      border-radius: 0;
+      padding: 8px 12px;
+      color: #e0e4ec;
+      font-size: 13px;
+      gap: 10px;
+    }
+    .changes button + button {
+      border-top: 1px solid #343942;
+    }
+    .count {
+      color: var(--green);
+      font: 12px var(--mono);
+    }
+    .red {
+      color: #ff9292;
+    }
+    .info,
+    .note {
+      font-size: 12px;
+      color: #b4c0d4;
+      line-height: 1.7;
+      margin: 12px 0;
+      padding: 8px 12px;
+      background: #262d39;
+      border-radius: 7px;
+      overflow-wrap: anywhere;
+    }
+    .note {
+      color: #f1c48a;
+      background: #392f24;
+    }
+    .usage {
+      font-size: 12px;
+      color: var(--muted);
+      padding: 0 3px;
+      margin: 1px 0;
+    }
+    #bottom {
+      padding: 6px 15px 15px;
+      flex: none;
+    }
+    #quick {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin: 0 0 9px;
+    }
+    #quick button {
+      font-size: 12px;
+      border: 1px solid #393e48;
+      border-radius: 15px;
+      padding: 3px 10px;
+      color: #cbd2dc;
+    }
+    #compose {
+      background: #242830;
+      border: 1px solid #4b5464;
+      border-radius: 12px;
+      padding: 10px 10px 7px;
+      box-shadow: 0 3px 14px #0001;
+    }
+    #compose:focus-within {
+      border-color: #799bd1;
+    }
+    #draft {
+      width: 100%;
+      height: 54px;
+      resize: none;
+      outline: none;
+      padding: 2px 4px;
+      line-height: 1.55;
+      font-size: 14px;
+    }
+    #controls {
+      gap: 0;
+      font-size: 12px;
+      flex-wrap: wrap;
+    }
+    #controls button {
+      padding: 5px 6px;
+      gap: 4px;
+    }
+    #controls svg {
+      width: 13px;
+      height: 13px;
+    }
+    #controls #send {
+      width: 29px;
+      height: 29px;
+      border-radius: 50%;
+      margin-left: 5px;
+    }
+    #controls #send svg {
+      width: 17px;
+      height: 17px;
+    }
+    button.primary {
+      background: #99bfff;
+      color: #101d32;
+      font-weight: 600;
+    }
+    button.primary:hover:not(:disabled) {
+      background: #b1ceff;
+      color: #121c32;
+    }
+    .dot {
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      flex: none;
+    }
+    #meter {
+      font-size: 12px;
+      gap: 4px;
+      margin-top: 5px;
+      color: #acb4c2;
+      padding: 0 3px;
+    }
+    #meter button {
+      font-size: 12px;
+      padding: 2px 4px;
+    }
+    #status {
+      background: #21242b;
+      border-top: 1px solid var(--line);
+      padding: 0 13px;
+      color: #afb8ca;
+      font-size: 11px;
+      gap: 15px;
+    }
+    #status svg {
+      width: 13px;
+    }
+    #shade {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: flex-end;
+      justify-content: flex-end;
+      padding: 12px 16px 91px;
+      background: #10121663;
+      z-index: 2;
+    }
+    #shade[hidden] {
+      display: none;
+    }
+    #menu {
+      width: 390px;
+      max-width: 100%;
+      max-height: 100%;
+      overflow: auto;
+      background: #252932;
+      border: 1px solid #464c59;
+      border-radius: 11px;
+      padding: 8px;
+      box-shadow: 0 14px 38px #0007;
+    }
+    #menu h2 {
+      display: flex;
+      align-items: center;
+      font-size: 13px;
+      gap: 9px;
+      padding: 3px 6px 9px;
+      border-bottom: 1px solid #3b404b;
+      margin-bottom: 5px;
+    }
+    #menu .item {
+      display: flex;
+      text-align: left;
+      justify-content: start;
+      gap: 10px;
+      white-space: normal;
+      min-height: 48px;
+      width: 100%;
+      padding: 7px 9px;
+    }
+    .item span.grow {
+      display: flex;
+      flex-direction: column;
+      align-items: start;
+    }
+    .item small {
+      line-height: 1.55;
+    }
+    .item.active {
+      background: #314361;
+      color: #bdd8ff;
+    }
+    .item.active small {
+      color: #c3cede;
+    }
+    #menu .pad {
+      padding: 8px;
+    }
+    #menu p {
+      margin: 5px 0 12px;
+      line-height: 1.7;
+      color: #c3cad6;
+    }
+    #menu .info,
+    #menu .note {
+      margin: 8px 0;
+    }
+    #menu label.row {
+      margin: 10px 0;
+    }
+    #menu .primary {
+      padding: 7px 12px;
+    }
+    #menu a {
+      color: var(--blue);
+    }
+    #menu select {
+      max-width: 68%;
+    }
+    #menu hr {
+      border: 0;
+      border-top: 1px solid #3a3f48;
+    }
+    .review {
+      border: 1px solid #695339;
+      padding: 12px;
+      margin: 12px 0;
+      border-radius: 9px;
+    }
+    .review .row {
+      margin-top: 9px;
+    }
+    code {
+      font: 12px var(--mono);
+      color: #b6d2ff;
+      overflow-wrap: anywhere;
+    }
+    @media (max-width: 1100px) {
+      #body {
+        grid-template-columns: minmax(0, 1fr) 480px;
+      }
+      #rail,
+      .secondary {
+        display: none;
+      }
+      #source {
+        font-size: 12px;
+      }
+      #page {
+        padding-inline: 12px;
+      }
+    }
+    @media (max-width: 830px) {
+      #body {
+        display: block;
+      }
+      #edit,
+      #title .row:last-child,
+      .desktop {
+        display: none;
+      }
+      #chat {
+        height: 100%;
+        border: 0;
+      }
+      #demo {
+        gap: 6px;
+        height: auto;
+        padding: 10px 0;
+        flex-wrap: wrap;
+      }
+      #demo strong {
+        font-size: 13px;
+      }
+      #demo button,
+      #demo select {
+        font-size: 12px;
+      }
+      #title {
+        grid-template-columns: 1fr auto 1fr;
+      }
+      #status {
+        gap: 8px;
+      }
+      #head {
+        padding: 0 9px;
+      }
+      #msgs {
+        padding: 14px;
+      }
+      #bottom {
+        padding: 6px 9px 9px;
+      }
+      #app {
+        min-height: 625px;
+        height: calc(100dvh - 115px);
+      }
+      #controls button {
+        padding: 4px;
+      }
+      #page {
+        padding-inline: 6px;
+      }
+      #shade {
+        padding: 8px 9px 85px;
+      }
+      #menu {
+        width: 100%;
+      }
+    }
+    #prefs:not([hidden]) {
+      display: grid;
+      grid-template-columns: 198px 1fr;
+      min-height: 0;
+    }
+    #body[hidden] {
+      display: none;
+    }
+    #prefs nav {
+      padding: 18px 13px;
+      background: #1d2026;
+      border-right: 1px solid var(--line);
+      overflow: auto;
+    }
+    #prefs nav button,
+    #prefs .plain {
+      display: flex;
+      justify-content: start;
+      gap: 10px;
+      padding: 7px 11px;
+      width: 100%;
+      text-align: left;
+      color: #bcc2cf;
+    }
+    #prefs nav .selected {
+      color: #dceaff;
+      background: #2c405f;
+    }
+    #prefs .group {
+      display: block;
+      color: #939daf;
+      font-size: 12px;
+      margin: 15px 10px 4px;
+    }
+    #prefs main {
+      overflow: auto;
+      padding: 22px clamp(16px, 3vw, 54px) 24px;
+    }
+    #prefs main > div {
+      max-width: 980px;
+      margin: auto;
+    }
+    #prefs h1 {
+      font-size: 21px;
+      font-weight: 600;
+    }
+    #prefs h2 {
+      font-size: 17px;
+    }
+    #prefs .account {
+      padding: 14px 17px;
+      margin: 17px 0;
+      gap: 12px;
+      background: #20232a;
+      border: 1px solid #353b47;
+      border-radius: 9px;
+    }
+    #prefs .mark {
+      width: 25px;
+      height: 25px;
+    }
+    #prefs .services {
+      display: grid;
+      grid-template-columns: 182px minmax(0, 1fr);
+      border: 1px solid #383e49;
+      border-radius: 9px;
+      overflow: hidden;
+    }
+    #prefs .services nav {
+      padding: 0 9px 14px;
+    }
+    #prefs .detail {
+      padding: 19px 23px;
+      min-width: 0;
+    }
+    #prefs .detail p {
+      margin: 6px 0 12px;
+      color: #adb6c7;
+    }
+    #prefs .pair {
+      min-height: 43px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      border-top: 1px solid #30343e;
+      padding: 7px 0;
+    }
+    #prefs .pair > span:first-child {
+      flex: 0 0 92px;
+      color: #adb6c7;
+    }
+    #prefs .pair select {
+      min-width: 150px;
+    }
+    #prefs .pair small {
+      margin-left: auto;
+    }
+    #prefs a {
+      color: var(--blue);
+      text-decoration: none;
+    }
+    #prefs a:hover {
+      text-decoration: underline;
+    }
+    #prefs .actions {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-top: 14px;
+    }
+    #prefs .actions button {
+      padding: 6px 12px;
+    }
+    #prefs .note {
+      margin: 9px 0;
+    }
+    #prefs .feedback {
+      margin-top: 10px;
+      min-height: 20px;
+      font-size: 12px;
+    }
+    #prefs .hint {
+      margin-top: 12px;
+      line-height: 1.7;
+      font-size: 12px;
+    }
+    @media (max-width: 1050px) {
+      #prefs:not([hidden]) {
+        grid-template-columns: 1fr;
+      }
+      #prefs > nav {
+        display: none;
+      }
+    }
+    @media (max-width: 760px) {
+      #prefs .services {
+        grid-template-columns: 1fr;
+      }
+      #prefs .services nav {
+        display: none;
+      }
+      #prefs .detail {
+        padding: 12px;
+      }
+      #prefs main {
+        padding: 12px;
+      }
+      #prefs .pair small {
+        margin-left: 0;
+      }
+      #prefs .pair > span:first-child {
+        flex-basis: 78px;
+      }
+      #prefs .account {
+        padding: 9px;
+      }
+      #prefs .account small {
+        display: none;
+      }
+      #prefs h1 {
+        font-size: 17px;
+      }
+    }
+    #prefs .secret {
+      border-top: 1px solid var(--line);
+      padding: 11px 0;
+    }
+    #prefs .secret .row {
+      flex-wrap: wrap;
+      gap: 7px;
+    }
+    #prefs .secret input {
+      background: #16191e;
+      color: #e6ecfa;
+      border: 1px solid #535e70;
+      border-radius: 6px;
+      min-width: 150px;
+      flex: 1;
+      padding: 8px 10px;
+      font: 13px var(--mono);
+    }
+    #prefs .secret input:focus {
+      outline: 1px solid var(--blue);
+    }
+    #prefs .secret small {
+      display: block;
+      margin-top: 6px;
+    }
+    #prefs .secret .row + .row {
+      margin-top: 8px;
+    }
+    #prefs .detail {
+      padding-block: 14px;
+    }
+    #prefs .account {
+      margin: 12px 0;
+      padding-block: 10px;
+    }
+    #prefs main {
+      padding-block: 16px;
+    }
+    #prefs .detail .pair {
+      min-height: 38px;
+      padding-block: 5px;
+    }
+    #prefs .detail .actions {
+      margin-top: 8px;
+    }
+    #prefs .secret .primary {
+      padding: 6px 12px;
+    }
+    #prefs .secret .err {
+      color: #ffae98;
+    }
+    #prefs .runtime {
+      background: #212936;
+      border: 1px solid #374a65;
+      border-radius: 8px;
+      padding: 10px 13px;
+      margin: 9px 0 12px;
+    }
+    #prefs .runtime .row {
+      flex-wrap: wrap;
+      gap: 7px;
+    }
+    #prefs .runtime .row > div {
+      min-width: 160px;
+    }
+    #prefs .runtime small {
+      display: block;
+      line-height: 1.65;
+    }
+    #prefs .runtime .primary {
+      padding: 6px 12px;
+    }
+    #prefs .runtime progress {
+      width: 100%;
+      height: 6px;
+      display: block;
+      margin: 9px 0 3px;
+      accent-color: var(--blue);
+    }
+    #prefs .runtime .message {
+      margin-top: 6px;
+      font-size: 12px;
+    }
+    #prefs .secret {
+      padding: 8px 0;
+    }
+    #prefs .detail .note {
+      margin: 6px 0;
+    }
+    #prefs .detail .feedback {
+      margin-top: 6px;
+    }
+  </style>
+  <div id="page">
+    <div class="row" id="demo">
+      <strong>CCLink Studio <span class="muted"> / </span> OpenCode</strong
+      ><span class="pill">交互原型</span><span class="grow"></span
+      ><small class="secondary">模拟数据 · 不调用模型，不计费</small>
+      <button data-act="settings" class="border" id="settingsLink">设置</button>
+      <select id="scene" aria-label="演示场景">
+        <option value="live">日常对话</option>
+        <option value="new">首次接入</option>
+        <option value="switch">从 Codex 接手</option>
+        <option value="missing">首次安装</option>
+        <option value="upgrade">有可用更新</option>
+        <option value="broken">模拟更新失败</option>
+        <option value="auth">未配置 API Key</option>
+        <option value="unsafe">权限不匹配</option>
+        <option value="empty">API 余额耗尽</option>
+        <option value="resume">恢复失败</option>
+      </select>
+      <button data-act="reopen" class="border">模拟重启</button
+      ><button data-act="reset" class="border">重置</button>
+    </div>
+    <div id="app">
+      <div id="title">
+        <div id="lights"><i></i><i></i><i></i></div>
+        <div class="row" id="project"></div>
+        <div class="row">CCLink Studio</div>
+      </div>
+      <div id="body">
+        <aside id="rail"></aside>
+        <section id="edit">
+          <div id="tabs"></div>
+          <div id="crumb"></div>
+          <div id="source"></div>
+          <div id="terminal">
+            <div class="row">
+              <b>终端</b><span>输出</span><span>问题</span><span class="grow"></span
+              ><span>zsh</span>
+            </div>
+            <div id="log"></div>
+          </div>
+        </section>
+        <section id="chat">
+          <div class="row" id="head"></div>
+          <div id="msgs" aria-live="polite"></div>
+          <div id="bottom">
+            <div id="quick"></div>
+            <div id="compose">
+              <textarea
+                id="draft"
+                placeholder="描述任务，Enter 发送"
+                aria-label="输入消息"
+              ></textarea>
+              <div class="row" id="controls"></div>
+            </div>
+            <div class="row" id="meter"></div>
+          </div>
+          <div id="shade" hidden>
+            <div id="menu" role="dialog" aria-modal="true" aria-labelledby="mtitle"></div>
+          </div>
+        </section>
+      </div>
+      <section id="prefs" hidden></section>
+      <div id="status" class="row"></div>
+    </div>
+  </div>
+  <script>
+    const $ = (id) => document.getElementById(id)
+    const paths = {
+      file: 'M5 3h9l5 5v13H5z M14 3v6h5 M8 13h8 M8 17h5',
+      files: 'M9 8h7l4 4v10H9z M6 17H4V2h8l3 3',
+      folder: 'M3 6V4h7l2 3h9v13H3z',
+      search: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0 M15 15l6 6',
+      git: 'M6 8v8m0-8a3 3 0 1 0 0-6 3 3 0 1 0 0 6 M6 22a3 3 0 1 1 0-6 3 3 0 0 1 0 6 M18 8a3 3 0 1 0 0-6 3 3 0 1 0 0 6 M18 8c0 8-8 3-10 9',
+      box: 'M3 3h7v7H3zM14 14h7v7h-7zM3 14h7v7H3zM14 3h7v7h-7z',
+      term: 'M3 4h18v16H3z M7 9l3 3-3 3m6 0h4',
+      chat: 'M4 4h16q2 0 2 2v10q0 2-2 2H9l-6 4v-4q-1 0-1-2V6q0-2 2-2z M7 9h10M7 13h6',
+      plus: 'M12 5v14M5 12h14',
+      down: 'M6 9l6 6 6-6',
+      next: 'M9 6l6 6-6 6',
+      close: 'M6 6l12 12M6 18 18 6',
+      check: 'M4 13l5 5L20 6',
+      pass: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M8 12l3 3 5-6',
+      arrow: 'M12 20V4M5 11l7-7 7 7',
+      stop: 'M6 6h12v12H6z',
+      user: 'M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21a8 7 0 0 1 16 0',
+      hist: 'M3 5v5h5M4 10a9 9 0 1 1 1 8M12 7v5l4 2',
+      coin: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M15 8h-5a2 2 0 0 0 0 4h4a2 2 0 0 1 0 4H9m3-10v12',
+      branch:
+        'M6 3v13M6 22a3 3 0 1 1 0-6 3 3 0 0 1 0 6 M18 8a3 3 0 1 0 0-6 3 3 0 1 0 0 6 M18 8c0 8-8 3-10 9',
+    }
+    const icon = (k) =>
+      '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="' +
+      paths[k] +
+      '"/></svg>'
+    const esc = (t) =>
+      String(t).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+    const btn = (act, txt, cls = '', title = '', off = false) =>
+      '<button data-act="' +
+      act +
+      '" class="' +
+      cls +
+      '" ' +
+      (off ? 'disabled' : '') +
+      ' ' +
+      (title ? 'title="' + title + '" aria-label="' + title + '"' : '') +
+      '>' +
+      txt +
+      '</button>'
+    const modes = [
+      ['自动（AI 自评）', '常规操作放行，需确认时由独立 AI 审核', '#67d69f'],
+      ['完全访问', '可跨项目读写、删除和联网，无需审批', '#fa7978'],
+      ['除删除/终止外自动', '删除、终止及额外风险由你确认', '#fa994d'],
+      ['分类', '写入和高风险操作需要确认', '#f1cd6d'],
+      ['严格', '所有工具操作均需确认', '#fa7978'],
+    ]
+    const engines = ['Codex', '本机 Claude', 'Claude · Studio Key', 'OpenCode']
+    const accounts = ['本机 ChatGPT 订阅', '本机 Claude 登录', 'Studio API Key', 'OpenAI API Key']
+    const models = ['GPT-5.4', 'GPT-5.4 mini', 'GPT-5.2']
+    const prompts = [
+      '把修复结果追加到项目外的 ~/Documents/研发日记/12-18.md。',
+      '删除项目内的临时文件 tmp/export.csv。',
+      '运行导出模块测试。',
+      '修复导出文件名中的斜杠，保留中文并补上回归测试。',
+    ]
+    const names = ['export.ts', 'export.test.ts', '12-18.md']
+    const dot = (n) => '<i class="dot" style="background:' + modes[n][2] + '"></i>'
+    const info = (txt, w = false) => '<div class="' + (w ? 'note' : 'info') + '">' + txt + '</div>'
+    const mark = (n) =>
+      '<span class="mark ' + (n === 3 ? 'oc' : '') + '">' + ['C', '✳', '✳', ''][n] + '</span>'
+    const user = (t) => '<div class="user">' + esc(t) + '</div>'
+    const answer = (t, n = s.engine) =>
+      '<div class="answer"><div class="row who">' +
+      mark(n) +
+      '<strong>' +
+      engines[n] +
+      '</strong><small>' +
+      (n === 3 ? models[s.model] + ' · OpenAI API' : accounts[n]) +
+      '</small></div>' +
+      t +
+      '</div>'
+    const item = (act, title, sub, on = false, prefix = '', off = false) =>
+      btn(
+        act,
+        prefix +
+          '<span class="grow"><strong>' +
+          title +
+          '</strong><small>' +
+          sub +
+          '</small></span>' +
+          (on ? icon('check') : icon('next')),
+        'item' + (on ? ' active' : ''),
+        '',
+        off,
+      )
+    const file = (i, count) =>
+      btn(
+        'file' + i,
+        '<span class="ts">' +
+          (i === 2 ? 'MD' : 'TS') +
+          '</span>' +
+          names[i] +
+          '<span class="grow"></span><span class="count">' +
+          count +
+          '</span>' +
+          icon('next'),
+        'tool',
+      )
+    const edits = () =>
+      '<div class="changes">' +
+      file(0, '+3　<span class="red">−1</span>') +
+      file(1, '+5') +
+      '</div>'
+    const usage = (n, cost) =>
+      btn('usage', n + ' tokens · 预估 $' + cost + ' ' + icon('next'), 'usage')
+    const completed = () =>
+      answer(
+        '<div class="tool">' +
+          icon('pass') +
+          '已读取导出逻辑，修改 2 个文件</div><p>只替换文件名里的路径分隔符，保留中文和扩展名。现在「月报/六月」会导出为「月报_六月.csv」。</p>' +
+          edits() +
+          '<div class="tool">' +
+          icon('pass') +
+          '全部通过 · 3 项测试 · 428 ms</div>' +
+          usage('8,420', '0.06'),
+      )
+    $('project').innerHTML =
+      icon('folder') +
+      ' atlas-web <span class="muted"> / </span> <span class="muted">报表导出</span>'
+    $('rail').innerHTML =
+      ['files', 'search', 'git', 'term', 'box'].map(icon).join('') +
+      '<div class="grow"></div>' +
+      icon('user')
+    let s, timer, focusBefore
+    function reset(scene = $('scene').value, keepRuntime = false) {
+      if (!keepRuntime) {
+        clearTimeout(runtime?.timer)
+        runtime = {
+          version:
+            scene === 'missing' ? '' : ['upgrade', 'broken'].includes(scene) ? '2.6.2' : '2.6.3',
+          fail: scene === 'broken',
+          message: '',
+          step: -1,
+        }
+      }
+      closePrefs()
+      clearTimeout(timer)
+      hide()
+      $('scene').value = scene
+      const live = !['new', 'switch', 'missing', 'auth'].includes(scene)
+      s = {
+        scene,
+        keySaved: !['auth', 'missing'].includes(scene),
+        engine: live ? 3 : 0,
+        mode: 1,
+        model: live ? 0 : defaults.model,
+        effort: live ? '高' : defaults.effort,
+        tab: 0,
+        paid: live,
+        history: '',
+        fixed: live,
+        diary: false,
+        deleted: false,
+        busy: false,
+        issue: '',
+        spent: live ? 6 : 0,
+        tokens: live ? 8420 : 0,
+        tested: live,
+        hasRun: live,
+        output: '',
+      }
+      $('draft').value = live ? prompts[0] : prompts[3]
+      if (live) s.history = user(prompts[3]) + completed()
+      if (scene === 'switch') {
+        s.history =
+          user(prompts[3]) +
+          answer('<p>问题出在 export.ts 的文件名拼接。已定位到斜杠，还没有改文件。</p>', 0) +
+          info('Codex 订阅额度已耗尽，本轮已停止。可以手动选择 OpenCode 继续。', true)
+        s.hasRun = true
+        $('draft').value = '按刚才的要求继续修复，补上回归测试。'
+      }
+      if (scene === 'new')
+        s.history = info('新会话默认使用 Codex。选择「本机 OpenCode」后，确认模型和计费来源。')
+      if (['auth', 'unsafe', 'empty', 'missing', 'resume'].includes(scene)) {
+        s.issue = scene
+        s.savedIssue = scene
+        s.paid = false
+      }
+      draw()
+      if (['new', 'switch'].includes(scene)) menu('engine')
+      if (scene === 'auth') menu('setup')
+      if (['missing', 'upgrade', 'broken'].includes(scene)) showPrefs()
+    }
+    function editor() {
+      const i = s.tab
+      $('tabs').innerHTML = names
+        .map((name, j) =>
+          j === 2 && !s.diary
+            ? ''
+            : btn(
+                'file' + j,
+                '<span class="ts">' +
+                  (j === 2 ? 'MD' : 'TS') +
+                  '</span>' +
+                  name +
+                  (s.fixed && j < 2 ? ' <span class="green">M</span>' : ''),
+                j === i ? 'sel' : '',
+              ),
+        )
+        .join('')
+      $('crumb').textContent =
+        i === 2 ? '~  ›  Documents  ›  研发日记  ›  12-18.md' : 'src  ›  reports  ›  ' + names[i]
+      const original = '  return title.trim() + ".csv"'
+      let lines =
+        i === 2
+          ? [
+              '# 12 月 18 日 · 研发日记',
+              '',
+              '## 报表导出',
+              '',
+              '- 修复中文文件名中的路径分隔符。',
+              '- 添加回归测试，3 项全部通过。',
+            ]
+          : i === 1
+            ? [
+                'import { expect, it } from "vitest"',
+                'import { exportName } from "./export"',
+                '',
+                'it("保留中文", () => {',
+                '  expect(exportName("月报")).toBe("月报.csv")',
+                '})',
+                '',
+                'it("移除两侧空格", () => {',
+                '  expect(exportName(" 销售 ")).toBe("销售.csv")',
+                '})',
+                ...(s.fixed
+                  ? [
+                      '+',
+                      '+it("替换路径分隔符", () => {',
+                      '+  const name = exportName("月报/六月")',
+                      '+  expect(name).toBe("月报_六月.csv")',
+                      '+})',
+                    ]
+                  : []),
+              ]
+            : [
+                'import { saveAs } from "file-saver"',
+                '',
+                '// 生成报表下载文件名',
+                'export function exportName(title: string) {',
+                ...(s.fixed
+                  ? [
+                      '-' + original,
+                      '+  const name = title.trim()',
+                      '+    .replaceAll(/[\\\\/]/g, "_")',
+                      '+  return name + ".csv"',
+                    ]
+                  : [original]),
+                '}',
+                '',
+                'export function downloadReport(',
+                '  title: string,',
+                '  rows: string[][]',
+                ') {',
+                '  const csv = rows',
+                '    .map(row => row.join(","))',
+                '    .join("\\n")',
+                '',
+                '  const blob = new Blob([csv], {',
+                '    type: "text/csv;charset=utf-8"',
+                '  })',
+                '',
+                '  saveAs(blob, exportName(title))',
+                '}',
+              ]
+      $('source').innerHTML = lines
+        .map((l) => {
+          const cls = i === 2 ? '' : l.startsWith('+') ? 'add' : l.startsWith('-') ? 'del' : ''
+          let code = esc(cls ? l.slice(1) : l).replace(
+            /(\/\/.*|".*?"|\b(?:import|from|export|function|const|return|new)\b|\bstring\b|\w+(?=\())/g,
+            (m) =>
+              '<span class="' +
+              (m.startsWith('//')
+                ? 'com'
+                : m.startsWith('"')
+                  ? 'str'
+                  : m === 'string'
+                    ? 'type'
+                    : /^(import|from|export|function|const|return|new)$/.test(m)
+                      ? 'k'
+                      : 'f') +
+              '">' +
+              m +
+              '</span>',
+          )
+          return '<span class="line ' + cls + '">' + (code || ' ') + '</span>'
+        })
+        .join('')
+      $('log').innerHTML =
+        '<span class="green">➜</span>  <span class="blue">atlas-web</span>  ' +
+        (s.tested
+          ? 'pnpm vitest run src/reports\n\n<span class="green"> ✓ </span> src/reports/export.test.ts (3 tests)\n<span class="muted">     Tests</span>  <span class="green">3 passed</span> (3)\n<span class="muted">  Duration</span>  428 ms'
+          : '<span class="muted">▏</span>')
+      $('status').innerHTML =
+        icon('branch') +
+        ' main' +
+        (s.fixed ? '*' : '') +
+        ' <span>' +
+        icon('pass') +
+        ' 0 个问题</span><span class="grow"></span><span class="desktop">UTF-8　　 LF　　 ' +
+        (i === 2 ? 'Markdown' : 'TypeScript') +
+        '</span><span class="green">●</span> 本机 · ' +
+        engines[s.engine] +
+        '<span class="muted">模拟 · 无扣费</span>'
+    }
+    const errors = {
+      missing: ['未找到本机 OpenCode', '前往 Studio 设置一键安装，也可先保存 OpenAI API Key。'],
+      auth: ['未配置 API Key', '请到 Studio 设置填写 OpenAI 项目密钥，验证并保存后再继续。'],
+      unsafe: [
+        '权限不匹配',
+        '本机 OpenCode 配置不能执行当前 Studio 权限策略。请求已停止，请检查项目插件和工具权限。',
+      ],
+      empty: [
+        'API 余额已耗尽',
+        'OpenAI 返回 credit_balance_exhausted。已停止，不会自动切换到其他账号。',
+      ],
+      resume: ['无法恢复原生会话', '原会话与当前工作空间不匹配。保留历史和草稿，未重发任何操作。'],
+    }
+    function issue() {
+      if (!s.issue) return ''
+      const [title, sub] = errors[s.issue]
+      return info(
+        '<strong>' +
+          title +
+          '</strong><br>' +
+          sub +
+          '<div class="row">' +
+          (s.issue === 'resume'
+            ? btn('fresh', '新建会话', 'border')
+            : ['missing', 'auth'].includes(s.issue)
+              ? btn('settings', '打开连接设置', 'border')
+              : btn('fix', s.issue === 'empty' ? '模拟余额恢复' : '模拟修复并重检', 'border')) +
+          btn('engine', '切换运行环境') +
+          '</div>',
+        true,
+      )
+    }
+    function draw() {
+      editor()
+      const oc = s.engine === 3,
+        lock = s.busy || !!s.pending
+      $('head').innerHTML =
+        icon('chat') +
+        '<strong>' +
+        (s.hasRun ? '修复报表导出文件名' : '新会话') +
+        '</strong><span class="grow"></span>' +
+        btn('usage', icon('hist'), '', '本次用量') +
+        btn('fresh', icon('plus'), '', '新建会话', lock)
+      $('msgs').innerHTML = s.history + (oc ? issue() : '') + (s.output || '')
+      $('quick').innerHTML = [
+        ['项目外写入', 0],
+        ['删除临时文件', 1],
+        ['运行测试', 2],
+      ]
+        .map(([label, i]) => btn('prompt' + i, label, '', '', lock))
+        .join('')
+      $('controls').innerHTML =
+        btn('mode', dot(s.mode) + modes[s.mode][0] + icon('down'), '', 'Studio 权限', lock) +
+        '<span class="grow"></span>' +
+        btn('engine', engines[s.engine] + icon('down'), '', '运行环境', lock) +
+        (oc
+          ? btn(
+              'model',
+              models[s.model] + ' · ' + s.effort + icon('down'),
+              '',
+              '选择模型和推理强度',
+              lock,
+            )
+          : '') +
+        btn(
+          s.busy ? 'stop' : 'send',
+          icon(s.busy ? 'stop' : 'arrow'),
+          'primary',
+          s.busy ? '停止' : '发送',
+          !!s.pending,
+        )
+      $('meter').innerHTML =
+        icon('coin') +
+        btn(
+          'usage',
+          oc
+            ? s.issue === 'auth'
+              ? '未配置 API Key'
+              : accounts[s.engine] + ' · ' + (s.paid ? '按量计费' : '待授权')
+            : accounts[s.engine],
+        ) +
+        '<span class="grow"></span>' +
+        btn(
+          oc ? 'settings' : 'engine',
+          oc ? '连接详情 ' + icon('next') : '运行环境 ' + icon('next'),
+          'blue',
+          '',
+          lock,
+        )
+      $('msgs').scrollTop = $('msgs').scrollHeight
+      if (runtime) refreshRuntime()
+    }
+
+    function hide() {
+      $('shade').hidden = true
+      if (focusBefore?.isConnected) focusBefore.focus()
+    }
+    function menu(k) {
+      if ($('shade').hidden) focusBefore = document.activeElement
+      let title = '',
+        body = ''
+      const connected = !['missing', 'auth', 'unsafe', 'empty', 'resume'].includes(s.issue)
+      if (k === 'engine') {
+        title = '运行环境 · 仅此会话'
+        body =
+          engines
+            .map((n, i) =>
+              item(
+                'choose' + i,
+                [
+                  'Codex（默认）',
+                  '本机 Claude（我的登录）',
+                  'Claude（Studio Key）',
+                  '本机 OpenCode',
+                ][i],
+                i === 3
+                  ? s.issue
+                    ? errors[s.issue][0]
+                    : 'OpenAI API Key · 按量计费'
+                  : accounts[i],
+                i === s.engine,
+                mark(i),
+              ),
+            )
+            .join('') +
+          '<div class="info">手动切换后，原始需求、近期对话和待办会交给新 Agent。OpenCode 不参与自动接力。</div>'
+      }
+      if (k === 'mode') {
+        title = 'Studio 权限 · 本地与远程共用'
+        body =
+          modes
+            .map(([label, sub], i) => item('mode' + i, label, sub, i === s.mode, dot(i)))
+            .join('') +
+          '<div class="pad small">变更从下一轮生效。专用任务及人工专属操作沿用原有边界。</div>'
+      }
+      if (k === 'usage') {
+        title = 'OpenCode · 本次用量'
+        body =
+          '<div class="pad"><div class="row"><strong>OpenAI API</strong><span class="grow"></span><span class="blue">' +
+          s.tokens.toLocaleString('en-US') +
+          ' tokens</span></div><p>本会话预估 $' +
+          (s.spent / 100).toFixed(2) +
+          '，仅含原型中 OpenCode 的示例用量。</p><hr><p>Studio 不读取组织余额。符合条件的请求先使用赠送额度，用完后可能继续扣除付费余额。模型估算费用不能证明实际抵扣。</p><a href="https://platform.openai.com/settings/organization/billing/credit-grants" target="_blank" rel="noopener noreferrer">在 OpenAI 查看赠送额度 ↗</a></div>'
+      }
+      if (k === 'setup' || k === 'model') {
+        title = k === 'setup' ? '本机 OpenCode' : '模型与推理强度'
+        if (!connected) {
+          body = '<div class="pad">' + issue() + '</div>'
+        } else {
+          const same = s.engine === 3 && s.paid
+          body =
+            '<div class="pad"><div class="row">' +
+            mark(3) +
+            '<b>OpenAI · API Key</b><span class="grow"></span><span class="green">● 已连接</span></div><small>api.openai.com · 使用 Studio 保存的 OpenAI API Key</small><label class="row">模型<span class="grow"></span><select id="model">' +
+            models
+              .map(
+                (m, i) =>
+                  '<option value="' +
+                  i +
+                  '" ' +
+                  (s.model === i ? 'selected' : '') +
+                  '>' +
+                  m +
+                  '</option>',
+              )
+              .join('') +
+            '</select></label><label class="row">推理强度<span class="grow"></span><select id="effort">' +
+            ['低', '中', '高']
+              .map((e) => '<option ' + (e === s.effort ? 'selected' : '') + '>' + e + '</option>')
+              .join('') +
+            '</select></label><hr><div class="row">沿用 Studio 权限<span class="grow"></span>' +
+            dot(s.mode) +
+            modes[s.mode][0] +
+            '</div>' +
+            info(
+              '使用关联组织的项目密钥。赠送额度用完后可能扣付费余额，Studio 不显示可用余额。',
+              true,
+            ) +
+            (s.engine !== 3 && s.hasRun
+              ? '<p>将把当前需求、近期对话与待办交给 OpenCode，原会话历史保留。</p>'
+              : '') +
+            '<div class="row">' +
+            btn('engine', '返回') +
+            '<span class="grow"></span>' +
+            btn('connect', same ? '保存选择' : '允许本次使用 API', 'primary') +
+            '</div><small>仅本次会话有效，重启后需重新确认。</small></div>'
+        }
+      }
+      if (k === 'diff') {
+        title = names[s.tab]
+        body =
+          '<div style="overflow:auto"><div id="diffcopy" style="white-space:pre;font:12px/1.8 var(--mono);counter-reset:line">' +
+          $('source').innerHTML +
+          '</div></div>'
+      }
+      if (k === 'other') {
+        title = '切换到 ' + engines[s.next]
+        body =
+          '<div class="pad"><p>' +
+          accounts[s.next] +
+          (s.next === 2 ? '，可能产生 API 费用。' : '。') +
+          (s.hasRun ? '将传递原始需求、近期对话与待办，保留历史。' : '') +
+          '</p>' +
+          btn('switchok', s.next === 2 ? '允许本次使用并切换' : '确认切换', 'primary') +
+          '</div>'
+      }
+      $('menu').innerHTML =
+        '<h2 id="mtitle">' +
+        title +
+        '<span class="grow"></span>' +
+        btn('close', icon('close'), '', '关闭') +
+        '</h2>' +
+        body +
+        (['setup', 'engine', 'model'].includes(k) &&
+        !(k !== 'engine' && ['missing', 'auth'].includes(s.issue))
+          ? btn('settings', 'OpenCode 连接设置 ' + icon('next'), 'blue')
+          : '')
+      $('shade').hidden = false
+      $('menu').scrollTop = 0
+      $('menu').querySelector('button').focus()
+      if ($('model'))
+        $('model').onchange = () => {
+          $('menu').querySelector('[data-act="connect"]').textContent =
+            s.engine === 3 && s.paid && Number($('model').value) === s.model
+              ? '保存选择'
+              : '允许本次使用 API'
+        }
+    }
+    function change(n) {
+      const was = s.engine
+      if (n !== 3 && s.issue) s.savedIssue = s.issue
+      s.engine = n
+      s.paid = n === 3 || n === 2
+      s.issue = ''
+      s.output = ''
+      if (n !== was && s.hasRun)
+        s.history += info(engines[was] + ' → ' + engines[n] + '　已交接需求、近期对话与待办。')
+      hide()
+      draw()
+    }
+    function end(txt) {
+      s.busy = false
+      s.pending = false
+      s.output = ''
+      s.history += answer(txt)
+      if (s.engine === 3) {
+        s.tokens += 1260
+        s.spent += 1
+        s.history += usage('1,260', '0.01')
+      }
+      draw()
+    }
+    function finish(approved = true) {
+      const a = s.job
+      if (!approved) {
+        end('<p>已拒绝本次操作，文件未变更。</p>')
+        return
+      }
+      let report = ''
+      if (a === 0) {
+        s.tab = 2
+        s.diary = true
+        report =
+          '<p>已将修复结果追加到研发日记。</p><div class="changes">' + file(2, '+2') + '</div>'
+      } else if (a === 1) {
+        report = s.deleted
+          ? '<p>临时文件已经不存在，未重复删除。</p>'
+          : '<p>已删除 <code>tmp/export.csv</code>，源文件保留。</p>'
+        s.deleted = true
+      } else if (a === 2) {
+        s.tested = s.fixed
+        report = s.fixed
+          ? '<p>导出模块 3 项测试全部通过。</p>'
+          : '<p>现有 2 项测试通过，尚未覆盖斜杠。</p>'
+      } else if (a === 3) {
+        s.fixed = true
+        s.tested = s.mode !== 4
+        s.tab = 0
+        report =
+          '<p>修复了文件名中的路径分隔符，保留中文和扩展名。' +
+          (s.tested ? '3 项测试通过。' : '已应用补丁，运行测试需另行确认。') +
+          '</p>' +
+          edits()
+      } else report = '<p>原型只演示预设任务。可以试试下方快捷操作。</p>'
+      end((s.reason ? '<div class="tool">' + icon('pass') + s.reason + '</div>' : '') + report)
+    }
+    function send() {
+      const message = $('draft').value.trim()
+      if (s.busy || s.pending || !message) return
+      if (s.engine === 2 && !s.paid) {
+        s.next = 2
+        menu('other')
+        return
+      }
+      if (s.engine === 3 && (s.issue || !s.paid)) {
+        menu('setup')
+        return
+      }
+      if (s.scene === 'switch' && s.engine === 0) {
+        menu('engine')
+        return
+      }
+      s.job = /研发日记|项目外/.test(message)
+        ? 0
+        : /删除/.test(message)
+          ? 1
+          : /修复|继续/.test(message)
+            ? 3
+            : /测试/.test(message)
+              ? 2
+              : 4
+      if (s.job === 0 && !s.fixed) {
+        s.output = info('还没有可记录的修复结果。先发送「修复导出文件名」。')
+        draw()
+        return
+      }
+      if (s.job === 0 && s.diary) {
+        s.output = info('这条修复记录已经写入，跳过重复追加。')
+        draw()
+        return
+      }
+      s.history += user(message)
+      s.hasRun = true
+      $('draft').value = ''
+      s.last = message
+      s.busy = true
+      s.reason = ''
+      s.output = answer('<p class="blue">正在处理…</p>')
+      draw()
+      timer = setTimeout(() => {
+        const a = s.job
+        if (a === 0 && s.mode !== 1) {
+          end(
+            '<p>目标位于当前项目外，普通项目未获得该目录的文件工具权限。AI 审核不能扩大文件范围，未写入。</p>',
+          )
+          return
+        }
+        if (a === 4) {
+          finish()
+          return
+        }
+        if (s.mode === 1) s.reason = '完全访问 · 直接放行'
+        else if (s.mode === 0 && a === 1) s.reason = '独立 AI 审核通过 · 已明确指定临时文件'
+        else if (s.mode === 4 || s.mode === 3 || (s.mode === 2 && a === 1)) {
+          s.busy = false
+          s.pending = true
+          s.output =
+            '<div class="review"><b>需要确认 · ' +
+            modes[s.mode][0] +
+            '</b><br>' +
+            [
+              '追加研发日记',
+              '删除 tmp/export.csv',
+              '执行 pnpm vitest run src/reports',
+              '应用导出模块修复补丁',
+            ][a] +
+            '<div class="row">' +
+            btn('deny', '拒绝', 'border') +
+            btn('allow', '允许一次', 'primary') +
+            '</div></div>'
+          draw()
+          return
+        } else s.reason = '按 Studio 规则放行'
+        finish()
+      }, 1450)
+    }
+    document.addEventListener('click', (e) => {
+      if (e.target === $('shade')) {
+        hide()
+        return
+      }
+      const button = e.target.closest('[data-act]')
+      if (!button) return
+      const a = button.dataset.act,
+        n = Number(a.at(-1))
+      if (a === 'close') return hide()
+      if (a === 'settings') return $('prefs').hidden ? showPrefs() : closePrefs()
+      if (a.startsWith('rt-')) return runtimeAction(a.slice(3))
+      if (a.startsWith('pref-')) return prefAction(a.slice(5))
+      if (!$('shade').hidden && !$('menu').contains(button)) hide()
+      if (a === 'reset') {
+        Object.assign(defaults, { model: 0, effort: '高' })
+        return reset()
+      }
+      if (a === 'reopen') {
+        if (runtime.step >= 0) runtimeAction('cancel')
+        closePrefs()
+        hide()
+        if (s.busy || s.pending) {
+          clearTimeout(timer)
+          s.busy = s.pending = false
+          s.history += info('上轮未确认完成，保留记录，未自动重发。', true)
+        }
+        s.output = ''
+        if (s.engine === 3) {
+          s.paid = false
+          if (!s.issue) s.history += info('已重启，原会话绑定已核对。再次发送前需确认 API 计费。')
+        } else if (s.engine === 2) {
+          s.history += info('已重启，按量 API 需重新授权。')
+          s.paid = false
+        } else s.history += info('已重启，原会话历史已恢复。')
+        return draw()
+      }
+      if (a === 'fresh') {
+        const m = s.mode,
+          hadKey = s.keySaved,
+          blocked = s.issue || s.savedIssue
+        reset('new', true)
+        s.keySaved = hadKey
+        if (!hadKey && !blocked) {
+          s.issue = s.savedIssue = 'auth'
+          menu('engine')
+        }
+        if (blocked && blocked !== 'resume') {
+          s.issue = s.savedIssue = blocked
+          menu('engine')
+        }
+        s.mode = m
+        draw()
+        return
+      }
+      if (['usage', 'mode', 'setup', 'model', 'engine'].includes(a)) return menu(a)
+      if (a.startsWith('mode')) {
+        s.mode = n
+        hide()
+        return draw()
+      }
+      if (a.startsWith('choose')) {
+        if (n === 3) {
+          if (s.engine !== 3) {
+            s.model = defaults.model
+            s.effort = defaults.effort
+          }
+          if (s.savedIssue) s.issue = s.savedIssue
+          if (!s.keySaved && !s.issue) s.issue = 'auth'
+          return menu('setup')
+        }
+        if (n === s.engine) return hide()
+        s.next = n
+        return menu('other')
+      }
+      if (a === 'switchok') return change(s.next)
+      if (a === 'fix') {
+        if (!s.keySaved) return showPrefs()
+        s.issue = ''
+        s.savedIssue = ''
+        s.paid = false
+        draw()
+        return menu('setup')
+      }
+      if (a === 'connect') {
+        s.model = Number($('model').value)
+        s.effort = $('effort').value
+        change(3)
+        $('draft').focus()
+        return
+      }
+      if (a.startsWith('file')) {
+        s.tab = n
+        editor()
+        if (innerWidth <= 830) menu('diff')
+        return
+      }
+      if (a.startsWith('prompt')) {
+        $('draft').value = prompts[n]
+        $('draft').focus()
+        return
+      }
+      if (a === 'send') return send()
+      if (a === 'stop') {
+        clearTimeout(timer)
+        s.busy = false
+        s.output = ''
+        s.history += info('已停止，示例工具未执行。')
+        if (!$('draft').value) $('draft').value = s.last
+        return draw()
+      }
+      if (a === 'deny' || a === 'allow') {
+        s.reason = '已允许一次'
+        return finish(a === 'allow')
+      }
+    })
+    $('scene').onchange = () => {
+      const wasOpen = !$('prefs').hidden
+      reset()
+      if (wasOpen && $('prefs').hidden) showPrefs()
+    }
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        if (!$('prefs').hidden) closePrefs()
+        else hide()
+      }
+      if (e.key === 'Tab' && !$('shade').hidden) {
+        const focus = [...$('menu').querySelectorAll('button:not(:disabled),select,a')]
+        if (e.shiftKey && document.activeElement === focus[0]) {
+          focus.at(-1).focus()
+          e.preventDefault()
+        } else if (!e.shiftKey && document.activeElement === focus.at(-1)) {
+          focus[0].focus()
+          e.preventDefault()
+        }
+      }
+      if (e.target === $('draft') && e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+        e.preventDefault()
+        send()
+      }
+    })
+    let keyEdit = false,
+      removing = false
+    function keyPanel() {
+      const locked = checking || s.busy || s.pending
+      const edit = !s.keySaved || keyEdit
+      const help =
+        '<small>仅本机明文保存，独立于 Codex 和 Claude。验证只查询模型列表，不发送对话。</small>'
+      let html =
+        '<div class="secret"><div class="row"><strong>OpenAI API Key</strong><span class="grow"></span>'
+      if (removing)
+        return (
+          html +
+          '</div><div class="note">删除 Studio 保存的密钥？现有会话将暂停使用 OpenCode。此操作不会撤销 OpenAI 平台上的密钥。</div>' +
+          btn('pref-cancel', '取消', 'border') +
+          btn('pref-remove', '确认删除', 'red') +
+          '</div>'
+        )
+      if (!edit)
+        return (
+          html +
+          '<span class="green">✓ 已验证并保存</span></div><div class="row"><code class="grow">•••• •••• •••• ••••</code>' +
+          btn('pref-edit', '替换', 'border', '', locked) +
+          btn('pref-delete', '删除', 'red', '', locked) +
+          '</div>' +
+          help +
+          '</div>'
+        )
+      return (
+        html +
+        '<a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer">获取项目密钥 ↗</a></div>' +
+        '<div class="row"><input id="keyInput" type="password" autocomplete="off" spellcheck="false" aria-label="OpenAI API Key" placeholder="原型请勿输入真实密钥" ' +
+        (locked ? 'disabled' : '') +
+        '>' +
+        btn('pref-sample', '填入示例', 'border', '', locked) +
+        btn('pref-verify', checking ? '请稍候…' : '验证并保存', 'primary', '', locked) +
+        (keyEdit ? btn('pref-cancel', '取消', '', '', locked) : '') +
+        '</div>' +
+        '<small id="keyFeedback" role="status" class="warn">演示仅接受示例值。请选择领取赠送额度的组织下的项目密钥。</small>' +
+        help +
+        '</div>'
+      )
+    }
+    let runtime,
+      prefView = 'connections'
+    const latest = '2.6.3'
+    const phases = ['下载官方安装包', '校验文件完整性', '解包并检查兼容性', '启用新版本']
+    function runtimePanel() {
+      const r = runtime
+      const working = r.step >= 0,
+        updating = !!r.version
+      const available = updating && r.version !== latest
+      const busy = s.engine === 3 && (s.busy || s.pending)
+      const note = working
+        ? phases[r.step] + ' · ' + latest
+        : !updating
+          ? 'Studio 管理 · 兼容版本 ' + latest
+          : available
+            ? 'Studio 管理 · 可更新至 ' + latest
+            : 'Studio 管理 · 已是最新兼容版本'
+      const label = working
+        ? '取消'
+        : r.failed
+          ? '重试' + (updating ? '更新' : '安装')
+          : !updating
+            ? '一键安装'
+            : available
+              ? '一键更新'
+              : '检查更新'
+      const op = working ? 'cancel' : !updating || available ? 'install' : 'check'
+      return (
+        '<div class="runtime" id="runtimeBox" aria-live="polite"><div class="row"><div class="grow"><strong>OpenCode ' +
+        (r.version ? 'v' + r.version : '· 未安装') +
+        '</strong><small>' +
+        note +
+        '</small></div>' +
+        (prefView === 'connections'
+          ? btn('pref-components', '组件管理 ' + icon('next'), 'blue')
+          : '') +
+        btn(
+          'rt-' + op,
+          label,
+          op === 'install' ? 'primary' : 'border',
+          '',
+          !working && (checking || (busy && op === 'install')),
+        ) +
+        '</div>' +
+        (working ? '<progress max="4" value="' + (r.step + 1) + '"></progress>' : '') +
+        (busy && available
+          ? '<div class="message warn">请等当前 OpenCode 任务结束后再更新。</div>'
+          : '') +
+        (r.message
+          ? '<div class="message ' + (r.failed ? 'warn' : 'green') + '">' + r.message + '</div>'
+          : '') +
+        '</div>'
+      )
+    }
+    function refreshRuntime() {
+      if ($('runtimeBox')) $('runtimeBox').outerHTML = runtimePanel()
+    }
+    function runtimeAction(a) {
+      const r = runtime
+      if (a === 'cancel') {
+        clearTimeout(r.timer)
+        r.step = -1
+        r.message = r.version ? '已取消更新，仍使用 v' + r.version + '。' : '已取消安装。'
+        refreshRuntime()
+        return
+      }
+      if (r.step >= 0 || checking) return
+      if (a === 'check') {
+        r.message = '已检查，当前没有更新的兼容版本。'
+        refreshRuntime()
+        return
+      }
+      if (a !== 'install' || (s.engine === 3 && (s.busy || s.pending))) return
+      r.failed = false
+      r.message = ''
+      r.step = 0
+      function advance() {
+        if (r !== runtime || r.step < 0) return
+        if (r.step === 1 && r.fail) {
+          r.failed = true
+          r.fail = false
+          r.step = -1
+          r.message = '安装包校验失败，仍使用 v' + r.version + '。密钥和会话未变更。'
+          refreshRuntime()
+          return
+        }
+        if (r.step === 3) {
+          if (s.engine === 3 && (s.busy || s.pending)) {
+            r.message = '等待当前任务结束，旧版本继续运行。'
+            refreshRuntime()
+            r.timer = setTimeout(advance, 350)
+            return
+          }
+          const updating = !!r.version
+          r.step = -1
+          r.version = latest
+          r.message = (updating ? '更新成功' : '安装成功') + '，已启用 v' + latest + '。'
+          if (s.issue === 'missing') s.issue = s.keySaved ? '' : 'auth'
+          if (s.savedIssue === 'missing') s.savedIssue = s.keySaved ? '' : 'auth'
+          draw()
+          if (!$('prefs').hidden) {
+            const input = $('keyInput'),
+              top = $('prefs').querySelector('main').scrollTop
+            paintPrefs('', prefView)
+            if (input && $('keyInput')) $('keyInput').replaceWith(input)
+            $('prefs').querySelector('main').scrollTop = top
+          }
+          return
+        }
+        r.step++
+        refreshRuntime()
+        r.timer = setTimeout(advance, 540)
+      }
+      refreshRuntime()
+      r.timer = setTimeout(advance, 650)
+    }
+    let prefDraft,
+      checkTimer,
+      checking = false
+    function closePrefs() {
+      clearTimeout(checkTimer)
+      checking = false
+      $('prefs').hidden = true
+      $('prefs').innerHTML = ''
+      $('body').hidden = false
+      $('settingsLink').textContent = '设置'
+    }
+    function showPrefs() {
+      hide()
+      $('settingsLink').textContent = '返回会话'
+      $('body').hidden = true
+      $('prefs').hidden = false
+      prefDraft = { ...defaults }
+      keyEdit = false
+      removing = false
+      paintPrefs()
+    }
+    function paintPrefs(feedback = '', view = 'connections') {
+      prefView = view
+      const issue = !runtime.version ? 'missing' : s.issue || s.savedIssue
+      const problem = ['missing', 'auth', 'unsafe', 'empty'].includes(issue) ? issue : ''
+      const ready = !problem && !checking && s.keySaved && !keyEdit && !removing
+      const status = checking
+        ? '检测中…'
+        : { missing: '未安装', auth: '未配置 API Key', unsafe: '权限不匹配', empty: '余额耗尽' }[
+            problem
+          ] ||
+          (!s.keySaved ? '未配置 API Key' : keyEdit ? '正在替换' : removing ? '等待确认' : '已就绪')
+
+      const login = s.keySaved ? 'OpenAI API Key · Studio 保存' : '未配置 API Key'
+      const nav = (key, name, ico) =>
+        btn('pref-' + key, icon(ico) + name, key === view ? 'selected' : '')
+      const plain = (name) => '<div class="plain">' + name + '</div>'
+      const group = (name) => '<span class="group">' + name + '</span>'
+      const pair = (name, value, note = '') =>
+        '<div class="pair"><span>' +
+        name +
+        '</span>' +
+        value +
+        (note ? '<small>' + note + '</small>' : '') +
+        '</div>'
+      const select = (key, values, chosen) =>
+        '<select id="pref-' +
+        key +
+        '" aria-label="' +
+        (key === 'model' ? 'OpenCode 默认模型' : 'OpenCode 默认推理强度') +
+        '" ' +
+        (!ready ? 'disabled' : '') +
+        '>' +
+        values
+          .map(
+            (x, i) =>
+              '<option value="' +
+              i +
+              '" ' +
+              (x === chosen ? 'selected' : '') +
+              '>' +
+              x +
+              '</option>',
+          )
+          .join('') +
+        '</select>'
+      const billing =
+        '<a target="_blank" rel="noopener noreferrer" href="https://platform.openai.com/settings/organization/billing/credit-grants">查看赠送额度 ↗</a>'
+      const usage =
+        '<a target="_blank" rel="noopener noreferrer" href="https://platform.openai.com/usage">OpenAI 用量 ↗</a>'
+      const side =
+        '<nav><h2 style="padding-left:10px">设置</h2>' +
+        group('资源管理') +
+        plain('网站与账号') +
+        plain('角色') +
+        plain('数据源连接') +
+        plain('远程设备与主机') +
+        group('通用') +
+        plain('外观') +
+        plain('编辑器') +
+        plain('快捷键') +
+        plain('语音输入') +
+        group('AI 与服务') +
+        nav('connections', 'API Key 与连接', 'box') +
+        nav('policy', 'Agent 行为与工具', 'chat') +
+        nav('quota', '运行时额度', 'hist') +
+        plain('Bot 全局默认') +
+        nav('usage', '模型用量', 'coin') +
+        nav('components', '组件管理', 'box') +
+        '</nav>'
+      const title = (name) =>
+        '<div class="row"><h1>' +
+        name +
+        '</h1><span class="grow"></span><small class="desktop">本机全局</small>' +
+        btn('pref-back', '返回会话', 'border') +
+        '</div>'
+      let content = ''
+      if (view === 'connections') {
+        const guide =
+          problem === 'empty'
+            ? '<p>上次请求返回余额耗尽。请检查组织账单，检测无法验证剩余金额。</p>' + billing
+            : problem === 'unsafe'
+              ? '<p>OpenCode 无法执行当前权限规则。请检查项目配置和插件，修复后重新检测。Studio 保持当前权限。</p>'
+              : ''
+        const serviceNav =
+          '<nav>' +
+          group('Agent 模型') +
+          plain('Claude Code') +
+          '<div class="plain selected">本机 OpenCode</div>' +
+          group('搜索与网页') +
+          plain('联网搜索') +
+          group('图像、3D 与素材') +
+          plain('Meshy') +
+          plain('即梦') +
+          plain('Pexels') +
+          group('开发服务') +
+          plain('GitHub') +
+          plain('数据源') +
+          '</nav>'
+        content =
+          title('API Key 与连接') +
+          '<div class="muted">选择服务，管理本机登录或配置 API Key。</div><div class="account row">' +
+          mark(0) +
+          '<div class="grow"><b>Codex</b>　<span class="pill">默认 Agent</span><br><small>使用本机 Codex 的 ChatGPT 登录</small></div><span class="muted">账号登录</span></div>' +
+          '<div class="services">' +
+          serviceNav +
+          '<section class="detail"><div class="row">' +
+          mark(3) +
+          '<h2>本机 OpenCode</h2><span class="grow"></span><span class="' +
+          (ready ? 'green' : 'warn') +
+          '">● ' +
+          status +
+          '</span></div>' +
+          '<p>直连 api.openai.com，使用 Studio 保存的项目密钥，无需登录 OpenCode。</p>' +
+          runtimePanel() +
+          keyPanel() +
+          (guide
+            ? '<div class="note">' +
+              guide +
+              btn(
+                'pref-repair',
+                {
+                  unsafe: '模拟配置修复',
+                  empty: '模拟余额恢复',
+                }[problem],
+                'border',
+                '',
+                checking,
+              ) +
+              '</div>'
+            : '') +
+          pair(
+            '默认模型',
+            select('model', models, models[prefDraft.model]),
+            '仅新选用 OpenCode 时生效',
+          ) +
+          pair('推理强度', select('effort', ['低', '中', '高'], prefDraft.effort)) +
+          pair(
+            '工具权限',
+            dot(s.mode) + modes[s.mode][0],
+            btn('pref-policy', '沿用 Studio 权限 ' + icon('next'), 'blue'),
+          ) +
+          '<div class="note">赠送额度用完后可能扣除付费余额。' +
+          billing +
+          '</div>' +
+          '<div class="actions">' +
+          btn(
+            'pref-new',
+            '新建 OpenCode 会话',
+            ready ? 'primary' : 'border',
+            '',
+            !ready || s.busy || s.pending,
+          ) +
+          btn('pref-save', '保存默认值', 'border', '', !ready) +
+          btn('pref-usage', '模型用量 ' + icon('next'), 'blue') +
+          '</div>' +
+          '<div class="feedback ' +
+          (feedback ? 'green' : 'muted') +
+          '" role="status">' +
+          (feedback || '保存不会切换当前会话或授权调用模型。') +
+          '</div></section></div>'
+      } else if (view === 'components') {
+        content =
+          title('组件管理') +
+          '<div class="account"><h2>OpenCode</h2><p class="muted">只管理 Studio 的独立版本，不修改系统中已有的 OpenCode。</p>' +
+          runtimePanel() +
+          '<p class="muted">安装和更新无需终端。新版通过校验后启用，失败时保留当前版本、模型设置与密钥。</p></div>' +
+          btn('pref-connections', '返回 OpenCode 连接设置', 'border')
+      } else {
+        content =
+          title({ quota: '运行时额度', usage: '模型用量', policy: 'Agent 行为与工具' }[view]) +
+          '<div class="account"><h2>本机 OpenCode</h2><br>' +
+          (view === 'quota'
+            ? pair('计费方式', login) +
+              pair('组织余额', '未接入', billing) +
+              info('赠送额度与 Codex 订阅分开核算。此处不估算余额或重置时间。')
+            : view === 'usage'
+              ? pair('本会话', s.tokens.toLocaleString('en-US') + ' tokens', usage) +
+                pair('预估费用', '$' + (s.spent / 100).toFixed(2), billing) +
+                info('只展示 Studio 中的示例用量。实际抵扣和付费情况以组织账单为准。')
+              : pair('当前权限', dot(s.mode) + modes[s.mode][0]) +
+                info(modes[s.mode][1]) +
+                btn('pref-mode', '返回会话调整权限', 'border', '', s.busy || s.pending)) +
+          '</div>' +
+          btn('pref-connections', '返回 OpenCode 连接设置', 'border')
+      }
+      $('prefs').innerHTML = side + '<main><div>' + content + '</div></main>'
+      if ($('keyInput')) {
+        $('keyInput').onkeydown = (e) => {
+          if (e.key === 'Enter' && !e.isComposing) {
+            e.preventDefault()
+            prefAction('verify')
+          }
+        }
+      }
+      if ($('pref-model')) {
+        $('pref-model').onchange = (e) => {
+          prefDraft.model = +e.target.value
+          paintPrefs('尚未保存。新建会话也可以仅使用本次选择。')
+        }
+        $('pref-effort').onchange = (e) => {
+          prefDraft.effort = e.target.selectedOptions[0].textContent
+          paintPrefs('尚未保存。新建会话也可以仅使用本次选择。')
+        }
+      }
+    }
+    function prefAction(a) {
+      if (a === 'back') return closePrefs()
+      if (checking) return
+      if (a === 'sample') {
+        $('keyInput').value = 'demo-openai'
+        $('keyFeedback').textContent = '已填入离线示例，可验证并保存。'
+        return
+      }
+      if (a === 'edit' || a === 'delete' || a === 'cancel') {
+        keyEdit = a === 'edit'
+        removing = a === 'delete'
+        paintPrefs()
+        $('keyInput')?.focus()
+        return
+      }
+      if (a === 'remove' && removing) {
+        removing = false
+        s.keySaved = false
+        s.paid = s.engine === 3 ? false : s.paid
+        if (!s.issue && !s.savedIssue) s.issue = s.savedIssue = 'auth'
+        draw()
+        return paintPrefs('已删除本机密钥，保留历史会话。')
+      }
+      if (a === 'verify') {
+        const field = $('keyInput')
+        if (!field || field.disabled) return
+        if (field.value !== 'demo-openai') {
+          const empty = !field.value.trim()
+          field.value = ''
+          $('keyFeedback').className = 'err'
+          $('keyFeedback').textContent =
+            (empty ? '请先填入示例。' : '模拟验证失败。请点「填入示例」，不要输入真实密钥。') +
+            (s.keySaved ? '原密钥保持不变。' : '')
+          field.focus()
+          return
+        }
+        field.value = ''
+        checking = true
+        paintPrefs('正在模拟查询 OpenAI 模型列表…')
+        checkTimer = setTimeout(() => {
+          checking = false
+          keyEdit = false
+          s.keySaved = true
+          if (s.engine === 3) s.paid = false
+          if (s.issue === 'auth') s.issue = ''
+          if (s.savedIssue === 'auth') s.savedIssue = ''
+          draw()
+          paintPrefs('示例密钥已保存。模型列表可访问，实际调用和赠金抵扣待核验。')
+        }, 500)
+        return
+      }
+      clearTimeout(checkTimer)
+      checking = false
+      if (a === 'mode') {
+        closePrefs()
+        return menu('mode')
+      }
+      if (a === 'save') {
+        Object.assign(defaults, prefDraft)
+        return paintPrefs('已保存。当前会话与默认 Agent 保持不变。')
+      }
+      if (a === 'new') {
+        const mode = s.mode
+        reset('new', true)
+        s.mode = mode
+        s.model = prefDraft.model
+        s.effort = prefDraft.effort
+        draw()
+        return menu('setup')
+      }
+      if (a === 'repair') {
+        checking = true
+        paintPrefs('正在检测本机 CLI…')
+        checkTimer = setTimeout(() => {
+          checking = false
+          if (a === 'repair') {
+            s.issue = s.savedIssue = s.keySaved ? '' : 'auth'
+
+            if (s.engine === 3) s.paid = false
+            draw()
+          }
+          paintPrefs('已完成本机检查，未调用模型。')
+        }, 550)
+        return
+      }
+      return paintPrefs('', a)
+    }
+    const defaults = { model: 0, effort: '高' }
+    reset({ '#settings': 'missing', '#update': 'upgrade', '#key': 'auth' }[location.hash] || 'live')
+    if (location.hash === '#key') showPrefs()
+  </script>
+</html>

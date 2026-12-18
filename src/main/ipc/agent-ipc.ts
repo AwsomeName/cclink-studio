@@ -106,6 +106,7 @@ function normalizeSendMessageInput(input: AgentSendMessageInput): AgentSendMessa
     configuration,
     workspaceRef: input.workspaceRef,
     continuity: normalizeContinuity(input.continuity),
+    reviewContext: input.reviewContext,
   }
 }
 
@@ -374,6 +375,7 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
           configuration: payload.configuration,
           workspaceRef: trustedWorkspaceRef,
           continuity: payload.continuity,
+          ...(payload.reviewContext ? { reviewContext: payload.reviewContext } : {}),
           ...(machineAccess ? { machineAccess } : {}),
         },
       )
@@ -570,6 +572,24 @@ export function registerAgentIpc(deps: AgentIpcDeps): void {
     const agentBridge = requireAgentBridge()
     if (!agentBridge) return { kind: 'all' as const }
     return agentBridge.getScope(conversationId)
+  })
+
+  // 保留工作空间绑定，显式开始新原生会话段。
+  handle(agentIpc.handoff, async (_event, id, input) => {
+    const bridge = requireAgentBridge()
+    if (!bridge) throw Error('Agent 后端未就绪')
+    const workspaceRef = await bindTrustedConversationWorkspace(
+      deps,
+      conversationWorkspaceBindings,
+      id,
+      input.workspaceRef,
+    )
+    const generation = deps.getActiveLocalWorkspace().generation
+    return bridge.handoff(
+      id,
+      { ...input, workspaceRef },
+      () => deps.getActiveLocalWorkspace().generation === generation,
+    )
   })
 
   // 清除会话（开始新对话）

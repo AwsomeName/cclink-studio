@@ -1,0 +1,975 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Studio · 自定义空间交互原型</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --edge: #383838;
+      --muted: #a3a3a3;
+      --blue: #79baff;
+      --green: #64cba2;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #1f1f1f;
+      font:
+        13px/1.6 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+      color: #ddd;
+    }
+    button,
+    input,
+    textarea {
+      font: inherit;
+      color: inherit;
+    }
+    button {
+      background: none;
+      cursor: pointer;
+      border: 1px solid transparent;
+      border-radius: 5px;
+      padding: 5px 9px;
+      white-space: nowrap;
+    }
+    button:hover,
+    .sel {
+      background: #373737;
+      color: white;
+    }
+    button:focus-visible,
+    input:focus,
+    textarea:focus {
+      outline: 1px solid #479be0;
+    }
+    button.line {
+      border-color: #444;
+      background: #2c2c2c;
+    }
+    button.primary {
+      background: #196ab0;
+      color: white;
+    }
+    button.primary:hover {
+      background: #267dc8;
+    }
+    button.link {
+      color: var(--blue);
+      padding-left: 2px;
+    }
+    input,
+    textarea {
+      background: #202020;
+      min-width: 0;
+      width: 100%;
+      border: 1px solid #4a4a4a;
+      border-radius: 5px;
+      outline: none;
+      padding: 7px 10px;
+    }
+    svg {
+      display: inline-block;
+      width: 16px;
+      height: 16px;
+      vertical-align: -3px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.6;
+      stroke-linejoin: round;
+      stroke-linecap: round;
+    }
+    #root {
+      display: grid;
+      height: 100dvh;
+      grid-template-rows: 41px minmax(0, 1fr) 27px;
+    }
+    header,
+    footer,
+    .row,
+    .bar,
+    .fixed {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    header {
+      background: #2a2a2a;
+      padding: 0 10px;
+      border-bottom: 1px solid #191919;
+      white-space: nowrap;
+      overflow: auto;
+    }
+    .fixed {
+      gap: 2px;
+      border-radius: 8px;
+      background: #202020;
+      padding: 2px;
+    }
+    .fixed > * {
+      padding: 0 7px;
+      color: #aaa;
+      line-height: 26px;
+    }
+    .fixed button {
+      background: #284861;
+      color: #a4d4ff;
+      font-size: 19px;
+      width: 29px;
+      height: 26px;
+      line-height: 21px;
+    }
+    .fixed button:hover {
+      background: #176cb2;
+      color: white;
+    }
+    .sep {
+      height: 18px;
+      border-left: 1px solid #454545;
+      margin: 0 2px;
+    }
+    header .sel {
+      background: #404040;
+    }
+    .fill {
+      flex: 1;
+    }
+    .muted,
+    small,
+    footer {
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .good {
+      color: var(--green);
+    }
+    .blue {
+      color: var(--blue);
+    }
+    .shell {
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 210px minmax(0, 1fr) clamp(275px, 25vw, 370px);
+    }
+    nav,
+    aside {
+      background: #252525;
+      overflow: auto;
+    }
+    nav {
+      border-right: 1px solid var(--edge);
+      padding: 10px;
+    }
+    nav strong {
+      display: block;
+      padding: 4px 8px 11px;
+      overflow-wrap: anywhere;
+    }
+    nav button {
+      display: block;
+      width: 100%;
+      text-align: left;
+      padding: 5px 7px;
+    }
+    nav .sel {
+      background: #214868;
+      color: #fafafa;
+    }
+    nav svg {
+      margin-right: 9px;
+    }
+    nav details {
+      padding: 8px;
+      border-top: 1px solid var(--edge);
+      margin-top: 10px;
+    }
+    summary {
+      cursor: pointer;
+      font-size: 12px;
+    }
+    nav details button {
+      padding-left: 16px;
+    }
+    main {
+      min-width: 0;
+      overflow: auto;
+    }
+    .bar {
+      height: 40px;
+      position: sticky;
+      top: 0;
+      background: #292929;
+      border-bottom: 1px solid var(--edge);
+      gap: 0;
+      z-index: 1;
+      overflow-x: auto;
+    }
+    .bar button,
+    .bar strong {
+      padding: 9px 13px;
+      border-radius: 0;
+      font-size: 12px;
+    }
+    .bar button.sel {
+      background: #1f1f1f;
+      border-top: 2px solid #1683cf;
+    }
+    article {
+      padding: 32px clamp(20px, 4vw, 70px);
+      max-width: 980px;
+      margin: auto;
+    }
+    h1,
+    h2,
+    h3,
+    p {
+      margin: 0 0 12px;
+    }
+    h1 {
+      font-size: 25px;
+      letter-spacing: 0.3px;
+      overflow-wrap: anywhere;
+    }
+    h2 {
+      font-size: 18px;
+    }
+    h3 {
+      font-size: 14px;
+    }
+    article h3 {
+      margin: 26px 0 10px;
+    }
+    td,
+    th {
+      border-bottom: 1px solid var(--edge);
+      padding: 11px 6px;
+      text-align: left;
+      font-weight: 400;
+    }
+    th {
+      font-size: 12px;
+      color: #aaa;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      margin: 24px 0;
+      background: #252525;
+      border: 1px solid var(--edge);
+      border-radius: 7px;
+      padding: 16px;
+    }
+    .stats > div {
+      padding: 0 15px;
+      border-left: 1px solid #424242;
+    }
+    .stats > div:first-child {
+      border: 0;
+    }
+    .stats b {
+      font-size: 25px;
+      font-weight: 500;
+      display: block;
+    }
+    .note {
+      border-left: 2px solid #4d96d8;
+      background: #252e36;
+      margin: 15px 0;
+      padding: 12px 14px;
+      overflow-wrap: anywhere;
+    }
+    aside {
+      border-left: 1px solid var(--edge);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    aside .bar {
+      flex: none;
+    }
+    .chat {
+      flex: 1;
+      overflow: auto;
+      padding: 17px;
+    }
+    .chat button {
+      font-size: 12px;
+      margin: 5px 0;
+      white-space: normal;
+      text-align: left;
+    }
+    .chat h3 {
+      margin-top: 15px;
+    }
+    .chat p {
+      overflow-wrap: anywhere;
+    }
+    .bubble {
+      padding: 10px 12px;
+      background: #333;
+      border-radius: 8px;
+      margin: 16px 0 14px 16px;
+    }
+    .compose {
+      padding: 10px;
+      margin: 12px;
+      background: #2e2e2e;
+      border-radius: 9px;
+      border: 1px solid #464646;
+    }
+    .compose textarea {
+      background: none;
+      border: none;
+      padding: 4px;
+      resize: vertical;
+      min-height: 75px;
+      outline: none;
+    }
+    .compose:focus-within {
+      border-color: #447eaa;
+    }
+    footer {
+      background: #252525;
+      border-top: 1px solid var(--edge);
+      padding: 0 12px;
+      white-space: nowrap;
+      overflow: auto;
+    }
+    dialog {
+      border: 1px solid #515151;
+      background: #292929;
+      color: inherit;
+      width: min(498px, 96vw);
+      padding: 22px 24px;
+      box-shadow: 0 15px 52px #0009;
+      border-radius: 11px;
+    }
+    .choices {
+      display: flex;
+      padding: 3px;
+      background: #1e1e1e;
+      border-radius: 7px;
+      margin: 12px 0 18px;
+    }
+    .choices button {
+      flex: 1;
+      color: #bbb;
+      padding: 6px 4px;
+    }
+    .choices button[aria-pressed='true'] {
+      background: #3e5269;
+      color: #fff;
+    }
+    #create label {
+      display: block;
+      margin-top: 12px;
+    }
+    #create .note {
+      font-size: 12px;
+    }
+    #create .row {
+      flex-wrap: wrap;
+    }
+    #create [hidden] {
+      display: none;
+    }
+    #create .link {
+      font-size: 12px;
+      padding: 0;
+    }
+    #address,
+    .remote {
+      overflow-wrap: anywhere;
+      user-select: text;
+    }
+    #address {
+      margin-top: 3px;
+    }
+    #sourceExamples {
+      margin-top: 5px;
+    }
+    #sourceExamples button {
+      margin-right: 12px;
+    }
+    .example {
+      border: 1px solid #454545;
+      border-radius: 6px;
+      margin: 14px 0;
+      padding: 16px;
+    }
+    dialog::backdrop {
+      background: #0007;
+    }
+    dialog input {
+      margin: 6px 0;
+    }
+    dialog .row {
+      margin-top: 20px;
+    }
+    #err {
+      color: #ff9f92;
+    }
+    #dest {
+      overflow-wrap: anywhere;
+    }
+    pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      font:
+        12px/1.8 ui-monospace,
+        monospace;
+    }
+    @media (max-width: 930px) {
+      .shell {
+        grid-template-columns: 162px minmax(0, 1fr) 244px;
+      }
+      article {
+        padding: 22px 15px;
+      }
+      .stats {
+        padding: 9px;
+      }
+      .stats > div {
+        padding: 0 7px;
+      }
+    }
+    @media (max-width: 730px) {
+      .shell {
+        display: flex;
+        flex-direction: column;
+        overflow: auto;
+      }
+      nav,
+      aside,
+      main {
+        overflow: visible;
+      }
+      nav {
+        padding: 6px;
+      }
+      nav button,
+      nav strong,
+      nav details {
+        display: inline;
+        width: auto;
+        margin: 0;
+      }
+      nav details {
+        display: block;
+      }
+      main {
+        flex: 1;
+      }
+      .chat {
+        overflow: visible;
+      }
+      header small,
+      .bar .muted {
+        display: none;
+      }
+      .bar {
+        position: static;
+      }
+      .compose textarea {
+        min-height: 33px;
+      }
+    }
+  </style>
+  <div id="root"></div>
+  <dialog id="modal">
+    <form id="create">
+      <h2>新建自定义空间</h2>
+      <div class="choices" role="group" aria-label="仓库来源">
+        <button type="button" data-source="local">仅本机</button>
+        <button type="button" data-source="import">导入 Git 地址</button>
+        <button type="button" data-source="remote">新建远端仓库</button>
+      </div>
+      <div id="importPanel" hidden>
+        <label
+          >Git 仓库地址<input
+            id="repoUrl"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="https://github.com/owner/repo.git"
+        /></label>
+        <div id="authHint" class="muted"></div>
+        <div id="sourceExamples">
+          <small>体验示例　</small>
+          <button type="button" class="link" onclick="exampleRepo('lab-space')">已有空间</button>
+          <button type="button" class="link" onclick="exampleRepo('notes')">普通仓库</button>
+          <button type="button" class="link" onclick="exampleRepo('empty')">空仓库</button>
+        </div>
+      </div>
+      <div id="remotePanel" hidden>
+        <div class="muted">
+          GitHub　/　studio-demo（示例账号）　·　<span class="good">私有仓库</span>
+        </div>
+        <label
+          >GitHub 仓库名<input id="repoName" spellcheck="false" autocomplete="off" maxlength="100"
+        /></label>
+        <div class="muted" id="address"></div>
+      </div>
+      <label>空间名称<input id="nameInput" required maxlength="40" autocomplete="off" /></label>
+      <div class="muted" id="dest"></div>
+      <p id="err" role="alert"></p>
+      <div class="note" id="hint"></div>
+      <div class="row">
+        <small>模拟操作，不联网、不写盘</small>
+        <div class="fill"></div>
+        <button type="button" class="line" onclick="modal.close()">取消</button
+        ><button id="submit" class="primary">创建并打开</button>
+      </div>
+    </form>
+  </dialog>
+  <script>
+    const $ = (s) => document.querySelector(s)
+    const esc = (v) =>
+      String(v)
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+    const icons = {
+      home: 'M3 11 12 3l9 8M5 10v10h14V10',
+      company: 'M5 21V3H19V21M9 7h1m4 0h1M9 11h1m4 0h1M10 21v-5h4v5M3 21h18',
+      grid: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+      files: 'M2 6h8l2 2h10v12H2z',
+      page: 'M5 3h9l5 5v13H5zM14 3v5h5M9 12h6m-6 4h6',
+      custom: 'M5 4v16M12 4v16M19 4v16M2 9h6m1 6h6m1-8h6',
+      code: 'm8 6-6 6 6 6m8-12 6 6-6 6M14 3l-4 18',
+      git: 'M6 3v13m2 1c9 0 10-7 10-9M8 19a2 2 0 1 1-4 0 2 2 0 1 1 4 0M20 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
+      people:
+        'M13 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M2 21v-2a7 5 0 0 1 14 0v2M16 4a4 4 0 0 1 0 8m2 3q4 0 4 6',
+    }
+    const icon = (k) =>
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + icons[k] + '"/></svg>'
+    const make = (name) => ({
+      name,
+      custom: true,
+      roster: false,
+      center: false,
+      granted: false,
+      ask: false,
+      doc: '下周三讨论论文初稿，周五前提交评审意见。',
+      msg: '',
+      reply: '',
+      draft: '',
+      dirty: false,
+      mode: 'dedicated',
+      page: '首页',
+      documentDraft: null,
+    })
+    const spaces = [make('研究组')]
+    let s = spaces[0]
+    s.roster = true
+    const prompts = ['新增学生页，首页显示学生与课题统计', '把首页标题居中', '在首页显示组会记录']
+    const act = (label, call, cls = '') =>
+      '<button class="' + cls + '" onclick="' + call + '">' + label + '</button>'
+    let source = 'local'
+    const remoteURL = () => 'https://github.com/studio-demo/' + $('#repoName').value.trim() + '.git'
+    function start() {
+      $('#nameInput').value = spaces.length === 1 ? '实验室' : '实验室 ' + spaces.length
+      $('#repoName').value = 'lab-space' + (spaces.length === 1 ? '' : '-' + spaces.length)
+      $('#repoUrl').value = ''
+      choose('local')
+      $('#modal').showModal()
+      $('#nameInput').select()
+    }
+    function refresh() {
+      $('#err').textContent = ''
+      $('#dest').textContent = '~/CCLink Studio/自定义空间/' + $('#nameInput').value.trim() + '/'
+      $('#address').textContent = remoteURL()
+      $('#authHint').textContent = /^(git@|ssh:)/.test($('#repoUrl').value.trim())
+        ? 'SSH · 实际导入时须选择本机私钥。原型使用模拟认证。'
+        : '支持 HTTPS 和 SSH。请勿填写密码或令牌。'
+    }
+    function choose(k) {
+      source = k
+      document
+        .querySelectorAll('[data-source]')
+        .forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.source === k)))
+      $('#importPanel').hidden = k !== 'import'
+      $('#remotePanel').hidden = k !== 'remote'
+      $('#submit').textContent = {
+        local: '创建并打开',
+        import: '下载并检查',
+        remote: '创建私有仓库并打开',
+      }[k]
+      $('#hint').textContent = {
+        local: '在本机初始化 Git，从空白首页开始。创建后打开空间定制 Agent。',
+        import: '下载到新目录，保留原仓库和提交历史。已有页面先用示例数据预览，确认后再启用。',
+        remote:
+          '创建空的 GitHub 私有仓库，连接本机工作空间。源码和资料留在本机，首次提交和推送由你操作。',
+      }[k]
+      refresh()
+    }
+    function exampleRepo(name) {
+      $('#repoUrl').value = 'https://github.com/studio-demo/' + name + '.git'
+      $('#repoUrl').oninput()
+    }
+    function validURL(value) {
+      if (/[\s?#]/.test(value)) return false
+      if (/^git@[\w.-]+:[\w./-]+$/.test(value)) return true
+      try {
+        const u = new URL(value)
+        return (
+          ['https:', 'ssh:'].includes(u.protocol) &&
+          u.hostname &&
+          u.pathname.length > 1 &&
+          !u.password &&
+          (u.protocol === 'ssh:' || !u.username)
+        )
+      } catch {
+        return false
+      }
+    }
+    document
+      .querySelectorAll('[data-source]')
+      .forEach((b) => (b.onclick = () => choose(b.dataset.source)))
+    $('#nameInput').oninput = $('#repoName').oninput = refresh
+    $('#repoUrl').oninput = () => {
+      const value = $('#repoUrl').value.trim()
+      if (validURL(value))
+        $('#nameInput').value = value
+          .replace(/\/$/, '')
+          .split(/[/:]/)
+          .at(-1)
+          .replace(/\.git$/i, '')
+          .slice(0, 40)
+      refresh()
+    }
+    $('#create').onsubmit = (e) => {
+      e.preventDefault()
+      const n = $('#nameInput').value.trim(),
+        repo = $('#repoName').value.trim(),
+        url = $('#repoUrl').value.trim()
+      const fail = (t) => ($('#err').textContent = t)
+      if (source === 'import' && !validURL(url))
+        return fail('请填写有效的 HTTPS 或 SSH 仓库地址，不要包含凭证或查询参数。')
+      if (source === 'remote') {
+        if (!/^[\w.-]{1,100}$/.test(repo) || /^\.{1,2}$/.test(repo))
+          return fail('仓库名请使用英文字母、数字、点、短横线或下划线。')
+        if (spaces.some((x) => x.remote?.toLowerCase() === remoteURL().toLowerCase()))
+          return fail('该仓库已存在，请换名或选择「导入 Git 地址」。')
+      }
+      if (
+        !n ||
+        /[\\/:]/.test(n) ||
+        n.startsWith('.') ||
+        spaces.some((x) => x.name.toLowerCase() === n.toLowerCase())
+      )
+        return fail('请换一个有效且未使用的空间名称。')
+      s = make(n)
+      if (source === 'remote') {
+        s.remote = remoteURL()
+        s.fresh = true
+        s.dirty = true
+        s.page = 'Git'
+      }
+      if (source === 'import') {
+        s.remote = url
+        s.custom = false
+        s.mode = 'normal'
+        s.pending = /\/empty\.git$/.test(url)
+          ? 'empty'
+          : /\/notes\.git$/.test(url)
+            ? 'notes'
+            : 'app'
+        s.roster = s.pending === 'app'
+      }
+      spaces.push(s)
+      $('#modal').close()
+      draw()
+    }
+    function enableImported() {
+      s.dirty = s.pending !== 'app'
+      s.pending = null
+      s.custom = true
+      agent('dedicated')
+      go('首页')
+    }
+    function go(p) {
+      s.page = p
+      draw()
+    }
+    function agent(mode) {
+      s.mode = mode
+      s.reply = ''
+      s.msg = ''
+      s.draft = ''
+      draw()
+    }
+    function send(t) {
+      if (!t.trim()) return
+      s.msg = t
+      s.draft = ''
+      if (s.mode === 'normal') {
+        s.reply = '普通 Agent 可以整理项目资料。修改页面源码请从个性化设置打开空间定制 Agent。'
+        draw()
+        return
+      }
+      if (!s.custom) {
+        s.reply = '正在使用基础首页。请在个性化设置启用自定义首页。'
+        go('个性化设置')
+        return
+      }
+      if (t.includes('记录')) {
+        s.ask = !s.granted
+        s.reply = s.granted ? '首页已显示组会记录。' : '新页面需要读取一个文件，请在首页确认。'
+      } else if (t.includes('居中') || t.includes('左对齐')) {
+        s.center = !t.includes('左对齐')
+        s.reply = '已更新首页标题对齐方式，其他页面保持不变。'
+      } else if (t.includes('学生')) {
+        if (!s.roster && s.granted) {
+          s.granted = false
+          s.ask = true
+        }
+        s.roster = true
+        s.reply = '已加入学生页和首页统计。当前使用示例数据。'
+      } else {
+        s.reply = '交互原型仅演示以上三条指令，请点选一条体验。'
+        draw()
+        return
+      }
+      s.dirty = true
+      s.custom = true
+      go('首页')
+    }
+    function content() {
+      if (s.pending && ['首页', '个性化设置'].includes(s.page)) {
+        const ready = s.pending === 'app',
+          empty = s.pending === 'empty'
+        return (
+          '<h1>' +
+          esc(s.name) +
+          '</h1><p class="good">已下载到本机　·　' +
+          (empty ? '空仓库' : 'main　·　a3f789b') +
+          '</p><p class="muted remote">' +
+          esc(s.remote) +
+          '</p>' +
+          (ready
+            ? '<div class="note">发现 应用/App.tsx。当前只显示隔离预览，未授予任何资料权限。</div><div class="example"><small>示例数据 · 预览</small><h2>研究组</h2><p>学生 3 人　　课题 3 项　　待答辩 1 人</p></div>'
+            : '<div class="note">' +
+              (empty ? '仓库暂无提交。' : '现有项目文件和历史已保留。') +
+              ' 尚无应用目录，可在本机添加空白页面模板。不会自动提交或推送。</div>') +
+          act(ready ? '确认启用此版本' : '添加空白页面模板', 'enableImported()', 'primary') +
+          ' ' +
+          act('暂不启用', "go('Git')", 'line')
+        )
+      }
+      if (s.page === '个性化设置')
+        return (
+          '<h2>个性化设置</h2><div class="note">' +
+          (s.custom ? '正在使用本空间 Git 工作区中的页面。' : '正在使用 Studio 基础首页。') +
+          '</div>' +
+          act(
+            s.custom ? '切回基础首页' : '启用自定义首页',
+            "s.custom=!s.custom;go('首页')",
+            'line',
+          ) +
+          '<p class="muted">切换保留源码、资料和 Git 历史。</p><h3>空间定制 Agent</h3><p>只允许定制会话修改本空间的页面源码。</p>' +
+          act('打开定制 Agent', "agent('dedicated');go('首页')", 'primary')
+        )
+      if (s.page === '组会记录.md')
+        return (
+          '<h2>组会记录.md</h2><textarea rows="8" id="doc" oninput="s.documentDraft=this.value">' +
+          esc(s.documentDraft ?? s.doc) +
+          '</textarea>' +
+          act(
+            '保存',
+            "s.doc=$('#doc').value;s.documentDraft=null;s.dirty=true;go('首页')",
+            'primary',
+          ) +
+          ' <small>只修改演示数据</small>'
+        )
+      if (s.page === 'App.tsx')
+        return (
+          '<h2>应用 / App.tsx</h2><p class="muted">原型只展示页面结构。实际使用时可在 Studio 编辑器中修改源码。</p><pre>' +
+          esc(
+            'export default function App() {\n  return (\n    <Home title="' +
+              s.name +
+              '" align="' +
+              (s.center ? 'center' : 'left') +
+              '">\n' +
+              (s.roster ? '      <StudentSummary />\n' : '') +
+              (s.granted || s.ask ? '      <MeetingNote />\n' : '') +
+              '    </Home>\n  )\n}',
+          ) +
+          '</pre>'
+        )
+      if (s.page === 'Git')
+        return (
+          '<h2>本地 Git</h2><pre>' +
+          esc(
+            s.pending && s.pending !== 'app'
+              ? '~/CCLink Studio/自定义空间/' +
+                  s.name +
+                  '/\n└── .git/' +
+                  (s.pending === 'notes' ? '\n└── 资料/组会记录.md' : '')
+              : '~/CCLink Studio/自定义空间/' +
+                  s.name +
+                  '/\n├── .git/\n├── 应用/\n│   └── App.tsx\n└── 资料/\n    └── 组会记录.md',
+          ) +
+          '</pre>' +
+          (s.remote
+            ? '<p class="good">' +
+              (s.fresh ? '已连接 GitHub 私有仓库' : '已导入 Git 仓库') +
+              '</p><p class="remote">origin　' +
+              esc(s.remote) +
+              '</p><p class="muted">' +
+              (s.fresh
+                ? '远端仍为空。请在源代码管理中自行提交和推送。'
+                : '保留原有历史。未开启自动同步。') +
+              '</p>' +
+              act(s.pending ? '继续检查' : '打开空间首页', "go('首页')", 'primary')
+            : '<p>未连接远端。原型不会创建或提交真实文件。</p>')
+        )
+      if (!s.custom)
+        return (
+          '<h1>' +
+          esc(s.name) +
+          '</h1><p>当前为 Studio 基础首页。项目文件和编辑器仍可用。</p>' +
+          act('打开个性化设置', "go('个性化设置')", 'line')
+        )
+      const people =
+        '<h3>学生名册　<small>示例数据</small></h3><table><thead><tr><th>姓名</th><th>研究方向</th><th>进展</th></tr></thead><tbody><tr><td>周然</td><td>多模态检索</td><td class="good">已开题</td></tr><tr><td>陈子宁</td><td>数据可视化</td><td class="blue">写作中</td></tr><tr><td>沈星</td><td>机器人感知</td><td>待答辩</td></tr></tbody></table>'
+      if (s.page === '学生') return '<h1>学生</h1>' + people
+      return (
+        '<h1 style="text-align:' +
+        (s.center ? 'center' : 'left') +
+        '">' +
+        esc(s.name) +
+        '</h1>' +
+        (s.ask
+          ? '<div class="note"><h3 style="margin:0 0 5px">允许首页读取「资料/组会记录.md」？</h3><p>仅限当前空间的这一版页面。不能写入，也不能读取其他文件。</p>' +
+            act(
+              '允许读取',
+              "s.ask=false;s.granted=true;s.reply='已在首页显示记录。';draw()",
+              'primary',
+            ) +
+            ' ' +
+            act('拒绝', "s.ask=false;s.reply='未授权，保留原页面。';draw()", 'line') +
+            '</div>'
+          : '') +
+        (s.granted
+          ? '<div class="note"><b>下次组会</b><p>' +
+            esc(s.doc) +
+            '</p>' +
+            act('编辑原文 →', "go('组会记录.md')", 'link') +
+            '</div>'
+          : '') +
+        (s.roster
+          ? '<p class="muted">课题与学生概览</p><div class="stats"><div><small>在组学生</small><b>3</b></div><div><small>在研课题</small><b>3</b></div><div><small>待答辩</small><b>1</b></div></div>' +
+            people
+          : '<p class="muted">本地 Git 已初始化。你可以从这里开始设计第一个页面。</p><h3>用空间定制 Agent 添加功能</h3>' +
+            (s.mode === 'dedicated'
+              ? act('添加学生页与首页统计 →', 'send(prompts[0])', 'line')
+              : act('前往个性化设置 →', "go('个性化设置')", 'line')) +
+            '<h3>项目文件</h3>' +
+            act(icon('page') + ' 资料 / 组会记录.md', "go('组会记录.md')", 'link'))
+      )
+    }
+    function draw() {
+      const d = s.mode === 'dedicated'
+      const tab = (p, k, l = p) =>
+        act(icon(k) + ' ' + l, "go('" + p + "')", s.page === p ? 'sel' : '')
+      $('#root').innerHTML =
+        '<header><div class="fixed"><span title="我的空间">' +
+        icon('home') +
+        '</span><span title="我的公司">' +
+        icon('company') +
+        '</span><span title="项目管理">' +
+        icon('grid') +
+        '</span><button aria-label="新建自定义空间" title="新建自定义空间" onclick="start()">+</button></div><i class="sep"></i>' +
+        spaces
+          .map((v, i) =>
+            act(
+              icon('grid') + ' ' + esc(v.name),
+              's=spaces[' + i + '];draw()',
+              s === v ? 'sel' : '',
+            ),
+          )
+          .join('') +
+        '<div class="fill"></div><small>交互原型　·　不写入磁盘</small></header>' +
+        '<div class="shell"><nav><strong>' +
+        esc(s.name) +
+        '</strong>' +
+        tab('首页', 'home') +
+        (s.custom && s.roster ? tab('学生', 'people') : '') +
+        tab('个性化设置', 'custom', '个性化') +
+        '<details open><summary>项目文件</summary>' +
+        (s.pending && s.pending !== 'app'
+          ? '<small>未添加页面模板</small>'
+          : '<small>⌄　应用</small>') +
+        (s.pending && s.pending !== 'app' ? '' : tab('App.tsx', 'code')) +
+        (s.pending === 'empty' ? '' : '<small>⌄　资料</small>' + tab('组会记录.md', 'page')) +
+        '</details>' +
+        tab('Git', 'git', '源代码管理') +
+        '</nav>' +
+        '<main><div class="bar">' +
+        tab('首页', 'home', '空间首页') +
+        (!['学生', '首页'].includes(s.page)
+          ? tab(s.page, s.page === '个性化设置' ? 'custom' : 'page')
+          : '') +
+        '<div class="fill"></div><small class="muted">' +
+        (s.ask ? '等待读取授权' : s.custom ? '本地运行' : '基础首页') +
+        '　</small></div><article>' +
+        content() +
+        '</article></main>' +
+        '<aside><div class="bar"><strong>' +
+        icon(d ? 'custom' : 'code') +
+        '　' +
+        (d ? '空间定制 Agent' : '普通 Agent') +
+        '</strong><span class="fill"></span>' +
+        act(d ? '普通对话' : '定制设置', d ? "agent('normal')" : "go('个性化设置')", 'link') +
+        '</div>' +
+        '<div class="chat"><small>' +
+        esc(s.name) +
+        (d ? '　/　应用/　·　仅页面源码' : '　·　项目会话') +
+        '</small><h3>' +
+        (d ? '想怎么改这个空间？' : '需要我处理什么？') +
+        '</h3><p class="muted">' +
+        (d
+          ? '页面调整即刻显示。需要访问资料时，由你决定是否允许。'
+          : '可以整理项目资料，不能修改页面源码。') +
+        '</p>' +
+        (d
+          ? prompts
+              .map((p, i) =>
+                act(i === 1 && s.center ? '把首页标题左对齐' : p, 'send(this.textContent)', 'line'),
+              )
+              .join('<br>')
+          : act('把首页标题居中', 'send(this.textContent)', 'line')) +
+        (s.reply
+          ? '<div class="bubble">' +
+            esc(s.msg) +
+            '</div><p>' +
+            esc(s.reply) +
+            '</p>' +
+            (d
+              ? act('查看页面源码 →', "go('App.tsx')", 'link')
+              : act('前往个性化设置 →', "go('个性化设置')", 'link'))
+          : '') +
+        '</div>' +
+        '<form class="compose" onsubmit="event.preventDefault();send(s.draft)"><textarea aria-label="需求" placeholder="点选一条示例，或输入需求…" oninput="s.draft=this.value">' +
+        esc(s.draft) +
+        '</textarea><div class="row"><small>模拟对话</small><div class="fill"></div><button class="primary">发送</button></div></form></aside></div>' +
+        '<footer>' +
+        icon('git') +
+        ' main' +
+        (s.dirty ? ' *' : '') +
+        (s.remote ? '　·　origin' : '　·　本地 Git') +
+        '<span class="fill"></span>原型演示　点击左上角 ＋ 新建独立空间</footer>'
+    }
+    draw()
+  </script>
+</html>

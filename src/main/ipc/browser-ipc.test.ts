@@ -25,6 +25,15 @@ describe('registerBrowserIpc', () => {
     mockIpcMain.on.mockClear()
   })
 
+  it('does not report an empty or cleared history when storage is unavailable', async () => {
+    registerBrowserIpc(createBrowserManager() as never, createGuard('trusted') as never)
+    for (const channel of ['browser:listHistory', 'browser:clearHistory']) {
+      await expect(mockIpcMain.handlers.get(channel)!({ sender: 'trusted' })).rejects.toThrow(
+        '浏览历史存储未初始化',
+      )
+    }
+  })
+
   it('waits for persisted downloads before answering the authoritative list', async () => {
     let finish!: () => void
     const store = {

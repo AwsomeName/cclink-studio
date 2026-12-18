@@ -88,6 +88,9 @@ export interface AgentConversationState {
   viewedCompletionAt?: number
   surface: ConversationSurface
   runtime: ConversationRuntimeRef
+  remoteReview?: import('@shared/agent-handoff').ReviewReceipt
+  handoffOrder?: import('@shared/agent-handoff').HandoffKind[]
+  handoff?: import('./handoff').HandoffOptions
   runtimeBinding?: AgentRuntimeBinding
   configuration: AgentConversationConfiguration
   configurationEvents: AgentConversationConfigurationEvent[]
@@ -101,6 +104,7 @@ export interface AgentConversationState {
   runStatus?: AgentRunStatus
   activeRunId?: string | null
   supplementSupported?: boolean
+  supplementViaRestart?: boolean
   activeRunSupplementContextKey?: string
   /** Identity and start time survive terminal events so delayed IPC cannot reopen a run. */
   lastRunId?: string

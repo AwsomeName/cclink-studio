@@ -1254,7 +1254,7 @@ input:focus {
   justify-content: center;
 }
 
-/* 固定空间：只留图标的分段胶囊 */
+/* 固定空间：仅激活项显示名称 */
 .project-strip-spaces {
   flex-shrink: 0;
   display: inline-flex;
@@ -6728,6 +6728,32 @@ body.is-resizing-panels .main-area > div {
   cursor: pointer;
 }
 
+.browser-new-tab-clear-history {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-primary);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.browser-new-tab-clear-history:enabled:is(:hover, :focus-visible) {
+  border-color: currentColor;
+  color: var(--error-color, #f48771);
+  background: var(--bg-hover);
+}
+
+.browser-new-tab-clear-error {
+  margin: 0 0 12px;
+  color: var(--error-color, #f48771);
+  font-size: 12px;
+}
+
+.browser-new-tab-clear-history:disabled,
 .browser-new-tab-add-account:disabled,
 .browser-new-tab-card:disabled {
   opacity: 0.5;
@@ -6736,6 +6762,7 @@ body.is-resizing-panels .main-area > div {
 
 .browser-new-tab-heading {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   margin-bottom: 20px;
@@ -6853,6 +6880,10 @@ body.is-resizing-panels .main-area > div {
 .browser-new-tab-retry:hover {
   color: var(--text-primary);
   background: var(--bg-hover);
+}
+
+.browser-new-tab-heading-with-action:has(.browser-new-tab-clear-history) > div:nth-child(2) {
+  flex-basis: 150px;
 }
 
 @media (max-width: 720px) {
@@ -7621,8 +7652,22 @@ body.is-resizing-panels .main-area > div {
 
 .agent-panel-activity-heading {
   justify-content: space-between;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--border-color);
+  padding: 4px 8px;
+  flex-wrap: wrap;
+}
+
+summary.agent-panel-activity-heading {
+  cursor: pointer;
+  list-style: none;
+}
+
+.agent-panel-activity-toggle {
+  color: var(--text-primary);
+}
+
+.agent-panel-activity details[open] .agent-panel-activity-toggle span:first-child,
+.agent-panel-activity details:not([open]) .agent-panel-activity-toggle span:last-child {
+  display: none;
 }
 
 .agent-panel-activity-heading strong,
@@ -7636,11 +7681,13 @@ body.is-resizing-panels .main-area > div {
 }
 
 .agent-panel-activity > p {
-  margin: 7px 10px 0;
-  color: #ef4444;
+  margin: 2px 8px 7px;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
 }
 
 .agent-panel-activity-rows {
+  border-top: 1px solid var(--border-color);
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -7655,19 +7702,7 @@ body.is-resizing-panels .main-area > div {
 
 .agent-panel-activity-actions {
   justify-content: flex-end;
-  padding: 7px 10px;
-  border-top: 1px solid var(--border-color);
-}
-
-.agent-panel-activity-row .agent-panel-activity-actions {
-  padding: 0;
-  border: 0;
-}
-
-.agent-panel-activity-heading .agent-panel-activity-dismiss {
   flex-shrink: 0;
-  padding: 0;
-  border: 0;
 }
 
 .agent-panel-activity-actions button {

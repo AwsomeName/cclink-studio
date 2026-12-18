@@ -1,5 +1,8 @@
+import { codexUsageLimit } from '../../../shared/agent-handoff'
+import { needsQuotaReview } from './quota-handoff'
 import {
   protectedSource,
+  customReadRoots,
   withinSource,
   guardAgentCommand,
   assertAgentTarget,
@@ -29,6 +32,7 @@ import type { MachineAccessGrant, ToolExecutionContext } from '../tools/types'
 import { filterToolsByScope, type AgentScope } from '../runtime/scope'
 import type { AgentEventHandler, AgentSendOptions, IAgentBackend } from './types'
 import { CodexAppServer, type CodexMessage } from './codex-app-server'
+import { CodexThreadTools } from './codex-thread-tools'
 import { EDITOR_WRITE_GUIDANCE, agentImageOutputGuidance } from './editor-write-guidance'
 import { MACHINE_ACCESS_GUIDANCE } from './machine-access-guidance'
 import {
@@ -37,9 +41,16 @@ import {
   assertNativeChatgptConfiguration,
 } from './codex-runtime-policy'
 import type { CodexRuntimeDiagnostic } from '../../../shared/codex-runtime'
-import type { AgentContextUsageSnapshot } from '../../../shared/agent-protocol'
+import { TurnSupplements, steerParams } from '../turn-supplements'
+import type {
+  AgentSupplementInput,
+  AgentSupplementResult,
+  AgentContextUsageSnapshot,
+} from '../../../shared/agent-protocol'
 import type { CreateModelUsageObserver, ModelUsageObserver } from '../../../shared/model-usage'
 import { resolveProjectedSymlinkTarget } from './claude-native-scheduling-policy'
+
+class CodexUsageLimit extends Error {}
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -120,10 +131,12 @@ export class LocalCodexBackend implements IAgentBackend {
   private server: CodexAppServer | null = null
   private sessionId: string | null = null
   private turnId: string | null = null
+  private supplements?: TurnSupplements
   private scope: AgentScope = { kind: 'all' }
   private commandAbort: AbortController | undefined
   private ownerFullAccess = false
   private active = false
+  private sawTool = false
   private cancelled = false
   private destroyed = false
   private sessionToken: string | null = null
@@ -197,6 +210,7 @@ export class LocalCodexBackend implements IAgentBackend {
     operation: 'message' | 'compact',
   ): Promise<void> {
     if (this.active || this.destroyed) throw new Error('Codex 当前不可开始新运行')
+    this.sawTool = needsQuotaReview(options)
     this.operation = operation
     const preCompactUsage = operation === 'compact' ? this.lastContextUsage : null
     this.active = true
@@ -204,6 +218,7 @@ export class LocalCodexBackend implements IAgentBackend {
     this.runDone = new Promise((resolve) => {
       resolveRun = resolve
     })
+    let exhausted = false
     let succeeded = false
     this.cancelled = false
     this.currentText = ''
@@ -268,8 +283,18 @@ export class LocalCodexBackend implements IAgentBackend {
       unattendedReads
     const unrestrictedNative = fullLocal && this.nativeToolsAllowed && !machine
     const fullMachine = this.nativeToolsAllowed && (!!machine || unrestrictedNative)
+    const threadTools = new CodexThreadTools()
     const server = new CodexAppServer(
-      (event) => this.handleMessage(event),
+      (event) => {
+        if (this.server !== server || this.cancelled) return
+        const failure = threadTools.observe(event)
+        if (failure) {
+          this.finish?.(failure)
+          server.close()
+          return
+        }
+        this.handleMessage(event)
+      },
       (error) => this.finish?.(error),
     )
     this.server = server
@@ -302,7 +327,14 @@ export class LocalCodexBackend implements IAgentBackend {
       const source = protectedSource()
       const restricted = source && !fullMachine && this.nativeToolsAllowed
       this.preventEscalation = !!restricted
-      if (restricted && withinSource(await resolveProjectedSymlinkTarget(this.cwd), source))
+      const custom = restricted
+        ? customReadRoots(await resolveProjectedSymlinkTarget(this.cwd))
+        : []
+      if (
+        restricted &&
+        (withinSource(await resolveProjectedSymlinkTarget(this.cwd), source) ||
+          custom.some((p) => withinSource(this.cwd, p)))
+      )
         throw Error('请从个性化设置打开空间定制 Agent')
       if (fullMachine && source) await server.start(this.cwd, commandProfile, true)
       else await server.start(this.cwd, commandProfile)
@@ -415,6 +447,11 @@ export class LocalCodexBackend implements IAgentBackend {
           mcpServers[name] = { enabled: false, required: false }
           continue
         }
+        if (source && typeof settings.command !== 'string') {
+          mcpServers[name] = { enabled: false, required: false }
+          console.warn('[Codex] 未接入外部 MCP，无法隔离服务对空间源码的写入', name)
+          continue
+        }
         inherited.add(name)
         const guarded =
           source && !fullMachine && typeof settings.command === 'string'
@@ -460,8 +497,9 @@ export class LocalCodexBackend implements IAgentBackend {
           }),
       )
       this.allowedStudioTools = new Set(tools.map((tool) => tool.name))
+      const studioUrl = `http://127.0.0.1:${this.toolHost.getPort()}/mcp?session=${this.sessionToken}`
       mcpServers.cclink_studio = {
-        url: `http://127.0.0.1:${this.toolHost.getPort()}/mcp?session=${this.sessionToken}`,
+        url: studioUrl,
         enabled: !noTools,
         required: !noTools,
         enabled_tools: tools.map((tool) => tool.name),
@@ -487,7 +525,9 @@ export class LocalCodexBackend implements IAgentBackend {
               '.codex': 'read',
               '.aws': 'read',
             },
-            ...(restricted ? { [source]: 'read' } : {}),
+            ...(restricted
+              ? { [source]: 'read', ...Object.fromEntries(custom.map((p) => [p, 'read'])) }
+              : {}),
             ...Object.fromEntries((desk?.readRoots ?? []).map((root) => [root, 'read'])),
             ...Object.fromEntries((desk?.deniedRoots ?? []).map((root) => [root, 'deny'])),
           },
@@ -593,26 +633,14 @@ export class LocalCodexBackend implements IAgentBackend {
           'thread',
         )
       server.recordValidation('tools')
-      const listTools = () =>
-        server.request('mcpServerStatus/list', {
-          threadId: establishedSessionId,
-          limit: 100,
-          detail: 'toolsAndAuthOnly',
-        })
-      // Only repeat the read, on the same thread. Never replay thread/start or turn/start.
-      const status = await listTools().catch(async (error: unknown) => {
-        if (
-          this.cancelled ||
-          !(error instanceof CodexRuntimeError) ||
-          error.stage !== 'tools' ||
-          error.code !== 'CODEX_RPC_-32603'
-        )
-          throw error
-        console.warn('[LocalCodex] mcpServerStatus/list RPC -32603, retrying once')
-        await new Promise((resolve) => setTimeout(resolve, 250))
-        if (this.cancelled) throw error
-        return listTools()
-      })
+      const status = await threadTools.list(
+        server,
+        establishedSessionId,
+        inherited,
+        noTools ? null : studioUrl,
+        this.allowedStudioTools,
+        () => this.cancelled,
+      )
       const servers = Array.isArray(status.data) ? status.data.map(record) : []
       server.recordTools({
         studioPresent: servers.some((entry) => entry.name === 'cclink_studio'),
@@ -704,7 +732,23 @@ export class LocalCodexBackend implements IAgentBackend {
         for (const image of options.images ?? [])
           input.push({ type: 'image', url: `data:${image.mediaType};base64,${image.data}` })
         const turn = await server.request('turn/start', { threadId: this.sessionId, input })
-        this.turnId = text(record(turn.turn).id)
+        const turnId = text(record(turn.turn).id)
+        if (this.turnId && this.turnId !== turnId) throw new Error('Codex 返回的任务标识不匹配')
+        this.turnId = turnId
+        if (
+          turnId &&
+          options.interactiveLocalMessage &&
+          options.runId &&
+          this.finish &&
+          !this.cancelled
+        ) {
+          this.supplements = new TurnSupplements()
+          this.handler?.('system', {
+            type: 'system',
+            subtype: 'supplement_ready',
+            supplementSupported: true,
+          })
+        }
       }
       if (this.cancelled) return
       await completed
@@ -716,9 +760,16 @@ export class LocalCodexBackend implements IAgentBackend {
     } catch (error) {
       if (!this.cancelled) {
         this.diagnostic = server.getDiagnostic(error)
-        throw error
+        if (
+          error instanceof CodexUsageLimit &&
+          operation === 'message' &&
+          options.interactiveLocalMessage
+        )
+          exhausted = true
+        else throw error
       }
     } finally {
+      this.supplements = undefined
       this.commandAbort?.abort()
       this.commandAbort = undefined
       this.finish = null
@@ -737,6 +788,15 @@ export class LocalCodexBackend implements IAgentBackend {
       this.turnId = null
       this.runDone = null
       resolveRun()
+    }
+    if (exhausted && !this.cancelled) {
+      this.handler?.('error', {
+        type: 'error',
+        operation,
+        code: this.sawTool ? 'quota_exhausted_review' : 'quota_exhausted',
+        message: 'Codex 当前订阅额度已耗尽。',
+      })
+      return
     }
     if (succeeded && !this.cancelled && operation === 'compact') {
       const preTokens = preCompactUsage?.totalTokens
@@ -769,6 +829,30 @@ export class LocalCodexBackend implements IAgentBackend {
       })
   }
 
+  async supplement(input: AgentSupplementInput): Promise<AgentSupplementResult> {
+    const { server, sessionId, turnId, supplements } = this
+    if (
+      !server ||
+      !sessionId ||
+      !turnId ||
+      !supplements ||
+      !this.finish ||
+      this.cancelled ||
+      input.runId !== this.context.agentRunId
+    )
+      return { status: 'rejected', error: '原任务已结束或正在停止，补充未发送' }
+    return supplements.submit(input.messageId, async () => {
+      try {
+        const reply = await server.request('turn/steer', steerParams(sessionId, turnId, input))
+        if (reply.turnId === turnId) return { status: 'received' }
+      } catch (error) {
+        if (error instanceof CodexRuntimeError && /^CODEX_RPC_-3260[012]$/.test(error.code))
+          return { status: 'rejected', error: 'Codex 拒绝补充，请检查任务是否已结束或版本是否支持' }
+      }
+      return { status: 'unknown', error: '未收到当前任务的接收确认，请核对会话，勿重复发送' }
+    })
+  }
+
   async abort(): Promise<void> {
     this.cancelled = true
     this.commandAbort?.abort()
@@ -799,6 +883,7 @@ export class LocalCodexBackend implements IAgentBackend {
     if (this.cancelled) return
     const params = message.params ?? {}
     if (message.id !== undefined && message.method) {
+      this.sawTool = true
       const server = this.server
       const context = this.context
       void this.approve(message.method, params).then(
@@ -849,7 +934,7 @@ export class LocalCodexBackend implements IAgentBackend {
         break
       }
       case 'turn/started':
-        this.turnId = text(record(params.turn).id)
+        if (!this.turnId && this.finish) this.turnId = text(record(params.turn).id)
         break
       case 'item/agentMessage/delta':
         // Progress narration and the final answer arrive as separate message items.
@@ -868,6 +953,8 @@ export class LocalCodexBackend implements IAgentBackend {
       case 'item/started':
       case 'item/completed': {
         const item = record(params.item)
+        if (!['userMessage', 'agentMessage', 'reasoning', 'plan'].includes(text(item.type)))
+          this.sawTool = true
         if (item.type === 'fileChange') this.items.set(text(item.id), item)
         if (!['mcpToolCall', 'commandExecution', 'fileChange'].includes(text(item.type))) break
         const external = item.type === 'mcpToolCall' && item.server !== 'cclink_studio'
@@ -890,8 +977,13 @@ export class LocalCodexBackend implements IAgentBackend {
       }
       case 'turn/completed': {
         const turn = record(params.turn)
+        if (this.turnId && turn.id && this.turnId !== turn.id) break
         if (turn.status === 'failed')
-          this.finish?.(new Error(text(record(turn.error).message) || 'Codex 运行失败'))
+          this.finish?.(
+            codexUsageLimit(record(turn.error).codexErrorInfo)
+              ? new CodexUsageLimit('Codex 当前订阅额度已耗尽。')
+              : new Error(text(record(turn.error).message) || 'Codex 运行失败'),
+          )
         else if (turn.status === 'interrupted') this.finish?.(new Error('Codex 运行已中断'))
         else this.finish?.()
         break

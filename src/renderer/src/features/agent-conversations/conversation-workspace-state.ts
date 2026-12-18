@@ -1,3 +1,5 @@
+import { reviewSchema, remoteGrantSchema } from '@shared/agent-handoff'
+import { handoffOrderSchema } from '@shared/agent-handoff'
 import { compactOwnerDispatchText } from '@shared/owner/dispatch-record'
 import { parseOwnerConversation } from '@shared/owner/profile'
 import type { WorkspaceRef } from '@shared/workspace-ref'
@@ -116,8 +118,21 @@ export function normalizeConversationSnapshot(
       ? conversation.updatedAt
       : Date.now() + index
     const createdAt = Number.isFinite(conversation.createdAt) ? conversation.createdAt : updatedAt
+    const grant = remoteGrantSchema.safeParse(conversation.handoff?.remote).data
+    const ref = workspaceRef ?? conversation.runtime?.workspaceRef
+    const allowed =
+      grant &&
+      grant.conversationId === id &&
+      conversation.id === id &&
+      ref?.kind !== 'remote' &&
+      conversation.runtime?.location === 'local' &&
+      !conversation.importedFrom &&
+      grant.workspaceKey === (ref ? workspaceRefKey(ref) : null)
     conversations[id] = {
       ...conversation,
+      handoff: allowed ? { remote: grant, auto: conversation.handoff?.auto === true } : undefined,
+      remoteReview: reviewSchema.safeParse(conversation.remoteReview).data,
+      handoffOrder: handoffOrderSchema.safeParse(conversation.handoffOrder).data,
       importedFrom: importedFromSchema.safeParse(conversation.importedFrom).data,
       createdAt,
       updatedAt,
@@ -188,6 +203,7 @@ export function normalizeConversationSnapshot(
         updatedAt: null,
       },
       loading: awaitingRuntimeReconciliation,
+      supplementViaRestart: false,
       backendState: awaitingRuntimeReconciliation ? 'connecting' : 'disconnected',
       runStatus: conversation.runStatus ?? 'idle',
       activeRunId: awaitingRuntimeReconciliation ? (conversation.activeRunId ?? null) : null,
@@ -485,6 +501,9 @@ export function buildAgentConversationWorkspaceSnapshot(
     if (!conversation) continue
     conversations[id] = {
       ...conversation,
+      handoff: conversation.handoff?.remote
+        ? { remote: conversation.handoff.remote, auto: conversation.handoff.auto === true }
+        : undefined,
       loading: false,
       backendState: conversation.loading ? 'connected' : conversation.backendState,
       streamingMessageId: null,

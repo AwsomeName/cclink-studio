@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createServer } from 'node:http'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -10,6 +10,7 @@ import {
   withSystemProxy,
 } from './codex-app-server'
 import { McpToolHost } from '../tools/tool-host'
+import { CodexThreadTools } from './codex-thread-tools'
 
 afterEach(() => vi.unstubAllEnvs())
 
@@ -50,6 +51,76 @@ it.each([
 
 // Real app-server + ToolHost handshake, without a model turn or model quota use.
 describe.skipIf(process.env.CCLINK_CODEX_REAL_SMOKE !== '1')('real Codex MCP routing', () => {
+  it('reads the live thread when native inventory config reload fails', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'studio-codex-inventory-'))
+    vi.stubEnv('CODEX_HOME', home)
+    const host = new McpToolHost({
+      getMode: () => 'auto',
+      needsConfirmation: () => false,
+      requestConfirmation: async () => false,
+    })
+    const tools = new CodexThreadTools()
+    const server = new CodexAppServer(
+      (event) => tools.observe(event),
+      () => {},
+    )
+    try {
+      const names = Array.from({ length: 140 }, (_, i) => 'probe_' + i)
+      host.registerModule({
+        name: 'probe',
+        tools: names.map((name) => ({
+          name,
+          description: 'Local inventory fixture.',
+          inputSchema: { type: 'object', properties: {} },
+          annotations: { readOnlyHint: true, destructiveHint: false },
+        })),
+        execute: async () => ({ ok: true }),
+      })
+      await host.start()
+      const token = host.createToolSession({ conversationId: 'inventory' })
+      const url = `http://127.0.0.1:${host.getPort()}/mcp?session=${token}`
+      await server.start(home)
+      const { thread } = await server.request<{ thread: { id: string } }>('thread/start', {
+        cwd: home,
+        ephemeral: true,
+        sandbox: 'workspace-write',
+        approvalPolicy: 'untrusted',
+        config: {
+          mcp_servers: {
+            cclink_studio: { url, enabled: true, required: true, enabled_tools: names },
+          },
+        },
+      })
+      // Only break the disposable config, after the thread has established its connections.
+      await writeFile(join(home, 'config.toml'), 'broken = [')
+      await expect(
+        server.request('mcpServerStatus/list', {
+          threadId: thread.id,
+          limit: 100,
+          detail: 'toolsAndAuthOnly',
+        }),
+      ).rejects.toMatchObject({
+        code: 'CODEX_RPC_-32603',
+        stage: 'tools',
+        message: expect.stringContaining('重新加载配置失败'),
+      })
+      const status = await tools.list(
+        server,
+        thread.id,
+        new Set(),
+        url,
+        new Set(names),
+        () => false,
+      )
+      expect(status.data).toMatchObject([{ name: 'cclink_studio', runtimeStatus: 'connected' }])
+      expect(server.getDiagnostic().modelRequestSent).toBe(false)
+    } finally {
+      await server.stop()
+      await host.stop()
+      await rm(home, { recursive: true, force: true })
+    }
+  }, 30_000)
+
   it.each(['system', 'environment'] as const)(
     'initializes Studio tools with %s proxies without sending loopback through a proxy',
     async (mode) => {

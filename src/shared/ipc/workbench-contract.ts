@@ -1,4 +1,5 @@
 import { hubAction } from '../project-hub'
+import { homeFileRequest } from '../studio-home'
 import { memoryRequest } from '../workspace-memory'
 import { saveBriefSchema } from '../workspace-brief'
 import { createWorkspaceSchema, saveWorkspaceSettingsSchema } from '../workspace-settings'
@@ -288,6 +289,9 @@ const diaryImportPreviewSchema = z
   .strict()
 
 export const workspaceStateIpcContracts = {
+  homeFile: bindIpcParser(workspaceStateIpc.homeFile, (args) =>
+    ipcArgs(absolutePathSchema.parse(args[0]), homeFileRequest.parse(args[1])),
+  ),
   memory: bindIpcParser(workspaceStateIpc.memory, (args) =>
     ipcArgs(absolutePathSchema.parse(args[0]), memoryRequest.parse(args[1])),
   ),

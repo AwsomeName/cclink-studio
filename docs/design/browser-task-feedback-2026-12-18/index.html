@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>浏览器任务提示 · 交互原型</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #111315;
+      color: #d7dbdf;
+      font:
+        14px/1.7 system-ui,
+        sans-serif;
+      color-scheme: dark;
+    }
+    main {
+      max-width: 820px;
+      margin: 7vh auto;
+      padding: 0 16px;
+    }
+    header,
+    nav,
+    .line,
+    footer {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    header,
+    footer {
+      justify-content: space-between;
+      color: #9ea7b0;
+      font-size: 12px;
+    }
+    h1 {
+      color: #eee;
+      font-size: 17px;
+      font-weight: 550;
+      margin: 0;
+    }
+    nav {
+      margin: 16px 0;
+    }
+    button {
+      font: inherit;
+      font-size: 12px;
+      background: transparent;
+      color: #bdc6ce;
+      border: 1px solid #40454b;
+      border-radius: 5px;
+      padding: 3px 10px;
+      cursor: pointer;
+    }
+    button:hover {
+      background: #30373d;
+      color: white;
+    }
+    [aria-pressed='true'] {
+      background: #19354a;
+      color: #a6d7ff;
+      border-color: #37769f;
+    }
+    article {
+      background: #1b1e21;
+      border: 1px solid #363a3e;
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    section {
+      padding: 20px;
+      min-height: 235px;
+    }
+    .question {
+      background: #2c3238;
+      border-radius: 10px 10px 2px 10px;
+      width: fit-content;
+      margin: 0 0 24px auto;
+      padding: 8px 14px;
+    }
+    .line {
+      color: #a6d7ff;
+      font-size: 13px;
+      margin-top: 18px;
+      padding-top: 10px;
+      border-top: 1px solid #33383c;
+    }
+    .line span {
+      margin-right: auto;
+    }
+    .warning {
+      color: #ffc28e;
+    }
+    #detail {
+      font-size: 12px;
+      color: #a1aab3;
+      padding-top: 8px;
+    }
+    footer {
+      background: #23272b;
+      padding: 13px 18px;
+      border-top: 1px solid #363a3e;
+    }
+    aside {
+      color: #a1aab3;
+      font-size: 13px;
+      margin: 16px 2px;
+    }
+  </style>
+  <main>
+    <header>
+      <h1>浏览器任务提示</h1>
+      交互原型 · 不会操作真实网页
+    </header>
+    <nav aria-label="模拟场景">
+      <button data-scene="run">读取网页</button>
+      <button data-scene="done">读完后自动关页</button>
+      <button data-scene="interrupted">读取中途关页</button>
+      <button data-scene="login">需要登录</button>
+      <button data-scene="download">仍在下载</button>
+    </nav>
+    <article>
+      <section>
+        <div class="question">帮我查一下周末展览的开放时间。</div>
+        <div aria-live="polite" id="reply"></div>
+        <div id="detail" hidden></div>
+      </section>
+      <footer>给 Agent 发送消息… <span>↵</span></footer>
+    </article>
+    <aside>
+      试试展开「明细」，再点「读完后自动关页」。正常结束后只留下回答。切换到「读取中途关页」可查看中断提示。
+    </aside>
+  </main>
+  <script>
+    const reading = '我正在核对展览官网的周末开放时间。'
+    const answer = '周六、周日 10:00–18:00 开放，17:30 停止入场。'
+    const scenes = {
+      run: [
+        reading,
+        '正在读取网页',
+        [
+          ['明细', 'detail'],
+          ['暂停', 'paused'],
+          ['终止', 'stop'],
+        ],
+      ],
+      paused: [
+        reading,
+        '浏览器任务已暂停',
+        [
+          ['继续', 'run'],
+          ['终止', 'stop'],
+        ],
+      ],
+      done: [answer],
+      stop: ['你已终止网页查询。'],
+      interrupted: [
+        '',
+        '网页在读取完成前已关闭，未能核实开放时间。',
+        [
+          ['重试', 'run'],
+          ['明细', 'detail'],
+        ],
+      ],
+      login: [
+        '',
+        '请在浏览器中登录，完成后继续。',
+        [
+          ['模拟登录并继续', 'run'],
+          ['终止', 'stop'],
+        ],
+      ],
+      download: [answer, '正在下载展览日程.pdf', [['模拟下载完成', 'done']]],
+    }
+    const reply = document.querySelector('#reply')
+    const detail = document.querySelector('#detail')
+    function show(scene) {
+      document.querySelectorAll('[data-scene]').forEach((button) => {
+        button.setAttribute('aria-pressed', String(button.dataset.scene === scene))
+      })
+      detail.hidden = true
+      const [message, status, actions] = scenes[scene]
+      reply.textContent = message
+      if (!status) return
+      const row = document.createElement('div')
+      row.className = scene === 'interrupted' || scene === 'login' ? 'line warning' : 'line'
+      const label = document.createElement('span')
+      label.textContent = status
+      row.append(label)
+      for (const [title, next] of actions) {
+        const button = document.createElement('button')
+        button.textContent = title
+        if (next === 'detail') {
+          button.setAttribute('aria-controls', 'detail')
+          button.setAttribute('aria-expanded', 'false')
+        }
+        button.onclick = () => {
+          if (next !== 'detail') return show(next)
+          detail.textContent =
+            scene === 'interrupted'
+              ? '打开官网 · 完成　读取日程 · 标签页已关闭'
+              : '打开官网 · 完成　读取日程 · 进行中'
+          detail.hidden = !detail.hidden
+          button.textContent = detail.hidden ? '明细' : '收起'
+          button.setAttribute('aria-expanded', String(!detail.hidden))
+        }
+        row.append(button)
+      }
+      reply.append(row)
+    }
+    document.querySelectorAll('[data-scene]').forEach((button) => {
+      button.onclick = () => show(button.dataset.scene)
+    })
+    show('run')
+  </script>
+</html>

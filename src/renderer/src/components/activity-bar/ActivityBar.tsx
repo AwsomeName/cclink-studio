@@ -1,4 +1,5 @@
 import { toggleBrowserPanel } from '../../features/browser/toggle-browser-panel'
+import { useCustomNavigation } from '../../features/personal-app/custom-navigation'
 import type { SpacePage } from '@shared/personal-space'
 import {
   defaultSpace,
@@ -191,6 +192,11 @@ export function ActivityBar(): React.ReactElement {
   const diaryPage = useDiaryNavigation((state) => state.page)
   const activeRef = useWorkspaceStore((state) => state.activeWorkspaceRef)
   const personalPath = useFixedSpacesStore((state) => state.spaces?.personal?.workspacePath)
+  const customRoot = useWorkspaceStore((s) =>
+    s.settingsSnapshot?.customSpace ? s.settingsSnapshot.workspacePath : undefined,
+  )
+  const customNav = useCustomNavigation((s) => s.current)
+  const custom = activeRef.kind === 'local' && customRoot === activeRef.path
   const isPersonal = activeRef.kind === 'local' && activeRef.path === personalPath
   const personal = useDiaryNavigation((state) => state.personal)
   const layout =
@@ -446,7 +452,48 @@ export function ActivityBar(): React.ReactElement {
     <div className="activity-bar">
       <div className="activity-bar-main">
         <div className="activity-grid" role="group" aria-label="项目功能">
-          {workspaceType === 'diary' ? (
+          {custom ? (
+            <>
+              {(customNav?.root === customRoot && customNav?.state.mode === 'live'
+                ? customNav.state.layout?.pages
+                : undefined
+              )?.map((p) => (
+                <button
+                  type="button"
+                  className={
+                    'activity-bar-icon ' +
+                    (homeSelected && customNav?.state.page === p.id ? 'active' : '')
+                  }
+                  key={p.id}
+                  title={p.label}
+                  onClick={() => {
+                    showWorkspaceHome(activeRef)
+                    customNav?.go(p.id)
+                  }}
+                >
+                  <ActivityProjectsIcon size={18} />
+                  {p.short ?? p.label}
+                </button>
+              )) ?? (
+                <button
+                  type="button"
+                  className="activity-bar-icon"
+                  onClick={() => showWorkspaceHome(activeRef)}
+                >
+                  <ActivityProjectsIcon size={18} />
+                  首页
+                </button>
+              )}
+              <button
+                type="button"
+                className="activity-bar-icon"
+                onClick={() => showWorkspaceHome(activeRef, 'user', 'personalization')}
+              >
+                <ActivityProjectsIcon size={18} />
+                个性化
+              </button>
+            </>
+          ) : workspaceType === 'diary' ? (
             pages.map(renderDiaryPage)
           ) : (
             <>
@@ -479,7 +526,7 @@ export function ActivityBar(): React.ReactElement {
             </>
           )}
           {COMMON_ENTRIES.map(renderItem)}
-          {workspaceType !== 'diary' && renderItem(FILE_ENTRY)}
+          {(custom || workspaceType !== 'diary') && renderItem(FILE_ENTRY)}
           {renderItem({ id: 'browser', Icon: ActivityBrowserIcon, label: '浏览器' })}
           {workspaceType === 'diary' && isPersonal && renderDiaryPage({ id: '个性化' })}
         </div>

@@ -98,7 +98,9 @@ export function WorkspaceBriefHome({
   name,
   electronics,
   settingsError,
+  fileBanner,
 }: {
+  fileBanner?: React.ReactNode
   workspace: Ref
   name: string
   electronics: boolean
@@ -401,6 +403,7 @@ export function WorkspaceBriefHome({
           </button>
         </small>
       )}
+      {!draft && fileBanner}
       {draft ? (
         <fieldset
           data-workspace-brief-editor

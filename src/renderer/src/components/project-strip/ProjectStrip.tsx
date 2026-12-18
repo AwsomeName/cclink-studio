@@ -1,3 +1,4 @@
+import { CustomSpaceDialog } from '../../features/personal-app/CustomSpaceDialog'
 import { useOwners } from '../../features/owner/owner-store'
 import { useAffairPresentations } from '../../features/owner/use-affair-presentations'
 import { homeOf, homePath } from '../../features/owner/affair-home'
@@ -375,7 +376,7 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
                 }}
               >
                 <Icon size={14} />
-                <span className="sr-only">{label}</span>
+                <span className={active ? undefined : 'sr-only'}>{label}</span>
                 {pendingMark(path, active)}
                 <ProjectRunCount count={path ? runningProjectCounts.get(path) : undefined} />
               </button>
@@ -398,6 +399,7 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
             <IconProjects size={14} />
             {inHub && <span>项目管理</span>}
           </button>
+          <CustomSpaceDialog disabled={workspaceBusy} />
         </div>
         <span className="project-strip-sep" aria-hidden="true" />
         <div

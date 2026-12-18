@@ -1,7 +1,7 @@
 import type { SpaceLayout } from '../personal-space'
 import { defineIpcCall } from './contract'
 import type { z } from 'zod'
-import type { requestSchema } from './personal-app-contract'
+import type { requestSchema, customRequestSchema } from './personal-app-contract'
 
 export type PersonalAppRequest = z.infer<typeof requestSchema>
 export type SpaceIntent =
@@ -63,9 +63,30 @@ export interface PersonalAppStatus {
   dirty?: boolean
   error?: string
 }
+export type CustomRequest = z.infer<typeof customRequestSchema>
+export interface CustomStatus {
+  root?: string
+  origin?: string
+  branch?: string
+  head?: string
+  mode?: 'live' | 'preview' | 'default'
+  layout?: SpaceLayout
+  page?: string
+  digest?: string
+  requested?: { path: string; write: boolean }[]
+  changed?: boolean
+  exists?: boolean
+  enabled?: boolean
+  git?: boolean
+  dirty?: boolean
+  error?: string
+  edit?: { reply: string; paths: string[] }
+}
 export const personalAppIpc = {
+  workspace: defineIpcCall<[CustomRequest], CustomStatus>('personal-app:workspace'),
   control: defineIpcCall<[PersonalAppRequest], PersonalAppStatus>('personal-app:control'),
 } as const
 export interface PersonalAppApi {
+  workspace(input: CustomRequest): Promise<CustomStatus>
   control(input: PersonalAppRequest): Promise<PersonalAppStatus>
 }

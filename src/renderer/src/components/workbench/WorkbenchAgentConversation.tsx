@@ -1,3 +1,7 @@
+import { localMessageQueueModel } from '../../features/agent-conversations/local-message-queue-model'
+import { QueuedMessageList } from '../../features/agent-conversations/queued-message-list'
+import { AGENT_FOLLOW_UP } from '../../features/agent-conversations/follow-up-actions'
+import { useCommandShortcutLabel } from '../../features/shortcuts/use-command-shortcut-label'
 import { useMachineAccess } from '../../features/agent-composer/use-machine-access'
 import { canChangeConversationRuntime } from '../../features/agent-conversations/conversation-state'
 import {
@@ -91,6 +95,7 @@ export function WorkbenchAgentConversation({
   tabId: string
   conversationId: string
 }): React.ReactElement {
+  const steerKey = useCommandShortcutLabel(AGENT_FOLLOW_UP.supplement.id)
   const composerRef = useRef<HTMLDivElement>(null)
   const conversation = useAgentStore((state) => state.conversations[conversationId])
   const setInput = useAgentStore((state) => state.setInput)
@@ -518,7 +523,12 @@ export function WorkbenchAgentConversation({
   )
   const isArchived = Boolean(conversation.archivedAt)
   const handleComposerKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
-    if (event.nativeEvent.isComposing) return
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+    // While running, modified Enter belongs exclusively to the shared command router.
+    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && conversation.loading) {
+      event.preventDefault()
+      return
+    }
 
     if (activeMentionKind && activeMentionCount > 0) {
       if (event.key === 'ArrowDown') {
@@ -553,7 +563,13 @@ export function WorkbenchAgentConversation({
     }
 
     if (handleComposerHistoryKeyDown(event)) return
-    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !contextCompacting) {
+    if (
+      event.key === 'Enter' &&
+      !event.shiftKey &&
+      !event.altKey &&
+      (conversation.loading || event.metaKey || event.ctrlKey) &&
+      !contextCompacting
+    ) {
       event.preventDefault()
       handleSubmit()
     }
@@ -630,6 +646,7 @@ export function WorkbenchAgentConversation({
               availableSkills={availableSkills}
               onRemove={handleRemoveMountedSkill}
             />
+            <QueuedMessageList model={localMessageQueueModel(conversation, inputRef)} />
             <AiReviews conversationId={conversationId} />
             <div className="conversation-input-card">
               <ImageAttachmentStrip
@@ -638,7 +655,14 @@ export function WorkbenchAgentConversation({
                 onApprove={(image) => addPendingImages([image], conversationId)}
                 preparation={imageImport}
               />
+              {conversation.loading && conversation.supplementViaRestart && steerKey && (
+                <small>{steerKey} 停止本轮后继续，原队列暂停</small>
+              )}
               <textarea
+                data-agent-landmark={conversation.loading ? 'composer' : undefined}
+                data-agent-command-conversation={conversationId}
+                data-agent-command-run={conversation.activeRunId ?? undefined}
+                data-agent-command-workspace={workspaceRefKey(scrollWorkspaceRef) ?? undefined}
                 ref={inputRef}
                 value={conversation.input}
                 onChange={(event) => handleInputChange(event.target.value)}
@@ -664,7 +688,13 @@ export function WorkbenchAgentConversation({
                   event.preventDefault()
                   void handleAddImages(files)
                 }}
-                placeholder="发送到这个工作会话，@ 挂资源，/ 命令或技能。Cmd/Ctrl + Enter 发送。"
+                placeholder={
+                  conversation.loading
+                    ? ['Enter 加入队列', steerKey && steerKey + ' 改变方向', 'Shift+Enter 换行']
+                        .filter(Boolean)
+                        .join(' · ')
+                    : '发送到这个工作会话，@ 挂资源，/ 命令或技能。Cmd/Ctrl + Enter 发送。'
+                }
               />
               <AgentComposerToolbar
                 roleRef={conversation.configuration.roleRef}
@@ -674,6 +704,7 @@ export function WorkbenchAgentConversation({
                 machineAccess={machineAccess}
                 settings={settings}
                 runtimeBinding={runtimeBinding}
+                conversationId={conversationId}
                 canChangeRuntime={canChangeRuntime}
                 onRuntimeChange={(binding) => setRuntimeBinding(binding, conversationId)}
                 loading={conversation.loading || contextCompacting}

@@ -1,3 +1,4 @@
+import { onHandoffTerminal } from '../features/agent-conversations/handoff'
 import { isOwnerConversationId } from '@shared/owner/profile'
 import { compactOwnerDispatchText } from '@shared/owner/dispatch-record'
 import { useEffect } from 'react'
@@ -18,6 +19,7 @@ type AgentStoreSnapshot = ReturnType<typeof useAgentStore.getState>
 type AgentStreamEventPayload = {
   runtimeBinding?: import('@shared/agent-runtime').AgentRuntimeBinding
   supplementSupported?: boolean
+  supplementViaRestart?: boolean
   supplementMessageId?: string
   protocol?: 'studio-agent-event-v1'
   type?: string
@@ -153,8 +155,14 @@ export function applyAgentStreamEventToStore(
         if (message?.supplement?.runId === event.runId)
           store.finishSupplement(message.id, { status: 'received' }, conversationId)
       }
-      if (event.subtype === 'init' && event.session_id) {
+      if (event.subtype === 'supplement_ready' && conversationId && event.runId)
         store.setSupplementSupported(event.supplementSupported === true, conversationId)
+      if (event.subtype === 'init' && event.session_id) {
+        store.setSupplementSupported(
+          event.supplementSupported === true,
+          conversationId,
+          event.supplementViaRestart === true && Boolean(event.runId),
+        )
         store.setSessionId(event.session_id, conversationId, event.sessionCompatibilityFingerprint)
         store.setBackendState('connected', conversationId)
       }
@@ -289,17 +297,24 @@ function applyStudioAgentEvent(event: AgentStreamEventPayload, store: AgentStore
     store.setBackendState('connected', conversationId)
     return
   }
-  if (innerEvent.type === 'text-delta' || innerEvent.type === 'thought-delta') {
-    const id = conversationId ?? store.activeConversationId
-    const conversation = store.conversations[id]
-    if (!conversation?.streamingMessageId) {
+  const id = conversationId ?? store.activeConversationId
+  const conversation = store.conversations[id]
+  // The native turn stays open. Keep existing tool results with their call, and put new output below the correction.
+  const after = conversation?.messages.at(-1)
+  function ensureReply(messageId?: string | null) {
+    const correction =
+      after?.supplement && after.supplement.runId === event.runId ? after.id : undefined
+    if (!conversation?.streamingMessageId || correction)
       store.startStreamingMessage(
-        innerEvent.messageId || `acp-${event.runId ?? Date.now()}`,
+        correction ? 'reply-' + correction : messageId || 'acp-' + (event.runId ?? Date.now()),
         conversationId,
         event.runId,
       )
-    }
-    const latest = store.conversations[id]?.messages.at(-1)?.content.at(-1)
+  }
+  if (innerEvent.type === 'text-delta' || innerEvent.type === 'thought-delta') {
+    ensureReply(innerEvent.messageId)
+    const latest =
+      after?.id === conversation?.streamingMessageId ? after?.content.at(-1) : undefined
     const requiredType = innerEvent.type === 'text-delta' ? 'text' : 'thinking'
     if (latest?.type !== requiredType) {
       store.appendContentBlock(
@@ -313,17 +328,13 @@ function applyStudioAgentEvent(event: AgentStreamEventPayload, store: AgentStore
     return
   }
   if (innerEvent.type !== 'tool' || !innerEvent.toolCallId) return
-  const id = conversationId ?? store.activeConversationId
-  const conversation = store.conversations[id]
-  if (!conversation?.streamingMessageId) {
-    store.startStreamingMessage(`acp-${event.runId ?? Date.now()}`, conversationId, event.runId)
-  }
   const hasTool = store.conversations[id]?.messages.some((message) =>
     message.content.some(
       (block) => block.type === 'tool_use' && block.id === innerEvent.toolCallId,
     ),
   )
   if (!hasTool) {
+    ensureReply()
     store.appendContentBlock(
       {
         type: 'tool_use',
@@ -437,6 +448,13 @@ export function applyAgentErrorToStore(
   if (runtimeSessionInvalid) {
     store.setContextUsage(null, conversationId)
   }
+  const browserFailure =
+    failureCode === 'browser_task_not_successful' ||
+    failureCode === 'browser_task_waiting_human' ||
+    failureCode === 'browser_reobservation_required' ||
+    failureCode === 'visible_browser_action_not_verified'
+  const runId =
+    error.runId ?? store.conversations[conversationId ?? store.activeConversationId]?.activeRunId
   store.cancelStreaming(
     conversationId,
     error.code === 'stream_ended_without_result' ? 'stream-ended' : 'error',
@@ -447,6 +465,7 @@ export function applyAgentErrorToStore(
       runtimeSessionInvalid ? '；旧 Runtime Session 已保留，未自动创建新会话' : ''
     }`,
     conversationId,
+    browserFailure && runId ? { browserFailureRunId: runId } : undefined,
   )
 }
 
@@ -573,6 +592,7 @@ export function useAgentStreamEvents(): void {
     const offRunStatus = window.cclinkStudio.agent.onRunStatus((record) => {
       stream.flush()
       applyAgentRunStatusToStore(record)
+      void onHandoffTerminal(record)
     })
 
     const offExternalRun = window.cclinkStudio.agent.onExternalRun((event) => {

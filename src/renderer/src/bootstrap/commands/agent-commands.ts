@@ -1,3 +1,7 @@
+import {
+  codexHostSteerReason,
+  steerCodexHost,
+} from '../../features/codexhost-workspace/codexhost-steer'
 import type { Command } from '../../stores/command-store'
 import { useAgentStore } from '../../stores/agent-store'
 import { useCclinkStore } from '../../stores/cclink-store'
@@ -62,17 +66,28 @@ export function createAgentCommands(): Command[] {
             }
           : {}),
         enabled: (context) => {
+          if (action === 'supplement' && context.target?.kind === 'codexhost-thread') {
+            const reason = codexHostSteerReason(context.target)
+            return { enabled: !reason, reason: reason ?? undefined }
+          }
           const target = context.target?.kind === 'thread' ? context.target : null
           const conversation = target
             ? useAgentStore.getState().conversations[target.conversationId]
             : undefined
           const reason =
-            target?.activeRunId !== conversation?.activeRunId
+            !target ||
+            !conversation ||
+            target.activeRunId !== conversation.activeRunId ||
+            target.workspaceKey !== workspaceRefKey(captureActiveWorkspaceTarget().ref) ||
+            (conversation.runtime.workspaceRef &&
+              target.workspaceKey !== conversationWorkspaceKey(conversation))
               ? '原任务已结束或切换'
               : followUpUnavailableReason(conversation, action as keyof typeof AGENT_FOLLOW_UP)
-          return { enabled: !reason && Boolean(target), reason: reason ?? undefined }
+          return { enabled: !reason, reason: reason ?? undefined }
         },
         action: async (context) => {
+          if (action === 'supplement' && context?.target?.kind === 'codexhost-thread')
+            return steerCodexHost(context.target)
           const target = context?.target?.kind === 'thread' ? context.target : null
           const conversation = target
             ? useAgentStore.getState().conversations[target.conversationId]
@@ -86,7 +101,7 @@ export function createAgentCommands(): Command[] {
           if (reason) throw new Error(reason)
           const controller = createConversationRunController({ conversationId: conversation.id })
           const result =
-            action === 'supplement'
+            action === 'supplement' && !conversation.supplementViaRestart
               ? await controller.supplement(conversation.input)
               : await controller.stopAndSend(conversation.input)
           if (result.status === 'failed') throw new Error(result.error)

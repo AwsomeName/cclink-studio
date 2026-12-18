@@ -673,6 +673,11 @@ export class FileService {
     }
   }
 
+  async readBoundedUtf8(filePath: string, maxBytes: number): Promise<string> {
+    const { buffer } = await this.readAuthorizedFile(filePath, maxBytes)
+    return new TextDecoder('utf-8', { fatal: true }).decode(buffer)
+  }
+
   async assertReadableFile(filePath: string): Promise<string> {
     const safe = await this.validatePath(filePath, 'read')
     const before = await stat(safe)
@@ -1474,6 +1479,7 @@ export class FileService {
    * `expectedHash` is the version this save replaces: a hash, or `null` when the file must not
    * exist yet. Leaving it out skips the check, so never use `undefined` to mean "new file".
    */
+  onStudioSave?: (path: string, previous: string | null, hash: string) => void
   async saveTextDocument(input: {
     filePath: string
     content: string
@@ -1542,7 +1548,15 @@ export class FileService {
         throw error
       }
 
-      return { status: 'saved', snapshot: await this.readTextDocument(safe) }
+      const snapshot = await this.readTextDocument(safe)
+      if (
+        callerContext?.rendererId &&
+        !callerContext.trustedWorkspace &&
+        snapshot.content === input.content &&
+        input.expectedHash === (current?.hash ?? null)
+      )
+        this.onStudioSave?.(diskPath, current?.hash ?? null, snapshot.hash)
+      return { status: 'saved', snapshot }
     })
   }
 

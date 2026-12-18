@@ -2,7 +2,12 @@ import { mkdtemp, realpath, writeFile, readFile, rm, mkdir, symlink, link } from
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { bindSpaceSource, assertAgentTarget, spaceDenial } from '../tools/space-source-protection'
+import {
+  bindSpaceSource,
+  assertAgentTarget,
+  customReadRoots,
+  spaceDenial,
+} from '../tools/space-source-protection'
 import { AgentToolAuthorizationBroker } from '../tools/agent-tool-authorization-broker'
 import { FileService } from '../../fs/file-service'
 import { runOwnerArgv } from './owner-shell-command'
@@ -19,7 +24,10 @@ beforeEach(async () => {
   await mkdir(source, { recursive: true })
   await writeFile(file, 'original')
   await symlink(source, join(root, 'link'))
-  release = bindSpaceSource(() => space)
+  release = bindSpaceSource(() => space, {
+    parent: join(root, '自定义空间'),
+    metadata: join(root, 'choices'),
+  })
 })
 afterEach(async () => {
   release()
@@ -79,6 +87,34 @@ it('denies ordinary and full access writes, moves, patches and symlink aliases, 
 it.skipIf(process.platform !== 'darwin' || !process.env.STUDIO_SPACE_NATIVE)(
   'guards full access children with the real OS sandbox',
   async () => {
+    const other = join(root, '自定义空间', '研究组')
+    const alreadyRunning = runOwnerArgv(
+      [
+        '/bin/sh',
+        '-c',
+        'echo ready > ready; while [ ! -f go ]; do sleep 0.03; done; echo no > 自定义空间/研究组/应用/App.tsx',
+      ],
+      root,
+      4000,
+    )
+    await vi.waitFor(async () =>
+      expect(await readFile(join(root, 'ready'), 'utf8')).toContain('ready'),
+    )
+    await mkdir(join(other, '应用'), { recursive: true })
+    const otherFile = join(other, '应用', 'App.tsx')
+    await writeFile(otherFile, 'untouched')
+    await writeFile(join(root, 'go'), '1')
+    expect((await alreadyRunning).exitCode).not.toBe(0)
+    expect(await readFile(otherFile, 'utf8')).toBe('untouched')
+    await expect(assertAgentTarget(otherFile)).rejects.toThrow(spaceDenial)
+    await expect(assertAgentTarget(other, true)).rejects.toThrow(spaceDenial)
+    const now = await runOwnerArgv(
+      ['/bin/sh', '-c', 'echo ok > doc.md; echo no > 应用/App.tsx; mv 应用 old'],
+      other,
+    )
+    expect(now.exitCode).not.toBe(0)
+    expect(await readFile(otherFile, 'utf8')).toBe('untouched')
+    expect(await readFile(join(other, 'doc.md'), 'utf8')).toContain('ok')
     const result = await runOwnerArgv(
       [
         '/bin/sh',
@@ -92,9 +128,20 @@ it.skipIf(process.platform !== 'darwin' || !process.env.STUDIO_SPACE_NATIVE)(
     expect(await readFile(join(space, 'other.ts'), 'utf8')).toContain('ok')
   },
 )
-it.skipIf(!process.env.STUDIO_SPACE_NATIVE)(
-  'checks the real Codex named profile without a model request',
-  async () => {
+it.skipIf(!process.env.STUDIO_SPACE_NATIVE).each(['personal', 'custom'])(
+  'checks the real Codex named profile without a model request in %s space',
+  async (kind) => {
+    const personalSource = source
+    if (kind === 'custom') {
+      space = join(root, '自定义空间', '研究组')
+      source = join(space, '应用')
+      file = join(source, 'App.tsx')
+      await mkdir(source, { recursive: true })
+      await writeFile(file, 'original')
+    }
+    const limits = Object.fromEntries(
+      [personalSource, ...customReadRoots(space)].map((p) => [p, 'read' as const]),
+    )
     const home = join(root, 'home')
     await mkdir(home)
     vi.stubEnv('CODEX_HOME', home)
@@ -106,7 +153,7 @@ it.skipIf(!process.env.STUDIO_SPACE_NATIVE)(
     try {
       await server.start(space, {
         id: 'command-test',
-        filesystem: { ':root': 'read', [space]: 'write', [source]: 'read' },
+        filesystem: { ':root': 'read', [space]: 'write', ...limits },
       })
       const result = await server.request('thread/start', {
         cwd: space,
@@ -126,7 +173,7 @@ it.skipIf(!process.env.STUDIO_SPACE_NATIVE)(
                 '.aws': 'read',
                 '.codex': 'read',
               },
-              [source]: 'read',
+              ...limits,
             },
             network: { enabled: false },
           },

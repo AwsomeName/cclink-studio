@@ -516,6 +516,33 @@ export class GitWorkspaceService {
     }
   }
 
+  async cloneCustomSpace(
+    destination: string,
+    input: { url: string; username?: string; token?: string; sshKeyPath?: string },
+  ) {
+    const key = 'custom:' + destination
+    if (this.activeOperations.has(key)) throw Error('仓库下载中')
+    this.activeOperations.add(key)
+    try {
+      const { url, sshKeyPath, username, token } = input
+      const https = url.startsWith('https://')
+      if ((https && sshKeyPath) || (!https && (username || token))) throw Error('请核对认证方式')
+      const authentication = https
+        ? token
+          ? { username: username || 'git', token }
+          : ((new URL(url).origin === 'https://github.com'
+              ? await this.resolveAuthentication(url)
+              : null) ?? undefined)
+        : undefined
+      return await transferRepository(
+        { action: 'clone', destination, url, sshKeyPath },
+        { runner: this.transferRunner, authentication, allowEmpty: true },
+      )
+    } finally {
+      this.activeOperations.delete(key)
+    }
+  }
+
   private async transferUnlogged(raw: GitTransferInput): Promise<GitTransferSnapshot> {
     const input = gitTransferInputSchema.parse(raw)
     let key = 'clone'

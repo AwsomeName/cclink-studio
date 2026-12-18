@@ -1,3 +1,4 @@
+import { sendRemote } from './remote-review'
 import { claudeRuntimeFailureOffersManaged } from '@shared/claude-runtime'
 import { RETIRED_ACP_MESSAGE, isRetiredRuntimeBinding } from '@shared/agent-runtime'
 import { imageImportBlockReason } from './image-import-jobs'
@@ -6,7 +7,11 @@ import type {
   AgentCommandResult,
   AgentCompactConversationPayload,
 } from '@shared/agent-protocol'
-import type { AgentSendMessageInput, AgentApiContract } from '@shared/ipc/agent'
+import type {
+  AgentImageAttachment,
+  AgentSendMessageInput,
+  AgentApiContract,
+} from '@shared/ipc/agent'
 import type { AgentMessageImageAsset } from '@shared/image-attachment'
 import type { AgentBackendState, AgentMessageRemedy, AgentMountedResource } from '../../types'
 import type { AgentRunConfigurationReceipt } from '@shared/agent-role'
@@ -124,6 +129,10 @@ export interface ConversationRunController {
     content: string,
     mode?: 'text-only-now' | { materials: string; label: string },
   ) => Promise<ConversationCommandResult>
+  resumeHandoff: (
+    text: string,
+    images?: AgentImageAttachment[],
+  ) => Promise<ConversationCommandResult>
   sendQueued: (item: QueuedAgentMessage) => Promise<ConversationCommandResult>
   abort: () => Promise<ConversationCommandResult>
   stopAndSend: (content: string) => Promise<ConversationCommandResult>
@@ -132,6 +141,10 @@ export interface ConversationRunController {
 }
 
 const pendingSends = new Set<string>()
+const pendingAcceptance = new Map<string, Promise<void>>()
+export function waitForSendAcceptance(id: string) {
+  return pendingAcceptance.get(id)
+}
 
 export function isConversationSendPending(conversationId: string): boolean {
   return pendingSends.has(conversationId)
@@ -148,6 +161,7 @@ export function createConversationRunController({
     forceQueue = false,
     textOnly = false,
     reading?: { materials: string; label: string },
+    resume?: AgentImageAttachment[],
   ): Promise<ConversationCommandResult> => {
     const store = getStore()
     const current = store.conversations[conversationId]
@@ -160,7 +174,10 @@ export function createConversationRunController({
           }
         : current
     if (!conversation) return { status: 'ignored', reason: 'missing' }
-    const images = conversation.pendingImages ?? []
+    if (conversation.remoteReview)
+      return { status: 'failed', error: '正在等待远端回复。可在算力位菜单查询或停止取回。' }
+    if (conversation.handoff?.switching) return { status: 'ignored', reason: 'busy' }
+    const images = resume ?? conversation.pendingImages ?? []
     if (
       textOnly &&
       (images.length || conversation.mountedResources.length || conversation.mountedSkills.length)
@@ -178,9 +195,15 @@ export function createConversationRunController({
     const text = content.trim() || (images.length > 0 ? '请查看我发送的图片。' : '')
     if (!text) return { status: 'ignored', reason: 'empty' }
     if (conversation.archivedAt) return { status: 'ignored', reason: 'archived' }
+    if (conversation.handoff?.remote?.active) {
+      if (queued || textOnly || resume || forceQueue)
+        return { status: 'failed', error: '远端接力只接受普通图文，请手动核对。' }
+      return sendRemote(conversation, text)
+    }
     if (queued && conversation.queuedMessages?.[0]?.id !== queued.id)
       return { status: 'ignored', reason: 'missing' }
     if (
+      !resume &&
       !queued &&
       (forceQueue ||
         conversation.loading ||
@@ -213,13 +236,25 @@ export function createConversationRunController({
       }
     }
 
-    if (!queued && (!textOnly || reading)) store.setInput('', conversationId)
-    const displayText = reading ? text + '\n\n〔资料 · ' + reading.label + '〕' : text
-    store.addUserMessage(
-      displayText,
-      conversationId,
-      transientMessageResources(conversation.mountedResources, images),
+    if (
+      resume &&
+      (conversation.input ||
+        conversation.loading ||
+        conversation.queuedMessages?.length ||
+        conversation.pendingImages?.length ||
+        conversation.mountedResources.length ||
+        conversation.messageQueuePauseReason ||
+        forceQueue)
     )
+      return { status: 'ignored', reason: 'busy' }
+    if (!resume && !queued && (!textOnly || reading)) store.setInput('', conversationId)
+    const displayText = reading ? text + '\n\n〔资料 · ' + reading.label + '〕' : text
+    if (!resume)
+      store.addUserMessage(
+        displayText,
+        conversationId,
+        transientMessageResources(conversation.mountedResources, images),
+      )
     // A queued item owns its resource snapshot; a later draft must not become this Run's context.
     const runId = queued
       ? store.beginRun(
@@ -247,7 +282,7 @@ export function createConversationRunController({
       if (queued) store.restoreQueuedMessage(queued, conversationId)
     }
     const restoreFailed = (invalidAffairIds?: string[]): void => {
-      if (textOnly && !reading) return
+      if (resume || (textOnly && !reading)) return
       const resources = invalidAffairIds?.length
         ? conversation.mountedResources.filter(
             (r) => r.kind !== 'owner-affair' || !invalidAffairIds.includes(r.ref.affairId!),
@@ -292,7 +327,7 @@ export function createConversationRunController({
           '用户问题',
           text,
         ].join('\n')
-      if (images.length > 0) {
+      if (!resume && images.length > 0) {
         const saved = await agentApi.saveMessageImages(conversationId, images).catch(() => ({
           success: false as const,
           error: '图片附件保存失败，当前会话仍可预览，重启后可能无法恢复',
@@ -350,22 +385,37 @@ export function createConversationRunController({
     item?: QueuedAgentMessage,
     textOnly = false,
     reading?: { materials: string; label: string },
+    resume?: AgentImageAttachment[],
   ): Promise<ConversationCommandResult> => {
     // Enqueue remains available while an IPC acceptance is pending.
     if (item && pendingSends.has(conversationId)) return { status: 'ignored', reason: 'busy' }
     const ownsGuard = !pendingSends.has(conversationId)
-    if (ownsGuard) pendingSends.add(conversationId)
+    let settle: (() => void) | undefined
+    if (ownsGuard) {
+      pendingSends.add(conversationId)
+      pendingAcceptance.set(
+        conversationId,
+        new Promise<void>((done) => {
+          settle = done
+        }),
+      )
+    }
     if (item) getStore().setQueuedMessageDispatchId(item.id, conversationId)
     try {
-      return await send(content, item, !ownsGuard, textOnly, reading)
+      return await send(content, item, !ownsGuard, textOnly, reading, resume)
     } finally {
-      if (ownsGuard) pendingSends.delete(conversationId)
+      if (ownsGuard) {
+        pendingSends.delete(conversationId)
+        pendingAcceptance.delete(conversationId)
+        settle?.()
+      }
       if (ownsGuard) getStore().setQueuedMessageDispatchId(null, conversationId)
     }
   }
   return {
     send: (content, mode) =>
       guardedSend(content, undefined, !!mode, typeof mode === 'object' ? mode : undefined),
+    resumeHandoff: (text, images = []) => guardedSend(text, undefined, false, undefined, images),
     sendQueued: (item) => guardedSend(item.content, item),
     supplement: async (content) => {
       const current = getStore().conversations[conversationId]
@@ -376,7 +426,7 @@ export function createConversationRunController({
       if (reason || latest.activeRunId !== current.activeRunId)
         return { status: 'failed', error: reason ?? '原任务已结束或切换' }
       const text = content.trim()
-      if (!text || !agentApi.supplement)
+      if (!latest.supplementSupported || !text || !agentApi.supplement)
         return { status: 'failed', error: '补充消息为空或当前 Runtime 不支持' }
       const runId = current.activeRunId
       const messageId = getStore().beginSupplement(text, conversationId, runId)
@@ -466,7 +516,13 @@ export function createConversationRunController({
       const conversation = store.conversations[conversationId]
       if (!conversation) return { status: 'ignored', reason: 'missing' }
       if (conversation.archivedAt) return { status: 'ignored', reason: 'archived' }
-      if (conversation.loading || conversation.contextCompaction.status === 'compacting') {
+      if (
+        conversation.handoff?.switching ||
+        conversation.remoteReview ||
+        conversation.handoff?.remote?.active ||
+        conversation.loading ||
+        conversation.contextCompaction.status === 'compacting'
+      ) {
         return { status: 'ignored', reason: 'busy' }
       }
       if (!conversation.sessionId) return { status: 'ignored', reason: 'missing-session' }

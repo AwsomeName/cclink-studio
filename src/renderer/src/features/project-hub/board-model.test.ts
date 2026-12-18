@@ -31,18 +31,9 @@ it('keeps journal references distinct from registry, scopes source paths, and ne
       time: '',
       result: '',
     })),
-    histories: {
-      'demo/app': {
-        repo: 'demo/app',
-        branch: 'main',
-        checkedAt: 1,
-        commits: [{ sha: 'a'.repeat(40), date: '2026-12-16T23:23:00Z', title: '完成发布' }],
-      },
-    },
-    catalog: { repository: 'demo/hub', cards: [{ id: 'app', reference: 'demo/app' }] },
   }
   const p = projectCards(data)[0]
-  expect(p.unconfirmed).toBe(true)
+  expect(p.repo).toBeNull()
   const content = projectContent(p, data)
   expect(content.done).toEqual([])
   expect(content.posts.length).toBe(2)

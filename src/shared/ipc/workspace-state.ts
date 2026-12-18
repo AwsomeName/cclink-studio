@@ -1,3 +1,4 @@
+import type { HomeFileRequest, HomeFileResult } from '../studio-home'
 import type { MemoryRequest, MemoryView } from '../workspace-memory'
 import type { WorkspaceBriefSnapshot, WorkspaceBrief, SaveBrief } from '../workspace-brief'
 import type {
@@ -271,6 +272,7 @@ export interface ConnectCompanySpaceInput {
 }
 
 export interface WorkspaceStateApiContract {
+  homeFile: (path: string, request: HomeFileRequest) => Promise<HomeFileResult>
   memory: (path: string, request: MemoryRequest) => Promise<MemoryView>
   generateBrief: (path: string, requestId: string) => Promise<WorkspaceBrief>
   cancelBrief: (requestId: string) => Promise<void>
@@ -329,6 +331,7 @@ export interface WorkspaceStateApiContract {
 }
 
 export const workspaceStateIpc = {
+  homeFile: defineIpcCall<[string, HomeFileRequest], HomeFileResult>('workspaceState:homeFile'),
   memory: defineIpcCall<[string, MemoryRequest], MemoryView>('workspaceState:memory'),
   generateBrief: defineIpcCall<[string, string], WorkspaceBrief>('workspaceState:generateBrief'),
   cancelBrief: defineIpcCall<[string], void>('workspaceState:cancelBrief'),

@@ -1,0 +1,268 @@
+// Isolated real Electron. No GitHub writes. --codex sends test source to the installed CLI.
+import { cp, symlink, mkdtemp, mkdir, realpath, rm, readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir, homedir } from 'node:os'
+import { execFileSync } from 'node:child_process'
+import { makeHome } from './diary-acceptance-lib.mjs'
+import assert from 'node:assert/strict'
+process.env.DIARY_BUILD ??= 'out'
+const root = await realpath(await mkdtemp(join(tmpdir(), 'custom-space-')))
+console.log('isolated', root)
+const real = process.argv.includes('--codex')
+let s, page
+const click = async (name) => page.getByRole('button', { name, exact: true }).first().click()
+const guest = (code) =>
+  s.app.evaluate(async ({ BrowserWindow }, code) => {
+    const v = BrowserWindow.getAllWindows()
+      .flatMap((w) => w.contentView.children)
+      .find((c) => c.webContents?.getURL().startsWith('studio-personal://'))
+    return v ? v.webContents.executeJavaScript(code) : null
+  }, code)
+async function until(code, expected) {
+  for (let i = 0; i < 65; i++) {
+    const value = await guest(code).catch(() => null)
+    if (value?.includes(expected)) return
+    await page.waitForTimeout(150)
+  }
+  throw Error('未显示 ' + expected)
+}
+const body = 'document.body.innerText'
+async function create(name) {
+  await click('新建自定义空间')
+  await page.locator('.custom-new input').last().fill(name)
+  await click('创建并打开')
+  await until(body, name)
+  await page.locator('.space-agent').waitFor()
+  const slot = await page.locator('.custom-home .personal-guest-slot').boundingBox()
+  assert(slot && slot.height > 300, 'custom view must fill workbench')
+}
+// Electron's workbench and the isolated page have independent native surfaces.
+async function capture(path) {
+  await page.waitForTimeout(500)
+  const png = await s.app.evaluate(async ({ BrowserWindow, nativeImage }) => {
+    const w = BrowserWindow.getAllWindows().find((w) =>
+      w.contentView.children.some((v) => v.webContents?.getURL().startsWith('studio-personal://')),
+    )
+    const view = w.contentView.children.find((v) =>
+      v.webContents?.getURL().startsWith('studio-personal://'),
+    )
+    const [host, guest] = await Promise.all([
+      w.webContents.capturePage(),
+      view.webContents.capturePage(),
+    ])
+    const { width, height } = w.getContentBounds(),
+      box = view.getBounds()
+    const pixels = (image, width, height) =>
+      nativeImage.createFromBuffer(image.toPNG()).resize({ width, height }).toBitmap()
+    const frame = pixels(host, width, height),
+      slot = pixels(guest, box.width, box.height)
+    if (frame.length !== 4 * width * height || slot.length !== 4 * box.width * box.height)
+      throw Error('unexpected capture scale')
+    for (let y = 0; y < box.height; y++)
+      slot.copy(
+        frame,
+        4 * ((box.y + y) * width + box.x),
+        4 * y * box.width,
+        4 * (y + 1) * box.width,
+      )
+    return nativeImage.createFromBitmap(frame, { width, height }).toPNG().toString('base64')
+  })
+  await writeFile(path, Buffer.from(png, 'base64'))
+}
+const git = (cwd, ...args) =>
+  execFileSync(
+    'git',
+    [
+      '-c',
+      'core.hooksPath=/dev/null',
+      '-c',
+      'user.name=Test',
+      '-c',
+      'user.email=test@example.invalid',
+      ...args,
+    ],
+    { cwd, encoding: 'utf8' },
+  ).trim()
+async function launch() {
+  // Route only the fixture host to real, temporary repositories. No external Git operations.
+  const bin = join(root, 'bin')
+  await mkdir(bin, { recursive: true })
+  await writeFile(
+    join(bin, 'git'),
+    '#!/bin/sh\nexec /usr/bin/git -c "url.' +
+      root +
+      '/fixtures/.insteadOf=https://fixture.invalid/" "$@"\n',
+    { mode: 0o755 },
+  )
+  page = await s.launch({
+    PATH: bin + ':' + process.env.PATH,
+    HOME: s.home,
+    CFFIXED_USER_HOME: s.home,
+    CODEX_HOME: real ? process.env.CODEX_HOME || join(homedir(), '.codex') : join(root, 'codex'),
+    CCLINK_STUDIO_PACKAGED_SMOKE: '1',
+  })
+  page.setDefaultTimeout(7500)
+  page.on('pageerror', (e) => console.log('renderer', e.message.slice(0, 160)))
+  await page.waitForSelector('.project-strip')
+  await page.locator('.fixed-space-overlay button').first().click()
+}
+try {
+  const build = join(root, 'out')
+  await cp(process.env.DIARY_BUILD, build, { recursive: true })
+  await symlink(join(process.cwd(), 'node_modules'), join(root, 'node_modules'), 'dir')
+  process.env.DIARY_BUILD = build
+  s = await makeHome(root, 'test')
+  await launch()
+  await create('研究组')
+  const space = join(s.home, 'CCLink Studio', '自定义空间', '研究组')
+  const file = join(space, '应用/App.tsx')
+  const code = await readFile(file, 'utf8')
+  assert.equal(execFileSync('git', ['-C', space, 'remote'], { encoding: 'utf8' }), '')
+  console.log('PASS local Git, workspace, right-side agent, sandbox')
+  if (real) {
+    const input = page.getByLabel('空间定制需求')
+    await input.fill(
+      '请新增学生页，左侧导航显示“学生”，学生页标题为“学生”，列出三名学生；首页标题保留“研究组”，下方显示“学生总数 3”和“课题总数 2”两个并排的统计卡片，深色背景搭配蓝色和绿色数字，用示例数据。只修改 App.tsx，不申请资料。',
+    )
+    await page.locator('.space-agent button[type=submit]').click()
+    await page.locator('.space-agent code').first().waitFor({ timeout: 245000 })
+    await until(body, '学生总数')
+    await click('学生')
+    await until(body, '学生')
+    await page.locator('.activity-grid .active').filter({ hasText: '学生' }).first().waitFor()
+    await until("document.querySelector('h1')?.innerText==='研究组'?'首页':'学生页'", '学生页')
+    if (process.env.CUSTOM_SHOT)
+      await capture(join(process.env.CUSTOM_SHOT, '..', 'custom-students.png'))
+    await page
+      .locator('.activity-grid')
+      .getByRole('button', { name: '首页', exact: true })
+      .first()
+      .click()
+    await until(body, '学生总数')
+    console.log('PASS real dedicated Codex, navigation and live page')
+  }
+  if (process.env.CUSTOM_SHOT) await capture(process.env.CUSTOM_SHOT)
+  const align = join(space, '应用/展示.ts')
+  await page.evaluate(async (path) => {
+    const api = window.cclinkStudio.fs
+    const file = await api.readTextDocument(path)
+    const saved = await api.saveTextDocument({
+      filePath: path,
+      content: 'export default {"align":"center"}',
+      expectedHash: file.hash,
+    })
+    if (saved.status !== 'saved') throw Error('save failed')
+  }, align)
+  await until("getComputedStyle(document.querySelector('h1')).textAlign", 'center')
+  console.log('PASS Studio save applied')
+  await writeFile(file, code.replace('研究组', '外部修改'))
+  await page.getByText('源码有变化', { exact: false }).first().waitFor()
+  await until(body, '研究组')
+  await click('预览修改')
+  await until(body, '外部修改')
+  await click('暂不启用')
+  await until(body, '研究组')
+  console.log('PASS external changes require approval, cancel preserves live view')
+  await writeFile(join(space, '资料/组会记录.md'), '私有正文')
+  await writeFile(
+    join(space, '应用/资料.ts'),
+    'export default [{"path":"资料/组会记录.md","write":false}]',
+  )
+  await writeFile(
+    file,
+    code
+      .replace('研究组', '组会')
+      .replace('<main>', "<main><b>{studio.files['资料/组会记录.md']?.content}</b>"),
+  )
+  await click('预览修改')
+  await until(body, '示例资料')
+  assert(!(await guest(body)).includes('私有正文'))
+  await click('授权并启用')
+  await until(body, '私有正文')
+  assert.equal(
+    await guest(
+      "fetch('/files',{method:'POST',body:JSON.stringify({op:'write',path:'资料/组会记录.md',content:'bad',hash:null})}).then(r=>r.status)",
+    ),
+    400,
+  )
+  await writeFile(join(space, '资料/组会记录.md'), '资料更新')
+  await until(body, '资料更新')
+  console.log('PASS scoped document reads, read-only grant and refresh')
+  await create('实验室')
+  assert(!(await guest(body)).includes('资料更新'))
+  await page.locator('.project-strip-list button').filter({ hasText: '研究组' }).first().click()
+  await until(body, '资料更新')
+  await click('个性化')
+  await click('切回基础首页')
+  await click('返回空间首页')
+  await page.getByText('当前使用基础首页', { exact: false }).waitFor()
+  assert((await readFile(file, 'utf8')).includes('组会'))
+  await click('预览修改')
+  await until(body, '示例资料')
+  await click('授权并启用')
+  await until(body, '资料更新')
+  console.log('PASS two workspaces, restore, default and re-enable')
+  const fixture = join(root, 'fixtures', 'team.git')
+  await mkdir(join(fixture, '应用'), { recursive: true })
+  git(fixture, 'init', '--initial-branch=main')
+  await writeFile(join(fixture, '应用/App.tsx'), code.replace('研究组', '来自仓库'))
+  git(fixture, 'add', '应用')
+  git(fixture, 'commit', '-m', 'fixture')
+  const download = async (name) => {
+    await click('新建自定义空间')
+    await click('导入 Git 地址')
+    await page
+      .locator('.custom-new input')
+      .first()
+      .fill('https://fixture.invalid/' + name + '.git')
+    await click('下载并检查')
+    await page.locator('.custom-new').waitFor({ state: 'hidden', timeout: 18000 })
+  }
+  await download('team')
+  await until(body, '来自仓库')
+  const imported = join(space, '..', 'team')
+  assert.equal(git(imported, 'rev-parse', 'HEAD'), git(fixture, 'rev-parse', 'HEAD'))
+  assert.equal(git(imported, 'config', 'remote.origin.url'), 'https://fixture.invalid/team.git')
+  await click('暂不启用')
+  await page.getByText('当前使用基础首页', { exact: false }).waitFor()
+  await click('预览修改')
+  await until(body, '来自仓库')
+  git(imported, 'switch', '-c', 'second')
+  await click('确认启用此版本')
+  await page.getByText('分支或提交已变化', { exact: false }).waitFor()
+  await click('重新预览')
+  await click('确认启用此版本')
+  await page.locator('.space-agent').waitFor()
+  await until(body, '来自仓库')
+  console.log('PASS real Git clone, history, import approval, branch change invalidates preview')
+  git(join(root, 'fixtures'), 'init', '--bare', '--initial-branch=main', 'blank.git')
+  await download('blank')
+  await page.getByText('空仓库', { exact: false }).first().waitFor()
+  await click('添加空白页面模板')
+  await until(body, 'blank')
+  console.log('PASS empty Git import, explicit template')
+  await writeFile(join(space, '..', 'blank', '应用/App.tsx'), 'export default function App( {')
+  await page.getByText('源码有变化', { exact: false }).first().waitFor()
+  await click('预览修改')
+  await page.locator('.custom-home [role=alert]').waitFor()
+  await until(body, 'blank')
+  console.log('PASS bad source preserves live version')
+} catch (e) {
+  console.log(
+    (
+      await page
+        ?.locator('body')
+        .innerText()
+        .catch(() => '')
+    )?.slice(-1450),
+  )
+  console.log('guest', await guest(body).catch(() => null))
+  throw e
+} finally {
+  try {
+    await s?.close()
+  } finally {
+    await rm(root, { recursive: true, force: true })
+    console.log('cleaned', root)
+  }
+}

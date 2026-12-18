@@ -62,6 +62,57 @@ describe('applyAgentStreamEventToStore', () => {
       kind: 'claude-code',
     })
   })
+  it('shows Codex output below the correction in the same turn, even when the item id repeats', () => {
+    const store = useAgentStore.getState()
+    const conversationId = store.activeConversationId
+    const runId = store.beginRun(conversationId)
+    const ready = {
+      type: 'system',
+      subtype: 'supplement_ready',
+      supplementSupported: true,
+      conversationId,
+      runId,
+    }
+    applyAgentStreamEventToStore({ ...ready, runId: 'other' })
+    const current = () => useAgentStore.getState().conversations[conversationId]
+    expect(current().supplementSupported).toBe(false)
+    applyAgentStreamEventToStore(ready)
+    expect(current().supplementSupported).toBe(true)
+    const delta = (text: string) =>
+      applyAgentStreamEventToStore({
+        protocol: 'studio-agent-event-v1',
+        type: 'stream',
+        runId,
+        conversationId,
+        event: { type: 'text-delta', messageId: 'm1', text },
+      })
+    delta('before')
+    const id = store.beginSupplement('change', conversationId, runId)!
+    store.finishSupplement(id, { status: 'received' }, conversationId)
+    delta('af')
+    delta('ter')
+    expect(
+      current()
+        .messages.slice(-3)
+        .map((m) => m.rawText),
+    ).toEqual(['before', 'change', 'after'])
+    const second = store.beginSupplement('check', conversationId, runId)!
+    store.finishSupplement(second, { status: 'received' }, conversationId)
+    applyAgentStreamEventToStore({
+      protocol: 'studio-agent-event-v1',
+      type: 'stream',
+      runId,
+      conversationId,
+      event: { type: 'tool', toolCallId: 'tool-after', name: 'check', status: 'completed' },
+    })
+    expect(current().messages.at(-2)?.id).toBe(second)
+    expect(
+      current()
+        .messages.at(-1)
+        ?.content.map((block) => block.type),
+    ).toEqual(['tool_use', 'tool_result'])
+    expect(current().activeRunId).toBe(runId)
+  })
   it('reconciles a late supplement receipt only for its original Run and never downgrades it', () => {
     const id = useAgentStore.getState().activeConversationId
     const runId = useAgentStore.getState().beginRun(id)
@@ -385,6 +436,22 @@ describe('applyAgentStreamEventToStore', () => {
     expect(useAgentStore.getState().conversations[backgroundId].contextCompaction.errorCode).toBe(
       'context_compaction_network_unavailable',
     )
+  })
+
+  it('标记中途关页的实际轮次，供会话合并重复提示', () => {
+    const store = useAgentStore.getState()
+    const conversationId = store.activeConversationId
+    const runId = store.beginRun(conversationId)
+    applyAgentErrorToStore({
+      conversationId,
+      runId,
+      code: 'browser_task_not_successful',
+      message: '任务完成前网页已关闭，本轮操作中断。',
+    })
+    expect(useAgentStore.getState().conversations[conversationId].messages.at(-1)).toMatchObject({
+      browserFailureRunId: runId,
+      rawText: '浏览器任务未完成: 任务完成前网页已关闭，本轮操作中断。',
+    })
   })
 
   it('把浏览器人工接管显示为任务暂停，而不是连接错误', () => {

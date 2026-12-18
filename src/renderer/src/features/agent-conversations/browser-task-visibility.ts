@@ -232,6 +232,10 @@ export function shouldShowBrowserTask(input: {
   }
   if (hasInFlightDownload(task, downloadsById)) return true
   if (isBrowserTaskSuperseded(task, conversation)) return false
+  const stoppedByUser = task.status === 'cancelled' && task.failureReason === 'user_interrupted'
+  if ((task.status === 'completed' || stoppedByUser) && task.correlation?.conversationId) {
+    return task.downloadIds.some((id) => downloadsById[id]?.status === 'failed')
+  }
   return true
 }
 

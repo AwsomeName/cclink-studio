@@ -2,6 +2,7 @@ import { lstat, open, opendir, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { constants } from 'node:fs'
 import {
+  hubRepo,
   hubChange,
   hubRegistry,
   hubCatalog,
@@ -125,7 +126,6 @@ export function parseHub(
   files: HubFile[],
   texts: Map<string, string>,
   issues: string[],
-  preset?: HubCatalog,
   repository?: string,
   revision?: string,
 ): HubOverview {
@@ -136,7 +136,7 @@ export function parseHub(
     repository
       ? profile.repository.toLowerCase() === repository.toLowerCase()
       : projects.some((p) => p.repo === profile.repository)
-  let catalog = preset && applies(preset) ? preset : undefined
+  let catalog: HubCatalog | undefined
   const changes: HubOverview['changes'] = []
   let posts: HubPost[] = []
   const documents: Record<string, string> = {}
@@ -145,13 +145,7 @@ export function parseHub(
       if (path === BOARD) {
         const profile = hubCatalog.parse(JSON.parse(text))
         if (!applies(profile)) throw Error()
-        catalog = {
-          ...profile,
-          cards: profile.cards.map(({ reference: _ignored, ...card }) => {
-            const reference = catalog?.cards.find((c) => c.id === card.id)?.reference
-            return { ...card, reference }
-          }),
-        }
+        catalog = profile
       } else if (path === POST_FILE) posts = readPosts(text)
       else if (validChange.test(path)) {
         const c = hubChange.parse(JSON.parse(text))
@@ -171,7 +165,7 @@ export function parseHub(
   }
   changes.sort((a, b) => b.id.localeCompare(a.id))
   return {
-    readerVersion: 2,
+    readerVersion: 3,
     directory,
     repository,
     revision,
@@ -183,7 +177,6 @@ export function parseHub(
     files: files.map((f) => f.path).filter(knownFile),
     documents,
     posts,
-    histories: {},
   }
 }
 
@@ -207,17 +200,17 @@ async function safeRead(path: string): Promise<string> {
     await handle.close()
   }
 }
-export async function readHubPreset(userData: string): Promise<HubCatalog | undefined> {
+export async function readHubBinding(userData: string): Promise<string | undefined> {
   try {
-    return hubCatalog.parse(JSON.parse(await safeRead(join(userData, 'project-board.json'))))
+    // Legacy local preferences can identify the Hub, never populate its data.
+    return hubRepo.parse(
+      JSON.parse(await safeRead(join(userData, 'project-board.json'))).repository,
+    )
   } catch {
     return undefined
   }
 }
-export async function readHubOverview(
-  directory: string,
-  preset?: HubCatalog,
-): Promise<HubOverview> {
+export async function readHubOverview(directory: string): Promise<HubOverview> {
   const root = await realpath(directory)
   const projectsDir = join(root, 'projects')
   if (
@@ -263,5 +256,5 @@ export async function readHubOverview(
       issues.push(path + ' 读取失败')
     }
   }
-  return parseHub(root, files, texts, issues, preset)
+  return parseHub(root, files, texts, issues)
 }

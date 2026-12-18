@@ -13,6 +13,8 @@ const fake = vi.hoisted(() => ({
   replies: [] as unknown[],
   servers: [] as unknown[],
   toolListFailures: [] as Error[],
+  startupServers: [] as string[],
+  namedStatus: vi.fn<(name: string) => Record<string, unknown>>(),
   incoming: null as null | ((message: CodexMessage) => void),
   fail: '',
   authenticated: true,
@@ -22,6 +24,7 @@ const fake = vi.hoisted(() => ({
   policyExtras: {} as Record<string, unknown>,
   stop: vi.fn(async () => {}),
   markRunSucceeded: vi.fn(),
+  steer: vi.fn(),
 }))
 vi.mock('./codex-app-server', () => ({
   CodexAppServer: class {
@@ -43,9 +46,13 @@ vi.mock('./codex-app-server', () => ({
     stop() {
       return fake.stop()
     }
+    close() {
+      void fake.stop()
+    }
     async request(method: string, params: Record<string, unknown>) {
       fake.messages.push({ method, params })
       if (fake.fail === method) throw new Error('fixture failure')
+      if (method === 'turn/steer') return fake.steer()
       if (method === 'account/read')
         return {
           account: fake.authenticated ? { type: fake.accountType } : null,
@@ -76,6 +83,13 @@ vi.mock('./codex-app-server', () => ({
           ...fake.policyExtras,
         }
       if (method === 'mcpServerStatus/list') {
+        if (typeof params.serverName === 'string') return fake.namedStatus(params.serverName)
+        for (const name of fake.startupServers.splice(0))
+          for (const status of ['starting', 'ready'])
+            fake.incoming?.({
+              method: 'mcpServer/startupStatus/updated',
+              params: { threadId: 'native-thread', name, status, environmentId: null },
+            })
         const failure = fake.toolListFailures.shift()
         if (failure) throw failure
         return { data: [{ name: 'cclink_studio', tools: {} }, ...fake.servers] }
@@ -129,6 +143,8 @@ beforeEach(() => {
   fake.replies = []
   fake.servers = []
   fake.toolListFailures = []
+  fake.startupServers = []
+  fake.namedStatus.mockReset()
   fake.fail = ''
   fake.authenticated = true
   fake.accountType = 'chatgpt'
@@ -136,10 +152,80 @@ beforeEach(() => {
   fake.configExtras = {}
   fake.policyExtras = {}
   fake.stop.mockReset().mockResolvedValue(undefined)
+  fake.steer.mockReset().mockResolvedValue({ turnId: 'native-turn' })
   fake.markRunSucceeded.mockReset()
 })
 
 describe('Codex lifecycle and authorization', () => {
+  const input = {
+    runId: 'r',
+    messageId: 'f7bd09ac-b7e9-49b8-97ce-083c77f206f3',
+    content: '只看登录',
+  }
+  it('steers the exact interactive turn once, keeping its queue and lifecycle intact', async () => {
+    const { backend, events } = fixture()
+    const run = backend.sendMessage('test', { runId: 'r', interactiveLocalMessage: true })
+    expect((await backend.supplement(input)).status).toBe('rejected')
+    await started()
+    expect(events).toHaveBeenCalledWith(
+      'system',
+      expect.objectContaining({ subtype: 'supplement_ready', supplementSupported: true }),
+    )
+    expect((await backend.supplement({ ...input, runId: 'old' })).status).toBe('rejected')
+    const first = backend.supplement(input)
+    expect((await backend.supplement({ ...input, messageId: 'busy' })).status).toBe('rejected')
+    expect(await first).toEqual({ status: 'received' })
+    expect(await backend.supplement(input)).toEqual({ status: 'received' })
+    expect(fake.messages.filter((m) => m.method === 'turn/steer')).toEqual([
+      {
+        method: 'turn/steer',
+        params: {
+          threadId: 'native-thread',
+          expectedTurnId: 'native-turn',
+          clientUserMessageId: input.messageId,
+          input: [{ type: 'text', text: input.content, text_elements: [] }],
+        },
+      },
+    ])
+    expect(fake.messages.filter((m) => m.method === 'turn/start')).toHaveLength(1)
+    expect(fake.messages.some((m) => m.method === 'turn/interrupt')).toBe(false)
+    complete()
+    await run
+    expect((await backend.supplement(input)).status).toBe('rejected')
+  })
+  it('never replays a lost or mismatched receipt and clears it for the next run', async () => {
+    const { backend } = fixture()
+    for (const kind of ['wrong', 'timeout', 'rejected']) {
+      fake.messages = []
+      const run = backend.sendMessage('test', { runId: kind, interactiveLocalMessage: true })
+      await started()
+      if (kind === 'wrong') fake.steer.mockResolvedValueOnce({ turnId: 'other' })
+      else
+        fake.steer.mockRejectedValueOnce(
+          kind === 'timeout'
+            ? new Error('secret')
+            : codexRpcError(-32600, 'secret', 'turn', 'turn/steer'),
+        )
+      const result = await backend.supplement({ ...input, runId: kind })
+      expect(result.status).toBe(kind === 'rejected' ? 'rejected' : 'unknown')
+      expect(result.error).not.toContain('secret')
+      if (kind !== 'rejected')
+        expect(
+          (await backend.supplement({ ...input, runId: kind, messageId: 'next' })).status,
+        ).toBe('rejected')
+      expect(fake.messages.filter((m) => m.method === 'turn/steer')).toHaveLength(1)
+      complete()
+      await run
+    }
+  })
+  it('never exposes steering on noninteractive work', async () => {
+    const { backend } = fixture()
+    const run = backend.sendMessage('test', { runId: 'r' })
+    await started()
+    expect((await backend.supplement(input)).status).toBe('rejected')
+    complete()
+    await run
+  })
   it('requests and verifies full native access on both start and resume', async () => {
     const { backend, host } = fixture()
     host.hasFullLocalAccess.mockReturnValue(true)
@@ -302,6 +388,93 @@ describe('Codex lifecycle and authorization', () => {
   describe('MCP status internal error before model submission', () => {
     const failure = () => codexRpcError(-32603, 'SECRET', 'tools', 'mcpServerStatus/list')
     const calls = (method: string) => fake.messages.filter((m) => m.method === method)
+    const studio = {
+      name: 'cclink_studio',
+      httpUrl: 'http://127.0.0.1:12345/mcp?session=fixture-session',
+      runtimeStatus: 'connected',
+      tools: { browser_title: {}, editor_read: {} },
+    }
+
+    it('recovers all connected servers on resume and sends the image only once', async () => {
+      const { backend } = fixture()
+      backend.setSessionId('native-thread')
+      fake.startupServers.push(studio.name, 'external')
+      fake.toolListFailures.push(failure())
+      fake.namedStatus.mockImplementation((name) => ({
+        data: [
+          name === studio.name
+            ? studio
+            : { name, runtimeStatus: 'connected', tools: { lookup: {} } },
+        ],
+      }))
+      const run = backend.sendMessage('check', {
+        interactiveLocalMessage: true,
+        conversationId: 'local',
+        runId: 'run',
+        images: [{ id: 'img', name: 'test.jpg', mediaType: 'image/jpeg', data: 'AQID', size: 3 }],
+      })
+      await started()
+      complete()
+      await run
+      expect(calls('thread/start')).toHaveLength(0)
+      expect(calls('thread/resume')).toHaveLength(1)
+      expect(calls('mcpServerStatus/list').map((m) => m.params.serverName)).toEqual([
+        undefined,
+        studio.name,
+        'external',
+      ])
+      expect(
+        calls('mcpServerStatus/list').every((m) => m.params.threadId === 'native-thread'),
+      ).toBe(true)
+      expect(calls('turn/start')).toHaveLength(1)
+      expect(calls('turn/start')[0]?.params.input).toContainEqual({
+        type: 'image',
+        url: 'data:image/jpeg;base64,AQID',
+      })
+    })
+
+    it.each([
+      { data: [{ ...studio, name: 'unexpected' }] },
+      { data: [{ ...studio, tools: { extra: {}, editor_read: {} } }] },
+      { data: [{ ...studio, httpUrl: 'http://127.0.0.1:12345/mcp?session=other' }] },
+      { data: [{ ...studio, runtimeStatus: 'failed' }] },
+      { data: [studio], nextCursor: 'more' },
+      { data: [studio, studio] },
+    ])('rejects unverified named results before any turn (%#)', async (page) => {
+      const { backend } = fixture()
+      fake.startupServers.push(studio.name)
+      fake.toolListFailures.push(failure())
+      fake.namedStatus.mockReturnValue(page)
+      await expect(backend.sendMessage('check')).rejects.toMatchObject({
+        code: 'CODEX_TOOL_ISOLATION_FAILED',
+      })
+      expect(calls('turn/start')).toHaveLength(0)
+      expect(backend.getSessionId()).toBeNull()
+    })
+
+    it('does not conceal unexpected startup services with a named read', async () => {
+      const { backend } = fixture()
+      fake.startupServers.push(studio.name, 'unexpected')
+      fake.toolListFailures.push(failure(), failure())
+      await expect(backend.sendMessage('check')).rejects.toMatchObject({ code: 'CODEX_RPC_-32603' })
+      expect(fake.namedStatus).not.toHaveBeenCalled()
+      expect(calls('turn/start')).toHaveLength(0)
+    })
+
+    it('stops if the verified set changes during a turn', async () => {
+      const { backend } = fixture()
+      fake.startupServers.push(studio.name)
+      fake.toolListFailures.push(failure())
+      fake.namedStatus.mockReturnValue({ data: [studio] })
+      const run = backend.sendMessage('check')
+      await started()
+      fake.incoming?.({
+        method: 'mcpServer/startupStatus/updated',
+        params: { threadId: 'native-thread', name: 'unexpected', status: 'starting' },
+      })
+      await expect(run).rejects.toMatchObject({ code: 'CODEX_TOOL_ISOLATION_FAILED' })
+      expect(fake.stop).toHaveBeenCalled()
+    })
 
     it('rechecks the same thread, then submits the image exactly once', async () => {
       fake.toolListFailures.push(failure())
@@ -809,4 +982,63 @@ describe('Codex manual context compaction', () => {
     expect(backend.getSessionId()).toBe('native-thread')
     expect(events.mock.calls.some(([type]) => type === 'complete')).toBe(false)
   })
+})
+
+it.each([
+  [false, false],
+  [true, false],
+  [false, true],
+  [true, true],
+])(
+  'propagates hard quota exhaustion only after cleanup (tool=%s, image=%s)',
+  async (tool, image) => {
+    const { backend, events, host } = fixture()
+    const sent = backend.sendMessage('hello', {
+      interactiveLocalMessage: true,
+      images: image
+        ? [{ id: 'pic', name: 'pic.png', mediaType: 'image/png', size: 3, data: 'AQID' }]
+        : [],
+    })
+    await started()
+    if (tool)
+      fake.incoming?.({
+        method: 'item/started',
+        params: { threadId: 'native-thread', item: { type: 'fileChange', id: 'change' } },
+      })
+    fake.incoming?.({
+      method: 'turn/completed',
+      params: {
+        threadId: 'native-thread',
+        turn: {
+          id: 'native-turn',
+          status: 'failed',
+          error: { codexErrorInfo: 'usageLimitExceeded' },
+        },
+      },
+    })
+    await sent
+    expect(host.cancelToolSession).toHaveBeenCalled()
+    expect(backend.getStatus().connected).toBe(false)
+    expect(events).toHaveBeenCalledWith(
+      'error',
+      expect.objectContaining({ code: tool ? 'quota_exhausted_review' : 'quota_exhausted' }),
+    )
+  },
+)
+it('does not treat ordinary throttling as subscription exhaustion', async () => {
+  const { backend } = fixture()
+  const sent = backend.sendMessage('test', { interactiveLocalMessage: true })
+  await started()
+  fake.incoming?.({
+    method: 'turn/completed',
+    params: {
+      threadId: 'native-thread',
+      turn: {
+        id: 'native-turn',
+        status: 'failed',
+        error: { message: 'HTTP 429', codexErrorInfo: 'rateLimitExceeded' },
+      },
+    },
+  })
+  await expect(sent).rejects.toThrow('HTTP 429')
 })

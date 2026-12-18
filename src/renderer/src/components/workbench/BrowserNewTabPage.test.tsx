@@ -26,10 +26,14 @@ describe('BrowserNewTabContent', () => {
         loading={false}
         error={false}
         onOpenUrl={vi.fn()}
+        onClear={vi.fn()}
         onRetry={vi.fn()}
       />,
     )
 
+    expect(markup).toContain('清空浏览历史')
+    expect(markup).toContain('本机所有工作空间')
+    expect(markup).not.toContain('disabled=""')
     expect(markup).toContain('最近访问')
     expect(markup).toContain('Example Docs')
     expect(markup).toContain('example.com/docs')
@@ -43,6 +47,7 @@ describe('BrowserNewTabContent', () => {
         loading={false}
         error={false}
         onOpenUrl={vi.fn()}
+        onClear={vi.fn()}
         onRetry={vi.fn()}
       />,
     )
@@ -52,11 +57,13 @@ describe('BrowserNewTabContent', () => {
         loading={false}
         error
         onOpenUrl={vi.fn()}
+        onClear={vi.fn()}
         onRetry={vi.fn()}
       />,
     )
 
     expect(emptyMarkup).toContain('访问过的网址会显示在这里')
+    expect(emptyMarkup).toContain('browser-new-tab-clear-history" disabled=""')
     expect(errorMarkup).toContain('最近访问加载失败，点击重试')
   })
 
@@ -77,6 +84,7 @@ describe('BrowserNewTabContent', () => {
         onOpenUrl={vi.fn()}
         onOpenAccount={vi.fn()}
         onAddAccount={vi.fn()}
+        onClear={vi.fn()}
         onRetry={vi.fn()}
       />,
     )

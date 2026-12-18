@@ -1,0 +1,91 @@
+import { z } from 'zod'
+import { MAX_AGENT_IMAGES } from './agent-image-limits'
+import type { WorkspaceRef } from './workspace-ref'
+
+const localKinds = ['codex', 'claude-local', 'claude-code'] as const
+export const localHandoffKindSchema = z.enum(localKinds)
+export const handoffKinds = [...localKinds, 'codexhost'] as const
+export type HandoffKind = (typeof handoffKinds)[number]
+export const handoffKindSchema = z.enum(handoffKinds)
+export const handoffOrderSchema = z
+  .array(handoffKindSchema)
+  .min(3)
+  .max(4)
+  .refine(
+    (order) =>
+      new Set(order).size === order.length && localKinds.every((kind) => order.includes(kind)),
+  )
+  .transform((order) => (order.includes('codexhost') ? order : order.concat('codexhost')))
+export const handoffLabels: Record<HandoffKind, string> = {
+  codex: '本机 Codex',
+  'claude-local': '本机 Claude',
+  'claude-code': 'Studio API',
+  codexhost: 'CodexHost',
+}
+export interface HandoffRequest {
+  from: (typeof localKinds)[number]
+  targets: HandoffKind[]
+  workspaceRef?: WorkspaceRef
+  quotaRunId?: string
+  returningFromHost?: true
+  api?: { provider: string; modelName: string; apiBaseUrl: string }
+}
+export interface HandoffResult {
+  target: HandoffKind
+  skipped: string[]
+}
+export function ordinaryAgentChat(id: string): boolean {
+  return /^agent-(?:default|[0-9]+-[a-z0-9]+)$/.test(id)
+}
+export const reviewSchema = z
+  .object({
+    machineId: z.string().uuid(),
+    name: z.string().min(1).max(256),
+    sessionId: z.string().min(1).max(128),
+    turnId: z.string().min(1).max(128).optional(),
+    imageCount: z.number().int().min(1).max(MAX_AGENT_IMAGES).optional(),
+    digest: z.string().regex(/^[a-f0-9]{64}$/),
+    automatic: z.literal(true).optional(),
+    previousTurnId: z.string().min(1).max(128).optional(),
+    messageId: z.string().min(1).max(128).optional(),
+  })
+  .strict()
+export type ReviewReceipt = z.infer<typeof reviewSchema>
+
+// This subset alone may survive a Studio restart. No draft, paid API approval or pending send.
+export const remoteGrantSchema = z
+  .object({
+    conversationId: z.string().max(128).refine(ordinaryAgentChat),
+    // Older grants are text-only. Never widen them on restore.
+    images: z.literal(true).optional(),
+    workspaceKey: z.string().max(4096).nullable(),
+    machine: z
+      .object({
+        id: z.string().uuid(),
+        name: z.string().min(1).max(256),
+        originKind: z.enum(['loopback', 'lan', 'tailscale', 'https']),
+      })
+      .strict(),
+    active: z
+      .object({
+        sessionId: z.string().min(1).max(128).optional(),
+        lastTurnId: z.string().min(1).max(128).optional(),
+        blocked: z.enum(['quota', 'unknown']).optional(),
+        exhausted: z.array(handoffKindSchema).max(4),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict()
+export type RemoteGrant = z.infer<typeof remoteGrantSchema>
+
+// A typed runtime failure is required. Display percentages, provider text, transport
+// errors, ordinary HTTP 429s and temporary rateLimitExceeded are not dispatch signals.
+export function codexUsageLimit(info: unknown) {
+  return (
+    info === 'usageLimitExceeded' ||
+    (!!info &&
+      typeof info === 'object' &&
+      Object.prototype.hasOwnProperty.call(info, 'usageLimitExceeded'))
+  )
+}

@@ -29,9 +29,8 @@ const registry = {
     { id: 'notes', state: 'unlinked', repo: null, scope: '日记' },
   ],
 }
-it('pins the tree, omits links, refreshes unchanged Hub histories independently and keeps stale timestamps', async () => {
+it('only queries the pinned Hub even with registered, external and unlinked projects', async () => {
   const calls: string[] = []
-  let deny = false
   const api: HubTransport = async (path, query) => {
     calls.push(query ?? path)
     if (path !== 'graphql')
@@ -49,32 +48,25 @@ it('pins the tree, omits links, refreshes unchanged Hub histories independently 
           repository: { f0: { oid: fileId, isTruncated: false, text: JSON.stringify(registry) } },
         },
       }
-    if (query?.includes('r0:'))
-      return {
-        data: { r0: deny ? null : ref('a'.repeat(40)), r1: ref((deny ? 'b' : 'c').repeat(40)) },
-      }
     return { data: { repository: ref(head) } }
   }
-  const catalog = { repository: repo, cards: [{ id: 'notes', reference: 'demo/diary' }] }
-  const a = await readGithubBoard(api, repo, catalog)
+  const a = await readGithubBoard(api, repo)
   expect(calls[1]).toBe('repos/demo/hub/git/trees/' + head + '?recursive=1')
   expect(calls[2]).toContain(fileId)
-  expect(calls[3]).not.toContain('another')
   expect(a.files).toEqual(['projects/registry.json'])
-  expect(a.histories['another/app'].error).toContain('跨组织')
-  expect(a.histories['demo/mobile'].commits[0].sha).toBe('a'.repeat(40))
-  expect(a.histories['demo/mobile'].release?.tag).toBe('v1.2.3')
-  deny = true
-  const b = await readGithubBoard(api, repo, catalog, a)
-  expect(calls.length).toBe(6)
-  expect(b.histories['demo/mobile']).toMatchObject({
-    ...a.histories['demo/mobile'],
-    error: expect.any(String),
-  })
-  expect(b.histories['demo/diary'].commits[0].sha).toBe('b'.repeat(40))
-  const migrated = await readGithubBoard(api, repo, catalog, { ...a, readerVersion: undefined })
+  expect(a.hubHistory?.repo).toBe(repo)
+  expect(a.hubHistory?.release?.tag).toBe('v1.2.3')
+  const b = await readGithubBoard(api, repo, a)
+  expect(calls).toHaveLength(4)
+  expect(b.projects).toEqual(registry.projects)
+  const migrated = await readGithubBoard(api, repo, { ...a, readerVersion: 2 })
+  expect(migrated.readerVersion).toBe(3)
   expect(calls.filter((path) => path.includes('/git/trees/'))).toHaveLength(2)
-  expect(migrated.readerVersion).toBe(2)
+  for (const call of calls.filter((x) => x.startsWith('query'))) {
+    expect(call.match(/repository\(owner:[^)]+\)/g)).toEqual([
+      'repository(owner:"demo",name:"hub")',
+    ])
+  }
 })
 it('rejects truncated Hub snapshots and malformed IPC repository identifiers', async () => {
   await expect(

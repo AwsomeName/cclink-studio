@@ -1,6 +1,6 @@
 # ADR 0060：“我的空间”的对话 Agent 可访问全机
 
-- 状态：accepted（2026-12-16 用户确认）。尚未实现
+- 状态：accepted（2026-12-16 用户确认）。已实现，Codex 真机验收通过，本机 Claude 待验收。见[验证记录](../features/personal-space-full-access-progress.md)。
 - 日期：2026-12-16
 - 负责人：用户；Claude 起草
 - 修订：[ADR 0022](./0022-codex-default-local-runtime.md) “权限不允许扩大为 Full Access”一句，只对本 ADR 定义的运行放开；“不做持久策略批准”不变。
@@ -8,7 +8,9 @@
 - 不修订：[架构宪法](../architecture.md)第 7 条；ADR 0024（固定入口）；ADR 0050（Claude 凭证沙箱）；ADR 0055（Bot 级别）。
 - 开发要求：[personal-space-full-access-development.md](../features/personal-space-full-access-development.md)
 
-## 问题
+> 后续修订（2026-12-18）。[ADR 0062](./0062-agent-full-access.md) 另设「完全访问」档，适用于普通本地项目及 Bot。下文“普通项目仍受限”和关闭开关后的收回验收均以未选择该档为前提。关闭「我的空间」开关仅撤回本 ADR 的逐条授权。
+
+## 决策时的问题
 
 “我的空间”是用户处理个人事务的入口，资料常在 `~/Downloads`、`~/Documents` 和其他项目里。它的 Agent 目前与普通项目相同：
 

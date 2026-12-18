@@ -38,6 +38,8 @@ export class BrowserTaskRuntime {
   private readonly accountLeaseByAccount = new Map<string, BrowserAccountLeaseOwner>()
   private readonly actionLogs = new Map<string, BrowserActionLog[]>()
   private readonly actionLogById = new Map<string, BrowserActionLog>()
+  // Electron may report destruction before Playwright resolves page.close().
+  private readonly pendingAgentCloses = new Map<string, { logId: string; destroyed: boolean }>()
   private readonly taskListeners = new Set<(task: BrowserTaskRun) => void>()
   private readonly actionLogListeners = new Set<(log: BrowserActionLog) => void>()
 
@@ -319,11 +321,64 @@ export class BrowserTaskRuntime {
     if (!taskId) return
     const task = this.tasks.get(taskId)
     if (!task || FINAL_STATUSES.has(task.status)) return
+    const close = this.pendingAgentCloses.get(taskId)
+    if (reason === 'tab_closed' && close) {
+      close.destroyed = true
+      return
+    }
     this.transition(taskId, 'cancelled', {
       endedAt: Date.now(),
       failureReason: reason,
       errorMessage: reason === 'tab_closed' ? '浏览器标签页已关闭' : undefined,
     })
+  }
+
+  beginAgentTabClose(logId: string, targetTabId: string): void {
+    const log = this.requireActionLog(logId)
+    const task = this.requireTask(log.taskRunId)
+    if (
+      log.action !== 'closeTab' ||
+      log.status !== 'started' ||
+      log.tabId !== targetTabId ||
+      task.tabId !== targetTabId ||
+      !task.correlation ||
+      task.correlation.affairId ||
+      task.correlation.accountId
+    )
+      return
+    if (
+      task.status !== 'running' ||
+      task.reobservationRequired ||
+      this.activeTaskByTab.get(targetTabId) !== task.id ||
+      this.pendingAgentCloses.has(task.id)
+    )
+      throw new Error('网页任务状态已变化，未关闭标签页')
+    this.pendingAgentCloses.set(task.id, { logId, destroyed: false })
+  }
+
+  private settleAgentTabClose(log: BrowserActionLog): void {
+    const close = this.pendingAgentCloses.get(log.taskRunId)
+    if (close?.logId !== log.id) return
+    this.pendingAgentCloses.delete(log.taskRunId)
+    const task = this.requireTask(log.taskRunId)
+    if (this.activeTaskByTab.get(task.tabId) !== task.id || FINAL_STATUSES.has(task.status)) return
+    if (log.status === 'succeeded' && task.status === 'running' && !task.reobservationRequired) {
+      // Closing the page cannot turn an unrecovered read/action failure into success.
+      const actions = this.actionLogs.get(task.id) ?? []
+      const previous = actions.filter((action) => action.action !== 'closeTab').at(-1)
+      if (previous?.status === 'failed') {
+        this.failTask(task.id, {
+          reason: previous.failureReason ?? 'unknown',
+          errorMessage: previous.errorMessage ?? '网页操作失败，页面已关闭。',
+        })
+      } else if (actions.some((action) => action.status === 'started')) {
+        this.cancelTasksForTab(task.tabId)
+      } else {
+        this.finishTask(task.id)
+      }
+    } else if (close.destroyed || log.status === 'succeeded') {
+      this.cancelTasksForTab(task.tabId)
+    }
   }
 
   addDownload(taskRunId: string, downloadId: string): BrowserTaskRun {
@@ -394,6 +449,7 @@ export class BrowserTaskRuntime {
     if (log.status !== 'started') return { ...log }
     log.status = 'succeeded'
     log.endedAt = Date.now()
+    this.settleAgentTabClose(log)
     this.emitActionLogChanged(log)
     return { ...log }
   }
@@ -405,6 +461,7 @@ export class BrowserTaskRuntime {
     log.endedAt = Date.now()
     log.failureReason = options.reason
     log.errorMessage = options.errorMessage
+    this.settleAgentTabClose(log)
     this.emitActionLogChanged(log)
     return { ...log }
   }
@@ -430,6 +487,7 @@ export class BrowserTaskRuntime {
       this.activeTaskByTab.set(task.tabId, task.id)
     }
     if (FINAL_STATUSES.has(status)) {
+      this.pendingAgentCloses.delete(task.id)
       const accountId = task.correlation?.accountId
       if (accountId && this.isTaskAccountLeaseOwner(accountId, task.id)) {
         this.accountLeaseByAccount.delete(accountId)

@@ -112,6 +112,7 @@ const electronMocks = vi.hoisted(() => {
 
   const createdViews: Array<{
     webContents: ReturnType<typeof makeWebContents>
+    focusOnNavigation?: boolean
     setBounds: ReturnType<typeof vi.fn>
     setVisible: ReturnType<typeof vi.fn>
   }> = []
@@ -119,6 +120,7 @@ const electronMocks = vi.hoisted(() => {
 
   class WebContentsView {
     webContents: ReturnType<typeof makeWebContents>
+    focusOnNavigation?: boolean
     setBounds = vi.fn()
     setVisible = vi.fn()
 
@@ -126,6 +128,7 @@ const electronMocks = vi.hoisted(() => {
       webContents?: ReturnType<typeof makeWebContents>
       webPreferences?: any
     }) {
+      this.focusOnNavigation = options.webPreferences?.focusOnNavigation
       this.webContents =
         options?.webContents ?? makeWebContents(options?.webPreferences?.session ?? defaultSession)
       createdViews.push(this)
@@ -241,6 +244,18 @@ describe('BrowserManager popup adoption', () => {
     vi.spyOn(manager, 'isViewVisible').mockImplementation((tab) => tab === id)
     await expect(opened).resolves.toBe(id)
     expect(manager.getViewProfileId(id)).toBe('draft-profile')
+    manager.destroy()
+  })
+
+  it('shows and reattaches a browser tab without taking keyboard focus from the workbench', async () => {
+    const { manager, source } = await createSource()
+    manager.setRendererProjectionActive('source-tab')
+    manager.setRendererProjectionActive(null)
+    manager.setRendererProjectionActive('source-tab')
+    expect(manager.getActiveViewId()).toBe('source-tab')
+    expect(electronMocks.createdViews[0].setVisible).toHaveBeenLastCalledWith(true)
+    expect(electronMocks.createdViews[0].focusOnNavigation).toBe(false)
+    expect(source.focus).not.toHaveBeenCalled()
     manager.destroy()
   })
 
@@ -786,7 +801,10 @@ describe('BrowserManager popup adoption', () => {
     const { manager, source } = await createSource()
     const response = source.windowOpenHandler?.(popupDetails())
 
-    expect(response).toMatchObject({ action: 'allow' })
+    expect(response).toMatchObject({
+      action: 'allow',
+      overrideBrowserWindowOptions: { webPreferences: { focusOnNavigation: false } },
+    })
     const popupWebContents = electronMocks.makeWebContents(source.session)
     const returned = response.createWindow({ webContents: popupWebContents })
 
@@ -1196,6 +1214,7 @@ describe('BrowserManager popup adoption', () => {
     const popupView = electronMocks.createdViews.at(-1)!
 
     expect(returned).toBe(popupView.webContents)
+    expect(popupView.focusOnNavigation).toBe(false)
     expect(popupView.webContents.loadURL).toHaveBeenCalledWith('https://example.com/submit', {
       httpReferrer: referrer,
       postData,

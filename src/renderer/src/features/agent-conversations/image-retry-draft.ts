@@ -60,13 +60,25 @@ export function recoverFailedImageDraft(
   if (!retry || retry.runId !== runId) return conversation
   const cleared = { ...conversation, activeImageDraft: undefined }
   const message = conversation.messages.find((item) => item.id === retry.messageId)
+  const images = previewImages(message?.resources ?? [])
+  if (!message || !images?.length) return cleared
+  const content =
+    message.rawText ??
+    message.content
+      .filter((block) => block.type === 'text')
+      .map((block) => block.text)
+      .join('\n')
+  return restoreFailedDraft(cleared, content, images, retry.mountedResources, retry.contextKey)
+}
+
+export function previewImages(resources: AgentMountedResource[]) {
   const images: AgentImageAttachment[] = []
-  for (const resource of message?.resources ?? []) {
+  for (const resource of resources) {
     if (resource.kind !== 'image') continue
     const match = /^data:(image\/(?:png|jpeg|gif|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(
       resource.previewDataUrl ?? '',
     )
-    if (!match || !resource.ref.size) return cleared
+    if (!match || !resource.ref.size) return
     images.push({
       id: resource.id,
       name: resource.label,
@@ -75,12 +87,5 @@ export function recoverFailedImageDraft(
       size: resource.ref.size,
     })
   }
-  if (!message || !images.length) return cleared
-  const content =
-    message.rawText ??
-    message.content
-      .filter((block) => block.type === 'text')
-      .map((block) => block.text)
-      .join('\n')
-  return restoreFailedDraft(cleared, content, images, retry.mountedResources, retry.contextKey)
+  return images
 }

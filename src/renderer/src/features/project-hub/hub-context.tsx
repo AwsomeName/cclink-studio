@@ -21,6 +21,18 @@ function readArchive(key: string): Record<string, boolean> {
   return {}
 }
 
+export const projectTabs = [
+  '项目概览',
+  '研发进度',
+  '功能清单',
+  '研发动态',
+  '技术架构',
+  '质量与风险',
+  '未来规划',
+  '知识与决策',
+] as const
+export type ProjectTab = (typeof projectTabs)[number]
+export type ProjectFocus = ProjectTab | 'done' | 'todo' | 'risk' | 'daily'
 function useHubState(active: boolean) {
   const [data, setData] = useState<HubOverview | null>(null)
   const [busy, setBusy] = useState(true)
@@ -30,7 +42,9 @@ function useHubState(active: boolean) {
   const [scope, setScope] = useState('auto')
   const [file, setFile] = useState('')
   const [search, setSearch] = useState('')
-  const [archived, setArchived] = useState(false)
+  const [filter, setFilter] = useState<'all' | 'todo' | 'risk' | 'archived'>('all')
+  const [page, setPage] = useState(0)
+  const [focus, setFocus] = useState<ProjectFocus>('项目概览')
   const request = useRef(0)
   const source = data?.repository ?? data?.directory
   const research = useMemo(() => (data ? buildResearch(data) : null), [data])
@@ -44,7 +58,8 @@ function useHubState(active: boolean) {
     setShow(false)
   }
   const route = path.at(-1)!
-  function go(dest: string) {
+  function go(dest: string, initial: ProjectFocus = '项目概览') {
+    if (dest.startsWith('project:')) setFocus(initial)
     const index = path.indexOf(dest)
     navigate(index >= 0 ? path.slice(0, index + 1) : [...path.slice(-19), dest])
   }
@@ -78,7 +93,8 @@ function useHubState(active: boolean) {
         navigate(['home'])
         setScope('auto')
         setSearch('')
-        setArchived(false)
+        setFilter('all')
+        setPage(0)
       }
     } catch (e) {
       if (id === request.current) setError(e instanceof Error ? e.message : String(e))
@@ -112,8 +128,12 @@ function useHubState(active: boolean) {
     setFile,
     search,
     setSearch,
-    archived,
-    setArchived,
+    filter,
+    setFilter,
+    page,
+    setPage,
+    focus,
+    setFocus,
     hidden,
     move,
   }

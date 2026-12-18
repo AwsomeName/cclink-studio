@@ -55,6 +55,19 @@ interface Draft {
 export const EMPTY_DRAFT: Draft = { text: '', images: [] }
 
 interface CodexHostSessionState {
+  steering: Record<
+    string,
+    {
+      turnId: string
+      epoch: string
+      messageId: string
+      content: string
+      status: 'pending' | 'unknown' | 'rejected' | 'received'
+      error?: string
+      replacementTurnId?: string
+    }
+  >
+
   /** Unsent input per session (or per workspace for a new one). In memory only. */
   drafts: Record<string, Draft>
   updateDraft(key: string, change: (draft: Draft) => Draft): void
@@ -203,6 +216,7 @@ function leaveSession(sessionId: string): void {
 
 export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get) => ({
   drafts: {},
+  steering: {},
   updateDraft(key, change) {
     set((state) => {
       const draft = change(state.drafts[key] ?? EMPTY_DRAFT)
@@ -284,6 +298,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     const state = get()
     const box = state.outboxes[id]
     if (!box || box.dispatchId || (box.pauseReason && !resume)) return
+    if (state.steering[id]?.status === 'pending') return
     const view = state.views[id]
     const pause = (pauseReason: string) => state.updateOutbox(id, (b) => ({ ...b, pauseReason }))
     if (
@@ -427,6 +442,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     readsStarted.set(sessionId, ticket)
     readsLanded.set(sessionId, ticket)
     set((state) => ({
+      steering: omit(state.steering, sessionId),
       drafts: omit(state.drafts, sessionId),
       outboxes: omit(state.outboxes, sessionId),
       views: omit(state.views, sessionId),

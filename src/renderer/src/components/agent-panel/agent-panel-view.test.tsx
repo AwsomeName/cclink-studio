@@ -222,6 +222,25 @@ describe('AgentPanelView product contract', () => {
     expect(html.match(/<button[^>]+data-agent-action="send"[^>]*>/u)?.[0]).toContain('disabled')
   })
 
+  it('keeps controls and takeover instructions visible while browser actions start collapsed', () => {
+    const view = model('local', 'messages')
+    view.activities = [
+      {
+        id: 'browser-task:paused',
+        title: '浏览器',
+        status: '已暂停',
+        tone: 'warning',
+        detail: '请先登录',
+        rows: [{ id: 'log:1', label: 'extract' }],
+        actions: [{ id: 'cancel', label: '终止', onInvoke: vi.fn() }],
+      },
+    ]
+    const html = renderToStaticMarkup(<AgentPanelView model={view} />)
+    expect(html).toMatch(
+      /<details><summary[^>]*>.*明细.*终止.*<\/summary>.*extract.*<\/details><p>请先登录<\/p>/,
+    )
+  })
+
   it('renders the activity card dismiss button only when onDismiss is provided and invokes it on click', () => {
     const onDismiss = vi.fn()
     const dismissableActivity: AgentPanelActivityModel = {

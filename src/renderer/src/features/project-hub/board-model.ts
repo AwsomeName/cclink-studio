@@ -103,9 +103,21 @@ export function projectCards(data: HubOverview) {
             (key) => norm(key) === norm(dir),
           ),
         )
-      const repo = p.repo ?? profile?.reference
-      const history = repo ? data.histories[repo] : undefined
-      const name = profile?.name ?? journal ?? p.id
+      const repo = p.repo
+      const history =
+        repo && repo === data.repository && data.hubHistory?.repo === repo
+          ? data.hubHistory
+          : undefined
+      const journalName =
+        journal &&
+        data.documents['journals/' + journal + '/README.md']?.match(/^# +(.+?) *研发日记\s*$/m)?.[1]
+      const name =
+        profile?.name ??
+        (journalName && norm(journalName) === norm(p.id)
+          ? journalName
+          : journal && norm(journal) === norm(p.id)
+            ? journal
+            : p.id)
       const commits =
         history?.commits.map((c) => ({ ...c, summary: profile?.captions?.[c.sha] ?? c.title })) ??
         []
@@ -120,13 +132,12 @@ export function projectCards(data: HubOverview) {
         description,
         journal,
         repo,
-        unconfirmed: !p.repo && !!repo,
         self,
         history,
         commits,
         cover: profile?.cover ?? (self ? 'layers' : undefined),
         index: data.projects.indexOf(p),
-        archived: profile?.archived ?? p.archived ?? /^历史来源/.test(p.scope),
+        archived: p.archived ?? profile?.archived ?? false,
       }
     })
 }

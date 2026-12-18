@@ -13,7 +13,8 @@
 
 import { app } from 'electron'
 import { join } from 'node:path'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import type { BrowserHistoryEntry, BrowserInstanceSnapshot } from '../../shared/ipc/browser'
 export type { BrowserHistoryEntry, BrowserInstanceSnapshot } from '../../shared/ipc/browser'
 
@@ -89,12 +90,16 @@ export class BrowserInstanceStore {
   }
 
   /** 保存浏览历史 */
-  private async saveHistory(): Promise<void> {
+  private async saveHistory(entries: BrowserHistoryEntry[]): Promise<void> {
+    const temporary = `${this.historyFilePath}.${randomUUID()}.tmp`
     try {
       await mkdir(join(this.historyFilePath, '..'), { recursive: true })
-      await writeFile(this.historyFilePath, JSON.stringify(this.history, null, 2), 'utf-8')
+      await writeFile(temporary, JSON.stringify(entries, null, 2), { mode: 0o600, flag: 'wx' })
+      await rename(temporary, this.historyFilePath)
     } catch (err) {
-      console.warn('[BrowserInstanceStore] 保存历史失败:', (err as Error).message)
+      await unlink(temporary).catch(() => undefined)
+      console.warn('[BrowserInstanceStore] 保存历史失败:', (err as NodeJS.ErrnoException).code)
+      throw new Error('保存浏览历史失败')
     }
   }
 
@@ -146,7 +151,8 @@ export class BrowserInstanceStore {
       if (this.history.length > MAX_HISTORY) {
         this.history = this.history.slice(0, MAX_HISTORY)
       }
-      await this.saveHistory()
+      // 导航不能因历史文件暂时不可写而失败，下一次写入仍包含本次访问。
+      await this.saveHistory(this.history).catch(() => undefined)
     })
   }
 
@@ -161,9 +167,9 @@ export class BrowserInstanceStore {
   /** 清空浏览历史 */
   clearHistory(): Promise<void> {
     return this.enqueueHistory(async () => {
+      await this.saveHistory([])
       this.historyLoaded = true
       this.history = []
-      await this.saveHistory()
     })
   }
 }

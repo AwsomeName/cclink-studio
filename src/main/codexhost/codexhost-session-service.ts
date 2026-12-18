@@ -1,3 +1,9 @@
+import { TurnSupplements, steerParams } from '../agent-core/turn-supplements'
+import type {
+  CodexHostSteerInput,
+  CodexHostSteerResult,
+  CodexHostReviewInput,
+} from '../../shared/ipc/codexhost-workspace'
 import { randomUUID } from 'node:crypto'
 import {
   CODEXHOST_HARNESS_LABEL,
@@ -85,6 +91,7 @@ interface SessionRuntime {
   }
   /** Turn that was active at `epoch`; a new epoch interrupts it (Host restart). */
   activeTurn?: { id: string; epoch: string }
+  supplements?: { turnId: string; epoch: string; receipts: TurnSupplements<CodexHostSteerResult> }
   reasons: Map<string, CodexHostInterruptReason>
   stopping: Set<string>
   /** A turn another client is probably running: looked at again on every poll. */
@@ -329,6 +336,117 @@ export class CodexHostSessionService {
     for (const id of wanted) if (!this.links.has(id)) this.startLink(id)
   }
 
+  private readonly continuing = new Set<string>()
+
+  async startReview(input: CodexHostReviewInput) {
+    const previous = input.relay?.previous
+    if (!previous) return this.sendReview(input)
+    const id = previous.sessionId
+    const session = this.options.store.get(id)
+    if (
+      !session ||
+      session.machineId !== input.machineId ||
+      session.harness !== 'codex' ||
+      this.options.store.relayOwner(id) !== input.relay?.conversationId
+    )
+      throw new CodexHostSessionError('STALE', '远端会话归属已变化，未发送')
+    if (this.continuing.has(id)) throw new CodexHostSessionError('BUSY', '远端正在接收上一条消息')
+    this.continuing.add(id)
+    try {
+      return await this.sendReview(input, session)
+    } finally {
+      this.continuing.delete(id)
+    }
+  }
+
+  /** Only a Studio-created, read-only thread belonging to this conversation can be resumed. */
+  private async sendReview(input: CodexHostReviewInput, existing?: CodexHostSessionSummary) {
+    const { connection, client } = this.chatClient(input.machineId)
+    const thread = existing
+      ? { id: existing.id, cwd: existing.workspacePath }
+      : record(
+          (
+            await this.remote(connection, () =>
+              client.chat('thread/start', {
+                projectlessWorkspace: {
+                  prompt: input.relay ? 'Studio 会话接力' : 'Studio 文字评审',
+                },
+                permissions: ':read-only',
+                approvalPolicy: 'never',
+              }),
+            )
+          )['thread'],
+        )
+    const id = text(thread['id'])
+    const cwd = text(thread['cwd'])
+    if (!id || id.length > 128 || !cwd || (!existing && this.options.store.get(id)))
+      throw new CodexHostSessionError('FAILED', '未取得独立远端会话，未发送材料')
+    const snapshot = await this.remote(connection, () => client.snapshot(id))
+    const mode = text(record(snapshot['configuration'])['effectivePermissionModeId'])
+    const turns = record(snapshot['turnsPage'])['data']
+    const actual = text(record(snapshot['thread'])['id'])
+    if (
+      (actual && actual !== id) ||
+      snapshot['activeTurnId'] ||
+      (!existing && Array.isArray(turns) && turns.length)
+    )
+      throw new CodexHostSessionError('FAILED', '远端未确认独立的只读环境，未发送材料')
+    if (mode !== ':read-only')
+      throw new CodexHostSessionError(
+        'FAILED',
+        mode ? '远端权限不再是只读，未发送材料' : '远端没有报告只读配置，未发送材料',
+      )
+    if (existing) {
+      const view = projectSnapshot(snapshot, { stopping: new Set(), reasons: new Map() })
+      const last = view.turns.at(-1)
+      if (
+        !last ||
+        last.id !== input.relay?.previous?.turnId ||
+        !['completed', 'failed', 'interrupted'].includes(last.state) ||
+        view.interactions.length ||
+        this.options.store.relayOwner(id) !== input.relay.conversationId
+      )
+        throw new CodexHostSessionError('STALE', '远端会话已变化或尚未结束，未发送')
+    }
+    this.requireChat(connection.id)
+    const current = this.connection(connection.id)
+    if (current.origin !== connection.origin || current.token !== connection.token)
+      throw new CodexHostSessionError('FAILED', '主机已变化，请重新确认')
+    const now = this.now()
+    if (existing) this.options.store.touch(id)
+    else {
+      this.options.store.upsert({
+        id,
+        machineId: connection.id,
+        workspacePath: cwd,
+        title: input.relay ? 'Studio 会话接力' : 'Studio 文字评审',
+        harnessName: 'Codex',
+        harness: 'codex',
+        createdAt: now,
+        updatedAt: now,
+      })
+      if (input.relay) this.options.store.annotate(id, { relayOwner: input.relay.conversationId })
+    }
+    try {
+      const result = await this.remote(connection, () =>
+        client.chat('turn/start', {
+          threadId: id,
+          clientUserMessageId: randomUUID(),
+          approvalPolicy: 'never',
+          // A sandboxPolicy override clears the named profile on subsequent turns.
+          ...(input.relay
+            ? { permissions: ':read-only' }
+            : { sandboxPolicy: { type: 'readOnly' } }),
+          input: [{ type: 'text', text: input.text }, ...imageInputs(input.relay?.images, 'codex')],
+        }),
+      )
+      return { sessionId: id, turnId: text(record(result['turn'])['id']) ?? text(result['turnId']) }
+    } catch {
+      // A lost acknowledgement does not prove rejection. Never repeat the write.
+      return { sessionId: id }
+    }
+  }
+
   async createSession(input: {
     ref: RemoteWorkspaceRef
     harness: CodexHostSessionHarness
@@ -420,6 +538,13 @@ export class CodexHostSessionService {
     if (heldElsewhere(text(thread['nativeSendError']))) throw busyElsewhere()
     if (text(snapshot['activeTurnId']))
       throw new CodexHostSessionError('BUSY', '这个会话正在执行，请等它结束后再发送')
+    this.requireConversationPermission(session, snapshot)
+  }
+
+  private requireConversationPermission(
+    session: CodexHostSessionSummary,
+    snapshot: Record<string, unknown>,
+  ) {
     const mode = text(record(snapshot['configuration'])['effectivePermissionModeId'])
     const own = this.options.store.get(session.id) !== null
     const confined =
@@ -657,6 +782,73 @@ export class CodexHostSessionService {
     this.options.store.forget(sessionId)
     this.directory.forget(sessionId)
     this.runtimes.delete(sessionId)
+  }
+
+  async steer(input: CodexHostSteerInput): Promise<CodexHostSteerResult> {
+    const { sessionId, ref, turnId, epoch } = input
+    const session = this.session(sessionId)
+    const runtime = this.runtime(sessionId)
+    const assertTarget = () => {
+      const current = this.session(sessionId)
+      if (
+        this.disposed ||
+        current.archivedAt ||
+        current.machineId !== ref.endpointId ||
+        current.workspacePath !== ref.path ||
+        this.runtimes.get(sessionId) !== runtime ||
+        runtime.elsewhere ||
+        runtime.stopping.has(turnId) ||
+        runtime.activeTurn?.id !== turnId ||
+        runtime.activeTurn.epoch !== epoch
+      )
+        throw new CodexHostSessionError('STALE', '远端任务已结束或切换，未发送补充')
+    }
+    assertTarget()
+    const { connection, client } = this.chatClient(session.machineId)
+    if (runtime.supplements?.turnId !== turnId || runtime.supplements.epoch !== epoch)
+      runtime.supplements = { turnId, epoch, receipts: new TurnSupplements<CodexHostSteerResult>() }
+    return runtime.supplements.receipts.submit(input.messageId, async () => {
+      const snapshot = await this.remote(connection, () => client.snapshot(sessionId))
+      const thread = record(snapshot['thread'])
+      if (
+        text(snapshot['activeTurnId']) !== turnId ||
+        text(record(snapshot['cursor'])['epoch']) !== epoch ||
+        (thread['id'] && thread['id'] !== sessionId)
+      )
+        throw new CodexHostSessionError('STALE', '远端任务已变化，未发送补充')
+      if (heldElsewhere(text(thread['nativeSendError']))) throw busyElsewhere()
+      await this.requireOwnCwd(session, thread)
+      const external = session.harness !== 'codex' || thread['modelProvider'] === 'codexhost'
+      if (external && thread['codexhostSupportsStrictSteer'] !== true)
+        throw new CodexHostSessionError('FAILED', '远端版本无法锁定目标任务，请升级 CodexHost')
+      assertTarget()
+      this.requireConversationPermission(session, snapshot)
+      this.requireChat(connection.id)
+      const current = this.connection(connection.id)
+      if (current.token !== connection.token || current.origin !== connection.origin)
+        throw new CodexHostSessionError('STALE', '这台电脑的连接已更换')
+      try {
+        const result = await client.chat('turn/steer', {
+          ...steerParams(sessionId, turnId, input),
+          ...(external ? { codexhostSteerStrictTarget: true } : {}),
+        })
+        const accepted = text(result['turnId'])
+        if (accepted === turnId && (!result['delivery'] || result['delivery'] === 'activeTurn'))
+          return { status: 'received' }
+        if (external && result['delivery'] === 'newTurn' && accepted && accepted !== turnId)
+          return { status: 'received', replacementTurnId: accepted }
+      } catch (error) {
+        this.mapError(error, connection)
+        if (
+          error instanceof CodexHostError &&
+          ['auth', 'local-token-rejected', 'incompatible'].includes(error.code)
+        )
+          return { status: 'rejected', error: '远端未接收补充，请检查登录状态和版本' }
+      } finally {
+        this.emitSession(session)
+      }
+      return { status: 'unknown', error: '远端接收未确认，请核对会话，勿重复发送' }
+    })
   }
 
   async interrupt(sessionId: string): Promise<void> {

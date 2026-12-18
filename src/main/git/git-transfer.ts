@@ -12,6 +12,8 @@ import { projectScope } from './project-sync-scope'
 import { fastForwardIfClean } from './git-fast-forward'
 
 export interface TransferContext {
+  /** Only the custom workspace creator can accept an unborn branch. */
+  allowEmpty?: boolean
   runner: Pick<GitExecutor, 'run'>
   expectedUpstreamUrl?: string
   authentication?: GitAuthentication
@@ -199,7 +201,13 @@ export async function transferRepository(
       ? await cloneInto(url, input.destination, input.branch || undefined)
       : await createCopy(url, input.branch || undefined)
     const branch = await run(path, ['symbolic-ref', '--short', 'HEAD'])
-    const head = await run(path, ['rev-parse', 'HEAD'])
+    let head: string
+    try {
+      head = await run(path, ['rev-parse', '--verify', 'HEAD'])
+    } catch (error) {
+      if (!context.allowEmpty || (await run(path, ['ls-remote', '--refs', 'origin']))) throw error
+      head = ''
+    }
     return {
       workspacePath: path,
       remoteUrl: url,

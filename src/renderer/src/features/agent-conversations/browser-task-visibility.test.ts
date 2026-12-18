@@ -96,11 +96,37 @@ afterEach(() => {
 })
 
 describe('browser-task-visibility', () => {
+  it('成功后立即隐藏，下载期间或下载失败时仍保留操作入口', () => {
+    const input = {
+      task: makeTask('success'),
+      conversation: makeConversation(),
+      activeConversationId: 'conv-1',
+      downloadsById: {},
+    }
+    expect(shouldShowBrowserTask(input)).toBe(false)
+    const stopped = makeTask('stopped', { status: 'cancelled', failureReason: 'user_interrupted' })
+    expect(shouldShowBrowserTask({ ...input, task: stopped })).toBe(false)
+    const interrupted = makeTask('interrupted', {
+      status: 'cancelled',
+      failureReason: 'tab_closed',
+    })
+    expect(shouldShowBrowserTask({ ...input, task: interrupted })).toBe(true)
+    const task = makeTask('download', { downloadIds: ['d'] })
+    for (const status of ['downloading', 'failed', 'completed'] as const) {
+      expect(
+        shouldShowBrowserTask({
+          ...input,
+          task,
+          downloadsById: { d: makeDownload('d', { status }) },
+        }),
+      ).toBe(status !== 'completed')
+    }
+  })
   describe('手动关闭与模块级瞬时状态（目标 1）', () => {
     it('终态且无未结下载的任务允许关闭，点击关闭后跨会话/重挂载不再复活，新任务正常显示', () => {
       const listener = vi.fn()
       const unsubscribe = subscribeDismissedBrowserTasks(listener)
-      const finished = makeTask('task-1', { status: 'completed' })
+      const finished = makeTask('task-1', { status: 'failed' })
       const failed = makeTask('task-failed', { status: 'failed' })
       const cancelled = makeTask('task-cancelled', { status: 'cancelled' })
       const conversation = makeConversation()
@@ -148,7 +174,7 @@ describe('browser-task-visibility', () => {
 
       // 同一会话后续产生的新任务（新 task.id）正常显示
       const nextTask = makeTask('task-2', {
-        status: 'completed',
+        status: 'failed',
         agentRunId: 'run-2',
         startedAt: 2_100,
         endedAt: 2_500,
@@ -176,7 +202,7 @@ describe('browser-task-visibility', () => {
   describe('下一轮消息自动收起且结束后不弹回（目标 2）', () => {
     it('同一会话发出下一轮消息时自动隐藏终态旧卡片，且下一轮结束后（activeRunId 变 null）不弹回', () => {
       const task = makeTask('task-1', {
-        status: 'completed',
+        status: 'failed',
         agentRunId: 'run-1',
         startedAt: 1_000,
         endedAt: 1_400,

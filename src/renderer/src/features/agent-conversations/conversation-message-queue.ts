@@ -55,6 +55,10 @@ export function installConversationMessageQueue(
         }
         if (
           (conversation.messageQueuePauseReason && replacement?.phase !== 'ready') ||
+          conversation.handoff?.switching ||
+          conversation.handoff?.pending ||
+          conversation.remoteReview ||
+          conversation.handoff?.remote?.active ||
           conversation.loading ||
           conversation.contextCompaction.status === 'compacting'
         )

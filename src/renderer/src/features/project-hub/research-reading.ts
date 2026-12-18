@@ -47,7 +47,7 @@ export function researchReading(r: Research, path: string[], scope: string, file
   for (const g of groups)
     add({
       产品: g.name,
-      来源: g.status ? 'products/' + g.id + '/status.json' : '临时归组',
+      来源: 'products/' + g.id + '/status.json',
       成员: g.projects,
       摘要: short(g.summary, 200),
       日期: g.updated,
@@ -70,9 +70,21 @@ export function researchReading(r: Research, path: string[], scope: string, file
       下一步: short(p.next ?? '', 180),
       待办来源: p.nextSource,
       仓库: p.repo,
-      地址待确认: p.unconfirmed,
-      缓存: !!p.history?.error,
-      最近提交: c && [c.sha, c.date, short(c.title, 120)],
+      所属产品: r.groups.filter((g) => g.members.includes(p)).map((g) => g.name),
+      版本: p.version,
+      资料日期: p.updated,
+      风险: p.risk.slice(0, 3).map((x) => [short(x.title, 160), x.source]),
+      统计: {
+        已完成: p.done.length || null,
+        待办: p.todo.length || null,
+        风险: p.risk.length || null,
+      },
+      最近提交: c && [
+        c.sha,
+        c.date,
+        short(c.title, 120),
+        p.status?.commit ? 'projects/' + p.id + '/status.json' : '汇总仓库',
+      ],
       发布: p.release,
       日记: p.content.latest?.path,
     })

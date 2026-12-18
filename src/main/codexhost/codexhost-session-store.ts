@@ -48,6 +48,7 @@ const notesSchema = z.object({
     z.object({
       title: z.string().min(1).max(200).optional(),
       hidden: z.boolean().optional(),
+      relayOwner: z.string().max(128).optional(),
       annotation: z.string().max(200).optional(),
       archivedAt: z.number().int().nonnegative().optional(),
     }),
@@ -145,6 +146,10 @@ export class CodexHostSessionStore {
         .filter((session) => session.machineId === machineId)
         .map((session) => session.id),
     ])
+  }
+
+  relayOwner(id: string) {
+    return this.loadNotes()[id]?.relayOwner
   }
 
   isHidden(id: string): boolean {

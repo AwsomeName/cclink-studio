@@ -637,7 +637,7 @@ function MainLayout(): React.ReactElement {
                 <HubAgent active={inHub}>
                   {!inHub &&
                   spacePanel &&
-                  activeTab?.settingsSection === 'personalization' &&
+                  (spacePanel.custom || activeTab?.settingsSection === 'personalization') &&
                   activeWorkspaceRef.kind === 'local' &&
                   activeWorkspaceRef.path === spacePanel.workspacePath ? (
                     <SpaceAgentPanel panel={spacePanel} />

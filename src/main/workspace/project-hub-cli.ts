@@ -3,7 +3,7 @@ import { constants } from 'node:fs'
 import { access } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
-import type { HubCatalog, HubOverview } from '../../shared/project-hub'
+import type { HubOverview } from '../../shared/project-hub'
 import { HubReadError, readGithubBoard, type HubTransport } from './project-hub-github'
 
 const loginHelp = '请先用 gh auth login 登录 github.com，或在 Studio 设置中配置 GitHub 连接。'
@@ -160,7 +160,6 @@ const viewer = z.object({
 export async function readGithubCliBoard(
   signal: AbortSignal,
   repo: string,
-  preset?: HubCatalog,
   previous?: HubOverview,
 ): Promise<HubOverview> {
   const executable = await installedGh()
@@ -169,7 +168,6 @@ export async function readGithubCliBoard(
   // sending any private repository name, then verify it on each GraphQL response.
   const identity = await request(executable, env, signal, 'user')
   const { login } = z.object({ login: z.string().min(1).max(100) }).parse(identity)
-  let switched = false
   const api: HubTransport = async (path, query) => {
     const result = await request(executable, env, signal, path, query)
     if (query) {
@@ -177,13 +175,11 @@ export async function readGithubCliBoard(
       if (!account.success)
         throw new HubReadError('GitHub CLI 未返回有效的登录账号，请检查登录或限流状态。')
       if (login !== account.data.data.viewer.login) {
-        switched = true
         throw new HubReadError('GitHub CLI 登录账号已切换，请刷新。')
       }
     }
     return result
   }
-  const board = await readGithubBoard(api, repo, preset, previous)
-  if (switched) throw new HubReadError('GitHub CLI 登录账号已切换，请刷新。')
+  const board = await readGithubBoard(api, repo, previous)
   return { ...board, cliLogin: login }
 }

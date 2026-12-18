@@ -11,6 +11,7 @@ import {
 } from '../../features/remote-desktop/desktop-keep-alive'
 import { CompanyWorkbench } from '../../features/company-workspace/CompanyWorkbench'
 import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
+import { CustomHome } from '../../features/personal-app/CustomHome'
 import { PersonalAppHome } from '../../features/personal-app/PersonalAppHome'
 import { useSpacePanel } from '../../features/personal-app/SpaceAgentPanel'
 import { WorkspaceHome } from '../../features/workspace-open/WorkspaceHome'
@@ -130,6 +131,12 @@ export function WorkbenchContent({
     personal.workspacePath === activeWorkspaceRef.path
       ? personal.workspacePath
       : undefined
+  const customPath = useWorkspaceStore((s) =>
+    s.settingsSnapshot?.customSpace ? s.settingsSnapshot.workspacePath : undefined,
+  )
+  const custom = activeWorkspaceRef.kind === 'local' && customPath === activeWorkspaceRef.path
+  const customSettings =
+    activeTab?.type === 'settings' && activeTab.settingsSection === 'personalization'
   const personalSettings =
     spacePath &&
     (groupTabs ?? tabs).find(
@@ -159,8 +166,17 @@ export function WorkbenchContent({
             <RemoteDesktopTab key={tab.id} tab={tab} active={activeTab?.id === tab.id} />
           ),
         )}
-        {(showHome ||
-          (spacePath && homeTab && tabs.some((t) => t.settingsSection === 'personalization'))) &&
+        {custom && customPath && (homeTab || customSettings || showHome) && (
+          <CustomHome
+            key={customPath + ':' + workspaceGeneration}
+            root={customPath}
+            settings={customSettings}
+            visible={showHome || customSettings}
+          />
+        )}
+        {!custom &&
+          (showHome ||
+            (spacePath && homeTab && tabs.some((t) => t.settingsSection === 'personalization'))) &&
           activeWorkspaceRef.kind !== 'global' && (
             <div style={showHome ? { display: 'contents' } : { display: 'none' }}>
               <WorkspaceHome key={(homeTab?.id ?? '') + (spacePath ? revision : '')} />

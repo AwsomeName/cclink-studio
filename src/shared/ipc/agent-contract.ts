@@ -1,3 +1,4 @@
+import { handoffKindSchema, localHandoffKindSchema } from '../agent-handoff'
 import { z } from 'zod'
 import type { IpcInvokeDefinition } from './contract'
 import { bindIpcParser, bindNoArgsIpc, ipcArgs } from './contract'
@@ -61,6 +62,30 @@ function mapCommandParseError(error: unknown): AgentCommandResult {
 }
 
 export const agentIpcContracts = {
+  handoff: bindIpcParser(agentIpc.handoff, (args) => {
+    requireArgs(args, 2, agentIpc.handoff.channel)
+    return ipcArgs(
+      agentConversationIdSchema.parse(args[0]),
+      z
+        .object({
+          from: localHandoffKindSchema,
+          targets: z.array(handoffKindSchema).min(1).max(3),
+          workspaceRef: workspaceRefSchema.optional(),
+          quotaRunId: boundedIdentifierSchema().optional(),
+          returningFromHost: z.literal(true).optional(),
+          api: z
+            .object({
+              provider: z.string().min(1).max(100),
+              apiBaseUrl: z.string().max(2048),
+              modelName: z.string().max(512),
+            })
+            .strict()
+            .optional(),
+        })
+        .strict()
+        .parse(args[1]),
+    )
+  }),
   saveMessageImages: bindIpcParser(agentIpc.saveMessageImages, (args) => {
     requireArgs(args, 2, agentIpc.saveMessageImages.channel)
     return ipcArgs(agentConversationIdSchema.parse(args[0]), agentImagesSchema.parse(args[1]))

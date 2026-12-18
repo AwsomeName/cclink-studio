@@ -4,7 +4,7 @@ import { useUIStore } from '../../stores/ui-store'
 import { useFsStore } from '../../stores/fs-store'
 import { ActivityPersonalizationIcon } from '../../components/activity-bar/activity-bar-icons'
 
-type Panel = { workspacePath: string; instance: string; preview: () => void }
+type Panel = { custom?: boolean; workspacePath: string; instance: string; preview: () => void }
 type Message = { user?: boolean; text: string; paths?: string[] }
 type Session = { path: string; draft: string; messages: Message[]; pending?: string }
 export const useSpacePanel = create<{
@@ -42,6 +42,10 @@ export function SpaceAgentPanel({ panel }: { panel: Panel }) {
   const update = (patch: Partial<Session>) =>
     useSpacePanel.setState({ session: { ...session, ...patch } })
   const { workspacePath, instance } = panel
+  const api = window.cclinkStudio.personalApp
+  const example = panel.custom
+    ? '新增学生页，首页显示学生和课题统计，先用示例数据'
+    : '把日记标题居中，正文保持不变'
   const send = async () => {
     const request = session.draft.trim()
     if (!request || session.pending) return
@@ -49,14 +53,14 @@ export function SpaceAgentPanel({ panel }: { panel: Panel }) {
     update({ draft: '', pending: instance, messages })
     let result: Message
     try {
-      const { edit, error } = await window.cclinkStudio.personalApp.control({
+      const { edit, error } = await (panel.custom ? api.workspace : api.control)({
         workspacePath,
         instance,
         action: 'customize',
         request,
       })
       result = edit
-        ? { text: edit.reply, paths: edit.paths }
+        ? { text: edit.reply + (error ? ' · ' + error : ''), paths: edit.paths }
         : { text: error ?? '未收到定制结果。' }
       if (edit?.paths.length) void useFsStore.getState().refreshWorkspace()
     } catch {
@@ -77,19 +81,39 @@ export function SpaceAgentPanel({ panel }: { panel: Panel }) {
           ×
         </button>
       </header>
-      <small>仅可修改「我的空间 / 应用/」内的页面源码</small>
+      <small>
+        仅可修改「{panel.custom ? workspacePath.split('/').at(-1) : '我的空间'} /
+        应用/」内的页面源码
+      </small>
       <div ref={log} role="log">
-        <p>你想怎么改「我的空间」？修改后，等你预览并确认才会生效。</p>
+        <p>
+          {panel.custom
+            ? '想怎么改这个空间？页面调整即时显示。需要访问资料时，由你决定是否允许。'
+            : '你想怎么改「我的空间」？修改后，等你预览并确认才会生效。'}
+        </p>
         {!session.messages.length && (
           <button
             onClick={() => {
-              update({ draft: '把日记标题居中，正文保持不变' })
+              update({ draft: example })
               input.current?.focus()
             }}
           >
-            把日记标题居中，正文保持不变
+            {example}
           </button>
         )}
+        {panel.custom &&
+          ['把首页标题居中', '在首页显示资料/组会记录.md，仅申请只读权限'].map((text) => (
+            <button
+              className="custom-suggestion"
+              key={text}
+              onClick={() => {
+                update({ draft: text })
+                input.current?.focus()
+              }}
+            >
+              {text}
+            </button>
+          ))}
         {session.messages.map((message, i) => (
           <div key={i} className={message.user ? 'user' : ''}>
             <p>{message.text}</p>
@@ -98,7 +122,9 @@ export function SpaceAgentPanel({ panel }: { panel: Panel }) {
                 {message.paths.map((p) => (
                   <code key={p}>✓ 应用/{p}</code>
                 ))}
-                <button onClick={panel.preview}>预览修改 →</button>
+                <button onClick={panel.preview}>
+                  {panel.custom ? '查看效果 →' : '预览修改 →'}
+                </button>
               </>
             )}
           </div>
@@ -131,7 +157,7 @@ export function SpaceAgentPanel({ panel }: { panel: Panel }) {
             <button
               type="button"
               onClick={() =>
-                void window.cclinkStudio.personalApp.control({
+                void (panel.custom ? api.workspace : api.control)({
                   workspacePath,
                   instance,
                   action: 'stopEdit',

@@ -154,6 +154,24 @@ interface AgentState {
   markCompletionViewed: (id: string) => void
   renameConversation: (id: string, title: string, annotation?: string) => void
   loadAffairHistory: (affairId: string) => Promise<void>
+  updateHandoff: (
+    id: string,
+    patch: Partial<
+      Pick<
+        AgentConversationState,
+        | 'handoff'
+        | 'remoteReview'
+        | 'handoffOrder'
+        | 'runtimeBinding'
+        | 'sessionId'
+        | 'sessionCompatibilityFingerprint'
+        | 'contextUsage'
+        | 'supplementSupported'
+        | 'lastRunConfigurationReceipt'
+        | 'messageQueuePauseReason'
+      >
+    >,
+  ) => void
   startOwnerDeskSegment: (id: string, runtimeBinding: AgentRuntimeBinding) => void
   bindOwnerDesk: (id: string, path: string, title: string) => Promise<void>
   markAsWorkConversation: (id: string, runtime: ConversationRuntimeRef) => void
@@ -168,7 +186,11 @@ interface AgentState {
 
   // --- 当前/指定会话 Actions ---
   setInput: (text: string, conversationId?: string) => void
-  setSupplementSupported: (supported: boolean, conversationId?: string) => void
+  setSupplementSupported: (
+    supported: boolean,
+    conversationId?: string,
+    viaRestart?: boolean,
+  ) => void
   beginSupplement: (content: string, conversationId: string, runId: string) => string | null
   finishSupplement: (
     messageId: string,
@@ -196,7 +218,11 @@ interface AgentState {
   addSystemMessage: (
     content: string,
     conversationId?: string,
-    options?: { remedy?: AgentMessageRemedy },
+    options?: {
+      remedy?: AgentMessageRemedy
+      origin?: 'handoff' | 'review'
+      browserFailureRunId?: string
+    },
   ) => void
   beginRun: (
     conversationId?: string,
@@ -1105,11 +1131,14 @@ function clearedConversation(current: AgentConversationState): AgentConversation
   return {
     ...current,
     messages: fresh.messages,
+    handoff: undefined,
+    remoteReview: undefined,
     sessionId: null,
     sessionCompatibilityFingerprint: null,
     streamingMessageId: null,
     activeImageDraft: undefined,
     supplementSupported: false,
+    supplementViaRestart: false,
     activeRunSupplementContextKey: undefined,
     backendState: fresh.backendState,
     runStatus: 'idle',
@@ -1157,6 +1186,8 @@ function checkHistoryAction(
   if (!conversation) throw new Error('会话已不存在')
   if (isWorkspaceStateRestoring()) throw new Error('工作空间正在恢复，请稍后重试')
   if (action === 'clear' && conversation.archivedAt) throw new Error('请先恢复已归档会话')
+  if (conversation.handoff?.switching || conversation.remoteReview)
+    throw Error('请先核对远端任务或等待交接完成')
   const busy = conversationBusyStatus(conversation, state.pendingConfirmations)
   if (action !== 'restore' && busy) throw new Error('会话' + busy + '，请先结束本轮任务')
   return conversation
@@ -1395,6 +1426,18 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       }
       return { conversations, conversationOrder: [...state.conversationOrder, ...appended] }
     })
+  },
+  updateHandoff: (id, patch) => {
+    const prior = get().conversations[id]?.handoff
+    const grantChanged =
+      patch.handoff &&
+      (patch.handoff.remote !== prior?.remote ||
+        (patch.handoff.remote && patch.handoff.auto !== prior?.auto))
+    set((state) =>
+      updateConversation(state, id, (current) => ({ ...current, ...patch, updatedAt: Date.now() })),
+    )
+    if (grantChanged || patch.runtimeBinding || patch.handoffOrder || 'remoteReview' in patch)
+      void persistConversationWorkspace(id)
   },
   startOwnerDeskSegment: (id, runtimeBinding) =>
     set((state) =>
@@ -1662,11 +1705,12 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       })),
     ),
 
-  setSupplementSupported: (supported, conversationId) =>
+  setSupplementSupported: (supported, conversationId, viaRestart = false) =>
     set((state) =>
       updateConversation(state, conversationId, (conversation) => ({
         ...conversation,
         supplementSupported: supported,
+        supplementViaRestart: !supported && viaRestart,
       })),
     ),
 
@@ -1676,7 +1720,9 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       !current ||
       current.activeRunId !== runId ||
       current.runStatus === 'cancelling' ||
-      current.messages.some((message) => message.supplement?.status === 'pending')
+      current.messages.some(
+        (message) => message.supplement?.runId === runId && message.supplement.status === 'pending',
+      )
     )
       return null
     const id = crypto.randomUUID()
@@ -1887,10 +1933,11 @@ export const useAgentStore = create<AgentState>((set, get) => ({
   addUserMessage: (content, conversationId, resources) =>
     set((state) =>
       updateConversation(state, conversationId, (conversation) => {
+        const messageId = `user-${crypto.randomUUID()}`
         const messages = [
           ...conversation.messages,
           {
-            id: `user-${crypto.randomUUID()}`,
+            id: messageId,
             role: 'user' as const,
             content: [{ type: 'text' as const, text: content }],
             rawText: content,
@@ -1937,12 +1984,15 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         messages: [
           ...conversation.messages,
           {
-            id: `system-${crypto.randomUUID()}`,
+            id: `${options?.origin ?? 'system'}-${crypto.randomUUID()}`,
             role: 'system' as const,
             content: [{ type: 'text' as const, text: content }],
             rawText: content,
             timestamp: Date.now(),
             ...(options?.remedy ? { remedy: options.remedy } : {}),
+            ...(options?.browserFailureRunId
+              ? { browserFailureRunId: options.browserFailureRunId }
+              : {}),
           },
         ],
         updatedAt: Date.now(),
@@ -1959,6 +2009,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         backendState: 'connecting' as AgentBackendState,
         runStatus: 'starting',
         supplementSupported: false,
+        supplementViaRestart: false,
         activeRunSupplementContextKey:
           supplementContextKey ??
           JSON.stringify([

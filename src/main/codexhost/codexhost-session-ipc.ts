@@ -1,9 +1,10 @@
+import { ordinaryAgentChat } from '../../shared/agent-handoff'
 import { z } from 'zod'
 import type { BrowserWindow } from 'electron'
 import type { CodexHostWorkspaceResult } from '../../shared/codexhost-workspace'
 import { HARNESS_ID_PATTERN } from '../../shared/codexhost-session'
 import { bindIpcParser } from '../../shared/ipc/contract'
-import { agentImagesSchema } from '../../shared/ipc/image-attachment-schema'
+import { agentImageSchema, agentImagesSchema } from '../../shared/ipc/image-attachment-schema'
 import {
   codexHostWorkspaceIpc,
   codexHostWorkspaceIpcEvents,
@@ -103,6 +104,33 @@ export function registerCodexHostSessionIpc(
   )
   registerTrustedIpcContract(
     bindIpcParser(
+      codexHostWorkspaceIpc.startReview,
+      one(
+        z
+          .object({
+            machineId: z.string().uuid(),
+            text: z.string().trim().min(1).max(16000),
+            relay: z
+              .object({
+                conversationId: z.string().max(128).refine(ordinaryAgentChat),
+                images: agentImagesSchema.pipe(z.array(agentImageSchema.strict())).optional(),
+                previous: z
+                  .object({ sessionId: sessionIdSchema, turnId: sessionIdSchema })
+                  .strict()
+                  .optional(),
+              })
+              .strict()
+              .optional(),
+          })
+          .strict(),
+      ),
+      invalid,
+    ),
+    guard,
+    (_event, input) => result((service) => service.startReview(input)),
+  )
+  registerTrustedIpcContract(
+    bindIpcParser(
       codexHostWorkspaceIpc.createSession,
       one(
         z
@@ -183,6 +211,26 @@ export function registerCodexHostSessionIpc(
     guard,
     (_event, input) =>
       result(async (service) => (await service.forgetRemoved(input.sessionId), null)),
+  )
+  registerTrustedIpcContract(
+    bindIpcParser(
+      codexHostWorkspaceIpc.steer,
+      one(
+        z
+          .object({
+            ref: codexHostWorkspaceRefSchema,
+            sessionId: sessionIdSchema,
+            epoch: sessionIdSchema,
+            turnId: sessionIdSchema,
+            messageId: z.string().uuid(),
+            content: z.string().trim().min(1).max(8192),
+          })
+          .strict(),
+      ),
+      invalid,
+    ),
+    guard,
+    (_event, input) => result((service) => service.steer(input)),
   )
   registerTrustedIpcContract(
     bindIpcParser(

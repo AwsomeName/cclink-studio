@@ -4,6 +4,8 @@
 - 日期：2026-11-10
 - 取代 ADR 0012 中 Claude 必备启动基线、新会话默认 Claude 及禁止复用本机 Codex 文件登录的条款。
 
+> 后续修订（2026-12-18）。下文禁止 Full Access 的原始限制已由 [ADR 0060](./0060-personal-space-full-machine-access.md) 的「我的空间」逐条授权和 [ADR 0062](./0062-agent-full-access.md) 的本机「完全访问」档修订。普通项目选中该档也可跨项目操作。普通本地对话继承 CLI 外部 MCP 的条件见 [ADR 0064](./0064-native-cli-mcp.md)。禁止持久策略批准的约束仍有效。
+
 ## 用户验收
 
 打开本地工作空间，新建会话看到 Codex，发送消息得到真实流式回复；通过 Studio 工具读取工作空间文件；取消运行后可继续；重启可恢复会话。新建空会话可选择 Claude Code，继续仅使用 Studio 的 Claude API Key。旧会话不自动换引擎。
@@ -17,7 +19,9 @@
 从主进程接受发送、开始准备运行起，既有 run 所有权即禁止重叠发送或恢复请求替换后端，
 不能等到后端进程连接后才锁定。
 
-Codex 自己读取本机文件登录；Studio 不复制或展示 token，不修改全局配置、不执行登录/退出。强制文件凭证存储。（2026-12-10 起 Codex 不再运行在 Studio 的凭证沙箱内，见 ADR 0050。）已有 Codex 登录只存在钥匙串时明确失败，不能迁移钥匙串。外部 MCP、插件、hooks、原生浏览器和自动多 Agent 不继承到 Studio 运行；只接受当前运行的 Studio MCP 会话。权限不允许扩大为 Full Access 或持久策略批准。
+Codex 自己读取本机文件登录；Studio 不复制或展示 token，不修改全局配置、不执行登录/退出。强制文件凭证存储。（2026-12-10 起 Codex 不再运行在 Studio 的凭证沙箱内，见 ADR 0050。）已有 Codex 登录只存在钥匙串时明确失败，不能迁移钥匙串。
+
+> 原始策略（外部 MCP 和 Full Access 已分别由 0064、0060 与 0062 修订，见页首）。外部 MCP、插件、hooks、原生浏览器和自动多 Agent 不继承到 Studio 运行；只接受当前运行的 Studio MCP 会话。权限不允许扩大为 Full Access 或持久策略批准。
 
 账号来源进一步限定为 Codex 的 ChatGPT 文件登录与官方 OpenAI 提供商：清理继承的 API Key
 和 API 端点环境变量，启动前检查实际账号类型和有效配置，不接受 API Key、免认证提供商或

@@ -15,11 +15,12 @@ function closestCopySurface(node: Node): Element | null {
   return element?.closest('.conversation-copy-surface') ?? null
 }
 
-function getConversationSelection(): string | null {
+function getConversationSelection(surface?: Element): string | null {
   const selection = window.getSelection()
   const text = selection?.toString() ?? ''
   if (!selection || !text.trim() || !selection.anchorNode || !selection.focusNode) return null
   const anchorSurface = closestCopySurface(selection.anchorNode)
+  if (surface && anchorSurface !== surface) return null
   const focusSurface = closestCopySurface(selection.focusNode)
   return anchorSurface && anchorSurface === focusSurface ? text : null
 }
@@ -27,8 +28,11 @@ function getConversationSelection(): string | null {
 export function useConversationSelectionMenu(): void {
   useEffect(() => {
     const handleContextMenu = (event: MouseEvent): void => {
-      if (isEditableTarget(event.target)) return
-      const text = getConversationSelection()
+      if (!(event.target instanceof Node) || isEditableTarget(event.target)) return
+      // A selection can survive a right click on a session row or in another pane.
+      const surface = closestCopySurface(event.target)
+      if (!surface) return
+      const text = getConversationSelection(surface)
       if (!text) return
       event.preventDefault()
       event.stopPropagation()

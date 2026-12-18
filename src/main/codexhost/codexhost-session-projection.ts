@@ -1,3 +1,4 @@
+import { codexUsageLimit } from '../../shared/agent-handoff'
 import type {
   CodexHostInteractionView,
   CodexHostInterruptReason,
@@ -148,10 +149,20 @@ export function projectSnapshot(snapshot: Record<string, unknown>, hints: Projec
       if (state === 'waiting-approval' && interactions.some((i) => i.turnId === id && i.questions))
         state = 'waiting-question'
       const reason = state === 'interrupted' ? hints.reasons.get(id) : undefined
+      const exhausted =
+        state === 'failed' && codexUsageLimit(record(turn['error'])['codexErrorInfo'])
+      const raw = turn['items']
+      const replayable =
+        exhausted &&
+        turn['itemsView'] !== 'summary' &&
+        Array.isArray(raw) &&
+        raw.filter((item) => record(item)['type'] === 'userMessage').length === 1 &&
+        raw.every((item) => ['userMessage', 'reasoning'].includes(String(record(item)['type'])))
       const error = text(record(turn['error'])['message']) ?? text(turn['error'])
       return {
         id,
         state,
+        ...(exhausted ? { quota: replayable ? ('exhausted' as const) : ('review' as const) } : {}),
         ...(typeof turn['startedAt'] === 'number' && turn['startedAt'] > 0
           ? { startedAt: Math.round(turn['startedAt'] * 1000) }
           : {}),

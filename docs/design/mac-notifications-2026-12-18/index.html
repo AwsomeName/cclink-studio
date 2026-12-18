@@ -540,6 +540,204 @@
       color: var(--blue);
       margin: 5px 0;
     }
+
+    #gear {
+      margin-left: auto;
+      white-space: nowrap;
+      padding: 3px 8px;
+    }
+    .where {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      color: #adc7df;
+      background: #1f2b36;
+      padding: 8px 12px;
+      border-radius: 6px;
+      font-size: 13px;
+    }
+    .where button {
+      margin-left: auto;
+    }
+    .settings-tabs {
+      display: flex;
+      gap: 20px;
+      border-bottom: 1px solid var(--line);
+      margin: 10px 0 18px;
+    }
+    .settings-tabs button {
+      border: 0;
+      border-radius: 0;
+      border-bottom: 2px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      padding: 9px 0;
+    }
+    .settings-tabs button.active {
+      color: white;
+      border-color: #44a5f8;
+    }
+    .plan .row {
+      padding: 8px 0;
+      gap: 6px;
+    }
+    .plan .row button {
+      padding: 4px 8px;
+      font-size: 13px;
+    }
+    .plan time {
+      font-size: 13px;
+      color: var(--blue);
+      min-width: 82px;
+      font-variant-numeric: tabular-nums;
+    }
+    .plan .row span {
+      overflow-wrap: anywhere;
+      min-width: 120px;
+    }
+    .plan .flex {
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+    .plan h2 {
+      margin: 0;
+    }
+    .plan input {
+      width: 100%;
+    }
+    .plan fieldset {
+      border: 0;
+      padding: 0;
+      margin: 0;
+    }
+    .plan fieldset label {
+      display: block;
+      margin-bottom: 10px;
+    }
+    .plan input[type='time'] {
+      width: 130px;
+      margin-left: 8px;
+    }
+    .plan .box {
+      margin-bottom: 0;
+    }
+    @media (max-width: 650px) {
+      .bar .dots,
+      .bar .sep {
+        display: none;
+      }
+      .bar {
+        flex-wrap: wrap;
+      }
+      .plan .row span {
+        min-width: 125px;
+      }
+    }
+
+    #projectGear {
+      width: 100%;
+      border: 0;
+      border-top: 1px solid var(--line);
+      border-radius: 0;
+      text-align: left;
+      font-size: 13px;
+      padding: 10px 20px;
+    }
+    .scope {
+      color: #a6d2fa;
+      font-size: 12px;
+      display: inline-block;
+      font-weight: 500;
+    }
+    .where select {
+      padding: 5px 8px;
+      font-size: 13px;
+      color: #def0ff;
+      background: #1a2834;
+      border-color: #42647e;
+    }
+    .where .filters {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+    .where .filters button {
+      margin: 0;
+      font-size: 13px;
+    }
+    .where .filters .link {
+      color: #c1cdd8;
+      padding: 6px 10px;
+    }
+    .where {
+      justify-content: space-between;
+    }
+    .plan .box {
+      margin-top: 12px;
+    }
+    .plan .line > span {
+      overflow-wrap: anywhere;
+    }
+    .plan .row small {
+      margin: 0;
+    }
+    .plan .row time {
+      min-width: 85px;
+    }
+
+    .doclink {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      margin: 6px 0;
+    }
+    .doclink span {
+      color: #b4c2ce;
+      margin-right: auto;
+    }
+    .dialogue {
+      background: #202e3a;
+      border: 1px solid #354959;
+      padding: 15px;
+      margin: 18px 0;
+      border-radius: 8px;
+    }
+    .dialogue form {
+      padding-top: 0;
+      border-top: 0;
+      margin: 10px 0;
+    }
+    #original {
+      margin: 8px 0;
+      display: block;
+      background: #13161a;
+      border: 1px solid #343d47;
+      border-radius: 6px;
+      width: 100%;
+      min-height: 425px;
+      resize: vertical;
+      color: #d4e5ef;
+      font:
+        13px/1.6 ui-monospace,
+        monospace;
+      padding: 14px;
+      tab-size: 2;
+    }
+    #original:focus {
+      outline: 1px solid var(--blue);
+    }
+    #diff {
+      color: #bef0de;
+      font-size: 13px;
+      overflow-wrap: anywhere;
+    }
+    #issue {
+      color: #ffbd86;
+      font-size: 13px;
+    }
   </style>
   <header>
     <div class="flex">
@@ -563,9 +761,11 @@
   <main>
     <div class="window">
       <div class="bar">
-        <i class="dots"></i>CCLink Studio <span class="sep">/</span><span id="context"></span>
+        <i class="dots"></i>CCLink Studio <span class="sep">/</span><span id="context"></span
+        ><button id="gear" onclick="openPlans()">⚙ Studio 设置</button>
       </div>
       <section id="app"></section>
+      <button id="projectGear" onclick="openProject()">⚙ 项目设置　·　产品研发</button>
     </div>
     <aside>
       <div class="desktop">
@@ -617,6 +817,7 @@
     <span>仅在此页模拟，刷新后重置。不会更改 Mac 设置或发送真实通知。</span
     ><button class="link" onclick="location.reload()">重置演示</button>
   </div>
+  <script src="reminder-documents.js"></script>
   <script>
     const $ = (id) => document.getElementById(id)
     const esc = (s) =>
@@ -626,7 +827,48 @@
         .replaceAll('>', '&gt;')
         .replaceAll('"', '&quot;')
     const icon = '../../../resources/icon.png'
-    const tabs = ['时刻提醒', '后台工作', '主动消息', '通知设置']
+    const tabs = ['时刻提醒', '后台工作', '主动消息']
+    let pane = 'plans',
+      paused = false,
+      editing = null,
+      lastTab = 0,
+      overrides = {}
+    const trigger = (i) => overrides[i] ?? mins(rows[i][0]) - lead
+    const scopeNames = { personal: 'Studio 个人', project: '项目 · 产品研发', all: '全部' }
+    let projectPage = false,
+      filter = 'all',
+      groupScope = 'project',
+      manualScope = 'project',
+      singles = {},
+      serial = 0
+    const visible = (scope) => filter === 'all' || filter === scope
+    function picker(key, value, label) {
+      return `<label>保存到　<select aria-label="${label}" onchange="${key}=this.value">${['project', 'personal'].map((k) => `<option value="${k}" ${value === k ? 'selected' : ''}>${scopeNames[k]}</option>`).join('')}</select></label>`
+    }
+    function openProject() {
+      projectPage = true
+      filter = 'project'
+      pane = 'plans'
+      enter(3)
+    }
+    function manage(scope) {
+      if (scope === 'project') openProject()
+      else {
+        openPlans()
+        filter = 'personal'
+        draw()
+      }
+    }
+    function openPlans() {
+      projectPage = false
+      filter = 'all'
+      pane = 'plans'
+      enter(3)
+    }
+    function back() {
+      enter(lastTab)
+    }
+
     const rows = [
       ['07:30', '08:00', '自然醒，缓一缓'],
       ['08:00', '08:45', '起床、洗漱、早餐'],
@@ -658,7 +900,6 @@
       chosen = new Set([3, 4, 5, 6, 7, 8, 9]),
       skips = {},
       states = {},
-      single = null,
       draft = null,
       highlight = '',
       notice = '',
@@ -673,6 +914,7 @@
       seen = null
     const prefs = {
       schedule: true,
+      condition: true,
       approval: true,
       done: true,
       fail: true,
@@ -700,7 +942,12 @@
       title +
       '</button>'
     function enter(i) {
+      if (opened !== null && !cleanEditor() && !confirm('有未保存的修改，确定放弃并离开吗？'))
+        return
+      if (i !== 3) lastTab = i
+      opened = null
       tab = i
+      editing = null
       notice = ''
       highlight = ''
       banner = null
@@ -708,21 +955,22 @@
     }
     function nextTime(i) {
       const first = active ? start : day(now)
-      const end = repeat === 2 ? day(now) + 2 : first + (repeat === 1 ? 2 : 0)
+      const end =
+        repeat === 2 ? Math.max(day(now) + 2, (skips[i] ?? 0) + 1) : first + (repeat === 1 ? 2 : 0)
       for (let d = Math.max(first, day(now)); d <= end; d++) {
-        const at = d * 1440 + mins(rows[i][0]) - lead
-        if (at > now && at > (skips[i] ?? -1)) return at
+        const at = d * 1440 + trigger(i)
+        if (at > now && d > (skips[i] ?? -1)) return at
       }
       return null
     }
     function upcoming() {
       const list = []
-      if (active)
+      if (active && !paused)
         for (const i of chosen) {
           const at = nextTime(i)
-          if (at !== null) list.push({ at, i, text: rows[i][2] })
+          if (at !== null) list.push({ at, i, text: reminderText(i), scope: groupScope })
         }
-      if (single && single.at > now) list.push(single)
+      for (const item of Object.values(singles)) if (!item.paused && item.at > now) list.push(item)
       return list.sort((a, b) => a.at - b.at)
     }
     function toggle(i) {
@@ -737,11 +985,20 @@
       states = {}
       skips = {}
       highlight = ''
-      notice = ''
+      notice =
+        '已保存到「' +
+        scopeNames[groupScope] +
+        '」。可在' +
+        (groupScope === 'project' ? '项目设置 → 提醒计划' : 'Studio 设置 → 通用 → 通知与提醒') +
+        '管理。'
       draw()
     }
     function edit() {
       active = false
+      for (const key of Object.keys(messages)) delete messages[key]
+      notes.delete('routine')
+      paused = false
+      overrides = {}
       banner = null
       skips = {}
       notice = '已撤销这组提醒。重新选择并确认后生效。'
@@ -750,9 +1007,17 @@
     }
     function changeItem(i, skip) {
       if (skip) {
-        skips[i] = nextTime(i)
+        skips[i] = day(nextTime(i))
         states[i] = '已跳过'
-      } else chosen.delete(i)
+      } else {
+        chosen.delete(i)
+        if (!chosen.size) {
+          active = false
+          paused = false
+          overrides = {}
+          skips = {}
+        }
+      }
       banner = null
       notice = skip ? '已跳过下次提醒。' : '已取消「' + rows[i][2] + '」。'
       highlight = ''
@@ -784,7 +1049,9 @@
     }
     function saveSingle() {
       if (draft && draft.at > now) {
-        single = draft
+        const i = --serial
+        singles[i] = { ...draft, i, scope: manualScope, fromChat: true }
+        manualScope = 'project'
         draft = null
         manual = ''
         notice = ''
@@ -834,10 +1101,21 @@
           ? '<span class="status">' +
             range +
             ' · ' +
-            (lead ? '提前 ' + lead + ' 分钟' : '准点提醒') +
+            (Object.keys(overrides).length
+              ? '按各项时间'
+              : lead
+                ? '提前 ' + lead + ' 分钟'
+                : '准点提醒') +
             '</span>'
           : '<span class="muted">勾选要提醒的时段</span>') +
         '</div>' +
+        '<div class="where">' +
+        (active
+          ? (paused ? '已暂停' : '已保存') + ' · ' + scopeNames[groupScope]
+          : picker('groupScope', groupScope, '这组提醒保存到')) +
+        (active ? btn('管理提醒', 'manage(groupScope)', 'link') : '<span>整组只保存一份</span>') +
+        '</div>' +
+        (active ? docLink('routine') : '') +
         '<div class="table"><table><thead><tr><th>' +
         (active
           ? ''
@@ -947,19 +1225,13 @@
               : '请选择还有未来触发时间的时段。') +
             '</div>') +
         '<div id="manual">' +
-        (single
-          ? '<div class="box ' +
-            (highlight === 'single' ? 'note' : '') +
-            '"><div class="line"><strong>' +
-            esc(single.text) +
-            '</strong>' +
-            btn('移除', 'single=null;banner=null;draw()', 'link') +
-            '</div>' +
-            stamp(single.at) +
-            ' · ' +
-            (single.at > now ? '仅一次' : single.state) +
-            '</div>'
-          : '') +
+        Object.values(singles)
+          .filter((item) => item.fromChat)
+          .map(
+            (item) =>
+              `<div id="single${item.i}" class="box ${highlight === 'single' + item.i ? 'note' : ''}"><div class="line"><strong>${esc(item.text)}</strong>${btn('管理提醒', "manage('" + item.scope + "')", 'link')}</div>${stamp(item.at)} · ${scopeNames[item.scope]} · ${item.at > now ? (item.paused ? '已暂停' : '仅一次') : item.state || '已过'}</div>`,
+          )
+          .join('') +
         '<form onsubmit="parseText(event)"><input id="request" aria-label="对话设置提醒" maxlength="88" value="' +
         esc(manual) +
         '" oninput="manual=this.value;draft=null;document.getElementById(\'confirm\')?.remove()" placeholder="半小时后提醒我看构建结果">' +
@@ -970,8 +1242,10 @@
             esc(draft.text) +
             '</b><p>' +
             stamp(draft.at) +
-            ' · 上海时间 · 仅一次</p>' +
-            btn(single ? '替换单次提醒' : '确认创建', 'saveSingle()', 'primary') +
+            ' · 上海时间 · 仅一次</p><div class="where">' +
+            picker('manualScope', manualScope, '单次提醒保存到') +
+            '</div><br>' +
+            btn('确认创建', 'saveSingle()', 'primary') +
             ' ' +
             btn('取消', 'draft=null;draw()') +
             '</div>'
@@ -987,7 +1261,7 @@
       else if (kind === 'custom' && source && muted)
         notice = '该 Bot 正在免打扰，消息只在交办里显示。'
       else if (blocked) notice = '模拟系统已阻止通知。请在系统设置的「通知」中允许 CCLink Studio。'
-      else banner = { title, text, target, tab }
+      else banner = { title, text, target, tab: kind === 'schedule' ? 0 : tab }
       draw()
       if (innerWidth <= 960) document.querySelector('aside').scrollIntoView({ block: 'start' })
     }
@@ -999,7 +1273,7 @@
       for (const item of due) states[item.i] = miss ? '已错过' : '已到时'
       now = end
       highlight = ''
-      if (single && due.includes(single)) single.state = miss ? '已错过' : '已到时'
+      for (const item of due) if (item.i < 0) item.state = miss ? '已错过' : '已到时'
       const item = due[0],
         r = rows[item.i]
       if (miss) {
@@ -1013,13 +1287,30 @@
         'schedule',
         due.length > 1 ? due.length + ' 项提醒到时间了' : item.text,
         extra + (due.length > 1 ? due.map((x) => x.text).join('、') : '点击查看原安排'),
-        item.i === -1 ? 'single' : 'r' + item.i,
+        item.i < 0 ? 'single' + item.i : 'r' + item.i,
       )
     }
     function visit() {
+      if (!cleanEditor()) return
       if (!banner) return
       const b = banner
       banner = null
+      if (b.target === 'weekly') {
+        openDoc('weekly')
+        notice = '已回到周报提醒，未执行其他操作。'
+        draw()
+        return
+      }
+      opened = null
+      const linked = Object.values(singles).find((item) => 'single' + item.i === b.target)
+      if (linked && !linked.fromChat) {
+        manage(linked.scope)
+        notice = '已定位到「' + scopeNames[linked.scope] + '」的提醒。'
+        highlight = b.target
+        draw()
+        $(highlight)?.scrollIntoView({ block: 'center' })
+        return
+      }
       tab = b.tab
       highlight = b.target
       notice =
@@ -1105,8 +1396,9 @@
           : '')
       )
     }
-    function settings() {
+    function preferences() {
       const options = {
+        condition: ['条件提醒', '条件命中时发送，在提醒文档中修改规则。'],
         schedule: ['时刻提醒', '按已确认的时间发送，前台也提醒。'],
         approval: ['需要我处理', '工具审批等有明确请求的操作。'],
         done: ['Agent 已回复', '仅提醒后台会话的本轮结束。'],
@@ -1115,7 +1407,6 @@
         preview: ['显示通知内容', '关闭后只显示 Studio 名称和通用提示。'],
       }
       return (
-        '<h2>通用　/　通知与提醒</h2>' +
         Object.entries(options)
           .map(
             ([k, [title, info]]) =>
@@ -1129,15 +1420,118 @@
               k +
               '\']=this.checked;enter(3)"></label>',
           )
-          .join('') +
-        '<p class="hint">仅在这台 Mac 生效。关闭系统横幅不会取消计划或更改任务。</p>'
+          .join('') + '<p class="hint">仅在这台 Mac 生效。关闭系统横幅不会取消计划或更改任务。</p>'
       )
+    }
+    function settings() {
+      if (projectPage)
+        return `<div class="line"><h1>提醒计划</h1>${btn('返回工作台', 'back()')}</div>${plans()}`
+
+      return `<div class="line"><h1>通知与提醒</h1>${btn('返回工作台', 'back()')}</div>
+        <div class="settings-tabs">${['plans', 'preferences'].map((id, i) => btn(['提醒计划', '通知偏好'][i], "pane='" + id + "';enter(3)", pane === id ? 'active' : '')).join('')}</div>
+        ${pane === 'plans' ? plans() : preferences()}`
+    }
+    function plans() {
+      const group = active && chosen.size
+      const status = paused
+        ? '已暂停'
+        : repeat === 1
+          ? date(start * 1440) + ' 至 ' + date((start + 2) * 1440)
+          : repeat === 0
+            ? date(start * 1440)
+            : '每天'
+      return `<div class="plan">
+        ${
+          projectPage
+            ? `<div class="where"><strong>项目 · 产品研发</strong>${btn('查看全部提醒', 'openPlans()', 'link')}</div>
+        <p class="hint">只显示本项目的提醒。切换项目后继续提醒，项目目录不可用时暂停。</p>`
+            : `<div class="where"><div class="filters">${['all', 'personal', 'project'].map((key) => btn(scopeNames[key], "filter='" + key + "';enter(3)", filter === key ? 'primary' : 'link')).join('')}</div></div>
+        <p class="hint">每条提醒只保存在标明的位置。在这里修改项目提醒，项目设置会同步显示。</p>`
+        }
+        ${
+          group && visible(groupScope)
+            ? `<div class="box">
+        <div class="line"><h2>这几天的作息安排</h2>${btn(paused ? '恢复整组' : '暂停整组', 'paused=!paused;enter(3)')}</div>
+        <div class="line"><small><b class="scope">${scopeNames[groupScope]}</b>　${status} · ${chosen.size} 项</small>${btn('查看来源会话', 'enter(0)', 'link')}</div>
+        ${docLink('routine')}
+        ${[...chosen]
+          .sort((a, b) => trigger(a) - trigger(b))
+          .map((i) => planRow(i, reminderText(i), nextTime(i), paused))
+          .join('')}</div>`
+            : ''
+        }
+        ${!group ? `<div class="line row"><span>从会话时间表批量创建</span>${btn('选择时段', 'enter(0)')}</div>` : ''}
+        ${visible('project') ? weeklyCard() : ''}
+        <div class="box"><div class="line"><h2>单次提醒</h2>${editing === null ? btn('新建提醒', "editing='new';draw()") : ''}</div>
+        ${editing === 'new' ? planRow('new', '', now + 30, false) : ''}
+        ${
+          Object.values(singles)
+            .filter((x) => visible(x.scope))
+            .sort((a, b) => a.at - b.at)
+            .map((x) => planRow(x.i, x.text, x.at, x.paused) + docLink(x.i))
+            .join('') || (editing === 'new' ? '' : '<p class="muted">这里还没有单次提醒。</p>')
+        }
+        </div></div>`
+    }
+    function planRow(i, title, at, isPaused) {
+      const one = i < 0 || i === 'new'
+      const single = singles[i]
+      const valid = at !== null && at > now
+      const t = one ? at : trigger(i)
+      if (editing === i) {
+        return `<fieldset class="row"><legend>${one ? '单次提醒' : esc(title)}</legend>
+        ${one ? '<label>提醒内容<input id="titleInput" maxlength="88" value="' + esc(title) + '" placeholder="例如，带充电器"></label>' : ''}
+        ${i === 'new' && filter === 'all' ? '<label>保存到　<select id="newScope"><option value="personal">Studio 个人</option><option value="project">项目 · 产品研发</option></select></label>' : '<small>保存到　' + scopeNames[single?.scope ?? (one ? filter : groupScope)] + '</small>'}
+        <label>提醒时间　${one ? date(t) : '沿用整组日期'}<input id="timeInput" aria-label="提醒时间" type="time" value="${hm(t)}"></label>
+        <div class="flex">${btn('保存', i === 'new' ? "savePlan('new')" : 'savePlan(' + i + ')', 'primary')}${btn('取消', 'editing=null;draw()')}</div>
+        <small id="issue" role="alert"></small></fieldset>`
+      }
+      const summary = valid
+        ? isPaused
+          ? '已暂停'
+          : day(at) === day(now)
+            ? '今天'
+            : day(at) === day(now) + 1
+              ? '明天'
+              : date(at)
+        : (one ? single.state : states[i]) || '已过'
+      return `<div ${one ? 'id="single' + i + '"' : ''} class="line row ${one && highlight === 'single' + i ? 'note' : ''}"><time>${summary} ${hm(t)}</time><span>${esc(title)}${one ? '<small class="scope">' + scopeNames[single.scope] + '</small>' : ''}</span><div class="flex">
+        ${valid ? btn('修改', 'editing=' + i + ';draw()', 'link') : ''}
+        ${one && valid ? btn(isPaused ? '恢复' : '暂停', 'singles[' + i + '].paused=!singles[' + i + '].paused;enter(3)', 'link') : ''}
+        ${btn('移除', one ? 'delete singles[' + i + '];enter(3)' : 'changeItem(' + i + ',false)', 'link')}</div></div>`
+    }
+    function savePlan(i) {
+      const input = $('timeInput').value,
+        t = mins(input)
+      const issue = (message) => ($('issue').textContent = message)
+      if (!input) return issue('请选择完整的提醒时间。')
+      if (i < 0 || i === 'new') {
+        const single = singles[i]
+        const at = day(single?.at ?? now + 30) * 1440 + t
+        const text = $('titleInput').value.trim()
+        if (!text || at <= now) return issue('请填写内容并选择未来的时间。')
+        const scope = single?.scope ?? $('newScope')?.value ?? filter
+        if (i === 'new') i = --serial
+        singles[i] = { ...single, at, text, i, scope, paused: single?.paused ?? false }
+      } else {
+        const previous = overrides[i]
+        overrides[i] = t
+        if (nextTime(i) === null) {
+          if (previous === undefined) delete overrides[i]
+          else overrides[i] = previous
+          return issue('所选时间已过，请选择未来的时间。')
+        }
+      }
+      editing = null
+      notice = '已保存到「' + scopeNames[singles[i]?.scope ?? groupScope] + '」。'
+      draw()
     }
     function guide() {
       const list = upcoming(),
         first = list[0]
       let h = ''
-      if (tab === 0) {
+      if (opened !== null) h = docGuide()
+      else if (tab === 0) {
         h = first
           ? '<h2>下次提醒　' +
             hm(first.at) +
@@ -1198,6 +1592,33 @@
             !authorized,
           ) +
           '<div class="tip"><small>本次授权只允许发送一条进展消息。点击通知只打开来源。</small></div>'
+      } else if (pane === 'plans' && (projectPage || filter !== 'all')) {
+        const next = list.find((item) => visible(item.scope))
+        h =
+          '<h2>' +
+          scopeNames[filter] +
+          '</h2><p>' +
+          (next ? '下次提醒 · ' + stamp(next.at) + '<br>' + esc(next.text) : '暂无待触发的提醒') +
+          '</p>' +
+          (projectPage ? '' : btn('查看全部提醒', 'openPlans()', 'wide')) +
+          '<div class="tip">本机通知偏好<p>统一控制 Mac 横幅和预览内容，不改变提醒归属。</p>' +
+          btn('配置通知偏好', "openPlans();pane='preferences';draw()", 'link') +
+          '</div>'
+      } else if (pane === 'plans') {
+        h =
+          (first
+            ? '<h2>下次提醒　' +
+              hm(first.at) +
+              '</h2><p>' +
+              stamp(first.at) +
+              ' · ' +
+              esc(first.text) +
+              '</p>' +
+              btn('模拟到 ' + hm(first.at), 'advance(false)', 'primary wide', editing !== null)
+            : '<h2>暂无待触发的提醒</h2>') +
+          '<div class="tip"><strong>在哪里管理？</strong><p>左下角「项目设置 → 提醒计划」只看当前项目。右上角「Studio 设置 → 通用 → 通知与提醒」可以查看全部。</p><small>后台工作保留在对应会话或项目。Agent 和 Bot 的发信授权只在本次任务有效。</small>' +
+          btn('配置 Mac 通知偏好', "pane='preferences';enter(3)", 'link') +
+          '</div>'
       } else {
         h =
           '<h2>测试系统通知</h2><p>正式版需在 macOS 允许通知。原型只在上方模拟。</p>' +
@@ -1211,6 +1632,9 @@
           ' onchange="blocked=this.checked;enter(3)">模拟系统阻止通知</label></div>'
       }
       return (
+        ((tab === 0 || (tab === 3 && pane === 'plans')) && !prefs.schedule
+          ? '<div class="note">时刻提醒横幅已关闭。计划仍保留，可在「通知偏好」中开启。</div>'
+          : '') +
         (banner ? '<p class="status">点击上方通知，回到 Studio 查看来源。</p>' : '') +
         (notice ? '<div class="note">' + esc(notice) + '</div>' : '') +
         h
@@ -1229,14 +1653,18 @@
             '</button>',
         )
         .join('')
+      $('gear').hidden = tab === 3 && !projectPage
+      $('projectGear').hidden = tab === 3 && projectPage
       $('clock').textContent = stamp(now)
       $('context').textContent = [
-        '会话　/　这几天的作息安排',
+        '产品研发　/　这几天的作息安排',
         '会话　/　整理本周开发记录',
         source ? 'Bot 交办　/　调研' : '会话　/　调研',
-        'Studio 设置　/　通用',
+        projectPage ? '项目设置　/　产品研发' : 'Studio 设置　/　通用',
       ][tab]
-      $('app').innerHTML = [schedule, work, custom, settings][tab]()
+      if (opened !== null)
+        $('context').textContent = scopeNames[describeDoc(opened).scope] + '　/　提醒计划'
+      $('app').innerHTML = opened !== null ? docPage() : [schedule, work, custom, settings][tab]()
       $('guide').innerHTML = guide()
       $('bubble').innerHTML = banner
         ? '<button id="banner" onclick="visit()"><img src="' +
@@ -1248,6 +1676,21 @@
           '</span></button>'
         : ''
     }
+    if (['#settings', '#markdown', '#condition'].includes(location.hash)) {
+      active = true
+      repeat = 1
+      tab = 3
+      groupScope = 'personal'
+      if (location.hash === '#markdown') opened = 'routine'
+      if (location.hash === '#condition') opened = 'weekly'
+      singles[--serial] = { at: 550, i: serial, text: '看构建结果', scope: 'project' }
+    }
+    document.addEventListener('keydown', (event) => {
+      if (event.metaKey && event.code === 'Comma') {
+        event.preventDefault()
+        openPlans()
+      }
+    })
     draw()
   </script>
 </html>

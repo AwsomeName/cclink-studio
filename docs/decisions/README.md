@@ -38,16 +38,14 @@ ADR 只记录会长期影响安全边界、模块依赖、生命周期、状态�
 - `0004-independent-edition-release-pipelines.md`：历史双桌面发布决策；产品前提已由 ADR 0009
   取代，仅保留不可变 Tag、凭证不入库和发布可审计要求。
 - `0005-macos-update-installer-gate.md`：淘汰会建立第二检查/下载状态机的现成 updater，只允许受真实签名与回滚实验约束的最小 Helper 候选；闸门前维持可信 DMG。
-- `0006-owned-agent-runtime-model-service-boundary.md`：CCLink 拥有一致的 Agent Runtime，用户只选择受支持的模型服务；ACP、用户自带 Agent 和外部 Agent Registry 不进入当前产品路线。
+- [0006 自有 Agent Runtime 与模型服务适配边界](0006-owned-agent-runtime-model-service-boundary.md) 由 Studio 统一管理会话与授权，不开放任意可执行文件或外部 Registry。后续固定接入见 0022、0030、0047、0050。
 - `0007-managed-claude-runtime.md`：允许 Studio 从受限 npm 平台包安装并管理 Claude Runtime，保持 Agent SDK 为完整 App 核心代码，并定义 App 替换复用、会话边界和回滚门禁。
 - `0008-managed-runtime-resources.md`：允许固定目录下载安装 OCCT WASM、scrcpy server 与 agent-device Android Helper，禁止执行下载 JavaScript，并明确各领域激活、App 内回退和 Helper 待宿主支持边界。
 - `0009-single-studio-remote-service-boundary.md`：accepted；Studio 是唯一桌面 App，CCLink 远程能力按入口登录、由服务端授权收费；取代 ADR 0004 的双桌面前提。
 - `0010-thin-runtime-package.md`：Claude Runtime 不再随 `.app` 分发，改为组件页按需安装；旧 bundled 选择迁移到 managed，Agent 缺失不阻断工作台。
 - `0011-release-signing-runtime-keychain-boundary.md`：明确 NO_SYSTEM_KEYCHAIN 只约束 App
   运行时；正式 Release 必须在隔离 CI 中使用临时钥匙串完成 Developer ID 签名和 Apple 公证。
-- `0012-controlled-peer-acp-runtime.md`：在保留 Claude Code 必备默认基线和直接 SDK 路径的前提
-  下，允许 Thread 显式选择受控、本地、Codex-only 的 ACP Runtime；不开放 Registry、任意 Agent
-  或远程 transport。
+- [0012 受控的平级 ACP Runtime](0012-controlled-peer-acp-runtime.md) 记录早期 Codex ACP 方案。默认后端已由 0022 取代，原适配器已由 0028 停用。后续固定实现见 0030、0047、0062。
 - `0013-isolated-plain-text-url-activation.md`：允许 Browser main frame 在无权限 isolated world
   中按用户点击位置识别纯文本 HTTP(S) URL；不改写 DOM、不回传正文，仍复用现有 URL 校验、
   Profile 和 Tab 生命周期。
@@ -108,7 +106,7 @@ ADR 只记录会长期影响安全边界、模块依赖、生命周期、状态�
 - [0057 每个会话单独存一个文件，分批保存](0057-conversations-stored-one-file-each.md) 已接受。会话不再整包保存，取消整个工作空间 32 MiB 的上限；只传变化的会话，一个失败不连累其他；没存上时界面立即提示，打开安装包前也先检查。
 - [0058 CodexHost 远程项目列出远端全部用户会话](0058-codexhost-remote-threads-as-session-list.md) 已接受。会话列表来自远端 `thread/list`，不限创建客户端；查看不占写入权，发送才占；独立 Codex Desktop 的变化靠轻量轮询；修订 0045。
 - [0059 CCLink Agent 在设置里下载，独立跟随 npm latest](0059-cclink-agent-managed-download-follow-latest.md) 已接受，Studio 侧在分支中实现，未验收。默认关闭，启用后由 Studio 下载、校验、空闲时更新并在启动失败时回退；在独立子进程中运行，随 Studio 启停；只对 `chatcc-agent` 修订 0008，不改变 0019。
-- [0060 “我的空间”的对话 Agent 可访问全机](0060-personal-space-full-machine-access.md) 已接受，尚未实现。只对用户在“我的空间”亲自发起的对话放开全机读写和联网命令，由主进程逐次签发，默认打开、可关闭；删除和终止类操作按权限模式由独立 AI 审核（0061）或用户确认；修订 0022 的“不允许 Full Access”。
+- [0060 “我的空间”的对话 Agent 可访问全机](0060-personal-space-full-machine-access.md) 已实现，Codex 真机验收通过，本机 Claude 待验收。该空间的普通对话可按消息获得全机授权，开关默认开启。风险操作沿用所选权限档。普通项目的「完全访问」另见 0062。
 - [0060 我的空间在同一 Git 项目中运行用户可修改的应用](0060-personal-space-local-app.md) 已接受（2026-12-15）。个性化要求本地 Git，源码和资料同项目，Studio 隔离运行并提供切回默认入口，不备份用户源码。
 - [0061 “自动”档由独立 AI 审核代替人工确认](0061-auto-mode-ai-self-review.md) 已接受，已实现；本机 Codex 真实验收通过，Claude 与 Bot 待验收。规则放行的照旧；原本弹卡的改由独立、无工具的隐藏会话审核，不通过即拒绝并说明理由；付款、验证码、对外提交等仍由人处理；Bot“代批”同用此审核；每次留记录；修订 0020、0041、0055。
 - [0061 macOS 关闭主窗口时保留 Studio](0061-macos-main-window-close.md) 按用户要求调整 0017 的主窗口关闭行为，显式退出仍需先保存现场。
@@ -117,3 +115,11 @@ ADR 只记录会长期影响安全边界、模块依赖、生命周期、状态�
 - [0064 本机对话使用各自 CLI 的外部 MCP](0064-native-cli-mcp.md) 用户已确认。限普通本机对话，保留专用任务与凭证隔离。
 
 - [0065 统一浏览器入口与 Agent 页面操作](0065-unified-browser-entry.md) 用户明确要求所有入口使用同一浏览器，取消按登录状态设置的额外操作限制。
+
+- [0066 普通会话分段交接](0066-interactive-agent-handoff.md) proposed。前三阶段按确认的原型实施，保留原生会话、远程工具和凭证边界。
+
+- [0067 本机 OpenCode 作为普通会话的固定运行环境](0067-local-opencode.md) proposed。复用 Studio 权限与会话，首期验证 OpenAI API 计费路径。待原型确认与实机验证。
+
+- [0068 自定义空间在独立的本地 Git 工作空间中运行可修改的业务页面](0068-custom-workspace.md) 已接受（2026-12-18）。支持仅本机创建、导入 Git 地址和新建 GitHub 私有仓库。明确专用 Agent、页面即时更新、资料授权和多空间隔离的边界。
+
+- [0069 在已授权的 CodexHost 会话中改变方向](0069-codexhost-turn-steer.md) 2026-12-18 用户确认范围。限定原轮次和已开启对话的机器。

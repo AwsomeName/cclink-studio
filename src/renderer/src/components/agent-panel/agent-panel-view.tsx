@@ -246,7 +246,13 @@ export interface AgentPanelComposerEnhancements {
 }
 
 export interface AgentPanelComposerModel {
-  commandTarget?: { conversationId: string; runId: string | null; workspaceKey: string | null }
+  commandTarget?: {
+    codexHost?: boolean
+    epoch?: string
+    conversationId: string
+    runId: string | null
+    workspaceKey: string | null
+  }
   queue?: QueuedMessageListModel
   allowQueueWhileRunning?: boolean
   submitLabel?: string
@@ -455,9 +461,10 @@ export function AgentPanelView({ model }: { model: AgentPanelViewModel }): React
           onOpenFilePath={model.onOpenFilePath}
         />
         {model.costLabel ? <div className="agent-cost">{model.costLabel}</div> : null}
-        {model.composer.commandTarget?.conversationId && (
-          <AiReviews conversationId={model.composer.commandTarget.conversationId} />
-        )}
+        {model.composer.commandTarget?.conversationId &&
+          !model.composer.commandTarget.codexHost && (
+            <AiReviews conversationId={model.composer.commandTarget.conversationId} />
+          )}
         <ComposerFrame compact={compact} model={model.composer} mainRef={mainRef} />
       </div>
     </div>
@@ -681,39 +688,49 @@ function ActivityCard({ model }: { model: AgentPanelActivityModel }): ReactEleme
     ) : null
 
   const dismissLabel = model.dismissLabel || '关闭'
+  const Heading = model.rows.length ? 'summary' : 'div'
+  const Container = model.rows.length ? 'details' : 'div'
 
   return (
     <div className={`agent-panel-activity ${model.tone}`}>
-      <div className="agent-panel-activity-heading">
-        <strong title={model.title}>{model.title}</strong>
-        <span>{model.status}</span>
-        {model.onDismiss ? (
-          <span className="agent-panel-activity-actions agent-panel-activity-dismiss">
-            <button
-              type="button"
-              aria-label={dismissLabel}
-              data-activity-dismiss=""
-              onClick={model.onDismiss}
-            >
-              {dismissLabel}
-            </button>
-          </span>
+      <Container>
+        <Heading className="agent-panel-activity-heading">
+          <strong title={model.title}>{model.title}</strong>
+          <span>{model.status}</span>
+          {model.rows.length > 0 ? (
+            <span className="agent-panel-activity-toggle">
+              <span>明细</span>
+              <span>收起</span>
+            </span>
+          ) : null}
+          {renderActions(model.actions)}
+          {model.onDismiss ? (
+            <span className="agent-panel-activity-actions agent-panel-activity-dismiss">
+              <button
+                type="button"
+                aria-label={dismissLabel}
+                data-activity-dismiss=""
+                onClick={model.onDismiss}
+              >
+                {dismissLabel}
+              </button>
+            </span>
+          ) : null}
+        </Heading>
+        {model.rows.length > 0 ? (
+          <div className="agent-panel-activity-rows">
+            {model.rows.map((row) => (
+              <div className="agent-panel-activity-row" key={row.id}>
+                <span title={row.label}>{row.label}</span>
+                {row.detail ? <em>{row.detail}</em> : null}
+                {row.meta ? <small>{row.meta}</small> : null}
+                {renderActions(row.actions ?? [])}
+              </div>
+            ))}
+          </div>
         ) : null}
-      </div>
+      </Container>
       {model.detail ? <p>{model.detail}</p> : null}
-      {model.rows.length > 0 ? (
-        <div className="agent-panel-activity-rows">
-          {model.rows.map((row) => (
-            <div className="agent-panel-activity-row" key={row.id}>
-              <span title={row.label}>{row.label}</span>
-              {row.detail ? <em>{row.detail}</em> : null}
-              {row.meta ? <small>{row.meta}</small> : null}
-              {renderActions(row.actions ?? [])}
-            </div>
-          ))}
-        </div>
-      ) : null}
-      {renderActions(model.actions)}
     </div>
   )
 }
@@ -759,10 +776,10 @@ function PermissionCard({ model }: { model: AgentPanelPermissionModel }): ReactE
 function PersonalizationLink({ workspaceKey }: { workspaceKey: string | null }) {
   const space = useFixedSpacesStore((s) => s.spaces?.personal)
   const ref = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  const custom = useWorkspaceStore((s) => s.settingsSnapshot?.customSpace)
   if (
-    !space?.diaryRootConfirmed ||
     ref.kind !== 'local' ||
-    ref.path !== space.workspacePath ||
+    (!custom && (!space?.diaryRootConfirmed || ref.path !== space.workspacePath)) ||
     ref.path !== workspaceKey
   )
     return null
@@ -1190,6 +1207,8 @@ export function ComposerFrame({
         className={`agent-composer-wrap ${height === null ? '' : 'resized'}`}
         style={height === null ? undefined : { height }}
         data-agent-landmark="composer"
+        data-agent-command-host={model.commandTarget?.codexHost ? 'codexhost' : undefined}
+        data-agent-command-epoch={model.commandTarget?.epoch}
         data-agent-command-conversation={model.commandTarget?.conversationId}
         data-agent-command-run={model.commandTarget?.runId ?? undefined}
         data-agent-command-workspace={model.commandTarget?.workspaceKey ?? undefined}

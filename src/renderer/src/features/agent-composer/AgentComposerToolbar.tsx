@@ -1,3 +1,5 @@
+import { HandoffMenu } from './HandoffMenu'
+import { ordinaryAgentChat } from '@shared/agent-handoff'
 import {
   useEffect,
   useRef,
@@ -10,7 +12,7 @@ import { AGENT_IMAGE_ACCEPT } from '../agent-conversations/image-attachments'
 import type { AppSettings, ClaudeCodeStatus } from '@shared/ipc/settings'
 import type { AgentContextUsageSnapshot } from '@shared/agent-protocol'
 import type { PermissionMode } from '../../types'
-import type { AgentContextCompactionState } from '../../stores/agent-store'
+import { useAgentStore, type AgentContextCompactionState } from '../../stores/agent-store'
 import type { AgentRoleRef, AgentRoleSummary } from '@shared/agent-role'
 import { supportsManualCompaction, type AgentRuntimeBinding } from '@shared/agent-runtime'
 import { CODEX_DIAGNOSTIC_LABELS, type CodexRuntimeDiagnostic } from '@shared/codex-runtime'
@@ -293,6 +295,7 @@ export function AgentContextUsageControl({
 }
 
 export interface AgentComposerToolbarProps {
+  conversationId?: string
   compact?: boolean
   renderContextUsage?: boolean
   roleRef?: AgentRoleRef
@@ -336,6 +339,7 @@ export function AgentComposerToolbar(props: AgentComposerToolbarProps): ReactEle
 }
 
 export function AgentComposerToolbarView({
+  conversationId,
   compact = false,
   renderContextUsage = true,
   roleRef,
@@ -374,6 +378,12 @@ export function AgentComposerToolbarView({
   const runtimeRef = useRef<HTMLDivElement>(null)
   const imageInputRef = useRef<HTMLInputElement>(null)
   const runtimeOpen = openMenu === 'runtime'
+  const relay = useAgentStore((s) =>
+    conversationId ? s.conversations[conversationId]?.handoff?.remote : undefined,
+  )
+  const remote = useAgentStore((s) =>
+    conversationId ? s.conversations[conversationId]?.remoteReview : undefined,
+  )
   const selectedRole =
     roles.find((role) => role.roleId === roleRef?.roleId && role.version === roleRef.version) ??
     null
@@ -386,7 +396,9 @@ export function AgentComposerToolbarView({
           : 'Codex ACP（已停用）'
         : runtimeBinding.kind === 'claude-local'
           ? '本机 Claude'
-          : getRuntimeLabel(settings)
+          : settings.provider === 'glm'
+            ? 'GLM'
+            : getRuntimeLabel(settings)
   const runtimeDetail =
     runtimeBinding.kind === 'codex'
       ? '本机 Codex'
@@ -396,7 +408,9 @@ export function AgentComposerToolbarView({
           : '已停用'
         : runtimeBinding.kind === 'claude-local'
           ? '我的登录'
-          : getRuntimeDetail(settings)
+          : settings.provider === 'glm'
+            ? settings.modelName
+            : getRuntimeDetail(settings)
   const claudeStatusLabel = getClaudeCodeStatusLabel(claudeStatus)
   const claudeStatusDetail = getClaudeCodeStatusDetail(claudeStatus)
   const contextPercent = Math.round(contextUsage?.percentage ?? 0)
@@ -601,9 +615,21 @@ export function AgentComposerToolbarView({
             onClick={() => toggleMenu('runtime')}
           >
             <span className="agent-runtime-label">
-              {compact && runtimeBinding.kind === 'codex' ? runtimeDetail : runtimeLabel}
+              {relay?.active || remote?.automatic
+                ? 'CodexHost'
+                : compact && runtimeBinding.kind === 'codex'
+                  ? runtimeDetail
+                  : runtimeLabel}
             </span>
-            {!compact && <span>{runtimeDetail}</span>}
+            {!compact && (
+              <span>
+                {relay?.active
+                  ? relay.machine.name
+                  : remote?.automatic
+                    ? remote.name
+                    : runtimeDetail}
+              </span>
+            )}
             <IconChevronDown size={12} />
           </button>
           <FloatingSurface
@@ -613,62 +639,76 @@ export function AgentComposerToolbarView({
             className="agent-composer-menu agent-runtime-menu align-right"
             onRequestClose={() => setOpenMenu(null)}
           >
-            <div className="agent-composer-menu-title">运行环境</div>
-            <div className="agent-runtime-note">
-              {canChangeRuntime
-                ? '可以选择 Agent；首次启动失败且未建立模型会话时，也可重选。'
-                : '当前会话暂不能切换 Agent。已有模型会话或正在运行时，请新建会话。'}
-            </div>
-            <button
-              className={runtimeBinding.kind === 'codex' ? 'selected' : ''}
-              disabled={!canChangeRuntime}
-              onClick={() => {
-                onRuntimeChange({ kind: 'codex' })
-                setOpenMenu(null)
-              }}
-            >
-              <IconRobot size={13} />
-              <span>
-                <strong>Codex（默认）</strong>
-                <em>使用本机 Codex 的 ChatGPT 登录</em>
-                {codexQuota && (
-                  <em className={`agent-runtime-quota rq-level-${codexQuota.level}`}>
-                    额度：{codexQuota.text}
-                  </em>
-                )}
-              </span>
-              {runtimeBinding.kind === 'codex' && <IconCheck size={11} />}
-            </button>
-            <button
-              className={runtimeBinding.kind === 'claude-code' ? 'selected' : ''}
-              disabled={!canChangeRuntime}
-              onClick={() => {
-                onRuntimeChange({ kind: 'claude-code' })
-                setOpenMenu(null)
-              }}
-            >
-              <IconRobot size={13} />
-              <span>
-                <strong>Claude（Studio Key）</strong>
-                <em>使用 Studio 配置的 API Key，与本机登录隔离</em>
-              </span>
-              {runtimeBinding.kind === 'claude-code' && <IconCheck size={11} />}
-            </button>
-            <button
-              className={runtimeBinding.kind === 'claude-local' ? 'selected' : ''}
-              disabled={!canChangeRuntime}
-              onClick={() => {
-                onRuntimeChange({ kind: 'claude-local' })
-                setOpenMenu(null)
-              }}
-            >
-              <IconRobot size={13} />
-              <span>
-                <strong>本机 Claude（我的登录）</strong>
-                <em>使用本机 Claude Code 自己的登录（含订阅），不使用 Studio Key</em>
-              </span>
-              {runtimeBinding.kind === 'claude-local' && <IconCheck size={11} />}
-            </button>
+            {conversationId &&
+            ordinaryAgentChat(conversationId) &&
+            runtimeBinding.kind !== 'acp' ? (
+              <HandoffMenu
+                key={conversationId}
+                id={conversationId}
+                settings={settings}
+                close={() => setOpenMenu(null)}
+                quota={codexQuota?.text}
+              />
+            ) : (
+              <>
+                <div className="agent-composer-menu-title">运行环境</div>
+                <div className="agent-runtime-note">
+                  {canChangeRuntime
+                    ? '可以选择 Agent；首次启动失败且未建立模型会话时，也可重选。'
+                    : '当前会话暂不能切换 Agent。已有模型会话或正在运行时，请新建会话。'}
+                </div>
+                <button
+                  className={runtimeBinding.kind === 'codex' ? 'selected' : ''}
+                  disabled={!canChangeRuntime}
+                  onClick={() => {
+                    onRuntimeChange({ kind: 'codex' })
+                    setOpenMenu(null)
+                  }}
+                >
+                  <IconRobot size={13} />
+                  <span>
+                    <strong>Codex（默认）</strong>
+                    <em>使用本机 Codex 的 ChatGPT 登录</em>
+                    {codexQuota && (
+                      <em className={`agent-runtime-quota rq-level-${codexQuota.level}`}>
+                        额度：{codexQuota.text}
+                      </em>
+                    )}
+                  </span>
+                  {runtimeBinding.kind === 'codex' && <IconCheck size={11} />}
+                </button>
+                <button
+                  className={runtimeBinding.kind === 'claude-code' ? 'selected' : ''}
+                  disabled={!canChangeRuntime}
+                  onClick={() => {
+                    onRuntimeChange({ kind: 'claude-code' })
+                    setOpenMenu(null)
+                  }}
+                >
+                  <IconRobot size={13} />
+                  <span>
+                    <strong>Claude（Studio Key）</strong>
+                    <em>使用 Studio 配置的 API Key，与本机登录隔离</em>
+                  </span>
+                  {runtimeBinding.kind === 'claude-code' && <IconCheck size={11} />}
+                </button>
+                <button
+                  className={runtimeBinding.kind === 'claude-local' ? 'selected' : ''}
+                  disabled={!canChangeRuntime}
+                  onClick={() => {
+                    onRuntimeChange({ kind: 'claude-local' })
+                    setOpenMenu(null)
+                  }}
+                >
+                  <IconRobot size={13} />
+                  <span>
+                    <strong>本机 Claude（我的登录）</strong>
+                    <em>使用本机 Claude Code 自己的登录（含订阅），不使用 Studio Key</em>
+                  </span>
+                  {runtimeBinding.kind === 'claude-local' && <IconCheck size={11} />}
+                </button>
+              </>
+            )}
             <button
               type="button"
               className="agent-runtime-quota-link"

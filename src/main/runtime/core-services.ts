@@ -265,10 +265,15 @@ export async function bootstrapStateServices(runtime: CclinkStudioRuntimeState):
   // Native process policies are fixed at launch. Cover the canonical folder even
   // when an Agent starts before the first-use wizard creates the personal space.
   const personalRoot = await runtime.workspaceStateService.personalRootPath()
-  bindSpaceSource(() =>
-    process.platform === 'darwin'
-      ? personalRoot
-      : runtime.workspaceStateService?.getFixedSpaces().personal?.workspacePath,
+  bindSpaceSource(
+    () =>
+      process.platform === 'darwin'
+        ? personalRoot
+        : runtime.workspaceStateService?.getFixedSpaces().personal?.workspacePath,
+    {
+      parent: join(personalRoot, '..', '自定义空间'),
+      metadata: join(app.getPath('userData'), 'custom-workspaces'),
+    },
   )
   runtime.workbenchTabModel = new WorkbenchTabModel(runtime.workspaceStateService)
   runtime.browserBookmarkModel = new BrowserBookmarkModel(runtime.workspaceStateService)

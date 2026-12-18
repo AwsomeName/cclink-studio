@@ -264,6 +264,27 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
     },
   )
 
+  it.each(['allowed_warning', 'rejected'] as const)(
+    'distinguishes actual subscription rejection from %s',
+    async (status) => {
+      const { backend } = createBackendFixture(undefined, '/workspace', undefined, {
+        credentialMode: 'own-login',
+      })
+      const events = vi.fn()
+      backend.onEvent(events)
+      queryMock.mockReturnValueOnce(
+        createMockQuery([
+          { type: 'rate_limit_event', rate_limit_info: { rateLimitType: 'five_hour', status } },
+          { type: 'result', is_error: true, result: 'HTTP 429' },
+        ]),
+      )
+      await backend.sendMessage('test', { interactiveLocalMessage: true })
+      await vi.waitFor(() => expect(events).toHaveBeenCalledWith('error', expect.anything()))
+      const code = events.mock.calls.find(([type]) => type === 'error')?.[1].code
+      expect(code === 'quota_exhausted').toBe(status === 'rejected')
+    },
+  )
+
   it('rejects a missing Studio key before creating any SDK or MCP session', async () => {
     vi.stubEnv('ANTHROPIC_API_KEY', 'external-key')
     vi.stubEnv('CLAUDE_CODE_OAUTH_TOKEN', 'external-subscription')

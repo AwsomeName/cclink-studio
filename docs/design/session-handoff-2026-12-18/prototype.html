@@ -1,0 +1,581 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CCLink Studio · 同一会话切换 Agent</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      color-scheme: dark;
+      background: #111316;
+      color: #e7e9ee;
+      font:
+        14px/1.65 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+      margin: 0;
+      --line: #353942;
+      --soft: #a8b0bc;
+      --blue: #96ccff;
+      --mint: #79d9b6;
+      --amber: #edc281;
+    }
+    main {
+      width: min(1120px, 96%);
+      margin: 4vh auto;
+    }
+    header,
+    footer,
+    nav,
+    .row,
+    .bar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    header {
+      padding: 0 0 16px;
+    }
+    small,
+    .note,
+    footer {
+      font-size: 12px;
+      color: var(--soft);
+    }
+    strong {
+      font-weight: 550;
+    }
+    h2 {
+      font-size: 15px;
+      margin: 0;
+      font-weight: 570;
+    }
+    .grow {
+      flex: 1;
+    }
+    .frame {
+      background: #1c1f24;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 380px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      overflow: hidden;
+      box-shadow: 0 20px 60px #06070833;
+    }
+    section {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    aside {
+      border-left: 1px solid var(--line);
+      background: #191c20;
+      padding: 18px;
+    }
+    .bar {
+      padding: 14px 20px;
+      border-bottom: 1px solid var(--line);
+    }
+    button,
+    select {
+      font: inherit;
+      font-size: 13px;
+      color: inherit;
+      background: #292d34;
+      border: 1px solid #3c424b;
+      border-radius: 6px;
+      padding: 5px 11px;
+      cursor: pointer;
+    }
+    button:hover:enabled,
+    select:hover {
+      background: #383f49;
+    }
+    button:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
+    .primary {
+      background: #a2d2ff;
+      color: #101e31;
+      border-color: transparent;
+      font-weight: 550;
+    }
+    .primary:hover:enabled {
+      background: #c3e2ff;
+    }
+    #feed {
+      height: 415px;
+      overflow: auto;
+      flex: auto;
+      padding: 20px 24px;
+      overflow-wrap: anywhere;
+    }
+    .me {
+      margin: 0 0 18px auto;
+      border-radius: 12px 12px 3px 12px;
+      max-width: 90%;
+      padding: 10px 15px;
+      background: #253852;
+      width: fit-content;
+    }
+    .reply {
+      margin: 12px 0 20px;
+    }
+    .reply b {
+      display: block;
+      margin-bottom: 6px;
+      font-size: 13px;
+      color: var(--mint);
+    }
+    .event {
+      color: var(--blue);
+      font-size: 12px;
+      border-top: 1px solid var(--line);
+      padding-top: 10px;
+      margin: 14px 0;
+    }
+    .warn {
+      color: var(--amber);
+    }
+    summary {
+      cursor: pointer;
+      font-size: 12px;
+      color: var(--soft);
+    }
+    details {
+      margin: 8px 0 16px;
+      color: #bdc9d8;
+      font-size: 13px;
+    }
+    details[open] {
+      background: #15181c;
+      padding: 10px;
+      border-radius: 6px;
+    }
+    .compose {
+      border: 1px solid #424953;
+      border-radius: 9px;
+      margin: 0 18px 18px;
+      padding: 14px;
+    }
+    .compose .row {
+      margin-top: 12px;
+    }
+    #state {
+      font-size: 12px;
+      color: var(--blue);
+    }
+    #queue {
+      margin: 12px 0;
+    }
+    .slot {
+      padding: 12px 0;
+      border-top: 1px solid var(--line);
+    }
+    .slot .row {
+      gap: 5px;
+    }
+    .slot button {
+      padding: 3px 8px;
+    }
+    .pos {
+      color: var(--soft);
+      width: 20px;
+      font: 12px monospace;
+    }
+    .slot small {
+      display: block;
+      margin: 4px 0 0 25px;
+    }
+    .active {
+      color: var(--mint);
+      font-size: 12px;
+    }
+    .slot .active {
+      padding: 0 7px;
+    }
+    label {
+      display: block;
+      font-size: 13px;
+      margin: 9px 0;
+      cursor: pointer;
+    }
+    input {
+      accent-color: var(--blue);
+      margin: 0 7px 0 0;
+      vertical-align: -1px;
+    }
+    .prefs {
+      border-top: 1px solid var(--line);
+      padding-top: 6px;
+    }
+    .note {
+      margin-top: 12px;
+    }
+    .brand {
+      color: var(--blue);
+      font-size: 12px;
+      letter-spacing: 0.6px;
+    }
+    nav {
+      margin: 18px 0 10px;
+    }
+    footer {
+      margin-top: 8px;
+    }
+    #status {
+      font-size: 12px;
+      color: var(--soft);
+    }
+    #status.block {
+      color: var(--amber);
+    }
+    #context {
+      max-width: 100%;
+    }
+    @media (max-width: 850px) {
+      .frame {
+        grid-template-columns: 1fr;
+      }
+      aside {
+        border-left: none;
+        border-top: 1px solid var(--line);
+      }
+      main {
+        margin: 16px auto;
+      }
+      #feed {
+        height: 320px;
+      }
+      .bar {
+        padding: 12px;
+      }
+      .compose {
+        margin: 0 10px 10px;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <strong>CCLink Studio</strong><span class="brand">交互原型</span><span class="grow"></span
+      ><small>演示任务</small
+      ><select id="task" aria-label="任务">
+        <option value="write">修改本机文件</option>
+        <option value="review">仅评审</option></select
+      ><button id="reset">重置演示</button>
+    </header>
+    <div class="frame">
+      <section>
+        <div class="bar">
+          <h2 class="grow">修复导出文件名</h2>
+          <span id="state"></span>
+        </div>
+        <div id="feed" aria-live="polite"></div>
+        <div class="compose">
+          <div id="status" role="status"></div>
+          <div class="row">
+            <strong class="grow" id="current"></strong><button id="next">换下一个</button
+            ><button class="primary" id="run"></button>
+          </div>
+        </div>
+      </section>
+      <aside>
+        <div class="row">
+          <h2 class="grow">算力位顺序</h2>
+          <small>仅此会话</small>
+        </div>
+        <div class="note">
+          选择要接手的 Agent，或调整备用顺序。自动切换从当前项往下找，跳过不可用项。
+        </div>
+        <div id="queue"></div>
+        <div class="prefs">
+          <label><input id="auto" type="checkbox" checked />额度耗尽后自动切换</label>
+          <label><input id="paid" type="checkbox" />允许本次使用智谱按量 API</label>
+          <label><input id="share" type="checkbox" />允许本会话向 Mac mini 发送文字和图片</label>
+          <details id="context">
+            <summary>查看可发送的材料</summary>
+            首次接手发送最近 6 条对话和当前请求，图片合计最多 5 张，优先当前消息。后续在同一远端会话发送新图文。远端不接收仓库、凭证、审批或其他聊天。
+          </details>
+        </div>
+      </aside>
+    </div>
+    <nav>
+      <span class="brand">模拟事件</span><button id="empty">模拟额度耗尽</button
+      ><button id="limit">临时限流</button><button id="lost">回执丢失</button
+      ><span class="grow"></span><small>仅演示，不联网、不计费</small>
+    </nav>
+    <footer>试试连续耗尽两次，再允许使用 GLM。切换演示任务会清空本次模拟。</footer>
+  </main>
+  <dialog
+    id="choice"
+    style="border: 1px solid var(--line); border-radius: 10px; background: #1c1f24; padding: 22px"
+  >
+    <h2 id="target"></h2>
+    <p>当前任务还在运行。选择立即交接时，先确认原 Agent 已停止。</p>
+    <div class="row">
+      <button id="cancel">取消</button><button id="stop">停止并交接</button
+      ><button class="primary" id="later">本轮结束后换</button>
+    </div>
+  </dialog>
+  <script>
+    const el = (id) => document.getElementById(id)
+    const slots = [
+      ['GPT', '本机 Codex · ChatGPT 订阅'],
+      ['Claude', '本机 Claude Code · 个人订阅'],
+      ['GLM', 'Studio 内置 Claude Code · 智谱 API'],
+      ['GPT', 'Mac mini · CodexHost · 独立订阅'],
+    ]
+    let order, used, at, phase, review, step, info, pending, selected
+    const label = (i) => slots[i][0] + ' · ' + (i === 3 ? 'Mac mini' : '本机')
+    function append(cls, msg, by) {
+      const item = document.createElement('div')
+      item.className = cls
+      if (by) {
+        const name = document.createElement('b')
+        name.textContent = by
+        item.append(name)
+      }
+      item.append(msg)
+      el('feed').append(item)
+      bottom()
+    }
+    function bottom() {
+      el('feed').scrollTop = el('feed').scrollHeight
+    }
+    function reset() {
+      pending = null
+      order = [0, 1, 2, 3]
+      used = new Set()
+      at = 0
+      phase = 'ok'
+      step = 0
+      review = el('task').value === 'review'
+      el('auto').checked = true
+      el('paid').checked = el('share').checked = false
+      el('share').disabled = !review
+      el('context').open = false
+      el('feed').replaceChildren()
+      append(
+        'me',
+        review
+          ? '只评审这个导出方案。示例是「月报/六月.csv」，保留中文，不改接口。'
+          : '修复导出文件名。保留中文，不改接口，改完补一条测试。',
+      )
+      append(
+        'reply',
+        review
+          ? '文件名中的斜杠可能被当成目录分隔符。建议只替换分隔符，保留中文。'
+          : '已修改 export.ts，导出的「月报/六月.csv」会写成「月报_六月.csv」。接口没变，还差回归测试。',
+        label(0),
+      )
+      append('me', review ? '再看一下跨平台兼容性。' : '继续，确认没有重复修改。')
+      info = '正在处理最新消息，可在这里模拟中断。'
+      render()
+    }
+    function reason(i) {
+      if (used.has(i)) return '额度已耗尽'
+      if (i === 3 && !review) return '无法操作本机文件'
+      if (i === 3 && !el('share').checked) return '待授权发送材料'
+      if (i === 2 && !el('paid').checked) return '待授权计费'
+      return ''
+    }
+    function requestChoice(i, why) {
+      if (phase !== 'ok') return choose(i, why)
+      selected = i
+      el('target').textContent = '切换到 ' + label(i)
+      el('choice').showModal()
+    }
+    el('cancel').onclick = () => el('choice').close()
+    el('stop').onclick = () => {
+      el('choice').close()
+      choose(selected, '已停止并交接')
+    }
+    el('later').onclick = () => {
+      el('choice').close()
+      pending = selected
+      info = '已安排本轮结束后切换。'
+      render()
+    }
+    function choose(i, why) {
+      if (phase === 'lost' || reason(i) || at === i) return
+      pending = null
+      append('event', why + '　' + label(at) + ' → ' + label(i))
+      const d = document.createElement('details')
+      const s = document.createElement('summary')
+      s.textContent = '查看本次交接内容'
+      d.append(
+        s,
+        '保留中文，不改接口。' +
+          (review
+            ? '仅评审「月报/六月.csv」的分隔符处理及跨平台兼容性。'
+            : '已核实 export.ts 改动，勿重复写入。' +
+              (step ? '已补测试，核对结果。' : '待补回归测试。')) +
+          ' ' +
+          (step ? '上次结论已保留。' : '继续上一条请求。'),
+      )
+      el('feed').append(d)
+      at = i
+      if (phase === 'done') {
+        info = '已切换，下次发送时带上交接内容。'
+        bottom()
+        render()
+        return
+      }
+      phase = 'ok'
+      info = '旧执行已停止，当前 Agent 已接手。'
+      append(
+        'reply',
+        review
+          ? '我会保留中文并检查跨平台文件名规则，只给评审意见。'
+          : step
+            ? '看到了已补的测试，我会核对测试结果，不重复改文件。'
+            : '我会保留 export.ts 已有改动，接着补文件名测试，不改接口。',
+        label(at),
+      )
+      render()
+    }
+    function advance(why) {
+      const list = order.slice(order.indexOf(at) + 1),
+        next = list.find((i) => !reason(i))
+      if (next === undefined) {
+        info = '后面没有可用项。请检查顺序或授权。'
+        render()
+        return
+      }
+      const skipped = list.slice(0, list.indexOf(next)).map((i) => label(i) + ' ' + reason(i))
+      if (skipped.length) append('event warn', '已跳过 ' + skipped.join('、'))
+      requestChoice(next, why)
+    }
+    function render() {
+      el('queue').replaceChildren()
+      order.forEach((id, n) => {
+        const row = document.createElement('div')
+        row.className = 'slot'
+        row.innerHTML =
+          '<div class="row"><span class="pos">0' +
+          (n + 1) +
+          '</span><strong class="grow">' +
+          slots[id][0] +
+          (id === 3 ? ' · 远端' : '') +
+          '</strong><button aria-label="上移 ' +
+          label(id) +
+          '">↑</button><button aria-label="下移 ' +
+          label(id) +
+          '">↓</button><button>切换</button></div><small>' +
+          slots[id][1] +
+          '</small>'
+        const [up, down, pick] = row.querySelectorAll('button')
+        up.disabled = !n
+        down.disabled = n === 3
+        function move(k) {
+          order.splice(n, 1)
+          order.splice(n + k, 0, id)
+          render()
+        }
+        up.onclick = () => move(-1)
+        down.onclick = () => move(1)
+        pick.onclick = () => requestChoice(id, '手动切换')
+        pick.disabled = id === at || !!reason(id) || phase === 'lost'
+        if (id === at) {
+          pick.textContent = '当前'
+          pick.className = 'active'
+        }
+        if (reason(id)) {
+          const r = document.createElement('small')
+          r.className = 'warn'
+          r.textContent = reason(id)
+          row.append(r)
+        }
+        el('queue').append(row)
+      })
+      el('state').textContent =
+        phase === 'lost'
+          ? '等待核验'
+          : phase === 'blocked'
+            ? '等待切换'
+            : phase === 'done'
+              ? '本轮已结束'
+              : '处理中'
+      el('current').textContent = label(at)
+      el('status').textContent = info + (pending === null ? '' : '  待切换至 ' + label(pending))
+      el('status').className = phase === 'ok' ? '' : 'block'
+      el('next').disabled = phase === 'lost' || phase === 'blocked'
+      el('run').disabled = phase === 'done' && !!reason(at)
+      el('run').textContent =
+        phase === 'lost'
+          ? '回查结果'
+          : phase === 'blocked'
+            ? '继续选择'
+            : phase === 'done'
+              ? '再核对一次'
+              : '完成本轮'
+      for (const id of ['empty', 'limit', 'lost']) el(id).disabled = phase !== 'ok'
+    }
+    el('next').onclick = () => advance('手动交接')
+    el('empty').onclick = () => {
+      used.add(at)
+      phase = 'blocked'
+      append('event warn', label(at) + ' 额度耗尽，已确认本轮停止。')
+      if (pending !== null && !reason(pending) && el('auto').checked)
+        return choose(pending, '按指定接手')
+      pending = null
+      if (el('auto').checked) advance('自动切换')
+      else {
+        info = '自动切换已关闭，请手动选择。'
+        render()
+      }
+    }
+    el('lost').onclick = () => {
+      phase = 'lost'
+      info = '暂不重发。先确认上一项操作是否已经成功。'
+      append('event warn', '连接中断，执行结果未知。')
+      render()
+    }
+    el('limit').onclick = () => {
+      append('event warn', '暂时限流，当前 Agent 保持不变。')
+      info = '可稍后重试或手动切换。'
+      render()
+    }
+    el('run').onclick = () => {
+      if (phase === 'blocked') return advance('手动继续')
+      if (phase === 'done') {
+        phase = 'ok'
+        append('me', '再核对一次，不要重复执行。')
+        info = '正在复核。'
+        render()
+        return
+      }
+      if (phase === 'lost') append('event', '回查确认本轮已完成，没有重复发送。')
+      append(
+        'reply',
+        review
+          ? '建议将斜杠与反斜杠统一替换为下划线。中文可保留，接口无需变更。'
+          : '已核对 export.test.ts，中文文件名测试通过。接口未变，原修改仅执行一次。',
+        label(at),
+      )
+      step++
+      phase = 'done'
+      info = '本轮已结束，历史记录保留在此会话。'
+      if (pending !== null && !reason(pending)) return choose(pending, '本轮结束后切换')
+      pending = null
+      render()
+    }
+    for (const id of ['paid', 'share', 'auto'])
+      el(id).onchange = () => {
+        if (pending !== null && reason(pending)) {
+          pending = null
+          info = '授权已撤销，取消预定切换。'
+        }
+        if (phase === 'done') info = reason(at) || '本轮已结束。'
+        if (phase === 'blocked') info = '已更新偏好，确认后继续选择。'
+        render()
+      }
+    el('reset').onclick = el('task').onchange = reset
+    reset()
+  </script>
+</html>

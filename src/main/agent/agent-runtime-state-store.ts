@@ -154,6 +154,12 @@ export class AgentRuntimeStateStore {
     return structuredClone(current)
   }
 
+  latestRunId(conversationId: string): string | undefined {
+    return Array.from(this.runs.values())
+      .reverse()
+      .find((run) => run.conversationId === conversationId)?.runId
+  }
+
   getRun(conversationId: string, runId: string): AgentRuntimeRunRecord | null {
     this.assertLoaded()
     const record = this.runs.get(runKey(conversationId, runId))

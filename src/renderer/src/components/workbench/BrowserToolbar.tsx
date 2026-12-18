@@ -33,9 +33,8 @@ import { useBrowserStore } from '../../stores/browser-store'
 import {
   buildBrowserAddressSuggestions,
   type BrowserAddressSuggestion,
-  type BrowserAddressSuggestionSource,
 } from '../../features/browser/browser-address-suggestions'
-import { observeBrowserHistoryChanged } from '../../features/browser/browser-history-events'
+import { useBrowserHistory } from '../../features/browser/use-browser-history'
 import { BrowserOpenAs } from './ContentPresentationBar'
 import { PageBar } from './PageBar'
 import { useBrowserFindStore } from '../../features/browser/browser-find-store'
@@ -196,8 +195,7 @@ export function BrowserToolbar({
   const addressFieldRef = useRef<HTMLDivElement>(null)
   const [suggestionsOpen, setSuggestionsOpen] = useState(false)
   const [highlightedSuggestion, setHighlightedSuggestion] = useState(0)
-  const [historySources, setHistorySources] = useState<BrowserAddressSuggestionSource[]>([])
-  const historyLoadedRef = useRef(false)
+  const { history } = useBrowserHistory(500, suggestionsOpen)
   const environmentLabel = tab.browserSaveError
     ? '暂不可保存账号，' + tab.browserSaveError
     : getBrowserEnvironmentLabel(tab, accountLabel)
@@ -550,24 +548,6 @@ export function BrowserToolbar({
     </div>
   ) : null
 
-  const loadHistorySources = (): void => {
-    void window.cclinkStudio.browser
-      .listHistory(500)
-      .then((entries) => {
-        historyLoadedRef.current = true
-        setHistorySources(
-          entries.map((entry) => ({ url: entry.url, title: entry.title, at: entry.visitedAt })),
-        )
-      })
-      .catch(() => undefined)
-  }
-  useEffect(
-    () =>
-      observeBrowserHistoryChanged(() => {
-        if (historyLoadedRef.current) loadHistorySources()
-      }),
-    [],
-  )
   const suggestions = useMemo<BrowserAddressSuggestion[]>(
     () =>
       suggestionsOpen
@@ -580,17 +560,14 @@ export function BrowserToolbar({
               title: bookmark.title,
               at: bookmark.createdAt,
             })),
-            history: historySources,
+            history: history.map((entry) => ({
+              url: entry.url,
+              title: entry.title,
+              at: entry.visitedAt,
+            })),
           })
         : [],
-    [
-      bookmarks,
-      browserState?.url,
-      browserState?.urlInput,
-      historySources,
-      searchEngine,
-      suggestionsOpen,
-    ],
+    [bookmarks, browserState?.url, browserState?.urlInput, history, searchEngine, suggestionsOpen],
   )
   const closeSuggestions = (): void => {
     setSuggestionsOpen(false)
@@ -642,7 +619,6 @@ export function BrowserToolbar({
         value={browserState?.urlInput ?? ''}
         onChange={(event) => {
           onUrlInputChange(tabId, event.target.value)
-          if (!historyLoadedRef.current) loadHistorySources()
           setHighlightedSuggestion(0)
           setSuggestionsOpen(Boolean(event.target.value.trim()))
         }}

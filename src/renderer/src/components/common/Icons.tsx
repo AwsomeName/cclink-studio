@@ -490,6 +490,19 @@ export function IconRefresh(p: IconProps = defaults): React.ReactElement {
   )
 }
 
+export function IconTrash(p: IconProps = defaults): React.ReactElement {
+  return I(
+    p,
+    <path
+      d="M2 4h12M6 4V2h4v2M3.5 4l.7 10h7.6l.7-10M6.5 7v4M9.5 7v4"
+      stroke="currentColor"
+      strokeWidth="1.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />,
+  )
+}
+
 /** 橡皮擦（清理缓存） */
 export function IconEraser(p: IconProps = defaults): React.ReactElement {
   return I(

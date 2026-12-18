@@ -226,6 +226,7 @@ export const agentSendMessageInputSchema = z.union([
       profileRef: agentProfileRefSchema.optional(),
       workspaceRef: workspaceRefSchema.optional(),
       continuity: continuitySchema.optional(),
+      reviewContext: boundedTextSchema(12_000).trim().min(1).optional(),
     })
     .strict(),
 ])

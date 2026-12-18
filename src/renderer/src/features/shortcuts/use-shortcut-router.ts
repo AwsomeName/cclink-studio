@@ -1,3 +1,5 @@
+import { useToastStore } from '../../components/common/Toast'
+import type { ContextTarget } from '../context-actions/context-target'
 import { useEffect, useMemo, useState } from 'react'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { isMacPlatform, keyChordFromKeyboardEvent, keyChordId } from '@shared/keybindings'
@@ -108,17 +110,37 @@ export function shouldSuppressShortcutForUi(input: {
   return input.contextMenuOpen || input.floatingSurfaceOpen || input.dialogOpen
 }
 
+export function composerCommandTarget(target: EventTarget | null): ContextTarget | undefined {
+  const data =
+    target instanceof Element
+      ? target.closest<HTMLElement>('[data-agent-landmark="composer"]')?.dataset
+      : undefined
+  const id = data?.agentCommandConversation
+  if (!id) return
+  if (data.agentCommandHost === 'codexhost') {
+    if (!data.agentCommandWorkspace) return
+    return {
+      kind: 'codexhost-thread',
+      workspaceKey: data.agentCommandWorkspace,
+      sessionId: id,
+      turnId: data.agentCommandRun,
+      epoch: data.agentCommandEpoch,
+    }
+  }
+  return {
+    kind: 'thread',
+    conversationId: id,
+    activeRunId: data.agentCommandRun ?? null,
+    workspaceKey: data.agentCommandWorkspace ?? null,
+  }
+}
+
 function shortcutHelpContext(
   target: EventTarget | null,
   nativeBrowser = false,
 ): ShortcutHelpContext {
   const tab = useTabStore.getState().getActiveTab()
   const scopes = activeShortcutScopes(nativeBrowser ? null : target)
-  const composer =
-    target instanceof Element
-      ? target.closest<HTMLElement>('[data-agent-landmark="composer"]')
-      : null
-  const conversationId = composer?.dataset.agentCommandConversation
   return {
     title: scopes.has('agent')
       ? 'Agent'
@@ -135,16 +157,7 @@ function shortcutHelpContext(
     nativeBrowser,
     commandContext: {
       source: 'shortcut',
-      ...(conversationId
-        ? {
-            target: {
-              kind: 'thread' as const,
-              conversationId,
-              activeRunId: composer?.dataset.agentCommandRun ?? null,
-              workspaceKey: composer?.dataset.agentCommandWorkspace ?? null,
-            },
-          }
-        : {}),
+      target: composerCommandTarget(target),
     },
   }
 }
@@ -217,7 +230,8 @@ export function useShortcutRouter(): ShortcutHelpContext | null {
       } else if (event.key !== 'Meta' || event.isComposing) {
         hold.cancel()
       }
-      if (event.defaultPrevented || event.isComposing || event.repeat) return
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat)
+        return
       const chord = keyChordFromKeyboardEvent(event, isMacPlatform(navigator.platform))
       if (!chord) return
       const chordId = keyChordId(chord)
@@ -253,25 +267,10 @@ export function useShortcutRouter(): ShortcutHelpContext | null {
       event.preventDefault()
       event.stopPropagation()
       event.stopImmediatePropagation()
-      const composer =
-        event.target instanceof Element
-          ? event.target.closest<HTMLElement>('[data-agent-landmark="composer"]')
-          : null
-      const conversationId = composer?.dataset.agentCommandConversation
-      void executeCommand(binding.commandId, {
-        source: 'shortcut',
-        ...(binding.scope === 'agent' && conversationId
-          ? {
-              target: {
-                kind: 'thread' as const,
-                conversationId,
-                activeRunId: composer?.dataset.agentCommandRun ?? null,
-                workspaceKey: composer?.dataset.agentCommandWorkspace ?? null,
-              },
-            }
-          : {}),
-      }).then((result) => {
+      const target = binding.scope === 'agent' ? composerCommandTarget(event.target) : undefined
+      void executeCommand(binding.commandId, { source: 'shortcut', target }).then((result) => {
         if (result.ok) return
+        if (target && result.message) useToastStore.getState().show(result.message, 'warning')
         recordRendererDiagnosticLog('warn', [
           '[ShortcutRouter]',
           binding.commandId,

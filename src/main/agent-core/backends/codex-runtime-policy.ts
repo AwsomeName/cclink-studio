@@ -90,13 +90,19 @@ export function codexRpcError(
     /(?:HTTP(?:\s+status)?|status(?:\s+code)?)\s*[:=]?\s*([45]\d\d)\b/i,
   )?.[1]
   const mcp = /mcp|cclink_studio/i.test(detail)
-  if (!http && method === 'mcpServerStatus/list' && code === -32603)
+  if (!http && method === 'mcpServerStatus/list' && code === -32603) {
+    const reason = /^failed to reload config\b/i.test(detail)
+      ? '重新加载配置失败'
+      : /^failed to read MCP server status\b/i.test(detail)
+        ? '读取 MCP 服务状态失败'
+        : '读取工具列表失败'
     return new CodexRuntimeError(
       'CODEX_RPC_-32603',
-      '本机 Codex 读取工具列表失败（RPC -32603）。本次请求尚未发送给模型，请稍后重试。',
+      `本机 Codex ${reason}（RPC -32603）。本次请求尚未发送给模型，请稍后重试。`,
       state,
       stage,
     )
+  }
   const cause = CAUSE_STAGES.includes(stage) ? codexStartupCause(detail) : ''
   const operation =
     method === 'thread/resume'

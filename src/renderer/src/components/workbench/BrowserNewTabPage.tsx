@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useId, useState } from 'react'
 import type { BrowserHistoryEntry } from '@shared/ipc/browser'
-import { IconClock, IconGlobe } from '../common/Icons'
+import { IconClock, IconGlobe, IconTrash } from '../common/Icons'
 import {
   getRecentBrowserUrlLabel,
-  RECENT_BROWSER_HISTORY_LIMIT,
   selectRecentBrowserHistory,
 } from '../../features/browser/browser-new-tab'
-import { observeBrowserHistoryChanged } from '../../features/browser/browser-history-events'
+import {
+  useBrowserHistory,
+  type ClearHistoryState,
+} from '../../features/browser/use-browser-history'
 import type { WorkspaceRef } from '@shared/workspace-ref'
 import { observeWebResourcesChanged } from '../../features/web-resources/web-resource-events'
 
@@ -30,30 +32,10 @@ export function BrowserNewTabPage({
   onOpenAccount,
   onAddAccount,
 }: BrowserNewTabPageProps): React.ReactElement {
-  const [history, setHistory] = useState<BrowserHistoryEntry[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState(false)
+  const { history, loading, error, reload, clear, clearState } = useBrowserHistory(500)
   const [accounts, setAccounts] = useState<BrowserNewTabAccount[]>([])
   const [accountsLoading, setAccountsLoading] = useState(true)
   const [accountsError, setAccountsError] = useState(false)
-
-  const loadHistory = useCallback(async (): Promise<void> => {
-    setLoading(true)
-    setError(false)
-    try {
-      const entries = await window.cclinkStudio.browser.listHistory(RECENT_BROWSER_HISTORY_LIMIT)
-      setHistory(selectRecentBrowserHistory(entries))
-    } catch (cause) {
-      console.warn(
-        '[BrowserNewTabPage] 最近访问加载失败:',
-        cause instanceof Error ? cause.message : String(cause),
-      )
-      setHistory([])
-      setError(true)
-    } finally {
-      setLoading(false)
-    }
-  }, [])
 
   const loadAccounts = useCallback(async (): Promise<void> => {
     setAccountsLoading(true)
@@ -91,34 +73,25 @@ export function BrowserNewTabPage({
   }, [workspaceRef])
 
   useEffect(() => {
-    void loadHistory()
-    const stopObservingHistory = observeBrowserHistoryChanged(() => void loadHistory())
-    const stopObservingNavigation = window.cclinkStudio.browser.onUrlChanged(
-      () => void loadHistory(),
-    )
-    return () => {
-      stopObservingHistory()
-      stopObservingNavigation()
-    }
-  }, [loadHistory])
-
-  useEffect(() => {
     void loadAccounts()
     return observeWebResourcesChanged(() => void loadAccounts())
   }, [loadAccounts])
 
   return (
     <BrowserNewTabContent
-      history={history}
+      history={selectRecentBrowserHistory(history)}
+      hasHistory={history.length > 0}
+      clearState={clearState}
+      onClear={() => void clear()}
       loading={loading}
-      error={error}
+      error={Boolean(error)}
       accounts={accounts}
       accountsLoading={accountsLoading}
       accountsError={accountsError}
       onOpenUrl={onOpenUrl}
       onOpenAccount={onOpenAccount}
       onAddAccount={onAddAccount}
-      onRetry={() => void loadHistory()}
+      onRetry={() => void reload()}
       onRetryAccounts={() => void loadAccounts()}
     />
   )
@@ -126,6 +99,9 @@ export function BrowserNewTabPage({
 
 export function BrowserNewTabContent({
   history,
+  hasHistory = history.length > 0,
+  clearState = 'idle',
+  onClear,
   loading,
   error,
   accounts = [],
@@ -138,6 +114,9 @@ export function BrowserNewTabContent({
   onRetryAccounts = () => undefined,
 }: {
   history: BrowserHistoryEntry[]
+  hasHistory?: boolean
+  clearState?: ClearHistoryState
+  onClear: () => void
   loading: boolean
   error: boolean
   accounts?: BrowserNewTabAccount[]
@@ -149,6 +128,7 @@ export function BrowserNewTabContent({
   onRetry: () => void
   onRetryAccounts?: () => void
 }): React.ReactElement {
+  const clearScopeId = useId()
   return (
     <div className="browser-new-tab">
       <div className="browser-new-tab-inner">
@@ -203,15 +183,32 @@ export function BrowserNewTabContent({
         </section>
 
         <section className="browser-new-tab-section">
-          <div className="browser-new-tab-heading">
+          <div className="browser-new-tab-heading browser-new-tab-heading-with-action">
             <span className="browser-new-tab-heading-icon" aria-hidden="true">
               <IconClock size={18} />
             </span>
             <div>
               <h2>最近访问</h2>
-              <p>从最近打开过的网址继续浏览</p>
+              {hasHistory && (
+                <p id={clearScopeId}>清空会删除本机所有工作空间的浏览记录，无法撤销。</p>
+              )}
             </div>
+            <button
+              type="button"
+              className="browser-new-tab-clear-history"
+              aria-describedby={hasHistory ? clearScopeId : undefined}
+              disabled={!hasHistory || loading || clearState === 'clearing'}
+              onClick={onClear}
+            >
+              <IconTrash size={15} />
+              {clearState === 'clearing' ? '正在清空…' : '清空浏览历史'}
+            </button>
           </div>
+          {clearState === 'failed' && (
+            <p role="alert" className="browser-new-tab-clear-error">
+              清空失败，浏览记录已保留。请重试。
+            </p>
+          )}
 
           {history.length > 0 ? (
             <div className="browser-new-tab-grid" aria-label="最近访问的网址">
@@ -244,7 +241,11 @@ export function BrowserNewTabContent({
               最近访问加载失败，点击重试
             </button>
           ) : (
-            <div className="browser-new-tab-empty">访问过的网址会显示在这里</div>
+            <div className="browser-new-tab-empty" role="status">
+              {clearState === 'cleared'
+                ? '已清空浏览历史，登录状态和收藏已保留。'
+                : '访问过的网址会显示在这里'}
+            </div>
           )}
         </section>
       </div>

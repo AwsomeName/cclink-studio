@@ -1,3 +1,4 @@
+import { localMessageQueueModel } from '../../features/agent-conversations/local-message-queue-model'
 import { useMachineAccess } from '../../features/agent-composer/use-machine-access'
 import { ReadingContext } from '../../features/agent-conversations/reading-context'
 import { useContext, useEffect, useRef, useCallback, useState, useMemo } from 'react'
@@ -53,6 +54,7 @@ import {
 import { collectUnifiedDiagnosticReport } from '../../features/diagnostics/unified-diagnostic-report'
 import { recordConversationNavigation } from '../../features/diagnostics/conversation-context-diagnostics'
 import { APP_VERSION } from '../../app-metadata'
+import { useCommandShortcutLabel } from '../../features/shortcuts/use-command-shortcut-label'
 import { useToastStore } from '../common/Toast'
 import {
   AGENT_FOCUS_COMPOSER_EVENT,
@@ -95,6 +97,7 @@ import {
   dismissBrowserTask,
   downloadStatusLabel,
   getBrowserTaskCardActions,
+  hasInFlightDownload,
   selectDisplayedBrowserTaskDownloads,
   selectVisibleBrowserTask,
   useDismissedBrowserTaskIds,
@@ -227,6 +230,7 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
   const savedQueriesBySourceId = useDataSourceStore((s) => s.savedQueriesBySourceId)
   const loadDataSources = useDataSourceStore((s) => s.loadSources)
   const loadSavedQueries = useDataSourceStore((s) => s.loadSavedQueries)
+  const steerKey = useCommandShortcutLabel(AGENT_FOLLOW_UP.supplement.id)
   const showToast = useToastStore((s) => s.show)
   const { roles, error: rolesError } = useAgentRoles()
   const { skills: availableSkills, error: skillsError } = useAgentSkills()
@@ -864,23 +868,41 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
     },
     [],
   )
+  const lastMessage = messages.at(-1)
+  const browserFailure =
+    backendState === 'error' && lastMessage?.browserFailureRunId ? lastMessage : null
+  const inlineFailure =
+    browserFailure &&
+    browserFailure.browserFailureRunId === activeBrowserTask?.correlation?.agentRunId
+      ? browserFailure
+      : null
+  const downloading = activeBrowserTask && hasInFlightDownload(activeBrowserTask, browserDownloads)
+  const downloadFailed = activeBrowserTask?.downloadIds.some(
+    (id) => browserDownloads[id]?.status === 'failed',
+  )
   const browserActivities: AgentPanelActivityModel[] = activeBrowserTask
     ? [
         {
           id: `browser-task:${activeBrowserTask.id}`,
-          title: activeBrowserTask.goal,
-          status: browserTaskStatusMeta(activeBrowserTask.status).label,
+          title: activeBrowserTask.correlation?.affairId ? activeBrowserTask.goal : '浏览器',
+          status: downloading
+            ? '下载中'
+            : downloadFailed
+              ? '下载失败'
+              : browserTaskStatusMeta(activeBrowserTask.status).label,
           tone:
-            activeBrowserTask.status === 'failed'
+            activeBrowserTask.status === 'failed' || downloadFailed
               ? 'error'
-              : activeBrowserTask.status === 'paused'
+              : activeBrowserTask.status === 'paused' ||
+                  activeBrowserTask.failureReason === 'tab_closed'
                 ? 'warning'
-                : activeBrowserTask.status === 'completed'
+                : activeBrowserTask.status === 'completed' && !downloading
                   ? 'success'
                   : 'info',
-          detail: activeBrowserTask.errorMessage
-            ? `${activeBrowserTask.failureReason ?? 'unknown'} · ${activeBrowserTask.errorMessage}`
-            : undefined,
+          detail:
+            inlineFailure?.rawText ??
+            activeBrowserTask.takeoverReason ??
+            activeBrowserTask.errorMessage,
           onDismiss: canDismissBrowserTask(activeBrowserTask, browserDownloads)
             ? () => dismissBrowserTask(activeBrowserTask.id)
             : undefined,
@@ -901,10 +923,31 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
               })),
             })),
           ],
-          actions: getBrowserTaskCardActions(activeBrowserTask).map((action) => ({
-            ...action,
-            onInvoke: () => runBrowserTaskAction(activeBrowserTask.id, action.id),
-          })),
+          actions: [
+            ...getBrowserTaskCardActions(activeBrowserTask).map((action) => ({
+              ...action,
+              onInvoke: () => runBrowserTaskAction(activeBrowserTask.id, action.id),
+            })),
+            ...(inlineFailure &&
+            activeBrowserTask.failureReason === 'tab_closed' &&
+            !activeBrowserTask.correlation?.affairId &&
+            !activeBrowserTask.correlation?.accountId &&
+            !reading
+              ? [
+                  {
+                    id: 'retry',
+                    label: '重试',
+                    disabled: loading || !!input || !!activeConversation?.pendingImages?.length,
+                    onInvoke: async () => {
+                      const result = await runController.send(
+                        '请重新打开刚才关闭的网页，核实当前状态后继续上次任务，不要重复提交已执行的操作。',
+                      )
+                      if (result.status === 'failed') showToast(result.error, 'error')
+                    },
+                  },
+                ]
+              : []),
+          ],
         },
       ]
     : []
@@ -1157,7 +1200,10 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
   const timeline: AgentPanelTimelineItem[] = isStartConversation
     ? []
     : buildAgentConversationTimeline(
-        variant === 'side' ? messages.filter((message) => message.id !== 'welcome') : messages,
+        messages.filter(
+          (message) =>
+            message !== inlineFailure && (variant !== 'side' || message.id !== 'welcome'),
+        ),
         activeConversation?.configurationEvents ?? [],
       ).map((item) =>
         item.kind === 'message'
@@ -1298,7 +1344,7 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
                 },
               ]
             : []),
-          ...(backendState === 'error' && contextCompaction.status !== 'failed'
+          ...(backendState === 'error' && !browserFailure && contextCompaction.status !== 'failed'
             ? [
                 {
                   id: 'backend-error',
@@ -1334,6 +1380,10 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
             ),
           },
           allowQueueWhileRunning: true,
+          hint:
+            loading && activeConversation.supplementViaRestart && steerKey
+              ? steerKey + ' 停止本轮后继续，原队列暂停'
+              : undefined,
           followUps: Object.entries(AGENT_FOLLOW_UP).map(([action, definition]) => {
             const reason = followUpUnavailableReason(
               activeConversation,
@@ -1342,7 +1392,7 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
             return {
               ...definition,
               description:
-                action === 'supplement'
+                action === 'supplement' && !activeConversation.supplementViaRestart
                   ? '补充当前任务，已有队列保持不变'
                   : '确认停止后执行这条，原队列暂停',
               capability: reason
@@ -1372,24 +1422,7 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
                 activeConversation.messageQueuePauseReason
               ? '加入队列'
               : '发送',
-          queue: {
-            items: activeConversation.queuedMessages ?? [],
-            pauseReason: activeConversation.messageQueuePauseReason,
-            dispatchId: activeConversation.queuedMessageDispatchId,
-            canEdit: !input.trim() && !pendingImages.length,
-            onEdit: (id) => {
-              if (useAgentStore.getState().editQueuedMessage(id, activeConversationId))
-                inputRef.current?.focus()
-            },
-            onRemove: (id) =>
-              useAgentStore.getState().removeQueuedMessage(id, activeConversationId),
-            onResume: () =>
-              useAgentStore.getState().setMessageQueuePauseReason(null, activeConversationId),
-            onPause: () =>
-              useAgentStore
-                .getState()
-                .setMessageQueuePauseReason('已手动暂停队列', activeConversationId),
-          },
+          queue: localMessageQueueModel(activeConversation, inputRef),
           textareaRef: inputRef,
           value: input,
           onChange: handleInputChange,
@@ -1411,7 +1444,13 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
               ? '本轮结束后可继续提问'
               : '根据所选资料提问，仅发送文字…'
             : loading || contextCompacting
-              ? '继续输入，Enter 加入队列；Shift+Enter 换行'
+              ? [
+                  'Enter 加入队列',
+                  activeConversation.supplementSupported && steerKey && steerKey + ' 改变方向',
+                  'Shift+Enter 换行',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')
               : variant === 'side'
                 ? '继续提问，或用 @ 引用资源…'
                 : '输入消息，@ 挂资源，/ 挂技能；Shift+Enter 换行',
@@ -1484,6 +1523,7 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
               machineAccess,
               settings,
               runtimeBinding: activeConversation.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING,
+              conversationId: activeConversationId,
               canChangeRuntime,
               onRuntimeChange: (binding) => setRuntimeBinding(binding, activeConversationId),
               loading: loading || contextCompacting,

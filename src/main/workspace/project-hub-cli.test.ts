@@ -22,7 +22,7 @@ const ref = {
 }
 const repo = 'demo/hub'
 const previous: HubOverview = {
-  readerVersion: 2,
+  readerVersion: 3,
   directory: '',
   repository: repo,
   revision,
@@ -32,7 +32,6 @@ const previous: HubOverview = {
   ],
   changes: [],
   issues: [],
-  histories: {},
   documents: {},
   files: [],
   posts: [],
@@ -47,27 +46,21 @@ function start() {
   reply({ login: 'alice' })
   reply({ data: { viewer: { login: 'alice' }, repository: ref } })
 }
-const load = () => readGithubCliBoard(new AbortController().signal, repo, undefined, previous)
+const load = () => readGithubCliBoard(new AbortController().signal, repo, previous)
 beforeEach(() => {
   vi.resetAllMocks()
   gh.access.mockResolvedValue(undefined)
 })
 afterEach(() => vi.unstubAllEnvs())
-it('runs only read-only gh requests, inherits no injected token, and preserves partial GraphQL results', async () => {
+it('runs only read-only gh requests, inherits no injected token, and never looks up registered project repositories', async () => {
   vi.stubEnv('GH_TOKEN', 'fixture')
   vi.stubEnv('GITHUB_TOKEN', 'fixture')
   vi.stubEnv('GH_DEBUG', 'api')
   start()
-  reply(
-    { data: { viewer: { login: 'alice' }, r0: ref, r1: null }, errors: [{ type: 'NOT_FOUND' }] },
-    1,
-    'private stderr',
-  )
   const data = await load()
   expect(data.cliLogin).toBe('alice')
-  expect(data.histories['demo/a'].commits).toHaveLength(1)
-  expect(data.histories['demo/b'].error).toContain('权限')
-  expect(gh.exec).toHaveBeenCalledTimes(3)
+  expect(data.hubHistory?.repo).toBe(repo)
+  expect(gh.exec).toHaveBeenCalledTimes(2)
   for (const [path, args, options] of gh.exec.mock.calls) {
     expect(path).toMatch(/[/\\]gh(\.exe)?$/)
     expect(args.slice(0, 3)).toEqual(['api', '--hostname', 'github.com'])
@@ -85,8 +78,8 @@ it('never sends a private repository name when gh is logged out, and suppresses 
   expect(JSON.stringify(gh.exec.mock.calls[0][1])).not.toContain('demo')
 })
 it('aborts a refresh that changes accounts mid-batch', async () => {
-  start()
-  reply({ data: { viewer: { login: 'bob' }, r0: ref, r1: ref } })
+  reply({ login: 'alice' })
+  reply({ data: { viewer: { login: 'bob' }, repository: ref } })
   await expect(load()).rejects.toThrow('账号已切换')
 })
 it('does not execute an arbitrary PATH fallback when the CLI is missing', async () => {
@@ -97,9 +90,8 @@ it('does not execute an arbitrary PATH fallback when the CLI is missing', async 
 it('retries one transient failure but never retries an auth failure', async () => {
   reply({}, 1, 'HTTP 502')
   start()
-  reply({ data: { viewer: { login: 'alice' }, r0: ref, r1: ref } })
   expect((await load()).cliLogin).toBe('alice')
-  expect(gh.exec).toHaveBeenCalledTimes(4)
+  expect(gh.exec).toHaveBeenCalledTimes(3)
 })
 it('does not pass raw command output or private response content through IPC', async () => {
   reply({}, 1, 'fixture-secret')

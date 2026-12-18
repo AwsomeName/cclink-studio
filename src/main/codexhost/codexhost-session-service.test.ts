@@ -108,6 +108,119 @@ describe('CodexHostSessionService', () => {
     rmSync(directory, { recursive: true, force: true })
   })
 
+  it('sends only reviewed text after confirming read-only isolation, even under full access', async () => {
+    const input = { machineId: MACHINE, text: 'private material' }
+    await expect(service.startReview(input)).rejects.toThrow('开启对话')
+    fullAccess = true
+    service.setChatEnabled(MACHINE, true)
+    const start = { thread: { id: 'th1', cwd: '/scratch' } }
+    client.chat.mockResolvedValueOnce(start)
+    await expect(service.startReview(input)).rejects.toThrow('未发送')
+    expect(JSON.stringify(client.chat.mock.calls)).not.toContain(input.text)
+    client.chat.mockResolvedValueOnce(start)
+    client.snapshot.mockResolvedValueOnce({
+      configuration: { effectivePermissionModeId: ':read-only' },
+    })
+    await expect(service.startReview(input)).resolves.toEqual({ sessionId: 'th1', turnId: 't1' })
+    expect(client.chat).toHaveBeenLastCalledWith(
+      'turn/start',
+      expect.objectContaining({
+        input: [{ type: 'text', text: input.text }],
+        sandboxPolicy: { type: 'readOnly' },
+        approvalPolicy: 'never',
+      }),
+    )
+    await service.readSession('th1')
+    expect(client.respond).not.toHaveBeenCalled()
+  })
+  it('only continues the original read-only relay thread after the expected terminal turn', async () => {
+    service.setChatEnabled(MACHINE, true)
+    const relay = {
+      conversationId: 'agent-default',
+      images: [
+        {
+          id: 'one',
+          name: 'secret-name.png',
+          mediaType: 'image/png' as const,
+          size: 3,
+          data: 'AQID',
+        },
+      ],
+    }
+    const input = { machineId: MACHINE, text: 'first', relay }
+    const configuration = { effectivePermissionModeId: ':read-only' }
+    const thread = { id: 'th1', cwd: '/scratch' }
+    client.chat.mockResolvedValueOnce({ thread })
+    client.snapshot.mockResolvedValueOnce({ thread, configuration })
+    await service.startReview(input)
+    expect(client.chat).toHaveBeenCalledWith(
+      'turn/start',
+      expect.objectContaining({
+        permissions: ':read-only',
+        input: [
+          { type: 'text', text: 'first' },
+          { type: 'image', url: 'data:image/png;base64,AQID' },
+        ],
+      }),
+    )
+    expect(new CodexHostSessionStore(directory).relayOwner(thread.id)).toBe(relay.conversationId)
+    const previous = { sessionId: thread.id, turnId: 't1' }
+    const next = { ...input, text: 'next', relay: { ...relay, previous } }
+    const snapshot = {
+      thread,
+      configuration,
+      turnsPage: { data: [{ id: 't1', status: 'completed' }] },
+    }
+    client.chat.mockClear()
+    await expect(
+      service.startReview({ ...next, relay: { ...next.relay, conversationId: 'agent-123-other' } }),
+    ).rejects.toThrow('归属')
+    client.snapshot.mockResolvedValueOnce({
+      ...snapshot,
+      configuration: { effectivePermissionModeId: ':workspace' },
+    })
+    await expect(service.startReview(next)).rejects.toThrow('只读')
+    client.snapshot.mockResolvedValueOnce({ ...snapshot, activeTurnId: 'active' })
+    await expect(service.startReview(next)).rejects.toThrow('未发送')
+    client.snapshot.mockResolvedValueOnce({
+      ...snapshot,
+      turnsPage: { data: [{ id: 'other', status: 'completed' }] },
+    })
+    await expect(service.startReview(next)).rejects.toThrow('变化')
+    expect(client.chat).not.toHaveBeenCalled()
+    client.snapshot.mockResolvedValueOnce(snapshot)
+    client.chat.mockResolvedValueOnce({ turn: { id: 't2' } })
+    await expect(service.startReview(next)).resolves.toEqual({ sessionId: 'th1', turnId: 't2' })
+    expect(client.chat).toHaveBeenCalledTimes(1)
+    expect(client.chat).toHaveBeenCalledWith(
+      'turn/start',
+      expect.objectContaining({
+        permissions: ':read-only',
+        approvalPolicy: 'never',
+        threadId: 'th1',
+        input: [
+          { type: 'text', text: 'next' },
+          { type: 'image', url: 'data:image/png;base64,AQID' },
+        ],
+      }),
+    )
+    expect(client.chat.mock.calls[0][1]).not.toHaveProperty('sandboxPolicy')
+  })
+  it('keeps a remote reference after a lost acknowledgement without resending', async () => {
+    service.setChatEnabled(MACHINE, true)
+    client.chat
+      .mockResolvedValueOnce({ thread: { id: 'th1', cwd: '/scratch' } })
+      .mockRejectedValueOnce(Error('offline'))
+    client.snapshot.mockResolvedValueOnce({
+      configuration: { effectivePermissionModeId: ':read-only' },
+    })
+    await expect(service.startReview({ machineId: MACHINE, text: 'review' })).resolves.toEqual({
+      sessionId: 'th1',
+    })
+    expect(store.get('th1')?.machineId).toBe(MACHINE)
+    expect(client.chat).toHaveBeenCalledTimes(2)
+  })
+
   it('renames, annotates, archives and removes a session only in Studio', async () => {
     service.setChatEnabled(MACHINE, true)
     const session = await service.createSession({ ref, harness: 'codex', text: 'hi' })
@@ -240,6 +353,74 @@ describe('CodexHostSessionService', () => {
     expect(statSync(join(directory, 'codexhost', 'sessions.json')).mode & 0o777).toBe(0o600)
   })
 
+  const steer = {
+    ref,
+    sessionId: 'th1',
+    turnId: 't1',
+    epoch: 'e1',
+    content: '只看登录',
+    messageId: 'f7bd09ac-b7e9-49b8-97ce-083c77f206f3',
+  }
+  it('checks ownership, machine consent and epoch before sending one correction, without answering approvals', async () => {
+    service.setChatEnabled(MACHINE, true)
+    await service.createSession({ ref, harness: 'codex', text: 'A' })
+    await service.readSession('th1')
+    client.chat.mockClear().mockResolvedValue({ turnId: 't1' })
+    await expect(
+      service.steer({ ...steer, ref: { ...ref, path: '/other' } }),
+    ).rejects.toMatchObject({ code: 'STALE' })
+    await expect(service.steer({ ...steer, turnId: 'old' })).rejects.toMatchObject({
+      code: 'STALE',
+    })
+    client.snapshot.mockResolvedValueOnce(approvalSnapshot('e2'))
+    await expect(service.steer({ ...steer, messageId: 'wrong-epoch' })).rejects.toMatchObject({
+      code: 'STALE',
+    })
+    service.setChatEnabled(MACHINE, false)
+    await expect(service.steer(steer)).rejects.toThrow('开启对话')
+    service.setChatEnabled(MACHINE, true)
+    expect(await service.steer(steer)).toEqual({ status: 'received' })
+    expect(await service.steer(steer)).toEqual({ status: 'received' })
+    expect(client.chat).toHaveBeenCalledTimes(1)
+    expect(client.chat).toHaveBeenCalledWith('turn/steer', {
+      threadId: 'th1',
+      expectedTurnId: 't1',
+      clientUserMessageId: steer.messageId,
+      input: [{ type: 'text', text: steer.content, text_elements: [] }],
+    })
+    expect(client.respond).not.toHaveBeenCalled()
+  })
+  it('requires strict targeting on external hosts and distinguishes a confirmed replacement', async () => {
+    service.setChatEnabled(MACHINE, true)
+    await service.createSession({ ref, harness: 'antigravity', text: 'A' })
+    await service.readSession('th1')
+    client.chat.mockClear().mockResolvedValue({ turnId: 't2', delivery: 'newTurn' })
+    await expect(service.steer(steer)).rejects.toThrow('锁定')
+    expect(client.chat).not.toHaveBeenCalled()
+    client.snapshot.mockResolvedValue({
+      ...approvalSnapshot(),
+      thread: { codexhostSupportsStrictSteer: true },
+    })
+    expect(await service.steer({ ...steer, messageId: 'next' })).toEqual({
+      status: 'received',
+      replacementTurnId: 't2',
+    })
+    expect(client.chat).toHaveBeenCalledWith(
+      'turn/steer',
+      expect.objectContaining({ codexhostSteerStrictTarget: true, expectedTurnId: 't1' }),
+    )
+  })
+  it('does not convert an uncertain delivery to a queued or replacement message', async () => {
+    service.setChatEnabled(MACHINE, true)
+    await service.createSession({ ref, harness: 'codex', text: 'A' })
+    await service.readSession('th1')
+    client.chat.mockClear().mockResolvedValue({ turnId: 'wrong' })
+    expect(await service.steer(steer)).toMatchObject({ status: 'unknown' })
+    expect(await service.steer({ ...steer, messageId: 'next' })).toMatchObject({
+      status: 'rejected',
+    })
+    expect(client.chat).toHaveBeenCalledTimes(1)
+  })
   it('routes agy through its harness without a permission bypass', async () => {
     service.setChatEnabled(MACHINE, true)
     await service.createSession({ ref, harness: 'antigravity', text: 'pong' })

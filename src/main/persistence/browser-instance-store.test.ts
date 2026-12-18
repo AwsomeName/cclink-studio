@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rename, rm, rmdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -23,6 +23,23 @@ afterEach(async () => {
 })
 
 describe('BrowserInstanceStore history lifecycle', () => {
+  it('retains memory and disk entries when replacement fails and permits a retry', async () => {
+    const store = new BrowserInstanceStore()
+    const entry = { id: 'old', url: 'https://example.com/old', title: null, visitedAt: 1 }
+    await store.recordHistory(entry)
+    const file = join(tempDir, 'browser-history.json')
+    await rename(file, file + '.original')
+    await mkdir(file)
+    await expect(store.clearHistory()).rejects.toThrow('保存浏览历史失败')
+    expect(await store.listHistory()).toEqual([entry])
+    await rmdir(file)
+    await rename(file + '.original', file)
+    expect(await readdir(tempDir)).toEqual(['browser-history.json'])
+    expect(await new BrowserInstanceStore().listHistory()).toEqual([entry])
+    await store.clearHistory()
+    expect(await new BrowserInstanceStore().listHistory()).toEqual([])
+  })
+
   it('keeps browser history when obsolete tab snapshots are removed during upgrade', async () => {
     const store = new BrowserInstanceStore()
     const historyEntry = {

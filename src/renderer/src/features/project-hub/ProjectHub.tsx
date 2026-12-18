@@ -39,7 +39,7 @@ function Sources({ data, load, busy }: { data: HubOverview | null; load: Load; b
     <div className="hub-panel hub-sources">
       <h2>汇总仓库</h2>
       <p>
-        已登录本机 GitHub CLI（gh）即可读取项目资料和各仓库的提交，无需下载源码。若 Studio 已配置
+        只读取汇总仓库的资料，不查询各项目仓库。可使用本机 GitHub CLI（gh）登录。若 Studio 已配置
         GitHub Token，将优先使用该连接。
       </p>
       <form
@@ -83,14 +83,10 @@ function Sources({ data, load, busy }: { data: HubOverview | null; load: Load; b
               {i}
             </p>
           ))}
-          {Object.values(data.histories).map((h) => (
-            <div key={h.repo} className="hub-source-row">
-              {h.repo}
-              <small>
-                {h.error} {h.checkedAt ? dateTime(h.checkedAt) : '未读取'}
-              </small>
-            </div>
-          ))}
+          <p>
+            已读取 {data.projects.length} 个项目、{research?.groups.length ?? 0} 个产品、
+            {Object.keys(data.documents).length} 份文档。
+          </p>
         </>
       )}
     </div>
@@ -117,7 +113,7 @@ function Tree({
   )
 }
 export function HubSidebar() {
-  const { research: r, route, go, hidden, setShow } = useHub()
+  const { research: r, route, go, hidden, setShow, setPage, setFilter, setSearch } = useHub()
   function row(dest: string, label: string, icon = <IconFile />) {
     return (
       <button
@@ -140,6 +136,9 @@ export function HubSidebar() {
         <button
           aria-label="查找项目"
           onClick={() => {
+            setFilter('all')
+            setSearch('')
+            setPage(0)
             go('projects')
             requestAnimationFrame(() =>
               document.querySelector<HTMLInputElement>('.hub-search input')?.focus(),
@@ -153,19 +152,21 @@ export function HubSidebar() {
         <>
           <div className="hub-tree-body">
             {row('home', '研发总览', <IconHome />)}
-            {!!r.groups.length && (
+            {r.groups.length ? (
               <Tree title="产品矩阵">
                 {r.groups.map((g) => row('product:' + g.id, g.name, <IconCube />))}
               </Tree>
+            ) : (
+              row('products', '产品矩阵', <IconCube />)
             )}
             {!!r.services.length && (
-              <Tree title="公共服务">
+              <Tree title="公共服务" expanded={false}>
                 {r.services
                   .filter((p) => !hidden(p))
                   .map((p) => row('project:' + p.id, p.name, <IconDatabase />))}
               </Tree>
             )}
-            <Tree title="研发项目" expanded={false}>
+            <Tree title="研发项目">
               {row('projects', '全部项目', <IconProjects />)}
               {r.projects
                 .filter((p) => !hidden(p))
@@ -209,7 +210,6 @@ export function ProjectHub() {
   const data = r?.data
   const exit = () => useAppPageStore.getState().showWorkbench()
   const count = (data?.issues.length ?? 0) + (r?.issues.length ?? 0)
-  const failures = data && Object.values(data.histories).filter((h) => h.error).length
   const status = data?.offline
     ? '离线快照'
     : data?.cliLogin
@@ -285,18 +285,16 @@ export function ProjectHub() {
             </span>
             <span className="hub-grow" />
             <button
-              className={data?.offline || count || failures ? 'hub-warning' : ''}
+              className={data?.offline || count ? 'hub-warning' : ''}
               onClick={() => setShow(true)}
             >
               {busy
                 ? '刷新中…'
                 : data?.offline
                   ? '查看离线原因'
-                  : failures
-                    ? failures + ' 个仓库失败'
-                    : count
-                      ? count + ' 个读取提示'
-                      : ''}
+                  : count
+                    ? count + ' 个读取提示'
+                    : ''}
               <span>
                 {status} · {dateTime(r.data.readAt)}
               </span>

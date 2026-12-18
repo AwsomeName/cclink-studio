@@ -43,6 +43,7 @@ export const workspaceSettingsSchema = z
   .strict()
 export type WorkspaceSettings = z.infer<typeof workspaceSettingsSchema>
 export interface WorkspaceSettingsSnapshot {
+  customSpace?: boolean
   workspacePath: string
   settings: WorkspaceSettings
   revision: string | null

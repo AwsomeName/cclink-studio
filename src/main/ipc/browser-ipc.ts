@@ -229,12 +229,12 @@ export function registerBrowserIpc(
 
   handle(browserIpcContracts.listHistory, async (_event, ...args) => {
     const [limit] = args
-    if (!instanceStore) return []
+    if (!instanceStore) throw new Error('浏览历史存储未初始化')
     return instanceStore.listHistory(limit)
   })
 
   handle(browserIpcContracts.clearHistory, async () => {
-    if (!instanceStore) return
+    if (!instanceStore) throw new Error('浏览历史存储未初始化')
     await instanceStore.clearHistory()
   })
 

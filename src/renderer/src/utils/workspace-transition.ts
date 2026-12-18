@@ -1,3 +1,4 @@
+import { useCustomNavigation } from '../features/personal-app/custom-navigation'
 import { tabMatchesWorkspace } from '@shared/tab-workspace'
 import { confirmAgentRoleDraftExit } from '../features/agent-roles/agent-role-draft-policy'
 import { briefDrafts, protectBriefDraft } from '../features/workspace-open/workspace-brief-draft'
@@ -311,6 +312,25 @@ export async function applyWorkspaceRuntimeTransition(
   if (transition.key !== getWorkspaceStateKey()) {
     try {
       const outgoingKey = getWorkspaceStateKey()
+      const space = useCustomNavigation.getState().current
+      if (space) {
+        const { dirty } = await window.cclinkStudio.personalApp.workspace({
+          action: 'check',
+          instance: space.instance,
+          workspacePath: space.root,
+        })
+        if (dirty) {
+          const { response } = await window.cclinkStudio.dialog.showMessageBox({
+            type: 'question',
+            title: '未保存的空间表单',
+            message: '切换工作空间会丢失当前表单中尚未保存的内容。',
+            buttons: ['返回编辑', '放弃并切换'],
+            defaultId: 0,
+            cancelId: 0,
+          })
+          if (response !== 1) throw Error('已取消切换，保留空间表单')
+        }
+      }
       await protectBriefDraft(outgoingKey)
       if (!isWorkspaceRuntimeTransitionCurrent(transition.generation)) return false
       await protectEditorDraftsBeforeSwitch('提交前')

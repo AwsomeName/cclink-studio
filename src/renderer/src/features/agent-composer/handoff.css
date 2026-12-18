@@ -1,0 +1,64 @@
+.agent-runtime-menu:has(.handoff) {
+  width: 320px;
+  max-width: min(320px, calc(100vw - 24px));
+  max-height: min(72vh, 640px);
+  overflow-y: auto;
+}
+.handoff {
+  font-size: 12px;
+  color: var(--text-primary);
+}
+.handoff .handoff-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 28px 28px;
+  align-items: center;
+  gap: 3px;
+}
+.agent-runtime-menu .handoff button {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  width: 100%;
+  padding: 6px 8px;
+  font-size: 12px;
+}
+.handoff label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  padding: 5px;
+}
+.handoff input {
+  accent-color: var(--accent);
+}
+.handoff .handoff-row button.selected:disabled {
+  opacity: 1;
+  color: var(--accent);
+}
+.handoff-review {
+  display: grid;
+  gap: 6px;
+  padding: 6px 2px;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.handoff-review select,
+.handoff-review textarea {
+  width: 100%;
+  box-sizing: border-box;
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  padding: 6px;
+}
+.handoff-review textarea {
+  min-height: 114px;
+  resize: vertical;
+}
+.handoff-review span {
+  color: var(--text-secondary);
+  line-height: 1.5;
+}

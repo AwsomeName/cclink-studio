@@ -52,7 +52,7 @@ import { BotListPanel } from '../../features/owner/owner-contacts'
 import { OwnerTreeSection } from '../../features/owner/owner-tree'
 import { workModeForPanel, type WorkModeEntry } from '../../features/work-task/work-modes'
 import { BrowserHistorySection } from './browser-history-section'
-import { notifyBrowserHistoryChanged } from '../../features/browser/browser-history-events'
+import { useBrowserHistory } from '../../features/browser/use-browser-history'
 import { createScheduledTaskTab } from '../../features/scheduled-tasks/scheduled-task-view-model'
 import { AgentRolesSidebar } from '../../features/agent-roles/AgentRolesSidebar'
 import { useToastStore } from '../common/Toast'
@@ -518,32 +518,14 @@ function BrowserManagementView(): React.ReactElement {
   const removeBookmark = useBrowserStore((s) => s.removeBookmark)
   const activeWorkspaceRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const showToast = useToastStore((s) => s.show)
-  const [history, setHistory] = useState<BrowserHistoryEntry[]>([])
-  const [historyLoading, setHistoryLoading] = useState(true)
-  const [historyError, setHistoryError] = useState<string | null>(null)
+  const { history, loading, error, clear, clearState, reload } = useBrowserHistory(500)
+  useEffect(() => {
+    if (clearState === 'failed') showToast('清空浏览历史失败，请重试。', 'error')
+  }, [clearState, showToast])
   const browserWorkbenchTabs = useMemo(
     () => getBrowserTabsForWorkspace(tabs, activeWorkspaceRef),
     [activeWorkspaceRef, tabs],
   )
-  const loadHistory = useCallback(async (): Promise<void> => {
-    setHistoryLoading(true)
-    setHistoryError(null)
-    try {
-      setHistory(await window.cclinkStudio.browser.listHistory(500))
-    } catch (error) {
-      setHistoryError(error instanceof Error ? error.message : String(error))
-    } finally {
-      setHistoryLoading(false)
-    }
-  }, [])
-
-  useEffect(() => {
-    void loadHistory()
-    return window.cclinkStudio.browser.onUrlChanged(() => {
-      void loadHistory()
-    })
-  }, [loadHistory])
-
   const openBookmark = (bookmark: (typeof bookmarks)[number]): void => {
     const existing = findOrdinaryBrowserTabByUrl(browserWorkbenchTabs, browserTabs, bookmark.url)
     if (existing) {
@@ -568,20 +550,6 @@ function BrowserManagementView(): React.ReactElement {
       title: entry.title?.trim() || '浏览器',
       reuseSiteLogin: true,
     })
-  }
-
-  const clearHistory = async (): Promise<void> => {
-    setHistoryLoading(true)
-    try {
-      await window.cclinkStudio.browser.clearHistory()
-      setHistory([])
-      setHistoryError(null)
-      notifyBrowserHistoryChanged()
-    } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error), 'error')
-    } finally {
-      setHistoryLoading(false)
-    }
   }
 
   return (
@@ -625,11 +593,11 @@ function BrowserManagementView(): React.ReactElement {
 
       <BrowserHistorySection
         history={history}
-        loading={historyLoading}
-        error={historyError}
+        loading={loading || clearState === 'clearing'}
+        error={error}
         onOpen={openHistoryEntry}
-        onClear={() => void clearHistory()}
-        onRetry={() => void loadHistory()}
+        onClear={() => void clear()}
+        onRetry={() => void reload()}
       />
     </div>
   )

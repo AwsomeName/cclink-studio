@@ -1,0 +1,552 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Agent 后台浏览 · Studio 交互原型</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      color: #e2e5e9;
+      background: #121416;
+      font:
+        14px/1.65 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+      color-scheme: dark;
+    }
+    main {
+      max-width: 1300px;
+      margin: auto;
+      padding: 5vh 4vw 2vh;
+    }
+    header,
+    nav,
+    .bar,
+    footer,
+    .actions,
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    header,
+    footer,
+    .bar {
+      justify-content: space-between;
+    }
+    h1 {
+      font-size: 21px;
+      letter-spacing: 0.4px;
+      margin: 0;
+      font-weight: 550;
+    }
+    small,
+    footer,
+    .muted {
+      font-size: 12px;
+      color: #a5abb3;
+    }
+    p {
+      margin: 6px 0 16px;
+    }
+    button,
+    select,
+    input,
+    textarea {
+      font: inherit;
+      color: inherit;
+      background: none;
+      border: 0;
+    }
+    button,
+    select {
+      cursor: pointer;
+      padding: 5px 10px;
+      border-radius: 5px;
+      font-size: 13px;
+    }
+    button:hover,
+    select:hover {
+      background: #383c41;
+    }
+    select,
+    button.border {
+      border: 1px solid #464b52;
+    }
+    button.primary {
+      background: #1476b8;
+      color: white;
+    }
+    button.primary:hover {
+      background: #1685cf;
+    }
+    button:focus-visible,
+    select:focus-visible {
+      outline: 2px solid #69baff;
+    }
+    .shell {
+      border: 1px solid #404449;
+      border-radius: 9px;
+      overflow: hidden;
+      background: #1d1f21;
+      box-shadow: 0 12px 35px #0002;
+      margin: 22px 0 13px;
+    }
+    .bar {
+      height: 39px;
+      background: #303235;
+      padding: 0 15px;
+      font-size: 12px;
+      color: #c5c9ce;
+    }
+    .dots {
+      color: #91969b;
+      letter-spacing: 4px;
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 340px;
+      min-height: 510px;
+      height: 64vh;
+    }
+    .work {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    nav {
+      background: #282a2c;
+      gap: 0;
+      overflow: auto;
+    }
+    nav button {
+      height: 42px;
+      padding: 0 15px;
+      border-radius: 0;
+      border-right: 1px solid #191b1d;
+      border-top: 2px solid transparent;
+      color: #aeb4bb;
+      white-space: nowrap;
+    }
+    nav button[aria-selected='true'] {
+      background: #1d1f21;
+      color: #fff;
+      border-top-color: #2d9ae5;
+    }
+    i {
+      color: #7dc4fb;
+      font-style: normal;
+      margin-right: 6px;
+    }
+    .mark {
+      font-size: 11px;
+      margin-left: 8px;
+      color: #6dbaff;
+    }
+    #close {
+      padding: 0 10px;
+      color: #acb5be;
+    }
+    section {
+      padding: clamp(20px, 4vw, 60px);
+      flex: 1;
+      overflow: auto;
+    }
+    h2 {
+      font-size: 24px;
+      font-weight: 550;
+      margin: 8px 0 24px;
+    }
+    textarea {
+      display: block;
+      resize: none;
+      width: 100%;
+      outline: none;
+    }
+    #note {
+      font-size: 16px;
+      line-height: 2;
+      min-height: 200px;
+      height: 60%;
+      caret-color: #9ad9ff;
+      padding: 0;
+    }
+    #line {
+      border-top: 1px solid #34363a;
+      padding: 6px 16px;
+      font-size: 12px;
+      color: #97a2ad;
+    }
+    aside {
+      border-left: 1px solid #373b3f;
+      background: #191c20;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    aside header {
+      padding: 10px 16px;
+      font-weight: 500;
+      border-bottom: 1px solid #34383d;
+    }
+    .chat {
+      padding: 22px 16px;
+      flex: 1;
+      overflow: auto;
+    }
+    .bubble {
+      max-width: 94%;
+      width: fit-content;
+      margin-left: auto;
+      background: #2b3238;
+      border-radius: 10px 10px 2px 10px;
+      padding: 9px 13px;
+      margin-bottom: 26px;
+    }
+    #message {
+      line-height: 1.85;
+      margin: 7px 0 12px;
+    }
+    #status {
+      color: #8cc9f5;
+      font-size: 13px;
+    }
+    #status.wait {
+      color: #efbb70;
+    }
+    .actions {
+      margin: 8px 0;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+    .actions button {
+      font-size: 12px;
+      padding: 4px 9px;
+      border: 1px solid #40464d;
+    }
+    .compose {
+      background: #252a30;
+      border: 1px solid #444a50;
+      margin: 12px;
+      padding: 10px;
+      border-radius: 8px;
+    }
+    .compose:focus-within {
+      border-color: #509fdb;
+    }
+    .compose textarea {
+      height: 65px;
+    }
+    .compose small {
+      display: block;
+      text-align: right;
+    }
+    .web {
+      background: #202328;
+    }
+    .url {
+      margin: -12px -12px 28px;
+      background: #31353a;
+      color: #bcc6d0;
+      padding: 6px 12px;
+      font-size: 12px;
+      border-radius: 6px;
+    }
+    input {
+      padding: 10px 12px;
+      border: 1px solid #616974;
+      border-radius: 5px;
+      width: 100%;
+      max-width: 380px;
+      display: block;
+      margin: 8px 0 20px;
+    }
+    input:focus {
+      outline: 1px solid #77bdff;
+    }
+    #result {
+      border-top: 1px solid #383e44;
+      padding-top: 18px;
+    }
+    .hint {
+      color: #aab2ba;
+      margin-top: 9px;
+      font-size: 13px;
+    }
+    footer {
+      gap: 22px;
+    }
+    footer button {
+      white-space: nowrap;
+    }
+    #view {
+      color: #88c7f4;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    @media (max-width: 840px) {
+      main {
+        padding: 18px 12px;
+      }
+      .layout {
+        grid-template-columns: minmax(0, 1fr) 285px;
+      }
+      header {
+        flex-wrap: wrap;
+      }
+      .row {
+        flex-wrap: wrap;
+      }
+      nav button {
+        padding: 0 8px;
+      }
+      section {
+        padding: 20px;
+      }
+    }
+    @media (max-width: 650px) {
+      .layout {
+        height: auto;
+        grid-template-columns: 1fr;
+      }
+      section {
+        height: 300px;
+        flex: auto;
+      }
+      aside {
+        border-left: 0;
+        border-top: 1px solid #414348;
+      }
+      .chat {
+        padding: 12px;
+      }
+      .compose textarea {
+        height: 35px;
+      }
+      .bubble {
+        margin-bottom: 10px;
+      }
+      #note {
+        min-height: 120px;
+      }
+      h2 {
+        font-size: 19px;
+        margin-bottom: 10px;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <h1>Agent 在后台浏览 <small>　交互原型</small></h1>
+      <div class="row">
+        <select id="scene" aria-label="演示场景">
+          <option value="normal">普通查询</option>
+          <option value="verify">途中需要验证</option></select
+        ><button class="primary" id="start">开始演示</button>
+      </div>
+    </header>
+    <div class="hint">
+      点「开始演示」后，在笔记里继续写，或切到「我的网页」输入。留意哪个标签保持选中。
+    </div>
+    <div class="shell">
+      <div class="bar">
+        <span><span class="dots">●●●</span>　 CCLink Studio　 /　 旅行计划</span><span>工作台</span>
+      </div>
+      <div class="layout">
+        <div class="work">
+          <nav role="tablist" aria-label="工作台">
+            <button role="tab" data-id="doc"><i>Ｍ</i>行程笔记.md</button>
+            <button role="tab" data-id="own"><i>◎</i>我的网页</button>
+            <button hidden role="tab" data-id="agent" id="taskTab">
+              <i>✧</i>航班查询<span class="mark" id="mark"></span></button
+            ><button hidden id="close" aria-label="关闭任务页" title="关闭任务页">×</button>
+          </nav>
+          <section id="doc">
+            <small>旅行计划　 /　 行程笔记.md</small>
+            <h2>一月 · 首尔行程</h2>
+            <textarea id="note" spellcheck="false" aria-label="行程笔记">
+周五出发，周日回北京。
+住宿优先考虑地铁沿线。
+
+出发前还要准备：</textarea
+            >
+          </section>
+          <section class="web" id="own" hidden>
+            <div class="url">◎　stay.example / saved</div>
+            <small>我的收藏　 /　 住宿</small>
+            <h2>找一家合适的酒店</h2>
+            <label>地段或车站<input id="hotel" value="弘大入口站" /></label
+            ><label>备注<input placeholder="在这里继续输入…" /></label>
+          </section>
+          <section class="web" id="agent" hidden>
+            <div class="url" id="url"></div>
+            <small>航班查询 · 演示数据</small>
+            <h2>北京　⇄　首尔</h2>
+            <p id="result"></p>
+            <button class="primary" hidden id="verify">模拟完成验证</button>
+          </section>
+          <div id="line"></div>
+        </div>
+        <aside>
+          <header>出行安排 <small>Agent</small></header>
+          <div class="chat">
+            <div class="bubble">帮我查一下一月北京往返首尔的直飞航班。</div>
+            <small>✧　助手</small>
+            <div aria-live="polite">
+              <div id="message"></div>
+              <div id="status"></div>
+            </div>
+            <div class="actions">
+              <button id="view">查看网页</button><button id="pause">暂停</button
+              ><button id="stop">终止</button>
+            </div>
+          </div>
+          <div class="compose">
+            <textarea aria-label="会话草稿" placeholder="给 Agent 的补充说明…"></textarea
+            ><small>本机 Codex　⌄</small>
+          </div>
+        </aside>
+      </div>
+    </div>
+    <footer>
+      <span
+        >演示使用模拟网页和航班数据。可以随时查看任务页，切走后任务继续。试试「途中需要验证」或关闭任务页。</span
+      ><button class="border" id="reset">重置演示</button>
+    </footer>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id)
+    const tabs = [...document.querySelectorAll('[role=tab]')]
+    const steps = [
+      '打开航班查询页',
+      '填写出发地和目的地',
+      '查询直飞航班',
+      '打开往返航班详情',
+      '核对起降时间',
+    ]
+    const results = [
+      '正在加载搜索页…',
+      '出发地　北京　　目的地　首尔',
+      '筛选条件　直飞 · 往返',
+      '去程　周五　09:30 → 12:35',
+      '去程　周五　09:30 → 12:35　　返程　周日　17:30 → 18:50',
+    ]
+    let tab = 'doc',
+      phase = 'idle',
+      step = 0,
+      timer,
+      exists = false,
+      needsVerification = false
+    function show(id) {
+      tab = id
+      for (const b of tabs) {
+        const active = b.dataset.id === id
+        b.setAttribute('aria-selected', String(active))
+        $(b.dataset.id).hidden = !active
+      }
+      render()
+    }
+    function render() {
+      const running = phase === 'run',
+        waiting = phase === 'wait',
+        paused = phase === 'pause',
+        ready = phase === 'ready'
+      const busy = running || waiting || paused || ready
+      $('start').disabled = busy
+      $('start').style.opacity = busy ? '.55' : '1'
+      $('start').textContent = busy ? '演示中' : phase === 'idle' ? '开始演示' : '再次演示'
+      $('scene').disabled = busy
+      $('taskTab').hidden = $('close').hidden = !exists
+      $('mark').textContent = waiting ? '待处理' : running ? '●' : paused || ready ? '已暂停' : ''
+      $('line').textContent =
+        tab === 'doc' ? 'Markdown　　UTF-8' : tab === 'own' ? 'stay.example' : 'flights.example'
+      $('url').textContent =
+        '◎　flights.example / ' + (waiting ? 'verify' : step > 2 ? 'details' : 'search')
+      $('result').textContent = waiting ? '请完成身份验证后继续查询。' : results[step]
+      $('verify').hidden = !waiting
+      $('message').textContent = {
+        idle: '准备好后，点击上方「开始演示」。',
+        run: '我正在核对直飞航班的往返时间。',
+        pause: '已暂停，你可以接管网页。',
+        wait: '网站要求身份验证。请在原网页完成验证，我会等你继续。',
+        ready: '已完成模拟验证。点击「继续」后，我会重新检查页面。',
+        done: '查到一组直飞往返航班。周五 09:30 从北京出发，周日 17:30 从首尔返程。',
+        closed: '任务页已关闭，查询已停止。',
+        stop: '已终止查询。',
+      }[phase]
+      $('status').textContent = running
+        ? (tab === 'agent' ? '正在操作' : '后台操作') + ' · ' + steps[step]
+        : waiting
+          ? '等待你验证'
+          : paused || ready
+            ? '已暂停'
+            : ''
+      $('status').className = waiting ? 'wait' : ''
+      $('view').hidden = !exists || tab === 'agent'
+      $('view').textContent = waiting ? '去处理' : '查看网页'
+      $('pause').hidden = !running && !paused && !ready
+      $('pause').textContent = running ? '暂停' : '继续'
+      $('stop').hidden = !busy
+    }
+    function change(next) {
+      clearTimeout(timer)
+      phase = next
+      render()
+      if (next === 'run')
+        timer = setTimeout(() => {
+          if (step === 1 && needsVerification) {
+            change('wait')
+            return
+          }
+          if (step === steps.length - 1) {
+            change('done')
+            return
+          }
+          step++
+          change('run')
+        }, 2500)
+    }
+    tabs.forEach((b) => (b.onclick = () => show(b.dataset.id)))
+    $('start').onclick = () => {
+      needsVerification = $('scene').value === 'verify'
+      step = 0
+      change('run')
+      if (exists) return
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        exists = true
+        change('run')
+      }, 1800)
+    }
+    $('view').onclick = () => show('agent')
+    $('pause').onclick = () => {
+      if (phase === 'run') change('pause')
+      else {
+        exists = true
+        change('run')
+      }
+    }
+    $('verify').onclick = () => {
+      needsVerification = false
+      change('ready')
+    }
+    $('stop').onclick = () => change('stop')
+    $('close').onclick = () => {
+      exists = false
+      if (['run', 'pause', 'wait', 'ready'].includes(phase)) change('closed')
+      show(tab === 'agent' ? 'doc' : tab)
+    }
+    $('reset').onclick = () => {
+      exists = false
+      step = 0
+      change('idle')
+      show('doc')
+    }
+    show('doc')
+  </script>
+</html>

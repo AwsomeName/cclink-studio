@@ -1,3 +1,4 @@
+import { workspaceHomeFile } from './studio-home'
 import { WorkspaceMemory } from './workspace-memory'
 import type { Evidence } from './workspace-memory-evidence'
 import {
@@ -79,37 +80,80 @@ export function registerWorkspaceStateIpc(
     }
   }
   const drafts = new Map<number, { id: string; controller: AbortController }>()
+  async function runDraft<T>(
+    sender: WebContents,
+    id: string,
+    collect: (signal: AbortSignal, generate: (prompt: string) => Promise<string>) => Promise<T>,
+    timeoutMs = 30000,
+  ) {
+    if (!requestBriefText) throw Error('本机 Agent 尚未就绪')
+    if (drafts.has(sender.id)) throw Error('已有提炼任务进行中')
+    const senderId = sender.id
+    const controller = new AbortController()
+    const abort = () => controller.abort()
+    drafts.set(senderId, { id, controller })
+    sender.once('destroyed', abort)
+    const signal = controller.signal
+    const timeout = setTimeout(() => controller.abort(Error('提炼超时，请重试')), timeoutMs)
+    const cancelled = new Promise<never>((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+    })
+
+    try {
+      return await Promise.race([
+        collect(signal, (prompt) => requestBriefText!(prompt, signal)),
+        cancelled,
+      ])
+    } finally {
+      clearTimeout(timeout)
+      drafts.delete(senderId)
+      sender.removeListener('destroyed', abort)
+    }
+  }
   registerTrustedIpcContract(
     workspaceStateIpcContracts.generateBrief,
     trustedRendererGuard,
-    async (event, path, id) => {
+    (event, path, id) => {
       assertWorkspaceAccess(event.sender.id, path)
-      if (!requestBriefText) throw Error('本机 Agent 尚未就绪')
-      if (drafts.has(event.sender.id)) throw Error('已有提炼任务进行中')
-      const sender = event.sender
-      const senderId = sender.id
-      const controller = new AbortController()
-      const abort = () => controller.abort()
-      drafts.set(senderId, { id, controller })
-      sender.once('destroyed', abort)
-      const signal = controller.signal
-      const timeout = setTimeout(() => controller.abort(Error('提炼超时，请重试')), 30_000)
-      const cancelled = new Promise<never>((_, reject) => {
-        signal.addEventListener('abort', () => reject(signal.reason), { once: true })
-      })
-      async function collect() {
+      return runDraft(event.sender, id, async (signal, generate) => {
         const root = await realpath(path)
         signal.throwIfAborted()
-        assertWorkspaceAccess(senderId, root)
-        return generateBrief(root, (prompt) => requestBriefText!(prompt, signal), signal)
+        assertWorkspaceAccess(event.sender.id, root)
+        return generateBrief(root, generate, signal)
+      })
+    },
+  )
+  registerTrustedIpcContract(
+    workspaceStateIpcContracts.homeFile,
+    trustedRendererGuard,
+    (event, path, request) => {
+      const sender = event.sender
+      if (!fileService) throw Error('文件服务尚未就绪')
+      const id = sender.id
+      const generation = workspaceStateService.getActiveLocalWorkspace().generation
+      assertWorkspaceAccess(id, path)
+      const perform = async (
+        signal?: AbortSignal,
+        generate?: (prompt: string) => Promise<string>,
+      ) => {
+        const root = await realpath(path)
+        const check = () => {
+          signal?.throwIfAborted()
+          const active = workspaceStateService.getActiveLocalWorkspace()
+          if (
+            sender.isDestroyed() ||
+            active.workspacePath !== root ||
+            active.generation !== generation
+          )
+            throw Error('项目已切换')
+          assertWorkspaceAccess(id, root)
+        }
+        check()
+        return fileService.withAccess({ rendererId: id }, () =>
+          workspaceHomeFile(root, request, fileService, check, generate),
+        )
       }
-      try {
-        return await Promise.race([collect(), cancelled])
-      } finally {
-        clearTimeout(timeout)
-        drafts.delete(senderId)
-        sender.removeListener('destroyed', abort)
-      }
+      return request.action === 'draft' ? runDraft(sender, request.id, perform, 90000) : perform()
     },
   )
   registerTrustedIpcContract(

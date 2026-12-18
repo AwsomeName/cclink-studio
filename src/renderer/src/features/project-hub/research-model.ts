@@ -1,5 +1,6 @@
+import { projectFacts } from './project-facts'
 import { z } from 'zod'
-import type { HubCatalog, HubOverview } from '@shared/project-hub'
+import type { HubOverview } from '@shared/project-hub'
 import {
   dateTime,
   diaryTitle,
@@ -75,9 +76,8 @@ const profile = z.object({
   decisions: z.array(z.object({ id, date: day, summary: text, evidence: refs.min(1) })),
   links: refs,
 })
-type Profile = z.infer<typeof profile>
+export type Profile = z.infer<typeof profile>
 type Product = z.infer<typeof product>
-type Group = NonNullable<HubCatalog['groups']>[number]
 export const stages = {
   unknown: '待确认',
   planned: '已计划',
@@ -186,14 +186,6 @@ function entries<T extends Profile | Product>(
 }
 const dateFrom = (path: string) => path.match(/\d{4}-\d{2}-\d{2}/)?.[0] ?? ''
 export const short = (v: string, n = 58) => (v.length > n ? v.slice(0, n - 1) + '…' : v)
-function firstLine(v: string) {
-  return (
-    v
-      .split(/\n/)
-      .map((s) => s.trim())
-      .find((s) => s.length > 10 && !/^[#>|!*\[-]/.test(s)) ?? ''
-  )
-}
 export function actionLine(v: string) {
   return v
     .split(/[。；\n]/)
@@ -220,38 +212,6 @@ function readLogs(data: HubOverview, files: string[]) {
       title: diaryTitle(data.documents[path] ?? '', dateFrom(path)),
     }))
     .sort((a, b) => b.day.localeCompare(a.day))
-}
-// Only archived documents without a product file are grouped here. They are never
-// treated as formal membership, confirmed dependencies or verified deliveries.
-function legacyGroups(data: HubOverview, cards: ReturnType<typeof projectCards>): Group[] {
-  const groups: Group[] = []
-  const dirs = new Set(
-    data.files
-      .filter((f) => f.startsWith('journals/') && f.endsWith('/研发记录.md'))
-      .map((f) => f.split('/')[1]),
-  )
-  for (const journal of dirs) {
-    const key = journal.split(/[- ]/)[0]
-    const members = cards.filter(
-      (p) =>
-        !p.archived &&
-        !p.self &&
-        (p.journal === journal ||
-          p.name.startsWith(key + ' ') ||
-          p.id.startsWith(key.toLowerCase() + '-') ||
-          p.scope.startsWith(key + ' i')),
-    )
-    groups.push({ id: key.toLowerCase(), name: key, journal, projects: members.map((x) => x.id) })
-  }
-  for (const dir of new Set(
-    data.files
-      .filter((f) => f.startsWith('knowledge/') && f.endsWith('/发布说明.md'))
-      .map((f) => f.split('/')[1]),
-  )) {
-    if (!groups.some((g) => g.name === dir))
-      groups.push({ id: dir, name: dir, projects: [], knowledge: dir })
-  }
-  return groups
 }
 export function buildResearch(data: HubOverview) {
   const issues: string[] = []
@@ -288,24 +248,11 @@ export function buildResearch(data: HubOverview) {
     )
     const release = p.history?.release
     const latest = content.latest
-    const facts = content.progress.find((l) => !/^https:/.test(l))
-    const next = status
-      ? (current?.next ?? status.questions[0] ?? pending?.acceptance)
-      : ((pending && (actionLine(pending.result) || pending.acceptance)) ??
-        content.todo[0] ??
-        actionLine(own[0]?.result ?? ''))
-    const nextSource = next
-      ? status
-        ? status.updated
-        : pending
-          ? pending.id
-          : content.todo[0]
-            ? latest?.day
-            : own[0]?.id
-      : undefined
-    const summary =
-      status?.summary ??
-      (release ? '发布 ' + release.tag : own[0]?.result || facts || content.done[0] || p.scope)
+    const facts = projectFacts(data, p, content, status)
+    const first = facts.todo[0]
+    const next = first?.note || first?.title || status?.questions[0]
+    const nextSource = first?.source || (next ? 'projects/' + p.id + '/status.json' : undefined)
+    const summary = status?.summary ?? facts.recent[0]?.title ?? p.scope
     const stage = current
       ? stages[current.status]
       : status
@@ -316,59 +263,53 @@ export function buildResearch(data: HubOverview) {
             ? '预留'
             : release
               ? '已发布'
-              : latest
-                ? '日记记录'
-                : own.length
-                  ? '有变更'
-                  : '待建档'
-    return { ...p, content, status, summary, next, nextSource, stage, own, release }
+              : facts.risk.length
+                ? '有风险'
+                : latest
+                  ? '日记记录'
+                  : content.changes.length
+                    ? '有变更'
+                    : facts.reports.length
+                      ? '有日报'
+                      : '待建档'
+    return { ...p, content, status, summary, next, nextSource, stage, own, release, ...facts }
   })
   const isService = (p: (typeof projects)[number]) =>
-    p.status
-      ? p.status.kind === 'service'
-      : (data.catalog?.services?.includes(p.id) ??
-        (/-(cloud|account|ai)$/.test(p.id) || p.state === 'reserved'))
+    p.status ? p.status.kind === 'service' : (data.catalog?.services?.includes(p.id) ?? false)
   const services = projects.filter(isService)
-  const formal: Group[] = [...products.values()].map((p) => ({
-    id: p.id,
-    name: p.name,
-    projects: p.projects,
-  }))
-  const fallback = (data.catalog?.groups ?? legacyGroups(data, cards)).filter(
-    (g) =>
-      !formal.some(
-        (f) =>
-          f.id === g.id ||
-          f.name === g.name ||
-          g.projects.some((k) => f.projects.includes(k) && !services.some((p) => p.id === k)),
+  // Products and projects have separate ID namespaces. Only the Hub product
+  // archive defines membership, including ordering and shared projects.
+  const byId = new Map(projects.map((p) => [p.id, p]))
+  const ordered = [...products.values()].sort((a, b) => a.id.localeCompare(b.id))
+  const groups = ordered.map((status) => {
+    const members = status.projects.map((id) => byId.get(id)!)
+    const serviceIds = new Set(
+      members.flatMap(
+        (p) =>
+          p.status?.dependencies.filter((x) => x.status === 'confirmed').map((x) => x.project) ??
+          [],
       ),
-  )
-  const groups = [...formal, ...fallback].map((g) => {
-    const status = products.get(g.id)
-    const members = projects.filter((p) => g.projects.includes(p.id))
-    const serviceIds = new Set([
-      ...(g.services ?? []),
-      ...members.flatMap((p) => p.status?.dependencies.map((x) => x.project) ?? []),
-    ])
-    const related = services.filter((p) => serviceIds.has(p.id) || g.projects.includes(p.id))
+    )
+    const related = services.filter((p) => serviceIds.has(p.id) && !members.includes(p))
     const apps = members.filter((p) => !isService(p))
-    const matching = data.catalog?.groups?.find((c) => c.id === g.id || c.name === g.name)
-    const journal = g.journal ?? matching?.journal
-    const knowledge = g.knowledge ?? matching?.knowledge
-    const dirs = new Set([journal, ...apps.map((p) => p.journal)].filter(Boolean))
+    // Document directories may use a display name. They never create members.
+    const dirs = new Set([status.name, ...apps.map((p) => p.journal)].filter(Boolean))
     const files = data.files.filter(
       (f) =>
-        f.startsWith('products/' + g.id + '/') ||
+        f.startsWith('products/' + status.id + '/') ||
         (f.startsWith('journals/') && dirs.has(f.split('/')[1])) ||
-        (knowledge && f.startsWith('knowledge/' + knowledge + '/')),
+        (f.startsWith('knowledge/') && [status.id, status.name].includes(f.split('/')[1])),
     )
     const logs = readLogs(data, files)
     const recent = logs[0]
     const research =
-      files.find((p) => p.endsWith('/发布说明.md')) ??
-      files.find((p) => p.startsWith('knowledge/') && p.endsWith('.md'))
+      files.find((p) => p.startsWith('knowledge/') && p.endsWith('/发布说明.md')) ??
+      files
+        .filter((p) => p.startsWith('knowledge/') && p.endsWith('.md'))
+        .sort()
+        .at(-1)
     const release = apps
-      .filter((p) => p.release && !p.history?.error)
+      .filter((p) => p.release)
       .sort((a, b) => b.release!.date.localeCompare(a.release!.date))[0]
     const diary = recent ? (data.documents[recent.path] ?? '') : ''
     const facts = journalFacts(diary)
@@ -390,63 +331,64 @@ export function buildResearch(data: HubOverview) {
           .find((v) => /型号|资料汇总/.test(v))
           ?.replace(/^[-* ]+/, '')
       : undefined
-    const current = latestItem(status?.features ?? [])
+    const current = latestItem(status.features)
+    // A product may have a confirmed membership before its first feature.
+    // Show attributable activity without treating it as product acceptance.
     const latestRelease =
-      !status && release && dateTime(release.release!.date).slice(0, 10) >= (recent?.day ?? '')
+      !current && release && dateTime(release.release!.date).slice(0, 10) >= (recent?.day ?? '')
         ? release
         : undefined
-    const progress = status
-      ? current?.title || status.summary
-      : latestRelease
+    const latestCommit =
+      !current && !latestRelease && !recent && !research && apps.length === 1
+        ? apps[0].commits[0]
+        : undefined
+    const progress =
+      current?.title ??
+      (latestRelease
         ? latestRelease.name + ' 发布 ' + latestRelease.release!.tag
         : (tests ? row?.[1] + ' · ' + tests : '') ||
           row?.[1] ||
           facts.progress[0] ||
-          topic ||
           recent?.title ||
-          apps[0]?.summary ||
-          '暂无记录'
-    const next = status
-      ? (current?.next ?? status.questions[0])
-      : apps.find((p) => p.own.some(openChange))?.next ||
-        facts.todo[0] ||
-        actionLine(row?.[3] ?? '') ||
-        apps.find((p) => p.next)?.next
+          topic ||
+          latestCommit?.summary ||
+          status.summary)
+    const next =
+      current?.next ??
+      status.questions[0] ??
+      (current
+        ? undefined
+        : apps.find((p) => p.own.some(openChange))?.next ||
+          facts.todo[0] ||
+          actionLine(row?.[3] ?? '') ||
+          apps.find((p) => p.next)?.next)
     const stage = current
       ? stages[current.status]
-      : status
-        ? '已建档'
-        : latestRelease
-          ? '版本发布'
-          : research
-            ? '技术调研'
-            : tests
-              ? '未达标'
-              : row
-                ? '验证记录'
-                : recent
-                  ? '研发日记'
-                  : '资料归组'
-    const updated =
-      status?.updated ??
-      (latestRelease
+      : latestRelease
+        ? '版本发布'
+        : research && !recent
+          ? '技术调研'
+          : tests
+            ? '未达标'
+            : row
+              ? '验证记录'
+              : recent
+                ? '研发日记'
+                : latestCommit
+                  ? '代码提交'
+                  : '已建档'
+    const updated = current
+      ? status.updated
+      : latestRelease
         ? dateTime(latestRelease.release!.date).slice(0, 10)
-        : (recent?.day ?? dateFrom(research ?? '')))
-    const readme = 'products/' + g.id + '/README.md'
-    const summary =
-      status?.summary ||
-      firstLine(data.documents[readme] ?? '') ||
-      apps.map((p) => p.description).join(' · ') ||
-      firstLine(data.documents['journals/' + journal + '/README.md'] ?? '') ||
-      (research
-        ? research
-            .split('/')
-            .at(-2)
-            ?.replace(/^\d{4}-\d{2}-\d{2}-/, '')
-        : recent?.title) ||
-      '尚未填写产品简介'
+        : latestCommit
+          ? dateTime(latestCommit.date).slice(0, 10)
+          : (recent?.day ?? (dateFrom(research ?? '') || status.updated))
+    const readme = 'products/' + status.id + '/README.md'
     return {
-      ...g,
+      id: status.id,
+      name: status.name,
+      projects: status.projects,
       status,
       apps,
       related,
@@ -457,15 +399,17 @@ export function buildResearch(data: HubOverview) {
       updated,
       progress,
       next,
-      summary,
+      summary: status.summary,
       research,
       latestRelease,
+      latestCommit,
       readme,
       results: result,
     }
   })
   for (const p of projects) {
-    if (groups.some((g) => g.name === p.name)) p.name = p.name + ' · ' + p.id
+    const sameName = groups.find((g) => g.name === p.name)
+    if (sameName) p.name += sameName.id === p.id ? ' 项目' : ' · ' + p.id
   }
   return { data, projects, groups, services, issues }
 }
