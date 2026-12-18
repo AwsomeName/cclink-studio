@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { studioHomeFile, studioHomeLimit, homeFileRequest } from '../../shared/studio-home'
 import { FileService } from '../fs/file-service'
-import { workspaceHomeFile } from './studio-home'
+import { homeDraft, workspaceHomeFile } from './studio-home'
 
 let root: string, file: string, files: FileService
 vi.mock('electron', () => ({ app: { getPath: () => root } }))
@@ -93,4 +93,27 @@ it('does not accept paths, links or other actions outside the home contract', as
   expect(await workspaceHomeFile(root, locate('docs'), files, check)).toEqual({
     status: 'directory',
   })
+})
+it('truncates oversized model lists and drops malformed items instead of failing the draft', () => {
+  const text = homeDraft(
+    'air-app',
+    [],
+    JSON.stringify({
+      summary: '智能陪伴应用',
+      stages: [
+        { name: '空阶段', work: [], acceptance: '无' },
+        { name: '语音', work: ['接入唤醒', 'bad\nline'], acceptance: '真机对话' },
+      ],
+      todos: Array.from({ length: 12 }, (_, i) => '待办' + i),
+      rules: Array.from({ length: 9 }, (_, i) => '约定' + i),
+    }),
+  )
+  expect(text).toContain('- 约定5')
+  expect(text).not.toContain('约定6')
+  expect(text).toContain('- 待办7')
+  expect(text).not.toContain('待办8')
+  expect(text).not.toContain('空阶段')
+  expect(text).toContain('- 接入唤醒')
+  expect(text).not.toContain('bad')
+  expect(() => homeDraft('x', [], JSON.stringify({ summary: 'ok' }))).not.toThrow()
 })
