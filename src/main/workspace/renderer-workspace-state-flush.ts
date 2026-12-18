@@ -30,6 +30,8 @@ export class RendererWorkspaceStateFlushCoordinator {
   private closeFlushPromise: Promise<void> | null = null
 
   private preloadFailed = false
+  /** From the last flush: an unsaved tab holds a My Space file (undefined when never told). */
+  personalSpaceDirty: boolean | undefined
 
   constructor(
     private readonly mainWindow: BrowserWindow,
@@ -42,6 +44,8 @@ export class RendererWorkspaceStateFlushCoordinator {
       (_event, value: WorkspaceStateFlushAcknowledgement) => {
         const acknowledgement = parseWorkspaceStateFlushAcknowledgement(value)
         if (!acknowledgement) return
+        if (acknowledgement.personalSpaceDirty !== undefined)
+          this.personalSpaceDirty = acknowledgement.personalSpaceDirty
         this.installReadiness.get(acknowledgement.requestId)?.(acknowledgement)
         this.pending.get(acknowledgement.requestId)?.(
           acknowledgement.success

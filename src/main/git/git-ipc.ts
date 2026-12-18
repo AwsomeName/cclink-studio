@@ -92,6 +92,15 @@ export function registerGitIpc(
       return service.recordSyncSkip(input)
     },
   )
+  registerTrustedIpcContract(
+    gitIpcContracts.getPersonalSpaceSyncStatus,
+    trustedRendererGuard,
+    (event, path) => {
+      if (fileService && !fileService.canActivateWorkspace(event.sender.id, path))
+        throw Error('请先打开我的空间')
+      return service.getPersonalSpaceSyncStatus(path)
+    },
+  )
   registerTrustedIpcContract(gitIpcContracts.getSyncPrefs, trustedRendererGuard, (event, path) => {
     if (fileService && !fileService.canActivateWorkspace(event.sender.id, path))
       throw Error('请先打开项目')

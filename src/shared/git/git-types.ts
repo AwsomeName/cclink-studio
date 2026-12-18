@@ -101,6 +101,30 @@ export interface GitRepositorySnapshot {
   error?: string
 }
 
+/** My Space: what is still waiting to go up, as this computer's main process sees it. */
+export interface PersonalSpaceSyncStatus {
+  /** A sync address is saved for My Space on this computer. */
+  configured: boolean
+  /** Shared files changed on disk since the last local commit. */
+  changed: number
+  /** Local commits the remote has not confirmed yet (for example a push that failed). */
+  unpushed: number
+  /** Files waiting to go up: changed on disk or in local commits the remote has not confirmed. */
+  pendingFiles: number
+  /** A round paused for the user (conflict). */
+  paused: boolean
+  /** When the last round was confirmed against the remote. */
+  lastSuccessAt?: string
+  /** The last attempt while quitting Studio. */
+  lastExit?: {
+    at: string
+    outcome: 'succeeded' | 'paused' | 'skipped' | 'failed'
+    reasonCode?: string
+  }
+  /** When an interrupted round was cleaned up and checked again. */
+  recoveredAt?: string
+}
+
 export interface GitApiContract {
   shareWorkspaceSettings(workspacePath: string): Promise<GitOperationResult>
   transfer(input: GitTransferInput): Promise<GitTransferResult>
@@ -116,6 +140,8 @@ export interface GitApiContract {
   recordSyncSkip(input: import('./git-sync-events').GitSyncSkipInput): Promise<void>
   /** This computer's Git sync preferences for one project (never synced). */
   getSyncPrefs(workspacePath: string): Promise<import('./git-sync-prefs').GitSyncPrefs>
+  /** My Space only: pending uploads, including commits that were never pushed. */
+  getPersonalSpaceSyncStatus(workspacePath: string): Promise<PersonalSpaceSyncStatus>
   setSyncPrefs(
     workspacePath: string,
     prefs: import('./git-sync-prefs').GitSyncPrefs,

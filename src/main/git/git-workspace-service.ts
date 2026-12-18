@@ -12,6 +12,14 @@ import { fetchUpstream, transferRepository, upstreamProtocol } from './git-trans
 import { GitSyncEventLog, type GitSyncEventDraft } from './git-sync-event-log'
 import type { GitSyncEvent, GitSyncMode, GitSyncSkipInput } from '../../shared/git/git-sync-events'
 import {
+  PERSONAL_SYNC_ROUND_SECTION,
+  countPersonalSpacePending,
+  readRoundState,
+  recoverInterruptedRound,
+  type PersonalSyncRoundState,
+} from './personal-space-sync'
+import type { TransferContext } from './git-transfer'
+import {
   GIT_SYNC_PREFS_SECTION,
   gitSyncPrefsSchema,
   parseGitSyncPrefs,
@@ -37,7 +45,7 @@ import {
   previewProjectFiles,
 } from './project-sync-scope'
 import type { ProjectSyncOptions, ProjectSyncPreview } from '../../shared/git/project-sync'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type {
   GitChangeEntry,
   GitCommitInput,
@@ -49,6 +57,7 @@ import type {
   GitSnapshotErrorCode,
   GitSyncInput,
   GitSyncPhase,
+  PersonalSpaceSyncStatus,
 } from '../../shared/git'
 import type { WorkspaceStateService } from '../workspace/workspace-state-service'
 import { GitBackupError } from '../git-backup/git-backup-error'
@@ -118,6 +127,9 @@ export class GitWorkspaceService {
   private readonly syncPhases = new Map<string, GitSyncPhase>()
   private readonly remoteChecks = new Map<string, { upstream: string; url: string; at: string }>()
   private readonly journalExcludesChecked = new Set<string>()
+  /** My Space: the round under way, so enter / foreground / hourly / quit never push twice. */
+  private readonly personalRounds = new Map<string, Promise<GitTransferSnapshot>>()
+  private readonly processStartedAt = Date.now() - process.uptime() * 1000
   readonly syncEvents: GitSyncEventLog
 
   constructor(
@@ -404,7 +416,34 @@ export class GitWorkspaceService {
     return { ...pushed, message: '同步完成' }
   }
 
-  async transfer(raw: GitTransferInput): Promise<GitTransferSnapshot> {
+  async transfer(
+    raw: GitTransferInput,
+    options: { deadline?: number } = {},
+  ): Promise<GitTransferSnapshot> {
+    if (raw.action !== 'diary-sync' || !raw.workspacePath) return this.transferLogged(raw, options)
+    const key = raw.workspacePath
+    const running = this.personalRounds.get(key)
+    if (running) {
+      // A plain automatic round joins the one under way; anything carrying the user's input
+      // (address, decision, credential) or a manual request waits and then runs on its own.
+      const plain =
+        !raw.url && !raw.feedback && !raw.token && !raw.sshKeyPath && raw.trigger !== 'manual'
+      if (plain) return running
+      await running.catch(() => {})
+    }
+    const round = this.transferLogged(raw, options)
+    this.personalRounds.set(key, round)
+    try {
+      return await round
+    } finally {
+      if (this.personalRounds.get(key) === round) this.personalRounds.delete(key)
+    }
+  }
+
+  private async transferLogged(
+    raw: GitTransferInput,
+    options: { deadline?: number },
+  ): Promise<GitTransferSnapshot> {
     const started = Date.now()
     const mode: GitSyncMode =
       raw.action === 'project-sync' || (raw.action === 'clone' && raw.projectSync)
@@ -416,7 +455,7 @@ export class GitWorkspaceService {
             : 'git-managed'
     const base = { mode, action: raw.stop ? 'stop' : raw.action, trigger: raw.trigger }
     try {
-      const result = await this.transferUnlogged(raw)
+      const result = await this.transferUnlogged(raw, options)
       const draft: GitSyncEventDraft = {
         ...base,
         outcome: 'succeeded',
@@ -451,7 +490,9 @@ export class GitWorkspaceService {
               ? 'GIT_MANAGED'
               : /正在同步|已有 Git 操作/.test(message)
                 ? 'ALREADY_RUNNING'
-                : 'GIT_TRANSFER_FAILED',
+                : options.deadline && Date.now() >= options.deadline - 100
+                  ? 'EXIT_TIMEOUT'
+                  : 'GIT_TRANSFER_FAILED',
         message,
       })
       throw error
@@ -551,7 +592,10 @@ export class GitWorkspaceService {
     }
   }
 
-  private async transferUnlogged(raw: GitTransferInput): Promise<GitTransferSnapshot> {
+  private async transferUnlogged(
+    raw: GitTransferInput,
+    options: { deadline?: number } = {},
+  ): Promise<GitTransferSnapshot> {
     const input = gitTransferInputSchema.parse(raw)
     let key = 'clone'
     if (input.action !== 'clone') {
@@ -627,6 +671,7 @@ export class GitWorkspaceService {
             ? 'ssh-key'
             : 'none'
       let result: GitTransferSnapshot
+      const round = diary ? await this.beginPersonalRound(key, input.trigger) : null
       try {
         result = await transferRepository(input, {
           diary,
@@ -638,12 +683,14 @@ export class GitWorkspaceService {
                 await this.workspaceStateService.setSection(key, diarySection, { remoteUrl: url })
               }
             : undefined,
-          runner: this.transferRunner,
+          runner: this.deadlineRunner(options.deadline),
           copyRoot: input.destinationParent,
           authentication,
         })
       } catch (error) {
         throw reportTransferFailure(error, input.action, input.url, authSource)
+      } finally {
+        if (round) await this.endPersonalRound(key, round)
       }
       if (input.action === 'fetch' && upstream) {
         const snapshot = await this.getSnapshot(key)
@@ -667,6 +714,169 @@ export class GitWorkspaceService {
       return result
     } finally {
       this.activeOperations.delete(key)
+    }
+  }
+
+  /** A runner whose every command ends by `deadline`; used only for the attempt while quitting. */
+  private deadlineRunner(deadline: number | undefined): TransferContext['runner'] {
+    if (!deadline) return this.transferRunner
+    const executor = this.transferRunner
+    return {
+      run: (cwd, args, authentication, timeoutMs = 120_000) => {
+        const left = deadline - Date.now()
+        if (left <= 0) return Promise.reject(Error('退出前同步超时，内容留在本机，下次再上传'))
+        return executor.run(cwd, args, authentication, Math.min(timeoutMs, left))
+      },
+      readPolicyBlob: (cwd: string, spec: string) => executor.readPolicyBlob(cwd, spec),
+    } as TransferContext['runner']
+  }
+
+  private async readPersonalRound(key: string): Promise<PersonalSyncRoundState> {
+    const sections = (await this.workspaceStateService.getSnapshot(key)).sections
+    return readRoundState(sections[PERSONAL_SYNC_ROUND_SECTION])
+  }
+
+  private async writePersonalRound(key: string, state: PersonalSyncRoundState): Promise<void> {
+    await this.workspaceStateService.setSection(key, PERSONAL_SYNC_ROUND_SECTION, state)
+  }
+
+  /**
+   * Marks a My Space round as under way. A marker left by an earlier process means Studio was
+   * stopped mid-round: clean up what only a round creates, then let this round check the remote.
+   */
+  private async beginPersonalRound(
+    key: string,
+    trigger: GitTransferInput['trigger'],
+  ): Promise<{ id: string }> {
+    const state = await this.readPersonalRound(key)
+    if (state.round) {
+      const started = Date.now()
+      const run = async (args: string[]) => (await this.transferRunner.run(key, args)).stdout
+      const cleaned = await recoverInterruptedRound(run, key, this.processStartedAt)
+      state.recoveredAt = this.now().toISOString()
+      await this.syncEvents.record(key, {
+        mode: 'diary-sync',
+        action: 'recover',
+        trigger: state.round.trigger,
+        outcome: 'succeeded',
+        reasonCode: 'INTERRUPTED_RECOVERED',
+        message: cleaned.length ? '已清理：' + [...new Set(cleaned)].join('、') : undefined,
+        durationMs: Date.now() - started,
+      })
+    }
+    const id = randomUUID()
+    await this.writePersonalRound(key, {
+      ...state,
+      round: { id, trigger, startedAt: this.now().toISOString() },
+    })
+    return { id }
+  }
+
+  private async endPersonalRound(key: string, round: { id: string }): Promise<void> {
+    const state = await this.readPersonalRound(key).catch(() => null)
+    if (!state || state.round?.id !== round.id) return
+    delete state.round
+    await this.writePersonalRound(key, state).catch(() => {})
+  }
+
+  /** My Space: what is still waiting to go up on this computer, read from Git itself. */
+  async getPersonalSpaceSyncStatus(requestedPath: string): Promise<PersonalSpaceSyncStatus> {
+    const personal = this.workspaceStateService.getFixedSpaces().personal
+    const key = await realpath(requestedPath)
+    if (!personal?.diaryRootConfirmed || personal.workspacePath !== key)
+      throw Error('请先确认我的空间目录')
+    const sections = (await this.workspaceStateService.getSnapshot(key)).sections
+    const saved = sections['personal-diary-sync'] as GitTransferSnapshot | undefined
+    const round = readRoundState(sections[PERSONAL_SYNC_ROUND_SECTION])
+    const base = {
+      paused: !!saved?.conflict,
+      ...(saved?.checkedAt && saved.remoteUrl && !saved.conflict
+        ? { lastSuccessAt: saved.checkedAt }
+        : {}),
+      ...(round.lastExit ? { lastExit: round.lastExit } : {}),
+      ...(round.recoveredAt ? { recoveredAt: round.recoveredAt } : {}),
+    }
+    const none = { changed: 0, unpushed: 0, pendingFiles: 0, ...base }
+    if (!saved?.remoteUrl) return { configured: false, ...none }
+    const { settings } = await readWorkspaceSettings(key)
+    const repository = await lstat(join(key, '.git')).catch(() => null)
+    if (settings.type !== 'diary' || !settings.diary || !repository?.isDirectory())
+      return { configured: true, ...none }
+    const run = async (args: string[]) =>
+      (
+        await this.transferRunner.run(key, [
+          '-c',
+          'core.quotepath=false',
+          '--literal-pathspecs',
+          ...args,
+        ])
+      ).stdout
+    const pending = await countPersonalSpacePending(
+      run,
+      settings.diary,
+      saved.conflict ? undefined : saved.target || undefined,
+    )
+    return { configured: true, ...pending, ...base }
+  }
+
+  /**
+   * Quitting Studio: one bounded attempt to upload what My Space still holds. It never asks
+   * anything, never runs AI and never holds quitting past `timeoutMs`; whatever is left stays on
+   * this computer for the next round.
+   */
+  async syncPersonalSpaceOnExit(
+    options: { dirty?: boolean; timeoutMs?: number } = {},
+  ): Promise<PersonalSyncRoundState['lastExit'] | null> {
+    const personal = this.workspaceStateService.getFixedSpaces().personal
+    if (!personal?.diaryRootConfirmed) return null
+    const key = personal.workspacePath
+    const deadline = Date.now() + (options.timeoutMs ?? 15_000)
+    type Outcome = NonNullable<PersonalSyncRoundState['lastExit']>['outcome']
+    const finish = async (outcome: Outcome, reasonCode?: string) => {
+      const lastExit = {
+        at: this.now().toISOString(),
+        outcome,
+        ...(reasonCode ? { reasonCode } : {}),
+      }
+      const state = await this.readPersonalRound(key).catch((): PersonalSyncRoundState => ({}))
+      await this.writePersonalRound(key, { ...state, lastExit }).catch(() => {})
+      return lastExit
+    }
+    const skip = async (reasonCode: string) => {
+      await this.syncEvents.record(key, {
+        mode: 'diary-sync',
+        action: 'diary-sync',
+        trigger: 'exit',
+        outcome: 'skipped',
+        reasonCode,
+        durationMs: 0,
+      })
+      return finish('skipped', reasonCode)
+    }
+    const running = this.personalRounds.get(key)
+    if (running)
+      await Promise.race([
+        running.catch(() => {}),
+        new Promise((resolve) => setTimeout(resolve, Math.max(0, deadline - Date.now()))),
+      ])
+    let status: PersonalSpaceSyncStatus
+    try {
+      status = await this.getPersonalSpaceSyncStatus(key)
+    } catch {
+      return null
+    }
+    if (!status.configured || !status.pendingFiles) return null
+    if (status.paused) return skip('PAUSED_WAITING_USER')
+    if (options.dirty) return skip('DIRTY_TABS')
+    if (Date.now() >= deadline || this.personalRounds.has(key)) return skip('EXIT_TIMEOUT')
+    try {
+      const result = await this.transfer(
+        { action: 'diary-sync', workspacePath: key, trigger: 'exit' },
+        { deadline },
+      )
+      return result.conflict ? finish('paused', 'CONFLICT') : finish('succeeded')
+    } catch {
+      return finish('failed', Date.now() >= deadline - 100 ? 'EXIT_TIMEOUT' : 'GIT_TRANSFER_FAILED')
     }
   }
 

@@ -52,7 +52,11 @@ export function createUpdateInstallLifecycle(
         throw new UpdateInstallFlushError('workspace_flush_failed')
       }
     },
-    quit: () => app.quit(),
+    quit: () => {
+      // Installing an update should not wait on My Space's network round.
+      runtime.skipPersonalSpaceExitSync = true
+      app.quit()
+    },
   }
 }
 

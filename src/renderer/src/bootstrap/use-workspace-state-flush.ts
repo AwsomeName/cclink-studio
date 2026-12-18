@@ -13,6 +13,16 @@ import { flushPendingWorkbenchTabWrites } from '../utils/workbench-tab-model'
 import { flushPendingWorkbenchBrowserWrites } from '../utils/workbench-browser-state'
 import { persistEditorDrafts } from '../stores/editor-store'
 import { flushMarkdownAutosaves } from '../features/markdown/markdown-autosave'
+import { useFixedSpacesStore } from '../features/workspace-open/fixed-spaces-store'
+
+/** An unsaved tab holds a file inside My Space; quitting then leaves the upload for later. */
+function personalSpaceDirty(): boolean {
+  const root = useFixedSpacesStore.getState().spaces?.personal?.workspacePath
+  if (!root) return false
+  return useTabStore
+    .getState()
+    .tabs.some((tab) => tab.dirty && !!tab.filePath && tab.filePath.startsWith(root + '/'))
+}
 
 /** 主进程关闭窗口前，确保 renderer 尚未送达的最终工作空间快照已经写盘。 */
 export function useWorkspaceStateFlush(): void {
@@ -83,6 +93,7 @@ export function useWorkspaceStateFlush(): void {
             requestId,
             success,
             ...(failureCode ? { failureCode } : {}),
+            personalSpaceDirty: personalSpaceDirty(),
           })
         }
       })()

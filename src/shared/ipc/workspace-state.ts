@@ -75,6 +75,8 @@ export interface WorkspaceStateFlushAcknowledgement {
   success: boolean
   failureCode?: WorkspaceStatePersistenceFailureCode
   updateInstallImpacts?: UpdateInstallImpact[]
+  /** Close flush: an unsaved tab holds a file My Space would sync, so quitting skips the upload. */
+  personalSpaceDirty?: boolean
 }
 
 export function parseWorkspaceStateFlushRequest(value: unknown): string | null {
@@ -101,6 +103,15 @@ export function parseWorkspaceStateFlushAcknowledgement(
   )
     return null
   if (acknowledgement.success && acknowledgement.failureCode !== undefined) return null
+  if (
+    acknowledgement.personalSpaceDirty !== undefined &&
+    typeof acknowledgement.personalSpaceDirty !== 'boolean'
+  )
+    return null
+  const dirty =
+    acknowledgement.personalSpaceDirty !== undefined
+      ? { personalSpaceDirty: acknowledgement.personalSpaceDirty }
+      : {}
   if (acknowledgement.updateInstallImpacts !== undefined) {
     const parsed = installImpactSchema
       .array()
@@ -112,12 +123,14 @@ export function parseWorkspaceStateFlushAcknowledgement(
       success: acknowledgement.success,
       ...(acknowledgement.failureCode ? { failureCode: acknowledgement.failureCode } : {}),
       updateInstallImpacts: parsed.data,
+      ...dirty,
     }
   }
   return {
     requestId,
     success: acknowledgement.success,
     ...(acknowledgement.failureCode ? { failureCode: acknowledgement.failureCode } : {}),
+    ...dirty,
   }
 }
 

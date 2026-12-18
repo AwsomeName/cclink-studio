@@ -63,14 +63,14 @@ export function DiarySetupWizard({ onDone }: { onDone?: () => void }): React.Rea
       useFixedSpacesStore.setState({ spaces: fixed })
       const path = fixed.personal!.workspacePath
       // Take back what another device already shared first, so its tasks are reused, not doubled.
-      if (url) await syncDiarySpace(path, true, { url })
+      if (url) await syncDiarySpace(path, true, { url, trigger: 'setup' })
       if (mode === 'import' && preview) await ws.importDiaryHistory(preview)
       const settings = (await ws.getSettings(path)).settings
       const directory = settings.diary?.directory ?? defaultDiaryDirectory
       const timezone = settings.diary?.timezone ?? defaultDiaryTimezone
       // Enabling the daily draft after today's time makes the scheduler draft today once.
       await ensureBuiltInDiaryTasks(path, directory, timezone, choice)
-      if (url && mode === 'import') void syncDiarySpace(path, true)
+      if (url && mode === 'import') void syncDiarySpace(path, true, { trigger: 'setup' })
       await openPersonalSpace()
       await useWorkspaceStore.getState().refreshSettings()
       useDiaryNavigation.getState().setPage('今天')

@@ -16,6 +16,7 @@ import type {
   GitOperationResult,
   GitPushInput,
   GitRepositorySnapshot,
+  PersonalSpaceSyncStatus,
 } from './git-types'
 
 const syncInputSchema = z
@@ -62,6 +63,9 @@ export const gitIpc = {
     'git:listSyncEvents',
   ),
   recordSyncSkip: defineIpcCall<[input: GitSyncSkipInput], void>('git:recordSyncSkip'),
+  getPersonalSpaceSyncStatus: defineIpcCall<[workspacePath: string], PersonalSpaceSyncStatus>(
+    'git:getPersonalSpaceSyncStatus',
+  ),
   getSyncPrefs: defineIpcCall<[workspacePath: string], GitSyncPrefs>('git:getSyncPrefs'),
   setSyncPrefs: defineIpcCall<[workspacePath: string, prefs: GitSyncPrefs], GitSyncPrefs>(
     'git:setSyncPrefs',
@@ -172,6 +176,14 @@ export const gitIpcContracts = {
     if (!isValidWorkspacePath(input.workspacePath)) throw new Error('同步跳过记录的项目路径无效')
     return [input]
   }),
+  getPersonalSpaceSyncStatus: bindIpcParser(
+    gitIpc.getPersonalSpaceSyncStatus,
+    (args): [workspacePath: string] => {
+      if (args.length !== 1 || typeof args[0] !== 'string' || !isValidWorkspacePath(args[0]))
+        throw new Error('同步状态请求的路径无效')
+      return [args[0].trim()]
+    },
+  ),
   getSyncPrefs: bindIpcParser(gitIpc.getSyncPrefs, (args): [workspacePath: string] => {
     if (args.length !== 1 || typeof args[0] !== 'string' || !isValidWorkspacePath(args[0]))
       throw new Error('同步偏好请求的项目路径无效')

@@ -8,90 +8,148 @@ import {
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useEffect, useState } from 'react'
 import { create } from 'zustand'
-import type { GitTransferSnapshot } from '@shared/git'
+import type { GitTransferSnapshot, PersonalSpaceSyncStatus } from '@shared/git'
+import { GIT_SYNC_REASON_LABELS, type GitSyncTrigger } from '@shared/git/git-sync-events'
 import { useTabStore } from '../../stores/tab-store'
 
 interface State {
   busy?: boolean
   error?: string
   snapshot?: GitTransferSnapshot
-  pending?: boolean
+  /** Read from the main process: files still waiting to go up, the last quit attempt. */
+  status?: PersonalSpaceSyncStatus
   authentication?: boolean
+  /** When the last automatic round ended, so a remount does not start another right away. */
+  finishedAt?: number
 }
 const empty: State = {}
 const useSync = create<Record<string, State>>(() => ({}))
+const patch = (path: string, next: Partial<State>): void =>
+  useSync.setState((all) => ({ [path]: { ...(all[path] ?? empty), ...next } }))
+/** Automatic rounds closer together than this are the same visit (remounts, quick switches). */
+const AUTOMATIC_ROUND_GAP_MS = 30_000
+
+/** Asks the main process what My Space still has to upload (unsaved-to-Git edits and unpushed commits). */
+export async function refreshDiarySyncStatus(path: string): Promise<void> {
+  const status = await window.cclinkStudio.git.getPersonalSpaceSyncStatus(path).catch(() => null)
+  if (status) patch(path, { status })
+}
+
+/** An unsaved tab inside My Space; tabs of other projects never hold this sync back. */
+function hasDirtyTabIn(path: string): boolean {
+  return useTabStore
+    .getState()
+    .tabs.some((tab) => tab.dirty && !!tab.filePath && tab.filePath.startsWith(path + '/'))
+}
+
 export async function syncDiarySpace(
   path: string,
   manual = false,
-  options: { url?: string; feedback?: string; token?: string; sshKeyPath?: string } = {},
+  options: {
+    url?: string
+    feedback?: string
+    token?: string
+    sshKeyPath?: string
+    trigger?: GitSyncTrigger
+  } = {},
 ): Promise<void> {
+  const { trigger: requested, ...transfer } = options
+  const trigger: GitSyncTrigger = requested ?? (manual ? 'manual' : 'foreground')
   const old = useSync.getState()[path] ?? empty
   if (old.busy || (!manual && (old.snapshot?.conflict || old.authentication))) return
-  useSync.setState({ [path]: { ...old, busy: true, error: undefined } })
+  if (!manual && old.finishedAt && Date.now() - old.finishedAt < AUTOMATIC_ROUND_GAP_MS) return
+  patch(path, { busy: true, error: undefined })
   try {
-    if (useTabStore.getState().tabs.some((t) => t.dirty)) {
+    if (hasDirtyTabIn(path)) {
       void window.cclinkStudio.git
         .recordSyncSkip({
           workspacePath: path,
           action: 'diary-sync',
-          trigger: manual ? 'manual' : 'foreground',
+          trigger,
           reasonCode: 'DIRTY_TABS',
         })
         .catch(() => {})
-      throw Error('有正在编辑的内容，请保存后继续同步。')
+      throw Error('我的空间里有未保存的内容，请保存后继续同步。')
     }
     const result = await window.cclinkStudio.git.transfer({
       action: 'diary-sync',
-      trigger: manual ? 'manual' : undefined,
+      trigger,
       workspacePath: path,
-      ...options,
+      ...transfer,
       expectedHead: old.snapshot?.head || undefined,
       expectedTarget: old.snapshot?.target || undefined,
     })
     if (!result.success) throw Error(result.error.message)
-    useSync.setState({ [path]: { snapshot: result.snapshot } })
+    useSync.setState((all) => ({
+      [path]: {
+        snapshot: result.snapshot,
+        status: all[path]?.status,
+        finishedAt: manual ? all[path]?.finishedAt : Date.now(),
+      },
+    }))
+    await refreshDiarySyncStatus(path)
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e)
     const saved = await window.cclinkStudio.workspaceState
       .get(path)
       .then((v) => v.sections['personal-diary-sync'] as GitTransferSnapshot | undefined)
       .catch(() => undefined)
-    useSync.setState({
+    useSync.setState((all) => ({
       [path]: {
         ...old,
+        status: all[path]?.status,
         snapshot: saved?.remoteUrl ? saved : old.snapshot,
         busy: false,
         error,
         authentication: /认证|私钥/.test(error),
+        finishedAt: manual ? old.finishedAt : Date.now(),
       },
-    })
+    }))
+    await refreshDiarySyncStatus(path)
   }
 }
 /** A newly saved GitHub account lifts authentication pauses; conflicts still wait for the user. */
 export function resumeDiarySyncAfterAccountChange(): void {
   for (const [path, state] of Object.entries(useSync.getState()))
     if (state.authentication && !state.busy && !state.snapshot?.conflict)
-      void syncDiarySpace(path, true)
+      void syncDiarySpace(path, true, { trigger: 'account-resume' })
+}
+const clock = (at: string) =>
+  new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+/** The last quit could not upload, and nothing has been confirmed since. */
+function exitLeftPending(s: State): boolean {
+  const exit = s.status?.lastExit
+  const success = s.status?.lastSuccessAt ?? s.snapshot?.checkedAt
+  return (
+    !!exit &&
+    exit.outcome !== 'succeeded' &&
+    !!s.status?.pendingFiles &&
+    (!success || exit.at > success)
+  )
 }
 function label(s: State) {
-  return s.busy
-    ? '同步中…'
-    : s.error || s.snapshot?.conflict
-      ? '同步暂停 · 查看原因'
-      : s.pending
-        ? '有待同步的改动'
-        : s.snapshot?.checkedAt
-          ? '已同步 · ' +
-            new Date(s.snapshot.checkedAt).toLocaleTimeString([], {
-              hour: '2-digit',
-              minute: '2-digit',
-            })
-          : '未设置同步'
+  const pending = s.status?.pendingFiles ?? 0
+  if (s.busy) return '同步中…'
+  if (s.snapshot?.conflict || s.authentication) return '同步暂停 · 查看原因'
+  // A failed round with files still here is “not sent yet”, not a pause that needs the user.
+  if (s.error) return pending ? `待上传 ${pending} 项 · 未能同步` : '同步暂停 · 查看原因'
+  if (pending) return `待上传 ${pending} 项` + (exitLeftPending(s) ? ' · 上次退出未能上传' : '')
+  const checked = s.status?.lastSuccessAt ?? s.snapshot?.checkedAt
+  return checked ? '已同步 · ' + clock(checked) : '未设置同步'
+}
+/** Why the last quit left files here, in the user's words. */
+function exitReason(s: State): string | null {
+  if (!exitLeftPending(s)) return null
+  const exit = s.status!.lastExit!
+  const why = exit.reasonCode ? (GIT_SYNC_REASON_LABELS[exit.reasonCode] ?? '网络或仓库不可用') : ''
+  return `上次退出 Studio（${clock(exit.at)}）时没能上传${why ? '：' + why : ''}。内容都在这台电脑上，点「同步」或下次进入空间会再上传。`
 }
 /** The status line shown on the diary home's 同步 row (mockups 05/07). */
 export function useDiarySyncLabel(path: string | null): string {
   const state = useSync((s) => (path ? s[path] : undefined) ?? empty)
-  return state.snapshot?.remoteUrl || state.busy || state.error ? label(state) : '未设置同步'
+  return state.snapshot?.remoteUrl || state.status?.configured || state.busy || state.error
+    ? label(state)
+    : '未设置同步'
 }
 export function useDiarySyncRevision(path: string | null): string | undefined {
   return useSync((s) => (path ? s[path]?.snapshot?.checkedAt : undefined))
@@ -135,20 +193,23 @@ export function useDiarySyncSchedule(path: string | null): void {
       timer = window.setTimeout(async () => {
         if (disposed || !active) return
         if ((await api.isForeground()) && active && !disposed) {
-          void syncDiarySpace(path!)
+          void syncDiarySpace(path!, false, { trigger: 'hourly' })
           schedule()
         }
       }, next.getTime() - now.getTime())
     }
+    let entered = false
     function update(foreground: boolean) {
       if (disposed || active === foreground) return
       active = foreground
       window.clearTimeout(timer)
       if (active) {
-        void syncDiarySpace(path!)
+        void syncDiarySpace(path!, false, { trigger: entered ? 'foreground' : 'workspace-enter' })
+        entered = true
         schedule()
       }
     }
+    void refreshDiarySyncStatus(path)
     let refreshTimer: number | undefined
     const root = path
     const unwatch = window.cclinkStudio.fs
@@ -164,17 +225,10 @@ export function useDiarySyncSchedule(path: string | null): void {
         )
           return
         window.clearTimeout(refreshTimer)
-        refreshTimer = window.setTimeout(async () => {
-          const snapshot = await window.cclinkStudio.git.getSnapshot(root).catch(() => null)
+        refreshTimer = window.setTimeout(() => {
           const s = useSync.getState()[root]
-          if (disposed || !s?.snapshot?.remoteUrl || s.busy || !snapshot) return
-          const pending = snapshot.changes.some(
-            (c) =>
-              [cfg.directory, cfg.planDirectory || '计划', '.cclink-studio/shared'].some((d) =>
-                c.path.startsWith(d + '/'),
-              ) || c.path === '.cclink-studio/workspace-settings.json',
-          )
-          if (!!s.pending !== pending) useSync.setState({ [root]: { ...s, pending } })
+          if (disposed || s?.busy) return
+          void refreshDiarySyncStatus(root)
         }, 250)
       })
       .catch(() => () => {})
@@ -255,6 +309,14 @@ export function DiarySyncPage({ path }: { path: string }): React.ReactElement {
         <p className="diary-sync-ok">已在 GitHub 新建私有仓库 {created} 并完成第一次同步。</p>
       )}
       {state.error && <p role="alert">{state.error}</p>}
+      {!state.busy && exitReason(state) && <p className="diary-sync-note">{exitReason(state)}</p>}
+      {state.status?.recoveredAt &&
+        Date.now() - Date.parse(state.status.recoveredAt) < 86_400_000 && (
+          <p className="diary-sync-note">
+            上次同步曾被中断，已在 {clock(state.status.recoveredAt)}{' '}
+            清理残留并重新核对，内容没有丢失。
+          </p>
+        )}
       {conflict && (
         <>
           <p>两边改了同一处，两份原文都已保留。</p>

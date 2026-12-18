@@ -510,3 +510,6 @@
 .diary-sync-ok {
   color: #89d185;
 }
+.diary-sync-note {
+  color: var(--text-secondary, #9d9d9d);
+}

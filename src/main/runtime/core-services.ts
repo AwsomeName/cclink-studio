@@ -1788,6 +1788,14 @@ export async function shutdownMainProcessServices(
     const outcome = await runtime.rendererWorkspaceStateFlush?.requestFlush()
     if (outcome) console.log(`[WorkspaceStateService] renderer 退出快照: ${outcome}`)
   })
+  // Drafts and autosaves are on disk now; one bounded try to upload My Space (not for updates).
+  await runShutdownStep('PersonalSpaceExitSync', async () => {
+    if (runtime.skipPersonalSpaceExitSync) return
+    const result = await runtime.gitWorkspaceService?.syncPersonalSpaceOnExit({
+      dirty: runtime.rendererWorkspaceStateFlush?.personalSpaceDirty === true,
+    })
+    if (result) console.log(`[GitWorkspaceService] 退出前同步我的空间: ${result.outcome}`)
+  })
   runtime.rendererWorkspaceStateFlush?.dispose()
   runtime.rendererWorkspaceStateFlush = null
   runtime.updateSnapshotUnsubscribe?.()

@@ -19,6 +19,7 @@ export const gitSyncTriggerSchema = z.enum([
   'scheduled',
   'account-resume',
   'setup',
+  'exit',
 ])
 export type GitSyncTrigger = z.infer<typeof gitSyncTriggerSchema>
 
@@ -76,6 +77,8 @@ export const GIT_SYNC_REASON_LABELS: Record<string, string> = {
   GIT_NOT_FOUND: '未检测到 Git',
   GIT_OPERATION_REJECTED: '操作未执行',
   GIT_TRANSFER_FAILED: 'Git 操作失败',
+  EXIT_TIMEOUT: '退出前同步超时',
+  INTERRUPTED_RECOVERED: '上次同步被中断，已清理并重新核对',
 }
 
 export const GIT_SYNC_OUTCOME_LABELS: Record<GitSyncOutcome, string> = {
@@ -101,6 +104,7 @@ export const GIT_SYNC_TRIGGER_LABELS: Record<GitSyncTrigger, string> = {
   scheduled: '定时检查',
   'account-resume': '账号更新后',
   setup: '首次设置',
+  exit: '退出 Studio',
 }
 
 const TOKEN_LIKE = /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g

@@ -159,6 +159,8 @@ export interface CclinkStudioRuntimeState {
   terminalExecutionEventUnsubscribe: (() => void) | null
   officialIntegration: OfficialIntegration | null
   gitWorkspaceService: GitWorkspaceService | null
+  /** Set when quitting to install an update: skip My Space's upload attempt. */
+  skipPersonalSpaceExitSync?: boolean
   gitBackupService: GitBackupService | null
   updateService: UpdateService | null
   updateSnapshotUnsubscribe: (() => void) | null
