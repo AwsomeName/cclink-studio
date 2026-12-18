@@ -8,10 +8,10 @@ import {
   IconClipboard,
 } from '../../components/common/Icons'
 import { dateTime, openChange } from './board-model'
-import { actionLine, simpleName, type Research, type Family } from './research-model'
+import { reviewLabel, simpleName, type Research, type Family } from './research-model'
 import { visit } from './navigation'
 import { Projects, ProjectList } from './ProjectCards'
-import { ChangeRow, FilePreview, HubDetails, reserved } from './HubDetails'
+import { ChangeRow, FilePreview, HubDetails, Marketing } from './HubDetails'
 import { useHub } from './hub-context'
 import { Records } from './Records'
 
@@ -25,6 +25,7 @@ const labels: Record<string, string> = {
   contracts: '接口契约',
   knowledge: '研发知识库',
   repos: 'Git 仓库',
+  marketing: '市场宣发',
 }
 export function pageName(r: Research, route: string) {
   const id = route.slice(route.indexOf(':') + 1)
@@ -32,7 +33,7 @@ export function pageName(r: Research, route: string) {
   if (route.startsWith('project:')) return r.projects.find((p) => p.id === id)?.name ?? id
   return labels[route] ?? simpleName(id)
 }
-function attention(r: Research) {
+function attention(r: Research, hidden: (p: Research['projects'][number]) => boolean) {
   const list: { label: string; name: string; text: string; route: string }[] = []
   for (const g of r.groups) {
     const q = g.status.questions[0]
@@ -53,6 +54,7 @@ function attention(r: Research) {
         })
   }
   for (const p of r.projects) {
+    if (hidden(p)) continue
     for (const w of p.status?.work ?? [])
       if (w.status === 'blocked')
         list.push({
@@ -64,34 +66,34 @@ function attention(r: Research) {
   }
   for (const c of r.data.changes.filter(openChange)) {
     const p = r.projects.find((p) => p.id === c.owner)
-    const next = actionLine(c.result)
+    if (!p || hidden(p) || r.linkedChanges.has(c.id)) continue
     list.push({
-      label: next?.includes('登录无效') ? '阻塞' : c.status === 'verifying' ? '联调' : '变更',
+      label: c.status === 'verifying' ? '联调' : '变更',
       name: p?.name ?? c.owner,
-      text: next || c.acceptance,
+      text: c.acceptance,
       route: 'change:' + c.id,
     })
   }
-  for (const p of r.services)
-    if (p.next && p.own[0]?.result.includes(p.next) && !p.own.some(openChange))
-      list.push({ label: '待验证', name: p.name, text: p.next, route: 'change:' + p.own[0].id })
   return list
 }
 function Home({ r, productsOnly = false }: { r: Research; productsOnly?: boolean }) {
-  const { go } = useHub()
-  const focus = attention(r)
+  const { go, hidden } = useHub()
+  const focus = attention(r, hidden)
   const [all, expand] = useState(false)
   const recent = r.projects
+    .filter((p) => !hidden(p))
     .flatMap((p) =>
       p.commits.slice(0, 1).map((c) => ({
         name: p.name,
-        day: dateTime(c.date),
+        day: c.date.length === 10 ? c.date : dateTime(c.date),
         text: c.summary,
         route: 'project:' + p.id,
       })),
     )
     .sort((a, b) => b.day.localeCompare(a.day))
+  const excluded = new Set(r.projects.filter(hidden).map((p) => p.id))
   const reports = r.data.files
+    .filter((path) => !excluded.has(path.split('/')[1]))
     .filter((path) => /^reports\/.*\.md$/.test(path))
     .map((path) => ({
       name: '日报',
@@ -99,13 +101,17 @@ function Home({ r, productsOnly = false }: { r: Research; productsOnly?: boolean
       day: path.match(/\d{4}-\d{2}-\d{2}/)?.[0] ?? '',
       route: 'file:' + path,
     }))
-  const feed = [
-    ...recent,
-    ...reports,
-    ...r.groups.flatMap((g) =>
-      g.logs.map((l) => ({ name: g.name, text: l.title, day: l.day, route: 'file:' + l.path })),
-    ),
-  ].sort((a, b) => b.day.localeCompare(a.day))
+  const excludedLogs = new Set(
+    r.projects.filter(hidden).flatMap((p) => p.content.logs.map((l) => l.path)),
+  )
+  const logs = new Map<string, (typeof reports)[number]>()
+  for (const g of r.groups) {
+    for (const l of g.logs) {
+      if (!excludedLogs.has(l.path) && !logs.has(l.path))
+        logs.set(l.path, { name: g.name, text: l.title, day: l.day, route: 'file:' + l.path })
+    }
+  }
+  const feed = [...recent, ...reports, ...logs.values()].sort((a, b) => b.day.localeCompare(a.day))
   return (
     <>
       {!productsOnly && <Projects r={r} home />}
@@ -132,11 +138,13 @@ function Home({ r, productsOnly = false }: { r: Research; productsOnly?: boolean
                     {g.name}
                   </strong>
                   <span className="hub-stage" data-status={g.stage}>
-                    {g.stage}
+                    {g.status.reviewed ? g.stage : '待核实'}
                   </span>
                   <span title={g.progress}>{g.progress}</span>
-                  <span title={g.next}>{g.next || '待补充'}</span>
-                  <time title={g.updated}>{g.updated.slice(5) || '—'}</time>
+                  <span title={g.next}>{g.next || '待确认'}</span>
+                  <time title={g.updated + ' · ' + reviewLabel(g.status.reviewed)}>
+                    {g.updated.slice(5) || '—'}
+                  </time>
                 </button>
               ))}
             </div>
@@ -221,34 +229,28 @@ const tabs = [
   '宣发素材',
 ]
 function Product({ g, r }: { g: Family; r: Research }) {
-  const { go } = useHub()
+  const { go, hidden } = useHub()
   const [tab, pick] = useState(tabs[0])
-  const { status, logs, members, files } = g
-  const changes = r.data.changes.filter((c) => members.some((p) => c.projects.includes(p.id)))
+  const { status, logs, files } = g
+  const active = g.members.filter((p) => !p.archived)
+  const members = active.filter((p) => !hidden(p))
+  const changes = r.data.changes.filter((c) => active.some((p) => c.projects.includes(p.id)))
   const records = members.flatMap((p) => (p.status ? [p.status] : []))
   const readme = files.filter((f) => f === g.readme)
   const latest = logs[0]
   const hasFeatures = status.features.length > 0
-  const pending = !hasFeatures
-    ? g.apps.find((p) => p.own.some(openChange))?.own.find(openChange)
-    : undefined
-  const gitSource = g.latestRelease ?? (g.latestCommit ? g.apps[0] : undefined)
-  const activity = !hasFeatures && (latest?.path ?? g.research)
-  const source = () =>
-    go(
-      gitSource
-        ? 'project:' + gitSource.id
-        : 'file:' + (activity || 'products/' + g.id + '/status.json'),
-    )
+  const source = () => go('file:products/' + g.id + '/status.json')
   return (
     <>
       <div className="hub-flex">
         <h1>{g.name}</h1>
         <span className="hub-stage" data-status={g.stage}>
-          {g.stage}
+          {status.reviewed ? g.stage : '待核实'}
         </span>
         <span className="hub-grow" />
-        <time>{g.updated}</time>
+        <time>
+          更新 {g.updated} · {reviewLabel(status.reviewed)}
+        </time>
       </div>
       <p>{g.summary}</p>
       <nav className="hub-flex" aria-label="产品详情">
@@ -269,30 +271,42 @@ function Product({ g, r }: { g: Family; r: Research }) {
             </button>
           </h2>
           <p>{g.progress}</p>
-          <p>下一步　{g.next || '尚未记录'}</p>
-          {pending && (
-            <button className="hub-doc-link" onClick={() => go('change:' + pending.id)}>
-              联调依据 · {pending.id} ›
-            </button>
-          )}
+          <p>下一步　{g.next || '待确认'}</p>
           <p>牵头项目 · {status.owner}</p>
           {readme.length > 0 && <Documents paths={readme} />}
           <h2>
             <IconProjects />
-            关联研发项目 · {members.length}
+            关联研发项目 · {active.length}
+            {members.length < active.length && (
+              <small>本机隐藏 {active.length - members.length} 项</small>
+            )}
           </h2>
           <ProjectList items={members} />
-          {!!g.related.length && (
+          {g.members.some((p) => p.archived) && (
+            <details>
+              <summary>归档成员 · 请复核产品归属</summary>
+              {g.members
+                .filter((p) => p.archived)
+                .map((p) => (
+                  <button key={p.id} onClick={() => go('project:' + p.id)}>
+                    {p.name} · 已归档 ›
+                  </button>
+                ))}
+            </details>
+          )}
+          {g.related.some((p) => !hidden(p)) && (
             <>
               <h2>相关公共服务</h2>
               <small>仅供查阅，技术依赖以项目档案为准。</small>
               <div className="hub-flex">
-                {g.related.map((p) => (
-                  <button key={p.id} onClick={() => go('project:' + p.id)}>
-                    {p.name}
-                    <IconChevronRight />
-                  </button>
-                ))}
+                {g.related
+                  .filter((p) => !hidden(p))
+                  .map((p) => (
+                    <button key={p.id} onClick={() => go('project:' + p.id)}>
+                      {p.name}
+                      <IconChevronRight />
+                    </button>
+                  ))}
               </div>
             </>
           )}
@@ -311,14 +325,8 @@ function Product({ g, r }: { g: Family; r: Research }) {
             <Records status={status} section="work" />
           ) : (
             <>
-              <h2>最新记录</h2>
+              <h2>功能进度待确认</h2>
               <p>{g.progress}</p>
-              {g.results.map((v, k) => (
-                <p key={k}>
-                  <b>{v[1]}</b>　{v[2]}　{v[3]}
-                </p>
-              ))}
-              {latest && <Documents paths={[latest.path]} />}
             </>
           )}
           <h2>关联变更 · {changes.length}</h2>
@@ -330,7 +338,7 @@ function Product({ g, r }: { g: Family; r: Research }) {
       {tab === '产品规划' && (
         <>
           <h2>下一步</h2>
-          <p>{g.next || '尚未记录'}</p>
+          <p>{g.next || '待确认'}</p>
           {status.needs.map((n) => (
             <p key={n.id}>
               {n.status === 'confirmed' ? '已确认' : '待确认'} · {n.title}　{n.source}
@@ -380,12 +388,7 @@ function Product({ g, r }: { g: Family; r: Research }) {
           ))}
           {!status.tests.length && latest && (
             <>
-              <h2>日记中的验证记录 · {latest.day}</h2>
-              {g.results.map((v, k) => (
-                <p key={k}>
-                  <b>{v[1]}</b>　{v[3]}
-                </p>
-              ))}
+              <h2>历史日记 · {latest.day}</h2>
               <Documents paths={[latest.path]} />
             </>
           )}
@@ -401,13 +404,7 @@ function Product({ g, r }: { g: Family; r: Research }) {
       )}
       {tab === '宣发素材' && (
         <>
-          <div className="hub-flex hub-actions">
-            {['生成稿件', '发稿'].map((t) => (
-              <button key={t} className="hub-btn" onClick={() => reserved(t)}>
-                {t}
-              </button>
-            ))}
-          </div>
+          <Marketing />
           <Documents
             paths={files.filter(
               (f) => !logs.some((l) => l.path === f) && /素材|文案|稿|发布|视频|文章/.test(f),
@@ -422,6 +419,7 @@ export function ResearchPage({ r }: { r: Research }) {
   const { route, hidden, move, go } = useHub()
   const id = route.slice(route.indexOf(':') + 1)
   const { data } = r
+  if (route === 'marketing') return <Marketing />
   if (route === 'home' || route === 'products')
     return <Home r={r} productsOnly={route === 'products'} />
   if (route.startsWith('product:')) {
@@ -435,10 +433,27 @@ export function ResearchPage({ r }: { r: Research }) {
   }
   if (route.startsWith('project:')) {
     const p = r.projects.find((p) => p.id === id)
-    if (p) return <HubDetails data={data} p={p} archived={hidden(p)} move={() => move(p)} />
+    if (p)
+      return (
+        <HubDetails
+          data={data}
+          p={p}
+          personalHidden={!p.archived && hidden(p)}
+          move={() => move(p)}
+        />
+      )
+    return (
+      <p>
+        当前快照中已无此项目。<button onClick={() => go('projects')}>返回研发项目</button>
+      </p>
+    )
   }
-  if (route.startsWith('file:') && data.files.includes(id))
-    return <FilePreview path={id} data={data} />
+  if (route.startsWith('file:'))
+    return data.files.includes(id) ? (
+      <FilePreview path={id} data={data} />
+    ) : (
+      <p>当前快照已不含此文件，请返回查看最新依据。</p>
+    )
   const changes = data.changes.filter((c) => route === 'changes' || c.id === id)
   const paths = data.files
     .filter((f) =>
@@ -458,46 +473,56 @@ export function ResearchPage({ r }: { r: Research }) {
         <Projects r={r} />
       ) : route === 'plans' ? (
         <>
+          <p>按产品功能、项目工作项和跨项目变更分别列出待办。已实现待验收的事项保留到验证通过。</p>
           {r.groups.map((g) => (
-            <div key={g.id}>
+            <section key={'product:' + g.id}>
               <h2>
-                <button onClick={() => go('product:' + g.id)}>{g.name} ›</button>
+                <button onClick={() => go('product:' + g.id)}>产品 · {g.name} ›</button>
               </h2>
-              {g.status.features.length ? (
-                <Records section="work" status={g.status} />
-              ) : (
-                <p>{g.next ?? '待补充'}</p>
-              )}
-            </div>
+              <Records section="pending" status={g.status} />
+            </section>
           ))}
           {r.projects
-            .filter((p) => p.status || p.next)
+            .filter((p) => !hidden(p))
             .map((p) => (
-              <div key={p.id}>
+              <section key={'project:' + p.id}>
                 <h2>
-                  <button onClick={() => go('project:' + p.id)}>{p.name} ›</button>
+                  <button onClick={() => go('project:' + p.id)}>项目 · {p.name} ›</button>
                 </h2>
-                {p.status ? <Records section="work" status={p.status} /> : <p>{p.next}</p>}
-              </div>
+                {p.status ? (
+                  <Records section="pending" status={p.status} />
+                ) : (
+                  <p>{p.profileError ? '档案读取失败' : '未登记'}</p>
+                )}
+              </section>
             ))}
-          {data.changes.filter(openChange).map((c) => (
-            <ChangeRow key={c.id} change={c} />
-          ))}
+          {data.changes
+            .filter(
+              (c) =>
+                openChange(c) &&
+                !r.linkedChanges.has(c.id) &&
+                r.projects.some((p) => p.id === c.owner && !hidden(p)),
+            )
+            .map((c) => (
+              <ChangeRow key={c.id} change={c} />
+            ))}
         </>
       ) : route === 'repos' ? (
-        r.projects.map((p) => (
-          <div key={p.id} className="hub-source-row">
-            <button onClick={() => go('project:' + p.id)}>{p.name}</button>
-            {p.repo ? (
-              <button onClick={() => void visit('https://github.com/' + p.repo, p.name)}>
-                {p.repo} ↗
-              </button>
-            ) : (
-              '待登记'
-            )}
-          </div>
-        ))
-      ) : route === 'changes' || changes.length ? (
+        r.projects
+          .filter((p) => !hidden(p))
+          .map((p) => (
+            <div key={p.id} className="hub-source-row">
+              <button onClick={() => go('project:' + p.id)}>{p.name}</button>
+              {p.repo ? (
+                <button onClick={() => void visit('https://github.com/' + p.repo, p.name)}>
+                  {p.repo} ↗
+                </button>
+              ) : (
+                '待登记'
+              )}
+            </div>
+          ))
+      ) : route === 'changes' || route.startsWith('change:') ? (
         <>
           {changes.map((c) => (
             <ChangeRow key={c.id} change={c} expanded={route !== 'changes'} />

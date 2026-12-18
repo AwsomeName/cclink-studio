@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { hubRepo, type HubOverview, type HubAction } from '@shared/project-hub'
 import { useHub } from './hub-context'
+import { CompanyCounts } from './ProjectCards'
 import { ResearchPage, pageName } from './ResearchPages'
 import {
   IconArrowLeft,
@@ -16,6 +17,7 @@ import {
   IconCube,
   IconHome,
   IconDatabase,
+  IconNewspaper,
   IconClose,
   IconSettings,
 } from '../../components/common/Icons'
@@ -75,18 +77,22 @@ function Sources({ data, load, busy }: { data: HubOverview | null; load: Load; b
           <h3>当前来源</h3>
           {data.cliLogin && <p>GitHub CLI · {data.cliLogin}</p>}
           <p>
-            {data.repository ?? data.directory}　{data.revision?.slice(0, 7)}　
+            {data.repository ?? data.directory} ·{' '}
+            {data.offline ? '离线快照' : data.repository ? '已同步' : '本地预览'} ·
             {dateTime(data.readAt)}（北京时间）
+            {data.revision && (
+              <>
+                <br />
+                <code>{data.revision}</code>
+              </>
+            )}
           </p>
           {[...data.issues, ...(research?.issues ?? [])].map((i, j) => (
             <p className="hub-warning" key={j}>
               {i}
             </p>
           ))}
-          <p>
-            已读取 {data.projects.length} 个项目、{research?.groups.length ?? 0} 个产品、
-            {Object.keys(data.documents).length} 份文档。
-          </p>
+          {research && <CompanyCounts r={research} />}
         </>
       )}
     </div>
@@ -118,6 +124,7 @@ export function HubSidebar() {
     return (
       <button
         key={dest}
+        data-route={dest}
         title={label}
         onClick={() => go(dest)}
         aria-current={route === dest ? 'page' : undefined}
@@ -159,13 +166,14 @@ export function HubSidebar() {
             ) : (
               row('products', '产品矩阵', <IconCube />)
             )}
-            {!!r.services.length && (
+            {r.services.some((p) => !hidden(p)) && (
               <Tree title="公共服务" expanded={false}>
                 {r.services
                   .filter((p) => !hidden(p))
                   .map((p) => row('project:' + p.id, p.name, <IconDatabase />))}
               </Tree>
             )}
+            {row('marketing', '市场宣发入口', <IconNewspaper />)}
             <Tree title="研发项目">
               {row('projects', '全部项目', <IconProjects />)}
               {r.projects
@@ -280,8 +288,11 @@ export function ProjectHub() {
           </div>
           <footer className="hub-flex">
             <IconBranch />
-            <span title={data?.revision}>
-              {data?.repository ? data.revision?.slice(0, 7) : '本地只读'}
+            <span className="hub-revision" title={data?.revision}>
+              {data?.repository
+                ? (data.hubHistory?.branch ? data.hubHistory.branch + ' · ' : '快照 · ') +
+                  data.revision?.slice(0, 7)
+                : '本地只读'}
             </span>
             <span className="hub-grow" />
             <button
@@ -295,9 +306,10 @@ export function ProjectHub() {
                   : count
                     ? count + ' 个读取提示'
                     : ''}
-              <span>
-                {status} · {dateTime(r.data.readAt)}
-              </span>
+              <span className="hub-transport">{status}</span>
+              <time>
+                {data?.repository ? '同步' : '读取'} {dateTime(r.data.readAt)}
+              </time>
             </button>
           </footer>
         </>

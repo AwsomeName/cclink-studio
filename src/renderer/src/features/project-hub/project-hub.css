@@ -149,6 +149,19 @@
   color: var(--text-secondary);
   white-space: nowrap;
 }
+.project-hub footer .hub-revision,
+.project-hub footer time {
+  flex: none;
+}
+@container (max-width: 550px) {
+  .project-hub footer .hub-transport {
+    display: none;
+  }
+  .project-hub footer {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+}
 .project-hub footer button,
 .hub-context button {
   font-size: 12px;
@@ -256,7 +269,7 @@
 }
 .hub-flag,
 .hub-warning,
-.hub-stage[data-status='待确认'] {
+.hub-stage:is([data-status='待确认'], [data-status='待核实']) {
   color: color-mix(in srgb, #ca8b24 76%, var(--text-active));
 }
 .hub-flag[data-status='阻塞'],
@@ -365,8 +378,23 @@
   width: 44px;
   height: 44px;
 }
-.hub-hero > .hub-grow {
-  flex-basis: 240px;
+.project-hub .hub-source-row > .hub-doc-link {
+  padding: 2px 0;
+  border: 0;
+  font-size: 12px;
+}
+.hub-record time,
+.hub-source-row .hub-work-label {
+  margin-inline: 8px;
+}
+.hub-source-row .hub-work-label {
+  margin-left: 0;
+}
+.hub-stage[data-status='已归档'] {
+  color: var(--text-secondary);
+}
+.hub-stage[data-status='档案读取失败'] {
+  color: var(--hub-risk);
 }
 .hub-hero .hub-flex {
   flex-wrap: wrap;
@@ -595,6 +623,15 @@
 .hub-board-head .hub-search {
   max-width: 100%;
   border-color: var(--border-color);
+}
+.hub-company-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 16px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  margin: 4px 0 8px;
 }
 .hub-board-filter {
   gap: 14px;
@@ -897,6 +934,19 @@
   display: block;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+.hub-card-body > small.hub-delivery {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hub-hero,
+.hub-view nav.hub-flex {
+  flex-wrap: wrap;
+}
+.hub-hero > .hub-grow {
+  flex-basis: 0;
 }
 .hub-meta small {
   font-size: 11.5px;

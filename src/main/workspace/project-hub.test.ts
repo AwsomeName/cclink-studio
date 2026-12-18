@@ -128,3 +128,31 @@ it('restores a scoped offline cache on restart and keeps the original binding af
   await expect(service.requestHub('read')).rejects.toThrow('关闭')
   await service.flush()
 })
+
+it('loads a referenced report and profile before optional documents using the shared budget', async () => {
+  const { loadHubText } = await import('./project-hub')
+  const report = 'knowledge/a/evidence.md'
+  const status = 'projects/app/status.json'
+  const readme = 'projects/app/README.md'
+  const files = [
+    ...Array.from({ length: 501 }, (_, i) => 'reports/optional/' + i + '.md'),
+    status,
+    readme,
+    report,
+    'projects/registry.json',
+  ].map((path) => ({ path, size: 200 }))
+  const texts = new Map<string, string>(),
+    issues: string[] = []
+  await loadHubText(files, issues, texts, async (batch) => {
+    for (const f of batch)
+      texts.set(
+        f.path,
+        f.path === status
+          ? JSON.stringify({ tests: [{ evidence: [report, '../../x.md'] }] })
+          : 'text',
+      )
+  })
+  expect([...texts.keys()].slice(0, 4)).toEqual(['projects/registry.json', status, readme, report])
+  expect(texts.size).toBe(500)
+  expect(issues.join(' ')).toContain('超出预览限制')
+})
