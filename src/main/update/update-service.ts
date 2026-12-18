@@ -11,6 +11,7 @@ import type {
   UpdateTrack,
 } from '../../shared/update'
 import {
+  isAutomaticInstallPhase,
   parseUpdateCommandResult,
   parseUpdateManualInstallerResult,
   parseUpdateSnapshot,
@@ -97,7 +98,7 @@ export class UpdateService {
     operationId: string | null
     expiresAt: number
   } | null = null
-  private installInProgress = false
+  private installPromise: Promise<UpdateCommandResult> | null = null
   private pendingInstallStartup: boolean
 
   constructor(private readonly options: UpdateServiceOptions) {
@@ -171,9 +172,15 @@ export class UpdateService {
     this.intervalTimer = null
     this.checkController?.abort()
     this.downloadController?.abort()
-    await Promise.allSettled([this.checkPromise, this.downloadPromise].filter(Boolean))
+    await Promise.allSettled(
+      [this.checkPromise, this.downloadPromise, this.installPromise].filter(Boolean),
+    )
     this.checkController = null
     this.downloadController = null
+  }
+
+  private get installInProgress(): boolean {
+    return isAutomaticInstallPhase(this.snapshot.phase)
   }
 
   getSnapshot(): UpdateSnapshot {
@@ -414,7 +421,15 @@ export class UpdateService {
     return { ok, confirmationToken: token, impacts, snapshot: this.getSnapshot() }
   }
 
-  async installAndRestart(input: UpdateInstallAndRestartInput): Promise<UpdateCommandResult> {
+  installAndRestart(input: UpdateInstallAndRestartInput): Promise<UpdateCommandResult> {
+    if (this.installPromise) return Promise.resolve(this.result(false))
+    this.installPromise = this.performInstall(input).finally(() => {
+      this.installPromise = null
+    })
+    return this.installPromise
+  }
+
+  private async performInstall(input: UpdateInstallAndRestartInput): Promise<UpdateCommandResult> {
     const confirmation = this.installConfirmation
     this.installConfirmation = null
     if (
@@ -431,22 +446,27 @@ export class UpdateService {
       !this.options.installLifecycle
     )
       return this.result(false)
-    this.installInProgress = true
-    this.setSnapshot({ ...this.snapshot, phase: 'installing', error: null })
+    this.setSnapshot({ ...this.snapshot, phase: 'checkingInstaller', error: null })
     let staged: StagedUpdateInstallation | null = null
     let releaseWorkGuard: (() => void) | undefined
     try {
       const lifecycle = this.options.installLifecycle
       const assertReady = async (): Promise<void> => {
-        if (
-          this.stopped ||
-          (await lifecycle.inspect()).some((impact) => impact.severity === 'blocked')
-        )
+        const impacts = this.stopped ? [] : await lifecycle.inspect()
+        const blocker = impacts.find((impact) => impact.severity === 'blocked')
+        if (this.stopped || blocker) {
+          const reason = blocker
+            ? [blocker.label, blocker.kind === 'terminal' ? '请检查终端中的命令。' : blocker.detail]
+                .join('。')
+                .replace(/[\0\r\n]/g, ' ')
+                .slice(0, 1500)
+            : '更新服务已停止。'
           throw new UpdateOperationError(
             'install_blocked',
-            '工作现场已变化，请保存文档、结束任务后重新确认',
+            `已暂停重启。${reason}处理后请重试安装。`,
             true,
           )
+        }
       }
       await assertReady()
       try {
@@ -454,18 +474,21 @@ export class UpdateService {
       } catch (error) {
         throw verificationFailure('缓存完整性复验', error)
       }
-      releaseWorkGuard = lifecycle.acquire?.()
+      // Keep the workbench interactive through verification, copying and helper startup.
       await assertReady()
       await flushInstallWorkspace(lifecycle)
+      if (this.stopped) throw new Error('Update stopped before staging')
       staged = await this.options.installer.stage({
         dmgPath: this.verifiedUpdate.filePath,
         expectedVersion: this.verifiedUpdate.record.manifest.version,
+        onStage: (phase) => {
+          if (!this.stopped) this.setSnapshot({ ...this.snapshot, phase })
+        },
       })
       staged.observeFailure?.(() => {
         if (this.stopped || this.snapshot.phase !== 'installing') return
         releaseWorkGuard?.()
         releaseWorkGuard = undefined
-        this.installInProgress = false
         this.setSnapshot({
           ...this.snapshot,
           phase: 'readyToInstall',
@@ -477,10 +500,23 @@ export class UpdateService {
         })
       })
       await assertReady()
-      await flushInstallWorkspace(lifecycle)
       await staged.arm()
       await assertReady()
+      this.setSnapshot({ ...this.snapshot, phase: 'savingWorkspace' })
+      try {
+        releaseWorkGuard = lifecycle.acquire?.()
+      } catch {
+        throw new UpdateOperationError(
+          'install_blocked',
+          '有任务刚刚开始，请等待任务结束后重试安装。',
+          true,
+        )
+      }
+      await assertReady()
+      await flushInstallWorkspace(lifecycle)
+      await assertReady()
       await staged.commit()
+      this.setSnapshot({ ...this.snapshot, phase: 'installing' })
       lifecycle.quit()
       return this.result(true)
     } catch (error) {
@@ -512,7 +548,6 @@ export class UpdateService {
         availableRelease: invalidAsset ? null : this.snapshot.availableRelease,
         error: { code, userMessage: message, retryable: true },
       })
-      this.installInProgress = false
       return this.result(false)
     }
   }

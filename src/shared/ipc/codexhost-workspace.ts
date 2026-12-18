@@ -1,3 +1,4 @@
+import type { AgentSupplementInput } from '../agent-protocol'
 import { defineIpcCall } from './contract'
 import type {
   CodexHostDirectory,
@@ -18,14 +19,13 @@ import type {
 import type { RemoteWorkspaceRef } from '../workspace-ref'
 import type { TransientImageAttachment } from '../image-attachment'
 
-export interface CodexHostSteerInput {
+export interface CodexHostSteerInput extends Pick<AgentSupplementInput, 'messageId' | 'content'> {
   ref: RemoteWorkspaceRef
   sessionId: string
   epoch: string
   turnId: string
-  messageId: string
-  content: string
 }
+export type CodexHostStopInput = Pick<CodexHostSteerInput, 'ref' | 'sessionId' | 'turnId' | 'epoch'>
 export type CodexHostSteerResult = import('../agent-protocol').AgentSupplementResult & {
   replacementTurnId?: string
 }
@@ -105,6 +105,7 @@ export interface CodexHostWorkspaceApiContract {
     images?: TransientImageAttachment[]
     /** The user accepted that this session's AI may act without asking. */
     allowUnattended?: boolean
+    afterStop?: Pick<CodexHostStopInput, 'turnId' | 'epoch'>
   }): Promise<CodexHostWorkspaceResult<null>>
   /** `recent` skips older history: enough for a list row's status and preview. */
   readSession(input: {
@@ -119,7 +120,7 @@ export interface CodexHostWorkspaceApiContract {
   removeSession(input: { sessionId: string }): Promise<CodexHostWorkspaceResult<null>>
   forgetRemoved(input: { sessionId: string }): Promise<CodexHostWorkspaceResult<null>>
   steer(input: CodexHostSteerInput): Promise<CodexHostWorkspaceResult<CodexHostSteerResult>>
-  interrupt(input: { sessionId: string }): Promise<CodexHostWorkspaceResult<null>>
+  interrupt(input: CodexHostStopInput): Promise<CodexHostWorkspaceResult<null>>
   respond(input: {
     sessionId: string
     requestId: string
@@ -198,6 +199,7 @@ export const codexHostWorkspaceIpc = {
         text: string
         images?: TransientImageAttachment[]
         allowUnattended?: boolean
+        afterStop?: Pick<CodexHostStopInput, 'turnId' | 'epoch'>
       },
     ],
     CodexHostWorkspaceResult<null>
@@ -219,7 +221,7 @@ export const codexHostWorkspaceIpc = {
   steer: defineIpcCall<[CodexHostSteerInput], CodexHostWorkspaceResult<CodexHostSteerResult>>(
     'codexhost-workspace:steer',
   ),
-  interrupt: defineIpcCall<[{ sessionId: string }], CodexHostWorkspaceResult<null>>(
+  interrupt: defineIpcCall<[CodexHostStopInput], CodexHostWorkspaceResult<null>>(
     'codexhost-workspace:interrupt',
   ),
   respond: defineIpcCall<

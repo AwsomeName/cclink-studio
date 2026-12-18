@@ -1,3 +1,4 @@
+import { codexCommand, codexPatch, expandsCodexGrant } from '../tools/codex-approval'
 import { codexUsageLimit } from '../../../shared/agent-handoff'
 import { needsQuotaReview } from './quota-handoff'
 import {
@@ -1033,30 +1034,21 @@ export class LocalCodexBackend implements IAgentBackend {
       params.threadId !== this.sessionId ||
       (params.turnId && params.turnId !== this.turnId) ||
       !this.nativeToolsAllowed ||
-      params.networkApprovalContext ||
-      params.additionalPermissions ||
-      params.grantRoot
+      expandsCodexGrant(params)
     ) {
       return { decision: 'decline' }
     }
     const item = this.items.get(text(params.itemId)) ?? {}
-    let toolName: string
-    let input: Record<string, unknown>
     if (method === 'item/commandExecution/requestApproval') {
       // A native command approval can escalate the filesystem grant. The desk keeps its
       // sandboxed commands and brokered project file tools; it cannot approve escalation.
       if (!text(params.command) || this.context.ownerDeskFiles || this.preventEscalation)
         return { decision: 'decline' }
-      toolName = 'Bash'
-      input = { command: params.command, cwd: params.cwd }
     } else if (method === 'item/fileChange/requestApproval') {
       const changes = Array.isArray(item.changes) ? item.changes.map(record) : []
       if (!(await this.patchAllowed(changes))) return { decision: 'decline' }
-      const deleted = changes.some((change) => record(change.kind).type === 'delete')
       const result = await this.toolHost.authorizeClassifiedTool({
-        toolName: 'Codex 文件修改',
-        params: { changes },
-        riskLevel: deleted ? 'destructive' : 'write',
+        ...codexPatch(changes),
         context: this.context,
       })
       await this.explainDenial(result)
@@ -1068,8 +1060,7 @@ export class LocalCodexBackend implements IAgentBackend {
       }
     } else return { decision: 'decline' }
     const result = await this.toolHost.authorizeSdkTool({
-      toolName,
-      params: input,
+      ...codexCommand(params),
       context: this.context,
       reason: text(params.reason),
       authorizationId: text(params.approvalId) || text(params.itemId),

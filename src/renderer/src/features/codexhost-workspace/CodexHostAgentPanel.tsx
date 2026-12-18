@@ -1,5 +1,10 @@
-import { useCommandStore } from '../../stores/command-store'
-import { AGENT_FOLLOW_UP } from '../agent-conversations/follow-up-actions'
+import {
+  EDIT_PAUSE,
+  shouldEnqueue,
+  removeWaiting,
+  takeForEditing,
+} from '../agent-conversations/conversation-queue'
+import { AGENT_FOLLOW_UP, followUpButtons } from '../agent-conversations/follow-up-actions'
 import { useCommandShortcutLabel } from '../shortcuts/use-command-shortcut-label'
 import { codexHostSteerReason } from './codexhost-steer'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -35,6 +40,8 @@ import { collectUnifiedDiagnosticReport } from '../diagnostics/unified-diagnosti
 import { AGENT_FOCUS_COMPOSER_EVENT, composerFocusMatches } from '../markdown/markdown-navigation'
 import {
   EMPTY_DRAFT,
+  enqueueCodexHostMessage,
+  stopCodexHost,
   sendToCodexHostSession,
   settleHere,
   startCodexHostSessionSync,
@@ -190,7 +197,7 @@ function CodexHostController({
       updateDraft(draftKey, (current) => ({ ...current, images: change(current.images) })),
     [updateDraft, draftKey],
   )
-  const clearDraft = () => updateDraft(draftKey, () => EMPTY_DRAFT)
+
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [consent, setConsent] = useState<null | {
@@ -213,12 +220,12 @@ function CodexHostController({
     sessionId ? state.outboxes[sessionId] : undefined,
   )
   const updateQueue = useCodexHostSessionStore((state) => state.updateOutbox)
-  const enqueue = Boolean(sessionId && (active || queue))
+  const enqueue = Boolean(sessionId && shouldEnqueue(active, queue?.items, queue?.pauseReason))
   const removeQueued = (id: string) =>
     sessionId &&
     updateQueue(sessionId, (b) => ({
       ...b,
-      items: b.items.filter((item) => item.id !== id || item.id === b.dispatchId),
+      items: removeWaiting(b.items, id, b.dispatchId),
     }))
   const canSend =
     (sessionId ||
@@ -265,6 +272,10 @@ function CodexHostController({
     chatConfirmed = false,
   ): Promise<void> => {
     const message = text.trim()
+    const clearDraft = () =>
+      updateDraft(draftKey, (current) =>
+        current.text.trim() === message && current.images === attached ? EMPTY_DRAFT : current,
+      )
     if ((!message && attached.length === 0) || !canSend) return
     if (attached.length > 0 && imageImport.blocked) return
     if (!fullAccess && !chatConfirmed && !entry?.data?.chatEnabled) {
@@ -272,15 +283,13 @@ function CodexHostController({
       return
     }
     if (sessionId && enqueue) {
-      const item = { id: crypto.randomUUID(), content: message, pendingImages: attached }
-      updateQueue(sessionId, (b) => ({
-        ...b,
-        ...(!b.items.length
-          ? { turnId: view?.activeTurnId ?? lastTurn?.id, epoch: view?.epoch }
-          : {}),
-        items: [...b.items, item],
-      }))
-      clearDraft()
+      try {
+        enqueueCodexHostMessage(sessionId, message, attached, view)
+        setError(null)
+        clearDraft()
+      } catch (error) {
+        setError(error instanceof Error ? error.message : String(error))
+      }
       return
     }
     const withImages = attached.length > 0 ? { images: attached } : {}
@@ -307,19 +316,7 @@ function CodexHostController({
             const store = useCodexHostSessionStore.getState()
             await store.loadSession(sessionId)
             const latest = useCodexHostSessionStore.getState().views[sessionId]
-            updateQueue(sessionId, (b) => ({
-              ...b,
-              ...(!b.items.length
-                ? {
-                    turnId: latest?.activeTurnId ?? latest?.turns.at(-1)?.id,
-                    epoch: latest?.epoch,
-                  }
-                : {}),
-              items: [
-                ...b.items,
-                { id: crypto.randomUUID(), content: message, pendingImages: attached },
-              ],
-            }))
+            enqueueCodexHostMessage(sessionId, message, attached, latest)
             clearDraft()
             return
           }
@@ -353,14 +350,17 @@ function CodexHostController({
   const stop = async (): Promise<void> => {
     if (!sessionId) return
     setError(null)
-    if (queue) updateQueue(sessionId, (b) => ({ ...b, pauseReason: '已请求停止，请核对后继续' }))
-    const unsettle = settleHere(sessionId, view?.interactions ?? [])
-    const result = await window.cclinkStudio.codexHostWorkspace.interrupt({ sessionId })
-    if (!result.success) {
-      unsettle()
-      setError(result.error.message)
+    if (!view?.activeTurnId || !view.epoch) return setError('原任务状态待核对，请刷新会话')
+    try {
+      await stopCodexHost({
+        ref: workspaceRef,
+        sessionId,
+        turnId: view.activeTurnId,
+        epoch: view.epoch,
+      })
+    } catch (error) {
+      setError(error instanceof Error ? error.message : String(error))
     }
-    await useCodexHostSessionStore.getState().loadSession(sessionId)
   }
 
   // Facts only, as ADR 0045 §8 allows: no titles, messages, commands, paths or tokens.
@@ -372,6 +372,9 @@ function CodexHostController({
         '',
         '- 连接状态：' + link,
         '- 对话授权：' + (entry?.data?.chatEnabled ? '已开启' : '未开启'),
+        '- 权限模式：' + (view?.approval?.mode ?? '未读取'),
+        '- 当前轮由本端发起：' + (view?.approval?.owned ? '是' : '未确认'),
+        '- 审批处理：' + (view?.approval?.outcome ?? '无记录'),
         '- AI：' + (session?.harness ?? (sessionId ? '未知' : harness + '（新会话）')),
         '- 已读取轮次：' + (view?.turns.length ?? 0),
         '- 最后一轮状态：' + (lastTurn?.state ?? '无'),
@@ -408,7 +411,6 @@ function CodexHostController({
         epoch: view?.epoch,
       }
     : undefined
-  const steerReason = target ? codexHostSteerReason(target) : '请先开始任务'
   const externalAgent = session?.harness !== 'codex'
   if (
     steering &&
@@ -506,6 +508,12 @@ function CodexHostController({
             ),
         },
       ],
+    })
+  if (view?.approval?.notice)
+    notices.push({
+      id: 'review',
+      tone: view.approval.outcome === '审核通过' ? 'info' : 'warning',
+      title: view.approval.notice,
     })
   if (notice?.closedApproval)
     notices.push({
@@ -629,23 +637,12 @@ function CodexHostController({
         epoch: target.epoch,
       },
       followUps: target
-        ? [
-            {
-              ...AGENT_FOLLOW_UP.supplement,
-              description: externalAgent
-                ? '远端可能停止本轮后继续，原队列将暂停'
-                : '改变当前方向，队列不变',
-              capability: steerReason
-                ? { state: 'disabled', reason: steerReason }
-                : { state: 'enabled' },
-              onExecute: async () => {
-                const result = await useCommandStore
-                  .getState()
-                  .executeCommand(AGENT_FOLLOW_UP.supplement.id, { source: 'toolbar', target })
-                if (!result.ok) setError(result.message ?? '未能改变当前方向')
-              },
-            },
-          ]
+        ? followUpButtons(
+            target,
+            (action) => codexHostSteerReason(target, action),
+            setError,
+            externalAgent ? '远端可能停止本轮后继续，原队列将暂停' : undefined,
+          )
         : undefined,
       hint:
         active && externalAgent && steerKey
@@ -658,11 +655,24 @@ function CodexHostController({
               ...queue,
               canEdit: !hasContent && !imageImport.busy,
               onEdit(id) {
-                const item = queue.items.find((i) => i.id === id)
-                if (!item || hasContent || queue.dispatchId === id) return
-                removeQueued(id)
-                setDraft(item.content)
-                setImages(() => item.pendingImages)
+                const state = useCodexHostSessionStore.getState()
+                const current = state.outboxes[sessionId]
+                const input = state.drafts[sessionId] ?? EMPTY_DRAFT
+                const edit = takeForEditing(
+                  current?.items,
+                  id,
+                  current?.dispatchId,
+                  input.text,
+                  input.images,
+                )
+                if (!edit) return
+                updateQueue(sessionId, (b) => ({
+                  ...b,
+                  items: edit.remaining,
+                  pauseReason: EDIT_PAUSE,
+                }))
+                setDraft(edit.item.content)
+                setImages(() => edit.item.pendingImages)
                 inputRef.current?.focus()
               },
               onRemove: removeQueued,
@@ -719,7 +729,14 @@ function CodexHostController({
       onStop: stop,
       stopLabel: lastTurn?.state === 'stopping' ? '正在停止' : '停止',
       stopCapability: {
-        state: connected && lastTurn?.state !== 'stopping' ? 'enabled' : 'disabled',
+        state:
+          connected &&
+          view?.activeTurnId &&
+          view.epoch &&
+          !queue?.replacement &&
+          lastTurn?.state !== 'stopping'
+            ? 'enabled'
+            : 'disabled',
       },
       actionBar: {
         kind: 'simple',
@@ -1024,6 +1041,10 @@ function ChatConsentDialog({
             CodexHost 登录令牌拥有这台电脑的完整控制权限，与 Web、手机端共用，无法单独吊销 Studio。
           </li>
           <li>这个开关只是 Studio 侧的确认，不是系统级的安全隔离。</li>
+          <li>
+            对话沿用本地权限设置。“自动”会放行可核实的常规操作，需要审核时会把本轮指令和操作交给独立
+            AI 审核。
+          </li>
           <li>“完全访问”下，Studio 会自动批准从这里发起的命令和文件修改，并让 AI 自行处理提问。</li>
         </ol>
         <label>

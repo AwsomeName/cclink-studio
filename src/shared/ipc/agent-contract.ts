@@ -13,6 +13,7 @@ import {
   type ExternalMcpServerInput,
 } from './agent'
 import {
+  supplementFields,
   agentCompactPayloadSchema,
   agentConversationConfigurationSchema,
   agentConfirmationIdSchema,
@@ -130,8 +131,7 @@ export const agentIpcContracts = {
       z
         .object({
           runId: boundedIdentifierSchema(),
-          messageId: z.string().uuid(),
-          content: z.string().trim().min(1).max(8192),
+          ...supplementFields,
         })
         .strict()
         .parse(args[1]),

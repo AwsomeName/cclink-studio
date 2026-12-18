@@ -12,13 +12,8 @@ import type { RemoteCapabilitySet } from '@shared/remote-protocol'
 import type { RemoteDiagnosticReport } from '@shared/remote-protocol'
 import { createRemoteMutationIdentity } from '@shared/remote-mutation-identity'
 import { useCclinkStore, useTabStore } from '../../stores'
-import {
-  IconChevronDown,
-  IconChevronRight,
-  IconFile,
-  IconFolder,
-  IconRefresh,
-} from '../../components/common/Icons'
+import { IconRefresh } from '../../components/common/Icons'
+import { FileTreeIcons, getFileIcon } from '../../components/sidebar/file-tree-icons'
 import {
   clearRemoteFileDraftPaths,
   rebaseRemoteFileDraftPaths,
@@ -138,7 +133,7 @@ export function RemoteFileTree({
     useTabStore.getState().openTab({
       type: 'remote-file',
       title: node.name,
-      icon: '📄',
+      icon: getFileIcon(node),
       filePath: node.path,
       workspaceRef,
       remoteFile: {
@@ -274,40 +269,41 @@ export function RemoteFileTree({
   }
   const renderNode = (node: CclinkTreeNode, depth: number): React.ReactNode => {
     const open = expanded.has(node.path)
+    const directory = node.type === 'directory'
+    const active = selected?.path === node.path
     return (
-      <div key={node.path}>
+      <div key={node.path} className="file-tree-node">
         <button
-          className={`remote-tree-row ${selected?.path === node.path ? 'active' : ''}`}
+          className={`remote-tree-row file-tree-item ${node.type} ${active ? 'selected' : ''}`}
           type="button"
-          style={{ paddingLeft: 8 + depth * 14 }}
-          onClick={() => (node.type === 'directory' ? void toggle(node) : openFile(node))}
+          title={node.path}
+          aria-expanded={directory ? open : undefined}
+          style={{ paddingLeft: 8 + depth * 16 }}
+          onClick={() => (directory ? void toggle(node) : openFile(node))}
         >
-          {node.type === 'directory' ? (
-            open ? (
-              <IconChevronDown size={12} />
-            ) : (
-              <IconChevronRight size={12} />
-            )
-          ) : (
-            <span className="remote-tree-spacer" />
-          )}
-          {node.type === 'directory' ? <IconFolder size={14} /> : <IconFile size={14} />}
-          <span>{node.name}</span>
+          <FileTreeIcons node={node} expanded={open} />
+          <span className="file-tree-name">{node.name}</span>
         </button>
-        {node.type === 'directory' &&
+        {directory &&
           open &&
           (children[node.path] ?? node.children ?? []).map((child) => renderNode(child, depth + 1))}
       </div>
     )
   }
   return (
-    <div className="remote-file-tree">
-      <div className="remote-tree-toolbar">
+    <div className="file-tree-shell remote-file-tree">
+      <div
+        className="file-tree-toolbar"
+        title={`${workspaceRef.endpointName || (workspaceRef.transport === 'codexhost' ? 'CodexHost' : 'CCLink')} · ${workspaceRef.path}`}
+      >
         <FileTreeHeading />
-        <span>
-          {workspaceRef.endpointName || 'CCLink'} · {workspaceRef.path}
-        </span>
+        {readOnly && (
+          <span className="remote-tree-readonly" title="修改文件请在会话里让 AI 执行">
+            只读
+          </span>
+        )}
         <button
+          className="file-tree-toolbar-btn"
           type="button"
           title="刷新文件树"
           aria-label="刷新文件树"
@@ -317,7 +313,9 @@ export function RemoteFileTree({
           <IconRefresh size={13} />
         </button>
         <button
+          className="file-tree-toolbar-btn remote-tree-diagnose"
           type="button"
+          title="诊断远程连接"
           onClick={() =>
             void window.cclinkStudio.remote
               .diagnose(workspaceRef)
@@ -352,9 +350,7 @@ export function RemoteFileTree({
           }
         />
       )}
-      {readOnly ? (
-        <div className="cclink-inline-notice">只读 · 修改文件请在会话里让 AI 执行</div>
-      ) : (
+      {!readOnly && (
         <div className="remote-tree-actions">
           <button disabled={!capabilities?.file.create} onClick={() => void createEntry('file')}>
             新建文件

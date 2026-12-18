@@ -1,0 +1,18 @@
+.update-input-guard {
+  position: fixed;
+  inset: 0;
+  z-index: 10050;
+  cursor: wait;
+}
+
+.status-bar-right > .update-badge:disabled {
+  cursor: progress;
+  max-width: 100%;
+}
+
+@container statusbar (max-width: 980px) {
+  .status-bar-right:has(.update-badge:disabled) > .framework-diagnostics-status .status-bar-text,
+  .status-bar-right:has(.update-badge:disabled) > .status-bar-edition {
+    display: none;
+  }
+}

@@ -223,6 +223,8 @@ export interface AgentCommandResult {
   configurationReceipt?: import('./agent-role').AgentRunConfigurationReceipt
 }
 
+export const MAX_SUPPLEMENT_LENGTH = 8192
+
 export interface AgentSupplementInput {
   runId: string
   messageId: string

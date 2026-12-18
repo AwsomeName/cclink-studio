@@ -1,14 +1,9 @@
 import type { ReactElement } from 'react'
-import type { QueuedAgentMessage } from './conversation-state'
+import { waitingForStop, type QueueMessage } from './conversation-queue'
 import './queued-message-list.css'
 
 export interface QueuedMessageListModel {
-  items: Array<
-    Pick<
-      QueuedAgentMessage,
-      'id' | 'content' | 'pendingImages' | 'missingImages' | 'afterCancellation'
-    >
-  >
+  items: Array<QueueMessage & { missingImages?: boolean }>
   pauseReason?: string | null
   dispatchId?: string | null
   canEdit: boolean
@@ -31,7 +26,11 @@ export function QueuedMessageList({
         <span role="status" aria-live="polite">
           待发送 · {model.items.length} 条{model.pauseReason ? ' · 已暂停' : ''}
         </span>
-        <button type="button" onClick={model.pauseReason ? model.onResume : model.onPause}>
+        <button
+          type="button"
+          disabled={!!model.pauseReason && waitingForStop(model.items)}
+          onClick={model.pauseReason ? model.onResume : model.onPause}
+        >
           {model.pauseReason ? '继续队列' : '暂停队列'}
         </button>
       </div>

@@ -1,3 +1,4 @@
+import { isAutomaticInstallPhase, isUpdateFinalizing } from '@shared/update'
 import { useEffect } from 'react'
 import { IconClose, IconCloud, IconRefresh } from '../common/Icons'
 import { useEscapeDismiss } from '../common/dismissable-layer'
@@ -24,7 +25,7 @@ export function UpdatePanel(): React.ReactElement | null {
   const installBusy = useUpdateStore((state) => state.installBusy)
   const installAndRestart = useUpdateStore((state) => state.installAndRestart)
   const endTerminalsAndInstall = useUpdateStore((state) => state.endTerminalsAndInstall)
-  const installing = snapshot.phase === 'installing'
+  const installing = isUpdateFinalizing(snapshot.phase)
   const endableCount = endableTerminalIds(preparation).length
 
   useEffect(() => {
@@ -37,10 +38,12 @@ export function UpdatePanel(): React.ReactElement | null {
     return () => window.removeEventListener('keydown', freeze, true)
   }, [installing])
 
-  useFloatingSurfaceRegistration(open)
+  useFloatingSurfaceRegistration(open || installing)
   useEscapeDismiss(open && !installing && !installBusy, close)
 
-  if (!open) return null
+  // Block pointer input only during the final save and handoff. Keep the status bar visible.
+  if (installing) return <div className="update-input-guard" aria-hidden="true" />
+  if (!open || isAutomaticInstallPhase(snapshot.phase)) return null
 
   const release = snapshot.availableRelease
   const busy =
@@ -69,7 +72,7 @@ export function UpdatePanel(): React.ReactElement | null {
             type="button"
             className="icon-button"
             title="关闭"
-            disabled={installing || installBusy}
+            disabled={installBusy}
             onClick={close}
           >
             <IconClose size={16} />
@@ -164,7 +167,7 @@ export function UpdatePanel(): React.ReactElement | null {
               title="更新已下载并通过校验"
               detail={
                 snapshot.canInstallAutomatically
-                  ? '点击“安装并重启”后，Studio 会保存工作现场并自动重新打开；空闲的终端会一并关闭。'
+                  ? '点击“安装并重启”后可以继续工作。准备完成后 Studio 会保存工作现场并自动重启，空闲终端会一并关闭。'
                   : '打开前会再次核对完整性、Apple 公证、发布者、版本和 arm64 架构。macOS 打开后，将 CCLink Studio 开源版拖入“应用程序”完成替换。'
               }
             />
@@ -205,13 +208,6 @@ export function UpdatePanel(): React.ReactElement | null {
                 )
               })}
             </div>
-          )}
-
-          {installing && (
-            <UpdateMessage
-              title="正在准备安装并重启"
-              detail="正在保存工作台并安全检查安装包。请等待 Studio 自动重新打开，不要移动应用。"
-            />
           )}
 
           {(manualInstallerError || (snapshot.phase === 'readyToInstall' && snapshot.error)) && (

@@ -60,6 +60,19 @@ it('denies failed storage', async () => {
   rmSync(dir, { recursive: true })
   expect((await run()).behavior).toBe('deny')
 })
+it('keeps secrets out of the review prompt and history', async () => {
+  const { broker, model, reviews } = setup()
+  const result = await broker.authorizeRemoteTurn({
+    conversationId: 'host',
+    runId: 'turn',
+    messages: ['password=test-only'],
+    signal: new AbortController().signal,
+    operation: { toolName: 'Bash', workspacePath: '/remote', params: input.params },
+  })
+  expect(result.behavior).toBe('deny')
+  expect(model).not.toHaveBeenCalled()
+  expect(JSON.stringify(reviews.list())).not.toContain('test-only')
+})
 it('never truncates', async () => {
   const model = vi.fn()
   expect(

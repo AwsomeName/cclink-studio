@@ -1,3 +1,19 @@
+import { useWorkspaceStore } from '../../stores/workspace-store'
+import type { CodexHostStopInput } from '@shared/ipc/codexhost-workspace'
+import {
+  dispatchableHead,
+  queueFull,
+  insertWaiting,
+  QUEUE_FULL,
+  WAIT_FOR_STOP,
+  STOP_PAUSE,
+  pauseReplacements,
+  queueAfterStop,
+  stopGuard,
+  replacementMessage,
+  queueMessage,
+  type QueueMessage,
+} from '../agent-conversations/conversation-queue'
 import type { TransientImageAttachment } from '@shared/image-attachment'
 import { create } from 'zustand'
 import { clipCodexHostText } from '@shared/codexhost-session'
@@ -31,7 +47,8 @@ interface SyncNotice {
 }
 
 interface Outbox {
-  items: { id: string; content: string; pendingImages: TransientImageAttachment[] }[]
+  replacement?: { workspaceKey: string; accepted: boolean }
+  items: QueueMessage[]
   turnId?: string
   epoch?: CodexHostSessionView['epoch']
   previousTurn?: string
@@ -41,6 +58,7 @@ interface Outbox {
 
 /** Last known state of one session, for list rows. In memory only; CodexHost owns the facts. */
 export interface CodexHostSessionActivity {
+  epoch?: string
   turnId?: string
   state?: CodexHostTurnState
   waiting: boolean
@@ -108,6 +126,83 @@ const settledHere = new Set<string>()
 const requestKey = (sessionId: string, epoch: string | undefined, requestId: string): string =>
   JSON.stringify([sessionId, epoch, requestId])
 
+/** Bind only the first queued item to a turn. A later BUSY reply must not retarget it. */
+export function enqueueCodexHostMessage(
+  sessionId: string,
+  content: string,
+  images: TransientImageAttachment[],
+  view: CodexHostSessionView | undefined,
+): void {
+  if (queueFull(useCodexHostSessionStore.getState().outboxes[sessionId]?.items))
+    throw new Error(QUEUE_FULL)
+  const message = queueMessage(content, images)
+  useCodexHostSessionStore.getState().updateOutbox(sessionId, (box) => ({
+    ...box,
+    ...(!box.items.length
+      ? { turnId: view?.activeTurnId ?? view?.turns.at(-1)?.id, epoch: view?.epoch }
+      : {}),
+    items: insertWaiting(box.items, message),
+  }))
+}
+
+/** Only a matching terminal snapshot can release a replacement. The interrupt RPC is an acknowledgement. */
+export async function stopCodexHost(input: CodexHostStopInput, replace = false) {
+  const { sessionId: id, turnId, epoch, ref } = input
+  const store = useCodexHostSessionStore
+  const state = store.getState()
+  const box = state.outboxes[id]
+  const key = workspaceRefKey(ref)!
+  const draft = state.drafts[id] ?? EMPTY_DRAFT
+  const view = state.views[id]
+  if (box?.replacement || box?.dispatchId) throw new Error('正在等待上一条操作确认')
+  const message = replace ? replacementMessage(draft.text.trim(), draft.images, turnId) : undefined
+  if (message) {
+    if (queueFull(box?.items)) throw new Error(QUEUE_FULL)
+    if (!message.content && !message.pendingImages.length) throw new Error('请先输入消息')
+    state.updateOutbox(id, (b) => ({
+      ...b,
+      items: insertWaiting(b.items, message),
+      turnId,
+      epoch,
+      previousTurn: undefined,
+      pauseReason: WAIT_FOR_STOP,
+      replacement: { workspaceKey: key, accepted: false },
+    }))
+    state.updateDraft(id, () => EMPTY_DRAFT)
+    const messageId = message.id
+    setTimeout(
+      () => {
+        const current = store.getState().outboxes[id]
+        if (current?.replacement && current.items[0]?.id === messageId)
+          store.getState().updateOutbox(id, (b) => ({
+            ...b,
+            pauseReason: '停止确认等待超时，新消息已保留，请核对任务状态后继续',
+          }))
+      },
+      Math.max(1, message.afterCancellation!.deadlineAt - Date.now()),
+    ).unref?.()
+  } else if (box) state.updateOutbox(id, (b) => ({ ...b, pauseReason: STOP_PAUSE }))
+  const undo = settleHere(id, view?.interactions ?? [])
+  try {
+    const result = await window.cclinkStudio.codexHostWorkspace.interrupt(input)
+    if (!result.success) throw new Error(result.error.message)
+    if (message)
+      state.updateOutbox(id, (b) =>
+        b.replacement && b.items[0]?.id === message.id
+          ? { ...b, replacement: { ...b.replacement, accepted: true } }
+          : b,
+      )
+    await state.loadSession(id)
+  } catch (error) {
+    undo()
+    if (message)
+      state.updateOutbox(id, (b) =>
+        b.items[0]?.id === message.id ? { ...b, pauseReason: '停止未确认，新消息保留在队列' } : b,
+      )
+    throw error
+  }
+}
+
 /** Call before answering; the returned function takes it back when the answer did not go through. */
 export function settleHere(
   sessionId: string,
@@ -136,7 +231,8 @@ function activityOf(view: CodexHostSessionView): CodexHostSessionActivity {
     .filter((item) => item.text.trim())
     .at(-1)
   return {
-    turnId: last?.id,
+    epoch: view.epoch,
+    turnId: view.activeTurnId ?? last?.id,
     state: last?.state ?? (view.activeTurnId ? 'running' : undefined),
     waiting: view.interactions.length > 0,
     preview: message?.text.replace(/\s+/g, ' ').trim().slice(0, 72) ?? '',
@@ -272,12 +368,15 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
         sessions.map((item) => (item.id === input.sessionId ? result.value : item)),
       ),
     }))
+    if (input.archived && get().outboxes[input.sessionId])
+      get().updateOutbox(input.sessionId, (b) => ({ ...b, pauseReason: '会话已归档，队列已暂停' }))
     if (input.archived) leaveSession(input.sessionId)
   },
   async removeSession(sessionId) {
     const result = await window.cclinkStudio.codexHostWorkspace.removeSession({ sessionId })
     if (!result.success) throw new Error(result.error.message)
     leaveSession(sessionId)
+    get().updateOutbox(sessionId, () => ({ items: [] }))
     get().forgetView(sessionId)
     set((state) => ({
       workspaces: mapSessions(state, (sessions) =>
@@ -288,7 +387,13 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
   outboxes: {},
   updateOutbox(id, change) {
     set((state) => {
-      const box = change(state.outboxes[id] ?? { items: [] })
+      let box = change(state.outboxes[id] ?? { items: [] })
+      if (
+        box.replacement &&
+        (box.pauseReason !== WAIT_FOR_STOP || !box.items[0]?.afterCancellation)
+      ) {
+        box = { ...box, replacement: undefined, items: pauseReplacements(box.items, true) }
+      }
       return {
         outboxes: box.items.length ? { ...state.outboxes, [id]: box } : omit(state.outboxes, id),
       }
@@ -297,17 +402,19 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
   async advance(id, resume = false) {
     const state = get()
     const box = state.outboxes[id]
-    if (!box || box.dispatchId || (box.pauseReason && !resume)) return
-    if (state.steering[id]?.status === 'pending') return
+    if (!box) return
+    if (box.dispatchId || state.steering[id]?.status === 'pending') return
     const view = state.views[id]
     const pause = (pauseReason: string) => state.updateOutbox(id, (b) => ({ ...b, pauseReason }))
+    if (box.pauseReason && !resume && !box.replacement) return
     if (
       !view ||
       view.removed ||
+      view.session.archivedAt ||
       state.viewErrors[id] ||
       state.links[view.session.machineId] !== 'online' ||
       !Object.values(state.workspaces).some(
-        (w) => w.data?.chatEnabled && w.data.sessions.some((s) => s.id === id),
+        (w) => w.data?.chatEnabled && w.data.sessions.some((s) => s.id === id && !s.archivedAt),
       )
     )
       return pause('请检查远程连接、会话和对话授权后继续')
@@ -318,6 +425,32 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
         ? last.id
         : undefined)
     const turnId = running ?? last?.id
+    let items = box.items
+    const replacement = box.replacement
+    if (replacement) {
+      const blocked = stopGuard(
+        items[0]!,
+        workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef) !==
+          replacement.workspaceKey,
+      )
+      if (blocked) return pause(blocked)
+      if (
+        box.epoch !== view.epoch ||
+        box.turnId !== turnId ||
+        state.workspaces[replacement.workspaceKey]?.selectedSessionId !== id
+      )
+        return pause('原任务已切换，新消息保留在队列')
+      if (!replacement.accepted || running) return
+      items = queueAfterStop(
+        items,
+        turnId!,
+        last?.state === 'interrupted' && last.interruptReason === 'stopped',
+      )
+      if (items[0]?.afterCancellation?.phase !== 'ready')
+        return pause('原任务停止未确认，消息已保留')
+    }
+    const item = dispatchableHead(items, { paused: box.pauseReason, resume, sending: !!running })
+    if (!item && !running) return
     // A successful send may be followed by a snapshot of the preceding turn.
     if (!resume && box.previousTurn && box.previousTurn === turnId) return
     if (!resume && (box.epoch !== view.epoch || (box.turnId && box.turnId !== turnId)))
@@ -330,16 +463,30 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
           turnId,
           epoch: view.epoch,
           previousTurn: undefined,
+          items: resume ? pauseReplacements(b.items, false) : b.items,
           pauseReason: undefined,
         }))
       return
     }
-    if (!resume && last?.state !== 'completed') return pause('上一轮未正常完成，请检查后继续')
-    const item = box.items[0]!
-    state.updateOutbox(id, (b) => ({ ...b, dispatchId: item.id, pauseReason: undefined }))
+    if (!item) return
+    if (!resume && !replacement && last?.state !== 'completed')
+      return pause('上一轮未正常完成，请检查后继续')
+    state.updateOutbox(id, (b) => ({
+      ...b,
+      items: pauseReplacements(items, false),
+      replacement: undefined,
+      dispatchId: item.id,
+      pauseReason: replacement ? STOP_PAUSE : undefined,
+    }))
     const cancel = state.trackLocalSend(id, item.content)
     try {
-      const result = await sendToCodexHostSession(id, item.content, item.pendingImages, resume)
+      const result = await sendToCodexHostSession(
+        id,
+        item.content,
+        item.pendingImages,
+        resume,
+        replacement ? { turnId: turnId!, epoch: view.epoch! } : undefined,
+      )
       if (!result.success) throw new Error(result.error.message)
     } catch (error) {
       cancel()
@@ -410,6 +557,9 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     await get().refreshActivities(ref)
   },
   select(ref, sessionId) {
+    const before = get().workspaces[workspaceRefKey(ref)!]?.selectedSessionId
+    if (before && before !== sessionId && get().outboxes[before]?.replacement)
+      get().updateOutbox(before, (b) => ({ ...b, pauseReason: '会话已切换，新消息已保留' }))
     const key = workspaceRefKey(ref)!
     set((state) => ({
       workspaces: {
@@ -504,8 +654,14 @@ export async function sendToCodexHostSession(
   text: string,
   images: TransientImageAttachment[],
   ask: boolean,
+  afterStop?: Pick<CodexHostStopInput, 'turnId' | 'epoch'>,
 ) {
-  const input = { sessionId, text, ...(images.length ? { images } : {}) }
+  const input = {
+    sessionId,
+    text,
+    ...(afterStop ? { afterStop } : {}),
+    ...(images.length ? { images } : {}),
+  }
   const api = window.cclinkStudio.codexHostWorkspace
   const result = await api.sendMessage(input)
   if (result.success || result.error.code !== 'UNATTENDED' || !ask) return result
@@ -592,6 +748,16 @@ function scheduleSessionRefresh(sessionId: string): void {
 export function startCodexHostSessionSync(): void {
   if (started) return
   started = true
+  useWorkspaceStore.subscribe((state, previous) => {
+    if (state.activeWorkspaceRef === previous.activeWorkspaceRef) return
+    const store = useCodexHostSessionStore.getState()
+    for (const [id, box] of Object.entries(store.outboxes))
+      if (
+        box.replacement &&
+        box.replacement.workspaceKey !== workspaceRefKey(state.activeWorkspaceRef)
+      )
+        store.updateOutbox(id, (b) => ({ ...b, pauseReason: '工作空间已切换，新消息已保留' }))
+  })
   window.cclinkStudio.codexHostWorkspace.onSessionChanged((event) => {
     const store = useCodexHostSessionStore.getState()
     useCodexHostSessionStore.setState((state) => ({

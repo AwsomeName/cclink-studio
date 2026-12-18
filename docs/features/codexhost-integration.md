@@ -55,7 +55,7 @@ Studio 只通过 HTTP 调用 CodexHost，不引入、不链接它的代码，因
    页面显示“已连接”、CodexHost 版本，以及可用 Agent 的数量。
 2. 在本地工作空间打开 Agent 面板，Runtime 菜单里出现“CodexHost”分组，列出 Host 报告的
    Agent（如 Codex、Claude Code、Grok）。选择“CodexHost · Grok”后发送一条消息。
-3. 回复和工具条目随执行持续刷新。遇到命令审批或提问时，Studio 里出现卡片，可以允许、
+3. 回复和工具条目随执行持续刷新。遇到需要本人确认的命令或提问时，Studio 里出现卡片，可以允许、
    拒绝或回答。
 4. 点击停止后，CodexHost 中断当前 Turn，Studio 显示“已中断”。
 5. 在 CodexHost 自己的 Web 界面里能看到同一个 Thread。在那边追加一条消息，回到 Studio
@@ -133,7 +133,7 @@ CodexHost”，终态一律读取 CodexHost Turn 的状态，不得按计时或�
     决定（2026-12-04）放宽；跨机对话正式交付前，这条边界要并入外部宿主会话 ADR；
   - 不使用系统钥匙串（遵守 NO_SYSTEM_KEYCHAIN）。
 - 不读取 CodexHost 数据目录里的任何凭证文件，令牌只来自用户手动粘贴。
-- CodexHost 内的工具审批由 CodexHost 的权限模式决定，Studio 只转达用户的选择，不自动批准。
+- Host 决定哪些操作发出审批。本端发起的对话沿用 Studio 全局策略，默认自动放行可核验的常规操作，删除等风险操作交给独立 AI 审核。需要用户判断时只提供 Host 声明的选项。会话队列、补充和停止替换与本机共用规则，详见 [ADR 0070](../decisions/0070-shared-conversation-actions.md)。
   Studio 的 PermissionManager 不介入。
 - v1 中 CodexHost 的 Agent **用不到 Studio 的浏览器、编辑器等 MCP 工具**：它们运行在
   CodexHost 自己的进程里。

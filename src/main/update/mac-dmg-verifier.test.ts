@@ -127,6 +127,22 @@ describe('MacDmgVerifier', () => {
     },
   )
 
+  it('reports copy and verification at the actual ditto boundary', async () => {
+    const fixture = createFixture()
+    const root = await fs.mkdtemp('/private/tmp/cclink-verifier-stage-')
+    cleanupPaths.push(root)
+    const onStage = vi.fn()
+    await fixture.verifier.stage({ ...fixture.input, onStage }, `${root}/candidate.app`)
+    expect(onStage.mock.calls).toEqual([['copyingUpdate'], ['verifyingUpdate']])
+    const copy = fixture.calls.findIndex((call) => call.executable === '/usr/bin/ditto')
+    expect(onStage.mock.invocationCallOrder[0]).toBeLessThan(
+      fixture.runCommand.mock.invocationCallOrder[copy],
+    )
+    expect(onStage.mock.invocationCallOrder[1]).toBeGreaterThan(
+      fixture.runCommand.mock.invocationCallOrder[copy],
+    )
+  })
+
   it('rechecks the actual copied executable instead of trusting the mounted header', async () => {
     const fixture = createFixture()
     const original = fixture.runCommand.getMockImplementation()!

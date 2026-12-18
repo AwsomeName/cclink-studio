@@ -66,8 +66,11 @@ export function createAgentCommands(): Command[] {
             }
           : {}),
         enabled: (context) => {
-          if (action === 'supplement' && context.target?.kind === 'codexhost-thread') {
-            const reason = codexHostSteerReason(context.target)
+          if (context.target?.kind === 'codexhost-thread') {
+            const reason = codexHostSteerReason(
+              context.target,
+              action as keyof typeof AGENT_FOLLOW_UP,
+            )
             return { enabled: !reason, reason: reason ?? undefined }
           }
           const target = context.target?.kind === 'thread' ? context.target : null
@@ -86,8 +89,8 @@ export function createAgentCommands(): Command[] {
           return { enabled: !reason, reason: reason ?? undefined }
         },
         action: async (context) => {
-          if (action === 'supplement' && context?.target?.kind === 'codexhost-thread')
-            return steerCodexHost(context.target)
+          if (context?.target?.kind === 'codexhost-thread')
+            return steerCodexHost(context.target, action as keyof typeof AGENT_FOLLOW_UP)
           const target = context?.target?.kind === 'thread' ? context.target : null
           const conversation = target
             ? useAgentStore.getState().conversations[target.conversationId]

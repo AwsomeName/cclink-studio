@@ -1,3 +1,4 @@
+import type { QueueMessage } from './conversation-queue'
 import { isRetiredRuntimeBinding } from '@shared/agent-runtime'
 import type { AgentContextUsageSnapshot } from '@shared/agent-protocol'
 import type { WorkspaceRef } from '@shared/workspace-ref'
@@ -54,21 +55,12 @@ export interface AgentContextCompactionState {
   updatedAt: number | null
 }
 
-export interface QueuedAgentMessage {
-  id: string
-  content: string
+export interface QueuedAgentMessage extends QueueMessage {
   createdAt: number
   contextKey: string
   mountedResources: AgentMountedResource[]
-  pendingImages: AgentImageAttachment[]
   /** Image bodies are transient; restored entries require reattachment. */
   missingImages?: boolean
-  /** A user-requested replacement; only an exact Runtime cancellation can release it. */
-  afterCancellation?: {
-    runId: string
-    phase: 'waiting' | 'ready' | 'paused'
-    deadlineAt: number
-  }
 }
 
 export function conversationQueueContextKey(conversation: AgentConversationState): string {

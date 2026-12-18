@@ -62,6 +62,20 @@ function approvalSnapshot(epoch = 'e1') {
   }
 }
 
+function structuredApproval(extra: Record<string, unknown> = {}) {
+  const snapshot = approvalSnapshot()
+  const entry = snapshot.interactions[0]!
+  const params = {
+    threadId: 'th1',
+    turnId: 't1',
+    itemId: 'c',
+    command: 'printf hi > a',
+    cwd: ref.path,
+    ...extra,
+  }
+  return { ...snapshot, interactions: [{ ...entry, request: { ...entry.request, params } }] }
+}
+
 describe('CodexHostSessionService', () => {
   let directory: string
   let store: CodexHostSessionStore
@@ -73,6 +87,7 @@ describe('CodexHostSessionService', () => {
     respond: ReturnType<typeof vi.fn>
     openEvents: ReturnType<typeof vi.fn>
   }
+  const authorize = vi.fn()
   let fullAccess = false
   let service: CodexHostSessionService
 
@@ -92,8 +107,10 @@ describe('CodexHostSessionService', () => {
       openEvents: vi.fn(async () => new ReadableStream()),
     }
     fullAccess = false
+    authorize.mockReset().mockResolvedValue({ behavior: 'allow' })
     service = new CodexHostSessionService({
-      fullAccess: () => fullAccess,
+      authorize,
+      permissionMode: () => (fullAccess ? 'full' : 'auto'),
       connections: {
         list: () => [],
         get: (id) => (id === MACHINE ? connection : null),
@@ -532,6 +549,166 @@ describe('CodexHostSessionService', () => {
     },
   )
 
+  async function startOwned() {
+    service.setChatEnabled(MACHINE, true)
+    await service.createSession({ ref, harness: 'codex', text: 'write it' })
+    client.snapshot.mockResolvedValue(structuredApproval())
+  }
+
+  it('waits for ownership if a request arrives before turn/start acknowledges', async () => {
+    service.setChatEnabled(MACHINE, true)
+    let resolveStart!: (value: unknown) => void
+    const pending = new Promise((resolve) => {
+      resolveStart = resolve
+    })
+    client.chat.mockImplementation(async (method) =>
+      method === 'thread/start' ? { thread: { id: 'th1' } } : pending,
+    )
+    client.snapshot.mockResolvedValue(structuredApproval())
+    const start = service.createSession({ ref, harness: 'codex', text: 'write it' })
+    await vi.waitFor(() => expect(client.chat).toHaveBeenCalledTimes(2))
+    const reading = service.readSession('th1')
+    await vi.waitFor(() => expect(client.snapshot).toHaveBeenCalled())
+    expect(authorize).not.toHaveBeenCalled()
+    resolveStart({ turn: { id: 't1' } })
+    await start
+    expect((await reading).interactions).toEqual([])
+    expect(client.respond).toHaveBeenCalledOnce()
+  })
+
+  it.each(['add', 'update', 'delete'])(
+    'shares the complete Codex patch for %s and declines to infer missing changes',
+    async (type) => {
+      await startOwned()
+      const snapshot = structuredApproval()
+      const change = { kind: { type }, path: 'tmp/build.log', diff: '-old' }
+      const turn = snapshot.turnsPage.data[0]!
+      Object.assign(turn.items[1]!, { type: 'fileChange', changes: [change] })
+      snapshot.interactions[0]!.request.method = 'item/fileChange/requestApproval'
+      client.snapshot.mockResolvedValue(snapshot)
+      await service.readSession('th1')
+      expect(authorize).toHaveBeenCalledWith(
+        expect.objectContaining({
+          operation: {
+            toolName: 'Codex 文件修改',
+            params: { changes: [change] },
+            workspacePath: ref.path,
+            riskLevel: type === 'delete' ? 'destructive' : 'write',
+          },
+        }),
+      )
+      expect(client.respond).toHaveBeenCalledOnce()
+      snapshot.interactions[0]!.requestId = 'r2'
+      change.path = '../outside'
+      expect((await service.readSession('th1')).interactions).toHaveLength(1)
+      change.path = 'tmp/build.log'
+      change.diff = ''
+      expect((await service.readSession('th1')).interactions).toHaveLength(1)
+      expect(authorize).toHaveBeenCalledOnce()
+    },
+  )
+
+  it('routes a verified operation through the shared policy once, even across background reads', async () => {
+    await startOwned()
+    const views = await Promise.all([service.readSession('th1'), service.readSession('th1', false)])
+    expect(authorize).toHaveBeenCalledTimes(1)
+    expect(authorize).toHaveBeenCalledWith(
+      expect.objectContaining({
+        messages: ['write it'],
+        runId: 't1',
+        operation: {
+          toolName: 'Bash',
+          workspacePath: ref.path,
+          params: { command: 'printf hi > a', cwd: ref.path },
+        },
+      }),
+    )
+    expect(client.respond).toHaveBeenCalledTimes(1)
+    expect(client.respond).toHaveBeenCalledWith({
+      threadId: 'th1',
+      requestId: 'r1',
+      epoch: 'e1',
+      result: { decision: 'accept' },
+    })
+    for (const v of views) expect(v.interactions).toEqual([])
+  })
+  it.each([
+    { cwd: '/outside' },
+    { threadId: 'other' },
+    { turnId: 'other' },
+    { grantRoot: '/' },
+    { truncated: true },
+    { additionalPermissions: { network: true } },
+    { command: 'rm foo' },
+  ])('keeps unverifiable request %j manual', async (extra) => {
+    await startOwned()
+    client.snapshot.mockResolvedValue(structuredApproval(extra))
+    expect((await service.readSession('th1')).interactions).toHaveLength(1)
+    expect(authorize).not.toHaveBeenCalled()
+    expect(client.respond).not.toHaveBeenCalled()
+  })
+  it.each(['revoke', 'mode', 'epoch', 'other', 'changed'])(
+    'discards late approval after %s',
+    async (change) => {
+      await startOwned()
+      authorize.mockImplementationOnce(async ({ signal }) => {
+        if (change === 'revoke') service.setChatEnabled(MACHINE, false)
+        if (change === 'mode') {
+          fullAccess = true
+          service.permissionsChanged()
+        }
+        if (change === 'epoch') client.snapshot.mockResolvedValue(approvalSnapshot('e2'))
+        if (change === 'other')
+          client.snapshot.mockResolvedValue({ ...structuredApproval(), activeTurnId: 't2' })
+        if (change === 'changed')
+          client.snapshot.mockResolvedValue(structuredApproval({ command: 'rm bad' }))
+        return { behavior: 'allow', aborted: signal.aborted }
+      })
+      await service.readSession('th1')
+      expect(authorize).toHaveBeenCalledOnce()
+      expect(client.respond).not.toHaveBeenCalled()
+    },
+  )
+  it('sends only the offered cancellation on review denial', async () => {
+    await startOwned()
+    authorize.mockResolvedValue({ behavior: 'deny', reason: '审核超时' })
+    const view = await service.readSession('th1')
+    expect(view.approval?.notice).toContain('审核超时')
+    expect(client.respond).toHaveBeenCalledWith(
+      expect.objectContaining({ result: { decision: 'cancel' } }),
+    )
+  })
+  it('does not retry an uncertain approval or poison future snapshots', async () => {
+    await startOwned()
+    client.respond.mockRejectedValueOnce(new Error('timeout'))
+    await service.readSession('th1')
+    expect((await service.readSession('th1')).interactions).toHaveLength(1)
+    expect(client.respond).toHaveBeenCalledOnce()
+  })
+  it('never interrupts a new turn on receipt of a stale stop', async () => {
+    await startOwned()
+    await service.readSession('th1')
+    client.snapshot.mockResolvedValue({ ...approvalSnapshot(), activeTurnId: 't2' })
+    await expect(
+      service.interrupt({ ref, sessionId: 'th1', turnId: 't1', epoch: 'e1' }),
+    ).rejects.toMatchObject({ code: 'STALE' })
+    expect(client.chat).not.toHaveBeenCalledWith('turn/interrupt', expect.anything())
+  })
+  it('consumes the confirmed stop only once for the exact interrupted turn', async () => {
+    await startOwned()
+    await service.readSession('th1')
+    const afterStop = { turnId: 't1', epoch: 'e1' }
+    await service.interrupt({ ref, sessionId: 'th1', ...afterStop })
+    const input = { sessionId: 'th1', text: 'next', afterStop }
+    await expect(service.sendMessage(input)).rejects.toMatchObject({ code: 'BUSY' })
+    client.snapshot.mockResolvedValue({
+      cursor: { epoch: 'e1' },
+      turnsPage: { data: [{ id: 't1', status: 'interrupted', items: [] }] },
+    })
+    await service.sendMessage(input)
+    await expect(service.sendMessage(input)).rejects.toMatchObject({ code: 'STALE' })
+  })
+
   it('delegates questions without inventing user answers or answering another client', async () => {
     fullAccess = true
     service.setChatEnabled(MACHINE, true)
@@ -883,7 +1060,10 @@ describe('CodexHostSessionService', () => {
     service.setChatEnabled(MACHINE, true)
     await service.createSession({ ref, harness: 'codex', text: 'x' })
     client.chat.mockRejectedValueOnce(new CodexHostError('timeout', 'slow'))
-    await expect(service.interrupt('th1')).rejects.toThrow()
+    await service.readSession('th1')
+    await expect(
+      service.interrupt({ sessionId: 'th1', ref, turnId: 't1', epoch: 'e1' }),
+    ).rejects.toThrow()
     client.snapshot.mockResolvedValueOnce({
       cursor: { epoch: 'e1', sequence: 9 },
       turnsPage: { data: [{ id: 't1', status: 'interrupted', items: [] }] },
@@ -924,7 +1104,10 @@ describe('CodexHostSessionService', () => {
     client.chat.mockRejectedValueOnce(
       new CodexHostError('remote-error', 'CodexHost：no active turn'),
     )
-    await expect(service.interrupt('th1')).resolves.toBeUndefined()
+    await service.readSession('th1')
+    await expect(
+      service.interrupt({ sessionId: 'th1', ref, turnId: 't1', epoch: 'e1' }),
+    ).resolves.toBeUndefined()
   })
 
   it('asks for a refresh when an approval meets a restarted Host', async () => {

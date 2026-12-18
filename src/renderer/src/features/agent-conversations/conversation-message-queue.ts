@@ -1,3 +1,4 @@
+import { dispatchableHead, stopGuard } from './conversation-queue'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { useAgentStore } from '../../stores/agent-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
@@ -25,50 +26,42 @@ export function installConversationMessageQueue(
       wakeup = undefined
       const workspaceKey = workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef)
       for (const conversation of Object.values(useAgentStore.getState().conversations)) {
-        const item = conversation.queuedMessages?.[0]
-        if (!item || conversation.archivedAt || conversation.runtime.location !== 'local') continue
-        const replacement = item.afterCancellation
+        if (
+          !conversation.queuedMessages?.length ||
+          conversation.archivedAt ||
+          conversation.runtime.location !== 'local'
+        )
+          continue
+        const replacement = conversation.queuedMessages[0].afterCancellation
         const wrongWorkspace = Boolean(
           conversation.runtime.workspaceRef &&
           workspaceRefKey(conversation.runtime.workspaceRef) !== workspaceKey,
         )
-        if (replacement && replacement.phase !== 'paused') {
-          if (wrongWorkspace || Date.now() >= replacement.deadlineAt) {
-            useAgentStore
-              .getState()
-              .setMessageQueuePauseReason(
-                wrongWorkspace
-                  ? '工作空间已切换，新消息已保留，请返回后确认继续'
-                  : '停止确认等待超时，新消息已保留，请核对任务状态后继续',
-                conversation.id,
-              )
-            continue
-          }
-          if (replacement.phase === 'waiting') {
-            if (!wakeup)
-              wakeup = setTimeout(
-                schedule,
-                Math.max(1, Math.min(1000, replacement.deadlineAt - Date.now())),
-              )
-            continue
-          }
+        const blocked = stopGuard(conversation.queuedMessages[0]!, wrongWorkspace)
+        if (blocked) {
+          useAgentStore.getState().setMessageQueuePauseReason(blocked, conversation.id)
+          continue
         }
-        if (
-          (conversation.messageQueuePauseReason && replacement?.phase !== 'ready') ||
-          conversation.handoff?.switching ||
-          conversation.handoff?.pending ||
-          conversation.remoteReview ||
-          conversation.handoff?.remote?.active ||
-          conversation.loading ||
-          conversation.contextCompaction.status === 'compacting'
-        )
-          continue
-        if (dispatching.has(conversation.id) || isConversationSendPending(conversation.id)) continue
-        if (
-          conversation.runtime.workspaceRef &&
-          workspaceRefKey(conversation.runtime.workspaceRef) !== workspaceKey
-        )
-          continue
+        if (replacement?.phase === 'waiting' && !wakeup)
+          wakeup = setTimeout(
+            schedule,
+            Math.max(1, Math.min(1000, replacement.deadlineAt - Date.now())),
+          )
+        if (wrongWorkspace) continue
+        const item = dispatchableHead(conversation.queuedMessages, {
+          paused: conversation.messageQueuePauseReason,
+          sending: Boolean(
+            conversation.handoff?.switching ||
+            conversation.handoff?.pending ||
+            conversation.remoteReview ||
+            conversation.handoff?.remote?.active ||
+            conversation.loading ||
+            conversation.contextCompaction.status === 'compacting' ||
+            dispatching.has(conversation.id) ||
+            isConversationSendPending(conversation.id),
+          ),
+        })
+        if (!item) continue
         dispatching.add(conversation.id)
         void createController(conversation.id)
           .sendQueued(item)

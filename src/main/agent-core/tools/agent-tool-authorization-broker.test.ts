@@ -26,6 +26,58 @@ function createBroker(
 }
 
 describe('AgentToolAuthorizationBroker', () => {
+  const sync =
+    "/bin/zsh -lc 'git remote get-url origin; git status -sb; git rev-parse --git-path cclink-release.lock; git fetch origin --tags && git rev-list --left-right --count HEAD...origin/main && git log --left-right --oneline HEAD...origin/main | head -6'"
+  const remote = (command: string) => ({
+    conversationId: 'codexhost-test',
+    runId: 't',
+    messages: ['同步最新代码'],
+    signal: new AbortController().signal,
+    operation: {
+      toolName: 'Bash' as const,
+      workspacePath: '/workspace/a',
+      params: { command, cwd: '/workspace/a' },
+    },
+  })
+  it.each<PermissionMode>(['auto', 'auto-except-destructive', 'categorized', 'strict', 'full'])(
+    'applies one policy to the entire sync command on both executors in %s mode',
+    async (mode) => {
+      const requestConfirmation = vi.fn(async () => true)
+      const review = vi.fn(async () => ({ decision: 'deny', reason: '未授权删除' }))
+      const broker = new AgentToolAuthorizationBroker({
+        getMode: () => mode,
+        needsConfirmation: () => mode === 'strict' || mode === 'categorized',
+        requestConfirmation,
+        reviews: { review } as unknown as import('./ai-review').AiReviews,
+      })
+      for (const command of [sync, sync + ' && rm unrelated']) {
+        const request = remote(command)
+        requestConfirmation.mockClear()
+        review.mockClear()
+        const local = await broker.authorizeSdkTool({
+          toolName: 'Bash',
+          params: request.operation.params,
+          context: { ...context, agentBackend: 'codex' },
+        })
+        const expected = requestConfirmation.mock.calls.length ? 'confirm' : local.behavior
+        const reviewed = review.mock.calls.length
+        if (command === sync) expect(reviewed).toBe(0)
+        if (command !== sync && mode === 'auto') expect(reviewed).toBe(1)
+        requestConfirmation.mockClear()
+        review.mockClear()
+        const host = await broker.authorizeRemoteTurn(request)
+        expect(host.behavior).toBe(expected)
+        expect(review).toHaveBeenCalledTimes(reviewed)
+        expect(requestConfirmation).not.toHaveBeenCalled()
+        if (reviewed)
+          expect(review).toHaveBeenCalledWith(
+            expect.objectContaining({ params: request.operation.params }),
+            request.signal,
+            request.messages,
+          )
+      }
+    },
+  )
   it('full mode runs destructive commands without a review or card, and stops human-only actions without prompting', async () => {
     const { broker, requestConfirmation } = createBroker({ mode: 'full', needsConfirmation: true })
     const local = { ...context, agentBackend: 'codex' as const }

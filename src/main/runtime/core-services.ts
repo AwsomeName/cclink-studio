@@ -53,6 +53,7 @@ import { PermissionManager } from '../mcp/permission'
 import { McpClientManager } from '../mcp/client-manager'
 import { registerAgentIpc } from '../ipc/agent-ipc'
 import { issuePersonalSpaceAccess } from '../agent/personal-space-access'
+import { isUpdateFinalizing } from '../../shared/update'
 import { registerUpdaterIpc } from '../ipc/updater-ipc'
 import { WorkspaceStateService } from '../workspace/workspace-state-service'
 import { affairHomes } from '../owner/affair-homes'
@@ -554,7 +555,9 @@ export async function bootstrapMainProcessServices(
     const codexHostAdapter = new CodexHostSlotAdapter(codexHostConnections)
     // ADR 0045: same connection store; the provider is the only reader of tokens for files.
     const codexHostSessions = new CodexHostSessionService({
-      fullAccess: () => runtime.permissionManager?.getMode() === 'full',
+      permissionMode: () => runtime.permissionManager?.getMode(),
+      authorize: (input) =>
+        runtime.toolHost?.authorizeRemoteTurn(input) ?? Promise.resolve({ behavior: 'confirm' }),
       networkOnline: () => net.isOnline(),
       connections: codexHostConnections,
       store: new CodexHostSessionStore(app.getPath('userData')),
@@ -1555,6 +1558,9 @@ export async function bootstrapMainProcessServices(
     ),
   )
   runtime.permissionManager.setMode(runtime.settingsService.getAll().permissionMode)
+  runtime.permissionManager.onModeChanged(() =>
+    runtime.codexHostSessionService?.permissionsChanged(),
+  )
 
   runtime.mcpClientMgr = new McpClientManager(runtime.credentialService)
   await runtime.mcpClientMgr.loadFromConfig()
@@ -1747,7 +1753,8 @@ export async function bootstrapMainProcessServices(
     runtime.trustedRendererGuard,
   )
   const inputGuard = (event: Event): void => {
-    if (runtime.updateService?.getSnapshot().phase === 'installing') event.preventDefault()
+    if (runtime.updateService && isUpdateFinalizing(runtime.updateService.getSnapshot().phase))
+      event.preventDefault()
   }
   const updateWebContents = runtime.mainWindow.webContents
   updateWebContents.on('before-input-event', inputGuard)

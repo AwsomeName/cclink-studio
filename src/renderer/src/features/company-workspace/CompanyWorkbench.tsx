@@ -1,4 +1,3 @@
-import { openResearchBoard } from '../project-hub/navigation'
 import { WorkspaceCreationForm } from '../workspace-open/WorkspaceSettingsForm'
 import { companyLinkedWorkspaceSchema } from '@shared/company-workspace/company-workspace-schema'
 import { openWorkspaceRef } from '../workspace-open/workspace-open-controller'
@@ -367,9 +366,6 @@ export function CompanyWorkbench({ tab }: { tab: Tab }): React.ReactElement {
               </h1>
             </div>
             <div className="company-actions">
-              <button type="button" onClick={openResearchBoard}>
-                研发看板
-              </button>
               <label>
                 账目月份
                 <input

@@ -1,3 +1,17 @@
+import {
+  queueFull,
+  insertWaiting,
+  WAIT_FOR_STOP,
+  STOP_PAUSE,
+  waitingForStop,
+  EDIT_PAUSE,
+  queueAfterStop,
+  pauseReplacements,
+  replacementMessage,
+  queueMessage,
+  removeWaiting,
+  takeForEditing,
+} from '../features/agent-conversations/conversation-queue'
 import { markConversationDelta } from '../features/agent-conversations/conversation-save-batches'
 import { deskRuntimeBinding } from '@shared/owner/overrides'
 import { isTransientMount } from '../features/agent-conversations/payload'
@@ -416,7 +430,13 @@ function updateConversation(
     (next.lastRunTerminalReason !== current.lastRunTerminalReason ||
       (current.loading && !next.loading))
   ) {
-    next = { ...next, messageQueuePauseReason: '上一轮已失败或中断，请检查后继续队列' }
+    next = {
+      ...next,
+      messageQueuePauseReason:
+        next.lastRunTerminalReason === 'cancelled'
+          ? STOP_PAUSE
+          : '上一轮已失败或中断，请检查后继续队列',
+    }
   }
   const conversations = {
     ...state.conversations,
@@ -1770,22 +1790,17 @@ export const useAgentStore = create<AgentState>((set, get) => ({
 
   enqueueMessage: (content, conversationId) => {
     const current = get().conversations[conversationId]
-    if (!current || current.archivedAt || (current.queuedMessages?.length ?? 0) >= 20) return null
-    const id = crypto.randomUUID()
+    if (!current || current.archivedAt || queueFull(current.queuedMessages)) return null
+    const message = queueMessage(content, current.pendingImages ?? [])
     set((state) =>
       updateConversation(state, conversationId, (conversation) => ({
         ...conversation,
-        queuedMessages: [
-          ...(conversation.queuedMessages ?? []),
-          {
-            id,
-            content,
-            createdAt: Date.now(),
-            contextKey: conversationQueueContextKey(conversation),
-            mountedResources: conversation.mountedResources,
-            pendingImages: conversation.pendingImages ?? [],
-          },
-        ],
+        queuedMessages: insertWaiting(conversation.queuedMessages, {
+          ...message,
+          createdAt: Date.now(),
+          contextKey: conversationQueueContextKey(conversation),
+          mountedResources: conversation.mountedResources,
+        }),
         input: '',
         pendingImages: [],
         mountedResources: conversation.mountedResources.filter(
@@ -1794,7 +1809,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         updatedAt: Date.now(),
       })),
     )
-    return id
+    return message.id
   },
 
   enqueueReplacement: (content, conversationId) => {
@@ -1810,39 +1825,29 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       current.runtime.location !== 'local' ||
       current.runtimeBinding?.kind === 'acp' ||
       current.queuedMessages?.some((item) => item.afterCancellation) ||
-      (current.queuedMessages?.length ?? 0) >= 20
+      queueFull(current.queuedMessages)
     )
       return null
-    const id = crypto.randomUUID()
+    const message = replacementMessage(content, current.pendingImages ?? [], current.activeRunId)
     set((state) =>
       updateConversation(state, conversationId, (conversation) => ({
         ...conversation,
-        queuedMessages: [
-          {
-            id,
-            content,
-            createdAt: Date.now(),
-            contextKey: conversationQueueContextKey(conversation),
-            mountedResources: conversation.mountedResources,
-            pendingImages: conversation.pendingImages ?? [],
-            afterCancellation: {
-              runId: current.activeRunId!,
-              phase: 'waiting',
-              deadlineAt: Date.now() + 30_000,
-            },
-          },
-          ...(conversation.queuedMessages ?? []),
-        ],
+        queuedMessages: insertWaiting(conversation.queuedMessages, {
+          ...message,
+          createdAt: Date.now(),
+          contextKey: conversationQueueContextKey(conversation),
+          mountedResources: conversation.mountedResources,
+        }),
         input: '',
         pendingImages: [],
         mountedResources: conversation.mountedResources.filter(
           (resource) => !isTransientMount(resource),
         ),
-        messageQueuePauseReason: '等待当前任务停止确认；原队列保持暂停',
+        messageQueuePauseReason: WAIT_FOR_STOP,
         updatedAt: Date.now(),
       })),
     )
-    return id
+    return message.id
   },
 
   removeQueuedMessage: (id, conversationId) =>
@@ -1852,7 +1857,8 @@ export const useAgentStore = create<AgentState>((set, get) => ({
           ? conversation
           : {
               ...conversation,
-              queuedMessages: conversation.queuedMessages?.filter((item) => item.id !== id),
+              queuedMessages:
+                conversation.queuedMessages && removeWaiting(conversation.queuedMessages, id),
               updatedAt: Date.now(),
             },
       ),
@@ -1874,22 +1880,24 @@ export const useAgentStore = create<AgentState>((set, get) => ({
 
   editQueuedMessage: (id, conversationId) => {
     const current = get().conversations[conversationId]
-    const item = current?.queuedMessages?.find((entry) => entry.id === id)
-    if (
-      !item ||
-      current.queuedMessageDispatchId === id ||
-      current.input.trim() ||
-      current.pendingImages?.length
+    if (!current) return false
+    const edit = takeForEditing(
+      current.queuedMessages,
+      id,
+      current.queuedMessageDispatchId,
+      current.input,
+      current.pendingImages ?? [],
     )
-      return false
+    if (!edit) return false
+    const { item, remaining } = edit
     set((state) =>
       updateConversation(state, conversationId, (conversation) => ({
         ...conversation,
         input: item.content,
         mountedResources: item.mountedResources,
         pendingImages: item.pendingImages,
-        queuedMessages: conversation.queuedMessages?.filter((entry) => entry.id !== id),
-        messageQueuePauseReason: '正在编辑待发送消息；重新发送后点击继续队列',
+        queuedMessages: remaining,
+        messageQueuePauseReason: EDIT_PAUSE,
         updatedAt: Date.now(),
       })),
     )
@@ -1898,19 +1906,18 @@ export const useAgentStore = create<AgentState>((set, get) => ({
 
   setMessageQueuePauseReason: (reason, conversationId) =>
     set((state) =>
-      updateConversation(state, conversationId, (conversation) => ({
-        ...conversation,
-        messageQueuePauseReason: reason,
-        queuedMessages: conversation.queuedMessages?.map((item) => ({
-          ...item,
-          afterCancellation: item.afterCancellation
-            ? reason
-              ? { ...item.afterCancellation, phase: 'paused' as const }
-              : undefined
-            : undefined,
-        })),
-        updatedAt: Date.now(),
-      })),
+      updateConversation(state, conversationId, (conversation) =>
+        !reason && waitingForStop(conversation.queuedMessages)
+          ? conversation
+          : {
+              ...conversation,
+              messageQueuePauseReason: reason,
+              queuedMessages:
+                conversation.queuedMessages &&
+                pauseReplacements(conversation.queuedMessages, !!reason),
+              updatedAt: Date.now(),
+            },
+      ),
     ),
 
   restoreFailedMessage: (content, snapshot, conversationId) => {
@@ -2211,22 +2218,13 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         if (failed) conversation = recoverFailedImageDraft(conversation, record.runId)
         return {
           ...conversation,
-          queuedMessages: conversation.queuedMessages?.map((item) =>
-            item.afterCancellation?.runId === record.runId &&
-            item.afterCancellation.phase === 'waiting'
-              ? {
-                  ...item,
-                  afterCancellation: {
-                    ...item.afterCancellation,
-                    phase:
-                      record.status === 'cancelled' &&
-                      Date.now() < item.afterCancellation.deadlineAt
-                        ? 'ready'
-                        : 'paused',
-                  },
-                }
-              : item,
-          ),
+          queuedMessages:
+            conversation.queuedMessages &&
+            queueAfterStop(
+              conversation.queuedMessages,
+              record.runId,
+              record.status === 'cancelled',
+            ),
           messages: conversation.messages.map((message) =>
             message.isStreaming ? { ...message, isStreaming: false } : message,
           ),

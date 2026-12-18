@@ -88,14 +88,29 @@
     .sidebar > .sidebar-header,
     .work-task-sidebar > .sidebar-header,
     .project-panel-header,
-    .file-tree-toolbar,
-    .remote-tree-toolbar
+    .file-tree-toolbar
   ) {
   padding-inline-end: var(--panel-close-space);
 }
-.activity-panel :is(.file-tree-toolbar, .remote-tree-toolbar) {
+.activity-panel .file-tree-toolbar {
   top: 0;
   min-height: 30px;
+}
+/* Keep the sticky toolbar level with the fixed close button, even after scrolling. */
+.activity-panel[data-panel='files'] .sidebar-content,
+.activity-panel[data-panel='files'] .project-files-section {
+  padding-top: 0;
+}
+.activity-panel[data-panel='files'] .file-tree-toolbar {
+  height: 38px;
+  padding-block: 0;
+  padding-inline-end: 34px;
+}
+.activity-panel[data-panel='files'] .file-tree-title {
+  white-space: nowrap;
+}
+.activity-panel[data-panel='files'] .activity-panel-close {
+  right: 10px;
 }
 .activity-panel-close {
   position: absolute;
@@ -118,10 +133,7 @@
 }
 /* Loading, error and unfiled file views have no toolbar. Keep their content
    clear of the same pinned control until the toolbar appears. */
-.activity-panel:not(
-    :has(.sidebar-header, .project-panel-header, .file-tree-toolbar, .remote-tree-toolbar)
-  )
-  > .sidebar {
+.activity-panel:not(:has(.sidebar-header, .project-panel-header, .file-tree-toolbar)) > .sidebar {
   padding-block-start: var(--panel-close-space);
 }
 .activity-calendar summary {
@@ -149,6 +161,10 @@
 }
 
 @container (max-width: 210px) {
+  .activity-panel .file-tree-toolbar {
+    padding-inline-start: 4px;
+    gap: 0;
+  }
   .activity-mode.activity-bar-icon {
     padding-inline: 4px;
     gap: 3px;
@@ -163,9 +179,6 @@
   .activity-panel .work-task-sidebar .sidebar-header-title {
     flex: 1;
     min-width: 0;
-  }
-  .activity-panel .remote-tree-toolbar {
-    gap: 2px;
   }
 }
 

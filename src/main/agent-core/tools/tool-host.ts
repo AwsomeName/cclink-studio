@@ -28,6 +28,7 @@ import {
   type ToolAuthorizationResult,
   type RemoteToolAuthorizationInput,
   type RemoteToolAuthorizationPlan,
+  type RemoteTurnRequest,
 } from './agent-tool-authorization-broker.js'
 
 export type {
@@ -90,6 +91,10 @@ export class McpToolHost {
 
   constructor(private readonly permissionManager: ToolPermissionController) {
     this.authorizationBroker = new AgentToolAuthorizationBroker(permissionManager)
+  }
+
+  authorizeRemoteTurn(input: RemoteTurnRequest) {
+    return this.authorizationBroker.authorizeRemoteTurn(input)
   }
 
   planRemoteToolAuthorization(input: RemoteToolAuthorizationInput): RemoteToolAuthorizationPlan {

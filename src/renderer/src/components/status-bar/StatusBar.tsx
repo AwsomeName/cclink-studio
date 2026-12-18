@@ -1,3 +1,4 @@
+import { isAutomaticInstallPhase } from '@shared/update'
 import { useImageDownloadNotifications } from '../../features/browser/image-download-notifications'
 import { useGitStore } from '../../stores/git-store'
 import {
@@ -37,6 +38,7 @@ import { Toast, useToastStore } from '../common/Toast'
 import { workspaceRefKey, workspaceRefLabel } from '../../../../shared/workspace-ref'
 import { APP_EDITION_LABEL } from '../../app-metadata'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
+import './update-status.css'
 import { UpdatePanel } from '../update/UpdatePanel'
 import {
   buildKeyboardContextMenuInput,
@@ -66,6 +68,12 @@ export function StatusBar(): React.ReactElement {
   const updateSnapshot = useUpdateStore((state) => state.snapshot)
   const openUpdatePanel = useUpdateStore((state) => state.openPanel)
   const installAndRestart = useUpdateStore((state) => state.installAndRestart)
+  const installBusy = useUpdateStore((state) => state.installBusy)
+  const updating = installBusy || isAutomaticInstallPhase(updateSnapshot.phase)
+  const updateLabel =
+    installBusy && updateSnapshot.phase === 'readyToInstall'
+      ? '检查工作台…'
+      : getUpdateStatusLabel(updateSnapshot)
   const canInstall =
     updateSnapshot.phase === 'readyToInstall' && updateSnapshot.canInstallAutomatically
   const showToast = useToastStore((s) => s.show)
@@ -255,16 +263,25 @@ export function StatusBar(): React.ReactElement {
           <button
             type="button"
             className={`status-bar-item update-badge phase-${updateSnapshot.phase}`}
+            disabled={updating}
             onClick={canInstall ? () => void installAndRestart() : openUpdatePanel}
             {...statusContextProps('update')}
-            title={canInstall ? '安装已下载的更新并重启 Studio' : '检查和下载 CCLink Studio 更新'}
-            aria-label={getUpdateStatusLabel(updateSnapshot)}
+            title={
+              updating
+                ? updateLabel
+                : canInstall
+                  ? '后台准备更新，完成后自动重启 Studio'
+                  : '检查和下载 CCLink Studio 更新'
+            }
+            aria-label={updateLabel}
           >
             <IconRefresh size={12} />
-            <span className="status-bar-text">{getUpdateStatusLabel(updateSnapshot)}</span>
+            <span className="status-bar-text" role="status">
+              {updateLabel}
+            </span>
           </button>
 
-          {canInstall && (
+          {canInstall && !updating && (
             <button
               type="button"
               className="status-bar-item update-details"
@@ -341,9 +358,18 @@ function getUpdateStatusLabel(
     case 'verifying':
       return '校验更新中…'
     case 'readyToInstall':
-      return snapshot.canInstallAutomatically ? '安装并重启' : '更新已下载'
+      if (!snapshot.canInstallAutomatically) return '更新已下载'
+      return snapshot.error ? '重试安装' : '安装并重启'
+    case 'checkingInstaller':
+      return '1/3 校验安装包 · 完成后重启'
+    case 'copyingUpdate':
+      return '2/3 复制新版 · 完成后重启'
+    case 'verifyingUpdate':
+      return '3/3 验证新版 · 完成后重启'
+    case 'savingWorkspace':
+      return '保存工作台…'
     case 'installing':
-      return '正在安装更新…'
+      return '正在重启…'
     case 'failed':
       return '更新失败'
     default:

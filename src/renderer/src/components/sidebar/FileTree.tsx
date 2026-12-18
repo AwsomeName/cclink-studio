@@ -14,15 +14,9 @@ import {
   isContextMenuKeyboardEvent,
 } from '../../features/context-actions/context-menu-trigger'
 import type { FileTreeNode } from '../../stores/fs-store'
-import {
-  IconFolder,
-  IconFile,
-  IconPlus,
-  IconChevronRight,
-  IconChevronDown,
-  IconRefresh,
-} from '../common/Icons'
-import { getModelFileIcon, getTabTypeForFile, isModelFileExtension } from '../../utils/model-files'
+import { IconFolder, IconFile, IconPlus, IconRefresh } from '../common/Icons'
+import { FileTreeIcons, getFileIcon } from './file-tree-icons'
+import { getTabTypeForFile } from '../../utils/model-files'
 import { isGerberFileExtension } from '../../utils/hardware-files'
 import { buildHtmlBrowserTabDraft, isHtmlFileExtension } from '../../utils/html-files'
 import { getFileTreeRefreshDirectory, isLoadedFileTreeDirectory } from './file-tree-watch'
@@ -54,67 +48,6 @@ function saveFileTreeScrollTop(scrollTop: number): void {
   } catch {
     // localStorage 可能不可用，忽略持久化失败。
   }
-}
-
-/** 文件扩展名 → 图标映射 */
-const FILE_ICONS: Record<string, string> = {
-  '.md': '📝',
-  '.txt': '📄',
-  '.tsx': '⚛️',
-  '.ts': '⚛️',
-  '.js': '📜',
-  '.css': '🎨',
-  '.json': '📋',
-  '.html': '🌐',
-  '.htm': '🌐',
-  '.py': '🐍',
-  '.pdf': '📕',
-  '.doc': '📘',
-  '.docx': '📘',
-  '.xls': '📊',
-  '.xlsx': '📊',
-  '.ppt': '📽️',
-  '.pptx': '📽️',
-  '.odt': '📘',
-  '.ods': '📊',
-  '.odp': '📽️',
-  '.pages': '📘',
-  '.numbers': '📊',
-  '.key': '📽️',
-  '.png': '🖼️',
-  '.jpg': '🖼️',
-  '.jpeg': '🖼️',
-  '.webp': '🖼️',
-  '.bmp': '🖼️',
-  '.svg': '🖼️',
-  '.mp4': '🎬',
-  '.mov': '🎬',
-  '.webm': '🎬',
-  '.m4v': '🎬',
-  '.mp3': '🎵',
-  '.wav': '🎵',
-  '.m4a': '🎵',
-  '.aac': '🎵',
-  '.flac': '🎵',
-  '.ogg': '🎵',
-  '.opus': '🎵',
-  '.zip': '🗜️',
-  '.tar': '🗜️',
-  '.gz': '🗜️',
-  '.tgz': '🗜️',
-  '.7z': '🗜️',
-  '.rar': '🗜️',
-  '.fbx': getModelFileIcon('.fbx'),
-  '.glb': getModelFileIcon('.glb'),
-  '.gltf': getModelFileIcon('.gltf'),
-}
-
-/** 获取文件图标 */
-function getFileIcon(node: FileTreeNode): string {
-  if (node.type === 'directory') return ''
-  if (isGerberFileExtension(node.extension)) return '🧩'
-  if (isModelFileExtension(node.extension)) return getModelFileIcon(node.extension)
-  return FILE_ICONS[node.extension ?? ''] ?? '📄'
 }
 
 /** Open a file from the tree the way a click does (also used for drops onto the workbench). */
@@ -592,7 +525,6 @@ function FileTreeNodeView({
   onDirectoryDrop: (node: FileTreeNode, event: DragEvent<HTMLDivElement>) => void
 }): React.ReactElement {
   const isDir = node.type === 'directory'
-  const icon = getFileIcon(node)
   const showMenu = useContextMenuStore((s) => s.show)
   const workspacePath = useFsStore((s) => s.workspacePath)
   const editingPath = useFsStore((s) => s.editingPath)
@@ -668,16 +600,7 @@ function FileTreeNodeView({
           )
         }}
       >
-        {/* 展开/折叠箭头（目录才有） */}
-        <span className="file-tree-arrow">
-          {isDir &&
-            (node.expanded ? <IconChevronDown size={10} /> : <IconChevronRight size={10} />)}
-        </span>
-
-        {/* 图标 */}
-        <span className="file-tree-icon">
-          {isDir ? <IconFolder size={14} /> : <span style={{ fontSize: 14 }}>{icon}</span>}
-        </span>
+        <FileTreeIcons node={node} expanded={node.expanded} />
         {node.symbolicLink && (
           <span aria-label="符号链接" title="符号链接">
             ↗

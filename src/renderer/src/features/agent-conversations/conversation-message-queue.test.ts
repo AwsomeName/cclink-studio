@@ -216,6 +216,48 @@ describe('conversation message queue', () => {
     expect(conversation().input).toBe('correction')
   })
 
+  it('can interrupt an active Codex run while sendMessage still owns its IPC guard', async () => {
+    const { api, controller } = harness()
+    let release!: () => void
+    const original = api.sendMessage.getMockImplementation()!
+    api.sendMessage.mockImplementationOnce(async (...args) => {
+      await new Promise<void>((resolve) => {
+        release = resolve
+      })
+      return original(...args)
+    })
+    const sending = controller.send('A')
+    await settle()
+    const runId = conversation().activeRunId!
+    const running = {
+      conversationId: id,
+      runId,
+      status: 'running' as const,
+      workspaceKey: null,
+      startedAt: 1,
+      updatedAt: 1,
+      completedAt: null,
+    }
+    useAgentStore.getState().applyRuntimeRunStatus(running)
+    await controller.send('B')
+    const result = await controller.stopAndSend('D')
+    useAgentStore.getState().setMessageQueuePauseReason(null, id)
+    expect(conversation().queuedMessages?.[0]?.afterCancellation?.phase).toBe('waiting')
+    useAgentStore
+      .getState()
+      .applyRuntimeRunStatus({ ...running, status: 'cancelled', completedAt: 2 })
+    await settle()
+    expect(api.sendMessage).toHaveBeenCalledTimes(1)
+    release()
+    await sending
+    await settle()
+    expect(result.status).toBe('queued')
+    expect(api.abort).toHaveBeenCalledWith(id, runId)
+    expect(api.sendMessage.mock.calls[1]?.[1]).toMatchObject({ message: 'D' })
+    expect(conversation().queuedMessages?.map((m) => m.content)).toEqual(['B'])
+    expect(conversation().messageQueuePauseReason).toBeTruthy()
+  })
+
   it('starts a replacement only after exact cancellation and leaves the original queue paused', async () => {
     const { api, controller } = harness()
     await controller.send('A')

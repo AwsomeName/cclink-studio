@@ -1,6 +1,13 @@
+import type { PermissionMode } from '../../shared/settings-constants'
+import type {
+  RemoteTurnRequest,
+  RemoteToolAuthorizationPlan,
+} from '../agent-core/tools/agent-tool-authorization-broker'
+import { hostOperation, fingerprint } from './codexhost-approval'
 import { TurnSupplements, steerParams } from '../agent-core/turn-supplements'
 import type {
   CodexHostSteerInput,
+  CodexHostStopInput,
   CodexHostSteerResult,
   CodexHostReviewInput,
 } from '../../shared/ipc/codexhost-workspace'
@@ -62,7 +69,8 @@ const ELSEWHERE_MS = 30 * 60_000
 const CONFINED_MODES = new Set([':read-only', ':workspace'])
 
 export interface CodexHostSessionServiceOptions {
-  fullAccess?: () => boolean
+  permissionMode?: () => PermissionMode | undefined
+  authorize?: (input: RemoteTurnRequest) => Promise<RemoteToolAuthorizationPlan>
   connections: CodexHostConnections
   store: CodexHostSessionStore
   /** Where the last known remote lists are kept for offline use; omitted: memory only. */
@@ -82,6 +90,17 @@ interface MachineLink {
   timer?: ReturnType<typeof setTimeout>
 }
 
+interface OwnedTurn {
+  id: string
+  epoch?: string
+  machineId: string
+  workspacePath: string
+  mode: PermissionMode
+  messages: string[]
+  controller: AbortController
+  replies: Map<string, { digest: string; result: Promise<boolean> }>
+}
+
 interface SessionRuntime {
   history?: {
     epoch: string
@@ -94,12 +113,17 @@ interface SessionRuntime {
   supplements?: { turnId: string; epoch: string; receipts: TurnSupplements<CodexHostSteerResult> }
   reasons: Map<string, CodexHostInterruptReason>
   stopping: Set<string>
+  confirmedStop?: string
   /** A turn another client is probably running: looked at again on every poll. */
   elsewhere?: string
   /** The user accepted that this session's AI may act without asking (this run of Studio). */
   unattendedAccepted?: boolean
   /** Only turns started here. Background reads also include other clients' threads. */
-  automaticTurn?: { id: string; epoch?: string; replies: Map<string, Promise<void>> }
+  starting?: Promise<unknown>
+  automaticTurn?: OwnedTurn
+  approval?: CodexHostSessionView['approval']
+  refresh?: ReturnType<typeof setTimeout>
+  generation?: number
 }
 
 export class CodexHostSessionError extends Error {
@@ -306,7 +330,26 @@ export class CodexHostSessionService {
     }))
   }
 
+  private invalidate(runtime: SessionRuntime) {
+    runtime.generation = (runtime.generation ?? 0) + 1
+    runtime.confirmedStop = undefined
+    runtime.automaticTurn?.controller.abort()
+    runtime.starting = undefined
+    runtime.automaticTurn = undefined
+    clearTimeout(runtime.refresh)
+    runtime.refresh = undefined
+  }
+
+  permissionsChanged(machineId?: string) {
+    for (const [id, runtime] of this.runtimes)
+      if (!machineId || this.machineOf(id) === machineId) {
+        this.invalidate(runtime)
+        runtime.approval = undefined
+      }
+  }
+
   credentialsChanged(machineId: string): void {
+    this.permissionsChanged(machineId)
     const link = this.links.get(machineId)
     if (!link) return
     this.stopLink(machineId, link)
@@ -317,9 +360,7 @@ export class CodexHostSessionService {
   setChatEnabled(machineId: string, enabled: boolean): void {
     this.connection(machineId)
     this.options.store.setChatEnabled(machineId, enabled)
-    if (!enabled)
-      for (const [id, runtime] of this.runtimes)
-        if (this.machineOf(id) === machineId) runtime.automaticTurn = undefined
+    if (!enabled) this.permissionsChanged(machineId)
   }
 
   /**
@@ -496,13 +537,14 @@ export class CodexHostSessionService {
     text: string
     images?: TransientImageAttachment[]
     allowUnattended?: boolean
+    afterStop?: Pick<CodexHostStopInput, 'turnId' | 'epoch'>
   }): Promise<void> {
     const session = this.session(input.sessionId)
     const { connection, client } = this.chatClient(session.machineId)
     const images = imageInputs(input.images, session.harness)
     const message = messageText(input.text, images.length > 0)
     if (input.allowUnattended) this.runtime(session.id).unattendedAccepted = true
-    await this.requireFree(connection, client, session)
+    await this.requireFree(connection, client, session, input.afterStop)
     try {
       await this.startTurn(connection, client, session.id, message, images)
     } catch (error) {
@@ -531,6 +573,7 @@ export class CodexHostSessionService {
     connection: CodexHostConnection,
     client: CodexHostClient,
     session: CodexHostSessionSummary,
+    afterStop?: Pick<CodexHostStopInput, 'turnId' | 'epoch'>,
   ): Promise<void> {
     const snapshot = await this.remote(connection, () => client.snapshot(session.id))
     const thread = record(snapshot['thread'])
@@ -538,6 +581,20 @@ export class CodexHostSessionService {
     if (heldElsewhere(text(thread['nativeSendError']))) throw busyElsewhere()
     if (text(snapshot['activeTurnId']))
       throw new CodexHostSessionError('BUSY', '这个会话正在执行，请等它结束后再发送')
+    if (afterStop) {
+      const runtime = this.runtime(session.id)
+      const latest = projectSnapshot(snapshot, runtime).turns.at(-1)
+      if (
+        this.session(session.id).archivedAt ||
+        record(snapshot.cursor).epoch !== afterStop.epoch ||
+        latest?.id !== afterStop.turnId ||
+        latest.state !== 'interrupted' ||
+        latest.interruptReason !== 'stopped' ||
+        runtime.confirmedStop !== afterStop.turnId
+      )
+        throw new CodexHostSessionError('STALE', '停止状态已变化，新消息保留在队列')
+      runtime.confirmedStop = undefined
+    }
     this.requireConversationPermission(session, snapshot)
   }
 
@@ -554,7 +611,11 @@ export class CodexHostSessionService {
           ? own
           : CONFINED_MODES.has(mode)
         : own || (mode !== undefined && !/bypass|danger|full|yolo|never|auto/i.test(mode))
-    if (!confined && !this.options.fullAccess?.() && !this.runtime(session.id).unattendedAccepted)
+    if (
+      !confined &&
+      this.options.permissionMode?.() !== 'full' &&
+      !this.runtime(session.id).unattendedAccepted
+    )
       throw new CodexHostSessionError(
         'UNATTENDED',
         mode === undefined
@@ -678,49 +739,31 @@ export class CodexHostSessionService {
     // A turn Studio knows was stopped here, or cut off by a Host restart, runs nowhere.
     runtime.elsewhere = elsewhere && !runtime.reasons.has(elsewhere) ? elsewhere : undefined
     let projected = projectSnapshot(snapshot, runtime)
+    // A changed event may beat the acknowledgement of turn/start. Don't surface a
+    // transient manual card or assume ownership until we know the actual turn ID.
+    if (automatic && runtime.starting && projected.interactions.length) {
+      await runtime.starting.catch(() => undefined)
+      return this.readSession(sessionId, includeHistory)
+    }
     const turn = runtime.automaticTurn
-    if (turn && epoch && turn.epoch && epoch !== turn.epoch) runtime.automaticTurn = undefined
+    if (turn && epoch && turn.epoch && epoch !== turn.epoch) {
+      this.invalidate(runtime)
+      runtime.approval = undefined
+    }
     if (
       automatic &&
       turn &&
       runtime.automaticTurn === turn &&
       epoch &&
-      projected.activeTurnId === turn.id &&
-      !runtime.stopping.has(turn.id) &&
-      this.options.fullAccess?.() &&
-      this.options.store.isChatEnabled(connection.id)
+      projected.activeTurnId === turn.id
     ) {
       turn.epoch = epoch
       const handled = new Set<string>()
       for (const item of projected.interactions) {
-        if (item.turnId && item.turnId !== turn.id) continue
         if (
-          this.disposed ||
-          runtime.automaticTurn !== turn ||
-          runtime.stopping.has(turn.id) ||
-          !this.options.fullAccess() ||
-          !this.options.store.isChatEnabled(connection.id)
+          await this.answerOwned(session, connection, client, runtime, turn, epoch, item, snapshot)
         )
-          break
-        let reply = turn.replies.get(item.requestId)
-        if (!reply) {
-          this.requireChat(connection.id)
-          const result = unattendedResponse(item)
-          reply = client.respond({ epoch, threadId: session.id, requestId: item.requestId, result })
-          turn.replies.set(item.requestId, reply)
-          void reply.then(
-            () => {
-              if (!this.disposed) this.emitSession(session)
-            },
-            () => turn.replies.delete(item.requestId),
-          )
-        }
-        try {
-          await reply
-        } catch (error) {
-          throw this.mapError(error, connection)
-        }
-        handled.add(item.requestId)
+          handled.add(item.requestId)
       }
       if (handled.size && Array.isArray(snapshot['interactions'])) {
         projected = projectSnapshot(
@@ -734,6 +777,16 @@ export class CodexHostSessionService {
         )
       }
     }
+    if (
+      turn &&
+      runtime.automaticTurn === turn &&
+      !projected.activeTurnId &&
+      projected.turns.some(
+        (t) =>
+          t.id === turn.id && ['completed', 'failed', 'interrupted', 'unknown'].includes(t.state),
+      )
+    )
+      this.invalidate(runtime)
     for (const turn of projected.turns) {
       if (!['running', 'waiting-question', 'waiting-approval', 'stopping'].includes(turn.state)) {
         runtime.stopping.delete(turn.id)
@@ -746,6 +799,13 @@ export class CodexHostSessionService {
       session,
       link,
       epoch,
+      approval: (projected.activeTurnId && projected.activeTurnId !== runtime.automaticTurn?.id
+        ? undefined
+        : runtime.approval) ?? {
+        mode: this.options.permissionMode?.() ?? '未知',
+        owned: !!runtime.automaticTurn && projected.activeTurnId === runtime.automaticTurn.id,
+        outcome: '尚未自动应答',
+      },
       turns: projected.turns,
       interactions: projected.interactions,
       ...(projected.activeTurnId ? { activeTurnId: projected.activeTurnId } : {}),
@@ -760,6 +820,7 @@ export class CodexHostSessionService {
     archived?: boolean
   }): CodexHostSessionSummary {
     const session = this.session(input.sessionId)
+    if (input.archived) this.invalidate(this.runtime(session.id))
     this.options.store.annotate(session.id, {
       ...(input.title ? { title: input.title } : {}),
       ...(input.annotation !== undefined ? { annotation: input.annotation || undefined } : {}),
@@ -773,6 +834,7 @@ export class CodexHostSessionService {
   /** Hides the session in Studio for good; the Thread itself is never deleted (§6). */
   removeSession(sessionId: string): void {
     this.options.store.annotate(this.session(sessionId).id, { hidden: true })
+    this.invalidate(this.runtime(sessionId))
     this.runtimes.delete(sessionId)
   }
 
@@ -781,6 +843,7 @@ export class CodexHostSessionService {
     if (!view.removed) throw new CodexHostSessionError('STALE', '远端会话仍然存在')
     this.options.store.forget(sessionId)
     this.directory.forget(sessionId)
+    this.invalidate(this.runtime(sessionId))
     this.runtimes.delete(sessionId)
   }
 
@@ -833,8 +896,12 @@ export class CodexHostSessionService {
           ...(external ? { codexhostSteerStrictTarget: true } : {}),
         })
         const accepted = text(result['turnId'])
-        if (accepted === turnId && (!result['delivery'] || result['delivery'] === 'activeTurn'))
+        if (accepted === turnId && (!result['delivery'] || result['delivery'] === 'activeTurn')) {
+          const owned = runtime.automaticTurn
+          if (owned?.id === turnId && owned.epoch === epoch)
+            owned.messages = [...owned.messages, input.content].slice(-3)
           return { status: 'received' }
+        }
         if (external && result['delivery'] === 'newTurn' && accepted && accepted !== turnId)
           return { status: 'received', replacementTurnId: accepted }
       } catch (error) {
@@ -851,7 +918,7 @@ export class CodexHostSessionService {
     })
   }
 
-  async interrupt(sessionId: string): Promise<void> {
+  async interrupt({ sessionId, ref, turnId, epoch }: CodexHostStopInput): Promise<void> {
     const session = this.session(sessionId)
     const { connection, client } = this.chatClient(session.machineId)
     const runtime = this.runtime(session.id)
@@ -860,14 +927,44 @@ export class CodexHostSessionService {
         'BUSY_ELSEWHERE',
         '这一轮由那台电脑上的另一个程序执行，请到那一端停止',
       )
-    const snapshot = await this.remote(connection, () => client.snapshot(session.id))
-    const turnId = text(snapshot['activeTurnId'])
-    if (!turnId) return
-    const restore = this.tentativeReason(runtime, turnId, 'stopped')
+    const assertTarget = () => {
+      const current = this.session(sessionId)
+      if (
+        this.disposed ||
+        current.archivedAt ||
+        current.machineId !== ref.endpointId ||
+        current.workspacePath !== ref.path ||
+        this.runtimes.get(sessionId) !== runtime ||
+        runtime.elsewhere ||
+        runtime.activeTurn?.id !== turnId ||
+        runtime.activeTurn.epoch !== epoch ||
+        this.connection(session.machineId).token !== connection.token ||
+        this.connection(session.machineId).origin !== connection.origin
+      )
+        throw new CodexHostSessionError('STALE', '任务已变化，未停止其他任务')
+    }
+    assertTarget()
+    if (runtime.stopping.has(turnId)) return
+    this.invalidate(runtime)
     runtime.stopping.add(turnId)
+    let restore = () => {}
     try {
+      const snapshot = await this.remote(connection, () => client.snapshot(session.id))
+      const thread = record(snapshot.thread)
+      if (
+        snapshot.activeTurnId !== turnId ||
+        record(snapshot.cursor).epoch !== epoch ||
+        (thread.id && thread.id !== session.id) ||
+        heldElsewhere(text(thread.nativeSendError))
+      )
+        throw new CodexHostSessionError('STALE', '任务已变化，未停止其他任务')
+      await this.requireOwnCwd(session, thread)
+      assertTarget()
       this.requireChat(connection.id)
+      restore = this.tentativeReason(runtime, turnId, 'stopped')
+      const generation = runtime.generation
       await client.chat('turn/interrupt', { threadId: session.id, turnId })
+      if (runtime.generation === generation) runtime.confirmedStop = turnId
     } catch (error) {
       // A second stop answers "no active turn": the turn has already ended.
       if (error instanceof CodexHostError && /no active turn/i.test(error.message)) return
@@ -895,6 +992,9 @@ export class CodexHostSessionService {
     if (!interaction || !interaction.epoch || (input.epoch && input.epoch !== interaction.epoch)) {
       throw new CodexHostSessionError('STALE', '这条审批已经处理或失效')
     }
+    const automatic = runtime.automaticTurn?.replies.get(input.requestId)
+    if (automatic && (await automatic.result))
+      throw new CodexHostSessionError('STALE', '这条审批已经处理或失效')
     const action = interaction.actions.find((item) => item.id === input.actionId)
     let result: Record<string, unknown>
     if (interaction.questions) {
@@ -950,6 +1050,7 @@ export class CodexHostSessionService {
 
   /** The machine was removed: close its stream and forget its sessions (never remote Threads). */
   forgetMachine(machineId: string): void {
+    this.permissionsChanged(machineId)
     const link = this.links.get(machineId)
     if (link) this.stopLink(machineId, link)
     for (const id of this.runtimes.keys())
@@ -959,6 +1060,7 @@ export class CodexHostSessionService {
 
   dispose(): void {
     this.disposed = true
+    this.permissionsChanged()
     for (const [id, link] of this.links) this.stopLink(id, link)
     this.directory.dispose()
   }
@@ -971,20 +1073,208 @@ export class CodexHostSessionService {
     images: CodexHostImageInput[] = [],
   ) {
     this.requireChat(connection.id)
-    const full = this.options.fullAccess?.()
-    const started = await this.remote(connection, () =>
+    const runtime = this.runtime(threadId)
+    this.invalidate(runtime)
+    runtime.approval = undefined
+    const generation = runtime.generation
+    const mode = this.options.permissionMode?.()
+    const epoch = this.links.get(connection.id)?.cursor?.epoch
+    const session = this.session(threadId)
+    const starting = this.remote(connection, () =>
       client.chat('turn/start', {
         threadId,
         clientUserMessageId: randomUUID(),
         input: [...(message ? [{ type: 'text', text: message }] : []), ...images],
       }),
     )
+    runtime.starting = starting
+    let started
+    try {
+      started = await starting
+    } finally {
+      if (runtime.starting === starting) runtime.starting = undefined
+    }
     const id = text(record(started['turn'])['id']) ?? text(started['turnId'])
-    const runtime = this.runtime(threadId)
-    runtime.automaticTurn =
-      full && id && this.options.store.isChatEnabled(connection.id)
-        ? { id, epoch: this.links.get(connection.id)?.cursor?.epoch, replies: new Map() }
-        : undefined
+    if (
+      !id ||
+      !mode ||
+      this.disposed ||
+      runtime.generation !== generation ||
+      mode !== this.options.permissionMode?.() ||
+      !this.options.store.isChatEnabled(connection.id)
+    )
+      return
+    runtime.automaticTurn = {
+      id,
+      epoch,
+      mode,
+      machineId: connection.id,
+      workspacePath: session.workspacePath,
+      messages: message ? [message] : [],
+      controller: new AbortController(),
+      replies: new Map(),
+    }
+    // A fast Host may have emitted the first approval before turn/start returned.
+    this.scheduleApprovalRead(threadId)
+  }
+
+  private scheduleApprovalRead(id: string) {
+    const runtime = this.runtimes.get(id)
+    const turn = runtime?.automaticTurn
+    if (!runtime || !turn || runtime.refresh || this.links.get(turn.machineId)?.state !== 'online')
+      return
+    runtime.refresh = setTimeout(() => {
+      runtime.refresh = undefined
+      if (!this.disposed && runtime.automaticTurn === turn)
+        void this.readSession(id, false).catch(() => {
+          /* The next Host invalidation re-reads the facts. */
+        })
+    }, 250)
+  }
+
+  private async answerOwned(
+    session: CodexHostSessionSummary,
+    connection: CodexHostConnection,
+    client: CodexHostClient,
+    runtime: SessionRuntime,
+    turn: OwnedTurn,
+    epoch: string,
+    item: CodexHostInteractionView,
+    snapshot: Record<string, unknown>,
+  ): Promise<boolean> {
+    const valid = () =>
+      !this.disposed &&
+      this.runtimes.get(session.id) === runtime &&
+      runtime.automaticTurn === turn &&
+      !runtime.elsewhere &&
+      !turn.controller.signal.aborted &&
+      turn.mode === this.options.permissionMode?.() &&
+      !runtime.stopping.has(turn.id) &&
+      turn.machineId === session.machineId &&
+      turn.workspacePath === session.workspacePath &&
+      this.options.store.isChatEnabled(connection.id) &&
+      this.options.connections.get(connection.id)?.token === connection.token &&
+      this.options.connections.get(connection.id)?.origin === connection.origin &&
+      (!this.links.get(connection.id)?.cursor ||
+        this.links.get(connection.id)?.cursor?.epoch === epoch)
+    if (
+      !valid() ||
+      item.turnId !== turn.id ||
+      session.archivedAt ||
+      heldElsewhere(text(record(snapshot.thread).nativeSendError))
+    )
+      return false
+    const operation = hostOperation(
+      snapshot,
+      item.requestId,
+      session.id,
+      turn.id,
+      session.workspacePath,
+    )
+    const full = turn.mode === 'full'
+    if (
+      !full &&
+      (session.harness !== 'codex' ||
+        item.questions ||
+        !item.native ||
+        !operation ||
+        !this.options.authorize)
+    ) {
+      if (!item.questions)
+        runtime.approval = { mode: turn.mode, owned: true, outcome: '请求信息不完整或需要本人确认' }
+      return false
+    }
+    const digest = fingerprint([item.actions, operation, item.questions])
+    const previous = turn.replies.get(item.requestId)
+    if (previous) return previous.digest === digest && previous.result
+    const decide = async () => {
+      let result: Record<string, unknown>
+      let outcome = '完全访问'
+      let notice: string | undefined
+      if (full) result = unattendedResponse(item)
+      else {
+        if (!operation || !this.options.authorize) return false
+        const allow = item.actions.find((a) => a.effect === 'allowOnce' && a.id === 'accept')
+        if (!allow) return false
+        const decision = await this.options.authorize({
+          operation,
+          conversationId: 'codexhost-' + fingerprint([session.machineId, session.id]),
+          runId: turn.id,
+          messages: [...turn.messages],
+          signal: turn.controller.signal,
+        })
+        if (!valid()) return false
+        if (decision.behavior === 'confirm') {
+          runtime.approval = {
+            mode: turn.mode,
+            owned: true,
+            outcome: decision.reason ?? '当前策略要求确认',
+          }
+          return false
+        }
+        const action =
+          decision.behavior === 'allow'
+            ? allow
+            : (item.actions.find((a) => a.effect === 'deny' && a.id === 'decline') ??
+              item.actions.find((a) => a.effect === 'deny' && a.id === 'cancel'))
+        if (!action) return false
+        result = approvalResponse(item, action)
+        outcome =
+          decision.behavior === 'deny' ? '审核拒绝' : decision.reason ? '审核通过' : '规则放行'
+        notice = decision.reason
+        // An independent review can take up to 45 seconds. Recheck even the fast path:
+        // another client may have already answered, stopped or replaced this request.
+        const fresh = await client.snapshot(session.id)
+        if (
+          !valid() ||
+          heldElsewhere(text(record(fresh.thread).nativeSendError)) ||
+          record(fresh.cursor).epoch !== epoch ||
+          fresh.activeTurnId !== turn.id
+        )
+          return false
+        const current = projectSnapshot(fresh, runtime).interactions.find(
+          (i) => i.requestId === item.requestId,
+        )
+        if (
+          !current ||
+          current.turnId !== turn.id ||
+          !current.native ||
+          fingerprint([
+            current.actions,
+            hostOperation(fresh, item.requestId, session.id, turn.id, session.workspacePath),
+            current.questions,
+          ]) !== digest
+        )
+          return false
+      }
+      if (!valid()) return false
+      this.requireChat(connection.id)
+      const restore =
+        result.decision === 'cancel' ? this.tentativeReason(runtime, turn.id, 'denied') : undefined
+      try {
+        await client.respond({ epoch, threadId: session.id, requestId: item.requestId, result })
+      } catch (error) {
+        restore?.()
+        throw error
+      }
+      if (valid()) runtime.approval = { mode: turn.mode, owned: true, outcome, notice }
+      if (!this.disposed) this.emitSession(session)
+      return true
+    }
+    const result = decide().catch((error) => {
+      this.mapError(error, connection)
+      if (valid())
+        runtime.approval = {
+          mode: turn.mode,
+          owned: true,
+          outcome: '应答未确认',
+          notice: '应答未确认，请核对主机状态',
+        }
+      // Never retry an uncertain response. A fresh read can still show a pending manual action.
+      return false
+    })
+    turn.replies.set(item.requestId, { digest, result })
+    return result
   }
 
   private chatClient(machineId: string) {
@@ -1226,6 +1516,8 @@ export class CodexHostSessionService {
       if ((reset || !link.cursor) && epoch && sequence !== undefined)
         link.cursor = { epoch, sequence }
       this.setLinkState(machineId, link, 'online', reset || link.state !== 'online' ? 'all' : [])
+      for (const [id, runtime] of this.runtimes)
+        if (runtime.automaticTurn?.machineId === machineId) this.scheduleApprovalRead(id)
       return
     }
     if (event['type'] !== 'changed') return
@@ -1234,6 +1526,8 @@ export class CodexHostSessionService {
     // Other clients' Threads may be new here, or may have moved in the list.
     this.directory.noteEvent(machineId, text(event['method']))
     if (threadId && this.machineOf(threadId) === machineId) {
+      if (/approval|interaction|request|question/i.test(text(event.method) ?? ''))
+        this.scheduleApprovalRead(threadId)
       this.options.emit({ machineId, link: link.state, sessionIds: [threadId] })
     }
   }

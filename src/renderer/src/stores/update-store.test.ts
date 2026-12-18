@@ -104,14 +104,50 @@ describe('update store', () => {
   it('uses a single click and serializes repeated clicks through inspection and install', async () => {
     const api = setupInstall()
     const start = useUpdateStore.getState().installAndRestart
+    useUpdateStore.getState().openPanel()
     const first = start()
     useUpdateStore.getState().closePanel()
-    expect(useUpdateStore.getState().panelOpen).toBe(true)
+    expect(useUpdateStore.getState().panelOpen).toBe(false)
     await Promise.all([first, start()])
     expect(api.prepareInstall).toHaveBeenCalledOnce()
     expect(api.installAndRestart).toHaveBeenCalledOnce()
     expect(api.installAndRestart).toHaveBeenCalledWith({ confirmationToken: 'one-time' })
     expect(useUpdateStore.getState().snapshot.phase).toBe('installing')
+  })
+
+  it('keeps the panel closed across preparation and handoff, and opens for asynchronous failure', () => {
+    const store = useUpdateStore.getState()
+    for (const phase of [
+      'checkingInstaller',
+      'copyingUpdate',
+      'verifyingUpdate',
+      'savingWorkspace',
+      'installing',
+    ] as const) {
+      store.setSnapshot({ ...ready, phase })
+      store.openPanel()
+      expect(useUpdateStore.getState().panelOpen).toBe(false)
+    }
+    const failure = {
+      ...ready,
+      error: { code: 'install_failed' as const, userMessage: '安装进程已停止', retryable: true },
+    }
+    store.setSnapshot(failure)
+    expect(useUpdateStore.getState().panelOpen).toBe(true)
+    store.closePanel()
+    store.setSnapshot(failure)
+    expect(useUpdateStore.getState().panelOpen).toBe(false)
+  })
+
+  it('shows request failures without leaving the status bar busy', async () => {
+    const api = setupInstall()
+    api.installAndRestart.mockRejectedValueOnce(new Error('IPC failed'))
+    await useUpdateStore.getState().installAndRestart()
+    expect(useUpdateStore.getState()).toMatchObject({
+      panelOpen: true,
+      installBusy: false,
+      manualInstallerError: expect.stringContaining('安装请求失败'),
+    })
   })
 
   it('shows blockers and rechecks them on an explicit retry', async () => {

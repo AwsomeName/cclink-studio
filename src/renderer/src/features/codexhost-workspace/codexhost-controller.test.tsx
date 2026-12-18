@@ -82,6 +82,7 @@ it('routes the selected AI, machine consent, follow-up, stop and session switchi
         session,
         turns: completed ? [{ id: 'turn', state: 'completed', items: [] }] : [],
         interactions: [],
+        epoch: 'epoch',
         activeTurnId: running ? (completed ? 'second' : 'turn') : undefined,
       }),
     ),
@@ -168,7 +169,12 @@ it('routes the selected AI, machine consent, follow-up, stop and session switchi
     expect(model.composer.queue?.pauseReason).toBeTruthy()
     expect(api.sendMessage).toHaveBeenCalledTimes(2)
     await act(async () => model.composer.queue?.onRemove(model.composer.queue.items[0]!.id))
-    expect(api.interrupt).toHaveBeenCalledWith({ sessionId: 's' })
+    expect(api.interrupt).toHaveBeenCalledWith({
+      sessionId: 's',
+      turnId: 'second',
+      epoch: 'epoch',
+      ref,
+    })
     for (const link of ['offline', 'reconnecting', 'auth-failed'] as const) {
       await act(async () => useCodexHostSessionStore.setState({ links: { mac: link } }))
       expect(model.composer.canSubmit).toBe(false)

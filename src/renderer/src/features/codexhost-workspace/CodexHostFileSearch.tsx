@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { IconSearch } from '../../components/common/Icons'
 import type { RemoteWorkspaceRef } from '@shared/workspace-ref'
 import type { CodexHostSearch } from '@shared/codexhost-workspace'
 
@@ -33,9 +34,10 @@ export function CodexHostFileSearch({
   return (
     <>
       <form
+        className="remote-tree-search"
         onSubmit={(e) => {
           e.preventDefault()
-          void search()
+          if (!busy && query.trim()) void search()
         }}
       >
         <input
@@ -49,11 +51,28 @@ export function CodexHostFileSearch({
             setResult(null)
           }}
         />
-        <button disabled={busy || !query.trim()}>{busy ? '搜索中…' : '搜索'}</button>
+        <button
+          className="file-tree-toolbar-btn"
+          type="submit"
+          title="搜索"
+          aria-label="搜索"
+          disabled={busy || !query.trim()}
+        >
+          <IconSearch size={13} />
+        </button>
       </form>
-      {error && <div role="alert">{error}</div>}
+      {busy && (
+        <div className="cclink-inline-notice" role="status">
+          搜索中…
+        </div>
+      )}
+      {error && (
+        <div className="cclink-inline-notice error" role="alert">
+          {error}
+        </div>
+      )}
       {result && (
-        <div className="workspace-open-recent">
+        <div className="remote-tree-results">
           {!result.hits.length && '未找到匹配项'}
           {result.hits.map((hit) => (
             <button key={JSON.stringify(hit)} onClick={() => onOpen(hit.path, hit.line)}>

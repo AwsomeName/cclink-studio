@@ -101,11 +101,73 @@ async function main() {
       .click()
     await panel.getByText('自动安装不可用', { exact: false }).waitFor({ state: 'visible' })
     console.log('PASS one status-bar click runs the main-process installation check')
+    await panel.getByRole('button', { name: '稍后安装', exact: true }).click()
+    await checkBackgroundInstallation(page, panel)
   } finally {
     await browser.close()
     runRestart('stop')
     await rm(userDataPath, { recursive: true, force: true })
   }
+}
+
+// A dev build has no signed Helper. Replay only the service events and exercise the real UI.
+async function checkBackgroundInstallation(page, panel) {
+  const badge = page.locator('.status-bar .update-badge')
+  const guard = page.locator('.update-input-guard')
+  const setPhase = (phase) =>
+    page.evaluate(async (phase) => {
+      const { useUpdateStore } = await import('/src/stores/update-store.ts')
+      const { snapshot, setSnapshot } = useUpdateStore.getState()
+      setSnapshot({
+        ...snapshot,
+        phase,
+        canInstallAutomatically: true,
+        error:
+          phase === 'readyToInstall'
+            ? { code: 'install_failed', userMessage: '安装进程已停止', retryable: true }
+            : null,
+      })
+    }, phase)
+  await page.evaluate(() => {
+    const input = document.createElement('textarea')
+    input.id = 'update-smoke-editor'
+    input.style.cssText = 'position:fixed;top:80px;left:80px;z-index:1000'
+    document.body.append(input)
+  })
+  const editor = page.locator('#update-smoke-editor')
+  for (const [phase, label] of [
+    ['checkingInstaller', '1/3 校验安装包'],
+    ['copyingUpdate', '2/3 复制新版'],
+    ['verifyingUpdate', '3/3 验证新版'],
+    ['savingWorkspace', '保存工作台'],
+    ['installing', '正在重启'],
+  ]) {
+    await setPhase(phase)
+    await badge.filter({ hasText: label }).waitFor({ state: 'visible' })
+    assert(
+      !(await panel.isVisible()) && (await badge.isDisabled()),
+      'unexpected update modal or repeat action',
+    )
+    if (phase === 'savingWorkspace' || phase === 'installing') {
+      await guard.waitFor({ state: 'visible' })
+      await page.keyboard.press('x')
+      assert((await editor.inputValue()) === 'aaa', 'input leaked during final handoff')
+    } else {
+      assert(!(await guard.isVisible()), 'workbench frozen during preparation')
+      await editor.click()
+      await page.keyboard.press('a')
+    }
+  }
+  await setPhase('readyToInstall')
+  await panel.getByText('安装进程已停止').waitFor({ state: 'visible' })
+  assert(!(await guard.isVisible()), 'input guard survived failure')
+  await panel.getByRole('button', { name: '稍后安装', exact: true }).click()
+  await editor.click()
+  await page.keyboard.press('b')
+  assert((await editor.inputValue()) === 'aaab', 'input did not recover')
+  console.log(
+    'PASS simulated installation events in Studio: progress, typing, final guard and error recovery',
+  )
 }
 
 function digestManifest(value) {

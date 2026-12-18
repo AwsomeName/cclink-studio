@@ -68,6 +68,11 @@ it('limits steering to the selected CodexHost workspace, exact turn, epoch and p
     messageId: 'f7bd09ac-b7e9-49b8-97ce-083c77f206f3',
     content: 'hello',
   }
+  const interrupt = contracts.get(codexHostWorkspaceIpc.interrupt.channel)!.parseArgs
+  const stop = { ref, sessionId: 's', turnId: 't', epoch: 'e' }
+  expect(interrupt([stop])).toEqual([stop])
+  expect(() => interrupt([{ sessionId: 's' }])).toThrow()
+  expect(() => interrupt([{ ...stop, epoch: '' }])).toThrow()
   expect(parse([input])).toEqual([input])
   for (const patch of [
     { ref: { ...ref, transport: 'cclink' } },

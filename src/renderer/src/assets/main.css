@@ -91,7 +91,6 @@
 .cclink-directory-header,
 .cclink-section-heading,
 .cclink-directory-toolbar,
-.remote-tree-toolbar,
 .remote-file-header {
   display: flex;
   align-items: center;
@@ -147,7 +146,6 @@
 .cclink-account-row button,
 .cclink-directory-header button,
 .cclink-directory-toolbar button,
-.remote-tree-toolbar button,
 .remote-file-header button,
 .cclink-section-heading button {
   min-height: 28px;
@@ -187,8 +185,7 @@
   gap: 2px;
 }
 .cclink-server-list > button,
-.cclink-directory-list > button,
-.remote-tree-row {
+.cclink-directory-list > button {
   display: flex;
   align-items: center;
   gap: 7px;
@@ -200,8 +197,7 @@
   text-align: left;
 }
 .cclink-server-list > button:hover:not(:disabled),
-.cclink-directory-list > button:hover,
-.remote-tree-row:hover {
+.cclink-directory-list > button:hover {
   background: var(--bg-hover);
 }
 .cclink-server-list > button > span:nth-child(2) {
@@ -225,8 +221,7 @@
 .cclink-status-dot.online {
   background: #3fb950;
 }
-.cclink-directory-toolbar span,
-.remote-tree-toolbar span {
+.cclink-directory-toolbar span {
   overflow: hidden;
   flex: 1;
   color: var(--text-secondary);
@@ -235,20 +230,6 @@
   white-space: nowrap;
 }
 
-.remote-file-tree {
-  min-width: 0;
-}
-.remote-tree-toolbar {
-  padding: 4px 7px 8px;
-  border-bottom: 1px solid var(--border-color);
-  position: sticky;
-  top: -4px;
-  z-index: 2;
-  background: var(--bg-sidebar);
-}
-.remote-tree-spacer {
-  width: 12px;
-}
 .remote-file-viewer {
   display: flex;
   height: 100%;
@@ -12473,6 +12454,7 @@ body.is-resizing-composer .agent-composer-resize-handle::after {
 
 .file-tree-toolbar-btn {
   position: relative;
+  padding: 0;
   width: 24px;
   height: 22px;
   display: inline-flex;
@@ -12601,6 +12583,8 @@ body.is-resizing-composer .agent-composer-resize-handle::after {
 }
 
 button.file-tree-item {
+  padding-block: 0;
+  border-radius: 0;
   width: 100%;
   border: none;
   background: transparent;
@@ -16414,6 +16398,60 @@ h6.file-preview-office-heading {
   font-family: var(--font-mono);
 }
 
+.remote-tree-readonly {
+  color: var(--text-secondary);
+  font-size: 11px;
+  white-space: nowrap;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--bg-secondary);
+}
+
+.file-tree-toolbar-btn.remote-tree-diagnose {
+  width: 30px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.remote-tree-search {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px 4px 8px;
+}
+
+.remote-tree-search input {
+  min-width: 0;
+  flex: 1;
+  height: 24px;
+  padding: 2px 5px;
+  font-size: 12px;
+}
+
+.remote-tree-search button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.remote-tree-results {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.remote-tree-results button {
+  padding: 4px 0;
+  font: inherit;
+  text-align: left;
+}
+
+.remote-tree-results button,
+.remote-file-tree .cclink-inline-notice {
+  overflow-wrap: anywhere;
+}
+
 .remote-tree-actions {
   display: flex;
   flex-wrap: wrap;
@@ -16429,10 +16467,6 @@ h6.file-preview-office-heading {
   border: 1px solid var(--border-color);
   border-radius: 3px;
   font-size: 11px;
-}
-
-.remote-tree-row.active {
-  background: var(--bg-active);
 }
 
 .agent-image-preview-button {

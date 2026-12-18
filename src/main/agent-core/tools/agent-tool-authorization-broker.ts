@@ -71,6 +71,17 @@ export interface RemoteToolAuthorizationPlan {
   reason?: string
 }
 
+export interface RemoteTurnRequest {
+  operation: { workspacePath: string } & (
+    | { toolName: 'Bash'; params: Record<string, unknown> }
+    | ReturnType<typeof import('./codex-approval').codexPatch>
+  )
+  conversationId: string
+  runId: string
+  messages: string[]
+  signal: AbortSignal
+}
+
 interface InternalToolAuthorizationRequest {
   toolName: string
   params: Record<string, unknown>
@@ -165,6 +176,7 @@ export class AgentToolAuthorizationBroker {
     automatic = this.currentMode() === 'auto',
     humanOnly = false,
     signal?: AbortSignal,
+    messages?: string[],
   ): Promise<ToolAuthorizationResult> {
     const allow = { behavior: 'allow' as const, confirmationGranted: true }
     if (input.conversationId?.startsWith('internal-ai-review-'))
@@ -175,9 +187,11 @@ export class AgentToolAuthorizationBroker {
         : allow
     }
     if (automatic && !humanOnly) {
-      const result = await this.permissionController.reviews?.review(input, signal)
+      const result = await this.permissionController.reviews?.review(input, signal, messages)
       return result?.decision === 'allow'
-        ? allow
+        ? messages
+          ? { ...allow, reason: result.reason }
+          : allow
         : { behavior: 'deny', reason: 'AI 审核拒绝：' + (result?.reason ?? '审核服务不可用') }
     }
     return (await this.permissionController.requestConfirmation(input))
@@ -229,6 +243,51 @@ export class AgentToolAuthorizationBroker {
     return plan.allowed
       ? { behavior: 'allow' }
       : { behavior: 'confirm', reason: plan.reason ?? '当前 Studio 权限模式要求确认此操作' }
+  }
+
+  /** The Host owns manual prompts. Never start a second local confirmation for them. */
+  async authorizeRemoteTurn(input: RemoteTurnRequest): Promise<RemoteToolAuthorizationPlan> {
+    const { operation, signal, messages, conversationId, runId } = input
+    const { toolName, params, workspacePath } = operation
+    if (this.currentMode() === 'full') return { behavior: 'allow' }
+    const guard = remoteToolConfirmationReason({ toolName, params, workspacePath })
+    if (guard) return { behavior: 'confirm', reason: guard }
+    const deletion = deleteKillReasonFor(toolName, params)
+    const risk =
+      operation.toolName === 'Codex 文件修改'
+        ? operation.riskLevel
+        : deletion
+          ? 'destructive'
+          : 'write'
+    const plan = this.planConfirmation({
+      toolName,
+      params,
+      annotations: sdkToolAnnotations(toolName, deletion) ?? annotationsForRiskLevel(risk),
+      executionPolicy: toolName === 'Codex 文件修改' ? this.classifiedPolicy(risk, deletion) : null,
+      useRememberedDecision: false,
+    })
+    if (plan.allowed) return { behavior: 'allow' }
+    if (this.currentMode() !== 'auto') return { behavior: 'confirm', reason: plan.reason }
+    if (!messages.length || signal.aborted)
+      return { behavior: 'deny', reason: '审核缺少本轮用户指令或已取消' }
+    const decision = await this.confirm(
+      {
+        toolName,
+        params,
+        workspaceRoot: workspacePath,
+        conversationId,
+        runId,
+        riskLevel: plan.riskLevel,
+        guard: plan.guard,
+        allowAlways: false,
+        summary: [{ label: '操作', value: 'CodexHost · ' + toolName }],
+      },
+      true,
+      false,
+      signal,
+      messages,
+    )
+    return { behavior: decision.behavior, reason: decision.reason ?? 'AI 审核通过' }
   }
 
   finishRun(conversationId: string, runId: string): void {
@@ -494,28 +553,38 @@ export class AgentToolAuthorizationBroker {
     }
   }
 
+  private classifiedPolicy(
+    riskLevel: ClassifiedToolAuthorizationRequest['riskLevel'],
+    deleteKillReason: string | null,
+    reason?: string,
+  ): ToolExecutionPolicy {
+    const mode = this.currentMode()
+    return {
+      riskLevel,
+      requireConfirmation:
+        (mode !== 'auto' && mode !== 'auto-except-destructive') ||
+        riskLevel === 'destructive' ||
+        deleteKillReason !== null,
+      allowAlways: false,
+      ...(reason ? { reason } : {}),
+      guard: deleteKillReason ?? '工具风险分类：' + riskLevel,
+    }
+  }
+
   authorizeClassifiedTool(
     request: ClassifiedToolAuthorizationRequest,
   ): Promise<ToolAuthorizationResult> {
-    // 分类工具（ACP 工具、Codex 文件修改）在 categorized/strict 下逐次确认；两种自动模式下
-    // read/write 随模式放行，destructive 分类与删除/终止类仍逐次确认（ADR 0020）。
-    const mode = this.currentMode()
-    const autoMode = mode === 'auto' || mode === 'auto-except-destructive'
-    const deleteKillReason = deleteKillReasonFor(request.toolName, request.params)
+    const { toolName, params, context, riskLevel, reason } = request
     return this.authorizeInternalTool({
-      toolName: request.toolName,
-      params: request.params,
-      annotations: annotationsForRiskLevel(request.riskLevel),
-      executionPolicy: {
-        riskLevel: request.riskLevel,
-        requireConfirmation: autoMode
-          ? request.riskLevel === 'destructive' || deleteKillReason !== null
-          : true,
-        allowAlways: false,
-        ...(request.reason ? { reason: request.reason } : {}),
-        guard: deleteKillReason ?? '工具风险分类：' + request.riskLevel,
-      },
-      context: request.context,
+      toolName,
+      params,
+      context,
+      annotations: annotationsForRiskLevel(riskLevel),
+      executionPolicy: this.classifiedPolicy(
+        riskLevel,
+        deleteKillReasonFor(toolName, params),
+        reason,
+      ),
     })
   }
 

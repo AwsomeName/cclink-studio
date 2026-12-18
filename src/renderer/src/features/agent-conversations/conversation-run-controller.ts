@@ -1,3 +1,4 @@
+import { QUEUE_FULL, STOP_PAUSE, shouldEnqueue } from './conversation-queue'
 import { manualReturnRefs, sendRemote } from './remote-review'
 import { readHistoryImages } from './handoff-images'
 import { claudeRuntimeFailureOffersManaged } from '@shared/claude-runtime'
@@ -207,17 +208,17 @@ export function createConversationRunController({
     if (
       !resume &&
       !queued &&
-      (forceQueue ||
-        conversation.loading ||
-        conversation.contextCompaction.status === 'compacting' ||
-        conversation.queuedMessages?.length ||
-        (!textOnly && conversation.messageQueuePauseReason))
+      shouldEnqueue(
+        forceQueue ||
+          conversation.loading ||
+          conversation.contextCompaction.status === 'compacting',
+        conversation.queuedMessages,
+        textOnly ? null : conversation.messageQueuePauseReason,
+      )
     ) {
       if (textOnly) return { status: 'ignored', reason: 'busy' }
       const messageId = store.enqueueMessage(text, conversationId)
-      return messageId
-        ? { status: 'queued', messageId }
-        : { status: 'failed', error: '队列已满（最多 20 条），请处理后再发送' }
+      return messageId ? { status: 'queued', messageId } : { status: 'failed', error: QUEUE_FULL }
     }
     if (queued && (conversation.loading || conversation.contextCompaction.status === 'compacting'))
       return { status: 'ignored', reason: 'busy' }
@@ -495,7 +496,10 @@ export function createConversationRunController({
       const text = content.trim() || (current?.pendingImages?.length ? '请查看我发送的图片。' : '')
       if (!text) return { status: 'ignored', reason: 'empty' }
       if (!current?.activeRunId) return { status: 'ignored', reason: 'no-active-run' }
-      if (pendingSends.has(conversationId)) return { status: 'ignored', reason: 'busy' }
+      // Codex keeps sendMessage open for the entire turn. Once running, it can
+      // be interrupted. The queue still waits for both cancellation and IPC settlement.
+      if (pendingSends.has(conversationId) && current.runStatus !== 'running')
+        return { status: 'ignored', reason: 'busy' }
       const runId = current.activeRunId
       const messageId = store.enqueueReplacement(text, conversationId)
       if (!messageId)
@@ -525,7 +529,7 @@ export function createConversationRunController({
       if (!conversation.activeRunId) return { status: 'ignored', reason: 'no-active-run' }
       const runId = conversation.activeRunId
       if (conversation.queuedMessages?.length)
-        store.setMessageQueuePauseReason('已手动停止，请确认后继续队列', conversationId)
+        store.setMessageQueuePauseReason(STOP_PAUSE, conversationId)
       try {
         const result = await agentApi.abort(conversationId, runId)
         if (result.run) store.applyRuntimeRunStatus(result.run)

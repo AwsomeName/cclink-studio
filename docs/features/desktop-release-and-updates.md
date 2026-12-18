@@ -238,10 +238,14 @@ Manifest 保存资产 basename，不保存下载 URL。Provider 从同一 Releas
 没有影响项时直接使用短期一次性令牌继续安装。有阻塞时面板列出原因，用户处理后重新点击；
 有需要知悉的非阻塞影响时，面板列出影响并等待确认。状态栏旁的“查看更新详情”可打开手工安装入口。
 
-确认后重新检查缓存与工作现场，暂停新 Agent/定时任务调度，完成 renderer 与主进程
-持久化，再启动正式签名 Helper 并正常退出。候选通过复制前后的签名、公证、身份、版本和
-架构检查后，在当前应用同卷私有暂存区等待原子目录交换。不提权；权限或校验失败时
-不退出，保留手工安装入口。
+点击后立即收起面板，状态栏根据主进程的实际阶段显示「校验安装包」「复制新版」「验证新版」
+和完成后重启提示。缓存复验、工作现场预保存、挂载、候选复制、复制前后检查和签名 Helper
+就绪检查期间，用户可以继续编辑和启动任务。用户主动退出会取消尚未提交的安装。
+
+Helper 就绪后再次检查工作现场。仅在最终保存和重启时冻结输入并暂停新 Agent 和定时任务。
+工作现场检查、renderer 与主进程持久化全部通过后才提交安装并正常退出。Helper 等待旧进程退出
+再交换目录。阻塞或失败时解除限制并弹出原因，处理后由用户重新点击安装。保留手工安装入口，
+损坏的安装包需要重新下载。签名、公证、身份、版本、架构和同卷私有暂存要求不变，不提权。
 
 新版完成 runtime bootstrap 和真实 renderer flush 后写启动回执。Helper 验证 nonce、
 版本与自己启动的 PID；worker 异常或回执超时恢复并重开旧版。旧应用和事务证据暂时保留，
@@ -262,11 +266,14 @@ disabled
 available
   -> checking (保留原候选) -> available (替换为最新候选)
               | failure       -> available (保留原候选和刷新错误)
-  -> downloading -> verifying -> readyToInstall -> installing
+  -> downloading -> verifying -> readyToInstall
           |              |              |
           | cancel       | failed       | defer
           v              v              v
       available        failed      readyToInstall
+
+readyToInstall -> checkingInstaller -> copyingUpdate -> verifyingUpdate
+               -> savingWorkspace -> installing
 ```
 
 结构化错误至少区分：

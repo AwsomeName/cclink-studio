@@ -1,3 +1,4 @@
+import { isAutomaticInstallPhase } from '@shared/update'
 import { create } from 'zustand'
 import type { UpdateCommandResult, UpdateSnapshot, UpdateInstallPreparation } from '@shared/update'
 
@@ -52,14 +53,19 @@ export const useUpdateStore = create<UpdateState>((set, get) => {
     installPreparation: null,
     installBusy: false,
     setSnapshot: (snapshot) =>
-      set({
+      set((state) => ({
         snapshot,
         hydrated: true,
-        ...(snapshot.phase === 'installing' ? { panelOpen: true } : {}),
-      }),
-    openPanel: () => set({ panelOpen: true, manualInstallerError: null }),
+        panelOpen: isAutomaticInstallPhase(snapshot.phase)
+          ? false
+          : state.panelOpen || (isAutomaticInstallPhase(state.snapshot.phase) && !!snapshot.error),
+      })),
+    openPanel: () => {
+      if (!get().installBusy && !isAutomaticInstallPhase(get().snapshot.phase))
+        set({ panelOpen: true, manualInstallerError: null })
+    },
     closePanel: () => {
-      if (!get().installBusy && get().snapshot.phase !== 'installing') {
+      if (!get().installBusy && !isAutomaticInstallPhase(get().snapshot.phase)) {
         const hadConfirmation = Boolean(get().installPreparation?.confirmationToken)
         set({ panelOpen: false, manualInstallerError: null, installPreparation: null })
         if (hadConfirmation) void window.cclinkStudio.update.defer().catch(() => undefined)
@@ -78,7 +84,7 @@ export const useUpdateStore = create<UpdateState>((set, get) => {
         }
         const preparation = await window.cclinkStudio.update.prepareInstall()
         set({ snapshot: preparation.snapshot, installPreparation: preparation })
-        if (!preparation.ok) return
+        if (!preparation.ok || preparation.impacts.length > 0) return
       } catch {
         set({ manualInstallerError: '有终端没能结束，请点“查看”处理后重试' })
         return
@@ -97,7 +103,7 @@ export const useUpdateStore = create<UpdateState>((set, get) => {
       )
         return
       set({
-        panelOpen: true,
+        panelOpen: false,
         installBusy: true,
         installPreparation: null,
         manualInstallerError: null,
@@ -110,13 +116,17 @@ export const useUpdateStore = create<UpdateState>((set, get) => {
         if (!token) {
           const preparation = await window.cclinkStudio.update.prepareInstall()
           if (!preparation.ok || preparation.impacts.length > 0) {
-            set({ snapshot: preparation.snapshot, installPreparation: preparation })
+            set({
+              panelOpen: true,
+              snapshot: preparation.snapshot,
+              installPreparation: preparation,
+            })
             return
           }
           token = preparation.confirmationToken
         }
         if (!token) {
-          set({ manualInstallerError: '安装检查未获得确认，请重试' })
+          set({ panelOpen: true, manualInstallerError: '安装检查未获得确认，请重试' })
           return
         }
         const result = await window.cclinkStudio.update.installAndRestart({
@@ -124,19 +134,23 @@ export const useUpdateStore = create<UpdateState>((set, get) => {
         })
         set({
           snapshot: result.snapshot,
-          manualInstallerError: result.ok
-            ? null
-            : (result.snapshot.error?.userMessage ?? '安装确认已过期或条件已变化，请重新确认'),
+          panelOpen: !result.ok,
+          manualInstallerError:
+            result.ok || result.snapshot.error ? null : '安装确认已过期或条件已变化，请重新确认',
         })
       } catch {
-        set({ manualInstallerError: '安装请求失败，请稍后重试' })
+        set({ panelOpen: true, manualInstallerError: '安装请求失败，请稍后重试' })
       } finally {
         set({ installBusy: false })
       }
     },
     hydrate: async () => {
+      const previous = get().snapshot
       const snapshot = await window.cclinkStudio.update.getSnapshot()
-      set({ snapshot, hydrated: true })
+      if (get().snapshot !== previous) return
+      get().setSnapshot(snapshot)
+      if (snapshot.phase === 'readyToInstall' && snapshot.error?.code === 'install_failed')
+        get().openPanel()
     },
     check: async () => apply(await window.cclinkStudio.update.check()),
     startDownload: async () => apply(await window.cclinkStudio.update.startDownload()),

@@ -192,10 +192,7 @@ try {
   // Optional real-world Altium files placed at the project root (e.g. a 4.4 MB PcbDoc).
   for (const name of ['LCD.PcbDoc', 'MCU.schdoc']) {
     if (!existsSync(join(project, name))) continue
-    await tree
-      .locator('.remote-tree-row', { hasText: new RegExp('^' + name.replace('.', '\\.') + '$') })
-      .first()
-      .click()
+    await tree.getByRole('button', { name, exact: true }).first().click()
     await viewer.locator('.remote-file-heading strong', { hasText: name }).waitFor()
     await page.waitForFunction(
       () => document.querySelector('[data-testid="altium-drawing"] img')?.naturalWidth > 0,

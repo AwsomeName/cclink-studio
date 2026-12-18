@@ -108,6 +108,59 @@ try {
   await page.getByRole('button', { name: /^文件/ }).first().click()
   const tree = page.locator('.remote-file-tree')
   await tree.locator('.remote-tree-row', { hasText: 'README.md' }).waitFor()
+  assert.equal(await page.locator('.activity-grid .activity-more').count(), 1)
+  assert.equal(await tree.locator('.remote-tree-actions').count(), 0)
+  assert.equal(
+    await tree
+      .locator('.remote-tree-row')
+      .first()
+      .evaluate((el) => el.offsetHeight),
+    24,
+  )
+  const rail = page.locator('#workspace-sidebar')
+  const initialWidth = (await rail.boundingBox()).width
+  async function resizeSidebar(width) {
+    const handle = await page
+      .getByRole('separator', { name: '侧栏宽度', exact: true })
+      .boundingBox()
+    const x = handle.x + handle.width / 2
+    const y = handle.y + handle.height / 2
+    const delta = width - (await rail.boundingBox()).width
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + delta, y, { steps: 6 })
+    await page.mouse.up()
+    await page.waitForFunction(
+      (target) =>
+        Math.abs(
+          document.querySelector('#workspace-sidebar').getBoundingClientRect().width - target,
+        ) < 1,
+      width,
+    )
+  }
+  for (const width of [160, initialWidth]) {
+    await resizeSidebar(width)
+    const issues = await rail.evaluate((el) => {
+      const errors = []
+      const title = el.querySelector('.file-tree-title')
+      const range = document.createRange()
+      range.selectNodeContents(title)
+      if (range.getClientRects().length !== 1) errors.push('文件标题换行')
+      for (const item of el.querySelectorAll(
+        '.file-tree-toolbar, .remote-tree-search, .activity-bar',
+      )) {
+        if (item.scrollWidth > item.clientWidth) errors.push(item.className + ' 横向溢出')
+      }
+      const close = el.querySelector('.activity-panel-close').getBoundingClientRect()
+      for (const item of el.querySelectorAll('.file-tree-toolbar button')) {
+        const box = item.getBoundingClientRect()
+        if (box.right > close.left || Math.abs(box.top - close.top) > 1)
+          errors.push(item.title + ' 与关闭按钮错位')
+      }
+      return errors
+    })
+    assert.deepEqual(issues, [], width + 'px 远程文件区')
+  }
   const rows = await tree.locator('.remote-tree-row').allInnerTexts()
   for (const name of ['in.txt', 'README.md', 'src']) {
     assert.ok(

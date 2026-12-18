@@ -158,6 +158,7 @@ export interface CodexHostInteractionView {
 }
 
 export interface CodexHostSessionView {
+  approval?: { mode: string; owned: boolean; outcome: string; notice?: string }
   epoch?: string
   session: CodexHostSessionSummary
   link: CodexHostLinkState

@@ -318,7 +318,9 @@ describe('CodexHost remote Threads', () => {
     await service.listWorkspace(ref)
     await vi.advanceTimersByTimeAsync(10)
     expect((await service.readSession('desk')).turns[0]?.state).toBe('running-elsewhere')
-    await expect(service.interrupt('desk')).rejects.toMatchObject({ code: 'BUSY_ELSEWHERE' })
+    await expect(
+      service.interrupt({ sessionId: 'desk', ref, turnId: 'turn', epoch: 'e1' }),
+    ).rejects.toMatchObject({ code: 'BUSY_ELSEWHERE' })
     events.length = 0
     await vi.advanceTimersByTimeAsync(5_100)
     expect(events).toContainEqual(expect.objectContaining({ sessionIds: ['desk'] }))

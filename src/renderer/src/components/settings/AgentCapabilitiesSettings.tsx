@@ -295,7 +295,9 @@ export function AgentCapabilitiesSettings({
           自行处理。恶意网页或文件可能诱导 Agent 泄露数据或误删文件。
         </p>
         <p className="agent-capabilities-note">
-          选“自动（AI 自评）”时，常规操作直接放行，有风险的由 AI
+          本机和从这里发起的 CodexHost
+          对话共用此策略。远程请求信息不完整或要求额外授权时仍需确认。选“自动（AI
+          自评）”时，常规操作直接放行，有风险的由 AI
           审核，不再逐次问你。每次独立审核会消耗模型额度，超时或失败会拒绝。模型可能误判，脚本内部行为不可见，删除可能无法恢复。希望亲自确认删除和终止，请选“除删除/终止外自动”。
         </p>
         <p className="agent-capabilities-note">

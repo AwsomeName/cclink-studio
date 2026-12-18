@@ -69,7 +69,7 @@ export function remoteToolConfirmationReason(input: RemoteToolAuthorizationInput
   return null
 }
 
-function pathWithinWorkspace(root: string, target: string): boolean {
+export function pathWithinWorkspace(root: string, target: string): boolean {
   const paths = win32.isAbsolute(root) && !posix.isAbsolute(root) ? win32 : posix
   if (!paths.isAbsolute(root) || !target.trim() || target.includes('\0') || target.startsWith('~'))
     return false

@@ -55,6 +55,8 @@ export function useCodexHostSessionRows(workspaceRef: RemoteWorkspaceRef) {
       matches: (query: string) => text.includes(query.trim().toLowerCase()),
       actions: sessionRowActions({
         kind: 'codexhost-thread',
+        turnId: activity?.turnId,
+        epoch: activity?.epoch,
         workspaceKey: workspaceRefKey(workspaceRef)!,
         sessionId: session.id,
       }),

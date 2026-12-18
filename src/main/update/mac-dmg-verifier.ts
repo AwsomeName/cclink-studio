@@ -21,6 +21,7 @@ type RunCommand = (executable: string, args: string[]) => Promise<CommandResult>
 export interface MacDmgVerificationInput {
   dmgPath: string
   expectedVersion: string
+  onStage?: (phase: 'copyingUpdate' | 'verifyingUpdate') => void
 }
 
 export interface VerifiedDmgInspector {
@@ -75,7 +76,9 @@ export class MacDmgVerifier implements VerifiedDmgInspector {
       )
       if (destination) {
         step = '候选复制'
+        input.onStage?.('copyingUpdate')
         await this.runCommand('/usr/bin/ditto', [candidateApp, destination])
+        input.onStage?.('verifyingUpdate')
         await this.verifyCandidateApp(
           destination,
           input.expectedVersion,

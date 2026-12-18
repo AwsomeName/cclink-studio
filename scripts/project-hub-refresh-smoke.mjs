@@ -186,7 +186,10 @@ async function connect(session, first, index) {
   )
   const dismiss = page.getByRole('button', { name: '关闭首次使用' })
   if (await dismiss.isVisible()) await dismiss.click()
-  await page.locator('.project-strip-spaces button').nth(2).click()
+  await page
+    .locator('.project-strip-spaces')
+    .getByRole('button', { name: '项目管理', exact: true })
+    .click()
   const hub = page.locator('.project-hub')
   await hub.getByLabel('GitHub 汇总仓库').fill(repo)
   await hub.getByRole('button', { name: '连接 GitHub' }).click()
@@ -207,7 +210,16 @@ async function inspect(session, revision, updated) {
     assert.deepEqual(await cards.allTextContents(), ['old'])
     await click('全部 3')
   }
-  await hub.locator('.hub-card-body').filter({ hasText: '同步服务' }).click()
+  await hub
+    .locator('.hub-card')
+    .filter({ hasText: '同步服务' })
+    .getByRole('button', { name: '查看详情', exact: true })
+    .click()
+  assert.ok(
+    await session.page.evaluate(
+      async () => (await window.cclinkStudio.workspaceState.getFixedSpaces()).company === null,
+    ),
+  )
   const product = updated ? '外勤' : '笔记'
   const owners = await hub.locator('button[aria-label^="所属产品"]').allTextContents()
   assert.equal(owners.length, 1)
@@ -283,8 +295,10 @@ try {
         await client.app.evaluate((_, next) => {
           globalThis.fixture = next
         }, second)
-        await client.page.locator('.project-hub button[aria-label="刷新"]').click()
       }
+      const refresh = client.page.locator('.project-hub button[aria-label="刷新"]')
+      await refresh.click()
+      await client.page.locator('.project-hub button[aria-label="刷新"]:enabled').waitFor()
       results.push(await inspect(client, current.revision, current === second))
     }
     assert.deepEqual(results[0], results[1])

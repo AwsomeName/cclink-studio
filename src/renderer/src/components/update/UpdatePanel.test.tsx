@@ -153,6 +153,16 @@ describe('UpdatePanel native browser occlusion', () => {
     },
   )
 
+  it.each(['checkingInstaller', 'copyingUpdate', 'verifyingUpdate'] as const)(
+    'keeps input and native views usable during %s',
+    (phase) => {
+      updateState.snapshot.phase = phase
+      expect(UpdatePanel()).toBeNull()
+      expect(window.addEventListener).not.toHaveBeenCalled()
+      expect(useFloatingSurfaceRegistration).toHaveBeenCalledWith(false)
+    },
+  )
+
   it('shows real preparation blockers and prevents dismissal during installation', () => {
     updateState.panelOpen = true
     updateState.snapshot = {
@@ -169,7 +179,9 @@ describe('UpdatePanel native browser occlusion', () => {
     expect(renderToStaticMarkup(React.createElement(UpdatePanel))).toContain('note.md')
     updateState.snapshot.phase = 'installing'
     const installing = renderToStaticMarkup(React.createElement(UpdatePanel))
-    expect(installing).toContain('正在准备安装并重启')
+    expect(installing).not.toContain('role="dialog"')
+    expect(installing).toContain('update-input-guard')
+    expect(useFloatingSurfaceRegistration).toHaveBeenLastCalledWith(true)
     expect(useEscapeDismiss).toHaveBeenLastCalledWith(false, updateState.closePanel)
   })
 })

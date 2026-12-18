@@ -447,6 +447,21 @@ export function ActivityBar(): React.ReactElement {
     }),
     { open: 0, waiting: 0 },
   )
+  const moreMenu = (
+    <EntryMenu
+      label="更多"
+      className="activity-more"
+      active={moreTools.some((item) => item.id === activePanel)}
+      trigger={
+        <>
+          <IconTool size={18} />
+          更多
+        </>
+      }
+    >
+      {moreTools.map(renderItem)}
+    </EntryMenu>
+  )
   const nav = isProjectNavPanel(activePanel)
   return (
     <div className="activity-bar">
@@ -529,67 +544,58 @@ export function ActivityBar(): React.ReactElement {
           {(custom || workspaceType !== 'diary') && renderItem(FILE_ENTRY)}
           {renderItem({ id: 'browser', Icon: ActivityBrowserIcon, label: '浏览器' })}
           {workspaceType === 'diary' && isPersonal && renderDiaryPage({ id: '个性化' })}
+          {activeRef.kind === 'remote' && moreMenu}
         </div>
-        <div className="activity-tools-row">
-          {activeRef.kind === 'local' && (
-            <EntryMenu
-              label={modeLabel}
-              active={!!mode || duty}
-              className="activity-mode"
-              trigger={
-                <>
-                  <ModeIcon size={16} />
-                  <span className="activity-mode-label">{modeLabel}</span>
-                  {totals.open > 0 && (
-                    <span className={totals.waiting ? 'mode-count waiting' : 'mode-count'}>
-                      {totals.waiting ? `${totals.waiting} 待确认` : totals.open}
+        {activeRef.kind !== 'remote' && (
+          <div className="activity-tools-row">
+            {activeRef.kind === 'local' && (
+              <EntryMenu
+                label={modeLabel}
+                active={!!mode || duty}
+                className="activity-mode"
+                trigger={
+                  <>
+                    <ModeIcon size={16} />
+                    <span className="activity-mode-label">{modeLabel}</span>
+                    {totals.open > 0 && (
+                      <span className={totals.waiting ? 'mode-count waiting' : 'mode-count'}>
+                        {totals.waiting ? `${totals.waiting} 待确认` : totals.open}
+                      </span>
+                    )}
+                    <span className="activity-caret" aria-hidden="true">
+                      <IconChevronDown size={12} />
                     </span>
-                  )}
-                  <span className="activity-caret" aria-hidden="true">
-                    <IconChevronDown size={12} />
-                  </span>
-                </>
-              }
-            >
-              {visibleModes.map(renderWorkMode)}
-              <button
-                type="button"
-                className={`activity-bar-icon ${activePanel === 'longterm' ? 'active' : ''}`}
-                onClick={() => handleClick('longterm')}
-                aria-label="周期值守"
-                aria-pressed={activePanel === 'longterm'}
-                title="周期值守：项目里定义的持续职责，按计划反复运行；是否在本机运行由你决定"
+                  </>
+                }
               >
-                <IconClock size={18} />
-                <span className="activity-bar-label" aria-hidden="true">
-                  周期值守
-                </span>
-              </button>
-              {moreModes.length > 0 && (
-                <details className="activity-more-modes">
-                  <summary aria-label="更多工作模式" title="右键做法可以放回">
-                    <span className="activity-bar-label">更多工作模式</span>
-                    {countBadge(moreCount, '更多工作模式')}
-                  </summary>
-                  {moreModes.map(renderWorkMode)}
-                </details>
-              )}
-            </EntryMenu>
-          )}
-          <EntryMenu
-            label="更多"
-            className="activity-more"
-            active={moreTools.some((item) => item.id === activePanel)}
-            trigger={
-              <>
-                <IconTool size={18} />
-                更多
-              </>
-            }
-          >
-            {moreTools.map(renderItem)}
-          </EntryMenu>
-        </div>
+                {visibleModes.map(renderWorkMode)}
+                <button
+                  type="button"
+                  className={`activity-bar-icon ${activePanel === 'longterm' ? 'active' : ''}`}
+                  onClick={() => handleClick('longterm')}
+                  aria-label="周期值守"
+                  aria-pressed={activePanel === 'longterm'}
+                  title="周期值守：项目里定义的持续职责，按计划反复运行；是否在本机运行由你决定"
+                >
+                  <IconClock size={18} />
+                  <span className="activity-bar-label" aria-hidden="true">
+                    周期值守
+                  </span>
+                </button>
+                {moreModes.length > 0 && (
+                  <details className="activity-more-modes">
+                    <summary aria-label="更多工作模式" title="右键做法可以放回">
+                      <span className="activity-bar-label">更多工作模式</span>
+                      {countBadge(moreCount, '更多工作模式')}
+                    </summary>
+                    {moreModes.map(renderWorkMode)}
+                  </details>
+                )}
+              </EntryMenu>
+            )}
+            {moreMenu}
+          </div>
+        )}
         {workspaceType === 'company' && (
           <div className="activity-grid company-grid" role="group" aria-label="公司经营">
             {(

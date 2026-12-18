@@ -157,7 +157,13 @@ describe('transactional automatic installation', () => {
       commit: vi.fn(async () => {}),
       cancel: vi.fn(async () => {}),
     }
-    const installer = { stage: vi.fn(async () => staged) }
+    const installer = {
+      stage: vi.fn(async (input: import('./mac-dmg-verifier').MacDmgVerificationInput) => {
+        input.onStage?.('copyingUpdate')
+        input.onStage?.('verifyingUpdate')
+        return staged
+      }),
+    }
     const lifecycle = {
       inspect: vi.fn(async (): Promise<import('../../shared/update').UpdateInstallImpact[]> => []),
       flush: vi.fn(async () => {}),
@@ -174,8 +180,10 @@ describe('transactional automatic installation', () => {
     return { service, staged, installer, lifecycle, cacheRoot }
   }
 
-  it('flushes before and after staging, then arms, commits and quits in order', async () => {
+  it('keeps staging and helper verification interactive, then guards the final save and restart', async () => {
     const { service, staged, installer, lifecycle } = await fixture()
+    const phases: string[] = []
+    service.subscribe(({ phase }) => phases.push(phase))
     const prepared = await service.prepareInstall()
     expect(prepared.ok).toBe(true)
     expect(installer.stage).not.toHaveBeenCalled()
@@ -196,8 +204,21 @@ describe('transactional automatic installation', () => {
     expect(installer.stage.mock.invocationCallOrder[0]).toBeLessThan(
       lifecycle.flush.mock.invocationCallOrder[1],
     )
+    expect(phases).toEqual([
+      'checkingInstaller',
+      'copyingUpdate',
+      'verifyingUpdate',
+      'savingWorkspace',
+      'installing',
+    ])
+    expect(staged.arm.mock.invocationCallOrder[0]).toBeLessThan(
+      lifecycle.acquire.mock.invocationCallOrder[0],
+    )
+    expect(lifecycle.acquire.mock.invocationCallOrder[0]).toBeLessThan(
+      lifecycle.flush.mock.invocationCallOrder[1],
+    )
     expect(lifecycle.flush.mock.invocationCallOrder[1]).toBeLessThan(
-      staged.arm.mock.invocationCallOrder[0],
+      staged.commit.mock.invocationCallOrder[0],
     )
     expect(staged.commit.mock.invocationCallOrder[0]).toBeLessThan(
       lifecycle.quit.mock.invocationCallOrder[0],
@@ -207,6 +228,47 @@ describe('transactional automatic installation', () => {
     ).toBe(false)
     expect((await service.setTrack('beta')).ok).toBe(false)
     await service.stop()
+  })
+
+  it('cancels when editing starts while the helper verifies the staged application', async () => {
+    const { service, lifecycle, staged } = await fixture()
+    const prepared = await service.prepareInstall()
+    staged.arm.mockImplementationOnce(async () => {
+      expect(service.getSnapshot().phase).toBe('verifyingUpdate')
+      expect(lifecycle.acquire).not.toHaveBeenCalled()
+      lifecycle.inspect.mockResolvedValue([
+        { kind: 'editor', severity: 'blocked', label: 'notes.md', detail: '未保存' },
+      ])
+    })
+    const result = await service.installAndRestart({
+      confirmationToken: prepared.confirmationToken!,
+    })
+    expect(result.snapshot.error?.userMessage).toContain('notes.md')
+    expect(staged.cancel).toHaveBeenCalledOnce()
+    expect(staged.commit).not.toHaveBeenCalled()
+    expect(lifecycle.quit).not.toHaveBeenCalled()
+    await service.stop()
+  })
+
+  it('waits for staged cleanup on stop and never commits a user quit', async () => {
+    const { service, lifecycle, staged, installer } = await fixture()
+    const prepared = await service.prepareInstall()
+    let finish!: () => void
+    installer.stage.mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => {
+        finish = resolve
+      })
+      return staged
+    })
+    const install = service.installAndRestart({ confirmationToken: prepared.confirmationToken! })
+    await waitFor(() => !!finish)
+    const stop = service.stop()
+    finish()
+    await stop
+    expect(staged.cancel).toHaveBeenCalledOnce()
+    expect((await install).ok).toBe(false)
+    expect(staged.arm).not.toHaveBeenCalled()
+    expect(lifecycle.quit).not.toHaveBeenCalled()
   })
 
   it('blocks dirty documents without saving or starting the helper', async () => {
@@ -335,6 +397,8 @@ describe('transactional automatic installation', () => {
         expect(service.getSnapshot().error?.userMessage).toContain('重试保存')
         expect(service.getSnapshot().error?.userMessage).not.toContain('打开安装包')
       }
+      if (step === 'final-flush')
+        expect(lifecycle.acquire.mock.results[0].value).toHaveBeenCalledOnce()
       if (step === 'preflight-flush') {
         expect(installer.stage).not.toHaveBeenCalled()
         expect(staged.cancel).not.toHaveBeenCalled()
@@ -1132,7 +1196,7 @@ describe('current App identity does not determine downloaded asset validity', ()
         expect(staged.arm).not.toHaveBeenCalled()
         expect(staged.commit).not.toHaveBeenCalled()
         expect(quit).not.toHaveBeenCalled()
-        if (mode === 'automatic') expect(release).toHaveBeenCalledOnce()
+        expect(release).not.toHaveBeenCalled()
       } finally {
         await service.stop()
       }

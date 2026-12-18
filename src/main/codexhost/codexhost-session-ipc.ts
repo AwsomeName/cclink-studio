@@ -1,3 +1,4 @@
+import { supplementFields } from '../../shared/ipc/agent-schema'
 import { ordinaryAgentChat } from '../../shared/agent-handoff'
 import { z } from 'zod'
 import type { BrowserWindow } from 'electron'
@@ -22,6 +23,12 @@ const invalid = () => ({
 })
 const sessionIdSchema = z.string().trim().min(1).max(128)
 // Empty text is allowed only together with images; the service enforces that.
+const turnTarget = {
+  ref: codexHostWorkspaceRefSchema,
+  sessionId: sessionIdSchema,
+  epoch: sessionIdSchema,
+  turnId: sessionIdSchema,
+}
 const textSchema = z.string().max(100_000)
 const imagesSchema = agentImagesSchema.optional()
 
@@ -157,6 +164,10 @@ export function registerCodexHostSessionIpc(
             text: textSchema,
             images: imagesSchema,
             allowUnattended: z.boolean().optional(),
+            afterStop: z
+              .object({ epoch: sessionIdSchema, turnId: sessionIdSchema })
+              .strict()
+              .optional(),
           })
           .strict(),
       ),
@@ -218,12 +229,8 @@ export function registerCodexHostSessionIpc(
       one(
         z
           .object({
-            ref: codexHostWorkspaceRefSchema,
-            sessionId: sessionIdSchema,
-            epoch: sessionIdSchema,
-            turnId: sessionIdSchema,
-            messageId: z.string().uuid(),
-            content: z.string().trim().min(1).max(8192),
+            ...turnTarget,
+            ...supplementFields,
           })
           .strict(),
       ),
@@ -233,13 +240,9 @@ export function registerCodexHostSessionIpc(
     (_event, input) => result((service) => service.steer(input)),
   )
   registerTrustedIpcContract(
-    bindIpcParser(
-      codexHostWorkspaceIpc.interrupt,
-      one(z.object({ sessionId: sessionIdSchema }).strict()),
-      invalid,
-    ),
+    bindIpcParser(codexHostWorkspaceIpc.interrupt, one(z.object(turnTarget).strict()), invalid),
     guard,
-    (_event, input) => result(async (service) => (await service.interrupt(input.sessionId), null)),
+    (_event, input) => result(async (service) => (await service.interrupt(input), null)),
   )
   registerTrustedIpcContract(
     bindIpcParser(

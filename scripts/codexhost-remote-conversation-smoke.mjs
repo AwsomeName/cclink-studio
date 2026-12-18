@@ -30,7 +30,11 @@ await mkdir(join(profile, 'codexhost'), { recursive: true })
 await mkdir(join(temporary, 'documents'))
 await writeFile(
   join(profile, 'settings.json'),
-  JSON.stringify({ componentSetupPageSeenVersion: 99, startupWorkspaceTarget: 'unfiled' }),
+  JSON.stringify({
+    permissionMode: 'strict',
+    componentSetupPageSeenVersion: 99,
+    startupWorkspaceTarget: 'unfiled',
+  }),
 )
 await writeFile(
   join(profile, 'codexhost', 'connections.json'),

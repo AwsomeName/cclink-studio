@@ -4,6 +4,7 @@ import { workspaceRefKey } from '@shared/workspace-ref'
 import { useWorkspaceStore } from '../../../stores/workspace-store'
 import {
   codexHostActivityBadge,
+  stopCodexHost,
   useCodexHostSessionStore,
 } from '../../codexhost-workspace/codexhost-session-store'
 import type { CommandContext } from '../context-target'
@@ -76,11 +77,16 @@ export function createCodexHostThreadContextCommands(): Command[] {
       risk: 'destructive',
       visible: (context) => Boolean(current(context)?.busy),
       action: async (context) => {
-        const { session } = required(context)
-        const result = await window.cclinkStudio.codexHostWorkspace.interrupt({
+        const { session, ref } = required(context)
+        const target = context?.target
+        if (target?.kind !== 'codexhost-thread' || !target.turnId || !target.epoch)
+          throw new Error('请先刷新会话状态')
+        await stopCodexHost({
           sessionId: session.id,
+          ref,
+          turnId: target.turnId,
+          epoch: target.epoch,
         })
-        if (!result.success) throw new Error(result.error.message)
       },
     },
     {

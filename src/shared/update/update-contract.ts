@@ -12,6 +12,22 @@ import {
 } from './manifest-schema'
 import { updateTrackSchema } from './update-track'
 
+const automaticInstallPhases = [
+  'checkingInstaller',
+  'copyingUpdate',
+  'verifyingUpdate',
+  'savingWorkspace',
+  'installing',
+] as const
+
+export function isAutomaticInstallPhase(phase: UpdatePhase): boolean {
+  return automaticInstallPhases.some((step) => step === phase)
+}
+
+export function isUpdateFinalizing(phase: UpdatePhase): boolean {
+  return phase === 'savingWorkspace' || phase === 'installing'
+}
+
 export const updatePhaseSchema = z.enum([
   'disabled',
   'idle',
@@ -20,7 +36,7 @@ export const updatePhaseSchema = z.enum([
   'downloading',
   'verifying',
   'readyToInstall',
-  'installing',
+  ...automaticInstallPhases,
   'failed',
 ])
 
@@ -120,7 +136,7 @@ export const updateSnapshotSchema = z
       'downloading',
       'verifying',
       'readyToInstall',
-      'installing',
+      ...automaticInstallPhases,
       'failed',
     ])
     const releaseRequired = new Set([
@@ -128,7 +144,7 @@ export const updateSnapshotSchema = z
       'downloading',
       'verifying',
       'readyToInstall',
-      'installing',
+      ...automaticInstallPhases,
     ])
     if (operationRequired.has(snapshot.phase) && !snapshot.operationId) {
       context.addIssue({

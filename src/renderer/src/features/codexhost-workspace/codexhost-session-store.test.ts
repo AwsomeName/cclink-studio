@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CodexHostSessionView } from '@shared/codexhost-session'
-import type { RemoteWorkspaceRef } from '@shared/workspace-ref'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import {
+  stopCodexHost,
+  enqueueCodexHostMessage,
   settleHere,
   codexHostActivityBadge,
   useCodexHostSessionStore,
@@ -44,6 +47,91 @@ afterEach(() => {
 })
 
 describe('CodexHost session store', () => {
+  function activeSession() {
+    const current = { ...view(0), activeTurnId: 't', epoch: 'e' }
+    const readSession = vi.fn().mockResolvedValue({ success: true, value: current })
+    const sendMessage = vi.fn().mockResolvedValue({ success: true })
+    const interrupt = vi.fn().mockResolvedValue({ success: true })
+    vi.stubGlobal('window', {
+      cclinkStudio: { codexHostWorkspace: { readSession, sendMessage, interrupt } },
+    })
+    useWorkspaceStore.setState({ activeWorkspaceRef: ref })
+    useCodexHostSessionStore.setState({
+      workspaces: {
+        [workspaceRefKey(ref)!]: {
+          selectedSessionId: 'th1',
+          data: {
+            sessions: [current.session],
+            link: 'online',
+            machineName: 'Mac',
+            chatEnabled: true,
+          },
+        },
+      },
+      views: { th1: current },
+      links: { [ref.endpointId]: 'online' },
+      drafts: { th1: { text: 'D', images: [] } },
+    })
+    for (const text of ['B', 'C']) enqueueCodexHostMessage('th1', text, [], current)
+    const target = { ref, sessionId: 'th1', turnId: 't', epoch: 'e' }
+    const stopped: CodexHostSessionView = {
+      ...view(0),
+      epoch: 'e',
+      turns: [{ id: 't', state: 'interrupted', interruptReason: 'stopped', items: [] }],
+    }
+    return { sendMessage, interrupt, target, readSession, stopped, current }
+  }
+  it('prioritizes exactly one replacement on the confirmed stop while preserving the draft and old queue', async () => {
+    const { sendMessage, target, readSession, stopped } = activeSession()
+    await stopCodexHost(target, true)
+    expect(sendMessage).not.toHaveBeenCalled()
+    const state = useCodexHostSessionStore.getState
+    state().updateDraft('th1', () => ({ text: 'new', images: [] }))
+    readSession.mockResolvedValue({ success: true, value: stopped })
+    await Promise.all([state().loadSession('th1'), state().loadSession('th1')])
+    expect(sendMessage).toHaveBeenCalledTimes(1)
+    expect(sendMessage).toHaveBeenCalledWith({
+      sessionId: 'th1',
+      text: 'D',
+      afterStop: { turnId: 't', epoch: 'e' },
+    })
+    expect(state().outboxes.th1?.items.map((i) => i.content)).toEqual(['B', 'C'])
+    expect(state().outboxes.th1?.pauseReason).toBeTruthy()
+    expect(state().drafts.th1?.text).toBe('new')
+  })
+  it.each(['stale', 'unknown', 'failed', 'timeout', 'completed', 'stop'])(
+    'preserves the queue after %s',
+    async (reason) => {
+      const { sendMessage, target, readSession, stopped, interrupt } = activeSession()
+      if (reason === 'failed')
+        interrupt.mockResolvedValue({ success: false, error: { message: 'offline' } })
+      if (reason === 'completed') stopped.turns[0]!.state = 'completed'
+      if (reason === 'unknown') stopped.turns[0]!.interruptReason = undefined
+      if (reason === 'stale') stopped.epoch = 'new'
+      const now = Date.now()
+      const attempt = stopCodexHost(target, reason !== 'stop')
+      if (reason === 'failed') await expect(attempt).rejects.toThrow('offline')
+      else await attempt
+      if (reason === 'timeout') vi.spyOn(Date, 'now').mockReturnValue(now + 31000)
+      readSession.mockResolvedValue({ success: true, value: stopped })
+      await useCodexHostSessionStore.getState().loadSession('th1')
+      vi.restoreAllMocks()
+      expect(sendMessage).not.toHaveBeenCalled()
+      const box = useCodexHostSessionStore.getState().outboxes.th1
+      expect(box?.pauseReason).toBeTruthy()
+      expect(box?.items.map((i) => i.content)).toEqual(
+        reason === 'stop' ? ['B', 'C'] : ['D', 'B', 'C'],
+      )
+    },
+  )
+  it('keeps the draft and never sends interrupt when the queue is full', async () => {
+    const { target, interrupt, current } = activeSession()
+    for (let i = 2; i < 20; i++) enqueueCodexHostMessage('th1', String(i), [], current)
+    expect(() => enqueueCodexHostMessage('th1', 'overflow', [], current)).toThrow('20')
+    await expect(stopCodexHost(target, true)).rejects.toThrow('20')
+    expect(interrupt).not.toHaveBeenCalled()
+    expect(useCodexHostSessionStore.getState().drafts.th1?.text).toBe('D')
+  })
   it('drops a snapshot reply that is older than the one on screen', async () => {
     const replies: Array<(value: unknown) => void> = []
     const readSession = vi.fn(

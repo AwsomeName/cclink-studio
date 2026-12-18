@@ -1,3 +1,4 @@
+import { shouldEnqueue } from '../../features/agent-conversations/conversation-queue'
 import { localMessageQueueModel } from '../../features/agent-conversations/local-message-queue-model'
 import { useMachineAccess } from '../../features/agent-composer/use-machine-access'
 import { ReadingContext } from '../../features/agent-conversations/reading-context'
@@ -46,9 +47,9 @@ import type { AgentRoleSummary, AgentSkillRef } from '@shared/agent-role'
 import { DEFAULT_AGENT_RUNTIME_BINDING, supportsManualCompaction } from '@shared/agent-runtime'
 import {
   AGENT_FOLLOW_UP,
+  followUpButtons,
   followUpUnavailableReason,
 } from '../../features/agent-conversations/follow-up-actions'
-import { useCommandStore } from '../../stores/command-store'
 import { useComposerHistory } from '../../features/agent-composer/use-composer-history'
 import { isAgentConfirmationVisible } from '../../utils/workspace-resource-visibility'
 import {
@@ -1419,42 +1420,26 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
             loading && activeConversation.supplementViaRestart && steerKey
               ? steerKey + ' 停止本轮后继续，原队列暂停'
               : undefined,
-          followUps: Object.entries(AGENT_FOLLOW_UP).map(([action, definition]) => {
-            const reason = followUpUnavailableReason(
-              activeConversation,
-              action as keyof typeof AGENT_FOLLOW_UP,
-            )
-            return {
-              ...definition,
-              description:
-                action === 'supplement' && !activeConversation.supplementViaRestart
-                  ? '补充当前任务，已有队列保持不变'
-                  : '确认停止后执行这条，原队列暂停',
-              capability: reason
-                ? { state: 'disabled' as const, reason }
-                : { state: 'enabled' as const },
-              onExecute: async () => {
-                const result = await useCommandStore.getState().executeCommand(definition.id, {
-                  source: 'toolbar',
-                  target: {
-                    kind: 'thread',
-                    conversationId: activeConversationId,
-                    activeRunId: activeConversation.activeRunId,
-                    workspaceKey: workspaceRefKey(
-                      activeConversation.runtime.workspaceRef ?? activeWorkspaceRef,
-                    ),
-                  },
-                })
-                if (!result.ok) showToast(result.message ?? '操作未执行，请检查当前任务', 'error')
-              },
-            }
-          }),
+          followUps: followUpButtons(
+            {
+              kind: 'thread',
+              conversationId: activeConversationId,
+              activeRunId: activeConversation.activeRunId,
+              workspaceKey: workspaceRefKey(
+                activeConversation.runtime.workspaceRef ?? activeWorkspaceRef,
+              ),
+            },
+            (action) => followUpUnavailableReason(activeConversation, action),
+            (message) => showToast(message, 'error'),
+            activeConversation.supplementViaRestart ? '确认停止后执行这条，原队列暂停' : undefined,
+          ),
           submitLabel: reading
             ? '发送'
-            : loading ||
-                contextCompacting ||
-                activeConversation.queuedMessages?.length ||
-                activeConversation.messageQueuePauseReason
+            : shouldEnqueue(
+                  loading || contextCompacting,
+                  activeConversation.queuedMessages,
+                  activeConversation.messageQueuePauseReason,
+                )
               ? '加入队列'
               : '发送',
           queue: localMessageQueueModel(activeConversation, inputRef),

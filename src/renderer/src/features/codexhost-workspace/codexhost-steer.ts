@@ -1,13 +1,17 @@
+import { followUpBlock, type FollowUpAction } from '../agent-conversations/follow-up-actions'
 import type { CodexHostSteerResult } from '@shared/ipc/codexhost-workspace'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import type { ContextTarget } from '../context-actions/context-target'
 import { imageImportBlockReason } from '../agent-conversations/image-import-jobs'
-import { EMPTY_DRAFT, useCodexHostSessionStore } from './codexhost-session-store'
+import { stopCodexHost, EMPTY_DRAFT, useCodexHostSessionStore } from './codexhost-session-store'
 
 type Target = Extract<ContextTarget, { kind: 'codexhost-thread' }>
 
-export function codexHostSteerReason(target: Target): string | null {
+export function codexHostSteerReason(
+  target: Target,
+  action: FollowUpAction = 'supplement',
+): string | null {
   const { workspaceKey, sessionId: id, turnId, epoch } = target
   const state = useCodexHostSessionStore.getState()
   const entry = state.workspaces[workspaceKey]
@@ -22,24 +26,30 @@ export function codexHostSteerReason(target: Target): string | null {
     return '请先检查远程连接和对话授权'
   if (!turnId || !epoch || view.activeTurnId !== turnId || view.epoch !== epoch)
     return '远端任务已结束或切换'
-  if (view.turns.at(-1)?.state === 'stopping') return '正在等待停止确认'
+  if (state.outboxes[id]?.dispatchId) return '正在发送上一条消息'
   const last = state.steering[id]
-  if (
-    last?.status === 'pending' ||
-    (last?.status === 'unknown' && last.turnId === turnId && last.epoch === epoch)
+  const draft = state.drafts[id] ?? EMPTY_DRAFT
+  return (
+    imageImportBlockReason('codexhost:' + workspaceKey + ':' + id, draft.images) ??
+    followUpBlock({
+      action,
+      items: state.outboxes[id]?.items,
+      images: draft.images.length > 0,
+      stopping: view.turns.at(-1)?.state === 'stopping',
+      content: draft.text,
+      hasAttachments: false,
+      awaitingReceipt:
+        last?.status === 'pending' ||
+        (last?.status === 'unknown' && last.turnId === turnId && last.epoch === epoch),
+    })
   )
-    return '上一条补充仍未确认，请核对远端任务'
-  const draft = state.drafts[id]
-  const block = imageImportBlockReason('codexhost:' + workspaceKey + ':' + id, draft?.images ?? [])
-  if (block) return block
-  if (draft?.images.length) return '改变方向只支持文字，图片可按 Enter 排队'
-  if (!draft?.text.trim()) return '请先输入消息'
-  if (draft.text.trim().length > 8192) return '补充内容最多 8192 个字符'
-  return null
 }
 
-export async function steerCodexHost(target: Target): Promise<void> {
-  const reason = codexHostSteerReason(target)
+export async function steerCodexHost(
+  target: Target,
+  action: FollowUpAction = 'supplement',
+): Promise<void> {
+  const reason = codexHostSteerReason(target, action)
   if (reason) throw new Error(reason)
   const ref = useWorkspaceStore.getState().activeWorkspaceRef
   const { sessionId: id, turnId, epoch } = target
@@ -51,6 +61,7 @@ export async function steerCodexHost(target: Target): Promise<void> {
     !epoch
   )
     throw new Error('工作空间或任务已切换')
+  if (action === 'replace') return stopCodexHost({ sessionId: id, ref, turnId, epoch }, true)
   const store = useCodexHostSessionStore
   const current = store.getState()
   const content = current.drafts[id].text.trim()

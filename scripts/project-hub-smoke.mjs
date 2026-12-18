@@ -35,6 +35,12 @@ try {
   await writeFile(registry, JSON.stringify({ projects }))
   const filename = join(source, 'changes', change.id + '.json')
   await writeFile(filename, JSON.stringify(change))
+  async function assertNoCompany() {
+    const hasCompany = await session.page.evaluate(
+      async () => (await window.cclinkStudio.workspaceState.getFixedSpaces()).company !== null,
+    )
+    assert.equal(hasCompany, false, '项目管理不应创建或绑定公司空间')
+  }
   async function open(live = false) {
     const page = await session.launch({
       ...(live ? {} : { HOME: session.home, GH_CONFIG_DIR: join(session.home, 'empty-gh') }),
@@ -44,14 +50,12 @@ try {
     assert.equal(await fixed.nth(2).getAttribute('aria-label'), '项目管理')
     const dismiss = page.getByRole('button', { name: '关闭首次使用' })
     if (await dismiss.isVisible()) await dismiss.click()
-    if (session.home === join(root, 'test') && !session.entered) {
-      await fixed.nth(1).click()
-      await page.getByRole('button', { name: '启用新公司', exact: true }).click()
-      await page.getByRole('button', { name: '研发看板', exact: true }).click()
-      session.entered = true
-    } else await fixed.nth(2).click()
+    await assertNoCompany()
+    await fixed.nth(2).click()
     const hub = page.locator('.project-hub')
     await hub.waitFor()
+    assert.equal(await fixed.nth(2).getAttribute('aria-current'), 'page')
+    await assertNoCompany()
     return hub
   }
   let hub = await open()
@@ -60,7 +64,11 @@ try {
   const click = async (name) => hub.getByRole('button', { name, exact: true }).click()
   const card = () => hub.locator('.hub-card')
   const select = async (text) =>
-    card().filter({ hasText: text }).first().locator('.hub-card-body').click()
+    card()
+      .filter({ hasText: text })
+      .first()
+      .getByRole('button', { name: '查看详情', exact: true })
+      .click()
   await hub.locator('.hub-more summary').click()
   await hub.getByText(/尚无产品档案/).waitFor()
   for (const [key, expected] of [
@@ -81,8 +89,11 @@ try {
   await card().first().getByRole('button', { name: '研发日报' }).click()
   assert.equal(await hub.locator('.hub-filters button[aria-pressed=true]').innerText(), '日报')
   await click('项目看板')
+  await click('刷新')
+  await hub.locator('.hub-toolbar button[aria-label="刷新"]:enabled').waitFor()
   await hub.getByRole('searchbox').fill('移动')
   await select('mobile')
+  await assertNoCompany()
   await click('研发进度')
   await hub.getByText('导出支持时区').click()
   await hub.getByText('未提供依据').waitFor()
@@ -506,7 +517,8 @@ try {
         .waitFor({ timeout: 70000 })
       const b = await snapshot()
       assert.ok(b.cliLogin && b.readAt > a.readAt)
-      assert.equal(b.hubHistory.repo, target)
+      assert.ok(b.hubHistory.repo === target, 'Unexpected Hub binding')
+      await assertNoCompany()
       assert.equal(b.histories, undefined)
       assert.equal(b.readerVersion, 3)
       assert.equal(b.issues.length, 0)
@@ -553,6 +565,23 @@ try {
         b.projects.length - active.length,
       )
       await capture('board')
+      // 项目管理 → 刷新 → 项目详情. Verify the visible revision before any other navigation.
+      await hub.locator('footer [title="' + b.revision + '"]').waitFor()
+      const selectedId =
+        process.env.HUB_SMOKE_PROJECT ||
+        profiles.find((p) => p.releases?.length)?.id ||
+        active[0].id
+      const openDetails = async () => {
+        await hub.getByRole('searchbox').fill(selectedId)
+        await card().first().getByRole('button', { name: '查看详情', exact: true }).click()
+        await hub.locator('.hub-detail-tabs').waitFor()
+        await assertNoCompany()
+      }
+      await openDetails()
+      await capture('project')
+      await click('项目看板')
+      await hub.getByRole('searchbox').fill('')
+
       const productButtons = trees.filter({ hasText: '产品矩阵' }).locator('div button')
       for (const [i, product] of products.sort((a, b) => a.id.localeCompare(b.id)).entries()) {
         await productButtons.nth(i).click()
@@ -632,15 +661,7 @@ try {
         assert.equal(await hub.locator('.hub-pages button[aria-pressed=true]').innerText(), '2')
         await hub.locator('.hub-pages button').first().click()
       }
-      await hub
-        .getByRole('searchbox')
-        .fill(
-          process.env.HUB_SMOKE_PROJECT ||
-            profiles.find((p) => p.releases?.length)?.id ||
-            active[0].id,
-        )
-      await card().first().locator('.hub-card-body').click()
-      await capture('project')
+      await openDetails()
       await hub.locator('.hub-band [data-count="risk"]').click()
       await capture('risk')
       for (const t of [
@@ -677,6 +698,7 @@ try {
       await hub.getByRole('button', { name: /打开宣发仓/ }).waitFor()
       await click('查看 Hub 宣发说明 ›')
       await hub.locator('.hub-preview').waitFor()
+      await assertNoCompany()
       console.log('Live tabs, sources, marketing entry and window sizes PASS')
       if (process.argv[4]) {
         await click('数据来源')
