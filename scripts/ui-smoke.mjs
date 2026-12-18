@@ -2200,11 +2200,12 @@ async function main() {
     const customRoleV2Name = `${customRoleName} v2`
     await clickByTitle(page, '角色')
     await page.getByRole('button', { name: '＋ 新建角色' }).click()
-    await page.locator('[data-role-editor]').waitFor({ state: 'visible', timeout: 10_000 })
-    await page.getByLabel('名称').fill(customRoleName)
-    await page.getByLabel('简介').fill('验证本地角色不可变版本与持久化')
-    await page.getByLabel('目标（每行一项）').fill('给出可执行的审阅意见')
-    await page.getByLabel('行为规则（每行一项）').fill('先区分事实、推断和观点')
+    const roleEditor = page.locator('[data-role-editor]')
+    await roleEditor.waitFor({ state: 'visible', timeout: 10_000 })
+    await roleEditor.getByLabel('名称', { exact: true }).fill(customRoleName)
+    await roleEditor.getByLabel('简介').fill('验证本地角色不可变版本与持久化')
+    await roleEditor.getByLabel('目标（每行一项）').fill('给出可执行的审阅意见')
+    await roleEditor.getByLabel('行为规则（每行一项）').fill('先区分事实、推断和观点')
     await page.getByRole('button', { name: '创建角色' }).click()
     // The draft heading is already visible before persistence completes.
     await page.locator('[data-role-editor]').waitFor({ state: 'hidden', timeout: 10_000 })
@@ -2219,7 +2220,7 @@ async function main() {
       'created role is missing from the role library',
     )
     await page.getByRole('button', { name: '编辑角色', exact: true }).click()
-    await page.getByLabel('名称').fill(customRoleV2Name)
+    await roleEditor.getByLabel('名称', { exact: true }).fill(customRoleV2Name)
     await page.getByRole('button', { name: '保存为新版本' }).click()
     // The editor heading follows the draft, so it does not prove the save has completed.
     await page.locator('[data-role-editor]').waitFor({ state: 'hidden', timeout: 10_000 })
