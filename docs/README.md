@@ -1,6 +1,6 @@
 # CCLink Studio 文档索引
 
-> 当前事实源。最后更新：2026-12-16。
+> 当前事实源。最后更新：2026-12-18。
 
 ## 先读这些
 
@@ -170,6 +170,7 @@
 ### 项目、个人与公司
 
 - [项目首页产品逻辑](features/project-home-product-logic.md)：已实现（v0.2.78）。[项目首页重设计](features/project-home-redesign.md) 是另一份未实现的提案，两者取舍待定。
+- [多 Mac 同步提案（我的空间、账号偏好、远程打开）](design/mac-sync-2026-12-18/README.md) · [双机交互原型](design/mac-sync-2026-12-18/index.html)：待确认，尚未接入应用或业务云。
 - [项目日志与进度看板](features/project-journal.md) · [项目同步](features/project-sync-product-design.md) · [Git 同步设置](features/git-sync-settings.md)：已实现。
 - [我的空间主页](features/personal-space-home-redesign.md) · [饮食](features/personal-diet.md) · [科技日报](features/personal-techdaily.md)：已实现，科技日报有明确列出的未实现项。
 - [公司推广与客户愿景](features/company-marketing-product-vision.md)：未实现。[公司经营账讨论](features/company-accounts-discussion.md)：历史讨论。

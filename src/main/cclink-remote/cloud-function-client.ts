@@ -16,10 +16,12 @@ export async function callCclinkCloud<T>(
   baseUrl: string | null,
   type: string,
   payload: Record<string, unknown> = {},
+  signal?: AbortSignal,
 ): Promise<T> {
   if (!baseUrl) throw new CclinkCloudError('CCLink 远程服务未配置', 'NOT_CONFIGURED', 503)
   const response = await fetch(baseUrl, {
     method: 'POST',
+    signal,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ type, ...payload }),
   })

@@ -1,95 +1,95 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Studio · 后台服务授权试点</title><style>html{color-scheme:light dark;background:light-dark(#f4f5f7,#171717)}body{max-width:1000px;margin:4vh auto;padding:12px}button,select,label:has(input:not(:disabled)){cursor:pointer}</style><body>
-<div id="demo-space-pilot" aria-label="Studio 后台服务授权原型">
+<div id="sszz-space-pilot" aria-label="Studio 后台服务授权原型">
 <style>
-#demo-space-pilot{container-type:inline-size;--bg:light-dark(#fff,#1f1f1f);--layer:light-dark(#f6f7f9,#272727);--bar:light-dark(#edeff2,#303030);--ink:light-dark(#202326,#e7e7e7);--sub:light-dark(#596470,#b1b3b6);--line:light-dark(#dcdfe4,#414141);--blue:light-dark(#0066b1,#70bbff);--sky:light-dark(#e8f3ff,#20384c);--good:light-dark(#137249,#70d6ac);--warn:light-dark(#93530d,#f1bc74);--red:light-dark(#b13232,#ff9393);color:var(--ink);font:13px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;letter-spacing:0}
-#demo-space-pilot *{box-sizing:border-box}
-#demo-space-pilot :is(h1,h2,h3,p){margin:0;line-height:1.5;color:inherit}
-#demo-space-pilot h1{font-size:21px;font-weight:600;letter-spacing:-.4px}
-#demo-space-pilot h2{font-size:15px;font-weight:600}
-#demo-space-pilot h3{font-size:13px;font-weight:550}
-#demo-space-pilot .app{border:1px solid var(--line);border-radius:9px;background:var(--bg);overflow:hidden}
-#demo-space-pilot .row{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
-#demo-space-pilot .spread{justify-content:space-between}
-#demo-space-pilot :is(button,select){display:inline-flex;align-items:center;justify-content:center;gap:6px;font:inherit;line-height:1.45;letter-spacing:0;min-height:31px;padding:5px 12px;border:1px solid var(--line);border-radius:5px;background:var(--layer);color:var(--ink);text-align:center;white-space:normal;max-width:100%}
-#demo-space-pilot select{font-size:12px;padding:3px 7px;appearance:auto}
-#demo-space-pilot button:hover{background:var(--bar);border-color:var(--sub)}
-#demo-space-pilot button.main{background:#0868b5;color:#fff;border-color:#0868b5}
-#demo-space-pilot button.main:hover{background:#095996}
-#demo-space-pilot .quiet{color:var(--blue);background:transparent;border-color:transparent;padding:4px}
-#demo-space-pilot .danger{color:var(--red)}
-#demo-space-pilot .muted{color:var(--sub);font-size:12px;overflow-wrap:anywhere}
-#demo-space-pilot .demo{font-size:12px;margin:0 0 10px;min-height:32px;gap:7px;color:var(--sub)}
-#demo-space-pilot .demo strong{font-weight:550;color:var(--ink)}
-#demo-space-pilot .chrome{background:var(--bar);border-bottom:1px solid var(--line);padding:0 13px;min-height:38px;font-size:12px;gap:12px}
-#demo-space-pilot .logo{color:var(--blue);display:flex}
-#demo-space-pilot .repo{border-bottom:2px solid var(--blue);padding:9px 11px 7px;background:var(--layer);font-weight:550}
-#demo-space-pilot .tabs{gap:0;background:var(--layer);border-bottom:1px solid var(--line);padding-left:8px}
-#demo-space-pilot .tabs button{padding:9px 15px;border:0;border-top:2px solid transparent;border-right:1px solid var(--line);border-radius:0;background:transparent;color:var(--sub)}
-#demo-space-pilot .tabs button[aria-pressed=true]{border-top-color:var(--blue);color:var(--ink);background:var(--bg)}
-#demo-space-pilot .tabs button:hover{color:var(--blue)}
-#demo-space-pilot svg{display:block;flex:none}
-#demo-space-pilot .content{min-height:424px;max-width:840px;margin:auto;padding:26px 32px 28px}
-#demo-space-pilot .caption{display:flex;align-items:center;gap:7px;color:var(--sub);font-size:12px;margin-bottom:6px}
-#demo-space-pilot .section{border:1px solid var(--line);border-radius:7px;margin-top:18px}
-#demo-space-pilot .unit{padding:16px 17px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
-#demo-space-pilot .unit+.unit{border-top:1px solid var(--line)}
-#demo-space-pilot .fill{flex:1 1 200px;min-width:0}
-#demo-space-pilot .badge{color:var(--blue);background:var(--sky);width:36px;height:36px;display:grid;place-items:center;border-radius:8px;flex:none}
-#demo-space-pilot .state{color:var(--sub);font-size:12px;display:inline-flex;gap:6px;align-items:center}
-#demo-space-pilot .state:before{content:'';background:currentColor;width:7px;height:7px;border-radius:50%}
-#demo-space-pilot .ok{color:var(--good)}
-#demo-space-pilot .warn{color:var(--warn)}
-#demo-space-pilot .notify{display:flex;align-items:flex-start;gap:9px;padding:12px 15px;border-radius:5px;background:var(--layer);margin-top:16px}
-#demo-space-pilot .notify svg{margin-top:2px;color:var(--blue)}
-#demo-space-pilot .notify.warn svg{color:var(--warn)}
-#demo-space-pilot .notify p{font-size:12px}
-#demo-space-pilot .tag{font-size:11px;color:var(--blue);background:var(--sky);border-radius:4px;padding:2px 6px}
-#demo-space-pilot .foot{font-size:11px;color:var(--sub);padding:5px 14px;background:var(--layer);border-top:1px solid var(--line)}
-#demo-space-pilot .mono{font:12px/1.6 ui-monospace,SFMono-Regular,monospace;overflow-wrap:anywhere;color:var(--sub)}
-#demo-space-pilot .scope{display:flex;align-items:center;gap:12px;padding:12px 14px}
-#demo-space-pilot .scope+.scope{border-top:1px solid var(--line)}
-#demo-space-pilot input{appearance:auto;width:16px;height:16px;margin:0;accent-color:#0873c7;flex:none}
-#demo-space-pilot .actions{display:flex;justify-content:flex-end;gap:9px;flex-wrap:wrap;margin-top:20px}
-#demo-space-pilot .narrow{max-width:590px;margin:auto}
-#demo-space-pilot .pair{background:var(--sky);color:var(--blue);font:600 27px/1.5 ui-monospace,monospace;letter-spacing:5px;text-align:center;padding:12px;margin:16px 0;border-radius:6px}
-#demo-space-pilot .audit{padding:11px 0;border-bottom:1px solid var(--line);font-size:12px}
-#demo-space-pilot .summary{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:18px 0 12px}
-#demo-space-pilot .metric{padding:14px 16px;background:var(--layer);border-radius:6px;min-width:0}
-#demo-space-pilot .metric b{display:block;line-height:1.25;font-size:26px;margin-top:6px;font-weight:550;font-variant-numeric:tabular-nums}
-#demo-space-pilot .plots{display:flex;flex-wrap:wrap;gap:12px}
-#demo-space-pilot .plot{border:1px solid var(--line);padding:14px 16px;border-radius:6px;flex:2 1 290px;min-width:0}
-#demo-space-pilot .plans{flex:1 1 170px}
-#demo-space-pilot .bar{background:var(--line);height:5px;margin:4px 0 10px;border-radius:3px;overflow:hidden}
-#demo-space-pilot .bar span{display:block;height:100%;background:var(--blue)}
-#demo-space-pilot .agent{margin-top:16px;border-top:1px solid var(--line);padding-top:14px}
-#demo-space-pilot .pad{margin-top:16px}
+#sszz-space-pilot{container-type:inline-size;--bg:light-dark(#fff,#1f1f1f);--layer:light-dark(#f6f7f9,#272727);--bar:light-dark(#edeff2,#303030);--ink:light-dark(#202326,#e7e7e7);--sub:light-dark(#596470,#b1b3b6);--line:light-dark(#dcdfe4,#414141);--blue:light-dark(#0066b1,#70bbff);--sky:light-dark(#e8f3ff,#20384c);--good:light-dark(#137249,#70d6ac);--warn:light-dark(#93530d,#f1bc74);--red:light-dark(#b13232,#ff9393);color:var(--ink);font:13px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;letter-spacing:0}
+#sszz-space-pilot *{box-sizing:border-box}
+#sszz-space-pilot :is(h1,h2,h3,p){margin:0;line-height:1.5;color:inherit}
+#sszz-space-pilot h1{font-size:21px;font-weight:600;letter-spacing:-.4px}
+#sszz-space-pilot h2{font-size:15px;font-weight:600}
+#sszz-space-pilot h3{font-size:13px;font-weight:550}
+#sszz-space-pilot .app{border:1px solid var(--line);border-radius:9px;background:var(--bg);overflow:hidden}
+#sszz-space-pilot .row{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+#sszz-space-pilot .spread{justify-content:space-between}
+#sszz-space-pilot :is(button,select){display:inline-flex;align-items:center;justify-content:center;gap:6px;font:inherit;line-height:1.45;letter-spacing:0;min-height:31px;padding:5px 12px;border:1px solid var(--line);border-radius:5px;background:var(--layer);color:var(--ink);text-align:center;white-space:normal;max-width:100%}
+#sszz-space-pilot select{font-size:12px;padding:3px 7px;appearance:auto}
+#sszz-space-pilot button:hover{background:var(--bar);border-color:var(--sub)}
+#sszz-space-pilot button.main{background:#0868b5;color:#fff;border-color:#0868b5}
+#sszz-space-pilot button.main:hover{background:#095996}
+#sszz-space-pilot .quiet{color:var(--blue);background:transparent;border-color:transparent;padding:4px}
+#sszz-space-pilot .danger{color:var(--red)}
+#sszz-space-pilot .muted{color:var(--sub);font-size:12px;overflow-wrap:anywhere}
+#sszz-space-pilot .demo{font-size:12px;margin:0 0 10px;min-height:32px;gap:7px;color:var(--sub)}
+#sszz-space-pilot .demo strong{font-weight:550;color:var(--ink)}
+#sszz-space-pilot .chrome{background:var(--bar);border-bottom:1px solid var(--line);padding:0 13px;min-height:38px;font-size:12px;gap:12px}
+#sszz-space-pilot .logo{color:var(--blue);display:flex}
+#sszz-space-pilot .repo{border-bottom:2px solid var(--blue);padding:9px 11px 7px;background:var(--layer);font-weight:550}
+#sszz-space-pilot .tabs{gap:0;background:var(--layer);border-bottom:1px solid var(--line);padding-left:8px}
+#sszz-space-pilot .tabs button{padding:9px 15px;border:0;border-top:2px solid transparent;border-right:1px solid var(--line);border-radius:0;background:transparent;color:var(--sub)}
+#sszz-space-pilot .tabs button[aria-pressed=true]{border-top-color:var(--blue);color:var(--ink);background:var(--bg)}
+#sszz-space-pilot .tabs button:hover{color:var(--blue)}
+#sszz-space-pilot svg{display:block;flex:none}
+#sszz-space-pilot .content{min-height:424px;max-width:840px;margin:auto;padding:26px 32px 28px}
+#sszz-space-pilot .caption{display:flex;align-items:center;gap:7px;color:var(--sub);font-size:12px;margin-bottom:6px}
+#sszz-space-pilot .section{border:1px solid var(--line);border-radius:7px;margin-top:18px}
+#sszz-space-pilot .unit{padding:16px 17px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+#sszz-space-pilot .unit+.unit{border-top:1px solid var(--line)}
+#sszz-space-pilot .fill{flex:1 1 200px;min-width:0}
+#sszz-space-pilot .badge{color:var(--blue);background:var(--sky);width:36px;height:36px;display:grid;place-items:center;border-radius:8px;flex:none}
+#sszz-space-pilot .state{color:var(--sub);font-size:12px;display:inline-flex;gap:6px;align-items:center}
+#sszz-space-pilot .state:before{content:'';background:currentColor;width:7px;height:7px;border-radius:50%}
+#sszz-space-pilot .ok{color:var(--good)}
+#sszz-space-pilot .warn{color:var(--warn)}
+#sszz-space-pilot .notify{display:flex;align-items:flex-start;gap:9px;padding:12px 15px;border-radius:5px;background:var(--layer);margin-top:16px}
+#sszz-space-pilot .notify svg{margin-top:2px;color:var(--blue)}
+#sszz-space-pilot .notify.warn svg{color:var(--warn)}
+#sszz-space-pilot .notify p{font-size:12px}
+#sszz-space-pilot .tag{font-size:11px;color:var(--blue);background:var(--sky);border-radius:4px;padding:2px 6px}
+#sszz-space-pilot .foot{font-size:11px;color:var(--sub);padding:5px 14px;background:var(--layer);border-top:1px solid var(--line)}
+#sszz-space-pilot .mono{font:12px/1.6 ui-monospace,SFMono-Regular,monospace;overflow-wrap:anywhere;color:var(--sub)}
+#sszz-space-pilot .scope{display:flex;align-items:center;gap:12px;padding:12px 14px}
+#sszz-space-pilot .scope+.scope{border-top:1px solid var(--line)}
+#sszz-space-pilot input{appearance:auto;width:16px;height:16px;margin:0;accent-color:#0873c7;flex:none}
+#sszz-space-pilot .actions{display:flex;justify-content:flex-end;gap:9px;flex-wrap:wrap;margin-top:20px}
+#sszz-space-pilot .narrow{max-width:590px;margin:auto}
+#sszz-space-pilot .pair{background:var(--sky);color:var(--blue);font:600 27px/1.5 ui-monospace,monospace;letter-spacing:5px;text-align:center;padding:12px;margin:16px 0;border-radius:6px}
+#sszz-space-pilot .audit{padding:11px 0;border-bottom:1px solid var(--line);font-size:12px}
+#sszz-space-pilot .summary{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:18px 0 12px}
+#sszz-space-pilot .metric{padding:14px 16px;background:var(--layer);border-radius:6px;min-width:0}
+#sszz-space-pilot .metric b{display:block;line-height:1.25;font-size:26px;margin-top:6px;font-weight:550;font-variant-numeric:tabular-nums}
+#sszz-space-pilot .plots{display:flex;flex-wrap:wrap;gap:12px}
+#sszz-space-pilot .plot{border:1px solid var(--line);padding:14px 16px;border-radius:6px;flex:2 1 290px;min-width:0}
+#sszz-space-pilot .plans{flex:1 1 170px}
+#sszz-space-pilot .bar{background:var(--line);height:5px;margin:4px 0 10px;border-radius:3px;overflow:hidden}
+#sszz-space-pilot .bar span{display:block;height:100%;background:var(--blue)}
+#sszz-space-pilot .agent{margin-top:16px;border-top:1px solid var(--line);padding-top:14px}
+#sszz-space-pilot .pad{margin-top:16px}
 @container (max-width:580px){
-#demo-space-pilot .content{padding:17px 14px;min-height:0}
-#demo-space-pilot .chrome{gap:8px}
-#demo-space-pilot .tabs button{padding:8px 10px}
-#demo-space-pilot .unit{padding:14px;gap:10px}
-#demo-space-pilot .unit .fill{flex-basis:160px}
-#demo-space-pilot .unit>button{width:100%}
-#demo-space-pilot .metric{padding:10px 8px}
-#demo-space-pilot .metric b{font-size:19px}
-#demo-space-pilot .summary{gap:6px}
-#demo-space-pilot .desktop{display:none}
-#demo-space-pilot .scope{padding:10px}
+#sszz-space-pilot .content{padding:17px 14px;min-height:0}
+#sszz-space-pilot .chrome{gap:8px}
+#sszz-space-pilot .tabs button{padding:8px 10px}
+#sszz-space-pilot .unit{padding:14px;gap:10px}
+#sszz-space-pilot .unit .fill{flex-basis:160px}
+#sszz-space-pilot .unit>button{width:100%}
+#sszz-space-pilot .metric{padding:10px 8px}
+#sszz-space-pilot .metric b{font-size:19px}
+#sszz-space-pilot .summary{gap:6px}
+#sszz-space-pilot .desktop{display:none}
+#sszz-space-pilot .scope{padding:10px}
 }
-@media(pointer:coarse){#demo-space-pilot :is(button,select){min-height:44px}}
+@media(pointer:coarse){#sszz-space-pilot :is(button,select){min-height:44px}}
 </style>
 <div class="demo row"><strong>交互原型</strong><span>全程模拟</span><label class="row">服务情景
 <select aria-label="服务情景" class="cursor-interaction"><option value="on">已运行</option><option value="off">服务已停</option><option value="busy">端口冲突</option><option value="absent">未安装</option><option value="slow">启动超时</option></select>
 </label></div>
 <div class="app">
-<div class="chrome row"><span class="logo"></span>CCLink Studio<span class="repo">demo-admin</span><span class="muted desktop">示例公司 · 运维</span></div>
+<div class="chrome row"><span class="logo"></span>CCLink Studio<span class="repo">sszz-admin</span><span class="muted desktop">深芯智造 · 运维</span></div>
 <div class="tabs row"></div>
 <div class="content" aria-live="polite"></div>
 <div class="foot row spread"></div>
 </div>
 <script>
 (()=>{
-const root=document.getElementById('demo-space-pilot')
+const root=document.getElementById('sszz-space-pilot')
 const select=root.querySelector('select'),view=root.querySelector('.content')
 const paths={
  box:'M12 2 3 7v10l9 5 9-5V7L12 2ZM3 7l9 5 9-5M12 12v10',
@@ -109,7 +109,7 @@ const msg=(text,c='')=>'<div class="notify '+c+'">'+icon('info')+'<p>'+text+'</p
 const st=(text,c='')=>'<span class="state '+c+'">'+text+'</span>'
 const title=(small,big)=>'<div class="caption">'+small+'</div><h1>'+big+'</h1>'
 const unit=(i,t,s,desc,action)=>'<div class="unit"><div class="badge">'+icon(i,20)+'</div><div class="fill"><div class="row"><h2>'+t+'</h2>'+s+'</div><div class="muted" style="margin-top:4px">'+desc+'</div></div>'+action+'</div>'
-const states={na:['待检查','先确认本机服务身份。不会读取业务数据。'],on:['运行中','已验证 com.example.admin · 由 macOS 管理'],off:['已停止','已注册，启动后会恢复邮件监听。'],slow:['已停止','已注册，启动后会恢复邮件监听。'],busy:['端口冲突','18080 由其他进程占用。请在系统中核实，Studio 不会结束进程。'],absent:['未安装','请由管理员独立部署并登记服务。不会运行仓库中的脚本。'],timeout:['状态待核实','15 秒内未收到就绪响应。请检查系统服务，避免重复启动。']}
+const states={na:['待检查','先确认本机服务身份。不会读取业务数据。'],on:['运行中','已验证 cn.sszz.admin · 由 macOS 管理'],off:['已停止','已注册，启动后会恢复邮件监听。'],slow:['已停止','已注册，启动后会恢复邮件监听。'],busy:['端口冲突','8322 由其他进程占用。请在系统中核实，Studio 不会结束进程。'],absent:['未安装','请由管理员独立部署并登记服务。不会运行仓库中的脚本。'],timeout:['状态待核实','15 秒内未收到就绪响应。请检查系统服务，避免重复启动。']}
 const scopes=[['运营概览','总用户数、今日新增、今日日活'],['日活趋势','最近 30 天的日期和人数'],['套餐分布','各套餐的用户数量']]
 const events=['已核验本机服务身份','已请求启动系统服务','服务启动并通过就绪检查','用户取消了启动','用户拒绝数据访问','后台批准只读访问','已撤销页面访问','会话过期，已清空数据','执行代码变化，旧授权失效','后台拒绝配对','服务检查未通过','启动超时，禁止重复启动','展示配置已更新，权限不变','已取消配对']
 const fresh=env=>({env,page:'settings',status:'na',granted:false,opts:[true,true,true],rev:1,reason:'',log:[],center:false})
@@ -131,8 +131,8 @@ function settings(){
  const [text,desc]=states[s.status],up=s.status==='on',down=['off','slow'].includes(s.status)
  let control=down?b('start','启动服务','main'):b('check',s.status==='na'?'检查服务':'重新检查',s.status==='na'?'main':'')
  let permission=s.granted?b('revoke','撤销访问','danger'):up?b('ask','申请只读访问','main'):''
- return '<div class="row spread"><div>'+title('个性化设置 / demo-admin','后台服务')+'</div>'+b('log','访问记录','quiet')+'</div>'+
- '<div class="section">'+unit('server','示例公司运维后台',st(text,up?'ok':s.status==='na'?'':'warn'),desc,control)+
+ return '<div class="row spread"><div>'+title('个性化设置 / sszz-admin','后台服务')+'</div>'+b('log','访问记录','quiet')+'</div>'+
+ '<div class="section">'+unit('server','深芯智造运维后台',st(text,up?'ok':s.status==='na'?'':'warn'),desc,control)+
  unit('shield','运营数据',st(s.granted?'已授权':'未授权',s.granted?'ok':''),s.granted?grantedNames()+' · 本次打开有效':up?'可申请读取汇总数据，不含用户明细。':'服务就绪后，可选择允许读取的统计项。',permission)+'</div>'+
  (s.reason?msg(s.reason,'warn'):msg(s.granted?'仅限当前空间和代码版本。撤销会清空页面数据，后台继续运行。':'启动服务和读取数据需要分别确认。页面和 Agent 均拿不到管理员密码。'))+
  '<div class="row spread pad"><span class="mono">应用/App.tsx · '+version()+'</span>'+b('overview',s.granted?'查看运营概览 →':'查看示例概览 →','quiet')+'</div>'+
@@ -141,19 +141,19 @@ function settings(){
 function confirmScreen(){
  const cancel=b('cancel','取消')
  let body=''
- if(s.page==='start')body=title('Studio / 本机系统服务','启动示例公司运维后台？')+
- '<div class="section">'+unit('server','com.example.admin',st('已停止'),'macOS · 当前用户 · 已登记的安装实例','')+'</div>'+
+ if(s.page==='start')body=title('Studio / 本机系统服务','启动深芯智造运维后台？')+
+ '<div class="section">'+unit('server','cn.sszz.admin',st('已停止'),'macOS · 当前用户 · 已登记的安装实例','')+'</div>'+
  msg('后台会连接已配置的邮箱，恢复收件并处理新邮件。关闭空间或退出 Studio 后仍会继续运行。','warn')+
  '<p class="pad">本次只请求系统启动一次，不会授予页面任何数据权限。</p>'+act(cancel,b('run','确认启动','main'))
  if(s.page==='ask')body=title('Studio · 1 / 2','允许此版本读取哪些数据？')+
- '<div class="muted">demo-admin · '+version()+' · 整个空间页面共享 · 本次打开，最长 8 小时</div><div class="row pad">'+icon('server')+'示例公司运维后台 <span class="mono">本机 · com.example.admin</span></div>'+scopeList(true)+
+ '<div class="muted">sszz-admin · '+version()+' · 整个空间页面共享 · 本次打开，最长 8 小时</div><div class="row pad">'+icon('server')+'深芯智造运维后台 <span class="mono">本机 · cn.sszz.admin</span></div>'+scopeList(true)+
  msg('仅从本机运维后台读取汇总。不能查看个人资料、发送邮件、退款或更改配置。')+
  act(b('deny','拒绝'),b('pair','确认范围，前往后台','main'))
  if(s.page==='pair')body=title('Studio / 等待管理员确认','核对配对码')+
- '<p class="muted">请在已登录的示例公司运维后台核对以下号码和数据范围。</p><div class="pair">483 219</div><p>'+grantedNames()+' · 只读</p>'+
+ '<p class="muted">请在已登录的深芯智造运维后台核对以下号码和数据范围。</p><div class="pair">483 219</div><p>'+grantedNames()+' · 只读</p>'+
  msg('示例配对码。正式申请 2 分钟内有效。这里不会要求你输入管理密码。')+act(cancel,b('admin','切换到模拟管理后台 ↗','main'))
- if(s.page==='admin')body=title('示例公司运维后台 · 模拟独立窗口 · 2 / 2','确认来自 Studio 的访问申请')+
- '<p class="muted">已登录操作员 · demo-admin · '+version()+' · 本次打开，最长 8 小时</p><div class="pair">483 219</div><p>只读 · '+grantedNames()+'</p>'+
+ if(s.page==='admin')body=title('深芯智造运维后台 · 模拟独立窗口 · 2 / 2','确认来自 Studio 的访问申请')+
+ '<p class="muted">已登录操作员 · sszz-admin · '+version()+' · 本次打开，最长 8 小时</p><div class="pair">483 219</div><p>只读 · '+grantedNames()+'</p>'+
  msg('请核对申请来自你刚刚操作的空间，且配对码与 Studio 一致。')+
  act(b('reject','拒绝申请'),b('allow','批准并返回 Studio','main'))
  if(s.page==='log')body=title('个性化设置 / 后台服务','访问记录')+

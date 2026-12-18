@@ -59,6 +59,7 @@ import { useAgentWebResourceLaunchRequests } from './bootstrap/use-agent-web-res
 import { useComponentSetupOnboarding } from './bootstrap/use-component-setup-onboarding'
 import { OwnerBackground } from './features/owner/owner-panel'
 import './features/owner/owner-desk-surface'
+import { CclinkAccountEntry } from './features/cclink-remote/CclinkAccountEntry'
 import { BotTopbarActions, showBotList } from './features/owner/bot-topbar-actions'
 import { useOtherConversationsWaiting } from './features/agent-conversations/local-session-sidebar'
 import { HubAgent } from './features/project-hub/HubAgent'
@@ -325,7 +326,13 @@ function MainLayout(): React.ReactElement {
             )
           )
             return
-          if (!button || button.closest('[aria-controls="studio-settings-page"]')) return
+          if (
+            !button ||
+            button.closest(
+              '[aria-controls="studio-settings-page"], .cclink-account-trigger, .cclink-account-dialog',
+            )
+          )
+            return
           useAppPageStore.getState().showWorkbench()
           // 从 Studio 设置回来时只显示对应的左栏视图，不收起（ADR 0042 §3）。必须在捕获阶段处理：
           // 冒泡阶段的 onClick 已经看到切回后的工作台，会把这次点击当成「收起」。
@@ -481,6 +488,7 @@ function MainLayout(): React.ReactElement {
               <IconConversation size={16} />
             </button>
           </div>
+          <CclinkAccountEntry />
         </div>
       </div>
 

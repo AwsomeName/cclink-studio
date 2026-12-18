@@ -15,6 +15,7 @@ import { join } from 'node:path'
 
 interface PersistedSession {
   schemaVersion: 1
+  accountOnly?: true
   refreshToken: string
   expiresAt: number
   updatedAt: number
@@ -33,6 +34,7 @@ export class CclinkSessionStore {
       const parsed = JSON.parse(readFileSync(this.filePath, 'utf8')) as Partial<PersistedSession>
       if (
         parsed.schemaVersion !== 1 ||
+        (parsed.accountOnly !== undefined && parsed.accountOnly !== true) ||
         typeof parsed.refreshToken !== 'string' ||
         parsed.refreshToken.length === 0 ||
         parsed.refreshToken.length > 4096 ||
@@ -50,7 +52,7 @@ export class CclinkSessionStore {
     }
   }
 
-  save(refreshToken: string, expiresAt: number): void {
+  save(refreshToken: string, expiresAt: number, accountOnly = false): void {
     const token = refreshToken.trim()
     if (!token || token.length > 4096 || !Number.isFinite(expiresAt)) {
       throw new Error('CCLink Session 数据无效')
@@ -63,6 +65,7 @@ export class CclinkSessionStore {
     const data: PersistedSession = {
       schemaVersion: 1,
       refreshToken: token,
+      ...(accountOnly ? { accountOnly: true as const } : {}),
       expiresAt,
       updatedAt: Date.now(),
     }

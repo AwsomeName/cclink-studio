@@ -1,30 +1,31 @@
 /* Shared layout of every settings surface: Studio 设置, 项目设置 and Bot 设置.
-   One centred column of the same width, content flush with the column edges,
-   one page-title size. Sections must not set their own max-width or side padding,
+   Content fills the available width inside the scroller's padding.
+   Sections share a title size and must not set their own max-width or side padding,
    and responsive rules query the settings-content container rather than the
    window, because the nav and Agent panel take an unknown share.
    Checked by scripts/settings-width-smoke.mjs. */
 .settings-page .settings-content,
 .project-settings-page,
 .own-instance-layout .own-instance-body {
-  /* Keeps the column in place between sections with and without a scrollbar. */
+  /* Keep both edges stable between sections with and without a scrollbar. */
   scrollbar-gutter: stable;
 }
 .settings-page .settings-content {
   min-width: 0;
 }
+.project-settings-page {
+  padding: 24px 32px;
+}
 .settings-page .settings-content > *,
+.project-settings-page > .workspace-settings-form,
 .own-instance-layout .own-instance-body > * {
   box-sizing: border-box;
   width: 100%;
-  max-width: 960px;
-  margin-inline: auto;
+  max-width: none;
+  margin-inline: 0;
 }
 .project-settings-page > .workspace-settings-form {
-  box-sizing: content-box;
-  max-width: 960px;
-  margin-inline: auto;
-  padding: 24px 32px;
+  padding: 0;
 }
 
 .settings-page .settings-content > .settings-section > h2,

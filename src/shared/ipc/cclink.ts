@@ -25,7 +25,7 @@ export interface CclinkImageUploadProgress {
 
 export interface CclinkApiContract {
   listServers(): Promise<CclinkServer[]>
-  connectRealtime(): Promise<CclinkRealtimeStatus>
+  connectRealtime(consent?: 'register-device'): Promise<CclinkRealtimeStatus>
   getRealtimeStatus(): Promise<CclinkRealtimeStatus>
   browseDirectory(input: { serverId: string; path: string }): Promise<RemoteFileTreeResult>
   openWorkspace(input: {
@@ -330,7 +330,9 @@ function isOptionalEventString(value: unknown, maxLength: number): boolean {
 
 export const cclinkIpc = {
   listServers: defineIpcCall<[], CclinkServer[]>('cclink:listServers'),
-  connectRealtime: defineIpcCall<[], CclinkRealtimeStatus>('cclink:connectRealtime'),
+  connectRealtime: defineIpcCall<[consent?: 'register-device'], CclinkRealtimeStatus>(
+    'cclink:connectRealtime',
+  ),
   getRealtimeStatus: defineIpcCall<[], CclinkRealtimeStatus>('cclink:getRealtimeStatus'),
   browseDirectory: defineIpcCall<[input: { serverId: string; path: string }], RemoteFileTreeResult>(
     'cclink:browseDirectory',

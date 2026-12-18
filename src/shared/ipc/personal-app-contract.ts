@@ -106,6 +106,13 @@ const create = z
   })
   .strict()
 export const customRequestSchema = z.union([
+  base
+    .extend({
+      action: z.enum(['startService', 'grantService', 'stopService', 'denyService']),
+      digest: z.string().regex(/^[0-9a-f]{64}$/),
+      serviceHash: z.string().regex(/^[0-9a-f]{64}$/),
+    })
+    .strict(),
   create,
   base
     .extend({
@@ -118,6 +125,8 @@ export const customRequestSchema = z.union([
         'default',
         'cancel',
         'stopEdit',
+        'serviceProgress',
+        'cancelService',
         'enableEditor',
         'revoke',
       ]),

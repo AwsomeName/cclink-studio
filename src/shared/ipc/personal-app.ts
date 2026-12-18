@@ -65,6 +65,18 @@ export interface PersonalAppStatus {
 }
 export type CustomRequest = z.infer<typeof customRequestSchema>
 export interface CustomStatus {
+  service?: {
+    hash: string
+    publisher: string
+    size: number
+    received: number
+    phase?: 'download' | 'verify' | 'start'
+    cached: boolean
+    running: boolean
+    granted: boolean
+    error?: string
+  }
+  serviceError?: string
   root?: string
   origin?: string
   branch?: string

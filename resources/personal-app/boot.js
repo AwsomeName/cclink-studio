@@ -32,7 +32,23 @@ try {
   let currentPage = ''
   let snapshot = data
   let files = info.custom ? data : {}
+  // Startup mounts the guest only after its first React commit.
+  let signalVisible
+  const firstVisible = new Promise((resolve) => {
+    signalVisible = resolve
+  })
   const studio = Object.freeze({
+    ...(info.custom && !preview && info.checklist
+      ? {
+          api: Object.freeze({
+            async read(op) {
+              if (op !== 'checks.list') throw Error('未授权的操作')
+              await firstVisible
+              return call('api-read', op)
+            },
+          }),
+        }
+      : {}),
     get files() {
       return files
     },
@@ -83,6 +99,7 @@ try {
     let nextRead = 0
     async function update() {
       const route = await call('route')
+      if (route.visible) signalVisible()
       if (
         route.visible &&
         !preview &&

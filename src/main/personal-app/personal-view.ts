@@ -82,6 +82,7 @@ interface ViewOptions {
     page: string
     home: string
     align: string
+    checklist?: () => Promise<unknown>
     documents: (body: unknown) => Promise<unknown>
   }
   preview: boolean
@@ -330,6 +331,7 @@ export class PersonalView {
       if (name === 'data')
         return Response.json({
           custom: this.options.custom?.home,
+          checklist: !this.options.preview && !!this.options.custom?.checklist,
           data: this.options.data,
           preview: this.options.preview,
           pages: this.options.pages,
@@ -356,7 +358,7 @@ export class PersonalView {
     if (
       req.method !== 'POST' ||
       !req.body ||
-      !['save', 'dirty', 'records', 'navigate', 'files'].includes(name)
+      !['save', 'dirty', 'records', 'navigate', 'files', 'api-read'].includes(name)
     )
       return deny()
     const reader = req.body.getReader()
@@ -374,6 +376,12 @@ export class PersonalView {
     }
     const body = JSON.parse(Buffer.concat(chunks).toString())
     if (this.closed || !this.options.valid()) return deny()
+    if (name === 'api-read') {
+      const read = this.options.custom?.checklist
+      if (body !== 'checks.list' || !read || !this.mounted || this.options.preview) return deny()
+      const items = await read()
+      return !this.mounted || this.closed || !this.options.valid() ? deny() : Response.json(items)
+    }
     if (name === 'files') {
       if (!this.options.custom || !this.mounted || this.options.preview || this.saving)
         return deny()

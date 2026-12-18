@@ -1,0 +1,149 @@
+.cclink-account-trigger,
+.cclink-account-dialog {
+  -webkit-app-region: no-drag;
+  color: var(--text-active);
+  white-space: nowrap;
+}
+.cclink-account-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 10px 0 3px;
+  padding: 0 11px;
+  height: 28px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 550;
+  background: #1767d4;
+  color: white;
+}
+.cclink-account-trigger:hover {
+  background: #1258ba;
+}
+.cclink-account-trigger[data-signed='true'] {
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+}
+.cclink-account-trigger[data-signed='true']:hover {
+  background: var(--bg-active);
+}
+.cclink-account-dialog {
+  margin: auto;
+  padding: 0;
+  width: min(400px, 95vw);
+  color: var(--text-primary);
+  white-space: normal;
+  background: var(--bg-workbench);
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+  box-shadow: var(--shadow-overlay);
+}
+.cclink-account-dialog::backdrop {
+  background: rgb(10 18 32 / 36%);
+}
+.cclink-account-dialog > section {
+  display: grid;
+  gap: 10px;
+  padding: 25px;
+}
+.cclink-account-dialog h2 {
+  margin: 0 24px 0 0;
+  font-size: 18px;
+  color: var(--text-active);
+}
+.cclink-account-dialog p {
+  margin: 0 0 8px;
+  color: var(--text-secondary);
+  line-height: 1.65;
+  font-size: 13px;
+}
+.cclink-account-dialog button {
+  border-radius: 6px;
+  min-height: 32px;
+}
+.cclink-account-close {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  top: 12px;
+  right: 12px;
+}
+.cclink-account-dialog[data-menu='true'] {
+  margin: calc(var(--titlebar-height) + 5px) 10px auto auto;
+  width: 244px;
+  border-radius: 10px;
+  box-shadow: var(--shadow-elevated);
+}
+.cclink-account-dialog[data-menu='true']::backdrop {
+  background: transparent;
+}
+.cclink-account-dialog[data-menu='true'] section {
+  padding: 15px;
+  gap: 4px;
+}
+.cclink-account-dialog[data-menu='true'] h2 {
+  font-size: 15px;
+}
+.cclink-account-dialog[data-menu='true'] button {
+  text-align: left;
+}
+.cclink-phone-form {
+  display: grid;
+  gap: 12px;
+  font-size: 13px;
+}
+.cclink-phone-form label {
+  display: grid;
+  gap: 6px;
+}
+.cclink-phone-form input {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  border-radius: 6px;
+  padding: 0 10px;
+}
+.cclink-sms-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  margin-top: 6px;
+}
+.cclink-sms-row button {
+  min-width: 104px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+}
+.cclink-sms-row button:hover:enabled {
+  border-color: var(--accent);
+}
+.cclink-phone-form [role='status'] {
+  min-height: 17px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.cclink-auth-error {
+  color: #ef6868;
+}
+[data-theme='light'] .cclink-auth-error {
+  color: #b63232;
+}
+.cclink-account-dialog .cclink-primary {
+  min-height: 36px;
+  background: #1767d4;
+}
+.cclink-account-dialog .cclink-primary:hover:enabled {
+  background: #1258ba;
+}
+.cclink-phone-form button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+@media (max-width: 1100px) {
+  .cclink-account-trigger {
+    padding: 0 7px;
+    gap: 4px;
+    margin-left: 0;
+  }
+}

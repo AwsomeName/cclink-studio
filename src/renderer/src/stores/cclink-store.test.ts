@@ -92,6 +92,25 @@ describe('cclink session selection ownership', () => {
     expect(connectRealtime).not.toHaveBeenCalled()
   })
 
+  it('blocks background connections after signing in from the title bar', async () => {
+    const phoneLogin = vi.fn().mockResolvedValue({ success: true, user: { id: 'user-1' } })
+    const connectRealtime = vi.fn().mockResolvedValue({ state: 'online' })
+    const listServers = vi.fn().mockResolvedValue([])
+    vi.stubGlobal('window', {
+      cclinkStudio: { auth: { phoneLogin }, cclink: { connectRealtime, listServers } },
+    })
+    useCclinkStore.setState({ initialized: true, service: { configured: true } })
+    const store = useCclinkStore.getState()
+    await expect(store.login('13800000000', '123456', 'account')).resolves.toBe(true)
+    expect(phoneLogin).toHaveBeenCalledWith('13800000000', '123456', 'account')
+    await expect(store.connectRealtime()).resolves.toBe(false)
+    expect(connectRealtime).not.toHaveBeenCalled()
+    expect(listServers).not.toHaveBeenCalled()
+    await expect(store.connectRealtime('register-device')).resolves.toBe(true)
+    expect(connectRealtime).toHaveBeenCalledWith('register-device')
+    expect(listServers).toHaveBeenCalledOnce()
+  })
+
   it('starts the realtime connection only after an explicit request', async () => {
     const connectRealtime = vi.fn().mockResolvedValue({ state: 'online' })
     const listServers = vi.fn().mockResolvedValue([])

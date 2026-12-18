@@ -1,3 +1,4 @@
+import { CclinkPhoneForm } from './CclinkPhoneForm'
 import { useWorkspaceOpenStore } from '../workspace-open/workspace-open-store'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CclinkServer, CclinkTreeNode } from '@shared/cclink'
@@ -26,10 +27,6 @@ export function CclinkWorkspacePicker({
   onWorkspaceOpened?: () => void
 }): React.ReactElement {
   const state = useCclinkStore()
-  const [phone, setPhone] = useState('')
-  const [code, setCode] = useState('')
-  const [codeSent, setCodeSent] = useState(false)
-  const [notice, setNotice] = useState<string | null>(null)
   const [selectedServer, setSelectedServer] = useState<CclinkServer | null>(null)
 
   useEffect(() => {
@@ -55,53 +52,10 @@ export function CclinkWorkspacePicker({
           <IconCloud size={22} />
           <div>
             <strong>登录 CCLink</strong>
-            <span>仅托管远程服务需要登录</span>
+            <span>首次验证会注册账号。连接会登记本机，名额已满时可能断开其他设备的远程连接。</span>
           </div>
         </div>
-        <label>
-          手机号
-          <input
-            value={phone}
-            onChange={(event) => setPhone(event.target.value.replace(/\D/gu, '').slice(0, 11))}
-            inputMode="numeric"
-            placeholder="请输入手机号"
-          />
-        </label>
-        <div className="cclink-code-row">
-          <label>
-            验证码
-            <input
-              value={code}
-              onChange={(event) => setCode(event.target.value.replace(/\D/gu, '').slice(0, 8))}
-              inputMode="numeric"
-              placeholder="短信验证码"
-            />
-          </label>
-          <button
-            type="button"
-            disabled={state.loading || !/^1[3-9]\d{9}$/u.test(phone)}
-            onClick={() => {
-              setNotice(null)
-              void state.sendCode(phone).then((result) => {
-                setCodeSent(result.success)
-                setNotice(result.success ? '验证码已发送' : result.error || '发送失败')
-              })
-            }}
-          >
-            {codeSent ? '重新发送' : '发送验证码'}
-          </button>
-        </div>
-        {(notice || state.error) && (
-          <div className="cclink-inline-notice">{notice || state.error}</div>
-        )}
-        <button
-          className="cclink-primary"
-          type="button"
-          disabled={state.loading || !/^1[3-9]\d{9}$/u.test(phone) || !/^\d{4,8}$/u.test(code)}
-          onClick={() => void state.login(phone, code)}
-        >
-          {state.loading ? '登录并连接中…' : '登录并连接远程服务'}
-        </button>
+        <CclinkPhoneForm remote />
         <p>登录不会解锁或限制本地工作区、Agent、浏览器、编辑器、Terminal、数据源或 Android。</p>
       </div>
     )
@@ -122,13 +76,17 @@ export function CclinkWorkspacePicker({
       <div className="cclink-panel-state">
         <IconCloud size={26} />
         <strong>CCLink 远程连接未启动</strong>
-        <span>明确连接，或存在已打开的远程工作区时，才会启动远程实时通道。</span>
+        <span>
+          {state.session.accountOnly
+            ? '连接会登记本机并占用远程设备名额。名额已满时，其他设备的远程连接可能会断开。'
+            : '明确连接，或存在已打开的远程工作区时，才会启动远程实时通道。'}
+        </span>
         {state.error && <span>{state.error}</span>}
         <button
           className="cclink-primary"
           type="button"
           disabled={state.loading}
-          onClick={() => void state.connectRealtime()}
+          onClick={() => void state.connectRealtime('register-device')}
         >
           {state.loading ? '连接中…' : '连接 CCLink 远程服务'}
         </button>

@@ -92,6 +92,8 @@ describe('preload event payload parsers', () => {
       },
     }
     expect(parseAuthSessionEvent(session)).toBe(session)
+    expect(parseAuthSessionEvent({ ...session, accountOnly: true })?.accountOnly).toBe(true)
+    expect(parseAuthSessionEvent({ ...session, accountOnly: 'false' })).toBeNull()
     expect(parseAuthSessionEvent({ loggedIn: true, user: { id: 'user-1' } })).toBeNull()
     expect(
       parseAuthSessionEvent({ ...session, user: { ...session.user, nickname: 'x'.repeat(513) } }),

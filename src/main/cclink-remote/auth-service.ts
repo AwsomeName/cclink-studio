@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { CclinkIdentity } from '../../shared/cclink'
-import type { CclinkUserProfile } from '../../shared/ipc/auth'
+import type { AuthSession, CclinkUserProfile } from '../../shared/ipc/auth'
 import { callCclinkCloud, decodeUserSigUserId, isTerminalAuthError } from './cloud-function-client'
 import { CclinkSessionStore } from './session-store'
 
@@ -23,11 +23,7 @@ interface DeviceIdentity {
   name: string
 }
 
-export interface SessionRestoreResult {
-  loggedIn: boolean
-  user: CclinkUserProfile | null
-  offline?: boolean
-}
+const authTimeout = () => AbortSignal.timeout(15000)
 
 export class CclinkAuthService {
   private readonly sessionStore: CclinkSessionStore
@@ -38,7 +34,9 @@ export class CclinkAuthService {
   private accessTokenExpiresAt = 0
   private user: CclinkUserProfile | null = null
   private identity: CclinkIdentity | null = null
-  private inFlightRefresh: Promise<DesktopAuthData> | null = null
+  private inFlightRefresh: Promise<void> | null = null
+  private accountOnly = false
+  private generation = 0
 
   constructor(
     private readonly baseUrl: string | null,
@@ -50,7 +48,9 @@ export class CclinkAuthService {
   }
 
   initialize(): void {
-    this.refreshToken = this.sessionStore.load()?.refreshToken ?? null
+    const saved = this.sessionStore.load()
+    this.refreshToken = saved?.refreshToken ?? null
+    this.accountOnly = Boolean(saved?.accountOnly)
     this.removePersistedUserProfile()
     this.user = null
     this.accessToken = null
@@ -70,32 +70,50 @@ export class CclinkAuthService {
 
   async sendSmsCode(phone: string): Promise<{ success: boolean; error?: string }> {
     try {
-      await callCclinkCloud(this.baseUrl, 'desktopSendSmsCode', { phone })
+      await callCclinkCloud(this.baseUrl, 'desktopSendSmsCode', { phone }, authTimeout())
       return { success: true }
     } catch (error) {
       return { success: false, error: describeError(error) }
     }
   }
 
-  async login(phone: string, code: string): Promise<CclinkUserProfile> {
-    const device = this.getOrCreateDevice()
-    const data = await callCclinkCloud<DesktopAuthData>(this.baseUrl, 'desktopLoginByPhone', {
-      phone,
-      code,
-      device_id: device.id,
-      device_name: device.name,
-      platform: 'desktop',
-    })
-    this.acceptDesktopAuth(data, device, phone)
+  async login(phone: string, code: string, mode?: 'account'): Promise<CclinkUserProfile> {
+    const generation = ++this.generation
+    const device = mode === 'account' ? null : this.getOrCreateDevice()
+    const data = await callCclinkCloud<DesktopAuthData>(
+      this.baseUrl,
+      'desktopLoginByPhone',
+      {
+        phone,
+        code,
+        ...(device && { device_id: device.id, device_name: device.name }),
+        platform: 'desktop',
+      },
+      authTimeout(),
+    )
+    if (this.generation !== generation) throw new Error('登录状态已变化')
+    this.acceptDesktopAuth(data, device, !device, phone)
     return this.user!
   }
 
-  async restoreSession(): Promise<SessionRestoreResult> {
-    if (!this.refreshToken) return { loggedIn: false, user: null }
+  currentSession(): AuthSession {
+    return {
+      loggedIn: Boolean(this.user),
+      user: this.user,
+      ...(this.accountOnly && { accountOnly: true }),
+    }
+  }
+
+  async restoreSession(): Promise<AuthSession> {
+    if (!this.refreshToken || (this.user && Date.now() < this.accessTokenExpiresAt))
+      return this.currentSession()
+    const generation = this.generation
     try {
-      await this.refreshDesktopAuth()
-      return { loggedIn: true, user: this.user }
+      // Showing an account in the title bar must never register a device, even for legacy sessions.
+      await this.refreshDesktopAuth(false)
+      return this.currentSession()
     } catch (error) {
+      if (generation !== this.generation) return this.currentSession()
       if (isTerminalAuthError(error)) {
         this.logout()
         return { loggedIn: false, user: null }
@@ -104,16 +122,31 @@ export class CclinkAuthService {
     }
   }
 
+  async registerRemoteDevice(): Promise<void> {
+    if (!this.accountOnly) return
+    const generation = this.generation
+    try {
+      await this.refreshDesktopAuth(true)
+    } catch (error) {
+      if (generation === this.generation && isTerminalAuthError(error)) this.logout()
+      throw error
+    }
+  }
+
   async ensureIdentity(): Promise<CclinkIdentity> {
+    if (this.accountOnly) throw new Error('请先在远程设备与主机中连接 CCLink 远程服务')
     if (this.identity && this.accessToken && Date.now() < this.accessTokenExpiresAt)
       return this.identity
-    await this.refreshDesktopAuth()
+    await this.refreshDesktopAuth(true)
     if (!this.identity) throw new Error('CCLink 云服务未返回远程身份')
     return this.identity
   }
 
   logout(): void {
     this.sessionStore.clear()
+    this.generation++
+    this.inFlightRefresh = null
+    this.accountOnly = false
     this.refreshToken = null
     this.accessToken = null
     this.accessTokenExpiresAt = 0
@@ -126,25 +159,36 @@ export class CclinkAuthService {
     }
   }
 
-  private async refreshDesktopAuth(): Promise<DesktopAuthData> {
-    if (this.inFlightRefresh) return this.inFlightRefresh
+  private async refreshDesktopAuth(registerDevice: boolean): Promise<void> {
+    const generation = this.generation
+    while (this.inFlightRefresh) {
+      await this.inFlightRefresh
+      if (generation !== this.generation) throw new Error('登录状态已变化')
+      if (!registerDevice || this.identity) return
+    }
     const refreshToken = this.refreshToken
     if (!refreshToken) throw new Error('请先登录 CCLink')
-    const device = this.getOrCreateDevice()
-    const request = callCclinkCloud<DesktopAuthData>(this.baseUrl, 'desktopRefresh', {
-      refreshToken,
-      device_id: device.id,
-      device_name: device.name,
-      platform: 'desktop',
-      os: `${platform()} ${release()}`,
-    }).then((data) => {
-      if (this.refreshToken !== refreshToken) throw new Error('登录状态已变化')
-      this.acceptDesktopAuth(data, device)
-      return data
+    const device = registerDevice ? this.getOrCreateDevice() : null
+    const request = callCclinkCloud<DesktopAuthData>(
+      this.baseUrl,
+      'desktopRefresh',
+      {
+        refreshToken,
+        ...(device && {
+          device_id: device.id,
+          device_name: device.name,
+          os: `${platform()} ${release()}`,
+        }),
+        platform: 'desktop',
+      },
+      authTimeout(),
+    ).then((data) => {
+      if (this.generation !== generation) throw new Error('登录状态已变化')
+      this.acceptDesktopAuth(data, device, !device && this.accountOnly)
     })
     this.inFlightRefresh = request
     try {
-      return await request
+      await request
     } finally {
       if (this.inFlightRefresh === request) this.inFlightRefresh = null
     }
@@ -152,7 +196,8 @@ export class CclinkAuthService {
 
   private acceptDesktopAuth(
     data: DesktopAuthData,
-    device: DeviceIdentity,
+    device: DeviceIdentity | null,
+    accountOnly: boolean,
     fallbackPhone?: string,
   ): void {
     const accessToken = text(data.session?.accessToken)
@@ -161,7 +206,31 @@ export class CclinkAuthService {
     if (!accessToken || !refreshToken || !Number.isFinite(expiresIn) || expiresIn <= 0) {
       throw new Error('CCLink 云服务未返回完整 Session')
     }
-    const user = normalizeUser(data.user, fallbackPhone, this.user)
+    const user = normalizeUser(data.user, fallbackPhone)
+    const imUserId = text(data.user?.imUserId ?? data.user?.im_user_id)
+    if (
+      !user.id ||
+      (imUserId && imUserId !== user.id) ||
+      (!fallbackPhone && this.user && this.user.id !== user.id)
+    )
+      throw new Error('CCLink 云服务未返回一致的账号身份')
+    const identity = device ? this.remoteIdentity(data, device, user, accessToken) : null
+    const expiresAt = Date.now() + expiresIn * 1000
+    this.sessionStore.save(refreshToken, expiresAt, accountOnly)
+    this.user = user
+    this.refreshToken = refreshToken
+    this.accessToken = accessToken
+    this.accessTokenExpiresAt = expiresAt
+    this.identity = identity
+    this.accountOnly = accountOnly
+  }
+
+  private remoteIdentity(
+    data: DesktopAuthData,
+    device: DeviceIdentity,
+    user: CclinkUserProfile,
+    accessToken: string,
+  ): CclinkIdentity {
     const imUserId = text(data.user?.imUserId ?? data.user?.im_user_id)
     const clientImUserId = text(
       data.im?.userId ?? data.user?.clientImUserId ?? data.user?.client_im_user_id,
@@ -181,13 +250,7 @@ export class CclinkAuthService {
     const signedUserId = decodeUserSigUserId(imUserSig)
     if (signedUserId && signedUserId !== clientImUserId)
       throw new Error('CCLink UserSig 身份不匹配')
-    const expiresAt = Date.now() + expiresIn * 1000
-    this.sessionStore.save(refreshToken, expiresAt)
-    this.user = user
-    this.refreshToken = refreshToken
-    this.accessToken = accessToken
-    this.accessTokenExpiresAt = expiresAt
-    this.identity = {
+    return {
       accountUserId: user.id,
       imUserId,
       clientImUserId,
@@ -227,14 +290,13 @@ export class CclinkAuthService {
 function normalizeUser(
   source: Record<string, unknown> | undefined,
   fallbackPhone: string | undefined,
-  cached: CclinkUserProfile | null,
 ): CclinkUserProfile {
   const src = source ?? {}
-  const phone = text(src.phone ?? src.mobile ?? fallbackPhone) || cached?.phone || null
+  const phone = text(src.phone ?? src.mobile ?? fallbackPhone) || null
   return {
-    id: text(src.id ?? src.userId ?? src.user_id) || cached?.id || (phone ? `phone:${phone}` : ''),
-    nickname: text(src.nickname ?? src.name) || cached?.nickname || '',
-    avatarUrl: text(src.avatarUrl ?? src.avatar_url) || cached?.avatarUrl || '',
+    id: text(src.id ?? src.userId ?? src.user_id),
+    nickname: text(src.nickname ?? src.name),
+    avatarUrl: text(src.avatarUrl ?? src.avatar_url),
     phone,
     loginMethod: 'phone',
     lastLoginAt: Date.now(),
@@ -268,5 +330,7 @@ function expiresInFrom(value?: string | null): number {
   return Number.isFinite(time) ? Math.max(1, Math.floor((time - Date.now()) / 1000)) : 86400 * 90
 }
 function describeError(error: unknown): string {
+  if (error instanceof TypeError || (error instanceof Error && error.name === 'TimeoutError'))
+    return '连接 CCLink 失败，请检查网络后重试'
   return error instanceof Error ? error.message : 'CCLink 服务请求失败'
 }

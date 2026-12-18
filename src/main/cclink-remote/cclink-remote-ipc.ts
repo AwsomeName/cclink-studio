@@ -2,7 +2,7 @@ import { app, type BrowserWindow } from 'electron'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { agentImagesSchema } from '../../shared/ipc/image-attachment-schema'
-import { authIpc, authIpcEvents } from '../../shared/ipc/auth'
+import { authIpc, authIpcEvents, type AuthSession } from '../../shared/ipc/auth'
 import { cclinkIpc, cclinkIpcEvents } from '../../shared/ipc/cclink'
 import { remoteIpc } from '../../shared/ipc/remote'
 import {
@@ -133,11 +133,7 @@ export function registerCclinkRemoteIpc(
   const draftStore = new RemoteFileDraftStore(
     join(app.getPath('userData'), 'remote-workspaces', 'file-drafts.json'),
   )
-  const sendSession = (session: {
-    loggedIn: boolean
-    user: ReturnType<typeof service.auth.getUser>
-    offline?: boolean
-  }): void => {
+  const sendSession = (session: AuthSession): void => {
     if (!mainWindow.isDestroyed())
       mainWindow.webContents.send(authIpcEvents.sessionChanged, session)
   }
@@ -163,13 +159,19 @@ export function registerCclinkRemoteIpc(
     (_event, phone) => service.auth.sendSmsCode(phone),
   )
   registerTrustedIpcContract(
-    bindIpcParser(authIpc.phoneLogin, (args) => z.tuple([phoneSchema, codeSchema]).parse(args)),
+    bindIpcParser(authIpc.phoneLogin, (args) =>
+      z
+        .union([
+          z.tuple([phoneSchema, codeSchema]),
+          z.tuple([phoneSchema, codeSchema, z.literal('account')]),
+        ])
+        .parse(args),
+    ),
     guard,
-    async (_event, phone, code) => {
+    async (_event, phone, code, mode?: 'account') => {
       try {
-        const user = await service.auth.login(phone, code)
-        const session = { loggedIn: true, user }
-        sendSession(session)
+        const user = await service.auth.login(phone, code, mode)
+        sendSession(service.auth.currentSession())
         return { success: true, user }
       } catch (error) {
         return { success: false, error: error instanceof Error ? error.message : '登录失败' }
@@ -182,15 +184,30 @@ export function registerCclinkRemoteIpc(
     return session
   })
   registerTrustedIpcContract(noArgs(authIpc.logout), guard, async () => {
-    await service.disconnect()
     service.auth.logout()
+    await service.disconnect()
     sendSession({ loggedIn: false, user: null })
   })
 
   registerTrustedIpcContract(noArgs(cclinkIpc.getRealtimeStatus), guard, () =>
     service.getRealtimeStatus(),
   )
-  registerTrustedIpcContract(noArgs(cclinkIpc.connectRealtime), guard, () => service.connect())
+  registerTrustedIpcContract(
+    bindIpcParser(cclinkIpc.connectRealtime, (args) =>
+      z.union([z.tuple([]), z.tuple([z.literal('register-device')])]).parse(args),
+    ),
+    guard,
+    async (_event, consent?: 'register-device') => {
+      if (consent && service.auth.currentSession().accountOnly) {
+        try {
+          await service.auth.registerRemoteDevice()
+        } finally {
+          sendSession(service.auth.currentSession())
+        }
+      }
+      return service.connect()
+    },
+  )
   registerTrustedIpcContract(noArgs(cclinkIpc.listServers), guard, () => service.listServers())
   const browseDirectorySchema = z
     .object({ serverId: idSchema, path: cclinkBrowseDirectoryPathSchema })

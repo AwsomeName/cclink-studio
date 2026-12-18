@@ -119,6 +119,17 @@ describe('CclinkRemoteService runtime protocol', () => {
     expect(store.save).not.toHaveBeenCalled()
   })
 
+  it('does not open a transport if logout interrupts identity restoration', async () => {
+    const createTransport = vi.fn()
+    const auth = { ensureIdentity: vi.fn().mockResolvedValue({}) }
+    const service = new CclinkRemoteService(auth as never, null, undefined, createTransport)
+    const connecting = service.connect()
+    await service.disconnect()
+    await expect(connecting).resolves.toEqual({ state: 'offline' })
+    expect(createTransport).not.toHaveBeenCalled()
+    expect(service.getRealtimeStatus()).toEqual({ state: 'offline' })
+  })
+
   it('fully disposes a partially initialized Tencent transport when login fails', async () => {
     const unsubscribeMessage = vi.fn()
     const unsubscribeStatus = vi.fn()

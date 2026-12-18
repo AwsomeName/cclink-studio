@@ -1,12 +1,12 @@
 # CCLink Studio 架构说明
 
-> 当前事实源。最后更新：2026-12-14。
+> 当前事实源。最后更新：2026-12-18。
 
 ## 结论
 
 CCLink Studio 是 CCLink 唯一的 GPL-3.0-only 桌面 App。它不是“开源壳 + 商业覆盖层”两套桌面产品，也不拥有独立于 CCLink 云服务的账号体系。
 
-本仓库提供本地优先的工作台，以及按需登录的 CCLink 托管远程客户端。本地工作区、浏览器、文档、Android、Terminal、Agent、数据源和 MCP 能力免费且免登录；只有用户点击远程入口时才需要 CCLink 登录。CCLink 云服务与远程 Agent runtime 仍独立部署/发布，远程服务的授权和收费由服务端事实源强制。
+本仓库提供本地优先的工作台，以及按需登录的 CCLink 托管远程客户端。本地工作区、浏览器、文档、Android、Terminal、Agent、数据源和 MCP 能力免费且免登录；用户可在右上角主动登录或注册 CCLink，只有使用托管远程服务时才要求登录。CCLink 云服务与远程 Agent runtime 仍独立部署/发布，远程服务的授权和收费由服务端事实源强制。
 
 产品定位统一为：
 
@@ -14,16 +14,10 @@ CCLink Studio 是 CCLink 唯一的 GPL-3.0-only 桌面 App。它不是“开源�
 
 ## 项目边界
 
-| 位置                                  | 角色                                                                     |
-| ------------------------------------- | ------------------------------------------------------------------------ |
-| 本仓库（`cclink-studio`）             | 唯一桌面 App、生命周期与最终装配入口；包含免费本地能力和可选远程功能域。 |
-| `/Users/apple/Desktop/cclink-dev`     | 迁移期只读实现参考与云端/发布运维工作区；不再作为长期桌面源码覆盖层。    |
-| `/Users/apple/Desktop/chat-cc/deploy` | CCLink 云函数与账号体系。                                                |
-| `/Users/apple/Desktop/chat-cc/Agent`  | CCLink Agent runtime。                                                   |
-
-后三个是维护者机器上的相关仓库，不是运行本仓库的前提，当前机器上可能没有。
-
-不存在额外拆分出的云端或 Agent 独立项目。
+- Studio 独立拥有桌面 App、生命周期、本地 Agent 内核和可选远程客户端。
+- 独立维护的 CCLink 业务云提供桌面登录、续期、设备配对、业务同步及权益。源码拆分未切换生产部署。统一账号服务目前只完成隔离联测，Studio 保持现有业务云入口。
+- [远程 Agent](https://github.com/AwsomeName/agent) 独立维护和发布，安装包为 `chatcc-agent`。开发分支、npm 包和设备实装版本分别核实。
+- 旧移动端仓库中的副本与旧商业层只作历史参考。各仓库独立构建，Studio 不依赖相邻检出或内部协作资料。详见 [项目边界](../AGENTS.md#项目边界)。
 
 ## AI 员工（Owner）范围
 
@@ -70,7 +64,7 @@ CCLink Studio 是 CCLink 唯一的 GPL-3.0-only 桌面 App。它不是“开源�
 
 - Studio 是本地优先的 Electron 桌面工作台，必须可以单仓库、免 CCLink 账号启动并完整使用本地能力。
 - CCLink 账号、设备/消息网络和 RemoteProvider 是 Studio 内置但可选、可降级的远程功能域；不得成为默认启动前置条件。
-- 登录只在用户进入远程入口时触发，禁止全局 LoginPage 守卫。
+- 登录只在用户主动进入 CCLink 托管服务入口时触发，包括右上角账号入口和远程面板。禁止全局 LoginPage 守卫。顶栏登录及账号恢复均不登记远程设备、不请求配对列表。纯账号会话需用户明确连接后才能用于远程工作空间。
 - 恢复历史登录 Session 本身不得启动 CCLink realtime；当前为远程工作空间、项目条仍有打开的
   远程工作空间，或用户明确进入远程入口时，才构成连接理由。当前激活本地工作空间与后台仍有
   打开远程工作空间可以同时成立，诊断不得把两者混为一谈。
@@ -283,7 +277,7 @@ CCLink Studio 免费、免登录保留这些本地能力：
 
 Studio 主进程内的 Agent Runtime 是本地 Thread、run、Claude Session、取消、错误和诊断的
 唯一运行事实源。它已经支持免 CCLink 登录启动、本地聊天、流式回复和兼容 Session 续聊；
-本地 Agent 不依赖 `/Users/apple/Desktop/chat-cc` 的 Agent daemon、配对、腾讯 IM 或业务云。
+本地 Agent 不依赖远程 Agent daemon、配对、腾讯 IM 或业务云。
 
 2026-08-22 复审否决了新增 `chatcc cclink-studio --local-runtime` 的方案。该服务会复制
 Studio 已有的进程生命周期、会话、取消和恢复状态，违反“状态只有一个所有者”。现有
@@ -374,7 +368,7 @@ Runtime 独立更新必须保持 selection、probe、generation、provenance、�
 
 - `pnpm dev` 直接启动开发模式。
 - `bash scripts/restart.sh restart` 启动后台开发进程。
-- 默认启动不得要求存在 `cclink-dev`、`chat-cc/deploy` 或 `chat-cc/Agent`。
+- 默认启动不得要求存在任何相邻源码仓库。
 - 默认启动不得要求或主动访问 Apple Keychain、Windows Credential Manager、Linux Secret Service 等系统凭证存储。
 - CCLink 远程客户端随 Studio 源码发布，但缺少服务配置时必须明确降级；云服务凭证和授权事实不得进入客户端。
 - OSS 签名、公证和制品上传只存在于受保护的仓库 Release workflow，不得进入应用默认启动路径。

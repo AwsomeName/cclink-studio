@@ -167,7 +167,7 @@ const settingsApi: SettingsApiContract = {
 const authApi: AuthApiContract = {
   getServiceStatus: () => invokeIpcContract(authIpc.getServiceStatus),
   phoneSendCode: (phone) => invokeIpcContract(authIpc.phoneSendCode, phone),
-  phoneLogin: (phone, code) => invokeIpcContract(authIpc.phoneLogin, phone, code),
+  phoneLogin: (...args) => invokeIpcContract(authIpc.phoneLogin, ...args),
   checkSession: () => invokeIpcContract(authIpc.checkSession),
   logout: () => invokeIpcContract(authIpc.logout),
   onSessionChanged: (callback) => {
@@ -182,7 +182,7 @@ const authApi: AuthApiContract = {
 
 const cclinkApi: CclinkApiContract = {
   listServers: () => invokeIpcContract(cclinkIpc.listServers),
-  connectRealtime: () => invokeIpcContract(cclinkIpc.connectRealtime),
+  connectRealtime: (...args) => invokeIpcContract(cclinkIpc.connectRealtime, ...args),
   getRealtimeStatus: () => invokeIpcContract(cclinkIpc.getRealtimeStatus),
   browseDirectory: (input) => invokeIpcContract(cclinkIpc.browseDirectory, input),
   openWorkspace: (input) => invokeIpcContract(cclinkIpc.openWorkspace, input),

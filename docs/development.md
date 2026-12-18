@@ -1,10 +1,10 @@
 # CCLink Studio 开发指南
 
-> 当前事实源。最后更新：2026-12-16。
+> 当前事实源。最后更新：2026-12-18。
 
 ## 结论
 
-本仓库是唯一 CCLink Studio 桌面 App。本地能力默认启动、免费且免登录；CCLink 账号、设备和远程工作区作为可选内置功能域，只在用户打开远程入口后初始化。缺配置、未登录和远程故障都不得影响本地功能。
+本仓库是唯一 CCLink Studio 桌面 App。本地能力默认启动、免费且免登录；右上角 CCLink 账号入口异步恢复已有会话，无凭据时不请求业务云。远程设备和工作区按需连接。缺配置、未登录和远程故障都不得影响本地功能。
 
 本地主进程 Agent 是 Studio 本地聊天的唯一运行面：默认 Codex，另有内置 Claude 和本机 Claude
 （ADR 0022、0050）。开发本地发送、流、取消、run 终态或
@@ -16,8 +16,7 @@ Claude Session 恢复时，必须扩展现有 Agent IPC/Runtime，不得新增
 
 用户自己的 CodexHost 是另一条可选远程通道，会话状态归 CodexHost（ADR 0045）。
 
-CCLink 云函数与 Agent runtime 在维护者机器上位于 `/Users/apple/Desktop/chat-cc/deploy` 和
-`/Users/apple/Desktop/chat-cc/Agent`，分别独立部署和通过现有 NPM 包发布。本次不修改它们。
+CCLink 业务云和远程 Agent 分仓维护、独立交付，详见[项目边界](architecture.md#项目边界)。
 支付和生产服务秘密不在当前实施范围；桌面正式 Release 的 Developer ID 签名与 Apple 公证
 只存在于受保护的 GitHub 工作流，不进入应用运行时。
 
@@ -53,7 +52,7 @@ pnpm studio:stop
 
 `pnpm studio:start` 是本地实测入口，会在缺少 `node_modules` 时先安装依赖，然后重启后台开发进程并输出状态。底层进程控制仍由 `scripts/restart.sh` 承接。
 
-启动成功后，renderer dev server 默认在 `http://localhost:5173/`。本仓库默认启动不依赖 `cclink-dev`、`chat-cc/deploy` 或 `chat-cc/Agent`。
+启动成功后，renderer dev server 默认在 `http://localhost:5173/`。默认启动无需检出其他仓库。
 
 ### 与安装版同时运行
 
@@ -166,10 +165,8 @@ cclink-studio/
 功能域随 Studio 源码交付；CodexHost 远程项目是另一条可选通道，不需要 CCLink 登录，远程文件只读。缺少配置、未登录、协议不兼容或远程服务故障时，本地工作台
 必须继续可用。
 
-`/Users/apple/Desktop/chat-cc/deploy` 继续拥有云函数和账号体系，
-`/Users/apple/Desktop/chat-cc/Agent` 继续发布远程 Agent runtime；它们不拥有第二套桌面 App。
-`/Users/apple/Desktop/cclink-dev` 只作迁移期只读参考与云端/发布运维工作区，不得重新成为
-Studio 的源码覆盖层或独立桌面发布入口。
+桌面登录、续期和设备连接沿用业务云入口。远程 Agent 通过 `chatcc-agent` 独立发布。
+旧移动端中的副本和旧商业层仅作历史参考，不得成为 Studio 的源码覆盖层或独立桌面发布入口。
 
 ## 技术栈
 
@@ -318,5 +315,4 @@ pnpm release -- --dispatch-only v0.1.3
 `cclink-remote` 功能域和统一 shared contract。
 
 Studio 文档可以描述账号入口、远程客户端契约、降级和服务端授权边界；云函数部署、服务端
-秘密和远程 Agent 包发布细节分别属于 `/Users/apple/Desktop/chat-cc/deploy` 与
-`/Users/apple/Desktop/chat-cc/Agent`，不得复制进桌面事实源。
+秘密和远程 Agent 包发布细节分别由业务云与远程 Agent 项目维护，不得复制进桌面事实源。

@@ -37,10 +37,12 @@ export interface CclinkState extends RemoteMessageQueueSlice, RemoteQuestionSlic
   initialized: boolean
   loading: boolean
   error: string | null
-  initialize(): Promise<void>
-  connectRealtime(): Promise<boolean>
+  initialize(retry?: boolean): Promise<void>
+  connectRealtime(consent?: 'register-device'): Promise<boolean>
+  smsRetryAt: number
+  sendingCode: boolean
   sendCode(phone: string): Promise<{ success: boolean; error?: string }>
-  login(phone: string, code: string): Promise<boolean>
+  login(phone: string, code: string, mode?: 'account'): Promise<boolean>
   logout(): Promise<void>
   refreshServers(): Promise<void>
   loadSessions(ref: RemoteWorkspaceRef): Promise<void>
@@ -95,8 +97,8 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
   loading: false,
   error: null,
 
-  initialize: async () => {
-    if (get().initialized) return
+  initialize: async (retry) => {
+    if (get().initialized && !retry) return
     if (initializePromise) return initializePromise
     if (!eventsInstalled) {
       eventsInstalled = true
@@ -141,14 +143,18 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
     }
   },
 
-  connectRealtime: async () => {
+  connectRealtime: async (consent) => {
     await get().initialize()
     const state = get()
     if (!state.service?.configured || !state.session.loggedIn || state.session.offline) return false
+    if (state.session.accountOnly && !consent) return false
     if (state.realtime.state === 'online') return true
     set({ loading: true, error: null })
     try {
-      const realtime = await window.cclinkStudio.cclink.connectRealtime()
+      const realtime = await (consent
+        ? window.cclinkStudio.cclink.connectRealtime(consent)
+        : window.cclinkStudio.cclink.connectRealtime())
+      if (get().session.user?.id !== state.session.user?.id) return false
       set({ realtime })
       if (realtime.state !== 'online') {
         set({ error: realtime.error || '远程连接失败' })
@@ -164,18 +170,36 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
     }
   },
 
-  sendCode: (phone) => window.cclinkStudio.auth.phoneSendCode(phone),
+  smsRetryAt: 0,
+  sendingCode: false,
+  sendCode: async (phone) => {
+    if (get().sendingCode || get().smsRetryAt > Date.now())
+      return { success: false, error: '请稍后再试' }
+    set({ sendingCode: true })
+    try {
+      const result = await window.cclinkStudio.auth.phoneSendCode(phone)
+      if (result.success) set({ smsRetryAt: Date.now() + 60000 })
+      return result
+    } catch {
+      return { success: false, error: '验证码发送失败，请稍后重试' }
+    } finally {
+      set({ sendingCode: false })
+    }
+  },
 
-  login: async (phone, code) => {
+  login: async (phone, code, mode) => {
     set({ loading: true, error: null })
     try {
-      const result = await window.cclinkStudio.auth.phoneLogin(phone, code)
+      const result = await (mode
+        ? window.cclinkStudio.auth.phoneLogin(phone, code, mode)
+        : window.cclinkStudio.auth.phoneLogin(phone, code))
       if (!result.success || !result.user) {
         set({ error: result.error || '登录失败' })
         return false
       }
-      set({ session: { loggedIn: true, user: result.user } })
-      return get().connectRealtime()
+      set({ session: { loggedIn: true, user: result.user, accountOnly: mode === 'account' } })
+      if (mode === 'account') return true
+      return await get().connectRealtime()
     } catch (error) {
       set({ error: message(error) })
       return false
@@ -204,9 +228,10 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
   },
 
   refreshServers: async () => {
+    const account = get().session.user?.id
     try {
       const servers = await window.cclinkStudio.cclink.listServers()
-      set({ servers, error: null })
+      if (get().session.user?.id === account) set({ servers, error: null })
     } catch (error) {
       set({ error: message(error) })
     }

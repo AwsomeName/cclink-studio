@@ -1,3 +1,4 @@
+import { downloadReleaseAsset, type ReleaseAsset } from './github-release-asset'
 import type { WorkTaskGitResult } from '../../shared/ipc/work-task'
 import { readWorkspaceSettings } from '../workspace/workspace-settings-files'
 import { workspaceSettingsPath } from '../../shared/workspace-settings'
@@ -514,6 +515,13 @@ export class GitWorkspaceService {
     } finally {
       this.activeOperations.delete(root)
     }
+  }
+
+  async downloadSpaceAsset(asset: ReleaseAsset, signal: AbortSignal, once?: string) {
+    const token =
+      once ??
+      (await this.resolveAuthentication('https://github.com/' + asset.publisher + '.git'))?.token
+    return downloadReleaseAsset(asset, token, signal)
   }
 
   async cloneCustomSpace(

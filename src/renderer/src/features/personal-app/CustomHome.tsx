@@ -25,12 +25,14 @@ export function CustomHome({
   const [state, set] = useState<CustomStatus>()
   const latest = useRef<CustomStatus>({})
   const epoch = useRef(0)
+  const [starting, start] = useState(false)
   const [busy, wait] = useState(false)
   const ref = { kind: 'local' as const, path: root }
   const home = () => showWorkspaceHome(ref)
   const run = useCallback(
     async (action: Action, page?: string) => {
       const now = ++epoch.current
+      if (action === 'startService') start(true)
       if (action !== 'check') wait(true)
       const api = window.cclinkStudio.personalApp
       const show = () => showWorkspaceHome({ kind: 'local', path: root })
@@ -38,9 +40,19 @@ export function CustomHome({
         const request: CustomRequest =
           action === 'route'
             ? { ...binding, action, page: page! }
-            : action === 'apply'
-              ? { ...binding, action, digest: latest.current.digest! }
-              : { ...binding, action }
+            : action === 'startService' ||
+                action === 'grantService' ||
+                action === 'stopService' ||
+                action === 'denyService'
+              ? {
+                  ...binding,
+                  action,
+                  digest: latest.current.digest!,
+                  serviceHash: latest.current.service!.hash,
+                }
+              : action === 'apply'
+                ? { ...binding, action, digest: latest.current.digest! }
+                : { ...binding, action }
         const next = await api.workspace(request)
         if (now !== epoch.current) return
         latest.current = next
@@ -48,7 +60,7 @@ export function CustomHome({
         if (action === 'seed') void useFsStore.getState().refreshWorkspace()
         if (action === 'default' || action === 'revoke' || !next.git)
           hideCustomizer(binding.instance)
-        if (action === 'preview' && !next.error) show()
+        if ((action === 'preview' || action === 'grantService') && !next.error) show()
         const fresh = action === 'open' && useCustomNavigation.getState().first === root
         if (fresh) useCustomNavigation.setState({ first: undefined })
         if (
@@ -66,7 +78,10 @@ export function CustomHome({
       } catch {
         if (now === epoch.current) set({ ...latest.current, error: '空间暂不可用，请重新打开。' })
       } finally {
-        if (now === epoch.current) wait(false)
+        if (now === epoch.current) {
+          wait(false)
+          start(false)
+        }
       }
     },
     [binding, root],
@@ -83,6 +98,23 @@ export function CustomHome({
         .catch(() => {})
     }
   }, [binding, root, run])
+  useEffect(() => {
+    if (!starting) return
+    let cancelled = false
+    const timer = setInterval(() => {
+      void window.cclinkStudio.personalApp
+        .workspace({ ...binding, action: 'serviceProgress' })
+        .then((next) => {
+          if (!cancelled && next.service?.phase)
+            set((current) => ({ ...current, service: next.service }))
+        })
+        .catch(() => {})
+    }, 250)
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+    }
+  }, [starting, binding])
   useEffect(() => {
     if (!state || busy) return
     const timer = setTimeout(() => void run('check'), 550)
@@ -116,6 +148,73 @@ export function CustomHome({
       {label}
     </button>
   )
+  const svc = state.service
+  const pending =
+    starting && svc?.phase ? (
+      <>
+        <span role="status">
+          {
+            {
+              download: '正在下载运行包 ' + Math.floor((svc.received * 100) / svc.size) + '%',
+              verify: '正在校验运行包',
+              start: '正在启动服务',
+            }[svc.phase]
+          }
+        </span>
+        <button
+          onClick={() =>
+            void window.cclinkStudio.personalApp.workspace({ ...binding, action: 'cancelService' })
+          }
+        >
+          取消启动
+        </button>
+      </>
+    ) : null
+  const serviceRow = svc ? (
+    <div className="space-row">
+      <div>
+        <strong>
+          发版测试清单 · {svc.running ? '运行中' : svc.cached ? '已缓存' : '首次启动自动下载'}
+        </strong>
+        <p>
+          {svc.publisher} · v1.0.0 · {Math.ceil(svc.size / 1048576)} MiB · 发布签名有效
+        </p>
+        <p>
+          {svc.granted
+            ? '已授权此版本只读 · 停止后撤销'
+            : svc.running
+              ? '页面未授权，仅可申请读取编号、测试项名称和模块。'
+              : '仅使用空间独立数据库，禁止联网。关闭空间自动停止。'}
+        </p>
+        {svc.error && <p role="alert">{svc.error}</p>}
+      </div>
+      <div className="space-buttons">
+        {pending ??
+          (svc.running ? (
+            <>
+              {svc.granted
+                ? action('撤销页面访问', 'denyService')
+                : action(
+                    '允许读取本地清单',
+                    'grantService',
+                    true,
+                    !!state.changed || !!state.requested?.length || preview,
+                  )}
+              {action('停止服务', 'stopService')}
+            </>
+          ) : (
+            action(
+              preview ? '启用空间并启动' : '启动服务',
+              'startService',
+              true,
+              !!state.changed || !!state.requested?.length || (!preview && state.mode !== 'live'),
+            )
+          ))}
+      </div>
+    </div>
+  ) : state.serviceError ? (
+    <p role="alert">{state.serviceError}</p>
+  ) : null
   const openSettings = () => showWorkspaceHome(ref, 'user', 'personalization')
   const git = (
     <div className="custom-origin">
@@ -144,6 +243,7 @@ export function CustomHome({
       {settings ? (
         <>
           <h1>个性化设置</h1>
+          {serviceRow}
           {git}
           <div className="space-row">
             <div>
@@ -196,6 +296,7 @@ export function CustomHome({
           {preview ? (
             <div className="custom-review">
               <strong>隔离预览 · 示例资料</strong>
+              {serviceRow}
               {git}
               {state.requested?.map((p) => (
                 <div key={p.path}>
@@ -218,9 +319,13 @@ export function CustomHome({
                 {state.changed
                   ? action('重新预览', 'preview', true)
                   : action(
-                      state.requested?.length ? '授权并启用' : '确认启用此版本',
+                      state.requested?.length
+                        ? '授权并启用'
+                        : svc
+                          ? '仅启用页面'
+                          : '确认启用此版本',
                       'apply',
-                      true,
+                      !svc,
                       !!state.error,
                     )}
               </div>
@@ -232,8 +337,32 @@ export function CustomHome({
                   ? '源码有变化，当前仍使用上一版'
                   : state.dirty
                     ? '有未保存的表单'
-                    : '正在使用本地 Git 代码'}
+                    : svc?.running
+                      ? svc.granted
+                        ? '清单运行中 · 只读'
+                        : '清单运行中 · 页面未授权'
+                      : (svc?.error ?? '正在使用本地 Git 代码')}
               </span>
+              {svc && (
+                <div className="space-buttons">
+                  {pending ??
+                    (svc.running
+                      ? svc.granted
+                        ? action('撤销页面访问', 'denyService')
+                        : action(
+                            '允许读取本地清单',
+                            'grantService',
+                            true,
+                            !!state.changed || !!state.requested?.length,
+                          )
+                      : action(
+                          '启动服务',
+                          'startService',
+                          false,
+                          !!state.changed || !!state.requested?.length,
+                        ))}
+                </div>
+              )}
               {state.changed && action('预览修改', 'preview', true)}
               {state.origin && (
                 <button

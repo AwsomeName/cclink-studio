@@ -14,6 +14,7 @@ export interface AuthSession {
   loggedIn: boolean
   user: CclinkUserProfile | null
   offline?: boolean
+  accountOnly?: boolean
 }
 
 export interface AuthServiceStatus {
@@ -30,7 +31,7 @@ export interface AuthResult {
 export interface AuthApiContract {
   getServiceStatus(): Promise<AuthServiceStatus>
   phoneSendCode(phone: string): Promise<{ success: boolean; error?: string }>
-  phoneLogin(phone: string, code: string): Promise<AuthResult>
+  phoneLogin(phone: string, code: string, mode?: 'account'): Promise<AuthResult>
   checkSession(): Promise<AuthSession>
   logout(): Promise<void>
   onSessionChanged(callback: (session: AuthSession) => void): () => void
@@ -41,7 +42,9 @@ export const authIpc = {
   phoneSendCode: defineIpcCall<[phone: string], { success: boolean; error?: string }>(
     'auth:phoneSendCode',
   ),
-  phoneLogin: defineIpcCall<[phone: string, code: string], AuthResult>('auth:phoneLogin'),
+  phoneLogin: defineIpcCall<[phone: string, code: string, mode?: 'account'], AuthResult>(
+    'auth:phoneLogin',
+  ),
   checkSession: defineIpcCall<[], AuthSession>('auth:checkSession'),
   logout: defineIpcCall<[], void>('auth:logout'),
 } as const
@@ -55,6 +58,7 @@ export function parseAuthSessionEvent(value: unknown): AuthSession | null {
   const session = value as Partial<AuthSession>
   if (typeof session.loggedIn !== 'boolean') return null
   if (session.offline !== undefined && typeof session.offline !== 'boolean') return null
+  if (session.accountOnly !== undefined && typeof session.accountOnly !== 'boolean') return null
   if (session.user === null) return session as AuthSession
   if (!session.user || typeof session.user !== 'object') return null
   const user = session.user as Partial<CclinkUserProfile>

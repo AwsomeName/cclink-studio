@@ -162,6 +162,9 @@ export function CustomSpaceDialog({ disabled }: { disabled: boolean }) {
                   ) : (
                     <details>
                       <summary>本次认证（可选）</summary>
+                      <small>
+                        仅用于此次克隆和同仓库的服务包下载，最多保留 10 分钟，不写入磁盘。
+                      </small>
                       <input
                         aria-label="HTTPS 用户名"
                         name="username"

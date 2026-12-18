@@ -77,20 +77,20 @@
 
 这个仓库提供可以从源码直接运行的完整桌面端：本地工作区、内嵌浏览器、Markdown 编辑、Agent 面板、Terminal、数据源查询、Android 真机连接，以及按需登录的 CCLink 托管远程入口。
 
-用户心智和桌面产物都只有一个：启动 Studio 即可免登录使用全部本地能力；只有点击 CCLink 远程入口、使用托管远程服务时才要求登录。远程服务的授权与收费事实由 CCLink 云服务强制执行，桌面 entitlement 只能做 UI 提示，不能成为安全边界。
+用户心智和桌面产物都只有一个：启动 Studio 即可免登录使用全部本地能力；右上角「CCLink 登录 / 注册」是可选的托管账号入口，只有使用托管远程服务时才要求登录。顶栏登录和恢复账号不得登记远程设备、启动 IM、拉取配对列表或开启同步。远程服务的授权与收费事实由 CCLink 云服务强制执行，桌面 entitlement 只能做 UI 提示，不能成为安全边界。
 
 ## 项目边界
 
-| 位置                                  | 角色                                                                                        |
-| ------------------------------------- | ------------------------------------------------------------------------------------------- |
-| 本仓库（`cclink-studio`）             | 唯一桌面 App 与最终装配入口；GPL-3.0-only，拥有本地工作台及可选远程客户端。                 |
-| `/Users/apple/Desktop/cclink-dev`     | 迁移期只读参考与云端/发布运维工作区；旧 `commercial` overlay 在 Studio 真实验收后停止出包。 |
-| `/Users/apple/Desktop/chat-cc/deploy` | CCLink 云函数与账号体系。                                                                   |
-| `/Users/apple/Desktop/chat-cc/Agent`  | CCLink Agent runtime。                                                                      |
+- 本仓库（`cclink-studio`）是唯一桌面 App 与最终装配入口，拥有本地工作台、本地 Agent 内核及可选远程客户端。
+- CCLink 业务云已独立维护云函数源码、测试和打包，负责桌面登录与续期、配对、设备、业务同步和权益。拆仓没有切换生产部署。统一账号服务已完成隔离联测，尚未接管生产登录。Studio 继续调用业务云，不能直接集成服务端账号包。
+- 远程 Agent 由独立公开仓库 [AwsomeName/agent](https://github.com/AwsomeName/agent) 维护，通过 npm 包 `chatcc-agent` 独立发布。源码、已发布版本和设备实装版本分别核验。
+- 旧移动端仓库保留的云函数与 Agent 副本仅供历史参考。`cclink-dev` 中的旧商业层不得作为桌面源码覆盖层或第二发布入口。缺少相邻目录时不要猜测或新建。
 
-后三个是维护者机器上的相关仓库，本仓库不依赖它们；当前机器上可能没有，路径不存在时不要猜测或新建。
+### 跨仓协作
 
-不存在额外拆分出的云端或 Agent 独立项目。
+- 涉及外部服务时，从本仓库级 Git 配置核对项目身份、协作仓与固定约定版本。用协作仓最新主分支的项目登记、档案和未关闭变更核对职责。缺少配置时保留现有集成，不能按本机路径推断职责或线上版本。
+- 跨仓接口、权限、身份或发布顺序有变化时，实施前在私有协作仓登记同一份变更，写明唯一提供方、用户验收、兼容及回退。采用已确认的固定版本契约。研发有实际变化时按授权增量回填验证依据。
+- 公开仓库的文件、提交、PR 和制品不得包含私有仓库元数据、内部变更编号、凭证或生产数据。桌面构建、启动和运行无需协作仓。用户主动连接的项目管理数据源仅按授权读取。
 
 ## Studio 免费本地能力
 
@@ -111,7 +111,7 @@
 
 ## Studio 内置的 CCLink 远程功能域
 
-- 手机号登录、本地 Session 文件、token 刷新；
+- 右上角手机号登录和首次注册、本地 Session 文件、token 刷新。账号登录与「登录并连接远程服务」分开，只有明确连接才将纯账号会话用于远程设备登记；
 - CCLink 身份、设备状态、腾讯 IM transport、request/protocol router 与实时连接；
 - `RemoteProvider`、远程项目选择、文件树、文件读取与有边界的创建/修改/重命名/删除；
 - 绑定 `RemoteWorkspaceRef` 的远程 Agent 会话、流式事件和远程 PTY（含断线 attach/输出续接）。
@@ -139,7 +139,7 @@
 - 旧商业层的 AI 员工实现、商业模板和通用插件平台（Studio 的 Bot／交办是重新实现的本地能力，不在此列）；
 - Android SDK 下载、AVD 创建、模拟器启动或托管设备服务。
 
-Agent runtime 继续由 `/Users/apple/Desktop/chat-cc/Agent` 现有 NPM 包发布；CCLink 云服务继续由 `/Users/apple/Desktop/chat-cc/deploy` 独立部署。本次不得修改或迁移两者。ADR 0009 取代 ADR 0004 中“双桌面制品长期并存”的前提。
+桌面任务不隐含修改、迁移或发布业务云、统一账号服务及远程 Agent 的授权。ADR 0009 取代 ADR 0004 中“双桌面制品长期并存”的前提。
 
 ## NO_SYSTEM_KEYCHAIN
 
@@ -158,7 +158,7 @@ Agent runtime 继续由 `/Users/apple/Desktop/chat-cc/Agent` 现有 NPM 包发�
 
 - `pnpm dev` 必须能直接启动开发模式。
 - `bash scripts/restart.sh restart` 必须能启动后台开发进程。
-- 默认启动不得要求存在 `cclink-dev`、`chat-cc/deploy`、`chat-cc/Agent` 或 CCLink 服务配置。
+- 默认启动不得要求检出其他仓库、运行远程 Agent 或提供 CCLink 服务配置。
 - 找不到 `adb` 时，应用仍应启动，Android 能力降级为不可用。
 
 ## 技术栈

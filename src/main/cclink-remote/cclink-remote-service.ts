@@ -172,6 +172,7 @@ export class CclinkRemoteService implements RemoteProvider {
   private authorizationHost: RemoteToolAuthorizationHost | null = null
   private authorizationUnsubscribe: (() => void) | null = null
   private approvalGeneration = 0
+  private connectionGeneration = 0
   private connecting: Promise<CclinkRealtimeStatus> | null = null
   private readonly diagnosticLog = new RemoteDiagnosticLog()
 
@@ -300,8 +301,9 @@ export class CclinkRemoteService implements RemoteProvider {
   async connect(): Promise<CclinkRealtimeStatus> {
     if (this.status.state === 'online') return this.getRealtimeStatus()
     if (this.connecting) return this.connecting
-    this.connecting = this.connectInternal().finally(() => {
-      this.connecting = null
+    const generation = this.connectionGeneration
+    this.connecting = this.connectInternal(generation).finally(() => {
+      if (generation === this.connectionGeneration) this.connecting = null
     })
     return this.connecting
   }
@@ -1853,6 +1855,8 @@ export class CclinkRemoteService implements RemoteProvider {
   }
 
   async disconnect(): Promise<void> {
+    this.connectionGeneration++
+    this.connecting = null
     this.approvalGeneration += 1
     this.liveToolApprovals.clear()
     for (const controller of this.imageUploads.values()) controller.abort()
@@ -1860,18 +1864,18 @@ export class CclinkRemoteService implements RemoteProvider {
     this.timStatusUnsubscribe?.()
     this.timStatusUnsubscribe = null
     this.requestRouter.detach()
-    if (this.timTransport) {
-      await this.timTransport.dispose().catch(() => undefined)
-      this.timTransport = null
-    }
+    const previous = this.timTransport
+    this.timTransport = null
     this.updateStatus({ state: 'offline' })
+    await previous?.dispose().catch(() => undefined)
   }
 
-  private async connectInternal(): Promise<CclinkRealtimeStatus> {
+  private async connectInternal(generation: number): Promise<CclinkRealtimeStatus> {
     this.updateStatus({ state: 'connecting' })
     let transport: TimTransport | null = null
     try {
       const identity = await this.auth.ensureIdentity()
+      if (generation !== this.connectionGeneration) return { state: 'offline' }
       const candidate = this.createTimTransport()
       transport = candidate
       this.timTransport = candidate
@@ -1888,9 +1892,11 @@ export class CclinkRemoteService implements RemoteProvider {
         this.updateStatus({ state: 'offline', error: '腾讯 IM 连接已断开，等待自动恢复' })
       })
       await candidate.login(identity)
+      if (generation !== this.connectionGeneration) return { state: 'offline' }
       this.requestRouter.attach(candidate)
       this.updateStatus({ state: 'online' })
     } catch (error) {
+      if (generation !== this.connectionGeneration) return { state: 'offline' }
       this.timStatusUnsubscribe?.()
       this.timStatusUnsubscribe = null
       this.requestRouter.detach()

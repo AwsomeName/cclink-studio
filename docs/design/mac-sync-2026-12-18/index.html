@@ -1,0 +1,2813 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>我的空间 · CCLink Studio 双机原型</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #e8edf3;
+      color: #202d41;
+      font:
+        14px/1.55 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+    }
+    button,
+    select,
+    input {
+      font: inherit;
+      accent-color: #1864cf;
+    }
+    button,
+    select {
+      color: inherit;
+      border: 1px solid #ccd5e0;
+      background: #fff;
+      border-radius: 7px;
+      cursor: pointer;
+      padding: 6px 13px;
+    }
+    button:hover,
+    select:hover {
+      border-color: #4282d1;
+      background: #f2f8ff;
+    }
+    button:disabled {
+      opacity: 0.55;
+      cursor: default;
+    }
+    :focus-visible {
+      outline: 3px solid #66a5ef;
+      outline-offset: 2px;
+    }
+    .primary,
+    .primary:hover {
+      background: #165ec2;
+      border-color: #165ec2;
+      color: white;
+    }
+    .primary:hover {
+      background: #134d9d;
+    }
+    .alert {
+      color: #b43d31;
+    }
+    .bar,
+    .line,
+    .row,
+    .tools,
+    .tabs,
+    header,
+    .actions,
+    .hero,
+    .choice {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .bar {
+      background: #16263d;
+      color: #dae7fc;
+      padding: 14px max(3vw, calc((100vw - 1030px) / 2));
+      font-size: 13px;
+    }
+    .bar strong {
+      color: white;
+      letter-spacing: 1px;
+    }
+    .bar button {
+      background: #213753;
+      color: inherit;
+      border-color: #405371;
+    }
+    .bar button:hover {
+      background: #31496a;
+    }
+    .bar .chosen {
+      background: #e1efff;
+      color: #133565;
+    }
+    .bar .chosen:hover {
+      background: white;
+    }
+    .grow {
+      flex: 1;
+    }
+    .shell {
+      max-width: 1030px;
+      margin: 4vh auto 12px;
+      border: 1px solid #c8d1db;
+      border-radius: 14px;
+      overflow: hidden;
+      box-shadow: 0 14px 45px #20395a14;
+      background: white;
+    }
+    header {
+      background: #f8fafc;
+      border-bottom: 1px solid #dee4eb;
+      padding: 13px 20px;
+      color: #617084;
+      font-size: 13px;
+    }
+    .dots {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #fc7067;
+      box-shadow:
+        17px 0 #f2bf4f,
+        34px 0 #58c579;
+      margin-right: 40px;
+    }
+    main {
+      max-width: 838px;
+      margin: 0 auto;
+      padding: 30px 28px 34px;
+      min-height: 580px;
+    }
+    h1,
+    h2,
+    p {
+      margin: 0;
+    }
+    h1 {
+      font-size: 24px;
+      font-weight: 650;
+      letter-spacing: -0.5px;
+    }
+    h2 {
+      font-size: 15px;
+      margin: 24px 0 9px;
+    }
+    p,
+    small,
+    .muted,
+    footer {
+      color: #637288;
+      font-size: 13px;
+    }
+    small {
+      display: block;
+      margin-top: 3px;
+    }
+    svg {
+      width: 25px;
+      height: 25px;
+      color: #526b8b;
+      flex-shrink: 0;
+    }
+    .hero {
+      background: #edf5ff;
+      border: 1px solid #d6e7fc;
+      border-radius: 10px;
+      padding: 17px 20px;
+      margin: 20px 0;
+      gap: 17px;
+    }
+    .hero strong {
+      font-size: 16px;
+    }
+    .hero svg {
+      color: #165ec2;
+      width: 36px;
+      height: 36px;
+    }
+    .hero.warn {
+      background: #fff7e7;
+      border-color: #f0d7aa;
+    }
+    .list {
+      border: 1px solid #dce3ea;
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    .row {
+      padding: 14px 17px;
+      border-bottom: 1px solid #e5eaf0;
+      min-height: 65px;
+    }
+    .row:last-child {
+      border: 0;
+    }
+    .list .row:first-child.head {
+      font-weight: 500;
+      background: #f6f8fb;
+      color: #627185;
+      min-height: auto;
+      font-size: 12px;
+      padding: 9px 17px;
+    }
+    .choice {
+      display: grid;
+      grid-template-columns: 1fr 0.9fr 0.95fr 1.35fr;
+    }
+    .choice select {
+      width: 100%;
+    }
+    strong {
+      font-weight: 600;
+    }
+    .tabs {
+      gap: 28px;
+      border-bottom: 1px solid #dce3ea;
+      margin: 14px 0 22px;
+    }
+    .tabs button {
+      border: 0;
+      background: none;
+      border-radius: 0;
+      border-bottom: 2px solid transparent;
+      padding: 10px 0;
+      color: #52657d;
+    }
+    .tabs [aria-current='true'] {
+      color: #105abc;
+      border-color: currentColor;
+      font-weight: 600;
+    }
+    .actions {
+      justify-content: flex-end;
+      margin-top: 22px;
+    }
+    .tag {
+      font-size: 12px;
+      border-radius: 5px;
+      background: #e8f6f0;
+      color: #197158;
+      padding: 3px 8px;
+    }
+    .tag.dim {
+      background: #eef1f6;
+      color: #596980;
+    }
+    .note {
+      margin-top: 14px;
+    }
+    .issue {
+      padding: 16px 18px;
+      border-left: 3px solid #d89a2f;
+      background: #fff8e9;
+      border-radius: 4px;
+      margin-bottom: 12px;
+    }
+    .issue button {
+      margin: 12px 10px 0 0;
+    }
+    input[type='checkbox'] {
+      width: 16px;
+      height: 16px;
+      vertical-align: -3px;
+      margin: 0 6px 0 0;
+    }
+    label {
+      cursor: pointer;
+    }
+    footer {
+      max-width: 1030px;
+      margin: 0 auto 24px;
+      display: flex;
+      justify-content: space-between;
+      gap: 15px;
+      padding: 0 5px;
+      flex-wrap: wrap;
+    }
+    dialog {
+      width: min(450px, 92vw);
+      border: 1px solid #c9d6e3;
+      border-radius: 14px;
+      padding: 24px;
+      color: inherit;
+      box-shadow: 0 16px 60px #10264729;
+    }
+    dialog::backdrop {
+      background: #12264259;
+    }
+    dialog h2 {
+      margin: 0 0 10px;
+      font-size: 18px;
+    }
+    dialog p {
+      font-size: 14px;
+      white-space: pre-line;
+    }
+    dialog select {
+      margin-top: 16px;
+      width: 100%;
+    }
+    #notice:not(:empty) {
+      margin: 12px 0;
+      padding: 10px 14px;
+      background: #e8f6f0;
+      color: #145843;
+      border-radius: 8px;
+    }
+    @media (max-width: 1060px) {
+      .shell,
+      footer {
+        margin: 16px;
+      }
+    }
+    @media (max-width: 700px) {
+      main {
+        padding: 18px 15px;
+      }
+      .bar,
+      .tools,
+      header,
+      .row,
+      .hero {
+        gap: 8px;
+      }
+      .bar .grow,
+      .dots {
+        display: none;
+      }
+      .choice {
+        grid-template-columns: 1fr 1fr;
+      }
+      .choice.head {
+        display: none;
+      }
+      .choice span:before {
+        content: attr(data-from);
+        display: block;
+        color: #65758a;
+        font-size: 11px;
+      }
+      .row,
+      .hero {
+        padding: 12px;
+      }
+      .row .grow,
+      .hero .grow {
+        min-width: 145px;
+      }
+      .row select {
+        max-width: 100%;
+      }
+      .tabs {
+        gap: 19px;
+      }
+      .choice select {
+        grid-column: 1/-1;
+      }
+      .choice strong {
+        grid-column: 1/-1;
+      }
+      .shell {
+        margin: 10px;
+      }
+      .bar strong {
+        width: 100%;
+      }
+    }
+    @media (min-width: 701px) {
+      .bar {
+        padding-block: 10px;
+      }
+      .shell {
+        margin-top: 18px;
+      }
+      header {
+        padding-block: 10px;
+      }
+      main {
+        padding-block: 20px;
+        min-height: 535px;
+      }
+      .row {
+        padding-block: 10px;
+        min-height: 52px;
+      }
+      .hero {
+        margin: 14px 0;
+        padding-block: 12px;
+      }
+      h2 {
+        margin-top: 16px;
+      }
+      .actions {
+        margin-top: 15px;
+      }
+      .choice select {
+        padding-block: 5px;
+      }
+    }
+
+    .bar {
+      gap: 8px;
+    }
+    .bar select {
+      color: #e6efff;
+      background: #213753;
+      border-color: #405371;
+      max-width: 100%;
+    }
+    .bar select option {
+      color: #16263d;
+      background: white;
+    }
+    .bar button,
+    .bar select {
+      padding: 6px 10px;
+    }
+    #stage {
+      display: none;
+    }
+    .work main {
+      max-width: none;
+      padding: 0;
+      min-height: 0;
+    }
+    .work #stage {
+      display: block;
+    }
+    .work #settings {
+      display: none;
+    }
+    .work header {
+      padding: 10px 20px;
+    }
+    .work header button {
+      font-size: 12px;
+      padding: 4px 10px;
+    }
+    .split {
+      display: grid;
+      grid-template-columns: 238px minmax(0, 1fr);
+      min-height: 530px;
+    }
+    .rail {
+      background: #f7f9fc;
+      border-right: 1px solid #dfe5ee;
+      padding: 24px 13px;
+    }
+    .rail h2 {
+      color: #65748c;
+      font-size: 12px;
+      margin: 2px 11px 12px;
+      font-weight: 600;
+      letter-spacing: 0.4px;
+    }
+    .rail button {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      text-align: left;
+      width: 100%;
+      border: 1px solid transparent;
+      padding: 11px;
+      background: transparent;
+      margin-bottom: 4px;
+    }
+    .rail button:hover {
+      background: #edf1f7;
+    }
+    .rail button[aria-current='true'] {
+      background: #e3efff;
+      color: #1557aa;
+      border-color: #cfe2ff;
+    }
+    .rail button[aria-current='true'] svg {
+      color: #1768c3;
+    }
+    .rail small {
+      font-size: 12px;
+    }
+    .rail hr {
+      border: 0;
+      border-top: 1px solid #dce3ed;
+      margin: 22px 10px;
+    }
+    .rail p {
+      font-size: 12px;
+      margin: 8px 11px;
+    }
+    .desk {
+      padding: 30px 34px;
+      min-width: 0;
+    }
+    .desk h1 {
+      font-size: 25px;
+    }
+    .desk h2 {
+      font-size: 16px;
+      margin: 0;
+    }
+    .desk .sub {
+      margin: 4px 0 23px;
+    }
+    .ways {
+      display: grid;
+      gap: 14px;
+      margin-top: 18px;
+    }
+    .way {
+      border: 1px solid #d9e1ec;
+      border-radius: 12px;
+      padding: 18px 20px;
+    }
+    .way.remote {
+      background: linear-gradient(110deg, #f4f9ff, #fcfdff);
+      border-color: #c5dafa;
+    }
+    .way .symbol {
+      display: grid;
+      place-items: center;
+      width: 40px;
+      height: 40px;
+      border-radius: 10px;
+      background: #edf1f7;
+    }
+    .way .symbol svg {
+      width: 23px;
+      height: 23px;
+    }
+    .remote .symbol {
+      background: #dfedff;
+    }
+    .remote .symbol svg {
+      color: #1865c4;
+    }
+    .way p {
+      margin: 14px 0;
+      color: #43556d;
+    }
+    .way button {
+      font-weight: 500;
+      min-width: 114px;
+    }
+    .bottom {
+      border-top: 1px solid #e2e8f1;
+      padding-top: 13px;
+      gap: 8px;
+    }
+    .bottom .grow {
+      font-size: 12px;
+      color: #5c7088;
+      overflow-wrap: anywhere;
+    }
+    .amber {
+      background: #fff1da;
+      color: #895312;
+    }
+    .blue {
+      background: #e4effe;
+      color: #155aa9;
+    }
+    .plain {
+      border: 0;
+      background: transparent;
+      color: #155eba;
+      padding: 4px 0;
+    }
+    .desk .issue {
+      margin: 14px 0;
+    }
+    .edit-head {
+      margin-bottom: 18px;
+    }
+    .paper {
+      border: 1px solid #d7e0eb;
+      border-radius: 9px;
+      overflow: hidden;
+      margin: 14px 0;
+    }
+    .paper .line {
+      background: #f6f8fc;
+      padding: 11px 15px;
+      font-size: 13px;
+      border-bottom: 1px solid #d7e0eb;
+    }
+    .paper textarea {
+      display: block;
+      resize: vertical;
+      min-height: 260px;
+      padding: 20px;
+      width: 100%;
+      border: 0;
+      color: #21334e;
+      font:
+        15px/1.95 ui-monospace,
+        Menlo,
+        monospace;
+    }
+    .paper textarea:focus-visible {
+      outline-offset: -3px;
+    }
+    .paper textarea:read-only {
+      background: #f8fafc;
+      color: #596b82;
+    }
+    .linkpath {
+      display: block;
+      overflow-wrap: anywhere;
+      font:
+        12px/1.6 Menlo,
+        monospace;
+      color: #60738e;
+    }
+    .footnote {
+      font-size: 12px;
+      margin-top: 18px;
+    }
+    .filebar {
+      padding: 12px 16px;
+      background: #edf5ff;
+      color: #185da5;
+      border-radius: 8px;
+    }
+    .filebar.local {
+      background: #f1f5f9;
+      color: #425d76;
+    }
+    #modal .ask-list {
+      margin: 15px 0;
+      padding: 12px;
+      background: #f4f7fb;
+      border-radius: 6px;
+    }
+    .work .rail svg {
+      width: 20px;
+      height: 20px;
+    }
+    .work .rail .file {
+      font-size: 13px;
+    }
+    .work .rail .file small {
+      margin-top: 4px;
+    }
+    .work .rail button span {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    @media (max-width: 790px) {
+      .split {
+        grid-template-columns: 1fr;
+      }
+      .rail {
+        border: 0;
+        border-bottom: 1px solid #dfe5ee;
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+        padding: 12px;
+      }
+      .rail h2 {
+        width: 100%;
+        margin: 2px 5px;
+      }
+      .rail button {
+        width: auto;
+        flex: 1 1 125px;
+        padding: 7px;
+        margin: 0;
+      }
+      .rail p,
+      .rail hr {
+        display: none;
+      }
+      .desk {
+        padding: 18px 14px;
+      }
+      .way {
+        padding: 14px;
+      }
+      .way .bottom {
+        display: grid;
+        grid-template-columns: 1fr;
+      }
+      .way .symbol {
+        height: 34px;
+        width: 34px;
+      }
+      .work header {
+        padding: 10px 12px;
+        gap: 6px;
+      }
+      .bar strong {
+        width: auto;
+      }
+      .bar select {
+        width: auto;
+      }
+      .desk .line {
+        gap: 8px;
+      }
+      .way .line .grow {
+        min-width: 130px;
+      }
+      .desk h1 {
+        font-size: 21px;
+      }
+    }
+
+    [hidden] {
+      display: none !important;
+    }
+    .diary-grid {
+      display: grid;
+      grid-template-columns: 218px minmax(0, 1fr);
+      min-height: 560px;
+    }
+    .journal-nav {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      padding: 23px 13px;
+      background: #f6f8fb;
+      border-right: 1px solid #dbe3ed;
+    }
+    .journal-nav strong,
+    .journal-nav button {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+    .journal-nav strong {
+      font-size: 16px;
+      padding: 4px 10px 16px;
+    }
+    .journal-nav svg {
+      width: 19px;
+      height: 19px;
+    }
+    .journal-nav button {
+      border: 0;
+      background: transparent;
+      text-align: left;
+      padding: 10px 12px;
+      color: #41516a;
+    }
+    .journal-nav button:hover {
+      background: #edf2f9;
+    }
+    .journal-nav button[aria-current='true'] {
+      background: #e0edff;
+      color: #1057b3;
+      font-weight: 600;
+    }
+    .journal-nav button[aria-current='true'] svg {
+      color: #1057b3;
+    }
+    .journal-nav .account {
+      margin-top: auto;
+      border-top: 1px solid #dbe3ed;
+      padding: 16px 10px 3px;
+      color: #344967;
+      font-size: 13px;
+    }
+    .journal-nav .account span {
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #229676;
+      margin-right: 7px;
+    }
+    .diarydesk {
+      padding: 31px 36px;
+      min-width: 0;
+    }
+    .diarydesk h1 {
+      font-size: 24px;
+      letter-spacing: 0;
+    }
+    .diarydesk h2 {
+      margin: 18px 0 8px;
+    }
+    .diarydesk .line > p {
+      flex: 1 1 180px;
+    }
+    .diarydesk .paper textarea {
+      min-height: 108px;
+      padding: 11px 15px;
+      resize: vertical;
+      line-height: 1.65;
+      font-family: inherit;
+      font-size: 15px;
+    }
+    .diarydesk .paper label {
+      display: block;
+      padding: 12px 15px 0;
+      font-weight: 600;
+      color: #315270;
+      font-size: 13px;
+      border-top: 1px solid #e1e7ef;
+    }
+    .diarydesk .paper label:first-child {
+      border: 0;
+    }
+    .route {
+      display: grid;
+      grid-template-columns: 1fr minmax(24px, 70px) 1.32fr minmax(24px, 70px) 1fr;
+      align-items: center;
+      border: 1px solid #d4e5fa;
+      border-radius: 12px;
+      background: linear-gradient(125deg, #eff5ff, #f6fbff);
+      margin: 22px 0;
+      padding: 22px 16px;
+      gap: 4px;
+    }
+    .route > div {
+      text-align: center;
+      font-size: 14px;
+    }
+    .route .node {
+      width: 49px;
+      height: 49px;
+      margin: 0 auto 10px;
+      background: #fff;
+      border: 1px solid #d9e5f7;
+      border-radius: 13px;
+      box-shadow: 0 3px 7px #2f5c9b0c;
+      display: grid;
+      place-items: center;
+    }
+    .route .node svg {
+      width: 28px;
+      height: 28px;
+      color: #27548d;
+    }
+    .route .repo .node {
+      background: #155fc6;
+      border-color: #155fc6;
+    }
+    .route .repo svg {
+      color: white;
+    }
+    .route small {
+      font-size: 12px;
+      overflow-wrap: anywhere;
+    }
+    .route .via {
+      border-top: 2px dotted #83a7cf;
+      margin-top: -48px;
+      position: relative;
+    }
+    .via:after,
+    .via:before {
+      content: '';
+      height: 6px;
+      width: 6px;
+      position: absolute;
+      top: -5px;
+      border-top: 1.5px solid #5585bc;
+      border-right: 1.5px solid #5585bc;
+      transform: rotate(45deg);
+      right: 0;
+    }
+    .via:before {
+      left: 0;
+      transform: rotate(-135deg);
+    }
+    .route .waiting {
+      border-color: #afbacd;
+    }
+    .diarydesk dl {
+      margin: 18px 0;
+      font-size: 13px;
+    }
+    .diarydesk dl div {
+      display: grid;
+      grid-template-columns: 96px minmax(0, 1fr);
+      border-bottom: 1px solid #e8edf3;
+      padding: 10px 0;
+    }
+    .diarydesk dt {
+      color: #687890;
+    }
+    .diarydesk dd {
+      margin: 0;
+      overflow-wrap: anywhere;
+    }
+    .diarydesk .actions {
+      margin-top: 22px;
+    }
+    .diarydesk .actions button {
+      padding: 8px 16px;
+    }
+    .sync-note {
+      margin: 15px 0;
+      padding: 12px 15px;
+      border: 1px solid #dce6f0;
+      border-radius: 9px;
+      background: #f7fafc;
+      color: #344862;
+    }
+    .sync-note.warn {
+      background: #fff8e9;
+      border-color: #eed6a3;
+    }
+    .sync-note.good {
+      background: #eff9f6;
+      border-color: #cfeae1;
+    }
+    .sync-note p {
+      margin-top: 2px;
+      font-size: 12px;
+    }
+    .sync-note .grow {
+      min-width: 150px;
+    }
+    .versions {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin: 15px 0;
+    }
+    .versions article {
+      padding: 13px 15px;
+      border: 1px solid #d5dfea;
+      border-radius: 10px;
+      background: #f5f8fc;
+    }
+    .versions p {
+      white-space: pre-wrap;
+      color: #28415d;
+      margin-top: 8px;
+      font-size: 14px;
+      overflow-wrap: anywhere;
+      max-height: 160px;
+      overflow: auto;
+    }
+    .diarydesk .combined {
+      display: block;
+      width: 100%;
+      border: 1px solid #c9d8e7;
+      border-radius: 7px;
+      margin: 12px 0;
+      resize: vertical;
+      font: inherit;
+      padding: 12px;
+      min-height: 115px;
+      background: white;
+      color: inherit;
+    }
+    .space-log {
+      font-size: 13px;
+      padding-left: 17px;
+      color: #526780;
+      line-height: 2;
+    }
+    #spaceTools {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    @media (max-width: 760px) {
+      .diary-grid {
+        display: block;
+        min-height: 0;
+      }
+      .journal-nav {
+        flex-direction: row;
+        flex-wrap: wrap;
+        padding: 10px;
+        border: 0;
+        border-bottom: 1px solid #e0e8f1;
+      }
+      .journal-nav strong {
+        display: none;
+      }
+      .journal-nav button {
+        padding: 7px 9px;
+        font-size: 13px;
+        gap: 5px;
+      }
+      .journal-nav .account {
+        border: 0;
+        padding: 5px 9px;
+        display: none;
+      }
+      .diarydesk {
+        padding: 18px 14px;
+      }
+      .diarydesk h1 {
+        font-size: 20px;
+      }
+      .route {
+        grid-template-columns: 1fr 14px 1.15fr 14px 1fr;
+        padding: 15px 4px;
+        gap: 0;
+      }
+      .route .via {
+        margin-top: -44px;
+      }
+      .route > div,
+      .route small {
+        font-size: 11px;
+      }
+      .diarydesk dl div {
+        grid-template-columns: 72px minmax(0, 1fr);
+      }
+      .versions {
+        grid-template-columns: 1fr;
+      }
+      .diarydesk .actions {
+        gap: 7px;
+      }
+      .diarydesk .actions button {
+        padding: 7px 10px;
+      }
+    }
+
+    .bar,
+    footer {
+      max-width: 1030px;
+      margin: 14px auto;
+      padding: 10px 16px;
+      border-radius: 10px;
+    }
+    footer {
+      padding: 0 4px;
+    }
+    header,
+    .work header {
+      height: 48px;
+      padding: 0 14px;
+      gap: 10px;
+      flex-wrap: nowrap;
+      background: #f3f5f8;
+      font-size: 13px;
+      color: #42546b;
+    }
+    header .trail {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+    }
+    header .tools {
+      flex-wrap: nowrap;
+    }
+    header button,
+    .work header button {
+      white-space: nowrap;
+      padding: 5px 10px;
+      font-size: 13px;
+    }
+    .shell {
+      margin-top: 26px;
+      position: relative;
+    }
+    .brand {
+      display: flex;
+      gap: 7px;
+      align-items: center;
+      font-weight: 600;
+      color: #22364e;
+      white-space: nowrap;
+    }
+    .brand svg {
+      width: 19px;
+      height: 19px;
+      color: #185ec2;
+    }
+    #identity {
+      display: flex;
+      gap: 7px;
+      align-items: center;
+      justify-content: center;
+      border-radius: 7px;
+      font-weight: 600;
+      background: #125fc5;
+      border: 1px solid #0d57b5;
+      color: white;
+      height: 31px;
+      padding: 0 13px;
+      box-shadow: 0 1px 2px #19467420;
+      flex-shrink: 0;
+    }
+    #identity:hover {
+      background: #0b4fa8;
+    }
+    #identity.signed {
+      background: white;
+      color: #294262;
+      border-color: #c3d2e7;
+      padding-inline: 7px;
+    }
+    #identity svg,
+    .avatar svg {
+      height: 17px;
+      width: 17px;
+      color: inherit;
+    }
+    .avatar {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: #e2edff;
+      color: #135dbb;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+    }
+    .shell .account .local {
+      background: #8697ab;
+    }
+    #loginBox {
+      width: min(400px, 94vw);
+      padding: 28px;
+    }
+    #loginBox h2 {
+      font-size: 21px;
+      margin: 0 0 6px;
+    }
+    #loginBox p,
+    #profile p {
+      font-size: 13px;
+    }
+    .dismiss {
+      border: 0;
+      font-size: 20px;
+      color: #566980;
+      line-height: 1;
+      padding: 6px 8px;
+      position: absolute;
+      top: 14px;
+      right: 14px;
+    }
+    #loginBox form {
+      display: grid;
+      gap: 14px;
+      margin-top: 22px;
+    }
+    #loginBox input {
+      min-width: 0;
+      width: 100%;
+      outline-offset: 0;
+      display: block;
+      padding: 10px 12px;
+      border-radius: 7px;
+      border: 1px solid #bbc7d7;
+      color: #172c44;
+    }
+    #loginBox label {
+      display: block;
+      font-weight: 500;
+      font-size: 13px;
+      margin-bottom: 6px;
+    }
+    #loginBox .code {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 9px;
+    }
+    #send {
+      color: #1158af;
+      background: #eff6ff;
+      border-color: #cfdef2;
+    }
+    #loginBox .primary {
+      min-height: 40px;
+      font-weight: 600;
+    }
+    #loginBox .tip {
+      border-top: 1px solid #e0e6ed;
+      padding-top: 14px;
+      margin-top: 18px;
+      font-size: 12px;
+      color: #536881;
+    }
+    #loginBox .tip button {
+      font-size: 12px;
+      padding: 4px 8px;
+      margin: 5px 4px 0 0;
+    }
+    #loginBox .plain {
+      font-size: 13px;
+      margin-top: 10px;
+    }
+    #hint {
+      font-size: 13px;
+      color: #155bb0;
+    }
+    #hint:empty {
+      display: none;
+    }
+    #hint.error {
+      color: #ac352f;
+    }
+    #profile {
+      position: fixed;
+      inset: auto;
+      margin: 0;
+      width: min(314px, 94vw);
+      padding: 16px;
+      box-shadow: 0 12px 38px #18345724;
+      border: 1px solid #ced9e7;
+      border-radius: 12px;
+    }
+    #profile::backdrop {
+      background: #172d4410;
+    }
+    #profile .avatar {
+      width: 37px;
+      height: 37px;
+    }
+    #profile .avatar svg {
+      width: 21px;
+      height: 21px;
+    }
+    #profile hr {
+      border: 0;
+      border-top: 1px solid #dfe5ef;
+      margin: 12px 0;
+    }
+    #profile button {
+      display: flex;
+      align-items: center;
+      text-align: left;
+      justify-content: space-between;
+      background: white;
+      border: 0;
+      padding: 9px 8px;
+      width: 100%;
+    }
+    #profile button:hover {
+      background: #edf4fc;
+    }
+    #profile .lead {
+      background: #edf5ff;
+      color: #1155a9;
+    }
+    #profile h2 {
+      margin: 0;
+      font-size: 15px;
+    }
+    #profile .note {
+      padding: 0 7px;
+    }
+    @media (max-width: 1060px) {
+      .bar,
+      footer {
+        margin: 12px 16px;
+      }
+    }
+    @media (max-width: 850px) {
+      header .tools,
+      .brand {
+        display: none;
+      }
+      .shell {
+        margin-top: 12px;
+      }
+    }
+    @media (max-width: 620px) {
+      header .trail {
+        max-width: 34vw;
+      }
+      header,
+      .work header {
+        gap: 6px;
+        padding: 0 10px;
+      }
+      #identity {
+        font-size: 12px;
+        padding: 0 9px;
+      }
+      #identity.signed {
+        gap: 3px;
+      }
+      .bar,
+      footer {
+        margin: 10px;
+      }
+    }
+    @media (max-width: 400px) {
+      header .trail {
+        max-width: 29vw;
+      }
+    }
+  </style>
+  <body>
+    <div class="shell">
+      <header>
+        <i class="dots"></i>CCLink Studio <span> / </span> 远程设备与主机 <span> / </span> CCLink
+        账号与设备
+      </header>
+      <main>
+        <div id="stage"></div>
+        <div id="settings">
+          <div id="title"></div>
+          <div id="notice" role="status"></div>
+          <div id="view"></div>
+        </div>
+      </main>
+    </div>
+    <div class="bar">
+      <strong>双机演示</strong>
+      <div class="tools" id="switch"></div>
+      <div class="grow"></div>
+      <div id="spaceTools" hidden>
+        <button id="hour" onclick="hour()">模拟整点</button>
+        <button id="quitSpace" onclick="closeStudio()">退出 Studio</button>
+        <select id="examples" aria-label="载入其他演示" onchange="changeExample(this.value)">
+          <option value="">更多演示</option>
+          <option value="new">已登录 · 接回空间</option>
+          <option value="conflict">日记 · 同段冲突</option>
+          <option value="merge">日记 · 分段合并</option>
+          <option value="settings">首次同步偏好</option>
+          <option value="projects">第二阶段 · 远程项目</option>
+        </select>
+      </div>
+      <button id="diaryBack" onclick="openSpace()">我的空间</button>
+      <select id="hostMode" aria-label="模拟 Mac mini 状态" onchange="changeHost(this.value)">
+        <option value="ready">原机已连接</option>
+        <option value="denied">本机未获授权</option>
+        <option value="offline">原机离线</option>
+        <option value="stopped">远程访问已关闭</option>
+        <option value="changed">目录身份不符</option></select
+      ><button id="network"></button><button id="first">首次加入</button>
+      <button id="scenario">离线冲突</button><button id="quota">额度已满</button
+      ><button id="reset">重置</button>
+    </div>
+    <footer>
+      <span>交互原型 · 不发送短信，不接入真实账号或文件。演示验证码 246810。</span
+      ><span>载入示例或重置会清除演示改动</span>
+    </footer>
+
+    <dialog id="loginBox" aria-labelledby="loginHeading">
+      <button class="dismiss" aria-label="关闭登录窗口" onclick="$('loginBox').close()">×</button>
+      <h2 id="loginHeading">登录或注册 CCLink</h2>
+      <p>首次验证手机号会注册账号。已有账号可直接登录。</p>
+      <form id="accessForm" autocomplete="off" novalidate>
+        <div>
+          <label for="number">手机号</label
+          ><input
+            id="number"
+            type="tel"
+            inputmode="numeric"
+            placeholder="请输入 11 位手机号"
+            maxlength="11"
+            autofocus
+          />
+        </div>
+        <div>
+          <label for="otp">短信验证码</label>
+          <div class="code">
+            <input id="otp" inputmode="numeric" placeholder="输入验证码" maxlength="8" /><button
+              type="button"
+              id="send"
+            >
+              获取验证码
+            </button>
+          </div>
+        </div>
+        <div role="status" id="hint"></div>
+        <button type="submit" class="primary">登录 / 注册</button>
+      </form>
+      <button class="plain" onclick="$('loginBox').close()">暂不登录，继续在本机使用</button>
+      <div class="tip">
+        仅供演示，不发送短信。请使用示例号码。<br /><button onclick="sampleNumber(false)">
+          填入已有账号</button
+        ><button onclick="sampleNumber(true)">填入新手机号</button>
+      </div>
+    </dialog>
+    <dialog id="profile" aria-label="CCLink 账号"></dialog>
+    <dialog id="modal" aria-labelledby="question">
+      <h2 id="question"></h2>
+      <p id="detail"></p>
+      <div id="options"></div>
+      <div class="actions">
+        <button onclick="modal.close()">取消</button><button id="yes" class="primary"></button>
+      </div>
+    </dialog>
+    <script>
+      const $ = (id) => document.getElementById(id)
+      const modal = $('modal')
+      const names = ['Mac mini', 'MacBook Pro']
+      const fields = ['主题', '编辑器字号', '自动换行']
+      const choices = [
+        ['深色', '浅色', '跟随系统'],
+        ['12 px', '14 px', '15 px', '16 px', '18 px', '20 px'],
+        ['开启', '关闭'],
+      ]
+      const projects = [
+        { name: 'AI 眼镜', repo: 'studio-demo / glasses', type: '电子开发' },
+        { name: '展会资料', type: '文档' },
+      ]
+      const icons = {
+        user: 'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2',
+        journal: 'M5 3h14v18H5z M9 3v18 M12 8h4 M12 12h4',
+        merge: 'M5 4v12a4 4 0 0 0 4 4h10 M5 16a4 4 0 0 1 4-4h5a5 5 0 0 0 5-5V4',
+        git: 'M6 7a2.5 2.5 0 1 0 0-5 2.5 2.5 0 1 0 0 5 M6 22a2.5 2.5 0 1 0 0-5 2.5 2.5 0 1 0 0 5 M18 8a2.5 2.5 0 1 0 0-5 2.5 2.5 0 1 0 0 5 M6 7v10 M18 8c0 8-12 4-12 9',
+        doc: 'M5 3h9l5 5v13H5z M14 3v6h5 M8 13h8 M8 17h6',
+        mac: 'M3 4h18v13H3z M8 21h8 M12 17v4',
+        book: 'M4 17V5h16v12 M2 17h20l-2 3H4z',
+        folder: 'M2 6h8l2 2h10v12H2z M2 11h20',
+        cloud: 'M7 18H6a4 4 0 0 1 0-8 6 6 0 0 1 12 0 4 4 0 0 1 0 8h-1 M8 15l4-4 4 4 M12 11v10',
+      }
+      function icon(name) {
+        return (
+          '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="' +
+          icons[name] +
+          '"/></svg>'
+        )
+      }
+      const time = () => new Date().toLocaleTimeString('zh-CN', { hour12: false })
+      let account, machines, id, page, links, share, join, blocked
+      const current = () => machines[id]
+      let sentTo = '',
+        registered = false
+      const samples = ['13800000001', '13800000002']
+      function signedIn() {
+        return !!current().user
+      }
+      function existing() {
+        return current().user === 'owner'
+      }
+      function identityButton() {
+        if (screen === 'space' && book().closed) return ''
+        const logged = signedIn()
+        return `<button id="identity" class="${logged ? 'signed' : ''}" aria-haspopup="dialog" onclick="accountEntry()" aria-label="${logged ? 'CCLink 账号菜单' : 'CCLink 登录 / 注册'}">${logged ? '<span class="avatar">' + icon('user') + '</span>CCLink · ' + (existing() ? '0001' : '0002') + ' ﹀' : icon('user') + '<span><span class="wide">CCLink </span>登录 / 注册</span>'}</button>`
+      }
+      function accountEntry() {
+        if (signedIn()) {
+          profile()
+          return
+        }
+        $('accessForm').reset()
+        clearCode()
+        $('loginBox').showModal()
+      }
+      function startLocal() {
+        reset()
+        current().user = null
+        book().view = 'today'
+        openSpace(false)
+      }
+      function authHint(text, error = false) {
+        $('hint').className = error ? 'error' : ''
+        $('hint').textContent = text
+      }
+      function clearCode() {
+        sentTo = ''
+        $('otp').value = ''
+        $('send').textContent = '获取验证码'
+        authHint('')
+      }
+      function sampleNumber(fresh) {
+        clearCode()
+        $('number').value = samples[+fresh]
+        $('send').focus()
+      }
+      $('number').oninput = clearCode
+      $('loginBox').onclose = () => {
+        $('accessForm').reset()
+        clearCode()
+      }
+      $('send').onclick = () => {
+        if (!current().online) return authHint('这台 Mac 已离线。恢复网络后再试。', true)
+        if (!samples.includes($('number').value))
+          return authHint('请点下方按钮填入一个示例号码。', true)
+        sentTo = $('number').value
+        $('otp').value = ''
+        $('send').textContent = '重新获取'
+        authHint('演示验证码 246810，请填入上方输入框。')
+        $('otp').focus()
+      }
+      $('accessForm').onsubmit = (e) => {
+        e.preventDefault()
+        if (!current().online) return authHint('网络不可用，请恢复后重新验证。', true)
+        if (!sentTo || sentTo !== $('number').value) return authHint('请先获取验证码。', true)
+        if ($('otp').value !== '246810') return authHint('验证码不正确，请重新输入。', true)
+        const m = current(),
+          fresh = sentTo === samples[1]
+        const created = fresh && !registered
+        if (fresh) registered = true
+        m.user = fresh ? 'new' : 'owner'
+        m.enabled = false
+        m.cancelled = false
+        $('loginBox').close()
+        render()
+        profile(created ? '注册成功，已登录' : '登录成功')
+      }
+      function placeProfile() {
+        const el = $('profile')
+        if (!el.open) return
+        const r = $('identity').getBoundingClientRect()
+        el.style.top =
+          Math.max(8, Math.min(r.bottom + 8, innerHeight - el.offsetHeight - 10)) + 'px'
+        el.style.left = Math.max(8, r.right - el.offsetWidth) + 'px'
+      }
+      function profile(welcome = '') {
+        const m = current()
+        const desc = !existing()
+          ? '新账号暂无关联空间。本机原有文件不会上传。'
+          : m.revoked
+            ? '这台设备的账号同步已停用。'
+            : !m.enabled
+              ? '登录不会自动上传资料或开启远程访问。'
+              : m.paused
+                ? '本机同步已暂停。'
+                : '已开启账号同步。日记通过独立的 Git 设置收发。'
+        const action = existing()
+          ? `<button class="lead" onclick="$('profile').close();openSync()">${m.enabled ? '账号同步设置' : '设置这台 Mac 的同步'}<span>›</span></button>
+ ${m.enabled && !m.revoked ? `<button onclick="$('profile').close();openSpace()">我的空间<span>›</span></button><button onclick="$('profile').close();showProjects(0)">其他 Mac 的项目<span>›</span></button>` : ''}`
+          : ''
+        const panel = $('profile')
+        panel.innerHTML = `<div class="line"><span class="avatar">${icon('user')}</span><div><h2>${welcome || 'CCLink 账号'}</h2><p>138 **** ${existing() ? '0001' : '0002'} · ${names[id]}</p></div></div><p class="note">${desc}</p><hr>${action}<button onclick="$('profile').close()">继续本机工作</button><hr><button class="alert" onclick="signOut()">退出本机账号</button>`
+        panel.showModal()
+        placeProfile()
+      }
+      function openSync() {
+        if (!existing()) return accountEntry()
+        preview()
+        settingsPage(0)
+      }
+      function signOut() {
+        $('profile').close()
+        ask(
+          '退出这台 Mac 上的 CCLink？',
+          '当前远程连接和账号同步将停止。另一台 Mac 保持原状态。本机文件、日记草稿和独立配置的 Git 同步会保留。',
+          '退出本机账号',
+          () => {
+            const m = current()
+            m.user = null
+            m.enabled = false
+            m.paused = false
+            if (id === 1) {
+              hostMode = 'denied'
+              $('hostMode').value = hostMode
+              linked = [false, false]
+            }
+            if (!book().bound) book().view = 'today'
+            openSpace(false)
+          },
+        )
+      }
+      $('profile').addEventListener('click', (e) => {
+        if (e.target !== $('profile')) return
+        const r = e.target.getBoundingClientRect()
+        if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)
+          e.target.close()
+      })
+      window.addEventListener('resize', placeProfile)
+
+      function device(enabled, values) {
+        return {
+          user: 'owner',
+          enabled,
+          values,
+          base: [...values],
+          allow: [true, true, true],
+          paused: false,
+          online: true,
+          revoked: false,
+          seen: enabled ? '刚刚' : '尚未同步',
+          mapped: [enabled, enabled],
+          catalog: true,
+          entries: [...links],
+          repo: share,
+        }
+      }
+      function reset(conflict = false) {
+        registered = false
+        initDemo()
+        initBooks()
+        hostPaths[0] = '~/Projects/AI 眼镜'
+        hostPaths[1] = '~/Documents/展会资料'
+        id = 1
+        page = 0
+        blocked = false
+        links = [true, true]
+        share = true
+        account = ['深色', '14 px', '开启']
+        machines = [
+          device(true, [...account]),
+          device(conflict, conflict ? [...account] : ['跟随系统', '16 px', '关闭']),
+        ]
+        if (conflict) {
+          machines[1].mapped = [false, false]
+          machines[1].values[1] = '16 px'
+          machines[0].values[1] = '18 px'
+          merge(machines[0])
+        }
+        preview()
+        render()
+      }
+      function preview() {
+        join = { sources: fields.map(() => 0), catalog: true, previewValues: [...account] }
+      }
+      function dirty(m, i) {
+        return m.allow[i] && m.values[i] !== m.base[i]
+      }
+      function conflict(m, i) {
+        return dirty(m, i) && account[i] !== m.base[i] && account[i] !== m.values[i]
+      }
+      const available = (m) =>
+        m.user === 'owner' && m.online && !m.paused && m.enabled && !m.revoked
+      function merge(m) {
+        if (!available(m)) return
+        if (m.catalog) {
+          m.entries = [...links]
+          m.repo = share
+        }
+
+        fields.forEach((_, i) => {
+          if (!m.allow[i] || conflict(m, i)) return
+          if (dirty(m, i)) account[i] = m.values[i]
+          m.values[i] = m.base[i] = account[i]
+        })
+        if (!fields.some((_, i) => conflict(m, i))) m.seen = time()
+      }
+      function sync(msg = '') {
+        merge(current())
+        render(msg)
+      }
+      function ask(title, description, action, fn, options = '') {
+        $('question').textContent = title
+        $('detail').textContent = description
+        $('options').innerHTML = options
+        $('yes').textContent = action
+        $('yes').onclick = () => {
+          modal.close()
+          fn()
+        }
+        modal.showModal()
+      }
+      function select(label, values, chosen, handler) {
+        return (
+          '<select aria-label="' +
+          label +
+          '" onchange="' +
+          handler +
+          '">' +
+          values
+            .map(
+              (v, i) =>
+                '<option value="' +
+                i +
+                '" ' +
+                (i === chosen ? 'selected' : '') +
+                '>' +
+                v +
+                '</option>',
+            )
+            .join('') +
+          '</select>'
+        )
+      }
+      function hero(title, text, button = '', warn = false) {
+        return (
+          '<div class="hero ' +
+          (warn ? 'warn' : '') +
+          '">' +
+          icon('cloud') +
+          '<div class="grow"><strong>' +
+          title +
+          '</strong><p>' +
+          text +
+          '</p></div>' +
+          button +
+          '</div>'
+        )
+      }
+      function setup(m) {
+        if (m.revoked)
+          return hero(
+            '这台 Mac 已停用同步',
+            '已保留当前偏好和本机文件。重新加入需验证账号并再次选择范围。',
+            '<button onclick="reauth()">模拟重新验证</button>',
+            true,
+          )
+        if (!m.online)
+          return hero(
+            '离线，暂时不能预览',
+            '本机内容不会变化。点击底部「恢复网络」后重试。',
+            '',
+            true,
+          )
+        if (blocked && id === 1)
+          return hero(
+            '这台 Mac 暂时不能加入',
+            '模拟共用设备额度已满。已在登记前停止，原设备连接保持不变。本机功能可以继续使用。',
+            '<button onclick="go(0);tab(2)">查看原设备</button>',
+            true,
+          )
+        if (m.cancelled)
+          return hero(
+            '尚未开启 Mac 同步',
+            '已保留本机设置，未上传任何同步资料。',
+            '<button onclick="current().cancelled=false;preview();render()">查看差异</button>',
+          )
+        const rows = fields
+          .map(
+            (f, i) =>
+              `<div class="row choice"><strong>${f}</strong><span data-from="本机">${m.values[i]}</span><span data-from="账号">${join.previewValues[i]}</span>${select(f + '来源', ['采用账号值', '用本机更新账号', '仅本机'], join.sources[i], 'join.sources[' + i + ']=+this.value;render()')}</div>`,
+          )
+          .join('')
+        const count = join.sources.filter((x) => x === 1).length
+        return (
+          hero(
+            '从 ' + names[1 - id] + ' 接续工作',
+            '确认后，这台 Mac 将加入同步。可以随时将一项偏好改回仅本机。',
+          ) +
+          `<h2>选择偏好来源</h2><div class="list"><div class="row head choice"><span>个人偏好</span><span>这台 Mac</span><span>账号中的值</span><span>加入时使用</span></div>${rows}</div>
+  <h2>其他 Mac 的项目</h2><div class="list"><div class="row"><label class="grow"><input type="checkbox" ${join.catalog ? 'checked' : ''} onchange="join.catalog=this.checked;render()">接收项目列表 · ${links.filter(Boolean).length} 项</label><span class="muted">文件按需下载</span></div>
+  ${join.catalog ? projectRows(m, true) : ''}</div>
+  <p class="note">业务云可读取设备别名「${names[id]}」及所选同步资料。本次会更新 ${count} 项账号偏好，不上传本机项目、文件、路径或密钥。</p>
+  <div class="actions"><button onclick="current().cancelled=true;render()">暂不开启</button><button class="primary" onclick="enroll()">确认并开启同步</button></div>`
+        )
+      }
+      function enroll() {
+        if (join.previewValues.some((v, i) => v !== account[i])) {
+          preview()
+          render('云端有变化，请重新核对。')
+          return
+        }
+        const m = current()
+        if (!existing() || !m.online || m.revoked || blocked) {
+          render('请联网并重新核对同步资格。')
+          return
+        }
+        m.enabled = true
+        m.catalog = join.catalog
+        m.base = [...account]
+        join.sources.forEach((s, i) => {
+          m.allow[i] = s !== 2
+          if (s === 0) m.values[i] = account[i]
+        })
+        if (!book().bound && id === 1) {
+          merge(m)
+          book().view = 'discover'
+          openSpace(false)
+          return
+        }
+        sync('已加入同步。可在「项目」中选择下载或远程打开。')
+      }
+      function reauth() {
+        if (!current().online) {
+          render('请先恢复网络。')
+          return
+        }
+        current().revoked = false
+        preview()
+        render('已模拟验证身份，请重新确认范围。')
+      }
+      function prefs(m) {
+        return (
+          '<h2>个人偏好</h2><div class="list">' +
+          fields
+            .map((f, i) => {
+              const issue = available(m) && conflict(m, i)
+              return (
+                `<div class="row"><strong class="grow">${f}</strong>
+    ${select(f, choices[i], choices[i].indexOf(m.values[i]), 'edit(' + i + ',+this.value)')}
+    <label><input type="checkbox" ${m.allow[i] ? 'checked' : ''} onchange="toggleField(${i})">参与同步</label></div>` +
+                (issue
+                  ? `<div class="issue"><strong>两台 Mac 都改了${f}</strong><p>原值 ${m.base[i]} · 仅此项等待选择，其他偏好继续同步。</p>
+    <button onclick="resolveField(${i},true)">用本机的 ${m.values[i]}</button><button onclick="resolveField(${i},false)">用 ${names[1 - id]} 的 ${account[i]}</button></div>`
+                  : '')
+              )
+            })
+            .join('') +
+          '</div><p class="note">在此修改模拟本机偏好。取消勾选会保留本机值，不会删除账号中的值。</p>'
+        )
+      }
+      function edit(i, v) {
+        current().values[i] = choices[i][v]
+        sync()
+      }
+      function resolveField(i, local) {
+        const m = current()
+        m.base[i] = account[i]
+        if (!local) m.values[i] = account[i]
+        sync('已合并。切换到另一台 Mac 检查结果。')
+      }
+      function toggleField(i) {
+        const m = current()
+        if (m.allow[i]) {
+          m.allow[i] = false
+          sync('已改为仅本机，账号值保持不变。')
+          return
+        }
+        render()
+        if (!available(m)) {
+          render('恢复同步后才可重新加入该项。')
+          return
+        }
+        ask(
+          '重新同步' + fields[i],
+          '选择加入时使用的值。',
+          '确认',
+          () => {
+            m.allow[i] = true
+            resolveField(i, $('source').value === 'local')
+          },
+          `<select id="source" aria-label="偏好来源"><option>采用账号值 · ${account[i]}</option><option value="local">用本机更新账号 · ${m.values[i]}</option></select>`,
+        )
+      }
+      function projectRows(m, readOnly = false) {
+        return (
+          projects
+            .map((p, i) => {
+              if (!(readOnly ? links : m.entries)[i]) return ''
+              const repo = p.repo && (readOnly ? share : m.repo)
+              const status =
+                !readOnly && m.mapped[i]
+                  ? '已关联本机'
+                  : repo
+                    ? '可从私有仓库下载'
+                    : '仅在 Mac mini'
+              const btn = readOnly
+                ? ''
+                : `<button onclick="showProjects(${i})">选择打开方式</button>`
+              return `<div class="row">${icon('folder')}<div class="grow"><strong>${p.name}</strong><small>${p.type} · ${repo ? p.repo : '未共享仓库'}</small></div><span class="tag ${!repo ? 'dim' : ''}">${status}</span>${btn}</div>`
+            })
+            .join('') || '<div class="row">账号中暂无项目。</div>'
+        )
+      }
+      function explain() {
+        ask(
+          '只有项目入口',
+          'Mac mini 没有共享这个项目的仓库。请在原设备设置项目同步并确认共享仓库标识后，再到这里下载。',
+          '知道了',
+          () => {},
+        )
+      }
+      function download(i) {
+        if (copyReady) {
+          warning = '本机已有独立副本，请从左侧打开。不会覆盖已有目录。'
+          render()
+          return
+        }
+        if (!current().online) {
+          warning = '请恢复本机网络，再核验仓库。'
+          render(warning)
+          return
+        }
+        ask(
+          '下载「AI 眼镜」',
+          '仅获取已推送的文件，Mac mini 未提交的修改不会出现。示例版本 84d71f2，目标为 ~/Projects/AI 眼镜。请选择下载条件。',
+          '核验并下载',
+          () => {
+            const error = [
+              '',
+              '本机 GitHub 账号无权读取，请重新授权。',
+              '仓库已公开，下载已暂停。',
+              '目标目录非空，请另选目录。',
+            ][$('target').selectedIndex]
+            if (error) {
+              warning = error + ' 本机文件保持不变。'
+              render(warning)
+              return
+            }
+            current().mapped[i] = true
+            copyReady = true
+            local = { ...published }
+            openCopy()
+          },
+          '<select id="target" aria-label="下载条件"><option>私有仓库 · 新目录「AI 眼镜」</option><option>GitHub 未授权</option><option>仓库已转公开</option><option>已有同名目录</option></select>',
+        )
+      }
+      function catalog(m) {
+        return (
+          `<div class="line"><strong class="grow">其他 Mac 的项目</strong><label><input type="checkbox" ${m.catalog ? 'checked' : ''} onchange="current().catalog=this.checked;sync()">接收项目列表</label></div>
+ <p class="note">项目入口与远程授权相互独立。可下载仓库副本，也可以通过远程访问打开原目录。</p>
+ ${m.catalog ? '<div class="list note">' + projectRows(m) + '</div>' : ''}` +
+          (id === 0
+            ? `<h2>从本机共享到账号</h2><div class="list">${projects.map((p, i) => `<div class="row"><div class="grow"><strong>${p.name}</strong><small>${i === 0 ? '可选共享私有仓库标识' : '仅共享显示名与类型'}</small></div>${i === 0 && links[i] ? `<label><input type="checkbox" ${share ? 'checked' : ''} ${available(m) ? '' : 'disabled'} onchange="share=this.checked;sync()">附带仓库标识</label>` : ''}<button ${available(m) ? '' : 'disabled'} onclick="changeLink(${i})">${links[i] ? '从账号移除' : '共享入口'}</button></div>`).join('')}</div>`
+            : '')
+        )
+      }
+      function changeLink(i) {
+        const remove = links[i]
+        ask(
+          (remove ? '移除' : '共享') + '「' + projects[i].name + '」？',
+          remove
+            ? '所有参与设备下次同步时将移除入口。各台 Mac 上的文件和 Git 仓库不变。'
+            : '共享项目名称、类型及设备别名，不含本机路径及文件。',
+          '确认',
+          () => {
+            links[i] = !remove
+            if (!i) share = false
+            if (remove) {
+              linked[i] = false
+              machines[1].mapped[i] = false
+            }
+            sync(remove ? '账号入口已移除，已下载文件仍在本机。' : '已共享项目入口。')
+          },
+        )
+      }
+      function devices(m) {
+        if (!available(m))
+          return (
+            '<h2>这台 Mac</h2><div class="row list"><strong class="grow">' +
+            names[id] +
+            '</strong><button onclick="pause()">' +
+            (m.paused ? '恢复本机' : '暂停本机') +
+            '</button></div><p class="note">同步恢复后可查看其他设备。</p>'
+          )
+
+        return (
+          '<h2>参与同步的 Mac</h2><div class="list">' +
+          machines
+            .map((d, i) =>
+              !d.enabled && !d.revoked
+                ? ''
+                : `<div class="row">${icon(i ? 'book' : 'mac')}<div class="grow"><strong>${names[i]} ${i === id ? '· 本机' : ''}</strong><small>${d.revoked ? '同步授权已撤销' : d.enabled ? '上次成功同步 · ' + d.seen : '尚未加入'}</small></div>${id === i ? '<button onclick="pause()">' + (m.paused ? '恢复本机' : '暂停本机') + '</button>' : d.enabled ? '<button class="alert" ' + (available(m) ? '' : 'disabled') + ' onclick="removeDevice()">停用同步</button>' : ''}</div>`,
+            )
+            .join('') +
+          '</div><p class="note">最后同步时间不代表设备在线。停用同步不会远程擦除文件，也不会改变远程控制权限。</p>'
+        )
+      }
+      function pause() {
+        current().paused = !current().paused
+        sync()
+      }
+      function removeDevice() {
+        ask(
+          '停用 ' + names[1 - id] + ' 的同步？',
+          '验证后，该设备无法继续读写账号同步数据。已下载到该设备的内容仍会保留。',
+          '模拟验证并停用',
+          () => {
+            const other = machines[1 - id]
+            other.enabled = false
+            other.revoked = true
+            other.paused = false
+            sync('已撤销另一台 Mac 的同步授权。')
+          },
+        )
+      }
+
+      // The two devices, the repository snapshot and every file below live only in this page.
+      const published = {
+        '项目说明.md':
+          '# AI 眼镜 · 第二轮打样\n\n- 确认镜腿开合角度\n- 检查充电触点位置\n- 周五前给出评审结论',
+      }
+      const extra = '打样清单.md'
+      const hostPaths = ['~/Projects/AI 眼镜', '~/Documents/展会资料']
+      let heldDrafts
+      let host,
+        local,
+        hostMode,
+        chosen,
+        linked,
+        copyReady,
+        screen,
+        editor,
+        drafts,
+        warning,
+        interrupted
+      function initDemo() {
+        host = [
+          {
+            ...published,
+            [extra]:
+              '# 打样清单\n\n- [x] 镜架样件 2 套\n- [ ] 左右镜腿柔性板各 3 片\n- [ ] 复核鼻托高度\n\n备注：周四带去工厂。',
+          },
+          {
+            '布展安排.md':
+              '# 展会资料\n\n周二 09:00 进场布展\n\n- 展板与桌牌\n- 眼镜样机 3 套\n- 充电座与备用线材',
+          },
+        ]
+        local = null
+        hostMode = 'denied'
+        chosen = 0
+        linked = [false, false]
+        copyReady = false
+        screen = 'settings'
+        editor = null
+        drafts = new Map()
+        heldDrafts = [[], []]
+        warning = ''
+        interrupted = false
+        $('hostMode').value = hostMode
+      }
+      function stageTwo() {
+        reset()
+        hostMode = 'ready'
+        $('hostMode').value = hostMode
+        const b = machines[1]
+        b.enabled = true
+        b.base = [...account]
+        b.values = [...account]
+        b.mapped = [false, false]
+        merge(b)
+        showProjects(0)
+      }
+      function showProjects(i = chosen) {
+        chosen = i
+        screen = 'projects'
+        editor = null
+        warning = ''
+        interrupted = false
+        render()
+      }
+      function settingsPage(i = 1) {
+        screen = 'settings'
+        editor = null
+        warning = ''
+        interrupted = false
+        tab(i)
+      }
+      function remoteState() {
+        if (!machines[1].online) return ['offline', '本机离线', '请先恢复 MacBook Pro 的网络。']
+        if (hostMode === 'denied')
+          return ['denied', '未授权', '此 Mac 仅启用了同步。远程访问需要单独验证和授权。']
+        if (!machines[0].online || hostMode === 'offline')
+          return ['offline', '原机离线', '请唤醒 Mac mini 并检查网络，已下载的本机副本仍可使用。']
+        if (hostMode === 'stopped')
+          return [
+            'stopped',
+            '远程访问已关闭',
+            '在 Mac mini 的设置中开启远程访问，并保持 Studio 运行。',
+          ]
+        if (hostMode === 'changed')
+          return [
+            'changed',
+            '目录身份不符',
+            '远程目录已变化。请核对项目和位置，再确认是否重新关联。',
+          ]
+        return ['ready', '已连接', '']
+      }
+      function changeHost(mode) {
+        hostMode = mode
+        $('hostMode').value = mode
+        if (mode === 'changed' || mode === 'denied') linked = [false, false]
+        if (editor?.remote && mode !== 'ready') interrupted = true
+        warning = ''
+        render()
+      }
+      function header(text, action = '') {
+        document.querySelector('header').innerHTML =
+          `<i class="dots"></i><span class="brand">CCLink Studio</span><span class="trail">${text}</span><span class="grow"></span><div class="tools">${action}</div>${identityButton()}`
+      }
+      function projectList(m) {
+        const visible = (i) => id === 0 || (m.enabled && m.catalog && m.entries[i])
+        if (!visible(chosen)) chosen = projects.findIndex((_, i) => visible(i))
+        const entries = projects.map((p, i) => {
+          if (!visible(i)) return ''
+          return `<button aria-current="${i === chosen}" onclick="showProjects(${i})">${icon('folder')}<span><strong>${p.name}</strong><small>${p.type} · Mac mini</small></span></button>`
+        })
+        const showCopy = id === 1 && copyReady
+
+        const nav = `<aside class="rail"><h2>${id === 1 ? '其他 Mac 的项目' : '本机项目'}</h2>${entries.join('') || '<p>暂无同步入口</p>'}
+ ${showCopy ? `<hr><h2>已下载到本机</h2><button onclick="openCopy()">${icon('book')}<span>AI 眼镜<small>MacBook Pro · 本机副本</small></span></button>` : ''}
+ <hr><p>${id === 0 ? '本机保存的文件可以从已授权的远程设备打开。' : '同步项目列表只共享入口。文件保存在原电脑或 GitHub。'}</p></aside>`
+        if (chosen < 0)
+          return `<div class="split">${nav}<section class="desk"><h1>暂无同步项目</h1><p class="sub">在同步设置中接收项目列表，或在原电脑共享入口。</p><button onclick="settingsPage()">同步设置</button></section></div>`
+        const p = projects[chosen]
+        const repo = m.repo && p.repo
+        const copy = chosen === 0 && copyReady && m.mapped[chosen]
+        const [state, label, reason] = remoteState()
+        const ready = state === 'ready'
+        const origin = id === 0
+        const localTitle = origin ? '打开本机原目录' : copy ? '打开本机副本' : '下载到本机'
+        const localDetail = origin
+          ? '直接编辑 Mac mini 上的文件。'
+          : copy
+            ? '编辑这台 Mac 上的独立副本。可离线使用，改动不会自动写回原机。'
+            : repo
+              ? '从 GitHub 下载已推送的版本。原机尚未推送的文件不会出现在副本中。'
+              : '这个项目未共享仓库。要下载副本，请先在原机配置项目同步并共享仓库标识。'
+        const canLocal = origin || copy || !!repo
+        const remoteLabel = ready
+          ? '远程打开'
+          : state === 'denied'
+            ? '验证并授权'
+            : state === 'changed'
+              ? '重新选择目录'
+              : '检查连接'
+        const top = `<div class="line"><h1 class="grow">${p.name}</h1><span class="muted">${origin ? '当前设备' : '从此设备打开'} · ${names[id]}</span></div>
+ <p class="sub">${p.type}　 /　原机 · Mac mini</p>`
+        const remoteWay = origin
+          ? ''
+          : `<article class="way remote">
+ <div class="line"><span class="symbol">${icon('mac')}</span><h2 class="grow">在 Mac mini 上打开</h2><span class="tag ${ready ? '' : 'amber'}">${label}</span></div>
+ <p>${reason || '直接使用原机已保存的文件，包括尚未推送的内容。保存时会修改 Mac mini 上的原文件。'}</p>
+ <div class="bottom line"><span class="grow">${ready ? (linked[chosen] ? '已关联 · ' + hostPaths[chosen] : '首次打开需核对远程目录') : 'CCLink Agent · Mac mini'}</span>
+ <button class="${ready ? 'primary' : ''}" onclick="remoteOpen()">${remoteLabel}</button></div></article>`
+        const localWay = `<article class="way"><div class="line"><span class="symbol">${icon(origin ? 'mac' : 'book')}</span><h2 class="grow">${origin ? 'Mac mini 上的文件' : '在 MacBook Pro 上打开'}</h2><span class="tag ${canLocal ? 'blue' : 'dim'}">${origin ? '本机' : copy ? '副本已就绪' : repo ? 'GitHub 私有仓库' : '无仓库'}</span></div>
+ <p>${localDetail}</p>
+ <div class="bottom line"><span class="grow">${origin ? hostPaths[chosen] : copy ? '~/Projects/AI 眼镜' : repo || '仅保存在 Mac mini'}</span>
+ ${canLocal ? `<button onclick="${origin ? 'openHost()' : copy ? 'openCopy()' : 'download(0)'}">${localTitle}</button>` : '<button onclick="explain()">查看原因</button>'}</div></article>`
+        return `<div class="split">${nav}<section class="desk">${top}${warning ? '<div class="issue" role="alert">' + warning + '</div>' : ''}<div class="ways">${remoteWay}${localWay}</div>
+ <p class="footnote">${origin ? '切换到 MacBook Pro 可试用远程打开。' : '两种打开方式互相独立。远程连接中断时，Studio 会保留草稿，等待你选择下一步。'}</p></section></div>`
+      }
+      function remoteOpen() {
+        const [state, label, reason] = remoteState()
+        if (state === 'denied') {
+          ask(
+            '允许 MacBook Pro 访问 Mac mini？',
+            '此操作独立于账号同步。远程授权可能允许本机读写原机文件、运行 AI 任务和使用终端。仅在信任这台 Mac 时继续。',
+            '模拟验证并授权',
+            () => {
+              changeHost('ready')
+              remoteOpen()
+            },
+          )
+          return
+        }
+        if (state === 'offline' || state === 'stopped') {
+          ask(label, reason + '\n\n演示中可从底部切换原机状态后重试。', '重新检查', () => {
+            warning = remoteState()[2]
+            render()
+          })
+          return
+        }
+        if (state === 'changed' || !linked[chosen]) {
+          const changed = state === 'changed'
+          const project = projects[chosen]
+          ask(
+            changed ? '重新核验原目录' : '核对远程工作区',
+            `设备　Mac mini\n项目　${project.name}\n\n${changed ? '目录变更后需重新关联。旧草稿单独保留，不会写到新位置。' : '请核对原机与目录。本机仅记住已确认的关联。'}保存文件将直接修改原机。`,
+            '核验并远程打开',
+            () => {
+              if ($('folderChoice').selectedIndex === 1) {
+                changeHost('changed')
+                warning = '同名目录的工作区标识与原项目不符，未打开任何文件。'
+                render()
+                return
+              }
+              if (changed) {
+                for (const name of Object.keys(host[chosen])) {
+                  const key = [1, 'origin', chosen, name].join('/')
+                  if (drafts.has(key)) {
+                    heldDrafts[chosen].push({ name, content: drafts.get(key).content })
+                    drafts.delete(key)
+                  }
+                }
+                hostPaths[chosen] = '~/Work/' + project.name
+                changeHost('ready')
+              }
+              linked[chosen] = true
+              openHost()
+            },
+            `<select id="folderChoice" aria-label="选择远程目录"><option>${changed ? '~/Work/' + project.name : hostPaths[chosen]} · 原项目</option><option>~/Archive/${project.name} · 同名副本</option></select>`,
+          )
+          return
+        }
+        openHost()
+      }
+      function openHost() {
+        if (id === 1 && (!linked[chosen] || remoteState()[0] !== 'ready')) return remoteOpen()
+        beginEditor(false)
+      }
+      function openCopy() {
+        if (!copyReady) return
+        chosen = 0
+        beginEditor(true)
+      }
+      function beginEditor(copy) {
+        editor = {
+          copy,
+          remote: !copy && id === 1,
+          file: copy ? '项目说明.md' : Object.keys(host[chosen]).at(-1),
+          cache: { ...host[chosen] },
+        }
+        screen = 'editor'
+        interrupted = false
+        warning = ''
+        render()
+      }
+      function fileStore() {
+        return editor.copy ? local : editor.remote && interrupted ? editor.cache : host[chosen]
+      }
+      function keyFor(file) {
+        return [id, editor.copy ? 'copy' : 'origin', chosen, file].join('/')
+      }
+      function draft() {
+        return drafts.get(keyFor(editor.file))
+      }
+      function newText() {
+        const k = keyFor(editor.file)
+        const content = $('fileText').value
+        if (content === fileStore()[editor.file]) drafts.delete(k)
+        else drafts.set(k, { content, base: draft()?.base ?? fileStore()[editor.file] })
+        $('save').disabled = !draft()
+        $('dirty').textContent = draft() ? '未保存' : '已保存'
+        if (warning && draft()) {
+          $('stage').querySelector('.linkpath').textContent = '更改仅保留在本机草稿中'
+          warning = ''
+        }
+      }
+      function saveFile() {
+        if (!draft() || interrupted || (editor.remote && remoteState()[0] !== 'ready')) return
+        if (draft().base !== fileStore()[editor.file]) {
+          ask(
+            '原文件已变化',
+            '另一台 Mac 已保存了新内容。你的草稿仍在此窗口，可取消后复制草稿，或放弃草稿读取新版本。',
+            '放弃草稿并刷新',
+            () => {
+              drafts.delete(keyFor(editor.file))
+              render()
+            },
+          )
+          return
+        }
+        fileStore()[editor.file] = draft().content
+        editor.cache[editor.file] = draft().content
+        drafts.delete(keyFor(editor.file))
+        warning = '已保存到 ' + (editor.copy ? 'MacBook Pro · 本机副本' : 'Mac mini · 原目录')
+        render()
+      }
+      function reconnect() {
+        if (remoteState()[0] !== 'ready' || !linked[chosen]) {
+          remoteOpen()
+          return
+        }
+        interrupted = false
+        warning = '已重新核验原工作区。草稿尚未写入，请检查后手动保存。'
+        if (!draft()) warning = '已重新连接 Mac mini。'
+        render()
+      }
+      function readHeld(n) {
+        const item = heldDrafts[chosen][n]
+        ask(
+          '原位置草稿 · ' + item.name,
+          '请先核对内容。可以手动复制文字，关闭后草稿仍会保留在本次演示中。',
+          '关闭',
+          () => {},
+          '<textarea readonly id="previous" aria-label="原位置草稿内容" style="margin-top:14px;width:100%;height:155px"></textarea>',
+        )
+        $('previous').value = item.content
+      }
+      function workspace() {
+        const [state, , reason] = remoteState()
+        const { remote, copy, file } = editor
+        if (remote && state !== 'ready') interrupted = true
+        const namesHere = Object.keys(fileStore())
+        const files = namesHere
+          .map(
+            (f) =>
+              `<button ${interrupted && file !== f ? 'disabled' : ''} class="file" aria-current="${file === f}" onclick="editor.file='${f}';warning='';render()">${icon('doc')}<span>${f}${drafts.has(keyFor(f)) ? '<small>有草稿</small>' : f === extra ? '<small>未推送</small>' : ''}</span></button>`,
+          )
+          .join('')
+        const title = copy
+          ? '本机副本 · MacBook Pro'
+          : remote
+            ? '远程 · Mac mini'
+            : '本机原目录 · Mac mini'
+        const interruptedText = reason || '网络已恢复。请重新核验原工作区。'
+        const banner = interrupted
+          ? `<div class="issue" role="alert"><strong>远程连接已中断</strong><p>${interruptedText} 目前仅显示已打开的内容，未保存的草稿不会自动发送。</p><button onclick="reconnect()">重新连接</button></div>`
+          : `<div class="line filebar ${remote ? '' : 'local'}">${icon(copy ? 'book' : 'mac')}<strong class="grow">${title}</strong><span>${remote ? '保存将写入原机' : copy ? '与原机独立' : '保存到当前设备'}</span></div>`
+        return `<div class="split"><aside class="rail"><h2>${projects[chosen].name} · 文件</h2>${files}<hr><p>${copy ? '这里显示从仓库下载的副本。' : '目录内含尚未推送的文件。'}</p></aside>
+ <section class="desk"><div class="line edit-head"><h1 class="grow">${projects[chosen].name}</h1><button onclick="showProjects()">返回项目列表</button></div>${banner}
+ ${remote ? heldDrafts[chosen].map((d, n) => `<button class="plain" onclick="readHeld(${n})">查看原位置草稿 · ${d.name}</button>`).join('') : ''}
+ <div class="paper"><div class="line"><strong class="grow">${file}</strong><span class="muted" id="dirty">${draft() ? '未保存' : '已保存'}</span></div><textarea id="fileText" aria-label="文件内容" oninput="newText()" spellcheck="false" ${interrupted ? 'readonly' : ''}></textarea></div>
+ <div class="line"><span class="grow linkpath" role="status">${warning || (copy ? '~/Projects/AI 眼镜' : hostPaths[chosen]) + '/' + file}</span>
+ <button class="primary" id="save" onclick="saveFile()" ${interrupted || !draft() ? 'disabled' : ''}>${remote ? '保存到 Mac mini' : '保存到本机'}</button></div></section></div>`
+      }
+
+      // In-memory examples of two independent local copies and a private repository.
+      const sections = ['今天的记录', '明天的计划']
+      const initial = [
+        '下午沿河走了半小时。回来的路上，给街角的小书店拍了张照片。',
+        '早上整理照片，下午去取样件。',
+      ]
+      let books, repo, clockMinutes
+      const book = () => books[id]
+      const same = (a, b) => a.every((v, i) => v === b[i])
+      const unsaved = (b) => !same(b.draft, b.saved)
+      const pendingDiary = (b) => !same(b.saved, b.base)
+      function dateTime(minutes = clockMinutes) {
+        return (
+          String(Math.floor(minutes / 60) % 24).padStart(2, '0') +
+          ':' +
+          String(minutes % 60).padStart(2, '0')
+        )
+      }
+      function makeBook(bound) {
+        const saved = bound ? [...initial] : ['', '']
+        return {
+          bound,
+          view: bound ? 'today' : 'discover',
+          draft: [...saved],
+          saved,
+          base: [...saved],
+          checked: bound ? '09:10' : '',
+          history: [],
+          problem: '',
+          result: '',
+          review: null,
+          closed: false,
+        }
+      }
+      function initBooks() {
+        clockMinutes = 9 * 60 + 25
+        books = [makeBook(true), makeBook(false)]
+        repo = { data: [...initial], version: 1, last: '09:10', source: 0 }
+      }
+      function spaceExample(scenario = 'new') {
+        reset()
+        const b = machines[1]
+        b.enabled = true
+        b.values = [...account]
+        b.base = [...account]
+        b.mapped = [false, false]
+        if (scenario !== 'new') {
+          books[1] = makeBook(true)
+          const a = books[0],
+            b = books[1]
+          a.draft[0] = a.saved[0] = '沿河跑了五公里，在书店里买了两本诗集。'
+          const k = scenario === 'conflict' ? 0 : 1
+          b.draft[k] = b.saved[k] =
+            k === 0
+              ? '下午沿河散步，在书店门口遇到了老朋友。'
+              : '明早六点出门拍日出，下午去取样件。'
+          id = 0
+          exchange('手动同步')
+          id = 1
+          exchange('进入空间')
+        }
+        openSpace(false)
+      }
+      function openSpace(enter = true) {
+        screen = 'space'
+        editor = null
+        interrupted = false
+        warning = ''
+        if (enter && book().bound && !book().closed) exchange('进入空间')
+        render()
+      }
+      function diaryNav(view) {
+        const b = book()
+        b.view = view
+        render()
+      }
+      function logDiary(b, text) {
+        b.history.unshift(dateTime() + ' · ' + text)
+        b.history.length = Math.min(b.history.length, 5)
+      }
+      function exchange(trigger) {
+        const b = book()
+        if (!b.bound || b.closed) return false
+        b.result = ''
+        const stop = (reason) => {
+          b.problem = reason
+          logDiary(b, trigger + ' · ' + reason)
+          return false
+        }
+        if (unsaved(b)) return stop('还有未保存的文字，请先保存到本机。')
+        if (!current().online) return stop('网络不可用，本机内容已保留。')
+        if (b.review) {
+          return stop('两台 Mac 改了同一段，等待你确认。')
+        }
+        const both = pendingDiary(b) && !same(b.base, repo.data)
+        const conflicts = []
+        const merged = b.saved.map((v, i) => {
+          const r = repo.data[i]
+          if (v === r || r === b.base[i]) return v
+          if (v === b.base[i]) return r
+          conflicts.push(i)
+          return v
+        })
+        if (conflicts.length) {
+          b.review = {
+            version: repo.version,
+            saved: [...b.saved],
+            theirs: [...repo.data],
+            merged,
+            conflicts,
+            source: repo.source,
+            answers: conflicts.map((i) => merged[i] + '\n' + repo.data[i]),
+          }
+          b.view = 'conflict'
+          return stop('两台 Mac 改了同一段，等待你确认。')
+        }
+        const upload = !same(merged, repo.data),
+          receive = !same(merged, b.saved)
+        const result =
+          both && upload && receive
+            ? '已合并两边不同段落的改动'
+            : upload
+              ? '已上传本机修改'
+              : receive
+                ? '已收到 ' + names[repo.source] + ' 的修改'
+                : '已核对，没有新改动'
+        completeDiary(merged, trigger, result)
+        return true
+      }
+      function completeDiary(data, trigger, result) {
+        const b = book()
+        if (!same(data, repo.data))
+          repo = { data: [...data], source: id, last: dateTime(), version: repo.version + 1 }
+        b.base = [...data]
+        b.saved = [...data]
+        b.draft = [...data]
+        b.checked = dateTime()
+        b.problem = ''
+        b.review = null
+        if (b.view === 'conflict') b.view = 'today'
+        b.result = trigger + ' · ' + result
+        logDiary(b, b.result)
+      }
+      function linkSpace() {
+        const b = book()
+        if (!current().online) {
+          b.problem = '网络不可用。可继续记在本机，联网后再接回。'
+          render()
+          return
+        }
+        if (unsaved(b)) {
+          b.problem = '请先保存本机日记，再核对两份内容。'
+          render()
+          return
+        }
+        ask(
+          '接回「我的空间」',
+          '使用这台 Mac 的 GitHub 授权检查 studio-demo / my-space。只接回日记、计划等已同步资料。' +
+            (pendingDiary(b)
+              ? '本机也有日记，内容有差异时先保留两份，请你合并。'
+              : '本机目录为空，不会替换其他空间。'),
+          '验证并接回',
+          () => {
+            const err = [
+              '',
+              '本机 GitHub 没有读取和写入权限，请重新授权。',
+              '仓库已经公开，已停止接回。',
+              '本机已关联另一个空间，已停止接回并保留原目录。',
+            ][$('gitCheck').selectedIndex]
+            if (err) {
+              b.problem = err
+              render()
+              return
+            }
+            b.bound = true
+            b.view = 'today'
+            b.problem = ''
+            exchange('首次接回')
+            render()
+          },
+          '<select id="gitCheck" aria-label="模拟 GitHub 检查"><option>私有仓库 · 已获本机授权</option><option>GitHub 未授权</option><option>仓库已转公开</option><option>本机已绑定其他空间</option></select>',
+        )
+      }
+      function saveHere() {
+        const b = book()
+        if (unsaved(b)) {
+          b.saved = [...b.draft]
+          b.result = pendingDiary(b)
+            ? '已保存到 ' + names[id] + '，未上传。'
+            : '已恢复为上次同步的内容。'
+          if (b.review) {
+            b.previousMerge = b.review.answers.join('\n')
+            b.review = null
+            b.problem = '本机内容有变化，请重新同步并核对。'
+          } else b.problem = ''
+          logDiary(b, '保存到本机')
+        }
+        render()
+      }
+      function editEntry(i, value) {
+        const b = book()
+        b.draft[i] = value
+        $('saveHere').disabled = !unsaved(b)
+        $('entryState').textContent = diaryStatus(b)
+        $('entryInfo').textContent = unsaved(b)
+          ? '保存只写入本机，下一次同步时再上传。'
+          : diaryInfo(b)
+        $('entryBanner').className = 'line sync-note ' + diaryTone(b)
+      }
+      function diaryStatus(b) {
+        if (unsaved(b)) return '尚未保存'
+        if (b.review) return '两份内容需要你决定'
+        if (!b.bound) return '仅保存在本机'
+        if (pendingDiary(b)) return '已保存到本机 · 待上传'
+        return b.checked ? '上次同步成功 · ' + b.checked : '尚未同步'
+      }
+      function diaryTone(b) {
+        return unsaved(b) || b.problem || b.review || pendingDiary(b) || !current().online
+          ? 'warn'
+          : b.bound
+            ? 'good'
+            : ''
+      }
+      function diaryInfo(b) {
+        if (unsaved(b)) return '未保存的内容不会被同步覆盖。'
+        if (b.problem) return b.problem
+        if (!b.bound) return '日记保存在这台 Mac，登录不会自动上传。'
+        if (!current().online) return '离线可继续写作。恢复网络后可手动同步，或等待下次进入或整点。'
+        if (pendingDiary(b)) return '还没有上传到仓库。另一台 Mac 暂时看不到这次修改。'
+        return b.result || '仅表示上次核对的结果，另一台 Mac 可能还有未上传的改动。'
+      }
+      function manualSync() {
+        const b = book()
+        if (b.review && !unsaved(b)) {
+          b.view = 'conflict'
+          render()
+          return
+        }
+        exchange('手动同步')
+        render()
+      }
+      function hour() {
+        clockMinutes = (Math.floor(clockMinutes / 60) + 1) * 60
+        const b = book()
+        if (b.bound && !b.closed) exchange('前台整点')
+        render()
+      }
+      function closeStudio() {
+        const b = book()
+        if (b.closed) {
+          b.closed = false
+          if (b.bound) exchange('重新打开')
+          render()
+          return
+        }
+        const finish = () => {
+          b.result = ''
+          if (b.bound && pendingDiary(b)) exchange('退出前')
+          b.closed = true
+          render()
+        }
+        if (unsaved(b)) {
+          ask(
+            '还有未保存的日记',
+            '先保存到这台 Mac。已接回空间时，Studio 会尝试同步一次，失败也会保留本机内容。',
+            '保存并退出',
+            () => {
+              saveHere()
+              finish()
+            },
+          )
+        } else finish()
+      }
+      function takeChoice(n, from) {
+        const r = book().review,
+          i = r.conflicts[n]
+        r.answers[n] =
+          from === 0 ? r.saved[i] : from === 1 ? r.theirs[i] : r.saved[i] + '\n' + r.theirs[i]
+        $('pick' + n).value = r.answers[n]
+      }
+      function applyChoice() {
+        const b = book(),
+          r = b.review
+        if (!current().online) {
+          b.problem = '离线时不能确认合并。已保留两份原文和你的编辑。'
+          render()
+          return
+        }
+        if (unsaved(b)) {
+          b.problem = '还有未保存的修改，请先回到日记保存。'
+          render()
+          return
+        }
+        if (r.version !== repo.version || !same(r.saved, b.saved)) {
+          b.previousMerge = r.answers.join('\n')
+          b.review = null
+          exchange('重新核对')
+          b.problem = '内容已经更新，请核对最新版本。旧选择未提交。'
+          render()
+          return
+        }
+        if (r.answers.some((a) => !a.trim())) {
+          b.problem = '请保留要写入的内容，不能用空白覆盖两份日记。'
+          render()
+          return
+        }
+        const data = [...r.merged]
+        r.conflicts.forEach((k, n) => (data[k] = r.answers[n]))
+        completeDiary(data, '手动确认', '已保存合并结果并同步到私有仓库')
+        b.view = 'today'
+        render()
+      }
+
+      function escapeText(s) {
+        return s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+      }
+      function route(b) {
+        const node = (sym, title, note, cls = '') =>
+          `<div class="${cls}"><div class="node">${icon(sym)}</div><strong>${title}</strong><small>${note}</small></div>`
+        return `<div class="route">${node('mac', 'Mac mini', '已关联')}<div class="via"></div>${node('git', 'GitHub 私有仓库', 'studio-demo / my-space', 'repo')}<div class="via ${books[1].bound ? '' : 'waiting'}"></div>${node('book', 'MacBook Pro', books[1].bound ? '已关联' : '待接回')}</div>`
+      }
+      function discovery(b) {
+        if (!existing()) return entryView(b)
+        if (!current().enabled || current().revoked || current().paused)
+          return `<h1>我的空间</h1><p class="note">在账号同步设置中启用本机同步后，可查找已有空间。也可以继续本地写作。</p><div class="actions"><button onclick="diaryNav('today')">仅在本机写</button><button class="primary" onclick="settingsPage(0)">查看同步设置</button></div>`
+
+        return `<div class="line"><h1 class="grow">接回「我的空间」</h1><span class="tag blue">来自 Mac mini</span></div>
+ <p style="margin-top:7px">这个 CCLink 账号已关联一个空间。接回后，两台 Mac 都能独立写日记。</p>
+ ${route(b)}
+ <dl><div><dt>本机位置</dt><dd>~/CCLink Studio/我的空间　·　${pendingDiary(b) || unsaved(b) ? '已有本地内容' : '空目录'}</dd></div>
+ <div><dt>同步内容</dt><dd>日记、计划、目录内附件、空间设置和共享任务定义</dd></div>
+ <div><dt>同步时机</dt><dd>进入空间、前台整点，或手动同步。退出时有改动会尝试上传。</dd></div>
+ <div><dt>保留在本机</dt><dd>未保存的文字、GitHub 凭证、任务运行记录和执行授权</dd></div></dl>
+ ${b.problem ? `<div class="issue" role="alert">${b.problem}</div>` : ''}
+ <p>CCLink 只保存空间关联。日记正文经由你的 GitHub 私有仓库同步，需在这台 Mac 单独授权。</p>
+ <div class="actions"><button onclick="diaryNav('today')">暂时只在本机写</button><button class="primary" onclick="linkSpace()">接回我的空间</button></div>`
+      }
+      function diaryBanner(b) {
+        return `<div class="line sync-note ${diaryTone(b)}" id="entryBanner" role="status"><div class="grow"><strong id="entryState">${diaryStatus(b)}</strong><p id="entryInfo">${diaryInfo(b)}</p></div>
+ ${b.bound ? `<button onclick="manualSync()">${b.review ? '处理冲突' : '立即同步'}</button>` : existing() && current().enabled ? `<button onclick="diaryNav('discover')">查看已有空间</button>` : ''}</div>`
+      }
+      function entryView(b) {
+        return `<div class="line"><h1 class="grow">今天的日记</h1><span class="muted">12 月 18 日　星期五</span></div>
+ ${diaryBanner(b)}
+ <div class="paper">${sections.map((label, i) => `<label for="para${i}">${label}</label><textarea spellcheck="false" id="para${i}" oninput="editEntry(${i},this.value)" placeholder="写点什么……">${escapeText(b.draft[i])}</textarea>`).join('')}</div>
+ <div class="line"><p>${b.bound ? '下次前台同步 · ' + dateTime((Math.floor(clockMinutes / 60) + 1) * 60) + '　|　退出前有改动会尝试上传' : '尚未关联仓库，可离线写日记。'}</p><button id="saveHere" class="primary" onclick="saveHere()" ${unsaved(b) ? '' : 'disabled'}>保存到本机</button></div>
+ <p class="footnote">双机演示 · 切换到另一台 Mac 相当于进入那台电脑的空间。切走本身不会上传。</p>`
+      }
+      function syncView(b) {
+        return `<div class="line"><h1 class="grow">空间同步</h1><span class="tag blue">GitHub 私有仓库</span></div>
+ ${diaryBanner(b)}${route(b)}
+ <p>只有本机与仓库交换已保存的改动。另一台电脑下次同步时会接收更新。退出 Studio 不会让其他 Mac 退出账号。</p>
+ <h2>这台 Mac 的记录</h2><ol class="space-log">${
+   b.history
+     .slice(0, 4)
+     .map((t) => '<li>' + t + '</li>')
+     .join('') || '<li>09:10 · 同步成功</li>'
+ }</ol>
+ <div class="actions"><button onclick="diaryNav('today')">打开今天的日记</button></div>`
+      }
+      function reviewView(b) {
+        const r = b.review
+        return `<div class="line"><h1 class="grow">两台 Mac 改了同一段</h1><span class="tag amber">同步已暂停</span></div>
+ <p class="note">已保留双方原文。其他没有冲突的改动会并入结果，确认前不会上传。</p>
+ ${r.conflicts
+   .map(
+     (k, n) => `<h2>${sections[k]}</h2>
+ <div class="versions"><article><strong>本机 · ${names[id]}</strong><p>${escapeText(r.saved[k]) || '（空白）'}</p></article>
+ <article><strong>仓库 · ${names[r.source]}</strong><p>${escapeText(r.theirs[k]) || '（空白）'}</p></article></div>
+ <div class="line"><strong class="grow">合并结果</strong>
+ <button onclick="takeChoice(${n},0)">用本机</button><button onclick="takeChoice(${n},1)">用仓库</button><button onclick="takeChoice(${n},2)">都保留</button></div>
+ <textarea id="pick${n}" aria-label="合并结果 · ${sections[k]}" class="combined" oninput="book().review.answers[${n}]=this.value">${escapeText(r.answers[n])}</textarea>`,
+   )
+   .join('')}
+ ${b.problem && !b.problem.startsWith('两台 Mac 改了同一段') ? `<div role="alert" class="issue">${b.problem}</div>` : ''}
+ <div class="actions"><button onclick="diaryNav('today')">稍后处理</button><button class="primary" onclick="applyChoice()">确认合并并同步</button></div>`
+      }
+      function spaceScreen() {
+        const b = book()
+        header(
+          '我的空间　/　' + names[id],
+          existing()
+            ? `<button onclick="openSync()">账号同步设置</button>${current().enabled ? '<button onclick="showProjects(0)">其他 Mac 的项目</button>' : ''}`
+            : '',
+        )
+        if (b.closed) header('我的空间　/　' + names[id])
+        const nav = (page, label, sym) =>
+          `<button aria-current="${b.view === page}" onclick="diaryNav('${page}')">${icon(sym)}${label}</button>`
+        const aside = `<aside class="journal-nav"><strong>${icon('journal')}我的空间</strong>
+ ${!b.bound && existing() && current().enabled ? nav('discover', '接回已有空间', 'cloud') : ''}${nav('today', '今天的日记', 'doc')}
+ ${b.bound ? nav('sync', '同步记录', 'cloud') : ''}${b.review ? nav('conflict', '待确认的版本', 'merge') : ''}
+ <div class="account"><span class="${current().online ? '' : 'local'}"></span>${names[id]} · ${current().online ? '已联网' : '离线'}<small>${b.bound ? '已关联 GitHub 私有仓库' : '本机空间'}</small></div></aside>`
+        const body = b.closed
+          ? `<div class="line"><h1>已退出 Studio</h1></div>
+ <div class="sync-note ${diaryTone(b)}"><strong>${diaryStatus(b)}</strong><p>${b.problem || b.result || '没有待上传的改动。'}</p></div>
+ <p>本机数据已保留。你可以切换到 ${names[1 - id]}，那台 Mac 的登录不受影响。</p>
+ <div class="actions"><button class="primary" onclick="closeStudio()">重新打开 Studio</button></div>`
+          : b.view === 'discover' && existing()
+            ? discovery(b)
+            : b.view === 'sync'
+              ? syncView(b)
+              : b.view === 'conflict' && b.review
+                ? reviewView(b)
+                : entryView(b)
+        $('stage').innerHTML = b.closed
+          ? `<section class="diarydesk">${body}</section>`
+          : `<div class="diary-grid">${aside}<section class="diarydesk">${body}</section></div>`
+        if (!b.closed && b.previousMerge) {
+          const old = document.createElement('details')
+          old.className = 'note'
+          old.innerHTML =
+            '<summary>查看上次未提交的合并草稿</summary><p style="white-space:pre-wrap;overflow-wrap:anywhere"></p>'
+          old.querySelector('p').textContent = b.previousMerge
+          document.querySelector('.diarydesk').append(old)
+        }
+        $('hour').disabled = b.closed || !b.bound
+        $('hour').textContent = '模拟整点 · ' + dateTime((Math.floor(clockMinutes / 60) + 1) * 60)
+        $('quitSpace').disabled = b.closed
+        $('quitSpace').textContent = b.closed ? '已退出' : '退出 Studio'
+      }
+      function changeExample(v) {
+        $('examples').value = ''
+        if (v === 'new') spaceExample()
+        else if (v === 'projects') stageTwo()
+        else if (v === 'settings') reset()
+        else if (v) spaceExample(v)
+      }
+
+      function render(msg = '') {
+        const m = current()
+        $('notice').textContent = msg
+        $('switch').innerHTML = names
+          .map(
+            (n, i) =>
+              `<button aria-pressed="${id === i}" class="${id === i ? 'chosen' : ''}" onclick="go(${i})">${n}</button>`,
+          )
+          .join('')
+        $('network').textContent = m.online ? '模拟断网' : '恢复网络'
+        document.querySelector('.shell').classList.toggle('work', screen !== 'settings')
+        const inSpace = screen === 'space'
+        $('spaceTools').hidden = !inSpace
+        for (const tool of ['diaryBack', 'hostMode', 'first', 'scenario', 'quota'])
+          $(tool).hidden = inSpace
+        if (inSpace) {
+          spaceScreen()
+          return
+        }
+        if (screen !== 'settings') {
+          header(
+            screen === 'projects'
+              ? id
+                ? '打开项目　/　其他 Mac 的项目'
+                : '打开项目　/　本机项目'
+              : editor.remote
+                ? '远程工作区　/　Mac mini'
+                : '本地工作区　/　' + names[id],
+            '<button onclick="settingsPage()">同步设置</button>',
+          )
+          $('stage').innerHTML = screen === 'projects' ? projectList(m) : workspace()
+          if (editor) $('fileText').value = draft()?.content ?? fileStore()[editor.file]
+          return
+        }
+        $('stage').innerHTML = ''
+        header(
+          '远程设备与主机　/　CCLink 账号与设备',
+          m.enabled || id === 0 || copyReady
+            ? '<button onclick="showProjects()">打开项目</button>'
+            : '',
+        )
+        $('title').innerHTML =
+          `<div class="line"><h1 class="grow">Mac 同步</h1>${icon(id ? 'book' : 'mac')}<strong>${names[id]}</strong><span class="tag ${m.online ? '' : 'dim'}">${m.online ? '已联网' : '离线'}</span></div>`
+        if (!m.enabled) {
+          $('view').innerHTML = setup(m)
+          return
+        }
+        const pending = fields.filter((_, i) => dirty(m, i)).length
+        const status = m.paused
+          ? '已暂停'
+          : !m.online
+            ? '离线'
+            : pending
+              ? '有 ' + pending + ' 项需要选择'
+              : '已同步'
+        const detail = !available(m)
+          ? '待发送 ' + pending + ' 项 · 仍可使用本机内容'
+          : '上次成功同步 · ' + m.seen + ' · ' + m.allow.filter(Boolean).length + ' 项偏好参与同步'
+        const act = m.paused
+          ? '<button onclick="pause()">恢复同步</button>'
+          : !m.online
+            ? ''
+            : pending
+              ? '<button onclick="tab(0)">处理冲突</button>'
+              : '<button onclick="sync(\'已检查，没有待处理的更改。\')">立即同步</button>'
+        $('view').innerHTML =
+          hero(status, detail, act, !!pending || !available(m)) +
+          '<div class="tabs">' +
+          ['个人偏好', '项目', '设备']
+            .map(
+              (label, i) =>
+                `<button aria-current="${i === page}" onclick="tab(${i})">${label}</button>`,
+            )
+            .join('') +
+          '</div>' +
+          [prefs, catalog, devices][page](m)
+      }
+      function tab(i) {
+        page = i
+        render()
+      }
+      function go(i) {
+        if (i === id) return
+        id = i
+        editor = null
+        interrupted = false
+        warning = ''
+        if (screen === 'space' || !existing() || book().closed) {
+          openSpace()
+          return
+        }
+        if (screen !== 'settings') screen = 'projects'
+        page = 0
+        preview()
+        sync()
+      }
+      $('network').onclick = () => {
+        current().online = !current().online
+        if (screen === 'space') {
+          render()
+          return
+        }
+        sync()
+      }
+      $('first').onclick = () => reset()
+      $('reset').onclick = () => startLocal()
+      $('quota').onclick = () => {
+        reset()
+        blocked = true
+        render('演示保护机制 · 点击重置可重新演练加入。')
+      }
+      $('scenario').onclick = () => reset(true)
+      if (location.hash === '#setup') reset()
+      else if (location.hash === '#projects') stageTwo()
+      else if (location.hash === '#conflict') spaceExample('conflict')
+      else if (location.hash === '#space') spaceExample()
+      else startLocal()
+    </script>
+  </body>
+</html>

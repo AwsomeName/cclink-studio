@@ -1,4 +1,4 @@
-import { dialog, type BrowserWindow, type Rectangle } from 'electron'
+import { app, dialog, type BrowserWindow, type Rectangle } from 'electron'
 import { watch, type FSWatcher } from 'node:fs'
 import { join, basename, dirname, sep } from 'node:path'
 import { z } from 'zod'
@@ -29,6 +29,9 @@ import {
 import type { PersonalView, PersonalViews } from './personal-view'
 import { customizeSpace, type CustomTurn } from './space-customizer'
 
+import { ChecklistService } from './checklist-service'
+import { ServicePackage, repository } from './service-package'
+
 type Binding = Exclude<CustomRequest, { action: 'create' }>
 type Source = Awaited<ReturnType<typeof sources>>
 type Build = Awaited<ReturnType<typeof buildCustom>>
@@ -44,6 +47,8 @@ type Active = {
   previous?: CustomStatus
   compiled?: Build
   liveSource?: Source
+  managed?: ChecklistService
+  access?: NodeJS.Timeout
   watcher?: FSWatcher
   changed: boolean
   gitChanged?: boolean
@@ -71,6 +76,16 @@ export class CustomRuntime {
   private opening?: string
   private queue = Promise.resolve()
   private creating = false
+  private pendingDownload?: {
+    root: string
+    publisher: string
+    token: string
+    timer: NodeJS.Timeout
+  }
+  private forgetDownload() {
+    clearTimeout(this.pendingDownload?.timer)
+    this.pendingDownload = undefined
+  }
   constructor(
     private win: BrowserWindow,
     private spaces: WorkspaceStateService,
@@ -96,11 +111,14 @@ export class CustomRuntime {
     this.active = undefined
     m?.editing?.abort()
     m?.watcher?.close()
+    clearTimeout(m?.access)
+    m?.managed?.dispose()
     m?.view?.close()
     m?.live?.close()
   }
   dispose() {
     this.end()
+    this.forgetDownload()
     this.files.onStudioSave = undefined
   }
   private valid(m: Active) {
@@ -125,6 +143,7 @@ export class CustomRuntime {
   private status(m: Active): CustomStatus {
     return {
       ...m.state,
+      service: m.managed?.status(!!m.access),
       enabled: m.choice.enabled,
       dirty: m.view?.dirty,
       ...(m.view?.failed ? { error: '页面运行失败，请修复源码或切回基础首页' } : {}),
@@ -140,6 +159,23 @@ export class CustomRuntime {
             '当前系统尚不能隔离普通 Agent 对空间源码的写入，请在 macOS 上创建',
           )
         const result = await createCustom(this.spaces, this.host, input)
+        this.forgetDownload()
+        const { source } = input
+        if (
+          result.root &&
+          source.kind === 'import' &&
+          source.token &&
+          source.url.startsWith('https://')
+        ) {
+          const publisher = repository(source.url)
+          if (publisher)
+            this.pendingDownload = {
+              root: result.root,
+              publisher,
+              token: source.token,
+              timer: setTimeout(() => this.forgetDownload(), 600000),
+            }
+        }
         if (result.root) this.files.registerKnownWorkspaces(this.win.webContents.id, [result.root])
         return result
       } catch (e) {
@@ -165,6 +201,11 @@ export class CustomRuntime {
     )
       return { error: '空间已关闭' }
     if (m) {
+      if (input.action === 'serviceProgress') return this.status(m)
+      if (input.action === 'cancelService') {
+        m.managed?.cancel()
+        return {}
+      }
       if (input.action === 'bounds') {
         m.rect = input.rect
         m.view?.show(input.rect)
@@ -303,6 +344,43 @@ export class CustomRuntime {
       }
       this.active = m
       await this.verify(m)
+      try {
+        const pkg = await ServicePackage.inspect(
+          root,
+          app.getPath('userData'),
+          choice.origin,
+          async (asset, signal) => {
+            await this.verify(m)
+            const git = this.host.gitWorkspaceService
+            if (!git) throw new ProjectProblem('Git 服务尚未就绪')
+            const pending = this.pendingDownload
+            const once =
+              pending?.root === root && pending.publisher === asset.publisher.toLowerCase()
+                ? pending.token
+                : undefined
+            try {
+              const bytes = await git.downloadSpaceAsset(
+                { ...asset, name: 'checklist-darwin-arm64.gz' },
+                signal,
+                once,
+              )
+              if (once && this.pendingDownload === pending) this.forgetDownload()
+              return bytes
+            } catch {
+              throw new ProjectProblem(
+                '未能下载服务包，请检查网络、GitHub 账号和版本附件读取权限后重试',
+              )
+            }
+          },
+        )
+        if (pkg) {
+          m.managed = new ChecklistService(pkg)
+          m.managed.onDisconnect = () => this.clearAccess(m)
+        } else if (this.pendingDownload?.root === root) this.forgetDownload()
+      } catch (e) {
+        m.state.serviceError =
+          e instanceof ProjectProblem ? e.message : '未通过托管服务校验，仅可使用页面'
+      }
       this.watch(m)
       await this.inspect(m)
       if (m.state.git && !m.state.exists) Object.assign(m.state, await gitVersion(root))
@@ -326,6 +404,7 @@ export class CustomRuntime {
     }
     const m = this.active
     if (!m || m.instance !== instance || !this.valid(m)) throw new ProjectProblem('工作空间已切换')
+    if ('serviceHash' in input) return this.service(m, input)
     if (action === 'route') {
       const c = m.view?.options.custom
       if (!(await this.canLeave(m))) return this.status(m)
@@ -345,6 +424,12 @@ export class CustomRuntime {
       return this.status(m)
     }
     if (action === 'check') {
+      if (m.managed && !(await m.managed.matches(root, m.gitChanged || Date.now() > m.checkAt))) {
+        this.clearAccess(m)
+        m.managed.dispose()
+        m.managed = undefined
+        m.state.serviceError = '服务声明或有效期变化，请重新打开空间'
+      }
       if (Date.now() > m.checkAt) {
         await this.inspect(m)
         if (!m.watcher) m.changed = true
@@ -381,6 +466,7 @@ export class CustomRuntime {
           }
         } else m.state.changed = true
       }
+      if (m.access && (m.state.changed || m.view?.failed)) this.clearAccess(m)
       return this.status(m)
     }
     await this.verify(m)
@@ -422,7 +508,77 @@ export class CustomRuntime {
     }
     return this.status(m)
   }
+  // Destroy the entire data-bearing context before attempting any fallback, even
+  // if a buggy page marked itself dirty. Never send an event asking it to forget.
+  private clearAccess(m: Active) {
+    if (!m.access) return
+    clearTimeout(m.access)
+    m.access = undefined
+    m.view?.close()
+    m.live?.close()
+    m.live = undefined
+    m.view = undefined
+    m.state.mode = 'default'
+    m.state.changed = true
+  }
+  private async service(m: Active, input: Extract<Binding, { serviceHash: string }>) {
+    const managed = m.managed
+    if (!managed || input.serviceHash !== managed.hash)
+      throw new ProjectProblem('请重新检查服务版本')
+    if (input.action === 'stopService' || input.action === 'denyService') {
+      const reset = !!m.access
+      this.clearAccess(m)
+      if (input.action === 'stopService') await managed.stop()
+      if (reset && this.valid(m) && m.liveSource) await this.render(m, m.liveSource, 'restore')
+      return this.status(m)
+    }
+    const validate = async () => {
+      await this.verify(m)
+      const version = await gitVersion(m.root)
+      if (
+        m.state.digest !== input.digest ||
+        m.state.changed ||
+        m.state.branch !== version.branch ||
+        m.state.head !== version.head ||
+        m.state.requested?.length ||
+        !m.state.git ||
+        !(await managed.matches(m.root)) ||
+        !(await checkGit(m.root)).git ||
+        (await sources(m.root)).digest !== input.digest
+      )
+        throw new ProjectProblem('请重新检查页面、资料权限和服务声明')
+      await this.verify(m)
+    }
+    await validate()
+    if (input.action === 'startService') {
+      if (managed.status(false).running) return this.status(m)
+      if (m.state.mode === 'preview') {
+        const src = await sources(m.root)
+        if (src.digest !== input.digest) throw new ProjectProblem('源码已改变，请重新预览')
+        await this.render(m, src, 'apply')
+      }
+      if (m.state.mode !== 'live' || m.access) throw new ProjectProblem('请先启用此版本')
+      try {
+        await validate()
+        await managed.start(m.choice.id)
+        await validate()
+        delete m.state.error
+      } catch (e) {
+        await managed.stop()
+        throw e instanceof ProjectProblem ? e : new ProjectProblem('本地服务启动失败')
+      }
+    } else {
+      if (!m.liveSource || !m.live || m.view !== m.live || m.state.mode !== 'live' || m.access)
+        throw new ProjectProblem('请先启用此版本')
+
+      if (!managed.status(false).running) throw new ProjectProblem('服务已关闭')
+      await this.render(m, m.liveSource, 'restore', true)
+    }
+    return this.status(m)
+  }
   private drop(m: Active) {
+    this.clearAccess(m)
+    void m.managed?.stop()
     m.editing?.abort()
     m.allowed = false
     m.live?.close()
@@ -471,7 +627,12 @@ export class CustomRuntime {
     m.state.git = true
     m.state.exists = exists
   }
-  private async render(m: Active, src: Source, mode: 'preview' | 'auto' | 'restore' | 'apply') {
+  private async render(
+    m: Active,
+    src: Source,
+    mode: 'preview' | 'auto' | 'restore' | 'apply',
+    checklist = false,
+  ) {
     if ((m.live?.dirty && !m.live.failed) || m.live?.saving)
       throw new ProjectProblem('页面有草稿，请先保存后再更新')
     const version = await gitVersion(m.root)
@@ -512,7 +673,46 @@ export class CustomRuntime {
       delete m.state.error
       return
     }
+    if (m.access) this.clearAccess(m)
+    if (checklist && (preview || permissions.length)) throw new ProjectProblem('请先撤销资料授权')
+    let nextRead = 0
+    const readChecks = async () => {
+      const managed = m.managed
+      const access = m.access
+      const valid = () =>
+        !!access &&
+        m.access === access &&
+        this.valid(m) &&
+        m.managed === managed &&
+        m.live === candidate &&
+        m.view === candidate &&
+        candidate.visible &&
+        !m.state.changed &&
+        m.choice.enabled &&
+        m.compiled?.executable === result.executable
+      const verify = async () => {
+        if (
+          !valid() ||
+          !managed ||
+          !(await managed.matches(m.root)) ||
+          !(await checkGit(m.root)).git ||
+          !matches(await gitVersion(m.root)) ||
+          (await sources(m.root)).digest !== m.liveSource?.digest ||
+          !valid()
+        )
+          throw new ProjectProblem('清单权限已失效')
+        await this.verify(m)
+        if (!valid()) throw new ProjectProblem('清单权限已失效')
+      }
+      if (!managed || Date.now() < nextRead) throw new ProjectProblem('请稍后再试')
+      nextRead = Date.now() + 2000
+      await verify()
+      const items = await managed.read()
+      await verify()
+      return items
+    }
     const custom = {
+      checklist: checklist ? readChecks : undefined,
       home: layout.home,
       page,
       align: result.align,
@@ -549,6 +749,8 @@ export class CustomRuntime {
     })
     try {
       await check()
+      if (checklist && (!m.managed?.status(false).running || !(await m.managed.matches(m.root))))
+        throw new ProjectProblem('服务已失效')
       if (candidate.failed) throw new ProjectProblem('页面加载失败')
       if (!preview && mode !== 'restore')
         await this.persist(m, {
@@ -585,6 +787,7 @@ export class CustomRuntime {
         digest: src.digest,
         error: undefined,
       }
+      if (checklist) m.access = setTimeout(() => this.clearAccess(m), 8 * 3600 * 1000)
       candidate.show(m.rect)
     } catch (e) {
       candidate.close()
