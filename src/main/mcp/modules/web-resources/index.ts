@@ -197,7 +197,26 @@ export class WebResourceToolModule implements ToolModule {
       }
     }
 
-    this.execution.browserTaskRuntime.cancelTaskForConversation(context.conversationId)
+    const runtime = this.execution.browserTaskRuntime
+    const assertCurrent = () => {
+      context.abortSignal?.throwIfAborted()
+      const task = runtime.getActiveTaskForConversation(context.conversationId!)
+      if (
+        task?.id !== currentTask?.id ||
+        (task &&
+          (task.status !== 'running' ||
+            task.reobservationRequired ||
+            task.correlation?.affairId ||
+            (task.correlation?.agentRunId && task.correlation.agentRunId !== context.agentRunId)))
+      )
+        throw new Error('网页任务已暂停、变化或绑定特定页面，未替换目标')
+      const previous = context.agentRunId
+        ? runtime.getTaskForAgentRun?.(context.conversationId!, context.agentRunId)
+        : null
+      if (previous?.status === 'cancelled' || previous?.status === 'failed')
+        throw new Error('本轮浏览器任务已中断，请重新发起任务')
+    }
+    assertCurrent()
     const opened = await this.execution.launchCoordinator.requestLaunch(
       { kind: 'local', path: context.trustedWorkspace.rootPath },
       launch.data,
@@ -206,6 +225,9 @@ export class WebResourceToolModule implements ToolModule {
       opened.tabId,
       context.trustedWorkspace.workspaceKey,
       launch.data.browserProfileId,
+      accountId,
+      launch.data.entryUrl,
+      context.abortSignal,
     )
     if (!bound) throw new Error('账号 Tab 未能绑定到预期项目和隔离登录环境')
 
@@ -222,6 +244,7 @@ export class WebResourceToolModule implements ToolModule {
     if (articleOrigins?.length === 0) {
       throw new Error('文章发布任务状态已过期或与当前 Agent 不一致')
     }
+    assertCurrent()
     const task = this.execution.browserTaskRuntime.startTask({
       tabId: opened.tabId,
       goal: browserTaskGoal(context.agentGoal, `办理 ${website?.name ?? account.label} 网页事务`),
@@ -236,6 +259,8 @@ export class WebResourceToolModule implements ToolModule {
         ...(affairId && attemptId ? { affairId, affairAttemptId: attemptId } : {}),
       },
     })
+    if (currentTask) runtime.finishTask(currentTask.id)
+    this.execution.browserManager.onAgentTaskStarted?.(task.tabId, task.id)
     if (affairId && attemptId) {
       if (!this.execution.webAffairService || !this.execution.resolveWorkspaceId) {
         this.execution.browserTaskRuntime.cancelTask(task.id)
@@ -279,7 +304,7 @@ export class WebResourceToolModule implements ToolModule {
         tabId: opened.tabId,
         browserTaskId: task.id,
         loginStatus: account.loginConfirmedAt ? 'user-confirmed' : 'not-confirmed',
-        notice: '账号已在当前项目的可见 Tab 中打开；登录状态仍需以网页当前显示为准。',
+        notice: '账号已在当前项目的后台 Tab 中打开；登录状态仍需以网页当前显示为准。',
       },
     }
   }

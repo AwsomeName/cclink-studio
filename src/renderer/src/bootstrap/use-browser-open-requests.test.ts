@@ -1,3 +1,4 @@
+import { handleAgentWebResourceLaunch } from './use-agent-web-resource-launch-requests'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { localWorkspaceRef } from '@shared/workspace-ref'
 import { useTabStore } from '../stores/tab-store'
@@ -28,7 +29,7 @@ beforeEach(() => {
   vi.stubGlobal('window', {
     cclinkStudio: {
       workspaceState: { setSection: vi.fn().mockResolvedValue({ success: true }) },
-      webResources: { beginDraft },
+      webResources: { beginDraft, acknowledgeAgentLaunch: vi.fn() },
       browser: {
         beginPopupAdoption: vi.fn().mockResolvedValue(undefined),
         acceptPopup: vi.fn().mockResolvedValue(undefined),
@@ -51,6 +52,43 @@ afterEach(() => {
 })
 
 describe('openRequestedBrowserTab', () => {
+  it('opens a new account task without taking over the user’s tab for the same account', () => {
+    const descriptor = {
+      title: '账号',
+      entryUrl: 'https://example.test/',
+      browserProfileId: 'profile-a',
+      webResourceRef: { accountId: 'account-a' },
+    }
+    useTabStore.setState({
+      tabs: [
+        {
+          id: 'own',
+          type: 'browser',
+          icon: 'B',
+          title: '原网页',
+          workspaceRef,
+          browserProfile: descriptor.browserProfileId,
+          webResourceRef: descriptor.webResourceRef,
+        },
+      ],
+      activeTabId: 'own',
+    })
+    const requestId = '49b7ff30-c96a-4c2c-80fd-ababb8279c72'
+    handleAgentWebResourceLaunch({
+      requestId,
+      workspaceRef,
+      workspaceKey: workspaceRef.path,
+      descriptor,
+    })
+    expect(useTabStore.getState().activeTabId).toBe('own')
+    expect(useTabStore.getState().tabs).toHaveLength(2)
+    expect(window.cclinkStudio.webResources.acknowledgeAgentLaunch).toHaveBeenCalledWith({
+      requestId,
+      success: true,
+      tabId: 'browser-request-' + requestId,
+    })
+  })
+
   it('opens an exact, saveable new workbench Tab for browser_new_tab', async () => {
     useTabStore.setState({
       tabs: [
@@ -75,7 +113,8 @@ describe('openRequestedBrowserTab', () => {
     })
 
     const state = useTabStore.getState()
-    const opened = state.tabs.find((tab) => tab.id === state.activeTabId)
+    expect(state.activeTabId).toBe('login-draft')
+    const opened = state.tabs.find((tab) => tab.id !== state.activeTabId)
     expect(opened).toMatchObject({
       id: 'browser-request-49b7ff30-c96a-4c2c-80fd-ababb8279c72',
       browserProfile: 'profile-request',

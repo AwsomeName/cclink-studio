@@ -550,12 +550,19 @@
   font-size: 11px;
 }
 
-@media (max-width: 900px) {
+@container tab-content (max-width: 900px) {
+  .company-accounts-header,
+  .company-accounts-header-actions,
+  .company-accounts-nav,
+  .company-accounts-empty-actions {
+    flex-wrap: wrap;
+  }
   .company-accounts-kpis {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    overflow-wrap: anywhere;
   }
   .company-accounts-review {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     overflow: auto;
   }
   .company-accounts-list {
@@ -568,6 +575,6 @@
   }
   .company-accounts-report,
   .company-accounts-delivery {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }

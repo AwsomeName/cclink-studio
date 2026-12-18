@@ -149,6 +149,19 @@
   color: var(--text-secondary);
   white-space: nowrap;
 }
+.project-hub footer .hub-revision,
+.project-hub footer time {
+  flex: none;
+}
+@container (max-width: 550px) {
+  .project-hub footer .hub-transport {
+    display: none;
+  }
+  .project-hub footer {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+}
 .project-hub footer button,
 .hub-context button {
   font-size: 12px;
@@ -256,7 +269,7 @@
 }
 .hub-flag,
 .hub-warning,
-.hub-stage[data-status='待确认'] {
+.hub-stage:is([data-status='待确认'], [data-status='待核实']) {
   color: color-mix(in srgb, #ca8b24 76%, var(--text-active));
 }
 .hub-flag[data-status='阻塞'],
@@ -365,8 +378,23 @@
   width: 44px;
   height: 44px;
 }
-.hub-hero > .hub-grow {
-  flex-basis: 240px;
+.project-hub .hub-source-row > .hub-doc-link {
+  padding: 2px 0;
+  border: 0;
+  font-size: 12px;
+}
+.hub-record time,
+.hub-source-row .hub-work-label {
+  margin-inline: 8px;
+}
+.hub-source-row .hub-work-label {
+  margin-left: 0;
+}
+.hub-stage[data-status='已归档'] {
+  color: var(--text-secondary);
+}
+.hub-stage[data-status='档案读取失败'] {
+  color: var(--hub-risk);
 }
 .hub-hero .hub-flex {
   flex-wrap: wrap;
@@ -818,7 +846,8 @@
 }
 .project-hub .hub-feature {
   display: grid;
-  grid-template-columns: 1.6fr 0.9fr 1fr 0.9fr;
+  grid-template-columns: 1.2fr 1.2fr 0.8fr 1.2fr;
+  align-items: start;
   gap: 6px;
   width: 100%;
   border-bottom: 1px solid var(--border-color);
@@ -827,10 +856,33 @@
 .hub-feature small {
   display: block;
 }
-.hub-feature:first-of-type {
+div.hub-feature {
   background: var(--bg-sidebar);
 }
 @container (max-width:580px) {
+  .project-hub div.hub-feature {
+    display: none;
+  }
+  .project-hub button.hub-feature {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 5px;
+    padding-block: 12px;
+  }
+  .hub-feature > span:first-child {
+    color: var(--text-active);
+    font-weight: 600;
+  }
+  .hub-feature > span[data-label] {
+    display: grid;
+    grid-template-columns: 5em minmax(0, 1fr);
+  }
+  .hub-feature > span[data-label]::before {
+    content: attr(data-label);
+    color: var(--text-secondary);
+  }
+  .hub-feature > span[data-label] small {
+    grid-column: 2;
+  }
   .project-hub .hub-detail-tabs {
     grid-template-columns: repeat(4, 1fr);
   }
@@ -897,6 +949,19 @@
   display: block;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+.hub-card-body > small.hub-delivery {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hub-hero,
+.hub-view nav.hub-flex {
+  flex-wrap: wrap;
+}
+.hub-hero > .hub-grow {
+  flex-basis: 0;
 }
 .hub-meta small {
   font-size: 11.5px;

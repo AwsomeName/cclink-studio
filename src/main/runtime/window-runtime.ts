@@ -270,6 +270,7 @@ function bootstrapBrowserWindowCapability(runtime: CclinkStudioRuntimeState): vo
     },
     runtime.settingsService!,
   )
+  runtime.browserManager.attachTaskRuntime(runtime.browserTaskRuntime)
   runtime.browserManager.attachDownloads(runtime.browserDownloadStore, runtime.browserTaskRuntime)
   void runtime.browserDownloadStore
     .load()

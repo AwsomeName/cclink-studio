@@ -2,8 +2,8 @@
 // Real local subscriptions. Only send synthetic markers in an isolated Studio workspace.
 import { spawn, spawnSync } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
-import { createServer } from 'node:http'
-import { randomUUID } from 'node:crypto'
+import { createServer, request } from 'node:http'
+import { createHash, randomUUID } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, writeFile, rm, readFile, readdir, symlink } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -21,10 +21,16 @@ if (liveGlm || ownOnly)
   )
 const remoteLimit = process.argv.includes('--remote-limit')
 if (remoteLimit) assert(process.argv.includes('--quota') && !process.env.STUDIO_TEST_HOST_RUNTIME)
+const reverse = process.argv.includes('--reverse-images')
+const manual = process.argv.includes('--manual-images')
+const traceImages = reverse || manual
+assert(!(manual && reverse))
+if (traceImages)
+  assert(!process.argv.includes('--host-quota') && !process.argv.includes('--images'))
 const hostQuota = process.argv.includes('--host-quota')
 const testImages = process.argv.includes('--images')
 if (testImages) assert(hostQuota || (process.argv.includes('--quota') && !remoteLimit))
-if (hostQuota)
+if (hostQuota || traceImages)
   assert(
     process.env.STUDIO_TEST_HOST_RUNTIME &&
       !process.argv.includes('--quota') &&
@@ -48,9 +54,55 @@ const quota = process.argv.includes('--quota')
 const fixture = quota || process.argv.includes('--fixture')
 const machineId = randomUUID()
 const remote = []
+// Forward every manual turn. Only the reverse-quota fixture simulates a failure.
+let upstreamPort
+let failedTurn
 const server = createServer(async (req, res) => {
   let body = ''
   for await (const chunk of req) body += chunk
+  if (traceImages) {
+    if (!upstreamPort || req.headers.authorization !== 'Bearer ' + hostEnv.CODEXHOST_WEB_TOKEN)
+      return res.writeHead(401).end()
+    const { method, params, threadId } = body ? JSON.parse(body) : {}
+    const reply = (result) =>
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ result }))
+    if (method === 'turn/start') {
+      remote.push(params.input)
+      if (reverse && remote.length > 1) {
+        failedTurn = {
+          id: 'limit-' + randomUUID(),
+          threadId: params.threadId,
+          status: 'failed',
+          error: { codexErrorInfo: 'usageLimitExceeded', message: 'simulated remote limit' },
+          items: [{ id: 'u', type: 'userMessage', content: params.input }],
+        }
+        return reply({ turn: { id: failedTurn.id } })
+      }
+    }
+    if (failedTurn && threadId === failedTurn.threadId && req.url === '/api/ch/v1/snapshot')
+      return reply({
+        thread: { id: threadId },
+        cursor: { epoch: 'test', sequence: 2 },
+        turnsPage: { data: [failedTurn] },
+      })
+    const upstream = request(
+      {
+        hostname: '127.0.0.1',
+        port: upstreamPort,
+        path: req.url,
+        method: req.method,
+        headers: { ...req.headers, host: '127.0.0.1:' + upstreamPort },
+      },
+      (out) => {
+        res.writeHead(out.statusCode, out.headers)
+        out.pipe(res)
+      },
+    )
+    upstream.on('error', () => res.destroy())
+    res.on('close', () => upstream.destroy())
+    upstream.end(body)
+    return
+  }
   if (req.url?.startsWith('/api/ch/v1/')) {
     const { method, params } = JSON.parse(body)
     if (method === 'turn/start') remote.push(params.input)
@@ -166,7 +218,7 @@ try {
   }
   if (fixture || hostRuntime) {
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
-    const origin = 'http://127.0.0.1:' + server.address().port
+    let origin = 'http://127.0.0.1:' + server.address().port
     if (hostRuntime) {
       await new Promise((resolve) => server.close(resolve))
       host = spawn(
@@ -213,6 +265,11 @@ try {
         await delay(250)
       }
       console.log('disposable Host up')
+      if (traceImages) {
+        upstreamPort = new URL(origin).port
+        await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+        origin = 'http://127.0.0.1:' + server.address().port
+      }
     }
     await mkdir(join(userData, 'codexhost'))
     await writeFile(
@@ -265,7 +322,8 @@ try {
       ANTHROPIC_MODEL: 'claude-sonnet-4-6',
     })
   }
-  if (quota || hostQuota) env.PATH = root + ':' + env.PATH
+  if (traceImages) await observeLocalImages(root)
+  if (quota || hostQuota || traceImages) env.PATH = root + ':' + env.PATH
   if (quota) env.CODEX_HOME = root
   async function installLimit() {
     await writeFile(
@@ -332,7 +390,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
     .click()
   let chat
   // Only the pixels contain the answers. The bottom rows are never requested until the final turn.
-  const codes = Array.from({ length: 3 }, () =>
+  const codes = Array.from({ length: manual ? 4 : 3 }, () =>
     Array.from({ length: 2 }, () =>
       String(100000 + (parseInt(randomUUID().slice(0, 8), 16) % 900000)),
     ),
@@ -369,7 +427,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
   }
   if (testImages) await attach(0)
   const hostSeed = 'PINE' + randomUUID().slice(0, 8).toUpperCase()
-  if (hostRuntime)
+  if (hostRuntime && !traceImages)
     await turn('不要使用工具。记住本次代号 ' + hostSeed + '，只回复 ACK73。', 'ACK73', 'codex')
   if (fixture || hostRuntime) {
     await page.evaluate(
@@ -381,7 +439,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
       },
       { machineId, fixture },
     )
-    if (!remoteLimit && !(testImages && quota)) {
+    if (!traceImages && !remoteLimit && !(testImages && quota)) {
       let approved
       if (hostQuota) {
         await installLimit()
@@ -561,7 +619,192 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
       { timeout: 25000 },
     )
   }
-  if (liveGlm || ownOnly) {
+  const readHashes = async () =>
+    (await readFile(join(root, 'image-hashes'), 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+  const remoteHashes = (n) =>
+    remote[n]
+      .filter((i) => i.type === 'image')
+      .map((i) => createHash('sha256').update(i.url).digest('hex'))
+  if (manual) {
+    const rows = (start, row) =>
+      codes
+        .slice(start, start + 2)
+        .map((c) => c[row])
+        .join('/')
+    const askBlue =
+      '不要调用工具。请按顺序只读这次新上传的两张图片上排蓝色数字，仅回复两组数字，用一个斜杠分隔。'
+    const askRed =
+      '不要调用工具。请按顺序读出最近两张图片下排的红色数字，仅回复两组数字，用一个斜杠分隔。'
+    const transcript = async () =>
+      (await page.locator('.agent-message:visible').allInnerTexts()).join(' ')
+    const remoteTurn = async (text, expected) => {
+      const index = remote.length
+      await input.fill(text)
+      await page.locator('[data-agent-action="send"]:visible').last().click()
+      await page
+        .locator('.agent-message:visible')
+        .filter({
+          hasText: /本轮接力回复|未启动远端接力|远端接力失败|远端接力已中断|重新查询，不会重发/,
+        })
+        .nth(index)
+        .waitFor({ timeout: 75000 })
+      const reply = await page.locator('.agent-message:visible').last().innerText()
+      console.log('Host answer', reply.slice(-160))
+      assert(reply.includes(expected))
+      assert.equal(remote.length, index + 1)
+    }
+    const restart = async (marker) => {
+      if (!process.argv.includes('--restart')) return
+      await closeStudio(app)
+      await openStudio()
+      await page.locator('.agent-message:visible').filter({ hasText: marker }).first().waitFor()
+    }
+    await attach(0)
+    await attach(1)
+    await turn(askBlue, rows(0, 0), 'codex')
+    const before = await transcript()
+    assert(codes.every((row) => !before.includes(row[1])))
+    await runtime.click()
+    const slot = () => page.locator('.handoff-row button').filter({ hasText: 'CodexHost' }).first()
+    await slot().click()
+    await page.getByLabel('远端主机', { exact: true }).selectOption(machineId)
+    await page.getByRole('button', { name: /授权本会话并开启自动接力/ }).click()
+    await runtime.click()
+    await page.getByLabel(/额度耗尽后按顺序自动接手/).uncheck()
+    await slot().click()
+    await page.getByRole('button', { name: '切到这台主机' }).click()
+    await restart(rows(0, 0))
+    assert((await runtime.innerText()).includes('CodexHost'))
+    assert.equal(remote.length, 0)
+    await remoteTurn(askRed, rows(0, 1))
+    const first = remoteHashes(0)
+    assert.equal(first.length, 2)
+    assert.deepEqual(await readHashes(), [first])
+    console.log(
+      'PASS manual local to Host',
+      rows(0, 1),
+      first.map((h) => h.slice(0, 12)),
+    )
+    await attach(2)
+    await attach(3)
+    await remoteTurn(askBlue, rows(2, 0))
+    const second = remoteHashes(1)
+    assert.equal(second.length, 2)
+    assert.equal(new Set([...first, ...second]).size, 4)
+    const later = await transcript()
+    assert(codes.slice(2).every((row) => !later.includes(row[1])))
+    await pick('Codex（默认）', 'Codex')
+    assert(!(await runtime.innerText()).includes('CodexHost'))
+    await restart(rows(2, 0))
+    assert(!(await runtime.innerText()).includes('CodexHost'))
+    assert.deepEqual(await readHashes(), [first])
+    await turn(askRed, rows(2, 1), 'codex')
+    const hashes = await readHashes()
+    assert.deepEqual(hashes, [first, [...first, ...second]])
+    console.log(
+      'PASS manual Host to local',
+      rows(2, 1),
+      second.map((h) => h.slice(0, 12)),
+    )
+    await turn(
+      '不要调用工具。把最近两张图片的下排数字按倒序复述，用一个斜杠分隔。',
+      codes[3][1] + '/' + codes[2][1],
+      'codex',
+    )
+    assert.deepEqual(await readHashes(), [...hashes, []])
+    assert.equal(remote.length, 2)
+    assert.equal(await page.locator('.agent-message.user:visible').count(), 5)
+    assert(!(await transcript()).includes('额度耗尽，自动交接'))
+    console.log('PASS manual round trip with no quota injection and no duplicate images', codes)
+  } else if (reverse) {
+    await runtime.click()
+    const move = page.getByRole('button', { name: '上移 CodexHost' })
+    for (let i = 0; i < 3; i++) await move.click()
+    const slot = page.locator('.handoff-row').first().locator('button').first()
+    await slot.click()
+    await page.getByLabel('远端主机', { exact: true }).selectOption(machineId)
+    await page.getByRole('button', { name: /授权本会话并开启自动接力/ }).click()
+    await runtime.click()
+    await slot.click()
+    await page.getByRole('button', { name: '切到这台主机' }).click()
+    assert((await runtime.innerText()).includes('CodexHost'))
+    await attach(0)
+    await attach(1)
+    const blue = codes
+      .slice(0, 2)
+      .map((row) => row[0])
+      .join('/')
+    const red = codes
+      .slice(0, 2)
+      .map((row) => row[1])
+      .join('/')
+    await input.fill(
+      '不要使用工具。按出现顺序读两张图上面的蓝色数字，只回复两组数字，用一个斜杠分隔。',
+    )
+    await page.locator('[data-agent-action="send"]:visible').last().click()
+    const messages = () => page.locator('.agent-message:visible')
+    const dump = async (error) => {
+      console.log(
+        'reverse UI',
+        (await messages().allInnerTexts()).slice(-5),
+        'remote turns',
+        remote.length,
+      )
+      throw error
+    }
+    await messages()
+      .filter({
+        hasText: /本轮接力回复|未启动远端接力|远端接力失败|远端接力已中断|重新查询，不会重发/,
+      })
+      .last()
+      .waitFor({ timeout: 75000 })
+      .catch(dump)
+    const reply = await messages().last().innerText()
+    console.log('Host answer', reply.slice(-160))
+    assert(reply.includes(blue) && codes.every((row) => !reply.includes(row[1])))
+    assert.equal(remote.length, 1)
+    const sent = remoteHashes(0)
+    assert.equal(sent.length, 2)
+    assert.equal(await page.evaluate(() => window.events.runs.length), 0)
+    if (process.argv.includes('--restart')) {
+      await closeStudio(app)
+      await openStudio()
+      await messages().filter({ hasText: blue }).last().waitFor()
+      assert((await runtime.innerText()).includes('CodexHost'))
+      console.log('PASS Host-only images persisted across restart')
+    }
+    const prompt = '不要使用工具。这轮只回复 ACK73，不要说其他内容。'
+    await turn(prompt, 'ACK73', 'codex').catch(dump)
+    assert.equal(remote.length, 2)
+    assert.deepEqual(
+      remote[1].map((i) => i.type),
+      ['text'],
+    )
+    assert.equal(remote[1][0].text, prompt)
+    assert.equal(await page.getByText(/额度耗尽，自动交接 · CodexHost → 本机 Codex/).count(), 1)
+    assert(!(await runtime.innerText()).includes('CodexHost'))
+    assert.equal(await page.locator('.agent-message.user:visible').count(), 2)
+    const transcript = (await messages().allInnerTexts()).join(' ')
+    assert(codes.every((row) => !transcript.includes(row[1])))
+    assert.deepEqual(await readHashes(), [sent])
+    console.log(
+      'PASS remote quota to real Codex. Same two image hashes',
+      sent.map((h) => h.slice(0, 12)),
+    )
+    const answer = await turn(
+      '不要使用工具。请回看本会话之前发过的两张图，按顺序读出下面一行的红色数字。只回复两组数字，用一个斜杠分隔。',
+      red,
+      'codex',
+    )
+    assert(answer.includes(red))
+    assert.deepEqual(await readHashes(), [sent, []])
+    assert.equal(remote.length, 2)
+    assert.equal(await page.locator('.agent-message.user:visible').count(), 3)
+    console.log('PASS unseen details, no images resent on follow-up', blue, red)
+  } else if (liveGlm || ownOnly) {
     const seed = 'JADE' + randomUUID().slice(0, 7).toUpperCase()
     if (!ownOnly)
       await turn('禁止使用工具。记住首个代号 ' + seed + '，只回复 ACK73。', 'ACK73', 'codex')
@@ -833,4 +1076,39 @@ async function closeStudio(instance) {
   } finally {
     clearTimeout(timer)
   }
+}
+
+// Only hash data URLs in outgoing turn/start inputs for this isolated Studio.
+// The real CLI handles its own login. Nothing from its stdout is inspected here.
+async function observeLocalImages(directory) {
+  const binary = spawnSync('/usr/bin/which', ['codex'], { encoding: 'utf8' }).stdout.trim()
+  assert(binary && binary.startsWith('/'))
+  await writeFile(
+    join(directory, 'codex'),
+    '#!' +
+      process.execPath +
+      '\n' +
+      'const binary = ' +
+      JSON.stringify(binary) +
+      '\n' +
+      String.raw`
+const child = require('node:child_process').spawn(binary,process.argv.slice(2))
+child.stdout.pipe(process.stdout)
+child.stderr.pipe(process.stderr)
+for (const signal of ['SIGINT','SIGTERM']) process.on(signal,()=>child.kill(signal))
+child.once('close',(code)=>process.exit(code ?? 1))
+child.stdin.on('error',()=>{})
+const log = require('node:path').join(__dirname,'image-hashes')
+require('node:readline').createInterface({input:process.stdin}).on('line',(line)=>{
+  try {
+    const {method,params}=JSON.parse(line)
+    if (method!=='turn/start')return
+    const hashes=params.input.filter(i=>i.type==='image').map(i=>require('node:crypto').createHash('sha256').update(i.url).digest('hex'))
+    require('node:fs').appendFileSync(log,JSON.stringify(hashes)+'\n',{mode:0o600})
+  } catch { /* CLI owns the wire protocol */ }
+})
+process.stdin.pipe(child.stdin)
+`,
+    { mode: 0o700 },
+  )
 }

@@ -34,6 +34,7 @@ import {
   isContextMenuKeyboardEvent,
 } from '../../features/context-actions/context-menu-trigger'
 import { openWorkspaceRef } from '../../features/workspace-open/workspace-open-controller'
+import { openResearchBoard } from '../../features/project-hub/navigation'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useEscapeDismiss } from '../common/dismissable-layer'
 import { useFloatingSurfaceRegistration } from '../common/floating-surface-registry'
@@ -389,12 +390,7 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
             title="项目管理"
             aria-label="项目管理"
             disabled={workspaceBusy}
-            onClick={() => {
-              const ui = useUIStore.getState()
-              if (!ui.sidebarVisible) ui.toggleSidebar()
-              ui.showAgentChat()
-              useAppPageStore.getState().openProjectHub()
-            }}
+            onClick={openResearchBoard}
           >
             <IconProjects size={14} />
             {inHub && <span>项目管理</span>}

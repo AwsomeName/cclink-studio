@@ -1,4 +1,5 @@
-import { sendRemote } from './remote-review'
+import { manualReturnRefs, sendRemote } from './remote-review'
+import { readHistoryImages } from './handoff-images'
 import { claudeRuntimeFailureOffersManaged } from '@shared/claude-runtime'
 import { RETIRED_ACP_MESSAGE, isRetiredRuntimeBinding } from '@shared/agent-runtime'
 import { imageImportBlockReason } from './image-import-jobs'
@@ -56,6 +57,7 @@ interface ConversationRunAgentApi {
 }
 
 interface ConversationRunStore {
+  updateHandoff: ReturnType<typeof useAgentStore.getState>['updateHandoff']
   beginSupplement: (content: string, conversationId: string, runId: string) => string | null
   finishSupplement: (
     messageId: string,
@@ -247,6 +249,33 @@ export function createConversationRunController({
         forceQueue)
     )
       return { status: 'ignored', reason: 'busy' }
+    // Historical bytes are input context only. Keep the draft, transcript and saved
+    // assets limited to the images explicitly added to this new message.
+    const grant = conversation.handoff?.remote
+    const carry =
+      !resume &&
+      !textOnly &&
+      !text.startsWith('/') &&
+      grant?.localImageIds?.length &&
+      conversation.runtimeBinding?.kind === 'codex'
+    let history: AgentImageAttachment[] = []
+    if (carry) {
+      const refs = manualReturnRefs(conversation, images.length)
+      if (refs.length) {
+        try {
+          history = await readHistoryImages(conversationId, refs)
+        } catch {
+          const error = '无法读取交接图片，未发送。请检查原图或撤销本会话的主机授权。'
+          store.addSystemMessage(error, conversationId)
+          return { status: 'failed', error }
+        }
+        if (
+          getStore().conversations[conversationId] !== current ||
+          imageImportBlockReason('local:' + conversationId, images)
+        )
+          return { status: 'failed', error: '会话或草稿已变化，请核对后重新发送。' }
+      }
+    }
     if (!resume && !queued && (!textOnly || reading)) store.setInput('', conversationId)
     const displayText = reading ? text + '\n\n〔资料 · ' + reading.label + '〕' : text
     if (!resume)
@@ -266,6 +295,10 @@ export function createConversationRunController({
           conversation.mountedResources,
         )
       : store.beginRun(conversationId)
+    if (carry)
+      store.updateHandoff(conversationId, {
+        handoff: { ...conversation.handoff, localImageRunId: runId },
+      })
     const consumedIds = [
       ...images.map((image) => image.id),
       ...conversation.mountedResources.filter(isTransientMount).map((resource) => resource.id),
@@ -313,7 +346,7 @@ export function createConversationRunController({
             conversation.mountedResources,
             new Set(useTabStore.getState().tabs.map((tab) => tab.id)),
           ),
-          pendingImages: images,
+          pendingImages: history.length ? [...history, ...images] : images,
         },
         runId,
       )

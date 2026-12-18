@@ -96,6 +96,24 @@ afterEach(() => {
 })
 
 describe('browser-task-visibility', () => {
+  it('切到自己的网页后仍显示当前会话的后台任务和接管原因', () => {
+    const task = makeTask('agent', {
+      tabId: 'background',
+      status: 'paused',
+      takeoverReason: '需要登录',
+    })
+    expect(
+      selectVisibleBrowserTask({
+        tasks: [task],
+        activeBrowserTabId: 'personal',
+        activeConversationBrowserTask: task,
+        activeConversationId: 'conv-1',
+        conversation: makeConversation(),
+        downloadsById: {},
+      }),
+    ).toBe(task)
+  })
+
   it('成功后立即隐藏，下载期间或下载失败时仍保留操作入口', () => {
     const input = {
       task: makeTask('success'),

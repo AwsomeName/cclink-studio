@@ -677,6 +677,12 @@
 .agent-runtime-menu .agent-runtime-quota.rq-level-exhausted {
   color: var(--rq-bad);
 }
+.agent-runtime-menu .agent-runtime-quota-link {
+  grid-template-columns: minmax(0, 1fr);
+}
+.agent-runtime-menu .agent-runtime-quota-link em {
+  white-space: normal;
+}
 .agent-runtime-menu .agent-runtime-quota-link strong {
   color: var(--accent);
   font-weight: normal;

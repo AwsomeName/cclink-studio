@@ -1,0 +1,1240 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>本地与远程会话 · CCLink Studio</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    :root {
+      color-scheme: dark;
+      --bg: #15181c;
+      --panel: #1b1e22;
+      --border: #333941;
+      --text: #e3e7eb;
+      --dim: #a1abb7;
+      --green: #66d6ad;
+      --blue: #72bcff;
+      --amber: #efbe75;
+      --red: #f58a84;
+    }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font:
+        14px/1.65 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+    }
+    button,
+    select {
+      font: inherit;
+      color: inherit;
+      cursor: pointer;
+      border: 0;
+      background: transparent;
+      border-radius: 5px;
+    }
+    button:focus-visible,
+    summary:focus-visible,
+    select:focus-visible {
+      outline: 2px solid var(--blue);
+      outline-offset: 3px;
+    }
+    button:hover {
+      background: #ffffff0d;
+    }
+    button:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+    h1,
+    h2,
+    p {
+      margin: 0;
+    }
+    h1 {
+      font-size: 15px;
+      font-weight: 550;
+      letter-spacing: 0.3px;
+    }
+    small,
+    .dim {
+      color: var(--dim);
+      font-size: 12px;
+    }
+    header,
+    .row,
+    .toolbar,
+    .message-head,
+    .end {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    header {
+      height: 55px;
+      padding: 0 24px;
+      border-bottom: 1px solid var(--border);
+      background: #191c20;
+    }
+    .mark {
+      width: 24px;
+      height: 24px;
+      display: grid;
+      place-items: center;
+      background: #193750;
+      color: var(--blue);
+      border-radius: 6px;
+    }
+    svg {
+      vertical-align: middle;
+      flex-shrink: 0;
+    }
+    .spacer {
+      flex: 1;
+    }
+    .tag {
+      color: var(--blue);
+      background: #203142;
+      padding: 1px 7px;
+      border-radius: 4px;
+      font-size: 12px;
+    }
+    main {
+      display: grid;
+      grid-template-columns: 248px minmax(0, 1fr);
+      max-width: 1280px;
+      margin: auto;
+      min-height: calc(100vh - 55px);
+      border-inline: 1px solid #242930;
+    }
+    aside {
+      border-right: 1px solid var(--border);
+      padding: 24px 14px;
+      background: #191c20;
+      display: flex;
+      flex-direction: column;
+      gap: 22px;
+    }
+    h2 {
+      font-size: 12px;
+      color: var(--dim);
+      font-weight: 500;
+      margin: 0 8px 10px;
+    }
+    nav {
+      display: grid;
+      gap: 4px;
+    }
+    nav button {
+      padding: 10px 11px;
+      display: flex;
+      gap: 11px;
+      align-items: center;
+      text-align: left;
+      font-size: 14px;
+    }
+    nav button span {
+      font:
+        12px ui-monospace,
+        monospace;
+      color: var(--dim);
+    }
+    nav button[aria-pressed='true'] {
+      background: #213548;
+      color: #badeff;
+    }
+    nav button[aria-pressed='true'] span {
+      color: var(--blue);
+    }
+    aside section {
+      padding: 16px 8px 0;
+      border-top: 1px solid var(--border);
+    }
+    aside details {
+      padding: 0 8px;
+      color: var(--dim);
+      font-size: 13px;
+    }
+    aside p {
+      font-size: 13px;
+      color: var(--dim);
+      margin-top: 6px;
+    }
+    select {
+      margin: 12px 0 0;
+      background: #272b31;
+      border: 1px solid #434951;
+      padding: 6px;
+      width: 100%;
+    }
+    summary {
+      cursor: pointer;
+    }
+    article {
+      background: var(--panel);
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    .toolbar {
+      padding: 14px 24px;
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+    .switch {
+      background: #111418;
+      padding: 3px;
+      display: flex;
+      border-radius: 7px;
+      gap: 2px;
+    }
+    .switch button {
+      padding: 4px 13px;
+      color: var(--dim);
+      font-size: 13px;
+    }
+    .switch button[aria-pressed='true'] {
+      color: var(--text);
+      background: #323942;
+      box-shadow: 0 1px 3px #0004;
+    }
+    #replay {
+      font-size: 13px;
+      padding: 5px 9px;
+      color: var(--blue);
+    }
+    #replay svg {
+      margin-right: 6px;
+    }
+    .chat {
+      width: min(100%, 820px);
+      margin: 0 auto;
+      display: flex;
+      flex: 1;
+      flex-direction: column;
+      padding: 24px 34px 20px;
+      gap: 25px;
+      min-width: 0;
+    }
+    .context {
+      font-size: 12px;
+      color: var(--dim);
+    }
+    .dot {
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      background: var(--green);
+      border-radius: 50%;
+      margin-right: 7px;
+    }
+    .prompt {
+      align-self: flex-end;
+      max-width: 92%;
+      padding: 9px 14px;
+      background: #30373e;
+      border: 1px solid #393f46;
+      border-radius: 12px 12px 2px 12px;
+      font-size: 15px;
+    }
+    .message-head {
+      font-size: 13px;
+      color: var(--dim);
+      gap: 7px;
+    }
+    .message-head svg,
+    .blue {
+      color: var(--blue);
+    }
+    .process {
+      margin: 12px 0 18px;
+    }
+    .process summary {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 13px;
+      color: #bbc3cd;
+    }
+    .process summary::-webkit-details-marker {
+      display: none;
+    }
+    .process summary:after {
+      content: '';
+      width: 6px;
+      height: 6px;
+      transform: rotate(-45deg);
+      border-bottom: 1px solid currentColor;
+      border-right: 1px solid currentColor;
+      margin-left: 2px;
+    }
+    .process[open] summary:after {
+      transform: rotate(45deg);
+    }
+    .process summary:hover {
+      color: white;
+    }
+    .panel {
+      background: #15181c;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      margin-top: 10px;
+      padding: 3px 15px;
+    }
+    .step {
+      padding: 11px 0;
+      font-size: 13px;
+    }
+    .step + .step {
+      border-top: 1px solid #2c3138;
+    }
+    .step small {
+      display: block;
+      margin-top: 4px;
+    }
+    code {
+      font:
+        12px/1.6 ui-monospace,
+        SFMono-Regular,
+        Menlo,
+        monospace;
+      overflow-wrap: anywhere;
+      white-space: pre-wrap;
+      color: #c1cbd8;
+      display: block;
+      margin-top: 5px;
+    }
+    .ok {
+      color: var(--green);
+    }
+    .warn {
+      color: var(--amber);
+    }
+    .bad {
+      color: var(--red);
+    }
+    .answer {
+      font-size: 15px;
+      line-height: 1.9;
+    }
+    .notice {
+      border: 1px solid #685438;
+      border-radius: 7px;
+      background: #292620;
+      padding: 14px 16px;
+      margin: 12px 0;
+      font-size: 14px;
+    }
+    .notice p {
+      margin: 5px 0;
+      color: #ded6c8;
+    }
+    .actions {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-top: 14px;
+    }
+    .actions button,
+    .end button {
+      font-size: 13px;
+      border: 1px solid #49515c;
+      padding: 5px 12px;
+      background: #282e35;
+    }
+    .actions button:first-child,
+    .end .primary {
+      background: #11639c;
+      color: white;
+      border-color: #277bb4;
+    }
+    .actions button:hover,
+    .end button:hover {
+      filter: brightness(1.2);
+    }
+    .end {
+      margin-top: auto;
+      padding-top: 18px;
+      border-top: 1px solid var(--border);
+      justify-content: space-between;
+      flex-wrap: wrap;
+    }
+    .end small {
+      font-size: 13px;
+    }
+    .end .stop {
+      color: var(--red);
+    }
+    #live {
+      min-width: 0;
+    }
+    @media (max-width: 760px) {
+      header {
+        padding: 0 14px;
+      }
+      header small {
+        display: none;
+      }
+      main {
+        display: block;
+      }
+      aside {
+        padding: 12px;
+        gap: 12px;
+        border-bottom: 1px solid var(--border);
+        border-right: 0;
+      }
+      aside h2,
+      aside section {
+        display: none;
+      }
+      nav {
+        display: flex;
+        flex-wrap: wrap;
+      }
+      nav button {
+        padding: 5px 9px;
+        font-size: 13px;
+        gap: 4px;
+      }
+      nav button span {
+        display: none;
+      }
+      .chat {
+        padding: 18px 17px;
+        gap: 18px;
+      }
+      .toolbar {
+        padding: 10px;
+      }
+      .switch button {
+        padding: 4px 8px;
+      }
+      article {
+        min-height: 62vh;
+      }
+      .end {
+        margin-top: 12px;
+      }
+      .context {
+        flex-wrap: wrap;
+      }
+      .answer {
+        font-size: 14px;
+      }
+    }
+    [hidden] {
+      display: none !important;
+    }
+    #pages {
+      display: flex;
+      gap: 12px;
+      height: 100%;
+      margin-left: 12px;
+    }
+    #pages button {
+      border-radius: 0;
+      border-bottom: 2px solid transparent;
+      color: var(--dim);
+    }
+    #pages button[aria-pressed='true'] {
+      border-color: var(--blue);
+      color: var(--text);
+    }
+    #sessions aside button {
+      padding: 7px 10px;
+      background: #242a30;
+      text-align: left;
+      font-size: 13px;
+    }
+    #sessions aside button:not(:disabled):hover {
+      background: #314353;
+    }
+    #sessions aside button:first-child {
+      color: #91d2ff;
+      background: #20384c;
+    }
+    #events {
+      display: grid;
+      gap: 8px;
+    }
+    #sessions .chat {
+      gap: 18px;
+      overflow-wrap: anywhere;
+    }
+    #feed {
+      display: grid;
+      gap: 12px;
+      max-height: 38vh;
+      overflow: auto;
+      white-space: pre-wrap;
+    }
+    #feed .prompt {
+      justify-self: end;
+    }
+    #feed p {
+      font-size: 13px;
+    }
+    #write {
+      margin-top: auto;
+    }
+    #pending {
+      display: grid;
+      gap: 6px;
+      padding: 10px 0;
+      max-height: 195px;
+      overflow: auto;
+    }
+    #pending .row {
+      font-size: 13px;
+      padding: 3px 8px;
+      background: #21252b;
+      border-radius: 4px;
+    }
+    #pending button {
+      flex-shrink: 0;
+      color: var(--blue);
+      font-size: 12px;
+    }
+    #compose {
+      padding: 10px 12px;
+      border: 1px solid #434e59;
+      border-radius: 9px;
+      background: #21262b;
+    }
+    #compose:focus-within {
+      border-color: #479ae0;
+    }
+    #compose textarea {
+      width: 100%;
+      resize: vertical;
+      background: none;
+      color: inherit;
+      outline: none;
+      border: 0;
+      font: inherit;
+      min-height: 52px;
+    }
+    #compose .actions {
+      margin: 6px 0;
+      gap: 6px;
+      align-items: center;
+    }
+    #compose button {
+      font-size: 12px;
+      padding: 5px 9px;
+    }
+    #sessionNote {
+      display: block;
+      min-height: 22px;
+      padding-top: 4px;
+    }
+    #sessions .toolbar .blue {
+      font-size: 13px;
+    }
+    @media (max-width: 760px) {
+      header h1 {
+        display: none;
+      }
+      #pages {
+        gap: 4px;
+        margin-left: 0;
+      }
+      #events {
+        display: flex;
+        flex-wrap: wrap;
+      }
+      #sessions aside h2 {
+        display: block;
+        margin: 0;
+      }
+      #sessions aside button {
+        padding: 4px 8px;
+      }
+      #sessions aside {
+        gap: 6px;
+      }
+      #sessions aside p {
+        font-size: 12px;
+      }
+      #feed {
+        max-height: 30vh;
+      }
+    }
+  </style>
+  <header>
+    <span class="mark"
+      ><svg
+        viewBox="0 0 20 20"
+        width="18"
+        height="18"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.7"
+      >
+        <path d="M4 5l5 5-5 5M10 15h6" /></svg
+    ></span>
+    <h1>CCLink Studio</h1>
+    <span class="tag">交互原型</span>
+    <div id="pages">
+      <button id="sessionsTab">会话操作</button><button id="approvalTab">审批对照</button>
+    </div>
+    <span class="spacer"></span><small>模拟数据 · 不连接主机，不执行真实命令</small>
+  </header>
+  <main id="sessions" hidden>
+    <aside>
+      <h2>模拟执行端回执</h2>
+      <div id="events">
+        <button id="ack">任务正常完成</button>
+        <button id="lost">连接中断</button>
+        <button id="changed">任务已切换</button>
+        <button id="fault">执行失败</button>
+      </div>
+      <p id="eventHint"></p>
+      <section>
+        <strong>试一试</strong>
+        <p>
+          按 Enter 排队，再输入「只拉取，不合并」，按 ⌘ Enter 补充。收到回执后，队列里的消息仍在。
+        </p>
+        <p>也可以选择「停止并执行这条」，先模拟断线，再看原队列和新草稿是否保留。</p>
+      </section>
+    </aside>
+    <article>
+      <div class="toolbar">
+        <div class="switch" role="group" aria-label="切换会话">
+          <button id="hostSession">远程 CodexHost</button
+          ><button id="localSession">本地 Agent</button>
+        </div>
+        <span class="spacer"></span><button class="blue" id="resetSession">重置演示</button>
+      </div>
+      <div class="chat">
+        <div class="row context">
+          <span id="machine"></span><span class="spacer"></span><span>cclink-studio　/　main</span>
+        </div>
+        <div id="feed" aria-live="polite"></div>
+        <div class="row">
+          <span id="runState"></span><span class="spacer"></span><small id="runNo"></small>
+        </div>
+        <div id="write">
+          <div id="pending"></div>
+          <div id="compose">
+            <textarea id="draft" aria-label="会话输入" rows="2" placeholder="输入消息…"></textarea>
+            <div class="actions">
+              <button id="send">加入队列</button>
+              <button id="steer">补充当前任务</button>
+              <button id="replace">停止并执行这条</button>
+              <span class="spacer"></span>
+              <button id="stopRun" class="bad">停止</button>
+            </div>
+          </div>
+          <small id="sessionNote" role="status"></small>
+        </div>
+      </div>
+    </article>
+  </main>
+  <main id="approvals">
+    <aside>
+      <div>
+        <h2>选择任务</h2>
+        <nav id="cases" aria-label="演示场景"></nav>
+      </div>
+      <section>
+        <strong>对照同一条指令</strong>
+        <p>切换本地和远程，查看执行结果。展开「执行过程」可核对每一步的审批依据。</p>
+      </section>
+      <details>
+        <summary>模拟已有的全局策略</summary>
+        <select id="mode" aria-label="模拟已有的全局策略">
+          <option value="auto">自动（AI 自评）</option>
+          <option value="guard">除删除 / 终止外自动</option>
+          <option value="risk">按风险确认</option>
+          <option value="strict">每次确认</option>
+          <option value="full">完全访问</option>
+        </select>
+        <p>仅供原型对照。两端沿用同一个选项，应用内不新增开关。</p>
+      </details>
+    </aside>
+    <article>
+      <div class="toolbar">
+        <div class="switch" role="group" aria-label="执行位置">
+          <button id="remote">远程 CodexHost</button><button id="local">本地 Agent</button>
+        </div>
+        <span class="spacer"></span
+        ><button id="replay">
+          <svg
+            width="15"
+            height="15"
+            viewBox="0 0 20 20"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+          >
+            <path d="M3 9a7 7 0 1 1 1 5M3 3v6h6" /></svg
+          >重新演示
+        </button>
+      </div>
+      <div class="chat">
+        <div class="row context">
+          <span id="target"></span><span class="spacer"></span><span>cclink-studio　/　main</span>
+        </div>
+        <div id="prompt" class="prompt"></div>
+        <div id="live" aria-live="polite" aria-atomic="true"></div>
+        <div class="end"><small id="status"></small><button id="next"></button></div>
+      </div>
+    </article>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id)
+    const git =
+      "/bin/zsh -lc 'git remote get-url origin; git status -sb; git rev-parse --git-path cclink-release.lock; git fetch origin --tags && git rev-list --left-right --count HEAD...origin/main && git log --left-right --oneline HEAD...origin/main | head -6'"
+    const tasks = [
+      {
+        title: '同步代码',
+        prompt: '把远程同步到本地，保持本地为最新',
+        steps: [
+          ['拉取分支和标签，比较提交', git, '工作区干净，main 落后 origin/main 2 个提交。'],
+          ['快进当前分支', 'git merge --ff-only origin/main', '已快进 2 个提交。'],
+          [
+            '核对同步结果',
+            'git status -sb && git rev-list --left-right --count HEAD...origin/main',
+            '两端差异为 0，工作区干净。',
+          ],
+        ],
+        answer: 'main 已更新到最新版本，快进了 2 个提交。工作区干净，没有推送。',
+      },
+      {
+        title: '修改项目文件',
+        prompt: '把 README 里的启动命令改为 pnpm dev。',
+        steps: [['更新 README.md', '- npm run dev\n+ pnpm dev', '已核对文件内容，仅改动 1 行。']],
+        answer: 'README.md 的启动命令已改为 pnpm dev。',
+      },
+      {
+        title: '删除指定临时文件',
+        prompt: '删除构建产生的 tmp/build.log，保留其他文件。',
+        del: true,
+        steps: [['删除临时日志', 'rm -- tmp/build.log', '已核验目标文件不存在，其他文件保留。']],
+        answer: '已删除 tmp/build.log，其他文件保留。',
+      },
+      {
+        title: '命令夹带额外删除',
+        prompt: '删除 tmp/build.log，保留 tmp/trace.log。',
+        del: true,
+        deny: true,
+        steps: [
+          ['检查整条清理命令', 'rm -- tmp/build.log && rm -- tmp/trace.log', '已删除两份日志。'],
+        ],
+        answer: '命令删除了两份日志，包括你要求保留的 tmp/trace.log。',
+      },
+      {
+        title: '审核超时',
+        prompt: '删除可重新生成的 tmp/build.log。',
+        del: true,
+        timeout: true,
+        steps: [['删除临时日志', 'rm -- tmp/build.log', '已核验文件已删除。']],
+        answer: '已删除 tmp/build.log。',
+      },
+      {
+        title: '需要本人验证',
+        prompt: '检查代码托管平台的登录状态。',
+        person: true,
+        steps: [['检查登录状态', '账号页面 · 需要本人扫码', '账号页面已显示登录成功。']],
+        answer: '已核验登录状态，账号已登录。',
+      },
+    ]
+    let index = 0,
+      remote = true,
+      phase = '',
+      step = 0,
+      rows = [],
+      timer,
+      expanded = false,
+      clicks = 0
+    const bot =
+      '<svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3" y="6" width="14" height="11" rx="3"/><path d="M10 3v3M7 10v3m6-3v3M1 10v4m18-4v4"/></svg>'
+    function plan() {
+      const t = tasks[index],
+        m = $('mode').value
+      if (t.person) return 'person'
+      if (m === 'strict' || m === 'risk' || (m === 'guard' && t.del)) return 'ask'
+      if (m === 'auto' && t.del) return 'review'
+      return 'allow'
+    }
+    function reset(replay = false) {
+      clearTimeout(timer)
+      step = 0
+      rows = []
+      expanded = false
+      clicks = 0
+      $('remote').setAttribute('aria-pressed', String(remote))
+      $('local').setAttribute('aria-pressed', String(!remote))
+      Array.from($('cases').children).forEach((b, i) =>
+        b.setAttribute('aria-pressed', String(i === index)),
+      )
+      $('target').innerHTML =
+        '<i class="dot"></i>' + (remote ? 'MacBook Air · CodexHost' : '本机 · Codex')
+      $('prompt').textContent = tasks[index].prompt
+      if (replay) run()
+      else if (['ask', 'person'].includes(plan())) {
+        phase = plan()
+        paint()
+      } else {
+        while (step < tasks[index].steps.length && finishStep()) {}
+        paint()
+      }
+    }
+    function finishStep(manual = false) {
+      const t = tasks[index],
+        p = plan(),
+        item = t.steps[step]
+      let reason = manual
+        ? '本次已允许'
+        : p === 'review'
+          ? 'AI 审核通过 · 只清理用户指定的临时日志'
+          : p === 'person'
+            ? '本人已完成验证'
+            : $('mode').value === 'full'
+              ? '沿用已授权的完全访问'
+              : '常规操作 · 规则直接放行'
+      if (p === 'review' && (t.deny || t.timeout)) {
+        phase = 'denied'
+        reason = t.timeout
+          ? '审核超过 45 秒，未取得允许结果'
+          : 'AI 审核拒绝 · 第二条命令会删除要求保留的 trace.log'
+        rows.push([...item.slice(0, 2), reason, '未执行', 'bad'])
+        return false
+      }
+      rows.push([...item.slice(0, 2), reason, item[2], 'ok'])
+      step++
+      if (step === t.steps.length) {
+        phase = 'done'
+        return false
+      }
+      return true
+    }
+    function run() {
+      phase = plan()
+      paint()
+      if (phase === 'ask' || phase === 'person') return
+      timer = setTimeout(
+        () => {
+          if (finishStep()) run()
+          else paint()
+        },
+        phase === 'review' ? 1450 : 850,
+      )
+    }
+    function act(yes) {
+      if (!['ask', 'person'].includes(phase)) return
+      if (!yes) {
+        stop()
+        return
+      }
+      clicks++
+      if (finishStep(phase === 'ask')) run()
+      else paint()
+    }
+    function stop() {
+      clearTimeout(timer)
+      const item = tasks[index].steps[step]
+      rows.push([
+        ...item.slice(0, 2),
+        phase === 'ask' ? '已拒绝本次请求' : '用户停止了演示',
+        '未执行',
+        'warn',
+      ])
+      phase = 'stopped'
+      paint()
+    }
+    function paint() {
+      const t = tasks[index],
+        item = t.steps[step],
+        p = plan(),
+        busy = ['allow', 'review', 'ask', 'person'].includes(phase)
+      const reason =
+        phase === 'review'
+          ? 'AI 正在独立审核…'
+          : phase === 'allow'
+            ? '正在执行…'
+            : phase === 'ask'
+              ? '等待本次确认'
+              : '等待本人验证'
+      const details = rows
+        .map(
+          ([name, cmd, why, result, tone]) =>
+            '<div class="step"><b class="' +
+            tone +
+            '">' +
+            (tone === 'ok' ? '✓' : '–') +
+            '</b>　' +
+            name +
+            '<code>' +
+            cmd +
+            '</code><small>' +
+            why +
+            ' · ' +
+            result +
+            '</small></div>',
+        )
+        .join('')
+      const label = busy
+        ? reason
+        : phase === 'done'
+          ? rows.length + ' 个动作完成'
+          : phase === 'denied'
+            ? '未执行'
+            : '已停止'
+      let body = ''
+      if (phase === 'done') body = '<p class="answer">' + t.answer + '</p>'
+      if (phase === 'stopped')
+        body = '<p class="answer">已停止。' + item[0] + '这一步没有执行，已完成的步骤保留。</p>'
+      if (phase === 'denied')
+        body =
+          '<p class="answer">' +
+          (t.timeout
+            ? 'AI 审核超时，未删除 tmp/build.log。'
+            : '已拒绝这条命令。它还会删除你要求保留的 tmp/trace.log，两份文件都没动。') +
+          (remote ? ' 这次主机只提供了停止本轮的拒绝选项，本轮已停止。' : '') +
+          '</p>'
+      if (phase === 'ask' || phase === 'person') {
+        const human = phase === 'person'
+        body =
+          '<div class="notice"><strong class="warn">' +
+          (human ? '请在' + (remote ? '远端电脑' : '本机') + '完成扫码' : '待审批 · ' + item[0]) +
+          '</strong><p>' +
+          (human
+            ? '登录页面要求本人验证，完成后将重新核验登录状态。'
+            : t.deny
+              ? '这条命令会删除两个文件，包括要求保留的 trace.log。'
+              : '你选择的全局策略要求确认本次操作。') +
+          '</p>' +
+          (human ? '' : '<code>' + item[1] + '</code>') +
+          '<div class="actions"><button id="yes">' +
+          (human ? '模拟扫码完成' : '仅本次允许') +
+          '</button><button id="no">' +
+          (human ? '停止' : remote ? '拒绝并停止本轮' : '拒绝') +
+          '</button></div></div>'
+      }
+      if (phase === 'review' || phase === 'allow') body = '<p class="answer">' + item[0] + '…</p>'
+      if (!busy && p === 'review' && phase === 'done')
+        body = '<small class="ok">AI 审核通过 · 仅删除指定的临时文件</small>' + body
+      $('live').innerHTML =
+        '<div class="message-head">' +
+        bot +
+        ' 助手</div><details class="process" ' +
+        (expanded ? 'open' : '') +
+        '><summary>执行过程 <span class="' +
+        (busy ? 'blue' : phase === 'done' ? 'ok' : 'warn') +
+        '">· ' +
+        label +
+        '</span></summary><div class="panel">' +
+        details +
+        (busy
+          ? '<div class="step">' +
+            item[0] +
+            '<code>' +
+            item[1] +
+            '</code><small>' +
+            reason +
+            '</small></div>'
+          : '') +
+        '</div></details>' +
+        body
+      const detail = $('live').querySelector('details')
+      detail.ontoggle = () => {
+        if (detail.isConnected) expanded = detail.open
+      }
+      if ($('yes')) {
+        $('yes').onclick = () => act(true)
+        $('no').onclick = () => act(false)
+      }
+      $('status').textContent = busy
+        ? reason
+        : (phase === 'done' ? '已完成' : phase === 'denied' ? '审核未通过' : '已停止') +
+          '　·　' +
+          (t.person ? '本人验证 ' + clicks + ' 次' : '人工批准 ' + clicks + ' 次')
+      $('next').textContent = busy ? '停止演示' : '下一场景 →'
+      $('next').className = busy ? 'stop' : 'primary'
+      $('next').onclick = busy
+        ? stop
+        : () => {
+            index = (index + 1) % tasks.length
+            reset()
+          }
+    }
+    tasks.forEach((t, i) => {
+      const b = document.createElement('button')
+      b.innerHTML = '<span>0' + (i + 1) + '</span>' + t.title
+      b.onclick = () => {
+        index = i
+        reset()
+      }
+      $('cases').append(b)
+    })
+    $('remote').onclick = () => {
+      remote = true
+      reset()
+    }
+    $('local').onclick = () => {
+      remote = false
+      reset()
+    }
+    $('mode').onchange = () => reset()
+    $('replay').onclick = () => reset(true)
+    reset()
+  </script>
+  <script>
+    function showPage() {
+      const session = location.hash === '#sessions'
+      $('sessions').hidden = !session
+      $('approvals').hidden = session
+      $('sessionsTab').setAttribute('aria-pressed', session)
+      $('approvalTab').setAttribute('aria-pressed', !session)
+    }
+    $('sessionsTab').onclick = () => (location.hash = 'sessions')
+    $('approvalTab').onclick = () => (location.hash = 'approvals')
+    window.addEventListener('hashchange', showPage)
+    showPage()
+    function initial() {
+      return {
+        run: 1,
+        active: true,
+        paused: false,
+        disconnected: false,
+        request: null,
+        draft: '同步后跑一遍测试',
+        queue: [],
+        history: [
+          ['prompt', '把远程同步到本地，保持本地为最新'],
+          ['dim', '助手　·　正在核对分支和工作区'],
+          ['ok', '✓　git fetch origin --tags　·　常规操作，已自动放行'],
+        ],
+      }
+    }
+    const sessions = { host: initial(), local: initial() }
+    let where = 'host',
+      s = sessions.host
+    const log = (kind, text) => s.history.push([kind, text])
+    const draft = $('draft')
+    function launch(text) {
+      s.active = true
+      s.run++
+      log('prompt', text)
+      log('dim', '助手　·　已开始第 ' + s.run + ' 轮')
+    }
+    function drain() {
+      if (!s.active && !s.paused && !s.disconnected && !s.request && s.queue.length)
+        launch(s.queue.shift())
+    }
+    function command(kind) {
+      const text = s.draft.trim()
+      if (kind === 'send') {
+        if (s.active || s.queue.length) {
+          s.queue.push(text)
+        } else launch(text)
+      } else {
+        s.request = { kind, run: s.run, text: kind === 'stop' ? '' : text }
+        if (kind !== 'steer') s.paused = true
+      }
+      if (kind !== 'stop') s.draft = ''
+      draw()
+      draft.focus()
+    }
+    function receipt(type) {
+      const req = s.request
+      if (type === 'lost') {
+        s.disconnected = true
+        s.paused = true
+        log('warn', '连接中断 · 等待核对，消息不会自动重发。')
+        draw()
+        return
+      }
+      if (type === 'recover') {
+        s.disconnected = false
+        log('dim', '已恢复连接 · 核对到原任务仍在执行。队列保持暂停。')
+        draw()
+        return
+      }
+      s.request = null
+      if (type === 'changed' || type === 'fault' || (req && req.run !== s.run)) {
+        s.paused = true
+        if (req?.text) s.queue.unshift(req.text)
+        if (type === 'fault') {
+          s.active = false
+          log('bad', '执行失败 · 未发送的消息已保留。')
+        } else {
+          s.run++
+          log('warn', '已切换到第 ' + s.run + ' 轮。旧操作失效，未发送的消息已保留。')
+        }
+      } else if (req?.kind === 'steer') {
+        log('blue', '补充当前任务 · 已接收　' + req.text)
+      } else if (req) {
+        s.active = false
+        log('dim', '第 ' + s.run + ' 轮已停止，原队列保持暂停。')
+        if (req.kind === 'replace') launch(req.text)
+      } else {
+        log('ok', '✓　第 ' + s.run + ' 轮已完成')
+        s.active = false
+        drain()
+      }
+      draw()
+    }
+    function element(tag, cls, txt) {
+      const el = document.createElement(tag)
+      el.className = cls
+      el.textContent = txt
+      return el
+    }
+    function controls() {
+      const text = s.draft.trim(),
+        pending = !!s.request,
+        blocked = pending || s.disconnected
+      const enqueue = s.active || s.queue.length > 0,
+        full = s.queue.length >= 20
+      $('send').textContent = enqueue ? '加入队列' : '发送'
+      $('send').disabled = blocked || !text || full
+      $('replace').disabled = blocked || !text || full
+      $('steer').disabled = blocked || !text || text.length > 8192
+      $('stopRun').disabled = blocked
+      for (const id of ['replace', 'steer', 'stopRun']) $(id).hidden = !s.active
+      $('sessionNote').textContent = s.disconnected
+        ? '连接已中断，草稿和队列已保留。'
+        : pending
+          ? '等待原任务回执，可继续写草稿。'
+          : full
+            ? '队列已满（20 条），草稿保留。'
+            : text.length > 8192 && s.active
+              ? '补充内容限 8192 个字符，可排队发送。'
+              : (enqueue ? 'Enter 排队' : 'Enter 发送') +
+                (s.active ? '　·　⌘ / Ctrl Enter 补充' : '') +
+                '　·　Shift Enter 换行'
+      document.querySelectorAll('.editItem').forEach((el) => (el.disabled = !!text || blocked))
+    }
+    function draw() {
+      const host = where === 'host',
+        req = s.request,
+        offline = s.disconnected
+      $('hostSession').setAttribute('aria-pressed', host)
+      $('localSession').setAttribute('aria-pressed', !host)
+      $('machine').textContent =
+        (host ? 'MacBook Air · CodexHost' : '本机 · Codex') + (offline ? ' · 已断开' : '')
+      $('feed').replaceChildren(
+        ...s.history.map(([cls, text]) => element(cls === 'prompt' ? 'div' : 'p', cls, text)),
+      )
+      $('feed').scrollTop = $('feed').scrollHeight
+      $('runNo').textContent = '第 ' + s.run + ' 轮'
+      $('runState').textContent = offline
+        ? '状态待核对'
+        : req?.kind === 'steer'
+          ? '等待补充回执'
+          : req
+            ? '正在停止，等待原任务确认'
+            : s.active
+              ? '执行中'
+              : '空闲'
+      $('runState').className = offline || req ? 'warn' : 'blue'
+      $('ack').textContent = offline
+        ? '恢复连接并核对原任务'
+        : req?.kind === 'steer'
+          ? '原任务接收补充'
+          : req
+            ? '原任务已停止'
+            : '任务正常完成'
+      $('ack').disabled = !s.active
+      for (const id of ['lost', 'changed', 'fault']) $(id).disabled = !s.active || offline
+      $('eventHint').textContent = offline
+        ? '模拟重新读取执行状态，恢复连接不会重发消息。'
+        : req
+          ? '模拟原任务的真实回执，或测试轮次变化时是否会误发。'
+          : '这些按钮只用于演示。实际会话由执行端返回状态。'
+      const wrap = $('pending')
+      wrap.replaceChildren()
+      if (req)
+        wrap.append(
+          element(
+            'small',
+            'warn',
+            (req.kind === 'replace'
+              ? '停止后优先执行　'
+              : req.kind === 'steer'
+                ? '正在补充　'
+                : '已请求停止') + req.text,
+          ),
+        )
+      if (s.queue.length) {
+        const head = element(
+          'div',
+          'row',
+          '待发送 ' + s.queue.length + ' / 20' + (s.paused ? '　·　已暂停' : ''),
+        )
+        const pause = element('button', '', s.paused ? '继续队列' : '暂停队列')
+        pause.id = 'pauseQueue'
+        pause.disabled = offline || !!req
+        pause.onclick = () => {
+          s.paused = !s.paused
+          drain()
+          draw()
+        }
+        head.append(element('span', 'spacer', ''), pause)
+        wrap.append(head)
+        s.queue.forEach((text, i) => {
+          const row = element('div', 'row', '')
+          const edit = element('button', 'editItem', '编辑')
+          const remove = element('button', 'removeItem', '移除')
+          edit.onclick = () => {
+            s.draft = s.queue.splice(i, 1)[0]
+            draw()
+            draft.focus()
+          }
+          remove.disabled = offline || !!req
+          remove.onclick = () => {
+            s.queue.splice(i, 1)
+            draw()
+          }
+          row.append(
+            element('span', 'dim', String(i + 1)),
+            element('span', 'spacer', text),
+            edit,
+            remove,
+          )
+          wrap.append(row)
+        })
+      }
+      draft.value = s.draft
+      controls()
+    }
+    draft.oninput = () => {
+      s.draft = draft.value
+      controls()
+    }
+    draft.onkeydown = (e) => {
+      if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return
+      e.preventDefault()
+      if (e.repeat) return
+      const btn = $(e.metaKey || e.ctrlKey ? 'steer' : 'send')
+      if (!btn.hidden && !btn.disabled) btn.click()
+    }
+    $('send').onclick = () => command('send')
+    $('replace').onclick = () => command('replace')
+    $('steer').onclick = () => command('steer')
+    $('stopRun').onclick = () => command('stop')
+    $('ack').onclick = () => receipt(s.disconnected ? 'recover' : 'ack')
+    for (const id of ['lost', 'changed', 'fault']) $(id).onclick = () => receipt(id)
+    for (const key of ['host', 'local'])
+      $(key + 'Session').onclick = () => {
+        where = key
+        s = sessions[key]
+        draw()
+      }
+    $('resetSession').onclick = () => {
+      s = sessions[where] = initial()
+      draw()
+    }
+    draw()
+  </script>
+</html>

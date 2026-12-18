@@ -29,8 +29,8 @@ export async function buildAgentResourceContext(
       ? localWorkspaceRef(options.settings.lastWorkspacePath.trim())
       : globalWorkspaceRef())
   const workspaceKey = workspaceRefKey(workspace)
-  const visibleTabId = options.browserManager?.getViewIdForWorkspace(workspaceKey) ?? null
-  const requestedTabId = options.browserTabId ?? visibleTabId
+  const visibleTabId = options.browserManager?.getActiveViewIdForWorkspace?.(workspaceKey) ?? null
+  const requestedTabId = options.browserTabId
   const tabId =
     requestedTabId &&
     (!options.browserManager ||

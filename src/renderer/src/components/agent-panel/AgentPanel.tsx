@@ -11,10 +11,14 @@ import {
   useFsStore,
   useSettingsStore,
   useTabStore,
+  useUIStore,
   useWorkspaceStore,
 } from '../../stores'
 import { useEditorFileStatus } from '../../features/agent-conversations/use-editor-file-status'
 import { isOwnerConversationId } from '../../../../shared/owner/profile'
+import { useAppPageStore } from '../../stores/app-page-store'
+import { isDetachedFromMain, useWorkbenchWindowStore } from '../../stores/workbench-window-store'
+import { activateOrFocusTab } from '../../utils/activate-or-focus-tab'
 import { workspaceRefKey, workspaceRefLabel } from '../../../../shared/workspace-ref'
 import { useImageImport } from '../../features/agent-conversations/use-image-import'
 import {
@@ -880,6 +884,12 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
   const downloadFailed = activeBrowserTask?.downloadIds.some(
     (id) => browserDownloads[id]?.status === 'failed',
   )
+  const inCenter = useUIStore((s) => s.agentPanelMode === 'center')
+  const inHub = useAppPageStore((s) => s.page !== 'workbench')
+  const backgroundTask =
+    activeBrowserTask &&
+    (inCenter || inHub || activeBrowserTask.tabId !== activeBrowserTabId) &&
+    tabs.some((tab) => tab.type === 'browser' && tab.id === activeBrowserTask.tabId)
   const browserActivities: AgentPanelActivityModel[] = activeBrowserTask
     ? [
         {
@@ -889,7 +899,9 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
             ? '下载中'
             : downloadFailed
               ? '下载失败'
-              : browserTaskStatusMeta(activeBrowserTask.status).label,
+              : backgroundTask && activeBrowserTask.status === 'running'
+                ? '后台操作'
+                : browserTaskStatusMeta(activeBrowserTask.status).label,
           tone:
             activeBrowserTask.status === 'failed' || downloadFailed
               ? 'error'
@@ -924,10 +936,33 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
             })),
           ],
           actions: [
-            ...getBrowserTaskCardActions(activeBrowserTask).map((action) => ({
-              ...action,
-              onInvoke: () => runBrowserTaskAction(activeBrowserTask.id, action.id),
-            })),
+            ...(backgroundTask
+              ? [
+                  {
+                    id: 'view-page',
+                    label: activeBrowserTask.takeoverReason ? '去处理' : '查看网页',
+                    onInvoke: () => {
+                      const tabId = activeBrowserTask.tabId
+                      if (
+                        !isDetachedFromMain(useWorkbenchWindowStore.getState().placements[tabId])
+                      ) {
+                        useAppPageStore.getState().showWorkbench()
+                        if (inCenter) useUIStore.getState().setAgentPanelMode('right')
+                      }
+                      void activateOrFocusTab(tabId)
+                    },
+                  },
+                ]
+              : []),
+            ...getBrowserTaskCardActions(activeBrowserTask)
+              .filter(
+                (action) =>
+                  !(backgroundTask && activeBrowserTask.takeoverReason && action.id === 'resume'),
+              )
+              .map((action) => ({
+                ...action,
+                onInvoke: () => runBrowserTaskAction(activeBrowserTask.id, action.id),
+              })),
             ...(inlineFailure &&
             activeBrowserTask.failureReason === 'tab_closed' &&
             !activeBrowserTask.correlation?.affairId &&

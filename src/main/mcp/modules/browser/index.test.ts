@@ -24,6 +24,7 @@ describe('Agent 主动关页', () => {
       { switchToPage: vi.fn(), getPageById: () => page, unregisterPage: vi.fn() } as never,
       runtime,
       {
+        isAgentCreatedTab: (id: string) => id === 'bound',
         getCurrentURL: page.url,
         getViewWorkspaceKey: () => context.workspaceKey,
         getViewProfileId: () => null,
@@ -93,7 +94,7 @@ describe('Agent 主动关页', () => {
 
   it('does not treat closing another tab as completion of the bound task', async () => {
     const { runtime, task, run } = setup((owner) => owner.cancelTasksForTab('other'))
-    await run('other')
+    await expect(run('other')).rejects.toThrow('只允许切换或关闭本轮')
     expect(runtime.getTask(task.id)?.status).toBe('running')
     runtime.cancelTasksForTab('bound')
     expect(runtime.getTask(task.id)?.failureReason).toBe('tab_closed')
@@ -1000,7 +1001,7 @@ describe('BrowserToolModule 可视浏览器同步', () => {
     }
     const page = {
       url: () => 'https://example.com/status',
-      evaluate: vi.fn().mockResolvedValue(true),
+      locator: () => ({ evaluate: vi.fn().mockResolvedValue(true) }),
       content: vi.fn(),
       inputValue: vi.fn(),
     }
@@ -1187,7 +1188,7 @@ describe('BrowserToolModule 可视浏览器同步', () => {
       startTask: vi.fn(),
     }
     const browserManager = {
-      getViewIdForWorkspace: () => 'registered-tab',
+      openWorkspaceTab: vi.fn().mockResolvedValue('registered-tab'),
       getViewProfileId: () => 'registered-profile',
     }
     const module = new BrowserToolModule(
@@ -1207,7 +1208,7 @@ describe('BrowserToolModule 可视浏览器同步', () => {
     expect(browserTaskRuntime.startTask).not.toHaveBeenCalled()
   })
 
-  it('navigates directly in an unsaved login page without opening a second session', async () => {
+  it('opens a separate task tab instead of navigating the user’s unmounted page', async () => {
     const page = { url: () => 'https://www.jlc.com/', isClosed: () => false }
     const bridge = {
       getPage: () => page,
@@ -1243,10 +1244,11 @@ describe('BrowserToolModule 可视浏览器同步', () => {
         { url: 'https://www.jlc.com/' },
         { conversationId: 'conversation-a', workspaceKey: '/workspace/a' },
       ),
-    ).resolves.toMatchObject({ tabId: 'draft-tab' })
-    expect(browserManager.navigate).toHaveBeenCalledWith('draft-tab', 'https://www.jlc.com/')
+    ).resolves.toMatchObject({ tabId: 'fresh-tab' })
+    expect(browserManager.getViewIdForWorkspace).not.toHaveBeenCalled()
+    expect(browserManager.navigate).toHaveBeenCalledWith('fresh-tab', 'https://www.jlc.com/')
     expect(browserTaskRuntime.startTask).toHaveBeenCalledWith(
-      expect.objectContaining({ tabId: 'draft-tab' }),
+      expect.objectContaining({ tabId: 'fresh-tab' }),
     )
   })
 
@@ -1260,10 +1262,9 @@ describe('BrowserToolModule 可视浏览器同步', () => {
       fill: vi.fn(),
       click: vi.fn(),
       title: async () => 'Editor',
-      evaluate: async () => false,
-      locator: () => ({
+      locator: (selector: string) => ({
         count: async () => 1,
-        evaluate: async () => ({ sensitive: false, label: '展开' }),
+        evaluate: async () => (selector === '#text' ? false : { sensitive: false, label: '展开' }),
       }),
     }
     const bridge = { getPageById: () => page, switchToPage: vi.fn() }
@@ -1367,16 +1368,23 @@ describe('BrowserToolModule 可视浏览器同步', () => {
   it('checks unsaved pages for secret fields and final actions before dispatch', async () => {
     const runtime = createBrowserRuntime()
     const context = { conversationId: 'chat', agentRunId: 'run', workspaceKey: '/workspace' }
+    runtime.startTask({
+      tabId: 'draft',
+      goal: 'read',
+      correlation: { ...context, profileId: 'profile', agentSessionRef: null },
+    })
     const url = 'https://example.test/editor'
     const page = {
       url: () => url,
       inputValue: vi.fn(),
       fill: vi.fn(),
       click: vi.fn(),
-      evaluate: vi.fn().mockResolvedValue(true),
-      locator: () => ({
+      locator: (selector: string) => ({
         count: async () => 1,
-        evaluate: async () => ({ sensitive: true, label: '付款' }),
+        evaluate: async () => {
+          if (selector === '#stale') throw new Error('context destroyed')
+          return selector === '#pay' ? { sensitive: true, label: '付款' } : true
+        },
       }),
     }
     const module = new BrowserToolModule(
@@ -1394,8 +1402,16 @@ describe('BrowserToolModule 可视浏览器同步', () => {
       module.execute('browser_input_value', { selector: '#password' }, context),
     ).rejects.toThrow('不能读取密码')
     await expect(
+      module.execute('browser_fill', { selector: '#stale', value: 'fixture' }, context),
+    ).rejects.toThrow('未能核验输入框')
+    expect(runtime.getActiveTaskForConversation('chat')?.status).toBe('running')
+    await expect(
       module.execute('browser_fill', { selector: '#otp', value: 'fixture' }, context),
     ).rejects.toThrow('不能填写密码')
+    const paused = runtime.getActiveTaskForConversation('chat')!
+    expect(paused.status).toBe('paused')
+    runtime.resumeTask(paused.id)
+    runtime.markReobserved(paused.id)
     await expect(module.execute('browser_evaluate', {}, context)).rejects.toThrow('不开放 evaluate')
     await expect(module.execute('browser_click', { selector: '#pay' }, context)).rejects.toThrow(
       '付款',
@@ -1441,7 +1457,7 @@ describe('BrowserToolModule 可视浏览器同步', () => {
         { selector: '#expand' },
         { ...context, conversationId: 'other' },
       ),
-    ).rejects.toThrow('另一会话')
+    ).rejects.toThrow('请用户挂载目标网页')
     await expect(
       module.execute('browser_click', { selector: '#expand' }, { ...context, agentRunId: 'old' }),
     ).rejects.toThrow('过期操作')
@@ -1459,7 +1475,7 @@ describe('BrowserToolModule 可视浏览器同步', () => {
       startTask: vi.fn(),
     }
     const browserManager = {
-      getViewIdForWorkspace: () => 'draft-tab',
+      openWorkspaceTab: vi.fn().mockResolvedValue('draft-tab'),
       getViewProfileId: () => 'web-draft-a',
     }
     const context = { conversationId: 'conversation-a', workspaceKey: '/workspace/a' }
@@ -1615,11 +1631,7 @@ describe('BrowserToolModule 可视浏览器同步', () => {
       clicked: '#download',
     })
 
-    expect(browserManager.getViewOwnerWindowId).toHaveBeenCalledWith('detached-tab')
-    expect(browserManager.setActiveForWindow).toHaveBeenCalledWith(
-      'aux-detached-tab',
-      'detached-tab',
-    )
+    expect(browserManager.setActiveForWindow).not.toHaveBeenCalled()
     expect(browserManager.setActive).not.toHaveBeenCalled()
     expect(bridge.switchToPage).toHaveBeenCalledWith('detached-tab')
     expect(page.click).toHaveBeenCalledWith('#download')

@@ -1,6 +1,6 @@
 import { it, expect } from 'vitest'
 import { hubCatalog, type HubOverview } from '@shared/project-hub'
-import { buildResearch, safeEvidence } from './research-model'
+import { buildResearch, safeEvidence, reviewLabel } from './research-model'
 import { researchReading } from './research-reading'
 
 const evidence = ['reports/mobile/check.md']
@@ -76,9 +76,11 @@ it('uses product membership over directory grouping and keeps product acceptance
   const r = buildResearch(data)
   expect(r.issues).toEqual([])
   expect(r.groups).toHaveLength(1)
-  expect(r.groups[0].stage).toBe('待验收')
+  expect(r.groups[0].stage).toBe('待确认')
+  expect(r.groups[0].progress).toContain('已实现待验收')
   expect(r.groups[0].members.map((p) => p.id)).toEqual(['mobile'])
-  expect(r.projects[0].stage).toBe('已验证')
+  expect(r.projects[0].stage).toBe('待确认')
+  expect(r.projects[0].done).toHaveLength(1)
   expect(r.groups[0].logs).toHaveLength(1)
 })
 it('excludes inconsistent evidence and later same-day failures without removing the registered project', () => {
@@ -203,10 +205,12 @@ it('keeps commit activity visible before a product has feature records', () => {
     commit: { subject: '更新登录页', sha: 'a'.repeat(40), date: '2026-12-17' },
   })
   addProduct(d, 'client', ['desktop'])
-  expect(buildResearch(d).groups[0]).toMatchObject({
-    stage: '代码提交',
-    progress: '更新登录页',
-    updated: '2026-12-17',
+  const group = buildResearch(d).groups[0]
+  expect(group.members[0].commits[0].summary).toBe('更新登录页')
+  expect(group).toMatchObject({
+    stage: '待确认',
+    progress: common.summary,
+    updated: common.updated,
   })
 })
 
@@ -242,12 +246,14 @@ it('keeps implementation, verification, failed tests and linked cross-project wo
   expect(mobile.done).toHaveLength(1)
   expect(mobile.todo).toHaveLength(3)
   expect(mobile.risk).toHaveLength(2)
-  expect(mobile.stage).toBe('阻塞')
-  expect(library.recent[0].title).toContain('参与变更')
+  expect(mobile.stage).toBe('待确认')
+  expect(mobile.next).toBe('等待验收')
+  expect(library.recent).toEqual([])
+  expect(library.content.changes[0].id).toBe(change)
   expect(library.done).toEqual([])
   expect(library.todo).toEqual([])
 })
-it('uses only the latest dated Hub reports for checklist counts and retains source paths', () => {
+it('keeps reports as historical sources and supports legacy README fields', () => {
   const d = fixture()
   const path = 'reports/library/2026-12-08-sync.md'
   const old = 'reports/library/2026-11-28-sync.md'
@@ -257,10 +263,410 @@ it('uses only the latest dated Hub reports for checklist counts and retains sour
   d.documents[old] = '- [ ] 旧事项'
   d.documents[readme] = '## 项目介绍\n当前版本：2.0\n目标用户：研究员'
   const p = buildResearch(d).projects[1]
-  expect(p.updated).toBe('2026-12-08')
+  expect(p.updated).toBeUndefined()
   expect(p.version).toBe('2.0')
   expect(p.audience).toBe('研究员')
-  expect(p.todo).toEqual([{ title: '阻塞事项待复测', source: path }])
-  expect(p.done[0].source).toBe(path)
+  expect(p.todo).toEqual([])
+  expect(p.done).toEqual([])
+  expect(p.risk).toEqual([])
+  expect(p.reports[0].path).toBe(path)
   expect(p.reports).toHaveLength(2)
+})
+
+it('uses reviewed phases, JSON nulls, Git order, channel withdrawals and separate feature rollout', () => {
+  const d = fixture()
+  const release = {
+    date: test.date,
+    version: '1.0',
+    scope: '内测',
+    summary: '构建',
+    status: 'published',
+    evidence,
+  }
+  const commit = { date: test.date, sha: 'b'.repeat(40), subject: '提交' }
+  d.documents['projects/mobile/README.md'] = '## 项目介绍\n当前版本：旧值\n目标用户：旧值'
+  d.documents['projects/mobile/status.json'] = JSON.stringify({
+    ...app,
+    reviewed: test.date,
+    phase: 'testing',
+    developmentVersion: null,
+    audience: '访客',
+    commit,
+    previousCommits: [commit, { ...commit, date: '2026-12-02', sha: 'a'.repeat(40) }],
+    releases: [
+      release,
+      { ...release, scope: '用户' },
+      { ...release, version: '2.0' },
+      { ...release, status: 'withdrawn', version: '2.0' },
+    ],
+  })
+  d.documents['products/notes/status.json'] = JSON.stringify({
+    ...product,
+    phase: 'maintenance',
+    reviewed: test.date,
+    features: [{ ...product.features[0], status: 'blocked', next: '回归复验', rollout: release }],
+    tests: [{ ...test, result: 'fail' }],
+  })
+  const r = buildResearch(d)
+  expect(r.issues).toEqual([])
+  const p = r.projects[0]
+  expect(p).toMatchObject({ stage: '测试', version: null, audience: '访客' })
+  expect(p.channels.map((x) => [x.scope, x.status])).toEqual([
+    ['内测', 'withdrawn'],
+    ['用户', 'published'],
+  ])
+  expect(p.releases.length).toBe(4)
+  expect(p.commits.map((x) => x.sha[0])).toEqual(['b', 'a'])
+  expect(r.groups[0].stage).toBe('维护')
+  expect(r.groups[0].status.features[0]).toMatchObject({
+    status: 'blocked',
+    rollout: { status: 'published' },
+  })
+  expect(reviewLabel(test.date, Date.parse('2027-01-01'))).toContain('建议复核')
+  expect(reviewLabel(null)).toBe('待项目核实')
+})
+it('does not use old failed diaries, archival overrides, empty work, or questions as current facts', () => {
+  const d = fixture()
+  d.catalog!.cards[0].archived = true
+  d.catalog!.services = ['mobile']
+  d.projects[1].archived = true
+  d.catalog!.cards.push({ id: 'library', archived: false })
+  const base = { questions: ['核实历史'], tests: [], phase: 'development', reviewed: null }
+  d.documents['products/notes/status.json'] = JSON.stringify({ ...product, ...base, features: [] })
+  d.documents['projects/mobile/status.json'] = JSON.stringify({ ...app, ...base, work: [] })
+  d.documents['journals/Notes/2026-12-01/研发记录.md'] =
+    '|登录|测试|未达标|\n- [x] 完成\n- [ ] 复验'
+  const r = buildResearch(d)
+  expect(r.projects.map((p) => p.archived)).toEqual([false, true])
+  expect(r.services).toHaveLength(0)
+  expect(r.groups[0]).toMatchObject({ stage: '待确认', progress: common.summary, next: undefined })
+  expect(r.groups[0].featureProgress).toBe('功能进度待核实')
+  expect(r.projects[0]).toMatchObject({
+    stage: '待确认',
+    done: [],
+    todo: [],
+    risk: [],
+    next: undefined,
+  })
+})
+it('does not suppress membership or accept a verification when its evidence was not loaded', () => {
+  const d = fixture()
+  delete d.documents[evidence[0]]
+  const r = buildResearch(d)
+  expect(r.issues.join(' ')).toContain('未加载')
+  expect(r.groups[0].members[0].status?.name).toBe(app.name)
+  expect(r.projects[0].done).toHaveLength(0)
+  expect(r.groups[0].status.features[0].status).toBe('unknown')
+})
+it('counts one risk per work ID and uses priority and latest same-day tests', () => {
+  const d = fixture()
+  const problem = {
+    ...app.work[0],
+    id: 'bug',
+    kind: 'debt',
+    status: 'blocked',
+    priority: 'P1',
+    next: '修补',
+  }
+  d.documents['projects/mobile/status.json'] = JSON.stringify({
+    ...app,
+    work: [
+      problem,
+      { ...problem, id: 'other', kind: 'task', status: 'done', priority: 'P0', next: '复验' },
+    ],
+    tests: [
+      { ...test, item: 'bug', result: 'fail' },
+      { ...test, id: 'last', item: 'other', result: 'fail' },
+      { ...test, id: 'again', item: 'other' },
+    ],
+  })
+  const p = buildResearch(d).projects[0]
+  expect(p.next).toBe('复验')
+  expect(p.risk.map((w) => w.id)).toEqual(['bug'])
+  expect(p.todo).toHaveLength(2)
+  expect(p.done).toHaveLength(0)
+})
+
+it('retains the test scope, recovery step and both sources for one blocked implementation', () => {
+  const data = fixture()
+  const path = 'reports/mobile/regression.md'
+  data.files.push(path)
+  data.documents[path] = '合成复测'
+  data.documents['projects/mobile/status.json'] = JSON.stringify({
+    ...app,
+    work: [
+      { ...app.work[0], kind: 'issue', status: 'blocked', next: '修复索引' },
+      { ...app.work[0], id: 'index', status: 'done', next: '真机复验' },
+    ],
+    tests: [test, { ...test, id: 'later', result: 'fail', evidence: [path], summary: '索引失效' }],
+  })
+  const p = buildResearch(data).projects[0]
+  expect(p.awaitingAcceptance).toBe(1)
+  expect(p.todo).toHaveLength(2)
+  expect(p.risk).toHaveLength(1)
+  expect(p.risk[0].note).toContain('模拟器 · 未通过 · 索引失效 · 修复索引')
+  expect(p.risk[0].evidence).toEqual([path, ...evidence])
+})
+
+it('does not revive a prior release when the withdrawal evidence is missing from the snapshot', () => {
+  const data = fixture()
+  const base = { scope: '桌面', date: test.date, summary: '试用', version: '1.0', evidence }
+  data.documents['projects/mobile/status.json'] = JSON.stringify({
+    ...app,
+    releases: [
+      { ...base, status: 'published' },
+      { ...base, status: 'withdrawn', evidence: ['reports/mobile/unavailable.md'] },
+      { ...base, status: 'published', scope: '移动' },
+    ],
+  })
+  const r = buildResearch(data)
+  expect(r.issues.join(' ')).toContain('依据缺失')
+  const p = r.groups[0].members[0]
+  expect(p.channels.map((x) => x.scope)).toEqual(['移动'])
+  expect(p.pendingChannels).toEqual(['桌面'])
+  expect(p.releases).toHaveLength(2)
+  expect(p.done).toHaveLength(1)
+})
+
+it('scopes project references to participating features and labels historical sources separately', () => {
+  const d = fixture()
+  d.documents['projects/mobile/status.json'] = JSON.stringify({ ...app, questions: ['确认窗口'] })
+  d.documents['products/notes/status.json'] = JSON.stringify({
+    ...product,
+    projects: ['mobile', 'library'],
+    features: [
+      {
+        ...product.features[0],
+        rollout: { version: '1.1', scope: '试点', date: test.date, status: 'withdrawn', evidence },
+      },
+      {
+        ...product.features[0],
+        id: 'independent',
+        projects: ['library'],
+        title: '独立组件专属',
+        status: 'planned',
+        next: '试用',
+      },
+    ],
+  })
+  const r = buildResearch(d)
+  expect(r.issues).toEqual([])
+  const preview = researchReading(r, ['project:mobile'], 'auto', evidence[0])
+  const { 记录 } = JSON.parse(preview.materials)
+  expect(记录).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ 项目: 'mobile', 阶段: '待核实' }),
+      expect.objectContaining({
+        产品功能: 'notes/search',
+        功能状态: 'verified',
+        上线: expect.objectContaining({ status: 'withdrawn' }),
+      }),
+      expect.objectContaining({ 历史摘录: d.documents[evidence[0]] }),
+      expect.objectContaining({ 资料待确认: '确认窗口' }),
+    ]),
+  )
+  expect(preview.materials).not.toContain('独立组件专属')
+})
+it('keeps older tests as history and preserves independent blockers when a retest is unavailable', () => {
+  const data = fixture()
+  const missing = 'reports/mobile/retest.md'
+  data.files.push(missing)
+  const retest = {
+    ...test,
+    id: 'again',
+    evidence: [missing],
+    result: 'fail',
+    summary: '未核实的失败结论',
+  }
+  data.documents['projects/mobile/status.json'] = JSON.stringify({
+    ...app,
+    tests: [test, retest, { ...retest, id: 'sync-test', item: 'sync' }],
+    work: [...app.work, { ...app.work[0], id: 'sync', status: 'blocked', next: '等待接口' }],
+  })
+  data.documents['products/notes/status.json'] = JSON.stringify({
+    ...product,
+    tests: [test, retest],
+  })
+  const r = buildResearch(data)
+  const p = r.projects[0]
+  expect(p.status?.tests.map((t) => t.result)).toEqual(['pass', null, null])
+  expect(p.tests.get('search')?.result).toBeNull()
+  expect(r.groups[0].tests.get('search')?.result).toBeNull()
+  expect(researchReading(r, ['home'], 'all', '').materials).not.toContain(retest.summary)
+  expect(p.done).toEqual([])
+  expect(p.todo.map((w) => w.status)).toEqual(['unknown', 'blocked'])
+  expect(p.risk.map((w) => w.id)).toEqual(['sync'])
+  expect(r.groups[0].status.features[0].status).toBe('unknown')
+  expect(r.groups[0].status.tests.map((t) => t.result)).toEqual(['pass', null])
+})
+
+it('does not use stale README metadata after a failed profile read', () => {
+  const d = fixture()
+  d.documents['projects/mobile/README.md'] = '## 项目介绍\n当前版本：1.5\n目标用户：旧用户'
+  delete d.documents['projects/mobile/status.json']
+  const p = buildResearch(d).projects[0]
+  expect(p.profileError).toBe(true)
+  expect(p.version).toBeUndefined()
+  expect(p.audience).toBeUndefined()
+})
+
+it('keeps a shared project unique and derives services only from evidenced directed dependencies', () => {
+  const d = fixture()
+  addProduct(d, 'office', ['mobile'])
+  const path = 'projects/library/status.json'
+  d.files.push(path)
+  d.documents[path] = JSON.stringify({
+    ...app,
+    id: 'library',
+    name: '同步',
+    kind: 'service',
+    work: [],
+    tests: [],
+  })
+  const dep = { type: 'runtime', project: 'library', reason: '同步', evidence }
+  for (const status of ['planned', 'confirmed']) {
+    d.documents['projects/mobile/status.json'] = JSON.stringify({
+      ...app,
+      dependencies: [{ ...dep, status }],
+    })
+    const r = buildResearch(d)
+    expect(r.groups[0].members[0]).toBe(r.groups[1].members[0])
+    expect(r.projects).toHaveLength(2)
+    expect(r.services.map((p) => p.id)).toEqual(['library'])
+    expect(r.groups[0].related.map((p) => p.id)).toEqual(status === 'confirmed' ? ['library'] : [])
+  }
+  d.documents['projects/mobile/status.json'] = JSON.stringify({
+    ...app,
+    dependencies: [{ ...dep, status: 'confirmed', contract: 'contracts/library/sync/v1.md' }],
+  })
+  const r = buildResearch(d)
+  expect(r.issues.join(' ')).toContain('依据缺失')
+  expect(r.groups[0].related).toEqual([])
+  expect(r.projects[0].done).toHaveLength(1)
+})
+
+it('keeps service identity separate from membership and follows only consumer-confirmed dependencies', () => {
+  const d = fixture()
+  const service = 'projects/library/status.json'
+  d.files.push(service)
+  d.documents[service] = JSON.stringify({
+    ...app,
+    kind: 'service',
+    id: 'library',
+    name: '存储',
+    tests: [],
+    work: [],
+  })
+  addProduct(d, 'desk', ['library', 'mobile'])
+  const dependency = {
+    project: 'library',
+    type: 'data',
+    reason: '同步',
+    status: 'confirmed',
+    evidence,
+  }
+  d.documents['projects/mobile/status.json'] = JSON.stringify({
+    ...app,
+    dependencies: [dependency],
+  })
+  const r = buildResearch(d)
+  expect(r.services).toHaveLength(1)
+  expect(r.groups[0].members[1]).toBe(r.groups[1].members[0])
+  expect(r.groups[0].related).toEqual([])
+  expect(r.groups[1].related[0]).toBe(r.services[0])
+  d.documents['projects/mobile/status.json'] = JSON.stringify({
+    ...app,
+    dependencies: [{ ...dependency, status: 'planned' }],
+  })
+  expect(buildResearch(d).groups[1].related).toEqual([])
+  d.projects[1].archived = true
+  d.documents['projects/mobile/status.json'] = JSON.stringify({
+    ...app,
+    dependencies: [dependency],
+  })
+  const archived = buildResearch(d)
+  expect(archived.groups[0].members[0].archived).toBe(true)
+  expect(archived.groups[1].related).toEqual([])
+})
+
+it('uses only an explicit registered marketing link and never guesses the destination', () => {
+  const d = fixture()
+  const path = 'publishing/README.md'
+  d.files.push(path)
+  d.projects.push({ id: 'press', state: 'active', repo: 'demo/press', scope: '稿件' })
+  for (const url of [
+    'https://github.com/other/press',
+    'https://example.org/demo/press',
+    'https://github.com/demo/press/../other',
+    'https://github.com/demo/press?token',
+  ]) {
+    d.documents[path] = '[进入宣发仓](' + url + ')'
+    expect(buildResearch(d).marketing).toBeUndefined()
+  }
+  d.documents[path] = '[进入宣发仓](https://github.com/demo/press)'
+  expect(buildResearch(d).marketing).toBe('demo/press')
+})
+
+it('retains a project when its previous feature link no longer matches the product members', () => {
+  const d = fixture()
+  addProduct(d, 'notes', ['library'])
+  const r = buildResearch(d)
+  expect(r.issues.join(' ')).toContain('功能引用无效')
+  expect(r.groups[0].members.map((p) => p.id)).toEqual(['library'])
+  expect(r.projects[0].tasks[0].feature).toBeUndefined()
+  expect(r.projects[0].done).toHaveLength(1)
+})
+
+it('uses the pinned Hub head only for its own project and deduplicates overlapping profile history', () => {
+  const d = fixture()
+  const repository = 'demo/hub'
+  const revision = 'a'.repeat(40)
+  const prior = { sha: 'b'.repeat(40), date: test.date, subject: '档案核对' }
+  d.repository = repository
+  d.revision = revision
+  d.hubHistory = {
+    repo: repository,
+    checkedAt: 1,
+    branch: 'main',
+    commits: [
+      { sha: revision, date: '2026-12-02T09:00:00Z', title: '更新成员' },
+      { sha: prior.sha, date: '2026-12-01T09:00:00Z', title: prior.subject },
+    ],
+  }
+  d.projects.push({ id: 'hub', repo: repository, scope: '登记', state: 'active' })
+  const path = 'projects/hub/status.json'
+  d.files.push(path)
+  d.documents[path] = JSON.stringify({
+    ...app,
+    id: 'hub',
+    name: '登记',
+    kind: 'tool',
+    work: [],
+    tests: [],
+    commit: prior,
+    previousCommits: [{ ...prior, sha: 'c'.repeat(40) }],
+  })
+  const r = buildResearch(d)
+  expect(r.projects.find((p) => p.id === 'hub')?.commits.map((c) => c.sha)).toEqual([
+    revision,
+    prior.sha,
+    'c'.repeat(40),
+  ])
+  expect(r.projects.find((p) => p.id === 'mobile')?.commits).toEqual([])
+})
+
+it('keeps drill-down evidence scoped to the project until returning to a company page', () => {
+  const r = buildResearch(fixture())
+  const path = ['home', 'project:mobile', 'change:CHG-20260105-101', 'file:' + evidence[0]]
+  const reading = researchReading(r, path, 'auto', '')
+  expect(reading.label).toBe(app.name)
+  expect(reading.materials).toContain('搜索验收记录')
+  expect(reading.materials).not.toContain('独立组件')
+  expect(researchReading(r, [...path, 'changes'], 'auto', '').label).toBe('全公司研发')
+})
+
+it('starts review reminders on the thirty-first Shanghai calendar day', () => {
+  const boundary = Date.parse('2026-12-31T16:00:00Z')
+  expect(reviewLabel('2026-12-01', boundary - 1)).not.toContain('建议复核')
+  expect(reviewLabel('2026-12-01', boundary)).toContain('建议复核')
 })

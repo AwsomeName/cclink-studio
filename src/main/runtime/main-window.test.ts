@@ -13,6 +13,8 @@ const electronMocks = vi.hoisted(() => {
     loadURL: vi.fn(),
     loadFile: vi.fn(),
     on: vi.fn(),
+    once: vi.fn(),
+    isVisible: vi.fn(() => false),
     isDestroyed: vi.fn(() => false),
     show: vi.fn(),
   }
@@ -56,6 +58,20 @@ describe('createMainWindow security boundary', () => {
     expect(electronMocks.window.loadFile).toHaveBeenCalledWith('/tmp/index.html')
     expect(electronMocks.webContents.setWindowOpenHandler).toHaveBeenCalledOnce()
     expect(electronMocks.webContents.setZoomLevel).toHaveBeenCalledWith(0)
+  })
+
+  it('shows the window only on initial readiness, not on subsequent browser navigations', () => {
+    createMainWindow({
+      isDev: false,
+      preloadPath: '/tmp/preload.js',
+      rendererHtmlPath: '/tmp/index.html',
+    })
+    const win = electronMocks.window
+    expect(win.once).toHaveBeenCalledWith('ready-to-show', expect.any(Function))
+    expect(win.on).not.toHaveBeenCalledWith('ready-to-show', expect.any(Function))
+    const show = win.once.mock.calls.find(([event]) => event === 'ready-to-show')![1]
+    show()
+    expect(win.show).toHaveBeenCalledOnce()
   })
 
   it('applies the persisted app zoom before loading the renderer', () => {

@@ -162,7 +162,7 @@
   background: var(--bg-hover);
   color: var(--accent-color);
 }
-@media (max-width: 760px) {
+@container tab-content (max-width: 760px) {
   .company-workbench {
     padding: 16px;
   }
@@ -499,7 +499,7 @@
 .company-case-form .company-wide {
   grid-column: 1 / -1;
 }
-@media (max-width: 980px) {
+@container tab-content (max-width: 980px) {
   .company-home,
   .company-customers-body {
     grid-template-columns: minmax(0, 1fr);
@@ -508,7 +508,7 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
-@media (max-width: 560px) {
+@container tab-content (max-width: 560px) {
   .company-case-form {
     grid-template-columns: minmax(0, 1fr);
   }

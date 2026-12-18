@@ -35,8 +35,11 @@ it('keeps journal references distinct from registry, scopes source paths, and ne
   const p = projectCards(data)[0]
   expect(p.repo).toBeNull()
   const content = projectContent(p, data)
-  expect(content.done).toEqual([])
+  const historical = journalFacts(data.documents[content.logs[0].path])
+  expect(historical.done).toEqual([])
+  expect(content).not.toHaveProperty('done')
+  expect(content).not.toHaveProperty('todo')
   expect(content.posts.length).toBe(2)
-  expect(content.todo).toEqual(['复测'])
+  expect(historical.todo).toEqual(['复测'])
   expect(content.logs[0].title).toBe('标题')
 })

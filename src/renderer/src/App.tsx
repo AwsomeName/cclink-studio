@@ -52,6 +52,7 @@ import { useRegisterCommands } from './bootstrap/use-register-commands'
 import { useTerminalEvents } from './bootstrap/use-terminal-events'
 import { useWorkspaceBootstrap } from './bootstrap/use-workspace-bootstrap'
 import { useWorkspaceStateFlush } from './bootstrap/use-workspace-state-flush'
+import { useBrowserEvents } from './components/workbench/use-browser-events'
 import { useBrowserViewLifecycle } from './components/workbench/use-browser-view-lifecycle'
 import { useBrowserOpenRequests } from './bootstrap/use-browser-open-requests'
 import { useAgentWebResourceLaunchRequests } from './bootstrap/use-agent-web-resource-launch-requests'
@@ -239,6 +240,7 @@ function MainLayout(): React.ReactElement {
   useAgentWorkContext(workspaceReady)
   useBrowserOpenRequests(workspaceReady)
   useAgentWebResourceLaunchRequests(workspaceReady)
+  useBrowserEvents()
   useBrowserViewLifecycle(
     inHub || agentInCenter || floatingSurfaceOpen || panelResizing || contextMenuOpen
       ? undefined

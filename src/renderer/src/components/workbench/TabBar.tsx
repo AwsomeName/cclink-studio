@@ -13,6 +13,7 @@ import {
 } from 'react'
 import type { Tab } from '../../types'
 import { IconClose } from '../common/Icons'
+import { useBrowserTaskStore } from '../../stores/browser-task-store'
 import { useBrowserStore } from '../../stores/browser-store'
 import { isContextMenuKeyboardEvent } from '../../features/context-actions/context-menu-trigger'
 import { hasExceededTabDragThreshold, shouldRequestTabDetach } from './tab-detach-drag'
@@ -113,6 +114,16 @@ export function TabBar({
     if (layout === 'focus' || layout === 'standard')
       setAgentMode(layout === 'focus' ? 'hidden' : 'right', 'user')
   }, [activeTabId, layout, setAgentMode])
+  const browserTasks = useBrowserTaskStore((state) => state.tasks)
+  const taskByTab = useMemo(
+    () =>
+      new Map(
+        Object.values(browserTasks)
+          .filter((task) => task.status === 'running' || task.status === 'paused')
+          .map((task) => [task.tabId, task]),
+      ),
+    [browserTasks],
+  )
   const browserTabs = useBrowserStore((state) => state.tabs)
   const [draggingId, setDraggingId] = useState<string | null>(null)
   const [dragOverId, setDragOverId] = useState<string | null>(null)
@@ -459,6 +470,7 @@ export function TabBar({
 
   function renderTab(tab: Tab): React.ReactElement {
     const title = tabTitle(tab)
+    const task = tab.type === 'browser' ? taskByTab.get(tab.id) : undefined
     const conversations = mountedIn.get(tab.id)
     const label = `${title}${tab.pinned ? '（已固定）' : ''}${tab.dirty ? '（未保存）' : ''}${conversations ? `（已挂到会话：${conversations.join('、')}）` : ''}`
     const lockedPx =
@@ -572,6 +584,15 @@ export function TabBar({
         </span>
         {!tab.pinned && <span className="tab-title">{title}</span>}
         {tab.type === 'remote-desktop' && <RemoteDesktopTabControls tab={tab} />}
+        {task && (
+          <span
+            className="tab-browser-task"
+            data-paused={task.status === 'paused'}
+            title={task.status === 'paused' ? 'Agent 已暂停' : 'Agent 正在操作网页'}
+          >
+            ●
+          </span>
+        )}
         {tab.dirty && <span className="tab-dirty-dot" aria-hidden="true" />}
         {!tab.pinned && tab.type !== 'workspace-home' && (
           <button

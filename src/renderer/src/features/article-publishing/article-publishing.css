@@ -340,9 +340,12 @@
   color: var(--text-secondary);
 }
 
-@media (max-width: 900px) {
+@container tab-content (max-width: 900px) {
   .article-publishing-header {
     flex-direction: column;
+  }
+  .article-publishing-footer {
+    flex-wrap: wrap;
   }
   .article-publishing-checkpoint {
     grid-template-columns: 28px minmax(0, 1fr) auto;

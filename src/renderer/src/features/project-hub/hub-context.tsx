@@ -9,9 +9,9 @@ import {
 } from 'react'
 import type { HubAction, HubOverview } from '@shared/project-hub'
 import { useToastStore } from '../../components/common/Toast'
-import { buildResearch, type Member } from './research-model'
+import { buildResearch, changePath, type Member } from './research-model'
 
-function readArchive(key: string): Record<string, boolean> {
+function readHidden(key: string): Record<string, boolean> {
   try {
     const value = JSON.parse(localStorage.getItem(key) ?? '{}')
     if (value && typeof value === 'object' && !Array.isArray(value)) return value
@@ -32,7 +32,7 @@ export const projectTabs = [
   '知识与决策',
 ] as const
 export type ProjectTab = (typeof projectTabs)[number]
-export type ProjectFocus = ProjectTab | 'done' | 'todo' | 'risk' | 'daily'
+export type ProjectFocus = ProjectTab | 'done' | 'todo' | 'risk' | 'daily' | 'releases'
 function useHubState(active: boolean) {
   const [data, setData] = useState<HubOverview | null>(null)
   const [busy, setBusy] = useState(true)
@@ -42,16 +42,16 @@ function useHubState(active: boolean) {
   const [scope, setScope] = useState('auto')
   const [file, setFile] = useState('')
   const [search, setSearch] = useState('')
-  const [filter, setFilter] = useState<'all' | 'todo' | 'risk' | 'archived'>('all')
+  const [filter, setFilter] = useState<'all' | 'todo' | 'risk' | 'archived' | 'hidden'>('all')
   const [page, setPage] = useState(0)
   const [focus, setFocus] = useState<ProjectFocus>('项目概览')
   const request = useRef(0)
   const source = data?.repository ?? data?.directory
   const research = useMemo(() => (data ? buildResearch(data) : null), [data])
-  const key = 'studio.project-board.archive.' + source
+  const key = 'studio.project-board.hidden.' + source
   const [revision, update] = useState(0)
-  const archive = useMemo(() => readArchive(key), [key, revision])
-  const hidden = (p: Member) => (typeof archive[p.id] === 'boolean' ? archive[p.id] : p.archived)
+  const personal = useMemo(() => readHidden(key), [key, revision])
+  const hidden = (p: Member) => p.archived || personal[p.id] === true
   function navigate(next: string[]) {
     setPath(next)
     setFile('')
@@ -59,6 +59,11 @@ function useHubState(active: boolean) {
   }
   const route = path.at(-1)!
   function go(dest: string, initial: ProjectFocus = '项目概览') {
+    // Changes are parsed records, not raw text in the document cache.
+    if (dest.startsWith('file:changes/')) {
+      const change = data?.changes.find((c) => 'file:' + changePath(c.id) === dest)
+      if (change) dest = 'change:' + change.id
+    }
     if (dest.startsWith('project:')) setFocus(initial)
     const index = path.indexOf(dest)
     navigate(index >= 0 ? path.slice(0, index + 1) : [...path.slice(-19), dest])
@@ -67,15 +72,18 @@ function useHubState(active: boolean) {
     navigate(path.length > 1 ? path.slice(0, -1) : ['home'])
   }
   function move(p: Member) {
+    if (p.archived) return
     try {
-      localStorage.setItem(key, JSON.stringify({ ...archive, [p.id]: !hidden(p) }))
+      localStorage.setItem(key, JSON.stringify({ ...personal, [p.id]: !hidden(p) }))
     } catch {
-      useToastStore.getState().show('无法保存本机归档偏好', 'error')
+      useToastStore.getState().show('无法保存本机隐藏偏好', 'error')
       return
     }
     update((n) => n + 1)
+    setFilter('all')
+    setPage(0)
     go('projects')
-    useToastStore.getState().show(p.name + (hidden(p) ? ' 已恢复' : ' 已归档到本机列表'), 'info')
+    useToastStore.getState().show(p.name + (hidden(p) ? ' 已恢复' : ' 已在本机隐藏'), 'info')
   }
   async function load(action: HubAction) {
     const id = ++request.current

@@ -564,14 +564,25 @@
   cursor: pointer;
 }
 
-@media (max-width: 760px) {
+@container tab-content (max-width: 760px) {
   .scheduled-task-tab-header {
     align-items: flex-start;
     flex-direction: column;
   }
 
-  .scheduled-task-form-grid {
-    grid-template-columns: 1fr;
+  .scheduled-task-tab-heading,
+  .scheduled-task-tab-actions {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .scheduled-task-tab-heading > div {
+    min-width: 0;
+  }
+
+  .scheduled-task-form-grid,
+  .scheduled-task-source-options {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

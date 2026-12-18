@@ -88,6 +88,9 @@ const electronMocks = vi.hoisted(() => {
           webContents.debugger.attached = false
         }),
         sendCommand: vi.fn(async (method: string, params?: { pageScaleFactor?: number }) => {
+          if (method === 'Page.getLayoutMetrics')
+            return { cssLayoutViewport: { clientWidth: 0, clientHeight: 0 } }
+          if (method === 'Emulation.setDeviceMetricsOverride') return {}
           if (method === 'Runtime.evaluate') {
             return { result: { value: webContents.debugger.visualScale } }
           }
@@ -142,6 +145,7 @@ const electronMocks = vi.hoisted(() => {
       isDestroyed: vi.fn(() => false),
     },
     contentView: {
+      children: [] as WebContentsView[],
       addChildView: vi.fn(),
       removeChildView: vi.fn(),
     },
@@ -225,7 +229,7 @@ describe('BrowserManager popup adoption', () => {
     return { manager, source: electronMocks.createdViews[0].webContents }
   }
 
-  it('requires the requested visible workbench view for Agent new tabs', async () => {
+  it('loads only the exact declared task tab without attaching it or replacing the current view', async () => {
     const { manager } = await createSource()
     const workspaceKey = '/workspace/a'
     const url = 'https://example.test/'
@@ -240,10 +244,28 @@ describe('BrowserManager popup adoption', () => {
     expect(parsed).toMatchObject({ forceNew: true, workspaceKey, initialUrl: url })
     const id = parsed!.newTabId!
     expect(id).toMatch(/^browser-request-/)
-    await manager.createView(id, url, { workspaceKey, profileId: 'draft-profile' })
-    vi.spyOn(manager, 'isViewVisible').mockImplementation((tab) => tab === id)
+    manager.reconcileViews({
+      workspaceKey,
+      views: [
+        { tabId: 'source-tab', profileId: 'wechat' },
+        { tabId: id, profileId: 'draft-profile' },
+      ],
+      activeTabId: 'source-tab',
+    })
     await expect(opened).resolves.toBe(id)
     expect(manager.getViewProfileId(id)).toBe('draft-profile')
+    expect(manager.getActiveViewId()).toBe('source-tab')
+    const background = electronMocks.createdViews[1]
+    expect(background.webContents.loadURL.mock.calls).toEqual([[url]])
+    expect(background.webContents.focus).not.toHaveBeenCalled()
+    expect(electronMocks.mainWindow.contentView.addChildView).not.toHaveBeenCalledWith(background)
+    expect(background.webContents.debugger.sendCommand).toHaveBeenCalledWith(
+      'Emulation.setDeviceMetricsOverride',
+      expect.objectContaining({ width: expect.any(Number), height: expect.any(Number) }),
+    )
+    manager.setRendererProjectionActive(id)
+    expect(background.webContents.debugger.detach).toHaveBeenCalled()
+    expect(background.webContents.loadURL).toHaveBeenCalledTimes(1)
     manager.destroy()
   })
 
@@ -431,6 +453,31 @@ describe('BrowserManager popup adoption', () => {
       playwrightPageBindingGeneration: 9,
     })
     dispose()
+  })
+
+  it('does not pull a live bound publishing page to the front after a user switches away', async () => {
+    const { manager } = await createSource()
+    manager.reconcileViews({
+      workspaceKey: '/workspace/a',
+      views: [{ tabId: 'source-tab', profileId: 'wechat', accountId: 'account-a' }],
+      activeTabId: null,
+    })
+    electronMocks.mainWebContents.send.mockClear()
+    await expect(
+      manager.waitForAccountView(
+        '/workspace/a',
+        'wechat',
+        'account-a',
+        'https://mp.weixin.qq.com/',
+        30,
+        'source-tab',
+      ),
+    ).resolves.toBeNull()
+    expect(electronMocks.mainWebContents.send).not.toHaveBeenCalledWith(
+      browserIpcEvents.requestOpenTab,
+      expect.anything(),
+    )
+    manager.destroy()
   })
 
   it('requires renderer activation before reusing an existing account View for publishing', async () => {
@@ -1615,6 +1662,26 @@ describe('BrowserManager isolated BigModel login', () => {
     sameSite: 'no_restriction' as const,
     expirationDate: Date.now() / 1000 + 3600,
   }
+
+  it('keeps a background Agent login paused until the user opens its own tab', async () => {
+    const { manager, source, open } = await createLogin(false)
+    const task = { id: 'task', status: 'running', correlation: { conversationId: 'chat' } }
+    const pauseForTakeover = vi.fn(() => {
+      task.status = 'paused'
+    })
+    manager.attachTaskRuntime({ getActiveTaskForTab: () => task, pauseForTakeover } as never)
+    source.emit('did-navigate-in-page', {}, source.currentUrl, true)
+    expect(open).not.toHaveBeenCalled()
+    expect(pauseForTakeover).toHaveBeenCalledWith('task', expect.stringContaining('登录'))
+    Object.defineProperty(electronMocks.mainWindow.contentView, 'children', {
+      configurable: true,
+      get: () => [electronMocks.createdViews[0]],
+    })
+    manager.setRendererProjectionActive('login-tab')
+    expect(open).toHaveBeenCalledOnce()
+    expect(task.status).toBe('paused')
+    manager.destroy()
+  })
 
   it('routes both full and SPA login navigation without starting duplicate windows', async () => {
     const { manager, source, open } = await createLogin()

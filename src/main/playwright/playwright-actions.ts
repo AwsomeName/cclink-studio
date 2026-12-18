@@ -420,7 +420,7 @@ export async function executePlaywrightAction(
     // ── 对话框处理 ──────────────────────────────
 
     case 'handleDialog': {
-      const activePage = bridge!.getActivePage()!
+      const activePage = page ?? bridge!.getActivePage()!
       return new Promise((resolve, reject) => {
         const timeout = setTimeout(() => {
           reject(new Error('等待对话框超时（5秒）'))
@@ -520,7 +520,7 @@ export async function executePlaywrightAction(
     // ── 网络拦截 ──────────────────────────────
 
     case 'interceptRequest': {
-      const activePage = bridge!.getActivePage()!
+      const activePage = page ?? bridge!.getActivePage()!
       const pattern = action.urlPattern as string
       // 移除已有拦截
       const existing = bridge!.getRouteHandler(pattern)
@@ -574,7 +574,7 @@ export async function executePlaywrightAction(
       // 如果没有路由，先创建一个
       const existing = bridge!.getRouteHandler(pattern)
       if (!existing) {
-        const activePage = bridge!.getActivePage()!
+        const activePage = page ?? bridge!.getActivePage()!
         await activePage.route(pattern, (route) => {
           const h = bridge!.getRouteHandler(pattern)
           if (!h) {
@@ -602,7 +602,7 @@ export async function executePlaywrightAction(
     }
 
     case 'clearIntercepts': {
-      const activePage = bridge!.getActivePage()!
+      const activePage = page ?? bridge!.getActivePage()!
       const oldHandlers = bridge!.clearRouteHandlers()
       for (const [pattern] of oldHandlers) {
         await activePage.unroute(pattern).catch(() => {})
@@ -642,7 +642,7 @@ export async function executePlaywrightAction(
     }
 
     case 'getTabInfo': {
-      const activePage = bridge!.getActivePage()!
+      const activePage = page ?? bridge!.getActivePage()!
       return {
         tabId: bridge!.getActiveTabId(),
         url: activePage.url(),
@@ -796,7 +796,7 @@ export async function executePlaywrightAction(
     // ── 弹窗处理 ──────────────────────────────
 
     case 'waitForPopup': {
-      const activePage = bridge!.getActivePage()!
+      const activePage = page ?? bridge!.getActivePage()!
       const popup = await activePage.waitForEvent('popup', {
         timeout: action.timeout ?? 5000,
       })
@@ -807,7 +807,7 @@ export async function executePlaywrightAction(
     // ── 坐标鼠标操作 ──────────────────────────────
 
     case 'mouseClick': {
-      const activePage = bridge!.getActivePage()!
+      const activePage = page ?? bridge!.getActivePage()!
       await activePage.mouse.click(action.x as number, action.y as number, {
         button: (action.button as 'left' | 'right' | 'middle') ?? 'left',
         clickCount: (action.clickCount as number) ?? 1,
@@ -816,7 +816,7 @@ export async function executePlaywrightAction(
     }
 
     case 'mouseMove': {
-      const activePage = bridge!.getActivePage()!
+      const activePage = page ?? bridge!.getActivePage()!
       await activePage.mouse.move(action.x as number, action.y as number)
       return { moved: { x: action.x, y: action.y } }
     }

@@ -1,14 +1,7 @@
-import { projectFacts } from './project-facts'
+import { latestTests, projectFacts } from './project-facts'
 import { z } from 'zod'
-import type { HubOverview } from '@shared/project-hub'
-import {
-  dateTime,
-  diaryTitle,
-  journalFacts,
-  openChange,
-  projectCards,
-  projectContent,
-} from './board-model'
+import { hubRepo, type HubOverview } from '@shared/project-hub'
+import { dateTime, diaryTitle, projectCards, projectContent } from './board-model'
 
 const id = z.string().regex(/^[a-z][a-z0-9-]{0,99}$/)
 const text = z.string().trim().min(1).max(16000)
@@ -21,7 +14,28 @@ const item = z.object({
   next: text.nullable(),
   evidence: refs,
 })
+const phases = {
+  unknown: '待确认',
+  research: '调研',
+  design: '设计',
+  development: '开发',
+  testing: '测试',
+  launch: '上线阶段',
+  maintenance: '维护',
+}
+const commit = z.object({ sha: z.string().regex(/^[a-f0-9]{40}$/), date: day, subject: text })
+const delivery = z.object({ version: text, date: day, scope: text, evidence: refs.min(1) })
+const rollout = delivery.extend({ status: z.enum(['published', 'withdrawn', 'unpublished']) })
+const release = delivery.extend({ status: z.enum(['published', 'withdrawn']), summary: text })
+export const deliveryLabels = { published: '已上线', withdrawn: '已撤回', unpublished: '未上线' }
+const testResult = z.enum(['pass', 'partial', 'fail'])
+// A null result exists only in the view, never in the input schema.
+export const testLabels = { pass: '通过', fail: '未通过', partial: '部分通过' }
 const common = {
+  reviewed: day.nullish(),
+  phase: z
+    .enum(['unknown', 'research', 'design', 'development', 'testing', 'launch', 'maintenance'])
+    .default('unknown'),
   schema: z.literal(1),
   id,
   name: text,
@@ -34,7 +48,7 @@ const common = {
       item: id,
       date: day,
       scope: text,
-      result: z.enum(['pass', 'partial', 'fail']),
+      result: testResult.transform((result): typeof result | null => result),
       summary: text,
       evidence: refs.min(1),
     }),
@@ -47,14 +61,23 @@ const product = z.object({
   needs: z.array(
     z.object({ id, title: text, source: text, status: z.enum(['unknown', 'confirmed']) }),
   ),
-  features: z.array(item.extend({ need: id, projects: z.array(id).min(1), acceptance: text })),
+  features: z.array(
+    item.extend({
+      rollout: rollout.nullish(),
+      need: id,
+      projects: z.array(id).min(1),
+      acceptance: text,
+    }),
+  ),
 })
 const profile = z.object({
   ...common,
   kind: z.enum(['app', 'service', 'library', 'tool', 'other']),
-  commit: z
-    .object({ sha: z.string().regex(/^[a-f0-9]{40}$/), date: day, subject: text })
-    .nullable(),
+  commit: commit.nullable(),
+  previousCommits: z.array(commit).max(9).default([]),
+  developmentVersion: text.nullish(),
+  audience: text.nullish(),
+  releases: z.array(release).default([]),
   work: z.array(
     item.extend({
       priority: z.enum(['P0', 'P1', 'P2', 'P3']),
@@ -83,21 +106,40 @@ export const stages = {
   planned: '已计划',
   doing: '进行中',
   blocked: '阻塞',
-  done: '待验收',
+  done: '已实现待验收',
   verified: '已验证',
 }
 export const changePath = (key: string) => 'changes/' + key + '.json'
+// The Hub publishes the navigation target. No marketing data is fetched during refresh.
+export function marketingRepository(data: HubOverview) {
+  const body = data.documents['publishing/README.md'] ?? ''
+  for (const [, repo] of body.matchAll(
+    /\[[^\]\n]*宣发[^\]\n]*\]\(https:\/\/github\.com\/([^)\s]+)\)/g,
+  )) {
+    if (
+      hubRepo.safeParse(repo).success &&
+      repo !== data.repository &&
+      data.projects.some((p) => p.repo === repo)
+    )
+      return repo
+  }
+}
 const dulyParsedChange = (data: HubOverview, path: string) =>
   data.changes.some((c) => path === changePath(c.id))
 export function safeEvidence(data: HubOverview, path: string) {
-  if (path.startsWith('/') || path.split('/').includes('..') || path.endsWith('/status.json'))
+  if (
+    path.startsWith('/') ||
+    path.split('/').includes('..') ||
+    path.endsWith('/status.json') ||
+    /[\\\x00-\x1f]/.test(path)
+  )
     return false
   if (data.files.includes(path))
     return !!data.documents[path]?.trim() || dulyParsedChange(data, path)
   const m = path.match(
-    /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(?:commit\/[a-f0-9]{40}|blob\/[a-f0-9]{40}\/[\w.\-\/\u4e00-\u9fff]+(?:#L\d+(?:-L\d+)?)?)$/,
+    /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(?:commit\/[a-f0-9]{40}|blob\/[a-f0-9]{40}\/[^?#\s]+)(?:#L\d+(?:-L\d+)?)?$/,
   )
-  return !!m && !path.split('/').includes('..') && data.projects.some((p) => p.repo === m[1])
+  return !!m && !/%(?:2e|2f|5c)/i.test(path) && data.projects.some((p) => p.repo === m[1])
 }
 function validStatus(d: HubOverview, s: Profile | Product) {
   const items = 'work' in s ? s.work : s.features
@@ -106,6 +148,7 @@ function validStatus(d: HubOverview, s: Profile | Product) {
   const valid = (r: string) => safeEvidence(d, r)
   const unique = (a: { id: string }[]) => new Set(a.map((i) => i.id)).size === a.length
   if (
+    (s.reviewed && s.reviewed > s.updated) ||
     !unique(items) ||
     !unique(s.tests) ||
     s.tests.some((t) => !exists(t.item) || t.date > s.updated || !t.evidence.every(valid))
@@ -115,7 +158,15 @@ function validStatus(d: HubOverview, s: Profile | Product) {
     if (
       !registered(s.id) ||
       !unique(s.decisions) ||
-      (s.commit !== null && !d.projects.find((p) => p.id === s.id)?.repo) ||
+      (!s.commit && s.previousCommits.length > 0) ||
+      ((s.commit !== null || s.previousCommits.length > 0) &&
+        !d.projects.find((p) => p.id === s.id)?.repo) ||
+      s.releases.some(
+        (r, i) =>
+          r.date > s.updated ||
+          (i > 0 && r.date < s.releases[i - 1].date) ||
+          !r.evidence.every(valid),
+      ) ||
       new Set(s.dependencies.map((dep) => dep.project + '/' + dep.type)).size !==
         s.dependencies.length ||
       s.decisions.some((c) => c.date > s.updated || !c.evidence.every(valid)) ||
@@ -144,12 +195,14 @@ function validStatus(d: HubOverview, s: Profile | Product) {
     !unique(s.needs) ||
     s.features.some(
       (f) =>
+        (f.rollout && (f.rollout.date > s.updated || !f.rollout.evidence.every(valid))) ||
         new Set(f.projects).size !== f.projects.length ||
         !s.needs.some((n) => n.id === f.need) ||
         !f.projects.every((p) => s.projects.includes(p)),
     )
   )
     return false
+  const latest = latestTests(s.tests)
   return items.every((i) => {
     if (
       !i.evidence.every(valid) ||
@@ -157,12 +210,64 @@ function validStatus(d: HubOverview, s: Profile | Product) {
     )
       return false
     if (i.status !== 'verified') return !!i.next
-    const latest = s.tests
-      .filter((t) => t.item === i.id)
-      .sort((a, b) => a.date.localeCompare(b.date))
-      .at(-1)
-    return latest?.result === 'pass' && i.next === null
+    const test = latest.get(i.id)
+    return test?.result === 'pass' && i.next === null
   })
+}
+// An omitted blob is not proof of a claim, and should not hide unrelated membership.
+function handleUnloadedEvidence(d: HubOverview, s: Profile | Product, issues: string[]) {
+  const unavailable = (refs: string[]) =>
+    refs.some((path) => {
+      if (
+        !/^(?:projects|products|knowledge|reports|journals|contracts|changes|publishing)\/[^\\]+$/.test(
+          path,
+        ) ||
+        path.split('/').some((v) => !v || v.startsWith('.')) ||
+        d.documents[path] !== undefined ||
+        dulyParsedChange(d, path) ||
+        path.endsWith('/status.json')
+      )
+        return false
+      issues.push(
+        path + (d.files.includes(path) ? ' 依据未加载' : ' 依据缺失') + '，相关状态待确认',
+      )
+      return true
+    })
+  const last = latestTests(s.tests)
+  // Keep chronological positions. Dropping the last test would revive an older result.
+  for (const t of s.tests) {
+    if (!unavailable(t.evidence)) continue
+    t.result = null
+    t.summary = '测试依据缺失或未加载，待核实'
+    t.evidence = []
+  }
+  for (const row of 'work' in s ? s.work : s.features) {
+    const missingEvidence = unavailable(row.evidence)
+    if (missingEvidence) row.evidence = []
+    if (
+      (missingEvidence && ['doing', 'done', 'verified'].includes(row.status)) ||
+      (row.status === 'verified' && last.get(row.id)?.result === null)
+    ) {
+      row.status = 'unknown'
+      row.next ??= '依据缺失或未加载，待核实'
+    }
+    if ('rollout' in row && row.rollout && unavailable(row.rollout.evidence)) row.rollout = null
+  }
+  if ('work' in s) {
+    for (const w of s.work) if (w.change && unavailable([changePath(w.change)])) delete w.change
+    s.decisions = s.decisions.filter((x) => !unavailable(x.evidence))
+    s.dependencies = s.dependencies.filter(
+      (x) => !unavailable(x.contract ? [x.contract, ...x.evidence] : x.evidence),
+    )
+    const latest = new Map(s.releases.map((r) => [r.scope, r]))
+    // Preserve past events but never infer availability from an older release.
+    s.releases = s.releases.filter((r) => {
+      if (!unavailable(r.evidence)) return true
+      if (latest.get(r.scope) !== r) return false
+      r.evidence = []
+      return true
+    })
+  }
 }
 function entries<T extends Profile | Product>(
   d: HubOverview,
@@ -176,6 +281,7 @@ function entries<T extends Profile | Product>(
     if (dir !== root || file !== 'status.json' || rest.length) continue
     try {
       const s = schema.parse(JSON.parse(d.documents[path]))
+      handleUnloadedEvidence(d, s, issues)
       if (key !== s.id || !validStatus(d, s)) throw Error()
       rows.set(key, s)
     } catch {
@@ -186,14 +292,13 @@ function entries<T extends Profile | Product>(
 }
 const dateFrom = (path: string) => path.match(/\d{4}-\d{2}-\d{2}/)?.[0] ?? ''
 export const short = (v: string, n = 58) => (v.length > n ? v.slice(0, n - 1) + '…' : v)
-export function actionLine(v: string) {
-  return v
-    .split(/[。；\n]/)
-    .reverse()
-    .find((line) =>
-      /仍需|待验|待登|登录无效|需复|待登录|未执行真实|尚未|未通过|待本人|待用户|待复测/.test(line),
-    )
-    ?.trim()
+export function reviewLabel(reviewed?: string | null, now = Date.now()) {
+  if (!reviewed) return '待项目核实'
+  const days = (Date.parse(dateTime(now).slice(0, 10)) - Date.parse(reviewed)) / 86400000
+  return '核实于 ' + reviewed + (days > 30 ? ' · 建议复核' : '')
+}
+function phaseLabel(status?: Profile | Product) {
+  return status?.reviewed ? phases[status.phase] : phases.unknown
 }
 function latestItem(list: z.infer<typeof item>[]) {
   return (
@@ -218,64 +323,48 @@ export function buildResearch(data: HubOverview) {
   const products = entries(data, 'products', product, issues)
   const profiles = entries(data, 'projects', profile, issues)
   for (const [key, p] of profiles) {
-    if (
-      p.work.some((w) => {
-        if (!w.feature) return false
-        const [group, feature, ...rest] = w.feature.split('/')
-        return (
-          rest.length > 0 ||
-          !products.get(group)?.features.some((f) => f.id === feature && f.projects.includes(key))
-        )
-      })
-    ) {
-      issues.push('projects/' + key + '/status.json 功能引用无效，已排除该档案')
-      profiles.delete(key)
+    for (const task of p.work) {
+      if (!task.feature) continue
+      const [group, feature, ...rest] = task.feature.split('/')
+      if (
+        rest.length ||
+        !products.get(group)?.features.some((f) => f.id === feature && f.projects.includes(key))
+      ) {
+        issues.push('projects/' + key + '/status.json 功能引用无效，请核对产品成员及参与项目')
+        delete task.feature
+      }
     }
   }
   const cards = projectCards(data)
   const projects = cards.map((card) => {
     const status = profiles.get(card.id)
-    const p = { ...card, name: status?.name ?? card.name }
+    const p = {
+      ...card,
+      name: status?.name ?? card.name,
+      profileError: !status && data.files.includes('projects/' + card.id + '/status.json'),
+    }
     const content = projectContent(p, data)
     if (status)
       content.files = [
         ...new Set([...content.files, ...status.links.filter((f) => data.files.includes(f))]),
       ]
     const own = content.changes.filter((c) => c.owner === p.id)
-    const pending = own.find(openChange)
-    const current = latestItem(
-      status?.work.slice().sort((a, b) => a.priority.localeCompare(b.priority)) ?? [],
-    )
-    const release = p.history?.release
-    const latest = content.latest
     const facts = projectFacts(data, p, content, status)
-    const first = facts.todo[0]
-    const next = first?.note || first?.title || status?.questions[0]
-    const nextSource = first?.source || (next ? 'projects/' + p.id + '/status.json' : undefined)
-    const summary = status?.summary ?? facts.recent[0]?.title ?? p.scope
-    const stage = current
-      ? stages[current.status]
-      : status
-        ? '已建档'
-        : pending
-          ? '待跟进'
-          : p.state === 'reserved'
-            ? '预留'
-            : release
-              ? '已发布'
-              : facts.risk.length
-                ? '有风险'
-                : latest
-                  ? '日记记录'
-                  : content.changes.length
-                    ? '有变更'
-                    : facts.reports.length
-                      ? '有日报'
-                      : '待建档'
-    return { ...p, content, status, summary, next, nextSource, stage, own, release, ...facts }
+    const next = facts.tasks.find((w) => w.status !== 'verified')?.next ?? undefined
+    const nextSource = next ? 'projects/' + p.id + '/status.json' : undefined
+    return {
+      ...p,
+      content,
+      status,
+      summary: status?.summary,
+      next,
+      nextSource,
+      stage: phaseLabel(status),
+      own,
+      ...facts,
+    }
   })
-  const isService = (p: (typeof projects)[number]) =>
-    p.status ? p.status.kind === 'service' : (data.catalog?.services?.includes(p.id) ?? false)
+  const isService = (p: (typeof projects)[number]) => p.status?.kind === 'service'
   const services = projects.filter(isService)
   // Products and projects have separate ID namespaces. Only the Hub product
   // archive defines membership, including ordering and shared projects.
@@ -284,13 +373,17 @@ export function buildResearch(data: HubOverview) {
   const groups = ordered.map((status) => {
     const members = status.projects.map((id) => byId.get(id)!)
     const serviceIds = new Set(
-      members.flatMap(
-        (p) =>
-          p.status?.dependencies.filter((x) => x.status === 'confirmed').map((x) => x.project) ??
-          [],
-      ),
+      members
+        .filter((p) => !p.archived)
+        .flatMap(
+          (p) =>
+            p.status?.dependencies.filter((x) => x.status === 'confirmed').map((x) => x.project) ??
+            [],
+        ),
     )
-    const related = services.filter((p) => serviceIds.has(p.id) && !members.includes(p))
+    const related = services.filter(
+      (p) => !p.archived && serviceIds.has(p.id) && !members.includes(p),
+    )
     const apps = members.filter((p) => !isService(p))
     // Document directories may use a display name. They never create members.
     const dirs = new Set([status.name, ...apps.map((p) => p.journal)].filter(Boolean))
@@ -301,89 +394,24 @@ export function buildResearch(data: HubOverview) {
         (f.startsWith('knowledge/') && [status.id, status.name].includes(f.split('/')[1])),
     )
     const logs = readLogs(data, files)
-    const recent = logs[0]
     const research =
       files.find((p) => p.startsWith('knowledge/') && p.endsWith('/发布说明.md')) ??
       files
         .filter((p) => p.startsWith('knowledge/') && p.endsWith('.md'))
         .sort()
         .at(-1)
-    const release = apps
-      .filter((p) => p.release)
-      .sort((a, b) => b.release!.date.localeCompare(a.release!.date))[0]
-    const diary = recent ? (data.documents[recent.path] ?? '') : ''
-    const facts = journalFacts(diary)
-    const result = diary
-      .split('\n')
-      .filter((line) => /^\|/.test(line) && !line.includes('---'))
-      .map((l) => l.split('|').map((t) => t.trim()))
-      .filter((c) => c.length >= 4 && c[1] && !/^(方向|事项|项目|任务|功能)$/.test(c[1]))
-    const row =
-      result.find((r) => /不通过|未达标/.test(r[3])) ??
-      result.filter((r) => /Build \d+/.test(r[1])).at(-1) ??
-      result.at(-1)
-    const tests =
-      row?.[3]?.split(/[。；]/).find((s) => /低于.*(?:门槛|标准)/.test(s)) ??
-      row?.[3]?.split(/[。；]/).find((s) => /未达标|未通过/.test(s))
-    const topic = research
-      ? data.documents[research]
-          ?.split('\n')
-          .find((v) => /型号|资料汇总/.test(v))
-          ?.replace(/^[-* ]+/, '')
-      : undefined
+    const tests = latestTests(status.tests)
     const current = latestItem(status.features)
-    // A product may have a confirmed membership before its first feature.
-    // Show attributable activity without treating it as product acceptance.
-    const latestRelease =
-      !current && release && dateTime(release.release!.date).slice(0, 10) >= (recent?.day ?? '')
-        ? release
-        : undefined
-    const latestCommit =
-      !current && !latestRelease && !recent && !research && apps.length === 1
-        ? apps[0].commits[0]
-        : undefined
-    const progress =
-      current?.title ??
-      (latestRelease
-        ? latestRelease.name + ' 发布 ' + latestRelease.release!.tag
-        : (tests ? row?.[1] + ' · ' + tests : '') ||
-          row?.[1] ||
-          facts.progress[0] ||
-          recent?.title ||
-          topic ||
-          latestCommit?.summary ||
-          status.summary)
-    const next =
-      current?.next ??
-      status.questions[0] ??
-      (current
-        ? undefined
-        : apps.find((p) => p.own.some(openChange))?.next ||
-          facts.todo[0] ||
-          actionLine(row?.[3] ?? '') ||
-          apps.find((p) => p.next)?.next)
-    const stage = current
-      ? stages[current.status]
-      : latestRelease
-        ? '版本发布'
-        : research && !recent
-          ? '技术调研'
-          : tests
-            ? '未达标'
-            : row
-              ? '验证记录'
-              : recent
-                ? '研发日记'
-                : latestCommit
-                  ? '代码提交'
-                  : '已建档'
-    const updated = current
-      ? status.updated
-      : latestRelease
-        ? dateTime(latestRelease.release!.date).slice(0, 10)
-        : latestCommit
-          ? dateTime(latestCommit.date).slice(0, 10)
-          : (recent?.day ?? (dateFrom(research ?? '') || status.updated))
+    const progress = current ? current.title + ' · ' + stages[current.status] : status.summary
+    // The product summary describes its purpose. Only features report delivery progress.
+    const featureProgress = current
+      ? progress
+      : status.reviewed
+        ? '功能进度未登记'
+        : '功能进度待核实'
+    const next = current?.next ?? undefined
+    const updated = status.updated
+    const stage = phaseLabel(status)
     const readme = 'products/' + status.id + '/README.md'
     return {
       id: status.id,
@@ -391,6 +419,7 @@ export function buildResearch(data: HubOverview) {
       projects: status.projects,
       status,
       apps,
+      tests,
       related,
       members,
       files,
@@ -398,20 +427,31 @@ export function buildResearch(data: HubOverview) {
       stage,
       updated,
       progress,
+      featureProgress,
       next,
       summary: status.summary,
       research,
-      latestRelease,
-      latestCommit,
       readme,
-      results: result,
     }
   })
   for (const p of projects) {
     const sameName = groups.find((g) => g.name === p.name)
     if (sameName) p.name += sameName.id === p.id ? ' 项目' : ' · ' + p.id
   }
-  return { data, projects, groups, services, issues }
+  const linkedChanges = new Set(
+    projects
+      .filter((p) => !p.archived)
+      .flatMap((p) => p.tasks.flatMap((w) => (w.change ? [w.change] : []))),
+  )
+  return {
+    data,
+    projects,
+    groups,
+    services,
+    linkedChanges,
+    marketing: marketingRepository(data),
+    issues: [...new Set(issues)],
+  }
 }
 export type Research = ReturnType<typeof buildResearch>
 export type Member = Research['projects'][number]

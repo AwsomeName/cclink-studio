@@ -566,3 +566,217 @@ it('does not accept a text-only reply for an image request when the Host reports
   expect(chat().messages.some((m) => m.rawText.includes('图片数量不符'))).toBe(true)
   expect(chat().messages.some((m) => m.rawText.includes('wrong answer'))).toBe(false)
 })
+
+async function remoteCards() {
+  const { startReview, readSession, machine } = prepareRemote()
+  store().updateHandoff(id, { handoffOrder: ['codexhost', 'claude-local', 'codex', 'claude-code'] })
+  changeHandoff(id, {
+    remote: { ...chat().handoff!.remote!, images: true, active: { exhausted: [] } },
+  })
+  const saveMessageImages = vi
+    .fn()
+    .mockResolvedValue({ success: true, assets: [{ id: card.id, assetId: 'card.png' }] })
+  const readMessageImage = vi
+    .fn()
+    .mockResolvedValue({ success: true, dataUrl: 'data:image/png;base64,AQID' })
+  Object.assign(window.cclinkStudio.agent, { saveMessageImages, readMessageImage })
+  const session = { machineId: machine.id, id: 'host' }
+  startReview
+    .mockResolvedValueOnce({ success: true, value: { sessionId: 'host', turnId: 'one' } })
+    .mockResolvedValue({ success: true, value: { sessionId: 'host', turnId: 'two' } })
+  const one = {
+    id: 'one',
+    state: 'completed',
+    items: [
+      { kind: 'user', images: 1, text: '看图' },
+      { kind: 'assistant', text: 'ACK' },
+    ],
+  }
+  readSession.mockResolvedValueOnce({ success: true, value: { session, turns: [one] } })
+  const controller = createConversationRunController({ conversationId: id })
+  store().addPendingImages([card], id)
+  expect((await controller.send('看图')).status).toBe('accepted')
+  expect(sendMessage).not.toHaveBeenCalled()
+  expect(chat().handoff?.remote?.active?.lastTurnId).toBe('one')
+  const restored = normalizeConversationSnapshot(
+    buildAgentConversationWorkspaceSnapshot(store(), null),
+  )!
+  useAgentStore.setState({ conversations: restored.conversations })
+  const prompt = '继续，先只确认收到'
+  handoff.mockResolvedValue({ target: 'codex', skipped: [] })
+  async function exhaust(images = 0) {
+    const two = {
+      id: 'two',
+      state: 'failed',
+      quota: 'exhausted',
+      items: [{ kind: 'user', text: prompt, images }],
+    }
+    readSession.mockResolvedValueOnce({ success: true, value: { session, turns: [one, two] } })
+    await controller.send(prompt)
+    await vi.waitFor(() => expect(chat().remoteReview).toBeUndefined())
+  }
+  return { startReview, readMessageImage, prompt, exhaust }
+}
+it('hands the Host-only card to local Codex even if a text turn exhausts after restart', async () => {
+  const { startReview, readMessageImage, prompt, exhaust } = await remoteCards()
+  await exhaust()
+  await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1))
+  expect(sendMessage.mock.calls[0][1]).toMatchObject({
+    message: prompt,
+    images: [card],
+    sessionId: null,
+  })
+  expect(readMessageImage).toHaveBeenCalledWith(id, 'card.png')
+  expect(handoff).toHaveBeenCalledWith(
+    id,
+    expect.objectContaining({ targets: ['codex'], returningFromHost: true }),
+  )
+  expect(chat().messages.filter((m) => m.role === 'user' && m.rawText === prompt)).toHaveLength(1)
+  expect(chat().handoff?.remote?.active).toBeUndefined()
+  expect(startReview).toHaveBeenCalledTimes(2)
+  expect(startReview.mock.calls[1][0].relay.images).toBeUndefined()
+})
+
+it('preserves the order of Host history and the new failed image', async () => {
+  const { exhaust } = await remoteCards()
+  const latest = { ...card, id: 'latest', data: 'BAUG' }
+  store().addPendingImages([latest], id)
+  await exhaust(1)
+  await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1))
+  expect(sendMessage.mock.calls[0][1].images).toEqual([card, latest])
+})
+
+it.each(['unreadable', 'new draft', 'revoked', 'changed order'])(
+  'does not resend after image recovery if %s',
+  async (reason) => {
+    const { readMessageImage, exhaust } = await remoteCards()
+    readMessageImage.mockImplementationOnce(async () => {
+      if (reason === 'unreadable') return { success: false }
+      if (reason === 'revoked') changeHandoff(id, { remote: undefined })
+      if (reason === 'changed order')
+        store().updateHandoff(id, {
+          handoffOrder: ['codex', 'claude-code', 'claude-local', 'codexhost'],
+        })
+      if (reason === 'new draft') store().setInput('保留这条草稿', id)
+      return { success: true, dataUrl: 'data:image/png;base64,AQID' }
+    })
+    await exhaust()
+    expect(readMessageImage).toHaveBeenCalledTimes(1)
+    expect(handoff).not.toHaveBeenCalled()
+    expect(sendMessage).not.toHaveBeenCalled()
+    if (reason === 'new draft') expect(chat().input).toBe('保留这条草稿')
+  },
+)
+
+it('does not drop the recovered history or cycle if local Codex also exhausts', async () => {
+  const { exhaust, startReview } = await remoteCards()
+  await exhaust()
+  await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1))
+  const limit = failed(chat().activeRunId!)
+  store().applyRuntimeRunStatus(limit)
+  await onHandoffTerminal(limit)
+  expect(handoff).toHaveBeenCalledTimes(1)
+  expect(startReview).toHaveBeenCalledTimes(2)
+  expect(sendMessage).toHaveBeenCalledTimes(1)
+  expect(chat().messages.at(-1)?.rawText).toContain('均已耗尽')
+})
+
+it('keeps the committed local binding without auto-sending over a concurrent draft', async () => {
+  const { exhaust } = await remoteCards()
+  handoff.mockImplementationOnce(async () => {
+    store().setInput('新草稿', id)
+    return { target: 'codex', skipped: [] }
+  })
+  await exhaust()
+  expect(handoff).toHaveBeenCalledTimes(1)
+  expect(chat().handoff?.remote?.active).toBeUndefined()
+  expect(chat().input).toBe('新草稿')
+  expect(sendMessage).not.toHaveBeenCalled()
+})
+
+it('does not use a Host-only image with an unverified provider or revisit the exhausted local slot', async () => {
+  const { exhaust } = await remoteCards()
+  const remote = chat().handoff!.remote!
+  changeHandoff(id, { remote: { ...remote, active: { ...remote.active!, exhausted: ['codex'] } } })
+  await exhaust()
+  expect(handoff).not.toHaveBeenCalled()
+  expect(sendMessage).not.toHaveBeenCalled()
+  expect(chat().handoff?.remote?.active?.blocked).toBe('quota')
+})
+
+it('keeps Host photos across a manual switch and restart, until the first ordinary local send', async () => {
+  const { readMessageImage, startReview } = await remoteCards()
+  changeHandoff(id, { auto: false })
+  await switchAgent(id, ['codex'])
+  expect(sendMessage).not.toHaveBeenCalled()
+  expect(startReview).toHaveBeenCalledTimes(1)
+  expect(readMessageImage).not.toHaveBeenCalled()
+  const snapshot = buildAgentConversationWorkspaceSnapshot(store(), null)
+  expect(JSON.stringify(snapshot)).not.toContain('AQID')
+  useAgentStore.setState({ conversations: normalizeConversationSnapshot(snapshot)!.conversations })
+  const controller = createConversationRunController({ conversationId: id })
+  expect((await controller.send('看下排')).status).toBe('accepted')
+  expect(sendMessage.mock.calls[0][1].images).toEqual([card])
+  expect(chat().messages.findLast((m) => m.role === 'user')?.resources).toBeUndefined()
+  const runId = chat().activeRunId!
+  const done = { ...failed(runId), status: 'succeeded' as const, errorCode: undefined }
+  store().applyRuntimeRunStatus(done)
+  await onHandoffTerminal(done)
+  await controller.send('继续')
+  expect(sendMessage.mock.calls[1][1].images).toEqual([])
+  expect(readMessageImage).toHaveBeenCalledTimes(1)
+})
+
+it('manual return prioritizes new attachments without adding historical images to the draft or transcript', async () => {
+  const { readMessageImage } = await remoteCards()
+  await switchAgent(id, ['codex'])
+  const newCard = { ...card, id: 'new', data: 'BAUG' }
+  store().addPendingImages([newCard], id)
+  const result = await createConversationRunController({ conversationId: id }).send('比较这两张图')
+  expect(result.status).toBe('accepted')
+  expect(readMessageImage).toHaveBeenCalledTimes(1)
+  expect(sendMessage.mock.calls[0][1].images).toEqual([card, newCard])
+  expect(window.cclinkStudio.agent.saveMessageImages).toHaveBeenLastCalledWith(id, [newCard])
+  expect(
+    chat()
+      .messages.findLast((m) => m.role === 'user')
+      ?.resources?.map((r) => r.id),
+  ).toEqual(['new'])
+  expect(chat().pendingImages).toEqual([])
+})
+
+it.each(['unreadable', 'edited', 'revoked'])(
+  'manual return never submits a partial or stale request when %s',
+  async (reason) => {
+    const { readMessageImage } = await remoteCards()
+    await switchAgent(id, ['codex'])
+    store().setInput('确认历史图片', id)
+    readMessageImage.mockImplementationOnce(async () => {
+      if (reason === 'edited') store().setInput('新内容', id)
+      if (reason === 'revoked') changeHandoff(id, { remote: undefined })
+      return reason === 'unreadable'
+        ? { success: false }
+        : { success: true, dataUrl: 'data:image/png;base64,AQID' }
+    })
+    const result = await createConversationRunController({ conversationId: id }).send(
+      '确认历史图片',
+    )
+    expect(result.status).toBe('failed')
+    expect(sendMessage).not.toHaveBeenCalled()
+    expect(chat().input).toBe(reason === 'edited' ? '新内容' : '确认历史图片')
+  },
+)
+
+it('does not attach Host history to an unrelated runtime or to an explicit text-only request', async () => {
+  const { readMessageImage } = await remoteCards()
+  await switchAgent(id, ['codex'])
+  await createConversationRunController({ conversationId: id }).send('只发文字', 'text-only-now')
+  expect(sendMessage.mock.calls[0][1].images).toEqual([])
+  store().finishStreamingMessage(id, chat().activeRunId!)
+  handoff.mockResolvedValueOnce({ target: 'claude-local', skipped: [] })
+  await switchAgent(id, ['claude-local'])
+  expect(chat().handoff?.remote?.localImageIds).toBeUndefined()
+  await createConversationRunController({ conversationId: id }).send('继续')
+  expect(sendMessage.mock.calls[1][1].images).toEqual([])
+  expect(readMessageImage).not.toHaveBeenCalled()
+})

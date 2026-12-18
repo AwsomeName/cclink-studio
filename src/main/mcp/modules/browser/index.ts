@@ -176,7 +176,8 @@ const BROWSER_TOOL_DEFINITIONS: ToolDefinition[] = [
   // ── 导航工具 ──────────────────
   {
     name: 'browser_navigate',
-    description: '在当前浏览器页面中导航到指定 URL',
+    description:
+      '在任务页导航到指定 URL，未绑定时自动新建后台页。不要猜测用户当前页面，如需操作特定页面请用户先挂载',
     inputSchema: {
       type: 'object',
       properties: { url: { type: 'string', description: '目标 URL' } },
@@ -504,7 +505,7 @@ const BROWSER_TOOL_DEFINITIONS: ToolDefinition[] = [
   // ── 多 Tab 管理 ──────────────────────
   {
     name: 'browser_new_tab',
-    description: '打开一个新的浏览器标签页。可指定初始 URL',
+    description: '在后台打开新的任务标签页并绑定后续操作，不改变用户当前标签。可指定初始 URL',
     inputSchema: {
       type: 'object',
       properties: {
@@ -515,7 +516,7 @@ const BROWSER_TOOL_DEFINITIONS: ToolDefinition[] = [
   },
   {
     name: 'browser_close_tab',
-    description: '关闭指定的浏览器标签页',
+    description: '关闭本轮 Agent 创建的网页，不能关闭用户原有的标签页',
     inputSchema: {
       type: 'object',
       properties: {
@@ -533,7 +534,7 @@ const BROWSER_TOOL_DEFINITIONS: ToolDefinition[] = [
   },
   {
     name: 'browser_switch_tab',
-    description: '切换到指定的浏览器标签页',
+    description: '切换自动化目标到本轮任务页或其子页，不切换用户当前标签',
     inputSchema: {
       type: 'object',
       properties: {
@@ -740,10 +741,7 @@ export class BrowserToolModule implements ToolModule {
     if (!['click', 'press', 'pressKey', 'mouseClick', 'evaluate'].includes(actionType)) {
       return pagePolicy
     }
-    const { tabId, workspaceKey, hasWorkspaceContext } = await this.resolveTargetTab(
-      actionType,
-      context,
-    )
+    const { tabId } = await this.resolveTargetTab(actionType, context)
     if (!tabId) return null
 
     if (task?.correlation?.accountId) {
@@ -753,9 +751,7 @@ export class BrowserToolModule implements ToolModule {
       }
     }
 
-    await this.syncVisibleTab(tabId, true, hasWorkspaceContext ? workspaceKey : undefined).catch(
-      () => undefined,
-    )
+    await this.syncVisibleTab(tabId, true).catch(() => undefined)
     const reason = await this.getV2exSubmissionConfirmationReason(
       actionType,
       params,
@@ -843,7 +839,7 @@ export class BrowserToolModule implements ToolModule {
         }
       }
       throw new Error(
-        `浏览器资源未绑定到任务所属项目（workspace=${workspaceKey ?? 'global'}）。请切换到该项目并打开浏览器后重试。`,
+        `浏览器资源未绑定到任务所属项目（workspace=${workspaceKey ?? 'global'}）。请用户挂载目标网页，或使用 browser_navigate 在后台打开新网页。`,
       )
     }
     let expectedTask: BrowserTaskRun | undefined
@@ -853,11 +849,7 @@ export class BrowserToolModule implements ToolModule {
       }
       try {
         await this.playwrightBridge.ensureConnected?.('tool_preflight')
-        await this.syncVisibleTab(
-          visibleTabId,
-          requiresPlaywrightPage(actionType),
-          hasWorkspaceContext ? workspaceKey : undefined,
-        )
+        await this.syncVisibleTab(visibleTabId, requiresPlaywrightPage(actionType))
       } catch (error) {
         const task = context?.conversationId
           ? this.browserTaskRuntime?.getActiveTaskForConversation(context.conversationId)
@@ -967,6 +959,18 @@ export class BrowserToolModule implements ToolModule {
         )
         sideEffectConsumed = true
       }
+      const switching = activeTask && actionType === 'switchTab' && params.tabId !== tabId
+      const targetId = String(params.tabId ?? '')
+      const assertOwned = () => {
+        if (!activeTask || !(switching || actionType === 'closeTab')) return
+        if (
+          !this.browserManager?.isAgentCreatedTab(targetId, activeTask.id) ||
+          (targetId !== tabId && this.browserTaskRuntime?.getActiveTaskForTab(targetId))
+        )
+          throw new Error('只允许切换或关闭本轮 Agent 创建且未被其他任务占用的网页')
+      }
+      assertOwned()
+      if (switching) await this.browserManager!.prepareAgentSwitch(targetId)
       const result = await this.executeVisibleBrowserAction(
         actionType,
         params,
@@ -992,6 +996,7 @@ export class BrowserToolModule implements ToolModule {
             this.browserTaskRuntime?.assertCanRunAction(expectedTask.tabId)?.id !== expectedTask.id
           )
             throw new Error('网页任务已变化，未执行过期操作')
+          assertOwned()
           dispatchGuard?.()
           initialDraftSave?.arm()
           publicationSubmit?.arm()
@@ -1003,6 +1008,18 @@ export class BrowserToolModule implements ToolModule {
         },
         trustedBodyHtml,
       )
+      if (switching && activeTask) {
+        context?.abortSignal?.throwIfAborted()
+        assertOwned()
+        if (
+          this.browserTaskRuntime?.assertCanRunAction(activeTask.tabId)?.id !== activeTask.id ||
+          this.browserTaskRuntime.getActiveTaskForConversation(context!.conversationId!)?.id !==
+            activeTask.id
+        )
+          throw new Error('任务已变化，未切换网页')
+        this.ensureAgentBrowserTask(targetId, toolName, context, activeTask.id)
+        this.browserTaskRuntime.finishTask(activeTask.id)
+      }
       await initialDraftSave?.finish(true)
       await imageUpload?.finish()
       await publicationSubmit?.finish()
@@ -1115,7 +1132,7 @@ export class BrowserToolModule implements ToolModule {
       throw new Error('网页任务提取 iframe 时必须指定可见内容选择器，不能返回整页 HTML')
     }
     if (actionType === 'inputValue' || actionType === 'fill') {
-      await this.assertPageFieldSafe(actionType, params, page)
+      await this.assertPageFieldSafe(actionType, params, page, task, context)
     }
     if (registered && actionType === 'navigate') {
       const url = String(params.url ?? '')
@@ -1202,30 +1219,42 @@ export class BrowserToolModule implements ToolModule {
     actionType: string,
     params: Record<string, unknown>,
     page: ReturnType<PlaywrightBridge['getPage']>,
+    task: BrowserTaskRun,
+    context?: ToolExecutionContext,
   ): Promise<void> {
     if (!page) throw new Error('可视浏览器页面尚未就绪')
     const selector = String(params.selector ?? '')
+    // Wait for the actual target across a native navigation. A stale JS context
+    // cannot prove that a field is safe, nor that the user must provide credentials.
     const sensitive = await page
-      .evaluate((targetSelector) => {
-        const target = document.querySelector(targetSelector)
-        if (!(target instanceof HTMLInputElement) && !(target instanceof HTMLTextAreaElement)) {
-          return false
-        }
-        const signature = [
-          target.getAttribute('type'),
-          target.getAttribute('name'),
-          target.getAttribute('id'),
-          target.getAttribute('autocomplete'),
-          target.getAttribute('aria-label'),
-        ]
-          .filter(Boolean)
-          .join(' ')
-        return /password|passwd|pwd|token|secret|cookie|authorization|api[-_ ]?key|otp|one-time|验证码/i.test(
-          signature,
-        )
-      }, selector)
-      .catch(() => true)
+      .locator(selector)
+      .evaluate(
+        (target) => {
+          if (!(target instanceof HTMLInputElement) && !(target instanceof HTMLTextAreaElement)) {
+            return false
+          }
+          const signature = [
+            target.getAttribute('type'),
+            target.getAttribute('name'),
+            target.getAttribute('id'),
+            target.getAttribute('autocomplete'),
+            target.getAttribute('aria-label'),
+          ]
+            .filter(Boolean)
+            .join(' ')
+          return /password|passwd|pwd|token|secret|cookie|authorization|api[-_ ]?key|otp|one-time|验证码/i.test(
+            signature,
+          )
+        },
+        undefined,
+        { timeout: 5000 },
+      )
+      .catch(() => {
+        throw new Error('未能核验输入框，未读取或填写，请重新观察页面后重试')
+      })
     if (sensitive) {
+      if (actionType === 'fill')
+        await this.pauseForTakeover(task, context, '登录或验证字段需要人工填写', actionType)
       throw new Error(
         `网页任务不能${actionType === 'fill' ? '填写' : '读取'}密码、Token、验证码或其他秘密字段`,
       )
@@ -1390,6 +1419,26 @@ export class BrowserToolModule implements ToolModule {
       return { tabId: task.tabId, workspaceKey, hasWorkspaceContext }
     }
 
+    // 已挂载的页面在 AgentBridge 准备 Run 时就会有 BrowserTask。
+    // 未绑定的会话不能把前台页或碰巧唯一的后台页当作操作目标。
+    if (context?.conversationId && this.browserTaskRuntime) {
+      const previous = context.agentRunId
+        ? this.browserTaskRuntime.getTaskForAgentRun?.(context.conversationId, context.agentRunId)
+        : null
+      if (previous?.status === 'cancelled' || previous?.status === 'failed')
+        throw new Error('本轮浏览器任务已中断，未切换到其他网页，请重新发起任务')
+      if (!hasWorkspaceContext) throw new Error('网页任务缺少工作空间上下文')
+      const tabId =
+        actionType === 'navigate'
+          ? ((await this.browserManager?.openWorkspaceTab(
+              workspaceKey,
+              'about:blank',
+              context.abortSignal,
+            )) ?? null)
+          : null
+      return { tabId, workspaceKey, hasWorkspaceContext }
+    }
+
     const existingTabId = hasWorkspaceContext
       ? (this.browserManager?.getViewIdForWorkspace?.(workspaceKey) ?? null)
       : (this.browserManager?.getActiveViewId() ?? this.playwrightBridge.getActiveTabId())
@@ -1448,7 +1497,7 @@ export class BrowserToolModule implements ToolModule {
     }
     if (task) return task
 
-    return this.browserTaskRuntime.startTask({
+    const started = this.browserTaskRuntime.startTask({
       tabId,
       goal: browserTaskGoal(context.agentGoal, `Agent 调用 ${toolName}`),
       correlation: {
@@ -1459,6 +1508,8 @@ export class BrowserToolModule implements ToolModule {
         profileId,
       },
     })
+    this.browserManager?.onAgentTaskStarted?.(tabId, started.id)
+    return started
   }
 
   private getPageForTab(tabId: string): ReturnType<PlaywrightBridge['getPage']> {
@@ -1468,16 +1519,7 @@ export class BrowserToolModule implements ToolModule {
       : this.playwrightBridge.getPage()
   }
 
-  private async syncVisibleTab(
-    tabId: string,
-    requirePlaywrightPage: boolean,
-    _workspaceKey?: string | null,
-  ): Promise<void> {
-    const ownerWindowId = this.browserManager?.getViewOwnerWindowId?.(tabId)
-    if (ownerWindowId && ownerWindowId !== 'main' && this.browserManager?.setActiveForWindow) {
-      // 独立浏览器窗口没有 renderer 内容 Tab，可安全把其唯一 View 拉到前台。
-      this.browserManager.setActiveForWindow(ownerWindowId, tabId)
-    }
+  private async syncVisibleTab(tabId: string, requirePlaywrightPage: boolean): Promise<void> {
     try {
       await this.playwrightBridge.switchToPage(tabId)
     } catch (error) {
@@ -1512,10 +1554,7 @@ export class BrowserToolModule implements ToolModule {
     if (this.browserManager && actionType === 'listTabs') {
       return {
         tabs: this.listWorkspaceTabs(workspaceKey),
-        activeTabId:
-          workspaceKey === undefined
-            ? this.browserManager.getActiveViewId()
-            : this.browserManager.getViewIdForWorkspace(workspaceKey),
+        activeTabId: workspaceKey === undefined ? this.browserManager.getActiveViewId() : tabId,
       }
     }
 

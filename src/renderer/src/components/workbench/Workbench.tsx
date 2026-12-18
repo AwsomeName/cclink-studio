@@ -11,7 +11,6 @@ import { BrowserToolbar, usesTwoRowBrowserToolbar } from './BrowserToolbar'
 import { TabBar, useFoldedTabStrip } from './TabBar'
 import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
 import { WorkbenchContent } from './WorkbenchContent'
-import { useBrowserEvents } from './use-browser-events'
 import { useWorkbenchBounds } from './use-workbench-bounds'
 import { closeTabWithDraftPolicy } from '../../utils/close-tab'
 import { useCommandStore } from '../../stores/command-store'
@@ -65,6 +64,7 @@ import {
   DropOverlay,
   GroupActions,
   GroupSash,
+  MIN_GROUP_WIDTH,
   captureForSnapshot,
   type DropZone,
 } from '../../features/editor-groups/EditorGroupParts'
@@ -187,7 +187,6 @@ export function Workbench({
   }, [activeTabId])
 
   useWorkbenchBounds(contentRef, tabBarRef, groups.split ? groups.focused : 'single')
-  useBrowserEvents()
 
   useEffect(() => {
     const clearConversationDrop = (): void => setConversationDropActive(false)
@@ -509,8 +508,12 @@ export function Workbench({
     const ensureGroupFocused = (): void => {
       if (!focused) focusSide(group.side)
     }
-    const flex = groups.split
-      ? `${group.side === 'left' ? groups.ratio : 1 - groups.ratio} 1 0`
+    // Reapply the drag minimum on resize without overwriting the preferred split ratio.
+    const splitStyle = groups.split
+      ? {
+          flex: `${group.side === 'left' ? groups.ratio : 1 - groups.ratio} 1 0`,
+          minWidth: `min(${MIN_GROUP_WIDTH}px, calc((100% - var(--group-sash-width)) / 2))`,
+        }
       : undefined
     return (
       <div
@@ -518,7 +521,7 @@ export function Workbench({
         className={`editor-group${focused ? ' focused' : ''}`}
         data-group-side={group.side}
         data-testid={`editor-group-${group.side}`}
-        style={flex ? { flex } : undefined}
+        style={splitStyle}
         onPointerDownCapture={() => {
           if (!focused) focusSide(group.side)
         }}

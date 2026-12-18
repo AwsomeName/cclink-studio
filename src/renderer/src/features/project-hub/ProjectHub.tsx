@@ -16,6 +16,7 @@ import {
   IconCube,
   IconHome,
   IconDatabase,
+  IconNewspaper,
   IconClose,
   IconSettings,
 } from '../../components/common/Icons'
@@ -84,8 +85,10 @@ function Sources({ data, load, busy }: { data: HubOverview | null; load: Load; b
             </p>
           ))}
           <p>
-            已读取 {data.projects.length} 个项目、{research?.groups.length ?? 0} 个产品、
-            {Object.keys(data.documents).length} 份文档。
+            {research?.groups.length ?? 0} 个产品 · {data.projects.length} 个登记项目 ·{' '}
+            {research?.projects.filter((p) => !p.archived && p.status).length} 份未归档档案 ·{' '}
+            {data.projects.filter((p) => p.archived).length} 个归档项目 ·{' '}
+            {research?.services.filter((p) => !p.archived).length} 个公共服务
           </p>
         </>
       )}
@@ -159,13 +162,14 @@ export function HubSidebar() {
             ) : (
               row('products', '产品矩阵', <IconCube />)
             )}
-            {!!r.services.length && (
+            {r.services.some((p) => !hidden(p)) && (
               <Tree title="公共服务" expanded={false}>
                 {r.services
                   .filter((p) => !hidden(p))
                   .map((p) => row('project:' + p.id, p.name, <IconDatabase />))}
               </Tree>
             )}
+            {row('marketing', '市场宣发入口', <IconNewspaper />)}
             <Tree title="研发项目">
               {row('projects', '全部项目', <IconProjects />)}
               {r.projects
@@ -280,8 +284,11 @@ export function ProjectHub() {
           </div>
           <footer className="hub-flex">
             <IconBranch />
-            <span title={data?.revision}>
-              {data?.repository ? data.revision?.slice(0, 7) : '本地只读'}
+            <span className="hub-revision" title={data?.revision}>
+              {data?.repository
+                ? (data.hubHistory?.branch ? data.hubHistory.branch + ' · ' : '快照 · ') +
+                  data.revision?.slice(0, 7)
+                : '本地只读'}
             </span>
             <span className="hub-grow" />
             <button
@@ -295,9 +302,10 @@ export function ProjectHub() {
                   : count
                     ? count + ' 个读取提示'
                     : ''}
-              <span>
-                {status} · {dateTime(r.data.readAt)}
-              </span>
+              <span className="hub-transport">{status}</span>
+              <time>
+                {data?.repository ? '同步' : '读取'} {dateTime(r.data.readAt)}
+              </time>
             </button>
           </footer>
         </>

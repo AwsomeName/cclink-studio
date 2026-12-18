@@ -181,6 +181,13 @@ export async function adoptRequestedBrowserPopup(
     return false
   }
 
+  if (
+    !payload.activate &&
+    workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef) !== payload.workspaceKey
+  ) {
+    await window.cclinkStudio.browser.rejectPopup(payload.tabId).catch(() => undefined)
+    return false
+  }
   const activeWorkspaceRef = await activateBrowserRequestWorkspace(payload.workspaceKey)
   if (!activeWorkspaceRef) {
     await window.cclinkStudio.browser.rejectPopup(payload.tabId).catch(() => undefined)
@@ -195,6 +202,10 @@ export async function adoptRequestedBrowserPopup(
     workspaceRefKey(sourceTab.workspaceRef) === payload.workspaceKey &&
     (sourceTab.browserProfile ?? null) === payload.profileId
 
+  if (!payload.activate && !inheritsWebResource) {
+    await window.cclinkStudio.browser.rejectPopup(payload.tabId).catch(() => undefined)
+    return false
+  }
   const accepted = tabState.adoptBrowserRuntimeTab({
     id: payload.tabId,
     title: '浏览器',

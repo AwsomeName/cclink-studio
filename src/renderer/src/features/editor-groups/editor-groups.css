@@ -1,5 +1,6 @@
 /* Editor groups (VS Code style side-by-side Tabs). */
 .editor-groups {
+  --group-sash-width: 1px;
   flex: 1;
   min-height: 0;
   min-width: 0;
@@ -71,7 +72,7 @@
 }
 
 .editor-group-sash {
-  flex: 0 0 1px;
+  flex: 0 0 var(--group-sash-width);
   position: relative;
   background: var(--border-color);
   z-index: 3;

@@ -59,13 +59,6 @@ export function journalFacts(text: string) {
   }
   return { done, todo, progress }
 }
-function excerpt(text: string) {
-  const first =
-    plain(text)
-      .split(/[。\n]/)
-      .find((t) => t.trim().length > 4) ?? plain(text)
-  return first.length > 80 ? first.slice(0, 79) + '…' : first
-}
 export function diaryTitle(body: string, day: string) {
   const name = plain(body.match(/^# (.+)/m)?.[1] ?? '')
     .replaceAll(day, '')
@@ -105,7 +98,10 @@ export function projectCards(data: HubOverview) {
         )
       const repo = p.repo
       const history =
-        repo && repo === data.repository && data.hubHistory?.repo === repo
+        repo &&
+        repo.toLowerCase() === data.repository?.toLowerCase() &&
+        data.hubHistory?.repo === data.repository &&
+        data.hubHistory
           ? data.hubHistory
           : undefined
       const journalName =
@@ -124,8 +120,7 @@ export function projectCards(data: HubOverview) {
       const description = profile?.description ?? p.scope.split(/[。；]/)[0]
       const self =
         !!p.repo &&
-        (p.repo === (data.repository ?? data.catalog?.repository) ||
-          (!data.repository && p.state === 'active' && /项目登记/.test(p.scope)))
+        p.repo.toLowerCase() === (data.repository ?? data.catalog?.repository)?.toLowerCase()
       return {
         ...p,
         name,
@@ -137,7 +132,7 @@ export function projectCards(data: HubOverview) {
         commits,
         cover: profile?.cover ?? (self ? 'layers' : undefined),
         index: data.projects.indexOf(p),
-        archived: p.archived ?? profile?.archived ?? false,
+        archived: p.archived === true,
       }
     })
 }
@@ -173,26 +168,8 @@ export function projectContent(p: BoardCard, data: HubOverview) {
       r.path.startsWith(p.id + ':') ||
       r.path.startsWith('projects/' + p.id + '/'),
   )
-  const latest = logs[0]
-  const facts = journalFacts(latest ? (data.documents[latest.path] ?? '') : '')
-  const mine = changes.filter((c) => c.owner === p.id)
-  const done = mine.filter((c) => c.status === 'closed' && c.result).map((c) => excerpt(c.result))
-  const pending = mine
-    .filter(openChange)
-    .map((c) => c.result.split(/[。\n]/).find((s) => /待|尚未|仍需/.test(s)) ?? c.goal)
-  return {
-    logs,
-    files,
-    changes,
-    posts,
-    latest,
-    progress: [
-      ...mine.filter(openChange).map((c) => excerpt(c.result || c.goal)),
-      ...facts.progress,
-    ],
-    done: [...facts.done, ...done],
-    todo: [...pending, ...facts.todo],
-  }
+  // Journal checklists are historical document content. They never supply project metrics.
+  return { logs, files, changes, posts, latest: logs[0] }
 }
 export function dateTime(value: string | number) {
   return new Intl.DateTimeFormat('sv-SE', {

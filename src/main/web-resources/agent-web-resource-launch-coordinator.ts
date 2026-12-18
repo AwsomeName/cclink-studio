@@ -62,6 +62,10 @@ export class AgentWebResourceLaunchCoordinator {
         } else if (!acknowledgement.success || !acknowledgement.tabId) {
           reject(new Error(acknowledgement.errorMessage || '网站账号 Tab 打开失败'))
         } else {
+          if (acknowledgement.tabId !== 'browser-request-' + requestId) {
+            reject(new Error('账号页面与本次后台请求不匹配'))
+            return
+          }
           resolve({ tabId: acknowledgement.tabId })
         }
       }

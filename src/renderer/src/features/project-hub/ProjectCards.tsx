@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import {
   IconArrowRight,
-  IconCheck,
   IconChevronRight,
   IconCircle,
   IconClock,
@@ -21,7 +20,7 @@ import {
   IconSearch,
 } from '../../components/common/Icons'
 import { useHub, type ProjectFocus } from './hub-context'
-import type { Member, Research } from './research-model'
+import { deliveryLabels, reviewLabel, type Member, type Research } from './research-model'
 import { visit } from './navigation'
 
 export function ProjectIcon({ p }: { p: Member }) {
@@ -88,8 +87,8 @@ export function Totals({
           aria-pressed={active ? active === key : undefined}
           onClick={() => select(key)}
         >
-          {{ done: '已完成', todo: '待办', risk: '风险' }[key]}{' '}
-          <b data-empty={!p[key].length}>{p[key].length || '—'}</b>
+          {{ done: '已验证', todo: '待办', risk: '风险' }[key]}{' '}
+          <b data-empty={!p[key].length}>{p.tasks.length ? p[key].length : '未登记'}</b>
         </button>
       ))}
     </div>
@@ -100,6 +99,17 @@ export function ProjectList({ items }: { items: Member[] }) {
   return (
     <div className="hub-grid">
       {items.map((p) => {
+        const badge = p.archived
+          ? '已归档'
+          : p.profileError
+            ? '档案读取失败'
+            : p.status?.reviewed
+              ? p.stage
+              : '待核实'
+        const delivery = [
+          ...p.channels.map((r) => deliveryLabels[r.status] + ' ' + r.version + ' · ' + r.scope),
+          ...p.pendingChannels.map((scope) => scope + ' · 待核实'),
+        ].join(' ｜ ')
         const open = (focus: ProjectFocus = '项目概览') => go('project:' + p.id, focus)
         return (
           <article key={p.id} className="hub-card">
@@ -107,29 +117,41 @@ export function ProjectList({ items }: { items: Member[] }) {
               <span className="hub-flex hub-card-title" data-tone={p.index % 5}>
                 <ProjectIcon p={p} />
                 <strong className="hub-grow">{p.name}</strong>
-                <span className="hub-stage" data-status={p.stage}>
-                  {p.stage}
+                <span className="hub-stage" data-status={badge}>
+                  {badge}
                 </span>
               </span>
-              <span className="hub-truncate hub-description" title={p.scope}>
+              <span
+                className="hub-truncate hub-description"
+                title={p.description + ' · ' + p.scope}
+              >
                 {p.description}
               </span>
               <span className="hub-flex hub-meta">
-                <small>版本　{p.version || '未登记'}</small>
-                <small>更新　{p.updated || '—'}</small>
+                <small>开发版　{p.version || '未登记'}</small>
+                <small>资料　{p.updated || '未登记'}</small>
               </span>
-              <small>最近进展</small>
+              <small className="hub-delivery" title={delivery}>
+                发布　{delivery || '未登记'}
+              </small>
+              <small className="hub-flex">
+                最近进展
+                <span className="hub-grow" />
+                {reviewLabel(p.status?.reviewed)}
+              </small>
               {p.recent.slice(0, 2).map(({ title, source }) => (
                 <span key={title} className="hub-point" title={title + ' · ' + source}>
-                  {p.done.some((x) => x.title === title) ? <IconCheck /> : <IconClock />}
+                  <IconClock />
                   <span className="hub-truncate">{title}</span>
                 </span>
               ))}
-              {!p.recent.length && <span>尚无进展记录</span>}
+              {!p.recent.length && <span>{p.profileError ? '档案读取失败' : '未登记'}</span>}
               <small>下一步</small>
               <span className="hub-point" title={p.next}>
                 <IconCircle />
-                <span className="hub-truncate">{p.next || '尚未登记'}</span>
+                <span className="hub-truncate">
+                  {p.next || (p.tasks.length ? '暂无待办' : '未登记')}
+                </span>
               </span>
             </button>
             <Totals p={p} select={open} />
@@ -157,7 +179,8 @@ export function Projects({ r, home = false }: { r: Research; home?: boolean }) {
     all: r.projects.filter((p) => !hidden(p)),
     todo: r.projects.filter((p) => !hidden(p) && p.todo.length),
     risk: r.projects.filter((p) => !hidden(p) && p.risk.length),
-    archived: r.projects.filter(hidden),
+    archived: r.projects.filter((p) => p.archived),
+    hidden: r.projects.filter((p) => !p.archived && hidden(p)),
   }
   const visible = groups[filter].filter((p) =>
     [
@@ -167,6 +190,9 @@ export function Projects({ r, home = false }: { r: Research; home?: boolean }) {
       p.description,
       p.scope,
       p.next,
+      p.version,
+      p.audience,
+      ...p.channels.flatMap((x) => [x.scope, x.version]),
       ...p.recent.map((i) => i.title),
       ...p.risk.map((i) => i.title),
     ]
@@ -198,19 +224,29 @@ export function Projects({ r, home = false }: { r: Research; home?: boolean }) {
         </label>
       </div>
       <div className="hub-filters hub-board-filter">
-        {(['all', 'todo', 'risk', 'archived'] as const).map((key) => (
-          <button
-            key={key}
-            aria-pressed={filter === key}
-            onClick={() => {
-              setFilter(key)
-              setPage(0)
-            }}
-          >
-            {{ all: '全部', todo: '有待办', risk: '有风险', archived: '已归档' }[key]}{' '}
-            {groups[key].length}
-          </button>
-        ))}
+        {(['all', 'todo', 'risk', 'archived', 'hidden'] as const)
+          .filter((key) => key !== 'hidden' || groups.hidden.length || filter === 'hidden')
+          .map((key) => (
+            <button
+              key={key}
+              aria-pressed={filter === key}
+              onClick={() => {
+                setFilter(key)
+                setPage(0)
+              }}
+            >
+              {
+                {
+                  all: '全部',
+                  todo: '有待办',
+                  risk: '有风险',
+                  archived: '已归档',
+                  hidden: '本机隐藏',
+                }[key]
+              }{' '}
+              {groups[key].length}
+            </button>
+          ))}
         <span className="hub-grow" />
         <button aria-expanded={help} onClick={() => toggle(!help)}>
           统计口径
@@ -218,8 +254,7 @@ export function Projects({ r, home = false }: { r: Research; home?: boolean }) {
       </div>
       {help && (
         <p className="hub-record">
-          已完成统计已验证的工作项，待办包含已实现但未验收的工作。没有工作项时，采用最近一天的日报和日记记录。另计牵头且未关联工作项的变更。风险包括阻塞、问题、技术债、最近测试失败及记录中的风险提示，可与待办重叠。—
-          表示暂无记录。更新日期取自 Hub 资料，变更日期按编号显示。
+          已验证只统计有依据且最近一次测试通过的已验证工作项。已实现待验收仍计入待办。阻塞、未解决的问题或技术债、最近一次测试失败计为风险，同一工作只计一次。跨仓变更和日记单独展示。工作项为空时显示未登记。
         </p>
       )}
       <ProjectList items={visible.slice(current * size, current * size + size)} />

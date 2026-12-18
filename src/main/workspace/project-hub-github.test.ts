@@ -117,3 +117,14 @@ it('reads BOM CSV, preserving quoted newlines and ignoring draft and unsafe link
     },
   ])
 })
+
+it('pins the official snapshot to main even if a repository uses another default branch', async () => {
+  const wrong = ref(head)
+  wrong.defaultBranchRef.name = 'draft'
+  const api: HubTransport = async (path, query) => {
+    expect(path).toBe('graphql')
+    expect(query).toContain('ref(qualifiedName:"refs/heads/main")')
+    return { data: { repository: wrong } }
+  }
+  await expect(readGithubBoard(api, repo)).rejects.toThrow('main')
+})

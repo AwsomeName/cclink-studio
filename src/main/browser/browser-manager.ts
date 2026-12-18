@@ -271,6 +271,13 @@ interface ViewEntry {
   workspaceKey: string | null
   /** 最近一次原生网页菜单 token；新菜单或 View 销毁后旧回调不可执行。 */
   contextMenuToken: string | null
+  /** 首次加载早于 BrowserTask 建立，期间也避免弹窗和认证窗口置前。 */
+  agentOpening?: boolean
+  /** 只记录原生 View 的创建来源，操作授权仍查询 BrowserTaskRuntime。 */
+  agentCreatorTaskId?: string | null
+  deferredHttpAuth?: boolean
+  ownsBackgroundViewport?: boolean
+  deferredAuthUrl?: string
   /** 仅 popup View 存在；普通工作台 View 为 null。 */
   popup: {
     sourceTabId: string
@@ -334,6 +341,13 @@ function acceleratorKeyCode(code: string): string | null {
 export class BrowserManager {
   /** tabId → 视图运行时状态 */
   private views = new Map<string, ViewEntry>()
+  // 核对工作台最近声明的归属，确保新页已经接纳且没有被关闭。
+  private projection: BrowserReconcileViewsOptions | null = null
+  private taskRuntime?: BrowserTaskRuntime
+
+  attachTaskRuntime(tasks: BrowserTaskRuntime): void {
+    this.taskRuntime = tasks
+  }
   /** windowId → 明确的 native host；不存在“最后一个窗口”隐式回退。 */
   private readonly hosts = new Map<string, BrowserViewHost>()
   /** 新建视图的默认状态（从设置继承） */
@@ -847,7 +861,6 @@ export class BrowserManager {
     const safeInitialUrl = initialUrl
       ? sanitizeBrowserAuthMainUrl(requestedProfileId, initialUrl)
       : undefined
-    let existing = this.views.get(tabId)
     const workspaceKey = opts?.workspaceKey ?? null
     if (safeInitialUrl) await assertBrowserUrlAccess(safeInitialUrl, workspaceKey)
     if (opts?.restore?.history) {
@@ -857,6 +870,7 @@ export class BrowserManager {
         ),
       )
     }
+    let existing = this.views.get(tabId)
     if (
       existing &&
       shouldRecreateBrowserViewForBinding({
@@ -870,7 +884,7 @@ export class BrowserManager {
       existing = undefined
     }
     if (existing) {
-      if (opts?.restore) {
+      if (opts?.restore && existing.agentCreatorTaskId === undefined) {
         existing.viewMode = opts.restore.viewMode
         existing.zoomMode = opts.restore.zoomMode
         existing.manualZoom = opts.restore.manualZoom
@@ -887,7 +901,7 @@ export class BrowserManager {
           existing.viewMode === 'mobile' ? MOBILE_UA : existing.desktopUA,
         )
       }
-      if (safeInitialUrl && existing.url === DEFAULT_URL) {
+      if (safeInitialUrl && safeInitialUrl !== existing.url && existing.url === DEFAULT_URL) {
         existing.pendingUrl = safeInitialUrl
         existing.url = safeInitialUrl
         if (existing.boundsReceived) {
@@ -1149,6 +1163,14 @@ export class BrowserManager {
       })
     })
     wc.on('login', (event, details, authInfo, callback) => {
+      if (this.isAutomated(tabId, entry)) {
+        event.preventDefault()
+        entry.deferredHttpAuth = true
+        this.pauseForAuth(tabId)
+        callback()
+        return
+      }
+      entry.deferredHttpAuth = false
       const request = createBrowserHttpAuthRequest({
         requestId: randomUUID(),
         tabId,
@@ -1345,6 +1367,10 @@ export class BrowserManager {
           },
         })
     const tabId = `browser-popup-${randomUUID()}`
+    const silent =
+      this.isAutomated(sourceTabId, sourceEntry) ||
+      (sourceEntry.popup?.disposition === 'background-tab' && !this.isViewVisible(sourceTabId))
+    const disposition = silent ? 'background-tab' : details.disposition
     const popupUrl = details.url || 'about:blank'
     const desktopUA = sourceEntry.desktopUA
     // M1 auxiliary windows are single-tab. A child popup becomes a normal main-host Tab
@@ -1394,6 +1420,9 @@ export class BrowserManager {
       pendingHistoryDirection: null,
       profileId: sourceEntry.profileId,
       accountId: sourceEntry.accountId,
+      agentCreatorTaskId: silent
+        ? (this.taskRuntime?.getActiveTaskForTab(sourceTabId)?.id ?? sourceEntry.agentCreatorTaskId)
+        : undefined,
       workspaceKey: sourceEntry.workspaceKey,
       contextMenuToken: null,
       popup: {
@@ -1401,7 +1430,7 @@ export class BrowserManager {
         sourceRuntimeGeneration: sourceEntry.runtimeGeneration,
         sourceDocumentGeneration: sourceEntry.fitDocumentGeneration,
         adoptionState: 'pending',
-        disposition: details.disposition,
+        disposition,
         adoptionTimer: null,
       },
     }
@@ -1429,8 +1458,8 @@ export class BrowserManager {
       url: popupUrl,
       workspaceKey: entry.workspaceKey,
       profileId: entry.profileId,
-      disposition: details.disposition,
-      activate: details.disposition !== 'background-tab',
+      disposition,
+      activate: disposition !== 'background-tab',
     })
 
     // Electron 对 background-tab 可能延迟创建 WebContents；此分支需主动保留请求语义。
@@ -1643,6 +1672,16 @@ export class BrowserManager {
     })
   }
 
+  private isAutomated(tabId: string, entry: ViewEntry): boolean {
+    const task = this.taskRuntime?.getActiveTaskForTab(tabId)
+    if (entry.agentOpening || (task?.correlation?.conversationId && task.status === 'running'))
+      return true
+    return Boolean(
+      (entry.agentCreatorTaskId !== undefined || task?.correlation?.conversationId) &&
+      !this.isViewVisible(tabId),
+    )
+  }
+
   private routeBrowserAuth(
     tabId: string,
     entry: ViewEntry,
@@ -1653,6 +1692,11 @@ export class BrowserManager {
     const provider = resolveBrowserAuthProvider({ profileId: entry.profileId, url })
     // BigModel uses SPA redirects too. Keep its original login page visible for cancellation,
     // and start authentication only after navigation or intentional activation of that page.
+    if (provider && this.isAutomated(tabId, entry)) {
+      entry.deferredAuthUrl = url
+      this.pauseForAuth(tabId)
+      return provider !== 'bigmodel'
+    }
     if (!provider || (provider === 'bigmodel' && (!includeBigModel || !this.isViewVisible(tabId))))
       return false
     const pending = this.browserAuthRequests.get(tabId)
@@ -1680,6 +1724,77 @@ export class BrowserManager {
       console.error('[BrowserAuth] 认证窗口启动失败:', error)
     }
     return true
+  }
+
+  private pauseForAuth(tabId: string): void {
+    const task = this.taskRuntime?.getActiveTaskForTab(tabId)
+    if (task?.status === 'running')
+      this.taskRuntime?.pauseForTakeover(
+        task.id,
+        this.views.get(tabId)?.deferredHttpAuth
+          ? '网站需要身份验证，请查看原网页并刷新登录后继续'
+          : '网站需要登录，请在原网页完成验证后继续',
+      )
+  }
+
+  onAgentTaskStarted(tabId: string, taskId: string): void {
+    const entry = this.views.get(tabId)
+    if (!entry) return
+    if (entry.agentCreatorTaskId === null) {
+      entry.agentCreatorTaskId = taskId
+      // The initial document can open a popup before its first load has returned to the tool.
+      for (const child of this.views.values()) {
+        if (
+          child.agentCreatorTaskId === null &&
+          child.popup?.sourceTabId === tabId &&
+          child.popup.sourceRuntimeGeneration === entry.runtimeGeneration
+        )
+          child.agentCreatorTaskId = taskId
+      }
+    }
+    if (entry.deferredAuthUrl || entry.deferredHttpAuth) this.pauseForAuth(tabId)
+  }
+
+  isAgentCreatedTab(tabId: string, taskId: string): boolean {
+    const entry = this.views.get(tabId)
+    if (!entry?.agentCreatorTaskId || !this.taskRuntime || entry.view.webContents.isDestroyed())
+      return false
+    const creator = this.taskRuntime.getTask(entry.agentCreatorTaskId)
+    const task = this.taskRuntime.getTask(taskId)
+    if (
+      !creator?.correlation?.agentRunId ||
+      !task?.correlation ||
+      creator.correlation.agentRunId !== task.correlation.agentRunId ||
+      creator.correlation.conversationId !== task.correlation.conversationId ||
+      entry.workspaceKey !== task.correlation.workspaceKey ||
+      entry.accountId
+    )
+      return false
+    if (!entry.popup) return entry.profileId === creator.correlation.profileId
+    const parent = this.views.get(entry.popup.sourceTabId)
+    return (
+      entry.popup.adoptionState === 'adopted' &&
+      parent?.runtimeGeneration === entry.popup.sourceRuntimeGeneration &&
+      parent.fitDocumentGeneration === entry.popup.sourceDocumentGeneration &&
+      entry.profileId === parent.profileId &&
+      entry.accountId === parent.accountId
+    )
+  }
+
+  async prepareAgentSwitch(tabId: string): Promise<void> {
+    const entry = this.views.get(tabId)
+    if (!entry) throw new Error('任务页已关闭')
+    if (entry.popup && !this.isViewVisible(tabId) && entry.view.webContents.getURL())
+      await this.prepareBackgroundViewport(entry)
+    await this.ensurePlaywrightPage(tabId)
+  }
+
+  private openDeferredAuth(tabId: string): void {
+    const entry = this.views.get(tabId)
+    if (!entry?.deferredAuthUrl || !this.isViewVisible(tabId)) return
+    const url = entry.deferredAuthUrl
+    entry.deferredAuthUrl = undefined
+    this.routeBrowserAuth(tabId, entry, url, true)
   }
 
   isBrowserAuthCurrent(request: BrowserAuthRequest): boolean {
@@ -1755,16 +1870,66 @@ export class BrowserManager {
     void entry.view.webContents.loadURL(entry.pendingUrl)
   }
 
+  /** macOS 上从未挂载的 View 即使有 bounds，Chromium 也可能仍为 0×0。
+   * 仅借用该页的 debugger 初始化空视口，首次展示前释放，后续由原生布局负责。 */
+  private async prepareBackgroundViewport(entry: ViewEntry): Promise<void> {
+    const wc = entry.view.webContents
+    if (entry.ownsBackgroundViewport || wc.debugger.isAttached()) return
+    wc.debugger.attach('1.3')
+    entry.ownsBackgroundViewport = true
+    let timer: ReturnType<typeof setTimeout>
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('后台网页视口初始化超时，请手动查看任务页')), 5000)
+    })
+    try {
+      const metrics = await Promise.race([
+        wc.debugger.sendCommand('Page.getLayoutMetrics'),
+        timeout,
+      ])
+      if (!entry.ownsBackgroundViewport) return
+      const viewport = metrics.cssLayoutViewport
+      if (viewport.clientWidth > 0 && viewport.clientHeight > 0) {
+        this.releaseBackgroundViewport(entry)
+        return
+      }
+      const pane = this.hostForEntry(entry)?.currentBounds
+      await Promise.race([
+        wc.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
+          width: pane?.width || 1280,
+          height: pane?.height || 800,
+          deviceScaleFactor: 0,
+          mobile: false,
+        }),
+        timeout,
+      ])
+    } catch (error) {
+      if (!entry.ownsBackgroundViewport) return
+      this.releaseBackgroundViewport(entry)
+      throw error
+    } finally {
+      clearTimeout(timer!)
+    }
+  }
+
+  private releaseBackgroundViewport(entry: ViewEntry): void {
+    if (!entry.ownsBackgroundViewport) return
+    entry.ownsBackgroundViewport = false
+    const wc = entry.view.webContents
+    if (!wc.isDestroyed() && wc.debugger.isAttached()) wc.debugger.detach()
+  }
+
   /** 空白页可先收到显式导航，首次挂到窗口时不能再请求同一地址。 */
   private prepareFirstLoad(entry: ViewEntry): void {
     entry.boundsReceived = true
-    // 即使 renderer 尚未上报真实 bounds，也先用 1x1 临时区域加载页面。
+    // 未展示过浏览器的工作台也需要可操作的后台视口。用户查看时仍使用实际 pane。
     // 否则 Electron 会暴露一个空 URL 的 CDP target，Playwright connectOverCDP 可能卡住。
     const hostBounds = this.hostForEntry(entry)?.currentBounds
     const bounds =
       hostBounds && hostBounds.width > 0 && hostBounds.height > 0
         ? hostBounds
-        : { x: 0, y: 0, width: 1, height: 1 }
+        : entry.agentOpening
+          ? { x: 0, y: 0, width: 1280, height: 800 }
+          : { x: 0, y: 0, width: 1, height: 1 }
     entry.view.setBounds(bounds)
   }
 
@@ -1839,6 +2004,7 @@ export class BrowserManager {
   /** 从 BrowserManager 和所有下游注册表移除 ViewEntry；不负责关闭 WebContents 本身。 */
   private removeViewEntry(tabId: string, entry: ViewEntry): boolean {
     if (this.views.get(tabId) !== entry) return false
+    this.releaseBackgroundViewport(entry)
     this.clearFitTimers(entry)
     if (entry.activeFind?.fallbackTimer) clearTimeout(entry.activeFind.fallbackTimer)
     if (entry.popup?.adoptionTimer) clearTimeout(entry.popup.adoptionTimer)
@@ -1924,6 +2090,7 @@ export class BrowserManager {
       throw new Error(`Browser View 不属于目标 host: tab=${tabId} window=${windowId}`)
     }
 
+    this.releaseBackgroundViewport(entry)
     entry.view.setVisible(true)
     win.contentView.addChildView(entry.view)
     entry.view.setBounds(host.currentBounds)
@@ -1935,7 +2102,9 @@ export class BrowserManager {
 
     // 首次激活时加载页面；之后保持 warm 状态
     this.ensureLoaded(tabId)
-    if (
+    if (!wasActive && entry.deferredAuthUrl) {
+      this.openDeferredAuth(tabId)
+    } else if (
       !wasActive &&
       resolveBrowserAuthProvider({
         profileId: entry.profileId ?? '',
@@ -1971,6 +2140,7 @@ export class BrowserManager {
     if (source.activeViewId === tabId) source.activeViewId = null
     try {
       const activate = options.activate ?? true
+      if (activate) this.releaseBackgroundViewport(entry)
       entry.view.setVisible(activate)
       if (activate) targetWindow.contentView.addChildView(entry.view)
       entry.ownerWindowId = targetWindowId
@@ -2027,6 +2197,7 @@ export class BrowserManager {
         // Source is already unreliable; the recovery attachment below is the authority.
       }
     }
+    this.releaseBackgroundViewport(entry)
     entry.view.setVisible(true)
     recoveryWindow.contentView.addChildView(entry.view)
     if (source?.activeViewId === tabId) source.activeViewId = null
@@ -2051,6 +2222,7 @@ export class BrowserManager {
   /** 让 renderer 声明当前工作区允许存在和显示的浏览器视图。 */
   reconcileViews(options: BrowserReconcileViewsOptions): void {
     this.currentWorkspaceKey = options.workspaceKey
+    this.projection = options
     const expectedProfileByTabId = new Map(
       options.views.map(({ tabId, profileId }) => [tabId, normalizeBrowserProfileId(profileId)]),
     )
@@ -2104,6 +2276,13 @@ export class BrowserManager {
     }
 
     const activeEntry = options.activeTabId ? this.views.get(options.activeTabId) : null
+    if (
+      options.activeTabId &&
+      activeEntry?.workspaceKey === options.workspaceKey &&
+      this.activeViewId === options.activeTabId &&
+      this.isViewVisible(options.activeTabId)
+    )
+      return
     this.setRendererProjectionActive(
       activeEntry && activeEntry.workspaceKey === options.workspaceKey ? options.activeTabId : null,
     )
@@ -2767,18 +2946,17 @@ export class BrowserManager {
         : null
     }
     const deadline = Date.now() + timeoutMs
-    let lastRequestAt = 0
+    // 用户主动开启或恢复专用任务时只请求一次。已绑定的现场切到后台后等用户返回。
+    if (!(preferredTabId && this.views.has(preferredTabId))) {
+      this.win()?.webContents.send(browserIpcEvents.requestOpenTab, {
+        initialUrl,
+        workspaceKey,
+        profileId,
+        accountId,
+        ...(preferredTabId ? { sourceTabId: preferredTabId } : {}),
+      })
+    }
     while (Date.now() < deadline) {
-      if (Date.now() - lastRequestAt >= 500) {
-        this.win()?.webContents.send(browserIpcEvents.requestOpenTab, {
-          initialUrl,
-          workspaceKey,
-          profileId,
-          accountId,
-          ...(preferredTabId ? { sourceTabId: preferredTabId } : {}),
-        })
-        lastRequestAt = Date.now()
-      }
       const tabId = findActiveAccountView()
       // Existing account Views must still go through the renderer Tab projection. Returning a
       // hidden runtime here used to make Agent/Playwright attach the native page over whichever
@@ -2826,36 +3004,91 @@ export class BrowserManager {
       newTabId,
       forceNew: true,
     })
-    const deadline = Date.now() + 8000
-    while (Date.now() < deadline) {
-      signal?.throwIfAborted()
-      if (this.getHostWorkspaceKey() !== workspaceKey) throw new Error('来源项目已切换')
-      const entry = this.views.get(newTabId)
-      if (
-        entry &&
-        entry.workspaceKey === workspaceKey &&
-        (initialUrl === 'about:blank' || this.isViewVisible(newTabId))
-      )
-        return newTabId
-      await new Promise((resolve) => setTimeout(resolve, 50))
-    }
-    throw new Error('工作台未能创建指定浏览器标签页')
+    await this.prepareAgentView(newTabId, workspaceKey, initialUrl, signal)
+    return newTabId
   }
 
-  /** 等待 renderer 把指定账号 Tab 绑定到精确的项目和隔离 Profile。 */
-  async waitForViewBinding(
+  /** 只加载已登记的任务页，不改变 host 选中项，也不把后台 View 当成可见。 */
+  private async prepareAgentView(
     tabId: string,
     workspaceKey: string | null,
-    profileId: string | null,
-    timeoutMs = 8_000,
-  ): Promise<boolean> {
-    const deadline = Date.now() + timeoutMs
-    while (Date.now() < deadline) {
-      const view = this.views.get(tabId)
-      if (view?.workspaceKey === workspaceKey && view.profileId === profileId) return true
+    initialUrl: string,
+    signal?: AbortSignal,
+    account?: { profileId: string; accountId: string },
+  ): Promise<void> {
+    const binding = () =>
+      this.projection?.workspaceKey === workspaceKey
+        ? this.projection.views.find((view) => view.tabId === tabId)
+        : undefined
+    const deadline = Date.now() + 8000
+    while (!binding() && Date.now() < deadline) {
+      signal?.throwIfAborted()
+      if (this.currentWorkspaceKey !== workspaceKey) throw new Error('来源项目已切换')
       await new Promise((resolve) => setTimeout(resolve, 50))
     }
-    return false
+    signal?.throwIfAborted()
+    const declared = binding()
+    if (!declared) throw new Error('工作台未接纳后台网页')
+    if (
+      (declared.accountId ?? null) !== (account?.accountId ?? null) ||
+      (account && declared.profileId !== account.profileId)
+    )
+      throw new Error('后台网页账号绑定不匹配')
+    await this.createView(tabId, initialUrl, { workspaceKey, profileId: declared.profileId })
+    const current = binding()
+    const entry = this.views.get(tabId)
+    if (
+      !entry ||
+      entry.workspaceKey !== workspaceKey ||
+      entry.profileId !== declared.profileId ||
+      !current ||
+      current.profileId !== declared.profileId ||
+      current.accountId !== declared.accountId
+    ) {
+      if (entry && !current && entry.ownerWindowId === MAIN_BROWSER_HOST_ID) this.destroyView(tabId)
+      throw new Error('任务页已关闭或归属已改变')
+    }
+    entry.accountId = declared.accountId ?? null
+    signal?.throwIfAborted()
+    entry.agentCreatorTaskId = null
+    entry.agentOpening = true
+    try {
+      if (!entry.boundsReceived) {
+        try {
+          await this.navigate(tabId, initialUrl)
+        } catch (error) {
+          // Chromium aborts a load when an authentication redirect is deferred to the user.
+          if (!entry.deferredAuthUrl || !isNavigationAborted(error)) throw error
+        }
+      }
+      if (entry.view.webContents.getURL() && !this.isViewVisible(tabId)) {
+        await this.prepareBackgroundViewport(entry)
+      }
+      signal?.throwIfAborted()
+      if (this.views.get(tabId) !== entry || !binding()) throw new Error('任务页已关闭')
+      if (this.playwrightBridge && !entry.deferredAuthUrl) await this.ensurePlaywrightPage(tabId)
+      signal?.throwIfAborted()
+      if (
+        this.views.get(tabId) !== entry ||
+        binding()?.profileId !== entry.profileId ||
+        (binding()?.accountId ?? null) !== entry.accountId
+      )
+        throw new Error('后台网页已关闭或绑定发生变化')
+    } finally {
+      entry.agentOpening = false
+    }
+  }
+
+  async waitForViewBinding(
+    tabId: string,
+    workspaceKey: string,
+    profileId: string,
+    accountId: string,
+    initialUrl: string,
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    await this.prepareAgentView(tabId, workspaceKey, initialUrl, signal, { profileId, accountId })
+    return true
   }
 
   /** 列出真实可视浏览器 View，不依赖 Playwright 是否已完成 claim。 */
@@ -3360,6 +3593,8 @@ export class BrowserManager {
       this.destroyView(tabId)
     }
     this.activeViewId = null
+    this.projection = null
+    this.taskRuntime = undefined
     this.browserAuthRequestHandler = null
     this.browserHttpAuthRequestHandler = null
     this.lastHttpAuthByTab.clear()

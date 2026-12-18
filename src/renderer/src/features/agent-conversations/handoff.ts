@@ -4,11 +4,12 @@ import {
   ordinaryAgentChat,
   type HandoffKind,
   type RemoteGrant,
+  type ReviewReceipt,
   type HandoffRequest,
 } from '@shared/agent-handoff'
 import type { CodexHostMachine } from '@shared/codexhost-workspace'
 import { workspaceRefKey } from '@shared/workspace-ref'
-import { dispatchReview, quotaMaterial } from './remote-review'
+import { dispatchReview, quotaMaterial, returnImageRefs } from './remote-review'
 import type { AgentRuntimeRunRecord } from '@shared/agent-protocol'
 import { useAgentStore, type AgentConversationState } from '../../stores/agent-store'
 import {
@@ -16,9 +17,8 @@ import {
   waitForSendAcceptance,
 } from './conversation-run-controller'
 import { conversationBusyStatus } from './conversation-state'
-
-import { matchesQuotaDraft } from './handoff-images'
-import { previewImages } from './image-retry-draft'
+import { matchesQuotaDraft, readHistoryImages } from './handoff-images'
+import { imageImportBlockReason } from './image-import-jobs'
 
 const store = useAgentStore.getState
 export interface HandoffOptions {
@@ -28,7 +28,8 @@ export interface HandoffOptions {
   pending?: { runId: string; targets: HandoffKind[]; stop: boolean }
   switching?: boolean
   handled?: string
-  attempts?: { messageId: string; exhausted: HandoffKind[] }
+  localImageRunId?: string
+  attempts?: { messageId: string; exhausted: HandoffKind[]; withImages?: boolean }
 }
 export function canHandoff(c?: AgentConversationState) {
   return (
@@ -75,7 +76,7 @@ export async function switchAgent(
   id: string,
   targets: HandoffKind[],
   quotaRunId?: string,
-  remoteQuota = false,
+  remoteQuota?: { imageCount: number },
 ) {
   const c = store().conversations[id]
   const from = c?.runtimeBinding?.kind ?? 'claude-code'
@@ -97,14 +98,27 @@ export async function switchAgent(
     last &&
     grant.conversationId === id &&
     grant.workspaceKey === (c.runtime.workspaceRef ? workspaceRefKey(c.runtime.workspaceRef) : null)
+  const manualImages = !remoteQuota && grant?.images ? grant.active?.imageIds : undefined
   if (grant?.active && targets[0] === from && !remoteQuota) {
-    changeHandoff(id, { remote: { ...grant, active: undefined } })
-    store().addSystemMessage('手动切换 · CodexHost → ' + handoffLabels[from], id, {
-      origin: 'handoff',
-    })
+    const localImageIds = from === 'codex' ? manualImages : undefined
+    changeHandoff(id, { remote: { ...grant, active: undefined, localImageIds } })
+    store().addSystemMessage(
+      '手动切换 · CodexHost → ' +
+        handoffLabels[from] +
+        (localImageIds?.length ? '。下一条普通消息将带入近期图片。' : ''),
+      id,
+      {
+        origin: 'handoff',
+      },
+    )
     return from
   }
-  if ((quotaRunId || remoteQuota) && last?.resources?.some((r) => r.kind === 'image')) {
+  if (
+    remoteQuota?.imageCount ||
+    (quotaRunId &&
+      (c.handoff?.localImageRunId === quotaRunId ||
+        last?.resources?.some((r) => r.kind === 'image')))
+  ) {
     // Claude CLI and API can point to custom, text-only providers. Do not assume vision support.
     const eligible = targets.filter(
       (kind) => kind === 'codex' || (kind === 'codexhost' && authorized && grant.images),
@@ -186,9 +200,18 @@ export async function switchAgent(
           return
         continue
       }
+      // Main has committed the local binding. Keep it in sync even if a new draft
+      // arrived during the readiness check, but never replay over that draft.
+      const pause =
+        remoteQuota &&
+        (!grant ||
+          !last ||
+          !canResumeRemote(now, last.id, grant) ||
+          now.handoffOrder !== c.handoffOrder)
+      const localImageIds = target === 'codex' ? manualImages : undefined
       store().updateHandoff(id, {
-        ...(grant?.active
-          ? { handoff: { ...now.handoff, remote: { ...grant, active: undefined } } }
+        ...((grant?.active || grant?.localImageIds) && now.handoff.remote === grant
+          ? { handoff: { ...now.handoff, remote: { ...grant, active: undefined, localImageIds } } }
           : {}),
         runtimeBinding: { kind: target },
         sessionId: null,
@@ -207,12 +230,19 @@ export async function switchAgent(
             (grant?.active ? 'CodexHost' : handoffLabels[from]) +
             ' → ' +
             label +
-            '。保留历史，新会话段将参考原始需求、近期消息和待办。历史附件需重新添加。',
+            '。保留历史，新会话段将参考原始需求、近期消息和待办。' +
+            (pause
+              ? '会话已变化，未自动发送。请核对后手动继续。'
+              : remoteQuota?.imageCount
+                ? '本轮带入 ' + remoteQuota.imageCount + ' 张会话图片。'
+                : localImageIds?.length
+                  ? '下一条普通消息将带入近期图片。'
+                  : '历史附件需重新添加。'),
         ].join('\n'),
         id,
         { origin: 'handoff' },
       )
-      return target
+      return pause ? undefined : target
     }
   } catch (error) {
     store().addSystemMessage(
@@ -249,6 +279,16 @@ export async function onHandoffTerminal(record: AgentRuntimeRunRecord) {
   if (!canHandoff(c) || c.lastRunId !== record.runId || c.activeRunId) return
   if (c.handoff?.handled === record.runId) return
   if (c.handoff?.remote?.active) return
+  if (
+    record.status === 'succeeded' &&
+    c.handoff?.localImageRunId === record.runId &&
+    c.handoff.remote
+  ) {
+    changeHandoff(id, {
+      localImageRunId: undefined,
+      remote: { ...c.handoff.remote, localImageIds: undefined },
+    })
+  }
   const pending = c.handoff?.pending
   if (pending?.runId === record.runId) {
     changeHandoff(id, { pending: undefined, handled: record.runId })
@@ -298,6 +338,12 @@ export async function onHandoffTerminal(record: AgentRuntimeRunRecord) {
     }
     const prior = before.handoff.attempts
     const exhausted = prior?.messageId === last.id ? [...prior.exhausted] : []
+    if (prior?.messageId === last.id && prior.withImages) {
+      // A text-only follow-up may have carried Host history into local Codex.
+      // Neither verified vision slot can handle this request a second time.
+      store().addSystemMessage('远端和本机 Codex 均已耗尽，保留图文记录，请手动切换。', id)
+      return
+    }
     const from = before.runtimeBinding?.kind
     if (from && from !== 'acp') exhausted.push(from)
     changeHandoff(id, { attempts: { messageId: last.id, exhausted } })
@@ -332,55 +378,80 @@ export async function onHandoffTerminal(record: AgentRuntimeRunRecord) {
   }
 }
 
+function canResumeRemote(c: AgentConversationState, messageId: string, grant: RemoteGrant) {
+  return (
+    canHandoff(c) &&
+    c.handoff?.auto &&
+    c.handoff.remote === grant &&
+    !c.remoteReview &&
+    !c.activeRunId &&
+    !c.input &&
+    !c.pendingImages?.length &&
+    !imageImportBlockReason('local:' + c.id, c.pendingImages ?? []) &&
+    !c.mountedResources.length &&
+    !c.mountedSkills.length &&
+    c.scope.kind === 'all' &&
+    !c.queuedMessages?.length &&
+    !c.messageQueuePauseReason &&
+    c.messages.findLast((m) => m.role === 'user')?.id === messageId &&
+    grant.workspaceKey === (c.runtime.workspaceRef ? workspaceRefKey(c.runtime.workspaceRef) : null)
+  )
+}
+
 // Called only for a live, correlated Host turn with a typed hard limit and no tool or output.
-export async function onRemoteQuota(id: string, messageId: string) {
+export async function onRemoteQuota(id: string, receipt: ReviewReceipt) {
+  const messageId = receipt.messageId
+  if (!messageId) return
   await waitForSendAcceptance(id)
   const c = store().conversations[id]
   const grant = c?.handoff?.remote
-  const active = grant?.active
-  const last = c?.messages
-    .slice()
-    .reverse()
-    .find((m) => m.role === 'user')
+  const last = c?.messages.findLast((m) => m.role === 'user')
   if (
-    !canHandoff(c) ||
-    active?.blocked !== 'quota' ||
-    !c.handoff?.auto ||
-    c.remoteReview ||
-    last?.id !== messageId ||
+    grant?.active?.blocked !== 'quota' ||
+    grant.active.sessionId !== receipt.sessionId ||
+    grant.machine.id !== receipt.machineId ||
+    (receipt.turnId && receipt.turnId !== grant.active.lastTurnId) ||
+    !last ||
     last.resources?.some((r) => r.kind !== 'image') ||
-    c.input ||
-    c.pendingImages?.length ||
-    c.mountedResources.length ||
-    c.mountedSkills.length ||
-    c.scope.kind !== 'all' ||
-    c.queuedMessages?.length ||
-    c.messageQueuePauseReason ||
-    c.activeRunId ||
-    grant?.workspaceKey !==
-      (c.runtime.workspaceRef ? workspaceRefKey(c.runtime.workspaceRef) : null)
+    !canResumeRemote(c, messageId, grant)
   ) {
     store().addSystemMessage('远端额度耗尽，请确认后手动切换。', id)
     return
   }
-  const images = previewImages(last.resources ?? [])
-  if (!images) {
-    store().addSystemMessage('图片不可用，未自动重发。请重新添加。', id)
+  const refs = returnImageRefs(c, messageId)
+  // The first submitted turn can include older images, later turns send only new ones.
+  const expectedCount = receipt.previousTurnId ? (last.resources?.length ?? 0) : refs.length
+  if (expectedCount !== (receipt.imageCount ?? 0) || (last.resources?.length ?? 0) > refs.length) {
+    store().addSystemMessage('图片记录与远端回执不符，未自动重发。请核对后手动切换。', id)
     return
   }
-  const exhausted = [...new Set<HandoffKind>([...active.exhausted, 'codexhost'])]
-  changeHandoff(id, { attempts: { messageId, exhausted } })
+  const exhausted = [...new Set<HandoffKind>([...grant.active.exhausted, 'codexhost'])]
+  changeHandoff(id, { attempts: { messageId, exhausted, withImages: refs.length > 0 } })
   const targets = nextTargets(c).filter((k) => !exhausted.includes(k))
   if (!targets.length) {
     store().addSystemMessage('远端额度耗尽，后面没有可用算力位。请手动选择。', id)
     return
   }
-  const target = await switchAgent(id, targets, undefined, true)
+  let images
+  try {
+    images = await readHistoryImages(id, refs)
+  } catch {
+    store().addSystemMessage('无法读取会话图片，未自动切换。请检查图片后手动继续。', id)
+    return
+  }
+  const ready = store().conversations[id]
+  if (!canResumeRemote(ready, messageId, grant) || ready.handoffOrder !== c.handoffOrder) {
+    store().addSystemMessage('会话或草稿已变化，未自动发送。请手动继续。', id)
+    return
+  }
+  const target = await switchAgent(id, targets, undefined, { imageCount: images.length })
   const now = store().conversations[id]
   if (
     !target ||
     !now?.handoff?.auto ||
     now.handoff.remote?.active ||
+    now.mountedSkills.length ||
+    now.scope.kind !== 'all' ||
     now.activeRunId ||
     now.runtimeBinding?.kind !== target ||
     now.messages

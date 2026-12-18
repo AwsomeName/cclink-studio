@@ -41,44 +41,75 @@ export interface HubFile {
   size: number
   sha?: string
 }
-export function selectText(files: HubFile[], issues: string[]): HubFile[] {
-  let budget = MAX_BYTES
+const statusFile = /^(?:products|projects)\/[^/]+\/status\.json$/
+const profileReadme = /^(?:products|projects)\/[^/]+\/README\.md$/
+
+// Both transports select from the same bounded, allowlisted file inventory.
+// Reference strings affect ordering only, never which paths are allowed.
+export async function loadHubText(
+  files: HubFile[],
+  issues: string[],
+  texts: Map<string, string>,
+  load: (batch: HubFile[]) => Promise<void>,
+) {
+  let budget = MAX_BYTES,
+    left = 500
+  const candidates = files.filter(
+    (f) =>
+      knownFile(f.path) &&
+      (f.path === POST_FILE || /\.(md|json)$/i.test(f.path)) &&
+      !f.path.startsWith('publishing/发布记录附件/') &&
+      (!f.path.startsWith('changes/') || validChange.test(f.path)),
+  )
+  const primary = (p: string) => p === REGISTRY || statusFile.test(p)
+  const refs = new Set<string>()
   const rank = (p: string) =>
     p === REGISTRY
       ? 0
-      : p === BOARD
+      : statusFile.test(p)
         ? 1
-        : /^(?:products|projects)\/[^/]+\/status\.json$/.test(p)
+        : profileReadme.test(p) || p === 'publishing/README.md'
           ? 2
-          : validChange.test(p)
-            ? 2
-            : p === POST_FILE
-              ? 3
-              : p.endsWith('/研发记录.md')
-                ? 4
-                : p.startsWith('contracts/')
-                  ? 5
-                  : p.startsWith('knowledge/')
-                    ? 8
-                    : 6
-  const selected: HubFile[] = []
-  for (const f of files
-    .filter(
-      (f) =>
-        knownFile(f.path) &&
-        (f.path === POST_FILE || /\.(md|json)$/i.test(f.path)) &&
-        !f.path.startsWith('publishing/发布记录附件/') &&
-        (!f.path.startsWith('changes/') || validChange.test(f.path)),
-    )
-    .sort((a, b) => rank(a.path) - rank(b.path) || b.path.localeCompare(a.path))) {
-    if (f.size > MAX_FILE || f.size > budget || selected.length >= 500) {
-      if (issues.length < 50) issues.push(f.path + ' 超出预览限制')
-      continue
+          : refs.has(p)
+            ? 3
+            : validChange.test(p)
+              ? 4
+              : p === BOARD
+                ? 5
+                : p.startsWith('reports/')
+                  ? 6
+                  : 7
+  async function batch(first: boolean) {
+    const selected: HubFile[] = []
+    for (const f of candidates
+      .filter((f) => primary(f.path) === first)
+      .sort((a, b) => rank(a.path) - rank(b.path) || b.path.localeCompare(a.path))) {
+      if (f.size > MAX_FILE || f.size > budget || left === 0) {
+        if (issues.length < 50) issues.push(f.path + ' 超出预览限制')
+        continue
+      }
+      budget -= f.size
+      left--
+      selected.push(f)
     }
-    budget -= f.size
-    selected.push(f)
+    if (selected.length) await load(selected)
   }
-  return selected
+  await batch(true)
+  for (const [path, body] of texts) {
+    if (!statusFile.test(path)) continue
+    try {
+      JSON.parse(body, (key, value) => {
+        if ((key === 'evidence' || key === 'links') && Array.isArray(value))
+          for (const ref of value) if (typeof ref === 'string') refs.add(ref)
+        if (key === 'change' && typeof value === 'string') refs.add('changes/' + value + '.json')
+        if (key === 'contract' && typeof value === 'string') refs.add(value)
+        return value
+      })
+    } catch {
+      /* Profile parsing reports malformed documents in the renderer. */
+    }
+  }
+  await batch(false)
 }
 
 // Quoted commas, line breaks and escaped quotes occur in historical publication records.
@@ -249,12 +280,14 @@ export async function readHubOverview(directory: string): Promise<HubOverview> {
   await visit('', 0)
   if (left < 0) issues.push('目录扫描达到上限，资料可能不完整')
   const texts = new Map<string, string>()
-  for (const { path } of selectText(files, issues)) {
-    try {
-      texts.set(path, await safeRead(join(root, path)))
-    } catch {
-      issues.push(path + ' 读取失败')
+  await loadHubText(files, issues, texts, async (work) => {
+    for (const { path } of work) {
+      try {
+        texts.set(path, await safeRead(join(root, path)))
+      } catch {
+        issues.push(path + ' 读取失败')
+      }
     }
-  }
+  })
   return parseHub(root, files, texts, issues)
 }

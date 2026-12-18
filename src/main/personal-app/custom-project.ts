@@ -242,8 +242,26 @@ export async function createCustom(
         await backup!.assertPrivateRepository(choice.origin)
         if (!(await git.run(root, ['remote'])).stdout.trim())
           await git.run(root, ['remote', 'add', 'origin', choice.origin])
-        if ((await git.run(root, ['remote', 'get-url', 'origin'])).stdout.trim() !== choice.origin)
+        const origin = async (flags: string[]) =>
+          (await git.run(root, ['remote', 'get-url', ...flags, '--all', 'origin'])).stdout.trim()
+        if ((await origin([])) !== choice.origin || (await origin(['--push'])) !== choice.origin)
           throw new ProjectProblem('origin 未成功绑定')
+        // A freshly created remote has no tracking ref yet. Configure the destination
+        // for the explicit first push without inventing a ref or uploading anything.
+        const version = await gitVersion(root)
+        if (version.head || version.branch !== 'main')
+          throw new ProjectProblem('本地分支已变化，请核对仓库')
+        for (const [key, value] of [
+          ['branch.main.remote', 'origin'],
+          ['branch.main.merge', 'refs/heads/main'],
+        ]) {
+          const setting = await git
+            .run(root, ['config', '--local', '--get-all', key])
+            .catch(() => null)
+          if (setting && setting.stdout.trim() !== value)
+            throw new ProjectProblem('上游配置已变化，未覆盖本地设置')
+          if (!setting) await git.run(root, ['config', '--local', key, value])
+        }
       }
     }
     stage = '登记本机工作空间'

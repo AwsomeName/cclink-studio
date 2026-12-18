@@ -41,6 +41,46 @@ function reviewEntries(c: AgentConversationState) {
     .slice(-6)
 }
 
+function recentImages(c: AgentConversationState, ids: readonly string[], count: number) {
+  if (!ids.length || count >= MAX_AGENT_IMAGES) return []
+  return reviewEntries(c)
+    .flatMap((entry) => entry.images)
+    .filter((r) => ids.includes(r.id))
+    .slice(count - MAX_AGENT_IMAGES)
+}
+
+export function manualReturnRefs(c: AgentConversationState, count: number) {
+  const grant = c.handoff?.remote
+  if (
+    !grant?.images ||
+    grant.active ||
+    !grant.localImageIds?.length ||
+    c.runtimeBinding?.kind !== 'codex' ||
+    !ordinaryAgentChat(c.id) ||
+    grant.conversationId !== c.id ||
+    c.runtime.location !== 'local' ||
+    c.runtime.workspaceRef?.kind === 'remote' ||
+    grant.workspaceKey !== (c.runtime.workspaceRef ? workspaceRefKey(c.runtime.workspaceRef) : null)
+  )
+    return []
+  return recentImages(c, grant.localImageIds, count)
+}
+
+// Use the same workspace boundary and history window in both directions.
+// Never accept a path, URL or image supplied by the Host as a local attachment.
+export function returnImageRefs(c: AgentConversationState, messageId: string) {
+  const grant = c.handoff?.remote
+  const index = c.messages.findLastIndex((m) => m.id === messageId)
+  if (index < 0 || !grant?.images || !grant.active) return []
+  const current = c.messages[index].resources ?? []
+  const history = recentImages(
+    { ...c, messages: c.messages.slice(0, index) },
+    grant.active.imageIds ?? [],
+    current.length,
+  )
+  return [...history, ...current]
+}
+
 export function reviewMaterial(c: AgentConversationState) {
   return reviewEntries(c)
     .map((m) => m.text)
@@ -288,7 +328,20 @@ export async function dispatchReview(
               ...live.handoff,
               remote: {
                 ...request.grant,
-                active: { ...active, sessionId: receipt.sessionId, exhausted },
+                localImageIds: undefined,
+                active: {
+                  ...active,
+                  sessionId: receipt.sessionId,
+                  exhausted,
+                  ...(images.length
+                    ? {
+                        imageIds: [
+                          ...(active?.imageIds ?? []),
+                          ...images.map((img) => img.id),
+                        ].slice(-MAX_AGENT_IMAGES),
+                      }
+                    : {}),
+                },
               },
             },
           }
@@ -432,15 +485,12 @@ export async function refreshReview(id: string, liveSend = false) {
           liveSend &&
           turn.quota === 'exhausted' &&
           user &&
-          (!receipt.imageCount ||
-            (!!receipt.turnId &&
-              store().conversations[id].messages.find((m) => m.id === receipt.messageId)?.resources
-                ?.length === receipt.imageCount)) &&
+          (!receipt.imageCount || !!receipt.turnId) &&
           (user.images ?? 0) === (receipt.imageCount ?? 0) &&
           (await digest(user.text.trim())) === receipt.digest
         if (!current()) return
         const matches = finish()
-        if (matches && safe && receipt.messageId) await onRemoteQuota(id, receipt.messageId)
+        if (matches && safe && receipt.messageId) await onRemoteQuota(id, receipt)
         else store().addSystemMessage('远端额度耗尽，请核对原任务后手动切换，未自动重发。', id)
         return
       }

@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { hubRepo, type HubHistory, type HubOverview } from '../../shared/project-hub'
-import { knownFile, parseHub, selectText, MAX_FILE, type HubFile } from './project-hub'
+import { knownFile, parseHub, loadHubText, MAX_FILE, type HubFile } from './project-hub'
 
 const sha = z.string().regex(/^[a-f0-9]{40}$/)
 const commit = z.object({
@@ -32,7 +32,7 @@ const response = z.object({
 })
 const blob = z.object({ oid: sha, isTruncated: z.literal(false), text: z.string().max(MAX_FILE) })
 const historyFields =
-  'latestRelease{tagName publishedAt} defaultBranchRef{name target{... on Commit{oid history(first:12){nodes{oid committedDate messageHeadline}}}}}'
+  'latestRelease{tagName publishedAt} defaultBranchRef:ref(qualifiedName:"refs/heads/main"){name target{... on Commit{oid history(first:12){nodes{oid committedDate messageHeadline}}}}}'
 const field = (repo: string) => {
   const [owner, name] = hubRepo.parse(repo).split('/')
   return 'repository(owner:"' + owner + '",name:"' + name + '")'
@@ -108,8 +108,8 @@ function history(repo: string, input: unknown): HubHistory {
     .safeParse(input)
   if (!parsed.success) throw new HubReadError('仓库不存在或没有读取权限')
   const ref = parsed.data.defaultBranchRef
-  if (ref && ref.target.history.nodes[0]?.oid !== ref.target.oid)
-    throw new HubReadError('默认分支提交不完整')
+  if (ref && (ref.name !== 'main' || ref.target.history.nodes[0]?.oid !== ref.target.oid))
+    throw new HubReadError('main 分支提交不完整')
   return {
     repo,
     ...(parsed.data.latestRelease
@@ -144,29 +144,30 @@ async function getDocuments(
     .map((f) => ({ ...f, size: f.size ?? MAX_FILE + 1 }))
   const issues: string[] = [],
     texts = new Map<string, string>()
-  const work = selectText(files, issues)
-  while (work.length) {
-    const group: HubFile[] = []
-    let size = 0
-    do {
-      const next = work.shift()!
-      group.push(next)
-      size += next.size
-    } while (work.length && group.length < 45 && size + work[0].size <= 1024 * 1024)
-    const fields = group
-      .map((f, i) => 'f' + i + ':object(oid:"' + f.sha + '"){... on Blob{oid isTruncated text}}')
-      .join(' ')
-    const data = await query(api, field(repo) + '{' + fields + '}')
-    const entries = z
-      .object({ repository: z.record(z.string(), z.unknown()) })
-      .parse(data).repository
-    group.forEach((f, i) => {
-      const item = blob.safeParse(entries['f' + i])
-      if (item.success && item.data.oid === f.sha && Buffer.byteLength(item.data.text) <= MAX_FILE)
-        texts.set(f.path, item.data.text)
-      else issues.push(f.path + ' 未返回完整文本')
-    })
-  }
+  await loadHubText(files, issues, texts, async (work) => {
+    while (work.length) {
+      const group: HubFile[] = []
+      let size = 0
+      do {
+        const next = work.shift()!
+        group.push(next)
+        size += next.size
+      } while (work.length && group.length < 45 && size + work[0].size <= 1024 * 1024)
+      const fields = group
+        .map((f, i) => 'f' + i + ':object(oid:"' + f.sha + '"){... on Blob{oid isTruncated text}}')
+        .join(' ')
+      const data = await query(api, field(repo) + '{' + fields + '}')
+      const entries = z
+        .object({ repository: z.record(z.string(), z.unknown()) })
+        .parse(data).repository
+      group.forEach((f, i) => {
+        const item = blob.safeParse(entries['f' + i])
+        if (item.success && item.data.oid === f.sha && Buffer.byteLength(item.data.text) <= f.size)
+          texts.set(f.path, item.data.text)
+        else issues.push(f.path + ' 未返回完整文本')
+      })
+    }
+  })
   try {
     return parseHub('', files, texts, issues, repo, revision)
   } catch {
@@ -180,7 +181,7 @@ export async function readGithubBoard(
 ): Promise<HubOverview> {
   const head = history(repo, (await query(api, field(repo) + '{' + historyFields + '}')).repository)
   const revision = head.commits[0]?.sha
-  if (!revision) throw new HubReadError('Hub 默认分支没有提交。')
+  if (!revision) throw new HubReadError('Hub 缺少 main 分支或提交。')
   const prior = previous?.repository === repo ? previous : undefined
   // Registry URLs are navigation targets only. Never query repositories listed in a Hub.
   const data =

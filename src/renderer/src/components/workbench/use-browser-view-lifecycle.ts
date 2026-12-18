@@ -82,10 +82,23 @@ export function useBrowserViewLifecycle(
 
     const manage = async (): Promise<void> => {
       if (!enabled) return
+      // 收到首次后台导航时也要保存 URL 与历史，不能等到用户首次查看再初始化。
+      for (const { tabId } of browserViews) {
+        if (!useBrowserStore.getState().tabs[tabId]) {
+          const tab = useTabStore.getState().tabs.find((candidate) => candidate.id === tabId)
+          if (tab) ensureBrowserTab(tabId, tab.initialUrl)
+        }
+      }
       await window.cclinkStudio.browser.reconcileViews({
         workspaceKey: activeWorkspaceKey,
         views: browserViews,
-        activeTabId: null,
+        // 后台增删标签时保持用户正在输入的原生网页挂载，避免先 detach 再 attach。
+        activeTabId:
+          showNativeBrowserView &&
+          activeTabId &&
+          useBrowserStore.getState().tabs[activeTabId]?.ready
+            ? activeTabId
+            : null,
       })
       if (cancelled) return
 

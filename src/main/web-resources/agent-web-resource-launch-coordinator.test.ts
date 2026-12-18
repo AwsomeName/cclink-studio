@@ -33,8 +33,15 @@ describe('AgentWebResourceLaunchCoordinator', () => {
     )
     const request = send.mock.calls[0]?.[1]
     expect(request).toMatchObject({ workspaceKey: '/workspace/a' })
-    listener?.({}, { requestId: request.requestId, success: true, tabId: 'account-tab' })
+    listener?.(
+      {},
+      {
+        requestId: request.requestId,
+        success: true,
+        tabId: 'browser-request-' + request.requestId,
+      },
+    )
 
-    await expect(pending).resolves.toEqual({ tabId: 'account-tab' })
+    await expect(pending).resolves.toEqual({ tabId: 'browser-request-' + request.requestId })
   })
 })

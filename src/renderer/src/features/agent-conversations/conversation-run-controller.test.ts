@@ -58,6 +58,7 @@ function createConversation(updates: Partial<AgentConversationState> = {}): Agen
 function createHarness(conversation = createConversation()) {
   const store = {
     conversations: { 'agent-1': conversation },
+    updateHandoff: vi.fn(),
     beginSupplement: vi.fn(),
     finishSupplement: vi.fn(),
     setQueuedMessageDispatchId: vi.fn(),

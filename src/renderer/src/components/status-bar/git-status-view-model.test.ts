@@ -4,9 +4,30 @@ import {
   formatGitChangeSummary,
   formatGitUpstream,
   getGitBranchLabel,
+  needsInitialSpacePush,
 } from './git-status-view-model'
 
 describe('git status view model', () => {
+  it('offers the manual first push only for the matching custom HTTPS workspace', () => {
+    const snapshot = createSnapshot({
+      unborn: true,
+      headOid: null,
+      ahead: null,
+      behind: null,
+      upstreamProtocol: 'https',
+    })
+    const root = snapshot.workspacePath
+    expect(needsInitialSpacePush(snapshot, root)).toBe(true)
+    expect(needsInitialSpacePush({ ...snapshot, unborn: false, headOid: 'ab12cd34' }, root)).toBe(
+      true,
+    )
+    expect(needsInitialSpacePush(snapshot)).toBe(false)
+    expect(needsInitialSpacePush(snapshot, '/another')).toBe(false)
+    expect(needsInitialSpacePush({ ...snapshot, upstream: null }, root)).toBe(false)
+    expect(needsInitialSpacePush({ ...snapshot, upstreamProtocol: 'ssh' }, root)).toBe(false)
+    expect(needsInitialSpacePush({ ...snapshot, ahead: 1, behind: 0 }, root)).toBe(false)
+  })
+
   it('formats branch, changes and known line statistics', () => {
     const snapshot = createSnapshot()
 

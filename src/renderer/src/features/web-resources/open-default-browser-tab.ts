@@ -119,7 +119,7 @@ async function openBrowserTab(
       !store.adoptBrowserRuntimeTab({
         ...tab,
         id: options.newTabId,
-        activate: true,
+        activate: false,
       }))
   ) {
     if (!reusable && 'binding' in allocation)

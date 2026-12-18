@@ -50,6 +50,7 @@ it('resumes a verified exclusive create without another create, commit, push or 
   const git = (...args: string[]) =>
     execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim()
   expect(git('config', 'remote.origin.url')).toBe(origin)
+  expect(git('status', '--porcelain=v2', '--branch')).toContain('# branch.upstream origin/main')
   expect(git('for-each-ref', 'refs/heads')).toBe('')
 }, 10000)
 it('does not adopt a conflicting repository or retry an uncertain creation', async () => {

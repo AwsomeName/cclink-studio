@@ -1,19 +1,25 @@
 import { useMemo, useState } from 'react'
 import MarkdownIt from 'markdown-it'
 import type { HubOverview, HubChange } from '@shared/project-hub'
-import { IconFile, IconSend, IconSparkle } from '../../components/common/Icons'
-import { useToastStore } from '../../components/common/Toast'
+import { IconFile, IconNewspaper } from '../../components/common/Icons'
 import { visit } from './navigation'
-import { Records } from './Records'
+import { Evidence, Records } from './Records'
 import {
   useHub,
   type ProjectFocus,
   projectTabs as tabs,
   type ProjectTab as Tab,
 } from './hub-context'
-import { type Member, stages as workStages } from './research-model'
+import {
+  deliveryLabels,
+  safeEvidence,
+  reviewLabel,
+  testLabels,
+  type Member,
+  stages as workStages,
+} from './research-model'
 import { ProjectIcon, RepoLink, Totals } from './ProjectCards'
-import { sectionText, type Entry } from './project-facts'
+import { changeDay, sectionText, type Entry } from './project-facts'
 import { openChange, dateTime } from './board-model'
 
 const stages: Record<HubChange['status'], string> = {
@@ -31,6 +37,14 @@ export function ChangeRow({
   change: HubChange
   expanded?: boolean
 }): React.ReactElement {
+  const { research } = useHub()
+  // Evidence in a change may be prose. Only link verified Hub paths or pinned references.
+  function reference(value: string) {
+    const data = research?.data
+    if (data && ((!value.includes(':') && data.files.includes(value)) || safeEvidence(data, value)))
+      return <Evidence paths={[value]} />
+    return <p>{value}</p>
+  }
   return (
     <details className="hub-change" open={expanded}>
       <summary>
@@ -54,11 +68,15 @@ export function ChangeRow({
         {c.projects.map((id) => (
           <div key={id}>
             <b>{id}</b>
-            <p>{c.evidence[id] || '未提供依据'}</p>
+            {reference(c.evidence[id] || '未提供依据')}
           </div>
         ))}
         <h4>契约引用</h4>
-        <p>{c.contracts.join('\n') || '未引用契约'}</p>
+        {c.contracts.length ? (
+          c.contracts.map((path) => <div key={path}>{reference(path)}</div>)
+        ) : (
+          <p>未引用契约</p>
+        )}
         <h4>实施顺序</h4>
         <p>{c.order}</p>
         <h4>回退方式</h4>
@@ -99,7 +117,10 @@ export function FilePreview({ path, data }: { path: string; data: HubOverview })
         {url && <button onClick={() => void visit(url, path)}>GitHub ↗</button>}
       </h2>
       {body === undefined ? (
-        <p>{url ? '请在 GitHub 查看完整文件。' : '本地未预览此文件，可在汇总目录中查看。'}</p>
+        <p>
+          文件未预载或超出预览限制。
+          {url ? '可在 GitHub 查看同一快照的原文。' : '可在汇总目录中查看。'}
+        </p>
       ) : markdown && !plain ? (
         <div dangerouslySetInnerHTML={{ __html: html }} />
       ) : (
@@ -108,16 +129,44 @@ export function FilePreview({ path, data }: { path: string; data: HubOverview })
     </article>
   )
 }
-export function reserved(label: string) {
-  useToastStore.getState().show(label + '入口已预留，暂未开放。', 'info')
+export function Marketing() {
+  const { research, go } = useHub()
+  const repo = research?.marketing
+  const path = 'publishing/README.md'
+  return (
+    <>
+      <h2>
+        <IconNewspaper />
+        市场宣发
+      </h2>
+      {repo ? (
+        <>
+          <p>稿件、专用素材和发布记录由独立宣发仓维护。需要相应的 GitHub 访问权限。</p>
+          <button
+            className="hub-btn"
+            onClick={() => void visit('https://github.com/' + repo, '市场宣发')}
+          >
+            打开宣发仓 · {repo} ↗
+          </button>
+        </>
+      ) : (
+        <p>当前快照没有可用的宣发仓入口。</p>
+      )}
+      {research?.data.files.includes(path) && (
+        <button className="hub-doc-link" onClick={() => go('file:' + path)}>
+          查看 Hub 宣发说明 ›
+        </button>
+      )}
+    </>
+  )
 }
 function Posts({ p, data }: { p: Member; data: HubOverview }) {
   const { go } = useHub()
   const { posts } = p.content
   return (
     <details>
-      <summary>宣发记录 · {posts.length}</summary>
-      {!posts.length && <p>没有按原稿路径关联到本项目的宣发记录。</p>}
+      <summary>历史宣发记录 · {posts.length || '未登记'}</summary>
+      {!posts.length && <p>Hub 未收录相关历史记录，最新发布情况请查阅宣发仓。</p>}
       {posts.map((post, i) => (
         <div className="hub-post" key={i}>
           <div>
@@ -141,38 +190,41 @@ function Posts({ p, data }: { p: Member; data: HubOverview }) {
 }
 
 const tabFor = (focus: ProjectFocus): Tab =>
-  focus === 'daily'
+  focus === 'daily' || focus === 'releases'
     ? '研发动态'
     : focus === 'risk'
       ? '质量与风险'
       : focus === 'done' || focus === 'todo'
         ? '研发进度'
         : focus
-function Rows({ rows, empty = '暂无记录' }: { rows: Entry[]; empty?: string }) {
+function Rows({ rows, empty = '未登记' }: { rows: Entry[]; empty?: string }) {
   const { go } = useHub()
   return (
     <>
-      {rows.map(({ title, note, source }, i) => (
+      {rows.map(({ title, note, source, status, evidence, change, priority, kind }, i) => (
         <div className="hub-source-row" key={i}>
           <div className="hub-grow">
+            {status && (
+              <small className="hub-work-label">
+                {priority} · {kind} · {workStages[status]}
+              </small>
+            )}
             {title}
+            {change && <button onClick={() => go('change:' + change)}>{change} ›</button>}
             {note && (
               <p>
                 <small>{note}</small>
               </p>
             )}
+            {!!evidence?.length && (
+              <details>
+                <summary>查看依据</summary>
+                <Evidence paths={evidence} />
+              </details>
+            )}
           </div>
-          {source && (
-            <button
-              title={source}
-              onClick={() =>
-                go(
-                  source.startsWith('changes/')
-                    ? 'change:' + source.slice(8, -5)
-                    : 'file:' + source,
-                )
-              }
-            >
+          {source && !evidence?.length && (
+            <button title={source} onClick={() => go('file:' + source)}>
               依据 ›
             </button>
           )}
@@ -217,46 +269,69 @@ function Materials({ p }: { p: Member }) {
     </>
   )
 }
-function Activity({ p, daily }: { p: Member; daily: boolean }) {
+function Activity({ p, initial }: { p: Member; initial: string }) {
   const { go } = useHub()
-  const [kind, pick] = useState(daily ? '日报' : '全部')
+  const [kind, pick] = useState(initial)
   const [q, search] = useState('')
-  const entries = [
-    ...p.commits.map((c) => ({
-      kind: '提交',
-      title: c.summary,
-      day: dateTime(c.date).slice(0, 10),
-      note: c.sha.slice(0, 8),
-      path: p.status?.commit ? 'projects/' + p.id + '/status.json' : '',
-    })),
+  const profilePath = 'projects/' + p.id + '/status.json'
+  const commits = p.commits.map((c) => ({
+    kind: '提交',
+    title: c.summary,
+    day: c.date.length === 10 ? c.date : dateTime(c.date).slice(0, 10),
+    note: c.sha.slice(0, 8),
+    path: p.history?.commits.some((h) => h.sha === c.sha) ? '' : profilePath,
+  }))
+  const other = [
     ...p.reports.map((d) => ({
       ...d,
       kind: '日报',
       note: d.path.startsWith('journals/') ? '研发日记' : '研发日报',
     })),
-    ...p.releases.map((d) => ({ ...d, kind: '版本', note: '记录日期' })),
-    ...(p.release
-      ? [
-          {
-            kind: '版本',
-            day: dateTime(p.release.date).slice(0, 10),
-            title: p.release.tag,
-            note: '汇总仓库发布',
-            path: '',
-          },
-        ]
-      : []),
-  ]
+    ...[...(p.status?.tests ?? [])].reverse().map((t) => ({
+      kind: '测试',
+      day: t.date,
+      title:
+        (p.tasks.find((w) => w.id === t.item)?.title ?? t.item) +
+        ' · ' +
+        (t.result ? testLabels[t.result] : '依据不可用，待核实'),
+      note: t.scope + ' · ' + t.summary,
+      path: profilePath,
+      evidence: t.evidence,
+    })),
+    ...p.releases.map((d) => ({
+      kind: '版本',
+      day: d.date,
+      title: d.version + ' · ' + d.scope + ' · ' + deliveryLabels[d.status],
+      note: d.summary,
+      path: profilePath,
+      evidence: d.evidence,
+    })),
+    ...p.content.changes.map((c) => ({
+      kind: '变更',
+      day: changeDay(c.id),
+      title: c.goal,
+      note: c.id + ' · ' + (c.owner === p.id ? '牵头' : '参与') + ' · ' + stages[c.status],
+      path: 'changes/' + c.id + '.json',
+    })),
+  ].sort((a, b) => b.day.localeCompare(a.day))
+  // Interleave other events without reordering Git history by author date.
+  let index = 0
+  const timeline: ((typeof commits)[number] & { evidence?: string[] })[] = []
+  for (const c of commits) {
+    while (index < other.length && other[index].day > c.day) timeline.push(other[index++])
+    timeline.push(c)
+  }
+  const entries = timeline
+    .concat(other.slice(index))
     .filter(
       (e) =>
         (kind === '全部' || e.kind === kind) &&
         (e.title + e.path + e.note + e.day).toLowerCase().includes(q.trim().toLowerCase()),
     )
-    .sort((a, b) => b.day.localeCompare(a.day))
   return (
     <>
       <div className="hub-filters">
-        {['全部', '提交', '日报', '版本'].map((k) => (
+        {['全部', '提交', '日报', '测试', '版本', '变更'].map((k) => (
           <button key={k} aria-pressed={kind === k} onClick={() => pick(k)}>
             {k}
           </button>
@@ -276,6 +351,7 @@ function Activity({ p, daily }: { p: Member; daily: boolean }) {
           <small>{e.kind}</small>
           <div className="hub-grow">
             {e.title}　<small>{e.note}</small>
+            {e.evidence && <Evidence paths={e.evidence} />}
           </div>
           {e.path && (
             <button title={e.path} onClick={() => go('file:' + e.path)}>
@@ -290,6 +366,9 @@ function Activity({ p, daily }: { p: Member; daily: boolean }) {
 }
 function Section({ body, name }: { body: string; name: string }) {
   const text = sectionText(body, name)
+    .replace(/^\s*\[[^\]\n]+\]\([^)]+\)(?:\s*·\s*\[[^\]\n]+\]\([^)]+\))*\s*$/gm, '\n')
+    .replace(/\[([^\]\n]+)\]\([^)]+\)/g, '$1')
+    .trim()
   return text ? (
     <>
       <h2>{name}</h2>
@@ -304,39 +383,33 @@ function Features({ p }: { p: Member }) {
       g.status.features
         .filter((f) => f.projects.includes(p.id))
         .map((f) => {
-          const test = g.status.tests
-            .filter((t) => t.item === f.id)
-            .sort((a, b) => a.date.localeCompare(b.date))
-            .at(-1)
+          const test = g.tests.get(f.id)
           return {
             name: g.name,
+            rollout: f.rollout,
+            implementation: p.tasks
+              .filter((w) => w.feature === g.id + '/' + f.id)
+              .map((w) => w.title + ' · ' + workStages[w.status]),
             title: f.title,
             status: workStages[f.status],
-            test: test?.result,
+            next: f.next,
+            latest: test,
+            evidence: f.evidence,
+            need: g.status.needs.find((n) => n.id === f.need)?.title,
             path: 'products/' + g.id + '/status.json',
             acceptance: f.acceptance,
           }
         }),
     ) ?? []
-  const local = p.tasks
-    .filter((w) => w.kind === 'task' && !w.feature)
-    .map((w) => ({
-      name: '项目工作项',
-      title: w.title,
-      status: workStages[w.status],
-      test: p.tests.get(w.id)?.result,
-      path: 'projects/' + p.id + '/status.json',
-      acceptance: w.next,
-    }))
   return (
     <>
       <div className="hub-feature">
         <b>功能</b>
-        <b>实现</b>
-        <b>验证</b>
-        <b>上线</b>
+        <b>研发状态</b>
+        <b>最近测试</b>
+        <b>上线范围</b>
       </div>
-      {[...rows, ...local].map((x, i) => (
+      {rows.map((x, i) => (
         <button
           key={i}
           className="hub-feature"
@@ -347,29 +420,77 @@ function Features({ p }: { p: Member }) {
             {x.title}
             <small>{x.name}</small>
           </span>
-          <span>{x.status}</span>
-          <span>
-            {x.test ? { pass: '通过', fail: '未通过', partial: '部分通过' }[x.test] : '未记录'}
+          <span data-label="研发状态">
+            {x.status}
+            {x.implementation.map((v, k) => (
+              <small key={k}>{v}</small>
+            ))}
           </span>
-          <span>未记录</span>
+          <span data-label="最近测试">
+            {x.latest ? (
+              <>
+                {x.latest.result ? testLabels[x.latest.result] : '待核实'}
+                <small>{x.latest.date}</small>
+              </>
+            ) : (
+              '未登记'
+            )}
+          </span>
+          <span data-label="上线范围">
+            {x.rollout ? (
+              <>
+                {deliveryLabels[x.rollout.status]}
+                <small>
+                  {x.rollout.version} · {x.rollout.scope} · {x.rollout.date}
+                </small>
+              </>
+            ) : (
+              '待核实'
+            )}
+          </span>
         </button>
       ))}
-      {!rows.length && !local.length && <p>尚无关联产品功能和工作项。</p>}
+      {!rows.length && <p>未登记参与的产品功能</p>}
+      {rows.map((x, i) => (
+        <details key={i}>
+          <summary>
+            {x.name} · {x.title} · 验收与依据
+          </summary>
+          <p>需求 · {x.need}</p>
+          <p>验收 · {x.acceptance}</p>
+          {x.next && <p>下一步 · {x.next}</p>}
+          <Evidence paths={x.evidence} />
+          {x.latest && (
+            <>
+              <p>
+                最近测试 · {x.latest.date} · {x.latest.scope} · {x.latest.summary}
+              </p>
+              <Evidence paths={x.latest.evidence} />
+            </>
+          )}
+          {x.rollout && (
+            <>
+              <p>上线依据 · {x.rollout.scope}</p>
+              <Evidence paths={x.rollout.evidence} />
+            </>
+          )}
+        </details>
+      ))}
       <Section body={p.readme} name="功能清单" />
       <Section body={p.readme} name="上线记录" />
-      <small>汇总档案未单列功能上线状态。版本发布不代表每项功能都已上线。</small>
+      <small>功能验收和上线范围分别取证。</small>
     </>
   )
 }
 export function HubDetails({
   p,
   data,
-  archived,
+  personalHidden,
   move,
 }: {
   p: Member
   data: HubOverview
-  archived: boolean
+  personalHidden: boolean
   move: () => void
 }) {
   const { focus, setFocus, go, research } = useHub()
@@ -398,38 +519,37 @@ export function HubDetails({
       ].filter((f) => data.files.includes(f)),
     ),
   ]
-  const byWork = (match: (w: Member['tasks'][number]) => boolean) => (
-    <Rows
-      rows={p.tasks.filter(match).map((w) => ({
-        title: w.priority + ' · ' + w.title,
-        note: workStages[w.status] + (w.next ? ' · ' + w.next : ''),
-        source: 'projects/' + p.id + '/status.json',
-      }))}
-    />
-  )
   return (
     <>
       <div className="hub-hero hub-flex">
         <ProjectIcon p={p} />
         <h1>{p.name}</h1>
         <span className="hub-stage" data-status={p.stage}>
-          {p.stage}
+          {p.status?.reviewed ? p.stage : '待核实'}
         </span>
         <span className="hub-grow" />
         <RepoLink p={p} />
-        {confirm ? (
+        {p.archived ? (
+          <small>Hub 已归档</small>
+        ) : confirm ? (
           <>
             <small>仅影响本机</small>
-            <button onClick={move}>{archived ? '确认恢复' : '确认归档'}</button>
+            <button onClick={move}>{personalHidden ? '确认恢复' : '确认隐藏'}</button>
             <button onClick={() => ask(false)}>取消</button>
           </>
         ) : (
-          <button onClick={() => ask(true)}>{archived ? '恢复项目' : '归档项目'}</button>
+          <button onClick={() => ask(true)}>{personalHidden ? '恢复显示' : '本机隐藏'}</button>
         )}
       </div>
       <small>
-        {p.repo ?? p.id}　·　{p.version || '版本未登记'}　·　更新于 {p.updated || '—'}
+        {[
+          p.repo ?? p.id,
+          '开发版 ' + (p.version || '未登记'),
+          '资料更新 ' + (p.updated || '未登记'),
+          reviewLabel(p.status?.reviewed),
+        ].join(' · ')}
       </small>
+      {p.profileError && <p className="hub-warning">项目档案读取失败，请在数据来源中查看原因。</p>}
       <nav className="hub-detail-tabs" aria-label="项目详情">
         {tabs.map((t) => (
           <button key={t} aria-pressed={tab === t} onClick={() => select(t)}>
@@ -447,8 +567,12 @@ export function HubDetails({
               <div>
                 {groups.length
                   ? groups.map((g) => (
-                      <button key={g.id} onClick={() => go('product:' + g.id)}>
-                        所属产品 · {g.name} ›
+                      <button
+                        key={g.id}
+                        aria-label={'所属产品 · ' + g.name}
+                        onClick={() => go('product:' + g.id)}
+                      >
+                        {g.name} ›
                       </button>
                     ))
                   : '未登记'}
@@ -459,15 +583,37 @@ export function HubDetails({
               {p.audience || '未登记'}
             </div>
             <div className="hub-progress">
-              <span>当前版本</span>
+              <span>开发版本</span>
               {p.version || '未登记'}
             </div>
             <div className="hub-progress">
-              <span>项目状态</span>
-              {p.stage}
+              <span>研发阶段</span>
+              {p.status?.reviewed ? p.stage : '待项目核实'}
             </div>
           </div>
-          <Section body={p.readme} name="项目介绍" />
+          <h2>
+            各渠道上线状态
+            <span className="hub-grow" />
+            <button onClick={() => select('研发动态', 'releases')}>发布历史 ›</button>
+          </h2>
+          {p.channels.map((x) => (
+            <div className="hub-record" key={x.scope}>
+              <b>
+                {x.scope} · {deliveryLabels[x.status]} · {x.version}
+              </b>
+              <time>{x.date}</time>
+              <p>{x.summary}</p>
+              <Evidence paths={x.evidence} />
+            </div>
+          ))}
+          {p.pendingChannels.map((scope) => (
+            <p key={scope}>{scope} · 最新发布依据不可用，待核实</p>
+          ))}
+          {!p.channels.length && !p.pendingChannels.length && <p>发布版本未登记</p>}
+          <Section
+            body={p.readme.replace(/^(?:当前版本|目标用户)[:：].*$/gm, '')}
+            name="项目介绍"
+          />
           <h2>
             最近进展
             <span className="hub-grow" />
@@ -479,7 +625,7 @@ export function HubDetails({
             <span className="hub-grow" />
             <button onClick={() => select('研发进度')}>全部进度 ›</button>
           </h2>
-          <p>{p.next || '尚未登记'}</p>
+          <p>{p.next || (p.tasks.length ? '暂无待办' : '未登记')}</p>
           {p.risk[0] && (
             <button className="hub-warning" onClick={() => select('质量与风险', 'risk')}>
               风险 · {p.risk[0].title} ›
@@ -487,16 +633,7 @@ export function HubDetails({
           )}
           <h2>资料来源</h2>
           <Docs paths={sources} />
-          <div className="hub-actions">
-            <button className="hub-btn" onClick={() => reserved('生成稿件')}>
-              <IconSparkle />
-              生成稿件
-            </button>
-            <button className="hub-btn" onClick={() => reserved('发稿')}>
-              <IconSend />
-              发稿
-            </button>
-          </div>
+          <Marketing />
           <Posts p={p} data={data} />
         </>
       )}
@@ -505,14 +642,19 @@ export function HubDetails({
           {totals}
           {focus !== 'todo' && (
             <>
-              <h2>已完成</h2>
-              <Rows rows={p.done} />
+              <h2>已验证</h2>
+              <Rows rows={p.done} empty={p.tasks.length ? '暂无已验证事项' : '未登记'} />
             </>
           )}
           {focus !== 'done' && (
             <>
-              <h2>待办</h2>
-              <Rows rows={p.todo} />
+              <h2>
+                待办
+                {p.awaitingAcceptance > 0 && (
+                  <small>含 {p.awaitingAcceptance} 项已实现待验收</small>
+                )}
+              </h2>
+              <Rows rows={p.todo} empty={p.tasks.length ? '暂无待办' : '未登记'} />
             </>
           )}
           {focus === 'done' || focus === 'todo' ? (
@@ -521,19 +663,8 @@ export function HubDetails({
             </button>
           ) : (
             <>
-              <h2>开发中</h2>
-              {byWork((w) => w.status === 'doing')}
-              <h2>阻塞事项</h2>
-              {byWork((w) => w.status === 'blocked')}
-              <h2>里程碑</h2>
-              {byWork((w) => w.kind === 'milestone')}
-              {p.status && (
-                <details>
-                  <summary>工作项与核验依据</summary>
-                  <Records status={p.status} section="work" />
-                </details>
-              )}
               <h2>跨仓变更 · {changes.length}</h2>
+              <small>变更按编号单列，不计入工作项统计。</small>
               {changes.map((c) => (
                 <ChangeRow key={c.id} change={c} />
               ))}
@@ -542,7 +673,13 @@ export function HubDetails({
         </>
       )}
       {tab === '功能清单' && <Features p={p} />}
-      {tab === '研发动态' && <Activity key={focus} p={p} daily={focus === 'daily'} />}
+      {tab === '研发动态' && (
+        <Activity
+          key={focus}
+          p={p}
+          initial={focus === 'daily' ? '日报' : focus === 'releases' ? '版本' : '全部'}
+        />
+      )}
       {tab === '技术架构' && (
         <>
           <Section body={p.readme} name="技术架构" />
@@ -580,14 +717,10 @@ export function HubDetails({
         <>
           {totals}
           <h2>风险事项</h2>
-          <Rows rows={p.risk} />
+          <Rows rows={p.risk} empty={p.tasks.length ? '暂无已登记风险' : '未登记'} />
           {p.status ? <Records status={p.status} section="tests" /> : <h2>测试结果</h2>}
           <Section body={p.readme} name="测试结果" />
           <Docs paths={p.reports.slice(0, 3).map((d) => d.path)} />
-          <h2>已知问题</h2>
-          {byWork((w) => w.kind === 'issue')}
-          <h2>技术债务</h2>
-          {byWork((w) => w.kind === 'debt')}
           <Section body={p.readme} name="技术债务" />
           <h2>跨仓验收记录</h2>
           {changes.map((c) => (
@@ -608,7 +741,8 @@ export function HubDetails({
           )}
           {!groups.some((g) => g.status.needs.length) && <p>未登记产品需求。</p>}
           <h2>下一步</h2>
-          <Rows rows={p.todo} />
+          <Rows rows={p.todo} empty={p.tasks.length ? '暂无待办' : '未登记'} />
+          {!!p.status?.questions.length && <h2>资料待确认</h2>}
           {p.status?.questions.map((q, i) => (
             <p key={i}>待确认 · {q}</p>
           ))}
@@ -616,7 +750,7 @@ export function HubDetails({
           <Docs paths={groups.map((g) => g.readme).filter((f) => data.files.includes(f))} />
           <Section body={p.readme} name="研发路线图" />
           <h2>下一版本计划</h2>
-          <p>{sectionText(p.readme, '下一版本计划') || '尚未单独登记下一版本计划。'}</p>
+          <p>{sectionText(p.readme, '下一版本计划') || '待确认'}</p>
         </>
       )}
       {tab === '知识与决策' && (

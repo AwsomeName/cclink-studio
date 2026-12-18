@@ -155,8 +155,8 @@ export function HandoffMenu({
         允许使用当前 API（可能计费）
       </label>
       <div className="agent-runtime-note">
-        本机交接包含首条需求、近期对话和待办，长消息会截断。本机手动交接需重添附件。带图自动接力仅选择本机
-        Codex 和已授权图片的 CodexHost。只按顺序向下查找，执行过工具时需手动核对。CodexHost
+        本机交接包含首条需求、近期对话和待办，长消息会截断。本机 Codex 和已授权图文的 CodexHost
+        之间手动或自动切换均可带入近期图片，其他附件需重新添加。只按顺序向下查找，执行过工具时需手动核对。CodexHost
         接手后持续使用同一远端会话。主机授权随会话保存，API 计费授权重开后关闭。
       </div>
       {request && busy ? (

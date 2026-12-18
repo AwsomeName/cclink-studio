@@ -9,11 +9,13 @@ import { copyGitSyncDiagnostic } from '../../features/diagnostics/git-sync-diagn
 import { bigChangeWarning } from './GitCommitView'
 import './git-status-sync.css'
 import { useGitStore } from '../../stores/git-store'
+import { useWorkspaceStore } from '../../stores/workspace-store'
 import { IconBranch, IconChevronRight, IconRefresh } from '../common/Icons'
 import {
   formatGitChangeSummary,
   formatGitUpstream,
   getGitBranchLabel,
+  needsInitialSpacePush,
 } from './git-status-view-model'
 import { useEscapeDismiss } from '../common/dismissable-layer'
 import { useFloatingSurfaceRegistration } from '../common/floating-surface-registry'
@@ -28,6 +30,9 @@ export function GitStatusBarItem({
   contextProps,
 }: GitStatusBarItemProps): React.ReactElement | null {
   const snapshot = useGitStore((state) => state.snapshot)
+  const customRoot = useWorkspaceStore((s) =>
+    s.settingsSnapshot?.customSpace ? s.settingsSnapshot.workspacePath : undefined,
+  )
   const loading = useGitStore((state) => state.loading)
   const error = useGitStore((state) => state.error)
   const loadWorkspace = useGitStore((state) => state.loadWorkspace)
@@ -115,6 +120,7 @@ export function GitStatusBarItem({
     .filter(Boolean)
     .join(' ')
   const dirty = snapshot.changeCount > 0
+  const firstPush = needsInitialSpacePush(snapshot, customRoot)
   const warning =
     open &&
     dirty &&
@@ -141,17 +147,21 @@ export function GitStatusBarItem({
     : '正在同步…'
   const action = syncing
     ? stage
-    : dirty
-      ? '提交并同步…'
-      : lastResult?.errorCode === 'PUSH_FAILED'
-        ? '重试一键同步'
-        : '一键同步'
+    : firstPush
+      ? dirty
+        ? '提交并推送…'
+        : '推送…'
+      : dirty
+        ? '提交并同步…'
+        : lastResult?.errorCode === 'PUSH_FAILED'
+          ? '重试一键同步'
+          : '一键同步'
   const runSync = (): void => {
     setOpen(true)
     if (reason || busy) return
-    if (dirty) {
+    if (dirty || firstPush) {
       setOpen(false)
-      openOperationDialog('commit', true)
+      openOperationDialog('commit', !firstPush)
     } else void sync()
   }
 

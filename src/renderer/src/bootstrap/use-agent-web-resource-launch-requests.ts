@@ -14,7 +14,11 @@ export function handleAgentWebResourceLaunch(request: AgentWebResourceLaunchRequ
     ) {
       throw new Error('目标项目当前未激活')
     }
-    const tabId = openResolvedWebResourceTab(request.descriptor, request.workspaceRef)
+    const tabId = openResolvedWebResourceTab(
+      request.descriptor,
+      request.workspaceRef,
+      request.requestId,
+    )
     window.cclinkStudio.webResources.acknowledgeAgentLaunch({
       requestId: request.requestId,
       success: true,

@@ -3,6 +3,8 @@ import { commitWarningLimits, type GitRepositorySnapshot, type GitSyncPrefs } fr
 import { useGitRemoteState } from '../../features/project-sync/git-remote-updates'
 import { IconCheck, IconCloud } from '../common/Icons'
 import { GitJournalPrompt } from './GitJournalPrompt'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+import { needsInitialSpacePush } from './git-status-view-model'
 
 interface GitCommitViewProps {
   snapshot: GitRepositorySnapshot
@@ -51,6 +53,10 @@ export function GitCommitView({
     stageablePaths.length > 0 && selectedStageableCount === stageablePaths.length
   const commitFileCount = new Set([...stagedPaths, ...selectedPaths]).size
   const prefs = useGitRemoteState(snapshot.workspacePath).prefs
+  const customRoot = useWorkspaceStore((s) =>
+    s.settingsSnapshot?.customSpace ? s.settingsSnapshot.workspacePath : undefined,
+  )
+  const firstPush = needsInitialSpacePush(snapshot, customRoot)
   const warning = bigChangeWarning(snapshot, selectedPaths, prefs.commitWarning)
   const [reviewed, setReviewed] = useState(false)
   const warningKey = warning ? `${snapshot.revision}|${selectedPaths.length}` : ''
@@ -64,7 +70,7 @@ export function GitCommitView({
     !stale
   const canPush =
     Boolean(snapshot.upstream && snapshot.headOid) &&
-    (snapshot.ahead ?? 0) > 0 &&
+    (firstPush || (snapshot.ahead ?? 0) > 0) &&
     (snapshot.behind ?? 0) === 0 &&
     !snapshot.detached &&
     operation === null &&
@@ -152,7 +158,7 @@ export function GitCommitView({
               type="button"
               aria-label="推送"
               disabled={!canPush}
-              title={getPushDisabledReason(snapshot, stale)}
+              title={canPush ? undefined : getPushDisabledReason(snapshot, stale)}
               onClick={onPush}
             >
               <IconCloud size={17} />

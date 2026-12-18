@@ -1,5 +1,18 @@
 import type { GitRepositorySnapshot } from '@shared/git'
 
+// An empty remote has no @{u} to fetch or merge. Use the existing manual
+// commit/push dialog until Git reports a comparison with the tracking branch.
+export function needsInitialSpacePush(snapshot: GitRepositorySnapshot, customRoot?: string) {
+  return (
+    customRoot === snapshot.workspacePath &&
+    !!customRoot &&
+    snapshot.upstream === 'origin/' + snapshot.branch &&
+    snapshot.upstreamProtocol === 'https' &&
+    snapshot.ahead === null &&
+    snapshot.behind === null
+  )
+}
+
 export function getGitBranchLabel(snapshot: GitRepositorySnapshot): string {
   return snapshot.detached
     ? `detached@${snapshot.headOid?.slice(0, 7) ?? 'HEAD'}`

@@ -6,15 +6,15 @@ import { openChange } from './board-model'
 export function researchReading(r: Research, path: string[], scope: string, file: string) {
   const { data } = r
   const route = path.at(-1) ?? 'home'
-  const parent = path.at(-2)
-  const follow = /^(product|project):/.test(route)
-    ? route
-    : (route.startsWith('file:') || route.startsWith('change:')) &&
-        parent &&
-        /^(product|project):/.test(parent) &&
-        route !== 'file:projects/registry.json'
-      ? parent
-      : undefined
+  // Keep the original scope across a project → change → report drill-down.
+  let index = path.length - 1
+  while (
+    index > 0 &&
+    /^(file|change):/.test(path[index]) &&
+    path[index] !== 'file:projects/registry.json'
+  )
+    index--
+  const follow = /^(product|project):/.test(path[index]) ? path[index] : undefined
   const key = scope === 'auto' ? (follow ?? 'all') : scope
   const group = r.groups.find((g) => 'product:' + g.id === key)
   const project = r.projects.find((p) => 'project:' + p.id === key)
@@ -41,7 +41,13 @@ export function researchReading(r: Research, path: string[], scope: string, file
   }
   function excerpt(path: string, max: number) {
     const text = data.documents[path]
-    if (text) add({ 文件: path, 摘录: short(text, max) })
+    if (text)
+      add({
+        文件: path,
+        ...(/^(journals|reports)\//.test(path)
+          ? { 历史摘录: short(text, max) }
+          : { 摘录: short(text, max) }),
+      })
   }
   if (selected) excerpt(selected, 3600)
   for (const g of groups)
@@ -51,10 +57,11 @@ export function researchReading(r: Research, path: string[], scope: string, file
       成员: g.projects,
       摘要: short(g.summary, 200),
       日期: g.updated,
-      阶段: g.stage,
-      进展: short(g.progress, 300),
+      核实日期: g.status.reviewed ?? null,
+      阶段: g.status.reviewed ? g.stage : '待核实',
+      进展: short(g.featureProgress, 300),
       下一步: short(g.next ?? '', 220),
-      日记: g.logs[0]?.path,
+      历史日记: g.logs[0]?.path,
       资料: g.research,
     })
   for (const p of members) {
@@ -64,30 +71,49 @@ export function researchReading(r: Research, path: string[], scope: string, file
       名称: p.name,
       来源: p.status ? 'projects/' + p.id + '/status.json' : 'projects/registry.json',
       职责: short(p.scope, 180),
-      摘要: short(p.summary, 240),
-      阶段: p.stage,
-      核对日期: p.status?.updated,
+      摘要: short(p.summary ?? '待确认', 240),
+      阶段: p.status?.reviewed ? p.stage : '待核实',
+      核实日期: p.status?.reviewed ?? null,
+      归档: p.archived,
       下一步: short(p.next ?? '', 180),
       待办来源: p.nextSource,
       仓库: p.repo,
       所属产品: r.groups.filter((g) => g.members.includes(p)).map((g) => g.name),
-      版本: p.version,
+      开发版本: p.version,
+      目标用户: p.audience,
       资料日期: p.updated,
       风险: p.risk.slice(0, 3).map((x) => [short(x.title, 160), x.source]),
       统计: {
-        已完成: p.done.length || null,
-        待办: p.todo.length || null,
-        风险: p.risk.length || null,
+        待办中已实现待验收: p.tasks.length ? p.awaitingAcceptance : null,
+        已验证: p.tasks.length ? p.done.length : null,
+        待办: p.tasks.length ? p.todo.length : null,
+        风险: p.tasks.length ? p.risk.length : null,
       },
       最近提交: c && [
         c.sha,
         c.date,
         short(c.title, 120),
-        p.status?.commit ? 'projects/' + p.id + '/status.json' : '汇总仓库',
+        p.history ? '汇总仓库' : 'projects/' + p.id + '/status.json',
       ],
-      发布: p.release,
-      日记: p.content.latest?.path,
+      发布: p.channels.map((x) => [x.scope, x.status, x.version, x.date]),
+      待核实渠道: p.pendingChannels,
+      历史日记: p.content.latest?.path,
     })
+  }
+  // A project can participate in just one feature of a multi-project product.
+  if (project) {
+    for (const g of r.groups) {
+      for (const f of g.status.features) {
+        if (!f.projects.includes(project.id)) continue
+        add({
+          来源: 'products/' + g.id + '/status.json',
+          产品功能: g.id + '/' + f.id,
+          标题: short(f.title, 160),
+          功能状态: f.status,
+          上线: f.rollout ?? null,
+        })
+      }
+    }
   }
   const changes = data.changes
     .filter((c) => key === 'all' || members.some((p) => c.projects.includes(p.id)))
@@ -115,9 +141,9 @@ export function researchReading(r: Research, path: string[], scope: string, file
         ? [...s.work, ...s.dependencies, ...s.decisions]
         : [...s.features, ...s.needs]),
       ...s.tests,
-      ...s.questions,
     ])
       add({ 来源: source, 条目: item })
+    for (const q of s.questions) add({ 来源: source, 资料待确认: q })
   }
   if (project || group) {
     for (const member of members) {
@@ -143,6 +169,7 @@ export function researchReading(r: Research, path: string[], scope: string, file
       资料范围: label,
       仓库: data.repository ?? '本机目录（含未提交内容）',
       版本: data.revision,
+      同步时间: data.readAt,
       离线: !!data.offline,
       省略条数: omitted,
       记录: records,

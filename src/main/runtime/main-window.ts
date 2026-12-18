@@ -39,15 +39,16 @@ export function createMainWindow(options: CreateMainWindowOptions): BrowserWindo
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.setZoomLevel(options.appZoomLevel ?? 0)
 
+  // 内嵌网页导航也可能触发 ready-to-show。只在启动时展示一次，避免重新激活后台窗口。
+  window.once('ready-to-show', () => {
+    if (!window.isDestroyed() && !window.isVisible()) window.show()
+  })
+
   if (options.isDev && options.rendererUrl) {
     void window.loadURL(options.rendererUrl)
   } else {
     void window.loadFile(options.rendererHtmlPath)
   }
-
-  window.on('ready-to-show', () => {
-    if (!window.isDestroyed()) window.show()
-  })
 
   return window
 }

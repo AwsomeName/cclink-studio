@@ -469,13 +469,13 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         ...(forceVisibleBrowser
           ? [
               '- 用户已显式 @ 绑定浏览器 Tab 或选择浏览器 scope：必须操作 CCLink Studio 左侧可视浏览器页',
-              '- 默认不要新开 Tab：先用 browser_navigate 在当前可视页打开目标 URL，再用 browser_fill / browser_click / browser_press 操作页面',
+              '- browser_navigate 默认在后台任务页打开目标 URL。仅操作本轮明确绑定的网页，不要使用用户正在看的其他 Tab。指代不清时先请用户挂载目标页',
               '- 访问站点后必须用 browser_get_tab_info 或 browser_title 验证当前 URL/标题；只有 URL host 已匹配目标站点时，才能声称已经打开该站点或登录页',
               '- 如果当前 URL 仍是搜索引擎结果页，不要把搜索结果摘要、AI 摘要或页面文本当作目标站点内容；应继续直接 browser_navigate 到目标 URL、点击官方结果，或明确说明导航失败',
               '- WebFetch 可直接用于读取网页资料；它不能证明可见 Tab 已导航、已登录或已完成提交，页面操作和结果核验仍须使用 browser_* 工具',
               '- 不要使用 Claude Code 内置 WebSearch 或其他不可见搜索；需要搜索时就在可视浏览器里的搜索引擎页面完成',
               '- 不要调用 AskUserQuestion；需要用户选择、输入验证码或手动操作时，直接用普通 assistant 文本向用户说明并停止等待',
-              '- 需要多页时用 browser_new_tab 创建 Studio 可见网页，后续操作将绑定新页',
+              '- 需要多页时用 browser_new_tab 创建 Studio 后台网页，后续操作将绑定新页',
             ]
           : [
               '- 用户显式要求操作页面，或 @ 挂载了浏览器 Tab 时，优先使用 browser_navigate / browser_fill / browser_click 等可视浏览器工具',

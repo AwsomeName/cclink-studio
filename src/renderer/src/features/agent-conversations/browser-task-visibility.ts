@@ -248,21 +248,23 @@ export function selectVisibleBrowserTask(input: {
   downloadsById: BrowserDownloadsById
   dismissedTaskIds?: ReadonlySet<string>
 }): BrowserTaskRun | null {
-  const candidate = input.activeBrowserTabId
-    ? (() => {
-        const tabTasks = input.tasks
-          .filter(
-            (task) =>
-              task.tabId === input.activeBrowserTabId &&
-              (!task.correlation?.conversationId ||
-                task.correlation.conversationId === input.activeConversationId),
+  const candidate =
+    input.activeConversationBrowserTask ??
+    (input.activeBrowserTabId
+      ? (() => {
+          const tabTasks = input.tasks
+            .filter(
+              (task) =>
+                task.tabId === input.activeBrowserTabId &&
+                (!task.correlation?.conversationId ||
+                  task.correlation.conversationId === input.activeConversationId),
+            )
+            .sort((left, right) => right.startedAt - left.startedAt)
+          return (
+            tabTasks.find((task) => !isFinalBrowserTaskStatus(task.status)) ?? tabTasks[0] ?? null
           )
-          .sort((left, right) => right.startedAt - left.startedAt)
-        return (
-          tabTasks.find((task) => !isFinalBrowserTaskStatus(task.status)) ?? tabTasks[0] ?? null
-        )
-      })()
-    : input.activeConversationBrowserTask
+        })()
+      : null)
 
   if (!candidate) return null
   return shouldShowBrowserTask({

@@ -398,6 +398,9 @@ describe('WebResourceToolModule', () => {
       'account-tab',
       '/workspace/a',
       'secret-profile-id',
+      accountId,
+      'https://developer.apple.com/account/private',
+      undefined,
     )
     expect(startTask).toHaveBeenCalledWith(
       expect.objectContaining({

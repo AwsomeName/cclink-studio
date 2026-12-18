@@ -5,10 +5,25 @@ import { currentTabWorkspace, useTabStore } from '../../stores/tab-store'
 export function openResolvedWebResourceTab(
   descriptor: WebResourceLaunchDescriptor,
   workspaceRef: WorkspaceRef,
+  agentRequestId?: string,
 ): string {
   if (workspaceRefKey(currentTabWorkspace()) !== workspaceRefKey(workspaceRef))
     throw new Error('来源项目已切换')
   const store = useTabStore.getState()
+  if (agentRequestId) {
+    const id = 'browser-request-' + agentRequestId
+    const accepted = store.adoptBrowserRuntimeTab({
+      id,
+      title: descriptor.title,
+      initialUrl: descriptor.entryUrl,
+      browserProfile: descriptor.browserProfileId,
+      webResourceRef: descriptor.webResourceRef,
+      workspaceRef,
+      activate: false,
+    })
+    if (!accepted) throw new Error('无法创建后台账号页')
+    return id
+  }
   store.openTab({
     type: 'browser',
     title: descriptor.title,

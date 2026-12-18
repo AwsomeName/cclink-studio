@@ -46,7 +46,7 @@ export function RemoteReview({
       <div className="handoff-review">
         <span>
           本会话已授权 {grant.machine.name}。
-          {grant.images ? '图文接力，首次接手含近期图片。' : '仅文字。'}
+          {grant.images ? '图文接力，手动或自动切回本机 Codex 时也会带入近期图片。' : '仅文字。'}
           {grant.active ? '继续使用同一远端会话。' : '按顺序接手。'}
         </span>
         {!grant.images && (
@@ -64,7 +64,9 @@ export function RemoteReview({
           <button
             disabled={disabled}
             onClick={() => {
-              changeHandoff(id, { remote: { ...grant, active: { exhausted: [] } } })
+              changeHandoff(id, {
+                remote: { ...grant, localImageIds: undefined, active: { exhausted: [] } },
+              })
               close()
             }}
           >
@@ -139,8 +141,9 @@ export function RemoteReview({
               {material && <textarea aria-label="远端接力预览" value={material.text} readOnly />}
               <span>
                 仅本会话有效，重开后保留。接手时发送最近最多 6 条对话和当前请求，包含图片（共最多 5
-                张，当前优先，再取最近的）。后续图文继续发送至同一远端会话，直到额度耗尽或手动切换。每次最多
-                16000 字。使用该主机额度并保留记录，远端只读，可能读取远端资料。不会同步本机文件。
+                张，当前优先）。后续图文沿用同一远端会话。手动或自动切回本机 Codex
+                时，首条普通消息也会带入近期图片。每次最多 16000
+                字。使用该主机额度并保留记录，远端只读，可能读取远端资料。不会同步本机文件。
               </span>
               <button
                 disabled={!selected || disabled}

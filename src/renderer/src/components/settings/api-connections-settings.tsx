@@ -89,7 +89,7 @@ const SERVICES = [
     group: '开发服务',
     credential: 'git:github',
     description: '配置 GitHub 账号和 Token，供 Git 备份、Bot 调研和项目管理使用。',
-    usage: '项目管理需要汇总仓库和各项目的内容读取权限。Git 备份另需目标仓库的写入权限。',
+    usage: '项目管理只需汇总仓库的内容读取权限。Git 备份另需目标仓库的写入权限。',
   },
   {
     id: 'datasource',

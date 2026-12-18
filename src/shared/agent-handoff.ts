@@ -58,6 +58,8 @@ export const remoteGrantSchema = z
     conversationId: z.string().max(128).refine(ordinaryAgentChat),
     // Older grants are text-only. Never widen them on restore.
     images: z.literal(true).optional(),
+    // Manual return to local Codex carries only references, never a pending send.
+    localImageIds: z.array(z.string().min(1).max(512)).max(MAX_AGENT_IMAGES).optional(),
     workspaceKey: z.string().max(4096).nullable(),
     machine: z
       .object({
@@ -71,6 +73,8 @@ export const remoteGrantSchema = z
         sessionId: z.string().min(1).max(128).optional(),
         lastTurnId: z.string().min(1).max(128).optional(),
         blocked: z.enum(['quota', 'unknown']).optional(),
+        // Only references to user attachments actually dispatched to this Host thread.
+        imageIds: z.array(z.string().min(1).max(512)).max(MAX_AGENT_IMAGES).optional(),
         exhausted: z.array(handoffKindSchema).max(4),
       })
       .strict()
