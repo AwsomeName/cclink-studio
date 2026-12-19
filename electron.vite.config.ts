@@ -43,10 +43,25 @@ export default defineConfig({
         exclude: [
           // juice 是纯 ESM 包，不可 require()，需由 rollup 内联打包
           'juice',
+          // Keep parse5 with entities 6. In the packaged ASAR, entities 4 can
+          // otherwise shadow it and fail main-process startup on entities/decode.
+          'parse5',
           // Altium parser is ESM-only; bundle it into the bounded preview worker.
           'altiumts',
         ],
       }),
+      {
+        name: 'verify-bundled-html-parser',
+        generateBundle(_, bundle) {
+          for (const chunk of Object.values(bundle)) {
+            if (chunk.type !== 'chunk') continue
+            const external = [...chunk.imports, ...chunk.dynamicImports].find(
+              (id) => id === 'parse5' || id === 'entities/decode',
+            )
+            if (external) this.error(`Main bundle must not require external ${external}`)
+          }
+        },
+      },
       {
         // 复制静态资源到构建输出（test-page.html 等）
         name: 'copy-static-assets',
