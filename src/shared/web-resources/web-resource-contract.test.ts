@@ -177,3 +177,34 @@ describe('web resources IPC contract', () => {
     )
   })
 })
+
+it('accepts only an origin and bounded references for ordinary login selection', () => {
+  const parse = (args: unknown) => webResourcesIpcContracts.resolveSiteLogin.parseArgs([args])
+  const input = { workspaceRef: { kind: 'global' }, origin: 'https://account.aliyun.com' }
+  expect(parse(input)).toEqual([input])
+  for (const extra of [
+    { origin: 'https://account.aliyun.com/login?token=secret' },
+    { origin: 'file:///tmp/test' },
+    { browserProfileId: 'other' },
+    { selectedAccountId: 'bad' },
+  ]) {
+    expect(() => parse({ ...input, ...extra })).toThrow()
+  }
+})
+
+it('does not mix a closed draft lookup with site selection or an arbitrary profile', () => {
+  const input = {
+    workspaceRef: { kind: 'local', path: '/ws' },
+    restoreDraftId: '11111111-1111-4111-8111-111111111111',
+  }
+  const parse = (value: unknown) => webResourcesIpcContracts.resolveSiteLogin.parseArgs([value])
+  expect(parse(input)).toEqual([input])
+  for (const extra of [
+    { origin: 'https://example.com' },
+    { selectedAccountId: input.restoreDraftId },
+    { browserProfileId: 'other' },
+    { restoreDraftId: 'invalid' },
+  ]) {
+    expect(() => parse({ ...input, ...extra })).toThrow()
+  }
+})

@@ -279,6 +279,9 @@ importers:
       three:
         specifier: ^0.185.1
         version: 0.185.1
+      tldts:
+        specifier: 6.1.86
+        version: 6.1.86
       typescript:
         specifier: ^5.9.3
         version: 5.9.3

@@ -772,6 +772,16 @@ describe('browser popup projection', () => {
       webResourceRef: { accountId: 'account-a' },
       workspaceRef,
     }
+    const resolveLaunch = vi.fn().mockResolvedValue({
+      success: true,
+      data: {
+        webResourceRef: account.webResourceRef,
+        browserProfileId: account.browserProfile,
+        title: 'Source',
+        entryUrl: 'https://example.test/',
+      },
+    })
+    Object.assign(window.cclinkStudio.webResources, { resolveLaunch })
     const tabId = 'browser-popup-lost'
     const url = 'https://example.test/detail'
     useTabStore.setState({
@@ -801,6 +811,7 @@ describe('browser popup projection', () => {
       { entries: [{ id: tabId, url, title: 'Detail', webResourceRef: account.webResourceRef }] },
     ])
     expect(await reopenLastClosedTabs()).toEqual({ restored: 1, missing: 0 })
+    expect(resolveLaunch).toHaveBeenCalledWith({ workspaceRef, accountId: 'account-a' })
     expect(useTabStore.getState().tabs).toHaveLength(2)
     expect(useTabStore.getState().getActiveTab()).toMatchObject({ initialUrl: url, ...account })
     expect(useRecentlyClosedStore.getState().batches).toHaveLength(0)

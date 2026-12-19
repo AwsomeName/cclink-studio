@@ -1,4 +1,5 @@
 import { useCommandShortcutLabel } from '../../features/shortcuts/use-command-shortcut-label'
+import { resolveAndOpenWebResourceTab } from '../../features/web-resources/web-resource-tab'
 import { BrowserTaskControls, usePageTask } from './BrowserTaskControls'
 import { BrowserAccountMenu } from './BrowserAccountMenu'
 import { usePageScreenshot } from './use-page-screenshot'
@@ -477,23 +478,8 @@ export function BrowserToolbar({
     setSaving(true)
     setSaveError(null)
     try {
-      const cancelled = await window.cclinkStudio.webResources.cancelDraft({
-        workspaceRef: tab.workspaceRef,
-        draftId,
-        tabId,
-      })
-      if (!cancelled.success) throw new Error(cancelled.error.message)
-      const launch = await window.cclinkStudio.webResources.resolveLaunch({
-        workspaceRef: tab.workspaceRef,
-        accountId: duplicateAccountId,
-      })
-      if (!launch.success) throw new Error(launch.error.message)
-      useTabStore.getState().bindWebResourceDraft(tabId, {
-        title: launch.data.title,
-        initialUrl: launch.data.entryUrl,
-        browserProfile: launch.data.browserProfileId,
-        webResourceRef: launch.data.webResourceRef,
-      })
+      // Another page can still own the draft and its unsaved form.
+      await resolveAndOpenWebResourceTab(duplicateAccountId, tab.workspaceRef, { matchEntry: true })
       setExpandedPanel(null)
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : String(error))

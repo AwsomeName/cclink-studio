@@ -11,6 +11,8 @@ const MAX_STORE_BYTES = 256 * 1024
 
 export interface WebResourceDraftRecord {
   id: string
+  siteScope?: string
+  isolated?: boolean
   workspaceId: string
   browserProfileId: string
   state: 'open' | 'saving' | 'cleanup-pending'
@@ -31,6 +33,11 @@ const snapshotSchema = z
         z
           .object({
             id: z.uuid(),
+            siteScope: z
+              .string()
+              .regex(/^[a-f0-9]{64}$/)
+              .optional(),
+            isolated: z.boolean().optional(),
             workspaceId: z.union([z.uuid(), z.string().regex(/^browser:[a-f0-9]{64}$/)]),
             browserProfileId: z
               .string()

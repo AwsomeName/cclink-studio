@@ -61,9 +61,22 @@ export const webResourceProjectScopeInputSchema = z
   .object({ workspaceRef: browserWorkspaceRefSchema })
   .strict()
 
+export const resolveSiteLoginInputSchema = z.union([
+  z.object({ workspaceRef: browserWorkspaceRefSchema, restoreDraftId: uuidSchema }).strict(),
+  z
+    .object({
+      workspaceRef: browserWorkspaceRefSchema,
+      origin: httpUrlSchema.pipe(z.string().refine((value) => new URL(value).origin === value)),
+      blankDraftId: uuidSchema.optional(),
+      selectedAccountId: uuidSchema.optional(),
+    })
+    .strict(),
+])
+
 export const beginWebResourceDraftInputSchema = z
   .object({
     workspaceRef: browserWorkspaceRefSchema,
+    isolated: z.boolean().optional(),
     tabId: trimmedText(160, '浏览器标签页').optional(),
   })
   .strict()
@@ -175,6 +188,7 @@ export const webAccountSchema = z
     ),
     loginHint: optionalTrimmedText(500, '登录提示'),
     loginConfirmedAt: timestampSchema.optional(),
+    sourceDraftId: uuidSchema.optional(),
     archivedAt: timestampSchema.optional(),
     mergedIntoAccountId: uuidSchema.optional(),
     createdAt: timestampSchema,
@@ -202,6 +216,7 @@ export const webResourceSnapshotSchema = z
     principals: z.array(webPrincipalSchema).max(500),
     accounts: z.array(webAccountSchema).max(2_000),
     accountGroups: z.array(webAccountGroupSchema).max(500),
+    browserDefaults: z.record(z.string().regex(/^[a-f0-9]{64}$/), uuidSchema).optional(),
   })
   .strict()
 

@@ -199,7 +199,7 @@ describe('registerWebResourceIpc', () => {
       'ordinary-tab',
       '/Users/example/project',
     )
-    expect(service.beginDraft).toHaveBeenCalledWith(PROJECT_ID, 'ordinary-profile')
+    expect(service.beginDraft).toHaveBeenCalledWith(PROJECT_ID, 'ordinary-profile', undefined)
   })
 
   it('rejects a stale or cross-workspace ordinary tab before creating a draft', async () => {

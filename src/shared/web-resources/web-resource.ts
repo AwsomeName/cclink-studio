@@ -3,6 +3,8 @@ import type { WorkspaceRef } from '../workspace-ref'
 import type {
   ClaimLegacyWebConnectionsInput,
   ClaimLegacyWebConnectionsSummary,
+  ResolveSiteLoginInput,
+  SiteLoginBinding,
   BeginWebResourceDraftInput,
   BeginWebResourceDraftResult,
   CancelWebResourceDraftInput,
@@ -51,6 +53,9 @@ export interface WebResourcesApiContract {
   createConnection(
     input: CreateWebConnectionInput,
   ): Promise<WebResourceOperationResult<WebResourceConnection>>
+  resolveSiteLogin(
+    input: ResolveSiteLoginInput,
+  ): Promise<WebResourceOperationResult<SiteLoginBinding>>
   beginDraft(
     input: BeginWebResourceDraftInput,
   ): Promise<WebResourceOperationResult<BeginWebResourceDraftResult>>
@@ -100,6 +105,10 @@ export const webResourcesIpc = {
     [CreateWebConnectionInput],
     WebResourceOperationResult<WebResourceConnection>
   >('webResources:createConnection'),
+  resolveSiteLogin: defineIpcCall<
+    [ResolveSiteLoginInput],
+    WebResourceOperationResult<SiteLoginBinding>
+  >('webResources:resolveSiteLogin'),
   beginDraft: defineIpcCall<
     [BeginWebResourceDraftInput],
     WebResourceOperationResult<BeginWebResourceDraftResult>

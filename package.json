@@ -212,6 +212,7 @@
     "react": "^19.2.1",
     "react-dom": "^19.2.1",
     "three": "^0.185.1",
+    "tldts": "6.1.86",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.60.1",
     "vite": "^6.3.5",

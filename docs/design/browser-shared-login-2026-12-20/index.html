@@ -1,0 +1,669 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>同站标签共享登录 · CCLink Studio</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      background: #edf0f4;
+      margin: 0;
+      color: #182331;
+      font:
+        14px/1.55 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+    }
+    main {
+      width: min(1120px, 95%);
+      margin: clamp(14px, 5vh, 56px) auto;
+    }
+    header,
+    .row,
+    nav,
+    .tools,
+    .brand,
+    .sitebar,
+    footer,
+    .controls,
+    .steps {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    header,
+    .sitebar,
+    footer,
+    .row {
+      justify-content: space-between;
+    }
+    header {
+      margin-bottom: 20px;
+      flex-wrap: wrap;
+    }
+    h1 {
+      font-size: 25px;
+      margin: 4px 0 0;
+      letter-spacing: -0.7px;
+    }
+    h2 {
+      font-size: 21px;
+      margin: 0 0 10px;
+    }
+    small {
+      color: #677688;
+      font-size: 13px;
+    }
+    button,
+    select {
+      font: inherit;
+      cursor: pointer;
+      color: inherit;
+      background: transparent;
+      border: 0;
+      border-radius: 5px;
+      padding: 6px 10px;
+    }
+    select,
+    .reset {
+      border: 1px solid #cbd1dc;
+      background: #fff;
+    }
+    button:hover {
+      background: #808a9c22;
+    }
+    button:focus-visible,
+    select:focus-visible {
+      outline: 2px solid #198dff;
+      outline-offset: -2px;
+    }
+    .studio {
+      background: #202020;
+      color: #ddd;
+      border-radius: 10px;
+      box-shadow:
+        0 12px 38px #12274419,
+        0 1px 4px #12274420;
+      position: relative;
+    }
+    .top {
+      display: flex;
+      align-items: center;
+      padding: 0 16px;
+      gap: 7px;
+      height: 36px;
+      background: #323232;
+      border-radius: 10px 10px 0 0;
+      font-size: 12px;
+      color: #bbb;
+    }
+    .top i {
+      width: 11px;
+      height: 11px;
+      background: #ff6259;
+      border-radius: 50%;
+    }
+    .top i + i {
+      background: #ffbf42;
+    }
+    .top i + i + i {
+      background: #32c74a;
+      margin-right: 14px;
+    }
+    nav {
+      gap: 0;
+      background: #292929;
+      overflow: auto;
+    }
+    nav .tab {
+      display: flex;
+      align-items: center;
+      flex: 0 0 auto;
+      border-top: 2px solid transparent;
+      border-right: 1px solid #212121;
+      font-size: 13px;
+      color: #aaa;
+    }
+    .tab.current {
+      background: #202020;
+      color: white;
+      border-top-color: #1197e3;
+    }
+    .tab button {
+      padding: 8px 9px;
+      white-space: nowrap;
+    }
+    .tab button:first-child {
+      padding-left: 15px;
+    }
+    .tab b,
+    .brand b {
+      color: #ff7100;
+      font-weight: 800;
+      letter-spacing: -1px;
+      margin-right: 6px;
+    }
+    .tab .close {
+      color: #999;
+      padding: 4px 7px;
+      margin: 0 5px;
+    }
+    #plus {
+      font-size: 19px;
+      line-height: 1;
+      margin: 0 4px;
+    }
+    .tools {
+      height: 42px;
+      gap: 8px;
+      padding: 5px 11px;
+      color: #ccc;
+      font-size: 13px;
+    }
+    #reload {
+      display: flex;
+      padding: 5px;
+    }
+    #reload:hover,
+    .tools button:hover,
+    .menu button:hover {
+      background: #424242;
+    }
+    .address {
+      background: #393939;
+      flex: 1;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      border-radius: 5px;
+      padding: 4px 12px;
+    }
+    .address span {
+      color: #aaa;
+    }
+    #account {
+      padding: 3px 8px;
+      border: 1px solid #484848;
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      white-space: nowrap;
+    }
+    svg {
+      width: 18px;
+      height: 18px;
+      stroke: currentColor;
+      stroke-width: 1.65;
+      fill: none;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    .menu {
+      position: absolute;
+      z-index: 2;
+      right: 10px;
+      top: 115px;
+      background: #292929;
+      color: #eee;
+      border: 1px solid #444;
+      box-shadow: 0 10px 24px #0003;
+      border-radius: 6px;
+      width: min(250px, 95%);
+      padding: 12px;
+    }
+    .menu small {
+      display: block;
+      color: #aaa;
+      margin: 5px 7px;
+    }
+    .menu button {
+      width: 100%;
+      text-align: left;
+      padding: 8px;
+    }
+    .menu hr {
+      border: 0;
+      border-bottom: 1px solid #484848;
+    }
+    .site {
+      background: white;
+      color: #182332;
+      border-radius: 0 0 10px 10px;
+      overflow: hidden;
+    }
+    .sitebar {
+      padding: 0 24px;
+      height: 54px;
+      box-shadow: 0 1px 6px #18223217;
+      position: relative;
+      font-size: 13px;
+    }
+    .brand {
+      font-weight: 600;
+      font-size: 16px;
+      gap: 3px;
+    }
+    .brand b {
+      font-size: 20px;
+    }
+    .brand span {
+      margin-left: 15px;
+      font-size: 14px;
+      font-weight: 400;
+      border-left: 1px solid #ddd;
+      padding-left: 18px;
+    }
+    .login {
+      display: grid;
+      grid-template-columns: 1fr 340px;
+      align-items: center;
+      gap: 20px;
+      min-height: 345px;
+      padding: 36px 9%;
+      background: linear-gradient(115deg, #eef3ff, #f9faff);
+    }
+    .login h2 {
+      font-size: 28px;
+    }
+    .login p {
+      color: #60708a;
+      margin: 6px 0;
+    }
+    .card {
+      background: white;
+      border: 1px solid #e4e8f0;
+      padding: 28px;
+      box-shadow: 0 8px 24px #1b35530a;
+    }
+    .card h2 {
+      font-size: 19px;
+    }
+    .identity {
+      background: #f5f7fa;
+      padding: 12px;
+      margin: 20px 0 14px;
+    }
+    .primary {
+      background: #0767ea;
+      color: white;
+      width: 100%;
+      border-radius: 2px;
+      padding: 10px;
+    }
+    .primary:hover {
+      background: #0051c4;
+    }
+    .console {
+      padding: 30px 5%;
+      min-height: 345px;
+    }
+    .console p {
+      color: #677688;
+      font-size: 13px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+      text-align: left;
+      margin-top: 25px;
+    }
+    th,
+    td {
+      padding: 13px;
+      border-bottom: 1px solid #e7eaf0;
+    }
+    th {
+      background: #f5f7fa;
+      font-weight: 500;
+    }
+    td:last-child {
+      color: #07785e;
+    }
+    .steps {
+      margin: 24px 0 0;
+      gap: 12px;
+      padding: 0;
+      list-style: none;
+    }
+    .steps li {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-weight: 500;
+      color: #6c7786;
+    }
+    .steps li + li:before {
+      content: '';
+      width: 32px;
+      height: 1px;
+      background: #c7ced7;
+      margin-right: 4px;
+    }
+    .steps b {
+      display: grid;
+      place-items: center;
+      font-size: 12px;
+      height: 22px;
+      width: 22px;
+      border-radius: 50%;
+      background: #dce1e8;
+    }
+    .steps .active,
+    .steps .done {
+      color: #125bb6;
+    }
+    .active b,
+    .done b {
+      color: white;
+      background: #176cd8;
+    }
+    footer {
+      margin: 11px 0;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    #hint {
+      margin: 0;
+    }
+    footer small {
+      font-size: 12px;
+    }
+    @media (max-width: 760px) {
+      .login {
+        grid-template-columns: 1fr;
+        padding: 20px;
+        justify-items: center;
+        min-height: 305px;
+      }
+      .login > div:first-child,
+      .brand span,
+      .extras {
+        display: none;
+      }
+      .card {
+        width: min(340px, 100%);
+      }
+      .sitebar {
+        padding: 0 12px;
+      }
+      .steps {
+        align-items: start;
+        flex-direction: column;
+        gap: 7px;
+      }
+      .steps li + li:before {
+        display: none;
+      }
+      .tools {
+        padding: 5px;
+        gap: 3px;
+      }
+      .console {
+        padding: 18px 12px;
+      }
+      th,
+      td {
+        padding: 9px 5px;
+      }
+      .row {
+        gap: 5px;
+      }
+      h1 {
+        font-size: 21px;
+      }
+      .controls {
+        gap: 6px;
+      }
+      .brand {
+        font-size: 14px;
+      }
+      nav .tab {
+        font-size: 12px;
+      }
+      .tab button:first-child {
+        padding-left: 7px;
+      }
+      .tab .close {
+        margin: 0;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <div>
+        <small>CCLink Studio　/　浏览器交互原型</small>
+        <h1>同一网站，标签页默认共享登录</h1>
+      </div>
+      <div class="controls">
+        <select id="mode" aria-label="演示场景">
+          <option value="saved">已保存账号</option>
+          <option value="draft">未保存账号</option></select
+        ><button class="reset" id="reset">重新体验</button>
+      </div>
+    </header>
+    <div class="studio">
+      <div class="top"><i></i><i></i><i></i>cclink-studio</div>
+      <nav id="tabs" aria-label="网页标签"></nav>
+      <div class="tools">
+        <span class="extras" style="color: #777; font-size: 18px">←　→</span>
+        <button id="reload" title="刷新" aria-label="刷新">
+          <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 7M20 4v7h-7" /></svg>
+        </button>
+        <div class="address" id="url"></div>
+        <button id="account" aria-expanded="false">
+          <svg viewBox="0 0 24 24">
+            <circle cx="12" cy="7" r="4" />
+            <path d="M4 21a8 7 0 0 1 16 0" /></svg
+          ><span id="label"></span>⌄
+        </button>
+        <span class="extras">•••</span>
+      </div>
+      <div class="menu" id="menu" hidden></div>
+      <section id="page" class="site" aria-label="模拟网站"></section>
+    </div>
+    <ol class="steps">
+      <li><b>1</b>登录主账号</li>
+      <li><b>2</b>刷新另一个标签</li>
+      <li><b>3</b>打开运营账号</li>
+    </ol>
+    <footer>
+      <p id="hint" role="status"></p>
+      <small>离线演示 · ＋ 模拟新开本站页面</small>
+    </footer>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id)
+    let sessions, tabs, current, progress, extra
+    const active = () => tabs[current]
+    function tab(session, title) {
+      return { session, title, view: session.signedIn }
+    }
+    function reset() {
+      const main = { name: '主账号', saved: $('mode').value === 'saved', signedIn: false }
+      sessions = [main, { name: '运营账号', saved: true, signedIn: true }]
+      tabs = [tab(main, '短信服务控制台'), tab(main, '阿里云短信签名')]
+      current = progress = extra = 0
+      render()
+    }
+    function openTab(session, title) {
+      tabs.push(tab(session, title))
+      current = tabs.length - 1
+      render()
+    }
+    function closeMenu() {
+      $('menu').hidden = true
+      $('account').setAttribute('aria-expanded', 'false')
+    }
+    function updateTabs() {
+      $('tabs').innerHTML =
+        tabs
+          .map(
+            (t, i) =>
+              '<div class="tab ' +
+              (i === current ? 'current' : '') +
+              '"><button data-index="' +
+              i +
+              '" aria-pressed="' +
+              (i === current) +
+              '"><b>[−]</b>' +
+              t.title +
+              '</button>' +
+              (tabs.length > 1
+                ? '<button class="close" aria-label="关闭 ' +
+                  t.title +
+                  '" data-close="' +
+                  i +
+                  '">×</button>'
+                : '') +
+              '</div>',
+          )
+          .join('') + '<button id="plus" title="普通打开本站" aria-label="普通打开本站">＋</button>'
+      $('tabs').querySelector('.current').scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      $('label').textContent = active().session.saved ? active().session.name : '保存账号'
+    }
+    function guidance(msg) {
+      document.querySelectorAll('.steps li').forEach((el, i) => {
+        el.className = i < progress ? 'done' : i === progress ? 'active' : ''
+        el.firstChild.textContent = i < progress ? '✓' : i + 1
+      })
+      $('hint').textContent =
+        msg ||
+        [
+          '两个标签都已打开。先点网页里的「模拟登录」。',
+          active().view ? '现在切到另一个尚未刷新的标签。' : '点地址栏左侧的刷新按钮。',
+          '点地址栏右侧的账号按钮，选择「运营账号」。',
+          '试着点「＋」或切回原标签刷新，看看当前使用哪个账号。',
+        ][progress]
+    }
+    function render(msg) {
+      closeMenu()
+      updateTabs()
+      const { view, session: s } = active()
+      $('url').innerHTML =
+        '<span>https://</span>' +
+        (view ? 'dysms.console.aliyun.com/domestic/text/sign' : 'account.aliyun.com/login')
+      const brand =
+        '<div class="sitebar"><div class="brand"><b>[−]</b> 阿里云<span>短信服务控制台</span></div>'
+      $('page').innerHTML =
+        brand +
+        (view
+          ? '<div class="row">' +
+            s.name +
+            '<button id="out">退出登录</button></div></div><div class="console"><h2>签名管理</h2><p>国内消息　/　短信签名</p><table><thead><tr><th>签名名称</th><th>所属账号</th><th>审核状态</th></tr></thead><tbody>' +
+            (s === sessions[0]
+              ? ['云帆科技', '云帆服务']
+              : s === sessions[1]
+                ? ['远山运营']
+                : ['新建示例']
+            )
+              .map(
+                (name) => '<tr><td>' + name + '</td><td>' + s.name + '</td><td>● 已通过</td></tr>',
+              )
+              .join('') +
+            '</tbody></table></div>'
+          : '<div>中国站 ⌄</div></div><div class="login"><div><h2>短信服务控制台</h2><p>登录后管理短信签名和模板</p></div><div class="card"><h2>账号登录</h2><small>演示账号，无需输入密码</small><div class="identity">' +
+            s.name +
+            '</div><button class="primary" id="login">模拟登录</button></div></div>')
+      guidance(msg)
+    }
+    $('tabs').onclick = (e) => {
+      const b = e.target.closest('button')
+      if (!b) return
+      if (b.id === 'plus') return openTab(sessions[0], '短信服务控制台')
+      if (b.hasAttribute('data-close')) {
+        const i = +b.dataset.close
+        tabs.splice(i, 1)
+        if (i < current || current >= tabs.length) current--
+        for (const s of sessions)
+          if (!s.saved && !tabs.some((t) => t.session === s)) s.signedIn = false
+      } else current = +b.dataset.index
+      render()
+    }
+    $('reload').onclick = () => {
+      const t = active()
+      t.view = t.session.signedIn
+      if (t.session === sessions[0] && t.view && progress === 1 && t !== t.session.loginTab) {
+        progress = 2
+        render()
+        return
+      }
+      render(
+        '已刷新，' + (t.view ? '网页显示' + t.session.name + '的数据。' : '网站要求重新登录。'),
+      )
+    }
+    $('page').onclick = (e) => {
+      const t = active(),
+        s = t.session
+      if (e.target.id === 'login') {
+        t.view = s.signedIn = true
+        s.loginTab = t
+        if (s === sessions[0] && progress < 2) {
+          progress = 1
+          render()
+        } else render('已登录' + s.name + '。其他账号的页面保持不变。')
+      } else if (e.target.id === 'out') {
+        t.view = s.signedIn = false
+        render('已退出' + s.name + '。刷新同账号的其他标签可查看退出结果。')
+      }
+    }
+    $('account').onclick = () => {
+      if (!$('menu').hidden) return closeMenu()
+      const s = active().session
+      $('menu').innerHTML =
+        '<small>阿里云 · ' +
+        (s === sessions[0] ? '默认账号' : '独立账号') +
+        '</small>' +
+        (s.saved
+          ? '<strong style="padding:8px">' + s.name + '</strong>'
+          : '<button id="save">保存为「' + s.name + '」</button>') +
+        '<hr><small>在新标签中打开</small>' +
+        sessions
+          .map((v, i) =>
+            v !== s && (v.saved || i === 0)
+              ? '<button data-open="' +
+                i +
+                '">' +
+                (v.saved ? v.name : '普通浏览') +
+                (i === 0 ? ' · 默认' : '') +
+                '</button>'
+              : '',
+          )
+          .join('') +
+        '<button id="add">＋ 添加账号</button>'
+      $('menu').hidden = false
+      $('account').setAttribute('aria-expanded', 'true')
+    }
+    $('menu').onclick = (e) => {
+      const b = e.target
+      if (b.id === 'save') {
+        active().session.saved = true
+        closeMenu()
+        updateTabs()
+        guidance('已保存。同组标签沿用当前登录，网页没有重新加载。')
+      } else if (b.id === 'add') {
+        const s = { name: '新账号 ' + ++extra, signedIn: false, saved: false }
+        sessions.push(s)
+        openTab(s, s.name)
+      } else if (b.hasAttribute('data-open')) {
+        const i = +b.dataset.open
+        if (i === 1 && progress === 2) progress = 3
+        openTab(sessions[i], sessions[i].name)
+      }
+    }
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('#menu,#account')) closeMenu()
+    })
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeMenu()
+        $('account').focus()
+      }
+    })
+    $('mode').onchange = $('reset').onclick = reset
+    reset()
+  </script>
+</html>

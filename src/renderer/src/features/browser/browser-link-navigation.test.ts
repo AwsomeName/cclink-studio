@@ -34,9 +34,9 @@ beforeEach(() => {
   vi.stubGlobal('window', {
     cclinkStudio: {
       webResources: {
-        beginDraft: vi.fn().mockResolvedValue({
+        resolveSiteLogin: vi.fn().mockResolvedValue({
           success: true,
-          data: { browserProfileId: 'link-profile', draftId: 'link-draft' },
+          data: { kind: 'draft', browserProfileId: 'link-profile', draftId: 'link-draft' },
         }),
       },
       workspaceState: { setSection: vi.fn().mockResolvedValue({ success: true }) },

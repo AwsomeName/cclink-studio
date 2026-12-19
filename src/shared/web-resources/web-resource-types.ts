@@ -28,6 +28,8 @@ export interface WebAccount {
   label: string
   role?: string
   browserProfileId: string
+  /** Links closed draft tabs to the original account after promotion. */
+  sourceDraftId?: string
   loginHint?: string
   loginConfirmedAt?: string
   /** Soft deletion keeps historical affairs and audit references readable. */
@@ -55,13 +57,27 @@ export interface WebResourceSnapshot {
   principals: WebPrincipal[]
   accounts: WebAccount[]
   accountGroups: WebAccountGroup[]
+  /** Digest of workspace and site → selected account. No credentials or page URLs. */
+  browserDefaults?: Record<string, string>
 }
 
 export interface WebResourceProjectScopeInput {
   workspaceRef: WorkspaceRef
 }
 
+export type SiteLoginRequest =
+  | { origin: string; blankDraftId?: string; selectedAccountId?: string }
+  | { restoreDraftId: string }
+
+export type ResolveSiteLoginInput = WebResourceProjectScopeInput & SiteLoginRequest
+
+export type SiteLoginBinding =
+  | { kind: 'account'; accountId: string; browserProfileId: string }
+  | ({ kind: 'draft' } & BeginWebResourceDraftResult)
+  | { kind: 'choose'; accounts: Array<{ id: string; label: string; origin: string }> }
+
 export interface BeginWebResourceDraftInput extends WebResourceProjectScopeInput {
+  isolated?: boolean
   /**
    * 可选的现有 Browser Tab。主进程只用它反查该 Tab 独占的真实 Profile；renderer
    * 不能直接指定要保存的登录环境，共享 Profile 也不能交给单个草稿拥有。

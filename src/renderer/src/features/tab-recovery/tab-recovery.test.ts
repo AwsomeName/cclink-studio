@@ -61,10 +61,14 @@ beforeEach(() => {
       },
       webResources: {
         cancelDraft,
-        beginDraft: vi.fn().mockResolvedValue({
+        resolveSiteLogin: vi.fn(async ({ restoreDraftId }: { restoreDraftId?: string }) => ({
           success: true,
-          data: { draftId: 'draft-new', browserProfileId: 'profile-new' },
-        }),
+          data: {
+            kind: 'draft',
+            draftId: restoreDraftId ?? 'draft-new',
+            browserProfileId: restoreDraftId ? 'profile-' + restoreDraftId : 'profile-new',
+          },
+        })),
       },
     },
   })
@@ -337,4 +341,47 @@ describe('批量关闭后的撤销与恢复', () => {
 
     expect(await reopenLastClosedTabs()).toEqual({ restored: 0, missing: 0 })
   })
+})
+
+it('restores a closed peer with the saved account and the original URL after promotion', async () => {
+  expect(await closeTabWithDraftPolicy('jlc-1')).toBe(true)
+  const binding = {
+    browserProfile: 'profile-draft-jlc',
+    webResourceRef: { accountId: 'account-jlc' },
+  }
+  useTabStore.getState().bindWebResourceDraft('jlc-2', {
+    ...binding,
+    title: '账号',
+    initialUrl: 'https://member.jlc.com/',
+  })
+  vi.mocked(window.cclinkStudio.webResources.resolveSiteLogin).mockResolvedValueOnce({
+    success: true,
+    data: { kind: 'account', accountId: 'account-jlc', browserProfileId: binding.browserProfile },
+  })
+  expect(await reopenLastClosedTabs()).toEqual({ restored: 1, missing: 0 })
+  expect(useTabStore.getState().getActiveTab()).toMatchObject({
+    ...binding,
+    initialUrl: 'https://www.jlc.com/newOrder/',
+    webResourceDraftRef: undefined,
+  })
+})
+
+it('keeps the closed login reference for retry if its identity cannot be verified', async () => {
+  await closeTabsWithDraftPolicy(['jlc-1', 'jlc-2'], 'close-right')
+  const resolve = vi.mocked(window.cclinkStudio.webResources.resolveSiteLogin)
+  resolve
+    .mockResolvedValueOnce({
+      success: false,
+      error: { code: 'PROJECT_REQUIRED', message: '请重试' },
+    })
+    .mockResolvedValueOnce({
+      success: true,
+      data: { kind: 'account', accountId: 'wrong', browserProfileId: 'different' },
+    })
+  expect(await reopenLastClosedTabs()).toEqual({ restored: 0, missing: 2 })
+  expect(useRecentlyClosedStore.getState().batches[0].entries).toHaveLength(2)
+  expect(cancelDraft).not.toHaveBeenCalled()
+  expect(await reopenLastClosedTabs()).toEqual({ restored: 2, missing: 0 })
+  expect(useRecentlyClosedStore.getState().batches).toHaveLength(0)
+  expect(cancelDraft).not.toHaveBeenCalled()
 })

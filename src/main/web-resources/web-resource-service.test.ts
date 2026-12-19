@@ -591,3 +591,291 @@ describe('WebResourceService', () => {
     await expect(readFile(`${storePath}.bak`, 'utf8')).resolves.toBe('{backup-corrupt')
   })
 })
+
+describe('ordinary website login selection', () => {
+  const origin = 'https://dysms.console.aliyun.com'
+  const login = { origin: 'https://account.aliyun.com' }
+  const createService = async () => {
+    const service = new WebResourceService(new WebResourceStore(storePath))
+    await service.load()
+    return service
+  }
+  it('serializes first opens, scopes drafts to the project and promotes the shared profile in place', async () => {
+    const service = await createService()
+    const [first, second] = await Promise.all([
+      service.resolveSiteLogin(PROJECT_ID, { origin }),
+      service.resolveSiteLogin(PROJECT_ID, login),
+    ])
+    expect(first).toEqual(second)
+    if (!first.success || first.data.kind !== 'draft') throw Error('draft expected')
+    expect(await service.resolveSiteLogin(OTHER_PROJECT_ID, login)).not.toEqual(first)
+    const saved = await service.saveDraft(
+      PROJECT_ID,
+      {
+        workspaceRef: baseInput.workspaceRef,
+        tabId: 'first',
+        draftId: first.data.draftId,
+        displayName: '主账号',
+      },
+      { url: origin + '/sign', title: '短信', profileId: first.data.browserProfileId },
+    )
+    if (!saved.success) throw Error(saved.error.message)
+    await service.createConnection(
+      { ...baseInput, entryUrl: login.origin, accountLabel: '运营账号' },
+      PROJECT_ID,
+    )
+    const reloaded = await createService()
+    expect(await reloaded.resolveSiteLogin(PROJECT_ID, login)).toMatchObject({
+      success: true,
+      data: {
+        kind: 'account',
+        accountId: saved.data.account.id,
+        browserProfileId: first.data.browserProfileId,
+      },
+    })
+    expect(await reloaded.resolveSiteLogin(OTHER_PROJECT_ID, login)).toMatchObject({
+      data: { kind: 'draft' },
+    })
+  })
+  it('keeps explicit blank pages separate even before there is a saved account', async () => {
+    const service = await createService()
+    const explicit = await service.beginDraft(PROJECT_ID, undefined, true)
+    const blank = await service.beginDraft(PROJECT_ID)
+    if (!blank.success || !explicit.success) throw Error('draft expected')
+    expect(
+      await service.resolveSiteLogin(PROJECT_ID, { origin, blankDraftId: explicit.data.draftId }),
+    ).toMatchObject({ data: explicit.data })
+    expect(
+      await service.resolveSiteLogin(PROJECT_ID, { origin, blankDraftId: blank.data.draftId }),
+    ).toMatchObject({ data: blank.data })
+    expect(await service.resolveSiteLogin(PROJECT_ID, login)).toMatchObject({ data: blank.data })
+    expect(
+      await service.resolveSiteLogin(OTHER_PROJECT_ID, {
+        origin,
+        blankDraftId: blank.data.draftId,
+      }),
+    ).toMatchObject({ success: false })
+  })
+  it('remembers a sole saved account, validates a first choice and asks again after archiving', async () => {
+    const service = await createService()
+    const a = await service.createConnection({ ...baseInput, entryUrl: origin }, PROJECT_ID, 'main')
+    if (!a.success) throw Error(a.error.message)
+    expect(await service.resolveSiteLogin(PROJECT_ID, login)).toMatchObject({
+      data: { kind: 'account', browserProfileId: 'main' },
+    })
+    const b = await service.createConnection(
+      { ...baseInput, entryUrl: login.origin, accountLabel: 'second' },
+      PROJECT_ID,
+      'other',
+    )
+    if (!b.success) throw Error(b.error.message)
+    expect(await service.resolveSiteLogin(PROJECT_ID, login)).toMatchObject({
+      data: { browserProfileId: 'main' },
+    })
+    expect(await service.resolveSiteLogin(OTHER_PROJECT_ID, login)).toMatchObject({
+      data: { kind: 'choose' },
+    })
+    expect(
+      await service.resolveSiteLogin(OTHER_PROJECT_ID, {
+        origin: 'https://aliyun.com.example.org',
+        selectedAccountId: b.data.account.id,
+      }),
+    ).toMatchObject({ success: false })
+    expect(
+      await service.resolveSiteLogin(OTHER_PROJECT_ID, {
+        origin,
+        selectedAccountId: b.data.account.id,
+      }),
+    ).toMatchObject({ data: { browserProfileId: 'other' } })
+    await service.archiveAccount(a.data.account.id)
+    const reloaded = await createService()
+    expect(await reloaded.resolveSiteLogin(PROJECT_ID, login)).toMatchObject({
+      data: { kind: 'choose' },
+    })
+    expect(await reloaded.resolveSiteLogin(OTHER_PROJECT_ID, login)).toMatchObject({
+      data: { browserProfileId: 'other' },
+    })
+  })
+})
+
+describe('shared login failure and recovery', () => {
+  const origin = 'https://dysms.console.aliyun.com'
+  const login = 'https://account.aliyun.com'
+  async function setup() {
+    const store = new WebResourceStore(storePath)
+    const drafts = new WebResourceDraftStore(join(tempDir, 'drafts.json'))
+    const service = new WebResourceService(store, drafts)
+    await service.load()
+    const open = () => service.resolveSiteLogin(PROJECT_ID, { origin })
+    const first = await open()
+    if (!first.success || first.data.kind !== 'draft') throw Error('missing draft')
+    const { draftId, browserProfileId } = first.data
+    const save = (url = origin) =>
+      service.saveDraft(
+        PROJECT_ID,
+        { workspaceRef: baseInput.workspaceRef, draftId, tabId: 'second', displayName: '主账号' },
+        { url, title: '控制台', profileId: browserProfileId },
+      )
+    return { store, drafts, service, open, first, draftId, browserProfileId, save }
+  }
+  it('prevents a peer on a different site from taking over the whole draft', async () => {
+    const { service, first, save, open } = await setup()
+    expect(await service.resolveSiteLogin(PROJECT_ID, { origin: login })).toEqual(first)
+    expect(await save('https://aliyun.com.example.org/login')).toMatchObject({
+      success: false,
+      error: { code: 'DRAFT_MISMATCH' },
+    })
+    expect(service.getSnapshot()).toMatchObject({ data: { accounts: [] } })
+    expect(await open()).toEqual(first)
+    expect(await save(login)).toMatchObject({ success: true })
+  })
+  it.each([false, true])(
+    'keeps the original login on write failure even if reopening also fails (%s)',
+    async (failReopen) => {
+      const { store, drafts, first, open, save, browserProfileId } = await setup()
+      vi.spyOn(store, 'save').mockRejectedValueOnce(new Error('disk'))
+      if (failReopen) {
+        const persist = drafts.save.bind(drafts)
+        vi.spyOn(drafts, 'save')
+          .mockImplementationOnce(persist)
+          .mockRejectedValueOnce(new Error('rollback disk'))
+      }
+      expect(await save()).toMatchObject({ success: false, error: { code: 'STORAGE_UNAVAILABLE' } })
+      expect(await open()).toEqual(first)
+      if (!failReopen) expect(await drafts.load()).toMatchObject([{ state: 'open' }])
+      expect(await save()).toMatchObject({ success: true, data: { account: { browserProfileId } } })
+      expect(await open()).toMatchObject({ data: { kind: 'account', browserProfileId } })
+    },
+  )
+  it('never clears a promoted profile after a failed draft-index write or restart', async () => {
+    const { service, store, drafts, save, draftId, browserProfileId } = await setup()
+    const persist = drafts.save.bind(drafts)
+    vi.spyOn(drafts, 'save')
+      .mockImplementationOnce(persist)
+      .mockRejectedValueOnce(new Error('index disk'))
+    const saved = await save()
+    if (!saved.success) throw Error(saved.error.message)
+    const cleanup = vi.fn(async () => {})
+    expect(await service.cancelDraft(PROJECT_ID, draftId, null, cleanup)).toMatchObject({
+      success: false,
+      error: { code: 'DRAFT_NOT_FOUND' },
+    })
+    expect(cleanup).not.toHaveBeenCalled()
+    const reloaded = new WebResourceService(store, drafts)
+    await reloaded.load()
+    expect(
+      await reloaded.cancelDraft(PROJECT_ID, draftId, browserProfileId, cleanup),
+    ).toMatchObject({ success: false, error: { code: 'DRAFT_NOT_FOUND' } })
+    await reloaded.reconcileDrafts(cleanup)
+    expect(cleanup).not.toHaveBeenCalled()
+    expect(await drafts.load()).toHaveLength(0)
+    expect(await reloaded.resolveSiteLogin(PROJECT_ID, { origin })).toMatchObject({
+      data: { kind: 'account', browserProfileId },
+    })
+  })
+  it('keeps a registered profile out of pending cleanup even after archiving', async () => {
+    const { service, store, drafts, save } = await setup()
+    const [old] = await drafts.load()
+    const saved = await save()
+    if (!saved.success) throw Error(saved.error.message)
+    await service.archiveAccount(saved.data.account.id)
+    await drafts.save([{ ...old, state: 'cleanup-pending' }])
+    const reloaded = new WebResourceService(store, drafts)
+    await reloaded.load()
+    const cleanup = vi.fn(async () => {})
+    await reloaded.reconcileDrafts(cleanup)
+    expect(cleanup).not.toHaveBeenCalled()
+    expect(await drafts.load()).toHaveLength(0)
+  })
+  it('restores only an exact draft or the account it became, including after restart', async () => {
+    const { service, draftId, first, store, drafts, save, browserProfileId } = await setup()
+    const request = { restoreDraftId: draftId }
+    expect(await service.resolveSiteLogin(PROJECT_ID, request)).toEqual(first)
+    expect(await service.resolveSiteLogin(OTHER_PROJECT_ID, request)).toMatchObject({
+      success: false,
+    })
+    const saved = await save()
+    if (!saved.success) throw Error(saved.error.message)
+    const reloaded = new WebResourceService(store, drafts)
+    await reloaded.load()
+    expect(await reloaded.resolveSiteLogin(PROJECT_ID, request)).toMatchObject({
+      success: true,
+      data: { kind: 'account', accountId: saved.data.account.id, browserProfileId },
+    })
+    const unrelated = await reloaded.saveDraft(
+      PROJECT_ID,
+      {
+        workspaceRef: baseInput.workspaceRef,
+        draftId: OTHER_PROJECT_ID,
+        tabId: 'old',
+        displayName: '其他',
+      },
+      { url: origin, title: '控制台', profileId: browserProfileId },
+    )
+    expect(unrelated).toMatchObject({ success: false, error: { code: 'DRAFT_NOT_FOUND' } })
+    await reloaded.archiveAccount(saved.data.account.id)
+    expect(await reloaded.resolveSiteLogin(PROJECT_ID, request)).toMatchObject({
+      success: false,
+      error: { code: 'DRAFT_NOT_FOUND' },
+    })
+    expect(await drafts.load()).toEqual([])
+  })
+  it('protects a registered profile even when cancellation races a separate account import', async () => {
+    const { service, draftId, browserProfileId, open } = await setup()
+    const imported = await service.createConnection(
+      { ...baseInput, entryUrl: origin },
+      PROJECT_ID,
+      browserProfileId,
+    )
+    expect(imported.success).toBe(true)
+    expect(await open()).toMatchObject({ data: { kind: 'account', browserProfileId } })
+    const cleanup = vi.fn(async () => {})
+    expect(await service.cancelDraft(PROJECT_ID, draftId, null, cleanup)).toMatchObject({
+      success: false,
+      error: { code: 'DRAFT_NOT_FOUND' },
+    })
+    expect(cleanup).not.toHaveBeenCalled()
+  })
+  it('keeps the new shared draft after archiving the default and adding another account', async () => {
+    const { service, open, save } = await setup()
+    const saved = await save()
+    if (!saved.success) throw Error(saved.error.message)
+    await service.archiveAccount(saved.data.account.id)
+    const next = await open()
+    expect(next).toMatchObject({ data: { kind: 'draft' } })
+    const other = await service.createConnection({ ...baseInput, entryUrl: origin }, PROJECT_ID)
+    if (!other.success) throw Error(other.error.message)
+    expect(await open()).toEqual(next)
+    expect(
+      await service.resolveSiteLogin(PROJECT_ID, {
+        origin,
+        selectedAccountId: other.data.account.id,
+      }),
+    ).toMatchObject({ data: { kind: 'account', accountId: other.data.account.id } })
+    expect(await open()).toEqual(next)
+  })
+  it('honors both concurrent choices without changing the first committed default', async () => {
+    const service = new WebResourceService(new WebResourceStore(storePath))
+    await service.load()
+    const create = async (label: string) => {
+      const result = await service.createConnection(
+        { ...baseInput, entryUrl: origin, accountLabel: label },
+        PROJECT_ID,
+      )
+      if (!result.success) throw Error(result.error.message)
+      return result.data.account.id
+    }
+    const a = await create('主账号')
+    const b = await create('运营账号')
+    const select = (selectedAccountId?: string) =>
+      service.resolveSiteLogin(PROJECT_ID, { origin, selectedAccountId })
+    for (const r of await Promise.all([select(), select()]))
+      expect(r).toMatchObject({ data: { kind: 'choose' } })
+    const [one, two] = await Promise.all([select(a), select(b)])
+    expect(one).toMatchObject({ data: { kind: 'account', accountId: a } })
+    expect(two).toMatchObject({ data: { kind: 'account', accountId: b } })
+    expect(await select()).toEqual(one)
+    await service.archiveAccount(b)
+    expect(await select(b)).toMatchObject({ success: false, error: { code: 'RESOURCE_NOT_FOUND' } })
+  })
+})

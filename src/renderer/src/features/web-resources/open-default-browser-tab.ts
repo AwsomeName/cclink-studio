@@ -1,7 +1,8 @@
 import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
 import { useBrowserStore } from '../../stores/browser-store'
 import { currentTabWorkspace, useTabStore } from '../../stores/tab-store'
-import { browserSiteKey } from '../browser/browser-site-key'
+import type { SiteLoginBinding } from '@shared/web-resources/web-resource-types'
+import { useToastStore } from '../../components/common/Toast'
 import { getBrowserTabMode } from '../browser/browser-tab-mode'
 
 export const EMPTY_BROWSER_TAB_URL = 'about:blank'
@@ -24,45 +25,20 @@ export interface OpenDefaultBrowserTabOptions {
   /** 来自 BrowserManager 的可见新页请求，不能由工具参数指定。 */
   newTabId?: string
   reuseSiteLogin?: boolean
+  blankTabId?: string
 }
 
-export interface ReusableDraftBinding {
-  browserProfile: string
-  draftId: string
-}
+type DraftAllocation = { binding: { browserProfile: string; draftId: string } } | { error: string }
 
-/**
- * 查找同一项目中、当前停在同一网站的未保存登录环境。只有恰好一个候选时才复用：
- * 用户在同站开了两个不同环境（通常是两个不同账号）时无法判断该用哪个，退回新建环境。
- * 已保存账号不参与自动复用，打开账号仍走“网站与账号”的显式选择。
- */
-export function findReusableDraftBinding(
+async function allocateDraft(
   workspaceRef: WorkspaceRef,
-  targetUrl: string | null | undefined,
-  excludeTabId?: string | null,
-): ReusableDraftBinding | null {
-  const siteKey = browserSiteKey(targetUrl)
-  const workspaceKey = workspaceRefKey(workspaceRef)
-  if (!siteKey) return null
-  const browserTabs = useBrowserStore.getState().tabs
-  const candidates = new Map<string, ReusableDraftBinding>()
-  for (const tab of useTabStore.getState().tabs) {
-    if (tab.type !== 'browser' || tab.id === excludeTabId) continue
-    if (getBrowserTabMode(tab) !== 'account-draft') continue
-    if (!tab.workspaceRef || workspaceRefKey(tab.workspaceRef) !== workspaceKey) continue
-    const currentUrl = browserTabs[tab.id]?.url || tab.initialUrl
-    if (browserSiteKey(currentUrl) !== siteKey) continue
-    const draftId = tab.webResourceDraftRef!.draftId
-    candidates.set(draftId, { browserProfile: tab.browserProfile!, draftId })
-  }
-  return candidates.size === 1 ? [...candidates.values()][0] : null
-}
-
-type DraftAllocation = { binding: ReusableDraftBinding } | { error: string }
-
-async function allocateDraft(workspaceRef: WorkspaceRef): Promise<DraftAllocation> {
+  isolated = false,
+): Promise<DraftAllocation> {
   try {
-    const result = await window.cclinkStudio.webResources.beginDraft({ workspaceRef })
+    const result = await window.cclinkStudio.webResources.beginDraft({
+      workspaceRef,
+      ...(isolated ? { isolated: true } : {}),
+    })
     if (!result.success) return { error: result.error.message || '账号服务暂不可用' }
     return {
       binding: { browserProfile: result.data.browserProfileId, draftId: result.data.draftId },
@@ -70,6 +46,77 @@ async function allocateDraft(workspaceRef: WorkspaceRef): Promise<DraftAllocatio
   } catch (error) {
     return { error: (error instanceof Error ? error.message : String(error)) || '账号服务暂不可用' }
   }
+}
+
+async function chooseDefault(
+  origin: string,
+  accounts: Extract<SiteLoginBinding, { kind: 'choose' }>['accounts'],
+): Promise<string | undefined> {
+  const size = 5
+  let start = 0
+  for (;;) {
+    const group = accounts.slice(start, start + size)
+    const more = accounts.length > size
+    const buttons = group.map((a) => a.label + ' · ' + new URL(a.origin).host)
+    if (more) buttons.push('下一组')
+    buttons.push('取消')
+    const { response } = await window.cclinkStudio.dialog.showMessageBox({
+      type: 'question',
+      title: '选择默认账号',
+      message: '用哪个账号打开 ' + new URL(origin).host + '？',
+      detail: '这个项目中，普通标签会共用所选账号。其他账号仍可单独打开。',
+      buttons,
+      defaultId: buttons.length - 1,
+      cancelId: buttons.length - 1,
+    })
+    if (!more || response !== group.length) return group[response]?.id
+    start = start + size >= accounts.length ? 0 : start + size
+  }
+}
+
+async function siteLogin(workspaceRef: WorkspaceRef, origin: string, blankDraftId?: string) {
+  const input = { workspaceRef, origin, blankDraftId }
+  const first = await window.cclinkStudio.webResources.resolveSiteLogin(input)
+  if (!first.success) {
+    // Failure to allocate an ordinary session must not block local browsing.
+    // Never substitute a different environment after an explicit account choice.
+    if (
+      [
+        'PROJECT_REQUIRED',
+        'SERVICE_UNAVAILABLE',
+        'STORAGE_UNAVAILABLE',
+        'RESOURCE_LIMIT_REACHED',
+      ].includes(first.error.code)
+    ) {
+      return draftFields({ error: first.error.message })
+    }
+    throw new Error(first.error.message)
+  }
+  let binding = first.data
+  if (binding.kind === 'choose') {
+    const selectedAccountId = await chooseDefault(origin, binding.accounts)
+    if (
+      !selectedAccountId ||
+      workspaceRefKey(currentTabWorkspace()) !== workspaceRefKey(workspaceRef)
+    )
+      return null
+    const result = await window.cclinkStudio.webResources.resolveSiteLogin({
+      ...input,
+      selectedAccountId,
+    })
+    if (!result.success) throw new Error(result.error.message)
+    binding = result.data
+    if (binding.kind !== 'account' || binding.accountId !== selectedAccountId)
+      throw new Error('账号选择已变化，请重新打开网站')
+  }
+  if (binding.kind === 'account')
+    return {
+      browserProfile: binding.browserProfileId,
+      webResourceRef: { accountId: binding.accountId },
+    }
+  return draftFields({
+    binding: { browserProfile: binding.browserProfileId, draftId: binding.draftId },
+  })
 }
 
 function discardUnopened(workspaceRef: WorkspaceRef, draftId: string): void {
@@ -99,38 +146,61 @@ async function openBrowserTab(
   const current = () => workspaceRefKey(currentTabWorkspace()) === workspaceRefKey(workspaceRef)
   const stale = { tabId: '', saveable: false, error: '来源项目已切换' }
   if (!current()) return stale
-  const reusable =
-    !requireSaveable && options.reuseSiteLogin
-      ? findReusableDraftBinding(workspaceRef, options.initialUrl)
-      : null
-  const allocation = reusable ? { binding: reusable } : await allocateDraft(workspaceRef)
-  if ('error' in allocation && requireSaveable)
-    return { tabId: '', saveable: false, error: allocation.error }
+  const initialUrl = options.initialUrl ?? EMPTY_BROWSER_TAB_URL
+  const blankId = options.blankTabId
+  const blank = blankId ? useTabStore.getState().tabs.find((t) => t.id === blankId) : undefined
+  const blankDraftId = blank?.webResourceDraftRef?.draftId
+  if (blankId && !blankDraftId) return stale
+  const ordinary = !requireSaveable && !options.newTabId && options.reuseSiteLogin !== false
+  let fields: NonNullable<Awaited<ReturnType<typeof siteLogin>>>
+  let ownedDraft: string | undefined
+  if (ordinary && /^https?:\/\//i.test(initialUrl)) {
+    try {
+      const resolved = await siteLogin(workspaceRef, new URL(initialUrl).origin, blankDraftId)
+      if (!resolved) return { tabId: '', saveable: false }
+      fields = resolved
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      useToastStore.getState().show(message, 'error')
+      return { tabId: '', saveable: false, error: message }
+    }
+  } else {
+    const allocation = await allocateDraft(workspaceRef, !ordinary)
+    if ('error' in allocation && requireSaveable)
+      return { tabId: '', saveable: false, error: allocation.error }
+    if ('binding' in allocation) ownedDraft = allocation.binding.draftId
+    fields = draftFields(allocation)
+  }
   const tab = {
     title: options.title?.trim() || '浏览器',
-    initialUrl: options.initialUrl ?? EMPTY_BROWSER_TAB_URL,
+    initialUrl,
     workspaceRef,
-    ...draftFields(allocation),
+    ...fields,
   }
   const store = useTabStore.getState()
   if (
     !current() ||
+    (blankId &&
+      (store.activeTabId !== blankId ||
+        store.tabs.find((t) => t.id === blankId)?.webResourceDraftRef?.draftId !== blankDraftId ||
+        (useBrowserStore.getState().tabs[blankId]?.url || blank?.initialUrl) !==
+          EMPTY_BROWSER_TAB_URL)) ||
     (options.newTabId &&
-      !store.adoptBrowserRuntimeTab({
-        ...tab,
-        id: options.newTabId,
-        activate: false,
-      }))
+      !store.adoptBrowserRuntimeTab({ ...tab, id: options.newTabId, activate: false }))
   ) {
-    if (!reusable && 'binding' in allocation)
-      discardUnopened(workspaceRef, allocation.binding.draftId)
+    if (ownedDraft) discardUnopened(workspaceRef, ownedDraft)
     return stale
+  }
+  if (blankId && (fields.browserProfile === blank?.browserProfile || !fields.browserProfile)) {
+    if (!fields.browserProfile)
+      useToastStore.getState().show('未能共享登录，继续使用当前标签的登录环境', 'warning')
+    return { tabId: blankId, saveable: true }
   }
   if (!options.newTabId) store.openTab({ ...tab, type: 'browser', icon: '🌐', forceNew: true })
   const tabId = options.newTabId ?? useTabStore.getState().activeTabId
   if (!tabId) throw new Error('浏览器 Tab 创建失败')
-  return 'error' in allocation
-    ? { tabId, saveable: false, error: allocation.error }
+  return 'browserSaveError' in fields && fields.browserSaveError
+    ? { tabId, saveable: false, error: fields.browserSaveError }
     : { tabId, saveable: true }
 }
 

@@ -1,3 +1,4 @@
+import { browserSiteKey } from '@shared/web-resources/browser-site-key'
 import { useEffect, useState } from 'react'
 import { useUIStore } from '../../stores/ui-store'
 import type { Tab } from '../../types'
@@ -37,13 +38,17 @@ export function BrowserAccountMenu({
         const current = accounts.find((item) => item.id === accountId)
         const website = result.data.websites.find((item) => item.id === current?.websiteId)
         if (!current || !website) throw new Error('该账号已归档或删除，请在网站与账号中核对')
+        const key = browserSiteKey(website.origin)
+        const sameSite = new Set(
+          result.data.websites
+            .filter((w) => key && browserSiteKey(w.origin) === key)
+            .map((w) => w.id),
+        )
         setSite({
           label: current.label,
           name: website.name,
           url: website.entryUrl,
-          other: accounts.filter(
-            (item) => item.websiteId === current.websiteId && item.id !== accountId,
-          ),
+          other: accounts.filter((item) => sameSite.has(item.websiteId) && item.id !== accountId),
         })
       })
       .catch((cause) => {

@@ -1,7 +1,10 @@
-import { randomUUID } from 'node:crypto'
+import { browserSiteKey } from '../../shared/web-resources/browser-site-key'
+import { createHash, randomUUID } from 'node:crypto'
 import type {
   ClaimLegacyWebConnectionsSummary,
   BeginWebResourceDraftResult,
+  SiteLoginRequest,
+  SiteLoginBinding,
   CancelWebResourceDraftResult,
   CreateWebConnectionInput,
   SaveWebResourceDraftInput,
@@ -35,6 +38,12 @@ function normalizedKey(value: string): string {
   return value.trim().toLocaleLowerCase()
 }
 
+function fromDraft(account: WebAccount, id: string): boolean {
+  return account.sourceDraftId
+    ? account.sourceDraftId === id
+    : account.browserProfileId === 'web-draft-' + id
+}
+
 function publicError(error: unknown): WebResourceOperationResult<never> {
   const message = error instanceof Error ? error.message : String(error)
   return {
@@ -44,6 +53,15 @@ function publicError(error: unknown): WebResourceOperationResult<never> {
       message: message.includes('限制') ? message : '网站与账号数据保存失败',
     },
   }
+}
+
+function siteScope(workspaceId: string, origin: string): string | undefined {
+  const site = browserSiteKey(origin)
+  return site
+    ? createHash('sha256')
+        .update(JSON.stringify([workspaceId, site]))
+        .digest('hex')
+    : undefined
 }
 
 export class WebResourceService {
@@ -64,6 +82,11 @@ export class WebResourceService {
     }
     try {
       this.assertReferentialIntegrity(this.snapshot)
+      // The account file is committed first. An interrupted index write must never
+      // give cleanup ownership of a registered profile, including archived accounts.
+      this.drafts = this.drafts
+        .filter((draft) => !this.resolveAccountIdByProfile(draft.browserProfileId))
+        .map((draft) => (draft.state === 'saving' ? { ...draft, state: 'open' } : draft))
     } catch (error) {
       throw new WebServiceStartupError(
         'validate-state',
@@ -74,21 +97,140 @@ export class WebResourceService {
     }
   }
 
+  /** Resolve and reserve in one mutation so simultaneous first tabs cannot fork the login. */
+  async resolveSiteLogin(
+    workspaceId: string,
+    input: SiteLoginRequest,
+  ): Promise<WebResourceOperationResult<SiteLoginBinding>> {
+    return this.mutate<SiteLoginBinding>(async () => {
+      const snapshot = this.snapshot
+      if (!snapshot) return this.unavailable()
+      if ('restoreDraftId' in input) {
+        const id = input.restoreDraftId
+        const account = snapshot.accounts.find((a) => fromDraft(a, id))
+        if (account && !account.archivedAt && !account.mergedIntoAccountId) {
+          return {
+            success: true,
+            data: {
+              kind: 'account',
+              accountId: account.id,
+              browserProfileId: account.browserProfileId,
+            },
+          }
+        }
+        const draft = this.drafts.find(
+          (d) => d.id === id && d.workspaceId === workspaceId && d.state === 'open',
+        )
+        if (!draft || account) return this.draftNotFound()
+        return {
+          success: true,
+          data: { kind: 'draft', draftId: id, browserProfileId: draft.browserProfileId },
+        }
+      }
+      const key = siteScope(workspaceId, input.origin)
+      if (!key) return { success: false, error: { code: 'INVALID_INPUT', message: '网站地址无效' } }
+      const blank = input.blankDraftId
+        ? this.drafts.find(
+            (d) =>
+              d.id === input.blankDraftId && d.workspaceId === workspaceId && d.state === 'open',
+          )
+        : undefined
+      if (input.blankDraftId && !blank) return this.draftNotFound()
+      const useDraft = (
+        draft: WebResourceDraftRecord,
+      ): WebResourceOperationResult<SiteLoginBinding> => ({
+        success: true,
+        data: { kind: 'draft', draftId: draft.id, browserProfileId: draft.browserProfileId },
+      })
+      // An explicit “add account” blank must not acquire the ordinary login on first navigation.
+      if (blank?.isolated) return useDraft(blank)
+      const savedId = snapshot.browserDefaults?.[key]
+      const draft = this.drafts.find(
+        (d) => d.workspaceId === workspaceId && d.siteScope === key && d.state === 'open',
+      )
+      const site = browserSiteKey(input.origin)
+      const origins = new Map(
+        snapshot.websites
+          .filter((w) => browserSiteKey(w.origin) === site)
+          .map((w) => [w.id, w.origin]),
+      )
+      const accounts = snapshot.accounts.filter(
+        (a) => !a.archivedAt && !a.mergedIntoAccountId && origins.has(a.websiteId),
+      )
+      const selected = accounts.find((a) => a.id === input.selectedAccountId)
+      if (input.selectedAccountId && !selected) {
+        return {
+          success: false,
+          error: { code: 'RESOURCE_NOT_FOUND', message: '该账号已失效，请重新打开网站' },
+        }
+      }
+      // Two first-open dialogs can resolve in either order. Honor the clicked
+      // account for this tab without replacing another tab's committed default.
+      const current = accounts.find((a) => a.id === savedId)
+      // An archived preference must not displace the new shared draft when
+      // another account is added later.
+      if (draft && !current && !selected) return useDraft(draft)
+      const account =
+        selected ?? current ?? (!savedId && accounts.length === 1 ? accounts[0] : undefined)
+      if (account) {
+        if (!current && !draft) {
+          const next = {
+            ...snapshot,
+            revision: snapshot.revision + 1,
+            browserDefaults: { ...snapshot.browserDefaults, [key]: account.id },
+          }
+          await this.store.save(next)
+          this.snapshot = next
+        }
+        return {
+          success: true,
+          data: {
+            kind: 'account',
+            accountId: account.id,
+            browserProfileId: account.browserProfileId,
+          },
+        }
+      }
+      if (accounts.length) {
+        return {
+          success: true,
+          data: {
+            kind: 'choose',
+            accounts: accounts.map((a) => ({
+              id: a.id,
+              label: a.label,
+              origin: origins.get(a.websiteId)!,
+            })),
+          },
+        }
+      }
+      if (blank && !blank.siteScope) {
+        const next = this.drafts.map((d) => (d.id === blank.id ? { ...d, siteScope: key } : d))
+        await this.draftStore.save(next)
+        this.drafts = next
+        return useDraft(blank)
+      }
+      const created = await this.createDraftNow(workspaceId, undefined, false, key)
+      return created.success ? { success: true, data: { kind: 'draft', ...created.data } } : created
+    })
+  }
+
   async beginDraft(
     workspaceId: string,
     existingBrowserProfileId?: string | null,
+    isolated = false,
   ): Promise<WebResourceOperationResult<BeginWebResourceDraftResult>> {
     return this.mutate(async () => {
       if (!this.snapshot) return this.unavailable()
       if (existingBrowserProfileId) {
         const saved = this.getConnectionByProfile(existingBrowserProfileId)
-        if (saved) {
+        if (saved || this.resolveAccountIdByProfile(existingBrowserProfileId)) {
           return {
             success: false,
             error: {
               code: 'DUPLICATE_ACCOUNT',
               message: '当前登录环境已经保存为全局账号',
-              context: { existingAccountId: saved.account.id },
+              ...(saved ? { context: { existingAccountId: saved.account.id } } : {}),
             },
           }
         }
@@ -114,26 +256,37 @@ export class WebResourceService {
           }
         }
       }
-      if (this.drafts.length >= 200) {
-        return {
-          success: false,
-          error: { code: 'RESOURCE_LIMIT_REACHED', message: '未完成的网站账号草稿过多' },
-        }
-      }
-      const id = randomUUID()
-      const now = new Date().toISOString()
-      const record: WebResourceDraftRecord = {
-        id,
-        workspaceId,
-        browserProfileId: existingBrowserProfileId ?? `web-draft-${id}`,
-        state: 'open',
-        createdAt: now,
-        updatedAt: now,
-      }
-      await this.draftStore.save([...this.drafts, record])
-      this.drafts = [...this.drafts, record]
-      return { success: true, data: { draftId: id, browserProfileId: record.browserProfileId } }
+      return this.createDraftNow(workspaceId, existingBrowserProfileId, isolated)
     })
+  }
+
+  private async createDraftNow(
+    workspaceId: string,
+    existingBrowserProfileId?: string | null,
+    isolated = false,
+    siteScope?: string,
+  ): Promise<WebResourceOperationResult<BeginWebResourceDraftResult>> {
+    if (this.drafts.length >= 200) {
+      return {
+        success: false,
+        error: { code: 'RESOURCE_LIMIT_REACHED', message: '未完成的网站账号草稿过多' },
+      }
+    }
+    const id = randomUUID()
+    const now = new Date().toISOString()
+    const record: WebResourceDraftRecord = {
+      id,
+      workspaceId,
+      ...(isolated ? { isolated } : {}),
+      ...(siteScope ? { siteScope } : {}),
+      browserProfileId: existingBrowserProfileId ?? `web-draft-${id}`,
+      state: 'open',
+      createdAt: now,
+      updatedAt: now,
+    }
+    await this.draftStore.save([...this.drafts, record])
+    this.drafts = [...this.drafts, record]
+    return { success: true, data: { draftId: id, browserProfileId: record.browserProfileId } }
   }
 
   async saveDraft(
@@ -150,7 +303,9 @@ export class WebResourceService {
         const converted = browserState.profileId
           ? this.getConnectionByProfile(browserState.profileId)
           : undefined
-        return converted ? { success: true, data: converted } : this.draftNotFound()
+        return converted && fromDraft(converted.account, input.draftId)
+          ? { success: true, data: converted }
+          : this.draftNotFound()
       }
       if (browserState.profileId !== draft.browserProfileId) {
         return {
@@ -173,6 +328,17 @@ export class WebResourceService {
           error: {
             code: 'INVALID_BROWSER_STATE',
             message: '请先在当前标签页打开要保存的网站',
+          },
+        }
+      }
+      if (draft.state === 'cleanup-pending') return this.draftNotFound()
+      if (draft.siteScope && draft.siteScope !== siteScope(workspaceId, url.origin)) {
+        return {
+          success: false,
+          error: {
+            code: 'DRAFT_MISMATCH',
+            message:
+              '此标签与原网站共享登录。请在新标签中直接打开当前网站后再保存账号。原登录和页面已保留。',
           },
         }
       }
@@ -206,7 +372,8 @@ export class WebResourceService {
         draft.browserProfileId,
         true,
         input.duplicateResolution === 'save-another',
-      )
+        draft,
+      ).catch(publicError)
       if (!created.success) {
         const reopened = {
           ...savingDraft,
@@ -214,11 +381,12 @@ export class WebResourceService {
           updatedAt: new Date().toISOString(),
         }
         const reopenedDrafts = this.drafts.map((item) => (item.id === draft.id ? reopened : item))
-        await this.draftStore.save(reopenedDrafts)
+        // Keep the live binding even if the disk is still unavailable. A persisted
+        // "saving" record without an account is also reopened on startup.
         this.drafts = reopenedDrafts
+        await this.draftStore.save(reopenedDrafts)
         return created
       }
-      await this.removeDraftBestEffort(draft.id)
       return created
     })
   }
@@ -234,6 +402,10 @@ export class WebResourceService {
         (item) => item.id === draftId && item.workspaceId === workspaceId,
       )
       if (!draft) return this.draftNotFound()
+      if (this.resolveAccountIdByProfile(draft.browserProfileId)) {
+        await this.removeDraftBestEffort(draft.id)
+        return this.draftNotFound()
+      }
       if (browserProfileId && browserProfileId !== draft.browserProfileId) {
         return {
           success: false,
@@ -268,7 +440,7 @@ export class WebResourceService {
     await this.mutate(async () => {
       const remaining: WebResourceDraftRecord[] = []
       for (const draft of this.drafts) {
-        if (this.getConnectionByProfile(draft.browserProfileId)) continue
+        if (this.resolveAccountIdByProfile(draft.browserProfileId)) continue
         // 普通网页也使用草稿 Profile。重启不能把仍可恢复的网页登录环境当作垃圾清理。
         // saving 且尚无账号记录表示保存被中断，恢复为可重试草稿。
         if (draft.state !== 'cleanup-pending') {
@@ -674,6 +846,7 @@ export class WebResourceService {
     browserProfileId: string,
     loginConfirmed = false,
     allowDuplicateLabel = false,
+    sourceDraft?: WebResourceDraftRecord,
   ): Promise<WebResourceOperationResult<WebResourceConnection>> {
     if (!this.snapshot) {
       return {
@@ -776,6 +949,9 @@ export class WebResourceService {
       }
     }
 
+    // A separate import can also register a profile held by a live draft.
+    const registered =
+      sourceDraft ?? this.drafts.find((d) => d.browserProfileId === browserProfileId)
     const account: WebAccount = {
       id: randomUUID(),
       websiteId: website.id,
@@ -785,11 +961,15 @@ export class WebResourceService {
       browserProfileId,
       loginHint: input.loginHint,
       loginConfirmedAt: loginConfirmed ? now : undefined,
+      ...(registered ? { sourceDraftId: registered.id } : {}),
       createdAt: now,
       updatedAt: now,
     }
     const next: WebResourceSnapshot = {
-      schemaVersion: 3,
+      ...current,
+      ...(sourceDraft?.siteScope
+        ? { browserDefaults: { ...current.browserDefaults, [sourceDraft.siteScope]: account.id } }
+        : {}),
       revision: current.revision + 1,
       websites: current.websites.some((item) => item.id === website.id)
         ? current.websites
@@ -803,6 +983,7 @@ export class WebResourceService {
 
     await this.store.save(next)
     this.snapshot = next
+    if (registered) await this.removeDraftBestEffort(registered.id)
     return {
       success: true,
       data: {
@@ -886,9 +1067,9 @@ export class WebResourceService {
 
   private async removeDraftBestEffort(draftId: string): Promise<void> {
     const remaining = this.drafts.filter((item) => item.id !== draftId)
+    this.drafts = remaining
     try {
       await this.draftStore.save(remaining)
-      this.drafts = remaining
     } catch (error) {
       console.warn('[WebResourceService] 正式资源已保存，草稿索引将在下次启动时回收:', error)
     }

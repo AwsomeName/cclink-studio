@@ -22,6 +22,7 @@ const site = createServer((req, res) => {
   if (req.url === '/login') documentRequests++
   if (req.url === '/login?navigate') firstNavigationRequests++
   res.setHeader('Cache-Control', 'no-store')
+  res.setHeader('X-Fixture-Login', req.headers.cookie?.includes('fixture=active') ? 'yes' : 'no')
   res.setHeader('Content-Type', 'text/html; charset=utf-8')
   res.end(
     '<title>本地网站</title><input id="draft"><button onclick="document.cookie=\'fixture=active; Max-Age=3600; Path=/\'; this.textContent=\'已登录\'">登录</button><button type="button" id="record" onclick="window.receipts.push(document.querySelector(\'#draft\').value);document.querySelector(\'#receipt\').textContent=window.receipts.join(\' / \')">记录</button><output id="receipt"></output><div hidden id="saved">已就绪</div><script>window.boot=crypto.randomUUID(); window.receipts=[]</script>',
@@ -61,6 +62,7 @@ async function launch() {
   const ws = await waitFor(
     () => log.match(/DevTools listening on (ws:\/\/\S+)/)?.[1],
     'missing CDP',
+    240000,
   )
   browser = await chromium.connectOverCDP(ws)
   page = await waitFor(
@@ -71,8 +73,10 @@ async function launch() {
         .find((p) => p.url().includes(':' + rendererPort + '/')),
     'missing renderer',
   )
-  page.setDefaultTimeout(15000)
-  await page.waitForSelector('.main-window')
+  page.setDefaultTimeout(30000)
+  page.on('pageerror', (error) => console.error('renderer error', error.message))
+  // A cold renderer can outlast the main bundle on a busy development machine.
+  await page.waitForSelector('.main-window', { timeout: 210000 })
   await page.evaluate(async (path) => {
     const { openWorkspaceRef } =
       await import('/src/features/workspace-open/workspace-open-controller.ts')
@@ -314,14 +318,105 @@ try {
   const target = await findSite()
   const save = page.getByRole('button', { name: '保存账号和登录状态', exact: true })
   await save.waitFor()
-  if (!realCodex) await target.locator('#draft').fill('保留内容')
+  const tabById = (id) => page.locator(`[data-workbench-tab-id="${id}"]`).first()
+  const existing = await page.evaluate(
+    async () => (await import('/src/stores/tab-store.ts')).useTabStore.getState().activeTabId,
+  )
+  async function ordinary(suffix, blank = false) {
+    const requested = url + '?' + suffix
+    await page.evaluate(
+      async ({ workspace, requested, blank }) => {
+        const { openDefaultBrowserTab } =
+          await import('/src/features/web-resources/open-default-browser-tab.ts')
+        await openDefaultBrowserTab(
+          { kind: 'local', path: workspace },
+          { initialUrl: blank ? 'about:blank' : requested },
+        )
+      },
+      { workspace, requested, blank },
+    )
+    if (blank) {
+      const address = page.locator('.url-input:visible').first()
+      await address.fill(requested)
+      await address.press('Enter')
+    }
+    return waitFor(
+      () =>
+        browser
+          .contexts()
+          .flatMap((c) => c.pages())
+          .find((p) => p.url() === requested),
+      'missing ' + suffix,
+    )
+  }
+  async function checkRefresh(view, expected) {
+    const reload = page.locator('.browser-reload-button[aria-label="刷新"]:visible').first()
+    await reload.waitFor()
+    const [loaded] = await Promise.all([
+      view.waitForResponse((r) => r.url() === view.url() && r.request().isNavigationRequest(), {
+        timeout: 45000,
+      }),
+      reload.click(),
+    ])
+    assert.equal(loaded.headers()['x-fixture-login'], expected)
+    await view.waitForLoadState('domcontentloaded')
+  }
+  let shared
+  if (!realCodex) {
+    await target.locator('#draft').fill('保留内容')
+    shared = await ordinary('before-login')
+    await checkRefresh(shared, 'no')
+    await tabById(existing).click()
+  }
   await target.getByRole('button', { name: '登录' }).click()
+  if (shared) {
+    await page.evaluate(async () => {
+      const { useTabStore } = await import('/src/stores/tab-store.ts')
+      const store = useTabStore.getState()
+      store.activateTab(store.tabs.find((t) => t.initialUrl?.endsWith('?before-login')).id)
+    })
+    await checkRefresh(shared, 'yes')
+    const peerUrl = shared.url()
+    await shared.goto(peerUrl.replace('127.0.0.1', 'localhost'))
+    const refused = await page.evaluate(async () => {
+      const { useTabStore } = await import('/src/stores/tab-store.ts')
+      const tab = useTabStore.getState().getActiveTab()
+      return window.cclinkStudio.webResources.saveDraft({
+        workspaceRef: tab.workspaceRef,
+        tabId: tab.id,
+        draftId: tab.webResourceDraftRef.draftId,
+        displayName: 'wrong-site',
+      })
+    })
+    assert.equal(refused.error?.code, 'DRAFT_MISMATCH')
+    await shared.goto(peerUrl)
+    await checkRefresh(shared, 'yes')
+    const closed = await page.evaluate(async () => {
+      const { useTabStore } = await import('/src/stores/tab-store.ts')
+      const { closeTabWithDraftPolicy } = await import('/src/utils/close-tab.ts')
+      return closeTabWithDraftPolicy(useTabStore.getState().activeTabId)
+    })
+    assert.equal(closed, true)
+    await tabById(existing).click()
+    console.log('PASS cross-site save rejected and original session preserved')
+    console.log('PASS second ordinary page before login → toolbar refresh sees login on server')
+  }
   const boot = await target.evaluate(() => window.boot)
   const probe = realCodex ? await startCodexProbe(target, url) : null
   await save.click()
-  await page.getByLabel('账号手机号或平台用户名').fill('local-user')
+  // Focus switches back from the native browser view. Clear the suggested
+  // website title before typing and verify the exact label before submission.
+  const name = page.getByLabel('账号手机号或平台用户名')
+  await name.click()
+  await name.clear()
+  await name.fill('local-user')
+  assert.equal(await name.inputValue(), 'local-user')
   await page.getByRole('button', { name: '保存', exact: true }).click()
   await save.waitFor({ state: 'hidden' })
+  await page
+    .locator('.browser-account-button:visible')
+    .getByText('local-user', { exact: true })
+    .waitFor()
   assert.equal(await target.evaluate(() => window.boot), boot)
   assert.equal(await target.locator('#draft').inputValue(), probe?.before ?? '保留内容')
   const account = await page.evaluate(async (path) => {
@@ -333,8 +428,62 @@ try {
   assert.ok(account)
   if (probe) await probe.finish(account)
   console.log('PASS project home → login → save, same live document')
-  const tabById = (id) => page.locator(`[data-workbench-tab-id="${id}"]`).first()
   const newTabId = 'browser-request-' + randomUUID()
+  if (!realCodex) {
+    const reopened = await page.evaluate(async () => {
+      const { useTabStore } = await import('/src/stores/tab-store.ts')
+      const { reopenLastClosedTabs } = await import('/src/features/tab-recovery/tab-recovery.ts')
+      const result = await reopenLastClosedTabs()
+      const tab = useTabStore.getState().getActiveTab()
+      return {
+        count: result.restored,
+        account: tab?.webResourceRef?.accountId,
+        draft: !!tab?.webResourceDraftRef,
+        url: tab?.initialUrl,
+      }
+    })
+    assert.deepEqual(reopened, { count: 1, account, draft: false, url: url + '?before-login' })
+    const restored = await waitFor(
+      () =>
+        browser
+          .contexts()
+          .flatMap((c) => c.pages())
+          .find((p) => p !== shared && p.url() === reopened.url),
+      'missing restored peer',
+    )
+    await checkRefresh(restored, 'yes')
+    console.log('PASS close peer → save account → reopen peer with same account, URL and login')
+    const after = await ordinary('after-save', true)
+    await checkRefresh(after, 'yes')
+    await page.locator('.browser-account-button:visible').first().click()
+    await page
+      .getByRole('button', { name: /添加账号/ })
+      .first()
+      .click()
+    await save.waitFor()
+    const isolated = await waitFor(
+      () =>
+        browser
+          .contexts()
+          .flatMap((c) => c.pages())
+          .find((p) => p.url() === url && p !== target),
+      'missing isolated page',
+    )
+    await checkRefresh(isolated, 'no')
+    await isolated.getByRole('button', { name: '登录' }).click()
+    const normal = await ordinary('after-other')
+    await checkRefresh(normal, 'yes')
+    await normal.evaluate(() => {
+      document.cookie = 'fixture=; Max-Age=0; Path=/'
+    })
+    await tabById(existing).click()
+    await checkRefresh(target, 'no')
+    assert.equal(await isolated.evaluate(() => document.cookie.includes('fixture=active')), true)
+    await target.getByRole('button', { name: '登录' }).click()
+    console.log(
+      'PASS saved login via blank address bar, Add account isolated, logout only affects ordinary tabs',
+    )
+  }
   // Agent requests create background tabs. Select that exact tab before checking its toolbar.
   await page.evaluate(
     async ({ workspace, url, newTabId }) => {

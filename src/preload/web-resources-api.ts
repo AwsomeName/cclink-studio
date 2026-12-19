@@ -27,6 +27,7 @@ export const webResourcesApi: WebResourcesApiContract = {
   },
   getSnapshot: (input) => invokeIpcContract(webResourcesIpc.getSnapshot, input),
   createConnection: (input) => invokeIpcContract(webResourcesIpc.createConnection, input),
+  resolveSiteLogin: (input) => invokeIpcContract(webResourcesIpc.resolveSiteLogin, input),
   beginDraft: (input) => invokeIpcContract(webResourcesIpc.beginDraft, input),
   saveDraft: (input) => invokeIpcContract(webResourcesIpc.saveDraft, input),
   cancelDraft: (input) => invokeIpcContract(webResourcesIpc.cancelDraft, input),

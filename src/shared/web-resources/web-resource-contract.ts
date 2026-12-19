@@ -2,6 +2,7 @@ import { bindIpcParser, ipcArgs } from '../ipc/contract'
 import {
   archiveWebAccountGroupInputSchema,
   archiveWebAccountInputSchema,
+  resolveSiteLoginInputSchema,
   parseBeginWebResourceDraftInput,
   createWebAccountGroupInputSchema,
   mergeWebAccountsInputSchema,
@@ -48,6 +49,14 @@ export const webResourcesIpcContracts = {
         throw new Error(`IPC ${webResourcesIpc.createConnection.channel} 需要 1 个参数`)
       }
       return ipcArgs(parseCreateWebConnectionInput(args[0]))
+    },
+    invalidInputResult,
+  ),
+  resolveSiteLogin: bindIpcParser(
+    webResourcesIpc.resolveSiteLogin,
+    (args) => {
+      if (args.length !== 1) throw new Error('网站登录环境需要 1 个参数')
+      return ipcArgs(resolveSiteLoginInputSchema.parse(args[0]))
     },
     invalidInputResult,
   ),

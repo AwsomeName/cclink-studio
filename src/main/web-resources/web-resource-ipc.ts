@@ -69,6 +69,18 @@ export function registerWebResourceIpc(
   )
 
   registerTrustedIpcContract(
+    webResourcesIpcContracts.resolveSiteLogin,
+    trustedRendererGuard,
+    async (_event, input) => {
+      const service = getService()
+      if (!service) return unavailable()
+      const scope = await resolveBrowserScope(input, getWorkspaceStateService())
+      if (!scope.success) return scope
+      return service.resolveSiteLogin(scope.data, input)
+    },
+  )
+
+  registerTrustedIpcContract(
     webResourcesIpcContracts.beginDraft,
     trustedRendererGuard,
     async (_event, input) => {
@@ -102,7 +114,7 @@ export function registerWebResourceIpc(
           },
         }
       }
-      return service.beginDraft(projectId.data, adoptableProfileId)
+      return service.beginDraft(projectId.data, adoptableProfileId, input.isolated)
     },
   )
 

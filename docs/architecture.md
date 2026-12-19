@@ -191,9 +191,9 @@ Codex ACP。供应商无关的 Model Adapter 与自有模型循环尚未交付�
   收藏；“网站与账号”Activity 入口保留，用于管理已命名账号和运营矩阵。两个入口共享同一个
   Tab Store、`BrowserManager`、popup/新标签链路和恢复生命周期，不得创建第二种 Browser Tab、
   第二套窗口或第二个 Session owner。
-- 所有工作空间的普通 Browser Tab 在首次加载前统一由 `WebResourceService` 分配可持久化的草稿 Profile。用户可先
+- 普通 Browser Tab 在首次加载前由 `WebResourceService` 按项目和站点解析默认账号或可持久化的草稿 Profile（ADR 0074）。用户可先
   正常浏览和登录，点击“保存账号和登录状态”时只把当前草稿 Profile 原地登记为正式账号；不得
-  reload、切换 partition、复制 Cookie 或要求再次登录。同站仅有一个未保存登录环境时可在当前项目复用，
+  reload、切换 partition、复制 Cookie 或要求再次登录。同站普通页共享默认登录，多账号且无默认时由用户选定，
   「添加账号」始终新建独立草稿。popup 和网页新标签继承来源 Tab 的 Profile 与草稿引用。
 - `WebResourceService` 缺失或创建草稿失败时，普通浏览必须降级到 `BrowserManager` 默认 Session
   并继续可用；降级 Tab 不得伪装成可保存账号。已保存账号始终复用保存前的同一 Profile，关闭
@@ -215,7 +215,7 @@ Codex ACP。供应商无关的 Model Adapter 与自有模型循环尚未交付�
   `workspaceRef + accountId`，主进程解析全局账号、URL 和唯一 Profile，Workspace/Tab 层
   只在当前工作空间创建或激活 Browser Tab 投影。renderer 不得按当前 Tab、URL 或 Profile
   猜账号，也不得移动其他工作空间的 Tab。
-- 普通 Browser Tab 和“添加账号”快捷操作都先创建临时 Browser 草稿和独立 Profile，登录后只以一个显示名称保存；主进程
+- 普通 Browser Tab 无可复用环境时及“添加账号”快捷操作创建临时 Browser 草稿和独立 Profile，登录后只以一个显示名称保存；主进程
   从真实 Browser View 反查 URL、标题和 Profile。草稿记录可以保留发起工作空间用于 Tab
   和清理对账，但保存结果进入全局账号库。关闭未保存 Tab 会清理 Profile，异常退出遗留项
   由启动对账继续清理；正式资源与 Session 不随 Tab、工作空间或项目删除而删除。

@@ -128,8 +128,6 @@ export function recordClosedTabs(capture: TabCloseCapture, requestedCount: numbe
 
 interface RestoreContext {
   workspaceRef: WorkspaceRef
-  /** 原登录环境已清理时，同一批里共享它的 Tab 改为共享同一个新环境。 */
-  replacedDrafts: Map<string, { browserProfile: string; draftId: string }>
 }
 
 async function fileExists(filePath: string): Promise<boolean> {
@@ -158,50 +156,48 @@ async function openBrowserEntry(
     filePath: entry.filePath,
     workspaceRef: context.workspaceRef,
   }
-  if (entry.webResourceRef) {
+  const draftId = entry.webResourceDraftRef?.draftId
+  const accountId = entry.webResourceRef?.accountId
+  if (draftId || accountId) {
+    // A closed entry is a historical reference. Its draft may have been promoted
+    // in another tab, even across a restart. Never replace it with the site default.
+    if (!entry.browserProfile || (draftId && accountId)) return null
+    const workspaceRef = context.workspaceRef
+    const api = window.cclinkStudio.webResources
+    let savedId = accountId
+    if (draftId) {
+      const result = await api.resolveSiteLogin({ workspaceRef, restoreDraftId: draftId })
+      if (
+        !result.success ||
+        result.data.kind === 'choose' ||
+        result.data.browserProfileId !== entry.browserProfile
+      )
+        return null
+      if (result.data.kind === 'account') savedId = result.data.accountId
+      else if (result.data.draftId !== draftId) return null
+    } else if (accountId) {
+      const result = await api.resolveLaunch({ workspaceRef, accountId })
+      if (
+        !result.success ||
+        result.data.browserProfileId !== entry.browserProfile ||
+        result.data.webResourceRef.accountId !== accountId
+      )
+        return null
+    }
+    if (
+      workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef) !==
+      workspaceRefKey(workspaceRef)
+    )
+      return null
     tabStore.openTab({
       ...common,
-      browserProfile: entry.browserProfile ?? null,
-      webResourceRef: entry.webResourceRef,
-      // 账号入口会复用同账号页面，恢复记录则必须打开这个标签自己的网址。
+      browserProfile: entry.browserProfile,
+      ...(savedId
+        ? { webResourceRef: { accountId: savedId } }
+        : { webResourceDraftRef: { draftId: draftId! } }),
       forceNew: true,
     })
     return activeTabId()
-  }
-  const draftId = entry.webResourceDraftRef?.draftId
-  if (draftId && entry.browserProfile) {
-    if (isDraftAlive(draftId)) {
-      tabStore.openTab({
-        ...common,
-        browserProfile: entry.browserProfile,
-        webResourceDraftRef: { draftId },
-        forceNew: true,
-      })
-      return activeTabId()
-    }
-    const replaced = context.replacedDrafts.get(draftId)
-    if (replaced) {
-      tabStore.openTab({
-        ...common,
-        browserProfile: replaced.browserProfile,
-        webResourceDraftRef: { draftId: replaced.draftId },
-        forceNew: true,
-      })
-      return activeTabId()
-    }
-    const result = await openDefaultBrowserTab(context.workspaceRef, {
-      initialUrl: entry.url,
-      title: entry.title,
-      reuseSiteLogin: true,
-    })
-    const opened = useTabStore.getState().tabs.find((tab) => tab.id === result.tabId)
-    if (opened?.webResourceDraftRef && opened.browserProfile) {
-      context.replacedDrafts.set(draftId, {
-        browserProfile: opened.browserProfile,
-        draftId: opened.webResourceDraftRef.draftId,
-      })
-    }
-    return result.tabId
   }
   if (!entry.filePath) {
     const result = await openDefaultBrowserTab(context.workspaceRef, {
@@ -301,14 +297,14 @@ export async function restoreClosedBatch(
   if (entries.length === 0) return { restored: 0, missing: 0 }
   // 连点时不重复恢复；记录在 Tab 打开后才移除，期间登录环境一直被记录保留着。
   for (const entry of entries) restoring.add(`${batch.id}:${entry.id}`)
+  // Retain failed browser references for retry. Removing the last reference
+  // would otherwise trigger cleanup during a transient service outage.
+  const consumed = new Set<string>()
   try {
-    return await restoreEntries(batch, entries, workspaceRef)
+    return await restoreEntries(batch, entries, workspaceRef, consumed)
   } finally {
-    if (useRecentlyClosedStore.getState().workspaceKey === store.workspaceKey)
-      useRecentlyClosedStore.getState().remove(
-        batch.id,
-        entries.map((entry) => entry.id),
-      )
+    if (consumed.size && useRecentlyClosedStore.getState().workspaceKey === store.workspaceKey)
+      useRecentlyClosedStore.getState().remove(batch.id, [...consumed])
     for (const entry of entries) restoring.delete(`${batch.id}:${entry.id}`)
   }
 }
@@ -319,11 +315,13 @@ async function restoreEntries(
   batch: ClosedTabBatch,
   entries: ClosedTabEntry[],
   workspaceRef: WorkspaceRef,
+  consumed: Set<string>,
 ): Promise<RestoreResult> {
-  const context: RestoreContext = { workspaceRef, replacedDrafts: new Map() }
+  const context: RestoreContext = { workspaceRef }
   const reopened = new Map<string, string>()
   let missing = 0
   for (const entry of entries) {
+    if (entry.tabType !== 'browser') consumed.add(entry.id)
     try {
       const tabId = await openEntry(entry, context)
       if (
@@ -335,6 +333,7 @@ async function restoreEntries(
         missing += 1
         continue
       }
+      consumed.add(entry.id)
       reopened.set(entry.id, tabId)
       const tabStore = useTabStore.getState()
       if (entry.pinned) tabStore.setTabPinned(tabId, true)

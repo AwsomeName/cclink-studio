@@ -139,7 +139,7 @@ export function BrowserNewTabContent({
             </span>
             <div>
               <h2>已保存账号</h2>
-              <p>在同一个浏览器中打开独立的登录环境</p>
+              <p>同站标签默认共享登录，选择其他账号可单独打开</p>
             </div>
             <button
               type="button"

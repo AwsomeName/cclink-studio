@@ -168,7 +168,7 @@ export async function openRequestedBrowserTab(request: BrowserOpenTabRequest): P
   await openDefaultBrowserTab(activeWorkspaceRef, {
     initialUrl: request.initialUrl,
     newTabId: request.newTabId,
-    reuseSiteLogin: true,
+    reuseSiteLogin: false,
   })
 }
 

@@ -5,16 +5,20 @@ import { useBrowserStore } from '../../stores/browser-store'
 import { useTabStore } from '../../stores/tab-store'
 import {
   ensureBrowserTabBinding,
-  findReusableDraftBinding,
   openDefaultBrowserTab,
   openWebAccountDraftTab,
 } from './open-default-browser-tab'
 
 const workspaceRef = localWorkspaceRef('/workspace/current')
 const beginDraft = vi.fn()
+const resolveSiteLogin = vi.fn()
 
 beforeEach(() => {
   useWorkspaceStore.getState().commitActiveWorkspace(workspaceRef)
+  resolveSiteLogin.mockReset().mockResolvedValue({
+    success: true,
+    data: { kind: 'draft', draftId: 'ordinary-draft', browserProfileId: 'ordinary-profile' },
+  })
   beginDraft.mockReset()
   beginDraft.mockResolvedValue({
     success: true,
@@ -22,34 +26,13 @@ beforeEach(() => {
   })
   vi.stubGlobal('window', {
     cclinkStudio: {
-      webResources: { beginDraft },
+      webResources: { beginDraft, resolveSiteLogin },
       workspaceState: { setSection: vi.fn().mockResolvedValue({ success: true }) },
     },
   })
   useTabStore.setState({ tabs: [], activeTabId: null })
   useBrowserStore.setState({ tabs: {} })
 })
-
-function seedDraftTab(id: string, draftId: string, url: string, ref = workspaceRef): void {
-  useTabStore.setState((state) => ({
-    tabs: [
-      ...state.tabs,
-      {
-        id,
-        type: 'browser',
-        title: id,
-        icon: '🌐',
-        browserProfile: `profile-${draftId}`,
-        webResourceDraftRef: { draftId },
-        workspaceRef: ref,
-        initialUrl: 'about:blank',
-      },
-    ],
-  }))
-  useBrowserStore.setState((state) => ({
-    tabs: { ...state.tabs, [id]: { ...(state.tabs[id] ?? {}), url } as never },
-  }))
-}
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -124,7 +107,7 @@ describe('openWebAccountDraftTab', () => {
 
     const result = await openWebAccountDraftTab(workspaceRef)
 
-    expect(beginDraft).toHaveBeenCalledWith({ workspaceRef })
+    expect(beginDraft).toHaveBeenCalledWith({ workspaceRef, isolated: true })
     expect(result.success).toBe(true)
     expect(useTabStore.getState().tabs[0]).toMatchObject({
       id: result.tabId,
@@ -156,63 +139,75 @@ describe('openWebAccountDraftTab', () => {
     }
     useWorkspaceStore.getState().commitActiveWorkspace(remote)
     await expect(openWebAccountDraftTab(remote)).resolves.toMatchObject({ success: true })
-    expect(beginDraft).toHaveBeenCalledWith({ workspaceRef: remote })
+    expect(beginDraft).toHaveBeenCalledWith({ workspaceRef: remote, isolated: true })
   })
 })
 
 describe('same-site login reuse', () => {
-  it('opens a user-initiated tab in the existing login environment of the same site', async () => {
-    seedDraftTab('jlc-home', 'draft-jlc', 'https://www.jlc.com/newOrder/')
-
-    const result = await openDefaultBrowserTab(workspaceRef, {
-      initialUrl: 'https://member.jlc.com/',
-      reuseSiteLogin: true,
-    })
-
+  const url = 'https://dysms.console.aliyun.com/sign?private=1'
+  const saved = {
+    success: true,
+    data: { kind: 'account', browserProfileId: 'saved-profile', accountId: 'saved-id' },
+  }
+  it('uses the main-process account on every ordinary open without sending URL parameters', async () => {
+    resolveSiteLogin.mockResolvedValue(saved)
+    await openDefaultBrowserTab(workspaceRef, { initialUrl: url })
+    await openDefaultBrowserTab(workspaceRef, { initialUrl: url, reuseSiteLogin: true })
     expect(beginDraft).not.toHaveBeenCalled()
-    expect(result.saveable).toBe(true)
-    expect(useTabStore.getState().tabs.find((tab) => tab.id === result.tabId)).toMatchObject({
-      browserProfile: 'profile-draft-jlc',
-      webResourceDraftRef: { draftId: 'draft-jlc' },
+    expect(resolveSiteLogin).toHaveBeenCalledWith({
+      workspaceRef,
+      origin: 'https://dysms.console.aliyun.com',
     })
+    expect(useTabStore.getState().tabs).toHaveLength(2)
+    for (const t of useTabStore.getState().tabs)
+      expect(t).toMatchObject({
+        initialUrl: url,
+        browserProfile: 'saved-profile',
+        webResourceRef: { accountId: 'saved-id' },
+        webResourceDraftRef: undefined,
+      })
   })
-
-  it('keeps Agent or unmarked opens in a fresh environment', async () => {
-    seedDraftTab('jlc-home', 'draft-jlc', 'https://www.jlc.com/')
-
-    await openDefaultBrowserTab(workspaceRef, { initialUrl: 'https://www.jlc.com/' })
-
-    expect(beginDraft).toHaveBeenCalledTimes(1)
+  it('does not automatically select a saved account for Agent requests or Add account', async () => {
+    await openDefaultBrowserTab(workspaceRef, { initialUrl: url, newTabId: 'request' })
+    await openWebAccountDraftTab(workspaceRef, { initialUrl: url })
+    expect(resolveSiteLogin).not.toHaveBeenCalled()
+    expect(beginDraft).toHaveBeenCalledTimes(2)
+    expect(beginDraft).toHaveBeenCalledWith({ workspaceRef, isolated: true })
   })
-
-  it('does not guess when the same site has two different login environments', () => {
-    seedDraftTab('jlc-a', 'draft-a', 'https://www.jlc.com/')
-    seedDraftTab('jlc-b', 'draft-b', 'https://member.jlc.com/')
-
-    expect(findReusableDraftBinding(workspaceRef, 'https://www.jlc.com/')).toBeNull()
+  it('keeps the original blank tab when main reserves its own draft', async () => {
+    const { tabId } = await openDefaultBrowserTab(workspaceRef)
+    expect(
+      (await openDefaultBrowserTab(workspaceRef, { blankTabId: tabId, initialUrl: url })).tabId,
+    ).toBe(tabId)
+    expect(resolveSiteLogin).toHaveBeenCalledWith(
+      expect.objectContaining({ blankDraftId: 'ordinary-draft' }),
+    )
+    expect(useTabStore.getState().tabs).toHaveLength(1)
   })
-
-  it('never reuses another project, another site or a saved account', () => {
-    seedDraftTab('other-project', 'draft-x', 'https://www.jlc.com/', localWorkspaceRef('/other'))
-    seedDraftTab('other-site', 'draft-y', 'https://www.jlc-smt.com/order')
-    useTabStore.setState((state) => ({
-      tabs: [
-        ...state.tabs,
-        {
-          id: 'saved',
-          type: 'browser',
-          title: 'saved',
-          icon: '🌐',
-          browserProfile: 'saved-profile',
-          webResourceRef: { accountId: 'account-1' },
-          workspaceRef,
-          initialUrl: 'https://www.jlc.com/',
-        },
-      ],
-    }))
-
-    expect(findReusableDraftBinding(workspaceRef, 'https://www.jlc.com/')).toBeNull()
-    expect(findReusableDraftBinding(workspaceRef, 'about:blank')).toBeNull()
+  it('asks once when necessary, honors cancellation and checks a choice in main', async () => {
+    const choose = {
+      success: true,
+      data: {
+        kind: 'choose',
+        accounts: [{ id: 'saved-id', label: '主账号', origin: 'https://aliyun.com' }],
+      },
+    }
+    const showMessageBox = vi
+      .fn()
+      .mockResolvedValueOnce({ response: 1 })
+      .mockResolvedValueOnce({ response: 0 })
+    Object.assign(window.cclinkStudio, { dialog: { showMessageBox } })
+    resolveSiteLogin
+      .mockResolvedValueOnce(choose)
+      .mockResolvedValueOnce(choose)
+      .mockResolvedValueOnce(saved)
+    expect((await openDefaultBrowserTab(workspaceRef, { initialUrl: url })).tabId).toBe('')
+    expect(useTabStore.getState().tabs).toHaveLength(0)
+    await openDefaultBrowserTab(workspaceRef, { initialUrl: url })
+    expect(resolveSiteLogin).toHaveBeenLastCalledWith(
+      expect.objectContaining({ selectedAccountId: 'saved-id' }),
+    )
+    expect(useTabStore.getState().getActiveTab()?.webResourceRef?.accountId).toBe('saved-id')
   })
 })
 
@@ -261,4 +256,45 @@ it('releases a pending allocation if the restored tab closes before it arrives',
   expect(cancelDraft).toHaveBeenCalledWith(
     expect.objectContaining({ workspaceRef, draftId: 'ordinary-draft' }),
   )
+})
+
+it.each(['PROJECT_REQUIRED', 'STORAGE_UNAVAILABLE', 'SERVICE_UNAVAILABLE'])(
+  'keeps ordinary URLs accessible when resolution fails with %s',
+  async (code) => {
+    resolveSiteLogin.mockResolvedValue({ success: false, error: { code, message: '无法加载账号' } })
+    const initialUrl = 'https://example.org/path'
+    const opened = await openDefaultBrowserTab(workspaceRef, { initialUrl })
+    expect(opened.tabId).toBeTruthy()
+    expect(opened.saveable).toBe(false)
+    expect(useTabStore.getState().getActiveTab()).toMatchObject({
+      initialUrl,
+      browserProfile: null,
+      browserSaveError: '无法加载账号',
+      webResourceRef: undefined,
+      webResourceDraftRef: undefined,
+    })
+  },
+)
+
+it('never falls back to another account or a degraded tab after explicit selection', async () => {
+  const choose = {
+    success: true,
+    data: {
+      kind: 'choose',
+      accounts: [{ id: 'selected', label: '已选账号', origin: 'https://example.org' }],
+    },
+  }
+  Object.assign(window.cclinkStudio, {
+    dialog: { showMessageBox: vi.fn(async () => ({ response: 0 })) },
+  })
+  for (const reply of [
+    { success: true, data: { kind: 'account', accountId: 'other', browserProfileId: 'wrong' } },
+    { success: false, error: { code: 'PROJECT_REQUIRED', message: '无法读取项目身份' } },
+  ]) {
+    resolveSiteLogin.mockResolvedValueOnce(choose).mockResolvedValueOnce(reply)
+    expect(
+      (await openDefaultBrowserTab(workspaceRef, { initialUrl: 'https://example.org' })).tabId,
+    ).toBe('')
+    expect(useTabStore.getState().tabs).toHaveLength(0)
+  }
 })
