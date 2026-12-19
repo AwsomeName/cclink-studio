@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { copperGroupMembership } from '@shared/eda/kicad-pcb-edit'
+import { boardItemLocked } from '@shared/eda/kicad-pcb-edit'
 import { measureLengths } from '@shared/eda/kicad-length'
 import { meander } from '@shared/eda/kicad-pns-tuning'
 import { PnsRouter } from '@shared/eda/kicad-pns'
@@ -63,8 +63,8 @@ export function useBoardLength(
         notify('先选择要调长度的直线段')
         return
       }
-      if (copperGroupMembership(board).locked(track.uuid)) {
-        notify('走线所在组已锁定')
+      if (boardItemLocked(board, track)) {
+        notify('走线或所在组已锁定')
         return
       }
       setDraft({

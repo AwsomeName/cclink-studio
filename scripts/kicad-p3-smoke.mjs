@@ -35,10 +35,30 @@ await writeFile(
   schematicPath,
   '(kicad_sch (version 20250114) (generator "eeschema") (uuid "aff22ba8-564e-4da3-a162-3aed48db8e45") (paper "A4") (lib_symbols) (sheet_instances (path "/" (page "1"))))\n',
 )
-await cp(
+const alias = await readFile(
   join(rootDir, 'scripts/fixtures/kicad-editing-regressions/alias.kicad_sch'),
-  join(project, 'alias.kicad_sch'),
+  'utf8',
 )
+const globalize = (s, name) =>
+  s.replace('(label "' + name + '"', '(global_label "' + name + '" (shape input)')
+const variants = [
+  ['alias', alias, ['/D0', '/D0']],
+  ['globals', globalize(globalize(alias, 'D0'), 'X0'), ['D0', 'X0']],
+  ['mixed', globalize(alias, 'D0'), ['D0', '/D0']],
+  ['secondary', globalize(alias, 'X0'), ['X0', 'X0']],
+  ['same', globalize(alias.replace('(label "X0"', '(label "D0"'), 'D0'), ['D0', 'D0']],
+  [
+    'swapped',
+    alias.replace(/\(label "([DX])0"/g, (_, n) => (n === 'D' ? '(label "X0"' : '(label "D0"')),
+    ['/D0', '/D0'],
+  ],
+  [
+    'reversed',
+    alias.replaceAll('"D0"', '"Z0"').replaceAll('"D[0..3]"', '"Z[0..3]"'),
+    ['/X0', '/X0'],
+  ],
+]
+for (const [name, source] of variants) await writeFile(join(project, name + '.kicad_sch'), source)
 let child
 let browser
 let page
@@ -160,32 +180,53 @@ try {
         ),
       String(pattern),
     )
-  await waitFor(
-    async () => (await editor.innerText()).includes('alias.kicad_sch'),
-    'alias sheet open',
-  )
-  await click(46.99, 46.99)
-  await waitFor(
-    async () => (await editor.locator('.sch-inspector').innerText()).includes('2 个引脚'),
-    'bus alias joins both pins',
-  )
-  const shown = await editor.locator('.sch-inspector .sch-field .mono').allTextContents()
-  const aliasNet = join(runDir, 'alias.net')
-  execFileSync(
-    kicadCli,
-    ['sch', 'export', 'netlist', '-o', aliasNet, join(project, 'alias.kicad_sch')],
-    { stdio: 'pipe' },
-  )
-  const pins = await page.evaluate(
-    async ({ root, text }) => {
-      const { parseNetlist } = await import(`/@fs${root}/src/shared/eda/kicad-board-update.ts`)
-      return [...parseNetlist(text).pinNets]
-    },
-    { root: rootDir, text: await readFile(aliasNet, 'utf8') },
-  )
-  assert.equal(new Set(pins.map(([, net]) => net)).size, 1)
-  assert.deepEqual(shown.sort(), pins.map(([pin]) => pin.replace(':', '.')).sort())
-  pass('single-sheet bus aliases D0 and X0 highlight both R1 pins on the same KiCad net')
+  for (const [name, , expected] of variants) {
+    const file = name + '.kicad_sch'
+    if (name !== 'alias')
+      await page.locator('.file-tree-item.file').filter({ hasText: file }).click()
+    await waitFor(async () => (await editor.innerText()).includes(file), file + ' open')
+    const out = join(runDir, name + '.net')
+    execFileSync(kicadCli, ['sch', 'export', 'netlist', '-o', out, join(project, file)], {
+      stdio: 'pipe',
+    })
+    const pins = await page.evaluate(
+      async ({ root, text }) => {
+        const { parseNetlist } = await import(`/@fs${root}/src/shared/eda/kicad-board-update.ts`)
+        return [...parseNetlist(text).pinNets].sort()
+      },
+      { root: rootDir, text: await readFile(out, 'utf8') },
+    )
+    assert.deepEqual(
+      pins.map(([, net]) => net),
+      expected,
+    )
+    if (name === 'globals') {
+      const erc = join(runDir, name + '-erc.json')
+      execFileSync(
+        kicadCli,
+        ['sch', 'erc', '--format', 'json', '--severity-error', '-o', erc, join(project, file)],
+        { stdio: 'pipe' },
+      )
+      assert.deepEqual(
+        JSON.parse(await readFile(erc, 'utf8')).sheets.flatMap((s) => s.violations),
+        [],
+      )
+    }
+    for (const [i, y] of [46.99, 54.61].entries()) {
+      await click(46.99, y)
+      const net = expected[i]
+      const members = pins.filter(([, n]) => n === net).map(([pin]) => pin.replace(':', '.'))
+      const inspector = editor.locator('.sch-inspector')
+      await waitFor(
+        async () =>
+          (await inspector.innerText()).includes('网络 ' + net.replace(/^\//, '')) &&
+          (await inspector.locator('.sch-field .mono').allTextContents()).sort().join() ===
+            members.join(),
+        name + ' pin ' + (i + 1),
+      )
+    }
+    pass(name + ' single sheet: both pin highlights and names match KiCad ' + expected.join(', '))
+  }
   await page.locator('.file-tree-item.file').filter({ hasText: 'root.kicad_sch' }).click()
   await editor.getByRole('button', { name: '总线 B', exact: true }).click()
   await click(50.8, 50.8)

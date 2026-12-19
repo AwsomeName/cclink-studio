@@ -5,6 +5,7 @@
  * of one net in different clusters are joined by ratsnest lines (a minimum spanning tree over
  * the clusters, nearest pads first). Checked against `kicad-cli pcb drc` unconnected items.
  */
+import { arcDistance, segmentDistance } from './kicad-pcb-shapes'
 import { footprintToBoard, rotatePoint } from './kicad-pcb-geometry'
 import type { KicadBoard, PcbFootprint, PcbPad, PcbTrack, PcbVia, PcbZone } from './kicad-pcb'
 import type { Point } from './kicad-schematic'
@@ -81,15 +82,50 @@ export function insidePad(placed: PlacedPad, point: Point, slack = 1e-3): boolea
   return Math.abs(local.x) <= hx && Math.abs(local.y) <= hy
 }
 
-function segmentDistance(point: Point, a: Point, b: Point): number {
-  const dx = b.x - a.x
-  const dy = b.y - a.y
-  const length = dx * dx + dy * dy
-  const t =
-    length === 0
-      ? 0
-      : Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / length))
-  return Math.hypot(point.x - (a.x + t * dx), point.y - (a.y + t * dy))
+export function expandViaLayers(layers: string[], copper: string[]): string[] {
+  // A through via spans every copper layer between its two named layers.
+  if (layers.length < 2) return copper
+  const first = copper.indexOf(layers[0])
+  const last = copper.indexOf(layers[1])
+  if (first < 0 || last < 0) return copper
+  return copper.slice(Math.min(first, last), Math.max(first, last) + 1)
+}
+
+// A branch can touch the flank of a trace without its endpoint being on the
+// centreline. Keep the projection as a joint; never move the branch to snap it.
+export function interiorJoints(
+  board: KicadBoard,
+  track: PcbTrack,
+  pads: PlacedPad[],
+  moving?: ReadonlySet<Point>,
+): Point[] {
+  const { start, end, width, layer, net } = track
+  const dx = end.x - start.x,
+    dy = end.y - start.y
+  const length2 = dx * dx + dy * dy
+  if (!length2 || track.mid || !net) return []
+  const anchors = new Map<string, Point>()
+  function add(point: Point, reach: number) {
+    if (moving?.has(point)) return
+    const fraction = ((point.x - start.x) * dx + (point.y - start.y) * dy) / length2
+    if (fraction <= 0 || fraction >= 1) return
+    const x = Math.round((start.x + fraction * dx) * 1e6) / 1e6
+    const y = Math.round((start.y + fraction * dy) * 1e6) / 1e6
+    if ((x === start.x && y === start.y) || (x === end.x && y === end.y)) return
+    if (Math.hypot(x - point.x, y - point.y) <= width / 2 + reach + 1e-6)
+      anchors.set(x + ',' + y, { x, y })
+  }
+  for (const other of board.tracks) {
+    if (other.uuid === track.uuid || other.net !== net || other.layer !== layer) continue
+    add(other.start, other.width / 2)
+    add(other.end, other.width / 2)
+  }
+  const copper = copperLayers(board)
+  for (const via of board.vias)
+    if (via.net === net && expandViaLayers(via.layers, copper).includes(layer))
+      add(via.at, via.size / 2)
+  for (const pad of pads) if (pad.pad.net === net && pad.layers.includes(layer)) add(pad.center, 0)
+  return [...anchors.values()].sort((a, b) => (a.x - b.x) * dx + (a.y - b.y) * dy)
 }
 
 /**
@@ -277,9 +313,10 @@ function trackConductors(track: PcbTrack): Conductor[] {
       anchors: [track.start, track.end],
       reach: half,
       contains: (point, slack) =>
-        points
-          .slice(1)
-          .some((end, index) => segmentDistance(point, points[index], end) <= half + slack + 1e-3),
+        (track.mid
+          ? arcDistance(point, track.start, track.mid, track.end)
+          : segmentDistance(point, track.start, track.end)) <=
+        half + slack + 1e-3,
       box: boxOf(points, half),
     },
   ]
@@ -293,7 +330,7 @@ function viaConductors(via: PcbVia, copper: string[]): Conductor[] {
       key: `via:${via.uuid}`,
       net: via.net,
       zone: false,
-      layers: copper,
+      layers: expandViaLayers(via.layers, copper),
       anchors: [via.at],
       reach: 0,
       edge: ringPoints(via.at, half + 0.02),
@@ -329,10 +366,10 @@ function zoneConductors(zone: PcbZone): Conductor[] {
   return conductors
 }
 
-export function computeBoardConnectivity(
+function connectedItems(
   board: KicadBoard,
   cache: BoardConnectivityCache = createBoardConnectivityCache(),
-): BoardConnectivity {
+) {
   const copper = copperLayers(board)
   const copperKey = copper.join(',')
   if (cache.copper !== copperKey) {
@@ -475,16 +512,35 @@ export function computeBoardConnectivity(
     if (conductor.zone) return
     for (const anchor of conductor.anchors) {
       for (const layer of conductor.layers) {
-        for (const otherIndex of bucketAt(layer, anchor) ?? []) {
-          const other = conductors[otherIndex]
-          if (otherIndex === index || other.zone || other.net !== conductor.net) continue
-          if (other.contains(anchor, conductor.reach)) union(index, otherIndex)
-        }
+        // A wide endpoint can reach into an adjacent grid cell. The other
+        // conductor is indexed by its own bounds, not by our copper radius.
+        const id = layerIds.get(layer)!
+        const radius = conductor.reach
+        const x1 = Math.floor((anchor.x + radius) / CELL),
+          y1 = Math.floor((anchor.y + radius) / CELL)
+        for (let x = Math.floor((anchor.x - radius) / CELL); x <= x1; x++)
+          for (let y = Math.floor((anchor.y - radius) / CELL); y <= y1; y++) {
+            const bucket = grid.get(cellKey(id, x, y))
+            if (!bucket) continue
+            for (const otherIndex of bucket) {
+              const other = conductors[otherIndex]
+              if (otherIndex === index || other.zone || other.net !== conductor.net) continue
+              if (other.contains(anchor, radius)) union(index, otherIndex)
+            }
+          }
       }
     }
     for (const zone of zoneHits(conductor)) union(index, zoneIndex.get(zone)!)
   })
 
+  return { pads, itemNet, conductors, find }
+}
+
+export function computeBoardConnectivity(
+  board: KicadBoard,
+  cache?: BoardConnectivityCache,
+): BoardConnectivity {
+  const { pads, itemNet, conductors, find } = connectedItems(board, cache)
   // Ratsnest: per net, join pad clusters by nearest pads (Prim's algorithm on clusters).
   const byNet = new Map<string, Map<number, PlacedPad[]>>()
   conductors.forEach((conductor, index) => {
@@ -531,4 +587,110 @@ export function computeBoardConnectivity(
     }
   }
   return { pads, ratsnest, itemNet }
+}
+
+// Check the identity of each original component, not the total number of opens.
+// Exclude stale fills; a refill can change the shape of every island.
+export function splitCopperNet(
+  board: KicadBoard,
+  changes: {
+    tracks: Array<{ uuid: string; points: Point[]; mid?: Point }>
+    vias: Array<{ uuid: string; at: Point }>
+  },
+  move?: { uuids: string[]; dx: number; dy: number },
+): string | undefined {
+  if (!move && !changes.tracks.length && !changes.vias.length) return
+  const paths = new Map(changes.tracks.map((t) => [t.uuid, t]))
+  const locations = new Map(changes.vias.map((v) => [v.uuid, v.at]))
+  // Only an edge incident to a moved item can disappear. Include every
+  // possible original neighbour. If an alternate path might leave this
+  // window, retry the complete net before rejecting the edit.
+  let left = Infinity,
+    top = Infinity,
+    right = -Infinity,
+    bottom = -Infinity
+  function include(p: Point, r: number) {
+    left = Math.min(left, p.x - r)
+    top = Math.min(top, p.y - r)
+    right = Math.max(right, p.x + r)
+    bottom = Math.max(bottom, p.y + r)
+  }
+  const nets = new Set<string>()
+  const moving = new Set(move?.uuids)
+  if (move) {
+    for (const fp of board.footprints) {
+      if (!moving.has(fp.uuid)) continue
+      for (const pad of fp.pads)
+        if (pad.net) {
+          nets.add(pad.net)
+          include(footprintToBoard(fp, pad.at), Math.hypot(pad.size.x, pad.size.y) / 2)
+        }
+    }
+  }
+  for (const t of board.tracks)
+    if (paths.has(t.uuid) && t.net) {
+      nets.add(t.net)
+      include(t.start, t.width / 2)
+      include(t.end, t.width / 2)
+      if (t.mid) include(t.mid, Infinity)
+    }
+  for (const v of board.vias)
+    if (locations.has(v.uuid) && v.net) {
+      nets.add(v.net)
+      include(v.at, v.size / 2)
+    }
+  if (!nets.size) return
+  function check(local: boolean): string | undefined {
+    const near = (a: Point, r: number, b = a) =>
+      !local ||
+      (Math.max(a.x, b.x) + r >= left - 0.01 &&
+        Math.min(a.x, b.x) - r <= right + 0.01 &&
+        Math.max(a.y, b.y) + r >= top - 0.01 &&
+        Math.min(a.y, b.y) - r <= bottom + 0.01)
+    const before = {
+      ...board,
+      zones: [],
+      tracks: board.tracks.filter(
+        (t) => nets.has(t.net) && (t.mid || near(t.start, t.width / 2, t.end)),
+      ),
+      vias: board.vias.filter((v) => nets.has(v.net) && near(v.at, v.size / 2)),
+      footprints: board.footprints.flatMap((f) => {
+        const pads = f.pads.filter(
+          (p) =>
+            nets.has(p.net) && near(footprintToBoard(f, p.at), Math.hypot(p.size.x, p.size.y) / 2),
+        )
+        return pads.length ? [{ ...f, pads }] : []
+      }),
+    }
+    const after = {
+      ...before,
+      footprints: before.footprints.map((f) =>
+        move && moving.has(f.uuid) ? { ...f, at: { x: f.at.x + move.dx, y: f.at.y + move.dy } } : f,
+      ),
+      vias: before.vias.map((v) =>
+        locations.has(v.uuid) ? { ...v, at: locations.get(v.uuid)! } : v,
+      ),
+      tracks: before.tracks.flatMap((t) => {
+        const path = paths.get(t.uuid)
+        if (!path) return [t]
+        // All spans of a replacement are contiguous, so share the original key.
+        return path.points
+          .slice(1)
+          .map((end, i) => ({ ...t, start: path.points[i], end, mid: path.mid }))
+      }),
+    }
+    const cache = createBoardConnectivityCache()
+    const original = connectedItems(before, cache)
+    const updated = connectedItems(after, cache)
+    const roots = new Map(updated.conductors.map((c, i) => [c.key, updated.find(i)]))
+    const match = new Map<number, number>()
+    for (const [i, c] of original.conductors.entries()) {
+      const id = original.find(i),
+        now = roots.get(c.key)
+      if (now === undefined || (match.has(id) && match.get(id) !== now)) return c.net
+      match.set(id, now)
+    }
+  }
+  if (!check(true)) return
+  return check(false)
 }

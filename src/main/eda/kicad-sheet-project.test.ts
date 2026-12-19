@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { applySchematicEdits } from '../../shared/eda/kicad-schematic-edit'
 import { blankSchematic } from '../../shared/eda/kicad-schematic-create'
 import { parseKicadSchematic } from '../../shared/eda/kicad-schematic'
+import { parseNetlist } from '../../shared/eda/kicad-board-update'
 import { placedPins } from '../../shared/eda/kicad-connectivity'
 import { list, lists, parseSexpr, str } from '../../shared/eda/sexpr'
 import { KicadSymbolLibraries } from './kicad-symbol-library'
@@ -14,6 +15,40 @@ import { projectConnectivity } from './kicad-project-connectivity'
 
 const cli = process.env.KICAD_CLI ?? ''
 describe.skipIf(!cli || !existsSync(cli))('hierarchical bus member parity with KiCad', () => {
+  it('keeps project bus aliases scoped like KiCad even when a local and global driver share a name', async () => {
+    const source = readFileSync(
+      join(process.cwd(), 'scripts/fixtures/kicad-editing-regressions/alias.kicad_sch'),
+      'utf8',
+    )
+    const dir = mkdtempSync(join(tmpdir(), 'cclink-global-bus-'))
+    try {
+      const file = join(dir, 'alias.kicad_sch'),
+        out = join(dir, 'alias.net')
+      for (const globals of [
+        [],
+        ['D0'],
+        ['X0'],
+        ['D0', 'X0'],
+        ['X[0..3]'],
+        ['D[0..3]', 'X[0..3]', 'D0', 'X0'],
+      ]) {
+        let text = source
+        for (const name of globals)
+          text = text.replace('(label "' + name + '"', '(global_label "' + name + '" (shape input)')
+        writeFileSync(file, text)
+        const project = await loadSheetProject(file, async (f) => readFileSync(f, 'utf8'))
+        const nets = projectConnectivity(project).get(project.pages[0].path)!
+        const ours = nets.flatMap((n) => n.pins.map((pin) => pin + '=' + n.name)).sort()
+        execFileSync(cli, ['sch', 'export', 'netlist', '-o', out, file], { stdio: 'pipe' })
+        const theirs = [...parseNetlist(readFileSync(out, 'utf8')).pinNets]
+          .map(([pin, name]) => pin.replace(':', '.') + '=' + name)
+          .sort()
+        expect(ours, globals.join(',')).toEqual(theirs)
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 30000)
   it('keeps D0 and SDA separate across two instances of a sheet using vector and group ports', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'cclink-sheet-parity-'))
     try {

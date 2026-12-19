@@ -6,7 +6,12 @@
  * `kicad-clearance.test.ts` compares the two on KiCad's own demo board.
  */
 import type { KicadBoard, PcbPad } from './kicad-pcb'
-import { copperLayers, expandLayers, insidePolygon } from './kicad-pcb-connectivity'
+import {
+  copperLayers,
+  expandLayers,
+  expandViaLayers,
+  insidePolygon,
+} from './kicad-pcb-connectivity'
 import { footprintToBoard } from './kicad-pcb-geometry'
 import { padOutline } from './kicad-pcb-render'
 import { circleThrough, rectCorners, segmentDistance } from './kicad-pcb-shapes'
@@ -469,14 +474,7 @@ function item(copper: NewCopper): RuleItem {
   return { type: copper.type, net: copper.net, layer: copper.layers[0] }
 }
 
-export function expandViaLayers(layers: string[], copper: string[]): string[] {
-  // A through via spans every copper layer between its two named layers.
-  if (layers.length < 2) return copper
-  const first = copper.indexOf(layers[0])
-  const last = copper.indexOf(layers[1])
-  if (first < 0 || last < 0) return copper
-  return copper.slice(Math.min(first, last), Math.max(first, last) + 1)
-}
+export { expandViaLayers } from './kicad-pcb-connectivity'
 
 function padShape(center: Point, pad: PcbPad): ClearanceShape {
   if (pad.shape === 'circle') return { kind: 'circle', center, radius: pad.size.x / 2 }

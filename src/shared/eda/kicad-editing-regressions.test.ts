@@ -4,7 +4,8 @@ import { expect, it } from 'vitest'
 import { computeConnectivity } from './kicad-connectivity'
 import { parseKicadSchematic } from './kicad-schematic'
 import { parseKicadBoard } from './kicad-pcb'
-import { applyBoardEditsWithChange } from './kicad-pcb-edit'
+import { computeBoardConnectivity } from './kicad-pcb-connectivity'
+import { applyBoardEditsWithChange, planFootprintMove, type BoardEditOp } from './kicad-pcb-edit'
 import { PnsRouter } from './kicad-pns'
 import { meander } from './kicad-pns-tuning'
 import { parseBoardRules } from './kicad-rules'
@@ -73,4 +74,202 @@ it('respects inherited group locks during planning and writing, and preserves un
       .sort(),
   )
   expect(applyBackward(edit.text, edit.change)).toBe(original)
+})
+
+const move = { op: 'move_footprint' as const, uuids: [board.footprints[0].uuid], dx: 0, dy: -3 }
+function checkEdit(source: string, ops: BoardEditOp[]) {
+  const edit = applyBoardEditsWithChange(source, ops)
+  expect(edit.text).not.toBe(source)
+  expect(computeBoardConnectivity(parseKicadBoard(edit.text)).ratsnest).toEqual([])
+  expect(applyBackward(edit.text, edit.change)).toBe(source)
+}
+it('keeps DQ0 intact while connecting the last open S pair, even when the total opens could stay constant', () => {
+  const source = fixture('shove-tee.kicad_pcb')
+  const b = parseKicadBoard(source)
+  expect(computeBoardConnectivity(b).ratsnest.map((r) => r.net)).toEqual(['S'])
+  const line = {
+    net: 'S',
+    layer: 'F.Cu',
+    width: 0.3,
+    points: [
+      { x: 23, y: 23.4 },
+      { x: 27, y: 23.4 },
+    ],
+  }
+  const r = new PnsRouter(b, rules).route(line, 'shove')
+  expect(r.problems).toEqual([])
+  expect(r.points.at(-1)).toEqual(line.points[1])
+  const route: BoardEditOp = {
+    op: 'add_route',
+    net: 'S',
+    width: 0.3,
+    runs: [{ layer: line.layer, points: r.points }],
+    vias: [],
+  }
+  checkEdit(source, [{ op: 'reshape_copper', ...r.changes }, route])
+  const branch = b.tracks[1]
+  const bad: BoardEditOp = {
+    op: 'reshape_copper',
+    tracks: [{ uuid: branch.uuid, points: [{ x: 25, y: 24 }, branch.end] }],
+    vias: [],
+  }
+  expect(() => applyBoardEditsWithChange(source, [bad, route])).toThrow('DQ0')
+  expect(() => applyBoardEditsWithChange(source, [route, bad])).toThrow('DQ0')
+})
+it('preserves a flank contact 0.1 mm off centre during drag', () => {
+  const off = tee.replace('(start 25 23)', '(start 25 23.1)')
+  const b = parseKicadBoard(off)
+  const r = new PnsRouter(b, rules).dragSegment(track.uuid, { x: 18, y: 20 }, 'shove')!
+  expect(r.points).toContainEqual({ x: 25, y: 23 })
+  expect(r.points.some((p) => p.y === 20)).toBe(true)
+  checkEdit(off, [{ op: 'reshape_copper', ...r.changes }])
+})
+it('rejects severing a flank joint even when the branch endpoint is in a neighbouring grid cell', () => {
+  const source = tee.replaceAll(' 23)', ' 23.85)').replace('(start 25 23.85)', '(start 25 24.05)')
+  expect(computeBoardConnectivity(parseKicadBoard(source)).ratsnest).toEqual([])
+  const branch = board.tracks[1]
+  expect(() =>
+    applyBoardEditsWithChange(source, [
+      {
+        op: 'reshape_copper',
+        tracks: [{ uuid: branch.uuid, points: [{ x: 25, y: 25 }, branch.end] }],
+        vias: [],
+      },
+    ]),
+  ).toThrow('DQ0')
+})
+it('protects a midspan tee through meanders, ordinary moves, and PNS pad following', () => {
+  const tune = meander(board, rules, track, { x: 21, y: 21 }, 40, null)
+  checkEdit(tee, [tune.op])
+  checkEdit(tee, [move])
+  const plan = planFootprintMove(board, move.uuids, move.dx, move.dy)
+  const dest = {
+    ...board,
+    footprints: board.footprints.map((f, i) => (i ? f : { ...f, at: { x: 10, y: 20 } })),
+  }
+  const changes = new PnsRouter(dest, rules).followPads(plan.tracks, [], 'shove')
+  expect(changes).not.toBeNull()
+  checkEdit(tee, [move, { op: 'reshape_copper', ...changes! }])
+  expect(() =>
+    applyBoardEditsWithChange(tee, [
+      move,
+      {
+        op: 'reshape_copper',
+        tracks: [{ uuid: track.uuid, points: [{ x: 10, y: 20 }, track.end] }],
+        vias: [],
+      },
+    ]),
+  ).toThrow('DQ0')
+})
+const alias = fixture('alias.kicad_sch')
+const globalize = (source: string, name: string) =>
+  source.replace('(label "' + name + '"', '(global_label "' + name + '" (shape input)')
+it.each([
+  [globalize(globalize(alias, 'D0'), 'X0'), ['D0:1', 'X0:2']],
+  [globalize(alias, 'D0'), ['D0:1', 'D0:2']],
+  [globalize(alias, 'X0'), ['X0:12']],
+  [globalize(alias.replace('(label "X0"', '(label "D0"'), 'D0'), ['D0:12']],
+  [
+    alias
+      .replace('(label "D0"', '(label "TEMP"')
+      .replace('(label "X0"', '(label "D0"')
+      .replace('(label "TEMP"', '(label "X0"'),
+    ['D0:12'],
+  ],
+  [globalize(alias, 'X[0..3]'), ['X0:12']],
+  [alias.replaceAll('"D', '"Z'), ['X0:12']],
+] as const)('resolves bus driver scope and name %#', (source, expected) => {
+  const nets = computeConnectivity(parseKicadSchematic(source)).nets.filter((n) => n.pins.length)
+  expect(
+    nets.map(
+      (n) =>
+        n.name +
+        ':' +
+        n.pins
+          .map((p) => p.number)
+          .sort()
+          .join(''),
+    ),
+  ).toEqual(expected)
+})
+const nested = (uuid: string, locked = true) =>
+  tee.trimEnd().slice(0, -1) +
+  '(group "inner" (id "inner") (members "' +
+  uuid +
+  '"))(group "outer" (uuid "outer") (locked ' +
+  (locked ? 'yes' : 'no') +
+  ') (members "inner")))'
+it('checks direct and inherited locks for bulk delete, following and placement edits', () => {
+  const del: BoardEditOp = { op: 'delete_board_items', uuids: [board.tracks[1].uuid, track.uuid] }
+  for (const source of [
+    nested(track.uuid),
+    tee.replace('(segment ', '(segment (locked yes) '),
+    tee.replace('(segment ', '(segment locked '),
+  ]) {
+    for (const op of [del, move])
+      expect(() => applyBoardEditsWithChange(source, [op])).toThrow('锁定')
+    const detached = applyBoardEditsWithChange(source, [{ ...move, detach: true }])
+    expect(parseKicadBoard(detached.text).tracks[0].start).toEqual(track.start)
+  }
+  const uuid = move.uuids[0]
+  const ops: BoardEditOp[] = [
+    { ...move, detach: true },
+    { op: 'rotate_footprint', uuid },
+    { op: 'flip_footprint', uuid },
+  ]
+  for (const op of ops) expect(() => applyBoardEditsWithChange(nested(uuid), [op])).toThrow('锁定')
+})
+it('prunes deleted members and empty groups without losing siblings or changing undo bytes', () => {
+  const source = nested(track.uuid, false)
+  const both = source.replace(
+    '(members "inner")',
+    '(members "inner" "' + board.tracks[1].uuid + '")',
+  )
+  for (const original of [source, both]) {
+    const edit = applyBoardEditsWithChange(original, [
+      { op: 'delete_board_items', uuids: [track.uuid] },
+    ])
+    expect(edit.text).not.toContain(track.uuid)
+    expect(edit.text).not.toContain('"inner"')
+    expect(edit.text.includes('"outer"')).toBe(original === both)
+    expect(applyBackward(edit.text, edit.change)).toBe(original)
+  }
+})
+
+it('follows edge contacts and the opposite layer of a via in pad, respecting via locks', () => {
+  const edge = tee.replace('(start 10 23)', '(start 10.25 23)')
+  checkEdit(edge, [move])
+  const second = tee.indexOf('(footprint', tee.indexOf('(footprint') + 1)
+  const through =
+    tee.slice(0, second) +
+    tee.slice(second).replaceAll('"F.Cu"', '"B.Cu"').replaceAll('"F.Mask"', '"B.Mask"')
+  const via =
+    through.trimEnd().slice(0, -1) +
+    '(via (at 10 23) (size 0.7) (drill 0.3) (layers "F.Cu" "B.Cu") (net "DQ0") (uuid "ef5ad5ea-8452-5654-b4e7-51d6ca669518")))'
+  const plan = planFootprintMove(parseKicadBoard(via), move.uuids, 0, -3)
+  expect(plan.tracks[0].start).toEqual({ x: 10, y: 20 })
+  expect(plan.vias).toHaveLength(1)
+  checkEdit(via, [move])
+  expect(() =>
+    applyBoardEditsWithChange(via.replace('(via ', '(via (locked yes) '), [move]),
+  ).toThrow('锁定')
+})
+
+it('does not pin the moving pad centre or its fanout to the old position', () => {
+  const source = tee.replace('(start 10 23)', '(start 9.9 23)')
+  const b = parseKicadBoard(source)
+  const plan = planFootprintMove(b, move.uuids, move.dx, move.dy)
+  expect(plan.tracks[0].joints).toEqual([{ x: 25, y: 23 }])
+  checkEdit(source, [move])
+})
+
+it('keeps the stationary pad centre fixed when a moving pad touches the same short trace', () => {
+  const source =
+    tee.trimEnd().slice(0, -1) +
+    '(footprint "test" (layer "F.Cu") (uuid "fixed") (at 10.25 23) (pad "1" smd rect (at 0 0) (size 0.08 0.08) (layers "F.Cu") (net "DQ0") (uuid "pin")))' +
+    '(segment (start 10 23) (end 10.25 23) (width 0.2) (layer "F.Cu") (net "DQ0") (uuid "bridge")))'
+  const b = parseKicadBoard(source)
+  const plan = planFootprintMove(b, move.uuids, move.dx, move.dy)
+  expect(plan.tracks.find((t) => t.uuid === 'bridge')?.end).toEqual({ x: 10.25, y: 23 })
+  checkEdit(source, [move])
 })

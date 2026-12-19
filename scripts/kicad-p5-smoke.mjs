@@ -42,6 +42,15 @@ const lockedPath = join(project, 'locked.kicad_pcb')
 const locked =
   tee.trimEnd().slice(0, -1) +
   '(group "fixed" (uuid "79d8d643-2249-4f27-a2dc-34b16a724963") (locked yes) (members "dc878d4e-b642-5460-97f6-9a5be535a838")))'
+const offset = tee.replace('(start 25 23)', '(start 25 23.1)')
+const offsetPath = join(project, 'offset.kicad_pcb')
+const branchesPath = join(project, 'branches.kicad_pcb')
+const branches = await readFile(
+  join(rootDir, 'scripts/fixtures/kicad-editing-regressions/shove-tee.kicad_pcb'),
+  'utf8',
+)
+await writeFile(branchesPath, branches)
+await writeFile(offsetPath, offset)
 await writeFile(teePath, tee)
 await writeFile(lockedPath, locked)
 let child
@@ -231,7 +240,7 @@ try {
   pass(
     'DDR length panel, selection and capped T preview; saved USB/DDR copper has no KiCad length, pair, clearance or open-net violations',
   )
-  const checkBoard = async (file, reportName) => {
+  const checkBoard = async (file, reportName, open = false) => {
     const out = join(runDir, reportName + '.json')
     execFileSync(
       kicadCli,
@@ -239,16 +248,33 @@ try {
       { stdio: 'pipe' },
     )
     const report = JSON.parse(await readFile(out, 'utf8'))
-    assert.deepEqual(report.unconnected_items, [])
+    if (open) {
+      assert.equal(report.unconnected_items.length, 1)
+      for (const item of report.unconnected_items[0].items) assert.match(item.description, /\[S\]/)
+    } else assert.deepEqual(report.unconnected_items, [])
     assert.deepEqual(report.violations, [])
   }
   const memory = (path) =>
     page.evaluate(async (f) => (await window.cclinkStudio.eda.checkDocumentDisk(f)).text, path)
   await checkBoard(teePath, 'tee-before')
-  await page.locator('.file-tree-item.file').filter({ hasText: 'tee.kicad_pcb' }).click()
-  await waitFor(async () => (await board.innerText()).includes('tee.kicad_pcb'), 'tee open')
+  const openBoard = async (name) => {
+    await page.locator('.file-tree-item.file').filter({ hasText: name }).click()
+    await waitFor(async () => (await board.innerText()).includes(name), name + ' open')
+    await board.getByTestId('board-rules').waitFor()
+    await board.getByLabel('布线模式').selectOption('shove')
+    await board.focus()
+    await page.keyboard.press('0')
+    await board.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve(null))),
+        ),
+    )
+  }
+  await openBoard('tee.kicad_pcb')
   await clickAt({ x: 18, y: 23 })
   await page.keyboard.press('d')
+  await board.locator('.pcb-route-hint').waitFor({ timeout: 5000 })
   await clickAt({ x: 18, y: 20 })
   await waitFor(async () => (await memory(teePath)) !== tee, 'T-junction track drag')
   const dragged = await memory(teePath)
@@ -268,22 +294,88 @@ try {
   pass(
     'dragging a trace with a midpoint T keeps all three pads connected in KiCad, undo restores bytes',
   )
-  await page.locator('.file-tree-item.file').filter({ hasText: 'locked.kicad_pcb' }).click()
-  await waitFor(
-    async () => (await board.innerText()).includes('locked.kicad_pcb'),
-    'locked board open',
+  const checkEdit = async (path, source, name, pattern) => {
+    await waitFor(async () => (await memory(path)) !== source, name)
+    const current = await memory(path)
+    assert.match(current, pattern)
+    const copy = join(runDir, name + '.kicad_pcb')
+    await writeFile(copy, current)
+    await checkBoard(copy, name)
+    await board.focus()
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Meta+z')
+    await waitFor(async () => (await memory(path)) === source, name + ' exact undo')
+    pass(name + ' keeps all pads connected in KiCad, exact undo')
+  }
+  const dragPad = async () => {
+    const start = await pcb(10, 23),
+      end = await pcb(10, 20)
+    await page.mouse.move(start.x, start.y)
+    await page.mouse.down()
+    await page.mouse.move(end.x, end.y, { steps: 10 })
+    await page.mouse.up()
+  }
+  await clickAt({ x: 18, y: 23 })
+  await page.keyboard.press('t')
+  await clickAt({ x: 21, y: 21 })
+  await checkEdit(teePath, tee, 'tee-tune', /\(start [^ ]+ (?:20\.9\d*|21[.\d]*)\)/)
+  await dragPad()
+  await checkEdit(teePath, tee, 'tee-follow', /\(at 10 20\)/)
+  await board.getByLabel('布线模式').selectOption('highlight')
+  await dragPad()
+  await checkEdit(teePath, tee, 'tee-plain', /\(at 10 20\)/)
+  await checkBoard(offsetPath, 'offset-before')
+  await openBoard('offset.kicad_pcb')
+  await clickAt({ x: 18, y: 23 })
+  await page.keyboard.press('d')
+  await board.locator('.pcb-route-hint').waitFor({ timeout: 5000 })
+  await clickAt({ x: 18, y: 20 })
+  await checkEdit(offsetPath, offset, 'offset-drag', /\(start [^ ]+ (?:19\.9\d*|20[.\d]*)\)/)
+  await checkBoard(branchesPath, 'shove-before', true)
+  await openBoard('branches.kicad_pcb')
+  await board.getByLabel('线宽', { exact: true }).selectOption('0.3')
+  await board.focus()
+  await page.keyboard.press('x')
+  await clickAt({ x: 23, y: 23.4 })
+  await waitFor(async () => (await hint.innerText()).includes('布线 S'), 'S route active')
+  await clickAt({ x: 27, y: 23.4 })
+  await checkEdit(
+    branchesPath,
+    branches,
+    'tee-shove',
+    /\(width 0\.3\)[^)]*\(layer "F.Cu"\)\s*\(net "S"\)/,
   )
+  await openBoard('locked.kicad_pcb')
   await clickAt({ x: 18, y: 23 })
   await page.keyboard.press('t')
   await waitFor(
-    async () => (await page.locator('body').innerText()).includes('走线所在组已锁定'),
+    async () => (await page.locator('body').innerText()).includes('走线或所在组已锁定'),
     'group lock message',
   )
   await clickAt({ x: 18, y: 26 })
+  await clickAt({ x: 18, y: 23 })
+  await page.keyboard.press('Delete')
+  await waitFor(
+    async () => (await page.locator('body').innerText()).includes('对象或所在组已锁定'),
+    'group deletion refused',
+  )
+  assert.equal(await memory(lockedPath), locked)
+  await waitFor(
+    async () => !(await page.locator('body').innerText()).includes('对象或所在组已锁定'),
+    'delete toast cleared',
+  )
+  await board.getByLabel('布线模式').selectOption('highlight')
+  await dragPad()
+  await waitFor(
+    async () => (await page.locator('body').innerText()).includes('对象或所在组已锁定'),
+    'pad movement refused',
+  )
   assert.equal(await memory(lockedPath), locked)
   assert.equal(await readFile(lockedPath, 'utf8'), locked)
   await checkBoard(lockedPath, 'locked-group')
-  pass('length tuning on a locked group leaves KiCad geometry and group membership unchanged')
+  pass(
+    'length tuning, deletion and pad following on a locked group leaves KiCad geometry and group membership unchanged',
+  )
   assert.deepEqual(errors, [])
   console.log(`PASS ${checks.length} checks; evidence: ${runDir}`)
 } catch (error) {

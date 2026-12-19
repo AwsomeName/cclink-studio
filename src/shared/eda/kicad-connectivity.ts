@@ -107,7 +107,54 @@ export function busConductorAt(model: KicadSchematic) {
   }
 }
 
-export function computeConnectivity(schematic: KicadSchematic): SchematicConnectivity {
+/** A vector maps by position, a group by member. Resolve the driving name
+ * before joining scalar labels. A page-local driver /D0 and a global D0
+ * can coexist, even when both vectors are drawn on the same bus. */
+export function resolveBusMembers(model: KicadSchematic, aliases = readBusAliases(model)) {
+  const conductorAt = busConductorAt(model)
+  const globals = new Set(model.labels.filter((l) => l.kind === 'global_label').map((l) => l.text))
+  const locals = new Set(model.labels.filter((l) => l.kind !== 'global_label').map((l) => l.text))
+  const connections = new UnionFind()
+  const membersByName = new Map<string, { name: string; global: boolean; rank: number }>()
+  for (const label of model.labels) {
+    const members = busMembers(label.text, aliases)
+    if (!members.length) continue
+    const bus = conductorAt(label.at)
+    const global = label.kind === 'global_label'
+    for (const [i, { name, member }] of members.entries()) {
+      const key = JSON.stringify([bus, label.text.endsWith(']') ? i : member])
+      connections.union('name:' + name, key)
+      const rank = global ? 0 : label.kind === 'label' ? 1 : 2
+      if (rank < (membersByName.get(name)?.rank ?? Infinity))
+        membersByName.set(name, { name, global, rank })
+    }
+  }
+  const groups = new Map<string, Array<{ name: string; global: boolean; rank: number }>>()
+  for (const member of membersByName.values()) {
+    const id = connections.find('name:' + member.name)
+    const group = groups.get(id) ?? []
+    group.push(member)
+    groups.set(id, group)
+  }
+  const drivers = new Map<string, { name: string; global: boolean }>()
+  for (const group of groups.values()) {
+    group.sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name))
+    const driver = group[0]
+    // A global scalar on a secondary alias can drive the member. Never
+    // short two independent global scalars through their vector aliases.
+    const scalar = group.find(
+      (m) => globals.has(m.name) && (driver.global || m.name !== driver.name || locals.has(m.name)),
+    )
+    const resolved = scalar ? { name: scalar.name, global: true } : driver
+    for (const m of group) drivers.set(m.name, resolved)
+  }
+  return drivers
+}
+
+export function computeConnectivity(
+  schematic: KicadSchematic,
+  drivers = resolveBusMembers(schematic),
+): SchematicConnectivity {
   const sets = new UnionFind()
   const wires = schematic.wires.filter((wire) => wire.kind === 'wire' && wire.points.length >= 2)
   const wireKey = (uuid: string, index: number): string => `wire:${uuid}:${index}`
@@ -194,19 +241,13 @@ export function computeConnectivity(schematic: KicadSchematic): SchematicConnect
     else join(`item:${label.uuid}`, `hier:${label.text}`, 3)
   }
 
-  if (schematic.wires.some((w) => w.kind === 'bus')) {
-    const conductorAt = busConductorAt(schematic)
-    const aliases = readBusAliases(schematic)
-    for (const label of schematic.labels) {
-      const members = busMembers(label.text, aliases)
-      if (!members.length) continue
-      const bus = conductorAt(label.at)
-      for (const [i, { name, member }] of members.entries()) {
-        const conductor = JSON.stringify(['bus', bus, label.text.endsWith(']') ? i : member])
-        for (const scope of ['local', 'global', 'hier'])
-          sets.union('name:' + scope + ':' + name, conductor)
-      }
-    }
+  for (const [name, driver] of drivers) {
+    const conductor = 'bus:' + driver.name
+    sets.union('name:local:' + name, conductor)
+    sets.union('name:hier:' + name, conductor)
+    if (driver.global) sets.union('name:global:' + driver.name, conductor)
+    named.set(conductor, driver.name)
+    nameRank.set(conductor, 1)
   }
 
   // Re-resolve names after all unions (roots move as groups merge).

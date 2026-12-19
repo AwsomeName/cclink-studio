@@ -4,12 +4,20 @@
  * file, footprint children are local), footprint fields, deleting items, a rectangular board
  * outline, and the changes "update from schematic" computes (new footprints, values, pad nets).
  */
-import { insidePad, placedPads } from './kicad-pcb-connectivity'
+import {
+  insidePad,
+  placedPads,
+  interiorJoints,
+  splitCopperNet,
+  copperLayers,
+  expandViaLayers,
+} from './kicad-pcb-connectivity'
 import { replacementsOf, type TextChange } from './text-change'
 import {
   parseKicadBoard,
   type KicadBoard,
   type PcbFootprint,
+  type PcbTrack,
   type RuleAreaKeepout,
 } from './kicad-pcb'
 import type { Point } from './kicad-schematic'
@@ -124,13 +132,29 @@ export function applyBoardEditsWithChange(
 ): { text: string; change: TextChange } {
   let current = text
   const change: TextChange = []
-  for (const op of ops) {
+  for (let i = 0; i < ops.length; i++) {
+    const op = ops[i]
     const board = parse(current)
-    const edits = boardEditsFor(current, board, op)
+    // PNS submits pad movement and the final paths together. Write and check
+    // them against the same original geometry, including the original UUIDs.
+    const next = ops[i + 1]
+    const follow =
+      op.op === 'move_footprint' && !op.detach && next?.op === 'reshape_copper' ? next : undefined
+    if (follow) i++
+    const edits = boardEditsFor(current, board, op, follow)
     change.push(replacementsOf(current, edits))
     current = applyEdits(current, edits)
   }
   return { text: current, change }
+}
+
+export function boardItemLocked(board: KicadBoard, item: { node: SList; uuid: string }) {
+  return flag(item.node, 'locked') || copperGroupMembership(board).locked(item.uuid)
+}
+
+function requireUnlocked<T extends { node: SList; uuid: string }>(board: KicadBoard, item: T): T {
+  if (boardItemLocked(board, item)) throw new BoardEditError('对象或所在组已锁定：' + item.uuid)
+  return item
 }
 
 function requireFootprint(board: KicadBoard, uuid: string): PcbFootprint {
@@ -139,7 +163,12 @@ function requireFootprint(board: KicadBoard, uuid: string): PcbFootprint {
   return footprint
 }
 
-function boardEditsFor(text: string, board: KicadBoard, op: BoardEditOp): TextEdit[] {
+function boardEditsFor(
+  text: string,
+  board: KicadBoard,
+  op: BoardEditOp,
+  follow?: CopperChanges,
+): TextEdit[] {
   switch (op.op) {
     case 'reshape_copper':
       return reshapeCopper(text, board, op)
@@ -147,7 +176,7 @@ function boardEditsFor(text: string, board: KicadBoard, op: BoardEditOp): TextEd
       const uuids = [...new Set(op.uuids)]
       const edits = uuids.flatMap((uuid) => {
         const footprint = requireFootprint(board, uuid)
-        if (footprint.locked) throw new BoardEditError(`${footprint.reference} 已锁定，不能移动`)
+        requireUnlocked(board, footprint)
         return setAt(text, list(footprint.node, 'at')!, {
           x: footprint.at.x + op.dx,
           y: footprint.at.y + op.dy,
@@ -155,22 +184,38 @@ function boardEditsFor(text: string, board: KicadBoard, op: BoardEditOp): TextEd
       })
       if (op.detach) return edits
       const plan = planFootprintMove(board, uuids, op.dx, op.dy)
+      const tracks = [...(follow?.tracks ?? [])]
+      const vias = [...(follow?.vias ?? [])]
+      const arcs = []
       for (const change of plan.tracks) {
+        if (tracks.some((t) => t.uuid === change.uuid)) continue
+        if (!change.mid) {
+          tracks.push({ uuid: change.uuid, points: [change.start, ...change.joints, change.end] })
+          continue
+        }
         const track = board.tracks.find((candidate) => candidate.uuid === change.uuid)!
+        requireUnlocked(board, track)
         edits.push(...setXY(list(track.node, 'start'), change.start))
         edits.push(...setXY(list(track.node, 'end'), change.end))
-        if (change.mid) edits.push(...setXY(list(track.node, 'mid'), change.mid))
+        edits.push(...setXY(list(track.node, 'mid'), change.mid))
+        arcs.push({ uuid: change.uuid, points: [change.start, change.end], mid: change.mid })
       }
       for (const uuid of plan.vias) {
+        if (vias.some((v) => v.uuid === uuid)) continue
         const via = board.vias.find((candidate) => candidate.uuid === uuid)!
-        edits.push(...setXY(list(via.node, 'at'), { x: via.at.x + op.dx, y: via.at.y + op.dy }))
+        vias.push({ uuid, at: { x: via.at.x + op.dx, y: via.at.y + op.dy } })
       }
+      edits.push(...reshapeCopper(text, board, { tracks, vias }, op, arcs))
       return edits
     }
     case 'rotate_footprint':
-      return rotateFootprint(text, requireFootprint(board, op.uuid), op.degrees ?? 90)
+      return rotateFootprint(
+        text,
+        requireUnlocked(board, requireFootprint(board, op.uuid)),
+        op.degrees ?? 90,
+      )
     case 'flip_footprint':
-      return flipFootprint(text, requireFootprint(board, op.uuid))
+      return flipFootprint(text, requireUnlocked(board, requireFootprint(board, op.uuid)))
     case 'set_footprint_field':
       return setFootprintField(text, requireFootprint(board, op.uuid), op.field, op.value)
     case 'delete_board_items':
@@ -212,7 +257,7 @@ function setXY(node: SList | undefined, point: Point): TextEdit[] {
 
 export interface FootprintMovePlan {
   /** Tracks that follow: their new end points (and arc middle). */
-  tracks: Array<{ uuid: string; start: Point; end: Point; mid?: Point }>
+  tracks: Array<{ uuid: string; start: Point; end: Point; mid?: Point; joints: Point[] }>
   /** Vias inside the moving pads (via-in-pad). */
   vias: string[]
 }
@@ -228,25 +273,66 @@ export function planFootprintMove(
   dy: number,
 ): FootprintMovePlan {
   const moving = new Set(uuids)
-  const pads = placedPads(board).filter((placed) => moving.has(placed.footprint.uuid))
+  const allPads = placedPads(board)
+  const pads = allPads.filter((placed) => moving.has(placed.footprint.uuid))
   const plan: FootprintMovePlan = { tracks: [], vias: [] }
   if (!pads.length || (dx === 0 && dy === 0)) return plan
-  const onPad = (point: Point, layer: string | null): boolean =>
+  const copper = copperLayers(board)
+  // A via in a moving pad carries endpoints on every layer it spans.
+  // Resolve that here so ordinary moves and PNS use the same fanout.
+  const vias = board.vias.filter((v) =>
     pads.some(
-      (placed) =>
-        (layer === null || placed.layers.includes(layer)) && insidePad(placed, point, 1e-3),
+      (p) =>
+        p.pad.net === v.net &&
+        insidePad(p, v.at) &&
+        expandViaLayers(v.layers, copper).some((layer) => p.layers.includes(layer)),
+    ),
+  )
+  plan.vias = vias.map((v) => v.uuid)
+  const follows = (point: Point, track: PcbTrack) =>
+    pads.some(
+      (p) =>
+        p.pad.net === track.net &&
+        p.layers.includes(track.layer) &&
+        insidePad(p, point, track.width / 2 + 1e-3) &&
+        // A wide trace touching a nearby pad may still terminate at the
+        // centre of a stationary pad. Stretch from that fixed endpoint.
+        (insidePad(p, point) ||
+          !allPads.some(
+            (fixed) =>
+              !moving.has(fixed.footprint.uuid) &&
+              fixed.pad.net === track.net &&
+              fixed.layers.includes(track.layer) &&
+              Math.hypot(point.x - fixed.center.x, point.y - fixed.center.y) < 1e-6,
+          )),
+    ) ||
+    vias.some(
+      (v) =>
+        v.net === track.net &&
+        Math.hypot(point.x - v.at.x, point.y - v.at.y) <= (v.size + track.width) / 2 + 1e-3 &&
+        expandViaLayers(v.layers, copper).includes(track.layer),
     )
   const shift = (point: Point): Point => ({
-    x: Math.round((point.x + dx) * 1e4) / 1e4,
-    y: Math.round((point.y + dy) * 1e4) / 1e4,
+    x: Math.round((point.x + dx) * 1e6) / 1e6,
+    y: Math.round((point.y + dy) * 1e6) / 1e6,
   })
+  // A point travelling with the pad must not leave a fixed kink behind.
+  const carried = new Set([...pads.map((p) => p.center), ...vias.map((v) => v.at)])
+  const attached: PcbTrack[] = []
   for (const track of board.tracks) {
-    const startMoves = onPad(track.start, track.layer)
-    const endMoves = onPad(track.end, track.layer)
-    if (!startMoves && !endMoves) continue
+    const startMoves = follows(track.start, track),
+      endMoves = follows(track.end, track)
+    if (startMoves) carried.add(track.start)
+    if (endMoves) carried.add(track.end)
+    if (startMoves || endMoves) attached.push(track)
+  }
+  for (const track of attached) {
+    const startMoves = carried.has(track.start),
+      endMoves = carried.has(track.end)
     const both = startMoves && endMoves
     plan.tracks.push({
       uuid: track.uuid,
+      joints: interiorJoints(board, track, allPads, carried),
       start: startMoves ? shift(track.start) : track.start,
       end: endMoves ? shift(track.end) : track.end,
       ...(track.mid
@@ -261,7 +347,6 @@ export function planFootprintMove(
         : {}),
     })
   }
-  for (const via of board.vias) if (onPad(via.at, null)) plan.vias.push(via.uuid)
   return plan
 }
 
@@ -450,11 +535,34 @@ function deleteItems(text: string, board: KicadBoard, uuids: string[]): TextEdit
   ]) {
     if (item.uuid) nodes.set(item.uuid, item.node)
   }
-  return [...new Set(uuids)].map((uuid) => {
+  const removed = new Set(uuids)
+  const edits = [...removed].map((uuid) => {
     const node = nodes.get(uuid)
     if (!node) throw new BoardEditError(`找不到要删除的对象 ${uuid}`)
+    requireUnlocked(board, { uuid, node })
     return deletionRange(text, node)
   })
+  // Keep the project free of dangling member references, also in parent
+  // groups whose last subgroup is being removed.
+  const parents = copperGroupMembership(board).parents
+  const remaining = new Map<SList, number>()
+  // Set iteration also visits a newly emptied group, pruning its parent.
+  for (const uuid of removed) {
+    const group = parents.get(uuid)
+    if (!group) continue
+    const count = (remaining.get(group) ?? list(group, 'members')!.items.length - 1) - 1
+    remaining.set(group, count)
+    if (!count) removed.add(str(list(group, 'uuid') ?? list(group, 'id'), 1))
+  }
+  for (const [group, count] of remaining) {
+    if (!count) edits.push(deletionRange(text, group))
+    else
+      for (const id of list(group, 'members')!.items.slice(1)) {
+        if (id.kind === 'atom' && removed.has(id.value))
+          edits.push({ start: id.start, end: id.end, text: '' })
+      }
+  }
+  return edits
 }
 
 /** Where top-level items go: before `(embedded_fonts`, or before the closing paren. */
@@ -735,15 +843,21 @@ function indexCopperGroups(board: KicadBoard) {
 
 /** Retain each original UUID and all its width, layer, net and other fields.
  * New segments copy their source syntax, including legacy numeric net IDs. */
-function reshapeCopper(text: string, board: KicadBoard, changes: CopperChanges): TextEdit[] {
+function reshapeCopper(
+  text: string,
+  board: KicadBoard,
+  changes: CopperChanges,
+  move?: Extract<BoardEditOp, { op: 'move_footprint' }>,
+  arcs: Array<{ uuid: string; points: Point[]; mid: Point }> = [],
+): TextEdit[] {
   const edits: TextEdit[] = []
   const extra: string[] = []
   const groups = copperGroupMembership(board)
   const newMembers = new Map<SList, string[]>()
   const checked = new Set<string>()
   const check = (uuid: string, node: SList | undefined) => {
-    if (!node || checked.has(uuid) || flag(node, 'locked') || groups.locked(uuid))
-      throw new BoardEditError('铜线或过孔已变化或锁定：' + uuid)
+    if (!node || checked.has(uuid)) throw new BoardEditError('铜线或过孔已变化：' + uuid)
+    requireUnlocked(board, { uuid, node })
     checked.add(uuid)
   }
   for (const { uuid, points } of changes.tracks) {
@@ -784,6 +898,12 @@ function reshapeCopper(text: string, board: KicadBoard, changes: CopperChanges):
     check(uuid, via?.node)
     edits.push(...setAt(text, list(via!.node, 'at')!, at))
   }
+  const split = splitCopperNet(
+    board,
+    { tracks: [...changes.tracks, ...arcs], vias: changes.vias },
+    move,
+  )
+  if (split) throw new BoardEditError('会断开网络 ' + split + ' 的已有连接，请调整位置')
   for (const [group, ids] of newMembers) {
     const at = list(group, 'members')!.end - 1
     edits.push({ start: at, end: at, text: ' ' + ids.join(' ') })
@@ -1025,6 +1145,7 @@ function setShapePoints(
   requireFinite(points)
   const zone = board.zones.find((candidate) => candidate.uuid === uuid)
   if (zone) {
+    requireUnlocked(board, zone)
     if (points.length < 3 || points.length > 2000) throw new BoardEditError('区域至少需要三个点')
     const pts = list(list(zone.node, 'polygon'), 'pts')
     if (!pts) throw new BoardEditError('覆铜结构异常')
@@ -1035,7 +1156,7 @@ function setShapePoints(
   }
   const graphic = board.graphics.find((candidate) => candidate.uuid === uuid)
   if (!graphic) throw new BoardEditError(`找不到要修改的形状 ${uuid}`)
-  const node = graphic.node
+  const node = requireUnlocked(board, graphic).node
   switch (graphic.kind) {
     case 'poly': {
       if (points.length < 3 || points.length > 2000)

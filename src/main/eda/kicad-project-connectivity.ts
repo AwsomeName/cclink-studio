@@ -1,4 +1,9 @@
-import { busConductorAt, computeConnectivity, UnionFind } from '../../shared/eda/kicad-connectivity'
+import {
+  busConductorAt,
+  computeConnectivity,
+  resolveBusMembers,
+  UnionFind,
+} from '../../shared/eda/kicad-connectivity'
 import { busMembers, readBusAliases } from '../../shared/eda/kicad-bus'
 import type { KicadSchematic } from '../../shared/eda/kicad-schematic'
 import { pageReference, type ProjectPage, type SheetProject } from './kicad-sheet-project'
@@ -15,13 +20,16 @@ export function projectConnectivity(project: SheetProject) {
   const pins = new Map<string, string[]>()
   const names = new Map<string, { name: string; rank: number }>()
   const localGraphs = new Map<KicadSchematic, ReturnType<typeof computeConnectivity>>()
+  const busDrivers = new Map<KicadSchematic, ReturnType<typeof resolveBusMembers>>()
   const aliases = new Map<string, string[]>()
   for (const { model } of project.files.values()) readBusAliases(model, aliases)
   const key = (...parts: (string | number)[]) => JSON.stringify(parts)
   for (const page of project.pages) {
+    const drivers = busDrivers.get(page.model) ?? resolveBusMembers(page.model, aliases)
+    busDrivers.set(page.model, drivers)
     let local = localGraphs.get(page.model)
     if (!local) {
-      local = computeConnectivity(page.model)
+      local = computeConnectivity(page.model, drivers)
       localGraphs.set(page.model, local)
     }
     const scope = (name: string) => key(page.path, 'name', name.replace(/\//g, '{slash}'))
@@ -50,7 +58,7 @@ export function projectConnectivity(project: SheetProject) {
       const name = power ? symbol.value : pin.name
       const id = net(local.pinNet.get(pin.symbolUuid + ':' + pin.number)!)
       sets.union(id, key('global', name))
-      sets.union(id, scope(name))
+      if (!drivers.has(name)) sets.union(id, scope(name))
       setName(id, name, 0)
     }
     // Bus strokes carry distinct member nets, even where an entry touches a stroke.
@@ -65,15 +73,21 @@ export function projectConnectivity(project: SheetProject) {
           const id = scope(name)
           sets.union(id, key(page.path, bus, label.text.endsWith(']') ? index : member))
           if (exported) sets.union(id, key(page.path, 'port', label.text, member))
-          if (global) sets.union(id, key('global', name))
-          setName(id, global ? name : prefix + name, global ? 0 : pathNames.length + 1)
+          const driver = drivers.get(name)!
+          if (driver.global) sets.union(id, key('global', driver.name))
+          setName(
+            id,
+            driver.global ? driver.name : prefix + driver.name,
+            driver.global ? 0 : pathNames.length + 1,
+          )
         }
       } else {
         const id = net(local.itemNet.get(label.uuid)!)
-        sets.union(id, scope(label.text))
+        if (!global || !drivers.has(label.text)) sets.union(id, scope(label.text))
         if (exported) sets.union(id, key(page.path, 'port', label.text))
         if (global) sets.union(id, key('global', label.text))
-        setName(id, global ? label.text : prefix + label.text, global ? 0 : pathNames.length + 1)
+        const name = global ? label.text : (drivers.get(label.text)?.name ?? label.text)
+        setName(id, global ? name : prefix + name, global ? 0 : pathNames.length + 1)
       }
     }
     for (const sheet of page.model.sheets)

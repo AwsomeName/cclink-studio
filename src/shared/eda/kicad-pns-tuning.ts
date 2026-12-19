@@ -9,8 +9,7 @@ import { otherPolarity, pairDimensions, type BoardRules } from './kicad-rules'
 import type { Point } from './kicad-schematic'
 import type { KicadBoard, PcbTrack } from './kicad-pcb'
 import { placedPads, type PlacedPad } from './kicad-pcb-connectivity'
-import { copperGroupMembership, type BoardEditOp } from './kicad-pcb-edit'
-import { flag } from './sexpr'
+import { boardItemLocked, type BoardEditOp } from './kicad-pcb-edit'
 import { describeViolation } from './kicad-clearance'
 
 export type PairPort = [Point, Point]
@@ -163,9 +162,8 @@ export function meander(
   target: number | null,
   router = new PnsRouter(board, rules),
 ) {
-  if (copperGroupMembership(board).locked(track.uuid)) throw new Error('走线所在组已锁定')
-  if (track.kind !== 'segment' || flag(track.node, 'locked'))
-    throw new Error('请选择未锁定的直线段')
+  if (boardItemLocked(board, track)) throw new Error('走线或所在组已锁定')
+  if (track.kind !== 'segment') throw new Error('请选择未锁定的直线段')
   const u = unit(track.start, track.end),
     n = normal(u),
     v = delta(cursor, track.start)
@@ -175,28 +173,47 @@ export function meander(
     track.width * 4,
     pairDimensions(rules, track.net, track.layer).gap + 2 * track.width,
   )
-  const count = Math.min(32, Math.floor(length / (pitch * 3)))
-  if (!count) throw new Error('线段太短，无法放置蛇形线')
-  const cell = length / count
+  // Each span starts and ends on the original conductor. A short span
+  // stays straight even when there is enough room to tune its neighbours.
+  const joints = router.jointsOf(track)
+  const spans = joints.slice(1).map((end, i) => {
+    const start = joints[i],
+      span = distance(start, end)
+    return { start, end, span, count: Math.floor(span / (pitch * 3)) }
+  })
+  const cells = spans.reduce((sum, span) => sum + span.count, 0)
+  if (!cells) throw new Error('线段太短，无法放置蛇形线')
+  if (cells > 32) {
+    let used = 0
+    for (const span of spans) {
+      const end = used + span.count
+      span.count = Math.floor((end * 32) / cells) - Math.floor((used * 32) / cells)
+      used = end
+    }
+  }
   const shape = (amplitude: number) => {
     const points = [track.start],
       sign = dot(n, v) >= 0 ? 1 : -1
-    for (let i = 0; i < count; i++) {
-      const along = i * cell,
-        bevel = Math.min(cell / 8, amplitude / 2)
-      const pt = (x: number, y: number) => shift(shift(track.start, u, along + x), n, sign * y)
-      points.push(
-        pt(cell / 4 - bevel, 0),
-        pt(cell / 4, bevel),
-        pt(cell / 4, amplitude - bevel > bevel ? amplitude - bevel : bevel),
-        pt(cell / 4 + bevel, amplitude),
-        pt((3 * cell) / 4 - bevel, amplitude),
-        pt((3 * cell) / 4, Math.max(bevel, amplitude - bevel)),
-        pt((3 * cell) / 4, bevel),
-        pt((3 * cell) / 4 + bevel, 0),
-      )
+    for (const { start, end, span, count: repeats } of spans) {
+      for (let i = 0; i < repeats; i++) {
+        const cell = span / repeats
+        const along = i * cell,
+          bevel = Math.min(cell / 8, amplitude / 2)
+        const pt = (x: number, y: number) => shift(shift(start, u, along + x), n, sign * y)
+        points.push(
+          pt(cell / 4 - bevel, 0),
+          pt(cell / 4, bevel),
+          pt(cell / 4, Math.max(bevel, amplitude - bevel)),
+          pt(cell / 4 + bevel, amplitude),
+          pt((3 * cell) / 4 - bevel, amplitude),
+          pt((3 * cell) / 4, Math.max(bevel, amplitude - bevel)),
+          pt((3 * cell) / 4, bevel),
+          pt((3 * cell) / 4 + bevel, 0),
+        )
+      }
+      points.push(end)
     }
-    return simplifyLine([...points, track.end])
+    return simplifyLine(points)
   }
   let amplitude = Math.abs(dot(v, n))
   if (target !== null && current + lineLength(shape(amplitude)) - length > target) {

@@ -1548,12 +1548,12 @@ export function KicadBoardEditor({
               const original = model.board.tracks.find((candidate) => candidate.uuid === track.uuid)
               if (!original || !visibleLayer(original.layer)) return null
               return (
-                <line
+                <polyline
                   key={`follow-${track.uuid}`}
-                  x1={track.start.x}
-                  y1={track.start.y}
-                  x2={track.end.x}
-                  y2={track.end.y}
+                  fill="none"
+                  points={[track.start, ...track.joints, track.end]
+                    .map((p) => p.x + ',' + p.y)
+                    .join(' ')}
                   stroke={layerColor(original.layer)}
                   strokeWidth={original.width}
                   strokeLinecap="round"

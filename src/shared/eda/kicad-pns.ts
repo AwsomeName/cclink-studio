@@ -18,10 +18,15 @@ import {
 import { clearanceHull, lineLength, samePoint, simplifyLine, walkHull } from './kicad-pns-geometry'
 import type { BoardRules } from './kicad-rules'
 import type { KicadBoard, PcbTrack, PcbVia } from './kicad-pcb'
-import type { CopperChanges } from './kicad-pcb-edit'
-import { copperLayers, insidePad, placedPads } from './kicad-pcb-connectivity'
-import { flag, list, lists, str } from './sexpr'
-import { onSegment } from './kicad-geometry'
+import { boardItemLocked, copperGroupMembership, type CopperChanges } from './kicad-pcb-edit'
+import {
+  copperLayers,
+  insidePad,
+  placedPads,
+  interiorJoints,
+  splitCopperNet,
+} from './kicad-pcb-connectivity'
+import { segmentDistance } from './kicad-pcb-shapes'
 import type { Point } from './kicad-schematic'
 
 export type RoutingMode = 'highlight' | 'walk' | 'shove'
@@ -113,7 +118,7 @@ export class PnsRouter {
   private readonly vias: Map<string, PcbVia>
   private readonly pads: ReturnType<typeof placedPads>
   private readonly dragJoints = new Map<string, Point[]>()
-  private readonly grouped = new Set<string>()
+  private readonly grouped: ReadonlyMap<string, unknown>
   private readonly layers: string[]
   private readonly index: ClearanceIndex
   constructor(
@@ -126,14 +131,11 @@ export class PnsRouter {
     this.layers = copperLayers(board)
     this.pads = placedPads(board)
     this.index = index ?? new ClearanceIndex(board, rules)
-    for (const group of lists(board.root, 'group')) {
-      const members = list(group, 'members')
-      if (members) for (let i = 1; i < members.items.length; i++) this.grouped.add(str(members, i))
-    }
+    this.grouped = copperGroupMembership(board).parents
   }
   private movable(item: PcbTrack | PcbVia) {
     return (
-      !flag(item.node, 'locked') &&
+      !boardItemLocked(this.board, item) &&
       !this.grouped.has(item.uuid) &&
       (!('kind' in item) || item.kind === 'segment')
     )
@@ -178,29 +180,10 @@ export class PnsRouter {
     }
   }
   /** A KiCad segment may have electrical joints in its middle without being split. */
-  private jointsOf(t: PcbTrack): Point[] {
+  jointsOf(t: PcbTrack): Point[] {
     const cached = this.dragJoints.get(t.uuid)
     if (cached) return cached
-    const anchors = new Map<string, Point>([
-      [key(t.start), t.start],
-      [key(t.end), t.end],
-    ])
-    const add = (p: Point) => {
-      if (onSegment(p, t.start, t.end)) anchors.set(key(p), p)
-    }
-    for (const other of this.board.tracks)
-      if (other.uuid !== t.uuid && other.net === t.net && other.layer === t.layer) {
-        add(other.start)
-        add(other.end)
-      }
-    for (const via of this.board.vias)
-      if (via.net === t.net && expandViaLayers(via.layers, this.layers).includes(t.layer))
-        add(via.at)
-    for (const pad of this.pads)
-      if (pad.pad.net === t.net && pad.layers.includes(t.layer)) add(pad.center)
-    const dx = t.end.x - t.start.x,
-      dy = t.end.y - t.start.y
-    const joints = [...anchors.values()].sort((a, b) => (a.x - b.x) * dx + (a.y - b.y) * dy)
+    const joints = [t.start, ...interiorJoints(this.board, t, this.pads), t.end]
     this.dragJoints.set(t.uuid, joints)
     return joints
   }
@@ -242,13 +225,15 @@ export class PnsRouter {
       points.push(...branch.points.slice(1))
       guards.push({ ...line, points: branch.points })
     }
-    return { points, changes: replaceTrack(changes, uuid, points), problems: [] }
+    changes = replaceTrack(changes, uuid, points)
+    if (splitCopperNet(this.board, changes)) return null
+    return { points, changes, problems: [] }
   }
 
   /** Validate or shove each trace following moved pads in the destination board.
    * Arcs have fixed geometry; refuse a change that would require straightening one. */
   followPads(
-    moved: Array<{ uuid: string; start: Point; end: Point; mid?: Point }>,
+    moved: Array<{ uuid: string; start: Point; end: Point; mid?: Point; joints?: Point[] }>,
     vias: Array<{ uuid: string; at: Point }>,
     mode: RoutingMode,
   ): CopperChanges | null {
@@ -257,7 +242,7 @@ export class PnsRouter {
     const byId = new Map(moved.map((t) => [t.uuid, { ...t }]))
     for (const v of vias) {
       const via = this.vias.get(v.uuid)
-      if (!via) return null
+      if (!via || boardItemLocked(this.board, via)) return null
       const layers = expandViaLayers(via.layers, this.layers)
       for (const track of this.board.tracks) {
         if (track.net !== via.net || !layers.includes(track.layer)) continue
@@ -282,9 +267,14 @@ export class PnsRouter {
     const guards: Guard[] = []
     for (const move of moved) {
       const track = this.tracks.get(move.uuid)
-      if (!track || flag(track.node, 'locked') || this.grouped.has(track.uuid)) return null
+      if (!track || boardItemLocked(this.board, track)) return null
       if (move.mid) continue
-      branch = replaceTrack(branch, move.uuid, posture(move.start, move.end))
+      const anchors = [move.start, ...(move.joints ?? this.jointsOf(track).slice(1, -1)), move.end]
+      const points = [move.start]
+      for (let i = 1; i < anchors.length; i++)
+        points.push(...posture(anchors[i - 1], anchors[i]).slice(1))
+      if (points.length < 2) return null
+      branch = replaceTrack(branch, move.uuid, points)
     }
     const budget = { steps: 0, end: performance.now() + 250 }
     for (const move of moved) {
@@ -396,7 +386,15 @@ export class PnsRouter {
       steps: 0,
       end: performance.now() + 120,
     })
-    if (result) return result
+    if (result) {
+      if (
+        mode === 'shove' &&
+        result.changes !== prior &&
+        splitCopperNet(this.board, result.changes)
+      )
+        return this.route(line, 'walk', prior, guards)
+      return result
+    }
     const safe: Point[] = [line.points[0]]
     const check = this.world(prior, guards)
     for (let i = 1; i < line.points.length; i++) {
@@ -481,7 +479,19 @@ export class PnsRouter {
           options.push(points)
       }
     }
-    for (const points of options.sort((a, b) => lineLength(a) - lineLength(b))) {
+    // Walk past a T's free end first. Crossing the trunk can consume the
+    // entire search budget repeatedly pushing the trunk against this head.
+    const cost = (points: Point[]) => {
+      let shorts = 0
+      const candidate = { ...line, points }
+      for (let i = 1; i < points.length; i++)
+        if (check(trackCopper(candidate, i)).some((hit) => hit.problem.kind === 'short')) shorts++
+      return shorts
+    }
+    const ranked = options.map((points) => ({ points, cost: cost(points) }))
+    for (const { points } of ranked.sort(
+      (a, b) => a.cost - b.cost || lineLength(a.points) - lineLength(b.points),
+    )) {
       const result = this.resolve({ ...line, points }, mode, changes, guards, fixed, self, budget)
       if (result) return result
     }
@@ -559,6 +569,19 @@ export class PnsRouter {
           ),
       )
       if (connected.some((t) => !this.movable(t) || (t.uuid !== item.uuid && fixed.has(t.uuid))))
+        continue
+      // The endpoint of a T cannot be moved as a free corner. A trace
+      // through the joint is absent from the endpoint fanout above.
+      if (
+        this.board.tracks.some(
+          (t) =>
+            t.net === item.net &&
+            layers.includes(t.layer) &&
+            !connected.includes(t) &&
+            segmentDistance(at, t.start, t.end) <=
+              t.width / 2 + (via?.size ?? track!.width) / 2 + 1e-6,
+        )
+      )
         continue
       const jointHull = jointVia
         ? clearanceHull(shape, jointVia.size / 2 + hit.problem.required)
