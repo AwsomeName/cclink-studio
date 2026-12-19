@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import { useAppPageStore } from '../../stores/app-page-store'
+import { useUIStore } from '../../stores/ui-store'
 import { useAgentStore } from '../../stores/agent-store'
 import { useTabStore } from '../../stores/tab-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
@@ -62,6 +64,12 @@ async function visit({ target, path }: WorkRow) {
     const c = target.conversation
     const ref = c.runtime.workspaceRef
     if (ref && ref.kind !== 'global') await openWorkspaceRef(ref)
+    if (c.hubSource) {
+      useAgentStore.getState().switchConversation(c.id)
+      useAppPageStore.getState().openProjectHub()
+      useUIStore.getState().showAgentChat()
+      return
+    }
     if (!openConversationInWorkbench(c.id)) throw Error('会话不可用')
     return
   }

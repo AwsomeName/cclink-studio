@@ -3,11 +3,13 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
 } from 'react'
 import type { HubAction, HubOverview } from '@shared/project-hub'
+import { useAppPageStore } from '../../stores/app-page-store'
 import { useToastStore } from '../../components/common/Toast'
 import { buildResearch, changePath, type Member } from './research-model'
 
@@ -47,6 +49,11 @@ function useHubState(active: boolean) {
   const [focus, setFocus] = useState<ProjectFocus>('项目概览')
   const request = useRef(0)
   const source = data?.repository ?? data?.directory
+  useLayoutEffect(() => {
+    if (!active || !source) return
+    useAppPageStore.setState({ hubSource: source })
+    return () => useAppPageStore.setState({ hubSource: undefined })
+  }, [active, source])
   const research = useMemo(() => (data ? buildResearch(data) : null), [data])
   const key = 'studio.project-board.hidden.' + source
   const [revision, update] = useState(0)
@@ -119,6 +126,7 @@ function useHubState(active: boolean) {
     }
   }, [active])
   return {
+    source,
     research,
     busy,
     error,

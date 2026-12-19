@@ -81,6 +81,42 @@ describe('CodexHost session store', () => {
     }
     return { sendMessage, interrupt, target, readSession, stopped, current }
   }
+  it('allows stopping an unopened session from its live row without replacing its draft', async () => {
+    const { target, interrupt } = activeSession()
+    useCodexHostSessionStore.setState({ views: {} })
+    await useCodexHostSessionStore.getState().refreshActivity('th1')
+    await expect(stopCodexHost(target, true)).rejects.toThrow()
+    await stopCodexHost(target)
+    expect(interrupt).toHaveBeenCalledTimes(1)
+    expect(interrupt).toHaveBeenCalledWith(target)
+    expect(useCodexHostSessionStore.getState().drafts.th1.text).toBe('D')
+  })
+
+  it('rejects an old stop menu after a newer turn replaces the cached view', async () => {
+    const { target, interrupt, current, readSession } = activeSession()
+    readSession.mockResolvedValue({ success: true, value: { ...current, activeTurnId: 'new' } })
+    await useCodexHostSessionStore.getState().refreshActivity('th1')
+    await expect(stopCodexHost(target)).rejects.toThrow()
+    expect(interrupt).not.toHaveBeenCalled()
+  })
+
+  it('prevents a second interruption in flight and leaves the draft intact', async () => {
+    const { target, interrupt } = activeSession()
+    let finish!: () => void
+    interrupt.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ success: true })
+        }),
+    )
+    const first = stopCodexHost(target)
+    await expect(stopCodexHost(target, true)).rejects.toThrow()
+    expect(interrupt).toHaveBeenCalledTimes(1)
+    expect(useCodexHostSessionStore.getState().drafts.th1.text).toBe('D')
+    finish()
+    await first
+    expect(useCodexHostSessionStore.getState().pendingActions.th1).toBeUndefined()
+  })
   it('prioritizes exactly one replacement on the confirmed stop while preserving the draft and old queue', async () => {
     const { sendMessage, target, readSession, stopped } = activeSession()
     await stopCodexHost(target, true)

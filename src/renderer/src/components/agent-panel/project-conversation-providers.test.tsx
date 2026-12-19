@@ -9,6 +9,7 @@ import { useCclinkStore } from '../../stores/cclink-store'
 import { useCodexHostSessionStore } from '../../features/codexhost-workspace/codexhost-session-store'
 import { composerCommandTarget } from '../../features/shortcuts/use-shortcut-router'
 import { remoteAgentComposerKey } from '../../features/cclink-remote/remote-message-queue-state'
+import { RemoteAgentController } from '../../features/cclink-remote/remote-agent-controller'
 import { AgentPanel } from './AgentPanel'
 
 // Exercise both real routes, including provider projection, shortcuts' DOM targets and toolbar.
@@ -389,5 +390,97 @@ it.each(['codexhost', 'cclink'] as const)(
     await act(async () => edit.click())
     expect(document.activeElement).toBe(host.querySelector('textarea'))
     expect(host.querySelector('textarea')?.value).toBe(item.content)
+  },
+)
+
+it.each(['stop', 'tool', 'file'] as const)(
+  'locks %s in both CCLink windows and unlocks after failure',
+  async (action) => {
+    const workspace = { ...ref, transport: 'cclink' as const }
+    const session = {
+      id: 'a',
+      name: 'a',
+      serverId: workspace.endpointId,
+      workspaceId: workspace.workspaceId,
+      workspacePath: workspace.path,
+      status: 'active' as const,
+      createdAt: 1,
+      updatedAt: 1,
+      contextUsage: 0,
+      messageCount: 1,
+    }
+    const messages = [
+      {
+        type: 'agentTool' as const,
+        id: 'm',
+        timestamp: 1,
+        tool: {
+          id: 'tool',
+          name: 'edit',
+          requestId: 'request',
+          state: 'pending' as const,
+          requiresApproval: true,
+        },
+      },
+    ]
+    let finish!: () => void
+    const request = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ success: false, error: '提交失败' })
+        }),
+    )
+    Object.assign(window.cclinkStudio, {
+      cclink: {
+        listMessages: async () => messages,
+        stopAgentRun: request,
+        resolveToolApproval: request,
+        respondPermission: request,
+      },
+    })
+    useCclinkStore.setState({
+      session: { loggedIn: true, user: null },
+      activeSessionsRef: workspace,
+      selectedSessionId: 'a',
+      sessions: [session],
+      messages: { a: messages },
+      pendingPermissions: [
+        { serverId: workspace.endpointId, requestId: 'file', path: '/test', operation: 'read' },
+      ],
+    })
+    await act(async () => {
+      useWorkspaceStore.getState().commitActiveWorkspace(workspace)
+      root.render(
+        <>
+          <AgentPanel variant="side" />
+          <RemoteAgentController
+            workspaceRef={workspace}
+            workspaceGeneration={useWorkspaceStore.getState().generation}
+            variant="center"
+            sessionId="a"
+          />
+        </>,
+      )
+    })
+    const buttons = () =>
+      Array.from(
+        host.querySelectorAll<HTMLButtonElement>(
+          action === 'stop' ? '[data-agent-action="stop"]' : '.confirmation-actions button',
+        ),
+      ).filter(
+        (b) =>
+          action === 'stop' ||
+          b
+            .closest('.tool-confirmation-card')!
+            .textContent!.includes(action === 'tool' ? 'edit' : '/test'),
+      )
+    expect(buttons()).toHaveLength(action === 'stop' ? 2 : 4)
+    await act(async () => buttons()[0].click())
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(buttons().every((b) => b.disabled)).toBe(true)
+    await act(async () => buttons().at(-1)!.click())
+    expect(request).toHaveBeenCalledTimes(1)
+    await act(async () => finish())
+    expect(buttons().every((b) => !b.disabled)).toBe(true)
   },
 )

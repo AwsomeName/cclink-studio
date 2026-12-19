@@ -90,8 +90,8 @@ interface CodexHostSessionState {
   /** Unsent input per session (or per workspace for a new one). In memory only. */
   drafts: Record<string, Draft>
   /** In-flight composer requests survive a panel remount. Never persisted. */
-  pendingActions: Record<string, symbol>
-  beginAction(key: string): (() => void) | undefined
+  pendingActions: Record<string, { kind: 'submit' | 'stop' }>
+  beginAction(key: string, kind?: 'submit' | 'stop'): (() => void) | undefined
   updateDraft(key: string, change: (draft: Draft) => Draft): void
   activities: Record<string, CodexHostSessionActivity>
   /** Latest turn the user has seen per session; a completed turn beyond it is「新完成」. */
@@ -151,6 +151,30 @@ export function enqueueCodexHostMessage(
 
 /** Only a matching terminal snapshot can release a replacement. The interrupt RPC is an acknowledgement. */
 export async function stopCodexHost(input: CodexHostStopInput, replace = false) {
+  const { sessionId: id, turnId, epoch } = input
+  const state = useCodexHostSessionStore.getState()
+  const view = state.views[id]
+  const matchesView = view?.activeTurnId === turnId && view.epoch === epoch && !view.removed
+  // List rows can be fresher than the open view, or the only snapshot of a background run.
+  const activity = state.activities[id]
+  const current = activity
+    ? !activity.removed &&
+      activity.turnId === turnId &&
+      activity.epoch === epoch &&
+      (activity.waiting || isRunning(activity.state)) &&
+      activity.state !== 'stopping'
+    : matchesView
+  if (!current || (replace && !matchesView)) throw new Error('远端任务已结束或切换')
+  const finish = state.beginAction(id, 'stop')
+  if (!finish) throw new Error('正在等待上一条操作确认')
+  try {
+    await interruptTurn(input, replace)
+  } finally {
+    finish()
+  }
+}
+
+async function interruptTurn(input: CodexHostStopInput, replace: boolean) {
   const { sessionId: id, turnId, epoch, ref } = input
   const store = useCodexHostSessionStore
   const state = store.getState()
@@ -186,7 +210,10 @@ export async function stopCodexHost(input: CodexHostStopInput, replace = false) 
       Math.max(1, message.afterCancellation!.deadlineAt - Date.now()),
     ).unref?.()
   } else if (box) state.updateOutbox(id, (b) => ({ ...b, pauseReason: STOP_PAUSE }))
-  const undo = settleHere(id, view?.interactions ?? [])
+  const undo = settleHere(
+    id,
+    view?.activeTurnId === turnId && view.epoch === epoch ? view.interactions : [],
+  )
   try {
     const result = await window.cclinkStudio.codexHostWorkspace.interrupt(input)
     if (!result.success) throw new Error(result.error.message)
@@ -317,9 +344,9 @@ function leaveSession(sessionId: string): void {
 export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get) => ({
   drafts: {},
   pendingActions: {},
-  beginAction(key) {
+  beginAction(key, kind = 'submit') {
     if (get().pendingActions[key]) return
-    const token = Symbol()
+    const token = { kind }
     set((state) => ({ pendingActions: { ...state.pendingActions, [key]: token } }))
     return () =>
       set((state) =>
@@ -423,7 +450,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     if (resumeIfCurrent && !resumeIfCurrent()) return
     const state = get()
     const box = state.outboxes[id]
-    if (!box) return
+    if (!box || (resume && state.pendingActions[id]?.kind === 'stop')) return
     if (box.dispatchId || state.steering[id]?.status === 'pending') return
     const view = state.views[id]
     const pause = (pauseReason: string) => state.updateOutbox(id, (b) => ({ ...b, pauseReason }))

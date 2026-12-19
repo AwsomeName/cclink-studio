@@ -54,6 +54,10 @@ export function CclinkWorkspacePicker({
     void state.initialize()
   }, [])
 
+  useEffect(() => {
+    if (!selectedServer || state.realtime.state !== 'online') setSelection(null)
+  }, [selectedServer, state.realtime.state])
+
   if (!state.initialized || (state.loading && !state.service)) {
     return <div className="cclink-panel-state">正在检查 CCLink 远程服务…</div>
   }
@@ -170,7 +174,9 @@ export function CclinkWorkspacePicker({
             <IconChevronRight size={13} />
           </button>
         ))}
-        {state.servers.length === 0 && <div className="cclink-panel-state">暂无已配对设备</div>}
+        {!state.error && state.servers.length === 0 && (
+          <div className="cclink-panel-state">暂无已配对设备</div>
+        )}
       </div>
     </div>
   )
@@ -298,8 +304,10 @@ function RemoteDirectoryPicker({
             <span>
               {permission.operation} · {permission.path}
             </span>
+            {permission.error && <span role="alert">{permission.error}</span>}
             <button
               type="button"
+              disabled={permission.submitting}
               onClick={() =>
                 void respondPermission(permission.serverId, permission.requestId, false)
               }
@@ -308,6 +316,7 @@ function RemoteDirectoryPicker({
             </button>
             <button
               type="button"
+              disabled={permission.submitting}
               onClick={() =>
                 void respondPermission(permission.serverId, permission.requestId, true)
               }

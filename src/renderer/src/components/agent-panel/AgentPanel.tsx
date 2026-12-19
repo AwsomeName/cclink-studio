@@ -135,6 +135,7 @@ interface AgentPanelProps {
 export function AgentPanel({ variant = 'side' }: AgentPanelProps): React.ReactElement {
   const activeWorkspaceRef = useWorkspaceStore((state) => state.activeWorkspaceRef)
   const workspaceGeneration = useWorkspaceStore((state) => state.generation)
+  const reading = useContext(ReadingContext)
 
   if (activeWorkspaceRef.kind === 'remote' && activeWorkspaceRef.transport === 'codexhost') {
     return <CodexHostAgentPanel workspaceRef={activeWorkspaceRef} variant={variant} />
@@ -151,6 +152,8 @@ export function AgentPanel({ variant = 'side' }: AgentPanelProps): React.ReactEl
     )
   }
 
+  if (reading)
+    return <LocalAgentPanelController variant={variant} pinnedId={reading.conversationId} />
   return <ClaimedLocalAgentPanel variant={variant} />
 }
 
@@ -1017,6 +1020,15 @@ export function LocalAgentPanelController({
     (id: StudioAgentCommandId, args: string): void => {
       switch (id) {
         case 'new': {
+          if (activeConversation.hubSource) {
+            createConversation({
+              hubSource: activeConversation.hubSource,
+              runtime: activeConversation.runtime,
+              runtimeBinding: activeConversation.runtimeBinding,
+            })
+            requestAnimationFrame(() => inputRef.current?.focus())
+            return
+          }
           if (pinnedId) {
             const nextId = createConversation({
               activate: false,
@@ -1336,14 +1348,11 @@ export function LocalAgentPanelController({
           running: loading,
           compacting: contextCompacting,
           stopping: activeConversation.runStatus === 'cancelling',
-          stopCapability:
-            activeConversation.runStatus === 'cancelling'
-              ? { state: 'disabled', reason: '正在等待 Runtime 确认停止' }
-              : loading
-                ? { state: 'enabled' }
-                : contextCompacting
-                  ? { state: 'hidden', reason: '上下文压缩期间不能停止 Agent' }
-                  : { state: 'hidden' },
+          stopCapability: loading
+            ? { state: 'enabled' }
+            : contextCompacting
+              ? { state: 'hidden', reason: '上下文压缩期间不能停止 Agent' }
+              : { state: 'hidden' },
           enhancements: {
             resourceCandidates: {
               open: resourceQuery !== null,

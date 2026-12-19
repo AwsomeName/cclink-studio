@@ -1,3 +1,4 @@
+import { CodexHostDesktop } from '../codexhost/codexhost-desktop'
 import type {
   CodexHostConnectionInput,
   CodexHostInputPreview,
@@ -47,6 +48,7 @@ interface InFlight {
  * only an explicit refresh reaches the network or starts a child process.
  */
 export class ComputeSlotService {
+  readonly localDesktop = new CodexHostDesktop()
   private readonly cache = new Map<string, ComputeSlotNode>()
   private readonly inFlight = new Map<string, InFlight>()
   private refreshedAt: number | null = null
@@ -284,6 +286,7 @@ export class ComputeSlotService {
 
   async dispose(): Promise<void> {
     this.unsubscribeObserved?.()
+    this.localDesktop.dispose()
     this.disposed = true
     this.listeners.clear()
     this.cancel()

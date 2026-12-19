@@ -80,3 +80,22 @@ describe('remote session control projection', () => {
     expect(store().remoteAgentDrafts).toEqual({ other: '保留' })
   })
 })
+
+it('isolates permission decisions for identical request IDs on different devices', async () => {
+  const respondPermission = vi.fn().mockResolvedValue({ success: true })
+  Object.assign(api, { respondPermission })
+  useCclinkStore.setState({ realtime: { state: 'online' } })
+  for (const serverId of ['one', 'two'])
+    store().handleRealtimeEvent({
+      type: 'permission',
+      serverId,
+      permission: { requestId: 'r', operation: 'read', path: '/test' },
+    })
+  expect(store().pendingPermissions).toHaveLength(2)
+  await Promise.all([
+    store().respondPermission('one', 'r', true),
+    store().respondPermission('one', 'r', false),
+  ])
+  expect(respondPermission).toHaveBeenCalledTimes(1)
+  expect(store().pendingPermissions.map((p) => p.serverId)).toEqual(['two'])
+})

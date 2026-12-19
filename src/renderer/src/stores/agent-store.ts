@@ -128,6 +128,7 @@ interface AgentState {
   conversations: Record<string, AgentConversationState>
   conversationOrder: string[]
   activeConversationId: string
+  selectedHubConversationId: string | null
 
   /** 当前活跃会话快照 */
   messages: AgentMessage[]
@@ -152,6 +153,7 @@ interface AgentState {
   createConversation: (options?: {
     id?: string
     surface?: ConversationSurface
+    hubSource?: string
     runtime?: ConversationRuntimeRef
     runtimeBinding?: AgentRuntimeBinding
     activate?: boolean
@@ -504,6 +506,7 @@ function findWorkspaceFallbackConversation(
     if (!candidate) return false
     return (
       !isOwnerConversationId(item) &&
+      !candidate.hubSource &&
       !candidate.archivedAt &&
       candidate.surface === 'assistant-panel' &&
       conversationWorkspaceKey(candidate) === workspaceKey
@@ -1276,9 +1279,11 @@ async function changeConversationHistory(id: string, action: HistoryAction): Pro
         latest === current ? conversations[id]! : { ...latest, archivedAt: null, updatedAt: now }
       return {
         conversations: { ...state.conversations, [id]: restored },
-        ...(state.activeConversationId === initial.activeConversationId
-          ? { activeConversationId: id, ...mirrorActive(state, restored) }
-          : {}),
+        ...(restored.hubSource
+          ? { selectedHubConversationId: id }
+          : state.activeConversationId === initial.activeConversationId
+            ? { activeConversationId: id, ...mirrorActive(state, restored) }
+            : {}),
       }
     })
     recordRendererDiagnosticLog('info', [
@@ -1349,6 +1354,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
   conversations: initialConversationState.conversations,
   conversationOrder: initialConversationState.conversationOrder,
   activeConversationId: initialConversationState.activeConversationId,
+  selectedHubConversationId: null,
   messages: initialActiveConversation.messages,
   input: initialActiveConversation.input,
   loading: initialActiveConversation.loading,
@@ -1379,12 +1385,14 @@ export const useAgentStore = create<AgentState>((set, get) => ({
           [conversation.id]: conversation,
         },
         conversationOrder: [...state.conversationOrder, conversation.id],
-        ...(shouldActivate
-          ? {
-              activeConversationId: conversation.id,
-              ...mirrorActive(state, conversation),
-            }
-          : {}),
+        ...(shouldActivate && conversation.hubSource
+          ? { selectedHubConversationId: conversation.id }
+          : shouldActivate
+            ? {
+                activeConversationId: conversation.id,
+                ...mirrorActive(state, conversation),
+              }
+            : {}),
       }
     })
     return conversation.id
@@ -1394,6 +1402,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     set((state) => {
       const conversation = state.conversations[id]
       if (!conversation || state.activeConversationId === id) return state
+      if (conversation.hubSource) return { selectedHubConversationId: id }
       return {
         activeConversationId: id,
         ...mirrorActive(state, conversation),

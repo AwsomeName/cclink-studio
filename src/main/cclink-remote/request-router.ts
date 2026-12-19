@@ -173,7 +173,7 @@ export class CclinkRequestRouter {
   private handleMessage(event: CclinkTransportEvent): void {
     const requestId = event.message.request_id
     if (!isCclinkProtocolCompatible(event.message)) {
-      if (requestId) {
+      if (requestId && this.pending.get(requestId)?.serverId === event.serverId) {
         this.reject(
           requestId,
           requestError(

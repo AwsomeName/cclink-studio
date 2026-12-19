@@ -196,6 +196,7 @@ export function buildAssistantPanelSessionGroups({
       const conversation = conversations[id]
       if (
         !conversation ||
+        conversation.hubSource ||
         isOwnerConversationId(id) ||
         conversation.surface !== 'assistant-panel' ||
         conversation.archivedAt
@@ -261,6 +262,7 @@ export function buildArchivedAssistantPanelSessions({
       const conversation = conversations[id]
       if (
         !conversation ||
+        conversation.hubSource ||
         isOwnerConversationId(id) ||
         conversation.surface !== 'assistant-panel' ||
         !conversation.archivedAt
@@ -298,6 +300,7 @@ export function buildAssistantPanelSessionStats({
     .filter(
       (conversation): conversation is AgentConversationState =>
         Boolean(conversation) &&
+        !conversation.hubSource &&
         !isOwnerConversationId(conversation.id) &&
         conversation.surface === 'assistant-panel' &&
         !conversation.archivedAt,
@@ -328,7 +331,12 @@ export function buildProjectAssistantSessions({
   const summaries = conversationOrder
     .flatMap((id) => {
       const conversation = conversations[id]
-      if (!conversation || isOwnerConversationId(id) || conversation.surface !== 'assistant-panel')
+      if (
+        !conversation ||
+        conversation.hubSource ||
+        isOwnerConversationId(id) ||
+        conversation.surface !== 'assistant-panel'
+      )
         return []
       const conversationKey = conversation.runtime.workspaceRef
         ? workspaceRefKey(conversation.runtime.workspaceRef)
@@ -432,7 +440,7 @@ function buildQuickThreadSummaries({
   const activeWorkspaceKey = workspaceRefKey(activeWorkspaceRef)
   const summaries = conversationOrder.flatMap((id, orderIndex) => {
     const conversation = conversations[id]
-    if (!conversation || isOwnerConversationId(id)) return []
+    if (!conversation || conversation.hubSource || isOwnerConversationId(id)) return []
     const isActive = id === activeConversationId
     if (Boolean(conversation.archivedAt) !== archived) return []
 

@@ -84,6 +84,29 @@ describe('CclinkRequestRouter', () => {
     router.detach()
   })
 
+  it('只用目标主机的协议错误结束目录请求', async () => {
+    const transport = new FakeTransport()
+    const router = new CclinkRequestRouter()
+    router.attach(transport)
+    const request = () =>
+      router.request(
+        'agent-1',
+        { ...createCclinkEnvelope('file_tree_request'), request_id: 'dir' },
+        ['file_tree_response'],
+      )
+    const message = { ...createCclinkEnvelope('file_tree_response'), request_id: 'dir' }
+    const pending = request()
+    transport.emit({ serverId: 'agent-2', message: { ...message, v: 0 } })
+    transport.emit({ serverId: 'agent-1', message })
+    await expect(pending).resolves.toMatchObject({ request_id: 'dir' })
+    const incompatible = request()
+    transport.emit({ serverId: 'agent-1', message: { ...message, v: 0 } })
+    await expect(incompatible).rejects.toMatchObject({
+      remoteError: { code: 'REMOTE_PROTOCOL_INCOMPATIBLE' },
+    })
+    router.detach()
+  })
+
   it('拒绝覆盖正在等待的相同 request_id', async () => {
     const transport = new FakeTransport()
     const router = new CclinkRequestRouter()

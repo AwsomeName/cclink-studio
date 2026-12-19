@@ -338,3 +338,72 @@ describe('cclink session selection ownership', () => {
     expect(useCclinkStore.getState().sessions[0]?.status).toBe('idle')
   })
 })
+
+describe('CCLink history shared by the sidebar and a pinned tab', () => {
+  const tool = {
+    type: 'agentTool' as const,
+    id: 'tool',
+    timestamp: 1,
+    tool: {
+      id: 'edit',
+      name: 'edit',
+      state: 'pending' as const,
+      requestId: 'r',
+      requiresApproval: true,
+    },
+  }
+  const resolved = {
+    ...tool,
+    tool: { ...tool.tool, requiresApproval: false, approvalResolved: true },
+  }
+  const text = { type: 'agentText' as const, id: 'reply', content: '最新', timestamp: 2 }
+  const store = useCclinkStore.getState
+  function pendingRead() {
+    let finish!: (messages: unknown[]) => void
+    const listMessages = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve
+          }),
+      )
+      .mockResolvedValue([resolved])
+    vi.stubGlobal('window', {
+      cclinkStudio: { cclink: { listMessages }, auth: { logout: async () => {} } },
+    })
+    useCclinkStore.setState({ sessions: [session('a')], messages: { a: [tool] } })
+    return (messages: unknown[]) => finish(messages)
+  }
+
+  it('does not reopen an approved tool after a slower initial history read', async () => {
+    const finish = pendingRead()
+    const tab = store().loadMessages('a')
+    await store().loadMessages('a')
+    finish([tool])
+    await tab
+    expect(store().messages.a).toEqual([resolved])
+  })
+  it('retains streaming updates that arrived while the approval was being refreshed', async () => {
+    const finish = pendingRead()
+    const refresh = store().loadMessages('a')
+    store().handleRealtimeEvent({
+      type: 'conversation',
+      serverId: workspaceRef.endpointId,
+      sessionId: 'a',
+      phase: 'streaming',
+      message: text,
+    })
+    finish([resolved, { ...text, content: '较早' }])
+    await refresh
+    expect(store().messages.a).toEqual([resolved, text])
+  })
+  it('does not resurrect a closed account’s history from a late read', async () => {
+    const finish = pendingRead()
+    const refresh = store().loadMessages('a')
+    await store().logout()
+    finish([tool])
+    await refresh
+    expect(store().messages).toEqual({})
+  })
+})

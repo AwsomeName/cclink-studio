@@ -77,6 +77,8 @@ export interface AgentConversationState {
   id: string
   title: string
   annotation?: string
+  /** Hub repository or local directory. null denotes a normal thread, absent in legacy snapshots. */
+  hubSource?: string | null
   viewedCompletionAt?: number
   surface: ConversationSurface
   runtime: ConversationRuntimeRef
@@ -194,6 +196,7 @@ export function createAgentConversationState(
   id = `agent-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
   options: {
     surface?: ConversationSurface
+    hubSource?: string
     runtime?: ConversationRuntimeRef
     runtimeBinding?: AgentRuntimeBinding
     workspaceRef?: WorkspaceRef
@@ -213,6 +216,7 @@ export function createAgentConversationState(
   return {
     id,
     title: '新会话',
+    hubSource: options.hubSource ?? null,
     surface: options.surface ?? 'assistant-panel',
     runtime,
     runtimeBinding:

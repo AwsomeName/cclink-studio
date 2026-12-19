@@ -112,6 +112,7 @@ export const computeSlotsContracts = {
     computeSlotsIpc.removeNode,
     z.tuple([z.object({ nodeId: nodeIdSchema }).strict()]),
   ),
+  localDesktop: bind(computeSlotsIpc.localDesktop, z.tuple([z.enum(['inspect', 'open'])])),
   discoverLocalCodexHost: bind(computeSlotsIpc.discoverLocalCodexHost, z.tuple([])),
   importLocalCodexHost: bind(
     computeSlotsIpc.importLocalCodexHost,

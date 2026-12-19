@@ -173,7 +173,7 @@ describe('remote question replies', () => {
     refreshed.resolve([{ ...question, answered: true }])
     await pending
     expect(store().remoteAgentDrafts[key]).toBe('新的后续指令')
-    expect(store().messages['session-1']).toContainEqual(next)
+    expect(store().messages['session-1']).toEqual([{ ...question, answered: true }, next])
   })
 
   it.each(['resolved', 'cancelled', 'ended'] as const)(

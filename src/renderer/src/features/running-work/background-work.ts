@@ -12,7 +12,15 @@ export type ProjectWork = {
 }
 type Conversation = Pick<
   AgentConversationState,
-  'id' | 'title' | 'lastRunId' | 'updatedAt' | 'runStatus' | 'loading' | 'archivedAt' | 'runtime'
+  | 'id'
+  | 'title'
+  | 'hubSource'
+  | 'lastRunId'
+  | 'updatedAt'
+  | 'runStatus'
+  | 'loading'
+  | 'archivedAt'
+  | 'runtime'
 >
 type OwnerItem = {
   affair: Affair
@@ -89,7 +97,7 @@ export function classifyWork(
       key,
       group: failed ? 'failed' : 'running',
       title: c.title,
-      path: ref && ref.kind !== 'global' ? ref.path : '未归档',
+      path: c.hubSource ? '项目管理' : ref && ref.kind !== 'global' ? ref.path : '未归档',
       time: c.updatedAt,
       failure: failed ? JSON.stringify([key, c.lastRunId ?? c.updatedAt]) : undefined,
       target: { conversation: c },

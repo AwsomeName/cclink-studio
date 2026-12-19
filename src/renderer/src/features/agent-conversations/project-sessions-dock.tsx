@@ -101,11 +101,13 @@ function CompactSessionRow({
 export function ProjectSessionsDock({
   workspace,
   hasPanel = false,
+  hubSource,
   defaultExpanded,
   revealChatLayout,
 }: {
   workspace: WorkspaceRef
   hasPanel?: boolean
+  hubSource?: string
   defaultExpanded: boolean
   revealChatLayout: () => void
 }): React.ReactElement {
@@ -176,7 +178,9 @@ export function ProjectSessionsDock({
             if (e.button !== 0 || !section.current || !section.current.parentElement) return
             e.preventDefault()
             const actual = section.current.offsetHeight
-            const upper = section.current.parentElement.querySelector('.activity-panel')
+            const upper = section.current.parentElement.querySelector(
+              '.activity-panel, .hub-sidebar',
+            )
             drag.current = {
               y: e.clientY,
               height: actual,
@@ -253,6 +257,7 @@ export function ProjectSessionsDock({
           </>
         ) : (
           <LocalDockContent
+            hubSource={hubSource}
             {...{ workspace, expanded, heading, newButton, newConversation, revealChatLayout }}
           />
         )}
@@ -270,20 +275,24 @@ interface DockFrame {
 
 function LocalDockContent({
   workspace,
+  hubSource,
   revealChatLayout,
   ...frame
 }: DockFrame & {
   workspace: Exclude<WorkspaceRef, { kind: 'remote' }>
+  hubSource?: string
   revealChatLayout: () => void
 }): React.ReactElement {
   const [recovering, setRecovering] = useState(false)
   const conversations = useAgentStore((s) => s.conversations)
   const order = useAgentStore((s) => s.conversationOrder)
-  const activeId = useAgentStore((s) => s.activeConversationId)
+  const activeId = useAgentStore((s) =>
+    hubSource ? s.selectedHubConversationId : s.activeConversationId,
+  )
   const pending = useAgentStore((s) => s.pendingConfirmations)
   const groups = useMemo(
-    () => projectConversationGroups(order, conversations, workspace),
-    [order, conversations, workspace],
+    () => projectConversationGroups(order, conversations, workspace, hubSource),
+    [order, conversations, workspace, hubSource],
   )
   const current = useMemo(() => sortedSessionRows(groups.current, pending), [groups, pending])
   const { expanded } = frame
@@ -313,6 +322,7 @@ function LocalDockContent({
         closed={closed.map(toRow)}
         closedCount={groups.closed.length}
         extraFilter={
+          !hubSource &&
           workspace.kind === 'local' && (
             <button
               type="button"

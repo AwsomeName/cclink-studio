@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef } from 'react'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { useAgentStore, useTabStore, useUIStore, useWorkspaceStore } from '../../stores'
 import {
@@ -15,6 +15,7 @@ import {
 } from '../../features/codexhost-workspace/codexhost-session-list'
 import { useCodexHostSessionStore } from '../../features/codexhost-workspace/codexhost-session-store'
 import type { SessionActivityFilter } from '../../stores/ui-store'
+import { ReadingContext } from '../../features/agent-conversations/reading-context'
 import { AgentPanel } from './AgentPanel'
 import { OtherSessionCounts } from '../../features/agent-conversations/other-session-updates'
 import { ConversationSaveFailureBanner } from '../../features/agent-conversations/conversation-save-failure-banner'
@@ -35,6 +36,8 @@ export function AgentWorkspace({
 }): React.ReactElement {
   const workspace = useWorkspaceStore((state) => state.activeWorkspaceRef)
   const workspaceKey = workspaceRefKey(workspace) ?? 'global'
+  const reading = useContext(ReadingContext)
+  const listKey = reading ? JSON.stringify([workspaceKey, reading.source]) : workspaceKey
   const listVisible = useUIStore((state) => state.agentContentMode === 'list')
   const codexHost = workspace.kind === 'remote' && workspace.transport === 'codexhost'
   const filter = useUIStore((state) => state.sessionActivityFilter)
@@ -42,9 +45,9 @@ export function AgentWorkspace({
   const scrollRef = useRef<HTMLDivElement>(null)
   const conversations = useAgentStore((state) => state.conversations)
   const order = useAgentStore((state) => state.conversationOrder)
-  const activeId = useAgentStore((state) => state.activeConversationId)
+  const activeId = useAgentStore((state) => reading?.conversationId ?? state.activeConversationId)
   const pending = useAgentStore((state) => state.pendingConfirmations)
-  const groups = projectConversationGroups(order, conversations, workspace)
+  const groups = projectConversationGroups(order, conversations, workspace, reading?.source)
   const codexHostArchived = useCodexHostSessionStore((state) =>
     codexHost
       ? (state.workspaces[workspaceKey]?.data?.sessions.filter((item) => item.archivedAt).length ??
@@ -69,8 +72,8 @@ export function AgentWorkspace({
   }, [listVisible, workspace, active])
   useLayoutEffect(() => {
     if (listVisible && scrollRef.current)
-      scrollRef.current.scrollTop = filter ? 0 : (listScrollPositions.get(workspaceKey) ?? 0)
-  }, [workspaceKey, listVisible, filter])
+      scrollRef.current.scrollTop = filter ? 0 : (listScrollPositions.get(listKey) ?? 0)
+  }, [listKey, listVisible, filter])
   const otherSessionCounts =
     variant === 'side' && !listVisible && (workspace.kind !== 'remote' || codexHost)
       ? SESSION_ACTIVITY_LABELS.map((label) => ({ label, count: countOf(label) })).filter(
@@ -132,7 +135,7 @@ export function AgentWorkspace({
               ref={scrollRef}
               onScroll={(event) => {
                 if (!filter && event.currentTarget.clientHeight > 0)
-                  listScrollPositions.set(workspaceKey, event.currentTarget.scrollTop)
+                  listScrollPositions.set(listKey, event.currentTarget.scrollTop)
               }}
             >
               <AgentSessionList
@@ -166,7 +169,8 @@ function AgentSessionList({
   archivedOnly: boolean
 }): React.ReactElement {
   const workspace = useWorkspaceStore((state) => state.activeWorkspaceRef)
-  const activeId = useAgentStore((state) => state.activeConversationId)
+  const reading = useContext(ReadingContext)
+  const activeId = useAgentStore((state) => reading?.conversationId ?? state.activeConversationId)
   const tabs = useTabStore((state) => state.tabs)
   const agent = useAgentStore.getState()
   if (workspace.kind === 'remote' && workspace.transport === 'codexhost')

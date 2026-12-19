@@ -146,11 +146,9 @@ export class CclinkAgentHostService {
       if (await this.foreignAgent()) return this.result(this.detail)
       this.pairing = true
       try {
-        const before = await this.pairedClients(current)
         const { output } = await this.run(await this.target(current), ['pair'], `${setupCode}\n`)
-        // The command also reports later start-up problems, so success is read from the Agent itself.
-        const saved = /✓ (Paired client|Pairing saved)/.test(output)
-        if (!saved && (await this.pairedClients(current)) <= before)
+        // Only this invocation's save receipt counts. A later daemon start can fail independently.
+        if (!/^[ \t]*✓ (?:Paired client: .+|Pairing saved\.)[ \t]*$/m.test(output))
           return this.result(pairingError(output))
         this.failures = 0
         if (!this.child) await this.start()

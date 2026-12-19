@@ -1,5 +1,8 @@
 import { useState } from 'react'
 import { hubRepo, type HubOverview, type HubAction } from '@shared/project-hub'
+import { workspaceRefKey } from '@shared/workspace-ref'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+import { ProjectSessionsDock } from '../agent-conversations/project-sessions-dock'
 import { useHub } from './hub-context'
 import { ResearchPage, pageName } from './ResearchPages'
 import {
@@ -115,7 +118,7 @@ function Tree({
     </div>
   )
 }
-export function HubSidebar() {
+function HubNavigation() {
   const { research: r, route, go, hidden, setShow, setPage, setFilter, setSearch } = useHub()
   function row(dest: string, label: string, icon = <IconFile />) {
     return (
@@ -194,6 +197,26 @@ export function HubSidebar() {
         </>
       )}
     </aside>
+  )
+}
+
+export function HubSidebar() {
+  const workspace = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  const { source } = useHub()
+  return (
+    <>
+      <HubNavigation />
+      {source && workspace.kind !== 'remote' && (
+        <ProjectSessionsDock
+          key={JSON.stringify([workspaceRefKey(workspace), source])}
+          workspace={workspace}
+          hubSource={source}
+          hasPanel
+          defaultExpanded
+          revealChatLayout={() => {}}
+        />
+      )}
+    </>
   )
 }
 

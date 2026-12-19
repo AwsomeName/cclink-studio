@@ -1631,7 +1631,7 @@ function heldElsewhere(message: string | undefined): boolean {
 const busyElsewhere = () =>
   new CodexHostSessionError(
     'BUSY_ELSEWHERE',
-    '这个会话正在那台电脑的另一个程序（如 Codex Desktop）里打开。请在那一端切换到别的会话或退出，约 1 分钟后再发送',
+    '这个会话正在那台电脑的另一个程序里打开。请在那一端切换会话或退出，约 1 分钟后再发送。若要两端接续，可在那台 Mac 的 Studio「设置 → 远程设备与主机 → 本机 Codex」中用 CodexHost 打开。',
   )
 
 /**

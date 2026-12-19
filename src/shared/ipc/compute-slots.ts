@@ -1,3 +1,4 @@
+import type { DesktopAction, LocalDesktopStatus } from '../codexhost-desktop'
 import { defineIpcCall } from './contract'
 import type {
   CodexHostInputPreview,
@@ -61,6 +62,9 @@ export const computeSlotsIpc = {
   removeNode: defineIpcCall<[{ nodeId: string }], ComputeSlotResult<ComputeSlotBoard>>(
     'compute-slots:remove-node',
   ),
+  localDesktop: defineIpcCall<[DesktopAction], ComputeSlotResult<LocalDesktopStatus>>(
+    'compute-slots:local-desktop',
+  ),
   /** Reads only the address and version of this computer's CodexHost; never its token. */
   discoverLocalCodexHost: defineIpcCall<[], ComputeSlotResult<LocalCodexHostCandidate | null>>(
     'compute-slots:discover-local-codexhost',
@@ -101,6 +105,7 @@ export interface ComputeSlotsApiContract {
     connection: { draftId: string }
   }): Promise<ComputeSlotResult<CodexHostSaveOutcome>>
   removeNode(input: { nodeId: string }): Promise<ComputeSlotResult<ComputeSlotBoard>>
+  localDesktop(action: DesktopAction): Promise<ComputeSlotResult<LocalDesktopStatus>>
   discoverLocalCodexHost(): Promise<ComputeSlotResult<LocalCodexHostCandidate | null>>
   importLocalCodexHost(input: { origin: string }): Promise<ComputeSlotResult<ComputeSlotBoard>>
   /** Subscribes to board changes; returns an unsubscribe function. */

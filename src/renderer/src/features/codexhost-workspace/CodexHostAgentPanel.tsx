@@ -206,7 +206,8 @@ function CodexHostController({
     [updateDraft, draftKey],
   )
 
-  const busy = useCodexHostSessionStore((state) => Boolean(state.pendingActions[draftKey]))
+  const pendingAction = useCodexHostSessionStore((state) => state.pendingActions[draftKey])
+  const busy = Boolean(pendingAction)
   const [error, setError] = useState<string | null>(null)
   const [consent, setConsent] = useState<null | {
     draft: typeof sourceDraft
@@ -219,6 +220,7 @@ function CodexHostController({
   const machineName = entry?.data?.machineName ?? workspaceRef.endpointName ?? 'CodexHost'
   const session = entry?.data?.sessions.find((item) => item.id === sessionId) ?? view?.session
   const lastTurn = view?.turns.at(-1)
+  const stopping = lastTurn?.state === 'stopping' || pendingAction?.kind === 'stop'
   const active =
     Boolean(view?.activeTurnId) || (lastTurn ? ACTIVE_STATES.has(lastTurn.state) : false)
   const connected = link === 'online'
@@ -242,7 +244,7 @@ function CodexHostController({
           (option.verified || acknowledged.current.has(option.id)),
       )) &&
     connected &&
-    (!enqueue || (entry?.data?.chatEnabled && !viewError && lastTurn?.state !== 'stopping')) &&
+    (!enqueue || (entry?.data?.chatEnabled && !viewError && !stopping)) &&
     !busy &&
     !view?.removed
   const imageHarness = sessionId ? session?.harness : harness
@@ -668,7 +670,7 @@ function CodexHostController({
         canSend && !(steering?.status === 'pending' && steering.content === draft.trim()),
       ),
       running: active,
-      stopping: lastTurn?.state === 'stopping',
+      stopping,
       onSubmit: () => send(),
       enhancements: {
         images: {
@@ -688,15 +690,16 @@ function CodexHostController({
           view?.activeTurnId &&
           view.epoch &&
           !queue?.replacement &&
-          lastTurn?.state !== 'stopping'
+          !busy &&
+          !queue?.dispatchId
             ? 'enabled'
             : 'disabled',
         reason: !connected
           ? '设备未连接'
           : queue?.replacement
             ? '正在等待原任务停止确认'
-            : lastTurn?.state === 'stopping'
-              ? '正在停止'
+            : busy || queue?.dispatchId
+              ? '正在等待上一条操作确认'
               : '尚未获得当前任务的停止标识',
       },
       toolbar: {

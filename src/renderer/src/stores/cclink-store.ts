@@ -16,8 +16,13 @@ import {
   createRemoteQuestionSlice,
   type RemoteQuestionSlice,
 } from '../features/cclink-remote/remote-question-state'
+import {
+  createRemoteControlSlice,
+  type RemoteControlSlice,
+} from '../features/cclink-remote/remote-control-state'
 
-export interface CclinkState extends RemoteMessageQueueSlice, RemoteQuestionSlice {
+export interface CclinkState
+  extends RemoteMessageQueueSlice, RemoteQuestionSlice, RemoteControlSlice {
   service: AuthServiceStatus | null
   session: AuthSession
   realtime: CclinkRealtimeStatus
@@ -28,12 +33,6 @@ export interface CclinkState extends RemoteMessageQueueSlice, RemoteQuestionSlic
   remoteAgentImages: Record<string, TransientImageAttachment[]>
   selectedSessionId: string | null
   activeSessionsRef: RemoteWorkspaceRef | null
-  pendingPermissions: Array<{
-    serverId: string
-    requestId: string
-    path: string
-    operation: string
-  }>
   initialized: boolean
   loading: boolean
   error: string | null
@@ -61,7 +60,6 @@ export interface CclinkState extends RemoteMessageQueueSlice, RemoteQuestionSlic
     images?: TransientImageAttachment[],
     imageUploadId?: string,
   ): Promise<boolean>
-  stopAgentRun(ref: RemoteWorkspaceRef, sessionId: string): Promise<boolean>
   deleteSession(ref: RemoteWorkspaceRef, sessionId: string): Promise<boolean>
   stopTrackingAgentRun(ref: RemoteWorkspaceRef, sessionId: string): Promise<boolean>
   setRemoteAgentDraft(workspaceKey: string, content: string): void
@@ -69,7 +67,6 @@ export interface CclinkState extends RemoteMessageQueueSlice, RemoteQuestionSlic
   addRemoteAgentImages(workspaceKey: string, images: TransientImageAttachment[]): void
   removeRemoteAgentImage(workspaceKey: string, imageId: string): void
   clearRemoteAgentImages(workspaceKey: string, submittedImageIds?: string[]): void
-  respondPermission(serverId: string, requestId: string, approved: boolean): Promise<void>
   handleRealtimeEvent(event: CclinkRealtimeEvent): void
 }
 
@@ -79,8 +76,50 @@ let sessionsRequestGeneration = 0
 let sessionSelectionGeneration = 0
 let sessionRequestGeneration = 0
 let serverListRequest = 0
+const messageReads = new Map<string, symbol>()
+
+function resetRemoteSessions() {
+  messageReads.clear()
+  ++sessionsRequestGeneration
+  ++sessionRequestGeneration
+  ++sessionSelectionGeneration
+  return {
+    servers: [],
+    sessions: [],
+    messages: {},
+    remoteAgentDrafts: {},
+    remoteAgentImages: {},
+    remoteMessageQueues: {},
+    remoteQuestionControls: {},
+    remoteControls: {},
+    selectedSessionId: null,
+    activeSessionsRef: null,
+    pendingPermissions: [],
+    loading: false,
+    error: null,
+  }
+}
+
+// A pinned tab, the sidebar and an approval receipt can all request the same
+// history. Preserve individual live updates without discarding the rest of the snapshot.
+function mergeHistory(
+  snapshot: CclinkRemoteMessage[],
+  before: CclinkRemoteMessage[] | undefined,
+  live: CclinkRemoteMessage[] | undefined,
+) {
+  if (!live || live === before) return snapshot
+  const previous = new Set(before)
+  const changes = new Map(live.filter((item) => !previous.has(item)).map((item) => [item.id, item]))
+  const merged = snapshot.map((item) => {
+    const update = changes.get(item.id)
+    changes.delete(item.id)
+    return update ?? item
+  })
+  return [...merged, ...changes.values()]
+}
 
 export const useCclinkStore = create<CclinkState>((set, get, api) => ({
+  ...createRemoteControlSlice(set, get, api),
   ...createRemoteMessageQueueSlice(set, get, api),
   ...createRemoteQuestionSlice(set, get, api),
   service: null,
@@ -93,7 +132,6 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
   remoteAgentImages: {},
   selectedSessionId: null,
   activeSessionsRef: null,
-  pendingPermissions: [],
   initialized: false,
   loading: false,
   error: null,
@@ -103,20 +141,10 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
     if (initializePromise) return initializePromise
     if (!eventsInstalled) {
       eventsInstalled = true
-      window.cclinkStudio.auth.onSessionChanged((session) =>
-        set((state) => ({
-          session,
-          ...(state.session.user?.id !== session.user?.id || !session.loggedIn
-            ? {
-                servers: [],
-                remoteMessageQueues: {},
-                remoteAgentDrafts: {},
-                remoteAgentImages: {},
-                remoteQuestionControls: {},
-              }
-            : {}),
-        })),
-      )
+      window.cclinkStudio.auth.onSessionChanged((session) => {
+        const changed = get().session.user?.id !== session.user?.id || !session.loggedIn
+        set(changed ? { ...resetRemoteSessions(), session } : { session })
+      })
       window.cclinkStudio.cclink.onRealtimeStatus((realtime) => set({ realtime }))
       window.cclinkStudio.cclink.onRealtimeEvent((event) => get().handleRealtimeEvent(event))
     }
@@ -213,19 +241,9 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
   logout: async () => {
     await window.cclinkStudio.auth.logout()
     set({
+      ...resetRemoteSessions(),
       session: { loggedIn: false, user: null },
       realtime: { state: 'offline' },
-      servers: [],
-      sessions: [],
-      messages: {},
-      remoteAgentDrafts: {},
-      remoteAgentImages: {},
-      remoteMessageQueues: {},
-      remoteQuestionControls: {},
-      selectedSessionId: null,
-      activeSessionsRef: null,
-      pendingPermissions: [],
-      error: null,
     })
   },
 
@@ -239,7 +257,7 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
       set({ servers, error: null })
       return servers
     } catch {
-      if (current()) set({ error: '未能刷新已配对设备，请检查远程连接后重试。' })
+      if (current()) set({ servers: [], error: '未能刷新已配对设备，请检查远程连接后重试。' })
       return null
     }
   },
@@ -266,6 +284,7 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
 
   createSession: async (ref, name, options) => {
     const request = ++sessionRequestGeneration
+    const account = get().session.user?.id
     const target = captureActiveWorkspaceTarget()
     const selection = get().selectedSessionId
     const intent = options?.select === false ? null : ++sessionSelectionGeneration
@@ -275,6 +294,7 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
       const session = await window.cclinkStudio.cclink.createSession({ ref, name })
       const activeRef = get().activeSessionsRef
       if (
+        get().session.user?.id === account &&
         isWorkspaceTargetCurrent(target) &&
         (!activeRef || workspaceRefKey(activeRef) === workspaceRefKey(ref))
       ) {
@@ -327,11 +347,26 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
   },
 
   loadMessages: async (sessionId) => {
+    const read = Symbol()
+    messageReads.set(sessionId, read)
+    const { session, messages } = get()
+    const current = () =>
+      messageReads.get(sessionId) === read &&
+      session.user?.id === get().session.user?.id &&
+      session.loggedIn === get().session.loggedIn
     try {
-      const messages = await window.cclinkStudio.cclink.listMessages(sessionId)
-      set((state) => ({ messages: { ...state.messages, [sessionId]: messages } }))
+      const snapshot = await window.cclinkStudio.cclink.listMessages(sessionId)
+      if (!current()) return
+      set((state) => ({
+        messages: {
+          ...state.messages,
+          [sessionId]: mergeHistory(snapshot, messages[sessionId], state.messages[sessionId]),
+        },
+      }))
     } catch (error) {
-      set({ error: message(error) })
+      if (current()) set({ error: message(error) })
+    } finally {
+      if (messageReads.get(sessionId) === read) messageReads.delete(sessionId)
     }
   },
 
@@ -356,22 +391,6 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
     }
   },
 
-  stopAgentRun: async (ref, sessionId) => {
-    get().pauseRemoteMessageQueue(
-      remoteAgentComposerKey(ref, sessionId),
-      '已请求停止任务；队列已暂停，请确认后继续',
-    )
-    set({ error: null })
-    try {
-      const result = await window.cclinkStudio.cclink.stopAgentRun({ ref, sessionId })
-      if (!result.success) set({ error: result.error || '远程任务停止失败' })
-      return result.success
-    } catch (error) {
-      set({ error: message(error) })
-      return false
-    }
-  },
-
   deleteSession: async (ref, sessionId) => {
     const key = remoteAgentComposerKey(ref, sessionId)
     get().pauseRemoteMessageQueue(key, '正在删除会话，队列已暂停')
@@ -382,6 +401,7 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
         set({ error: result.error || '远程会话删除失败' })
         return false
       }
+      messageReads.delete(sessionId)
       set((state) => {
         const sessions = state.sessions.filter((session) => session.id !== sessionId)
         const messages = { ...state.messages }
@@ -503,34 +523,19 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
       return { remoteAgentImages }
     }),
 
-  respondPermission: async (serverId, requestId, approved) => {
-    const result = await window.cclinkStudio.cclink.respondPermission({
-      serverId,
-      requestId,
-      approved,
-      remember: false,
-    })
-    if (!result.success) {
-      set({ error: result.error || '远程权限响应失败' })
-      return
-    }
-    set((state) => ({
-      pendingPermissions: state.pendingPermissions.filter(
-        (permission) => permission.requestId !== requestId,
-      ),
-    }))
-  },
-
   handleRealtimeEvent: (event) => {
     if (event.type === 'permission' && event.permission) {
-      set((state) => ({
-        pendingPermissions: [
-          ...state.pendingPermissions.filter(
-            (permission) => permission.requestId !== event.permission!.requestId,
-          ),
-          { serverId: event.serverId, ...event.permission! },
-        ],
-      }))
+      const next = { serverId: event.serverId, ...event.permission }
+      set((state) => {
+        const previous = state.pendingPermissions.find(
+          (p) => p.serverId === next.serverId && p.requestId === next.requestId,
+        )
+        if (previous && previous.operation === next.operation && previous.path === next.path)
+          return state
+        return {
+          pendingPermissions: [...state.pendingPermissions.filter((p) => p !== previous), next],
+        }
+      })
       return
     }
     if (event.type === 'sessions') {

@@ -1,3 +1,4 @@
+import { LocalCodexDesktop } from './LocalCodexDesktop'
 import { useEffect, useState } from 'react'
 import type { ComputeSlotNode } from '@shared/compute-slots'
 import { useEscapeDismiss } from '../../common/dismissable-layer'
@@ -87,6 +88,7 @@ export function CodexHostHostsPanel({
         </div>
       </div>
 
+      <LocalCodexDesktop />
       {completed && (
         <div role="status" className="cs-pair-success">
           {completed} <button onClick={onOpenQuota}>查看运行时额度 ↗</button>

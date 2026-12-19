@@ -11,7 +11,8 @@ export function createCompactionRecoveryConversation(
   const source = store.conversations[conversationId]
   if (
     !source ||
-    store.activeConversationId !== conversationId ||
+    (source.hubSource ? store.selectedHubConversationId : store.activeConversationId) !==
+      conversationId ||
     source.archivedAt ||
     source.loading ||
     source.activeRunId ||
@@ -25,6 +26,7 @@ export function createCompactionRecoveryConversation(
 
   const id = store.createConversation({
     activate: false,
+    hubSource: source.hubSource ?? undefined,
     runtime: { ...source.runtime },
     runtimeBinding: source.runtimeBinding,
     roleRef: { ...source.configuration.roleRef },

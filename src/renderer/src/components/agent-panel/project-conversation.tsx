@@ -293,6 +293,10 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
       : input.reply || pendingQuestion
         ? '待回答'
         : '思考中...'
+  const stopCapability =
+    input.stopping && !input.cancellingUpload
+      ? { state: 'disabled' as const, reason: '正在等待停止确认' }
+      : input.stopCapability
   const composer: AgentPanelComposerModel = {
     ...presentation,
     commandTarget: target,
@@ -310,8 +314,8 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
     onSubmit: () => (presentation.canSubmit ? input.onSubmit() : undefined),
     disabled: input.disabled,
     maxLength: input.maxLength,
-    onStop: input.stopCapability.state === 'enabled' ? input.onStop : undefined,
-    stopCapability: input.stopCapability,
+    onStop: stopCapability.state === 'enabled' ? input.onStop : undefined,
+    stopCapability,
     queue: queuePresentation(input),
     uploadProgress: input.uploadProgress,
     enhancements: input.enhancements,

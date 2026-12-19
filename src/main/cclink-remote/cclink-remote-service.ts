@@ -178,6 +178,7 @@ export class CclinkRemoteService implements RemoteProvider {
   private pairingGeneration = 0
   private pairingRequest: Promise<CclinkSetupCode> | null = null
   private serverListGeneration = 0
+  private serverListUnavailable = false
   private connecting: Promise<CclinkRealtimeStatus> | null = null
   private readonly diagnosticLog = new RemoteDiagnosticLog()
 
@@ -379,6 +380,19 @@ export class CclinkRemoteService implements RemoteProvider {
 
   async listServers(): Promise<CclinkServer[]> {
     const request = ++this.serverListGeneration
+    try {
+      return await this.refreshServerList(request)
+    } catch (error) {
+      if (request === this.serverListGeneration) {
+        // Stop new opens on stale presence. A transient failure must not erase active workspaces.
+        this.serverListUnavailable = true
+        if (isTerminalAuthError(error)) this.servers.clear()
+      }
+      throw error
+    }
+  }
+
+  private async refreshServerList(request: number): Promise<CclinkServer[]> {
     const identity = await this.auth.ensureIdentity()
     const checkCurrent = () => {
       if (request !== this.serverListGeneration || this.auth.getIdentity() !== identity)
@@ -422,6 +436,7 @@ export class CclinkRemoteService implements RemoteProvider {
       })
     }
     this.servers = next
+    this.serverListUnavailable = false
     if (this.status.state === 'online') await this.refreshOnlineMetadata()
     checkCurrent()
     return [...this.servers.values()].sort(
@@ -429,15 +444,23 @@ export class CclinkRemoteService implements RemoteProvider {
     )
   }
 
+  private serverForBrowse(serverId: string): CclinkServer | undefined {
+    if (this.serverListUnavailable || this.status.state !== 'online') return
+    const server = this.servers.get(serverId)
+    return server?.status === 'online' ? server : undefined
+  }
+
   async browseDirectory(
     serverId: string,
     path: string,
     requestId?: string,
   ): Promise<RemoteFileTreeResult> {
-    const server = this.servers.get(serverId)
-    if (!server || server.status !== 'online')
+    if (!this.serverForBrowse(serverId))
       return failure('remote-agent', 'REMOTE_SERVER_OFFLINE', '远程设备不在线', true)
-    return this.requestFileTree(serverId, path, 1, requestId)
+    const result = await this.requestFileTree(serverId, path, 1, requestId)
+    if (result.success && !this.serverForBrowse(serverId))
+      return failure('remote-agent', 'REMOTE_SERVER_OFFLINE', '远程设备不在线', true)
+    return result
   }
 
   async openWorkspace(
@@ -470,15 +493,14 @@ export class CclinkRemoteService implements RemoteProvider {
         kind: 'directory',
         exists: true,
       }
-      const server = this.servers.get(serverId)
-      if (server) {
-        server.workspaces = [
-          workspace,
-          ...server.workspaces.filter(
-            (item) => item.id !== workspace.id && item.path !== workspace.path,
-          ),
-        ]
-      }
+      const server = this.serverForBrowse(serverId)
+      if (!server) throw new Error('远程设备不在线')
+      server.workspaces = [
+        workspace,
+        ...server.workspaces.filter(
+          (item) => item.id !== workspace.id && item.path !== workspace.path,
+        ),
+      ]
       return workspace
     } catch (error) {
       this.recordOpenWorkspaceFailure(serverId, requestId, operation.cancelled, startedAt, error)

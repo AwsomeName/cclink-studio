@@ -3,6 +3,7 @@ import type { WorkspaceRef } from '../../../../shared/workspace-ref'
 import { workspaceRefKey, workspaceRefLabel } from '../../../../shared/workspace-ref'
 import type { AgentConversationState } from '../../stores/agent-store'
 import { isOwnerConversationId } from '@shared/owner/profile'
+import { useAppPageStore } from '../../stores/app-page-store'
 import { useAgentStore, useTabStore, useWorkspaceStore } from '../../stores'
 import {
   captureActiveWorkspaceTarget,
@@ -53,6 +54,7 @@ export function projectConversationGroups(
   conversationOrder: ReturnType<typeof useAgentStore.getState>['conversationOrder'],
   conversations: ReturnType<typeof useAgentStore.getState>['conversations'],
   workspaceRef: WorkspaceRef,
+  hubSource?: string,
 ): WorkspaceConversationGroups {
   const activeWorkspaceKey = workspaceRefKey(workspaceRef)
   const ordered = conversationOrder
@@ -66,7 +68,9 @@ export function projectConversationGroups(
     .map(({ conversation }) => conversation)
 
   const scoped = ordered.filter(
-    (conversation) => conversationWorkspaceKey(conversation) === activeWorkspaceKey,
+    (conversation) =>
+      conversationWorkspaceKey(conversation) === activeWorkspaceKey &&
+      (conversation.hubSource ?? undefined) === hubSource,
   )
   return {
     current: scoped.filter((conversation) => !conversation.archivedAt),
@@ -79,10 +83,20 @@ export function useOtherConversationsWaiting(): boolean {
   const workspace = useWorkspaceStore((state) => state.activeWorkspaceRef)
   const conversations = useAgentStore((state) => state.conversations)
   const order = useAgentStore((state) => state.conversationOrder)
-  const activeId = useAgentStore((state) => state.activeConversationId)
+  const inHub = useAppPageStore((state) => state.page === 'project-hub')
+  const source = useAppPageStore((state) => state.hubSource)
+  const activeId = useAgentStore((state) =>
+    inHub ? state.selectedHubConversationId : state.activeConversationId,
+  )
   const pending = useAgentStore((state) => state.pendingConfirmations)
-  const groups = projectConversationGroups(order, conversations, workspace)
-  const byStatus = conversationsByActivity(groups.current, activeId, pending)
+  if (inHub && !source) return false
+  const groups = projectConversationGroups(
+    order,
+    conversations,
+    workspace,
+    inHub ? source : undefined,
+  )
+  const byStatus = conversationsByActivity(groups.current, activeId ?? '', pending)
   return byStatus['待确认'].length + byStatus['运行中'].length > 0
 }
 
@@ -144,7 +158,9 @@ export async function openProjectConversation(
   trace('selection-result')
   if (
     !isWorkspaceTargetCurrent(target) ||
-    useAgentStore.getState().activeConversationId !== conversation.id
+    (conversation.hubSource
+      ? useAgentStore.getState().selectedHubConversationId
+      : useAgentStore.getState().activeConversationId) !== conversation.id
   )
     return
   revealConversation()
@@ -315,7 +331,7 @@ export function conversationRowActions(conversation: AgentConversationState): Se
       conversationId: conversation.id,
       activeRunId: conversation.activeRunId,
     },
-    conversation.archivedAt
+    conversation.archivedAt || conversation.hubSource
       ? undefined
       : (event) => writeConversationDragData(event.dataTransfer, conversation.id),
   )

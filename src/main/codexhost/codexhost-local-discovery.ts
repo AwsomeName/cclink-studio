@@ -134,7 +134,7 @@ async function readReady(
   return { origin, version, token }
 }
 
-async function requireSafeEntry(
+export async function requireSafeEntry(
   path: string,
   kind: 'directory' | 'file',
   uid: number | null,

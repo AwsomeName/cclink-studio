@@ -1,3 +1,4 @@
+import { hubRepo } from '@shared/project-hub'
 import { reviewSchema, remoteGrantSchema } from '@shared/agent-handoff'
 import { handoffOrderSchema } from '@shared/agent-handoff'
 import { compactOwnerDispatchText } from '@shared/owner/dispatch-record'
@@ -77,6 +78,34 @@ function localComposerText(id: string, conversation: PersistedAgentConversationS
     : ''
 }
 
+// Older versions created a named, empty assistant thread on every launch.
+// Never infer a directory from a display name or reclassify an ordinary conversation by prefix.
+function restoredHubSource(conversation: PersistedAgentConversationState): string | null {
+  if (conversation.hubSource !== undefined)
+    return typeof conversation.hubSource === 'string' && conversation.hubSource
+      ? conversation.hubSource
+      : null
+  const prefix = '研发总览 · '
+  if (
+    conversation.runtime?.location !== 'local' ||
+    conversation.surface !== 'assistant-panel' ||
+    conversation.importedFrom ||
+    typeof conversation.title !== 'string' ||
+    !conversation.title.startsWith(prefix) ||
+    !Array.isArray(conversation.messages)
+  )
+    return null
+  const repo = hubRepo.safeParse(conversation.title.slice(prefix.length))
+  if (!repo.success) return null
+  const first = conversation.messages?.find((m) => m.role === 'user')
+  if (
+    first &&
+    !/\n\n〔资料 · .+〕$/.test(first.rawText ?? deriveAgentMessageRawText(first.content) ?? '')
+  )
+    return null
+  return repo.data
+}
+
 export function normalizeConversationSnapshot(
   value: unknown,
   workspaceRef?: WorkspaceRef,
@@ -135,6 +164,7 @@ export function normalizeConversationSnapshot(
       grant.workspaceKey === (ref ? workspaceRefKey(ref) : null)
     conversations[id] = {
       ...conversation,
+      hubSource: restoredHubSource(conversation),
       handoff: allowed ? { remote: grant, auto: conversation.handoff?.auto === true } : undefined,
       remoteReview: reviewSchema.safeParse(conversation.remoteReview).data,
       handoffOrder: handoffOrderSchema.safeParse(conversation.handoffOrder).data,
@@ -259,9 +289,15 @@ export function normalizeConversationSnapshot(
   let activeConversationId =
     parsed.activeConversationId &&
     conversations[parsed.activeConversationId] &&
+    !conversations[parsed.activeConversationId].hubSource &&
     !conversations[parsed.activeConversationId].archivedAt
       ? parsed.activeConversationId
-      : order.find((id) => !parseOwnerConversation(id) && !conversations[id].archivedAt)
+      : order.find(
+          (id) =>
+            !parseOwnerConversation(id) &&
+            !conversations[id].hubSource &&
+            !conversations[id].archivedAt,
+        )
 
   if (!activeConversationId) {
     const fresh = createAgentConversationState(undefined, { workspaceRef })
@@ -431,30 +467,25 @@ export function mergeWorkspaceConversationSnapshot(
     }
   }
 
-  if (Object.keys(mergedTargetConversations).length === 0) {
-    const fresh = createAgentConversationState(undefined, { workspaceRef })
-    mergedTargetConversations[fresh.id] = fresh
-    incoming = {
-      conversations: mergedTargetConversations,
-      conversationOrder: [fresh.id],
-      activeConversationId: fresh.id,
-    }
-  }
-
   const otherConversations = Object.fromEntries(
     Object.entries(state.conversations).filter(
       ([, conversation]) => conversationWorkspaceKey(conversation) !== targetWorkspaceKey,
     ),
   )
   const conversations = { ...otherConversations, ...mergedTargetConversations }
-  const activeConversationId =
+  let activeConversationId =
     mergedTargetConversations[incoming.activeConversationId] &&
+    !mergedTargetConversations[incoming.activeConversationId].hubSource &&
     !mergedTargetConversations[incoming.activeConversationId].archivedAt
       ? incoming.activeConversationId
-      : (Object.values(mergedTargetConversations)
-          .filter((conversation) => !conversation.archivedAt)
-          .sort((a, b) => b.createdAt - a.createdAt)[0]?.id ??
-        Object.values(mergedTargetConversations)[0].id)
+      : Object.values(mergedTargetConversations)
+          .filter((conversation) => !conversation.hubSource && !conversation.archivedAt)
+          .sort((a, b) => b.createdAt - a.createdAt)[0]?.id
+  if (!activeConversationId) {
+    const fresh = createAgentConversationState(undefined, { workspaceRef })
+    conversations[fresh.id] = fresh
+    activeConversationId = fresh.id
+  }
   const conversationOrder = Object.values(conversations)
     .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
     .map((conversation) => conversation.id)
@@ -543,6 +574,7 @@ export function buildAgentConversationWorkspaceSnapshot(
   const currentActiveConversationId =
     !parseOwnerConversation(state.activeConversationId) &&
     activeCandidate &&
+    !activeCandidate.hubSource &&
     !activeCandidate.archivedAt
       ? state.activeConversationId
       : null
@@ -561,12 +593,18 @@ export function buildAgentConversationWorkspaceSnapshot(
     (rememberedActiveConversationId &&
     !parseOwnerConversation(rememberedActiveConversationId) &&
     rememberedCandidate &&
+    !rememberedCandidate.hubSource &&
     !rememberedCandidate.archivedAt
       ? rememberedActiveConversationId
       : (conversationOrder.find(
-          (id) => !parseOwnerConversation(id) && !state.conversations[id]?.archivedAt,
+          (id) =>
+            !parseOwnerConversation(id) &&
+            !state.conversations[id]?.hubSource &&
+            !state.conversations[id]?.archivedAt,
         ) ??
-        conversationOrder.find((id) => !parseOwnerConversation(id)) ??
+        conversationOrder.find(
+          (id) => !parseOwnerConversation(id) && !state.conversations[id]?.hubSource,
+        ) ??
         null))
 
   return {

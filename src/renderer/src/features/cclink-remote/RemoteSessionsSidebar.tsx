@@ -5,6 +5,7 @@ import { useCclinkStore, useCommandStore, useTabStore } from '../../stores'
 import { IconSearch } from '../../components/common/Icons'
 import { useToastStore } from '../../components/common/Toast'
 import { writeRemoteConversationDragData } from '../agent-conversations/conversation-workbench'
+import { remoteAgentComposerKey } from './remote-message-queue-state'
 import './remote-sessions-sidebar.css'
 
 export function RemoteSessionsSidebar({
@@ -108,6 +109,9 @@ function RemoteSessionRow({
 }): React.ReactElement {
   const [pending, setPending] = useState<'open' | 'stop' | 'delete' | 'archive' | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const stopping = useCclinkStore(
+    (state) => state.remoteControls[remoteAgentComposerKey(workspaceRef, session.id)]?.submitting,
+  )
   const running = session.status === 'active'
   const archived = session.status === 'archived'
   const open = async (): Promise<void> => {
@@ -194,11 +198,11 @@ function RemoteSessionRow({
           {running && (
             <button
               type="button"
-              disabled={Boolean(pending)}
+              disabled={Boolean(pending) || stopping}
               onClick={() => void act('stop')}
               title="停止远端任务"
             >
-              {pending === 'stop' ? '请求中…' : '停止'}
+              {stopping ? '请求中…' : '停止'}
             </button>
           )}
           <button

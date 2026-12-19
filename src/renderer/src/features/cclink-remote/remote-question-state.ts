@@ -182,11 +182,7 @@ export const createRemoteQuestionSlice: StateCreator<CclinkState, [], [], Remote
         })
       }
       // Refresh only from main; do not optimistically mark the question as answered.
-      const previousMessages = get().messages[sessionId]
-      const messages = await window.cclinkStudio.cclink.listMessages(sessionId).catch(() => null)
-      if (ownsSubmission() && messages && get().messages[sessionId] === previousMessages) {
-        set((current) => ({ messages: { ...current.messages, [sessionId]: messages } }))
-      }
+      await get().loadMessages(sessionId)
       finish(null)
       return true
     } catch (error) {

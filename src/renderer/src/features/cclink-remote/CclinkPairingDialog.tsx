@@ -142,7 +142,8 @@ function ConnectedPairing({ onBrowse, onClose }: PairingProps): React.ReactEleme
   const loading = useCclinkStore((s) => s.loading)
   const [ticket, setTicket] = useState<CclinkSetupCode | null>(null)
   const [baseline, setBaseline] = useState<Set<string> | null>(null)
-  const [checked, setChecked] = useState(false)
+  const [verification, setVerification] = useState<'pending' | 'waiting' | 'found'>('pending')
+  const checked = verification !== 'pending'
   const [busy, setBusy] = useState<'issuing' | 'checking' | null>(null)
   const [copied, setCopied] = useState(false)
   const [error, setError] = useState('')
@@ -186,7 +187,7 @@ function ConnectedPairing({ onBrowse, onClose }: PairingProps): React.ReactEleme
         return
       }
       if (baseline && before.some((s) => !baseline.has(s.id))) {
-        setChecked(true)
+        setVerification('found')
         return
       }
       const result = await window.cclinkStudio.cclink.generateSetupCode()
@@ -194,7 +195,7 @@ function ConnectedPairing({ onBrowse, onClose }: PairingProps): React.ReactEleme
       setNow(Date.now())
       setTicket(result)
       setBaseline(new Set(before.map((s) => s.id)))
-      setChecked(false)
+      setVerification('pending')
     } catch (e) {
       setError(
         e instanceof Error
@@ -210,8 +211,10 @@ function ConnectedPairing({ onBrowse, onClose }: PairingProps): React.ReactEleme
     setError('')
     const fresh = await useCclinkStore.getState().refreshServers()
     if (fresh) {
-      setChecked(true)
-      if (baseline && fresh.some((s) => !baseline.has(s.id))) setTicket(null)
+      if (baseline && fresh.some((s) => !baseline.has(s.id))) {
+        setTicket(null)
+        setVerification('found')
+      } else if (verification !== 'found') setVerification('waiting')
     } else setError('未能核对配对结果，请检查连接后刷新。')
     setBusy(null)
   }
@@ -268,7 +271,7 @@ function ConnectedPairing({ onBrowse, onClose }: PairingProps): React.ReactEleme
             disabled={disabled}
             onClick={() => {
               setBaseline(null)
-              setChecked(false)
+              setVerification('pending')
               setError('')
             }}
           >
@@ -304,6 +307,8 @@ function ConnectedPairing({ onBrowse, onClose }: PairingProps): React.ReactEleme
             仅在可信主机上使用。配对码只能使用一次，关闭窗口不会撤销已生成的码。
           </p>
         </>
+      ) : verification === 'found' ? (
+        <strong>请重新核对主机授权和在线状态</strong>
       ) : awaiting ? (
         <>
           <strong>配对码已过期</strong>
@@ -318,7 +323,7 @@ function ConnectedPairing({ onBrowse, onClose }: PairingProps): React.ReactEleme
           </p>
         </>
       )}
-      {checked && awaiting && !candidates.length && (
+      {checked && awaiting && !candidates.length && !error && (
         <p role="status">暂未发现新增主机。请核对另一台电脑的配对结果，也可检查下方已有设备。</p>
       )}
       {(!awaiting || checked) && servers.some((s) => !candidates.includes(s)) && (

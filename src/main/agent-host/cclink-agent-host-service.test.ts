@@ -141,7 +141,6 @@ describe('CclinkAgentHostService', () => {
     expect((await service.pair('CC-SECRET@prod')).error).toContain('已使用')
     pairOutput = '✗ Unexpected response with CC-SECRET@prod'
     expect((await service.pair('CC-SECRET@prod')).error).toMatch(/^未能确认配对[^@]*$/)
-    run.mockImplementationOnce(async () => ({ code: 0, output: '{"paired_clients":{"count":0}}' }))
     paired = 1
     pairOutput = '  ✓ Pairing saved.\n'
     expect((await service.pair('CC-SECRET@prod')).success).toBe(true)
@@ -152,6 +151,30 @@ describe('CclinkAgentHostService', () => {
     expect(pairCall[1]).toEqual(['pair'])
     expect(pairCall[2]).toBe('CC-SECRET@prod\n')
     expect(await readFile(join(root, 'state.json'), 'utf8')).not.toContain('SECRET')
+  })
+
+  it('does not credit another client joining while this code is rejected', async () => {
+    const service = create()
+    await service.enable()
+    const original = run.getMockImplementation()!
+    run.mockImplementation(async (target, args) => {
+      if (args[0] === 'pair') {
+        paired++
+        return { code: 1, output: '✗ Setup Code 已过期' }
+      }
+      return original(target, args)
+    })
+    expect(await service.pair('CC-SECRET@prod')).toMatchObject({
+      success: false,
+      error: expect.stringContaining('已过期'),
+    })
+  })
+
+  it('accepts an explicit re-pair receipt with unchanged client count', async () => {
+    const service = create()
+    await service.enable()
+    pairOutput = '  Validating...\n  ✓ Paired client: Demo Mac\n  Total clients: 1\n'
+    expect((await service.pair('CC-SECRET@prod')).success).toBe(true)
   })
 
   it('switches to a new version only when no remote work is running', async () => {

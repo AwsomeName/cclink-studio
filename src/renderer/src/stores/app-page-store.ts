@@ -10,6 +10,8 @@ export type AppPage = 'workbench' | 'settings' | 'project-hub' | 'wechat'
 
 interface AppPageState {
   page: AppPage
+  /** Current source for commands while the Hub page is mounted. */
+  hubSource?: string
   /** 打开 Studio 设置时要定位的分区；undefined 表示保持当前分区。 */
   settingsSection?: string
   /** 每次请求打开设置时递增，让同一分区的重复请求也能重新定位。 */

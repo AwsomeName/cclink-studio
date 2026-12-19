@@ -1,0 +1,152 @@
+// Exercise both real session lists without contacting a remote repository or sending a message.
+import assert from 'node:assert/strict'
+import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { firstUse, makeHome } from './diary-acceptance-lib.mjs'
+
+process.env.DIARY_BUILD ??= 'out'
+const root = await realpath(await mkdtemp(join(tmpdir(), 'studio-hub-sessions-')))
+console.log('Isolated profile:', root)
+let session
+try {
+  session = await makeHome(root, 'test')
+  const env = { HOME: session.home, GH_CONFIG_DIR: join(session.home, 'empty-gh') }
+  const source = join(root, 'hub')
+  await mkdir(join(source, 'projects'), { recursive: true })
+  await mkdir(join(source, 'changes'))
+  await writeFile(
+    join(source, 'projects', 'registry.json'),
+    JSON.stringify({
+      projects: [{ id: 'sample', repo: null, state: 'unlinked', scope: '示例项目' }],
+    }),
+  )
+  let page = await session.launch(env)
+  await firstUse(session, { disableAutomation: true })
+  const fixed = (name) =>
+    page.locator('.project-strip-spaces').getByRole('button', { name, exact: true })
+  const dock = () => page.locator('.project-sessions-dock')
+  const rows = () => dock().locator('.dock-session-open')
+  const composer = () => page.locator('textarea[aria-label="对话消息"]:visible')
+  async function expand() {
+    const heading = dock().locator('.dock-heading')
+    await heading.waitFor()
+    if ((await heading.getAttribute('aria-expanded')) === 'false') await heading.click()
+  }
+  async function ids(locator) {
+    return locator.evaluateAll((buttons) => buttons.map((el) => el.dataset.conversationId).sort())
+  }
+  async function expectDraft(value) {
+    await page.waitForFunction(
+      (text) =>
+        Array.from(document.querySelectorAll('textarea[aria-label="对话消息"]')).some(
+          (el) => el.offsetWidth && el.value === text,
+        ),
+      value,
+      { timeout: 6000 },
+    )
+  }
+  await page.locator('.app-topbar-new').click()
+  await composer().fill('个人草稿')
+  await expand()
+  const personal = await ids(rows())
+  assert.ok(personal.length)
+  await fixed('项目管理').click()
+  await session.pickDirectory(source)
+  await page.locator('.project-hub').getByText('选择汇总目录').click()
+  await page.locator('.hub-context .hub-prompt').waitFor()
+  await expand()
+  const initial = await ids(rows())
+  assert.equal(initial.length, 1)
+  assert.ok(!personal.includes(initial[0]))
+  await composer().fill('研发草稿')
+  await page.locator('.app-topbar-new').click()
+  await expectDraft('')
+  const research = await ids(rows())
+  assert.equal(research.length, 2)
+  assert.ok(research.every((id) => !personal.includes(id)))
+  await page.locator('.app-topbar-conversation-list').click()
+  const list = page.locator('.agent-navigation-list')
+  await list.waitFor()
+  assert.deepEqual(await ids(list.locator('[data-conversation-id]')), research)
+  await rows().filter({ hasText: '研发总览' }).click()
+  await expectDraft('研发草稿')
+  await fixed('我的空间').click()
+  await expectDraft('个人草稿')
+  await expand()
+  assert.deepEqual(await ids(rows()), personal)
+  console.log('PASS: separate lists, new thread and both drafts')
+  await session.close()
+  page = await session.launch(env)
+  await fixed('我的空间').click()
+  await expand()
+  assert.deepEqual(await ids(rows()), personal)
+  await fixed('项目管理').click()
+  await page.locator('.hub-context select').waitFor()
+  await expand()
+  assert.deepEqual(await ids(rows()), research)
+  await rows().filter({ hasText: '研发总览' }).click()
+  await expectDraft('研发草稿')
+  console.log('PASS: same thread IDs and research draft after restart')
+
+  await page.locator('.app-topbar-conversation-list').click()
+  const right = page.locator('.agent-navigation-list')
+  const overview = right.locator('.conversation-managed-row').filter({ hasText: '研发总览' })
+  await overview.hover()
+  await overview.getByRole('button', { name: '归档会话' }).click()
+  await right.getByRole('button', { name: /已归档\s*1/ }).waitFor()
+  assert.deepEqual(
+    await ids(rows()),
+    research.filter((id) => id !== initial[0]),
+  )
+  await fixed('我的空间').click()
+  await expand()
+  await dock()
+    .getByRole('button', { name: /已归档\s*0/ })
+    .click()
+  assert.deepEqual(await ids(rows()), [])
+  await fixed('项目管理').click()
+  await expand()
+  await dock()
+    .getByRole('button', { name: /已归档\s*1/ })
+    .click()
+  assert.deepEqual(await ids(rows()), initial)
+  await rows().first().click()
+  await expectDraft('研发草稿')
+  await dock().getByRole('button', { name: '全部', exact: true }).click()
+  assert.deepEqual(await ids(rows()), research)
+  console.log('PASS: archive and restore stay in Hub')
+
+  const other = join(root, 'other')
+  await cp(source, other, { recursive: true })
+  async function changeSource(directory) {
+    await page.locator('.project-hub button[aria-label="数据来源"]').click()
+    await session.pickDirectory(directory)
+    await page.locator('.project-hub').getByText('选择汇总目录').click()
+    await page
+      .locator('.hub-sidebar footer button')
+      .filter({ hasText: directory.split('/').at(-1) })
+      .waitFor()
+    await expand()
+  }
+  await changeSource(other)
+  await expectDraft('')
+  const alternate = await ids(rows())
+  assert.equal(alternate.length, 1)
+  assert.ok(!research.includes(alternate[0]))
+  await changeSource(source)
+  assert.deepEqual(await ids(rows()), research)
+  await fixed('我的空间').click()
+  await expectDraft('个人草稿')
+  console.log('PASS: switching between sources with identical titles keeps both histories separate')
+} catch (error) {
+  if (session?.page && !session.page.isClosed())
+    console.log((await session.page.locator('body').innerText()).slice(0, 1200))
+  throw error
+} finally {
+  try {
+    await session?.close()
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 3 })
+  }
+}

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CclinkRemoteService } from './cclink-remote-service'
 import { TimTransport } from './tim-transport'
+import { createCclinkEnvelope } from '../../shared/cclink'
 
 const identity = {
   accountUserId: 'demo',
@@ -105,6 +106,46 @@ describe('Studio host pairing', () => {
     expect(await service.listServers()).toEqual([])
     old.resolve(reply({ agents: [{ agent_id: 'old', current_device_paired: true }] }))
     await expect(earlier).rejects.toThrow('设备列表已变化')
+  })
+  it('drops an in-flight directory result when a refresh revokes the host', async () => {
+    const { service, fetch } = create()
+    await service.connect()
+    const host = { agent_id: 'a', status: 'online', current_device_paired: true }
+    const request = vi.spyOn(service.getRequestRouter(), 'request')
+    request.mockResolvedValueOnce(createCclinkEnvelope('server_meta'))
+    fetch.mockResolvedValueOnce(reply({ agents: [host] }))
+    await service.listServers()
+    fetch.mockResolvedValueOnce(reply({ agents: [] }))
+    request.mockImplementationOnce(async () => {
+      await service.listServers()
+      return {
+        ...createCclinkEnvelope('file_tree_response'),
+        path: '/demo',
+        items: [],
+        workspace_id: 'ws',
+      }
+    })
+    await expect(service.openWorkspace('a', '/demo')).rejects.toThrow('远程设备不在线')
+  })
+  it('blocks new opens when verification fails and recovers after a successful refresh', async () => {
+    const { service, fetch } = create()
+    await service.connect()
+    const host = { agent_id: 'a', status: 'online', current_device_paired: true }
+    const request = vi.spyOn(service.getRequestRouter(), 'request')
+    request.mockResolvedValue(createCclinkEnvelope('server_meta'))
+    fetch.mockImplementation(async () => reply({ agents: [host] }))
+    await service.listServers()
+    fetch.mockRejectedValueOnce(new Error('offline'))
+    await expect(service.listServers()).rejects.toThrow('offline')
+    await expect(service.browseDirectory('a', '/demo')).resolves.toMatchObject({ success: false })
+    expect(request).toHaveBeenCalledOnce()
+    await service.listServers()
+    request.mockResolvedValueOnce({
+      ...createCclinkEnvelope('file_tree_response'),
+      path: '/demo',
+      items: [],
+    })
+    await expect(service.browseDirectory('a', '/demo')).resolves.toMatchObject({ success: true })
   })
   it('uses fresh device authorization and removes revoked hosts even if previously cached', async () => {
     const { service, fetch } = create()
