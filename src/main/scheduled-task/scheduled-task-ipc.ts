@@ -69,11 +69,18 @@ export function registerScheduledTaskIpc(
     service.reminders.command(cmd),
   )
   if (mainWindow) {
+    // Filtering and settings navigation preserve drafts. A new renderer does not.
+    const contents = mainWindow.webContents
+    const clearEditing = () => service.reminders.clearEditing()
+    contents.on('did-finish-load', clearEditing)
+    contents.on('render-process-gone', clearEditing)
     service.reminders.notifications.bind(mainWindow, (event) =>
       mainWindow.webContents.send(scheduledTasksIpcEvents.reminder, event),
     )
     void service.reminders.start()
     trustedRendererGuard.ipcRegistrations?.onDispose(() => {
+      contents.off('did-finish-load', clearEditing)
+      contents.off('render-process-gone', clearEditing)
       void service.stopReminders()
     })
     service.onChanged((workspacePath) => {

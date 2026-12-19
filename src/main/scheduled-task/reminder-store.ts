@@ -89,6 +89,7 @@ export class ReminderStore {
   private lastSnapshot = ''
   private issue = ''
   private listening = false
+  private latestDelivery = new WeakMap<Entry, ReminderEvent>()
   constructor(
     private root: string,
     private hooks: Hooks,
@@ -112,11 +113,35 @@ export class ReminderStore {
         .parse(JSON.parse(await safeRead(this.stateFile, 16 * 1024 * 1024)))
     } catch (e) {
       if (!missing(e)) throw Error('本机提醒状态损坏，已停止提醒，请检查 reminder-state.json')
+      this.data = []
     }
     this.loaded = true
   }
-  private persist() {
-    return atomic(this.stateFile, JSON.stringify(this.data))
+  private persist(entries = this.data) {
+    return atomic(this.stateFile, JSON.stringify(entries))
+  }
+  // All mutations run in the same serial queue. Never publish new entries or touch
+  // the user's Markdown if the state file cannot be committed.
+  private async commit(entries: Entry[], changeDocument: () => Promise<void>) {
+    await this.persist(entries)
+    try {
+      await changeDocument()
+    } catch (error) {
+      try {
+        await this.persist()
+      } catch {
+        this.loaded = false
+        this.issue = '文档和本机状态未能同步，请重新核对提醒'
+        this.wake = this.hooks.now() + 30_000
+        this.hooks.rearm()
+        throw Error(this.issue)
+      }
+      throw error
+    }
+    this.data = entries
+  }
+  clearEditing() {
+    this.dirty.clear()
   }
   async start() {
     this.listening = true
@@ -124,7 +149,7 @@ export class ReminderStore {
   }
   stop() {
     this.listening = false
-    this.dirty.clear()
+    this.clearEditing()
     this.notifications.dispose()
     return this.queue
   }
@@ -250,10 +275,14 @@ export class ReminderStore {
       }
       const due = this.plan(item, state.checked, state).filter((p) => p.at <= now)
       if (due.length) {
-        let missed = 0
-        for (const { row, at } of due) {
-          if (restarting || now - at >= 60000) missed++
-          else deliveries.push({ item, row, state, kind: 'notifySchedule' })
+        // plan returns just one occurrence per row. If sleep spans multiple days,
+        // find the live occurrence directly instead of advancing past it or replaying history.
+        const missed = due.filter(({ at }) => restarting || now - at >= 60_000).length
+        if (!restarting) {
+          const live = missed ? this.plan(item, Math.max(state.checked, now - 60_000), state) : due
+          for (const { row, at } of live) {
+            if (at <= now) deliveries.push({ item, row, state, kind: 'notifySchedule' })
+          }
         }
         state.checked = now
         state.skipped = state.skipped.filter((k) => Number(k.split(':').at(-1)) > now)
@@ -297,10 +326,26 @@ export class ReminderStore {
         row,
         conversation: item.conversation,
       }
-      state.last =
-        new Date(now).toLocaleString() +
-        ' · ' +
-        this.notifications.send(kind, text, item.doc!.title, event)
+      const prefix = new Date(now).toLocaleString() + ' · '
+      this.latestDelivery.set(state, event)
+      const report = (status: string) => {
+        void this.serial(async () => {
+          // A late OS callback must not overwrite a newer occurrence, edit or pause.
+          if (
+            !this.listening ||
+            !this.data.includes(state) ||
+            this.latestDelivery.get(state) !== event ||
+            !state.last?.startsWith(prefix)
+          )
+            return
+          state.last = prefix + status
+          await this.persist()
+          this.notifications.emit({ kind: 'changed' })
+        }).catch(() => {
+          this.issue = '无法保存系统通知结果'
+        })
+      }
+      state.last = prefix + this.notifications.send(kind, text, item.doc!.title, event, report)
     }
     if (deliveries.length) await this.persist()
     const snapshot = digest(JSON.stringify([this.data, issues]))
@@ -324,20 +369,15 @@ export class ReminderStore {
     })
   }
   command(cmd: ReminderCommand, agent = false): Promise<ReminderReply> {
+    if (cmd.action === 'test')
+      return this.notifications
+        .test()
+        .then((status) => ({ ok: true as const, items: [], projects: [], issues: [status] }))
     return this.serial(async (): Promise<ReminderReply> => {
       try {
         if (cmd.action === 'viewing') {
           this.notifications.viewing = cmd.ids
           return { ok: true, items: [], projects: [], issues: [] }
-        }
-        await this.load()
-        const projects = await this.hooks.projects()
-        const paths = projects.filter((p) => p.projectId).map((p) => p.workspacePath)
-        if (cmd.action === 'test') {
-          const status = this.notifications.send('test', '测试通知', '点击返回通知与提醒', {
-            kind: 'settings',
-          })
-          return { ok: true, items: [], projects: [], issues: [status] }
         }
         if (cmd.action === 'editing') {
           const k = token(cmd.scope, cmd.file)
@@ -345,11 +385,21 @@ export class ReminderStore {
           else this.dirty.delete(k)
           return { ok: true, items: [], projects: [], issues: [] }
         }
+        await this.load()
+        const projects = await this.hooks.projects()
+        const paths = projects.filter((p) => p.projectId).map((p) => p.workspacePath)
         let saved: string | undefined
         if (cmd.action !== 'list') {
           saved = await this.mutate(cmd, projects, agent)
-          await this.refresh()
-          this.hooks.rearm()
+          try {
+            await this.refresh()
+          } catch (error) {
+            this.issue = why(error)
+            this.wake = this.hooks.now() + 30_000
+            throw error
+          } finally {
+            this.hooks.rearm()
+          }
         }
         const scopes =
           cmd.scope === undefined ? [null, ...paths, ...this.data.map((s) => s.scope)] : [cmd.scope]
@@ -407,16 +457,21 @@ export class ReminderStore {
     const current = this.data.find(
       (s) => s.scope === scope && s.file === file && s.projectId === projectId,
     )
+    const others = this.data.filter((s) => s.scope !== scope || s.file !== file)
+    const checkRevision = async () => {
+      if (!create && digest(await safeRead(target)) !== cmd.revision)
+        throw Error('文件已更改，请重新读取后再操作')
+    }
     if (!create) {
       if (agent && this.dirty.has(token(scope, file))) throw Error('提醒编辑器有未保存的修改')
       if (scope && (await this.hooks.busy(target))) throw Error('编辑器有未保存的修改或冲突')
-      if (digest(await safeRead(target)) !== cmd.revision)
-        throw Error('文件已更改，请重新读取后再操作')
+      await checkRevision()
     }
     if (cmd.action === 'remove') {
-      await unlink(target)
-      this.data = this.data.filter((s) => s.scope !== scope || s.file !== file)
-      await this.persist()
+      await this.commit(others, async () => {
+        await checkRevision()
+        await unlink(target)
+      })
       return file
     }
     const doc = parsed ?? parseReminder(await safeRead(target))
@@ -429,26 +484,22 @@ export class ReminderStore {
     if (entries.some((x) => x.doc?.id === doc.id && (create || x.file !== file)))
       throw Error('已有相同 ID 的提醒文档')
     if (create && entries.length >= 200) throw Error('提醒目录已满')
-    if (raw !== null) {
-      if (!create && digest(await safeRead(target)) !== cmd.revision)
-        throw Error('文件已更改，请重新读取')
-      await atomic(target, raw, create)
-      if ((await safeRead(target)) !== raw) throw Error('文件已被其他程序修改，请重新读取')
-    }
     const revision = 'raw' in cmd ? digest(cmd.raw) : cmd.revision
-    const state: Entry = current ?? {
-      scope,
-      file,
-      projectId,
-      id: doc.id,
-      revision,
-      enabled: create,
-      checked: now,
-      since: now,
-      skipped: [],
-      runs: [],
-      conversation: create ? cmd.conversation : undefined,
-    }
+    const state: Entry = current
+      ? { ...current, skipped: [...current.skipped] }
+      : {
+          scope,
+          file,
+          projectId,
+          id: doc.id,
+          revision,
+          enabled: create,
+          checked: now,
+          since: now,
+          skipped: [],
+          runs: [],
+          conversation: create ? cmd.conversation : undefined,
+        }
     if (cmd.action === 'skip') {
       const item = entries.find((x) => x.file === file)
       const next = item && this.plan(item, now, state).find((x) => x.row === cmd.row)
@@ -464,16 +515,12 @@ export class ReminderStore {
       state.skipped = state.skipped.filter((k) => Number(k.split(':').at(-1)) > now)
       state.last = state.enabled ? '已启用' : '已暂停'
     }
-    if (!current) {
-      this.data = this.data.filter((s) => s.scope !== scope || s.file !== file)
-      this.data.push(state)
-    }
-    try {
-      await this.persist()
-    } catch (e) {
-      this.loaded = false
-      throw e
-    }
+    await this.commit([...others, state], async () => {
+      await checkRevision()
+      if (raw === null) return
+      await atomic(target, raw, create)
+      if ((await safeRead(target)) !== raw) throw Error('文件已被其他程序修改，请重新读取')
+    })
     return file
   }
 }

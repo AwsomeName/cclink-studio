@@ -1,0 +1,123 @@
+// @vitest-environment jsdom
+import React, { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { beforeEach, afterEach, it, expect, vi } from 'vitest'
+import {
+  renderReminder,
+  type ReminderDocument,
+  type ReminderView,
+} from '@shared/scheduled-task/reminder'
+import { ReminderPanel } from './ReminderPanel'
+import { request, useReminderFocus } from './reminder-navigation'
+
+vi.mock('../../stores/settings-store', () => ({
+  useSettingsStore: (sel: (s: unknown) => unknown) => sel({ settings: {} }),
+}))
+vi.mock('../../stores/app-page-store', () => ({ useAppPageStore: {} }))
+vi.mock('../workspace-open/diary-ai', () => ({ askAi: vi.fn() }))
+vi.mock('./reminder-navigation', async () => ({
+  useReminderFocus: (await import('zustand')).create(() => ({ version: 0 })),
+  request: vi.fn(),
+}))
+let root: ReturnType<typeof createRoot>
+let node: HTMLDivElement
+let item: ReminderView
+const a = { id: 'a', rule: '每天 10:30', text: '喝水' },
+  b = { id: 'b', rule: '每天 11:30', text: '午餐' }
+const click = async (label: string) => {
+  const button = Array.from(node.querySelectorAll('button')).find((x) => x.textContent === label)!
+  await act(async () => button.click())
+}
+beforeEach(async () => {
+  vi.stubGlobal('React', React)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  node = document.createElement('div')
+  root = createRoot(node)
+  const doc: ReminderDocument = {
+    title: '日程',
+    id: crypto.randomUUID(),
+    cclink: 'reminder/1',
+    timezone: 'Asia/Shanghai',
+    rows: [a, b],
+  }
+  item = {
+    scope: '/work',
+    file: doc.id + '.reminder.md',
+    doc,
+    raw: renderReminder(doc),
+    revision: 'a'.repeat(64),
+    enabled: true,
+    upcoming: [],
+  }
+  useReminderFocus.setState({ target: undefined, version: 0 })
+  vi.mocked(request)
+    .mockReset()
+    .mockImplementation(async () => ({
+      ok: true,
+      items: [item],
+      projects: ['/work', '/other'],
+      issues: [],
+    }))
+  await act(async () => root.render(<ReminderPanel />))
+})
+afterEach(async () => {
+  await act(async () => root.unmount())
+  vi.unstubAllGlobals()
+})
+it.each(['移除此项', '移除计划'])(
+  'invalidates %s when another writer updates the file',
+  async (label) => {
+    await click(label)
+    expect(node.textContent).toContain('确认移除')
+    const doc = { ...item.doc!, rows: [b] }
+    item = { ...item, doc, raw: renderReminder(doc), revision: 'b'.repeat(64) }
+    await act(async () => {
+      useReminderFocus.setState({ version: 1 })
+    })
+    expect(node.textContent).not.toContain('确认移除')
+    expect(node.textContent).not.toContain('undefined')
+    expect(node.textContent).toContain('午餐')
+    expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'remove' }))
+  },
+)
+it('removes a row by saving the original revision, never by deleting the document', async () => {
+  await click('移除此项')
+  await click('确认移除')
+  expect(request).toHaveBeenCalledWith(
+    expect.objectContaining({
+      action: 'save',
+      revision: item.revision,
+      raw: renderReminder({ ...item.doc!, rows: [b] }),
+    }),
+  )
+  expect(request).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'remove' }))
+})
+it('retains draft, revision and Agent edit guard across notification navigation and remount', async () => {
+  await click('打开文档')
+  const input = node.querySelector('textarea')!
+  const draft = item.raw + '草稿内容'
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, draft)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(input.value).toBe(draft)
+  await act(async () => {
+    useReminderFocus.setState({
+      target: { scope: '/other', file: 'other.reminder.md', row: 'x', kind: 'plan' },
+    })
+  })
+  expect(node.querySelector('textarea')).toBeNull()
+  expect(request).not.toHaveBeenCalledWith(
+    expect.objectContaining({ action: 'editing', value: false }),
+  )
+  await act(async () => root.render(null))
+  const revision = item.revision
+  item = { ...item, revision: 'b'.repeat(64) }
+  await act(async () => root.render(<ReminderPanel project="/work" />))
+  expect(node.querySelector('textarea')?.value).toBe(draft)
+  await click('保存文档')
+  expect(request).toHaveBeenCalledWith(
+    expect.objectContaining({ action: 'save', revision, raw: draft }),
+  )
+  expect(request).toHaveBeenCalledWith(expect.objectContaining({ action: 'editing', value: false }))
+})

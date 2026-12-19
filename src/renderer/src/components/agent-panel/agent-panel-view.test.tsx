@@ -23,6 +23,24 @@ afterAll(() => {
 })
 
 describe('AgentPanelView product contract', () => {
+  it('shows the end of long reminder approvals as scrollable plain text alongside the task ID', () => {
+    const view = model('local', 'permission')
+    view.permissions[0].rows = [
+      { label: '关联任务 ID', value: 'weekly-2' },
+      {
+        label: '提醒内容',
+        value: 'x'.repeat(14000) + '\n| water | 每天 04:00 | <喝水> |',
+        monospace: true,
+      },
+    ]
+    const html = renderToStaticMarkup(<AgentPanelView model={view} />)
+    expect(html).toContain('weekly-2')
+    expect(html).toContain('white-space:pre-wrap')
+    expect(html).toContain('overflow:auto')
+    expect(html).toContain('| water | 每天 04:00 | &lt;喝水&gt; |')
+    expect(html).toContain('>允许</button>')
+  })
+
   it.each([
     { status: undefined, expected: '提交回答', hint: '请先完成：市场范围' },
     { status: 'expired' as const, expected: '提交答案并继续', hint: '原问题等待已超时' },

@@ -741,6 +741,11 @@ function PermissionCard({ model }: { model: AgentPanelPermissionModel }): ReactE
             <span className="confirmation-label">{row.label}:</span>
             <span
               className={`confirmation-value ${row.monospace ? 'confirmation-params' : ''} ${row.tone ?? ''}`}
+              style={
+                row.monospace && row.value.length > 1024
+                  ? { whiteSpace: 'pre-wrap', maxHeight: '30vh', overflow: 'auto', minWidth: 0 }
+                  : undefined
+              }
             >
               {row.value}
             </span>

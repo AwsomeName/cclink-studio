@@ -107,6 +107,7 @@ it('replaces a rule, keeps notes and rejects stale or dirty writes before restar
     '喝水 | 活动',
     '作息',
     expect.objectContaining({ row: 'a', file: i.file, scope }),
+    expect.any(Function),
   )
 })
 it('ignores mismatched tasks, other projects, success and replay', async () => {
@@ -134,6 +135,7 @@ it('ignores mismatched tasks, other projects, success and replay', async () => {
     expect.anything(),
     expect.anything(),
     expect.objectContaining({ file: i.file }),
+    expect.any(Function),
   )
 })
 it('pauses broken files, skips one occurrence, never replays a missed minute', async () => {
@@ -221,4 +223,167 @@ it('rejects links, path traversal and unauthorized cross-scope access', async ()
       { ...ctx, confirmationGranted: true },
     ),
   ).resolves.toMatchObject({ enabled: true, rows: [{ rule: '每天 10:20' }] })
+})
+
+it('records native failure without replacing a later pause with a late OS result', async () => {
+  const item = await create()
+  now = at('10:30')
+  await store.tick()
+  const report = vi.mocked(store.notifications.send).mock.calls.at(-1)![4]!
+  report('系统通知发送失败')
+  const result = await store.command({ action: 'list', scope })
+  expect(result).toMatchObject({
+    ok: true,
+    items: [{ last: expect.stringContaining('系统通知发送失败') }],
+  })
+  await store.command({ action: 'enable', ...ref(item), value: false })
+  report('系统已接收通知')
+  expect(await store.command({ action: 'list', scope })).toMatchObject({
+    ok: true,
+    items: [{ last: '已暂停' }],
+  })
+})
+
+it('on wake delivers only the current minute per row, even across multiple days', async () => {
+  await create(source())
+  await create(source('2026-12-18 至 2026-12-21 10:30'), null)
+  await create(source('每天 10:29'))
+  now = at('10:30', '20') + 10_000
+  await store.tick()
+  await store.tick()
+  expect(send).toHaveBeenCalledTimes(2)
+  expect(await store.command({ action: 'list', scope: null })).toMatchObject({
+    items: [{ upcoming: [{ at: at('10:30', '21') }] }],
+  })
+})
+
+it('keeps skipped occurrences and startup suppression when catching up', async () => {
+  const i = await create()
+  now = at('11:00', '18')
+  await store.command({ action: 'skip', ...ref(i), row: 'a' })
+  now = at('10:30', '19')
+  await store.tick()
+  expect(send).not.toHaveBeenCalled()
+  await store.stop()
+  now = at('10:30', '21')
+  store = setup()
+  await store.start()
+  await store.tick()
+  expect(send).not.toHaveBeenCalled()
+})
+
+it('cannot report a phantom enabled plan or orphan its Markdown if the first state write fails', async () => {
+  const path = join(root, 'reminder-state.json')
+  await mkdir(path)
+  const raw = source()
+  expect(await store.command({ action: 'create', scope, raw })).toMatchObject({ ok: false })
+  await rm(path, { recursive: true })
+  expect(await store.command({ action: 'list', scope })).toMatchObject({ ok: true, items: [] })
+  expect(store.dueAt).toBeNull()
+  await create(raw)
+  now = at('10:30')
+  await store.tick()
+  expect(send).toHaveBeenCalledOnce()
+})
+
+it('does not change files, enabled state or the armed deadline on state write failure', async () => {
+  const i = await create()
+  const wake = store.dueAt
+  const path = join(root, 'reminder-state.json')
+  await rm(path)
+  await mkdir(path)
+  for (const command of [
+    { action: 'save', ...ref(i), raw: i.raw.replace('10:30', '10:00') },
+    { action: 'remove', ...ref(i) },
+    { action: 'enable', ...ref(i), value: false },
+    { action: 'skip', ...ref(i), row: 'a' },
+  ] as const)
+    expect(await store.command(command)).toMatchObject({ ok: false })
+  await rm(path, { recursive: true })
+  expect(await readFile(join(scope, '提醒/本机', i.file), 'utf8')).toBe(i.raw)
+  expect(store.dueAt).toBe(wake)
+  expect(await store.command({ action: 'list', scope })).toMatchObject({
+    items: [{ enabled: true, upcoming: [{ at: at('10:30') }] }],
+  })
+  now = at('10:30')
+  await store.tick()
+  expect(send).toHaveBeenCalledOnce()
+})
+
+it('rolls back the staged state if creating the Markdown file fails', async () => {
+  const i = await create()
+  const before = await readFile(join(root, 'reminder-state.json'), 'utf8')
+  const raw = source()
+  const doc = parseReminder(raw)
+  const file = join(scope, '提醒/本机', doc.title + '-' + doc.id.slice(0, 8) + '.reminder.md')
+  await writeFile(file, '已有文件')
+  expect(await store.command({ action: 'create', scope, raw })).toMatchObject({ ok: false })
+  expect(await readFile(file, 'utf8')).toBe('已有文件')
+  expect(await readFile(join(root, 'reminder-state.json'), 'utf8')).toBe(before)
+  now = at('10:30')
+  await store.tick()
+  expect(send).toHaveBeenCalledOnce()
+  expect(send.mock.calls[0]).toContainEqual(expect.objectContaining({ file: i.file }))
+})
+
+it('rejects an Agent write until the draft is discarded or the renderer is replaced', async () => {
+  const i = await create()
+  const save = { action: 'save' as const, ...ref(i), raw: i.raw.replace('10:30', '10:15') }
+  await store.command({ action: 'editing', ...ref(i), value: true })
+  expect(await store.command(save, true)).toMatchObject({
+    ok: false,
+    error: expect.stringContaining('未保存'),
+  })
+  store.clearEditing()
+  expect(await store.command(save, true)).toMatchObject({ ok: true })
+  expect(await store.command({ action: 'remove', ...ref(i) })).toMatchObject({ ok: false })
+  expect(await readFile(join(scope, '提醒/本机', i.file), 'utf8')).toBe(save.raw)
+})
+
+it('shows and saves the same final row when the preceding notes exceed the old preview limit', async () => {
+  const i = await create(source().replace('## 提醒', '保留的备注。'.repeat(2400) + '\n## 提醒'))
+  const raw = i.raw.replace('10:30', '10:25')
+  const tool = new ReminderToolModule(
+    store,
+    async () => undefined,
+    () => null,
+  )
+  const params = { file: i.file, revision: i.revision, raw }
+  const ctx = {
+    agentRunId: 'run',
+    conversationId: 'chat',
+    trustedWorkspace: { kind: 'local' as const, rootPath: scope, workspaceKey: scope },
+  }
+  const policy = tool.getExecutionPolicy('reminder_save', params, ctx)
+  expect(policy?.summary?.at(-1)?.value).toBe(raw)
+  await expect(tool.execute('reminder_save', params, ctx)).rejects.toThrow('需要本次人工确认')
+  await expect(
+    tool.execute('reminder_save', params, { ...ctx, confirmationGranted: true }),
+  ).resolves.toMatchObject({ enabled: true, rows: [{ rule: '每天 10:25' }] })
+  expect(await readFile(join(scope, '提醒/本机', i.file), 'utf8')).toBe(raw)
+})
+
+it('persists the exact task ID shown for a new conditional reminder', async () => {
+  const tool = new ReminderToolModule(
+    store,
+    async () => undefined,
+    () => null,
+  )
+  const params = {
+    title: '周报',
+    taskId: 'task',
+    rows: [{ id: 'weekly', rule: '周报 · 运行成功', text: '周报可查看' }],
+  }
+  const ctx = {
+    agentRunId: 'run',
+    conversationId: 'chat',
+    trustedWorkspace: { kind: 'local' as const, rootPath: scope, workspaceKey: scope },
+  }
+  const summary = tool.getExecutionPolicy('reminder_save', params, ctx)?.summary
+  const approved = summary?.find((row) => row.label === '关联任务 ID')?.value
+  expect(approved).toBe('task')
+  await tool.execute('reminder_save', params, { ...ctx, confirmationGranted: true })
+  expect(await store.command({ action: 'list', scope })).toMatchObject({
+    items: [{ enabled: true, doc: { taskId: approved } }],
+  })
 })

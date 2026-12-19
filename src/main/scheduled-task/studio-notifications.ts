@@ -1,7 +1,32 @@
-import { Notification, shell, type BrowserWindow } from 'electron'
+import { Notification, screen, shell, type BrowserWindow } from 'electron'
 import type { AppSettings } from '../../shared/settings-constants'
 import type { AgentRuntimeRunRecord } from '../../shared/agent-protocol'
 import type { ReminderEvent } from '../../shared/scheduled-task/reminder'
+
+const requested = '已向系统请求通知'
+
+// macOS can focus a window on a different monitor while the user is looking
+// at Notification Center. Only move a plan window on an explicit click.
+function showOnClickDisplay(win: BrowserWindow) {
+  try {
+    if (win.isFullScreen()) return
+    const bounds = win.getBounds()
+    const target = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+    if (screen.getDisplayMatching(bounds).id === target.id) return
+    const area = target.workArea
+    const width = Math.min(bounds.width, area.width)
+    const height = Math.min(bounds.height, area.height)
+    win.setBounds({
+      x: area.x + Math.floor((area.width - width) / 2),
+      y: area.y + Math.floor((area.height - height) / 2),
+      width,
+      height,
+    })
+  } catch {
+    // Display changes should never swallow the actual navigation event.
+    console.warn('[Reminders] 无法切换显示器，保留原窗口位置')
+  }
+}
 
 type Category =
   | 'notifyApproval'
@@ -75,7 +100,30 @@ export class StudioNotifications {
       id,
     })
   }
-  send(category: Category, title: string, body: string, target: ReminderEvent): string {
+  test(): Promise<string> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => resolve('已请求通知，系统未确认显示'), 3000)
+      const finish = (status: string) => {
+        clearTimeout(timer)
+        resolve(status)
+      }
+      const result = this.send(
+        'test',
+        '测试通知',
+        '点击返回通知与提醒',
+        { kind: 'settings' },
+        finish,
+      )
+      if (result !== requested) finish(result)
+    })
+  }
+  send(
+    category: Category,
+    title: string,
+    body: string,
+    target: ReminderEvent,
+    report?: (status: string) => void,
+  ): string {
     try {
       const win = this.window
       if (!win || win.isDestroyed()) return '工作台窗口不可用'
@@ -100,14 +148,22 @@ export class StudioNotifications {
       this.live.add(n)
       const release = () => this.live.delete(n)
       n.once('close', release)
-      n.once('failed', () => {
+      n.once('show', () => report?.('系统已接收通知'))
+      n.once('failed', (_event, error) => {
         release()
-        console.warn('[Reminders] 系统发送失败', category)
+        const denied = /UNErrorDomain error 1\b/.test(error ?? '')
+        report?.(
+          denied
+            ? '系统拒绝通知，请检查 Mac 通知权限和应用签名'
+            : '系统通知发送失败，请检查通知设置',
+        )
+        console.warn('[Reminders] 系统发送失败', category, denied ? 'not-allowed' : 'failed')
       })
       n.once('click', () => {
         release()
         if (this.window !== win || win.isDestroyed()) return
         if (win.isMinimized()) win.restore()
+        if (target.kind === 'plan') showOnClickDisplay(win)
         win.show()
         win.focus()
         this.emit(target)
@@ -118,7 +174,7 @@ export class StudioNotifications {
         first.close()
         this.live.delete(first)
       }
-      return '已向系统请求通知'
+      return requested
     } catch {
       return '系统通知请求失败'
     }

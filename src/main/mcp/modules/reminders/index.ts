@@ -3,6 +3,10 @@ import { randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { z } from 'zod'
 import { reminderCommand, renderReminder } from '../../../../shared/scheduled-task/reminder'
+import {
+  reminderContentLabel,
+  reminderLimit,
+} from '../../../../shared/scheduled-task/reminder-limits'
 import type { ReminderStore } from '../../../scheduled-task/reminder-store'
 import type { OwnerProfile } from '../../../../shared/owner/profile'
 import type {
@@ -119,6 +123,12 @@ function relativeTime(run: AgentRuntimeRunRecord | null | undefined, minutes: nu
     two(d.getMinutes())
   )
 }
+function approvalPreview(text: string) {
+  if (text.length > reminderLimit || text.includes('\0'))
+    throw Error('无法完整显示提醒内容，请检查长度和无效字符')
+  return [{ label: reminderContentLabel, value: text, monospace: true }]
+}
+
 export class ReminderToolModule implements ToolModule {
   readonly name = 'reminders'
   readonly tools = tools
@@ -149,6 +159,12 @@ export class ReminderToolModule implements ToolModule {
     const read = name === 'reminder_list'
     if (read && !personal(p, c)) return null
     const notify = name === 'notify_user'
+    if (p.taskId !== undefined)
+      z.string()
+        .min(1)
+        .max(128)
+        .regex(/^[\w-]+$/)
+        .parse(p.taskId)
     return {
       humanOnly: true,
       requireConfirmation: true,
@@ -163,23 +179,17 @@ export class ReminderToolModule implements ToolModule {
         ? [{ label: '通知内容', value: String(p.body).slice(0, 240) }]
         : [
             { label: '归属', value: personal(p, c) ? 'Studio 个人' : '当前项目' },
-            { label: '文档', value: String(p.file ?? p.title ?? '') },
-            ...(!read
-              ? [
-                  {
-                    label: '提醒内容',
-                    value:
-                      typeof p.minutesFromNow === 'number' && c?.conversationId && c.agentRunId
-                        ? relativeTime(
-                            this.getRun(c.conversationId, c.agentRunId),
-                            p.minutesFromNow,
-                          ) +
-                          ' · ' +
-                          String(p.title)
-                        : String(p.raw ?? JSON.stringify(p.rows)).slice(0, 4000),
-                  },
-                ]
-              : []),
+            { label: '文档', value: String(p.file ?? p.title ?? '').slice(0, 1024) },
+            ...(typeof p.taskId === 'string' ? [{ label: '关联任务 ID', value: p.taskId }] : []),
+            ...(read
+              ? []
+              : approvalPreview(
+                  typeof p.minutesFromNow === 'number' && c?.conversationId && c.agentRunId
+                    ? relativeTime(this.getRun(c.conversationId, c.agentRunId), p.minutesFromNow) +
+                        ' · ' +
+                        String(p.title)
+                    : String(p.raw ?? JSON.stringify(p.rows)),
+                )),
           ],
     }
   }

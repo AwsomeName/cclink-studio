@@ -61,7 +61,13 @@ describe('ScheduledTaskService', () => {
       await vi.advanceTimersByTimeAsync(1000)
       await service.reminders.command({ action: 'list', scope: null })
       expect(send).toHaveBeenCalledTimes(1)
-      expect(send).toHaveBeenCalledWith('notifySchedule', '喝水', '作息', expect.anything())
+      expect(send).toHaveBeenCalledWith(
+        'notifySchedule',
+        '喝水',
+        '作息',
+        expect.anything(),
+        expect.any(Function),
+      )
     } finally {
       await service.stopReminders()
       vi.useRealTimers()
@@ -103,6 +109,7 @@ describe('ScheduledTaskService', () => {
         '周报失败',
         '周报',
         expect.objectContaining({ scope: workspacePath }),
+        expect.any(Function),
       )
       const reloaded = createService()
       await reloaded.load()

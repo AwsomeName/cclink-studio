@@ -1,10 +1,11 @@
 import { z } from 'zod'
 import { parseDocument, stringify } from 'yaml'
 import { calculateNextRunAt, zonedDateTimeToEpoch } from './schedule-calculator'
+import { reminderLimit } from './reminder-limits'
+export { reminderLimit } from './reminder-limits'
 
 export const reminderFolder = '提醒/本机'
 export const reminderSuffix = '.reminder.md'
-export const reminderLimit = 64 * 1024
 const key = z
   .string()
   .min(1)

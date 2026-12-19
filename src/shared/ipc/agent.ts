@@ -2,6 +2,7 @@ import type { HandoffRequest, HandoffResult } from '../agent-handoff'
 export * from '../agent-protocol'
 
 import { defineIpcCall } from './contract'
+import { reminderLimit, reminderContentLabel } from '../scheduled-task/reminder-limits'
 import { isBoundedIpcEventPayload, isBoundedIpcEventString } from './event-payload'
 import type { PermissionMode } from '../settings-constants'
 import type { ImageAttachmentMediaType, TransientImageAttachment } from '../image-attachment'
@@ -438,14 +439,27 @@ export function parseAgentConfirmationRequest(value: unknown): ToolConfirmationR
     summary.length < 1 ||
     summary.length > MAX_AGENT_CONFIRMATION_SUMMARY_ROWS ||
     !summary.every(
-      (row) =>
+      (row, index) =>
         row &&
         typeof row === 'object' &&
         !Array.isArray(row) &&
         isBoundedIpcEventString((row as Record<string, unknown>)['label'], 64) &&
-        isBoundedIpcEventString((row as Record<string, unknown>)['value'], 1024, {
-          allowEmpty: true,
-        }) &&
+        isBoundedIpcEventString(
+          (row as Record<string, unknown>)['value'],
+          // Only the final plaintext document on a single-use reminder approval
+          // can exceed the normal per-field limit. No change to other tools.
+          value['toolName'] === 'reminder_save' &&
+            value['allowAlways'] === false &&
+            value['riskLevel'] === 'write' &&
+            index === summary.length - 1 &&
+            row.label === reminderContentLabel &&
+            row.monospace === true
+            ? reminderLimit
+            : 1024,
+          {
+            allowEmpty: true,
+          },
+        ) &&
         ((row as Record<string, unknown>)['monospace'] === undefined ||
           typeof (row as Record<string, unknown>)['monospace'] === 'boolean'),
     ) ||

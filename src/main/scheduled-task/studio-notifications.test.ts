@@ -1,11 +1,20 @@
 import { EventEmitter } from 'node:events'
-import { expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
 import type { BrowserWindow } from 'electron'
 import type { AgentRuntimeRunRecord } from '../../shared/agent-protocol'
 import { DEFAULT_SETTINGS } from '../../shared/settings-constants'
 import { StudioNotifications } from './studio-notifications'
 const shown = vi.hoisted(() => vi.fn())
+const display = vi.hoisted(() => ({
+  getCursorScreenPoint: vi.fn(() => ({ x: -20, y: 40 })),
+  getDisplayMatching: vi.fn(() => ({ id: 1 })),
+  getDisplayNearestPoint: vi.fn(() => ({
+    id: 2,
+    workArea: { x: -1920, y: 30, width: 1920, height: 1050 },
+  })),
+}))
 vi.mock('electron', () => ({
+  screen: display,
   Notification: class extends EventEmitter {
     static isSupported() {
       return true
@@ -21,6 +30,49 @@ vi.mock('electron', () => ({
     }
   },
 }))
+beforeEach(() => {
+  shown.mockClear()
+})
+it('brings the plan to the display of the click, leaving same-display and full-screen layouts intact', () => {
+  const service = new StudioNotifications(() => DEFAULT_SETTINGS)
+  const win = {
+    isDestroyed: () => false,
+    isMinimized: () => false,
+    isFullScreen: vi.fn(() => false),
+    getBounds: () => ({ x: 10, y: 30, width: 1400, height: 870 }),
+    setBounds: vi.fn(),
+    show: vi.fn(),
+    focus: vi.fn(),
+  }
+  const event = vi.fn()
+  service.bind(win as unknown as BrowserWindow, event)
+  const target = { kind: 'plan', scope: null, file: 'test.reminder.md', row: 'a' } as const
+  const open = () => {
+    service.send('notifySchedule', '喝水', '作息', target)
+    shown.mock.calls.at(-1)![1].emit('click')
+  }
+  open()
+  expect(win.setBounds).toHaveBeenCalledWith({ x: -1660, y: 120, width: 1400, height: 870 })
+  display.getDisplayMatching.mockReturnValueOnce({ id: 2 })
+  open()
+  win.isFullScreen.mockReturnValueOnce(true)
+  open()
+  expect(win.setBounds).toHaveBeenCalledTimes(1)
+  display.getDisplayNearestPoint.mockReturnValueOnce({
+    id: 2,
+    workArea: { x: 1440, y: -100, width: 1000, height: 700 },
+  })
+  open()
+  expect(win.setBounds).toHaveBeenLastCalledWith({ x: 1440, y: -100, width: 1000, height: 700 })
+  display.getDisplayNearestPoint.mockImplementationOnce(() => {
+    throw Error('display disconnected')
+  })
+  open()
+  expect(event).toHaveBeenCalledTimes(5)
+  expect(event).toHaveBeenLastCalledWith(target)
+  expect(win.focus).toHaveBeenCalledTimes(5)
+  service.dispose()
+})
 it('routes notification clicks without approving requests and only alerts for unseen runs', () => {
   const settings = { ...DEFAULT_SETTINGS }
   const service = new StudioNotifications(() => settings)
@@ -57,5 +109,19 @@ it('routes notification clicks without approving requests and only alerts for un
   service.run({ ...run, runId: 'four', status: 'failed' })
   service.run({ ...run, runId: 'four', status: 'failed' })
   expect(shown).toHaveBeenCalledTimes(3)
+  service.dispose()
+})
+
+it('distinguishes native receipt and async rejection from a show request', async () => {
+  const service = new StudioNotifications(() => DEFAULT_SETTINGS)
+  service.bind({ isDestroyed: () => false } as BrowserWindow, vi.fn())
+  const first = service.test()
+  shown.mock.calls
+    .at(-1)![1]
+    .emit('failed', {}, 'The operation couldn’t be completed. (UNErrorDomain error 1.)')
+  await expect(first).resolves.toContain('系统拒绝通知')
+  const second = service.test()
+  shown.mock.calls.at(-1)![1].emit('show')
+  await expect(second).resolves.toBe('系统已接收通知')
   service.dispose()
 })

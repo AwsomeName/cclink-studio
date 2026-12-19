@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { create } from 'zustand'
 import {
   patchReminder,
   type ReminderRow,
@@ -57,8 +58,9 @@ function Preferences() {
         ))}
       </div>
       <small>
-        {notice && notice + ' · '}关闭横幅后保留提醒计划。未看到通知时请检查 Mac 系统设置 → 通知 →
-        CCLink Studio 和专注模式。
+        {notice && notice + ' · '}关闭通知后保留提醒计划。若未显示横幅，请在 Mac 系统设置 →
+        通知中检查「CCLink Studio 开源版」（开发版为「CCLink Studio
+        Dev」）的「允许通知」和桌面提醒。专注模式、屏幕共享或镜像也可能将通知静音，可在结束后重试。
       </small>
     </section>
   )
@@ -175,6 +177,12 @@ export function ReminderPanel({ project }: { project?: string }) {
   )
 }
 
+// Both settings entrances share the same in-memory draft. Filtering or following a
+// notification unmounts Plan, but only an explicit discard or a successful save ends editing.
+type Draft = { raw: string; revision: string; row?: ReminderRow }
+const useDrafts = create<Map<string, Draft>>(() => new Map())
+type Removal = { revision: string; row?: ReminderRow }
+
 function Plan({
   item,
   focus,
@@ -186,22 +194,33 @@ function Plan({
 }) {
   const { scope, file, revision, doc } = item
   const ref = { scope, file, revision }
-  const [draft, setDraft] = useState<{ raw: string; revision: string; row?: ReminderRow }>()
+  const key = JSON.stringify([scope, file])
+  const draft = useDrafts((drafts) => drafts.get(key))
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [confirm, setConfirm] = useState('')
+  const [pending, setPending] = useState<Removal>()
+  const confirm = pending?.revision === revision ? pending : undefined
   const rowRef = useRef<HTMLDivElement>(null)
   const editing = !!draft
   useEffect(() => {
     if (focus) rowRef.current?.scrollIntoView?.({ block: 'nearest' })
   }, [focus])
   useEffect(() => {
-    if (!editing) return
-    const mark = (value: boolean) =>
-      void request({ action: 'editing', scope, file, revision, value }).catch(() => {})
-    mark(true)
-    return () => mark(false)
-  }, [editing, scope, file, revision])
+    if (pending && pending.revision !== revision) {
+      setPending(undefined)
+      setError('文档已更新，已取消移除。请核对后重试。')
+    }
+  }, [pending, revision])
+  function setDraft(next?: Draft) {
+    const drafts = new Map(useDrafts.getState())
+    // A save can finish after navigation and a newer edit. Keep that newer draft.
+    if (drafts.get(key) !== draft) return
+    if (next) drafts.set(key, next)
+    else drafts.delete(key)
+    useDrafts.setState(drafts, true)
+    if (!!next !== !!draft)
+      void request({ action: 'editing', ...ref, value: !!next }).catch((e) => setError(String(e)))
+  }
   async function run(action: ReminderCommand | (() => Promise<void>)) {
     setBusy(true)
     setError('')
@@ -209,8 +228,8 @@ function Plan({
       if (typeof action === 'function') await action()
       else {
         onSaved(await request(action))
-        setDraft(undefined)
-        setConfirm('')
+        if (draft) setDraft()
+        setPending(undefined)
         useReminderFocus.setState((s) => ({ version: s.version + 1 }))
       }
     } catch (e) {
@@ -235,10 +254,18 @@ function Plan({
         '），保留其他行和备注。我的要求是：',
     )
   }
-  function remove(row?: string) {
-    if (row && doc && doc.rows.length > 1)
-      void run({ action: 'save', ...ref, raw: patchReminder(item.raw, row, null) })
-    else void run({ action: 'remove', ...ref })
+  function remove() {
+    if (!confirm) return
+    if (!confirm.row) {
+      void run({ action: 'remove', ...ref })
+      return
+    }
+    if (!doc || doc.rows.length < 2 || !doc.rows.some((row) => row.id === confirm.row?.id)) {
+      setPending(undefined)
+      setError('提醒行已变化，请重新核对。')
+      return
+    }
+    void run({ action: 'save', ...ref, raw: patchReminder(item.raw, confirm.row.id, null) })
   }
   return (
     <article className="rem-card">
@@ -285,7 +312,7 @@ function Plan({
                 编辑
               </button>
             )}
-            {!editing && next && (
+            {!editing && !confirm && next && (
               <button
                 type="button"
                 disabled={busy}
@@ -294,8 +321,8 @@ function Plan({
                 跳过下次
               </button>
             )}
-            {!editing && doc.rows.length > 1 && (
-              <button type="button" disabled={busy} onClick={() => setConfirm(row.id)}>
+            {!editing && !confirm && doc.rows.length > 1 && (
+              <button type="button" disabled={busy} onClick={() => setPending({ revision, row })}>
                 移除此项
               </button>
             )}
@@ -306,17 +333,11 @@ function Plan({
       {error && <p role="alert">{error}</p>}
       {confirm ? (
         <div className="rem-line">
-          {confirm === '*'
-            ? '删除整份提醒文档？'
-            : '移除「' + doc?.rows.find((r) => r.id === confirm)?.text + '」？'}
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => remove(confirm === '*' ? undefined : confirm)}
-          >
+          {confirm.row ? '移除「' + confirm.row.text + '」？' : '删除整份提醒文档？'}
+          <button type="button" disabled={busy} onClick={remove}>
             确认移除
           </button>
-          <button type="button" onClick={() => setConfirm('')}>
+          <button type="button" disabled={busy} onClick={() => setPending(undefined)}>
             取消
           </button>
         </div>
@@ -327,6 +348,7 @@ function Plan({
               <label>
                 触发规则{' '}
                 <input
+                  disabled={busy}
                   aria-label="触发规则"
                   value={draft.row.rule}
                   onChange={(e) =>
@@ -337,6 +359,7 @@ function Plan({
               <label>
                 通知内容{' '}
                 <input
+                  disabled={busy}
                   maxLength={240}
                   value={draft.row.text}
                   onChange={(e) =>
@@ -347,6 +370,7 @@ function Plan({
             </div>
           ) : (
             <textarea
+              disabled={busy}
               aria-label="提醒 Markdown 原文"
               spellCheck={false}
               value={draft.raw}
@@ -405,7 +429,7 @@ function Plan({
                 来源会话
               </button>
             )}
-            <button type="button" disabled={busy} onClick={() => setConfirm('*')}>
+            <button type="button" disabled={busy} onClick={() => setPending({ revision })}>
               移除计划
             </button>
           </div>

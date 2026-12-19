@@ -13,7 +13,11 @@ export async function makeRoot(prefix) {
   return root
 }
 
-export async function makeHome(root, scenario, { appHome, launchTimeout = 30000 } = {}) {
+export async function makeHome(
+  root,
+  scenario,
+  { appHome, launchTimeout = 30000, executablePath = electronPath } = {},
+) {
   const home = join(root, scenario)
   const profile = join(home, 'profile')
   await mkdir(profile, { recursive: true })
@@ -33,7 +37,7 @@ export async function makeHome(root, scenario, { appHome, launchTimeout = 30000 
   const session = { home, profile, app: null, page: null }
   session.launch = async (extraEnv = {}) => {
     session.app = await _electron.launch({
-      executablePath: electronPath,
+      executablePath,
       args: [launcher],
       env: {
         ...process.env,
