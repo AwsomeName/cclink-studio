@@ -369,6 +369,8 @@ interface FsState {
   expandedPaths: string[]
   /** 当前选中的文件/目录路径 */
   selectedPath: string | null
+  /** 本次工作空间内的选中请求序号。恢复历史选择时归零，重复定位同一路径也要滚回视野。 */
+  selectionRevision: number
   /** 文件树失焦后仍保留的最后选中项，用作草稿首次保存的默认位置；不持久化 */
   lastSelectedPath: string | null
   /** 会话内文件剪贴板；实际写磁盘只发生在 pasteClipboardEntry。 */
@@ -449,6 +451,7 @@ function commitPreparedWorkspaceTree(prepared: WorkspaceTreeProjection, set: FsS
     tree: prepared.tree,
     expandedPaths: prepared.expandedPaths,
     selectedPath: prepared.selectedPath,
+    selectionRevision: 0,
     recentWorkspacePaths: updateRecentWorkspacePaths(state.recentWorkspacePaths, prepared.path),
   }))
 }
@@ -568,6 +571,7 @@ export const useFsStore = create<FsState>((set, get) => ({
   newFolderParent: null,
   expandedPaths: initialFsPanelState.expandedPaths,
   selectedPath: initialFsPanelState.selectedPath,
+  selectionRevision: 0,
   lastSelectedPath: initialFsPanelState.selectedPath,
   clipboardEntry: null,
   recentWorkspacePaths: [],
@@ -1064,7 +1068,11 @@ export const useFsStore = create<FsState>((set, get) => ({
   },
 
   setSelectedPath: (path) => {
-    set(path ? { selectedPath: path, lastSelectedPath: path } : { selectedPath: null })
+    set((state) => ({
+      selectedPath: path,
+      lastSelectedPath: path ?? state.lastSelectedPath,
+      selectionRevision: path ? state.selectionRevision + 1 : state.selectionRevision,
+    }))
     saveFsPanelState(
       { expandedPaths: get().expandedPaths, selectedPath: path },
       get().workspacePath,
@@ -1354,6 +1362,7 @@ export const useFsStore = create<FsState>((set, get) => ({
     set({
       expandedPaths: next.expandedPaths,
       selectedPath: next.selectedPath,
+      selectionRevision: 0,
     })
   },
 }))

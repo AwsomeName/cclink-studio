@@ -104,8 +104,12 @@
 .activity-panel[data-panel='files'] .project-files-section {
   padding-top: 0;
 }
+.activity-panel[data-panel='files'] .sidebar-content {
+  --file-tree-toolbar-height: 38px;
+  scroll-padding-top: var(--file-tree-toolbar-height);
+}
 .activity-panel[data-panel='files'] .file-tree-toolbar {
-  height: 38px;
+  height: var(--file-tree-toolbar-height);
   padding-block: 0;
   padding-inline-end: 34px;
 }

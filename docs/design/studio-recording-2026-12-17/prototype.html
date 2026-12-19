@@ -83,23 +83,26 @@
       color: #c5c5c7;
       font-size: 12px;
     }
-    #skip {
+    #skip,
+    #sample {
       background: #414145;
       border: 1px solid #646467;
       font-size: 12px;
     }
     main {
       position: relative;
+      display: flex;
       overflow: hidden;
     }
     .scene {
-      position: absolute;
-      inset: 0;
+      position: relative;
+      flex: 1;
       overflow: hidden;
     }
     .scene img {
       display: block;
-      width: 100%;
+      width: 119.5%;
+      right: 0;
       height: 107.07%;
       object-fit: fill;
       position: absolute;
@@ -107,6 +110,7 @@
       pointer-events: none;
     }
     #cad img {
+      width: 126.6%;
       height: 108.17%;
       top: -5.29%;
     }
@@ -268,19 +272,81 @@
     #again {
       background: #414146;
     }
-    #list {
-      list-style: none;
-      margin: 10px 0 0;
-      padding: 0;
-      max-height: 145px;
+    #folder,
+    #browse {
+      color: #92ceff;
+      white-space: nowrap;
+    }
+    #browse {
+      margin-left: auto;
+      padding: 4px;
+    }
+    .path {
+      gap: 5px;
+      padding: 9px 0;
+    }
+    #destination {
+      overflow-wrap: anywhere;
+    }
+    #empty {
+      font-size: 12px;
+      color: #bcbcc0;
+      margin-left: auto;
+    }
+    aside {
+      width: min(265px, 85vw);
+      background: #252526;
+      border-right: 1px solid #171718;
       overflow: auto;
     }
-    li {
-      border-top: 1px solid #46464c;
-      padding: 7px 0;
+    aside .row {
+      padding: 6px 12px;
+      color: #ccc;
+      font-size: 12px;
+    }
+    aside .row button {
+      padding: 2px 5px;
+    }
+    #tree,
+    #clips button,
+    #sources div {
       display: flex;
-      justify-content: space-between;
-      gap: 8px;
+      justify-content: flex-start;
+      width: 100%;
+      padding: 4px 10px;
+      border-radius: 0;
+      white-space: nowrap;
+    }
+    #tree[aria-expanded='true'] svg:first-child {
+      transform: rotate(90deg);
+    }
+    #clips button {
+      padding-left: 36px;
+    }
+    #sources div {
+      padding-left: 30px;
+    }
+    aside .selected {
+      background: #094771;
+      box-shadow: inset 0 0 0 1px #3794db;
+      color: white;
+    }
+    @media (max-width: 640px) {
+      aside {
+        position: absolute;
+        inset: 0 auto 0 0;
+        z-index: 1;
+      }
+      footer {
+        z-index: 2;
+      }
+      .demo {
+        display: none;
+      }
+      #sample,
+      #skip {
+        margin-left: auto;
+      }
     }
     @media (max-width: 750px) {
       .optional,
@@ -306,10 +372,7 @@
         margin-left: auto;
       }
       .scene img {
-        width: auto;
-        min-width: 100%;
-        left: 50%;
-        transform: translateX(-50%);
+        object-fit: cover;
       }
     }
   </style>
@@ -319,9 +382,19 @@
       <button aria-pressed="true">PCB 调试</button><button aria-pressed="false">眼镜结构</button>
     </nav>
     <span class="demo">交互原型 · 不采集画面，不写文件</span>
+    <button id="sample">模拟保存</button>
     <button id="skip" hidden>模拟 +30 分钟</button>
   </header>
   <main>
+    <aside aria-label="文件侧栏">
+      <div class="row">文件<button aria-label="收起侧栏" id="hideFiles">«</button></div>
+      <button id="tree" aria-expanded="false" aria-controls="clips">
+        <svg viewBox="0 0 20 20"><path d="m7 5 5 5-5 5" /></svg>
+        <svg viewBox="0 0 20 20"><path d="M2 6V4h6l2 2h8v10H2z" /></svg>录屏
+      </button>
+      <div id="clips" hidden></div>
+      <div id="sources"></div>
+    </aside>
     <div class="scene" id="pcb">
       <img src="../workbench-split-2026-12-06/current-app-pcb.png" alt="PCB 调试示例" />
     </div>
@@ -331,7 +404,7 @@
   </main>
   <footer>
     <span>☷　后台工作</span><span id="current"></span><span class="optional">本地项目</span>
-    <button id="entry" aria-expanded="true" aria-controls="setup">
+    <button id="entry" aria-expanded="true" aria-controls="setup result">
       <i class="dot"></i><span id="label">录屏</span><i class="square" hidden></i>
     </button>
     <span class="optional">CCLink Studio</span>
@@ -344,27 +417,34 @@
       <div id="speeds" role="group" aria-label="成片倍速"></div>
       <div id="example">录制 30 分钟　→　成片 <span id="estimate"></span></div>
       <div class="path">
-        <svg viewBox="0 0 20 20"><path d="M2 6V4h6l2 2h8v10H2z" /></svg>保存到
+        <svg viewBox="0 0 20 20"><path d="M2 6V4h6l2 2h8v10H2z" /></svg>
         <span id="destination"></span>
+        <button id="browse">在侧栏打开</button>
+        <span id="empty" hidden>首次录制后可打开</span>
       </div>
       <button id="start"><i class="dot"></i>开始录制</button>
     </section>
     <section id="result" hidden aria-label="录屏结果">
       <div class="row">
-        <strong>模拟保存完成</strong><button class="close" aria-label="关闭结果">×</button>
+        <strong>录屏已保存</strong><button class="close" aria-label="关闭结果">×</button>
       </div>
       <div id="file"></div>
       <div id="summary" aria-live="polite"></div>
-      <ul id="list" hidden></ul>
       <div class="row">
-        <button id="folder">查看录屏目录</button><button id="again">再录一段</button>
+        <button id="folder">
+          <svg viewBox="0 0 20 20"><path d="M2 6V4h6l2 2h8v10H2z" /></svg>在侧栏打开录屏目录</button
+        ><button id="again">再录一段</button>
       </div>
     </section>
   </footer>
   <script>
     const $ = (selector) => document.querySelector(selector)
     const tabs = [...document.querySelectorAll('nav button')]
-    const clips = []
+    const clips = [{ project: tabs[0].textContent, name: '2026-12-17_10-25-14.mp4' }]
+    const sources = [
+      ['LCD.PcbDoc', 'MCU.schdoc', 'power_audio.SchDoc', 'type-c_in_mipi_out.SchDoc'],
+      ['光机左镜腿.STEP', '修改说明.md'],
+    ]
     let project = tabs[0].textContent,
       speed = 1,
       recording = null,
@@ -379,8 +459,57 @@
       $('#result').hidden = true
       $('#setup').hidden = !open
       $('#entry').setAttribute('aria-expanded', String(open))
-      $('#destination').textContent = project + '/录屏/'
+      $('#destination').textContent = '保存到　' + project + '/录屏/'
+      $('#browse').hidden = !clips.some((c) => c.project === project)
+      $('#empty').hidden = !$('#browse').hidden
     }
+    function selectRow(row) {
+      $('aside .selected')?.classList.remove('selected')
+      row.classList.add('selected')
+      row.focus()
+      row.scrollIntoView({ block: 'nearest' })
+    }
+    function expand(open) {
+      $('#tree').setAttribute('aria-expanded', String(open))
+      $('#clips').hidden = !open
+    }
+    function renderFiles() {
+      const files = clips.filter((c) => c.project === project)
+      $('#tree').hidden = files.length === 0
+      $('#clips').replaceChildren(
+        ...files.map((clip) => {
+          const b = document.createElement('button')
+          b.dataset.name = clip.name
+          b.textContent = '🎬  ' + clip.name
+          b.onclick = () => selectRow(b)
+          return b
+        }),
+      )
+      $('#sources').replaceChildren(
+        ...sources[Number(project === tabs[1].textContent)].map((name) => {
+          const row = document.createElement('div')
+          row.textContent = '📄  ' + name
+          return row
+        }),
+      )
+    }
+    $('#tree').onclick = () => {
+      expand($('#clips').hidden)
+      selectRow($('#tree'))
+    }
+    $('#hideFiles').onclick = () => {
+      $('aside').hidden = true
+    }
+    function locate(clip) {
+      if (clip && clip.project !== project) tabs.find((t) => t.textContent === clip.project).click()
+      setup(false)
+      $('aside').hidden = false
+      expand(true)
+      selectRow(
+        clip ? [...$('#clips').children].find((row) => row.dataset.name === clip.name) : $('#tree'),
+      )
+    }
+    $('#browse').onclick = () => locate()
     tabs.forEach(
       (tab, i) =>
         (tab.onclick = () => {
@@ -389,6 +518,9 @@
           $('#pcb').hidden = i === 1
           $('#cad').hidden = i === 0
           $('#current').textContent = project
+          $('#tree').classList.remove('selected')
+          expand(false)
+          renderFiles()
           setup(!$('#setup').hidden)
         }),
     )
@@ -415,6 +547,7 @@
     function live(value) {
       $('#entry').classList.toggle('live', value)
       $('.square').hidden = $('#skip').hidden = !value
+      $('#sample').hidden = value
     }
     $('#start').onclick = () => {
       const date = new Date()
@@ -442,7 +575,10 @@
         n = 1
       while (clips.some((c) => c.project === recording.project && c.name === name))
         name = recording.name + '-' + n++ + '.mp4'
-      clips.unshift({ project: recording.project, name, length })
+      const saved = { project: recording.project, name }
+      clips.unshift(saved)
+      $('#folder').onclick = () => locate(saved)
+      renderFiles()
       $('#file').textContent = recording.project + '/录屏/' + name
       $('#summary').textContent =
         '录制 ' + duration(seconds) + '　·　' + speed + '×　·　成片 ' + length
@@ -451,24 +587,15 @@
       $('#label').textContent = '录屏'
       $('#entry').title = '录屏'
       $('#result').hidden = false
-      $('#list').hidden = true
-      $('#folder').textContent = '查看录屏目录'
+      $('#entry').setAttribute('aria-expanded', 'true')
+      $('#folder').focus()
     }
-    $('#folder').onclick = () => {
-      const list = $('#list')
-      list.replaceChildren()
-      for (const clip of clips.filter((c) => c.project === clips[0].project)) {
-        const row = document.createElement('li')
-        for (const text of [clip.name, clip.length]) {
-          const item = document.createElement('span')
-          item.textContent = text
-          row.append(item)
-        }
-        list.append(row)
-      }
-      list.hidden = !list.hidden
-      $('#folder').textContent = list.hidden ? '查看录屏目录' : '收起目录'
+    $('#sample').onclick = () => {
+      $('#start').click()
+      recording.extra = 92
+      $('#entry').click()
     }
+    if (location.hash === '#saved') $('#sample').click()
     $('#again').onclick = () => setup(true)
     document.querySelectorAll('.close').forEach((b) => (b.onclick = () => setup(false)))
     document.addEventListener('keydown', (e) => {

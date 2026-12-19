@@ -1,4 +1,4 @@
-import { app, shell, type BrowserWindow } from 'electron'
+import { app, type BrowserWindow } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
 import { recordingFps, type RecordingCommand, type RecordingSnapshot } from '../../shared/recording'
@@ -50,20 +50,20 @@ export class WindowRecorder {
         this.task = null
         this.controller = undefined
       })
-    } else if (
-      input.action !== 'start' &&
-      input.action !== 'status' &&
-      'id' in this.state &&
-      this.state.id === input.id
-    ) {
-      if (input.action === 'stop') this.stop()
-      if (input.action === 'reveal' && this.state.phase === 'saved' && this.revealPath) {
-        try {
-          shell.showItemInFolder(await this.revealPath())
-        } catch {
-          return { phase: 'failed', message: '录屏文件已移动或无法访问' }
-        }
+    } else if (input.action === 'reveal') {
+      // Only attest the saved file. Navigation belongs to the Studio file tree.
+      const saved = this.state
+      if (saved.phase !== 'saved' || saved.id !== input.id || !this.revealPath)
+        return { phase: 'failed', message: '录屏结果已更新，请从录屏目录查看' }
+      try {
+        await this.revealPath()
+      } catch {
+        return { phase: 'failed', message: '录屏文件已移动、被替换或无法访问' }
       }
+      if (this.state !== saved || this.disposed)
+        return { phase: 'failed', message: '录屏结果已更新，请从录屏目录查看' }
+    } else if (input.action === 'stop' && 'id' in this.state && this.state.id === input.id) {
+      this.stop()
     }
     if (this.state.phase === 'recording')
       return { ...this.state, elapsedMs: performance.now() - this.startedAt }

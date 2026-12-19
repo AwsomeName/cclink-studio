@@ -121,6 +121,18 @@
 .recording-location svg {
   flex: none;
 }
+.recording-location :is(small, button) {
+  flex: none;
+  margin-left: auto;
+}
+.recording-location small {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.recording-popover .recording-link {
+  color: color-mix(in srgb, var(--accent) 52%, var(--text-active));
+  padding-inline: 4px;
+}
 .recording-popover .recording-primary {
   background: var(--accent);
   color: white;

@@ -1,5 +1,24 @@
 import { describe, expect, it } from 'vitest'
-import { isRecognizedDiary } from './diary-files'
+import { useFsStore } from '../../stores/fs-store'
+import { isRecognizedDiary, revealInFileTree } from './diary-files'
+
+it('keeps a newer explicit selection when diary expansion finishes', async () => {
+  const before = useFsStore.getState()
+  try {
+    useFsStore.setState({
+      workspacePath: '/a',
+      tree: [{ type: 'directory', name: '个人计划', path: '/a/个人计划' }],
+      selectedPath: null,
+      toggleDir: async () => {
+        useFsStore.setState({ selectedPath: '/a/录屏' })
+      },
+    })
+    await revealInFileTree('/a/个人计划', () => !useFsStore.getState().selectedPath)
+    expect(useFsStore.getState().selectedPath).toBe('/a/录屏')
+  } finally {
+    useFsStore.setState(before)
+  }
+})
 
 describe('diary file recognition for rename/move warnings', () => {
   it('accepts dated diaries in month folders, including merged months and dash names', () => {

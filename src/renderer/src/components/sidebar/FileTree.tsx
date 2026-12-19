@@ -118,6 +118,7 @@ export function FileTree({ children }: { children?: React.ReactNode }): React.Re
   const editingPath = useFsStore((s) => s.editingPath)
   const newFolderParent = useFsStore((s) => s.newFolderParent)
   const selectedPath = useFsStore((s) => s.selectedPath)
+  const selectionRevision = useFsStore((s) => s.selectionRevision)
   const startEditing = useFsStore((s) => s.startEditing)
   const setSelectedPath = useFsStore((s) => s.setSelectedPath)
   const refreshWorkspace = useFsStore((s) => s.refreshWorkspace)
@@ -148,7 +149,7 @@ export function FileTree({ children }: { children?: React.ReactNode }): React.Re
   const highlightedPath = selectedPath ?? activeFile
   useEffect(() => {
     treeRef.current?.querySelector('.file-tree-item.selected')?.scrollIntoView({ block: 'nearest' })
-  }, [highlightedPath, tree])
+  }, [highlightedPath, tree, selectionRevision])
   // Returning to the tree from an editor locates the open file: expand its collapsed ancestors once
   // per file and tree load (switching projects reloads the tree). Linked directories still require the user's explicit authorization click.
   const revealedFileRef = useRef<string | null>(null)

@@ -9,6 +9,8 @@ import {
 import { useEscapeDismiss } from '../common/dismissable-layer'
 import { useFloatingSurfaceRegistration } from '../common/floating-surface-registry'
 import { IconClose, IconFolder } from '../common/Icons'
+import { useFsStore } from '../../stores/fs-store'
+import { openRecordingLocation, recordingFolder } from './recording-location'
 import './recording-status.css'
 
 function duration(seconds: number): string {
@@ -26,6 +28,13 @@ export function RecordingStatusItem({
   const [snapshot, setSnapshot] = useState<RecordingSnapshot>({ phase: 'idle' })
   const [panel, setPanel] = useState<'setup' | 'result' | null>(null)
   const [pending, setPending] = useState(false)
+  const [locationError, setLocationError] = useState('')
+  const folder = useFsStore((s) =>
+    panel === 'setup' && workspacePath && s.workspacePath === workspacePath
+      ? recordingFolder(s.tree)
+      : undefined,
+  )
+  const switching = useFsStore((s) => !!s.switchingPath)
   const root = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const sequence = useRef(0)
@@ -37,6 +46,21 @@ export function RecordingStatusItem({
     setPanel(null)
     trigger.current?.focus()
   })
+
+  useEffect(() => {
+    setLocationError('')
+    if (panel !== 'setup' || !workspacePath) return
+    let cancelled = false
+    void useFsStore
+      .getState()
+      .refreshDir(workspacePath)
+      .then((ok) => {
+        if (!ok && !cancelled) setLocationError('无法读取项目目录，请检查访问权限')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [panel, workspacePath])
 
   useEffect(() => {
     if (!open) return
@@ -77,8 +101,7 @@ export function RecordingStatusItem({
     try {
       const state = await window.cclinkStudio.window.recording(command)
       setSnapshot(state)
-      if (state.phase === 'failed' || (state.phase === 'saved' && command.action !== 'reveal'))
-        setPanel('result')
+      if (state.phase === 'failed' || state.phase === 'saved') setPanel('result')
     } catch {
       setSnapshot({ phase: 'failed', message: '录屏服务暂时不可用，请重试' })
       setPanel('result')
@@ -87,7 +110,23 @@ export function RecordingStatusItem({
     }
   }
 
+  async function locate() {
+    const source = panel === 'result' && snapshot.phase === 'saved' ? snapshot : workspacePath
+    if (!source || pending) return
+    setPending(true)
+    setLocationError('')
+    try {
+      await openRecordingLocation(source)
+      setPanel(null)
+    } catch (error) {
+      setLocationError(error instanceof Error ? error.message : '无法打开录屏目录，请重试')
+    } finally {
+      setPending(false)
+    }
+  }
+
   const directory = workspacePath?.split(/[\\/]/).filter(Boolean).at(-1)
+  const invalidFolder = folder && (folder.type !== 'directory' || !!folder.symbolicLink)
   const label = live
     ? '停止录制'
     : snapshot.phase === 'saving'
@@ -163,11 +202,30 @@ export function RecordingStatusItem({
                 <span>
                   {directory ? '保存到　' + directory + '/录屏/' : '请先打开可写的本地项目'}
                 </span>
+                {directory &&
+                  !invalidFolder &&
+                  (folder ? (
+                    <button
+                      className="recording-link"
+                      type="button"
+                      disabled={pending}
+                      onClick={() => void locate()}
+                    >
+                      在侧栏打开
+                    </button>
+                  ) : (
+                    !locationError && <small>首次录制后可打开</small>
+                  ))}
               </div>
+              {invalidFolder ? (
+                <p role="alert">项目中的「录屏」是文件或链接，请先将它移走或重命名。</p>
+              ) : (
+                locationError && <p role="alert">{locationError}</p>
+              )}
               <button
                 className="recording-primary"
                 type="button"
-                disabled={!directory}
+                disabled={!directory || pending || invalidFolder}
                 onClick={() => {
                   if (workspacePath) void send({ action: 'start', workspacePath, speed })
                 }}
@@ -192,16 +250,20 @@ export function RecordingStatusItem({
                 </>
               )}
               {'message' in snapshot && snapshot.message && <p role="alert">{snapshot.message}</p>}
+              {locationError && <p role="alert">{locationError}</p>}
               <div className="recording-heading">
                 {snapshot.phase === 'saved' && (
                   <button
+                    className="recording-link"
                     type="button"
-                    onClick={() => void send({ action: 'reveal', id: snapshot.id })}
+                    disabled={pending || switching}
+                    onClick={() => void locate()}
                   >
-                    查看录屏目录
+                    <IconFolder size={15} />
+                    在侧栏打开录屏目录
                   </button>
                 )}
-                <button type="button" onClick={() => setPanel('setup')}>
+                <button type="button" disabled={pending} onClick={() => setPanel('setup')}>
                   {snapshot.phase === 'saved' ? '再录一段' : '返回设置'}
                 </button>
               </div>

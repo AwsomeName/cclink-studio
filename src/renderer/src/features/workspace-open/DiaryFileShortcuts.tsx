@@ -6,6 +6,7 @@ import {
   diaryDayLocation,
 } from '@shared/personal-diary-source'
 import { useWorkspaceStore } from '../../stores/workspace-store'
+import { useFsStore } from '../../stores/fs-store'
 import { useTabStore } from '../../stores/tab-store'
 import { useUIStore } from '../../stores/ui-store'
 import { useDiaryNavigation } from './personal-diary-navigation'
@@ -24,6 +25,10 @@ export function DiaryFileShortcuts(): React.ReactElement | null {
   const [weekly, setWeekly] = useState<Found>(null)
   const [message, setMessage] = useState('')
   const workspacePath = ref.kind === 'local' ? ref.path : null
+  const isDiary =
+    !!workspacePath &&
+    settings?.workspacePath === workspacePath &&
+    settings.settings.type === 'diary'
   const directory = settings?.settings.diary?.directory ?? defaultDiaryDirectory
   const timezone = settings?.settings.diary?.timezone ?? defaultDiaryTimezone
   const diaryRoot = workspacePath ? `${workspacePath}/${directory}` : ''
@@ -41,7 +46,7 @@ export function DiaryFileShortcuts(): React.ReactElement | null {
   const monthDir = `${diaryRoot}/${day.folder}`
 
   useEffect(() => {
-    if (!workspacePath) return
+    if (!workspacePath || !isDiary) return
     let alive = true
     void (async () => {
       const fs = window.cclinkStudio.fs
@@ -62,8 +67,12 @@ export function DiaryFileShortcuts(): React.ReactElement | null {
       if (!alive) return
       setToday(todayEntry ? { path: todayEntry.path, name: todayEntry.name } : null)
       setWeekly(plans[0] ? { path: plans[0].path, name: plans[0].name } : null)
-      // Opening 文件 replaces any stale selection: the file being viewed, else today's diary
-      // (or this month, or the diary root) — file-view.md 打开时定位.
+      // A default must not overwrite an explicit selection while shortcuts are loading.
+      const canSelectDefault = () => {
+        const { selectedPath, selectionRevision } = useFsStore.getState()
+        return alive && (!selectedPath || selectionRevision === 0)
+      }
+      if (!canSelectDefault()) return
       const active = useTabStore
         .getState()
         .tabs.find((tab) => tab.id === useTabStore.getState().activeTabId)
@@ -75,12 +84,13 @@ export function DiaryFileShortcuts(): React.ReactElement | null {
             : month.length
               ? monthDir
               : diaryRoot,
+        canSelectDefault,
       )
     })()
     return () => {
       alive = false
     }
-  }, [workspacePath, diaryRoot, monthDir, weekDir, weekFile])
+  }, [workspacePath, isDiary, diaryRoot, monthDir, weekDir, weekFile])
 
   // Status marks: uncommitted Git changes and AI changes that were not undone.
   useEffect(() => {
@@ -109,7 +119,7 @@ export function DiaryFileShortcuts(): React.ReactElement | null {
     }
   }, [workspacePath])
 
-  if (!workspacePath || settings?.settings.type !== 'diary') return null
+  if (!isDiary) return null
   const open = (file: NonNullable<Found>): void =>
     useTabStore.getState().openTab({
       type: 'editor',
