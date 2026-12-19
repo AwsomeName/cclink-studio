@@ -1,3 +1,6 @@
+import type { KicadSchematic } from './kicad-schematic'
+import { list, lists, str } from './sexpr'
+
 // KiCad 10 Schematic Editor manual, "Buses". An entry is graphical. Electrical
 // membership is established by the member label, in the scope of the bus label.
 export interface BusMember {
@@ -29,4 +32,16 @@ export function busMembers(
       return expanded.length ? expanded : [token]
     })
   return members.map((member) => ({ name: prefix + member, member }))
+}
+
+export function readBusAliases(model: KicadSchematic, aliases = new Map<string, string[]>()) {
+  for (const alias of lists(model.root, 'bus_alias')) {
+    const members = list(alias, 'members')
+    if (members)
+      aliases.set(
+        str(alias, 1),
+        members.items.slice(1).map((_, i) => str(members, i + 1)),
+      )
+  }
+  return aliases
 }

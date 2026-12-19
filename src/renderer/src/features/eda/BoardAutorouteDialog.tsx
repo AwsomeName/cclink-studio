@@ -84,6 +84,9 @@ export function BoardAutorouteDialog({
     }
   }
   const drc = job.drc
+  const findings =
+    drc?.status === 'ok' ? [...drc.violations, ...drc.unconnected, ...(drc.parity ?? [])] : []
+
   return (
     <section
       role="dialog"
@@ -179,11 +182,23 @@ export function BoardAutorouteDialog({
         <div data-testid="autoroute-drc">
           KiCad DRC ·{' '}
           {drc.status === 'ok'
-            ? `未连接 ${drc.unconnected.length} · 间距违规 ${drc.violations.filter((v) => v.type === 'clearance').length}`
+            ? `${findings.filter((v) => v.severity === 'error').length} 错误 · ${findings.filter((v) => v.severity === 'warning').length} 警告 · 未连接 ${drc.unconnected.length} · 间距违规 ${drc.violations.filter((v) => v.type === 'clearance').length}`
             : drc.status === 'failed'
               ? drc.message
               : 'KiCad 不可用'}
           {job.revision !== revision ? '（运行时版本的结果）' : ''}
+          {findings.length > 0 && (
+            <details>
+              <summary>查看 KiCad 检查详情（{findings.length}）</summary>
+              <ul>
+                {findings.map((v, i) => (
+                  <li key={i}>
+                    {v.type} · {v.description}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
         </div>
       )}
       {review && !!unrouted?.size && (

@@ -34,6 +34,12 @@ const project = join(workspace, 'pic_programmer')
 await cp(join(rootDir, 'scripts/fixtures/kicad-demos/pic_programmer'), project, { recursive: true })
 const boardPath = join(project, 'pic_programmer.kicad_pcb')
 
+const widthBoard = join(project, 'width.kicad_pcb')
+await cp(join(rootDir, 'scripts/fixtures/kicad-tuning/usb-ddr.kicad_pcb'), widthBoard)
+await writeFile(
+  join(project, 'width.kicad_dru'),
+  `(version 1)\n(rule "DQ0 trace" (condition "A.NetName == 'DQ0'") (constraint track_width (min 0.25mm)))\n`,
+)
 let child
 let browser
 let page
@@ -169,12 +175,50 @@ try {
   }
   const baseline = await drc('before')
   assert(baseline.unconnected_items.length > 0)
-  await page.locator('.file-tree-item.file').filter({ hasText: 'pic_programmer.kicad_pcb' }).click()
   const board = page.getByTestId('kicad-board-editor')
-  await board.getByTestId('board-rules').waitFor()
-  await board.getByRole('button', { name: '自动布线…' }).click()
   const dialog = board.getByRole('dialog', { name: '自动布线' })
   const start = dialog.getByRole('button', { name: '开始自动布线' })
+  await page.locator('.file-tree-item.file').filter({ hasText: 'width.kicad_pcb' }).click()
+  await waitFor(
+    async () => (await board.innerText()).includes('width.kicad_pcb'),
+    'width board open',
+  )
+  await board.getByRole('button', { name: '自动布线…' }).click()
+  await waitFor(() => start.isEnabled(), 'fixed engine ready on width board')
+  await start.click()
+  const summary = dialog.getByTestId('autoroute-drc')
+  await summary.waitFor({ timeout: 120000 })
+  await board.locator('.sch-review-bar').waitFor()
+  const reviewed = await page.evaluate(
+    async (path) => (await window.cclinkStudio.eda.checkDocumentDisk(path)).text,
+    widthBoard,
+  )
+  assert.notEqual(reviewed, await readFile(widthBoard, 'utf8'))
+  const comparison = join(runDir, 'width-board')
+  await mkdir(comparison, { recursive: true })
+  const copy = join(comparison, 'width.kicad_pcb')
+  await writeFile(copy, reviewed)
+  await cp(join(project, 'width.kicad_dru'), join(comparison, 'width.kicad_dru'))
+  const out = join(runDir, 'width.json')
+  execFileSync(kicadCli, ['pcb', 'drc', '--format', 'json', '--severity-error', '-o', out, copy], {
+    stdio: 'pipe',
+  })
+  const independent = JSON.parse(await readFile(out, 'utf8'))
+  assert.deepEqual(independent.unconnected_items, [])
+  assert.deepEqual(
+    independent.violations.map((v) => v.type),
+    ['track_width'],
+  )
+  assert.match(await summary.innerText(), /1 错误.*未连接 0.*间距违规 0/)
+  await summary.locator('summary').click()
+  assert.match(await summary.innerText(), /track_width/)
+  assert((await summary.innerText()).includes(independent.violations[0].description))
+  pass('reviewing imported copper reports the actual KiCad track-width error and its rule')
+  await board.locator('.sch-review-bar').getByRole('button', { name: '全部撤销' }).click()
+  await dialog.getByRole('button', { name: '关闭自动布线面板' }).click()
+  await page.locator('.file-tree-item.file').filter({ hasText: 'pic_programmer.kicad_pcb' }).click()
+  await board.getByTestId('board-rules').waitFor()
+  await board.getByRole('button', { name: '自动布线…' }).click()
   await waitFor(() => start.isEnabled(), 'fixed engine ready')
   const current = () =>
     page.evaluate(async (f) => (await window.cclinkStudio.eda.checkDocumentDisk(f)).text, boardPath)

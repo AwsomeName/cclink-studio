@@ -323,7 +323,9 @@ export class KicadDocumentService {
       current()
       const ops = importSes(session, design)
       if (!ops.length) {
-        job.status = { ...job.status, phase: 'done', message: '没有新增走线' }
+        job.status = { ...job.status, phase: 'checking', message: '没有新增走线，KiCad 正在检查' }
+        const drc = await this.drc(path)
+        job.status = { ...job.status, phase: 'done', message: '没有新增走线', drc }
         return
       }
       const parser = new IncrementalBoardParser()

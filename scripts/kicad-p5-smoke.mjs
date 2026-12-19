@@ -33,6 +33,17 @@ const project = join(workspace, 'usb-ddr')
 await cp(join(rootDir, 'scripts/fixtures/kicad-tuning'), project, { recursive: true })
 const boardPath = join(project, 'usb-ddr.kicad_pcb')
 
+const tee = await readFile(
+  join(rootDir, 'scripts/fixtures/kicad-editing-regressions/tee.kicad_pcb'),
+  'utf8',
+)
+const teePath = join(project, 'tee.kicad_pcb')
+const lockedPath = join(project, 'locked.kicad_pcb')
+const locked =
+  tee.trimEnd().slice(0, -1) +
+  '(group "fixed" (uuid "79d8d643-2249-4f27-a2dc-34b16a724963") (locked yes) (members "dc878d4e-b642-5460-97f6-9a5be535a838")))'
+await writeFile(teePath, tee)
+await writeFile(lockedPath, locked)
 let child
 let browser
 let page
@@ -220,6 +231,59 @@ try {
   pass(
     'DDR length panel, selection and capped T preview; saved USB/DDR copper has no KiCad length, pair, clearance or open-net violations',
   )
+  const checkBoard = async (file, reportName) => {
+    const out = join(runDir, reportName + '.json')
+    execFileSync(
+      kicadCli,
+      ['pcb', 'drc', '--format', 'json', '--severity-error', '-o', out, file],
+      { stdio: 'pipe' },
+    )
+    const report = JSON.parse(await readFile(out, 'utf8'))
+    assert.deepEqual(report.unconnected_items, [])
+    assert.deepEqual(report.violations, [])
+  }
+  const memory = (path) =>
+    page.evaluate(async (f) => (await window.cclinkStudio.eda.checkDocumentDisk(f)).text, path)
+  await checkBoard(teePath, 'tee-before')
+  await page.locator('.file-tree-item.file').filter({ hasText: 'tee.kicad_pcb' }).click()
+  await waitFor(async () => (await board.innerText()).includes('tee.kicad_pcb'), 'tee open')
+  await clickAt({ x: 18, y: 23 })
+  await page.keyboard.press('d')
+  await clickAt({ x: 18, y: 20 })
+  await waitFor(async () => (await memory(teePath)) !== tee, 'T-junction track drag')
+  const dragged = await memory(teePath)
+  await board.focus()
+  await page.keyboard.press('Meta+z')
+  await waitFor(async () => (await memory(teePath)) === tee, 'exact T-junction undo')
+  await page.keyboard.press('Meta+Shift+z')
+  await waitFor(async () => (await memory(teePath)) === dragged, 'exact T-junction redo')
+  await page.keyboard.press('Meta+s')
+  await waitFor(async () => (await readFile(teePath, 'utf8')) === dragged, 'drag saved')
+  await checkBoard(teePath, 'tee-after')
+  await waitFor(async () => !(await board.locator('.sch-dirty').count()), 'save acknowledged')
+  await board.focus()
+  await page.keyboard.press('Meta+z')
+  await waitFor(async () => (await memory(teePath)) === tee, 'undo after saving the drag')
+  assert.equal(await readFile(teePath, 'utf8'), dragged)
+  pass(
+    'dragging a trace with a midpoint T keeps all three pads connected in KiCad, undo restores bytes',
+  )
+  await page.locator('.file-tree-item.file').filter({ hasText: 'locked.kicad_pcb' }).click()
+  await waitFor(
+    async () => (await board.innerText()).includes('locked.kicad_pcb'),
+    'locked board open',
+  )
+  await clickAt({ x: 18, y: 23 })
+  await page.keyboard.press('t')
+  await waitFor(
+    async () => (await page.locator('body').innerText()).includes('走线所在组已锁定'),
+    'group lock message',
+  )
+  await clickAt({ x: 18, y: 26 })
+  assert.equal(await memory(lockedPath), locked)
+  assert.equal(await readFile(lockedPath, 'utf8'), locked)
+  await checkBoard(lockedPath, 'locked-group')
+  pass('length tuning on a locked group leaves KiCad geometry and group membership unchanged')
   assert.deepEqual(errors, [])
   console.log(`PASS ${checks.length} checks; evidence: ${runDir}`)
 } catch (error) {

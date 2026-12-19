@@ -21,6 +21,7 @@ import type { KicadBoard, PcbTrack, PcbVia } from './kicad-pcb'
 import type { CopperChanges } from './kicad-pcb-edit'
 import { copperLayers, insidePad, placedPads } from './kicad-pcb-connectivity'
 import { flag, list, lists, str } from './sexpr'
+import { onSegment } from './kicad-geometry'
 import type { Point } from './kicad-schematic'
 
 export type RoutingMode = 'highlight' | 'walk' | 'shove'
@@ -111,6 +112,7 @@ export class PnsRouter {
   private readonly tracks: Map<string, PcbTrack>
   private readonly vias: Map<string, PcbVia>
   private readonly pads: ReturnType<typeof placedPads>
+  private readonly dragJoints = new Map<string, Point[]>()
   private readonly grouped = new Set<string>()
   private readonly layers: string[]
   private readonly index: ClearanceIndex
@@ -175,8 +177,33 @@ export class PnsRouter {
       return hits
     }
   }
-  /** Move a segment parallel to itself. Its two terminal joints stay connected
-   * with 45-degree mitres, as in PNS_DRAGGER's constrained segment drag. */
+  /** A KiCad segment may have electrical joints in its middle without being split. */
+  private jointsOf(t: PcbTrack): Point[] {
+    const cached = this.dragJoints.get(t.uuid)
+    if (cached) return cached
+    const anchors = new Map<string, Point>([
+      [key(t.start), t.start],
+      [key(t.end), t.end],
+    ])
+    const add = (p: Point) => {
+      if (onSegment(p, t.start, t.end)) anchors.set(key(p), p)
+    }
+    for (const other of this.board.tracks)
+      if (other.uuid !== t.uuid && other.net === t.net && other.layer === t.layer) {
+        add(other.start)
+        add(other.end)
+      }
+    for (const via of this.board.vias)
+      if (via.net === t.net && expandViaLayers(via.layers, this.layers).includes(t.layer))
+        add(via.at)
+    for (const pad of this.pads)
+      if (pad.pad.net === t.net && pad.layers.includes(t.layer)) add(pad.center)
+    const dx = t.end.x - t.start.x,
+      dy = t.end.y - t.start.y
+    const joints = [...anchors.values()].sort((a, b) => (a.x - b.x) * dx + (a.y - b.y) * dy)
+    this.dragJoints.set(t.uuid, joints)
+    return joints
+  }
   dragSegment(uuid: string, cursor: Point, mode: RoutingMode): RoutingResult | null {
     const t = this.tracks.get(uuid)
     if (!t || !this.movable(t)) return null
@@ -188,19 +215,34 @@ export class PnsRouter {
       uy = dy / length
     const distance =
       Math.round((-(cursor.x - t.start.x) * uy + (cursor.y - t.start.y) * ux) * 1e6) / 1e6
+    if (distance === 0) return { points: [t.start, t.end], changes: emptyCopper(), problems: [] }
     const inset = Math.abs(distance)
     if (inset * 2 >= length) return null
-    const points = simplifyLine([
-      t.start,
-      { x: t.start.x + inset * ux - distance * uy, y: t.start.y + inset * uy + distance * ux },
-      { x: t.end.x - inset * ux - distance * uy, y: t.end.y - inset * uy + distance * ux },
-      t.end,
-    ])
-    const branch = this.resolve({ ...t, points }, mode, emptyCopper(), [], new Set([uuid]), uuid, {
-      steps: 0,
-      end: performance.now() + 120,
-    })
-    return branch ? { ...branch, changes: replaceTrack(branch.changes, uuid, branch.points) } : null
+    const joints = this.jointsOf(t)
+    const points: Point[] = [t.start]
+    let changes = emptyCopper()
+    const guards: Guard[] = []
+    const budget = { steps: 0, end: performance.now() + 120 }
+    for (let i = 1; i < joints.length; i++) {
+      const a = joints[i - 1],
+        b = joints[i]
+      const span = Math.hypot(b.x - a.x, b.y - a.y)
+      const offset = Math.min(inset, span / 2)
+      const side = Math.sign(distance) * offset
+      const path = simplifyLine([
+        a,
+        { x: a.x + offset * ux - side * uy, y: a.y + offset * uy + side * ux },
+        { x: b.x - offset * ux - side * uy, y: b.y - offset * uy + side * ux },
+        b,
+      ])
+      const line = { ...t, points: path }
+      const branch = this.resolve(line, mode, changes, guards, new Set([uuid]), uuid, budget)
+      if (!branch) return null
+      changes = branch.changes
+      points.push(...branch.points.slice(1))
+      guards.push({ ...line, points: branch.points })
+    }
+    return { points, changes: replaceTrack(changes, uuid, points), problems: [] }
   }
 
   /** Validate or shove each trace following moved pads in the destination board.

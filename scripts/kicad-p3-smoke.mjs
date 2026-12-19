@@ -35,6 +35,10 @@ await writeFile(
   schematicPath,
   '(kicad_sch (version 20250114) (generator "eeschema") (uuid "aff22ba8-564e-4da3-a162-3aed48db8e45") (paper "A4") (lib_symbols) (sheet_instances (path "/" (page "1"))))\n',
 )
+await cp(
+  join(rootDir, 'scripts/fixtures/kicad-editing-regressions/alias.kicad_sch'),
+  join(project, 'alias.kicad_sch'),
+)
 let child
 let browser
 let page
@@ -129,7 +133,7 @@ try {
     useUIStore.getState().showPanel('files')
   })
 
-  await page.locator('.file-tree-item.file').filter({ hasText: 'root.kicad_sch' }).click()
+  await page.locator('.file-tree-item.file').filter({ hasText: 'alias.kicad_sch' }).click()
   const editor = page.getByTestId('kicad-schematic-editor')
   const svg = editor.locator('.sch-canvas > svg')
   await svg.waitFor()
@@ -156,6 +160,33 @@ try {
         ),
       String(pattern),
     )
+  await waitFor(
+    async () => (await editor.innerText()).includes('alias.kicad_sch'),
+    'alias sheet open',
+  )
+  await click(46.99, 46.99)
+  await waitFor(
+    async () => (await editor.locator('.sch-inspector').innerText()).includes('2 个引脚'),
+    'bus alias joins both pins',
+  )
+  const shown = await editor.locator('.sch-inspector .sch-field .mono').allTextContents()
+  const aliasNet = join(runDir, 'alias.net')
+  execFileSync(
+    kicadCli,
+    ['sch', 'export', 'netlist', '-o', aliasNet, join(project, 'alias.kicad_sch')],
+    { stdio: 'pipe' },
+  )
+  const pins = await page.evaluate(
+    async ({ root, text }) => {
+      const { parseNetlist } = await import(`/@fs${root}/src/shared/eda/kicad-board-update.ts`)
+      return [...parseNetlist(text).pinNets]
+    },
+    { root: rootDir, text: await readFile(aliasNet, 'utf8') },
+  )
+  assert.equal(new Set(pins.map(([, net]) => net)).size, 1)
+  assert.deepEqual(shown.sort(), pins.map(([pin]) => pin.replace(':', '.')).sort())
+  pass('single-sheet bus aliases D0 and X0 highlight both R1 pins on the same KiCad net')
+  await page.locator('.file-tree-item.file').filter({ hasText: 'root.kicad_sch' }).click()
   await editor.getByRole('button', { name: '总线 B', exact: true }).click()
   await click(50.8, 50.8)
   await click(101.6, 50.8)

@@ -24,6 +24,7 @@ import {
   lists,
   parseSexpr,
   quote,
+  str,
   type SList,
   type SNode,
   type TextEdit,
@@ -697,14 +698,51 @@ function renumberPadNets(node: string, nets: NetWriter): string {
   )
 }
 
+/** KiCad groups can themselves be members of a locked group. */
+const groupCache = new WeakMap<KicadBoard, ReturnType<typeof indexCopperGroups>>()
+export function copperGroupMembership(board: KicadBoard) {
+  let membership = groupCache.get(board)
+  if (!membership) {
+    membership = indexCopperGroups(board)
+    groupCache.set(board, membership)
+  }
+  return membership
+}
+
+function indexCopperGroups(board: KicadBoard) {
+  const parents = new Map<string, SList>()
+  for (const group of lists(board.root, 'group')) {
+    const members = list(group, 'members')
+    for (const id of members?.items.slice(1) ?? [])
+      if (id.kind === 'atom') parents.set(id.value, group)
+  }
+  return {
+    parents,
+    locked(uuid: string) {
+      const seen = new Set<SList>()
+      for (
+        let group = parents.get(uuid);
+        group;
+        group = parents.get(str(list(group, 'uuid') ?? list(group, 'id'), 1))
+      ) {
+        if (flag(group, 'locked') || seen.has(group)) return true
+        seen.add(group)
+      }
+      return false
+    },
+  }
+}
+
 /** Retain each original UUID and all its width, layer, net and other fields.
  * New segments copy their source syntax, including legacy numeric net IDs. */
 function reshapeCopper(text: string, board: KicadBoard, changes: CopperChanges): TextEdit[] {
   const edits: TextEdit[] = []
   const extra: string[] = []
+  const groups = copperGroupMembership(board)
+  const newMembers = new Map<SList, string[]>()
   const checked = new Set<string>()
   const check = (uuid: string, node: SList | undefined) => {
-    if (!node || checked.has(uuid) || flag(node, 'locked'))
+    if (!node || checked.has(uuid) || flag(node, 'locked') || groups.locked(uuid))
       throw new BoardEditError('铜线或过孔已变化或锁定：' + uuid)
     checked.add(uuid)
   }
@@ -724,7 +762,14 @@ function reshapeCopper(text: string, board: KicadBoard, changes: CopperChanges):
       ]
       if (i === 1) edits.push(...part.filter((e) => text.slice(e.start, e.end) !== e.text))
       else {
-        part.push({ start: identifier.start, end: identifier.end, text: quote(newUuid()) })
+        const id = quote(newUuid())
+        const group = groups.parents.get(uuid)
+        if (group) {
+          const members = newMembers.get(group) ?? []
+          members.push(id)
+          newMembers.set(group, members)
+        }
+        part.push({ start: identifier.start, end: identifier.end, text: id })
         extra.push(
           applyEdits(
             original,
@@ -738,6 +783,10 @@ function reshapeCopper(text: string, board: KicadBoard, changes: CopperChanges):
     const via = board.vias.find((v) => v.uuid === uuid)
     check(uuid, via?.node)
     edits.push(...setAt(text, list(via!.node, 'at')!, at))
+  }
+  for (const [group, ids] of newMembers) {
+    const at = list(group, 'members')!.end - 1
+    edits.push({ start: at, end: at, text: ' ' + ids.join(' ') })
   }
   if (extra.length) {
     const at = topLevelInsertion(text, board)

@@ -9,7 +9,7 @@ import { otherPolarity, pairDimensions, type BoardRules } from './kicad-rules'
 import type { Point } from './kicad-schematic'
 import type { KicadBoard, PcbTrack } from './kicad-pcb'
 import { placedPads, type PlacedPad } from './kicad-pcb-connectivity'
-import type { BoardEditOp } from './kicad-pcb-edit'
+import { copperGroupMembership, type BoardEditOp } from './kicad-pcb-edit'
 import { flag } from './sexpr'
 import { describeViolation } from './kicad-clearance'
 
@@ -163,6 +163,7 @@ export function meander(
   target: number | null,
   router = new PnsRouter(board, rules),
 ) {
+  if (copperGroupMembership(board).locked(track.uuid)) throw new Error('走线所在组已锁定')
   if (track.kind !== 'segment' || flag(track.node, 'locked'))
     throw new Error('请选择未锁定的直线段')
   const u = unit(track.start, track.end),

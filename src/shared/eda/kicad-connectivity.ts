@@ -13,6 +13,7 @@ import {
   type Point,
   type SchSymbol,
 } from './kicad-schematic'
+import { busMembers, readBusAliases } from './kicad-bus'
 import { libToSchematic, onSegment, pointKey } from './kicad-geometry'
 
 export interface PlacedPin {
@@ -89,6 +90,21 @@ export function displayReference(schematic: KicadSchematic, symbol: SchSymbol): 
   return lib && lib.unitCount > 1
     ? `${symbol.reference}${unitSuffix(symbol.unit)}`
     : symbol.reference
+}
+
+export function busConductorAt(model: KicadSchematic) {
+  const buses = model.wires.filter((w) => w.kind === 'bus')
+  const copper = new UnionFind()
+  for (const bus of buses)
+    for (const point of bus.points) copper.union(bus.uuid, 'at:' + pointKey(point))
+  const atBus = (point: Point) =>
+    buses.filter((b) => b.points.slice(1).some((p, i) => onSegment(point, b.points[i], p)))
+  for (const j of model.junctions)
+    for (const bus of atBus(j.at)) copper.union(bus.uuid, 'at:' + pointKey(j.at))
+  return (point: Point) => {
+    const bus = atBus(point)[0]
+    return bus ? copper.find(bus.uuid) : 'at:' + pointKey(point)
+  }
 }
 
 export function computeConnectivity(schematic: KicadSchematic): SchematicConnectivity {
@@ -176,6 +192,21 @@ export function computeConnectivity(schematic: KicadSchematic): SchematicConnect
     if (label.kind === 'global_label') join(`item:${label.uuid}`, `global:${label.text}`, 0)
     else if (label.kind === 'label') join(`item:${label.uuid}`, `local:${label.text}`, 2)
     else join(`item:${label.uuid}`, `hier:${label.text}`, 3)
+  }
+
+  if (schematic.wires.some((w) => w.kind === 'bus')) {
+    const conductorAt = busConductorAt(schematic)
+    const aliases = readBusAliases(schematic)
+    for (const label of schematic.labels) {
+      const members = busMembers(label.text, aliases)
+      if (!members.length) continue
+      const bus = conductorAt(label.at)
+      for (const [i, { name, member }] of members.entries()) {
+        const conductor = JSON.stringify(['bus', bus, label.text.endsWith(']') ? i : member])
+        for (const scope of ['local', 'global', 'hier'])
+          sets.union('name:' + scope + ':' + name, conductor)
+      }
+    }
   }
 
   // Re-resolve names after all unions (roots move as groups merge).

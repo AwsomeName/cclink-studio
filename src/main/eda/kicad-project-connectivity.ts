@@ -1,8 +1,6 @@
-import { computeConnectivity, UnionFind } from '../../shared/eda/kicad-connectivity'
-import { onSegment, pointKey } from '../../shared/eda/kicad-geometry'
-import { busMembers } from '../../shared/eda/kicad-bus'
-import type { KicadSchematic, Point } from '../../shared/eda/kicad-schematic'
-import { list, lists, str } from '../../shared/eda/sexpr'
+import { busConductorAt, computeConnectivity, UnionFind } from '../../shared/eda/kicad-connectivity'
+import { busMembers, readBusAliases } from '../../shared/eda/kicad-bus'
+import type { KicadSchematic } from '../../shared/eda/kicad-schematic'
 import { pageReference, type ProjectPage, type SheetProject } from './kicad-sheet-project'
 
 export interface ProjectNet {
@@ -18,16 +16,7 @@ export function projectConnectivity(project: SheetProject) {
   const names = new Map<string, { name: string; rank: number }>()
   const localGraphs = new Map<KicadSchematic, ReturnType<typeof computeConnectivity>>()
   const aliases = new Map<string, string[]>()
-  for (const { model } of project.files.values()) {
-    for (const alias of lists(model.root, 'bus_alias')) {
-      const members = list(alias, 'members')
-      if (members)
-        aliases.set(
-          str(alias, 1),
-          members.items.slice(1).map((_, i) => str(members, i + 1)),
-        )
-    }
-  }
+  for (const { model } of project.files.values()) readBusAliases(model, aliases)
   const key = (...parts: (string | number)[]) => JSON.stringify(parts)
   for (const page of project.pages) {
     let local = localGraphs.get(page.model)
@@ -65,18 +54,7 @@ export function projectConnectivity(project: SheetProject) {
       setName(id, name, 0)
     }
     // Bus strokes carry distinct member nets, even where an entry touches a stroke.
-    const buses = page.model.wires.filter((w) => w.kind === 'bus')
-    const copper = new UnionFind()
-    for (const bus of buses)
-      for (const point of bus.points) copper.union(bus.uuid, 'at:' + pointKey(point))
-    const atBus = (point: Point) =>
-      buses.filter((b) => b.points.slice(1).some((p, i) => onSegment(point, b.points[i], p)))
-    for (const j of page.model.junctions)
-      for (const bus of atBus(j.at)) copper.union(bus.uuid, 'at:' + pointKey(j.at))
-    const busKey = (point: Point) => {
-      const bus = atBus(point)[0]
-      return bus ? copper.find(bus.uuid) : 'at:' + pointKey(point)
-    }
+    const busKey = busConductorAt(page.model)
     for (const label of page.model.labels) {
       const members = busMembers(label.text, aliases)
       const exported = label.kind === 'hierarchical_label'
