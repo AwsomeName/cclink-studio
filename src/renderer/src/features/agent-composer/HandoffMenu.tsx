@@ -1,3 +1,4 @@
+import { providerNames } from '@shared/model-connections'
 import { isOpenCode } from '@shared/agent-runtime'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useOpenCode } from '../../components/settings/opencode-settings'
@@ -32,6 +33,9 @@ export function HandoffMenu({
   const { status } = useOpenCode()
   if (!c) return null
   const usingOpenCode = isOpenCode(c.runtimeBinding) && !c.handoff?.remote?.active
+  const selection =
+    c.runtimeBinding && 'selection' in c.runtimeBinding ? c.runtimeBinding.selection : undefined
+  const pinned = selection ? providerNames[selection.provider] + ' · ' + selection.model : undefined
   const ready = status?.version && status.configured && status.model
   const settingsPage = () => {
     close()
@@ -81,7 +85,7 @@ export function HandoffMenu({
         const title = remote
           ? 'CodexHost'
           : paid
-            ? api.provider === 'glm'
+            ? api.provider === 'glm' && !(active && pinned)
               ? 'GLM · ' + api.modelName
               : 'Claude（Studio Key）'
             : kind === 'codex'
@@ -114,7 +118,8 @@ export function HandoffMenu({
                                 : ' · 已授权本会话')
                           : '图文接力 · 点击选择主机'
                       : paid
-                        ? 'Studio API · ' + api.provider + ' · ' + api.modelName
+                        ? 'Studio API · ' +
+                          (active && pinned ? pinned : api.provider + ' · ' + api.modelName)
                         : kind === 'codex'
                           ? 'ChatGPT ' + (quota ?? '登录')
                           : '本机登录'}
@@ -156,13 +161,15 @@ export function HandoffMenu({
           <span>
             <strong>本机 OpenCode{usingOpenCode ? ' · 当前' : ''}</strong>
             <em>
-              {!status?.version
-                ? '安装并关联密钥'
-                : !status.configured
-                  ? '关联密钥并选择默认连接'
-                  : !status.model
-                    ? '请选择模型'
-                    : [status.account, status.model, '手动切换'].filter(Boolean).join(' · ')}
+              {usingOpenCode && pinned
+                ? pinned
+                : !status?.version
+                  ? '安装并关联密钥'
+                  : !status.configured
+                    ? '关联密钥并选择默认连接'
+                    : !status.model
+                      ? '请选择模型'
+                      : [status.account, status.model, '手动切换'].filter(Boolean).join(' · ')}
             </em>
           </span>
         </button>

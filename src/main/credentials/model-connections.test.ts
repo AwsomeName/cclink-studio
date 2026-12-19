@@ -282,10 +282,8 @@ it.skipIf(process.env.STUDIO_BUNDLED_CLAUDE_SMOKE !== '1')(
       bundledRoot: join(process.cwd(), '.agent-runtime-staging'),
     }).initialize({ source: 'bundled' })
     const selection = selectionOf(account(), 'claude')
-    const local = await openClaudeConnection(
-      { registry, selection, label: 'fixture' },
-      new AbortController().signal,
-    )
+    const finish = vi.fn()
+    const createUsageObserver = vi.fn(() => ({ observe: vi.fn(), finish }))
     const seen: string[] = []
     vi.stubGlobal('fetch', async (url: string, opts: RequestInit) => {
       if (new Headers(opts.headers).get('authorization') !== 'Bearer fixture-secret')
@@ -328,21 +326,24 @@ it.skipIf(process.env.STUDIO_BUNDLED_CLAUDE_SMOKE !== '1')(
         { headers: { 'content-type': 'text/event-stream' } },
       )
     })
-    try {
-      const result = await testClaudeModelConnection({
-        runtime,
-        apiFormat: 'anthropic',
-        apiKey: local.token,
-        apiBaseUrl: local.url,
-        modelName: selection.model,
-        claudeConfigDir: join(dir, 'claude'),
-        timeoutMs: 90000,
-      })
-      expect(result).toMatchObject({ success: true })
-      expect(seen).toContain('https://api.deepseek.com/anthropic/v1/messages')
-    } finally {
-      local.close()
-    }
+    const result = await testClaudeModelConnection({
+      runtime,
+      apiFormat: 'anthropic',
+      managed: { registry, selection, label: 'fixture' },
+      apiKey: 'studio-managed-connection',
+      apiBaseUrl: 'https://api.deepseek.com/anthropic',
+      createUsageObserver,
+      modelName: selection.model,
+      claudeConfigDir: join(dir, 'claude'),
+      timeoutMs: 90000,
+    })
+    expect(result).toMatchObject({ success: true })
+    expect(seen).toContain('https://api.deepseek.com/anthropic/v1/messages')
+    expect(createUsageObserver).toHaveBeenCalledWith(
+      expect.objectContaining({ provider: 'api.deepseek.com' }),
+    )
+    expect(finish).toHaveBeenCalledWith('succeeded')
+    expect(registry.busy).toBe(false)
   },
   155000,
 )
@@ -362,4 +363,184 @@ it('keeps the existing Claude model when granting OpenCode access to a different
   expect(registry.resolve('claude', legacy).key).toBe('fixture-secret')
   expect(registry.preferred('opencode')).toBeUndefined()
   expect(selectionOf(account(), 'opencode').model).toBe('deepseek-v4-pro')
+})
+
+it('keeps concurrent OpenCode work valid when changing only Claude access', async () => {
+  await link()
+  const selected = selectionOf(account(), 'opencode')
+  const lease = registry.acquire('opencode', selected)
+  try {
+    const id = selected.id
+    await registry.action({ action: 'unlink', consumer: 'claude', id, version: get().version })
+    vi.stubGlobal('fetch', async () => Response.json({ data: [{ id: 'deepseek-v4-pro' }] }))
+    await registry.action({
+      action: 'bind',
+      consumer: 'claude',
+      id,
+      version: get().version,
+      preferred: true,
+      model: 'deepseek-v4-pro',
+    })
+    expect(lease.key()).toBe('fixture-secret')
+    await expect(
+      registry.action({ action: 'unlink', consumer: 'opencode', id, version: get().version }),
+    ).rejects.toThrow('正在使用')
+    await expect(credentials.clearAll()).rejects.toThrow('正在使用')
+  } finally {
+    lease.release()
+  }
+  await service()
+  expect(registry.resolve('opencode', selected).key).toBe('fixture-secret')
+})
+
+it('rejects a late key check during an uncommitted search change', async () => {
+  await link()
+  const id = account().id,
+    version = get().version
+  let finish!: (response: Response) => void
+  vi.stubGlobal(
+    'fetch',
+    () =>
+      new Promise<Response>((resolve) => {
+        finish = resolve
+      }),
+  )
+  const pending = registry.action({ action: 'replace', id, version, key: 'replacement' })
+  let resume!: () => void
+  const pause = new Promise<void>((resolve) => {
+    resume = resolve
+  })
+  const disable = web.disableConnection.bind(web)
+  vi.spyOn(web, 'disableConnection').mockImplementationOnce(async () => {
+    await pause
+    await disable()
+  })
+  const unlink = registry.action({ action: 'unlink', consumer: 'search', id, version })
+  finish(Response.json({ data: [{ id: 'deepseek-flash' }] }))
+  try {
+    await expect(pending).rejects.toThrow('正在更新')
+  } finally {
+    resume()
+    await unlink
+  }
+  expect(account().bindings.search).toBeUndefined()
+  expect(registry.resolve('opencode', selectionOf(account(), 'opencode')).key).toBe(
+    'fixture-secret',
+  )
+})
+
+it('clears search authorization along with credentials and preserves limits across restarts', async () => {
+  await seed(WEB_SEARCH_OWN_CREDENTIAL_ID, 'search-fixture')
+  await service(true)
+  expect(web.getStatus().state).toBe('ready')
+  await credentials.clearAll()
+  await service()
+  expect(web.getStatus()).toMatchObject({
+    enabled: false,
+    state: 'disabled',
+    monthlyLimit: 17,
+    backends: { codex: true, owner: false },
+  })
+  expect(get().items).toHaveLength(0)
+})
+
+it('keeps newly saved legacy credentials distinct from a migrated account after unlink', async () => {
+  await link()
+  const old = selectionOf(account(), 'opencode')
+  await registry.action({
+    action: 'unlink',
+    consumer: 'claude',
+    id: old.id,
+    version: get().version,
+  })
+  await seed('agent:default', 'second-secret')
+  const next = registry.preferred('claude')!
+  expect(next?.id).toBeDefined()
+  expect(next.id).not.toBe(old.id)
+  await registry.action({ action: 'rename', id: next.id, label: '新账户', version: get().version })
+  await service()
+  expect(registry.resolve('claude', next).key).toBe('second-secret')
+  expect(registry.resolve('opencode', old).key).toBe('fixture-secret')
+  expect(
+    get()
+      .items.filter((i) => i.bindings.search)
+      .map((i) => i.id),
+  ).toEqual([old.id])
+})
+
+it('restores the original search account after a failed credential write', async () => {
+  await seed(WEB_SEARCH_OWN_CREDENTIAL_ID, 'search-fixture')
+  await service(true)
+  const save = vi
+    .spyOn(PlaintextCredentialStore.prototype, 'save')
+    .mockRejectedValueOnce(new Error('write failed'))
+  try {
+    await expect(credentials.clearAll()).rejects.toThrow('write failed')
+    expect(web.getStatus().state).toBe('ready')
+    expect(get().busy).toBe(false)
+    await service()
+    expect(web.getStatus()).toMatchObject({ enabled: true, state: 'ready', monthlyLimit: 17 })
+    expect(credentials.resolveCredential(WEB_SEARCH_OWN_CREDENTIAL_ID)?.apiKey).toBe(
+      'search-fixture',
+    )
+  } finally {
+    save.mockRestore()
+  }
+})
+
+it('resets legacy search access without deleting migrated provider accounts', async () => {
+  await registry.resetLegacyClaude()
+  expect(get().items).toHaveLength(0)
+  await seed('agent:default', 'fixture-secret')
+  expect(account().bindings.search).toBeUndefined()
+  await link()
+  const current = selectionOf(account(), 'opencode')
+  await registry.resetLegacyClaude()
+  expect(registry.resolve('opencode', current).key).toBe('fixture-secret')
+})
+
+it('allows clearing malformed connection metadata without resolving the broken search binding', async () => {
+  await seed('agent:connection:damaged', 'fixture-damaged')
+  expect(get).toThrow('连接记录异常')
+  await credentials.clearAll()
+  expect(get().items).toHaveLength(0)
+  expect(web.getStatus().state).toBe('disabled')
+})
+
+it('does not transfer the default to a different billing account without explicit consent', async () => {
+  await link()
+  const old = selectionOf(account(), 'opencode')
+  await registry.action({
+    action: 'add',
+    version: get().version,
+    provider: 'deepseek',
+    key: 'second-key',
+    label: '备用',
+  })
+  const other = get().items.find((i) => i.label === '备用')!
+  await registry.action({
+    action: 'bind',
+    id: other.id,
+    consumer: 'opencode',
+    preferred: false,
+    version: get().version,
+  })
+  await service()
+  expect(registry.preferred('opencode')).toBeUndefined()
+  expect(() => registry.resolve('opencode', old)).toThrow()
+  expect(registry.preferred('claude')?.id).toBe(old.id)
+  await registry.action({
+    action: 'bind',
+    id: other.id,
+    consumer: 'opencode',
+    preferred: true,
+    version: get().version,
+  })
+  expect(registry.preferred('opencode')?.id).toBe(other.id)
+})
+
+it('rejects a damaged restored selection when the account has no binding for that consumer', () => {
+  const selected = selectionOf(account(), 'claude')
+  const damaged = JSON.parse(JSON.stringify({ ...selected, generation: undefined }))
+  expect(() => registry.resolve('opencode', damaged)).toThrow('连接已变更')
 })

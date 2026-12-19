@@ -493,6 +493,44 @@ describe('registerSettingsIpc', () => {
     expect(recoverAgentRuntime).toHaveBeenCalledOnce()
   })
 
+  it('stops a queued Claude test when the managed billing account changes during runtime probing', async () => {
+    const service = createSettingsService()
+    service.getRuntimeSettings.mockReturnValue({
+      ...DEFAULT_SETTINGS,
+      apiKey: 'studio-managed-connection',
+    })
+    const selection = {
+      id: 'agent:connection:first',
+      provider: 'anthropic',
+      generation: 'a',
+      model: DEFAULT_SETTINGS.modelName,
+      effort: 'default',
+    }
+    const other = { ...selection, id: 'agent:connection:other', generation: 'b' }
+    let current = selection
+    const managedClaudeConnection = () => ({ selection: current, label: 'fixture', registry: {} })
+    const probe = vi.fn(async () => {
+      current = other
+      return { success: true, runtime: {} }
+    })
+    const run = vi.fn(async () => ({ success: true }))
+    registerSettingsIpc(
+      { ...service, managedClaudeConnection } as never,
+      createGuard('trusted') as never,
+      createPermissionManager() as never,
+      () => null,
+      () => null,
+      () => ({ probe }) as never,
+      undefined,
+      undefined,
+      run as never,
+    )
+    const handler = mockIpcMain.handlers.get('settings:testClaudeModelConnection')!
+    const result = await handler({ sender: 'trusted' }, { source: 'bundled' })
+    expect(run).not.toHaveBeenCalled()
+    expect(result).toMatchObject({ success: false, error: expect.stringContaining('连接已变更') })
+  })
+
   it('tests the selected runtime with the encrypted API settings without exposing the key', async () => {
     const settingsService = createSettingsService()
     settingsService.getRuntimeSettings.mockReturnValue({

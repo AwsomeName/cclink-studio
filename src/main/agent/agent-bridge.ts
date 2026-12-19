@@ -1310,12 +1310,16 @@ export class AgentBridge {
         this.sessionDiagnosticRefs.delete(this.runtime.getStatus(id).sessionId)
         this.trustedClaudeSessions.delete(id)
         this.runtime.resetSession(id)
-        this.bindConversationRuntime(
+        const binding = this.bindConversationRuntime(
           id,
           target === 'opencode' ? OPEN_CODE_BINDING : { kind: target },
         )
         this.conversationWorkspaceKeys.set(id, key)
-        return { target, skipped }
+        return {
+          target,
+          skipped,
+          ...('selection' in binding && binding.selection ? { binding } : {}),
+        }
       }
       throw Error(skipped.join('；') || '没有其他可用算力位')
     } finally {
@@ -2198,6 +2202,13 @@ export class AgentBridge {
           : undefined
       const prior =
         current?.kind === binding.kind && 'selection' in current ? current.selection : undefined
+      // A cold start has no in-memory binding. The persisted session still pins its selection.
+      if (
+        remembered &&
+        binding.selection &&
+        !agentRuntimeBindingsEqual(binding, { ...binding, selection: remembered })
+      )
+        throw new Error('已有原生 Session 不能切换模型连接，请新建会话')
       const selection = binding.selection ?? prior ?? remembered ?? registry.preferred(usage)
       if (selection) {
         registry.resolve(usage, selection)

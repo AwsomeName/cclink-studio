@@ -13,6 +13,8 @@ vi.mock('electron', () => ({
 
 import { MANAGED_CLAUDE_RUNTIME_VERSION } from '../../shared/settings-constants'
 import { SettingsService } from './settings-service'
+import { ModelConnections } from '../credentials/model-connections'
+import { WebSearchService } from '../web-search/web-search-service'
 import { CredentialService } from '../credentials/credential-service'
 import { PlaintextCredentialStore } from '../credentials/plaintext-credential-store'
 
@@ -85,6 +87,29 @@ describe('SettingsService secrets', () => {
       }),
     ).rejects.toThrow('重新填写')
     expect(service.getAll().apiBaseUrl).toBe('https://models.example/anthropic')
+  })
+
+  it('keeps a saved Claude key on the original endpoint across generic edits and field resets', async () => {
+    const service = createSettingsService()
+    await service.loadState()
+    await service.saveClaudeConnection({
+      provider: 'custom',
+      apiBaseUrl: 'https://initial.example/anthropic',
+      modelName: 'custom-model',
+      apiKey: 'fixture-key',
+    })
+    await expect(service.set({ apiBaseUrl: 'https://another.example/anthropic' })).rejects.toThrow(
+      '重新填写',
+    )
+    await expect(service.set({ provider: 'deepseek' })).rejects.toThrow('重新填写')
+    await expect(service.resetKey('apiBaseUrl')).rejects.toThrow('重新填写')
+    await expect(service.resetKey('provider')).rejects.toThrow('重新填写')
+    await service.set({ modelName: 'another-model' })
+    expect(service.getRuntimeSettings()).toMatchObject({
+      apiKey: 'fixture-key',
+      apiBaseUrl: 'https://initial.example/anthropic',
+      modelName: 'another-model',
+    })
   })
 
   it('restores the old key when the connection settings file cannot be replaced', async () => {
@@ -642,4 +667,57 @@ it('turns the network proxy off by default and migrates the legacy follow-system
   const chosen = createSettingsService()
   await chosen.loadState()
   expect(chosen.getAll().networkProxyMode).toBe('manual')
+})
+
+it('never assigns a newly saved Claude key to a missing legacy search account, including after restart', async () => {
+  const file = join(tempDir, 'web-search.json')
+  const start = async () => {
+    const credentials = new CredentialService(
+      new PlaintextCredentialStore(join(tempDir, 'credentials.json')),
+      { userDataPath: tempDir },
+    )
+    const settings = new SettingsService(credentials)
+    await settings.loadState()
+    const registry = new ModelConnections(
+      credentials,
+      () => settings.legacyConnection(),
+      () => undefined,
+    )
+    credentials.connections = registry
+    const web = new WebSearchService({
+      statePath: file,
+      resolveAgentKey: () => null,
+      resolveOwnKey: () => null,
+    })
+    await web.load()
+    registry.attachSearch(web)
+    return { registry, web, settings }
+  }
+  await writeFile(
+    file,
+    JSON.stringify({
+      version: 1,
+      usage: [],
+      settings: {
+        keySource: 'agent',
+        enabled: true,
+        monthlyLimit: 17,
+        resultCount: 5,
+        backends: { codex: true, claudeCode: false, owner: false },
+      },
+    }),
+  )
+  const app = await start()
+  expect(app.web.getStatus().state).toBe('missing-key')
+  await app.settings.saveClaudeConnection({
+    apiKey: 'fixture',
+    provider: 'deepseek',
+    apiBaseUrl: 'https://api.deepseek.com/anthropic',
+    modelName: 'deepseek-flash',
+  })
+  for (const { web, registry } of [app, await start()]) {
+    expect(registry.preferred('claude')?.provider).toBe('deepseek')
+    expect(registry.preferred('search')).toBeUndefined()
+    expect(web.getStatus().state).toBe('missing-key')
+  }
 })

@@ -152,7 +152,7 @@ export async function switchAgent(
   changeHandoff(id, { switching: true, pending: undefined })
   try {
     while (targets.length) {
-      const { target, skipped } = await window.cclinkStudio.agent.handoff(id, {
+      const { target, skipped, binding } = await window.cclinkStudio.agent.handoff(id, {
         from,
         targets,
         workspaceRef: c.runtime.workspaceRef,
@@ -218,7 +218,7 @@ export async function switchAgent(
         ...((grant?.active || grant?.localImageIds) && now.handoff.remote === grant
           ? { handoff: { ...now.handoff, remote: { ...grant, active: undefined, localImageIds } } }
           : {}),
-        runtimeBinding: target === 'opencode' ? OPEN_CODE_BINDING : { kind: target },
+        runtimeBinding: binding ?? (target === 'opencode' ? OPEN_CODE_BINDING : { kind: target }),
         sessionId: null,
         sessionCompatibilityFingerprint: null,
         lastRunConfigurationReceipt: null,

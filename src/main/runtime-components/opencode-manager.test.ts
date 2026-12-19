@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import * as installer from './opencode-install'
 import { OpenCodeManager } from './opencode-manager'
 import { activeRelease, installOpenCode, releases } from './opencode-install'
 import { openCodeEnvironment, openCodeSession } from '../agent-core/backends/opencode-acp'
@@ -55,6 +56,35 @@ describe('OpenCode', () => {
       'studio_*': 'allow',
     })
   })
+  it('discards consent returned after cancellation and asks again next time', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'opencode-test-'))
+    const active = vi.spyOn(installer, 'activeRelease').mockResolvedValue(installer.macReleases[0])
+    const verify = vi.spyOn(installer, 'verifyBinary').mockResolvedValue(undefined)
+    try {
+      const { manager } = fixture(root)
+      vi.stubGlobal('fetch', async () => models())
+      await manager.action({ action: 'verify', key: 'fixture-key' })
+      const controller = new AbortController()
+      const confirm = vi
+        .fn(async () => true)
+        .mockImplementationOnce(async () => {
+          controller.abort()
+          return true
+        })
+      await expect(
+        manager.acquire('test', 'workspace', confirm, undefined, controller.signal),
+      ).rejects.toThrow()
+      const lease = await manager.acquire('test', 'workspace', confirm)
+      lease.release()
+      expect(confirm).toHaveBeenCalledTimes(2)
+      expect((await manager.action({ action: 'status' })).active).toBe(false)
+    } finally {
+      active.mockRestore()
+      verify.mockRestore()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it('can save before installing, keeps the original on failure, does not echo it and can remove it', async () => {
     const root = await mkdtemp(join(tmpdir(), 'opencode-test-'))
     try {

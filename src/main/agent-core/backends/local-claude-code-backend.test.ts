@@ -1,5 +1,6 @@
 import * as commandSandbox from './owner-command-sandbox'
 import { buildAgentResourceContext } from '../../agent/resource-context'
+import * as claudeConnection from './claude-connection'
 import { DEFAULT_SETTINGS } from '../../settings/types'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
@@ -237,6 +238,50 @@ describe('LocalClaudeCodeBackend visible browser policy', () => {
   beforeEach(() => {
     queryMock.mockReset()
     queryMock.mockImplementation(() => createMockQuery())
+  })
+
+  it('limits interactive API confirmation to the current workspace and session', async () => {
+    const confirm = vi.fn(async () => true)
+    const endpoint = vi.spyOn(claudeConnection, 'openClaudeConnection').mockResolvedValue({
+      url: 'http://127.0.0.1:1',
+      token: randomUUID(),
+      provider: 'api.deepseek.com',
+      close: vi.fn(),
+    })
+    const { backend } = createBackendFixture(undefined, '/workspace', undefined, {
+      connection: {
+        registry: {} as never,
+        label: '测试',
+        confirm,
+        selection: {
+          id: 'agent:connection:fixture',
+          provider: 'deepseek',
+          model: 'deepseek-flash',
+          generation: 'v1-example',
+          effort: 'default',
+        },
+      },
+    })
+    const send = async (workspacePath: string) => {
+      await backend.sendMessage('hello', {
+        interactiveLocalMessage: true,
+        conversationId: 'fixture',
+        workspacePath,
+      })
+      await vi.waitFor(() => expect(backend.getStatus().connected).toBe(false))
+    }
+    try {
+      await send('/workspace')
+      await send('/workspace')
+      expect(confirm).toHaveBeenCalledTimes(1)
+      backend.resetSession()
+      await send('/workspace')
+      await send('/another')
+      expect(confirm).toHaveBeenCalledTimes(3)
+      expect(endpoint).toHaveBeenCalledTimes(4)
+    } finally {
+      endpoint.mockRestore()
+    }
   })
 
   it.each(['own-login', 'studio-api-key'] as const)(

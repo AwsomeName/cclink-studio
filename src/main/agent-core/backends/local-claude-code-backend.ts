@@ -179,7 +179,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
   private readonly claudeConfigDir: string
   private readonly apiBaseUrl?: string
   private readonly connection?: ClaudeConnection
-  private confirmed = false
+  private confirmedScope?: string
   private readonly apiKey?: string
   private readonly onRateLimit: ClaudeCodeBackendOptions['onRateLimit']
   private readonly ownLogin: boolean
@@ -668,8 +668,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         const scheduled = await pathExists(join(workspacePath, '.claude', 'scheduled_tasks.json'))
         if (abortController.signal.aborted) return
         if (scheduled) {
-          this.sessionId = null
-          this.lastContextUsage = null
+          this.resetSession()
           this.terminalEventEmitted = true
           this.emit('error', {
             type: 'error',
@@ -682,8 +681,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         }
       } catch {
         if (abortController.signal.aborted) return
-        this.sessionId = null
-        this.lastContextUsage = null
+        this.resetSession()
         this.terminalEventEmitted = true
         this.emit('error', {
           type: 'error',
@@ -931,16 +929,19 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     try {
       if (this.connection) {
         const { selection, label, confirm } = this.connection
-        if (!this.confirmed && options?.interactiveLocalMessage) {
+        const scope = JSON.stringify([conversationId, workspaceKey, workspacePath, selection])
+        if (this.confirmedScope !== scope && options?.interactiveLocalMessage) {
           if (
             !(await confirm?.(
               '内置 Claude Code · ' + selection.provider + ' · ' + label + ' · ' + selection.model,
             ))
           )
             throw Error('未授权此会话使用 API')
-          this.confirmed = true
+          abortController.signal.throwIfAborted()
         }
         managed = await openClaudeConnection(this.connection, abortController.signal)
+        abortController.signal.throwIfAborted()
+        if (options?.interactiveLocalMessage) this.confirmedScope = scope
         sdkOptions.env = {
           ...sdkOptions.env,
           ANTHROPIC_API_KEY: managed.token,
@@ -1196,8 +1197,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         const rawMessage = err instanceof Error ? err.message : String(err)
         const failure = this.classifyFailure(rawMessage, operation)
         if (failure.invalidatesSession) {
-          this.sessionId = null
-          this.lastContextUsage = null
+          this.resetSession()
         }
         this.emit('error', {
           type: 'error',
@@ -1280,8 +1280,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
           if (failure.invalidatesSession) {
             // 预算中止可能让 transcript 停在尚未配对 tool_result 的 tool_use 尾部；
             // 继续 resume 会被 API 以 invalid_request 拒绝。保留 UI 对话，但丢弃坏 SDK session。
-            this.sessionId = null
-            this.lastContextUsage = null
+            this.resetSession()
           }
           this.emit('error', {
             type: 'error',
@@ -1470,6 +1469,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
   }
 
   resetSession(): void {
+    this.confirmedScope = undefined
     this.sessionId = null
     this.lastContextUsage = null
   }
@@ -1479,7 +1479,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
   }
 
   setSessionId(sessionId: string | null): void {
-    if (this.sessionId !== sessionId) this.lastContextUsage = null
+    if (this.sessionId !== sessionId) this.resetSession()
     this.sessionId = sessionId
   }
 

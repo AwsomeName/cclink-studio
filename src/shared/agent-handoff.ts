@@ -33,6 +33,8 @@ export interface HandoffRequest {
 }
 export interface HandoffResult {
   target: HandoffKind
+  /** Pin the actual account and model for managed sessions, even before their first turn. */
+  binding?: import('./agent-runtime').AgentRuntimeBinding
   skipped: string[]
 }
 // Keep this in sync with scopeLegacyConversationId and the two recovery allocators.

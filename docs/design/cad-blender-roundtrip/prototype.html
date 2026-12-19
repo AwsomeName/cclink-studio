@@ -1,0 +1,468 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>右镜腿 · CAD 与 Blender 双向设计原型</title>
+<style>
+html{color-scheme:light dark;background:light-dark(#e8ebef,#121416)}
+body{max-width:1250px;margin:0 auto;padding:clamp(3px,1.3vw,22px)}
+button:enabled{cursor:pointer}
+</style>
+</head>
+<body>
+<div id="temple-studio" lang="zh-CN">
+<style>
+#temple-studio{color-scheme:light dark;--paper:light-dark(#fff,#212326);--soft:light-dark(#f7f8fa,#1a1c1f);--bg:light-dark(#eef1f5,#2a2d32);--ink:light-dark(#20262f,#edf1f7);--sub:light-dark(#586374,#aeb8c6);--edge:light-dark(#dbe0e7,#3e434c);--accent:light-dark(#195dc9,#82b5ff);--tint:light-dark(#e5eeff,#20395b);--warn:light-dark(#ae470c,#ffae76);--ok:light-dark(#04745a,#5ad8ae);--metal:light-dark(#475a72,#a2b4cc);--dot:light-dark(#ccd4df,#444a56);--fill:light-dark(#2165d7,#2566ce);--on:light-dark(#fff,#fff);--aside:260px;font:13px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink);background:var(--paper);border:1px solid var(--edge);border-radius:12px;overflow:clip;container:temple / inline-size;font-variant-numeric:tabular-nums;text-align:left}
+#temple-studio *{box-sizing:border-box}
+#temple-studio :is(h2,h3,p,form){margin:0}
+#temple-studio :is(button,input){font:inherit;color:inherit;margin:0}
+#temple-studio button{display:inline-flex;align-items:center;justify-content:center;gap:6px;border-radius:6px;background:transparent;border:1px solid transparent;padding:6px 9px;line-height:1.45;min-height:30px}
+#temple-studio button:hover:enabled{background:var(--bg)}
+#temple-studio button:disabled{opacity:.48}
+#temple-studio :is(.r,.bar,.tool,.foot){display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#temple-studio .bar{background:var(--soft);padding:10px 14px;border-bottom:1px solid var(--edge)}
+#temple-studio .brand{background:var(--fill);color:var(--on);padding:4px;border-radius:7px}
+#temple-studio .sub,#temple-studio small{color:var(--sub);font-size:12px}
+#temple-studio strong{font-weight:600}
+#temple-studio .spread{justify-content:space-between}
+#temple-studio .space{flex:1}
+#temple-studio .grid{display:grid;grid-template-columns:146px minmax(0,1fr) var(--aside)}
+#temple-studio .tree{border-right:1px solid var(--edge);background:var(--soft);padding:16px 9px;display:flex;flex-direction:column;gap:4px}
+#temple-studio .tree .label{padding:0 6px 10px;color:var(--sub);font-size:12px}
+#temple-studio .tree button{justify-content:start;padding:6px;gap:6px;font-size:12px}
+#temple-studio .tree .part{padding:3px 5px 5px;gap:5px}
+#temple-studio .tree .history{border-top:1px solid var(--edge);padding-top:12px;margin-top:18px}
+#temple-studio .stack{display:flex;flex-direction:column;gap:5px}
+#temple-studio button[aria-pressed=true]{background:var(--tint);color:var(--accent);font-weight:600}
+#temple-studio button.primary{background:var(--fill);color:var(--on);padding:9px 12px;font-weight:500}
+#temple-studio button.primary:hover:enabled{background:color-mix(in srgb,var(--fill) 86%,var(--ink))}
+#temple-studio .secondary{border-color:var(--edge);background:var(--paper)}
+#temple-studio .work{display:flex;flex-direction:column;min-width:0}
+#temple-studio .tool{padding:7px 10px;gap:2px;border-bottom:1px solid var(--edge);font-size:12px}
+#temple-studio .tool button{padding:5px 8px}
+#temple-studio .viewport{position:relative;isolation:isolate;flex:1;min-height:320px;background:radial-gradient(var(--dot) .85px,transparent 1px) center/18px 18px,var(--bg);overflow:hidden}
+#temple-studio .viewport canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+#temple-studio .viewport canvas:active{cursor:grabbing}
+#temple-studio .cap{position:absolute;top:14px;left:14px;pointer-events:none}
+#temple-studio .cap b{display:block;font-size:15px;font-weight:600}
+#temple-studio .orbit{position:absolute;bottom:11px;right:12px;gap:4px}
+#temple-studio .orbit button{padding:5px;background:var(--paper);border:1px solid var(--edge)}
+#temple-studio .rail{position:absolute;left:13px;bottom:14px;font-size:12px;color:var(--sub);pointer-events:none}
+#temple-studio .cut{padding:12px 16px 8px;border-top:1px solid var(--edge)}
+#temple-studio .cut svg{display:block;width:100%;height:130px;overflow:visible}
+#temple-studio .agent{border-left:1px solid var(--edge);display:flex;flex-direction:column;gap:14px;padding:14px}
+#temple-studio .user{background:var(--tint);padding:10px 12px;border-radius:12px 12px 2px 12px;align-self:end;max-width:94%}
+#temple-studio .ink{color:var(--accent)}
+#temple-studio h3{font-size:15px;line-height:1.5;font-weight:600}
+#temple-studio .warn{color:var(--warn)}
+#temple-studio .ok{color:var(--ok)}
+#temple-studio .checks{padding:10px 0;border-top:1px solid var(--edge);border-bottom:1px solid var(--edge);font-size:12px;gap:7px}
+#temple-studio .checks b{font-weight:500}
+#temple-studio .actions{gap:7px}
+#temple-studio .chat{border:1px solid var(--edge);border-radius:9px;padding:8px;background:var(--soft)}
+#temple-studio .chat input{border:none;background:transparent;padding:4px;width:100%;font-size:13px}
+#temple-studio .chat button{padding:5px;min-height:26px}
+#temple-studio label{display:block}
+#temple-studio input[type=range]{accent-color:var(--accent);width:100%;display:block;height:22px}
+#temple-studio .foot{font-size:12px;color:var(--sub);border-top:1px solid var(--edge);padding:7px 12px;background:var(--soft)}
+#temple-studio .foot span{display:inline-flex;align-items:center;gap:5px}
+#temple-studio .alert{border-radius:7px;background:var(--soft);padding:9px;overflow-wrap:anywhere;font-size:12px}
+#temple-studio [hidden]{display:none}
+#temple-studio svg{flex-shrink:0}
+@container temple (max-width:880px){
+ #temple-studio .grid{grid-template-columns:minmax(0,1fr) 244px}
+ #temple-studio .tree{grid-column:1/-1;flex-direction:row;flex-wrap:wrap;align-items:center;border:0;padding:5px 8px;border-bottom:1px solid var(--edge)}
+ #temple-studio .tree :is(.label,.part,.space){display:none}
+ #temple-studio .tree .stack{flex-direction:row;flex-wrap:wrap}
+ #temple-studio .tree .history{margin:0 0 0 auto;padding:0;border:0}
+ #temple-studio .tree .history button{padding:4px}
+}
+@container temple (max-width:660px){
+ #temple-studio .grid{display:flex;flex-direction:column}
+ #temple-studio .viewport{min-height:256px}
+ #temple-studio .agent{border:0;border-top:1px solid var(--edge);gap:10px}
+ #temple-studio .actions{display:flex;flex-wrap:wrap;flex-direction:row}
+ #temple-studio .actions button{flex:auto}
+ #temple-studio .cut{padding:10px}
+ #temple-studio .bar{padding:8px}
+ #temple-studio .hide-sm{display:none}
+ #temple-studio .tool button{padding:5px}
+ #temple-studio .tree .history{margin:0}
+}
+@media(pointer:coarse){#temple-studio button,#temple-studio .chat button,#temple-studio input[type=range]{min-height:44px;min-width:44px}#temple-studio .chat input{font-size:16px}}
+</style>
+<div class="bar">
+ <svg width="26" height="26" class="brand" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.7"><path d="M12 1 22 6.5V17L12 23 2 17V6.5ZM2 6.5 12 12 22 6.5M12 12V23M7 4 17 9.5V15"/></svg>
+ <strong>产品设计</strong><span class="sub">/</span> 智能眼镜 <span class="sub">/</span> <strong>右镜腿</strong>
+ <span class="space"></span><small>交互原型 · 示例数据</small>
+</div>
+<div class="grid">
+ <div class="tree" aria-label="产品结构">
+  <div class="label">产品结构</div>
+  <strong class="r part">⌄　右镜腿</strong>
+  <div class="stack" data-el="parts"></div>
+  <div class="space"></div>
+  <div class="history"><div class="label">设计版本</div><div class="stack" data-el="versions"></div></div>
+ </div>
+ <div class="work">
+  <div class="tool" data-el="tools"></div>
+  <div class="viewport">
+   <canvas data-el="scene" aria-label="右镜腿可旋转三维示意，蓝色为可改区。可通过右侧滑块调节外形。"></canvas>
+   <div class="cap"><b data-el="title"></b><small data-el="subtitle"></small></div>
+   <div class="rail" data-el="hint"></div>
+   <div class="r orbit" data-el="orbit"></div>
+  </div>
+  <div class="cut" aria-label="局部截面">
+   <div class="r spread"><strong>A–A　喇叭处剖面</strong><small data-el="legend"></small></div>
+   <svg role="img" aria-label="外壁、安装槽和喇叭包络的相对位置，局部放大" data-el="section"></svg>
+  </div>
+ </div>
+ <div class="agent" aria-label="AI 设计助手">
+  <div class="r"><span class="ink" data-el="spark"></span><strong>AI 设计助手</strong><span class="space"></span><small>模拟对话</small></div>
+  <div class="user" data-el="request"></div>
+  <div class="stack" aria-live="polite"><h3 data-el="heading"></h3><p data-el="answer"></p></div>
+  <div class="stack" data-el="params">
+   <label data-el="liftBox"><span class="r spread">外侧隆起 <strong class="ink" data-el="liftVal"></strong></span><input type="range" min="0" max="10" step="1" data-el="lift" aria-label="外侧隆起"></label>
+   <label data-el="spanBox"><span class="r spread">过渡长度 <strong class="ink" data-el="spanVal"></strong></span><input type="range" min="26" max="50" step="2" data-el="span" aria-label="过渡长度"></label>
+   <label data-el="slotBox"><span class="r spread">内槽加深 <strong class="ink" data-el="slotVal"></strong></span><input type="range" min="0" max="10" step="1" data-el="slot" aria-label="内槽加深"></label>
+  </div>
+  <div class="stack checks" data-el="checks"></div>
+  <div class="stack actions" data-el="actions"></div>
+  <div class="alert" data-el="notice" role="status" hidden></div>
+  <div class="space"></div>
+  <form class="chat" data-el="form">
+   <input type="text" aria-label="模拟指令" data-el="prompt" maxlength="90" autocomplete="off" placeholder="试试「外侧隆起 0.5」">
+   <div class="r spread"><small data-el="target"></small><button type="submit" class="primary cursor-interaction" aria-label="发送模拟指令" data-el="send"></button></div>
+  </form>
+ </div>
+</div>
+<div class="foot spread"><span data-el="route"></span><span>仅演示交互 · 不读写真实 STEP</span></div>
+</div>
+<script>
+(()=>{
+const root=document.getElementById('temple-studio')
+const el=Object.fromEntries([...root.querySelectorAll('[data-el]')].map(n=>[n.dataset.el,n]))
+const icons={
+ box:'M12 2 21 7 21 17 12 22 3 17 3 7ZM3 7 12 12 21 7M12 12V22',
+ sound:'M4 3H20V21H4Z M14 7a2 2 0 1 1-4 0a2 2 0 1 1 4 0M16 15a4 4 0 1 1-8 0a4 4 0 1 1 8 0',
+ lock:'M6 10H18V21H6ZM8 10V7A4 4 0 0 1 16 7V10M12 14V17',
+ file:'M5 2H14L19 7V22H5ZM14 2V7H19M9 12H15M9 16H15',
+ star:'M10 4Q10 13 2 13Q10 13 10 22Q10 13 18 13Q10 13 10 4M19 2V8M16 5H22',
+ send:'M12 20V4M5 11 12 4 19 11',
+ cross:'M3 12H21M12 3V21M19 12A7 7 0 1 1 5 12A7 7 0 1 1 19 12',
+ more:'M4 12H20M12 4V20',less:'M4 12H20',
+ arrow:'M3 12H21M14 5 21 12 14 19',
+ diff:'M4 4H14V14H4ZM10 14V20H20V10H14',
+ down:'M12 3V15M7 10 12 15 17 10M3 15V21H21V15',
+ check:'M4 12 10 18 20 6',edit:'M4 15 16 3 21 8 9 20 3 21ZM13 6 18 11'
+}
+const icon=k=>'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+icons[k]+'"/></svg>'
+const btn=(id,label,style='',ic='',pressed,disabled=false,aria='')=>'<button type="button" class="cursor-interaction '+style+'" data-do="'+id+'"'+(aria?' aria-label="'+aria+'"':'')+(pressed===undefined?'':' aria-pressed="'+pressed+'"')+(disabled?' disabled':'')+'>'+(ic?icon(ic):'')+label+'</button>'
+el.send.innerHTML=icon('send')
+el.spark.innerHTML=icon('star')
+el.orbit.innerHTML=btn('minus','','','less',undefined,false,'缩小')+btn('home','','','cross',undefined,false,'恢复视角')+btn('plus','','','more',undefined,false,'放大')
+const first={lift:0,span:36,slot:0,need:6}
+const init=()=>({...first,versions:[{...first}],stage:'base',view:'透视',focus:'喇叭',peek:-1,zoom:1,yaw:.42,pitch:.43,ask:'喇叭还差 0.6 mm。帮我把这段镜腿做得圆润一点，别动铰链和螺丝柱。',sent:false,roundtrip:false})
+let s=init()
+const latest=()=>s.versions[s.versions.length-1]
+const showing=()=>s.peek<0?s:s.versions[s.peek]
+const fix=n=>(n/10).toFixed(1)
+const mm=n=>fix(n)+' mm'
+const wall=p=>12+p.lift-p.slot
+const fits=p=>wall(p)>=10&&p.slot>=p.need
+const level=()=>s.versions.length
+const code=n=>'V'+n
+const display={size:100,section:true}
+const save=()=>{if(window.openai?.setWidgetState)window.openai.setWidgetState({modelContent:{demo:'右镜腿联动',stage:s.stage,version:level(),liftMm:s.lift/10,slotMm:s.slot/10,spanMm:s.span},privateContent:{...s,ask:''}}).catch(()=>{})}
+function restore(value){
+ const a=value?.privateContent
+ if(!a||!['base','form','cad','done'].includes(a.stage)||!Array.isArray(a.versions)||!a.versions.length||a.versions.length>3||!Number.isInteger(a.peek)||a.peek< -1||a.peek>=a.versions.length||![a,...a.versions].every(p=>p&&[p.lift,p.slot,p.span,p.need].every(Number.isFinite)))return
+ const clean=init()
+ for(const k of Object.keys(clean))if(k!=='ask'&&typeof clean[k]===typeof a[k])clean[k]=a[k]
+ s=clean
+ if(!['透视','实体','对比'].includes(s.view))s.view='透视'
+ if(s.need===9)s.ask='换了厚一点的喇叭，内槽一共需要加深 0.9 mm。'
+}
+restore(window.openai?.widgetState)
+window.addEventListener('openai:set_globals',e=>{if(e.detail?.globals?.widgetState){restore(e.detail.globals.widgetState);render()}})
+function notice(t=''){el.notice.textContent=t;el.notice.hidden=!t}
+function readouts(){
+ const p=showing(),w=wall(p),gap=p.need-p.slot,isDraft=s.stage==='form'&&s.peek<0
+ el.liftVal.textContent=mm(p.lift);el.spanVal.textContent=p.span+' mm';el.slotVal.textContent=mm(p.slot)
+ const line=(a,b,c='')=>'<div class="r spread"><span>'+a+'</span><b class="'+c+'">'+b+'</b></div>'
+ el.checks.innerHTML=line('喇叭空间',gap>0?'还差 '+mm(gap):gap<0?'多出 '+mm(-gap):'满足示例尺寸',gap>0?'warn':'ok')+
+ line((isDraft?'预计':'局部')+'壁厚 ≥ 1.0',mm(w)+(w<10?' · 过薄':''),w<10?'warn':'ok')+
+ line('铰链、螺丝柱','锁定')+(s.stage==='cad'&&s.peek<0?line('合盖与开合','未检查','sub'):'')
+ el.legend.textContent=(isDraft?'草案 · ':'')+'局部放大 / mm'
+ if(s.stage==='cad'&&s.peek<0){
+ const ok=fits(s)
+ el.heading.textContent=ok?'尺寸满足示例要求':gap>0?'喇叭仍有干涉':'槽底剩余壁厚不足'
+ el.answer.textContent=gap>0?'外形变化不会自动腾出内腔。把槽加深到 '+mm(p.need)+'，再看壁厚。':!ok?'外侧至少要隆起 '+mm(p.slot-2)+'。可带着这次槽深回去调整外形。':'新外形已与内槽合并。请对比原件，本次只演示喇叭空间和局部壁厚。'
+ const apply=root.querySelector('[data-do="approve"]')
+ if(apply)apply.disabled=!ok
+ const fit=root.querySelector('[data-do="setSlot"]')
+ if(fit)fit.hidden=p.slot===p.need
+ }
+ draw();section()
+}
+function render(){
+ const p=showing(),peek=s.peek>=0,form=!peek&&s.stage==='form',cad=!peek&&s.stage==='cad',done=!peek&&s.stage==='done'
+ const ver=peek?s.peek+1:level()
+ const parts=['外壳','喇叭','铰链','螺丝柱']
+ el.parts.innerHTML=parts.map((k,i)=>btn('part'+i,k,'',['box','sound','lock','lock'][i],s.focus===k)).join('')
+ el.versions.innerHTML=s.versions.map((v,i)=>btn('v'+i,code(i+1)+(i?' · 试装件':' · 原件'),'','file',peek?s.peek===i:i===level()-1)).reverse().join('')
+ el.tools.innerHTML=['实体','透视','对比'].map((v,i)=>btn('view'+i,v,'',i===2?'diff':'',s.view===v)).join('')+'<div class="space"></div>'+btn('turn','转到内侧','','',s.yaw>2)
+ el.title.textContent=peek?'历史版本 · '+code(ver):form?'外形草案':cad?'结构预览':done?'已采纳 · '+code(ver):'右镜腿.step'
+ el.subtitle.textContent=peek?'只读 · 保留当前工作':form?'Blender · 局部轮廓可调':cad?'CAD · 基于 '+code(ver)+' 重建':done?'CAD · 仅供试装':'CAD · '+code(ver)+' 原件'
+ el.hint.textContent=form?'拖蓝点调整隆起':s.view==='对比'?'虚线 · V'+(s.versions.indexOf(baseline())+1)+' 基准':'拖动旋转 · 单位 mm'
+ el.target.textContent='右镜腿 · '+code(ver)+(peek?' · 只读':form?' · 外形':cad?' · 内槽':'')
+ el.prompt.placeholder=form?'试试「过渡更柔和」':cad?'试试「槽深 0.6」':'试试「外侧隆起 0.5」'
+ el.request.textContent=s.ask
+ el.params.hidden=!(form||cad)
+ el.liftBox.hidden=el.spanBox.hidden=!form;el.slotBox.hidden=!cad
+ for(const k of ['lift','span','slot'])el[k].value=s[k]
+ const action=(id,t,ic='')=>btn(id,t,'primary',ic)
+ const alt=t=>btn('shape',t,'secondary','edit')
+ const cancel=btn('discard','放弃本轮草案')
+ let head,copy,buttons,route
+ if(peek){
+ head='正在查看 '+code(ver);copy='外侧隆起 '+mm(p.lift)+'，内槽加深 '+mm(p.slot)+'。查看历史不会改变当前工作。'
+ buttons=action('return','返回当前工作','arrow')
+ route='历史对照 · 只读'
+ }else if(form){
+ head='把隆起过渡得更自然';copy=s.slot?'蓝色区域可以改形。内槽方案为加深 '+mm(s.slot)+'，回到结构预览时一起核对。':'只改蓝色外表面，保留原内腔。回到结构预览后再处理喇叭干涉。'
+ buttons=action('rebuild','带回结构预览','arrow')+btn('gentle','让过渡更柔和','secondary')+cancel
+ route='CAD → Blender　已带入 '+code(ver)+' 和参照件'
+ }else if(cad){
+ buttons=action('approve','采纳为 '+code(level()+1),'check')+btn('setSlot','内槽调至 '+mm(p.need),'secondary')+alt('带着内槽再改外形')+cancel
+ route=(s.roundtrip?'Blender → CAD':'CAD')+'　候选未采纳'
+ }else if(done){
+ head=s.sent?'已模拟导出 '+code(ver):'已保存试装版本 '+code(ver)
+ copy='右镜腿-'+code(ver)+'.step 仅包含外壳。原件和历史保留，合盖、开合及实装仍待验证。'
+ buttons=action('export',s.sent?'再次模拟导出':'模拟导出 STEP','down')+(level()<3?btn('thicker','换厚 0.3 mm 的喇叭','secondary'):'')+btn('restart','重新演示')
+ route='当前版本 '+code(ver)+' · '+(s.sent?'已演示另存':'待另存')
+ }else{
+ head='建议外形和内槽一起改'
+ copy='只加深槽会让局部壁厚降到 0.6 mm。建议外侧隆起 0.5 mm，内槽加深 0.6 mm。'
+ buttons=action('shape','调整外形与内槽','edit')+btn('skin','先只改外形','secondary')+btn('only','试试只加深内槽','secondary')
+ route='CAD · V1 原件保留　调整外形时带入 Blender'
+ }
+ el.heading.textContent=head||'';el.answer.textContent=copy||''
+ el.actions.innerHTML=buttons;el.route.textContent=route
+ el.form.hidden=peek||done
+ readouts()
+}
+function shape(recommend=true){
+ if(s.stage==='base')s.slot=s.need
+ if(recommend)s.lift=Math.max(s.lift,s.slot-2+(s.stage==='base'?1:0))
+ s.roundtrip=true;s.stage='form';s.focus='外壳';s.view='实体'
+}
+root.addEventListener('click',e=>{
+ const b=e.target.closest('[data-do]');if(!b)return
+ const a=b.dataset.do
+ notice()
+ if(a.startsWith('part')){
+ s.focus=['外壳','喇叭','铰链','螺丝柱'][+a.slice(4)]
+ s.view=s.focus==='外壳'?'实体':'透视'
+ if(s.focus==='铰链'||s.focus==='螺丝柱')notice(s.focus+'已锁定，只作装配参照。')
+ }else if(a.startsWith('view'))s.view=['实体','透视','对比'][+a.slice(4)]
+ else if(/^v[0-9]$/.test(a)){s.peek=+a[1];s.view='对比'}
+ else if(a==='return')s.peek=-1
+ else if(a==='turn')s.yaw=s.yaw>2?.42:2.75
+ else if(a==='home'){s.zoom=1;s.yaw=.42;s.pitch=.43}
+ else if(a==='plus'||a==='minus')s.zoom=Math.max(.72,Math.min(2,s.zoom+(a==='plus'?.18:-.18)))
+ else if(a==='restart')s=init()
+ else if(a==='only'){s.stage='cad';s.slot=s.need;s.view='对比'}
+ else if(a==='shape')shape()
+ else if(a==='skin'){shape();s.slot=0}
+ else if(a==='gentle'){s.span=50;notice('过渡已拉长到 50 mm，喇叭位置不变。')}
+ else if(a==='rebuild'){s.stage='cad';s.view='对比';s.focus='喇叭'}
+ else if(a==='setSlot')s.slot=s.need
+ else if(a==='approve'&&fits(s)&&level()<3){
+ const {lift,span,slot,need}=s;s.versions.push({lift,span,slot,need});s.stage='done';s.sent=false;s.view='实体';s.focus='外壳'
+ }else if(a==='export'&&s.stage==='done'){s.sent=true;notice('模拟另存完成。原型不会生成文件。')}
+ else if(a==='thicker'){s.need=9;s.slot=9;s.roundtrip=false;s.stage='cad';s.view='对比';s.focus='喇叭';s.ask='换了厚一点的喇叭，内槽一共需要加深 0.9 mm。保留上轮的外形再检查。'}
+ else if(a==='discard'){Object.assign(s,latest());s.stage=level()===1?'base':'done';s.view='透视';s.focus='喇叭';s.ask=init().ask}
+ render();save()
+})
+for(const k of ['lift','span','slot']){
+ el[k].oninput=()=>{notice();s[k]=+el[k].value;readouts()}
+ el[k].onchange=save
+}
+el.form.onsubmit=e=>{
+ e.preventDefault()
+ const t=el.prompt.value.trim()
+ if(!t||s.peek>=0||s.stage==='done')return
+ const num=t.match(/-?[0-9]+(?:[.][0-9]+)?/),n=num?Number(num[0])*10:null
+ if(/铰链|柱位|螺丝/.test(t)){notice('本轮锁定铰链和柱位，请先结束外形草案。');return}
+ if(n!==null&&(!Number.isInteger(n)||n<0||n>10)){notice('示例支持 0 至 1.0 mm，步长 0.1 mm。');return}
+ if(/槽|开孔/.test(t)&&!t.includes('开孔')){s.stage='cad';s.slot=n??s.need;s.view='对比'}
+ else if(/柔和|平顺|圆润|过渡/.test(t)&&n===null){shape();s.span=50}
+ else if(/外形|隆起|外侧|鼓起/.test(t)){const slot=s.slot;shape(n===null);s.slot=slot;if(n!==null)s.lift=n}
+ else{notice('可试「隆起 0.5」「槽深 0.6」「过渡更柔和」。示例不连接真实 AI。');return}
+ s.ask=t;el.prompt.value='';notice();render();save()
+}
+function baseline(){return s.peek>=0?s.versions[Math.max(0,s.peek-1)]:s.stage==='done'?s.versions[level()-2]:latest()}
+function section(){
+ const svg=el.section,W=svg.clientWidth||320,mid=W/2,p=showing(),ref=baseline()
+ const top=50,unit=1.65,w=W*.15,l=mid-w,r=mid+w,bottom=top+12*unit,edge=bottom+p.lift*unit,y=top+p.slot*unit,low=top+p.need*unit
+ const arc=v=>{const out=bottom+v.lift*unit,a=W*v.span/120;return 'M4 '+bottom+' H'+(mid-a)+' C'+(mid-w)+' '+bottom+' '+(mid-a)+' '+out+' '+l+' '+out+' H'+r+' C'+(mid+a)+' '+out+' '+(mid+w)+' '+bottom+' '+(mid+a)+' '+bottom+' H'+(W-4)}
+ const path=(d,stroke,fill='none',extra='')=>'<path d="'+d+'" fill="'+fill+'" stroke="'+stroke+'" '+extra+'/>'
+ const label=(x,y,t,c='var(--sub)',a='middle')=>'<text x="'+x+'" y="'+y+'" text-anchor="'+a+'" fill="'+c+'" font-size="12">'+t+'</text>'
+ const blue='var(--accent)',gray='var(--metal)',warn='var(--warn)',c=wall(p)<10?warn:blue
+ const shade='color-mix(in srgb,var(--metal) 20%,var(--paper))'
+ svg.innerHTML=path(arc(p)+' V'+top+' H'+r+' V'+y+' H'+l+' V'+top+' H4Z',gray,shade)+
+ (s.view==='对比'?path(arc(ref)+'M4 '+top+' H'+l+' V'+(top+ref.slot*unit)+' H'+r+' V'+top+' H'+(W-4),gray,'none','stroke-dasharray="4 3"'):'')+
+ path('M'+(l+2)+' 19 H'+(r-2)+' V'+low+' H'+(l+2)+'Z',blue,'var(--tint)')+
+ (low>y?path('M'+(l+2)+' '+y+' H'+(r-2)+' V'+low+' H'+(l+2)+'Z',warn,warn,'opacity=".65"'):'')+
+ label(mid,37,'喇叭',blue)+label(5,34,'内侧',gray,'start')+
+ path('M'+mid+' '+y+' V'+edge+' l12 22 h12 M'+(mid-4)+' '+y+'h8 M'+(mid-4)+' '+edge+'h8',c)+
+ label(mid+28,edge+26,'壁厚 '+fix(wall(p)),c,'start')+label(5,edge+26,'外侧 +'+fix(p.lift),blue,'start')+
+ label(W-5,34,'槽深 +'+fix(p.slot),gray,'end')
+}
+const cv=el.scene,ctx=cv.getContext('2d')
+let knob=null,grab=null
+const {sin,cos,pow,abs,PI}=Math
+function draw(){
+ const W=cv.clientWidth,H=cv.clientHeight;if(!W||!H)return
+ const css=getComputedStyle(root)
+ const color=k=>css.getPropertyValue('--'+k).trim()
+ const scheme=matchMedia('(prefers-color-scheme: dark)').matches
+ const col=k=>{const raw=color(k);if(!raw.includes('light-dark'))return raw;return raw.slice(11,-1).split(',')[scheme?1:0].trim()}
+ const c=ctx,dpr=Math.min(2.5,devicePixelRatio||1)
+ cv.width=W*dpr;cv.height=H*dpr;c.scale(dpr,dpr)
+ const p=showing(),form=s.stage==='form'&&s.peek<0,a=s.yaw,b=s.pitch,scale=Math.min(W/155,H/69)*s.zoom*display.size/100
+ const project=([x,y,z])=>{
+ x-=66;y+=4
+ const u=x*cos(a)+z*sin(a),v=z*cos(a)-x*sin(a)
+ return [W*.5+scale*u,H*.51-scale*(y*cos(b)-v*sin(b)),y*sin(b)+v*cos(b)]
+ }
+ const shade=(rgb,t)=>'rgb('+rgb.map(v=>Math.min(255,Math.round(v*t))).join(',')+')'
+ const line=(pts,stroke,width=1,fill='',closed=false)=>{
+ c.beginPath();pts.forEach(([x,y],i)=>i?c.lineTo(x,y):c.moveTo(x,y));if(closed)c.closePath()
+ if(fill){c.fillStyle=fill;c.fill()}if(stroke){c.strokeStyle=stroke;c.lineWidth=width;c.stroke()}
+ }
+ const smooth=u=>{u=Math.max(0,Math.min(1,u));return u*u*(3-2*u)}
+ const zone=(x,m)=>smooth((m.span/2-abs(x-55))/(m.span/2-9))
+ const f=v=>Math.sign(v)*pow(abs(v),.47)
+ const surf=(x,t,m=p)=>{
+ const k=smooth((x-68)/45),q=Math.max(0,(x-99)/37),end=.2+.8*Math.sqrt(Math.max(0,1-Math.pow(Math.max(0,(x-132)/4),2)))
+ const y=(7.8-3.7*k-.6*smooth(x/10))*end*f(sin(t))+.42*sin(x/20)-q*q*19
+ const z=(4.6-1.9*k)*end*f(cos(t))+Math.max(0,cos(t))**.33*zone(x,m)*m.lift*.10+q*3
+ return [x,y,z]
+ }
+ const solid=scheme?[96,113,138]:[69,86,108],rubber=scheme?[55,65,80]:[41,51,65],titanium=[166,178,188],accent=[34,129,223],copper=[211,144,60]
+ const shapes=[]
+ function quad(pts,mat){
+ const q=pts.map(project),[A,B,D]=q,u=B.map((v,i)=>v-A[i]),v=D.map((d,i)=>d-A[i])
+ const n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]]
+ const norm=Math.hypot(...n)||1,sign=n[2]<0?-1:1
+ const [nx,ny,nz]=n.map(d=>sign*d/norm)
+ const lum=.51+.58*Math.max(0,-.4*nx-.8*ny+.4*nz)+.65*pow(Math.max(0,-.14*nx-.53*ny+.84*nz),36)+.27*pow(1-nz,4)
+ shapes.push([q.reduce((s,v)=>s+v[2],0)/4,q,shade(mat,lum)])
+ }
+ function tube(rings,mat){
+ for(let i=1;i<rings.length;i++)for(let j=0;j<rings[i].length;j++){
+ const k=(j+1)%rings[i].length
+ quad([rings[i-1][j],rings[i][j],rings[i][k],rings[i-1][k]],typeof mat==='function'?mat(i,j):mat)
+ }
+ shapes.push(...[rings[0],rings[rings.length-1]].map(g=>{const q=g.map(project);return [q.reduce((a,v)=>a+v[2],0)/q.length,q,shade(typeof mat==='function'?mat(1,0):mat,.8)]}))
+ }
+ function flush(){
+ shapes.sort((a,b)=>a[0]-b[0])
+ for(const [,pts,t] of shapes)line(pts,t,.82,t,true)
+ shapes.length=0
+ }
+ const ring=(n,fn)=>Array.from({length:n},(_,i)=>fn(i*PI*2/n))
+ function post(x,y,z,r,h,mat){
+ tube([y-h*.5,y+h*.5].map(yy=>ring(18,t=>[x+r*cos(t),yy,z+r*sin(t)])),mat)
+ }
+ function block(x,y,z,w,h,d,mat){
+ tube([-1,1].map(k=>ring(20,t=>[x+w*f(cos(t))/2,y+h*f(sin(t))/2,z+k*d/2])),mat)
+ }
+ c.lineJoin='round'
+ const arr=Array.from({length:137},(_,i)=>i)
+ const shadow=arr.map(x=>project([x,-10-Math.max(0,(x-99)/37)**2*19,0]))
+ c.save();c.globalAlpha=.15;c.filter='blur(9px)';line(shadow,scheme?'#050609':'#425574',scale*9);c.restore()
+ const xray=s.view!=='实体'
+ tube(arr.map(x=>ring(28,t=>surf(x,t))), (i,j)=>i<3?titanium:i===4||i===10||i===86?rubber:i===11?copper:i>102?rubber:form&&abs(i-55)<p.span/2&&(j<7||j>=21)?accent:solid)
+ for(let i=0;i<3;i++)post(-2,-4.6+i*4.6,0,3.2,4.35,s.focus==='铰链'?accent:titanium)
+ post(-2,0,0,1.5,14.3,rubber)
+ flush()
+ for(let i=0;i<3;i++){
+ const x=16+i*2.2
+ line([project(surf(x,-.25)),project(surf(x,.25))],col('dot'),1.1)
+ }
+ if(xray){
+ const outline=[...arr.slice(24,84).map(x=>project(surf(x,1.31))),...arr.slice(24,84).reverse().map(x=>project(surf(x,-1.31)))]
+ c.save();line(outline,scheme?'#a7c3e4':'#738ba3',1,scheme?'#343f50':'#c8d5e2',true);c.clip()
+ block(54,0,0,56,11,4,scheme?[70,85,106]:[149,168,189])
+ block(35,.3,2,11,8,3,[52,110,105])
+ for(const x of [33,36,39])block(x,.6,3.7,1.5,3,1,rubber)
+ block(71,0,2,12,8,3,titanium)
+ for(const x of [26,81]){
+ post(x,0,0,2.35,11,s.focus==='螺丝柱'?accent:titanium);post(x,5.6,0,1.2,.25,rubber)
+ }
+ block(55,.2,1,20,11.6,6,s.focus==='喇叭'?accent:titanium)
+ block(55,.2,4.2,17,9,.55,rubber)
+ block(55,.2,4.6,14,6,.4,copper)
+ block(55,.2,4.9,11,4.7,.15,rubber)
+ flush()
+ for(const off of [-1,1])line([[46,off,4.3],[43,off,4.3],[41,off*3,4.3],[38,off*3,4.3]].map(project),off<0?'#f2a142':'#283141',1.6)
+ c.restore()
+ }
+ const path=(m,t)=>arr.slice(28,83).map(x=>project(surf(x,t,m)))
+ if(s.view==='对比'){c.setLineDash([4,3]);line(path(baseline(),-.82),scheme?'#e2eeff':'#f1f5fc',1.7);c.setLineDash([])}
+ if(form||s.view==='对比'){
+ const contour=path(p,-.99)
+ line(contour,scheme?'#70d7ff':'#32c7ff',2.4)
+ if(form)for(const x of [55-p.span/2,46,64,55+p.span/2]){
+ const [u,v]=project(surf(x,-.99))
+ c.beginPath();c.arc(u,v,3.1,0,2*PI);c.fillStyle=col('paper');c.fill();c.strokeStyle=col('accent');c.lineWidth=1;c.stroke()
+ }
+ }
+ const anchor=project(surf(55,-.99)),conflict=p.slot<p.need||wall(p)<10
+ const label=(v,txt,dx,dy,t)=>{
+ c.font='500 12px -apple-system, sans-serif'
+ const tw=c.measureText(txt).width+16,u=Math.max(tw/2+4,Math.min(W-tw/2-4,v[0]+dx)),y=Math.max(62,Math.min(H-50,v[1]+dy))
+ line([v,[u,y]],t,1.2)
+ c.beginPath();c.arc(v[0],v[1],3,0,PI*2);c.fillStyle=t;c.fill()
+ c.beginPath();c.roundRect(u-tw/2,y-12,tw,24,6);c.fillStyle=col('paper');c.fill();c.strokeStyle=col('edge');c.lineWidth=1;c.stroke()
+ c.fillStyle=t;c.textAlign='center';c.textBaseline='middle';c.fillText(txt,u,y)
+ }
+ const detail=s.focus==='铰链'||s.focus==='螺丝柱'
+ const tag=detail?s.focus+' · 锁定':form?'隆起 +'+mm(p.lift):p.slot<p.need?'喇叭干涉 '+mm(p.need-p.slot):wall(p)<10?'壁厚不足':'喇叭处 · '+mm(wall(p))
+ label(detail?project([s.focus==='铰链'?1:26,6,0]):project(surf(55,1.45)),tag,detail?30:8,-48,col(form||detail?'accent':conflict?'warn':'ok'))
+ knob=null
+ if(form){
+ knob=[anchor[0],anchor[1]+18+p.lift*2]
+ line([anchor,knob],col('accent'),1.8)
+ c.beginPath();c.arc(...knob,9,0,PI*2);c.fillStyle=col('fill');c.fill();c.strokeStyle=col('on');c.lineWidth=2;c.stroke()
+ c.fillStyle=col('on');c.font='bold 13px sans-serif';c.fillText('↕',...knob)
+ }else if(W>350&&!detail)label(project([5,-6,1]),'铰链 · 锁定',36,50,col('sub'))
+}
+cv.onpointerdown=e=>{
+ const x=e.offsetX,y=e.offsetY
+ grab={x,y,yaw:s.yaw,pitch:s.pitch,lift:s.lift,handle:knob&&Math.hypot(knob[0]-x,knob[1]-y)<19}
+ cv.setPointerCapture(e.pointerId)
+}
+cv.onpointermove=e=>{
+ if(!grab)return
+ if(grab.handle){s.lift=Math.max(0,Math.min(10,grab.lift+Math.round((e.offsetY-grab.y)/4)));el.lift.value=s.lift;readouts()}
+ else{s.yaw=grab.yaw+(e.offsetX-grab.x)*.009;s.pitch=Math.min(1.38,Math.max(-1.38,grab.pitch+(e.offsetY-grab.y)*.009));draw()}
+}
+cv.onlostpointercapture=()=>{if(grab){grab=null;render();save()}}
+function style(){el.section.parentNode.hidden=!display.section;draw();section()}
+render()
+new ResizeObserver(()=>{draw();section()}).observe(cv)
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change',draw)
+if(globalThis.Tweak){
+ const panel=new Tweak({container:root,onChange:style})
+ panel.addSlider(display,'size',{label:'默认模型比例',min:85,max:110,step:5,unit:'%'})
+ panel.addToggle(display,'section',{label:'显示同步剖面'})
+}
+})()
+</script>
+</body>
+</html>

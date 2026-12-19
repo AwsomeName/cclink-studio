@@ -529,15 +529,16 @@ export function ProviderSettings({
                       ))}
                     </select>
                   </label>
-                  {!prior?.bindings[pending.f]?.preferred && (
-                    <label>
-                      <input
-                        type="checkbox"
-                        checked={makeDefault}
-                        onChange={(e) => setDefault(e.target.checked)}
-                      />{' '}
-                      设为新会话默认连接
-                    </label>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={makeDefault}
+                      onChange={(e) => setDefault(e.target.checked)}
+                    />{' '}
+                    设为新会话默认连接
+                  </label>
+                  {prior?.bindings[pending.f]?.preferred && !makeDefault && (
+                    <small>换绑后将清除原默认连接，新会话需手动选择。</small>
                   )}
                   <small>
                     会话和工具结果将发送至所选服务商。模型调用另行计费，不会扩大现有工具权限。

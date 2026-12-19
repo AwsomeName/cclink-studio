@@ -53,10 +53,15 @@ export function agentRuntimeBindingsEqual(
   left: AgentRuntimeBinding,
   right: AgentRuntimeBinding,
 ): boolean {
+  const a = 'selection' in left ? left.selection : undefined
+  const b = 'selection' in right ? right.selection : undefined
   return (
     left.kind === right.kind &&
-    JSON.stringify('selection' in left ? left.selection : null) ===
-      JSON.stringify('selection' in right ? right.selection : null) &&
+    a?.id === b?.id &&
+    a?.provider === b?.provider &&
+    a?.generation === b?.generation &&
+    a?.model === b?.model &&
+    a?.effort === b?.effort &&
     (left.kind !== 'acp' ||
       (right.kind === 'acp' && left.implementationId === right.implementationId))
   )

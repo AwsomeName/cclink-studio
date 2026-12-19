@@ -142,7 +142,9 @@ export class CredentialService {
   async clearAll(): Promise<CredentialServiceStatus> {
     await this.enqueueMutation(async () => {
       this.assertWritable()
-      await this.save(Object.create(null))
+      const clear = () => this.save(Object.create(null))
+      if (this.connections) await this.connections.clearAll(clear)
+      else await clear()
     })
     return this.getStatus()
   }

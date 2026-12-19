@@ -39,7 +39,7 @@ export interface OpenCodeStatus {
   configured: boolean
   models: string[]
   model?: string
-  effort: OpenCodeSettings['effort']
+  effort: import('./model-connections').ModelSelection['effort']
   selection?: import('./model-connections').ModelSelection
   account?: string
   active: boolean

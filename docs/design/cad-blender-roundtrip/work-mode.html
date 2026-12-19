@@ -1,0 +1,748 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CCLink Studio · 产品设计工作模式</title>
+<style>
+html{color-scheme:light dark;background:light-dark(#e8ebef,#121416)}
+body{max-width:1250px;margin:0 auto;padding:clamp(3px,1.3vw,22px)}
+button:enabled{cursor:pointer}
+</style>
+</head>
+<body>
+<div id="eyewear-work" lang="zh-CN" aria-label="Studio 产品设计工作模式">
+<style>
+#eyewear-work{color-scheme:light dark;--paper:light-dark(#fff,#1e1e1e);--side:light-dark(#f7f8fa,#252526);--panel:light-dark(#fcfcfd,#1b1e22);--top:light-dark(#f2f3f5,#303030);--line:light-dark(#dce0e6,#414144);--soft:light-dark(#e8ebf0,#37373b);--fg:light-dark(#202632,#e8e9ec);--dim:light-dark(#606b7a,#abb0bb);--hot:light-dark(#0069bd,#70baff);--wash:light-dark(#e2effe,#1b405e);--cta:light-dark(#086bc0,#1f72b8);--on:light-dark(#fff,#fff);--ok:light-dark(#057455,#68d6ab);--warn:light-dark(#a44b06,#ffbe70);--ground:light-dark(#edf1f7,#272c34);--rule:light-dark(#e0e6ef,#323840);--status:light-dark(#066eb9,#075d9c);--ui:13px;--left:198px;--right:242px;container:bench/inline-size;background:var(--paper);color:var(--fg);border:1px solid var(--line);border-radius:11px;overflow:clip;font:var(--ui)/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;text-align:left;font-variant-numeric:tabular-nums}
+#eyewear-work *{box-sizing:border-box;min-width:0}
+#eyewear-work :is(p,h2,h3,h4,form,pre){margin:0}
+#eyewear-work :is(h2,h3,h4,b,strong){font-weight:600}
+#eyewear-work h2{font-size:19px;letter-spacing:-.4px}
+#eyewear-work h3{font-size:15px}
+#eyewear-work :is(small,.dim){font-size:12px;color:var(--dim)}
+#eyewear-work .tiny{font-size:11px}
+#eyewear-work :is(button,input,textarea,select){font:inherit;color:inherit;margin:0}
+#eyewear-work :is(button,select){cursor:pointer}
+#eyewear-work button{background:transparent;display:inline-flex;justify-content:center;align-items:center;gap:5px;line-height:1.35;padding:6px 8px;border:1px solid transparent;border-radius:5px;min-height:30px;overflow-wrap:anywhere}
+#eyewear-work button:disabled{opacity:.48;cursor:default}
+#eyewear-work button:hover:enabled{background:var(--soft)}
+#eyewear-work button[aria-pressed=true],#eyewear-work .hot{background:var(--wash);color:var(--hot);font-weight:500}
+#eyewear-work :is(.row,.wide,.navItem,.tabbar,.tab,.status,.bar,.stack,.item){display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+#eyewear-work .wide{justify-content:space-between}
+#eyewear-work .stack{flex-direction:column;align-items:stretch;flex-wrap:nowrap}
+#eyewear-work .grow{flex:1}
+#eyewear-work .flat{padding:4px}
+#eyewear-work .txt{color:var(--hot)}
+#eyewear-work .green{color:var(--ok)}
+#eyewear-work .warn{color:var(--warn)}
+#eyewear-work .subtle{font-size:12px;color:var(--dim)}
+#eyewear-work .outline{border-color:var(--line);background:var(--paper)}
+#eyewear-work .primary{background:var(--cta);color:var(--on);font-weight:500;padding:8px 12px}
+#eyewear-work .primary:enabled:hover{background:color-mix(in srgb,var(--cta),var(--fg) 15%)}
+#eyewear-work svg{display:block;flex-shrink:0}
+#eyewear-work .bar{background:var(--top);padding:5px 11px;border-bottom:1px solid var(--line);gap:12px}
+#eyewear-work .proj{padding:4px 9px;background:var(--paper);border-radius:5px;box-shadow:inset 0 -2px var(--hot)}
+#eyewear-work .shell{display:grid;grid-template-columns:var(--left) minmax(0,1fr) var(--right);min-height:601px}
+#eyewear-work .sidebar{border-right:1px solid var(--line);background:var(--side);display:flex;flex-direction:column}
+#eyewear-work .navigation{padding:8px;gap:3px}
+#eyewear-work .navItem{padding:8px 10px;gap:10px;color:var(--dim);flex-wrap:nowrap}
+#eyewear-work button.navItem{justify-content:flex-start;color:var(--fg);min-height:36px}
+#eyewear-work .menu{padding:4px;border:1px solid var(--line);border-radius:8px;background:var(--paper);box-shadow:0 6px 18px #1424340c;gap:1px}
+#eyewear-work .menu .navItem{font-size:13px}
+#eyewear-work .head{padding:9px 10px;border-bottom:1px solid var(--line);min-height:40px;font-weight:500}
+#eyewear-work .sidebar>.back{border:0;border-bottom:1px solid var(--line);border-radius:0;justify-content:flex-start;padding:9px 10px;font-size:12px}
+#eyewear-work .block{padding:9px}
+#eyewear-work .filters{display:flex;gap:3px;padding:0 6px 7px}
+#eyewear-work .filters button{font-size:11px;white-space:nowrap;flex:auto;min-height:24px;padding:3px;border-radius:14px;border-color:var(--line)}
+#eyewear-work .blank{padding:14px 11px 20px;font-size:12px;color:var(--dim)}
+#eyewear-work .library{margin-top:8px;border-top:1px solid var(--line);padding:9px 8px}
+#eyewear-work .worklist{padding:0 6px}
+#eyewear-work .workrow{justify-content:flex-start;width:100%;padding:7px;gap:6px;flex-wrap:nowrap;text-align:left;font-size:12px}
+#eyewear-work .workrow .name{flex:1;overflow-wrap:anywhere}
+#eyewear-work .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;flex-shrink:0}
+#eyewear-work .item{flex-wrap:nowrap;gap:1px;border-radius:5px;font-size:12px}
+#eyewear-work .item.over:not(.hot){background:var(--soft)}
+#eyewear-work .item button{padding:4px;justify-content:start;font-size:12px}
+#eyewear-work .eye{color:var(--dim)}
+#eyewear-work .gone{opacity:.6;text-decoration:line-through}
+#eyewear-work .tabbar{min-height:38px;background:var(--top);gap:0;border-bottom:1px solid var(--line);align-items:stretch}
+#eyewear-work .tab{border-right:1px solid var(--line);gap:0;padding:0 3px;flex-wrap:nowrap;font-size:12px;max-width:100%}
+#eyewear-work .tab.current{background:var(--paper);box-shadow:inset 0 2px var(--hot)}
+#eyewear-work .tab button{padding:6px;min-height:33px}
+#eyewear-work .tab button.close{padding:3px;min-height:22px}
+#eyewear-work .main{display:flex;flex-direction:column}
+#eyewear-work .middle{display:flex;flex-direction:column;flex:1}
+#eyewear-work .intro{padding:16px 17px 12px}
+#eyewear-work .caption{padding:9px 12px;border-bottom:1px solid var(--line);font-size:12px}
+#eyewear-work .viewer{position:relative;flex:1;min-height:298px;isolation:isolate;overflow:hidden;background:radial-gradient(ellipse at 48% 38%,color-mix(in srgb,var(--paper),var(--ground) 62%) 0,transparent 72%),linear-gradient(var(--rule) 1px,transparent 1px) center/27px 27px,linear-gradient(90deg,var(--rule) 1px,transparent 1px) center/27px 27px,var(--ground)}
+#eyewear-work canvas{display:block;position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+#eyewear-work canvas:active{cursor:grabbing}
+#eyewear-work .float{position:absolute;display:flex;align-items:center;padding:3px;border:1px solid var(--line);background:var(--paper);box-shadow:0 3px 10px #1118270c;border-radius:8px;gap:2px;font-size:12px}
+#eyewear-work .float button{padding:5px 7px;min-height:26px}
+#eyewear-work .views{top:9px;left:50%;transform:translateX(-50%);width:max-content;max-width:98%}
+#eyewear-work .orbit{bottom:9px;right:9px}
+#eyewear-work .tip{position:absolute;left:11px;bottom:14px;font-size:12px;color:var(--dim);pointer-events:none}
+#eyewear-work .base{border-top:1px solid var(--line)}
+#eyewear-work .bottom{padding:12px 14px;gap:9px}
+#eyewear-work .tools{padding:3px 7px;border-bottom:1px solid var(--line);gap:2px;font-size:12px}
+#eyewear-work .agent{border-left:1px solid var(--line);background:var(--panel)}
+#eyewear-work .chat{display:flex;flex-direction:column;gap:13px;padding:14px 12px;overflow-wrap:anywhere;flex:1}
+#eyewear-work .agent{display:flex;flex-direction:column}
+#eyewear-work .chat .bubble{padding:9px 11px;border-radius:10px 10px 2px 10px;background:var(--wash);margin-left:8px}
+#eyewear-work .divider{height:1px;background:var(--line);margin:4px 0}
+#eyewear-work .bound{font-size:12px;border-block:1px solid var(--line);padding:10px 0;gap:6px}
+#eyewear-work .paneltext{font-size:12px;color:var(--dim);line-height:1.65}
+#eyewear-work .mini{display:inline-flex;gap:5px;align-items:center;font-size:12px;color:var(--hot)}
+#eyewear-work .callout{background:var(--wash);border-radius:6px;padding:10px;font-size:12px}
+#eyewear-work .steps{display:flex;align-items:start;gap:9px}
+#eyewear-work .num{border-radius:50%;background:var(--soft);padding:0 6px;font-size:12px;flex-shrink:0;color:var(--dim)}
+#eyewear-work .num.sel{background:var(--cta);color:var(--on)}
+#eyewear-work .formarea{padding:15px 16px;display:flex;flex-direction:column;gap:12px}
+#eyewear-work .input,#eyewear-work textarea,#eyewear-work select{border:1px solid var(--line);background:var(--paper);padding:7px 8px;border-radius:5px;width:100%;resize:vertical}
+#eyewear-work input:is([type=checkbox],[type=radio]){width:15px;height:15px;accent-color:var(--cta);flex-shrink:0}
+#eyewear-work input[type=range]{width:100%;accent-color:var(--cta);height:23px}
+#eyewear-work .file{padding:7px 6px;border-bottom:1px solid var(--line);gap:5px;font-size:12px}
+#eyewear-work .file label{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
+#eyewear-work label{cursor:pointer}
+#eyewear-work .compose{padding:8px;background:var(--paper);border:1px solid var(--line);border-radius:8px}
+#eyewear-work .compose textarea{padding:4px;border:0;background:transparent;resize:vertical;font-size:13px}
+#eyewear-work pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
+#eyewear-work .status>[data-el]{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#eyewear-work .status{color:var(--on);background:var(--status);font-size:12px;padding:5px 10px;justify-content:space-between}
+#eyewear-work .faint{font-size:11px;color:var(--dim);white-space:nowrap}
+#eyewear-work .label{display:flex;align-items:center;gap:6px}
+#eyewear-work .full{width:100%}
+#eyewear-work .notice{margin:9px 10px 0;padding:9px 12px;background:var(--wash);border-radius:6px;font-size:12px;overflow-wrap:anywhere}
+#eyewear-work .round{border-radius:18px;padding:3px 7px;background:var(--wash);font-size:11px;color:var(--hot)}
+#eyewear-work [hidden]{display:none!important}
+@container bench (max-width:930px){
+ #eyewear-work .shell{grid-template-columns:173px minmax(0,1fr) 201px}
+ #eyewear-work .chat,#eyewear-work .bottom,#eyewear-work .formarea{padding:10px}
+ #eyewear-work .tip{display:none}
+ #eyewear-work .item button{padding:3px}
+ #eyewear-work .float button{padding:5px}
+ #eyewear-work .intro{padding:12px}
+}
+@container bench (max-width:686px){
+ #eyewear-work .shell{grid-template-columns:167px minmax(0,1fr)}
+ #eyewear-work .agent{grid-column:1/-1;border:0;border-top:1px solid var(--line)}
+ #eyewear-work .chat{gap:10px}
+ #eyewear-work .bar{gap:6px}
+ #eyewear-work .viewer{min-height:265px}
+}
+@container bench (max-width:536px){
+ #eyewear-work .shell{display:flex;flex-direction:column}
+ #eyewear-work .sidebar{border-right:0;border-bottom:1px solid var(--line)}
+ #eyewear-work .navItem.inert,#eyewear-work .narrowHide{display:none}
+ #eyewear-work .navigation .menu{flex-direction:row;flex-wrap:wrap}
+ #eyewear-work .navigation .menu .navItem{padding:6px}
+ #eyewear-work .tree{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+ #eyewear-work .library{margin-top:0}
+ #eyewear-work .worklist{display:grid;grid-template-columns:1fr}
+ #eyewear-work .blank{padding:5px 10px}
+ #eyewear-work .views{font-size:11px}
+ #eyewear-work .bar{padding:6px 7px}
+ #eyewear-work .filters{max-width:250px}
+ #eyewear-work .file label{gap:5px}
+}
+@media(pointer:coarse){#eyewear-work button{min-height:40px}#eyewear-work textarea,#eyewear-work .input{font-size:16px}}
+</style>
+<div class="bar"><span data-el="logo"></span><span class="proj"><strong>眼镜研发</strong></span><small class="narrowHide">本地项目</small><div class="grow"></div><small>交互原型 · 示例数据</small><button class="flat subtle cursor-interaction" data-do="reset">重新演示</button></div>
+<div class="shell">
+ <aside class="sidebar" aria-label="项目与工作侧栏" data-el="sidebar"></aside>
+ <main class="main">
+  <div class="tabbar" data-el="tabs" aria-label="工作台标签"></div>
+  <div data-el="notice" class="notice" role="status" hidden></div>
+  <div data-el="body" class="middle">
+   <div data-el="cap"></div>
+   <div class="viewer" data-el="stage">
+    <canvas data-el="lens" aria-label="拖动旋转，点击选中零件，也可以用结构树选中"></canvas>
+    <div data-el="views" class="float views"></div><div data-el="orbit" class="float orbit"></div>
+    <span class="tip" data-el="tip"></span>
+   </div>
+   <div data-el="bottom" class="base"></div>
+  </div>
+  <div data-el="sheet" hidden></div>
+ </main>
+ <aside class="agent" data-el="agent" aria-label="工作会话"></aside>
+</div>
+<div class="status"><span data-el="status"></span><span>模拟运行 · 不读写真实文件</span></div>
+</div>
+<script>
+(()=>{
+const root=document.getElementById('eyewear-work')
+const el=Object.fromEntries([...root.querySelectorAll('[data-el]')].map(o=>[o.dataset.el,o]))
+const paths={
+ eye:'M2 12Q12 -3 22 12Q12 27 2 12ZM15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0',
+ gone:'M2 3 22 22M3 10 2 12Q8 20 14 18M9 6Q16 4 22 12L20 15',
+ star:'M10 3Q10 13 2 13Q10 13 10 22Q10 13 18 13Q10 13 10 3M19 2V8M16 5H22',
+ up:'M12 20V4M5 11 12 4 19 11',fit:'M3 10V3H10M14 3H21V10M21 14V21H14M10 21H3V14M15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0',plus:'M4 12H20M12 4V20',minus:'M4 12H20',
+ cube:'M12 2 22 7V17L12 22 2 17V7ZM2 7 12 12 22 7M12 12V22',explode:'M12 2 22 7 12 12 2 7ZM2 12 12 17 22 12M2 17 12 22 22 17',lock:'M6 10H18V21H6ZM8 10V7A4 4 0 0 1 16 7V10M12 14V17',
+ edit:'M4 15 16 3 21 8 9 20 3 21ZM13 6 18 11',join:'M13 7 16 4a4 4 0 0 1 5 5L15 15Q11 17 9 13M11 17 8 20a4 4 0 0 1-5-5L9 9Q13 7 15 11',
+ check:'M4 12 10 18 20 6'
+}
+const ico=k=>'<svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+paths[k]+'"/></svg>'
+function button(id,t,c='',ic='',active,label=''){return '<button type="button" class="cursor-interaction '+c+'" data-do="'+id+'" '+(label?'aria-label="'+label+'"':'')+(active==null?'':' aria-pressed="'+active+'"')+'>'+(ic?ico(ic):'')+t+'</button>'}
+
+
+Object.assign(paths,{
+ home:'M2 11 12 2 22 11M5 9V21H19V9M10 21V14H14V21',
+ file:'M5 2H14L19 7V22H5ZM14 2V7H19M9 12H15M9 16H15',
+ folder:'M2 6V4H9L12 7H22V20H2Z',
+ window:'M2 4H22V20H2ZM8 4V20',
+ pen:'M5 16 17 4 21 8 9 20 4 21ZM14 7 18 11',
+ chat:'M3 4H21V17H10L5 21V17H3ZM8 9H16M8 12H13',
+ task:'M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12M16 12A4 4 0 1 1 8 12A4 4 0 1 1 16 12',
+ upload:'M3 15V20H21V15M12 15V3M6 9 12 3 18 9',x:'M6 6 18 18M6 18 18 6',right:'M9 5 16 12 9 19',back:'M15 5 8 12 15 19',down:'M5 9 12 16 19 9',video:'M2 5H16V19H2ZM16 10 22 6V18L16 14',chip:'M5 5H19V19H5ZM9 2V5M15 2V5M22 9H19M22 15H19M9 22V19M15 22V19M5 9H2M5 15H2M10 10H14V14H10Z',clock:'M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12M12 7V12L16 14'
+})
+const B=button,P=(id,label,ic)=>B(id,label,'primary',ic),O=(id,label,ic)=>B(id,label,'outline',ic)
+const esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const stack=(...args)=>'<div class="stack">'+args.join('')+'</div>'
+const row=(...args)=>'<div class="row">'+args.join('')+'</div>'
+const dim=t=>'<div class="paneltext">'+t+'</div>'
+const wide=(a,b)=>'<div class="wide">'+a+b+'</div>'
+const info=rows=>'<div class="stack bound">'+rows.map(([k,v])=>wide('<small>'+k+'</small>','<span>'+v+'</span>')).join('')+'</div>'
+const steps=(a,k)=>stack(...a.map((t,i)=>'<div class="steps"><span class="num '+(i===k?'sel':'')+'">'+(i<k?'✓':i+1)+'</span><span class="'+(i===k?'':'dim')+'">'+t+'</span></div>'))
+const label=(name,ic)=>'<span class="label">'+ico(ic)+name+'</span>'
+const firstBtn=(id,name,disabled)=>disabled?'<button disabled class="primary">'+name+'</button>':P(id,name)
+const parts=['前镜框','左镜腿','右铰链','右镜腿壳','主板','电池','喇叭','内盖']
+const ids=parts.map((_,i)=>i),modes=['装配','分解','隔离']
+const mm=n=>(n/10).toFixed(1)+' mm'
+const pose=()=>({id:3,mode:'装配',hide:[],pitch:.48,yaw:.68,zoom:1,step:'view'})
+const fresh=()=>({mode:false,menu:true,active:'h',open:['h'],filter:0,files:ids.slice(),source:0,initial:{...pose(),mode:'分解'},product:pose(),assembly:pose(),rev:0,versions:[],jobs:[],importing:false})
+let d=fresh(),s=d.initial,job=null,present=ids,over=-1,note='',dialog=false
+const skin={grid:true,labels:true}
+const size=()=>d.versions.length
+const vname=n=>'V'+n
+const edit=()=>!!job&&['form','check'].includes(job.phase)&&!job.original
+const align=()=>d.active==='i'&&d.importing
+const open=k=>{if(!d.open.includes(k))d.open.push(k);d.active=k}
+function close(k){
+ d.open=d.open.filter(x=>x!==k)
+ if(d.active===k)d.active=d.open.at(-1)||'h'
+}
+const taskKey=i=>'w'+i
+const status=j=>({draft:'草稿',ready:'进行中',form:'进行中',check:'等你确认',saved:'等你确认',done:'已完成'})[j.phase]
+const taskCode=j=>'W'+String(d.jobs.indexOf(j)+1).padStart(2,'0')
+function name(k){
+ if(k==='h')return '项目首页'
+ if(k==='i')return d.importing?'装配预览':'导入 STEP'
+ if(k==='p')return '智能眼镜'
+ return d.jobs[+k.slice(1)]?.name||'设计工作'
+}
+const keyJob=()=>d.active.startsWith('w')?d.jobs[+d.active.slice(1)]:null
+const source=j=>d.versions[j.ver-1]
+const nBound=j=>j.refs.length+1
+function sync(){
+ job=keyJob()
+ present=d.active==='h'?ids:d.files
+ s=job?job.pose:d.active==='i'?d.assembly:d.active==='p'?d.product:d.initial
+ const v=job?d.versions[(job.saved||job.ver)-1]:d.versions[d.rev-1]
+ s.left=v?.left||0;s.right=v?.right||0
+ s.write=job?.target??3;s.base=s.write===3?s.right:s.left;s.amount=job?.amount??0
+}
+function save(){
+ const snapshot=JSON.parse(JSON.stringify(d))
+ if(window.openai?.setWidgetState)window.openai.setWidgetState({modelContent:{mode:d.mode?'产品设计':'项目导航',active:name(d.active),version:size(),task:job?{phase:job.phase,target:parts[job.target],refs:job.refs.map(i=>parts[i])}:null},privateContent:{model:3,snapshot}}).catch(()=>{})
+ else try{sessionStorage.setItem('cclink-eyewear-draft-3',JSON.stringify(snapshot))}catch{}
+}
+function restore(snapshot){
+ if(!snapshot||!Array.isArray(snapshot.open)||!Array.isArray(snapshot.jobs)||!Array.isArray(snapshot.versions)||!Array.isArray(snapshot.files)||!snapshot.open.includes(snapshot.active)||!snapshot.initial||!snapshot.product||snapshot.jobs.length>8)return
+ d=snapshot
+}
+if(window.openai)restore(window.openai.widgetState?.privateContent?.snapshot)
+else try{restore(JSON.parse(sessionStorage.getItem('cclink-eyewear-draft-3')))}catch{}
+window.addEventListener('openai:set_globals',e=>{const next=e.detail?.globals?.widgetState?.privateContent;if(next?.model===3){restore(next.snapshot);render()}})
+el.logo.innerHTML=ico('window')
+el.orbit.innerHTML=B('minus','','','minus',null,'缩小')+B('fit','','','fit',null,'恢复视角')+B('plus','','','plus',null,'放大')
+const filterLabels=['未完成','等你确认','全部']
+const role=(i,j=job)=>!j?'':i===j.target?(j.phase==='done'?'已改':'目标'):j.refs.includes(i)?'参照':'未绑定'
+const rightSide=()=>d.active==='p'||job||align()
+function sidebar(){
+ if(!d.mode){
+ const inert=(n,i)=>'<div class="navItem inert">'+ico(i)+n+'</div>'
+ el.sidebar.innerHTML='<div class="stack navigation">'+B('home','项目首页','navItem','home',d.active==='h')+inert('文件','folder')+inert('会话','chat')+'<div class="divider"></div>'+B('menu','工作模式<span class="grow"></span>'+ico('down'),'navItem','task',d.menu)+(d.menu?'<div class="menu stack">'+inert('写作','edit')+inert('文章发布','file')+inert('视频创作','video')+B('activate','产品设计<span class="grow"></span>'+ico('right'),'navItem hot','cube')+inert('硬件生产','chip')+inert('周期值守','clock')+'</div>':'')+'</div>'
+ return
+ }
+ const rows=d.jobs.map((j,i)=>{
+ if((d.filter===0&&j.phase==='done')||(d.filter===1&&status(j)!=='等你确认'))return ''
+ const color=status(j)==='等你确认'?'warn':j.phase==='done'?'green':j.phase==='draft'?'dim':'txt'
+ return B('to:'+taskKey(i),'<span class="dot '+color+'"></span><span class="name"><span class="tiny">'+taskCode(j)+' </span>'+esc(j.name)+'</span><span class="tiny '+color+'">'+status(j)+'</span>','workrow','',job===j)
+ }).reverse().join('')
+ const box=B('nav','项目导航<span class="grow"></span>','back','back')+'<div class="wide block"><strong>产品设计</strong><small>单次</small>'+B('new','','flat','plus',null,'新建产品设计工作')+'</div><div class="filters">'+filterLabels.map((t,i)=>B('filter'+i,t,'','',d.filter===i)).join('')+'</div>'
+ const upper=rows?'<div class="worklist">'+rows+'</div>':'<div class="blank">'+(d.jobs.length?'暂无对应工作。'+B('filter2','查看全部','txt'):size()?'从下方产品选一件，点「用此件新建工作」。':'还没有工作。先在下方导入产品，选好要改的零件。')+'</div>'
+ let lib='<div class="library stack"><div class="wide"><b>产品与装配</b><small>'+Number(size()>0)+'</small></div>'
+ if(!size())lib+=B('import',d.open.includes('i')&&d.importing?'继续装配':'导入 STEP','primary','upload')+dim('装配文件或多个散件')
+ else lib+=B('product','智能眼镜<span class="grow"></span><small>V'+size()+'</small>','workrow','cube',d.active==='p')
+ if(rightSide()){
+ const title=job?'工作 '+taskCode(job)+' · '+vname(job.saved||job.ver):align()?'导入预览':'查看 V'+d.rev
+ lib+='<div class="wide"><small>'+title+'</small>'+B('show','显示全部','flat txt tiny')+'</div><div class="tree">'
+ for(const i of d.files){
+ const hidden=s.hide.includes(i),who=role(i),color=who==='目标'?'txt':'dim'
+ lib+='<div data-item="'+i+'" class="item '+(s.id===i?'hot':'')+'">'+B('pick'+i,'<span class="faint">'+(i===0?ico('lock'):'0'+(i+1))+'</span>'+parts[i],'grow '+(hidden?'gone':''),'',i===s.id)+(job?'<span class="tiny '+color+'">'+who+'</span>':'')+B('eye'+i,'','eye',hidden?'gone':'eye',null,(hidden?'显示':'隐藏')+parts[i])+'</div>'
+ }
+ lib+='</div>'
+ if(job)lib+=job.phase==='draft'?dim('在中间表单指定目标和参照。'):B('detail','查看本次资源绑定','outline tiny','join')
+ }
+ el.sidebar.innerHTML=box+upper+lib+'</div>'
+}
+function tabs(){
+ el.tabs.innerHTML=d.open.map(k=>'<div class="tab '+(k===d.active?'current':'')+'">'+B('to:'+k,k==='h'?'':(k.startsWith('w')?'<span class="faint">'+taskCode(d.jobs[+k.slice(1)])+'</span> ':'')+esc(name(k)),'',k==='h'?'home':k.startsWith('w')?'task':'cube',null,name(k))+(k==='h'?'':B('close:'+k,'','close','x',null,'关闭'+esc(name(k))))+'</div>').join('')
+}
+function chat(title,content,tag=''){
+ el.agent.innerHTML='<div class="head wide">'+label(title,'chat')+'<small>'+tag+'</small></div><div class="chat">'+content+'</div>'
+}
+const spacer='<div class="grow"></div>'
+function display(header,footer,view=true){
+ el.sheet.hidden=true;el.body.hidden=false
+ el.cap.innerHTML=header;el.bottom.innerHTML=footer
+ el.views.hidden=el.orbit.hidden=!view
+ el.views.innerHTML=modes.map((v,i)=>B('view'+i,v,'',['cube','explode','fit'][i],s.mode===v)).join('')
+ el.tip.textContent=!view?'示例文件预览':align()?'点定位标记':edit()?'形变放大示意':s.mode==='分解'?'分解仅改变显示':'单击选件 · 拖动旋转'
+}
+function sheet(t){el.sheet.hidden=false;el.body.hidden=true;el.sheet.innerHTML='<div class="formarea">'+t+'</div>'}
+function home(){
+ const action=!d.mode?P('activate','进入产品设计','cube'):size()?P('product','打开智能眼镜','cube'):P('import',d.importing?'继续装配':'导入 STEP','upload')
+ display('<div class="intro stack"><small>当前项目　/　打样资料</small><h2>智能眼镜 · 第一轮试装</h2>'+dim('镜腿需要装下喇叭，同时保留铰链和内部定位。')+'</div>','<div class="stack bottom">'+wide(label('外壳结构　8 个 STEP','folder'),action)+dim('项目前期资料 · 查看文件不会发起工作')+'</div>',false)
+ chat('项目会话','<div class="bubble">把镜腿里的喇叭装好，外面也要顺一点。</div><h3>'+(d.mode?'从产品开始':'先选工作模式')+'</h3>'+steps(['选「产品设计」','导入 STEP，核对整机','选一个目标件，绑定参照','启动工作，让 AI 修改','核对差异，保存新版'],!d.mode?0:size()?2:1)+spacer+dim('当前是项目会话。启动工作后，右侧会切到该工作的专属会话。'),'模拟')
+}
+function imports(){
+ const options=['8 个散件 STEP','1 个装配 STEP'].map((n,i)=>B('source'+i,n,'outline grow','',d.source===i)).join('')
+ const fileList=d.source?'<div class="callout">智能眼镜总装.step　·　8 个实例<br>保留示例装配层级与位置。</div>':wide('<b>外壳结构</b><small>'+d.files.length+' / 8 已选</small>',B('selectall','全选','flat txt'))+'<div>'+ids.map(i=>'<div class="wide file"><label><input type="checkbox" data-file="'+i+'" '+(d.files.includes(i)?'checked':'')+'>'+parts[i]+'.step</label><small>'+(i===0?'固定基准':i===2?'固定轴':i===3?'待对齐':i===1?'已有位置':'随右镜腿')+'</small></div>').join('')+'</div>'
+ const miss=[0,2,3].filter(i=>!d.files.includes(i))
+ sheet('<h2>导入 STEP</h2>'+dim('从「眼镜研发」的示例文件中选择。本次保留原文件。')+row(options)+fileList+(miss.length?'<p class="warn">演示右侧装配还需要'+miss.map(i=>parts[i]).join('、')+'</p>':'')+row(firstBtn('assemble','进入装配预览',miss.length),B('close:i','取消')))
+ chat('导入助手','<h3>先确定整机里有什么</h3><p>选择要一起装配的文件。这里选入的零件都属于产品，稍后再指定 AI 能改哪件。</p>'+info([['产品','智能眼镜'],['已选实例',d.files.length+' 件'],['源文件','保留原件'],['新工作','尚未创建']])+dim(d.source?'示例装配已有坐标，只需核对位置。':'此例的右镜腿和内部件已在同一坐标系。还需要把这组零件对到镜框右铰链上。'),'预览')
+}
+function assembly(){
+ const st=s.step,idx=st==='hole'?0:st==='pin'?1:2
+ const text=['点镜腿前端的轴孔','点镜框右侧的铰链轴','核对整机和展开方向'][idx]
+ const actions=idx===2?P('establish','保存产品 V1','check'):idx===0?P('hole','选镜腿轴孔','fit'):P('pin','选铰链轴','fit')
+ display('<div class="caption wide"><b>智能眼镜 · 装配预览</b><small>'+d.files.length+' 件　mm</small></div>','<div class="bottom stack"><h3>'+text+'</h3>'+dim(idx===2?'核对完成后保存位置，所有 STEP 原件保留。':'点模型上的蓝色标记，或用下方按钮选择。')+row(actions,idx>0&&!d.source?O('realign','重新定位'):'',B('files','返回选件'))+'</div>')
+ chat('装配助手',d.source?'<h3>使用原装配坐标</h3><p>可切换分解视图，核对这 8 件的位置。</p>':'<h3>将右镜腿装到镜框上</h3>'+steps(['右镜腿壳 · 轴孔','镜框右铰链 · 转轴','按预设止推面和展开方向定位'],idx)+info([['固定端','前镜框、右铰链'],['移动组',d.files.filter(i=>i>=3).length+' 件'],['保留自由度','绕轴转动']])+spacer+dim('装配只设置位置。保存 V1 之后，在整机上点选要修改的零件。'),'未建工作')
+}
+function spec(target,ver){
+ const v=d.versions[ver-1]
+ if(target===1)return {name:'左镜腿外形',goal:'只调整左镜腿的外侧弧度，保留铰链和内侧。',need:0}
+ if(d.files.includes(6))return v.slot?{name:'换厚喇叭',goal:'换厚一点的喇叭，保留铰链，按新槽深调整外形。',need:Math.min(10,v.slot+3)}:{name:'右镜腿装喇叭',goal:'喇叭还差 0.6 mm。加深内槽，外面做得圆润些，别动铰链。',need:6}
+ return {name:'右镜腿外形',goal:'只调整右镜腿外侧弧度，保留内腔。',need:0}
+}
+function product(){
+ const v=d.versions[d.rev-1],ok=[1,3].includes(s.id),stale=d.rev!==size()
+ const versions=d.versions.map((_,i)=>B('rev'+(i+1),'V'+(i+1),'flat','',d.rev===i+1)).join('')
+ display('<div class="caption wide"><b>智能眼镜　V'+d.rev+'</b><small>产品预览 · 只读</small></div>','<div class="bottom stack">'+wide('<b>已选 · '+parts[s.id]+'</b>',ok&&!stale?P('new','用此件新建工作','plus'):stale?O('product','回到最新版本'):O('pick3','选中右镜腿壳'))+dim(stale?'正在回看历史，已有工作仍保留自己的版本。':ok?'先指定目标，再选择本轮需要的参照件。':'本例支持改右镜腿壳和左镜腿。当前零件可用作参照。')+'<div class="divider"></div>'+row('<small>产品版本</small>',versions)+dim(v.note)+'</div>')
+ chat('产品预览','<h3>你要改哪一件？</h3><p>在模型或左下结构树中选择目标。要装喇叭，先选右镜腿壳，再把喇叭作为只读参照。</p>'+info([['查看版本','V'+d.rev],['点选',parts[s.id]],['AI 写入权限','未授权']])+stack(O('pick3','选右镜腿壳'),d.files.includes(1)?O('pick1','选左镜腿'):'')+spacer+dim('此页展示产品。点左上方已有工作可回到各自的草案和对话。'),'只读')
+}
+function defaults(i,ver){
+ const q=spec(i,ver)
+ const refs=d.files.filter(k=>(i===1?[0]:q.need?[2,6,7]:[2,7]).includes(k))
+ return {...q,pose:{...d.product,hide:[],id:i,mode:'装配'},refs,target:i,ver,phase:'draft',amount:0,slot:0,original:false,tab:0,events:['创建草稿 · V'+ver],last:'',input:''}
+}
+function newJob(i,ver=size()){
+ if(d.jobs.length>=8){note='示例最多保留 8 件工作，可重新演示。';return}
+ const j=defaults(i,ver)
+ j.pose.yaw=s.yaw;j.pose.pitch=s.pitch;j.pose.zoom=s.zoom
+ d.jobs.push(j);d.filter=0;open(taskKey(d.jobs.length-1))
+}
+const baseLift=j=>source(j)[j.target===3?'right':'left']
+const pass=j=>j.need?(j.slot>=j.need&&12+j.amount-j.slot>=10&&(j.slot!==source(j).slot||j.amount!==baseLift(j))):j.amount!==baseLift(j)
+const stale=j=>!j.saved&&j.ver!==size()
+function resourceNames(j){return j.refs.map(i=>parts[i]).join('、')||'无'}
+function roleText(j){return info([['基于','智能眼镜 V'+j.ver],['唯一可写副本','<b class="txt">'+parts[j.target]+'</b>'],['只读参照',j.refs.length+' 件'],['未绑定',d.files.length-nBound(j)+' 件']])}
+function draft(j){
+ if(stale(j)){
+ sheet('<h3>草稿基于 V'+j.ver+'，当前已是 V'+size()+'</h3>'+dim('原草稿保留。重新发起时按新版资料核对目标、尺寸和参照。')+P('rebase','基于最新版新建工作'))
+ chat('原工作草稿',roleText(j)+dim(esc(j.goal)),'未启动')
+ return
+ }
+ const opts=d.files.filter(i=>[1,3].includes(i)).map(i=>B('set'+i,parts[i],'outline grow','cube',i===j.target)).join('')
+ const choices=d.files.filter(i=>i!==j.target).map(i=>{
+ const fixed=j.need&&i===6
+ return '<div class="wide file"><label><input type="checkbox" data-ref="'+i+'" '+(j.refs.includes(i)?'checked ':'')+(fixed?'disabled':'')+'>'+parts[i]+'</label><span class="dim">'+(fixed?'安装对象 · 必选':j.refs.includes(i)?'只读':'不带入')+'</span></div>'
+ }).join('')
+ sheet(wide('<h3>新建产品设计工作</h3>','<small>'+taskCode(j)+' · 自动存草稿</small>')+'<label class="stack">工作名称<input class="input" maxlength="22" data-field="name" value="'+esc(j.name)+'"></label><label class="stack">告诉 AI 要做什么<textarea rows="2" maxlength="140" data-field="goal">'+esc(j.goal)+'</textarea></label>'+stack('<b>① 修改哪一件</b>',row(opts),dim('只改工作副本。切换目标会更换示例目标和参照。'))+stack('<b>② 这次需要哪些参照</b>',dim('勾选项用于定位和核对，其他件只在整机中显示。'),'<div>'+choices+'</div>')+row(P('begin','开始工作','task'),B('close:'+d.active,'保存草稿并关闭')))
+ chat('工作范围','<h3>'+esc(j.name)+'</h3>'+roleText(j)+stack('<strong>只读参照</strong>',dim(resourceNames(j)))+dim(j.need?'喇叭提供尺寸，铰链用于定位，内盖用于对照。勾选不代表已完成检查。':'只把选中的参照带到本次修改中。')+spacer+'<div class="callout">开始后，当前草稿标签变为工作标签，右侧切到 '+taskCode(j)+' 会话。点其他零件不会改变授权。</div>','草稿')
+}
+const tabsUnder=['进度','详情','记录','原文']
+function detail(j){
+ if(j.tab===1)return stack('<b>'+taskCode(j)+' · '+esc(j.name)+'</b>',dim('工作文件　'+taskCode(j)+'.work.md　／　本机会话 '+taskCode(j)),dim('任务　'+esc(j.goal)),dim('基线　智能眼镜 V'+j.ver),'<div class="txt">可写　'+parts[j.target]+'的工作副本</div>',dim('只读　'+resourceNames(j)),dim('未绑定　'+(d.files.filter(i=>i!==j.target&&!j.refs.includes(i)).map(i=>parts[i]).join('、')||'无')),dim('选中与隐藏只影响查看。若要改另一件，请从产品发起新工作。'))
+ if(j.tab===2)return stack(...j.events.map((t,i)=>'<div class="steps"><span class="num">'+(i+1)+'</span>'+esc(t)+'</div>'))
+ if(j.tab===3)return '<pre>'+esc(['# '+taskCode(j)+'.work.md · 内容节选','mode: part-edit','title: '+j.name,'status: '+({ready:'running',form:'running',check:'waiting',saved:'waiting',done:'done'}[j.phase]),'资源（示意）','write  产品设计/'+taskCode(j)+'/'+parts[j.target]+'副本',...j.refs.map(i=>'read   V'+j.ver+'/'+parts[i]+'.step'),'目标　'+j.goal].join(String.fromCharCode(10)))+'</pre>'
+ if(stale(j))return stack('<b class="warn">基于 V'+j.ver+'，产品已更新为 V'+size()+'</b>',dim('保留这份工作。请在最新版重新发起并核对资源。'),P('rebase','基于最新版新建工作'))
+ if(j.phase==='ready')return stack('<b>工作已开始 · 等待发送修改要求</b>',dim('右侧已填入示例要求。可直接发送或调整文字。原件和参照保持只读。'),row(B('detail','查看全部绑定','outline','file'),B('product','回产品另开工作','txt','cube')))
+ if(j.phase==='form')return stack(wide('<strong>外形草案 · '+parts[j.target]+'</strong>','<span class="txt">外侧 +'+mm(j.amount)+'</span>'),'<label><input type="range" aria-label="外侧隆起" data-slide="amount" min="0" max="10" value="'+j.amount+'"></label>',row(P('verify','带回结构预览','cube'),B('discard','放弃草案')))
+ if(j.phase==='check'){
+ const w=12+j.amount-j.slot
+ const msg=pass(j)?'示例尺寸满足':j.slot<j.need?'内槽空间不足':w<10?'壁厚低于 1.0 mm':'尺寸未改变'
+ const compare=j.original?'看修改后':'看修改前'
+ return stack(wide('<strong class="'+(pass(j)?'green':'warn')+'">'+msg+'</strong>',B('compare',compare,'outline')),j.need?dim('内槽 +'+mm(j.slot)+'　外侧 +'+mm(j.amount)+'　局部余厚 '+mm(w)):dim('外侧隆起从 '+mm(baseLift(j))+' 调为 '+mm(j.amount)),dim('仅模拟尺寸核对。合盖、开合与真实几何未检。'),row(firstBtn('accept','采纳并保存 V'+(size()+1),!pass(j)||j.original),O('again','再调外形')))
+ }
+ if(j.phase==='saved')return stack('<strong class="green">已保存 V'+j.saved+' · 等待结束工作</strong>',dim('只替换了'+parts[j.target]+'，V'+j.ver+' 仍可回看。另存与结束工作分别操作。'),row(P('finish','完成工作','check'),O('export',j.exported?'再次模拟另存':'模拟另存 STEP')))
+ return stack('<b class="green">已完成 · 产出 V'+j.saved+'</b>',dim('此工作只读，可从左侧「全部」重开查看。'),row(P('next','从 V'+size()+' 发起下一件工作','plus'),O('product','查看产品版本'),B('export','模拟另存 STEP','txt')))
+}
+function work(j){
+ if(j.phase==='draft'){draft(j);return}
+ const target=parts[j.target],saved=!!j.saved
+ const phase=({ready:'整机',form:'外形草案',check:j.original?'原版 V'+j.ver:'结构候选',saved:'已保存 V'+j.saved,done:'历史 V'+j.saved})[j.phase]
+ display('<div class="caption wide">'+label('3D · '+phase,'cube')+'<span class="dim">'+taskCode(j)+' · '+status(j)+'</span></div>', '<div class="tools row">'+tabsUnder.map((n,i)=>B('under'+i,n,'','',j.tab===i)).join('')+'</div><div class="bottom stack">'+detail(j)+'</div>')
+ const current=s.id===j.target?'<b class="txt">'+(saved?'已保存 · ':'仅改 · ')+target+'</b>':'正在看 '+parts[s.id]+'（'+role(s.id)+'）'
+ let msg='',controls='',assistant=''
+ if(j.phase==='ready')assistant='已绑定 '+nBound(j)+' 个资源。发送要求后，仅修改'+target+'副本。'
+ if(j.phase==='form')assistant='蓝绿色曲线为拟改外形。'+(j.need?'内槽目标加深 '+mm(j.slot)+'。':'内侧保持原状。')+'可调滑块，随后带回结构。'
+ if(j.phase==='check')assistant=j.original?'正在查看原版。切回候选才能保存。':pass(j)?'请核对变化，确认后把候选保存为新版。':'当前方案不能保存。可调整外形或采用建议值。'
+ if(saved)assistant='V'+j.saved+' 已保存。只更新了'+target+'。项目原件保持不变。'
+ if(j.last)msg='<div class="bubble">'+esc(j.last)+'</div>'
+ if(!saved&&!stale(j)){
+ controls=(j.phase==='ready'?stack(P('suggest',j.need?'发送并联合修改':'发送并调整外形','star'),j.need?O('slotonly','试试只加深内槽'):''):j.phase==='check'&&!pass(j)?P('suggest','采用建议隆起量','star'):'')+'<form class="compose" data-chat><textarea aria-label="修改要求" rows="3" maxlength="140" data-field="input" placeholder="试试「外侧隆起 0.5」">'+esc(j.input)+'</textarea>'+wide('<small>仅改 '+target+'</small>',B('send','发送','primary','up'))+'</form>'
+ }
+ if(stale(j)){assistant='该工作基线已过期，不能覆盖较新的产品版本。';controls=O('rebase','从最新版重建工作')}
+ if(j.phase==='done')controls=O('product','打开产品与版本','cube')
+ if(j.phase==='saved')controls=dim('工作仍在列表的「等你确认」中。')
+ chat('工作会话 '+taskCode(j),stack('<h3>'+esc(j.name)+'</h3>',dim('基于 V'+j.ver+' · '+(saved?'已保存':'可写副本')+' '+target),B('detail','只读 '+resourceNames(j)+' · 详情','flat txt tiny','lock'))+msg+stack('<b class="mini">'+ico('star')+'AI 助手 · 模拟</b>','<p>'+assistant+'</p>')+spacer+stack('<div class="callout">'+current+(s.id===j.target?'':'<br>本轮目标为 '+target)+'</div>',s.id!==j.target?B('pick'+j.target,'回到修改目标','txt'):'',controls),'本机')
+}
+function render(){
+ sync();sidebar();tabs()
+ el.stage.style.flex=job?'0 0 auto':'1';el.stage.style.height=job?'clamp(294px,36cqi,395px)':'';if(d.active==='h')home()
+ else if(d.active==='i'){if(d.importing)assembly();else imports()}
+ else if(d.active==='p')product()
+ else work(job)
+ el.notice.hidden=!note&&!dialog
+ el.notice.innerHTML=dialog?wide('清空这次模拟的工作和版本？',row(B('keep','保留','outline'),P('clear','重新开始'))):esc(note)
+ el.status.innerHTML='<span>眼镜研发　·　'+(d.mode?'产品设计':'项目导航')+'</span><span>'+(job?taskCode(job)+'　'+role(s.id)+' · '+parts[s.id]:size()?'智能眼镜　最新 V'+size():'本地示例')+'</span>'
+ draw()
+}
+function select(i){
+ if(!present.includes(i))return
+ if(align()&&s.step!=='preview'){note='请先选择蓝色定位标记，或返回选件。';return}
+ s.id=i;s.hide=s.hide.filter(x=>x!==i)
+ if(i>=4&&s.mode==='装配')s.mode='分解'
+ if(job&&job.phase==='draft'&&i!==job.target)note='这里只是定位。要改另一件，请在新建工作表单中切换。'
+}
+function submit(j,only=false,suggest=false){
+ if(!j||j.saved||stale(j)||j.phase==='draft')return
+ const text=only?'保持外壁，仅加深内槽。':j.input.trim()||(suggest?j.goal:'')
+ if(!text){note='请填写修改要求。';return}
+ if((text.includes('左镜腿')&&j.target===3)||(text.includes('右镜腿')&&j.target===1)||/(修改|调整|移动|改动?|加厚|切削)(一下)?(喇叭|主板|铰链|内盖|电池)/.test(text)){
+ note='该零件不在可写范围内。请回到产品，单独发起工作。';return
+ }
+ const numeric=text.match(/(?:隆起|外侧|外扩|外壁|加厚)\s*(?:增加|加厚|隆起)?\s*([0-9]+(?:[.][0-9]+)?)/)
+ if(!only&&!suggest&&!numeric&&text!==j.goal&&!/外形|圆润|喇叭|内槽|隆起/.test(text)){note='模拟会话支持「外侧隆起 0.5」「只加深内槽」或发送预填目标。';return}
+ const delta=numeric?Number(numeric[1])*10:null
+ if(numeric&&(!Number.isInteger(delta)||delta>10)){note='示例外侧隆起支持 0 至 1.0 mm，步长 0.1 mm。';return}
+ const inner=only||/只(改|加深|挖)内槽/.test(text)
+ if(inner&&!j.need){note='当前工作没有绑定喇叭安装要求。';return}
+ j.slot=j.need||source(j).slot
+ j.amount=inner?baseLift(j):delta??(j.need?Math.min(10,Math.max(j.need-1,baseLift(j))):baseLift(j)>=8?5:baseLift(j)+3)
+ j.last=text;j.input='';j.phase=inner?'check':'form';j.original=false
+ j.events.push(inner?'只调内槽，查看结构预览':'生成外形草案 · '+mm(j.amount))
+ j.tab=0;select(j.target)
+}
+function act(a){
+ note='';over=-1
+ if(a==='reset')dialog=true
+ else if(a==='clear'){dialog=false;d=fresh()}
+ else if(a==='keep')dialog=false
+ else if(a==='menu')d.menu=!d.menu
+ else if(a==='nav'){d.mode=false;d.menu=true}
+ else if(a==='activate'){d.mode=true;d.menu=false}
+ else if(a==='home')open('h')
+ else if(a.startsWith('to:')){open(a.slice(3));if(d.active!=='h')d.mode=true}
+ else if(a.startsWith('close:')){
+ const k=a.slice(6);close(k)
+ if(k.startsWith('w'))note='已关闭工作标签。可从左上工作列表重新打开，进度、绑定和会话均保留。'
+ if(k==='i'){d.importing=false;d.assembly=pose()}
+ }
+ else if(a==='import'&&!size()){d.mode=true;open('i')}
+ else if(a.startsWith('filter'))d.filter=+a.slice(6)
+ else if(a.startsWith('source')){d.source=+a.slice(6);d.files=ids.slice()}
+ else if(a==='selectall')d.files=ids.slice()
+ else if(a==='assemble'){
+ d.importing=true;d.assembly={...pose(),step:d.source?'preview':'hole'}
+ }
+ else if(a==='files')d.importing=false
+ else if(a==='realign')d.assembly={...pose(),step:'hole'}
+ else if(a==='hole'){s.step='pin';s.id=2}
+ else if(a==='pin'){s.step='preview';s.id=3}
+ else if(a==='establish'&&s.step==='preview'&&!size()){
+ d.versions.push({right:0,left:0,slot:0,note:'首次装配 · '+d.files.length+' 件 · 原始 STEP 保留'})
+ d.rev=1;d.importing=false;d.product={...pose(),pitch:s.pitch,yaw:s.yaw,zoom:s.zoom}
+ close('i');open('p');note='V1 已保存。请点选零件，再发起工作。'
+ }
+ else if(a==='product'){d.rev=size();open('p');d.mode=true}
+ else if(a.startsWith('rev'))d.rev=+a.slice(3)
+ else if(a==='new'){
+ if(!size()){open('i');note='先导入并保存产品，才能选择要修改的零件。'}
+ else if(d.active!=='p'||d.rev!==size()){d.rev=size();open('p');note='先在最新版中点选目标，再用此件新建工作。'}
+ else if([1,3].includes(s.id))newJob(s.id)
+ else note='请先选中右镜腿壳或左镜腿。'
+ }
+ else if(a.startsWith('set')&&job?.phase==='draft'){
+ const target=+a.slice(3)
+ if(job.target!==target){Object.assign(job,defaults(target,job.ver));note='已按所选目标重新填入示例要求和参照，请核对后开始。'}
+ }
+ else if(a==='begin'&&job?.phase==='draft'){
+ if(stale(job))note='产品有更新，请从最新版本发起新工作。'
+ else if(!job.name.trim()||!job.goal.trim())note='请填写工作名称和修改要求。'
+ else{
+ job.name=job.name.trim();job.phase='ready';job.input=job.goal;job.events.push('开始工作 · 只写 '+parts[job.target]+'副本，参照 '+resourceNames(job));d.filter=0
+ }}
+ else if(a==='detail')job.tab=1
+ else if(a.startsWith('under'))job.tab=+a.slice(5)
+ else if(a==='suggest'||a==='send'||a==='slotonly'){
+ if(a==='suggest'&&job.phase==='check')job.input='按建议调整外形，保留槽深。'
+ submit(job,a==='slotonly',a==='suggest')
+ }
+ else if(a==='verify'){job.phase='check';job.original=false;job.events.push('回到结构预览 · '+(pass(job)?'示例通过':'需调整')+' · 外侧 '+mm(job.amount))}
+ else if(a==='again'){job.phase='form';job.original=false}
+ else if(a==='compare')job.original=!job.original
+ else if(a==='discard'){job.phase='ready';job.last='';job.input=job.goal;job.events.push('放弃草案，恢复 V'+job.ver)}
+ else if(a==='accept'&&job.phase==='check'&&!job.original&&pass(job)&&!stale(job)){
+ const v={...source(job)}
+ if(job.target===3){v.right=job.amount;v.slot=job.slot}else v.left=job.amount
+ v.note=taskCode(job)+' · '+parts[job.target]+'，外侧 +'+mm(job.amount)+(job.need?'，内槽 +'+mm(job.slot):'')+'。其余 '+(d.files.length-1)+' 件未变。'
+ d.versions.push(v);d.rev=size();job.saved=size();job.phase='saved';job.events.push('采纳并保存产品 V'+size()+' · '+parts[job.target]);d.product={...s,hide:s.hide.slice(),step:'view'}
+ }
+ else if(a==='export'&&job.saved){const file=parts[job.target]+'-V'+job.saved+'.step';job.exported=true;job.events.push('模拟另存 '+file);note='模拟另存「'+file+'」，仅包含目标件，未写入真实文件。'}
+ else if(a==='finish'&&job.phase==='saved'){job.phase='done';job.events.push('完成工作 · 会话与资源转为只读');d.filter=2}
+ else if(a==='next'||a==='rebase'){newJob(job.target)}
+ else if(a.startsWith('pick')){
+ if(d.active==='h'){note=d.mode?'左下「导入 STEP」可开始装配。':'从左侧「工作模式」选择「产品设计」。'}
+ else select(+a.slice(4))
+ }
+ else if(a.startsWith('eye')){
+ const ix=+a.slice(3)
+ if(align()&&s.step!=='preview')note='定位时保持轴孔和铰链可见。'
+ else if(s.hide.includes(ix))s.hide=s.hide.filter(x=>x!==ix)
+ else if(s.hide.length<d.files.length-1){
+ s.hide.push(ix);if(s.id===ix)s.id=d.files.find(n=>!s.hide.includes(n))
+ }else note='至少保留一件可见。'
+ }
+ else if(a==='show'||a.startsWith('view')){
+ if(align()&&s.step!=='preview')note='先完成轴孔定位，再切换观察方式。'
+ else if(a==='show'){s.mode='装配';s.hide=[]}
+ else s.mode=modes[+a.slice(4)]
+ }
+ else if(a==='fit'){s.yaw=.68;s.pitch=.48;s.zoom=1}
+ else if(a==='plus'||a==='minus')s.zoom=Math.max(.67,Math.min(2,s.zoom+(a==='plus'?.17:-.17)))
+ render();save()
+}
+root.addEventListener('click',e=>{const b=e.target.closest('[data-do]');if(b)act(b.dataset.do)})
+root.addEventListener('change',e=>{
+ const t=e.target
+ if(t.dataset.file!==undefined||t.dataset.ref!==undefined){
+ const file=t.dataset.file!==undefined,arr=file?d.files:job.refs,id=+(file?t.dataset.file:t.dataset.ref)
+ if(t.checked&&!arr.includes(id))arr.push(id)
+ if(!t.checked&&arr.includes(id))arr.splice(arr.indexOf(id),1)
+ arr.sort((a,b)=>a-b);render();save()
+ }
+ if(t.dataset.slide)save()
+})
+root.addEventListener('input',e=>{
+ const f=e.target.dataset.field
+ if(f&&job&&['name','goal','input'].includes(f)){job[f]=e.target.value;if(f==='name'){sidebar();tabs();el.agent.querySelector('h3').textContent=job.name}save()}
+ if(e.target.dataset.slide&&job){
+ job.amount=+e.target.value;s.amount=job.amount;el.bottom.querySelector('.bottom .wide .txt').textContent='外侧 +'+mm(job.amount);draw()
+ }
+})
+root.addEventListener('keydown',e=>{if(e.target.dataset.field==='input'&&e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();act('send')}})
+root.addEventListener('submit',e=>{e.preventDefault();act('send')})
+const cv=el.lens,ctx=cv.getContext('2d'),pick=document.createElement('canvas'),mask=pick.getContext('2d',{willReadFrequently:true})
+const {cos,sin,PI,abs,sign,sqrt,hypot}=Math
+const tau=PI*2
+let pin=null,grab=null
+const anchors=[[0,7,0],[-69,8,62],[69,11,6],[69,10,59],[70,12,32],[70,11,59],[70,10,81],[65,10,56]]
+function draw(){
+ const W=cv.clientWidth,H=cv.clientHeight
+ if(!W||!H)return
+ const dark=matchMedia('(prefers-color-scheme:dark)').matches
+ const c=ctx,R=Math.min(2,devicePixelRatio||1)
+ cv.width=W*R;cv.height=H*R;c.scale(R,R);pick.width=W;pick.height=H
+ c.lineJoin=mask.lineJoin='round'
+ const active=dark?'#99c2ff':'#1b55ca',ink=dark?'#e8eff9':'#273247',paper=dark?'#1e232c':'#ffffff',edge=dark?'#545f74':'#ccd6e4'
+ const main=dark?[84,96,119]:[63,75,94],black=dark?[53,61,77]:[39,47,63],steel=[156,173,194],brass=[205,153,75],jade=[36,128,111],accent=[43,107,222]
+ const dist=s.mode==='分解',apart=s.step==='pin'||s.step==='hole',iso=s.mode==='隔离'
+ const K=Math.min(W/247,(H-97)/158)*s.zoom
+ const factor=iso?[1.3,1.52,4.9,1.53,4.5,4.1,5.6,2][s.id]:1
+ const C=cos(s.yaw),S=sin(s.yaw),T=cos(s.pitch),U=sin(s.pitch)
+ function offset(i){
+ let [x,y,z]=dist?[[0,0,0],[-12,1,13],[2,0,8],[7,-6,22],[6,29,22],[7,30,22],[9,31,22],[3,54,22]][i]:[0,0,0]
+ if(apart&&i>=3){x+=10;z+=12;y+=27}
+ return [x,y,z]
+ }
+ const projected=(v,id,move=true)=>{
+ const delta=move?offset(id):[0,0,0],origin=iso?anchors[s.id]:[dist?6:0,dist?5:0,dist?68:63]
+ const x=v[0]+delta[0]-origin[0],y=v[1]+delta[1]-origin[1],z=v[2]+delta[2]-origin[2]
+ const d=x*S-z*C
+ return [W/2+K*factor*(x*C+z*S),H*.52+K*factor*(d*U-y*T),d*T+y*U]
+ }
+ function path(ct,vs,fill,stroke,width=1,close=false){
+ ct.beginPath();vs.forEach(([x,y],n)=>n?ct.lineTo(x,y):ct.moveTo(x,y))
+ if(close)ct.closePath()
+ if(fill){ct.fillStyle=fill;ct.fill()}
+ if(stroke){ct.strokeStyle=stroke;ct.lineWidth=width;ct.stroke()}
+ }
+ const line=(vs,color,width=1)=>path(c,vs,null,color,width)
+ const list=[]
+ const ring=(n,fn)=>Array.from({length:n},(_,i)=>fn(i*tau/n))
+ const round=(x,k=.53)=>sign(x)*abs(x)**k
+ const show=id=>present.includes(id)&&(iso?id===s.id:!s.hide.includes(id))
+ function poly(id,vertices,rgb,custom=false){
+ if(!show(id))return
+ const q=vertices.map(v=>projected(v,id)),[a,b,d]=q
+ let color=rgb
+ if(!custom){
+ const [u,v,w]=b.map((t,j)=>t-a[j]),[x,y,z]=d.map((t,j)=>t-a[j])
+ let X=v*z-w*y,Y=w*x-u*z,Z=u*y-v*x
+ const len=(hypot(X,Y,Z)||1)*(Z<0?-1:1)
+ X/=len;Y/=len;Z/=len
+ const k=.58+.57*Math.max(0,-.45*X-.77*Y+.32*Z)+.56*Math.max(0,-.29*X-.52*Y+.8*Z)**30+.19*(1-Z)**3
+ const mix=s.id===id?(id===3?1:.64):over===id?.42:0
+ color='rgb('+rgb.map((v,j)=>Math.min(255,Math.round(((1-mix)*v+mix*accent[j])*k))).join(',')+')'
+ }
+ list.push([q.reduce((t,v)=>t+v[2],0)/q.length,q,color,id,custom])
+ }
+ function tube(id,rings,rgb,closed=false){
+ if(!show(id))return
+ for(let i=1;i<rings.length;i++)for(let j=0;j<rings[i].length;j++){
+ const a=rings[i-1],b=rings[i],n=(j+1)%a.length
+ poly(id,[a[j],b[j],b[n],a[n]],typeof rgb==='function'?rgb(i,j):rgb)
+ }
+ if(!closed)for(const r of [rings[0],rings.at(-1)])poly(id,r,typeof rgb==='function'?rgb(1,0):rgb)
+ }
+ function block(id,x,y,z,w,h,l,rgb){
+ const n=Math.max(2,Math.ceil(l/3))
+ tube(id,Array.from({length:n+1},(_,j)=>ring(12,t=>[x+w*round(cos(t),.32)/2,y+h*round(sin(t),.32)/2,z+l*(j/n-.5)])),rgb)
+ }
+ function cylinder(id,x,y,z,r,h,rgb){
+ tube(id,[-.5,.5].map(sign=>ring(22,t=>[x+r*cos(t),y+sign*h,z+r*sin(t)])),rgb)
+ }
+ if(!iso){
+ c.save();c.filter='blur(11px)'
+ for(const i of [0,1,3])if(show(i)){
+ const a=i===0?[[-67,-26,0],[67,-26,0]]:[[i===1?-69:69,-23,5],[i===1?-69:69,-23,132]]
+ line(a.map(v=>projected(v,i)),dark?'#0000004a':'#1b344c24',K*8)
+ }
+ c.restore()
+ }
+ if(dist){
+ c.setLineDash([3,4])
+ for(const i of [1,3,4,5,6,7])if(show(i)){
+ const a=anchors[i]
+ line([projected(a,i),projected(a,i,false)],dark?'#99acc3':'#71869e')
+ }
+ c.setLineDash([])
+ }
+ if(show(0)){
+ for(const side of [-1,1]){
+ const rim=t=>{
+ const xx=round(cos(t),.68),yy=round(sin(t),.68)
+ const x=side*36+xx*(29.4+2*yy),y=19.8*yy+side*xx*1.7-2
+ return [x,y,x*x/990+y*.085]
+ }
+ const lens=ring(54,rim),g=c.createLinearGradient(W*.22,H*.4,W*.37,H*.68)
+ g.addColorStop(0,dark?'#9eb6ce55':'#6388aa72');g.addColorStop(.6,dark?'#94b7d330':'#a6c5de4a');g.addColorStop(1,dark?'#a7c8ef50':'#96afca5c')
+ poly(0,lens,g,true)
+ const loops=Array.from({length:89},(_,i)=>{
+ const t=i*tau/88,p=rim(t),a=rim(t+.003),b=rim(t-.003),u=a[0]-b[0],v=a[1]-b[1],l=hypot(u,v)
+ const width=2.25+sin(t)*.92
+ return ring(12,q=>[p[0]+v/l*width*round(cos(q)),p[1]-u/l*width*round(cos(q)),p[2]+2.5*round(sin(q))])
+ })
+ tube(0,loops,main,true)
+ block(0,side*67,11,5,7,9,6,main)
+ block(0,side*67,11,1.8,4.8,1.4,.65,steel)
+ }
+ tube(0,Array.from({length:17},(_,j)=>ring(12,t=>[j-8,6+3.1*sin(PI*j/16)+2.5*round(cos(t)),1+2.4*round(sin(t))])),main)
+ }
+ const arm=(id,z,t,v)=>{
+ const right=id===3,tail=Math.max(0,(z-93)/47),k=Math.max(0,Math.min(1,(z-82)/31)),end=.16+.84*Math.sqrt(Math.max(0,1-(Math.max(0,z-136)/4)**2))
+ const bump=Math.max(0,Math.min(1,(30-abs(z-(right?78:58)))/18))
+ const extra=bump*bump*(3-2*bump)*v*.44
+ return [(right?1:-1)*(69-7*tail*tail+(5.1-k*2)*round(cos(t))*end+extra*Math.max(0,cos(t))),11-1.5*sin(z/30)-20*tail*tail+(7.3-3.6*k)*round(sin(t))*end,z]
+ }
+ for(const id of [1,3]){
+ const zs=Array.from({length:67},(_,j)=>8+j*2)
+ tube(id,zs.map(z=>ring(16,t=>arm(id,z,t,edit()&&id===s.write?s.amount:(id===3?s.right:s.left)))),(i,j)=>i===5?brass:i===6||i>47?black:main)
+ }
+ block(2,69,11,8,8,10,7,steel)
+ cylinder(2,69,11,7,3.8,13,brass);cylinder(2,69,17.6,7,1.9,.6,black)
+ block(4,67,11,32,3,10,19,jade)
+ for(const z of [26,32,37])block(4,69,11,z,1.4,6,3,black)
+ block(5,68,11,56,6.7,10,25,steel)
+ block(5,68,11,66,7,10.5,3,brass)
+ block(6,68,11,80,7,11,15,black)
+ block(6,72,11,80,1,9,12,brass)
+ block(6,72.6,11,80,.6,7,10,black)
+ block(7,64,10,55,1.9,13,79,main)
+ list.sort((a,b)=>a[0]-b[0])
+ for(const [,q,col,id,transparent] of list){
+ path(c,q,col,transparent?null:col,.75,true)
+ const pickCol='rgb('+(id+1)*24+',0,0)'
+ path(mask,q,pickCol,pickCol,1,true)
+ }
+ if(edit()&&show(s.write)){
+ const curve=Array.from({length:30},(_,i)=>(s.write===3?50:30)+i*2)
+ c.setLineDash([4,3]);line(curve.map(z=>projected(arm(s.write,z,.23,s.base),s.write)),dark?'#ced5e7':'#ffffff',1.4);c.setLineDash([])
+ line(curve.map(z=>projected(arm(s.write,z,.23,s.amount),s.write)),'#26e9e0',2.7)
+ }
+ function mark(pt,caption,dx,dy,bold=false){
+ const [x,y]=pt
+ c.font='500 12px -apple-system, sans-serif'
+ const width=c.measureText(caption).width+22
+ const x2=Math.max(width/2+4,Math.min(W-width/2-4,x+dx)),y2=Math.min(H-60,Math.max(73,y+dy))
+ const color=bold?active:ink
+ line([pt,[x2,y2]],color,1.1)
+ c.beginPath();c.arc(x,y,4.3,0,tau);c.fillStyle=color;c.fill();c.strokeStyle=paper;c.lineWidth=1.7;c.stroke()
+ c.beginPath();c.roundRect(x2-width/2,y2-13,width,26,7);c.fillStyle=paper;c.fill();c.strokeStyle=bold?active:edge;c.lineWidth=1;c.stroke()
+ c.fillStyle=color;c.textAlign='center';c.textBaseline='middle';c.fillText(caption,x2,y2)
+ return [x2,y2,width]
+ }
+ pin=null
+ if(apart){
+ const source=s.step==='hole',pt=source?projected([69,11,9],3):projected([69,11,7],2)
+ const tag=mark(pt,source?'① 选轴孔':'② 选铰链轴',source?36:-65,source?-48:48,true)
+ pin={pt,tag};c.beginPath();c.arc(pt[0],pt[1],11,0,tau);c.strokeStyle=active;c.lineWidth=2;c.stroke()
+ }else if(skin.labels&&d.active!=='h'){
+ const id=over>=0&&show(over)&&!edit()?over:s.id
+ const co=projected(edit()&&id===3&&s.write===3?[69,10,78]:anchors[id],id)
+ if(show(id))mark(co,edit()&&s.write===id?'外形 +'+mm(s.amount):parts[id],id===0?-40:22,id>1&&(!dist||id===3)?50:-52,true)
+ }
+}
+const hit=e=>{
+ const x=e.offsetX,y=e.offsetY
+ if(pin&&(hypot(x-pin.pt[0],y-pin.pt[1])<20||(abs(x-pin.tag[0])<pin.tag[2]/2&&abs(y-pin.tag[1])<17)))return 20
+ return Math.round(mask.getImageData(x,y,1,1).data[0]/24)-1
+}
+cv.onpointerdown=e=>{grab={x:e.offsetX,y:e.offsetY,yaw:s.yaw,pitch:s.pitch,moved:false};cv.setPointerCapture(e.pointerId)}
+cv.onpointermove=e=>{
+ if(grab){
+ const dx=e.offsetX-grab.x,dy=e.offsetY-grab.y
+ if(!grab.moved&&hypot(dx,dy)<4)return
+ grab.moved=true;over=-1;s.yaw=grab.yaw+dx*.01;s.pitch=Math.max(-1.38,Math.min(1.38,grab.pitch+dy*.009));draw()
+ }else{
+ const k=hit(e)
+ if(k!==over&&d.active!=='h'){over=k===20?-1:k;root.querySelectorAll('[data-item]').forEach(o=>o.classList.toggle('over',+o.dataset.item===over));draw()}
+ }
+}
+cv.onpointerup=e=>{
+ if(!grab)return
+ const k=hit(e),moved=grab.moved;grab=null
+ if(moved)save()
+ else if(k===20)act(s.step==='hole'?'hole':'pin')
+ else if(parts[k])act('pick'+k)
+}
+cv.onpointercancel=()=>{grab=null}
+cv.onpointerleave=()=>{over=-1;root.querySelectorAll('[data-item]').forEach(o=>o.classList.remove('over'));draw()}
+const style=()=>{cv.parentElement.style.background=skin.grid?'':'var(--ground)';draw()}
+render()
+new ResizeObserver(draw).observe(cv)
+matchMedia('(prefers-color-scheme:dark)').addEventListener('change',draw)
+if(globalThis.Tweak){
+ const tweaks=new Tweak({container:root,onChange:style})
+ tweaks.addToggle(skin,'grid',{label:'显示网格'})
+ tweaks.addToggle(skin,'labels',{label:'显示零件标注'})
+}
+})()
+
+
+</script>
+</body>
+</html>

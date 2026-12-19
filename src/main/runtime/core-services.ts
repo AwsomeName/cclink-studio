@@ -1664,29 +1664,11 @@ export async function bootstrapMainProcessServices(
       await bootstrapAgentRuntime(runtime)
     },
     (level) => applyWindowZoomLevel(runtime, level),
-    async (input) => {
-      const registry = runtime.credentialService?.connections
-      const selection = registry?.preferred('claude')
-      const observer = runtime.usageLedgerService?.startModelRun
-      if (!registry || !selection || input.apiKey !== 'studio-managed-connection')
-        return testClaudeModelConnection({ ...input, createUsageObserver: observer })
-      const { openClaudeConnection } = await import('../agent-core/backends/claude-connection')
-      const local = await openClaudeConnection(
-        { registry, selection, label: registry.resolve('claude', selection).item.label },
-        new AbortController().signal,
-      )
-      try {
-        return await testClaudeModelConnection({
-          ...input,
-          apiKey: local.token,
-          apiBaseUrl: local.url,
-          modelName: selection.model,
-          createUsageObserver: observer,
-        })
-      } finally {
-        local.close()
-      }
-    },
+    (input) =>
+      testClaudeModelConnection({
+        ...input,
+        createUsageObserver: runtime.usageLedgerService?.startModelRun,
+      }),
     async (track) => {
       await runtime.updateService?.setTrack(track)
     },

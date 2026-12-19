@@ -7,13 +7,16 @@ import { resolve, join } from 'node:path'
 import assert from 'node:assert/strict'
 const root = resolve(process.env.STUDIO_OPENCODE_APP || '.')
 const archives = process.env.STUDIO_OPENCODE_FIXTURES
+// Supply a local Claude executable to exercise Studio's API-key backend alongside OpenCode.
+const claude = process.env.STUDIO_OPENCODE_CLAUDE
 assert(archives, 'STUDIO_OPENCODE_FIXTURES must contain 2.6.4.zip')
 const dir = await mkdtemp(join(homedir(), '.cclink-opencode-smoke-'))
 const workspace = join(dir, 'workspace'),
   userData = join(dir, 'profile')
 console.log('Isolated Studio:', dir)
 let app, page
-try {
+const button = (name) => page.getByRole('button', { name, exact: true }).first()
+async function runSmoke() {
   await mkdir(userData)
   await mkdir(workspace)
   await mkdir(join(userData, 'credentials'))
@@ -37,6 +40,7 @@ try {
       recentWorkspacePaths: [workspace],
       componentSetupPageSeenVersion: 99,
       permissionMode: 'strict',
+      ...(claude ? { claudeRuntimeSource: 'custom', claudeCodePath: resolve(claude) } : {}),
       provider: 'deepseek',
       apiFormat: 'anthropic',
       apiBaseUrl: 'https://api.deepseek.com/anthropic',
@@ -61,9 +65,10 @@ try {
       ({ dialog }, [root, ws, offset]) => {
         dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [ws] })
         const fetchReal = global.fetch
-        global.metrics = { prompts: offset, confirmations: 0 }
+        global.metrics = { prompts: offset, confirmations: 0, grants: [], shared: [] }
         dialog.showMessageBox = async (...args) => {
-          if (args.at(-1).title === '本机 OpenCode') {
+          if (['本机 OpenCode', '内置 Claude Code'].includes(args.at(-1).title)) {
+            global.metrics.grants.push(args.at(-1).detail)
             global.metrics.confirmations++
             return { response: 1 }
           }
@@ -90,6 +95,83 @@ try {
             opts.headers.Authorization === 'Bearer legacy-fixture'
           )
             return Response.json({ data: [{ id: 'deepseek-flash' }, { id: 'deepseek-v4-pro' }] })
+          const chat = String(url) === 'https://api.deepseek.com/chat/completions'
+          if (chat || String(url).startsWith('https://api.deepseek.com/anthropic/v1/messages')) {
+            if (new Headers(opts.headers).get('authorization') !== 'Bearer legacy-fixture')
+              throw Error('Unexpected shared credential')
+            if (String(url).endsWith('count_tokens')) return Response.json({ input_tokens: 2 })
+            const body = JSON.parse(opts.body)
+            const { model } = body
+            const text = chat ? 'STUDIO-DEEPSEEK-OK' : 'STUDIO-CLAUDE-OK'
+            global.metrics.shared.push({
+              route: chat ? 'opencode' : 'claude',
+              model,
+              thinking: body.thinking?.type,
+              crossTalk: JSON.stringify(body.messages).includes(
+                chat ? 'STUDIO-CLAUDE-OK' : 'STUDIO-DEEPSEEK-OK',
+              ),
+            })
+            const stream = (data) =>
+              new Response(data, { headers: { 'Content-Type': 'text/event-stream' } })
+            if (chat) {
+              const chunk = {
+                id: 'chatcmpl-test',
+                object: 'chat.completion.chunk',
+                created: 1,
+                model,
+              }
+              const events = [
+                {
+                  ...chunk,
+                  choices: [
+                    { index: 0, delta: { role: 'assistant', content: text }, finish_reason: null },
+                  ],
+                },
+                {
+                  ...chunk,
+                  choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
+                  usage: { prompt_tokens: 3, completion_tokens: 4, total_tokens: 7 },
+                },
+              ]
+              return stream(
+                events.map((e) => 'data: ' + JSON.stringify(e) + '\n\n').join('') +
+                  'data: [DONE]\n\n',
+              )
+            }
+            const message = {
+              id: 'msg_fixture',
+              type: 'message',
+              role: 'assistant',
+              content: [],
+              model,
+              stop_reason: null,
+              stop_sequence: null,
+              usage: { input_tokens: 2, output_tokens: 1 },
+            }
+            if (!body.stream)
+              return Response.json({
+                ...message,
+                content: [{ type: 'text', text }],
+                stop_reason: 'end_turn',
+              })
+            const events = [
+              { type: 'message_start', message },
+              { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+              { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } },
+              { type: 'content_block_stop', index: 0 },
+              {
+                type: 'message_delta',
+                delta: { stop_reason: 'end_turn', stop_sequence: null },
+                usage: { output_tokens: 3 },
+              },
+              { type: 'message_stop' },
+            ]
+            return stream(
+              events
+                .map((e) => 'event: ' + e.type + '\ndata: ' + JSON.stringify(e) + '\n\n')
+                .join(''),
+            )
+          }
           if (String(url) === 'https://api.openai.com/v1/models')
             return Response.json(
               { data: [{ id: 'gpt-5.4' }] },
@@ -99,6 +181,7 @@ try {
             if (opts.headers.Authorization !== 'Bearer fixture')
               throw Error('Unexpected credential')
             const body = JSON.parse(opts.body)
+            if (body.model !== 'gpt-5.4') throw Error('Unexpected OpenAI model')
             if (global.metrics.prompts === 4)
               global.metrics.continuity = JSON.stringify(body.input).includes(
                 'STUDIO-OPENCODE-OK-4',
@@ -230,7 +313,6 @@ try {
       .catch(() => {})
   }
   await launch()
-  const button = (name) => page.getByRole('button', { name, exact: true }).first()
   await button('新建或打开项目').click()
   await page.getByRole('button', { name: /打开已有项目/ }).click()
   await page.locator('.wo-panel').waitFor({ state: 'hidden' })
@@ -296,6 +378,7 @@ try {
   await openCodeRow.getByText('设置', { exact: true }).click()
   await page.getByText('Studio 管理 · 2.6.4').waitFor({ timeout: 240000 })
   console.log('install OK')
+  if (claude) return checkSharedConnections(launch)
   await page.locator('.mc select').last().selectOption('high')
   await page.getByText('已保存，已有会话不受影响。').waitFor()
   await button('新建 OpenCode 会话').click()
@@ -372,12 +455,149 @@ try {
   } while (Date.now() < deadline)
   assert.equal(terminal, 'cancelled')
   console.log('cancel before write and persisted cancellation OK')
+}
+
+try {
+  await runSmoke()
 } catch (e) {
   console.error(e.message.slice(0, 500))
+  if (page && !page.isClosed() && process.env.STUDIO_OPENCODE_SCREENSHOTS)
+    await page
+      .screenshot({
+        path: join(process.env.STUDIO_OPENCODE_SCREENSHOTS, 'failure.png'),
+        scale: 'css',
+      })
+      .catch(() => {})
   if (page && !page.isClosed()) console.log((await page.locator('body').innerText()).slice(-900))
   if (app) console.log(await app.evaluate(() => global.metrics).catch(() => null))
   process.exitCode = 1
 } finally {
   await app?.close().catch(() => {})
   await rm(dir, { recursive: true, force: true })
+}
+
+async function checkSharedConnections(launch) {
+  const saved = () => page.getByText('已保存，已有会话不受影响。').waitFor()
+  const input = page.locator('[data-agent-landmark="composer"] textarea:visible').last()
+  const active = page.locator('[data-agent-action="runtime"]:visible').last()
+  const closeMenu = async () => {
+    await page.keyboard.press('Escape')
+    await page.locator('.agent-runtime-menu').waitFor({ state: 'hidden', timeout: 5000 })
+  }
+  const send = async (prompt, reply) => {
+    await input.fill(prompt)
+    await input.press('Enter')
+    await page.getByText(reply, { exact: false }).first().waitFor({ timeout: 120000 })
+    await page.waitForFunction(
+      async () =>
+        !(await window.cclinkStudio.runtimeComponents.openCode({ action: 'status' })).active,
+    )
+  }
+  await page.locator('.mc').getByRole('button', { name: 'DeepSeek', exact: true }).click()
+  const prefs = page.locator('.mc-pair select')
+  await prefs.first().selectOption('deepseek-v4-pro')
+  await saved()
+  await prefs.last().selectOption('off')
+  await saved()
+  await button('新建 OpenCode 会话').click()
+  console.log('Explicit OpenCode selection:', await active.innerText())
+  await send('只回复测试标记 A', 'STUDIO-DEEPSEEK-OK')
+  const first = await app.evaluate(() => global.metrics)
+  assert.equal(first.prompts, 0)
+  assert.equal(first.confirmations, 1)
+  assert.match(first.grants[0], /DeepSeek.*主账户.*deepseek-v4-pro/)
+  assert.deepEqual(first.shared, [
+    { route: 'opencode', model: 'deepseek-v4-pro', thinking: 'disabled', crossTalk: false },
+  ])
+  console.log('DeepSeek via non-default OpenCode connection OK')
+  await active.click()
+  await page
+    .locator('.handoff-review')
+    .getByText(/当前 · DeepSeek/)
+    .waitFor()
+  const current = page.locator('.handoff-row button.selected')
+  console.log('Selected connection row:', await current.innerText())
+  if (process.env.STUDIO_OPENCODE_SCREENSHOTS)
+    await page.locator('.agent-runtime-menu').screenshot({
+      path: join(process.env.STUDIO_OPENCODE_SCREENSHOTS, 'active.png'),
+      scale: 'css',
+    })
+  assert.match(await current.innerText(), /DeepSeek.*deepseek-v4-pro/)
+  await closeMenu()
+  await button('Studio 设置').click()
+  await page.locator('.settings-nav').getByText('Agent 与模型', { exact: true }).click()
+  await page.locator('.mc-nav button').filter({ hasText: '内置 Claude Code' }).click()
+  await button('新建 Claude Code 会话').click()
+  console.log('Explicit Claude selection:', await active.innerText())
+  await send('只回复测试标记 B', 'STUDIO-CLAUDE-OK')
+  const end = await app.evaluate(() => global.metrics)
+  assert.equal(end.prompts, 0)
+  assert.equal(end.confirmations, 2)
+  assert.match(end.grants[1], /内置 Claude Code.*deepseek.*主账户.*deepseek-flash/)
+  assert(end.shared.some((c) => c.route === 'claude'))
+  assert(
+    end.shared
+      .filter((c) => c.route === 'claude')
+      .every((c) => c.model === 'deepseek-flash' && !c.crossTalk),
+  )
+  console.log('DeepSeek via Studio Claude Code and isolated conversation OK', end.shared)
+  await active.click()
+  await page
+    .locator('.handoff-review')
+    .getByText(/当前 · DeepSeek/)
+    .waitFor()
+  assert.match(await current.innerText(), /DeepSeek.*deepseek-flash/)
+  if (process.env.STUDIO_OPENCODE_SCREENSHOTS)
+    await page.locator('.agent-runtime-menu').screenshot({
+      path: join(process.env.STUDIO_OPENCODE_SCREENSHOTS, 'claude.png'),
+      scale: 'css',
+    })
+  await closeMenu()
+
+  // Select the default from the handoff menu, change that default before sending, then restart.
+  await page
+    .locator('.app-topbar-agent-actions')
+    .getByRole('button', { name: '新建项目会话', exact: true })
+    .last()
+    .click()
+  await active.filter({ hasText: 'Codex' }).waitFor()
+  await active.click()
+  await page.locator('.handoff-row button').filter({ hasText: 'gpt-5.4' }).click()
+  await active.filter({ hasText: 'OpenCode' }).waitFor()
+  await input.fill('handoff draft')
+  await button('Studio 设置').click()
+  await page.locator('.settings-nav').getByText('Agent 与模型', { exact: true }).click()
+  await page.locator('.mc-nav button').filter({ hasText: '本机 OpenCode' }).click()
+  await page.locator('.mc').getByRole('button', { name: 'DeepSeek', exact: true }).click()
+  await button('设为新会话默认').click()
+  await saved()
+  await button('返回工作台').click()
+  await active.click()
+  await page
+    .locator('.handoff-review')
+    .getByText(/当前 · OpenAI/)
+    .waitFor()
+  assert.match(await current.innerText(), /OpenAI.*gpt-5.4/)
+  await closeMenu()
+  assert.equal(await input.inputValue(), 'handoff draft')
+  console.log('Changing the default kept the handoff draft on OpenAI')
+  await app.close()
+  await launch(6)
+  const resumed = page.locator('[data-agent-landmark="composer"] textarea:visible').last()
+  await page
+    .locator('[data-agent-action="runtime"]:visible')
+    .filter({ hasText: 'OpenCode' })
+    .first()
+    .waitFor()
+  assert.equal(await resumed.inputValue(), 'handoff draft')
+  await resumed.press('Enter')
+  await page
+    .getByText('STUDIO-OPENCODE-OK-7', { exact: false })
+    .first()
+    .waitFor({ timeout: 100000 })
+  const afterRestart = await app.evaluate(() => global.metrics)
+  assert.equal(afterRestart.confirmations, 1)
+  assert.match(afterRestart.grants[0], /OpenAI.*gpt-5.4/)
+  assert.deepEqual(afterRestart.shared, [])
+  console.log('First actual turn after restart used the original OpenAI account OK')
 }

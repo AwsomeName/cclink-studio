@@ -905,3 +905,24 @@ it('quotes older Host replies separately from native continuity after an extende
   expect(payload.reviewContext!.length).toBeLessThanOrEqual(12000)
   expect(JSON.stringify(payload.continuity)).not.toContain('951')
 })
+
+it('keeps the model selected by main on handoff, including a draft restored before its first turn', async () => {
+  const binding = {
+    kind: 'acp',
+    implementationId: 'opencode',
+    selection: {
+      provider: 'deepseek',
+      model: 'deepseek-v4-pro',
+      effort: 'off',
+      id: 'agent:connection:deepseek',
+      generation: 'g1',
+    },
+  } as const
+  handoff.mockResolvedValueOnce({ target: 'opencode', skipped: [], binding })
+  await switchAgent(id, ['opencode'])
+  expect(chat().runtimeBinding).toEqual(binding)
+  const restored = normalizeConversationSnapshot(
+    buildAgentConversationWorkspaceSnapshot(store(), null),
+  )!.conversations[id]
+  expect(buildAgentSendPayload('继续', restored).runtimeBinding).toEqual(binding)
+})

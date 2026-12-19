@@ -30,7 +30,7 @@ const versionOf = (items: ModelConnection[]) =>
 
 export class ModelConnections {
   private quotas = new Map<string, GoUsage>()
-  private changing = false
+  private changing: false | 'connections' | 'search' = false
   private held = new Map<string, number>()
   private search?: WebSearchService
   private searchSource?: 'own' | 'agent'
@@ -41,12 +41,14 @@ export class ModelConnections {
   ) {}
   attachSearch(search: WebSearchService) {
     this.search = search
-    this.searchSource = search.getStatus().keySource
+    this.searchSource = search.connectionSnapshot().keySource
     search.useConnection(() => this.searchKey())
   }
   private entries(): Entry[] {
     const out: Entry[] = []
-    for (const record of this.credentials.listMetadata()) {
+    const records = this.credentials.listMetadata()
+    const migratedIds = new Set(records.map((r) => r.id).filter((id) => id.startsWith(linkPrefix)))
+    for (const record of records) {
       const source = record.id
       if (![oldClaude, OPEN_CODE_KEY, SEARCH].includes(source) && !source.startsWith(linkPrefix))
         continue
@@ -92,7 +94,13 @@ export class ModelConnections {
           models: [modelName],
           bindings: { claude: bind(modelName) },
         }
-        if (provider === 'deepseek' && this.searchSource === 'agent')
+        // Only pre-existing credentials can inherit the old “follow Claude” search setting.
+        if (
+          provider === 'deepseek' &&
+          fields.claudeOnly !== 'true' &&
+          !migratedIds.size &&
+          this.searchSource === 'agent'
+        )
           item.bindings.search = bind('search')
       } else if (source === SEARCH) {
         item = {
@@ -101,7 +109,8 @@ export class ModelConnections {
           provider: 'deepseek',
           label: '搜索专用',
           models: [],
-          bindings: this.searchSource === 'own' ? { search: bind('search') } : {},
+          bindings:
+            !migratedIds.size && this.searchSource === 'own' ? { search: bind('search') } : {},
         }
       } else {
         const models = (fields.models ?? '').split(',').filter(Boolean)
@@ -115,6 +124,16 @@ export class ModelConnections {
           bindings: { opencode: bind(pref?.model ?? models[0] ?? 'gpt-5.4', true, pref?.effort) },
         }
       }
+      // A legacy slot can be filled again while the original key serves other consumers.
+      const baseId = item.id,
+        baseLabel = item.label
+      for (let n = 2; migratedIds.has(item.id); n++) item.id = baseId + '-' + n
+      for (
+        let n = 2;
+        out.some((e) => e.item.provider === item.provider && e.item.label === item.label);
+        n++
+      )
+        item.label = baseLabel + ' ' + n
       const safe = storedConnection.safeParse(item)
       if (safe.success && !out.some((e) => e.item.id === item.id))
         out.push({ item: safe.data, source })
@@ -126,15 +145,15 @@ export class ModelConnections {
     return {
       items,
       version: versionOf(items),
-      busy: this.changing,
+      busy: !!this.changing,
       quotas: Object.fromEntries(
         items.flatMap((i) => (this.quotas.has(i.rev) ? [[i.id, this.quotas.get(i.rev)!]] : [])),
       ),
     }
   }
   private searchKey() {
-    if (this.changing) return null
-    const row = this.entries().find((e) => e.item.bindings.search)
+    if (this.changing === 'search') return null
+    const row = this.entries().find((e) => e.item.provider === 'deepseek' && e.item.bindings.search)
     return row ? (this.credentials.resolveCredential(row.source)?.apiKey ?? null) : null
   }
   preferred(consumer: Consumer) {
@@ -150,7 +169,8 @@ export class ModelConnections {
       !item ||
       item.provider !== selection.provider ||
       !providerConsumers[item.provider].includes(consumer) ||
-      binding?.generation !== selection.generation ||
+      !binding ||
+      binding.generation !== selection.generation ||
       !item.models.includes(selection.model) ||
       !optionsFor(item.provider, consumer).includes(selection.effort)
     )
@@ -162,7 +182,8 @@ export class ModelConnections {
   acquire(consumer: Consumer, selection: ModelSelection) {
     if (this.changing) throw Error('连接正在更新，请稍后重试')
     const { item, key } = this.resolve(consumer, selection)
-    this.held.set(item.id, (this.held.get(item.id) ?? 0) + 1)
+    const usage = item.id + '/' + consumer
+    this.held.set(usage, (this.held.get(usage) ?? 0) + 1)
     let done = false
     return {
       item,
@@ -173,14 +194,45 @@ export class ModelConnections {
       release: () => {
         if (done) return
         done = true
-        const left = (this.held.get(item.id) ?? 1) - 1
-        if (left) this.held.set(item.id, left)
-        else this.held.delete(item.id)
+        const left = (this.held.get(usage) ?? 1) - 1
+        if (left) this.held.set(usage, left)
+        else this.held.delete(usage)
       },
     }
   }
   get busy() {
-    return this.changing || this.held.size > 0 || !!this.search?.activeRequests
+    return !!this.changing || this.held.size > 0 || !!this.search?.activeRequests
+  }
+  private async commit(resetSearch: boolean, write: () => Promise<unknown>) {
+    // Recheck after asynchronous provider checks, before touching either store.
+    if (this.changing) throw Error('连接正在更新，请稍后重试')
+    if (resetSearch && this.search?.activeRequests) throw Error('联网搜索正在使用密钥，请稍后再试')
+    const prior = resetSearch ? this.search?.connectionSnapshot() : undefined
+    this.changing = resetSearch ? 'search' : 'connections'
+    try {
+      if (resetSearch) await this.search?.disableConnection()
+      await write()
+      if (resetSearch) this.searchSource = 'own'
+    } catch (err) {
+      if (prior) await this.search?.restoreConnection(prior)
+      throw err
+    } finally {
+      this.changing = false
+    }
+  }
+  async resetLegacyClaude() {
+    // Settings reset deletes only the legacy slot. Shared provider accounts survive.
+    const legacy = this.entries().find((e) => e.source === oldClaude)
+    if (legacy) {
+      await this.action({ action: 'remove', id: legacy.item.id, version: this.status().version })
+    } else {
+      await this.credentials.removeCredential(oldClaude)
+    }
+  }
+  async clearAll(write: () => Promise<void>) {
+    if (this.busy) throw Error('密钥正在使用，请等待任务完成后再修改')
+    await this.commit(true, write)
+    this.quotas.clear()
   }
   async action(input: ConnectionAction) {
     if (input.action === 'status' || input.action === 'open') return this.status()
@@ -191,11 +243,15 @@ export class ModelConnections {
     const row = 'id' in input ? entries.find((e) => e.item.id === input.id) : undefined
     if (input.action !== 'add' && !row) throw Error('连接不存在')
     const original = row?.item
+    const oldRev = original?.rev
     const oldKey = row ? this.credentials.resolveCredential(row.source)?.apiKey : undefined
     if (input.action === 'quota') {
       if (original?.provider !== 'opencode-go' || !oldKey) throw Error('请选择 Go 订阅')
       this.quotas.delete(original.rev)
-      this.quotas.set(original.rev, await queryGo(oldKey))
+      const usage = await queryGo(oldKey)
+      if (this.changing || this.status().version !== input.version)
+        throw Error('连接已更新，请刷新后核对')
+      this.quotas.set(original.rev, usage)
       return this.status()
     }
     if (
@@ -230,8 +286,17 @@ export class ModelConnections {
           } as ModelConnection)
         : null)
     if (!target) throw Error('请选择连接')
+    const consumer = 'consumer' in input ? input.consumer : undefined
+    if (consumer && !providerConsumers[target.provider].includes(consumer))
+      throw Error('此密钥不支持目标用途')
     const check = () => {
-      if (this.held.has(target.id) || (this.search?.activeRequests && target.bindings.search))
+      const inUse = (c: Consumer) => this.held.has(target.id + '/' + c)
+      if (
+        input.action !== 'rename' &&
+        (consumer
+          ? inUse(consumer)
+          : consumers.some(inUse) || (this.search?.activeRequests && target.bindings.search))
+      )
         throw Error('密钥正在使用，请等待任务完成后再修改')
       if (this.status().version !== input.version) throw Error('连接已更新，请重新核对')
     }
@@ -241,14 +306,17 @@ export class ModelConnections {
       input.action === 'replace' ||
       input.action === 'refresh' ||
       (input.action === 'bind' && input.consumer !== 'search' && !target.bindings[input.consumer])
+    let verifiedModels = target.models
+    let quota: GoUsage | undefined
     if (inspect) {
       const result = await inspectProvider(target.provider, 'key' in input ? input.key : oldKey!)
-      // Authorizing a second consumer must not invalidate an existing legacy Claude model.
-      const existingClaude = target.bindings.claude?.model
+      if (this.changing) throw Error('连接正在更新，请稍后重试')
+      verifiedModels = result.models
+      // Adding a consumer must not invalidate models pinned by another session.
       target.models =
-        input.action === 'bind' && existingClaude && !result.models.includes(existingClaude)
-          ? [...result.models, existingClaude]
-          : result.models
+        input.action === 'bind'
+          ? [...new Set([...target.models, ...verifiedModels])]
+          : verifiedModels
       if (input.action === 'replace') {
         if (
           consumers.some(
@@ -262,7 +330,7 @@ export class ModelConnections {
         target.rev = randomUUID()
         for (const b of Object.values(target.bindings)) if (b) b.generation = randomUUID()
       }
-      if (result.quota) this.quotas.set(target.rev, result.quota)
+      quota = result.quota
     }
     check()
     let resetSearch =
@@ -274,21 +342,20 @@ export class ModelConnections {
       if (input.action === 'unlink' && !target.bindings[input.consumer])
         throw Error('该功能未关联这把密钥')
       const c = input.consumer
-      if (!providerConsumers[target.provider].includes(c)) throw Error('此密钥不支持目标用途')
       const old = items.find((i) => i.provider === target.provider && i.bindings[c])
-      if (old && this.held.has(old.id)) throw Error('原密钥正在使用，请先停止任务')
+      if (old && this.held.has(old.id + '/' + c)) throw Error('原密钥正在使用，请先停止任务')
       if (c === 'search') resetSearch = true
       if (input.action === 'unlink') delete target.bindings[c]
       else {
-        const model = c === 'search' ? 'search' : (input.model ?? target.models[0])
+        const model = c === 'search' ? 'search' : (input.model ?? verifiedModels[0])
         const effort = input.effort ?? 'default'
         if (
           !model ||
-          (c !== 'search' && !target.models.includes(model)) ||
+          (c !== 'search' && !verifiedModels.includes(model)) ||
           !optionsFor(target.provider, c).includes(effort)
         )
           throw Error('模型或推理选项不可用，请重新选择')
-        const preferred = input.preferred || !!old?.bindings[c]?.preferred || c === 'search'
+        const preferred = input.preferred || c === 'search'
         if (preferred) for (const i of items) if (i.bindings[c]) i.bindings[c]!.preferred = false
         if (old && old !== target) delete old.bindings[c]
         target.bindings[c] = {
@@ -299,12 +366,8 @@ export class ModelConnections {
         }
       }
     }
-    if (resetSearch && this.search?.activeRequests) throw Error('联网搜索正在使用密钥，请稍后再试')
-    const prior = this.search?.getStatus()
-    this.changing = true
-    try {
-      if (resetSearch && this.search) await this.search.disableConnection()
-      await this.credentials.updateConnections((records) => {
+    await this.commit(resetSearch, () =>
+      this.credentials.updateConnections((records) => {
         check()
         const secrets = new Map(entries.map((e) => [e.item.id, records[e.source]?.fields.apiKey]))
         for (const { source } of entries) delete records[source]
@@ -317,13 +380,11 @@ export class ModelConnections {
             updatedAt: new Date().toISOString(),
           }
         }
-      })
-    } catch (err) {
-      if (resetSearch && prior) await this.search?.restoreConnection(prior)
-      throw err
-    } finally {
-      this.changing = false
-    }
+      }),
+    )
+    if (oldRev && (input.action === 'remove' || input.action === 'replace'))
+      this.quotas.delete(oldRev)
+    if (quota) this.quotas.set(target.rev, quota)
     return this.status()
   }
 }

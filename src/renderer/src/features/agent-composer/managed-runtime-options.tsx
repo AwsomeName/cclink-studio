@@ -297,7 +297,13 @@ export function ManagedRuntimeOptions({
           <em>来源</em>
         </span>
         <span>
-          <strong>{isOpenCode(runtimeBinding) ? 'API 按量计费' : '仅统计'}</strong>
+          <strong>
+            {isOpenCode(runtimeBinding) && runtimeBinding.selection?.provider === 'opencode-go'
+              ? 'Go 订阅'
+              : isOpenCode(runtimeBinding) || runtimeBinding.kind === 'claude-code'
+                ? 'API 按量计费'
+                : '仅统计'}
+          </strong>
           <em>费用策略</em>
         </span>
       </div>

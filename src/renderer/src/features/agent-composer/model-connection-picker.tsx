@@ -14,7 +14,7 @@ export function ModelConnectionPicker({
   installed: boolean
   close: () => void
 }) {
-  const [items, setItems] = useState<ModelConnection[]>([])
+  const [items, setItems] = useState<ModelConnection[]>()
   const [target, setTarget] = useState('')
   const [draft, setDraft] = useState('')
   const [error, setError] = useState('')
@@ -30,22 +30,31 @@ export function ModelConnectionPicker({
       current = false
     }
   }, [])
+  if (!items) return null
   const choices = items.flatMap((item) =>
     (['opencode', 'claude'] as const).flatMap((agent) => {
       const b = item.bindings[agent]
       return b ? [{ agent, item, b, id: agent + item.id }] : []
     }),
   )
-  if (!choices.length) return null
   const selected = choices.find((c) => c.id === target)
   const selection = binding && 'selection' in binding ? binding.selection : undefined
+  if (!choices.length)
+    return selection ? (
+      <div className="handoff-review">
+        <span>原连接已变更，请重新关联并新建会话</span>
+      </div>
+    ) : null
   const current = choices.find(
     (c) =>
       (isOpenCode(binding)
         ? c.agent === 'opencode'
         : binding?.kind === 'claude-code' && c.agent === 'claude') &&
       (selection
-        ? selection.id === c.item.id && c.b.generation === selection.generation
+        ? selection.id === c.item.id &&
+          selection.provider === c.item.provider &&
+          c.b.generation === selection.generation &&
+          c.item.models.includes(selection.model)
         : c.b.preferred),
   )
   return (

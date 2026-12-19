@@ -53,6 +53,7 @@ function createBridge(
   runtimeStateStore?: AgentRuntimeStateStore,
   apiKey = 'test-key',
   send = vi.fn(),
+  openCode?: import('../runtime-components/opencode-manager').OpenCodeManager,
 ): AgentBridge {
   return new AgentBridge(
     {
@@ -82,6 +83,7 @@ function createBridge(
       claudeConfigDir,
       sessionCompatibilityFingerprint: 'runtime-fingerprint',
       runtimeStateStore,
+      openCode,
     },
   )
 }
@@ -89,6 +91,82 @@ function createBridge(
 describe('AgentBridge main-process Claude session trust', () => {
   beforeEach(() => {
     queryMock.mockReset()
+  })
+
+  it('returns the committed OpenCode selection so a handoff draft can retain it', async () => {
+    const selection = {
+      provider: 'deepseek',
+      model: 'deepseek-v4-pro',
+      effort: 'off',
+      id: 'agent:connection:deepseek',
+      generation: 'g1',
+    } as const
+    const manager = {
+      connections: { resolve: vi.fn(), preferred: () => selection },
+      action: async () => ({
+        configured: true,
+        version: '2.6.4',
+        model: selection.model,
+        selection,
+      }),
+    }
+    const bridge = createBridge(undefined, undefined, undefined, manager as never)
+    try {
+      const result = await bridge.handoff(
+        'agent-default',
+        {
+          from: 'codex',
+          targets: ['opencode'],
+          workspaceRef: { kind: 'local', path: '/workspace' },
+        },
+        () => true,
+      )
+      expect(result).toMatchObject({
+        target: 'opencode',
+        binding: { kind: 'acp', implementationId: 'opencode', selection },
+      })
+    } finally {
+      await bridge.destroy()
+    }
+  })
+
+  it('refuses a different saved model before restoring a trusted OpenCode conversation', async () => {
+    const store = new AgentRuntimeStateStore()
+    const selection = {
+      id: 'agent:connection:legacy-openai',
+      provider: 'openai',
+      model: 'gpt-5.4',
+      generation: 'v1-old',
+      effort: 'high',
+    } as const
+    await store.rememberSession({
+      conversationId: 'persisted',
+      sessionId: 'session',
+      workspaceKey: null,
+      runtimeBindingKey: 'acp:opencode',
+      selection,
+      updatedAt: Date.now(),
+      compatibilityFingerprint: 'a'.repeat(64),
+    })
+    const resolve = vi.fn()
+    const bridge = createBridge(store, undefined, undefined, { connections: { resolve } } as never)
+    try {
+      const restore = (model: string) =>
+        bridge.restoreConversation(
+          'persisted',
+          null,
+          createDefaultAgentConversationConfiguration(),
+          null,
+          [],
+          { kind: 'acp', implementationId: 'opencode', selection: { ...selection, model } },
+        )
+      expect(() => restore('gpt-5')).toThrow('新建会话')
+      expect(resolve).not.toHaveBeenCalled()
+      restore(selection.model)
+      expect(resolve).toHaveBeenCalledWith('opencode', selection)
+    } finally {
+      await bridge.destroy()
+    }
   })
 
   it('binds own-login Claude independently from Studio credentials and session trust', async () => {

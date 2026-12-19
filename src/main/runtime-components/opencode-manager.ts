@@ -124,7 +124,7 @@ export class OpenCodeManager {
       configured: !!fields?.apiKey || !!selected,
       models,
       model: models.includes(model) ? model : undefined,
-      effort: this.preferences?.effort ?? 'default',
+      effort: selection?.effort ?? this.preferences?.effort ?? 'default',
       version: this.invalid ? undefined : entry?.version,
       available: releases[0]?.version,
     }
@@ -221,6 +221,7 @@ export class OpenCodeManager {
     workspace: string,
     confirm: (model: string) => Promise<boolean>,
     selection?: ModelSelection,
+    signal?: AbortSignal,
   ): Promise<OpenCodeLease> {
     await this.init()
     if (this.mutating || this.controller) throw Error('OpenCode 正在更新，请稍后再试')
@@ -238,6 +239,7 @@ export class OpenCodeManager {
       if (!key || !model) throw Error('请在设置 → Agent 与模型 → 本机 OpenCode 验证密钥并选择模型')
       const executable = program(this.root, entry)
       await verifyBinary(executable, entry)
+      signal?.throwIfAborted()
       const grant = createHash('sha256')
         .update(JSON.stringify([workspace, model, effort, key, selection]))
         .digest('hex')
@@ -253,6 +255,7 @@ export class OpenCodeManager {
             (provider === 'opencode-go' ? '（Go 超限可能使用余额）' : '')
           : model
         if (!(await confirm(desc))) throw Error('未授权本次会话使用模型服务')
+        signal?.throwIfAborted()
         this.grants.set(id, grant)
       }
       const home = join(

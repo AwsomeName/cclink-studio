@@ -105,9 +105,9 @@ export class WebSearchService {
   }
   private sharedKey?: () => string | null
   private inflight = 0
-  private verifying = false
+  private verifying?: { options: WebSearchCallOptions; settings: WebSearchSettingsInput }
   get activeRequests() {
-    return this.inflight
+    return this.inflight + (this.verifying ? 1 : 0)
   }
   useConnection(resolve: () => string | null) {
     this.sharedKey = resolve
@@ -120,12 +120,19 @@ export class WebSearchService {
     }
     await this.persist()
   }
-  async restoreConnection(prior: WebSearchStatus) {
-    const { enabled, keySource, monthlyLimit, resultCount, backends, lastVerifiedAt } = prior
+  // Recovery must still work when credential metadata cannot be resolved.
+  connectionSnapshot() {
+    const { enabled, keySource } = this.state.settings
+    return { enabled, keySource, lastVerifiedAt: this.state.lastVerifiedAt }
+  }
+  async restoreConnection(
+    prior: Pick<WebSearchStatus, 'enabled' | 'keySource' | 'lastVerifiedAt'>,
+  ) {
+    const { enabled, keySource, lastVerifiedAt } = prior
     this.state = {
       ...this.state,
       lastVerifiedAt,
-      settings: { enabled, keySource, monthlyLimit, resultCount, backends },
+      settings: { ...this.state.settings, enabled, keySource },
     }
     await this.persist()
   }
@@ -150,7 +157,10 @@ export class WebSearchService {
   }
 
   getStatus(): WebSearchStatus {
-    const settings = this.state.settings
+    return this.statusFor(this.state.settings)
+  }
+
+  private statusFor(settings: WebSearchSettingsInput): WebSearchStatus {
     const usage = this.currentUsage()
     const agentKeyAvailable = Boolean(this.deps.resolveAgentKey())
     const ownKeyConfigured = Boolean(this.deps.resolveOwnKey())
@@ -219,45 +229,44 @@ export class WebSearchService {
       50,
       Math.max(1, Math.trunc(input.count ?? this.state.settings.resultCount)),
     )
-    const key = this.requireUsableKey()
-    const body = await this.call(
-      key,
-      '/v1/tools/search',
-      {
-        query,
-        count,
-        need_content: input.needContent === true,
-      },
-      options,
-    )
-    const results = z
-      .object({
-        results: z.array(
-          z
-            .object({
-              title: z.string().catch(''),
-              url: z.string().catch(''),
-              snippet: z.string().catch(''),
-              summary: z.string().catch(''),
-              content: z.string().catch(''),
-              site_name: z.string().nullable().catch(null),
-              date: z.string().nullable().catch(null),
-            })
-            .passthrough(),
-        ),
-      })
-      .parse(body).results
-    // DeepSeek bills only non-empty results; count the same way.
-    await this.record(options.source, 'search', results.length > 0)
-    return results.map((item) => ({
-      title: item.title,
-      url: item.url,
-      snippet: item.snippet,
-      summary: item.summary,
-      ...(item.content ? { content: item.content.slice(0, MAX_RESULT_CONTENT_CHARACTERS) } : {}),
-      siteName: item.site_name ?? null,
-      date: item.date ?? null,
-    }))
+    return this.withKey('search', options, async (key) => {
+      const body = await this.call(
+        key,
+        '/v1/tools/search',
+        {
+          query,
+          count,
+          need_content: input.needContent === true,
+        },
+        options,
+      )
+      const results = z
+        .object({
+          results: z.array(
+            z
+              .object({
+                title: z.string().catch(''),
+                url: z.string().catch(''),
+                snippet: z.string().catch(''),
+                summary: z.string().catch(''),
+                content: z.string().catch(''),
+                site_name: z.string().nullable().catch(null),
+                date: z.string().nullable().catch(null),
+              })
+              .passthrough(),
+          ),
+        })
+        .parse(body).results
+      return results.map((item) => ({
+        title: item.title,
+        url: item.url,
+        snippet: item.snippet,
+        summary: item.summary,
+        ...(item.content ? { content: item.content.slice(0, MAX_RESULT_CONTENT_CHARACTERS) } : {}),
+        siteName: item.site_name ?? null,
+        date: item.date ?? null,
+      }))
+    })
   }
 
   async fetchPage(
@@ -273,42 +282,42 @@ export class WebSearchService {
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password)
       throw new WebSearchError('INVALID_INPUT', '只能读取不含账号密码的 http(s) 网址')
     if (url.href.length > 8192) throw new WebSearchError('INVALID_INPUT', '网址过长')
-    const key = this.requireUsableKey()
-    const body = await this.call(key, '/v1/tools/fetch', { url: url.href }, options)
-    const page = z.object({ title: z.string().catch(''), content: z.string() }).parse(body)
-    await this.record(options.source, 'fetch', true)
-    return {
-      url: url.href,
-      title: page.title,
-      content: page.content.slice(0, MAX_FETCH_CHARACTERS),
-      truncated: page.content.length > MAX_FETCH_CHARACTERS,
-    }
+    return this.withKey('fetch', options, async (key) => {
+      const body = await this.call(key, '/v1/tools/fetch', { url: url.href }, options)
+      const page = z.object({ title: z.string().catch(''), content: z.string() }).parse(body)
+      return {
+        url: url.href,
+        title: page.title,
+        content: page.content.slice(0, MAX_FETCH_CHARACTERS),
+        truncated: page.content.length > MAX_FETCH_CHARACTERS,
+      }
+    })
   }
 
   /** One real search and one real fetch; enables the service only when both succeed. */
   async verify(input: WebSearchSettingsInput): Promise<WebSearchVerifyResult> {
     const validated = webSearchSettingsSchema.parse(input)
-    if (this.verifying) throw Error('正在验证搜索连接')
-    this.inflight++
-    this.verifying = true
-    const previous = this.state.settings
-    this.state = {
-      ...this.state,
-      settings: { ...validated, enabled: true },
-    }
+    if (this.activeRequests) throw Error('请等待当前搜索或验证结束')
+    const usage = this.currentUsage()
+    if (validated.monthlyLimit && usage.search + usage.fetch + 2 > validated.monthlyLimit)
+      return { success: false, message: '验证需要两次调用，本月剩余额度不足' }
+    // Keep draft settings private until both requests and the settings write succeed.
+    const options: WebSearchCallOptions = { source: 'verify' }
+    const settings = { ...validated, enabled: true }
+    this.verifying = { options, settings }
     try {
       const query = 'DeepSeek API 文档'
       let started = Date.now()
-      const results = await this.search({ query, count: 5 }, { source: 'verify' })
+      const results = await this.search({ query, count: 5 }, options)
       const search = { query, resultCount: results.length, durationMs: Date.now() - started }
       if (!results.length)
         throw new WebSearchError('UPSTREAM', '搜索请求成功，但没有返回结果；请稍后重试')
       const target = 'https://api-docs.deepseek.com/'
       started = Date.now()
-      const page = await this.fetchPage({ url: target }, { source: 'verify' })
-      this.verifying = false
-      this.state.lastVerifiedAt = this.now().toISOString()
-      await this.persist()
+      const page = await this.fetchPage({ url: target }, options)
+      const next = { ...this.state, settings, lastVerifiedAt: this.now().toISOString() }
+      await this.persist(next)
+      this.state = next
       return {
         success: true,
         message: '联网搜索可用',
@@ -321,12 +330,9 @@ export class WebSearchService {
         },
       }
     } catch (error) {
-      this.verifying = false
-      this.state = { ...this.state, settings: { ...validated, enabled: previous.enabled } }
-      await this.persist()
       return { success: false, message: error instanceof Error ? error.message : '验证失败' }
     } finally {
-      this.inflight--
+      this.verifying = undefined
     }
   }
 
@@ -339,8 +345,16 @@ export class WebSearchService {
     return (source === 'agent' ? this.deps.resolveAgentKey() : this.deps.resolveOwnKey()) || null
   }
 
-  private requireUsableKey(): string {
-    const status = this.getStatus()
+  private async withKey<T>(
+    kind: 'search' | 'fetch',
+    options: WebSearchCallOptions,
+    run: (key: string) => Promise<T>,
+  ): Promise<T> {
+    if (options.signal?.aborted) throw new WebSearchError('CANCELLED', '已取消')
+    if (this.verifying && this.verifying.options !== options)
+      throw new WebSearchError('DISABLED', '请等待搜索验证结束')
+    const settings = this.verifying?.settings ?? this.state.settings
+    const status = this.statusFor(settings)
     if (status.state === 'disabled') throw new WebSearchError('DISABLED', '联网搜索未启用')
     if (status.state === 'missing-key') throw new WebSearchError('MISSING_KEY', status.reason!)
     if (status.state === 'limit-reached')
@@ -348,7 +362,25 @@ export class WebSearchService {
         'LIMIT_REACHED',
         `${status.reason}，已停止调用。可在设置中提高上限，或下月再用。`,
       )
-    return this.resolveKey(this.state.settings.keySource)!
+    // Reserve a possible billed call until the result has been classified and recorded.
+    if (
+      settings.monthlyLimit &&
+      status.usage.search + status.usage.fetch + this.inflight >= settings.monthlyLimit
+    )
+      throw new WebSearchError('LIMIT_REACHED', '本月剩余额度已有请求正在使用，请稍后再试')
+    const key = this.resolveKey(settings.keySource)
+    if (!key) throw new WebSearchError('MISSING_KEY', '请重新关联搜索密钥')
+    this.inflight++
+    let result: T
+    try {
+      result = await run(key)
+    } finally {
+      this.inflight--
+    }
+    // Exchange the reservation for a recorded call before yielding to the next request.
+    // Empty searches are not billed.
+    await this.record(options.source, kind, !Array.isArray(result) || result.length > 0)
+    return result
   }
 
   private async call(
@@ -357,7 +389,6 @@ export class WebSearchService {
     payload: Record<string, unknown>,
     options: WebSearchCallOptions,
   ): Promise<unknown> {
-    this.inflight++
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort('timeout'), REQUEST_TIMEOUT_MS)
     const forward = () => controller.abort('cancelled')
@@ -395,7 +426,6 @@ export class WebSearchService {
           : new WebSearchError('TIMEOUT', 'DeepSeek 在 30 秒内没有响应')
       throw new WebSearchError('UPSTREAM', '无法连接 DeepSeek，请检查网络')
     } finally {
-      this.inflight--
       clearTimeout(timer)
       options.signal?.removeEventListener('abort', forward)
     }
@@ -426,15 +456,9 @@ export class WebSearchService {
     await this.persist()
   }
 
-  private persist(): Promise<void> {
+  private persist(state = this.state): Promise<void> {
     if (!this.loaded) return Promise.resolve()
-    const snapshot = JSON.stringify(
-      this.verifying
-        ? { ...this.state, settings: { ...this.state.settings, enabled: false } }
-        : this.state,
-      null,
-      2,
-    )
+    const snapshot = JSON.stringify(state, null, 2)
     const path = this.deps.statePath
     this.writes = this.writes
       .catch(() => undefined)

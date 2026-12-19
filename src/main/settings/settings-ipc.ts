@@ -7,6 +7,7 @@
  * - settings:reset   — 恢复默认设置
  */
 
+import { agentRuntimeBindingsEqual } from '../../shared/agent-runtime'
 import type { SettingsService } from './settings-service'
 import type { AppSettings } from './types'
 import type { AgentCredentialMutation } from '../credentials/credentials-ipc'
@@ -529,6 +530,12 @@ export function registerSettingsIpc(
           }
         }
 
+        const managed =
+          settings.apiKey === 'studio-managed-connection'
+            ? settingsService.managedClaudeConnection()
+            : undefined
+        if (settings.apiKey === 'studio-managed-connection' && !managed)
+          throw Error('连接已变更，请重新选择后测试')
         const runtimeProbe = await runtimeManager.probe(selection)
         if (!runtimeProbe.success) {
           return {
@@ -542,9 +549,21 @@ export function registerSettingsIpc(
           }
         }
 
+        if (
+          managed &&
+          !agentRuntimeBindingsEqual(
+            { kind: 'claude-code', selection: managed.selection },
+            {
+              kind: 'claude-code',
+              selection: settingsService.managedClaudeConnection()?.selection,
+            },
+          )
+        )
+          throw Error('连接已变更，请重新选择后测试')
         return {
           success: true,
           result: await runClaudeModelConnectionTest({
+            ...(managed ? { managed } : {}),
             runtime: runtimeProbe.runtime,
             claudeConfigDir: join(app.getPath('userData'), 'agent-runtime', 'claude-api'),
             apiFormat: settings.apiFormat,

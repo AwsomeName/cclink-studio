@@ -833,7 +833,8 @@ export function SettingsPage({
     if (
       !window.confirm(
         '把所有设置恢复为默认值？不只是本页，无法撤销。\n\n' +
-          '会删除已保存的 Claude Code 和 Meshy 密钥，并清空工作台名称和图标、GitHub 用户名、自定义快捷键、网络代理和最近项目列表。' +
+          '会删除旧版或自定义 Claude Code 密钥和 Meshy 密钥。已迁移或新建的服务商账户及关联会保留。' +
+          '会清空工作台名称和图标、GitHub 用户名、自定义快捷键、网络代理和最近项目列表。' +
           '项目文件不受影响。',
       )
     )

@@ -97,7 +97,7 @@ export class OpenCodeBackend implements IAgentBackend {
     const cwd = await realpath(backendWorkspacePath(o))
     const workspaceKey = o.resourceContext?.workspace.key ?? cwd
     signal.throwIfAborted()
-    const lease = await manager.acquire(id, workspaceKey, confirm, this.config.selection)
+    const lease = await manager.acquire(id, workspaceKey, confirm, this.config.selection, signal)
     let token: string | undefined
     let endpoint: Awaited<ReturnType<typeof openResponsesEndpoint>> | undefined
     let session: Awaited<ReturnType<typeof openCodeSession>> | undefined

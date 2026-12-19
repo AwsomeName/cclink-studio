@@ -259,6 +259,13 @@ export class SettingsService {
       apiFormat: this.store.apiFormat,
     }
   }
+  /** Main-process snapshot for a user-initiated Claude connection test. */
+  managedClaudeConnection() {
+    const registry = this.credentialService.connections
+    const selection = registry?.preferred('claude')
+    if (!registry || !selection) return undefined
+    return { registry, selection, label: registry.resolve('claude', selection).item.label }
+  }
   private selectedClaude() {
     try {
       return this.credentialService.connections?.preferred('claude')
@@ -312,14 +319,15 @@ export class SettingsService {
   }
 
   async setSecret(key: SettingsSecretKey, value: string): Promise<SettingsSecretStatus> {
-    if (key === 'apiKey' && this.selectedClaude()) throw Error('请在服务商与密钥中替换已关联密钥')
     const normalized = normalizeLegacySecret(value)
     if (!normalized) throw new Error('凭证不能为空')
     return this.enqueueMutation(async () => {
+      if (key === 'apiKey' && this.selectedClaude()) throw Error('请在服务商与密钥中替换已关联密钥')
       await this.credentialService.setCredential({
         id: credentialIdFor(key),
         kind: 'api-key',
-        fields: { apiKey: normalized },
+        fields:
+          key === 'apiKey' ? { apiKey: normalized, claudeOnly: 'true' } : { apiKey: normalized },
       })
       this.migrationBlocked = false
       await this.saveState()
@@ -328,8 +336,8 @@ export class SettingsService {
   }
 
   async clearSecret(key: SettingsSecretKey): Promise<SettingsSecretStatus> {
-    if (key === 'apiKey' && this.selectedClaude()) throw Error('请在服务商与密钥中管理已关联密钥')
     return this.enqueueMutation(async () => {
+      if (key === 'apiKey' && this.selectedClaude()) throw Error('请在服务商与密钥中管理已关联密钥')
       this.migrationBlocked = false
       await this.saveState()
       // A settings write failure must not leave a removed key cached by the
@@ -339,26 +347,29 @@ export class SettingsService {
     })
   }
 
+  private assertKeyDestination(next: Pick<AppSettings, 'provider' | 'apiBaseUrl'>) {
+    if (
+      (next.provider !== this.store.provider || next.apiBaseUrl !== this.store.apiBaseUrl) &&
+      this.credentialService.resolveCredential(AGENT_CREDENTIAL_ID)?.apiKey
+    )
+      throw new Error('服务商或 API 地址已变更，请重新填写对应的 API Key')
+  }
+
   async saveClaudeConnection(input: ClaudeConnectionInput): Promise<AppSettings> {
     const { apiKey, ...connection } = parseClaudeConnectionInput(input)
     return this.enqueueMutation(async () => {
-      const previousKey = this.credentialService.resolveCredential(AGENT_CREDENTIAL_ID)?.apiKey
+      const previous = this.credentialService.resolveCredential(AGENT_CREDENTIAL_ID)
+      const previousKey = previous?.apiKey
       if (this.selectedClaude())
         throw Error('请在 Agent 与模型管理已关联的账户，先解除默认关联再切换专用配置')
       if (!apiKey && !previousKey) throw new Error('请填写 API Key')
-      if (
-        !apiKey &&
-        (connection.provider !== this.store.provider ||
-          connection.apiBaseUrl !== this.store.apiBaseUrl)
-      ) {
-        throw new Error('服务商或 API 地址已变更，请重新填写对应的 API Key')
-      }
+      if (!apiKey) this.assertKeyDestination(connection)
       const nextStore = { ...this.store, ...connection, apiFormat: 'anthropic' as const }
       if (apiKey) {
         await this.credentialService.setCredential({
           id: AGENT_CREDENTIAL_ID,
           kind: 'api-key',
-          fields: { apiKey },
+          fields: { apiKey, claudeOnly: 'true' },
         })
       }
       try {
@@ -370,7 +381,7 @@ export class SettingsService {
               await this.credentialService.setCredential({
                 id: AGENT_CREDENTIAL_ID,
                 kind: 'api-key',
-                fields: { apiKey: previousKey },
+                fields: { ...previous },
               })
             } else {
               await this.credentialService.removeCredential(AGENT_CREDENTIAL_ID)
@@ -436,6 +447,7 @@ export class SettingsService {
         throw new Error('请先通过文件夹选择器指定自定义保存目录')
       const normalized = normalizeClaudeRuntimeSettingsUpdate(this.store, filtered)
       const nextStore = { ...this.store, ...normalized }
+      this.assertKeyDestination(nextStore)
       assertValidNetworkProxy(nextStore)
       await this.saveState(nextStore)
       this.store = nextStore
@@ -450,7 +462,9 @@ export class SettingsService {
    */
   async reset(): Promise<AppSettings> {
     return this.enqueueMutation(async () => {
-      await this.credentialService.removeCredential(AGENT_CREDENTIAL_ID)
+      const registry = this.credentialService.connections
+      if (registry) await registry.resetLegacyClaude()
+      else await this.credentialService.removeCredential(AGENT_CREDENTIAL_ID)
       await this.credentialService.removeCredential(CODEX_ACP_CREDENTIAL_ID)
       await this.credentialService.removeCredential(MESHY_CREDENTIAL_ID)
       this.migrationBlocked = false
@@ -480,6 +494,7 @@ export class SettingsService {
     }
     return this.enqueueMutation(async () => {
       const nextStore = { ...this.store, [key]: DEFAULT_SETTINGS[key] }
+      this.assertKeyDestination(nextStore)
       await this.saveState(nextStore)
       this.store = nextStore
       return this.getAll()

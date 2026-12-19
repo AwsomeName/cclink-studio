@@ -178,3 +178,77 @@ describe('WebSearchToolModule visibility', () => {
     expect(out.results[0].url).toBe('https://example.com/0')
   })
 })
+
+describe('WebSearchService billing boundaries', () => {
+  it('keeps verification private until both calls succeed and restores settings on failure', async () => {
+    const service = create()
+    await service.load()
+    let reply!: (r: Response) => void
+    fetchMock
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            reply = resolve
+          }),
+      )
+      .mockResolvedValue(json(401, {}))
+    const pending = service.verify({ ...DEFAULT_WEB_SEARCH_SETTINGS, monthlyLimit: 19 })
+    try {
+      expect(service.getStatus()).toMatchObject({ state: 'disabled', enabled: false })
+      await expect(
+        service.fetchPage({ url: 'https://example.com' }, { source: 'techdaily' }),
+      ).rejects.toMatchObject({ code: 'DISABLED' })
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    } finally {
+      reply(json(200, result(1)))
+      await pending
+    }
+    expect(await pending).toMatchObject({ success: false })
+    const restarted = create()
+    await restarted.load()
+    expect(restarted.getStatus()).toMatchObject({
+      ...DEFAULT_WEB_SEARCH_SETTINGS,
+      usage: { search: 1, failed: 1 },
+    })
+  })
+
+  it('reserves the last monthly call for a pending request and releases it on empty results', async () => {
+    const service = create()
+    await service.load()
+    await service.saveSettings({ ...DEFAULT_WEB_SEARCH_SETTINGS, enabled: true, monthlyLimit: 1 })
+    let reply!: (r: Response) => void
+    fetchMock
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            reply = resolve
+          }),
+      )
+      .mockImplementation(async () => json(200, { content: 'ok' }))
+    const first = service.search({ query: 'first' }, { source: 'codex' })
+    const next = () => service.fetchPage({ url: 'https://example.com' }, { source: 'techdaily' })
+    try {
+      await expect(next()).rejects.toMatchObject({ code: 'LIMIT_REACHED' })
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    } finally {
+      reply(json(200, result(0)))
+      await first
+    }
+    await expect(next()).resolves.toMatchObject({ content: 'ok' })
+    expect(service.getStatus().state).toBe('limit-reached')
+  })
+
+  it('does not spend a single remaining call on a two-call verification or a cancelled request', async () => {
+    const service = create()
+    await service.load()
+    fetchMock.mockImplementation(async () => json(200, result(1)))
+    const input = { ...DEFAULT_WEB_SEARCH_SETTINGS, enabled: true, monthlyLimit: 1 }
+    await service.saveSettings(input)
+    const verify = await service.verify(input)
+    expect(verify.success).toBe(false)
+    await expect(
+      service.search({ query: 'test' }, { source: 'decision', signal: AbortSignal.abort() }),
+    ).rejects.toMatchObject({ code: 'CANCELLED' })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+})

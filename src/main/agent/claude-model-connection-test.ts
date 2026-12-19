@@ -1,3 +1,7 @@
+import {
+  openClaudeConnection,
+  type ClaudeConnection,
+} from '../agent-core/backends/claude-connection'
 import { spawnClaudeProcess } from '../agent-core/runtime/claude-process-launch'
 import { tmpdir } from 'os'
 import { query, type Query, type SDKAssistantMessageError } from '@anthropic-ai/claude-agent-sdk'
@@ -25,6 +29,7 @@ export interface ClaudeModelConnectionTestInput {
   apiKey: string
   modelName: string
   timeoutMs?: number
+  managed?: ClaudeConnection
   createUsageObserver?: CreateModelUsageObserver
 }
 
@@ -47,10 +52,10 @@ export async function testClaudeModelConnection(
   dependencies: ClaudeModelConnectionTestDependencies = DEFAULT_DEPENDENCIES,
 ): Promise<ClaudeModelConnectionTestResult> {
   const startedAt = dependencies.now()
-  const apiKey = input.apiKey.trim()
+  let apiKey = input.apiKey.trim()
   const modelName = input.modelName.trim()
 
-  if (!apiKey) {
+  if (!apiKey || (apiKey === 'studio-managed-connection' && !input.managed)) {
     return failed('AUTH_REQUIRED', '请先保存 API Key，再测试连接。', startedAt, dependencies)
   }
   if (input.apiFormat !== 'anthropic') {
@@ -66,6 +71,8 @@ export async function testClaudeModelConnection(
   }
 
   const abortController = new AbortController()
+  let local: Awaited<ReturnType<typeof openClaudeConnection>> | undefined
+  let succeeded = false
   let timedOut = false
   const timeout = setTimeout(() => {
     timedOut = true
@@ -84,6 +91,10 @@ export async function testClaudeModelConnection(
   }
 
   try {
+    if (input.managed) {
+      local = await openClaudeConnection(input.managed, abortController.signal)
+      apiKey = local.token
+    }
     await prepareClaudeConfigDirectory(input.claudeConfigDir)
     sdkQuery = dependencies.createQuery({
       prompt: `Reply with exactly ${CONNECTION_TEST_MARKER}. Do not use tools.`,
@@ -94,7 +105,7 @@ export async function testClaudeModelConnection(
         env: buildClaudeProcessEnvironment({
           configDir: input.claudeConfigDir,
           apiKey,
-          apiBaseUrl: input.apiBaseUrl,
+          apiBaseUrl: local?.url ?? input.apiBaseUrl,
         }),
         settingSources: [],
         spawnClaudeCodeProcess: spawnClaudeProcess,
@@ -120,6 +131,7 @@ export async function testClaudeModelConnection(
         return connectionFailure(detail, assistantError, apiKey, timedOut, startedAt, dependencies)
       }
 
+      succeeded = true
       return {
         success: true,
         message: '连接成功，API Key 和模型均可用。',
@@ -148,12 +160,16 @@ export async function testClaudeModelConnection(
     )
   } finally {
     try {
-      usage?.finish(timedOut ? 'interrupted' : 'failed')
+      usage?.finish(timedOut ? 'interrupted' : succeeded ? 'succeeded' : 'failed')
     } catch {
       console.warn('[ModelUsage] connection-test final recording failed')
     }
     clearTimeout(timeout)
-    sdkQuery?.close()
+    try {
+      sdkQuery?.close()
+    } finally {
+      local?.close()
+    }
   }
 }
 

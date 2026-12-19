@@ -1,0 +1,451 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>智能眼镜 · 装配与选件</title>
+<style>
+html{color-scheme:light dark;background:light-dark(#e8ebef,#121416)}
+body{max-width:1250px;margin:0 auto;padding:clamp(3px,1.3vw,22px)}
+button:enabled{cursor:pointer}
+</style>
+</head>
+<body>
+<div id="atlas-eyewear" lang="zh-CN">
+<style>
+#atlas-eyewear{color-scheme:light dark;--paper:light-dark(#fff,#202228);--side:light-dark(#f8f9fb,#1b1d22);--line:light-dark(#e0e4eb,#363944);--soft:light-dark(#eceff5,#2e313c);--fg:light-dark(#1d2534,#eef1f9);--dim:light-dark(#606b7c,#a9b2c3);--hot:light-dark(#225cde,#8cb6ff);--wash:light-dark(#e4edff,#293c60);--cta:light-dark(#295de0,#3367e9);--on:light-dark(#fff,#fff);--success:light-dark(#147c58,#67d8b0);--ground:light-dark(#e9eef5,#262b35);--rule:light-dark(#d9e0ea,#323946);--ui:13px;container:atlas/inline-size;background:var(--paper);color:var(--fg);border:1px solid var(--line);border-radius:12px;overflow:clip;font:var(--ui)/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;text-align:left;font-variant-numeric:tabular-nums}
+#atlas-eyewear *{box-sizing:border-box}
+#atlas-eyewear :is(h3,p,form){margin:0}
+#atlas-eyewear :is(button,input){font:inherit;color:inherit;margin:0}
+#atlas-eyewear button{background:transparent;display:inline-flex;justify-content:center;align-items:center;gap:6px;line-height:1.35;padding:7px 9px;border:1px solid transparent;border-radius:7px;white-space:normal;min-height:32px}
+#atlas-eyewear button:hover:enabled{background:var(--soft)}
+#atlas-eyewear button:disabled{opacity:.45}
+#atlas-eyewear :is(.row,.bar,.group,.tools,.status){display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#atlas-eyewear .between{justify-content:space-between}
+#atlas-eyewear .grow{flex:1}
+#atlas-eyewear .bar{border-bottom:1px solid var(--line);padding:11px 14px;gap:10px}
+#atlas-eyewear .logo{display:inline-flex;padding:5px;border-radius:7px;color:var(--on);background:var(--cta)}
+#atlas-eyewear :is(small,.note){color:var(--dim);font-size:12px}
+#atlas-eyewear :is(strong,b){font-weight:600}
+#atlas-eyewear svg{display:block;flex-shrink:0}
+#atlas-eyewear .layout{display:grid;grid-template-columns:164px minmax(0,1fr) 224px}
+#atlas-eyewear .pane{display:flex;flex-direction:column;background:var(--side);border-right:1px solid var(--line);padding:14px 9px 10px}
+#atlas-eyewear .pane>.row{padding:0 5px}
+#atlas-eyewear .pane .tree{margin-top:13px}
+#atlas-eyewear .group{padding:10px 5px 5px;color:var(--dim);font-size:12px}
+#atlas-eyewear .item{display:flex;align-items:center;border-radius:6px;margin:2px 0}
+#atlas-eyewear .item button{justify-content:flex-start;padding:7px 5px}
+#atlas-eyewear .item .eye{color:var(--dim);padding:6px}
+#atlas-eyewear .item.active,#atlas-eyewear button[aria-pressed=true]{background:var(--wash);color:var(--hot);font-weight:600}
+#atlas-eyewear .item:not(.active).over{background:var(--soft)}
+#atlas-eyewear .item .gone{opacity:.54;text-decoration:line-through}
+#atlas-eyewear .item .index{font-size:11px;min-width:18px;text-align:center;letter-spacing:.4px}
+#atlas-eyewear .solid{border-color:var(--line);background:var(--paper)}
+#atlas-eyewear .primary{background:var(--cta);color:var(--on);font-weight:500;padding:9px}
+#atlas-eyewear button.primary:enabled:hover{background:color-mix(in srgb,var(--cta),var(--fg) 15%)}
+#atlas-eyewear .canvas{position:relative;min-height:472px;overflow:hidden;background:radial-gradient(ellipse at 48% 38%,color-mix(in srgb,var(--paper),var(--ground) 62%) 0,transparent 68%),linear-gradient(var(--rule) 1px,transparent 1px) center/32px 32px,linear-gradient(90deg,var(--rule) 1px,transparent 1px) center/32px 32px,var(--ground)}
+#atlas-eyewear canvas{display:block;position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+#atlas-eyewear canvas:active{cursor:grabbing}
+#atlas-eyewear .tools{position:absolute;left:50%;transform:translateX(-50%);width:max-content;max-width:96%;top:13px;justify-content:center}
+#atlas-eyewear .float{display:flex;align-items:center;padding:3px;border:1px solid var(--line);background:var(--paper);box-shadow:0 3px 10px #1118270c;border-radius:9px;gap:2px;font-size:12px}
+#atlas-eyewear .float button{padding:6px 9px}
+#atlas-eyewear .view{position:absolute;bottom:13px;right:12px}
+#atlas-eyewear .status{position:absolute;left:12px;bottom:21px;color:var(--dim);font-size:12px;pointer-events:none}
+#atlas-eyewear .extra{position:absolute;left:12px;bottom:66px;right:12px;display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap}
+#atlas-eyewear .extra label{padding:7px 12px;background:var(--paper);border-radius:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center;font-size:12px}
+#atlas-eyewear input[type=range]{accent-color:var(--hot);width:112px}
+#atlas-eyewear .chat{border-left:1px solid var(--line);padding:15px 13px 13px;display:flex;flex-direction:column;gap:15px}
+#atlas-eyewear .chat h3{font-size:15px;font-weight:600;line-height:1.5}
+#atlas-eyewear .blue{color:var(--hot)}
+#atlas-eyewear .stack{display:flex;flex-direction:column;gap:7px}
+#atlas-eyewear .user{padding:10px 12px;border-radius:12px 12px 2px 12px;background:var(--wash);margin-left:10px}
+#atlas-eyewear .info{padding:11px 0;border-block:1px solid var(--line);font-size:12px}
+#atlas-eyewear .chat .entry{border:1px solid var(--line);background:var(--side);border-radius:10px;padding:7px}
+#atlas-eyewear .entry input{padding:4px 2px 8px;width:100%;border:none;background:transparent;font-size:13px}
+#atlas-eyewear .entry button{padding:5px;min-height:26px}
+#atlas-eyewear .foot{padding:7px 13px;background:var(--side);color:var(--dim);border-top:1px solid var(--line);font-size:12px}
+#atlas-eyewear .foot .ok{color:var(--success)}
+#atlas-eyewear [hidden]{display:none!important}
+@container atlas (min-width:711px){#atlas-eyewear .canvas{min-height:580px}}
+@container atlas (max-width:900px){
+ #atlas-eyewear .layout{grid-template-columns:144px minmax(0,1fr) 202px}
+ #atlas-eyewear .chat{padding:12px 10px}
+ #atlas-eyewear .status{bottom:62px}
+ #atlas-eyewear .extra{bottom:90px}
+ #atlas-eyewear .pane{padding-inline:6px}
+ #atlas-eyewear .float button{padding:5px 6px}
+}
+@container atlas (max-width:710px){
+ #atlas-eyewear .layout{display:flex;flex-direction:column}
+ #atlas-eyewear .pane{border-right:0;border-bottom:1px solid var(--line);padding:7px}
+ #atlas-eyewear .pane .tree{display:grid;grid-template-columns:repeat(4,1fr);margin:4px 0 0}
+ #atlas-eyewear .item{margin:0}
+ #atlas-eyewear .pane :is(.group,.grow+.solid,.index,.eye){display:none}
+ #atlas-eyewear .pane .item button{justify-content:center;font-size:12px;padding:4px}
+ #atlas-eyewear .chat{border-left:0;border-top:1px solid var(--line);gap:10px}
+ #atlas-eyewear .canvas{min-height:clamp(354px,76cqi,456px)}
+ #atlas-eyewear .actions{flex-direction:row;flex-wrap:wrap}
+ #atlas-eyewear .actions button{flex:auto}
+ #atlas-eyewear .status{display:none}
+ #atlas-eyewear .extra{bottom:57px}
+ #atlas-eyewear .bar{gap:6px;padding:9px}
+ #atlas-eyewear .mobile{display:none}
+}
+@media(pointer:coarse){#atlas-eyewear button,#atlas-eyewear .entry button{min-height:44px}#atlas-eyewear .entry input{font-size:16px}}
+</style>
+<div class="bar"><span class="logo"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 7 12 2 22 7V17L12 22 2 17ZM2 7 12 12 22 7M12 12V22M7 4.5 17 9.5V15"/></svg></span><strong>产品设计</strong><small>/</small><strong>智能眼镜</strong><small data-el="rev">V1</small><div class="grow"></div><small>装配交互原型</small></div>
+<div class="layout">
+ <div class="pane">
+  <div class="row between"><strong>装配结构</strong><small>8 件</small></div>
+  <div class="tree" data-el="tree"></div>
+  <div class="grow"></div><button class="solid cursor-interaction" data-do="all">显示全部</button>
+ </div>
+ <div class="canvas">
+  <canvas data-el="lens" aria-label="眼镜装配示例。点选零件，拖动旋转。也可以用左侧结构树选件。"></canvas>
+  <div class="tools"><div class="float" data-el="views"></div></div>
+  <div class="status" data-el="hint"></div>
+  <div class="view float" data-el="orbit"></div>
+  <div class="extra"><label data-el="change" hidden>外侧隆起 <input data-el="rise" type="range" min="0" max="10" value="5"><b data-el="value"></b></label></div>
+ </div>
+ <div class="chat">
+  <div class="row"><span data-el="spark" class="blue"></span><strong>AI 设计助手</strong><div class="grow"></div><small>模拟</small></div>
+  <div class="user" data-el="speech"></div>
+  <div class="stack" aria-live="polite"><h3 data-el="title"></h3><p data-el="text"></p></div>
+  <div class="stack info" data-el="details"></div>
+  <div class="stack actions" data-el="actions"></div>
+  <div class="grow"></div>
+  <form class="entry" data-el="form"><input data-el="ask" aria-label="选择零件的模拟指令" placeholder="试试「选中喇叭」" autocomplete="off" maxlength="60"><div class="row between"><small class="blue" data-el="target"></small><button data-el="submit" class="primary cursor-interaction" aria-label="发送"></button></div></form>
+ </div>
+</div>
+<div class="foot row between"><span data-el="state"></span><span>示例装配 · 未连接真实 STEP</span></div>
+</div>
+<script>
+(()=>{
+const root=document.getElementById('atlas-eyewear')
+const el=Object.fromEntries([...root.querySelectorAll('[data-el]')].map(o=>[o.dataset.el,o]))
+const paths={
+ eye:'M2 12Q12 -3 22 12Q12 27 2 12ZM15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0',
+ gone:'M2 3 22 22M3 10 2 12Q8 20 14 18M9 6Q16 4 22 12L20 15',
+ star:'M10 3Q10 13 2 13Q10 13 10 22Q10 13 18 13Q10 13 10 3M19 2V8M16 5H22',
+ up:'M12 20V4M5 11 12 4 19 11',fit:'M3 10V3H10M14 3H21V10M21 14V21H14M10 21H3V14M15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0',plus:'M4 12H20M12 4V20',minus:'M4 12H20',
+ cube:'M12 2 22 7V17L12 22 2 17V7ZM2 7 12 12 22 7M12 12V22',explode:'M12 2 22 7 12 12 2 7ZM2 12 12 17 22 12M2 17 12 22 22 17',lock:'M6 10H18V21H6ZM8 10V7A4 4 0 0 1 16 7V10M12 14V17',
+ edit:'M4 15 16 3 21 8 9 20 3 21ZM13 6 18 11',join:'M13 7 16 4a4 4 0 0 1 5 5L15 15Q11 17 9 13M11 17 8 20a4 4 0 0 1-5-5L9 9Q13 7 15 11',
+ check:'M4 12 10 18 20 6'
+}
+const ico=k=>'<svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+paths[k]+'"/></svg>'
+function button(id,t,c='',ic='',active,label=''){return '<button type="button" class="cursor-interaction '+c+'" data-do="'+id+'" '+(label?'aria-label="'+label+'"':'')+(active==null?'':' aria-pressed="'+active+'"')+'>'+(ic?ico(ic):'')+t+'</button>'}
+el.orbit.innerHTML=button('minus','','','minus',null,'缩小')+button('fit','','','fit',null,'恢复整机视角')+button('plus','','','plus',null,'放大')
+el.spark.innerHTML=ico('star');el.submit.innerHTML=ico('up')
+const parts=['前镜框','左镜腿','右铰链','右镜腿壳','主板','电池','喇叭','内盖']
+const relations=['整机定位基准','左侧铰链轴','镜框右安装座','右铰链轴','壳内定位柱','电池仓','出音口中心','壳体接缝']
+const defaults={id:3,mode:'装配',step:'view',hide:[],yaw:.68,pitch:.48,zoom:1,amount:5,base:0,version:1,priorId:3}
+let s={...defaults},over=-1,note='',savedMode='装配',priorHide=[]
+const skin={grid:true,labels:true}
+const mm=v=>(v/10).toFixed(1)+' mm'
+const modeList=['装配','分解','隔离']
+const edit=()=>['form','verify'].includes(s.step)
+const aligning=()=>['hole','pin','preview'].includes(s.step)
+const save=()=>{if(window.openai?.setWidgetState)window.openai.setWidgetState({modelContent:{part:parts[s.id],view:s.mode,stage:s.step},privateContent:{...s,savedMode,priorHide}}).catch(()=>{})}
+function restore(state){
+ const v=state?.privateContent
+ if(!v||!Number.isInteger(v.id)||!parts[v.id]||!modeList.includes(v.mode)||!['view','form','verify','hole','pin','preview'].includes(v.step)||![v.pitch,v.yaw,v.zoom,v.version,v.amount,v.base].every(Number.isFinite)||!Array.isArray(v.hide))return
+ s={...defaults,...v};savedMode=modeList.includes(v.savedMode)?v.savedMode:'装配';priorHide=Array.isArray(v.priorHide)?v.priorHide:[]
+}
+restore(window.openai?.widgetState)
+window.addEventListener('openai:set_globals',e=>{if(e.detail.globals?.widgetState){restore(e.detail.globals.widgetState);render()}})
+function render(){
+ const i=s.id,part=parts[i],lock=aligning()||edit()
+ el.rev.textContent='V'+s.version
+ el.tree.innerHTML=parts.map((name,n)=>{
+ const gone=s.hide.includes(n),g=n===0?'固定基准':n===1?'镜腿与连接':n===4?'右侧内部':''
+ return (g?'<div class="group">'+g+'</div>':'')+'<div class="item '+(i===n?'active ':'')+'" data-item="'+n+'">'+button('pick'+n,'<span class="index">'+(n?'0'+(n+1):ico('lock'))+'</span>'+name,'grow '+(gone?'gone':''),'',i===n)+button('eye'+n,'','eye',gone?'gone':'eye',null,(gone?'显示':'隐藏')+name)+'</div>'
+ }).join('')
+ el.views.innerHTML=modeList.map((name,n)=>button('view'+n,name,'',['cube','explode','fit'][n],s.mode===name)).join('')
+ el.hint.textContent=s.mode==='分解'?'分解示意 · 不改变装配位置':aligning()?'点选圆形定位标记':edit()?'相机保留 · 只更新外壳':'单击选件 · 拖动旋转'
+ el.target.textContent='@ '+part
+ el.form.hidden=lock
+ el.change.hidden=s.step!=='form'
+ el.rise.value=s.amount
+ el.value.textContent=mm(s.amount)
+ const key=(id,t,ic)=>button(id,t,'primary',ic)
+ const alt=(id,t,ic)=>button(id,t,'solid',ic)
+ const back=button('back','取消本轮修改')
+ let ask='我想把这 8 件装起来，再改右镜腿的外形。',h='已选中'+part,reply='以'+relations[i]+'定位。'+(i>3?'分解看安装位置，隔离可单独看这件。':'点模型或左侧名称切换零件。选中后才决定改哪一件。')
+ let action=(i===3?key('form','调整外形','edit'):key('isolate',s.mode==='隔离'?'回到整机':'单独查看','fit'))+alt('align','演示右镜腿装配','join')+(i!==3?button('target','选中右镜腿壳'):button('inside','查看内部喇叭'))
+ let info=[['所属',i===0?'整机':i===1?'左侧':'右侧'],['定位',relations[i]]],status='按示例坐标装配 · '+(s.mode==='隔离'?1:8-s.hide.length)+' / 8 件可见'
+ if(i===3){reply='8 件已按原坐标放置。散件可用铰链定位。改外形时，其余 7 件留在原位。';info=[['定位','右铰链轴'],['可改范围','外侧中段']]}
+ if(i===0)reply='前镜框固定为装配基准。演示右镜腿装配时，先对齐轴孔，再核对贴合面和展开方向。'
+ if(aligning()){
+ ask='右镜腿是单独导出的，帮我对上铰链。'
+ h=s.step==='hole'?'① 选镜腿轴孔':s.step==='pin'?'② 选铰链轴':'③ 核对装配预览'
+ reply=s.step==='preview'?'孔与轴已同轴。示例用止推面定高度，保留绕轴开合。确认后整组跟随镜腿。':'镜框固定。右镜腿壳、内盖和内部件作为一组移动，点中间的定位标记。'
+ action=(s.step==='hole'?key('hole','选镜腿轴孔','fit'):s.step==='pin'?key('pin','选铰链轴','fit'):key('confirm','确认装配','check'))+back
+ status='示例装配 · 右镜腿子组件'
+ info=[['移动组','壳体与内部件'],['固定端','镜框右铰链'],['展开方向','沿镜腿向后']]
+ }else if(edit()){
+ ask='让右镜腿外侧更圆润，内部和铰链不动。'
+ const drafting=s.step==='form'
+ h=drafting?'外形草案':'结构预览'
+ reply=drafting?'调节下方隆起量。青色区域可调，其他零件只作参照。':'仅替换右镜腿壳的显示模型。虚线为原轮廓，采纳前可返回继续改。'
+ action=(drafting?key('verify','带回结构预览','cube'):key('accept','采纳示例外形','check')+alt('form','继续调外形','edit'))+back
+ status=(drafting?'Blender · 造型示意':'CAD · 重建示意')+'　局部变形放大显示'
+ info=[['外侧隆起',mm(s.amount)],['锁定参照','其余 7 件'],['装配复检','未执行']]
+ }
+ el.speech.textContent=ask;el.title.textContent=h;el.text.textContent=note||reply
+ el.details.innerHTML=info.map(([k,v])=>'<div class="row between"><small>'+k+'</small><span>'+v+'</span></div>').join('')
+ el.actions.innerHTML=action;el.state.textContent=status
+ draw()
+}
+function choose(i){
+ if(edit()||aligning()){note='当前正在修改右镜腿。请先完成或取消本轮修改，再换目标。';return}
+ s.id=i;s.hide=s.hide.filter(n=>n!==i)
+ if(i>3&&s.mode==='装配'){s.mode='分解';note='已临时分解，便于查看'+parts[i]+'。切回装配即可原位查看。'}
+}
+function act(a){
+ note='';over=-1
+ if(a.startsWith('pick'))choose(+a.slice(4))
+ if(a.startsWith('eye')){
+ const n=+a.slice(3)
+ if(aligning()||edit())note='本轮参照已锁定。完成或取消后可改变显示。'
+ else{
+ s.mode=s.mode==='隔离'?'装配':s.mode
+ if(s.hide.includes(n))s.hide=s.hide.filter(x=>x!==n)
+ else if(s.hide.length<7){s.hide=s.hide.concat(n);if(s.id===n)s.id=parts.findIndex((_,i)=>!s.hide.includes(i))}
+ else note='请至少保留一个可见件。'
+ }
+ }
+ if(a.startsWith('view')||a==='isolate'||a==='all'){
+ if(aligning())note='完成装配定位后可切换观察方式。'
+ else if(a==='all'){s.mode='装配';s.hide=[]}
+ else s.mode=a==='isolate'?(s.mode==='隔离'?'装配':'隔离'):modeList[+a.slice(4)]
+ }
+ if(a==='target')choose(3)
+ if(a==='inside'){s.mode='分解';choose(6)}
+ if(a==='align'){
+ savedMode=s.mode;priorHide=s.hide;s.priorId=s.id;s.id=3;s.mode='装配';s.hide=[];s.step='hole'
+ }
+ if(a==='hole')s.step='pin'
+ if(a==='pin')s.step='preview'
+ if(a==='confirm'){s.step='view';note='右镜腿已按示例轴孔和止推面定位。仍需检查真实间隙和开合。'}
+ if(a==='back'){if(aligning()){s.mode=savedMode;s.hide=priorHide;s.id=s.priorId}s.step='view';s.amount=s.base}
+ if(a==='form'){if(!edit())s.amount=Math.min(10,s.base+5);s.step='form'}
+ if(a==='verify')s.step='verify'
+ if(a==='accept'){if(s.amount!==s.base)s.version++;s.base=s.amount;s.step='view';note='已采纳示例外形。装配关系保留，受影响的检查需重算。'}
+ if(a==='fit'){s.yaw=defaults.yaw;s.pitch=defaults.pitch;s.zoom=1}
+ if(a==='plus'||a==='minus')s.zoom=Math.min(2.1,Math.max(.66,s.zoom+(a==='plus'?.16:-.16)))
+ render();save()
+}
+root.addEventListener('click',e=>{const b=e.target.closest('[data-do]');if(b)act(b.dataset.do)})
+el.rise.oninput=()=>{s.amount=+el.rise.value;el.value.textContent=mm(s.amount);el.details.querySelector('span').textContent=mm(s.amount);draw()}
+el.rise.onchange=save
+el.form.onsubmit=e=>{
+ e.preventDefault()
+ const t=el.ask.value.trim(),k=parts.findIndex(p=>t.includes(p))
+ if(!t)return
+ if(t.includes('装配')||t.includes('对齐'))act('align')
+ else if(t.includes('外形')){choose(3);act('form')}
+ else if(k>=0)act('pick'+k)
+ else if(t.includes('右镜腿'))act('pick3')
+ else if(t.includes('分解'))act('view1')
+ else{note='示例支持选中零件、分解、装配右镜腿和调整外形。';render()}
+ el.ask.value=''
+}
+const cv=el.lens,ctx=cv.getContext('2d'),pick=document.createElement('canvas'),mask=pick.getContext('2d',{willReadFrequently:true})
+const {cos,sin,PI,abs,sign,sqrt,hypot}=Math
+const tau=PI*2
+let pin=null,grab=null
+const anchors=[[0,7,0],[-69,8,62],[69,11,6],[69,10,59],[70,12,32],[70,11,59],[70,10,81],[65,10,56]]
+function draw(){
+ const W=cv.clientWidth,H=cv.clientHeight
+ if(!W||!H)return
+ const dark=matchMedia('(prefers-color-scheme:dark)').matches
+ const c=ctx,R=Math.min(2,devicePixelRatio||1)
+ cv.width=W*R;cv.height=H*R;c.scale(R,R);pick.width=W;pick.height=H
+ c.lineJoin=mask.lineJoin='round'
+ const active=dark?'#99c2ff':'#1b55ca',ink=dark?'#e8eff9':'#273247',paper=dark?'#1e232c':'#ffffff',edge=dark?'#545f74':'#ccd6e4'
+ const main=dark?[84,96,119]:[63,75,94],black=dark?[53,61,77]:[39,47,63],steel=[156,173,194],brass=[205,153,75],jade=[36,128,111],accent=[43,107,222]
+ const dist=s.mode==='分解',apart=s.step==='pin'||s.step==='hole',iso=s.mode==='隔离'
+ const K=Math.min(W/247,(H-97)/158)*s.zoom
+ const factor=iso?[1.3,1.52,4.9,1.53,4.5,4.1,5.6,2][s.id]:1
+ const C=cos(s.yaw),S=sin(s.yaw),T=cos(s.pitch),U=sin(s.pitch)
+ function offset(i){
+ let [x,y,z]=dist?[[0,0,0],[-12,1,13],[2,0,8],[7,-6,22],[6,29,22],[7,30,22],[9,31,22],[3,54,22]][i]:[0,0,0]
+ if(apart&&i>=3){x+=10;z+=12;y+=27}
+ return [x,y,z]
+ }
+ const projected=(v,id,move=true)=>{
+ const delta=move?offset(id):[0,0,0],origin=iso?anchors[s.id]:[dist?6:0,dist?5:0,dist?68:63]
+ const x=v[0]+delta[0]-origin[0],y=v[1]+delta[1]-origin[1],z=v[2]+delta[2]-origin[2]
+ const d=x*S-z*C
+ return [W/2+K*factor*(x*C+z*S),H*.52+K*factor*(d*U-y*T),d*T+y*U]
+ }
+ function path(ct,vs,fill,stroke,width=1,close=false){
+ ct.beginPath();vs.forEach(([x,y],n)=>n?ct.lineTo(x,y):ct.moveTo(x,y))
+ if(close)ct.closePath()
+ if(fill){ct.fillStyle=fill;ct.fill()}
+ if(stroke){ct.strokeStyle=stroke;ct.lineWidth=width;ct.stroke()}
+ }
+ const line=(vs,color,width=1)=>path(c,vs,null,color,width)
+ const list=[]
+ const ring=(n,fn)=>Array.from({length:n},(_,i)=>fn(i*tau/n))
+ const round=(x,k=.53)=>sign(x)*abs(x)**k
+ const show=id=>iso?id===s.id:!s.hide.includes(id)
+ function poly(id,vertices,rgb,custom=false){
+ if(!show(id))return
+ const q=vertices.map(v=>projected(v,id)),[a,b,d]=q
+ let color=rgb
+ if(!custom){
+ const [u,v,w]=b.map((t,j)=>t-a[j]),[x,y,z]=d.map((t,j)=>t-a[j])
+ let X=v*z-w*y,Y=w*x-u*z,Z=u*y-v*x
+ const len=(hypot(X,Y,Z)||1)*(Z<0?-1:1)
+ X/=len;Y/=len;Z/=len
+ const k=.58+.57*Math.max(0,-.45*X-.77*Y+.32*Z)+.56*Math.max(0,-.29*X-.52*Y+.8*Z)**30+.19*(1-Z)**3
+ const mix=s.id===id?(id===3?1:.64):over===id?.42:0
+ color='rgb('+rgb.map((v,j)=>Math.min(255,Math.round(((1-mix)*v+mix*accent[j])*k))).join(',')+')'
+ }
+ list.push([q.reduce((t,v)=>t+v[2],0)/q.length,q,color,id,custom])
+ }
+ function tube(id,rings,rgb,closed=false){
+ if(!show(id))return
+ for(let i=1;i<rings.length;i++)for(let j=0;j<rings[i].length;j++){
+ const a=rings[i-1],b=rings[i],n=(j+1)%a.length
+ poly(id,[a[j],b[j],b[n],a[n]],typeof rgb==='function'?rgb(i,j):rgb)
+ }
+ if(!closed)for(const r of [rings[0],rings.at(-1)])poly(id,r,typeof rgb==='function'?rgb(1,0):rgb)
+ }
+ function block(id,x,y,z,w,h,l,rgb){
+ const n=Math.max(2,Math.ceil(l/3))
+ tube(id,Array.from({length:n+1},(_,j)=>ring(12,t=>[x+w*round(cos(t),.32)/2,y+h*round(sin(t),.32)/2,z+l*(j/n-.5)])),rgb)
+ }
+ function cylinder(id,x,y,z,r,h,rgb){
+ tube(id,[-.5,.5].map(sign=>ring(22,t=>[x+r*cos(t),y+sign*h,z+r*sin(t)])),rgb)
+ }
+ if(!iso){
+ c.save();c.filter='blur(11px)'
+ for(const i of [0,1,3])if(show(i)){
+ const a=i===0?[[-67,-26,0],[67,-26,0]]:[[i===1?-69:69,-23,5],[i===1?-69:69,-23,132]]
+ line(a.map(v=>projected(v,i)),dark?'#0000004a':'#1b344c24',K*8)
+ }
+ c.restore()
+ }
+ if(dist){
+ c.setLineDash([3,4])
+ for(const i of [1,3,4,5,6,7])if(show(i)){
+ const a=anchors[i]
+ line([projected(a,i),projected(a,i,false)],dark?'#99acc3':'#71869e')
+ }
+ c.setLineDash([])
+ }
+ if(show(0)){
+ for(const side of [-1,1]){
+ const rim=t=>{
+ const xx=round(cos(t),.68),yy=round(sin(t),.68)
+ const x=side*36+xx*(29.4+2*yy),y=19.8*yy+side*xx*1.7-2
+ return [x,y,x*x/990+y*.085]
+ }
+ const lens=ring(54,rim),g=c.createLinearGradient(W*.22,H*.4,W*.37,H*.68)
+ g.addColorStop(0,dark?'#9eb6ce55':'#6388aa72');g.addColorStop(.6,dark?'#94b7d330':'#a6c5de4a');g.addColorStop(1,dark?'#a7c8ef50':'#96afca5c')
+ poly(0,lens,g,true)
+ const loops=Array.from({length:89},(_,i)=>{
+ const t=i*tau/88,p=rim(t),a=rim(t+.003),b=rim(t-.003),u=a[0]-b[0],v=a[1]-b[1],l=hypot(u,v)
+ const width=2.25+sin(t)*.92
+ return ring(12,q=>[p[0]+v/l*width*round(cos(q)),p[1]-u/l*width*round(cos(q)),p[2]+2.5*round(sin(q))])
+ })
+ tube(0,loops,main,true)
+ block(0,side*67,11,5,7,9,6,main)
+ block(0,side*67,11,1.8,4.8,1.4,.65,steel)
+ }
+ tube(0,Array.from({length:17},(_,j)=>ring(12,t=>[j-8,6+3.1*sin(PI*j/16)+2.5*round(cos(t)),1+2.4*round(sin(t))])),main)
+ }
+ const arm=(id,z,t,v)=>{
+ const right=id===3,tail=Math.max(0,(z-93)/47),k=Math.max(0,Math.min(1,(z-82)/31)),end=.16+.84*Math.sqrt(Math.max(0,1-(Math.max(0,z-136)/4)**2))
+ const bump=Math.max(0,Math.min(1,(30-abs(z-58))/18))
+ const extra=right?bump*bump*(3-2*bump)*v*.44:0
+ return [(right?1:-1)*(69-7*tail*tail+(5.1-k*2)*round(cos(t))*end+extra*Math.max(0,cos(t))),11-1.5*sin(z/30)-20*tail*tail+(7.3-3.6*k)*round(sin(t))*end,z]
+ }
+ for(const id of [1,3]){
+ const zs=Array.from({length:67},(_,j)=>8+j*2)
+ tube(id,zs.map(z=>ring(16,t=>arm(id,z,t,edit()?s.amount:s.base))),(i,j)=>i===5?brass:i===6||i>47?black:main)
+ }
+ block(2,69,11,8,8,10,7,steel)
+ cylinder(2,69,11,7,3.8,13,brass);cylinder(2,69,17.6,7,1.9,.6,black)
+ block(4,67,11,32,3,10,19,jade)
+ for(const z of [26,32,37])block(4,69,11,z,1.4,6,3,black)
+ block(5,68,11,56,6.7,10,25,steel)
+ block(5,68,11,66,7,10.5,3,brass)
+ block(6,68,11,80,7,11,15,black)
+ block(6,72,11,80,1,9,12,brass)
+ block(6,72.6,11,80,.6,7,10,black)
+ block(7,64,10,55,1.9,13,79,main)
+ list.sort((a,b)=>a[0]-b[0])
+ for(const [,q,col,id,transparent] of list){
+ path(c,q,col,transparent?null:col,.75,true)
+ const pickCol='rgb('+(id+1)*24+',0,0)'
+ path(mask,q,pickCol,pickCol,1,true)
+ }
+ if(edit()&&show(3)){
+ const curve=Array.from({length:30},(_,i)=>30+i*2)
+ c.setLineDash([4,3]);line(curve.map(z=>projected(arm(3,z,.23,s.base),3)),dark?'#ced5e7':'#ffffff',1.4);c.setLineDash([])
+ line(curve.map(z=>projected(arm(3,z,.23,s.amount),3)),'#26e9e0',2.7)
+ }
+ function mark(pt,caption,dx,dy,bold=false){
+ const [x,y]=pt
+ c.font='500 12px -apple-system, sans-serif'
+ const width=c.measureText(caption).width+22
+ const x2=Math.max(width/2+4,Math.min(W-width/2-4,x+dx)),y2=Math.min(H-60,Math.max(73,y+dy))
+ const color=bold?active:ink
+ line([pt,[x2,y2]],color,1.1)
+ c.beginPath();c.arc(x,y,4.3,0,tau);c.fillStyle=color;c.fill();c.strokeStyle=paper;c.lineWidth=1.7;c.stroke()
+ c.beginPath();c.roundRect(x2-width/2,y2-13,width,26,7);c.fillStyle=paper;c.fill();c.strokeStyle=bold?active:edge;c.lineWidth=1;c.stroke()
+ c.fillStyle=color;c.textAlign='center';c.textBaseline='middle';c.fillText(caption,x2,y2)
+ return [x2,y2,width]
+ }
+ pin=null
+ if(apart){
+ const source=s.step==='hole',pt=source?projected([69,11,9],3):projected([69,11,7],2)
+ const tag=mark(pt,source?'① 选轴孔':'② 选铰链轴',source?36:-65,source?-48:48,true)
+ pin={pt,tag};c.beginPath();c.arc(pt[0],pt[1],11,0,tau);c.strokeStyle=active;c.lineWidth=2;c.stroke()
+ }else if(skin.labels){
+ const id=over>=0&&show(over)&&!edit()?over:s.id
+ const co=projected(anchors[id],id)
+ if(show(id))mark(co,edit()?'外形 +'+mm(s.amount):parts[id],id===0?-40:22,id>1&&(!dist||id===3)?50:-52,true)
+ }
+}
+const hit=e=>{
+ const x=e.offsetX,y=e.offsetY
+ if(pin&&(hypot(x-pin.pt[0],y-pin.pt[1])<20||(abs(x-pin.tag[0])<pin.tag[2]/2&&abs(y-pin.tag[1])<17)))return 20
+ return Math.round(mask.getImageData(x,y,1,1).data[0]/24)-1
+}
+cv.onpointerdown=e=>{grab={x:e.offsetX,y:e.offsetY,yaw:s.yaw,pitch:s.pitch,moved:false};cv.setPointerCapture(e.pointerId)}
+cv.onpointermove=e=>{
+ if(grab){
+ const dx=e.offsetX-grab.x,dy=e.offsetY-grab.y
+ if(!grab.moved&&hypot(dx,dy)<4)return
+ grab.moved=true;over=-1;s.yaw=grab.yaw+dx*.01;s.pitch=Math.max(-1.38,Math.min(1.38,grab.pitch+dy*.009));draw()
+ }else{
+ const k=hit(e)
+ if(k!==over){over=k===20?-1:k;root.querySelectorAll('[data-item]').forEach(o=>o.classList.toggle('over',+o.dataset.item===over));draw()}
+ }
+}
+cv.onpointerup=e=>{
+ if(!grab)return
+ const k=hit(e),moved=grab.moved;grab=null
+ if(moved)save()
+ else if(k===20)act(s.step==='hole'?'hole':'pin')
+ else if(parts[k])act('pick'+k)
+}
+cv.onpointercancel=()=>{grab=null}
+cv.onpointerleave=()=>{over=-1;root.querySelectorAll('[data-item]').forEach(o=>o.classList.remove('over'));draw()}
+const style=()=>{cv.parentElement.style.background=skin.grid?'':'var(--ground)';draw()}
+render()
+new ResizeObserver(draw).observe(cv)
+matchMedia('(prefers-color-scheme:dark)').addEventListener('change',draw)
+if(globalThis.Tweak){
+ const tweaks=new Tweak({container:root,onChange:style})
+ tweaks.addToggle(skin,'grid',{label:'显示网格'})
+ tweaks.addToggle(skin,'labels',{label:'显示零件标注'})
+}
+})()
+</script>
+</body>
+</html>
