@@ -18,7 +18,7 @@ describe('browserSiteKey', () => {
   })
 
   it('returns host-only keys for IPs and localhost, and null for non-web URLs', () => {
-    expect(browserSiteKey('http://39.107.230.36:36893/')).toBe('39.107.230.36')
+    expect(browserSiteKey('http://203.0.113.10:36893/')).toBe('203.0.113.10')
     expect(browserSiteKey('http://localhost:5173/')).toBe('localhost')
     expect(browserSiteKey('about:blank')).toBeNull()
     expect(browserSiteKey('file:///tmp/a.html')).toBeNull()
