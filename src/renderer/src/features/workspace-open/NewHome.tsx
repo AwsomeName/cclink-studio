@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { studioHomeFile } from '@shared/studio-home'
 import { useFsStore } from '../../stores/fs-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
+import { homeErrorReason } from './home-error'
 import { parseStudioHome } from './studio-home-document'
 
 export function NewHome({
@@ -35,8 +36,9 @@ export function NewHome({
         id,
       })
       if (result.status === 'draft' && request.current === id) setDraft(result.text)
-    } catch {
-      if (request.current === id) setError('生成失败。请检查自动任务模型和项目权限，或使用模板。')
+    } catch (e) {
+      if (request.current === id)
+        setError('生成失败：' + homeErrorReason(e) + '。也可以用模板创建。')
     } finally {
       if (request.current === id) {
         request.current = undefined
@@ -58,8 +60,8 @@ export function NewHome({
       await window.cclinkStudio.workspaceState.homeFile(root, { action: 'create', text: draft })
       if (useWorkspaceStore.getState().generation === generation)
         void useFsStore.getState().refreshWorkspace()
-    } catch {
-      setError('未能创建首页，请检查文件是否已存在、项目写入权限或文件大小。已有文件不会被覆盖。')
+    } catch (e) {
+      setError('未能创建首页：' + homeErrorReason(e) + '。已有文件不会被覆盖。')
     } finally {
       setBusy(undefined)
       await reload()

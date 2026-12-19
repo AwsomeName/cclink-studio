@@ -117,3 +117,7 @@ it('truncates oversized model lists and drops malformed items instead of failing
   expect(text).not.toContain('bad')
   expect(() => homeDraft('x', [], JSON.stringify({ summary: 'ok' }))).not.toThrow()
 })
+it('explains malformed model output in plain words instead of raw parser errors', () => {
+  expect(() => homeDraft('x', [], 'not json')).toThrow('模型没有按要求返回 JSON')
+  expect(() => homeDraft('x', [], JSON.stringify({ rules: [] }))).toThrow('（summary）')
+})

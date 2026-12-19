@@ -53,7 +53,18 @@ function plain(value: string) {
 export function homeDraft(name: string, rows: Evidence, text: string) {
   const raw = text.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi, '')
   if (containsBriefSecretText(raw)) throw Error('草稿可能包含敏感内容，请手动填写')
-  const plan = proposal.parse(JSON.parse(raw))
+  let data: unknown
+  try {
+    data = JSON.parse(raw)
+  } catch {
+    throw Error('模型没有按要求返回 JSON，请重试')
+  }
+  const parsed = proposal.safeParse(data)
+  if (!parsed.success) {
+    const field = parsed.error.issues[0]?.path.join('.') || '整体'
+    throw Error('模型返回的内容不符合首页格式（' + field + '），请重试')
+  }
+  const plan = parsed.data
   const lines = ['# ' + (plain(name) || '项目'), plain(plan.summary)]
   if (plan.stages.length) {
     lines.push('## 开发计划', '> AI 建议 · 待确认，日期由项目负责人填写。')
