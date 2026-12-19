@@ -1,0 +1,796 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; script-src 'unsafe-inline';style-src 'unsafe-inline';base-uri 'none';form-action 'none'"
+  />
+  <title>Studio · 微信收件箱原型</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    :root {
+      font:
+        14px/1.55 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+      color: #243545;
+      background: #edf1f5;
+      --line: #dae1e8;
+      --green: #086956;
+    }
+    body {
+      margin: 0;
+    }
+    main {
+      max-width: 1340px;
+      margin: auto;
+      padding: clamp(10px, 3vw, 42px);
+    }
+    header,
+    .bar,
+    .row,
+    footer,
+    .actions,
+    nav {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    header,
+    .bar,
+    footer,
+    .row {
+      justify-content: space-between;
+    }
+    h1,
+    h2,
+    p {
+      margin: 0;
+    }
+    h1 {
+      font-size: 21px;
+      letter-spacing: -0.5px;
+    }
+    h2 {
+      font-size: 16px;
+    }
+    small,
+    footer,
+    .sub {
+      color: #596b7b;
+      font-size: 12px;
+    }
+    .tag {
+      background: #fff0d6;
+      border-radius: 6px;
+      color: #8b5100;
+      padding: 4px 9px;
+      font-size: 12px;
+    }
+    button,
+    input,
+    textarea {
+      font: inherit;
+      color: inherit;
+      border: 1px solid #cdd6df;
+      border-radius: 6px;
+      background: white;
+      padding: 7px 12px;
+      max-width: 100%;
+    }
+    button {
+      cursor: pointer;
+    }
+    button:disabled {
+      opacity: 0.52;
+      cursor: default;
+    }
+    button:hover:enabled {
+      background: #edf8f4;
+    }
+    button.green {
+      background: var(--green);
+      color: white;
+      border-color: var(--green);
+    }
+    button.green:hover:enabled {
+      background: #095349;
+    }
+    button:focus-visible,
+    input:focus-visible,
+    textarea:focus-visible {
+      outline: 2px solid #228975;
+    }
+    .shell {
+      border-radius: 12px;
+      box-shadow: 0 8px 24px #243b5010;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      margin: 18px 0 12px;
+      background: #fff;
+    }
+    .bar {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--line);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 265px minmax(0, 1fr) 205px;
+      height: clamp(460px, 69vh, 850px);
+    }
+    aside {
+      overflow: auto;
+      padding: 14px;
+      min-width: 0;
+    }
+    aside:first-child {
+      background: #f8fafc;
+      border-right: 1px solid var(--line);
+    }
+    aside:last-child {
+      border-left: 1px solid var(--line);
+    }
+    nav {
+      gap: 4px;
+      margin: 10px 0;
+    }
+    nav button {
+      padding: 5px 9px;
+      background: none;
+      border: none;
+    }
+    nav .active {
+      color: var(--green);
+      background: #dff1ec;
+      font-weight: 600;
+    }
+    #search {
+      width: 100%;
+    }
+    #list button {
+      display: block;
+      width: 100%;
+      text-align: left;
+      background: none;
+      border: none;
+      padding: 12px 10px;
+    }
+    #list button:hover,
+    #list .active {
+      background: #e2f2ef;
+    }
+    #list b,
+    #list span {
+      display: block;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #list span {
+      font-size: 12px;
+      color: #596b7b;
+      margin-top: 4px;
+    }
+    article {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    #thread {
+      overflow: auto;
+      flex: 1;
+      background: #fbfcfd;
+      padding: 20px;
+    }
+    #thread section {
+      margin: 0 0 14px;
+      max-width: 85%;
+      width: fit-content;
+    }
+    #thread p {
+      border-radius: 3px 12px 12px;
+      background: white;
+      border: 1px solid #e0e7ec;
+      padding: 9px 13px;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    #thread .mine {
+      margin-left: auto;
+    }
+    #thread .mine p {
+      border-radius: 12px 3px 12px 12px;
+      background: #dcf4eb;
+      border-color: #cbeade;
+    }
+    #thread .mine small {
+      display: block;
+      text-align: right;
+    }
+    #thread .hit p {
+      border-color: #d99915;
+      background: #fff6da;
+    }
+    #details div {
+      margin-top: 16px;
+    }
+    #details b,
+    #details small {
+      display: block;
+    }
+    b,
+    h2,
+    small,
+    #state,
+    #source,
+    #notice {
+      overflow-wrap: anywhere;
+    }
+    #notice {
+      padding: 10px 18px;
+      border-top: 1px solid var(--line);
+      color: #31596b;
+      background: #f6f9fb;
+      font-size: 13px;
+    }
+    #source {
+      color: var(--green);
+    }
+    #tools {
+      padding: 12px 16px;
+      border-top: 1px solid var(--line);
+    }
+    #tools textarea {
+      display: block;
+      width: 100%;
+      resize: vertical;
+      margin-bottom: 7px;
+    }
+    #details .count {
+      font-size: 22px;
+      color: var(--green);
+    }
+    [hidden] {
+      display: none !important;
+    }
+    @media (max-width: 930px) {
+      .grid {
+        grid-template-columns: 220px minmax(0, 1fr);
+        height: auto;
+      }
+      article {
+        height: 64vh;
+        min-height: 415px;
+      }
+      aside:first-child {
+        height: 64vh;
+      }
+      aside:last-child {
+        grid-column: 1/-1;
+        border-top: 1px solid var(--line);
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 18px;
+      }
+      #details div {
+        margin: 0;
+      }
+    }
+    @media (max-width: 620px) {
+      .grid {
+        display: block;
+      }
+      aside:first-child {
+        height: 205px;
+      }
+      main {
+        padding: 10px;
+      }
+      .bar {
+        padding: 12px;
+      }
+      #thread {
+        padding: 14px;
+      }
+      button {
+        padding: 7px 9px;
+      }
+      .actions {
+        gap: 6px;
+      }
+      h1 {
+        font-size: 18px;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <div>
+        <small>CCLink Studio　/　交互原型</small>
+        <h1>微信收件箱</h1>
+      </div>
+      <span class="tag">个人微信未连接</span>
+    </header>
+    <div class="shell">
+      <div class="bar">
+        <div>
+          <b id="source"></b>
+          <div class="sub" id="state" role="status"></div>
+        </div>
+        <div class="actions">
+          <button id="pause">暂停接收</button><button id="burst">模拟群聊连发 101 条</button
+          ><button id="choose" class="green">选择本地数据文件</button
+          ><button id="reset">清空</button>
+        </div>
+      </div>
+      <div class="grid">
+        <aside>
+          <input
+            type="search"
+            id="search"
+            placeholder="搜索联系人、群名或消息"
+            aria-label="搜索联系人、群名或消息"
+          />
+          <nav id="nav">
+            <button data-tab="all">全部</button><button data-tab="friend">好友</button
+            ><button data-tab="group">群聊</button>
+          </nav>
+          <div id="list"></div>
+        </aside>
+        <article>
+          <div class="bar">
+            <div>
+              <h2 id="title"></h2>
+              <small id="info"></small>
+            </div>
+            <button id="bottom">回到最新</button>
+          </div>
+          <div id="thread"></div>
+          <div id="tools">
+            <textarea
+              id="draft"
+              rows="2"
+              aria-label="本地草稿"
+              placeholder="写下回复草稿，仅保留在当前页面"
+            ></textarea>
+            <div class="row">
+              <small>不会发送给微信或 AI</small><button id="copy">复制草稿</button>
+            </div>
+          </div>
+        </article>
+        <aside id="details"></aside>
+      </div>
+      <div id="notice" role="status"></div>
+    </div>
+    <footer>
+      <span>仅在内存处理。切换来源或关闭页面会丢弃草稿。</span
+      ><button id="sample">下载示例 JSON</button>
+    </footer>
+    <input id="picker" type="file" accept=".json" hidden />
+  </main>
+  <script>
+    'use strict'
+    const $ = (id) => document.getElementById(id)
+    function node(tag, text, cls = '') {
+      const e = document.createElement(tag)
+      e.textContent = text
+      e.className = cls
+      return e
+    }
+    function example() {
+      const rooms = [
+        { id: 'g1', type: 'group', name: '产品设计组', members: ['me', 'anna', 'kai', 'lee'] },
+        { id: 'g2', type: 'group', name: '产品设计组', members: ['me', 'fan'] },
+        { id: 'anna', type: 'friend', name: '陈安', members: ['me', 'anna'] },
+        { id: 'lin', type: 'friend', name: '林嘉', members: ['me', 'lin'] },
+      ]
+      const people = { me: '我', anna: '陈安', kai: '许凯', lee: '李言', fan: '范一', lin: '林嘉' }
+      const messages = [
+        ['g1', 'anna', '2024-06-18T10:20:00+08:00', '第一版交期先定在周五，样品周四到。'],
+        ['g2', 'fan', '2026-12-16T11:21:00+08:00', '第二组的包装文件已经发给印厂了。'],
+        ['anna', 'me', '2026-12-17T09:02:00+08:00', '新样品确认了吗？'],
+        ['anna', 'anna', '2026-12-17T09:05:00+08:00', '刚收到，稍后一起看。'],
+        [
+          'g1',
+          'kai',
+          '2026-12-17T15:31:00+08:00',
+          '改了两处，侧面留白加大，底部文字向上移了 2 毫米。',
+        ],
+        ['g1', 'me', '2026-12-17T15:33:00+08:00', '收到。'],
+        ['g1', 'anna', '2026-12-17T15:35:00+08:00', '明天上午十点一起看样，可以吗？'],
+      ].map(([room, sender, time, text], i) => ({ room, sender, time, text, id: String(i) }))
+      return { account: 'studio-example', self: 'me', people, rooms, messages }
+    }
+    const str = (v) => typeof v === 'string' && v.trim().length > 0
+    function validate(d) {
+      if (
+        !d ||
+        !str(d.account) ||
+        !str(d.self) ||
+        !d.people ||
+        typeof d.people !== 'object' ||
+        Array.isArray(d.people) ||
+        !Array.isArray(d.rooms) ||
+        !Array.isArray(d.messages)
+      )
+        throw Error('数据结构与示例不符')
+      const known = (id) => str(id) && Object.hasOwn(d.people, id) && str(d.people[id])
+      if (!known(d.self)) throw Error('缺少本人身份')
+      const rooms = new Map(),
+        ids = new Map(),
+        out = []
+      for (const r of d.rooms) {
+        if (
+          !r ||
+          !str(r.id) ||
+          rooms.has(r.id) ||
+          !str(r.name) ||
+          !['group', 'friend'].includes(r.type) ||
+          !Array.isArray(r.members) ||
+          !r.members.every(known) ||
+          new Set(r.members).size !== r.members.length
+        )
+          throw Error('会话或成员信息无效')
+        rooms.set(r.id, r)
+      }
+      for (const m of d.messages) {
+        if (
+          !m ||
+          !str(m.id) ||
+          !rooms.has(m.room) ||
+          !known(m.sender) ||
+          !str(m.time) ||
+          !Number.isFinite(Date.parse(m.time)) ||
+          typeof m.text !== 'string'
+        )
+          throw Error('消息字段不完整')
+        const id = JSON.stringify([m.room, m.id]),
+          sig = JSON.stringify([m.sender, m.time, m.text])
+        if (ids.has(id)) {
+          if (ids.get(id) !== sig) throw Error('同一会话的消息编号冲突')
+          continue
+        }
+        ids.set(id, sig)
+        out.push(m)
+      }
+      out.sort((a, b) => Date.parse(a.time) - Date.parse(b.time))
+      return { ...d, messages: out, duplicates: d.messages.length - out.length }
+    }
+    let mode,
+      handle,
+      feed,
+      data,
+      selected,
+      tab,
+      paused,
+      epoch = 0,
+      reading = false,
+      drafts = new Map(),
+      serial = 0
+    function note(s) {
+      $('notice').textContent = s
+    }
+    function updateStatus() {
+      $('source').textContent =
+        mode === 'demo'
+          ? '虚构演示数据'
+          : mode === 'live'
+            ? '本地 JSON · 每 2 秒检查'
+            : mode === 'once'
+              ? '本地 JSON · 单次读取'
+              : '未载入数据'
+      $('state').textContent = data
+        ? (paused
+            ? '已暂停 · 保留上次视图'
+            : mode === 'demo'
+              ? '演示中'
+              : mode === 'live'
+                ? '文件监听中'
+                : '静态快照') +
+          '　·　' +
+          data.messages.length +
+          ' 条消息　·　已排除 ' +
+          data.duplicates +
+          ' 条重复记录'
+        : '选择本地文件或载入演示'
+      $('pause').disabled = !['demo', 'live'].includes(mode)
+      $('pause').textContent = paused ? '恢复接收' : '暂停接收'
+      $('burst').hidden = mode !== 'demo'
+      $('reset').textContent = mode === 'empty' ? '载入演示' : '清空'
+    }
+    function clear() {
+      lastText = ''
+      epoch++
+      reading = false
+      paused = false
+      mode = 'empty'
+      handle = feed = data = null
+      selected = ''
+      tab = 'all'
+      drafts.clear()
+      $('draft').value = ''
+      $('picker').value = ''
+      $('search').value = ''
+      render()
+      note('数据和草稿已清空，已停止检查文件。')
+    }
+    function demo() {
+      clear()
+      mode = 'demo'
+      feed = example()
+      data = validate(feed)
+      selected = 'g1'
+      render()
+      note('可先暂停接收，模拟群聊连发，再恢复接收。演示数据和用户选定的文件都不会连接微信。')
+    }
+    function metric(name, value) {
+      const box = node('div', '')
+      box.append(node('small', name), node('b', value, 'count'))
+      $('details').append(box)
+    }
+    function render(keep = false) {
+      const pane = $('thread'),
+        scroll = pane.scrollTop,
+        nearBottom = pane.scrollHeight - pane.clientHeight - scroll < 40,
+        previous = selected
+      updateStatus()
+      const q = $('search').value.trim().toLowerCase(),
+        hit = (s) => s.toLowerCase().includes(q)
+      const list = $('list'),
+        details = $('details')
+      list.replaceChildren()
+      details.replaceChildren()
+      pane.replaceChildren()
+      for (const b of $('nav').children) b.classList.toggle('active', tab === b.dataset.tab)
+      const byRoom = new Map((data?.rooms || []).map((r) => [r.id, []]))
+      for (const m of data?.messages || []) byRoom.get(m.room).push(m)
+      const matches = (m) => hit(m.text) || hit(data.people[m.sender])
+      const rooms = (data?.rooms || []).filter(
+        (r) =>
+          (tab === 'all' || r.type === tab) &&
+          (hit(r.name) ||
+            hit(r.id) ||
+            r.members.some((id) => hit(data.people[id])) ||
+            byRoom.get(r.id).some(matches)),
+      )
+      const timestamp = (r) => Date.parse(byRoom.get(r.id).at(-1)?.time) || 0
+      rooms.sort((a, b) => timestamp(b) - timestamp(a))
+      const current = rooms.find((r) => r.id === selected) || rooms[0]
+      selected = current?.id || ''
+      for (const r of rooms) {
+        const item = node('button', '', r === current ? 'active' : ''),
+          msgs = byRoom.get(r.id)
+        item.append(
+          node('b', r.name),
+          node(
+            'span',
+            (r.type === 'friend' ? '好友' : '群 · ' + r.id) +
+              '　' +
+              (msgs.at(-1)?.text || '暂无消息'),
+          ),
+        )
+        item.onclick = () => {
+          selected = r.id
+          render()
+        }
+        list.append(item)
+      }
+      if (!rooms.length) list.append(node('small', data ? '没有匹配结果' : '暂无数据'))
+      $('title').textContent = current?.name || '未选择会话'
+      $('info').textContent = ''
+      $('bottom').disabled = !current
+      $('tools').hidden = !current
+      if ($('draft').dataset.room !== selected) {
+        $('draft').value = drafts.get(selected) || ''
+        $('draft').dataset.room = selected
+      }
+      if (!current) return
+      const messages = byRoom.get(selected),
+        shown = q && messages.some(matches) ? messages.filter(matches) : messages
+      $('info').textContent =
+        current.id + '　·　显示 ' + shown.length + ' / ' + messages.length + ' 条'
+      const spoken = new Set(messages.map((m) => m.sender))
+      details.append(node('b', current.type === 'group' ? '当前群成员' : '会话成员'))
+      metric('成员总数', current.members.length)
+      for (const id of current.members) {
+        const line = node('div', '')
+        line.append(
+          node('b', data.people[id]),
+          node('small', id + (spoken.has(id) ? '' : ' · 记录中未发言')),
+        )
+        details.append(line)
+      }
+      if (!shown.length) pane.append(node('small', '暂无历史消息'))
+      for (const m of shown) {
+        const box = node(
+          'section',
+          '',
+          (m.sender === data.self ? 'mine ' : '') + (q && matches(m) ? 'hit' : ''),
+        )
+        box.append(
+          node(
+            'small',
+            data.people[m.sender] +
+              '　' +
+              new Date(m.time).toLocaleString('zh-CN', { hour12: false }),
+          ),
+          node('p', m.text),
+        )
+        pane.append(box)
+      }
+      pane.scrollTop = keep && !nearBottom && previous === selected ? scroll : pane.scrollHeight
+    }
+    function accept(next) {
+      const diff = next.messages.length - data.messages.length
+      data = next
+      render(true)
+      note(
+        '已更新当前快照，消息总量变化 ' +
+          (diff >= 0 ? '+' : '') +
+          diff +
+          ' 条。' +
+          (mode === 'demo' ? '这是演示回放。' : '仅反映所选文件。'),
+      )
+    }
+    let lastText = ''
+    async function read(file) {
+      if (file.size > 8 * 1024 * 1024) throw Error('原型只接收 8 MB 以内的 JSON')
+      const text = await file.text()
+      if (!text.trim()) throw Error('文件为空')
+      return text
+    }
+    async function openFile(file, h) {
+      const token = epoch
+      try {
+        const raw = await read(file)
+        if (token !== epoch) return
+        const next = validate(JSON.parse(raw))
+        clear()
+        handle = h
+        mode = h ? 'live' : 'once'
+        data = next
+        lastText = h ? raw : ''
+        render()
+        note(
+          h
+            ? '只读检查你选择的文件。更新该文件后，当前会话会自动刷新。'
+            : '当前浏览器只读一次。使用桌面 Chrome 可监听所选文件。',
+        )
+      } catch (err) {
+        if (token === epoch) warn(err)
+      }
+    }
+    function warn(err) {
+      note(
+        (err instanceof SyntaxError
+          ? 'JSON 未写完或格式有误'
+          : err.name === 'Error'
+            ? err.message
+            : '文件不可读，请重新选择') + '。未应用该次读取。',
+      )
+    }
+    async function refresh() {
+      if (paused || reading || mode !== 'live') return
+      const token = epoch
+      reading = true
+      try {
+        const raw = await read(await handle.getFile())
+        if (token !== epoch || paused || raw === lastText) return
+        const next = validate(JSON.parse(raw))
+        if (next.account !== data.account || next.self !== data.self) {
+          clear()
+          note('文件身份变化，已清空旧数据并断开，请重新选择。')
+          return
+        }
+        for (const r of data.rooms)
+          if (!next.rooms.some((t) => t.id === r.id && t.type === r.type)) drafts.delete(r.id)
+        lastText = raw
+        accept(next)
+      } catch (err) {
+        if (token !== epoch || paused) return
+        if (err.name === 'NotAllowedError' || err.name === 'NotFoundError') {
+          clear()
+          note('文件权限已撤销或文件已移除，已清空。')
+          return
+        }
+        warn(err)
+        $('state').textContent = '更新失败 · 显示上次快照 · ' + data.messages.length + ' 条消息'
+        lastText = ''
+      } finally {
+        if (token === epoch) reading = false
+      }
+    }
+    $('choose').onclick = async () => {
+      if (!window.showOpenFilePicker) {
+        $('picker').click()
+        return
+      }
+      try {
+        const [h] = await showOpenFilePicker({
+          types: [{ description: '会话数据 JSON', accept: { 'application/json': ['.json'] } }],
+        })
+        await openFile(await h.getFile(), h)
+      } catch (err) {
+        if (err.name !== 'AbortError') warn(err)
+      }
+    }
+    $('picker').onchange = () => {
+      const f = $('picker').files[0]
+      if (f) openFile(f, null)
+    }
+    $('sample').onclick = () => {
+      const a = node('a', '')
+      a.href = URL.createObjectURL(
+        new Blob([JSON.stringify(example(), null, 2)], { type: 'application/json' }),
+      )
+      a.download = 'studio-inbox-example.json'
+      a.click()
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+    }
+    $('burst').onclick = () => {
+      const start = Date.now()
+      for (let i = 0; i < 101; i++)
+        feed.messages.push({
+          id: 'burst-' + ++serial,
+          room: 'g1',
+          sender: 'kai',
+          time: new Date(start + Math.floor(i / 3) * 1000).toISOString(),
+          text: i === 49 || i === 50 ? '收到' : '连发测试 · ' + (i + 1),
+        })
+      if (paused) {
+        note(
+          '演示源已新增 ' + (feed.messages.length - data.messages.length) + ' 条，恢复接收后核对。',
+        )
+        return
+      }
+      selected = 'g1'
+      tab = 'all'
+      $('search').value = ''
+      accept(validate(feed))
+    }
+    $('pause').onclick = () => {
+      paused = !paused
+      updateStatus()
+      if (paused) {
+        note('已暂停，当前视图保持不变。')
+        return
+      }
+      if (mode === 'demo') {
+        accept(validate(feed))
+        return
+      }
+      note('已恢复本地文件检查。')
+      refresh()
+    }
+    $('reset').onclick = () => (mode === 'empty' ? demo() : clear())
+    $('nav').onclick = (e) => {
+      if (e.target.dataset.tab) {
+        tab = e.target.dataset.tab
+        render()
+      }
+    }
+    $('search').oninput = () => render()
+    $('draft').oninput = () => drafts.set(selected, $('draft').value)
+    $('copy').onclick = async () => {
+      try {
+        await navigator.clipboard.writeText($('draft').value)
+        note('已复制当前草稿。')
+      } catch {
+        $('draft').select()
+        note('浏览器未授权复制，已选中草稿。')
+      }
+    }
+    $('bottom').onclick = () => {
+      $('thread').scrollTop = $('thread').scrollHeight
+    }
+    setInterval(refresh, 2000)
+    demo()
+  </script>
+</html>
