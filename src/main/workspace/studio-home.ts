@@ -35,9 +35,9 @@ function capped<T extends z.ZodType>(item: T, max: number) {
 const proposal = z.object({
   summary: line,
   stages: capped(
-    z.object({ name: line.max(40), work: capped(line.max(80), 8), acceptance: line }).refine(
-      (stage) => stage.work.length > 0,
-    ),
+    z
+      .object({ name: line.max(40), work: capped(line.max(80), 8), acceptance: line })
+      .refine((stage) => stage.work.length > 0),
     8,
   ),
   todos: capped(line, 8),

@@ -13,27 +13,28 @@
 
 ## 1. 现有能力清单（源码核对）
 
-| 能力 | 位置 | 现状 |
-| --- | --- | --- |
-| 同步范围 | [sync-diary.ts:55](../../../src/main/git/sync-diary.ts) `diaryScope` | 日记目录、计划目录、非本机任务说明、`workspace-settings.json`、`.cclink-studio/shared/scheduled-tasks/*.json`；隐藏目录、私密文件、Studio 私有状态都会拒绝 |
-| 一轮双向同步 | [sync-diary.ts:87](../../../src/main/git/sync-diary.ts) `syncScoped` | 本机改动先 commit；`ls-remote` 定位目标；分叉时在临时 worktree 里用 `merge --allow-unrelated-histories` 合并；只 `merge --ff-only` 主目录；推送后 `ls-remote` 读回核验，同时检查本机期间是否有新改动 |
-| 原文保护 | 同上 | 冲突期间主目录不动；双方内容分别留在本机提交和远端提交里；取消就是不前进 |
-| 过期决定保护 | [sync-diary.ts:248](../../../src/main/git/sync-diary.ts) `decided` | 必须同时满足 `expectedHead/expectedTarget` 等于本轮的 head/target，才会应用用户决定；否则返回最新冲突 |
-| 冲突解析 | [diary-conflict.ts](../../../src/main/git/diary-conflict.ts) | 128 KB 以内的 `.md` 可按段（hunk）取出；解决方式只有「整轮全选一边」或「AI 解析自然语言」；非文本文件只能整文件选 |
-| 冲突持久化 | [git-workspace-service.ts:582](../../../src/main/git/git-workspace-service.ts) | 结果写入 WorkspaceState 的 `personal-diary-sync` 分区；重启后有冲突就直接返回已保存的快照，不再推进 |
-| 互斥 | [git-workspace-service.ts:568](../../../src/main/git/git-workspace-service.ts) | 同一仓库并发时直接抛出「已有 Git 操作正在执行」，不会合并成同一轮 |
-| 认证 | 同文件 `resolveAuthentication` | github.com HTTPS 默认使用 Studio 已保存的 GitHub 账号，也可本次传入 Token 或 SSH 私钥；不使用钥匙串 |
-| 触发 | [DiarySyncStatus.tsx:121](../../../src/renderer/src/features/workspace-open/DiarySyncStatus.tsx) `useDiarySyncSchedule` | 挂载即进入；回到前台时同步；下一个整点仍在前台才同步，后台不补跑；手动。由 [StatusBar.tsx:92](../../../src/renderer/src/components/status-bar/StatusBar.tsx) 只为已确认的我的空间挂载 |
-| 未保存保护 | [DiarySyncStatus.tsx:32](../../../src/renderer/src/features/workspace-open/DiarySyncStatus.tsx) | 任意标签页有未保存内容，整轮就跳过并记录 `DIRTY_TABS` |
-| 同步记录 | [git-sync-event-log.ts](../../../src/main/git/git-sync-event-log.ts) | 每个工作空间保留最近 10 条，已有 trigger、outcome、reasonCode 和收发计数 |
-| 退出 | [index.ts:97](../../../src/main/index.ts)、[renderer-workspace-state-flush.ts](../../../src/main/workspace/renderer-workspace-state-flush.ts)、[core-services.ts:1771](../../../src/main/runtime/core-services.ts) | macOS 的 before-quit 先让 renderer 刷草稿和自动保存，失败时弹窗；will-quit 后由 `serviceRegistry.stopAll()` 逐步关闭；目前没有 Git 步骤 |
-| 固定目录 | [workspace-state-service.ts:1483](../../../src/main/workspace/workspace-state-service.ts) | `~/CCLink Studio/我的空间`，身份不符时解除绑定，不改动目录 |
-| 私有仓库核验 | [git-backup-service.ts:270](../../../src/main/git-backup/git-backup-service.ts) `assertPrivateRepository` | 检查是否私有、是否有写权限；**只用于项目同步，我的空间没有调用** |
-| 双机测试夹具 | [project-sync.test.ts:45](../../../src/main/git/project-sync.test.ts) `twoComputers` | 用本地 bare 仓库模拟两台电脑，已覆盖项目同步；**我的空间同步没有对应的真实 Git 测试** |
+| 能力         | 位置                                                                                                                                                                                                               | 现状                                                                                                                                                                                                 |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 同步范围     | [sync-diary.ts:55](../../../src/main/git/sync-diary.ts) `diaryScope`                                                                                                                                               | 日记目录、计划目录、非本机任务说明、`workspace-settings.json`、`.cclink-studio/shared/scheduled-tasks/*.json`；隐藏目录、私密文件、Studio 私有状态都会拒绝                                           |
+| 一轮双向同步 | [sync-diary.ts:87](../../../src/main/git/sync-diary.ts) `syncScoped`                                                                                                                                               | 本机改动先 commit；`ls-remote` 定位目标；分叉时在临时 worktree 里用 `merge --allow-unrelated-histories` 合并；只 `merge --ff-only` 主目录；推送后 `ls-remote` 读回核验，同时检查本机期间是否有新改动 |
+| 原文保护     | 同上                                                                                                                                                                                                               | 冲突期间主目录不动；双方内容分别留在本机提交和远端提交里；取消就是不前进                                                                                                                             |
+| 过期决定保护 | [sync-diary.ts:248](../../../src/main/git/sync-diary.ts) `decided`                                                                                                                                                 | 必须同时满足 `expectedHead/expectedTarget` 等于本轮的 head/target，才会应用用户决定；否则返回最新冲突                                                                                                |
+| 冲突解析     | [diary-conflict.ts](../../../src/main/git/diary-conflict.ts)                                                                                                                                                       | 128 KB 以内的 `.md` 可按段（hunk）取出；解决方式只有「整轮全选一边」或「AI 解析自然语言」；非文本文件只能整文件选                                                                                    |
+| 冲突持久化   | [git-workspace-service.ts:582](../../../src/main/git/git-workspace-service.ts)                                                                                                                                     | 结果写入 WorkspaceState 的 `personal-diary-sync` 分区；重启后有冲突就直接返回已保存的快照，不再推进                                                                                                  |
+| 互斥         | [git-workspace-service.ts:568](../../../src/main/git/git-workspace-service.ts)                                                                                                                                     | 同一仓库并发时直接抛出「已有 Git 操作正在执行」，不会合并成同一轮                                                                                                                                    |
+| 认证         | 同文件 `resolveAuthentication`                                                                                                                                                                                     | github.com HTTPS 默认使用 Studio 已保存的 GitHub 账号，也可本次传入 Token 或 SSH 私钥；不使用钥匙串                                                                                                  |
+| 触发         | [DiarySyncStatus.tsx:121](../../../src/renderer/src/features/workspace-open/DiarySyncStatus.tsx) `useDiarySyncSchedule`                                                                                            | 挂载即进入；回到前台时同步；下一个整点仍在前台才同步，后台不补跑；手动。由 [StatusBar.tsx:92](../../../src/renderer/src/components/status-bar/StatusBar.tsx) 只为已确认的我的空间挂载                |
+| 未保存保护   | [DiarySyncStatus.tsx:32](../../../src/renderer/src/features/workspace-open/DiarySyncStatus.tsx)                                                                                                                    | 任意标签页有未保存内容，整轮就跳过并记录 `DIRTY_TABS`                                                                                                                                                |
+| 同步记录     | [git-sync-event-log.ts](../../../src/main/git/git-sync-event-log.ts)                                                                                                                                               | 每个工作空间保留最近 10 条，已有 trigger、outcome、reasonCode 和收发计数                                                                                                                             |
+| 退出         | [index.ts:97](../../../src/main/index.ts)、[renderer-workspace-state-flush.ts](../../../src/main/workspace/renderer-workspace-state-flush.ts)、[core-services.ts:1771](../../../src/main/runtime/core-services.ts) | macOS 的 before-quit 先让 renderer 刷草稿和自动保存，失败时弹窗；will-quit 后由 `serviceRegistry.stopAll()` 逐步关闭；目前没有 Git 步骤                                                              |
+| 固定目录     | [workspace-state-service.ts:1483](../../../src/main/workspace/workspace-state-service.ts)                                                                                                                          | `~/CCLink Studio/我的空间`，身份不符时解除绑定，不改动目录                                                                                                                                           |
+| 私有仓库核验 | [git-backup-service.ts:270](../../../src/main/git-backup/git-backup-service.ts) `assertPrivateRepository`                                                                                                          | 检查是否私有、是否有写权限；**只用于项目同步，我的空间没有调用**                                                                                                                                     |
+| 双机测试夹具 | [project-sync.test.ts:45](../../../src/main/git/project-sync.test.ts) `twoComputers`                                                                                                                               | 用本地 bare 仓库模拟两台电脑，已覆盖项目同步；**我的空间同步没有对应的真实 Git 测试**                                                                                                                |
 
 ## 2. 缺口（按任务七项）
 
 ### 2.1 接回与已有数据保护
+
 - **G1 没有接回流程。** 只能手填地址。没有「同账号发现 → 核验 → 判断本机状态 → 预览 → 确认」这条链路。
 - **G2 我的空间不核验私有和写权限。** 仓库转为公开或失去权限后仍会照常推送。
 - **G3 换地址先落盘。** [git-transfer.ts:228](../../../src/main/git/git-transfer.ts) 的 `onDiaryAddress` 在同步成功前就写入新地址。失败后本机已改绑，原型要求的「已绑定其他空间就停止接回」也无从判断。
@@ -42,29 +43,35 @@
 - **G6 接回暂停会造成任务定义重复。** [DiarySetupWizard.tsx:66-72](../../../src/renderer/src/features/workspace-open/DiarySetupWizard.tsx) 在同步之后调用 `ensureBuiltInDiaryTasks`。如果同步因冲突暂停（不抛错），远端的任务定义还没有进入主目录，就会用新 UUID 再建一份「每日起草」。
 
 ### 2.2 触发
+
 - **G7 没有区分触发来源。** 自动轮次统一传 `trigger: undefined`（[DiarySyncStatus.tsx:45](../../../src/renderer/src/features/workspace-open/DiarySyncStatus.tsx)），同步记录无法区分进入、前台和整点。项目同步已经区分。
 - **G8 进入可能被重复触发（待真机确认）。** `diaryPath` 依赖 `projectSettings`；设置重新加载、短暂变为 null 时，会卸载再挂载并再次触发「进入」。项目同步已用 `enteredPath` 避免这种情况。
 - **G9 未保存判断范围过宽。** 任意项目的任意未保存标签页都会阻止我的空间同步。
 
 ### 2.3 保存与退出
+
 - **G10 退出时没有同步。**
 - **G11 Git 命令没有整体期限。** 每条命令默认超时 120 秒（[git-executor.ts:45](../../../src/main/git-backup/git-executor.ts)），一轮可能有十条以上，也没有中止信号。直接接到退出流程上会卡住退出。
 
 ### 2.4 离线、未推送、重复与异常退出
+
 - **G12 「待上传」只看工作区改动。** 本机已提交、推送失败的内容不算待上传（[DiarySyncStatus.tsx:171](../../../src/renderer/src/features/workspace-open/DiarySyncStatus.tsx)），底栏会显示成正常。
 - **G13 两个状态源。** 轮次状态（busy/error/pending）只存在 renderer 的 zustand 里，持久结果在主进程分区。退出轮次运行在主进程时，renderer 看不到；重复触发只在单个窗口内去重。
 - **G14 异常退出残留没有处理。** 强制退出可能留下 `.git/index.lock`、已登记但目录已删的临时 worktree（`studio-sync-*`）。下次运行会因 lock 报错，或在 `worktree add` 时累积残留。
 - 已具备：推送中断后，下一轮 `ls-remote` 会识别远端已经是本机 head，不会重复提交，也不会强推。这一点需要用测试固定下来。
 
 ### 2.5 冲突
+
 - **G15 冲突交互和原型不一致。** 原型是逐段「用本机 / 用仓库 / 都保留」，可手动改写，并有「稍后处理」。现在只有 AI 文本框，摘要每侧截断到 1600 字（[sync-diary.ts:279](../../../src/main/git/sync-diary.ts)），只有一份拼接字符串，没有结构化数据。
 - **G16 删除与编辑相撞、JSON 设置冲突没有专门处理。** 两者都退化成整文件「保留这台电脑的文件 / 已删除」的文字说明。
 - **G17 收到内容后打开的标签页不刷新。** 需要核实编辑器在文件被外部快进后，是否刷新干净的标签页、并保护未保存的标签页（README 验收 4）。
 
 ### 2.6 状态与恢复
+
 - **G18 状态缺少几类展示：** 待上传计数、上次退出未能上传、上次同步被中断、仓库已转公开、权限丢失。
 
 ### 2.7 定时任务重复执行（评估见第 5 节）
+
 - **G19** 共享任务定义会随空间同步，本机启用状态和运行记录只存在本机。两台都启用时会各跑一次。
 - **G20** 每日起草用 `create-only` 输出，只能看到本机文件。A 已经起草但还没同步到 B 时，B 会再起草同一天的文件，下一轮变成 add/add 冲突。
 
@@ -96,6 +103,7 @@
    - 本机目录分类：`absent / fresh`（只有 Studio 生成的默认设置、没有日记文件）、`has-local`（有日记、计划或任务）、`foreign`（其他类型项目或其他 Git 仓库）。
 
    对 `has-local`，先把远端 fetch 到 `refs/cclink/attach/preview`，再和本机工作区做只读比较。差异分三类：只在本机、只在远端、同路径内容不同。全部在内存中完成，不写主目录。
+
 2. **`attachSpace({inspected token})`，执行。**
    - 重新核对 inspect 返回的 head/target，任何一项变化就要求重新预览。
    - **备份：** 把本机现状提交到 `refs/cclink/attach-backup/<时间>`。只在本地仓库、不推送，提交内容只含同步范围内的文件。这一步就是原件保护，不需要另外复制文件。
@@ -103,6 +111,7 @@
    - `has-local`：走 `syncScoped` 的无关历史合并。同路径冲突进入 3.5 的冲突页。
    - **全部成功并读回核验后**，才写入 `binding` 和 `remoteUrl`（修复 G3）。
    - 接回成功并读回之后，才调用 `ensureBuiltInDiaryTasks`；冲突暂停时不调用（修复 G6）。
+
 - **「暂时只在本机写」：** 什么都不写；入口保留，可以下次再接回。
 - `foreign`、`bound-elsewhere`、无权限、已转公开都停在核验页，本机文件不动。
 
@@ -155,16 +164,16 @@
 
 ### 3.7 状态展示与错误恢复（G18）
 
-| 状态 | 底栏文字 | 点击后 |
-| --- | --- | --- |
-| 未关联 | 未设置同步 | 设置或接回 |
-| 已同步 | 已同步 · hh:mm（本机最后一次核验） | 同步页和同步记录 |
-| 待上传 | 待上传 N 项 | 立即同步 |
-| 同步中 | 同步中… | — |
-| 冲突 | ⚠ 两台改了同一段 | 冲突页 |
-| 认证失败、无权限 | ⚠ 需要重新授权 GitHub | 设置页；账号保存后自动恢复（已有 `resumeDiarySyncAfterAccountChange`） |
-| 已转公开 | ⚠ 仓库已公开，已暂停 | 说明；改回私有后手动继续 |
-| 上次退出未上传 | 待上传 N 项 · 上次退出未能上传 | 立即同步 |
+| 状态             | 底栏文字                           | 点击后                                                                 |
+| ---------------- | ---------------------------------- | ---------------------------------------------------------------------- |
+| 未关联           | 未设置同步                         | 设置或接回                                                             |
+| 已同步           | 已同步 · hh:mm（本机最后一次核验） | 同步页和同步记录                                                       |
+| 待上传           | 待上传 N 项                        | 立即同步                                                               |
+| 同步中           | 同步中…                            | —                                                                      |
+| 冲突             | ⚠ 两台改了同一段                   | 冲突页                                                                 |
+| 认证失败、无权限 | ⚠ 需要重新授权 GitHub              | 设置页；账号保存后自动恢复（已有 `resumeDiarySyncAfterAccountChange`） |
+| 已转公开         | ⚠ 仓库已公开，已暂停               | 说明；改回私有后手动继续                                               |
+| 上次退出未上传   | 待上传 N 项 · 上次退出未能上传     | 立即同步                                                               |
 
 同步记录展示触发、结果、收发数和原因码，不包含正文、路径或凭据，沿用 `sanitizeGitSyncMessage`。
 
@@ -176,47 +185,49 @@
 
 ## 4. 文件级修改计划
 
-| 文件 | 改动 | 对应 |
-| --- | --- | --- |
-| `src/main/git/sync-diary.ts` | 结构化 `conflictHunks`；`hunkResolutions` 校验；轮次阶段回调（供 `round.phase` 使用）；`fresh` 接回的快进分支 | G5 G15 |
-| `src/main/git/diary-conflict.ts` | 按 digest 校验和应用逐段文本；处理删除与编辑相撞 | G15 G16 |
-| `src/main/git/git-transfer.ts` | `onDiaryAddress` 改为成功读回后才落盘；传入 AbortSignal | G3 G11 |
-| `src/main/git-backup/git-executor.ts` | `run(..., {signal})` 支持中止并结束子进程 | G11 |
-| `src/main/git/git-workspace-service.ts` | 新增 `PersonalSpaceSyncCoordinator`（复用轮次、待上传计算、启动恢复、退出尝试）；我的空间接入 `assertPrivateRepository`；新增 `inspectSpaceAttach / attachSpace` | G1–G4 G12–G14 |
-| `src/main/git/personal-space-attach.ts`（新） | 本机目录分类、预览比较、备份 ref | G1 G4 |
-| `src/main/git/space-link-provider.ts`（新） | 接口加 Mock 实现 | 3.8 |
-| `src/main/runtime/core-services.ts` | 新增 `PersonalSpaceExitSync` 关闭步骤；注入 SpaceLinkProvider | G10 |
-| `src/main/workspace/renderer-workspace-state-flush.ts`、`src/shared/ipc/workspace-state.ts` | flush ack 增加 `personalSpaceDirty` | G10 |
-| `src/main/git/git-ipc.ts`、`src/shared/git/*.ts`、`src/preload/index.ts` | `exit` trigger；`conflictHunks / hunkResolutions`；接回两个调用；状态事件。都扩展在现有 git 契约内 | — |
-| `src/renderer/src/features/workspace-open/DiarySyncStatus.tsx` | `useSync` 改为订阅主进程状态；补 trigger 与 `enteredPath`；收窄未保存判断；新状态文案 | G7–G9 G12 G18 |
-| `src/renderer/src/features/workspace-open/DiaryConflictPage.tsx`（新） | 原型「两台 Mac 改了同一段」：逐段用本机、用仓库、都保留、手动改写、稍后处理 | G15 |
-| `src/renderer/src/features/workspace-open/SpaceAttachPage.tsx`（新） | 原型「接回我的空间」的核验、预览和确认 | G1 |
-| `src/renderer/src/features/workspace-open/DiarySetupWizard.tsx` | 接回成功后才建内置任务；新设备默认不启用每日起草 | G6 G19 |
-| `src/renderer/src/bootstrap/use-workspace-state-flush.ts` | ack 时计算同步范围内是否有未保存内容 | G10 |
-| `src/main/scheduled-task/scheduled-task-service.ts` | 我的空间里 `create-only` 任务执行前先尝试一轮同步，结果只作为跳过依据 | G20 |
-| `src/main/git/personal-space-sync.test.ts`（新） | 见第 6 节 | — |
-| `scripts/personal-space-sync-smoke.mjs`（新） | 真实 Electron 加本地 bare 仓库的 smoke | — |
+| 文件                                                                                        | 改动                                                                                                                                                             | 对应          |
+| ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| `src/main/git/sync-diary.ts`                                                                | 结构化 `conflictHunks`；`hunkResolutions` 校验；轮次阶段回调（供 `round.phase` 使用）；`fresh` 接回的快进分支                                                    | G5 G15        |
+| `src/main/git/diary-conflict.ts`                                                            | 按 digest 校验和应用逐段文本；处理删除与编辑相撞                                                                                                                 | G15 G16       |
+| `src/main/git/git-transfer.ts`                                                              | `onDiaryAddress` 改为成功读回后才落盘；传入 AbortSignal                                                                                                          | G3 G11        |
+| `src/main/git-backup/git-executor.ts`                                                       | `run(..., {signal})` 支持中止并结束子进程                                                                                                                        | G11           |
+| `src/main/git/git-workspace-service.ts`                                                     | 新增 `PersonalSpaceSyncCoordinator`（复用轮次、待上传计算、启动恢复、退出尝试）；我的空间接入 `assertPrivateRepository`；新增 `inspectSpaceAttach / attachSpace` | G1–G4 G12–G14 |
+| `src/main/git/personal-space-attach.ts`（新）                                               | 本机目录分类、预览比较、备份 ref                                                                                                                                 | G1 G4         |
+| `src/main/git/space-link-provider.ts`（新）                                                 | 接口加 Mock 实现                                                                                                                                                 | 3.8           |
+| `src/main/runtime/core-services.ts`                                                         | 新增 `PersonalSpaceExitSync` 关闭步骤；注入 SpaceLinkProvider                                                                                                    | G10           |
+| `src/main/workspace/renderer-workspace-state-flush.ts`、`src/shared/ipc/workspace-state.ts` | flush ack 增加 `personalSpaceDirty`                                                                                                                              | G10           |
+| `src/main/git/git-ipc.ts`、`src/shared/git/*.ts`、`src/preload/index.ts`                    | `exit` trigger；`conflictHunks / hunkResolutions`；接回两个调用；状态事件。都扩展在现有 git 契约内                                                               | —             |
+| `src/renderer/src/features/workspace-open/DiarySyncStatus.tsx`                              | `useSync` 改为订阅主进程状态；补 trigger 与 `enteredPath`；收窄未保存判断；新状态文案                                                                            | G7–G9 G12 G18 |
+| `src/renderer/src/features/workspace-open/DiaryConflictPage.tsx`（新）                      | 原型「两台 Mac 改了同一段」：逐段用本机、用仓库、都保留、手动改写、稍后处理                                                                                      | G15           |
+| `src/renderer/src/features/workspace-open/SpaceAttachPage.tsx`（新）                        | 原型「接回我的空间」的核验、预览和确认                                                                                                                           | G1            |
+| `src/renderer/src/features/workspace-open/DiarySetupWizard.tsx`                             | 接回成功后才建内置任务；新设备默认不启用每日起草                                                                                                                 | G6 G19        |
+| `src/renderer/src/bootstrap/use-workspace-state-flush.ts`                                   | ack 时计算同步范围内是否有未保存内容                                                                                                                             | G10           |
+| `src/main/scheduled-task/scheduled-task-service.ts`                                         | 我的空间里 `create-only` 任务执行前先尝试一轮同步，结果只作为跳过依据                                                                                            | G20           |
+| `src/main/git/personal-space-sync.test.ts`（新）                                            | 见第 6 节                                                                                                                                                        | —             |
+| `scripts/personal-space-sync-smoke.mjs`（新）                                               | 真实 Electron 加本地 bare 仓库的 smoke                                                                                                                           | —             |
 
 不改动：业务云、cclink-remote 认证、IM、远程 Agent、项目同步范围、公司空间同步。
 
 ## 5. 定时任务多设备重复执行评估
 
 **现状**
+
 - 共享定义（`.cclink-studio/shared/scheduled-tasks/<uuid>.json`）随空间同步。
 - 启用状态（activation）和运行记录都在本机。occurrence key 是 `workspaceId + taskId + 时间`（[scheduled-task-service.ts:2402](../../../src/main/scheduled-task/scheduled-task-service.ts)），workspaceId 每台机器不同。
 - 新同步来的共享定义需要在本机点「在此设备启用」，不会自动执行，这个保护是对的。
 
 **风险**
 
-| 场景 | 后果 | 严重度 |
-| --- | --- | --- |
-| 两台都启用「每日起草」 | 两台各自在 01:00（或醒来后当天补跑）起草同名文件。`create-only` 只检查本机文件，下一轮产生 add/add 冲突 | 高（日常必现） |
-| 两台都启用周、月、年计划 | 同上，并且计划文件冲突更难读 | 中 |
-| 接回因冲突暂停后又建了内置任务（G6） | 出现两份「每日起草」定义，各自启用时重复执行 | 中 |
-| 任一 Agent 类共享任务两台都启用 | 重复调用 AI、重复写文件，可能还会重复发送等外部副作用 | 中，取决于任务内容 |
-| 同一台 Mac 的 B 下载副本 | 新 workspaceId，运行记录不继承；但不会自动启用 | 低 |
+| 场景                                 | 后果                                                                                                    | 严重度             |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------- | ------------------ |
+| 两台都启用「每日起草」               | 两台各自在 01:00（或醒来后当天补跑）起草同名文件。`create-only` 只检查本机文件，下一轮产生 add/add 冲突 | 高（日常必现）     |
+| 两台都启用周、月、年计划             | 同上，并且计划文件冲突更难读                                                                            | 中                 |
+| 接回因冲突暂停后又建了内置任务（G6） | 出现两份「每日起草」定义，各自启用时重复执行                                                            | 中                 |
+| 任一 Agent 类共享任务两台都启用      | 重复调用 AI、重复写文件，可能还会重复发送等外部副作用                                                   | 中，取决于任务内容 |
+| 同一台 Mac 的 B 下载副本             | 新 workspaceId，运行记录不继承；但不会自动启用                                                          | 低                 |
 
 **第一阶段建议**（不做跨设备去重承诺，和 README 一致）
+
 1. 修复 G6：接回读回成功后才建内置任务。
 2. 新设备接回时，内置任务默认「不在此设备启用」。接回页明示「每日起草建议只在一台 Mac 启用」，用户可以改。
 3. 我的空间里的 `create-only` 任务执行前，若空间已关联且在线，先复用协调器跑一轮同步（复用同一轮，有期限）。如果目标文件已经从另一台到达，就按现有语义「已存在 → 跳过」。离线时照常执行，冲突交给冲突页。这能消除绝大多数重复，但两台同时离线时仍会重复，需要说明。

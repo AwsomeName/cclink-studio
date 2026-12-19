@@ -55,7 +55,7 @@ renderer                                 preload                 main
 账号菜单摘要（CclinkAccountEntry） ───┼─ accountSync.*  ──────►   │  ├─ SyncLedgerStore（按账号分区、原子写）
 「＋ → 其他 Mac 的项目」          ───┘  (有界、类型化、          │  ├─ PrefsSyncer（三方比较，经 SettingsService 读写）
 冲突、预览、设备对话框                    sender 校验)            │  ├─ ProjectIndexSyncer（条目、意图队列、本机关联）
-account-sync-store（只读投影）                                    │  └─ AccountSyncGateway ◄─ 可替换：Unavailable / Mock / Cloud
+account-sync-state（只读投影）                                    │  └─ AccountSyncGateway ◄─ 可替换：Unavailable / Mock / Cloud
                                                                   │
 theme-store（投影） ◄── settings:changed ◄────────────────────── SettingsService（偏好唯一所有者，新增变更事件和 CAS）
                                                                   WorkspaceStateService（projectId → 路径，唯一所有者）
@@ -70,7 +70,7 @@ theme-store（投影） ◄── settings:changed ◄────────�
 | `AccountSyncService`（主进程）   | 加入状态、范围、游标、基线、待发项、收件批次、冲突、设备授权引用、条目 ↔ `projectId` 和远程工作区的关联、最近结果 | 偏好值，工作空间路径，Git 收发，远程会话，账号 Session，常驻定时器（只在前台按事件触发） |
 | `AccountSyncGateway`（接口）     | 与服务端交互的形状：预览、加入、拉取、提交、设备、清空                                                            | 业务判断。实现只做传输、映射和错误归类                                                   |
 | `SettingsService`                | 主题、字号、换行的当前值，变更事件，CAS 写入                                                                      | 同步语义                                                                                 |
-| `account-sync-store`（renderer） | 页面瞬时状态（选中项、展开的对话框）和服务投影                                                                    | 持久化，自行重试，计时判定成功                                                           |
+| `account-sync-state`（renderer） | 页面瞬时状态（选中项、展开的对话框）和服务投影                                                                    | 持久化，自行重试，计时判定成功                                                           |
 | 日记 Git 引擎（另一任务）        | 日记收发、触发、冲突、退出时同步                                                                                  | 本任务不改 `sync-diary.ts`、`DiarySyncStatus` 的调度或 Git 冲突逻辑                      |
 
 ## 4. 接口需求

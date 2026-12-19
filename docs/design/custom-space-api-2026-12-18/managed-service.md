@@ -14,25 +14,27 @@
 
 ## 一个 Git 仓库，两种交付物
 
-| 位置 | 内容 | 更新方式 |
-| --- | --- | --- |
-| 应用/ | 可由定制 Agent 修改的 React 页面 | 沿用隔离预览与热更新 |
-| 服务/ | 后台源码、依赖锁文件、构建测试 | 由维护者在 CI 中构建，用户机器不运行这份源码 |
-| studio.space.json | 声明服务标识、发布者引用、固定版本、协议以及只读操作 | 仅作为申请，不是执行授权 |
-| 同仓库的版本发布附件 | 针对系统和架构预构建的服务包、签名清单与来源证明 | 独立于 Studio 版本发布 |
+| 位置                 | 内容                                                 | 更新方式                                     |
+| -------------------- | ---------------------------------------------------- | -------------------------------------------- |
+| 应用/                | 可由定制 Agent 修改的 React 页面                     | 沿用隔离预览与热更新                         |
+| 服务/                | 后台源码、依赖锁文件、构建测试                       | 由维护者在 CI 中构建，用户机器不运行这份源码 |
+| studio.space.json    | 声明服务标识、发布者引用、固定版本、协议以及只读操作 | 仅作为申请，不是执行授权                     |
+| 同仓库的版本发布附件 | 针对系统和架构预构建的服务包、签名清单与来源证明     | 独立于 Studio 版本发布                       |
 
 示意声明，尚未实现。不得含 shell、安装命令、任意 URL、主机路径、环境变量值或密钥。
 
 ```json
 {
   "schema": 1,
-  "services": [{
-    "id": "release-checklist",
-    "publisher": "AwsomeName/sszz-admin",
-    "release": "checklist-v1.0.0",
-    "protocol": "stdio-v1",
-    "operations": ["checks.list"]
-  }]
+  "services": [
+    {
+      "id": "release-checklist",
+      "publisher": "AwsomeName/sszz-admin",
+      "release": "checklist-v1.0.0",
+      "protocol": "stdio-v1",
+      "operations": ["checks.list"]
+    }
+  ]
 }
 ```
 

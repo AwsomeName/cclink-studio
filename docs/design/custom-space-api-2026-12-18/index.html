@@ -1,234 +1,949 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Studio · 后台服务授权试点</title><style>html{color-scheme:light dark;background:light-dark(#f4f5f7,#171717)}body{max-width:1000px;margin:4vh auto;padding:12px}button,select,label:has(input:not(:disabled)){cursor:pointer}</style><body>
-<div id="sszz-space-pilot" aria-label="Studio 后台服务授权原型">
-<style>
-#sszz-space-pilot{container-type:inline-size;--bg:light-dark(#fff,#1f1f1f);--layer:light-dark(#f6f7f9,#272727);--bar:light-dark(#edeff2,#303030);--ink:light-dark(#202326,#e7e7e7);--sub:light-dark(#596470,#b1b3b6);--line:light-dark(#dcdfe4,#414141);--blue:light-dark(#0066b1,#70bbff);--sky:light-dark(#e8f3ff,#20384c);--good:light-dark(#137249,#70d6ac);--warn:light-dark(#93530d,#f1bc74);--red:light-dark(#b13232,#ff9393);color:var(--ink);font:13px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;letter-spacing:0}
-#sszz-space-pilot *{box-sizing:border-box}
-#sszz-space-pilot :is(h1,h2,h3,p){margin:0;line-height:1.5;color:inherit}
-#sszz-space-pilot h1{font-size:21px;font-weight:600;letter-spacing:-.4px}
-#sszz-space-pilot h2{font-size:15px;font-weight:600}
-#sszz-space-pilot h3{font-size:13px;font-weight:550}
-#sszz-space-pilot .app{border:1px solid var(--line);border-radius:9px;background:var(--bg);overflow:hidden}
-#sszz-space-pilot .row{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
-#sszz-space-pilot .spread{justify-content:space-between}
-#sszz-space-pilot :is(button,select){display:inline-flex;align-items:center;justify-content:center;gap:6px;font:inherit;line-height:1.45;letter-spacing:0;min-height:31px;padding:5px 12px;border:1px solid var(--line);border-radius:5px;background:var(--layer);color:var(--ink);text-align:center;white-space:normal;max-width:100%}
-#sszz-space-pilot select{font-size:12px;padding:3px 7px;appearance:auto}
-#sszz-space-pilot button:hover{background:var(--bar);border-color:var(--sub)}
-#sszz-space-pilot button.main{background:#0868b5;color:#fff;border-color:#0868b5}
-#sszz-space-pilot button.main:hover{background:#095996}
-#sszz-space-pilot .quiet{color:var(--blue);background:transparent;border-color:transparent;padding:4px}
-#sszz-space-pilot .danger{color:var(--red)}
-#sszz-space-pilot .muted{color:var(--sub);font-size:12px;overflow-wrap:anywhere}
-#sszz-space-pilot .demo{font-size:12px;margin:0 0 10px;min-height:32px;gap:7px;color:var(--sub)}
-#sszz-space-pilot .demo strong{font-weight:550;color:var(--ink)}
-#sszz-space-pilot .chrome{background:var(--bar);border-bottom:1px solid var(--line);padding:0 13px;min-height:38px;font-size:12px;gap:12px}
-#sszz-space-pilot .logo{color:var(--blue);display:flex}
-#sszz-space-pilot .repo{border-bottom:2px solid var(--blue);padding:9px 11px 7px;background:var(--layer);font-weight:550}
-#sszz-space-pilot .tabs{gap:0;background:var(--layer);border-bottom:1px solid var(--line);padding-left:8px}
-#sszz-space-pilot .tabs button{padding:9px 15px;border:0;border-top:2px solid transparent;border-right:1px solid var(--line);border-radius:0;background:transparent;color:var(--sub)}
-#sszz-space-pilot .tabs button[aria-pressed=true]{border-top-color:var(--blue);color:var(--ink);background:var(--bg)}
-#sszz-space-pilot .tabs button:hover{color:var(--blue)}
-#sszz-space-pilot svg{display:block;flex:none}
-#sszz-space-pilot .content{min-height:424px;max-width:840px;margin:auto;padding:26px 32px 28px}
-#sszz-space-pilot .caption{display:flex;align-items:center;gap:7px;color:var(--sub);font-size:12px;margin-bottom:6px}
-#sszz-space-pilot .section{border:1px solid var(--line);border-radius:7px;margin-top:18px}
-#sszz-space-pilot .unit{padding:16px 17px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
-#sszz-space-pilot .unit+.unit{border-top:1px solid var(--line)}
-#sszz-space-pilot .fill{flex:1 1 200px;min-width:0}
-#sszz-space-pilot .badge{color:var(--blue);background:var(--sky);width:36px;height:36px;display:grid;place-items:center;border-radius:8px;flex:none}
-#sszz-space-pilot .state{color:var(--sub);font-size:12px;display:inline-flex;gap:6px;align-items:center}
-#sszz-space-pilot .state:before{content:'';background:currentColor;width:7px;height:7px;border-radius:50%}
-#sszz-space-pilot .ok{color:var(--good)}
-#sszz-space-pilot .warn{color:var(--warn)}
-#sszz-space-pilot .notify{display:flex;align-items:flex-start;gap:9px;padding:12px 15px;border-radius:5px;background:var(--layer);margin-top:16px}
-#sszz-space-pilot .notify svg{margin-top:2px;color:var(--blue)}
-#sszz-space-pilot .notify.warn svg{color:var(--warn)}
-#sszz-space-pilot .notify p{font-size:12px}
-#sszz-space-pilot .tag{font-size:11px;color:var(--blue);background:var(--sky);border-radius:4px;padding:2px 6px}
-#sszz-space-pilot .foot{font-size:11px;color:var(--sub);padding:5px 14px;background:var(--layer);border-top:1px solid var(--line)}
-#sszz-space-pilot .mono{font:12px/1.6 ui-monospace,SFMono-Regular,monospace;overflow-wrap:anywhere;color:var(--sub)}
-#sszz-space-pilot .scope{display:flex;align-items:center;gap:12px;padding:12px 14px}
-#sszz-space-pilot .scope+.scope{border-top:1px solid var(--line)}
-#sszz-space-pilot input{appearance:auto;width:16px;height:16px;margin:0;accent-color:#0873c7;flex:none}
-#sszz-space-pilot .actions{display:flex;justify-content:flex-end;gap:9px;flex-wrap:wrap;margin-top:20px}
-#sszz-space-pilot .narrow{max-width:590px;margin:auto}
-#sszz-space-pilot .pair{background:var(--sky);color:var(--blue);font:600 27px/1.5 ui-monospace,monospace;letter-spacing:5px;text-align:center;padding:12px;margin:16px 0;border-radius:6px}
-#sszz-space-pilot .audit{padding:11px 0;border-bottom:1px solid var(--line);font-size:12px}
-#sszz-space-pilot .summary{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:18px 0 12px}
-#sszz-space-pilot .metric{padding:14px 16px;background:var(--layer);border-radius:6px;min-width:0}
-#sszz-space-pilot .metric b{display:block;line-height:1.25;font-size:26px;margin-top:6px;font-weight:550;font-variant-numeric:tabular-nums}
-#sszz-space-pilot .plots{display:flex;flex-wrap:wrap;gap:12px}
-#sszz-space-pilot .plot{border:1px solid var(--line);padding:14px 16px;border-radius:6px;flex:2 1 290px;min-width:0}
-#sszz-space-pilot .plans{flex:1 1 170px}
-#sszz-space-pilot .bar{background:var(--line);height:5px;margin:4px 0 10px;border-radius:3px;overflow:hidden}
-#sszz-space-pilot .bar span{display:block;height:100%;background:var(--blue)}
-#sszz-space-pilot .agent{margin-top:16px;border-top:1px solid var(--line);padding-top:14px}
-#sszz-space-pilot .pad{margin-top:16px}
-@container (max-width:580px){
-#sszz-space-pilot .content{padding:17px 14px;min-height:0}
-#sszz-space-pilot .chrome{gap:8px}
-#sszz-space-pilot .tabs button{padding:8px 10px}
-#sszz-space-pilot .unit{padding:14px;gap:10px}
-#sszz-space-pilot .unit .fill{flex-basis:160px}
-#sszz-space-pilot .unit>button{width:100%}
-#sszz-space-pilot .metric{padding:10px 8px}
-#sszz-space-pilot .metric b{font-size:19px}
-#sszz-space-pilot .summary{gap:6px}
-#sszz-space-pilot .desktop{display:none}
-#sszz-space-pilot .scope{padding:10px}
-}
-@media(pointer:coarse){#sszz-space-pilot :is(button,select){min-height:44px}}
-</style>
-<div class="demo row"><strong>交互原型</strong><span>全程模拟</span><label class="row">服务情景
-<select aria-label="服务情景" class="cursor-interaction"><option value="on">已运行</option><option value="off">服务已停</option><option value="busy">端口冲突</option><option value="absent">未安装</option><option value="slow">启动超时</option></select>
-</label></div>
-<div class="app">
-<div class="chrome row"><span class="logo"></span>CCLink Studio<span class="repo">sszz-admin</span><span class="muted desktop">深芯智造 · 运维</span></div>
-<div class="tabs row"></div>
-<div class="content" aria-live="polite"></div>
-<div class="foot row spread"></div>
-</div>
-<script>
-(()=>{
-const root=document.getElementById('sszz-space-pilot')
-const select=root.querySelector('select'),view=root.querySelector('.content')
-const paths={
- box:'M12 2 3 7v10l9 5 9-5V7L12 2ZM3 7l9 5 9-5M12 12v10',
- server:'M3 3h18v7H3zM3 14h18v7H3zM6 6.5h1M6 17.5h1',
- shield:'M12 2 3 6v5c0 5 4 9 9 11 5-2 9-6 9-11V6l-9-4ZM8 12l3 3 5-6',
- home:'m2 11 10-9 10 9M5 9v12h14V9M10 21v-7h4v7',
- tune:'M3 6h4m4 0h10M3 18h10m4 0h4M7 4h4v4H7zM13 16h4v4h-4z',
- info:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 11v6M12 7v.5',
- git:'M6 3v12m0 0a3 3 0 1 0 0 6 3 3 0 1 0 0-6Zm12-6a3 3 0 1 0 0-6 3 3 0 1 0 0 6Zm0 0q0 9-9 9',
- spark:'m10 3 2.5 6L19 12l-6.5 2.5L10 21l-2.5-6.5L1 12l6.5-3L10 3Zm9-2v6m-3-3h6'
-}
-const icon=(key,size=16)=>'<svg width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="'+paths[key]+'"/></svg>'
-root.querySelector('.logo').innerHTML=icon('box',18)
-const b=(id,label,style='')=>'<button type="button" class="cursor-interaction '+style+'" data-act="'+id+'">'+label+'</button>'
-const act=(...actions)=>'<div class="actions">'+actions.join('')+'</div>'
-const msg=(text,c='')=>'<div class="notify '+c+'">'+icon('info')+'<p>'+text+'</p></div>'
-const st=(text,c='')=>'<span class="state '+c+'">'+text+'</span>'
-const title=(small,big)=>'<div class="caption">'+small+'</div><h1>'+big+'</h1>'
-const unit=(i,t,s,desc,action)=>'<div class="unit"><div class="badge">'+icon(i,20)+'</div><div class="fill"><div class="row"><h2>'+t+'</h2>'+s+'</div><div class="muted" style="margin-top:4px">'+desc+'</div></div>'+action+'</div>'
-const states={na:['待检查','先确认本机服务身份。不会读取业务数据。'],on:['运行中','已验证 cn.sszz.admin · 由 macOS 管理'],off:['已停止','已注册，启动后会恢复邮件监听。'],slow:['已停止','已注册，启动后会恢复邮件监听。'],busy:['端口冲突','8322 由其他进程占用。请在系统中核实，Studio 不会结束进程。'],absent:['未安装','请由管理员独立部署并登记服务。不会运行仓库中的脚本。'],timeout:['状态待核实','15 秒内未收到就绪响应。请检查系统服务，避免重复启动。']}
-const scopes=[['运营概览','总用户数、今日新增、今日日活'],['日活趋势','最近 30 天的日期和人数'],['套餐分布','各套餐的用户数量']]
-const events=['已核验本机服务身份','已请求启动系统服务','服务启动并通过就绪检查','用户取消了启动','用户拒绝数据访问','后台批准只读访问','已撤销页面访问','会话过期，已清空数据','执行代码变化，旧授权失效','后台拒绝配对','服务检查未通过','启动超时，禁止重复启动','展示配置已更新，权限不变','已取消配对']
-const fresh=env=>({env,page:'settings',status:'na',granted:false,opts:[true,true,true],rev:1,reason:'',log:[],center:false})
-let s=fresh('on')
-function restore(w){
- const a=w?.privateContent
- if(!a||!['on','off','busy','absent','slow'].includes(a.env)||!Object.hasOwn(states,a.status)||!['settings','overview','log'].includes(a.page)||!Array.isArray(a.opts)||a.opts.length!==3||!Number.isSafeInteger(a.rev)||!Array.isArray(a.log))return
- s={...fresh(a.env),status:a.status,opts:[true,!!a.opts[1],!!a.opts[2]],page:a.page,rev:a.rev,granted:a.status==='on'&&a.granted===true,center:!!a.center,log:a.log.filter(n=>Number.isInteger(n)&&events[n]).slice(0,10)}
-}
-function save(){
- const snapshot={...s,page:['overview','log'].includes(s.page)?s.page:'settings'}
- window.openai?.setWidgetState?.({modelContent:null,privateContent:snapshot})?.catch(()=>{})
-}
-const log=n=>s.log=[n,...s.log].slice(0,10)
-const grantedNames=()=>scopes.filter((_,i)=>s.opts[i]).map(a=>a[0]).join('、')
-const version=()=>s.rev===1?'7a81cf2e':'b3d290f'+s.rev
-const scopeList=edit=>'<div class="section">'+scopes.map(([label,desc],i)=>!edit&&!s.opts[i]?'':'<label class="scope">'+(edit?'<input type="checkbox" data-idx="'+i+'" '+(s.opts[i]?'checked ':'')+(i===0?'disabled':'class="cursor-interaction"')+'>':icon('shield'))+'<div class="fill"><h3>'+label+(i===0?' · 基础项':'')+'</h3><div class="muted">'+desc+'</div></div><span class="tag">只读</span></label>').join('')+'</div>'
-function settings(){
- const [text,desc]=states[s.status],up=s.status==='on',down=['off','slow'].includes(s.status)
- let control=down?b('start','启动服务','main'):b('check',s.status==='na'?'检查服务':'重新检查',s.status==='na'?'main':'')
- let permission=s.granted?b('revoke','撤销访问','danger'):up?b('ask','申请只读访问','main'):''
- return '<div class="row spread"><div>'+title('个性化设置 / sszz-admin','后台服务')+'</div>'+b('log','访问记录','quiet')+'</div>'+
- '<div class="section">'+unit('server','深芯智造运维后台',st(text,up?'ok':s.status==='na'?'':'warn'),desc,control)+
- unit('shield','运营数据',st(s.granted?'已授权':'未授权',s.granted?'ok':''),s.granted?grantedNames()+' · 本次打开有效':up?'可申请读取汇总数据，不含用户明细。':'服务就绪后，可选择允许读取的统计项。',permission)+'</div>'+
- (s.reason?msg(s.reason,'warn'):msg(s.granted?'仅限当前空间和代码版本。撤销会清空页面数据，后台继续运行。':'启动服务和读取数据需要分别确认。页面和 Agent 均拿不到管理员密码。'))+
- '<div class="row spread pad"><span class="mono">应用/App.tsx · '+version()+'</span>'+b('overview',s.granted?'查看运营概览 →':'查看示例概览 →','quiet')+'</div>'+
- (s.granted?'<div class="row spread pad"><span class="muted">本次最多 8 小时</span>'+b('expire','模拟会话过期','quiet')+'</div>':'')
-}
-function confirmScreen(){
- const cancel=b('cancel','取消')
- let body=''
- if(s.page==='start')body=title('Studio / 本机系统服务','启动深芯智造运维后台？')+
- '<div class="section">'+unit('server','cn.sszz.admin',st('已停止'),'macOS · 当前用户 · 已登记的安装实例','')+'</div>'+
- msg('后台会连接已配置的邮箱，恢复收件并处理新邮件。关闭空间或退出 Studio 后仍会继续运行。','warn')+
- '<p class="pad">本次只请求系统启动一次，不会授予页面任何数据权限。</p>'+act(cancel,b('run','确认启动','main'))
- if(s.page==='ask')body=title('Studio · 1 / 2','允许此版本读取哪些数据？')+
- '<div class="muted">sszz-admin · '+version()+' · 整个空间页面共享 · 本次打开，最长 8 小时</div><div class="row pad">'+icon('server')+'深芯智造运维后台 <span class="mono">本机 · cn.sszz.admin</span></div>'+scopeList(true)+
- msg('仅从本机运维后台读取汇总。不能查看个人资料、发送邮件、退款或更改配置。')+
- act(b('deny','拒绝'),b('pair','确认范围，前往后台','main'))
- if(s.page==='pair')body=title('Studio / 等待管理员确认','核对配对码')+
- '<p class="muted">请在已登录的深芯智造运维后台核对以下号码和数据范围。</p><div class="pair">483 219</div><p>'+grantedNames()+' · 只读</p>'+
- msg('示例配对码。正式申请 2 分钟内有效。这里不会要求你输入管理密码。')+act(cancel,b('admin','切换到模拟管理后台 ↗','main'))
- if(s.page==='admin')body=title('深芯智造运维后台 · 模拟独立窗口 · 2 / 2','确认来自 Studio 的访问申请')+
- '<p class="muted">已登录操作员 · sszz-admin · '+version()+' · 本次打开，最长 8 小时</p><div class="pair">483 219</div><p>只读 · '+grantedNames()+'</p>'+
- msg('请核对申请来自你刚刚操作的空间，且配对码与 Studio 一致。')+
- act(b('reject','拒绝申请'),b('allow','批准并返回 Studio','main'))
- if(s.page==='log')body=title('个性化设置 / 后台服务','访问记录')+
- (s.log.length?s.log.map((n,i)=>'<div class="row audit"><span class="mono">'+(i===0?'最近':'−'+i)+'</span>'+events[n]+'</div>').join(''):msg('本次尚无服务操作。'))+act(b('settings','返回设置'))
- return '<div class="narrow">'+body+'</div>'
-}
-function chart(){
- const vals=[341,398,376,523,557,416,551,534,622,597,512,644,639,688,721,599,542,673,705,826,761,643,716,827,790,881,789,752,855,936]
- if(!s.granted)vals.reverse()
- const points=vals.map((n,i)=>(i*300/29)+','+(107-(n-200)/8)).join(' ')
- return '<div class="plot"><h3>近 30 天日活</h3><svg width="100%" height="110" viewBox="-2 0 305 115" preserveAspectRatio="none" role="img" aria-label="近 30 天日活模拟趋势"><path d="M0 25H300M0 65H300M0 105H300" stroke="var(--line)" fill="none"/><polygon points="0,105 '+points+' 300,105" fill="var(--blue)" opacity=".09"/><polyline points="'+points+'" fill="none" stroke="var(--blue)" stroke-width="2.2" vector-effect="non-scaling-stroke"/></svg><div class="row spread muted"><span>11 月 19 日</span><span>12 月 18 日</span></div></div>'
-}
-function plans(){
- return '<div class="plot plans"><h3 style="margin-bottom:10px">套餐分布</h3>'+['免费版','个人版','专业版','VIP'].map((n,i)=>'<div class="row spread muted">'+n+'<span>'+(s.granted?[65,21,10,4]:[70,19,8,3])[i]+'%</span></div><div class="bar"><span style="width:'+(s.granted?[65,21,10,4]:[70,19,8,3])[i]+'%"></span></div>').join('')+'</div>'
-}
-function overview(){
- const a=s.granted,trend=!a||s.opts[1],dist=!a||s.opts[2]
- const nums=[['总用户数',a?'12,500':'4,000'],['今日新增',a?'86':'23'],['今日日活',a?'936':'341']]
- if(s.rev>1)nums.unshift(nums.pop())
- return '<div class="row spread">'+st(a?'已授权 · 模拟响应':'示例数据 · 未接入',a?'ok':'warn')+b('settings',a?'管理访问权限':'连接后台','quiet')+'</div>'+
- '<h1 style="text-align:'+(s.center?'center':'left')+'">运营概览</h1>'+(s.reason?msg(s.reason,'warn'):'')+
- '<div class="summary">'+nums.map(([label,value])=>'<div class="metric"><span class="muted">'+label+'</span><b>'+value+'</b></div>').join('')+'</div><div class="plots">'+(trend?chart():'')+(dist?plans():'')+'</div>'+
- (a&&(!trend||!dist)?'<div class="muted pad">未授权的图表已隐藏。</div>':'')+
- '<div class="row agent">'+icon('spark')+'<h3 class="fill">空间定制 Agent · 模拟修改</h3>'+b('center',s.center?'标题靠左':'标题居中')+b('change',s.rev===1?'改 React · 日活置顶':'改 React · 恢复默认排序')+'</div>'
-}
-function draw(){
- select.value=s.env
- const isAdmin=s.page==='admin'
- root.querySelector('.chrome').hidden=isAdmin
- root.querySelector('.chrome').style.display=isAdmin?'none':'flex'
- const tabs=root.querySelector('.tabs')
- tabs.style.display=isAdmin?'none':'flex'
- tabs.innerHTML=['overview','settings'].map((id,i)=>'<button class="cursor-interaction" aria-pressed="'+((s.page==='overview')===(i===0))+'" data-act="'+id+'">'+icon(i?'tune':'home')+(i?'个性化设置':'运营概览')+'</button>').join('')
- view.innerHTML=s.page==='settings'?settings():s.page==='overview'?overview():confirmScreen()
- root.querySelector('.foot').innerHTML=isAdmin?'<span>独立管理端 · 模拟已登录</span>': '<span class="row">'+icon('git',13)+'main · '+version()+'</span><span>'+states[s.status][0]+'　/　'+(s.granted?'本次只读':'未授权')+'</span>'
-}
-select.onchange=()=>{s=fresh(select.value);draw();save()}
-root.addEventListener('change',e=>{if(e.target.hasAttribute('data-idx'))s.opts[+e.target.dataset.idx]=e.target.checked})
-root.addEventListener('click',e=>{
- const button=e.target.closest('button[data-act]')
- if(!button)return
- const op=button.dataset.act,was=s.page
- s.reason=''
- if(['overview','settings','log'].includes(op)){if(['pair','admin'].includes(was))log(13);s.page=op}
- else if(op==='check'){s.status=s.status==='timeout'?'timeout':s.env;log(['on','off','slow'].includes(s.status)?0:10)}
- else if(op==='start'&&['off','slow'].includes(s.status))s.page='start'
- else if(op==='run'&&was==='start'){
- log(1);s.page='settings'
- if(s.env==='slow'){s.status='timeout';log(11)}
- else{s.status='on';s.env='on';s.reason='服务已就绪。页面尚未获得数据权限，邮件状态可在管理后台核对。';log(2)}
- }
- else if(op==='cancel'){log(was==='start'?3:13);s.page='settings'}
- else if(op==='ask'&&s.status==='on')s.page='ask'
- else if(op==='pair'&&was==='ask')s.page='pair'
- else if(op==='admin'&&was==='pair')s.page='admin'
- else if(op==='deny'||op==='reject'){log(op==='deny'?4:9);s.page='settings';s.reason='申请已拒绝。概览继续显示示例数据。'}
- else if(op==='allow'&&was==='admin'&&s.status==='on'){s.granted=true;log(5);s.page='overview'}
- else if(op==='revoke'||op==='expire'){s.granted=false;log(op==='expire'?7:6);s.reason=op==='expire'?'会话已过期，统计已清空。请重新申请。':'访问已撤销，统计已清空。后台继续运行。'}
- else if(op==='center'){s.center=!s.center;log(12);s.reason='仅更新标题对齐配置，授权状态保持不变。'}
- else if(op==='change'){
- s.rev=s.rev===1?2:1
- if(s.granted){log(8);s.reason='页面代码已改变，旧授权失效。当前展示示例，连接后台需重新申请。'}
- s.granted=false
- }
- draw();save()
-})
-restore(window.openai?.widgetState)
-draw()
-window.addEventListener('openai:set_globals',e=>{if(e.detail?.globals?.widgetState){restore(e.detail.globals.widgetState);draw()}})
-if(globalThis.Tweak){
- const design={compact:false}
- const tweak=new Tweak({container:root,onChange:()=>{view.style.paddingBlock=design.compact?'14px':''}})
- tweak.addToggle(design,'compact',{label:'紧凑间距'})
-}
-})()
-</script>
-</div>
-</body></html>
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>Studio · 后台服务授权试点</title
+  ><style>
+    html {
+      color-scheme: light dark;
+      background: light-dark(#f4f5f7, #171717);
+    }
+    body {
+      max-width: 1000px;
+      margin: 4vh auto;
+      padding: 12px;
+    }
+    button,
+    select,
+    label:has(input:not(:disabled)) {
+      cursor: pointer;
+    }
+  </style>
+  <body>
+    <div id="sszz-space-pilot" aria-label="Studio 后台服务授权原型">
+      <style>
+        #sszz-space-pilot {
+          container-type: inline-size;
+          --bg: light-dark(#fff, #1f1f1f);
+          --layer: light-dark(#f6f7f9, #272727);
+          --bar: light-dark(#edeff2, #303030);
+          --ink: light-dark(#202326, #e7e7e7);
+          --sub: light-dark(#596470, #b1b3b6);
+          --line: light-dark(#dcdfe4, #414141);
+          --blue: light-dark(#0066b1, #70bbff);
+          --sky: light-dark(#e8f3ff, #20384c);
+          --good: light-dark(#137249, #70d6ac);
+          --warn: light-dark(#93530d, #f1bc74);
+          --red: light-dark(#b13232, #ff9393);
+          color: var(--ink);
+          font:
+            13px/1.55 -apple-system,
+            BlinkMacSystemFont,
+            'PingFang SC',
+            sans-serif;
+          letter-spacing: 0;
+        }
+        #sszz-space-pilot * {
+          box-sizing: border-box;
+        }
+        #sszz-space-pilot :is(h1, h2, h3, p) {
+          margin: 0;
+          line-height: 1.5;
+          color: inherit;
+        }
+        #sszz-space-pilot h1 {
+          font-size: 21px;
+          font-weight: 600;
+          letter-spacing: -0.4px;
+        }
+        #sszz-space-pilot h2 {
+          font-size: 15px;
+          font-weight: 600;
+        }
+        #sszz-space-pilot h3 {
+          font-size: 13px;
+          font-weight: 550;
+        }
+        #sszz-space-pilot .app {
+          border: 1px solid var(--line);
+          border-radius: 9px;
+          background: var(--bg);
+          overflow: hidden;
+        }
+        #sszz-space-pilot .row {
+          display: flex;
+          align-items: center;
+          gap: 9px;
+          flex-wrap: wrap;
+        }
+        #sszz-space-pilot .spread {
+          justify-content: space-between;
+        }
+        #sszz-space-pilot :is(button, select) {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 6px;
+          font: inherit;
+          line-height: 1.45;
+          letter-spacing: 0;
+          min-height: 31px;
+          padding: 5px 12px;
+          border: 1px solid var(--line);
+          border-radius: 5px;
+          background: var(--layer);
+          color: var(--ink);
+          text-align: center;
+          white-space: normal;
+          max-width: 100%;
+        }
+        #sszz-space-pilot select {
+          font-size: 12px;
+          padding: 3px 7px;
+          appearance: auto;
+        }
+        #sszz-space-pilot button:hover {
+          background: var(--bar);
+          border-color: var(--sub);
+        }
+        #sszz-space-pilot button.main {
+          background: #0868b5;
+          color: #fff;
+          border-color: #0868b5;
+        }
+        #sszz-space-pilot button.main:hover {
+          background: #095996;
+        }
+        #sszz-space-pilot .quiet {
+          color: var(--blue);
+          background: transparent;
+          border-color: transparent;
+          padding: 4px;
+        }
+        #sszz-space-pilot .danger {
+          color: var(--red);
+        }
+        #sszz-space-pilot .muted {
+          color: var(--sub);
+          font-size: 12px;
+          overflow-wrap: anywhere;
+        }
+        #sszz-space-pilot .demo {
+          font-size: 12px;
+          margin: 0 0 10px;
+          min-height: 32px;
+          gap: 7px;
+          color: var(--sub);
+        }
+        #sszz-space-pilot .demo strong {
+          font-weight: 550;
+          color: var(--ink);
+        }
+        #sszz-space-pilot .chrome {
+          background: var(--bar);
+          border-bottom: 1px solid var(--line);
+          padding: 0 13px;
+          min-height: 38px;
+          font-size: 12px;
+          gap: 12px;
+        }
+        #sszz-space-pilot .logo {
+          color: var(--blue);
+          display: flex;
+        }
+        #sszz-space-pilot .repo {
+          border-bottom: 2px solid var(--blue);
+          padding: 9px 11px 7px;
+          background: var(--layer);
+          font-weight: 550;
+        }
+        #sszz-space-pilot .tabs {
+          gap: 0;
+          background: var(--layer);
+          border-bottom: 1px solid var(--line);
+          padding-left: 8px;
+        }
+        #sszz-space-pilot .tabs button {
+          padding: 9px 15px;
+          border: 0;
+          border-top: 2px solid transparent;
+          border-right: 1px solid var(--line);
+          border-radius: 0;
+          background: transparent;
+          color: var(--sub);
+        }
+        #sszz-space-pilot .tabs button[aria-pressed='true'] {
+          border-top-color: var(--blue);
+          color: var(--ink);
+          background: var(--bg);
+        }
+        #sszz-space-pilot .tabs button:hover {
+          color: var(--blue);
+        }
+        #sszz-space-pilot svg {
+          display: block;
+          flex: none;
+        }
+        #sszz-space-pilot .content {
+          min-height: 424px;
+          max-width: 840px;
+          margin: auto;
+          padding: 26px 32px 28px;
+        }
+        #sszz-space-pilot .caption {
+          display: flex;
+          align-items: center;
+          gap: 7px;
+          color: var(--sub);
+          font-size: 12px;
+          margin-bottom: 6px;
+        }
+        #sszz-space-pilot .section {
+          border: 1px solid var(--line);
+          border-radius: 7px;
+          margin-top: 18px;
+        }
+        #sszz-space-pilot .unit {
+          padding: 16px 17px;
+          display: flex;
+          align-items: center;
+          gap: 14px;
+          flex-wrap: wrap;
+        }
+        #sszz-space-pilot .unit + .unit {
+          border-top: 1px solid var(--line);
+        }
+        #sszz-space-pilot .fill {
+          flex: 1 1 200px;
+          min-width: 0;
+        }
+        #sszz-space-pilot .badge {
+          color: var(--blue);
+          background: var(--sky);
+          width: 36px;
+          height: 36px;
+          display: grid;
+          place-items: center;
+          border-radius: 8px;
+          flex: none;
+        }
+        #sszz-space-pilot .state {
+          color: var(--sub);
+          font-size: 12px;
+          display: inline-flex;
+          gap: 6px;
+          align-items: center;
+        }
+        #sszz-space-pilot .state:before {
+          content: '';
+          background: currentColor;
+          width: 7px;
+          height: 7px;
+          border-radius: 50%;
+        }
+        #sszz-space-pilot .ok {
+          color: var(--good);
+        }
+        #sszz-space-pilot .warn {
+          color: var(--warn);
+        }
+        #sszz-space-pilot .notify {
+          display: flex;
+          align-items: flex-start;
+          gap: 9px;
+          padding: 12px 15px;
+          border-radius: 5px;
+          background: var(--layer);
+          margin-top: 16px;
+        }
+        #sszz-space-pilot .notify svg {
+          margin-top: 2px;
+          color: var(--blue);
+        }
+        #sszz-space-pilot .notify.warn svg {
+          color: var(--warn);
+        }
+        #sszz-space-pilot .notify p {
+          font-size: 12px;
+        }
+        #sszz-space-pilot .tag {
+          font-size: 11px;
+          color: var(--blue);
+          background: var(--sky);
+          border-radius: 4px;
+          padding: 2px 6px;
+        }
+        #sszz-space-pilot .foot {
+          font-size: 11px;
+          color: var(--sub);
+          padding: 5px 14px;
+          background: var(--layer);
+          border-top: 1px solid var(--line);
+        }
+        #sszz-space-pilot .mono {
+          font:
+            12px/1.6 ui-monospace,
+            SFMono-Regular,
+            monospace;
+          overflow-wrap: anywhere;
+          color: var(--sub);
+        }
+        #sszz-space-pilot .scope {
+          display: flex;
+          align-items: center;
+          gap: 12px;
+          padding: 12px 14px;
+        }
+        #sszz-space-pilot .scope + .scope {
+          border-top: 1px solid var(--line);
+        }
+        #sszz-space-pilot input {
+          appearance: auto;
+          width: 16px;
+          height: 16px;
+          margin: 0;
+          accent-color: #0873c7;
+          flex: none;
+        }
+        #sszz-space-pilot .actions {
+          display: flex;
+          justify-content: flex-end;
+          gap: 9px;
+          flex-wrap: wrap;
+          margin-top: 20px;
+        }
+        #sszz-space-pilot .narrow {
+          max-width: 590px;
+          margin: auto;
+        }
+        #sszz-space-pilot .pair {
+          background: var(--sky);
+          color: var(--blue);
+          font:
+            600 27px/1.5 ui-monospace,
+            monospace;
+          letter-spacing: 5px;
+          text-align: center;
+          padding: 12px;
+          margin: 16px 0;
+          border-radius: 6px;
+        }
+        #sszz-space-pilot .audit {
+          padding: 11px 0;
+          border-bottom: 1px solid var(--line);
+          font-size: 12px;
+        }
+        #sszz-space-pilot .summary {
+          display: grid;
+          grid-template-columns: repeat(3, 1fr);
+          gap: 10px;
+          margin: 18px 0 12px;
+        }
+        #sszz-space-pilot .metric {
+          padding: 14px 16px;
+          background: var(--layer);
+          border-radius: 6px;
+          min-width: 0;
+        }
+        #sszz-space-pilot .metric b {
+          display: block;
+          line-height: 1.25;
+          font-size: 26px;
+          margin-top: 6px;
+          font-weight: 550;
+          font-variant-numeric: tabular-nums;
+        }
+        #sszz-space-pilot .plots {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 12px;
+        }
+        #sszz-space-pilot .plot {
+          border: 1px solid var(--line);
+          padding: 14px 16px;
+          border-radius: 6px;
+          flex: 2 1 290px;
+          min-width: 0;
+        }
+        #sszz-space-pilot .plans {
+          flex: 1 1 170px;
+        }
+        #sszz-space-pilot .bar {
+          background: var(--line);
+          height: 5px;
+          margin: 4px 0 10px;
+          border-radius: 3px;
+          overflow: hidden;
+        }
+        #sszz-space-pilot .bar span {
+          display: block;
+          height: 100%;
+          background: var(--blue);
+        }
+        #sszz-space-pilot .agent {
+          margin-top: 16px;
+          border-top: 1px solid var(--line);
+          padding-top: 14px;
+        }
+        #sszz-space-pilot .pad {
+          margin-top: 16px;
+        }
+        @container (max-width:580px) {
+          #sszz-space-pilot .content {
+            padding: 17px 14px;
+            min-height: 0;
+          }
+          #sszz-space-pilot .chrome {
+            gap: 8px;
+          }
+          #sszz-space-pilot .tabs button {
+            padding: 8px 10px;
+          }
+          #sszz-space-pilot .unit {
+            padding: 14px;
+            gap: 10px;
+          }
+          #sszz-space-pilot .unit .fill {
+            flex-basis: 160px;
+          }
+          #sszz-space-pilot .unit > button {
+            width: 100%;
+          }
+          #sszz-space-pilot .metric {
+            padding: 10px 8px;
+          }
+          #sszz-space-pilot .metric b {
+            font-size: 19px;
+          }
+          #sszz-space-pilot .summary {
+            gap: 6px;
+          }
+          #sszz-space-pilot .desktop {
+            display: none;
+          }
+          #sszz-space-pilot .scope {
+            padding: 10px;
+          }
+        }
+        @media (pointer: coarse) {
+          #sszz-space-pilot :is(button, select) {
+            min-height: 44px;
+          }
+        }
+      </style>
+      <div class="demo row">
+        <strong>交互原型</strong><span>全程模拟</span
+        ><label class="row"
+          >服务情景
+          <select aria-label="服务情景" class="cursor-interaction">
+            <option value="on">已运行</option>
+            <option value="off">服务已停</option>
+            <option value="busy">端口冲突</option>
+            <option value="absent">未安装</option>
+            <option value="slow">启动超时</option>
+          </select>
+        </label>
+      </div>
+      <div class="app">
+        <div class="chrome row">
+          <span class="logo"></span>CCLink Studio<span class="repo">sszz-admin</span
+          ><span class="muted desktop">深芯智造 · 运维</span>
+        </div>
+        <div class="tabs row"></div>
+        <div class="content" aria-live="polite"></div>
+        <div class="foot row spread"></div>
+      </div>
+      <script>
+        ;(() => {
+          const root = document.getElementById('sszz-space-pilot')
+          const select = root.querySelector('select'),
+            view = root.querySelector('.content')
+          const paths = {
+            box: 'M12 2 3 7v10l9 5 9-5V7L12 2ZM3 7l9 5 9-5M12 12v10',
+            server: 'M3 3h18v7H3zM3 14h18v7H3zM6 6.5h1M6 17.5h1',
+            shield: 'M12 2 3 6v5c0 5 4 9 9 11 5-2 9-6 9-11V6l-9-4ZM8 12l3 3 5-6',
+            home: 'm2 11 10-9 10 9M5 9v12h14V9M10 21v-7h4v7',
+            tune: 'M3 6h4m4 0h10M3 18h10m4 0h4M7 4h4v4H7zM13 16h4v4h-4z',
+            info: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 11v6M12 7v.5',
+            git: 'M6 3v12m0 0a3 3 0 1 0 0 6 3 3 0 1 0 0-6Zm12-6a3 3 0 1 0 0-6 3 3 0 1 0 0 6Zm0 0q0 9-9 9',
+            spark: 'm10 3 2.5 6L19 12l-6.5 2.5L10 21l-2.5-6.5L1 12l6.5-3L10 3Zm9-2v6m-3-3h6',
+          }
+          const icon = (key, size = 16) =>
+            '<svg width="' +
+            size +
+            '" height="' +
+            size +
+            '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="' +
+            paths[key] +
+            '"/></svg>'
+          root.querySelector('.logo').innerHTML = icon('box', 18)
+          const b = (id, label, style = '') =>
+            '<button type="button" class="cursor-interaction ' +
+            style +
+            '" data-act="' +
+            id +
+            '">' +
+            label +
+            '</button>'
+          const act = (...actions) => '<div class="actions">' + actions.join('') + '</div>'
+          const msg = (text, c = '') =>
+            '<div class="notify ' + c + '">' + icon('info') + '<p>' + text + '</p></div>'
+          const st = (text, c = '') => '<span class="state ' + c + '">' + text + '</span>'
+          const title = (small, big) =>
+            '<div class="caption">' + small + '</div><h1>' + big + '</h1>'
+          const unit = (i, t, s, desc, action) =>
+            '<div class="unit"><div class="badge">' +
+            icon(i, 20) +
+            '</div><div class="fill"><div class="row"><h2>' +
+            t +
+            '</h2>' +
+            s +
+            '</div><div class="muted" style="margin-top:4px">' +
+            desc +
+            '</div></div>' +
+            action +
+            '</div>'
+          const states = {
+            na: ['待检查', '先确认本机服务身份。不会读取业务数据。'],
+            on: ['运行中', '已验证 cn.sszz.admin · 由 macOS 管理'],
+            off: ['已停止', '已注册，启动后会恢复邮件监听。'],
+            slow: ['已停止', '已注册，启动后会恢复邮件监听。'],
+            busy: ['端口冲突', '8322 由其他进程占用。请在系统中核实，Studio 不会结束进程。'],
+            absent: ['未安装', '请由管理员独立部署并登记服务。不会运行仓库中的脚本。'],
+            timeout: ['状态待核实', '15 秒内未收到就绪响应。请检查系统服务，避免重复启动。'],
+          }
+          const scopes = [
+            ['运营概览', '总用户数、今日新增、今日日活'],
+            ['日活趋势', '最近 30 天的日期和人数'],
+            ['套餐分布', '各套餐的用户数量'],
+          ]
+          const events = [
+            '已核验本机服务身份',
+            '已请求启动系统服务',
+            '服务启动并通过就绪检查',
+            '用户取消了启动',
+            '用户拒绝数据访问',
+            '后台批准只读访问',
+            '已撤销页面访问',
+            '会话过期，已清空数据',
+            '执行代码变化，旧授权失效',
+            '后台拒绝配对',
+            '服务检查未通过',
+            '启动超时，禁止重复启动',
+            '展示配置已更新，权限不变',
+            '已取消配对',
+          ]
+          const fresh = (env) => ({
+            env,
+            page: 'settings',
+            status: 'na',
+            granted: false,
+            opts: [true, true, true],
+            rev: 1,
+            reason: '',
+            log: [],
+            center: false,
+          })
+          let s = fresh('on')
+          function restore(w) {
+            const a = w?.privateContent
+            if (
+              !a ||
+              !['on', 'off', 'busy', 'absent', 'slow'].includes(a.env) ||
+              !Object.hasOwn(states, a.status) ||
+              !['settings', 'overview', 'log'].includes(a.page) ||
+              !Array.isArray(a.opts) ||
+              a.opts.length !== 3 ||
+              !Number.isSafeInteger(a.rev) ||
+              !Array.isArray(a.log)
+            )
+              return
+            s = {
+              ...fresh(a.env),
+              status: a.status,
+              opts: [true, !!a.opts[1], !!a.opts[2]],
+              page: a.page,
+              rev: a.rev,
+              granted: a.status === 'on' && a.granted === true,
+              center: !!a.center,
+              log: a.log.filter((n) => Number.isInteger(n) && events[n]).slice(0, 10),
+            }
+          }
+          function save() {
+            const snapshot = {
+              ...s,
+              page: ['overview', 'log'].includes(s.page) ? s.page : 'settings',
+            }
+            window.openai
+              ?.setWidgetState?.({ modelContent: null, privateContent: snapshot })
+              ?.catch(() => {})
+          }
+          const log = (n) => (s.log = [n, ...s.log].slice(0, 10))
+          const grantedNames = () =>
+            scopes
+              .filter((_, i) => s.opts[i])
+              .map((a) => a[0])
+              .join('、')
+          const version = () => (s.rev === 1 ? '7a81cf2e' : 'b3d290f' + s.rev)
+          const scopeList = (edit) =>
+            '<div class="section">' +
+            scopes
+              .map(([label, desc], i) =>
+                !edit && !s.opts[i]
+                  ? ''
+                  : '<label class="scope">' +
+                    (edit
+                      ? '<input type="checkbox" data-idx="' +
+                        i +
+                        '" ' +
+                        (s.opts[i] ? 'checked ' : '') +
+                        (i === 0 ? 'disabled' : 'class="cursor-interaction"') +
+                        '>'
+                      : icon('shield')) +
+                    '<div class="fill"><h3>' +
+                    label +
+                    (i === 0 ? ' · 基础项' : '') +
+                    '</h3><div class="muted">' +
+                    desc +
+                    '</div></div><span class="tag">只读</span></label>',
+              )
+              .join('') +
+            '</div>'
+          function settings() {
+            const [text, desc] = states[s.status],
+              up = s.status === 'on',
+              down = ['off', 'slow'].includes(s.status)
+            let control = down
+              ? b('start', '启动服务', 'main')
+              : b(
+                  'check',
+                  s.status === 'na' ? '检查服务' : '重新检查',
+                  s.status === 'na' ? 'main' : '',
+                )
+            let permission = s.granted
+              ? b('revoke', '撤销访问', 'danger')
+              : up
+                ? b('ask', '申请只读访问', 'main')
+                : ''
+            return (
+              '<div class="row spread"><div>' +
+              title('个性化设置 / sszz-admin', '后台服务') +
+              '</div>' +
+              b('log', '访问记录', 'quiet') +
+              '</div>' +
+              '<div class="section">' +
+              unit(
+                'server',
+                '深芯智造运维后台',
+                st(text, up ? 'ok' : s.status === 'na' ? '' : 'warn'),
+                desc,
+                control,
+              ) +
+              unit(
+                'shield',
+                '运营数据',
+                st(s.granted ? '已授权' : '未授权', s.granted ? 'ok' : ''),
+                s.granted
+                  ? grantedNames() + ' · 本次打开有效'
+                  : up
+                    ? '可申请读取汇总数据，不含用户明细。'
+                    : '服务就绪后，可选择允许读取的统计项。',
+                permission,
+              ) +
+              '</div>' +
+              (s.reason
+                ? msg(s.reason, 'warn')
+                : msg(
+                    s.granted
+                      ? '仅限当前空间和代码版本。撤销会清空页面数据，后台继续运行。'
+                      : '启动服务和读取数据需要分别确认。页面和 Agent 均拿不到管理员密码。',
+                  )) +
+              '<div class="row spread pad"><span class="mono">应用/App.tsx · ' +
+              version() +
+              '</span>' +
+              b('overview', s.granted ? '查看运营概览 →' : '查看示例概览 →', 'quiet') +
+              '</div>' +
+              (s.granted
+                ? '<div class="row spread pad"><span class="muted">本次最多 8 小时</span>' +
+                  b('expire', '模拟会话过期', 'quiet') +
+                  '</div>'
+                : '')
+            )
+          }
+          function confirmScreen() {
+            const cancel = b('cancel', '取消')
+            let body = ''
+            if (s.page === 'start')
+              body =
+                title('Studio / 本机系统服务', '启动深芯智造运维后台？') +
+                '<div class="section">' +
+                unit(
+                  'server',
+                  'cn.sszz.admin',
+                  st('已停止'),
+                  'macOS · 当前用户 · 已登记的安装实例',
+                  '',
+                ) +
+                '</div>' +
+                msg(
+                  '后台会连接已配置的邮箱，恢复收件并处理新邮件。关闭空间或退出 Studio 后仍会继续运行。',
+                  'warn',
+                ) +
+                '<p class="pad">本次只请求系统启动一次，不会授予页面任何数据权限。</p>' +
+                act(cancel, b('run', '确认启动', 'main'))
+            if (s.page === 'ask')
+              body =
+                title('Studio · 1 / 2', '允许此版本读取哪些数据？') +
+                '<div class="muted">sszz-admin · ' +
+                version() +
+                ' · 整个空间页面共享 · 本次打开，最长 8 小时</div><div class="row pad">' +
+                icon('server') +
+                '深芯智造运维后台 <span class="mono">本机 · cn.sszz.admin</span></div>' +
+                scopeList(true) +
+                msg('仅从本机运维后台读取汇总。不能查看个人资料、发送邮件、退款或更改配置。') +
+                act(b('deny', '拒绝'), b('pair', '确认范围，前往后台', 'main'))
+            if (s.page === 'pair')
+              body =
+                title('Studio / 等待管理员确认', '核对配对码') +
+                '<p class="muted">请在已登录的深芯智造运维后台核对以下号码和数据范围。</p><div class="pair">483 219</div><p>' +
+                grantedNames() +
+                ' · 只读</p>' +
+                msg('示例配对码。正式申请 2 分钟内有效。这里不会要求你输入管理密码。') +
+                act(cancel, b('admin', '切换到模拟管理后台 ↗', 'main'))
+            if (s.page === 'admin')
+              body =
+                title('深芯智造运维后台 · 模拟独立窗口 · 2 / 2', '确认来自 Studio 的访问申请') +
+                '<p class="muted">已登录操作员 · sszz-admin · ' +
+                version() +
+                ' · 本次打开，最长 8 小时</p><div class="pair">483 219</div><p>只读 · ' +
+                grantedNames() +
+                '</p>' +
+                msg('请核对申请来自你刚刚操作的空间，且配对码与 Studio 一致。') +
+                act(b('reject', '拒绝申请'), b('allow', '批准并返回 Studio', 'main'))
+            if (s.page === 'log')
+              body =
+                title('个性化设置 / 后台服务', '访问记录') +
+                (s.log.length
+                  ? s.log
+                      .map(
+                        (n, i) =>
+                          '<div class="row audit"><span class="mono">' +
+                          (i === 0 ? '最近' : '−' + i) +
+                          '</span>' +
+                          events[n] +
+                          '</div>',
+                      )
+                      .join('')
+                  : msg('本次尚无服务操作。')) +
+                act(b('settings', '返回设置'))
+            return '<div class="narrow">' + body + '</div>'
+          }
+          function chart() {
+            const vals = [
+              341, 398, 376, 523, 557, 416, 551, 534, 622, 597, 512, 644, 639, 688, 721, 599, 542,
+              673, 705, 826, 761, 643, 716, 827, 790, 881, 789, 752, 855, 936,
+            ]
+            if (!s.granted) vals.reverse()
+            const points = vals
+              .map((n, i) => (i * 300) / 29 + ',' + (107 - (n - 200) / 8))
+              .join(' ')
+            return (
+              '<div class="plot"><h3>近 30 天日活</h3><svg width="100%" height="110" viewBox="-2 0 305 115" preserveAspectRatio="none" role="img" aria-label="近 30 天日活模拟趋势"><path d="M0 25H300M0 65H300M0 105H300" stroke="var(--line)" fill="none"/><polygon points="0,105 ' +
+              points +
+              ' 300,105" fill="var(--blue)" opacity=".09"/><polyline points="' +
+              points +
+              '" fill="none" stroke="var(--blue)" stroke-width="2.2" vector-effect="non-scaling-stroke"/></svg><div class="row spread muted"><span>11 月 19 日</span><span>12 月 18 日</span></div></div>'
+            )
+          }
+          function plans() {
+            return (
+              '<div class="plot plans"><h3 style="margin-bottom:10px">套餐分布</h3>' +
+              ['免费版', '个人版', '专业版', 'VIP']
+                .map(
+                  (n, i) =>
+                    '<div class="row spread muted">' +
+                    n +
+                    '<span>' +
+                    (s.granted ? [65, 21, 10, 4] : [70, 19, 8, 3])[i] +
+                    '%</span></div><div class="bar"><span style="width:' +
+                    (s.granted ? [65, 21, 10, 4] : [70, 19, 8, 3])[i] +
+                    '%"></span></div>',
+                )
+                .join('') +
+              '</div>'
+            )
+          }
+          function overview() {
+            const a = s.granted,
+              trend = !a || s.opts[1],
+              dist = !a || s.opts[2]
+            const nums = [
+              ['总用户数', a ? '12,500' : '4,000'],
+              ['今日新增', a ? '86' : '23'],
+              ['今日日活', a ? '936' : '341'],
+            ]
+            if (s.rev > 1) nums.unshift(nums.pop())
+            return (
+              '<div class="row spread">' +
+              st(a ? '已授权 · 模拟响应' : '示例数据 · 未接入', a ? 'ok' : 'warn') +
+              b('settings', a ? '管理访问权限' : '连接后台', 'quiet') +
+              '</div>' +
+              '<h1 style="text-align:' +
+              (s.center ? 'center' : 'left') +
+              '">运营概览</h1>' +
+              (s.reason ? msg(s.reason, 'warn') : '') +
+              '<div class="summary">' +
+              nums
+                .map(
+                  ([label, value]) =>
+                    '<div class="metric"><span class="muted">' +
+                    label +
+                    '</span><b>' +
+                    value +
+                    '</b></div>',
+                )
+                .join('') +
+              '</div><div class="plots">' +
+              (trend ? chart() : '') +
+              (dist ? plans() : '') +
+              '</div>' +
+              (a && (!trend || !dist) ? '<div class="muted pad">未授权的图表已隐藏。</div>' : '') +
+              '<div class="row agent">' +
+              icon('spark') +
+              '<h3 class="fill">空间定制 Agent · 模拟修改</h3>' +
+              b('center', s.center ? '标题靠左' : '标题居中') +
+              b('change', s.rev === 1 ? '改 React · 日活置顶' : '改 React · 恢复默认排序') +
+              '</div>'
+            )
+          }
+          function draw() {
+            select.value = s.env
+            const isAdmin = s.page === 'admin'
+            root.querySelector('.chrome').hidden = isAdmin
+            root.querySelector('.chrome').style.display = isAdmin ? 'none' : 'flex'
+            const tabs = root.querySelector('.tabs')
+            tabs.style.display = isAdmin ? 'none' : 'flex'
+            tabs.innerHTML = ['overview', 'settings']
+              .map(
+                (id, i) =>
+                  '<button class="cursor-interaction" aria-pressed="' +
+                  ((s.page === 'overview') === (i === 0)) +
+                  '" data-act="' +
+                  id +
+                  '">' +
+                  icon(i ? 'tune' : 'home') +
+                  (i ? '个性化设置' : '运营概览') +
+                  '</button>',
+              )
+              .join('')
+            view.innerHTML =
+              s.page === 'settings'
+                ? settings()
+                : s.page === 'overview'
+                  ? overview()
+                  : confirmScreen()
+            root.querySelector('.foot').innerHTML = isAdmin
+              ? '<span>独立管理端 · 模拟已登录</span>'
+              : '<span class="row">' +
+                icon('git', 13) +
+                'main · ' +
+                version() +
+                '</span><span>' +
+                states[s.status][0] +
+                '　/　' +
+                (s.granted ? '本次只读' : '未授权') +
+                '</span>'
+          }
+          select.onchange = () => {
+            s = fresh(select.value)
+            draw()
+            save()
+          }
+          root.addEventListener('change', (e) => {
+            if (e.target.hasAttribute('data-idx')) s.opts[+e.target.dataset.idx] = e.target.checked
+          })
+          root.addEventListener('click', (e) => {
+            const button = e.target.closest('button[data-act]')
+            if (!button) return
+            const op = button.dataset.act,
+              was = s.page
+            s.reason = ''
+            if (['overview', 'settings', 'log'].includes(op)) {
+              if (['pair', 'admin'].includes(was)) log(13)
+              s.page = op
+            } else if (op === 'check') {
+              s.status = s.status === 'timeout' ? 'timeout' : s.env
+              log(['on', 'off', 'slow'].includes(s.status) ? 0 : 10)
+            } else if (op === 'start' && ['off', 'slow'].includes(s.status)) s.page = 'start'
+            else if (op === 'run' && was === 'start') {
+              log(1)
+              s.page = 'settings'
+              if (s.env === 'slow') {
+                s.status = 'timeout'
+                log(11)
+              } else {
+                s.status = 'on'
+                s.env = 'on'
+                s.reason = '服务已就绪。页面尚未获得数据权限，邮件状态可在管理后台核对。'
+                log(2)
+              }
+            } else if (op === 'cancel') {
+              log(was === 'start' ? 3 : 13)
+              s.page = 'settings'
+            } else if (op === 'ask' && s.status === 'on') s.page = 'ask'
+            else if (op === 'pair' && was === 'ask') s.page = 'pair'
+            else if (op === 'admin' && was === 'pair') s.page = 'admin'
+            else if (op === 'deny' || op === 'reject') {
+              log(op === 'deny' ? 4 : 9)
+              s.page = 'settings'
+              s.reason = '申请已拒绝。概览继续显示示例数据。'
+            } else if (op === 'allow' && was === 'admin' && s.status === 'on') {
+              s.granted = true
+              log(5)
+              s.page = 'overview'
+            } else if (op === 'revoke' || op === 'expire') {
+              s.granted = false
+              log(op === 'expire' ? 7 : 6)
+              s.reason =
+                op === 'expire'
+                  ? '会话已过期，统计已清空。请重新申请。'
+                  : '访问已撤销，统计已清空。后台继续运行。'
+            } else if (op === 'center') {
+              s.center = !s.center
+              log(12)
+              s.reason = '仅更新标题对齐配置，授权状态保持不变。'
+            } else if (op === 'change') {
+              s.rev = s.rev === 1 ? 2 : 1
+              if (s.granted) {
+                log(8)
+                s.reason = '页面代码已改变，旧授权失效。当前展示示例，连接后台需重新申请。'
+              }
+              s.granted = false
+            }
+            draw()
+            save()
+          })
+          restore(window.openai?.widgetState)
+          draw()
+          window.addEventListener('openai:set_globals', (e) => {
+            if (e.detail?.globals?.widgetState) {
+              restore(e.detail.globals.widgetState)
+              draw()
+            }
+          })
+          if (globalThis.Tweak) {
+            const design = { compact: false }
+            const tweak = new Tweak({
+              container: root,
+              onChange: () => {
+                view.style.paddingBlock = design.compact ? '14px' : ''
+              },
+            })
+            tweak.addToggle(design, 'compact', { label: '紧凑间距' })
+          }
+        })()
+      </script>
+    </div>
+  </body>
+</html>
