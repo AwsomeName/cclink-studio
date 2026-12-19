@@ -74,6 +74,9 @@ export interface CCLinkStudioAPI {
   companyAccounts: CompanyAccountsApiContract
   webSearch: WebSearchApiContract
   computeSlots: ComputeSlotsApiContract
+  studioPairing: (
+    input: import('../shared/ipc/studio-pairing').PairAction,
+  ) => Promise<import('../shared/ipc/studio-pairing').PairResult>
   codexHostWorkspace: CodexHostWorkspaceApiContract
   techDaily: TechDailyApiContract
   diet: DietApiContract

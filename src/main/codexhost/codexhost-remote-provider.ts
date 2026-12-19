@@ -1,3 +1,4 @@
+import { CodexHostFolderBrowser, FolderError, folderError } from './codexhost-folder-browser'
 import { CodexHostMedia, PREVIEW_CHUNK } from './codexhost-media'
 import {
   isModelFileExtension,
@@ -121,6 +122,7 @@ class ProviderFailure extends Error {
 export class CodexHostRemoteProvider implements RemoteProvider {
   readonly media = new CodexHostMedia()
   readonly transport = 'codexhost' as const
+  private readonly browsers = new Map<number, CodexHostFolderBrowser>()
   private readonly scopes = new Map<string, Promise<WorkspaceScope>>()
   private readonly manifests = new Map<string, { at: number; value: CodexHostManifestDetails }>()
   private readonly createClient: (connection: CodexHostConnection) => CodexHostClient
@@ -176,6 +178,7 @@ export class CodexHostRemoteProvider implements RemoteProvider {
       hostname: manifest.hostname,
       version: manifest.version,
       ...(manifest.homeDir ? { homeDir: manifest.homeDir } : {}),
+      ...(connection.studioPeer ? { sharedFolder: true } : {}),
       filesAvailable: manifest.workspaceFiles,
       projects: manifest.projects.map((project) => ({
         name: project.name,
@@ -189,7 +192,11 @@ export class CodexHostRemoteProvider implements RemoteProvider {
    * Verifies a candidate workspace folder before Studio commits it to the project strip or recent
    * list, delegating scope resolution and caching to `this.scoped`.
    */
-  async prepareOpen(machineId: string, requestedPath: string): Promise<CodexHostPrepareOpenResult> {
+  async prepareOpen(
+    machineId: string,
+    requestedPath: string,
+    owner?: number,
+  ): Promise<CodexHostPrepareOpenResult> {
     const connection = this.options.connections.get(machineId)
     if (!connection) {
       return {
@@ -270,39 +277,85 @@ export class CodexHostRemoteProvider implements RemoteProvider {
     }
 
     try {
+      const home = manifest.homeDir && normalizeRoot(manifest.homeDir)
+      if (
+        home &&
+        home !== '/' &&
+        parseCodexHostOrigin(connection.origin).kind !== 'loopback' &&
+        relativeInsideRoot(home, root).ok
+      ) {
+        await this.browser(connection, home, owner).verify(root)
+      }
+      // Opening again is an explicit re-check. Never reuse an earlier successful list as proof.
+      const key = scopeKey(ref)
+      const cached = this.scopes.get(key)
+      if (cached) {
+        const scope = await cached
+        const listed = await this.createClient(connection).workspaceFiles(
+          'workspaceFiles/list',
+          scope.threadId,
+          { path: '.' },
+        )
+        if (!listed.ok || !Array.isArray(listed.value.entries)) {
+          if (this.scopes.get(key) === cached) this.scopes.delete(key)
+          if (!listed.ok && listed.code !== 'gateway/lookup-not-found')
+            throw folderError(listed.code, listed.message)
+        }
+      }
       await this.scoped(ref)
       return { ok: true, path: root, machineName: connection.name, filesAvailable: true }
     } catch (error) {
-      if (error instanceof CodexHostError && error.code !== 'remote-error') {
-        return mapPrepareConnectionError(error, cleanName)
-      }
-      if (
-        error instanceof ProviderFailure &&
-        error.remoteError.context?.['reason'] === 'not-a-directory'
-      ) {
-        return notADirectoryResult(root)
+      if (error instanceof FolderError) {
+        if (error.code === 'NOT_A_DIRECTORY') return notADirectoryResult(root)
+        return { ok: false, code: error.code, message: error.message }
       }
       if (
         error instanceof ProviderFailure &&
         error.remoteError.code === REMOTE_ERROR_CODE.CAPABILITY_UNAVAILABLE
-      ) {
-        return {
-          ok: false,
-          code: 'FILES_SERVICE_UNAVAILABLE',
-          message: '这台电脑暂未开启文件预览服务，暂时无法确认文件夹内容。',
-        }
-      }
-      return workspaceNotFoundResult()
+      )
+        return { ok: false, code: 'FILES_SERVICE_UNAVAILABLE', message: '远端文件服务不可用。' }
+      return mapPrepareConnectionError(error, cleanName)
     }
   }
 
-  async directories(machineId: string, path: string): Promise<CodexHostDirectory> {
+  closeDirectories(owner: number): void {
+    this.browsers.get(owner)?.close()
+    this.browsers.delete(owner)
+  }
+
+  private browser(connection: CodexHostConnection, home: string, owner?: number) {
+    const prior = owner === undefined ? undefined : this.browsers.get(owner)
+    if (prior?.machineId === connection.id && prior.home === home) return prior
+    const browser = new CodexHostFolderBrowser(connection.id, home, this.createClient(connection))
+    if (owner !== undefined) {
+      this.closeDirectories(owner)
+      this.browsers.set(owner, browser)
+    }
+    return browser
+  }
+
+  async directories(machineId: string, path: string, owner?: number): Promise<CodexHostDirectory> {
     const connection = this.connection(machineId)
-    const home = (await this.manifest(connection, false)).homeDir
-    if (!home || !relativeInsideRoot(home, path).ok) throw new Error('目录须位于主目录内')
-    // dirs includes symlinked folders without marking them. Only local Hosts can prove containment.
-    if (parseCodexHostOrigin(connection.origin).kind !== 'loopback')
-      throw new Error('目录浏览目前仅支持本机 CodexHost')
+    const manifest = await this.manifest(connection, false)
+    const home = manifest.homeDir && normalizeRoot(manifest.homeDir)
+    if (!home || home === '/' || !relativeInsideRoot(home, path).ok)
+      throw new FolderError('INVALID_PATH', '只能浏览远端主目录以内的文件夹。')
+    if (!manifest.workspaceFiles)
+      throw new FolderError('FILES_SERVICE_UNAVAILABLE', '远端文件服务不可用，请恢复后刷新。')
+    if (parseCodexHostOrigin(connection.origin).kind !== 'loopback') {
+      try {
+        return await this.browser(connection, home, owner).directories(
+          normalizeRoot(path)!,
+          MAX_TREE_ENTRIES,
+        )
+      } catch (error) {
+        if (error instanceof CodexHostError) {
+          const mapped = mapPrepareConnectionError(error, connection.name)
+          throw new FolderError(mapped.code, mapped.message)
+        }
+        throw error
+      }
+    }
     const root = await realpath(home)
     const resolved = await realpath(path)
     if (!isInsideRealRoot(root, resolved)) throw new Error('目录链接指向主目录外')
@@ -632,7 +685,9 @@ export class CodexHostRemoteProvider implements RemoteProvider {
         runtime: 'codexhost',
         compatibility: 'compatible',
         capabilities: manifest.workspaceFiles
-          ? CODEXHOST_REMOTE_CAPABILITIES
+          ? manifest.chat === false
+            ? { ...CODEXHOST_REMOTE_CAPABILITIES, agent: NO_CAPABILITIES.agent }
+            : CODEXHOST_REMOTE_CAPABILITIES
           : { ...CODEXHOST_REMOTE_CAPABILITIES, file: NO_CAPABILITIES.file },
       }
     } catch (error) {
@@ -796,6 +851,8 @@ export class CodexHostRemoteProvider implements RemoteProvider {
   /** Forgets cached scopes and manifests, e.g. after a connection was removed or changed. */
   reset(machineId?: string): void {
     this.media.reset(machineId)
+    for (const [owner, browser] of this.browsers)
+      if (!machineId || browser.machineId === machineId) this.closeDirectories(owner)
     for (const key of [...this.scopes.keys()]) {
       if (!machineId || key.startsWith(`${machineId}\n`)) this.scopes.delete(key)
     }
@@ -823,11 +880,7 @@ export class CodexHostRemoteProvider implements RemoteProvider {
     if (!fresh && cached && this.now() - cached.at < MANIFEST_TTL_MS) return cached.value
     const value = await this.createClient(connection).manifestDetails()
     if (cached && cached.value.epoch !== value.epoch) {
-      this.media.reset(connection.id)
-      // A restarted Host may have dropped scope Threads; they are re-resolved on demand.
-      for (const key of [...this.scopes.keys()]) {
-        if (key.startsWith(`${connection.id}\n`)) this.scopes.delete(key)
-      }
+      this.reset(connection.id)
     }
     this.manifests.set(connection.id, { at: this.now(), value })
     return value
@@ -966,27 +1019,10 @@ export class CodexHostRemoteProvider implements RemoteProvider {
       if (error instanceof CodexHostError && error.code !== 'remote-error') {
         throw error
       }
-      if (isNotADirectoryText(error instanceof Error ? error.message : '')) {
-        throw failure(
-          'workspace',
-          REMOTE_ERROR_CODE.WORKSPACE_NOT_FOUND,
-          '远端工作空间路径是文件而不是目录',
-          { reason: 'not-a-directory' },
-        )
-      }
-      throw failure(
-        'workspace',
-        REMOTE_ERROR_CODE.WORKSPACE_NOT_FOUND,
-        '远端工作空间路径不存在或不可访问',
-      )
+      throw folderError('', error instanceof Error ? error.message : '')
     }
     const scope = await this.tryScope(client, root, threadId, 'scope-thread', true, local)
-    if (!scope)
-      throw failure(
-        'workspace',
-        REMOTE_ERROR_CODE.WORKSPACE_NOT_FOUND,
-        '远端工作空间路径不存在或不可访问',
-      )
+    if (!scope) throw new FolderError('UNVERIFIED_PATH', '无法核验远端工作目录。')
     return scope
   }
 
@@ -1004,16 +1040,10 @@ export class CodexHostRemoteProvider implements RemoteProvider {
   ): Promise<WorkspaceScope | null> {
     const listed = await client.workspaceFiles('workspaceFiles/list', threadId, { path: '.' })
     if (!listed.ok) {
-      if (trustRoot && (isNotADirectoryText(listed.code) || isNotADirectoryText(listed.message))) {
-        throw failure(
-          'workspace',
-          REMOTE_ERROR_CODE.WORKSPACE_NOT_FOUND,
-          '远端工作空间路径是文件而不是目录',
-          { reason: 'not-a-directory' },
-        )
-      }
+      if (trustRoot) throw folderError(listed.code, listed.message)
       return null
     }
+    if (!Array.isArray(listed.value.entries)) return null
     if (!allowRootAlias) return { threadId, source, root, realRoot: root, realRootVerified: true }
     const entries = Array.isArray(listed.value['entries']) ? listed.value['entries'] : []
     const file = entries.find(
@@ -1149,26 +1179,12 @@ function stripLocalSuffix(name: string): string {
   return cleaned || trimmed
 }
 
-function isNotADirectoryText(value: string): boolean {
-  return /\bENOTDIR\b|not[-_\s]+a?[-_\s]*dir(?:ectory)?|is[-_\s]+a[-_\s]+(?:regular[-_\s]+)?file|不是目录|不是文件夹/iu.test(
-    value,
-  )
-}
-
 function notADirectoryResult(root: string): Extract<CodexHostPrepareOpenResult, { ok: false }> {
   return {
     ok: false,
     code: 'NOT_A_DIRECTORY',
     message: '这是一个文件，不是文件夹。请选择该文件所在的上一级文件夹作为工作空间打开。',
     parentDir: posix.dirname(root),
-  }
-}
-
-function workspaceNotFoundResult(): Extract<CodexHostPrepareOpenResult, { ok: false }> {
-  return {
-    ok: false,
-    code: 'WORKSPACE_NOT_FOUND',
-    message: '找不到这个文件夹，或当前无权访问。请检查路径拼写后重试。',
   }
 }
 

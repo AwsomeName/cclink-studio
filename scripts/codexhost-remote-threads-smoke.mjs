@@ -174,7 +174,7 @@ try {
   await page.locator('.wo-panel').getByRole('button', { name: '远程项目', exact: true }).click()
   await page.getByRole('button', { name: /CodexHost 远程/ }).click()
   await page.getByLabel('搜索项目名或粘贴路径').fill(project)
-  await page.getByText('打开这个路径').click()
+  await page.getByRole('button', { name: '检查并打开' }).click()
   await row(first.id).waitFor()
   await shot('t1-listed.png')
   pass('A lists the session B created in Codex Desktop as soon as the project opens')

@@ -1,0 +1,892 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>打开远程项目 · CCLink Studio 交互原型</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    :root {
+      color-scheme: dark;
+      --bg: #222326;
+      --line: #383a3e;
+      --muted: #a4a9b1;
+      --blue: #75baff;
+      --soft: #253b51;
+    }
+    body {
+      margin: 0;
+      background: radial-gradient(ellipse at center, #22262c, #121316 76%);
+      color: #eaedf1;
+      font:
+        13px/1.5 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+    }
+    main {
+      width: min(760px, 96vw);
+      padding: 15px 0;
+    }
+    button,
+    input,
+    select {
+      font: inherit;
+      color: inherit;
+      border: 0;
+      background: none;
+      min-width: 0;
+    }
+    button,
+    select {
+      cursor: pointer;
+      border-radius: 5px;
+      padding: 6px 10px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      white-space: nowrap;
+    }
+    button:hover:enabled,
+    select:hover {
+      background: #ffffff10;
+    }
+    button:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
+    button:focus-visible,
+    select:focus-visible,
+    .field:focus-within {
+      outline: 1.5px solid var(--blue);
+      outline-offset: 1px;
+    }
+    svg {
+      height: 16px;
+      width: 16px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.65;
+      stroke-linejoin: round;
+      stroke-linecap: round;
+      flex: none;
+    }
+    .flex,
+    header,
+    footer,
+    .line,
+    .field,
+    .bar,
+    .row,
+    .demo,
+    .crumbs {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .grow {
+      flex: 1;
+      min-width: 0;
+    }
+    .mute,
+    small {
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .panel {
+      background: var(--bg);
+      border: 1px solid #46484c;
+      box-shadow: 0 18px 55px #0007;
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    header {
+      padding: 16px 18px;
+      border-bottom: 1px solid var(--line);
+      gap: 12px;
+    }
+    header > .symbol {
+      background: var(--soft);
+      color: var(--blue);
+      width: 38px;
+      height: 38px;
+      display: grid;
+      place-items: center;
+      border-radius: 9px;
+    }
+    .symbol svg {
+      height: 22px;
+      width: 22px;
+    }
+    h1 {
+      font-size: 15px;
+      font-weight: 600;
+      line-height: 1.35;
+      margin: 0 0 3px;
+    }
+    .online {
+      color: #74d6ae;
+      font-size: 12px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .online:before {
+      content: '';
+      border-radius: 50%;
+      height: 6px;
+      width: 6px;
+      background: currentColor;
+    }
+    .icon {
+      padding: 7px;
+      color: #c3c9d2;
+    }
+    .line {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--line);
+    }
+    .field {
+      padding: 6px 9px;
+      border: 1px solid #404349;
+      background: #191b1e;
+      color: var(--muted);
+      border-radius: 5px;
+    }
+    input {
+      outline: none;
+      width: 100%;
+      color: #f0f1f3;
+      padding: 0;
+    }
+    input::placeholder {
+      color: #8d929a;
+    }
+    #address {
+      font:
+        13px/20px ui-monospace,
+        monospace;
+    }
+    kbd {
+      color: #999fa8;
+      font: 11px system-ui;
+      white-space: nowrap;
+    }
+    .body {
+      display: grid;
+      grid-template-columns: 162px minmax(0, 1fr);
+      min-height: 345px;
+    }
+    aside {
+      padding: 15px 10px;
+      background: #202124;
+      border-right: 1px solid var(--line);
+    }
+    aside button {
+      width: 100%;
+      justify-content: flex-start;
+      margin-bottom: 3px;
+      height: 33px;
+      gap: 10px;
+    }
+    aside button.active,
+    .row.active {
+      background: var(--soft);
+      color: #ebf6ff;
+    }
+    aside svg {
+      color: #a9b1ba;
+    }
+    aside .active svg,
+    .link {
+      color: var(--blue);
+    }
+    aside h2 {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--muted);
+      margin: 22px 10px 7px;
+    }
+    section {
+      padding: 0 12px 12px;
+      min-width: 0;
+      background: #242528;
+    }
+    .bar {
+      height: 54px;
+      border-bottom: 1px solid var(--line);
+      margin-bottom: 6px;
+    }
+    .bar .field {
+      width: 146px;
+      padding: 4px 8px;
+      font-size: 12px;
+    }
+    .crumbs {
+      gap: 1px;
+      overflow: auto;
+      scrollbar-width: none;
+      flex: 1;
+      white-space: nowrap;
+    }
+    .crumbs button {
+      padding: 5px 6px;
+    }
+    .crumbs svg {
+      width: 13px;
+      color: #939ba5;
+    }
+    #list {
+      height: clamp(271px, 36vh, 338px);
+      overflow: auto;
+      scrollbar-width: thin;
+    }
+    .row {
+      gap: 0;
+      border-radius: 5px;
+      margin-bottom: 2px;
+    }
+    .row:hover {
+      background: #ffffff09;
+    }
+    .row.active {
+      background: var(--soft);
+      box-shadow: inset 0 0 0 1px #3a5876;
+    }
+    .row button:first-child {
+      padding: 9px 11px;
+      justify-content: flex-start;
+      gap: 10px;
+      text-align: left;
+      min-height: 39px;
+    }
+    .row button:first-child:hover {
+      background: transparent;
+    }
+    .row button:first-child svg {
+      color: #8ac3f9;
+      fill: #65b3ff27;
+      width: 18px;
+      height: 18px;
+    }
+    .row .icon {
+      padding: 8px 12px;
+      color: var(--muted);
+    }
+    .cut {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      display: block;
+    }
+    .row small {
+      display: block;
+      font-size: 11px;
+    }
+    footer {
+      padding: 13px 16px;
+      border-top: 1px solid var(--line);
+      gap: 10px;
+    }
+    footer .grow {
+      color: #bcc2ca;
+      font-size: 12px;
+    }
+    .secondary,
+    select {
+      border: 1px solid #494c51;
+      background: #2c2e32;
+    }
+    .primary {
+      background: #1872c7;
+      color: white;
+      border: 1px solid #4087cd;
+      font-weight: 500;
+      padding: 6px 16px;
+      max-width: 45%;
+    }
+    .primary:hover:enabled {
+      background: #2182dc;
+    }
+    #message:not(:empty) {
+      margin: 10px 16px 0;
+      padding: 10px 12px;
+      color: #f4d6a1;
+      background: #352e25;
+      border: 1px solid #604b31;
+      border-radius: 6px;
+      overflow-wrap: anywhere;
+    }
+    #message button {
+      color: #ffd491;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      padding: 2px 0;
+      margin-right: 12px;
+    }
+    .empty {
+      display: grid;
+      min-height: 190px;
+      align-content: center;
+      justify-items: center;
+      text-align: center;
+      gap: 12px;
+      color: var(--muted);
+      padding: 20px;
+      overflow-wrap: anywhere;
+    }
+    .empty b {
+      color: #edf0f3;
+      font-size: 15px;
+    }
+    .empty svg {
+      width: 29px;
+      height: 29px;
+      color: var(--blue);
+    }
+    .demo {
+      font-size: 12px;
+      color: var(--muted);
+      margin: 16px 3px 0;
+      flex-wrap: wrap;
+    }
+    .demo select {
+      font-size: 12px;
+      padding: 4px 6px;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    @media (max-width: 640px) {
+      .body {
+        display: block;
+      }
+      aside {
+        display: flex;
+        overflow: auto;
+        padding: 6px;
+        border-bottom: 1px solid var(--line);
+      }
+      aside h2,
+      .short,
+      .symbol,
+      kbd {
+        display: none !important;
+      }
+      aside button {
+        margin: 0;
+        gap: 5px;
+        padding: 5px 8px;
+      }
+      header,
+      .line,
+      footer {
+        padding: 11px;
+        gap: 6px;
+      }
+      .bar .field {
+        width: 121px;
+      }
+      .primary {
+        padding: 6px 10px;
+      }
+      #list {
+        height: 260px;
+      }
+      .demo {
+        gap: 4px;
+      }
+      .demo span {
+        flex-basis: 100%;
+      }
+    }
+  </style>
+  <main>
+    <div class="panel" id="panel">
+      <header>
+        <div class="symbol" data-icon="computer"></div>
+        <div class="grow">
+          <h1>打开远程项目</h1>
+          <div class="flex mute">
+            <span>MacBook Air</span><span>·</span><span>CodexHost</span
+            ><span class="online" id="status">在线</span>
+          </div>
+        </div>
+        <button
+          class="icon"
+          data-icon="refresh"
+          id="refresh"
+          title="刷新"
+          aria-label="刷新"
+        ></button>
+        <button class="icon" data-icon="close" id="close" title="关闭" aria-label="关闭"></button>
+      </header>
+      <div id="picker">
+        <div class="line">
+          <label class="field grow"
+            ><span class="flex" data-icon="path"></span
+            ><input
+              id="address"
+              aria-label="远端文件夹路径"
+              placeholder="输入远端路径，如 ~/Desktop/demo-cloud"
+              autocomplete="off"
+              spellcheck="false"
+            /><kbd>⌘ L</kbd></label
+          >
+          <button id="go" class="secondary">前往</button>
+        </div>
+        <div id="message" role="alert"></div>
+        <div class="body">
+          <aside>
+            <button data-tab="browse" data-icon="folder">浏览目录</button>
+            <button data-tab="recent" data-icon="clock">最近打开</button>
+            <button data-tab="known" data-icon="grid">已知项目</button>
+            <h2>远端位置</h2>
+            <div id="shortcuts" class="short"></div>
+          </aside>
+          <section>
+            <div class="bar">
+              <div class="crumbs" id="crumbs"></div>
+              <label class="field"
+                ><span class="flex" data-icon="search"></span
+                ><input id="filter" type="search" aria-label="筛选列表"
+              /></label>
+            </div>
+            <div id="list"></div>
+          </section>
+        </div>
+        <footer>
+          <div class="grow cut" id="hint"></div>
+          <button class="secondary" id="cancel">取消</button
+          ><button class="primary" id="open"></button>
+        </footer>
+      </div>
+      <div class="empty" id="end" hidden></div>
+    </div>
+    <div class="demo">
+      <span class="grow">交互原型 · 模拟数据，未连接远端</span>
+      <label for="scenario">试用场景</label>
+      <select id="scenario">
+        <option value="normal">正常浏览</option>
+        <option value="typo">路径少写 s</option>
+        <option value="missing">目录不存在</option>
+        <option value="denied">访问受限</option>
+        <option value="unknown">核验失败</option>
+        <option value="offline">连接中断</option>
+        <option value="unavailable">文件服务不可用</option></select
+      ><button id="reset" class="link">重置</button>
+    </div>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id)
+    const icons = {
+      computer: 'M3 4h18v12H3z M1 20h22',
+      close: 'M6 6l12 12M6 18L18 6',
+      refresh: 'M20 10a8 8 0 1 0-1 7M20 4v6h-6',
+      folder: 'M3 5h7l2 3h9v12H3z',
+      path: 'M4 5l6 6-6 6M12 18h8',
+      clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l4 2',
+      grid: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
+      home: 'M3 10l9-7 9 7v10h-6v-7H9v7H3z',
+      right: 'M9 5l7 7-7 7',
+      search: 'M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 1 1 13 0M16 16l5 5',
+      check: 'M4 12l5 5L20 6',
+      document: 'M5 3h9l5 5v13H5zM14 3v6h5M9 13h6M9 17h5',
+    }
+    function icon(id) {
+      return '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="' + icons[id] + '"/></svg>'
+    }
+    document
+      .querySelectorAll('[data-icon]')
+      .forEach((el) => el.insertAdjacentHTML('afterbegin', icon(el.dataset.icon)))
+    function button(label, action, style = '', symbol = '') {
+      const el = document.createElement('button')
+      el.className = style
+      if (symbol) el.innerHTML = icon(symbol)
+      if (label) el.append(label)
+      el.onclick = action
+      return el
+    }
+    const home = '/Users/demo',
+      desktop = home + '/Desktop',
+      project = desktop + '/demo-cloud'
+    const tree = new Map()
+    function add(path, names) {
+      tree.set(
+        path,
+        names.map((n) => path + '/' + n),
+      )
+      for (const name of names) tree.set(path + '/' + name, [])
+    }
+    add(home, ['Desktop', 'Documents', 'Downloads', 'Movies', 'Music', 'Pictures', 'Projects'])
+    add(desktop, ['demo-cloud', 'design-kit', 'notes', 'sandbox', '个人文档'])
+    add(project, ['docs', 'scripts', 'src'])
+    add(home + '/Projects', ['atlas', 'studio', 'web-client'])
+    add(home + '/Documents', ['Archive', 'Private'])
+    add(home + '/Downloads', ['examples'])
+    tree.set('/Volumes/Work/demo', [])
+    const known = [home + '/Projects/atlas', home + '/Projects/studio', desktop + '/notes']
+    const name = (p) => p.split('/').pop()
+    const brief = (p) =>
+      p === home ? '~' : p.startsWith(home + '/') ? '~' + p.slice(home.length) : p
+    const parent = (p) => p.slice(0, p.lastIndexOf('/'))
+    const address = $('address'),
+      filter = $('filter'),
+      message = $('message'),
+      list = $('list')
+    let tab, dir, selected, recent, editing, fault, timer, opening
+    const tabs = { browse: '浏览目录', recent: '最近打开', known: '已知项目' }
+    const clearError = () => message.replaceChildren()
+    function warn(text, ...actions) {
+      message.replaceChildren(
+        document.createTextNode(text),
+        document.createElement('br'),
+        ...actions,
+      )
+    }
+    function render() {
+      clearError()
+      editing = false
+      selected = ''
+      filter.value = ''
+      address.value = tab === 'browse' ? dir : ''
+      filter.placeholder = tab === 'browse' ? '筛选当前目录' : '搜索项目'
+      document
+        .querySelectorAll('[data-tab]')
+        .forEach((b) => b.classList.toggle('active', b.dataset.tab === tab))
+      $('shortcuts').replaceChildren()
+      for (const [path, title, symbol] of [
+        [home, '主目录', 'home'],
+        [desktop, 'Desktop', 'computer'],
+        [home + '/Documents', 'Documents', 'document'],
+      ]) {
+        if (tree.get(home).includes(path) || path === home)
+          $('shortcuts').append(button(title, () => visit(path), '', symbol))
+      }
+      const crumbs = $('crumbs')
+      crumbs.replaceChildren()
+      if (tab === 'browse') {
+        let current = home
+        crumbs.append(button('主目录', () => visit(home), '', 'home'))
+        for (const segment of dir.slice(home.length).split('/').filter(Boolean)) {
+          current += '/' + segment
+          const target = current
+          crumbs.insertAdjacentHTML('beforeend', icon('right'))
+          crumbs.append(button(segment, () => visit(target)))
+        }
+        crumbs.scrollLeft = crumbs.scrollWidth
+      } else crumbs.textContent = tabs[tab]
+      $('status').textContent = fault === 'offline' ? '离线' : '在线'
+      $('status').style.color = fault === 'offline' ? '#f6bd78' : ''
+      draw()
+    }
+    function draw() {
+      const all = tab === 'browse' ? tree.get(dir) : tab === 'known' ? known : recent
+      const q = filter.value.trim().toLowerCase()
+      const paths = all.filter((p) =>
+        (tab === 'browse' ? name(p) : name(p) + ' ' + p).toLowerCase().includes(q),
+      )
+      list.replaceChildren()
+      if (!paths.length) {
+        const note = document.createElement('div')
+        note.className = 'empty'
+        note.textContent = q
+          ? '没有匹配项'
+          : tab === 'browse'
+            ? '没有子文件夹，可直接打开当前目录。'
+            : '还没有项目记录'
+        if (q)
+          note.append(
+            button(
+              '清除筛选',
+              () => {
+                filter.value = ''
+                filter.oninput()
+              },
+              'link',
+            ),
+          )
+        else if (tab !== 'browse') note.append(button('浏览目录', () => visit(home), 'link'))
+        list.append(note)
+      }
+      for (const path of paths) {
+        const row = document.createElement('div')
+        row.className = 'row'
+        row.dataset.path = path
+        const pick = button(
+          '',
+          () => {
+            clearError()
+            selected = path
+            editing = false
+            address.value = path
+            sync()
+          },
+          'grow',
+          'folder',
+        )
+        pick.title = path
+        const label = document.createElement('span')
+        label.className = 'cut'
+        label.textContent = name(path)
+        if (tab !== 'browse') {
+          const sub = document.createElement('small')
+          sub.textContent = brief(path)
+          label.append(sub)
+        }
+        pick.append(label)
+        pick.ondblclick = () => visit(path)
+        pick.onkeydown = (e) => {
+          if (e.key === 'ArrowRight') {
+            e.preventDefault()
+            visit(path)
+          }
+          if (e.key === 'Enter') {
+            e.preventDefault()
+            attempt(path, true)
+          }
+          if (['ArrowDown', 'ArrowUp'].includes(e.key)) {
+            e.preventDefault()
+            const next = e.key === 'ArrowDown' ? row.nextElementSibling : row.previousElementSibling
+            if (next) {
+              next.firstChild.focus()
+              next.firstChild.click()
+            }
+          }
+        }
+        const enter = button('', () => visit(path), 'icon', 'right')
+        enter.title = '进入 ' + name(path)
+        enter.setAttribute('aria-label', enter.title)
+        row.append(pick, enter)
+        list.append(row)
+      }
+      sync()
+    }
+    function sync() {
+      for (const row of list.querySelectorAll('.row')) {
+        const active = row.dataset.path === selected
+        row.classList.toggle('active', active)
+        row.firstChild.setAttribute('aria-pressed', String(active))
+      }
+      const target = editing
+        ? address.value.trim()
+        : selected || (!filter.value && tab === 'browse' && dir !== home ? dir : '')
+      $('open').disabled = !target
+      const label = document.createElement('span')
+      label.className = 'cut'
+      label.textContent = editing
+        ? '检查并打开'
+        : target
+          ? '打开“' + name(target) + '”'
+          : '打开项目'
+      $('open').replaceChildren(label)
+      $('open').title = target
+      $('hint').textContent = editing
+        ? '回车检查并打开，Esc 恢复原位置'
+        : selected
+          ? brief(selected)
+          : tab === 'browse'
+            ? '单击选中，双击或点右箭头进入目录'
+            : '选择项目，或粘贴远端路径打开'
+      $('hint').title = $('hint').textContent
+      $('go').disabled = !address.value.trim()
+    }
+    function visit(path) {
+      attempt(path, false)
+    }
+    function attempt(raw, open) {
+      if (opening) return
+      const retry = button('重试', () => {
+        fault = ''
+        $('status').textContent = '在线'
+        $('status').style.color = ''
+        attempt(raw, open)
+      })
+      const back = button('返回主目录', () => visit(home))
+      if (fault === 'offline') return warn('与 MacBook Air 的连接已中断。恢复连接后可重试。', retry)
+      if (fault === 'unavailable')
+        return warn('远端文件服务不可用。请在 MacBook Air 上恢复服务后重试。', retry)
+      if (fault === 'unknown')
+        return warn('CodexHost 未能核验这个目录。已保留上次读取的列表。', retry)
+      const input = raw.trim()
+      if (
+        !/^(\/|~(\/|$))/.test(input) ||
+        input.split('/').includes('..') ||
+        /[\\\x00-\x1f\x7f]/.test(input)
+      )
+        return warn('请输入以 / 或 ~/ 开头的远端路径，不能包含 ..、反斜杠或控制字符。', back)
+      const path = input
+        .replace(/^~(?=\/|$)/, home)
+        .split('/')
+        .filter((s) => s && s !== '.')
+        .join('/')
+        .replace(/^/, '/')
+      if (path === '/User/demo' || path.startsWith('/User/demo/')) {
+        const fixed = home + path.slice('/User/demo'.length)
+        return warn(
+          '远端主目录是 ' + home + '，输入的 /User 少了一个 s。',
+          button('使用 ' + brief(fixed) + (open ? ' 打开' : ' 前往'), () => {
+            address.value = fixed
+            address.oninput()
+            attempt(fixed, open)
+          }),
+          back,
+        )
+      }
+      if (path === home + '/Documents/Private')
+        return warn(
+          '无权访问 Private。请在远端确认访问权限，或选择其他文件夹。',
+          button('查看 Documents', () => visit(parent(path))),
+        )
+      if (path === project + '/README.md')
+        return warn(
+          'README.md 是文件。请选择它所在的文件夹。',
+          button('查看 demo-cloud', () => visit(project)),
+        )
+      if (path !== home && !path.startsWith(home + '/') && !open)
+        return warn('目录浏览仅限远端主目录。完整路径可用「检查并打开」单独核验。', back)
+      if (!tree.has(path)) {
+        const folder = parent(path)
+        return warn(
+          '远端未找到 “' + name(path) + '”。请检查路径或从列表中重新选择。',
+          tree.has(folder) ? button('查看 ' + name(folder), () => visit(folder)) : back,
+        )
+      }
+      if (!open) {
+        tab = 'browse'
+        dir = path
+        render()
+        return
+      }
+      clearError()
+      opening = true
+      $('picker').hidden = true
+      $('end').hidden = false
+      $('refresh').disabled = true
+      $('end').replaceChildren(
+        '正在检查 ' + brief(path),
+        button('取消打开', cancelOpen, 'secondary'),
+      )
+      timer = setTimeout(() => {
+        opening = false
+        recent = [path, ...recent.filter((p) => p !== path)]
+        finish('已模拟打开 “' + name(path) + '”', 'MacBook Air · ' + path, '再次选择项目')
+      }, 650)
+    }
+    function cancelOpen() {
+      clearTimeout(timer)
+      opening = false
+      $('picker').hidden = false
+      $('end').hidden = true
+      $('refresh').disabled = false
+    }
+    function finish(title, detail, action) {
+      clearTimeout(timer)
+      opening = false
+      $('picker').hidden = true
+      $('end').hidden = false
+      $('refresh').disabled = true
+      $('end').innerHTML = icon('check') + '<b></b><span></span>'
+      $('end').querySelector('b').textContent = title
+      $('end').querySelector('span').textContent = detail
+      $('end').append(
+        button(
+          action,
+          () => {
+            cancelOpen()
+            tab = 'browse'
+            dir = home
+            fault = ''
+            $('scenario').value = 'normal'
+            render()
+          },
+          'primary',
+        ),
+      )
+    }
+    function closePicker() {
+      finish('已取消', '没有打开新项目。', '重新选择')
+    }
+    $('cancel').onclick = $('close').onclick = closePicker
+    $('refresh').onclick = () => {
+      if (tab === 'browse') visit(dir)
+      else render()
+    }
+    document.querySelectorAll('[data-tab]').forEach(
+      (b) =>
+        (b.onclick = () => {
+          if (b.dataset.tab === 'browse') visit(dir)
+          else {
+            tab = b.dataset.tab
+            render()
+          }
+        }),
+    )
+    $('go').onclick = () => visit(address.value)
+    $('open').onclick = () => attempt(editing ? address.value : selected || dir, true)
+    address.oninput = () => {
+      editing = true
+      selected = ''
+      clearError()
+      sync()
+    }
+    address.onkeydown = (e) => {
+      if (e.key === 'Enter' && !e.isComposing && address.value.trim()) attempt(address.value, true)
+    }
+    filter.oninput = () => {
+      selected = ''
+      editing = false
+      address.value = tab === 'browse' ? dir : ''
+      clearError()
+      draw()
+    }
+    document.addEventListener('keydown', (e) => {
+      if (e.isComposing) return
+      if (e.key === 'Escape') {
+        if (opening) cancelOpen()
+        else if (!$('picker').hidden) {
+          if (editing || filter.value || selected || message.childNodes.length) render()
+          else closePicker()
+        }
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key === 'l' && !$('picker').hidden) {
+        e.preventDefault()
+        address.focus()
+        address.select()
+      }
+    })
+    function scene() {
+      cancelOpen()
+      dir = home
+      tab = 'browse'
+      fault = ''
+      const mode = $('scenario').value
+      if (mode !== 'normal') dir = desktop
+      if (['offline', 'unknown', 'unavailable'].includes(mode)) fault = mode
+      render()
+      if (mode === 'normal') return
+      address.value =
+        mode === 'typo'
+          ? project.replace('/Users/', '/User/')
+          : mode === 'missing'
+            ? desktop + '/demo-clod'
+            : mode === 'denied'
+              ? home + '/Documents/Private'
+              : project
+      address.oninput()
+      attempt(address.value, true)
+    }
+    $('scenario').onchange = scene
+    $('reset').onclick = () => {
+      recent = [known[1], known[2]]
+      $('scenario').value = 'normal'
+      scene()
+    }
+    $('reset').click()
+  </script>
+</html>

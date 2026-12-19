@@ -200,7 +200,9 @@ export class CodexHostSessionService {
       machineName: connection.name,
       ...(parseCodexHostOrigin(connection.origin).kind === 'loopback'
         ? {}
-        : { remoteHost: new URL(connection.origin).host }),
+        : {
+            remoteHost: connection.studioPeer ? connection.name : new URL(connection.origin).host,
+          }),
       chatEnabled: this.options.store.isChatEnabled(connection.id),
       link: this.links.get(connection.id)?.state ?? 'idle',
       sessions: this.mergeSessions(connection.id, ref.path, list),

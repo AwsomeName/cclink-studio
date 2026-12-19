@@ -50,6 +50,7 @@ interface MockCodexHostWorkspaceApi {
   listMachines: ReturnType<typeof vi.fn<ListMachinesFn>>
   listProjects: ReturnType<typeof vi.fn<ListProjectsFn>>
   prepareOpen: ReturnType<typeof vi.fn<PrepareOpenFn>>
+  closeDirectories: ReturnType<typeof vi.fn>
   directories: ReturnType<typeof vi.fn>
 }
 
@@ -100,6 +101,7 @@ describe('CodexHostWorkspacePicker', () => {
           filesAvailable: true,
         },
       })),
+      closeDirectories: vi.fn(async () => ({ success: true, value: null })),
       directories: vi.fn(async () => ({
         success: true,
         value: { path: '/Users/alice', parent: null, children: [] },
@@ -223,13 +225,11 @@ describe('CodexHostWorkspacePicker', () => {
     expect(container.textContent).toContain('appledeMacBook-Air')
     expect(container.textContent).toContain('● 在线')
     expect(container.textContent).toContain('＋ 添加电脑')
-    expect(container.textContent).toContain(
-      '打开后将加入顶部栏：可浏览和搜索文件，改代码交给那台电脑上的 AI。',
-    )
     expect(container.textContent).not.toContain('0.41.0')
     expect(container.textContent).not.toContain('历史会话')
     expect(container.textContent).not.toContain('符号链接')
-    expect(container.textContent).not.toContain('浏览目录')
+    expect(container.textContent).toContain('浏览目录')
+    expect(api.directories).not.toHaveBeenCalled()
 
     const detailBtn = Array.from(container.querySelectorAll('button')).find((btn) =>
       btn.textContent?.includes('连接详情'),
@@ -256,7 +256,7 @@ describe('CodexHostWorkspacePicker', () => {
     expect(container.textContent).toContain('重试')
   })
 
-  it('filters projects live and offers direct-open card with ~ expanded via homeDir', async () => {
+  it('filters projects live and offers direct open with ~ expanded via homeDir', async () => {
     const { onOpened } = await mountPicker()
 
     const searchInput = container.querySelector(
@@ -274,9 +274,9 @@ describe('CodexHostWorkspacePicker', () => {
     await act(async () => {
       setInputValue(searchInput, '~/work/demo-unlisted')
     })
-    expect(container.textContent).toContain('打开这个路径：/Users/alice/work/demo-unlisted')
+    expect(container.textContent).toContain('检查并打开')
 
-    const directCard = container.querySelector('.chs-picker-row.direct-path') as HTMLButtonElement
+    const directCard = container.querySelector('.chf-open') as HTMLButtonElement
     await act(async () => {
       directCard.click()
     })
@@ -378,6 +378,9 @@ describe('CodexHostWorkspacePicker', () => {
     await act(async () => {
       projectBtn.click()
     })
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('.chf-open')!.click()
+    })
 
     await act(async () => {
       vi.advanceTimersByTime(100)
@@ -438,8 +441,7 @@ describe('CodexHostWorkspacePicker', () => {
     expect(openWorkspaceRef).not.toHaveBeenCalled()
     expect(onOpened).not.toHaveBeenCalled()
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('找不到这个文件夹')
-    // Only the error is shown: no "open this path" card or "no match" hint beside it.
-    expect(container.querySelector('.chs-picker-row.direct-path')).toBeNull()
+    expect(container.textContent).toContain('查看上一级目录')
     expect(container.textContent).not.toContain('没有匹配')
 
     api.prepareOpen.mockResolvedValueOnce({
@@ -472,5 +474,123 @@ describe('CodexHostWorkspacePicker', () => {
     })
     expect(openWorkspaceRef).toHaveBeenCalledTimes(1)
     expect(onOpened).toHaveBeenCalledTimes(1)
+  })
+
+  async function clickButton(label: string) {
+    const button = Array.from(container.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === label || b.getAttribute('aria-label') === label,
+    )
+    expect(button?.disabled, label).toBe(false)
+    await act(async () => {
+      button!.click()
+    })
+  }
+  it.each(['~', '～', '〜', '~/', '～/'])(
+    'resolves %s to the remote home even without known projects',
+    async (shortcut) => {
+      api.listProjects.mockResolvedValue({
+        success: true,
+        value: { ...studyProjects, projects: [] },
+      })
+      api.directories.mockResolvedValue({
+        success: true,
+        value: { path: '/Users/alice', parent: null, children: ['Desktop'] },
+      })
+      await mountPicker()
+      const input = container.querySelector('input')!
+      await act(async () => setInputValue(input, shortcut))
+      expect(container.textContent).toContain('远端主目录路径为 /Users/alice')
+      expect(api.directories).not.toHaveBeenCalled()
+      await clickButton('前往')
+      expect(api.directories).toHaveBeenCalledWith({ machineId: STUDY_ID, path: '/Users/alice' })
+      expect(container.textContent).toContain('Desktop')
+      expect(api.prepareOpen).not.toHaveBeenCalled()
+    },
+  )
+
+  it('uses the authorized root for a full-width shortcut without rewriting folder names', async () => {
+    api.listProjects.mockResolvedValue({
+      success: true,
+      value: {
+        ...studyProjects,
+        sharedFolder: true,
+        homeDir: '/Users/alice/Desktop',
+        projects: [],
+      },
+    })
+    await mountPicker()
+    const input = container.querySelector('input')!
+    await act(async () => setInputValue(input, '～/设计～稿'))
+    expect(container.textContent).toContain('远端共享目录路径为 /Users/alice/Desktop')
+    await clickButton('检查并打开')
+    expect(api.prepareOpen).toHaveBeenCalledWith({
+      machineId: STUDY_ID,
+      path: '/Users/alice/Desktop/设计～稿',
+    })
+  })
+
+  it('browses an unlisted folder on a remote machine, keeps it on failure and releases on close', async () => {
+    api.directories.mockImplementation(async ({ path }) => ({
+      success: true,
+      value: { path, children: path.endsWith('Desktop') ? ['demo-cloud'] : ['Desktop'] },
+    }))
+    await mountPicker()
+    await clickButton('浏览目录')
+    await clickButton('进入 Desktop')
+    expect(api.directories).toHaveBeenLastCalledWith({
+      machineId: STUDY_ID,
+      path: '/Users/alice/Desktop',
+    })
+    await clickButton('demo-cloud')
+    expect(api.prepareOpen).not.toHaveBeenCalled()
+    vi.useFakeTimers()
+    api.prepareOpen.mockImplementationOnce(async () => {
+      await new Promise((r) => setTimeout(r, 170))
+      return { success: true, value: { ok: false, code: 'ACCESS_DENIED', message: '请检查权限' } }
+    })
+    await clickButton('打开“demo-cloud”')
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200)
+    })
+    expect(container.textContent).toContain('无权访问')
+    expect(container.textContent).toContain('demo-cloud')
+    expect(openWorkspaceRef).not.toHaveBeenCalled()
+    await clickButton('重试')
+    expect(openWorkspaceRef).toHaveBeenCalledWith(
+      expect.objectContaining({ path: '/Users/alice/Desktop/demo-cloud' }),
+      expect.anything(),
+    )
+    await act(async () => root.render(null))
+    expect(api.closeDirectories).toHaveBeenCalled()
+  })
+  it('only corrects the exact remote home on explicit click, and never replaces the username', async () => {
+    await mountPicker()
+    const input = container.querySelector('input')!
+    await act(async () => setInputValue(input, '/User/bob/Desktop/test'))
+    expect(container.textContent).not.toContain('少了一个')
+    await act(async () => setInputValue(input, '/User/alice/Desktop/demo'))
+    expect(container.textContent).toContain('少了一个 s')
+    expect(api.prepareOpen).not.toHaveBeenCalled()
+    await clickButton('使用 ~/Desktop/demo 打开')
+    expect(api.prepareOpen).toHaveBeenCalledWith({
+      machineId: STUDY_ID,
+      path: '/Users/alice/Desktop/demo',
+    })
+  })
+  it('discards a late response when switching to known projects', async () => {
+    let resolve!: (value: unknown) => void
+    api.directories.mockReturnValueOnce(
+      new Promise((done) => {
+        resolve = done
+      }),
+    )
+    await mountPicker()
+    await clickButton('浏览目录')
+    await clickButton('已知项目')
+    await act(async () =>
+      resolve({ success: true, value: { path: '/Users/alice', children: ['stale'] } }),
+    )
+    expect(container.textContent).not.toContain('stale')
+    expect(container.textContent).toContain('payment-service')
   })
 })

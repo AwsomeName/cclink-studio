@@ -156,6 +156,9 @@ import { DiaryChangeTracker } from '../workspace/diary-change-tracker'
 import { registerCompanyAccountsIpc } from '../company-accounts/company-accounts-ipc'
 import { WebSearchService } from '../web-search/web-search-service'
 import { registerWebSearchIpc } from '../web-search/web-search-ipc'
+import { StudioPairing } from '../studio-pairing/pairing'
+import { withStudioDevices } from '../studio-pairing/client'
+import { registerPairing } from '../studio-pairing/ipc'
 import { CodexHostConnectionStore } from '../codexhost/codexhost-connection-store'
 import { CodexHostSlotAdapter } from '../codexhost/codexhost-slot-adapter'
 import { CodexHostRemoteProvider } from '../codexhost/codexhost-remote-provider'
@@ -568,6 +571,11 @@ export async function bootstrapMainProcessServices(
       runtime.codexHostRemoteProvider?.reset(id)
       runtime.codexHostSessionService?.credentialsChanged(id)
     })
+    runtime.studioPairing = new StudioPairing(app.getPath('userData'), (id) => {
+      runtime.codexHostRemoteProvider?.reset(id)
+      runtime.codexHostSessionService?.credentialsChanged(id)
+    })
+    const workspaceConnections = withStudioDevices(codexHostConnections, runtime.studioPairing)
     const codexHostAdapter = new CodexHostSlotAdapter(codexHostConnections)
     // ADR 0045: same connection store; the provider is the only reader of tokens for files.
     const codexHostSessions = new CodexHostSessionService({
@@ -575,14 +583,14 @@ export async function bootstrapMainProcessServices(
       authorize: (input) =>
         runtime.toolHost?.authorizeRemoteTurn(input) ?? Promise.resolve({ behavior: 'confirm' }),
       networkOnline: () => net.isOnline(),
-      connections: codexHostConnections,
+      ...workspaceConnections,
       store: new CodexHostSessionStore(app.getPath('userData')),
       userDataPath: app.getPath('userData'),
       emit: (event) => sendCodexHostSessionChanged(() => runtime.mainWindow, event),
     })
     runtime.codexHostSessionService = codexHostSessions
     runtime.codexHostRemoteProvider = new CodexHostRemoteProvider({
-      connections: codexHostConnections,
+      ...workspaceConnections,
       studioScopeThread: (ref) => codexHostSessions.studioScopeThread(ref),
       convertStep: (bytes, fileName) =>
         convertRemoteStep(runtime.cadConversionService, bytes, fileName),
@@ -615,6 +623,7 @@ export async function bootstrapMainProcessServices(
     console.error('[CCLink Studio] 运行时额度看板初始化失败，其他本地能力继续启动:', error)
   }
   // Registered even when a provider failed: its own workspaces then report unavailable (ADR 0045).
+  registerPairing(() => runtime.studioPairing, runtime.trustedRendererGuard)
   registerCodexHostWorkspaceIpc(() => runtime.codexHostRemoteProvider, runtime.trustedRendererGuard)
   registerCodexHostSessionIpc(() => runtime.codexHostSessionService, runtime.trustedRendererGuard)
   registerRemoteProviderIpc(
@@ -1822,6 +1831,7 @@ export async function shutdownMainProcessServices(
   runtime.cclinkIpcUnsubscribe = null
   await runShutdownStep('CclinkRemoteService', () => runtime.cclinkRemoteService?.destroy())
   // Closes the CodexHost change streams only; remote turns keep running (ADR 0045 §7).
+  await runShutdownStep('StudioPairing', () => runtime.studioPairing?.dispose())
   await runShutdownStep('CodexHostSessionService', () => runtime.codexHostSessionService?.dispose())
   await runShutdownStep('PermissionManager', () => runtime.permissionManager?.destroy())
   await runShutdownStep('TerminalConfirmationService', () =>

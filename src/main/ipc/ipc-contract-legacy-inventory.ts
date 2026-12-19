@@ -10,6 +10,7 @@ import { ownerRuntimeIpc } from '../../shared/ipc/owner-runtime'
 import { companyWorkspaceIpc } from '../../shared/company-workspace/company-workspace'
 import { webSearchIpc } from '../../shared/ipc/web-search'
 import { computeSlotsIpc } from '../../shared/ipc/compute-slots'
+import { studioPairingIpc } from '../../shared/ipc/studio-pairing'
 import { codexHostWorkspaceIpc } from '../../shared/ipc/codexhost-workspace'
 import { techDailyIpc } from '../../shared/ipc/techdaily'
 import { dietIpc } from '../../shared/ipc/diet'
@@ -417,6 +418,14 @@ export const ipcInvokeContractInventory: readonly IpcInvokeContractInventory[] =
     definitions: computeSlotsIpc,
     handlerFiles: ['src/main/compute-slots/compute-slots-ipc.ts'],
     preloadFiles: ['src/preload/compute-slots-api.ts'],
+  }),
+  ...expandInvokeGroup({
+    owner: 'Studio Pairing',
+    definitionFile: 'src/shared/ipc/studio-pairing.ts',
+    definitionName: 'studioPairingIpc',
+    definitions: studioPairingIpc,
+    handlerFiles: ['src/main/studio-pairing/ipc.ts'],
+    preloadFiles: ['src/preload/index.ts'],
   }),
   ...expandInvokeGroup({
     owner: 'CodexHost Workspace',
