@@ -14,6 +14,7 @@ import { ActiveDeviceManager } from '../android/active-device-manager'
 import { PhysicalDeviceManager } from '../android/physical-device-manager'
 import { ScrcpyBridge } from '../android/scrcpy-bridge'
 import { registerPersonalizationIpc } from '../personalization/personalization-runtime'
+import { installMacCommandMenu } from './mac-command-menu'
 import { createMainWindow } from './main-window'
 import { installRendererHangMonitor } from '../diagnostics/renderer-hang-monitor'
 import { getRuntimeLagSampler } from '../diagnostics/runtime-lag-sampler'
@@ -92,6 +93,7 @@ export function createWindowRuntime(
     runtime.mainWindow,
     runtime.trustedRendererGuard,
     runtime.windowRecorder,
+    installMacCommandMenu(runtime.mainWindow),
   )
   if (runtime.personalizationService) {
     // 启动页就要用到名称和图标，因此随窗口一起注册，不等后续服务。

@@ -1,4 +1,4 @@
-import { isMacPlatform } from '@shared/keybindings'
+import { isMacPlatform, macShortcut } from '@shared/keybindings'
 import type { Command } from '../../stores/command-store'
 import { useTabStore } from '../../stores/tab-store'
 import { closeTabsWithDraftPolicy } from '../../utils/close-tab'
@@ -113,6 +113,7 @@ export function createEditorGroupCommands(): Command[] {
     ),
     {
       id: 'workbench.joinGroups',
+      ...macShortcut('global'),
       label: '合并所有组',
       category: 'Tab',
       enabled: () => ({ enabled: isSplit(), reason: '只有一个组' }),
@@ -124,6 +125,7 @@ export function createEditorGroupCommands(): Command[] {
     },
     {
       id: 'workbench.evenGroupWidths',
+      ...macShortcut('global'),
       label: '均分组宽度',
       category: 'Tab',
       enabled: () => ({ enabled: isSplit(), reason: '只有一个组' }),

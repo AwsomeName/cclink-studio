@@ -6,7 +6,7 @@ import { formatKeyChord, isMacPlatform } from '@shared/keybindings'
 import { FloatingSurface } from '../common/FloatingSurface'
 import { IconCheck, IconClose, IconFile, IconLink, IconSearch } from '../common/Icons'
 import { useCommandStore } from '../../stores/command-store'
-import { useSettingsStore } from '../../stores/settings-store'
+import { useResolvedOverrides } from '../../features/shortcuts/use-resolved-overrides'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { effectiveBindingsForCommand } from '../../features/shortcuts/keybinding-resolver'
 import type { EditorPersistenceStatusView } from '../../features/markdown/EditorPersistenceStatus'
@@ -177,7 +177,7 @@ export function EditorToolbar({
   onEditImage,
 }: EditorToolbarProps): React.ReactElement {
   const commands = useCommandStore((state) => state.commands)
-  const overrides = useSettingsStore((state) => state.settings.keybindingOverrides)
+  const overrides = useResolvedOverrides()
   const activeWorkspaceRef = useWorkspaceStore((state) => state.activeWorkspaceRef)
   const workspacePath = activeWorkspaceRef.kind === 'global' ? null : activeWorkspaceRef.path
   const mac = isMacPlatform(typeof navigator === 'undefined' ? '' : navigator.platform)
@@ -366,7 +366,7 @@ export function EditorToolbar({
     <select
       className={className}
       value={headingLevel ? String(headingLevel) : 'paragraph'}
-      title="正文与标题 (⌘⌥0...6)"
+      title={titleWithShortcut('正文与标题', 'markdown.paragraph')}
       aria-label="正文与标题"
       onChange={(event) => applyHeadingChange(event.target.value)}
     >
@@ -751,7 +751,7 @@ export function EditorToolbar({
                       <span>查找</span>
                     </span>
                     <span className="page-bar-menu-shortcut">
-                      {shortcutForCommand('editor.find') || (mac ? '⌘F' : 'Ctrl+F')}
+                      {shortcutForCommand('workbench.find')}
                     </span>
                   </button>
                 )}

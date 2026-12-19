@@ -57,7 +57,38 @@ export function parseShortcutCaptureInputEvent(value: unknown): ShortcutCaptureI
   return value as ShortcutCaptureInputEvent
 }
 
+// Native menu click targets are fixed. The renderer supplies keyboard labels only.
+export const menuCommandIds = [
+  'workbench.newTab',
+  'editor.newMarkdown',
+  'editor.selectAll',
+  'terminal.newTab',
+  'workbench.closeTab',
+  'workbench.reopenClosedTab',
+  'workbench.save',
+  'workbench.saveAs',
+  'workbench.find',
+  'workbench.showCommands',
+  'settings.open',
+  'preferences.openKeybindings',
+  'view.zoomIn',
+  'view.zoomOut',
+  'view.zoomReset',
+  'view.toggleFullscreen',
+  'browser.reload',
+  'browser.zoomIn',
+  'browser.zoomOut',
+  'browser.zoomReset',
+  'window.toggleDevtools',
+] as const
+export type MenuCommandId = (typeof menuCommandIds)[number]
+export type MenuKeys = Partial<Record<MenuCommandId, string>>
+export function isMenuCommand(value: unknown): value is MenuCommandId {
+  return menuCommandIds.some((id) => id === value)
+}
 export interface WindowApiContract {
+  syncMenuKeys: (keys: MenuKeys) => Promise<WindowOperationResult>
+  onMenuCommand: (callback: (command: MenuCommandId) => void) => () => void
   recording: (command: RecordingCommand) => Promise<RecordingSnapshot>
   toggleFullscreen: () => Promise<ToggleFullscreenResult>
   setFullscreen: (fullscreen: boolean) => Promise<SetFullscreenResult>
@@ -73,6 +104,27 @@ export interface WindowApiContract {
 }
 
 export const windowIpc = {
+  syncMenuKeys: defineIpcInvoke<[MenuKeys], WindowOperationResult>(
+    'window:syncMenuKeys',
+    (args) => {
+      const keys = args[0]
+      if (
+        args.length !== 1 ||
+        !keys ||
+        typeof keys !== 'object' ||
+        Array.isArray(keys) ||
+        Object.entries(keys).some(
+          ([id, key]) =>
+            !isMenuCommand(id) ||
+            typeof key !== 'string' ||
+            key.length > 44 ||
+            /[\x00-\x1f\u202a-\u202e\u2066-\u2069]/.test(key),
+        )
+      )
+        throw new Error('无效的菜单键位')
+      return [keys as MenuKeys]
+    },
+  ),
   recording: defineIpcInvoke<[RecordingCommand], RecordingSnapshot>(
     'window:recording',
     parseRecordingCommand,
@@ -115,6 +167,7 @@ export const windowIpc = {
 } as const
 
 export const windowIpcEvents = {
+  menuCommand: 'window:menuCommand',
   fullscreenExit: 'window:fullscreenExit',
   foregroundChanged: 'window:foregroundChanged',
   shortcutCaptureInput: 'window:shortcutCaptureInput',

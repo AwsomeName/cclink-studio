@@ -19,6 +19,26 @@ export function parseDownloadDirectoryArgs(args: unknown[]): [] {
 const shortString = z.string().max(4096)
 const pathString = z.string().max(32_768)
 
+const overridesSchema = z
+  .array(
+    z
+      .object({
+        commandId: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/),
+        bindings: z
+          .array(
+            z
+              .object({
+                code: z.string().regex(/^[A-Za-z][A-Za-z0-9]{0,31}$/),
+                modifiers: z.array(z.enum(['primary', 'control', 'alt', 'shift'])).max(4),
+              })
+              .strict(),
+          )
+          .max(MAX_BINDINGS_PER_COMMAND),
+      })
+      .strict(),
+  )
+  .max(MAX_KEYBINDING_OVERRIDES)
+
 const settingsUpdateSchema = z
   .object({
     componentSetupPageSeenVersion: z.number().int().min(0).max(1_000),
@@ -84,25 +104,17 @@ const settingsUpdateSchema = z
     networkProxyMode: z.enum(['off', 'manual', 'direct', 'core']),
     networkProxyUrl: z.string().trim().max(512),
     networkProxyBypass: z.string().max(4096),
-    keybindingOverrides: z
-      .array(
-        z
-          .object({
-            commandId: z.string().regex(/^[A-Za-z0-9._-]{1,128}$/),
-            bindings: z
-              .array(
-                z
-                  .object({
-                    code: z.string().regex(/^[A-Za-z][A-Za-z0-9]{0,31}$/),
-                    modifiers: z.array(z.enum(['primary', 'control', 'alt', 'shift'])).max(4),
-                  })
-                  .strict(),
-              )
-              .max(MAX_BINDINGS_PER_COMMAND),
-          })
-          .strict(),
-      )
-      .max(MAX_KEYBINDING_OVERRIDES),
+    macShortcutLayout: z.enum(['pending', 'classic', 'standard']),
+    macNewTabTarget: z.enum(['terminal', 'markdown']),
+    macShortcutBackup: z
+      .object({
+        layout: z.enum(['pending', 'classic', 'standard']),
+        target: z.enum(['terminal', 'markdown']),
+        overrides: overridesSchema,
+      })
+      .strict()
+      .nullable(),
+    keybindingOverrides: overridesSchema,
   })
   .strict()
   .partial()

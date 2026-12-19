@@ -1,3 +1,5 @@
+import { macKeyboard, macShortcut } from '@shared/keybindings'
+import { runBrowserFind } from '../../features/browser/browser-find-controller'
 import { getKicadSurface } from '../../features/eda/kicad-surface'
 import type { Command } from '../../stores/command-store'
 import { useAppPageStore } from '../../stores/app-page-store'
@@ -16,7 +18,9 @@ import { useBrowserFindStore } from '../../features/browser/browser-find-store'
 import { getMediaProjectDraft } from '../../features/media-production/media-project-draft-registry'
 import { getScheduledTaskDraft } from '../../features/scheduled-tasks/scheduled-task-draft-registry'
 
-function resolveFindSurface(context?: CommandContext) {
+function resolveFindSurface(
+  context?: CommandContext,
+): { openFind: () => void; moveFind?: (direction: 1 | -1) => void } | null | undefined {
   if (context?.target?.kind === 'editor') {
     return getEditorContextSurface(context.target.tabId)
   }
@@ -24,12 +28,18 @@ function resolveFindSurface(context?: CommandContext) {
     return getTerminalContextSurface(context.target.sessionId)
   }
   const tab = useTabStore.getState().getActiveTab()
+  if (tab?.type === 'workspace-home') return getEmbeddedEditorSurface()
   if (tab?.type === 'editor') return getEditorContextSurface(tab.id)
   if (tab?.type === 'terminal' && tab.terminal?.sessionId) {
     return getTerminalContextSurface(tab.terminal.sessionId)
   }
   if (tab?.type === 'browser') {
     return {
+      moveFind: (direction) => {
+        const session = useBrowserFindStore.getState().sessions[tab.id]
+        if (session?.open && session.matches > 0)
+          void runBrowserFind(tab.id, { forward: direction === 1, findNext: true })
+      },
       openFind: () => useBrowserFindStore.getState().open(tab.id),
     }
   }
@@ -48,8 +58,40 @@ function resolveSaveAsTab(context?: CommandContext) {
   return tab?.type === 'editor' ? tab : null
 }
 
-export function createWorkbenchCommands(): Command[] {
+export function createWorkbenchCommands(standard = false): Command[] {
+  const extra: Command[] = []
+  if (macKeyboard()) {
+    for (const forward of [true, false]) {
+      extra.push({
+        id: forward ? 'workbench.findNext' : 'workbench.findPrevious',
+        category: '工作台',
+        label: forward ? '下一处匹配' : '上一处匹配',
+        ...macShortcut('workbench', {
+          code: 'KeyG',
+          modifiers: forward ? ['primary'] : ['primary', 'shift'],
+        }),
+        enabled: () => ({
+          enabled: !!resolveFindSurface()?.moveFind,
+          reason: '请先在当前内容中查找',
+        }),
+        action: () => resolveFindSurface()?.moveFind?.(forward ? 1 : -1),
+      })
+    }
+    const search = () =>
+      document.querySelector<HTMLInputElement>(
+        '.remote-tree-search input,.search-panel .sidebar-search-input',
+      )
+    extra.push({
+      id: 'workbench.showSearch',
+      label: '聚焦项目搜索',
+      category: '工作台',
+      ...macShortcut('global'),
+      enabled: () => ({ enabled: !!search(), reason: '请先打开支持搜索的项目文件面板' }),
+      action: () => search()?.focus(),
+    })
+  }
   return [
+    ...extra,
     {
       id: 'workbench.wechatInbox',
       label: '个人微信',
@@ -145,8 +187,11 @@ export function createWorkbenchCommands(): Command[] {
       label: '另存为…',
       category: '文件',
       configurable: true,
-      // ⌘⇧S 已是 Markdown 删除线，不设默认快捷键，由用户在设置里绑定
-      shortcutPolicy: { scope: 'workbench', inputPolicy: 'allow', defaultBindings: [] },
+      shortcutPolicy: {
+        scope: 'workbench',
+        inputPolicy: 'allow',
+        defaultBindings: standard ? [{ code: 'KeyS', modifiers: ['primary', 'shift'] }] : [],
+      },
       enabled: (context) => ({
         enabled: Boolean(resolveSaveAsTab(context)),
         reason: '当前内容不支持另存为',

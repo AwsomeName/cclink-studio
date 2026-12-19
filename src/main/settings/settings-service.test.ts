@@ -29,6 +29,56 @@ afterEach(async () => {
   await rm(tempDir, { recursive: true, force: true })
 })
 
+describe('macOS shortcut settings', () => {
+  it('uses the terminal only for a new profile and keeps blank bindings across an upgrade and restart', async () => {
+    const fresh = createSettingsService()
+    await fresh.loadState()
+    expect(fresh.getAll()).toMatchObject({
+      macShortcutLayout: 'standard',
+      macNewTabTarget: 'terminal',
+    })
+    const overrides = [{ commandId: 'workbench.newTab', bindings: [] }]
+    await writeFile(
+      join(tempDir, 'settings.json'),
+      JSON.stringify({ keybindingOverrides: overrides }),
+    )
+    const old = createSettingsService()
+    await old.loadState()
+    expect(old.getAll()).toMatchObject({
+      macShortcutLayout: 'pending',
+      macNewTabTarget: 'markdown',
+      keybindingOverrides: overrides,
+    })
+    const backup = { layout: 'pending' as const, target: 'markdown' as const, overrides }
+    await old.set({
+      macShortcutLayout: 'standard',
+      macNewTabTarget: 'terminal',
+      macShortcutBackup: backup,
+    })
+    const restarted = createSettingsService()
+    await restarted.loadState()
+    expect(restarted.getAll()).toMatchObject({
+      macShortcutLayout: 'standard',
+      macNewTabTarget: 'terminal',
+      macShortcutBackup: backup,
+      keybindingOverrides: overrides,
+    })
+  })
+  it.each(['{broken', '[]', 'null'])(
+    'keeps a damaged profile in compatibility mode (%s)',
+    async (raw) => {
+      await writeFile(join(tempDir, 'settings.json'), raw)
+      const service = createSettingsService()
+      await service.loadState()
+      expect(service.getAll()).toMatchObject({
+        macShortcutLayout: 'pending',
+        macNewTabTarget: 'markdown',
+      })
+      expect(await readFile(join(tempDir, 'settings.json'), 'utf8')).toBe(raw)
+    },
+  )
+})
+
 describe('SettingsService workspace startup', () => {
   it('preserves an existing workspace on upgrade and persists the compatibility decision', async () => {
     await writeFile(

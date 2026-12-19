@@ -19,7 +19,15 @@ import {
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import { defaultHighlightStyle, indentUnit, syntaxHighlighting } from '@codemirror/language'
 import { markdown } from '@codemirror/lang-markdown'
-import { closeSearchPanel, openSearchPanel, search, searchKeymap } from '@codemirror/search'
+import {
+  findNext,
+  findPrevious,
+  getSearchQuery,
+  closeSearchPanel,
+  openSearchPanel,
+  search,
+  searchKeymap,
+} from '@codemirror/search'
 import { useEditorStore } from '../../stores/editor-store'
 import { useSettingsStore } from '../../stores/settings-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
@@ -278,6 +286,11 @@ export function MarkdownSourcePane({
           view.focus()
         },
         openFind: () => openSearchPanel(view),
+        moveFind: (direction) => {
+          if (!getSearchQuery(view.state).search) return
+          if (direction === 1) findNext(view)
+          else findPrevious(view)
+        },
         closeFind: () => closeSearchPanel(view),
         supportsMarkdownAction: (action) => Boolean(formatCommands[action]),
         runMarkdownAction: (action) => {

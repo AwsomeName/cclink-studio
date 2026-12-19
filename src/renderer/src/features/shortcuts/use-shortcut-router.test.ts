@@ -5,6 +5,23 @@ import { selectShortcutBinding, shouldSuppressShortcutForUi } from './use-shortc
 const chord = { code: 'KeyB', modifiers: ['primary'] as const }
 
 describe('selectShortcutBinding', () => {
+  it('resolves the interface scope between global and focused content commands', () => {
+    const bindings: EffectiveKeybinding[] = (
+      ['global', 'interface', 'workbench', 'agent'] as const
+    ).map((scope) => ({
+      commandId: scope,
+      scope,
+      chord: { code: chord.code, modifiers: [...chord.modifiers] },
+      inputPolicy: 'allow',
+    }))
+    const selected = (...scopes: string[]) =>
+      selectShortcutBinding(bindings, 'primary:KeyB', new Set(scopes), false)?.commandId
+    expect(selected('global', 'interface')).toBe('interface')
+    expect(selected('global', 'interface', 'workbench')).toBe('workbench')
+    expect(selected('global', 'interface', 'agent')).toBe('agent')
+    expect(selected('global', 'browser')).toBe('global')
+  })
+
   it('prefers the active Markdown command over a global command on the same chord', () => {
     const bindings: EffectiveKeybinding[] = [
       {

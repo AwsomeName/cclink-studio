@@ -1,4 +1,11 @@
-import { isMacPlatform } from '@shared/keybindings'
+import { useCommandStore } from '../../stores/command-store'
+import {
+  cycleTab,
+  focusRecentTerminal,
+  newTerminal,
+  terminalAvailability,
+} from './terminal-navigation'
+import { isMacPlatform, macShortcut } from '@shared/keybindings'
 import type { Command } from '../../stores/command-store'
 import { useTabStore } from '../../stores/tab-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
@@ -6,19 +13,19 @@ import { openDefaultBrowserTab } from '../../features/web-resources/open-default
 import { closeTabWithDraftPolicy } from '../../utils/close-tab'
 import { isDetachedFromMain, useWorkbenchWindowStore } from '../../stores/workbench-window-store'
 import { moveBrowserTabToNewWindow } from '../../utils/move-browser-tab-to-window'
-import { buildTerminalTabDraft } from '../../utils/terminal-tab'
-import { recordTerminalLifecycleEvent } from '../../utils/terminal-lifecycle'
 import {
   hasRecentlyClosedTabs,
   reopenLastClosedTabs,
 } from '../../features/tab-recovery/tab-recovery'
 
-export function createTabCommands(): Command[] {
+export function createTabCommands(standard = false, terminalFirst = false): Command[] {
   const mac = isMacPlatform(typeof navigator === 'undefined' ? '' : navigator.platform)
   return [
     {
       id: 'workbench.newTab',
-      label: '新建（网页里新建网页，其他新建 Markdown）',
+      label: terminalFirst
+        ? '新建标签（网页里新建网页，其他新建终端）'
+        : '新建标签（网页里新建网页，其他新建 Markdown）',
       category: 'Tab',
       configurable: true,
       shortcutPolicy: {
@@ -26,22 +33,26 @@ export function createTabCommands(): Command[] {
         inputPolicy: 'allow',
         defaultBindings: [{ code: 'KeyT', modifiers: ['primary'] }],
       },
-      action: async () => {
-        const active = useTabStore.getState().getActiveTab()
-        if (active?.type === 'browser') {
-          const result = await openDefaultBrowserTab(
-            useWorkspaceStore.getState().activeWorkspaceRef,
-          )
-          useTabStore.getState().requestAddressFocus(result.tabId)
-          return result
-        }
-        useTabStore
+      enabled: () =>
+        useTabStore.getState().getActiveTab()?.type !== 'browser' && terminalFirst
+          ? terminalAvailability()
+          : true,
+      action: async (context) => {
+        const web = useTabStore.getState().getActiveTab()?.type === 'browser'
+        const commandId = web
+          ? 'browser.newTab'
+          : terminalFirst
+            ? 'terminal.newTab'
+            : 'editor.newMarkdown'
+        const result = await useCommandStore
           .getState()
-          .openTab({ type: 'editor', title: '未命名.md', icon: '📄', forceNew: true })
+          .executeCommand(commandId, context ?? { source: 'toolbar' })
+        if (!result.ok) throw new Error(result.message)
       },
     },
     {
       id: 'editor.newMarkdown',
+      ...macShortcut('global', { code: 'KeyN', modifiers: ['primary'] }),
       label: '新建 Markdown 草稿',
       category: 'Tab',
       action: () =>
@@ -51,6 +62,7 @@ export function createTabCommands(): Command[] {
     },
     {
       id: 'browser.newTab',
+      ...macShortcut('global'),
       label: '新建浏览器页',
       category: '浏览器',
       action: async () => {
@@ -70,20 +82,24 @@ export function createTabCommands(): Command[] {
     },
     {
       id: 'terminal.newTab',
-      label: '新建 Terminal',
+      label: '新建终端 Terminal',
       category: 'Terminal',
-      enabled: () => {
-        const ref = useWorkspaceStore.getState().activeWorkspaceRef
-        return ref.kind === 'remote' && ref.transport === 'codexhost'
-          ? { enabled: false, reason: 'CodexHost 不提供终端，请在会话里让 AI 执行命令' }
-          : true
-      },
-      action: () => {
-        const draft = buildTerminalTabDraft(useWorkspaceStore.getState().activeWorkspaceRef)
-        useTabStore.getState().openTab(draft)
-        void recordTerminalLifecycleEvent(draft.terminal, 'created', 'Terminal Tab 已创建')
-      },
+      ...macShortcut('global', { code: 'Backquote', modifiers: ['control', 'shift'] }),
+      enabled: terminalAvailability,
+      action: newTerminal,
     },
+    ...(mac
+      ? [
+          {
+            id: 'terminal.focusRecent',
+            label: '切换最近终端',
+            category: 'Terminal',
+            ...macShortcut('global', { code: 'Backquote', modifiers: ['control'] }),
+            enabled: terminalAvailability,
+            action: focusRecentTerminal,
+          },
+        ]
+      : []),
     {
       id: 'workbench.closeTab',
       label: '关闭当前 Tab',
@@ -141,6 +157,7 @@ export function createTabCommands(): Command[] {
     },
     {
       id: 'workbench.moveTabToNewWindow',
+      ...macShortcut('browser'),
       label: '移至新窗口',
       category: 'Tab',
       enabled: (context) => {
@@ -168,16 +185,17 @@ export function createTabCommands(): Command[] {
       shortcutPolicy: {
         scope: 'global',
         inputPolicy: 'allow',
-        defaultBindings: mac
-          ? [{ code: 'BracketRight', modifiers: ['primary', 'alt'] }]
-          : [{ code: 'Tab', modifiers: ['primary'] }],
+        defaultBindings:
+          mac && standard
+            ? [
+                { code: 'Tab', modifiers: ['control'] },
+                { code: 'BracketRight', modifiers: ['primary', 'shift'] },
+              ]
+            : mac
+              ? [{ code: 'BracketRight', modifiers: ['primary', 'alt'] }]
+              : [{ code: 'Tab', modifiers: ['primary'] }],
       },
-      action: () => {
-        const { tabs, activeTabId, activateTab } = useTabStore.getState()
-        if (!activeTabId || tabs.length < 2) return
-        const idx = tabs.findIndex((tab) => tab.id === activeTabId)
-        activateTab(tabs[(idx + 1) % tabs.length].id)
-      },
+      action: () => cycleTab(1),
     },
     {
       id: 'tab.prevTab',
@@ -187,16 +205,17 @@ export function createTabCommands(): Command[] {
       shortcutPolicy: {
         scope: 'global',
         inputPolicy: 'allow',
-        defaultBindings: mac
-          ? [{ code: 'BracketLeft', modifiers: ['primary', 'alt'] }]
-          : [{ code: 'Tab', modifiers: ['primary', 'shift'] }],
+        defaultBindings:
+          mac && standard
+            ? [
+                { code: 'Tab', modifiers: ['control', 'shift'] },
+                { code: 'BracketLeft', modifiers: ['primary', 'shift'] },
+              ]
+            : mac
+              ? [{ code: 'BracketLeft', modifiers: ['primary', 'alt'] }]
+              : [{ code: 'Tab', modifiers: ['primary', 'shift'] }],
       },
-      action: () => {
-        const { tabs, activeTabId, activateTab } = useTabStore.getState()
-        if (!activeTabId || tabs.length < 2) return
-        const idx = tabs.findIndex((tab) => tab.id === activeTabId)
-        activateTab(tabs[(idx - 1 + tabs.length) % tabs.length].id)
-      },
+      action: () => cycleTab(-1),
     },
   ]
 }

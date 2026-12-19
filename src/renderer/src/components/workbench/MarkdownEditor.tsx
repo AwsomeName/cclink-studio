@@ -9,6 +9,11 @@ import {
   useState,
 } from 'react'
 import { EditorContent, useEditor } from '@tiptap/react'
+import { macKeyboard } from '@shared/keybindings'
+import {
+  nextMarkdownSelection,
+  syncMarkdownTextSelection,
+} from '../../features/markdown/markdown-select-all'
 import type { Editor } from '@tiptap/core'
 import StarterKit from '@tiptap/starter-kit'
 import { Markdown } from '@tiptap/markdown'
@@ -225,6 +230,7 @@ export function MarkdownEditor({
   const onInitialFocusAppliedRef = useRef(onInitialFocusApplied)
   onInitialFocusAppliedRef.current = onInitialFocusApplied
   const userInteractedRef = useRef(false)
+  const emptySelectionRef = useRef<EditorState['selection'] | null>(null)
   const consumedInitialFocusKeyRef = useRef<string | null>(null)
   const pendingInitialFocusVersionRef = useRef<string | null>(null)
   const recordDatesEnabled = Boolean(onRecordDateClick)
@@ -715,9 +721,24 @@ export function MarkdownEditor({
         },
         paste: () => pasteFromMarkdownMenu(editor),
         selectAll: () => {
-          editor.chain().focus().selectAll().run()
+          if (!macKeyboard() || !editor.isEditable) {
+            editor.chain().focus().selectAll().run()
+            return
+          }
+          if (editor.view.composing) return
+          syncMarkdownTextSelection(editor.view)
+          const { state, view } = editor
+          const next = nextMarkdownSelection(state, emptySelectionRef.current === state.selection)
+          emptySelectionRef.current = next ? null : state.selection
+          if (!next) {
+            showToast('当前段落为空，再按 ⌘A 扩大选区', 'info')
+          } else if (!next.eq(state.selection)) {
+            view.dispatch(state.tr.setSelection(next).setMeta('addToHistory', false))
+          }
+          if (!view.hasFocus()) view.focus()
         },
         openFind,
+        moveFind: findOpen && findMatches.length ? moveFindSelection : undefined,
         closeFind,
         save: () => saveRef.current(),
         runMarkdownAction: (action) => runMarkdownEditorAction(editor, action, openLinkEditor),
@@ -727,7 +748,11 @@ export function MarkdownEditor({
   }, [
     closeFind,
     copySelectedImage,
+    findOpen,
+    findMatches.length,
+    moveFindSelection,
     currentWysiwygSelection,
+    showToast,
     editor,
     embeddedSource,
     embedded,
@@ -1385,13 +1410,45 @@ export function MarkdownEditor({
 
   useLayoutEffect(() => {
     if (!editor || hydrationPending || !hydratedVersion) return
+    // Untitled drafts have no heading or file-load request to place their caret.
+    if (
+      !filePath &&
+      !embedded &&
+      !parseBlockedReason &&
+      consumedInitialFocusKeyRef.current !== fileKey &&
+      useTabStore.getState().activeTabId === tabId
+    ) {
+      // EditorContent attaches the contenteditable node after layout. Do not
+      // steal the focus back if the user has already left the draft.
+      const frame = requestAnimationFrame(() => {
+        if (
+          editor.isDestroyed ||
+          !editor.view.dom.isConnected ||
+          useTabStore.getState().activeTabId !== tabId ||
+          userInteractedRef.current
+        )
+          return
+        consumedInitialFocusKeyRef.current = fileKey
+        if (!editor.view.hasFocus()) editor.view.focus()
+      })
+      return () => cancelAnimationFrame(frame)
+    }
     if (pendingInitialFocusVersionRef.current !== hydratedVersion) return
     pendingInitialFocusVersionRef.current = null
     if (!userInteractedRef.current && !editor.view.hasFocus()) {
       editor.view.focus()
     }
     onInitialFocusAppliedRef.current?.()
-  }, [editor, hydrationPending, hydratedVersion])
+  }, [
+    editor,
+    hydrationPending,
+    hydratedVersion,
+    fileKey,
+    filePath,
+    tabId,
+    embedded,
+    parseBlockedReason,
+  ])
 
   if (fileState?.loading || !fileState) {
     return (
@@ -1406,12 +1463,14 @@ export function MarkdownEditor({
       className="markdown-editor-wrapper"
       ref={wrapperRef}
       onPointerDownCapture={() => {
+        emptySelectionRef.current = null
         userInteractedRef.current = true
       }}
       onMouseDownCapture={() => {
         userInteractedRef.current = true
       }}
-      onKeyDownCapture={() => {
+      onKeyDownCapture={(event) => {
+        if (event.key === 'Escape') emptySelectionRef.current = null
         userInteractedRef.current = true
       }}
     >

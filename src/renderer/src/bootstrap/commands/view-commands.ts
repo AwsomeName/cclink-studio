@@ -1,3 +1,4 @@
+import { macShortcut } from '@shared/keybindings'
 import type { Command } from '../../stores/command-store'
 import { useSettingsStore } from '../../stores/settings-store'
 import { useThemeStore } from '../../stores/theme-store'
@@ -72,6 +73,11 @@ export function createViewCommands(deps: ViewCommandDeps): Command[] {
     },
     {
       id: 'view.zoomIn',
+      ...macShortcut(
+        'interface',
+        { code: 'Equal', modifiers: ['primary'] },
+        { code: 'Equal', modifiers: ['primary', 'shift'] },
+      ),
       label: '放大界面',
       category: '视图',
       action: () =>
@@ -79,6 +85,7 @@ export function createViewCommands(deps: ViewCommandDeps): Command[] {
     },
     {
       id: 'view.zoomOut',
+      ...macShortcut('interface', { code: 'Minus', modifiers: ['primary'] }),
       label: '缩小界面',
       category: '视图',
       action: () =>
@@ -86,12 +93,14 @@ export function createViewCommands(deps: ViewCommandDeps): Command[] {
     },
     {
       id: 'view.zoomReset',
+      ...macShortcut('interface', { code: 'Digit0', modifiers: ['primary'] }),
       label: '重置界面缩放',
       category: '视图',
       action: () => updateAppZoomLevel(0),
     },
     {
       id: 'view.toggleFullscreen',
+      ...macShortcut('global', { code: 'KeyF', modifiers: ['primary', 'control'] }),
       label: '切换全屏',
       category: '视图',
       action: () => window.cclinkStudio.window.toggleFullscreen(),

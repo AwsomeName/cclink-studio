@@ -1,3 +1,4 @@
+import { macShortcut } from '@shared/keybindings'
 import type { Command } from '../../stores/command-store'
 import { useTabStore } from '../../stores/tab-store'
 
@@ -21,6 +22,7 @@ export function createSettingsCommands(): Command[] {
     },
     {
       id: 'preferences.openKeybindings',
+      ...macShortcut('global'),
       label: '打开快捷键设置',
       category: '偏好',
       action: () =>

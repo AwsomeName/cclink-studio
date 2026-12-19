@@ -12947,6 +12947,38 @@ button.file-tree-item {
   text-align: right;
 }
 
+.shortcut-settings {
+  border: 0;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.shortcut-settings .keybindings-toolbar,
+.shortcut-settings .keybindings-row,
+.shortcut-settings .keybindings-actions {
+  flex-wrap: wrap;
+}
+
+.shortcut-settings .keybindings-actions {
+  max-width: 100%;
+  gap: 6px;
+}
+
+.shortcut-settings .keybindings-command {
+  flex: 1 1 190px;
+}
+
+.shortcut-settings .keybindings-toolbar button[aria-pressed='true'] {
+  color: var(--text-primary);
+  background: var(--bg-active);
+  box-shadow: inset 0 -2px var(--accent);
+}
+
+.shortcut-settings .keybindings-message button + button {
+  margin-left: 8px;
+}
+
 .keybindings-toolbar {
   display: flex;
   align-items: center;

@@ -1,4 +1,7 @@
 import { createCompanyWorkspaceCommands } from '../features/company-workspace/company-workspace-commands'
+import { macKeyboard } from '@shared/keybindings'
+import { useSettingsStore } from '../stores/settings-store'
+import { trackRecentTabs } from './commands/terminal-navigation'
 import { useEffect } from 'react'
 import { useCommandStore } from '../stores/command-store'
 import { useTabStore } from '../stores/tab-store'
@@ -18,6 +21,13 @@ import { createWorkspaceCommands } from './commands/workspace-commands'
 
 /** 注册核心命令。 */
 export function useRegisterCommands(): void {
+  const standard = useSettingsStore(
+    (s) => macKeyboard() && s.settings.macShortcutLayout === 'standard',
+  )
+  const terminalFirst = useSettingsStore(
+    (s) => macKeyboard() && s.settings.macNewTabTarget === 'terminal',
+  )
+  useEffect(trackRecentTabs, [])
   const toggleSidebar = useUIStore((s) => s.toggleSidebar)
   const toggleAgentPanel = useUIStore((s) => s.toggleAgentPanel)
   const setAgentPanelMode = useUIStore((s) => s.setAgentPanelMode)
@@ -40,7 +50,7 @@ export function useRegisterCommands(): void {
         focusAgentPanel: () => setAgentPanelMode('center', 'user'),
         resetAgentLayout,
       }),
-      ...createTabCommands(),
+      ...createTabCommands(standard, terminalFirst),
       ...createFileCommands(),
       ...createSettingsCommands(),
       ...createAgentCommands(),
@@ -48,10 +58,18 @@ export function useRegisterCommands(): void {
       ...createBrowserCommands(),
       ...createDiagnosticsCommands(),
       ...createWindowCommands(),
-      ...createWorkbenchCommands(),
-      ...createMarkdownCommands(),
+      ...createWorkbenchCommands(standard),
+      ...createMarkdownCommands(standard),
       ...createWorkspaceCommands(),
       ...createCompanyWorkspaceCommands(),
     ])
-  }, [registerCommands, toggleSidebar, toggleAgentPanel, setAgentPanelMode, resetAgentLayout])
+  }, [
+    standard,
+    terminalFirst,
+    registerCommands,
+    toggleSidebar,
+    toggleAgentPanel,
+    setAgentPanelMode,
+    resetAgentLayout,
+  ])
 }

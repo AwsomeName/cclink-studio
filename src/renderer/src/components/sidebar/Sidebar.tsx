@@ -35,11 +35,9 @@ import { DataSourcesPanel } from '../data-sources/DataSourcesPanel'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   buildTerminalRecordTabDraft,
-  buildTerminalTabDraft,
   buildTerminalTabDraftFromSession,
 } from '../../utils/terminal-tab'
 import { activateOrFocusTab } from '../../utils/activate-or-focus-tab'
-import { recordTerminalLifecycleEvent } from '../../utils/terminal-lifecycle'
 import {
   findOrdinaryBrowserTabByUrl,
   getBrowserTabsForWorkspace,
@@ -177,10 +175,13 @@ export function Sidebar(): React.ReactElement {
       )
       return
     }
-    const draft = buildTerminalTabDraft(activeWorkspaceRef)
-    openTab(draft)
-    void recordTerminalLifecycleEvent(draft.terminal, 'created', 'Terminal Tab 已创建')
-  }, [activeWorkspaceRef, openTab, remoteTerminalAvailable, showToast])
+    void useCommandStore
+      .getState()
+      .executeCommand('terminal.newTab', { source: 'toolbar' })
+      .then((result) => {
+        if (!result.ok) showToast(result.message ?? '无法新建终端', 'error')
+      })
+  }, [activeWorkspaceRef, remoteTerminalAvailable, showToast])
 
   const openNewScheduledTask = useCallback((): void => {
     if (!workspacePath || activeWorkspaceRef.kind !== 'local') return

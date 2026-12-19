@@ -1,3 +1,5 @@
+import { macKeyboard } from '@shared/keybindings'
+import { useSettingsStore } from '../../stores/settings-store'
 import { useCallback, useRef, useState } from 'react'
 import type { TabType } from '../../types'
 import { FloatingSurface } from '../common/FloatingSurface'
@@ -86,6 +88,9 @@ export function TabCreateMenu({
   const reopenShortcut = useCommandShortcutLabel('workbench.reopenClosedTab')
 
   const effectiveTabType = activeTabType ?? storeActiveTabType
+  const terminalFirst = useSettingsStore(
+    (s) => macKeyboard() && s.settings.macNewTabTarget === 'terminal',
+  )
   const newTabCreatesBrowser = effectiveTabType === 'browser'
 
   const browserAvailability = resolveCommandAvailability(commands, 'browser.newTab')
@@ -119,9 +124,10 @@ export function TabCreateMenu({
       id: 'markdown',
       label: 'Markdown',
       icon: <IconFile size={14} />,
-      shortcut: !newTabCreatesBrowser
-        ? (newTabShortcut ?? newMarkdownShortcut)
-        : newMarkdownShortcut,
+      shortcut:
+        !newTabCreatesBrowser && !terminalFirst
+          ? (newTabShortcut ?? newMarkdownShortcut)
+          : newMarkdownShortcut,
       enabled: markdownAvailability.enabled,
       reason: markdownAvailability.reason,
       action: () => runCreateAction(onNewDocument),
@@ -130,7 +136,10 @@ export function TabCreateMenu({
       id: 'terminal',
       label: '终端',
       icon: <IconTerminal size={15} />,
-      shortcut: newTerminalShortcut,
+      shortcut:
+        !newTabCreatesBrowser && terminalFirst
+          ? (newTabShortcut ?? newTerminalShortcut)
+          : newTerminalShortcut,
       enabled: terminalAvailability.enabled,
       reason: terminalAvailability.reason,
       action: () => runCreateAction(onNewTerminal),

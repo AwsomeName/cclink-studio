@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import type { KeyChord } from '@shared/keybindings'
 import type { Command } from '../../stores/command-store'
 import {
   effectiveBindingsForCommand,
@@ -74,12 +75,25 @@ describe('keybinding resolver', () => {
     ).toEqual(['workbench.other'])
   })
 
-  it('reports overlapping workbench/Markdown scopes but permits global specificity reuse', () => {
+  it('reports both Markdown and global commands that can overlap workbench focus', () => {
     expect(
       findKeybindingConflicts(commands, [], 'workbench.find', {
         code: 'KeyM',
         modifiers: ['primary'],
       }).map((command) => command.id),
-    ).toEqual(['markdown.findLike'])
+    ).toEqual(['markdown.findLike', 'global.findLike'])
+  })
+
+  it('permits Markdown to reuse a global binding only when typing excludes the global command', () => {
+    const key: KeyChord = { code: 'KeyM', modifiers: ['primary'] }
+    expect(findKeybindingConflicts(commands, [], 'markdown.findLike', key)).toEqual([])
+    expect(findKeybindingConflicts(commands, [], 'global.findLike', key)).toEqual([])
+    const global: Command = {
+      ...commands[2],
+      shortcutPolicy: { ...commands[2].shortcutPolicy!, inputPolicy: 'allow' },
+    }
+    const active = [commands[1], global]
+    expect(findKeybindingConflicts(active, [], 'markdown.findLike', key)).toEqual([global])
+    expect(findKeybindingConflicts(active, [], global.id, key)).toEqual([commands[1]])
   })
 })

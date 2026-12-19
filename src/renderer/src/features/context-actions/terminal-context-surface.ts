@@ -3,6 +3,8 @@ export interface TerminalContextSurface {
   copy: () => void | Promise<void>
   paste: () => void | Promise<void>
   clear: () => void
+  focus?: () => void
+  moveFind?: (direction: 1 | -1) => void
   openFind: () => void
   closeFind: () => void
 }

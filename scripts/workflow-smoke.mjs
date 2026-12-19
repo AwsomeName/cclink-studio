@@ -122,6 +122,8 @@ async function restoreWorkspaceSettings() {
   await pageRef.evaluate(async (settings) => {
     const settingsResult = await window.cclinkStudio.settings.set({
       recentWorkspacePaths: settings.recentWorkspacePaths,
+      macShortcutBackup: settings.macShortcutBackup,
+      macShortcutLayout: settings.macShortcutLayout,
       keybindingOverrides: settings.keybindingOverrides,
     })
     if (!settingsResult.success) throw new Error(settingsResult.error || '恢复设置失败')
@@ -408,6 +410,8 @@ async function main() {
           recentWorkspacePaths: settings.recentWorkspacePaths.filter(
             (path) => !/cclink-studio-(workflow-)?smoke/.test(path),
           ),
+          macShortcutBackup: settings.macShortcutBackup,
+          macShortcutLayout: settings.macShortcutLayout,
           keybindingOverrides: settings.keybindingOverrides,
         },
       }
@@ -548,9 +552,19 @@ async function main() {
       const findRow = page.locator('.keybindings-row', { hasText: '查找当前内容' }).first()
       await findRow.waitFor({ state: 'visible', timeout: 5_000 })
       await findRow.getByRole('button', { name: '修改' }).click()
+      await findRow.getByText('录制中').waitFor()
       await page.keyboard.press(`${modifier}+G`)
+      if (process.platform === 'darwin') {
+        await page
+          .locator('.keybindings-conflict', { hasText: '下一处匹配' })
+          .getByText('确认改绑')
+          .click()
+      }
       await page.waitForFunction(
-        () => document.querySelector('.keybindings-message')?.textContent?.includes('已保存'),
+        () =>
+          /已保存|已改绑/.test(
+            document.querySelector('.keybindings-message[role="status"]')?.textContent ?? '',
+          ),
         null,
         { timeout: 5_000 },
       )
@@ -652,15 +666,22 @@ async function main() {
     return 'custom binding opened source and Terminal find without a second shortcut route'
   })
 
+  // These fixtures intentionally replace or format the entire document.
+  // A single ⌘A now selects the paragraph or item under the caret.
+  const selectMarkdownDocument = async () => {
+    if (process.platform !== 'darwin') return page.keyboard.press('Control+KeyA')
+    for (let i = 0; i < 3; i++) await page.keyboard.press('Meta+KeyA')
+  }
+
   await runCheck('markdown editor shortcuts preserve structure and app layout', async () => {
     await ensureSidebarVisible(page)
     const editor = page.locator('.tiptap').first()
     const modifier = process.platform === 'darwin' ? 'Meta' : 'Control'
 
     await editor.click()
-    await page.keyboard.press(`${modifier}+A`)
+    await selectMarkdownDocument()
     await page.keyboard.type('shortcut bold')
-    await page.keyboard.press(`${modifier}+A`)
+    await selectMarkdownDocument()
     await page.keyboard.press(`${modifier}+B`)
     assert(
       (await editor.locator('strong').innerText()) === 'shortcut bold',
@@ -676,7 +697,12 @@ async function main() {
     )
     await page.keyboard.press(`${modifier}+I`)
 
-    await page.keyboard.press(`${modifier}+Shift+S`)
+    const standard =
+      process.platform === 'darwin' &&
+      (await page.evaluate(
+        async () => (await window.cclinkStudio.settings.getAll()).macShortcutLayout === 'standard',
+      ))
+    await page.keyboard.press(`${modifier}+Shift+${standard ? 'X' : 'S'}`)
     assert(
       (await editor.locator('s').innerText()) === 'shortcut bold',
       'strike shortcut did not apply',
@@ -717,7 +743,7 @@ async function main() {
     await page.keyboard.press(`${modifier}+Alt+Digit0`)
     assert((await editor.locator('h3').count()) === 0, 'paragraph shortcut did not clear H3')
 
-    await page.keyboard.press(`${modifier}+A`)
+    await selectMarkdownDocument()
     await page.keyboard.type('quote shortcut')
     await page.keyboard.press(`${modifier}+Alt+Digit0`)
     await editor.locator('p').first().click()
@@ -795,11 +821,11 @@ async function main() {
     await page.keyboard.press(`${modifier}+Shift+Z`)
     assert((await editor.innerText()).includes(' undo'), 'redo shortcut did not restore input')
 
-    await page.keyboard.press(`${modifier}+A`)
+    await selectMarkdownDocument()
     await page.keyboard.type('first')
     await page.keyboard.press('Enter')
     await page.keyboard.type('second')
-    await page.keyboard.press(`${modifier}+A`)
+    await selectMarkdownDocument()
     await page.keyboard.press(`${modifier}+Shift+8`)
     const listItems = editor.locator('ul > li')
     assert(
@@ -847,18 +873,18 @@ async function main() {
       'ordered-list shortcut did not convert the list',
     )
 
-    await page.keyboard.press(`${modifier}+A`)
+    await selectMarkdownDocument()
     await page.keyboard.type('task first')
     await page.keyboard.press('Enter')
     await page.keyboard.type('task second')
-    await page.keyboard.press(`${modifier}+A`)
+    await selectMarkdownDocument()
     await page.keyboard.press(`${modifier}+Shift+9`)
     const taskItems = editor.locator('ul[data-type="taskList"] > li')
     assert((await taskItems.count()) === 2, 'task-list shortcut did not convert the list')
 
-    await page.keyboard.press(`${modifier}+A`)
+    await selectMarkdownDocument()
     await page.keyboard.type('const value = 1')
-    await page.keyboard.press(`${modifier}+A`)
+    await selectMarkdownDocument()
     await page.keyboard.press(`${modifier}+Alt+C`)
     const code = editor.locator('pre code')
     await code.click()
@@ -909,7 +935,7 @@ async function main() {
     const modifier = process.platform === 'darwin' ? 'Meta' : 'Control'
 
     await editor.click()
-    await page.keyboard.press(`${modifier}+A`)
+    await selectMarkdownDocument()
     await page.keyboard.type('[]')
     await page.keyboard.press('Space')
     await page.keyboard.type('todo')
@@ -923,11 +949,11 @@ async function main() {
       'new task was unexpectedly checked',
     )
 
-    await page.keyboard.press(`${modifier}+A`)
+    await selectMarkdownDocument()
     await page.keyboard.type('first')
     await page.keyboard.press('Enter')
     await page.keyboard.type('second')
-    await page.keyboard.press(`${modifier}+A`)
+    await selectMarkdownDocument()
     await page.keyboard.press(`${modifier}+Shift+7`)
     const secondOrderedItem = editor.locator('ol > li').nth(1).locator('p')
     await page.waitForFunction(
@@ -975,7 +1001,7 @@ async function main() {
       `third ordered-list level did not use lower-roman markers: ${await editor.innerHTML()}`,
     )
 
-    await page.keyboard.press(`${modifier}+A`)
+    await selectMarkdownDocument()
     await page.keyboard.type('###')
     await page.keyboard.press('Space')
     await page.keyboard.type('1.')
@@ -1430,8 +1456,8 @@ async function main() {
       null,
       { timeout: 5_000 },
     )
-    const findRow = page.locator('.keybindings-row', { hasText: 'workbench.find' }).first()
-    const saveRow = page.locator('.keybindings-row', { hasText: 'workbench.save' }).first()
+    const findRow = page.locator('.keybindings-row', { hasText: /workbench\.find ·/ }).first()
+    const saveRow = page.locator('.keybindings-row', { hasText: /workbench\.save ·/ }).first()
 
     await saveRow.getByRole('button', { name: '修改' }).click()
     await page.keyboard.press(`${modifier}+G`)
@@ -1440,9 +1466,17 @@ async function main() {
     await conflict.getByRole('button', { name: '取消' }).click()
 
     await saveRow.getByRole('button', { name: '修改' }).click()
+    await saveRow.getByText('录制中').waitFor()
     await page.keyboard.press(`${modifier}+W`)
+    await page
+      .locator('.keybindings-conflict', { hasText: '关闭当前 Tab' })
+      .getByText('确认改绑')
+      .click()
     await page.waitForFunction(
-      () => document.querySelector('.keybindings-message')?.textContent?.includes('已保存'),
+      () =>
+        document
+          .querySelector('.keybindings-message[role="status"]')
+          ?.textContent?.includes('已改绑'),
       null,
       { timeout: 5_000 },
     )
@@ -1453,9 +1487,13 @@ async function main() {
     await saveRow.getByRole('button', { name: '恢复默认' }).click()
 
     await saveRow.getByRole('button', { name: '修改' }).click()
+    await saveRow.getByText('录制中').waitFor()
     await page.keyboard.press(`${modifier}+Q`)
     await page.waitForFunction(
-      () => document.querySelector('.keybindings-message')?.textContent?.includes('系统保留'),
+      () =>
+        document
+          .querySelector('.keybindings-message[role="status"]')
+          ?.textContent?.includes('系统保留'),
       null,
       { timeout: 5_000 },
     )
@@ -1464,14 +1502,26 @@ async function main() {
 
     const beforeReset = await page.evaluate(async () => window.cclinkStudio.settings.getAll())
     await page.getByRole('button', { name: '全部恢复默认' }).click()
+    if (process.platform === 'darwin')
+      await page.getByRole('button', { name: '确认恢复', exact: true }).click()
     await page.waitForFunction(
       async () => (await window.cclinkStudio.settings.getAll()).keybindingOverrides.length === 0,
       null,
       { timeout: 5_000 },
     )
     const afterReset = await page.evaluate(async () => window.cclinkStudio.settings.getAll())
-    const { keybindingOverrides: _beforeBindings, ...beforeOtherSettings } = beforeReset
-    const { keybindingOverrides: _afterBindings, ...afterOtherSettings } = afterReset
+    const {
+      keybindingOverrides: _beforeBindings,
+      macShortcutLayout: _beforeLayout,
+      macShortcutBackup: _beforeBackup,
+      ...beforeOtherSettings
+    } = beforeReset
+    const {
+      keybindingOverrides: _afterBindings,
+      macShortcutLayout: _afterLayout,
+      macShortcutBackup: _afterBackup,
+      ...afterOtherSettings
+    } = afterReset
     assert(
       JSON.stringify(beforeOtherSettings) === JSON.stringify(afterOtherSettings),
       'restoring shortcut defaults changed unrelated settings',

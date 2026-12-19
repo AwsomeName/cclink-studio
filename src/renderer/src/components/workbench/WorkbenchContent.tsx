@@ -1,3 +1,4 @@
+import { useCommandShortcutLabel } from '../../features/shortcuts/use-command-shortcut-label'
 import {
   ApplicationConfirmation,
   useRegisteredSite,
@@ -601,6 +602,7 @@ export function resolveTerminalFindMatch(
 }
 
 function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
+  const findKey = useCommandShortcutLabel('workbench.find')
   const containerRef = useRef<HTMLDivElement | null>(null)
   const xtermRef = useRef<XtermTerminal | null>(null)
   const fitAddonRef = useRef<FitAddon | null>(null)
@@ -716,6 +718,11 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
         xterm.clear()
         useTerminalStore.getState().clearOutput(terminal.sessionId!)
       },
+      focus: () => xterm.focus(),
+      moveFind: (direction) => {
+        const query = findInputRef.current?.value
+        if (query) runTerminalFind(query, direction === 1 ? 'next' : 'prev')
+      },
       openFind: () => {
         setFindOpen(true)
         requestAnimationFrame(() => {
@@ -821,7 +828,7 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
             queuedInput = ''
             writeInput(pendingInput)
           }
-          xterm.focus()
+          if (useTabStore.getState().activeTabId === tab.id) xterm.focus()
         })
     })
 
@@ -947,7 +954,7 @@ function PtyTerminal({ tab }: { tab: Tab }): React.ReactElement {
                 if (findOpen) closeFindBar()
                 else openFindBar()
               }}
-              title="查找（⌘F）"
+              title={findKey ? `查找（${findKey}）` : '查找'}
               aria-label="查找"
             >
               <IconSearch size={14} />

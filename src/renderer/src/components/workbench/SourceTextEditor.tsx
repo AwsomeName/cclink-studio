@@ -327,12 +327,24 @@ export function SourceTextEditor({
           textareaRef.current?.focus()
         },
         openFind,
+        moveFind: findOpen && findMatches.length ? moveFindSelection : undefined,
         closeFind,
         save: handleSave,
       },
       { embedded },
     )
-  }, [closeFind, embedded, filePath, handleSave, markdown, openFind, tabId])
+  }, [
+    closeFind,
+    embedded,
+    findOpen,
+    findMatches.length,
+    moveFindSelection,
+    filePath,
+    handleSave,
+    markdown,
+    openFind,
+    tabId,
+  ])
 
   const showEditorContextMenu = (
     textarea: HTMLTextAreaElement,

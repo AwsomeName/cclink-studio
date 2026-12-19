@@ -24,6 +24,7 @@ import {
   windowIpc,
   windowIpcEvents,
   parseShortcutCaptureInputEvent,
+  isMenuCommand,
   type WindowApiContract,
 } from '../shared/ipc/window'
 import { invokeIpcContract } from './ipc-contract-client'
@@ -33,6 +34,14 @@ export const windowApi: WindowApiContract = {
     if (command.action === 'start' && !navigator.userActivation.isActive)
       return Promise.resolve({ phase: 'failed', message: '请点击开始录制' })
     return invokeIpcContract(windowIpc.recording, command)
+  },
+  syncMenuKeys: (keys) => invokeIpcContract(windowIpc.syncMenuKeys, keys),
+  onMenuCommand: (callback) => {
+    const handler = (_event: Electron.IpcRendererEvent, id: unknown) => {
+      if (isMenuCommand(id)) callback(id)
+    }
+    ipcRenderer.on(windowIpcEvents.menuCommand, handler)
+    return () => ipcRenderer.removeListener(windowIpcEvents.menuCommand, handler)
   },
   toggleFullscreen: () => invokeIpcContract(windowIpc.toggleFullscreen),
   setFullscreen: (fullscreen) => invokeIpcContract(windowIpc.setFullscreen, fullscreen),

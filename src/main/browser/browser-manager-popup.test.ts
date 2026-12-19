@@ -75,6 +75,7 @@ const electronMocks = vi.hoisted(() => {
       delete: vi.fn(),
       selectAll: vi.fn(),
       focus: vi.fn(),
+      isFocused: vi.fn(() => true),
       setZoomFactor: vi.fn((factor: number) => {
         webContents.currentZoom = factor
       }),
@@ -1214,6 +1215,36 @@ describe('BrowserManager popup adoption', () => {
       tabId: 'source-tab',
       workspaceKey: '/workspace/a',
     })
+
+    manager.syncFindShortcut({
+      configVersion: 8,
+      bindings: [],
+      pageBindings: [
+        { commandId: 'browser.reload', bindings: [{ code: 'KeyR', modifiers: ['primary'] }] },
+      ],
+    })
+    const reload = {
+      type: 'keyDown',
+      code: 'KeyR',
+      key: 'r',
+      meta: process.platform === 'darwin',
+      control: process.platform !== 'darwin',
+    }
+    source.isFocused.mockReturnValueOnce(false)
+    source.emit('before-input-event', { preventDefault }, reload)
+    source.emit('before-input-event', { preventDefault }, { ...reload, isComposing: true })
+    source.emit('before-input-event', { preventDefault }, { ...reload, isAutoRepeat: true })
+    expect(preventDefault).toHaveBeenCalledOnce()
+    source.emit('before-input-event', { preventDefault }, reload)
+    expect(preventDefault).toHaveBeenCalledTimes(2)
+    expect(electronMocks.mainWebContents.send).toHaveBeenCalledWith(
+      browserIpcEvents.findShortcutTriggered,
+      expect.objectContaining({
+        commandId: 'browser.reload',
+        configVersion: 8,
+        tabId: 'source-tab',
+      }),
+    )
 
     const identity = manager.getRuntimeIdentity('source-tab')!
     manager.findInPage({

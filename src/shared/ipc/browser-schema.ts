@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { BROWSER_PROFILE_ID_MAX_LENGTH, BROWSER_PROFILE_ID_PATTERN } from '../browser-profile'
 import { isReservedKeyChord, isValidKeyChord, normalizeKeyChord } from '../keybindings'
-import { browserRuntimeCloseReasons } from './browser'
+import { browserPageCommands, browserRuntimeCloseReasons } from './browser'
 
 const MAX_URL_LENGTH = 32_768
 const MAX_IDENTIFIER_LENGTH = 512
@@ -141,6 +141,17 @@ export const browserFindShortcutSyncSchema = z
     configVersion: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
     bindings: z.array(browserKeyChordSchema).max(4),
     newTabBindings: z.array(browserKeyChordSchema).max(4).optional(),
+    pageBindings: z
+      .array(
+        z
+          .object({
+            commandId: z.enum(browserPageCommands),
+            bindings: z.array(browserKeyChordSchema).max(4),
+          })
+          .strict(),
+      )
+      .max(browserPageCommands.length)
+      .optional(),
   })
   .strict()
 

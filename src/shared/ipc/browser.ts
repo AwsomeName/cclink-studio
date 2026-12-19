@@ -19,9 +19,29 @@ export interface BrowserViewState {
   pagePointerSequence?: number
 }
 
+// Only commands with a well-defined main-window browser target cross this boundary.
+export const browserPageCommands = [
+  'browser.navigate',
+  'browser.reload',
+  'browser.back',
+  'browser.forward',
+  'browser.zoomIn',
+  'browser.zoomOut',
+  'browser.zoomReset',
+  'workbench.findNext',
+  'workbench.findPrevious',
+  'workbench.closeTab',
+  'workbench.reopenClosedTab',
+  'tab.nextTab',
+  'tab.prevTab',
+] as const
+export type BrowserPageCommand = (typeof browserPageCommands)[number]
+export function isBrowserPageCommand(value: unknown): value is BrowserPageCommand {
+  return browserPageCommands.some((id) => id === value)
+}
 export interface BrowserFindShortcutSyncInput {
   configVersion: number
-  /** Only the fixed commands workbench.find and workbench.newTab may be forwarded by main. */
+  pageBindings?: { commandId: BrowserPageCommand; bindings: KeyChord[] }[]
   bindings: KeyChord[]
   /** 主窗口网页内的“新建”快捷键；独立窗口不转发。 */
   newTabBindings?: KeyChord[]
@@ -38,7 +58,7 @@ export interface BrowserRuntimeIdentity {
 }
 
 export interface BrowserFindShortcutTriggeredPayload extends BrowserRuntimeIdentity {
-  commandId: 'workbench.find' | 'workbench.newTab'
+  commandId: 'workbench.find' | 'workbench.newTab' | BrowserPageCommand
   configVersion: number
   triggerSequence: number
 }
@@ -527,7 +547,9 @@ export function parseBrowserFindShortcutTriggeredPayload(
   const payload = parseBrowserEventRecord<Record<string, unknown>>(value)
   return payload &&
     hasBrowserRuntimeIdentity(payload) &&
-    (payload['commandId'] === 'workbench.find' || payload['commandId'] === 'workbench.newTab') &&
+    (payload['commandId'] === 'workbench.find' ||
+      payload['commandId'] === 'workbench.newTab' ||
+      isBrowserPageCommand(payload['commandId'])) &&
     typeof payload['configVersion'] === 'number' &&
     Number.isFinite(payload['configVersion']) &&
     typeof payload['triggerSequence'] === 'number' &&

@@ -111,6 +111,25 @@ afterEach(() => {
 })
 
 describe('editor context commands on page-embedded editors', () => {
+  it('routes Select All to the focused surface and never to a blurred editor', () => {
+    openHome()
+    const editor = surface()
+    const isFocused = vi.fn(() => true)
+    unregister = registerEditorContextSurface(
+      EMBEDDED_ID,
+      { ...editor, isFocused },
+      { embedded: true },
+    )
+    const select = command('editor.selectAll')
+    select.action({ source: 'shortcut' })
+    select.action({ source: 'toolbar' })
+    expect(editor.selectAll).toHaveBeenCalledTimes(2)
+    isFocused.mockReturnValue(false)
+    select.action({ source: 'shortcut' })
+    expect(editor.selectAll).toHaveBeenCalledTimes(2)
+    expect(() => select.action({ source: 'context-menu' })).toThrow('编辑器目标已失效')
+  })
+
   it('copies from an editor embedded in the active home page', async () => {
     openHome()
     const embedded = surface()

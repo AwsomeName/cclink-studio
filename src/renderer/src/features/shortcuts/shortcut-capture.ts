@@ -16,6 +16,10 @@ interface CaptureSession {
 
 let activeSession: CaptureSession | null = null
 
+export function isShortcutCaptureActive(): boolean {
+  return activeSession !== null && activeSession.expiresAt > Date.now()
+}
+
 export function startShortcutCapture(
   id: string,
   onResult: (result: ShortcutCaptureResult) => void,

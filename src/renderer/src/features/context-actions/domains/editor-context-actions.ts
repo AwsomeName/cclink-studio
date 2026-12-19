@@ -314,7 +314,13 @@ export function createEditorContextCommands(): Command[] {
       label: '全选',
       contextOnly: true,
       category: '编辑器',
-      action: (context) => resolveSurface(context).surface.selectAll(),
+      action: (context) => {
+        if (!context?.target && (context?.source === 'shortcut' || context?.source === 'toolbar')) {
+          getFocusedEditorSurface()?.selectAll()
+          return
+        }
+        resolveSurface(context).surface.selectAll()
+      },
     },
     {
       id: 'editor.copyLinkAddress',

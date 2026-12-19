@@ -245,6 +245,13 @@ export interface AppSettings {
   networkProxyBypass: string
 
   /** 用户对命令默认快捷键的覆盖；空数组表示全部使用默认值。 */
+  macShortcutLayout: 'pending' | 'classic' | 'standard'
+  macNewTabTarget: 'terminal' | 'markdown'
+  macShortcutBackup: {
+    layout: AppSettings['macShortcutLayout']
+    target: AppSettings['macNewTabTarget']
+    overrides: KeybindingOverride[]
+  } | null
   keybindingOverrides: KeybindingOverride[]
 }
 
@@ -386,6 +393,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   networkProxyBypass: '',
 
   // 快捷键
+  macShortcutLayout: 'standard',
+  macNewTabTarget: 'terminal',
+  macShortcutBackup: null,
   keybindingOverrides: [],
 }
 

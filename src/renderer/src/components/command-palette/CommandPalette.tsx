@@ -3,8 +3,11 @@ import { useCommandStore } from '../../stores/command-store'
 import type { Command } from '../../stores/command-store'
 import { useToastStore } from '../common/Toast'
 import { IconSearch } from '../common/Icons'
-import { useSettingsStore } from '../../stores/settings-store'
-import { effectiveBindingsForCommand } from '../../features/shortcuts/keybinding-resolver'
+import { useResolvedOverrides } from '../../features/shortcuts/use-resolved-overrides'
+import {
+  effectiveBindingsForCommand,
+  matchShortcutQuery,
+} from '../../features/shortcuts/keybinding-resolver'
 import { formatKeyChord, isMacPlatform } from '@shared/keybindings'
 import { useEscapeDismiss } from '../common/dismissable-layer'
 import { useFloatingSurfaceRegistration } from '../common/floating-surface-registry'
@@ -16,7 +19,7 @@ export function CommandPalette(): React.ReactElement {
   const closePalette = useCommandStore((s) => s.closePalette)
   const getFilteredCommands = useCommandStore((s) => s.getFilteredCommands)
   const executeCommand = useCommandStore((s) => s.executeCommand)
-  const overrides = useSettingsStore((state) => state.settings.keybindingOverrides)
+  const overrides = useResolvedOverrides()
   const mac = isMacPlatform(typeof navigator === 'undefined' ? '' : navigator.platform)
 
   const [selectedIndex, setSelectedIndex] = useState(0)
@@ -26,7 +29,19 @@ export function CommandPalette(): React.ReactElement {
   useFloatingSurfaceRegistration(paletteOpen)
   useEscapeDismiss(paletteOpen, closePalette)
 
+  const commands = useCommandStore((s) => s.commands)
   const filtered = getFilteredCommands()
+  if (query.trim()) {
+    const found = new Set(filtered.map((c) => c.id))
+    for (const c of commands) {
+      if (
+        !c.contextOnly &&
+        !found.has(c.id) &&
+        matchShortcutQuery(query, c, effectiveBindingsForCommand(c, overrides), mac)
+      )
+        filtered.push(c)
+    }
+  }
 
   // 按 category 分组（保持原始顺序）
   const grouped = useMemo(() => {
@@ -78,6 +93,7 @@ export function CommandPalette(): React.ReactElement {
   /** 键盘导航 */
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
+      if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
       switch (e.key) {
         case 'ArrowDown':
           e.preventDefault()

@@ -3,19 +3,27 @@ import { useToastStore } from '../../components/common/Toast'
 import type { ContextTarget } from '../context-actions/context-target'
 import { useEffect, useMemo, useState } from 'react'
 import { workspaceRefKey } from '@shared/workspace-ref'
-import { isMacPlatform, keyChordFromKeyboardEvent, keyChordId } from '@shared/keybindings'
+import {
+  isMacPlatform,
+  keyChordFromKeyboardEvent,
+  keyChordId,
+  type ShortcutScope,
+} from '@shared/keybindings'
 import { useCommandStore } from '../../stores/command-store'
-import { useSettingsStore } from '../../stores/settings-store'
+import { useResolvedOverrides } from './use-resolved-overrides'
 import { useTabStore } from '../../stores/tab-store'
 import {
   getEditorContextSurface,
   getEmbeddedEditorSurface,
+  getFocusedEditorSurface,
 } from '../context-actions/editor-context-surface'
 import { useContextMenuStore } from '../context-actions/context-menu-store'
 import { isAnyFloatingSurfaceOpen } from '../../components/common/floating-surface-registry'
 import { resolveEffectiveKeybindings } from './keybinding-resolver'
 import type { EffectiveKeybinding } from './keybinding-resolver'
-import { consumeShortcutCaptureEvent } from './shortcut-capture'
+import { menuCommandIds, type MenuKeys } from '@shared/ipc/window'
+import { formatKeyChord } from '@shared/keybindings'
+import { consumeShortcutCaptureEvent, isShortcutCaptureActive } from './shortcut-capture'
 import { recordRendererDiagnosticLog } from '../diagnostics/renderer-diagnostic-log'
 import { createCommandHoldHint } from './command-hold-hint'
 import type { ShortcutHelpContext } from './ShortcutHelp'
@@ -27,31 +35,51 @@ function isTextEditingTarget(target: EventTarget | null): boolean {
   )
 }
 
-function activeShortcutScopes(target?: EventTarget | null): Set<string> {
+function activeShortcutScopes(target: EventTarget | null): Set<ShortcutScope> {
   if (target instanceof Element && target.closest('[data-agent-landmark="composer"]'))
-    return new Set(['global', 'agent'])
+    return new Set(['global', 'interface', 'agent'])
   const tab = useTabStore.getState().getActiveTab()
-  const scopes = new Set<string>(['global'])
+  const web =
+    tab?.type === 'browser' &&
+    (!(target instanceof Element) ||
+      target === document.body ||
+      !!target.closest('.editor-group.focused,.browser-toolbar-shell,.browser-strip-controls'))
+  const scopes = new Set<ShortcutScope>(['global', web ? 'browser' : 'interface'])
   if (!tab) return scopes
+  const surface =
+    tab.type === 'editor'
+      ? getEditorContextSurface(tab.id)
+      : tab.type === 'workspace-home'
+        ? getEmbeddedEditorSurface()
+        : null
+  const inEditor = surface?.isFocused?.() ?? false
+  const inFind =
+    target instanceof Element &&
+    !!target.closest('.page-bar-find,.markdown-find-bar,.terminal-find-bar,.cm-search')
+  // A background editor cannot own the Git form, a search field or a text selection elsewhere.
+  if (
+    isTextEditingTarget(target) &&
+    !inEditor &&
+    !inFind &&
+    !(target instanceof Element && surface && target.closest('.ProseMirror')) &&
+    !web &&
+    tab.type !== 'terminal' &&
+    tab.type !== 'scheduled-task' &&
+    tab.type !== 'media-production'
+  )
+    return scopes
   scopes.add('workbench')
-  if (tab.type === 'editor') {
+  if (inEditor) {
     scopes.add('editor')
-    if (getEditorContextSurface(tab.id)?.runMarkdownAction) scopes.add('markdown')
-  }
-  // My Space 今天 / 日记 / 计划: the home page embeds an editor; its shortcuts apply there too
-  // (an embedded source view gets the editor scope, a rich one the Markdown scope as well).
-  const embedded = tab.type === 'workspace-home' ? getEmbeddedEditorSurface() : null
-  if (embedded) {
-    scopes.add('editor')
-    if (embedded.runMarkdownAction) scopes.add('markdown')
+    if (surface?.runMarkdownAction) scopes.add('markdown')
   }
   if (tab.type === 'terminal') scopes.add('terminal')
-  if (tab.type === 'browser') scopes.add('browser')
   return scopes
 }
 
-const SCOPE_PRIORITY: Record<string, number> = {
+const SCOPE_PRIORITY: Record<ShortcutScope, number> = {
   agent: 70,
+  interface: 25,
   markdown: 60,
   terminal: 50,
   browser: 50,
@@ -80,11 +108,12 @@ export function selectShortcutBinding(
     )
     .sort((left, right) => SCOPE_PRIORITY[right.scope] - SCOPE_PRIORITY[left.scope])
   if (!isAvailable || candidates.length < 2) return candidates[0]
+  if (candidates[0].commandId !== 'markdown.insertTime') return candidates[0]
   return candidates.find((candidate) => isAvailable(candidate)) ?? candidates[0]
 }
 
 /** 快捷键路由用的可用性判断；Agent 作用域依赖输入框目标，不在这里预判。 */
-function isShortcutBindingAvailable(binding: EffectiveKeybinding): boolean {
+export function isShortcutBindingAvailable(binding: EffectiveKeybinding): boolean {
   if (binding.scope === 'agent') return true
   const command = useCommandStore
     .getState()
@@ -167,12 +196,41 @@ export function useShortcutRouter(): ShortcutHelpContext | null {
   const [help, setHelp] = useState<ShortcutHelpContext | null>(null)
   const commands = useCommandStore((state) => state.commands)
   const executeCommand = useCommandStore((state) => state.executeCommand)
-  const overrides = useSettingsStore((state) => state.settings.keybindingOverrides)
+  const overrides = useResolvedOverrides()
   const bindings = useMemo(
     () => resolveEffectiveKeybindings(commands, overrides),
     [commands, overrides],
   )
 
+  useEffect(() => {
+    if (!isMacPlatform(navigator.platform) || !window.cclinkStudio.window?.syncMenuKeys) return
+    const keys: MenuKeys = {}
+    for (const id of menuCommandIds) {
+      const binding = bindings.find((b) => b.commandId === id)
+      if (binding) keys[id] = formatKeyChord(binding.chord, true)
+    }
+    void window.cclinkStudio.window
+      .syncMenuKeys(keys)
+      .catch(() => recordRendererDiagnosticLog('warn', ['[Menu]', 'sync-failed']))
+    return window.cclinkStudio.window.onMenuCommand((id) => {
+      if (id === 'editor.selectAll' && !getFocusedEditorSurface()) {
+        // Native Edit menu outside a document (search fields, Agent drafts, etc.).
+        document.execCommand('selectAll')
+        return
+      }
+      if (
+        isShortcutCaptureActive() ||
+        useCommandStore.getState().paletteOpen ||
+        useContextMenuStore.getState().open ||
+        isAnyFloatingSurfaceOpen() ||
+        document.querySelector('[role="dialog"],[aria-modal="true"]')
+      )
+        return
+      void executeCommand(id, { source: 'toolbar' }).then((result) => {
+        if (!result.ok && result.message) useToastStore.getState().show(result.message, 'warning')
+      })
+    })
+  }, [bindings, executeCommand])
   useEffect(() => {
     const mac = isMacPlatform(navigator.platform)
     let pendingHelp: ShortcutHelpContext | null = null
@@ -231,6 +289,35 @@ export function useShortcutRouter(): ShortcutHelpContext | null {
       } else if (event.key !== 'Meta' || event.isComposing) {
         hold.cancel()
       }
+      // Cmd+A stays a protected editing command. Only take it from Tiptap's
+      // default full-document keymap when the editable rich surface owns focus.
+      if (
+        mac &&
+        event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.code === 'KeyA' &&
+        !event.defaultPrevented &&
+        event.target instanceof Element &&
+        event.target.matches('.tiptap.ProseMirror[contenteditable="true"]') &&
+        getFocusedEditorSurface()?.runMarkdownAction
+      ) {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        if (
+          event.repeat ||
+          event.isComposing ||
+          event.keyCode === 229 ||
+          useCommandStore.getState().paletteOpen ||
+          useContextMenuStore.getState().open ||
+          isAnyFloatingSurfaceOpen() ||
+          document.querySelector('[role="dialog"],[aria-modal="true"]')
+        )
+          return
+        void executeCommand('editor.selectAll', { source: 'shortcut' })
+        return
+      }
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat)
         return
       const chord = keyChordFromKeyboardEvent(event, isMacPlatform(navigator.platform))
@@ -245,6 +332,11 @@ export function useShortcutRouter(): ShortcutHelpContext | null {
         isShortcutBindingAvailable,
       )
       if (!binding) return
+      if (
+        binding.commandId === 'window.reload' &&
+        useTabStore.getState().getActiveTab()?.type === 'browser'
+      )
+        return
       // Source Markdown exposes only a subset of the rich editor actions. Leave unused
       // shortcuts (especially undo/redo) to the focused CodeMirror instance.
       if (binding.scope === 'markdown' && !isShortcutBindingAvailable(binding)) {
@@ -275,7 +367,7 @@ export function useShortcutRouter(): ShortcutHelpContext | null {
       }
       void executeCommand(binding.commandId, { source: 'shortcut', target }).then((result) => {
         if (result.ok) return
-        if (target && result.message) useToastStore.getState().show(result.message, 'warning')
+        if (result.message) useToastStore.getState().show(result.message, 'warning')
         recordRendererDiagnosticLog('warn', [
           '[ShortcutRouter]',
           binding.commandId,

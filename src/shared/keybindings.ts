@@ -8,6 +8,7 @@ export type ShortcutScope =
   | 'terminal'
   | 'browser'
   | 'agent'
+  | 'interface'
 
 export type ShortcutInputPolicy = 'allow' | 'deny'
 
@@ -127,6 +128,47 @@ export function keyChordFromKeyboardEvent(
   return isValidKeyChord(chord) ? chord : null
 }
 
+export function macKeyboard(): boolean {
+  return typeof navigator !== 'undefined' && isMacPlatform(navigator.platform)
+}
+
+export function macShortcut(
+  scope: ShortcutScope,
+  ...defaultBindings: KeyChord[]
+): { shortcutPolicy?: CommandShortcutPolicy; configurable?: boolean } {
+  return macKeyboard()
+    ? { configurable: true, shortcutPolicy: { scope, inputPolicy: 'allow', defaultBindings } }
+    : {}
+}
+
+// Keep old overrides on disk. Only suspend keys at resolution/recording time.
+export function macShortcutProtection(chord: KeyChord, commandId?: string): string | null {
+  const id = keyChordId(chord)
+  if (
+    isReservedKeyChord(chord) ||
+    /^(primary:(Key[HM]|Backquote)|primary\+alt:(Key[HM]|Escape|Space)|primary\+control:(KeyQ|Space)|primary\+shift:(KeyQ|Tab|Backquote)|primary\+alt\+shift:KeyQ|primary(\+control)?\+shift:Digit[3456]|control(\+alt)?:Space|control:Arrow(Left|Right|Up|Down))$/.test(
+      id,
+    )
+  )
+    return '系统保留'
+  if (
+    /^primary:Key[ACXV]$/.test(id) ||
+    (/^primary(\+shift)?:KeyZ$/.test(id) &&
+      commandId !== (id.includes('shift') ? 'markdown.redo' : 'markdown.undo'))
+  )
+    return '基础编辑操作'
+  if (id === 'primary+control:KeyF' && commandId !== 'view.toggleFullscreen') return '全屏操作'
+  if (id === 'primary+alt:KeyI') return '开发者工具'
+  if (id === 'primary:Escape') return '远程桌面退出键'
+  if (
+    /^(primary:(Arrow(Left|Right|Up|Down)|Backspace|Delete)|control:Key[A-Z]|alt:(Arrow(Left|Right|Up|Down)|Key[A-Z]))$/.test(
+      id,
+    )
+  )
+    return '文本编辑或终端输入'
+  return null
+}
+
 export function formatKeyChord(chord: KeyChord, mac: boolean): string {
   const labels: Record<ShortcutModifier, string> = mac
     ? { primary: '⌘', control: '⌃', alt: '⌥', shift: '⇧' }
@@ -134,7 +176,12 @@ export function formatKeyChord(chord: KeyChord, mac: boolean): string {
   const key = chord.code
     .replace(/^Key/, '')
     .replace(/^Digit/, '')
-    .replace('Arrow', '')
+    .replace('Backquote', String.fromCharCode(96))
+    .replace('Enter', mac ? '↩' : 'Enter')
+    .replace('ArrowLeft', mac ? '←' : 'Left')
+    .replace('ArrowRight', mac ? '→' : 'Right')
+    .replace('ArrowUp', mac ? '↑' : 'Up')
+    .replace('ArrowDown', mac ? '↓' : 'Down')
     .replace('BracketLeft', '[')
     .replace('BracketRight', ']')
     .replace('Comma', ',')
@@ -144,6 +191,7 @@ export function formatKeyChord(chord: KeyChord, mac: boolean): string {
     .replace('Minus', '-')
     .replace('Equal', '=')
     .replace('Space', 'Space')
-  const parts = normalizeKeyChord(chord).modifiers.map((modifier) => labels[modifier])
+  const order: ShortcutModifier[] = mac ? ['control', 'alt', 'shift', 'primary'] : MODIFIER_ORDER
+  const parts = order.filter((m) => chord.modifiers.includes(m)).map((modifier) => labels[modifier])
   return mac ? `${parts.join('')}${key}` : [...parts, key].join('+')
 }

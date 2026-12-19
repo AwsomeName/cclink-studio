@@ -44,6 +44,8 @@ const MESHY_CREDENTIAL_ID = 'extension:meshy:default'
 
 /** 每个 key 的合法值集合（用于校验 IPC 传入的数据；数值/字符串字段不在此列） */
 const VALID_VALUES: Record<string, Set<string>> = {
+  macShortcutLayout: new Set(['pending', 'classic', 'standard']),
+  macNewTabTarget: new Set(['terminal', 'markdown']),
   downloadLocationMode: new Set(DOWNLOAD_LOCATION_MODES),
   clockTimeZone: new Set(CLOCK_TIME_ZONES),
   startupWorkspaceTarget: new Set(['resume', 'default', 'unfiled']),
@@ -97,7 +99,7 @@ export class SettingsService {
       if (value && typeof value === 'object' && !Array.isArray(value)) {
         parsed = value as Record<string, unknown>
         settingsFileExists = true
-      }
+      } else settingsReadFailed = true
     } catch (err: unknown) {
       const isEnoent =
         err instanceof Error && 'code' in err && (err as NodeJS.ErrnoException).code === 'ENOENT'
@@ -116,6 +118,14 @@ export class SettingsService {
     // 旧版默认的“跟随系统”与现在的“不接管”行为相同；统一迁移为默认关闭。
     if (parsed.networkProxyMode === 'system') parsed.networkProxyMode = 'off'
     this.applyPersistedSettings(parsed)
+    // Missing/invalid version on an existing installation is an upgrade, even without custom keys.
+    if (
+      (settingsFileExists || settingsReadFailed) &&
+      !VALID_VALUES.macShortcutLayout.has(String(parsed.macShortcutLayout))
+    ) {
+      this.store.macShortcutLayout = 'pending'
+      this.store.macNewTabTarget = 'markdown'
+    }
     if (this.store.downloadLocationMode === 'custom' && !this.store.customDownloadDirectory)
       this.store.downloadLocationMode = 'system'
     if (parsed.startupWorkspaceTarget === undefined && this.store.lastWorkspacePath) {
@@ -289,6 +299,8 @@ export class SettingsService {
             apiFormat: 'anthropic' as const,
           }
         : {}),
+      macShortcutBackup:
+        this.store.macShortcutBackup && structuredClone(this.store.macShortcutBackup),
       keybindingOverrides: this.store.keybindingOverrides.map((override) => ({
         commandId: override.commandId,
         bindings: override.bindings.map((binding) => ({
@@ -538,6 +550,22 @@ export class SettingsService {
       if (key === 'defaultAgentRoleRef') {
         const roleRef = normalizeAgentRoleRef(val)
         if (roleRef) this.store.defaultAgentRoleRef = roleRef
+        continue
+      }
+      if (key === 'macShortcutBackup') {
+        if (val && typeof val === 'object') {
+          const backup = val as NonNullable<AppSettings['macShortcutBackup']>
+          if (
+            VALID_VALUES.macShortcutLayout.has(backup.layout) &&
+            VALID_VALUES.macNewTabTarget.has(backup.target) &&
+            Array.isArray(backup.overrides)
+          )
+            this.store.macShortcutBackup = {
+              layout: backup.layout,
+              target: backup.target,
+              overrides: normalizeKeybindingOverrides(backup.overrides),
+            }
+        }
         continue
       }
       if (key === 'keybindingOverrides') {

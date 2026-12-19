@@ -406,11 +406,7 @@ export class BrowserManager {
   private readonly lastHttpAuthByTab = new Map<string, BrowserHttpAuthDiagnosticSummary>()
   private readonly imageDialogQueues = new WeakMap<BrowserWindow, Promise<unknown>>()
   private nextRuntimeGeneration = 1
-  private findShortcutConfig: {
-    configVersion: number
-    bindings: KeyChord[]
-    newTabBindings?: KeyChord[]
-  } = {
+  private findShortcutConfig: BrowserFindShortcutSyncInput = {
     configVersion: 0,
     bindings: [],
   }
@@ -448,6 +444,7 @@ export class BrowserManager {
         modifiers.push(modifier)
       }
     }
+    entry.view.webContents.focus()
     entry.view.webContents.sendInputEvent({ type: 'keyDown', keyCode, modifiers })
     entry.view.webContents.sendInputEvent({ type: 'keyUp', keyCode, modifiers })
   }
@@ -1134,12 +1131,16 @@ export class BrowserManager {
       if (!chord) return
       const matches = (bindings: KeyChord[] | undefined): boolean =>
         Boolean(bindings?.some((binding) => keyChordId(binding) === keyChordId(chord)))
+      const mainHost = ownerHost.rendererWindow === this.win()
       const commandId = matches(this.findShortcutConfig.bindings)
         ? 'workbench.find'
-        : ownerHost.rendererWindow === this.win() && matches(this.findShortcutConfig.newTabBindings)
-          ? 'workbench.newTab'
-          : null
-      if (!commandId) return
+        : !mainHost
+          ? null
+          : matches(this.findShortcutConfig.newTabBindings)
+            ? 'workbench.newTab'
+            : this.findShortcutConfig.pageBindings?.find((item) => matches(item.bindings))
+                ?.commandId
+      if (!commandId || !wc.isFocused()) return
       event.preventDefault()
       console.log(
         `[BrowserShortcut] 触发 ${commandId} config=${this.findShortcutConfig.configVersion} tab=${tabId} generation=${entry.runtimeGeneration}`,
@@ -2693,6 +2694,10 @@ export class BrowserManager {
         configVersion: input.configVersion,
         bindings: input.bindings.map(normalizeKeyChord),
         newTabBindings: input.newTabBindings?.map(normalizeKeyChord),
+        pageBindings: input.pageBindings?.map(({ commandId, bindings }) => ({
+          commandId,
+          bindings: bindings.map(normalizeKeyChord),
+        })),
       }
       console.log(
         `[BrowserShortcut] 已同步 workbench.find config=${input.configVersion} bindings=${input.bindings.length}`,

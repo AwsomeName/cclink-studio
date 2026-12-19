@@ -161,7 +161,7 @@ function getActiveMarkdownSurface(definition: MarkdownCommandDefinition, shortcu
   return surface?.runMarkdownAction ? surface : null
 }
 
-export function createMarkdownCommands(): Command[] {
+export function createMarkdownCommands(standard = false): Command[] {
   return definitions.map((definition) => ({
     id: definition.id,
     label: definition.label,
@@ -170,7 +170,12 @@ export function createMarkdownCommands(): Command[] {
     shortcutPolicy: {
       scope: 'markdown',
       inputPolicy: 'allow',
-      defaultBindings: definition.bindings,
+      defaultBindings:
+        standard && definition.action === 'insert-time'
+          ? [{ code: 'KeyT', modifiers: ['primary', 'alt', 'shift'] }]
+          : standard && definition.action === 'strike'
+            ? definition.bindings.slice(1)
+            : definition.bindings,
     },
     enabled: (context) => ({
       enabled: Boolean(getActiveMarkdownSurface(definition, context.source === 'shortcut')),

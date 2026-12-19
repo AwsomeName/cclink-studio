@@ -10,6 +10,7 @@ CCLink Studio 只有一个 renderer 菜单 Host、一个瞬时菜单 Store 和�
 
 - Renderer context-menu owner：26 个组件或 Hook 文件（含 1 个仅隔离右键冒泡的控件文件）。
 - Browser 原生菜单 owner：1 个主进程文件。
+- macOS 系统菜单栏由 `src/main/runtime/mac-command-menu.ts` 装配，只通过白名单调用现有命令，不提供右键菜单或弹出菜单。
 - ContextMenu Store owner：1 个。
 - 结构化 `ContextTarget`：26 种，全部有 contribution 覆盖。
 

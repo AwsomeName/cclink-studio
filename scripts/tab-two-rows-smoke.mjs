@@ -172,6 +172,8 @@ async function writeOldSettings() {
     .then((value) => JSON.parse(value))
     .catch(() => ({ componentSetupPageSeenVersion: 1 }))
   // 其余设置保留，否则首次引导弹窗会再次出现并挡住操作。
+  delete settings.macShortcutLayout
+  delete settings.macNewTabTarget
   delete settings.tabTwoRowsMigrated
   delete settings.tabTwoRowsNoticePending
   settings.browserAddressBarAutoHide = true

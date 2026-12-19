@@ -1,13 +1,21 @@
 # 可配置快捷键系统
 
-> 状态：M1–M3 已实现，并通过真实应用 20 项统一验收。最后更新：2026-08-17。
+> macOS 主工作台快捷键于 2026-12-20 更新。见[键位对照表](../design/keyboard-shortcuts-macos-2026-12-20/commands.md)与[操作验收](../design/keyboard-shortcuts-macos-2026-12-20/README.md)。
 > 关联事实源：`docs/architecture.md`、`docs/features/context-action-system.md`。
+
+## macOS 新版与兼容布局
+
+在「设置 → 快捷键」选择「应用新版键位」。新安装直接使用新版，已有设置缺少布局标记或读取失败时保留兼容布局。旧用户可仅将「非网页时新建」设为「终端」，其他旧键位保持不变。网页中 ⌘T 始终打开网页，⌘R 只刷新当前网页。工作台重载改为显式命令，检查未保存内容与运行中的 Agent，确认后执行。
+
+新版 ⌘N 新建 Markdown，<kbd>⌃⇧&#96;</kbd> 新建终端，<kbd>⌃&#96;</kbd> 在最近终端与内容间切换。关闭与恢复标签用 ⌘W 和 ⇧⌘T。⌃Tab、⌃⇧Tab 按当前组顺序切换。⇧⌘S 另存为，删除线用 ⇧⌘X，时间用 ⌥⇧⌘T。担心系统占用时可在设置里试按，系统拦截的按键不会送达 Studio。
+
+命令名、ID、作用域和键位均可检索。冲突改绑需确认，只移除撞键的绑定。系统保护与已有覆盖导致的暂停项只在解析时过滤，原始配置保留。应用新版与全部恢复前保留一次可撤销的快照。macOS 菜单栏显示同一套有效按键，菜单点击走白名单命令，不注册跨应用热键。
 
 ## 结论
 
 CCLink Studio 的快捷键必须成为统一命令系统的一种入口，而不是由各组件分别监听
 `keydown`。命令名称、作用域、默认快捷键、可用条件和执行入口由 Command Registry
-统一定义；配置页只保存用户对命令键位的覆盖，不保存业务行为或可执行条件。
+统一定义；配置页保存布局、新建偏好、回退快照和键位覆盖，不保存业务行为或可执行条件。
 
 `Cmd/Ctrl+F` 的稳定命令定义为 `workbench.find`。快捷键、命令面板、工具栏和上下文菜单
 均调用该命令；现有 `terminal.find` 并入该命令，不长期保留两个“查找”事实源。命令根据
@@ -61,7 +69,7 @@ macOS 主工作台中，单独按住 `⌘` 700ms 显示当前界面的主要快�
 
 浏览器网页的原生按键仅向所属 renderer 转发 `start/cancel/release`、Tab 与运行代次，
 不传字符或网页内容。提示放在工具栏下方，沿用工作台 bounds owner 给原生页面预留空间，
-不改变网页焦点、导航或缩放。当前原生网页仅桥接可配置的“查找”，因此明确区分“网页内可用”
+不改变网页焦点、导航或缩放。按实际同步到原生网页的白名单区分“网页内可用”
 与“工作台获得焦点后可用”，不宣称其他应用命令已支持网页焦点。
 
 验收：在 Markdown 正文、终端输入区、Agent 输入区、浏览器地址栏及网页内分别长按／松开
@@ -276,22 +284,19 @@ keybindingOverrides: KeybindingOverride[]
 - 未注册命令不执行，保留为可诊断的 orphan override。
 
 实现时复用 SettingsService，并把设置写入收敛为串行、临时文件写入后原子替换。快速连续改键
-不能让较早写入覆盖较新状态。“恢复全部快捷键默认”只能执行
-`updateSettings({ keybindingOverrides: [] })`，严禁调用现有 `resetSettings()`；后者会重置其他
-设置并清理凭证，不属于快捷键页权限范围。
+不能让较早写入覆盖较新状态。“恢复全部快捷键默认”只更新键位覆盖、布局和回退快照，保留非网页新建目标。不能调用全局 `resetSettings()`。
 
 ## Browser `WebContentsView` 适配
 
-Browser 网页焦点位于独立 WebContents，renderer Router 无法直接收到键盘事件。M3 增加
-只服务于 `workbench.find` 的有界 Browser Shortcut Adapter：
+原生网页焦点由独立 WebContents 持有。主窗口允许查找、新建网页及[网页命令白名单](../../src/shared/ipc/browser.ts)中的前后匹配、刷新、聚焦网址、历史导航、网页缩放、标签关闭、恢复及切换。独立窗口不转发主窗口新增操作。
 
-1. renderer 根据命令和用户覆盖生成带单调 `configVersion` 的 Browser 键位快照；
-2. 通过严格 schema IPC 同步到 main，main 只接受字面量 command ID `workbench.find`；
+1. renderer 根据命令和用户覆盖生成带单调 `configVersion` 的 Browser 键位快照。
+2. 通过严格 schema IPC 同步到 main。网页不能发起新建终端、重载 Studio 或任意命令。
 3. main 应答实际应用的 `configVersion`，renderer 收到确认后才显示“Browser 已生效”；
 4. main 在 Browser WebContents 的 `before-input-event` 中同步判断并阻止已注册按键；
-5. main 只向 renderer 发送 `workbench.find`、configVersion、tabId、workspaceKey 和触发序号；
+5. main 发送白名单命令 ID、configVersion、tabId、workspaceKey、运行代次和触发序号；
 6. renderer 校验 configVersion、当前 workspace、活动 tab 和 Browser runtime generation；
-7. 校验通过后仍由统一 Command Registry 执行 `workbench.find`；
+7. 校验通过后由统一 Command Registry 执行，网页来源的新建固定解析成 `browser.newTab`；
 8. 查找调用 `webContents.findInPage()` / `stopFindInPage()`；
 9. 结果事件携带 requestId 和 Browser runtime generation，只返回当前序号和总数，不返回网页正文。
 
@@ -384,9 +389,9 @@ M1 只可命名为“本地操作面可配置查找”，不能宣称 Browser �
 - 自定义键位在网页获得焦点时仍生效；
 - 完成真实网页 smoke 后，才可声明 `workbench.find` 跨操作面闭环。
 
-实施结果：main 只转发字面量 `workbench.find`，renderer 和 main 双向校验
+M3 初版仅转发 `workbench.find`，当前范围见上文 Browser 适配部分，renderer 和 main 双向校验
 configVersion、workspaceKey、tabId 和 runtimeGeneration。设置页显示同步状态并可手动重试。
-用于工作流 smoke 的原生按键注入 IPC 只接受 tabId，且不在隔离测试 userData 进程中会
+用于工作流 smoke 的原生按键注入 IPC 只接受 tabId 和查找或新建标签两种操作，且不在隔离测试 userData 进程中会
 直接拒绝；它不接受任意 command ID。
 
 ## 自动化门禁

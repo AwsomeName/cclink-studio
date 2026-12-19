@@ -1,3 +1,4 @@
+import { macShortcut } from '@shared/keybindings'
 import {
   codexHostSteerReason,
   steerCodexHost,
@@ -124,12 +125,14 @@ export function createAgentCommands(): Command[] {
     ),
     {
       id: 'agent.showConversations',
+      ...macShortcut('global'),
       label: '打开项目会话列表',
       category: 'Agent',
       action: () => useUIStore.getState().showAgentSessions(),
     },
     {
       id: 'agent.newConversation',
+      ...macShortcut('global'),
       label: '新建项目会话',
       category: 'Agent',
       action: async () => {

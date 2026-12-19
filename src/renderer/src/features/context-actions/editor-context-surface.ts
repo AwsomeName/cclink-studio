@@ -68,6 +68,7 @@ export interface EditorContextSurface {
   copy: () => void | Promise<void>
   paste: () => void | Promise<void>
   selectAll: () => void
+  moveFind?: (direction: 1 | -1) => void
   openFind: () => void
   closeFind: () => void
   save?: () => boolean | void | Promise<boolean | void>

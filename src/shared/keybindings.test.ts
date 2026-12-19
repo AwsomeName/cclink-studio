@@ -46,6 +46,6 @@ describe('keybindings contract', () => {
   it('reserves quit but allows recording the close-tab chord under main-process guard', () => {
     expect(isReservedKeyChord({ code: 'KeyQ', modifiers: ['primary'] })).toBe(true)
     expect(isReservedKeyChord({ code: 'KeyW', modifiers: ['primary'] })).toBe(false)
-    expect(formatKeyChord({ code: 'KeyF', modifiers: ['primary', 'shift'] }, true)).toBe('⌘⇧F')
+    expect(formatKeyChord({ code: 'KeyF', modifiers: ['primary', 'shift'] }, true)).toBe('⇧⌘F')
   })
 })

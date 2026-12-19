@@ -1,16 +1,99 @@
 import type { KeyChord, KeybindingOverride } from '@shared/keybindings'
-import { keyChordId, normalizeKeyChord } from '@shared/keybindings'
+import {
+  keyChordId,
+  normalizeKeyChord,
+  macKeyboard,
+  macShortcutProtection,
+  formatKeyChord,
+} from '@shared/keybindings'
 import type { Command } from '../../stores/command-store'
 
-function shortcutScopesOverlap(left: string, right: string): boolean {
+function shortcutScopesOverlap(a: Command, b: Command, chordId: string): boolean {
+  const left = a.shortcutPolicy?.scope,
+    right = b.shortcutPolicy?.scope
+  if (!left || !right) return false
   if (left === right) return true
-  // Global commands deliberately coexist with a more specific command. The router
-  // selects the specific scope first (for example Markdown bold before sidebar toggle).
-  if (left === 'global' || right === 'global') return false
-  // Composer focus replaces the workbench/editor scopes in the router.
+  if (left === 'global' || right === 'global') {
+    const global = left === 'global' ? a : b
+    const local = left === 'global' ? b : a
+    // Legacy insertion and sidebar are the only intentional global/local overlaps.
+    if (
+      global.id === 'workbench.reopenClosedTab' &&
+      local.id === 'markdown.insertTime' &&
+      chordId === 'primary+shift:KeyT' &&
+      local.shortcutPolicy?.defaultBindings.some((k) => keyChordId(k) === chordId)
+    )
+      return false
+    return !(
+      global.shortcutPolicy?.inputPolicy === 'deny' &&
+      ['markdown', 'editor', 'agent'].includes(local.shortcutPolicy!.scope)
+    )
+  }
+  if (left === 'interface' || right === 'interface')
+    return left !== 'browser' && right !== 'browser'
   if (left === 'agent' || right === 'agent') return false
   if (left === 'workbench' || right === 'workbench') return true
   return (left === 'editor' && right === 'markdown') || (left === 'markdown' && right === 'editor')
+}
+
+export function matchShortcutQuery(
+  query: string,
+  command: Command,
+  bindings: KeyChord[],
+  mac: boolean,
+  scope = '',
+): boolean {
+  const normalize = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/command|cmd/g, '⌘')
+      .replace(/option|alt/g, '⌥')
+      .replace(/shift/g, '⇧')
+      .replace(/control|ctrl/g, '⌃')
+      .replace(/enter|return/g, '↩')
+      .replace(/[+\s]/g, '')
+      .replace(/^[⌃⌥⇧⌘]+/, (m) => [...'⌃⌥⇧⌘'].filter((x) => m.includes(x)).join(''))
+  const needle = normalize(query)
+  const exact = /^[⌃⌥⇧⌘]+[^⌃⌥⇧⌘]+$/.test(needle)
+  return (
+    [command.id, command.label, command.category ?? '', scope].some((s) =>
+      s.toLowerCase().includes(query.toLowerCase()),
+    ) ||
+    bindings.some((k) => {
+      const key = normalize(formatKeyChord(k, mac))
+      return exact ? key === needle : key.includes(needle)
+    })
+  )
+}
+
+/** Derive disabled defaults from the user's actual overrides. Never persist these synthetic entries. */
+export function resolveOverrides(
+  commands: Command[],
+  saved: KeybindingOverride[],
+  mac = macKeyboard(),
+): KeybindingOverride[] {
+  if (!mac || saved.length === 0) return saved
+  const result = saved.map((o) => ({
+    ...o,
+    bindings: o.bindings.filter((k) => !macShortcutProtection(k, o.commandId)),
+  }))
+  const byId = new Map(commands.map((c) => [c.id, c]))
+  const custom = new Set(saved.map((o) => o.commandId))
+  const claimed = result.flatMap((o) =>
+    o.bindings.map((k) => ({ owner: byId.get(o.commandId), id: keyChordId(k) })),
+  )
+  for (const c of commands) {
+    const defaults = c.shortcutPolicy?.defaultBindings
+    if (!defaults?.length || custom.has(c.id)) continue
+    const bindings = defaults.filter(
+      (key) =>
+        !claimed.some(
+          ({ owner, id }) => owner && id === keyChordId(key) && shortcutScopesOverlap(c, owner, id),
+        ),
+    )
+    if (bindings.length !== defaults.length) result.push({ commandId: c.id, bindings })
+  }
+  return result
 }
 
 export interface EffectiveKeybinding {
@@ -54,13 +137,12 @@ export function findKeybindingConflicts(
 ): Command[] {
   const command = commands.find((candidate) => candidate.id === commandId)
   if (!command?.shortcutPolicy) return []
-  const commandScope = command.shortcutPolicy.scope
   const chordId = keyChordId(chord)
   return commands.filter(
     (candidate) =>
       candidate.id !== commandId &&
       candidate.shortcutPolicy &&
-      shortcutScopesOverlap(candidate.shortcutPolicy.scope, commandScope) &&
+      shortcutScopesOverlap(candidate, command, chordId) &&
       effectiveBindingsForCommand(candidate, overrides).some(
         (binding) => keyChordId(binding) === chordId,
       ),

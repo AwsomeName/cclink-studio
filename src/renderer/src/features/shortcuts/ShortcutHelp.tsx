@@ -1,9 +1,10 @@
+import { isBrowserPageCommand } from '@shared/ipc/browser'
 import { formatKeyChord, keyChordId } from '@shared/keybindings'
 import type { CommandContext } from '../context-actions/context-target'
 import { useCommandStore } from '../../stores/command-store'
-import { useSettingsStore } from '../../stores/settings-store'
+import { useResolvedOverrides } from './use-resolved-overrides'
 import { resolveEffectiveKeybindings } from './keybinding-resolver'
-import { selectShortcutBinding } from './use-shortcut-router'
+import { selectShortcutBinding, isShortcutBindingAvailable } from './use-shortcut-router'
 import { useBrowserFindStore } from '../browser/browser-find-store'
 import './shortcut-help.css'
 
@@ -18,6 +19,22 @@ export interface ShortcutHelpContext {
 
 const PRIMARY_COMMANDS = new Set([
   'workbench.save',
+  'workbench.saveAs',
+  'workbench.findNext',
+  'workbench.findPrevious',
+  'editor.newMarkdown',
+  'terminal.newTab',
+  'terminal.focusRecent',
+  'workbench.toggleSidebar',
+  'workbench.toggleAgentPanel',
+  'workbench.focusAgentPanel',
+  'workbench.splitRight',
+  'workbench.focusLeftGroup',
+  'workbench.focusRightGroup',
+  'browser.reload',
+  'browser.back',
+  'browser.forward',
+  'browser.zoomReset',
   'workbench.find',
   'workbench.showCommands',
   'workbench.newTab',
@@ -56,7 +73,7 @@ export function ShortcutHelp({
   inline?: boolean
 }): React.ReactElement | null {
   const commands = useCommandStore((state) => state.commands)
-  const overrides = useSettingsStore((state) => state.settings.keybindingOverrides)
+  const overrides = useResolvedOverrides()
   const browserShortcutsSynced = useBrowserFindStore(
     (state) => state.shortcutSync.status === 'synced',
   )
@@ -72,8 +89,13 @@ export function ShortcutHelp({
     const effective = bindings.filter(
       (binding) =>
         binding.commandId === command.id &&
-        selectShortcutBinding(bindings, keyChordId(binding.chord), context.scopes, context.editing)
-          ?.commandId === command.id,
+        selectShortcutBinding(
+          bindings,
+          keyChordId(binding.chord),
+          context.scopes,
+          context.editing,
+          isShortcutBindingAvailable,
+        )?.commandId === command.id,
     )
     if (!effective.length) return []
     return [
@@ -82,7 +104,10 @@ export function ShortcutHelp({
         label: command.label.replace(/^Markdown：/, ''),
         keys: effective.map((binding) => formatKeyChord(binding.chord, true)).join(' / '),
         group: context.nativeBrowser
-          ? command.id === 'workbench.find' && browserShortcutsSynced
+          ? (command.id === 'workbench.find' ||
+              command.id === 'workbench.newTab' ||
+              isBrowserPageCommand(command.id)) &&
+            browserShortcutsSynced
             ? '网页内可用'
             : '工作台获得焦点后可用'
           : scope === 'markdown' || scope === 'browser' || scope === 'agent' || scope === 'terminal'
@@ -131,7 +156,7 @@ export function ShortcutHelp({
         {context.nativeBrowser
           ? browserShortcutsSynced
             ? ' · 点击地址栏或工具栏可将焦点切回工作台'
-            : ' · 网页查找键位尚未同步，请先将焦点移到工作台'
+            : ' · 网页键位尚未同步，请先将焦点移到工作台'
           : ' · 按其他键可直接执行操作'}
       </footer>
     </aside>

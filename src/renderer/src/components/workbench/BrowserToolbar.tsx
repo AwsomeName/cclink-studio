@@ -1,3 +1,4 @@
+import { useCommandShortcutLabel } from '../../features/shortcuts/use-command-shortcut-label'
 import { BrowserTaskControls, usePageTask } from './BrowserTaskControls'
 import { BrowserAccountMenu } from './BrowserAccountMenu'
 import { usePageScreenshot } from './use-page-screenshot'
@@ -167,6 +168,11 @@ export function BrowserToolbar({
   onStartEditingAddress,
   onStopEditingAddress,
 }: BrowserToolbarProps): React.ReactElement {
+  const addressKey = useCommandShortcutLabel('browser.navigate')
+  const findKey = useCommandShortcutLabel('workbench.find')
+  const backKey = useCommandShortcutLabel('browser.back')
+  const forwardKey = useCommandShortcutLabel('browser.forward')
+  const reloadKey = useCommandShortcutLabel('browser.reload')
   const [expandedPanel, setExpandedPanel] = useState<
     'save' | 'options' | 'account' | 'capture' | 'display' | 'history' | 'downloads' | null
   >(null)
@@ -562,7 +568,7 @@ export function BrowserToolbar({
         type="button"
         className="page-bar-button browser-back-button"
         onClick={() => void window.cclinkStudio.browser.goBack(tabId)}
-        title="后退"
+        title={backKey ? `后退（${backKey}）` : '后退'}
         aria-label="后退"
       >
         <IconBrowserBack size={16} />
@@ -573,7 +579,7 @@ export function BrowserToolbar({
           type="button"
           className="page-bar-button browser-forward-button"
           onClick={() => void window.cclinkStudio.browser.goForward(tabId)}
-          title="前进"
+          title={forwardKey ? `前进（${forwardKey}）` : '前进'}
           aria-label="前进"
         >
           <IconBrowserForward size={16} />
@@ -586,7 +592,7 @@ export function BrowserToolbar({
         onClick={() =>
           isLoading ? void pageAction('stop') : void window.cclinkStudio.browser.reload(tabId)
         }
-        title={isLoading ? '停止加载网页' : '刷新'}
+        title={isLoading ? '停止加载网页' : reloadKey ? `刷新（${reloadKey}）` : '刷新'}
         aria-label={isLoading ? '停止加载网页' : '刷新'}
       >
         {isLoading ? <IconClose size={16} /> : <IconRefresh size={16} />}
@@ -906,7 +912,7 @@ export function BrowserToolbar({
     <button
       type="button"
       className={`browser-site-chip${plainHttp ? ' plain-http' : ''}${pageLoading ? ' loading' : ''}`}
-      title={`${browserState?.url || '搜索或输入网址'}\n点击编辑网址（⌘L）`}
+      title={`${browserState?.url || '搜索或输入网址'}\n点击编辑网址${addressKey ? '（' + addressKey + '）' : ''}`}
       aria-label={
         siteLabel
           ? `当前网站 ${siteLabel}${plainHttp ? '，HTTP 未加密' : ''}，点击编辑网址`
@@ -1414,7 +1420,7 @@ export function BrowserToolbar({
                   }}
                 >
                   <IconSearch size={15} />
-                  在网页中查找<small>⌘F</small>
+                  在网页中查找{findKey && <small>{findKey}</small>}
                 </button>
                 <button
                   disabled={!browserState?.url || browserState.url === 'about:blank'}

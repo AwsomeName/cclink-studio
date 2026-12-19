@@ -35,7 +35,10 @@ const expectedRendererContextMenuOwners = new Set([
   // Portaled view controls only stop propagation to the Workbench Tab menu.
   'src/renderer/src/features/remote-desktop/desktop-controls.tsx',
 ])
-const expectedNativeMenuOwners = new Set(['src/main/browser/browser-context-menu.ts'])
+const expectedNativeMenuOwners = new Set([
+  'src/main/browser/browser-context-menu.ts',
+  'src/main/runtime/mac-command-menu.ts', // macOS application menu only, never a popup.
+])
 const expectedContextMenuStores = new Set([
   'src/renderer/src/features/context-actions/context-menu-store.ts',
 ])
@@ -72,6 +75,9 @@ const legacyMenuFiles = []
 for (const filePath of await listSourceFiles(sourceDir)) {
   const projectPath = relative(rootDir, filePath)
   const source = await readFile(filePath, 'utf8')
+  if (projectPath === 'src/main/runtime/mac-command-menu.ts' && /\.popup\s*\(/.test(source)) {
+    throw new Error('The macOS application menu must not open context menus')
+  }
   if (/(^|\/)(ContextMenu|TabContextMenu)\.tsx$/.test(projectPath)) {
     legacyMenuFiles.push(projectPath)
   }

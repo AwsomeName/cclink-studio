@@ -11,7 +11,7 @@
 
 import { app, type BrowserWindow } from 'electron'
 import type { WindowRecorder } from '../recording/window-recorder'
-import { windowIpc } from '../../shared/ipc/window'
+import { windowIpc, type MenuKeys } from '../../shared/ipc/window'
 import { windowIpcEvents } from '../../shared/ipc/window'
 import { keyChordFromKeyboardEvent, type KeyChord } from '../../shared/keybindings'
 import type { TrustedRendererGuard } from './trusted-renderer-guard'
@@ -21,7 +21,14 @@ export function registerWindowIpc(
   mainWindow: BrowserWindow,
   trustedRendererGuard: TrustedRendererGuard,
   recorder?: WindowRecorder,
+  syncMenuKeys?: (keys: MenuKeys) => void,
 ): () => void {
+  registerTrustedIpcContract(windowIpc.syncMenuKeys, trustedRendererGuard, (event, keys) => {
+    if (mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || !syncMenuKeys)
+      return { success: false }
+    syncMenuKeys(keys)
+    return { success: true }
+  })
   registerTrustedIpcContract(windowIpc.recording, trustedRendererGuard, (event, command) => {
     if (!recorder || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents)
       return { phase: 'failed' as const, message: '仅支持 Studio 主窗口录屏' }
@@ -55,7 +62,25 @@ export function registerWindowIpc(
       return
     }
     const primary = process.platform === 'darwin' ? input.meta : input.control
-    if (!primary || (input.code !== 'KeyQ' && input.code !== 'KeyW')) return
+    if (
+      !primary ||
+      input.isComposing ||
+      input.isAutoRepeat ||
+      ![
+        'KeyQ',
+        'KeyW',
+        'KeyH',
+        'KeyM',
+        'KeyZ',
+        'KeyC',
+        'KeyX',
+        'KeyV',
+        'KeyA',
+        'KeyI',
+        'KeyF',
+      ].includes(input.code)
+    )
+      return
     const chord = keyChordFromKeyboardEvent(
       {
         code: input.code,

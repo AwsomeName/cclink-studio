@@ -1,3 +1,4 @@
+import { macShortcut } from '@shared/keybindings'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useUIStore } from '../../stores/ui-store'
 import { useDiaryNavigation } from '../../features/workspace-open/personal-diary-navigation'
@@ -78,6 +79,7 @@ export function createWorkspaceCommands(): Command[] {
     },
     {
       id: 'workspace.open',
+      ...macShortcut('global'),
       label: '打开项目',
       category: '工作空间',
       action: () => useWorkspaceOpenStore.getState().show(),
