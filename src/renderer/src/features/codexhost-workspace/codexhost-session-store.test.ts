@@ -92,6 +92,21 @@ describe('CodexHost session store', () => {
     expect(useCodexHostSessionStore.getState().drafts.th1.text).toBe('D')
   })
 
+  it('allows stopping the active turn while history still ends with a completed turn', async () => {
+    const { target, interrupt, current, readSession } = activeSession()
+    readSession.mockResolvedValue({
+      success: true,
+      value: { ...current, turns: [{ id: 'previous', state: 'completed', items: [] }] },
+    })
+    await useCodexHostSessionStore.getState().refreshActivity('th1')
+    expect(useCodexHostSessionStore.getState().activities.th1).toMatchObject({
+      turnId: target.turnId,
+      state: 'running',
+    })
+    await stopCodexHost(target)
+    expect(interrupt).toHaveBeenCalledWith(target)
+  })
+
   it('rejects an old stop menu after a newer turn replaces the cached view', async () => {
     const { target, interrupt, current, readSession } = activeSession()
     readSession.mockResolvedValue({ success: true, value: { ...current, activeTurnId: 'new' } })

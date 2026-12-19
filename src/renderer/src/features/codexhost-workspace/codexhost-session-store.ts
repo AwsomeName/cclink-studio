@@ -264,7 +264,8 @@ function activityOf(view: CodexHostSessionView): CodexHostSessionActivity {
   return {
     epoch: view.epoch,
     turnId: view.activeTurnId ?? last?.id,
-    state: last?.state ?? (view.activeTurnId ? 'running' : undefined),
+    // A new turn can be active before it appears in the history snapshot.
+    state: view.activeTurnId && view.activeTurnId !== last?.id ? 'running' : last?.state,
     waiting: view.interactions.length > 0,
     preview: message?.text.replace(/\s+/g, ' ').trim().slice(0, 72) ?? '',
     removed: view.removed,
