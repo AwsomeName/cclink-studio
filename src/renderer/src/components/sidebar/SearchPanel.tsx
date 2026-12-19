@@ -125,6 +125,50 @@ export function SearchPanel(): React.ReactElement {
   useEffect(() => saveSearchQuery(workspacePath, query), [query, workspacePath])
 
   return (
+    <SearchPanelView
+      {...{
+        query,
+        setQuery,
+        handleKeyDown,
+        handleSearch,
+        searching,
+        searchError,
+        truncated,
+        results,
+      }}
+      onOpen={handleFileClick}
+    />
+  )
+}
+
+export function SearchPanelView<T extends FileTreeNode>({
+  query,
+  setQuery,
+  handleKeyDown,
+  handleSearch,
+  searching = false,
+  searchError,
+  truncated = false,
+  results,
+  onOpen,
+  placeholder = '搜索文件名...',
+  controls,
+  renderResult,
+}: {
+  query: string
+  setQuery: (value: string) => void
+  handleKeyDown: (e: React.KeyboardEvent) => void
+  handleSearch: () => void
+  searching?: boolean
+  searchError?: string | null
+  truncated?: boolean
+  results: T[]
+  onOpen: (node: T) => void
+  placeholder?: string
+  controls?: React.ReactNode
+  renderResult?: (node: T) => React.ReactNode
+}) {
+  return (
     <div className="search-panel">
       <div className="search-panel-input">
         <input
@@ -132,7 +176,7 @@ export function SearchPanel(): React.ReactElement {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="搜索文件名..."
+          placeholder={placeholder}
           className="sidebar-search-input"
         />
         <button className="search-panel-btn" onClick={handleSearch} disabled={searching}>
@@ -140,20 +184,32 @@ export function SearchPanel(): React.ReactElement {
         </button>
       </div>
 
+      {controls}
       {searching && <div className="search-panel-status">搜索中...</div>}
       {searchError && <div className="search-panel-status error">搜索失败：{searchError}</div>}
       {truncated && <div className="search-panel-status">结果已截断，请缩小关键词范围</div>}
 
       {results.length > 0 && (
         <div className="search-panel-results">
-          {results.map((r) => (
-            <div key={r.path} className="sidebar-item file" onClick={() => handleFileClick(r)}>
-              <span style={{ fontSize: 14 }}>
-                {r.type === 'directory' ? '📁' : isGerberFileExtension(r.extension) ? '🧩' : '📄'}
-              </span>
-              <span className="file-tree-name">{r.name}</span>
-            </div>
-          ))}
+          {results.map((r) =>
+            renderResult ? (
+              <button
+                key={r.path}
+                className="sidebar-item file"
+                title={r.path}
+                onClick={() => onOpen(r)}
+              >
+                {renderResult(r)}
+              </button>
+            ) : (
+              <div key={r.path} className="sidebar-item file" onClick={() => onOpen(r)}>
+                <span style={{ fontSize: 14 }}>
+                  {r.type === 'directory' ? '📁' : isGerberFileExtension(r.extension) ? '🧩' : '📄'}
+                </span>
+                <span className="file-tree-name">{r.name}</span>
+              </div>
+            ),
+          )}
         </div>
       )}
 

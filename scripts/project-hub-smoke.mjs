@@ -520,7 +520,7 @@ try {
       assert.ok(b.hubHistory.repo === target, 'Unexpected Hub binding')
       await assertNoCompany()
       assert.equal(b.histories, undefined)
-      assert.equal(b.readerVersion, 3)
+      assert.equal(b.readerVersion, 4)
       assert.equal(b.issues.length, 0)
       console.log('Live Hub PASS', b.projects.length, Object.keys(b.documents).length)
       await size(1440, 900)
@@ -547,6 +547,7 @@ try {
           services.filter((s) => active.some((a) => a.id === s.id)).length,
         )
       }
+      await trees.filter({ hasText: '研发项目' }).locator('button').first().click()
       assert.equal(
         await trees.filter({ hasText: '全部项目' }).locator('div button').count(),
         active.length + 1,
@@ -579,6 +580,27 @@ try {
       }
       await openDetails()
       await capture('project')
+      await click('浏览文件')
+      const sidebar = session.page.locator('.hub-sidebar')
+      const path = 'projects/' + selectedId + '/README.md'
+      await sidebar.getByRole('tree').getByTitle(path).click()
+      await hub.locator('.hub-preview').waitFor()
+      await capture('files')
+      await click('引用到 AI')
+      const context = session.page.locator('.hub-context')
+      await context.getByRole('button', { name: '移除引用 ' + path }).waitFor()
+      await capture('citation')
+      await context.getByRole('button', { name: '移除引用 ' + path }).click()
+      await context.getByRole('button', { name: '收起', exact: true }).click()
+      await click('在仓库中定位')
+      await sidebar.getByRole('tree').locator('[aria-selected=true]').waitFor()
+      await capture('tree')
+      await sidebar.getByRole('button', { name: '搜索', exact: true }).click()
+      await sidebar.getByPlaceholder('搜索文件名和正文').fill('项目管理')
+      await sidebar.locator('.search-panel-results button').first().waitFor()
+      await capture('search')
+      await sidebar.getByRole('button', { name: '项目', exact: true }).click()
+      await click('项目看板')
       await click('项目看板')
       await hub.getByRole('searchbox').fill('')
 

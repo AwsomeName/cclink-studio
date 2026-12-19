@@ -185,7 +185,7 @@ export async function readGithubBoard(
   const prior = previous?.repository === repo ? previous : undefined
   // Registry URLs are navigation targets only. Never query repositories listed in a Hub.
   const data =
-    prior?.revision === revision && prior.readerVersion === 3 && !prior.issues.length
+    prior?.revision === revision && prior.readerVersion === 4 && !prior.issues.length
       ? { ...prior, offline: false, cliLogin: undefined }
       : await getDocuments(api, repo, revision)
   return { ...data, hubHistory: head, readAt: Date.now() }

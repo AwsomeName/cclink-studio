@@ -15,7 +15,8 @@ import {
 } from '../../features/context-actions/context-menu-trigger'
 import type { FileTreeNode } from '../../stores/fs-store'
 import { IconFolder, IconFile, IconPlus, IconRefresh } from '../common/Icons'
-import { FileTreeIcons, getFileIcon } from './file-tree-icons'
+import { getFileIcon } from './file-tree-icons'
+import { FileTreeRow } from './file-tree-row'
 import { getTabTypeForFile } from '../../utils/model-files'
 import { isGerberFileExtension } from '../../utils/hardware-files'
 import { buildHtmlBrowserTabDraft, isHtmlFileExtension } from '../../utils/html-files'
@@ -551,14 +552,12 @@ function FileTreeNodeView({
   return (
     <div className="file-tree-node">
       {/* 节点行 */}
-      <div
-        className={`file-tree-item ${isDir ? 'directory' : 'file'} ${isRenaming ? 'renaming' : ''} ${highlightedPath === node.path ? 'selected' : ''} ${draggingPath === node.path ? 'dragging' : ''} ${dropTargetPath === node.path ? 'drop-target' : ''}`}
-        style={{ paddingLeft: `${depth * 16 + 8}px` }}
+      <FileTreeRow
+        node={node}
+        depth={depth}
+        selected={highlightedPath === node.path}
+        className={`${isRenaming ? 'renaming' : ''} ${draggingPath === node.path ? 'dragging' : ''} ${dropTargetPath === node.path ? 'drop-target' : ''}`}
         draggable={!isRenaming}
-        role="treeitem"
-        tabIndex={0}
-        aria-selected={highlightedPath === node.path}
-        aria-expanded={isDir ? Boolean(node.expanded) : undefined}
         title={errorText ?? node.symbolicLink?.target ?? node.path}
         onDragStart={(event) => onDragStart(node, event)}
         onDragEnd={onDragEnd}
@@ -600,7 +599,6 @@ function FileTreeNodeView({
           )
         }}
       >
-        <FileTreeIcons node={node} expanded={node.expanded} />
         {node.symbolicLink && (
           <span aria-label="符号链接" title="符号链接">
             ↗
@@ -631,7 +629,7 @@ function FileTreeNodeView({
             )}
           </>
         )}
-      </div>
+      </FileTreeRow>
 
       {errorText && (
         <div

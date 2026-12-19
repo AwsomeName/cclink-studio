@@ -95,7 +95,7 @@ export function Totals({
   )
 }
 export function ProjectList({ items }: { items: Member[] }) {
-  const { go } = useHub()
+  const { go, browse } = useHub()
   return (
     <div className="hub-grid">
       {items.map((p) => {
@@ -157,6 +157,10 @@ export function ProjectList({ items }: { items: Member[] }) {
             <Totals p={p} select={open} />
             <div className="hub-card-foot">
               <RepoLink p={p} />
+              <button onClick={() => browse(p.id)}>
+                <IconFolder />
+                文件
+              </button>
               <button onClick={() => open('daily')}>
                 <IconClock />
                 研发日报

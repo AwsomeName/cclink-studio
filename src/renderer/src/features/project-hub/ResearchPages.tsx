@@ -25,6 +25,7 @@ const labels: Record<string, string> = {
   contracts: '接口契约',
   knowledge: '研发知识库',
   repos: 'Git 仓库',
+  history: 'Git 历史',
   marketing: '市场宣发',
 }
 export function pageName(r: Research, route: string) {
@@ -409,9 +410,40 @@ function Product({ g, r }: { g: Family; r: Research }) {
   )
 }
 export function ResearchPage({ r }: { r: Research }) {
-  const { route, hidden, move, go } = useHub()
+  const { route, hidden, move, go, target } = useHub()
   const id = route.slice(route.indexOf(':') + 1)
   const { data } = r
+  if (route === 'history') {
+    const history = data.hubHistory
+    return (
+      <>
+        <h1>Git 历史</h1>
+        {history ? (
+          <>
+            <p>
+              {history.repo} · {history.branch}
+            </p>
+            {history.commits.map((c) => (
+              <div key={c.sha} className="hub-source-row">
+                <button
+                  title={c.sha}
+                  onClick={() =>
+                    void visit('https://github.com/' + history.repo + '/commit/' + c.sha, c.title)
+                  }
+                >
+                  {c.sha.slice(0, 7)} ↗
+                </button>
+                <span>{c.title}</span>
+                <small>{dateTime(c.date)}</small>
+              </div>
+            ))}
+          </>
+        ) : (
+          <p>当前目录快照未提供提交历史。连接汇总仓库并刷新后可查看。</p>
+        )}
+      </>
+    )
+  }
   if (route === 'marketing') return <Marketing />
   if (route === 'home' || route === 'products')
     return <Home r={r} productsOnly={route === 'products'} />
@@ -443,7 +475,7 @@ export function ResearchPage({ r }: { r: Research }) {
   }
   if (route.startsWith('file:'))
     return data.files.includes(id) ? (
-      <FilePreview path={id} data={data} />
+      <FilePreview key={JSON.stringify(target)} path={id} data={data} />
     ) : (
       <p>当前快照已不含此文件，请返回查看最新依据。</p>
     )

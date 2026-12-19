@@ -704,3 +704,72 @@ it('counts shared services once, preserving membership across archive and restor
     expect(r.groups.every((g) => g.members[0] === r.projects[0])).toBe(true)
   }
 })
+
+it('projects Hub paths into the file tree and virtual sections without inventing files', async () => {
+  const { fileOwner, projectFiles, repositoryTree, searchSnapshot } = await import('./hub-files')
+  const d = fixture()
+  const readme = 'projects/mobile/README.md'
+  d.documents[readme] = '# 笔记\n## 技术架构\n仅限移动端'
+  d.documents['projects/library/README.md'] = '仅限组件'
+  d.files = Object.keys(d.documents)
+  const r = buildResearch(d)
+  expect(fileOwner(r, readme)).toBe('project:mobile')
+  expect(fileOwner(r, evidence[0])).toBe('project:mobile')
+  expect(fileOwner(r, 'products/notes/status.json')).toBe('product:notes')
+  expect(fileOwner(r, 'projects/registry.json')).toBeUndefined()
+  expect(fileOwner(r, 'projects/unknown/status.json')).toBeUndefined()
+  const groups = projectFiles(r, r.projects.find((p) => p.id === 'mobile')!)
+  const paths = [...new Set(groups.flatMap((g) => g.children!.map((x) => x.path)))]
+  expect(groups.find((g) => g.name === '技术架构')?.children?.[0]).toMatchObject({
+    path: readme,
+    section: '技术架构',
+  })
+  expect(paths).toContain('products/notes/status.json')
+  expect(paths).toContain(evidence[0])
+  expect(paths).not.toContain('projects/library/README.md')
+  expect(searchSnapshot(paths, d.documents, '仅限组件', 'both')).toHaveLength(0)
+  expect(searchSnapshot(d.files, d.documents, '仅限组件', 'text')).toHaveLength(1)
+  expect(searchSnapshot(paths, d.documents, '仅限移动端', 'text')[0]).toMatchObject({
+    path: readme,
+    line: 3,
+  })
+  expect(searchSnapshot(paths, d.documents, 'readme', 'file')).toHaveLength(1)
+  expect(searchSnapshot(paths, d.documents, '仅限移动端', 'file')).toHaveLength(0)
+  const projects = repositoryTree(d.files).find((x) => x.name === 'projects')
+  expect(projects?.children?.map((n) => n.name)).toEqual(['library', 'mobile'])
+})
+it('limits manual references to the current snapshot, preserves history labels and deduplicates automatic excerpts', () => {
+  const d = fixture()
+  d.documents['outside'] = 'not in inventory'
+  const r = buildResearch(d)
+  const reading = researchReading(r, ['home', 'file:' + evidence[0]], 'auto', '', [
+    ...evidence,
+    'outside',
+    ...evidence,
+  ])
+  const rows = JSON.parse(reading.materials).记录.filter(
+    (x: { 文件?: string }) => x.文件 === evidence[0],
+  )
+  expect(rows).toEqual([{ 文件: evidence[0], 历史摘录: '搜索验收记录' }])
+  expect(reading.materials).not.toContain('not in inventory')
+  expect(researchReading(r, ['home'], 'all', '', evidence).materials).toContain('搜索验收记录')
+})
+
+it('resolves only registered relative Markdown links inside this snapshot', async () => {
+  const { linkedDocument } = await import('./hub-files')
+  const from = 'projects/mobile/README.md'
+  const listed = ['projects/registry.json', 'projects/mobile/测试.md']
+  expect(linkedDocument(from, '../registry.json#section', listed)).toBe(listed[0])
+  expect(linkedDocument(from, encodeURIComponent('测试.md'), listed)).toBe(listed[1])
+  for (const href of [
+    '../../../projects/registry.json',
+    'https://example.org/a',
+    'file:///tmp/test',
+    '/projects/registry.json',
+    '%2Fprojects/registry.json',
+    'missing.md',
+    '%',
+  ]) {
+    expect(linkedDocument(from, href, listed)).toBeUndefined()
+  }
+})

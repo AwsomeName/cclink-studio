@@ -1,10 +1,16 @@
 import { AppChoice } from '../personal-app/personal-project'
 import { studioHomeFile } from '../../shared/studio-home'
+import { imageInventory, readHubImage } from './project-hub-image'
 import { readHubOverview, readHubBinding } from './project-hub'
 import { readGithubCliBoard } from './project-hub-cli'
 import { githubTransport, HubReadError, readGithubBoard } from './project-hub-github'
 import { readHubCache, writeHubCache } from './project-hub-cache'
-import { hubRepo, type HubOverview, type HubAction } from '../../shared/project-hub'
+import {
+  hubRepo,
+  type HubOverview,
+  type HubAction,
+  type HubImageInput,
+} from '../../shared/project-hub'
 import { readBrief, writeBrief } from './workspace-brief-files'
 import { PROJECT_SYNC_SECTION } from '../../shared/git/project-sync'
 import { updateCclinkStudioExcludeBlock } from '../git/cclink-studio-path-policy'
@@ -799,6 +805,8 @@ export class WorkspaceStateService {
   private readonly pendingOperations = new Set<Promise<unknown>>()
   private readonly fixedSpacesListeners = new Set<() => void>()
 
+  private hubImages?: ReturnType<typeof imageInventory>
+  private activeImage?: AbortController
   private hubQueue: Promise<unknown> = Promise.resolve()
   private readonly hubStop = new AbortController()
   constructor(
@@ -1041,8 +1049,47 @@ export class WorkspaceStateService {
       await writeHubCache(root, overview).catch(() => overview.issues.push('无法保存离线缓存'))
       return overview
     })
-    this.hubQueue = operation.catch(() => {})
-    return this.trackOperation(operation)
+    const result = operation.then((board) => {
+      if (board) {
+        this.activeImage?.abort()
+        this.hubImages = imageInventory(board)
+      }
+      return board
+    })
+    this.hubQueue = result.catch(() => {})
+    return this.trackOperation(result)
+  }
+
+  async hubImage({ readAt, path }: HubImageInput) {
+    const source = this.hubImages
+    if (
+      !source ||
+      source.readAt !== readAt ||
+      !source.paths.has(path) ||
+      this.hubStop.signal.aborted
+    )
+      return null
+    this.activeImage?.abort()
+    const request = new AbortController()
+    this.activeImage = request
+    const signal = AbortSignal.any([
+      this.hubStop.signal,
+      request.signal,
+      AbortSignal.timeout(20000),
+    ])
+    const token = source.repository ? this.githubToken() : null
+    try {
+      const image = await readHubImage(source, path, token, signal)
+      return !signal.aborted &&
+        this.hubImages === source &&
+        (!source.repository || token === this.githubToken())
+        ? image
+        : null
+    } catch {
+      return null
+    } finally {
+      if (this.activeImage === request) this.activeImage = undefined
+    }
   }
 
   stopHubReads(): void {

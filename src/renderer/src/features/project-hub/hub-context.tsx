@@ -9,6 +9,8 @@ import {
   type ReactNode,
 } from 'react'
 import type { HubAction, HubOverview } from '@shared/project-hub'
+import { useUIStore } from '../../stores/ui-store'
+import { fileOwner, type SidebarMode, type FileTarget, type FileScope } from './hub-files'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useToastStore } from '../../components/common/Toast'
 import { buildResearch, changePath, type Member } from './research-model'
@@ -42,7 +44,12 @@ function useHubState(active: boolean) {
   const [show, setShow] = useState(false)
   const [path, setPath] = useState(['home'])
   const [scope, setScope] = useState('auto')
-  const [file, setFile] = useState('')
+  const [mode, setMode] = useState<SidebarMode>('projects')
+  const [fileScope, setFileScope] = useState<FileScope>('all')
+  const [target, setTarget] = useState<FileTarget>()
+  const [reveal, setReveal] = useState<{ path: string }>()
+  const [references, setReferences] = useState<Record<string, string[]>>({})
+  const [preview, setPreview] = useState(false)
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<'all' | 'todo' | 'risk' | 'archived' | 'hidden'>('all')
   const [page, setPage] = useState(0)
@@ -61,17 +68,52 @@ function useHubState(active: boolean) {
   const hidden = (p: Member) => p.archived || personal[p.id] === true
   function navigate(next: string[]) {
     setPath(next)
-    setFile('')
+    setTarget(undefined)
     setShow(false)
   }
   const route = path.at(-1)!
+  const origin = path.findLast((x) => !x.startsWith('file:') && !x.startsWith('change:'))
+  const currentId = origin?.startsWith('project:')
+    ? origin.slice(8)
+    : research?.groups.find((g) => 'product:' + g.id === origin)?.status.owner
+  const current = research?.projects.find((p) => p.id === currentId)
+  function openSidebar() {
+    const ui = useUIStore.getState()
+    if (!ui.sidebarVisible) ui.toggleSidebar()
+    setMode('files')
+  }
+  function browse(id: string) {
+    if (route !== 'project:' + id) go('project:' + id)
+    setFileScope('current')
+    setReveal(undefined)
+    openSidebar()
+  }
+  function locate(path: string) {
+    setFileScope('all')
+    setReveal({ path })
+    openSidebar()
+  }
+  function openFile(next: FileTarget, from: FileScope = fileScope) {
+    if (!data?.files.includes(next.path)) return
+    const dest = 'file:' + next.path
+    let base = route.startsWith('file:') ? path.slice(0, -1) : path
+    const owner = research && from === 'all' ? fileOwner(research, next.path) : undefined
+    if (owner && owner !== origin) {
+      const previous = base.indexOf(owner)
+      base = previous >= 0 ? base.slice(0, previous + 1) : [...base, owner]
+      if (owner.startsWith('project:')) setFocus('项目概览')
+    }
+    navigate([...base.slice(-19), dest])
+    setTarget(next)
+  }
   function go(dest: string, initial: ProjectFocus = '项目概览') {
-    // Changes are parsed records, not raw text in the document cache.
+    // Dashboard evidence keeps the structured change view. The explorer opens the file itself.
     if (dest.startsWith('file:changes/')) {
       const change = data?.changes.find((c) => 'file:' + changePath(c.id) === dest)
       if (change) dest = 'change:' + change.id
     }
     if (dest.startsWith('project:')) setFocus(initial)
+    if (/^(product|project):/.test(dest)) setFileScope('current')
     const index = path.indexOf(dest)
     navigate(index >= 0 ? path.slice(0, index + 1) : [...path.slice(-19), dest])
   }
@@ -99,6 +141,26 @@ function useHubState(active: boolean) {
     try {
       const next = await window.cclinkStudio.workspaceState.hubOverview(action)
       if (id !== request.current || !next) return
+      const switched = (next.repository ?? next.directory) !== source
+      if (switched || next.revision !== data?.revision) {
+        setReferences({})
+      } else if (!next.revision) {
+        // A local read has no commit ID. Preserve only unchanged citations when returning.
+        setReferences((prev) =>
+          Object.fromEntries(
+            Object.entries(prev).map(([id, files]) => [
+              id,
+              files.filter(
+                (file) =>
+                  next.documents[file] !== undefined &&
+                  next.documents[file] === data?.documents[file],
+              ),
+            ]),
+          ),
+        )
+      }
+      // Keep the preview visible on refresh so changes in membership are immediately auditable.
+      if (switched) setPreview(false)
       setData(next)
       if (action === 'read' && next.offline) {
         await load('refresh')
@@ -106,6 +168,9 @@ function useHubState(active: boolean) {
       }
       if (action === 'choose' || typeof action === 'object') {
         navigate(['home'])
+        setMode('projects')
+        setFileScope('all')
+        setReveal(undefined)
         setScope('auto')
         setSearch('')
         setFilter('all')
@@ -140,8 +205,21 @@ function useHubState(active: boolean) {
     setShow,
     scope,
     setScope,
-    file,
-    setFile,
+    mode,
+    setMode,
+    fileScope,
+    setFileScope,
+    current,
+    target,
+    reveal,
+    setReveal,
+    browse,
+    locate,
+    openFile,
+    references,
+    setReferences,
+    preview,
+    setPreview,
     search,
     setSearch,
     filter,

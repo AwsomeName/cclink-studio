@@ -56,7 +56,8 @@ export async function readHubCache(root: string, repo: string): Promise<HubOverv
       if (data.repository !== repo) return
       // v2 mixed per-machine card overrides with Hub files. Keep the original
       // documents for offline use, but never project those overrides or old repo histories.
-      if (data.readerVersion !== 3) return { ...data, catalog: undefined, hubHistory: undefined }
+      if (data.readerVersion !== 3 && data.readerVersion !== 4)
+        return { ...data, catalog: undefined, hubHistory: undefined }
       const head = data.hubHistory
       // Do not mix another branch or a previous refresh's history with this snapshot.
       if (

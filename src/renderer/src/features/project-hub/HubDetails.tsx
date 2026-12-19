@@ -1,7 +1,19 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, useLayoutEffect, useRef, useEffect } from 'react'
+import { useAgentStore, useWorkspaceStore, useUIStore } from '../../stores'
+import { workspaceRefKey } from '@shared/workspace-ref'
+import { conversationWorkspaceKey } from '../agent-conversations/conversation-workspace-state'
+import { useToastStore } from '../../components/common/Toast'
 import MarkdownIt from 'markdown-it'
 import type { HubOverview, HubChange } from '@shared/project-hub'
-import { IconFile, IconNewspaper } from '../../components/common/Icons'
+import {
+  IconFile,
+  IconFolder,
+  IconClipboard,
+  IconLink,
+  IconNewspaper,
+} from '../../components/common/Icons'
+import { ensureHubConversation } from './HubAgent'
+import { linkedDocument } from './hub-files'
 import { visit } from './navigation'
 import { Evidence, Records } from './Records'
 import {
@@ -86,17 +98,115 @@ export function ChangeRow({
   )
 }
 
-// Render Markdown without raw HTML, navigation, or requests to embedded media.
-const reader = new MarkdownIt({ html: false, linkify: false }).disable([
-  'image',
-  'link',
-  'autolink',
-])
+// Only known relative links become controls. No href, raw HTML or media loads.
+const reader = new MarkdownIt({ html: false, linkify: false }).disable(['image', 'autolink'])
+reader.renderer.rules.link_open = (tokens, i, _, env: { path: string; files: string[] }) => {
+  const path = linkedDocument(env.path, tokens[i].attrGet('href') ?? '', env.files)
+  return path
+    ? '<button type="button" data-hub-file="' + reader.utils.escapeHtml(path) + '">'
+    : '<button type="button" disabled>'
+}
+reader.renderer.rules.link_close = () => '</button>'
+function HubImage({ path, readAt }: { path: string; readAt: number }) {
+  const [image, setImage] = useState<string | null>()
+  useEffect(() => {
+    let alive = true
+    void window.cclinkStudio.workspaceState
+      .hubImage({ path, readAt })
+      .catch(() => null)
+      .then((src) => {
+        if (alive) setImage(src)
+      })
+    return () => {
+      alive = false
+    }
+  }, [path, readAt])
+  if (image === undefined) return <p>正在读取图片…</p>
+  return image ? (
+    <img alt={path} src={image} style={{ maxWidth: '100%' }} />
+  ) : (
+    <p>图片未载入。仅在线快照或本机目录支持预览 1 MB 以内的 PNG、JPEG 和 WebP。</p>
+  )
+}
 export function FilePreview({ path, data }: { path: string; data: HubOverview }) {
+  const { target, locate, references, setReferences, setPreview, source, openFile } = useHub()
+  const active = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  const conversation = useAgentStore((s) => {
+    const c = s.selectedHubConversationId && s.conversations[s.selectedHubConversationId]
+    return c &&
+      !c.archivedAt &&
+      c.hubSource === source &&
+      conversationWorkspaceKey(c) === workspaceRefKey(active)
+      ? c.id
+      : null
+  })
+  const pinned = conversation ? (references[conversation] ?? []) : []
   const body = data.documents[path]
-  const [plain, toggle] = useState(false)
+  const [plain, toggle] = useState(Boolean(target?.query))
   const markdown = /\.md$/i.test(path)
-  const html = useMemo(() => (markdown && body ? reader.render(body) : ''), [markdown, body])
+  const html = useMemo(
+    () => (markdown && body ? reader.render(body, { path, files: data.files }) : ''),
+    [markdown, body, path, data.files],
+  )
+  const json = /\.json$/i.test(path)
+  const formatted = useMemo(() => {
+    if (!json || !body) return body
+    try {
+      return JSON.stringify(JSON.parse(body), null, 2)
+    } catch {
+      return body
+    }
+  }, [json, body])
+  const view = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const el = view.current
+    if (!el || !target || target.path !== path) return
+    const section = target.section
+    if (section && !plain) {
+      const h = Array.from(el.querySelectorAll('h2')).find((n) => n.textContent?.trim() === section)
+      h?.setAttribute('data-current-section', '')
+      h?.scrollIntoView({ block: 'start' })
+      return () => h?.removeAttribute('data-current-section')
+    }
+    const q = target.query?.toLowerCase()
+    if (!q) return
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const index = (node.textContent ?? '').toLowerCase().indexOf(q)
+      if (index < 0 || index + q.length > (node.textContent?.length ?? 0)) continue
+      const range = document.createRange()
+      range.setStart(node, index)
+      range.setEnd(node, index + q.length)
+      const mark = document.createElement('mark')
+      range.surroundContents(mark)
+      mark.scrollIntoView({ block: 'center' })
+      return () => {
+        mark.replaceWith(...mark.childNodes)
+      }
+    }
+  }, [target, path, plain, body])
+  async function copy(value: string) {
+    try {
+      await navigator.clipboard.writeText(value)
+      useToastStore.getState().show('已复制', 'info')
+    } catch {
+      useToastStore.getState().show('复制失败，请手动选择路径', 'error')
+    }
+  }
+  function cite() {
+    useUIStore.getState().showAgentChat()
+    const id = ensureHubConversation(data)
+    if (!id) return
+    const files = references[id] ?? []
+    if (!files.includes(path)) {
+      if (files.length >= 4) {
+        useToastStore.getState().show('每个会话最多固定 4 份资料，请先移除其他引用', 'info')
+        return
+      }
+      setReferences((prev) => ({ ...prev, [id]: [...files, path] }))
+    }
+    setPreview(true)
+  }
   const url =
     data.repository && data.revision
       ? 'https://github.com/' +
@@ -111,21 +221,67 @@ export function FilePreview({ path, data }: { path: string; data: HubOverview })
       <h2>
         <IconFile />
         <span>{path}</span>
-        {markdown && body && (
-          <button onClick={() => toggle(!plain)}>{plain ? '阅读' : '原文'}</button>
-        )}
-        {url && <button onClick={() => void visit(url, path)}>GitHub ↗</button>}
       </h2>
-      {body === undefined ? (
-        <p>
-          文件未预载或超出预览限制。
-          {url ? '可在 GitHub 查看同一快照的原文。' : '可在汇总目录中查看。'}
-        </p>
-      ) : markdown && !plain ? (
-        <div dangerouslySetInnerHTML={{ __html: html }} />
-      ) : (
-        <pre>{body}</pre>
-      )}
+      <div className="hub-flex hub-file-actions">
+        {(markdown || json) && body && (
+          <>
+            <button aria-pressed={!plain} onClick={() => toggle(false)}>
+              {markdown ? '预览' : '格式化'}
+            </button>
+            <button aria-pressed={plain} onClick={() => toggle(true)}>
+              原文
+            </button>
+          </>
+        )}
+        <span className="hub-grow" />
+        <button title="在仓库中定位" aria-label="在仓库中定位" onClick={() => locate(path)}>
+          <IconFolder />
+        </button>
+        <button title="复制相对路径" aria-label="复制相对路径" onClick={() => void copy(path)}>
+          <IconClipboard />
+        </button>
+        {url && (
+          <>
+            <button
+              title="复制 GitHub 链接"
+              aria-label="复制 GitHub 链接"
+              onClick={() => void copy(url)}
+            >
+              <IconLink />
+            </button>
+            <button onClick={() => void visit(url, path)}>GitHub ↗</button>
+          </>
+        )}
+        {!!body?.trim() && active.kind !== 'remote' && (
+          <button onClick={cite} title="固定到当前研发会话，发送时附带文字摘录">
+            {pinned.includes(path) ? '已引用' : '引用到 AI'}
+          </button>
+        )}
+      </div>
+      <div ref={view}>
+        {/\.(png|jpe?g|webp)$/i.test(path) ? (
+          <HubImage key={path + data.readAt} path={path} readAt={data.readAt} />
+        ) : body === undefined ? (
+          <p>
+            文件未预载或超出预览限制。
+            {url ? '可在 GitHub 查看同一快照的原文。' : '可在汇总目录中查看。'}
+          </p>
+        ) : !body.trim() ? (
+          <p>空文件</p>
+        ) : markdown && !plain ? (
+          <div
+            className="hub-markdown"
+            onClick={(e) => {
+              const link = (e.target as Element).closest<HTMLButtonElement>('button[data-hub-file]')
+                ?.dataset.hubFile
+              if (link) openFile({ path: link })
+            }}
+            dangerouslySetInnerHTML={{ __html: html }}
+          />
+        ) : (
+          <pre>{plain ? body : formatted}</pre>
+        )}
+      </div>
     </article>
   )
 }
@@ -493,7 +649,7 @@ export function HubDetails({
   personalHidden: boolean
   move: () => void
 }) {
-  const { focus, setFocus, go, research } = useHub()
+  const { focus, setFocus, go, research, browse } = useHub()
   const tab = tabFor(focus)
   const [confirm, ask] = useState(false)
   const { changes, files } = p.content
@@ -533,6 +689,10 @@ export function HubDetails({
           {p.status?.reviewed ? p.stage : '待核实'}
         </span>
         <span className="hub-grow" />
+        <button onClick={() => browse(p.id)}>
+          <IconFolder />
+          浏览文件
+        </button>
         <RepoLink p={p} />
         {p.archived ? (
           <small>Hub 已归档</small>

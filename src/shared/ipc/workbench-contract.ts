@@ -1,4 +1,4 @@
-import { hubAction } from '../project-hub'
+import { hubAction, hubImageInput } from '../project-hub'
 import { homeFileRequest } from '../studio-home'
 import { memoryRequest } from '../workspace-memory'
 import { saveBriefSchema } from '../workspace-brief'
@@ -335,6 +335,9 @@ export const workspaceStateIpcContracts = {
   ),
   verifyLocalIdentity: bindIpcParser(workspaceStateIpc.verifyLocalIdentity, (args) =>
     ipcArgs(absolutePathSchema.parse(args[0]), z.string().min(1).max(128).parse(args[1])),
+  ),
+  hubImage: bindIpcParser(workspaceStateIpc.hubImage, (args) =>
+    ipcArgs(hubImageInput.parse(args[0])),
   ),
   hubOverview: bindIpcParser(workspaceStateIpc.hubOverview, (args) =>
     ipcArgs(hubAction.parse(args[0])),

@@ -299,6 +299,7 @@ export interface WorkspaceStateApiContract {
   createWorkspace: (input: CreateWorkspace) => Promise<WorkspaceSettingsSnapshot>
   diaryDocument: (input: DiaryDocumentInput) => Promise<DiaryDocument>
   verifyLocalIdentity: (path: string, projectId: string) => Promise<void>
+  hubImage: (input: import('../project-hub').HubImageInput) => Promise<string | null>
   hubOverview: (
     action: import('../project-hub').HubAction,
   ) => Promise<import('../project-hub').HubOverview | null>
@@ -365,6 +366,9 @@ export const workspaceStateIpc = {
   ),
   diaryDocument: defineIpcCall<[DiaryDocumentInput], DiaryDocument>('workspaceState:diaryDocument'),
   verifyLocalIdentity: defineIpcCall<[string, string], void>('workspaceState:verifyLocalIdentity'),
+  hubImage: defineIpcCall<[import('../project-hub').HubImageInput], string | null>(
+    'workspaceState:hubImage',
+  ),
   hubOverview: defineIpcCall<
     [action: import('../project-hub').HubAction],
     import('../project-hub').HubOverview | null

@@ -92,6 +92,7 @@ export const workspaceStateApi: WorkspaceStateApiContract = {
   diaryDocument: (input) => invokeIpcContract(workspaceStateIpc.diaryDocument, input),
   verifyLocalIdentity: (path, id) =>
     invokeIpcContract(workspaceStateIpc.verifyLocalIdentity, path, id),
+  hubImage: (input) => invokeIpcContract(workspaceStateIpc.hubImage, input),
   hubOverview: (action) => invokeIpcContract(workspaceStateIpc.hubOverview, action),
   getFixedSpaces: () => invokeIpcContract(workspaceStateIpc.getFixedSpaces),
   inspectDiaryImport: (path) => invokeIpcContract(workspaceStateIpc.inspectDiaryImport, path),

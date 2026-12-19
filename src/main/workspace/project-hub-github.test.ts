@@ -60,7 +60,7 @@ it('only queries the pinned Hub even with registered, external and unlinked proj
   expect(calls).toHaveLength(4)
   expect(b.projects).toEqual(registry.projects)
   const migrated = await readGithubBoard(api, repo, { ...a, readerVersion: 2 })
-  expect(migrated.readerVersion).toBe(3)
+  expect(migrated.readerVersion).toBe(4)
   expect(calls.filter((path) => path.includes('/git/trees/'))).toHaveLength(2)
   for (const call of calls.filter((x) => x.startsWith('query'))) {
     expect(call.match(/repository\(owner:[^)]+\)/g)).toEqual([
@@ -127,4 +127,25 @@ it('pins the official snapshot to main even if a repository uses another default
     return { data: { repository: wrong } }
   }
   await expect(readGithubBoard(api, repo)).rejects.toThrow('main')
+})
+
+it('fetches images from the bound Hub at its pinned revision and rejects unrelated or offline responses', async () => {
+  const { readHubImage } = await import('./project-hub-image')
+  const signal = new AbortController().signal
+  const path = 'journals/demo/图 1.png'
+  const source = { readAt: 1, directory: '', repository: repo, revision: head }
+  const content = 'iVBORw0KGgo='
+  const fetcher = vi.fn(async () =>
+    Response.json({ type: 'file', encoding: 'base64', path, content, size: 8 }),
+  )
+  vi.stubGlobal('fetch', fetcher)
+  expect(await readHubImage(source, path, 'demo', signal)).toBe('data:image/png;base64,' + content)
+  expect(fetcher).toHaveBeenCalledWith(
+    'https://api.github.com/repos/demo/hub/contents/journals/demo/%E5%9B%BE%201.png?ref=' + head,
+    expect.objectContaining({ method: 'GET', redirect: 'error' }),
+  )
+  expect(await readHubImage({ ...source, offline: true }, path, 'demo', signal)).toBeNull()
+  expect(await readHubImage(source, 'journals/../outside.png', 'demo', signal)).toBeNull()
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  expect(await readHubImage(source, 'knowledge/other.png', 'demo', signal)).toBeNull()
 })

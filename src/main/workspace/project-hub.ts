@@ -16,7 +16,18 @@ const MAX_BYTES = 8 * 1024 * 1024
 export const REGISTRY = 'projects/registry.json'
 export const BOARD = 'projects/board.json'
 const POST_FILE = 'publishing/发布记录.csv'
-const ROOTS = ['products', 'changes', 'journals', 'publishing', 'contracts', 'knowledge', 'reports']
+const ROOTS = [
+  'templates',
+  'examples',
+  'tools',
+  'products',
+  'changes',
+  'journals',
+  'publishing',
+  'contracts',
+  'knowledge',
+  'reports',
+]
 const validChange = /^changes\/CHG-\d{8}-\d{3}\.json$/
 const safeName = (p: string) =>
   p.length <= 512 &&
@@ -30,9 +41,11 @@ export function knownFile(path: string): boolean {
       path === BOARD ||
       /^projects\/[a-z][a-z0-9-]*\/.+\.(md|json|pdf|png|jpe?g)$/i.test(path) ||
       path === 'README.md' ||
+      path === 'AGENTS.md' ||
+      /^tools\/[a-z0-9_-]+\.py$/i.test(path) ||
       path === POST_FILE ||
       (ROOTS.includes(path.split('/')[0]) &&
-        /\.(md|json|png|jpg|jpeg|pdf|mp4|webp|docx|csv)$/i.test(path)))
+        /\.(md|json|png|jpg|jpeg|pdf|mp4|webp|docx|csv|html|svg)$/i.test(path)))
   )
 }
 
@@ -189,14 +202,15 @@ export function parseHub(
         )
           throw Error()
         changes.push(c)
-      } else if (knownFile(path)) documents[path] = text
+      }
+      if (knownFile(path)) documents[path] = text
     } catch {
       issues.push(path + ' 格式或项目引用无效')
     }
   }
   changes.sort((a, b) => b.id.localeCompare(a.id))
   return {
-    readerVersion: 3,
+    readerVersion: 4,
     directory,
     repository,
     revision,
@@ -211,9 +225,9 @@ export function parseHub(
   }
 }
 
-async function safeRead(path: string): Promise<string> {
+async function safeBuffer(path: string, limit: number) {
   const info = await lstat(path)
-  if (!info.isFile() || info.size > MAX_FILE || (await realpath(path)) !== path) throw Error()
+  if (!info.isFile() || info.size > limit || (await realpath(path)) !== path) throw Error()
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     const actual = await handle.stat()
@@ -226,10 +240,18 @@ async function safeRead(path: string): Promise<string> {
       throw Error()
     const b = Buffer.alloc(info.size + 1)
     if ((await handle.read(b, 0, b.length, 0)).bytesRead !== info.size) throw Error()
-    return b.toString('utf8', 0, info.size)
+    return b.subarray(0, info.size)
   } finally {
     await handle.close()
   }
+}
+async function safeRead(path: string) {
+  return (await safeBuffer(path, MAX_FILE)).toString('utf8')
+}
+export const MAX_IMAGE = 1024 * 1024
+export async function localHubImage(root: string, path: string) {
+  if (!knownFile(path) || !/\.(png|jpe?g|webp)$/i.test(path)) return null
+  return safeBuffer(join(root, path), MAX_IMAGE)
 }
 export async function readHubBinding(userData: string): Promise<string | undefined> {
   try {

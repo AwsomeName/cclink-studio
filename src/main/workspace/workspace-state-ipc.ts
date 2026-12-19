@@ -371,6 +371,11 @@ export function registerWorkspaceStateIpc(
     },
   )
   registerTrustedIpcContract(
+    workspaceStateIpcContracts.hubImage,
+    trustedRendererGuard,
+    (_event, input) => workspaceStateService.hubImage(input),
+  )
+  registerTrustedIpcContract(
     workspaceStateIpcContracts.hubOverview,
     trustedRendererGuard,
     async (event, action) => {

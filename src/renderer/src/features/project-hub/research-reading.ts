@@ -3,7 +3,13 @@ import { openChange } from './board-model'
 
 // Only include bounded, relevant excerpts. Do not forward the workspace, CLI
 // identity, local directory, arbitrary attachments or the whole snapshot.
-export function researchReading(r: Research, path: string[], scope: string, file: string) {
+export function researchReading(
+  r: Research,
+  path: string[],
+  scope: string,
+  file: string,
+  references: string[] = [],
+) {
   const { data } = r
   const route = path.at(-1) ?? 'home'
   // Keep the original scope across a project → change → report drill-down.
@@ -49,7 +55,13 @@ export function researchReading(r: Research, path: string[], scope: string, file
           : { 摘录: short(text, max) }),
       })
   }
-  if (selected) excerpt(selected, 3600)
+  // Explicit references belong to this conversation only. Resolve them again
+  // against the snapshot and reserve space for them before automatic excerpts.
+  const pins = new Set(
+    references.filter((p) => data.files.includes(p) && data.documents[p]).slice(0, 4),
+  )
+  for (const pin of pins) excerpt(pin, 2400)
+  if (selected && !pins.has(selected)) excerpt(selected, 3600)
   for (const g of groups)
     add({
       产品: g.name,
@@ -148,21 +160,22 @@ export function researchReading(r: Research, path: string[], scope: string, file
   if (project || group) {
     for (const member of members) {
       const readme = 'projects/' + member.id + '/README.md'
-      if (readme !== selected) excerpt(readme, 1200)
+      if (readme !== selected && !pins.has(readme)) excerpt(readme, 1200)
       const latest = member.content.files
         .filter((f) => f.startsWith('reports/' + member.id + '/') && f.endsWith('.md'))
         .sort()
         .at(-1)
-      if (latest && latest !== selected) excerpt(latest, 1100)
+      if (latest && latest !== selected && !pins.has(latest)) excerpt(latest, 1100)
     }
-    if (group && group.readme !== selected) excerpt(group.readme, 1500)
+    if (group && group.readme !== selected && !pins.has(group.readme)) excerpt(group.readme, 1500)
   }
   const files = new Set([
     project?.content.latest?.path,
     ...groups.flatMap((g) => [g.logs[0]?.path, g.research]),
     ...members.map((p) => p.content.latest?.path),
   ])
-  for (const f of files) if (f && f !== selected) excerpt(f, key === 'all' ? 1150 : 2600)
+  for (const f of files)
+    if (f && f !== selected && !pins.has(f)) excerpt(f, key === 'all' ? 1150 : 2600)
   return {
     label,
     materials: JSON.stringify({

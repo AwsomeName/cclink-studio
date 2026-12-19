@@ -157,11 +157,7 @@ async function request(...args: Parameters<typeof requestOnce>): Promise<unknown
 const viewer = z.object({
   data: z.object({ viewer: z.object({ login: z.string().min(1).max(100) }) }),
 })
-export async function readGithubCliBoard(
-  signal: AbortSignal,
-  repo: string,
-  previous?: HubOverview,
-): Promise<HubOverview> {
+export async function hubCliTransport(signal: AbortSignal) {
   const executable = await installedGh()
   const env = cliEnvironment()
   // An explicit hostname can make gh try anonymous requests. Check identity before
@@ -180,6 +176,14 @@ export async function readGithubCliBoard(
     }
     return result
   }
+  return { api, login }
+}
+export async function readGithubCliBoard(
+  signal: AbortSignal,
+  repo: string,
+  previous?: HubOverview,
+): Promise<HubOverview> {
+  const { api, login } = await hubCliTransport(signal)
   const board = await readGithubBoard(api, repo, previous)
   return { ...board, cliLogin: login }
 }

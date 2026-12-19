@@ -9,6 +9,17 @@ export const hubAction = z.union([
   z.enum(['read', 'choose', 'refresh']),
   z.object({ connect: hubRepo }).strict(),
 ])
+export const hubImageInput = z
+  .object({
+    path: z
+      .string()
+      .min(1)
+      .max(512)
+      .regex(/\.(png|jpe?g|webp)$/i),
+    readAt: z.number().int().positive(),
+  })
+  .strict()
+export type HubImageInput = z.infer<typeof hubImageInput>
 export type HubAction = z.infer<typeof hubAction>
 
 const project = z.object({

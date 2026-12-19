@@ -178,3 +178,29 @@ it('rejects cached history from a different branch or revision before displaying
   expect(await cached('main', 'c'.repeat(40))).toBeUndefined()
   expect((await cached('main', revision))?.revision).toBe(revision)
 })
+
+it('only previews listed raster images from the selected source, refusing links and stale snapshots', async () => {
+  const service = new WorkspaceStateService()
+  await service.loadState()
+  const dir = join(root, 'knowledge')
+  await mkdir(dir)
+  const path = 'knowledge/chart.png'
+  const png = Buffer.from('89504e470d0a1a0a', 'hex')
+  await writeFile(join(root, path), png)
+  await writeFile(join(dir, 'fake.png'), '<svg/>')
+  await writeFile(join(dir, 'large.jpg'), Buffer.alloc(1024 * 1024 + 1))
+  await symlink(join(root, path), join(dir, 'link.png'))
+  const data = await service.requestHub('choose', root)
+  const readAt = data!.readAt
+  expect(await service.hubImage({ path, readAt })).toBe(
+    'data:image/png;base64,' + png.toString('base64'),
+  )
+  expect(await service.hubImage({ path, readAt: readAt - 1 })).toBeNull()
+  await writeFile(join(dir, 'later.png'), png)
+  for (const name of ['fake.png', 'large.jpg', 'link.png', 'later.png', '../chart.png']) {
+    expect(await service.hubImage({ path: 'knowledge/' + name, readAt })).toBeNull()
+  }
+  service.stopHubReads()
+  expect(await service.hubImage({ path, readAt })).toBeNull()
+  await service.flush()
+})

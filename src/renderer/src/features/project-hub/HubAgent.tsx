@@ -1,20 +1,48 @@
-import { useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
+import { useLayoutEffect, useMemo, type ReactNode } from 'react'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { useWorkspaceStore, useAgentStore, useUIStore } from '../../stores'
 import { ReadingContext } from '../agent-conversations/reading-context'
 import { conversationWorkspaceKey } from '../agent-conversations/conversation-workspace-state'
 import { createConversationRuntimeForWorkspace } from '../agent-conversations/view-model'
 import { researchReading } from './research-reading'
+import { basename } from './hub-files'
 import { useHub } from './hub-context'
 import type { Research } from './research-model'
 
+// The reading panel can be unmounted when the first citation is made.
+export function ensureHubConversation(data: Research['data']) {
+  const ref = useWorkspaceStore.getState().activeWorkspaceRef
+  const source = data.repository ?? data.directory
+  if (!source || ref.kind === 'remote') return null
+  const key = workspaceRefKey(ref)
+  const agent = useAgentStore.getState()
+  const candidates = Object.values(agent.conversations).filter(
+    (c) => c.hubSource === source && conversationWorkspaceKey(c) === key && !c.archivedAt,
+  )
+  const selected = candidates.find((c) => c.id === agent.selectedHubConversationId)
+  if (selected) return selected.id
+  const existing = candidates.sort((a, b) => b.updatedAt - a.updatedAt)[0]
+  if (existing) {
+    agent.switchConversation(existing.id)
+    return existing.id
+  }
+  const created = agent.createConversation({
+    hubSource: source,
+    runtime: createConversationRuntimeForWorkspace(ref),
+  })
+  agent.renameConversation(
+    created,
+    '研发总览 · ' + (data.catalog?.title ?? data.repository ?? '本机'),
+  )
+  return created
+}
+
 function ReadingPanel({ r, children }: { r: Research; children: ReactNode }) {
-  const { path, scope, setScope, file } = useHub()
+  const { path, scope, setScope, references, setReferences, preview, setPreview: toggle } = useHub()
   const ref = useWorkspaceStore((s) => s.activeWorkspaceRef)
   const list = useUIStore((s) => s.agentContentMode === 'list')
   const source = r.data.repository ?? r.data.directory
   const key = workspaceRefKey(ref)
-  const reading = useMemo(() => researchReading(r, path, scope, file), [r, path, scope, file])
   const selected = useAgentStore(
     (s) => s.selectedHubConversationId && s.conversations[s.selectedHubConversationId],
   )
@@ -26,26 +54,10 @@ function ReadingPanel({ r, children }: { r: Research; children: ReactNode }) {
       ? selected.id
       : null
   useLayoutEffect(() => {
-    if (id || !source || ref.kind === 'remote') return
-    // Read the latest store here too: another mount may already have created the thread.
-    const agent = useAgentStore.getState()
-    const existing = Object.values(agent.conversations)
-      .filter((c) => c.hubSource === source && conversationWorkspaceKey(c) === key && !c.archivedAt)
-      .sort((a, b) => b.updatedAt - a.updatedAt)[0]
-    if (existing) {
-      agent.switchConversation(existing.id)
-      return
-    }
-    const created = agent.createConversation({
-      hubSource: source,
-      runtime: createConversationRuntimeForWorkspace(ref),
-    })
-    agent.renameConversation(
-      created,
-      '研发总览 · ' + (r.data.catalog?.title ?? r.data.repository ?? '本机'),
-    )
-  }, [id, key, ref, source, r.data.catalog?.title, r.data.repository])
-  const [preview, toggle] = useState(false)
+    if (!id) ensureHubConversation(r.data)
+  }, [id, key, r.data])
+  const pins = id ? references[id] : undefined
+  const reading = useMemo(() => researchReading(r, path, scope, '', pins), [r, path, scope, pins])
   if (!id) return null
   const draft = selected && selected.input
   const prompt =
@@ -85,6 +97,22 @@ function ReadingPanel({ r, children }: { r: Research; children: ReactNode }) {
               {preview ? '收起' : '引用预览'}
             </button>
           </div>
+          {!!pins?.length && (
+            <div className="hub-flex hub-pins">
+              {pins.map((p) => (
+                <button
+                  key={p}
+                  title={'移除引用 · ' + p}
+                  aria-label={'移除引用 ' + p}
+                  onClick={() =>
+                    setReferences((prev) => ({ ...prev, [id]: pins.filter((x) => x !== p) }))
+                  }
+                >
+                  <span>{basename(p)}</span> ×
+                </button>
+              ))}
+            </div>
+          )}
           {preview && (
             <>
               <p>发送时附上以下资料，仅限文字问答。切换范围保留会话历史。</p>

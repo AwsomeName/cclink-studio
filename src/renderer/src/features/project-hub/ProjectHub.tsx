@@ -1,4 +1,7 @@
-import { useState } from 'react'
+import { HubExplorer } from './HubExplorer'
+import { ActivityFilesIcon } from '../../components/activity-bar/activity-bar-icons'
+import { FloatingSurface } from '../../components/common/FloatingSurface'
+import { useRef, useState } from 'react'
 import { hubRepo, type HubOverview, type HubAction } from '@shared/project-hub'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { useWorkspaceStore } from '../../stores/workspace-store'
@@ -9,6 +12,7 @@ import { ResearchPage, pageName } from './ResearchPages'
 import {
   IconArrowLeft,
   IconBranch,
+  IconHistory,
   IconRefresh,
   IconSearch,
   IconProjects,
@@ -104,25 +108,147 @@ function Sources({ data, load, busy }: { data: HubOverview | null; load: Load; b
 function Tree({
   title,
   children,
-  expanded = true,
+  open,
+  toggle,
+  count,
 }: {
   title: string
   children: React.ReactNode
-  expanded?: boolean
+  open: boolean
+  toggle: () => void
+  count?: number
 }) {
-  const [open, toggle] = useState(expanded)
   return (
     <div className="hub-tree">
-      <button aria-expanded={open} onClick={() => toggle(!open)}>
+      <button aria-expanded={open} onClick={toggle}>
         {open ? <IconChevronDown /> : <IconChevronRight />}
         {title}
+        {count !== undefined && <small className="hub-nav-count">{count}</small>}
       </button>
       {open && <div>{children}</div>}
     </div>
   )
 }
+function HubTools() {
+  const { mode, setMode, go, research, setShow, setPage, setFilter, setSearch } = useHub()
+  const [open, setOpen] = useState(false)
+  const anchor = useRef<HTMLButtonElement>(null)
+  const actions = [
+    { id: 'home', name: '首页', icon: <IconHome /> },
+    { id: 'projects', name: '项目', icon: <IconProjects /> },
+    { id: 'files', name: '文件', icon: <ActivityFilesIcon /> },
+    { id: 'search', name: '搜索', icon: <IconSearch /> },
+    { id: 'more', name: '更多', icon: <span aria-hidden>•••</span> },
+  ] as const
+  return (
+    <nav className="activity-bar hub-tools" aria-label="项目管理工具">
+      <div className="activity-grid">
+        {actions.map(({ id, name, icon }) => (
+          <button
+            key={id}
+            className={
+              'activity-bar-icon' + ((open ? id === 'more' : id === mode) ? ' active' : '')
+            }
+            ref={id === 'more' ? anchor : undefined}
+            aria-label={name}
+            aria-expanded={id === 'more' ? open : undefined}
+            disabled={!research && (id === 'files' || id === 'search')}
+            aria-pressed={id !== 'home' && id !== 'more' ? mode === id : undefined}
+            onClick={() => {
+              if (id === 'more') {
+                setOpen(!open)
+                return
+              }
+              setOpen(false)
+              if (id === 'home') {
+                go('home')
+                setMode('projects')
+                setPage(0)
+                setFilter('all')
+                setSearch('')
+              } else setMode(id)
+            }}
+          >
+            {icon}
+            <span className="activity-bar-label">{name}</span>
+          </button>
+        ))}
+      </div>
+      <FloatingSurface
+        open={open}
+        anchorRef={anchor}
+        placement="bottom-end"
+        onRequestClose={() => setOpen(false)}
+        className="activity-popup hub-tools-menu"
+      >
+        {research && (
+          <>
+            <button
+              onClick={() => {
+                go('history')
+                setOpen(false)
+              }}
+            >
+              <IconHistory />
+              Git 历史
+            </button>
+            <button
+              onClick={() => {
+                go('repos')
+                setOpen(false)
+              }}
+            >
+              <IconBranch />
+              仓库列表
+            </button>
+            <button
+              onClick={() => {
+                go('file:projects/registry.json')
+                setOpen(false)
+              }}
+            >
+              <IconFile />
+              项目登记表
+            </button>
+          </>
+        )}
+        <button
+          onClick={() => {
+            setShow(true)
+            setOpen(false)
+          }}
+        >
+          <IconSettings />
+          数据来源
+        </button>
+      </FloatingSurface>
+    </nav>
+  )
+}
 function HubNavigation() {
-  const { research: r, route, go, hidden, setShow, setPage, setFilter, setSearch } = useHub()
+  const {
+    research: r,
+    route,
+    go,
+    hidden,
+    mode,
+    setPage,
+    setFilter,
+    setSearch,
+    busy,
+    load,
+  } = useHub()
+  const [expanded, setExpanded] = useState(['产品矩阵', '研发管理'])
+  function group(title: string) {
+    return {
+      title,
+      open: expanded.includes(title),
+      toggle: () =>
+        setExpanded((prev) =>
+          prev.includes(title) ? prev.filter((t) => t !== title) : [...prev, title],
+        ),
+    }
+  }
   function row(dest: string, label: string, icon = <IconFile />) {
     return (
       <button
@@ -138,12 +264,29 @@ function HubNavigation() {
     )
   }
   return (
-    <aside className="hub-sidebar" aria-label="研发导览">
+    <div className="hub-nav" hidden={mode !== 'projects'}>
       <header>
         <IconProjects />
         项目管理
         <span className="hub-grow" />
+        {r && (
+          <>
+            <button aria-label="全部折叠" title="全部折叠" onClick={() => setExpanded([])}>
+              ⊟
+            </button>
+            <button
+              aria-label="刷新项目"
+              title="刷新汇总仓库"
+              disabled={busy}
+              onClick={() => void load('refresh')}
+            >
+              <IconRefresh />
+            </button>
+          </>
+        )}
         <button
+          disabled={!r}
+          title="查找项目"
           aria-label="查找项目"
           onClick={() => {
             setFilter('all')
@@ -163,53 +306,49 @@ function HubNavigation() {
           <div className="hub-tree-body">
             {row('home', '研发总览', <IconHome />)}
             {r.groups.length ? (
-              <Tree title="产品矩阵">
+              <Tree {...group('产品矩阵')} count={r.groups.length}>
                 {r.groups.map((g) => row('product:' + g.id, g.name, <IconCube />))}
               </Tree>
             ) : (
               row('products', '产品矩阵', <IconCube />)
             )}
             {r.services.some((p) => !hidden(p)) && (
-              <Tree title="公共服务" expanded={false}>
+              <Tree {...group('公共服务')} count={r.services.filter((p) => !hidden(p)).length}>
                 {r.services
                   .filter((p) => !hidden(p))
                   .map((p) => row('project:' + p.id, p.name, <IconDatabase />))}
               </Tree>
             )}
-            {row('marketing', '市场宣发入口', <IconNewspaper />)}
-            <Tree title="研发项目">
+            <Tree {...group('研发项目')} count={r.projects.filter((p) => !hidden(p)).length}>
               {row('projects', '全部项目', <IconProjects />)}
               {r.projects
                 .filter((p) => !hidden(p))
                 .map((p) => row('project:' + p.id, p.name, <IconFolder />))}
             </Tree>
-            <Tree title="研发管理">
+            <Tree {...group('研发管理')}>
               {['daily', 'plans', 'changes', 'contracts'].map((id) =>
                 row(id, pageName(r, id), <IconList />),
               )}
             </Tree>
             {row('knowledge', '研发知识库', <IconFolder />)}
-            {row('repos', 'Git 仓库', <IconBranch />)}
+            {row('marketing', '市场宣发入口', <IconNewspaper />)}
           </div>
-          <footer>
-            {row('file:projects/registry.json', '项目登记表')}
-            <button title={r.data.repository ?? r.data.directory} onClick={() => setShow(true)}>
-              <IconBranch />
-              {(r.data.repository ?? r.data.directory).split('/').at(-1)}
-            </button>
-          </footer>
         </>
       )}
-    </aside>
+    </div>
   )
 }
 
 export function HubSidebar() {
   const workspace = useWorkspaceStore((s) => s.activeWorkspaceRef)
-  const { source } = useHub()
+  const { source, research, setShow } = useHub()
   return (
-    <>
-      <HubNavigation />
+    <div className="hub-left-layout">
+      <aside className="hub-sidebar" aria-label="研发导览">
+        <HubTools />
+        <HubNavigation key={source} />
+        {research && <HubExplorer key={'tree:' + source} r={research} />}
+      </aside>
       {source && workspace.kind !== 'remote' && (
         <ProjectSessionsDock
           key={JSON.stringify([workspaceRefKey(workspace), source])}
@@ -220,7 +359,14 @@ export function HubSidebar() {
           revealChatLayout={() => {}}
         />
       )}
-    </>
+      <footer>
+        <button title={source} onClick={() => setShow(true)}>
+          <IconSettings />
+          项目设置<small className="hub-nav-count">{source?.split('/').at(-1)}</small>
+          <IconChevronRight />
+        </button>
+      </footer>
+    </div>
   )
 }
 

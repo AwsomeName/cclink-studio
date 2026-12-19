@@ -225,6 +225,46 @@ async function inspect(session, revision, updated) {
       async () => (await window.cclinkStudio.workspaceState.getFixedSpaces()).company === null,
     ),
   )
+  const sidebar = session.page.locator('.hub-sidebar')
+  const sideClick = (name) => sidebar.getByRole('button', { name, exact: true }).click()
+  await sideClick('全部折叠')
+  assert.equal(await sidebar.locator('.hub-tree button[aria-expanded=true]').count(), 0)
+  await sideClick('研发管理')
+  await click('浏览文件')
+  const tree = sidebar.getByRole('tree')
+  assert.equal(await sidebar.getByLabel('当前研发项目').inputValue(), 'sync')
+  await tree.getByTitle(report).click()
+  await hub
+    .locator('.hub-preview')
+    .getByText(updated ? '测试组已撤回' : '测试组已发布')
+    .waitFor()
+  await click('引用到 AI')
+  const context = session.page.locator('.hub-context')
+  const citation = context.getByRole('button', { name: '移除引用 ' + report })
+  await citation.waitFor()
+  await click('在仓库中定位')
+  await tree.locator('[aria-selected=true]').getByText(report.split('/').at(-1)).waitFor()
+  await sideClick('搜索')
+  if (!updated) {
+    await sideClick('status.json')
+    await sideClick('当前项目')
+    await sidebar
+      .locator('.search-panel-results button')
+      .filter({ hasText: 'projects/sync/status.json' })
+      .first()
+      .waitFor()
+    await sideClick('全部仓库')
+  }
+  await sidebar.getByPlaceholder('搜索文件名和正文').fill(updated ? '测试组已撤回' : '测试组已发布')
+  await sidebar.locator('.search-panel-results button').filter({ hasText: report }).click()
+  await hub.locator('.hub-preview mark').waitFor()
+  await sideClick('项目')
+  await click('项目看板')
+  assert.ok(
+    JSON.parse(await context.locator('pre').innerText()).记录.some((x) => x.文件 === report),
+  )
+  await citation.click()
+  await context.getByRole('button', { name: '收起', exact: true }).click()
   const product = updated ? '外勤' : '笔记'
   const owners = await hub.locator('button[aria-label^="所属产品"]').allTextContents()
   assert.equal(owners.length, 1)
@@ -260,7 +300,6 @@ async function inspect(session, revision, updated) {
   await click('所属产品 · ' + product)
   assert.deepEqual(await cards.allTextContents(), [updated ? 'new' : 'desk', '同步服务'])
   await session.page.locator('.hub-sidebar').getByText('研发总览', { exact: true }).click()
-  const sidebar = session.page.locator('.hub-sidebar')
   await sidebar.getByText('研发计划', { exact: true }).click()
   assert.deepEqual(await hub.locator('.hub-record b').allTextContents(), ['P0 · 跨端同步'])
   assert.equal(await hub.locator('.hub-change').count(), 0)
