@@ -6,6 +6,22 @@ import { StudioPairing } from './pairing'
 import { withStudioDevices } from './client'
 import { CodexHostRemoteProvider } from '../codexhost/codexhost-remote-provider'
 
+// Both peers run here. Exercise real multicast and TLS without relying on the
+// runner's default route or sending test discovery probes onto the physical LAN.
+vi.mock('node:dgram', async (importOriginal) => {
+  const dgram = await importOriginal<typeof import('node:dgram')>()
+  return {
+    ...dgram,
+    createSocket(...args: Parameters<typeof dgram.createSocket>) {
+      const socket = dgram.createSocket(...args)
+      const joinGroup = socket.addMembership.bind(socket)
+      socket.addMembership = (group, iface) => joinGroup(group, iface ?? '127.0.0.1')
+      socket.once('listening', () => socket.setMulticastInterface('127.0.0.1'))
+      return socket
+    },
+  }
+})
+
 vi.mock('../codexhost/codexhost-local-discovery', () => ({
   discoverLocalCodexHost: async () => ({ origin: 'http://127.0.0.1:9999' }),
   readLocalCodexHostToken: async () => ({
@@ -129,6 +145,7 @@ it('invalidates rejected and expired codes and drops one-time grants on disconne
   expect(air.state().pending).toBeUndefined()
   expect(pro.state().devices).toHaveLength(0)
   await run(pro, { action: 'connect', code: initial.code })
+  expect(air.state().pending, pro.state().message).toBeDefined()
   const stale = air.state().pending!.id
   await run(air, { action: 'cancel' })
   await expect.poll(() => Boolean(pro.state().pending)).toBe(false)
