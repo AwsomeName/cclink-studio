@@ -157,6 +157,7 @@ export interface ScheduledTaskArtifact {
 }
 
 export interface ScheduledTaskRun {
+  handledAt?: number
   schemaVersion: 2
   id: string
   occurrenceKey: string

@@ -322,6 +322,7 @@ export interface WebAffairEvent {
 }
 
 export interface WebAffair {
+  archivedAt?: string
   id: string
   kind: 'generic' | 'article-publishing' | 'image-research'
   /** Stable local workspace identity. `null` is reserved for migrated legacy affairs. */
@@ -354,6 +355,7 @@ export interface WebAffairSnapshot {
 }
 
 export interface WebAffairProjectSnapshot extends WebAffairSnapshot {
+  archived?: Pick<WebAffair, 'id' | 'title' | 'archivedAt' | 'events'>[]
   workspaceId: string
   unassignedAffairCount: number
   unassignedAffairs: WebAffairLegacySummary[]

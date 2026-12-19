@@ -1,3 +1,4 @@
+import { requestWorkCleanup, localConversations } from '../../running-work/work-cleanup'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { inspectWorkspaceWork } from '../../running-work/workspace-work'
 import { askProjectClose } from '../../running-work/ProjectCloseDialog'
@@ -166,6 +167,7 @@ export function createProjectContextCommands(): Command[] {
         const work = await inspectWorkspaceWork(path)
         if (
           running ||
+          localConversations(path).length ||
           work.tasks.length ||
           work.affairs.length ||
           work.terminals.length ||
@@ -174,19 +176,13 @@ export function createProjectContextCommands(): Command[] {
           const name = path.split('/').filter(Boolean).pop() ?? path
           const choice = await askProjectClose(name, running, work)
           if (!choice) return
-          if (choice === 'disable-tasks') {
-            for (const task of work.tasks.filter((item) => item.activation.enabled)) {
-              const result = await window.cclinkStudio.scheduledTasks.setEnabled({
-                workspacePath: path,
-                taskId: task.definition.id,
-                enabled: false,
-              })
-              if (!result.success)
-                throw new Error(
-                  `停用「${task.definition.title}」失败：${result.error?.message ?? '未知错误'}，项目未关闭`,
-                )
-            }
-          }
+          if (choice !== 'view' && !(await requestWorkCleanup(path, choice === 'disable-tasks')))
+            return
+          if (
+            isFixedProject(path) ||
+            !useOpenProjectsStore.getState().openProjectPaths.includes(path)
+          )
+            return
         }
         const currentActive = useWorkspaceStore.getState().activeWorkspaceRef
         const projectsStore = useOpenProjectsStore.getState()

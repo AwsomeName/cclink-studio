@@ -55,7 +55,10 @@ it('counts before opening, coalesces changes, ignores a failure and visits the n
     },
   }))
   vi.stubGlobal('cclinkStudio', {
-    workspaceState: { listLocalWorkspaces: async () => [{ workspacePath: '/tmp/项目' }] },
+    workspaceState: {
+      backgroundWork: async () => ({ success: true, ...(await getSnapshot()).data }),
+      listLocalWorkspaces: async () => [{ workspacePath: '/tmp/项目' }],
+    },
     scheduledTasks: { inspect: async () => ({ success: true, tasks: [] }), onChanged },
     webAffairs: { getSnapshot, onChanged },
   })

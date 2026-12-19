@@ -1,0 +1,275 @@
+import { create } from 'zustand'
+import { isOwnerConversationId } from '@shared/owner/profile'
+import {
+  taskNeedsCleanup,
+  webNeedsCleanup,
+  type BackgroundWorkRequest,
+} from '@shared/background-work'
+import { useAgentStore, type AgentConversationState } from '../../stores/agent-store'
+import { useOpenProjectsStore } from '../../stores/open-projects-store'
+import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
+import { getWorkspaceStateOwnerKey } from '../../utils/workspace-state'
+import { conversationNeedsAttention } from '../agent-conversations/project-activity'
+import type { ProjectWork } from './background-work'
+
+export type CleanupRequest = {
+  path?: string
+  disableOnly: boolean
+  projects: ProjectWork[]
+  resolve: (completed: boolean) => void
+}
+// One acknowledged occurrence per conversation, separate from the transient 200-entry Ignore list.
+const handledPreference = 'cclink.background-work.handled-conversations.v1'
+function readHandled(): Record<string, string> {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(handledPreference) ?? '{}')
+    if (value && typeof value === 'object' && !Array.isArray(value))
+      return Object.fromEntries(Object.entries(value).filter(([, v]) => typeof v === 'string'))
+  } catch {
+    /* Preferences may be unavailable in an isolated window. */
+  }
+  return {}
+}
+export const useCleanupStore = create<{
+  request: CleanupRequest | null
+  handled: Record<string, string>
+}>(() => ({ request: null, handled: readHandled() }))
+function occurrence(c: AgentConversationState) {
+  return JSON.stringify([c.runtime.workspaceRef, c.lastRunId ?? c.updatedAt])
+}
+export function wasHandled(c: AgentConversationState, handled: Record<string, string>) {
+  return (
+    !c.activeRunId &&
+    !c.loading &&
+    ['failed', 'interrupted'].includes(c.runStatus ?? '') &&
+    handled[c.id] === occurrence(c)
+  )
+}
+export function requestWorkCleanup(
+  path?: string,
+  disableOnly = false,
+  projects: ProjectWork[] = [],
+) {
+  if (useCleanupStore.getState().request) return Promise.resolve(false)
+  return new Promise<boolean>((resolve) =>
+    useCleanupStore.setState({ request: { path, disableOnly, projects, resolve } }),
+  )
+}
+export function localConversations(path: string) {
+  return Object.values(useAgentStore.getState().conversations).filter((c) => {
+    const ref = c.runtime.workspaceRef
+    return (
+      ref?.kind === 'local' &&
+      ref.path === path &&
+      !c.hubSource &&
+      !isOwnerConversationId(c.id) &&
+      !wasHandled(c, useCleanupStore.getState().handled) &&
+      conversationNeedsAttention(c)
+    )
+  })
+}
+function checkOpen(path: string, closed: boolean) {
+  const fixed = useFixedSpacesStore.getState().spaces
+  if (path === fixed?.personal?.workspacePath || path === fixed?.company?.workspacePath)
+    throw Error('固定空间不能批量清理')
+  if (useOpenProjectsStore.getState().openProjectPaths.includes(path) === closed)
+    throw Error('项目打开状态已变化，请重新检查')
+}
+export async function listCleanupRoots(request: CleanupRequest) {
+  const known = await window.cclinkStudio.workspaceState.listLocalWorkspaces(
+    getWorkspaceStateOwnerKey(),
+  )
+  const fixed = useFixedSpacesStore.getState().spaces
+  const open = useOpenProjectsStore.getState().openProjectPaths
+  return known
+    .flatMap(({ workspacePath: path, projectId }) => {
+      if (
+        request.path
+          ? path !== request.path
+          : open.includes(path) ||
+            path === fixed?.personal?.workspacePath ||
+            path === fixed?.company?.workspacePath
+      )
+        return []
+      const project = request.projects.find((p) => p.path === path)
+      const count =
+        (project?.tasks.filter(taskNeedsCleanup).length ?? 0) +
+        (project?.affairs.filter(webNeedsCleanup).length ?? 0) +
+        localConversations(path).length
+      return [{ path, workspaceId: projectId, count, reason: project?.reason }]
+    })
+    .sort((a, b) => b.count - a.count)
+}
+
+export type CleanupRoot = Awaited<ReturnType<typeof listCleanupRoots>>[number]
+type AgentItem = { id: string; runId?: string | null; updatedAt: number }
+export type CleanupRow = {
+  key: string
+  title: string
+  description: string
+  blocked?: string
+  command: Exclude<BackgroundWorkRequest, { action: 'summary' }>
+  agent?: AgentItem
+}
+export async function previewCleanup(root: CleanupRoot, request: CleanupRequest) {
+  const { path, workspaceId } = root
+  const closed = !request.path
+  checkOpen(path, closed)
+  if (!workspaceId) throw Error('请先核验原目录身份，未更改任何工作')
+  const scope = { path, workspaceId, closed }
+  const api = window.cclinkStudio
+  const [web, tasks] = await Promise.all([
+    api.workspaceState.backgroundWork({ ...scope, action: 'inspect' }),
+    api.scheduledTasks.inspect(path).catch(() => null),
+  ])
+  if (!web.success) throw Error(web.error)
+  const rows: CleanupRow[] = []
+  const history: string[] = []
+  const warnings: string[] = []
+  if (!tasks?.success) warnings.push(tasks?.error?.message ?? '暂时读不到定时任务')
+  if (tasks?.issues?.length) warnings.push('部分任务定义无法读取，未列出的任务保持原样。')
+  for (const task of tasks?.tasks ?? []) {
+    const { activation, definition, latestRun: run } = task
+    if (run?.handledAt) history.push(definition.title + ' · 已处理上次失败，运行历史保留')
+    if (request.disableOnly ? !activation.enabled : !taskNeedsCleanup(task)) continue
+    const failed = run && !run.handledAt && ['failed', 'interrupted'].includes(run.status)
+    const live = run && ['queued', 'running'].includes(run.status)
+    const actions = [
+      activation.enabled ? '停用本机计划' : '已停用',
+      request.disableOnly
+        ? '保留已有记录'
+        : live
+          ? '停止本次运行'
+          : failed
+            ? '清除这次失败提醒'
+            : '',
+    ].filter(Boolean)
+    rows.push({
+      key: 'task:' + definition.id,
+      title: definition.title,
+      description: '定时任务 · ' + actions.join('，'),
+      blocked:
+        activation.workspaceId !== workspaceId ||
+        activation.workspaceRef.path !== path ||
+        (run && run.workspaceId !== workspaceId)
+          ? '任务归属不一致，请核验目录'
+          : undefined,
+      command: {
+        ...scope,
+        action: 'stop-task',
+        id: definition.id,
+        revision: definition.revision,
+        digest: definition.executionDigest,
+        enabled: activation.enabled,
+        runId: run?.id ?? null,
+        status: run?.status ?? null,
+        clearFailure: !request.disableOnly,
+      },
+    })
+  }
+  if (!request.disableOnly) {
+    if (!web.affairs) warnings.push('网页事务服务暂不可用')
+    for (const item of web.affairs ?? []) {
+      if (item.archivedAt)
+        history.push(
+          item.title +
+            ' · 已归档 ' +
+            new Date(item.archivedAt).toLocaleString() +
+            (item.evidence ? ' · ' + item.evidence : ''),
+        )
+      if (!webNeedsCleanup(item)) continue
+      const status = {
+        active: item.live ? '执行中' : item.started ? '状态待核实' : '未开始',
+        paused: '已暂停',
+        'waiting-external': '等待外部结果',
+        failed: '失败',
+        'needs-attention': '待处理',
+        draft: '草稿',
+        completed: '已完成',
+        cancelled: '已取消',
+      }[item.status]
+      rows.push({
+        key: 'web:' + item.id,
+        title: item.title,
+        blocked: item.blocked,
+        description:
+          (item.kind === 'article-publishing' ? '文章发布' : '网页事务') +
+          ' · ' +
+          status +
+          (item.blocked ? '' : '，停止后续自动操作并归档'),
+        command: { ...scope, action: 'archive', id: item.id, updatedAt: item.updatedAt },
+      })
+    }
+    for (const c of localConversations(path)) {
+      rows.push({
+        key: 'agent:' + c.id,
+        title: c.title,
+        description:
+          '本机会话 · ' +
+          (c.activeRunId ? '停止本次运行，确认结束后归档' : '只清除这次失败提醒，保留会话'),
+        blocked: c.queuedMessages?.length
+          ? '请先处理会话中的待发消息'
+          : !c.activeRunId && (c.loading || !['failed', 'interrupted'].includes(c.runStatus ?? ''))
+            ? '等待取得运行状态'
+            : undefined,
+        command: { ...scope, action: 'check' },
+        agent: { id: c.id, runId: c.activeRunId, updatedAt: c.updatedAt },
+      })
+    }
+  }
+  return { rows, history, warnings }
+}
+
+export async function applyCleanup(row: CleanupRow) {
+  const { command, agent } = row
+  if (row.blocked) throw Error(row.blocked)
+  checkOpen(command.path, command.closed)
+  const result = await window.cclinkStudio.workspaceState.backgroundWork(command)
+  if (!result.success) throw Error(result.error)
+  if (!agent) return
+  const current = () => useAgentStore.getState().conversations[agent.id]
+  checkOpen(command.path, command.closed)
+  if (
+    !localConversations(command.path).includes(current()) ||
+    current().activeRunId !== agent.runId ||
+    (!agent.runId && current().updatedAt !== agent.updatedAt) ||
+    current().queuedMessages?.length
+  )
+    throw Error('会话已变化，请重新检查')
+  if (!agent.runId) {
+    if (current().loading || !['failed', 'interrupted'].includes(current().runStatus ?? ''))
+      throw Error('会话状态已变化，请重新检查')
+    const handled = { ...useCleanupStore.getState().handled, [agent.id]: occurrence(current()) }
+    localStorage.setItem(handledPreference, JSON.stringify(handled))
+    useCleanupStore.setState({ handled })
+    return
+  }
+  const { createConversationRunController } =
+    await import('../agent-conversations/conversation-run-controller')
+  const before = await window.cclinkStudio.agent.getRunStatus(agent.id, agent.runId)
+  if (before?.workspaceKey !== command.path || current()?.activeRunId !== agent.runId)
+    throw Error('运行归属或状态已变化，请重新检查')
+  const abortResult = await createConversationRunController({ conversationId: agent.id }).abort()
+  if (abortResult.status !== 'accepted') throw Error('停止未确认，已保留会话')
+  for (let i = 0; i < 30 && current()?.activeRunId === agent.runId; i++) {
+    const record = await window.cclinkStudio.agent.getRunStatus(agent.id, agent.runId)
+    if (!record || record.workspaceKey !== command.path) break
+    if (record.status === 'cancelled' && current()?.activeRunId === agent.runId) {
+      useAgentStore.getState().applyRuntimeRunStatus(record)
+      break
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+  if (
+    current()?.activeRunId ||
+    current()?.loading ||
+    current()?.lastRunId !== agent.runId ||
+    current()?.runStatus !== 'cancelled'
+  )
+    throw Error('正在确认停止，稍后请重新检查')
+  checkOpen(command.path, command.closed)
+  const ref = current()?.runtime.workspaceRef
+  if (ref?.kind !== 'local' || ref.path !== command.path || current().queuedMessages?.length)
+    throw Error('会话已变化，请重新检查')
+  await useAgentStore.getState().archiveConversation(agent.id)
+}

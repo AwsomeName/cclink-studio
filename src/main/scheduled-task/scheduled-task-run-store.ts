@@ -79,6 +79,17 @@ export class ScheduledTaskRunStore {
     return this.occurrenceConflictTaskKeys.has(taskKey(workspaceId, taskId))
   }
 
+  async markHandled(run: ScheduledTaskRun, handledAt: number): Promise<void> {
+    const next = { ...run, handledAt }
+    try {
+      await this.put(next)
+    } catch (error) {
+      const index = this.ledger.runs.indexOf(next)
+      if (index >= 0) this.ledger.runs[index] = run
+      throw error
+    }
+  }
+
   async put(run: ScheduledTaskRun): Promise<void> {
     const index = this.ledger.runs.findIndex((candidate) => candidate.id === run.id)
     if (index === -1) this.ledger.runs.push(run)
@@ -165,6 +176,7 @@ function parseRun(value: unknown, migrateV1: boolean): ScheduledTaskRun {
     'scheduledFor',
     'status',
     'currentStep',
+    'handledAt',
     'createdAt',
     'startedAt',
     'finishedAt',
@@ -230,6 +242,9 @@ function parseRun(value: unknown, migrateV1: boolean): ScheduledTaskRun {
     trigger,
     scheduledFor,
     status,
+    ...(run.handledAt === undefined
+      ? {}
+      : { handledAt: requireInteger(run.handledAt, '提醒处理时间无效') }),
     currentStep: requireString(run.currentStep, '运行步骤无效'),
     createdAt: requireInteger(run.createdAt, '运行创建时间无效'),
     startedAt: parseNullableInteger(run.startedAt, '运行开始时间无效'),

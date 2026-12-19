@@ -1,4 +1,9 @@
 import {
+  projectWebWork,
+  webNeedsCleanup,
+  type BackgroundWorkRequest,
+} from '../../shared/background-work'
+import {
   eligibleCsdnRetryEffect,
   hasCsdnRetryAuthorization,
 } from '../../shared/article-publishing/csdn-retry'
@@ -277,9 +282,48 @@ export class WebAffairService {
     this.dueTimer.unref?.()
   }
 
+  inspectWork(workspaceId: string) {
+    return this.snapshot?.affairs.filter((a) => a.workspaceId === workspaceId).map(projectWebWork)
+  }
+
+  archiveWork(
+    input: Extract<BackgroundWorkRequest, { action: 'archive' }>,
+    verify: () => Promise<void>,
+  ) {
+    return this.enqueueScoped(input.id, input.workspaceId, async () => {
+      await verify()
+      const affair = this.findAffair(input.id)
+      if (
+        !affair ||
+        affair.updatedAt !== input.updatedAt ||
+        affair.workspaceRef.kind !== 'local' ||
+        affair.workspaceRef.path !== input.path ||
+        !webNeedsCleanup(affair)
+      )
+        return this.transitionError('事务状态或归属已变化，请重新检查')
+      const reason = projectWebWork(affair).blocked
+      if (reason) return this.transitionError(reason)
+      const now = this.timestamp()
+      const result = await this.persistAffair({
+        ...affair,
+        archivedAt: now,
+        updatedAt: now,
+        waitPlans: affair.waitPlans.map((p) =>
+          p.status === 'scheduled' ? { ...p, status: 'cancelled' } : p,
+        ),
+      })
+      if (result.success && !result.data.archivedAt)
+        return this.transitionError('未能确认事务已归档')
+      return result
+    })
+  }
+
   getSnapshot(): WebAffairOperationResult<WebAffairSnapshot> {
     if (!this.snapshot) return this.unavailable()
-    const data = structuredClone(this.snapshot)
+    const data = structuredClone({
+      ...this.snapshot,
+      affairs: this.snapshot.affairs.filter((a) => !a.archivedAt),
+    })
     // Project already-verified terminal facts for older stored plans without
     // rewriting the store or granting any action permission.
     for (const affair of data.affairs) {
@@ -298,6 +342,14 @@ export class WebAffairService {
         schemaVersion: 9,
         revision: result.data.revision,
         workspaceId,
+        archived: this.snapshot?.affairs
+          .filter((a) => a.workspaceId === workspaceId && a.archivedAt)
+          .map(({ id, title, archivedAt, events }) => ({
+            id,
+            title,
+            archivedAt,
+            events: structuredClone(events),
+          })),
         affairs: result.data.affairs.filter((affair) => affair.workspaceId === workspaceId),
         unassignedAffairCount: result.data.affairs.filter((affair) => affair.workspaceId === null)
           .length,
@@ -668,6 +720,7 @@ export class WebAffairService {
   ): Promise<void> {
     await this.enqueue(async () => {
       const candidates = (this.snapshot?.affairs ?? []).flatMap((affair) => {
+        if (affair.archivedAt) return []
         const attemptId = affair.articlePublishing?.execution.currentAttemptId
         const attempt = affair.attempts.find((candidate) => candidate.id === attemptId)
         const binding = attempt?.runtimeBindings.find(
@@ -2365,6 +2418,7 @@ export class WebAffairService {
         return this.invalid('图文动态当前仅支持最多九张本地图片，每张在原文引用一次')
       const conflicts = this.snapshot.affairs.filter(
         (a) =>
+          !a.archivedAt &&
           a.articlePublishing?.adapterId === adapterId &&
           a.articlePublishing.accountId === input.accountId &&
           !['cancelled', 'failed', 'published'].includes(a.articlePublishing.execution.status),
@@ -3960,6 +4014,7 @@ export class WebAffairService {
       let changed = false
       const timestamp = this.timestamp()
       const affairs = this.snapshot.affairs.map((affair) => {
+        if (affair.archivedAt) return affair
         const duePlans = affair.waitPlans.filter(
           (plan) => plan.status === 'scheduled' && new Date(plan.nextCheckAt).getTime() <= dueAt,
         )
@@ -4011,6 +4066,7 @@ export class WebAffairService {
     const now = this.timestamp()
     let changed = false
     const affairs = this.snapshot.affairs.map((affair) => {
+      if (affair.archivedAt) return affair
       const interrupted = affair.attempts.filter((attempt) =>
         ['preparing', 'running-ai', 'checking-runtime', 'verifying'].includes(attempt.status),
       )
@@ -7382,7 +7438,8 @@ export class WebAffairService {
 
   private async persistAffair(affair: WebAffair): Promise<WebAffairOperationResult<WebAffair>> {
     if (!this.snapshot) return this.unavailable()
-    if (affair.articlePublishing)
+    if (!this.findAffair(affair.id)) return this.immutable('事务已归档或不再可用')
+    if (affair.articlePublishing && !affair.archivedAt)
       affair = {
         ...affair,
         articlePublishing: foldArticlePublishingPlanResults(
@@ -7407,7 +7464,7 @@ export class WebAffairService {
   }
 
   private findAffair(id: string): WebAffair | undefined {
-    return this.snapshot?.affairs.find((item) => item.id === id)
+    return this.snapshot?.affairs.find((item) => item.id === id && !item.archivedAt)
   }
 
   private findAttempt(

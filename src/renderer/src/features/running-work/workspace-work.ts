@@ -1,3 +1,4 @@
+import { taskNeedsCleanup, webNeedsCleanup } from '@shared/background-work'
 import type { WorkspaceRef } from '@shared/workspace-ref'
 import type { ScheduledTaskSnapshot } from '@shared/scheduled-task/scheduled-task-types'
 import type { WebAffair } from '@shared/web-affairs/web-affair-types'
@@ -18,16 +19,10 @@ export async function inspectWorkspaceWork(path: string): Promise<WorkspaceWork>
     window.cclinkStudio.terminal.listSessions(),
   ])
   if (tasks.status === 'fulfilled' && tasks.value.success) {
-    result.tasks = tasks.value.tasks.filter(
-      (task) =>
-        task.activation.enabled ||
-        ['queued', 'running', 'interrupted', 'failed'].includes(task.latestRun?.status ?? ''),
-    )
+    result.tasks = tasks.value.tasks.filter(taskNeedsCleanup)
   } else result.errors.push('定时任务状态读取失败')
   if (affairs.status === 'fulfilled' && affairs.value.success) {
-    result.affairs = affairs.value.data.affairs.filter((affair) =>
-      ['active', 'needs-attention', 'waiting-external', 'paused', 'failed'].includes(affair.status),
-    )
+    result.affairs = affairs.value.data.affairs.filter(webNeedsCleanup)
   } else result.errors.push('网页事务状态读取失败')
   if (terminals.status === 'fulfilled') {
     result.terminals = terminals.value.filter(

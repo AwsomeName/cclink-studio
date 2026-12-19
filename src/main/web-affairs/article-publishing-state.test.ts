@@ -40,6 +40,46 @@ describe('article publishing persistent state', () => {
     await rm(directory, { recursive: true, force: true })
   })
 
+  it.each(['draft', 'running', 'result-unknown'] as const)(
+    'allows background cleanup only for inactive publication with no unknown submission (%s)',
+    async (stage) => {
+      const created =
+        stage === 'running'
+          ? await createStartedTask(directory, sourcePath, imagePath)
+          : await createDraftTask(directory, sourcePath, imagePath)
+      const snapshot = Reflect.get(created.service, 'snapshot') as WebAffairSnapshot
+      const affair = snapshot.affairs[0]
+      if (stage === 'result-unknown') {
+        affair.articlePublishing!.publication.status = 'result-unknown'
+      }
+      const result = await created.service.archiveWork(
+        {
+          action: 'archive',
+          path: directory,
+          closed: true,
+          workspaceId: WORKSPACE_ID,
+          id: affair.id,
+          updatedAt: affair.updatedAt,
+        },
+        async () => {},
+      )
+      expect(result.success).toBe(stage === 'draft')
+      if (stage === 'draft') {
+        const late = await created.service.startAttempt(
+          {
+            workspaceRef: { kind: 'local', path: directory },
+            affairId: affair.id,
+            nodeId: affair.flow.nodes[0].id,
+            accountId: ACCOUNT_ID,
+          },
+          WORKSPACE_ID,
+        )
+        expect(late.success).toBe(false)
+      }
+      await created.service.flush()
+    },
+  )
+
   it('refuses any publish action while a short-work task holds publishing at the draft', async () => {
     const created = await createStartedTask(directory, sourcePath, imagePath)
     const internal = Reflect.get(created.service, 'snapshot') as WebAffairSnapshot

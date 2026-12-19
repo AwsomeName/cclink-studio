@@ -70,6 +70,28 @@ afterEach(async () => {
 })
 
 describe('WorkspaceStateService', () => {
+  it('rechecks registered workspace identity, fixed roots, descendants and open state before cleanup', async () => {
+    const service = new WorkspaceStateService()
+    await service.loadState()
+    const fixed = await service.initializePersonalSpace()
+    const personal = fixed.personal!
+    const nested = join(personal.workspacePath, 'nested')
+    await mkdir(nested)
+    const action = vi.fn(async () => true)
+    for (const path of [personal.workspacePath, nested, workspaceA]) {
+      await service.getSnapshot(path)
+      const id = (await service.getLocalProjectId(path))!
+      if (path === workspaceA) {
+        await expect(service.withBackgroundWorkScope(path, id, true, null, action)).resolves.toBe(
+          true,
+        )
+        await service.setActiveLocalWorkspace(path)
+      }
+      await expect(service.withBackgroundWorkScope(path, id, true, null, action)).rejects.toThrow()
+    }
+    expect(action).toHaveBeenCalledTimes(1)
+    expect(service.getFixedSpaces()).toEqual(fixed)
+  })
   it('previews a bounded unique folder without touching existing data or following links', async () => {
     const service = new WorkspaceStateService()
     await service.loadState()

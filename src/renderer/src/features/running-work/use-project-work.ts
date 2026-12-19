@@ -7,7 +7,7 @@ const identity = '需要先打开项目确认身份'
 export async function readProjectWork(path: string): Promise<ProjectWork | null> {
   const result: ProjectWork = { path, tasks: [], affairs: [] }
   try {
-    // getSnapshot resolves a project identity. Check the known folder read-only first.
+    // Neither status reads nor the cleanup chooser should initialize or adopt a workspace.
     const tasks = await window.cclinkStudio.scheduledTasks.inspect(path)
     if (tasks.success) result.tasks = tasks.tasks
     else {
@@ -25,17 +25,9 @@ export async function readProjectWork(path: string): Promise<ProjectWork | null>
           result.reason = fallback
       }
     }
-    const web = await window.cclinkStudio.webAffairs.getSnapshot({
-      workspaceRef: { kind: 'local', path },
-    })
-    if (web.success) result.affairs = web.data.affairs
-    else
-      result.reason =
-        web.error.code === 'WORKSPACE_REQUIRED'
-          ? identity
-          : web.error.code === 'STORAGE_UNAVAILABLE'
-            ? '项目记录暂时不可用'
-            : fallback
+    const web = await window.cclinkStudio.workspaceState.backgroundWork({ action: 'summary', path })
+    if (web.success && web.affairs) result.affairs = web.affairs
+    else result.reason = web.success ? '项目记录暂时不可用' : web.error
   } catch {
     result.reason = fallback
   }

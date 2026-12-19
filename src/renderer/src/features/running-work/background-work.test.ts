@@ -130,11 +130,32 @@ describe('后台工作', () => {
     ).toEqual([
       ['pending', 'needs-attention'],
       ['failed', 'failed'],
-      ['running', 'active'],
-      ['running', 'waiting-external'],
-      ['running', 'paused'],
+      ['waiting', 'waiting-external'],
+      ['paused', 'paused'],
+      ['unknown', 'active'],
     ])
   })
+  it('hides processed history, keeps a new failure and separates active work from unstarted drafts', () => {
+    const previous = task('failed', 'old')
+    previous.latestRun!.handledAt = 123
+    const projects = [
+      {
+        ...project,
+        tasks: [previous, task('failed', 'new')],
+        affairs: [
+          { ...web('active'), archivedAt: '2026-12-12' },
+          { ...web('active'), live: true },
+          { ...web('active'), live: false, started: false },
+        ],
+      },
+    ]
+    expect(classifyWork({ ...empty, projects }).map((r) => r.group)).toEqual([
+      'failed',
+      'running',
+      'idle',
+    ])
+  })
+
   it('ignores only one occurrence per source, with a 200 entry limit', () => {
     const input = {
       ...empty,
@@ -183,10 +204,13 @@ describe('后台工作', () => {
       .mockResolvedValue({ success: true, tasks: [task('running')] })
     const getSnapshot = vi
       .fn()
-      .mockResolvedValueOnce({ success: false, error: { code: 'STORAGE_UNAVAILABLE' } })
-      .mockResolvedValue({ success: true, data: { affairs: [web('active')] } })
+      .mockResolvedValueOnce({ success: true })
+      .mockResolvedValue({ success: true, affairs: [web('active')] })
     vi.stubGlobal('window', {
-      cclinkStudio: { scheduledTasks: { inspect }, webAffairs: { getSnapshot } },
+      cclinkStudio: {
+        scheduledTasks: { inspect },
+        workspaceState: { backgroundWork: getSnapshot },
+      },
     })
     const result = await Promise.all(
       ['gone', 'unknown', 'error', 'partial', 'ok'].map(readProjectWork),

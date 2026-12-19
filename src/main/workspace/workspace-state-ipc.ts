@@ -1,3 +1,4 @@
+import type { BackgroundWorkRequest, BackgroundWorkResult } from '../../shared/background-work'
 import { workspaceHomeFile } from './studio-home'
 import { WorkspaceMemory } from './workspace-memory'
 import type { Evidence } from './workspace-memory-evidence'
@@ -33,7 +34,26 @@ export function registerWorkspaceStateIpc(
   getDiaryChangeTracker?: () => DiaryChangeTracker | null,
   requestBriefText?: (prompt: string, signal: AbortSignal) => Promise<string>,
   businessEvidence?: (root: string) => Promise<Evidence>,
+  backgroundWork?: (input: BackgroundWorkRequest) => Promise<BackgroundWorkResult>,
 ): void {
+  registerTrustedIpcContract(
+    workspaceStateIpcContracts.backgroundWork,
+    trustedRendererGuard,
+    async (_event, input): Promise<BackgroundWorkResult> => {
+      try {
+        if (!backgroundWork) throw Error('后台工作服务尚未就绪')
+        return await backgroundWork(input)
+      } catch (error) {
+        return {
+          success: false,
+          error:
+            error instanceof Error && !('code' in error)
+              ? error.message
+              : '无法访问项目或写入本机记录，请检查目录和权限',
+        }
+      }
+    },
+  )
   const memory = new WorkspaceMemory()
   registerTrustedIpcContract(
     workspaceStateIpcContracts.memory,

@@ -126,6 +126,7 @@ export const workspaceStateApi: WorkspaceStateApiContract = {
     ),
   clear: (workspacePath, ownerKey) =>
     invokeIpcContract(workspaceStateIpc.clear, workspacePath, ownerKey),
+  backgroundWork: (input) => invokeIpcContract(workspaceStateIpc.backgroundWork, input),
   listLocalWorkspaces: (ownerKey) =>
     invokeIpcContract(workspaceStateIpc.listLocalWorkspaces, ownerKey),
   diagnostics: () => invokeIpcContract(workspaceStateIpc.diagnostics),

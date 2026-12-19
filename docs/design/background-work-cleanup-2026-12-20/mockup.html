@@ -1,0 +1,930 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>后台工作清理 · CCLink Studio 交互原型</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    :root {
+      color-scheme: dark;
+      --line: #414449;
+      --muted: #acb1b9;
+      --blue: #84c5ff;
+      --good: #79d5b2;
+      --warn: #efc27a;
+      --red: #fa9188;
+    }
+    body {
+      margin: 0;
+      background: #151619;
+      color: #eceef1;
+      font:
+        14px/1.6 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+    }
+    main {
+      width: min(1160px, 96%);
+      margin: 3vh auto;
+    }
+    button,
+    input {
+      font: inherit;
+      accent-color: #1684d4;
+    }
+    button {
+      border: 1px solid transparent;
+      background: transparent;
+      color: inherit;
+      cursor: pointer;
+      padding: 6px 11px;
+      border-radius: 5px;
+      display: inline-flex;
+      gap: 7px;
+      align-items: center;
+      justify-content: center;
+    }
+    button:hover,
+    label:hover {
+      background: #ffffff0d;
+    }
+    button:focus-visible,
+    input:focus-visible {
+      outline: 2px solid var(--blue);
+      outline-offset: 2px;
+    }
+    button:disabled {
+      opacity: 0.48;
+      cursor: default;
+    }
+    svg {
+      width: 17px;
+      height: 17px;
+      flex: none;
+      vertical-align: -3px;
+    }
+    header,
+    .bar,
+    nav,
+    footer,
+    .line,
+    .heading,
+    .row,
+    .inline {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    header,
+    footer,
+    .heading,
+    .spread {
+      justify-content: space-between;
+      flex-wrap: wrap;
+    }
+    header {
+      margin-bottom: 16px;
+    }
+    h1,
+    h2,
+    h3,
+    p {
+      margin: 0;
+    }
+    h1 {
+      font-size: 20px;
+      letter-spacing: 0.04em;
+    }
+    h2 {
+      font-size: 18px;
+      font-weight: 600;
+    }
+    h3,
+    small,
+    .dim,
+    footer {
+      font-size: 13px;
+      color: var(--muted);
+    }
+    h3 {
+      font-size: 12px;
+      font-weight: 550;
+    }
+    nav {
+      gap: 3px;
+      flex-wrap: wrap;
+      font-size: 13px;
+    }
+    nav button[aria-pressed='true'] {
+      color: #ddecff;
+      background: #263d55;
+      border-color: #355675;
+    }
+    .app {
+      position: relative;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      overflow: hidden;
+      background: #1e1f21;
+      box-shadow: 0 20px 60px #0003;
+    }
+    .bar {
+      background: #27282b;
+      min-height: 46px;
+      padding: 0 15px;
+      font-size: 13px;
+      flex-wrap: wrap;
+      border-bottom: 1px solid #141517;
+    }
+    .dots {
+      width: 10px;
+      height: 10px;
+      border-radius: 100%;
+      background: #f66e67;
+      box-shadow:
+        17px 0 #edbd53,
+        34px 0 #60c668;
+      margin-right: 48px;
+    }
+    .tab {
+      padding: 11px 9px;
+      border-bottom: 2px solid transparent;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .tab.active {
+      border-color: #4ba9ee;
+      background: #323437;
+    }
+    .right {
+      margin-left: auto;
+    }
+    .desktop {
+      min-height: clamp(490px, 67vh, 760px);
+      display: flex;
+      position: relative;
+    }
+    aside {
+      background: #242528;
+      flex: 0 0 170px;
+      border-right: 1px solid #17181a;
+      padding: 24px 10px;
+      color: #bbc0c8;
+      font-size: 13px;
+    }
+    aside p {
+      padding: 7px 12px;
+      border-radius: 4px;
+    }
+    aside .active {
+      background: #323b45;
+      color: #d1e8ff;
+    }
+    .home {
+      padding: 48px 5% 30px;
+      width: calc(100% - 170px);
+    }
+    .sync {
+      margin-left: auto;
+      width: min(100%, 440px);
+      padding: 22px 2px;
+      border-top: 1px solid var(--line);
+      margin-top: 24px;
+    }
+    .sync p {
+      color: var(--muted);
+      margin: 12px 0 24px;
+    }
+    .good {
+      color: var(--good);
+    }
+    .warn {
+      color: var(--warn);
+    }
+    .bad {
+      color: var(--red);
+    }
+    .blue,
+    .link {
+      color: var(--blue);
+    }
+    .link {
+      font-size: 13px;
+      padding: 5px;
+    }
+    .status {
+      background: #0875bd;
+      padding: 0 10px;
+      min-height: 29px;
+      font-size: 12px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .status button {
+      padding: 3px 6px;
+      border-radius: 0;
+    }
+    .status svg {
+      width: 14px;
+      height: 14px;
+    }
+    .panel {
+      position: absolute;
+      bottom: 7px;
+      left: 9px;
+      width: min(444px, calc(100% - 18px));
+      background: #2b2c2f;
+      border: 1px solid #494a4e;
+      border-radius: 7px;
+      box-shadow: 0 12px 36px #0008;
+      font-size: 13px;
+      max-height: 97%;
+      overflow: auto;
+    }
+    .panel .heading {
+      padding: 9px 14px;
+      border-bottom: 1px solid var(--line);
+    }
+    .panel section {
+      padding: 9px 0;
+      border-bottom: 1px solid var(--line);
+    }
+    .panel h3 {
+      padding: 0 15px 5px;
+    }
+    .row {
+      padding: 6px 14px;
+      min-width: 0;
+      width: 100%;
+      text-align: left;
+      justify-content: flex-start;
+    }
+    .row span {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .row small {
+      white-space: nowrap;
+      margin-left: auto;
+      font-size: 12px;
+    }
+    .panel .manage {
+      width: 100%;
+      padding: 12px 15px;
+      justify-content: flex-start;
+      color: #96cfff;
+      background: #26425a55;
+    }
+    .manage:hover {
+      background: #31475b;
+    }
+    footer {
+      margin-top: 15px;
+    }
+    dialog {
+      width: min(558px, 95vw);
+      padding: 0;
+      background: #282a2e;
+      color: inherit;
+      border: 1px solid #4d5055;
+      border-radius: 10px;
+      box-shadow: 0 18px 80px #0009;
+      max-height: 94dvh;
+    }
+    dialog::backdrop {
+      background: #07090c99;
+    }
+    dialog .heading {
+      padding: 16px 20px 0;
+    }
+    .content {
+      padding: 12px 20px 20px;
+    }
+    .content > p,
+    .content > .dim {
+      margin-bottom: 14px;
+      overflow-wrap: anywhere;
+    }
+    .actions {
+      border-top: 1px solid var(--line);
+      padding: 14px 20px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      justify-content: flex-end;
+      flex-wrap: wrap;
+      background: #25272a;
+    }
+    .secondary,
+    .primary {
+      border-color: #50545a;
+      background: #36393e;
+      font-size: 13px;
+    }
+    .primary {
+      background: #0876c1;
+      border-color: #2685c7;
+      color: white;
+    }
+    .primary:hover {
+      background: #1385d2;
+    }
+    .choice {
+      display: flex;
+      align-items: center;
+      text-align: left;
+      justify-content: flex-start;
+      gap: 12px;
+      width: 100%;
+      padding: 13px 9px;
+      border-bottom: 1px solid var(--line);
+    }
+    .choice > span {
+      flex: 1;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .choice small {
+      display: block;
+      font-size: 12px;
+      margin-top: 3px;
+    }
+    .choice input {
+      width: 16px;
+      height: 16px;
+      flex: none;
+    }
+    label {
+      cursor: pointer;
+    }
+    .note {
+      padding: 10px 11px;
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      color: #a7dbc8;
+      background: #233a35;
+      border-radius: 5px;
+      font-size: 13px;
+      margin-top: 14px;
+    }
+    .note svg {
+      margin-top: 2px;
+    }
+    .note.caution {
+      background: #44392b;
+      color: #ffdaa2;
+    }
+    .x {
+      padding: 5px;
+      color: var(--muted);
+    }
+    @media (max-width: 950px) {
+      aside {
+        display: none;
+      }
+      .home {
+        width: 100%;
+        padding: 22px;
+      }
+      .sync {
+        margin: 10px 0;
+      }
+      .desktop:has(.panel) {
+        min-height: 590px;
+      }
+      .desktop:has(.panel) .home {
+        padding-top: 10px;
+      }
+      .sync p {
+        margin: 6px 0;
+      }
+      .sync {
+        padding: 10px 0;
+      }
+    }
+    @media (max-width: 650px) {
+      main {
+        margin: 12px auto;
+      }
+      .dots,
+      .wide {
+        display: none;
+      }
+      .bar {
+        padding: 0 4px;
+        gap: 0;
+      }
+      .tab {
+        padding: 9px 6px;
+      }
+      .status {
+        gap: 0;
+        padding: 0 4px;
+      }
+      .status button {
+        gap: 4px;
+      }
+      nav button {
+        padding: 5px 6px;
+      }
+      .panel {
+        font-size: 12px;
+      }
+      .home {
+        padding: 14px;
+      }
+      .choice {
+        gap: 6px;
+        padding: 10px 0;
+      }
+      .actions {
+        padding: 12px;
+      }
+      .content {
+        padding: 12px 16px;
+      }
+      .row {
+        gap: 6px;
+        padding: 6px 10px;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <div>
+        <h1>后台工作清理</h1>
+        <small>交互原型 · 仅使用示例数据</small>
+      </div>
+      <nav id="scenes" aria-label="切换演示场景"></nav>
+    </header>
+    <div class="app" id="app"></div>
+    <footer>
+      <span id="tip" aria-live="polite"></span
+      ><button id="reset" class="secondary">重置演示</button>
+    </footer>
+  </main>
+  <dialog id="box" aria-labelledby="title"></dialog>
+  <script>
+    const paths = {
+      home: 'M3 10 12 3 21 10V21H14V14H10V21H3Z',
+      folder: 'M2 5H10L12 8H22V20H2Z',
+      close: 'M6 6 18 18M6 18 18 6',
+      next: 'M9 5 16 12 9 19',
+      bell: 'M3 4H21V17H10L5 21V17H3ZM12 7V11M12 14V14.1',
+      fail: 'M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12M9 9 15 15M15 9 9 15',
+      pause: 'M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12M10 8V16M14 8V16',
+      check: 'M4 12 10 18 21 6',
+      shield: 'M12 2 21 6V11Q21 18 12 22Q3 18 3 11V6ZM8 12 11 15 16 9',
+      clock: 'M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12M12 6V12L16 14',
+      sync: 'M20 10A8 8 0 0 0 6 6L3 9M3 4V9H8M4 14A8 8 0 0 0 18 18L21 15M21 20V15H16',
+      archive: 'M3 4H21V9H3ZM5 9V20H19V9M10 13H14',
+    }
+    const svg = (key, color = '') =>
+      '<svg class="' +
+      color +
+      '" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="' +
+      paths[key] +
+      '"/></svg>'
+    const app = document.querySelector('#app'),
+      box = document.querySelector('#box'),
+      tip = document.querySelector('#tip')
+    const b = (action, label, cls = '', extra = '') =>
+      '<button data-do="' + action + '" class="' + cls + '" ' + extra + '>' + label + '</button>'
+    const note = (message, warn = false) =>
+      '<div class="note ' +
+      (warn ? 'caution' : '') +
+      '">' +
+      svg(warn ? 'bell' : 'shield') +
+      '<span>' +
+      message +
+      '</span></div>'
+    const names = ['已关闭项目', '关闭时清理', '身份冲突', '部分失败', '等待核验']
+    const root = '~/Desktop/archive-demo'
+    let scene,
+      open,
+      panel,
+      items,
+      chosen,
+      failed,
+      view,
+      closing,
+      synced,
+      justDone,
+      attempted,
+      onlyTasks
+    function reset(i) {
+      box.close()
+      scene = i
+      open = i === 1
+      panel = !open
+      synced = 0
+      failed = false
+      attempted = false
+      closing = false
+      onlyTasks = false
+      items = ['每日简报', '每周计划和总结', '旧项目资料整理：本月有哪些新进展？'].map(
+        (title, id) => ({ title, id, done: false, enabled: id < 2 }),
+      )
+      chosen = new Set()
+      document.querySelector('#scenes').innerHTML = names
+        .map((label, n) => b('scene' + n, label, '', 'aria-pressed="' + (n === scene) + '"'))
+        .join('')
+      render()
+      if (open) show('close')
+    }
+    function pending() {
+      return items.filter((t) => !t.done)
+    }
+    function render() {
+      const tasks = pending().filter((t) => t.id < 2),
+        article = !items[2].done,
+        waiting = scene === 4
+      const row = (icon, color, title, source) =>
+        '<div class="row">' +
+        svg(icon, color) +
+        '<span title="' +
+        title +
+        '">' +
+        title +
+        '</span><small>' +
+        source +
+        '</small></div>'
+      const pop =
+        '<div class="panel"><div class="heading"><strong>后台工作</strong>' +
+        b('toggle', svg('close'), 'x', 'aria-label="收起后台工作"') +
+        '</div>' +
+        '<section><h3>需要你处理</h3>' +
+        row('bell', 'warn', '确认调研范围', '临时项目 · 小研') +
+        row('bell', 'warn', '补充原始需求', '临时项目 · 小研') +
+        tasks.map((t) => row('fail', 'bad', t.title, 'archive-demo')).join('') +
+        '</section>' +
+        (article
+          ? '<section><h3>' +
+            (waiting ? '等待外部结果 · 待核验' : '已暂停') +
+            '</h3>' +
+            row(
+              waiting ? 'clock' : 'pause',
+              waiting ? 'warn' : 'blue',
+              items[2].title,
+              'archive-demo',
+            ) +
+            '</section>'
+          : '') +
+        b(
+          'list',
+          svg('folder') + '管理已关闭项目 <span class="right">' + svg('next') + '</span>',
+          'manage',
+        ) +
+        '</div>'
+      app.innerHTML =
+        '<div class="bar"><i class="dots"></i><span class="tab ' +
+        (!open ? 'active' : '') +
+        '">' +
+        svg('home') +
+        '我的空间</span><span class="tab">我的公司</span><span class="tab">临时项目</span>' +
+        (open
+          ? '<span class="tab active">archive-demo ' +
+            b('close', svg('close'), 'x', 'aria-label="关闭项目"') +
+            '</span>'
+          : '') +
+        '<small class="right wide">CCLink Studio</small></div>' +
+        '<div class="desktop"><aside><p class="active">首页</p><p>日记</p><p>计划</p><p>定时任务</p></aside><div class="home">' +
+        (open
+          ? '<h2>archive-demo</h2><p class="dim">普通本地项目</p>'
+          : '<h2>我的空间</h2><div class="sync"><div class="line spread"><strong>' +
+            svg('sync', 'blue') +
+            '　我的空间同步</strong><small class="good">' +
+            svg('check') +
+            ' 已同步</small></div><p>~/CCLink Studio/我的空间<br>自动同步已开启 · 进入时和每个整点同步</p><div class="line spread">' +
+            b('sync', '模拟同步', 'secondary') +
+            '<small aria-live="polite">' +
+            (synced ? '第 ' + synced + ' 次模拟同步成功' : '仅演示，不访问 Git') +
+            '</small></div></div>') +
+        '</div>' +
+        (panel ? pop : '') +
+        '</div><div class="status">' +
+        b(
+          'toggle',
+          svg('bell') +
+            '2 待决' +
+            (tasks.length ? ' · ' + svg('fail') + tasks.length + ' 失败' : '') +
+            (article
+              ? ' · ' + svg(waiting ? 'clock' : 'pause') + (waiting ? '1 等待' : '1 暂停')
+              : ''),
+          '',
+          'aria-label="后台工作" aria-expanded="' + panel + '"',
+        ) +
+        '<span class="right">' +
+        (!open ? svg('sync') + ' 已同步' : '本地项目') +
+        '</span></div>'
+      tip.textContent = open
+        ? '点击项目名旁的 ×，选择关闭方式。'
+        : pending().length
+          ? '从左下角「后台工作」进入「管理已关闭项目」。'
+          : '旧提醒已清理。可查看历史、模拟同步或模拟重启。'
+    }
+    function desc(t) {
+      if (t.done) return t.outcome
+      if (t.id === 2)
+        return scene === 4
+          ? '文章发布 · 平台结果未知，保留核验提醒'
+          : '文章发布 · 已暂停，归档并停止后续自动操作'
+      return '定时任务 · ' + (t.enabled ? '停用本机计划，' : '已停用，') + '消除这次失败提醒'
+    }
+    function modal(title, content, actions) {
+      box.innerHTML =
+        '<div class="heading"><h2 id="title">' +
+        title +
+        '</h2>' +
+        b('cancel', svg('close'), 'x', 'aria-label="取消并关闭"') +
+        '</div><div class="content">' +
+        content +
+        '</div><div class="actions">' +
+        actions +
+        '</div>'
+      if (!box.open) box.showModal()
+      box.querySelector('button').focus()
+    }
+    const cancel = b('cancel', '取消', 'secondary')
+    const keep = note(
+      '只处理本机选中项。保留运行历史和共享任务文件，「我的空间」的同步、Git 设置和任务保持原样。',
+    )
+    function option(action, label, detail) {
+      return b(
+        action,
+        '<span><strong>' + label + '</strong><small>' + detail + '</small></span>' + svg('next'),
+        'choice',
+      )
+    }
+    function eligible() {
+      return pending().filter((t) => !(t.id === 2 && (scene === 4 || onlyTasks)) && scene !== 2)
+    }
+    function preview(mode) {
+      closing = open
+      onlyTasks = mode === 'disable'
+      chosen = new Set(eligible().map((t) => t.id))
+      show('preview')
+    }
+    function show(page) {
+      view = page
+      const listed = pending()
+      const back = b(closing ? 'close' : 'list', '返回', 'secondary')
+      if (page === 'close') {
+        closing = true
+        modal(
+          '关闭「archive-demo」？',
+          '<p class="dim">' +
+            root +
+            '</p>' +
+            option('view', '仅关闭视图', '保留全部后台工作，之后可以从状态栏管理。') +
+            (items.some((t) => t.enabled)
+              ? option('disable', '关闭并停用定时任务', '只暂停本机计划，保留失败提醒和未完事务。')
+              : '') +
+            option(
+              'cleanup',
+              '关闭并停止后台工作',
+              '选择要停用的计划、要清除的失败提醒和要归档的事务。',
+            ),
+          cancel,
+        )
+      }
+      if (page === 'list') {
+        closing = false
+        modal(
+          '管理已关闭项目',
+          '<p class="dim">在本机处理遗留工作，无需重新打开项目。</p>' +
+            (!open
+              ? option(
+                  'cleanup',
+                  'archive-demo',
+                  root +
+                    '<br>' +
+                    (scene === 2
+                      ? '工作空间身份冲突'
+                      : listed.length
+                        ? '待处理 ' + listed.length + ' 项'
+                        : '已清理 · 查看历史'),
+                )
+              : '<p>没有已关闭的项目。</p>') +
+            note('固定入口「我的空间」「我的公司」不参与批量清理。'),
+          b('cancel', '完成', 'secondary'),
+        )
+      }
+      if (page === 'preview') {
+        if (scene === 2) {
+          modal(
+            '暂不能批量清理',
+            '<p>旧项目和「我的空间」使用相同的工作空间 ID，停用同一计划可能影响两边。</p><div class="choice"><span>archive-demo<small>' +
+              root +
+              '</small></span></div><div class="choice"><span>我的空间<small>~/CCLink Studio/我的空间</small></span></div>' +
+              note(
+                '请先核对固定入口的目录和身份。若已原位接入「我的空间」，请在该空间内逐项管理。未改动任何任务或同步设置。',
+                true,
+              ),
+            back + b('recheck', '重新检查', 'secondary'),
+          )
+          return
+        }
+        const choices = listed
+          .filter((t) => !onlyTasks || (t.id < 2 && t.enabled))
+          .map((t) => {
+            const blocked = scene === 4 && t.id === 2
+            return (
+              '<label class="choice"><input type="checkbox" value="' +
+              t.id +
+              '" ' +
+              (chosen.has(t.id) ? 'checked ' : '') +
+              (blocked ? 'disabled' : '') +
+              '><span>' +
+              t.title +
+              '<small class="' +
+              (blocked ? 'warn' : '') +
+              '">' +
+              (onlyTasks ? '本机已启用 · 仅停用计划' : desc(t)) +
+              '</small></span>' +
+              svg(
+                t.id < 2 ? 'fail' : blocked ? 'clock' : 'pause',
+                t.id < 2 ? 'bad' : blocked ? 'warn' : 'blue',
+              ) +
+              '</label>'
+            )
+          })
+          .join('')
+        const history = items
+          .filter((t) => t.done)
+          .map(
+            (t) =>
+              '<div class="choice">' +
+              svg('check', 'good') +
+              '<span>' +
+              t.title +
+              '<small>' +
+              desc(t) +
+              '</small></span></div>',
+          )
+          .join('')
+        const title = onlyTasks
+          ? '关闭并停用定时任务'
+          : !listed.length
+            ? '清理历史'
+            : closing
+              ? '关闭并停止后台工作'
+              : '清理后台工作'
+        modal(
+          title,
+          '<p class="dim">archive-demo · ' +
+            (open ? '已打开' : '已关闭') +
+            '<br>' +
+            root +
+            '</p>' +
+            (choices ? '<h3>仅处理勾选项，其他工作保持原样</h3>' + choices : '') +
+            (scene === 4
+              ? note('请回原事务核对平台结果。清理不会重新提交或代为确认发布。', true)
+              : '') +
+            (history ? '<h3>已处理</h3>' + history : '') +
+            keep,
+          back + (eligible().length ? b('apply', '', 'primary', 'id="apply"') : ''),
+        )
+        count()
+      }
+      if (page === 'result') {
+        const n = justDone.length
+        const remaining = listed.length
+        const rows = justDone
+          .map(
+            (t) =>
+              '<div class="choice">' +
+              svg('check', 'good') +
+              '<span>' +
+              t.title +
+              '<small>' +
+              t.outcome +
+              '</small></span></div>',
+          )
+          .join('')
+        modal(
+          failed
+            ? '有 1 项未完成'
+            : onlyTasks
+              ? '已关闭并停用所选计划'
+              : remaining
+                ? '已处理 ' + n + ' 项'
+                : '后台工作已清理',
+          '<p class="dim">archive-demo · ' +
+            (open ? '仍然打开' : '已关闭') +
+            '</p>' +
+            rows +
+            (failed
+              ? note(
+                  '「每周计划和总结」停用失败，本机记录暂时不可写。计划仍然启用，失败提醒保留。',
+                  true,
+                )
+              : '') +
+            (remaining
+              ? '<p class="dim">仍保留 ' + remaining + ' 项提醒，包括未处理的工作。</p>'
+              : '') +
+            keep,
+          (failed ? b('retry', '仅重试失败项', 'primary') : '') +
+            b('cancel', '完成', failed ? 'secondary' : 'primary'),
+        )
+      }
+    }
+    function count() {
+      const btn = document.querySelector('#apply')
+      if (!btn) return
+      btn.disabled = !chosen.size
+      btn.textContent =
+        (onlyTasks ? '停用并关闭' : closing ? '清理并关闭' : '确认清理') + '（' + chosen.size + '）'
+    }
+    function apply() {
+      justDone = []
+      failed = false
+      for (const t of eligible()) {
+        if (!chosen.has(t.id)) continue
+        if (scene === 3 && t.id === 1 && !attempted) {
+          failed = true
+          continue
+        }
+        if (t.id < 2) t.enabled = false
+        t.done = !onlyTasks
+        t.outcome = onlyTasks
+          ? '本机计划已停用，保留失败提醒'
+          : t.id < 2
+            ? '本机计划已停用，旧失败已处理'
+            : '事务已归档，保留原有执行历史'
+        justDone.push(t)
+      }
+      if (failed) attempted = true
+      if (closing && !failed) open = false
+      panel = true
+      render()
+      show('result')
+    }
+    box.onchange = (e) => {
+      const id = Number(e.target.value)
+      if (e.target.checked) chosen.add(id)
+      else chosen.delete(id)
+      count()
+    }
+    document.addEventListener('click', (e) => {
+      const action = e.target.closest('button')?.dataset.do
+      if (!action) return
+      if (action.startsWith('scene')) return reset(Number(action.slice(5)))
+      switch (action) {
+        case 'toggle':
+          panel = !panel
+          render()
+          break
+        case 'sync':
+          synced++
+          render()
+          break
+        case 'restart':
+          panel = true
+          render()
+          tip.textContent = '模拟重启后，按保留的示例记录重建提醒。'
+          break
+        case 'close':
+        case 'list':
+          show(action)
+          break
+        case 'cancel':
+          box.close()
+          break
+        case 'cleanup':
+        case 'disable':
+          preview(action)
+          break
+        case 'view':
+          open = false
+          panel = true
+          box.close()
+          render()
+          break
+        case 'apply':
+          apply()
+          break
+        case 'retry':
+          chosen = new Set([1])
+          apply()
+          break
+        case 'recheck':
+          show('preview')
+          box.querySelector('.caution span').prepend('重新检查后身份仍冲突。')
+          break
+      }
+    })
+    document.querySelector('#reset').onclick = () => reset(scene)
+    document
+      .querySelector('#reset')
+      .insertAdjacentHTML('beforebegin', b('restart', svg('sync') + '模拟重启', 'secondary right'))
+    reset(0)
+  </script>
+</html>

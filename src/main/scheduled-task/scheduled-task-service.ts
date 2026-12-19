@@ -1,3 +1,4 @@
+import type { StopTaskRequest } from '../../shared/background-work'
 import { ReminderStore } from './reminder-store'
 import { StudioNotifications } from './studio-notifications'
 import { DEFAULT_SETTINGS, type AppSettings } from '../../shared/settings-constants'
@@ -55,6 +56,7 @@ import { calculateNextRunAt } from '../../shared/scheduled-task/schedule-calcula
 import {
   ScheduledTaskAgentRunner,
   ScheduledTaskSkippedError,
+  ScheduledTaskCancelledError,
   type ScheduledTaskAgentRunnerOptions,
   type ScheduledTaskRunExecutor,
 } from './scheduled-task-agent-runner'
@@ -521,37 +523,41 @@ export class ScheduledTaskService {
   }
 
   async list(workspacePath: string): Promise<ScheduledTaskListResult> {
-    try {
-      const context = await this.resolveWorkspace(workspacePath, false)
-      this.assertActivationStoreAvailable()
-      await this.moveInstructionsToFiles(context.workspacePath, context.workspaceId)
-      const { definitions, issues } = await this.readDefinitions(context.workspacePath)
-      await this.reconcileDefinitionActivations(context.workspaceId, definitions, issues)
-      return {
-        success: true,
-        ...(issues.length ? { issues } : {}),
-        tasks: definitions
-          .map((definition) => this.createSnapshot(definition, context.workspaceId))
-          .sort((left, right) => right.definition.updatedAt - left.definition.updatedAt),
+    return this.enqueue(async () => {
+      try {
+        const context = await this.resolveWorkspace(workspacePath, false)
+        this.assertActivationStoreAvailable()
+        await this.moveInstructionsToFiles(context.workspacePath, context.workspaceId)
+        const { definitions, issues } = await this.readDefinitions(context.workspacePath)
+        await this.reconcileDefinitionActivations(context.workspaceId, definitions, issues)
+        return {
+          success: true,
+          ...(issues.length ? { issues } : {}),
+          tasks: definitions
+            .map((definition) => this.createSnapshot(definition, context.workspaceId))
+            .sort((left, right) => right.definition.updatedAt - left.definition.updatedAt),
+        }
+      } catch (error) {
+        return { success: false, tasks: [], error: toFailure(error) }
       }
-    } catch (error) {
-      return { success: false, tasks: [], error: toFailure(error) }
-    }
+    })
   }
 
   async get(workspacePath: string, taskId: string): Promise<ScheduledTaskOperationResult> {
-    try {
-      const context = await this.resolveWorkspace(workspacePath, false)
-      this.assertActivationStoreAvailable()
-      const definition = await this.readDefinition(context.workspacePath, taskId)
-      await this.reconcileDefinitionActivations(context.workspaceId, [definition], [])
-      return {
-        success: true,
-        task: this.createSnapshot(definition, context.workspaceId),
+    return this.enqueue(async () => {
+      try {
+        const context = await this.resolveWorkspace(workspacePath, false)
+        this.assertActivationStoreAvailable()
+        const definition = await this.readDefinition(context.workspacePath, taskId)
+        await this.reconcileDefinitionActivations(context.workspaceId, [definition], [], taskId)
+        return {
+          success: true,
+          task: this.createSnapshot(definition, context.workspaceId),
+        }
+      } catch (error) {
+        return { success: false, error: toFailure(error) }
       }
-    } catch (error) {
-      return { success: false, error: toFailure(error) }
-    }
+    })
   }
 
   async exportBundle(workspacePath: string, taskIds: string[]): Promise<ScheduledTaskBundleResult> {
@@ -728,6 +734,95 @@ export class ScheduledTaskService {
       } catch (error) {
         return { success: false, error: toFailure(error) }
       }
+    })
+  }
+
+  /** Explicit per-device cleanup. No definition migration, project writes or Git operations. */
+  async stopWorkspaceTask(input: StopTaskRequest, verify: () => Promise<void>): Promise<void> {
+    await this.enqueue(async () => {
+      this.assertRunStoreAvailable()
+      const { path, id, workspaceId } = input
+      const snapshot = await this.inspect(path)
+      const task = snapshot.tasks.find((t) => t.definition.id === id)
+      if (!snapshot.success || !task) throw Error('任务无法读取，请重新检查')
+      const { definition, activation, latestRun: run } = task
+      await verify()
+      if (
+        activation.workspaceId !== workspaceId ||
+        activation.workspaceRef.path !== path ||
+        definition.revision !== input.revision ||
+        definition.executionDigest !== input.digest ||
+        (run?.id ?? null) !== input.runId ||
+        (run?.status ?? null) !== input.status ||
+        (run && run.workspaceId !== workspaceId) ||
+        (input.enabled !== activation.enabled &&
+          !(input.clearFailure && input.enabled && !activation.enabled && run))
+      )
+        throw Error('任务归属或状态已变化，请重新检查')
+      const others = this.runStore
+        .list()
+        .some(
+          (r) =>
+            r.taskId === id &&
+            r.workspaceId === workspaceId &&
+            r.id !== run?.id &&
+            ['running', 'queued'].includes(r.status),
+        )
+      if (others) throw Error('还有其他运行，请先核对任务历史')
+      if (activation.enabled) {
+        const key = activationKey(workspaceId, id)
+        this.activationFile.activations[key] = this.createActivation(
+          definition,
+          workspaceId,
+          false,
+          activation,
+        )
+        try {
+          await this.writeActivationFile()
+        } catch (error) {
+          this.activationFile.activations[key] = activation
+          throw error
+        }
+        this.armScheduler()
+        this.notifyChanged(path)
+      }
+      if (
+        !input.clearFailure ||
+        !run ||
+        !['queued', 'running', 'failed', 'interrupted'].includes(run.status)
+      )
+        return
+      const current = this.runStore.get(run.id)
+      if (!current || current.status !== input.status)
+        throw Error('计划已停用，运行状态已变化，请重新检查')
+      if (current.status === 'queued') {
+        const index = this.runQueue.indexOf(run.id)
+        if (index >= 0) this.runQueue.splice(index, 1)
+        await this.updateRun(current, {
+          status: 'cancelled',
+          currentStep: '清理后台工作时取消排队',
+          finishedAt: this.now(),
+        })
+      } else if (current.status === 'running') {
+        if (!this.runExecutor || this.currentRunId !== current.id)
+          throw Error('计划已停用，运行状态待核实')
+        await this.runExecutor.cancel(current.id, true)
+        // Cancellation is asynchronous. Success requires a terminal record from processQueue.
+        for (let i = 0; i < 50 && this.currentRunId === current.id; i++) {
+          await new Promise((resolve) => setTimeout(resolve, 40))
+        }
+        if (
+          this.currentRunId === current.id ||
+          this.runStore.get(current.id)?.status !== 'cancelled'
+        )
+          throw Error('计划已停用，停止执行尚未确认，请重新检查')
+      } else if (['failed', 'interrupted'].includes(current.status)) {
+        await this.runStore.markHandled(current, this.now())
+        this.notifyChanged(path)
+      }
+      const saved = (await this.runStore.listPersisted(path, id)).find((r) => r.id === run.id)
+      if (!saved || (!saved.handledAt && saved.status !== 'cancelled'))
+        throw Error('尚未确认停止，请重新检查')
     })
   }
 
@@ -1255,6 +1350,11 @@ export class ScheduledTaskService {
     }
     this.currentRunId = run.id
     let definition = await this.readDefinition(run.workspaceRef.path, run.taskId).catch(() => null)
+    if (this.runStore.get(run.id)?.status !== 'queued') {
+      if (this.currentRunId === run.id) this.currentRunId = null
+      void this.processQueue()
+      return
+    }
     const activation = this.activationFile.activations[activationKey(run.workspaceId, run.taskId)]
     if (
       !definition ||
@@ -1396,7 +1496,13 @@ export class ScheduledTaskService {
       }
     } catch (error) {
       const current = this.runStore.get(run.id)
-      if (current?.status === 'running' && error instanceof ScheduledTaskSkippedError) {
+      if (current?.status === 'running' && error instanceof ScheduledTaskCancelledError) {
+        await this.updateRun(current, {
+          status: 'cancelled',
+          currentStep: '已由用户取消',
+          finishedAt: this.now(),
+        })
+      } else if (current?.status === 'running' && error instanceof ScheduledTaskSkippedError) {
         await this.updateRun(current, {
           status: 'skipped',
           currentStep: error.message,
@@ -1569,6 +1675,7 @@ export class ScheduledTaskService {
             taskId,
             values[0].source,
             values[0].filePath,
+            recover,
           ),
         )
       } catch (error) {
@@ -1692,6 +1799,7 @@ export class ScheduledTaskService {
     taskId: string,
     source: ScheduledTaskDefinitionSource,
     filePath: string,
+    adoptConfirmation = true,
   ): Promise<ScheduledTaskDefinition> {
     await assertDefinitionPathSafe(workspacePath, source, filePath)
     const contents = await readFile(filePath, 'utf-8')
@@ -1713,7 +1821,7 @@ export class ScheduledTaskService {
     definition.instructionFile = instructionFile
     try {
       definition.instruction = await readInstructionFile(workspacePath, instructionFile)
-      this.adoptInlineConfirmation(definition)
+      if (adoptConfirmation) this.adoptInlineConfirmation(definition)
     } catch (error) {
       definition.instruction = ''
       definition.instructionProblem = isMissingFileError(error)
@@ -1892,34 +2000,31 @@ export class ScheduledTaskService {
       !this.runStore
         .list(workspacePath, definition.id)
         .some((run) => run.status === 'queued' || run.status === 'running')
-    if (!(await this.readDefinitions(workspacePath)).definitions.some(needsMove)) return
-    await this.enqueue(async () => {
-      const { definitions, issues } = await this.readDefinitions(workspacePath)
-      const blocked = new Set(issues.map((issue) => issue.taskId))
-      // Stable order, so colliding titles get the same names on every computer.
-      for (const definition of definitions.sort((a, b) => a.id.localeCompare(b.id))) {
-        if (!needsMove(definition) || blocked.has(definition.id)) continue
-        try {
-          const moved = await this.giveInstructionFile(workspacePath, definition, definitions)
-          const activation =
-            this.activationFile.activations[activationKey(workspaceId, definition.id)]
-          const confirmed = activation?.confirmedExecutionDigest === definition.executionDigest
-          await this.writeDefinition(workspacePath, moved)
-          await retireLegacyDiaryTemplate(workspacePath, moved)
-          Object.assign(definition, moved)
-          if (activation && confirmed) {
-            activation.confirmedExecutionDigest = moved.executionDigest
-            await this.writeActivationFile()
-          }
-        } catch (error) {
-          // The inline text still works; the next listing tries again.
-          console.warn(
-            `[ScheduledTaskService] 任务内容未能移到 md 文件: task=${shortId(definition.id)}`,
-            error,
-          )
+    const { definitions, issues } = await this.readDefinitions(workspacePath)
+    const blocked = new Set(issues.map((issue) => issue.taskId))
+    // Stable order, so colliding titles get the same names on every computer.
+    for (const definition of definitions.sort((a, b) => a.id.localeCompare(b.id))) {
+      if (!needsMove(definition) || blocked.has(definition.id)) continue
+      try {
+        const moved = await this.giveInstructionFile(workspacePath, definition, definitions)
+        const activation =
+          this.activationFile.activations[activationKey(workspaceId, definition.id)]
+        const confirmed = activation?.confirmedExecutionDigest === definition.executionDigest
+        await this.writeDefinition(workspacePath, moved)
+        await retireLegacyDiaryTemplate(workspacePath, moved)
+        Object.assign(definition, moved)
+        if (activation && confirmed) {
+          activation.confirmedExecutionDigest = moved.executionDigest
+          await this.writeActivationFile()
         }
+      } catch (error) {
+        // The inline text still works; the next listing tries again.
+        console.warn(
+          `[ScheduledTaskService] 任务内容未能移到 md 文件: task=${shortId(definition.id)}`,
+          error,
+        )
       }
-    })
+    }
   }
 
   /**
@@ -2142,12 +2247,17 @@ export class ScheduledTaskService {
     workspaceId: string,
     definitions: ScheduledTaskDefinition[],
     issues: ScheduledTaskDefinitionIssue[],
+    onlyTaskId?: string,
   ): Promise<void> {
     let changed = this.activationAdopted
     const byId = new Map(definitions.map((definition) => [definition.id, definition]))
     const conflictingIds = new Set(issues.flatMap((issue) => issue.taskId ?? []))
     for (const activation of Object.values(this.activationFile.activations)) {
-      if (activation.workspaceId !== workspaceId) continue
+      if (
+        activation.workspaceId !== workspaceId ||
+        (onlyTaskId && onlyTaskId !== activation.taskId)
+      )
+        continue
       const definition = byId.get(activation.taskId)
       if (!definition || conflictingIds.has(activation.taskId)) {
         if (!definition && !conflictingIds.has(activation.taskId)) {

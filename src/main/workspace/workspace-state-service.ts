@@ -1433,6 +1433,51 @@ export class WorkspaceStateService {
     await this.inspectFixedIdentity(path, projectId)
   }
 
+  async registeredWorkIdentity(path: string, ownerKey: string | null) {
+    const entry = this.listLocalWorkspaces(ownerKey).find((w) => w.workspacePath === path)
+    if (!entry?.projectId) throw Error('项目未登记或身份已变化，请重新检查')
+    const ref = await this.inspectFixedIdentity(path, entry.projectId)
+    if (ref.workspacePath !== path) throw Error('目录别名不能用于清理')
+    return ref
+  }
+
+  /** Serialize explicit cleanup with fixed-space rebinding. Never initialize, adopt or repair a root. */
+  withBackgroundWorkScope<T>(
+    path: string,
+    workspaceId: string,
+    closed: boolean,
+    ownerKey: string | null,
+    perform: (verify: () => Promise<void>) => Promise<T>,
+  ): Promise<T> {
+    return this.fixedOperation(async () => {
+      const verify = async () => {
+        const ref = await this.registeredWorkIdentity(path, ownerKey)
+        if (ref.projectId !== workspaceId) throw Error('项目登记已变化，请重新检查')
+        const fixed = this.getFixedSpaces()
+        for (const bound of [fixed.personal, fixed.company]) {
+          if (!bound) continue
+          try {
+            this.assertIndependent(ref, bound)
+          } catch {
+            throw Error('目录或身份与固定空间重叠，不能批量清理。请在固定空间内逐项管理。')
+          }
+        }
+        const strip = this.getCentralSnapshot(null, null).sections.projectStrip as
+          | { openProjectPaths?: string[] }
+          | undefined
+        const active = this.getActiveLocalWorkspace().workspacePath === path
+        if (
+          (closed && active) ||
+          (Array.isArray(strip?.openProjectPaths) &&
+            (active || strip.openProjectPaths.includes(path)) === closed)
+        )
+          throw Error('项目打开状态已变化，请刷新后重试')
+      }
+      await verify()
+      return perform(verify)
+    })
+  }
+
   private async inspectFixedIdentity(path: string, expectedId?: string): Promise<FixedSpaceRef> {
     this.assertCentralStateAvailable()
     const root = await this.resolveLocalWorkspacePath(path)

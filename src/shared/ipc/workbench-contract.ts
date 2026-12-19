@@ -1,3 +1,4 @@
+import { backgroundWorkRequest } from '../background-work'
 import { hubAction, hubImageInput } from '../project-hub'
 import { homeFileRequest } from '../studio-home'
 import { memoryRequest } from '../workspace-memory'
@@ -453,6 +454,9 @@ export const workspaceStateIpcContracts = {
       success: false,
       error: error instanceof Error ? error.message : String(error),
     }),
+  ),
+  backgroundWork: bindIpcParser(workspaceStateIpc.backgroundWork, (args) =>
+    ipcArgs(backgroundWorkRequest.parse(args[0])),
   ),
   listLocalWorkspaces: bindIpcParser(workspaceStateIpc.listLocalWorkspaces, (args) =>
     ipcArgs(workspaceStateOwnerKeySchema.parse(args[0])),

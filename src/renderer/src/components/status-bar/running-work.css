@@ -163,3 +163,15 @@
   padding: 15px;
   overflow-wrap: anywhere;
 }
+.background-work .work-manage {
+  color: var(--accent-foreground, #68b4ef);
+  justify-content: space-between;
+}
+.background-work .work-paused,
+.background-work .work-waiting,
+.background-work .work-idle {
+  color: #72bcfa;
+}
+.background-work .work-unknown {
+  color: #e7ae62;
+}

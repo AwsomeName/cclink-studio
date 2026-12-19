@@ -52,7 +52,7 @@ export interface ScheduledTaskAgentRunResult {
   generationError?: string
 }
 
-class ScheduledTaskCancelledError extends Error {}
+export class ScheduledTaskCancelledError extends Error {}
 
 /** Nothing was generated on purpose (e.g. today's diary already exists); not a failure. */
 export class ScheduledTaskSkippedError extends Error {}
@@ -69,7 +69,7 @@ export interface ScheduledTaskAgentRunnerOptions {
 
 export interface ScheduledTaskRunExecutor {
   run(input: ScheduledTaskAgentRunInput): Promise<ScheduledTaskAgentRunResult>
-  cancel(runId: string): Promise<void>
+  cancel(runId: string, confirm?: boolean): Promise<void>
 }
 
 interface ActiveAgentRun {
@@ -78,6 +78,7 @@ interface ActiveAgentRun {
   unsubscribe: () => void
   timeout: ReturnType<typeof setTimeout> | null
   cancelled: boolean
+  stopping?: Promise<void>
 }
 
 export class ScheduledTaskAgentRunner implements ScheduledTaskRunExecutor {
@@ -238,13 +239,16 @@ export class ScheduledTaskAgentRunner implements ScheduledTaskRunExecutor {
           settle(() => rejectPromise(error instanceof Error ? error : new Error(String(error))))
         })
     })
-      .then((value) => {
+      .then(async (value) => {
+        if (active.stopping) await active.stopping
+        assertNotCancelled(active)
         if (Buffer.byteLength(value, 'utf-8') > MAX_OUTPUT_BYTES) {
           throw new Error('Agent 生成的 Markdown 超过 2 MiB')
         }
         return value
       })
-      .catch((error: unknown) => {
+      .catch(async (error: unknown) => {
+        if (active.stopping) await active.stopping
         assertNotCancelled(active)
         const template = definition.outputPolicy.failureTemplate
         if (error instanceof ScheduledTaskCancelledError || !template?.trim()) throw error
@@ -302,12 +306,34 @@ export class ScheduledTaskAgentRunner implements ScheduledTaskRunExecutor {
     }
   }
 
-  async cancel(runId: string): Promise<void> {
+  async cancel(runId: string, confirm = false): Promise<void> {
     const active = this.active.get(runId)
     if (!active) return
     const agentRunning = active.timeout !== null
-    active.cancelled = true
-    active.reject(new ScheduledTaskCancelledError('定时任务运行已取消'))
+    const cancelled = () => {
+      active.cancelled = true
+      active.reject(new ScheduledTaskCancelledError('定时任务运行已取消'))
+    }
+    if (confirm && agentRunning) {
+      // Keep listening if cancellation is refused. A terminal event may race the abort reply.
+      active.stopping = this.agentBridge
+        .abort(active.conversationId, runId, true)
+        .then((result) => {
+          if (
+            !result.accepted ||
+            this.agentBridge.getRunStatus(active.conversationId, runId)?.status !== 'cancelled'
+          )
+            throw Error('Agent 尚未确认停止，请核验原运行')
+          cancelled()
+        })
+      try {
+        await active.stopping
+      } finally {
+        active.stopping = undefined
+      }
+      return
+    }
+    cancelled()
     if (agentRunning) await this.agentBridge.abort(active.conversationId, runId)
   }
 }

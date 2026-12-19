@@ -150,9 +150,26 @@ export function WebAffairsSidebar({
         </div>
       ) : null}
       {!affairs && !error ? <div className="web-affairs-empty">正在读取事务…</div> : null}
-      {affairs && sortedAffairs.length === 0 ? (
+      {affairs && !affairs.archived?.length && sortedAffairs.length === 0 ? (
         <div className="web-affairs-empty">当前项目没有历史网页事务记录。</div>
       ) : null}
+      {!!affairs?.archived?.length && (
+        <details className="web-affairs-list">
+          <summary>已归档（{affairs.archived.length}）</summary>
+          {affairs.archived.map((a) => (
+            <details key={a.id} className="web-affair-row">
+              <summary>
+                {a.title} · {new Date(a.archivedAt!).toLocaleDateString()}
+              </summary>
+              {a.events.map((event) => (
+                <small key={event.id}>
+                  {new Date(event.occurredAt).toLocaleString()} · {event.summary}
+                </small>
+              ))}
+            </details>
+          ))}
+        </details>
+      )}
       <div className="web-affairs-list">
         {sortedAffairs.map((affair) => {
           const completed = affair.flow.nodes.filter((node) => node.status === 'completed').length

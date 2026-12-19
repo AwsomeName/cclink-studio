@@ -544,6 +544,7 @@ const imageResearchStateSchema = z
 
 const webAffairSchema = z
   .object({
+    archivedAt: timestampSchema.optional(),
     id: uuidSchema,
     kind: z.enum(['generic', 'article-publishing', 'image-research']),
     workspaceId: uuidSchema.nullable(),

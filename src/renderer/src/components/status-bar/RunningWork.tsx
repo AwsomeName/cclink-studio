@@ -1,3 +1,8 @@
+import {
+  requestWorkCleanup,
+  useCleanupStore,
+  wasHandled,
+} from '../../features/running-work/work-cleanup'
 import { useEffect, useRef, useState } from 'react'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useUIStore } from '../../stores/ui-store'
@@ -36,6 +41,10 @@ const paths = {
   pending: 'M3 4H21V17H10L5 21V17H3ZM12 7V11M12 14H12.1',
   failed: 'M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12M9 9L15 15M15 9L9 15',
   running: 'M12 2A10 10 0 1 1 2 12M3 8L4 6M7 4L8 3',
+  paused: 'M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12M9 8V16M15 8V16',
+  waiting: 'M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12M12 5V12L16 14',
+  idle: 'M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12',
+  unknown: 'M12 2L23 21H1ZM12 9V14M12 17H12.1',
   warning: 'M12 3L23 21H1ZM12 9V14M12 17H12.1',
   empty: 'M2 7L12 2L22 7L12 12ZM2 12L12 17L22 12M2 17L12 22L22 17',
 }
@@ -94,8 +103,14 @@ export function RunningWork({
   const generation = useWorkspaceStore((s) => s.generation)
   const { owners, bots, workspace } = useOwnerAttention()
   const { projects, loading, unavailable } = useProjectWork(open, workspace)
+  const handled = useCleanupStore((s) => s.handled)
   const rows = classifyWork(
-    { owners, bots, conversations: Object.values(conversations), projects },
+    {
+      owners,
+      bots,
+      conversations: Object.values(conversations).filter((c) => !wasHandled(c, handled)),
+      projects,
+    },
     ignored,
   )
   const unread = projects.filter((p) => p.reason)
@@ -174,8 +189,8 @@ export function RunningWork({
       </div>
     )
   }
-  const attention = rows.filter((r) => r.group !== 'running')
-  const running = rows.filter((r) => r.group === 'running')
+  const attention = rows.filter((r) => r.group === 'pending' || r.group === 'failed')
+  const sections = counts.filter((c) => c.group !== 'pending' && c.group !== 'failed')
   return (
     <>
       <button
@@ -231,12 +246,12 @@ export function RunningWork({
               {attention.map(renderRow)}
             </section>
           )}
-          {running.length > 0 && (
-            <section>
-              <h3>进行中</h3>
-              {running.map(renderRow)}
+          {sections.map(({ group }) => (
+            <section key={group}>
+              <h3>{labels[group]}</h3>
+              {rows.filter((r) => r.group === group).map(renderRow)}
             </section>
-          )}
+          ))}
           {!rows.length && !unavailable && !unread.length && (
             <div className="work-note">
               {loading && !projects.length ? '正在读取…' : '没有需要处理的事'}
@@ -273,6 +288,16 @@ export function RunningWork({
                 ))}
             </>
           )}
+          <button
+            className="work-unread work-manage"
+            onClick={() => {
+              setOpen(false)
+              void requestWorkCleanup(undefined, false, projects)
+            }}
+          >
+            管理已关闭项目
+            <IconChevronRight />
+          </button>
           {error && (
             <div role="alert" className="work-note">
               {error}

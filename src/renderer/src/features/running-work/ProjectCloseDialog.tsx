@@ -6,7 +6,7 @@ import { useFloatingSurfaceRegistration } from '../../components/common/floating
 import { useEscapeDismiss } from '../../components/common/dismissable-layer'
 import '../workspace-open/fixed-spaces.css'
 
-export type ProjectCloseChoice = 'view' | 'disable-tasks' | null
+export type ProjectCloseChoice = 'view' | 'disable-tasks' | 'cleanup' | null
 
 interface ProjectCloseRequest {
   name: string
@@ -79,7 +79,7 @@ export function ProjectCloseDialog(): React.ReactElement | null {
         )}
         {live.length > 0 && (
           <p className="project-close-warn">
-            会话和终端不会被结束，关闭后仍在后台运行；完全退出 Studio 才会中断它们。
+            仅关闭视图会保留后台工作。清理时可选择会话，终端保持运行。
           </p>
         )}
         {work.errors.length > 0 && (
@@ -90,6 +90,9 @@ export function ProjectCloseDialog(): React.ReactElement | null {
           <span className="project-close-buttons">
             <button disabled={busy} onClick={() => finish(null)}>
               取消
+            </button>
+            <button disabled={busy} onClick={() => finish('cleanup')}>
+              关闭并停止后台工作…
             </button>
             {canDisable && (
               <button

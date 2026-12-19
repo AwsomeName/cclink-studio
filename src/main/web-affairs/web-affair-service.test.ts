@@ -29,6 +29,43 @@ describe('WebAffairService', () => {
     await rm(directory, { recursive: true, force: true })
   })
 
+  it('archives only the reviewed version, keeps history across startup and rejects late changes', async () => {
+    const service = createService(filePath)
+    await service.load()
+    const created = await service.createAffair(validInput(), WORKSPACE_ID)
+    if (!created.success) throw Error(created.error.message)
+    const { id, updatedAt } = created.data
+    const request = {
+      action: 'archive' as const,
+      id,
+      updatedAt,
+      closed: true,
+      workspaceId: WORKSPACE_ID,
+      path: WORKSPACE_REF.path,
+    }
+    const verify = async () => {}
+    expect((await service.archiveWork({ ...request, updatedAt: 'stale' }, verify)).success).toBe(
+      false,
+    )
+    expect(
+      (await service.archiveWork({ ...request, workspaceId: OTHER_WORKSPACE_ID }, verify)).success,
+    ).toBe(false)
+    expect((await service.archiveWork(request, verify)).success).toBe(true)
+    await service.flush()
+    const next = createService(filePath)
+    await next.load()
+    expect(next.getProjectSnapshot(WORKSPACE_ID)).toMatchObject({
+      success: true,
+      data: { affairs: [] },
+    })
+    expect(next.inspectWork(WORKSPACE_ID)).toMatchObject([{ id, archivedAt: expect.any(String) }])
+    expect((await next.archiveWork(request, verify)).success).toBe(false)
+    const stored = JSON.parse(await readFile(filePath, 'utf8'))
+    expect(stored.affairs[0].events).toEqual(created.data.events)
+    expect(stored.affairs[0].flow).toEqual(created.data.flow)
+    await next.flush()
+  })
+
   it('creates a persistent linear DAG with explicit resource references', async () => {
     const service = createService(filePath)
     await service.load()

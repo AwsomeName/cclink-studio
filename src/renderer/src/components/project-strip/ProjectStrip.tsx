@@ -1,3 +1,4 @@
+import { WorkCleanupDialog } from '../../features/running-work/WorkCleanupDialog'
 import { useOwners } from '../../features/owner/owner-store'
 import { useAffairPresentations } from '../../features/owner/use-affair-presentations'
 import { homeOf, homePath } from '../../features/owner/affair-home'
@@ -351,6 +352,7 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
     <div className="project-strip">
       <CompanySpaceDialog />
       <ProjectCloseDialog />
+      <WorkCleanupDialog />
       <PersonalFirstUseOverlay />
       <div className="project-strip-shell">
         <div className="project-strip-spaces" role="group" aria-label="固定空间">

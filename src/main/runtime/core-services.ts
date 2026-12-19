@@ -505,6 +505,45 @@ export async function bootstrapMainProcessServices(
       rows.push(...replies)
       return rows
     },
+    async (input) => {
+      const identity = await runtime.localIdentityService?.ensureIdentity()
+      if (!identity) throw Error('无法核验本机用户')
+      if (input.action === 'summary') {
+        const ref = await runtime.workspaceStateService!.registeredWorkIdentity(
+          input.path,
+          'local:' + identity.localId,
+        )
+        return { success: true, affairs: runtime.webAffairService?.inspectWork(ref.projectId) }
+      }
+      return runtime.workspaceStateService!.withBackgroundWorkScope(
+        input.path,
+        input.workspaceId,
+        input.closed,
+        'local:' + identity.localId,
+        async (verify) => {
+          switch (input.action) {
+            case 'check':
+              break
+            case 'inspect':
+              return {
+                success: true,
+                affairs: runtime.webAffairService?.inspectWork(input.workspaceId),
+              }
+            case 'archive': {
+              if (!runtime.webAffairService) throw Error('网页事务暂不可用')
+              const result = await runtime.webAffairService.archiveWork(input, verify)
+              if (!result.success) throw Error(result.error.message)
+              break
+            }
+            case 'stop-task':
+              if (!runtime.scheduledTaskService) throw Error('定时任务暂不可用')
+              await runtime.scheduledTaskService.stopWorkspaceTask(input, verify)
+              break
+          }
+          return { success: true }
+        },
+      )
+    },
   )
   registerCodexRecoveryIpc(runtime.workspaceStateService!, runtime.trustedRendererGuard, {
     canAccess: (rendererId, path) =>

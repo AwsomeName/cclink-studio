@@ -1,3 +1,4 @@
+import type { ScheduledTaskSnapshot } from '../../shared/scheduled-task/scheduled-task-types'
 import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { renderReminder } from '../../shared/scheduled-task/reminder'
 import { createHash, randomUUID } from 'node:crypto'
@@ -11,7 +12,10 @@ vi.mock('electron', () => ({
 
 import type { WorkspaceStateService } from '../workspace/workspace-state-service'
 import { ScheduledTaskService } from './scheduled-task-service'
-import { ScheduledTaskAgentRunner } from './scheduled-task-agent-runner'
+import {
+  ScheduledTaskAgentRunner,
+  ScheduledTaskCancelledError,
+} from './scheduled-task-agent-runner'
 import { ScheduledTaskToolModule } from '../mcp/modules/scheduled-task'
 import type {
   ScheduledTaskAgentRunInput,
@@ -33,7 +37,207 @@ afterEach(async () => {
   await rm(tempDir, { recursive: true, force: true })
 })
 
+function cleanupTask(task: ScheduledTaskSnapshot) {
+  const { definition: d, activation, latestRun } = task
+  return {
+    action: 'stop-task' as const,
+    path: workspacePath,
+    workspaceId: activation.workspaceId,
+    closed: true,
+    id: d.id,
+    revision: d.revision,
+    digest: d.executionDigest,
+    enabled: activation.enabled,
+    runId: latestRun?.id ?? null,
+    status: latestRun?.status ?? null,
+    clearFailure: true,
+  }
+}
+
 describe('ScheduledTaskService', () => {
+  it('does not suspend other plans when reading one task or listing concurrently with save', async () => {
+    const service = createService()
+    await service.load()
+    const first = await service.save(createInput(true))
+    const [second] = await Promise.all([
+      service.save({ ...createInput(true), title: '另一个计划' }),
+      service.list(workspacePath),
+    ])
+    expect(
+      (await service.get(workspacePath, first.task!.definition.id)).task?.activation.enabled,
+    ).toBe(true)
+    const all = await service.list(workspacePath)
+    expect(
+      all.tasks.find((t) => t.definition.id === second.task!.definition.id)?.activation.enabled,
+    ).toBe(true)
+    expect(all.tasks.filter((t) => t.activation.enabled)).toHaveLength(2)
+  })
+
+  it('stops only the reviewed plan, retains failure history and does not suppress the next failure', async () => {
+    let now = Date.now()
+    const executor = {
+      run: vi.fn().mockRejectedValue(Error('test')),
+      cancel: vi.fn(async () => {}),
+    }
+    const service = createService(executor, () => now)
+    await service.load()
+    const saved = await service.save(createInput(true))
+    const taskId = saved.task!.definition.id
+    await writeFile(
+      join(workspacePath, '.cclink-studio/project.json'),
+      JSON.stringify({ projectId: 'project-1' }),
+    )
+    const verify = vi.fn(async () => {})
+    await service.startRuntime({} as never)
+    try {
+      await service.runNow({ workspacePath, taskId })
+      await vi.waitFor(async () =>
+        expect((await service.inspect(workspacePath)).tasks[0].latestRun?.status).toBe('failed'),
+      )
+      const stop = cleanupTask((await service.inspect(workspacePath)).tasks[0])
+      await expect(
+        service.stopWorkspaceTask({ ...stop, workspaceId: 'other' }, verify),
+      ).rejects.toThrow()
+      await expect(
+        service.stopWorkspaceTask({ ...stop, digest: 'changed' }, verify),
+      ).rejects.toThrow()
+      await expect(
+        service.stopWorkspaceTask(stop, async () => {
+          throw Error('rebound')
+        }),
+      ).rejects.toThrow('rebound')
+      expect((await service.inspect(workspacePath)).tasks[0].activation.enabled).toBe(true)
+      await service.stopWorkspaceTask(stop, verify)
+    } finally {
+      await service.stopRuntime()
+    }
+    now += 8 * 86400000
+    const next = createService(executor, () => now)
+    await next.load()
+    await next.startRuntime({} as never)
+    try {
+      const task = (await next.inspect(workspacePath)).tasks[0]
+      expect(task.activation.enabled).toBe(false)
+      expect(task.latestRun).toMatchObject({ status: 'failed', handledAt: now - 8 * 86400000 })
+      expect(executor.run).toHaveBeenCalledTimes(1)
+      await next.runNow({ workspacePath, taskId })
+      await vi.waitFor(async () =>
+        expect((await next.inspect(workspacePath)).tasks[0].latestRun?.status).toBe('failed'),
+      )
+      const runs = (await next.listRuns(workspacePath, taskId)).runs
+      expect(runs).toHaveLength(2)
+      expect(runs[0].handledAt).toBeUndefined()
+    } finally {
+      await next.stopRuntime()
+    }
+  })
+  it('waits for the active executor to acknowledge cancellation before reporting success', async () => {
+    let reject!: (error: Error) => void
+    const run = vi.fn(
+      () =>
+        new Promise<never>((_, failed) => {
+          reject = failed
+        }),
+    )
+    const cancel = vi.fn(async () => reject(new ScheduledTaskCancelledError()))
+    const service = createService({ run, cancel })
+    await service.load()
+    const taskId = (await service.save(createInput(true))).task!.definition.id
+    await writeFile(
+      join(workspacePath, '.cclink-studio/project.json'),
+      JSON.stringify({ projectId: 'project-1' }),
+    )
+    await service.startRuntime({} as never)
+    try {
+      await service.runNow({ workspacePath, taskId })
+      await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1))
+      const stop = cleanupTask((await service.inspect(workspacePath)).tasks[0])
+      await service.stopWorkspaceTask(stop, async () => {})
+      expect(cancel).toHaveBeenCalledWith(stop.runId, true)
+      expect((await service.inspect(workspacePath)).tasks[0]).toMatchObject({
+        activation: { enabled: false },
+        latestRun: { status: 'cancelled' },
+      })
+    } finally {
+      await service.stopRuntime()
+    }
+  })
+
+  it('keeps a refused Agent cancellation running until a retry confirms the exact run', async () => {
+    const send = vi.fn(async () => {})
+    let emit!: (event: unknown) => void
+    const abort = vi
+      .fn()
+      .mockResolvedValueOnce({ accepted: false })
+      .mockImplementationOnce(async (conversationId: string, runId: string) => {
+        emit({ type: 'error', conversationId, runId })
+        return { accepted: true }
+      })
+    const service = createService(
+      new ScheduledTaskAgentRunner({
+        onRuntimeEvent: (listener: typeof emit) => {
+          emit = listener
+          return () => {}
+        },
+        sendScheduledTaskMessage: send,
+        abort,
+        getRunStatus: () => ({ status: 'cancelled' }),
+      } as never),
+    )
+    await service.load()
+    const taskId = (await service.save(createInput(true))).task!.definition.id
+    await writeFile(
+      join(workspacePath, '.cclink-studio/project.json'),
+      JSON.stringify({ projectId: 'project-1' }),
+    )
+    await service.startRuntime({} as never)
+    try {
+      await service.runNow({ workspacePath, taskId })
+      await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
+      const stop = cleanupTask((await service.inspect(workspacePath)).tasks[0])
+      await expect(service.stopWorkspaceTask(stop, async () => {})).rejects.toThrow('尚未确认停止')
+      expect((await service.inspect(workspacePath)).tasks[0]).toMatchObject({
+        activation: { enabled: false },
+        latestRun: { status: 'running' },
+      })
+      await service.stopWorkspaceTask(stop, async () => {})
+      expect(abort).toHaveBeenLastCalledWith(expect.any(String), stop.runId, true)
+      expect((await service.inspect(workspacePath)).tasks[0].latestRun?.status).toBe('cancelled')
+    } finally {
+      await service.stopRuntime()
+    }
+  })
+
+  it('cancels the reviewed queued run without aborting another active task', async () => {
+    const executor = {
+      run: vi.fn(() => new Promise<never>(() => {})),
+      cancel: vi.fn(async () => {}),
+    }
+    const service = createService(executor)
+    await service.load()
+    const one = await service.save(createInput(false))
+    const two = await service.save({ ...createInput(true), title: '排队' })
+    await writeFile(
+      join(workspacePath, '.cclink-studio/project.json'),
+      JSON.stringify({ projectId: 'project-1' }),
+    )
+    await service.startRuntime({} as never)
+    try {
+      await service.runNow({ workspacePath, taskId: one.task!.definition.id })
+      await vi.waitFor(() => expect(executor.run).toHaveBeenCalledTimes(1))
+      const taskId = two.task!.definition.id
+      await service.runNow({ workspacePath, taskId })
+      const task = (await service.inspect(workspacePath)).tasks.find(
+        (t) => t.definition.id === taskId,
+      )!
+      expect(task.latestRun?.status).toBe('queued')
+      await service.stopWorkspaceTask(cleanupTask(task), async () => {})
+      expect((await service.listRuns(workspacePath, taskId)).runs[0].status).toBe('cancelled')
+      expect(executor.cancel).not.toHaveBeenCalled()
+    } finally {
+      await service.stopRuntime()
+    }
+  })
   it('uses the Studio clock even if the Agent cannot start', async () => {
     let now = Date.parse('2026-12-18T10:29:59+08:00')
     const service = createService(undefined, () => now)

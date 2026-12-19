@@ -1,13 +1,13 @@
 import { isOwnerConversationId } from '@shared/owner/profile'
 import type { Affair } from '@shared/owner/affair'
 import type { ScheduledTaskSnapshot } from '@shared/scheduled-task/scheduled-task-types'
-import type { WebAffair } from '@shared/web-affairs/web-affair-types'
+import type { WebWork } from '@shared/background-work'
 import type { AgentConversationState } from '../../stores/agent-store'
 
 export type ProjectWork = {
   path: string
   tasks: ScheduledTaskSnapshot[]
-  affairs: Pick<WebAffair, 'id' | 'kind' | 'status' | 'title' | 'updatedAt'>[]
+  affairs: WebWork[]
   reason?: string
 }
 type Conversation = Pick<
@@ -37,7 +37,15 @@ type Target =
   | { web: ProjectWork['affairs'][number] }
   | { owner: Affair }
   | { repair: string }
-export const labels = { pending: '待决', failed: '失败', running: '进行中' }
+export const labels = {
+  pending: '待决',
+  failed: '失败',
+  running: '进行中',
+  waiting: '等待外部结果',
+  paused: '已暂停',
+  idle: '未开始',
+  unknown: '状态待核实',
+}
 export type Group = keyof typeof labels
 export type WorkRow = {
   key: string
@@ -106,7 +114,7 @@ export function classifyWork(
   for (const { path, tasks, affairs } of input.projects) {
     for (const task of tasks) {
       const run = task.latestRun
-      if (!run) continue
+      if (!run || run.handledAt) continue
       const failed = run.status === 'failed' || run.status === 'interrupted'
       if (!failed && run.status !== 'queued' && run.status !== 'running') continue
       rows.push({
@@ -120,14 +128,23 @@ export function classifyWork(
       })
     }
     for (const web of affairs) {
+      if (web.archivedAt) continue
       const group =
         web.status === 'needs-attention'
           ? 'pending'
           : web.status === 'failed'
             ? 'failed'
-            : ['active', 'waiting-external', 'paused'].includes(web.status)
-              ? 'running'
-              : null
+            : web.status === 'paused'
+              ? 'paused'
+              : web.status === 'waiting-external'
+                ? 'waiting'
+                : web.status === 'active'
+                  ? web.live
+                    ? 'running'
+                    : web.blocked || web.started || web.live === undefined
+                      ? 'unknown'
+                      : 'idle'
+                  : null
       if (!group) continue
       rows.push({
         key: 'web:' + web.id,
@@ -140,7 +157,7 @@ export function classifyWork(
       })
     }
   }
-  const rank = { pending: 0, failed: 1, running: 2 }
+  const rank = { pending: 0, failed: 1, running: 2, waiting: 3, paused: 4, idle: 5, unknown: 6 }
   return rows
     .filter((row) => !row.failure || !ignored.includes(row.failure))
     .sort((a, b) => rank[a.group] - rank[b.group] || b.time - a.time)

@@ -1,3 +1,4 @@
+import type { BackgroundWorkRequest, BackgroundWorkResult } from '../background-work'
 import type { HomeFileRequest, HomeFileResult } from '../studio-home'
 import type { MemoryRequest, MemoryView } from '../workspace-memory'
 import type { WorkspaceBriefSnapshot, WorkspaceBrief, SaveBrief } from '../workspace-brief'
@@ -338,6 +339,7 @@ export interface WorkspaceStateApiContract {
     workspaceKey?: string | null,
     ownerKey?: string | null,
   ) => Promise<{ success: boolean; error?: string }>
+  backgroundWork: (input: BackgroundWorkRequest) => Promise<BackgroundWorkResult>
   listLocalWorkspaces: (ownerKey?: string | null) => Promise<WorkspaceStateLocalWorkspaceSummary[]>
   diagnostics: () => Promise<WorkspaceStateDiagnostics>
   onFlushRequest: (callback: (requestId: string) => void) => () => void
@@ -432,6 +434,9 @@ export const workspaceStateIpc = {
     [workspaceKey: string | null | undefined, ownerKey: string | null | undefined],
     { success: boolean; error?: string }
   >('workspaceState:clear'),
+  backgroundWork: defineIpcCall<[BackgroundWorkRequest], BackgroundWorkResult>(
+    'workspaceState:backgroundWork',
+  ),
   listLocalWorkspaces: defineIpcCall<
     [ownerKey: string | null | undefined],
     WorkspaceStateLocalWorkspaceSummary[]
