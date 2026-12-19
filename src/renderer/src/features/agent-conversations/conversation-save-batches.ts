@@ -191,6 +191,13 @@ export function buildConversationSaveBatches(
       continue
     }
 
+    // A single changed message is indivisible even in a full replay. Keep its
+    // verified delta isolated instead of resending every unchanged history batch.
+    if (conversation !== original && measuredMessages.length === 1) {
+      flushCurrent()
+      batches.push({ ...makeEmptyBatch(), conversations: { [id]: conversation } })
+      continue
+    }
     // The receiver verifies all omitted IDs in one call. Revert to ordinary
     // bounded batches if a delta itself would have to be split.
     if (conversation !== original) return buildConversationSaveBatches(snapshot, limits)

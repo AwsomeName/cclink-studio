@@ -177,12 +177,51 @@ try {
     t.agent().appendStreamDelta('first', 'switch-0')
   })
   const outgoing = await open(small)
-  await page.evaluate(async () => {
+  const stress = process.env.STUDIO_SWITCH_STRESS === '1'
+  let ticks = 0
+  let streamingReturn = 0
+  if (stress) {
+    await app.evaluate(() => {
+      let previous = performance.now()
+      globalThis.switchMaxLag = 0
+      globalThis.switchTimer = setInterval(() => {
+        const now = performance.now()
+        globalThis.switchMaxLag = Math.max(globalThis.switchMaxLag, now - previous - 20)
+        previous = now
+      }, 20)
+    })
+    await page.evaluate(() => {
+      const t = window.switchTest
+      t.agent().appendContentBlock(
+        { type: 'tool_result', tool_use_id: 'test', content: 'z'.repeat(8873 * 1024) },
+        'switch-0',
+      )
+      t.ticks = 0
+      t.timer = setInterval(() => {
+        if (!t.agent().conversations['switch-0'].streamingMessageId) return
+        t.agent().appendStreamDelta('.', 'switch-0')
+        t.ticks++
+      }, 40)
+    })
+    await page.waitForTimeout(2950)
+    streamingReturn = await open(big)
+    const maxMainLag = await app.evaluate(() => {
+      clearInterval(globalThis.switchTimer)
+      return Math.round(globalThis.switchMaxLag)
+    })
+    console.log({ streamingReturn, maxMainLag })
+    ticks = await page.evaluate(() => {
+      clearInterval(window.switchTest.timer)
+      return window.switchTest.ticks
+    })
+    assert.ok(ticks > 0)
+  }
+  await page.evaluate((stress) => {
     const t = window.switchTest
-    t.agent().appendStreamDelta(' second', 'switch-0')
+    if (!stress) t.agent().appendStreamDelta(' second', 'switch-0')
     t.agent().finishStreamingMessage('switch-0')
-  })
-  const returning = await open(big)
+  }, stress)
+  const returning = stress ? streamingReturn : await open(big)
   const warm = []
   for (let n = 0; n < 3; n++) warm.push([await open(small), await open(big)])
   console.log({ outgoing, returning, warm })
@@ -197,6 +236,11 @@ try {
       return {
         count: conversations.length,
         messages: conversations.reduce((a, c) => a + c.messages.length, 0),
+        toolIntact: state.conversations['switch-0']?.messages
+          .at(-1)
+          ?.content.some(
+            (block) => block.type === 'tool_result' && block.content === 'z'.repeat(8873 * 1024),
+          ),
         last: state.conversations['switch-0']?.messages.at(-1)?.rawText,
         input: state.conversations['switch-0']?.input,
         image: state.conversations['switch-1']?.pendingImages?.[0]?.data,
@@ -217,7 +261,10 @@ try {
     })
     assert.equal(stats.count, 23)
     assert.equal(stats.messages, 1151)
-    assert.equal(stats.last, 'first second')
+    if (stress) {
+      assert.equal(stats.toolIntact, true)
+      assert.equal(stats.last, 'first' + '.'.repeat(ticks))
+    } else assert.equal(stats.last, 'first second')
     assert.equal(stats.draft, 'unsaved note')
     assert.equal(stats.text, 'new draft')
     assert.equal(stats.dirty, true)

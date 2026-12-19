@@ -31,6 +31,44 @@ afterEach(() => {
   while (isWorkspaceStateRestoring()) endWorkspaceStateRestore()
 })
 
+it('切换等待已排队的会话写入，后续流式保存只阻塞全局刷新', async () => {
+  const releases: Array<() => void> = []
+  const setSection = vi.fn(
+    () =>
+      new Promise((resolve) => {
+        releases.push(() => resolve({ success: true }))
+      }),
+  )
+  vi.stubGlobal('window', { cclinkStudio: { workspaceState: { setSection } } })
+  const save = (revision: number) =>
+    persistWorkspaceSectionNow('agentConversations', { revision }, '/a', 'owner')
+  const switching = () => flushPendingWorkspaceSectionWrites('agentConversations', '/a', 'owner')
+  const first = save(1)
+  const currentDone = vi.fn()
+  void switching().then(currentDone)
+  const second = save(2)
+  const pendingDone = vi.fn()
+  void switching().then(pendingDone)
+  expect(currentDone).not.toHaveBeenCalled()
+  releases[0]!()
+  await first
+  await vi.waitFor(() => expect(currentDone).toHaveBeenCalledOnce())
+  expect(pendingDone).not.toHaveBeenCalled()
+  const third = save(3)
+  const shutdownDone = vi.fn()
+  const shutdown = flushPendingWorkspaceStateWrites().then(shutdownDone)
+  releases[1]!()
+  await second
+  try {
+    await vi.waitFor(() => expect(pendingDone).toHaveBeenCalledOnce())
+    expect(shutdownDone).not.toHaveBeenCalled()
+    expect(setSection).toHaveBeenCalledTimes(3)
+  } finally {
+    releases[2]!()
+    await Promise.all([third, shutdown])
+  }
+})
+
 describe('workspace-state utils', () => {
   it.each(['delete-conversation', 'clear-messages'] as const)(
     '普通自动保存不能覆盖连续的 %s',

@@ -4,6 +4,7 @@ import { createAgentConversationState } from './conversation-state'
 import { buildAgentConversationWorkspaceSnapshot } from './conversation-workspace-state'
 import {
   buildConversationSaveBatches,
+  markConversationDelta,
   countJsonNodes,
   MAX_CONVERSATION_SAVE_BATCH_BYTES,
   MAX_CONVERSATION_SAVE_BATCH_NODES,
@@ -287,4 +288,27 @@ describe('buildConversationSaveBatches', () => {
       expect(spy).toHaveBeenCalledTimes(1)
     }
   })
+})
+
+it('单条超预算增量保留完整顺序且不重发已确认的历史', () => {
+  const snapshot = makeSnapshot([
+    {
+      id: 'a',
+      messages: [
+        { id: 'old', text: 'history' },
+        { id: 'new', text: 'x'.repeat(8192) },
+      ],
+    },
+  ])
+  const conversation = snapshot.conversations.a!
+  markConversationDelta(conversation, conversation.messages, () => [conversation.messages[0]!])
+  const batches = buildConversationSaveBatches(snapshot, { maxBytes: 4096 }, true)
+  expect(batches).toHaveLength(1)
+  expect(batches[0]!.conversations.a).toMatchObject({
+    messageDelta: true,
+    messageOrder: ['old', 'new'],
+    messages: [conversation.messages[1]],
+  })
+  const replay = buildConversationSaveBatches(snapshot, { maxBytes: 4096 }, false)
+  expect(replay.flatMap((batch) => batch.conversations.a!.messages)).toEqual(conversation.messages)
 })

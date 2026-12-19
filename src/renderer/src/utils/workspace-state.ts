@@ -36,6 +36,7 @@ interface SectionWriteRequest {
 }
 
 interface SectionWriteQueue {
+  current?: SectionWriteRequest
   running: boolean
   pending: SectionWriteRequest[]
   idleWaiters: Array<() => void>
@@ -394,6 +395,7 @@ async function drainSectionWriteQueue(queueKey: string, queue: SectionWriteQueue
   try {
     while (queue.pending.length) {
       const request = queue.pending.shift()!
+      queue.current = request
       try {
         if (request.section === 'agentConversations') {
           await executeAgentConversationBatches(request)
@@ -431,6 +433,7 @@ async function drainSectionWriteQueue(queueKey: string, queue: SectionWriteQueue
         reportSectionPersistence(queueKey, { status: 'error', error: normalizedError })
         for (const waiter of request.waiters) waiter.reject(normalizedError)
       }
+      queue.current = undefined
       // Let AgentStore apply this acknowledgement (including partial failures)
       // before computing the next queued message delta.
       if (queue.pending.length && request.section === 'agentConversations') await Promise.resolve()
@@ -446,13 +449,25 @@ async function drainSectionWriteQueue(queueKey: string, queue: SectionWriteQueue
   }
 }
 
-/** 读取某分区前等待捕获目标的队列排空；不等待其他 workspace、owner 或分区。 */
+/** 切换前等待目标分区写入。会话按调用时的队尾等待，其余分区等到空闲。 */
 export async function flushPendingWorkspaceSectionWrites(
   section: WorkspaceStateSection,
   workspaceKey: string | null,
   ownerKey: string | null,
 ): Promise<void> {
   const queueKey = JSON.stringify([ownerKey, workspaceKey, section])
+  if (section === 'agentConversations') {
+    // 后台流可能一直续写。恢复时 AgentStore 会合并运行中或更新的内存会话。
+    // 跟随已入队的最后一次写入（含合并与重试），失败仍由原调用方和持久化状态处理。
+    const queue = sectionWriteQueues.get(queueKey)
+    const tail = queue?.pending.at(-1) ?? queue?.current
+    if (tail) {
+      await new Promise<void>((resolve) => {
+        tail.waiters.push({ resolve, reject: () => resolve() })
+      })
+    }
+    return
+  }
   for (;;) {
     const queue = sectionWriteQueues.get(queueKey)
     if (!queue) return
