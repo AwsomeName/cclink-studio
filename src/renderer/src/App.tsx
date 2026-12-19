@@ -1,6 +1,7 @@
 import { useWorkspaceMemory } from './features/workspace-open/use-workspace-memory'
 import { ProjectSessionsDock } from './features/agent-conversations/project-sessions-dock'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useStore } from 'zustand'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { workspaceRefKey } from '../../shared/workspace-ref'
 import { useCommandStore, useFsStore, useTabStore, useUIStore, useWorkspaceStore } from './stores'
 import { useThemeStore } from './stores/theme-store'
@@ -65,7 +66,11 @@ import { useOtherConversationsWaiting } from './features/agent-conversations/loc
 import { HubAgent } from './features/project-hub/HubAgent'
 import { HubProvider } from './features/project-hub/hub-context'
 import { ProjectHub, HubSidebar } from './features/project-hub/ProjectHub'
-import { WechatInbox, WechatEntry, type WechatStatus } from './features/wechat-inbox/WechatInbox'
+import {
+  createWechatConnection,
+  WechatConnectionContext,
+} from './features/wechat-inbox/wechat-connection'
+import { WechatInbox, WechatEntry } from './features/wechat-inbox/WechatInbox'
 import { StudioSettingsPanel } from './components/settings/StudioSettingsPanel'
 import { useAppPageStore } from './stores/app-page-store'
 import { ProjectStrip } from './components/project-strip/ProjectStrip'
@@ -88,7 +93,6 @@ function MainLayout(): React.ReactElement {
   useReminderNavigation()
   const appPage = useAppPageStore((s) => s.page)
   const inHub = appPage === 'project-hub'
-  const [wechatStatus, setWechatStatus] = useState<WechatStatus>('未连接')
   const wechatEntry = useRef<HTMLButtonElement>(null)
   const workspaceReady = useWorkspaceBootstrap()
   useComponentSetupOnboarding(workspaceReady)
@@ -111,6 +115,10 @@ function MainLayout(): React.ReactElement {
   const workspaceOpen = useWorkspaceOpenStore((s) => s.open)
   const closeWorkspaceOpen = useWorkspaceOpenStore((s) => s.close)
   const activeWorkspaceRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  const wechatScope = activeWorkspaceRef.kind === 'local' ? activeWorkspaceRef.path : null
+  const wechat = useMemo(() => createWechatConnection(), [wechatScope])
+  const wechatStatus = useStore(wechat, (s) => s.status)
+  useLayoutEffect(() => () => wechat.getState().end(), [wechat])
   const inWechat = appPage === 'wechat' && activeWorkspaceRef.kind === 'local'
   useEffect(() => {
     if (appPage === 'wechat' && !inWechat) useAppPageStore.getState().showWorkbench()
@@ -338,7 +346,7 @@ function MainLayout(): React.ReactElement {
           if (
             !button ||
             button.closest(
-              '[aria-controls="studio-settings-page"], .cclink-account-trigger, .cclink-account-dialog',
+              '[aria-controls="studio-settings-page"], [aria-controls="studio-wechat-page"], .cclink-account-trigger, .cclink-account-dialog',
             )
           )
             return
@@ -401,6 +409,9 @@ function MainLayout(): React.ReactElement {
           }
         />
         <div className="app-topbar-right">
+          {activeWorkspaceRef.kind === 'local' && (
+            <WechatEntry entryRef={wechatEntry} status={wechatStatus} />
+          )}
           <button
             type="button"
             className={`app-topbar-settings ${appPage === 'settings' ? 'active' : ''}`}
@@ -517,15 +528,17 @@ function MainLayout(): React.ReactElement {
         </div>
       )}
       <OwnerBackground />
-      <StudioSettingsPanel />
-      {activeWorkspaceRef.kind === 'local' && (
-        <WechatInbox
-          key={activeWorkspaceRef.path}
-          visible={inWechat}
-          entryRef={wechatEntry}
-          onStatus={setWechatStatus}
-        />
-      )}
+      <WechatConnectionContext.Provider value={wechatScope === null ? null : wechat}>
+        <StudioSettingsPanel />
+        {wechatScope !== null && (
+          <WechatInbox
+            key={wechatScope}
+            visible={inWechat}
+            entryRef={wechatEntry}
+            connection={wechat}
+          />
+        )}
+      </WechatConnectionContext.Provider>
       <HubProvider active={inHub}>
         <div
           className={inHub ? 'main-area hub-active' : 'main-area'}
@@ -551,9 +564,6 @@ function MainLayout(): React.ReactElement {
                 <HubSidebar />
               ) : (
                 <>
-                  {sidebarContentVisible && activeWorkspaceRef.kind === 'local' && (
-                    <WechatEntry entryRef={wechatEntry} status={wechatStatus} />
-                  )}
                   {sidebarContentVisible && <ActivityBar />}
                   {!showNavigation && (
                     <section

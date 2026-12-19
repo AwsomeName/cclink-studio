@@ -205,6 +205,7 @@ function runtimeResourceRow(
     'scrcpy-server': 'Android scrcpy server',
     'agent-device-android-helpers': 'agent-device Android Helper',
     'proxy-core-mihomo': 'mihomo 代理内核',
+    'wechat-readonly': '个人微信只读组件',
   }
   return {
     id: componentId,
@@ -440,6 +441,17 @@ export function ComponentManagementSettings(): React.ReactElement {
         '输入框语音输入 · 中英混说离线识别 · 首次下载约 130 MiB',
         false,
       ),
+      ...runtimeResources
+        .filter((resource) => resource.componentId === 'wechat-readonly')
+        .map((resource) =>
+          runtimeResourceRow(
+            'wechat-readonly',
+            resource,
+            resource.constrainedVersion,
+            '个人微信 · 本机只读',
+            false,
+          ),
+        ),
       ...(resourceStatus('proxy-core-mihomo')
         ? [
             runtimeResourceRow(
@@ -453,7 +465,7 @@ export function ComponentManagementSettings(): React.ReactElement {
         : []),
       ...BUILTIN_ROWS,
     ],
-    [cadStatus, claudeFailed, claudeStatus, managedClaudeStatus, resourceStatus],
+    [cadStatus, claudeFailed, claudeStatus, managedClaudeStatus, resourceStatus, runtimeResources],
   )
 
   return (

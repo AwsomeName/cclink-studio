@@ -24,12 +24,20 @@ try {
     TMPDIR: root,
   })
   await firstUse(session, { disableAutomation: true })
+  await session.app.evaluate(({ dialog }) => {
+    dialog.wechatChooserRequests = 0
+    dialog.showOpenDialog = async () => {
+      dialog.wechatChooserRequests++
+      return { canceled: true, filePaths: [] }
+    }
+  })
   const entry = page
-    .locator('#workspace-sidebar')
+    .locator('.app-topbar-right')
     .getByRole('button', { name: '个人微信', exact: true })
   const inbox = page.locator('#studio-wechat-page')
   const checkPage = async () => {
-    await inbox.getByRole('button', { name: '连接本机 wx', exact: true }).waitFor()
+    await inbox.getByRole('button', { name: '前往设置', exact: true }).waitFor()
+    assert.equal(await entry.getAttribute('aria-expanded'), 'true')
     assert.equal(await page.locator('.main-area:visible').count(), 0)
     assert.equal(await inbox.count(), 1)
     assert.equal(await page.locator('[data-workbench-tab-id]:visible').count(), 0)
@@ -41,8 +49,24 @@ try {
         items.map((el) => [el.dataset.workbenchTabId, el.classList.contains('active')]),
       )
   await entry.waitFor()
-  assert.ok(await entry.evaluate((e) => e.parentElement.firstElementChild === e))
-  assert.match(await entry.innerText(), /未连接/)
+  assert.equal(
+    await page.locator('#workspace-sidebar [aria-controls="studio-wechat-page"]').count(),
+    0,
+  )
+  assert.ok(await entry.evaluate((e) => e.nextElementSibling?.matches('.app-topbar-settings')))
+  assert.match(await entry.getAttribute('title'), /未连接/)
+  const nav = page.locator('[data-project-nav-button]')
+  if ((await nav.getAttribute('aria-pressed')) !== 'true') await nav.click()
+  await nav.click()
+  const collapsed = page.locator('#workspace-sidebar.collapsed')
+  await collapsed.waitFor({ state: 'attached' })
+  await entry.click()
+  await checkPage()
+  await entry.click()
+  await inbox.waitFor({ state: 'hidden' })
+  assert.equal(await entry.getAttribute('aria-expanded'), 'false')
+  assert.equal(await collapsed.count(), 1)
+  await nav.click()
   await page.locator('.tab-create-plus-button:visible').first().click()
   const markdown = page.getByRole('menuitem', { name: 'Markdown', exact: true })
   await markdown.waitFor()
@@ -64,11 +88,43 @@ try {
   await page.locator('.command-palette-label').filter({ hasText: '个人微信' }).first().click()
   await checkPage()
   await page.keyboard.press('Escape')
-  await entry.waitFor()
+  await inbox.waitFor({ state: 'hidden' })
+  await editor.waitFor()
   assert.match(await editor.innerText(), /preserve this draft/)
   assert.deepEqual(await snapshot(), initial)
   await entry.click()
   await checkPage()
+  await inbox.getByRole('button', { name: '前往设置', exact: true }).click()
+  const settings = page.locator('.settings-content[data-section="personal-wechat"]')
+  const checkSettings = async () => {
+    await settings.getByRole('button', { name: '重新检查' }).waitFor()
+    assert.equal(await settings.locator('input[type=file]').count(), 0)
+    assert.equal(
+      await settings.getByRole('button', { name: /选择程序|选择文件|选择 wx/ }).count(),
+      0,
+    )
+    assert.equal(await settings.getByRole('status').innerText(), '未连接')
+    assert.equal(await page.locator('.settings-nav-item.active').innerText(), '个人微信')
+    assert.equal(await inbox.isVisible(), false)
+  }
+  await checkSettings()
+  await settings.getByRole('button', { name: '重新检查' }).click()
+  await checkSettings()
+  await page.keyboard.press('Escape')
+  await editor.waitFor()
+  await page.locator('.app-topbar-settings').click()
+  await page.locator('.settings-nav').getByRole('button', { name: '个人微信', exact: true }).click()
+  await checkSettings()
+  await page.getByPlaceholder('搜索设置', { exact: true }).fill('wechat')
+  await page.locator('.settings-search-result').filter({ hasText: '个人微信' }).click()
+  await checkSettings()
+  await page
+    .locator('.studio-settings-panel > header')
+    .getByRole('button', { name: '返回工作台' })
+    .click()
+  await editor.waitFor()
+  assert.match(await editor.innerText(), /preserve this draft/)
+  assert.deepEqual(await snapshot(), initial)
   const expired = await page.evaluate(
     (handle) => window.cclinkStudio.wechat.inbox({ action: 'sessions', handle }),
     randomUUID(),
@@ -79,9 +135,10 @@ try {
     window.cclinkStudio.wechat.inbox({ action: 'connect', browse: true, path: '/bin/false' }),
   )
   assert.equal(denied.kind, 'error')
+  assert.equal(await session.app.evaluate(({ dialog }) => dialog.wechatChooserRequests), 0)
   assert.equal(await page.locator('.wx-inbox article').count(), 0)
   console.log(
-    'PASS: sidebar first, no Tab or plus entry, button and Esc return to the same draft, command palette, unauthorized request denied, arbitrary path denied, no sample messages',
+    'PASS: settings, no file picker, recheck, top bar only, collapsed sidebar, toggle, no Tab or plus entry, button and Esc return to the same draft, command palette, unauthorized request denied, arbitrary path denied, no sample messages',
   )
 } finally {
   try {

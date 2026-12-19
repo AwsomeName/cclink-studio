@@ -1,0 +1,442 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline';base-uri 'none'"
+  />
+  <title>Studio 设置 · 个人微信 · 交互预览</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    :root {
+      color-scheme: dark;
+      --line: #383a3d;
+      --muted: #b0b4bb;
+      --green: #4ac99a;
+    }
+    body {
+      margin: 0;
+      background: #1e1f21;
+      color: #eef0f3;
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      font:
+        14px/1.6 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+    }
+    header,
+    footer,
+    .row,
+    .actions,
+    .top {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .top,
+    header,
+    footer {
+      padding: 8px 18px;
+      background: #292a2c;
+      border-bottom: 1px solid var(--line);
+    }
+    .top {
+      background: #323335;
+    }
+    header {
+      min-height: 51px;
+    }
+    footer {
+      border-top: 1px solid var(--line);
+      border-bottom: 0;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .spacer {
+      flex: 1;
+    }
+    button,
+    select {
+      font: inherit;
+      color: #edf0f4;
+      background: #343639;
+      border: 1px solid #494c51;
+      border-radius: 6px;
+      padding: 5px 13px;
+      cursor: pointer;
+    }
+    button:hover,
+    select:hover {
+      filter: brightness(1.2);
+    }
+    button:focus-visible,
+    select:focus-visible,
+    textarea:focus-visible {
+      outline: 2px solid #68bcfd;
+      outline-offset: 2px;
+    }
+    .top button {
+      font-size: 13px;
+      background: transparent;
+      border-color: transparent;
+    }
+    .top button[aria-pressed='true'],
+    .primary {
+      color: #fff;
+      background: #086eae;
+      border-color: #178aca;
+    }
+    #wechat svg {
+      vertical-align: -3px;
+      color: var(--green);
+      margin-right: 4px;
+    }
+    #wechat[aria-pressed='true'] svg {
+      color: #fff;
+    }
+    #settings {
+      border-radius: 18px;
+      border-color: #515457;
+    }
+    main {
+      flex: 1;
+      display: flex;
+    }
+    aside {
+      background: #242527;
+      border-right: 1px solid var(--line);
+      width: 207px;
+      flex: none;
+      padding: 23px 12px;
+      color: var(--muted);
+    }
+    aside > * {
+      display: block;
+      padding: 7px 12px;
+    }
+    aside small {
+      font-size: 12px;
+      color: #959ba5;
+    }
+    aside strong {
+      font-weight: 500;
+      background: #213e56;
+      color: #e3f1ff;
+      border-radius: 6px;
+      box-shadow: inset 3px 0 #4aa8fa;
+    }
+    article {
+      width: min(100%, 800px);
+      margin: 0 auto;
+      padding: 38px clamp(20px, 5vw, 66px);
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 23px;
+      letter-spacing: 0.3px;
+    }
+    h2 {
+      font-weight: 550;
+      font-size: 16px;
+      margin: 0;
+    }
+    small,
+    p,
+    summary {
+      color: var(--muted);
+    }
+    p {
+      line-height: 1.75;
+      margin: 6px 0 16px;
+    }
+    .card {
+      padding: 20px;
+      background: #26282b;
+      border: 1px solid #404247;
+      border-radius: 10px;
+      margin: 22px 0;
+    }
+    #state {
+      font-size: 13px;
+      color: #efc078;
+    }
+    #state.ok {
+      color: var(--green);
+    }
+    #state:before {
+      content: '';
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      background: currentColor;
+      border-radius: 100%;
+      margin-right: 6px;
+      vertical-align: 2px;
+    }
+    #reason {
+      margin: 15px 0;
+    }
+    .actions:empty {
+      display: none;
+    }
+    dl {
+      margin: 6px 0 18px;
+    }
+    dl div {
+      padding: 13px 0;
+      display: flex;
+      gap: 14px;
+      border-bottom: 1px solid var(--line);
+    }
+    dt {
+      min-width: 75px;
+    }
+    dd {
+      margin: 0;
+      color: var(--muted);
+    }
+    summary {
+      cursor: pointer;
+    }
+    #inbox,
+    #home {
+      margin: auto;
+      text-align: center;
+      max-width: 560px;
+    }
+    #inbox svg {
+      color: var(--green);
+      margin-bottom: 12px;
+    }
+    textarea {
+      width: 100%;
+      background: #26282b;
+      border: 1px solid #515457;
+      resize: vertical;
+      padding: 16px;
+      font: inherit;
+      border-radius: 8px;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    @media (max-width: 680px) {
+      main {
+        flex-direction: column;
+      }
+      aside {
+        width: 100%;
+        border: 0;
+        padding: 6px 9px;
+      }
+      aside span {
+        display: none;
+      }
+      aside small,
+      aside strong {
+        display: inline-block;
+      }
+      article {
+        padding: 22px 16px;
+      }
+      .top,
+      header,
+      footer {
+        padding: 8px 12px;
+      }
+      header small {
+        display: none;
+      }
+      .card {
+        padding: 15px;
+      }
+      footer small {
+        width: 100%;
+      }
+    }
+  </style>
+  <svg style="position: absolute" width="0" height="0" aria-hidden="true">
+    <symbol id="icon" viewBox="0 0 24 24">
+      <path
+        fill="none"
+        stroke="currentColor"
+        stroke-linejoin="round"
+        stroke-width="1.6"
+        d="M10 16H7l-3 2 1-4a7 7 0 0 1-3-5c0-8 15-9 16 0M16.5 10c-8 0-8 10 0 10l2-.4L22 21l-1-3c3-4 0-8-4.5-8Z"
+      />
+      <path
+        stroke="currentColor"
+        stroke-linecap="round"
+        stroke-width="2"
+        d="M7 8h.1M12 8h.1M15 14.5h.1M18 14.5h.1"
+      />
+    </symbol>
+  </svg>
+  <div class="top">
+    <b>CCLink Studio</b>
+    <div class="spacer"></div>
+    <button id="wechat">
+      <svg width="18" height="18"><use href="#icon" /></svg>微信</button
+    ><button id="settings">⚙　设置</button>
+  </div>
+  <header id="bar">
+    <b id="heading">Studio 设置</b><small id="sub">全局设置</small>
+    <div class="spacer"></div>
+    <button id="back">返回工作台</button>
+  </header>
+  <main>
+    <aside id="nav">
+      <small>资源管理</small><span>网站与账号</span><strong>个人微信</strong><span>角色</span
+      ><span>数据源连接</span><span>远程设备与主机</span>
+    </aside>
+    <article id="config">
+      <h1>个人微信</h1>
+      <p>管理这台 Mac 上的微信连接和读取权限。</p>
+      <section class="card" aria-live="polite">
+        <div class="row">
+          <h2>本机连接</h2>
+          <div class="spacer"></div>
+          <span id="state"></span>
+        </div>
+        <p id="reason"></p>
+        <div class="actions" id="actions"></div>
+      </section>
+      <h2>读取范围</h2>
+      <dl>
+        <div>
+          <dt>查看内容</dt>
+          <dd>好友、群聊、群成员和聊天记录。仅供查看，不发送消息。</dd>
+        </div>
+        <div>
+          <dt>后台刷新</dt>
+          <dd>返回工作台后仅刷新会话摘要。断开连接后停止刷新。</dd>
+        </div>
+        <div>
+          <dt>授权期限</dt>
+          <dd>只在当前本地项目有效。切换项目或重载工作台后需重新确认。</dd>
+        </div>
+      </dl>
+      <details>
+        <summary>组件与授权说明</summary>
+        <p>
+          Studio
+          负责准备和校验组件。安装成功后仍需取得读取许可，只有实际读到微信返回的结果才会显示已连接。
+        </p>
+      </details>
+    </article>
+    <article id="inbox" hidden>
+      <svg width="46" height="46"><use href="#icon" /></svg>
+      <h1 id="inboxTitle"></h1>
+      <p id="inboxText"></p>
+      <button class="primary" id="manage"></button>
+    </article>
+    <article id="home" hidden>
+      <h1>工作台</h1>
+      <p>输入一段草稿，再切换顶栏的「微信」和「设置」。</p>
+      <textarea rows="6" aria-label="草稿" placeholder="在这里输入草稿"></textarea>
+    </article>
+  </main>
+  <footer>
+    <label for="scene">预览场景</label
+    ><select id="scene">
+      <option value="blocked">当前 Mac · 首次授权受限</option>
+      <option value="ready">可连接 · 缺少组件</option>
+      <option value="consent">组件就绪 · 等待确认</option>
+      <option value="failed">组件下载失败</option>
+      <option value="connected">已连接</option>
+      <option value="remote">非本地项目</option></select
+    ><button id="advance" hidden></button>
+    <div class="spacer"></div>
+    <small>仅预览交互，不安装组件或读取微信</small>
+  </footer>
+  <script>
+    const el = (id) => document.getElementById(id)
+    let page = 'config',
+      state = 'blocked'
+    const states = {
+      blocked: [
+        '未连接',
+        '当前版本暂不支持在这台 Mac 上完成首次微信授权。无需自行下载或选择程序。',
+      ],
+      ready: [
+        '未连接',
+        '连接时，Studio 会自动准备所需组件。你可以在读取前确认权限。',
+        ['连接微信', 'prepare'],
+      ],
+      prepare: ['准备中', '正在准备并校验微信组件。此时不会读取微信数据。', ['取消', 'ready']],
+      failed: [
+        '准备失败',
+        '组件下载失败。请检查网络后重试。尚未读取微信数据。',
+        ['重试', 'prepare'],
+      ],
+      consent: [
+        '等待确认',
+        '允许 Studio 在本次使用期间读取下方列出的内容吗？',
+        ['允许本次读取', 'query'],
+        ['取消', 'prepared'],
+      ],
+      prepared: ['未连接', '微信组件已就绪。连接前需要确认本次读取范围。', ['连接微信', 'consent']],
+      query: ['正在检查', '正在检查能否读取会话和联系人。', ['断开连接', 'prepared']],
+      connected: [
+        '已连接',
+        '可在收件箱中查看好友、群聊和消息。',
+        ['打开收件箱', 'inbox'],
+        ['断开连接', 'prepared'],
+      ],
+      remote: ['不可用', '请先切换到本地项目，再设置个人微信。', ['返回工作台', 'home']],
+    }
+    function show(target) {
+      if (target in states) {
+        state = target
+        page = 'config'
+      } else page = target
+      const config = page === 'config',
+        connected = state === 'connected'
+      for (const id of ['config', 'inbox', 'home']) el(id).hidden = page !== id
+      el('wechat').hidden = state === 'remote'
+      el('nav').hidden = !config
+      el('bar').hidden = page === 'home'
+      el('heading').textContent = config ? 'Studio 设置' : '个人微信'
+      el('sub').textContent = config ? '全局设置' : '本机只读'
+      el('settings').setAttribute('aria-pressed', String(config))
+      el('wechat').setAttribute('aria-pressed', String(page === 'inbox'))
+      const [status, reason, ...actions] = states[state]
+      el('state').textContent = status
+      el('state').classList.toggle('ok', connected)
+      el('reason').textContent = reason
+      el('actions').replaceChildren(
+        ...actions.map(([label, next], i) => {
+          const b = document.createElement('button')
+          if (!i && next !== 'ready' && next !== 'prepared') b.className = 'primary'
+          b.textContent = label
+          b.onclick = () => show(next)
+          return b
+        }),
+      )
+      el('inboxTitle').textContent = connected ? '微信收件箱' : '微信尚未连接'
+      el('inboxText').textContent = connected
+        ? '预览仅展示入口，不生成联系人或聊天记录。'
+        : '请在 Studio 设置中管理个人微信连接。'
+      el('manage').textContent = connected ? '管理连接' : '前往设置'
+      el('advance').hidden = !config || !['prepare', 'query'].includes(state)
+      el('advance').textContent = state === 'prepare' ? '预览校验通过' : '预览读取成功'
+    }
+    el('advance').onclick = () => show(state === 'prepare' ? 'consent' : 'connected')
+    el('scene').onchange = () => show(el('scene').value)
+    el('manage').onclick = () => show('config')
+    el('settings').onclick = () => show(page === 'config' ? 'home' : 'config')
+    el('wechat').onclick = () => show(page === 'inbox' ? 'home' : 'inbox')
+    el('back').onclick = () => show('home')
+    document.onkeydown = (e) => {
+      if (e.key === 'Escape' && e.target !== el('scene')) show('home')
+    }
+    show('blocked')
+  </script>
+</html>

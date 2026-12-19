@@ -1,0 +1,87 @@
+import { EventEmitter } from 'node:events'
+import type { WebContents } from 'electron'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { RuntimeResourceStatus } from '../../shared/ipc/runtime-components'
+import { InboxReader } from './inbox'
+
+const dialog = vi.hoisted(() => ({ showMessageBox: vi.fn(), showOpenDialog: vi.fn() }))
+vi.mock('electron', () => ({ dialog }))
+vi.mock('node:fs/promises', async (original) => ({
+  ...(await original<typeof import('node:fs/promises')>()),
+  realpath: vi.fn().mockRejectedValue(new Error('absent')),
+}))
+afterEach(() => {
+  vi.clearAllMocks()
+})
+
+const sender = () =>
+  Object.assign(new EventEmitter(), { id: 17, isDestroyed: () => false }) as unknown as WebContents
+
+function setup(health: RuntimeResourceStatus['health'] = 'healthy') {
+  const release = vi.fn()
+  const resource: RuntimeResourceStatus = {
+    componentId: 'wechat-readonly',
+    displayName: 'Reader',
+    activation: 'domain-managed',
+    constrainedVersion: '1',
+    availableVersion: '1',
+    installedVersion: health === 'healthy' ? '1' : null,
+    health,
+    phase: 'idle',
+    updateAvailable: false,
+    failure: null,
+    progress: null,
+  }
+  const acquireRuntimeResource = vi.fn(async () => ({
+    componentId: resource.componentId,
+    root: '',
+    version: '1',
+    files: { 'wechat-readonly': process.execPath },
+    release,
+  }))
+  const reader = new InboxReader({ listRuntimeResources: () => [resource], acquireRuntimeResource })
+  return { reader, release, acquireRuntimeResource }
+}
+describe('WeChat component and consent', () => {
+  it('does not open a chooser or start a process without a supported component', async () => {
+    const reader = new InboxReader()
+    const window = sender()
+    expect(await reader.request(window, { action: 'inspect' })).toEqual({
+      kind: 'component',
+      state: 'unavailable',
+    })
+    expect(await reader.request(window, { action: 'connect' })).toMatchObject({ kind: 'error' })
+    expect(dialog.showOpenDialog).not.toHaveBeenCalled()
+    expect(dialog.showMessageBox).not.toHaveBeenCalled()
+  })
+  it.each([
+    ['not-installed', 'install'],
+    ['damaged', 'repair'],
+    ['healthy', 'managed'],
+  ] as const)('reports %s without launching a reader', async (health, state) => {
+    const { reader, acquireRuntimeResource } = setup(health)
+    expect(await reader.request(sender(), { action: 'inspect' })).toEqual({
+      kind: 'component',
+      state,
+    })
+    expect(acquireRuntimeResource).not.toHaveBeenCalled()
+  })
+  it('releases the verified component on cancelled confirmation, reload or disconnect', async () => {
+    const { reader, release } = setup()
+    const window = sender()
+    dialog.showMessageBox.mockResolvedValueOnce({ response: 0 }).mockResolvedValue({ response: 1 })
+    expect(await reader.request(window, { action: 'connect' })).toEqual({ kind: 'cancelled' })
+    expect(release).toHaveBeenCalledTimes(1)
+    const result = await reader.request(window, { action: 'connect' })
+    if (result.kind !== 'connected') throw new Error('expected consent')
+    expect(await reader.request(window, { action: 'disconnect', handle: result.handle })).toEqual({
+      kind: 'closed',
+    })
+    expect(release).toHaveBeenCalledTimes(2)
+    await reader.request(window, { action: 'connect' })
+    window.emit('did-start-loading')
+    reader.dispose()
+    expect(release).toHaveBeenCalledTimes(3)
+    expect(dialog.showOpenDialog).not.toHaveBeenCalled()
+  })
+})

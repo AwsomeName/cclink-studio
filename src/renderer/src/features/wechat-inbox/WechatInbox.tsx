@@ -9,7 +9,7 @@ import {
 } from 'react'
 import {
   WECHAT_PAGE_SIZE,
-  type InboxRequest,
+  type InboxQuery,
   type InboxResult,
   type WxContact,
   type WxSession,
@@ -26,11 +26,11 @@ import {
   IconSearch,
   IconUser,
   IconConversation,
-  IconChevronRight,
 } from '../../components/common/Icons'
+import { useStore } from 'zustand'
+import { invoke, type createWechatConnection, type WechatStatus } from './wechat-connection'
 import './wechat-inbox.css'
 
-type Query = Exclude<InboxRequest, { action: 'connect' | 'disconnect' }>
 type View = {
   visible: boolean
   handle: string
@@ -38,27 +38,28 @@ type View = {
   expire: (message: string) => void
 }
 type Room = WxContact & { group: boolean; session?: WxSession }
-export type WechatStatus = '未连接' | '读取中' | '已连接' | '读取异常' | '数据不全'
-type ReportStatus = (status: WechatStatus) => void
+type ReportStatus = (status: WechatStatus, message: string) => void
 type EntryRef = RefObject<HTMLButtonElement | null>
 type Filter = '最近' | '好友' | '群聊'
 
-const invoke = async (request: InboxRequest): Promise<InboxResult> => {
-  try {
-    return await window.cclinkStudio.wechat.inbox(request)
-  } catch {
-    return { kind: 'error', message: '工作台连接中断，请重新打开个人微信。', disconnected: true }
-  }
-}
-const release = (handle: string) => void invoke({ action: 'disconnect', handle })
+const openSettings = () => useAppPageStore.getState().openSettings('personal-wechat')
 
 // Serial polling per stream. Keep the last good snapshot only for this request and label failures.
-function useRead<Q extends Query>(view: View, query: Q, interval: number) {
+function useRead<Q extends InboxQuery>(view: View, query: Q, interval: number) {
   type Data = Extract<InboxResult, { kind: Q['action'] }>
-  const [state, set] = useState<{ data?: Data; error?: string; updated?: number }>({})
+  const [state, set] = useState<{
+    data?: Data
+    error?: string
+    updated?: number
+    checked?: number
+  }>({})
   const { revision, expire } = view
-  // The sidebar needs the session list while parked, but not message bodies or members.
-  const enabled = view.visible || query.action === 'sessions'
+  // Keep session summaries current while the inbox is hidden, but pause detailed reads.
+  // A connection started in Settings must verify both lists once before reporting success.
+  const enabled =
+    view.visible ||
+    query.action === 'sessions' ||
+    (query.action === 'contacts' && state.checked !== revision)
   useEffect(() => {
     if (!enabled) return
     let disposed = false
@@ -75,10 +76,12 @@ function useRead<Q extends Query>(view: View, query: Q, interval: number) {
         expire(result.message)
         return
       }
-      if (result.kind === query.action) set({ data: result as Data, updated: Date.now() })
+      if (result.kind === query.action)
+        set({ data: result as Data, updated: Date.now(), checked: revision })
       else
         set((prev) => ({
           ...prev,
+          checked: revision,
           error: result.kind === 'error' ? result.message : '收到意外的查询结果',
         }))
       if (interval)
@@ -273,12 +276,10 @@ function Thread({ view, room, back }: { view: View; room: Room; back: () => void
 function Directory({
   onStatus,
   view,
-  disconnect,
   refresh,
 }: {
   view: View
   onStatus: ReportStatus
-  disconnect: () => void
   refresh: () => void
 }) {
   const [filter, setFilter] = useState<Filter>('最近')
@@ -322,7 +323,8 @@ function Directory({
         : warnings.length
           ? '数据不全'
           : '已连接'
-  useEffect(() => onStatus(connection), [onStatus, connection])
+  const detail = [...new Set(warnings)].join(' · ')
+  useEffect(() => onStatus(connection, detail), [onStatus, connection, detail])
   const status =
     sessions.error || contacts.error
       ? '读取异常'
@@ -340,11 +342,11 @@ function Directory({
         <button onClick={refresh} title="刷新会话、联系人和当前页">
           <IconRefresh size={14} /> 刷新
         </button>
-        <button onClick={disconnect}>断开</button>
+        <button onClick={openSettings}>管理连接</button>
       </div>
       {warnings.length > 0 && (
         <p role="alert">
-          {[...new Set(warnings)].join(' · ')}
+          {detail}
           {(sessions.error && sessions.data) || (contacts.error && contacts.data)
             ? ' 当前保留上次结果。'
             : ''}
@@ -431,19 +433,34 @@ function Directory({
 
 export function WechatEntry({ entryRef, status }: { entryRef: EntryRef; status: WechatStatus }) {
   const execute = useCommandStore((s) => s.executeCommand)
+  const open = useAppPageStore((s) => s.page === 'wechat')
   return (
     <button
       type="button"
       ref={entryRef}
-      className="wx-entry"
+      className={`app-topbar-icon wx-entry${open ? ' active' : ''}`}
+      data-state={status}
+      title={`个人微信 · ${status}${open ? ' · 返回工作台' : ''}`}
       aria-label="个人微信"
+      aria-description={status}
+      aria-expanded={open}
       aria-controls="studio-wechat-page"
-      onClick={() => void execute('workbench.wechatInbox', { source: 'toolbar' })}
+      onClick={() => {
+        if (open) useAppPageStore.getState().showWorkbench()
+        else void execute('workbench.wechatInbox', { source: 'toolbar' })
+      }}
     >
-      <IconConversation size={18} />
-      <b>个人微信</b>
-      <small data-state={status}>{status}</small>
-      <IconChevronRight size={13} />
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path
+          fillRule="evenodd"
+          d="M9.5 3C4.8 3 1 6.2 1 10c0 2.1 1.1 4 3.1 5.3L3.3 18l3.2-1.5c.7.2 1.4.4 2.1.4a7 7 0 0 1-.3-2C8.3 11 12 8 16.3 8h1.3C16.6 5.1 13.4 3 9.5 3ZM5.6 8a1.1 1.1 0 1 0 2.2 0 1.1 1.1 0 1 0-2.2 0Zm5.6 0a1.1 1.1 0 1 0 2.2 0 1.1 1.1 0 1 0-2.2 0Z"
+        />
+        <path
+          fillRule="evenodd"
+          d="M23 15c0-3.2-3-5.8-6.7-5.8S9.6 11.8 9.6 15s3 5.8 6.7 5.8c.8 0 1.6-.1 2.3-.4l2.7 1.3-.7-2.3C22.1 18.3 23 16.8 23 15Zm-10-1.5a1 1 0 1 0 2 0 1 1 0 1 0-2 0Zm4.6 0a1 1 0 1 0 2 0 1 1 0 1 0-2 0Z"
+        />
+      </svg>
+      <span>微信</span>
     </button>
   )
 }
@@ -451,12 +468,13 @@ export function WechatEntry({ entryRef, status }: { entryRef: EntryRef; status: 
 export function WechatInbox({
   visible,
   entryRef,
-  onStatus,
+  connection,
 }: {
   visible: boolean
   entryRef: EntryRef
-  onStatus: ReportStatus
+  connection: ReturnType<typeof createWechatConnection>
 }) {
+  const { handle, revision, report, end, refresh, busy } = useStore(connection)
   const back = useRef<HTMLButtonElement>(null)
   const leave = useCallback(() => {
     useAppPageStore.getState().showWorkbench()
@@ -498,79 +516,26 @@ export function WechatInbox({
           <PanelErrorFallback error={error} retry={retry} title="个人微信" />
         )}
       >
-        <InboxContent visible={visible} onStatus={onStatus} />
+        {handle ? (
+          <Directory
+            key={handle}
+            view={{ visible, handle, revision, expire: end }}
+            onStatus={report}
+            refresh={refresh}
+          />
+        ) : (
+          <div className="wx-welcome">
+            <IconConversation size={40} />
+            <h2>{busy === 'idle' ? '微信尚未连接' : '正在连接微信'}</h2>
+            <span>请在 Studio 设置中管理个人微信连接和读取权限。</span>
+            <div>
+              <button type="button" className="wx-primary" onClick={openSettings}>
+                前往设置
+              </button>
+            </div>
+          </div>
+        )}
       </ErrorBoundary>
     </section>
-  )
-}
-
-function InboxContent({ visible, onStatus }: { visible: boolean; onStatus: ReportStatus }) {
-  const [handle, setHandle] = useState('')
-  const [revision, refresh] = useState(0)
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-  const live = useRef(false)
-  const lease = useRef('')
-  useEffect(() => {
-    live.current = true
-    return () => {
-      live.current = false
-      if (lease.current) release(lease.current)
-      onStatus('未连接')
-    }
-  }, [onStatus])
-  const end = useCallback(
-    (message: string) => {
-      if (lease.current) release(lease.current)
-      lease.current = ''
-      setHandle('')
-      setError(message)
-      onStatus('未连接')
-    },
-    [onStatus],
-  )
-  async function connect(browse: boolean) {
-    setBusy(true)
-    setError('')
-    const result = await invoke({ action: 'connect', browse })
-    if (!live.current) {
-      if (result.kind === 'connected') release(result.handle)
-      return
-    }
-    setBusy(false)
-    if (result.kind === 'connected') {
-      lease.current = result.handle
-      setHandle(result.handle)
-    }
-    if (result.kind === 'error') setError(result.message)
-  }
-  return (
-    <>
-      {handle ? (
-        <Directory
-          key={handle}
-          view={{ visible, handle, revision, expire: end }}
-          onStatus={onStatus}
-          disconnect={() => end('')}
-          refresh={() => refresh((n) => n + 1)}
-        />
-      ) : (
-        <div className="wx-welcome">
-          <IconConversation size={40} />
-          <h2>连接个人微信</h2>
-          <span>读取本机已连接的 wx-cli-again，查看联系人、群成员与聊天记录。</span>
-          <span>返回工作台后继续刷新会话，点「断开」停止读取。</span>
-          <div>
-            <button className="wx-primary" disabled={busy} onClick={() => void connect(false)}>
-              {busy ? '等待确认…' : '连接本机 wx'}
-            </button>
-            <button disabled={busy} onClick={() => void connect(true)}>
-              选择程序…
-            </button>
-          </div>
-          {error && <p role="alert">{error}</p>}
-        </div>
-      )}
-    </>
   )
 }
