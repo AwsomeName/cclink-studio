@@ -96,14 +96,14 @@ try {
 
   const search = page.getByLabel('搜索项目名或粘贴路径')
   await search.fill(join(project, 'no-such-folder'))
-  await page.getByRole('button', { name: /^打开这个路径：/ }).click()
+  await page.getByRole('button', { name: '检查并打开' }).click()
   await page.getByText('找不到这个文件夹').waitFor()
   assert.equal(await page.getByText('CodexHost · Acceptance Mac').count(), 0, 'nothing opened')
   await page.screenshot({ path: join(evidence, '1b-missing-path.png') })
   pass('a missing path is refused in place and opens nothing')
 
   await search.fill(project)
-  await page.getByRole('button', { name: /^打开这个路径：/ }).click()
+  await page.getByRole('button', { name: '检查并打开' }).click()
   await page.getByText('CodexHost · Acceptance Mac · proj').first().waitFor()
   await page.getByRole('button', { name: /^文件/ }).first().click()
   const tree = page.locator('.remote-file-tree')

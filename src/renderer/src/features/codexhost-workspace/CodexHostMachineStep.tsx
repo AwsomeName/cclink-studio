@@ -73,7 +73,8 @@ export function CodexHostMachineStep({
             <IconMonitor size={24} />
             <strong>还没有添加 CodexHost 电脑</strong>
             <span>
-              前往「设置 → 远程设备与主机」一键接入本机 CodexHost，或粘贴登录链接添加另一台电脑。
+              在「远程设备与主机」输入另一台 Studio 的配对码，也可接入本机 CodexHost
+              或使用登录链接。
             </span>
             <button type="button" className="chs-picker-primary-btn" onClick={onOpenRemoteDevices}>
               ＋ 添加电脑

@@ -1,0 +1,158 @@
+.studio-pair {
+  color: var(--text-primary);
+  font-size: 13px;
+  margin: 14px 0 24px;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.studio-pair h3,
+.studio-pair h4,
+.studio-pair p {
+  margin: 0;
+}
+.studio-pair small,
+.studio-pair p {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-top: 4px;
+}
+.studio-pair button {
+  border: 1px solid var(--border-color);
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+  padding: 6px 13px;
+  font-size: 13px;
+  cursor: pointer;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+.studio-pair button:hover {
+  background: var(--bg-hover);
+}
+.studio-pair button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.studio-pair .sp-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: white;
+}
+.studio-pair .sp-primary:hover {
+  background: var(--accent-hover);
+}
+.studio-pair .sp-risk,
+.studio-pair .sp-warning {
+  color: light-dark(#ae3729, #ff9d8b);
+}
+.sp-device {
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  margin: 12px 0;
+  padding: 0 15px;
+}
+.sp-row,
+.sp-actions,
+.sp-well {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 0;
+}
+.sp-row + .sp-row,
+.sp-device .sp-actions {
+  border-top: 1px solid var(--border-color);
+}
+.sp-device .sp-warning {
+  margin-bottom: 12px;
+}
+.sp-actions {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sp-flex {
+  flex: 1;
+  min-width: 0;
+}
+.sp-icon {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: #368fea26;
+  color: light-dark(#1766ba, #84c1ff);
+}
+.sp-icon.host,
+.sp-match {
+  color: light-dark(#08775f, #60dcc2);
+}
+.sp-icon.host {
+  background: #1cb89726;
+}
+.sp-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 11000;
+  background: #0008;
+  display: grid;
+  place-items: center;
+  backdrop-filter: blur(3px);
+  margin: 0;
+}
+.sp-dialog {
+  width: min(440px, 94vw);
+  max-height: 92vh;
+  overflow: auto;
+  box-sizing: border-box;
+  position: relative;
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+  background: var(--bg-secondary);
+  padding: 12px 24px 20px;
+  box-shadow: 0 18px 48px #0004;
+}
+.sp-dialog h3 {
+  font-size: 18px;
+  line-height: 1.4;
+  margin-right: 20px;
+}
+.sp-dialog .sp-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  border: none;
+  padding: 6px;
+  display: grid;
+}
+.sp-dialog label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 12px 0;
+}
+.sp-well {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  border-radius: 8px;
+  background: var(--bg-primary);
+  padding: 16px;
+  margin: 8px 0 14px;
+}
+.sp-dialog .sp-code {
+  font:
+    600 30px/1.4 ui-monospace,
+    monospace;
+  letter-spacing: 0.12em;
+  width: 210px;
+  max-width: 100%;
+  border: none;
+  background: transparent;
+  color: inherit;
+}
+.sp-dialog footer {
+  border-top: 1px solid var(--border-color);
+  margin-top: 20px;
+  padding: 17px 0 0;
+}

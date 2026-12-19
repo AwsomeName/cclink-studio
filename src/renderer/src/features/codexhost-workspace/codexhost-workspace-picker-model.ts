@@ -274,7 +274,7 @@ export function buildInlineOpenError(
       return {
         code: result.code,
         title: '找不到这个文件夹',
-        body: `“${cleanMachineName}”上不存在 ${requestedPath}，或当前无权访问。请检查路径拼写后重试。`,
+        body: `“${cleanMachineName}”上不存在 ${requestedPath}。请检查拼写，或浏览上一级目录重新选择。`,
         detail: '错误码：WORKSPACE_NOT_FOUND',
       }
     case 'NOT_A_DIRECTORY': {
@@ -292,7 +292,7 @@ export function buildInlineOpenError(
       return {
         code: result.code,
         title: '请输入完整的文件夹路径',
-        body: '路径需以 / 或 ~/ 开头，例如 ~/work/my-app（目前仅支持 macOS 与 Linux 电脑）。',
+        body: result.message,
         detail: '校验规则：POSIX 绝对路径',
       }
     case 'FILES_SERVICE_UNAVAILABLE':
@@ -358,6 +358,16 @@ export function buildInlineOpenError(
         title: `连不上“${cleanMachineName}”`,
         body: '请确认那台电脑已开机、正在运行 CodexHost，且与当前电脑网络互通。',
         detail: `错误类型：unreachable${result.networkCode ? ` · 网络码：${result.networkCode}` : ''}`,
+        retryPath: requestedPath,
+        retryName: explicitName,
+      }
+    case 'ACCESS_DENIED':
+    case 'UNVERIFIED_PATH':
+      return {
+        code: result.code,
+        title: result.code === 'ACCESS_DENIED' ? '无权访问这个文件夹' : '无法核验文件夹位置',
+        body: result.message,
+        detail: result.code,
         retryPath: requestedPath,
         retryName: explicitName,
       }

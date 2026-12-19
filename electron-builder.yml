@@ -51,6 +51,7 @@ mac:
   entitlements: resources/entitlements.mac.plist
   entitlementsInherit: resources/entitlements.mac.plist
   extendInfo:
+    NSLocalNetworkUsageDescription: Studio 用本地网络发现和连接你明确配对的电脑，以访问授权的项目。
     NSMicrophoneUsageDescription: CCLink Studio 用麦克风做本地离线语音输入；录音只在本机内存中识别，不保存、不上传。
   extraResources:
     - from: out/update-helper/cclink-update-helper

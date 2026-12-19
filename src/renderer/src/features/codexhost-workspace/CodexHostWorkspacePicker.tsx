@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { remoteWorkspaceRef, workspaceRefKey } from '@shared/workspace-ref'
+import { useEscapeDismiss } from '../../components/common/dismissable-layer'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useOpenProjectsStore } from '../../stores/open-projects-store'
 import {
@@ -97,6 +98,8 @@ export function CodexHostWorkspacePicker({
       }
     }
   }, [clearOpenTimers])
+
+  useEscapeDismiss(!!pendingOpen, cancelPendingOpen)
 
   const handleClose = useCallback(() => {
     cancelPendingOpen()
@@ -272,43 +275,44 @@ export function CodexHostWorkspacePicker({
 
   const cleanMachineName = cleanMachineDisplayName(projects?.machineName ?? selectedMachine.name)
 
-  if (pendingOpen?.showOverlay) {
-    return (
-      <CodexHostOpeningView
-        cleanMachineName={cleanMachineName}
-        homeDir={projects?.homeDir}
-        pendingOpen={pendingOpen}
-        onCancel={cancelPendingOpen}
-        onClose={handleClose}
-      />
-    )
-  }
-
   return (
-    <CodexHostProjectStep
-      machine={selectedMachine}
-      cleanMachineName={cleanMachineName}
-      isSingleMachine={machines.length === 1}
-      probe={selectedProbe}
-      nowSec={nowSec}
-      busy={pendingOpen !== null}
-      searchQuery={searchQuery}
-      openError={openError}
-      openKeys={openKeys}
-      recentRefs={recentRefs}
-      onSearchChange={(value) => {
-        setSearchQuery(value)
-        if (openError) setOpenError(null)
-      }}
-      onStartOpen={(path, name) => void startOpen(path, name)}
-      onRefresh={() => probeMachine(selectedMachine.id)}
-      onBack={onBack}
-      onSwitchMachine={() => {
-        setSelectedMachineId(null)
-        setOpenError(null)
-      }}
-      onOpenRemoteDevices={goToRemoteDevices}
-      onClose={handleClose}
-    />
+    <>
+      {pendingOpen?.showOverlay && (
+        <CodexHostOpeningView
+          cleanMachineName={cleanMachineName}
+          homeDir={projects?.homeDir}
+          pendingOpen={pendingOpen}
+          onCancel={cancelPendingOpen}
+          onClose={handleClose}
+        />
+      )}
+      <div hidden={pendingOpen?.showOverlay} className="chs-project-container">
+        <CodexHostProjectStep
+          machine={selectedMachine}
+          cleanMachineName={cleanMachineName}
+          isSingleMachine={machines.length === 1}
+          probe={selectedProbe}
+          nowSec={nowSec}
+          busy={pendingOpen !== null}
+          searchQuery={searchQuery}
+          openError={openError}
+          openKeys={openKeys}
+          recentRefs={recentRefs}
+          onSearchChange={(value) => {
+            setSearchQuery(value)
+            if (openError) setOpenError(null)
+          }}
+          onStartOpen={(path, name) => void startOpen(path, name)}
+          onRefresh={() => probeMachine(selectedMachine.id)}
+          onBack={onBack}
+          onSwitchMachine={() => {
+            setSelectedMachineId(null)
+            setOpenError(null)
+          }}
+          onOpenRemoteDevices={goToRemoteDevices}
+          onClose={handleClose}
+        />
+      </div>
+    </>
   )
 }

@@ -135,26 +135,26 @@ try {
     await page.getByRole('button', { name: '新建或打开项目' }).click()
     await page.locator('.wo-panel').getByRole('button', { name: '远程项目', exact: true }).click()
     await page.getByRole('button', { name: /CodexHost 远程/ }).click()
-    await page.getByText(/Acceptance Mac · CodexHost \d/).waitFor()
+    await page.locator('.chs-picker-title', { hasText: 'Acceptance Mac' }).waitFor()
   }
 
   // P2-1 folder browser: only folders, step into a folder under $HOME and open it.
   await openPicker()
-  await page.getByLabel('远端目录路径').fill(join(homeProject, 'missing-folder'))
-  await page.getByRole('button', { name: '打开', exact: true }).click()
+  await page.getByLabel('搜索项目名或粘贴路径').fill(join(homeProject, 'missing-folder'))
+  await page.getByRole('button', { name: '检查并打开', exact: true }).click()
   await page
     .getByText(/不存在|无法访问|不可访问/)
     .first()
     .waitFor()
   pass('a typed folder that does not exist is refused before opening')
-  await page.getByRole('button', { name: '浏览目录…' }).click()
-  const browser = page.getByRole('dialog', { name: '浏览远端目录' })
-  await browser.getByRole('button', { name: basename(homeProject), exact: true }).click()
+  await page.getByRole('button', { name: '浏览目录' }).click()
+  const browser = page.locator('.chf')
+  await browser.getByRole('button', { name: '进入 ' + basename(homeProject), exact: true }).click()
   await browser.getByRole('button', { name: 'inner', exact: true }).waitFor()
-  const names = await browser.locator('.workspace-open-recent button').allInnerTexts()
+  const names = await browser.locator('.chf-list .chs-picker-row').allInnerTexts()
   assert.deepEqual(names, ['inner'], 'only folders are listed')
   await shot('p2-1-browse.png')
-  await browser.getByRole('button', { name: '打开此目录' }).click()
+  await browser.getByRole('button', { name: '打开“' + basename(homeProject) + '”' }).click()
   await page
     .getByText(`CodexHost · Acceptance Mac · ${basename(homeProject)}`)
     .first()
@@ -162,12 +162,12 @@ try {
   await page.getByRole('button', { name: /^文件/ }).first().click()
   await page.locator('.remote-file-tree .remote-tree-row', { hasText: 'inner' }).first().waitFor()
   await shot('p2-1-opened.png')
-  pass('浏览目录… lists only folders, steps into a $HOME folder and opens it with its file tree')
+  pass('浏览目录 lists only folders, steps into a $HOME folder and opens it with its file tree')
 
   // Open the main fixture project.
   await openPicker()
-  await page.getByLabel('远端目录路径').fill(project)
-  await page.getByRole('button', { name: '打开', exact: true }).click()
+  await page.getByLabel('搜索项目名或粘贴路径').fill(project)
+  await page.getByRole('button', { name: '检查并打开', exact: true }).click()
   await page
     .getByText(`CodexHost · Acceptance Mac · ${basename(project)}`)
     .first()

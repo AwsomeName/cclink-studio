@@ -119,10 +119,12 @@ export function CodexHostMachineRecoveryCard({
 
 export function CodexHostOpenErrorAlert({
   openError,
+  onBrowse,
   busy,
   onStartOpen,
   onOpenRemoteDevices,
 }: {
+  onBrowse?: (path: string) => void
   openError: InlineOpenError
   busy: boolean
   onStartOpen: (path: string, name?: string) => void
@@ -149,6 +151,16 @@ export function CodexHostOpenErrorAlert({
               }
             >
               打开上一级文件夹“{openError.parentName}”
+            </button>
+          )}
+          {openError.parentDir && onBrowse && (
+            <button
+              type="button"
+              className="chs-picker-secondary-btn compact"
+              disabled={busy}
+              onClick={() => onBrowse(openError.parentDir!)}
+            >
+              查看上一级目录
             </button>
           )}
           {isAuthError && (

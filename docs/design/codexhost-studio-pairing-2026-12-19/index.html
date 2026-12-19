@@ -1,0 +1,1457 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Studio · 两台电脑配对</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #17191c;
+      --card: #24262a;
+      --line: #36393e;
+      --muted: #a9b0bb;
+      --blue: #86c1ff;
+      --green: #6cdbb8;
+      --gold: #efc77f;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      color: #f2f4f7;
+      background: #101114;
+      font:
+        14px/1.6 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+      min-height: 100vh;
+      display: grid;
+      align-content: center;
+    }
+    main {
+      width: min(1200px, 94vw);
+      margin: 32px auto;
+    }
+    button,
+    input,
+    select {
+      font: inherit;
+      color: inherit;
+      min-width: 0;
+    }
+    button,
+    select {
+      background: #303238;
+      border: 1px solid #43464d;
+      border-radius: 6px;
+      padding: 7px 14px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+    button:hover:enabled,
+    select:hover {
+      background: #3d4149;
+    }
+    button:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+    button:focus-visible,
+    select:focus-visible,
+    input:focus-visible {
+      outline: 2px solid var(--blue);
+      outline-offset: 3px;
+    }
+    .primary {
+      background: #1676d4;
+      border-color: #358cec;
+      color: white;
+      font-weight: 500;
+    }
+    .primary:hover:enabled {
+      background: #2488eb;
+    }
+    .danger {
+      color: #ffaaa1;
+      background: #392828;
+      border-color: #643f3c;
+    }
+    .link {
+      background: none;
+      border: 0;
+      color: var(--blue);
+      padding: 5px 7px;
+      font-size: 13px;
+    }
+    .link:hover:enabled {
+      background: #78b6ff12;
+    }
+    svg {
+      vertical-align: middle;
+      width: 17px;
+      height: 17px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.7;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex: none;
+    }
+    .flex,
+    .top,
+    .bar,
+    .actions,
+    .line,
+    .demo,
+    .label,
+    .notice,
+    .identity,
+    .roles,
+    .steps {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .grow {
+      flex: 1;
+      min-width: 0;
+    }
+    .top {
+      justify-content: space-between;
+      margin-bottom: 28px;
+      flex-wrap: wrap;
+      gap: 18px;
+    }
+    .brand {
+      color: var(--muted);
+      font-size: 12px;
+      letter-spacing: 0.04em;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .brand svg {
+      color: var(--blue);
+      width: 19px;
+      height: 19px;
+    }
+    h1,
+    h2,
+    h3,
+    h4,
+    p {
+      margin: 0;
+    }
+    h1 {
+      font-size: 26px;
+      line-height: 1.45;
+      margin-top: 6px;
+      letter-spacing: -0.6px;
+    }
+    h2 {
+      font-size: 19px;
+      font-weight: 600;
+      line-height: 1.45;
+    }
+    h3 {
+      font-size: 15px;
+      font-weight: 600;
+    }
+    p,
+    small,
+    .muted {
+      color: var(--muted);
+      font-size: 13px;
+    }
+    small {
+      font-size: 12px;
+    }
+    .steps {
+      gap: 4px;
+      padding: 4px;
+      border: 1px solid #2e3137;
+      background: #181a1e;
+      border-radius: 9px;
+      max-width: 100%;
+      overflow: auto;
+    }
+    .steps button {
+      background: transparent;
+      border: 0;
+      color: #aeb5c0;
+      font-size: 13px;
+      padding: 7px 12px;
+    }
+    .steps button.active {
+      background: #31363e;
+      color: #fff;
+      box-shadow: 0 1px 2px #0003;
+    }
+    .steps i {
+      font-style: normal;
+      font-size: 11px;
+      font-weight: 600;
+      width: 18px;
+      height: 18px;
+      display: grid;
+      place-items: center;
+      border-radius: 50%;
+      background: #30343a;
+      color: #bdc4cb;
+    }
+    .steps .active i {
+      background: #237bd2;
+      color: white;
+    }
+    .pair {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 24px;
+    }
+    .computer {
+      min-width: 0;
+    }
+    .label {
+      margin: 0 3px 11px;
+      font-size: 14px;
+    }
+    .label span {
+      color: #96a1b0;
+      font-size: 12px;
+    }
+    .label strong {
+      font-weight: 550;
+    }
+    .label .tag {
+      border: 1px solid #324558;
+      background: #172431;
+      color: #98caff;
+      border-radius: 5px;
+      padding: 1px 8px;
+    }
+    #air .tag {
+      border-color: #31473f;
+      background: #142722;
+      color: #7bdec1;
+    }
+    .window {
+      border: 1px solid #3e4146;
+      border-radius: 13px;
+      box-shadow: 0 13px 32px #0003;
+      overflow: hidden;
+      background: #1c1e21;
+    }
+    .bar {
+      background: #282a2e;
+      border-bottom: 1px solid #393c42;
+      min-height: 42px;
+      color: #c1c5cd;
+      font-size: 12px;
+      justify-content: center;
+      position: relative;
+    }
+    .dots {
+      position: absolute;
+      display: flex;
+      gap: 7px;
+      left: 15px;
+    }
+    .dots i {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #ff635c;
+    }
+    .dots i:nth-child(2) {
+      background: #f8bd4b;
+    }
+    .dots i:nth-child(3) {
+      background: #5bc36a;
+    }
+    .screen {
+      height: 480px;
+      position: relative;
+      overflow: auto;
+    }
+    .settings {
+      padding: 25px 27px;
+    }
+    .settings > p {
+      margin-top: 4px;
+    }
+    .choices {
+      margin: 22px 0 24px;
+      border: 1px solid #383b40;
+      border-radius: 9px;
+      overflow: hidden;
+      background: #232529;
+    }
+    .line {
+      padding: 15px;
+      gap: 12px;
+    }
+    .line + .line {
+      border-top: 1px solid var(--line);
+    }
+    .line strong,
+    .identity strong {
+      display: block;
+      font-weight: 550;
+    }
+    .line button {
+      font-size: 13px;
+    }
+    .line .mark,
+    .identity .mark {
+      width: 34px;
+      height: 34px;
+      border-radius: 7px;
+    }
+    .mark {
+      display: grid;
+      place-items: center;
+      width: 44px;
+      height: 44px;
+      background: #253b51;
+      color: var(--blue);
+      border-radius: 12px;
+      flex: none;
+    }
+    .mark svg {
+      height: 22px;
+      width: 22px;
+    }
+    .mark.green {
+      color: var(--green);
+      background: #1d3a33;
+    }
+    .mark.gold {
+      color: var(--gold);
+      background: #413629;
+    }
+    .slim {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 11px 0;
+      font-size: 13px;
+      color: #c8ccd4;
+      border-bottom: 1px solid var(--line);
+    }
+    .slim svg {
+      color: #9ea7b4;
+    }
+    .scrim {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      background: #090b0eac;
+      backdrop-filter: blur(2.4px);
+      padding: 16px;
+      overflow: auto;
+    }
+    .dialog {
+      width: min(100%, 428px);
+      border: 1px solid #484c53;
+      background: var(--card);
+      box-shadow: 0 14px 52px #0006;
+      border-radius: 13px;
+      position: relative;
+      padding: 25px 25px 20px;
+    }
+    .x {
+      position: absolute;
+      right: 13px;
+      top: 13px;
+      background: transparent;
+      color: #abb1ba;
+      padding: 5px;
+      border: none;
+    }
+    .title {
+      display: flex;
+      align-items: center;
+      gap: 13px;
+      margin: 0 22px 21px 0;
+    }
+    .title p {
+      margin-top: 2px;
+      font-size: 12px;
+    }
+    .codebox,
+    .inputs {
+      height: 88px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin: 12px 0 10px;
+    }
+    .codebox {
+      border-radius: 9px;
+      background: #191f23;
+      border: 1px solid #3a474c;
+      gap: 20px;
+      font:
+        600 39px/1 ui-monospace,
+        'SF Mono',
+        monospace;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0.14em;
+      padding-left: 0.14em;
+    }
+    .inputs {
+      position: relative;
+      gap: 6px;
+      cursor: text;
+    }
+    .cell {
+      flex: 1;
+      max-width: 51px;
+      min-width: 0;
+      height: 64px;
+      border: 1.5px solid #484c53;
+      border-radius: 7px;
+      background: #1a1c20;
+      display: grid;
+      place-items: center;
+      font:
+        500 30px ui-monospace,
+        monospace;
+      color: #fbfcfe;
+    }
+    .cell:nth-child(3) {
+      margin-right: 9px;
+    }
+    .inputs:focus-within .cell.active {
+      border-color: #60adff;
+      box-shadow: 0 0 0 2px #60adff22;
+    }
+    .inputs:focus-within .cell.active:empty:after {
+      content: '';
+      width: 2px;
+      height: 28px;
+      background: #60adff;
+    }
+    .inputs input {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      opacity: 0;
+      cursor: text;
+    }
+    .tools {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 5px;
+      min-height: 33px;
+      font-size: 12px;
+    }
+    .time {
+      font-variant-numeric: tabular-nums;
+      color: var(--green);
+      display: inline-flex;
+      gap: 6px;
+      align-items: center;
+    }
+    .time:before,
+    .online:before {
+      content: '';
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: currentColor;
+      display: inline-block;
+    }
+    .notice {
+      align-items: flex-start;
+      gap: 8px;
+      line-height: 1.55;
+      font-size: 12px;
+      color: #b4bdc8;
+      margin: 18px 0 0;
+    }
+    .notice svg {
+      margin-top: 1px;
+      color: #95a2b3;
+      width: 16px;
+    }
+    .actions {
+      justify-content: flex-end;
+      gap: 9px;
+      padding-top: 18px;
+      margin-top: 20px;
+      border-top: 1px solid #3c3f45;
+      font-size: 13px;
+    }
+    .actions .primary {
+      min-width: 99px;
+    }
+    .error {
+      color: #ffae9b;
+      font-size: 12px;
+    }
+    .identity {
+      background: #1b1d20;
+      padding: 12px;
+      border-radius: 7px;
+      margin: 12px 0;
+      gap: 12px;
+    }
+    .verify {
+      font-weight: 550;
+      letter-spacing: 0.06em;
+      color: var(--green);
+      font-size: 15px;
+    }
+    .check {
+      display: flex;
+      gap: 7px;
+      align-items: center;
+      font-size: 13px;
+      margin: 12px 0;
+      color: #d6dae1;
+    }
+    input[type='checkbox'] {
+      accent-color: #2186e6;
+      width: 15px;
+      height: 15px;
+      margin: 0;
+    }
+    .dialog select {
+      font-size: 13px;
+      max-width: 100%;
+      padding: 5px 8px;
+    }
+    .online {
+      color: var(--green);
+      font-size: 12px;
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+    .demo {
+      color: #949ca9;
+      gap: 10px;
+      flex-wrap: wrap;
+      font-size: 12px;
+      padding: 20px 1px 0;
+    }
+    .demo select,
+    .demo button {
+      font-size: 12px;
+      padding: 5px 10px;
+    }
+    .demo select {
+      background: #1d2025;
+      border: 1px solid var(--line);
+    }
+    .demo .mainDemo {
+      color: #9dcaff;
+      background: #18283a;
+      border: 1px solid #2d4b6c;
+    }
+    .demo .mainDemo:hover {
+      background: #213d5b;
+    }
+    .folder {
+      width: 100%;
+      justify-content: flex-start;
+      text-align: left;
+      background: #202226;
+      border-color: transparent;
+      gap: 10px;
+      margin-top: 5px;
+    }
+    .folder[aria-pressed='true'] {
+      background: #233e57;
+      border-color: #345e84;
+    }
+    .folder svg {
+      color: #8fcbff;
+    }
+    .doc {
+      padding: 22px;
+    }
+    .doc article {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 22px;
+      background: #212327;
+      margin-top: 18px;
+    }
+    .doc article p {
+      margin-top: 12px;
+    }
+    .doc .actions {
+      justify-content: space-between;
+    }
+    #hint {
+      font-size: 12px;
+      margin-top: 10px;
+      color: var(--green);
+      min-height: 18px;
+    }
+    @media (max-width: 1020px) {
+      .pair {
+        gap: 14px;
+      }
+      .dialog {
+        padding: 20px;
+      }
+      .settings {
+        padding: 16px;
+      }
+      .line {
+        padding: 12px;
+        flex-wrap: wrap;
+      }
+      .line .grow {
+        min-width: 124px;
+      }
+      .scrim {
+        padding: 12px;
+      }
+      .codebox {
+        font-size: 32px;
+      }
+      .demo .grow {
+        flex-basis: 100%;
+      }
+    }
+    @media (max-width: 800px) {
+      main {
+        width: min(94vw, 570px);
+        margin: 14px auto;
+      }
+      .pair {
+        grid-template-columns: 1fr;
+      }
+      .top {
+        margin-bottom: 16px;
+        gap: 10px;
+      }
+      .label {
+        margin-top: 8px;
+      }
+      h1 {
+        font-size: 22px;
+      }
+      .steps button {
+        font-size: 12px;
+        padding: 6px;
+      }
+      .screen {
+        height: 464px;
+      }
+      .bar {
+        font-size: 11px;
+      }
+      .dots {
+        gap: 5px;
+        left: 10px;
+      }
+      .dots i {
+        width: 8px;
+        height: 8px;
+      }
+      .cell {
+        height: 53px;
+      }
+      .dialog {
+        padding: 18px;
+      }
+      .dialog .title {
+        margin-bottom: 16px;
+      }
+      .demo {
+        padding-bottom: 12px;
+      }
+      .codebox {
+        font-size: 28px;
+        gap: 12px;
+      }
+      .title h2 {
+        font-size: 17px;
+      }
+      .actions {
+        flex-wrap: wrap;
+      }
+    }
+  </style>
+  <main>
+    <div class="top">
+      <div>
+        <div class="brand" id="brand"></div>
+        <h1>在两台电脑之间配对</h1>
+      </div>
+      <nav class="steps" id="steps" aria-label="预览步骤"></nav>
+    </div>
+    <div class="pair">
+      <div id="air" class="computer"></div>
+      <div id="pro" class="computer"></div>
+    </div>
+    <div class="demo">
+      <span class="grow">双机交互原型 · 仅模拟，不连接真实设备</span>
+      <button class="mainDemo" id="fill" data-do="fill">填入演示码</button>
+      <label for="scene">试用场景</label>
+      <select id="scene">
+        <option value="">正常配对</option>
+        <option value="expired">配对码过期</option>
+        <option value="wrong">输入错误</option>
+        <option value="network">不在同一网络</option>
+        <option value="off">Air 离线</option>
+        <option value="missing">未准备 CodexHost</option>
+      </select>
+      <button data-do="reset" class="link">重置</button>
+    </div>
+    <div id="hint" role="status"></div>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id)
+    const icons = {
+      logo: 'M3 4h18v16H3z M9 4v16 M9 10h12',
+      mac: 'M4 4h16v13H4z M2 20h20',
+      pair: 'M9 14l6-6M8 9l-3 3a5 5 0 0 0 7 7l3-3M16 15l3-3a5 5 0 0 0-7-7L9 8',
+      code: 'M3 4h7v7H3z M14 4h7v7h-7z M3 15h7v6H3z M15 15h2v3h4 M15 21h3 M21 14v1',
+      lock: 'M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3 M12 14v3',
+      shield: 'M12 2l8 3v6c0 5-4 9-8 11-4-2-8-6-8-11V5z M9 11l2 2 4-4',
+      folder: 'M3 5h7l2 3h9v12H3z',
+      copy: 'M8 8h12v13H8z M4 16V3h12',
+      check: 'M4 12l5 5L20 6',
+      close: 'M6 6l12 12M6 18L18 6',
+      new: 'M19 10a8 8 0 1 0 0 6 M19 4v6h-6',
+      clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 7v5l4 2',
+      right: 'M9 5l7 7-7 7',
+      wifi: 'M2 8q10-9 20 0M5 12q7-6 14 0M8 16q4-3 8 0M12 20v.1',
+      file: 'M6 3h8l5 5v13H6z M14 3v6h5M9 13h6M9 17h5',
+      chat: 'M3 4h18v13H9l-6 4z M8 9h8 M8 12h4',
+      info: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 11v5M12 7v.5',
+    }
+    const icon = (n) =>
+      '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="' + icons[n] + '"/></svg>'
+    const button = (id, label, style = '', symbol = '') =>
+      '<button type="button" class="' +
+      style +
+      '" data-do="' +
+      id +
+      '">' +
+      (symbol ? icon(symbol) : '') +
+      label +
+      '</button>'
+    const mark = (sym, color = '') => '<div class="mark ' + color + '">' + icon(sym) + '</div>'
+    const notice = (s, sym = 'shield') =>
+      '<div class="notice">' + icon(sym) + '<span>' + s + '</span></div>'
+    const action = (...buttons) => '<div class="actions">' + buttons.join('') + '</div>'
+    const title = (sym, t, sub, color = '') =>
+      '<div class="title">' +
+      mark(sym, color) +
+      '<div><h2>' +
+      t +
+      '</h2><p>' +
+      sub +
+      '</p></div></div>'
+    const ident = (name, desc, extra = '') =>
+      '<div class="identity">' +
+      mark('mac') +
+      '<div class="grow"><strong>' +
+      name +
+      '</strong><small>' +
+      desc +
+      '</small></div>' +
+      extra +
+      '</div>'
+    const codes = ['482716', '506238', '194825', '718354']
+    const projects = ['demo-cloud', 'studio-app', 'design-kit']
+    let n = -1,
+      code,
+      expiry,
+      entered,
+      clipboard,
+      attempts,
+      air,
+      pro,
+      paired,
+      remember,
+      choice,
+      selected,
+      mode,
+      ai,
+      back
+    const tokens = ['松林 · 月亮', '帆船 · 白云', '雪山 · 星光', '青竹 · 海风']
+    const grant = () => (choice === 'Desktop' ? 'Desktop' : 'Desktop / ' + choice)
+    const now = () => Math.max(0, Math.ceil((expiry - Date.now()) / 1000))
+    const timer = () =>
+      String(Math.floor(now() / 60)).padStart(2, '0') + ':' + String(now() % 60).padStart(2, '0')
+    const pairWord = () => '<span class="verify">' + tokens[n] + '</span>'
+    const name = (id) => (id === 'air' ? 'MacBook Air' : 'MacBook Pro')
+    function reset(step = 1) {
+      n = -1
+      code = ''
+      expiry = 0
+      entered = ''
+      clipboard = ''
+      attempts = 0
+      air = ''
+      pro = ''
+      paired = false
+      remember = false
+      choice = 'Desktop'
+      selected = ''
+      mode = ''
+      ai = false
+      back = ''
+      $('scene').value = ''
+      if (step === 1) {
+        issue()
+        pro = 'input'
+      }
+      if (step === 2) {
+        issue()
+        request()
+      }
+      if (step === 3) {
+        paired = true
+        remember = true
+        pro = 'folders'
+        selected = projects[0]
+      }
+      render()
+    }
+    function issue() {
+      n = (n + 1) % codes.length
+      code = codes[n]
+      remember = false
+      choice = 'Desktop'
+      clipboard = ''
+      expiry = Date.now() + 120000
+      air = 'code'
+      attempts = 0
+      if (pro === 'waiting') pro = 'cancelled'
+    }
+    function request() {
+      air = 'confirm'
+      pro = 'waiting'
+      code = ''
+      entered = ''
+      expiry = Date.now() + 120000
+    }
+    function settings(id) {
+      const host = id === 'air'
+      const online = paired && mode !== 'off'
+      const other = host ? 'MacBook Pro' : 'MacBook Air'
+      const row = (sym, t, desc, b, color = '') =>
+        '<div class="line">' +
+        mark(sym, color) +
+        '<div class="grow"><strong>' +
+        t +
+        '</strong><small>' +
+        desc +
+        '</small></div>' +
+        b +
+        '</div>'
+      const options = paired
+        ? row(
+            'mac',
+            other,
+            online ? (host ? '可访问 ' + grant() : '可浏览 ' + grant()) : '目前离线',
+            host
+              ? button('revoke', '撤销访问', 'danger')
+              : online
+                ? button('folders', '浏览项目', 'primary')
+                : button('recheck', '重新检测'),
+            'green',
+          )
+        : row(
+            'code',
+            '让其他电脑连接这台电脑',
+            '在本机确认后才允许访问',
+            button(host ? 'issue' : 'swap', '显示配对码', host ? 'primary' : ''),
+            'green',
+          ) +
+          row(
+            'pair',
+            '连接另一台电脑',
+            '输入对方 Studio 显示的配对码',
+            button(host ? 'swap' : 'enter', '连接电脑', host ? '' : 'primary'),
+          )
+      return (
+        '<div class="settings"><h2>远程设备与主机</h2><p>' +
+        name(id) +
+        ' · 本机</p><div class="choices">' +
+        options +
+        '</div>' +
+        (paired
+          ? '<h3>访问权限</h3><div class="slim">' +
+            icon('folder') +
+            '<span class="grow">项目文件</span><small>只读</small></div><div class="slim">' +
+            icon('chat') +
+            '<span class="grow">CodexHost 对话</span>' +
+            (ai
+              ? '<small>已授权</small>'
+              : host
+                ? '<small>未授权</small>'
+                : button('ai', '申请使用', 'link')) +
+            '</div><div class="slim">' +
+            icon('clock') +
+            '<span class="grow">有效期</span><small>' +
+            (remember ? '保留至撤销' : '仅本次连接') +
+            '</small></div>'
+          : '<h3>其他连接方式</h3><div class="slim">' +
+            icon('mac') +
+            '<span class="grow">本机 Codex</span>' +
+            button('legacy-' + id, '管理', 'link') +
+            '</div><div class="slim">' +
+            icon('pair') +
+            '<span class="grow">CodexHost 主机</span>' +
+            button('legacy-' + id, '使用登录链接', 'link') +
+            '</div><div class="slim">' +
+            icon('logo') +
+            '<span class="grow">CCLink 账号与设备</span>' +
+            button('legacy-' + id, '管理', 'link') +
+            '</div>') +
+        '</div>'
+      )
+    }
+    function modal(id, html) {
+      return (
+        '<div class="scrim"><div class="dialog" role="dialog" aria-label="' +
+        name(id) +
+        ' 配对窗口"><button type="button" class="x" aria-label="关闭" data-do="close-' +
+        id +
+        '">' +
+        icon('close') +
+        '</button>' +
+        html +
+        '</div></div>'
+      )
+    }
+    function dialog(id, state) {
+      const cancel = button('close-' + id, '取消')
+      const done = button('close-' + id, '完成')
+      const retry = button('issue', '重新生成', 'primary', 'new')
+      const left = id === 'air'
+      switch (state) {
+        case 'code':
+          return (
+            title('code', '本机配对码', 'MacBook Air · 等待连接', 'green') +
+            '<p>在另一台电脑的 Studio 中点「连接电脑」，输入下方数字。</p><div class="codebox" aria-label="配对码"><span>' +
+            code.slice(0, 3) +
+            '</span><span>' +
+            code.slice(3) +
+            '</span></div>' +
+            '<div class="tools"><span class="time"><span data-time>' +
+            timer() +
+            '</span> 后失效</span>' +
+            button('copy', '复制配对码', 'link', 'copy') +
+            '</div>' +
+            notice('仅限同一局域网。另一台电脑申请后，还需要你在这里确认。') +
+            action(
+              button('issue', '换一个码', 'link', 'new'),
+              '<span class="grow"></span>',
+              button('close-air', '取消配对'),
+            )
+          )
+        case 'input':
+          return (
+            title('pair', '连接另一台电脑', 'MacBook Pro · 本机') +
+            '<p>输入另一台电脑在「远程设备与主机」里显示的配对码。</p><label class="inputs">' +
+            Array.from({ length: 6 }, () => '<span class="cell" aria-hidden="true"></span>').join(
+              '',
+            ) +
+            '<input id="pin" inputmode="numeric" autocomplete="off" aria-label="6 位配对码" value="' +
+            entered +
+            '"></label>' +
+            '<div class="tools"><span id="pin-note" class="' +
+            (attempts && !entered ? 'error' : 'muted') +
+            '">' +
+            (attempts && !entered ? '配对码不匹配，请重新输入。' : '6 位数字') +
+            '</span>' +
+            button('paste', '粘贴配对码', 'link', 'copy') +
+            '</div>' +
+            notice('两台电脑需连接同一局域网。配对成功后即可选择远程项目。', 'wifi') +
+            action(cancel, button('send', '请求连接', 'primary'))
+          )
+        case 'confirm':
+          return (
+            title('shield', '允许这台电脑连接吗？', '请核对两边显示的设备和核对词。', 'green') +
+            ident('MacBook Pro', '请求访问本机文件', pairWord()) +
+            '<div class="flex"><span class="grow">允许只读访问</span><select id="scope" aria-label="共享目录">' +
+            ['Desktop', ...projects]
+              .map((p) => '<option ' + (p === choice ? 'selected' : '') + '>' + p + '</option>')
+              .join('') +
+            '</select></div>' +
+            '<label class="check"><input type="checkbox" id="remember" ' +
+            (remember ? 'checked' : '') +
+            '>记住这台电脑，下次直接连接</label>' +
+            notice('仅可浏览、预览和下载所选目录中的文件。使用 AI 需要单独授权。') +
+            action(button('deny', '拒绝', 'danger'), button('approve', '允许连接', 'primary'))
+          )
+        case 'waiting':
+          return (
+            title('clock', '等待 MacBook Air 确认', '请在 Air 上核对后选择「允许连接」。') +
+            ident('MacBook Air', '本次核对词', pairWord()) +
+            notice('两边的核对词应完全相同。如果不一致，请取消本次申请。') +
+            action(cancel)
+          )
+        case 'success':
+          return (
+            title('check', '已连接 MacBook Air', '配对成功，可浏览授权目录。', 'green') +
+            ident('MacBook Air', grant() + ' · 只读', '<span class="online">在线</span>') +
+            notice(
+              remember
+                ? '已记住这台电脑，下次可从远程项目直接打开。'
+                : '本次连接结束后需要重新配对。',
+              'clock',
+            ) +
+            action(
+              done,
+              button(
+                'folders',
+                choice === 'Desktop' ? '浏览项目' : '打开项目',
+                'primary',
+                'folder',
+              ),
+            )
+          )
+        case 'expired':
+          return (
+            title('clock', '配对码已失效', '没有授予任何访问权限。', 'gold') +
+            notice('旧码不再有效，请使用新码发起申请。', 'info') +
+            action(cancel, retry)
+          )
+        case 'cancelled':
+        case 'denied':
+        case 'invalid':
+          return (
+            title(
+              'info',
+              state === 'denied'
+                ? 'Air 已拒绝申请'
+                : state === 'invalid'
+                  ? '配对码已失效'
+                  : '配对已取消',
+              '未获得远程访问权限。',
+              'gold',
+            ) +
+            '<p>请在 Air 上重新显示配对码，再输入新码。</p>' +
+            action(done, button('enter', '重新输入', 'primary'))
+          )
+        case 'network':
+          return (
+            title('wifi', '找不到另一台电脑', '请检查两台电脑是否在同一局域网。', 'gold') +
+            '<p>访客 Wi-Fi 可能会隔离设备。跨网络连接可使用已有的 CodexHost 登录链接。</p>' +
+            action(
+              button('legacy-pro', '使用已有链接', 'link'),
+              button('fix', '重新检测', 'primary'),
+            )
+          )
+        case 'revoke':
+          return (
+            title(
+              'lock',
+              '撤销 MacBook Pro 的访问？',
+              '当前连接会断开，下次需要重新配对。',
+              'gold',
+            ) +
+            notice(
+              '撤销将阻止后续读取和对话请求。已下载的文件不会被删除，正在运行的任务需要另行核对。',
+              'info',
+            ) +
+            action(cancel, button('confirm-revoke', '撤销访问', 'danger'))
+          )
+        case 'lost':
+          return (
+            title('lock', '访问已被撤销', '已断开与 MacBook Air 的连接。', 'gold') +
+            '<p>要重新访问，请向 Air 申请新的配对码。</p>' +
+            action(done, button('enter', '重新连接', 'primary'))
+          )
+        case 'folders':
+          return (
+            title('folder', '打开远程项目', 'MacBook Air   /   Desktop   ·   只读') +
+            projects
+              .map(
+                (p) =>
+                  '<button class="folder" data-do="pick-' +
+                  p +
+                  '" aria-pressed="' +
+                  (selected === p) +
+                  '">' +
+                  icon('folder') +
+                  '<span class="grow">' +
+                  p +
+                  '</span>' +
+                  (selected === p ? icon('check') : '') +
+                  '</button>',
+              )
+              .join('') +
+            action(
+              cancel,
+              '<button class="primary" data-do="open" ' +
+                (!selected ? 'disabled' : '') +
+                '>' +
+                (selected ? '打开“' + selected + '”' : '打开项目') +
+                '</button>',
+            )
+          )
+        case 'ask':
+          return (
+            title('chat', '申请使用 CodexHost', '发出申请前请核对目标设备。') +
+            '<p>这将允许在 MacBook Air 上使用 AI。AI 有可能访问共享目录之外的文件和执行命令。</p>' +
+            action(cancel, button('ask', '向 Air 申请', 'primary'))
+          )
+        case 'ai-check':
+          return (
+            title('chat', '允许 Pro 使用本机 AI？', 'MacBook Pro · CodexHost', 'gold') +
+            '<p>AI 可能以你的身份执行命令、修改其他文件和访问网络。项目共享的只读范围不限制 AI。</p>' +
+            action(button('deny-ai', '拒绝'), button('allow-ai', '允许使用', 'primary'))
+          )
+        case 'ai-wait':
+          return title('clock', '等待 Air 授权对话', '文件访问仍可使用。') + action(cancel)
+        case 'missing':
+          return (
+            title('chat', '准备本机 CodexHost', 'MacBook Pro 申请使用本机 AI。', 'gold') +
+            '<p>未检测到可用组件。可在 Studio 内检查安装来源和版本，再决定是否安装。只读文件访问不受影响。</p>' +
+            action(button('deny-ai', '暂不处理'), button('setup', '查看安装信息', 'primary'))
+          )
+        case 'setup':
+          return (
+            title('info', '安装 CodexHost 组件', '来源 · 官方发行包（演示）') +
+            '<p>仅准备配套组件，不开启对话，不替换运行中的服务。安装完成后仍需确认授权。</p>' +
+            action(button('deny-ai', '取消'), button('installed', '模拟安装并检查', 'primary'))
+          )
+        case 'legacy':
+          return (
+            title('info', '原有连接入口', '本原型只演示 Studio 双机配对。') +
+            '<p>正式应用将保留本机 Codex、CodexHost 登录链接与 CCLink 的独立流程。已有主机不用重新配对。</p>' +
+            action(button('close-' + id, '返回设置', 'primary'))
+          )
+        default:
+          return ''
+      }
+    }
+    function frame(id, state) {
+      const left = id === 'air',
+        active = state === 'project'
+      const content = active
+        ? '<div class="doc">' +
+          title('folder', selected, 'MacBook Air · ' + grant() + ' · 只读') +
+          '<div class="flex">' +
+          icon('file') +
+          'README.md</div><article><h2>' +
+          selected +
+          '</h2><p>这是共享目录中的示例项目。你正在从 MacBook Pro 查看 Air 上的文件。</p></article>' +
+          notice(
+            ai
+              ? '已获 Air 授权，对话仍需在项目中开启。'
+              : '已获得文件读取权限。需要 AI 修改时，请另外申请。',
+          ) +
+          action(
+            button('close-pro', '返回设置'),
+            ai ? '<span class="online">已授权 AI</span>' : button('ai', '申请使用 AI', 'primary'),
+          ) +
+          '</div>'
+        : '<div ' +
+          (state ? 'inert' : '') +
+          '>' +
+          settings(id) +
+          '</div>' +
+          (state ? modal(id, dialog(id, state)) : '')
+      $(id).innerHTML =
+        '<div class="label">' +
+        icon('mac') +
+        '<strong>' +
+        name(id) +
+        '</strong><span class="tag">' +
+        (left ? '共享端' : '连接端') +
+        '</span></div><div class="window"><div class="bar"><span class="dots"><i></i><i></i><i></i></span>Studio　/　' +
+        (active ? '远程项目' : '设置　/　远程设备与主机') +
+        '</div><div class="screen">' +
+        content +
+        '</div></div>'
+    }
+    function digits() {
+      if (!$('pin')) return
+      document.querySelectorAll('.cell').forEach((el, i) => {
+        el.textContent = entered[i] || ''
+        el.classList.toggle('active', i === entered.length)
+      })
+      document.querySelector('[data-do=send]').disabled = entered.length !== 6
+    }
+    function render(hint = '') {
+      const stage = paired ? 3 : air === 'confirm' ? 2 : air || pro ? 1 : 0
+      $('steps').innerHTML = ['设置入口', '配对码', '确认访问', '打开项目']
+        .map((v, i) =>
+          button('step' + i, '<i>' + (i + 1) + '</i>' + v, i === stage ? 'active' : ''),
+        )
+        .join('')
+      frame('air', air)
+      frame('pro', pro)
+      $('hint').textContent = hint
+      $('fill').disabled = !(air === 'code' && pro === 'input')
+      digits()
+      if ($('pin')) $('pin').focus({ preventScroll: true })
+    }
+    function endRequest(reason) {
+      air = ''
+      pro = reason
+      entered = ''
+      code = ''
+      expiry = 0
+      clipboard = ''
+    }
+    function send() {
+      if (entered.length !== 6) return
+      if (mode === 'network') {
+        pro = 'network'
+        render()
+        return
+      }
+      if (air !== 'code' || !now()) {
+        pro = 'invalid'
+        render()
+        return
+      }
+      if (entered !== code) {
+        entered = ''
+        attempts++
+        if (attempts >= 3) {
+          air = 'expired'
+          pro = 'invalid'
+          code = ''
+          expiry = 0
+        }
+      } else request()
+      render()
+    }
+    function close(id) {
+      if (air === 'confirm') {
+        endRequest(id === 'air' ? 'denied' : '')
+        return
+      }
+      if (pro === 'ai-wait') {
+        air = ''
+        pro = ''
+        return
+      }
+      if (id === 'air') {
+        if (air === 'code') {
+          code = ''
+          expiry = 0
+          clipboard = ''
+        }
+        air = ''
+      } else {
+        pro = ''
+        entered = ''
+      }
+    }
+    document.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-do]')
+      if (!b || b.disabled) return
+      const cmd = b.dataset.do
+      let hint = ''
+      if (cmd.startsWith('step')) {
+        reset(Number(cmd.slice(-1)))
+        return
+      }
+      if (cmd.startsWith('pick-')) {
+        selected = cmd.slice(5)
+        render()
+        return
+      }
+      switch (cmd) {
+        case 'reset':
+          reset(0)
+          return
+        case 'swap':
+          hint = '两台电脑都能发码或连接。本次演示由 Air 共享、Pro 连接。'
+          break
+        case 'issue':
+          issue()
+          if (pro === 'invalid' || pro === 'denied' || pro === 'cancelled') {
+            pro = 'input'
+            entered = ''
+          }
+          break
+        case 'enter':
+          pro = 'input'
+          entered = ''
+          break
+        case 'close-air':
+          close('air')
+          break
+        case 'close-pro':
+          close('pro')
+          break
+        case 'legacy-pro':
+          pro = 'legacy'
+          break
+        case 'legacy-air':
+          air = 'legacy'
+          break
+        case 'copy':
+          clipboard = code
+          hint = '演示码已复制到原型内。在 Pro 点「粘贴配对码」。'
+          break
+        case 'fill':
+          entered = code
+          break
+        case 'paste':
+          if (clipboard) {
+            entered = clipboard
+          } else hint = '请先在 Air 点「复制配对码」，或直接输入 6 位数字。'
+          break
+        case 'send':
+          send()
+          return
+        case 'approve':
+          if (!now()) {
+            endRequest('invalid')
+            break
+          }
+          paired = true
+          air = ''
+          pro = 'success'
+          expiry = 0
+          clipboard = ''
+          hint = '配对码已作废。Pro 只能读取 ' + grant() + '，尚未获得对话权限。'
+          break
+        case 'deny':
+          endRequest('denied')
+          break
+        case 'folders':
+          if (mode === 'off') break
+          selected = choice === 'Desktop' ? '' : choice
+          pro = selected ? 'project' : 'folders'
+          break
+        case 'open':
+          if (selected) pro = 'project'
+          break
+        case 'fix':
+          mode = ''
+          $('scene').value = ''
+          pro = 'input'
+          hint = '模拟两台电脑回到同一网络。'
+          break
+        case 'recheck':
+          mode = ''
+          $('scene').value = ''
+          hint = '模拟 Air 已重新上线，已核对原设备授权。'
+          break
+        case 'revoke':
+          air = 'revoke'
+          break
+        case 'confirm-revoke':
+          paired = false
+          ai = false
+          remember = false
+          choice = 'Desktop'
+          selected = ''
+          endRequest('lost')
+          break
+        case 'ai':
+          back = pro
+          pro = 'ask'
+          break
+        case 'ask':
+          air = mode === 'missing' ? 'missing' : 'ai-check'
+          pro = 'ai-wait'
+          break
+        case 'deny-ai':
+          air = ''
+          pro = back
+          hint = '未开启对话。文件仍可只读访问。'
+          break
+        case 'allow-ai':
+          air = ''
+          pro = back
+          ai = true
+          hint = '已允许 Pro 使用本机 AI。未自动发送消息。'
+          break
+        case 'setup':
+          air = 'setup'
+          break
+        case 'installed':
+          air = 'ai-check'
+          mode = ''
+          $('scene').value = ''
+          break
+      }
+      render(hint)
+    })
+    document.addEventListener('input', (e) => {
+      if (e.target.id !== 'pin') return
+      entered = e.target.value.replace(/[^0-9]/g, '').slice(0, 6)
+      e.target.value = entered
+      $('pin-note').textContent = '6 位数字'
+      $('pin-note').className = 'muted'
+      digits()
+    })
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && e.target.id === 'pin') send()
+      if (e.key === 'Escape') {
+        const id = e.target.closest('.computer')?.id || (pro ? 'pro' : 'air')
+        close(id)
+        render()
+      }
+    })
+    $('air').addEventListener('change', (e) => {
+      if (e.target.id === 'remember') remember = e.target.checked
+      if (e.target.id === 'scope') choice = e.target.value
+    })
+    $('scene').onchange = (e) => {
+      const val = e.target.value
+      reset()
+      mode = val
+      $('scene').value = mode
+      if (mode === 'wrong') {
+        attempts = 1
+      }
+      if (mode === 'expired') {
+        code = ''
+        air = 'expired'
+        expiry = 0
+        pro = 'invalid'
+      }
+      if (mode === 'network') {
+        pro = 'network'
+      }
+      if (mode === 'off' || mode === 'missing') {
+        paired = true
+        code = ''
+        expiry = 0
+        remember = true
+        air = mode === 'missing' ? 'missing' : ''
+        pro = air ? 'ai-wait' : ''
+      }
+      render()
+    }
+    setInterval(() => {
+      if (!expiry) return
+      if (!now()) {
+        if (air === 'confirm') endRequest('invalid')
+        else {
+          code = ''
+          expiry = 0
+          clipboard = ''
+          air = 'expired'
+          if (pro === 'input') pro = 'invalid'
+        }
+        render()
+        return
+      }
+      document.querySelectorAll('[data-time]').forEach((t) => (t.textContent = timer()))
+    }, 500)
+    $('brand').innerHTML = icon('logo') + ' CCLink Studio　/　交互设计'
+    reset()
+  </script>
+</html>

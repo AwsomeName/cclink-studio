@@ -162,7 +162,9 @@ describe('CodexHostRemoteProvider', () => {
       },
       createClient: () => client as unknown as CodexHostClient,
     })
-    await expect(files.directories(MACHINE, '/w/proj')).rejects.toThrow('仅支持本机')
+    await expect(files.directories(MACHINE, '/w/proj')).rejects.toMatchObject({
+      code: 'UNVERIFIED_PATH',
+    })
     expect((await files.readFile({ ref, path: '/w/proj/in.txt' })).success).toBe(false)
     expect(client.workspaceFiles).not.toHaveBeenCalledWith(
       'workspaceFiles/read',
@@ -621,6 +623,15 @@ describe('CodexHostRemoteProvider.prepareOpen', () => {
     const base = fakeClient({
       files: {
         'scope-1': {
+          'workspaceFiles/list': ({ path }) => ({
+            ok: true,
+            value: {
+              path: path === '.' ? '' : path,
+              entries: [{ name: path === '.' ? 'work' : 'proj', type: 'directory' }],
+            },
+          }),
+        },
+        'scope-2': {
           'workspaceFiles/list': rootListing,
           'workspaceFiles/stat': () => ({
             ok: true,
@@ -656,7 +667,7 @@ describe('CodexHostRemoteProvider.prepareOpen', () => {
       machineName: '书房 Mac',
       filesAvailable: true,
     })
-    expect(client.startScopeThread).toHaveBeenCalledTimes(1)
+    expect(client.startScopeThread).toHaveBeenCalledTimes(2)
     expect(client.startScopeThread).toHaveBeenCalledWith('/Users/alice/work/proj')
 
     const tree = await service.listFileTree({
@@ -669,7 +680,7 @@ describe('CodexHostRemoteProvider.prepareOpen', () => {
       },
     })
     expect(tree.success).toBe(true)
-    expect(client.startScopeThread).toHaveBeenCalledTimes(1)
+    expect(client.startScopeThread).toHaveBeenCalledTimes(2)
   })
 
   it('rejects non-POSIX, control-char, and .. paths before calling workspaceFiles', async () => {
@@ -888,5 +899,109 @@ describe('CodexHostRemoteProvider.prepareOpen', () => {
       ok: false,
       code: 'AUTH_FAILED',
     })
+  })
+})
+
+describe('remote home folder picker', () => {
+  function fixture() {
+    const home = '/Users/example'
+    const list = vi.fn(
+      ({ path }: Record<string, unknown>): CodexHostWorkspaceFileResult => ({
+        ok: true,
+        value: {
+          path: path === '.' ? '' : path,
+          entries:
+            path === '.'
+              ? [
+                  { type: 'directory', name: 'Desktop' },
+                  { type: 'other', name: 'alias' },
+                  { type: 'file', name: 'note' },
+                  { type: 'directory', name: '../escape' },
+                ]
+              : [{ type: 'directory', name: 'new' }],
+        },
+      }),
+    )
+    const client = fakeClient({
+      files: {
+        'scope-1': { 'workspaceFiles/list': list },
+        'scope-2': { 'workspaceFiles/list': list },
+        'scope-3': { 'workspaceFiles/list': list },
+      },
+    })
+    const manifest = client.manifestDetails.getMockImplementation()!
+    client.manifestDetails.mockImplementation(async () => ({
+      ...(await manifest()),
+      homeDir: home,
+    }))
+    const service = new CodexHostRemoteProvider({
+      connections: {
+        list: () => [],
+        get: () => ({ ...connection, origin: 'https://remote.example' }),
+      },
+      createClient: () => client as unknown as CodexHostClient,
+    })
+    return { client, service, home, list }
+  }
+  it('confines every hop to real directories, including typed paths, and drops the picker scope', async () => {
+    const { client, service, home } = fixture()
+    for (const path of [home + '/../etc', home + '2', '/etc'])
+      await expect(service.directories(MACHINE, path, 1)).rejects.toMatchObject({
+        code: 'INVALID_PATH',
+      })
+    expect(client.startScopeThread).not.toHaveBeenCalled()
+    expect((await service.directories(MACHINE, home, 1)).children).toEqual(['Desktop'])
+    expect((await service.directories(MACHINE, home + '/Desktop', 1)).children).toEqual(['new'])
+    await expect(service.directories(MACHINE, home + '/alias/child', 1)).rejects.toMatchObject({
+      code: 'UNVERIFIED_PATH',
+    })
+    expect(await service.prepareOpen(MACHINE, '~/alias', 1)).toMatchObject({
+      ok: false,
+      code: 'UNVERIFIED_PATH',
+    })
+    expect(await service.prepareOpen(MACHINE, '~/note', 1)).toMatchObject({
+      ok: false,
+      code: 'NOT_A_DIRECTORY',
+      parentDir: home,
+    })
+    expect(client.startScopeThread).toHaveBeenCalledTimes(1)
+    expect(
+      client.workspaceFiles.mock.calls.every(
+        ([method, , args]) =>
+          method === 'workspaceFiles/list' && ['.', 'Desktop'].includes(String(args.path)),
+      ),
+    ).toBe(true)
+    service.closeDirectories(1)
+    await service.directories(MACHINE, home, 1)
+    expect(client.startScopeThread).toHaveBeenCalledTimes(2)
+  })
+  it('rechecks cached targets and does not turn unclassified or denied failures into not found', async () => {
+    const { service, list } = fixture()
+    const open = () => service.prepareOpen(MACHINE, '/other/project', 1)
+    expect(await open()).toMatchObject({ ok: true })
+    for (const [code, expected] of [
+      ['workspace-file/permission-denied', 'ACCESS_DENIED'],
+      ['unknown', 'REMOTE_ERROR'],
+      ['workspace-file/not-found', 'WORKSPACE_NOT_FOUND'],
+    ]) {
+      list.mockReturnValueOnce({ ok: false, code: code!, message: 'private-content' })
+      const result = await open()
+      expect(result).toMatchObject({ ok: false, code: expected })
+      expect(JSON.stringify(result)).not.toContain('private-content')
+    }
+  })
+  it('rejects mismatched lists, truncated negative results, and retries an expired home scope once', async () => {
+    const { service, list, home, client } = fixture()
+    list.mockReturnValueOnce({ ok: true, value: { path: 'mismatch', entries: [] } })
+    await expect(service.directories(MACHINE, home, 3)).rejects.toMatchObject({
+      code: 'UNVERIFIED_PATH',
+    })
+    list.mockReturnValueOnce({ ok: true, value: { path: '', entries: [], truncated: true } })
+    expect(await service.prepareOpen(MACHINE, '~/missing', 3)).toMatchObject({
+      code: 'UNVERIFIED_PATH',
+    })
+    list.mockReturnValueOnce({ ok: false, code: 'gateway/lookup-not-found', message: 'expired' })
+    expect((await service.directories(MACHINE, home, 3)).children).toEqual(['Desktop'])
+    expect(client.startScopeThread).toHaveBeenCalledTimes(2)
   })
 })

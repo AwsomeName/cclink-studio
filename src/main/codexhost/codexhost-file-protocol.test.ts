@@ -64,3 +64,10 @@ describe('CodexHost peer files', () => {
     expect(fetchImpl).toHaveBeenCalledWith(expect.stringContaining('q=a%26b'), expect.anything())
   })
 })
+
+it('rejects a temporary thread rooted somewhere other than the requested folder', async () => {
+  for (const cwd of ['/other', undefined]) {
+    const { client } = host(Response.json({ result: { thread: { id: 'scope', cwd } } }))
+    await expect(client.startScopeThread('/home')).rejects.toMatchObject({ code: 'protocol' })
+  }
+})

@@ -95,8 +95,10 @@ export interface CodexHostManifestProject {
 export interface CodexHostManifestDetails extends CodexHostManifest {
   homeDir?: string
   epoch?: string
-  /** `capabilities.workspaceFiles`: the Host's file service (dsh) is up. */
+  /** Only Studio pairing restricts chat separately from file access. */
+  chat?: boolean
   officePreview?: boolean
+  /** `capabilities.workspaceFiles`: the Host's file service (dsh) is up. */
   workspaceFiles: boolean
   projects: CodexHostManifestProject[]
 }
@@ -395,7 +397,9 @@ export class CodexHostClient {
         text(record(body['error'])['message']) ?? '无法建立文件作用域',
       )
     }
-    const id = text(record(record(body['result'])['thread'])['id'])
+    const thread = record(record(body['result'])['thread'])
+    if (thread['cwd'] !== cwd) throw new CodexHostError('protocol', '远端未确认请求的工作目录')
+    const id = text(thread['id'])
     if (!id) throw new CodexHostError('protocol', 'thread/start 响应缺少 thread.id')
     return id
   }

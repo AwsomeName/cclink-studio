@@ -43,7 +43,10 @@ const fileSchema = z
   })
   .strict()
 
-export type CodexHostConnection = z.infer<typeof connectionSchema>
+export type CodexHostConnection = z.infer<typeof connectionSchema> & {
+  /** In-memory adapter only. Studio peers never enter this store. */
+  studioPeer?: true
+}
 
 export interface CodexHostConnectionSummary {
   id: string

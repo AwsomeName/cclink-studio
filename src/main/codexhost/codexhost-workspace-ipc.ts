@@ -1,3 +1,4 @@
+import { FolderError } from './codexhost-folder-browser'
 import { dialog } from 'electron'
 import { basename } from 'node:path'
 import { codexHostWorkspaceRefSchema } from '../../shared/ipc/workspace-ref-schema'
@@ -23,6 +24,21 @@ export function registerCodexHostWorkspaceIpc(
   guard: TrustedRendererGuard,
 ): void {
   const watched = new WeakSet<Electron.WebContents>()
+  function watch(sender: Electron.WebContents) {
+    const owner = sender.id
+    if (!watched.has(sender)) {
+      watched.add(sender)
+      const close = () => {
+        getProvider()?.closeDirectories(owner)
+        getProvider()?.media.close(owner)
+      }
+      sender.on('did-start-navigation', (details) => {
+        if (details.isMainFrame && !details.isSameDocument) close()
+      })
+      sender.on('render-process-gone', close)
+      sender.once('destroyed', close)
+    }
+  }
   async function result<T>(
     action: (provider: CodexHostRemoteProvider) => T | Promise<T>,
     fallback?: string,
@@ -38,6 +54,8 @@ export function registerCodexHostWorkspaceIpc(
       return { success: true, value: await action(provider) }
     } catch (error) {
       // Messages come from Studio validation and CodexHost error mapping; never tokens.
+      if (error instanceof FolderError)
+        return { success: false, error: { code: error.code, message: error.message } }
       if (error instanceof CodexHostError) {
         return {
           success: false,
@@ -93,11 +111,11 @@ export function registerCodexHostWorkspaceIpc(
       invalid,
     ),
     guard,
-    (_event, input) =>
-      result(
-        (provider) => provider.prepareOpen(input.machineId, input.path),
-        '无法确认远端文件夹，请检查连接与路径后重试',
-      ),
+    (event, input) =>
+      result((provider) => {
+        watch(event.sender)
+        return provider.prepareOpen(input.machineId, input.path, event.sender.id)
+      }, '无法确认远端文件夹，请检查连接与路径后重试'),
   )
   registerTrustedIpcContract(
     bindIpcParser(
@@ -109,11 +127,24 @@ export function registerCodexHostWorkspaceIpc(
       invalid,
     ),
     guard,
-    (_event, input) =>
-      result(
-        (provider) => provider.directories(input.machineId, input.path),
-        '目录不存在、不可访问或超出本机主目录',
-      ),
+    (event, input) =>
+      result((provider) => {
+        watch(event.sender)
+        return provider.directories(input.machineId, input.path, event.sender.id)
+      }, '目录读取失败，请检查连接后重试。'),
+  )
+  registerTrustedIpcContract(
+    bindIpcParser(
+      codexHostWorkspaceIpc.closeDirectories,
+      (args) => z.tuple([]).parse(args),
+      invalid,
+    ),
+    guard,
+    (event) =>
+      result((provider) => {
+        provider.closeDirectories(event.sender.id)
+        return null
+      }),
   )
   registerTrustedIpcContract(
     bindIpcParser(
@@ -168,15 +199,7 @@ export function registerCodexHostWorkspaceIpc(
         if (!sender) return provider.preview(input.ref, input.path, input.options)
         const owner = sender.id
         const frame = event.senderFrame
-        if (!watched.has(sender)) {
-          watched.add(sender)
-          const close = () => getProvider()?.media.close(owner)
-          sender.on('did-start-navigation', (details) => {
-            if (details.isMainFrame && !details.isSameDocument) close()
-          })
-          sender.on('render-process-gone', close)
-          sender.once('destroyed', close)
-        }
+        watch(sender)
         const value = await provider.preview(input.ref, input.path, input.options, owner)
         if (
           value.kind === 'media' &&

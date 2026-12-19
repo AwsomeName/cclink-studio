@@ -1,3 +1,4 @@
+import { StudioPairingPanel } from './StudioPairingPanel'
 import { useState } from 'react'
 import { CclinkAgentHostPanel } from '../../features/cclink-remote/CclinkAgentHostPanel'
 import { CclinkPanel } from '../../features/cclink-remote/CclinkPanel'
@@ -17,6 +18,7 @@ export function RemoteDevicesSection({
       <p className="settings-description">
         连接其他电脑，或允许电脑和手机远程使用这台电脑。配对信息不会写入项目文件或 Git。
       </p>
+      <StudioPairingPanel />
       <CodexHostHostsPanel
         onOpenQuota={onOpenQuota}
         addDialog={{ open: tab === 'codexhost', change: setTab }}

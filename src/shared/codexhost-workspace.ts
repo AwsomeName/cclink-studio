@@ -33,6 +33,7 @@ export interface CodexHostProjectList {
   hostname: string
   version: string
   homeDir?: string
+  sharedFolder?: boolean
   /** `false` when the Host's file service is down: the workspace still opens, without files. */
   filesAvailable: boolean
   projects: CodexHostProjectSummary[]
@@ -41,6 +42,8 @@ export interface CodexHostProjectList {
 export type CodexHostPrepareOpenErrorCode =
   | 'INVALID_PATH'
   | 'WORKSPACE_NOT_FOUND'
+  | 'ACCESS_DENIED'
+  | 'UNVERIFIED_PATH'
   | 'NOT_A_DIRECTORY'
   | 'FILES_SERVICE_UNAVAILABLE'
   | 'UNREACHABLE'
@@ -74,6 +77,7 @@ export interface CodexHostDirectory {
   path: string
   parent: string | null
   children: string[]
+  truncated?: boolean
 }
 export interface CodexHostSearch {
   hits: { path: string; line?: number }[]

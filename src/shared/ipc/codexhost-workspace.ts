@@ -51,6 +51,7 @@ export interface CodexHostSessionUpdate {
   archived?: boolean
 }
 export interface CodexHostWorkspaceApiContract {
+  closeDirectories(): Promise<CodexHostWorkspaceResult<null>>
   closeMedia(id: string): Promise<CodexHostWorkspaceResult<null>>
   directories(input: {
     machineId: string
@@ -136,6 +137,9 @@ export interface CodexHostWorkspaceApiContract {
  * File access goes through the generic `remote:*` calls.
  */
 export const codexHostWorkspaceIpc = {
+  closeDirectories: defineIpcCall<[], CodexHostWorkspaceResult<null>>(
+    'codexhost-workspace:close-directories',
+  ),
   directories: defineIpcCall<
     [{ machineId: string; path: string }],
     CodexHostWorkspaceResult<CodexHostDirectory>

@@ -67,6 +67,7 @@ import type { RendererWorkspaceStateFlushCoordinator } from '../workspace/render
 import type { RuntimeComponentManager } from '../runtime-components/runtime-component-manager'
 import type { CclinkAuthService } from '../cclink-remote/auth-service'
 import type { CodexHostRemoteProvider } from '../codexhost/codexhost-remote-provider'
+import type { StudioPairing } from '../studio-pairing/pairing'
 import type { CodexHostSessionService } from '../codexhost/codexhost-session-service'
 import type { CclinkRemoteService } from '../cclink-remote/cclink-remote-service'
 import type { AgentRoleRegistry } from '../agent/agent-role-registry'
@@ -191,6 +192,7 @@ export interface CclinkStudioRuntimeState {
   /** ADR 0045: read-only CodexHost remote workspaces. */
   codexHostRemoteProvider: CodexHostRemoteProvider | null
   /** ADR 0045: conversations Studio created in CodexHost remote workspaces. */
+  studioPairing: StudioPairing | null
   codexHostSessionService: CodexHostSessionService | null
   cclinkIpcUnsubscribe: (() => void) | null
 }
@@ -295,6 +297,7 @@ export function createRuntimeState(isDev: boolean): CclinkStudioRuntimeState {
     cclinkAuthService: null,
     cclinkRemoteService: null,
     codexHostRemoteProvider: null,
+    studioPairing: null,
     codexHostSessionService: null,
     cclinkIpcUnsubscribe: null,
   }
