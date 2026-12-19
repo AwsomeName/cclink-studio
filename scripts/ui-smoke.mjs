@@ -2632,9 +2632,12 @@ async function main() {
       ordinarySiblingTabId,
     )
     assert(
-      ordinarySiblingRuntime.profileId &&
-        ordinarySiblingRuntime.profileId !== ordinarySourceRuntime.profileId,
-      'ordinary browser tabs did not receive independent saveable Profiles',
+      ordinarySiblingTabId !== ordinarySourceTabId &&
+        ordinarySiblingRuntime.profileId === ordinarySourceRuntime.profileId &&
+        ordinarySiblingRuntime.session?.likelyAuthCookies.some(
+          (cookie) => cookie.name === 'cclink_auth_marker',
+        ),
+      'same-site ordinary tabs did not share the source login',
     )
     assert(
       (await page.locator('.browser-account-button').getAttribute('data-mode')) === 'account-draft',
@@ -2644,14 +2647,45 @@ async function main() {
       (await page.getByRole('button', { name: '保存账号和登录状态' }).count()) === 1,
       'ordinary browser did not expose the account save action',
     )
+    // Explicitly adding an account must still isolate the same site, even with a live login.
+    const isolatedTabId = await page.evaluate(async (initialUrl) => {
+      const [{ openWebAccountDraftTab }, { useWorkspaceStore }] = await Promise.all([
+        import('/src/features/web-resources/open-default-browser-tab.ts'),
+        import('/src/stores/workspace-store.ts'),
+      ])
+      const result = await openWebAccountDraftTab(useWorkspaceStore.getState().activeWorkspaceRef, {
+        initialUrl,
+      })
+      return result.success && result.tabId
+    }, `${webFixtureOrigin}/login-popup-target`)
+    assert(isolatedTabId, 'explicit account draft did not open')
+    await waitForAsyncFunction(
+      page,
+      async ({ tabId, url, sharedProfile }) => {
+        const runtime = await window.cclinkStudio.browser.getRuntimeDiagnostics(tabId)
+        return (
+          runtime.visibleUrl === url &&
+          runtime.profileId &&
+          runtime.profileId !== sharedProfile &&
+          runtime.session?.likelyAuthCookies.every((cookie) => cookie.name !== 'cclink_auth_marker')
+        )
+      },
+      {
+        tabId: isolatedTabId,
+        url: `${webFixtureOrigin}/login-popup-target`,
+        sharedProfile: ordinarySourceRuntime.profileId,
+      },
+      { timeout: 10_000 },
+    )
     await page.evaluate(
-      ({ sourceTabId, siblingTabId }) => {
+      ({ sourceTabId, siblingTabId, isolatedTabId }) => {
         return import('/src/utils/close-tab.ts').then(async ({ closeTabWithDraftPolicy }) => {
+          await closeTabWithDraftPolicy(isolatedTabId)
           if (sourceTabId) await closeTabWithDraftPolicy(sourceTabId)
           if (siblingTabId) await closeTabWithDraftPolicy(siblingTabId)
         })
       },
-      { sourceTabId: ordinarySourceTabId, siblingTabId: ordinarySiblingTabId },
+      { sourceTabId: ordinarySourceTabId, siblingTabId: ordinarySiblingTabId, isolatedTabId },
     )
 
     const accountLabel = `UI Smoke Account ${Date.now()}`
@@ -2770,7 +2804,7 @@ async function main() {
       const tab = state.tabs.find((item) => item.id === state.activeTabId)
       return Boolean(tab?.webResourceDraftRef && tab.browserProfile)
     })
-    const draftBrowser = await page.evaluate(async () => {
+    const blankDraft = await page.evaluate(async () => {
       const { useTabStore } = await import('/src/stores/tab-store.ts')
       const state = useTabStore.getState()
       const tab = state.tabs.find((item) => item.id === state.activeTabId)
@@ -2782,7 +2816,7 @@ async function main() {
           }
         : null
     })
-    assert(draftBrowser, 'ordinary browser did not create a saveable login session')
+    assert(blankDraft, 'ordinary browser did not create a saveable login session')
     await showBrowserToolbar(page)
     assert(
       (await page.locator('.browser-account-button').getAttribute('data-mode')) === 'account-draft',
@@ -2795,20 +2829,39 @@ async function main() {
           Boolean(runtime.profileId) &&
           !runtime.session?.likelyAuthCookies.some((cookie) => cookie.name === 'cclink_auth_marker')
         )
-      }, draftBrowser.tabId),
+      }, blankDraft.tabId),
       'new account draft copied the ordinary browser login cookie',
     )
     await page.locator('.url-input').fill(`${webFixtureOrigin}/login-popup-source`)
     await page.locator('.url-input').press('Enter')
-    await waitForAsyncFunction(
+    // First navigation replaces the empty tab with a tab bound to the retained site draft.
+    const openedDraft = await waitForAsyncFunction(
       page,
-      async (tabId) =>
-        (await window.cclinkStudio.browser.getRuntimeDiagnostics(tabId)).visibleUrl?.endsWith(
-          '/login-popup-source',
-        ),
-      draftBrowser.tabId,
+      async ({ blankId, expectedUrl, profileId }) => {
+        const { useTabStore } = await import('/src/stores/tab-store.ts')
+        const { tabs, activeTabId } = useTabStore.getState()
+        const tab = tabs.find((item) => item.id === activeTabId)
+        const draftId = tab?.webResourceDraftRef?.draftId
+        if (
+          !draftId ||
+          tab.browserProfile !== profileId ||
+          tabs.some((item) => item.id === blankId)
+        )
+          return null
+        const runtime = await window.cclinkStudio.browser.getRuntimeDiagnostics(tab.id)
+        return runtime.visibleUrl === expectedUrl && runtime.profileId === profileId
+          ? { tabId: tab.id, profileId, draftId }
+          : null
+      },
+      {
+        blankId: blankDraft.tabId,
+        expectedUrl: `${webFixtureOrigin}/login-popup-source`,
+        profileId: ordinarySourceRuntime.profileId,
+      },
       { timeout: 10_000 },
     )
+    const draftBrowser = await openedDraft.jsonValue()
+    await openedDraft.dispose()
 
     const sourcePage = await (async () => {
       const startedAt = Date.now()
@@ -3277,34 +3330,49 @@ async function main() {
     )
     await historySourceByTitle.first().waitFor({ state: 'visible', timeout: 10_000 })
     await historySourceByTitle.first().click()
-    const historyOrdinary = await waitForAsyncFunction(
-      page,
-      async ({ accountTabId }) => {
-        const { useTabStore } = await import('/src/stores/tab-store.ts')
-        const state = useTabStore.getState()
-        const active = state.tabs.find((item) => item.id === state.activeTabId)
-        if (
-          !active ||
-          active.id === accountTabId ||
-          !active.browserProfile ||
-          active.webResourceRef ||
-          !active.webResourceDraftRef
-        ) {
-          return null
-        }
-        return {
-          tabId: active.id,
-          profileId: active.browserProfile,
-          ordinary: true,
-        }
-      },
-      { accountTabId: activeBrowserTabId },
-      { timeout: 10_000 },
-    )
-    const historyOrdinaryValue = await historyOrdinary.jsonValue()
-    assert(
-      historyOrdinaryValue?.ordinary && Boolean(historyOrdinaryValue.profileId),
-      'history entry did not open in a saveable ordinary browser session',
+    // Saving the ordinary draft makes this account the project's default for the site.
+    const waitForSavedSiteTab = async (expectedUrl, sourceTabId) => {
+      const opened = await waitForAsyncFunction(
+        page,
+        async ({ expectedUrl, sourceTabId, accountTabId, accountId, profileId }) => {
+          const { useTabStore } = await import('/src/stores/tab-store.ts')
+          const { tabs, activeTabId } = useTabStore.getState()
+          const tab = tabs.find((item) => item.id === activeTabId)
+          if (
+            tab?.type !== 'browser' ||
+            tab.id === sourceTabId ||
+            tab.id === accountTabId ||
+            tab.initialUrl !== expectedUrl ||
+            tab.browserProfile !== profileId ||
+            tab.webResourceRef?.accountId !== accountId ||
+            tab.webResourceDraftRef
+          )
+            return null
+          const runtime = await window.cclinkStudio.browser.getRuntimeDiagnostics(tab.id)
+          return runtime.visibleUrl === expectedUrl &&
+            runtime.profileId === profileId &&
+            runtime.session?.likelyAuthCookies.some(
+              (cookie) => cookie.name === 'cclink_auth_marker',
+            )
+            ? tab.id
+            : null
+        },
+        {
+          expectedUrl,
+          sourceTabId,
+          accountTabId: activeBrowserTabId,
+          accountId: savedProjection.accountId,
+          profileId: savedProjection.profileId,
+        },
+        { timeout: 10_000 },
+      )
+      const id = await opened.jsonValue()
+      await opened.dispose()
+      return id
+    }
+    const historyTabId = await waitForSavedSiteTab(
+      webFixtureOrigin + '/login-popup-source',
+      activeBrowserTabId,
     )
     const accountAfterHistory = await page.evaluate(async (tabId) => {
       const { useTabStore } = await import('/src/stores/tab-store.ts')
@@ -3325,7 +3393,7 @@ async function main() {
     await page.evaluate(async (tabId) => {
       const { closeTabWithDraftPolicy } = await import('/src/utils/close-tab.ts')
       await closeTabWithDraftPolicy(tabId)
-    }, historyOrdinaryValue.tabId)
+    }, historyTabId)
     await ensureActivityPanel(page, 'browser', '浏览器')
 
     const markdownLinkEditorTabId = await page.evaluate(async (fixtureOrigin) => {
@@ -3349,45 +3417,9 @@ async function main() {
     })
     await markdownLink.waitFor({ state: 'visible', timeout: 10_000 })
     await markdownLink.click()
-    await waitForAsyncFunction(
-      page,
-      async ({ expectedUrl, editorTabId }) => {
-        const { useTabStore } = await import('/src/stores/tab-store.ts')
-        const state = useTabStore.getState()
-        const tab = state.tabs.find((item) => item.id === state.activeTabId)
-        return Boolean(
-          tab &&
-          tab.id !== editorTabId &&
-          tab.initialUrl === expectedUrl &&
-          tab.browserProfile &&
-          !tab.webResourceRef &&
-          tab.webResourceDraftRef,
-        )
-      },
-      {
-        expectedUrl: `${webFixtureOrigin}/markdown-link-target`,
-        editorTabId: markdownLinkEditorTabId,
-      },
-      { timeout: 10_000 },
-    )
-    const markdownOrdinary = await page.evaluate(async () => {
-      const { useTabStore } = await import('/src/stores/tab-store.ts')
-      const state = useTabStore.getState()
-      const tab = state.tabs.find((item) => item.id === state.activeTabId)
-      return tab?.type === 'browser' &&
-        tab.browserProfile &&
-        !tab.webResourceRef &&
-        tab.webResourceDraftRef
-        ? { tabId: tab.id, profileId: tab.browserProfile }
-        : null
-    })
-    assert(markdownOrdinary, 'Markdown DOM link did not open in saveable ordinary browsing')
-    assert(
-      await page.evaluate(async (tabId) => {
-        const runtime = await window.cclinkStudio.browser.getRuntimeDiagnostics(tabId)
-        return Boolean(runtime.profileId)
-      }, markdownOrdinary.tabId),
-      'Markdown ordinary browser lost its saveable login Profile',
+    const markdownBrowserTabId = await waitForSavedSiteTab(
+      webFixtureOrigin + '/markdown-link-target',
+      markdownLinkEditorTabId,
     )
     await page.evaluate(
       async ({ browserTabId, editorTabId }) => {
@@ -3398,7 +3430,7 @@ async function main() {
         await closeTabWithDraftPolicy(browserTabId)
         useTabStore.getState().closeTab(editorTabId)
       },
-      { browserTabId: markdownOrdinary.tabId, editorTabId: markdownLinkEditorTabId },
+      { browserTabId: markdownBrowserTabId, editorTabId: markdownLinkEditorTabId },
     )
 
     const tabCountBeforeDraft = await page.locator('.tab').count()
