@@ -17,7 +17,11 @@ describe('BrowserManager Session downloads', () => {
     const taskRuntime = {
       getActiveTaskForTab: vi
         .fn()
-        .mockReturnValue({ id: 'task-a', correlation: { workspaceKey: '/task-space' } }),
+        .mockReturnValue({
+          id: 'task-a',
+          status: 'running',
+          correlation: { workspaceKey: '/task-space' },
+        }),
       addDownload: vi.fn(),
     }
     const electronSession = {
@@ -71,6 +75,17 @@ describe('BrowserManager Session downloads', () => {
       import.meta.filename,
     )
     expect(taskRuntime.addDownload).toHaveBeenCalledWith('task-a', expect.any(String))
+
+    taskRuntime.getActiveTaskForTab.mockReturnValue({ id: 'task-a', status: 'paused' })
+    handler({}, item, webContents)
+    expect(downloadStore.startDownloadNow).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        trigger: 'user',
+        taskRunId: undefined,
+        workspaceKey: '/tab-space',
+      }),
+    )
+    expect(taskRuntime.addDownload).toHaveBeenCalledTimes(1)
 
     taskRuntime.getActiveTaskForTab.mockReturnValue(undefined)
     handler({}, item, other)

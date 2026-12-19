@@ -916,6 +916,23 @@ describe('BrowserManager popup adoption', () => {
     expect(manager.getActiveViewId()).toBe(popupTabId)
   })
 
+  it('waits for a popup document before claiming, except for script-written blank windows', async () => {
+    const { manager, source } = await createSource()
+    const claim = vi.spyOn(manager as never, 'claimViewPage').mockResolvedValue(undefined as never)
+    ;(manager as unknown as { playwrightBridge: object }).playwrightBridge = {}
+    const child = electronMocks.makeWebContents(source.session)
+    source.windowOpenHandler?.(popupDetails()).createWindow({ webContents: child })
+    // Downloads never commit a document, even when the URL has no file extension.
+    expect(claim).not.toHaveBeenCalled()
+    child.emit('did-navigate', {}, popupDetails().url, 200)
+    expect(claim).toHaveBeenCalledTimes(1)
+    const blank = electronMocks.makeWebContents(source.session)
+    source
+      .windowOpenHandler?.(popupDetails({ url: 'about:blank' }))
+      .createWindow({ webContents: blank })
+    expect(claim).toHaveBeenCalledTimes(2)
+  })
+
   it('reads only adopted child URLs from the same live account source', async () => {
     const { manager, source } = await createSource()
     manager.reconcileViews({

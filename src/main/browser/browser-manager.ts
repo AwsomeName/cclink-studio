@@ -1467,9 +1467,18 @@ export class BrowserManager {
     this.installViewListeners(tabId, entry)
     this.views.set(tabId, entry)
     if (this.playwrightBridge) {
-      void this.claimViewPage(tabId, entry).catch((error) =>
-        console.warn(`[BrowserManager] popup 提前 claim 失败 tabId=${tabId}:`, error),
-      )
+      // An attachment response starts a download without committing a document.
+      // Wait for a real navigation before looking for a Page. Script-written blank
+      // windows can stay on their initial document and have no navigation event.
+      const claimPopup = (): void => {
+        if (this.views.get(tabId) !== entry) return
+        void this.claimViewPage(tabId, entry).catch((error) => {
+          if (this.views.get(tabId) === entry)
+            console.warn(`[BrowserManager] popup 提前 claim 失败 tabId=${tabId}:`, error)
+        })
+      }
+      if (popupUrl === 'about:blank') claimPopup()
+      else view.webContents.once('did-navigate', claimPopup)
     }
 
     const popup = entry.popup!

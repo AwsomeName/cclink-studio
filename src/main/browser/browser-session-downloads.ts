@@ -36,7 +36,9 @@ export class BrowserSessionDownloads {
     ): void => {
       const owner = owners.get(sourceWebContents)
       if (!owner) return
-      const task = this.browserTaskRuntime.getActiveTaskForTab(owner.tabId)
+      // A paused task retains its lease, but manual downloads belong to the user.
+      const active = this.browserTaskRuntime.getActiveTaskForTab(owner.tabId)
+      const task = active?.status === 'running' ? active : null
       const filename = item.getFilename()
       const url = item.getURL()
       const downloadId = randomUUID()

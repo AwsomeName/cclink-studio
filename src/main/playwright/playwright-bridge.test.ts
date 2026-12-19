@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core'
 import { PlaywrightBridge } from './playwright-bridge'
+import { executePlaywrightAction } from './playwright-actions'
 
 function fakePage(url: string, title: string): Page {
   return {
@@ -212,6 +213,31 @@ describe('PlaywrightBridge diagnostics', () => {
     expect(detach).toHaveBeenCalledTimes(2)
   })
 
+  it('binds a popup by native target without opening a CDP session on the live opener', async () => {
+    const bridge = new PlaywrightBridge()
+    const url = 'https://example.com/same'
+    const probe = vi.fn(async (page: Page) => ({
+      send: async () => ({ targetInfo: { targetId: await page.title() } }),
+      detach: vi.fn(async () => undefined),
+    }))
+    const pages: Page[] = []
+    const context = { pages: () => pages, on: vi.fn(), newCDPSession: probe }
+    Object.assign(bridge, { browser: { contexts: () => [context], isConnected: () => true } })
+    const claim = async (id: number, name: string): Promise<Page> => {
+      const page = { ...fakePage(url, name), context: () => context } as unknown as Page
+      pages.push(page)
+      const wc = { id, getOrCreateDevToolsTargetId: () => name, isDestroyed: () => false }
+      expect(await bridge.claimPageForView(name, wc as never, url)).toBe(page)
+      return page
+    }
+    const opener = await claim(1, 'opener')
+    const popup = await claim(2, 'popup')
+    const nested = await claim(3, 'nested')
+    expect(probe.mock.calls.map(([page]) => page)).toEqual([opener, popup, nested])
+    expect(bridge.getPageById('opener')).toBe(opener)
+    expect(bridge.getPageById('popup')).toBe(popup)
+  })
+
   it('never binds the only same-URL Page when its real target ID belongs to another View', async () => {
     vi.useFakeTimers()
     const bridge = new PlaywrightBridge()
@@ -340,6 +366,66 @@ describe('PlaywrightBridge diagnostics', () => {
     expect(dialog.dismiss).not.toHaveBeenCalled()
     await bridge.disconnect()
   })
+
+  it.each(['paused', 'replaced', 'dismiss', 'timeout'])(
+    'keeps a pending dialog action exclusive to its live task (%s)',
+    async (outcome) => {
+      let running = true
+      const bridge = new PlaywrightBridge(null, null, (id) => running || id === 'other')
+      const dialog = {
+        type: () => 'confirm',
+        message: () => '',
+        defaultValue: () => '',
+        accept: vi.fn(),
+        dismiss: vi.fn(),
+      }
+      let resolve!: (value: typeof dialog) => void
+      let reject!: (error: Error) => void
+      const pending = new Promise<typeof dialog>((done, fail) => {
+        resolve = done
+        reject = fail
+      })
+      const create = (id: string) => {
+        const listeners: Array<(value: unknown) => void> = []
+        const page = {
+          ...fakePage('https://example.com', id),
+          on: (event: string, callback: (value: unknown) => void) => {
+            if (event === 'dialog') listeners.push(callback)
+          },
+          waitForEvent: () => pending,
+        } as unknown as Page
+        bridge.registerPage(page, id)
+        return { page, emit: () => listeners.forEach((listener) => listener(dialog)) }
+      }
+      const source = create('source')
+      const result = executePlaywrightAction(
+        source.page,
+        { type: 'handleDialog', action: 'dismiss' },
+        bridge,
+        () => {
+          if (outcome === 'replaced') throw new Error('网页任务已变化')
+        },
+      )
+      await expect(bridge.waitForDialog(source.page)).rejects.toThrow('已有工具')
+      running = outcome !== 'paused'
+      create('other').emit()
+      expect(dialog.accept).toHaveBeenCalledOnce()
+      dialog.accept.mockClear()
+      if (outcome === 'timeout') {
+        reject(new Error('timeout'))
+        await expect(result).rejects.toThrow('timeout')
+      } else {
+        source.emit()
+        resolve(dialog)
+        if (outcome === 'dismiss') await expect(result).resolves.toMatchObject({ type: 'confirm' })
+        else await expect(result).rejects.toThrow(/交由用户处理|网页任务已变化/)
+      }
+      expect(dialog.accept).not.toHaveBeenCalled()
+      expect(dialog.dismiss).toHaveBeenCalledTimes(outcome === 'dismiss' ? 1 : 0)
+      source.emit()
+      expect(dialog.accept).toHaveBeenCalledTimes(running ? 1 : 0)
+    },
+  )
 
   it('ignores a late close callback from an older generation', () => {
     const bridge = new PlaywrightBridge()

@@ -76,10 +76,14 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
       console.log(`[CCLink Studio] CDP 端口: ${cdpPort}`)
 
       await runtime.browserDownloadStore?.load()
-      runtime.playwrightBridge = new PlaywrightBridge(runtime.browserDownloadStore, {
-        ready: () => runtime.capabilities.ready('browser'),
-        failed: (error) => runtime.capabilities.failed('browser', error),
-      })
+      runtime.playwrightBridge = new PlaywrightBridge(
+        runtime.browserDownloadStore,
+        {
+          ready: () => runtime.capabilities.ready('browser'),
+          failed: (error) => runtime.capabilities.failed('browser', error),
+        },
+        (tabId) => runtime.browserTaskRuntime?.getActiveTaskForTab(tabId)?.status === 'running',
+      )
       await runtime.playwrightBridge.connect(cdpPort)
       console.log('[CCLink Studio] Playwright 已连接')
 

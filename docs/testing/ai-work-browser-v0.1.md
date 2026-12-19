@@ -35,6 +35,24 @@ pnpm test src/main/browser/browser-task-runtime.test.ts src/main/browser/browser
 - 这些测试不启动真实 Electron 窗口，因此不能证明 WebContentsView、CDP target claim、真实下载事件都正确。
 - 它们只证明主进程服务的业务规则可靠，是第一道闸门，不是最终发布证明。
 
+### Agent 暂停后的手动接管
+
+在 macOS 项目根目录运行 `node scripts/browser-manual-takeover-smoke.cjs`。脚本在临时目录启动
+Electron，使用本机测试页、真实 BrowserManager、Playwright 和浏览器工具模块。它直接接纳弹窗，
+没有启动完整工作台或连接真实网站。
+
+1. Agent 填写草稿并尝试点击「添加授权书」。确认敏感动作未派发，暂停后再次填写被拒绝。
+2. 用原生鼠标事件打开普通窗口和下载附件，切回原页。在下载窗口关闭前后检查原页截图、
+   按钮响应和下载文件。白色背景变成灰色、出现黄色调试提示或点击失效均算失败。
+3. 再测主动暂停。切回原页输入文字，确认表单只加载一次，恢复任务后能读到手动编辑的值。
+
+Electron 43.1.1 上，弹窗匹配过程中对已绑定的来源页重复建立和断开 CDP 会话，可以留下
+“Debugger paused in another tab” 遮罩。此时部分模拟点击依然生效，必须同时检查画面。
+附件响应可能没有新文档，不能把未产生 Playwright Page 当作下载失败。
+
+在 Studio 中复验时，使用带未提交输入的页面，按上述步骤手动开窗、下载、切回、编辑。
+检查网页确认框由本人操作，文件按用户下载设置保存。无需提交申请或授权。
+
 ## 二、本地测试页
 
 本地测试页：

@@ -148,6 +148,7 @@ export class PlaywrightBridge {
   private routeHandlers: Map<string, RouteHandler> = new Map()
   /** 自动对话框处理模式 */
   private dialogAutoAction: 'accept' | 'dismiss' | null = 'accept'
+  private readonly waitingForDialog = new WeakSet<Page>()
   /** 对话框自动输入文本（prompt 场景） */
   private dialogAutoText: string | null = null
   /** 已安装监听器的页面，避免 claim/register 重复绑定 */
@@ -160,6 +161,7 @@ export class PlaywrightBridge {
   constructor(
     private readonly browserDownloadStore?: BrowserDownloadStore | null,
     private readonly connectionObserver?: PlaywrightBridgeConnectionObserver | null,
+    private readonly canHandleTabDialogs?: (tabId: string) => boolean,
   ) {}
 
   /**
@@ -360,7 +362,12 @@ export class PlaywrightBridge {
     if (this.dialogGuardedPages.has(page)) return
     this.dialogGuardedPages.add(page)
     page.on('dialog', (dialog: Dialog) => {
-      if (this.listenedPages.has(page) && this.dialogAutoAction) return
+      if (
+        this.listenedPages.has(page) &&
+        (this.dialogAutoAction || this.waitingForDialog.has(page)) &&
+        this.canHandleDialog(page)
+      )
+        return
       console.log(
         `[PlaywrightBridge] 对话框交给原生弹窗处理: type=${dialog.type()}, page=${describePageOrigin(page.url())}`,
       )
@@ -489,7 +496,7 @@ export class PlaywrightBridge {
     // 对话框自动处理
     listen('dialog', async (dialog: Dialog) => {
       if (generation !== this.connectionGeneration || this.stopping) return
-      if (this.dialogAutoAction) {
+      if (this.dialogAutoAction && !this.waitingForDialog.has(page) && this.canHandleDialog(page)) {
         console.log(
           `[CCLink Studio] 自动处理对话框: type=${dialog.type()}, message=${dialog.message()}`,
         )
@@ -692,8 +699,17 @@ export class PlaywrightBridge {
         throw new Error('Playwright claim 已被更新的 generation 作废')
       }
       const contexts = this.refreshContexts()
-      const pages = contexts.flatMap((context) => context.pages())
-      samples.push({ contexts: contexts.length, pages: pages.length })
+      const allPages = contexts.flatMap((context) => context.pages())
+      samples.push({ contexts: contexts.length, pages: allPages.length })
+      // A popup must never probe its opener. Attaching and detaching a second CDP
+      // session on that live page during window.open can leave Chromium's
+      // "Debugger paused in another tab" overlay on the user's form.
+      const owned = new Set<Page>()
+      for (const id of this.claimedViewTabIds) {
+        const bound = this.pages.get(id)
+        if (id !== tabId && bound) owned.add(bound)
+      }
+      const pages = allPages.filter((p) => !owned.has(p))
       // 1. 按 targetId 匹配（webContents 有 devtools targetId）
       const targetId = this.webContentsTargetId(webContents)
       if (targetId) {
@@ -714,15 +730,9 @@ export class PlaywrightBridge {
       // 2. 按 URL 兜底匹配（排除 about:blank / 空页面）
       if (expectedUrl) {
         const norm = expectedUrl.replace(/\/$/, '')
-        const pagesClaimedByOtherViews = new Set(
-          Array.from(this.claimedViewTabIds)
-            .filter((claimedTabId) => claimedTabId !== tabId)
-            .map((claimedTabId) => this.pages.get(claimedTabId))
-            .filter((claimedPage): claimedPage is Page => Boolean(claimedPage)),
-        )
         const byUrl = pages.filter((p) => {
           const u = p.url().replace(/\/$/, '')
-          return !pagesClaimedByOtherViews.has(p) && u && u !== 'about:blank' && u === norm
+          return u && u !== 'about:blank' && u === norm
         })
         ambiguousUrlMatches = byUrl.length
         // 已被其他 View 认领的 Page 不再是候选；剩余多个 Profile 同 URL 时仍不得猜测账号。
@@ -759,6 +769,10 @@ export class PlaywrightBridge {
 
     if (generation !== this.connectionGeneration || this.stopping || webContents.isDestroyed()) {
       throw new Error('Playwright claim 完成时目标 View 或 generation 已失效')
+    }
+    const owner = this.getTabIdForPage(page)
+    if (owner && owner !== tabId && this.claimedViewTabIds.has(owner)) {
+      throw new Error('目标页面已被其他浏览器 Tab 绑定')
     }
     // 用 tabId 注册（覆盖旧 key），监听 + 关闭清理由 registerPage 负责
     this.registerPage(page, tabId, generation, webContents.id)
@@ -889,6 +903,23 @@ export class PlaywrightBridge {
   }
 
   // ── 对话框管理 ──────────────────────────────
+
+  /** An explicit handler takes precedence over the default action on this page only. */
+  async waitForDialog(page: Page): Promise<Dialog> {
+    if (this.waitingForDialog.has(page)) throw new Error('当前网页已有工具在等待对话框')
+    this.waitingForDialog.add(page)
+    try {
+      return await page.waitForEvent('dialog', { timeout: 5000 })
+    } finally {
+      this.waitingForDialog.delete(page)
+    }
+  }
+
+  /** Check at the instant the dialog opens, including when an earlier tool is still waiting. */
+  canHandleDialog(page: Page): boolean {
+    const tabId = this.getTabIdForPage(page)
+    return tabId !== null && (this.canHandleTabDialogs?.(tabId) ?? true)
+  }
 
   /**
    * 设置自动对话框处理模式
