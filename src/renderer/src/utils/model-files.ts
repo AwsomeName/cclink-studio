@@ -1,34 +1,19 @@
 import type { TabType } from '../types'
-import {
-  isAltiumFileExtension,
-  isAppleIWorkFileExtension,
-  isArchiveFileExtension,
-  isImageFileExtension,
-  isMediaFileExtension,
-  isModelFileExtension as isSharedModelFileExtension,
-  isOfficeFileExtension,
-} from '@shared/file-types'
-import { isKicadFileExtension } from '@shared/kicad-preview'
-
-export function isModelFileExtension(extension?: string): boolean {
-  return isSharedModelFileExtension(extension)
-}
+import { fileFormat } from '@shared/file-types'
+export { isModelFileExtension } from '@shared/file-types'
 
 export function getTabTypeForFile(extension?: string): TabType {
-  const normalizedExtension = (extension ?? '').toLowerCase()
-  if (
-    isAltiumFileExtension(extension) ||
-    isKicadFileExtension(extension) ||
-    isImageFileExtension(extension) ||
-    normalizedExtension === '.pdf' ||
-    isOfficeFileExtension(extension) ||
-    isMediaFileExtension(extension) ||
-    isArchiveFileExtension(extension) ||
-    isAppleIWorkFileExtension(extension)
-  ) {
-    return 'file-preview'
+  switch (fileFormat(extension ?? '')) {
+    case 'model':
+      return 'model'
+    case 'markdown':
+    case 'text':
+    case 'html':
+    case 'gerber':
+      return 'editor'
+    default:
+      return 'file-preview'
   }
-  return isModelFileExtension(extension) ? 'model' : 'editor'
 }
 
 export function getModelFileIcon(extension?: string): string {

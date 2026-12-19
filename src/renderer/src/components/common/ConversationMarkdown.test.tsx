@@ -186,3 +186,24 @@ describe('ConversationMarkdown', () => {
     expect(html).toContain('<a href="https://example.com/u6">手册 U6</a>')
   })
 })
+
+it('resolves encoded file names in Markdown links but keeps literal inline file paths intact', () => {
+  const html = renderToStaticMarkup(
+    <ConversationMarkdown
+      source={'[demo](docs/a%23b%20c.html?view=1#intro) 和 `docs/a%20b.html`'}
+      onOpenFilePath={() => undefined}
+    />,
+  )
+  expect(html).toContain('title="打开 docs/a#b c.html"')
+  expect(html).toContain('title="打开 docs/a%20b.html"')
+})
+it('keeps a version number, a command and encoded controls out of conversation file links', () => {
+  const html = renderToStaticMarkup(
+    <ConversationMarkdown
+      source={['v0.3.17', 'pnpm exec vitest run foo.test.ts'].map((x) => '`' + x + '`').join(' ')}
+      onOpenFilePath={() => undefined}
+    />,
+  )
+  expect(html).not.toContain('conversation-markdown-file-link')
+  expect(normalizeConversationMarkdownFilePath('docs/item%00.md')).toBeNull()
+})

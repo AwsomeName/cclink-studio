@@ -669,6 +669,7 @@ export async function bootstrapMainProcessServices(
     (transport) =>
       transport === 'codexhost' ? runtime.codexHostRemoteProvider : runtime.cclinkRemoteService,
     runtime.trustedRendererGuard,
+    () => runtime.browserManager?.documents,
   )
 
   try {

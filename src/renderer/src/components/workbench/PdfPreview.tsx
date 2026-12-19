@@ -7,8 +7,8 @@ import {
   type RenderTask,
 } from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
-import { IconArrowLeft, IconArrowRight, IconFile, IconZoomIn, IconZoomOut } from '../common/Icons'
-import { PageBar } from './PageBar'
+import { IconArrowLeft, IconArrowRight, IconZoomIn, IconZoomOut } from '../common/Icons'
+import { FilePreviewBar } from './FilePreviewBar'
 import { pdfBytesForLoad, pdfjsAssetOptions } from './pdf-preview-data'
 import { recordRendererDiagnosticLog } from '../../features/diagnostics/renderer-diagnostic-log'
 
@@ -21,9 +21,8 @@ interface PdfPreviewProps {
   filePath?: string
   /** Time spent reading and transferring the file before this component got it. */
   loadMs?: number
-  externalLabel?: string
-  toolbarActionLabel?: string
-  onOpenExternal: () => void
+  externalAction?: React.ReactNode
+  onOpenExternal?: () => void
 }
 
 type PdfDocumentState =
@@ -94,8 +93,7 @@ export function PdfPreview({
   fileName,
   filePath,
   loadMs,
-  externalLabel = '用系统应用打开',
-  toolbarActionLabel,
+  externalAction,
   onOpenExternal,
 }: PdfPreviewProps): React.ReactElement {
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -210,27 +208,12 @@ export function PdfPreview({
   }, [document, pageNumber, scale])
 
   const barTitle = formatPdfBarTitle(fileName, filePath)
-  const toolbarExternalButton = toolbarActionLabel ? (
-    <button
-      type="button"
-      className="page-bar-button collapsible"
-      title={toolbarActionLabel}
-      aria-label={toolbarActionLabel}
-      onClick={onOpenExternal}
-    >
-      <IconFile size={13} />
-      <span className="page-bar-label">{toolbarActionLabel}</span>
-    </button>
-  ) : null
+  const fileBar = <FilePreviewBar title={barTitle} fileName={fileName} right={externalAction} />
 
   if (documentState.status === 'loading') {
     return (
       <>
-        {toolbarExternalButton && (
-          <PageBar title={barTitle} right={toolbarExternalButton}>
-            <span className="page-bar-text">{fileName}</span>
-          </PageBar>
-        )}
+        {fileBar}
         <div className="file-preview-pdf-message" data-pdf-preview-status="loading">
           正在加载 PDF...
         </div>
@@ -241,22 +224,15 @@ export function PdfPreview({
   if (documentState.status === 'error') {
     return (
       <>
-        {toolbarExternalButton && (
-          <PageBar title={barTitle} right={toolbarExternalButton}>
-            <span className="page-bar-text">{fileName}</span>
-          </PageBar>
-        )}
+        {fileBar}
         <div className="file-preview-message" data-pdf-preview-status="error">
           <div className="file-preview-message-title">PDF 加载失败</div>
           <div className="file-preview-message-detail">{documentState.message}</div>
-          <button
-            type="button"
-            title={externalLabel}
-            aria-label={externalLabel}
-            onClick={onOpenExternal}
-          >
-            {externalLabel}
-          </button>
+          {onOpenExternal && (
+            <button type="button" onClick={onOpenExternal}>
+              用系统应用打开
+            </button>
+          )}
         </div>
       </>
     )
@@ -273,7 +249,7 @@ export function PdfPreview({
       data-pdf-preview-status={pageState}
       aria-label={`PDF 预览：${fileName}`}
     >
-      <PageBar
+      <FilePreviewBar
         className="file-preview-pdf-controls"
         title={barTitle}
         left={
@@ -331,12 +307,12 @@ export function PdfPreview({
             >
               <IconZoomIn size={14} />
             </button>
-            {toolbarExternalButton}
+            {externalAction}
           </>
         }
       >
         <span className="page-bar-text">{formatPdfPageLabel(pageNumber, pageCount)}</span>
-      </PageBar>
+      </FilePreviewBar>
       <div className="file-preview-pdf-stage">
         {pageState === 'loading' && <div className="file-preview-pdf-page-status">渲染中...</div>}
         {pageState === 'error' && (

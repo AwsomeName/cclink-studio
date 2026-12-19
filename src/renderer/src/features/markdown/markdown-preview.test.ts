@@ -12,6 +12,12 @@ import {
 } from './markdown-editor-document'
 import { inspectMarkdownEditorBeforeSave } from './markdown-save-guard'
 
+// jsdom cannot run the sandboxed iframe. Keep the production engine and SVG output.
+vi.mock('./mermaid-frame-session', async () => {
+  const { renderDiagram } = await import('./mermaid-render')
+  return { renderMermaid: (_editor: Editor, source: string) => renderDiagram(source) }
+})
+
 let editor: Editor
 function open(source: string) {
   editor.commands.setContent(parseMarkdownEditorDocument(editor, source))
@@ -48,29 +54,41 @@ afterEach(() => {
   document.body.replaceChildren()
 })
 describe('rendered source', () => {
-  it('sizes the Mermaid image from its viewBox and preserves its Chinese XHTML labels', async () => {
-    open(['```mermaid', 'graph TD', '  开始-->结束', '```'].join('\n'))
-    const image = await vi.waitFor(
-      () => {
-        const rendered = editor.view.dom.querySelector<HTMLImageElement>('.markdown-mermaid-image')
-        expect(rendered).not.toBeNull()
-        return rendered!
-      },
-      { timeout: 5000 },
-    )
-    const svg = decodeURIComponent(image.src.slice(image.src.indexOf(',') + 1))
-    const root = new DOMParser().parseFromString(svg, 'image/svg+xml').documentElement
-    const [, , width, height] = root
-      .getAttribute('viewBox')!
-      .split(/[\s,]+/)
-      .map(Number)
-    expect(width).toBeGreaterThan(0)
-    expect(height).toBeGreaterThan(0)
-    expect(image.width).toBe(Math.ceil(width))
-    expect(image.height).toBe(Math.ceil(height))
-    const labels = Array.from(root.querySelectorAll('foreignObject'), (el) => el.textContent)
-    expect(labels).toEqual(expect.arrayContaining(['开始', '结束']))
-  })
+  it.each([true, false])(
+    'sizes the Mermaid image and preserves Chinese XHTML labels (editable=%s)',
+    async (editable) => {
+      editor.setEditable(editable)
+      open(['```mermaid', 'graph TD', '  开始-->结束', '```'].join('\n'))
+      const image = await vi.waitFor(
+        () => {
+          const rendered =
+            editor.view.dom.querySelector<HTMLImageElement>('.markdown-mermaid-image')
+          expect(rendered).not.toBeNull()
+          return rendered!
+        },
+        { timeout: 5000 },
+      )
+      const button = image.closest('button')!
+      expect(button.disabled).toBe(!editable)
+      if (!editable) {
+        button.click()
+        expect(editor.view.dom.querySelector('textarea')).toBeNull()
+        expect(editor.view.dom.querySelector('[aria-label="复制代码块"]')).not.toBeNull()
+      }
+      const svg = decodeURIComponent(image.src.slice(image.src.indexOf(',') + 1))
+      const root = new DOMParser().parseFromString(svg, 'image/svg+xml').documentElement
+      const [, , width, height] = root
+        .getAttribute('viewBox')!
+        .split(/[\s,]+/)
+        .map(Number)
+      expect(width).toBeGreaterThan(0)
+      expect(height).toBeGreaterThan(0)
+      expect(image.width).toBe(Math.ceil(width))
+      expect(image.height).toBe(Math.ceil(height))
+      const labels = Array.from(root.querySelectorAll('foreignObject'), (el) => el.textContent)
+      expect(labels).toEqual(expect.arrayContaining(['开始', '结束']))
+    },
+  )
   it('keeps TeX and Mermaid byte-for-byte on open, preview, blur and unrelated edits', async () => {
     const source = [
       '正文 $x_{2} + \\{t\\}$ 与 $a*b$。',

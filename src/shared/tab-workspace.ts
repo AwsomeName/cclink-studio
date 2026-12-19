@@ -1,3 +1,4 @@
+import { resolveRemoteWorkspaceFilePath } from './remote-file-path'
 import { workspaceRefKey, type WorkspaceRef } from './workspace-ref'
 
 /** Lexical check for already resolved paths. File access and realpath checks stay in main. */
@@ -19,7 +20,12 @@ function record(value: unknown): Record<string, unknown> | undefined {
 }
 
 /** Missing top-level bindings are allowed only for migration of older workspace snapshots. */
-export function tabMatchesWorkspace(value: object, key: string | null): boolean {
+export function tabMatchesWorkspace(
+  value: object,
+  workspace: WorkspaceRef | string | null,
+): boolean {
+  const expected = typeof workspace === 'object' ? workspace : null
+  const key = typeof workspace === 'string' ? workspace : expected && workspaceRefKey(expected)
   const tab = value as Record<string, unknown>
   const matches = (ref: unknown) =>
     ref === undefined || (!!record(ref) && workspaceRefKey(ref as WorkspaceRef) === key)
@@ -33,10 +39,14 @@ export function tabMatchesWorkspace(value: object, key: string | null): boolean 
     if (ref && ref.kind !== 'remote') return false
     if (remote)
       return (
-        ref?.endpointId === remote.serverId &&
-        ref?.workspaceId === remote.workspaceId &&
-        ref?.path === remote.workspacePath &&
+        !!ref &&
+        typeof ref.path === 'string' &&
+        (!expected || (expected.kind === 'remote' && expected.path === ref.path)) &&
+        ref.endpointId === remote.serverId &&
+        ref.workspaceId === remote.workspaceId &&
+        ref.path === remote.workspacePath &&
         typeof remote.path === 'string' &&
+        resolveRemoteWorkspaceFilePath({ path: ref.path }, remote.path) === remote.path &&
         (tab.filePath === undefined || tab.filePath === remote.path)
       )
     return !tab.filePath && tab.type !== 'remote-file'

@@ -1,4 +1,5 @@
 import { app, BrowserWindow, protocol } from 'electron'
+import { DOCUMENT_SCHEME } from '../shared/ipc/remote'
 import { MEDIA_SCHEME } from './codexhost/codexhost-media'
 import { join } from 'path'
 import {
@@ -78,6 +79,7 @@ function startMainApplication(): void {
       scheme: 'studio-personal',
       privileges: { standard: true, secure: true, supportFetchAPI: true },
     },
+    { scheme: DOCUMENT_SCHEME, privileges: { standard: true, secure: true, corsEnabled: true } },
     { scheme: MEDIA_SCHEME, privileges: { standard: true, secure: true, stream: true } },
   ])
   configureFixedUserDataPath(app, resolveMainUserDataOverride(app.isPackaged))

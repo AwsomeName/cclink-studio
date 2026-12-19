@@ -1,5 +1,12 @@
 import { memo } from 'react'
-import { arcPath, type DrawnItem, type Primitive } from '@shared/eda/kicad-schematic-render'
+import type { KicadSchematic } from '@shared/eda/kicad-schematic'
+import {
+  KICAD_COLORS,
+  unescapeKicad,
+  arcPath,
+  type DrawnItem,
+  type Primitive,
+} from '@shared/eda/kicad-schematic-render'
 
 /** KiCad text size is the glyph height; a sans font's cap height is ~0.72 of its em size. */
 export const FONT_SCALE = 1.4
@@ -98,3 +105,74 @@ export const DrawnItemView = memo(function DrawnItemView({
     </g>
   )
 })
+
+function SheetFrame({
+  width,
+  height,
+  title,
+}: {
+  width: number
+  height: number
+  title: string
+}): React.ReactElement {
+  const margin = 10
+  const blockWidth = 110
+  const blockHeight = 32
+  const right = width - margin
+  const bottom = height - margin
+  return (
+    <g stroke={KICAD_COLORS.frame} strokeWidth={0.15} fill="none" pointerEvents="none">
+      <rect x={margin} y={margin} width={width - margin * 2} height={height - margin * 2} />
+      <rect
+        x={right - blockWidth}
+        y={bottom - blockHeight}
+        width={blockWidth}
+        height={blockHeight}
+      />
+      {title && (
+        <text
+          x={right - blockWidth + 2}
+          y={bottom - blockHeight + 6}
+          fontSize={2.2}
+          fill={KICAD_COLORS.frame}
+          stroke="none"
+        >
+          {unescapeKicad(title)}
+        </text>
+      )}
+    </g>
+  )
+}
+
+export function SchematicSheet({
+  schematic,
+  items,
+  moving,
+}: {
+  schematic: KicadSchematic
+  items: DrawnItem[]
+  moving?: ReadonlySet<string> | null
+}) {
+  return (
+    <>
+      <rect x={-10000} y={-10000} width={20000} height={20000} fill={KICAD_COLORS.background} />
+      <rect
+        x={0}
+        y={0}
+        width={schematic.paper.width}
+        height={schematic.paper.height}
+        fill={KICAD_COLORS.paper}
+        stroke="#c8c6bd"
+        strokeWidth={0.2}
+      />
+      <SheetFrame
+        width={schematic.paper.width}
+        height={schematic.paper.height}
+        title={schematic.title}
+      />
+      {items.map((item) =>
+        moving?.has(item.uuid) ? null : <DrawnItemView key={item.uuid} item={item} />,
+      )}
+    </>
+  )
+}

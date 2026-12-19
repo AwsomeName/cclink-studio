@@ -13,9 +13,6 @@ import {
   type TerminalBufferLineLike,
 } from './WorkbenchContent'
 
-vi.mock('../../features/codexhost-workspace/CodexHostFileViewer', () => ({
-  CodexHostFileViewer: () => null,
-}))
 vi.mock('../../features/owner/owner-panel', () => ({ OwnerTabView: () => null }))
 vi.mock('../../features/remote-desktop/RemoteDesktopTab', () => ({
   RemoteDesktopTab: () => null,

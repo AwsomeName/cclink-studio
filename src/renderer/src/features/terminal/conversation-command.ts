@@ -11,6 +11,11 @@ const SHELL_LANGUAGES = new Set(['sh', 'bash', 'zsh', 'shell'])
 const UNLABELLED_COMMAND =
   /^(?:sudo|git|pnpm|npm|yarn|bun|ls|pwd|cat|echo|printf|cd|mkdir|cp|mv|rm|curl|wget|brew|python3?|node|ssh|xcodebuild|read)\b/u
 
+export function startsWithShellCommand(text: string): boolean {
+  const command = UNLABELLED_COMMAND.exec(text)?.[0]
+  return !!command && /\s/u.test(text.charAt(command.length))
+}
+
 export function runnableCodeBlock(token: Token, source: string): boolean {
   if (token.type !== 'fence' && token.type !== 'code_block') return false
   const code = token.content.trim()

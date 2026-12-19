@@ -36,3 +36,9 @@ describe('html-files', () => {
     expect(text).toMatchObject({ type: 'editor', filePath: '/project/index.html' })
   })
 })
+
+it('keeps a literal percent escape distinct from the decoded filename', () => {
+  const path = '/docs/100%/demo%20one.html'
+  expect(decodeURIComponent(new URL(toLocalFileUrl(path)).pathname)).toBe(path)
+  expect(toLocalFileUrl(path)).not.toBe(toLocalFileUrl('/docs/100%/demo one.html'))
+})

@@ -8,7 +8,7 @@ import { useWorkspaceStore } from '../../stores/workspace-store'
 import { openFileTreeNode } from '../../components/sidebar/FileTree'
 import { openDefaultBrowserTab } from '../web-resources/open-default-browser-tab'
 import {
-  openRemoteFileFromConversation,
+  openRemoteFile,
   resolveRemoteWorkspaceFilePath,
 } from '../cclink-remote/remote-file-navigation'
 import { revealInFileTree } from './diary-files'
@@ -55,7 +55,7 @@ async function openTarget(workspace: Ref, target: string) {
     return
   }
   if (workspace.kind === 'remote') {
-    if (!openRemoteFileFromConversation(workspace, target)) throw Error()
+    if (!openRemoteFile(workspace, target)) throw Error()
     return
   }
   const generation = useWorkspaceStore.getState().generation

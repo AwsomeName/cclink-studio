@@ -17,7 +17,12 @@ export function createImagePreviewContextCommands(): Command[] {
     shortcut,
     contextOnly: true,
     category: '图片',
-    visible: (context) => Boolean(imagePreviewTarget(context)),
+    visible: (context) => {
+      const target = imagePreviewTarget(context)
+      return Boolean(
+        target && (id === 'copyImage' || getImagePreviewContextSurface(target.tabId)?.[id]),
+      )
+    },
     enabled: (context) => {
       const target = imagePreviewTarget(context)
       return target && getImagePreviewContextSurface(target.tabId)
@@ -27,8 +32,9 @@ export function createImagePreviewContextCommands(): Command[] {
     action: async (context) => {
       const target = imagePreviewTarget(context)
       const surface = target && getImagePreviewContextSurface(target.tabId)
-      if (!surface) throw new Error('图片预览尚未就绪')
-      await surface[id]()
+      const run = surface?.[id]
+      if (!run) throw new Error('图片预览尚未就绪')
+      await run()
       if (id !== 'reveal')
         useToastStore
           .getState()

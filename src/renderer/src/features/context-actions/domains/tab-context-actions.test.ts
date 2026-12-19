@@ -324,3 +324,81 @@ describe('remote desktop identity actions', () => {
     expect(ids).not.toContain('tab.desktop-color')
   })
 })
+
+it.each(['codexhost', 'cclink'] as const)(
+  'keeps %s HTML in its own tab while switching from a line hit to preview and back',
+  async (transport) => {
+    const ref = {
+      kind: 'remote',
+      transport,
+      endpointId: 'host',
+      workspaceId: 'w',
+      path: '/project',
+    } as const
+    const path = '/project/index.html'
+    const file = { path, serverId: 'host', workspaceId: 'w', workspacePath: '/project' }
+    const tab = {
+      id: 'remote-html',
+      title: 'index.html',
+      icon: '🌐',
+      type: 'remote-file',
+      workspaceRef: ref,
+      filePath: path,
+      remoteFile: { ...file, line: 7 },
+    } as const
+    useTabStore.setState({ tabs: [tab], activeTabId: tab.id })
+    for (const mode of ['html', 'source', 'html']) {
+      const command = createTabContextCommands().find(
+        (item) => item.id === 'workbench.openAs.' + mode,
+      )!
+      await command.action({
+        source: 'toolbar',
+        target: {
+          kind: 'tab',
+          tabId: tab.id,
+          tabType: tab.type,
+          workspaceKey: transport + '://host/w',
+        },
+      })
+      const tabs = useTabStore.getState().tabs
+      expect(tabs).toHaveLength(1)
+      expect(tabs[0]).toMatchObject({
+        id: tab.id,
+        type: tab.type,
+        workspaceRef: ref,
+        remoteFile: file,
+      })
+      expect(tabs[0].remoteFile?.line).toBeUndefined()
+      expect(tabs[0].editorPresentation).toBe(mode === 'source' ? 'source' : undefined)
+    }
+  },
+)
+
+it('offers graphical preview only for a verified remote text projection and keeps the source in the same tab', async () => {
+  const path = '/project/board.kicad_pcb'
+  const tab = {
+    id: 'remote-board',
+    title: 'board.kicad_pcb',
+    icon: '',
+    type: 'remote-file',
+    filePath: path,
+    remoteFile: { path, serverId: 'host', workspaceId: 'w', workspacePath: '/project', line: 3 },
+  } as const
+  useTabStore.setState({ tabs: [tab], activeTabId: tab.id })
+  const commands = createTabContextCommands()
+  const preview = commands.find((item) => item.id === 'workbench.openAs.preview')!
+  const source = commands.find((item) => item.id === 'workbench.openAs.source')!
+  const context = {
+    source: 'toolbar',
+    target: { kind: 'tab', tabId: tab.id, tabType: tab.type, workspaceKey: 'codexhost://host/w' },
+  } as const
+  expect(preview.enabled?.(context)).toBe(false)
+  useTabStore.getState().setRemoteTextPreview(tab.id, true)
+  expect(preview.enabled?.(context)).toBe(true)
+  await preview.action(context)
+  expect(useTabStore.getState().tabs[0].remoteFile?.line).toBeUndefined()
+  await source.action(context)
+  expect(useTabStore.getState().tabs).toMatchObject([{ id: tab.id, editorPresentation: 'source' }])
+  useTabStore.getState().setRemoteTextPreview(tab.id, false)
+  expect(preview.enabled?.(context)).toBe(false)
+})

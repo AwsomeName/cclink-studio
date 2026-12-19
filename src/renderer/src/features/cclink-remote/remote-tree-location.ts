@@ -1,13 +1,13 @@
 import { create } from 'zustand'
-import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
+import type { RemoteWorkspaceRef } from '@shared/workspace-ref'
 import type { CclinkTreeNode } from '@shared/cclink'
 
 // A one-shot navigation request. The remote tree continues to own its expanded and selected nodes.
-export const useRemoteTreeLocation = create<{ request: { key: string; relative: string } | null }>(
-  () => ({ request: null }),
-)
+export const useRemoteTreeLocation = create<{
+  request: { ref: RemoteWorkspaceRef; relative: string } | null
+}>(() => ({ request: null }))
 export function requestRemoteDirectory(ref: RemoteWorkspaceRef, relative: string) {
-  useRemoteTreeLocation.setState({ request: { key: workspaceRefKey(ref)!, relative } })
+  useRemoteTreeLocation.setState({ request: { ref, relative } })
 }
 export type ReadRemoteDirectory = (path: string) => Promise<CclinkTreeNode | null>
 export function remoteDirectoryReader(ref: RemoteWorkspaceRef): ReadRemoteDirectory {

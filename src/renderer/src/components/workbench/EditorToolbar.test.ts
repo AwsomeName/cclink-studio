@@ -56,12 +56,20 @@ describe('resolveEditorToolbarLayout', () => {
     })
   })
 
-  it('never collapses table operations or save errors even on narrow screens', () => {
+  it('moves the entire table group to the menu before it crowds out search or save', () => {
+    expect(
+      resolveEditorToolbarLayout(620, { hasEditor: true, inTable: true, findOpen: false })
+        .showTableInline,
+    ).toBe(true)
+    expect(
+      resolveEditorToolbarLayout(620, { hasEditor: true, inTable: true, findOpen: true })
+        .showTableInline,
+    ).toBe(false)
     expect(
       resolveEditorToolbarLayout(420, { hasEditor: true, inTable: true, findOpen: true }),
     ).toEqual({
       formatTier: 'collapsed',
-      showTableInline: true,
+      showTableInline: false,
       keepErrorSaveVisible: true,
     })
   })

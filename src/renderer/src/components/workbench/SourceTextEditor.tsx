@@ -1,9 +1,9 @@
-import { MarkdownOpenAs } from './ContentPresentationBar'
+import { useSourceText, SourceTextArea, SourceFindBar } from './source-text-surface'
+import { MarkdownOpenAs, openAs } from './ContentPresentationBar'
 import { formatPageBarFilePath } from './EditorToolbar'
 import { PageBar } from './PageBar'
 import { isMarkdownPath } from '../../utils/content-presentation'
-import { useCommandStore } from '../../stores/command-store'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { useEditorStore } from '../../stores/editor-store'
 import { useFsStore } from '../../stores/fs-store'
 import { EditorLoadErrorBody } from './linked-directory-load-error'
@@ -11,7 +11,7 @@ import { useEditorPersistenceStatus } from '../../features/markdown/EditorPersis
 import { useSettingsStore } from '../../stores/settings-store'
 import { useTabStore } from '../../stores/tab-store'
 import { isHtmlFilePath } from '../../utils/html-files'
-import { IconCheck, IconClose, IconGlobe, IconSearch } from '../common/Icons'
+import { IconCheck, IconGlobe, IconSearch } from '../common/Icons'
 import { useToastStore } from '../common/Toast'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { workspaceRefKey } from '@shared/workspace-ref'
@@ -61,18 +61,6 @@ function sourceSelectionRange(
   }
 }
 
-export function findSourceTextMatches(
-  content: string,
-  query: string,
-): Array<{ from: number; to: number }> {
-  if (!query) return []
-  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return [...content.matchAll(new RegExp(escaped, 'giu'))].map((match) => ({
-    from: match.index,
-    to: match.index + match[0].length,
-  }))
-}
-
 export function SourceTextEditor({
   filePath,
   tabId,
@@ -82,65 +70,18 @@ export function SourceTextEditor({
   const markdown = isMarkdownPath(filePath)
   const [openedMarkdownPath, setOpenedMarkdownPath] = useState<string>()
   const fileState = useEditorStore((state) => state.files[filePath])
-  const editorFontFamily = useSettingsStore((state) => state.settings.editorFontFamily)
-  const editorFontSize = useSettingsStore((state) => state.settings.editorFontSize)
-  const editorWordWrap = useSettingsStore((state) => state.settings.editorWordWrap)
   const markdownAutoSave = useSettingsStore((state) => state.settings.markdownAutoSave)
   const activeWorkspaceRef = useWorkspaceStore((state) => state.activeWorkspaceRef)
   const workspacePath = activeWorkspaceRef.kind === 'global' ? null : activeWorkspaceRef.path
   const persistenceStatus = useEditorPersistenceStatus(filePath, markdown && markdownAutoSave)
   const showToast = useToastStore((state) => state.show)
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
-  const findInputRef = useRef<HTMLInputElement>(null)
-  const [findOpen, setFindOpen] = useState(false)
-  const [findQuery, setFindQuery] = useState('')
-  const [activeFindIndex, setActiveFindIndex] = useState(0)
-  const findMatches = useMemo(
-    () => findSourceTextMatches(fileState?.currentContent ?? '', findQuery),
-    [fileState?.currentContent, findQuery],
+  const source = useSourceText(markdown ? '' : (fileState?.currentContent ?? ''), filePath)
+  const { textareaRef, findOpen, findMatches, openFind, closeFind, moveFindSelection, restoreEol } =
+    source
+  const editSource = useCallback(
+    (next: string) => useEditorStore.getState().updateContent(filePath, restoreEol(next)),
+    [filePath, restoreEol],
   )
-
-  const openFind = useCallback((): void => {
-    setFindOpen(true)
-    requestAnimationFrame(() => {
-      findInputRef.current?.focus()
-      findInputRef.current?.select()
-    })
-  }, [])
-
-  const closeFind = useCallback((): void => {
-    setFindOpen(false)
-    requestAnimationFrame(() => textareaRef.current?.focus())
-  }, [])
-
-  const revealFindMatch = useCallback(
-    (index: number): void => {
-      const textarea = textareaRef.current
-      const match = findMatches[index]
-      if (!textarea || !match) return
-      textarea.focus()
-      textarea.setSelectionRange(match.from, match.to)
-      const line = textarea.value.slice(0, match.from).split('\n').length - 1
-      textarea.scrollTop = Math.max(0, (line - 2) * editorFontSize * 1.6)
-      requestAnimationFrame(() => findInputRef.current?.focus())
-    },
-    [editorFontSize, findMatches],
-  )
-
-  const moveFindSelection = useCallback(
-    (direction: 1 | -1): void => {
-      if (findMatches.length === 0) return
-      const index = (activeFindIndex + direction + findMatches.length) % findMatches.length
-      setActiveFindIndex(index)
-      revealFindMatch(index)
-    },
-    [activeFindIndex, findMatches.length, revealFindMatch],
-  )
-
-  useEffect(() => {
-    setActiveFindIndex(0)
-    if (findOpen && findMatches.length > 0) revealFindMatch(0)
-  }, [findMatches, findOpen, revealFindMatch])
 
   useEffect(() => {
     let disposed = false
@@ -207,18 +148,10 @@ export function SourceTextEditor({
     }
   }, [filePath, showToast])
 
-  const handleOpenPreview = useCallback(async () => {
-    const result = await useCommandStore.getState().executeCommand('workbench.openAs.html', {
-      source: 'toolbar',
-      target: {
-        kind: 'tab',
-        tabId,
-        tabType: 'editor',
-        workspaceKey: workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef),
-      },
-    })
-    if (!result.ok) showToast(result.message ?? '预览失败', 'error')
-  }, [tabId, showToast])
+  const handleOpenPreview = () => {
+    const tab = useTabStore.getState().tabs.find((item) => item.id === tabId)
+    if (tab) openAs(tab, 'html')
+  }
 
   const handleReload = useCallback(async () => {
     try {
@@ -297,9 +230,7 @@ export function SourceTextEditor({
           if (!textarea) return
           const { selectionStart, selectionEnd, value } = textarea
           await copyTextToClipboard(value.slice(selectionStart, selectionEnd))
-          useEditorStore
-            .getState()
-            .updateContent(filePath, value.slice(0, selectionStart) + value.slice(selectionEnd))
+          editSource(value.slice(0, selectionStart) + value.slice(selectionEnd))
           requestAnimationFrame(() => {
             textarea.focus()
             textarea.setSelectionRange(selectionStart, selectionStart)
@@ -310,12 +241,7 @@ export function SourceTextEditor({
           if (!textarea) return
           const text = await navigator.clipboard.readText()
           const { selectionStart, selectionEnd, value } = textarea
-          useEditorStore
-            .getState()
-            .updateContent(
-              filePath,
-              value.slice(0, selectionStart) + text + value.slice(selectionEnd),
-            )
+          editSource(value.slice(0, selectionStart) + text + value.slice(selectionEnd))
           requestAnimationFrame(() => {
             const cursor = selectionStart + text.length
             textarea.focus()
@@ -335,6 +261,8 @@ export function SourceTextEditor({
     )
   }, [
     closeFind,
+    editSource,
+    textareaRef,
     embedded,
     findOpen,
     findMatches.length,
@@ -435,7 +363,7 @@ export function SourceTextEditor({
               <button
                 type="button"
                 className="page-bar-button collapsible"
-                onClick={() => void handleOpenPreview()}
+                onClick={handleOpenPreview}
                 title="用浏览器预览"
                 aria-label="用浏览器预览"
               >
@@ -462,66 +390,7 @@ export function SourceTextEditor({
         }
       >
         {inPlaceFindOpen ? (
-          <div className="page-bar-find" role="search" aria-label="在源码中查找">
-            <IconSearch size={13} />
-            <input
-              ref={findInputRef}
-              type="text"
-              value={findQuery}
-              aria-label="查找源码文本"
-              placeholder="查找"
-              spellCheck={false}
-              onChange={(event) => setFindQuery(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.nativeEvent.isComposing) return
-                if (event.key === 'Enter') {
-                  event.preventDefault()
-                  moveFindSelection(event.shiftKey ? -1 : 1)
-                } else if (event.key === 'Escape') {
-                  event.preventDefault()
-                  closeFind()
-                }
-              }}
-            />
-            <span
-              className={`page-bar-find-count${findQuery && findMatches.length === 0 ? ' empty' : ''}`}
-              role="status"
-              aria-live="polite"
-            >
-              {findQuery && findMatches.length === 0
-                ? '无结果'
-                : `${findMatches.length === 0 ? 0 : activeFindIndex + 1}/${findMatches.length}`}
-            </span>
-            <button
-              type="button"
-              className="page-bar-button"
-              disabled={findMatches.length === 0}
-              onClick={() => moveFindSelection(-1)}
-              title="上一个匹配项（Shift+Enter）"
-              aria-label="上一个匹配项"
-            >
-              ↑
-            </button>
-            <button
-              type="button"
-              className="page-bar-button"
-              disabled={findMatches.length === 0}
-              onClick={() => moveFindSelection(1)}
-              title="下一个匹配项（Enter）"
-              aria-label="下一个匹配项"
-            >
-              ↓
-            </button>
-            <button
-              type="button"
-              className="page-bar-button"
-              onClick={closeFind}
-              title="关闭（Esc）"
-              aria-label="关闭查找"
-            >
-              <IconClose size={12} />
-            </button>
-          </div>
+          <SourceFindBar source={source} />
         ) : (
           <span className="page-bar-text">{displayPath}</span>
         )}
@@ -584,16 +453,11 @@ export function SourceTextEditor({
           />
         </Suspense>
       ) : (
-        <textarea
+        <SourceTextArea
           ref={textareaRef}
-          className={`source-text-area${editorWordWrap ? '' : ' no-wrap'}`}
-          value={fileState.currentContent}
-          onChange={(event) =>
-            useEditorStore.getState().updateContent(filePath, event.target.value)
-          }
+          value={source.value}
+          onChange={(event) => editSource(event.target.value)}
           aria-label={isHtmlFilePath(filePath) ? 'HTML 源码' : '文件源码'}
-          spellCheck={false}
-          wrap={editorWordWrap ? 'soft' : 'off'}
           onContextMenu={(event) => {
             event.preventDefault()
             showEditorContextMenu(event.currentTarget, { x: event.clientX, y: event.clientY })
@@ -618,10 +482,6 @@ export function SourceTextEditor({
               event.currentTarget,
             )
             useContextMenuStore.getState().show(input)
-          }}
-          style={{
-            fontFamily: editorFontFamily,
-            fontSize: `${editorFontSize}px`,
           }}
         />
       )}

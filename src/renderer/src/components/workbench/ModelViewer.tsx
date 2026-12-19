@@ -1,3 +1,4 @@
+import { FilePreviewBar } from './FilePreviewBar'
 import { StepEntry } from '../../features/work-task/StepEntry'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
@@ -345,6 +346,7 @@ export function ModelViewer({
           modelContent = await loadContent()
           if (contentExtension) extension = contentExtension
         }
+        if (loadContent && !modelContent) throw new Error('远程模型为空，无法预览')
         if (!modelContent) {
           const result = await window.cclinkStudio.fs.readFile(filePath)
           modelContent = typeof result === 'string' ? result : result.content
@@ -352,16 +354,23 @@ export function ModelViewer({
         const content = modelContent
         const arrayBuffer = base64ToArrayBuffer(content)
 
+        const manager = new THREE.LoadingManager()
+        if (loadContent)
+          manager.setURLModifier((url) => {
+            if (!/^(data:|blob:)/i.test(url))
+              throw Error('模型依赖外部文件，请使用包含全部资源的模型')
+            return url
+          })
         let model: THREE.Object3D
         let animations: THREE.AnimationClip[] = []
 
         if (extension === '.fbx') {
-          model = new FBXLoader().parse(arrayBuffer, '')
+          model = new FBXLoader(manager).parse(arrayBuffer, '')
           animations = model.animations
         } else if (extension === '.glb' || extension === '.gltf') {
           const gltf = await new Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>(
             (resolve, reject) => {
-              new GLTFLoader().parse(arrayBuffer, '', resolve, reject)
+              new GLTFLoader(manager).parse(arrayBuffer, '', resolve, reject)
             },
           )
           model = gltf.scene
@@ -369,7 +378,7 @@ export function ModelViewer({
         } else if (extension === '.stl') {
           model = createSTLModel(arrayBuffer, getFileName(filePath))
         } else if (extension === '.3mf') {
-          model = new ThreeMFLoader().parse(arrayBuffer)
+          model = new ThreeMFLoader(manager).parse(arrayBuffer)
         } else {
           throw new Error(`暂不支持的 3D 模型格式: ${extension || 'unknown'}`)
         }
@@ -435,46 +444,62 @@ export function ModelViewer({
     })
   }, [wireframe])
 
+  const details =
+    modelInfo &&
+    [
+      `${modelInfo.objects} 个对象`,
+      `${modelInfo.vertices.toLocaleString()} 个顶点`,
+      `${modelInfo.triangles.toLocaleString()} 个三角面`,
+      modelInfo.animations > 0 && `${modelInfo.animations} 个动画`,
+      modelInfo.size &&
+        `${isStepExtension(getExtension(filePath)) ? '预览网格包围盒 ≈ ' : ''}${modelInfo.size.x.toFixed(2)} × ${modelInfo.size.y.toFixed(2)} × ${modelInfo.size.z.toFixed(2)} mm`,
+    ]
+      .filter(Boolean)
+      .join(' · ')
   return (
     <div className="model-viewer">
-      <div className="model-viewer-toolbar">
-        <div className="model-viewer-title">
-          <span className="model-viewer-file" title={filePath}>
-            {title ?? getFileName(filePath)}
-          </span>
-          {modelInfo && (
-            <span className="model-viewer-meta">
-              {modelInfo.objects} objects · {modelInfo.vertices.toLocaleString()} vertices ·{' '}
-              {modelInfo.triangles.toLocaleString()} tris
-              {modelInfo.animations > 0 ? ` · ${modelInfo.animations} animations` : ''}
-              {modelInfo.size
-                ? ` · ${isStepExtension(getExtension(filePath)) ? '预览网格包围盒 ≈ ' : ''}${modelInfo.size.x.toFixed(2)} × ${modelInfo.size.y.toFixed(2)} × ${modelInfo.size.z.toFixed(2)} mm`
-                : ''}
-            </span>
-          )}
-          {conversionNotice && <span className="model-viewer-meta">{conversionNotice}</span>}
-        </div>
-        <div className="model-viewer-actions">
-          {!loadContent && isStepExtension(getExtension(filePath)) && <StepEntry path={filePath} />}
-          <button onClick={resetCamera} title="重置视角">
-            重置视角
-          </button>
-          <button
-            className={showGrid ? 'active' : ''}
-            onClick={() => setShowGrid((value) => !value)}
-            title="显示或隐藏网格"
-          >
-            网格
-          </button>
-          <button
-            className={wireframe ? 'active' : ''}
-            onClick={() => setWireframe((value) => !value)}
-            title="切换线框模式"
-          >
-            线框
-          </button>
-        </div>
-      </div>
+      <FilePreviewBar
+        title={filePath}
+        fileName={<span className="model-viewer-file">{title ?? getFileName(filePath)}</span>}
+        right={
+          <div className="model-viewer-actions">
+            {!loadContent && isStepExtension(getExtension(filePath)) && (
+              <StepEntry path={filePath} />
+            )}
+            <button onClick={resetCamera} title="重置视角">
+              重置视角
+            </button>
+            <button
+              className={showGrid ? 'active' : ''}
+              onClick={() => setShowGrid((value) => !value)}
+              title="显示或隐藏网格"
+            >
+              网格
+            </button>
+            <button
+              className={wireframe ? 'active' : ''}
+              onClick={() => setWireframe((value) => !value)}
+              title="切换线框模式"
+            >
+              线框
+            </button>
+          </div>
+        }
+        details={
+          <>
+            {details && (
+              <span className="model-viewer-meta" title={details}>
+                {details}
+              </span>
+            )}
+            {conversionNotice && (
+              <span className="model-viewer-meta" title={conversionNotice}>
+                {conversionNotice}
+              </span>
+            )}
+          </>
+        }
+      />
       <div className="model-viewer-canvas" ref={containerRef}>
         {loading && (
           <div className="model-viewer-overlay">

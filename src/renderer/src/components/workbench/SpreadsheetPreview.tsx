@@ -6,12 +6,12 @@ type SpreadsheetResult = Extract<FsRenderResult, { kind: 'spreadsheet-preview' }
 
 interface SpreadsheetPreviewProps {
   result: SpreadsheetResult
-  onOpenExternal: () => void
+  toolbar: React.ReactNode
 }
 
 export function SpreadsheetPreview({
   result,
-  onOpenExternal,
+  toolbar,
 }: SpreadsheetPreviewProps): React.ReactElement {
   const firstVisible = Math.max(
     0,
@@ -22,15 +22,7 @@ export function SpreadsheetPreview({
 
   return (
     <div className="file-preview spreadsheet">
-      <div className="file-preview-toolbar">
-        <div>
-          <div className="file-preview-title">{result.fileName}</div>
-          <div className="file-preview-path">{result.path}</div>
-        </div>
-        <button type="button" onClick={onOpenExternal}>
-          系统打开
-        </button>
-      </div>
+      {toolbar}
       {result.warning && <div className="spreadsheet-preview-notice">{result.warning}</div>}
       <div className="spreadsheet-preview-stage">
         {sheet ? <SheetGrid key={activeIndex} sheet={sheet} /> : null}

@@ -10,6 +10,8 @@
 }
 
 .sch-toolbar {
+  container: kicad-bar / inline-size;
+  min-width: 0;
   height: 40px;
   flex-shrink: 0;
   display: flex;
@@ -22,7 +24,7 @@
   white-space: nowrap;
 }
 
-.sch-toolbar button,
+:is(.sch-toolbar, .sch-tool-palette) button,
 .sch-status button,
 .sch-banner button,
 .sch-review-bar button,
@@ -37,28 +39,28 @@
   cursor: pointer;
 }
 
-.sch-toolbar button:hover:not(:disabled),
+:is(.sch-toolbar, .sch-tool-palette) button:hover:not(:disabled),
 .sch-dock-head button:hover {
   background: var(--bg-hover, #2e3338);
 }
 
-.sch-toolbar button:disabled {
+:is(.sch-toolbar, .sch-tool-palette) button:disabled {
   opacity: 0.4;
   cursor: default;
 }
 
-.sch-toolbar button.on {
+:is(.sch-toolbar, .sch-tool-palette) button.on {
   background: rgba(56, 189, 248, 0.16);
   border-color: rgba(56, 189, 248, 0.5);
 }
 
-.sch-toolbar button.primary {
+:is(.sch-toolbar, .sch-tool-palette) button.primary {
   background: #0e639c;
   border-color: #1177bb;
   color: #fff;
 }
 
-.sch-toolbar kbd {
+:is(.sch-toolbar, .sch-tool-palette) kbd {
   font:
     10px ui-monospace,
     SFMono-Regular,
@@ -70,15 +72,69 @@
   padding: 0 3px;
 }
 
+/* Snap to whole rows when a keyboard focus change scrolls the strip.
+   A tool never splits across the edge, even when the PCB layer name changes. */
+.sch-tool-strip {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  overflow: hidden auto;
+  scrollbar-width: none;
+  scroll-snap-type: y mandatory;
+}
+.sch-tool-list {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 4px;
+}
+.sch-tool-list > * {
+  flex: none;
+  height: 26px;
+  margin-block: 2px;
+  scroll-snap-align: center;
+}
+.sch-tool-list > .sch-sep {
+  margin-block: 6px;
+}
+.sch-tool-palette {
+  width: 420px;
+  overflow: auto;
+  padding: 8px;
+  color: var(--text-primary, #d4d7dc);
+  background: var(--bg-sidebar, #252526);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  box-shadow: var(--shadow-elevated);
+  font-size: 12.5px;
+}
+.sch-tool-palette .sch-tool-list {
+  gap: 4px;
+}
+.sch-tool-palette .sch-sep {
+  width: 100%;
+  height: 1px;
+  margin: 2px 0;
+}
+.sch-toolbar .sch-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.sch-open-label {
+  display: block;
+  line-height: 30px;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
 .sch-title {
   font-weight: 600;
-  max-width: 220px;
+  max-width: min(18cqi, 220px);
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .sch-dirty {
-  margin-left: 6px;
   color: #f59e0b;
 }
 
@@ -107,7 +163,7 @@
 }
 
 .sch-search input {
-  width: 160px;
+  width: clamp(58px, 21cqi, 160px);
   background: var(--bg-input, #23272c);
   border: 1px solid #38bdf8;
   border-radius: 4px;
@@ -121,7 +177,47 @@
   min-width: 30px;
 }
 
+@container kicad-bar (max-width: 840px) {
+  .sch-title {
+    display: none;
+  }
+  /* Keep shortcut hints in the accessible name even in the condensed row. */
+  .sch-tool-strip kbd {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    padding: 0;
+    border: 0;
+  }
+  .sch-tool-strip button,
+  .sch-tool-strip .pcb-select {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+@container kicad-bar (max-width: 540px) {
+  .sch-zoom {
+    display: none;
+  }
+  .sch-toolbar button {
+    padding-inline: 5px;
+  }
+}
+@container kicad-bar (max-width: 350px) {
+  .sch-more span,
+  .sch-search-count {
+    display: none;
+  }
+  .sch-search input {
+    width: 70px;
+  }
+}
 .sch-banner {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -713,6 +809,8 @@
 }
 .sch-hierarchy nav {
   flex: 1;
+  min-width: 0;
+  overflow-x: auto;
   white-space: nowrap;
 }
 .sch-hierarchy button {

@@ -1,21 +1,18 @@
+import { detectImagePreview } from '../fs/image-preview'
+import { renderSharedPreview, unsupportedPreview } from '../fs/preview-results'
+import { resolveRemoteWorkspaceFilePath } from '../../shared/remote-file-path'
+import { inlineGltfAssets } from '../remote/gltf-assets'
+import type { RemoteFilePreview } from '../../shared/remote-protocol'
 import { CodexHostFolderBrowser, FolderError, folderError } from './codexhost-folder-browser'
 import { CodexHostMedia, PREVIEW_CHUNK } from './codexhost-media'
-import {
-  isModelFileExtension,
-  isNativeMediaPreviewFileExtension,
-  isVideoFileExtension,
-  mediaMimeTypeForExtension,
-} from '../../shared/file-types'
-import { ALTIUM_MAX_FILE_BYTES, type AltiumRenderOptions } from '../../shared/altium-preview'
-import { renderAltiumPreview } from '../altium/altium-preview'
-import { parseGerberLayerGeometry } from '../hardware/gerber-geometry'
-import { isGerberFileExtension } from '../../shared/gerber-files'
+import { fileFormat } from '../../shared/file-types'
+import type { AltiumRenderOptions } from '../../shared/altium-preview'
+import { gerberPreview } from '../remote/text-preview'
 import { realpath, stat as fsStat, writeFile, rename, rm } from 'node:fs/promises'
 import { posix, dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { parseCodexHostOrigin } from './codexhost-origin'
 import type {
-  CodexHostPreview,
   CodexHostDirectory,
   CodexHostPrepareOpenResult,
   CodexHostSearch,
@@ -61,7 +58,17 @@ import {
  */
 
 export const CODEXHOST_REMOTE_CAPABILITIES: RemoteCapabilitySet = {
-  file: { tree: true, read: true, write: false, create: false, rename: false, delete: false },
+  file: {
+    preview: true,
+    download: true,
+    search: true,
+    tree: true,
+    read: true,
+    write: false,
+    create: false,
+    rename: false,
+    delete: false,
+  },
   shell: { pty: false },
   agent: { session: true, stream: true },
 }
@@ -423,63 +430,6 @@ export class CodexHostRemoteProvider implements RemoteProvider {
         throw new Error('文件已变化，请刷新')
       return result.data
     }
-    return { client, scope: current, relative, bytes, version, absolutePath, read }
-  }
-
-  async preview(
-    ref: RemoteWorkspaceRef,
-    path: string,
-    options?: AltiumRenderOptions,
-    owner?: number,
-  ): Promise<CodexHostPreview> {
-    const file = await this.checkedFile(ref, path)
-    const { read, relative, bytes } = file
-    if (/\.(docx?|xlsx?|pptx?)$/iu.test(relative)) {
-      const limit = 10 * 1024 * 1024
-      if (bytes > limit) return { kind: 'placeholder', bytes, reason: 'Office 文件超过 10 MiB' }
-      try {
-        if (!(await this.manifest(this.connection(ref.endpointId), false)).officePreview)
-          throw new OfficePreviewError('对端未提供 Office 预览')
-        const pdf = await file.client.renderOffice(file.scope.threadId, relative, limit)
-        if (
-          pdf.value.absolutePath !== file.absolutePath ||
-          pdf.value.version !== file.version ||
-          pdf.value.bytes !== pdf.data.length ||
-          pdf.value.offset !== 0 ||
-          pdf.value.eof !== true ||
-          pdf.data.subarray(0, 5).toString('ascii') !== '%PDF-'
-        )
-          throw new OfficePreviewError('无法核验 PDF 或源文件已变化')
-        return { kind: 'pdf', content: pdf.data.toString('base64') }
-      } catch (error) {
-        return {
-          kind: 'placeholder',
-          bytes,
-          reason:
-            error instanceof OfficePreviewError
-              ? error.message
-              : error instanceof Error && error.name === 'TimeoutError'
-                ? 'Office 预览超时'
-                : '读取 PDF 失败或超过 10 MiB',
-        }
-      }
-    }
-    const ext = posix.extname(relative).toLowerCase()
-    const fileName = posix.basename(relative)
-    const placeholder = (reason: string): CodexHostPreview => ({
-      kind: 'placeholder',
-      bytes,
-      reason,
-    })
-    if (isNativeMediaPreviewFileExtension(ext)) {
-      if (bytes > MAX_DOWNLOAD_BYTES) return placeholder('媒体超过 64 MiB')
-      if (owner === undefined) return placeholder('媒体预览需要打开工作台')
-      return {
-        kind: 'media',
-        mediaKind: isVideoFileExtension(ext) ? 'video' : 'audio',
-        ...this.media.open(ref.endpointId, owner, bytes, mediaMimeTypeForExtension(ext)!, read),
-      }
-    }
     async function readPrefix(size: number) {
       const buffer = Buffer.allocUnsafe(size)
       for (let offset = 0; offset < size; offset += PREVIEW_CHUNK) {
@@ -488,8 +438,104 @@ export class CodexHostRemoteProvider implements RemoteProvider {
       }
       return buffer
     }
-    if (isModelFileExtension(ext)) {
+    return {
+      client,
+      scope: current,
+      relative,
+      bytes,
+      version,
+      absolutePath,
+      read,
+      readPrefix,
+      requireCurrentScope,
+    }
+  }
+
+  async readDocumentAsset(ref: RemoteWorkspaceRef, path: string, limit: number) {
+    const file = await this.checkedFile(ref, path)
+    if (file.bytes > Math.min(limit, MAX_DOWNLOAD_BYTES)) throw new Error('附件超过读取限制')
+    return file.readPrefix(file.bytes)
+  }
+
+  async preview(
+    ref: RemoteWorkspaceRef,
+    path: string,
+    options?: AltiumRenderOptions,
+    owner?: number,
+  ): Promise<RemoteFilePreview> {
+    const file = await this.checkedFile(ref, path)
+    const { read, relative, bytes, readPrefix } = file
+    const format = fileFormat(relative)
+    const fileName = posix.basename(relative)
+    const placeholder = (reason: string) => unsupportedPreview(path, fileName, reason, bytes)
+    const preview = await renderSharedPreview({
+      kind: 'remote',
+      path,
+      fileName,
+      format,
+      options,
+      bytes,
+      readBytes: () => readPrefix(bytes),
+      revalidate: file.requireCurrentScope,
+      verifyReference: async (name) => {
+        const target = resolveRemoteWorkspaceFilePath(ref, posix.dirname(path) + '/' + name)
+        if (!target) throw Error()
+        const child = await this.checkedFile(ref, target)
+        if (child.scope !== file.scope) throw Error()
+        return target
+      },
+      openStream: (mime) => {
+        if (bytes > MAX_DOWNLOAD_BYTES) return '媒体超过 64 MiB'
+        if (owner === undefined) return '媒体预览需要打开工作台'
+        return this.media.open(ref.endpointId, owner, bytes, mime, read)
+      },
+      convertOffice: async (limit) => {
+        try {
+          if (!(await this.manifest(this.connection(ref.endpointId), false)).officePreview)
+            return '对端未提供 Office 预览'
+          file.requireCurrentScope()
+          const pdf = await file.client.renderOffice(file.scope.threadId, relative, limit)
+          if (
+            pdf.value.absolutePath !== file.absolutePath ||
+            pdf.value.version !== file.version ||
+            pdf.value.bytes !== pdf.data.length ||
+            pdf.value.offset !== 0 ||
+            pdf.value.eof !== true
+          )
+            return '无法核验 PDF 或源文件已变化'
+          return pdf.data
+        } catch (error) {
+          return error instanceof OfficePreviewError
+            ? error.message
+            : error instanceof Error && error.name === 'TimeoutError'
+              ? 'Office 预览超时'
+              : '读取 PDF 失败或超过 10 MiB'
+        }
+      },
+    })
+    if (preview) return preview
+    const ext = posix.extname(relative).toLowerCase()
+    if (format === 'model') {
+      if (!bytes) return placeholder('模型文件为空')
       if (bytes > MAX_DOWNLOAD_BYTES) return placeholder('模型超过 64 MiB，请下载到本机查看')
+      if (ext === '.gltf') {
+        if (bytes > 10 * 1024 * 1024) return placeholder('glTF 描述文件超过 10 MiB')
+        try {
+          const data = await inlineGltfAssets(
+            ref,
+            path,
+            await readPrefix(bytes),
+            async (target, limit) => {
+              const asset = await this.checkedFile(ref, target)
+              if (asset.scope !== file.scope || asset.bytes > limit) throw Error()
+              return asset.readPrefix(asset.bytes)
+            },
+          )
+          return { kind: 'model', extension: ext, content: data.toString('base64') }
+        } catch {
+          return placeholder('glTF 格式无效，或缓冲区、贴图缺失、越界或超过限制')
+        }
+      }
       if (ext !== '.step' && ext !== '.stp')
         return {
           kind: 'model',
@@ -508,56 +554,31 @@ export class CodexHostRemoteProvider implements RemoteProvider {
         return placeholder('STEP 转换后的网格超过 64 MiB，请下载到本机查看')
       return { kind: 'model', content: result.stl.toString('base64'), extension: '.stl' }
     }
-    if (ext === '.pdf') {
-      if (bytes > 32 * 1024 * 1024) return placeholder('PDF 超过 32 MiB')
-      const data = await readPrefix(bytes)
-      return data.subarray(0, 5).toString('ascii') === '%PDF-'
-        ? { kind: 'pdf', content: data.toString('base64') }
-        : placeholder('无法识别 PDF')
-    }
-    if (ext === '.pcbdoc' || ext === '.schdoc') {
-      if (bytes > ALTIUM_MAX_FILE_BYTES) return placeholder('Altium 文件超过 32 MiB')
-      const data = await readPrefix(bytes)
-      try {
-        const drawing = await renderAltiumPreview({ bytes: data, fileName, path, options })
-        if (drawing.kind === 'altium-drawing') return { kind: 'altium', drawing }
-      } catch {
-        /* The worker can reject malformed or overly complex drawings. */
-      }
-      return placeholder('图纸无法解析或超过解析资源上限')
-    }
-    if (isGerberFileExtension(ext)) {
+    if (format === 'gerber') {
       if (bytes > PREVIEW_CHUNK) return placeholder('Gerber 层超过 2 MiB')
       const content = decodeText(await readPrefix(bytes))
       if (content === null) return placeholder('无法识别 Gerber 层')
-      return {
-        kind: 'gerber',
-        geometry: parseGerberLayerGeometry({
-          packagePath: path,
-          entry: fileName,
-          content,
-          truncated: false,
-        }),
-      }
+      return gerberPreview(path, fileName, content)
     }
-    const imageName = /\.(png|jpe?g|gif|webp|bmp|svg|avif)$/iu.test(relative)
-    if (imageName && bytes > 10 * 1024 * 1024) return placeholder('图片超过 10 MiB')
-    const truncated = !imageName && bytes > CODEXHOST_MAX_TEXT_BYTES
+    const truncated = bytes > CODEXHOST_MAX_TEXT_BYTES
     const data = await readPrefix(truncated ? CODEXHOST_MAX_TEXT_BYTES : bytes)
-    const mime = !truncated && imageMime(data, relative)
-    if (mime)
-      return { kind: 'image', url: 'data:image/' + mime + ';base64,' + data.toString('base64') }
-    if (imageName) return placeholder('无法识别图片格式')
+    const image = !truncated && detectImagePreview(path, fileName, data)
+    if (image) return image
     const text = decodeText(data, truncated)
     if (text !== null) {
       const bom = data.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])) ? 3 : 0
       return {
         kind: 'text',
+        complete: !truncated,
         text,
         ...(truncated ? { prefix: { shown: Buffer.byteLength(text) + bom, total: bytes } } : {}),
       }
     }
-    return { kind: 'placeholder', bytes, reason: '二进制或非 UTF-8 文本' }
+    return placeholder('二进制或非 UTF-8 文本')
+  }
+
+  closeMedia(owner: number, id?: string): void {
+    this.media.close(owner, id)
   }
 
   async download(
@@ -1068,19 +1089,6 @@ export class CodexHostRemoteProvider implements RemoteProvider {
     }
     return { threadId, source, root, realRoot, realRootVerified: true }
   }
-}
-
-function imageMime(bytes: Buffer, path: string): string | undefined {
-  if (bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a') return 'png'
-  if (bytes.subarray(0, 3).toString('hex') === 'ffd8ff') return 'jpeg'
-  const header = bytes.subarray(0, 32).toString('latin1')
-  if (/^GIF8[79]a/u.test(header)) return 'gif'
-  if (header.startsWith('RIFF') && header.slice(8, 12) === 'WEBP') return 'webp'
-  if (header.startsWith('BM') && bytes.length >= 54) return 'bmp'
-  if (header.slice(4, 8) === 'ftyp' && /avif|avis/u.test(header.slice(8))) return 'avif'
-  if (/\.svg$/iu.test(path) && /<svg(?:\s|>)/iu.test(bytes.subarray(0, 8192).toString('utf8')))
-    return 'svg+xml'
-  return undefined
 }
 
 function decodeText(bytes: Buffer, truncated = false): string | null {

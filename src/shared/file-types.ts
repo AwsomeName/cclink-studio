@@ -1,3 +1,7 @@
+import { isGerberFileExtension } from './gerber-files'
+import { isKicadFileExtension } from './kicad-preview'
+import { isMarkdownDocumentPath } from './markdown-document'
+
 export const MODEL_FILE_EXTENSIONS = [
   '.fbx',
   '.glb',
@@ -25,6 +29,9 @@ export const BINARY_FILE_EXTENSIONS = [
   '.svg',
   '.gif',
   '.ico',
+  '.avif',
+  '.apng',
+  '.jfif',
   '.pdf',
   '.doc',
   '.docx',
@@ -81,6 +88,9 @@ export const IMAGE_FILE_EXTENSIONS = [
   '.svg',
   '.gif',
   '.ico',
+  '.avif',
+  '.apng',
+  '.jfif',
 ] as const
 
 const IMAGE_FILE_EXTENSION_SET = new Set<string>(IMAGE_FILE_EXTENSIONS)
@@ -191,7 +201,12 @@ export function imageMimeTypeForExtension(extension?: string): string | null {
       return 'image/png'
     case '.jpg':
     case '.jpeg':
+    case '.jfif':
       return 'image/jpeg'
+    case '.avif':
+      return 'image/avif'
+    case '.apng':
+      return 'image/apng'
     case '.webp':
       return 'image/webp'
     case '.bmp':
@@ -233,4 +248,29 @@ export function mediaMimeTypeForExtension(extension?: string): string | null {
     default:
       return null
   }
+}
+
+export function fileExtension(path: string): string {
+  return /\.[^./\\]+$/.exec(path)?.[0].toLowerCase() ?? ''
+}
+
+export function isHtmlFileExtension(extension?: string): boolean {
+  return ['.html', '.htm'].includes(extension?.toLowerCase() ?? '')
+}
+
+/** One candidate format for opening, restoring and decoding; never grants read or write access. */
+export function fileFormat(path: string) {
+  const ext = fileExtension(path)
+  if (isHtmlFileExtension(ext)) return 'html'
+  if (isMarkdownDocumentPath(path)) return 'markdown'
+  if (isGerberFileExtension(ext)) return 'gerber'
+  if (isAltiumFileExtension(ext)) return 'altium'
+  if (isKicadFileExtension(ext)) return 'kicad'
+  if (isModelFileExtension(ext)) return 'model'
+  if (isImageFileExtension(ext)) return 'image'
+  if (isMediaFileExtension(ext)) return 'media'
+  if (ext === '.pdf') return 'pdf'
+  if (isOfficeFileExtension(ext) || ext === '.xlsm') return 'office'
+  if (isArchiveFileExtension(ext) || isAppleIWorkFileExtension(ext)) return 'unsupported'
+  return 'text'
 }

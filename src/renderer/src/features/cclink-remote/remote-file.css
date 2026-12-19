@@ -1,0 +1,97 @@
+.remote-file-viewer
+  > :is(
+    .file-preview,
+    .document-preview-slot,
+    .file-preview-media-stage,
+    .altium-preview,
+    .gerber-layer-preview
+  ) {
+  min-height: 0;
+  flex: 1;
+  height: auto;
+}
+.remote-file-viewer > [role='status'],
+.remote-file-viewer > [role='alert'] {
+  padding: 5px 12px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  max-height: 92px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.remote-file-viewer > .document-preview-missing,
+.remote-file-viewer > [role='alert'] {
+  color: var(--text-warning, #cf9030);
+}
+
+.file-bar-actions {
+  display: contents;
+}
+.file-bar-menu {
+  display: flex;
+  flex-direction: column;
+}
+.file-bar-menu .page-bar-button {
+  justify-content: flex-start;
+}
+
+.remote-file-header.page-bar {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.remote-file-header .content-open-as {
+  max-width: 132px;
+  height: 26px;
+  font: inherit;
+}
+.remote-file-header .page-bar-left {
+  min-width: max-content;
+  gap: 8px;
+}
+.remote-file-header .page-bar-right {
+  min-width: max-content;
+}
+.remote-file-header [data-dirty='true'] {
+  color: var(--text-warning, #cf9030);
+}
+.remote-file-offline {
+  color: var(--text-accent);
+}
+.remote-file-header .page-bar-main:has(.page-bar-find) {
+  min-width: min(144px, 40cqi);
+}
+.remote-file-header .page-bar-find + .remote-file-heading {
+  max-width: 35%;
+}
+/* Keep the page number or drawing scope visible before the path. */
+.remote-file-header .page-bar-text + .remote-file-heading {
+  flex: 1 1 0;
+}
+.remote-file-heading span {
+  color: var(--text-secondary);
+}
+@container page-bar (max-width: 720px) {
+  .remote-file-header .page-bar-find + .remote-file-heading,
+  .remote-file-header .collapsible .page-bar-label {
+    display: none;
+  }
+}
+@container page-bar (max-width: 460px) {
+  .remote-file-header .page-bar-left {
+    gap: 4px;
+  }
+  .remote-file-header .content-open-as {
+    max-width: 92px;
+    padding: 0 3px;
+  }
+  .remote-file-header .page-bar-text .page-bar-label,
+  .remote-file-offline span {
+    display: none;
+  }
+}
+
+@container page-bar (max-width: 340px) {
+  .remote-file-header .page-bar-find > svg {
+    display: none;
+  }
+}

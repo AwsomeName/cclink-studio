@@ -1,3 +1,4 @@
+import { fileExtension } from '@shared/file-types'
 import { tabMatchesWorkspace } from '@shared/tab-workspace'
 import { useWorkspaceStore } from './workspace-store'
 import { create } from 'zustand'
@@ -15,10 +16,33 @@ import {
 } from '../utils/workspace-state'
 import { appendBackgroundFileTab, syncWorkbenchTabProjection } from '../utils/workbench-tab-model'
 import { workspaceRefFromKey } from '../utils/conversation-workspace'
-import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
+import { isRemotePathWithin, sameRemoteWorkspace } from '@shared/remote-file-path'
+import { workspaceRefKey, type RemoteWorkspaceRef, type WorkspaceRef } from '@shared/workspace-ref'
 import { isHtmlFilePath } from '../utils/html-files'
 import { isValidBrowserTabMode } from '../features/browser/browser-tab-mode'
 import { isTabIdentityColor, normalizeTabShortName } from '../features/tab-identity/tab-identity'
+
+export function remoteFileTabWithin(
+  tab: Tab,
+  ref: RemoteWorkspaceRef,
+  prefix: string,
+): tab is Tab & { remoteFile: NonNullable<Tab['remoteFile']> } {
+  const file = tab.remoteFile
+  if (tab.type !== 'remote-file' || !file) return false
+  // Tabs from before CodexHost predate workspaceRef and belong to CCLink only.
+  if (
+    tab.workspaceRef
+      ? tab.workspaceRef.kind !== 'remote' || !sameRemoteWorkspace(tab.workspaceRef, ref)
+      : ref.transport !== 'cclink'
+  )
+    return false
+  return (
+    file.serverId === ref.endpointId &&
+    file.workspaceId === ref.workspaceId &&
+    file.workspacePath === ref.path &&
+    isRemotePathWithin(file.path, prefix)
+  )
+}
 
 /** 自增 ID 计数器 */
 let nextId = 1
@@ -27,13 +51,6 @@ const DEFAULT_TABS: Tab[] = []
 /** 生成唯一 Tab ID */
 function generateTabId(): string {
   return `tab-${nextId++}-${Date.now()}`
-}
-
-function getExtension(filePath?: string): string | undefined {
-  if (!filePath) return undefined
-  const fileName = filePath.split('/').pop() ?? ''
-  const index = fileName.lastIndexOf('.')
-  return index >= 0 ? fileName.slice(index).toLowerCase() : undefined
 }
 
 /** 恢复时只保留合法的远程桌面简称和颜色，非法旧值直接丢弃。 */
@@ -58,11 +75,17 @@ function normalizeFileTab(tab: Tab): Tab {
   // 远程文件只能由远程查看器读取；按扩展名改成本地 file-preview 会走本地 fs:renderFile。
   // 旧版本已被改坏的 Tab 仍保留 remoteFile，这里一并改回 remote-file。
   if (tab.remoteFile) {
-    return tab.type === 'remote-file'
-      ? tab
-      : { ...tab, type: 'remote-file', initialContent: undefined }
+    return {
+      ...tab,
+      type: 'remote-file',
+      filePath: tab.remoteFile.path,
+      initialContent: undefined,
+      initialUrl: undefined,
+      remoteTextPreview: undefined,
+      remoteFile: { ...tab.remoteFile, line: undefined },
+    }
   }
-  const extension = getExtension(tab.filePath)
+  const extension = fileExtension(tab.filePath ?? '')
   const type = getTabTypeForFile(extension)
   if (type !== 'model' && type !== 'file-preview') return tab
   return {
@@ -203,7 +226,10 @@ function normalizeTabsSnapshot(
     .filter(isRestorableBrowserTab)
     // 早期开发版曾把个人微信保存为项目标签，升级后不再恢复空白页。
     .filter((tab) => String(tab.type) !== 'wechat-inbox')
-    .filter((tab) => !workspaceRef || tabMatchesWorkspace(tab, workspaceRefKey(workspaceRef)))
+    .filter((tab) => {
+      const target = workspaceRef ?? (tab.remoteFile ? tab.workspaceRef : undefined)
+      return target ? tabMatchesWorkspace(tab, target) : !tab.remoteFile
+    })
     .map((tab) => (workspaceRef && !tab.workspaceRef ? { ...tab, workspaceRef } : tab))
     .filter(
       (tab) =>
@@ -380,17 +406,13 @@ interface TabState {
   setDesktopIdentity: (id: string, identity: Tab['desktopIdentity'] | null) => void
   updateTabTitle: (id: string, title: string) => void
   /** 更新 Tab dirty 状态 */
+  setRemoteTextPreview: (id: string, available: boolean) => void
   updateTabDirty: (id: string, dirty: boolean) => void
   setTabLayout: (id: string, layout: 'standard' | 'focus') => void
   /** 远程文件或目录重命名后同步相关 Tab。 */
-  rebaseRemoteFilePaths: (
-    serverId: string,
-    workspaceId: string,
-    oldPrefix: string,
-    newPrefix: string,
-  ) => void
+  rebaseRemoteFilePaths: (ref: RemoteWorkspaceRef, oldPrefix: string, newPrefix: string) => void
   /** 远程文件或目录删除后关闭相关 Tab。 */
-  closeRemoteFilePaths: (serverId: string, workspaceId: string, pathPrefix: string) => void
+  closeRemoteFilePaths: (ref: RemoteWorkspaceRef, pathPrefix: string) => void
   /** 更新 Terminal Tab 的运行态 */
   updateTabTerminal: (id: string, terminal: NonNullable<Tab['terminal']>) => void
   /** 使用主进程 session 事实源校准 Terminal Tab 的可见投影。 */
@@ -523,7 +545,7 @@ export const useTabStore = create<TabState>((set, get) => ({
           terminalRecord,
           conversation,
         },
-        key,
+        active,
       )
     )
       return
@@ -640,13 +662,8 @@ export const useTabStore = create<TabState>((set, get) => ({
           const existing = scoped.find((tab) => {
             if (type === 'remote-file' && remoteFile) {
               return (
-                tab.type === 'remote-file' &&
-                (tab.workspaceRef?.kind === 'remote' ? tab.workspaceRef.transport : 'cclink') ===
-                  (resolvedWorkspaceRef.kind === 'remote'
-                    ? resolvedWorkspaceRef.transport
-                    : 'cclink') &&
-                tab.remoteFile?.serverId === remoteFile.serverId &&
-                tab.remoteFile.workspaceId === remoteFile.workspaceId &&
+                resolvedWorkspaceRef.kind === 'remote' &&
+                remoteFileTabWithin(tab, resolvedWorkspaceRef, remoteFile.path) &&
                 tab.remoteFile.path === remoteFile.path
               )
             }
@@ -660,13 +677,11 @@ export const useTabStore = create<TabState>((set, get) => ({
             if (type === 'remote-file')
               return {
                 activeTabId: existing.id,
-                ...(remoteFile?.line
-                  ? {
-                      tabs: state.tabs.map((tab) =>
-                        tab.id === existing.id ? { ...tab, remoteFile } : tab,
-                      ),
-                    }
-                  : {}),
+                tabs: state.tabs.map((tab) =>
+                  tab.id === existing.id
+                    ? { ...tab, remoteFile, editorPresentation: undefined }
+                    : tab,
+                ),
               }
             const nextTabs = state.tabs.map((tab) =>
               tab.id === existing.id
@@ -675,7 +690,7 @@ export const useTabStore = create<TabState>((set, get) => ({
                     type,
                     title,
                     icon,
-                    dirty: false,
+                    dirty: type === tab.type ? tab.dirty : false,
                     initialUrl: type === 'browser' ? initialUrl : tab.initialUrl,
                     initialContent:
                       type === 'model' || type === 'file-preview' ? undefined : tab.initialContent,
@@ -964,7 +979,17 @@ export const useTabStore = create<TabState>((set, get) => ({
   setEditorPresentation: (id, mode) =>
     set((state) => ({
       tabs: state.tabs.map((tab) =>
-        tab.id === id && tab.type === 'editor' ? { ...tab, editorPresentation: mode } : tab,
+        tab.id !== id
+          ? tab
+          : tab.type === 'remote-file' && tab.remoteFile
+            ? {
+                ...tab,
+                remoteFile: { ...tab.remoteFile, line: undefined },
+                editorPresentation: mode === 'source' ? 'source' : undefined,
+              }
+            : tab.type === 'editor'
+              ? { ...tab, editorPresentation: mode }
+              : tab,
       ),
     })),
   setDesktopView: (id, view) =>
@@ -1005,26 +1030,24 @@ export const useTabStore = create<TabState>((set, get) => ({
     set((state) => ({
       tabs: state.tabs.map((tab) => (tab.id === id ? { ...tab, workbenchLayout: layout } : tab)),
     })),
+  setRemoteTextPreview: (id, available) =>
+    set((state) => ({
+      tabs: state.tabs.map((tab) =>
+        tab.id === id && tab.remoteFile
+          ? { ...tab, remoteTextPreview: available || undefined }
+          : tab,
+      ),
+    })),
   updateTabDirty: (id, dirty) =>
     set((state) => ({
       tabs: state.tabs.map((t) => (t.id === id ? { ...t, dirty } : t)),
     })),
 
-  rebaseRemoteFilePaths: (serverId, workspaceId, oldPrefix, newPrefix) =>
+  rebaseRemoteFilePaths: (ref, oldPrefix, newPrefix) =>
     set((state) => ({
       tabs: state.tabs.map((tab) => {
+        if (!remoteFileTabWithin(tab, ref, oldPrefix)) return tab
         const remoteFile = tab.remoteFile
-        if (
-          tab.type !== 'remote-file' ||
-          !remoteFile ||
-          remoteFile.serverId !== serverId ||
-          remoteFile.workspaceId !== workspaceId ||
-          (remoteFile.path !== oldPrefix &&
-            !remoteFile.path.startsWith(`${oldPrefix}/`) &&
-            !remoteFile.path.startsWith(`${oldPrefix}\\`))
-        ) {
-          return tab
-        }
         const path = `${newPrefix}${remoteFile.path.slice(oldPrefix.length)}`
         return {
           ...tab,
@@ -1035,19 +1058,9 @@ export const useTabStore = create<TabState>((set, get) => ({
       }),
     })),
 
-  closeRemoteFilePaths: (serverId, workspaceId, pathPrefix) =>
+  closeRemoteFilePaths: (ref, pathPrefix) =>
     set((state) => {
-      const tabs = state.tabs.filter((tab) => {
-        const remoteFile = tab.remoteFile
-        return !(
-          tab.type === 'remote-file' &&
-          remoteFile?.serverId === serverId &&
-          remoteFile.workspaceId === workspaceId &&
-          (remoteFile.path === pathPrefix ||
-            remoteFile.path.startsWith(`${pathPrefix}/`) ||
-            remoteFile.path.startsWith(`${pathPrefix}\\`))
-        )
-      })
+      const tabs = state.tabs.filter((tab) => !remoteFileTabWithin(tab, ref, pathPrefix))
       return {
         tabs,
         activeTabId: tabs.some((tab) => tab.id === state.activeTabId)

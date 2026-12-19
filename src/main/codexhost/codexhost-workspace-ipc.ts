@@ -1,6 +1,4 @@
 import { FolderError } from './codexhost-folder-browser'
-import { dialog } from 'electron'
-import { basename } from 'node:path'
 import { codexHostWorkspaceRefSchema } from '../../shared/ipc/workspace-ref-schema'
 import { z } from 'zod'
 import type { CodexHostWorkspaceResult } from '../../shared/codexhost-workspace'
@@ -30,7 +28,6 @@ export function registerCodexHostWorkspaceIpc(
       watched.add(sender)
       const close = () => {
         getProvider()?.closeDirectories(owner)
-        getProvider()?.media.close(owner)
       }
       sender.on('did-start-navigation', (details) => {
         if (details.isMainFrame && !details.isSameDocument) close()
@@ -86,19 +83,6 @@ export function registerCodexHostWorkspaceIpc(
     ),
     guard,
     (_event, input) => result((provider) => provider.listProjects(input.machineId)),
-  )
-  registerTrustedIpcContract(
-    bindIpcParser(
-      codexHostWorkspaceIpc.closeMedia,
-      (args) => z.tuple([z.string().uuid()]).parse(args),
-      invalid,
-    ),
-    guard,
-    (event, id) =>
-      result((provider) => {
-        provider.media.close(event.sender.id, id)
-        return null
-      }),
   )
   const pathSchema = z.string().min(1).max(4096)
   registerTrustedIpcContract(
@@ -167,66 +151,6 @@ export function registerCodexHostWorkspaceIpc(
       result(
         (provider) => provider.search(input.ref, input.query),
         '搜索失败，请确认主机在线并刷新文件树',
-      ),
-  )
-  registerTrustedIpcContract(
-    bindIpcParser(
-      codexHostWorkspaceIpc.preview,
-      (args) =>
-        z
-          .tuple([
-            z
-              .object({
-                ref: codexHostWorkspaceRefSchema,
-                path: pathSchema,
-                options: z
-                  .object({
-                    altiumLayer: z.string().max(256).optional(),
-                    altiumShowHidden: z.boolean().optional(),
-                  })
-                  .strict()
-                  .optional(),
-              })
-              .strict(),
-          ])
-          .parse(args),
-      invalid,
-    ),
-    guard,
-    (event, input) =>
-      result(async (provider) => {
-        const sender = event.sender
-        if (!sender) return provider.preview(input.ref, input.path, input.options)
-        const owner = sender.id
-        const frame = event.senderFrame
-        watch(sender)
-        const value = await provider.preview(input.ref, input.path, input.options, owner)
-        if (
-          value.kind === 'media' &&
-          (sender.isDestroyed() || !frame || frame.detached || sender.mainFrame !== frame)
-        )
-          provider.media.close(owner, value.id)
-        return value
-      }, '文件不可访问、已变化或超出工作空间，请重新读取'),
-  )
-  registerTrustedIpcContract(
-    bindIpcParser(
-      codexHostWorkspaceIpc.download,
-      (args) =>
-        z
-          .tuple([z.object({ ref: codexHostWorkspaceRefSchema, path: pathSchema }).strict()])
-          .parse(args),
-      invalid,
-    ),
-    guard,
-    (_event, input) =>
-      result(
-        (provider) =>
-          provider.download(input.ref, input.path, async () => {
-            const choice = await dialog.showSaveDialog({ defaultPath: basename(input.path) })
-            return choice.canceled ? undefined : choice.filePath
-          }),
-        '下载失败，请确认文件位于工作空间内、未变化、大小在 64 MiB 以内且保存位置可写',
       ),
   )
 }

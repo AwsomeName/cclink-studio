@@ -3,14 +3,17 @@ import {
   remoteDirectoryReader,
   useRemoteTreeLocation,
 } from './remote-tree-location'
-import { useCallback, useEffect, useState } from 'react'
+import { openRemoteFile, REMOTE_TREE_REFRESH } from './remote-file-navigation'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { FileTreeHeading } from '../../components/sidebar/file-tree-heading'
 import { CodexHostFileSearch } from '../codexhost-workspace/CodexHostFileSearch'
 import type { CclinkTreeNode } from '@shared/cclink'
-import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
+import { sameRemoteWorkspace } from '@shared/remote-file-path'
+import type { RemoteWorkspaceRef } from '@shared/workspace-ref'
 import type { RemoteCapabilitySet } from '@shared/remote-protocol'
 import type { RemoteDiagnosticReport } from '@shared/remote-protocol'
 import { createRemoteMutationIdentity } from '@shared/remote-mutation-identity'
+import { remoteFileTabWithin } from '../../stores/tab-store'
 import { useCclinkStore, useTabStore } from '../../stores'
 import { IconRefresh } from '../../components/common/Icons'
 import { FileTreeIcons, getFileIcon } from '../../components/sidebar/file-tree-icons'
@@ -33,7 +36,7 @@ export function RemoteFileTree({
   const [capabilities, setCapabilities] = useState<RemoteCapabilitySet | null>(null)
   // ADR 0045: a provider that cannot write at all hides the write actions instead of greying them.
   const readOnly =
-    workspaceRef.transport === 'codexhost' ||
+    !capabilities ||
     (capabilities !== null &&
       !capabilities.file.write &&
       !capabilities.file.create &&
@@ -44,8 +47,14 @@ export function RemoteFileTree({
   const selectedSessionId = useCclinkStore((state) => state.selectedSessionId)
   const createSession = useCclinkStore((state) => state.createSession)
 
+  const generation = useRef(0)
   const loadRoot = useCallback(async (): Promise<void> => {
+    const request = ++generation.current
     setLoading(true)
+    setSelected(null)
+    setCapabilities(null)
+    setRoot(null)
+    setDiagnostic(null)
     setError(null)
     try {
       const result = await window.cclinkStudio.remote.listFileTree({
@@ -53,32 +62,41 @@ export function RemoteFileTree({
         path: workspaceRef.path,
         depth: 1,
       })
+      if (request !== generation.current) return
       if (!result.success || !result.tree) throw new Error(result.error || '远程文件树不可用')
+      const status = await window.cclinkStudio.remote.getStatus(workspaceRef)
+      if (request !== generation.current) return
+      if (status.state !== 'online')
+        throw Error(status.remoteError?.message || '远程设备离线，请重试')
       setExpanded(new Set([workspaceRef.path]))
       setRoot(result.tree)
       setChildren({ [result.tree.path]: result.tree.children ?? [] })
-      const status = await window.cclinkStudio.remote.getStatus(workspaceRef)
       setCapabilities(status.capabilities)
     } catch (loadError) {
+      if (request !== generation.current) return
       setRoot(null)
       setError(loadError instanceof Error ? loadError.message : String(loadError))
     } finally {
-      setLoading(false)
+      if (request === generation.current) setLoading(false)
     }
   }, [workspaceRef])
   useEffect(() => {
     void loadRoot()
-    if (workspaceRef.transport !== 'codexhost') return
     const refresh = (event: Event) => {
-      if ((event as CustomEvent<string>).detail === workspaceRefKey(workspaceRef)) void loadRoot()
+      const ref = (event as CustomEvent<RemoteWorkspaceRef>).detail
+      if (ref && sameRemoteWorkspace(ref, workspaceRef)) void loadRoot()
     }
-    window.addEventListener('codexhost-refresh-tree', refresh)
-    return () => window.removeEventListener('codexhost-refresh-tree', refresh)
+    window.addEventListener(REMOTE_TREE_REFRESH, refresh)
+    return () => {
+      generation.current++
+      window.removeEventListener(REMOTE_TREE_REFRESH, refresh)
+    }
   }, [loadRoot, workspaceRef])
 
   const reveal = useRemoteTreeLocation((s) => s.request)
   useEffect(() => {
-    if (!root || !reveal || reveal.key !== workspaceRefKey(workspaceRef)) return
+    if (!root || !reveal || !sameRemoteWorkspace(reveal.ref, workspaceRef)) return
+    const request = generation.current
     let active = true
     const read = remoteDirectoryReader(workspaceRef)
     const directories: Record<string, CclinkTreeNode[]> = {}
@@ -88,7 +106,7 @@ export function RemoteFileTree({
     void (async () => {
       const target = await locateRemoteEntry(workspaceRef, reveal.relative, read, collect)
       const directory = target?.type === 'directory' ? await read(target.path) : null
-      if (!active) return
+      if (!active || request !== generation.current) return
       if (target && directory) {
         collect(directory)
         setChildren((current) => ({ ...current, ...directories }))
@@ -114,36 +132,22 @@ export function RemoteFileTree({
       return
     }
     if (!children[node.path]) {
-      const result = await window.cclinkStudio.remote.listFileTree({
-        ref: workspaceRef,
-        path: node.path,
-        depth: 1,
-      })
-      if (!result.success || !result.tree) {
-        setError(result.error || '目录读取失败')
+      const request = generation.current
+      const directory = await remoteDirectoryReader(workspaceRef)(node.path)
+      if (request !== generation.current) return
+      if (!directory) {
+        setError('目录读取失败')
         return
       }
-      setChildren((current) => ({ ...current, [node.path]: result.tree?.children ?? [] }))
+      setChildren((current) => ({ ...current, [node.path]: directory.children ?? [] }))
     }
     setExpanded((current) => new Set(current).add(node.path))
   }
 
   const openFile = (node: CclinkTreeNode, line?: number): void => {
     setSelected(node)
-    useTabStore.getState().openTab({
-      type: 'remote-file',
-      title: node.name,
-      icon: getFileIcon(node),
-      filePath: node.path,
-      workspaceRef,
-      remoteFile: {
-        line,
-        serverId: workspaceRef.endpointId,
-        workspaceId: workspaceRef.workspaceId,
-        workspacePath: workspaceRef.path,
-        path: node.path,
-      },
-    })
+    if (!openRemoteFile(workspaceRef, node.path, line, getFileIcon(node)))
+      setError('无法打开此项目外的文件')
   }
   const ensureMutationSession = async () => {
     const existing = sessions.find(
@@ -197,14 +201,7 @@ export function RemoteFileTree({
       if (!result.success) throw new Error(result.error || '重命名失败')
       const newPath = result.path ?? joinRemotePath(parent, name)
       rebaseRemoteFileDraftPaths(workspaceRef, selected.path, newPath)
-      useTabStore
-        .getState()
-        .rebaseRemoteFilePaths(
-          workspaceRef.endpointId,
-          workspaceRef.workspaceId,
-          selected.path,
-          newPath,
-        )
+      useTabStore.getState().rebaseRemoteFilePaths(workspaceRef, selected.path, newPath)
       setSelected(null)
       await loadRoot()
     } catch (mutationError) {
@@ -213,17 +210,9 @@ export function RemoteFileTree({
   }
   const deleteSelected = async (): Promise<void> => {
     if (!selected || selected.path === workspaceRef.path) return
-    const affectedTabs = useTabStore.getState().tabs.filter((tab) => {
-      const file = tab.remoteFile
-      return Boolean(
-        file &&
-        file.serverId === workspaceRef.endpointId &&
-        file.workspaceId === workspaceRef.workspaceId &&
-        (file.path === selected.path ||
-          file.path.startsWith(`${selected.path}/`) ||
-          file.path.startsWith(`${selected.path}\\`)),
-      )
-    })
+    const affectedTabs = useTabStore
+      .getState()
+      .tabs.filter((tab) => remoteFileTabWithin(tab, workspaceRef, selected.path))
     const dirtyCount = affectedTabs.filter((tab) => tab.dirty).length
     const { response } = await window.cclinkStudio.dialog.showMessageBox({
       type: 'warning',
@@ -258,9 +247,7 @@ export function RemoteFileTree({
       })
       if (!result.success) throw new Error(result.error || '删除失败')
       clearRemoteFileDraftPaths(workspaceRef, selected.path)
-      useTabStore
-        .getState()
-        .closeRemoteFilePaths(workspaceRef.endpointId, workspaceRef.workspaceId, selected.path)
+      useTabStore.getState().closeRemoteFilePaths(workspaceRef, selected.path)
       setSelected(null)
       await loadRoot()
     } catch (mutationError) {
@@ -332,7 +319,7 @@ export function RemoteFileTree({
           诊断
         </button>
       </div>
-      {workspaceRef.transport === 'codexhost' && (
+      {capabilities?.file.search && (
         <CodexHostFileSearch
           key={JSON.stringify(workspaceRef)}
           workspaceRef={workspaceRef}

@@ -1,6 +1,9 @@
+import { zipSync, strToU8 } from 'fflate'
 import { mkdtemp, readFile, rm, mkdir, symlink, writeFile } from 'node:fs/promises'
 import { serializeAltiumSchDocToBinary } from 'altiumts'
 import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { FileService } from '../fs/file-service'
 import { describe, expect, it, vi } from 'vitest'
 import type { RemoteWorkspaceRef } from '../../shared/workspace-ref'
 import {
@@ -11,6 +14,7 @@ import {
 import type { CodexHostConnection } from './codexhost-connection-store'
 import { CodexHostRemoteProvider } from './codexhost-remote-provider'
 
+vi.mock('electron', () => ({ shell: {} }))
 vi.mock('../altium/altium-preview', async () => {
   const { parseAltiumPreview } = await import('../altium/altium-preview-parser')
   return { renderAltiumPreview: parseAltiumPreview }
@@ -389,6 +393,96 @@ describe('P2 workspace files', () => {
     })
     return { service: provider(extended, extra), client: extended }
   }
+  it.each([
+    { name: 'wrong.jpg', bytes: Buffer.from('89504e470d0a1a0a', 'hex'), kind: 'image' },
+    {
+      name: 'drawing.svg',
+      bytes: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>'),
+      kind: 'image',
+    },
+    { name: 'note.pdf', bytes: Buffer.from('%PDF-1.7\n'), kind: 'pdf' },
+    {
+      name: 'note.docx',
+      bytes: Buffer.from(
+        zipSync({
+          'word/document.xml': strToU8(
+            '<w:document><w:body><w:p><w:r><w:t>同一份正文</w:t></w:r></w:p></w:body></w:document>',
+          ),
+        }),
+      ),
+      kind: 'office-preview',
+    },
+    {
+      name: 'slides.pptx',
+      bytes: Buffer.from(zipSync({ 'ppt/slides/slide1.xml': strToU8('<p:sld/>') })),
+      kind: 'presentation',
+    },
+    {
+      name: 'board.PrjPcb',
+      bytes: Buffer.from('[Design]\nVersion=1.0\n[Document1]\nDocumentPath=library.SchLib'),
+      kind: 'altium-project',
+    },
+  ])('returns the same preview for local and remote $name', async ({ name, bytes, kind }) => {
+    const root = await mkdtemp(join(tmpdir(), 'studio-preview-parity-'))
+    try {
+      const path = join(root, name)
+      await writeFile(path, bytes)
+      const local = await new FileService({ getActiveWorkspace: () => root }).renderFile(path)
+      expect(local.kind).toBe(kind)
+      const remotePath = ref.path + '/' + name
+      const { service, client } = setup(bytes.length, bytes)
+      expect(await service.preview(ref, remotePath)).toEqual({ ...local, path: remotePath })
+      expect(client.renderOffice).not.toHaveBeenCalled()
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+  it.each(['sample.zip', 'sample.tar', 'sample.pages'])(
+    'never reads %s as source text',
+    async (name) => {
+      const { service, client } = setup(7)
+      expect(await service.preview(ref, ref.path + '/' + name)).toMatchObject({
+        kind: 'unsupported',
+        reason: expect.stringContaining('下载'),
+      })
+      expect(client.readBytes).not.toHaveBeenCalled()
+    },
+  )
+  it('keeps non-native media out of the text path even if its prefix is valid UTF-8', async () => {
+    const data = Buffer.from('fLaC')
+    const { service, client } = setup(data.length, data)
+    expect(await service.preview(ref, '/w/proj/voice.flac')).toMatchObject({
+      kind: 'unsupported',
+      reason: expect.stringContaining('媒体'),
+    })
+    expect(client.readBytes).not.toHaveBeenCalled()
+  })
+  it('resolves only verified, in-project Altium references', async () => {
+    const data = Buffer.from(
+      '[Design]\nVersion=1.0\n[Document1]\nDocumentPath=sub\\power.SchDoc\n[Document2]\nDocumentPath=../../outside.PcbDoc',
+    )
+    const { service } = setup(data.length, data)
+    expect(await service.preview(ref, '/w/proj/demo.PrjPcb')).toMatchObject({
+      kind: 'altium-project',
+      documents: [{ status: 'ready', path: '/w/proj/sub/power.SchDoc' }, { status: 'unavailable' }],
+    })
+  })
+  it('renders Word from the original remote bytes without conversion or a local path', async () => {
+    const data = Buffer.from(
+      zipSync({
+        'word/document.xml': strToU8(
+          '<w:document><w:body><w:p><w:r><w:t>远程正文</w:t></w:r></w:p></w:body></w:document>',
+        ),
+      }),
+    )
+    const { service, client } = setup(data.length, data)
+    const actual = await service.preview(ref, '/w/proj/note.docx')
+    expect(actual).toMatchObject({
+      kind: 'office-preview',
+      blocks: [{ text: '远程正文' }],
+    })
+    expect(client.renderOffice).not.toHaveBeenCalled()
+  })
   it('sends remote 3D models whole and converts STEP to STL locally', async () => {
     const glb = Buffer.from('glTF\x02\x00\x00\x00binary')
     expect(await setup(glb.length, glb).service.preview(ref, '/w/proj/part.GLB')).toEqual({
@@ -398,7 +492,7 @@ describe('P2 workspace files', () => {
     })
     const step = Buffer.from('ISO-10303-21;')
     expect((await setup(step.length, step).service.preview(ref, '/w/proj/a.step')).kind).toBe(
-      'placeholder',
+      'unsupported',
     )
     const convertStep = vi.fn(async () => ({
       ok: true as const,
@@ -415,35 +509,60 @@ describe('P2 workspace files', () => {
     const failing = vi.fn(async () => ({ ok: false as const, message: 'STEP/STP 预览未启用。' }))
     const bad = setup(step.length, step, '/w/proj/sample', { convertStep: failing })
     expect(await bad.service.preview(ref, '/w/proj/a.stp')).toMatchObject({
-      kind: 'placeholder',
+      kind: 'unsupported',
       reason: expect.stringContaining('STEP/STP 预览未启用。'),
     })
     const huge = setup(65 * 1024 * 1024)
-    expect((await huge.service.preview(ref, '/w/proj/big.stl')).kind).toBe('placeholder')
+    expect((await huge.service.preview(ref, '/w/proj/big.stl')).kind).toBe('unsupported')
     expect(huge.client.readBytes).not.toHaveBeenCalled()
   })
   it('keeps text with a few stray control bytes but refuses NUL and control-heavy data', async () => {
     const text = Buffer.concat([Buffer.alloc(5000, 'x'), Buffer.from([0x15, 0x18])])
     expect((await setup(text.length, text).service.preview(ref, '/w/proj/a.js')).kind).toBe('text')
     const controls = Buffer.alloc(100, 0x01)
-    expect((await setup(100, controls).service.preview(ref, '/w/proj/b')).kind).toBe('placeholder')
+    expect((await setup(100, controls).service.preview(ref, '/w/proj/b')).kind).toBe('unsupported')
     const nul = Buffer.from('abc\0def')
     expect((await setup(nul.length, nul).service.preview(ref, '/w/proj/c')).kind).toBe(
-      'placeholder',
+      'unsupported',
     )
   })
   it('binds Office PDF to the stat result and caps the input before conversion', async () => {
     const data = Buffer.from('%PDF-test')
-    const { service } = setup(75, data)
+    // The checked source read precedes conversion and has its own size and path.
+    const source = Buffer.alloc(75)
+    const { service, client } = setup(source.length, source)
+    const pdf = {
+      data,
+      value: {
+        absolutePath: '/w/proj/sample',
+        version: 'v1',
+        bytes: data.length,
+        eof: true,
+        offset: 0,
+      },
+    }
+    client.renderOffice.mockResolvedValueOnce(pdf)
     expect(await service.preview(ref, '/w/proj/sample.docx')).toEqual({
       kind: 'pdf',
-      content: data.toString('base64'),
+      encoding: 'binary',
+      mimeType: 'application/pdf',
+      path: '/w/proj/sample.docx',
+      fileName: 'sample.docx',
+      content: new Uint8Array(data),
     })
-    expect(
-      (await setup(75, data, '/outside').service.preview(ref, '/w/proj/sample.xlsx')).kind,
-    ).toBe('placeholder')
+    client.renderOffice.mockResolvedValueOnce({
+      ...pdf,
+      value: { ...pdf.value, absolutePath: '/outside' },
+    })
+    expect((await service.preview(ref, '/w/proj/sample.xlsx')).kind).toBe('unsupported')
+    expect(client.renderOffice).toHaveBeenCalledTimes(2)
+    const truncated = setup(source.length, source.subarray(0, -1))
+    await expect(truncated.service.preview(ref, '/w/proj/sample.docx')).rejects.toThrow(
+      '文件已变化',
+    )
+    expect(truncated.client.renderOffice).not.toHaveBeenCalled()
     const large = setup(11 * 1024 * 1024)
-    expect((await large.service.preview(ref, '/w/proj/sample.ppt')).kind).toBe('placeholder')
+    expect((await large.service.preview(ref, '/w/proj/sample.ppt')).kind).toBe('unsupported')
     expect(large.client.renderOffice).not.toHaveBeenCalled()
   })
 
@@ -457,7 +576,7 @@ describe('P2 workspace files', () => {
       ),
     )
     const result = await setup(sheet.length, sheet).service.preview(ref, '/w/proj/schematic.SchDoc')
-    expect(result.kind === 'altium' && result.drawing.counts).toContainEqual({
+    expect(result.kind === 'altium-drawing' && result.counts).toContainEqual({
       label: '导线',
       value: 1,
     })
@@ -488,13 +607,13 @@ describe('P2 workspace files', () => {
     })
     await expect(service.preview(ref, '/w/proj/a.pdf')).rejects.toThrow('文件已变化')
     const large = setup(33 * 1024 * 1024)
-    expect((await large.service.preview(ref, '/w/proj/a.PcbDoc')).kind).toBe('placeholder')
+    expect((await large.service.preview(ref, '/w/proj/a.PcbDoc')).kind).toBe('unsupported')
     expect(large.client.readBytes).not.toHaveBeenCalled()
   })
   it('binds media reads to their opened path, version and connection', async () => {
     const { service, client } = setup(7)
     const media = await service.preview(ref, '/w/proj/clip.wav', undefined, 12)
-    if (media.kind !== 'media') throw new Error('expected media')
+    if (media.kind !== 'stream') throw new Error('expected media')
     expect(client.readBytes).not.toHaveBeenCalled()
     const range = () =>
       service.media.respond(new Request(media.url, { headers: { Range: 'bytes=2-5' } })).text()
@@ -554,7 +673,7 @@ describe('P2 workspace files', () => {
   })
   it('skips transfer on oversized previews and cancelled saves', async () => {
     const { service, client } = setup(65 * 1024 * 1024)
-    expect((await service.preview(ref, '/w/proj/sample.mp4')).kind).toBe('placeholder')
+    expect((await service.preview(ref, '/w/proj/sample.mp4')).kind).toBe('unsupported')
     expect(client.readBytes).not.toHaveBeenCalled()
     const small = setup(7)
     expect(await small.service.download(ref, '/w/proj/sample', async () => undefined)).toBe(false)
@@ -562,8 +681,8 @@ describe('P2 workspace files', () => {
   })
   it('renders binary as a placeholder and images as image data', async () => {
     const { service } = setup(2, Buffer.from([0, 1]))
-    expect((await service.preview(ref, '/w/proj/sample')).kind).toBe('placeholder')
-    expect((await service.preview(ref, '/w/proj/sample.png')).kind).toBe('placeholder')
+    expect((await service.preview(ref, '/w/proj/sample')).kind).toBe('unsupported')
+    expect((await service.preview(ref, '/w/proj/sample.png')).kind).toBe('unsupported')
     const png = setup(8, Buffer.from('89504e470d0a1a0a', 'hex'))
     expect((await png.service.preview(ref, '/w/proj/sample.png')).kind).toBe('image')
   })

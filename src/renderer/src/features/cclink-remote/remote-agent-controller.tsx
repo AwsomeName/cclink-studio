@@ -19,7 +19,7 @@ import { isWorkspaceTargetCurrent, type WorkspaceTarget } from '../../stores/wor
 import type { AgentMessage } from '../../types'
 import { useImageImport } from '../agent-conversations/use-image-import'
 import type { TransientImageAttachment } from '@shared/image-attachment'
-import { openRemoteFileFromConversation } from './remote-file-navigation'
+import { openRemoteFile } from './remote-file-navigation'
 import { approvalKey, needsApproval } from './remote-control-state'
 import { pendingRemotePause, remoteAgentComposerKey } from './remote-message-queue-state'
 import {
@@ -526,7 +526,7 @@ export function RemoteAgentController({
         permissions: [...filePermissions, ...toolPermissions],
         timeline,
         onOpenFilePath: (path) => {
-          if (!openRemoteFileFromConversation(workspaceRef, path)) {
+          if (!openRemoteFile(workspaceRef, path)) {
             showToast('文件路径不在当前远程工作空间内', 'error')
           }
         },

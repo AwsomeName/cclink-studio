@@ -1,15 +1,38 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import './remote-file.css'
+import { tabMatchesWorkspace } from '@shared/tab-workspace'
+import { remoteFileSource } from './remote-file-source'
+import { remoteDocumentReference } from '@shared/remote-file-path'
+import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
+import { KicadDocumentPreview } from '../eda/kicad-document-preview'
+import { fileFormat } from '@shared/file-types'
+import { openRemoteFile, refreshRemoteTree } from './remote-file-navigation'
+import { openAs, OpenAsSelect } from '../../components/workbench/ContentPresentationBar'
+import { contentPresentation } from '../../utils/content-presentation'
+import {
+  SourceTextArea,
+  SourceFindBar,
+  useSourceText,
+} from '../../components/workbench/source-text-surface'
+import {
+  IconClipboard,
+  IconDownload,
+  IconFiles,
+  IconRefresh,
+  IconSearch,
+} from '../../components/common/Icons'
+import { FileBarContext, FilePreviewBar } from '../../components/workbench/FilePreviewBar'
+import { FilePreviewSurface, type FilePresentation } from '../../components/workbench/FilePreview'
+import { RemoteHtmlPreview } from './RemoteHtmlPreview'
+import { lazy, Suspense, useRef, useCallback, useEffect, useMemo, useState } from 'react'
 import type { Tab } from '../../types'
-import { remoteWorkspaceRef } from '@shared/workspace-ref'
+import { copyTextToClipboard } from '../../utils/clipboard'
 import type { RemoteStatus } from '@shared/remote-protocol'
-import { isMarkdownDocumentPath, stripCclinkMarkdownMetadata } from '@shared/markdown-document'
+import { ReadonlyMarkdownDocument } from '../markdown/markdown-document-view'
 import {
   createRemoteMutationIdentity,
   isRemoteFilePendingMutationReusable,
   type RemoteFilePendingMutation,
 } from '@shared/remote-mutation-identity'
-import { IconRefresh } from '../../components/common/Icons'
-import { ConversationMarkdown } from '../../components/common/ConversationMarkdown'
 import { useCclinkStore, useTabStore } from '../../stores'
 import {
   clearRemoteFileDraft,
@@ -18,32 +41,86 @@ import {
   restoreRemoteFileDraft,
 } from '../../utils/remote-file-draft-registry'
 
-export type RemoteFileViewMode = 'preview' | 'source'
+const MarkdownSourceView = lazy(async () => ({
+  default: (await import('../markdown/markdown-source-pane')).MarkdownSourceView,
+}))
 
-export function resolveRemoteFileDefaultViewMode(path: string): RemoteFileViewMode {
-  return isMarkdownDocumentPath(path) ? 'preview' : 'source'
-}
-
-export function RemoteMarkdownPreview({
-  source,
+function RemoteSource({
+  text,
+  file,
   title,
+  renderToolbar,
+  disabled,
+  onChange,
 }: {
-  source: string
+  text: string
+  file: NonNullable<Tab['remoteFile']>
   title: string
-}): React.ReactElement {
+  renderToolbar: (tools: React.ReactNode, find?: React.ReactNode) => React.ReactNode
+  disabled: boolean
+  onChange?: (next: string) => void
+}) {
+  const source = useSourceText(text, file, {
+    readOnly: !onChange,
+    line: file.line,
+    findInitiallyOpen: true,
+  })
   return (
-    <div className="remote-markdown-preview" role="document" aria-label={`${title} Markdown 预览`}>
-      <ConversationMarkdown source={stripCclinkMarkdownMetadata(source)} />
-    </div>
+    <>
+      {renderToolbar(
+        <>
+          {file.line && !source.findQuery ? (
+            <span className="page-bar-status">第 {file.line} 行</span>
+          ) : null}
+          {!source.findOpen && (
+            <button
+              className="page-bar-button collapsible"
+              type="button"
+              title="查找"
+              aria-label="查找"
+              onClick={source.openFind}
+            >
+              <IconSearch size={14} />
+              <span className="page-bar-label">查找</span>
+            </button>
+          )}
+        </>,
+        source.findOpen && <SourceFindBar source={source} inputType="search" />,
+      )}
+      <SourceTextArea
+        ref={source.textareaRef}
+        highlight={source.highlight}
+        navigation={file}
+        aria-label={title + ' 源码'}
+        readOnly={!onChange}
+        disabled={disabled}
+        value={source.value}
+        onChange={(event) => onChange?.(source.restoreEol(event.target.value))}
+      />
+    </>
   )
 }
 
 export function RemoteFileViewer({ tab }: { tab: Tab }): React.ReactElement {
-  const remoteFile = tab.remoteFile!
-  const markdown = isMarkdownDocumentPath(remoteFile.path)
-  const [viewMode, setViewMode] = useState<RemoteFileViewMode>(() =>
-    resolveRemoteFileDefaultViewMode(remoteFile.path),
-  )
+  const ref = tab.workspaceRef
+  const file = tab.remoteFile
+  if (!file || ref?.kind !== 'remote' || !tabMatchesWorkspace(tab, ref))
+    return <div role="alert">远程项目身份已失效，请从原项目重新打开文件</div>
+  return <RemoteDocumentTab tab={tab} workspace={ref} remoteFile={file} />
+}
+
+function RemoteDocumentTab({
+  tab,
+  workspace: ref,
+  remoteFile,
+}: {
+  tab: Tab
+  workspace: RemoteWorkspaceRef
+  remoteFile: NonNullable<Tab['remoteFile']>
+}) {
+  const [preview, setPreview] = useState<FilePresentation>()
+  const [prefix, setPrefix] = useState<{ shown: number; total: number }>()
+  const [downloading, setDownloading] = useState(false)
   const [content, setContent] = useState<string | null>(null)
   const [savedContent, setSavedContent] = useState<string | null>(null)
   const [sha256, setSha256] = useState<string | null>(null)
@@ -53,46 +130,68 @@ export function RemoteFileViewer({ tab }: { tab: Tab }): React.ReactElement {
   const [error, setError] = useState<string | null>(null)
   const [revision, setRevision] = useState(0)
   const [pendingMutation, setPendingMutation] = useState<RemoteFilePendingMutation | null>(null)
-  // The tab's own ref keeps its transport (CCLink or CodexHost, ADR 0045).
-  const transport = tab.workspaceRef?.kind === 'remote' ? tab.workspaceRef.transport : 'cclink'
-  const ref = useMemo(
-    () =>
-      remoteWorkspaceRef(
-        {
-          endpointId: remoteFile.serverId,
-          workspaceId: remoteFile.workspaceId,
-          path: remoteFile.workspacePath,
-        },
-        transport,
-      ),
-    [remoteFile.serverId, remoteFile.workspaceId, remoteFile.workspacePath, transport],
-  )
+  const [draftError, setDraftError] = useState(false)
+  const [conflict, setConflict] = useState(false)
+  // A tab can be unmounted and reopened with the same id while an earlier save is pending.
+  const lifetime = useRef<symbol | null>(null)
+  const saving = useRef<symbol | null>(null)
   const selectedSessionId = useCclinkStore((state) => state.selectedSessionId)
   const sessions = useCclinkStore((state) => state.sessions)
   const createSession = useCclinkStore((state) => state.createSession)
   const updateTabDirty = useTabStore((state) => state.updateTabDirty)
   const dirty = content !== null && savedContent !== null && content !== savedContent
   const writable =
-    status?.state === 'online' && status.capabilities.file.write && Boolean(sha256) && complete
-  // CodexHost workspaces are read-only (ADR 0045): no editing, no save button.
-  const readOnlyWorkspace = status ? !status.capabilities.file.write : false
+    !conflict &&
+    status?.state === 'online' &&
+    status.capabilities.file.write &&
+    Boolean(sha256) &&
+    complete
+  const source = useMemo(() => (status ? remoteFileSource(ref, status) : null), [ref, status])
+  const resources = useMemo(
+    () =>
+      source && {
+        resolve: (href: string) => remoteDocumentReference(ref, remoteFile.path, href),
+        image: source.image,
+        open: (path: string) => openRemoteFile(ref, path),
+      },
+    [source, ref, remoteFile.path],
+  )
+  async function download() {
+    if (!source?.download || downloading) return
+    setDownloading(true)
+    try {
+      await source.download(remoteFile.path)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '下载失败')
+    } finally {
+      setDownloading(false)
+    }
+  }
 
   useEffect(() => {
+    if (content === null) return
     updateTabDirty(tab.id, dirty)
+    setDraftError(false)
+    if (!complete || !sha256) return
     if (dirty && content !== null && savedContent !== null && sha256) {
-      rememberRemoteFileDraft(tab.id, {
-        ref,
-        path: remoteFile.path,
-        content,
-        savedContent,
-        sha256,
-        ...(pendingMutation ? { pendingMutation } : {}),
-      })
+      rememberRemoteFileDraft(
+        tab.id,
+        {
+          ref,
+          path: remoteFile.path,
+          content,
+          savedContent,
+          sha256,
+          ...(pendingMutation ? { pendingMutation } : {}),
+        },
+        () => setDraftError(true),
+      )
     } else if (content !== null && savedContent !== null && !dirty) {
       clearRemoteFileDraft(tab.id)
     }
   }, [
     content,
+    complete,
     dirty,
     pendingMutation,
     ref,
@@ -105,44 +204,75 @@ export function RemoteFileViewer({ tab }: { tab: Tab }): React.ReactElement {
 
   useEffect(() => {
     let cancelled = false
+    lifetime.current = Symbol()
     setContent(null)
     setSavedContent(null)
     setSha256(null)
     setComplete(false)
+    setConflict(false)
     setStatus(null)
     setPendingMutation(null)
     setLoading(true)
     setError(null)
-    void Promise.all([
-      window.cclinkStudio.remote.getStatus(ref),
-      window.cclinkStudio.remote.readFile({ ref, path: remoteFile.path }),
-    ])
-      .then(async ([nextStatus, result]) => {
+    setPreview(undefined)
+    setPrefix(undefined)
+    let release: (() => void) | undefined
+    async function load() {
+      const draft = await restoreRemoteFileDraft(tab.id, ref, remoteFile.path, () => !cancelled)
+      if (cancelled) return
+      function showUnverifiedDraft(reason: string) {
+        if (!draft || cancelled) return
+        setConflict(true)
+        setError(reason + '。当前仅显示本机草稿，可复制或重试读取。')
+        setContent(draft.content)
+        setSavedContent(draft.savedContent)
+      }
+      try {
+        const nextStatus = await window.cclinkStudio.remote.getStatus(ref)
         if (cancelled) return
         setStatus(nextStatus)
-        if (!result.success || !result.file) throw new Error(result.error || '远程文件读取失败')
-        setComplete(result.file.complete)
-        if (!result.file.complete) {
-          throw new Error('远程文件只读取了部分内容，已禁止编辑以避免覆盖完整文件')
+        const result = await remoteFileSource(ref, nextStatus).read(remoteFile.path)
+        if (result.kind === 'preview') {
+          if (cancelled) {
+            result.release?.()
+            return
+          }
+          release = result.release
+          setPreview(result.result)
+          return
         }
-        // Drafts exist only for writable CCLink files; CodexHost files are read-only.
-        const draft =
-          ref.transport === 'cclink'
-            ? await restoreRemoteFileDraft(tab.id, ref, remoteFile.path)
-            : null
         if (cancelled) return
-        if (draft?.path === remoteFile.path) {
+        if (!result.complete && draft) {
+          showUnverifiedDraft('远程文件未读完')
+          return
+        }
+        if (result.complete && result.rendered) setPreview(result.rendered)
+        setComplete(result.complete)
+        setPrefix(result.prefix)
+        if (draft?.path === remoteFile.path && draft.content !== result.text) {
+          if (!nextStatus.capabilities.file.write) {
+            setConflict(true)
+            setError('远程文件已变为只读，已保留未保存的草稿，可复制后重新读取。')
+          } else if (!result.sha256 || draft.sha256 !== result.sha256) {
+            setConflict(true)
+            setError('远程版本已变化或缺少版本信息，已保留草稿。请复制草稿，再重新读取并合并。')
+          }
           setContent(draft.content)
           setSavedContent(draft.savedContent)
           setSha256(draft.sha256)
           setPendingMutation(draft.pendingMutation ?? null)
         } else {
-          setContent(result.file.content)
-          setSavedContent(result.file.content)
-          setSha256(result.file.sha256 ?? null)
+          setContent(result.text)
+          setSavedContent(result.text)
+          setSha256(result.sha256 ?? null)
           setPendingMutation(null)
         }
-      })
+      } catch (error) {
+        if (!draft) throw error
+        showUnverifiedDraft(error instanceof Error ? error.message : '远程文件读取失败')
+      }
+    }
+    void load()
       .catch((readError: unknown) => {
         if (!cancelled) setError(readError instanceof Error ? readError.message : String(readError))
       })
@@ -151,11 +281,15 @@ export function RemoteFileViewer({ tab }: { tab: Tab }): React.ReactElement {
       })
     return () => {
       cancelled = true
+      lifetime.current = null
+      release?.()
     }
   }, [ref, remoteFile.path, revision, tab.id])
 
   const save = useCallback(async (): Promise<boolean> => {
     if (content === null || savedContent === null || content === savedContent) return true
+    const owner = lifetime.current
+    if (!owner || saving.current === owner) return false
     if (!writable || !sha256) {
       setError(
         status?.state !== 'online'
@@ -164,9 +298,28 @@ export function RemoteFileViewer({ tab }: { tab: Tab }): React.ReactElement {
       )
       return false
     }
+    saving.current = owner
     setLoading(true)
     setError(null)
     try {
+      if (pendingMutation) {
+        const current = await window.cclinkStudio.remote.readFile({ ref, path: remoteFile.path })
+        if (lifetime.current !== owner) return false
+        if (!current.success || !current.file?.complete || !current.file.sha256)
+          throw Error('上次保存结果未确认，请检查连接后重试')
+        if (current.file.content === content) {
+          setSavedContent(content)
+          setSha256(current.file.sha256)
+          setPendingMutation(null)
+          clearRemoteFileDraft(tab.id)
+          if (preview) setRevision((v) => v + 1)
+          return true
+        }
+        if (current.file.sha256 !== sha256) {
+          setConflict(true)
+          throw Error('远程版本已变化，未再次写入。请复制草稿后重新读取。')
+        }
+      }
       let session = sessions.find(
         (item) =>
           item.id === selectedSessionId &&
@@ -174,6 +327,7 @@ export function RemoteFileViewer({ tab }: { tab: Tab }): React.ReactElement {
           item.workspaceId === ref.workspaceId,
       )
       if (!session) session = await createSession(ref, `文件修改 · ${tab.title}`)
+      if (lifetime.current !== owner) return false
       const mutation = isRemoteFilePendingMutationReusable(pendingMutation, session.id, sha256)
         ? pendingMutation
         : { ...createRemoteMutationIdentity(), sessionId: session.id, expectedSha256: sha256 }
@@ -196,17 +350,21 @@ export function RemoteFileViewer({ tab }: { tab: Tab }): React.ReactElement {
         content,
         expectedSha256: sha256,
       })
+      if (lifetime.current !== owner) return false
       if (!result.success) throw new Error(result.error || '远程文件保存失败')
       setSavedContent(content)
-      if (result.sha256) setSha256(result.sha256)
+      setSha256(result.sha256 ?? null)
+      if (!result.sha256 || preview) setRevision((v) => v + 1)
       setPendingMutation(null)
       clearRemoteFileDraft(tab.id)
       return true
     } catch (saveError) {
+      if (lifetime.current !== owner) return false
       setError(saveError instanceof Error ? saveError.message : String(saveError))
       return false
     } finally {
-      setLoading(false)
+      if (saving.current === owner) saving.current = null
+      if (lifetime.current === owner) setLoading(false)
     }
   }, [
     content,
@@ -219,6 +377,7 @@ export function RemoteFileViewer({ tab }: { tab: Tab }): React.ReactElement {
     sessions,
     sha256,
     status?.state,
+    preview,
     tab.id,
     tab.title,
     writable,
@@ -226,87 +385,256 @@ export function RemoteFileViewer({ tab }: { tab: Tab }): React.ReactElement {
 
   useEffect(
     () =>
-      registerRemoteFileDraft(tab.id, {
-        save,
-        discard: () => {
-          if (savedContent !== null) setContent(savedContent)
-          setPendingMutation(null)
-          clearRemoteFileDraft(tab.id)
-        },
-      }),
-    [save, savedContent, tab.id],
+      !writable && !dirty
+        ? undefined
+        : registerRemoteFileDraft(tab.id, {
+            save,
+            discard: () => {
+              if (savedContent !== null) setContent(savedContent)
+              setPendingMutation(null)
+              clearRemoteFileDraft(tab.id)
+            },
+          }),
+    [save, savedContent, tab.id, writable, dirty],
   )
-  return (
-    <div className="remote-file-viewer">
-      <div className="remote-file-header">
-        <div className="remote-file-heading">
-          <strong>{tab.title}</strong>
-          <span>{remoteFile.path}</span>
-        </div>
-        <div className="remote-file-actions">
-          {markdown && (
-            <div className="remote-file-mode-switch" aria-label="远程 Markdown 显示模式">
-              <button
-                type="button"
-                className={viewMode === 'preview' ? 'active' : undefined}
-                aria-pressed={viewMode === 'preview'}
-                onClick={() => setViewMode('preview')}
-              >
-                预览
-              </button>
-              <button
-                type="button"
-                className={viewMode === 'source' ? 'active' : undefined}
-                aria-pressed={viewMode === 'source'}
-                onClick={() => setViewMode('source')}
-              >
-                源码
-              </button>
-            </div>
-          )}
-          <button
-            type="button"
-            title="重新读取"
-            aria-label="重新读取远程文件"
-            onClick={() => {
-              if (dirty && !window.confirm('重新读取会放弃当前未保存的远程修改，是否继续？')) return
-              if (dirty) clearRemoteFileDraft(tab.id)
-              setRevision((value) => value + 1)
-            }}
+
+  const recovering = conflict && !complete
+  const format = fileFormat(remoteFile.path)
+  const kicad = /\.kicad_(sch|pcb)$/i.test(remoteFile.path)
+  const remoteTextPreview = complete && (kicad || !!preview)
+  const presentation = contentPresentation({ ...tab, remoteTextPreview })
+  useEffect(() => {
+    if (!remoteTextPreview) return
+    useTabStore.getState().setRemoteTextPreview(tab.id, true)
+    return () => useTabStore.getState().setRemoteTextPreview(tab.id, false)
+  }, [remoteTextPreview, tab.id])
+
+  // Inert projections may show the verified remote snapshot even if a draft
+  // conflicts. HTML requires a matching saved version before running scripts.
+  const canPresent = complete && !(format === 'html' && conflict)
+  const mode = canPresent ? presentation?.selected : 'source'
+  const showPreview = !!preview && (content === null || mode === 'preview')
+  const editText = writable
+    ? (value: string) => {
+        if (loading) return
+        setContent(value)
+        setPendingMutation(null)
+      }
+    : undefined
+  const htmlPreview = mode === 'html' && savedContent !== null
+  const drawingPreview = mode === 'preview' && kicad
+  const standaloneBar = (content === null && !showPreview) || htmlPreview
+  const location = [status?.endpointName, remoteFile.path].filter(Boolean).join(' · ')
+  const reloadLabel = recovering ? '重试读取' : '重新读取'
+  const downloadLabel = downloading ? '下载中…' : '下载到本机'
+  const renderToolbar = (tools?: React.ReactNode, find?: React.ReactNode) => (
+    <FilePreviewBar right={tools}>{find}</FilePreviewBar>
+  )
+  const fileBar = {
+    writable,
+    title: location,
+    left: (
+      <>
+        {showPreview && format === 'office' && preview?.kind === 'pdf' && (
+          <span className="page-bar-status" title="由原文件转换为 PDF">
+            转 PDF
+          </span>
+        )}
+        {content !== null && canPresent && presentation && (
+          <OpenAsSelect tab={tab} presentation={presentation} />
+        )}
+        <span className="page-bar-status" data-dirty={dirty}>
+          {dirty ? '未保存' : writable ? '可编辑' : '只读'}
+        </span>
+        {htmlPreview && (
+          <span
+            className="page-bar-status remote-file-offline"
+            title="离线网页 · 仅使用此项目中的静态资源"
           >
-            <IconRefresh size={14} />
+            离线<span>网页</span>
+          </span>
+        )}
+      </>
+    ),
+    reload: (
+      <button
+        className="page-bar-button collapsible"
+        type="button"
+        title={reloadLabel}
+        aria-label={reloadLabel}
+        disabled={loading}
+        onClick={() => {
+          if (recovering) {
+            setRevision((v) => v + 1)
+            return
+          }
+          if (dirty && !window.confirm('重新读取会放弃当前未保存的远程修改，是否继续？')) return
+          if (dirty) clearRemoteFileDraft(tab.id)
+          setRevision((v) => v + 1)
+        }}
+      >
+        <IconRefresh size={14} />
+        <span className="page-bar-label">{reloadLabel}</span>
+      </button>
+    ),
+    actions: (
+      <>
+        <button
+          className="page-bar-button collapsible collapsible-early"
+          type="button"
+          title="刷新文件树"
+          aria-label="刷新文件树"
+          onClick={() => refreshRemoteTree(ref)}
+        >
+          <IconFiles size={14} />
+          <span className="page-bar-label">刷新文件树</span>
+        </button>
+        {source?.download && (
+          <button
+            className="page-bar-button collapsible"
+            type="button"
+            title={downloadLabel}
+            aria-label={downloadLabel}
+            disabled={downloading}
+            onClick={() => void download()}
+          >
+            <IconDownload size={14} />
+            <span className="page-bar-label">{downloadLabel}</span>
           </button>
-          {!readOnlyWorkspace && (
-            <button
-              type="button"
-              title="保存到远程设备"
-              disabled={loading || !dirty || !writable}
-              onClick={() => void save()}
-            >
-              保存
-            </button>
-          )}
-        </div>
+        )}
+        {dirty && content !== null && (
+          <button
+            className="page-bar-button collapsible"
+            type="button"
+            title="复制草稿"
+            aria-label="复制草稿"
+            onClick={() =>
+              void copyTextToClipboard(content).catch(() =>
+                setError('复制失败，请在源码中手动复制草稿'),
+              )
+            }
+          >
+            <IconClipboard size={14} />
+            <span className="page-bar-label">复制草稿</span>
+          </button>
+        )}
+        {writable && (
+          <button
+            className="page-bar-button page-bar-save-action"
+            type="button"
+            disabled={loading || !dirty}
+            onClick={() => void save()}
+          >
+            保存
+          </button>
+        )}
+      </>
+    ),
+    heading: (
+      <span className="remote-file-heading page-bar-text">
+        <strong>{tab.title}</strong>
+        {status?.endpointName && <span> · {status.endpointName}</span>}
+        <span className="remote-file-path"> · {remoteFile.path}</span>
+      </span>
+    ),
+  }
+  return (
+    <FileBarContext.Provider value={fileBar}>
+      <div className="remote-file-viewer">
+        {standaloneBar && renderToolbar()}
+        {loading && <div className="remote-file-state">正在读取远程文件…</div>}
+        {draftError && <div role="alert">草稿未能写入本机，请先复制草稿或保存到远端。</div>}
+        {error && (
+          <div className="remote-file-state error" role="alert">
+            {error}
+          </div>
+        )}
+        {showPreview && preview && source && (
+          <>
+            {dirty && <div role="status">当前预览远程已保存版本，切换到源码可查看保留的草稿。</div>}
+            <FilePreviewSurface
+              filePath={remoteFile.path}
+              tabId={tab.id}
+              workspaceKey={workspaceRefKey(ref)}
+              result={preview}
+              remote={{
+                openDocument: (path) => openRemoteFile(ref, path),
+                renderDrawing: (options) => source.drawing(remoteFile.path, options),
+              }}
+              openExternal={() => void download()}
+            />
+          </>
+        )}
+        {content !== null && !showPreview && (
+          <>
+            {!complete && !recovering && (
+              <div role="status">
+                {prefix
+                  ? '只显示前 ' +
+                    prefix.shown.toLocaleString() +
+                    ' 字节，共 ' +
+                    prefix.total.toLocaleString() +
+                    ' 字节'
+                  : '文件未读完'}{' '}
+                · 已禁用执行和保存
+              </div>
+            )}
+            {((format === 'kicad' && !kicad) ||
+              remoteFile.path.toLowerCase().endsWith('.prjpcb')) && (
+              <div role="status">缺少可验证的工程依赖，当前显示文件源码</div>
+            )}
+            {drawingPreview ? (
+              <KicadDocumentPreview path={remoteFile.path} text={content} />
+            ) : mode === 'markdown' && resources ? (
+              <ReadonlyMarkdownDocument
+                renderToolbar={renderToolbar}
+                title={tab.title}
+                source={content}
+                resources={resources}
+                onSource={() => openAs(tab, 'source')}
+              />
+            ) : htmlPreview ? (
+              <>
+                {dirty && <div role="status">仅预览已保存版本。请先处理未保存的修改。</div>}
+                <RemoteHtmlPreview
+                  workspace={ref}
+                  path={remoteFile.path}
+                  text={savedContent}
+                  onSource={() => openAs(tab, 'source')}
+                />
+              </>
+            ) : format === 'markdown' ? (
+              <Suspense
+                fallback={
+                  <>
+                    {renderToolbar()}
+                    <div role="status">正在加载 Markdown 源码…</div>
+                  </>
+                }
+              >
+                <MarkdownSourceView
+                  renderToolbar={renderToolbar}
+                  tabId={tab.id}
+                  filePath={remoteFile.path}
+                  content={content}
+                  navigation={remoteFile}
+                  disabled={loading}
+                  onChange={editText}
+                />
+              </Suspense>
+            ) : (
+              <RemoteSource
+                renderToolbar={renderToolbar}
+                title={tab.title}
+                text={content}
+                file={remoteFile}
+                disabled={loading}
+                onChange={editText}
+              />
+            )}
+          </>
+        )}
       </div>
-      {loading && <div className="remote-file-state">正在读取远程文件…</div>}
-      {error && <div className="remote-file-state error">{error}</div>}
-      {content !== null && markdown && viewMode === 'preview' && (
-        <RemoteMarkdownPreview source={content} title={tab.title} />
-      )}
-      {content !== null && (!markdown || viewMode === 'source') && (
-        <textarea
-          className="remote-file-content remote-file-editor"
-          aria-label={`${tab.title} 源码`}
-          value={content}
-          disabled={loading}
-          readOnly={readOnlyWorkspace}
-          onChange={(event) => {
-            setContent(event.target.value)
-            setPendingMutation(null)
-          }}
-          spellCheck={false}
-        />
-      )}
-    </div>
+    </FileBarContext.Provider>
   )
 }

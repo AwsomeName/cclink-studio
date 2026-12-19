@@ -28,6 +28,7 @@ import {
   search,
   searchKeymap,
 } from '@codemirror/search'
+import { IconSearch } from '../../components/common/Icons'
 import { useEditorStore } from '../../stores/editor-store'
 import { useSettingsStore } from '../../stores/settings-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
@@ -106,13 +107,43 @@ interface Props {
   onRecordDateClick?: (date: string) => void
 }
 
-export function MarkdownSourcePane({
+export function MarkdownSourcePane(props: Props) {
+  const content = useEditorStore((state) => state.files[props.filePath]?.currentContent ?? '')
+  return (
+    <MarkdownSourceView
+      {...props}
+      content={content}
+      onChange={(value) => useEditorStore.getState().updateContent(props.filePath, value)}
+    />
+  )
+}
+
+type SourceProps = Omit<Props, 'onSave'> & {
+  content: string
+  onChange?: (value: string) => void
+  onSave?: Props['onSave']
+  navigation?: { line?: number }
+  disabled?: boolean
+  renderToolbar?: (tools: React.ReactNode) => React.ReactNode
+}
+
+// Only locally owned buffers register editor actions and touch the local editor store.
+export function MarkdownSourceView({
   filePath,
   tabId,
   embedded,
   onSave,
   onRecordDateClick,
-}: Props) {
+  content: fileContent,
+  onChange,
+  navigation,
+  disabled,
+  renderToolbar = (tools) => <div className="page-bar">{tools}</div>,
+}: SourceProps) {
+  const latest = useRef({ fileContent, onChange })
+  latest.current = { fileContent, onChange }
+  const readOnly = !onChange
+  const local = !!onSave
   const host = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
   const save = useRef(onSave)
@@ -120,7 +151,6 @@ export function MarkdownSourcePane({
   const recordDateClickRef = useRef(onRecordDateClick)
   recordDateClickRef.current = onRecordDateClick
   const recordDatesEnabled = Boolean(onRecordDateClick)
-  const fileContent = useEditorStore((state) => state.files[filePath]?.currentContent ?? '')
   const wrap = useSettingsStore((state) => state.settings.editorWordWrap)
   const size = useSettingsStore((state) => state.settings.editorTabSize)
   const fontFamily = useSettingsStore((state) => state.settings.editorFontFamily)
@@ -130,7 +160,7 @@ export function MarkdownSourcePane({
   useLayoutEffect(() => {
     if (!host.current) return
     const key = JSON.stringify([tabId, filePath])
-    const source = useEditorStore.getState().files[filePath]?.currentContent ?? ''
+    const source = latest.current.fileContent
     const separator = source.match(/\r\n?|\n/)?.[0] ?? '\n'
     const view = new EditorView({
       parent: host.current,
@@ -140,11 +170,9 @@ export function MarkdownSourcePane({
           EditorState.lineSeparator.of(separator),
           lineNumbers(),
           markdown(),
-          history(),
+          ...(readOnly ? [] : [history()]),
           search({ top: true, literal: true, createPanel: sourceSearchPanel }),
           syntaxHighlighting(defaultHighlightStyle),
-          keymap.of(sourceKeymap),
-          EditorView.contentAttributes.of({ 'aria-label': '文件源码', spellcheck: 'false' }),
           config.current.of([]),
           ...(recordDatesEnabled ? [sourceRecordDatePlugin] : []),
           EditorView.updateListener.of((update) => {
@@ -152,59 +180,67 @@ export function MarkdownSourcePane({
               update.docChanged &&
               !update.transactions.some((tr) => tr.annotation(Transaction.remote))
             ) {
-              useEditorStore.getState().updateContent(filePath, update.state.sliceDoc())
+              latest.current.onChange?.(update.state.sliceDoc())
             }
           }),
-          EditorView.domEventHandlers({
-            click(event) {
-              if (
-                !recordDateClickRef.current ||
-                event.button !== 0 ||
-                event.metaKey ||
-                event.ctrlKey ||
-                event.shiftKey ||
-                event.altKey ||
-                !view.state.selection.main.empty
-              ) {
-                return false
-              }
-              const targetElement =
-                event.target instanceof Element
-                  ? event.target
-                  : event.target instanceof Node
-                    ? event.target.parentElement
-                    : null
-              const date = targetElement
-                ?.closest('[data-record-date]')
-                ?.getAttribute('data-record-date')
-              if (!date) return false
-              event.preventDefault()
-              recordDateClickRef.current(date)
-              return true
-            },
-            contextmenu(event) {
-              event.preventDefault()
-              useContextMenuStore.getState().show({
-                target: target(),
-                x: event.clientX,
-                y: event.clientY,
-                focusReturn: view.contentDOM,
+          local
+            ? EditorView.domEventHandlers({
+                click(event) {
+                  if (
+                    !recordDateClickRef.current ||
+                    event.button !== 0 ||
+                    event.metaKey ||
+                    event.ctrlKey ||
+                    event.shiftKey ||
+                    event.altKey ||
+                    !view.state.selection.main.empty
+                  ) {
+                    return false
+                  }
+                  const targetElement =
+                    event.target instanceof Element
+                      ? event.target
+                      : event.target instanceof Node
+                        ? event.target.parentElement
+                        : null
+                  const date = targetElement
+                    ?.closest('[data-record-date]')
+                    ?.getAttribute('data-record-date')
+                  if (!date) return false
+                  event.preventDefault()
+                  recordDateClickRef.current(date)
+                  return true
+                },
+                contextmenu(event) {
+                  event.preventDefault()
+                  useContextMenuStore.getState().show({
+                    target: target(),
+                    x: event.clientX,
+                    y: event.clientY,
+                    focusReturn: view.contentDOM,
+                  })
+                  return true
+                },
+                keydown(event) {
+                  if (!isContextMenuKeyboardEvent(event)) return false
+                  event.preventDefault()
+                  useContextMenuStore
+                    .getState()
+                    .show(buildKeyboardContextMenuInput(target(), view.contentDOM))
+                  return true
+                },
               })
-              return true
-            },
-            keydown(event) {
-              if (!isContextMenuKeyboardEvent(event)) return false
-              event.preventDefault()
-              useContextMenuStore
-                .getState()
-                .show(buildKeyboardContextMenuInput(target(), view.contentDOM))
-              return true
-            },
-          }),
+            : [],
         ],
       }),
     })
     viewRef.current = view
+    if (!local) {
+      return () => {
+        view.destroy()
+        viewRef.current = null
+      }
+    }
     const cancelRestore = restoreMarkdownLine(key, 'source', (line) => {
       view.dispatch({
         effects: EditorView.scrollIntoView(
@@ -299,7 +335,7 @@ export function MarkdownSourcePane({
           view.focus()
           return command(view)
         },
-        save: () => save.current(),
+        save: () => save.current?.(),
       },
       { embedded },
     )
@@ -310,7 +346,7 @@ export function MarkdownSourcePane({
       view.destroy()
       viewRef.current = null
     }
-  }, [filePath, tabId, embedded, recordDatesEnabled])
+  }, [filePath, tabId, embedded, recordDatesEnabled, readOnly, local])
 
   useLayoutEffect(() => {
     const view = viewRef.current
@@ -322,14 +358,61 @@ export function MarkdownSourcePane({
   }, [fileContent])
 
   useLayoutEffect(() => {
+    const locked = readOnly || !!disabled
     viewRef.current?.dispatch({
       effects: config.current.reconfigure([
+        EditorState.readOnly.of(locked),
+        EditorView.editable.of(!locked),
+        locked
+          ? EditorState.changeFilter.of(
+              (tr) => !tr.docChanged || !!tr.annotation(Transaction.remote),
+            )
+          : [],
+        keymap.of(locked ? searchKeymap : sourceKeymap),
+        EditorView.contentAttributes.of({
+          'aria-label': '文件源码',
+          spellcheck: 'false',
+          ...(locked ? { 'aria-readonly': 'true', tabindex: '0' } : {}),
+        }),
         wrap ? EditorView.lineWrapping : [],
         EditorState.tabSize.of(size),
         indentUnit.of(' '.repeat(Math.max(1, size))),
       ]),
     })
-  }, [wrap, size, filePath, tabId, embedded])
+  }, [wrap, size, filePath, tabId, embedded, readOnly, disabled, local, recordDatesEnabled])
 
-  return <div ref={host} className="markdown-source-pane" style={{ fontFamily, fontSize }} />
+  useLayoutEffect(() => {
+    const view = viewRef.current
+    const line = navigation?.line
+    if (!view || !line || !Number.isInteger(line) || line < 1 || line > view.state.doc.lines) return
+    const row = view.state.doc.line(line)
+    view.dispatch({
+      selection: EditorSelection.range(row.from, row.to),
+      effects: EditorView.scrollIntoView(row.from, { y: 'center' }),
+    })
+  }, [navigation, readOnly])
+
+  return (
+    <>
+      {!local &&
+        renderToolbar(
+          <>
+            <button
+              type="button"
+              className="page-bar-button collapsible"
+              title="查找"
+              aria-label="查找"
+              onClick={() => {
+                if (viewRef.current) openSearchPanel(viewRef.current)
+              }}
+            >
+              <IconSearch size={14} />
+              <span className="page-bar-label">查找</span>
+            </button>
+            {navigation?.line && <span className="page-bar-status">第 {navigation.line} 行</span>}
+          </>,
+        )}
+      <div ref={host} className="markdown-source-pane" style={{ fontFamily, fontSize }} />
+    </>
+  )
 }

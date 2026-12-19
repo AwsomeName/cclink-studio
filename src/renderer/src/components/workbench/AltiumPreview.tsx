@@ -63,6 +63,7 @@ type RemoteRender = (
 ) => Promise<AltiumDrawingPreview>
 
 interface Props {
+  openDocument?: (path: string) => void
   remoteRender?: RemoteRender
   result: AltiumPreviewResult
   onOpenExternal: () => void
@@ -77,6 +78,7 @@ export function AltiumPreview({
   board,
   menu,
   remoteRender,
+  openDocument,
 }: Props): React.ReactElement {
   const openTab = useTabStore((state) => state.openTab)
   if (result.kind === 'altium-project') {
@@ -88,7 +90,7 @@ export function AltiumPreview({
           filePath={result.path}
           badgeTypeLabel="工程"
           onOpenExternal={onOpenExternal}
-          openExternalLabel="系统打开"
+          openExternalLabel={remoteRender ? '下载到本机' : '系统打开'}
         />
         <div className="altium-project-documents">
           <p>选择原理图或 PCB 查看图纸。</p>
@@ -103,13 +105,14 @@ export function AltiumPreview({
                 type="button"
                 disabled={entry.status !== 'ready' || !entry.path}
                 onClick={() => {
-                  if (entry.path)
-                    openTab({
-                      type: 'file-preview',
-                      icon: '▧',
-                      title: entry.path.split('/').pop() ?? entry.name,
-                      filePath: entry.path,
-                    })
+                  if (!entry.path) return
+                  if (remoteRender) return openDocument?.(entry.path)
+                  openTab({
+                    type: 'file-preview',
+                    icon: '▧',
+                    title: entry.path.split('/').pop() ?? entry.name,
+                    filePath: entry.path,
+                  })
                 }}
               >
                 查看图纸

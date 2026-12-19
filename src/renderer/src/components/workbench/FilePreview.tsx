@@ -1,12 +1,8 @@
+import type { AltiumDrawingPreview, AltiumRenderOptions } from '@shared/altium-preview'
+import type { RemoteFilePreview } from '@shared/remote-protocol'
+import { GerberGeometryView } from './GerberLayerPreview'
+import { ModelViewer } from './ModelViewer'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import {
-  imageMimeTypeForExtension,
-  isImageFileExtension,
-  isMediaFileExtension,
-  isNativeMediaPreviewFileExtension,
-  isVideoFileExtension,
-  mediaMimeTypeForExtension,
-} from '@shared/file-types'
 import type { FsOfficePreviewBlock, FsRenderResult } from '@shared/ipc/fs'
 import { useCommandStore } from '../../stores/command-store'
 import { useToastStore } from '../common/Toast'
@@ -20,9 +16,8 @@ import {
 import { copyTextToClipboard } from '../../utils/clipboard'
 import { copyBase64ImageToClipboard } from '../../utils/image-clipboard'
 import { PptxPreview } from './PptxPreview'
-import { PageBar } from './PageBar'
+import { FilePreviewBar } from './FilePreviewBar'
 import { PdfPreview } from './PdfPreview'
-import { decodePdfBase64 } from './pdf-preview-data'
 import { AltiumPreview } from './AltiumPreview'
 import { KicadPreview } from './KicadPreview'
 import { KicadSchematicEditor } from '../../features/eda/KicadSchematicEditor'
@@ -30,7 +25,6 @@ import { KicadBoardEditor } from '../../features/eda/KicadBoardEditor'
 import { recallAltiumView } from './altium-view-memory'
 import { cancelPendingAltiumLocateIntent } from '../../features/altium/altium-part-navigation'
 import { SpreadsheetPreview } from './SpreadsheetPreview'
-import { shouldUseLegacyReadFallback } from '../../utils/file-preview-errors'
 
 interface FilePreviewProps {
   filePath: string
@@ -79,12 +73,6 @@ function FilePreviewContent({
   })
   const restoredPath = useRef(state.status === 'ready' ? filePath : null)
   const [reloadGeneration, setReloadGeneration] = useState(0)
-  const executeCommand = useCommandStore((store) => store.executeCommand)
-  const showToast = useToastStore((store) => store.show)
-  const showContextMenu = useContextMenuStore((store) => store.show)
-  const imageResult =
-    state.status === 'ready' && state.result.kind === 'image' ? state.result : null
-
   useEffect(() => {
     if (reloadGeneration === 0 && restoredPath.current === filePath) return
     restoredPath.current = null
@@ -97,7 +85,8 @@ function FilePreviewContent({
         : { status: 'loading' },
     )
     const startedAt = performance.now()
-    renderFilePreview(filePath)
+    window.cclinkStudio.fs
+      .renderFile(filePath)
       .then((result) => {
         if (!cancelled) setState({ status: 'ready', result, loadMs: performance.now() - startedAt })
       })
@@ -118,48 +107,6 @@ function FilePreviewContent({
   const openExternal = (): void => {
     void window.cclinkStudio.fs.openPath(filePath)
   }
-
-  useEffect(() => {
-    if (!imageResult) return
-    return registerImagePreviewContextSurface(tabId, {
-      copyPath: async () => {
-        const stat = await window.cclinkStudio.fs.stat(imageResult.path)
-        await copyTextToClipboard(stat.path)
-      },
-      reveal: async () => {
-        if (!workspaceKey) throw new Error('当前图片没有本地工作空间')
-        await window.cclinkStudio.fs.revealPath({
-          workspacePath: workspaceKey,
-          targetPath: imageResult.path,
-        })
-      },
-      copyImage: () => copyBase64ImageToClipboard(imageResult.content, imageResult.mimeType),
-    })
-  }, [imageResult, tabId, workspaceKey])
-
-  const imageTarget = useCallback(
-    () => ({
-      kind: 'image-preview' as const,
-      workspaceKey,
-      tabId,
-      filePath,
-    }),
-    [filePath, tabId, workspaceKey],
-  )
-
-  const imageAction = useCallback(
-    async (
-      action: 'copyImage' | 'copyPath' | 'reveal',
-      source: 'toolbar' | 'shortcut' = 'toolbar',
-    ): Promise<void> => {
-      const result = await executeCommand('imagePreview.' + action, {
-        source,
-        target: imageTarget(),
-      })
-      if (!result.ok) showToast(result.message ?? '图片操作失败', 'error')
-    },
-    [executeCommand, imageTarget, showToast],
-  )
 
   if (state.status === 'loading') {
     return (
@@ -196,7 +143,117 @@ function FilePreviewContent({
     )
   }
 
-  const { result } = state
+  return (
+    <FilePreviewSurface
+      {...{ filePath, tabId, workspaceKey, notice, openExternal }}
+      result={state.result}
+      loadMs={state.loadMs}
+    />
+  )
+}
+
+export type FilePresentation =
+  | FsRenderResult
+  | { kind: 'model' }
+  | Exclude<RemoteFilePreview, { kind: 'text' }>
+interface RemotePreviewActions {
+  openDocument(path: string): void
+  renderDrawing(options: AltiumRenderOptions): Promise<AltiumDrawingPreview>
+}
+
+export function FilePreviewSurface({
+  filePath,
+  tabId,
+  workspaceKey,
+  notice,
+  result,
+  loadMs,
+  openExternal,
+  remote,
+}: FilePreviewProps & {
+  notice?: string
+  result: FilePresentation
+  openExternal: () => void
+  remote?: RemotePreviewActions
+  loadMs?: number
+}) {
+  const imageResult = result.kind === 'image' ? result : null
+  const [zoom, setZoom] = useState(0)
+  const [invalid, setInvalid] = useState(false)
+  const isRemote = Boolean(remote)
+  const executeCommand = useCommandStore((store) => store.executeCommand)
+  const showToast = useToastStore((store) => store.show)
+  const showContextMenu = useContextMenuStore((store) => store.show)
+  useEffect(() => {
+    if (!imageResult) return
+    return registerImagePreviewContextSurface(tabId, {
+      copyPath: async () => {
+        const path = isRemote
+          ? filePath
+          : (await window.cclinkStudio.fs.stat(imageResult.path)).path
+        await copyTextToClipboard(path)
+      },
+      reveal: isRemote
+        ? undefined
+        : async () => {
+            if (!workspaceKey) throw new Error('当前图片没有本地工作空间')
+            await window.cclinkStudio.fs.revealPath({
+              workspacePath: workspaceKey,
+              targetPath: imageResult.path,
+            })
+          },
+      copyImage: () => copyBase64ImageToClipboard(imageResult.content, imageResult.mimeType),
+    })
+  }, [imageResult, tabId, workspaceKey, isRemote, filePath])
+
+  const imageTarget = useCallback(
+    () => ({
+      kind: 'image-preview' as const,
+      workspaceKey,
+      tabId,
+      filePath,
+    }),
+    [filePath, tabId, workspaceKey],
+  )
+
+  const imageAction = useCallback(
+    async (
+      action: 'copyImage' | 'copyPath' | 'reveal',
+      source: 'toolbar' | 'shortcut' = 'toolbar',
+    ): Promise<void> => {
+      const result = await executeCommand('imagePreview.' + action, {
+        source,
+        target: imageTarget(),
+      })
+      if (!result.ok) showToast(result.message ?? '图片操作失败', 'error')
+    },
+    [executeCommand, imageTarget, showToast],
+  )
+
+  if (result.kind === 'model') {
+    const data = 'content' in result ? result : undefined
+    if (!data && remote)
+      return (
+        <>
+          <FilePreviewBar />
+          <div role="alert">远程模型缺少数据</div>
+        </>
+      )
+    return (
+      <ModelViewer
+        filePath={filePath}
+        loadContent={data ? async () => data.content : undefined}
+        contentExtension={data?.extension}
+      />
+    )
+  }
+  if (result.kind === 'gerber')
+    return (
+      <>
+        <FilePreviewBar title={filePath} fileName={result.geometry.entry} />
+        <GerberGeometryView geometry={result.geometry} />
+      </>
+    )
 
   if (result.kind === 'altium-drawing' || result.kind === 'altium-project') {
     return (
@@ -204,7 +261,9 @@ function FilePreviewContent({
         key={filePath}
         result={result}
         onOpenExternal={openExternal}
-        menu={{ tabId, workspaceKey }}
+        remoteRender={remote?.renderDrawing}
+        openDocument={remote?.openDocument}
+        menu={remote ? undefined : { tabId, workspaceKey }}
       />
     )
   }
@@ -218,11 +277,7 @@ function FilePreviewContent({
     )
   }
 
-  if (result.kind === 'spreadsheet-preview') {
-    return <SpreadsheetPreview key={filePath} result={result} onOpenExternal={openExternal} />
-  }
-
-  const openExternalButton = (
+  const openExternalButton = remote ? null : (
     <button
       type="button"
       className="page-bar-button collapsible"
@@ -235,13 +290,43 @@ function FilePreviewContent({
     </button>
   )
 
+  const fileBar = (
+    <FilePreviewBar
+      title={filePath}
+      fileName={'fileName' in result ? result.fileName : undefined}
+      right={openExternalButton}
+    />
+  )
+
+  if (result.kind === 'spreadsheet-preview') {
+    return <SpreadsheetPreview key={filePath} result={result} toolbar={fileBar} />
+  }
+
   if (result.kind === 'image') {
     return (
       <div className="file-preview image">
-        <PageBar
+        <FilePreviewBar
           title={result.path}
+          fileName={result.fileName}
           right={
             <>
+              <button
+                className="page-bar-button"
+                title="缩小"
+                onClick={() => setZoom(Math.max(25, (zoom || 100) - 25))}
+              >
+                −
+              </button>
+              <button className="page-bar-button" title="适应窗口" onClick={() => setZoom(0)}>
+                {zoom ? zoom + '%' : '适应窗口'}
+              </button>
+              <button
+                className="page-bar-button"
+                title="放大"
+                onClick={() => setZoom(Math.min(500, (zoom || 100) + 25))}
+              >
+                ＋
+              </button>
               <button
                 type="button"
                 className="page-bar-button collapsible"
@@ -262,22 +347,22 @@ function FilePreviewContent({
                 <IconLink size={13} />
                 <span className="page-bar-label">复制路径</span>
               </button>
-              <button
-                type="button"
-                className="page-bar-button collapsible collapsible-early"
-                title="在 Finder 中显示"
-                aria-label="在 Finder 中显示"
-                onClick={() => void imageAction('reveal')}
-              >
-                <IconFolder size={13} />
-                <span className="page-bar-label">在 Finder 中显示</span>
-              </button>
+              {!remote && (
+                <button
+                  type="button"
+                  className="page-bar-button collapsible collapsible-early"
+                  title="在 Finder 中显示"
+                  aria-label="在 Finder 中显示"
+                  onClick={() => void imageAction('reveal')}
+                >
+                  <IconFolder size={13} />
+                  <span className="page-bar-label">在 Finder 中显示</span>
+                </button>
+              )}
               {openExternalButton}
             </>
           }
-        >
-          <span className="page-bar-text">{result.fileName}</span>
-        </PageBar>
+        />
         <div
           className="file-preview-image-stage"
           tabIndex={0}
@@ -313,7 +398,26 @@ function FilePreviewContent({
             showContextMenu(buildKeyboardContextMenuInput(imageTarget(), event.currentTarget))
           }}
         >
-          <img src={`data:${result.mimeType};base64,${result.content}`} alt={result.fileName} />
+          {invalid ? (
+            <span role="alert">图片损坏或当前解码器不支持此格式</span>
+          ) : (
+            <img
+              onError={() => setInvalid(true)}
+              style={
+                zoom
+                  ? {
+                      maxWidth: 'none',
+                      maxHeight: 'none',
+                      zoom: zoom / 100,
+                      margin: 'auto',
+                      flexShrink: 0,
+                    }
+                  : undefined
+              }
+              src={`data:${result.mimeType};base64,${result.content}`}
+              alt={result.fileName}
+            />
+          )}
         </div>
       </div>
     )
@@ -325,43 +429,45 @@ function FilePreviewContent({
         <PdfPreview
           content={result.content}
           fileName={result.fileName}
-          filePath={result.path}
-          loadMs={state.loadMs}
-          toolbarActionLabel="系统打开"
-          onOpenExternal={openExternal}
+          filePath={remote ? undefined : result.path}
+          loadMs={loadMs}
+          externalAction={openExternalButton}
+          onOpenExternal={remote ? undefined : openExternal}
         />
       </div>
     )
   }
 
-  if (result.kind === 'media') {
+  if (result.kind === 'media' || result.kind === 'stream') {
+    const src =
+      result.kind === 'stream'
+        ? result.url
+        : result.playable && result.content && result.mimeType
+          ? 'data:' + result.mimeType + ';base64,' + result.content
+          : undefined
     return (
       <div className="file-preview media">
-        <PageBar title={result.path} right={openExternalButton}>
-          <span className="page-bar-text">{result.fileName}</span>
-        </PageBar>
-        {result.playable && result.content && result.mimeType ? (
+        {fileBar}
+        {src && !invalid ? (
           <div className="file-preview-media-stage">
             {result.mediaKind === 'video' ? (
-              <video controls src={`data:${result.mimeType};base64,${result.content}`} />
+              <video controls preload="metadata" src={src} onError={() => setInvalid(true)} />
             ) : (
-              <audio controls src={`data:${result.mimeType};base64,${result.content}`} />
+              <audio controls preload="metadata" src={src} onError={() => setInvalid(true)} />
             )}
           </div>
         ) : (
           <div className="file-preview-message">
             <div className="file-preview-message-title">已识别媒体素材</div>
             <div className="file-preview-message-detail">
-              {result.reason ?? '该媒体格式需要系统播放器或转码后预览。'}
+              {(result.kind === 'media' && result.reason) ||
+                '无法播放此媒体，请重新读取或使用其他播放器。'}
             </div>
-            <button
-              type="button"
-              title="用系统应用打开"
-              aria-label="用系统应用打开"
-              onClick={openExternal}
-            >
-              用系统应用打开
-            </button>
+            {!remote && (
+              <button type="button" onClick={openExternal}>
+                用系统应用打开
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -393,9 +499,7 @@ function FilePreviewContent({
       <div
         className={`file-preview office ${result.kind === 'presentation' ? 'presentation' : result.officeKind}`}
       >
-        <PageBar title={result.path} right={openExternalButton}>
-          <span className="page-bar-text">{result.fileName}</span>
-        </PageBar>
+        {fileBar}
         {result.kind === 'presentation' ? (
           <PptxPreview key={JSON.stringify([result.path, result.digest])} bytes={result.bytes}>
             {fallback}
@@ -409,17 +513,15 @@ function FilePreviewContent({
 
   return (
     <div className="file-preview">
+      {remote && fileBar}
       <div className="file-preview-message">
         <div className="file-preview-message-title">暂无内置预览器</div>
         <div className="file-preview-message-detail">{getPreviewFallbackReason(result)}</div>
-        <button
-          type="button"
-          title="用系统应用打开"
-          aria-label="用系统应用打开"
-          onClick={openExternal}
-        >
-          用系统应用打开
-        </button>
+        {!remote && (
+          <button type="button" onClick={openExternal}>
+            用系统应用打开
+          </button>
+        )}
       </div>
     </div>
   )
@@ -520,103 +622,4 @@ function renderOfficePreviewBlock(block: FsOfficePreviewBlock, index: number): R
       {block.text}
     </p>
   )
-}
-
-async function renderFilePreview(filePath: string): Promise<FsRenderResult> {
-  const fsApi = window.cclinkStudio.fs as typeof window.cclinkStudio.fs & {
-    renderFile?: (path: string) => Promise<FsRenderResult>
-  }
-
-  if (typeof fsApi.renderFile === 'function') {
-    try {
-      return await fsApi.renderFile(filePath)
-    } catch (error) {
-      if (!shouldUseLegacyReadFallback(error)) throw error
-    }
-  }
-
-  return renderFilePreviewFromReadFile(filePath)
-}
-
-async function renderFilePreviewFromReadFile(filePath: string): Promise<FsRenderResult> {
-  const extension = extensionFromPath(filePath)
-  const fileName = fileNameFromPath(filePath)
-
-  if (isImageFileExtension(extension)) {
-    const mimeType = imageMimeTypeForExtension(extension)
-    if (mimeType) {
-      const file = await window.cclinkStudio.fs.readFile(filePath)
-      const content = typeof file === 'string' ? file : file.content
-      return {
-        kind: 'image',
-        content,
-        encoding: 'base64',
-        mimeType,
-        fileName,
-        path: filePath,
-      }
-    }
-  }
-
-  if (extension === '.pdf') {
-    const file = await window.cclinkStudio.fs.readFile(filePath)
-    const content = typeof file === 'string' ? file : file.content
-    return {
-      kind: 'pdf',
-      content: decodePdfBase64(content),
-      encoding: 'binary',
-      mimeType: 'application/pdf',
-      fileName,
-      path: filePath,
-    }
-  }
-
-  if (isMediaFileExtension(extension)) {
-    const playable = isNativeMediaPreviewFileExtension(extension)
-    const mimeType = mediaMimeTypeForExtension(extension)
-    const fileStat = isVideoFileExtension(extension)
-      ? await window.cclinkStudio.fs.stat(filePath)
-      : null
-    const videoTooLarge = Boolean(fileStat && fileStat.size > 300 * 1024 * 1024)
-    const file = playable && !videoTooLarge ? await window.cclinkStudio.fs.readFile(filePath) : null
-    const content = file ? (typeof file === 'string' ? file : file.content) : undefined
-    return {
-      kind: 'media',
-      mediaKind: isVideoFileExtension(extension) ? 'video' : 'audio',
-      playable: playable && !videoTooLarge,
-      ...(playable && !videoTooLarge
-        ? {
-            content,
-            encoding: 'base64' as const,
-          }
-        : {}),
-      mimeType,
-      fileName,
-      path: filePath,
-      ...(playable && !videoTooLarge
-        ? {}
-        : {
-            reason: videoTooLarge
-              ? '视频超过 300MB，本地内嵌预览暂不加载。'
-              : '该媒体格式需要系统播放器或转码为 mp4/mov/webm/m4v 后预览。',
-          }),
-    }
-  }
-
-  return {
-    kind: 'unsupported',
-    reason: '当前窗口的预览 IPC 尚未就绪。请重试或重启应用后再预览此文件。',
-    fileName,
-    path: filePath,
-  }
-}
-
-function extensionFromPath(filePath: string): string {
-  const fileName = fileNameFromPath(filePath)
-  const index = fileName.lastIndexOf('.')
-  return index >= 0 ? fileName.slice(index).toLowerCase() : ''
-}
-
-function fileNameFromPath(filePath: string): string {
-  return filePath.split('/').pop() || filePath
 }

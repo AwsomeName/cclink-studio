@@ -1,6 +1,5 @@
 import { useToastStore } from '../../../components/common/Toast'
 import { useBrowserStore } from '../../../stores/browser-store'
-import { useCommandStore } from '../../../stores/command-store'
 import { useWorkspaceStore } from '../../../stores/workspace-store'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { useEditorStore } from '../../../stores/editor-store'
@@ -87,38 +86,39 @@ function renameTabLabel(context?: CommandContext): string {
   return '重命名标签'
 }
 
+const documentModes = ['markdown', 'source', 'html', 'preview'] as const
+function documentTab(context: CommandContext | undefined, mode: string) {
+  const { tabs, activeTabId } = useTabStore.getState()
+  const tab = tabs.find((item) => item.id === (tabIdFromContext(context) ?? activeTabId))
+  return tab?.filePath &&
+    (mode !== 'preview' || tab.type === 'remote-file') &&
+    contentPresentation(tab)?.options.some((option) => option.id === mode)
+    ? tab
+    : undefined
+}
+
 export function createTabContextCommands(): Command[] {
   return [
-    ...(['markdown', 'source', 'html'] as const).map(
+    ...documentModes.map(
       (mode): Command => ({
         id: `workbench.openAs.${mode}`,
-        label: { markdown: '以 Markdown 正文打开', source: '以源码打开', html: '用浏览器预览' }[
-          mode
-        ],
+        label: {
+          markdown: '以 Markdown 正文打开',
+          source: '以源码打开',
+          html: '用浏览器预览',
+          preview: '查看图形预览',
+        }[mode],
         category: '打开方式',
-        enabled: (context) => {
-          const tab = useTabStore
-            .getState()
-            .tabs.find(
-              (item) =>
-                item.id === (tabIdFromContext(context) ?? useTabStore.getState().activeTabId),
-            )
-          return Boolean(
-            tab?.filePath && contentPresentation(tab)?.options.some((option) => option.id === mode),
-          )
-        },
+        enabled: (context) => Boolean(documentTab(context, mode)),
         action: async (context) => {
-          const tab = useTabStore
-            .getState()
-            .tabs.find(
-              (item) =>
-                item.id === (tabIdFromContext(context) ?? useTabStore.getState().activeTabId),
-            )
-          if (
-            !tab?.filePath ||
-            !contentPresentation(tab)?.options.some((option) => option.id === mode)
-          )
-            throw new Error('当前内容不支持此打开方式')
+          const tab = documentTab(context, mode)
+          if (!tab?.filePath) throw new Error('当前内容不支持此打开方式')
+          if (tab.type === 'remote-file') {
+            useTabStore
+              .getState()
+              .setEditorPresentation(tab.id, mode === 'source' ? 'source' : 'markdown')
+            return
+          }
           // Inspect the live rich document before unmounting; retain the same EditorStore buffer.
           if (tab.type === 'editor') await runEditorSaveGuard(tab.filePath)
           const stillCurrent = (): boolean =>
@@ -155,7 +155,8 @@ export function createTabContextCommands(): Command[] {
             })
             if (preview && useBrowserStore.getState().tabs[preview.id])
               await window.cclinkStudio.browser.reload(preview.id)
-          } else if (mode !== 'html') useTabStore.getState().setEditorPresentation(tab.id, mode)
+          } else if (mode !== 'html' && mode !== 'preview')
+            useTabStore.getState().setEditorPresentation(tab.id, mode)
         },
       }),
     ),
@@ -247,35 +248,6 @@ export function createTabContextCommands(): Command[] {
         const tab = desktopTabFromContext(context)
         if (!tab) throw new Error('远程桌面标签已不存在')
         useTabStore.getState().setDesktopIdentity(tab.id, null)
-      },
-    },
-    {
-      id: 'workbench.openHtmlAlternative',
-      label: '切换 HTML 打开方式',
-      contextOnly: true,
-      category: 'Tab',
-      contextLabel: (context) => {
-        const tabId = tabIdFromContext(context)
-        const tab = useTabStore.getState().tabs.find((item) => item.id === tabId)
-        return tab?.type === 'browser' ? '以文本打开' : '用浏览器打开'
-      },
-      visible: (context) => {
-        const tabId = tabIdFromContext(context)
-        const tab = useTabStore.getState().tabs.find((item) => item.id === tabId)
-        return Boolean(tab && isHtmlFilePath(tab.filePath))
-      },
-      action: async (context) => {
-        const tab = useTabStore
-          .getState()
-          .tabs.find((item) => item.id === tabIdFromContext(context))
-        if (!tab?.filePath) throw new Error('HTML 标签页已不存在')
-        const result = await useCommandStore
-          .getState()
-          .executeCommand(
-            `workbench.openAs.${tab.type === 'browser' ? 'source' : 'html'}`,
-            context ?? { source: 'palette' },
-          )
-        if (!result.ok) throw new Error(result.message ?? '打开方式切换失败')
       },
     },
     ...(['copy-url', 'open-external'] as const).map(
@@ -399,16 +371,7 @@ export function createTabContextCommands(): Command[] {
 }
 
 export const tabMenuContributions: MenuContribution[] = [
-  // Compatibility owner for the legacy command; the unified open-as entries supersede its menu.
-  {
-    id: 'tab.html-alternative',
-    targetKinds: ['tab'],
-    group: '30-open',
-    order: 10,
-    commandId: 'workbench.openHtmlAlternative',
-    when: () => false,
-  },
-  ...(['markdown', 'source', 'html'] as const).map(
+  ...documentModes.map(
     (mode): MenuContribution => ({
       id: `tab.open-as-${mode}`,
       targetKinds: ['tab'],

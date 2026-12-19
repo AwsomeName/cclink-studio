@@ -1,3 +1,4 @@
+import { openRemoteFile, refreshRemoteTree } from '../cclink-remote/remote-file-navigation'
 import {
   EDIT_PAUSE,
   shouldEnqueue,
@@ -515,10 +516,7 @@ function CodexHostController({
         {
           id: 'tree',
           label: '刷新文件树',
-          onInvoke: () =>
-            window.dispatchEvent(
-              new CustomEvent('codexhost-refresh-tree', { detail: workspaceRefKey(workspaceRef) }),
-            ),
+          onInvoke: () => refreshRemoteTree(workspaceRef),
         },
       ],
     })
@@ -587,6 +585,9 @@ function CodexHostController({
     if (card.permission) permissions.push(card.permission)
   }
   const facts: ProjectSession = {
+    onOpenFilePath: (path) => {
+      if (!openRemoteFile(workspaceRef, path)) setError('无法打开此项目外的文件')
+    },
     runtime: 'remote',
     context: { activeWorkspaceRef: workspaceRef, scope: { kind: 'all' } },
     variant,

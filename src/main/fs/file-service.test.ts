@@ -1205,7 +1205,7 @@ describe('FileService', () => {
   it('renders image files as image previews', async () => {
     const service = createFileService()
     const filePath = join(tempDir, 'pixel.png')
-    const content = Buffer.from([0x89, 0x50, 0x4e, 0x47])
+    const content = Buffer.from('89504e470d0a1a0a', 'hex')
     await writeFile(filePath, content)
 
     await expect(service.renderFile(filePath)).resolves.toMatchObject({
@@ -1215,6 +1215,18 @@ describe('FileService', () => {
       mimeType: 'image/png',
       fileName: 'pixel.png',
     })
+  })
+
+  it('uses the byte signature for mislabeled images and refuses a non-PDF', async () => {
+    const service = createFileService()
+    const target = join(tempDir, 'sample.jpg')
+    await writeFile(target, Buffer.from('89504e470d0a1a0a', 'hex'))
+    expect(await service.renderFile(target)).toMatchObject({ kind: 'image', mimeType: 'image/png' })
+    await writeFile(target, 'not an image')
+    expect(await service.renderFile(target)).toMatchObject({ kind: 'unsupported' })
+    const pdf = join(tempDir, 'sample.pdf')
+    await writeFile(pdf, 'not a pdf')
+    expect(await service.renderFile(pdf)).toMatchObject({ kind: 'unsupported' })
   })
 
   it('renders pdf files as pdf previews', async () => {

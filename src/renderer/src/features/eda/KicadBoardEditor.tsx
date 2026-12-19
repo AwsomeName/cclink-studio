@@ -1,3 +1,5 @@
+import { KicadToolbar } from './KicadToolbar'
+import { BoardLayers, useBoardLayers, fitBoardView } from './board-view'
 import { BoardAutorouteDialog } from './BoardAutorouteDialog'
 /**
  * Studio's own KiCad board editor (ADR 0054, MVP-3: placement). Drawn by Studio from the file
@@ -116,30 +118,6 @@ function parse(text: string, reader?: BoardReader): ParsedBoard | { error: strin
   }
 }
 
-const LAYER_GROUPS: Array<{ key: string; label: string; layers: string[]; on: boolean }> = [
-  { key: 'F.Cu', label: '顶层铜', layers: ['F.Cu'], on: true },
-  { key: 'In', label: '内层铜', layers: [], on: true },
-  { key: 'B.Cu', label: '底层铜', layers: ['B.Cu'], on: true },
-  { key: 'pad', label: '焊盘与过孔', layers: ['pad', 'via', 'hole'], on: true },
-  { key: 'F.SilkS', label: '顶层丝印', layers: ['F.SilkS'], on: true },
-  { key: 'B.SilkS', label: '底层丝印', layers: ['B.SilkS'], on: true },
-  { key: 'Edge.Cuts', label: '板框', layers: ['Edge.Cuts'], on: true },
-  { key: 'Fab', label: '装配层', layers: ['F.Fab', 'B.Fab'], on: false },
-  { key: 'CrtYd', label: '占位框', layers: ['F.CrtYd', 'B.CrtYd'], on: false },
-  {
-    key: 'User',
-    label: '用户层',
-    layers: ['Dwgs.User', 'Cmts.User', 'Eco1.User', 'Eco2.User'],
-    on: true,
-  },
-  {
-    key: 'Mask',
-    label: '阻焊/钢网',
-    layers: ['F.Mask', 'B.Mask', 'F.Paste', 'B.Paste'],
-    on: false,
-  },
-]
-
 export function KicadBoardEditor({
   filePath,
   tabId,
@@ -169,9 +147,8 @@ export function KicadBoardEditor({
       }
     | null
   >(null)
-  const [shown, setShown] = useState<Record<string, boolean>>(
-    Object.fromEntries(LAYER_GROUPS.map((group) => [group.key, group.on])),
-  )
+  const layers = useBoardLayers()
+  const { visibleLayer } = layers
   const [ratsnestOn, setRatsnestOn] = useState(true)
   const [autoroute, setAutoroute] = useState(false)
   const [showUnrouted, setShowUnrouted] = useState(false)
@@ -389,17 +366,6 @@ export function KicadBoardEditor({
     }
   }, [snapshot?.review, snapshot?.text, model])
 
-  const visibleLayer = useCallback(
-    (layer: string): boolean => {
-      for (const group of LAYER_GROUPS) {
-        if (group.layers.includes(layer)) return shown[group.key] ?? true
-      }
-      if (/^In\d+\.Cu$/.test(layer)) return shown.In ?? true
-      return true
-    },
-    [shown],
-  )
-
   // After a drag, the tracks that followed are checked against KiCad's rules; conflicts are
   // marked until the next change.
   const [checkTracks, setCheckTracks] = useState<string[] | null>(null)
@@ -483,52 +449,9 @@ export function KicadBoardEditor({
     return () => observer.disconnect()
   }, [snapshot === null])
 
-  const fitBounds = useCallback((): {
-    minX: number
-    minY: number
-    maxX: number
-    maxY: number
-  } | null => {
-    if (!model) return null
-    const outline = boardBounds(model.board)
-    if (outline) return outline
-    if (model.items.length === 0) return { minX: 80, minY: 60, maxX: 180, maxY: 140 }
-    return model.items.reduce(
-      (acc, item) => ({
-        minX: Math.min(acc.minX, item.bounds.minX),
-        minY: Math.min(acc.minY, item.bounds.minY),
-        maxX: Math.max(acc.maxX, item.bounds.maxX),
-        maxY: Math.max(acc.maxY, item.bounds.maxY),
-      }),
-      { ...model.items[0].bounds },
-    )
-  }, [model])
-
   const fit = useCallback(() => {
-    const bounds = fitBounds()
-    if (!bounds || size.width === 0) return
-    // Include footprints placed outside the outline by "update from schematic".
-    const all = model?.items.length
-      ? model.items.reduce(
-          (acc, item) => ({
-            minX: Math.min(acc.minX, item.bounds.minX),
-            minY: Math.min(acc.minY, item.bounds.minY),
-            maxX: Math.max(acc.maxX, item.bounds.maxX),
-            maxY: Math.max(acc.maxY, item.bounds.maxY),
-          }),
-          bounds,
-        )
-      : bounds
-    const pad = 5
-    const width = all.maxX - all.minX + pad * 2
-    const height = all.maxY - all.minY + pad * 2
-    const scale = Math.max(0.5, Math.min(size.width / width, size.height / height))
-    setView({
-      scale,
-      x: all.minX - pad - (size.width / scale - width) / 2,
-      y: all.minY - pad - (size.height / scale - height) / 2,
-    })
-  }, [fitBounds, model, size])
+    if (model && size.width > 0) setView(fitBoardView(model, size))
+  }, [model, size])
 
   useEffect(() => {
     if (model && !view && size.width > 0) fit()
@@ -1029,7 +952,6 @@ export function KicadBoardEditor({
   const moving = hiddenWhileDragging
   const line = view ? Math.max(0.05, 1.5 / view.scale) : 0.1
   const selected = selectedFootprints.length === 1 ? selectedFootprints[0] : null
-  const innerLayers = board.layers.filter((layer) => /^In\d+\.Cu$/.test(layer.name))
   const drcStale = drc.status === 'done' && drc.revision !== snapshot.revision
   const matches = search.query.trim()
     ? board.footprints.filter((fp) =>
@@ -1046,33 +968,47 @@ export function KicadBoardEditor({
       data-testid="kicad-board-editor"
       data-revision={snapshot.revision}
     >
-      <div className="sch-toolbar">
-        <span className="sch-title" title={snapshot.path}>
-          {snapshot.fileName}
-          {snapshot.dirty && (
-            <span className="sch-dirty" title="有未保存的修改">
-              ●
+      <KicadToolbar
+        fileName={snapshot.fileName}
+        path={snapshot.path}
+        dirty={snapshot.dirty}
+        saving={doc.saving}
+        onSave={() => void save()}
+        scale={view?.scale}
+        search={
+          search.open ? (
+            <span className="sch-search">
+              <input
+                autoFocus
+                placeholder="位号或值"
+                value={search.query}
+                onChange={(event) => setSearch({ open: true, query: event.target.value })}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && matches[0]) {
+                    setSelection([matches[0].uuid])
+                    centerOn(matches[0].at)
+                  }
+                  if (event.key === 'Escape') {
+                    setSearch({ open: false, query: '' })
+                    rootRef.current?.focus()
+                  }
+                }}
+              />
+              <span className="sch-search-count">
+                {search.query ? (matches.length ? `${matches.length}` : '无') : ''}
+              </span>
             </span>
-          )}
-        </span>
-        <span className="sch-sep" />
-        <button
-          type="button"
-          onClick={() => void updateFromSchematic()}
-          disabled={update.running}
-          title="按原理图添加封装、更新值和网络（需先保存原理图）"
-        >
-          {update.running ? '更新中…' : '⇣ 从原理图更新'}
-        </button>
-        <button
-          type="button"
-          className={outlineForm.open ? 'on' : ''}
-          onClick={() => setOutlineForm({ ...outlineForm, open: !outlineForm.open })}
-          title="画矩形板框（Edge.Cuts）"
-        >
-          ▭ 板框
-        </button>
-        <span className="sch-sep" />
+          ) : (
+            <button
+              type="button"
+              onClick={() => setSearch({ open: true, query: '' })}
+              title="搜索（⌘F）"
+            >
+              ⌕ 搜索
+            </button>
+          )
+        }
+      >
         <button
           type="button"
           className={routing.active ? 'on' : ''}
@@ -1226,38 +1162,6 @@ export function KicadBoardEditor({
           ↷
         </button>
         <span className="sch-sep" />
-        {search.open ? (
-          <span className="sch-search">
-            <input
-              autoFocus
-              placeholder="位号或值"
-              value={search.query}
-              onChange={(event) => setSearch({ open: true, query: event.target.value })}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' && matches[0]) {
-                  setSelection([matches[0].uuid])
-                  centerOn(matches[0].at)
-                }
-                if (event.key === 'Escape') {
-                  setSearch({ open: false, query: '' })
-                  rootRef.current?.focus()
-                }
-              }}
-            />
-            <span className="sch-search-count">
-              {search.query ? (matches.length ? `${matches.length}` : '无') : ''}
-            </span>
-          </span>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setSearch({ open: true, query: '' })}
-            title="搜索（⌘F）"
-          >
-            ⌕ 搜索
-          </button>
-        )}
-        <span className="sch-spacer" />
         <button
           type="button"
           onClick={() => void runDrc()}
@@ -1273,17 +1177,24 @@ export function KicadBoardEditor({
         >
           导出生产文件
         </button>
+        <span className="sch-sep" />
         <button
           type="button"
-          className="primary"
-          onClick={() => void save()}
-          disabled={doc.saving || !snapshot.dirty}
-          title="保存（⌘S），保存前 KiCad 会校验文件"
+          onClick={() => void updateFromSchematic()}
+          disabled={update.running}
+          title="按原理图添加封装、更新值和网络（需先保存原理图）"
         >
-          {doc.saving ? '保存中…' : '保存'}
+          {update.running ? '更新中…' : '⇣ 从原理图更新'}
         </button>
-        <span className="sch-zoom">{view ? `${Math.round((view.scale / 3.78) * 100)}%` : ''}</span>
-      </div>
+        <button
+          type="button"
+          className={outlineForm.open ? 'on' : ''}
+          onClick={() => setOutlineForm({ ...outlineForm, open: !outlineForm.open })}
+          title="画矩形板框（Edge.Cuts）"
+        >
+          ▭ 板框
+        </button>
+      </KicadToolbar>
 
       {outlineForm.open && (
         <form
@@ -1767,26 +1678,7 @@ export function KicadBoardEditor({
           )}
           <div className="sch-field">
             <label>图层</label>
-            {LAYER_GROUPS.filter((group) => group.key !== 'In' || innerLayers.length > 0).map(
-              (group) => (
-                <label key={group.key} className="pcb-layer">
-                  <input
-                    type="checkbox"
-                    checked={shown[group.key] ?? true}
-                    onChange={(event) => setShown({ ...shown, [group.key]: event.target.checked })}
-                  />
-                  <i
-                    style={{
-                      background:
-                        group.key === 'pad'
-                          ? PCB_COLORS.pad
-                          : (PCB_COLORS[group.layers[0] ?? 'In1.Cu'] ?? '#7fc87f'),
-                    }}
-                  />
-                  {group.label}
-                </label>
-              ),
-            )}
+            <BoardLayers board={board} layers={layers} />
             <label className="pcb-layer">
               <input
                 type="checkbox"

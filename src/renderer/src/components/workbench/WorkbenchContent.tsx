@@ -5,7 +5,6 @@ import {
 } from '../../features/personal-app/RegisteredApplication'
 import { WorkspaceSettingsForm } from '../../features/workspace-open/WorkspaceSettingsForm'
 import { ProjectProgressView } from '../../features/workspace-open/ProjectProgressView'
-import { CodexHostFileViewer } from '../../features/codexhost-workspace/CodexHostFileViewer'
 import { OwnerTabView } from '../../features/owner/owner-panel'
 import { RemoteDesktopTab } from '../../features/remote-desktop/RemoteDesktopTab'
 import { RemoteDesktopPageBar } from '../../features/remote-desktop/desktop-controls'
@@ -51,18 +50,17 @@ import { WebResourceDetailTab } from '../../features/web-resources/WebResourceDe
 import { WebAffairTab } from '../../features/web-affairs/WebAffairTab'
 import { WebAffairDraftTab } from '../../features/web-affairs/WebAffairDraftTab'
 import { ArticlePublishingTab } from '../../features/article-publishing/ArticlePublishingTab'
-import { FilePreview } from './FilePreview'
+import { FilePreview, FilePreviewSurface } from './FilePreview'
 import { AndroidDisplay } from './AndroidDisplay'
 import { GerberLayerPreview } from './GerberLayerPreview'
 import { MarkdownEditor } from './MarkdownEditor'
 import { SourceTextEditor } from './SourceTextEditor'
-import { ModelViewer } from './ModelViewer'
 import { CadScriptVersionView } from '../../features/cad/CadScriptVersionView'
 import { parseCadScriptVersionPath } from '../../features/cad/cad-script-versions'
 import { WorkbenchAgentConversation } from './WorkbenchAgentConversation'
 import { WeChatPreview } from './wechat/WeChatPreview'
 import type { TerminalOutputLine } from '../../stores/terminal-store'
-import { isMarkdownPath } from '../../utils/content-presentation'
+import { contentPresentation } from '../../utils/content-presentation'
 import {
   pasteClipboardToTerminal,
   registerTerminalContextSurface,
@@ -257,24 +255,19 @@ export function WorkbenchContent({
                 </main>
               )}
             {activeTab.type === 'agent-role' && <AgentRoleDetailTab tab={activeTab} />}
-            {activeTab.type === 'remote-file' &&
-              activeTab.remoteFile &&
-              (activeTab.workspaceRef?.kind === 'remote' &&
-              activeTab.workspaceRef.transport === 'codexhost' ? (
-                <CodexHostFileViewer
-                  key={activeTab.id}
-                  tab={activeTab}
-                  workspaceRef={activeTab.workspaceRef}
-                />
-              ) : (
-                <RemoteFileViewer
-                  key={`${activeTab.id}:${activeTab.remoteFile.serverId}:${activeTab.remoteFile.workspaceId}:${activeTab.remoteFile.path}`}
-                  tab={activeTab}
-                />
-              ))}
+            {activeTab.type === 'remote-file' && activeTab.remoteFile && (
+              <RemoteFileViewer
+                key={JSON.stringify([
+                  activeTab.id,
+                  activeTab.remoteFile.serverId,
+                  activeTab.remoteFile.workspaceId,
+                  activeTab.remoteFile.path,
+                ])}
+                tab={activeTab}
+              />
+            )}
             {activeTab.type === 'editor' &&
-              (activeTab.filePath &&
-              (!isMarkdownPath(activeTab.filePath) || activeTab.editorPresentation === 'source') ? (
+              (activeTab.filePath && contentPresentation(activeTab)?.selected === 'source' ? (
                 <SourceTextEditor
                   key={activeTab.filePath}
                   filePath={activeTab.filePath}
@@ -323,7 +316,14 @@ export function WorkbenchContent({
                   workspaceRef={activeTab.workspaceRef ?? activeWorkspaceRef}
                 />
               ) : (
-                <ModelViewer key={activeTab.filePath} filePath={activeTab.filePath} />
+                <FilePreviewSurface
+                  key={activeTab.filePath}
+                  filePath={activeTab.filePath}
+                  tabId={activeTab.id}
+                  workspaceKey={workspaceRefKey(activeTab.workspaceRef ?? activeWorkspaceRef)}
+                  result={{ kind: 'model' }}
+                  openExternal={() => void window.cclinkStudio.fs.openPath(activeTab.filePath!)}
+                />
               ))}
             {conversationTarget?.kind === 'local-agent' && (
               <WorkbenchAgentConversation

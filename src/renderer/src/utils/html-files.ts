@@ -1,3 +1,4 @@
+import { fileFormat } from '@shared/file-types'
 export interface HtmlTabDraft {
   type: 'browser' | 'editor'
   title: string
@@ -6,22 +7,15 @@ export interface HtmlTabDraft {
   initialUrl?: string
 }
 
-const HTML_EXTENSIONS = new Set(['.html', '.htm'])
-
-export function isHtmlFileExtension(extension?: string): boolean {
-  return HTML_EXTENSIONS.has(extension?.toLowerCase() ?? '')
-}
-
-export function isHtmlFilePath(filePath?: string): boolean {
-  if (!filePath) return false
-  const fileName = filePath.split(/[\\/]/).pop() ?? ''
-  const extensionIndex = fileName.lastIndexOf('.')
-  return extensionIndex >= 0 && isHtmlFileExtension(fileName.slice(extensionIndex))
+export { isHtmlFileExtension } from '@shared/file-types'
+export function isHtmlFilePath(path?: string) {
+  return !!path && fileFormat(path) === 'html'
 }
 
 export function toLocalFileUrl(filePath: string): string {
   const url = new URL('file:///')
-  url.pathname = filePath
+  // URL.pathname preserves escape sequences. A filesystem path contains literal percent signs.
+  url.pathname = filePath.replaceAll('%', '%25')
   return url.href
 }
 

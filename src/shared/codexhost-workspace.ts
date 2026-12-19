@@ -83,13 +83,3 @@ export interface CodexHostSearch {
   hits: { path: string; line?: number }[]
   partial: boolean
 }
-export type CodexHostPreview =
-  | { kind: 'text'; text: string; prefix?: { shown: number; total: number } }
-  | { kind: 'media'; id: string; url: string; mediaKind: 'video' | 'audio' }
-  | { kind: 'altium'; drawing: import('./altium-preview').AltiumDrawingPreview }
-  | { kind: 'gerber'; geometry: import('./ipc/hardware').GerberLayerGeometry }
-  | { kind: 'pdf'; content: string }
-  /** Whole-file base64 for the 3D viewer; remote STEP arrives converted to STL. */
-  | { kind: 'model'; content: string; extension: string }
-  | { kind: 'image'; url: string }
-  | { kind: 'placeholder'; bytes: number; reason: string }

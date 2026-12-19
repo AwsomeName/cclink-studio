@@ -77,7 +77,7 @@ Workbench Editor Tab
 - 保存的 HTML 可离线携带已内嵌图片。复制到公众号会携带同一 HTML 和图片数据，但微信后台
   是否接受、压缩或重新上传图片由微信编辑器决定，粘贴后仍需人工检查。
 
-Markdown S 级保持单一所见即所得文档体验，只支持明确列出的常用 Markdown。完整图片和表格交互、保存冲突以及选区带行号发送到会话已完成。Frontmatter、Mermaid 图表、原始 HTML、MDX、公式、脚注和 directives 不在本轮范围。AI 行内改写、翻译、续写等能力属于后续专项。
+Markdown S 级保持单一所见即所得文档体验，只支持明确列出的常用 Markdown。完整图片和表格交互、保存冲突以及选区带行号发送到会话已完成。本地与远程 Markdown 共用 Mermaid 图表预览，点击编辑仅对可写正文开放。Frontmatter、原始 HTML、MDX、公式、脚注和 directives 不在首轮范围。AI 行内改写、翻译、续写等能力属于后续专项。
 
 ## MCP 工具集成 ✅ 已实现
 

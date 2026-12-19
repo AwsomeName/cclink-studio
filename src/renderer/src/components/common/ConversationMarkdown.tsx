@@ -1,12 +1,16 @@
 import type { ReactNode } from 'react'
+import { decodeFileLinkPath } from '@shared/remote-file-path'
 import type Token from 'markdown-it/lib/token.mjs'
-import { openHttpUrlInNewBrowserTab } from '../../features/browser/browser-link-navigation'
-import { copyTextToClipboard } from '../../utils/clipboard'
+import {
+  openHttpUrlInNewBrowserTab,
+  normalizeHttpUrl,
+} from '../../features/browser/browser-link-navigation'
+import { copyMarkdownCode } from '../../features/markdown/copy-markdown-code'
 import { MessageImageCard } from './MessageImageCard'
 import { IconClipboard } from './Icons'
-import { useToastStore } from './Toast'
 import {
   conversationMarkdown,
+  startsWithShellCommand,
   runnableCodeBlock,
 } from '../../features/terminal/conversation-command'
 import {
@@ -162,7 +166,7 @@ function renderContainerToken(
   options: ConversationMarkdownRenderOptions,
 ): ReactNode {
   if (token.type === 'link_open') {
-    const href = normalizeConversationHttpUrl(token.attrGet('href'))
+    const href = normalizeHttpUrl(token.attrGet('href'))
     if (!href) {
       const openLocal = options.resolveLocalLink?.(token.attrGet('href') ?? '')
       if (openLocal)
@@ -268,7 +272,7 @@ function renderLeafToken(
     case 'hardbreak':
       return <br key={key} />
     case 'code_inline': {
-      const filePath = normalizeConversationMarkdownFilePath(token.content)
+      const filePath = normalizeConversationMarkdownFilePath(token.content, 'inline')
       if (filePath && options.onOpenFilePath) {
         return (
           <button
@@ -341,15 +345,6 @@ function ConversationCodeBlock({
 }): React.ReactElement {
   const copyLabel = language ? `复制 ${language} 代码块` : '复制代码块'
 
-  const handleCopy = async (): Promise<void> => {
-    try {
-      await copyTextToClipboard(code)
-      useToastStore.getState().show('代码块已复制', 'success')
-    } catch (error) {
-      useToastStore.getState().show(`复制失败: ${String(error)}`, 'error')
-    }
-  }
-
   return (
     <div className="conversation-markdown-code-block">
       <div className="conversation-markdown-code-actions">
@@ -357,7 +352,7 @@ function ConversationCodeBlock({
         <button
           type="button"
           className="conversation-markdown-code-copy"
-          onClick={() => void handleCopy()}
+          onClick={() => void copyMarkdownCode(code)}
           title={copyLabel}
           aria-label={copyLabel}
         >
@@ -372,27 +367,18 @@ function ConversationCodeBlock({
   )
 }
 
-export function normalizeConversationHttpUrl(value: string | null): string | null {
-  if (!value) return null
-  try {
-    const url = new URL(value)
-    return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null
-  } catch {
-    return null
-  }
-}
+export { normalizeHttpUrl as normalizeConversationHttpUrl }
 
-export function normalizeConversationMarkdownFilePath(value: string | null): string | null {
-  let path = value?.trim()
-  if (!path || path.includes('\0') || /[\r\n]/u.test(path)) return null
-  if (path.includes('%')) {
-    try {
-      path = decodeURI(path)
-    } catch {
-      return null
-    }
-  }
-  if (!/\.(?:md|markdown)$/iu.test(path)) return null
+export function normalizeConversationMarkdownFilePath(
+  value: string | null,
+  source: 'href' | 'inline' = 'href',
+): string | null {
+  if (!value) return null
+  const path = source === 'href' ? decodeFileLinkPath(value) : value.trim()
+  if (!path || !/\.[a-z0-9_+-]{1,18}$/iu.test(path) || /[\u0000-\u001f\u007f<>]/u.test(path))
+    return null
+  if (source === 'inline' && (/^v?\d+(?:\.\d+)+$/iu.test(path) || startsWithShellCommand(path)))
+    return null
   if (/^[a-z][a-z\d+.-]*:/iu.test(path) && !/^[a-z]:[\\/]/iu.test(path)) return null
   return path
 }

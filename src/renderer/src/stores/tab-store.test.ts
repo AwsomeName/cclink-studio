@@ -54,13 +54,42 @@ describe('useTabStore', () => {
       activeTabId: 'remote-file-1',
     })
 
-    useTabStore
-      .getState()
-      .rebaseRemoteFilePaths('agent-1', 'workspace-1', 'C:\\project\\docs', 'C:\\project\\guide')
+    const original = useTabStore.getState().tabs[1]
+    const ref = {
+      kind: 'remote',
+      transport: 'cclink',
+      endpointId: 'agent-1',
+      workspaceId: 'workspace-1',
+      path: 'C:\\project',
+    } as const
+    useTabStore.setState({
+      tabs: [
+        ...useTabStore.getState().tabs,
+        { ...original, id: 'other-provider', workspaceRef: { ...ref, transport: 'codexhost' } },
+        {
+          ...original,
+          id: 'other-root',
+          workspaceRef: { ...ref, path: 'C:\\' },
+          remoteFile: { ...original.remoteFile!, workspacePath: 'C:\\' },
+        },
+      ],
+    })
+    useTabStore.getState().rebaseRemoteFilePaths(ref, 'C:\\project\\docs', 'C:\\project\\guide')
     expect(useTabStore.getState().tabs[1].remoteFile?.path).toBe('C:\\project\\guide\\README.md')
+    expect(
+      useTabStore
+        .getState()
+        .tabs.slice(2)
+        .map((t) => t.remoteFile?.path),
+    ).toEqual([original.remoteFile?.path, original.remoteFile?.path])
 
-    useTabStore.getState().closeRemoteFilePaths('agent-1', 'workspace-1', 'C:\\project\\guide')
-    expect(useTabStore.getState().tabs.map((tab) => tab.id)).toEqual(['browser'])
+    useTabStore.getState().closeRemoteFilePaths(ref, 'C:\\project\\guide')
+    useTabStore.getState().closeRemoteFilePaths(ref, 'C:\\project\\docs')
+    expect(useTabStore.getState().tabs.map((tab) => tab.id)).toEqual([
+      'browser',
+      'other-provider',
+      'other-root',
+    ])
     expect(useTabStore.getState().activeTabId).toBe('browser')
   })
 
@@ -111,6 +140,7 @@ describe('useTabStore', () => {
         filePath: '/Users/test/README.md',
       })
       const firstId = useTabStore.getState().activeTabId
+      useTabStore.getState().updateTabDirty(firstId!, true)
 
       useTabStore.getState().openTab({
         type: 'editor',
@@ -121,6 +151,7 @@ describe('useTabStore', () => {
 
       const state = useTabStore.getState()
       expect(state.tabs).toHaveLength(2) // browser + 1 editor
+      expect(state.tabs.find((t) => t.id === firstId)?.dirty).toBe(true)
       expect(state.activeTabId).toBe(firstId)
     })
 

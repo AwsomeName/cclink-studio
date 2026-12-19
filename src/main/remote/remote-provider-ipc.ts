@@ -1,3 +1,6 @@
+import { projectRemoteText } from './text-preview'
+import { basename } from 'node:path'
+import type { DocumentViews } from '../browser/document-views'
 import { z } from 'zod'
 import { bindIpcParser } from '../../shared/ipc/contract'
 import { remoteIpc } from '../../shared/ipc/remote'
@@ -53,7 +56,131 @@ function unavailableStatus(ref: RemoteWorkspaceRef): RemoteStatus {
 export function registerRemoteProviderIpc(
   resolve: RemoteProviderResolver,
   guard: TrustedRendererGuard,
+  documents?: () => DocumentViews | undefined,
 ): void {
+  const id = z.string().uuid()
+  const file = z
+    .object({ ref: anyRemoteWorkspaceRefSchema, path: remoteWorkspacePathSchema })
+    .strict()
+  const preview = file.extend({
+    options: z
+      .object({
+        altiumLayer: z.string().max(256).optional(),
+        altiumShowHidden: z.boolean().optional(),
+      })
+      .strict()
+      .optional(),
+  })
+  const owners = new WeakMap<Electron.WebContents, Set<RemoteProvider>>()
+  const failure = (message: string) => ({ success: false as const, error: { message } })
+  registerTrustedIpcContract(
+    bindIpcParser(remoteIpc.preview, (args) => z.tuple([preview]).parse(args)),
+    guard,
+    async (event, input) => {
+      const provider = resolve(input.ref.transport)
+      if (!provider) return failure(unavailableError(input.ref.transport).message)
+      if (!provider.preview) {
+        if (input.options) return failure('当前设备不支持图层预览')
+        const response = await provider.readFile({ ref: input.ref, path: input.path })
+        if (!response.success || !response.file) {
+          const message = response.error || '远程文件读取失败'
+          return failure(
+            message.includes('二进制') ? '当前连接只能读取文本，无法预览此二进制文件' : message,
+          )
+        }
+        const { content, complete, sha256 } = response.file
+        const rendered = complete
+          ? await projectRemoteText(input.ref, input.path, content).catch(() => undefined)
+          : undefined
+        return {
+          success: true as const,
+          value: { kind: 'text' as const, text: content, complete, sha256, rendered },
+        }
+      }
+      const sender = event.sender,
+        owner = sender.id,
+        frame = event.senderFrame
+      let providers = owners.get(sender)
+      if (!providers) {
+        const active = new Set<RemoteProvider>()
+        owners.set(sender, active)
+        providers = active
+        const close = () => {
+          for (const item of active) item.closeMedia?.(owner)
+          active.clear()
+        }
+        sender.on('did-start-navigation', (details) => {
+          if (details.isMainFrame && !details.isSameDocument) close()
+        })
+        sender.on('render-process-gone', close)
+        sender.once('destroyed', close)
+      }
+      providers.add(provider)
+      try {
+        const value = await provider.preview(input.ref, input.path, input.options, owner)
+        if (sender.isDestroyed() || !frame || frame.detached || sender.mainFrame !== frame) {
+          if (value.kind === 'stream') provider.closeMedia?.(owner, value.id)
+          return failure('预览已关闭')
+        }
+        return { success: true as const, value }
+      } catch {
+        return failure('文件不可访问、已变化或超出工作空间，请重新读取')
+      }
+    },
+  )
+  registerTrustedIpcContract(
+    bindIpcParser(remoteIpc.closeMedia, (args) =>
+      z.tuple([z.object({ ref: anyRemoteWorkspaceRefSchema, id }).strict()]).parse(args),
+    ),
+    guard,
+    (event, input) => resolve(input.ref.transport)?.closeMedia?.(event.sender.id, input.id),
+  )
+  registerTrustedIpcContract(
+    bindIpcParser(remoteIpc.download, (args) => z.tuple([file]).parse(args)),
+    guard,
+    async (_event, input) => {
+      const provider = resolve(input.ref.transport)
+      if (!provider?.download) return failure('当前设备不支持下载')
+      try {
+        const value = await provider.download(input.ref, input.path, async () => {
+          const { dialog } = await import('electron')
+          const choice = await dialog.showSaveDialog({ defaultPath: basename(input.path) })
+          return choice.canceled ? undefined : choice.filePath
+        })
+        return { success: true as const, value }
+      } catch {
+        return failure('下载失败，请检查文件范围、大小、版本和保存位置')
+      }
+    },
+  )
+  const size = z.number().int().min(0).max(32768)
+  const rect = z.object({ x: size, y: size, width: size, height: size }).strict().nullable()
+  const request = z.discriminatedUnion('action', [
+    z
+      .object({
+        action: z.literal('open'),
+        id,
+        ref: anyRemoteWorkspaceRefSchema,
+        path: remoteWorkspacePathSchema,
+        text: z
+          .string()
+          .min(1)
+          .max(2 * 1024 * 1024),
+      })
+      .strict(),
+    z.object({ action: z.literal('bounds'), id, rect }).strict(),
+    z.object({ action: z.literal('check'), id }).strict(),
+    z.object({ action: z.literal('close'), id }).strict(),
+  ])
+  registerTrustedIpcContract(
+    bindIpcParser(remoteIpc.documentPreview, (args) => z.tuple([request]).parse(args)),
+    guard,
+    async (event, input) => {
+      const views = documents?.()
+      if (!views) return { ok: false as const, message: '隔离网页服务不可用' }
+      return views.control(event.sender, input, resolve)
+    },
+  )
   registerTrustedIpcContract(
     bindIpcParser(remoteIpc.getStatus, (args) =>
       z.tuple([anyRemoteWorkspaceRefSchema]).parse(args),

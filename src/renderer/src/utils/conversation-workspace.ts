@@ -190,7 +190,7 @@ function isTabCompatibleWithWorkspace(
   workspaceRef: WorkspaceRef,
 ): boolean {
   if (tab.type === 'browser' && !tab.workspaceRef && workspaceRef.kind === 'local') return false
-  return tabMatchesWorkspace(tab, workspaceRefKey(workspaceRef))
+  return tabMatchesWorkspace(tab, workspaceRef)
 }
 
 function isRuntimeCompatibleWithWorkspace(

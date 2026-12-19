@@ -18,8 +18,8 @@ import { IconFolder, IconFile, IconPlus, IconRefresh } from '../common/Icons'
 import { getFileIcon } from './file-tree-icons'
 import { FileTreeRow } from './file-tree-row'
 import { getTabTypeForFile } from '../../utils/model-files'
-import { isGerberFileExtension } from '../../utils/hardware-files'
-import { buildHtmlBrowserTabDraft, isHtmlFileExtension } from '../../utils/html-files'
+import { fileExtension, fileFormat } from '@shared/file-types'
+import { buildHtmlBrowserTabDraft } from '../../utils/html-files'
 import { getFileTreeRefreshDirectory, isLoadedFileTreeDirectory } from './file-tree-watch'
 import { shouldClearFileTreeSelectionOnBlur } from './file-tree-selection'
 import { resolveFileTreeClipboardShortcut } from './file-tree-shortcuts'
@@ -61,7 +61,9 @@ export function openFileTreeNode(node: FileTreeNode, workspacePath: string | nul
 }
 
 export function fileTabDraft(node: FileTreeNode, workspacePath: string | null): Omit<Tab, 'id'> {
-  if (workspacePath && isGerberFileExtension(node.extension)) {
+  const extension = node.extension || fileExtension(node.name)
+  const format = fileFormat(extension)
+  if (workspacePath && format === 'gerber') {
     return {
       type: 'hardware-gerber',
       title: node.name,
@@ -70,7 +72,7 @@ export function fileTabDraft(node: FileTreeNode, workspacePath: string | null): 
       hardwareGerber: { workspacePath, packagePath: node.path, entry: node.name },
     }
   }
-  if (isHtmlFileExtension(node.extension)) return buildHtmlBrowserTabDraft(node.path, node.name)
+  if (format === 'html') return buildHtmlBrowserTabDraft(node.path, node.name)
   if (isWorkTaskPath(node.name) || isLongtermPath(node.name)) {
     return {
       type: 'work-task',
@@ -80,7 +82,7 @@ export function fileTabDraft(node: FileTreeNode, workspacePath: string | null): 
     }
   }
   return {
-    type: getTabTypeForFile(node.extension),
+    type: getTabTypeForFile(extension),
     title: node.name,
     icon: getFileIcon(node),
     filePath: node.path,

@@ -1,10 +1,9 @@
 import type { Tab } from '../types'
-import { isHtmlFilePath } from './html-files'
-import { isAltiumFileExtension } from '@shared/file-types'
-import { isKicadFileExtension } from '@shared/kicad-preview'
+import { fileFormat } from '@shared/file-types'
+import { isMarkdownDocumentPath } from '@shared/markdown-document'
 
 export function isMarkdownPath(path?: string): boolean {
-  return !path || /\.(md|markdown)$/i.test(path)
+  return !path || isMarkdownDocumentPath(path)
 }
 
 /** Available presentations only; never promises an unsupported editor. */
@@ -14,42 +13,52 @@ export function contentPresentation(tab: Tab): {
   options: Array<{ id: string; label: string }>
   selected: string
 } | null {
-  if (tab.type === 'editor') {
-    const markdown = isMarkdownPath(tab.filePath)
+  const remote = tab.type === 'remote-file'
+  if (remote && !tab.remoteFile) return null
+  const path = remote ? tab.remoteFile?.path : tab.filePath
+  const format = fileFormat(path ?? '')
+  const editor = tab.type === 'editor'
+  const browser = tab.type === 'browser'
+  if ((remote || editor || browser) && (format === 'html' || (format === 'markdown' && !browser))) {
+    const html = format === 'html'
+    const document = { id: format, label: html ? '网页预览' : remote ? '正文预览' : '正文编辑' }
+    const source = { id: 'source', label: html ? 'HTML 源码' : 'Markdown 源码' }
+    const showSource = remote
+      ? tab.remoteFile?.line || tab.editorPresentation === 'source'
+      : editor && (html || tab.editorPresentation === 'source')
     return {
-      label: markdown ? 'Markdown' : '源码',
-      detail: '编辑与保存沿用当前文件；切换打开方式不创建文件副本',
-      options:
-        tab.filePath && markdown
-          ? [
-              { id: 'markdown', label: '正文编辑' },
-              { id: 'source', label: 'Markdown 源码' },
-            ]
-          : isHtmlFilePath(tab.filePath)
-            ? [
-                { id: 'source', label: 'HTML 源码' },
-                { id: 'html', label: '网页预览' },
-              ]
-            : [
-                {
-                  id: markdown ? 'markdown' : 'source',
-                  label: markdown ? '正文编辑' : '文本 / 代码',
-                },
-              ],
-      selected: markdown && tab.editorPresentation !== 'source' ? 'markdown' : 'source',
+      label: html ? '网页' : 'Markdown',
+      detail: remote ? '预览和源码来自同一远程文件' : '切换打开方式不创建文件副本',
+      selected: showSource ? 'source' : format,
+      options: editor && html ? [source, document] : [document, source],
     }
   }
-  if (tab.type === 'browser')
+  if (remote && tab.remoteTextPreview) {
+    return {
+      label: '文件预览',
+      detail: '查看图形或文件源码',
+      selected: tab.remoteFile?.line || tab.editorPresentation === 'source' ? 'source' : 'preview',
+      options: [
+        { id: 'preview', label: '图形预览' },
+        { id: 'source', label: '源码' },
+      ],
+    }
+  }
+  if (editor) {
+    const selected = path ? 'source' : 'markdown'
+    return {
+      label: path ? '源码' : 'Markdown',
+      detail: '编辑与保存沿用当前文件',
+      selected,
+      options: [{ id: selected, label: path ? '文本 / 代码' : '正文编辑' }],
+    }
+  }
+  if (browser)
     return {
       label: '网页',
       detail: '原浏览器页面、账号与任务上下文保持不变',
       selected: 'html',
-      options: isHtmlFilePath(tab.filePath)
-        ? [
-            { id: 'html', label: '网页预览' },
-            { id: 'source', label: 'HTML 源码' },
-          ]
-        : [{ id: 'html', label: '浏览网页' }],
+      options: [{ id: 'html', label: '浏览网页' }],
     }
   if (tab.type === 'model')
     return {
@@ -60,9 +69,7 @@ export function contentPresentation(tab: Tab): {
     }
   if (
     tab.type === 'hardware-gerber' ||
-    (tab.type === 'file-preview' &&
-      (isAltiumFileExtension(tab.filePath?.match(/\.[^.]+$/)?.[0]) ||
-        isKicadFileExtension(tab.filePath?.match(/\.[^.]+$/)?.[0])))
+    (tab.type === 'file-preview' && (format === 'altium' || format === 'kicad'))
   )
     return {
       label: '电路',

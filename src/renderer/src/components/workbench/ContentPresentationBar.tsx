@@ -37,7 +37,7 @@ export function openAs(tab: Tab, mode: string): void {
     })
 }
 
-function OpenAsSelect({
+export function OpenAsSelect({
   tab,
   presentation,
 }: {

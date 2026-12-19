@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { FileBarContext } from './FilePreviewBar'
+import { useContext, useCallback, useEffect, useRef, useState } from 'react'
 import { copyTextToClipboard } from '../../utils/clipboard'
 import { FloatingSurface } from '../common/FloatingSurface'
 import { useToastStore } from '../common/Toast'
@@ -260,6 +261,13 @@ export function DrawingToolbar({
   sensitivityOption,
   metaSummary,
 }: DrawingToolbarProps): React.ReactElement {
+  const file = useContext(FileBarContext)
+  const fileActions = file && (
+    <div className="cv-file-actions">
+      {!onReload && file.reload}
+      {file.actions}
+    </div>
+  )
   const [popoverOpen, setPopoverOpen] = useState(false)
   const [isNarrow, setIsNarrow] = useState(false)
   const toolbarRef = useRef<HTMLDivElement>(null)
@@ -338,7 +346,7 @@ export function DrawingToolbar({
         <span className="cv-doc-icon" aria-hidden="true">
           {docKind === 'pcb' ? <PcbDocIcon /> : <SchematicDocIcon />}
         </span>
-        <span className="cv-filename" title={filePath}>
+        <span className="cv-filename" title={file?.title ?? filePath}>
           {fileName}
         </span>
         <span
@@ -436,6 +444,7 @@ export function DrawingToolbar({
       )}
 
       <div className="cv-right">
+        {!isNarrow && fileActions}
         {onReload && (
           <button
             type="button"
@@ -448,7 +457,7 @@ export function DrawingToolbar({
             <ReloadIcon />
           </button>
         )}
-        {onOpenExternal && (
+        {!file && onOpenExternal && (
           <button
             type="button"
             className="cv-icon-btn cv-secondary-inline"
@@ -489,13 +498,14 @@ export function DrawingToolbar({
           onRequestClose={handleRequestClose}
         >
           <div ref={popoverBodyRef} className="cv-popover-body" role="dialog" aria-label="视图选项">
+            {isNarrow && fileActions}
             <DrawingViewOptionsBody
               filePath={filePath}
               isNarrow={isNarrow}
               primaryAction={primaryAction}
               onReload={onReload}
               reloadDisabled={reloadDisabled}
-              onOpenExternal={onOpenExternal}
+              onOpenExternal={file ? undefined : onOpenExternal}
               openExternalLabel={openExternalLabel}
               hiddenTextOption={hiddenTextOption}
               overlapTextOption={overlapTextOption}

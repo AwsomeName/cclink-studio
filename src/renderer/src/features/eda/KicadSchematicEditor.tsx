@@ -1,3 +1,5 @@
+import { KicadToolbar } from './KicadToolbar'
+import { SchematicSheet } from './SchematicPrimitives'
 /**
  * Studio's own KiCad schematic editor (ADR 0054, MVP-1 "审阅与微调"). Drawn by Studio from the
  * file using KiCad's rules; KiCad only runs headless to validate saves, run ERC and supply the
@@ -10,12 +12,7 @@ import { computeConnectivity, displayReference } from '@shared/eda/kicad-connect
 import { parseKicadSchematic, type KicadSchematic, type Point } from '@shared/eda/kicad-schematic'
 import { diffSchematics } from '@shared/eda/kicad-schematic-diff'
 import { boundsUnion, hitTest } from '@shared/eda/kicad-schematic-hit'
-import {
-  KICAD_COLORS,
-  renderSchematic,
-  unescapeKicad,
-  type DrawnItem,
-} from '@shared/eda/kicad-schematic-render'
+import { renderSchematic, unescapeKicad, type DrawnItem } from '@shared/eda/kicad-schematic-render'
 import { useSheetContext, useSchematicHierarchy } from './use-schematic-hierarchy'
 import { ExternalToolCard } from '../../components/external-tools/ExternalToolCard'
 import { DrawnItemView } from './SchematicPrimitives'
@@ -722,16 +719,54 @@ export function KicadSchematicEditor({
       onKeyDown={onKeyDown}
       data-testid="kicad-schematic-editor"
     >
-      <div className="sch-toolbar">
-        <span className="sch-title" title={snapshot.path}>
-          {snapshot.fileName}
-          {snapshot.dirty && (
-            <span className="sch-dirty" title="有未保存的修改">
-              ●
+      <KicadToolbar
+        fileName={snapshot.fileName}
+        path={snapshot.path}
+        dirty={snapshot.dirty}
+        saving={saving}
+        onSave={() => void save()}
+        scale={view?.scale}
+        search={
+          search.open ? (
+            <span className="sch-search">
+              <input
+                autoFocus
+                placeholder="位号、值或网络"
+                value={search.query}
+                onChange={(event) => setSearch({ open: true, query: event.target.value, index: 0 })}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter')
+                    showMatch(
+                      matches.length
+                        ? (search.index + (event.shiftKey ? -1 : 1) + matches.length) %
+                            matches.length
+                        : 0,
+                    )
+                  if (event.key === 'Escape') {
+                    setSearch((current) => ({ ...current, open: false }))
+                    rootRef.current?.focus()
+                  }
+                }}
+              />
+              <span className="sch-search-count">
+                {matches.length
+                  ? `${search.index + 1}/${matches.length}`
+                  : search.query
+                    ? '无'
+                    : ''}
+              </span>
             </span>
-          )}
-        </span>
-        <span className="sch-sep" />
+          ) : (
+            <button
+              type="button"
+              onClick={() => setSearch((current) => ({ ...current, open: true }))}
+              title="搜索（⌘F）"
+            >
+              ⌕ 搜索
+            </button>
+          )
+        }
+      >
         <button
           type="button"
           className={libraryOpen || tools.mode === 'place' ? 'on' : ''}
@@ -824,40 +859,6 @@ export function KicadSchematicEditor({
           ↷
         </button>
         <span className="sch-sep" />
-        {search.open ? (
-          <span className="sch-search">
-            <input
-              autoFocus
-              placeholder="位号、值或网络"
-              value={search.query}
-              onChange={(event) => setSearch({ open: true, query: event.target.value, index: 0 })}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter')
-                  showMatch(
-                    matches.length
-                      ? (search.index + (event.shiftKey ? -1 : 1) + matches.length) % matches.length
-                      : 0,
-                  )
-                if (event.key === 'Escape') {
-                  setSearch((current) => ({ ...current, open: false }))
-                  rootRef.current?.focus()
-                }
-              }}
-            />
-            <span className="sch-search-count">
-              {matches.length ? `${search.index + 1}/${matches.length}` : search.query ? '无' : ''}
-            </span>
-          </span>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setSearch((current) => ({ ...current, open: true }))}
-            title="搜索（⌘F）"
-          >
-            ⌕ 搜索
-          </button>
-        )}
-        <span className="sch-spacer" />
         <button
           type="button"
           className={compare.on ? 'on' : ''}
@@ -874,17 +875,7 @@ export function KicadSchematicEditor({
         >
           {erc.status === 'running' ? '检查中…' : '✓ 检查'}
         </button>
-        <button
-          type="button"
-          className="primary"
-          onClick={() => void save()}
-          disabled={saving || !snapshot.dirty}
-          title="保存（⌘S），保存前 KiCad 会校验文件"
-        >
-          {saving ? '保存中…' : '保存'}
-        </button>
-        <span className="sch-zoom">{view ? `${Math.round((view.scale / 3.78) * 100)}%` : ''}</span>
-      </div>
+      </KicadToolbar>
 
       <div className="sch-hierarchy">
         <nav aria-label="原理图层级">
@@ -972,30 +963,7 @@ export function KicadSchematicEditor({
             height="100%"
             fontFamily="'Helvetica Neue', Arial, sans-serif"
           >
-            <rect
-              x={-10000}
-              y={-10000}
-              width={20000}
-              height={20000}
-              fill={KICAD_COLORS.background}
-            />
-            <rect
-              x={0}
-              y={0}
-              width={schematic.paper.width}
-              height={schematic.paper.height}
-              fill={KICAD_COLORS.paper}
-              stroke="#c8c6bd"
-              strokeWidth={0.2}
-            />
-            <SheetFrame
-              width={schematic.paper.width}
-              height={schematic.paper.height}
-              title={schematic.title}
-            />
-            {model.items.map((item) =>
-              moving?.has(item.uuid) ? null : <DrawnItemView key={item.uuid} item={item} />,
-            )}
+            <SchematicSheet schematic={schematic} items={model.items} moving={moving} />
             {/* Net highlight */}
             {net &&
               model.items
@@ -1503,44 +1471,6 @@ function BoundsBox({
 }
 
 /** KiCad's default drawing sheet, simplified: border and title block. */
-function SheetFrame({
-  width,
-  height,
-  title,
-}: {
-  width: number
-  height: number
-  title: string
-}): React.ReactElement {
-  const margin = 10
-  const blockWidth = 110
-  const blockHeight = 32
-  const right = width - margin
-  const bottom = height - margin
-  return (
-    <g stroke={KICAD_COLORS.frame} strokeWidth={0.15} fill="none" pointerEvents="none">
-      <rect x={margin} y={margin} width={width - margin * 2} height={height - margin * 2} />
-      <rect
-        x={right - blockWidth}
-        y={bottom - blockHeight}
-        width={blockWidth}
-        height={blockHeight}
-      />
-      {title && (
-        <text
-          x={right - blockWidth + 2}
-          y={bottom - blockHeight + 6}
-          fontSize={2.2}
-          fill={KICAD_COLORS.frame}
-          stroke="none"
-        >
-          {unescapeKicad(title)}
-        </text>
-      )}
-    </g>
-  )
-}
-
 function describeItem(schematic: KicadSchematic, uuid: string, item: DrawnItem): string {
   const symbol = schematic.symbols.find((candidate) => candidate.uuid === uuid)
   if (symbol) return `${displayReference(schematic, symbol)} ${symbol.value}`

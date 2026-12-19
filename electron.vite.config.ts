@@ -1,5 +1,5 @@
 import { spaceComponents } from './scripts/vite/space-components'
-import { pptxFrame } from './scripts/vite/pptx-frame'
+import { previewFrame } from './scripts/vite/preview-frame'
 import { pdfjsAssets } from './scripts/vite/pdfjs-assets'
 import { resolve, sep } from 'path'
 import { copyFileSync, cpSync, readFileSync, writeFileSync } from 'fs'
@@ -174,7 +174,8 @@ export default defineConfig({
       ],
     },
     plugins: [
-      pptxFrame(),
+      previewFrame('pptx'),
+      previewFrame('mermaid'),
       pdfjsAssets(),
       reloadRendererOnStoreUpdate(),
       spaceComponents(),

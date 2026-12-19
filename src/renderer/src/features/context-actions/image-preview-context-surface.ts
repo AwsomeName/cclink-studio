@@ -1,6 +1,6 @@
 export interface ImagePreviewContextSurface {
-  copyPath(): Promise<void>
-  reveal(): Promise<void>
+  copyPath?(): Promise<void>
+  reveal?(): Promise<void>
   copyImage(): Promise<void>
 }
 

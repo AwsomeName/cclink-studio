@@ -1,9 +1,11 @@
+import { renderSharedPreview } from './preview-results'
+import { PreviewSizeLimitError } from './office-preview'
+import { openZip, openZipEntryStream } from './zip-reader'
 import { assertAgentTarget } from '../agent-core/tools/space-source-protection'
 import { resolveProjectedSymlinkTarget } from './projected-realpath'
 import { machineEntryProtected, machineWriteProtected } from './machine-access'
 import { deskContainsProtected, deskPathAccess } from '../owner/owner-desk-files'
 import { readWorkspaceSettings } from '../workspace/workspace-settings-files'
-import { PPTX_MAX_FILE_BYTES, presentationPreviewSchema } from '../../shared/ipc/fs-schema'
 import {
   cp,
   lstat,
@@ -28,20 +30,12 @@ import { tmpdir } from 'os'
 import { pipeline } from 'stream/promises'
 import { shell } from 'electron'
 import { createHash, randomUUID } from 'crypto'
-import yauzl, { type Entry, type ZipFile } from 'yauzl'
-import { XMLParser } from 'fast-xml-parser'
+import type { Entry, ZipFile } from 'yauzl'
 import {
-  imageMimeTypeForExtension,
+  fileFormat,
   isAltiumFileExtension,
-  isAppleIWorkFileExtension,
-  isArchiveFileExtension,
   isBinaryFileExtension,
   isImageFileExtension,
-  isMediaFileExtension,
-  isNativeMediaPreviewFileExtension,
-  isOfficeFileExtension,
-  isVideoFileExtension,
-  mediaMimeTypeForExtension,
 } from '../../shared/file-types'
 import type {
   FsDocumentAssetResult,
@@ -51,7 +45,6 @@ import type {
   FsCopyEntryInput,
   FsCopyEntryResult,
   FsExtractZipResult,
-  FsOfficePreviewBlock,
   FsRenderOptions,
   FsRenderResult,
   FsSaveTextDocumentResult,
@@ -76,30 +69,13 @@ import {
 import { FileRelocationJournal } from './file-relocation-journal'
 import { LinkedDirectoryGrants, type LinkedDirectoryGrant } from './linked-directory-grants'
 import { linkAuthRequiredMessage } from '../../shared/linked-directory-access'
-import { ALTIUM_MAX_FILE_BYTES, type AltiumProjectPreview } from '../../shared/altium-preview'
-import { renderAltiumPreview } from '../altium/altium-preview'
+import { ALTIUM_MAX_FILE_BYTES } from '../../shared/altium-preview'
 import { KicadCli } from '../kicad/kicad-cli'
 import {
-  isKicadFileExtension,
   KICAD_MAX_FILE_BYTES,
   type KicadExportResult,
   type KicadProjectPreview,
 } from '../../shared/kicad-preview'
-import { buildXlsxPreview, isXlsxPreviewEntry } from './xlsx-preview'
-
-const MAX_INLINE_VIDEO_BYTES = 300 * 1024 * 1024
-const MAX_OFFICE_PREVIEW_BLOCKS = 400
-const MAX_OFFICE_TABLE_ROWS = 80
-const MAX_PPTX_SLIDES = 120
-const MAX_PPTX_LINES_PER_SLIDE = 80
-const MAX_ZIP_TEXT_ENTRY_BYTES = 12 * 1024 * 1024
-const OOXML_PARSER = new XMLParser({
-  ignoreAttributes: false,
-  attributeNamePrefix: '',
-  removeNSPrefix: true,
-  textNodeName: '#text',
-  trimValues: false,
-})
 
 const FILE_PICKER_CAPABILITY_TTL_MS = 2 * 60 * 1000
 const FILE_PICKER_CAPABILITY_MAX_USES = 32
@@ -161,8 +137,6 @@ interface PickerCapability {
 }
 
 type FileAccessIntent = 'read' | 'write' | 'workspace-browse'
-
-class PreviewSizeLimitError extends Error {}
 
 /**
  * 文件系统操作服务
@@ -1257,8 +1231,9 @@ export class FileService {
     const safe = await this.validatePath(filePath)
     const ext = extname(safe).toLowerCase()
     const parsed = parse(safe)
+    const format = fileFormat(safe)
 
-    if (isKicadFileExtension(ext)) {
+    if (format === 'kicad') {
       await this.readAuthorizedFile(safe, KICAD_MAX_FILE_BYTES)
       // kicad-cli reads sibling sheets and project settings, so the whole folder must be readable.
       await this.validatePath(parsed.dir, 'read')
@@ -1283,165 +1258,22 @@ export class FileService {
       return { kind: 'kicad-drawing', fileName: parsed.base, path: safe, ...drawing }
     }
 
-    if (isAltiumFileExtension(ext)) {
-      const { buffer } = await this.readAuthorizedFile(safe, ALTIUM_MAX_FILE_BYTES)
-      const result = await renderAltiumPreview({
-        bytes: buffer,
-        path: safe,
-        fileName: parsed.base,
-        options,
-      })
-      // Parsing can outlive a workspace switch. Recheck the original access context before returning.
-      await this.validatePath(safe, 'read')
-      if (result.kind !== 'project-references') return result
-      const documents: AltiumProjectPreview['documents'] = []
-      for (const name of result.references) {
-        const normalized = name.replace(/\\/g, '/')
-        if (
-          !normalized ||
-          normalized.includes('\0') ||
-          isAbsolute(normalized) ||
-          /^[a-z]:/i.test(normalized)
-        ) {
-          documents.push({
-            name,
-            status: 'unavailable',
-            reason: '不自动打开绝对路径或无效工程引用',
-          })
-          continue
-        }
-        try {
-          const target = await this.validatePath(resolve(dirname(safe), normalized), 'read')
-          if (!(await stat(target)).isFile()) throw new Error('not a file')
-          if (!['.schdoc', '.pcbdoc'].includes(extname(target).toLowerCase())) {
-            documents.push({ name, status: 'unsupported', reason: '当前只预览原理图和 PCB 图纸' })
-          } else {
-            documents.push({ name, path: target, status: 'ready' })
-          }
-        } catch {
-          documents.push({
-            name,
-            status: 'unavailable',
-            reason: '文件缺失或不在当前工作区授权范围内',
-          })
-        }
-      }
-      return { kind: 'altium-project', fileName: parsed.base, path: safe, documents }
-    }
-
-    const mimeType = imageMimeTypeForExtension(ext)
-    if (isImageFileExtension(ext) && mimeType) {
-      const buffer = await readFile(safe)
-      return {
-        kind: 'image',
-        content: buffer.toString('base64'),
-        encoding: 'base64',
-        mimeType,
-        fileName: parsed.base,
-        path: safe,
-      }
-    }
-
-    if (ext === '.pdf') {
-      const buffer = await readFile(safe)
-      return {
-        kind: 'pdf',
-        // Send bytes as-is: base64 would block the main thread and inflate IPC by a third.
-        content: new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength),
-        encoding: 'binary',
-        mimeType: 'application/pdf',
-        fileName: parsed.base,
-        path: safe,
-      }
-    }
-
-    if (isMediaFileExtension(ext)) {
-      const playable = isNativeMediaPreviewFileExtension(ext)
-      const mediaMimeType = mediaMimeTypeForExtension(ext)
-      const fileStat = await stat(safe)
-      const videoTooLarge = isVideoFileExtension(ext) && fileStat.size > MAX_INLINE_VIDEO_BYTES
-      return {
-        kind: 'media',
-        mediaKind: isVideoFileExtension(ext) ? 'video' : 'audio',
-        playable: playable && !videoTooLarge,
-        ...(playable && !videoTooLarge
-          ? {
-              content: (await readFile(safe)).toString('base64'),
-              encoding: 'base64' as const,
-            }
-          : {}),
-        mimeType: mediaMimeType,
-        fileName: parsed.base,
-        path: safe,
-        ...(playable && !videoTooLarge
-          ? {}
-          : {
-              reason: videoTooLarge
-                ? '视频超过 300MB，本地内嵌预览暂不加载。可用系统播放器打开，或后续改为流式预览。'
-                : '该媒体格式未纳入本轮内嵌预览。可用系统播放器打开，或转码为 mp4/mov/webm/m4v 后预览。',
-            }),
-      }
-    }
-
-    if (ext === '.docx') {
-      return renderDocxPreview(safe, parsed.base)
-    }
-
-    if (ext === '.pptx') {
-      try {
-        const { buffer } = await this.readAuthorizedFile(safe, PPTX_MAX_FILE_BYTES)
-        return renderPptxPreview(safe, parsed.base, buffer)
-      } catch (error) {
-        if (!(error instanceof PreviewSizeLimitError)) throw error
-        return unsupportedOfficePreview(
-          safe,
-          parsed.base,
-          'PPTX 超过 32 MB 预览上限，请用系统应用打开。',
-        )
-      }
-    }
-
-    if (ext === '.xlsx' || ext === '.xlsm') {
-      return renderXlsxPreview(safe, parsed.base)
-    }
-
-    if (isOfficeFileExtension(ext)) {
-      return {
-        kind: 'unsupported',
-        reason:
-          '该 Office/OpenDocument 文件暂不做内置预览。docx/pptx/xlsx 已支持只读内容预览，旧版 doc/xls/ppt 请另存为新格式或用系统应用打开。',
-        fileName: parsed.base,
-        path: safe,
-      }
-    }
-
-    if (ext === '.zip') {
-      return {
-        kind: 'unsupported',
-        reason: 'zip 文件不做内置预览。请在文件树中右键选择“解压到同名文件夹”。',
-        fileName: parsed.base,
-        path: safe,
-      }
-    }
-
-    if (isAppleIWorkFileExtension(ext)) {
-      return {
-        kind: 'unsupported',
-        reason:
-          'Apple iWork 文件当前不内置解析器。请用系统应用打开，或导出为 docx/xlsx/pptx 后再预览。',
-        fileName: parsed.base,
-        path: safe,
-      }
-    }
-
-    if (isArchiveFileExtension(ext)) {
-      return {
-        kind: 'unsupported',
-        reason: '该压缩格式本轮不做内置预览。可用系统应用打开，或转换为 zip 后使用右键解压。',
-        fileName: parsed.base,
-        path: safe,
-      }
-    }
+    const preview = await renderSharedPreview({
+      kind: 'local',
+      path: safe,
+      fileName: parsed.base,
+      format,
+      options,
+      readBytes: async (limit) => (await this.readAuthorizedFile(safe, limit)).buffer,
+      size: async () => (await stat(safe)).size,
+      verifyReference: async (normalized) => {
+        const target = await this.validatePath(resolve(dirname(safe), normalized), 'read')
+        if (!(await stat(target)).isFile()) throw new Error('not a file')
+        return target
+      },
+      revalidate: () => this.validatePath(safe, 'read'),
+    })
+    if (preview) return preview
 
     return {
       kind: 'unsupported',
@@ -2318,440 +2150,4 @@ async function extractZipEntry(
   await mkdir(dirname(outputPath), { recursive: true })
   await pipeline(await openZipEntryStream(zipFile, entry), createWriteStream(outputPath))
   return true
-}
-
-function openZipEntryStream(zipFile: ZipFile, entry: Entry): Promise<NodeJS.ReadableStream> {
-  return new Promise((resolveStream, rejectStream) => {
-    zipFile.openReadStream(entry, (error, stream) => {
-      if (error || !stream) {
-        rejectStream(error ?? new Error(`无法读取 ${entry.fileName}`))
-        return
-      }
-      resolveStream(stream)
-    })
-  })
-}
-
-function openZip(filePath: string | Buffer): Promise<ZipFile> {
-  return new Promise((resolveZip, rejectZip) => {
-    const onOpen = (error: Error | null, zipFile?: ZipFile): void => {
-      if (error) {
-        rejectZip(error)
-        return
-      }
-      if (!zipFile) {
-        rejectZip(new Error('无法打开 zip 压缩包'))
-        return
-      }
-      resolveZip(zipFile)
-    }
-    if (typeof filePath === 'string') yauzl.open(filePath, { lazyEntries: true }, onOpen)
-    else yauzl.fromBuffer(filePath, { lazyEntries: true }, onOpen)
-  })
-}
-
-async function renderDocxPreview(filePath: string, fileName: string): Promise<FsRenderResult> {
-  const entries = await readZipTextEntries(
-    filePath,
-    (entryName) => entryName === 'word/document.xml',
-  )
-  const documentXml = entries.get('word/document.xml')
-  if (!documentXml) {
-    return unsupportedOfficePreview(
-      filePath,
-      fileName,
-      'docx 文件缺少 word/document.xml，无法生成预览。',
-    )
-  }
-
-  try {
-    const parsed = OOXML_PARSER.parse(documentXml)
-    const body = parsed?.document?.body
-    const children = objectChildren(body).filter(
-      (child) => child.key === 'p' || child.key === 'tbl',
-    )
-    const blocks: FsOfficePreviewBlock[] = []
-    let truncated = false
-
-    for (const child of children) {
-      if (blocks.length >= MAX_OFFICE_PREVIEW_BLOCKS) {
-        truncated = true
-        break
-      }
-
-      if (child.key === 'p') {
-        const block = docxParagraphToBlock(child.value)
-        if (block) blocks.push(block)
-        continue
-      }
-
-      if (child.key === 'tbl') {
-        const table = docxTableToBlock(child.value)
-        if (table) blocks.push(table)
-      }
-    }
-
-    return {
-      kind: 'office-preview',
-      officeKind: 'word',
-      blocks,
-      truncated,
-      warning: '这是 docx 只读内容预览，不代表最终 S 级所见即所得保真效果。',
-      fileName,
-      path: filePath,
-    }
-  } catch (error) {
-    return unsupportedOfficePreview(
-      filePath,
-      fileName,
-      `docx XML 解析失败: ${error instanceof Error ? error.message : String(error)}`,
-    )
-  }
-}
-
-async function renderPptxPreview(
-  filePath: string,
-  fileName: string,
-  buffer: Buffer,
-): Promise<FsRenderResult> {
-  const result = {
-    kind: 'presentation' as const,
-    digest: createHash('sha256').update(buffer).digest('hex'),
-    path: filePath,
-    fileName,
-    size: buffer.length,
-    bytes: new Uint8Array(buffer),
-  }
-  let slideEntries: Map<string, string>
-  try {
-    slideEntries = await readZipTextEntries(
-      buffer,
-      (name) => /^ppt\/slides\/slide\d+\.xml$/.test(name),
-      MAX_PPTX_SLIDES,
-    )
-  } catch {
-    return presentationPreviewSchema.parse({
-      ...result,
-      blocks: [],
-      truncated: false,
-      warning: '无法抽取幻灯片文字。',
-    })
-  }
-  const blocks: Extract<FsOfficePreviewBlock, { type: 'slide' }>[] = []
-  let truncated = false
-  const sortedSlides = [...slideEntries.entries()].sort(
-    ([a], [b]) => slideIndexFromEntry(a) - slideIndexFromEntry(b),
-  )
-
-  for (const [entryName, xml] of sortedSlides) {
-    if (blocks.length >= MAX_OFFICE_PREVIEW_BLOCKS) {
-      truncated = true
-      break
-    }
-
-    try {
-      const parsed = OOXML_PARSER.parse(xml)
-      const extracted = extractPptxTextLines(parsed)
-      if (extracted.length > MAX_PPTX_LINES_PER_SLIDE) truncated = true
-      const lines = extracted.slice(0, MAX_PPTX_LINES_PER_SLIDE)
-      if (lines.length === 0) continue
-      const title = lines[0] ?? `幻灯片 ${slideIndexFromEntry(entryName)}`
-      blocks.push({
-        type: 'slide',
-        index: slideIndexFromEntry(entryName),
-        title,
-        lines: lines.slice(1),
-      })
-    } catch {
-      blocks.push({
-        type: 'slide',
-        index: slideIndexFromEntry(entryName),
-        title: `幻灯片 ${slideIndexFromEntry(entryName)}`,
-        lines: ['该页 XML 解析失败，已跳过内容抽取。'],
-      })
-    }
-  }
-
-  return presentationPreviewSchema.parse({
-    ...result,
-    blocks,
-    truncated: truncated || slideEntries.size >= MAX_PPTX_SLIDES,
-  })
-}
-
-async function renderXlsxPreview(filePath: string, fileName: string): Promise<FsRenderResult> {
-  const oversized = new Set<string>()
-  let entries: Map<string, string>
-  try {
-    entries = await readZipTextEntries(
-      filePath,
-      isXlsxPreviewEntry,
-      Number.POSITIVE_INFINITY,
-      oversized,
-    )
-  } catch (error) {
-    return unsupportedOfficePreview(
-      filePath,
-      fileName,
-      `xlsx 文件无法读取: ${error instanceof Error ? error.message : String(error)}`,
-    )
-  }
-
-  const preview = buildXlsxPreview(entries, oversized)
-  if (preview.error) return unsupportedOfficePreview(filePath, fileName, preview.error)
-
-  return {
-    kind: 'spreadsheet-preview',
-    sheets: preview.sheets,
-    sheetsTruncated: preview.sheetsTruncated,
-    warning: '只读数据视图：显示单元格的值和公式缓存结果，不还原字体、颜色、图表与条件格式。',
-    fileName,
-    path: filePath,
-  }
-}
-
-function unsupportedOfficePreview(
-  filePath: string,
-  fileName: string,
-  reason: string,
-): FsRenderResult {
-  return {
-    kind: 'unsupported',
-    reason,
-    fileName,
-    path: filePath,
-  }
-}
-
-function docxParagraphToBlock(paragraph: unknown): FsOfficePreviewBlock | null {
-  const text = normalizePreviewText(collectText(paragraph))
-  if (!text) return null
-
-  const paragraphRecord = firstRecord(paragraph)
-  const pPr = childRecord(paragraphRecord, 'pPr')
-  const pStyle = childRecord(pPr, 'pStyle')
-  const style = stringValue(pStyle?.val)
-  const headingMatch = /^Heading([1-6])$/i.exec(style)
-  if (headingMatch) {
-    return {
-      type: 'heading',
-      level: Number(headingMatch[1]),
-      text,
-    }
-  }
-
-  if (hasNode(pPr, 'numPr') || /ListParagraph/i.test(style)) {
-    return {
-      type: 'list-item',
-      text,
-    }
-  }
-
-  return {
-    type: 'paragraph',
-    text,
-  }
-}
-
-function docxTableToBlock(table: unknown): FsOfficePreviewBlock | null {
-  const tableRecord = firstRecord(table)
-  const rows = asArray(tableRecord?.tr)
-    .slice(0, MAX_OFFICE_TABLE_ROWS)
-    .map((row) =>
-      asArray(firstRecord(row)?.tc)
-        .map((cell) => normalizePreviewText(collectText(cell)))
-        .filter((text) => text.length > 0),
-    )
-    .filter((row) => row.length > 0)
-
-  if (rows.length === 0) return null
-  return { type: 'table', rows }
-}
-
-function extractPptxTextLines(parsed: unknown): string[] {
-  const txBodies = collectNodesByKey(parsed, 'txBody')
-  const lines: string[] = []
-
-  for (const txBody of txBodies) {
-    for (const paragraph of asArray(firstRecord(txBody)?.p)) {
-      const text = normalizePreviewText(collectText(paragraph))
-      if (text) lines.push(text)
-    }
-  }
-
-  return lines
-}
-
-async function readZipTextEntries(
-  filePath: string | Buffer,
-  shouldRead: (entryName: string) => boolean,
-  maxEntries = Number.POSITIVE_INFINITY,
-  oversizedEntries?: Set<string>,
-): Promise<Map<string, string>> {
-  const zipFile = await openZip(filePath)
-  return new Promise((resolveEntries, rejectEntries) => {
-    const results = new Map<string, string>()
-    let settled = false
-
-    const fail = (error: Error): void => {
-      if (settled) return
-      settled = true
-      zipFile.close()
-      rejectEntries(error)
-    }
-
-    const finish = (): void => {
-      if (settled) return
-      settled = true
-      zipFile.close()
-      resolveEntries(results)
-    }
-
-    let remainingBytes = typeof filePath === 'string' ? Infinity : MAX_ZIP_TEXT_ENTRY_BYTES
-    zipFile.on('entry', (entry: Entry) => {
-      if (!shouldRead(entry.fileName) || results.size >= maxEntries) {
-        zipFile.readEntry()
-        return
-      }
-
-      void openZipEntryStream(zipFile, entry)
-        .then((stream) =>
-          readStreamToBuffer(stream, Math.min(remainingBytes, MAX_ZIP_TEXT_ENTRY_BYTES)),
-        )
-        .then((buffer) => {
-          remainingBytes -= buffer.byteLength
-          results.set(entry.fileName, buffer.toString('utf-8'))
-          zipFile.readEntry()
-        })
-        .catch((error: unknown) => {
-          if (oversizedEntries && error instanceof ZipEntryTooLargeError) {
-            oversizedEntries.add(entry.fileName)
-            zipFile.readEntry()
-            return
-          }
-          fail(error instanceof Error ? error : new Error(String(error)))
-        })
-    })
-    zipFile.on('end', finish)
-    zipFile.on('error', fail)
-    zipFile.readEntry()
-  })
-}
-
-class ZipEntryTooLargeError extends Error {}
-
-function readStreamToBuffer(stream: NodeJS.ReadableStream, maxBytes: number): Promise<Buffer> {
-  return new Promise((resolveBuffer, rejectBuffer) => {
-    const chunks: Buffer[] = []
-    let size = 0
-
-    stream.on('data', (chunk: Buffer | string) => {
-      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
-      size += buffer.length
-      if (size > maxBytes) {
-        const destroyable = stream as NodeJS.ReadableStream & { destroy?: (error?: Error) => void }
-        destroyable.destroy?.(
-          new ZipEntryTooLargeError(`zip entry 超过预览大小限制: ${maxBytes} bytes`),
-        )
-        return
-      }
-      chunks.push(buffer)
-    })
-    stream.on('end', () => resolveBuffer(Buffer.concat(chunks)))
-    stream.on('error', rejectBuffer)
-  })
-}
-
-function objectChildren(value: unknown): Array<{ key: string; value: unknown }> {
-  if (!isRecord(value)) return []
-  const children: Array<{ key: string; value: unknown }> = []
-  for (const [key, child] of Object.entries(value)) {
-    for (const item of asArray(child)) {
-      children.push({ key, value: item })
-    }
-  }
-  return children
-}
-
-function collectText(value: unknown): string {
-  if (typeof value === 'string' || typeof value === 'number') return ''
-  if (Array.isArray(value)) return value.map(collectText).join('')
-  if (!isRecord(value)) return ''
-
-  const pieces: string[] = []
-  if (value.t !== undefined) pieces.push(collectTextValue(value.t))
-  if (value.tab !== undefined) pieces.push('\t')
-  if (value.br !== undefined || value.cr !== undefined) pieces.push('\n')
-
-  for (const [key, child] of Object.entries(value)) {
-    if (key === 't' || key === 'tab' || key === 'br' || key === 'cr') continue
-    pieces.push(collectText(child))
-  }
-
-  return pieces.join('')
-}
-
-function collectTextValue(value: unknown): string {
-  if (typeof value === 'string' || typeof value === 'number') return String(value)
-  if (Array.isArray(value)) return value.map(collectTextValue).join('')
-  if (!isRecord(value)) return ''
-  const directText = value['#text']
-  if (typeof directText === 'string' || typeof directText === 'number') return String(directText)
-  return Object.values(value).map(collectTextValue).join('')
-}
-
-function collectNodesByKey(value: unknown, targetKey: string): unknown[] {
-  if (Array.isArray(value)) return value.flatMap((item) => collectNodesByKey(item, targetKey))
-  if (!isRecord(value)) return []
-
-  const nodes: unknown[] = []
-  for (const [key, child] of Object.entries(value)) {
-    if (key === targetKey) nodes.push(...asArray(child))
-    nodes.push(...collectNodesByKey(child, targetKey))
-  }
-  return nodes
-}
-
-function normalizePreviewText(text: string): string {
-  return text
-    .replace(/\u00a0/g, ' ')
-    .replace(/[ \t]+\n/g, '\n')
-    .replace(/\n[ \t]+/g, '\n')
-    .replace(/[ \t]{2,}/g, ' ')
-    .trim()
-}
-
-function slideIndexFromEntry(entryName: string): number {
-  const match = /slide(\d+)\.xml$/.exec(entryName)
-  return match ? Number(match[1]) : 0
-}
-
-function asArray<T>(value: T | T[] | undefined | null): T[] {
-  if (value === undefined || value === null) return []
-  return Array.isArray(value) ? value : [value]
-}
-
-function hasNode(value: unknown, key: string): boolean {
-  return isRecord(value) && value[key] !== undefined
-}
-
-function stringValue(value: unknown): string {
-  return typeof value === 'string' || typeof value === 'number' ? String(value) : ''
-}
-
-function firstRecord(value: unknown): Record<string, unknown> | null {
-  const first = asArray(value)[0]
-  return isRecord(first) ? first : null
-}
-
-function childRecord(
-  parent: Record<string, unknown> | null,
-  key: string,
-): Record<string, unknown> | null {
-  if (!parent) return null
-  return firstRecord(parent[key])
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
 }

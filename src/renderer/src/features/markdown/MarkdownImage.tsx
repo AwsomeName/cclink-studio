@@ -18,7 +18,12 @@ import {
 
 export { resolveMarkdownImageSource }
 
-interface MarkdownImageOptions extends ImageOptions {
+export interface MarkdownImageOptions extends ImageOptions {
+  resources?: {
+    resolve: (href: string) => string | null
+    image: (path: string) => Promise<string>
+    open: (path: string) => void
+  }
   documentPath?: string
 }
 
@@ -171,7 +176,7 @@ const MarkdownSizedImageInlineSyntax = Extension.create({
   parseMarkdown: (token, helpers) => sizedImageNode(token, helpers.createNode) as never,
 })
 
-type LocalImageState =
+type ImageLoadState =
   | { phase: 'waiting' }
   | { phase: 'loading' }
   | { phase: 'loaded'; src: string }
@@ -185,26 +190,39 @@ function MarkdownImageNodeView({
   editor,
   updateAttributes,
 }: NodeViewProps): React.ReactElement {
-  const documentPath = (extension.options as MarkdownImageOptions).documentPath
-  const source = resolveMarkdownImageSource(String(node.attrs.src ?? ''), documentPath)
+  const { documentPath, resources } = extension.options as MarkdownImageOptions
+  const overLimit = resources && node.attrs.markdownSrc === null
+  const raw = String(node.attrs.markdownSrc ?? '')
+  // Inline image data requires no file permission. Never treat other schemes
+  // as a directly loadable image in a scoped document.
+  const embedded =
+    !!resources &&
+    /^data:image\/(?:png|jpeg|gif|webp|avif|bmp|svg\+xml);base64,[a-z0-9+/]+=*$/i.test(raw)
+  const source = embedded
+    ? raw
+    : resources
+      ? overLimit
+        ? ''
+        : (resources.resolve(raw) ?? '')
+      : resolveMarkdownImageSource(String(node.attrs.src ?? ''), documentPath)
   const alt = String(node.attrs.alt ?? '')
   const title = node.attrs.title ? String(node.attrs.title) : undefined
-  const remote = /^(?:https?:|data:|blob:)/i.test(source)
+  const directUrl = embedded || (!resources && /^(?:https?:|data:|blob:)/i.test(source))
   const frameRef = useRef<HTMLDivElement | null>(null)
   const [visible, setVisible] = useState(false)
   const [forced, setForced] = useState(false)
-  const [local, setLocal] = useState<LocalImageState>({ phase: 'waiting' })
+  const [local, setLocal] = useState<ImageLoadState>({ phase: 'waiting' })
   const imageRef = useRef<HTMLImageElement | null>(null)
   const width = imageWidthAttribute(node.attrs.width)
   const [dragWidth, setDragWidth] = useState<number | null>(null)
   const [viewerOpen, setViewerOpen] = useState(false)
 
-  // Local images load only once they come near the viewport.
+  // Resolve file-backed images only when they approach the viewport.
   useEffect(() => {
     setVisible(false)
     setForced(false)
     setLocal({ phase: 'waiting' })
-    if (remote) return
+    if (directUrl) return
     const element = frameRef.current
     if (!element || typeof IntersectionObserver === 'undefined') {
       setVisible(true)
@@ -221,19 +239,22 @@ function MarkdownImageNodeView({
     )
     observer.observe(element)
     return () => observer.disconnect()
-  }, [remote, source])
+  }, [directUrl, source])
 
   useEffect(() => {
-    if (remote || !visible) return
-    if (!source.startsWith('/')) {
-      setLocal({ phase: 'error', message: '无法定位本地图片' })
+    if (directUrl || !visible) return
+    if (!source || (!resources && !source.startsWith('/'))) {
+      setLocal({
+        phase: 'error',
+        message: overLimit ? '图片数量超限' : resources ? '图片引用不可用' : '无法定位本地图片',
+      })
       return
     }
     let cancelled = false
     let cancelQueued: (() => void) | undefined
     void (async () => {
       try {
-        if (!forced) {
+        if (!resources && !forced) {
           const { size } = await window.cclinkStudio.fs.stat(source)
           if (cancelled) return
           if (!shouldAutoLoadMarkdownImage(size)) {
@@ -242,12 +263,15 @@ function MarkdownImageNodeView({
           }
         }
         setLocal({ phase: 'loading' })
-        const job = markdownImageLoadQueue.enqueue(() => window.cclinkStudio.fs.renderFile(source))
+        const job = markdownImageLoadQueue.enqueue(async () => {
+          if (resources) return resources.image(source)
+          const result = await window.cclinkStudio.fs.renderFile(source)
+          if (result.kind !== 'image') throw new Error('文件不是受支持的图片')
+          return 'data:' + result.mimeType + ';base64,' + result.content
+        })
         cancelQueued = job.cancel
-        const result = await job.promise
-        if (cancelled) return
-        if (result.kind !== 'image') throw new Error('文件不是受支持的图片')
-        setLocal({ phase: 'loaded', src: `data:${result.mimeType};base64,${result.content}` })
+        const src = await job.promise
+        if (!cancelled) setLocal({ phase: 'loaded', src })
       } catch (reason) {
         if (cancelled) return
         setLocal({
@@ -260,9 +284,15 @@ function MarkdownImageNodeView({
       cancelled = true
       cancelQueued?.()
     }
-  }, [forced, remote, source, visible])
+  }, [forced, directUrl, source, visible, resources, overLimit])
 
-  const imageSource = remote ? source : local.phase === 'loaded' ? local.src : ''
+  const imageSource = directUrl
+    ? local.phase === 'error'
+      ? ''
+      : source
+    : local.phase === 'loaded'
+      ? local.src
+      : ''
 
   // Drag the corner handle: proportional, from the minimum up to the available width. Ending at
   // the image's natural (or full available) width means "default" and writes plain `![]()` back.
@@ -301,9 +331,10 @@ function MarkdownImageNodeView({
   )
 
   const openViewer = useCallback(() => {
-    if (!remote && local.phase === 'oversize') setForced(true)
+    if (resources && !embedded) return
+    if (!directUrl && local.phase === 'oversize') setForced(true)
     setViewerOpen(true)
-  }, [local.phase, remote])
+  }, [local.phase, directUrl, resources, embedded])
 
   const shownWidth = dragWidth ?? width
 
@@ -324,9 +355,29 @@ function MarkdownImageNodeView({
           >
             <img
               ref={imageRef}
+              {...(resources
+                ? {
+                    role: 'button',
+                    tabIndex: 0,
+                    onClick: (event: React.MouseEvent) => {
+                      event.stopPropagation()
+                      if (embedded) openViewer()
+                      else resources.open(source)
+                    },
+                    onKeyDown: (event: React.KeyboardEvent) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault()
+                        event.stopPropagation()
+                        if (embedded) openViewer()
+                        else resources.open(source)
+                      }
+                    },
+                    onError: () => setLocal({ phase: 'error', message: '图片无法解码' }),
+                  }
+                : {})}
               src={imageSource}
               alt={alt}
-              title={title}
+              title={resources ? (title ?? '打开图片') : title}
               draggable={false}
               decoding="async"
             />
@@ -368,7 +419,7 @@ function MarkdownImageNodeView({
       {viewerOpen && (
         <MarkdownImageViewer
           source={imageSource}
-          localPath={remote ? null : source}
+          localPath={directUrl || resources ? null : source}
           onClose={() => setViewerOpen(false)}
         />
       )}
@@ -411,7 +462,10 @@ function MarkdownImageViewer({
       cancelled = true
     }
   }, [localPath])
-  const name = (localPath ?? source).split(/[/?#]/).filter(Boolean).pop() ?? '图片'
+  const name =
+    source.startsWith('data:') && !localPath
+      ? '内嵌图片'
+      : ((localPath ?? source).split(/[/?#]/).filter(Boolean).pop() ?? '图片')
   return createPortal(
     <div
       className="markdown-image-viewer"

@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { FileBarContext } from './FilePreviewBar'
 import { DrawingStatusBar, DrawingToolbar, DrawingViewOptionsBody } from './DrawingToolbar'
 
 beforeEach(() => {
@@ -61,6 +62,34 @@ describe('DrawingToolbar & DrawingStatusBar (Plan A)', () => {
     expect(markup).toContain('aria-label="系统打开"')
     expect(markup).toContain('aria-label="视图选项"')
     expect(markup).not.toContain('has-active-option')
+  })
+
+  it('keeps layer reload and a single download when the file supplies its own actions', () => {
+    const markup = renderToStaticMarkup(
+      <FileBarContext.Provider
+        value={{
+          title: 'Host · /board.PcbDoc',
+          heading: 'board.PcbDoc',
+          left: '只读',
+          reload: <button>重新读取</button>,
+          actions: <button>下载到本机</button>,
+        }}
+      >
+        <DrawingToolbar
+          docKind="pcb"
+          fileName="board.PcbDoc"
+          filePath="/board.PcbDoc"
+          badgeTypeLabel="PCB"
+          onReload={vi.fn()}
+          onOpenExternal={vi.fn()}
+          openExternalLabel="下载到本机"
+        />
+      </FileBarContext.Provider>,
+    )
+    expect(markup.match(/role="toolbar"/g)).toHaveLength(1)
+    expect(markup.match(/下载到本机/g)).toHaveLength(1)
+    expect(markup).toContain('aria-label="重新加载"')
+    expect(markup).not.toContain('重新读取')
   })
 
   it('renders PCB layer selector and lights up active indicator dot when hidden text or overlap marking is enabled', () => {

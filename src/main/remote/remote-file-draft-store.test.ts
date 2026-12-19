@@ -93,3 +93,48 @@ describe('RemoteFileDraftStore', () => {
     ).toBe('changed-again')
   })
 })
+
+it('shares the in-flight first load across simultaneous restores', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'remote-drafts-'))
+  roots.push(root)
+  const file = join(root, 'file-drafts.json')
+  const path = '/srv/project/doc.md'
+  const draft = {
+    ref,
+    path,
+    content: 'pending',
+    savedContent: 'saved',
+    sha256: 'a'.repeat(64),
+    updatedAt: 1,
+  }
+  await writeFile(file, JSON.stringify({ drafts: [draft] }))
+  const store = new RemoteFileDraftStore(file)
+  const values = await Promise.all([store.get(ref, path), store.get(ref, path)])
+  expect(values).toEqual([draft, draft])
+})
+
+it('rejects unrestoreable drafts without losing the previous disk or memory copy', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'remote-drafts-'))
+  roots.push(root)
+  const file = join(root, 'drafts.json')
+  const store = new RemoteFileDraftStore(file)
+  const draft = {
+    ref,
+    path: '/srv/project/doc.md',
+    content: 'original',
+    savedContent: 'saved',
+    sha256: 'a'.repeat(64),
+    updatedAt: 1,
+  }
+  await store.save(draft)
+  const large = '\0'.repeat(1500000)
+  for (const content of ['中'.repeat(750000), large]) {
+    const rejected = await store.save({ ...draft, content, savedContent: large }).then(
+      () => false,
+      () => true,
+    )
+    expect(rejected).toBe(true)
+    for (const reader of [store, new RemoteFileDraftStore(file)])
+      expect((await reader.get(ref, draft.path))?.content === 'original').toBe(true)
+  }
+})

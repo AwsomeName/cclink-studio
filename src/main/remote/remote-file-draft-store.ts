@@ -1,3 +1,4 @@
+import { sameRemoteWorkspace, isRemotePathWithin } from '../../shared/remote-file-path'
 import { randomUUID } from 'node:crypto'
 import { chmod, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -7,10 +8,11 @@ import type { RemoteWorkspaceRef } from '../../shared/workspace-ref'
 
 const MAX_STORE_BYTES = 16 * 1024 * 1024
 const MAX_DRAFTS = 100
+const MAX_TEXT_BYTES = 2 * 1024 * 1024
 
 export class RemoteFileDraftStore {
   private drafts = new Map<string, RemoteFileDraft>()
-  private loaded = false
+  private load?: Promise<void>
   private writes = Promise.resolve()
 
   constructor(private readonly filePath: string) {}
@@ -22,9 +24,10 @@ export class RemoteFileDraftStore {
 
   async save(draft: RemoteFileDraft): Promise<void> {
     await this.ensureLoaded()
-    this.drafts.set(key(draft.ref, draft.path), { ...draft, updatedAt: Date.now() })
-    this.trim()
-    await this.persist()
+    if (!sanitizeDraft({ ...draft })) throw Error('草稿内容无效或超过 2 MiB')
+    const next = new Map(this.drafts)
+    next.set(key(draft.ref, draft.path), { ...draft, updatedAt: Date.now() })
+    await this.persist(next)
   }
 
   async delete(ref: RemoteWorkspaceRef, path: string): Promise<void> {
@@ -36,7 +39,7 @@ export class RemoteFileDraftStore {
     await this.ensureLoaded()
     let changed = false
     for (const [draftKey, draft] of this.drafts) {
-      if (sameWorkspace(draft.ref, ref) && isPathWithin(draft.path, pathPrefix)) {
+      if (sameRemoteWorkspace(draft.ref, ref) && isRemotePathWithin(draft.path, pathPrefix)) {
         this.drafts.delete(draftKey)
         changed = true
       }
@@ -46,10 +49,12 @@ export class RemoteFileDraftStore {
 
   async rebasePrefix(ref: RemoteWorkspaceRef, oldPrefix: string, newPrefix: string): Promise<void> {
     await this.ensureLoaded()
+    const next = new Map(this.drafts)
     const rebased: RemoteFileDraft[] = []
     for (const [draftKey, draft] of this.drafts) {
-      if (!sameWorkspace(draft.ref, ref) || !isPathWithin(draft.path, oldPrefix)) continue
-      this.drafts.delete(draftKey)
+      if (!sameRemoteWorkspace(draft.ref, ref) || !isRemotePathWithin(draft.path, oldPrefix))
+        continue
+      next.delete(draftKey)
       rebased.push({
         ...draft,
         path: `${newPrefix}${draft.path.slice(oldPrefix.length)}`,
@@ -57,13 +62,15 @@ export class RemoteFileDraftStore {
         updatedAt: Date.now(),
       })
     }
-    for (const draft of rebased) this.drafts.set(key(draft.ref, draft.path), draft)
-    if (rebased.length) await this.persist()
+    for (const draft of rebased) next.set(key(draft.ref, draft.path), draft)
+    if (rebased.length) await this.persist(next)
   }
 
-  private async ensureLoaded(): Promise<void> {
-    if (this.loaded) return
-    this.loaded = true
+  private ensureLoaded(): Promise<void> {
+    return (this.load ??= this.loadFromDisk())
+  }
+
+  private async loadFromDisk(): Promise<void> {
     try {
       const info = await stat(this.filePath)
       if (info.size > MAX_STORE_BYTES) throw new Error('远程草稿文件超过安全大小限制')
@@ -81,16 +88,12 @@ export class RemoteFileDraftStore {
     }
   }
 
-  private trim(): void {
-    if (this.drafts.size <= MAX_DRAFTS) return
-    const sorted = [...this.drafts.entries()].sort((a, b) => a[1].updatedAt - b[1].updatedAt)
-    for (const [draftKey] of sorted.slice(0, this.drafts.size - MAX_DRAFTS)) {
-      this.drafts.delete(draftKey)
-    }
-  }
-
-  private persist(): Promise<void> {
-    const snapshot = JSON.stringify({ version: 1, drafts: [...this.drafts.values()] }, null, 2)
+  private persist(next = this.drafts): Promise<void> {
+    // Never acknowledge a snapshot that the next launch would quarantine or silently truncate.
+    if (next.size > MAX_DRAFTS) throw Error('远程草稿已达上限，请先保存或清理其他草稿')
+    const snapshot = JSON.stringify({ version: 1, drafts: [...next.values()] }, null, 2)
+    if (Buffer.byteLength(snapshot) > MAX_STORE_BYTES) throw Error('远程草稿总量超过 16 MiB')
+    this.drafts = next
     const write = this.writes
       .catch(() => undefined)
       .then(async () => {
@@ -119,8 +122,8 @@ function sanitizeDraft(value: unknown): RemoteFileDraft | null {
     typeof draft.savedContent !== 'string' ||
     typeof draft.sha256 !== 'string' ||
     typeof draft.updatedAt !== 'number' ||
-    Buffer.byteLength(draft.content, 'utf8') > 2 * 1024 * 1024 ||
-    Buffer.byteLength(draft.savedContent, 'utf8') > 2 * 1024 * 1024
+    Buffer.byteLength(draft.content, 'utf8') > MAX_TEXT_BYTES ||
+    Buffer.byteLength(draft.savedContent, 'utf8') > MAX_TEXT_BYTES
   )
     return null
   const pending = draft.pendingMutation
@@ -138,17 +141,4 @@ function sanitizeDraft(value: unknown): RemoteFileDraft | null {
 
 function key(ref: RemoteWorkspaceRef, path: string): string {
   return JSON.stringify([ref.transport, ref.endpointId, ref.workspaceId, ref.path, path])
-}
-
-function sameWorkspace(left: RemoteWorkspaceRef, right: RemoteWorkspaceRef): boolean {
-  return (
-    left.transport === right.transport &&
-    left.endpointId === right.endpointId &&
-    left.workspaceId === right.workspaceId &&
-    left.path === right.path
-  )
-}
-
-function isPathWithin(path: string, prefix: string): boolean {
-  return path === prefix || path.startsWith(`${prefix}/`) || path.startsWith(`${prefix}\\`)
 }

@@ -634,9 +634,9 @@ export function Workbench({
         />
 
         {/* Markdown editors and browser tabs carry their open-as switch in their own toolbar. */}
-        {!(current?.type === 'editor' && isMarkdownPath(current.filePath)) && !currentIsBrowser && (
-          <ContentPresentationBar tab={current} />
-        )}
+        {!(current?.type === 'editor' && isMarkdownPath(current.filePath)) &&
+          !currentIsBrowser &&
+          current?.type !== 'remote-file' && <ContentPresentationBar tab={current} />}
 
         {/* 分栏时未聚焦的一组也有本页栏；在它上面按下会先聚焦该组，再执行按钮。 */}
         {currentIsBrowser && current && !isRegisteredSite(current.initialUrl) && (

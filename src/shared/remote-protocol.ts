@@ -11,6 +11,10 @@ import type { RemoteWorkspaceRef, RemoteWorkspaceTransport } from './workspace-r
 
 export interface RemoteCapabilitySet {
   file: {
+    /** Optional read capabilities; absent on text-only peers. */
+    preview?: boolean
+    download?: boolean
+    search?: boolean
     tree: boolean
     read: boolean
     write: boolean
@@ -168,6 +172,20 @@ export interface RemoteFileMutationResult {
 
 export interface RemoteProvider {
   transport: RemoteWorkspaceTransport
+  /** Main-process only. Never exposes arbitrary range reads through the bridge. */
+  preview?(
+    ref: RemoteWorkspaceRef,
+    path: string,
+    options?: import('./altium-preview').AltiumRenderOptions,
+    owner?: number,
+  ): Promise<RemoteFilePreview>
+  closeMedia?(owner: number, id?: string): void
+  download?(
+    ref: RemoteWorkspaceRef,
+    path: string,
+    choose: () => Promise<string | undefined>,
+  ): Promise<boolean>
+  readDocumentAsset?(ref: RemoteWorkspaceRef, path: string, limit: number): Promise<Uint8Array>
   getStatus(ref: RemoteWorkspaceRef): Promise<RemoteStatus>
   diagnose(ref: RemoteWorkspaceRef, sessionId?: string): Promise<RemoteDiagnosticReport>
   listFileTree(request: RemoteFileTreeRequest): Promise<RemoteFileTreeResult>
@@ -177,3 +195,37 @@ export interface RemoteProvider {
   renameFile(request: RemoteFileRenameRequest): Promise<RemoteFileMutationResult>
   deleteFile(request: RemoteFileDeleteRequest): Promise<RemoteFileMutationResult>
 }
+
+// A complete text file may also have a read-only projection. Keep its original
+// source and version available for navigation, conflict checks and editing.
+export type RemoteTextProjection =
+  | Extract<import('./ipc/fs').FsRenderResult, { kind: 'image' }>
+  | { kind: 'gerber'; geometry: import('./ipc/hardware').GerberLayerGeometry }
+  | { kind: 'model'; content: string; extension: string }
+
+// Providers return the exact same decoded document types the local renderer consumes.
+// Only self-contained results are allowed. In particular no local CAD editor or FS handles.
+export type RemoteFilePreview =
+  | Extract<
+      import('./ipc/fs').FsRenderResult,
+      {
+        kind:
+          | 'pdf'
+          | 'office-preview'
+          | 'presentation'
+          | 'spreadsheet-preview'
+          | 'altium-project'
+          | 'altium-drawing'
+          | 'unsupported'
+      }
+    >
+  | {
+      kind: 'text'
+      text: string
+      complete: boolean
+      sha256?: string
+      prefix?: { shown: number; total: number }
+      rendered?: RemoteTextProjection
+    }
+  | { kind: 'stream'; id: string; url: string; mediaKind: 'video' | 'audio' }
+  | RemoteTextProjection

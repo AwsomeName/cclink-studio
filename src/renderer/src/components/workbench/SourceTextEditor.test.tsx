@@ -10,7 +10,8 @@ import { webcrypto } from 'node:crypto'
 import { EditorView } from '@codemirror/view'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { WorkbenchContent } from './WorkbenchContent'
-import { findSourceTextMatches } from './SourceTextEditor'
+import { ReadonlyMarkdownDocument } from '../../features/markdown/markdown-document-view'
+import { findSourceTextMatches } from './source-text-surface'
 import { createTabContextCommands } from '../../features/context-actions/domains/tab-context-actions'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
 import { getEditorContextSurface } from '../../features/context-actions/editor-context-surface'
@@ -597,10 +598,81 @@ it.each(['/notes/snippet.ts', '/notes/page.html', '/notes/old.md.txt'])(
   },
 )
 
+it('sends one local HTML preview command for the current tab and keeps CRLF on edits', async () => {
+  const path = '/notes/example.html'
+  disk = '<html>\r\n</html>'
+  await mount(path)
+  const area = host.querySelector<HTMLTextAreaElement>('textarea.source-text-area')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+      area,
+      '<html>\n<body/>\n</html>',
+    )
+    area.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(useEditorStore.getState().files[path].currentContent).toBe('<html>\r\n<body/>\r\n</html>')
+  const execute = vi
+    .spyOn(useCommandStore.getState(), 'executeCommand')
+    .mockResolvedValue({ ok: true })
+  await act(async () => host.querySelector<HTMLButtonElement>('[title="用浏览器预览"]')!.click())
+  expect(execute).toHaveBeenCalledTimes(1)
+  expect(execute).toHaveBeenCalledWith('workbench.openAs.html', {
+    source: 'toolbar',
+    target: expect.objectContaining({ kind: 'tab', tabId, tabType: 'editor' }),
+  })
+})
+
 it('matches literal text case-insensitively in findSourceTextMatches', () => {
   expect(findSourceTextMatches('a+b A+B', '')).toEqual([])
   expect(findSourceTextMatches('a+b A+B', 'a+b')).toEqual([
     { from: 0, to: 3 },
     { from: 4, to: 7 },
   ])
+})
+
+it('builds the same Tiptap document from local and scoped read-only Markdown', async () => {
+  disk = [
+    '# 标题',
+    '',
+    '**粗体** 和 $x+y$',
+    '',
+    '- [x] 已完成',
+    '- [ ] 待办',
+    '',
+    '| A | B |',
+    '| --- | --- |',
+    '| 一<br>二 | 三 |',
+    '',
+    '~~~ts',
+    'const a = 1',
+    '~~~',
+  ].join('\n')
+  await mount('/notes/compare.md')
+  function documentEditor(element: HTMLElement) {
+    return element.querySelector<HTMLElement & { editor: Editor }>('.tiptap-editor .tiptap')!.editor
+  }
+  const local = documentEditor(host)
+  expect(local.isEditable).toBe(true)
+  const preview = document.createElement('div')
+  const other = createRoot(preview)
+  try {
+    await act(async () =>
+      other.render(
+        <ReadonlyMarkdownDocument
+          source={disk}
+          title="compare.md"
+          resources={{ resolve: () => null, open: vi.fn(), image: vi.fn() }}
+          onSource={vi.fn()}
+        />,
+      ),
+    )
+    const scoped = documentEditor(preview)
+    expect(scoped.isEditable).toBe(false)
+    expect(scoped.getJSON()).toEqual(local.getJSON())
+    expect(preview.querySelector('td br')).not.toBeNull()
+    expect(preview.querySelector('.markdown-preview-node')).not.toBeNull()
+    expect(preview.querySelector('[data-type="taskList"]')).not.toBeNull()
+  } finally {
+    await act(async () => other.unmount())
+  }
 })

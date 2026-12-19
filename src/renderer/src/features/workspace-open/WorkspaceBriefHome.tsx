@@ -8,7 +8,7 @@ import {
   requestRemoteDirectory,
 } from '../cclink-remote/remote-tree-location'
 import {
-  openRemoteFileFromConversation,
+  openRemoteFile,
   resolveRemoteWorkspaceFilePath,
 } from '../cclink-remote/remote-file-navigation'
 import { Fragment, useEffect, useState, useSyncExternalStore, useRef } from 'react'
@@ -298,7 +298,7 @@ export function WorkspaceBriefHome({
         <button
           className="brief-path"
           onClick={() => {
-            if (kind === 'file') openRemoteFileFromConversation(workspace, text)
+            if (kind === 'file') openRemoteFile(workspace, text)
             else {
               requestRemoteDirectory(workspace, text)
               useUIStore.getState().showPanel('files')

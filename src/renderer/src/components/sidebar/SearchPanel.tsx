@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
-import { useFsStore, useTabStore, useWorkspaceStore } from '../../stores'
+import { useFsStore, useWorkspaceStore } from '../../stores'
 import type { FileTreeNode } from '../../stores/fs-store'
 import { IconSearch } from '../common/Icons'
-import { getModelFileIcon, getTabTypeForFile, isModelFileExtension } from '../../utils/model-files'
+import { openFileTreeNode } from './FileTree'
 import { isGerberFileExtension } from '../../utils/hardware-files'
 import { isSearchResponseCurrent } from './search-request-guard'
 
@@ -42,7 +42,6 @@ export function SearchPanel(): React.ReactElement {
   const [searchError, setSearchError] = useState<string | null>(null)
   const requestSequence = useRef(0)
   const searchFiles = useFsStore((s) => s.searchFiles)
-  const openTab = useTabStore((s) => s.openTab)
 
   const handleSearch = useCallback(async () => {
     if (!query.trim() || !workspacePath) return
@@ -89,28 +88,7 @@ export function SearchPanel(): React.ReactElement {
   )
 
   const handleFileClick = (node: FileTreeNode): void => {
-    if (node.type === 'file') {
-      if (workspacePath && isGerberFileExtension(node.extension)) {
-        openTab({
-          type: 'hardware-gerber',
-          title: node.name,
-          icon: '🧩',
-          filePath: node.path,
-          hardwareGerber: {
-            workspacePath,
-            packagePath: node.path,
-            entry: node.name,
-          },
-        })
-        return
-      }
-      openTab({
-        type: getTabTypeForFile(node.extension),
-        title: node.name,
-        icon: isModelFileExtension(node.extension) ? getModelFileIcon(node.extension) : '📄',
-        filePath: node.path,
-      })
-    }
+    openFileTreeNode(node, workspacePath)
   }
 
   useEffect(() => {

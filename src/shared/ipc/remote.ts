@@ -1,4 +1,5 @@
 import type {
+  RemoteFilePreview,
   RemoteFileReadRequest,
   RemoteFileReadResult,
   RemoteFileWriteRequest,
@@ -15,7 +16,28 @@ import type { RemoteWorkspaceRef } from '../workspace-ref'
 import type { RemoteFilePendingMutation } from '../remote-mutation-identity'
 import { defineIpcCall } from './contract'
 
+export const DOCUMENT_SCHEME = 'studio-document'
+export type DocumentPreviewRequest =
+  | { action: 'open'; id: string; ref: RemoteWorkspaceRef; path: string; text: string }
+  | {
+      action: 'bounds'
+      id: string
+      rect: { x: number; y: number; width: number; height: number } | null
+    }
+  | { action: 'close' | 'check'; id: string }
+export type DocumentPreviewResult =
+  | { ok: true; missing?: string[] }
+  | { ok: false; message: string }
+
+type FileInput = { ref: RemoteWorkspaceRef; path: string }
+type PreviewInput = FileInput & { options?: import('../altium-preview').AltiumRenderOptions }
+type MediaInput = { ref: RemoteWorkspaceRef; id: string }
+type FileResponse<T> = { success: true; value: T } | { success: false; error: { message: string } }
 export interface RemoteApiContract {
+  preview(input: PreviewInput): Promise<FileResponse<RemoteFilePreview>>
+  download(input: FileInput): Promise<FileResponse<boolean>>
+  closeMedia(input: MediaInput): Promise<void>
+  documentPreview(request: DocumentPreviewRequest): Promise<DocumentPreviewResult>
   getStatus(ref: RemoteWorkspaceRef): Promise<RemoteStatus>
   diagnose(ref: RemoteWorkspaceRef, sessionId?: string): Promise<RemoteDiagnosticReport>
   listFileTree(request: RemoteFileTreeRequest): Promise<RemoteFileTreeResult>
@@ -46,6 +68,12 @@ export interface RemoteFileDraft {
 }
 
 export const remoteIpc = {
+  preview: defineIpcCall<[PreviewInput], FileResponse<RemoteFilePreview>>('remote:preview'),
+  download: defineIpcCall<[FileInput], FileResponse<boolean>>('remote:download'),
+  closeMedia: defineIpcCall<[MediaInput], void>('remote:closeMedia'),
+  documentPreview: defineIpcCall<[request: DocumentPreviewRequest], DocumentPreviewResult>(
+    'remote:documentPreview',
+  ),
   getStatus: defineIpcCall<[ref: RemoteWorkspaceRef], RemoteStatus>('remote:getStatus'),
   diagnose: defineIpcCall<
     [ref: RemoteWorkspaceRef, sessionId: string | undefined],

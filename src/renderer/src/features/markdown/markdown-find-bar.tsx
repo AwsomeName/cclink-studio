@@ -1,0 +1,149 @@
+import type { Editor } from '@tiptap/core'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  findMarkdownTextMatches,
+  setMarkdownSearchHighlights,
+  type MarkdownSearchMatch,
+} from './markdown-search'
+
+export function useMarkdownFind(editor: Editor | null, fileKey: string, content?: string) {
+  const findInputRef = useRef<HTMLInputElement | null>(null)
+  const [findOpen, setFindOpen] = useState(false)
+  const [findQuery, setFindQuery] = useState('')
+  const [activeFindIndex, setActiveFindIndex] = useState(0)
+  const findMatches = useMemo(
+    () => (editor ? findMarkdownTextMatches(editor.state.doc, findQuery) : []),
+    [editor, content, findQuery],
+  )
+
+  const revealFindMatch = useCallback(
+    (match: MarkdownSearchMatch): void => {
+      if (!editor) return
+      editor.commands.setTextSelection(match)
+      editor.commands.scrollIntoView()
+    },
+    [editor],
+  )
+
+  const moveFindSelection = useCallback(
+    (direction: 1 | -1): void => {
+      if (findMatches.length === 0) return
+      const nextIndex = (activeFindIndex + direction + findMatches.length) % findMatches.length
+      setActiveFindIndex(nextIndex)
+      revealFindMatch(findMatches[nextIndex])
+    },
+    [activeFindIndex, findMatches, revealFindMatch],
+  )
+
+  const closeFind = useCallback((): void => {
+    setFindOpen(false)
+    window.requestAnimationFrame(() => {
+      if (editor?.isEditable && !editor.isDestroyed) editor.commands.focus()
+    })
+  }, [editor])
+
+  const openFind = useCallback((): void => {
+    setFindOpen(true)
+    window.requestAnimationFrame(() => {
+      findInputRef.current?.focus()
+      findInputRef.current?.select()
+    })
+  }, [])
+
+  useEffect(() => {
+    if (!findOpen || !findQuery || findMatches.length === 0) {
+      setActiveFindIndex(0)
+      return
+    }
+    setActiveFindIndex(0)
+    revealFindMatch(findMatches[0])
+  }, [findMatches, findOpen, findQuery, revealFindMatch])
+
+  useEffect(() => {
+    if (!editor) return
+    setMarkdownSearchHighlights(editor, findOpen ? findMatches : [], activeFindIndex)
+  }, [activeFindIndex, editor, findMatches, findOpen])
+
+  useEffect(() => {
+    setFindOpen(false)
+    setFindQuery('')
+    setActiveFindIndex(0)
+  }, [fileKey])
+
+  return {
+    findOpen,
+    findQuery,
+    setFindQuery,
+    activeFindIndex,
+    findInputRef,
+    findMatches,
+    openFind,
+    closeFind,
+    moveFindSelection,
+  }
+}
+
+export function MarkdownFindBar({ find }: { find: ReturnType<typeof useMarkdownFind> }) {
+  const {
+    findQuery,
+    setFindQuery,
+    activeFindIndex,
+    findInputRef,
+    findMatches,
+    closeFind,
+    moveFindSelection,
+  } = find
+  return (
+    <div className="markdown-find-bar" role="search" aria-label="在 Markdown 中查找">
+      <input
+        ref={findInputRef}
+        type="text"
+        value={findQuery}
+        aria-label="查找 Markdown 文本"
+        placeholder="查找"
+        spellCheck={false}
+        onChange={(event) => setFindQuery(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return
+          if (event.key === 'Enter') {
+            event.preventDefault()
+            moveFindSelection(event.shiftKey ? -1 : 1)
+          } else if (event.key === 'Escape') {
+            event.preventDefault()
+            closeFind()
+          }
+        }}
+      />
+      <span
+        className={`markdown-find-count ${findQuery && findMatches.length === 0 ? 'empty' : ''}`}
+        role="status"
+        aria-live="polite"
+      >
+        {findQuery && findMatches.length === 0
+          ? '无结果'
+          : `${findMatches.length === 0 ? 0 : activeFindIndex + 1}/${findMatches.length}`}
+      </span>
+      <button
+        type="button"
+        aria-label="上一个匹配项"
+        title="上一个匹配项（Shift+Enter）"
+        disabled={findMatches.length === 0}
+        onClick={() => moveFindSelection(-1)}
+      >
+        ↑
+      </button>
+      <button
+        type="button"
+        aria-label="下一个匹配项"
+        title="下一个匹配项（Enter）"
+        disabled={findMatches.length === 0}
+        onClick={() => moveFindSelection(1)}
+      >
+        ↓
+      </button>
+      <button type="button" aria-label="关闭查找" title="关闭（Esc）" onClick={closeFind}>
+        ×
+      </button>
+    </div>
+  )
+}

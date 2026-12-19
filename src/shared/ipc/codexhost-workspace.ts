@@ -3,7 +3,6 @@ import { defineIpcCall } from './contract'
 import type {
   CodexHostDirectory,
   CodexHostSearch,
-  CodexHostPreview,
   CodexHostMachine,
   CodexHostPrepareOpenResult,
   CodexHostProjectList,
@@ -39,11 +38,6 @@ export interface CodexHostReviewInput {
     previous?: { sessionId: string; turnId: string }
   }
 }
-interface PreviewInput {
-  ref: RemoteWorkspaceRef
-  path: string
-  options?: import('../altium-preview').AltiumRenderOptions
-}
 export interface CodexHostSessionUpdate {
   sessionId: string
   title?: string
@@ -52,7 +46,6 @@ export interface CodexHostSessionUpdate {
 }
 export interface CodexHostWorkspaceApiContract {
   closeDirectories(): Promise<CodexHostWorkspaceResult<null>>
-  closeMedia(id: string): Promise<CodexHostWorkspaceResult<null>>
   directories(input: {
     machineId: string
     path: string
@@ -61,11 +54,6 @@ export interface CodexHostWorkspaceApiContract {
     ref: RemoteWorkspaceRef
     query: string
   }): Promise<CodexHostWorkspaceResult<CodexHostSearch>>
-  preview(input: PreviewInput): Promise<CodexHostWorkspaceResult<CodexHostPreview>>
-  download(input: {
-    ref: RemoteWorkspaceRef
-    path: string
-  }): Promise<CodexHostWorkspaceResult<boolean>>
   listMachines(): Promise<CodexHostWorkspaceResult<CodexHostMachine[]>>
   listProjects(input: {
     machineId: string
@@ -148,16 +136,6 @@ export const codexHostWorkspaceIpc = {
     [{ ref: RemoteWorkspaceRef; query: string }],
     CodexHostWorkspaceResult<CodexHostSearch>
   >('codexhost-workspace:search'),
-  closeMedia: defineIpcCall<[string], CodexHostWorkspaceResult<null>>(
-    'codexhost-workspace:close-media',
-  ),
-  preview: defineIpcCall<[PreviewInput], CodexHostWorkspaceResult<CodexHostPreview>>(
-    'codexhost-workspace:preview',
-  ),
-  download: defineIpcCall<
-    [{ ref: RemoteWorkspaceRef; path: string }],
-    CodexHostWorkspaceResult<boolean>
-  >('codexhost-workspace:download'),
   listMachines: defineIpcCall<[], CodexHostWorkspaceResult<CodexHostMachine[]>>(
     'codexhost-workspace:list-machines',
   ),

@@ -1,3 +1,4 @@
+import { sameRemoteWorkspace, isRemotePathWithin } from '@shared/remote-file-path'
 import type { RemoteWorkspaceRef } from '@shared/workspace-ref'
 import type { RemoteFileDraft } from '@shared/ipc/remote'
 
@@ -33,7 +34,11 @@ export function getRemoteFileDraft(tabId: string): RemoteFileDraftController | u
   return controllers.get(tabId)
 }
 
-export function rememberRemoteFileDraft(tabId: string, snapshot: RemoteFileDraftSnapshot): void {
+export function rememberRemoteFileDraft(
+  tabId: string,
+  snapshot: RemoteFileDraftSnapshot,
+  onError?: () => void,
+): void {
   snapshots.set(tabId, snapshot)
   const currentTimer = persistenceTimers.get(tabId)
   if (currentTimer) clearTimeout(currentTimer)
@@ -41,9 +46,16 @@ export function rememberRemoteFileDraft(tabId: string, snapshot: RemoteFileDraft
     tabId,
     setTimeout(() => {
       persistenceTimers.delete(tabId)
+      // A rename or delete can land while this write is debounced.
+      const current = snapshots.get(tabId)
+      if (!current) return
       void window.cclinkStudio.remote
-        .saveDraft({ ...snapshot, updatedAt: Date.now() })
-        .catch((error: unknown) => console.error('[RemoteDraftPersistence] save failed', error))
+        .saveDraft({ ...current, updatedAt: Date.now() })
+        .catch((error: unknown) => {
+          if (snapshots.get(tabId) !== current) return
+          console.error('[RemoteDraftPersistence] save failed', error)
+          onError?.()
+        })
     }, 150),
   )
 }
@@ -62,11 +74,25 @@ export async function restoreRemoteFileDraft(
   tabId: string,
   ref: RemoteWorkspaceRef,
   path: string,
+  active: () => boolean = () => true,
 ): Promise<RemoteFileDraftSnapshot | undefined> {
+  // Only CCLink owns persisted text drafts, even after write access is revoked.
+  if (ref.transport !== 'cclink') return undefined
   const memory = snapshots.get(tabId)
-  if (memory && sameWorkspace(memory.ref, ref) && memory.path === path) return memory
+  if (memory && sameRemoteWorkspace(memory.ref, ref) && memory.path === path) return memory
   const persisted = await window.cclinkStudio.remote.getDraft({ ref, path })
-  if (!persisted) return undefined
+  if (
+    !active() ||
+    !persisted ||
+    !sameRemoteWorkspace(persisted.ref, ref) ||
+    persisted.path !== path
+  )
+    return undefined
+  const latest = snapshots.get(tabId)
+  if (latest !== memory)
+    return latest && sameRemoteWorkspace(latest.ref, ref) && latest.path === path
+      ? latest
+      : undefined
   const snapshot: RemoteFileDraftSnapshot = {
     ref: persisted.ref,
     path: persisted.path,
@@ -79,12 +105,16 @@ export async function restoreRemoteFileDraft(
   return snapshot
 }
 
-export function clearRemoteFileDraft(tabId: string): void {
+function forgetSnapshot(tabId: string): void {
   const timer = persistenceTimers.get(tabId)
   if (timer) clearTimeout(timer)
   persistenceTimers.delete(tabId)
-  const snapshot = snapshots.get(tabId)
   snapshots.delete(tabId)
+}
+
+export function clearRemoteFileDraft(tabId: string): void {
+  const snapshot = snapshots.get(tabId)
+  forgetSnapshot(tabId)
   if (snapshot) {
     void window.cclinkStudio.remote.deleteDraft({ ref: snapshot.ref, path: snapshot.path })
   }
@@ -96,7 +126,8 @@ export function rebaseRemoteFileDraftPaths(
   newPrefix: string,
 ): void {
   for (const [tabId, snapshot] of snapshots) {
-    if (!sameWorkspace(snapshot.ref, ref) || !isPathWithin(snapshot.path, oldPrefix)) continue
+    if (!sameRemoteWorkspace(snapshot.ref, ref) || !isRemotePathWithin(snapshot.path, oldPrefix))
+      continue
     snapshots.set(tabId, {
       ...snapshot,
       path: `${newPrefix}${snapshot.path.slice(oldPrefix.length)}`,
@@ -108,22 +139,9 @@ export function rebaseRemoteFileDraftPaths(
 
 export function clearRemoteFileDraftPaths(ref: RemoteWorkspaceRef, pathPrefix: string): void {
   for (const [tabId, snapshot] of snapshots) {
-    if (sameWorkspace(snapshot.ref, ref) && isPathWithin(snapshot.path, pathPrefix)) {
-      snapshots.delete(tabId)
+    if (sameRemoteWorkspace(snapshot.ref, ref) && isRemotePathWithin(snapshot.path, pathPrefix)) {
+      forgetSnapshot(tabId)
     }
   }
   void window.cclinkStudio.remote.deleteDraftPrefix({ ref, pathPrefix })
-}
-
-function sameWorkspace(left: RemoteWorkspaceRef, right: RemoteWorkspaceRef): boolean {
-  return (
-    left.transport === right.transport &&
-    left.endpointId === right.endpointId &&
-    left.workspaceId === right.workspaceId &&
-    left.path === right.path
-  )
-}
-
-function isPathWithin(path: string, prefix: string): boolean {
-  return path === prefix || path.startsWith(`${prefix}/`) || path.startsWith(`${prefix}\\`)
 }

@@ -250,6 +250,23 @@
   color: #b5f5ec;
 }
 
+.cv-file-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.cv-popover .cv-file-actions {
+  flex-direction: column;
+  align-items: stretch;
+}
+.cv-popover .cv-file-actions button {
+  justify-content: flex-start;
+  padding: 0 12px;
+}
+.cv-right .cv-file-actions .page-bar-label {
+  display: none;
+}
+
 .cv-right {
   display: flex;
   align-items: center;
@@ -813,8 +830,13 @@
   .cv-btn-fit {
     padding: 0 6px;
   }
+  .cv-context-select-wrap {
+    min-width: 0;
+    flex-shrink: 1;
+  }
   .cv-select {
-    max-width: 110px;
+    min-width: 0;
+    max-width: min(110px, 100%);
     font-size: 11.5px;
   }
 }

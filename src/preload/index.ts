@@ -229,6 +229,10 @@ const cclinkApi: CclinkApiContract = {
 }
 
 const remoteApi: RemoteApiContract = {
+  preview: (input) => invokeIpcContract(remoteIpc.preview, input),
+  download: (input) => invokeIpcContract(remoteIpc.download, input),
+  closeMedia: (input) => invokeIpcContract(remoteIpc.closeMedia, input),
+  documentPreview: (request) => invokeIpcContract(remoteIpc.documentPreview, request),
   getStatus: (ref) => invokeIpcContract(remoteIpc.getStatus, ref),
   diagnose: (ref, sessionId) => invokeIpcContract(remoteIpc.diagnose, ref, sessionId),
   listFileTree: (request) => invokeIpcContract(remoteIpc.listFileTree, request),
@@ -533,9 +537,7 @@ contextBridge.exposeInMainWorld('cclinkStudio', {
     closeDirectories: () => invokeIpcContract(codexHostWorkspaceIpc.closeDirectories),
     directories: (input) => invokeIpcContract(codexHostWorkspaceIpc.directories, input),
     search: (input) => invokeIpcContract(codexHostWorkspaceIpc.search, input),
-    closeMedia: (id) => invokeIpcContract(codexHostWorkspaceIpc.closeMedia, id),
-    preview: (input) => invokeIpcContract(codexHostWorkspaceIpc.preview, input),
-    download: (input) => invokeIpcContract(codexHostWorkspaceIpc.download, input),
+
     listMachines: () => invokeIpcContract(codexHostWorkspaceIpc.listMachines),
     listProjects: (input: { machineId: string }) =>
       invokeIpcContract(codexHostWorkspaceIpc.listProjects, input),

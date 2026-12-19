@@ -1,0 +1,1289 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>文件预览 · Studio 交互原型</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #181a1e;
+      color: #d9dce2;
+      font:
+        14px/1.55 -apple-system,
+        BlinkMacSystemFont,
+        'Segoe UI',
+        sans-serif;
+      --line: #373a41;
+      --a: #72bdff;
+      --muted: #a5abb5;
+      display: flex;
+      flex-direction: column;
+      height: 100dvh;
+      color-scheme: dark;
+    }
+    button,
+    select,
+    input,
+    textarea {
+      font: inherit;
+      color: inherit;
+    }
+    button,
+    select {
+      cursor: pointer;
+      background: none;
+      border: 1px solid transparent;
+      padding: 5px 10px;
+      border-radius: 5px;
+    }
+    button:hover,
+    select:hover {
+      background: #363a42;
+    }
+    button:focus-visible,
+    select:focus-visible,
+    input:focus-visible {
+      outline: 2px solid var(--a);
+    }
+    button:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+    button[aria-pressed='true'],
+    button.sel {
+      background: #294360;
+      color: #e4f4ff;
+    }
+    select {
+      background: #2e3137;
+      border-color: #434751;
+    }
+    button.primary {
+      background: #1166b1;
+      color: white;
+    }
+    button.primary:hover {
+      background: #1275c9;
+    }
+    header,
+    nav,
+    footer,
+    .row,
+    .tools,
+    .title,
+    .tabs,
+    .foot,
+    .bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .grow {
+      flex: 1;
+      min-width: 0;
+    }
+    .muted,
+    small {
+      color: var(--muted);
+      font-size: 12px;
+    }
+    header {
+      padding: 8px 16px;
+      background: #26282e;
+      border-bottom: 1px solid var(--line);
+      flex-wrap: wrap;
+    }
+    header b {
+      font-size: 13px;
+    }
+    .brand {
+      display: grid;
+      place-items: center;
+      border: 1px solid #588eca;
+      color: #a6d5ff;
+      border-radius: 5px;
+      width: 24px;
+      height: 24px;
+      font-size: 19px;
+    }
+    nav {
+      background: #17191d;
+      padding: 3px;
+      border-radius: 7px;
+      gap: 2px;
+      margin-left: 14px;
+    }
+    nav button {
+      font-size: 13px;
+      padding: 5px 14px;
+    }
+    header select {
+      font-size: 13px;
+    }
+    main {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 235px minmax(0, 1fr);
+      min-height: 0;
+    }
+    aside {
+      display: flex;
+      flex-direction: column;
+      background: #202227;
+      border-right: 1px solid var(--line);
+      overflow: auto;
+    }
+    aside h4 {
+      margin: 14px 16px 10px;
+      font-size: 12px;
+      color: #bcc2cd;
+    }
+    aside .title {
+      padding: 8px 14px;
+      font-weight: 600;
+      font-size: 13px;
+    }
+    .tree {
+      margin-bottom: 20px;
+    }
+    .tree button {
+      display: flex;
+      align-items: center;
+      width: 100%;
+      gap: 9px;
+      padding: 6px 10px 6px 26px;
+      border-radius: 0;
+      text-align: left;
+      font-size: 13px;
+    }
+    .tree button.sel {
+      background: #203d55;
+      box-shadow: inset 2px 0 #4aacee;
+    }
+    .type {
+      display: inline-block;
+      min-width: 23px;
+      text-align: center;
+      letter-spacing: -0.6px;
+      font:
+        600 12px ui-monospace,
+        monospace;
+    }
+    .folder {
+      padding: 10px 14px 4px;
+      font-size: 12px;
+      color: #a9aeba;
+    }
+    .examples {
+      border-top: 1px solid var(--line);
+      padding-bottom: 12px;
+    }
+    .examples button {
+      display: block;
+      padding: 6px 16px;
+      width: 100%;
+      text-align: left;
+      color: #adceee;
+      font-size: 12px;
+    }
+    aside .foot {
+      padding: 14px;
+      align-items: flex-start;
+      flex-direction: column;
+      border-top: 1px solid var(--line);
+      margin-top: auto;
+      gap: 3px;
+    }
+    .foot button {
+      font-size: 12px;
+      padding: 4px 0;
+      color: var(--a);
+    }
+    article {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .tabs {
+      background: #1c1e22;
+      gap: 0;
+      overflow-x: auto;
+      flex: none;
+    }
+    .tab {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+      padding: 9px 16px;
+      border-radius: 0;
+      border-right: 1px solid var(--line);
+      font-size: 13px;
+      border-top: 2px solid transparent;
+    }
+    .tab.current {
+      border-top-color: #309beb;
+      background: #26292e;
+    }
+    .tools {
+      background: #26292e;
+      flex-wrap: wrap;
+      min-height: 50px;
+      padding: 8px 14px;
+      border-bottom: 1px solid var(--line);
+      font-size: 13px;
+    }
+    .modes {
+      display: flex;
+      padding: 2px;
+      background: #181b20;
+      border-radius: 6px;
+    }
+    .modes button {
+      padding: 3px 11px;
+    }
+    .crumb {
+      color: #bdc4ce;
+      font-size: 12px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .badge {
+      font-size: 12px;
+      color: #abd1fb;
+      background: #23374b;
+      padding: 2px 7px;
+      border-radius: 4px;
+    }
+    .tools > button {
+      border-color: #44474d;
+      padding: 4px 10px;
+    }
+    .bar {
+      background: #423521;
+      color: #ffda98;
+      flex-wrap: wrap;
+      font-size: 13px;
+      padding: 8px 16px;
+    }
+    .bar button {
+      border-color: #7b633d;
+      padding: 3px 10px;
+    }
+    .bar:empty,
+    .modes:empty {
+      display: none;
+    }
+    #stage {
+      min-height: 0;
+      overflow: auto;
+      flex: 1;
+      position: relative;
+    }
+    iframe {
+      display: block;
+      width: 100%;
+      height: 100%;
+      border: 0;
+      background: white;
+    }
+    footer {
+      padding: 4px 14px;
+      background: #145888;
+      color: #f0f8ff;
+      font-size: 12px;
+    }
+    footer span:last-child {
+      text-align: right;
+    }
+    .doc {
+      max-width: 770px;
+      padding: 26px 42px 60px;
+      margin: auto;
+      font-size: 15px;
+      line-height: 1.9;
+      color: #d3d8e1;
+    }
+    .doc h1,
+    .doc h2 {
+      color: white;
+      letter-spacing: -0.5px;
+    }
+    .doc h1 {
+      font-size: 29px;
+      border-bottom: 1px solid var(--line);
+      padding-bottom: 10px;
+    }
+    .doc h2 {
+      font-size: 19px;
+    }
+    .doc button {
+      color: var(--a);
+      padding: 0 2px;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+    .doc .image {
+      width: 100%;
+      padding: 0;
+      border-radius: 7px;
+      overflow: hidden;
+      display: block;
+    }
+    .image svg {
+      display: block;
+      width: 100%;
+    }
+    .doc code {
+      background: #30343a;
+      padding: 2px 5px;
+      border-radius: 4px;
+    }
+    .empty {
+      max-width: 460px;
+      margin: 12vh auto;
+      padding: 32px;
+    }
+    .empty h2 {
+      font-size: 21px;
+    }
+    .empty p {
+      color: #b4bcc9;
+      line-height: 1.9;
+    }
+    .empty button {
+      border: 1px solid #474d55;
+      margin-right: 9px;
+    }
+    .editor {
+      display: flex;
+      min-height: 100%;
+      background: #1c1e22;
+      position: relative;
+    }
+    .editor pre,
+    .editor textarea {
+      font:
+        14px/1.8 ui-monospace,
+        SFMono-Regular,
+        monospace;
+      margin: 0;
+      padding: 20px;
+      tab-size: 2;
+      white-space: pre;
+    }
+    .editor pre {
+      color: #808999;
+      text-align: right;
+      min-width: 55px;
+      background: #202329;
+      user-select: none;
+    }
+    .editor textarea {
+      background: transparent;
+      color: #c2dcf7;
+      border: 0;
+      outline: none;
+      resize: none;
+      flex: 1;
+      min-width: 0;
+      overflow: auto;
+      position: absolute;
+      inset: 0 0 0 55px;
+      width: calc(100% - 55px);
+      height: 100%;
+    }
+    .editor:focus-within {
+      box-shadow: inset 0 0 0 1px #4381ba;
+    }
+    .viewer {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+    }
+    .viewer .row {
+      padding: 6px 15px;
+      background: #202328;
+      border-bottom: 1px solid var(--line);
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+    .canvas {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      display: flex;
+      padding: 30px;
+      background: #171a1f;
+    }
+    .canvas > div {
+      margin: auto;
+      flex-shrink: 0;
+    }
+    .canvas svg {
+      width: 100%;
+      display: block;
+    }
+    .paper {
+      background: #fff;
+      color: #1c3148;
+      max-width: 580px;
+      width: 100%;
+      padding: 44px;
+      min-height: 490px;
+      box-shadow: 0 4px 22px #0005;
+    }
+    .paper h1 {
+      font-size: 27px;
+      margin: 30px 0;
+    }
+    .paper b {
+      color: #057c78;
+      font-size: 12px;
+      letter-spacing: 2px;
+    }
+    .paper p {
+      line-height: 2;
+    }
+    .paper .row {
+      background: none;
+      justify-content: space-between;
+      border-color: #dbe3ec;
+      font-size: 13px;
+      padding: 15px 0;
+    }
+    .sheet {
+      background: #fff;
+      color: #27354d;
+      flex: 1;
+      overflow: auto;
+      color-scheme: light;
+    }
+    .sheet table {
+      border-collapse: collapse;
+      width: 100%;
+      font-size: 14px;
+    }
+    .sheet td,
+    .sheet th {
+      border: 1px solid #dce3ec;
+      text-align: left;
+      padding: 10px 16px;
+    }
+    .sheet th {
+      background: #ebf4f2;
+    }
+    .sheet tr:nth-child(even) {
+      background: #f8fafc;
+    }
+    #toast {
+      position: fixed;
+      bottom: 42px;
+      right: 22px;
+      border: 1px solid #505864;
+      background: #2b313b;
+      box-shadow: 0 5px 24px #0005;
+      padding: 12px 19px;
+      border-radius: 8px;
+      max-width: 90vw;
+    }
+    #toast:empty {
+      display: none;
+    }
+    dialog {
+      border: 1px solid #525966;
+      border-radius: 10px;
+      background: #282b32;
+      color: white;
+      max-width: min(460px, 90vw);
+      padding: 24px;
+    }
+    dialog::backdrop {
+      background: #0008;
+    }
+    dialog h3 {
+      margin: 0 0 12px;
+    }
+    dialog p {
+      color: #c8cfd9;
+      white-space: pre-line;
+    }
+    dialog .row {
+      justify-content: flex-end;
+      flex-wrap: wrap;
+    }
+    @media (max-width: 900px) {
+      main {
+        grid-template-columns: 182px minmax(0, 1fr);
+      }
+      .tree button {
+        padding-left: 12px;
+      }
+      header .hide,
+      .crumb {
+        display: none;
+      }
+      .tools {
+        gap: 4px;
+      }
+      header {
+        gap: 6px;
+      }
+      nav {
+        margin-left: 0;
+      }
+      .doc {
+        padding: 12px 25px;
+      }
+      .bar {
+        font-size: 12px;
+      }
+    }
+    @media (max-width: 650px) {
+      main {
+        display: flex;
+        flex-direction: column;
+      }
+      aside {
+        flex: none;
+      }
+      aside h4,
+      aside .title,
+      aside .foot,
+      .examples,
+      .folder,
+      .hide,
+      .crumb {
+        display: none;
+      }
+      .tree {
+        display: flex;
+        overflow: auto;
+        margin: 0;
+      }
+      .tree button {
+        white-space: nowrap;
+        width: auto;
+        padding: 8px;
+      }
+      .tabs {
+        display: none;
+      }
+      article {
+        flex: 1;
+      }
+      .tools {
+        font-size: 12px;
+        padding: 6px;
+      }
+      .tools > button,
+      .modes button {
+        padding: 4px 7px;
+      }
+      header {
+        padding: 6px 8px;
+      }
+      nav {
+        order: 2;
+        width: 100%;
+      }
+      nav button {
+        flex: 1;
+        padding: 5px;
+      }
+      header b {
+        font-size: 12px;
+      }
+      footer {
+        font-size: 11px;
+      }
+      .canvas {
+        padding: 10px;
+      }
+      .paper {
+        padding: 20px;
+      }
+    }
+  </style>
+  <header>
+    <span class="brand">◫</span><b>Studio <span class="hide">· 文件预览</span></b>
+    <nav id="projects" aria-label="示例项目来源"></nav>
+    <div class="grow"></div>
+    <label class="muted"
+      >演示条件
+      <select id="scenario" aria-label="演示条件">
+        <option value="ok">正常</option>
+        <option value="missing">引用缺失</option>
+        <option value="offline">设备离线</option>
+        <option value="partial">文件不完整</option>
+        <option value="conflict">远端已修改</option>
+      </select></label
+    ><button id="reset" title="重置演示">重置</button>
+  </header>
+  <main>
+    <aside>
+      <h4>资源管理器</h4>
+      <div class="title">⌄　cclink-studio</div>
+      <div class="tree" id="files"></div>
+      <div class="examples">
+        <h4>演示其他入口</h4>
+        <button id="hit">⌕　搜索命中「添加记忆」</button>
+        <button id="link">↗　会话链接 · index.html</button>
+      </div>
+      <div class="foot" id="device"></div>
+    </aside>
+    <article>
+      <div id="tabs" class="tabs"></div>
+      <div class="tools" id="tools"></div>
+      <div class="bar" id="notice" role="status"></div>
+      <div id="stage"></div>
+    </article>
+  </main>
+  <footer>
+    <span id="status"></span><span class="grow"></span
+    ><span>交互原型 · 示例数据<span class="hide"> · 不连接设备</span></span>
+  </footer>
+  <dialog id="dialog">
+    <h3></h3>
+    <p></p>
+    <div class="row"></div>
+  </dialog>
+  <div id="toast" role="status"></div>
+  <script>
+    const $ = (id) => document.getElementById(id)
+    const sources = [
+      {
+        name: '本地',
+        device: '这台 Mac',
+        write: true,
+        bytes: true,
+        download: false,
+        info: '本机文件 · 可编辑',
+      },
+      {
+        name: 'CodexHost',
+        device: 'MacBook Air',
+        write: false,
+        bytes: true,
+        download: true,
+        info: '远程只读 · 文件和附件',
+      },
+      {
+        name: 'CCLink',
+        device: '设计工作站',
+        write: true,
+        bytes: false,
+        download: false,
+        info: '远程 · 此设备仅支持文本',
+      },
+    ]
+    const files = [
+      ['index.html', '<>', '#ef996a', 'docs / memory-center', '网页预览'],
+      ['README.md', 'M↓', '#75bffc', '', '正文'],
+      ['preview.png', '▧', '#bca5ff', '', '图片'],
+      ['theme.ts', 'TS', '#66baff', '', '源码'],
+      ['guide.pdf', 'PDF', '#f58c91', '资料', 'PDF'],
+      ['metrics.xlsx', 'X', '#69d2a9', '', '表格'],
+      ['board.PcbDoc', '▦', '#72cfbc', '硬件', '电路图'],
+    ]
+    let project = 1,
+      file = 0,
+      mode = 0,
+      condition = 'ok',
+      opened = [[0], [0], [0]],
+      drafts = {},
+      saved = {},
+      zoom = 100,
+      page = 0,
+      layer = 0,
+      timer
+    const source = () => sources[project],
+      key = () => project + '-' + file,
+      hasDraft = () => Object.hasOwn(drafts, key())
+    function btn(text, fn, cls = '', pressed) {
+      const b = document.createElement('button')
+      b.textContent = text
+      b.onclick = fn
+      b.className = cls
+      if (pressed !== undefined) b.setAttribute('aria-pressed', pressed)
+      return b
+    }
+    function label(text, cls = '') {
+      const s = document.createElement('span')
+      s.className = cls
+      s.textContent = text
+      return s
+    }
+    function toast(message) {
+      $('toast').textContent = message
+      clearTimeout(timer)
+      timer = setTimeout(() => ($('toast').textContent = ''), 2900)
+    }
+    function ask(title, text, choices) {
+      const d = $('dialog')
+      d.querySelector('h3').textContent = title
+      d.querySelector('p').textContent = text
+      d.querySelector('.row').replaceChildren(
+        ...choices.map(([label, action], i) =>
+          btn(
+            label,
+            () => {
+              d.close()
+              action?.()
+            },
+            i === choices.length - 1 ? 'primary' : '',
+          ),
+        ),
+      )
+      d.showModal()
+    }
+    function illustration(name) {
+      return `<svg viewBox="0 0 760 292" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="记忆查找流程"><rect width="760" height="292" fill="#eef3fb"/><g font-family="system-ui" fill="#22364b"><text x="36" y="44" font-size="19" font-weight="600">记忆如何进入会话</text><text x="724" text-anchor="end" y="44" font-size="14" fill="#54708f">${name} · 预览图</text>
+<path d="M204 116 H259 Q275 116 275 132 V150 Q275 166 293 166 H322 M204 213 H259 Q275 213 275 197 V182 Q275 166 293 166 M448 166 H554" stroke="#87a9d0" stroke-width="2" fill="none"/>
+<rect x="36" y="83" width="171" height="65" rx="10" fill="white"/><rect x="36" y="181" width="171" height="65" rx="10" fill="white"/><rect x="316" y="122" width="138" height="88" rx="16" fill="#2268c5"/><rect x="554" y="122" width="169" height="88" rx="12" fill="#d7e9e5"/>
+<g text-anchor="middle" font-size="17"><text x="121" y="122">个人记忆</text><text x="121" y="220">项目记忆</text><text x="385" y="163" fill="white">权限检查</text><text x="385" y="186" font-size="12" fill="#ddebff">仅当前范围</text><text x="639" y="173" fill="#19665d">本次会话</text></g></g></svg>`
+    }
+    function htmlDemo(name) {
+      return `<!doctype html>
+<html lang="zh"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f8fb;color:#213247;font:14px/1.6 -apple-system,system-ui,sans-serif}
+header,.row,section,nav{display:flex;align-items:center;gap:12px}
+header{height:57px;padding:0 5%;border-bottom:1px solid #e2e8ef;background:white}
+small,span{color:#697b91;font-size:13px}main{max-width:930px;padding:6% 6% 40px;margin:auto}
+h1{font-size:29px;letter-spacing:-1px;margin:0}p{margin:3px 0 24px;color:#637287}
+button,input{font:inherit;cursor:pointer;border:0;border-radius:7px;padding:8px 14px;background:#e9eff7;color:#344967}input{background:white;border:1px solid #d7dee9;cursor:text;min-width:0;flex:1}
+.primary{color:white;background:#2366c2}nav{gap:4px;margin-bottom:17px;flex-wrap:wrap}
+nav button{padding:6px 13px;background:transparent}nav button.active{background:#e2edff;color:#1958af;font-weight:600}
+section{padding:17px 20px;border-bottom:1px solid #e8ecf1}section:last-child{border:none}section div{flex:1}
+#list{background:white;border:1px solid #e0e6ed;border-radius:12px;overflow:hidden;margin-bottom:14px}
+i{font:normal 16px/36px system-ui;width:36px;text-align:center;background:#eef4ff;color:#2165ba;border-radius:10px}
+.toggle{font-size:12px;padding:4px 10px;color:#146b56;background:#e4f6ed}.off{color:#758398;background:#edf0f5}
+dialog{border:0;border-radius:14px;width:min(420px,90%);padding:25px}dialog::backdrop{background:#15283b66}
+@media(max-width:630px){main{padding:20px 4%}nav input{flex-basis:100%}section{padding:14px 10px}header span,i{display:none}h1{font-size:24px}}
+</style>
+<header><b style="color:#246ac6">◈　Studio</b><span> /　我的空间　 /　记忆中心</span><small style="margin-left:auto">${name} · 示例</small></header>
+<main><div class="row"><h1>记忆中心</h1><button class="primary" style="margin-left:auto" onclick="document.querySelector('dialog').showModal()">＋ 添加记忆</button></div>
+<p>选择下次会话可以使用的记忆。</p>
+<nav><button class="active">全部</button><button>个人</button><button>项目</button><input type="search" aria-label="搜索记忆" placeholder="搜索记忆…" id="query"></nav>
+<div id="list"></div><small id="count"></small></main>
+<dialog><form method="dialog"><h2>添加个人记忆</h2><input style="width:100%" required maxlength="70" placeholder="输入一条偏好" id="entry"><p>仅供本次预览，重新读取后重置。</p><div class="row"><button formnovalidate value="cancel">取消</button><button value="save" class="primary">添加</button></div></form></dialog>
+<script>
+const rows=[['个人','默认使用中文回答，先说结论。',true],['项目','交互原型保存在 docs/design 目录。',true],['项目','浏览器缩放问题先核对实际可见宽度。',true],['个人','每次回复附英文摘要。',false]]
+let group='全部'
+const query=document.querySelector('#query')
+function draw(){
+ const list=document.querySelector('#list');list.replaceChildren()
+ for(const row of rows){
+  if((group!=='全部'&&row[0]!==group)||!row[1].includes(query.value.trim()))continue
+  const item=document.createElement('section')
+  item.innerHTML='<i></i><div><b></b><br><small></small></div><button></button>'
+  item.querySelector('i').textContent=row[0]==='个人'?'◎':'▤'
+  item.querySelector('b').textContent=row[1]
+  item.querySelector('small').textContent=row[0]+'记忆'
+  const toggle=item.querySelector('button')
+  toggle.className='toggle'+(row[2]?'':' off')
+  toggle.textContent=row[2]?'已启用':'已停用'
+  toggle.onclick=()=>{row[2]=!row[2];draw()}
+  list.append(item)
+ }
+ document.querySelector('#count').textContent=list.children.length?'显示 '+list.children.length+' 条 · 预览中的修改仅本次有效':'没有匹配的记忆'
+}
+query.oninput=draw
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{document.querySelector('.active').className='';b.className='active';group=b.textContent;draw()})
+document.querySelector('dialog').onclose=e=>{if(e.target.returnValue==='save'){rows.unshift(['个人',document.querySelector('#entry').value,true]);query.value='';document.querySelector('#entry').value='';document.querySelector('nav button').click()}e.target.returnValue=''}
+draw()
+<\/script></html>`
+    }
+    function content() {
+      if (file === 0) {
+        const demo = htmlDemo(source().name)
+        return condition === 'missing'
+          ? demo.replace('<style>', '<!-- 缺少外部依赖 theme.css -->\n<style>')
+          : demo
+      }
+      if (file === 1)
+        return (
+          '# 记忆中心\n\n' +
+          source().device +
+          ' · 使用说明\n\n[打开交互原型](./index.html)\n\n## 工作流程\n\n![记忆查找流程](./preview.png)\n\n[查看操作手册](../../资料/guide.pdf)'
+        )
+      return (
+        saved[key()] ??
+        '// ' +
+          source().device +
+          ' / memory-center / theme.ts\nexport const theme = {\n  accent: "#2366c2",\n  surface: "#f6f8fb",\n  text: "#213247",\n  radius: 8,\n}\n'
+      )
+    }
+    function openFile(i, as = 0) {
+      file = i
+      mode = as
+      page = layer = 0
+      zoom = 100
+      if (!opened[project].includes(i)) opened[project].push(i)
+      render()
+    }
+    function icon(i) {
+      const tag = label(files[i][1], 'type')
+      tag.style.color = files[i][2]
+      return tag
+    }
+    function warn(msg, actions = []) {
+      const n = $('notice')
+      n.append(label(msg, 'grow'))
+      actions.forEach(([t, fn]) => n.append(btn(t, fn)))
+    }
+    function empty(title, text, actions = []) {
+      const box = document.createElement('div')
+      box.className = 'empty'
+      box.innerHTML = '<h2>' + title + '</h2><p>' + text + '</p>'
+      actions.forEach(([t, fn]) => box.append(btn(t, fn)))
+      $('stage').append(box)
+    }
+    function normal() {
+      condition = 'ok'
+      render()
+    }
+    function reload() {
+      if (hasDraft())
+        return ask('文件有未保存的改动', '重新读取会覆盖当前草稿。可以先保留一份副本。', [
+          ['取消'],
+          ['保留副本', () => toast('演示 · 已保留草稿，未写入磁盘')],
+          [
+            '放弃并重读',
+            () => {
+              delete drafts[key()]
+              normal()
+            },
+          ],
+        ])
+      page = layer = 0
+      zoom = 100
+      if (condition === 'offline') return toast('设备离线，请先模拟重连')
+      render()
+      toast('已重新读取示例文件')
+    }
+    function changeSource(p) {
+      if (project === p) return
+      project = p
+      condition = 'ok'
+      openFile(file)
+    }
+    function save() {
+      if (condition === 'conflict')
+        return ask(
+          '远端版本已变化',
+          '保留当前草稿，未覆盖远端文件。可返回继续编辑，或查看两边的差异。',
+          [
+            ['返回'],
+            [
+              '查看差异',
+              () =>
+                ask(
+                  '对比示例版本',
+                  '远端新增\n  compact: true,\n\n当前草稿\n' + drafts[key()].slice(0, 260),
+                  [['保留草稿'], ['保留副本', () => toast('演示 · 已保留草稿，未写入磁盘')]],
+                ),
+            ],
+          ],
+        )
+      saved[key()] = drafts[key()]
+      delete drafts[key()]
+      render()
+      toast('已保存到示例项目 · 未写入真实文件')
+    }
+    function download() {
+      ask(
+        '下载到本机',
+        source().device + ' / ' + files[file][0] + '\n正式应用会打开系统保存窗口。',
+        [['取消'], ['模拟选择位置', () => toast('已模拟下载，未创建真实文件')]],
+      )
+    }
+    function render() {
+      const s = source(),
+        meta = files[file],
+        partial = condition === 'partial',
+        offline = condition === 'offline'
+      const text = [0, 1, 3].includes(file),
+        blocked = !text && !s.bytes,
+        canEdit = file === 3 && s.write && !partial && !offline
+      const hasModes = file < 2 && !partial && !offline
+      $('scenario').value = condition
+      for (const o of $('scenario').options)
+        o.disabled =
+          (project === 0 && ['offline', 'conflict'].includes(o.value)) ||
+          (o.value === 'conflict' && project !== 2)
+      $('projects').replaceChildren(
+        ...sources.map((p, i) => btn(p.name, () => changeSource(i), '', i === project)),
+      )
+      $('device').replaceChildren(
+        label((offline ? '○　' : '●　') + s.device),
+        label(s.info, 'muted'),
+        btn('查看设备能力', () =>
+          ask(
+            s.name + ' · ' + s.device,
+            s.info +
+              '\n' +
+              (s.bytes
+                ? '可读取完整文本和已授权的二进制资源。'
+                : '可查看完整文本和单文件网页，当前连接不能读取二进制附件。') +
+              '\n' +
+              (s.write ? '可保存符合条件的文本文件。' : '不能直接修改设备文件。可下载到本机。'),
+            [['知道了']],
+          ),
+        ),
+      )
+      $('files').replaceChildren()
+      $('tabs').replaceChildren()
+      files.forEach(([name, , , folder], i) => {
+        if (folder) $('files').append(label(folder, 'folder'))
+        const b = btn(name, () => openFile(i), i === file ? 'sel' : '')
+        b.prepend(icon(i))
+        $('files').append(b)
+      })
+      opened[project].forEach((i) => {
+        const b = btn(
+          files[i][0] + (Object.hasOwn(drafts, project + '-' + i) ? ' •' : ''),
+          () => openFile(i),
+          'tab' + (i === file ? ' current' : ''),
+        )
+        b.prepend(icon(i))
+        $('tabs').append(b)
+      })
+      $('tabs').querySelector('.current')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      const modes = document.createElement('div')
+      modes.className = 'modes'
+      if (hasModes)
+        [meta[4], '源码'].forEach((m, i) =>
+          modes.append(btn(m, () => openFile(file, i), '', mode === i)),
+        )
+      const path =
+        (file < 4 ? 'docs / memory-center' : file < 6 ? '资料' : '硬件') + ' / ' + meta[0]
+      const crumb = label(path, 'grow crumb')
+      crumb.title = path
+      const tools = $('tools')
+      tools.replaceChildren(modes, crumb)
+      const badge = label(
+        hasDraft()
+          ? '未保存'
+          : canEdit
+            ? '可编辑'
+            : !s.write
+              ? '只读'
+              : file === 0 && !mode
+                ? '离线预览'
+                : '只读预览',
+        'badge',
+      )
+      tools.append(badge, btn('重新读取', reload))
+      if (s.download && !offline) tools.append(btn('下载到本机', download))
+      const saveBtn = btn('保存', save, 'primary')
+      saveBtn.disabled = !hasDraft()
+      if (canEdit) tools.append(saveBtn)
+      $('status').textContent =
+        (offline ? '○ 离线' : '● ' + s.name) + '　·　' + s.device + '　/　' + meta[0]
+      $('notice').replaceChildren()
+      $('stage').replaceChildren()
+      if (offline) {
+        warn('设备离线，已停止动态预览。' + (hasDraft() ? '草稿已保留。' : ''), [
+          ['模拟重连', normal],
+        ])
+        if (!hasDraft())
+          return empty('暂时无法打开文件', '当前演示没有缓存此文件。重新连接后可以再次读取。')
+      }
+      if (blocked)
+        return empty(
+          '当前连接只能读取文本',
+          '此设备不能提供 ' + meta[0] + ' 的原始数据。可在支持文件读取的设备上查看。',
+          [
+            ['查看设备能力', () => $('device').querySelector('button').click()],
+            ['返回说明文档', () => openFile(1)],
+          ],
+        )
+      if (partial) {
+        warn(
+          text
+            ? '文件未读完，禁止执行和保存。' +
+                (hasDraft() ? '当前显示保留的草稿。' : '仅展示前 90 个字符。')
+            : '缺少完整文件，已停止解析。',
+          [['模拟读完', normal]],
+        )
+        if (!text) return empty('预览数据不完整', '请重新读取完整文件后再打开。')
+      }
+      if (text && (mode === 1 || file === 3 || partial || offline)) {
+        if (condition === 'conflict' && file === 3)
+          warn('另一端已更新文件。试着修改后保存，查看冲突处理。', [['结束演示', normal]])
+        const edit = document.createElement('div')
+        edit.className = 'editor'
+        const area = document.createElement('textarea')
+        area.readOnly = !canEdit
+        area.spellcheck = false
+        area.wrap = 'off'
+        area.setAttribute('aria-label', '文件源码')
+        area.value = drafts[key()] ?? (partial ? content().slice(0, 90) : content())
+        const lines = document.createElement('pre')
+        lines.style.cssText =
+          'overflow:hidden;height:100%;position:absolute;left:0;top:0;text-align:right;padding:20px 10px;width:55px'
+        area.onscroll = () => (lines.scrollTop = area.scrollTop)
+        function renumber() {
+          lines.textContent = area.value
+            .split('\n')
+            .map((_, i) => i + 1)
+            .join('\n')
+        }
+        renumber()
+        area.oninput = () => {
+          if (area.value === content()) delete drafts[key()]
+          else drafts[key()] = area.value
+          saveBtn.disabled = !hasDraft()
+          badge.textContent = hasDraft() ? '未保存' : '可编辑'
+          $('tabs').querySelector('.current').lastChild.textContent =
+            meta[0] + (hasDraft() ? ' •' : '')
+          renumber()
+        }
+        area.onkeydown = (e) => {
+          if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+            e.preventDefault()
+            if (canEdit && hasDraft()) save()
+          }
+        }
+        edit.append(lines, area)
+        $('stage').append(edit)
+        return
+      }
+      if (file === 0) {
+        if (condition === 'missing')
+          warn('示例多文件页面缺少 ./theme.css，已使用内联样式。', [['模拟恢复样式', normal]])
+        const frame = document.createElement('iframe')
+        frame.title = '记忆中心交互原型'
+        frame.setAttribute('sandbox', 'allow-scripts allow-forms')
+        frame.srcdoc = content()
+        $('stage').append(frame)
+        return
+      }
+      if (file === 1) {
+        const doc = document.createElement('div')
+        doc.className = 'doc'
+        doc.innerHTML = '<h1>记忆中心</h1><p>' + s.device + ' · 使用说明</p><h2>工作流程</h2>'
+        doc.querySelector('p').after(btn('打开交互原型 ↗', () => openFile(0)))
+        if (condition === 'missing' || !s.bytes) {
+          const missing = condition === 'missing'
+          warn(
+            missing
+              ? '找不到 ./preview.png，正文仍可阅读。'
+              : '当前连接只能读取文本，无法加载 preview.png。',
+            missing
+              ? [['模拟恢复图片', normal]]
+              : [['查看设备能力', () => $('device').querySelector('button').click()]],
+          )
+          doc.append(label('▧　记忆查找流程 · 图片不可用', 'muted'))
+        } else {
+          const pic = btn('', () => openFile(2), 'image')
+          pic.innerHTML = illustration(s.name)
+          pic.title = '打开 preview.png'
+          doc.append(pic)
+        }
+        doc.append(
+          document.createElement('br'),
+          btn('查看操作手册 ↗', () => openFile(4)),
+        )
+        $('stage').append(doc)
+        return
+      }
+      viewer()
+    }
+    function viewer() {
+      const v = document.createElement('div')
+      v.className = 'viewer'
+      const tools = document.createElement('div')
+      tools.className = 'row'
+      const canvas = document.createElement('div')
+      canvas.className = 'canvas'
+      const surface = document.createElement('div')
+      canvas.append(surface)
+      v.append(tools, canvas)
+      $('stage').replaceChildren(v)
+      if (file === 2) {
+        const adjust = (n) => {
+          zoom = Math.max(50, Math.min(225, n))
+          viewer()
+        }
+        tools.append(
+          btn('−', () => adjust(zoom - 25)),
+          label(zoom + '%'),
+          btn('＋', () => adjust(zoom + 25)),
+          btn('适应窗口', () => adjust(100)),
+        )
+        surface.style.width = zoom + '%'
+        surface.innerHTML = illustration(source().name)
+        return
+      }
+      if (file === 4) {
+        const prev = btn('上一页', () => {
+            page = 0
+            viewer()
+          }),
+          next = btn('下一页', () => {
+            page = 1
+            viewer()
+          })
+        prev.disabled = !page
+        next.disabled = !!page
+        tools.append(prev, label(page + 1 + ' / 2'), next)
+        surface.className = 'paper'
+        surface.innerHTML =
+          '<b>STUDIO　 /　' +
+          source().name +
+          '　·　0' +
+          (page + 1) +
+          '</b>' +
+          (page
+            ? '<h1>选择可用范围</h1><p>在记忆中心查看每条记录所属的范围。关闭一条记忆后，后续会话不再使用该条记录。</p>' +
+              ['个人记忆', '项目记忆', '工作记录']
+                .map(
+                  (x, i) =>
+                    '<div class="row"><strong>' +
+                    x +
+                    '</strong><span>' +
+                    ['当前用户', '当前项目', '相关工作'][i] +
+                    '</span></div>',
+                )
+                .join('')
+            : '<h1>记忆中心使用手册</h1><p>查看当前会话使用的偏好与项目资料，确认范围后再发送消息。</p>' +
+              illustration(source().name))
+        return
+      }
+      if (file === 5) {
+        tools.append(
+          ...['按项目', '按类型'].map((x, i) =>
+            btn(
+              x,
+              () => {
+                page = i
+                viewer()
+              },
+              '',
+              page === i,
+            ),
+          ),
+          label('示例工作簿 · ' + source().name, 'muted'),
+        )
+        canvas.className = 'sheet'
+        canvas.innerHTML =
+          '<table><tr><th></th><th>' +
+          (page ? '类型' : '项目') +
+          '</th><th>记录</th><th>已启用</th><th>已停用</th></tr>' +
+          (page
+            ? ['个人记忆', '项目记忆', '公司资料', '工作记录']
+            : ['CCLink Studio', '桌面机器人', '技术日报', '电路板设计']
+          )
+            .map(
+              (x, i) =>
+                '<tr><td>' +
+                (i + 1) +
+                '</td><td>' +
+                x +
+                '</td><td>' +
+                (19 - 3 * i + page) +
+                '</td><td>' +
+                (15 - 2 * i + page) +
+                '</td><td>' +
+                (4 - i) +
+                '</td></tr>',
+            )
+            .join('') +
+          '</table>'
+        return
+      }
+      tools.append(
+        ...['全部图层', '顶层', '底层'].map((x, i) =>
+          btn(
+            x,
+            () => {
+              layer = i
+              viewer()
+            },
+            '',
+            layer === i,
+          ),
+        ),
+        label('示例图纸 · ' + source().name, 'muted'),
+      )
+      surface.style.width = '90%'
+      surface.innerHTML =
+        '<svg viewBox="0 0 700 400"><rect x="25" y="24" width="650" height="350" rx="24" fill="#0f3337" stroke="#469384" stroke-width="3"/>' +
+        [0, 1]
+          .map((i) =>
+            layer && layer !== i + 1
+              ? ''
+              : '<g transform="translate(' +
+                (i ? 700 : 0) +
+                ' 0) scale(' +
+                (i ? -1 : 1) +
+                ' 1)">' +
+                Array.from(
+                  { length: 10 },
+                  (_, j) =>
+                    '<path d="M90 ' +
+                    (80 + 25 * j) +
+                    ' H' +
+                    (145 + j * 6) +
+                    ' L' +
+                    (195 + j * 6) +
+                    ' ' +
+                    (120 + 16 * j) +
+                    ' H320" stroke="' +
+                    (i ? '#5ba7f7' : '#ed886e') +
+                    '" stroke-width="5" fill="none"/><circle cx="90" cy="' +
+                    (80 + 25 * j) +
+                    '" r="7" stroke="#e7c17e" stroke-width="5" fill="#102d31"/>',
+                ).join('') +
+                '</g>',
+          )
+          .join('') +
+        '<rect x="277" y="96" width="146" height="205" fill="#162128" stroke="#99a998"/><text x="350" y="202" fill="#e4e8d7" font-size="20" text-anchor="middle">U1</text></svg>'
+    }
+    $('scenario').onchange = (e) => {
+      condition = e.target.value
+      if (condition === 'missing') openFile(file === 0 ? 0 : 1)
+      else if (condition === 'conflict') openFile(3)
+      else render()
+    }
+    $('link').onclick = () => {
+      condition = 'ok'
+      openFile(0)
+    }
+    $('hit').onclick = () => {
+      condition = 'ok'
+      openFile(0, 1)
+      const area = $('stage').querySelector('textarea')
+      const start = area.value.indexOf('添加记忆')
+      const line = area.value.slice(0, start).split('\n').length
+      area.focus()
+      area.setSelectionRange(start, start + 4)
+      area.scrollTop = Math.max(
+        0,
+        (line - 1) * parseFloat(getComputedStyle(area).lineHeight) - area.clientHeight / 2,
+      )
+      warn('搜索命中 · index.html 第 ' + line + ' 行。重新点击文件树中的文件可回到网页。', [
+        ['打开网页', () => openFile(0)],
+      ])
+    }
+    $('reset').onclick = () => {
+      drafts = {}
+      saved = {}
+      opened = [[0], [0], [0]]
+      condition = 'ok'
+      project = 1
+      openFile(0)
+      toast('演示已重置')
+    }
+    render()
+  </script>
+</html>

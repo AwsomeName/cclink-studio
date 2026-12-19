@@ -5,6 +5,7 @@ import type {
   ScreenshotPreview,
   ScreenshotOutput,
 } from '../../shared/ipc/browser'
+import { DocumentViews } from './document-views'
 import { LocalSites } from './local-site'
 import { networkProxyController } from '../network/network-proxy'
 import {
@@ -351,6 +352,7 @@ function acceleratorKeyCode(code: string): string | null {
  */
 export class BrowserManager {
   readonly localSites = new LocalSites()
+  readonly documents = new DocumentViews()
   /** tabId → 视图运行时状态 */
   private views = new Map<string, ViewEntry>()
   // 核对工作台最近声明的归属，确保新页已经接纳且没有被关闭。
@@ -3754,6 +3756,7 @@ export class BrowserManager {
 
   /** 销毁所有视图并清空窗口引用 */
   destroy(): void {
+    this.documents.dispose()
     this.localSites.dispose()
     this.detachPlaywrightReconnectListener?.()
     this.detachPlaywrightReconnectListener = null

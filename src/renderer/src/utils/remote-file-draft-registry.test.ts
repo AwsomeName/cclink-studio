@@ -18,6 +18,7 @@ const refA = {
 const refB = { ...refA, endpointId: 'agent-b', workspaceId: 'workspace-b' }
 
 afterEach(() => {
+  vi.useRealTimers()
   clearRemoteFileDraft('tab-a')
   clearRemoteFileDraft('tab-b')
   vi.unstubAllGlobals()
@@ -96,4 +97,28 @@ describe('remote file draft registry', () => {
     })
     expect(deleteDraftPrefix).toHaveBeenCalledWith({ ref: refA, pathPrefix: '/srv/project/lib' })
   })
+})
+
+it.each(['rename', 'delete'])('does not persist a stale debounce after %s', async (action) => {
+  vi.useFakeTimers()
+  const saveDraft = vi.fn().mockResolvedValue(undefined)
+  const noop = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('window', {
+    cclinkStudio: {
+      remote: { saveDraft, deleteDraft: noop, deleteDraftPrefix: noop, rebaseDraftPrefix: noop },
+    },
+  })
+  rememberRemoteFileDraft('tab-a', {
+    ref: refA,
+    path: '/srv/project/src/a.ts',
+    content: 'changed',
+    savedContent: 'old',
+    sha256: 'a'.repeat(64),
+  })
+  if (action === 'rename') rebaseRemoteFileDraftPaths(refA, '/srv/project/src', '/srv/project/lib')
+  else clearRemoteFileDraftPaths(refA, '/srv/project/src')
+  await vi.advanceTimersByTimeAsync(200)
+  expect(saveDraft.mock.calls.map(([draft]) => draft.path)).toEqual(
+    action === 'rename' ? ['/srv/project/lib/a.ts'] : [],
+  )
 })

@@ -206,6 +206,8 @@ export interface Tab {
   /** 关联的文件路径（编辑器 Tab 使用） */
   filePath?: string
   /** CCLink 远程文件；内容事实和有边界的修改由 RemoteProvider 处理。 */
+  /** Runtime availability of a preview alongside a remote text buffer. */
+  remoteTextPreview?: boolean
   remoteFile?: {
     line?: number
     serverId: string

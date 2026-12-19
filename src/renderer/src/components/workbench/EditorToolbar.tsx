@@ -132,26 +132,21 @@ export function resolveEditorToolbarLayout(
   width: number | null,
   options: { hasEditor: boolean; inTable: boolean; findOpen: boolean },
 ): EditorToolbarLayout {
-  if (!options.hasEditor) {
-    return {
-      formatTier: 'collapsed',
-      showTableInline: options.inTable,
-      keepErrorSaveVisible: true,
-    }
-  }
-  if (width === null) {
-    return {
-      formatTier: options.inTable ? 'core' : 'full',
-      showTableInline: options.inTable,
-      keepErrorSaveVisible: true,
-    }
-  }
-  const effectiveWidth = width - (options.inTable ? 250 : 0) - (options.findOpen ? 80 : 0)
-  const formatTier: EditorToolbarFormatTier =
-    effectiveWidth >= 900 ? 'full' : effectiveWidth >= 580 ? 'core' : 'collapsed'
+  // Reserve room for the whole find field and save/mode controls before
+  // allocating a row of table actions. A partially visible group is unusable.
+  const available = (width ?? 960) - (options.findOpen ? 200 : 0)
+  const showTableInline = options.inTable && available >= 560
+  const effectiveWidth = available - (showTableInline ? 300 : 0)
+  const formatTier: EditorToolbarFormatTier = !options.hasEditor
+    ? 'collapsed'
+    : effectiveWidth >= 900
+      ? 'full'
+      : effectiveWidth >= 580
+        ? 'core'
+        : 'collapsed'
   return {
     formatTier,
-    showTableInline: options.inTable,
+    showTableInline,
     keepErrorSaveVisible: true,
   }
 }
@@ -551,7 +546,11 @@ export function EditorToolbar({
     )
   }
 
-  const layout = resolveEditorToolbarLayout(toolbarWidth, {
+  const moveExtras = toolbarWidth !== null && toolbarWidth < (find?.open ? 440 : 340)
+  const moveMode = find?.open && toolbarWidth !== null && toolbarWidth < 340
+  const reserve =
+    (diagnosticsButton && !moveExtras ? 84 : 0) + (inCodeBlock ? 96 : imageSelected ? 72 : 0)
+  const layout = resolveEditorToolbarLayout(toolbarWidth === null ? null : toolbarWidth - reserve, {
     hasEditor: Boolean(editor),
     inTable,
     findOpen: Boolean(find?.open),
@@ -570,7 +569,11 @@ export function EditorToolbar({
         : buttons
   const collapseSelectsAndImage = Boolean(editor) && layout.formatTier === 'collapsed'
   const hasCollapsedFormatting = collapsedButtons.length > 0 || collapseSelectsAndImage
-  const hasOverflowMenu = Boolean(find) || Boolean(onSaveAs) || hasCollapsedFormatting
+  const hasOverflowMenu =
+    Boolean(find) ||
+    Boolean(onSaveAs) ||
+    hasCollapsedFormatting ||
+    (moveExtras && Boolean(extra || diagnosticsButton))
 
   const pageBarSaveBlock = (
     <div
@@ -649,11 +652,11 @@ export function EditorToolbar({
               编辑图片
             </button>
           )}
-          {tableControls}
-          {diagnosticsButton}
-          {extra && <div className="toolbar-trailing-extra">{extra}</div>}
+          {layout.showTableInline && tableControls}
+          {!moveExtras && diagnosticsButton}
+          {!moveExtras && extra && <div className="toolbar-trailing-extra">{extra}</div>}
           {pageBarSaveBlock}
-          {tabId && <MarkdownOpenAs tabId={tabId} />}
+          {tabId && !moveMode && <MarkdownOpenAs tabId={tabId} />}
           {hasOverflowMenu && (
             <>
               <button
@@ -675,6 +678,19 @@ export function EditorToolbar({
                 role="menu"
                 onRequestClose={() => setMoreOpen(false)}
               >
+                {(!layout.showTableInline || moveExtras) && (
+                  <div
+                    className="editor-menu-tools"
+                    onClick={(event) => {
+                      if ((event.target as Element).closest('button:enabled')) setMoreOpen(false)
+                    }}
+                  >
+                    {!layout.showTableInline && tableControls}
+                    {moveExtras && diagnosticsButton}
+                    {moveExtras && extra}
+                    {tabId && moveMode && <MarkdownOpenAs tabId={tabId} />}
+                  </div>
+                )}
                 {collapseSelectsAndImage && (
                   <label className="page-bar-menu-row">
                     <span>标题级别</span>

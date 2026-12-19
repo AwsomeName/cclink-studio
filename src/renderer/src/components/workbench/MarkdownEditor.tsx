@@ -8,35 +8,27 @@ import {
   useRef,
   useState,
 } from 'react'
-import { EditorContent, useEditor } from '@tiptap/react'
+import { useEditor } from '@tiptap/react'
 import { macKeyboard } from '@shared/keybindings'
 import {
   nextMarkdownSelection,
   syncMarkdownTextSelection,
 } from '../../features/markdown/markdown-select-all'
-import type { Editor } from '@tiptap/core'
-import StarterKit from '@tiptap/starter-kit'
-import { Markdown } from '@tiptap/markdown'
 import {
-  MarkdownCodeBlock,
-  MarkdownInlineMath,
-  MarkdownDisplayMath,
+  MarkdownDocumentView,
+  markdownDocumentExtensions,
+  loadMarkdownDocument,
+} from '../../features/markdown/markdown-document-view'
+import type { Editor } from '@tiptap/core'
+import {
   discardPreviewDraft,
   previewDraftChanged,
   previewDraftDocument,
 } from '../../features/markdown/markdown-preview'
 import Placeholder from '@tiptap/extension-placeholder'
-import TaskList from '@tiptap/extension-task-list'
-import TaskItem from '@tiptap/extension-task-item'
-import { Table } from '@tiptap/extension-table'
-import { TableRow } from '@tiptap/extension-table-row'
-import { TableCell } from '@tiptap/extension-table-cell'
-import { TableHeader } from '@tiptap/extension-table-header'
 import { TextSelection, type EditorState } from '@tiptap/pm/state'
 import { CellSelection } from '@tiptap/pm/tables'
 import type { EditorView } from '@tiptap/pm/view'
-import Link from '@tiptap/extension-link'
-import { common, createLowlight } from 'lowlight'
 import { useEditorStore } from '../../stores/editor-store'
 import { useFsStore } from '../../stores/fs-store'
 import { EditorLoadErrorBody } from './linked-directory-load-error'
@@ -61,11 +53,7 @@ import {
   MARKDOWN_REVEAL_RANGE_EVENT,
   type MarkdownRevealRange,
 } from '../../features/markdown/markdown-navigation'
-import {
-  MarkdownImage,
-  MarkdownInlineImage,
-  resolveMarkdownImageSource,
-} from '../../features/markdown/MarkdownImage'
+import { resolveMarkdownImageSource } from '../../features/markdown/MarkdownImage'
 import { MarkdownTableControls } from '../../features/markdown/MarkdownTableControls'
 import { markdownTableSelectionToTsv } from '../../features/markdown/markdown-table-ops'
 import {
@@ -76,22 +64,9 @@ import {
   runMarkdownEditorAction,
 } from '../../features/markdown/markdown-editor-shortcuts'
 import { createMarkdownDiagnosticReport } from '../../features/markdown/markdown-diagnostic-report'
-import { MarkdownParagraph } from '../../features/markdown/markdown-paragraph'
-import { MarkdownListItem } from '../../features/markdown/markdown-list-item'
-import { MarkdownCode } from '../../features/markdown/markdown-code-mark'
-import { MarkdownCellBreak } from '../../features/markdown/markdown-table-breaks'
-import { MarkdownLiteralBlock } from '../../features/markdown/markdown-literal-block'
-import {
-  parseMarkdownEditorDocument,
-  serializeMarkdownEditorDocument,
-} from '../../features/markdown/markdown-editor-document'
+import { serializeMarkdownEditorDocument } from '../../features/markdown/markdown-editor-document'
 import { inspectMarkdownEditorBeforeSave } from '../../features/markdown/markdown-save-guard'
-import {
-  findMarkdownTextMatches,
-  MarkdownSearchHighlights,
-  setMarkdownSearchHighlights,
-  type MarkdownSearchMatch,
-} from '../../features/markdown/markdown-search'
+import { MarkdownFindBar, useMarkdownFind } from '../../features/markdown/markdown-find-bar'
 import { registerEditorSaveGuard } from '../../features/editor-save-guard'
 import {
   resetMarkdownUndoHistory,
@@ -156,7 +131,6 @@ import { MarkdownRecordDates } from '../../features/markdown/markdown-record-dat
 const MarkdownSourcePane = lazy(async () => ({
   default: (await import('../../features/markdown/markdown-source-pane')).MarkdownSourcePane,
 }))
-const lowlight = createLowlight(common)
 
 interface MarkdownEditorProps {
   filePath?: string
@@ -218,7 +192,7 @@ export function MarkdownEditor({
   const restoringScrollRef = useRef(false)
   const [outlineOpen, setOutlineOpen] = useState(false)
   const readingKey = JSON.stringify([tabId, fileKey])
-  const findInputRef = useRef<HTMLInputElement | null>(null)
+
   const fileKeyRef = useRef(fileKey)
   const filePathRef = useRef(filePath)
   const tiptapEditorRef = useRef<Editor | null>(null)
@@ -240,10 +214,7 @@ export function MarkdownEditor({
   const fileState = useEditorStore((state) => state.files[fileKey])
   const executeCommand = useCommandStore((state) => state.executeCommand)
   const sendShortcut = useCommandShortcutLabel(SEND_SELECTION_COMMAND_ID)
-  const editorFontFamily = useSettingsStore((state) => state.settings.editorFontFamily)
-  const editorFontSize = useSettingsStore((state) => state.settings.editorFontSize)
   const editorTabSize = useSettingsStore((state) => state.settings.editorTabSize)
-  const editorWordWrap = useSettingsStore((state) => state.settings.editorWordWrap)
   const markdownAutoSave = useSettingsStore((state) => state.settings.markdownAutoSave)
   const persistenceStatus = useEditorPersistenceStatus(
     fileKey,
@@ -293,9 +264,7 @@ export function MarkdownEditor({
   useFloatingSurfaceRegistration(linkDraft !== null || imageDraft !== null)
   useEscapeDismiss(linkDraft !== null, () => setLinkDraft(null))
   useEscapeDismiss(imageDraft !== null, () => setImageDraft(null))
-  const [findOpen, setFindOpen] = useState(false)
-  const [findQuery, setFindQuery] = useState('')
-  const [activeFindIndex, setActiveFindIndex] = useState(0)
+
   const loadedVersionRef = useRef<{ fileKey: string; version: string } | undefined>(undefined)
   const reloadGenerationRef = useRef(0)
   const hydratingRef = useRef(false)
@@ -324,52 +293,25 @@ export function MarkdownEditor({
     return true
   }, [])
 
+  const imageOptions = useMemo(
+    () => ({
+      documentPath: filePath,
+      allowBase64: true,
+    }),
+    [filePath],
+  )
+
   const extensions = useMemo(
     () => [
-      StarterKit.configure({
-        paragraph: false,
-        codeBlock: false,
-        heading: { levels: [1, 2, 3, 4, 5, 6] },
-        listItem: false,
-        link: false,
-        underline: false,
-        // Replaced by MarkdownCode, which can share text with bold, italic, strike and links.
-        code: false,
-      }),
-      MarkdownCode,
-      MarkdownInlineMath,
-      MarkdownDisplayMath,
-      MarkdownCellBreak,
-      Markdown,
-      MarkdownParagraph,
-      MarkdownListItem,
-      MarkdownLiteralBlock,
-      MarkdownCodeBlock.configure({
-        lowlight,
-        defaultLanguage: null,
-        enableTabIndentation: true,
-        tabSize: editorTabSize,
-      }),
+      ...markdownDocumentExtensions(editorTabSize, imageOptions),
       Placeholder.configure({ placeholder: '开始输入，或让 AI 帮你写...' }),
-      MarkdownImage.configure({ documentPath: filePath, inline: false, allowBase64: true }),
-      MarkdownInlineImage.configure({ documentPath: filePath, inline: true, allowBase64: true }),
-      TaskList,
-      TaskItem.configure({ nested: true }),
-      // Markdown has no column widths: a dragged width is remembered by Studio on this machine
-      // for this document and never written to the file (design D1, revised 2026-11-26).
-      Table.configure({ resizable: true, cellMinWidth: 48 }),
-      TableRow,
-      TableCell,
-      TableHeader,
-      Link.configure({ openOnClick: false, autolink: true }),
       MarkdownClipboard,
       MarkdownInput,
       MarkdownKeyboardShortcuts.configure({ openLinkEditor, tabSize: editorTabSize }),
       MarkdownMigratedShortcutBoundary,
-      MarkdownSearchHighlights,
       ...(recordDatesEnabled ? [MarkdownRecordDates] : []),
     ],
-    [editorTabSize, filePath, openLinkEditor, recordDatesEnabled],
+    [editorTabSize, imageOptions, openLinkEditor, recordDatesEnabled],
   )
 
   const editor = useEditor(
@@ -517,62 +459,18 @@ export function MarkdownEditor({
   )
   tiptapEditorRef.current = editor
 
-  const findMatches = useMemo(
-    () => (editor ? findMarkdownTextMatches(editor.state.doc, findQuery) : []),
-    [editor, fileState?.currentContent, findQuery],
-  )
-
-  const revealFindMatch = useCallback(
-    (match: MarkdownSearchMatch): void => {
-      if (!editor) return
-      editor.commands.setTextSelection(match)
-      editor.commands.scrollIntoView()
-    },
-    [editor],
-  )
-
-  const moveFindSelection = useCallback(
-    (direction: 1 | -1): void => {
-      if (findMatches.length === 0) return
-      const nextIndex = (activeFindIndex + direction + findMatches.length) % findMatches.length
-      setActiveFindIndex(nextIndex)
-      revealFindMatch(findMatches[nextIndex])
-    },
-    [activeFindIndex, findMatches, revealFindMatch],
-  )
-
-  const closeFind = useCallback((): void => {
-    setFindOpen(false)
-    window.requestAnimationFrame(() => editor?.commands.focus())
-  }, [editor])
-
-  const openFind = useCallback((): void => {
-    setFindOpen(true)
-    window.requestAnimationFrame(() => {
-      findInputRef.current?.focus()
-      findInputRef.current?.select()
-    })
-  }, [])
-
-  useEffect(() => {
-    if (!findOpen || !findQuery || findMatches.length === 0) {
-      setActiveFindIndex(0)
-      return
-    }
-    setActiveFindIndex(0)
-    revealFindMatch(findMatches[0])
-  }, [findMatches, findOpen, findQuery, revealFindMatch])
-
-  useEffect(() => {
-    if (!editor) return
-    setMarkdownSearchHighlights(editor, findOpen ? findMatches : [], activeFindIndex)
-  }, [activeFindIndex, editor, findMatches, findOpen])
-
-  useEffect(() => {
-    setFindOpen(false)
-    setFindQuery('')
-    setActiveFindIndex(0)
-  }, [fileKey])
+  const find = useMarkdownFind(editor, fileKey, fileState?.currentContent)
+  const {
+    findOpen,
+    findQuery,
+    setFindQuery,
+    activeFindIndex,
+    findInputRef,
+    findMatches,
+    openFind,
+    closeFind,
+    moveFindSelection,
+  } = find
 
   useEffect(() => {
     if (!editor || embeddedSource) return
@@ -868,13 +766,7 @@ export function MarkdownEditor({
     let serialized = ''
     try {
       // Opening a file is the starting point for undo, including a cut immediately after load.
-      editor
-        .chain()
-        .setMeta('addToHistory', false)
-        .setContent(parseMarkdownEditorDocument(editor, fileState.currentContent), {
-          emitUpdate: false,
-        })
-        .run()
+      loadMarkdownDocument(editor, fileState.currentContent)
       // A freshly hydrated disk document owns a new undo/redo history. The
       // equal-content save acknowledgement above keeps the live plugin state.
       resetMarkdownUndoHistory(editor)
@@ -1545,58 +1437,7 @@ export function MarkdownEditor({
       {embeddedSource && (
         <EditorPersistenceStatus fileKey={fileKey} onSave={() => void handleSave()} />
       )}
-      {compact && findOpen && !embeddedSource && (
-        <div className="markdown-find-bar" role="search" aria-label="在 Markdown 中查找">
-          <input
-            ref={findInputRef}
-            type="text"
-            value={findQuery}
-            aria-label="查找 Markdown 文本"
-            placeholder="查找"
-            spellCheck={false}
-            onChange={(event) => setFindQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault()
-                moveFindSelection(event.shiftKey ? -1 : 1)
-              } else if (event.key === 'Escape') {
-                event.preventDefault()
-                closeFind()
-              }
-            }}
-          />
-          <span
-            className={`markdown-find-count ${findQuery && findMatches.length === 0 ? 'empty' : ''}`}
-            role="status"
-            aria-live="polite"
-          >
-            {findQuery && findMatches.length === 0
-              ? '无结果'
-              : `${findMatches.length === 0 ? 0 : activeFindIndex + 1}/${findMatches.length}`}
-          </span>
-          <button
-            type="button"
-            aria-label="上一个匹配项"
-            title="上一个匹配项（Shift+Enter）"
-            disabled={findMatches.length === 0}
-            onClick={() => moveFindSelection(-1)}
-          >
-            ↑
-          </button>
-          <button
-            type="button"
-            aria-label="下一个匹配项"
-            title="下一个匹配项（Enter）"
-            disabled={findMatches.length === 0}
-            onClick={() => moveFindSelection(1)}
-          >
-            ↓
-          </button>
-          <button type="button" aria-label="关闭查找" title="关闭（Esc）" onClick={closeFind}>
-            ×
-          </button>
-        </div>
-      )}
+      {compact && findOpen && !embeddedSource && <MarkdownFindBar find={find} />}
 
       {fileState.externalContent !== undefined && (
         <div className="markdown-conflict-banner">
@@ -1662,22 +1503,16 @@ export function MarkdownEditor({
             )}
           </div>
         ) : (
-          <div
+          <MarkdownDocumentView
+            editor={editor}
             ref={attachScrollContainer}
-            className={`tiptap-editor${editorWordWrap ? '' : ' no-wrap'}${parseBlockedReason ? ' protected' : ''}`}
+            protectedView={Boolean(parseBlockedReason)}
             onScroll={handleEditorScroll}
             onWheelCapture={cancelScrollRestoration}
             onTouchStartCapture={cancelScrollRestoration}
             onPointerDownCapture={cancelScrollRestoration}
             onKeyDownCapture={cancelScrollRestoration}
-            style={
-              {
-                '--markdown-font-family': editorFontFamily,
-                '--markdown-font-size': `${editorFontSize}px`,
-              } as React.CSSProperties
-            }
           >
-            {editor && <EditorContent editor={editor} />}
             {editor && scrollContainer && !parseBlockedReason && (
               <MarkdownTableControls
                 editor={editor}
@@ -1685,7 +1520,7 @@ export function MarkdownEditor({
                 onOpenMenu={showTableMenu}
               />
             )}
-          </div>
+          </MarkdownDocumentView>
         )}
       </div>
 

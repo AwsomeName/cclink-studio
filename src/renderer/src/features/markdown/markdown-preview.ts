@@ -1,3 +1,5 @@
+import { renderMermaid } from './mermaid-frame-session'
+import { copyMarkdownCode } from './copy-markdown-code'
 import { InputRule, Mark, Node, type Editor, type NodeViewRendererProps } from '@tiptap/core'
 import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight'
 import { closeHistory } from '@tiptap/pm/history'
@@ -8,42 +10,28 @@ import type { EditorView, NodeView } from '@tiptap/pm/view'
 
 type PreviewKind = 'mermaid' | 'inlineMath' | 'displayMath'
 
-let diagramId = 0
-async function loadMermaid() {
-  const { default: mermaid } = await import('mermaid')
-  mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true })
-  return mermaid
-}
-
-let renderer: ReturnType<typeof loadMermaid> | undefined
-async function renderPreview(kind: PreviewKind, source: string): Promise<HTMLElement> {
+async function renderPreview(
+  editor: Editor,
+  kind: PreviewKind,
+  source: string,
+  signal: AbortSignal,
+): Promise<HTMLElement> {
   if (kind === 'mermaid') {
-    renderer ??= loadMermaid().catch((error) => {
-      renderer = undefined
-      throw error
-    })
-    const mermaid = await renderer
-    const { svg } = await mermaid.render('markdown-diagram-' + ++diagramId, source)
-    // An SVG image has no scripting or document navigation privileges.
+    const { svg, width, height } = await renderMermaid(editor, source, signal)
+    // Never insert a diagram into the workbench as live SVG.
     const image = document.createElement('img')
     image.alt = 'Mermaid 图表'
     image.className = 'markdown-mermaid-image'
-    // Mermaid's responsive SVG has width="100%". Give the image an intrinsic layout
-    // size inside the shrink-to-fit button, keeping its XHTML labels intact.
-    const root = new DOMParser().parseFromString(svg, 'image/svg+xml').documentElement
-    const viewBox = root
-      .getAttribute('viewBox')
-      ?.trim()
-      .split(/[\s,]+/)
-      .map(Number)
     if (
-      viewBox?.length === 4 &&
-      viewBox.every(Number.isFinite) &&
-      viewBox[2] > 0 &&
-      viewBox[3] > 0
+      width &&
+      height &&
+      width > 0 &&
+      height > 0 &&
+      Number.isSafeInteger(width) &&
+      Number.isSafeInteger(height)
     ) {
-      image.width = Math.ceil(viewBox[2])
-      image.height = Math.ceil(viewBox[3])
+      image.width = width
+      image.height = height
     }
     image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
     return image
@@ -85,22 +73,35 @@ export function syncPreviewBeforeSave(editor: Editor): void {
   previewDrafts.get(editor)?.save()
 }
 
+function codeCopyButton(source: () => string) {
+  const copy = document.createElement('button')
+  copy.type = 'button'
+  copy.className = 'page-bar-button'
+  copy.textContent = '复制'
+  copy.setAttribute('aria-label', '复制代码块')
+  copy.onclick = () => void copyMarkdownCode(source())
+  return copy
+}
+
 function previewView({ node, editor, getPos }: NodeViewRendererProps, kind: PreviewKind): NodeView {
   const dom = document.createElement(node.isInline ? 'span' : 'div')
   dom.className = 'markdown-preview-node'
   dom.contentEditable = 'false'
   const preview = document.createElement('button')
   preview.type = 'button'
-  preview.title = '编辑源码'
+  if (editor.isEditable) preview.title = '编辑源码'
+  else preview.disabled = true
   const field = document.createElement(kind === 'inlineMath' ? 'input' : 'textarea')
   field.setAttribute('aria-label', kind === 'mermaid' ? 'Mermaid 源码' : '公式源码')
   field.spellcheck = false
   field.hidden = true
-  dom.append(preview, field)
-  let revision = 0
+  dom.append(preview)
+  if (editor.isEditable) dom.append(field)
+  let render: AbortController | undefined
   let destroyed = false
   let rendered: string | undefined
   const source = (): string => (kind === 'mermaid' ? node.textContent : node.attrs.source)
+  if (kind === 'mermaid' && !editor.isEditable) dom.append(codeCopyButton(source))
   function showPreview(): void {
     if (destroyed) return
     field.hidden = true
@@ -108,14 +109,16 @@ function previewView({ node, editor, getPos }: NodeViewRendererProps, kind: Prev
     const text = source()
     if (rendered === text) return
     rendered = text
-    const version = ++revision
+    render?.abort()
+    render = new AbortController()
+    const { signal } = render
     preview.textContent = text
-    void renderPreview(kind, text)
+    void renderPreview(editor, kind, text, signal)
       .then((result) => {
-        if (version === revision) preview.replaceChildren(result)
+        if (!signal.aborted) preview.replaceChildren(result)
       })
       .catch((error: unknown) => {
-        if (version === revision)
+        if (!signal.aborted)
           preview.textContent =
             (error instanceof Error ? error.message : String(error)) + '\n' + text
       })
@@ -220,8 +223,10 @@ function previewView({ node, editor, getPos }: NodeViewRendererProps, kind: Prev
     const { head } = editor.state.selection
     if (pos !== undefined && head > pos && head < pos + node.nodeSize) edit(head - pos - 1)
   }
-  editor.on('selectionUpdate', syncSelection)
-  editor.on('focus', syncSelection)
+  if (editor.isEditable) {
+    editor.on('selectionUpdate', syncSelection)
+    editor.on('focus', syncSelection)
+  }
   showPreview()
   return {
     dom,
@@ -250,7 +255,7 @@ function previewView({ node, editor, getPos }: NodeViewRendererProps, kind: Prev
     destroy() {
       if (previewDrafts.get(editor) === draft) previewDrafts.delete(editor)
       destroyed = true
-      revision++
+      render?.abort()
       editor.off('selectionUpdate', syncSelection)
       editor.off('focus', syncSelection)
     },
@@ -266,6 +271,7 @@ export const MarkdownCodeBlock = CodeBlockLowlight.extend({
       const dom = document.createElement('pre')
       const contentDOM = document.createElement('code')
       if (props.node.attrs.language) contentDOM.className = 'language-' + props.node.attrs.language
+      if (!props.editor.isEditable) dom.append(codeCopyButton(() => contentDOM.textContent ?? ''))
       dom.append(contentDOM)
       return { dom, contentDOM }
     }

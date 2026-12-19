@@ -309,6 +309,29 @@ img.ProseMirror-separator {
   width: 92px;
 }
 
+.editor-menu-tools:empty {
+  display: none;
+}
+.editor-menu-tools .toolbar-context-group {
+  display: flex;
+  flex-wrap: wrap;
+}
+.editor-menu-tools button {
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  padding: 6px 8px;
+  font-size: 12px;
+}
+.editor-menu-tools button:hover {
+  background: var(--bg-hover);
+}
+@container page-bar (max-width: 340px) {
+  .editor-page-bar .toolbar-save-control {
+    padding: 0;
+  }
+}
 .editor-page-bar .toolbar-context-group {
   display: flex;
   align-items: center;
@@ -1414,7 +1437,16 @@ img.ProseMirror-separator {
   white-space: nowrap;
 }
 
-.markdown-preview-node > button {
+.markdown-preview-node > .page-bar-button {
+  display: block;
+  margin: 4px 0;
+}
+
+.markdown-preview-node > button:disabled {
+  cursor: default;
+}
+
+.markdown-preview-node > button:not(.page-bar-button) {
   max-width: 100%;
   overflow: auto;
   background: transparent;
@@ -1423,6 +1455,8 @@ img.ProseMirror-separator {
   color: inherit;
   font: inherit;
   white-space: pre-wrap;
+}
+.markdown-preview-node > button[title]:enabled {
   cursor: text;
 }
 .markdown-preview-node > button:has(> .markdown-mermaid-image) {
