@@ -53,6 +53,9 @@ importers:
       '@novnc/novnc':
         specifier: 1.7.0
         version: 1.7.0(patch_hash=a2c6217798bd06a21b1902c39ab3e7939b168558ac6056c486f40691a1d1b8af)
+      '@peculiar/utils':
+        specifier: 2.0.3
+        version: 2.0.3
       '@tencentcloud/chat':
         specifier: 3.6.6
         version: 3.6.6

@@ -150,3 +150,9 @@ test('tar extraction dependencies needed by the packaged main process stay expli
   assert.equal(packageJson.dependencies?.['events-universal'], '1.0.1')
   assert.equal(packageJson.dependencies?.['text-decoder'], '1.2.7')
 })
+
+test('packaged main keeps the utility module used by pairing certificates', () => {
+  // electron-builder missed this transitive dependency of selfsigned in the pnpm graph.
+  // Loading the pairing service then failed before the first window or CDP port existed.
+  assert.equal(packageJson.dependencies?.['@peculiar/utils'], '2.0.3')
+})
