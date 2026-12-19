@@ -45,7 +45,7 @@ export function withStudioDevices(native: CodexHostConnections, service: StudioP
 // Keep the existing picker, workspace, preview and chat pipelines. No HTTP fallback or bearer.
 class StudioClient extends CodexHostClient {
   constructor(
-    private service: StudioPairing,
+    private readonly pairing: StudioPairing,
     private device: PairedDevice,
   ) {
     super({
@@ -58,7 +58,7 @@ class StudioClient extends CodexHostClient {
   }
   override async manifestDetails() {
     const { id, name, root } = this.device
-    const chat = !!(await this.service.rpc(id, 'status'))
+    const chat = !!(await this.pairing.rpc(id, 'status'))
     return {
       hostname: name,
       platform: 'Studio',
@@ -73,7 +73,7 @@ class StudioClient extends CodexHostClient {
     return cwd
   }
   private async file(args: unknown) {
-    return record(await this.service.rpc(this.device.id, 'file', args))
+    return record(await this.pairing.rpc(this.device.id, 'file', args))
   }
   override async workspaceFiles(
     method: CodexHostWorkspaceFileMethod,
@@ -134,7 +134,7 @@ class StudioClient extends CodexHostClient {
     return (await this.readBytes(scope, path, size)).data
   }
   private async ai(method: string, params: unknown) {
-    return record(await this.service.rpc(this.device.id, 'ai', { method, params }))
+    return record(await this.pairing.rpc(this.device.id, 'ai', { method, params }))
   }
   override async call(method: CodexHostReadMethod, params: Record<string, unknown> = {}) {
     if (method === 'codexhost/thread/ownership/list') return { ownership: [] }
@@ -164,7 +164,7 @@ class StudioClient extends CodexHostClient {
             }
         }
         signal.addEventListener('abort', close, { once: true })
-        stop = await this.service.subscribe(this.device.id, (event) => {
+        stop = await this.pairing.subscribe(this.device.id, (event) => {
           if (!event) close()
           else if (!signal.aborted) controller.enqueue(encoder.encode(JSON.stringify(event) + '\n'))
         })
