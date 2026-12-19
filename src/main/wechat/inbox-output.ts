@@ -1,9 +1,9 @@
 import { z } from 'zod'
-import { WECHAT_PAGE_SIZE, type InboxRequest, type InboxResult } from '../../shared/wechat-inbox'
+import { WECHAT_PAGE_SIZE, type InboxQuery, type InboxResult } from '../../shared/wechat-inbox'
 
 export const DIRECTORY_LIMIT = 20000
 export const SESSION_LIMIT = 5000
-export type Query = Exclude<InboxRequest, { action: 'connect' | 'disconnect' }>
+export type Query = InboxQuery
 const id = z.string().min(1).max(256)
 const contact = z.object({ username: id, display: z.string().max(2048) })
 const member = contact.extend({

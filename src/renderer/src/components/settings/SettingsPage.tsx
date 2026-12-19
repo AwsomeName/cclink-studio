@@ -1,3 +1,4 @@
+import { WechatSettings } from '../../features/wechat-inbox/WechatSettings'
 import { OwnerSettings } from '../../features/owner/owner-settings'
 import { DownloadLocationSettings } from './DownloadLocationSettings'
 import { NetworkProxySettings } from './NetworkProxySettings'
@@ -30,6 +31,7 @@ import { useSettingsStore } from '../../stores'
 import { useThemeStore, type Theme } from '../../stores/theme-store'
 import {
   IconCloud,
+  IconConversation,
   IconFile,
   IconDatabase,
   IconGlobe,
@@ -72,6 +74,7 @@ type SettingsSectionId =
   | 'data-connections'
   | 'remote-devices'
   | 'web-accounts'
+  | 'personal-wechat'
   | 'roles'
   | 'appearance'
   | 'updates'
@@ -102,6 +105,7 @@ const SETTINGS_SECTIONS: Array<{
   icon: (props: { size?: number }) => React.ReactElement
 }> = [
   { id: 'web-accounts', label: '网站与账号', group: '资源管理', icon: IconGlobe },
+  { id: 'personal-wechat', label: '个人微信', group: '资源管理', icon: IconConversation },
   { id: 'roles', label: '角色', group: '资源管理', icon: IconRobot },
   { id: 'data-connections', label: '数据源连接', group: '资源管理', icon: IconDatabase },
   { id: 'remote-devices', label: '远程设备与主机', group: '资源管理', icon: IconCloud },
@@ -136,6 +140,12 @@ const SETTINGS_SEARCH_INDEX: Array<{
   provider?: ModelProvider
   service?: ConnectionServiceId
 }> = [
+  {
+    sectionId: 'personal-wechat',
+    label: '个人微信',
+    description: '管理本机微信连接、组件状态和读取权限。',
+    keywords: ['微信', 'wechat', '好友', '群聊', '聊天记录', '收件箱'],
+  },
   {
     sectionId: 'owner-defaults',
     label: 'Bot 全局默认',
@@ -959,6 +969,7 @@ export function SettingsPage({
           'data-connections',
           'remote-devices',
           'web-accounts',
+          'personal-wechat',
           'roles',
         ].includes(activeSection) && (
           <div className="settings-header">
@@ -989,6 +1000,7 @@ export function SettingsPage({
             />
           </section>
         )}
+        {activeSection === 'personal-wechat' && <WechatSettings />}
         {activeSection === 'roles' && (
           <section className="settings-section">
             <h2>角色</h2>

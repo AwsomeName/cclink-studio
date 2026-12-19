@@ -1,0 +1,69 @@
+.wx-settings-card {
+  margin: 20px 0 26px;
+  padding: 18px 20px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-sidebar);
+  border-radius: 9px;
+  line-height: 1.65;
+}
+.wx-settings-card p,
+.wx-settings dd {
+  color: var(--text-secondary);
+  margin: 0;
+}
+.wx-settings-card p {
+  margin-top: 10px;
+}
+.wx-settings-row,
+.wx-settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+.wx-settings-row {
+  justify-content: space-between;
+}
+.wx-settings-row span {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.wx-settings-row span::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  margin-right: 6px;
+  vertical-align: 1px;
+}
+.wx-settings-row [data-state='已连接'] {
+  color: color-mix(in srgb, var(--text-primary) 20%, #08aa78);
+}
+.wx-settings-row :is([data-state='读取异常'], [data-state='数据不全']),
+.wx-settings-card p[role='alert'] {
+  color: var(--status-warning, var(--text-primary));
+}
+.wx-settings-actions:not(:empty) {
+  margin-top: 16px;
+}
+.wx-settings-actions .settings-secondary-btn:first-child:not(:only-child) {
+  background: var(--accent);
+  color: white;
+  border-color: transparent;
+}
+.wx-settings-actions .settings-secondary-btn:first-child:not(:only-child):hover {
+  background: var(--accent-hover);
+}
+.wx-settings dl {
+  margin: 0;
+}
+.wx-settings dl > div {
+  display: grid;
+  grid-template-columns: 76px 1fr;
+  gap: 12px;
+  padding: 13px 0;
+  line-height: 1.65;
+  border-bottom: 1px solid var(--border-subtle);
+}

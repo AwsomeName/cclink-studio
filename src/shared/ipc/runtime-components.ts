@@ -65,6 +65,7 @@ export type RuntimeResourceComponentId =
   | 'scrcpy-server'
   | 'agent-device-android-helpers'
   | 'proxy-core-mihomo'
+  | 'wechat-readonly'
 
 export interface RuntimeResourceStatus {
   componentId: RuntimeResourceComponentId

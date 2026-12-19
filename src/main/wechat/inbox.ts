@@ -5,6 +5,7 @@ import { access, realpath, stat } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
+import type { RuntimeComponentManager } from '../runtime-components/runtime-component-manager'
 import type { InboxRequest, InboxResult } from '../../shared/wechat-inbox'
 import { parseInboxOutput, queryArgs, type Query } from './inbox-output'
 
@@ -26,28 +27,30 @@ async function fingerprint(path: string): Promise<string> {
   return [s.dev, s.ino, s.size, s.ctimeMs].join('/')
 }
 
-async function selectExecutable(browse: boolean): Promise<string | undefined> {
-  if (!browse) {
-    for (const dir of [
-      '/opt/homebrew/bin',
-      '/usr/local/bin',
-      join(homedir(), '.cargo/bin'),
-      join(homedir(), '.local/bin'),
-    ]) {
-      try {
-        return await realpath(join(dir, 'wx'))
-      } catch {
-        /* not installed here */
-      }
+// Compatibility only. Inspect fixed locations without executing anything or prompting for a file.
+async function existingReader(): Promise<string | undefined> {
+  for (const dir of [
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+    join(homedir(), '.cargo/bin'),
+    join(homedir(), '.local/bin'),
+  ]) {
+    try {
+      const file = await realpath(join(dir, 'wx'))
+      if (!/^(wx|wx-cli-again|wx-macos-(arm64|x86_64))$/.test(basename(file))) continue
+      await fingerprint(file)
+      return file
+    } catch {
+      // Missing or unsafe installations are never launched.
     }
   }
-  const selection = await dialog.showOpenDialog({
-    title: '选择已完成连接的 wx-cli-again 程序',
-    properties: ['openFile'],
-    buttonLabel: '选择 wx',
-  })
-  if (selection.canceled || !selection.filePaths[0]) return
-  return realpath(selection.filePaths[0])
+}
+
+type Components = Pick<RuntimeComponentManager, 'listRuntimeResources' | 'acquireRuntimeResource'>
+const componentId = 'wechat-readonly'
+const unavailable: InboxResult = {
+  kind: 'error',
+  message: '当前版本没有适用于这台电脑的微信只读组件，暂时无法建立新连接。',
 }
 
 function read(lease: Lease, request: Query): Promise<InboxResult> {
@@ -73,10 +76,10 @@ function read(lease: Lease, request: Query): Promise<InboxResult> {
       (error, stdout) => {
         if (error) {
           const message = error.killed
-            ? '本机查询超时，请检查 wx 连接后重试。'
+            ? '本机查询超时，请在个人微信设置中重试。'
             : error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
               ? '查询结果过大，未显示不完整内容。'
-              : 'wx 查询失败。请检查所选程序及本机已有连接是否可用。'
+              : '无法读取微信，请确认本机微信已登录且已有连接可用。'
           resolve({ kind: 'error', message })
           return
         }
@@ -85,7 +88,7 @@ function read(lease: Lease, request: Query): Promise<InboxResult> {
         } catch {
           resolve({
             kind: 'error',
-            message: '无法识别 wx 的返回格式，请核对 wx-cli-again 版本（按 0.6.4 接入）。',
+            message: '微信组件返回的数据格式不兼容，请在个人微信设置中重新检查。',
           })
         }
       },
@@ -104,39 +107,81 @@ export class InboxReader {
   private leases = new Map<string, Lease>()
   private connecting = false
   private disposed = false
+  constructor(private readonly components?: Components | null) {}
+
+  private managed() {
+    return this.components
+      ?.listRuntimeResources()
+      .find((item) => item.componentId === componentId && item.activation === 'domain-managed')
+  }
+
+  private async inspect(): Promise<InboxResult> {
+    const resource = this.managed()
+    if (resource) {
+      const state =
+        resource.health === 'healthy'
+          ? 'managed'
+          : resource.health === 'damaged'
+            ? 'repair'
+            : 'install'
+      return { kind: 'component', state }
+    }
+    return { kind: 'component', state: (await existingReader()) ? 'external' : 'unavailable' }
+  }
+
   dispose(): void {
     this.disposed = true
     for (const lease of this.leases.values()) lease.release()
   }
 
-  private async connect(sender: WebContents, browse: boolean): Promise<InboxResult> {
+  private async connect(sender: WebContents): Promise<InboxResult> {
     if (this.connecting || this.leases.size >= 4)
       return { kind: 'error', message: '请先完成或关闭其他连接。' }
     this.connecting = true
+    let releaseComponent: (() => void) | undefined
+    let retained = false
+    let navigated = false
+    const invalidate = () => {
+      navigated = true
+    }
+    sender.once('did-start-loading', invalidate)
     try {
-      const executable = await selectExecutable(browse)
-      if (!executable) return { kind: 'cancelled' }
-      if (!/^(wx|wx-cli-again|wx-macos-(arm64|x86_64))$/.test(basename(executable)))
-        return { kind: 'error', message: '请选择 wx、wx-cli-again 或 macOS 版 wx 可执行文件。' }
+      const managed = this.managed()
+      let executable: string | undefined
+      if (managed) {
+        // Only an active entry in Studio's verified read-only catalog can supply this file.
+        const resource = await this.components?.acquireRuntimeResource(componentId)
+        releaseComponent = resource?.release
+        executable = resource?.files['wechat-readonly']
+        if (!executable)
+          return { kind: 'error', message: '组件校验失败或正在更新，请重新检查后重试。' }
+      } else {
+        executable = await existingReader()
+        if (!executable) return unavailable
+      }
       const stamp = await fingerprint(executable)
+      if (navigated || sender.isDestroyed() || this.disposed) return { kind: 'cancelled' }
       const result = await dialog.showMessageBox({
         type: 'question',
-        title: '允许本次只读查询？',
-        message: '确认这是你信任的 wx-cli-again 程序',
+        title: '个人微信',
+        message: '允许 Studio 本次只读访问个人微信吗？',
         detail:
-          executable +
-          '\n\n该程序将以当前用户身份运行。Studio 只请求会话、联系人、群成员和消息，返回工作台后仍会刷新会话。点击「断开」或切换项目可停止查询。换号前请先断开。',
+          (managed
+            ? 'Studio 已校验本机只读组件。'
+            : '将运行本机已有的外部程序。请仅在信任此程序时允许。\n' + executable) +
+          '\n\n读取好友、会话、群成员和消息。返回工作台后仅刷新会话摘要。可在个人微信设置中断开，切换项目后停止读取。',
         buttons: ['取消', '允许本次读取'],
         defaultId: 0,
         cancelId: 0,
       })
-      if (result.response !== 1 || sender.isDestroyed() || this.disposed)
+      if (result.response !== 1 || navigated || sender.isDestroyed() || this.disposed)
         return { kind: 'cancelled' }
       const handle = randomUUID()
       const abort = new AbortController()
       const release = () => {
         if (!this.leases.delete(handle)) return
         abort.abort()
+        releaseComponent?.()
         sender.off('destroyed', release)
         sender.off('did-start-loading', release)
       }
@@ -152,17 +197,21 @@ export class InboxReader {
       })
       sender.once('destroyed', release)
       sender.once('did-start-loading', release)
+      retained = true
       return { kind: 'connected', handle }
     } catch {
-      return { kind: 'error', message: '该文件不可执行或权限不安全，请重新选择已安装的 wx。' }
+      return { kind: 'error', message: '微信组件不可用，请在个人微信设置中重新检查。' }
     } finally {
+      sender.off('did-start-loading', invalidate)
+      if (!retained) releaseComponent?.()
       this.connecting = false
     }
   }
 
   async request(sender: WebContents, q: InboxRequest): Promise<InboxResult> {
     if (this.disposed || !sender?.id) return expired
-    if (q.action === 'connect') return this.connect(sender, q.browse)
+    if (q.action === 'inspect') return this.inspect()
+    if (q.action === 'connect') return this.connect(sender)
     const lease = this.leases.get(q.handle)
     if (!lease || lease.sender !== sender) return expired
     if (q.action === 'disconnect') {

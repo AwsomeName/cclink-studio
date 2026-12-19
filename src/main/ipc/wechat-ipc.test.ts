@@ -70,17 +70,17 @@ describe('个人微信查询权限', () => {
     registerWechatIPC(createGuard('trusted') as never)
   })
 
-  it('blocks untrusted requests even before a file chooser can be opened', () => {
+  it('blocks untrusted requests before component detection', () => {
     expect(() =>
-      mockIpcMain.handlers.get('wechat:inbox')?.(
-        { sender: 'other' },
-        { action: 'connect', browse: true },
-      ),
+      mockIpcMain.handlers.get('wechat:inbox')?.({ sender: 'other' }, { action: 'inspect' }),
     ).toThrow('untrusted')
   })
 
   it.each([
     { action: 'connect', browse: true, path: '/bin/sh' },
+    { action: 'connect', browse: false },
+    { action: 'connect', path: '/bin/sh' },
+    { action: 'inspect', path: '/bin/sh' },
     { action: 'history', handle: 'ab7d4210-22f5-4f73-9350-123456789abc', id: '--help', offset: 0 },
     { action: 'history', handle: 'ab7d4210-22f5-4f73-9350-123456789abc', id: 'u', offset: -1 },
     { action: 'send' },

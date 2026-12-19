@@ -1602,7 +1602,7 @@ export async function bootstrapMainProcessServices(
     : null
 
   try {
-    registerWechatIPC(runtime.trustedRendererGuard)
+    registerWechatIPC(runtime.trustedRendererGuard, runtime.runtimeComponentManager)
     console.log('[CCLink Studio] 微信格式转换 IPC 已注册')
   } catch (error) {
     console.error('[CCLink Studio] 微信格式转换 IPC 注册失败，其他本地能力继续启动:', error)

@@ -1,47 +1,45 @@
-.wx-entry {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 8px;
-  margin: 7px 7px 3px;
-  min-height: 36px;
-  padding: 6px 9px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: color-mix(in srgb, #0aa475 10%, var(--bg-sidebar));
-  color: var(--text-primary);
+.app-topbar-icon.wx-entry {
+  position: relative;
+  gap: 5px;
+  width: auto;
+  padding: 0 7px;
   font: inherit;
+  font-size: 12.5px;
+  white-space: nowrap;
   cursor: pointer;
 }
-.wx-entry:hover {
-  background: color-mix(in srgb, #0aa475 17%, var(--bg-sidebar));
-}
 .wx-entry:focus-visible {
-  outline: 1px solid var(--text-accent);
+  outline: 2px solid var(--text-accent);
+  outline-offset: 2px;
 }
-.wx-entry b {
-  font-size: 13px;
-  font-weight: 550;
-  white-space: nowrap;
-}
-.wx-entry small {
-  margin-left: auto;
-  font-size: 11px;
-  color: var(--text-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.wx-entry svg {
-  flex: none;
-}
-.wx-entry svg:first-child,
-.wx-entry small[data-state='已连接'],
+.wx-entry > svg,
 .wx-heading > svg {
-  color: color-mix(in srgb, var(--text-primary) 30%, #08aa78);
+  color: color-mix(in srgb, var(--text-primary) 25%, #08aa78);
 }
-.wx-entry small:is([data-state='读取异常'], [data-state='数据不全']) {
-  color: var(--status-warning, var(--text-primary));
+.wx-entry:not([data-state='未连接'])::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  right: 1px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-accent);
+}
+.wx-entry[data-state='已连接']::after {
+  background: #08aa78;
+}
+.wx-entry:is([data-state='读取异常'], [data-state='数据不全'])::after {
+  background: var(--status-warning, #d58b21);
+}
+@media (max-width: 800px) {
+  .app-topbar-icon.wx-entry {
+    width: 30px;
+    padding: 0;
+  }
+  .wx-entry > span {
+    display: none;
+  }
 }
 .wx-heading {
   display: flex;

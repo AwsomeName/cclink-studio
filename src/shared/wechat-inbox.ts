@@ -8,7 +8,8 @@ const identity = z
   .max(256)
   .regex(/^[^-\s\x00-\x1f][^\s\x00-\x1f]*$/)
 export const inboxRequest = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('connect'), browse: z.boolean() }).strict(),
+  z.object({ action: z.literal('inspect') }).strict(),
+  z.object({ action: z.literal('connect') }).strict(),
   z.object({ action: z.literal('disconnect'), handle }).strict(),
   z.object({ action: z.literal('contacts'), handle }).strict(),
   z.object({ action: z.literal('sessions'), handle }).strict(),
@@ -46,7 +47,13 @@ export interface WxMessage {
   text: string
   type: string
 }
+export type InboxQuery = Extract<
+  InboxRequest,
+  { action: 'sessions' | 'contacts' | 'members' | 'history' }
+>
+export type InboxComponent = 'unavailable' | 'external' | 'managed' | 'install' | 'repair'
 export type InboxResult =
+  | { kind: 'component'; state: InboxComponent }
   | { kind: 'error'; message: string; disconnected?: boolean }
   | { kind: 'cancelled' | 'closed' }
   | { kind: 'connected'; handle: string }
