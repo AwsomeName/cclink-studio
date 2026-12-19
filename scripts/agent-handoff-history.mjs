@@ -133,7 +133,7 @@ export async function checkHistory(test) {
     c.hash = createHash('sha256').update(seeded[i].url).digest('hex')
   }
   const select = async (c) => {
-    const row = test.page.locator('[data-conversation-id][title="' + c.title + '"]:visible').first()
+    const row = test.page.locator('[data-conversation-id][title="' + c.title + '"]:visible')
     if (!(await row.isVisible()))
       await test.page.getByRole('button', { name: '项目会话列表', exact: true }).first().click()
     assert.equal(await row.getAttribute('data-conversation-id'), c.id)

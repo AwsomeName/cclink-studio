@@ -57,6 +57,64 @@ describe('conversation workspace scoping', () => {
     expect(tabs.tabs[0].conversation.sessionId).toBe(scopedId)
   })
 
+  it.each([true, false])(
+    '重启时旧默认记录不能覆盖项目会话或重复列出，旧记录先读 %s',
+    (legacyFirst) => {
+      const workspaceRef = localWorkspaceRef('/workspace/a')
+      const legacy = 'agent-default'
+      const id = scopeLegacyConversationId(legacy, workspaceRef)
+      const active = {
+        id,
+        runtime: { workspaceRef },
+        handoff: { auto: true, remote: { conversationId: id, active: { sessionId: 'thread' } } },
+        messages: [{ id: 'after-switch' }],
+      }
+      const entries = [
+        [legacy, { id: legacy, messages: [] }],
+        [id, active],
+      ]
+      const scoped = scopeWorkspaceAgentSnapshot(
+        {
+          conversations: Object.fromEntries(legacyFirst ? entries : entries.reverse()),
+          conversationOrder: [legacy, id],
+          activeConversationId: legacy,
+        },
+        workspaceRef,
+      )
+      expect(scoped.conversationIdMap.get(legacy)).toBe(id)
+      expect(scoped.value).toEqual({
+        conversations: { [id]: active },
+        conversationOrder: [id],
+        activeConversationId: id,
+      })
+    },
+  )
+
+  it('迁移旧默认会话时不接受其他项目的同名记录和授权', () => {
+    const workspaceRef = localWorkspaceRef('/workspace/a')
+    const id = scopeLegacyConversationId('agent-default', workspaceRef)
+    const scoped = scopeWorkspaceAgentSnapshot(
+      {
+        conversations: {
+          [id]: {
+            id,
+            runtime: { workspaceRef: localWorkspaceRef('/workspace/b') },
+            handoff: { auto: true },
+          },
+          'agent-default': { id: 'agent-default', messages: [] },
+        },
+        conversationOrder: [id, 'agent-default'],
+        activeConversationId: 'agent-default',
+      },
+      workspaceRef,
+    )
+    expect(scoped.value).toEqual({
+      conversations: { [id]: { id, messages: [], runtime: { workspaceRef } } },
+      conversationOrder: [id],
+      activeConversationId: id,
+    })
+  })
+
   it('过滤不属于当前项目的文件和运行时 Tab，并给保留 Tab 写入 owner', () => {
     const workspaceRef = localWorkspaceRef('/workspace/a')
     const scoped = scopeWorkspaceTabSnapshot(

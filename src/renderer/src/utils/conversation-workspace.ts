@@ -45,6 +45,9 @@ export function scopeWorkspaceAgentSnapshot(
     if (!isRuntimeCompatibleWithWorkspace(runtime, workspaceRef)) continue
     const scopedId = scopeLegacyConversationId(id, workspaceRef)
     conversationIdMap.set(id, scopedId)
+    // Split storage can retain the original default alongside its migrated copy.
+    // Keep legacy tab references, but never overwrite the workspace copy on a late read.
+    if (id !== scopedId && Object.hasOwn(conversations, scopedId)) continue
     conversations[scopedId] = {
       ...conversation,
       id: scopedId,
@@ -72,7 +75,7 @@ export function scopeWorkspaceAgentSnapshot(
     value: {
       ...parsed,
       conversations,
-      conversationOrder,
+      conversationOrder: [...new Set(conversationOrder)],
       activeConversationId,
     },
     conversationIdMap,
