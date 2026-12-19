@@ -202,6 +202,11 @@ async function inspect(session, revision, updated) {
   const cards = hub.locator('.hub-card-title strong')
   await cards.first().waitFor()
   const active = await cards.allTextContents()
+  const counts = await hub.locator('.hub-company-counts span').allTextContents()
+  assert.deepEqual(
+    counts.map((v) => parseInt(v, 10)),
+    [2, updated ? 4 : 3, 1, Number(updated), 1],
+  )
   assert.deepEqual(active, ['desk', '同步服务', updated ? 'new' : 'old'])
   const archived = hub.getByRole('button', { name: /已归档/ })
   assert.equal(await archived.innerText(), '已归档 ' + Number(updated))

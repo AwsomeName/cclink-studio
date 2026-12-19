@@ -624,6 +624,15 @@
   max-width: 100%;
   border-color: var(--border-color);
 }
+.hub-company-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 16px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  margin: 4px 0 8px;
+}
 .hub-board-filter {
   gap: 14px;
 }

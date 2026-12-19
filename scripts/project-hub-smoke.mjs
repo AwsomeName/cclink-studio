@@ -582,9 +582,24 @@ try {
       await click('项目看板')
       await hub.getByRole('searchbox').fill('')
 
-      const productButtons = trees.filter({ hasText: '产品矩阵' }).locator('div button')
-      for (const [i, product] of products.sort((a, b) => a.id.localeCompare(b.id)).entries()) {
-        await productButtons.nth(i).click()
+      const totals = await hub.locator('.hub-company-counts span').allTextContents()
+      assert.deepEqual(
+        totals.map((v) => parseInt(v, 10)),
+        [
+          products.length,
+          b.projects.length,
+          profiles.filter((p) => active.some((a) => a.id === p.id)).length,
+          b.projects.length - active.length,
+          services.filter((p) => active.some((a) => a.id === p.id)).length,
+        ],
+      )
+      const openRoute = async (route) =>
+        session.page
+          .locator('.hub-sidebar [data-route="' + route + '"]')
+          .first()
+          .click()
+      for (const product of products) {
+        await openRoute('product:' + product.id)
         const expected = product.projects.filter((id) => active.some((p) => p.id === id))
         assert.equal(await card().count(), expected.length)
         assert.ok(
@@ -611,10 +626,9 @@ try {
           .getByRole('button', { name: '收起', exact: true })
           .click()
       }
-      const projectButtons = trees.filter({ hasText: '全部项目' }).locator('div button')
-      for (let i = 0; i < active.length; i++) {
-        await projectButtons.nth(i + 1).click()
-        const profile = profiles.find((p) => p.id === active[i].id)
+      for (const project of active) {
+        await openRoute('project:' + project.id)
+        const profile = profiles.find((p) => p.id === project.id)
         if (!profile) continue
         const verified = profile.work.filter((w) => w.status === 'verified').length
         const risk = profile.work.filter((w) => {
@@ -641,6 +655,19 @@ try {
         )
         if (!profile.reviewed)
           assert.equal(await hub.locator('.hub-hero .hub-stage').innerText(), '待核实')
+        const overview = await hub.locator('.hub-profile').innerText()
+        for (const field of [profile.audience, profile.developmentVersion]) {
+          if (field) assert.ok(overview.includes(field), 'profile metadata differs')
+        }
+        const releases = new Map((profile.releases ?? []).map((r) => [r.scope, r]))
+        const detail = await hub.locator('.hub-view').innerText()
+        for (const r of releases.values())
+          assert.ok(
+            detail.includes(
+              [r.scope, r.status === 'withdrawn' ? '已撤回' : '已上线', r.version].join(' · '),
+            ),
+            'delivery mismatch',
+          )
         const awaiting = profile.work.filter((w) => w.status === 'done').length
         if (awaiting) {
           await click('研发进度')
@@ -652,6 +679,17 @@ try {
           await hub.locator('button.hub-feature').count(),
           products.flatMap((p) => p.features).filter((f) => f.projects.includes(profile.id)).length,
         )
+        await click('研发动态')
+        await click('提交')
+        if (project.repo !== b.repository) {
+          const expected = [profile.commit, ...(profile.previousCommits ?? [])].filter(Boolean)
+          const actual = await hub.locator('.hub-source-row').allInnerTexts()
+          assert.equal(actual.length, expected.length)
+          assert.ok(
+            expected.every((item, i) => actual[i].includes(item.sha.slice(0, 8))),
+            'commit order differs',
+          )
+        }
         await click('项目概览')
       }
       console.log('Live membership, verification, to-dos, risks and feature counts PASS')
