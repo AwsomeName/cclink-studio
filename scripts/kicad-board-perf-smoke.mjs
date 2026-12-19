@@ -198,16 +198,25 @@ async function measure({ board, open, firstEdit, edit, memoryHint }) {
     assert.equal(await draws(), idleDraws, 'idle board was redrawn')
     assert.equal(await revision(), idleRevision, 'idle board changed revision')
 
-    // 3. Three edits (move a footprint each) → redrawn picture, only the changed area.
+    // Keep all three original samples. Also exercise U21's high fanout and
+    // midspan joint under the same warm edit and regional redraw budgets.
     const editTimes = []
-    for (let round = 0; round < 3; round += 1) {
+    const samples = folder === 'jetson-agx-thor-baseboard' ? [0, 1, 2, 'U21'] : [0, 1, 2]
+    for (const round of samples) {
       const target = await page.evaluate(
         async ({ path, root, round }) => {
           const { parseKicadBoard } = await import(`/@fs${root}/src/shared/eda/kicad-pcb.ts`)
           const snap = await window.cclinkStudio.eda.checkDocumentDisk(path)
           const movable = parseKicadBoard(snap.text).footprints.filter((item) => !item.locked)
+          const selected =
+            round === 'U21'
+              ? movable.find((f) => f.reference === 'U21')
+              : movable[Math.floor(((round + 1) / 4) * movable.length)]
+          if (!selected) throw new Error('Missing movable footprint ' + round)
           return {
-            uuid: movable[Math.floor(((round + 1) / 4) * movable.length)].uuid,
+            uuid: selected.uuid,
+            reference: selected.reference,
+            x: selected.at.x,
             revision: snap.revision,
           }
         },
@@ -222,7 +231,14 @@ async function measure({ board, open, firstEdit, edit, memoryHint }) {
             .editDocument({
               path,
               revision: target.revision,
-              ops: [{ op: 'move_footprint', uuids: [target.uuid], dx: 1, dy: 0 }],
+              ops: [
+                {
+                  op: 'move_footprint',
+                  uuids: [target.uuid],
+                  dx: target.reference === 'U21' ? 0.1 : 1,
+                  dy: 0,
+                },
+              ],
               // As the editor asks: a patch, not tens of megabytes of text.
               patch: true,
             })
@@ -232,6 +248,18 @@ async function measure({ board, open, firstEdit, edit, memoryHint }) {
       await waitFor(async () => (await revision()) > target.revision, 'edit applied', 60_000)
       await waitFor(async () => (await draws()) > drawsBefore, 'edit drawn', 60_000)
       editTimes.push(Date.now() - editStarted)
+      console.log(target.reference + ' edit ' + editTimes.at(-1) + ' ms')
+      if (round === 'U21') {
+        const x = await page.evaluate(
+          async ({ path, root, uuid }) => {
+            const { parseKicadBoard } = await import(`/@fs${root}/src/shared/eda/kicad-pcb.ts`)
+            const snap = await window.cclinkStudio.eda.checkDocumentDisk(path)
+            return parseKicadBoard(snap.text).footprints.find((f) => f.uuid === uuid).at.x
+          },
+          { path: boardPath, root: rootDir, uuid: target.uuid },
+        )
+        assert(Math.abs(x - target.x - 0.1) < 1e-6, 'U21 moved with its copper')
+      }
       assert.equal(
         await canvas.getAttribute('data-draw-kind'),
         'region',

@@ -1,6 +1,6 @@
 /** Specctra interchange uses a Y-up coordinate system. Names generated here
  * refer only to the captured board revision and never become KiCad net names. */
-import { atom, flag, list, lists, num, parseSexpr, str, type SList } from './sexpr'
+import { atom, list, lists, num, parseSexpr, str, type SList } from './sexpr'
 import { copperLayers, placedPads } from './kicad-pcb-connectivity'
 import { footprintToBoard, rotatePoint } from './kicad-pcb-geometry'
 import { padOutline } from './kicad-pcb-render'
@@ -9,7 +9,12 @@ import { arcPoints, expandViaLayers } from './kicad-clearance'
 import { netClassOf, trackWidthFor, type BoardRules } from './kicad-rules'
 import type { KicadBoard, PcbGraphic } from './kicad-pcb'
 import type { Point } from './kicad-schematic'
-import type { BoardEditOp, BoardRouteOp } from './kicad-pcb-edit'
+import {
+  boardItemLocked,
+  copperGroupMembership,
+  type BoardEditOp,
+  type BoardRouteOp,
+} from './kicad-pcb-edit'
 
 export interface AutorouteOptions {
   scope: 'all' | 'nets' | 'footprints'
@@ -202,17 +207,13 @@ export function exportDsn(
       ? pads.filter((p) => !selection.has(p.footprint.uuid)).map((p) => p.pad.net)
       : [],
   )
-  const grouped = new Set(
-    lists(board.root, 'group').flatMap((g) =>
-      (list(g, 'members')?.items ?? []).flatMap((n) => (n.kind === 'atom' ? [n.value] : [])),
-    ),
-  )
+  const { parentOf } = copperGroupMembership(board)
   const mayReplace = (item: { uuid: string; net: string; node: SList }) =>
     !options.keep &&
     selected.has(item.net) &&
     !outsideScope.has(item.net) &&
-    !flag(item.node, 'locked') &&
-    !grouped.has(item.uuid)
+    !boardItemLocked(board, item) &&
+    !parentOf(item.uuid)
   const remove: string[] = [],
     fixedPaths = new FixedCopper(),
     fixedVias = new Set<string>()

@@ -83,10 +83,11 @@ export function projectConnectivity(project: SheetProject) {
         }
       } else {
         const id = net(local.itemNet.get(label.uuid)!)
-        if (!global || !drivers.has(label.text)) sets.union(id, scope(label.text))
+        const driver = drivers.get(label.text)
+        if (!driver || (!global && !driver.direct)) sets.union(id, scope(label.text))
         if (exported) sets.union(id, key(page.path, 'port', label.text))
         if (global) sets.union(id, key('global', label.text))
-        const name = global ? label.text : (drivers.get(label.text)?.name ?? label.text)
+        const name = global || driver?.direct ? label.text : (driver?.name ?? label.text)
         setName(id, global ? name : prefix + name, global ? 0 : pathNames.length + 1)
       }
     }

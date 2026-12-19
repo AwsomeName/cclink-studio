@@ -69,3 +69,15 @@ it('rejects unknown nets, forbidden layers, missing units and truncated points b
     expect(() => importSes(text, design)).toThrow()
   }
 })
+
+it('preserves mixed-case group membership when exporting replaceable routes', () => {
+  const uuid = parseKicadBoard(file).tracks[0].uuid
+  const grouped =
+    file.trimEnd().slice(0, -1) +
+    '(group "hold" (uuid "79d8d643-2249-4f27-a2dc-34b16a724963") (members "' +
+    uuid.toUpperCase() +
+    '")))'
+  const design = exportDsn(parseKicadBoard(grouped), rules, { ...options, keep: false })
+  expect(design.remove).not.toContain(uuid)
+  expect(design.dsn).toContain('(type protect)')
+})

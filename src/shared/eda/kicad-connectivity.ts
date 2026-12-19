@@ -136,17 +136,22 @@ export function resolveBusMembers(model: KicadSchematic, aliases = readBusAliase
     group.push(member)
     groups.set(id, group)
   }
-  const drivers = new Map<string, { name: string; global: boolean }>()
+  const drivers = new Map<string, { name: string; global: boolean; direct: boolean }>()
   for (const group of groups.values()) {
-    group.sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name))
+    group.sort((a, b) => a.rank - b.rank || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
     const driver = group[0]
     // A global scalar on a secondary alias can drive the member. Never
     // short two independent global scalars through their vector aliases.
     const scalar = group.find(
-      (m) => globals.has(m.name) && (driver.global || m.name !== driver.name || locals.has(m.name)),
+      (m) => globals.has(m.name) && (driver.global || m.name !== driver.name),
     )
     const resolved = scalar ? { name: scalar.name, global: true } : driver
-    for (const m of group) drivers.set(m.name, resolved)
+    for (const m of group) {
+      // Explicit scalar labels bind to their own same-name global. That
+      // binding does not change the identity of the whole vector.
+      const direct = globals.has(m.name) && locals.has(m.name)
+      drivers.set(m.name, { name: resolved.name, global: resolved.global, direct })
+    }
   }
   return drivers
 }
@@ -242,6 +247,11 @@ export function computeConnectivity(
   }
 
   for (const [name, driver] of drivers) {
+    if (driver.direct) {
+      sets.union('name:local:' + name, 'name:global:' + name)
+      sets.union('name:hier:' + name, 'name:global:' + name)
+      continue
+    }
     const conductor = 'bus:' + driver.name
     sets.union('name:local:' + name, conductor)
     sets.union('name:hier:' + name, conductor)

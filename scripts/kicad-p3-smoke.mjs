@@ -41,8 +41,19 @@ const alias = await readFile(
 )
 const globalize = (s, name) =>
   s.replace('(label "' + name + '"', '(global_label "' + name + '" (shape input)')
+const scopes = await readFile(
+  join(rootDir, 'scripts/fixtures/kicad-editing-regressions/scopes.kicad_sch'),
+  'utf8',
+)
 const variants = [
   ['alias', alias, ['/D0', '/D0']],
+  ['scopes', scopes, ['D0', 'X0', 'D0', 'X0']],
+  [
+    'primary',
+    scopes.replace('(global_label "X0" (shape input)', '(label "X0"'),
+    ['D0', '/D0', 'D0', '/D0'],
+  ],
+  ['case', alias.replaceAll('"D', '"Z').replaceAll('"X', '"a'), ['/Z0', '/Z0']],
   ['globals', globalize(globalize(alias, 'D0'), 'X0'), ['D0', 'X0']],
   ['mixed', globalize(alias, 'D0'), ['D0', '/D0']],
   ['secondary', globalize(alias, 'X0'), ['X0', 'X0']],
@@ -212,8 +223,8 @@ try {
         [],
       )
     }
-    for (const [i, y] of [46.99, 54.61].entries()) {
-      await click(46.99, y)
+    for (const [i, [pin]] of pins.entries()) {
+      await click(pin.startsWith('R2:') ? 72.39 : 46.99, pin.endsWith(':1') ? 46.99 : 54.61)
       const net = expected[i]
       const members = pins.filter(([, n]) => n === net).map(([pin]) => pin.replace(':', '.'))
       const inspector = editor.locator('.sch-inspector')
@@ -225,7 +236,7 @@ try {
         name + ' pin ' + (i + 1),
       )
     }
-    pass(name + ' single sheet: both pin highlights and names match KiCad ' + expected.join(', '))
+    pass(name + ' single sheet: all pin highlights and names match KiCad ' + expected.join(', '))
   }
   await page.locator('.file-tree-item.file').filter({ hasText: 'root.kicad_sch' }).click()
   await editor.getByRole('button', { name: '总线 B', exact: true }).click()

@@ -118,7 +118,7 @@ export class PnsRouter {
   private readonly vias: Map<string, PcbVia>
   private readonly pads: ReturnType<typeof placedPads>
   private readonly dragJoints = new Map<string, Point[]>()
-  private readonly grouped: ReadonlyMap<string, unknown>
+  private readonly parentOf: ReturnType<typeof copperGroupMembership>['parentOf']
   private readonly layers: string[]
   private readonly index: ClearanceIndex
   constructor(
@@ -131,12 +131,12 @@ export class PnsRouter {
     this.layers = copperLayers(board)
     this.pads = placedPads(board)
     this.index = index ?? new ClearanceIndex(board, rules)
-    this.grouped = copperGroupMembership(board).parents
+    this.parentOf = copperGroupMembership(board).parentOf
   }
   private movable(item: PcbTrack | PcbVia) {
     return (
       !boardItemLocked(this.board, item) &&
-      !this.grouped.has(item.uuid) &&
+      !this.parentOf(item.uuid) &&
       (!('kind' in item) || item.kind === 'segment')
     )
   }

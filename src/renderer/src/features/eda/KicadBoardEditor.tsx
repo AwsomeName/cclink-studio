@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ErcViolation, BoardUpdateSummary, BoardRulesSource } from '@shared/ipc/eda'
 import { parseBoardRules, type BoardRules } from '@shared/eda/kicad-rules'
 import { ClearanceIndex, describeViolation, type Violation } from '@shared/eda/kicad-clearance'
-import { planFootprintMove } from '@shared/eda/kicad-pcb-edit'
+import { prepareFootprintMove } from '@shared/eda/kicad-pcb-edit'
 import {
   boardBounds,
   IncrementalBoardParser,
@@ -450,19 +450,17 @@ export function KicadBoardEditor({
   // Tracks ending on the moving pads (and vias in them) follow; which ones does not depend on
   // how far, so the set stays stable for the whole drag.
   const movingKey = movingNow && !movingNow.detach ? movingNow.uuids.join(',') : ''
-  const attached = useMemo(
-    () =>
-      model && movingKey
-        ? planFootprintMove(model.board, movingKey.split(','), 1, 0)
-        : { tracks: [], vias: [] },
+  const projectMove = useMemo(
+    () => (model && movingKey ? prepareFootprintMove(model.board, movingKey.split(',')) : null),
     [model, movingKey],
   )
+  const attached = useMemo(() => projectMove?.(0, 0) ?? { tracks: [], vias: [] }, [projectMove])
   const following = useMemo(
     () =>
-      model && movingNow && !movingNow.detach && attached.tracks.length + attached.vias.length
-        ? planFootprintMove(model.board, movingNow.uuids, movingNow.delta.x, movingNow.delta.y)
+      projectMove && movingNow && !movingNow.detach && attached.tracks.length + attached.vias.length
+        ? projectMove(movingNow.delta.x, movingNow.delta.y)
         : null,
-    [attached, model, movingNow],
+    [attached, projectMove, movingNow],
   )
   // Stable while dragging, so the canvas redraws only when a drag starts or ends.
   const draggingKey = movingNow

@@ -5,16 +5,12 @@
  * obstacles: KiCad refills zones around new copper. KiCad's DRC after saving stays the authority;
  * `kicad-clearance.test.ts` compares the two on KiCad's own demo board.
  */
-import type { KicadBoard, PcbPad } from './kicad-pcb'
-import {
-  copperLayers,
-  expandLayers,
-  expandViaLayers,
-  insidePolygon,
-} from './kicad-pcb-connectivity'
+import type { KicadBoard } from './kicad-pcb'
+import { copperLayers, expandLayers, expandViaLayers } from './kicad-pcb-connectivity'
 import { footprintToBoard } from './kicad-pcb-geometry'
-import { padOutline } from './kicad-pcb-render'
-import { circleThrough, rectCorners, segmentDistance } from './kicad-pcb-shapes'
+import { arcPoints, distanceTo, padShape, type ClearanceShape } from './kicad-copper-geometry'
+export { arcPoints, type ClearanceShape } from './kicad-copper-geometry'
+import { rectCorners, segmentDistance } from './kicad-pcb-shapes'
 import { clearanceBetween, type BoardRules, type RuleItem } from './kicad-rules'
 import type { Point } from './kicad-schematic'
 
@@ -34,12 +30,6 @@ export interface Violation {
   uuid: string
 }
 
-export type ClearanceShape =
-  | { kind: 'capsule'; a: Point; b: Point; radius: number }
-  | { kind: 'circle'; center: Point; radius: number }
-  | { kind: 'polygon'; points: Point[] }
-  | { kind: 'polyline'; points: Point[] }
-
 interface Obstacle {
   type: RuleItem['type']
   net: string
@@ -56,53 +46,6 @@ interface Obstacle {
 }
 
 // ---------- geometry ----------
-
-function segmentSegmentDistance(a: Point, b: Point, c: Point, d: Point): number {
-  if (segmentsIntersect(a, b, c, d)) return 0
-  return Math.min(
-    segmentDistance(a, c, d),
-    segmentDistance(b, c, d),
-    segmentDistance(c, a, b),
-    segmentDistance(d, a, b),
-  )
-}
-
-function orientation(p: Point, q: Point, r: Point): number {
-  const value = (q.y - p.y) * (r.x - q.x) - (q.x - p.x) * (r.y - q.y)
-  return Math.abs(value) < 1e-12 ? 0 : value > 0 ? 1 : 2
-}
-
-function segmentsIntersect(a: Point, b: Point, c: Point, d: Point): boolean {
-  const o1 = orientation(a, b, c)
-  const o2 = orientation(a, b, d)
-  const o3 = orientation(c, d, a)
-  const o4 = orientation(c, d, b)
-  return o1 !== o2 && o3 !== o4 && o1 !== 0 && o2 !== 0 && o3 !== 0 && o4 !== 0
-}
-
-/** Distance from segment a–b (zero width) to the edge of `shape`; 0 when they overlap. */
-function distanceTo(shape: ClearanceShape, a: Point, b: Point): number {
-  switch (shape.kind) {
-    case 'capsule':
-      return Math.max(0, segmentSegmentDistance(a, b, shape.a, shape.b) - shape.radius)
-    case 'circle':
-      return Math.max(0, segmentDistance(shape.center, a, b) - shape.radius)
-    case 'polygon': {
-      if (insidePolygon(a, shape.points) || insidePolygon(b, shape.points)) return 0
-      let best = Infinity
-      const points = shape.points
-      for (let i = 0, j = points.length - 1; i < points.length; j = i, i += 1)
-        best = Math.min(best, segmentSegmentDistance(a, b, points[j], points[i]))
-      return best
-    }
-    case 'polyline': {
-      let best = Infinity
-      for (let i = 1; i < shape.points.length; i += 1)
-        best = Math.min(best, segmentSegmentDistance(a, b, shape.points[i - 1], shape.points[i]))
-      return best
-    }
-  }
-}
 
 /** Closest point of segment a–b to the shape (for markers). */
 function closestOn(shape: ClearanceShape, a: Point, b: Point): Point {
@@ -138,22 +81,6 @@ function boxOf(points: Point[], pad: number): Obstacle['box'] {
     maxY = Math.max(maxY, point.y)
   }
   return { minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad }
-}
-
-/** An arc start → mid → end as a polyline (KiCad's max error is 5 µm; 32 pieces is finer). */
-export function arcPoints(start: Point, mid: Point, end: Point): Point[] {
-  const circle = circleThrough(start, mid, end)
-  if (!circle) return [start, end]
-  const angle = (p: Point): number => Math.atan2(p.y - circle.center.y, p.x - circle.center.x)
-  const from = angle(start)
-  const turn = (value: number): number =>
-    (((value - from) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)
-  const to = turn(angle(end))
-  const sweep = turn(angle(mid)) <= to ? to : to - Math.PI * 2
-  return Array.from({ length: 33 }, (_, index) => ({
-    x: circle.center.x + Math.cos(from + (sweep * index) / 32) * circle.radius,
-    y: circle.center.y + Math.sin(from + (sweep * index) / 32) * circle.radius,
-  }))
 }
 
 // ---------- the index ----------
@@ -475,11 +402,6 @@ function item(copper: NewCopper): RuleItem {
 }
 
 export { expandViaLayers } from './kicad-pcb-connectivity'
-
-function padShape(center: Point, pad: PcbPad): ClearanceShape {
-  if (pad.shape === 'circle') return { kind: 'circle', center, radius: pad.size.x / 2 }
-  return { kind: 'polygon', points: padOutline(center, pad) }
-}
 
 /** A message for the first violation, e.g. "与 焊盘 R1.2（GND）间距 0.12 mm < 0.2 mm（网络类 Default）". */
 export function describeViolation(violation: Violation): string {

@@ -575,40 +575,24 @@ function updateRoot(
     return nodes
   }
   try {
-    if (ranges.length === old.length) {
-      // Same number of items (moves, field edits, refilled zones): compare them one by one.
-      ranges.forEach((range, index) => {
-        if (sameText(old[index], range)) middle.push(reuse(old[index], range[0]))
-        else {
-          const [node] = parseRange(range[0], range[1])
-          middle.push(node)
-          added.push(node)
-          removed.push(old[index])
-        }
-      })
-    } else {
-      // Items added or removed: keep the unchanged ones at both ends, read the rest.
-      let head = 0
-      while (head < old.length && head < ranges.length && sameText(old[head], ranges[head]))
-        head += 1
-      let tail = 0
-      while (
-        tail < old.length - head &&
-        tail < ranges.length - head &&
-        sameText(old[old.length - 1 - tail], ranges[ranges.length - 1 - tail])
-      )
-        tail += 1
-      for (let index = 0; index < head; index += 1) middle.push(reuse(old[index], ranges[index][0]))
-      const fresh =
-        ranges.length - tail > head
-          ? parseRange(ranges[head][0], ranges[ranges.length - 1 - tail][1])
-          : []
-      middle.push(...fresh)
-      added.push(...fresh)
-      removed.push(...old.slice(head, old.length - tail))
-      for (let index = tail; index > 0; index -= 1)
-        middle.push(reuse(old[old.length - index], ranges[ranges.length - index][0]))
-    }
+    // A footprint may move near the beginning while a split track is
+    // appended at the end. Try both alignments, verifying every byte. A
+    // monotone cursor keeps duplicate items distinct, including on undo.
+    const offset = old.length - ranges.length
+    let cursor = 0
+    ranges.forEach((range, index) => {
+      const match = (i: number) => i >= cursor && i < old.length && sameText(old[i], range)
+      const keptIndex = match(index) ? index : offset && match(index + offset) ? index + offset : -1
+      if (keptIndex >= 0) {
+        while (cursor < keptIndex) removed.push(old[cursor++])
+        middle.push(reuse(old[cursor++], range[0]))
+      } else {
+        const [node] = parseRange(range[0], range[1])
+        middle.push(node)
+        added.push(node)
+      }
+    })
+    while (cursor < old.length) removed.push(old[cursor++])
   } catch {
     return null
   }

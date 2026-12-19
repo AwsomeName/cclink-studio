@@ -41,7 +41,7 @@ const teePath = join(project, 'tee.kicad_pcb')
 const lockedPath = join(project, 'locked.kicad_pcb')
 const locked =
   tee.trimEnd().slice(0, -1) +
-  '(group "fixed" (uuid "79d8d643-2249-4f27-a2dc-34b16a724963") (locked yes) (members "dc878d4e-b642-5460-97f6-9a5be535a838")))'
+  '(group "fixed" (uuid "79d8d643-2249-4f27-a2dc-34b16a724963") (locked yes) (members "DC878D4E-B642-5460-97F6-9A5BE535A838")))'
 const offset = tee.replace('(start 25 23)', '(start 25 23.1)')
 const offsetPath = join(project, 'offset.kicad_pcb')
 const branchesPath = join(project, 'branches.kicad_pcb')
@@ -49,6 +49,31 @@ const branches = await readFile(
   join(rootDir, 'scripts/fixtures/kicad-editing-regressions/shove-tee.kicad_pcb'),
   'utf8',
 )
+const readCase = (name) =>
+  readFile(join(rootDir, 'scripts/fixtures/kicad-editing-regressions', name + '.kicad_pcb'), 'utf8')
+const edgePad = await readCase('edge-pad')
+const secondPad = tee.indexOf('(footprint', tee.indexOf('(footprint') + 1)
+const rim =
+  tee.slice(0, secondPad) +
+  tee
+    .slice(secondPad)
+    .trimEnd()
+    .slice(0, -1)
+    .replaceAll('"F.Cu"', '"B.Cu"')
+    .replaceAll('"F.Mask"', '"B.Mask"')
+    .replace('(start 10 23)', '(start 10.4 23)') +
+  '(via (at 10.4 23) (size 0.7) (drill 0.3) (layers "F.Cu" "B.Cu") (net "DQ0") (uuid "ef5ad5ea-8452-5654-b4e7-51d6ca669518")))'
+const corner = (edgePad.slice(0, edgePad.lastIndexOf('(footprint')) + ')')
+  .replace('(segment (start 25.25 28)', '(segment (locked yes) (start 25.34 28.34)')
+  .replaceAll('45 28)', '45 28.34)')
+const contacts = [
+  ['via-rim', rim, 10, 23, 10, 20, /\(via \(at 10\.4 20\)/],
+  ['edge-pad', edgePad, 25, 28, 25, 25, /\(at 25 25\)/],
+  ['corner', corner, 25, 28, 22, 28, /\(at 22 28\)/],
+  ['crossing', tee.replace('(start 25 23)', '(start 25 22)'), 10, 23, 10, 19, /\(at 10 19\)/],
+  ['annulus', await readCase('offset-via'), 10, 23, 10, 20, /\(at 10 20\)/],
+]
+for (const [name, text] of contacts) await writeFile(join(project, name + '.kicad_pcb'), text)
 await writeFile(branchesPath, branches)
 await writeFile(offsetPath, offset)
 await writeFile(teePath, tee)
@@ -307,9 +332,9 @@ try {
     await waitFor(async () => (await memory(path)) === source, name + ' exact undo')
     pass(name + ' keeps all pads connected in KiCad, exact undo')
   }
-  const dragPad = async () => {
-    const start = await pcb(10, 23),
-      end = await pcb(10, 20)
+  const dragPad = async (x = 10, y = 23, toX = 10, toY = 20) => {
+    const start = await pcb(x, y),
+      end = await pcb(toX, toY)
     await page.mouse.move(start.x, start.y)
     await page.mouse.down()
     await page.mouse.move(end.x, end.y, { steps: 10 })
@@ -345,6 +370,19 @@ try {
     'tee-shove',
     /\(width 0\.3\)[^)]*\(layer "F.Cu"\)\s*\(net "S"\)/,
   )
+  for (const [name, source, x, y, toX, toY, pattern] of contacts) {
+    const file = name + '.kicad_pcb',
+      path = join(project, file)
+    await checkBoard(path, name + '-before')
+    await openBoard(file)
+    for (const mode of ['shove', 'highlight']) {
+      await board.getByLabel('布线模式').selectOption(mode)
+      await board.focus()
+      await dragPad(x, y, toX, toY)
+      await checkEdit(path, source, name + '-' + mode, pattern)
+    }
+    assert.equal(await readFile(path, 'utf8'), source)
+  }
   await openBoard('locked.kicad_pcb')
   await clickAt({ x: 18, y: 23 })
   await page.keyboard.press('t')

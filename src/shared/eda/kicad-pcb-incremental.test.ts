@@ -221,6 +221,27 @@ describe('IncrementalBoardParser', () => {
     expect(next.footprints.find((fp) => fp.uuid === 'fp-2')!.at.x).toBe(21)
   })
 
+  it('keeps untouched models between a footprint move and a distant segment insertion, including undo', () => {
+    const parser = new IncrementalBoardParser()
+    const text = readFileSync(
+      join(process.cwd(), 'scripts/fixtures/kicad-editing-regressions/tee.kicad_pcb'),
+      'utf8',
+    )
+    const b = parser.parse(text),
+      kept = b.footprints[1]
+    const edit = applyBoardEdits(
+      text,
+      [{ op: 'move_footprint', uuids: [b.footprints[0].uuid], dx: 0, dy: -3 }],
+      (s) => parser.parse(s),
+    )
+    expectSame(parser, edit)
+    expect(parser.lastRead.reparsed).toBe(3)
+    expect(parser.parse(edit).footprints[1]).toBe(kept)
+    expectSame(parser, text)
+    expect(parser.lastRead.reparsed).toBe(2)
+    expect(parser.parse(text).footprints[1]).toBe(kept)
+  })
+
   it('drops kept models when an older board’s net table changes', () => {
     const old = `(kicad_pcb (version 20221018) (generator pcbnew)
   (net 0 "")

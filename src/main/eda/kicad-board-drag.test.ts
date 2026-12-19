@@ -74,3 +74,66 @@ describe('moving footprints with their tracks', () => {
     120_000,
   )
 })
+
+describe.skipIf(!cli || !existsSync(cli))('physical contacts and KiCad group IDs', () => {
+  const fixture = (name: string) =>
+    readFileSync(join(FIXTURE, '../../kicad-editing-regressions', name + '.kicad_pcb'), 'utf8')
+  const tee = fixture('tee')
+  const edge = fixture('edge-pad')
+  const old = edge
+    .replace('(version 20260206)', '(version 20241229)')
+    .replace('(gr_rect', '(net 0 "") (net 1 "DQ0") (gr_rect')
+    .replaceAll('(net "DQ0")', '(net 1 "DQ0")')
+    .replaceAll('(layer "F.Cu") (net 1 "DQ0")', '(layer "F.Cu") (net 1)')
+  it.each([
+    [edge, 'J3', -3],
+    [old, 'J3', -3],
+    [tee.replace('(start 25 23)', '(start 25 22)'), 'DDR1', -4],
+    [fixture('offset-via'), 'DDR1', -3],
+  ] as const)(
+    'matches the actual KiCad open count before and after following %#',
+    (text, ref, dy) => {
+      const board = parseKicadBoard(text)
+      const uuid = board.footprints.find((f) => f.reference === ref)!.uuid
+      const edited = applyBoardEdits(text, [{ op: 'move_footprint', uuids: [uuid], dx: 0, dy }])
+      const dir = mkdtempSync(join(tmpdir(), 'cclink-physical-'))
+      try {
+        const path = join(dir, 'contact.kicad_pcb')
+        for (const source of [text, edited]) {
+          writeFileSync(path, source)
+          expect(unconnected(path, dir)).toBe(0)
+          expect(computeBoardConnectivity(parseKicadBoard(source)).ratsnest).toEqual([])
+        }
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    },
+    60_000,
+  )
+  it('resolves the same mixed-case member as KiCad before and after a native round trip', () => {
+    const id = parseKicadBoard(tee).tracks[0].uuid
+    const text =
+      tee.trimEnd().slice(0, -1) +
+      '(group "hold" (uuid "79d8d643-2249-4f27-a2dc-34b16a724963") (locked yes) (members "' +
+      id.toUpperCase() +
+      '")))'
+    const dir = mkdtempSync(join(tmpdir(), 'cclink-group-'))
+    try {
+      const path = join(dir, 'mixed.kicad_pcb')
+      writeFileSync(path, text)
+      execFileSync(
+        cli,
+        ['pcb', 'drc', '--refill-zones', '--save-board', '-o', join(dir, 'mixed.txt'), path],
+        { stdio: 'pipe' },
+      )
+      const saved = readFileSync(path, 'utf8')
+      expect(saved).toContain('(members "' + id + '")')
+      for (const source of [text, saved])
+        expect(() => applyBoardEdits(source, [{ op: 'delete_board_items', uuids: [id] }])).toThrow(
+          '锁定',
+        )
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 60_000)
+})

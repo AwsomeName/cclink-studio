@@ -272,50 +272,69 @@ export function planFootprintMove(
   dx: number,
   dy: number,
 ): FootprintMovePlan {
+  if (!dx && !dy) return { tracks: [], vias: [] }
+  return prepareFootprintMove(board, uuids)(dx, dy)
+}
+
+function byNet<T>(items: T[], netOf: (item: T) => string) {
+  const result = new Map<string, T[]>()
+  for (const item of items) {
+    const net = netOf(item),
+      group = result.get(net)
+    if (group) group.push(item)
+    else result.set(net, [item])
+  }
+  return result
+}
+
+/** Compute the stationary contacts once per selection and board revision.
+ * Pointer movement only translates the endpoints carried by the selection. */
+export function prepareFootprintMove(board: KicadBoard, uuids: string[]) {
   const moving = new Set(uuids)
   const allPads = placedPads(board)
   const pads = allPads.filter((placed) => moving.has(placed.footprint.uuid))
-  const plan: FootprintMovePlan = { tracks: [], vias: [] }
-  if (!pads.length || (dx === 0 && dy === 0)) return plan
+  const movingPads = byNet(pads, (p) => p.pad.net)
+  const padNets = byNet(allPads, (p) => p.pad.net)
+  const tracks = byNet(board.tracks, (t) => t.net)
+  const viaNets = byNet(board.vias, (v) => v.net)
   const copper = copperLayers(board)
-  // A via in a moving pad carries endpoints on every layer it spans.
+  // A via touching a moving pad carries endpoints on every layer it spans,
+  // even if only its annulus reaches the pad (Jetson C276).
   // Resolve that here so ordinary moves and PNS use the same fanout.
   const vias = board.vias.filter((v) =>
-    pads.some(
-      (p) =>
-        p.pad.net === v.net &&
-        insidePad(p, v.at) &&
-        expandViaLayers(v.layers, copper).some((layer) => p.layers.includes(layer)),
-    ),
+    movingPads
+      .get(v.net)
+      ?.some(
+        (p) =>
+          insidePad(p, v.at, v.size / 2) &&
+          expandViaLayers(v.layers, copper).some((layer) => p.layers.includes(layer)),
+      ),
   )
-  plan.vias = vias.map((v) => v.uuid)
+  const viaIds = vias.map((v) => v.uuid)
   const follows = (point: Point, track: PcbTrack) =>
-    pads.some(
+    movingPads.get(track.net)?.some(
       (p) =>
-        p.pad.net === track.net &&
         p.layers.includes(track.layer) &&
-        insidePad(p, point, track.width / 2 + 1e-3) &&
+        insidePad(p, point, track.width / 2) &&
         // A wide trace touching a nearby pad may still terminate at the
         // centre of a stationary pad. Stretch from that fixed endpoint.
         (insidePad(p, point) ||
-          !allPads.some(
-            (fixed) =>
-              !moving.has(fixed.footprint.uuid) &&
-              fixed.pad.net === track.net &&
-              fixed.layers.includes(track.layer) &&
-              Math.hypot(point.x - fixed.center.x, point.y - fixed.center.y) < 1e-6,
-          )),
+          !padNets
+            .get(track.net)
+            ?.some(
+              (fixed) =>
+                !moving.has(fixed.footprint.uuid) &&
+                fixed.pad.net === track.net &&
+                fixed.layers.includes(track.layer) &&
+                Math.hypot(point.x - fixed.center.x, point.y - fixed.center.y) < 1e-6,
+            )),
     ) ||
     vias.some(
       (v) =>
         v.net === track.net &&
-        Math.hypot(point.x - v.at.x, point.y - v.at.y) <= (v.size + track.width) / 2 + 1e-3 &&
+        Math.hypot(point.x - v.at.x, point.y - v.at.y) <= (v.size + track.width) / 2 + 1e-6 &&
         expandViaLayers(v.layers, copper).includes(track.layer),
     )
-  const shift = (point: Point): Point => ({
-    x: Math.round((point.x + dx) * 1e6) / 1e6,
-    y: Math.round((point.y + dy) * 1e6) / 1e6,
-  })
   // A point travelling with the pad must not leave a fixed kink behind.
   const carried = new Set([...pads.map((p) => p.center), ...vias.map((v) => v.at)])
   const attached: PcbTrack[] = []
@@ -326,28 +345,46 @@ export function planFootprintMove(
     if (endMoves) carried.add(track.end)
     if (startMoves || endMoves) attached.push(track)
   }
-  for (const track of attached) {
-    const startMoves = carried.has(track.start),
-      endMoves = carried.has(track.end)
-    const both = startMoves && endMoves
-    plan.tracks.push({
-      uuid: track.uuid,
-      joints: interiorJoints(board, track, allPads, carried),
-      start: startMoves ? shift(track.start) : track.start,
-      end: endMoves ? shift(track.end) : track.end,
-      ...(track.mid
-        ? {
-            mid: both
-              ? shift(track.mid)
-              : {
-                  x: Math.round((track.mid.x + dx / 2) * 1e4) / 1e4,
-                  y: Math.round((track.mid.y + dy / 2) * 1e4) / 1e4,
-                },
-          }
-        : {}),
+  const prepared = attached.map((track) => ({
+    track,
+    joints: interiorJoints(
+      { layers: board.layers, tracks: tracks.get(track.net)!, vias: viaNets.get(track.net) ?? [] },
+      track,
+      padNets.get(track.net) ?? [],
+      carried,
+    ),
+  }))
+  return (dx: number, dy: number): FootprintMovePlan => {
+    const shift = (point: Point): Point => ({
+      x: Math.round((point.x + dx) * 1e6) / 1e6,
+      y: Math.round((point.y + dy) * 1e6) / 1e6,
     })
+    return {
+      vias: viaIds,
+      tracks: prepared.map(({ track, joints }) => {
+        const startMoves = carried.has(track.start),
+          endMoves = carried.has(track.end)
+        const mid = track.mid
+        return {
+          uuid: track.uuid,
+          joints,
+          start: startMoves ? shift(track.start) : track.start,
+          end: endMoves ? shift(track.end) : track.end,
+          ...(mid
+            ? {
+                mid:
+                  startMoves && endMoves
+                    ? shift(mid)
+                    : {
+                        x: Math.round((mid.x + dx / 2) * 1e6) / 1e6,
+                        y: Math.round((mid.y + dy / 2) * 1e6) / 1e6,
+                      },
+              }
+            : {}),
+        }
+      }),
+    }
   }
-  return plan
 }
 
 /** Footprint orientation as KiCad writes it: (-180, 180]. */
@@ -544,21 +581,22 @@ function deleteItems(text: string, board: KicadBoard, uuids: string[]): TextEdit
   })
   // Keep the project free of dangling member references, also in parent
   // groups whose last subgroup is being removed.
-  const parents = copperGroupMembership(board).parents
+  const { parentOf } = copperGroupMembership(board)
+  const removedIds = new Set([...removed].map(groupKey))
   const remaining = new Map<SList, number>()
   // Set iteration also visits a newly emptied group, pruning its parent.
-  for (const uuid of removed) {
-    const group = parents.get(uuid)
+  for (const uuid of removedIds) {
+    const group = parentOf(uuid)
     if (!group) continue
     const count = (remaining.get(group) ?? list(group, 'members')!.items.length - 1) - 1
     remaining.set(group, count)
-    if (!count) removed.add(str(list(group, 'uuid') ?? list(group, 'id'), 1))
+    if (!count) removedIds.add(groupKey(str(list(group, 'uuid') ?? list(group, 'id'), 1)))
   }
   for (const [group, count] of remaining) {
     if (!count) edits.push(deletionRange(text, group))
     else
       for (const id of list(group, 'members')!.items.slice(1)) {
-        if (id.kind === 'atom' && removed.has(id.value))
+        if (id.kind === 'atom' && removedIds.has(groupKey(id.value)))
           edits.push({ start: id.start, end: id.end, text: '' })
       }
   }
@@ -817,21 +855,25 @@ export function copperGroupMembership(board: KicadBoard) {
   return membership
 }
 
+// KiCad resolves UUIDs by value. Keep the original spelling in untouched text.
+const groupKey = (id: string) => id.toLowerCase()
+
 function indexCopperGroups(board: KicadBoard) {
   const parents = new Map<string, SList>()
   for (const group of lists(board.root, 'group')) {
     const members = list(group, 'members')
     for (const id of members?.items.slice(1) ?? [])
-      if (id.kind === 'atom') parents.set(id.value, group)
+      if (id.kind === 'atom') parents.set(groupKey(id.value), group)
   }
+  const parentOf = (id: string) => parents.get(groupKey(id))
   return {
-    parents,
+    parentOf,
     locked(uuid: string) {
       const seen = new Set<SList>()
       for (
-        let group = parents.get(uuid);
+        let group = parentOf(uuid);
         group;
-        group = parents.get(str(list(group, 'uuid') ?? list(group, 'id'), 1))
+        group = parentOf(str(list(group, 'uuid') ?? list(group, 'id'), 1))
       ) {
         if (flag(group, 'locked') || seen.has(group)) return true
         seen.add(group)
@@ -877,7 +919,7 @@ function reshapeCopper(
       if (i === 1) edits.push(...part.filter((e) => text.slice(e.start, e.end) !== e.text))
       else {
         const id = quote(newUuid())
-        const group = groups.parents.get(uuid)
+        const group = groups.parentOf(uuid)
         if (group) {
           const members = newMembers.get(group) ?? []
           members.push(id)

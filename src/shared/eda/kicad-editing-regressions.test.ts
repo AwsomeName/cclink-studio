@@ -250,6 +250,17 @@ it('follows edge contacts and the opposite layer of a via in pad, respecting via
   expect(plan.tracks[0].start).toEqual({ x: 10, y: 20 })
   expect(plan.vias).toHaveLength(1)
   checkEdit(via, [move])
+  // Jetson C276: only the rim of a via overlaps the pad.
+  const rim = via
+    .replace('(via (at 10 23)', '(via (at 10.4 23)')
+    .replace('(start 10 23)', '(start 10.4 23)')
+  const follow = planFootprintMove(parseKicadBoard(rim), move.uuids, 0, -3)
+  expect(follow.vias).toEqual(plan.vias)
+  expect(follow.tracks[0].start).toEqual({ x: 10.4, y: 20 })
+  checkEdit(rim, [move])
+  expect(() =>
+    applyBoardEditsWithChange(rim.replace('(via ', '(via (locked yes) '), [move]),
+  ).toThrow('锁定')
   expect(() =>
     applyBoardEditsWithChange(via.replace('(via ', '(via (locked yes) '), [move]),
   ).toThrow('锁定')
@@ -272,4 +283,102 @@ it('keeps the stationary pad centre fixed when a moving pad touches the same sho
   const plan = planFootprintMove(b, move.uuids, move.dx, move.dy)
   expect(plan.tracks.find((t) => t.uuid === 'bridge')?.end).toEqual({ x: 10.25, y: 23 })
   checkEdit(source, [move])
+})
+
+const edgePad = fixture('edge-pad.kicad_pcb')
+const moveJ3 = { ...move, uuids: [board.footprints[2].uuid] }
+const crossing = tee.replace('(start 25 23)', '(start 25 22)')
+const offsetVia = fixture('offset-via.kicad_pcb')
+it.each([
+  [edgePad, moveJ3, { x: 32, y: 28 }],
+  [crossing, { ...move, dy: -4 }, { x: 25, y: 23 }],
+] as const)(
+  'keeps full-span pad and track contacts during both kinds of drag %#',
+  (source, op, expected) => {
+    const b = parseKicadBoard(source)
+    expect(computeBoardConnectivity(b).ratsnest).toEqual([])
+    const plan = planFootprintMove(b, op.uuids, op.dx, op.dy)
+    expect(plan.tracks.flatMap((t) => t.joints)).toContainEqual(expected)
+    checkEdit(source, [op])
+    const dest = {
+      ...b,
+      footprints: b.footprints.map((f) =>
+        op.uuids.includes(f.uuid) ? { ...f, at: { x: f.at.x, y: f.at.y + op.dy } } : f,
+      ),
+    }
+    const changes = new PnsRouter(dest, rules).followPads(plan.tracks, [], 'shove')
+    expect(changes).not.toBeNull()
+    checkEdit(source, [op, { op: 'reshape_copper', ...changes! }])
+    const lost = plan.tracks.find((t) => t.joints.length)!
+    expect(() =>
+      applyBoardEditsWithChange(source, [
+        op,
+        {
+          op: 'reshape_copper',
+          tracks: [{ uuid: lost.uuid, points: [lost.start, lost.end] }],
+          vias: [],
+        },
+      ]),
+    ).toThrow('DQ0')
+  },
+)
+it('protects the annulus of an off-centre via against midspan disconnection', () => {
+  const b = parseKicadBoard(offsetVia)
+  expect(computeBoardConnectivity(b).ratsnest).toEqual([])
+  expect(() => applyBoardEditsWithChange(offsetVia, [{ ...moveJ3, dy: 3 }])).toThrow('DQ0')
+  checkEdit(offsetVia, [move])
+})
+it('normalizes UUIDs at each group boundary including removal and nested locks', () => {
+  const inner = '79d8d643-2249-4f27-a2dc-34b16a724963'
+  const source = nested(track.uuid.toUpperCase())
+    .replace('(id "inner")', '(id "' + inner + '")')
+    .replace('(members "inner")', '(members "' + inner.toUpperCase() + '")')
+  const del = { op: 'delete_board_items' as const, uuids: [track.uuid] }
+  for (const op of [move, del])
+    expect(() => applyBoardEditsWithChange(source, [op])).toThrow('锁定')
+  const unlocked = source.replace('(locked yes)', '(locked no)')
+  const edit = applyBoardEditsWithChange(unlocked, [del])
+  expect(edit.text).not.toContain('(group ')
+  expect(applyBackward(edit.text, edit.change)).toBe(unlocked)
+})
+const scoped = fixture('scopes.kicad_sch')
+it.each([
+  [scoped, ['D0:R1.1,R2.1', 'X0:R1.2,R2.2']],
+  [
+    scoped.replace('(global_label "X0" (shape input)', '(label "X0"'),
+    ['D0:R1.1,R2.1', 'D0:R1.2,R2.2'],
+  ],
+  [alias.replaceAll('"D', '"Z').replaceAll('"X', '"a'), ['Z0:R1.1,R1.2']],
+  [alias.replaceAll('"X', '"d'), ['D0:R1.1,R1.2']],
+  [alias.replaceAll('"D', '"A').replaceAll('"X', '"A_'), ['A0:R1.1,R1.2']],
+] as const)(
+  'keeps local members attached to their own global scalar and orders vector drivers like KiCad %#',
+  (source, expected) => {
+    const nets = computeConnectivity(parseKicadSchematic(source)).nets.filter((n) => n.pins.length)
+    expect(
+      nets
+        .map(
+          (n) =>
+            n.name +
+            ':' +
+            n.pins
+              .map((p) => p.reference + '.' + p.number)
+              .sort()
+              .join(','),
+        )
+        .sort(),
+    ).toEqual(expected)
+  },
+)
+it('does not catch an unrelated locked round track end beyond a rectangular pad corner', () => {
+  const source = edgePad.slice(0, edgePad.lastIndexOf('(footprint')) + ')'
+  const locked = source
+    .replace('(segment (start 25.25 28)', '(segment (locked yes) (start 25.34 28.34)')
+    .replaceAll('45 28)', '45 28.34)')
+  const op = { ...moveJ3, dx: -3, dy: 0 }
+  expect(planFootprintMove(parseKicadBoard(locked), op.uuids, -3, 0).tracks).toHaveLength(1)
+  checkEdit(locked, [op])
+  expect(() =>
+    applyBoardEditsWithChange(locked.replace('25.34 28.34', '25.30 28.30'), [op]),
+  ).toThrow('锁定')
 })
