@@ -96,9 +96,11 @@ export function codexRpcError(
       : /^failed to read MCP server status\b/i.test(detail)
         ? '读取 MCP 服务状态失败'
         : '读取工具列表失败'
+    // Fixed label only: the native reason can contain paths or config values.
+    const cause = codexStartupCause(detail.replace(/^failed to [^:]*:\s*/i, ''))
     return new CodexRuntimeError(
       'CODEX_RPC_-32603',
-      `本机 Codex ${reason}（RPC -32603）。本次请求尚未发送给模型，请稍后重试。`,
+      `本机 Codex ${reason}（RPC -32603），可能原因：${cause}。本次请求尚未发送给模型，请稍后重试。`,
       state,
       stage,
     )

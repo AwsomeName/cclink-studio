@@ -293,6 +293,25 @@ describe('read-only Codex diagnostics through the actual app-server transport', 
       '可能原因',
     )
   })
+  it('labels a tool-inventory config reload failure without exporting native text', () => {
+    const error = codexRpcError(
+      -32603,
+      'failed to reload config: TOML parse error at /Users/x/.codex/config.toml SECRET',
+      'tools',
+      'mcpServerStatus/list',
+    )
+    expect(error.message).toContain('重新加载配置失败')
+    expect(error.message).toContain('可能原因：本地登录或配置文件无法解析')
+    for (const secret of ['/Users/x', 'SECRET', 'TOML']) expect(error.message).not.toContain(secret)
+    expect(
+      codexRpcError(
+        -32603,
+        'failed to reload config: file is locked',
+        'tools',
+        'mcpServerStatus/list',
+      ).message,
+    ).toContain('数据文件被占用')
+  })
   it('retains an MCP HTTP failure classification without exporting the URL or its secret', () => {
     const error = codexRpcError(
       -32603,

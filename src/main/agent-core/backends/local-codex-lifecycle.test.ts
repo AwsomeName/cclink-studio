@@ -14,6 +14,7 @@ const fake = vi.hoisted(() => ({
   servers: [] as unknown[],
   toolListFailures: [] as Error[],
   startupServers: [] as string[],
+  threadStartup: [] as Array<[string, string]>,
   namedStatus: vi.fn<(name: string) => Record<string, unknown>>(),
   incoming: null as null | ((message: CodexMessage) => void),
   fail: '',
@@ -65,7 +66,15 @@ vi.mock('./codex-app-server', () => ({
             ...fake.configExtras,
           },
         }
-      if (method.startsWith('thread/'))
+      if (method.startsWith('thread/')) {
+        // Real Codex announces MCP startup right after the thread is established.
+        queueMicrotask(() => {
+          for (const [name, status] of fake.threadStartup.splice(0))
+            fake.incoming?.({
+              method: 'mcpServer/startupStatus/updated',
+              params: { threadId: 'native-thread', name, status, environmentId: null },
+            })
+        })
         return {
           thread: { id: 'native-thread' },
           modelProvider: 'openai',
@@ -82,6 +91,7 @@ vi.mock('./codex-app-server', () => ({
           },
           ...fake.policyExtras,
         }
+      }
       if (method === 'mcpServerStatus/list') {
         if (typeof params.serverName === 'string') return fake.namedStatus(params.serverName)
         for (const name of fake.startupServers.splice(0))
@@ -144,6 +154,7 @@ beforeEach(() => {
   fake.servers = []
   fake.toolListFailures = []
   fake.startupServers = []
+  fake.threadStartup = []
   fake.namedStatus.mockReset()
   fake.fail = ''
   fake.authenticated = true
@@ -431,6 +442,39 @@ describe('Codex lifecycle and authorization', () => {
         type: 'image',
         url: 'data:image/jpeg;base64,AQID',
       })
+    })
+
+    it('reads live connections without a config reload once startup has settled', async () => {
+      const { backend } = fixture()
+      fake.threadStartup.push(
+        [studio.name, 'starting'],
+        ['external', 'starting'],
+        [studio.name, 'ready'],
+        ['external', 'failed'],
+      )
+      // The unfiltered query would reload config and fail on a broken user or project config.
+      fake.toolListFailures.push(failure(), failure())
+      fake.namedStatus.mockReturnValue({ data: [studio] })
+      // An interactive local run inherits the user's enabled native MCP servers.
+      const run = backend.sendMessage('check', {
+        interactiveLocalMessage: true,
+        conversationId: 'local',
+        runId: 'run',
+      })
+      await started()
+      complete()
+      await run
+      expect(calls('mcpServerStatus/list').map((m) => m.params.serverName)).toEqual([studio.name])
+      expect(calls('turn/start')).toHaveLength(1)
+    })
+
+    it('falls back to the full inventory when an unexpected server starts', async () => {
+      const { backend } = fixture()
+      fake.threadStartup.push([studio.name, 'starting'], ['unexpected', 'starting'])
+      fake.toolListFailures.push(failure(), failure())
+      await expect(backend.sendMessage('check')).rejects.toMatchObject({ code: 'CODEX_RPC_-32603' })
+      expect(fake.namedStatus).not.toHaveBeenCalled()
+      expect(calls('turn/start')).toHaveLength(0)
     })
 
     it.each([
