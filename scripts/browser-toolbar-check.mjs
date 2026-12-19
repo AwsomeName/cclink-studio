@@ -37,7 +37,7 @@ export async function checkBrowserToolbar({
   await page.setViewportSize({ width: 1440, height: 920 })
   const browserTabId = await page.evaluate(
     async ({ rootDir, webFixtureOrigin }) => {
-      const [{ useFsStore }, { useUIStore }, { openDefaultBrowserTab }, { useWorkspaceStore }] =
+      const [{ useFsStore }, { useUIStore }, { openWebAccountDraftTab }, { useWorkspaceStore }] =
         await Promise.all([
           import('/src/stores/fs-store.ts'),
           import('/src/stores/ui-store.ts'),
@@ -48,12 +48,13 @@ export async function checkBrowserToolbar({
       useUIStore.getState().showPanel('files')
       useUIStore.getState().setSidebarWidth(240)
       useUIStore.getState().setAgentPanelMode('hidden', 'user')
-      return (
-        await openDefaultBrowserTab(useWorkspaceStore.getState().activeWorkspaceRef, {
-          title: '工具栏验收',
-          initialUrl: `${webFixtureOrigin}/toolbar-responsive`,
-        })
-      ).tabId
+      // The same site already has a saved login. Exercise the save form on a new account.
+      const draft = await openWebAccountDraftTab(useWorkspaceStore.getState().activeWorkspaceRef, {
+        title: '工具栏验收',
+        initialUrl: `${webFixtureOrigin}/toolbar-responsive`,
+      })
+      if (!draft.success) throw new Error(draft.error || '工具栏验收未能创建新账号草稿')
+      return draft.tabId
     },
     { rootDir, webFixtureOrigin },
   )
