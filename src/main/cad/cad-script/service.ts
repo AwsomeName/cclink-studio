@@ -14,6 +14,7 @@ import {
   type CadScriptWorkerResult,
 } from '../../../shared/cad/cad-script'
 import type { AuthorizedFileSnapshot, FileService } from '../../fs/file-service'
+import { FORM_PHASE_WALL_MS, formPhases, type FormPhase } from './form-phases'
 import type { CadScriptJob } from './runner'
 
 export const CAD_SCRIPT_TIMEOUT_MS = 90_000
@@ -44,17 +45,30 @@ export function workerExecutor(workerPath: string): CadScriptExecutor {
         void worker.terminate().finally(() => (error ? reject(error) : resolve(result!)))
       }
       const onAbort = () => finish(new Error('建模已取消'))
+      const form = job.design?.kind === 'formBuild' && !job.code ? job.design.form : null
+      let phase = form?.rise === 0 ? formPhases.indexOf('开槽及槽底核对') : 0
       const timer = setTimeout(
         () =>
           finish(
             new Error(
-              `建模脚本运行超过 ${CAD_SCRIPT_TIMEOUT_MS / 1000} 秒已停止。检查是否有死循环，或减少阵列数量和曲面细分。`,
+              form
+                ? `「${formPhases[phase]}」等待超过 ${FORM_PHASE_WALL_MS / 1000} 秒，已停止。请缩小选区或稍后再试。`
+                : `建模脚本运行超过 ${CAD_SCRIPT_TIMEOUT_MS / 1000} 秒已停止。检查是否有死循环，或减少阵列数量和曲面细分。`,
             ),
           ),
-        CAD_SCRIPT_TIMEOUT_MS,
+        form ? FORM_PHASE_WALL_MS : CAD_SCRIPT_TIMEOUT_MS,
       )
       signal.addEventListener('abort', onAbort, { once: true })
-      worker.once('message', (result: CadScriptWorkerResult) => finish(null, result))
+      worker.on('message', (result: CadScriptWorkerResult | FormPhase) => {
+        if (settled) return
+        if (typeof result !== 'string') return finish(null, result)
+        // Only advance once per completed check. Agent scripts always have a
+        // single deadline, and linked edits are bounded by the fixed stage list.
+        if (!form || result !== formPhases[phase + 1] || (!form.fit && result === '开槽及槽底核对'))
+          return finish(new Error('外形重建检查顺序异常，已停止'))
+        phase++
+        timer.refresh()
+      })
       worker.once('error', (error) =>
         finish(new Error(`建模进程失败或超出内存上限：${error.message}`)),
       )
@@ -287,6 +301,8 @@ export class CadScriptService {
         kind: CAD_SCRIPT_REVISION_KIND,
         id,
         parentId: parent?.id ?? null,
+        outputHash: sha256(await readFile(join(scratch, 'model.step'))),
+        previewHash: sha256(await readFile(join(scratch, 'model.stl'))),
         partName: input.partName ?? parent?.partName ?? basename(partDir),
         generation: (parent?.generation ?? 0) + 1,
         brief: input.brief,

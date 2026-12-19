@@ -133,6 +133,24 @@ export function buildWorkTaskContext(document: WorkTaskDocument, relativeTaskPat
     `- 任务文件：${relativeTaskPath}。状态和记录由 Studio 维护，不要修改这个文件。`,
     `- 可写资源：${writable.length ? writable.join('、') : '无'}`,
     ...(readable.length ? [`- 只读资源：${readable.join('、')}`] : []),
+    ...(properties.assembly
+      ? [
+          '- 装配中绑定的零件（坐标单位 mm，先绕原点按 X/Y/Z 顺序旋转度数，再平移，目标副本已完成定位，不可重复变换）：' +
+            JSON.stringify(
+              properties.assembly
+                .filter((i) => i.role !== 'display')
+                .map(({ path, solid, role, rotation, offset }) => ({
+                  path,
+                  实体序号: solid + 1,
+                  role,
+                  rotation,
+                  offset,
+                })),
+            ),
+          '- Blender 外形草案仅供预览，未保存时不要代替用户采纳或改内部。版本含 outerForm 时，base.step 已是外形重建后的完整实体，从 base 继续，不要重复隆起。',
+          '- 仅改 model.step 的工作副本，V 数字.step 是已经采纳的历史输出，不得改动。',
+        ]
+      : []),
     ...(requirements.length ? [`- 要求：${requirements.join('；')}`] : []),
     `- 要做什么：${goal.replace(/\s*\n\s*/g, ' ').trim() || '（未填写）'}`,
     ...(records.length

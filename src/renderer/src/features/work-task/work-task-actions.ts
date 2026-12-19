@@ -74,9 +74,10 @@ function revealConversation(conversationId: string): void {
 export async function showWorkTaskConversation(
   path: string,
   title: string,
-  options: { create: boolean },
+  options: { create: boolean; current?: () => boolean; draft?: string },
 ): Promise<string | null> {
   const session = await window.cclinkStudio.workTask.getSession({ path })
+  if (options.current && !options.current()) return null
   if (!session.success) throw new Error(session.error)
   const agent = useAgentStore.getState()
   if (session.data && agent.conversations[session.data]) {
@@ -90,11 +91,13 @@ export async function showWorkTaskConversation(
   const id = agent.createConversation({
     runtime: createConversationRuntimeForWorkspace(workspaceRef),
     runtimeBinding: binding?.kind === 'acp' ? undefined : binding,
-    activate: true,
+    activate: !options.current,
   })
   useAgentStore.getState().renameConversation(id, `工作 · ${title}`)
   const bound = await window.cclinkStudio.workTask.bindSession({ path, conversationId: id })
   if (!bound.success) throw new Error(bound.error)
+  if (options.draft) useAgentStore.getState().setInput(options.draft, id)
+  if (options.current && !options.current()) return null
   revealConversation(id)
   return id
 }

@@ -1,67 +1,15 @@
+import { speakerFit, fitAxis, offset, type SpeakerFit, type FitAxis } from './speaker-spec'
+export { speakerFit, fitAxis, type SpeakerFit, type FitAxis }
+import { outerForm, type FormCurves, type OuterForm, type FormPreview } from './outer-form'
 import { benchScope, benchData, trialFile, type BenchScope } from './cable-bench'
 import { hingeSpec, type Hinge, type MotionReport } from './hinge'
 import { z } from 'zod'
-import { workTaskResourcePath } from '../work-task/work-task-file'
+import { stepAssembly, type AssemblyInstance } from '../work-task/work-task-file'
 const absolutePathSchema = z
   .string()
   .max(32768)
   .regex(/^(?:\/|[A-Za-z]:[\\/])[^\0\r\n]+$/)
 
-const dimension = z.number().min(0.01).max(500)
-const offset = z.number().min(-10000).max(10000)
-export const fitAxis = z.enum(['+X', '-X', '+Y', '-Y', '+Z', '-Z'])
-const normal = z
-  .tuple([z.number(), z.number(), z.number()])
-  .refine((n) => Math.abs(Math.hypot(...n) - 1) < 1e-7)
-export const speakerFit = z.strictObject({
-  shape: z.enum(['round', 'box']),
-  width: dimension,
-  length: dimension,
-  height: dimension,
-  clearance: z.number().min(0).max(20),
-  depth: dimension,
-  minWall: dimension,
-  cover: z.number().min(0).max(500).nullable(),
-  x: offset,
-  y: offset,
-  z: offset,
-  axis: fitAxis,
-  turn: z.number().min(-360).max(360),
-  curve: z.strictObject({ normal, relief: dimension }).optional(),
-  hinge: hingeSpec.optional(),
-  wire: z
-    .strictObject({
-      width: dimension,
-      bend: z
-        .strictObject({
-          offset: offset.refine((v) => Math.abs(v) >= 0.01),
-          span: dimension,
-          radius: dimension,
-          available: z.number().positive().max(2000).optional(),
-        })
-        .optional(),
-      thickness: dimension,
-      length: dimension,
-      depth: dimension,
-      gap: z.number().min(0).max(20),
-    })
-    .optional(),
-  lid: z
-    .strictObject({
-      path: workTaskResourcePath.refine((p) => /\.ste?p$/i.test(p)),
-      gap: z.number().min(0).max(20),
-    })
-    .optional(),
-  guard: z.strictObject({ x: offset, y: offset, z: offset, radius: dimension }).optional(),
-  source: z
-    .string()
-    .trim()
-    .min(1)
-    .max(200)
-    .regex(/^[^\r\n]+$/),
-})
-export type SpeakerFit = z.infer<typeof speakerFit>
-export type FitAxis = SpeakerFit['axis']
 export type Triple = [number, number, number]
 /** Local +Z points out of the pocket; local +X marks the lead side. */
 export const fitRotation: Record<FitAxis, { degrees: number; direction: Triple }> = {
@@ -145,9 +93,26 @@ export function readSpeakerSuggestion(text: string) {
     throw Error('请核对直径或长宽以及总厚，单位为 mm。')
   }
 }
+const formRequest = { ...request, form: outerForm, previewHash: digest, resume: z.boolean() }
+
 export const designAction = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('formDraft'), ...formRequest }),
+  z.strictObject({ kind: z.literal('formCad'), ...formRequest, draft: digest }),
+  z.strictObject({ kind: z.literal('formSave'), ...formRequest, draft: digest, proof: digest }),
+  z.strictObject({
+    kind: z.literal('inspectAssembly'),
+    path: absolutePathSchema.refine((p) => /\.ste?p$/i.test(p)),
+  }),
+  z.strictObject({ kind: z.literal('saveVersion'), ...request, revision: z.uuid() }),
   z.strictObject({
     kind: z.literal('import'),
+    setup: z
+      .strictObject({
+        assembly: stepAssembly,
+        title: z.string().trim().min(1).max(100),
+        goal: z.string().trim().min(1).max(2000),
+      })
+      .optional(),
     path: absolutePathSchema.refine((p) => /\.ste?p$/i.test(p)),
   }),
   z.strictObject({
@@ -200,13 +165,28 @@ export const designAction = z.discriminatedUnion('kind', [
 ])
 export type DesignAction = z.infer<typeof designAction>
 export type DesignJob =
-  | { kind: 'baseline' }
+  | { kind: 'formFrame'; form: OuterForm }
+  | {
+      kind: 'formBuild'
+      form: OuterForm
+      curves: FormCurves
+      frame?: import('./outer-form').FormFrame
+    }
+  | { kind: 'inspectAssembly' }
+  | { kind: 'baseline'; placement?: AssemblyInstance }
   | { kind: 'motion'; hinge: Hinge; fit?: SpeakerFit }
   | { kind: 'surface'; point: Triple }
   | { kind: 'measure'; point: Triple; axis: FitAxis }
   | { kind: 'check'; fit: SpeakerFit }
   | { kind: 'pocket'; fit: SpeakerFit }
+export interface AssemblyPreview {
+  hash: string
+  parts: { stl: string; size: number[] }[]
+}
 export type DesignResult =
+  | FormPreview
+  | ({ kind: 'inspectAssembly' } & AssemblyPreview)
+  | { kind: 'saveVersion'; file: string; hash: string }
   | { kind: 'import'; path: string; title: string }
   | {
       kind: 'motion'
@@ -256,4 +236,12 @@ export function trialFits(records: { text: string }[]): FitRecord[] {
 }
 export function lastFit(records: { text: string }[]): FitRecord | null {
   return trialFits(records)[0] ?? null
+}
+
+// Saved STEP files are immutable task outputs. The task record is their only index.
+export function savedSteps(records: { text: string }[]) {
+  return records.flatMap(({ text }) => {
+    const m = /采纳零件 (V[1-9]\d{0,5}\.step) · ([a-f0-9-]{36}) · ([a-f0-9]{64})$/.exec(text)
+    return m ? [{ file: m[1], revision: m[2], hash: m[3] }] : []
+  })
 }

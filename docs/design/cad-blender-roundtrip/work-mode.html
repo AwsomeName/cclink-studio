@@ -52,14 +52,10 @@ button:enabled{cursor:pointer}
 #eyewear-work .head{padding:9px 10px;border-bottom:1px solid var(--line);min-height:40px;font-weight:500}
 #eyewear-work .sidebar>.back{border:0;border-bottom:1px solid var(--line);border-radius:0;justify-content:flex-start;padding:9px 10px;font-size:12px}
 #eyewear-work .block{padding:9px}
-#eyewear-work .filters{display:flex;gap:3px;padding:0 6px 7px}
-#eyewear-work .filters button{font-size:11px;white-space:nowrap;flex:auto;min-height:24px;padding:3px;border-radius:14px;border-color:var(--line)}
-#eyewear-work .blank{padding:14px 11px 20px;font-size:12px;color:var(--dim)}
 #eyewear-work .library{margin-top:8px;border-top:1px solid var(--line);padding:9px 8px}
 #eyewear-work .worklist{padding:0 6px}
 #eyewear-work .workrow{justify-content:flex-start;width:100%;padding:7px;gap:6px;flex-wrap:nowrap;text-align:left;font-size:12px}
 #eyewear-work .workrow .name{flex:1;overflow-wrap:anywhere}
-#eyewear-work .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;flex-shrink:0}
 #eyewear-work .item{flex-wrap:nowrap;gap:1px;border-radius:5px;font-size:12px}
 #eyewear-work .item.over:not(.hot){background:var(--soft)}
 #eyewear-work .item button{padding:4px;justify-content:start;font-size:12px}
@@ -69,7 +65,6 @@ button:enabled{cursor:pointer}
 #eyewear-work .tab{border-right:1px solid var(--line);gap:0;padding:0 3px;flex-wrap:nowrap;font-size:12px;max-width:100%}
 #eyewear-work .tab.current{background:var(--paper);box-shadow:inset 0 2px var(--hot)}
 #eyewear-work .tab button{padding:6px;min-height:33px}
-#eyewear-work .tab button.close{padding:3px;min-height:22px}
 #eyewear-work .main{display:flex;flex-direction:column}
 #eyewear-work .middle{display:flex;flex-direction:column;flex:1}
 #eyewear-work .intro{padding:16px 17px 12px}
@@ -97,12 +92,9 @@ button:enabled{cursor:pointer}
 #eyewear-work .steps{display:flex;align-items:start;gap:9px}
 #eyewear-work .num{border-radius:50%;background:var(--soft);padding:0 6px;font-size:12px;flex-shrink:0;color:var(--dim)}
 #eyewear-work .num.sel{background:var(--cta);color:var(--on)}
-#eyewear-work .formarea{padding:15px 16px;display:flex;flex-direction:column;gap:12px}
 #eyewear-work .input,#eyewear-work textarea,#eyewear-work select{border:1px solid var(--line);background:var(--paper);padding:7px 8px;border-radius:5px;width:100%;resize:vertical}
 #eyewear-work input:is([type=checkbox],[type=radio]){width:15px;height:15px;accent-color:var(--cta);flex-shrink:0}
 #eyewear-work input[type=range]{width:100%;accent-color:var(--cta);height:23px}
-#eyewear-work .file{padding:7px 6px;border-bottom:1px solid var(--line);gap:5px;font-size:12px}
-#eyewear-work .file label{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
 #eyewear-work label{cursor:pointer}
 #eyewear-work .compose{padding:8px;background:var(--paper);border:1px solid var(--line);border-radius:8px}
 #eyewear-work .compose textarea{padding:4px;border:0;background:transparent;resize:vertical;font-size:13px}
@@ -115,6 +107,17 @@ button:enabled{cursor:pointer}
 #eyewear-work .notice{margin:9px 10px 0;padding:9px 12px;background:var(--wash);border-radius:6px;font-size:12px;overflow-wrap:anywhere}
 #eyewear-work .round{border-radius:18px;padding:3px 7px;background:var(--wash);font-size:11px;color:var(--hot)}
 #eyewear-work [hidden]{display:none!important}
+#eyewear-work .projectFile{display:flex;align-items:center;gap:7px;font-size:12px;padding:6px 0 6px 8px;overflow-wrap:anywhere}
+#eyewear-work .fileTree{padding-left:4px;font-size:12px}
+#eyewear-work .fileTree>.label{margin:6px 0}
+#eyewear-work .emptyFiles{align-items:center;justify-content:center;min-height:295px;background:var(--ground);color:var(--dim)}
+#eyewear-work .emptyFiles svg{width:44px;height:44px;margin-bottom:5px;stroke-width:1.2}
+#eyewear-work .current button,#eyewear-work .current .faint{color:var(--hot)}
+#eyewear-work .current button{font-weight:600}
+#eyewear-work .tab button{overflow-wrap:anywhere}
+#eyewear-work .worklist .workrow{min-height:36px}
+#eyewear-work .agent .stack .projectFile{padding:4px}
+#eyewear-work .caption{overflow-wrap:anywhere}
 @container bench (max-width:930px){
  #eyewear-work .shell{grid-template-columns:173px minmax(0,1fr) 201px}
  #eyewear-work .chat,#eyewear-work .bottom,#eyewear-work .formarea{padding:10px}
@@ -139,11 +142,8 @@ button:enabled{cursor:pointer}
  #eyewear-work .tree{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
  #eyewear-work .library{margin-top:0}
  #eyewear-work .worklist{display:grid;grid-template-columns:1fr}
- #eyewear-work .blank{padding:5px 10px}
  #eyewear-work .views{font-size:11px}
  #eyewear-work .bar{padding:6px 7px}
- #eyewear-work .filters{max-width:250px}
- #eyewear-work .file label{gap:5px}
 }
 @media(pointer:coarse){#eyewear-work button{min-height:40px}#eyewear-work textarea,#eyewear-work .input{font-size:16px}}
 </style>
@@ -162,7 +162,7 @@ button:enabled{cursor:pointer}
    </div>
    <div data-el="bottom" class="base"></div>
   </div>
-  <div data-el="sheet" hidden></div>
+
  </main>
  <aside class="agent" data-el="agent" aria-label="工作会话"></aside>
 </div>
@@ -209,166 +209,175 @@ const parts=['前镜框','左镜腿','右铰链','右镜腿壳','主板','电池
 const ids=parts.map((_,i)=>i),modes=['装配','分解','隔离']
 const mm=n=>(n/10).toFixed(1)+' mm'
 const pose=()=>({id:3,mode:'装配',hide:[],pitch:.48,yaw:.68,zoom:1,step:'view'})
-const fresh=()=>({mode:false,menu:true,active:'h',open:['h'],filter:0,files:ids.slice(),source:0,initial:{...pose(),mode:'分解'},product:pose(),assembly:pose(),rev:0,versions:[],jobs:[],importing:false})
+const fresh=()=>({format:4,active:'h',menu:true,stage:'',files:[],source:0,initial:{...pose(),mode:'分解'},assembly:pose(),product:pose(),rev:0,versions:[],jobs:[],pending:null,last:''})
 let d=fresh(),s=d.initial,job=null,present=ids,over=-1,note='',dialog=false
 const skin={grid:true,labels:true}
 const size=()=>d.versions.length
-const vname=n=>'V'+n
-const edit=()=>!!job&&['form','check'].includes(job.phase)&&!job.original
-const align=()=>d.active==='i'&&d.importing
-const open=k=>{if(!d.open.includes(k))d.open.push(k);d.active=k}
-function close(k){
- d.open=d.open.filter(x=>x!==k)
- if(d.active===k)d.active=d.open.at(-1)||'h'
-}
+const edit=()=>!!job&&!d.rev&&['form','check'].includes(job.phase)&&!job.original
+const align=()=>d.stage==='assembly'
 const taskKey=i=>'w'+i
-const status=j=>({draft:'草稿',ready:'进行中',form:'进行中',check:'等你确认',saved:'等你确认',done:'已完成'})[j.phase]
+const status=j=>({ready:'进行中',form:'进行中',check:'等你确认',saved:'等你确认',done:'已完成'})[j.phase]
 const taskCode=j=>'W'+String(d.jobs.indexOf(j)+1).padStart(2,'0')
-function name(k){
- if(k==='h')return '项目首页'
- if(k==='i')return d.importing?'装配预览':'导入 STEP'
- if(k==='p')return '智能眼镜'
- return d.jobs[+k.slice(1)]?.name||'设计工作'
-}
-const keyJob=()=>d.active.startsWith('w')?d.jobs[+d.active.slice(1)]:null
+const keyJob=()=>d.active==='h'?null:d.jobs[+d.active.slice(1)]
 const source=j=>d.versions[j.ver-1]
 const nBound=j=>j.refs.length+1
+const fileName=i=>parts[i]+(i===6?'.stp':'.step')
+const originFile=i=>d.source?'总装/智能眼镜.step → '+parts[i]:'外壳结构/'+fileName(i)
+const stages={files:'选择项目文件',assembly:'核对装配',scope:'配置工作'}
+function focus(k){
+ if(d.stage&&!size()){d.files=[];d.source=0;d.assembly=pose()}
+ d.stage='';d.browsing=false;d.pending=null;d.rev=0;d.active=k
+ if(k!=='h')d.last=k
+}
 function sync(){
- job=keyJob()
- present=d.active==='h'?ids:d.files
- s=job?job.pose:d.active==='i'?d.assembly:d.active==='p'?d.product:d.initial
- const v=job?d.versions[(job.saved||job.ver)-1]:d.versions[d.rev-1]
+ job=d.stage?null:keyJob()
+ present=job||d.stage?d.files:ids
+ s=d.stage==='scope'?d.pending.pose:d.stage?d.assembly:d.rev?d.product:job?job.pose:d.initial
+ const v=d.versions[(d.rev||(job?job.saved||job.ver:size()))-1]
  s.left=v?.left||0;s.right=v?.right||0
  s.write=job?.target??3;s.base=s.write===3?s.right:s.left;s.amount=job?.amount??0
 }
 function save(){
  const snapshot=JSON.parse(JSON.stringify(d))
- if(window.openai?.setWidgetState)window.openai.setWidgetState({modelContent:{mode:d.mode?'产品设计':'项目导航',active:name(d.active),version:size(),task:job?{phase:job.phase,target:parts[job.target],refs:job.refs.map(i=>parts[i])}:null},privateContent:{model:3,snapshot}}).catch(()=>{})
- else try{sessionStorage.setItem('cclink-eyewear-draft-3',JSON.stringify(snapshot))}catch{}
+ snapshot.jobs.forEach(j=>{j.events=j.events.slice(-8)})
+ if(window.openai&&new TextEncoder().encode(JSON.stringify(snapshot)).length>15000)snapshot.jobs.forEach(j=>{j.events=j.events.slice(-2)})
+ if(window.openai?.setWidgetState)window.openai.setWidgetState({modelContent:{active:stages[d.stage]||job?.name||'项目首页',version:size(),task:job?{id:taskCode(job),phase:job.phase,target:parts[job.target],refs:job.refs.map(i=>parts[i])}:null},privateContent:{model:4,snapshot}}).catch(()=>{})
+ else try{sessionStorage.setItem('cclink-eyewear-work-4',JSON.stringify(snapshot))}catch{}
 }
-function restore(snapshot){
- if(!snapshot||!Array.isArray(snapshot.open)||!Array.isArray(snapshot.jobs)||!Array.isArray(snapshot.versions)||!Array.isArray(snapshot.files)||!snapshot.open.includes(snapshot.active)||!snapshot.initial||!snapshot.product||snapshot.jobs.length>8)return
- d=snapshot
+function restore(x){
+ if(x?.format!==4||!Array.isArray(x.jobs)||x.jobs.length>6||!Array.isArray(x.versions)||!Array.isArray(x.files)||!x.initial||!x.product||!x.assembly||x.stage&&!stages[x.stage]||x.stage==='scope'&&!x.pending||x.active!=='h'&&!x.jobs[+x.active?.slice(1)])return
+ d=JSON.parse(JSON.stringify(x))
 }
 if(window.openai)restore(window.openai.widgetState?.privateContent?.snapshot)
-else try{restore(JSON.parse(sessionStorage.getItem('cclink-eyewear-draft-3')))}catch{}
-window.addEventListener('openai:set_globals',e=>{const next=e.detail?.globals?.widgetState?.privateContent;if(next?.model===3){restore(next.snapshot);render()}})
+else try{restore(JSON.parse(sessionStorage.getItem('cclink-eyewear-work-4')))}catch{}
+window.addEventListener('openai:set_globals',e=>{const next=e.detail?.globals?.widgetState?.privateContent;if(next?.model===4){restore(next.snapshot);render()}})
 el.logo.innerHTML=ico('window')
 el.orbit.innerHTML=B('minus','','','minus',null,'缩小')+B('fit','','','fit',null,'恢复视角')+B('plus','','','plus',null,'放大')
-const filterLabels=['未完成','等你确认','全部']
-const role=(i,j=job)=>!j?'':i===j.target?(j.phase==='done'?'已改':'目标'):j.refs.includes(i)?'参照':'未绑定'
-const rightSide=()=>d.active==='p'||job||align()
+Object.assign(paths,{pin:'M14 3 21 10M15 4 8 9 4 9 15 20 15 16 20 9M9 15 3 21'})
+const role=(i,j=job)=>!j?'':i===j.target?(j.saved?'已改':'目标'):j.refs.includes(i)?'参照':'仅看'
+function workRows(){
+ return '<div class="worklist">'+d.jobs.map((j,i)=>B('to:'+taskKey(i),'<span class="name">'+esc(j.name)+'<span class="wide tiny dim"><span>'+taskCode(j)+' · V'+(j.saved||j.ver)+'</span><span>'+status(j)+'</span></span></span>','workrow',job===j?'pin':'task',job===j)).join('')+'</div>'
+}
+function projectTree(readOnly=false){
+ const disabled=readOnly?'disabled ':''
+ const checked=d.files.length===8&&!d.source
+ return '<div class="block stack"><b>项目文件</b>'+label('眼镜研发','down')+
+ '<div class="fileTree">'+wide(label('外壳结构','folder'),readOnly?'':B(checked?'none':'selectall',checked?'取消全选':'全选','flat txt tiny'))+
+ ids.map(i=>'<label class="projectFile"><input type="checkbox" data-file="'+i+'" '+disabled+(!d.source&&d.files.includes(i)?'checked':'')+'>'+fileName(i)+'</label>').join('')+
+ '<div class="divider"></div>'+label('总装','folder')+'<label class="projectFile"><input type="checkbox" data-file="8" '+disabled+(d.source?'checked':'')+'>智能眼镜.step</label><div class="divider"></div><small>'+label('试装记录.md','file')+'</small><small>'+label('喇叭尺寸.jpg','file')+'</small></div></div>'
+}
+function tree(j){
+ let t='<div class="wide"><b>整机 · '+d.files.length+' 件</b>'+B('show','显示全部','flat txt tiny')+'</div><div class="tree">'
+ for(const i of d.files){
+ const hidden=s.hide.includes(i),who=role(i,j)
+ t+='<div data-item="'+i+'" class="item '+(s.id===i?'hot':'')+'">'+B('pick'+i,'<span class="faint">'+(i===0?ico('lock'):'0'+(i+1))+'</span>'+parts[i],'grow '+(hidden?'gone':''),'',i===s.id)+(j?'<span class="tiny '+(i===j.target?'txt':'dim')+'">'+who+'</span>':'')+B('eye'+i,'','eye',hidden?'gone':'eye',null,(hidden?'显示':'隐藏')+parts[i])+'</div>'
+ }
+ return t+'</div>'
+}
 function sidebar(){
- if(!d.mode){
- const inert=(n,i)=>'<div class="navItem inert">'+ico(i)+n+'</div>'
- el.sidebar.innerHTML='<div class="stack navigation">'+B('home','项目首页','navItem','home',d.active==='h')+inert('文件','folder')+inert('会话','chat')+'<div class="divider"></div>'+B('menu','工作模式<span class="grow"></span>'+ico('down'),'navItem','task',d.menu)+(d.menu?'<div class="menu stack">'+inert('写作','edit')+inert('文章发布','file')+inert('视频创作','video')+B('activate','产品设计<span class="grow"></span>'+ico('right'),'navItem hot','cube')+inert('硬件生产','chip')+inert('周期值守','clock')+'</div>':'')+'</div>'
+ if(d.stage){
+ el.sidebar.innerHTML=B('cancel','取消配置','back','back')+'<div class="block stack"><strong>产品设计 · 配置</strong>'+steps(Object.values(stages),Object.keys(stages).indexOf(d.stage))+'</div><div class="divider"></div>'+(d.stage==='files'?projectTree():'<div class="block stack">'+tree(d.pending)+dim(size()?'沿用智能眼镜 V'+size()+' 的装配':d.source?'来源 · 总装/智能眼镜.step':'来源 · 外壳结构/')+'</div>')
  return
  }
- const rows=d.jobs.map((j,i)=>{
- if((d.filter===0&&j.phase==='done')||(d.filter===1&&status(j)!=='等你确认'))return ''
- const color=status(j)==='等你确认'?'warn':j.phase==='done'?'green':j.phase==='draft'?'dim':'txt'
- return B('to:'+taskKey(i),'<span class="dot '+color+'"></span><span class="name"><span class="tiny">'+taskCode(j)+' </span>'+esc(j.name)+'</span><span class="tiny '+color+'">'+status(j)+'</span>','workrow','',job===j)
- }).reverse().join('')
- const box=B('nav','项目导航<span class="grow"></span>','back','back')+'<div class="wide block"><strong>产品设计</strong><small>单次</small>'+B('new','','flat','plus',null,'新建产品设计工作')+'</div><div class="filters">'+filterLabels.map((t,i)=>B('filter'+i,t,'','',d.filter===i)).join('')+'</div>'
- const upper=rows?'<div class="worklist">'+rows+'</div>':'<div class="blank">'+(d.jobs.length?'暂无对应工作。'+B('filter2','查看全部','txt'):size()?'从下方产品选一件，点「用此件新建工作」。':'还没有工作。先在下方导入产品，选好要改的零件。')+'</div>'
- let lib='<div class="library stack"><div class="wide"><b>产品与装配</b><small>'+Number(size()>0)+'</small></div>'
- if(!size())lib+=B('import',d.open.includes('i')&&d.importing?'继续装配':'导入 STEP','primary','upload')+dim('装配文件或多个散件')
- else lib+=B('product','智能眼镜<span class="grow"></span><small>V'+size()+'</small>','workrow','cube',d.active==='p')
- if(rightSide()){
- const title=job?'工作 '+taskCode(job)+' · '+vname(job.saved||job.ver):align()?'导入预览':'查看 V'+d.rev
- lib+='<div class="wide"><small>'+title+'</small>'+B('show','显示全部','flat txt tiny')+'</div><div class="tree">'
- for(const i of d.files){
- const hidden=s.hide.includes(i),who=role(i),color=who==='目标'?'txt':'dim'
- lib+='<div data-item="'+i+'" class="item '+(s.id===i?'hot':'')+'">'+B('pick'+i,'<span class="faint">'+(i===0?ico('lock'):'0'+(i+1))+'</span>'+parts[i],'grow '+(hidden?'gone':''),'',i===s.id)+(job?'<span class="tiny '+color+'">'+who+'</span>':'')+B('eye'+i,'','eye',hidden?'gone':'eye',null,(hidden?'显示':'隐藏')+parts[i])+'</div>'
+ if(!job&&d.browsing){
+ el.sidebar.innerHTML=B('unbrowse','项目导航','back','back')+projectTree(true)+'<div class="block stack">'+dim('已勾选的文件用于智能眼镜 V1。')+B('activate','继续产品设计','outline')+'</div>'
+ return
  }
- lib+='</div>'
- if(job)lib+=job.phase==='draft'?dim('在中间表单指定目标和参照。'):B('detail','查看本次资源绑定','outline tiny','join')
+ if(!job){
+ const inert=(n,i)=>'<div class="navItem inert">'+ico(i)+n+'</div>'
+ el.sidebar.innerHTML='<div class="stack navigation">'+B('home','项目首页','navItem','home',true)+B('browse','项目文件','navItem','folder')+inert('会话','chat')+'<div class="divider"></div>'+B('menu','工作模式<span class="grow"></span>'+ico('down'),'navItem','task',d.menu)+(d.menu?'<div class="menu stack">'+inert('写作','edit')+inert('文章发布','file')+inert('视频创作','video')+B('activate','产品设计<span class="grow"></span>'+ico('right'),'navItem hot','cube')+inert('硬件生产','chip')+inert('周期值守','clock')+'</div>':'')+'</div>'+(size()?'<div class="block wide"><b>产品设计</b>'+B('new','新工作','flat txt','plus')+'</div>'+workRows():'')
+ return
  }
- el.sidebar.innerHTML=box+upper+lib+'</div>'
+ el.sidebar.innerHTML=B('home','项目导航','back','back')+'<div class="wide block"><strong>产品设计</strong>'+B('new','新工作','txt flat','plus')+'</div>'+workRows()+'<div class="library stack">'+wide('<b class="txt">'+taskCode(job)+' · 资源</b>','<small>'+status(job)+'</small>')+dim('智能眼镜　V'+job.ver+(job.saved?' → V'+job.saved:''))+tree(d.rev?null:job)+(d.rev?B('backWork','回到 '+taskCode(job),'outline','back'):B('detail','查看绑定与来源','outline tiny','join'))+B('product','产品版本 · 最新 V'+size(),'flat txt','clock',!!d.rev)+'</div>'
 }
 function tabs(){
- el.tabs.innerHTML=d.open.map(k=>'<div class="tab '+(k===d.active?'current':'')+'">'+B('to:'+k,k==='h'?'':(k.startsWith('w')?'<span class="faint">'+taskCode(d.jobs[+k.slice(1)])+'</span> ':'')+esc(name(k)),'',k==='h'?'home':k.startsWith('w')?'task':'cube',null,name(k))+(k==='h'?'':B('close:'+k,'','close','x',null,'关闭'+esc(name(k))))+'</div>').join('')
+ el.tabs.innerHTML=['h',...d.jobs.map((_,i)=>taskKey(i))].map((k,i)=>{
+ const j=d.jobs[i-1],active=k===d.active&&!d.stage
+ return '<div class="tab '+(active?'current':'')+'">'+B('to:'+k,j?'<span class="faint">'+taskCode(j)+'</span> '+esc(j.name):'首页','',j?'pin':'home',null,j?esc(j.name):'项目首页')+'</div>'
+ }).join('')
 }
 function chat(title,content,tag=''){
  el.agent.innerHTML='<div class="head wide">'+label(title,'chat')+'<small>'+tag+'</small></div><div class="chat">'+content+'</div>'
 }
 const spacer='<div class="grow"></div>'
 function display(header,footer,view=true){
- el.sheet.hidden=true;el.body.hidden=false
+ el.body.hidden=false
  el.cap.innerHTML=header;el.bottom.innerHTML=footer
  el.views.hidden=el.orbit.hidden=!view
  el.views.innerHTML=modes.map((v,i)=>B('view'+i,v,'',['cube','explode','fit'][i],s.mode===v)).join('')
  el.tip.textContent=!view?'示例文件预览':align()?'点定位标记':edit()?'形变放大示意':s.mode==='分解'?'分解仅改变显示':'单击选件 · 拖动旋转'
 }
-function sheet(t){el.sheet.hidden=false;el.body.hidden=true;el.sheet.innerHTML='<div class="formarea">'+t+'</div>'}
 function home(){
- const action=!d.mode?P('activate','进入产品设计','cube'):size()?P('product','打开智能眼镜','cube'):P('import',d.importing?'继续装配':'导入 STEP','upload')
- display('<div class="intro stack"><small>当前项目　/　打样资料</small><h2>智能眼镜 · 第一轮试装</h2>'+dim('镜腿需要装下喇叭，同时保留铰链和内部定位。')+'</div>','<div class="stack bottom">'+wide(label('外壳结构　8 个 STEP','folder'),action)+dim('项目前期资料 · 查看文件不会发起工作')+'</div>',false)
- chat('项目会话','<div class="bubble">把镜腿里的喇叭装好，外面也要顺一点。</div><h3>'+(d.mode?'从产品开始':'先选工作模式')+'</h3>'+steps(['选「产品设计」','导入 STEP，核对整机','选一个目标件，绑定参照','启动工作，让 AI 修改','核对差异，保存新版'],!d.mode?0:size()?2:1)+spacer+dim('当前是项目会话。启动工作后，右侧会切到该工作的专属会话。'),'模拟')
+ const action=size()?P('activate','继续 '+taskCode(d.jobs[+d.last.slice(1)]),'task'):P('activate','进入产品设计','cube')
+ display('<div class="intro stack"><small>当前项目　/　打样资料</small><h2>智能眼镜 · 第一轮试装</h2>'+dim('镜腿需要装下喇叭，同时保留铰链和内部定位。')+'</div>','<div class="stack bottom">'+wide(label('外壳结构　8 个 STEP','folder'),action)+dim('项目示意图 · 原件只读')+'</div>',false)
+ chat('项目会话','<div class="bubble">把镜腿里的喇叭装好，外面也要顺一点。</div><h3>'+(size()?'继续产品设计':'开始产品设计')+'</h3>'+(size()?dim('点击上方固定标签或左侧工作名称，恢复对应的模型和会话。')+O('new','新建工作','plus'):steps(['选「工作模式 → 产品设计」','从项目文件选 STEP','核对装配，指定修改范围','开始工作，固定工作标签','让 AI 修改并保存新版'],0))+spacer+dim('每项工作都有自己的零件范围和会话。'),'模拟')
 }
 function imports(){
- const options=['8 个散件 STEP','1 个装配 STEP'].map((n,i)=>B('source'+i,n,'outline grow','',d.source===i)).join('')
- const fileList=d.source?'<div class="callout">智能眼镜总装.step　·　8 个实例<br>保留示例装配层级与位置。</div>':wide('<b>外壳结构</b><small>'+d.files.length+' / 8 已选</small>',B('selectall','全选','flat txt'))+'<div>'+ids.map(i=>'<div class="wide file"><label><input type="checkbox" data-file="'+i+'" '+(d.files.includes(i)?'checked':'')+'>'+parts[i]+'.step</label><small>'+(i===0?'固定基准':i===2?'固定轴':i===3?'待对齐':i===1?'已有位置':'随右镜腿')+'</small></div>').join('')+'</div>'
- const miss=[0,2,3].filter(i=>!d.files.includes(i))
- sheet('<h2>导入 STEP</h2>'+dim('从「眼镜研发」的示例文件中选择。本次保留原文件。')+row(options)+fileList+(miss.length?'<p class="warn">演示右侧装配还需要'+miss.map(i=>parts[i]).join('、')+'</p>':'')+row(firstBtn('assemble','进入装配预览',miss.length),B('close:i','取消')))
- chat('导入助手','<h3>先确定整机里有什么</h3><p>选择要一起装配的文件。这里选入的零件都属于产品，稍后再指定 AI 能改哪件。</p>'+info([['产品','智能眼镜'],['已选实例',d.files.length+' 件'],['源文件','保留原件'],['新工作','尚未创建']])+dim(d.source?'示例装配已有坐标，只需核对位置。':'此例的右镜腿和内部件已在同一坐标系。还需要把这组零件对到镜框右铰链上。'),'预览')
+ const count=d.source?1:d.files.length,miss=[0,2,3].filter(i=>!d.files.includes(i))
+ const title=d.source?'总装 / 智能眼镜.step':'眼镜研发 / 外壳结构'
+ const footer='<div class="bottom stack">'+wide('<b>已选 '+count+' 个文件 · '+d.files.length+' 件</b>',firstBtn('assemble','下一步 · 核对装配',!!miss.length))+(count?dim(miss.length?'示例装配还需 '+miss.map(i=>parts[i]).join('、'):d.source?'沿用总装中的位置。':'下一步将右镜腿组装到前镜框。'):dim('只读引用项目中的 STEP 和 STP 文件。'))+'</div>'
+ if(count)display('<div class="caption wide">'+label(title,'folder')+'<small>项目文件预览</small></div>',footer)
+ else {
+ display('<div class="intro stack"><small>产品设计　/　01</small><h2>从项目文件选择 STEP</h2>'+dim('勾选左侧「外壳结构」中的零件，或选择「总装」中的整机。')+'</div>',footer,false)
+ el.stage.hidden=true
+ el.cap.innerHTML+='<div class="emptyFiles stack">'+ico('folder')+'<b>还没有选择文件</b><small>在左侧点「全选」可预览 8 个散件</small></div>'
+ }
+ chat('工作配置','<h3>选择整机包含的零件</h3><p>这副眼镜可以从散件开始装配，也可以直接使用已有总装。</p>'+info([['来源','眼镜研发'],['项目原件','只读'],['工作标签','尚未创建']])+dim('选择总装会替换散件选择，避免重复导入。')+spacer+dim('下一步只核对位置，稍后再指定 AI 能修改的零件。'),'1 / 3')
 }
 function assembly(){
  const st=s.step,idx=st==='hole'?0:st==='pin'?1:2
  const text=['点镜腿前端的轴孔','点镜框右侧的铰链轴','核对整机和展开方向'][idx]
- const actions=idx===2?P('establish','保存产品 V1','check'):idx===0?P('hole','选镜腿轴孔','fit'):P('pin','选铰链轴','fit')
- display('<div class="caption wide"><b>智能眼镜 · 装配预览</b><small>'+d.files.length+' 件　mm</small></div>','<div class="bottom stack"><h3>'+text+'</h3>'+dim(idx===2?'核对完成后保存位置，所有 STEP 原件保留。':'点模型上的蓝色标记，或用下方按钮选择。')+row(actions,idx>0&&!d.source?O('realign','重新定位'):'',B('files','返回选件'))+'</div>')
- chat('装配助手',d.source?'<h3>使用原装配坐标</h3><p>可切换分解视图，核对这 8 件的位置。</p>':'<h3>将右镜腿装到镜框上</h3>'+steps(['右镜腿壳 · 轴孔','镜框右铰链 · 转轴','按预设止推面和展开方向定位'],idx)+info([['固定端','前镜框、右铰链'],['移动组',d.files.filter(i=>i>=3).length+' 件'],['保留自由度','绕轴转动']])+spacer+dim('装配只设置位置。保存 V1 之后，在整机上点选要修改的零件。'),'未建工作')
+ const actions=idx===2?P('establish','下一步 · 选择修改件','right'):idx===0?P('hole','选镜腿轴孔','fit'):P('pin','选铰链轴','fit')
+ display('<div class="caption wide"><b>智能眼镜 · 核对装配</b><small>'+d.files.length+' 件　mm</small></div>','<div class="bottom stack"><h3>'+text+'</h3>'+dim(idx===2?'确认位置后，再选要改的零件。':'点模型上的蓝色标记，或用下方按钮选择。')+row(actions,idx>0&&!d.source?O('realign','重新定位'):'',B('files','返回选文件'))+'</div>')
+ chat('工作配置',d.source?'<h3>沿用原装配坐标</h3><p>可切换分解视图，核对这 8 件的位置。</p>':'<h3>将右镜腿装到镜框上</h3>'+steps(['右镜腿壳 · 轴孔','镜框右铰链 · 转轴','按预设止推面和展开方向定位'],idx)+info([['固定端','前镜框、右铰链'],['移动组',d.files.filter(i=>i>=3).length+' 件'],['保留自由度','绕轴转动']])+spacer+dim('装配只设置位置。开始工作时保存为 V1。'),'2 / 3')
 }
 function spec(target,ver){
- const v=d.versions[ver-1]
+ const v=d.versions[ver-1]||{slot:0}
  if(target===1)return {name:'左镜腿外形',goal:'只调整左镜腿的外侧弧度，保留铰链和内侧。',need:0}
  if(d.files.includes(6))return v.slot?{name:'换厚喇叭',goal:'换厚一点的喇叭，保留铰链，按新槽深调整外形。',need:Math.min(10,v.slot+3)}:{name:'右镜腿装喇叭',goal:'喇叭还差 0.6 mm。加深内槽，外面做得圆润些，别动铰链。',need:6}
  return {name:'右镜腿外形',goal:'只调整右镜腿外侧弧度，保留内腔。',need:0}
 }
 function product(){
- const v=d.versions[d.rev-1],ok=[1,3].includes(s.id),stale=d.rev!==size()
- const versions=d.versions.map((_,i)=>B('rev'+(i+1),'V'+(i+1),'flat','',d.rev===i+1)).join('')
- display('<div class="caption wide"><b>智能眼镜　V'+d.rev+'</b><small>产品预览 · 只读</small></div>','<div class="bottom stack">'+wide('<b>已选 · '+parts[s.id]+'</b>',ok&&!stale?P('new','用此件新建工作','plus'):stale?O('product','回到最新版本'):O('pick3','选中右镜腿壳'))+dim(stale?'正在回看历史，已有工作仍保留自己的版本。':ok?'先指定目标，再选择本轮需要的参照件。':'本例支持改右镜腿壳和左镜腿。当前零件可用作参照。')+'<div class="divider"></div>'+row('<small>产品版本</small>',versions)+dim(v.note)+'</div>')
- chat('产品预览','<h3>你要改哪一件？</h3><p>在模型或左下结构树中选择目标。要装喇叭，先选右镜腿壳，再把喇叭作为只读参照。</p>'+info([['查看版本','V'+d.rev],['点选',parts[s.id]],['AI 写入权限','未授权']])+stack(O('pick3','选右镜腿壳'),d.files.includes(1)?O('pick1','选左镜腿'):'')+spacer+dim('此页展示产品。点左上方已有工作可回到各自的草案和对话。'),'只读')
+ const v=d.versions[d.rev-1]
+ const versions=d.versions.map((_,i)=>B('rev'+(i+1),'V'+(i+1),'outline','',d.rev===i+1)).join('')
+ display('<div class="caption wide"><b>智能眼镜　V'+d.rev+'</b><small>版本回看 · 只读</small></div>','<div class="bottom stack">'+row(versions)+dim(v.note)+row(P('backWork','回到 '+taskCode(job),'back'),O('new','从 V'+size()+' 新建工作','plus'))+'</div>')
+ chat('工作会话 '+taskCode(job),'<h3>'+esc(job.name)+'</h3>'+dim('回看 V'+d.rev+' · 暂停编辑')+info([['正在查看',parts[s.id]],['工作基线','V'+job.ver],['本轮目标',parts[job.target]]])+spacer+dim('回看不会改变工作绑定或未采纳草案。')+O('backWork','继续查看工作','back'),'只读')
 }
-function defaults(i,ver){
- const q=spec(i,ver)
+function configure(i){
+ if(d.jobs.length>=6){note='演示最多保留 6 件工作。';return}
+ if(!size()&&!align()){d.stage='files';d.assembly={...pose(),mode:'分解'};return}
+ d.stage='scope'
+ const target=d.files.includes(i)&&[1,3].includes(i)?i:3
+ const view={...pose(),id:target,pitch:s.pitch,yaw:s.yaw,zoom:s.zoom}
+ setTarget(target,view)
+}
+function setTarget(i,view){
+ const ver=size()||1,q=spec(i,ver)
  const refs=d.files.filter(k=>(i===1?[0]:q.need?[2,6,7]:[2,7]).includes(k))
- return {...q,pose:{...d.product,hide:[],id:i,mode:'装配'},refs,target:i,ver,phase:'draft',amount:0,slot:0,original:false,tab:0,events:['创建草稿 · V'+ver],last:'',input:''}
-}
-function newJob(i,ver=size()){
- if(d.jobs.length>=8){note='示例最多保留 8 件工作，可重新演示。';return}
- const j=defaults(i,ver)
- j.pose.yaw=s.yaw;j.pose.pitch=s.pitch;j.pose.zoom=s.zoom
- d.jobs.push(j);d.filter=0;open(taskKey(d.jobs.length-1))
+ d.pending={...q,pose:view,refs,target:i,ver,phase:'ready',amount:0,slot:0,original:false,tab:0,events:[],last:'',input:''}
 }
 const baseLift=j=>source(j)[j.target===3?'right':'left']
 const pass=j=>j.need?(j.slot>=j.need&&12+j.amount-j.slot>=10&&(j.slot!==source(j).slot||j.amount!==baseLift(j))):j.amount!==baseLift(j)
 const stale=j=>!j.saved&&j.ver!==size()
 function resourceNames(j){return j.refs.map(i=>parts[i]).join('、')||'无'}
-function roleText(j){return info([['基于','智能眼镜 V'+j.ver],['唯一可写副本','<b class="txt">'+parts[j.target]+'</b>'],['只读参照',j.refs.length+' 件'],['未绑定',d.files.length-nBound(j)+' 件']])}
 function draft(j){
- if(stale(j)){
- sheet('<h3>草稿基于 V'+j.ver+'，当前已是 V'+size()+'</h3>'+dim('原草稿保留。重新发起时按新版资料核对目标、尺寸和参照。')+P('rebase','基于最新版新建工作'))
- chat('原工作草稿',roleText(j)+dim(esc(j.goal)),'未启动')
- return
- }
- const opts=d.files.filter(i=>[1,3].includes(i)).map(i=>B('set'+i,parts[i],'outline grow','cube',i===j.target)).join('')
+ const ok=[1,3].includes(s.id),selected=j.target===s.id
  const choices=d.files.filter(i=>i!==j.target).map(i=>{
  const fixed=j.need&&i===6
- return '<div class="wide file"><label><input type="checkbox" data-ref="'+i+'" '+(j.refs.includes(i)?'checked ':'')+(fixed?'disabled':'')+'>'+parts[i]+'</label><span class="dim">'+(fixed?'安装对象 · 必选':j.refs.includes(i)?'只读':'不带入')+'</span></div>'
+ return '<label class="projectFile"><input type="checkbox" data-ref="'+i+'" '+(j.refs.includes(i)?'checked ':'')+(fixed?'disabled':'')+'>'+parts[i]+(fixed?'<small>必选</small>':'')+'</label>'
  }).join('')
- sheet(wide('<h3>新建产品设计工作</h3>','<small>'+taskCode(j)+' · 自动存草稿</small>')+'<label class="stack">工作名称<input class="input" maxlength="22" data-field="name" value="'+esc(j.name)+'"></label><label class="stack">告诉 AI 要做什么<textarea rows="2" maxlength="140" data-field="goal">'+esc(j.goal)+'</textarea></label>'+stack('<b>① 修改哪一件</b>',row(opts),dim('只改工作副本。切换目标会更换示例目标和参照。'))+stack('<b>② 这次需要哪些参照</b>',dim('勾选项用于定位和核对，其他件只在整机中显示。'),'<div>'+choices+'</div>')+row(P('begin','开始工作','task'),B('close:'+d.active,'保存草稿并关闭')))
- chat('工作范围','<h3>'+esc(j.name)+'</h3>'+roleText(j)+stack('<strong>只读参照</strong>',dim(resourceNames(j)))+dim(j.need?'喇叭提供尺寸，铰链用于定位，内盖用于对照。勾选不代表已完成检查。':'只把选中的参照带到本次修改中。')+spacer+'<div class="callout">开始后，当前草稿标签变为工作标签，右侧切到 '+taskCode(j)+' 会话。点其他零件不会改变授权。</div>','草稿')
+ const selectedInfo=selected?dim('在模型或左树点选零件。示例可改右镜腿壳或左镜腿。'):ok?O('target','把'+parts[s.id]+'设为修改件','edit'):dim('正在查看'+parts[s.id]+'，可在右侧核对只读参照。')
+ const begin=firstBtn('begin','开始工作',!selected&&ok)
+ display('<div class="caption wide"><b>配置产品设计</b><small>'+(size()?'沿用 V'+size():'开始时建立 V1')+'</small></div>', '<div class="bottom stack">'+wide('<b class="txt">修改件 · '+parts[j.target]+'</b>',begin)+selectedInfo+'<label class="stack">工作名称<input class="input" maxlength="22" data-field="name" value="'+esc(j.name)+'"></label><label class="stack">修改要求<textarea rows="2" maxlength="140" data-field="goal">'+esc(j.goal)+'</textarea></label>'+row(size()?'':B('prev','返回装配','flat txt','back'),B('cancel','取消配置','flat subtle'))+'</div>')
+ chat('工作配置','<h3>确认修改范围</h3>'+label('只改 '+parts[j.target]+' 副本','edit')+'<div class="divider"></div>'+stack(wide('<b>只读参照</b>','<small>已选 '+j.refs.length+' 件</small>'),choices)+dim('未勾选的零件只在整机中显示。')+spacer+'<div class="callout">点「开始工作」后，侧栏与唯一的工作标签绑定，右侧切换到本次会话。</div>','3 / 3')
 }
 const tabsUnder=['进度','详情','记录','原文']
 function detail(j){
- if(j.tab===1)return stack('<b>'+taskCode(j)+' · '+esc(j.name)+'</b>',dim('工作文件　'+taskCode(j)+'.work.md　／　本机会话 '+taskCode(j)),dim('任务　'+esc(j.goal)),dim('基线　智能眼镜 V'+j.ver),'<div class="txt">可写　'+parts[j.target]+'的工作副本</div>',dim('只读　'+resourceNames(j)),dim('未绑定　'+(d.files.filter(i=>i!==j.target&&!j.refs.includes(i)).map(i=>parts[i]).join('、')||'无')),dim('选中与隐藏只影响查看。若要改另一件，请从产品发起新工作。'))
+ if(j.tab===1)return stack('<b>'+taskCode(j)+' · '+esc(j.name)+'</b>',dim('工作文件　'+taskCode(j)+'.work.md　／　本机会话 '+taskCode(j)),dim('任务　'+esc(j.goal)),dim('基线　智能眼镜 V'+j.ver),dim('项目来源　眼镜研发 / '+originFile(j.target)),'<div class="txt">可写　'+parts[j.target]+'的工作副本</div>',dim('只读　'+resourceNames(j)),dim('未绑定　'+(d.files.filter(i=>i!==j.target&&!j.refs.includes(i)).map(i=>parts[i]).join('、')||'无')),dim('选中与隐藏只影响查看。若要改另一件，请在侧栏点「新工作」。'))
  if(j.tab===2)return stack(...j.events.map((t,i)=>'<div class="steps"><span class="num">'+(i+1)+'</span>'+esc(t)+'</div>'))
- if(j.tab===3)return '<pre>'+esc(['# '+taskCode(j)+'.work.md · 内容节选','mode: part-edit','title: '+j.name,'status: '+({ready:'running',form:'running',check:'waiting',saved:'waiting',done:'done'}[j.phase]),'资源（示意）','write  产品设计/'+taskCode(j)+'/'+parts[j.target]+'副本',...j.refs.map(i=>'read   V'+j.ver+'/'+parts[i]+'.step'),'目标　'+j.goal].join(String.fromCharCode(10)))+'</pre>'
+ if(j.tab===3)return '<pre>'+esc(['# '+taskCode(j)+'.work.md · 内容节选','mode: part-edit','title: '+j.name,'status: '+({ready:'running',form:'running',check:'waiting',saved:'waiting',done:'done'}[j.phase]),'资源（示意）','write  产品设计/'+taskCode(j)+'/'+parts[j.target]+'副本',...j.refs.map(i=>'read   V'+j.ver+'/'+originFile(i)),'目标　'+j.goal].join(String.fromCharCode(10)))+'</pre>'
  if(stale(j))return stack('<b class="warn">基于 V'+j.ver+'，产品已更新为 V'+size()+'</b>',dim('保留这份工作。请在最新版重新发起并核对资源。'),P('rebase','基于最新版新建工作'))
- if(j.phase==='ready')return stack('<b>工作已开始 · 等待发送修改要求</b>',dim('右侧已填入示例要求。可直接发送或调整文字。原件和参照保持只读。'),row(B('detail','查看全部绑定','outline','file'),B('product','回产品另开工作','txt','cube')))
+ if(j.phase==='ready')return stack('<b>工作已开始 · 等待发送修改要求</b>',dim('右侧已填入示例要求。可直接发送或调整文字。原件和参照保持只读。'),row(B('detail','查看全部绑定','outline','file'),B('new','新建另一项工作','txt','cube')))
  if(j.phase==='form')return stack(wide('<strong>外形草案 · '+parts[j.target]+'</strong>','<span class="txt">外侧 +'+mm(j.amount)+'</span>'),'<label><input type="range" aria-label="外侧隆起" data-slide="amount" min="0" max="10" value="'+j.amount+'"></label>',row(P('verify','带回结构预览','cube'),B('discard','放弃草案')))
  if(j.phase==='check'){
  const w=12+j.amount-j.slot
@@ -377,10 +386,9 @@ function detail(j){
  return stack(wide('<strong class="'+(pass(j)?'green':'warn')+'">'+msg+'</strong>',B('compare',compare,'outline')),j.need?dim('内槽 +'+mm(j.slot)+'　外侧 +'+mm(j.amount)+'　局部余厚 '+mm(w)):dim('外侧隆起从 '+mm(baseLift(j))+' 调为 '+mm(j.amount)),dim('仅模拟尺寸核对。合盖、开合与真实几何未检。'),row(firstBtn('accept','采纳并保存 V'+(size()+1),!pass(j)||j.original),O('again','再调外形')))
  }
  if(j.phase==='saved')return stack('<strong class="green">已保存 V'+j.saved+' · 等待结束工作</strong>',dim('只替换了'+parts[j.target]+'，V'+j.ver+' 仍可回看。另存与结束工作分别操作。'),row(P('finish','完成工作','check'),O('export',j.exported?'再次模拟另存':'模拟另存 STEP')))
- return stack('<b class="green">已完成 · 产出 V'+j.saved+'</b>',dim('此工作只读，可从左侧「全部」重开查看。'),row(P('next','从 V'+size()+' 发起下一件工作','plus'),O('product','查看产品版本'),B('export','模拟另存 STEP','txt')))
+ return stack('<b class="green">已完成 · 产出 V'+j.saved+'</b>',dim('本次工作已只读，侧栏和标签仍可打开。'),row(P('next','从 V'+size()+' 发起下一件工作','plus'),O('product','查看产品版本'),B('export','模拟另存 STEP','txt')))
 }
 function work(j){
- if(j.phase==='draft'){draft(j);return}
  const target=parts[j.target],saved=!!j.saved
  const phase=({ready:'整机',form:'外形草案',check:j.original?'原版 V'+j.ver:'结构候选',saved:'已保存 V'+j.saved,done:'历史 V'+j.saved})[j.phase]
  display('<div class="caption wide">'+label('3D · '+phase,'cube')+'<span class="dim">'+taskCode(j)+' · '+status(j)+'</span></div>', '<div class="tools row">'+tabsUnder.map((n,i)=>B('under'+i,n,'','',j.tab===i)).join('')+'</div><div class="bottom stack">'+detail(j)+'</div>')
@@ -396,18 +404,23 @@ function work(j){
  }
  if(stale(j)){assistant='该工作基线已过期，不能覆盖较新的产品版本。';controls=O('rebase','从最新版重建工作')}
  if(j.phase==='done')controls=O('product','打开产品与版本','cube')
- if(j.phase==='saved')controls=dim('工作仍在列表的「等你确认」中。')
+ if(j.phase==='saved')controls=dim('完成工作后，会话和记录转为只读。')
  chat('工作会话 '+taskCode(j),stack('<h3>'+esc(j.name)+'</h3>',dim('基于 V'+j.ver+' · '+(saved?'已保存':'可写副本')+' '+target),B('detail','只读 '+resourceNames(j)+' · 详情','flat txt tiny','lock'))+msg+stack('<b class="mini">'+ico('star')+'AI 助手 · 模拟</b>','<p>'+assistant+'</p>')+spacer+stack('<div class="callout">'+current+(s.id===j.target?'':'<br>本轮目标为 '+target)+'</div>',s.id!==j.target?B('pick'+j.target,'回到修改目标','txt'):'',controls),'本机')
 }
 function render(){
  sync();sidebar();tabs()
- el.stage.style.flex=job?'0 0 auto':'1';el.stage.style.height=job?'clamp(294px,36cqi,395px)':'';if(d.active==='h')home()
- else if(d.active==='i'){if(d.importing)assembly();else imports()}
- else if(d.active==='p')product()
+ el.stage.hidden=false
+ const fixed=job||d.stage==='scope'
+ el.stage.style.flex=fixed?'0 0 auto':'1';el.stage.style.height=fixed?'clamp(294px,36cqi,395px)':''
+ if(d.stage==='files')imports()
+ else if(align())assembly()
+ else if(d.stage==='scope')draft(d.pending)
+ else if(!job)home()
+ else if(d.rev)product()
  else work(job)
  el.notice.hidden=!note&&!dialog
  el.notice.innerHTML=dialog?wide('清空这次模拟的工作和版本？',row(B('keep','保留','outline'),P('clear','重新开始'))):esc(note)
- el.status.innerHTML='<span>眼镜研发　·　'+(d.mode?'产品设计':'项目导航')+'</span><span>'+(job?taskCode(job)+'　'+role(s.id)+' · '+parts[s.id]:size()?'智能眼镜　最新 V'+size():'本地示例')+'</span>'
+ el.status.innerHTML='<span>眼镜研发　·　'+(stages[d.stage]||(job?'产品设计':'项目导航'))+'</span><span>'+(job?taskCode(job)+'　'+(d.rev?'回看 V'+d.rev:role(s.id))+' · '+parts[s.id]:size()?'智能眼镜　最新 V'+size():'本地示例')+'</span>'
  draw()
 }
 function select(i){
@@ -415,14 +428,13 @@ function select(i){
  if(align()&&s.step!=='preview'){note='请先选择蓝色定位标记，或返回选件。';return}
  s.id=i;s.hide=s.hide.filter(x=>x!==i)
  if(i>=4&&s.mode==='装配')s.mode='分解'
- if(job&&job.phase==='draft'&&i!==job.target)note='这里只是定位。要改另一件，请在新建工作表单中切换。'
 }
 function submit(j,only=false,suggest=false){
- if(!j||j.saved||stale(j)||j.phase==='draft')return
+ if(!j||j.saved||stale(j)||d.rev)return
  const text=only?'保持外壁，仅加深内槽。':j.input.trim()||(suggest?j.goal:'')
  if(!text){note='请填写修改要求。';return}
  if((text.includes('左镜腿')&&j.target===3)||(text.includes('右镜腿')&&j.target===1)||/(修改|调整|移动|改动?|加厚|切削)(一下)?(喇叭|主板|铰链|内盖|电池)/.test(text)){
- note='该零件不在可写范围内。请回到产品，单独发起工作。';return
+ note='该零件不在可写范围内。请另建工作并确认修改件。';return
  }
  const numeric=text.match(/(?:隆起|外侧|外扩|外壁|加厚)\s*(?:增加|加厚|隆起)?\s*([0-9]+(?:[.][0-9]+)?)/)
  if(!only&&!suggest&&!numeric&&text!==j.goal&&!/外形|圆润|喇叭|内槽|隆起/.test(text)){note='模拟会话支持「外侧隆起 0.5」「只加深内槽」或发送预填目标。';return}
@@ -442,48 +454,40 @@ function act(a){
  else if(a==='clear'){dialog=false;d=fresh()}
  else if(a==='keep')dialog=false
  else if(a==='menu')d.menu=!d.menu
- else if(a==='nav'){d.mode=false;d.menu=true}
- else if(a==='activate'){d.mode=true;d.menu=false}
- else if(a==='home')open('h')
- else if(a.startsWith('to:')){open(a.slice(3));if(d.active!=='h')d.mode=true}
- else if(a.startsWith('close:')){
- const k=a.slice(6);close(k)
- if(k.startsWith('w'))note='已关闭工作标签。可从左上工作列表重新打开，进度、绑定和会话均保留。'
- if(k==='i'){d.importing=false;d.assembly=pose()}
- }
- else if(a==='import'&&!size()){d.mode=true;open('i')}
- else if(a.startsWith('filter'))d.filter=+a.slice(6)
- else if(a.startsWith('source')){d.source=+a.slice(6);d.files=ids.slice()}
- else if(a==='selectall')d.files=ids.slice()
+ else if(a==='home')focus('h')
+ else if(a==='activate'){if(d.last)focus(d.last);else configure()}
+ else if(a==='browse'){if(size()){d.browsing=true}else configure()}
+ else if(a==='unbrowse')d.browsing=false
+ else if(a.startsWith('to:'))focus(a.slice(3))
+ else if(a==='cancel')focus(d.active)
+ else if(a==='selectall'||a==='none'){d.source=0;d.files=a==='none'?[]:ids.slice();d.assembly={...pose(),mode:'分解'}}
  else if(a==='assemble'){
- d.importing=true;d.assembly={...pose(),step:d.source?'preview':'hole'}
+ d.stage='assembly';d.assembly={...pose(),step:d.source?'preview':'hole'}
  }
- else if(a==='files')d.importing=false
+ else if(a==='files'){d.stage='files';d.assembly={...pose(),mode:d.source?'装配':'分解'}}
  else if(a==='realign')d.assembly={...pose(),step:'hole'}
  else if(a==='hole'){s.step='pin';s.id=2}
  else if(a==='pin'){s.step='preview';s.id=3}
- else if(a==='establish'&&s.step==='preview'&&!size()){
- d.versions.push({right:0,left:0,slot:0,note:'首次装配 · '+d.files.length+' 件 · 原始 STEP 保留'})
- d.rev=1;d.importing=false;d.product={...pose(),pitch:s.pitch,yaw:s.yaw,zoom:s.zoom}
- close('i');open('p');note='V1 已保存。请点选零件，再发起工作。'
- }
- else if(a==='product'){d.rev=size();open('p');d.mode=true}
+ else if(a==='establish'&&s.step==='preview')configure(3)
+ else if(a==='prev'){d.stage='assembly';d.pending=null}
+ else if(a==='product'){d.rev=size();d.product={...job.pose,hide:job.pose.hide.slice()}}
+ else if(a==='backWork')d.rev=0
  else if(a.startsWith('rev'))d.rev=+a.slice(3)
- else if(a==='new'){
- if(!size()){open('i');note='先导入并保存产品，才能选择要修改的零件。'}
- else if(d.active!=='p'||d.rev!==size()){d.rev=size();open('p');note='先在最新版中点选目标，再用此件新建工作。'}
- else if([1,3].includes(s.id))newJob(s.id)
- else note='请先选中右镜腿壳或左镜腿。'
+ else if(a==='new'||a==='next'||a==='rebase'){
+ const target=a!=='new'?job?.target:job&&[1,3].includes(s.id)&&s.id!==job.target?s.id:job?.target===3&&d.files.includes(1)?1:3
+ configure(target)
  }
- else if(a.startsWith('set')&&job?.phase==='draft'){
- const target=+a.slice(3)
- if(job.target!==target){Object.assign(job,defaults(target,job.ver));note='已按所选目标重新填入示例要求和参照，请核对后开始。'}
+ else if(a==='target'&&d.pending&&[1,3].includes(s.id)){
+ setTarget(s.id,s);note='已根据修改件更新示例要求和参照，请核对。'
  }
- else if(a==='begin'&&job?.phase==='draft'){
- if(stale(job))note='产品有更新，请从最新版本发起新工作。'
- else if(!job.name.trim()||!job.goal.trim())note='请填写工作名称和修改要求。'
+ else if(a==='begin'&&d.pending){
+ const j=d.pending
+ if(!j.name.trim()||!j.goal.trim())note='请填写工作名称和修改要求。'
  else{
- job.name=job.name.trim();job.phase='ready';job.input=job.goal;job.events.push('开始工作 · 只写 '+parts[job.target]+'副本，参照 '+resourceNames(job));d.filter=0
+ if(!size())d.versions.push({right:0,left:0,slot:0,note:'首次装配 · '+d.files.length+' 件 · 原始 STEP 保留'})
+ j.name=j.name.trim();j.input=j.goal;j.pose.id=j.target;j.pose.hide=j.pose.hide.filter(i=>i!==j.target)
+ j.events.push('开始工作 · V'+j.ver+' · 只写 '+parts[j.target]+'副本，参照 '+resourceNames(j))
+ d.jobs.push(j);focus(taskKey(d.jobs.length-1))
  }}
  else if(a==='detail')job.tab=1
  else if(a.startsWith('under'))job.tab=+a.slice(5)
@@ -499,13 +503,13 @@ function act(a){
  const v={...source(job)}
  if(job.target===3){v.right=job.amount;v.slot=job.slot}else v.left=job.amount
  v.note=taskCode(job)+' · '+parts[job.target]+'，外侧 +'+mm(job.amount)+(job.need?'，内槽 +'+mm(job.slot):'')+'。其余 '+(d.files.length-1)+' 件未变。'
- d.versions.push(v);d.rev=size();job.saved=size();job.phase='saved';job.events.push('采纳并保存产品 V'+size()+' · '+parts[job.target]);d.product={...s,hide:s.hide.slice(),step:'view'}
+ d.versions.push(v);job.saved=size();job.phase='saved';job.events.push('采纳并保存产品 V'+size()+' · '+parts[job.target]);d.product={...s,hide:s.hide.slice(),step:'view'}
  }
  else if(a==='export'&&job.saved){const file=parts[job.target]+'-V'+job.saved+'.step';job.exported=true;job.events.push('模拟另存 '+file);note='模拟另存「'+file+'」，仅包含目标件，未写入真实文件。'}
- else if(a==='finish'&&job.phase==='saved'){job.phase='done';job.events.push('完成工作 · 会话与资源转为只读');d.filter=2}
- else if(a==='next'||a==='rebase'){newJob(job.target)}
+ else if(a==='finish'&&job.phase==='saved'){job.phase='done';job.events.push('完成工作 · 会话与资源转为只读');}
+
  else if(a.startsWith('pick')){
- if(d.active==='h'){note=d.mode?'左下「导入 STEP」可开始装配。':'从左侧「工作模式」选择「产品设计」。'}
+ if(!job&&!d.stage){note='从左侧「工作模式」选择「产品设计」。'}
  else select(+a.slice(4))
  }
  else if(a.startsWith('eye')){
@@ -528,17 +532,30 @@ function act(a){
 root.addEventListener('click',e=>{const b=e.target.closest('[data-do]');if(b)act(b.dataset.do)})
 root.addEventListener('change',e=>{
  const t=e.target
- if(t.dataset.file!==undefined||t.dataset.ref!==undefined){
- const file=t.dataset.file!==undefined,arr=file?d.files:job.refs,id=+(file?t.dataset.file:t.dataset.ref)
- if(t.checked&&!arr.includes(id))arr.push(id)
- if(!t.checked&&arr.includes(id))arr.splice(arr.indexOf(id),1)
- arr.sort((a,b)=>a-b);render();save()
+ if(t.dataset.file!==undefined){
+ const id=+t.dataset.file
+ if(id===8){d.source=Number(t.checked);d.files=t.checked?ids.slice():[]}
+ else{
+ if(d.source){d.source=0;d.files=[]}
+ if(t.checked)d.files.push(id)
+ else d.files=d.files.filter(i=>i!==id)
+ d.files.sort((a,b)=>a-b)
+ }
+ s.mode=d.source?'装配':'分解';s.hide=[]
+ if(!d.files.includes(s.id))s.id=d.files[0]??3
+ render();save()
+ }
+ if(t.dataset.ref!==undefined&&d.pending){
+ const j=d.pending,id=+t.dataset.ref
+ j.refs=t.checked?[...j.refs,id].sort((a,b)=>a-b):j.refs.filter(i=>i!==id)
+ render();save()
  }
  if(t.dataset.slide)save()
 })
 root.addEventListener('input',e=>{
  const f=e.target.dataset.field
- if(f&&job&&['name','goal','input'].includes(f)){job[f]=e.target.value;if(f==='name'){sidebar();tabs();el.agent.querySelector('h3').textContent=job.name}save()}
+ if(f==='input'&&job){job.input=e.target.value;save()}
+ if(d.pending&&['name','goal'].includes(f)){d.pending[f]=e.target.value;save()}
  if(e.target.dataset.slide&&job){
  job.amount=+e.target.value;s.amount=job.amount;el.bottom.querySelector('.bottom .wide .txt').textContent='外侧 +'+mm(job.amount);draw()
  }
@@ -700,7 +717,7 @@ function draw(){
  const source=s.step==='hole',pt=source?projected([69,11,9],3):projected([69,11,7],2)
  const tag=mark(pt,source?'① 选轴孔':'② 选铰链轴',source?36:-65,source?-48:48,true)
  pin={pt,tag};c.beginPath();c.arc(pt[0],pt[1],11,0,tau);c.strokeStyle=active;c.lineWidth=2;c.stroke()
- }else if(skin.labels&&d.active!=='h'){
+ }else if(skin.labels&&(job||d.stage)){
  const id=over>=0&&show(over)&&!edit()?over:s.id
  const co=projected(edit()&&id===3&&s.write===3?[69,10,78]:anchors[id],id)
  if(show(id))mark(co,edit()&&s.write===id?'外形 +'+mm(s.amount):parts[id],id===0?-40:22,id>1&&(!dist||id===3)?50:-52,true)
@@ -719,7 +736,7 @@ cv.onpointermove=e=>{
  grab.moved=true;over=-1;s.yaw=grab.yaw+dx*.01;s.pitch=Math.max(-1.38,Math.min(1.38,grab.pitch+dy*.009));draw()
  }else{
  const k=hit(e)
- if(k!==over&&d.active!=='h'){over=k===20?-1:k;root.querySelectorAll('[data-item]').forEach(o=>o.classList.toggle('over',+o.dataset.item===over));draw()}
+ if(k!==over&&(job||d.stage)){over=k===20?-1:k;root.querySelectorAll('[data-item]').forEach(o=>o.classList.toggle('over',+o.dataset.item===over));draw()}
  }
 }
 cv.onpointerup=e=>{

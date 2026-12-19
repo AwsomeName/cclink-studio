@@ -54,6 +54,48 @@ export const workTaskResourcePath = z
     { message: '资源路径必须是项目内的相对路径，不能含 .. 或反斜杠' },
   )
 
+const coordinate = z.number().finite().min(-100000).max(100000)
+const xyz = z.tuple([coordinate, coordinate, coordinate])
+export const assemblyInstance = z.strictObject({
+  path: workTaskResourcePath.refine((p) => /\.ste?p$/i.test(p) && !p.includes('//')),
+  hash: z.string().regex(/^[a-f0-9]{64}$/),
+  adopted: z
+    .strictObject({
+      name: z.string().min(1).max(512),
+      version: z.number().int().min(2).max(999998),
+    })
+    .optional(),
+  solid: z.number().int().min(0).max(31),
+  offset: xyz,
+  rotation: xyz,
+  role: z.enum(['target', 'reference', 'display']),
+})
+export type AssemblyInstance = z.infer<typeof assemblyInstance>
+export const stepAssembly = z
+  .array(assemblyInstance)
+  .min(1)
+  .max(32)
+  .refine((items) => items.filter((i) => i.role === 'target').length === 1, '请选择一个修改件')
+  .refine(
+    (items) => new Set(items.map((i) => i.path + '#' + i.solid)).size === items.length,
+    '重复的装配实例',
+  )
+
+export function assemblyBaseline(items: AssemblyInstance[]): number {
+  return Math.max(1, ...items.map((i) => i.adopted?.version ?? 1))
+}
+export function instanceName(item: AssemblyInstance): string {
+  if (item.adopted) return item.adopted.name
+  return (
+    item.path
+      .split('/')
+      .pop()!
+      .replace(/\.ste?p$/i, '') +
+    ' · ' +
+    (item.solid + 1)
+  )
+}
+
 const resource = z.strictObject({
   path: workTaskResourcePath,
   access: z.enum(['read', 'write']),
@@ -77,6 +119,7 @@ export const workTaskProperties = z
     title: z.string().trim().min(1).max(120),
     status: z.enum(workTaskStatuses),
     mode: z.enum(workTaskModes),
+    assembly: stepAssembly.optional(),
     resources: z.array(resource).max(50).default([]),
     requirements: z.array(requirement).max(50).default([]),
     on_finish: z.enum(['confirm-then-commit', 'auto-commit']).default('confirm-then-commit'),
@@ -88,6 +131,23 @@ export const workTaskProperties = z
       .nullable()
       .optional(),
   })
+  .refine(
+    (p) => {
+      if (!p.assembly) return true
+      const references = new Set(
+        p.assembly.filter((i) => i.role === 'reference').map((i) => i.path),
+      )
+      const targets = p.resources.filter((i) => i.access === 'write')
+      return (
+        p.mode === 'part-edit' &&
+        targets.length === 1 &&
+        /^产品设计\/[^/]+$/.test(targets[0].path) &&
+        p.resources.length === references.size + 1 &&
+        p.resources.every((r) => r.access === 'write' || references.has(r.path))
+      )
+    },
+    { message: '装配与工作资源不匹配', path: ['resources'] },
+  )
   .refine((p) => new Set(p.resources.map((r) => r.path)).size === p.resources.length, {
     message: '同一个资源路径不能出现两次',
     path: ['resources'],
@@ -203,6 +263,7 @@ function propertiesYaml(properties: WorkTaskProperties): string {
     status: properties.status,
     mode: properties.mode,
     resources: properties.resources,
+    ...(properties.assembly ? { assembly: properties.assembly } : {}),
     requirements: properties.requirements,
     on_finish: properties.on_finish,
     created: properties.created,

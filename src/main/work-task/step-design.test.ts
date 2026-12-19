@@ -1,8 +1,13 @@
+import { outerForm } from '../../shared/cad/outer-form'
+import { createHash } from 'node:crypto'
 import { benchHistory, sameScope, type BenchData } from '../../shared/cad/cable-bench'
 import { mkdir, mkdtemp, readFile, rm, writeFile, copyFile, readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { it, expect, vi } from 'vitest'
+import { WorkTaskAgentBinding } from './work-task-agent-binding'
+import { workTaskDenialFor } from '../agent-core/tools/work-task-write-policy'
+import { CadScriptService } from '../cad/cad-script/service'
 import { FileService } from '../fs/file-service'
 import { WorkTaskService } from './work-task-service'
 import { runCadScript } from '../cad/cad-script/runner'
@@ -39,6 +44,7 @@ async function sample(
   run: (api: {
     root: string
     action: (request: DesignAction) => ReturnType<typeof designStep>
+    files: FileService
     tasks: WorkTaskService
     path: string
   }) => Promise<void>,
@@ -56,7 +62,7 @@ async function sample(
         runCadScript(job),
       )
     await files.withAccess({ trustedWorkspace: { kind: 'local', rootPath: root } }, () =>
-      run({ action, root, tasks, path }),
+      run({ action, root, tasks, path, files }),
     )
     expect((await readFile(path)).equals(await readFile(source))).toBe(true)
   } finally {
@@ -288,3 +294,306 @@ it('rechecks the cable on export, blocks a cable-only failure, and binds the fra
     await expect(action({ ...save, expectedHash: saved.hash })).rejects.toThrow(/外部改动/)
   })
 }, 90000)
+
+it('assembles project STEP instances, edits only the positioned target with cad_run_script and saves a verified version', async () => {
+  await sample(fixture, async ({ action, path, root, tasks, files }) => {
+    const lid = join(root, '盖板.step')
+    await copyFile(path, lid)
+    const preview = await action({ kind: 'inspectAssembly', path })
+    if (preview.kind !== 'inspectAssembly') throw Error('no assembly')
+    expect(preview.parts).toHaveLength(1)
+    const item = {
+      path: '结构/原件 A.STP',
+      hash: preview.hash,
+      solid: 0,
+      offset: [15, 2, 1],
+      rotation: [0, 0, 90],
+      role: 'target',
+    } as const
+    const setup = {
+      title: '装配测试',
+      goal: '将零件顶部加高',
+      assembly: [item, { ...item, path: '盖板.step', role: 'reference', offset: [0, 0, 0] }],
+    }
+    const input = designAction.parse({ kind: 'import', path, setup })
+    const result = await action(input)
+    if (result.kind !== 'import') throw Error('no task')
+    const task = await tasks.read(result.path, root)
+    expect(task.document?.properties.assembly).toEqual(setup.assembly)
+    const dir = task.document!.properties.resources[0].path
+    expect(task.document!.properties.resources).toEqual([
+      { path: dir, access: 'write' },
+      { path: '盖板.step', access: 'read' },
+    ])
+    const binding = new WorkTaskAgentBinding({
+      files,
+      service: tasks,
+      storePath: join(root, 'profile', 'session.json'),
+    })
+    await binding.bindSession(task, root, 'assembly')
+    const prepared = await binding.prepareRun({
+      conversationId: 'assembly',
+      runId: 'cad',
+      workspacePath: root,
+    })
+    expect(prepared?.contextText).toContain('目标副本已完成定位')
+    expect(
+      workTaskDenialFor({ workTaskPolicy: prepared!.policy }, 'cad_run_script', { partDir: dir }),
+    ).toBeNull()
+    expect(
+      workTaskDenialFor({ workTaskPolicy: prepared!.policy }, 'cad_run_script', {
+        partDir: '结构',
+      }),
+    ).toContain('不在可写资源')
+
+    const cad = new CadScriptService(files, (job) => runCadScript(job))
+    const rev = await cad.execute(
+      { partDir: dir, brief: '加高', code: 'return base.fuse(makeBox([14,1,20],[16,3,24]))' },
+      root,
+    )
+    expect(rev.measurements.bounds.max.z).toBeCloseTo(24)
+    expect(rev.measurements.solidCount).toBe(1)
+    await binding.finishRun({ runId: 'cad', failed: false })
+    const waiting = await tasks.read(result.path, root)
+    const save = designAction.parse({
+      kind: 'saveVersion',
+      path: result.path,
+      expectedHash: waiting.hash,
+      revision: rev.versionId,
+    })
+    await writeFile(lid, 'changed')
+    await expect(action(save)).rejects.toThrow('装配原件已变化')
+    await copyFile(path, lid)
+    const saved = await action(save)
+    expect(saved).toMatchObject({ kind: 'saveVersion', file: 'V2.step' })
+    expect(await readFile(join(root, dir, 'V2.step'))).toEqual(
+      await readFile(join(root, dir, 'model.step')),
+    )
+    await expect(action(save)).rejects.toThrow('工作已变化')
+    expect(
+      await action({ kind: 'inspectAssembly', path: join(root, dir, 'V2.step') }),
+    ).toMatchObject({ parts: [{ size: [expect.any(Number), expect.any(Number), 23] }] })
+    if (saved.kind !== 'saveVersion') throw Error('no version')
+    const inherited = {
+      ...item,
+      adopted: { name: '原件 A · 1', version: 2 },
+      path: dir + '/V2.step',
+      hash: saved.hash,
+      offset: [0, 0, 0],
+      rotation: [0, 0, 0],
+    }
+    const follow = await action(
+      designAction.parse({
+        kind: 'import',
+        path: join(root, inherited.path),
+        setup: { ...setup, assembly: [inherited, setup.assembly[1]] },
+      }),
+    )
+    if (follow.kind !== 'import') throw Error('no followup')
+    const next = await tasks.read(follow.path, root)
+    await binding.bindSession(next, root, 'next-session')
+    await binding.prepareRun({ conversationId: 'next-session', runId: 'cad3', workspacePath: root })
+    const nextDir = next.document!.properties.resources[0].path
+    const v3 = await cad.execute(
+      {
+        partDir: nextDir,
+        brief: '再次加高',
+        code: 'return base.fuse(makeBox([14,1,23],[16,3,25]))',
+      },
+      root,
+    )
+    await binding.finishRun({ runId: 'cad3', failed: false })
+    const updated = await tasks.read(follow.path, root)
+    const adopt = {
+      kind: 'saveVersion' as const,
+      path: follow.path,
+      expectedHash: updated.hash,
+      revision: v3.versionId,
+    }
+    const candidate = join(root, nextDir, 'model.step')
+    const generated = await readFile(candidate)
+    await writeFile(candidate, 'changed')
+    await expect(action(adopt)).rejects.toThrow('预览与 STEP 不一致')
+    await writeFile(candidate, generated)
+    expect(await action(adopt)).toMatchObject({ kind: 'saveVersion', file: 'V3.step' })
+    expect(await readFile(join(root, dir, 'V2.step'))).toEqual(
+      await readFile(join(root, dir, 'model.step')),
+    )
+    const multi = await cad.execute(
+      {
+        partName: '总装',
+        brief: '左右',
+        code: 'return makeCompound([makeBox([0,0,0],[4,8,12]),makeBox([10,0,0],[12,3,5])])',
+      },
+      root,
+    )
+    const both = await action({ kind: 'inspectAssembly', path: multi.stepPath })
+    if (both.kind !== 'inspectAssembly') throw Error('no solids')
+    expect(both.parts.map((p) => p.size)).toEqual([
+      [4, 8, 12],
+      [2, 3, 5],
+    ])
+    cad.destroy()
+  })
+}, 60000)
+
+it('reuses a verified slot preview but rechecks source files, parameters and proof at save', async () => {
+  await sample(fixture, async ({ action, root, tasks, files, path: original }) => {
+    const digest = (b: Buffer) => createHash('sha256').update(b).digest('hex')
+    const source = await readFile(original)
+    const imported = await action({
+      kind: 'import',
+      path: original,
+      setup: {
+        title: '试装',
+        goal: '开槽',
+        assembly: [
+          {
+            path: '结构/原件 A.STP',
+            solid: 0,
+            role: 'target',
+            hash: digest(source),
+            rotation: [0, 0, 0],
+            offset: [0, 0, 0],
+          },
+        ],
+      },
+    })
+    if (imported.kind !== 'import') throw Error('no task')
+    const { path } = imported
+    const task = await tasks.read(path, root)
+    const dir = join(
+      root,
+      task.document!.properties.resources.find((r) => r.access === 'write')!.path,
+    )
+    const form = outerForm.parse({
+      point: [0, 0, 20],
+      length: 10,
+      width: 4,
+      rise: 0,
+      angle: 0,
+      fit,
+    })
+    const req = {
+      form,
+      path,
+      expectedHash: task.hash,
+      resume: false,
+      previewHash: digest(await readFile(join(dir, 'model.stl'))),
+    }
+    const execute = vi.fn((job: Parameters<typeof runCadScript>[0]) => runCadScript(job))
+    const send = (a: DesignAction) =>
+      designStep(files, tasks, root, designAction.parse(a), new AbortController().signal, execute)
+    const draft = await send({ kind: 'formDraft', ...req })
+    if (draft.kind !== 'outerForm') throw Error('no draft')
+    const cad = { kind: 'formCad' as const, ...req, draft: draft.proof }
+    const preview = await send(cad)
+    if (preview.kind !== 'outerForm' || !preview.report?.pocket) throw Error('no preview')
+    preview.report.pocket.wall = 999
+    expect(await send(cad)).toMatchObject({
+      proof: preview.proof,
+      report: { pocket: { wall: 17 } },
+    })
+    const save = { ...cad, kind: 'formSave' as const, proof: preview.proof }
+    await expect(send({ ...save, proof: 'a'.repeat(64) })).rejects.toThrow('CAD 结果已变化')
+    await expect(send({ ...save, form: { ...form, fit: { ...fit, depth: 2 } } })).rejects.toThrow(
+      '草案已变化',
+    )
+    await writeFile(original, 'changed')
+    await expect(send(save)).rejects.toThrow('原件已变化')
+    await writeFile(original, source)
+    expect(await readdir(dir)).not.toContain('V2.step')
+    const saved = await send(save)
+    expect(saved).toMatchObject({
+      file: 'V2.step',
+      hash: digest(await readFile(join(dir, 'V2.step'))),
+    })
+    expect(execute).toHaveBeenCalledTimes(1)
+    await expect(send(save)).rejects.toThrow('变化')
+  })
+}, 60000)
+
+it.runIf(process.env.CCLINK_FORM_STEP)(
+  'round trips a local STEP via real Blender and CAD in one work, resuming the same feature without stacking',
+  async () => {
+    await sample(process.env.CCLINK_FORM_STEP!, async ({ action, path: original, tasks, root }) => {
+      const digest = (b: Buffer) => createHash('sha256').update(b).digest('hex')
+      const source = await action({ kind: 'inspectAssembly', path: original })
+      if (source.kind !== 'inspectAssembly') throw Error('no source')
+      const imported = await action({
+        kind: 'import',
+        path: original,
+        setup: {
+          title: '外形',
+          goal: '核对',
+          assembly: [
+            {
+              path: '结构/原件 A.STP',
+              solid: 0,
+              role: 'target',
+              hash: source.hash,
+              rotation: [0, 0, 0],
+              offset: [0, 0, 0],
+            },
+          ],
+        },
+      })
+      if (imported.kind !== 'import') throw Error('import')
+      const { path } = imported
+      const target = join(
+        root,
+        (await tasks.read(path, root)).document!.properties.resources.find(
+          (r) => r.access === 'write',
+        )!.path,
+      )
+      const read = (f: string) => readFile(join(target, f))
+      let previous = ''
+      const linked = process.env.CCLINK_FORM_LINKED
+        ? outerForm.parse(JSON.parse(process.env.CCLINK_FORM_LINKED))
+        : null
+      if (linked && !linked.fit) throw Error('CCLINK_FORM_LINKED requires a speaker slot')
+      for (const [n, rise] of (linked ? [linked.rise, -0.2] : [0.4, 0.55]).entries()) {
+        const task = await tasks.read(path, root)
+        const form = {
+          point: JSON.parse(process.env.CCLINK_FORM_POINT ?? '[0,0,20]'),
+          length: 3,
+          width: 1.5,
+          angle: 0,
+          ...linked,
+          ...(linked?.fit && n ? { fit: { ...linked.fit, depth: 0.25 } } : {}),
+          rise,
+        }
+        const req = {
+          path,
+          expectedHash: task.hash,
+          form,
+          resume: !!n,
+          previewHash: digest(await read('model.stl')),
+        }
+        const draft = await action({ kind: 'formDraft', ...req })
+        if (draft.kind !== 'outerForm') throw Error('draft')
+        const result = await action({ kind: 'formCad', ...req, draft: draft.proof })
+        if (result.kind !== 'outerForm') throw Error('cad')
+        expect(result.report?.rise).toBeCloseTo(rise, 3)
+        if (linked) {
+          console.info('Linked STEP readback', result.report)
+          expect(result.report?.faces).toBeGreaterThan(1)
+          expect(result.report?.samples).toBeGreaterThan(9)
+          expect(result.report?.pocket?.overlapAfter).toBe(0)
+          expect(result.report?.pocket?.wall).toBeGreaterThanOrEqual(linked.fit!.minWall)
+        }
+        const save = { kind: 'formSave' as const, ...req, draft: draft.proof, proof: result.proof }
+        const saved = await action(save)
+        if (saved.kind !== 'saveVersion') throw Error('save')
+        expect(saved.file).toBe('V' + (n + 2) + '.step')
+        expect(digest(await read('model.step'))).toBe(saved.hash)
+        expect(digest(await read('base.step'))).toBe(saved.hash)
+        expect((await tasks.read(path, root)).document?.properties.status).toBe('waiting')
+        await expect(action(save)).rejects.toThrow('变化')
+        if (n) expect(digest(await read('V2.step'))).toBe(previous)
+        previous = saved.hash
+      }
+    })
+  },
+  process.env.CCLINK_FORM_LINKED ? 1800000 : 240000,
+)

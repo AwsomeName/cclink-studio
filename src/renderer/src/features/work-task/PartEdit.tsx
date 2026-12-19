@@ -1,3 +1,16 @@
+import {
+  useAssemblyMeshes,
+  useAssemblyView,
+  inspectFiles,
+  type AssemblyLayer,
+} from './assembly-view'
+import {
+  assemblyBaseline,
+  instanceName,
+  type AssemblyInstance,
+} from '@shared/work-task/work-task-file'
+import { useOuterForm } from './OuterForm'
+import { savedSteps } from '@shared/cad/speaker-fit'
 import { cablePath } from '@shared/cad/hinge-cable'
 import { hingeAxis } from '@shared/cad/hinge'
 import { gitStep } from './git-step'
@@ -146,7 +159,11 @@ export function PartEditTop({
   records,
   status,
   partDir,
+  root,
+  assembly,
 }: {
+  root: string
+  assembly?: AssemblyInstance[]
   state: PartEditState
   taskPath: string
   title: string
@@ -168,11 +185,103 @@ export function PartEditTop({
     partPath: partDir,
     disabled: status === 'running' || status === 'dropped',
   })
-  const fixture = fitOpen ? speaker.fixture : emptyFixture
   const before = state.before
   const after = state.after
   const generated = partGenerated(state)
-  const effectiveView: View = fitOpen || !generated ? 'after' : view
+  const target = assembly?.findIndex((i) => i.role === 'target') ?? -1
+  const scope = useAssemblyView(taskPath, target)
+  const assembled = useAssemblyMeshes(root, assembly)
+  const history = savedSteps(records)
+  const [historic, setHistoric] = useState<{ file: string; buffer: ArrayBuffer } | null>(null)
+  const [saving, setSaving] = useState(false)
+  const saved = history.find((v) => v.revision === after?.revision?.id)
+  const form = useOuterForm({
+    path: taskPath,
+    hash,
+    confirmedFit: speaker.confirmedFit,
+    source: after?.stl,
+    prior: after?.revision?.outerForm,
+    picked,
+    clear: () => setPicked(null),
+    available:
+      !!assembly &&
+      !!assembled?.meshes &&
+      !!after?.stl &&
+      (!generated || !!saved) &&
+      !saving &&
+      !fitOpen &&
+      !historic &&
+      (status === 'draft' || status === 'waiting'),
+    visible: scope.selected === target && !scope.hidden.includes(target) && !scope.exploded,
+    version: assemblyBaseline(assembly ?? []) + history.length + 1,
+  })
+  const fixture: Fixture = fitOpen
+    ? speaker.fixture
+    : form.fit && scope.selected === target && !scope.exploded
+      ? { ...emptyFixture, fit: form.fit, point: form.fit, clip: form.section ? 'wire' : null }
+      : emptyFixture
+  const saveVersion = async () => {
+    if (!after?.revision) return
+    setSaving(true)
+    try {
+      const r = await window.cclinkStudio.workTask.designStep({
+        kind: 'saveVersion',
+        path: taskPath,
+        expectedHash: hash,
+        revision: after.revision.id,
+      })
+      if (!r.success) throw Error(r.error)
+      if (r.data.kind === 'saveVersion') toast('已保存 ' + partDir + '/' + r.data.file, 'success')
+    } catch (e) {
+      toast(String(e), 'error')
+    } finally {
+      setSaving(false)
+    }
+  }
+  const review = async (file: string) => {
+    if (!file) {
+      setHistoric(null)
+      return
+    }
+    setSaving(true)
+    try {
+      const rel = partDir.slice(root.replace(/\/+$/, '').length + 1) + '/' + file
+      const [item] = await inspectFiles(root, [rel], () => false)
+      if (!item || item.hash !== history.find((v) => v.file === file)?.hash)
+        throw Error('版本文件已改变')
+      setHistoric({ file, buffer: item.buffer })
+    } catch (e) {
+      toast(String(e), 'error')
+    } finally {
+      setSaving(false)
+    }
+  }
+  const layer: AssemblyLayer | undefined =
+    !fitOpen && assembled?.meshes
+      ? {
+          ...scope,
+          camera: scope.exploded || scope.isolate ? undefined : scope.camera,
+          meshes: assembled.meshes,
+          onSelect: (index) => {
+            scope.update({ selected: index })
+            if (index !== target) setPicked(null)
+          },
+          remember:
+            scope.exploded || scope.isolate ? undefined : (camera) => scope.update({ camera }),
+        }
+      : undefined
+  const effectiveView: View = fitOpen || form.editing || !generated ? 'after' : view
+  useEffect(() => {
+    if (
+      assembly &&
+      !fitOpen &&
+      (scope.selected !== target ||
+        scope.hidden.includes(target) ||
+        scope.exploded ||
+        effectiveView === 'before')
+    )
+      setPicked(null)
+  }, [assembly, fitOpen, scope.selected, scope.hidden, scope.exploded, effectiveView, target])
   const beforeSize = size(before?.revision)
   const afterSize = size(after?.revision)
 
@@ -197,16 +306,98 @@ export function PartEditTop({
   return (
     <div className="part-edit-top">
       <div className="part-edit-bar" role="toolbar" aria-label="零件视图">
-        {after?.revision && <strong>{cadScriptVersionLabel(after.revision)}</strong>}
+        {assembly && (
+          <>
+            {form.buttons}
+            <strong>修改件 · {instanceName(assembly[target])}</strong>
+            {assembled?.error ? (
+              <span role="alert">{assembled.error}</span>
+            ) : !assembled ? (
+              '载入装配…'
+            ) : fitOpen ? (
+              '单件试配'
+            ) : (
+              <span>整机 {assembly.length} 件</span>
+            )}
+            <small>基线 V{assemblyBaseline(assembly)}</small>
+            {history.length > 0 && (
+              <select
+                aria-label="回看零件版本"
+                disabled={saving || fitOpen || form.editing}
+                value={historic?.file ?? ''}
+                onChange={(e) => {
+                  setPicked(null)
+                  void review(e.target.value)
+                }}
+              >
+                <option value="">当前工作件</option>
+                {history.map((v) => (
+                  <option key={v.file}>{v.file}</option>
+                ))}
+              </select>
+            )}
+            {form.editing ? null : saved ? (
+              <span title={partDir + '/' + saved.file}>已采纳 {saved.file}</span>
+            ) : (
+              generated &&
+              !fitOpen &&
+              !historic &&
+              status !== 'done' && (
+                <button
+                  className="primary"
+                  disabled={
+                    saving ||
+                    status !== 'waiting' ||
+                    !assembled?.meshes ||
+                    effectiveView === 'before' ||
+                    scope.hidden.includes(target) ||
+                    (scope.isolate && scope.selected !== target) ||
+                    scope.exploded
+                  }
+                  onClick={() => void saveVersion()}
+                >
+                  采纳并保存 V{assemblyBaseline(assembly) + history.length + 1}
+                </button>
+              )
+            )}
+            {status === 'draft' && !form.editing && <span>在右侧发送修改要求</span>}
+          </>
+        )}
+        {after?.revision && !historic && !saved && (
+          <strong>
+            {assembly
+              ? '候选 · ' + formatPartSize(after.revision)
+              : cadScriptVersionLabel(after.revision)}
+          </strong>
+        )}
         <button
           type="button"
+          disabled={!!historic || form.editing}
           aria-pressed={fitOpen}
           className={fitOpen ? 'primary' : ''}
           onClick={() => setFitOpen(!fitOpen)}
         >
           {fitOpen ? '收起试配' : '测量 · 喇叭安装'}
         </button>
-        {generated && !fitOpen && (
+        {fitOpen && assembly && !historic && (status === 'draft' || status === 'waiting') && (
+          <button
+            type="button"
+            title="先在试配面板填齐参数并勾选已核对，再选择外壁"
+            disabled={!speaker.confirmedFit || (generated && !saved) || !assembled?.meshes}
+            onClick={() => {
+              setFitOpen(false)
+              scope.update({
+                selected: target,
+                exploded: false,
+                hidden: scope.hidden.filter((i) => i !== target),
+              })
+              form.startLinked()
+            }}
+          >
+            联动调整外形
+          </button>
+        )}
+        {generated && !historic && !fitOpen && !form.editing && (
           <span className="part-edit-views" role="radiogroup" aria-label="显示">
             {(
               [
@@ -235,7 +426,14 @@ export function PartEditTop({
               <button type="button" className="primary" onClick={() => void tellAgent()}>
                 告诉 Agent 这里
               </button>
-              <button type="button" onClick={() => setPicked(null)}>
+              <button
+                type="button"
+                disabled={form.readOnly}
+                onClick={() => {
+                  form.onPick()
+                  setPicked(null)
+                }}
+              >
                 清除
               </button>
             </>
@@ -244,9 +442,12 @@ export function PartEditTop({
           )}
         </span>
       </div>
+      {form.panel}
       <div className="part-edit-stage">
         <div className="part-edit-canvas">
-          {state.error ? (
+          {assembly && !assembled && !fitOpen ? (
+            <p className="work-task-empty">正在恢复整机…</p>
+          ) : state.error ? (
             <p className="work-task-empty">读取零件失败：{state.error}</p>
           ) : !after?.stl && !before?.stl ? (
             <p className="work-task-empty">
@@ -254,25 +455,48 @@ export function PartEditTop({
             </p>
           ) : (
             <PartViewer
+              key={
+                assembly
+                  ? fitOpen
+                    ? 'fixture'
+                    : scope.isolate
+                      ? 'isolated' + scope.selected
+                      : scope.exploded
+                        ? 'exploded'
+                        : 'assembly'
+                  : 'single'
+              }
               fixture={fixture}
+              layer={layer}
+              patch={form.patch}
+              inward={form.inward}
+              readOnly={form.readOnly || !!historic || effectiveView === 'before'}
               current={
-                fixture.candidate ?? (effectiveView === 'before' ? null : (after?.stl ?? null))
+                form.current ??
+                historic?.buffer ??
+                fixture.candidate ??
+                (effectiveView === 'before' ? null : (after?.stl ?? null))
               }
               ghost={
-                fixture.candidate && fixture.overlay
-                  ? after?.stl
-                  : effectiveView === 'after'
-                    ? null
-                    : effectiveView === 'before'
+                historic
+                  ? null
+                  : fixture.candidate && fixture.overlay
+                    ? after?.stl
+                    : effectiveView === 'after'
                       ? null
-                      : before?.stl
+                      : effectiveView === 'before'
+                        ? null
+                        : before?.stl
               }
               solidBefore={effectiveView === 'before' ? (before?.stl ?? null) : null}
-              picked={picked}
-              onPick={setPicked}
+              picked={form.editing && (form.patch || form.current) ? null : picked}
+              onPick={(p) => {
+                form.onPick()
+                setPicked(p)
+              }}
             />
           )}
-          {generated && !fitOpen && beforeSize && afterSize && (
+          {generated && !historic && !fitOpen && !form.editing && beforeSize && afterSize && (
             <div className="part-edit-badges" aria-label="尺寸变化">
               {(['x', 'y', 'z'] as const).map((axis) => {
                 const delta = afterSize[axis] - beforeSize[axis]
@@ -294,7 +518,7 @@ export function PartEditTop({
               </span>
             </div>
           )}
-          {generated && effectiveView === 'overlay' && (
+          {generated && !historic && effectiveView === 'overlay' && (
             <div className="part-edit-legend">
               <span className="after">改后</span>
               <span className="before">改前</span>
@@ -330,7 +554,11 @@ function meshFrom(buffer: ArrayBuffer, material: THREE.Material): THREE.Mesh {
  * Part coordinates stay the file's own (mm, Z up): the group only turns Z-up into three.js Y-up
  * and is never scaled, so a picked point is exactly where the script's EdgeFinder will look.
  */
-function PartViewer({
+export function PartViewer({
+  inward,
+  patch,
+  layer,
+  readOnly,
   fixture,
   current,
   ghost,
@@ -338,6 +566,10 @@ function PartViewer({
   picked,
   onPick,
 }: {
+  inward?: boolean
+  patch?: ArrayBuffer
+  layer?: AssemblyLayer
+  readOnly?: boolean
   fixture: Fixture
   current: ArrayBuffer | null
   ghost: ArrayBuffer | null | undefined
@@ -355,6 +587,10 @@ function PartViewer({
     renderer: THREE.WebGLRenderer
     fitted: boolean
   } | null>(null)
+  const layerRef = useRef(layer)
+  layerRef.current = layer
+  const readOnlyRef = useRef(readOnly)
+  readOnlyRef.current = readOnly
   const pickingRef = useRef(fixture.picking)
   pickingRef.current = fixture.picking
   const frameMesh = useRef<THREE.Mesh | null>(null)
@@ -416,6 +652,13 @@ function PartViewer({
         picking.apply(local.toArray())
         return
       }
+      const index = hit.object.userData.instance
+      if (layerRef.current && typeof index === 'number') {
+        const point = part.worldToLocal(hit.point.clone()).sub(hit.object.userData.explosion)
+        layerRef.current.onSelect(index, { x: point.x, y: point.y, z: point.z })
+        if (!hit.object.userData.working || layerRef.current.exploded) return
+      }
+      if (readOnlyRef.current) return
       onPickRef.current({ x: local.x, y: local.y, z: local.z })
     }
     renderer.domElement.addEventListener('pointerdown', onDown)
@@ -424,6 +667,13 @@ function PartViewer({
     return () => {
       renderer.domElement.removeEventListener('pointerdown', onDown)
       renderer.domElement.removeEventListener('pointerup', onUp)
+      if (sceneRef.current?.fitted)
+        layerRef.current?.remember?.({
+          position: camera.position.toArray(),
+          target: controls.target.toArray(),
+          near: camera.near,
+          far: camera.far,
+        })
       stage.dispose()
       sceneRef.current = null
     }
@@ -439,7 +689,39 @@ function PartViewer({
         disposeObject(child)
       }
     const solid = current ?? solidBefore
-    if (solid) {
+    const target = layer?.meshes.findIndex((i) => i.role === 'target') ?? -1
+    const visible = (i: number) =>
+      !layer || (!layer.hidden.includes(i) && (!layer.isolate || i === layer.selected))
+    const explosion = (i: number) =>
+      new THREE.Vector3(0, 0, layer?.exploded ? (i - target) * 12 : 0)
+    if (layer) {
+      for (const [index, item] of layer.meshes.entries()) {
+        if ((solid && index === target) || !visible(index)) continue
+        const mesh = meshFrom(
+          item.buffer,
+          new THREE.MeshStandardMaterial({
+            color:
+              index === layer.selected
+                ? 0x3987ff
+                : item.role === 'target'
+                  ? 0x8dd5ff
+                  : item.role === 'reference'
+                    ? 0x64c2ae
+                    : 0x909aac,
+            side: THREE.DoubleSide,
+          }),
+        )
+        mesh.rotation.set(
+          ...(item.rotation.map((v) => THREE.MathUtils.degToRad(v)) as [number, number, number]),
+          'ZYX',
+        )
+        const delta = explosion(index)
+        mesh.position.fromArray(item.offset).add(delta)
+        mesh.userData = { pickable: true, instance: index, explosion: delta }
+        part.add(mesh)
+      }
+    }
+    if (solid && visible(target)) {
       const mesh = meshFrom(
         solid,
         new THREE.MeshStandardMaterial({
@@ -449,7 +731,12 @@ function PartViewer({
           side: THREE.DoubleSide,
         }),
       )
-      mesh.userData.pickable = true
+      mesh.userData = {
+        pickable: true,
+        instance: target,
+        working: true,
+        explosion: explosion(target),
+      }
       part.add(mesh)
       // Feature edges keep holes and fillets readable under flat lighting.
       const edges = new THREE.LineSegments(
@@ -458,7 +745,23 @@ function PartViewer({
       )
       part.add(edges)
     }
-    if (ghost) {
+    if (patch && visible(target)) {
+      const overlay = meshFrom(
+        patch,
+        new THREE.MeshStandardMaterial({
+          color: inward ? 0xff9960 : 0x21d3af,
+          depthTest: !inward,
+          transparent: !!inward,
+          opacity: inward ? 0.8 : 1,
+          depthWrite: !inward,
+          roughness: 0.45,
+          side: THREE.DoubleSide,
+        }),
+      )
+      overlay.renderOrder = 4
+      part.add(overlay)
+    }
+    if (ghost && visible(target)) {
       const source = meshFrom(ghost, new THREE.MeshBasicMaterial())
       const mesh = new THREE.LineSegments(
         new THREE.EdgesGeometry(source.geometry, 30),
@@ -477,10 +780,23 @@ function PartViewer({
       part.add(mesh)
     }
     // Fit the camera once, so switching 改前/改后 keeps the viewpoint.
-    const box = new THREE.Box3().setFromObject(part)
+    // Box3 also includes invisible children. The pick marker starts at the
+    // assembly origin, which can be far from the actual temple.
+    part.updateWorldMatrix(true, true)
+    const box = new THREE.Box3()
+    for (const child of part.children) if (child !== marker) box.expandByObject(child)
     if (!box.isEmpty()) {
       const sphere = box.getBoundingSphere(new THREE.Sphere())
       marker.scale.setScalar(Math.max(sphere.radius * 0.025, 0.2))
+      if (!view.fitted && layer?.camera) {
+        camera.position.fromArray(layer.camera.position)
+        controls.target.fromArray(layer.camera.target)
+        camera.near = layer.camera.near
+        camera.far = layer.camera.far
+        camera.updateProjectionMatrix()
+        controls.update()
+        view.fitted = true
+      }
       if (!view.fitted) {
         const aspect = Math.min(1, Math.max(0.4, camera.aspect))
         const distance =
@@ -499,7 +815,18 @@ function PartViewer({
         view.fitted = true
       }
     }
-  }, [current, ghost, solidBefore])
+  }, [
+    current,
+    ghost,
+    solidBefore,
+    patch,
+    inward,
+    layer?.meshes,
+    layer?.hidden,
+    layer?.selected,
+    layer?.isolate,
+    layer?.exploded,
+  ])
 
   useEffect(() => {
     const view = sceneRef.current
@@ -710,7 +1037,19 @@ function PartViewer({
       view.part.remove(speaker)
       disposeObject(speaker)
     }
-  }, [fixture.fit, fixture.show, current, ghost, solidBefore])
+  }, [
+    fixture.fit,
+    fixture.show,
+    current,
+    ghost,
+    solidBefore,
+    patch,
+    layer?.meshes,
+    layer?.selected,
+    layer?.hidden,
+    layer?.exploded,
+    layer?.isolate,
+  ])
 
   useEffect(() => {
     const marker = sceneRef.current?.marker

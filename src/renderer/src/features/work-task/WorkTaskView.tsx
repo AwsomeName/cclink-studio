@@ -1,6 +1,6 @@
 import { benchTag } from '@shared/cad/cable-bench'
 import { gitStep } from './git-step'
-import { lastFit } from '@shared/cad/speaker-fit'
+import { lastFit, savedSteps } from '@shared/cad/speaker-fit'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   WORK_TASK_MODE_LABEL,
@@ -9,7 +9,7 @@ import {
 } from '@shared/work-task/work-task-file'
 import type { WorkTaskSnapshotDto } from '@shared/ipc/work-task'
 import { isMarkdownDocumentPath } from '@shared/markdown-document'
-import { useTabStore, useWorkspaceStore } from '../../stores'
+import { useTabStore, useWorkspaceStore, useUIStore } from '../../stores'
 import { useToastStore } from '../../components/common/Toast'
 import { MarkdownEditor } from '../../components/workbench/MarkdownEditor'
 import type { Tab } from '../../types'
@@ -20,6 +20,7 @@ import { PublishingStrip, PublishingTop, usePublishingAffair } from './Publishin
 import { PartEditSteps, PartEditTop, partEditSteps, usePartEdit } from './PartEdit'
 import { AiVideoChanges, AiVideoTop, aiVideoSteps, useAiVideo, useAutoRender } from './AiVideo'
 import { isLongtermPath } from '@shared/work-task/longterm-task-file'
+import { workModeForMode } from './work-modes'
 import { StatusDot } from './ShortWorkSidebar'
 import { showWorkTaskConversation, startWorkTaskRun } from './work-task-actions'
 import './work-task.css'
@@ -142,6 +143,10 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
   const commitStep = gitStep(status, snapshot?.git)
   const part = usePartEdit(path, root, writable[0]?.path ?? null, snapshot?.hash ?? '', isPart)
   const partSteps = isPart ? partEditSteps(status, part, snapshot?.git) : []
+  const accepted =
+    !properties?.assembly ||
+    (savedSteps(document?.records ?? []).at(-1)?.revision === part.after?.revision?.id &&
+      !!part.after?.revision)
   const partVerified = partSteps.find((step) => step.key === 'verify')?.state === 'done'
   const isVideo = properties?.mode === 'ai-video'
   const video = useAiVideo(path, root, writable[0]?.path ?? null, snapshot?.hash ?? '', isVideo)
@@ -168,10 +173,36 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
     isBoard,
   )
 
-  // Entering the task shows its own conversation on the right (no new session just by looking).
+  // Assembly setup opens a bound draft. Tab changes restore its session without sending a run.
   useEffect(() => {
     if (!properties || !isActive) return
-    void showWorkTaskConversation(path, properties.title, { create: false }).catch(() => undefined)
+    const assembly = properties.assembly
+    const current = () => {
+      const ref = useWorkspaceStore.getState().activeWorkspaceRef
+      return (
+        useTabStore.getState().activeTabId === tab.id && ref.kind === 'local' && ref.path === root
+      )
+    }
+    if (isPart && root && current()) {
+      useUIStore.getState().showPanel('product-shape')
+      if (!tab.pinned) useTabStore.getState().setTabPinned(tab.id, true)
+    } else if (current() && useUIStore.getState().activePanel === 'product-shape') {
+      const entry = workModeForMode(properties.mode)
+      if (entry) useUIStore.getState().showPanel(entry.panel)
+    }
+    let disposed = false
+    if (assembly) useUIStore.getState().setAgentPanelMode('hidden', 'user')
+    void showWorkTaskConversation(path, properties.title, {
+      create: !!assembly && status !== 'done' && status !== 'dropped',
+      current: () => !disposed && current(),
+      draft:
+        assembly && status === 'draft' ? document?.goal.split('\n已按装配位置提取')[0] : undefined,
+    }).catch((e) => {
+      if (!disposed && assembly && current()) toast('会话绑定失败：' + String(e), 'error')
+    })
+    return () => {
+      disposed = true
+    }
     // Only when the task (not every refresh) changes.
   }, [path, properties?.id, isActive])
 
@@ -416,13 +447,17 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
           <button
             type="button"
             className="primary"
-            disabled={busy !== null || (isPart && !partVerified) || (isVideo && !videoRendered)}
+            disabled={
+              busy !== null || !accepted || (isPart && !partVerified) || (isVideo && !videoRendered)
+            }
             title={
-              isPart && !partVerified
-                ? '新外形还没有通过核验'
-                : isVideo && !videoRendered
-                  ? '新成片还没有渲染完成'
-                  : undefined
+              !accepted
+                ? '请先采纳并保存零件版本'
+                : isPart && !partVerified
+                  ? '新外形还没有通过核验'
+                  : isVideo && !videoRendered
+                    ? '新成片还没有渲染完成'
+                    : undefined
             }
             onClick={() => void complete()}
           >
@@ -450,10 +485,16 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
       <header className="work-task-header">
         <StatusDot status={status} />
         <h2 title={snapshot.relativePath}>{properties.title}</h2>
-        <span className="work-task-chip">{WORK_TASK_MODE_LABEL[properties.mode]}</span>
+        <span className="work-task-chip">
+          {properties.assembly ? '产品设计' : WORK_TASK_MODE_LABEL[properties.mode]}
+        </span>
         <span className={`work-task-chip work-task-status-${status}`} role="status">
           {isPart ? 'AI 工作 · ' : ''}
-          {status ? WORK_TASK_STATUS_LABEL[status] : ''}
+          {properties.assembly && status === 'draft'
+            ? '待发送'
+            : status
+              ? WORK_TASK_STATUS_LABEL[status]
+              : ''}
         </span>
         {isPart && lastFit(document.records) ? (
           <span className="work-task-header-path">有试装件 · 查看试配记录</span>
@@ -532,7 +573,9 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
           )}
           {resources
             .filter(
-              (item) => !(isPart && item.access === 'write' && item.path.startsWith('产品设计/')),
+              (item) =>
+                !properties.assembly &&
+                !(isPart && item.access === 'write' && item.path.startsWith('产品设计/')),
             )
             .map((item) => (
               <button
@@ -556,6 +599,8 @@ function WorkTaskDetail({ tab, path }: { tab: Tab; path: string }): React.ReactE
             <AiVideoTop state={video} />
           ) : resource === PART_TAB ? (
             <PartEditTop
+              root={root!}
+              assembly={properties.assembly}
               partDir={root + '/' + writable[0]?.path}
               key={properties.id}
               state={part}

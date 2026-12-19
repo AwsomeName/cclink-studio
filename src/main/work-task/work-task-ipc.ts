@@ -1,3 +1,4 @@
+import { savedSteps } from '../../shared/cad/speaker-fit'
 import { designStep } from './step-design'
 import { workTaskIpcContracts } from '../../shared/ipc/work-task-contract'
 import {
@@ -104,7 +105,7 @@ export function registerWorkTaskIpc(options: {
           event.sender.removeListener('destroyed', cancel)
         }
       },
-      ['import', 'export', 'trial', 'bench'].includes(input.kind),
+      ['import', 'export', 'trial', 'bench', 'saveVersion', 'formSave'].includes(input.kind),
     ),
   )
   registerTrustedIpcContract(workTaskIpcContracts.list, guard, async (event) => {
@@ -252,6 +253,27 @@ export function registerWorkTaskIpc(options: {
         throw new Error('只有「等你确认」的短工作才能完成；Agent 还在修改时请等它结束')
       // 零件修改: only a shape that passed the kernel's check may be committed.
       if (properties.mode === 'part-edit') await assertPartVerified(root, properties.resources)
+      if (properties.assembly) {
+        const saved = savedSteps(current.document!.records).at(-1)
+        if (!saved) throw Error('请先采纳并保存当前零件版本')
+        const dir = join(root, properties.resources.find((r) => r.access === 'write')!.path)
+        const meta = await fileService.createAuthorizedFileSnapshot(join(dir, 'revision.json'))
+        try {
+          const rev = cadScriptRevision.parse(JSON.parse(await readFile(meta.snapshotPath, 'utf8')))
+          if (rev.id !== saved.revision || rev.outputHash !== saved.hash)
+            throw Error('当前版本尚未采纳')
+          for (const file of [saved.file, 'model.step']) {
+            const snap = await fileService.createAuthorizedFileSnapshot(join(dir, file))
+            try {
+              if (snap.hash !== saved.hash) throw Error('已保存的 STEP 与工作件不一致')
+            } finally {
+              await snap.cleanup()
+            }
+          }
+        } finally {
+          await meta.cleanup()
+        }
+      }
       // Record completion first so the commit carries the finished task file.
       const done = await service.transition(
         input.path,

@@ -1,3 +1,4 @@
+import { outerForm } from './outer-form'
 import { z } from 'zod'
 
 /** Versions written by `cad_run_script` live in `<workspace>/产品造型/<id>/`. */
@@ -64,6 +65,14 @@ export const cadScriptRevision = z.strictObject({
   partName: z.string().min(1).max(60),
   generation: z.number().int().min(1),
   brief: z.string(),
+  outputHash: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+  previewHash: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
   codeHash: z.string().regex(/^[a-f0-9]{64}$/),
   base: z
     .strictObject({
@@ -71,6 +80,9 @@ export const cadScriptRevision = z.strictObject({
       hash: z.string().regex(/^[a-f0-9]{64}$/),
     })
     .nullable(),
+  outerForm: z
+    .strictObject({ form: outerForm, source: z.string().regex(/^[a-f0-9]{64}$/) })
+    .optional(),
   engine: z.string(),
   createdAt: z.string(),
   measurements: cadScriptMeasurements,
@@ -79,6 +91,11 @@ export type CadScriptRevision = z.infer<typeof cadScriptRevision>
 
 /** Everything the worker sends back on success; files are already in the job directory. */
 export interface CadScriptWorkerSuccess {
+  /** Private import receipt used only by the built-in outer form preview. */
+  formBasis?: { step: string; mesh: string; bounds: number[][]; brep: string }
+  formFrame?: import('./outer-form').FormFrame
+  formReport?: import('./outer-form').FormReport
+  assemblySizes?: number[][]
   motion?: import('./hinge').MotionReport
   surface?: import('./speaker-fit').SurfacePoint
   contact?: Extract<import('./speaker-fit').DesignResult, { kind: 'check' }>

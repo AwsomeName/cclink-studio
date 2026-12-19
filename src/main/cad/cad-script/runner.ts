@@ -1,9 +1,19 @@
+import { createHash } from 'node:crypto'
+import { enclosure } from './shape-bounds'
 import { createRequire } from 'node:module'
 import { readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import vm from 'node:vm'
-import type { CadScriptMeasurements, CadScriptWorkerResult } from '../../../shared/cad/cad-script'
+import type {
+  CadScriptMeasurements,
+  CadScriptWorkerResult,
+  CadScriptWorkerSuccess,
+} from '../../../shared/cad/cad-script'
 
+import type { FormProgress } from './form-phases'
+import { formFrame, rebuildForm } from './outer-form'
+import { motionBlocked } from '../../../shared/cad/hinge'
+import type { FormReport } from '../../../shared/cad/outer-form'
 import { inspectMotion } from './hinge-motion'
 import { references, buildPocket, section, checkContact, locateSurface } from './speaker-geometry'
 import type { DesignJob } from '../../../shared/cad/speaker-fit'
@@ -18,6 +28,7 @@ export interface CadScriptJob {
   lidPath?: string
   framePath?: string
   design?: DesignJob
+  formBasis?: CadScriptWorkerSuccess['formBasis']
   code: string
   jobDir: string
   /** Absolute path of a STEP copy inside jobDir; exposed to the script as `base`. */
@@ -92,8 +103,13 @@ function countSolids(shape: Replicad, oc: OpenCascade): number {
   return count
 }
 
-function measure(shape: Replicad, r: Replicad, oc: OpenCascade): CadScriptMeasurements {
-  const [[minX, minY, minZ], [maxX, maxY, maxZ]] = shape.boundingBox.bounds as number[][]
+function measure(
+  shape: Replicad,
+  r: Replicad,
+  oc: OpenCascade,
+  bounds = shape.boundingBox.bounds,
+): CadScriptMeasurements {
+  const [[minX, minY, minZ], [maxX, maxY, maxZ]] = bounds as number[][]
   const analyzer = new oc.BRepCheck_Analyzer(shape.wrapped, true, false)
   const valid = Boolean(analyzer.IsValid())
   analyzer.delete()
@@ -116,7 +132,10 @@ function measure(shape: Replicad, r: Replicad, oc: OpenCascade): CadScriptMeasur
  * Runs one modelling script and writes model.step / model.stl into jobDir.
  * Never throws: every failure becomes a message the Agent can act on.
  */
-export async function runCadScript(job: CadScriptJob): Promise<CadScriptWorkerResult> {
+export async function runCadScript(
+  job: CadScriptJob,
+  progress?: FormProgress,
+): Promise<CadScriptWorkerResult> {
   const logs: string[] = []
   const log = (...items: unknown[]) => {
     if (logs.length < 50)
@@ -135,20 +154,112 @@ export async function runCadScript(job: CadScriptJob): Promise<CadScriptWorkerRe
   }
   const { r, oc, engine } = loaded
   try {
-    const base = job.basePath ? await r.importSTEP(new Blob([await readFile(job.basePath)])) : null
+    // The import worker can supply a lightweight copy for the tangent
+    // grid. The final CAD edit always opens the authorized STEP itself.
+    const basis = job.design?.kind === 'formFrame' ? job.formBasis : undefined
+    let base: Replicad | null = null
+    if (basis) {
+      try {
+        base = r.deserializeShape(basis.brep)
+      } catch {
+        return runCadScript({ ...job, formBasis: undefined }, progress)
+      }
+    } else if (job.basePath) base = await r.importSTEP(new Blob([await readFile(job.basePath)]))
+    let placedHash: string | undefined
     if (job.design) {
       if (!base) throw Error('缺少 STEP')
-      const measurements = measure(base, r, oc)
-      if (!measurements.valid || measurements.solidCount !== 1 || !(measurements.volumeMm3 > 0))
+      const placement = job.design.kind === 'baseline' ? job.design.placement : undefined
+      if (job.design.kind === 'inspectAssembly' || placement) {
+        const solids: Replicad[] = []
+        const explorer = new oc.TopExp_Explorer(
+          base.wrapped,
+          oc.TopAbs_ShapeEnum.TopAbs_SOLID,
+          oc.TopAbs_ShapeEnum.TopAbs_SHAPE,
+        )
+        try {
+          for (; explorer.More(); explorer.Next()) {
+            if (solids.length >= 32) throw Error('每个装配最多支持 32 个实体')
+            solids.push(r.cast(explorer.Current()))
+          }
+        } finally {
+          explorer.delete()
+        }
+        if (!solids.length) throw Error('文件没有封闭实体')
+        if (job.design.kind === 'inspectAssembly') {
+          const assemblySizes: number[][] = []
+          let total = 0
+          for (const [i, solid] of solids.entries()) {
+            const info = measure(solid, r, oc)
+            if (!info.valid || info.volumeMm3 <= 0)
+              throw Error('实体 ' + (i + 1) + ' 无效，无法装配')
+            assemblySizes.push(Object.values(info.bounds.size))
+            const mesh = await solid.blobSTL({
+              tolerance: 0.03,
+              angularTolerance: 0.15,
+              binary: true,
+            })
+            total += mesh.size
+            if (total > 32 * 1024 * 1024) throw Error('装配网格过大，请分组选择')
+            await writeFile(join(job.jobDir, i + '.stl'), Buffer.from(await mesh.arrayBuffer()))
+          }
+          return { ok: true, measurements: measure(base, r, oc), assemblySizes, engine, logs }
+        }
+        if (placement) {
+          let target = solids[placement.solid]
+          if (!target) throw Error('所选实体不存在')
+          for (const [i, angle] of placement.rotation.entries()) {
+            if (angle)
+              target = target.rotate(
+                angle,
+                [0, 0, 0],
+                [
+                  [1, 0, 0],
+                  [0, 1, 0],
+                  [0, 0, 1],
+                ][i],
+              )
+          }
+          if (placement.offset.some(Boolean)) target = target.translate(placement.offset)
+          const bytes = await target.blobSTEP()
+          const step = Buffer.from(await bytes.arrayBuffer())
+          placedHash = createHash('sha256').update(step).digest('hex')
+          await writeFile(join(job.jobDir, 'model.step'), step)
+          base = (await r.importSTEP(bytes)) as Replicad
+        }
+      }
+      const bounds =
+        job.design.kind === 'formBuild'
+          ? enclosure(r, base)
+          : (basis?.bounds ?? base.boundingBox.bounds)
+      const measurements = measure(base, r, oc, bounds)
+      if (!measurements.valid || measurements.solidCount !== 1 || !(measurements.volumeMm3 > 0)) {
+        if (basis) return runCadScript({ ...job, formBasis: undefined }, progress)
         throw Error('需要一个有效封闭单件，请从装配中导出单件 STEP')
+      }
       const common = { ok: true as const, measurements, engine, logs }
+      if (job.design.kind === 'formFrame') {
+        const d = job.design
+
+        const frame = formFrame(r, base, d.form, bounds)
+        if (basis) return { ...common, formFrame: frame }
+        const mesh = await base.blobSTL({ tolerance: 0.015, angularTolerance: 0.1, binary: true })
+        if (mesh.size > 32 * 1024 * 1024) throw Error('外形参照过大，请选择更小的单件')
+        await writeFile(join(job.jobDir, 'reference.stl'), Buffer.from(await mesh.arrayBuffer()))
+        return { ...common, formFrame: frame }
+      }
       if (job.design.kind === 'measure') {
         return { ...common, sections: section(r, base, job.design.point, job.design.axis) }
       }
       if (job.design.kind === 'surface')
         return { ...common, surface: locateSurface(r, base, job.design.point) }
+      const fit =
+        job.design.kind === 'formBuild'
+          ? job.design.form.fit
+          : 'fit' in job.design
+            ? job.design.fit
+            : undefined
       let lid: Replicad | undefined
-      if ('fit' in job.design && job.design.fit?.lid) {
+      if (fit?.lid) {
         if (!job.lidPath) throw Error('请选择已定位的盖板 STEP')
         lid = (await r.importSTEP(new Blob([await readFile(job.lidPath)]))) as Replicad
         const info = measure(lid, r, oc)
@@ -157,12 +268,7 @@ export async function runCadScript(job: CadScriptJob): Promise<CadScriptWorkerRe
         const mesh = await lid.blobSTL({ tolerance: 0.03, angularTolerance: 0.15 })
         await writeFile(join(job.jobDir, 'lid.stl'), Buffer.from(await mesh.arrayBuffer()))
       }
-      const hinge =
-        job.design.kind === 'motion'
-          ? job.design.hinge
-          : 'fit' in job.design
-            ? job.design.fit?.hinge
-            : undefined
+      const hinge = job.design.kind === 'motion' ? job.design.hinge : fit?.hinge
       let frame: Replicad | undefined
       if (hinge) {
         if (!job.framePath) throw Error('缺少固定镜框 STEP')
@@ -173,7 +279,6 @@ export async function runCadScript(job: CadScriptJob): Promise<CadScriptWorkerRe
         const mesh = await frame.blobSTL({ tolerance: 0.03, angularTolerance: 0.15 })
         await writeFile(join(job.jobDir, 'frame.stl'), Buffer.from(await mesh.arrayBuffer()))
       }
-      const fit = 'fit' in job.design ? job.design.fit : null
       const checkMovement = (shell: Replicad) => {
         if (!fit || !hinge || !frame) return
         const refs = references(r, fit)
@@ -183,6 +288,62 @@ export async function runCadScript(job: CadScriptJob): Promise<CadScriptWorkerRe
           线束: refs.wire,
           盖板: lid ?? null,
         })
+      }
+      if (job.design.kind === 'formBuild') {
+        const d = job.design
+        const read = (s: Replicad) => measure(s, r, oc)
+        const intermediate = (s: Replicad) => measure(s, r, oc, enclosure(r, s))
+        const outer =
+          d.form.rise === 0
+            ? null
+            : await rebuildForm(
+                r,
+                base,
+                d.form,
+                d.curves,
+                fit ? intermediate : read,
+                d.frame,
+                progress,
+              )
+        const report: FormReport = outer?.report ?? {
+          added: 0,
+          removed: 0,
+          samples: 0,
+          rise: 0,
+          deviation: 0,
+          relief: 0,
+        }
+        // The slot is always evaluated on the rebuilt solid. Its existing floor,
+        // side, wire, closure and post-export checks remain mandatory.
+        if (fit && outer) progress?.('开槽及槽底核对')
+        const pocket = fit
+          ? await buildPocket(r, outer?.shape ?? base, fit, read, lid, progress)
+          : null
+        if (pocket && fit) {
+          const motion = checkMovement(pocket.shape)
+          if (hinge && (!motion || motionBlocked(motion)))
+            throw Error('修改后开合或跨铰链走线有风险，请调整再预览')
+          report.pocket = {
+            depth: fit.depth,
+            wall: pocket.report.wall,
+            removed: pocket.report.removed,
+            overlapAfter: pocket.report.overlapAfter,
+            lid: !!pocket.report.closure,
+            motion: !!motion,
+          }
+        }
+        const built = pocket ?? outer
+        if (!built) throw Error('请选择外形改动或喇叭槽')
+        const mesh = await built.shape.blobSTL({
+          tolerance: 0.01,
+          angularTolerance: 0.1,
+          binary: true,
+        })
+        if (outer && pocket && outer.bytes.length <= 32 * 1024 * 1024)
+          await writeFile(join(job.jobDir, 'exterior.step'), outer.bytes)
+        await writeFile(join(job.jobDir, 'model.step'), built.bytes)
+        await writeFile(join(job.jobDir, 'model.stl'), Buffer.from(await mesh.arrayBuffer()))
+        return { ...common, measurements: built.measurements, formReport: report }
       }
       if (job.design.kind === 'motion') {
         if (fit) {
@@ -207,8 +368,32 @@ export async function runCadScript(job: CadScriptJob): Promise<CadScriptWorkerRe
           : null
       if (pocket && hinge) pocket.report.motion = checkMovement(pocket.shape)
       const model = pocket?.shape ?? base
-      const mesh = await model.blobSTL({ tolerance: 0.03, angularTolerance: 0.15 })
-      await writeFile(join(job.jobDir, 'model.stl'), Buffer.from(await mesh.arrayBuffer()))
+      let brep: string | undefined
+      if (placedHash) {
+        try {
+          const data: string = base.serialize()
+          if (data.length <= 8 * 1024 * 1024) brep = data
+        } catch {
+          // The normal STEP path remains available for non-serializable models.
+        }
+      }
+      const mesh = await model.blobSTL(
+        brep
+          ? { tolerance: 0.015, angularTolerance: 0.1, binary: true }
+          : { tolerance: 0.03, angularTolerance: 0.15 },
+      )
+      const meshBytes = Buffer.from(await mesh.arrayBuffer())
+      await writeFile(join(job.jobDir, 'model.stl'), meshBytes)
+      if (placedHash && brep && meshBytes.length <= 32 * 1024 * 1024)
+        return {
+          ...common,
+          formBasis: {
+            step: placedHash,
+            mesh: createHash('sha256').update(meshBytes).digest('hex'),
+            bounds,
+            brep,
+          },
+        }
       if (pocket) await writeFile(join(job.jobDir, 'model.step'), pocket.bytes)
       return {
         ...common,

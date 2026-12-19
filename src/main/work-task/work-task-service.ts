@@ -52,6 +52,7 @@ export interface CreateWorkTaskInput {
   goal: string
   mode: WorkTaskMode
   resources: WorkTaskProperties['resources']
+  assembly?: WorkTaskProperties['assembly']
   requirements?: WorkTaskProperties['requirements']
   onFinish?: WorkTaskProperties['on_finish']
 }
@@ -167,6 +168,7 @@ export class WorkTaskService {
       status: 'draft',
       mode: input.mode,
       resources: input.resources,
+      assembly: input.assembly,
       requirements: input.requirements ?? [],
       on_finish: input.onFinish ?? 'confirm-then-commit',
       created: isoWithOffset(now),
@@ -208,6 +210,8 @@ export class WorkTaskService {
     >,
   ): Promise<WorkTaskSnapshot> {
     const current = await this.load(path, root, expectedHash)
+    if (current.document.properties.assembly && (patch.resources || patch.mode))
+      throw Error('已绑定装配，修改资源请新建工作')
     const next = workTaskProperties.parse({ ...current.document.properties, ...patch })
     await this.save(path, serializeWorkTask(next, current.document.body), current.hash)
     return this.read(path, root)
@@ -223,6 +227,26 @@ export class WorkTaskService {
     const body = replaceWorkTaskGoal(current.document.body, goal)
     await this.save(path, serializeWorkTask(current.document.properties, body), current.hash)
     return this.read(path, root)
+  }
+
+  /** A manual CAD operation can finish without an Agent run. Commit its real
+   * start, the wait for work completion and the version in a single file CAS. */
+  async adoptManualStep(path: string, root: string, expectedHash: string, record: string) {
+    const current = await this.load(path, root, expectedHash)
+    const props = current.document.properties
+    if (
+      !props.assembly ||
+      !canTransitionWorkTask(props.status, 'running') ||
+      !canTransitionWorkTask('running', 'waiting')
+    )
+      throw Error('当前工作不能保存外形')
+    const stamp = timestamp(this.now())
+    let body = appendWorkTaskRecord(
+      current.document.body,
+      stamp + ' 进行中 · 已完成 CAD 重建并回读 STEP',
+    )
+    body = appendWorkTaskRecord(body, stamp + ' 等你确认 · ' + record)
+    await this.save(path, serializeWorkTask({ ...props, status: 'waiting' }, body), current.hash)
   }
 
   async appendRecord(

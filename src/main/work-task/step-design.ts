@@ -21,6 +21,8 @@ import {
 } from '../cad/cad-script/service'
 import type { WorkTaskService } from './work-task-service'
 
+import { designOuterForm, rememberFormBasis } from './step-form'
+import { checkAssembly, saveStepVersion } from './step-assembly'
 const hash = (data: string | Buffer) => createHash('sha256').update(data).digest('hex')
 const busy = new Set<string>()
 
@@ -38,6 +40,42 @@ export async function designStep(
   busy.add(key)
   try {
     signal.throwIfAborted()
+    if (action.kind === 'inspectAssembly') {
+      const rel = workTaskResourcePath.parse(relative(root, action.path).split(sep).join('/'))
+      if ((await realpath(action.path)) !== join(await realpath(root), rel))
+        throw Error('请选择项目内的 STEP 原件')
+      const snapshot = await files.createAuthorizedFileSnapshot(action.path)
+      let scratch: string | undefined
+      try {
+        if (snapshot.size > 64 * 1024 * 1024) throw Error('单个文件不能超过 64 MB')
+        scratch = await mkdtemp(join(tmpdir(), 'studio-assembly-'))
+        const result = await execute(
+          {
+            design: { kind: 'inspectAssembly' },
+            basePath: snapshot.snapshotPath,
+            code: '',
+            timeoutMs: CAD_SCRIPT_TIMEOUT_MS,
+            jobDir: scratch,
+          },
+          signal,
+        )
+        if (!result.ok) throw Error(result.message)
+        if (!result.assemblySizes?.length) throw Error('没有可用实体')
+        const parts = await Promise.all(
+          result.assemblySizes.map(async (size, i) => ({
+            size,
+            stl: (await readFile(join(scratch!, i + '.stl'))).toString('base64'),
+          })),
+        )
+        await snapshot.verifyUnchanged()
+        signal.throwIfAborted()
+        if (files.getCurrentAccessRoot() !== root) throw Error('已切换工作空间')
+        return { kind: 'inspectAssembly', hash: snapshot.hash, parts }
+      } finally {
+        await snapshot.cleanup()
+        if (scratch) await rm(scratch, { recursive: true, force: true })
+      }
+    }
     const current = async () => {
       if (action.kind === 'import') throw Error('请选择工作')
       const snap = await tasks.read(action.path, root)
@@ -60,9 +98,52 @@ export async function designStep(
       const dir = join(root, targets[0].path)
       if ((await realpath(dir)) !== join(await realpath(root), targets[0].path))
         throw Error('零件目录不能经过链接')
-      return { dir, records: snap.document!.records }
+      return { dir, records: snap.document!.records, assembly: props.assembly }
     }
     const context = action.kind === 'import' ? null : await current()
+    if (action.kind === 'formDraft' || action.kind === 'formCad' || action.kind === 'formSave') {
+      const { dir, assembly, records } = context!
+      if (!assembly) throw Error('请从项目文件选择 STEP 并指定修改件')
+      return await designOuterForm({
+        files,
+        tasks,
+        root,
+        dir,
+        assembly,
+        records,
+        action,
+        signal,
+        execute,
+      })
+    }
+    if (action.kind === 'saveVersion') {
+      return await saveStepVersion(
+        files,
+        tasks,
+        root,
+        context!.dir,
+        action,
+        signal,
+        async (basePath) => {
+          const jobDir = await mkdtemp(join(tmpdir(), 'studio-version-'))
+          try {
+            const result = await execute(
+              {
+                design: { kind: 'baseline' },
+                basePath,
+                code: '',
+                timeoutMs: CAD_SCRIPT_TIMEOUT_MS,
+                jobDir,
+              },
+              signal,
+            )
+            if (!result.ok) throw Error(result.message)
+          } finally {
+            await rm(jobDir, { recursive: true, force: true })
+          }
+        },
+      )
+    }
     if (action.kind === 'trial') {
       const record = lastFit(context!.records)
       if (!record || record.output !== action.output || record.file !== action.file)
@@ -182,11 +263,18 @@ export async function designStep(
         )
         return { kind: 'bench', hash: saved.hash, created }
       }
+      const setup = action.kind === 'import' ? action.setup : undefined
+      const placement = setup?.assembly.find((item) => item.role === 'target')
+      if (setup) {
+        if (placement?.path !== sourceRel || placement.hash !== source.hash)
+          throw Error('所选修改件已变化，请重新选择')
+        await checkAssembly(files, root, setup.assembly, signal)
+      }
       const design: DesignJob =
         action.kind === 'motion'
           ? { kind: 'motion', hinge: action.hinge, fit: trial?.fit }
           : action.kind === 'import'
-            ? { kind: 'baseline' }
+            ? { kind: 'baseline', placement }
             : action.kind === 'surface'
               ? { kind: 'surface', point: action.point }
               : action.kind === 'measure'
@@ -226,7 +314,10 @@ export async function designStep(
         let moved = false
         try {
           created.push(
-            await files.publishAuthorizedFile(source.snapshotPath, join(stage, 'model.step')),
+            await files.publishAuthorizedFile(
+              placement ? join(scratch, 'model.step') : source.snapshotPath,
+              join(stage, 'model.step'),
+            ),
           )
           created.push(
             await files.publishAuthorizedFile(join(scratch, 'model.stl'), join(stage, 'model.stl')),
@@ -235,17 +326,29 @@ export async function designStep(
           signal.throwIfAborted()
           await files.rename(stage, dest)
           moved = true
-          const title = '设计 · ' + name
+          const title = setup?.title ?? '设计 · ' + name
+          const reads = setup
+            ? [...new Set(setup.assembly.filter((i) => i.role === 'reference').map((i) => i.path))]
+            : [sourceRel]
           const task = await tasks.create({
             root,
             mode: 'part-edit',
             title,
-            goal: `原件 ${sourceRel}（SHA-256 ${source.hash}），参考外廓（不可作配合尺寸）${Object.values(result.measurements.bounds.size).join(' × ')} mm。只修改副本。先听取我的要求，确认安装基准、尺寸与保护区域，资料不足先提问。`,
+            assembly: setup?.assembly,
+            goal:
+              (setup
+                ? setup.goal +
+                  '\n已按装配位置提取第 ' +
+                  (placement!.solid + 1) +
+                  ' 个实体，基于工作副本按整机坐标修改。\n'
+                : '') +
+              `原件 ${sourceRel}（SHA-256 ${source.hash}），参考外廓（不可作配合尺寸）${Object.values(result.measurements.bounds.size).join(' × ')} mm。只修改副本。先听取我的要求，确认安装基准、尺寸与保护区域，资料不足先提问。`,
             resources: [
               { path: '产品设计/' + id, access: 'write' },
-              { path: sourceRel, access: 'read' },
+              ...reads.map((path) => ({ path, access: 'read' as const })),
             ],
           })
+          if (result.formBasis) rememberFormBasis(tasks, task.path, result.formBasis)
           return { kind: 'import', path: task.path, title }
         } catch (error) {
           const target = moved ? dest : stage

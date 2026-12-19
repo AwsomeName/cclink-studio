@@ -1,3 +1,4 @@
+import { ProductAssembly } from '../../features/work-task/ProductAssembly'
 import { StepPicker } from '../../features/work-task/StepEntry'
 import {
   useUIStore,
@@ -669,6 +670,9 @@ function WorkModeLibrary({
     case 'product-shape':
       return (
         <div className="work-mode-library-empty">
+          {workspacePath && (
+            <ProductAssembly key={'assembly:' + workspacePath} root={workspacePath} />
+          )}
           {workspacePath && <StepPicker key={workspacePath} root={workspacePath} />}
           <p>从描述新建简单直壁外壳</p>
           <button

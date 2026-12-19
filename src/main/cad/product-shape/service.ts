@@ -45,8 +45,8 @@ export const shapeTools = (Object.keys(schemas) as ShapeCommand[]).map((name) =>
     annotations: { readOnlyHint: false, destructiveHint: false },
   }
 })
-async function blenderExecutable(): Promise<string> {
-  const found = await resolveBlender()
+export async function blenderExecutable(signal?: AbortSignal): Promise<string> {
+  const found = await resolveBlender({ signal })
   if (found?.problem === null) return found.path
   if (found) {
     throw new Error(
@@ -57,7 +57,7 @@ async function blenderExecutable(): Promise<string> {
     '未找到 Blender。请把 Blender.app 放在「应用程序」或用户 Applications 目录，然后重试。',
   )
 }
-async function run(
+export async function runShapeTool(
   executable: string,
   args: string[],
   signal: AbortSignal,
@@ -106,7 +106,7 @@ export class ProductShapeService {
   ) {
     const signal = abort ? AbortSignal.any([abort, this.lifetime.signal]) : this.lifetime.signal
     const input = schemas[command].parse(params)
-    const blender = await blenderExecutable()
+    const blender = await blenderExecutable(signal)
     const base = join(root, '产品造型')
     const id = randomUUID()
     const scratch = await mkdtemp(join(tmpdir(), 'cclink-shape-'))
@@ -171,7 +171,7 @@ export class ProductShapeService {
       )
       const script = join(scratch, 'driver.py')
       await writeFile(script, blenderDriver)
-      await run(
+      await runShapeTool(
         blender,
         [
           '--background',
@@ -198,7 +198,7 @@ export class ProductShapeService {
             : '未找到 FreeCAD，请安装或在设置中填写 FreeCADCmd 路径。'
           throw new Error(`${reason}子版已保留`)
         }
-        await run(
+        await runShapeTool(
           backend.path,
           ['-c'],
           signal,

@@ -1,3 +1,7 @@
+import { common, cut } from './shape-operations'
+import { enclosure } from './shape-bounds'
+import type { FormProgress } from './form-phases'
+import { solidDifference } from './solid-difference'
 import { bendIssue, wireProfile } from '../../../shared/cad/wire-route'
 import type { CadScriptMeasurements } from '../../../shared/cad/cad-script'
 import {
@@ -26,10 +30,10 @@ export function section(
   const index = 'XYZ'.indexOf(axis[1])
   const a: Triple = [...point],
     b: Triple = [...point]
-  const [lo, hi] = shape.boundingBox.bounds
+  const [lo, hi] = enclosure(r, shape)
   a[index] = lo[index] - 1
   b[index] = hi[index] + 1
-  const hits = shape.intersect(r.makeLine(a, b))
+  const hits = common(r, shape, r.makeLine(a, b))
   return hits.edges
     .map((edge: Kernel) => {
       const start = rounded(edge.startPoint.toTuple()[index])
@@ -41,11 +45,15 @@ export function section(
 
 // The picked STL triangle is only a hint. Use the closest point on one trimmed STEP face.
 export function locateSurface(r: Kernel, base: Kernel, point: Triple): SurfacePoint {
+  const { point: hit, normal } = locateFace(r, base, point)
+  return { point: hit, normal }
+}
+export function locateFace(r: Kernel, base: Kernel, point: Triple) {
   const vertex = r.makeVertex(point)
   const tool = new r.DistanceTool()
   const matches: { gap: number; face: Kernel }[] = []
   for (const face of base.faces) {
-    const [a, b] = face.boundingBox.bounds
+    const [a, b] = enclosure(r, face)
     if (point.some((v, i) => v < a[i] - 0.1 || v > b[i] + 0.1)) continue
     const gap = tool.distanceBetween(vertex, face)
     if (gap <= 0.1) matches.push({ gap, face })
@@ -61,12 +69,12 @@ export function locateSurface(r: Kernel, base: Kernel, point: Triple): SurfacePo
   const normal = face.normalAt(center).normalized().toTuple() as Triple
   if (Math.abs(Math.hypot(...normal) - 1) > 1e-7 || ![...center, ...normal].every(Number.isFinite))
     throw Error('曲面法向无效')
-  return { point: center, normal }
+  return { point: center, normal, face }
 }
 
 const origin = (f: SpeakerFit): Triple => [f.x, f.y, f.z]
 const dot = (a: Triple, b: Triple) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-function outward(f: SpeakerFit): Triple {
+export function outward(f: SpeakerFit): Triple {
   if (f.curve) return f.curve.normal
   const n: Triple = [0, 0, 0]
   n['XYZ'.indexOf(f.axis[1])] = f.axis[0] === '+' ? 1 : -1
@@ -74,11 +82,13 @@ function outward(f: SpeakerFit): Triple {
 }
 // Signed distance along the installation normal. The opening is zero, the seat is negative.
 function normalSection(r: Kernel, shape: Kernel, fit: SpeakerFit): [number, number][] {
-  const n = outward(fit),
-    p = origin(fit)
+  return sectionsAlong(r, shape, origin(fit), outward(fit))
+}
+
+export function sectionsAlong(r: Kernel, shape: Kernel, p: Triple, n: Triple): [number, number][] {
   const span =
     Math.max(
-      ...shape.boundingBox.bounds.map((c: Triple) =>
+      ...enclosure(r, shape).map((c) =>
         Math.hypot(...c.map((v, i) => Math.abs(v) + Math.abs(p[i]))),
       ),
     ) + 10
@@ -212,6 +222,7 @@ export async function buildPocket(
   fit: SpeakerFit,
   measure: (s: Kernel) => CadScriptMeasurements,
   lid?: Kernel,
+  progress?: FormProgress,
 ) {
   validatePlacement(r, base, fit)
   const { height, depth, clearance, minWall, axis, wire: w } = fit
@@ -269,17 +280,17 @@ export async function buildPocket(
   }
   function checkWalls(shape: Kernel) {
     for (const [zone, name] of bounds)
-      if (volume(r, zone.cut(shape)) > epsilon)
+      if (volume(r, cut(r, zone, shape)) > epsilon)
         throw Error(name + '预留不足，请调整槽深、位置或复核曲面起伏')
   }
   checkWalls(base)
   const entryTop = Math.max(rise + 1, height, w?.thickness ?? 0)
   if (
-    volume(r, body(r, fit, rise, entryTop, clearance).intersect(base)) > epsilon ||
+    volume(r, common(r, base, body(r, fit, rise, entryTop, clearance))) > epsilon ||
     (w && volume(r, lead(r, fit, rise, entryTop, w.gap).intersect(base)) > epsilon)
   )
     throw Error('开口前方有遮挡或超出曲面起伏上限，请复核安装方向与进入空间')
-  const candidate = base.cut(cutter)
+  const candidate = cut(r, base, cutter, false)
   const bytes = Buffer.from(await (await candidate.blobSTEP()).arrayBuffer())
   const shape = await r.importSTEP(new Blob([bytes]))
   const measurements = measure(shape)
@@ -287,26 +298,27 @@ export async function buildPocket(
     throw Error('STEP 回读未得到一个有效实体')
   // Measure the local difference directly. Subtracting two large volumes loses
   // precision on trimmed curved faces. Validate the symmetric difference too.
-  const actual = base.cut(shape)
+  const { removed: actual, added } = solidDifference(r, base, shape, candidate)
   const removed = volume(r, actual)
-  const intendedShape = base.intersect(cutter)
+  const intendedShape = common(r, base, cutter)
   const intended = volume(r, intendedShape)
   const tolerance = Math.max(epsilon, intended * 0.000001)
   if (
     removed <= epsilon ||
     Math.abs(removed - intended) > tolerance ||
-    volume(r, intendedShape.cut(actual)) > tolerance
+    volume(r, cut(r, intendedShape, actual)) > tolerance
   )
     throw Error('去料体积与预定范围不一致')
-  const protectedDelta = rounded(volume(r, shape.cut(base)) + volume(r, actual.cut(cutter)))
+  progress?.('开槽保护区核对')
+  const protectedDelta = rounded(volume(r, added) + volume(r, cut(r, actual, cutter)))
   if (protectedDelta > tolerance) throw Error('受保护区域发生变化')
   checkWalls(shape)
-  const overlapAfter = volume(r, shape.intersect(speaker))
-  const wireAfter = wire ? volume(r, shape.intersect(wire)) : null
+  const overlapAfter = volume(r, common(r, shape, speaker))
+  const wireAfter = wire ? volume(r, common(r, shape, wire)) : null
   if (
     overlapAfter > epsilon ||
     (wireAfter ?? 0) > epsilon ||
-    volume(r, shape.intersect(cutter)) > epsilon
+    volume(r, common(r, shape, cutter)) > epsilon
   )
     throw Error('回读后喇叭、线束或预留空间仍与外壳干涉')
   const afterSections = sectionsOf(shape)
@@ -316,7 +328,7 @@ export async function buildPocket(
   const closed = closure(r, shape, fit, refs, lid)
   if (closed?.issues.length) throw Error(closed.issues.join('。'))
   const report: FitReport = {
-    overlapBefore: volume(r, base.intersect(speaker)),
+    overlapBefore: volume(r, common(r, base, speaker)),
     overlapAfter,
     removed,
     wall: rounded(segment[1] - segment[0]),
@@ -324,7 +336,7 @@ export async function buildPocket(
     sections,
     afterSections,
     protectedDelta,
-    wireBefore: wire ? volume(r, base.intersect(wire)) : null,
+    wireBefore: wire ? volume(r, common(r, base, wire)) : null,
     wireAfter,
     wireGap,
     closure: closed,

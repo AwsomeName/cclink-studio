@@ -9,6 +9,7 @@ import type { WorkspaceRef } from '@shared/workspace-ref'
 import { useTabStore } from '../../stores'
 import { IconPlus, IconRefresh } from '../../components/common/Icons'
 import { openNewWorkTaskForm, openWorkTaskTab } from './work-task-actions'
+import { ProductSetup } from './ProductAssembly'
 import { belongsToMode } from './work-modes'
 import './work-task.css'
 
@@ -140,14 +141,24 @@ export function ShortWorkSidebar({
   }
 
   const visible = useMemo(
-    () => (items ?? []).filter((item) => matches(item, filter)),
-    [items, filter],
+    () =>
+      (items ?? []).filter(
+        (item) => matches(item, filter) || (mode === 'part-edit' && item.path === activePath),
+      ),
+    [items, filter, activePath, mode],
   )
   const tree = useMemo(() => buildTree(visible), [visible])
   const hiddenCount = (items?.length ?? 0) - visible.length
 
-  const startNew = (): void => openNewWorkTaskForm([], mode, { lockMode: true, label })
-  const createLabel = mode === 'part-edit' ? '使用已有零件目录（高级）' : '新建' + label
+  useEffect(() => {
+    if (mode === 'part-edit' && activePath) setCollapsed(new Set())
+  }, [mode, activePath])
+  const [configure, setConfigure] = useState<string | null>(null)
+  const startNew = (): void =>
+    mode === 'part-edit'
+      ? setConfigure(root)
+      : openNewWorkTaskForm([], mode, { lockMode: true, label })
+  const createLabel = '新建' + label
 
   const toggle = (path: string): void =>
     setCollapsed((current) => {
@@ -211,6 +222,9 @@ export function ShortWorkSidebar({
 
   return (
     <div className="work-task-sidebar" aria-label={label}>
+      {root && root === configure && mode === 'part-edit' && (
+        <ProductSetup root={root} close={() => setConfigure(null)} />
+      )}
       <div className="sidebar-header">
         <span className="sidebar-header-title">{label}</span>
         <span className="work-task-section-hint">单次</span>
@@ -276,7 +290,7 @@ export function ShortWorkSidebar({
           warning ? null : (
             <div className="work-task-empty">
               {mode === 'part-edit' ? (
-                <p>从下方「打开 STEP」选择要调整的零件，原件保留。</p>
+                <p>点下方「从项目文件选择 STEP」，核对装配并指定修改件。</p>
               ) : (
                 <>
                   <p>这个项目还没有{label}的工作。</p>

@@ -1045,5 +1045,9 @@ export function useSpeakerFit(input: {
       </fieldset>
     </aside>
   )
-  return { panel, fixture }
+  return {
+    panel,
+    fixture,
+    confirmedFit: confirmed && !issue && !busy && !disabled && !sweep?.trialMesh ? fit : null,
+  }
 }

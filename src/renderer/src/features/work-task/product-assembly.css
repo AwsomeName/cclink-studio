@@ -1,0 +1,195 @@
+.assembly-modal {
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  width: min(1120px, 94vw);
+  height: min(720px, 88vh);
+  padding: 0;
+  box-shadow: 0 18px 70px #0004;
+  font-size: 13px;
+}
+.assembly-modal::backdrop {
+  background: #080e1a66;
+}
+.assembly-modal[open] {
+  display: flex;
+  flex-direction: column;
+}
+.assembly-modal header,
+.assembly-modal footer,
+.assembly-tools,
+.assembly-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.assembly-modal header,
+.assembly-modal footer {
+  padding: 12px 18px;
+  gap: 18px;
+  border-block: 1px solid var(--border-color);
+}
+.assembly-modal footer span {
+  flex: 1;
+  overflow-wrap: anywhere;
+  max-height: 84px;
+  overflow: auto;
+}
+.assembly-modal header button {
+  margin-left: auto;
+}
+.assembly-modal header .current {
+  color: var(--accent-color);
+  font-weight: 600;
+}
+.assembly-modal section {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.assembly-modal aside,
+.assembly-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.assembly-modal aside {
+  background: var(--bg-secondary);
+  width: clamp(180px, 24%, 265px);
+  overflow: auto;
+  padding: 14px;
+}
+.assembly-modal main {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.assembly-modal main .part-edit-viewer {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+.assembly-modal main .assembly-tools {
+  padding: 12px;
+  flex-wrap: wrap;
+}
+.assembly-files {
+  display: grid;
+  gap: 8px;
+  padding: 28px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.assembly-files h2 {
+  font-size: 18px;
+}
+.assembly-modal label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 5px 0;
+  flex-wrap: wrap;
+}
+.assembly-modal input:not([type='checkbox']),
+.assembly-modal textarea {
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  color: inherit;
+  min-width: 0;
+  flex: 1;
+  padding: 6px;
+  border-radius: 4px;
+}
+.assembly-modal textarea {
+  flex-basis: 100%;
+  resize: vertical;
+}
+.assembly-modal button,
+.assembly-sidebar button {
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--border-color);
+  padding: 6px 8px;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 5px;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.assembly-tree .assembly-tree {
+  padding-left: 14px;
+}
+.assembly-tree button,
+.assembly-row button {
+  border-color: transparent;
+}
+.assembly-tree label {
+  flex-wrap: nowrap;
+  cursor: pointer;
+  min-height: 24px;
+}
+.assembly-sidebar {
+  font-size: 12px;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+.assembly-modal button:hover,
+.assembly-sidebar button:hover {
+  background: var(--bg-hover);
+}
+.assembly-modal button.primary,
+.assembly-sidebar button.sidebar-primary-button {
+  background: var(--accent-color);
+  color: white;
+  text-align: center;
+}
+.assembly-modal button[aria-pressed='true'],
+.assembly-sidebar button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent-color) 15%, transparent);
+  color: var(--accent-color);
+}
+.assembly-row button:first-child {
+  flex: 1;
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  align-items: center;
+}
+.assembly-row small {
+  flex: none;
+}
+.assembly-modal button:disabled,
+.assembly-sidebar button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.outer-form {
+  max-height: 45%;
+  overflow: auto;
+  padding: 7px 10px;
+  font-size: 12px;
+  border-bottom: 1px solid var(--border-color);
+}
+.outer-form > div,
+.outer-form label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.outer-form input[type='number'] {
+  width: 56px;
+}
+.outer-form input[type='range'] {
+  width: 92px;
+  accent-color: var(--accent-color);
+}
+.outer-form [role='status'] {
+  display: block;
+  margin-top: 5px;
+  color: var(--text-secondary);
+}
