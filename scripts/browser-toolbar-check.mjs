@@ -149,6 +149,9 @@ export async function checkBrowserToolbar({
   await more.click()
   await zoomInput.waitFor({ state: 'visible' })
   await page.setViewportSize({ width: 760, height: 920 })
+  // Wait for the responsive controls to fold before dismissing the floating menu.
+  await page.locator('.browser-page-bar').waitFor({ state: 'visible', timeout: 10_000 })
+  await zoomInput.waitFor({ state: 'visible' })
   await page.keyboard.press('Escape')
   await page.locator('.browser-options-panel').waitFor({ state: 'hidden' })
   const restoredVisibleFocus = await page
@@ -166,6 +169,9 @@ export async function checkBrowserToolbar({
   const evidence = []
   for (const viewportWidth of [1440, 1000, 760]) {
     await page.setViewportSize({ width: viewportWidth, height: 920 })
+    // Compact mode falls back to a separate page bar below 700px of workspace.
+    const compact = await page.locator('.editor-groups').evaluate((el) => el.clientWidth >= 700)
+    await page.locator(compact ? '.browser-site-chip' : '.browser-page-bar').waitFor()
     const geometry = await page.locator('.workbench').evaluate((workbench) => {
       const box = (selector) => {
         const r = workbench.querySelector(selector).getBoundingClientRect()
@@ -175,14 +181,14 @@ export async function checkBrowserToolbar({
         width: workbench.clientWidth,
         actions: box('.tab-create-plus-button'),
         bar: box('.tab-bar'),
-        site: box('.browser-site-chip'),
-        toolbar: box('.browser-strip-controls'),
+        site: box('.browser-site-chip, .browser-page-bar .url-input'),
+        toolbar: box('.browser-strip-controls, .browser-page-bar'),
         more: box('.browser-more-button'),
       }
     })
     assert(geometry.site.width >= 60, `site name squeezed: ${JSON.stringify(geometry)}`)
     assert(geometry.more.right <= geometry.toolbar.right + 1, 'toolbar controls overflow')
-    assert(geometry.actions.right <= geometry.toolbar.x + 1, 'toolbar overlaps new actions')
+    if (compact) assert(geometry.actions.right <= geometry.toolbar.x + 1, 'toolbar overlaps new actions')
     assert(geometry.actions.right <= geometry.bar.right + 1, 'new actions overflow tab bar')
     assert(await actions.isVisible(), 'creation entry hidden')
     const collapsedLayout = await checkBounds()
@@ -190,14 +196,15 @@ export async function checkBrowserToolbar({
       .locator('.tab-bar')
       .evaluate((bar) => bar.getBoundingClientRect().bottom)
     assert(
-      collapsedLayout.rendererBounds.y - barBottom < 4,
-      `compact toolbar still reserves a row above the page: ${JSON.stringify({ barBottom, collapsedLayout })}`,
+      Math.abs(collapsedLayout.rendererBounds.y - barBottom - (compact ? 0 : 36)) < 4,
+      `incorrect page offset: ${JSON.stringify({ compact, barBottom, collapsedLayout })}`,
     )
     await page
       .locator('.tab-bar')
       .screenshot({ path: join(evidenceDir, `tabs-${viewportWidth}.png`) })
     // Clicking the site name edits the address in place without moving the page.
     const address = await openBrowserAddressInput(page)
+    if (!compact) await address.click()
     const addressWidth = await address.evaluate((el) => el.getBoundingClientRect().width)
     assert(addressWidth >= 200, `address input squeezed while editing: ${addressWidth}`)
     const editingLayout = await checkBounds()
@@ -209,7 +216,7 @@ export async function checkBrowserToolbar({
       .locator('.tab-bar')
       .screenshot({ path: join(evidenceDir, `editing-${viewportWidth}.png`) })
     await address.press('Escape')
-    await page.locator('.browser-site-chip').waitFor({ state: 'visible' })
+    await page.locator(compact ? '.browser-site-chip' : '.browser-page-bar .url-input').waitFor()
     await page.getByRole('button', { name: '保存账号和登录状态', exact: true }).click()
     await page.getByLabel('账号手机号或平台用户名').waitFor({ state: 'visible' })
     const expandedLayout = await checkBounds()
@@ -230,9 +237,13 @@ export async function checkBrowserToolbar({
     )
     await page.getByRole('button', { name: '更多浏览器操作', exact: true }).click()
     await page.getByLabel('浏览器缩放百分比').waitFor({ state: 'visible' })
-    await checkBounds()
+    // The floating menu replaces the live View with its snapshot until dismissed.
+    await waitForAsyncFunction(
+      page,
+      async () => (await window.cclinkStudio.browser.getActiveViewId()) === null,
+    )
     await page
-      .locator('.browser-toolbar-shell')
+      .locator('.browser-options-panel')
       .screenshot({ path: join(evidenceDir, `options-${viewportWidth}.png`) })
     const beforeZoom = await page.evaluate(
       (id) => window.cclinkStudio.browser.getRuntimeDiagnostics(id),
@@ -241,6 +252,7 @@ export async function checkBrowserToolbar({
     await page.getByLabel('浏览器缩放百分比').fill('177')
     await page.keyboard.press('Escape')
     await page.locator('.browser-options-panel').waitFor({ state: 'hidden' })
+    await checkBounds()
     const afterZoom = await page.evaluate(
       (id) => window.cclinkStudio.browser.getRuntimeDiagnostics(id),
       browserTabId,
@@ -258,10 +270,8 @@ export async function checkBrowserToolbar({
     )
     await page.keyboard.press('Escape')
     await page.locator('.browser-history-popover').waitFor({ state: 'hidden' })
-    assert(
-      await page.locator('.browser-options-panel').isVisible(),
-      'history Escape also closed parent options',
-    )
+    // Esc remounts the parent surface. It becomes visible after its anchor is measured.
+    await page.locator('.browser-options-panel').waitFor({ state: 'visible', timeout: 10_000 })
     await page.keyboard.press('Escape')
     await page.locator('.browser-options-panel').waitFor({ state: 'hidden' })
     await checkBounds()
@@ -421,6 +431,8 @@ export async function checkBrowserToolbar({
     )
     await checkBounds()
   }
+  await page.setViewportSize({ width: 1440, height: 920 })
+  await page.locator('.browser-strip-controls').waitFor()
   await page.evaluate(
     async (id) =>
       (await import('/src/features/browser/browser-find-store.ts')).useBrowserFindStore

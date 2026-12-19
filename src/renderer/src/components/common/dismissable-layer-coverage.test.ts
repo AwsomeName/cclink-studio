@@ -24,6 +24,6 @@ describe('dismissable UI layer coverage', () => {
   it('routes every shared floating surface through the same Escape stack', () => {
     const source = readFileSync(new URL('./FloatingSurface.tsx', import.meta.url), 'utf8')
 
-    expect(source).toContain('useEscapeDismiss(open, onRequestClose)')
+    expect(source).toContain('useEscapeDismiss(open, onEscape ?? onRequestClose)')
   })
 })

@@ -3087,17 +3087,20 @@ async function main() {
       .locator('.web-resource-row-open')
       .evaluate((element) => element.click())
     await showBrowserToolbar(page)
-    await page.getByRole('button', { name: '更多浏览器操作', exact: true }).click()
-    const zoomInput = page.getByLabel('浏览器缩放百分比')
-    await zoomInput.waitFor({ state: 'visible', timeout: 10_000 })
-    const zoomGroup = page.getByRole('group', { name: '网页缩放', exact: true })
-    const fitZoomGroupBounds = await zoomGroup.boundingBox()
-    assert(fitZoomGroupBounds, 'fit zoom controls have no visible bounds')
     const activeBrowserTabId = await page.evaluate(async () => {
       const { useTabStore } = await import('/src/stores/tab-store.ts')
       return useTabStore.getState().activeTabId
     })
     assert(activeBrowserTabId, 'saved account Browser Tab is not active')
+    // The floating options menu detaches the native View. Measure the live page first.
+    const waitForAttached = async () => {
+      await waitForAsyncFunction(
+        page,
+        async (id) => (await window.cclinkStudio.browser.getActiveViewId()) === id,
+        activeBrowserTabId,
+      )
+    }
+    await waitForAttached()
     // The renderer toolbar can appear before the native View paints its first frame.
     const baselineCaptureHandle = await waitForAsyncFunction(
       page,
@@ -3121,16 +3124,25 @@ async function main() {
       baselineWorkbenchWidth,
       { timeout: 10_000 },
     )
-    const reducedAppZoomCapture = readPngDimensions(
-      await page.evaluate(
-        async (tabId) => window.cclinkStudio.browser.capturePage(tabId),
-        activeBrowserTabId,
-      ),
-    )
-    assert(
-      reducedAppZoomCapture.width > baselineCapture.width,
-      `Browser View stayed narrow after app zoom settled: ${baselineCapture.width} -> ${reducedAppZoomCapture.width}`,
-    )
+    const waitForPageWidth = async (restoring) => {
+      const result = await waitForAsyncFunction(
+        page,
+        async ({ id, baseline, restoring }) => {
+          const data = await window.cclinkStudio.browser.capturePage(id)
+          if (!data?.startsWith('data:image/png;base64,')) return false
+          const header = atob(data.split(',')[1].slice(0, 32))
+          if (header.length < 24) return false
+          const width = new DataView(
+            Uint8Array.from(header, (c) => c.charCodeAt(0)).buffer,
+          ).getUint32(16)
+          return restoring ? Math.abs(width - baseline) <= 4 : width > baseline
+        },
+        { id: activeBrowserTabId, baseline: baselineCapture.width, restoring },
+        { timeout: 10_000 },
+      )
+      await result.dispose()
+    }
+    await waitForPageWidth(false)
     await page.evaluate(async () => {
       const { useSettingsStore } = await import('/src/stores/settings-store.ts')
       await useSettingsStore.getState().updateSettings({ appZoomLevel: 0 })
@@ -3144,32 +3156,30 @@ async function main() {
       baselineWorkbenchWidth,
       { timeout: 10_000 },
     )
-    await waitForAsyncFunction(
-      page,
-      async ({ tabId, expectedWidth }) => {
-        const dataUrl = await window.cclinkStudio.browser.capturePage(tabId)
-        if (!dataUrl?.startsWith('data:image/png;base64,')) return false
-        const binary = atob(dataUrl.slice(dataUrl.indexOf(',') + 1))
-        if (binary.length < 24) return false
-        const width =
-          ((binary.charCodeAt(16) << 24) >>> 0) |
-          (binary.charCodeAt(17) << 16) |
-          (binary.charCodeAt(18) << 8) |
-          binary.charCodeAt(19)
-        return Math.abs(width - expectedWidth) <= 4
-      },
-      { tabId: activeBrowserTabId, expectedWidth: baselineCapture.width },
-      { timeout: 10_000 },
-    )
+    await waitForPageWidth(true)
+    const more = page.getByRole('button', { name: '更多浏览器操作', exact: true })
+    const zoomInput = page.getByLabel('浏览器缩放百分比')
+    const fitButton = page
+      .locator('.browser-options-panel')
+      .getByRole('button', { name: '适应宽度' })
+    const closeOptions = async () => {
+      await page.getByRole('button', { name: '关闭浏览器选项', exact: true }).click()
+      await waitForAttached()
+    }
+    await more.click()
+    await zoomInput.waitFor({ state: 'visible', timeout: 10_000 })
+    const zoomGroup = page.getByRole('group', { name: '网页缩放', exact: true })
+    const fitZoomGroupBounds = await zoomGroup.boundingBox()
+    assert(fitZoomGroupBounds, 'fit zoom controls have no visible bounds')
     await zoomInput.fill('125')
     await zoomInput.press('Enter')
     await waitForAsyncFunction(
       page,
-      async () => {
-        const viewState = await window.cclinkStudio.browser.getViewState()
+      async (id) => {
+        const { viewState } = await window.cclinkStudio.browser.getRuntimeDiagnostics(id)
         return viewState?.zoomMode === 'manual' && Math.abs(viewState.zoomFactor - 1.25) < 0.001
       },
-      undefined,
+      activeBrowserTabId,
       { timeout: 10_000 },
     )
     const manualZoomGroupBounds = await zoomGroup.boundingBox()
@@ -3179,11 +3189,28 @@ async function main() {
         Math.abs(manualZoomGroupBounds.width - fitZoomGroupBounds.width) <= 1,
       'zoom controls shifted horizontally when fit mode changed to manual mode',
     )
-    await page.locator('.browser-toolbar-shell').getByRole('button', { name: '适应宽度' }).click()
+    const applyFit = async () => {
+      await fitButton.click()
+      await closeOptions()
+      await waitForAsyncFunction(
+        page,
+        async () => {
+          const state = await window.cclinkStudio.browser.getViewState()
+          return state?.zoomMode === 'fit' && state.zoomFactor >= 0.99
+        },
+        undefined,
+        { timeout: 10_000 },
+      )
+      await more.click()
+      await page
+        .getByRole('button', { name: '适应宽度', exact: true, pressed: true })
+        .waitFor({ state: 'visible', timeout: 10_000 })
+    }
+    await applyFit()
     await waitForAsyncFunction(
       page,
-      async () => {
-        const state = await window.cclinkStudio.browser.getViewState()
+      async (id) => {
+        const { viewState: state } = await window.cclinkStudio.browser.getRuntimeDiagnostics(id)
         const input = document.querySelector('.zoom-percent-input')
         // Main can acknowledge fit mode before React applies its new input value.
         // Filling during that render resets selection and appends "30" to "100".
@@ -3195,11 +3222,12 @@ async function main() {
             ?.getAttribute('aria-pressed') === 'true'
         )
       },
-      undefined,
+      activeBrowserTabId,
       { timeout: 10_000 },
     )
     await zoomInput.fill('30')
     await zoomInput.press('Enter')
+    await closeOptions()
     await waitForAsyncFunction(
       page,
       async () => {
@@ -3226,20 +3254,9 @@ async function main() {
       reloadTarget,
       { timeout: 10_000 },
     )
-    await page.locator('.browser-toolbar-shell').getByRole('button', { name: '适应宽度' }).click()
-    await waitForAsyncFunction(
-      page,
-      async () => {
-        const viewState = await window.cclinkStudio.browser.getViewState()
-        return viewState?.zoomMode === 'fit' && viewState.zoomFactor >= 0.99
-      },
-      undefined,
-      { timeout: 10_000 },
-    )
-    await page
-      .getByRole('button', { name: '适应宽度', exact: true, pressed: true })
-      .waitFor({ state: 'visible', timeout: 10_000 })
-
+    await more.click()
+    await applyFit()
+    await closeOptions()
     const accountBeforeHistory = await page.evaluate(async (tabId) => {
       const { useTabStore } = await import('/src/stores/tab-store.ts')
       const tab = useTabStore.getState().tabs.find((item) => item.id === tabId)
@@ -3763,13 +3780,14 @@ async function main() {
     await page.waitForSelector('.settings-page', { timeout: 10_000 })
     await page.locator('.settings-search input').waitFor({ state: 'visible' })
     await page.locator('.settings-search input').fill('agent')
-    await page.waitForTimeout(200)
-    const agentSearchResult = page.locator('.settings-search-result', { hasText: 'Agent 后端' })
-    assert(await agentSearchResult.isVisible(), 'settings search result missing')
+    const agentSearchResult = page.locator('.settings-search-result', { hasText: 'Agent 与模型' })
+    await agentSearchResult.waitFor({ state: 'visible', timeout: 10_000 })
     await agentSearchResult.click()
-    await page.waitForTimeout(200)
-    await page.getByRole('heading', { name: 'API Key 与连接', exact: true }).waitFor()
-    await page.getByRole('heading', { name: 'Claude Code', exact: true }).waitFor()
+    await page.getByRole('heading', { name: 'Agent 与模型', exact: true }).waitFor()
+    await page.getByRole('heading', { name: '内置 Claude Code', exact: true }).waitFor()
+    await page.getByRole('button', { name: '运行时及其他预设 →', exact: true }).click()
+    await page.getByRole('heading', { name: '其他服务连接', exact: true }).waitFor()
+    await page.getByRole('heading', { name: 'Claude Code 专用配置', exact: true }).waitFor()
     assert(
       await page
         .getByText('当前 Claude Code 仅支持 Anthropic 兼容接口。', { exact: true })
