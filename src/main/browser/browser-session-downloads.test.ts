@@ -15,13 +15,11 @@ describe('BrowserManager Session downloads', () => {
     const releaseCancel = vi.fn()
     downloadStore.attachCancelHandle.mockReturnValue(releaseCancel)
     const taskRuntime = {
-      getActiveTaskForTab: vi
-        .fn()
-        .mockReturnValue({
-          id: 'task-a',
-          status: 'running',
-          correlation: { workspaceKey: '/task-space' },
-        }),
+      getActiveTaskForTab: vi.fn().mockReturnValue({
+        id: 'task-a',
+        status: 'running',
+        correlation: { workspaceKey: '/task-space' },
+      }),
       addDownload: vi.fn(),
     }
     const electronSession = {
