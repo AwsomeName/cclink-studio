@@ -670,3 +670,37 @@ it('starts review reminders on the thirty-first Shanghai calendar day', () => {
   expect(reviewLabel('2026-12-01', boundary - 1)).not.toContain('建议复核')
   expect(reviewLabel('2026-12-01', boundary)).toContain('建议复核')
 })
+
+it('keeps membership when evidence is empty or outside preview roots', () => {
+  const d = fixture()
+  d.documents[evidence[0]] = '  '
+  d.documents['products/notes/status.json'] = JSON.stringify({
+    ...product,
+    features: [{ ...product.features[0], evidence: ['attachments/proof.pdf'] }],
+  })
+  const r = buildResearch(d)
+  expect(r.counts).toEqual({ products: 1, registered: 2, profiles: 1, archived: 0, services: 0 })
+  expect(r.groups[0].members[0]).toBe(r.projects[0])
+  expect(r.groups[0].status.features[0].status).toBe('unknown')
+  expect(r.projects[0].done).toEqual([])
+  expect(r.issues.join(' ')).toContain('依据为空')
+  expect(r.issues.join(' ')).toContain('预览范围')
+})
+
+it('counts shared services once, preserving membership across archive and restore', () => {
+  const d = fixture()
+  d.documents['projects/mobile/status.json'] = JSON.stringify({ ...app, kind: 'service' })
+  addProduct(d, 'other', ['mobile', 'library'])
+  for (const archived of [false, true, false]) {
+    d.projects[0].archived = archived
+    const r = buildResearch(d)
+    expect(r.counts).toEqual({
+      products: 2,
+      registered: 2,
+      profiles: archived ? 0 : 1,
+      archived: Number(archived),
+      services: archived ? 0 : 1,
+    })
+    expect(r.groups.every((g) => g.members[0] === r.projects[0])).toBe(true)
+  }
+})

@@ -9,7 +9,7 @@ export function Records({
   status: NonNullable<Family['status'] | Member['status']>
   section: 'work' | 'pending' | 'tests' | 'decisions' | 'dependencies'
 }) {
-  const { go } = useHub()
+  const { go, research } = useHub()
   const links = (paths: string[]) => <Evidence paths={paths} />
   if (section === 'work' || section === 'pending') {
     const items =
@@ -80,8 +80,11 @@ export function Records({
         </h2>
         {s.dependencies.map((d, i) => (
           <div key={i} className="hub-record">
-            <button onClick={() => go('project:' + d.project)}>{d.project} ›</button>　
-            {{ confirmed: '已确认', planned: '计划中', unknown: '待确认' }[d.status]} · {d.type}
+            <button onClick={() => go('project:' + d.project)}>
+              {d.project}
+              {research?.projects.some((p) => p.id === d.project && p.archived) && ' · 已归档'} ›
+            </button>
+            　{{ confirmed: '已确认', planned: '计划中', unknown: '待确认' }[d.status]} · {d.type}
             <p>{d.reason}</p>
             {links(d.contract ? [d.contract, ...d.evidence] : d.evidence)}
           </div>

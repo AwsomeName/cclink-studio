@@ -216,23 +216,31 @@ function validStatus(d: HubOverview, s: Profile | Product) {
 }
 // An omitted blob is not proof of a claim, and should not hide unrelated membership.
 function handleUnloadedEvidence(d: HubOverview, s: Profile | Product, issues: string[]) {
-  const unavailable = (refs: string[]) =>
-    refs.some((path) => {
+  const source = ('work' in s ? 'projects/' : 'products/') + s.id
+  const unavailable = (refs: string[]) => {
+    let missing = false
+    for (const path of refs) {
+      // Leave malformed or external references for strict validation. An allowed
+      // relative path may be outside the text preview inventory (e.g. an attachment).
       if (
-        !/^(?:projects|products|knowledge|reports|journals|contracts|changes|publishing)\/[^\\]+$/.test(
-          path,
-        ) ||
+        /[:\\\x00-\x1f]/.test(path) ||
         path.split('/').some((v) => !v || v.startsWith('.')) ||
-        d.documents[path] !== undefined ||
+        path.endsWith('/status.json') ||
         dulyParsedChange(d, path) ||
-        path.endsWith('/status.json')
+        d.documents[path]?.trim()
       )
-        return false
-      issues.push(
-        path + (d.files.includes(path) ? ' 依据未加载' : ' 依据缺失') + '，相关状态待确认',
-      )
-      return true
-    })
+        continue
+      const reason =
+        d.documents[path] !== undefined
+          ? '依据为空'
+          : d.files.includes(path)
+            ? '依据未加载'
+            : '依据缺失或不在预览范围'
+      issues.push(source + ' · ' + path + ' ' + reason + '，相关状态待核实')
+      missing = true
+    }
+    return missing
+  }
   const last = latestTests(s.tests)
   // Keep chronological positions. Dropping the last test would revive an older result.
   for (const t of s.tests) {
@@ -443,10 +451,20 @@ export function buildResearch(data: HubOverview) {
       .filter((p) => !p.archived)
       .flatMap((p) => p.tasks.flatMap((w) => (w.change ? [w.change] : []))),
   )
+  // Count registry IDs once, independent of memberships and device preferences.
+  const active = projects.filter((p) => !p.archived)
+  const counts = {
+    products: groups.length,
+    registered: projects.length,
+    profiles: active.filter((p) => p.status).length,
+    archived: projects.length - active.length,
+    services: active.filter(isService).length,
+  }
   return {
     data,
     projects,
     groups,
+    counts,
     services,
     linkedChanges,
     marketing: marketingRepository(data),

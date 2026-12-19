@@ -172,6 +172,18 @@ export function ProjectList({ items }: { items: Member[] }) {
     </div>
   )
 }
+export function CompanyCounts({ r }: { r: Research }) {
+  const { products, registered, profiles, archived, services } = r.counts
+  return (
+    <div className="hub-company-counts" aria-label="公司档案统计">
+      <span>{products} 个产品</span>
+      <span>{registered} 个登记项目</span>
+      <span>{profiles} 份未归档档案</span>
+      <span>{archived} 个归档项目</span>
+      <span>{services} 个公共服务</span>
+    </div>
+  )
+}
 export function Projects({ r, home = false }: { r: Research; home?: boolean }) {
   const { filter, setFilter, search, setSearch, hidden, page, setPage } = useHub()
   const [help, toggle] = useState(false)
@@ -182,24 +194,28 @@ export function Projects({ r, home = false }: { r: Research; home?: boolean }) {
     archived: r.projects.filter((p) => p.archived),
     hidden: r.projects.filter((p) => !p.archived && hidden(p)),
   }
-  const visible = groups[filter].filter((p) =>
-    [
-      p.id,
-      p.repo,
-      p.name,
-      p.description,
-      p.scope,
-      p.next,
-      p.version,
-      p.audience,
-      ...p.channels.flatMap((x) => [x.scope, x.version]),
-      ...p.recent.map((i) => i.title),
-      ...p.risk.map((i) => i.title),
-    ]
-      .join(' ')
-      .toLowerCase()
-      .includes(search.trim().toLowerCase()),
-  )
+  const query = search.trim().toLowerCase()
+  const visible = groups[filter]
+    .filter((p) =>
+      [
+        p.id,
+        p.repo,
+        p.name,
+        p.description,
+        p.scope,
+        p.next,
+        p.version,
+        p.audience,
+        ...r.groups.filter((g) => g.members.includes(p)).flatMap((g) => [g.id, g.name]),
+        ...p.channels.flatMap((x) => [x.scope, x.version]),
+        ...p.recent.map((i) => i.title),
+        ...p.risk.map((i) => i.title),
+      ]
+        .join(' ')
+        .toLowerCase()
+        .includes(query),
+    )
+    .sort((a, b) => Number(b.id === query) - Number(a.id === query))
   const size = 4
   const pages = Math.ceil(visible.length / size)
   const current = Math.max(0, Math.min(page, pages - 1))
@@ -214,7 +230,7 @@ export function Projects({ r, home = false }: { r: Research; home?: boolean }) {
           <input
             type="search"
             aria-label="搜索项目"
-            placeholder="搜索项目或进展"
+            placeholder="搜索产品、项目或进展"
             value={search}
             onChange={(e) => {
               setSearch(e.target.value)
@@ -223,6 +239,7 @@ export function Projects({ r, home = false }: { r: Research; home?: boolean }) {
           />
         </label>
       </div>
+      {home && <CompanyCounts r={r} />}
       <div className="hub-filters hub-board-filter">
         {(['all', 'todo', 'risk', 'archived', 'hidden'] as const)
           .filter((key) => key !== 'hidden' || groups.hidden.length || filter === 'hidden')

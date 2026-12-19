@@ -4,6 +4,7 @@ import { workspaceRefKey } from '@shared/workspace-ref'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { ProjectSessionsDock } from '../agent-conversations/project-sessions-dock'
 import { useHub } from './hub-context'
+import { CompanyCounts } from './ProjectCards'
 import { ResearchPage, pageName } from './ResearchPages'
 import {
   IconArrowLeft,
@@ -79,20 +80,22 @@ function Sources({ data, load, busy }: { data: HubOverview | null; load: Load; b
           <h3>当前来源</h3>
           {data.cliLogin && <p>GitHub CLI · {data.cliLogin}</p>}
           <p>
-            {data.repository ?? data.directory}　{data.revision?.slice(0, 7)}　
+            {data.repository ?? data.directory} ·{' '}
+            {data.offline ? '离线快照' : data.repository ? '已同步' : '本地预览'} ·
             {dateTime(data.readAt)}（北京时间）
+            {data.revision && (
+              <>
+                <br />
+                <code>{data.revision}</code>
+              </>
+            )}
           </p>
           {[...data.issues, ...(research?.issues ?? [])].map((i, j) => (
             <p className="hub-warning" key={j}>
               {i}
             </p>
           ))}
-          <p>
-            {research?.groups.length ?? 0} 个产品 · {data.projects.length} 个登记项目 ·{' '}
-            {research?.projects.filter((p) => !p.archived && p.status).length} 份未归档档案 ·{' '}
-            {data.projects.filter((p) => p.archived).length} 个归档项目 ·{' '}
-            {research?.services.filter((p) => !p.archived).length} 个公共服务
-          </p>
+          {research && <CompanyCounts r={research} />}
         </>
       )}
     </div>
@@ -124,6 +127,7 @@ function HubNavigation() {
     return (
       <button
         key={dest}
+        data-route={dest}
         title={label}
         onClick={() => go(dest)}
         aria-current={route === dest ? 'page' : undefined}

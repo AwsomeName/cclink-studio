@@ -232,8 +232,9 @@ function Product({ g, r }: { g: Family; r: Research }) {
   const { go, hidden } = useHub()
   const [tab, pick] = useState(tabs[0])
   const { status, logs, files } = g
-  const members = g.members.filter((p) => !hidden(p))
-  const changes = r.data.changes.filter((c) => members.some((p) => c.projects.includes(p.id)))
+  const active = g.members.filter((p) => !p.archived)
+  const members = active.filter((p) => !hidden(p))
+  const changes = r.data.changes.filter((c) => active.some((p) => c.projects.includes(p.id)))
   const records = members.flatMap((p) => (p.status ? [p.status] : []))
   const readme = files.filter((f) => f === g.readme)
   const latest = logs[0]
@@ -275,7 +276,10 @@ function Product({ g, r }: { g: Family; r: Research }) {
           {readme.length > 0 && <Documents paths={readme} />}
           <h2>
             <IconProjects />
-            关联研发项目 · {members.length}
+            关联研发项目 · {active.length}
+            {members.length < active.length && (
+              <small>本机隐藏 {active.length - members.length} 项</small>
+            )}
           </h2>
           <ProjectList items={members} />
           {g.members.some((p) => p.archived) && (
@@ -437,8 +441,12 @@ export function ResearchPage({ r }: { r: Research }) {
       </p>
     )
   }
-  if (route.startsWith('file:') && data.files.includes(id))
-    return <FilePreview path={id} data={data} />
+  if (route.startsWith('file:'))
+    return data.files.includes(id) ? (
+      <FilePreview path={id} data={data} />
+    ) : (
+      <p>当前快照已不含此文件，请返回查看最新依据。</p>
+    )
   const changes = data.changes.filter((c) => route === 'changes' || c.id === id)
   const paths = data.files
     .filter((f) =>
@@ -507,7 +515,7 @@ export function ResearchPage({ r }: { r: Research }) {
               )}
             </div>
           ))
-      ) : route === 'changes' || changes.length ? (
+      ) : route === 'changes' || route.startsWith('change:') ? (
         <>
           {changes.map((c) => (
             <ChangeRow key={c.id} change={c} expanded={route !== 'changes'} />

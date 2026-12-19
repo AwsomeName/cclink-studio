@@ -498,10 +498,15 @@ export function HubDetails({
   const [confirm, ask] = useState(false)
   const { changes, files } = p.content
   const groups = research?.groups.filter((g) => g.members.includes(p)) ?? []
-  const upstream = p.status?.dependencies.filter((d) => d.status === 'confirmed') ?? []
+  const upstream = new Set(
+    p.status?.dependencies.filter((d) => d.status === 'confirmed').map((d) => d.project),
+  )
+  const providers = research?.projects.filter((x) => !x.archived && upstream.has(x.id)) ?? []
   const downstream =
-    research?.projects.filter((x) =>
-      x.status?.dependencies.some((d) => d.project === p.id && d.status === 'confirmed'),
+    research?.projects.filter(
+      (x) =>
+        !x.archived &&
+        x.status?.dependencies.some((d) => d.project === p.id && d.status === 'confirmed'),
     ) ?? []
   const select = (name: Tab, next: ProjectFocus = name) => {
     setFocus(next)
@@ -685,7 +690,7 @@ export function HubDetails({
           <Section body={p.readme} name="技术架构" />
           <Section body={p.readme} name="技术栈" />
           <h2>上下游依赖</h2>
-          {upstream.length || downstream.length ? (
+          {providers.length || downstream.length ? (
             <div className="hub-flow">
               <div>
                 {downstream.map((x) => (
@@ -696,15 +701,15 @@ export function HubDetails({
               </div>
               <b>{p.name}</b>
               <div>
-                {upstream.map((d) => (
-                  <button key={d.project + d.type} onClick={() => go('project:' + d.project)}>
-                    → {d.project}
+                {providers.map((d) => (
+                  <button key={d.id} onClick={() => go('project:' + d.id)}>
+                    → {d.name}
                   </button>
                 ))}
               </div>
             </div>
           ) : (
-            <p>尚未登记已确认的依赖关系。</p>
+            <p>未登记与在研项目的已确认依赖。</p>
           )}
           {p.status && <Records section="dependencies" status={p.status} />}
           <h2>架构资料</h2>
