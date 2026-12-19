@@ -474,10 +474,17 @@ export interface BrowserPopupCreatedPayload {
   activate: boolean
 }
 
-/** 网页侧 window.close/opener 销毁导致 Browser runtime 主动消失。 */
+export const browserRuntimeCloseReasons = [
+  'close-requested',
+  'unexpected-destroy',
+  'adoption-failed',
+] as const
+
+/** 只有已接纳的网页未经关闭请求直接销毁，才需要工作台补记恢复记录。 */
 export interface BrowserRuntimeTabClosedPayload {
   tabId: string
   workspaceKey: string | null
+  reason: (typeof browserRuntimeCloseReasons)[number]
 }
 
 const popupDispositions = new Set<BrowserPopupDisposition>([
@@ -626,6 +633,7 @@ export function parseBrowserRuntimeTabClosedPayload(
   const payload = value as Partial<BrowserRuntimeTabClosedPayload>
   if (
     !isBoundedBrowserEventString(payload.tabId, 512) ||
+    !browserRuntimeCloseReasons.some((reason) => reason === payload.reason) ||
     (payload.workspaceKey !== null && !isBoundedBrowserEventString(payload.workspaceKey, 32_768))
   ) {
     return null

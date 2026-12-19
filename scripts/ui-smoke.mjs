@@ -2967,19 +2967,23 @@ async function main() {
       popup.tabId,
       { timeout: 10_000 },
     )
+    // Wait for the actual opener to be destroyed before checking the adopted page.
+    const sourceTab = page.locator(`[data-workbench-tab-id="${draftBrowser.tabId}"]`)
+    await sourceTab.hover()
+    await Promise.all([
+      sourcePage.waitForEvent('close', { timeout: 10_000 }),
+      sourceTab.locator('.tab-close').click(),
+    ])
+    assert(
+      (await popupPage.evaluate(() => window.__cclinkAccountSaveInstance)) === pageInstanceMarker,
+      'closing the source tab closed or reloaded its adopted popup',
+    )
     assert(
       await page.evaluate(async (tabId) => {
         const { closeTabWithDraftPolicy } = await import('/src/utils/close-tab.ts')
         return closeTabWithDraftPolicy(tabId)
       }, popup.tabId),
       'shared login popup did not close cleanly',
-    )
-    assert(
-      await page.evaluate(async (tabId) => {
-        const { closeTabWithDraftPolicy } = await import('/src/utils/close-tab.ts')
-        return closeTabWithDraftPolicy(tabId)
-      }, draftBrowser.tabId),
-      'explicit account source tab did not close cleanly',
     )
 
     const primaryRow = () => page.locator('.web-resource-row', { hasText: accountLabel })

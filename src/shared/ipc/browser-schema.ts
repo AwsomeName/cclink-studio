@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { BROWSER_PROFILE_ID_MAX_LENGTH, BROWSER_PROFILE_ID_PATTERN } from '../browser-profile'
 import { isReservedKeyChord, isValidKeyChord, normalizeKeyChord } from '../keybindings'
+import { browserRuntimeCloseReasons } from './browser'
 
 const MAX_URL_LENGTH = 32_768
 const MAX_IDENTIFIER_LENGTH = 512
@@ -193,6 +194,7 @@ export const browserRuntimeTabClosedSchema = z
   .object({
     tabId: browserIdentifierSchema,
     workspaceKey: browserWorkspaceKeySchema,
+    reason: z.enum(browserRuntimeCloseReasons),
   })
   .strict()
 

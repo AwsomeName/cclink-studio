@@ -81,7 +81,7 @@ function isStillOpen(tabId: string): boolean {
 }
 
 /** 关闭流程结束后写入最近关闭；批量关闭写诊断并给出撤销提示。 */
-export function recordClosedTabs(capture: TabCloseCapture, requestedCount: number): void {
+export function recordClosedTabs(capture: TabCloseCapture, requestedCount: number): boolean {
   const closed = [...capture.entries.values()].filter((entry) => !isStillOpen(entry.id))
   if (capture.reason !== 'close') {
     const count = (kind: ReturnType<typeof closedEntryKind>): number =>
@@ -100,8 +100,7 @@ export function recordClosedTabs(capture: TabCloseCapture, requestedCount: numbe
       },
     ])
   }
-  if (!capture.workspaceKey) return
-  if (closed.length === 0) return
+  if (!capture.workspaceKey || closed.length === 0) return false
   const batch: ClosedTabBatch = {
     id: nextBatchId(),
     reason: capture.reason,
@@ -112,7 +111,7 @@ export function recordClosedTabs(capture: TabCloseCapture, requestedCount: numbe
   if (!useRecentlyClosedStore.getState().record(batch, capture.workspaceKey)) {
     // 没能记下来就无从恢复，按原规则清理这些 Tab 留下的登录环境。
     releaseUnusedDrafts(referencedDrafts([batch]), new Map(), capture.workspaceKey)
-    return
+    return false
   }
   if (closed.length >= 2) {
     useToastStore.getState().show(`已关闭 ${closed.length} 个 Tab`, 'info', {
@@ -124,6 +123,7 @@ export function recordClosedTabs(capture: TabCloseCapture, requestedCount: numbe
       durationMs: TAB_CLOSE_UNDO_WINDOW_MS,
     })
   }
+  return true
 }
 
 interface RestoreContext {
@@ -163,6 +163,8 @@ async function openBrowserEntry(
       ...common,
       browserProfile: entry.browserProfile ?? null,
       webResourceRef: entry.webResourceRef,
+      // 账号入口会复用同账号页面，恢复记录则必须打开这个标签自己的网址。
+      forceNew: true,
     })
     return activeTabId()
   }

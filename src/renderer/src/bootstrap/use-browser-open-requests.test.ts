@@ -2,6 +2,9 @@ import { handleAgentWebResourceLaunch } from './use-agent-web-resource-launch-re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { localWorkspaceRef } from '@shared/workspace-ref'
 import { useTabStore } from '../stores/tab-store'
+import { useBrowserStore } from '../stores/browser-store'
+import { useRecentlyClosedStore } from '../features/tab-recovery/recently-closed-store'
+import { reopenLastClosedTabs } from '../features/tab-recovery/tab-recovery'
 import { useWorkspaceStore } from '../stores/workspace-store'
 import { useOpenProjectsStore } from '../stores/open-projects-store'
 import { useToastStore } from '../components/common/Toast'
@@ -38,6 +41,8 @@ beforeEach(() => {
     },
   })
   useTabStore.setState(useTabStore.getInitialState(), true)
+  useBrowserStore.setState(useBrowserStore.getInitialState(), true)
+  useRecentlyClosedStore.getState().hydrate(null, workspaceRef.path)
   useOpenProjectsStore.setState(useOpenProjectsStore.getInitialState(), true)
   useToastStore.setState(useToastStore.getInitialState(), true)
   useWorkspaceStore.setState(
@@ -741,20 +746,64 @@ describe('browser popup projection', () => {
     )
   })
 
-  it('removes the visible projection when the popup closes itself', () => {
-    useTabStore.getState().adoptBrowserRuntimeTab({
-      id: 'browser-popup-close',
-      title: 'Popup',
-      initialUrl: 'https://example.com/',
-      browserProfile: null,
+  it.each(['close-requested', 'adoption-failed'] as const)(
+    'removes a popup without recording %s',
+    (reason) => {
+      useTabStore.getState().adoptBrowserRuntimeTab({
+        id: 'browser-popup-close',
+        title: 'Popup',
+        initialUrl: 'https://example.com/',
+        browserProfile: null,
+        workspaceRef,
+        activate: true,
+      })
+
+      closeRuntimeBrowserTab({ tabId: 'browser-popup-close', workspaceKey: '/workspace/a', reason })
+
+      expect(useTabStore.getState().tabs).toHaveLength(0)
+      expect(useTabStore.getState().activeTabId).toBeNull()
+      expect(useRecentlyClosedStore.getState().batches).toEqual([])
+    },
+  )
+
+  it('records unexpected loss once and reopens the last URL alongside a same-account tab', async () => {
+    const account = {
+      browserProfile: 'profile-a',
+      webResourceRef: { accountId: 'account-a' },
       workspaceRef,
-      activate: true,
+    }
+    const tabId = 'browser-popup-lost'
+    const url = 'https://example.test/detail'
+    useTabStore.setState({
+      tabs: [{ id: 'source', type: 'browser', title: 'Source', icon: 'B', ...account }],
+      activeTabId: 'source',
     })
-
-    closeRuntimeBrowserTab({ tabId: 'browser-popup-close', workspaceKey: '/workspace/a' })
-
-    expect(useTabStore.getState().tabs).toHaveLength(0)
-    expect(useTabStore.getState().activeTabId).toBeNull()
+    useTabStore.getState().adoptBrowserRuntimeTab({
+      id: tabId,
+      title: '浏览器',
+      initialUrl: 'about:blank',
+      activate: true,
+      ...account,
+    })
+    useBrowserStore.getState().ensureTab(tabId, 'about:blank')
+    useBrowserStore.getState().setUrl(tabId, url)
+    useBrowserStore.getState().setPageMeta(tabId, { title: 'Detail' })
+    const payload = {
+      tabId,
+      workspaceKey: workspaceRef.path,
+      reason: 'unexpected-destroy',
+    } as const
+    closeRuntimeBrowserTab({ ...payload, workspaceKey: '/workspace/b' })
+    expect(useTabStore.getState().tabs).toHaveLength(2)
+    closeRuntimeBrowserTab(payload)
+    closeRuntimeBrowserTab(payload)
+    expect(useRecentlyClosedStore.getState().batches).toMatchObject([
+      { entries: [{ id: tabId, url, title: 'Detail', webResourceRef: account.webResourceRef }] },
+    ])
+    expect(await reopenLastClosedTabs()).toEqual({ restored: 1, missing: 0 })
+    expect(useTabStore.getState().tabs).toHaveLength(2)
+    expect(useTabStore.getState().getActiveTab()).toMatchObject({ initialUrl: url, ...account })
+    expect(useRecentlyClosedStore.getState().batches).toHaveLength(0)
   })
 })
 

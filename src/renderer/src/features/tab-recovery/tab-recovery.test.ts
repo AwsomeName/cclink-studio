@@ -180,6 +180,36 @@ describe('批量关闭后的撤销与恢复', () => {
     expect(useRecentlyClosedStore.getState().batches).toEqual([])
   })
 
+  it('keeps separate records for rapid manual closes of a source and an adopted tab', async () => {
+    const popupId = 'browser-popup-detail'
+    const detailUrl = 'https://www.jlc.com/detail/'
+    expect(
+      useTabStore.getState().adoptBrowserRuntimeTab({
+        id: popupId,
+        title: '浏览器',
+        initialUrl: 'about:blank',
+        browserProfile: 'profile-draft-jlc',
+        webResourceDraftRef: { draftId: 'draft-jlc' },
+        workspaceRef: WORKSPACE,
+        activate: true,
+      }),
+    ).toBe(true)
+    useBrowserStore.getState().ensureTab(popupId, 'about:blank')
+    useBrowserStore.getState().setUrl(popupId, detailUrl)
+
+    await Promise.all([closeTabWithDraftPolicy('jlc-1'), closeTabWithDraftPolicy(popupId)])
+    const { batches } = useRecentlyClosedStore.getState()
+    expect(batches.map((batch) => batch.entries.map((entry) => entry.id))).toEqual([
+      [popupId],
+      ['jlc-1'],
+    ])
+    for (const url of [detailUrl, 'https://www.jlc.com/newOrder/']) {
+      expect(await reopenLastClosedTabs()).toEqual({ restored: 1, missing: 0 })
+      expect(useTabStore.getState().getActiveTab()?.initialUrl).toBe(url)
+    }
+    expect(cancelDraft).not.toHaveBeenCalled()
+  })
+
   it('reopens a single ⌘W close with the shortcut command path', async () => {
     useBrowserStore.setState({
       tabs: { book: { url: 'http://127.0.0.1:8765/book/chapter-2' } as never },

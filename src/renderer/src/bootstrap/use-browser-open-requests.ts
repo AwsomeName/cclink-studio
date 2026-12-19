@@ -17,6 +17,8 @@ import { useToastStore } from '../components/common/Toast'
 import { openDefaultBrowserTab } from '../features/web-resources/open-default-browser-tab'
 import { openWorkspaceRef } from '../features/workspace-open/workspace-open-controller'
 import { getBrowserTabMode } from '../features/browser/browser-tab-mode'
+import { captureTabsBeforeClose, recordClosedTabs } from '../features/tab-recovery/tab-recovery'
+import { recordRendererDiagnosticLog } from '../features/diagnostics/renderer-diagnostic-log'
 
 function requestedWorkspaceRef(workspaceKey: string | null): WorkspaceRef | null {
   if (!workspaceKey) return null
@@ -248,7 +250,12 @@ export function closeRuntimeBrowserTab(payload: BrowserRuntimeTabClosedPayload):
   ) {
     return
   }
-  useTabStore.getState().closeTab(payload.tabId)
+  // 运行时已消失，必须在移除工作台标签前取到最后的网址和账号引用。
+  const capture =
+    payload.reason === 'unexpected-destroy' ? captureTabsBeforeClose([tab.id], 'close') : null
+  useTabStore.getState().closeTab(tab.id)
+  const recorded = capture ? recordClosedTabs(capture, 1) : false
+  recordRendererDiagnosticLog('info', ['[TabClose] runtime', { reason: payload.reason, recorded }])
 }
 
 export function mountBrowserContextToAgent(request: BrowserContextAgentRequest): void {

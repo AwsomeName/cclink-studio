@@ -214,7 +214,10 @@ describe('preload event payload parsers', () => {
           activate: true,
         },
       ],
-      [parseBrowserRuntimeTabClosedPayload, { tabId: 'tab-1', workspaceKey: null }],
+      [
+        parseBrowserRuntimeTabClosedPayload,
+        { tabId: 'tab-1', workspaceKey: null, reason: 'unexpected-destroy' },
+      ],
       [
         parseBrowserNativeContextMenuOpenedPayload,
         { workspaceKey: null, tabId: 'tab-1', profileId: null },
@@ -287,6 +290,9 @@ describe('preload event payload parsers', () => {
       expect(parser(payload)).toBe(payload)
       expect(parser({})).toBeNull()
     }
+    expect(
+      parseBrowserRuntimeTabClosedPayload({ tabId: 'tab-1', workspaceKey: null, reason: 'other' }),
+    ).toBeNull()
     expect(
       parseBrowserUrlChangedPayload({
         tabId: 'tab-1',

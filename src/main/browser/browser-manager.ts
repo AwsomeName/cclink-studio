@@ -35,6 +35,7 @@ import {
   browserIpcEvents,
   type BrowserBounds,
   type BrowserPopupDisposition,
+  type BrowserRuntimeTabClosedPayload,
   type BrowserSessionDiagnosticSummary,
   type BrowserReconcileViewsOptions,
   type BrowserViewModeType,
@@ -1290,7 +1291,14 @@ export class BrowserManager {
       this.emitPageMeta(tabId, { faviconUrl: favicons[0] ?? null })
     })
     wc.on('context-menu', (_event, params) => this.openContextMenu(tabId, entry, params))
-    wc.once('destroyed', () => this.handleWebContentsDestroyed(tabId, entry))
+    // Electron 43 的 window.close() 先触发 close，来源页级联销毁则只有 destroyed。
+    // close 未在 WebContents 的类型声明中列出，仅观察原生事件，不拦截网页请求。
+    let closeRequested = false
+    const lifecycle: NodeJS.EventEmitter = wc
+    lifecycle.once('close', () => {
+      closeRequested = true
+    })
+    wc.once('destroyed', () => this.handleWebContentsDestroyed(tabId, entry, closeRequested))
     // 每次页面加载完成后，按当前模式重新计算并应用缩放
     wc.on('did-finish-load', () => {
       entry.httpAuthNavigationOrigin = null
@@ -1341,6 +1349,8 @@ export class BrowserManager {
 
     return {
       action: 'allow',
+      // 新页面是独立的工作台 Tab。保留 window.opener 通信，但禁止 Electron 随来源页级联销毁。
+      outlivesOpener: true,
       overrideBrowserWindowOptions: {
         show: false,
         webPreferences: {
@@ -1468,7 +1478,7 @@ export class BrowserManager {
       if (current !== entry || current.popup?.adoptionState !== 'pending') return
       console.warn(`[BrowserManager] popup 未开始接管，已超时清理 tabId=${tabId}`)
       this.destroyView(tabId)
-      this.emitRuntimeTabClosed(tabId, entry.workspaceKey, entry.ownerWindowId)
+      this.emitRuntimeTabClosed(tabId, entry, 'adoption-failed')
     }, POPUP_ADOPTION_START_TIMEOUT_MS)
 
     this.sendToOwner(entry, browserIpcEvents.popupCreated, {
@@ -1967,7 +1977,7 @@ export class BrowserManager {
       if (current !== entry || current.popup?.adoptionState !== 'adopting') return
       console.warn(`[BrowserManager] popup 接管未完成，已超时清理 tabId=${tabId}`)
       this.destroyView(tabId)
-      this.emitRuntimeTabClosed(tabId, entry.workspaceKey, entry.ownerWindowId)
+      this.emitRuntimeTabClosed(tabId, entry, 'adoption-failed')
     }, POPUP_ADOPTION_COMPLETION_TIMEOUT_MS)
   }
 
@@ -1978,7 +1988,7 @@ export class BrowserManager {
     if (entry.popup.adoptionState === 'adopted') return
     if (entry.workspaceKey !== this.hostForEntry(entry)?.workspaceKey) {
       this.destroyView(tabId)
-      this.emitRuntimeTabClosed(tabId, entry.workspaceKey, entry.ownerWindowId)
+      this.emitRuntimeTabClosed(tabId, entry, 'adoption-failed')
       throw new Error('popup 来源工作空间已切换')
     }
     entry.popup.adoptionState = 'adopted'
@@ -1996,20 +2006,31 @@ export class BrowserManager {
     const entry = this.views.get(tabId)
     if (!entry?.popup) return
     this.destroyView(tabId)
-    this.emitRuntimeTabClosed(tabId, entry.workspaceKey, entry.ownerWindowId)
+    this.emitRuntimeTabClosed(tabId, entry, 'adoption-failed')
   }
 
-  private handleWebContentsDestroyed(tabId: string, entry: ViewEntry): void {
+  private handleWebContentsDestroyed(
+    tabId: string,
+    entry: ViewEntry,
+    closeRequested: boolean,
+  ): void {
+    // 工作台主动关闭、切换项目和重新绑定时已先移除 entry，不重复通知或留档。
     if (!this.removeViewEntry(tabId, entry)) return
-    this.emitRuntimeTabClosed(tabId, entry.workspaceKey, entry.ownerWindowId)
+    const reason =
+      entry.popup && entry.popup.adoptionState !== 'adopted'
+        ? 'adoption-failed'
+        : closeRequested
+          ? 'close-requested'
+          : 'unexpected-destroy'
+    this.emitRuntimeTabClosed(tabId, entry, reason)
   }
 
   private emitRuntimeTabClosed(
     tabId: string,
-    workspaceKey: string | null,
-    ownerWindowId = MAIN_BROWSER_HOST_ID,
+    entry: ViewEntry,
+    reason: BrowserRuntimeTabClosedPayload['reason'],
   ): void {
-    const host = this.hosts.get(ownerWindowId)
+    const host = this.hosts.get(entry.ownerWindowId)
     const rendererWindow = host?.rendererWindow
     if (
       !host ||
@@ -2019,7 +2040,11 @@ export class BrowserManager {
     ) {
       return
     }
-    rendererWindow.webContents.send(browserIpcEvents.runtimeTabClosed, { tabId, workspaceKey })
+    rendererWindow.webContents.send(browserIpcEvents.runtimeTabClosed, {
+      tabId,
+      workspaceKey: entry.workspaceKey,
+      reason,
+    } satisfies BrowserRuntimeTabClosedPayload)
   }
 
   /** 从 BrowserManager 和所有下游注册表移除 ViewEntry；不负责关闭 WebContents 本身。 */
@@ -2263,7 +2288,7 @@ export class BrowserManager {
             entry.accountId !== expectedAccountByTabId.get(tabId))
         if (bindingMismatch) {
           this.destroyView(tabId)
-          this.emitRuntimeTabClosed(tabId, entry.workspaceKey, entry.ownerWindowId)
+          this.emitRuntimeTabClosed(tabId, entry, 'adoption-failed')
         }
         // 接纳 IPC 与 renderer effect 异步竞速期间，pending View 不能按孤儿销毁。
         continue

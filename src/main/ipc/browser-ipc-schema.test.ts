@@ -96,6 +96,7 @@ describe('browser IPC schemas', () => {
       browserRuntimeTabClosedSchema.parse({
         tabId: '',
         workspaceKey: '/workspace/a',
+        reason: 'close-requested',
       }),
     ).toThrow()
   })

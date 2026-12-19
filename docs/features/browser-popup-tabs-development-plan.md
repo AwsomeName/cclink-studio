@@ -23,6 +23,7 @@ Profile、Session、POST、referrer、`window.opener` 与 Playwright Page 语义
 5. 用户可以切回原页面；原页面的地址、页面状态和历史不丢失。
 6. 用户关闭新 Tab 后，对应 WebContents、Playwright Page 和 Browser runtime 全部释放。
 7. 已被工作台接纳的 Tab 进入正常工作空间快照，并可按普通 Browser Tab 恢复。
+8. 从首页打开两个新标签，再从其中一个打开第三个。依次点首页和中间页的关闭按钮，另外两个标签仍可操作，未提交的输入保持原样。
 
 只有真实应用完成上述动作，才可以声明首个产品闭环完成。单元测试、mock 或 `pnpm verify`
 通过只代表工程门禁通过。
@@ -89,8 +90,9 @@ page requests popup
   切换的完成时限。
 - 开始接管后由主进程持有独立、有界的完成租约；当前上限为 5 分钟。renderer 拒绝、
   项目切换失败或完成租约超时时，主进程关闭 View。
-- WebContents 在网页侧自行关闭：主进程删除 runtime，并通知 renderer 删除 Tab 投影。
-- renderer 主动关闭 Tab：沿用 `destroyView`，同时清理 Playwright 与 Agent 绑定。
+- 网页自行关闭或接管失败时，主进程通知工作台移除标签，不加入「最近关闭」。Electron 43.1.1 上，网页请求关闭会先触发 `close` 再触发 `destroyed`，升级 Electron 时须复验这一差异。
+- 已接纳的网页未经关闭请求直接销毁时，工作台在移除标签前捕获当前网址、标题、位置和登录环境，按现有本地项目规则补记一次。恢复时即使同账号另有标签，也要重新打开记录中的网址。
+- 接管时设置 `outlivesOpener: true`，保留来源页存活期间的 `window.opener` 通信。用户点关闭按钮只释放目标 Tab 的 View、Playwright 与 Agent 绑定，其他标签独立存活。
 - `reconcileViews` 在接管握手期间不得把 pending/adopting View 当作孤儿销毁。
 - 主窗口销毁时仍由 `BrowserManager.destroy()` 对称释放全部 View 和 timer。
 
@@ -104,7 +106,7 @@ page requests popup
 - `browser:beginPopupAdoption(tabId)`：renderer -> main，在切换项目之前延长为接管完成租约。
 - `browser:acceptPopup(tabId)`：renderer -> main。
 - `browser:rejectPopup(tabId)`：renderer -> main。
-- `browser:runtimeTabClosed`：main -> renderer，处理网页侧 `window.close()`。
+- `browser:runtimeTabClosed` 由主进程向工作台发送 `tabId`、`workspaceKey` 和 `reason`。原因分为 `close-requested`、`unexpected-destroy` 和 `adoption-failed`，只有第二种会补记。框架日志 `[TabClose] runtime` 记录原因和是否加入恢复列表，不写网址和账号信息。
 
 所有入站 IPC 使用 shared Zod schema 校验；renderer 只能接纳当前工作空间、ID 未冲突且
 Profile 一致的 popup。
@@ -138,7 +140,8 @@ M1 未通过真人验收前不得把功能标记为完成；M2 未完成前不�
 | POST form target blank                   | 请求体、Content-Type、referrer 保留           |
 | background disposition                   | 新建但不抢占当前 Tab                          |
 | popup `window.close()`                   | runtime 和 UI Tab 同时消失                    |
-| 来源 Tab 关闭                            | 子页面按 Chromium opener 生命周期关闭或被对账 |
+| 来源 Tab 关闭                            | 直接和间接打开的 Tab 保留原页面实例和输入     |
+| 已接纳的网页意外销毁                     | 可从「最近关闭」重新打开原网址，保留同账号其他标签 |
 | 工作空间切换竞态                         | 不跨工作空间展示；pending/adopting 最终释放   |
 | 跨项目切换超过 10 秒                    | popup 不提前关闭，切换后正常接纳             |
 | 非法协议 / `file:`                       | 拒绝，不创建 View                             |

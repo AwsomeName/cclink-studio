@@ -883,6 +883,7 @@ describe('BrowserManager popup adoption', () => {
 
     expect(response).toMatchObject({
       action: 'allow',
+      outlivesOpener: true,
       overrideBrowserWindowOptions: { webPreferences: { focusOnNavigation: false } },
     })
     const popupWebContents = electronMocks.makeWebContents(source.session)
@@ -1058,25 +1059,41 @@ describe('BrowserManager popup adoption', () => {
     )
   })
 
-  it('removes the runtime and notifies renderer when popup calls window.close', async () => {
-    const { manager, source } = await createSource()
-    const response = source.windowOpenHandler?.(popupDetails())
-    const popupWebContents = electronMocks.makeWebContents(source.session)
-    response.createWindow({ webContents: popupWebContents })
-    const popupEvent = electronMocks.mainWebContents.send.mock.calls.find(
-      ([channel]) => channel === browserIpcEvents.popupCreated,
-    )
-    const popupTabId = popupEvent?.[1].tabId as string
-    manager.acceptPopup(popupTabId)
+  it.each([
+    [true, true, 'close-requested'],
+    [true, false, 'unexpected-destroy'],
+    [false, false, 'adoption-failed'],
+  ] as const)(
+    'classifies a lost popup (adopted=%s, close=%s) as %s',
+    async (adopted, requested, reason) => {
+      const { manager, source } = await createSource()
+      const response = source.windowOpenHandler?.(popupDetails())
+      const popupWebContents = electronMocks.makeWebContents(source.session)
+      response.createWindow({ webContents: popupWebContents })
+      const popupEvent = electronMocks.mainWebContents.send.mock.calls.find(
+        ([channel]) => channel === browserIpcEvents.popupCreated,
+      )
+      const popupTabId = popupEvent?.[1].tabId as string
+      if (adopted) manager.acceptPopup(popupTabId)
+      if (requested) popupWebContents.emit('close')
+      popupWebContents.emit('destroyed')
 
-    popupWebContents.emit('destroyed')
+      expect(manager.listViewsForWorkspace('/workspace/a')).toEqual([
+        expect.objectContaining({ tabId: 'source-tab' }),
+      ])
+      expect(electronMocks.mainWebContents.send).toHaveBeenCalledWith(
+        browserIpcEvents.runtimeTabClosed,
+        { tabId: popupTabId, workspaceKey: '/workspace/a', reason },
+      )
+    },
+  )
 
-    expect(manager.listViewsForWorkspace('/workspace/a')).toEqual([
-      expect.objectContaining({ tabId: 'source-tab' }),
-    ])
-    expect(electronMocks.mainWebContents.send).toHaveBeenCalledWith(
+  it('does not report a second close when Studio releases a view itself', async () => {
+    const { manager } = await createSource()
+    manager.destroyView('source-tab')
+    expect(electronMocks.mainWebContents.send).not.toHaveBeenCalledWith(
       browserIpcEvents.runtimeTabClosed,
-      { tabId: popupTabId, workspaceKey: '/workspace/a' },
+      expect.anything(),
     )
   })
 
@@ -1326,7 +1343,7 @@ describe('BrowserManager popup adoption', () => {
       ])
       expect(electronMocks.mainWebContents.send).toHaveBeenCalledWith(
         browserIpcEvents.runtimeTabClosed,
-        { tabId: popupTabId, workspaceKey: '/workspace/a' },
+        { tabId: popupTabId, workspaceKey: '/workspace/a', reason: 'adoption-failed' },
       )
     } finally {
       vi.useRealTimers()
