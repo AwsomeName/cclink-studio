@@ -485,6 +485,50 @@ describe('CodexHostWorkspacePicker', () => {
       button!.click()
     })
   }
+  it.each(['~', '～', '〜', '~/', '～/'])(
+    'resolves %s to the remote home even without known projects',
+    async (shortcut) => {
+      api.listProjects.mockResolvedValue({
+        success: true,
+        value: { ...studyProjects, projects: [] },
+      })
+      api.directories.mockResolvedValue({
+        success: true,
+        value: { path: '/Users/alice', parent: null, children: ['Desktop'] },
+      })
+      await mountPicker()
+      const input = container.querySelector('input')!
+      await act(async () => setInputValue(input, shortcut))
+      expect(container.textContent).toContain('远端主目录路径为 /Users/alice')
+      expect(api.directories).not.toHaveBeenCalled()
+      await clickButton('前往')
+      expect(api.directories).toHaveBeenCalledWith({ machineId: STUDY_ID, path: '/Users/alice' })
+      expect(container.textContent).toContain('Desktop')
+      expect(api.prepareOpen).not.toHaveBeenCalled()
+    },
+  )
+
+  it('uses the authorized root for a full-width shortcut without rewriting folder names', async () => {
+    api.listProjects.mockResolvedValue({
+      success: true,
+      value: {
+        ...studyProjects,
+        sharedFolder: true,
+        homeDir: '/Users/alice/Desktop',
+        projects: [],
+      },
+    })
+    await mountPicker()
+    const input = container.querySelector('input')!
+    await act(async () => setInputValue(input, '～/设计～稿'))
+    expect(container.textContent).toContain('远端共享目录路径为 /Users/alice/Desktop')
+    await clickButton('检查并打开')
+    expect(api.prepareOpen).toHaveBeenCalledWith({
+      machineId: STUDY_ID,
+      path: '/Users/alice/Desktop/设计～稿',
+    })
+  })
+
   it('browses an unlisted folder on a remote machine, keeps it on failure and releases on close', async () => {
     api.directories.mockImplementation(async ({ path }) => ({
       success: true,

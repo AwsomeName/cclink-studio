@@ -72,8 +72,10 @@ export function CodexHostFolderPicker({
   const locationLabel = projects.sharedFolder ? '共享目录' : '主目录'
   const available = !!home && projects.filesAvailable
   const current = tab === 'browse' ? folder?.path : undefined
-  const input = searchQuery.trim()
-  const direct = input.startsWith('/') || input === '~' || input.startsWith('~/')
+  // Only normalize a leading home shortcut, never a full-width character in a project name.
+  const input = searchQuery.trim().replace(/^[～〜](?=\/|$)/u, '~')
+  const fromHome = input === '~' || input.startsWith('~/')
+  const direct = input.startsWith('/') || fromHome
   const expanded = expandHomePath(input, home)
   const wrong = home?.startsWith('/Users/') ? home.replace('/Users/', '/User/') : undefined
   const suggestion =
@@ -289,6 +291,11 @@ export function CodexHostFolderPicker({
           前往
         </button>
       </div>
+      {available && fromHome && (
+        <div className="chs-picker-callout" role="status">
+          远端{locationLabel}路径为 <code>{home}</code>。点「前往」浏览，按回车检查并打开。
+        </div>
+      )}
       {!available && (
         <div className="chs-picker-callout warn">
           {projects.filesAvailable
