@@ -15,6 +15,10 @@ import {
 import { markConversationDelta } from '../features/agent-conversations/conversation-save-batches'
 import { deskRuntimeBinding } from '@shared/owner/overrides'
 import { isTransientMount } from '../features/agent-conversations/payload'
+import {
+  pruneBrowserSnapshot,
+  withoutClosedBrowserMounts,
+} from '../features/agent-conversations/tab-mounts'
 import { isOwnerConversationId, parseOwnerConversation } from '@shared/owner/profile'
 import {
   recoverFailedImageDraft,
@@ -79,6 +83,7 @@ import {
   type AgentRunStatus,
   type AgentRunTerminalReason,
   type QueuedAgentMessage,
+  type PendingMessageResources,
   conversationQueueContextKey,
 } from '../features/agent-conversations/conversation-state'
 import {
@@ -222,7 +227,7 @@ interface AgentState {
   setMessageQueuePauseReason: (reason: string | null, conversationId: string) => void
   restoreFailedMessage: (
     content: string,
-    snapshot: AgentConversationState,
+    snapshot: AgentConversationState & PendingMessageResources,
     conversationId: string,
   ) => void
   addUserMessage: (
@@ -288,6 +293,7 @@ interface AgentState {
   setScope: (scope: AgentScope, conversationId?: string) => void
   addMountedResource: (resource: AgentMountedResource, conversationId?: string) => void
   removeMountedResource: (resourceId: string, conversationId?: string) => void
+  pruneBrowserMounts: (workspaceKey: string | null, isClosed: (tabId: string) => boolean) => void
   addPendingImages: (images: AgentImageAttachment[], conversationId?: string) => void
   removePendingImage: (imageId: string, conversationId?: string) => void
   rebaseMountedResourcePaths: (oldPrefix: string, newPrefix: string) => void
@@ -1861,16 +1867,24 @@ export const useAgentStore = create<AgentState>((set, get) => ({
 
   removeQueuedMessage: (id, conversationId) =>
     set((state) =>
-      updateConversation(state, conversationId, (conversation) =>
-        conversation.queuedMessageDispatchId === id
-          ? conversation
-          : {
-              ...conversation,
-              queuedMessages:
-                conversation.queuedMessages && removeWaiting(conversation.queuedMessages, id),
-              updatedAt: Date.now(),
-            },
-      ),
+      updateConversation(state, conversationId, (conversation) => {
+        if (conversation.queuedMessageDispatchId === id) return conversation
+        const items = conversation.queuedMessages
+        if (!items?.some((item) => item.id === id)) return conversation
+        const remaining = removeWaiting(items, id)
+        const editing =
+          conversation.messageQueuePauseReason === EDIT_PAUSE &&
+          (conversation.input.trim() ||
+            conversation.pendingImages?.length ||
+            conversation.mountedResources.some(isTransientMount))
+        return {
+          ...conversation,
+          queuedMessages: remaining,
+          messageQueuePauseReason:
+            remaining.length || editing ? conversation.messageQueuePauseReason : null,
+          updatedAt: Date.now(),
+        }
+      }),
     ),
 
   restoreQueuedMessage: (item, conversationId) =>
@@ -1940,6 +1954,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
           snapshot.pendingImages ?? [],
           snapshot.mountedResources,
           conversationQueueContextKey(snapshot),
+          snapshot.browserTargetLost,
         ),
         updatedAt: Date.now(),
       })),
@@ -2018,6 +2033,13 @@ export const useAgentStore = create<AgentState>((set, get) => ({
   beginRun: (conversationId, supplementContextKey, imageDraftResources) => {
     const runId = `run-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
     const now = Date.now()
+    // Capture queue identity before dispatch removes the row. Mounts remain in the
+    // single prunable snapshot, so recovery cannot bring back a closed page.
+    const state = get()
+    const current = state.conversations[resolveConversationId(state, conversationId)]
+    const queued = current?.queuedMessages?.find(
+      (item) => item.id === current.queuedMessageDispatchId,
+    )
     set((state) =>
       updateConversation(state, conversationId, (conversation) => ({
         ...conversation,
@@ -2050,6 +2072,12 @@ export const useAgentStore = create<AgentState>((set, get) => ({
                 messageId: conversation.messages.at(-1)!.id,
                 contextKey: conversationQueueContextKey(conversation),
                 mountedResources: imageDraftResources ?? conversation.mountedResources,
+                queueOrigin: queued && {
+                  id: queued.id,
+                  createdAt: queued.createdAt,
+                  content: queued.content,
+                  afterCancellation: queued.afterCancellation,
+                },
               }
             : undefined,
         lastRunEventAt: now,
@@ -2535,6 +2563,35 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         updatedAt: Date.now(),
       })),
     ),
+
+  pruneBrowserMounts: (workspaceKey, isClosed) =>
+    set((state) => {
+      let conversations = state.conversations
+      for (const current of Object.values(state.conversations)) {
+        if (conversationWorkspaceKey(current) !== workspaceKey) continue
+        // Retry and queue snapshots can otherwise put the closed page back into the composer.
+        const mountedResources = withoutClosedBrowserMounts(current.mountedResources, isClosed)
+        const activeImageDraft =
+          current.activeImageDraft && pruneBrowserSnapshot(current.activeImageDraft, isClosed)
+        const queuedMessages = current.queuedMessages?.map((item) =>
+          pruneBrowserSnapshot(item, isClosed),
+        )
+        if (
+          mountedResources === current.mountedResources &&
+          activeImageDraft === current.activeImageDraft &&
+          !queuedMessages?.some((item, index) => item !== current.queuedMessages?.[index])
+        )
+          continue
+        if (conversations === state.conversations) conversations = { ...conversations }
+        conversations[current.id] = {
+          ...current,
+          mountedResources,
+          activeImageDraft,
+          queuedMessages,
+        }
+      }
+      return conversations === state.conversations ? state : { conversations }
+    }),
 
   addPendingImages: (images, conversationId) =>
     set((state) =>

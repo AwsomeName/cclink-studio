@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { AgentConversationState } from '../../stores/agent-store'
+import { useTabStore } from '../../stores/tab-store'
 import { createConversationRunController } from './conversation-run-controller'
 import { conversationQueueContextKey, type QueuedAgentMessage } from './conversation-state'
 import { cancelImageImport, startImageImport } from './image-import-jobs'
@@ -193,9 +194,73 @@ describe('conversation-run-controller', () => {
     })
     const { store, agentApi, controller } = createHarness(conversation)
 
-    await expect(controller.send('看看当前页面')).resolves.toMatchObject({ status: 'accepted' })
-    expect(store.addSystemMessage).not.toHaveBeenCalled()
-    expect(agentApi.sendMessage).toHaveBeenCalled()
+    const previous = useTabStore.getState()
+    try {
+      useTabStore.setState({
+        tabs: [{ id: 'draft-tab', type: 'browser', title: '登录', icon: '' }],
+      })
+      await expect(controller.send('看看当前页面')).resolves.toMatchObject({ status: 'accepted' })
+      expect(store.addSystemMessage).not.toHaveBeenCalled()
+      expect(agentApi.sendMessage).toHaveBeenCalledWith(
+        'agent-1',
+        expect.objectContaining({ resources: conversation.mountedResources }),
+      )
+    } finally {
+      useTabStore.setState(previous, true)
+    }
+  })
+
+  it('旧会话只剩已关闭的网页时，新请求不携带失效目标', async () => {
+    const { controller, agentApi } = createHarness(
+      createConversation({
+        mountedResources: [
+          {
+            id: 'browser:old-popup',
+            kind: 'browser',
+            label: '腾讯云',
+            ref: { type: 'browser', tabId: 'old-popup' },
+          },
+        ],
+      }),
+    )
+    await expect(controller.send('打开阿里云')).resolves.toMatchObject({ status: 'accepted' })
+    expect(agentApi.sendMessage).toHaveBeenCalledWith(
+      'agent-1',
+      expect.objectContaining({ resources: [] }),
+    )
+  })
+
+  it('保存图片期间关闭网页，发送和失败恢复都不再携带该网页', async () => {
+    const { controller, agentApi, store } = createHarness(
+      createConversation({
+        pendingImages: [
+          { id: 'image-1', name: 'a.png', mediaType: 'image/png', data: 'AQID', size: 3 },
+        ],
+        mountedResources: [
+          { id: 'web', kind: 'browser', label: '旧网页', ref: { type: 'browser', tabId: 'old' } },
+        ],
+      }),
+    )
+    const previous = useTabStore.getState()
+    try {
+      useTabStore.setState({ tabs: [{ id: 'old', type: 'browser', title: '旧网页', icon: '' }] })
+      agentApi.saveMessageImages.mockImplementationOnce(async () => {
+        useTabStore.getState().closeTab('old')
+        return { success: true, assets: [] }
+      })
+      await expect(controller.send('打开新网页')).resolves.toMatchObject({
+        status: 'failed',
+        error: expect.stringContaining('目标网页已关闭'),
+      })
+      expect(agentApi.sendMessage).not.toHaveBeenCalled()
+      expect(store.restoreFailedMessage).toHaveBeenCalledWith(
+        '打开新网页',
+        expect.objectContaining({ mountedResources: [] }),
+        'agent-1',
+      )
+    } finally {
+      useTabStore.setState(previous, true)
+    }
   })
 
   it('发送消息时原子写入投影、启动 run 并调用后端', async () => {

@@ -3,10 +3,7 @@ import { useAgentStore } from '../../../stores/agent-store'
 import { useTabStore } from '../../../stores/tab-store'
 import { useWorkspaceStore } from '../../../stores/workspace-store'
 import { createConversationRuntimeForWorkspace } from '../../../features/agent-conversations/view-model'
-import {
-  operatedBrowserResourceId,
-  withOperatedPageLast,
-} from '../../agent-conversations/tab-mounts'
+import { operatedBrowserResourceId } from '../../agent-conversations/tab-mounts'
 import { resolveContextMenu } from '../resolve-context-menu'
 import {
   createTabConversationCommands,
@@ -116,10 +113,47 @@ describe('sending a Tab to a conversation', () => {
     )
     // The last page was closed: the page marked in the composer is also the one sent last to main.
     expect(operatedBrowserResourceId(resources, new Set([second.id]))).toBe(`browser:${second.id}`)
-    expect(withOperatedPageLast(resources, new Set([second.id])).map((item) => item.id)).toEqual([
-      `browser:${first.id}`,
-      `browser:${second.id}`,
-    ])
+    expect(operatedBrowserResourceId(resources, new Set())).toBeNull()
+    useTabStore.getState().closeTab(first.id)
+    expect(mounted(id)).toEqual([`browser:${second.id}`])
+    useTabStore.getState().closeTab(second.id)
+    expect(mounted(id)).toEqual([])
+  })
+
+  it('cleans page and context-menu mounts across local drafts and queues only', async () => {
+    const foreign = conversation('/other')
+    const other = conversation()
+    const id = conversation()
+    const tab = openTab('browser', '腾讯云')
+    await run('workbench.sendTabToConversation', tab.id)
+    const agent = useAgentStore.getState()
+    for (const target of [foreign, other, id]) {
+      agent.addMountedResource(
+        {
+          id: 'selection',
+          kind: 'browser',
+          label: '网页选区',
+          ref: { type: 'browser', tabId: tab.id, selectedText: '文字' },
+        },
+        target,
+      )
+      agent.addMountedResource(
+        {
+          id: 'file',
+          kind: 'file',
+          label: '文件',
+          ref: { type: 'file', path: '/project/notes.md' },
+        },
+        target,
+      )
+    }
+    agent.enqueueMessage('打开新网页', other)
+    useTabStore.getState().closeTab(tab.id)
+    expect(mounted(id)).toEqual(['file'])
+    expect(mounted(other)).toEqual(['file'])
+    expect(mounted(foreign)).toEqual(['selection', 'file'])
+    const queued = useAgentStore.getState().conversations[other].queuedMessages![0]
+    expect(queued.mountedResources.map((item) => item.id)).toEqual(['file'])
   })
 
   it('sends a part as a folder', async () => {

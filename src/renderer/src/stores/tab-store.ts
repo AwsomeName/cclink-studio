@@ -4,6 +4,7 @@ import { create } from 'zustand'
 import type { ConversationTabRef, Tab, TabType } from '../types'
 import type { TerminalSessionSnapshot } from '@shared/ipc/terminal'
 import { useBrowserStore } from './browser-store'
+import { useAgentStore } from './agent-store'
 import { useEditorStore } from './editor-store'
 import { useAppPageStore } from './app-page-store'
 import { getModelFileIcon, getTabTypeForFile } from '../utils/model-files'
@@ -877,9 +878,10 @@ export const useTabStore = create<TabState>((set, get) => ({
   },
 
   closeTab: (id) => {
+    const closedIdx = get().tabs.findIndex((tab) => tab.id === id)
+    const closed = get().tabs[closedIdx]
+    if (!closed || closed.type === 'workspace-home') return
     set((state) => {
-      const closedIdx = state.tabs.findIndex((tab) => tab.id === id)
-      if (closedIdx === -1 || state.tabs[closedIdx].type === 'workspace-home') return state
       const tabs = state.tabs.filter((t) => t.id !== id)
       // 关闭当前 Tab 后优先激活右邻，无右邻则激活左邻。
       const key = workspaceRefKey(currentTabWorkspace())
@@ -894,6 +896,10 @@ export const useTabStore = create<TabState>((set, get) => ({
         state.addressFocusRequestTabId === id ? null : state.addressFocusRequestTabId
       return { tabs, activeTabId, addressFocusRequestTabId }
     })
+    if (closed.type === 'browser') {
+      const key = closed.workspaceRef ? workspaceRefKey(closed.workspaceRef) : null
+      useAgentStore.getState().pruneBrowserMounts(key, (tabId) => tabId === id)
+    }
   },
 
   setTabPinned: (id, pinned) =>

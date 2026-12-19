@@ -333,7 +333,9 @@ try {
   assert.ok(account)
   if (probe) await probe.finish(account)
   console.log('PASS project home → login → save, same live document')
+  const tabById = (id) => page.locator(`[data-workbench-tab-id="${id}"]`).first()
   const newTabId = 'browser-request-' + randomUUID()
+  // Agent requests create background tabs. Select that exact tab before checking its toolbar.
   await page.evaluate(
     async ({ workspace, url, newTabId }) => {
       const { openRequestedBrowserTab } =
@@ -347,6 +349,7 @@ try {
     },
     { workspace, url, newTabId },
   )
+  await tabById(newTabId).click()
   await save.waitFor()
   const second = await waitFor(
     () =>
@@ -358,6 +361,41 @@ try {
   )
   assert.equal(await second.evaluate(() => document.cookie.includes('fixture=active')), false)
   console.log('PASS Agent request → visible saveable page, separate account')
+  const mountedOn = await page.evaluate(
+    async ({ tabId, workspaceKey }) => {
+      const { useAgentStore } = await import('/src/stores/agent-store.ts')
+      const { createTabConversationCommands } =
+        await import('/src/features/context-actions/domains/tab-conversation-actions.ts')
+      const command = createTabConversationCommands().find(
+        (item) => item.id === 'workbench.sendTabToConversation',
+      )
+      await command.action({
+        source: 'context-menu',
+        target: { kind: 'tab', tabId, workspaceKey, tabType: 'browser' },
+      })
+      const { activeConversationId, conversations } = useAgentStore.getState()
+      if (conversations[activeConversationId].mountedResources.at(-1)?.ref.tabId !== tabId)
+        throw Error('page was not mounted')
+      return activeConversationId
+    },
+    { tabId: newTabId, workspaceKey: workspace },
+  )
+  await tabById(newTabId).hover()
+  await tabById(newTabId).locator('.tab-close').click()
+  await waitFor(
+    () =>
+      page.evaluate(async (id) => {
+        const { useAgentStore } = await import('/src/stores/agent-store.ts')
+        const { buildAgentSendPayload } =
+          await import('/src/features/agent-conversations/payload.ts')
+        const { activeConversationId, conversations } = useAgentStore.getState()
+        if (activeConversationId !== id) return false
+        const payload = buildAgentSendPayload('打开新网页', conversations[id])
+        return !payload.resources.some((resource) => resource.kind === 'browser')
+      }, mountedOn),
+    'closed page still attached to the next request',
+  )
+  console.log('PASS mount → close → same conversation has no stale browser target')
   const firstNavigationId = 'browser-request-' + randomUUID()
   await page.evaluate(
     async ({ workspace, id }) => {
@@ -372,6 +410,7 @@ try {
     },
     { workspace, id: firstNavigationId },
   )
+  await tabById(firstNavigationId).click()
   await waitFor(
     () =>
       page.evaluate(async (id) => {

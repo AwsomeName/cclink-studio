@@ -2859,6 +2859,15 @@ export class BrowserManager {
     return this.views.get(tabId)?.workspaceKey
   }
 
+  /** A restored background Tab can be declared before its first native view is created. */
+  isUnloadedWorkspaceTab(tabId: string, workspaceKey: string | null): boolean {
+    return (
+      !this.views.has(tabId) &&
+      this.projection?.workspaceKey === workspaceKey &&
+      this.projection.views.some((view) => view.tabId === tabId)
+    )
+  }
+
   /** 查询 Tab 的真实 Profile 归属；undefined 表示视图不存在。 */
   getViewProfileId(tabId: string): string | null | undefined {
     return this.views.get(tabId)?.profileId

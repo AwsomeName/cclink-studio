@@ -28,9 +28,16 @@ import {
   resolveAgentMessageText,
   transientMessageResources,
 } from './payload'
-import { conversationQueueContextKey, type QueuedAgentMessage } from './conversation-state'
-import { useTabStore } from '../../stores/tab-store'
-import { withOperatedPageLast } from './tab-mounts'
+import {
+  conversationQueueContextKey,
+  type PendingMessageResources,
+  type QueuedAgentMessage,
+} from './conversation-state'
+import { currentTabWorkspace, useTabStore } from '../../stores/tab-store'
+import { workspaceRefKey } from '@shared/workspace-ref'
+import { conversationWorkspaceKey } from './conversation-workspace-state'
+import { browserTarget, openBrowserTabIds, pruneBrowserSnapshot } from './tab-mounts'
+import { isWorkspaceStateRestoring } from '../../utils/workspace-state'
 import { followUpUnavailableReason } from './follow-up-actions'
 
 export type ConversationCommandIgnoreReason =
@@ -76,11 +83,7 @@ interface ConversationRunStore {
   removeQueuedMessage: (id: string, conversationId: string) => void
   restoreQueuedMessage: (item: QueuedAgentMessage, conversationId: string) => void
   setMessageQueuePauseReason: (reason: string | null, conversationId: string) => void
-  restoreFailedMessage: (
-    content: string,
-    snapshot: AgentConversationState,
-    conversationId: string,
-  ) => void
+  restoreFailedMessage: ReturnType<typeof useAgentStore.getState>['restoreFailedMessage']
   setMessageImageAssets: (conversationId: string, assets: AgentMessageImageAsset[]) => void
   conversations: Record<string, AgentConversationState>
   setInput: (text: string, conversationId?: string) => void
@@ -227,6 +230,25 @@ export function createConversationRunController({
     }
     if (queued && (conversation.loading || conversation.contextCompaction.status === 'compacting'))
       return { status: 'ignored', reason: 'busy' }
+    const workspaceKey = conversationWorkspaceKey(conversation)
+    const workspaceActive = () =>
+      !isWorkspaceStateRestoring() && workspaceRefKey(currentTabWorkspace()) === workspaceKey
+    const initial: PendingMessageResources = { mountedResources: conversation.mountedResources }
+    const hasPage = Boolean(browserTarget(initial.mountedResources))
+    if (hasPage && !workspaceActive())
+      return { status: 'failed', error: '工作空间已切换，请返回原工作空间核对网页后再发送' }
+    const pruneClosed = (snapshot: typeof initial) => {
+      const open = openBrowserTabIds(useTabStore.getState().tabs, workspaceKey)
+      return pruneBrowserSnapshot(snapshot, (id) => !open.has(id))
+    }
+    const prepared = hasPage ? pruneClosed(initial) : initial
+    if (
+      queued &&
+      (queued.browserTargetLost ||
+        current?.queuedMessages?.[0]?.browserTargetLost ||
+        prepared.browserTargetLost)
+    )
+      return { status: 'failed', error: '排队消息的目标网页已关闭，请移回输入框核对后重新发送' }
     if (
       queued?.afterCancellation &&
       (queued.afterCancellation.phase !== 'ready' || conversation.runStatus !== 'cancelled')
@@ -316,25 +338,55 @@ export function createConversationRunController({
       store.setQueuedMessageDispatchId(null, conversationId)
       store.removeQueuedMessage(queued.id, conversationId)
     }
+    // A Tab can close while an image is saving or before a rejected send restores its draft.
+    // Only the store's snapshot for this exact Run knows about closes after a workspace switch.
+    const pending = { mountedResources: prepared.mountedResources }
+    const liveDraft = (): PendingMessageResources => {
+      if (!hasPage) return pending
+      if (workspaceActive()) return pruneClosed(pending)
+      const retry = getStore().conversations[conversationId]?.activeImageDraft
+      if (retry?.runId === runId)
+        return {
+          mountedResources: retry.mountedResources,
+          browserTargetLost: retry.browserTargetLost,
+        }
+      return pruneBrowserSnapshot(pending, () => true)
+    }
+    const sendSnapshot = getStore().conversations[conversationId]
+    // A terminal event can consume the Run's image draft before sendMessage settles.
+    // Never undo edits or deletion of that recovery when the receipt arrives later.
+    const imageRecoveryHandled = () => {
+      const latest = getStore().conversations[conversationId]
+      return (
+        sendSnapshot.activeImageDraft?.runId === runId &&
+        latest?.lastRunId === runId &&
+        latest.runStatus === 'failed' &&
+        !latest.activeImageDraft
+      )
+    }
     const pauseQueue = (reason: string): void => {
       store.setMessageQueuePauseReason(reason, conversationId)
-      if (queued) store.restoreQueuedMessage(queued, conversationId)
+      if (queued && !imageRecoveryHandled())
+        store.restoreQueuedMessage({ ...queued, ...liveDraft() }, conversationId)
     }
     const restoreFailed = (invalidAffairIds?: string[]): void => {
-      if (resume || (textOnly && !reading)) return
-      const resources = invalidAffairIds?.length
-        ? conversation.mountedResources.filter(
-            (r) => r.kind !== 'owner-affair' || !invalidAffairIds.includes(r.ref.affairId!),
-          )
-        : conversation.mountedResources
-      if (queued)
-        store.restoreQueuedMessage({ ...queued, mountedResources: resources }, conversationId)
-      else
-        store.restoreFailedMessage(
-          text,
-          { ...conversation, mountedResources: resources },
-          conversationId,
-        )
+      if (resume || (textOnly && !reading) || imageRecoveryHandled()) return
+      const draft = liveDraft()
+      const restored = invalidAffairIds?.length
+        ? {
+            ...draft,
+            mountedResources: draft.mountedResources.filter(
+              (r) => r.kind !== 'owner-affair' || !invalidAffairIds.includes(r.ref.affairId!),
+            ),
+          }
+        : draft
+      if (queued) store.restoreQueuedMessage({ ...queued, ...restored }, conversationId)
+      else store.restoreFailedMessage(text, { ...conversation, ...restored }, conversationId)
+      if (
+        (images.length || hasPage) &&
+        !getStore().conversations[conversationId]?.queuedMessages?.length
+      )
+        return
       store.setMessageQueuePauseReason(
         invalidAffairIds?.length
           ? '已移除失效的交办引用，请核对消息后重试'
@@ -344,14 +396,24 @@ export function createConversationRunController({
     }
 
     try {
+      if (!resume && images.length > 0) {
+        const saved = await agentApi.saveMessageImages(conversationId, images).catch(() => ({
+          success: false as const,
+          error: '图片附件保存失败，当前会话仍可预览，重启后可能无法恢复',
+        }))
+        if (saved.success) store.setMessageImageAssets(conversationId, saved.assets)
+        else store.addSystemMessage(saved.error, conversationId)
+      }
+      const draft = liveDraft()
+      if (draft.browserTargetLost)
+        throw new Error('目标网页已关闭，消息未发送，请核对网页后重新发送')
+      if (hasPage && !workspaceActive())
+        throw new Error('工作空间已切换，消息未发送，请返回原工作空间核对网页')
       const payload = buildAgentSendPayload(
         displayText,
         {
-          ...getStore().conversations[conversationId],
-          mountedResources: withOperatedPageLast(
-            conversation.mountedResources,
-            new Set(useTabStore.getState().tabs.map((tab) => tab.id)),
-          ),
+          ...sendSnapshot,
+          mountedResources: draft.mountedResources,
           pendingImages: history.length ? [...history, ...images] : images,
         },
         runId,
@@ -366,14 +428,6 @@ export function createConversationRunController({
           '用户问题',
           text,
         ].join('\n')
-      if (!resume && images.length > 0) {
-        const saved = await agentApi.saveMessageImages(conversationId, images).catch(() => ({
-          success: false as const,
-          error: '图片附件保存失败，当前会话仍可预览，重启后可能无法恢复',
-        }))
-        if (saved.success) store.setMessageImageAssets(conversationId, saved.assets)
-        else store.addSystemMessage(saved.error, conversationId)
-      }
       const result = await agentApi.sendMessage(conversationId, payload)
       if (!result.success) {
         const error = result.error ?? 'Agent 拒绝接收消息'
@@ -406,16 +460,16 @@ export function createConversationRunController({
         return { status: 'failed', error, runId }
       }
       if (images.length && getStore().conversations[conversationId]?.runStatus === 'failed') {
-        pauseQueue('图片消息发送失败，请检查后重试')
+        if (!imageRecoveryHandled()) pauseQueue('图片消息发送失败，请检查后重试')
         return { status: 'failed', error: '图片消息发送失败，草稿已保留', runId }
       }
       return { status: 'accepted', runId }
     } catch (cause) {
       const error = errorMessage(cause)
+      restoreFailed()
       store.cancelStreaming(conversationId, 'error', runId)
       store.addSystemMessage(`发送失败: ${error}`, conversationId)
       store.setBackendState('error', conversationId)
-      restoreFailed()
       return { status: 'failed', error, runId }
     }
   }

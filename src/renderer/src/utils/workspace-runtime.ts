@@ -3,6 +3,7 @@ import { restoreAffairSelection } from '../features/owner/owner-workbench'
 import type { WorkspaceStateSnapshot } from '@shared/ipc/workspace-state'
 import type { TerminalSessionSnapshot } from '@shared/ipc/terminal'
 import { persistConversationWorkspaceByKey, useAgentStore } from '../stores/agent-store'
+import { openBrowserTabIds } from '../features/agent-conversations/tab-mounts'
 import { useBrowserStore } from '../stores/browser-store'
 import { persistEditorDrafts, useEditorStore } from '../stores/editor-store'
 import { belongsToWorkspace, useTabStore } from '../stores/tab-store'
@@ -40,6 +41,19 @@ function isWorkspaceTab(tab: ReturnType<typeof useTabStore.getState>['tabs'][num
     tab.settingsSection === 'workspace' ||
     tab.settingsSection === 'personalization'
   )
+}
+
+/** Tabs have already been restored at both startup and workspace switch. */
+export function hydrateWorkspaceConversations(
+  value: unknown,
+  options?: Parameters<ReturnType<typeof useAgentStore.getState>['hydrateFromWorkspaceState']>[1],
+): void {
+  const agent = useAgentStore.getState()
+  agent.hydrateFromWorkspaceState(value, options)
+  if (!options?.workspaceRef) return
+  const key = workspaceRefKey(options.workspaceRef)
+  const open = openBrowserTabIds(useTabStore.getState().tabs, key)
+  agent.pruneBrowserMounts(key, (id) => !open.has(id))
 }
 
 export function hydrateRuntimeSections(
@@ -118,7 +132,7 @@ export function hydrateRuntimeSections(
       )
     if (workspaceRef?.kind !== 'remote') {
       traceSwitchSyncStep('恢复 Agent 会话', () =>
-        useAgentStore.getState().hydrateFromWorkspaceState(scopedAgentSnapshot.value, {
+        hydrateWorkspaceConversations(scopedAgentSnapshot.value, {
           workspaceRef,
           merge: true,
           versions: snapshot?.conversationFiles?.versions,

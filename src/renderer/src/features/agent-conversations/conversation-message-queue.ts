@@ -63,19 +63,19 @@ export function installConversationMessageQueue(
         })
         if (!item) continue
         dispatching.add(conversation.id)
+        const pauseWaiting = (reason: string) => {
+          // A terminal event may already have restored the row and the user removed it.
+          const store = useAgentStore.getState()
+          if (store.conversations[conversation.id]?.queuedMessages?.length)
+            store.setMessageQueuePauseReason(reason, conversation.id)
+        }
         void createController(conversation.id)
           .sendQueued(item)
           .then((result) => {
-            if (result.status === 'failed')
-              useAgentStore.getState().setMessageQueuePauseReason(result.error, conversation.id)
+            if (result.status === 'failed') pauseWaiting(result.error)
           })
           .catch((error: unknown) => {
-            useAgentStore
-              .getState()
-              .setMessageQueuePauseReason(
-                error instanceof Error ? error.message : String(error),
-                conversation.id,
-              )
+            pauseWaiting(error instanceof Error ? error.message : String(error))
           })
           .finally(() => {
             dispatching.delete(conversation.id)

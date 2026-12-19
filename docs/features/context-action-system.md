@@ -366,9 +366,10 @@ Browser `WebContentsView` 位于 renderer 视图之外，普通 React 浮层可�
 - 文件菜单与文件树快捷键复用 `fileTree.copyEntry` / `fileTree.pasteEntry`；文件剪贴板由 `fs-store` 单独拥有，主进程复制契约分别校验源和目标工作区，同名自动生成副本且不覆盖。
 - Tab 已增加关闭其他、关闭右侧，按顺序复用现有草稿保存、Terminal 视图关闭和 Conversation 视图生命周期；用户取消一次确认后停止后续关闭。
 - 任意 React 上下文菜单打开时都会暂时卸载 Browser View，避免 Electron `WebContentsView` 遮挡框架菜单；Tab 菜单仍保留页面截图预览。
-- Tab 可发送到当前会话、本项目其他会话或新会话，只挂载不发送消息；挂载后一直保留到用户移除，不另设“绑定”。
-  已挂载的 Tab 图标带圆点，提示写明会话名。一个会话挂了多个网页时，Agent 操作最后发送且仍打开的那个，
+- Tab 可发送到当前会话、本项目其他会话或新会话，只挂载不发送消息。关闭网页会自动移除同一工作空间内指向该页的挂载，切换工作空间不会清空挂载。
+  已挂载的 Tab 图标带圆点，提示写明会话名。一个会话挂了多个网页时，新消息以最后挂载且仍打开的网页为目标，
   资源条标出“操作此页”。没有可挂载内容的 Tab（设置、首页、远程桌面、远程文件等）不显示入口，远程项目显示禁用原因。
+  已排队消息的目标网页关闭后，按[消息队列规则](agent-message-queue.md)暂停处理。重启恢复的后台网页首次加载前可继续挂载，明确新建网页时无需先加载旧页。
 - 单元测试覆盖工作区路径保护、通用废纸篓、Finder 显示、Tab 批量关闭、键盘触发和框架布局命令。
 - 2026-07-22 全新 detached worktree 门禁：`pnpm install --frozen-lockfile`、`pnpm verify` 通过（148 files / 893 tests），`pnpm smoke:standalone` 通过（local 9/9、UI 6/6、workflow 6/6、restore 4/4）。
 

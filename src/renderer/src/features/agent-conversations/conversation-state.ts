@@ -55,10 +55,15 @@ export interface AgentContextCompactionState {
   updatedAt: number | null
 }
 
-export interface QueuedAgentMessage extends QueueMessage {
+export interface PendingMessageResources {
+  mountedResources: AgentMountedResource[]
+  /** The original target was removed. Editing creates a new user-confirmed snapshot. */
+  browserTargetLost?: boolean
+}
+
+export interface QueuedAgentMessage extends QueueMessage, PendingMessageResources {
   createdAt: number
   contextKey: string
-  mountedResources: AgentMountedResource[]
   /** Image bodies are transient; restored entries require reattachment. */
   missingImages?: boolean
 }
@@ -118,11 +123,11 @@ export interface AgentConversationState {
   /** Full image data is transient and is removed before workspace persistence. */
   pendingImages?: AgentImageAttachment[]
   /** Transient reference to this Run's original user message, for explicit retry on failure. */
-  activeImageDraft?: {
+  activeImageDraft?: PendingMessageResources & {
     runId: string
     messageId: string
     contextKey: string
-    mountedResources: AgentMountedResource[]
+    queueOrigin?: Pick<QueuedAgentMessage, 'id' | 'createdAt' | 'content' | 'afterCancellation'>
   }
   queuedMessages?: QueuedAgentMessage[]
   queuedMessageDispatchId?: string | null

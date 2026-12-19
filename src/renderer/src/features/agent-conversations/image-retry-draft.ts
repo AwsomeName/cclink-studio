@@ -1,3 +1,4 @@
+import { pauseReplacements } from './conversation-queue'
 import { isTransientMount } from './payload'
 import type { AgentImageAttachment } from '@shared/ipc/agent'
 import { conversationQueueContextKey, type AgentConversationState } from './conversation-state'
@@ -10,6 +11,7 @@ export function restoreFailedDraft(
   images: AgentImageAttachment[],
   mountedResources: AgentMountedResource[],
   contextKey: string,
+  browserTargetLost = false,
 ): AgentConversationState {
   const cleared = { ...conversation, activeImageDraft: undefined }
   const containsDraft = (text: string, attachments: AgentImageAttachment[]): boolean =>
@@ -20,7 +22,7 @@ export function restoreFailedDraft(
     containsDraft(conversation.input, conversation.pendingImages ?? []) ||
     conversation.queuedMessages?.some((item) => containsDraft(item.content, item.pendingImages))
   )
-    return { ...cleared, messageQueuePauseReason: '图片消息发送失败，请检查后重试' }
+    return cleared
 
   // Persistent mounts stay in the composer after sending. They are safe to restore
   // only if unchanged; a newly mounted file/browser is also a newer draft.
@@ -41,13 +43,17 @@ export function restoreFailedDraft(
               content,
               createdAt: Date.now(),
               contextKey,
+              ...(browserTargetLost ? { browserTargetLost } : {}),
               mountedResources,
               pendingImages: images,
             },
             ...(conversation.queuedMessages ?? []),
           ],
         }),
-    messageQueuePauseReason: '发送失败，请检查后重试',
+    messageQueuePauseReason:
+      !draftEmpty || conversation.queuedMessages?.length
+        ? '发送失败，请检查后重试'
+        : (conversation.messageQueuePauseReason ?? null),
   }
 }
 
@@ -62,13 +68,44 @@ export function recoverFailedImageDraft(
   const message = conversation.messages.find((item) => item.id === retry.messageId)
   const images = previewImages(message?.resources ?? [])
   if (!message || !images?.length) return cleared
+  const origin = retry.queueOrigin
+  if (origin) {
+    // A queued send always goes back to its own row, even with an empty composer.
+    // IPC rejection may already have put it there before the terminal event.
+    if (
+      conversation.archivedAt ||
+      conversation.queuedMessages?.some((item) => item.id === origin.id)
+    )
+      return cleared
+    const [item] = pauseReplacements([{ ...origin, pendingImages: images }], true)
+    return {
+      ...cleared,
+      queuedMessages: [
+        {
+          ...item,
+          contextKey: retry.contextKey,
+          mountedResources: retry.mountedResources,
+          browserTargetLost: retry.browserTargetLost,
+        },
+        ...(conversation.queuedMessages ?? []),
+      ],
+      messageQueuePauseReason: '图片消息发送失败，请检查后重试',
+    }
+  }
   const content =
     message.rawText ??
     message.content
       .filter((block) => block.type === 'text')
       .map((block) => block.text)
       .join('\n')
-  return restoreFailedDraft(cleared, content, images, retry.mountedResources, retry.contextKey)
+  return restoreFailedDraft(
+    cleared,
+    content,
+    images,
+    retry.mountedResources,
+    retry.contextKey,
+    retry.browserTargetLost,
+  )
 }
 
 export function previewImages(resources: AgentMountedResource[]) {

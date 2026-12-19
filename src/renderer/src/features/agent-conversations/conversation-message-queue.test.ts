@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAgentStore } from '../../stores/agent-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
+import { useTabStore } from '../../stores/tab-store'
+import { setWorkspaceStatePath } from '../../utils/workspace-state'
 import { createConversationRunController } from './conversation-run-controller'
 import { installConversationMessageQueue } from './conversation-message-queue'
 import {
@@ -8,6 +10,7 @@ import {
   normalizeConversationSnapshot,
 } from './conversation-workspace-state'
 import type { AgentSendMessageInput } from '@shared/ipc/agent'
+import type { AgentCommandResult } from '@shared/agent-protocol'
 
 const id = 'agent-default'
 let dispose: (() => void) | undefined
@@ -19,18 +22,23 @@ const conversation = () => useAgentStore.getState().conversations[id]
 function harness() {
   const api = {
     saveMessageImages: vi.fn().mockResolvedValue({ success: true, assets: [] }),
-    sendMessage: vi.fn(async (conversationId: string, payload: AgentSendMessageInput) => ({
-      success: true,
-      configurationReceipt: {
-        conversationId,
-        runId: (typeof payload === 'string' ? undefined : payload.runId)!,
-        configurationRevision: conversation().configuration.revision,
-        roleRef: conversation().configuration.roleRef,
-        configurationFingerprint: 'a'.repeat(64),
-        runtimeSessionMode: 'new' as const,
-        skills: [],
-      },
-    })),
+    sendMessage: vi.fn(
+      async (
+        conversationId: string,
+        payload: AgentSendMessageInput,
+      ): Promise<AgentCommandResult> => ({
+        success: true,
+        configurationReceipt: {
+          conversationId,
+          runId: (typeof payload === 'string' ? undefined : payload.runId)!,
+          configurationRevision: conversation().configuration.revision,
+          roleRef: conversation().configuration.roleRef,
+          configurationFingerprint: 'a'.repeat(64),
+          runtimeSessionMode: 'new' as const,
+          skills: [],
+        },
+      }),
+    ),
     abort: vi.fn().mockResolvedValue({ accepted: true }),
     supplement: vi.fn().mockResolvedValue({ status: 'received' }),
     compactConversation: vi.fn().mockResolvedValue({ success: true }),
@@ -48,6 +56,279 @@ beforeEach(() => {
 afterEach(() => {
   dispose?.()
   dispose = undefined
+})
+
+describe('browser targets during pending sends', () => {
+  function mount(tabId: string) {
+    useAgentStore.getState().addMountedResource(
+      {
+        id: tabId,
+        kind: 'browser',
+        label: tabId,
+        ref: { type: 'browser', tabId },
+      },
+      id,
+    )
+  }
+  const image = { id: 'img', name: 'a.png', mediaType: 'image/png' as const, data: 'AQID', size: 3 }
+  beforeEach(() => {
+    useTabStore.setState({
+      tabs: ['a', 'b'].map((id) => ({ id, type: 'browser', title: id, icon: 'B' })),
+    })
+  })
+  afterEach(() => {
+    useTabStore.setState(useTabStore.getInitialState(), true)
+    setWorkspaceStatePath(null)
+  })
+
+  it.each([false, true])(
+    'requires editing a queued message after target loss (other page: %s)',
+    async (other) => {
+      const { controller, api } = harness()
+      await controller.send('上一轮')
+      if (other) mount('a')
+      mount('b')
+      await controller.send('查看指定页')
+      useTabStore.getState().closeTab('b')
+      useAgentStore.getState().finishStreamingMessage(id, conversation().activeRunId!)
+      await settle()
+      expect(conversation().messageQueuePauseReason).toContain('目标网页已关闭')
+      const queued = conversation().queuedMessages![0]
+      expect(queued.browserTargetLost).toBe(true)
+      expect(queued.mountedResources.map((r) => r.ref.tabId)).toEqual(other ? ['a'] : [])
+      if (other) {
+        const saved = buildAgentConversationWorkspaceSnapshot(useAgentStore.getState(), null)
+        useAgentStore.setState(normalizeConversationSnapshot(saved)!)
+      }
+      useAgentStore.getState().setMessageQueuePauseReason(null, id)
+      await settle()
+      expect(api.sendMessage).toHaveBeenCalledTimes(1)
+      expect(conversation().messageQueuePauseReason).toContain('目标网页已关闭')
+      expect(useAgentStore.getState().editQueuedMessage(queued.id, id)).toBe(true)
+      expect(conversation().input).toBe('查看指定页')
+    },
+  )
+
+  it('still sends to b when only a background reference closed', async () => {
+    const { controller, api } = harness()
+    await controller.send('上一轮')
+    mount('a')
+    mount('b')
+    await controller.send('查看指定页')
+    useTabStore.getState().closeTab('a')
+    useAgentStore.getState().finishStreamingMessage(id, conversation().activeRunId!)
+    await settle()
+    expect(api.sendMessage).toHaveBeenLastCalledWith(
+      id,
+      expect.objectContaining({ resources: [expect.objectContaining({ id: 'b' })] }),
+    )
+  })
+
+  it.each([false, true])(
+    'does not retarget an image while saving (switch: %s)',
+    async (switchWorkspace) => {
+      const { controller, api } = harness()
+      mount('a')
+      mount('b')
+      useAgentStore.getState().addPendingImages([image], id)
+      api.saveMessageImages.mockImplementationOnce(async () => {
+        useTabStore.getState().closeTab('b')
+        if (switchWorkspace)
+          useWorkspaceStore.getState().commitActiveWorkspace({ kind: 'local', path: '/other' })
+        return { success: true, assets: [] }
+      })
+      await expect(controller.send('检查网页')).resolves.toMatchObject({ status: 'failed' })
+      expect(api.sendMessage).not.toHaveBeenCalled()
+      expect(conversation().mountedResources.map((r) => r.ref.tabId)).toEqual(['a'])
+      expect(conversation().input).toBe('检查网页')
+      expect(conversation().pendingImages).toEqual([image])
+      expect(conversation().queuedMessages ?? []).toEqual([])
+      expect(conversation().messageQueuePauseReason).toBeNull()
+      if (switchWorkspace) useWorkspaceStore.getState().commitActiveWorkspace({ kind: 'global' })
+      useTabStore.getState().closeTab('a')
+      await expect(controller.send('打开新网页')).resolves.toMatchObject({ status: 'accepted' })
+      expect(api.sendMessage).toHaveBeenCalledWith(id, expect.objectContaining({ resources: [] }))
+    },
+  )
+
+  function failRuntime() {
+    useAgentStore.getState().applyRuntimeRunStatus({
+      conversationId: id,
+      runId: conversation().activeRunId!,
+      status: 'failed',
+      workspaceKey: null,
+      startedAt: 1,
+      updatedAt: 2,
+      completedAt: 2,
+    })
+  }
+
+  it.each(['empty', 'new draft', 'deleted', 'accepted'] as const)(
+    'recovers the original queue item once when runtime failure precedes IPC (%s)',
+    async (mode) => {
+      const { controller, api } = harness()
+      const store = useAgentStore.getState()
+      await controller.send('上一轮')
+      mount('a')
+      mount('b')
+      store.addPendingImages([image], id)
+      await controller.send('检查图片')
+      const original = conversation().queuedMessages![0]
+      if (mode === 'new draft') store.setInput('稍后发送', id)
+      const accept = api.sendMessage.getMockImplementation()!
+      api.sendMessage.mockImplementationOnce(async (...args) => {
+        useTabStore.getState().closeTab('b')
+        failRuntime()
+        if (mode === 'deleted') store.removeQueuedMessage(original.id, id)
+        if (mode === 'accepted') return accept(...args)
+        return { success: false, error: '启动失败' }
+      })
+      store.finishStreamingMessage(id, conversation().activeRunId!)
+      await settle()
+      expect(api.sendMessage).toHaveBeenCalledTimes(2)
+      expect(conversation().input).toBe(mode === 'new draft' ? '稍后发送' : '')
+      expect(conversation().pendingImages).toEqual([])
+      if (mode === 'deleted') {
+        expect(conversation().queuedMessages).toEqual([])
+        expect(conversation().messageQueuePauseReason).toBeNull()
+        return
+      }
+      expect(conversation().queuedMessages).toMatchObject([
+        { ...original, browserTargetLost: true, mountedResources: [{ id: 'a' }] },
+      ])
+      expect(conversation().messageQueuePauseReason).toBeTruthy()
+      store.setMessageQueuePauseReason(null, id)
+      await settle()
+      expect(api.sendMessage).toHaveBeenCalledTimes(2)
+      expect(conversation().messageQueuePauseReason).toContain('目标网页已关闭')
+    },
+  )
+
+  it.each(['switch', 'late failure', 'early failure', 'rejected'] as const)(
+    'allows an explicit new page after an image failure with no waiting messages (%s)',
+    async (mode) => {
+      const { controller, api } = harness()
+      const store = useAgentStore.getState()
+      mount('b')
+      store.addPendingImages([image], id)
+      if (mode === 'switch') {
+        api.saveMessageImages.mockImplementationOnce(async () => {
+          useWorkspaceStore.getState().commitActiveWorkspace({ kind: 'local', path: '/other' })
+          return { success: true, assets: [] }
+        })
+      } else if (mode === 'early failure' || mode === 'rejected') {
+        const accept = api.sendMessage.getMockImplementation()!
+        api.sendMessage.mockImplementationOnce(async (...args) => {
+          useTabStore.getState().closeTab('b')
+          failRuntime()
+          if (mode === 'rejected') throw new Error('发送失败')
+          return accept(...args)
+        })
+      }
+      const result = await controller.send('检查图片')
+      expect(result.status).toBe(mode === 'late failure' ? 'accepted' : 'failed')
+      if (mode === 'switch') {
+        expect(api.sendMessage).not.toHaveBeenCalled()
+        useWorkspaceStore.getState().commitActiveWorkspace({ kind: 'global' })
+      }
+      useTabStore.getState().closeTab('b')
+      if (mode === 'late failure') failRuntime()
+      expect(conversation().input).toBe('检查图片')
+      expect(conversation().pendingImages).toEqual([image])
+      expect(conversation().queuedMessages ?? []).toEqual([])
+      expect(conversation().messageQueuePauseReason).toBeNull()
+      store.removePendingImage(image.id, id)
+      await expect(controller.send('打开新网页')).resolves.toMatchObject({ status: 'accepted' })
+      expect(api.sendMessage).toHaveBeenLastCalledWith(
+        id,
+        expect.objectContaining({ resources: [] }),
+      )
+    },
+  )
+
+  it('keeps the original row ahead of later work when IPC rejects before the runtime failure', async () => {
+    const { controller, api } = harness()
+    const store = useAgentStore.getState()
+    await controller.send('上一轮')
+    mount('b')
+    store.addPendingImages([image], id)
+    await controller.send('检查图片')
+    await controller.send('后续请求')
+    const [first, later] = conversation().queuedMessages!
+    let failedRunId = ''
+    api.sendMessage.mockImplementationOnce(async () => {
+      failedRunId = conversation().activeRunId!
+      useTabStore.getState().closeTab('b')
+      return { success: false, error: '拒绝接收' }
+    })
+    store.finishStreamingMessage(id, conversation().activeRunId!)
+    await settle()
+    store.cancelStreaming(id, 'error', failedRunId)
+    await settle()
+    expect(conversation().queuedMessages).toMatchObject([
+      { id: first.id, browserTargetLost: true, pendingImages: [image], mountedResources: [] },
+      { id: later.id, browserTargetLost: true, pendingImages: [], mountedResources: [] },
+    ])
+    expect(conversation().messageQueuePauseReason).toBeTruthy()
+    expect(conversation().pendingImages).toEqual([])
+    expect(api.sendMessage).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps a manual pause and newer input when an image fails after closing the page', async () => {
+    const { controller, api } = harness()
+    const store = useAgentStore.getState()
+    mount('b')
+    store.addPendingImages([image], id)
+    await controller.send('检查图片')
+    useTabStore.getState().closeTab('b')
+    await controller.send('后续请求')
+    store.setMessageQueuePauseReason('用户暂停', id)
+    store.setInput('新草稿', id)
+    failRuntime()
+    await settle()
+    expect(conversation().input).toBe('新草稿')
+    expect(conversation().queuedMessages).toMatchObject([
+      {
+        content: '检查图片',
+        browserTargetLost: true,
+        pendingImages: [image],
+        mountedResources: [],
+      },
+      { content: '后续请求', pendingImages: [] },
+    ])
+    expect(conversation().messageQueuePauseReason).toBeTruthy()
+    expect(api.sendMessage).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps one paused queued image after the target closes during dispatch', async () => {
+    const { controller, api } = harness()
+    await controller.send('上一轮')
+    mount('a')
+    mount('b')
+    useAgentStore.getState().addPendingImages([image], id)
+    await controller.send('检查图片')
+    api.saveMessageImages.mockImplementationOnce(async () => {
+      useTabStore.getState().closeTab('b')
+      useWorkspaceStore.getState().commitActiveWorkspace({ kind: 'local', path: '/other' })
+      return { success: true, assets: [] }
+    })
+    useAgentStore.getState().finishStreamingMessage(id, conversation().activeRunId!)
+    await settle()
+    expect(conversation().queuedMessages).toMatchObject([
+      {
+        content: '检查图片',
+        browserTargetLost: true,
+        pendingImages: [image],
+        mountedResources: [{ id: 'a' }],
+      },
+    ])
+    expect(conversation().pendingImages).toEqual([])
+    useWorkspaceStore.getState().commitActiveWorkspace({ kind: 'global' })
+    useAgentStore.getState().setMessageQueuePauseReason(null, id)
+    await settle()
+    expect(api.sendMessage).toHaveBeenCalledTimes(1)
+    expect(conversation().messageQueuePauseReason).toContain('目标网页已关闭')
+  })
 })
 
 describe('conversation message queue', () => {

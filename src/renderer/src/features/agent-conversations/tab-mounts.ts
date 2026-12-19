@@ -1,6 +1,6 @@
 import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
 import type { AgentMountedResource, Tab } from '../../types'
-import type { AgentConversationState } from './conversation-state'
+import type { AgentConversationState, PendingMessageResources } from './conversation-state'
 import { tabResourceCandidate } from './view-model'
 
 export interface TabMount {
@@ -38,23 +38,55 @@ export function tabMounts(
   })
 }
 
+function browserTabId(resource: AgentMountedResource): string | undefined {
+  return resource.kind === 'browser' || resource.ref.type === 'browser'
+    ? resource.ref.tabId
+    : undefined
+}
+
+export function browserTarget(resources: readonly AgentMountedResource[]): string | undefined {
+  return resources.findLast((item) => browserTabId(item))?.ref.tabId
+}
+
+/** Pending sends must never inherit a different page when the original target is removed. */
+export function pruneBrowserSnapshot<T extends PendingMessageResources>(
+  snapshot: T,
+  isClosed: (tabId: string) => boolean,
+): T {
+  const mountedResources = withoutClosedBrowserMounts(snapshot.mountedResources, isClosed)
+  if (mountedResources === snapshot.mountedResources) return snapshot
+  const lost = browserTarget(snapshot.mountedResources) !== browserTarget(mountedResources)
+  return { ...snapshot, mountedResources, ...(lost ? { browserTargetLost: true } : {}) }
+}
+
+/** Only a workbench Tab closing invalidates a mount. A restored Tab can still lack a native view. */
+export function withoutClosedBrowserMounts(
+  resources: AgentMountedResource[],
+  isClosed: (tabId: string) => boolean,
+): AgentMountedResource[] {
+  const keep = (resource: AgentMountedResource) => {
+    const id = browserTabId(resource)
+    return !id || !isClosed(id)
+  }
+  return resources.every(keep) ? resources : resources.filter(keep)
+}
+
+export function openBrowserTabIds(tabs: readonly Tab[], workspaceKey: string | null): Set<string> {
+  return new Set(
+    tabs
+      .filter(
+        (tab) =>
+          tab.type === 'browser' &&
+          (tab.workspaceRef ? workspaceRefKey(tab.workspaceRef) : null) === workspaceKey,
+      )
+      .map((tab) => tab.id),
+  )
+}
+
 /** The page the Agent will operate: the one sent last whose Tab is still open. */
 export function operatedBrowserResourceId(
   resources: readonly AgentMountedResource[],
   openTabIds: ReadonlySet<string>,
 ): string | null {
-  const pages = resources.filter((item) => item.kind === 'browser' && item.ref.tabId)
-  return (
-    (pages.filter((item) => openTabIds.has(item.ref.tabId!)).at(-1) ?? pages.at(-1))?.id ?? null
-  )
-}
-
-/** Main operates the last page it receives, so the one shown as operated goes to the end. */
-export function withOperatedPageLast(
-  resources: AgentMountedResource[],
-  openTabIds: ReadonlySet<string>,
-): AgentMountedResource[] {
-  const id = operatedBrowserResourceId(resources, openTabIds)
-  const operated = resources.find((item) => item.id === id)
-  return operated ? [...resources.filter((item) => item !== operated), operated] : resources
+  return resources.findLast((item) => openTabIds.has(browserTabId(item) ?? ''))?.id ?? null
 }

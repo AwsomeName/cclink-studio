@@ -23,6 +23,7 @@ import {
   type WorkspaceBootstrapResult,
 } from './workspace-bootstrap-core'
 import {
+  hydrateWorkspaceConversations,
   persistRuntimeSections,
   reconcileAgentRuntimeStatuses,
   reconcileTerminalRuntimeStatuses,
@@ -61,8 +62,7 @@ export function createWorkspaceBootstrapDeps(): WorkspaceBootstrapDeps {
     restoreAffairSelection: restoreStartupAffairSelection,
     hydrateEditorDrafts: (value) => useEditorStore.getState().hydrateFromWorkspaceState(value),
     hydrateFileTree: (value) => useFsStore.getState().hydrateFromWorkspaceState(value),
-    hydrateAgentConversations: (value, options) =>
-      useAgentStore.getState().hydrateFromWorkspaceState(value, options),
+    hydrateAgentConversations: hydrateWorkspaceConversations,
     getHydratedAgentConversations: () => {
       const state = useAgentStore.getState()
       return {

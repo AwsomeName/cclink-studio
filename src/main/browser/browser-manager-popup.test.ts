@@ -197,6 +197,8 @@ vi.mock('electron', () => ({
 
 import { browserIpcEvents, parseBrowserOpenTabRequest } from '../../shared/ipc/browser'
 import { BrowserManager, FIT_WIDTH_MEASUREMENT_SCRIPT } from './browser-manager'
+import { BrowserTaskRuntime } from './browser-task-runtime'
+import { BrowserToolModule } from '../mcp/modules/browser'
 
 const popupDetails = (overrides: Record<string, unknown> = {}) => ({
   url: 'https://mp.weixin.qq.com/cgi-bin/appmsg',
@@ -230,6 +232,50 @@ describe('BrowserManager popup adoption', () => {
     })
     return { manager, source: electronMocks.createdViews[0].webContents }
   }
+
+  it('only allows an explicit new tab from an unloaded, declared page of this run and workspace', async () => {
+    const manager = new BrowserManager(electronMocks.mainWindow as never)
+    const runtime = new BrowserTaskRuntime(electronMocks.mainWindow as never)
+    const tools = new BrowserToolModule({} as never, runtime, manager)
+    const context = { conversationId: 'chat', agentRunId: 'run', workspaceKey: '/workspace/a' }
+    const start = () =>
+      runtime.startTask({
+        tabId: 'restored',
+        goal: '打开新网页',
+        correlation: { ...context, agentSessionRef: null, profileId: null },
+      })
+    const task = start()
+    const url = 'https://example.test/'
+    const open = vi.spyOn(manager, 'openWorkspaceTab').mockResolvedValue('fresh')
+    const request = () => tools.execute('browser_new_tab', { url }, context)
+    const declare = (workspaceKey: string) =>
+      manager.reconcileViews({
+        workspaceKey,
+        views: [{ tabId: 'restored', profileId: 'draft' }],
+        activeTabId: null,
+      })
+    await expect(request()).rejects.toThrow('绑定已失效')
+    declare('/workspace/b')
+    await expect(request()).rejects.toThrow('绑定已失效')
+    declare(context.workspaceKey)
+    await expect(tools.execute('browser_extract', {}, context)).rejects.toThrow('绑定已失效')
+    await expect(tools.execute('browser_navigate', { url }, context)).rejects.toThrow('绑定已失效')
+    await expect(
+      tools.execute('browser_new_tab', { url }, { ...context, agentRunId: 'other' }),
+    ).rejects.toThrow('过期操作')
+    runtime.pauseTask(task.id)
+    await expect(request()).rejects.toThrow('已暂停')
+    runtime.cancelTasksForTab('restored')
+    await expect(request()).rejects.toThrow('已中断')
+    expect(open).not.toHaveBeenCalled()
+    context.agentRunId = 'next'
+    const previous = start()
+    await expect(request()).resolves.toMatchObject({ tabId: 'fresh' })
+    expect(open).toHaveBeenCalledExactlyOnceWith(context.workspaceKey, url, undefined)
+    expect(runtime.getTask(previous.id)?.status).toBe('completed')
+    expect(runtime.getActiveTaskForConversation('chat')?.tabId).toBe('fresh')
+    manager.destroy()
+  })
 
   it('only stops the requested host page and leaves its zoom intact', async () => {
     const { manager, source } = await createSource()

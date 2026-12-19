@@ -1414,6 +1414,19 @@ export class BrowserToolModule implements ToolModule {
       }
       const actualWorkspaceKey = this.browserManager?.getViewWorkspaceKey?.(task.tabId)
       if (hasWorkspaceContext && actualWorkspaceKey !== workspaceKey) {
+        // A fresh tab needs no access to the unloaded page. Keep all task replacement
+        // checks in execute(), including policy, cancellation and the post-open identity check.
+        if (
+          actionType === 'newTab' &&
+          actualWorkspaceKey === undefined &&
+          context?.agentRunId &&
+          context.agentRunId === task.correlation?.agentRunId &&
+          !task.correlation.accountId &&
+          !task.correlation.profileId &&
+          this.browserManager?.isUnloadedWorkspaceTab?.(task.tabId, workspaceKey)
+        ) {
+          return { tabId: null, workspaceKey, hasWorkspaceContext }
+        }
         throw new Error('浏览器任务绑定已失效，已拒绝切换到其他项目页面')
       }
       return { tabId: task.tabId, workspaceKey, hasWorkspaceContext }

@@ -104,6 +104,40 @@ afterEach(() => {
 })
 
 describe('workspace-runtime', () => {
+  it('恢复旧会话时移除已关闭网页，保留尚未加载的标签及后台工作空间挂载', () => {
+    const snapshot = legacyConversationSnapshot('旧会话', 10)
+    const saved = snapshot.conversations as Record<string, Record<string, unknown>>
+    saved['agent-default'].mountedResources = ['still-open', 'closed'].map((tabId) => ({
+      id: 'browser:' + tabId,
+      kind: 'browser',
+      label: tabId,
+      ref: { type: 'browser', tabId },
+    }))
+    hydrateRuntimeSections(
+      workspaceSnapshot('/workspace/a', {
+        tabs: {
+          tabs: [
+            {
+              id: 'still-open',
+              type: 'browser',
+              title: '网页',
+              icon: '🌐',
+              workspaceRef: { kind: 'local', path: '/workspace/a' },
+            },
+          ],
+          activeTabId: null,
+        },
+        agentConversations: snapshot,
+      }),
+    )
+    const id = useAgentStore.getState().activeConversationId
+    const mounts = () =>
+      useAgentStore.getState().conversations[id].mountedResources.map((item) => item.ref.tabId)
+    expect(mounts()).toEqual(['still-open'])
+    hydrateRuntimeSections(workspaceSnapshot('/workspace/b', {}))
+    expect(mounts()).toEqual(['still-open'])
+  })
+
   it('保存和恢复工作空间运行态时，项目 Tab 与工作会话跟随工作空间快照切换', async () => {
     setWorkspaceStatePath('/workspace/a')
     const conversationId = useAgentStore.getState().createConversation({
