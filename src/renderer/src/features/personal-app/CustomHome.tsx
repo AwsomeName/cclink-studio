@@ -7,6 +7,7 @@ import { useTabStore } from '../../stores/tab-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { projectRequest } from './ProjectAppControls'
 import { useFsStore } from '../../stores/fs-store'
+import { WorkspaceHomeToolbar } from '../workspace-open/WorkspaceHomeToolbar'
 import { showWorkspaceHome } from '../workspace-open/workspace-home-navigation'
 import './custom-space.css'
 
@@ -171,7 +172,13 @@ export function CustomHome({
       })
   }, [state, root, run, binding.instance])
   if (!visible) return null
-  if (!state) return <div className="personal-app-panel">正在打开自定义空间…</div>
+  if (!state)
+    return (
+      <div className="personal-app-panel">
+        {!settings && <WorkspaceHomeToolbar root={root} busy reread={() => run('refresh')} />}
+        正在打开自定义空间…
+      </div>
+    )
   const name = root.split('/').at(-1)
   const preview = state.mode === 'preview'
   const source = () =>
@@ -283,6 +290,68 @@ export function CustomHome({
       className={'personal-app-panel custom-home' + (settings ? ' space-settings' : '')}
       aria-label={settings ? '个性化设置' : '自定义空间'}
     >
+      {!settings && (
+        <WorkspaceHomeToolbar
+          root={root}
+          busy={busy}
+          dirty={state.dirty}
+          reread={() => run('refresh')}
+          status={
+            state.mode === 'live' && (
+              <span className="custom-status">
+                <span>
+                  {state.changed
+                    ? '源码有变化，当前仍使用上一版'
+                    : state.dirty
+                      ? '有未保存的表单'
+                      : svc?.running
+                        ? svc.granted
+                          ? '清单运行中 · 只读'
+                          : '清单运行中 · 页面未授权'
+                        : (svc?.error ?? '正在使用本地 Git 代码')}
+                </span>
+                {state.changed && action('预览修改', 'preview', true)}
+              </span>
+            )
+          }
+          service={
+            state.mode === 'live' &&
+            svc &&
+            (pending ??
+              (svc.running
+                ? svc.granted
+                  ? action('撤销页面访问', 'denyService')
+                  : action(
+                      '允许读取本地清单',
+                      'grantService',
+                      true,
+                      !!state.changed || !!state.requested?.length,
+                    )
+                : action(
+                    '启动服务',
+                    'startService',
+                    false,
+                    !!state.changed || !!state.requested?.length,
+                  )))
+          }
+          more={
+            state.mode === 'live' && (
+              <>
+                {state.origin && (
+                  <button
+                    title={state.origin}
+                    onClick={() => void navigator.clipboard.writeText(state.origin!)}
+                  >
+                    复制远端地址
+                  </button>
+                )}
+                {state.project && action('停用项目应用', 'default')}
+                <button onClick={openSettings}>{state.project ? '管理应用' : '个性化设置'}</button>
+              </>
+            )
+          }
+        />
+      )}
       {state.error && <div role="alert">{state.error}</div>}
       {review && state.mode !== 'preview' && state.mode !== 'live' && (
         <button onClick={() => useCustomNavigation.setState({ review: undefined })}>
@@ -387,52 +456,7 @@ export function CustomHome({
                     )}
               </div>
             </div>
-          ) : state.mode === 'live' ? (
-            <div className="custom-status">
-              <span>
-                {state.changed
-                  ? '源码有变化，当前仍使用上一版'
-                  : state.dirty
-                    ? '有未保存的表单'
-                    : svc?.running
-                      ? svc.granted
-                        ? '清单运行中 · 只读'
-                        : '清单运行中 · 页面未授权'
-                      : (svc?.error ?? '正在使用本地 Git 代码')}
-              </span>
-              {svc && (
-                <div className="space-buttons">
-                  {pending ??
-                    (svc.running
-                      ? svc.granted
-                        ? action('撤销页面访问', 'denyService')
-                        : action(
-                            '允许读取本地清单',
-                            'grantService',
-                            true,
-                            !!state.changed || !!state.requested?.length,
-                          )
-                      : action(
-                          '启动服务',
-                          'startService',
-                          false,
-                          !!state.changed || !!state.requested?.length,
-                        ))}
-                </div>
-              )}
-              {state.changed && action('预览修改', 'preview', true)}
-              {state.origin && (
-                <button
-                  title={state.origin}
-                  onClick={() => void navigator.clipboard.writeText(state.origin!)}
-                >
-                  复制远端地址
-                </button>
-              )}
-              {state.project && action('停用项目应用', 'default')}
-              <button onClick={openSettings}>{state.project ? '管理应用' : '个性化设置'}</button>
-            </div>
-          ) : (
+          ) : state.mode === 'live' ? null : (
             <div className="custom-empty">
               <h1>{name}</h1>
               {git}

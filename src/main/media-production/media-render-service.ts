@@ -116,26 +116,30 @@ export class MediaRenderService {
     try {
       const project = await this.projectService.get(workspacePath, projectId)
       if (!project.success) return { success: false, tasks: [], error: project.error }
-      const tasks = await this.readTasks(project.project.workspaceRef.path, projectId)
-      let changed = false
-      const reconciled = tasks.map((task) => {
-        if (
-          (task.status === 'queued' || task.status === 'running') &&
-          !this.activeTasks.has(task.id)
-        ) {
-          changed = true
-          return {
-            ...task,
-            status: 'failed' as const,
-            errorMessage: 'Studio 上次退出时本地渲染尚未完成',
-            recovery: '保留原工程和素材，可点击重试重新导出',
-            updatedAt: this.dependencies.now(),
+      // Recovery writes the ledger too. Keep the read, active-task check and
+      // write in one queue entry so an old poll cannot overwrite completion.
+      return await this.enqueue<MediaRenderTaskListResult>(async () => {
+        const tasks = await this.readTasks(project.project.workspaceRef.path, projectId)
+        let changed = false
+        const reconciled = tasks.map((task) => {
+          if (
+            (task.status === 'queued' || task.status === 'running') &&
+            !this.activeTasks.has(task.id)
+          ) {
+            changed = true
+            return {
+              ...task,
+              status: 'failed' as const,
+              errorMessage: 'Studio 上次退出时本地渲染尚未完成',
+              recovery: '保留原工程和素材，可点击重试重新导出',
+              updatedAt: this.dependencies.now(),
+            }
           }
-        }
-        return task
+          return task
+        })
+        if (changed) await this.writeTasks(project.project.workspaceRef.path, projectId, reconciled)
+        return { success: true, tasks: reconciled.sort((a, b) => b.createdAt - a.createdAt) }
       })
-      if (changed) await this.writeTasks(project.project.workspaceRef.path, projectId, reconciled)
-      return { success: true, tasks: reconciled.sort((a, b) => b.createdAt - a.createdAt) }
     } catch (error) {
       return {
         success: false,

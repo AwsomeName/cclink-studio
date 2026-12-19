@@ -751,7 +751,8 @@ export class BrowserToolModule implements ToolModule {
       }
     }
 
-    await this.syncVisibleTab(tabId, true).catch(() => undefined)
+    if (!this.playwrightBridge.onDemand)
+      await this.syncVisibleTab(tabId, true).catch(() => undefined)
     const reason = await this.getV2exSubmissionConfirmationReason(
       actionType,
       params,
@@ -773,8 +774,23 @@ export class BrowserToolModule implements ToolModule {
     params: Record<string, unknown>,
     context?: ToolExecutionContext,
   ): Promise<unknown> {
+    const scoped = this.playwrightBridge.onDemand
+    // Only borrowed views must stop on normal host release as well as run cancellation.
+    if (scoped && context?.sessionEndSignal)
+      context = { ...context, abortSignal: context.sessionEndSignal }
     context?.abortSignal?.throwIfAborted()
     const actionType = toolNameToActionType(toolName)
+    if (
+      scoped &&
+      (!context?.conversationId ||
+        !context.agentRunId ||
+        !context.sessionEndSignal ||
+        context.workspaceKey === undefined ||
+        !this.browserTaskRuntime ||
+        !this.browserManager ||
+        !this.tools.some((tool) => tool.name === toolName))
+    )
+      throw new Error('按需接管需要有效的工具会话和任务来源')
     if (actionType === 'getCookies' || actionType === 'setCookie') {
       throw new Error('通用 Agent 不开放 Cookie 读取或写入；请在可见浏览器中由用户管理登录态')
     }
@@ -785,6 +801,7 @@ export class BrowserToolModule implements ToolModule {
       hasWorkspaceContext,
     } = await this.resolveTargetTab(actionType, context)
 
+    context?.abortSignal?.throwIfAborted()
     if (actionType === 'newTab') {
       if (!this.browserManager || !hasWorkspaceContext)
         throw new Error('新建网页需要工作空间上下文')
@@ -843,10 +860,79 @@ export class BrowserToolModule implements ToolModule {
       )
     }
     let expectedTask: BrowserTaskRun | undefined
-    if (visibleTabId) {
-      if (actionType !== 'listTabs') {
-        expectedTask = this.ensureAgentBrowserTask(visibleTabId, toolName, context)
+    let grant: ReturnType<BrowserTaskRuntime['grantAutomation']> | undefined
+    let scopedPage: ReturnType<PlaywrightBridge['getPage']> = null
+    const assertCurrent = () => {
+      if (!grant) return
+      const identity = this.browserManager!.getViewRuntimeIdentity(grant.tabId)
+      if (
+        !grant.isCurrent() ||
+        identity?.browserViewRuntimeGeneration !== grant.browserViewRuntimeGeneration ||
+        identity.webContentsId !== grant.webContentsId ||
+        this.browserManager!.getViewWorkspaceKey(grant.tabId) !== grant.workspaceKey ||
+        this.browserManager!.getViewProfileId(grant.tabId) !== grant.profileId ||
+        this.browserManager!.getViewAccountId(grant.tabId) !== grant.accountId ||
+        (scopedPage && !this.playwrightBridge.isCurrentView(grant.tabId, scopedPage, grant.signal))
+      )
+        throw new Error('网页任务授权或绑定已失效')
+    }
+    const acquire = async () => {
+      if (!grant) throw new Error('未取得网页任务授权')
+      assertCurrent()
+      scopedPage = await this.browserManager!.acquirePlaywrightView(grant)
+      assertCurrent()
+    }
+    if (visibleTabId && actionType !== 'listTabs') {
+      expectedTask = this.ensureAgentBrowserTask(visibleTabId, toolName, context)
+    }
+    if (scoped && actionType !== 'listTabs') {
+      if (
+        !expectedTask ||
+        !visibleTabId ||
+        !context?.agentRunId ||
+        !context.conversationId ||
+        !context.abortSignal
+      )
+        throw new Error('缺少明确的网页任务授权')
+      const task = this.browserTaskRuntime!.assertCanRunAction(visibleTabId)
+      if (task?.id !== expectedTask.id) throw new Error('网页任务已变化')
+      if (task.reobservationRequired && !BROWSER_REOBSERVATION_ACTIONS.has(actionType))
+        throw new Error('必须先截图或读取当前页面，再继续操作')
+      this.assertPageActionScope(task, actionType, params, context)
+      if (task.correlation?.accountId)
+        await this.assertAccountOrigin(task, visibleTabId, actionType, context, 'before')
+      if (context.articlePublishingPolicy) {
+        if (!this.articlePublishingBrowserPolicy) throw new Error('发布任务缺少页面核验服务')
+        expectedTask = await this.articlePublishingBrowserPolicy.ensureTaskPage(task, context)
       }
+      const view = this.browserManager!.getViewRuntimeIdentity(visibleTabId)
+      if (!view) throw new Error('目标网页已关闭')
+      grant = this.browserTaskRuntime!.grantAutomation(
+        task.id,
+        {
+          conversationId: context.conversationId,
+          agentRunId: context.agentRunId,
+          workspaceKey,
+          session: context.abortSignal,
+        },
+        view,
+      )
+      assertCurrent()
+      if (
+        requiresPlaywrightPage(actionType) &&
+        !['closeTab', 'switchTab', 'waitForPopup'].includes(actionType)
+      ) {
+        try {
+          await acquire()
+        } catch (error) {
+          if (!grant.isCurrent()) throw error
+          throw new BrowserAutomationUnavailableError(
+            `按需连接网页失败: ${error instanceof Error ? error.message : String(error)}`,
+            false,
+          )
+        }
+      }
+    } else if (!scoped && visibleTabId) {
       try {
         await this.playwrightBridge.ensureConnected?.('tool_preflight')
         await this.syncVisibleTab(visibleTabId, requiresPlaywrightPage(actionType))
@@ -867,7 +953,11 @@ export class BrowserToolModule implements ToolModule {
       }
     }
 
-    const page = visibleTabId ? this.getPageForTab(visibleTabId) : this.playwrightBridge.getPage()
+    const page = scoped
+      ? scopedPage
+      : visibleTabId
+        ? this.getPageForTab(visibleTabId)
+        : this.playwrightBridge.getPage()
     const tabId =
       visibleTabId ?? (hasWorkspaceContext ? null : this.playwrightBridge.getActiveTabId())
     const correlatedTask = context?.conversationId
@@ -901,6 +991,7 @@ export class BrowserToolModule implements ToolModule {
           page,
           context,
         )
+        assertCurrent()
         const log = this.browserTaskRuntime!.startActionLog({
           taskRunId: task.id,
           tabId,
@@ -997,6 +1088,7 @@ export class BrowserToolModule implements ToolModule {
           )
             throw new Error('网页任务已变化，未执行过期操作')
           assertOwned()
+          assertCurrent()
           dispatchGuard?.()
           initialDraftSave?.arm()
           publicationSubmit?.arm()
@@ -1007,7 +1099,10 @@ export class BrowserToolModule implements ToolModule {
           dispatched = true
         },
         trustedBodyHtml,
+        grant ? acquire : undefined,
+        grant?.signal,
       )
+      if (actionType !== 'closeTab' || targetId !== tabId) assertCurrent()
       if (switching && activeTask) {
         context?.abortSignal?.throwIfAborted()
         assertOwned()
@@ -1033,6 +1128,7 @@ export class BrowserToolModule implements ToolModule {
           typeof params.selector === 'string' ? params.selector : undefined,
         )
       }
+      if (!switching && !(actionType === 'closeTab' && targetId === tabId)) assertCurrent()
       if (actionLogId) {
         this.browserTaskRuntime!.succeedActionLog(actionLogId)
       }
@@ -1078,7 +1174,7 @@ export class BrowserToolModule implements ToolModule {
           errorMessage: error instanceof Error ? error.message : String(error),
         })
       }
-      if (activeTask && error instanceof BrowserAutomationUnavailableError) {
+      if (!scoped && activeTask && error instanceof BrowserAutomationUnavailableError) {
         this.browserTaskRuntime?.failTask(activeTask.id, {
           reason: 'automation_unavailable',
           errorMessage: error.message,
@@ -1087,7 +1183,15 @@ export class BrowserToolModule implements ToolModule {
         activeTask &&
         dispatched &&
         !this.isReadOnlyTool(toolName) &&
-        (this.playwrightBridge.isConnectionLoss?.(error, dispatchedGeneration) ?? false)
+        (scoped
+          ? Boolean(
+              grant &&
+              (!grant.isCurrent() ||
+                error instanceof BrowserAutomationUnavailableError ||
+                (scopedPage &&
+                  !this.playwrightBridge.isCurrentView(grant.tabId, scopedPage, grant.signal))),
+            )
+          : (this.playwrightBridge.isConnectionLoss?.(error, dispatchedGeneration) ?? false))
       ) {
         const message = '浏览器动作派发后自动化连接中断，结果未知；请重新截图确认页面状态'
         this.browserTaskRuntime?.markActionResultUnknown(activeTask.id, message)
@@ -1101,14 +1205,13 @@ export class BrowserToolModule implements ToolModule {
     }
   }
 
-  private async assertPageActionAllowed(
+  private assertPageActionScope(
     task: BrowserTaskRun,
     actionType: string,
     params: Record<string, unknown>,
-    page: ReturnType<PlaywrightBridge['getPage']>,
     context?: ToolExecutionContext,
-  ): Promise<{ sideEffectKey: string } | null> {
-    if (!task.correlation) return null
+  ): boolean {
+    if (!task.correlation) throw new Error('缺少网页任务来源')
     const registered = Boolean(task.correlation.accountId)
     const actualProfileId = this.browserManager?.getViewProfileId(task.tabId) ?? null
     if (actualProfileId !== task.correlation.profileId) {
@@ -1131,6 +1234,19 @@ export class BrowserToolModule implements ToolModule {
     if (actionType === 'frameContent' && !String(params.selector ?? '').trim()) {
       throw new Error('网页任务提取 iframe 时必须指定可见内容选择器，不能返回整页 HTML')
     }
+    return articleFrameFill
+  }
+
+  private async assertPageActionAllowed(
+    task: BrowserTaskRun,
+    actionType: string,
+    params: Record<string, unknown>,
+    page: ReturnType<PlaywrightBridge['getPage']>,
+    context?: ToolExecutionContext,
+  ): Promise<{ sideEffectKey: string } | null> {
+    if (!task.correlation) return null
+    const registered = Boolean(task.correlation.accountId)
+    const articleFrameFill = this.assertPageActionScope(task, actionType, params, context)
     if (actionType === 'inputValue' || actionType === 'fill') {
       await this.assertPageFieldSafe(actionType, params, page, task, context)
     }
@@ -1405,8 +1521,8 @@ export class BrowserToolModule implements ToolModule {
     if (task) {
       if (
         context?.agentRunId &&
-        task.correlation?.agentRunId &&
-        context.agentRunId !== task.correlation.agentRunId
+        (this.playwrightBridge.onDemand || task.correlation?.agentRunId) &&
+        context.agentRunId !== task.correlation?.agentRunId
       )
         throw new Error('浏览器任务已交给新一轮会话，已拒绝过期操作')
       if (hasWorkspaceContext && task.correlation?.workspaceKey !== workspaceKey) {
@@ -1510,6 +1626,9 @@ export class BrowserToolModule implements ToolModule {
     }
     if (task) return task
 
+    const identity = this.playwrightBridge.onDemand
+      ? this.browserManager?.getViewRuntimeIdentity(tabId)
+      : null
     const started = this.browserTaskRuntime.startTask({
       tabId,
       goal: browserTaskGoal(context.agentGoal, `Agent 调用 ${toolName}`),
@@ -1519,6 +1638,10 @@ export class BrowserToolModule implements ToolModule {
         agentRunId: context.agentRunId ?? null,
         agentSessionRef: null,
         profileId,
+        ...(identity && {
+          browserViewRuntimeGeneration: identity.browserViewRuntimeGeneration,
+          webContentsId: identity.webContentsId,
+        }),
       },
     })
     this.browserManager?.onAgentTaskStarted?.(tabId, started.id)
@@ -1553,6 +1676,8 @@ export class BrowserToolModule implements ToolModule {
     beforeDispatch?: () => Promise<void>,
     onDispatch?: () => void,
     trustedBodyHtml?: string,
+    reacquire?: () => Promise<void>,
+    signal?: AbortSignal,
   ): Promise<unknown> {
     if (
       this.browserManager &&
@@ -1572,6 +1697,22 @@ export class BrowserToolModule implements ToolModule {
     }
 
     if (this.browserManager && tabId) {
+      if (this.playwrightBridge.onDemand && signal) {
+        const target = String(params.tabId ?? '')
+        if (actionType === 'switchTab') {
+          onDispatch?.()
+          return { activeTabId: target, url: this.browserManager.getCurrentURL(target) }
+        }
+        if (actionType === 'closeTab') {
+          onDispatch?.()
+          await this.browserManager.closeAgentView(target)
+          return { closed: target }
+        }
+        if (actionType === 'waitForPopup') {
+          onDispatch?.()
+          return this.browserManager.waitForTaskPopup(tabId, signal, Number(params.timeout ?? 5000))
+        }
+      }
       switch (actionType) {
         case 'navigate': {
           const url = String(params.url ?? '')
@@ -1579,7 +1720,7 @@ export class BrowserToolModule implements ToolModule {
           await beforeDispatch?.()
           onDispatch?.()
           await this.browserManager.navigate(tabId, url)
-          await this.confirmAutomationBinding(tabId, true)
+          await this.confirmAutomationBinding(tabId, true, reacquire)
           return {
             tabId,
             url: this.browserManager.getCurrentURL(tabId),
@@ -1590,7 +1731,7 @@ export class BrowserToolModule implements ToolModule {
           await beforeDispatch?.()
           onDispatch?.()
           this.browserManager.goBack(tabId)
-          await this.confirmAutomationBinding(tabId, true)
+          await this.confirmAutomationBinding(tabId, true, reacquire)
           return {
             tabId,
             url: this.browserManager.getCurrentURL(tabId),
@@ -1600,7 +1741,7 @@ export class BrowserToolModule implements ToolModule {
           await beforeDispatch?.()
           onDispatch?.()
           this.browserManager.goForward(tabId)
-          await this.confirmAutomationBinding(tabId, true)
+          await this.confirmAutomationBinding(tabId, true, reacquire)
           return {
             tabId,
             url: this.browserManager.getCurrentURL(tabId),
@@ -1610,7 +1751,7 @@ export class BrowserToolModule implements ToolModule {
           await beforeDispatch?.()
           onDispatch?.()
           this.browserManager.reload(tabId, params.ignoreCache === true)
-          await this.confirmAutomationBinding(tabId, true)
+          await this.confirmAutomationBinding(tabId, true, reacquire)
           return {
             tabId,
             url: this.browserManager.getCurrentURL(tabId),
@@ -1662,8 +1803,13 @@ export class BrowserToolModule implements ToolModule {
     )
   }
 
-  private async confirmAutomationBinding(tabId: string, commandDispatched: boolean): Promise<void> {
+  private async confirmAutomationBinding(
+    tabId: string,
+    commandDispatched: boolean,
+    reacquire?: () => Promise<void>,
+  ): Promise<void> {
     try {
+      if (reacquire) return await reacquire()
       await this.playwrightBridge.ensureConnected?.('native_navigation_postcheck')
       if (!this.browserManager) throw new Error('BrowserManager 不可用')
       await this.browserManager.ensurePlaywrightPage(tabId)
@@ -1702,9 +1848,21 @@ export class BrowserToolModule implements ToolModule {
     page: ReturnType<PlaywrightBridge['getPage']>,
     tabId: string | null,
   ): Promise<string | null> {
-    if (!page) return null
-    const url = tabId ? (this.browserManager?.getCurrentURL(tabId) ?? page.url()) : page.url()
+    if (
+      !page &&
+      (!this.playwrightBridge.onDemand ||
+        !['click', 'press', 'pressKey', 'mouseClick', 'evaluate'].includes(actionType))
+    )
+      return null
+    const url = (tabId && this.browserManager?.getCurrentURL(tabId)) || page?.url() || ''
     if (!isV2exUrl(url)) return null
+    if (!page) {
+      if (!this.playwrightBridge.onDemand || !isV2exPublishingPath(safeUrlPath(url))) return null
+      return ['click', 'mouseClick', 'evaluate'].includes(actionType) ||
+        (['press', 'pressKey'].includes(actionType) && params.key === 'Enter')
+        ? 'V2EX 发布页面操作需确认'
+        : null
+    }
 
     const path = safeUrlPath(url)
     if (actionType === 'evaluate' && isV2exPublishingPath(path)) {

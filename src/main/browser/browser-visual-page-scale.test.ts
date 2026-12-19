@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events'
 import { describe, expect, it, vi } from 'vitest'
 import { resetVisualPageScale } from './browser-visual-page-scale'
 
@@ -45,6 +46,17 @@ describe('resetVisualPageScale', () => {
     expect(client.detach).not.toHaveBeenCalled()
   })
 
+  it('stops before the next command and leaves a replacement owner attached', async () => {
+    const client = Object.assign(new EventEmitter(), createClient())
+    client.sendCommand.mockImplementationOnce(async () => {
+      client.emit('detach')
+      return { result: { value: 1 } }
+    })
+    await expect(resetVisualPageScale(client)).rejects.toThrow('调试会话已变化')
+    expect(client.sendCommand).toHaveBeenCalledOnce()
+    expect(client.detach).not.toHaveBeenCalled()
+    expect(client.listenerCount('detach')).toBe(0)
+  })
   it('serializes overlapping resets for one WebContents debugger', async () => {
     const client = createClient()
 

@@ -963,6 +963,35 @@ describe('BrowserManager popup adoption', () => {
     expect(manager.getActiveViewId()).toBe(popupTabId)
   })
 
+  it('skips startup, navigation, popup, activation and reconnect claims in the isolated build', async () => {
+    const { manager, source } = await createSource()
+    const bridge = {
+      onDemand: true,
+      onReconnected: vi.fn(),
+      switchToPage: vi.fn(),
+      claimPageForView: vi.fn(),
+      unregisterPage: vi.fn(),
+      acquireView: vi.fn(),
+    }
+    manager.attachPlaywright(bridge as never)
+    manager.setRendererProjectionActive('source-tab')
+    source.emit('did-finish-load')
+    const child = electronMocks.makeWebContents(source.session)
+    source.windowOpenHandler?.(popupDetails()).createWindow({ webContents: child })
+    child.emit('did-navigate', {}, popupDetails().url, 200)
+    const blank = electronMocks.makeWebContents(source.session)
+    source
+      .windowOpenHandler?.(popupDetails({ url: 'about:blank' }))
+      .createWindow({ webContents: blank })
+    await expect(manager.ensurePlaywrightPage('source-tab')).rejects.toThrow('授权')
+    expect(bridge.onReconnected).not.toHaveBeenCalled()
+    expect(bridge.switchToPage).not.toHaveBeenCalled()
+    expect(bridge.claimPageForView).not.toHaveBeenCalled()
+    expect(bridge.acquireView).not.toHaveBeenCalled()
+    manager.destroy()
+    expect(bridge.unregisterPage).toHaveBeenCalledTimes(3)
+  })
+
   it('waits for a popup document before claiming, except for script-written blank windows', async () => {
     const { manager, source } = await createSource()
     const claim = vi.spyOn(manager as never, 'claimViewPage').mockResolvedValue(undefined as never)

@@ -199,7 +199,7 @@ export function createConversationRunController({
           ? '研发问答只接受文字，请先移除附件、资源或技能。'
           : '调研回合只接受事务中的文本资料，请先移除会话附件、资源或技能。',
       }
-    const imageBlock = !queued ? imageImportBlockReason(`local:${conversationId}`, images) : null
+    const imageBlock = !queued ? imageImportBlockReason(`local:${conversationId}`) : null
     if (imageBlock) return { status: 'failed', error: imageBlock }
     if (isRetiredRuntimeBinding(conversation.runtimeBinding))
       return { status: 'failed', error: RETIRED_ACP_MESSAGE }
@@ -299,7 +299,7 @@ export function createConversationRunController({
         }
         if (
           getStore().conversations[conversationId] !== current ||
-          imageImportBlockReason('local:' + conversationId, images)
+          imageImportBlockReason('local:' + conversationId)
         )
           return { status: 'failed', error: '会话或草稿已变化，请核对后重新发送。' }
       }
@@ -547,10 +547,7 @@ export function createConversationRunController({
     stopAndSend: async (content) => {
       const store = getStore()
       const current = store.conversations[conversationId]
-      const imageBlock = imageImportBlockReason(
-        `local:${conversationId}`,
-        current?.pendingImages ?? [],
-      )
+      const imageBlock = imageImportBlockReason(`local:${conversationId}`)
       if (imageBlock) return { status: 'failed', error: imageBlock }
       const text = resolveAgentMessageText(
         content,

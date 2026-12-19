@@ -143,6 +143,8 @@ export function StatusBar(): React.ReactElement {
   })
 
   useEffect(() => {
+    // Keep the shared snapshot current even when project sync replaces the branch item.
+    void useGitStore.getState().loadWorkspace(workspacePath)
     void loadGitWorkspace(workspacePath)
   }, [loadGitWorkspace, workspacePath])
 

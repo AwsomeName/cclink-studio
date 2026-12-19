@@ -1,3 +1,4 @@
+import { imageImportBlockReason } from './image-import-jobs'
 import { pauseReplacements } from './conversation-queue'
 import { isTransientMount } from './payload'
 import type { AgentImageAttachment } from '@shared/ipc/agent'
@@ -29,6 +30,7 @@ export function restoreFailedDraft(
   const draftEmpty =
     !conversation.input.trim() &&
     !conversation.pendingImages?.length &&
+    !imageImportBlockReason('local:' + conversation.id) &&
     conversationQueueContextKey(conversation) === contextKey &&
     JSON.stringify(conversation.mountedResources) ===
       JSON.stringify(mountedResources.filter((resource) => !isTransientMount(resource)))

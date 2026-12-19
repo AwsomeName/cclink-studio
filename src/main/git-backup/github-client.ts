@@ -131,6 +131,15 @@ export class GitHubClient {
     }
   }
 
+  async hasBranchesOrTags(owner: string, name: string): Promise<boolean> {
+    const base = '/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(name)
+    for (const kind of ['branches', 'tags']) {
+      const refs = await this.request<unknown>(base + '/' + kind + '?per_page=1')
+      if (!Array.isArray(refs) || refs.length) return true
+    }
+    return false
+  }
+
   /** Private repositories the account owns or can write to, most recently pushed first. */
   async listPrivateRepositories(): Promise<
     Array<{

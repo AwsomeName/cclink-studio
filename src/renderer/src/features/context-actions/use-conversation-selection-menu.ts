@@ -28,6 +28,9 @@ function getConversationSelection(surface?: Element): string | null {
 export function useConversationSelectionMenu(): void {
   useEffect(() => {
     const handleContextMenu = (event: MouseEvent): void => {
+      // Let the card handle its title, status and controls as well as the bitmap.
+      if (event.target instanceof Element && event.target.closest('img, .message-image-card'))
+        return
       if (!(event.target instanceof Node) || isEditableTarget(event.target)) return
       // A selection can survive a right click on a session row or in another pane.
       const surface = closestCopySurface(event.target)

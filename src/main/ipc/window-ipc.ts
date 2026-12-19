@@ -119,6 +119,18 @@ export function registerWindowIpc(
   mainWindow.on('hide', notify)
   registerTrustedIpcContract(windowIpc.isForeground, trustedRendererGuard, foreground)
 
+  registerTrustedIpcContract(windowIpc.copyContextImage, trustedRendererGuard, (event, x, y) => {
+    if (!foreground() || event.sender !== mainWindow.webContents || event.sender.isDestroyed())
+      return { success: false }
+    const zoom = event.sender.getZoomFactor()
+    const { width, height } = mainWindow.getContentBounds()
+    const left = Math.round(x * zoom)
+    const top = Math.round(y * zoom)
+    if (left >= width || top >= height) return { success: false }
+    event.sender.copyImageAt(left, top)
+    return { success: true }
+  })
+
   // macOS updates isFullScreen() asynchronously. If the user reverses direction
   // during the animation, apply the latest request when the transition completes.
   let requestedFullscreen: boolean | null = null

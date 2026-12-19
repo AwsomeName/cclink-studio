@@ -839,7 +839,14 @@ describe('article publishing persistent state', () => {
     },
   )
 
-  it.each(['accepted', 'stale', 'wrong-account', 'not-dispatched', 'not-authorized'] as const)(
+  it.each([
+    'accepted',
+    'stale',
+    'late-page',
+    'wrong-account',
+    'not-dispatched',
+    'not-authorized',
+  ] as const)(
     'binds only a current dispatched Weibo receipt without declaring publication: %s',
     async (scenario) => {
       const created = await createStartedTask(directory, sourcePath, imagePath)
@@ -866,7 +873,8 @@ describe('article publishing persistent state', () => {
       }
       publishing.sideEffects = [effect]
       Reflect.set(created.service, 'snapshot', snapshot)
-      const result = await created.service.recordWeiboSubmissionReceipt(
+      let current = true
+      const pending = created.service.recordWeiboSubmissionReceipt(
         {
           affairId: affair.id,
           attemptId: created.attemptId,
@@ -877,7 +885,16 @@ describe('article publishing persistent state', () => {
           postId: 'RhAKon2wi',
         },
         WORKSPACE_ID,
+        () => current,
       )
+      if (scenario === 'late-page') current = false
+      const result = await pending
+      if (scenario === 'late-page') {
+        const latest = created.service.getProjectSnapshot(WORKSPACE_ID)
+        if (!latest.success) throw new Error(latest.error.message)
+        expect(latest.data.affairs[0].articlePublishing?.publication.url).toBeUndefined()
+        expect(latest.data.affairs[0].articlePublishing?.sideEffects[0].status).toBe('dispatched')
+      }
       expect(result.success, JSON.stringify(result.success ? null : result.error)).toBe(
         scenario === 'accepted',
       )

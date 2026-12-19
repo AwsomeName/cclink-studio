@@ -43,6 +43,18 @@ describe('attachMarkdownImages', () => {
   beforeEach(() => {
     useAgentStore.setState(useAgentStore.getInitialState(), true)
     useImageImportJobs.setState({ jobs: {} })
+    vi.stubGlobal(
+      'Worker',
+      class {
+        onmessage?: (event: { data: { result?: { blob: File }; error?: string } }) => void
+        terminate() {}
+        postMessage(file: File) {
+          this.onmessage?.({
+            data: file.name === 'bad.png' ? { error: '解码失败' } : { result: { blob: file } },
+          })
+        }
+      },
+    )
     vi.stubGlobal('window', {
       cclinkStudio: {
         fs: {
@@ -76,7 +88,28 @@ describe('attachMarkdownImages', () => {
     expect(describeMarkdownImageAttach(result)).toBe(
       '附带 5 张图片，另 2 张只附路径，1 张网络图片未下载',
     )
-    expect(useImageImportJobs.getState().jobs[`local:${conversationId}`]).toBeDefined()
+    expect(useImageImportJobs.getState().jobs[`local:${conversationId}`]).toBeUndefined()
+    expect(useAgentStore.getState().conversations[conversationId].pendingImages).toHaveLength(5)
+  })
+
+  it('reserves the draft before file reads and counts only accepted images after decoding', async () => {
+    const conversationId = useAgentStore.getState().activeConversationId
+    const result = attachMarkdownImages({
+      conversationId,
+      markdown: '![a](bad.png) ![b](ok.png)',
+      documentPath: DOC,
+      workspaceRoot: '/ws',
+    })
+    expect(useImageImportJobs.getState().jobs[`local:${conversationId}`]?.busy).toBe(true)
+    expect(await result).toMatchObject({ attached: 1, pathOnly: 1 })
+    expect(
+      useAgentStore
+        .getState()
+        .conversations[conversationId].pendingImages?.map((image) => image.name),
+    ).toEqual(['ok.png'])
+    expect(useImageImportJobs.getState().jobs[`local:${conversationId}`]?.error).toContain(
+      '解码失败',
+    )
   })
 
   it('does nothing when the text has no local image', async () => {

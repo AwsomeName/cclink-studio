@@ -24,6 +24,7 @@ import { MAX_FILE_RANGE_BYTES, MAX_FILE_RANGE_LINES } from '../../agent-conversa
 import { hashMarkdownSnapshotSha256 } from '../../markdown/markdown-codec'
 import { focusAgentComposer } from '../../markdown/markdown-navigation'
 import { copyTextToClipboard } from '../../../utils/clipboard'
+import { copyRenderedImage } from '../../../utils/image-clipboard'
 import type { CommandContext, ContextTarget } from '../context-target'
 import { getEditorContextSurface } from '../editor-context-surface'
 import type { MenuContribution } from '../menu-contribution-registry'
@@ -46,13 +47,11 @@ function targetRange(target: EditorTarget) {
   return target.kind === 'editor' ? target.range : target.range
 }
 
-function resolveSurface(context?: CommandContext) {
-  const target = editorTarget(context)
-  if (!target) throw new Error('编辑器目标已失效')
+function activeEditorSurface(tabId: string) {
   const tabState = useTabStore.getState()
-  const tab = tabState.tabs.find((item) => item.id === target.tabId)
+  const tab = tabState.tabs.find((item) => item.id === tabId)
   if (tab) {
-    if (tabState.activeTabId !== target.tabId || tab.type !== 'editor') {
+    if (tabState.activeTabId !== tabId || tab.type !== 'editor') {
       throw new Error('编辑器 Tab 已切换')
     }
   } else {
@@ -61,11 +60,35 @@ function resolveSurface(context?: CommandContext) {
     const active = tabState.tabs.find((item) => item.id === tabState.activeTabId)
     if (active?.type !== 'workspace-home') throw new Error('编辑器 Tab 已切换')
   }
-  const surface = getEditorContextSurface(target.tabId)
+  const surface = getEditorContextSurface(tabId)
   if (!surface) throw new Error('编辑器操作面已销毁')
+  return surface
+}
+
+function resolveSurface(context?: CommandContext) {
+  const target = editorTarget(context)
+  if (!target) throw new Error('编辑器目标已失效')
+  const surface = activeEditorSurface(target.tabId)
   const expected = targetRange(target)?.selectedText ?? ''
   if (expected && surface.getSelectionText() !== expected) throw new Error('编辑器选区已变化')
   return { target, surface }
+}
+
+function imageTarget(context?: CommandContext) {
+  const target = context?.target
+  return target?.kind === 'rendered-image' ||
+    (target?.kind === 'altium-drawing' && target.imageSrc) ||
+    (target?.kind === 'editor' && target.editorKind === 'markdown' && target.imageSrc)
+    ? target
+    : null
+}
+
+// The image under the pointer can differ from the editor selection, especially in the viewer.
+function resolveImageSource(context?: CommandContext): string {
+  const target = imageTarget(context)
+  if (!target?.imageSrc) throw new Error('图片目标已失效')
+  if (target.kind !== 'altium-drawing' && target.tabId) activeEditorSurface(target.tabId)
+  return target.imageSrc
 }
 
 function canUseSelection(context?: CommandContext): boolean {
@@ -298,6 +321,7 @@ export function createEditorContextCommands(): Command[] {
       label: '复制',
       contextOnly: true,
       category: '编辑器',
+      visible: (context) => !imageTarget(context),
       enabled: canUseSelection,
       action: (context) => resolveSurface(context).surface.copy(),
     },
@@ -338,19 +362,23 @@ export function createEditorContextCommands(): Command[] {
       },
     },
     {
+      id: 'editor.copyImage',
+      label: '复制图片',
+      contextOnly: true,
+      category: '编辑器',
+      visible: (context) => Boolean(imageTarget(context)),
+      action: async (context) => {
+        await copyRenderedImage(resolveImageSource(context))
+        useToastStore.getState().show('图片已复制', 'success')
+      },
+    },
+    {
       id: 'editor.copyImageSource',
       label: '复制图片来源',
       contextOnly: true,
       category: '编辑器',
-      visible: (context) => {
-        const target = editorTarget(context)
-        return Boolean(target?.kind === 'editor' && target.imageSrc)
-      },
-      action: async (context) => {
-        const { target } = resolveSurface(context)
-        if (target.kind !== 'editor' || !target.imageSrc) throw new Error('图片目标已失效')
-        await copyTextToClipboard(target.imageSrc)
-      },
+      visible: (context) => Boolean(imageTarget(context)),
+      action: async (context) => copyTextToClipboard(resolveImageSource(context)),
     },
     {
       id: SEND_SELECTION_COMMAND_ID,
@@ -435,9 +463,16 @@ export const editorMenuContributions: MenuContribution[] = [
     commandId: 'editor.copyLinkAddress',
   },
   {
+    id: 'editor.copy-image',
+    targetKinds: ['editor', 'rendered-image', 'altium-drawing'],
+    group: '01-image',
+    order: 10,
+    commandId: 'editor.copyImage',
+  },
+  {
     id: 'editor.copy-image-source',
-    targetKinds: ['editor'],
-    group: '40-copy',
+    targetKinds: ['editor', 'rendered-image'],
+    group: '01-image',
     order: 20,
     commandId: 'editor.copyImageSource',
   },

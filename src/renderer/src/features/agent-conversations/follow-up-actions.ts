@@ -71,10 +71,7 @@ export function followUpUnavailableReason(
   action: FollowUpAction,
 ): string | null {
   if (!conversation || conversation.archivedAt) return '会话已不存在或已归档'
-  const imageBlock = imageImportBlockReason(
-    `local:${conversation.id}`,
-    conversation.pendingImages ?? [],
-  )
+  const imageBlock = imageImportBlockReason(`local:${conversation.id}`)
   if (imageBlock) return imageBlock
   if (conversation.runtime.location !== 'local') return '此远程会话暂不支持此操作'
   if (conversation.runtimeBinding?.kind === 'acp')

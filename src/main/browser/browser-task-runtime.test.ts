@@ -527,3 +527,194 @@ describe('BrowserTaskRuntime', () => {
     expect(resumed.correlation?.allowedOrigins).toEqual(['https://mp.csdn.net'])
   })
 })
+
+describe('on-demand task grants', () => {
+  const view = { tabId: 'page', browserViewRuntimeGeneration: 1, webContentsId: 41 }
+  const correlation = {
+    workspaceKey: '/local',
+    conversationId: 'chat',
+    agentRunId: 'run',
+    agentSessionRef: 'ref',
+    profileId: 'profile',
+    accountId: 'account',
+    ...view,
+  }
+  function setup() {
+    const { runtime } = createRuntime()
+    const task = runtime.startTask({ tabId: view.tabId, goal: 'offline', correlation })
+    const controller = new AbortController()
+    const owner = { ...correlation, session: controller.signal }
+    return {
+      runtime,
+      task,
+      owner,
+      controller,
+      acquire: () => runtime.grantAutomation(task.id, owner, view),
+    }
+  }
+  it('pins the run, session, account and native view and rejects competing sessions', () => {
+    const { runtime, task, owner, acquire } = setup()
+    const first = acquire()
+    expect(acquire().signal).toBe(first.signal)
+    for (const invalid of [
+      { agentRunId: 'stale' },
+      { conversationId: 'other' },
+      { workspaceKey: null },
+      { session: new AbortController().signal },
+    ])
+      expect(() => runtime.grantAutomation(task.id, { ...owner, ...invalid }, view)).toThrow()
+    for (const invalid of [
+      { tabId: 'other' },
+      { webContentsId: 42 },
+      { browserViewRuntimeGeneration: 2 },
+    ])
+      expect(() => runtime.grantAutomation(task.id, owner, { ...view, ...invalid })).toThrow()
+    expect(first.isCurrent()).toBe(true)
+    runtime.updateCorrelation(task.id, { agentSessionRef: 'new-session' })
+    expect(first.signal.aborted).toBe(true)
+    expect(first.isCurrent()).toBe(false)
+  })
+  it('revokes before pause notifications, retains the account and makes resume a fresh grant', () => {
+    const { runtime, task, acquire } = setup()
+    const first = acquire()
+    const observed: boolean[] = []
+    runtime.onTaskChanged(() => observed.push(first.signal.aborted))
+    runtime.pauseTask(task.id)
+    expect(observed).toEqual([true])
+    expect(acquire).toThrow()
+    expect(() =>
+      runtime.startTask({
+        tabId: 'other',
+        goal: 'test',
+        correlation: { ...correlation, conversationId: 'other' },
+      }),
+    ).toThrow('账号')
+    runtime.resumeTask(task.id)
+    const second = acquire()
+    expect(second.signal).not.toBe(first.signal)
+    runtime.markActionResultUnknown(task.id)
+    expect(second.signal.aborted).toBe(true)
+    expect(runtime.getTask(task.id)?.reobservationRequired).toBe(true)
+  })
+  it.each(['finish', 'fail', 'cancel', 'session', 'tab'] as const)('releases on %s', (reason) => {
+    const { runtime, task, controller, acquire } = setup()
+    const grant = acquire()
+    if (reason === 'finish') runtime.finishTask(task.id)
+    if (reason === 'fail') runtime.failTask(task.id, { reason: 'unknown', errorMessage: 'test' })
+    if (reason === 'cancel') runtime.cancelTask(task.id)
+    if (reason === 'session') controller.abort()
+    if (reason === 'tab') runtime.cancelTasksForTab(view.tabId)
+    expect(grant.signal.aborted).toBe(true)
+    expect(grant.isCurrent()).toBe(false)
+    expect(acquire).toThrow()
+  })
+})
+
+describe('account recovery view ownership', () => {
+  const view = { tabId: 'draft', browserViewRuntimeGeneration: 2, webContentsId: 10 }
+  const owner = { conversationId: 'recover', agentRunId: 'run-2' }
+  function setup(review = false) {
+    const { runtime } = createRuntime()
+    const lease = runtime.acquireAccountRecoveryLease({
+      accountId: 'author',
+      profileId: 'profile',
+      affairId: 'affair',
+      attemptId: 'attempt',
+      executionGeneration: 2,
+      launchOperationId: 'launch',
+    })
+    const active = vi.fn(() => true)
+    const grant = runtime.grantRecoveryAutomation(
+      lease,
+      'project',
+      view,
+      active,
+      review ? null : owner,
+    )
+    const task = runtime.startTask({
+      tabId: view.tabId,
+      goal: 'recover',
+      correlation: {
+        ...owner,
+        workspaceKey: 'project',
+        profileId: lease.profileId,
+        agentSessionRef: null,
+        webContentsId: view.webContentsId,
+        browserViewRuntimeGeneration: view.browserViewRuntimeGeneration,
+      },
+    })
+    const patch = {
+      affairId: lease.affairId,
+      affairAttemptId: lease.attemptId,
+      affairExecutionGeneration: 2,
+      affairLaunchOperationId: lease.launchOperationId,
+      playwrightConnectionGeneration: 1,
+      playwrightPageBindingGeneration: 1,
+    }
+    return { runtime, lease, grant, task, patch, active }
+  }
+
+  it.each([
+    { agentRunId: 'foreign' },
+    { conversationId: 'foreign' },
+    { workspaceKey: 'other' },
+    { agentSessionRef: 'foreign' },
+    { webContentsId: 11 },
+    { browserViewRuntimeGeneration: 3 },
+    { affairExecutionGeneration: 3 },
+    { affairLaunchOperationId: 'old' },
+  ])('rejects mismatched recovery handoff %j', (invalid) => {
+    const { runtime, lease, grant, task, patch } = setup()
+    expect(() =>
+      runtime.transferAccountRecoveryLeaseToTask(lease.id, task.id, { ...patch, ...invalid }),
+    ).toThrow()
+    expect(runtime.getTaskAutomationSignal(task.id)).toBeUndefined()
+    expect(runtime.releaseAccountRecoveryLease(lease.id)).toBe(true)
+    expect(grant.signal.aborted).toBe(true)
+  })
+
+  it('never promotes a read-only result review or a cancelled attempt', () => {
+    for (const review of [true, false]) {
+      const { runtime, lease, grant, task, patch, active } = setup(review)
+      if (!review) active.mockReturnValue(false)
+      expect(grant.isCurrent()).toBe(review)
+      expect(() => runtime.transferAccountRecoveryLeaseToTask(lease.id, task.id, patch)).toThrow()
+      runtime.releaseAccountRecoveryLease(lease.id)
+      expect(grant.isCurrent()).toBe(false)
+    }
+  })
+
+  it('keeps the grant across exact handoff and forward-only rebind, then revokes on session end', () => {
+    const { runtime, lease, grant, task, patch } = setup()
+    expect(() =>
+      runtime.grantRecoveryAutomation(
+        lease,
+        'project',
+        { ...view, tabId: 'other' },
+        () => true,
+        owner,
+      ),
+    ).toThrow()
+    runtime.transferAccountRecoveryLeaseToTask(lease.id, task.id, patch)
+    expect(runtime.releaseAccountRecoveryLease(lease.id)).toBe(false)
+    expect(grant.taskId).toBe(task.id)
+    const controller = new AbortController()
+    const attach = (session: AbortSignal) =>
+      runtime.grantAutomation(task.id, { ...owner, workspaceKey: 'project', session }, view)
+    expect(attach(controller.signal).signal).toBe(grant.signal)
+    expect(() => attach(new AbortController().signal)).toThrow()
+    const next = { ...view, playwrightConnectionGeneration: 2, playwrightPageBindingGeneration: 2 }
+    expect(() =>
+      runtime.advanceAutomationBinding(task.id, new AbortController().signal, next),
+    ).toThrow()
+    runtime.advanceAutomationBinding(task.id, grant.signal, next)
+    expect(() => runtime.advanceAutomationBinding(task.id, grant.signal, next)).toThrow()
+    expect(grant.isCurrent()).toBe(true)
+    controller.abort()
+    expect(grant.isCurrent()).toBe(false)
+    expect(runtime.getTaskAutomationSignal(task.id)).toBeUndefined()
+    expect(() => runtime.acquireAccountRecoveryLease(lease)).toThrow()
+    runtime.cancelTask(task.id)
+    expect(runtime.acquireAccountRecoveryLease(lease).id).not.toBe(lease.id)
+  })
+})

@@ -20,6 +20,7 @@ import { useCustomNavigation } from '../../features/personal-app/custom-navigati
 import { CustomHome } from '../../features/personal-app/CustomHome'
 import { PersonalAppHome } from '../../features/personal-app/PersonalAppHome'
 import { useSpacePanel } from '../../features/personal-app/SpaceAgentPanel'
+import { WorkspaceHomeFrame } from '../../features/workspace-open/WorkspaceHomeFrame'
 import { WorkspaceHome } from '../../features/workspace-open/WorkspaceHome'
 import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react'
 import { Terminal as XtermTerminal } from '@xterm/xterm'
@@ -190,17 +191,19 @@ export function WorkbenchContent({
           />
         )}
         {showHome && confirming && site && (
-          <ApplicationConfirmation key={site.application.revision} site={site} />
+          <WorkspaceHomeFrame key={workspaceGeneration} visible>
+            <ApplicationConfirmation key={site.application.revision} site={site} />
+          </WorkspaceHomeFrame>
         )}
         {(!custom || !showCustom) &&
           !confirming &&
           (showHome ||
             (spacePath && homeTab && tabs.some((t) => t.settingsSection === 'personalization'))) &&
           activeWorkspaceRef.kind !== 'global' && (
-            <div style={showHome ? { display: 'contents' } : { display: 'none' }}>
+            <WorkspaceHomeFrame key={workspaceGeneration} visible={showHome}>
               {showHome && !site && <ProjectAppControls />}
               <WorkspaceHome key={(homeTab?.id ?? '') + (spacePath ? revision : '')} />
-            </div>
+            </WorkspaceHomeFrame>
           )}
         {personalSettings && spacePath && (
           <div

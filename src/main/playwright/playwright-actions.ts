@@ -33,6 +33,9 @@ export async function executePlaywrightAction(
   assertDispatchStillCurrent?: () => void,
   trustedArticleBodyHtml?: string,
 ): Promise<any> {
+  const controls = () => (bridge!.onDemand ? bridge!.getViewActions(page) : bridge!)
+  if (bridge?.onDemand && ['getCookies', 'setCookie', 'clearCookies'].includes(action.type))
+    return bridge.getViewActions(page).cookieAction(action)
   switch (action.type) {
     // ── 基础导航操作 ──────────────────────────────
 
@@ -439,7 +442,8 @@ export async function executePlaywrightAction(
     }
 
     case 'setAutoDialog': {
-      bridge!.setDialogAutoAction(action.action, action.text)
+      const state = controls()
+      state.setDialogAutoAction(action.action, action.text)
       return { autoDialog: action.action }
     }
 
@@ -515,39 +519,36 @@ export async function executePlaywrightAction(
     // ── 网络拦截 ──────────────────────────────
 
     case 'interceptRequest': {
+      const state = controls()
       const activePage = page ?? bridge!.getActivePage()!
       const pattern = action.urlPattern as string
       // 移除已有拦截
-      const existing = bridge!.getRouteHandler(pattern)
+      const existing = state.getRouteHandler(pattern)
       if (existing) {
         await activePage.unroute(pattern).catch(() => {})
       }
       // 注册新路由
       await activePage.route(pattern, (route) => {
-        const handler = bridge!.getRouteHandler(pattern)
+        const handler = state.getRouteHandler(pattern)
         if (!handler) {
-          route.continue()
-          return
+          return route.continue()
         }
         switch (handler.action) {
           case 'block':
-            route.abort()
-            break
+            return route.abort()
           case 'mock':
-            route.fulfill({
+            return route.fulfill({
               status: handler.statusCode ?? 200,
               body: handler.body ?? '',
               headers: handler.headers ?? {},
             })
-            break
           case 'modify':
-            route.continue({ headers: handler.headers })
-            break
+            return route.continue({ headers: handler.headers })
           default:
-            route.continue()
+            return route.continue()
         }
       })
-      bridge!.setRouteHandler(pattern, {
+      state.setRouteHandler(pattern, {
         action: action.action,
         headers: action.headers as Record<string, string> | undefined,
       })
@@ -555,6 +556,7 @@ export async function executePlaywrightAction(
     }
 
     case 'mockResponse': {
+      const state = controls()
       const pattern = action.urlPattern as string
       const handler = {
         action: 'mock' as const,
@@ -567,28 +569,28 @@ export async function executePlaywrightAction(
         },
       }
       // 如果没有路由，先创建一个
-      const existing = bridge!.getRouteHandler(pattern)
+      const existing = state.getRouteHandler(pattern)
       if (!existing) {
         const activePage = page ?? bridge!.getActivePage()!
         await activePage.route(pattern, (route) => {
-          const h = bridge!.getRouteHandler(pattern)
+          const h = state.getRouteHandler(pattern)
           if (!h) {
-            route.continue()
-            return
+            return route.continue()
           }
-          route.fulfill({
+          return route.fulfill({
             status: h.statusCode ?? 200,
             body: h.body ?? '',
             headers: h.headers ?? {},
           })
         })
       }
-      bridge!.setRouteHandler(pattern, handler)
+      state.setRouteHandler(pattern, handler)
       return { mocking: pattern, statusCode: handler.statusCode }
     }
 
     case 'getNetworkLogs': {
-      const logs = bridge!.getNetworkLog()
+      const state = controls()
+      const logs = state.getNetworkLog()
       if (action.filter) {
         const filtered = logs.filter((l) => l.url.includes(action.filter))
         return { logs: filtered, total: logs.length, filtered: filtered.length }
@@ -597,8 +599,9 @@ export async function executePlaywrightAction(
     }
 
     case 'clearIntercepts': {
+      const state = controls()
       const activePage = page ?? bridge!.getActivePage()!
-      const oldHandlers = bridge!.clearRouteHandlers()
+      const oldHandlers = state.clearRouteHandlers()
       for (const [pattern] of oldHandlers) {
         await activePage.unroute(pattern).catch(() => {})
       }
@@ -784,7 +787,8 @@ export async function executePlaywrightAction(
     // ── 控制台日志 ──────────────────────────────
 
     case 'getConsoleLogs': {
-      const logs = bridge!.getConsoleLogs()
+      const state = controls()
+      const logs = state.getConsoleLogs()
       return { logs, total: logs.length }
     }
 

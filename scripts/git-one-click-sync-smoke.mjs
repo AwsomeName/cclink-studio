@@ -10,7 +10,7 @@ import { promisify } from 'node:util'
 import { makeHome, makeRoot } from './diary-acceptance-lib.mjs'
 
 const exec = promisify(execFile)
-const shots = resolve('docs/testing/git-one-click-sync')
+const shots = resolve(process.env.GIT_SYNC_SHOTS || 'docs/testing/git-one-click-sync')
 const root = await makeRoot('.cclink-one-click-')
 const bare = join(root, 'notes.git')
 const repo = join(root, 'desktop', 'handbook')
@@ -146,7 +146,11 @@ try {
   if (await welcome.isVisible()) await welcome.click()
   await session.pickDirectory(repo)
   await page.getByRole('button', { name: '新建或打开项目', exact: true }).click()
-  await page.getByRole('button', { name: /打开已有项目/ }).click()
+  await page
+    .locator('.wo-panel')
+    .getByRole('button', { name: /打开文件夹/ })
+    .first()
+    .click()
   const pop = page.getByRole('dialog', { name: 'Git 状态' })
   const button = (name) => pop.getByRole('button', { name })
   const open = async () => {
@@ -167,8 +171,41 @@ try {
     }
   }
   const shot = (name) => page.screenshot({ path: join(shots, name + '.png') })
-  await open()
+  const tools = page.getByRole('group', { name: '项目首页工具栏' })
+  const panel = page.getByRole('dialog', { name: 'Git 同步' })
+  const refresh = tools.getByRole('button', { name: '刷新项目' })
+  const sync = tools.getByRole('button', { name: 'Git 同步' })
+  await refresh.click()
+  await tools.getByText('未检查远端').waitFor()
   assert.equal(requests, 0)
+  const beforePull = await head(repo)
+  await commit(peer, 'STUDIO_HOME.md', '# 来自另一台电脑\n\n已更新项目首页。')
+  await git(peer, 'push')
+  await sync.click()
+  await panel
+    .getByText(/STUDIO_HOME.md/)
+    .first()
+    .waitFor()
+  assert.equal(await head(repo), beforePull)
+  await shot('home-review')
+  await panel.getByRole('button', { name: '拉取 1 个更新' }).click()
+  await page.locator('.studio-home').getByText('来自另一台电脑').waitFor()
+  assert.equal(await head(repo), await head(peer))
+  await writeFile(join(repo, '新草稿.md'), '仅本地')
+  const afterPull = requests
+  await refresh.click()
+  await tools.getByText(/1 个改动/).waitFor()
+  assert.equal(requests, afterPull)
+  await sync.click()
+  await panel.getByRole('button', { name: /提交并同步/ }).click()
+  await page.locator('.git-commit-message-input').waitFor()
+  await page.keyboard.press('Escape')
+  assert.equal(await head(repo), await head(peer))
+  await rm(join(repo, '新草稿.md'))
+  console.log('PASS home toolbar: offline refresh, review, pull, reread and cancel commit')
+  const beforeLocal = requests
+  await open()
+  assert.equal(requests, beforeLocal)
   await commit(peer, '远端.md', '快进\n')
   await git(peer, 'push')
   const original = await head(repo)
@@ -314,6 +351,13 @@ try {
   const reopened = await session.launch()
   await reopened.locator('.project-sync-status').waitFor()
   assert.equal(await reopened.locator('.git-sync-split').count(), 0)
+  // The previous session ended on settings. Navigate to the project's home first.
+  await reopened.getByRole('button', { name: '项目首页', exact: true }).first().click()
+  await reopened.locator('.home-sync-button').click()
+  await reopened
+    .getByRole('dialog', { name: 'Git 同步' })
+    .getByRole('button', { name: '立即同步' })
+    .waitFor()
   const blocked = await reopened.evaluate(async (path) => {
     const api = window.cclinkStudio.git
     return api.sync({

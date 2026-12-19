@@ -152,33 +152,42 @@ export function registerBrowserIpc(
   })
 
   handle(browserIpcContracts.getDiagnostics, async (_event, tabId) => {
-    return getPlaywrightBridge?.()?.getPageDiagnostics(tabId) ?? null
+    const bridge = getPlaywrightBridge?.()
+    return bridge?.onDemand
+      ? browserManager.getPassivePageDiagnostics(tabId)
+      : (bridge?.getPageDiagnostics(tabId) ?? null)
   })
 
   handle(browserIpcContracts.getRuntimeDiagnostics, async (_event, tabId) => {
+    const bridge = getPlaywrightBridge?.()
     const [visible, binding, page] = await Promise.all([
       browserManager.getRuntimeDiagnostics(tabId),
-      getPlaywrightBridge?.()?.getPageBindingDiagnostics(tabId) ??
+      bridge?.getPageBindingDiagnostics(tabId) ??
         Promise.resolve({
           playwrightTabId: null,
           playwrightUrl: null,
           playwrightTitle: null,
           automationConnection: undefined,
         }),
-      getPlaywrightBridge?.()?.getPageDiagnostics(tabId) ?? Promise.resolve(null),
+      bridge?.onDemand
+        ? browserManager.getPassivePageDiagnostics(tabId)
+        : (bridge?.getPageDiagnostics(tabId) ?? Promise.resolve(null)),
     ])
 
     return {
       requestedTabId: tabId,
       ...visible,
       ...binding,
-      bindingStatus: resolveBindingStatus({
-        requestedTabId: tabId,
-        visibleTabId: visible.visibleTabId,
-        visibleUrl: visible.visibleUrl,
-        playwrightTabId: binding.playwrightTabId,
-        playwrightUrl: binding.playwrightUrl,
-      }),
+      bindingStatus:
+        bridge?.availableOnDemand && visible.visibleUrl && !binding.playwrightUrl
+          ? ('on_demand_idle' as const)
+          : resolveBindingStatus({
+              requestedTabId: tabId,
+              visibleTabId: visible.visibleTabId,
+              visibleUrl: visible.visibleUrl,
+              playwrightTabId: binding.playwrightTabId,
+              playwrightUrl: binding.playwrightUrl,
+            }),
       page,
     }
   })

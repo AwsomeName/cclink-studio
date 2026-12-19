@@ -229,7 +229,16 @@ export function TabBar({
   )
   // On a pins-only strip both overflow controls share the pin budget.
   const visiblePinSlots = slots - (ordinary.length ? 1 : 2)
-  const visiblePins = pinned.length > slots ? pinned.slice(0, Math.max(1, visiblePinSlots)) : pinned
+  // Work tabs need a visible name to distinguish two designs with the same icon.
+  const pinCost = (tab: Tab) => (tab.type === 'work-task' ? 3 : 1)
+  let budget =
+    pinned.reduce((n, t) => n + pinCost(t), 0) > slots ? Math.max(1, visiblePinSlots) : slots
+  const visiblePins: Tab[] = []
+  for (const pin of pinned) {
+    if (visiblePins.length && budget < pinCost(pin)) break
+    visiblePins.push(pin)
+    budget -= pinCost(pin)
+  }
   const extraPins = pinned.slice(visiblePins.length)
   const activeExtraPin = extraPins.find((tab) => tab.id === activeTabId)
   const tabOrderKey = JSON.stringify(ordinary.map((tab) => tab.id))
@@ -496,7 +505,18 @@ export function TabBar({
         data-workbench-tab-id={tab.id}
         data-home-tab={tab.type === 'workspace-home' || undefined}
         className={`tab ${tab.pinned ? 'pinned' : ''} ${tab.dirty ? 'dirty' : ''} ${isLiveDesktop(tab) ? 'remote-desktop-live' : ''} ${activeTabId === tab.id ? 'active' : ''} ${draggingId === tab.id ? 'dragging' : ''} ${dragOverId === tab.id ? 'drop-target' : ''}`}
-        style={lockedStyle}
+        style={
+          tab.pinned && tab.type === 'work-task'
+            ? {
+                flex: '0 0 120px',
+                width: 120,
+                minWidth: 120,
+                maxWidth: 120,
+                gap: 5,
+                padding: '0 8px',
+              }
+            : lockedStyle
+        }
         role="tab"
         title={tab.type === 'workspace-home' ? '项目首页' : label}
         aria-label={tab.type === 'workspace-home' ? '项目首页' : label}
@@ -582,7 +602,7 @@ export function TabBar({
         <span className={`tab-icon${conversations ? ' in-conversation' : ''}`}>
           <WorkbenchTabIcon tab={tab} live={isLiveDesktop(tab)} accountLabels={accountLabels} />
         </span>
-        {!tab.pinned && <span className="tab-title">{title}</span>}
+        {(!tab.pinned || tab.type === 'work-task') && <span className="tab-title">{title}</span>}
         {tab.type === 'remote-desktop' && <RemoteDesktopTabControls tab={tab} />}
         {task && (
           <span

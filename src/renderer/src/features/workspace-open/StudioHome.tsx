@@ -16,6 +16,7 @@ import { WorkspaceBriefHome } from './WorkspaceBriefHome'
 import { parseStudioHome } from './studio-home-document'
 import { HomeContents } from './HomeContents'
 import { NewHome } from './NewHome'
+import { useHomeRefresh } from './home-refresh'
 import './studio-home.css'
 
 type Props = ComponentProps<typeof WorkspaceBriefHome>
@@ -91,6 +92,7 @@ async function openTarget(workspace: Ref, target: string) {
 
 // WorkspaceHome keys this subtree by workspace and generation. Reloads within it can also race.
 export function StudioHome(props: Props) {
+  const { revision, drafting } = useHomeRefresh()
   const { workspace } = props
   const [source, setSource] = useState<string | null>()
   const [failed, setFailed] = useState(false)
@@ -130,7 +132,7 @@ export function StudioHome(props: Props) {
       stop?.()
       clearTimeout(timer)
     }
-  }, [workspace, reload])
+  }, [workspace, reload, revision])
   const doc = useMemo(
     () => (typeof source === 'string' ? parseStudioHome(source) : undefined),
     [source],
@@ -149,7 +151,7 @@ export function StudioHome(props: Props) {
   ) : null
   if (source === undefined && !failed && workspace.kind === 'local')
     return <main className="studio-home" aria-busy="true" />
-  if (doc && !legacy)
+  if (doc && !legacy && !drafting)
     return (
       <main className="studio-home">
         {retry}
@@ -175,11 +177,11 @@ export function StudioHome(props: Props) {
       fileBanner={
         <>
           {retry}
-          {doc ? (
+          {doc && !drafting ? (
             <button className="studio-home-back" onClick={() => setLegacy(false)}>
               返回 {studioHomeFile} 首页
             </button>
-          ) : !failed && source === null && workspace.kind === 'local' ? (
+          ) : (drafting || (!failed && source === null)) && workspace.kind === 'local' ? (
             <NewHome root={workspace.path} name={props.name} reload={reload} />
           ) : null}
         </>

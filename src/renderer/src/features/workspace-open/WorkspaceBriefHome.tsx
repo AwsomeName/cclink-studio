@@ -40,6 +40,7 @@ import {
   type BriefDraft,
 } from './workspace-brief-draft'
 import { showWorkspaceHome } from './workspace-home-navigation'
+import { useHomeRefresh } from './home-refresh'
 import './workspace-brief.css'
 import './workspace-memory.css'
 
@@ -111,6 +112,7 @@ export function WorkspaceBriefHome({
   const [snapshot, setSnapshot] = useState<WorkspaceBriefSnapshot | null>(null)
   const draft = useSyncExternalStore(subscribeBriefDraft, () => briefDrafts.get(key) ?? null)
   const [message, say] = useState('')
+  const { revision } = useHomeRefresh()
   const [reload, setReload] = useState(0)
   const [busy, setBusy] = useState(false)
   const aiRequest = useRef<string | null>(null)
@@ -195,7 +197,7 @@ export function WorkspaceBriefHome({
       active = false
       stop?.()
     }
-  }, [workspace, key, reload])
+  }, [workspace, key, reload, revision])
   function update(next: BriefDraft | null) {
     setBriefDraft(key, next)
     if (!next) stopGeneration()

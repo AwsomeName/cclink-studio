@@ -154,7 +154,10 @@ export class CclinkRemoteService implements RemoteProvider {
   private readonly statusListeners = new Set<StatusListener>()
   private readonly realtimeListeners = new Set<RealtimeListener>()
   private readonly imageUploadListeners = new Set<ImageUploadListener>()
-  private readonly imageUploads = new Map<string, AbortController>()
+  private readonly imageUploads = new Map<
+    string,
+    { controller: AbortController; sending: boolean }
+  >()
   private servers = new Map<string, CclinkServer>()
   private sessions = new Map<string, CclinkRemoteSession>()
   private messages = new Map<string, CclinkRemoteMessage[]>()
@@ -164,7 +167,10 @@ export class CclinkRemoteService implements RemoteProvider {
   private capabilityProbeFailures = new Map<string, CapabilityProbeResult & { expiresAt: number }>()
   private readonly openWorkspaceOperations = new Map<string, { cancelled: boolean }>()
   private readonly activeAgentRequests = new Map<string, string>()
-  private readonly submittingAgentSessions = new Set<string>()
+  private readonly submittingAgentSessions = new Map<
+    string,
+    { serverId: string; requestId: string; accept: () => void } | null
+  >()
   private readonly pendingSessionSyncs = new Set<string>()
   private readonly sessionControls = new Set<string>()
   private readonly deletedSessionIds = new Set<string>()
@@ -271,9 +277,9 @@ export class CclinkRemoteService implements RemoteProvider {
   }
 
   cancelAgentImageUpload(uploadId: string): boolean {
-    const controller = this.imageUploads.get(uploadId)
-    if (!controller) return false
-    controller.abort()
+    const upload = this.imageUploads.get(uploadId)
+    if (!upload || upload.sending) return false
+    upload.controller.abort()
     return true
   }
 
@@ -662,14 +668,14 @@ export class CclinkRemoteService implements RemoteProvider {
           error: '当前远程会话仍有任务在运行，请等待结束或先停止等待',
         }
       }
-      this.submittingAgentSessions.add(sessionId)
+      this.submittingAgentSessions.set(sessionId, null)
       ownsSubmissionLock = true
       if (images.length > 0 && imageUploadId) {
         if (this.imageUploads.has(imageUploadId)) {
           return { success: false, error: '图片上传任务 ID 正在使用' }
         }
         uploadController = new AbortController()
-        this.imageUploads.set(imageUploadId, uploadController)
+        this.imageUploads.set(imageUploadId, { controller: uploadController, sending: false })
       }
       await this.requireOnline()
       await this.requireCapability(ref, 'agent.stream')
@@ -717,6 +723,10 @@ export class CclinkRemoteService implements RemoteProvider {
           completedBytes += image.size
         }
         uploadController.signal.throwIfAborted()
+        // Keep the ID reserved, but cancellation can no longer stop delivery.
+        const upload = this.imageUploads.get(imageUploadId)
+        if (!upload || upload.controller !== uploadController) throw new Error('图片上传已结束')
+        upload.sending = true
         this.emitImageUploadProgress({
           uploadId: imageUploadId,
           imageIndex: images.length,
@@ -738,28 +748,40 @@ export class CclinkRemoteService implements RemoteProvider {
         content: normalized,
         ...(imageUrls.length > 0 ? { images: imageUrls } : {}),
       }
-      uploadController?.signal.throwIfAborted()
-      await this.requestRouter.send(ref.endpointId, message)
-      this.recordSessionProtocolEvent(ref.endpointId, message, 'outbound')
-      this.activeAgentRequests.set(sessionId, requestId)
-      this.stoppedAgentSessionsWithoutRequest.delete(sessionId)
-      const userMessage: CclinkRemoteMessage = {
-        type: 'user',
-        id: `remote-user-${requestId}`,
-        content: normalized || `图片消息（${imageUrls.length} 张）`,
-        timestamp: nowSeconds(),
-        ...(imageUrls.length > 0 ? { images: imageUrls } : {}),
+      // The Agent can answer before the transport promise settles. Publish the user
+      // message exactly once, before handling that reply, even if the receipt is lost.
+      let accepted = false
+      const accept = () => {
+        if (accepted) return
+        accepted = true
+        this.recordSessionProtocolEvent(ref.endpointId, message, 'outbound')
+        this.activeAgentRequests.set(sessionId, requestId)
+        this.stoppedAgentSessionsWithoutRequest.delete(sessionId)
+        const userMessage: CclinkRemoteMessage = {
+          type: 'user',
+          id: `remote-user-${requestId}`,
+          content: normalized || `图片消息（${imageUrls.length} 张）`,
+          timestamp: nowSeconds(),
+          ...(imageUrls.length > 0 ? { images: imageUrls } : {}),
+        }
+        this.appendMessage(sessionId, userMessage)
+        this.setSessionStatus(sessionId, 'active')
+        this.emitRealtime({ type: 'sessions', serverId: ref.endpointId, sessionId })
+        this.emitRealtime({
+          type: 'conversation',
+          serverId: ref.endpointId,
+          sessionId,
+          phase: 'started',
+          message: userMessage,
+        })
       }
-      this.appendMessage(sessionId, userMessage)
-      this.setSessionStatus(sessionId, 'active')
-      this.emitRealtime({ type: 'sessions', serverId: ref.endpointId, sessionId })
-      this.emitRealtime({
-        type: 'conversation',
-        serverId: ref.endpointId,
-        sessionId,
-        phase: 'started',
-        message: userMessage,
-      })
+      this.submittingAgentSessions.set(sessionId, { serverId: ref.endpointId, requestId, accept })
+      try {
+        await this.requestRouter.send(ref.endpointId, message)
+      } catch (error) {
+        if (!accepted) throw error
+      }
+      accept()
       if (imageUploadId && images.length > 0) {
         const totalBytes = imageTotalBytes(images)
         this.emitImageUploadProgress({
@@ -797,7 +819,7 @@ export class CclinkRemoteService implements RemoteProvider {
       return { success: false, error: errorMessage }
     } finally {
       if (ownsSubmissionLock) this.submittingAgentSessions.delete(sessionId)
-      if (imageUploadId && this.imageUploads.get(imageUploadId) === uploadController) {
+      if (imageUploadId && this.imageUploads.get(imageUploadId)?.controller === uploadController) {
         this.imageUploads.delete(imageUploadId)
       }
     }
@@ -1968,7 +1990,7 @@ export class CclinkRemoteService implements RemoteProvider {
     this.connecting = null
     this.approvalGeneration += 1
     this.liveToolApprovals.clear()
-    for (const controller of this.imageUploads.values()) controller.abort()
+    for (const upload of this.imageUploads.values()) if (!upload.sending) upload.controller.abort()
     this.imageUploads.clear()
     this.timStatusUnsubscribe?.()
     this.timStatusUnsubscribe = null
@@ -2168,6 +2190,13 @@ export class CclinkRemoteService implements RemoteProvider {
   ): Promise<void> {
     const incomingSessionId = (message as { session_id?: string }).session_id
     if (incomingSessionId && this.deletedSessionIds.has(incomingSessionId)) return
+    const pending = incomingSessionId && this.submittingAgentSessions.get(incomingSessionId)
+    if (
+      pending &&
+      pending.serverId === serverId &&
+      (message.request_id === pending.requestId || message.trace_id === pending.requestId)
+    )
+      pending.accept()
     this.recordSessionProtocolEvent(serverId, message, 'inbound')
     if (this.shouldIgnoreStoppedAgentEvent(message)) return
     switch (message.cc_type) {

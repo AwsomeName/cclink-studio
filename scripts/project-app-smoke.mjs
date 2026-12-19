@@ -46,6 +46,7 @@ try {
       PATH: bin + ':' + process.env.PATH,
       CCLINK_STUDIO_PACKAGED_SMOKE: '1',
     })
+    await s.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1620, 1020))
     page.setDefaultTimeout(30000)
     page.on('pageerror', (e) => console.log('renderer', e.message.slice(0, 120)))
     const close = page.getByRole('button', { name: '关闭首次使用' }).first()
@@ -66,6 +67,7 @@ try {
   }
   const stop = async () => {
     page.once('dialog', (d) => d.accept())
+    await click('更多项目操作')
     await click('停用项目应用')
     await page.locator('.custom-home').waitFor({ state: 'detached' })
   }
@@ -73,11 +75,29 @@ try {
   await s.pickDirectory(folder)
   await pick('打开文件夹')
   await panel.waitFor({ state: 'hidden' })
+  const toolbar = page.getByRole('group', { name: '项目首页工具栏' })
+  const tools = async () => {
+    await toolbar.getByRole('button', { name: '刷新项目' }).click()
+    await toolbar.getByRole('button', { name: 'Git 同步' }).click()
+    await page.getByRole('dialog', { name: 'Git 同步' }).waitFor()
+  }
+  await tools()
+  await page
+    .getByRole('dialog', { name: 'Git 同步' })
+    .getByRole('button', { name: '初始化本地 Git' })
+    .click()
+  await page.getByText('关联已有的 GitHub 空私有仓库').waitFor()
+  assert.equal(git(folder, 'remote'), '')
+  assert.equal(git(folder, 'for-each-ref', 'refs/heads'), '')
+  await page.keyboard.press('Escape')
   await settings(folder)
-  await click('初始化本地 Git')
+  assert.equal(await toolbar.count(), 0)
   await click('添加空白模板并预览')
   await click('确认启用此版本')
   await page.locator('.custom-status').waitFor()
+  await tools()
+  await page.getByText('关联已有的 GitHub 空私有仓库').waitFor()
+  await page.keyboard.press('Escape')
   await stop()
   assert.equal(await readFile(join(folder, 'notes.md'), 'utf8'), 'unchanged')
   const code = await readFile(join(folder, '应用/App.tsx'), 'utf8')
@@ -146,7 +166,9 @@ try {
   await page.locator('.custom-status').waitFor()
   await s.close()
   await launch()
-  await page.locator('.custom-status button[title="https://fixture.invalid/other.git"]').waitFor()
+  await page.locator('.custom-status').waitFor()
+  await click('更多项目操作')
+  await page.locator('.home-tools-menu button[title="https://fixture.invalid/other.git"]').waitFor()
   console.log('PASS changed origin requires fresh approval, new approval survives restart')
 } catch (e) {
   console.error(

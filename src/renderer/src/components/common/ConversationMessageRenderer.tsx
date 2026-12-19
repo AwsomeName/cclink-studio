@@ -110,6 +110,7 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
       className={`agent-message ${message.role} ${message.isStreaming ? 'streaming' : ''}${isUserImageMessage ? ' has-images' : ''}`}
       tabIndex={0}
       onContextMenu={(event) => {
+        if (event.target instanceof HTMLImageElement) return
         if (detached && !panelId) return
         event.preventDefault()
         event.stopPropagation()

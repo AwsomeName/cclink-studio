@@ -137,7 +137,7 @@ export const createRemoteMessageQueueSlice: StateCreator<
     const state = get()
     const content = (state.remoteAgentDrafts[key] ?? '').trim()
     const pendingImages = [...(state.remoteAgentImages[key] ?? [])]
-    const imageBlock = imageImportBlockReason(`remote:${key}`, pendingImages)
+    const imageBlock = imageImportBlockReason(`remote:${key}`)
     if (imageBlock) {
       set({ error: imageBlock })
       return false

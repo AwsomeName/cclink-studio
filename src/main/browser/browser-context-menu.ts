@@ -245,8 +245,11 @@ export function buildBrowserContextMenuTemplate({
     )
   }
 
+  // Blob/data images have pixels even when the URL is not eligible for navigation or sharing.
+  if (context.mediaType === 'image') {
+    template.push(separator(), nativeImageCopyItem(webContents, context, validate))
+  }
   if (context.mediaType === 'image' && context.srcUrl) {
-    template.push(separator())
     if (context.srcUrl !== context.pageUrl)
       template.push({
         id: 'open-image',
@@ -268,12 +271,6 @@ export function buildBrowserContextMenuTemplate({
         { id: 'copy-saved-image-path', label: '复制已保存路径', click: run(savedImage.copyPath) },
       )
     template.push(
-      {
-        id: 'copy-image',
-        label: '复制图片',
-        enabled: context.hasImageContents,
-        click: run(() => webContents.copyImageAt(context.x, context.y)),
-      },
       {
         id: 'copy-image-url',
         label: '复制图片地址',
@@ -308,6 +305,37 @@ export function buildBrowserContextMenuTemplate({
   }
 
   return template
+}
+
+function nativeImageCopyItem(
+  wc: WebContents,
+  { x, y, hasImageContents }: { x: number; y: number; hasImageContents: boolean },
+  valid: () => boolean,
+): MenuItemConstructorOptions {
+  return {
+    id: 'copy-image',
+    label: '复制图片',
+    enabled: hasImageContents,
+    click: () => {
+      if (hasImageContents && !wc.isDestroyed() && valid()) wc.copyImageAt(x, y)
+    },
+  }
+}
+
+// Sandboxed document frames and personal views have no Studio context bridge.
+export function installIsolatedImageMenu(
+  win: Electron.BrowserWindow,
+  wc: WebContents,
+  valid: () => boolean,
+): void {
+  wc.on('context-menu', (_event, params) => {
+    const frame = params.frame
+    if (!frame || params.mediaType !== 'image' || !params.hasImageContents) return
+    if (wc === win.webContents && frame === wc.mainFrame) return
+    const current = () => !win.isDestroyed() && valid() && params.frame === frame && !frame.detached
+    if (!current()) return
+    Menu.buildFromTemplate([nativeImageCopyItem(wc, params, current)]).popup({ window: win })
+  })
 }
 
 export function showBrowserContextMenu(

@@ -171,28 +171,46 @@ try {
   })
   await clear()
 
-  await files.setInputFiles({
-    name: 'too-large.png',
-    mimeType: 'image/png',
-    buffer: Buffer.concat([boundary, Buffer.of(0)]),
+  await input.evaluate((element) => {
+    const data = new DataTransfer()
+    data.items.add(
+      new File([new Uint8Array(100 * 1024 * 1024 + 1)], 'too-large.png', { type: 'image/png' }),
+    )
+    element.dispatchEvent(
+      new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+    )
   })
-  await panel.getByRole('alert').filter({ hasText: '20MB' }).waitFor()
+  await panel.getByRole('alert').filter({ hasText: '100MB' }).waitFor()
   await input.fill('保留草稿')
   assert.equal(await send.isDisabled(), true)
-  await panel.getByRole('button', { name: '保留已添加图片' }).click()
+  await panel.getByRole('button', { name: '知道了' }).click()
   assert.equal(await input.inputValue(), '保留草稿')
   pass('over-limit input is rejected without losing text')
 
-  const long = await makePng(800, 12000)
-  await files.setInputFiles({ name: 'long.png', mimeType: 'image/png', buffer: long })
-  await ready(1)
-  assert.equal(await send.isDisabled(), true)
-  await panel.getByRole('button', { name: '预览发送图片 long.png', exact: true }).click()
-  await page.getByRole('button', { name: '查看原尺寸' }).click()
-  await page.getByRole('button', { name: '已检查，使用此图' }).click()
-  assert.equal(await send.isDisabled(), false)
-  pass('long screenshot requires checking actual sending pixels')
-  await clear()
+  await input.fill('')
+  for (const [width, height] of [
+    [800, 12000],
+    [400, 20000],
+  ]) {
+    await input.evaluate(
+      async (element, { width, height }) => {
+        const canvas = new OffscreenCanvas(width, height)
+        canvas.getContext('2d').fillRect(0, 0, width, height)
+        const data = new DataTransfer()
+        data.items.add(new File([await canvas.convertToBlob()], 'long.png', { type: 'image/png' }))
+        element.dispatchEvent(
+          new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+        )
+      },
+      { width, height },
+    )
+    await ready(1)
+    assert.equal(await send.isEnabled(), true)
+    assert.equal(await page.locator('.agent-image-preview').count(), 0)
+    await clear()
+  }
+  pass('pasted long screenshots enable image-only sending without opening a preview')
+  await input.fill('保留草稿')
 
   await files.setInputFiles({
     name: 'corrupt.png',
@@ -218,18 +236,28 @@ try {
   assert.equal(await thumbnails.count(), 0)
   assert.equal(await input.inputValue(), '保留草稿')
   pass('cancelling preparation terminates work without late attachments')
-  await files.setInputFiles(paths)
-  await panel.getByRole('button', { name: '取消处理' }).waitFor()
-  await files.setInputFiles({ name: 'during-processing.png', mimeType: 'image/png', buffer: small })
-  await panel.getByRole('alert').filter({ hasText: '新选图片未添加' }).waitFor()
-  assert.equal(await send.isDisabled(), true)
-  await panel.getByRole('button', { name: '保留已添加图片' }).waitFor({ timeout: 60_000 })
-  assert.equal(await thumbnails.count(), 5)
-  assert.ok((await panel.getByRole('alert').innerText()).includes('新选图片未添加'))
-  await page.screenshot({ path: join(runDir, 'concurrent-selection-warning.png'), fullPage: true })
-  await panel.getByRole('button', { name: '保留已添加图片' }).click()
-  pass('a concurrent selection is explicitly rejected and its warning survives processing')
+  // Give the composer time to display its busy state before pasting the next batch.
+  await input.evaluate(async (element, png) => {
+    const bytes = Uint8Array.from(atob(png), (char) => char.charCodeAt(0))
+    let index = 0
+    for (const count of [2, 3]) {
+      const data = new DataTransfer()
+      for (let i = 0; i < count; i++) {
+        data.items.add(new File([bytes], `image-${index++}.png`, { type: 'image/png' }))
+      }
+      element.dispatchEvent(
+        new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+      )
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    }
+  }, noisy.toString('base64'))
   await ready(5)
+  assert.deepEqual(
+    await thumbnails.evaluateAll((images) => images.map((image) => image.alt)),
+    paths.map((_, i) => `image-${i}.png`),
+  )
+  assert.equal(await send.isEnabled(), true)
+  pass('two consecutive pastes commit all five images in order')
   const previews = await thumbnails.evaluateAll((items) => items.map((item) => item.src))
   const expected = previews.map((url) =>
     createHash('sha256')

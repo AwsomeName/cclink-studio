@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { AgentMountedResource } from '../../types'
+import { AgentImagePreview } from './agent-image-preview'
 
 function rasterPreviewUrl(value: string | undefined): string | null {
   return value && /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(value)
@@ -30,6 +31,8 @@ export function MessageImagePreview({
   const key = `${conversationId}:${assetId ?? resource.id}`
   const [loaded, setLoaded] = useState<{ key: string; source: string | null } | null>(null)
   const [failedSource, setFailedSource] = useState<string | null>(null)
+  const anchorRef = useRef<HTMLButtonElement>(null)
+  const [previewKey, setPreviewKey] = useState<string | null>(null)
 
   useEffect(() => {
     if (immediateSource || !assetId) return
@@ -51,17 +54,40 @@ export function MessageImagePreview({
   const source = immediateSource ?? (loaded?.key === key ? loaded.source : null)
   if (source && failedSource !== source) {
     return (
-      <img
-        className="message-image-preview"
-        src={source}
-        alt={resource.label}
-        title={resource.label}
-        loading="lazy"
-        decoding="async"
-        draggable={false}
-        referrerPolicy="no-referrer"
-        onError={() => setFailedSource(source)}
-      />
+      <>
+        <button
+          ref={anchorRef}
+          className="message-image-open"
+          type="button"
+          aria-label={`预览消息图片 ${resource.label}`}
+          aria-haspopup="dialog"
+          onClick={() => setPreviewKey(key)}
+        >
+          <img
+            className="message-image-preview"
+            src={source}
+            alt={resource.label}
+            title={`点击查看大图 · ${resource.label}`}
+            loading="lazy"
+            decoding="async"
+            draggable={false}
+            referrerPolicy="no-referrer"
+            onError={() => setFailedSource(source)}
+          />
+        </button>
+        {previewKey === key && (
+          <AgentImagePreview
+            anchorRef={anchorRef}
+            source={source}
+            name={resource.label}
+            heading={resource.label}
+            onClose={() => {
+              setPreviewKey(null)
+              anchorRef.current?.focus({ preventScroll: true })
+            }}
+          />
+        )}
+      </>
     )
   }
   const loading = assetId && !immediateSource && loaded?.key !== key

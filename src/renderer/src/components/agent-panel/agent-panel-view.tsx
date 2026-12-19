@@ -232,7 +232,6 @@ export interface AgentPanelComposerEnhancements {
   images?: {
     items: AgentImageAttachment[]
     onRemove(id: string): void
-    onApprove?: (image: AgentImageAttachment) => void
     preparation?: ImagePreparation
   }
 }
@@ -1366,7 +1365,6 @@ export function ComposerFrame({
             <ImageAttachmentStrip
               images={enhancements.images.items}
               onRemove={enhancements.images.onRemove}
-              onApprove={enhancements.images.onApprove}
               preparation={enhancements.images.preparation}
             />
           ) : null}

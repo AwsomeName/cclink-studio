@@ -226,6 +226,20 @@ export async function projectRemote(
   const key = 'project-remote:' + id
   await verify()
   const pending = await spaces.customChoices.read(key)
+  if (input.existing) {
+    if (pending || (await git.run(root, ['remote'])).stdout.trim())
+      throw new ProjectProblem('已有远端或建仓记录，请先核对，未覆盖现有设置')
+    if (!/^[a-zA-Z0-9-]+$/.test(account)) throw new ProjectProblem('请核对 GitHub 用户名')
+    try {
+      await backup.assertEmptyPrivateOrigin(address)
+      await bindPrivateOrigin(root, git, backup, address, verify)
+    } catch {
+      throw new ProjectProblem(
+        '关联失败。请核对仓库名、私有可写权限和网络，确保远端没有分支或标签，本地尚无提交。',
+      )
+    }
+    return { origin: address }
+  }
   if (pending && pending !== 'confirmed:' + address)
     throw new ProjectProblem('上次建仓结果待核对，请先检查 GitHub，未重复创建。')
   if (!pending) {

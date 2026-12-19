@@ -8,6 +8,7 @@
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
+import { createServer } from 'node:http'
 import { join, resolve } from 'node:path'
 import { deflateSync } from 'node:zlib'
 import { randomBytes } from 'node:crypto'
@@ -73,6 +74,19 @@ const sha = async (path) =>
 await mkdir(join(workspace, 'doc.assets'))
 await writeFile(join(workspace, 'doc.assets', 'a.png'), png(600, 400, false))
 await writeFile(join(workspace, 'doc.assets', 'b.png'), png(500, 300, true))
+await writeFile(
+  join(workspace, 'drawing.svg'),
+  '<svg xmlns="http://www.w3.org/2000/svg" width="213" height="151"><rect width="100%" height="100%" fill="red"/></svg>',
+)
+// A different origin, no extension, no CORS headers. Copy must work after it goes offline.
+const networkImage = png(373, 233, false)
+const server = createServer((_request, response) => {
+  response.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'max-age=3600' })
+  response.end(networkImage)
+})
+await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve))
+server.unref()
+const networkUrl = `http://127.0.0.1:${server.address().port}/img?asset=1`
 const SOURCE = [
   '# 选型',
   '',
@@ -92,6 +106,8 @@ const SOURCE = [
   '| 外壳 | 喇叭集成\u001f![修角](doc.assets/b.png)\u001f光机外侧修角 |',
   '',
   '段内配图 ![段内](doc.assets/a.png) 后面的说明文字。',
+  '',
+  `![网络配图](${networkUrl})`,
   '',
 ].join('\n')
 await writeFile(join(workspace, 'doc.md'), SOURCE)
@@ -259,23 +275,22 @@ try {
       const image = clipboard.readImage()
       return { size: image.getSize(), formats: clipboard.availableFormats() }
     })
-  const copyImageBy = async (selector, expected) => {
-    await app.evaluate(({ clipboard }) => clipboard.writeText('before-copy'))
-    // Images load only near the viewport: bring the node in first, then click the picture.
-    await page
-      .locator(`${selector} >> xpath=ancestor-or-self::*[@data-markdown-image]`)
-      .first()
-      .scrollIntoViewIfNeeded()
-    const target = page.locator(`${selector} img`).first()
-    await target.waitFor()
-    await target.click()
-    await page.keyboard.press('Meta+c')
+  const waitForClipboardImage = async (expected) => {
     let copied = await readClipboardImage()
     for (let i = 0; i < 20 && copied.size.width !== expected.width; i++) {
       await sleep(150)
       copied = await readClipboardImage()
     }
     return copied
+  }
+  const copyImageBy = async (selector, expected) => {
+    await app.evaluate(({ clipboard }) => clipboard.writeText('before-copy'))
+    // Images load only near the viewport: bring the node in first, then click the picture.
+    const node = page.locator(selector).first()
+    await node.scrollIntoViewIfNeeded()
+    await node.locator('img').click()
+    await page.keyboard.press('Meta+c')
+    return waitForClipboardImage(expected)
   }
   const blockCopy = await copyImageBy(
     'figure.markdown-image-node:has(img[alt="喇叭B"]), figure.markdown-image-node:has(figcaption:text-is("喇叭B"))',
@@ -299,6 +314,84 @@ try {
     '单击图片后 ⌘C，系统剪贴板得到原图（块级与行内），文档无改动',
     { blockCopy, inlineCopy, dirtyAfterCopy },
   )
+
+  // Right-click a different picture from the one selected. The viewer shows a resized table image.
+  const copyFromMenu = async (image, width) => {
+    await app.evaluate(({ clipboard }) => clipboard.writeText('before-copy'))
+    await image.click({ button: 'right' })
+    await page.getByRole('menuitem', { name: '复制图片', exact: true }).click()
+    return waitForClipboardImage({ width })
+  }
+  const bodyCopy = await copyFromMenu(page.locator('figure img[alt="喇叭B"]'), 500)
+  await page.locator('td .markdown-image-node img').first().dblclick()
+  const original = viewer.locator('img')
+  await original.click({ button: 'right' })
+  const menu = page.getByRole('menu', { name: '上下文菜单' })
+  await menu.waitFor()
+  await page.keyboard.press('Escape')
+  await menu.waitFor({ state: 'detached' })
+  const viewerCopy = await copyFromMenu(original, 600)
+  const viewerStillOpen = await viewer.isVisible()
+  await page.keyboard.press('Escape')
+  await viewer.waitFor({ state: 'detached' })
+  const dirtyAfterMenu = await page.locator('.tab.active .tab-dirty-dot').count()
+  record(
+    'copy-image-menu',
+    bodyCopy.size.width === 500 &&
+      bodyCopy.size.height === 300 &&
+      viewerCopy.size.width === 600 &&
+      viewerCopy.size.height === 400 &&
+      viewerStillOpen &&
+      dirtyAfterMenu === 0,
+    '正文和查看原图右键复制图片，剪贴板尺寸与原图一致，Esc 先关菜单，文档无改动',
+    { bodyCopy, viewerCopy, viewerStillOpen, dirtyAfterMenu },
+  )
+
+  const network = page.locator('img[alt="网络配图"]')
+  await network.scrollIntoViewIfNeeded()
+  await network.evaluate((image) => image.decode())
+  const onlineBody = await copyFromMenu(network, 373)
+  await network.dblclick()
+  await original.evaluate((image) => image.decode())
+  server.close()
+  const onlineViewer = await copyFromMenu(original, 373)
+  await page.keyboard.press('Escape')
+  await viewer.waitFor({ state: 'detached' })
+  record(
+    'copy-network-image',
+    [onlineBody, onlineViewer].every(
+      (image) =>
+        image.size.width === 373 &&
+        image.size.height === 233 &&
+        image.formats.includes('image/png'),
+    ),
+    '跨域图片正文与原图均可复制，原图复制时图片服务器已关闭',
+    { onlineBody, onlineViewer },
+  )
+  const input = page
+    .locator('textarea.agent-input:visible, textarea.agent-start-input:visible')
+    .first()
+  await input.press('Meta+v')
+  const attachment = page.locator('.agent-image-attachment')
+  const thumbnail = attachment.locator('img')
+  await thumbnail.waitFor()
+  const pastedWidth = await thumbnail.evaluate(async (image) => {
+    await image.decode()
+    return image.naturalWidth
+  })
+  const thumbCopy = await copyFromMenu(thumbnail, 373)
+  await thumbnail.click()
+  const expanded = page.locator('.agent-image-preview-scroll img')
+  const expandedCopy = await copyFromMenu(expanded, 373)
+  if (await expanded.isVisible()) await page.keyboard.press('Escape')
+  record(
+    'paste-network-image',
+    pastedWidth === 373 && thumbCopy.size.width === 373 && expandedCopy.size.width === 373,
+    '网络图粘贴为待发送图片，缩略图和预览均可再次复制',
+    { pastedWidth, thumbCopy, expandedCopy },
+  )
+  await attachment.locator('.agent-image-remove').click()
+  await attachment.waitFor({ state: 'detached' })
 
   // 4) Drag back to full width writes plain Markdown again; ⌘Z restores the width.
   const img2 = page.locator('td .markdown-image-node').first()
@@ -413,11 +506,22 @@ try {
     (await sha(join(workspace, 'doc.assets', 'a.png'))) === hashA &&
     (await sha(join(workspace, 'doc.assets', 'b.png'))) === hashB
   record('originals', same, '所有操作后原图文件哈希不变')
+  const svg = page.locator('.file-tree-name').getByText('drawing.svg', { exact: true })
+  const treeCopy = await copyFromMenu(svg, 213)
+  await svg.click()
+  const fileCopy = await copyFromMenu(page.locator('.file-preview-image-stage img'), 213)
+  record(
+    'copy-svg',
+    [treeCopy, fileCopy].every((image) => image.size.width === 213 && image.size.height === 151),
+    '直接从文件树和独立预览复制 SVG 为图片',
+    { treeCopy, fileCopy },
+  )
 } catch (error) {
   await shot('error')
   console.error('ERROR', error)
   results.push({ id: 'script', status: 'ERROR', error: String(error?.message ?? error) })
 } finally {
+  if (server.listening) server.close()
   await writeFile(
     join(evidence, 'results.json'),
     JSON.stringify({ results, at: new Date().toISOString() }, null, 2),
@@ -425,4 +529,5 @@ try {
   if (app) await app.close().catch(() => {})
   await rm(root, { recursive: true, force: true })
   console.log('Evidence:', evidence)
+  if (results.some((item) => item.status !== 'PASS')) process.exitCode = 1
 }

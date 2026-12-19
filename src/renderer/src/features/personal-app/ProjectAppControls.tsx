@@ -5,6 +5,7 @@ import { useFsStore } from '../../stores/fs-store'
 import { useFixedSpacesStore } from '../workspace-open/fixed-spaces-store'
 import { showWorkspaceHome } from '../workspace-open/workspace-home-navigation'
 import { useCustomNavigation } from './custom-navigation'
+import { useHomeRefresh } from '../workspace-open/home-refresh'
 import './custom-space.css'
 
 type ProjectAction =
@@ -104,6 +105,7 @@ function Controls({
   generation: number
   settings: boolean
 }) {
+  const { revision } = useHomeRefresh()
   const [state, set] = useState<CustomStatus>()
   const [busy, wait] = useState(false)
   const [error, fail] = useState('')
@@ -119,7 +121,7 @@ function Controls({
     return () => {
       active = false
     }
-  }, [settings, root])
+  }, [settings, root, revision])
   if (!state || (!settings && (!state.exists || state.dismissed))) return null
   const run = async (action: ProjectAction) => {
     if (busy || !current(root, generation)) return

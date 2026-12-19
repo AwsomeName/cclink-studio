@@ -143,6 +143,8 @@ export interface ToolExecutionContext {
   confirmationGranted?: boolean
   /** run 取消时触发；执行时间较长的模块应协作停止尚未提交的工作。 */
   abortSignal?: AbortSignal
+  /** 主机在会话正常释放、取消或停止时撤销跨调用借用的资源。 */
+  sessionEndSignal?: AbortSignal
 }
 
 export interface ToolExecutionPolicy {

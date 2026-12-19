@@ -3,6 +3,10 @@ import type { ScreenshotPreview, ScreenshotScope, ScreenshotOutput } from '@shar
 import { useTabStore } from '../../stores/tab-store'
 import { useToastStore } from '../common/Toast'
 import { FloatingSurface } from '../common/FloatingSurface'
+import { registerImagePreviewContextSurface } from '../../features/context-actions/image-preview-context-surface'
+import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+import { workspaceRefKey } from '@shared/workspace-ref'
 
 export function usePageScreenshot(
   tabId: string,
@@ -56,20 +60,26 @@ export function usePageScreenshot(
     setPreview(null)
     anchorRef.current?.focus({ preventScroll: true })
   }
-  const output = async (kind: ScreenshotOutput) => {
+  const output = async (kind: ScreenshotOutput, fromMenu = false) => {
     if (!preview || busy) return
     setBusy(true)
     const result = window.cclinkStudio.browser.outputScreenshot(tabId, preview.token, kind)
     close()
     try {
       await result
-      if (kind === 'copy') notify('图片已复制', 'success')
+      if (kind === 'copy' && !fromMenu) notify('图片已复制', 'success')
     } catch (error) {
+      if (fromMenu) throw error
       notify(error instanceof Error ? error.message : '输出截图失败', 'error')
     } finally {
       setBusy(false)
     }
   }
+  // The preview is scaled to 720 px. Use the same original screenshot as the copy button.
+  useEffect(() => {
+    if (!preview || busy) return
+    return registerImagePreviewContextSurface(tabId, { copyImage: () => output('copy', true) })
+  }, [tabId, preview, busy])
   const surface = preview && (
     <FloatingSurface
       anchorRef={anchorRef}
@@ -84,7 +94,24 @@ export function usePageScreenshot(
         网页截图 · {preview.width} × {preview.height}
       </strong>
       <div className="browser-shot-scroll">
-        <img src={preview.preview} alt="网页截图预览" />
+        <img
+          src={preview.preview}
+          alt="网页截图预览"
+          onContextMenu={(event) => {
+            event.preventDefault()
+            useContextMenuStore.getState().show({
+              target: {
+                kind: 'image-preview',
+                tabId,
+                filePath: '',
+                workspaceKey: workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef),
+              },
+              x: event.clientX,
+              y: event.clientY,
+              focusReturn: event.currentTarget,
+            })
+          }}
+        />
       </div>
       <p>请检查截图是否包含私人信息。</p>
       <div className="browser-action-footer">

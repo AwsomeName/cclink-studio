@@ -18,7 +18,6 @@ describe('agentSendMessageInputSchema image attachments', () => {
         width: 4000,
         height: 3000,
         firstFrameOnly: false,
-        requiresReview: false,
       },
     }))
     expect(agentImagesSchema.safeParse(images).success).toBe(true)

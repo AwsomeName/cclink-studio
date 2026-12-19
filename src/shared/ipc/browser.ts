@@ -293,6 +293,8 @@ export interface BrowserNetworkDiagnosticEntry {
 }
 
 export interface BrowserPageDiagnosticSummary {
+  /** Native console severity and navigation/resource failures. No DOM or response bodies. */
+  collectionScope?: 'native-network'
   tabId: string
   url: string
   title: string
@@ -303,6 +305,7 @@ export interface BrowserPageDiagnosticSummary {
 }
 
 export type BrowserBindingStatus =
+  | 'on_demand_idle'
   | 'matched'
   | 'url_mismatch'
   | 'tab_mismatch'
@@ -388,6 +391,26 @@ export interface BrowserFitWidthDiagnosticSummary {
   samples: BrowserFitWidthDiagnosticSample[]
 }
 
+/** Ephemeral grant ordinal only. Never expose the task ID or a raw transport error. */
+export interface BrowserViewConnectionDiagnostic {
+  grant: number
+  source: 'task' | 'recovery'
+  state: 'attaching' | 'attached' | 'released' | 'failed'
+  generation: number | null
+  readyMs: number | null
+  reconnects: number
+  releaseReason?: 'revoked' | 'closed' | 'disconnected' | 'shutdown' | 'failed'
+  failure?:
+    | 'conflict'
+    | 'stale'
+    | 'timeout'
+    | 'incompatible'
+    | 'disconnected'
+    | 'attach'
+    | 'release'
+  debuggerListeners: number
+}
+
 export interface BrowserRuntimeDiagnosticSummary {
   requestedTabId: string
   visibleTabId: string | null
@@ -405,6 +428,9 @@ export interface BrowserRuntimeDiagnosticSummary {
   playwrightUrl: string | null
   playwrightTitle: string | null
   automationConnection?: {
+    mode?: 'port' | 'on-demand'
+    view?: BrowserViewConnectionDiagnostic
+    boundConnectionGeneration?: number | null
     isConnected: boolean
     connectionGeneration: number
     contextCount: number

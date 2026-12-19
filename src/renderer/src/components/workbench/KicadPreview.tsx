@@ -303,6 +303,7 @@ function KicadDrawing({ initial }: { initial: KicadDrawingPreview }): React.Reac
           <div
             className={`altium-stage${isPcb ? '' : ' kicad-paper'}`}
             ref={stage}
+            data-image-stage
             tabIndex={0}
             aria-label={`KiCad ${kindLabel}，滚轮缩放，拖动平移`}
             aria-busy={loading}

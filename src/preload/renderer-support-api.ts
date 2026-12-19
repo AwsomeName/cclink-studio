@@ -29,7 +29,53 @@ import {
 } from '../shared/ipc/window'
 import { invokeIpcContract } from './ipc-contract-client'
 
+// Keep the actual user gesture in the isolated preload. Page code cannot nominate a URL,
+// file or point. Chromium can copy a cross-origin image without re-fetching or reading it.
+let contextImage: { ref: WeakRef<HTMLImageElement>; src: string; x: number; y: number } | undefined
+if (typeof window !== 'undefined') {
+  window.addEventListener(
+    'contextmenu',
+    (event) => {
+      contextImage = undefined
+      const image = event.target
+      if (
+        event.isTrusted &&
+        image instanceof HTMLImageElement &&
+        image.naturalWidth &&
+        !/^data:image\/[^,]+;base64,/i.test(image.currentSrc)
+      ) {
+        contextImage = {
+          ref: new WeakRef(image),
+          src: image.currentSrc,
+          x: event.clientX,
+          y: event.clientY,
+        }
+      }
+    },
+    true,
+  )
+  window.addEventListener('blur', () => {
+    contextImage = undefined
+  })
+}
+
 export const windowApi: WindowApiContract = {
+  copyContextImage: async () => {
+    const target = contextImage
+    contextImage = undefined
+    const image = target?.ref.deref()
+    if (!target || !image || !navigator.userActivation.isActive) return { success: false }
+    // The menu must have unmounted before hit testing the original click.
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+    if (
+      !image.isConnected ||
+      !image.naturalWidth ||
+      image.currentSrc !== target.src ||
+      document.elementFromPoint(target.x, target.y) !== image
+    )
+      return { success: false }
+    return invokeIpcContract(windowIpc.copyContextImage, target.x, target.y)
+  },
   recording: (command) => {
     if (command.action === 'start' && !navigator.userActivation.isActive)
       return Promise.resolve({ phase: 'failed', message: '请点击开始录制' })

@@ -235,7 +235,8 @@ export async function runProjectSync(
       throw error
     }
     patch(path, { busy: false, snapshot: result.snapshot, pending: false })
-    if (result.snapshot.received) void useFsStore.getState().refreshWorkspace?.()
+    if (result.snapshot.received && useFsStore.getState().workspacePath === path)
+      void useFsStore.getState().refreshWorkspace()
     return true
   } catch (e) {
     await loadProjectSync(path)

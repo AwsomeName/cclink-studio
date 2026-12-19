@@ -1,3 +1,4 @@
+import { PlaywrightViewActions } from './playwright-view-actions'
 import {
   chromium,
   type Browser,
@@ -10,9 +11,14 @@ import {
 } from 'playwright-core'
 import { randomUUID } from 'node:crypto'
 import type { WebContents } from 'electron'
+import { onDemandAutomation } from './browser-automation-mode'
+import { PlaywrightViewConnection, type PlaywrightViewTarget } from './playwright-view-connection'
 import type { BrowserDownloadStore } from '../browser/browser-download-store'
 import type { BrowserDownloadRecord } from '../../shared/ipc/browser'
-import type { BrowserPageDiagnosticSummary } from '../../shared/ipc/browser'
+import type {
+  BrowserPageDiagnosticSummary,
+  BrowserViewConnectionDiagnostic,
+} from '../../shared/ipc/browser'
 
 /**
  * 控制台日志条目
@@ -57,7 +63,18 @@ interface PageClaimSample {
   pages: number
 }
 
+function viewFailure(error: unknown): BrowserViewConnectionDiagnostic['failure'] {
+  const text = error instanceof Error ? error.message : ''
+  if (/占用/u.test(text)) return 'conflict'
+  if (/失效|释放|授权/u.test(text)) return 'stale'
+  if (/超时/u.test(text)) return 'timeout'
+  if (/不兼容|未验证|coreBundle/u.test(text)) return 'incompatible'
+  return 'attach'
+}
+
 interface PlaywrightConnectionDiagnostics {
+  mode: 'port' | 'on-demand'
+  view?: BrowserViewConnectionDiagnostic
   isConnected: boolean
   connectionGeneration: number
   contextCount: number
@@ -109,6 +126,30 @@ export interface PlaywrightBridgeConnectionObserver {
  * 支持多 Tab 管理、网络拦截、控制台日志、对话框处理等。
  */
 export class PlaywrightBridge {
+  readonly onDemand = onDemandAutomation
+  // Scoped connections never populate the active-page fallback used by port clients.
+  private readonly recentViews = new Map<string, BrowserViewConnectionDiagnostic>()
+  private readonly grants = new WeakMap<AbortSignal, number>()
+  // An interrupted write revokes its grant. Count subsequent bindings of the same
+  // task and native view across that boundary without ever reusing its authority.
+  private readonly lastBinding = new WeakMap<
+    PlaywrightViewTarget['contents'],
+    { owner: string | number; count: number }
+  >()
+  private nextGrant = 1
+  private readonly viewConnections = new Map<
+    string,
+    {
+      target: PlaywrightViewTarget
+      connection: PlaywrightViewConnection
+      diagnostic: BrowserViewConnectionDiagnostic
+      started: number
+      dispose: () => void
+      binding?: PageBinding
+      actions?: PlaywrightViewActions
+    }
+  >()
+  private readonly releasingViews = new Set<Promise<void>>()
   private browser: Browser | null = null
   private context: BrowserContext | null = null
   private page: Page | null = null
@@ -164,10 +205,133 @@ export class PlaywrightBridge {
     private readonly canHandleTabDialogs?: (tabId: string) => boolean,
   ) {}
 
+  get availableOnDemand(): boolean {
+    return this.onDemand && !this.stopping
+  }
+
+  isCurrentView(tabId: string, page: Page, signal: AbortSignal): boolean {
+    const slot = this.viewConnections.get(tabId)
+    return Boolean(
+      slot?.binding?.page === page &&
+      slot.target.signal === signal &&
+      !page.isClosed() &&
+      !signal.aborted &&
+      slot.connection.current,
+    )
+  }
+
+  getGrantedViewBinding(tabId: string, signal: AbortSignal | undefined): PageBinding | null {
+    const binding = this.viewConnections.get(tabId)?.binding
+    return signal && binding && this.isCurrentView(tabId, binding.page, signal)
+      ? { ...binding }
+      : null
+  }
+
+  /** Only BrowserManager supplies the verified native target. The signal identifies one grant. */
+  async acquireView(tabId: string, target: PlaywrightViewTarget): Promise<Page> {
+    if (!this.availableOnDemand || target.signal.aborted || !target.isCurrent())
+      throw new Error('按需网页授权已失效')
+    let slot = this.viewConnections.get(tabId)
+    if (slot && (slot.target.contents !== target.contents || slot.target.signal !== target.signal))
+      throw new Error('网页已由其他任务占用')
+    if (!slot) {
+      const grant = this.grants.get(target.signal) ?? this.nextGrant++
+      this.grants.set(target.signal, grant)
+      const previous = this.lastBinding.get(target.contents)
+      const diagnostic: BrowserViewConnectionDiagnostic = {
+        grant,
+        source: target.taskId ? 'task' : 'recovery',
+        state: 'attaching',
+        generation: null,
+        readyMs: null,
+        reconnects: previous?.owner === (target.taskId ?? grant) ? previous.count : 0,
+        debuggerListeners: 0,
+      }
+      const connection = new PlaywrightViewConnection(target)
+      const dispose = () => {
+        if (this.viewConnections.get(tabId)?.connection !== connection) return
+        const lost =
+          !this.stopping &&
+          !target.signal.aborted &&
+          !target.contents.isDestroyed() &&
+          !connection.current
+        diagnostic.releaseReason = this.stopping
+          ? 'shutdown'
+          : target.signal.aborted
+            ? 'revoked'
+            : diagnostic.failure
+              ? 'failed'
+              : lost
+                ? 'disconnected'
+                : 'closed'
+        if (lost) diagnostic.failure ??= 'disconnected'
+        diagnostic.state = diagnostic.failure ? 'failed' : 'released'
+        this.recentViews.delete(tabId)
+        this.recentViews.set(tabId, diagnostic)
+        if (this.recentViews.size > 64)
+          this.recentViews.delete(this.recentViews.keys().next().value!)
+        slot?.actions?.dispose()
+        this.viewConnections.delete(tabId)
+        target.signal.removeEventListener('abort', dispose)
+        const releasing = connection.release()
+        diagnostic.debuggerListeners = connection.debuggerListeners
+        this.releasingViews.add(releasing)
+        void releasing.then(
+          () => this.releasingViews.delete(releasing),
+          () => {
+            this.releasingViews.delete(releasing)
+            diagnostic.state = 'failed'
+            diagnostic.failure = 'release'
+            console.warn('[Playwright] 单页连接释放失败')
+          },
+        )
+      }
+      slot = { target, connection, dispose, diagnostic, started: performance.now() }
+      this.viewConnections.set(tabId, slot)
+      target.signal.addEventListener('abort', dispose, { once: true })
+    }
+    try {
+      const page = await slot.connection.acquire()
+      if (this.viewConnections.get(tabId) !== slot || page.isClosed() || !target.isCurrent())
+        throw new Error('按需网页已失效')
+      if (!slot.binding) {
+        const generation = this.nextPageBindingGeneration++
+        slot.binding = {
+          page,
+          generation,
+          connectionGeneration: generation,
+          webContentsId: target.contents.id,
+        }
+        slot.actions = new PlaywrightViewActions(
+          page,
+          target.contents,
+          () => this.isCurrentView(tabId, page, target.signal),
+          () => !this.waitingForDialog.has(page) && this.canHandleDialog(page),
+        )
+        this.guardPageDialogs(page)
+        page.once('close', slot.dispose)
+        this.lastBinding.set(target.contents, {
+          owner: target.taskId ?? slot.diagnostic.grant,
+          count: slot.diagnostic.reconnects + 1,
+        })
+        slot.diagnostic.state = 'attached'
+        slot.diagnostic.generation = generation
+        slot.diagnostic.readyMs = Math.round(performance.now() - slot.started)
+        slot.diagnostic.debuggerListeners = slot.connection.debuggerListeners
+      }
+      return page
+    } catch (error) {
+      if (this.viewConnections.get(tabId) === slot) slot.diagnostic.failure = viewFailure(error)
+      slot.dispose()
+      throw error
+    }
+  }
+
   /**
    * 通过 CDP 连接到内嵌的 Chromium
    */
   async connect(cdpPort: number): Promise<void> {
+    if (this.onDemand) throw new Error('按需模式不允许端口连接')
     this.cdpPort = cdpPort
     this.stopping = false
     await this.ensureConnected('initial_connect', true)
@@ -175,6 +339,7 @@ export class PlaywrightBridge {
 
   async ensureConnected(trigger = 'tool_preflight', force = false): Promise<void> {
     if (this.stopping) throw new Error('PlaywrightBridge 正在停止')
+    if (this.onDemand) throw new Error('按需模式需要明确的任务与网页授权')
     if (!force && this.isConnected()) return
     if (this.reconnectPromise) return this.reconnectPromise
     if (this.cdpPort === null) throw new Error('Playwright CDP 端口尚未配置')
@@ -215,11 +380,13 @@ export class PlaywrightBridge {
 
   getConnectionDiagnostics(): PlaywrightConnectionDiagnostics {
     const contexts = this.browser?.contexts() ?? []
+    const boundViews = [...this.viewConnections.values()].filter((slot) => slot.binding).length
     return {
-      isConnected: this.isConnected(),
+      mode: this.onDemand ? 'on-demand' : 'port',
+      isConnected: this.isConnected() || boundViews > 0,
       connectionGeneration: this.connectionGeneration,
-      contextCount: contexts.length,
-      pageCount: contexts.reduce((count, current) => count + current.pages().length, 0),
+      contextCount: contexts.length + boundViews,
+      pageCount: contexts.reduce((count, current) => count + current.pages().length, boundViews),
       reconnectInFlight: this.reconnectPromise !== null,
       lastDisconnectedAt: this.lastDisconnectedAt,
       lastReconnectAt: this.lastReconnectAt,
@@ -363,10 +530,12 @@ export class PlaywrightBridge {
     this.dialogGuardedPages.add(page)
     page.on('dialog', (dialog: Dialog) => {
       if (
-        this.listenedPages.has(page) &&
-        (this.dialogAutoAction || this.waitingForDialog.has(page)) &&
+        (this.listenedPages.has(page) || this.onDemand) &&
+        (this.waitingForDialog.has(page) || (!this.onDemand && this.dialogAutoAction)) &&
         this.canHandleDialog(page)
       )
+        return
+      if (this.onDemand && this.canHandleDialog(page) && this.getViewActions(page).autoHandling)
         return
       console.log(
         `[PlaywrightBridge] 对话框交给原生弹窗处理: type=${dialog.type()}, page=${describePageOrigin(page.url())}`,
@@ -830,6 +999,7 @@ export class PlaywrightBridge {
   }
 
   unregisterPage(tabId: string): void {
+    this.viewConnections.get(tabId)?.dispose()
     this.pages.delete(tabId)
     this.pageBindings.delete(tabId)
     this.claimedViewTabIds.delete(tabId)
@@ -888,7 +1058,20 @@ export class PlaywrightBridge {
     return this.pages.get(tabId) ?? null
   }
 
+  getViewActions(page: Page | null): PlaywrightViewActions {
+    const tabId = page && this.getTabIdForPage(page)
+    const actions = tabId && this.viewConnections.get(tabId)?.actions
+    if (!actions) throw new Error('网页任务已失效')
+    return actions
+  }
+
   private getTabIdForPage(page: Page): string | null {
+    if (this.onDemand) {
+      for (const [tabId, slot] of this.viewConnections) {
+        if (this.isCurrentView(tabId, page, slot.target.signal)) return tabId
+      }
+      return null
+    }
     for (const [tabId, candidate] of this.pages) {
       if (candidate === page) return tabId
     }
@@ -971,10 +1154,17 @@ export class PlaywrightBridge {
       boundWebContentsId: number | null
     }
   }> {
-    const page = this.pages.get(tabId)
-    const binding = this.pageBindings.get(tabId)
+    const slot = this.viewConnections.get(tabId)
+    const binding = this.onDemand
+      ? slot?.binding && this.isCurrentView(tabId, slot.binding.page, slot.target.signal)
+        ? slot.binding
+        : undefined
+      : this.pageBindings.get(tabId)
+    const page = this.onDemand ? binding?.page : this.pages.get(tabId)
+    const view = slot?.diagnostic ?? this.recentViews.get(tabId)
     const automationConnection = {
       ...this.getConnectionDiagnostics(),
+      ...(view && { view: { ...view } }),
       boundGeneration: binding?.generation ?? null,
       boundConnectionGeneration: binding?.connectionGeneration ?? null,
       boundWebContentsId: binding?.webContentsId ?? null,
@@ -989,8 +1179,8 @@ export class PlaywrightBridge {
     }
     return {
       playwrightTabId: this.getTabIdForPage(page) ?? this.activeTabId,
-      playwrightUrl: page.url(),
-      playwrightTitle: await page.title().catch(() => ''),
+      playwrightUrl: this.onDemand ? stripUrlQuery(page.url()) : page.url(),
+      playwrightTitle: this.onDemand ? null : await page.title().catch(() => ''),
       automationConnection,
     }
   }
@@ -1101,7 +1291,12 @@ export class PlaywrightBridge {
         ? setTimeout(() => controller.abort(new Error('等待下载超时')), timeout)
         : undefined
     try {
-      return await this.browserDownloadStore.waitForNativeDownload(tabId, controller.signal)
+      const signal = this.onDemand ? this.viewConnections.get(tabId)?.target.signal : undefined
+      const record = await this.browserDownloadStore.waitForNativeDownload(
+        tabId,
+        signal ? AbortSignal.any([controller.signal, signal]) : controller.signal,
+      )
+      return this.onDemand ? this.getDownload(page, record.id) : record
     } catch (error) {
       throw controller.signal.reason ?? error
     } finally {
@@ -1112,7 +1307,15 @@ export class PlaywrightBridge {
 
   getDownload(page: Page, id: string): BrowserDownloadRecord {
     const record = this.browserDownloadStore?.getDownload(id)
-    if (!record || record.imageDestination || record.tabId !== this.getTabIdForPage(page))
+    const tabId = this.getTabIdForPage(page)
+    if (
+      !record ||
+      record.imageDestination ||
+      !tabId ||
+      record.tabId !== tabId ||
+      (this.onDemand &&
+        (!record.taskRunId || record.taskRunId !== this.viewConnections.get(tabId)?.target.taskId))
+    )
       throw new Error(`下载不存在: ${id}`)
     return record
   }
@@ -1120,7 +1323,10 @@ export class PlaywrightBridge {
   async saveDownload(page: Page, id: string, path: string): Promise<BrowserDownloadRecord> {
     this.getDownload(page, id)
     const store = this.browserDownloadStore!
-    await store.waitForDownloadCompletion(id)
+    const tabId = this.onDemand ? this.getTabIdForPage(page) : null
+    const signal = tabId ? this.viewConnections.get(tabId)?.target.signal : undefined
+    await store.waitForDownloadCompletion(id, signal)
+    if (this.onDemand) this.getDownload(page, id)
     return store.saveDownloadAs(id, path)
   }
 
@@ -1131,6 +1337,8 @@ export class PlaywrightBridge {
    */
   async disconnect(): Promise<void> {
     this.stopping = true
+    for (const slot of this.viewConnections.values()) slot.dispose()
+    if (this.releasingViews.size) await Promise.allSettled(this.releasingViews)
     this.connectionGeneration += 1
     const browser = this.browser
     this.clearPlaywrightProjection(browser)

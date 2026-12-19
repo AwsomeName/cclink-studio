@@ -1,3 +1,5 @@
+import { keepViewRendering } from './browser-view-rendering'
+import { browserPostProtection, observeBrowserLoadIssues } from './browser-load-diagnostics'
 import { PageScreenshots, sharePageAddress } from './browser-page-actions'
 import type {
   BrowserPageAction,
@@ -30,6 +32,7 @@ import { BrowserSessionDownloads } from './browser-session-downloads'
 import type { BrowserDownloadStore } from './browser-download-store'
 import type { BrowserTaskRuntime } from './browser-task-runtime'
 import { randomUUID } from 'node:crypto'
+import { onDemandAutomation } from '../playwright/browser-automation-mode'
 import type { PlaywrightBridge } from '../playwright/playwright-bridge'
 import type { BrowserInstanceStore } from '../persistence/browser-instance-store'
 import {
@@ -88,6 +91,7 @@ import type {
   BrowserFitWidthDiagnosticSample,
   BrowserFitWidthDiagnosticSummary,
   BrowserRuntimeIdentity,
+  BrowserPageDiagnosticSummary,
   BrowserStopFindRequest,
 } from '../../shared/ipc/browser'
 
@@ -221,8 +225,10 @@ function stableFitWidthMeasurement(
  * 每个窗口同一时刻只有一个视图 attach（由该 host 的 activeViewId 标记），其余保持 warm。
  */
 interface ViewEntry {
+  observations?: Pick<BrowserPageDiagnosticSummary, 'consoleErrors' | 'networkIssues'>
   navigationRequest?: number
   localSite?: ReturnType<LocalSites['take']>
+  releaseObservations?: () => void
   releaseDownloads?: () => void
   view: WebContentsView
   /** 当前 native host；移动时只改 owner，不重建 View/WebContents。 */
@@ -289,6 +295,7 @@ interface ViewEntry {
   agentCreatorTaskId?: string | null
   deferredHttpAuth?: boolean
   ownsBackgroundViewport?: boolean
+  clearTaskViewport?: () => void
   deferredAuthUrl?: string
   /** 仅 popup View 存在；普通工作台 View 为 null。 */
   popup: {
@@ -367,10 +374,11 @@ export class BrowserManager {
   /** 新建视图的默认状态（从设置继承） */
   private defaultViewMode: ViewMode = 'desktop'
   private defaultZoomMode: ZoomMode = 'fit'
-  /** PlaywrightBridge（晚绑定，CDP 连上后注入）；用于让 Agent 工具按 tabId 寻址到 Page */
+  /** 自动化 runtime 晚绑定。按需路径只接收显式授权，不跟随可见页。 */
   private playwrightBridge: PlaywrightBridge | null = null
   private detachPlaywrightReconnectListener: (() => void) | null = null
   /** view 被销毁时回调（tabId）—— AgentBridge / TaskRuntime 等据此清理状态 */
+  private readonly popupObservers = new Set<(tabId: string, entry: ViewEntry) => void>()
   private readonly viewDestroyedCallbacks = new Set<(tabId: string) => void>()
   /** claim 完成后的 main-owned Page 身份；运行任务据此收敛 CDP 重连后的 owner。 */
   private readonly pageRuntimeBoundCallbacks = new Set<
@@ -697,15 +705,24 @@ export class BrowserManager {
     if (host) host.currentRendererBounds = bounds
   }
 
-  /**
-   * 晚绑定 PlaywrightBridge（CDP 连上后调用）。
-   *
-   * BrowserManager 在 createWindow 阶段先于 PlaywrightBridge 构造，无法构造期注入；
-   * 由 index.ts 在 connect() 之后调用本方法注入。注入后会为已存在的视图补 claim。
-   */
-  attachPlaywright(bridge: PlaywrightBridge): void {
+  private get automaticPlaywright(): PlaywrightBridge | null {
+    return this.playwrightBridge?.onDemand ? null : this.playwrightBridge
+  }
+
+  detachPlaywright(bridge: PlaywrightBridge): void {
+    if (this.playwrightBridge !== bridge) return
     this.detachPlaywrightReconnectListener?.()
+    this.detachPlaywrightReconnectListener = null
+    this.playwrightBridge = null
+    if (bridge.onDemand) {
+      for (const tabId of this.views.keys()) bridge.unregisterPage(tabId)
+    }
+  }
+
+  attachPlaywright(bridge: PlaywrightBridge): void {
+    if (this.playwrightBridge) this.detachPlaywright(this.playwrightBridge)
     this.playwrightBridge = bridge
+    if (bridge.onDemand) return
     this.detachPlaywrightReconnectListener = bridge.onReconnected((generation) => {
       void this.reclaimPlaywrightPages(generation)
     })
@@ -720,7 +737,7 @@ export class BrowserManager {
   }
 
   private async reclaimPlaywrightPages(generation: number): Promise<void> {
-    const bridge = this.playwrightBridge
+    const bridge = this.automaticPlaywright
     if (!bridge || bridge.getConnectionGeneration() !== generation) return
     const claims = [...this.views].map(async ([tabId, entry]) => {
       try {
@@ -783,26 +800,29 @@ export class BrowserManager {
     entry: ViewEntry,
     allowEmptyContextReconnect = true,
   ): Promise<void> {
-    if (!this.playwrightBridge || entry.localSite) return
+    const bridge = this.automaticPlaywright
+    if (!bridge || entry.localSite) return
     const url = entry.view.webContents.getURL() || entry.pendingUrl
     try {
-      const claimedPage = await this.playwrightBridge.claimPageForView(
+      const claimedPage = await bridge.claimPageForView(
         tabId,
         entry.view.webContents,
         url,
         allowEmptyContextReconnect,
       )
-      const claimedBinding = this.playwrightBridge.getPageBindingIdentity(tabId)
-      if (this.views.get(tabId) !== entry) {
+      const claimedBinding = bridge.getPageBindingIdentity(tabId)
+      if (this.automaticPlaywright !== bridge || this.views.get(tabId) !== entry) {
         if (claimedBinding?.page === claimedPage) {
-          this.playwrightBridge.unregisterPageIfMatches(tabId, claimedBinding)
+          bridge.unregisterPageIfMatches(tabId, claimedBinding)
         }
         throw new Error(`浏览器 View 已在 claim 期间销毁: ${tabId}`)
       }
       if (this.hostForEntry(entry)?.activeViewId === tabId) {
-        await this.playwrightBridge.switchToPage(tabId)
+        await bridge.switchToPage(tabId)
       }
       if (
+        this.automaticPlaywright !== bridge ||
+        this.views.get(tabId) !== entry ||
         !claimedBinding ||
         claimedBinding.page !== claimedPage ||
         claimedBinding.webContentsId !== entry.view.webContents.id
@@ -832,6 +852,7 @@ export class BrowserManager {
         }
       }
     } catch (error) {
+      if (this.automaticPlaywright !== bridge || this.views.get(tabId) !== entry) throw error
       this.lastClaimByTab.set(tabId, {
         status: 'failed',
         timestamp: Date.now(),
@@ -1010,6 +1031,68 @@ export class BrowserManager {
   /** 普通工作台 View 与网页 popup 共用同一套安全、导航和自动化监听。 */
   private installViewListeners(tabId: string, entry: ViewEntry): void {
     const wc = entry.view.webContents
+    if (onDemandAutomation && !entry.localSite) {
+      const observations: NonNullable<ViewEntry['observations']> = {
+        consoleErrors: [],
+        networkIssues: [],
+      }
+      entry.observations = observations
+      wc.on('console-message', ({ level }) => {
+        if (level !== 'warning' && level !== 'error') return
+        observations.consoleErrors.push({
+          type: level === 'warning' ? 'warn' : 'error',
+          text: '网页控制台消息（正文未采集）',
+          timestamp: Date.now(),
+        })
+        if (observations.consoleErrors.length > 20) observations.consoleErrors.shift()
+      })
+      const issue = (
+        url: string,
+        status: number,
+        method = 'navigation',
+        resourceType = 'document',
+      ) => {
+        const safe = passivePageUrl(url)
+        if (!safe) return
+        observations.networkIssues.push({
+          method,
+          url: safe,
+          status,
+          resourceType,
+          failed: status === 0,
+          timestamp: Date.now(),
+        })
+        if (observations.networkIssues.length > 20) observations.networkIssues.shift()
+      }
+      entry.releaseObservations = observeBrowserLoadIssues(wc.session, wc.id, (details) => {
+        if (
+          this.views.get(tabId) !== entry ||
+          wc.isDestroyed() ||
+          entry.deferredAuthUrl ||
+          entry.deferredHttpAuth ||
+          entry.httpAuthRequestId ||
+          this.browserAuthRequests.has(tabId)
+        )
+          return
+        issue(
+          details.url,
+          'statusCode' in details ? details.statusCode : 0,
+          details.method,
+          details.resourceType,
+        )
+      })
+      wc.on('did-start-navigation', (_event, _url, inPlace, main) => {
+        if (!main || inPlace) return
+        observations.consoleErrors.length = 0
+        observations.networkIssues.length = 0
+      })
+      wc.on('did-fail-load', (_event, code, _message, url, main) => {
+        if (main && code !== -3) issue(url, 0)
+      })
+      wc.on('did-navigate', (_event, url, status) => {
+        if (status >= 400) issue(url, status)
+      })
+    }
     if (this.sessionDownloads) {
       const tabSession = wc.session
       this.sessionDownloads.bind(wc, { tabId, workspaceKey: entry.workspaceKey })
@@ -1325,7 +1408,7 @@ export class BrowserManager {
       // 仅在绑定了 PlaywrightBridge 后生效；幂等（claimPageForView 跳过已绑定的 key）。
       // 失败仅记录日志，不阻塞 UI——Agent 寻址在下次 did-finish-load 重试。
       const entry2 = this.views.get(tabId)
-      if (entry2 && this.playwrightBridge) {
+      if (entry2 === entry && this.automaticPlaywright) {
         void this.claimViewPage(tabId, entry2).catch((err) =>
           console.warn(`[BrowserManager] claim 失败 tabId=${tabId}:`, (err as Error).message),
         )
@@ -1469,7 +1552,7 @@ export class BrowserManager {
 
     this.installViewListeners(tabId, entry)
     this.views.set(tabId, entry)
-    if (this.playwrightBridge) {
+    if (this.automaticPlaywright) {
       // An attachment response starts a download without committing a document.
       // Wait for a real navigation before looking for a Page. Script-written blank
       // windows can stay on their initial document and have no navigation event.
@@ -1825,9 +1908,77 @@ export class BrowserManager {
   async prepareAgentSwitch(tabId: string): Promise<void> {
     const entry = this.views.get(tabId)
     if (!entry) throw new Error('任务页已关闭')
-    if (entry.popup && !this.isViewVisible(tabId) && entry.view.webContents.getURL())
+    if (
+      !this.playwrightBridge?.onDemand &&
+      entry.popup &&
+      !this.isViewVisible(tabId) &&
+      entry.view.webContents.getURL()
+    )
       await this.prepareBackgroundViewport(entry)
-    await this.ensurePlaywrightPage(tabId)
+    if (!this.playwrightBridge?.onDemand) await this.ensurePlaywrightPage(tabId)
+  }
+
+  /** Use the existing native close notification and BrowserTask close settlement. */
+  async closeAgentView(tabId: string): Promise<void> {
+    const entry = this.views.get(tabId)
+    if (!entry || entry.view.webContents.isDestroyed()) throw new Error('目标网页已关闭')
+    const wc = entry.view.webContents
+    await new Promise<void>((resolve, reject) => {
+      const done = () => {
+        clearTimeout(timer)
+        wc.removeListener('destroyed', done)
+        resolve()
+      }
+      const timer = setTimeout(() => {
+        wc.removeListener('destroyed', done)
+        reject(new Error('关闭网页未完成'))
+      }, 5000)
+      wc.once('destroyed', done)
+      try {
+        wc.close({ waitForBeforeUnload: true })
+      } catch (error) {
+        clearTimeout(timer)
+        wc.removeListener('destroyed', done)
+        reject(error)
+      }
+    })
+  }
+
+  async waitForTaskPopup(tabId: string, signal: AbortSignal, timeout: number) {
+    signal.throwIfAborted()
+    const source = this.views.get(tabId)
+    const task = this.taskRuntime?.getActiveTaskForTab(tabId)
+    if (!source || task?.status !== 'running') throw new Error('弹窗来源已失效')
+    const documentGeneration = source.fitDocumentGeneration
+    return new Promise<{ tabId: string; url: string }>((resolve, reject) => {
+      const cleanup = () => {
+        clearTimeout(timer)
+        this.popupObservers.delete(observe)
+        signal.removeEventListener('abort', cancel)
+      }
+      const cancel = () => {
+        cleanup()
+        reject(new Error('弹窗等待已取消'))
+      }
+      const observe = (id: string, entry: ViewEntry) => {
+        if (
+          entry.popup?.sourceTabId !== tabId ||
+          entry.popup.sourceDocumentGeneration !== documentGeneration ||
+          this.views.get(tabId) !== source ||
+          entry.agentCreatorTaskId !== task.id ||
+          !this.isAgentCreatedTab(id, task.id)
+        )
+          return
+        cleanup()
+        resolve({ tabId: id, url: entry.view.webContents.getURL() || entry.pendingUrl })
+      }
+      const timer = setTimeout(() => {
+        cleanup()
+        reject(new Error('等待任务弹窗超时'))
+      }, timeout)
+      this.popupObservers.add(observe)
+      signal.addEventListener('abort', cancel, { once: true })
+    })
   }
 
   private openDeferredAuth(tabId: string): void {
@@ -1915,11 +2066,18 @@ export class BrowserManager {
 
   /** macOS 上从未挂载的 View 即使有 bounds，Chromium 也可能仍为 0×0。
    * 仅借用该页的 debugger 初始化空视口，首次展示前释放，后续由原生布局负责。 */
-  private async prepareBackgroundViewport(entry: ViewEntry): Promise<void> {
+  private async prepareBackgroundViewport(
+    entry: ViewEntry,
+    taskOwnsDebugger?: () => boolean,
+  ): Promise<void> {
     const wc = entry.view.webContents
-    if (entry.ownsBackgroundViewport || wc.debugger.isAttached()) return
-    wc.debugger.attach('1.3')
-    entry.ownsBackgroundViewport = true
+    if (taskOwnsDebugger) {
+      if (!taskOwnsDebugger()) return
+    } else {
+      if (entry.ownsBackgroundViewport || wc.debugger.isAttached()) return
+      wc.debugger.attach('1.3')
+      entry.ownsBackgroundViewport = true
+    }
     let timer: ReturnType<typeof setTimeout>
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Error('后台网页视口初始化超时，请手动查看任务页')), 5000)
@@ -1929,11 +2087,29 @@ export class BrowserManager {
         wc.debugger.sendCommand('Page.getLayoutMetrics'),
         timeout,
       ])
-      if (!entry.ownsBackgroundViewport) return
+      if (taskOwnsDebugger ? !taskOwnsDebugger() : !entry.ownsBackgroundViewport) return
       const viewport = metrics.cssLayoutViewport
       if (viewport.clientWidth > 0 && viewport.clientHeight > 0) {
-        this.releaseBackgroundViewport(entry)
+        if (!taskOwnsDebugger) this.releaseBackgroundViewport(entry)
         return
+      }
+      if (taskOwnsDebugger) {
+        // The connection owns detach. Presentation may clear only this exact page's override.
+        const active = this.hostForEntry(entry)?.activeViewId
+        if (active && this.views.get(active) === entry) return
+        const forget = () => {
+          wc.debugger.removeListener('detach', forget)
+          if (entry.clearTaskViewport === clear) entry.clearTaskViewport = undefined
+        }
+        const clear = () => {
+          forget()
+          if (taskOwnsDebugger())
+            void wc.debugger
+              .sendCommand('Emulation.clearDeviceMetricsOverride')
+              .catch(() => undefined)
+        }
+        entry.clearTaskViewport = clear
+        wc.debugger.once('detach', forget)
       }
       const pane = this.hostForEntry(entry)?.currentBounds
       await Promise.race([
@@ -1945,7 +2121,28 @@ export class BrowserManager {
         }),
         timeout,
       ])
+      // A never-mounted macOS View can report a full emulated viewport but deliver
+      // zero animation frames. Initialize the compositor in its own host without
+      // presenting the page, transferring focus or yielding to another layout.
+      if (process.platform === 'darwin' && taskOwnsDebugger?.()) {
+        const host = this.hostForEntry(entry)
+        const parent = this.hostWindow(entry.ownerWindowId)?.contentView
+        if (
+          host &&
+          parent &&
+          !entry.view.getVisible() &&
+          !parent.children.includes(entry.view) &&
+          (!host.activeViewId || this.views.get(host.activeViewId) !== entry)
+        ) {
+          try {
+            parent.addChildView(entry.view, 0)
+          } finally {
+            parent.removeChildView(entry.view)
+          }
+        }
+      }
     } catch (error) {
+      if (taskOwnsDebugger) throw error
       if (!entry.ownsBackgroundViewport) return
       this.releaseBackgroundViewport(entry)
       throw error
@@ -1955,10 +2152,13 @@ export class BrowserManager {
   }
 
   private releaseBackgroundViewport(entry: ViewEntry): void {
+    entry.clearTaskViewport?.()
+    entry.clearTaskViewport = undefined
     if (!entry.ownsBackgroundViewport) return
     entry.ownsBackgroundViewport = false
     const wc = entry.view.webContents
-    if (!wc.isDestroyed() && wc.debugger.isAttached()) wc.debugger.detach()
+    // Electron may already have cleared view.webContents inside its destroyed callback.
+    if (wc && !wc.isDestroyed() && wc.debugger.isAttached()) wc.debugger.detach()
   }
 
   /** 空白页可先收到显式导航，首次挂到窗口时不能再请求同一地址。 */
@@ -2004,6 +2204,7 @@ export class BrowserManager {
       throw new Error('popup 来源工作空间已切换')
     }
     entry.popup.adoptionState = 'adopted'
+    for (const observe of this.popupObservers) observe(tabId, entry)
     if (entry.popup.adoptionTimer) clearTimeout(entry.popup.adoptionTimer)
     entry.popup.adoptionTimer = null
     // 前台 popup 必须真正出现在用户眼前。尤其来源位于单 Tab 辅助窗口时，popup 会被
@@ -2077,6 +2278,7 @@ export class BrowserManager {
         // 窗口可能已销毁，忽略
       }
     }
+    entry.releaseObservations?.()
     entry.releaseDownloads?.()
     entry.localSite?.dispose()
     this.screenshots.clear(tabId)
@@ -2156,7 +2358,7 @@ export class BrowserManager {
     entry.view.setBounds(host.currentBounds)
     host.activeViewId = tabId
     // Agent 新建页面或重新挂载 View 时只更新可见性，用户点击网页时由 Electron 接管焦点。
-    void this.playwrightBridge?.switchToPage(tabId).catch(() => {
+    void this.automaticPlaywright?.switchToPage(tabId).catch(() => {
       // 页面尚未 claim 时由 did-finish-load 完成绑定和激活。
     })
 
@@ -2212,7 +2414,7 @@ export class BrowserManager {
             : { x: 0, y: 0, width: 1, height: 1 },
         )
         entry.view.webContents.focus()
-        void this.playwrightBridge?.switchToPage(tabId).catch(() => undefined)
+        void this.automaticPlaywright?.switchToPage(tabId).catch(() => undefined)
         this.ensureLoaded(tabId)
         void this.applyZoom(tabId, 'activation')
       }
@@ -2331,6 +2533,8 @@ export class BrowserManager {
         entry.workspaceKey === options.workspaceKey &&
         entry.profileId === expectedProfileByTabId.get(tabId)
       ) {
+        if (this.playwrightBridge?.onDemand && entry.accountId !== accountId)
+          this.playwrightBridge.unregisterPage(tabId)
         entry.accountId = accountId
       }
     }
@@ -2466,6 +2670,30 @@ export class BrowserManager {
     if (host?.activeViewId !== tabId) return
     const paneWidth = host.currentBounds.width
     if (paneWidth <= 0) return
+    // An occluded renderer can keep its previous viewport after native resize.
+    // Keep the active view rendering from native scale reset through all three
+    // samples when the last measured width is stale. Preserve the original gates.
+    const last = entry.lastFitDiagnostic
+    const release =
+      onDemandAutomation &&
+      entry.zoomMode === 'fit' &&
+      last &&
+      (last.paneWidth !== paneWidth || last.rejectionReason === 'viewport-mismatch')
+        ? keepViewRendering(entry.view.webContents)
+        : undefined
+    try {
+      await this.applyViewZoom(tabId, entry, trigger, paneWidth)
+    } finally {
+      release?.()
+    }
+  }
+
+  private async applyViewZoom(
+    tabId: string,
+    entry: ViewEntry,
+    trigger: FitWidthTrigger,
+    paneWidth: number,
+  ): Promise<void> {
     const wc = entry.view.webContents
     const requestGeneration = ++entry.zoomRequestGeneration
 
@@ -2570,7 +2798,7 @@ export class BrowserManager {
     }
 
     factor = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, factor))
-    let viewBounds = host.currentBounds
+    let viewBounds = currentHost.currentBounds
     try {
       viewBounds = entry.view.getBounds()
     } catch {
@@ -3138,12 +3366,17 @@ export class BrowserManager {
           if (!entry.deferredAuthUrl || !isNavigationAborted(error)) throw error
         }
       }
-      if (entry.view.webContents.getURL() && !this.isViewVisible(tabId)) {
+      if (
+        !onDemandAutomation &&
+        !this.playwrightBridge?.onDemand &&
+        entry.view.webContents.getURL() &&
+        !this.isViewVisible(tabId)
+      ) {
         await this.prepareBackgroundViewport(entry)
       }
       signal?.throwIfAborted()
       if (this.views.get(tabId) !== entry || !binding()) throw new Error('任务页已关闭')
-      if (this.playwrightBridge && !entry.deferredAuthUrl) await this.ensurePlaywrightPage(tabId)
+      if (this.automaticPlaywright && !entry.deferredAuthUrl) await this.ensurePlaywrightPage(tabId)
       signal?.throwIfAborted()
       if (
         this.views.get(tabId) !== entry ||
@@ -3195,11 +3428,159 @@ export class BrowserManager {
       }))
   }
 
+  /** No evaluation, debugger, page binding or authentication child access. */
+  getPassivePageDiagnostics(tabId: string): BrowserPageDiagnosticSummary | null {
+    const entry = this.views.get(tabId)
+    if (
+      !entry?.observations ||
+      entry.view.webContents.isDestroyed() ||
+      entry.deferredAuthUrl ||
+      entry.deferredHttpAuth ||
+      entry.httpAuthRequestId ||
+      this.browserAuthRequests.has(tabId)
+    )
+      return null
+    const url = passivePageUrl(entry.view.webContents.getURL())
+    if (!url || resolveBrowserAuthProvider({ profileId: entry.profileId ?? '', url })) return null
+    const title = entry.view.webContents.getTitle().slice(0, 256)
+    return {
+      tabId,
+      url,
+      title,
+      collectionScope: 'native-network',
+      consoleErrors: [...entry.observations.consoleErrors],
+      networkIssues: [...entry.observations.networkIssues],
+      suspectedChallenges: /登录|登入|sign in|log in/iu.test(title) ? ['auth_required'] : [],
+    }
+  }
+
+  /** Main-process only. A caller must already own a scoped grant. Never resolve by URL or focus. */
+  async acquirePlaywrightView(grant: {
+    taskId?: string
+    tabId: string
+    workspaceKey: string | null
+    profileId: string
+    accountId: string | null
+    browserViewRuntimeGeneration: number
+    webContentsId: number
+    signal: AbortSignal
+    isCurrent: () => boolean
+  }) {
+    const {
+      tabId,
+      workspaceKey,
+      profileId,
+      accountId,
+      browserViewRuntimeGeneration,
+      webContentsId,
+      signal,
+      isCurrent,
+    } = grant
+    const bridge = this.playwrightBridge
+    const entry = this.views.get(tabId)
+    if (!bridge?.availableOnDemand || !entry || entry.view.webContents.isDestroyed())
+      throw new Error('按需网页不可用')
+    const contents = entry.view.webContents
+    const originalSession = contents.session
+    const page = await bridge.acquireView(tabId, {
+      get taskId() {
+        return grant.taskId
+      },
+      contents,
+      signal,
+      isCurrent: () =>
+        this.playwrightBridge === bridge &&
+        this.views.get(tabId) === entry &&
+        entry.runtimeGeneration === browserViewRuntimeGeneration &&
+        entry.workspaceKey === workspaceKey &&
+        entry.profileId === profileId &&
+        entry.accountId === accountId &&
+        !entry.localSite &&
+        (!entry.popup || Boolean(grant.taskId && this.isAgentCreatedTab(tabId, grant.taskId))) &&
+        !entry.deferredAuthUrl &&
+        !entry.deferredHttpAuth &&
+        !entry.httpAuthRequestId &&
+        !this.browserAuthRequests.has(tabId) &&
+        !contents.isDestroyed() &&
+        contents.id === webContentsId &&
+        contents.session === originalSession &&
+        /^https?:\/\//iu.test(contents.getURL()) &&
+        !resolveBrowserAuthProvider({ profileId, url: contents.getURL() }) &&
+        isCurrent(),
+    })
+    if (!this.isViewVisible(tabId)) {
+      await this.prepareBackgroundViewport(
+        entry,
+        () => !contents.isDestroyed() && bridge.isCurrentView(tabId, page, signal),
+      )
+    }
+    if (!bridge.isCurrentView(tabId, page, signal)) throw new Error('任务页已失效')
+    return page
+  }
+
+  /** A page may start its POST asynchronously after the click has already returned. */
+  protectPublicationPosts(
+    taskId: string,
+    options: { matches: (url: string) => boolean; failed: () => void; abort?: AbortSignal },
+  ): void {
+    const task = this.taskRuntime?.getTask(taskId)
+    const signal = this.taskRuntime?.getTaskAutomationSignal(taskId)
+    const c = task?.correlation
+    const entry = task && this.views.get(task.tabId)
+    const wc = entry?.view.webContents
+    if (
+      !onDemandAutomation ||
+      !task ||
+      task.status !== 'running' ||
+      !signal ||
+      !c?.affairAttemptId ||
+      !c.accountId ||
+      !c.profileId ||
+      !entry ||
+      !wc ||
+      wc.isDestroyed() ||
+      wc.id !== c.webContentsId ||
+      entry.runtimeGeneration !== c.browserViewRuntimeGeneration ||
+      entry.accountId !== c.accountId ||
+      entry.profileId !== c.profileId ||
+      entry.workspaceKey !== c.workspaceKey
+    )
+      throw new Error('提交页面或账号已变化，禁止派发')
+    const binding = this.playwrightBridge?.getGrantedViewBinding(task.tabId, signal)
+    if (!binding || binding.webContentsId !== wc.id) throw new Error('提交页面连接已失效')
+    const isCurrent = () => {
+      return (
+        !options.abort?.aborted &&
+        this.playwrightBridge?.isCurrentView(task.tabId, binding.page, signal) === true &&
+        binding.connectionGeneration === c.playwrightConnectionGeneration &&
+        binding.generation === c.playwrightPageBindingGeneration
+      )
+    }
+    const release = browserPostProtection(wc.session).protect(wc.id, {
+      signal,
+      isCurrent,
+      matches: options.matches,
+      failed: options.failed,
+    })
+    const stop = () => {
+      signal.removeEventListener('abort', stop)
+      binding.page.off('close', stop)
+      wc.removeListener('did-navigate', stop)
+      wc.removeListener('destroyed', stop)
+      release()
+    }
+    binding.page.once('close', stop)
+    wc.once('did-navigate', stop)
+    wc.once('destroyed', stop)
+    signal.addEventListener('abort', stop, { once: true })
+  }
+
   /** 主动补做 Playwright claim，供工具在页面恢复竞态中自愈。 */
   async ensurePlaywrightPage(tabId: string): Promise<void> {
     const entry = this.views.get(tabId)
     if (!entry) throw new Error(`可视浏览器 Tab 不存在: ${tabId}`)
     if (!this.playwrightBridge) throw new Error('Playwright 尚未连接')
+    if (this.playwrightBridge.onDemand) throw new Error('按需模式需要明确的任务与网页授权')
 
     let lastError: unknown = null
     for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -3590,6 +3971,7 @@ export class BrowserManager {
     ) {
       return
     }
+    if (onDemandAutomation) entry.httpAuthRequestId = undefined
     this.lastHttpAuthByTab.set(tabId, {
       ...diagnostic,
       timestamp: Date.now(),
@@ -3716,7 +4098,7 @@ export class BrowserManager {
 
     return {
       visibleTabId,
-      visibleUrl,
+      visibleUrl: onDemandAutomation && visibleUrl ? passivePageUrl(visibleUrl) : visibleUrl,
       visibleTitle: entry.view.webContents.getTitle() || null,
       webContentsId: entry.view.webContents.id,
       ownerWindowId: entry.ownerWindowId,
@@ -3728,7 +4110,9 @@ export class BrowserManager {
             disposition: entry.popup.disposition,
           }
         : null,
-      recentUrls: entry.history.slice(-10),
+      recentUrls: onDemandAutomation
+        ? entry.history.slice(-10).flatMap((item) => passivePageUrl(item) ?? [])
+        : entry.history.slice(-10),
       engineVersions: this.getEngineVersions(),
       lastClaim: this.lastClaimByTab.get(tabId) ?? null,
       fitWidth: entry.lastFitDiagnostic,
@@ -3758,9 +4142,7 @@ export class BrowserManager {
   destroy(): void {
     this.documents.dispose()
     this.localSites.dispose()
-    this.detachPlaywrightReconnectListener?.()
-    this.detachPlaywrightReconnectListener = null
-    this.playwrightBridge = null
+    if (this.playwrightBridge) this.detachPlaywright(this.playwrightBridge)
     for (const tabId of [...this.views.keys()]) {
       this.destroyView(tabId)
     }
@@ -3773,6 +4155,15 @@ export class BrowserManager {
     this.mainWorkspaceChangedCallbacks.clear()
     this.pageRuntimeBoundCallbacks.clear()
     this.hosts.clear()
+  }
+}
+
+function passivePageUrl(raw: string): string | null {
+  try {
+    const url = new URL(raw)
+    return ['http:', 'https:'].includes(url.protocol) ? url.origin + url.pathname : null
+  } catch {
+    return null
   }
 }
 

@@ -1,6 +1,7 @@
 import { BrowserWindow } from 'electron'
 import { pathToFileURL } from 'node:url'
 import { appDisplayName } from './app-metadata'
+import { installIsolatedImageMenu } from '../browser/browser-context-menu'
 import { isAllowedMainRendererUrl } from '../ipc/trusted-renderer-guard'
 
 interface CreateMainWindowOptions {
@@ -31,6 +32,9 @@ export function createMainWindow(options: CreateMainWindowOptions): BrowserWindo
   })
 
   installMainRendererCsp(window, rendererEntryUrl, options.isDev)
+  installIsolatedImageMenu(window, window.webContents, () =>
+    isAllowedMainRendererUrl(window.webContents.getURL(), rendererEntryUrl),
+  )
   window.webContents.on('will-navigate', (event, targetUrl) => {
     if (!isAllowedMainRendererUrl(targetUrl, rendererEntryUrl)) event.preventDefault()
   })

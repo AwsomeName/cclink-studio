@@ -237,6 +237,11 @@ export async function readExactJikeFeedPublication(page: Page, expected: JikeFee
   return { ...candidate, url: parsed.url }
 }
 
+export function isJikeSubmissionUrl(raw: string) {
+  const url = new URL(raw)
+  return url.origin === 'https://api.ruguoapp.com' && url.pathname === '/1.0/originalPosts/create'
+}
+
 /** Observe only the one exact create request armed immediately before the Studio Agent click. */
 export function observeJikeSubmission(page: Page, expected: JikeSubmissionTarget) {
   let armed = false
@@ -261,13 +266,7 @@ export function observeJikeSubmission(page: Page, expected: JikeSubmissionTarget
     left.length === right.length &&
     left.every((value, index) => String(value) === right[index])
   const requestMatches = (request: Request) => {
-    const url = new URL(request.url())
-    if (
-      request.method() !== 'POST' ||
-      url.origin !== 'https://api.ruguoapp.com' ||
-      url.pathname !== '/1.0/originalPosts/create'
-    )
-      return false
+    if (request.method() !== 'POST' || !isJikeSubmissionUrl(request.url())) return false
     try {
       const body = request.postDataJSON() as Record<string, unknown>
       return body.content === expected.text && same(body.pictureKeys, expected.imageKeys)

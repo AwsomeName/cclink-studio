@@ -17,6 +17,7 @@ import {
 } from './floating-surface-position'
 import { useFloatingSurfaceRegistration } from './floating-surface-registry'
 import { useEscapeDismiss } from './dismissable-layer'
+import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
 
 interface FloatingSurfaceProps {
   anchorRef: RefObject<HTMLElement | null>
@@ -120,6 +121,12 @@ export function FloatingSurface({
     const handlePointerDown = (event: PointerEvent): void => {
       const target = event.target as Node
       if (anchorRef.current?.contains(target) || surfaceRef.current?.contains(target)) return
+      if (
+        target instanceof Element &&
+        target.closest('.unified-context-menu') &&
+        surfaceRef.current?.contains(useContextMenuStore.getState().focusReturn)
+      )
+        return
       onRequestClose()
     }
     document.addEventListener('pointerdown', handlePointerDown, true)

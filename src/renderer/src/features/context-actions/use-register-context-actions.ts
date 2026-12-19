@@ -8,6 +8,31 @@ import {
 } from './context-action-catalog'
 import { validateContextActionCatalog } from './context-action-catalog-validation'
 import { useContextActionDiagnosticsStore } from './context-action-diagnostics'
+import { useContextMenuStore } from './context-menu-store'
+import { workspaceRefKey } from '@shared/workspace-ref'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+
+// Existing editor, file preview and image card menus take precedence. Pick up images
+// without a dedicated surface, including attachment previews, screenshots and remote files.
+function showUnhandledImageMenu(event: MouseEvent): void {
+  if (event.defaultPrevented || !(event.target instanceof Element)) return
+  const image =
+    event.target instanceof HTMLImageElement
+      ? event.target
+      : event.target.closest('[data-image-stage]')?.querySelector('img')
+  if (!image?.naturalWidth) return
+  event.preventDefault()
+  useContextMenuStore.getState().show({
+    target: {
+      kind: 'rendered-image',
+      workspaceKey: workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef),
+      imageSrc: image.currentSrc,
+    },
+    x: event.clientX,
+    y: event.clientY,
+    focusReturn: image,
+  })
+}
 
 export function useRegisterContextActions(): void {
   const registerCommands = useCommandStore((state) => state.registerCommands)
@@ -33,7 +58,9 @@ export function useRegisterContextActions(): void {
     if (issues.length > 0) console.error('[ContextActions] Catalog 校验失败', issues)
     registerCommands(contextActionCommands)
     registerContributions(contextActionContributions)
+    document.addEventListener('contextmenu', showUnhandledImageMenu)
     return () => {
+      document.removeEventListener('contextmenu', showUnhandledImageMenu)
       contextActionCommands.forEach((command) => unregisterCommand(command.id))
       unregisterContributions(contextActionContributions.map((item) => item.id))
     }

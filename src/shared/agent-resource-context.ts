@@ -30,6 +30,7 @@ export interface AgentBrowserResourceSnapshot {
   profile: string
   viewState: BrowserViewState | null
   suspectedChallenges: string[]
+  collectionScope?: BrowserPageDiagnosticSummary['collectionScope']
   consoleIssueCount: number
   networkIssueCount: number
 }
@@ -77,6 +78,9 @@ export function browserDiagnosticToResource(input: {
     profile: input.profile || 'default',
     viewState: input.viewState,
     suspectedChallenges: input.diagnostics?.suspectedChallenges ?? [],
+    ...(input.diagnostics?.collectionScope && {
+      collectionScope: input.diagnostics.collectionScope,
+    }),
     consoleIssueCount: input.diagnostics?.consoleErrors.length ?? 0,
     networkIssueCount: input.diagnostics?.networkIssues.length ?? 0,
   }

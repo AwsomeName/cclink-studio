@@ -607,7 +607,7 @@ interface Message {
 | Browser、Editor、FS、Terminal 工具    | 已实现   | 通过主进程和 MCP 边界调用                                                                           |
 | 工作空间 Thread 持久化                | 已实现   | 可见消息可恢复；Runtime Session 按主进程信任严格恢复                                                |
 | 取消、错误状态和诊断复制              | 已实现   | 精确取消、`cancelling` 和近期持久终态；真实 Runtime 待验收                                          |
-| 图片输入                              | 已实现   | PNG/JPEG/GIF/WebP；单条最多 5 张、原图最多 20MiB，自动处理为单张最多 3MiB；支持发送预览与清晰度确认 |
+| 图片输入                              | 已实现   | PNG/JPEG/GIF/WebP；单条最多 5 张、原图最多 100MiB，自动处理为单张最多 3MiB；处理后可直接发送，预览可选 |
 | HTTP/OpenAI Compatible 完整工具 Agent | 未实现   | 不与普通 Chat Completion 混为一谈                                                                   |
 | ACP / 用户自带 Agent                  | 非目标   | 不开放任意 Agent；固定档案 agy 例外（ADR 0030、0047）                                               |
 | 多 Agent、跨会话记忆、操作回放        | 部分实现 | Bot 已有跨会话记忆和多会话推进（ADR 0039、0040）；操作回放未实现                                    |
@@ -616,3 +616,7 @@ interface Message {
 发送成功后从 Composer 清除，不写入工作空间或 conversation 持久化快照。当前本地
 Claude Code backend 使用原生多模态输入；诊断只记录数量、MIME 和大小，不记录
 base64 正文。
+
+待发送附件和已发送消息中的图片都可以单击预览。长截图可以滚动查看，也可以切到「查看原尺寸」。
+在缩略图或预览图上右键选择「复制图片」，剪贴板会收到整张图片。已发送消息使用实际发送的版本，
+如果发送前压缩或缩小过，复制的也是处理后的尺寸。历史消息通过附件引用读取图片，资源失效时显示「图片不可用」。

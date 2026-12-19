@@ -88,6 +88,10 @@ dialog.custom-new::backdrop {
   width: 100%;
   box-sizing: border-box;
 }
+/* Native guests must yield even if a small menu misses the slot's sample points. */
+.custom-home:has(.home-tools [aria-expanded='true']) .personal-guest-slot {
+  pointer-events: none;
+}
 .custom-origin,
 .custom-status {
   display: flex;
@@ -95,14 +99,6 @@ dialog.custom-new::backdrop {
   flex-wrap: wrap;
   gap: 10px;
 }
-.custom-status {
-  justify-content: space-between;
-  color: var(--text-secondary);
-  padding: 4px 12px;
-  font-size: 12px;
-  border-bottom: 1px solid var(--border-color);
-}
-.custom-status button,
 .custom-origin button {
   border: none;
   background: none;
@@ -146,15 +142,4 @@ dialog.custom-new::backdrop {
 }
 .project-app-choice button:hover {
   border-color: var(--text-secondary);
-}
-
-.workbench-content > div:has(> .project-app-choice) {
-  display: flex !important;
-  min-height: 0;
-  height: 100%;
-  flex-direction: column;
-}
-.workbench-content > div:has(> .project-app-choice) > :not(.project-app-choice) {
-  flex: 1;
-  min-height: 0;
 }

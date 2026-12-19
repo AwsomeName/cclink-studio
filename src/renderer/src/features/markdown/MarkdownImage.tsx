@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { Extension } from '@tiptap/core'
 import Image, { type ImageOptions } from '@tiptap/extension-image'
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from '@tiptap/react'
+import { useEscapeDismiss } from '../../components/common/dismissable-layer'
 import {
   MIN_MARKDOWN_IMAGE_WIDTH,
   formatMarkdownSizedImage,
@@ -25,6 +26,7 @@ export interface MarkdownImageOptions extends ImageOptions {
     open: (path: string) => void
   }
   documentPath?: string
+  onViewerContextMenu?: React.MouseEventHandler<HTMLImageElement>
 }
 
 export const MarkdownImage = Image.extend<MarkdownImageOptions>({
@@ -76,7 +78,18 @@ export const MarkdownImage = Image.extend<MarkdownImageOptions>({
   },
 
   addNodeView() {
-    return ReactNodeViewRenderer(MarkdownImageNodeView)
+    const render = ReactNodeViewRenderer(MarkdownImageNodeView)
+    return (props) => {
+      const view = render(props)
+      // Tiptap swallows contextmenu on leaf nodes. Let the editor handle the image itself
+      // while retaining the node view's drag, resize and selection handling.
+      const stopEvent = view.stopEvent?.bind(view)
+      view.stopEvent = (event) =>
+        event.type === 'contextmenu' && event.target instanceof HTMLImageElement
+          ? false
+          : (stopEvent?.(event) ?? false)
+      return view
+    }
   },
 })
 
@@ -190,7 +203,7 @@ function MarkdownImageNodeView({
   editor,
   updateAttributes,
 }: NodeViewProps): React.ReactElement {
-  const { documentPath, resources } = extension.options as MarkdownImageOptions
+  const { documentPath, onViewerContextMenu, resources } = extension.options as MarkdownImageOptions
   const overLimit = resources && node.attrs.markdownSrc === null
   const raw = String(node.attrs.markdownSrc ?? '')
   // Inline image data requires no file permission. Never treat other schemes
@@ -420,6 +433,7 @@ function MarkdownImageNodeView({
         <MarkdownImageViewer
           source={imageSource}
           localPath={directUrl || resources ? null : source}
+          onContextMenu={onViewerContextMenu}
           onClose={() => setViewerOpen(false)}
         />
       )}
@@ -431,24 +445,17 @@ function MarkdownImageNodeView({
 function MarkdownImageViewer({
   source,
   localPath,
+  onContextMenu,
   onClose,
 }: {
   source: string
   localPath: string | null
+  onContextMenu?: React.MouseEventHandler<HTMLImageElement>
   onClose: () => void
 }): React.ReactElement {
   const [natural, setNatural] = useState<{ width: number; height: number } | null>(null)
   const [size, setSize] = useState<number | null>(null)
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape') return
-      event.preventDefault()
-      event.stopPropagation()
-      onClose()
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [onClose])
+  useEscapeDismiss(true, onClose)
   useEffect(() => {
     if (!localPath) return
     let cancelled = false
@@ -487,6 +494,7 @@ function MarkdownImageViewer({
         <img
           src={source}
           alt={name}
+          onContextMenu={onContextMenu}
           onLoad={(event) =>
             setNatural({
               width: event.currentTarget.naturalWidth,

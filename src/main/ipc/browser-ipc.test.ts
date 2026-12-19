@@ -25,6 +25,43 @@ describe('registerBrowserIpc', () => {
     mockIpcMain.on.mockClear()
   })
 
+  it('uses passive diagnostics for an idle page and never acquires a Page', async () => {
+    const summary = { tabId: 'tab', url: 'http://127.0.0.1/', collectionScope: 'native-network' }
+    const manager = {
+      ...createBrowserManager(),
+      getPassivePageDiagnostics: vi.fn(() => summary),
+      getRuntimeDiagnostics: vi.fn(async () => ({ visibleTabId: 'tab', visibleUrl: summary.url })),
+      acquirePlaywrightView: vi.fn(),
+    }
+    const bridge = {
+      onDemand: true,
+      availableOnDemand: true,
+      getPageDiagnostics: vi.fn(),
+      getPageBindingDiagnostics: vi.fn(async () => ({
+        playwrightTabId: null,
+        playwrightUrl: null,
+        playwrightTitle: null,
+      })),
+    }
+    registerBrowserIpc(
+      manager as never,
+      createGuard('trusted') as never,
+      undefined,
+      undefined,
+      undefined,
+      () => bridge as never,
+    )
+    const sender = { sender: 'trusted' }
+    expect(await mockIpcMain.handlers.get('browser:getDiagnostics')!(sender, 'tab')).toEqual(
+      summary,
+    )
+    expect(
+      await mockIpcMain.handlers.get('browser:getRuntimeDiagnostics')!(sender, 'tab'),
+    ).toMatchObject({ bindingStatus: 'on_demand_idle', page: summary })
+    expect(bridge.getPageDiagnostics).not.toHaveBeenCalled()
+    expect(manager.acquirePlaywrightView).not.toHaveBeenCalled()
+  })
+
   it('does not report an empty or cleared history when storage is unavailable', async () => {
     registerBrowserIpc(createBrowserManager() as never, createGuard('trusted') as never)
     for (const channel of ['browser:listHistory', 'browser:clearHistory']) {

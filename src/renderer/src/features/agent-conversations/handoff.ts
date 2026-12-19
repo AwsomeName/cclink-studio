@@ -392,7 +392,7 @@ function canResumeRemote(c: AgentConversationState, messageId: string, grant: Re
     !c.activeRunId &&
     !c.input &&
     !c.pendingImages?.length &&
-    !imageImportBlockReason('local:' + c.id, c.pendingImages ?? []) &&
+    !imageImportBlockReason('local:' + c.id) &&
     !c.mountedResources.length &&
     !c.mountedSkills.length &&
     c.scope.kind === 'all' &&

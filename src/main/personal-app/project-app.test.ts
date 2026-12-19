@@ -168,3 +168,35 @@ it('binds an empty private repository once and keeps commits and push under user
   expect(git('config', 'remote.origin.url')).toBe(origin)
   expect(git('for-each-ref', 'refs/heads')).toBe('')
 })
+
+it('only binds an existing verified empty private origin and never creates or uploads', async () => {
+  const assertEmptyPrivateOrigin = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('remote has data'))
+    .mockResolvedValue(undefined)
+  const createPrivateRepository = vi.fn()
+  const host = {
+    gitBackupService: {
+      getAccountStatus: async () => ({ tokenConfigured: true, username: 'alice' }),
+      assertEmptyPrivateOrigin,
+      createPrivateRepository,
+      assertPrivateRepository: async () => ({ fullName: 'alice/team' }),
+    },
+  } as unknown as CustomHost
+  const input = {
+    action: 'projectRemote',
+    workspacePath: root,
+    instance: crypto.randomUUID(),
+    existing: true,
+    source: { kind: 'remote', account: 'alice', repo: 'team' },
+  } as const
+  await manageProject(spaces, root, 'projectInit')
+  await expect(projectRemote(spaces, host, input)).rejects.toThrow('关联失败')
+  expect(git('remote')).toBe('')
+  await projectRemote(spaces, host, input)
+  expect(git('remote', 'get-url', 'origin')).toBe('https://github.com/alice/team.git')
+  expect(git('config', 'branch.main.merge')).toBe('refs/heads/main')
+  expect(git('for-each-ref', 'refs/heads')).toBe('')
+  await expect(projectRemote(spaces, host, input)).rejects.toThrow('已有远端')
+  expect(createPrivateRepository).not.toHaveBeenCalled()
+})

@@ -1,3 +1,5 @@
+import { browserSiteKey } from '../../shared/web-resources/browser-site-key'
+import { publishingTaskBinding, publishingTaskPage } from './publishing-page-access'
 import { hasCsdnRetryAuthorization } from '../../shared/article-publishing/csdn-retry'
 import { hasBilibiliRetryAuthorization } from '../../shared/article-publishing/bilibili-retry'
 import {
@@ -13,6 +15,7 @@ import { findVerifiedZhihuImage } from './zhihu-publishing-adapter'
 import { readJikeComposer } from './jike-publishing-adapter'
 import {
   jikeImageIdentity,
+  isJikeSubmissionUrl,
   observeJikeSubmission,
   parseJikePublicationUrl,
 } from './jike-publication'
@@ -220,6 +223,97 @@ export class ArticlePublishingBrowserPolicy {
     private readonly browserManager?: BrowserManager | null,
   ) {}
 
+  private binding(taskId: string | undefined, tabId: string) {
+    const bridge = this.playwrightBridge
+    if (!bridge || (bridge.onDemand && !taskId)) return null
+    return publishingTaskBinding(bridge, this.browserTaskRuntime, taskId ?? '', tabId)
+  }
+
+  private taskPage(taskId: string | undefined, tabId: string) {
+    return this.playwrightBridge?.onDemand
+      ? (this.binding(taskId, tabId)?.page ?? null)
+      : (this.playwrightBridge?.getPageById(tabId) ?? null)
+  }
+
+  /** Called before an inspect or a browser tool. A reattach only renews page identity. */
+  async ensureTaskPage(task: BrowserTaskRun, context?: ToolExecutionContext) {
+    const policy = context?.articlePublishingPolicy
+    const manager = this.browserManager
+    const tasks = this.browserTaskRuntime
+    const c = task.correlation
+    if (
+      !manager ||
+      !tasks ||
+      !policy ||
+      !context?.sessionEndSignal ||
+      !context.agentRunId ||
+      !context.conversationId ||
+      context.trustedWorkspace?.kind !== 'local' ||
+      !c?.accountId ||
+      !c.profileId ||
+      context.workspaceKey !== c.workspaceKey ||
+      context.trustedWorkspace.workspaceKey !== c.workspaceKey ||
+      policy.affairId !== c.affairId ||
+      policy.attemptId !== c.affairAttemptId ||
+      policy.executionGeneration !== c.affairExecutionGeneration ||
+      policy.launchOperationId !== c.affairLaunchOperationId ||
+      !this.webAffairService.isPublishingAttemptCurrent(policy.workspaceId, {
+        ...policy,
+        accountId: c.accountId,
+        profileId: c.profileId,
+      })
+    )
+      throw new Error('当前工具会话与发布任务不匹配')
+    context.abortSignal?.throwIfAborted()
+    const view = manager.getViewRuntimeIdentity(task.tabId)
+    if (!view || !c.allowedOrigins?.includes(toOrigin(manager.getCurrentURL(task.tabId)) ?? ''))
+      throw new Error('发布任务原页面不可用或已离开允许的网站')
+    const grant = tasks.grantAutomation(
+      task.id,
+      {
+        conversationId: context.conversationId,
+        agentRunId: context.agentRunId,
+        workspaceKey: c.workspaceKey,
+        session: context.sessionEndSignal,
+      },
+      view,
+    )
+    const page = await manager.acquirePlaywrightView(grant)
+    await this.awaitRuntimeConvergence?.(policy.attemptId)
+    const current = tasks.getTask(task.id)
+    const binding = this.binding(task.id, task.tabId)
+    if (
+      !grant.isCurrent() ||
+      !current ||
+      binding?.page !== page ||
+      current.correlation?.playwrightConnectionGeneration !== binding.connectionGeneration ||
+      current.correlation.playwrightPageBindingGeneration !== binding.generation ||
+      !c.allowedOrigins.includes(toOrigin(page.url()) ?? '')
+    )
+      throw new Error('发布任务重连后尚未完成页面核验')
+    return current
+  }
+
+  private receiptGuard(
+    task: BrowserTaskRun,
+    page: ReturnType<PlaywrightBridge['getPage']>,
+    context?: ToolExecutionContext,
+  ) {
+    return () => {
+      if (!this.playwrightBridge?.onDemand) return true
+      const binding = this.binding(task.id, task.tabId)
+      return (
+        !!binding &&
+        binding.page === page &&
+        !context?.abortSignal?.aborted &&
+        !context?.sessionEndSignal?.aborted &&
+        task.correlation?.playwrightConnectionGeneration === binding.connectionGeneration &&
+        task.correlation.playwrightPageBindingGeneration === binding.generation &&
+        this.browserTaskRuntime?.getTask(task.id)?.status === 'running'
+      )
+    }
+  }
+
   async inspectCurrentPage(
     context?: ToolExecutionContext,
     retriesRemaining = 2,
@@ -232,6 +326,13 @@ export class ArticlePublishingBrowserPolicy {
     let task = this.browserTaskRuntime.getActiveTaskForConversation(conversationId)
     if (!task || task.correlation?.agentRunId !== agentRunId) {
       return publishingEvidenceError('当前 Agent Run 没有精确绑定的活动 BrowserTask')
+    }
+    if (this.playwrightBridge.onDemand) {
+      try {
+        task = await this.ensureTaskPage(task, context)
+      } catch (error) {
+        return publishingEvidenceError(error instanceof Error ? error.message : String(error))
+      }
     }
     let scope = await this.resolveTaskScope(
       task,
@@ -272,7 +373,7 @@ export class ArticlePublishingBrowserPolicy {
       }
       return publishingEvidenceError(failure.message)
     }
-    const page = this.playwrightBridge.getPageById(task.tabId)
+    const page = this.taskPage(task.id, task.tabId)
     if (!page || page.isClosed()) return publishingEvidenceError('绑定的 平台页面不可用')
     const trackedOperation = scope.currentOperation
     if (
@@ -383,7 +484,7 @@ export class ArticlePublishingBrowserPolicy {
       return publishingEvidenceError(`平台页面只读检查失败：${message}`)
     }
     const currentTask = this.browserTaskRuntime.getTask(task.id)
-    const currentPage = this.playwrightBridge.getPageById(task.tabId)
+    const currentPage = this.taskPage(task.id, task.tabId)
     const currentScope = currentTask ? await this.resolveTaskScope(currentTask, context) : null
     const currentRuntime = currentScope ? this.runtimeSnapshot(currentScope, context) : null
     const visibleRuntime = this.browserManager?.getViewRuntimeIdentity(task.tabId)
@@ -2035,7 +2136,7 @@ export class ArticlePublishingBrowserPolicy {
         .trim()
     }
     if (state.adapterId === 'juejin') {
-      const page = this.playwrightBridge?.getPageById(scope.tabId)
+      const page = this.taskPage(scope.browserTaskRunId, scope.tabId)
       if (!page) throw new Error('掘金原稿页面不可用')
       const live = await page
         .locator('.bytemd-preview img')
@@ -2051,7 +2152,7 @@ export class ArticlePublishingBrowserPolicy {
     }
     let html = await prepareArticleBody(state)
     if (state.adapterId === 'zhihu') {
-      const page = this.playwrightBridge?.getPageById(scope.tabId)
+      const page = this.taskPage(scope.browserTaskRunId, scope.tabId)
       if (!page) throw new Error('知乎原稿页面不可用')
       const live = await page
         .locator('.public-DraftEditor-content img')
@@ -2241,10 +2342,10 @@ export class ArticlePublishingBrowserPolicy {
     if (!url) throw new Error('原账号页面未找到唯一对应原图的公开作品；保持未知，不重发')
     await manager.navigate(task.tabId, url)
     assertActive()
-    await manager.ensurePlaywrightPage(task.tabId)
+    if (!bridge.onDemand) await manager.ensurePlaywrightPage(task.tabId)
     await this.awaitRuntimeConvergence?.(scope.attemptId)
     assertActive()
-    const resultPage = bridge.getPageById(task.tabId)
+    const resultPage = publishingTaskPage(bridge, this.browserTaskRuntime, task.id, task.tabId)
     if (!resultPage || resultPage.isClosed()) throw new Error('公开结果页面不可用')
     const identity = manager.getViewRuntimeIdentity(task.tabId)
     const isCurrent = () => {
@@ -2252,7 +2353,7 @@ export class ArticlePublishingBrowserPolicy {
       return (
         active() &&
         !!identity &&
-        bridge.getPageById(task.tabId) === resultPage &&
+        publishingTaskPage(bridge, this.browserTaskRuntime, task.id, task.tabId) === resultPage &&
         !resultPage.isClosed() &&
         resultPage.url() === url &&
         now?.webContentsId === identity.webContentsId &&
@@ -2294,6 +2395,7 @@ export class ArticlePublishingBrowserPolicy {
     context?: ToolExecutionContext,
   ) {
     const scope = await this.resolveTaskScope(task, context)
+    const currentReceipt = this.receiptGuard(task, page, context)
     if (scope?.adapterId === 'toutiao' && page && scope.currentStepId === 'publish') {
       const attestation = this.attestations.get(this.attestationKey(context))
       const isCurrent = () =>
@@ -2347,6 +2449,7 @@ export class ArticlePublishingBrowserPolicy {
           images: scope.assets.map((a) => a.platformUrl ?? ''),
         },
         () =>
+          currentReceipt() &&
           !context?.abortSignal?.aborted &&
           this.browserTaskRuntime?.getTask(task.id)?.status === 'running',
       )
@@ -2370,6 +2473,7 @@ export class ArticlePublishingBrowserPolicy {
                 ],
               },
               () =>
+                currentReceipt() &&
                 !context?.abortSignal?.aborted &&
                 this.browserTaskRuntime?.getTask(task.id)?.status === 'running',
             )
@@ -2423,6 +2527,7 @@ export class ArticlePublishingBrowserPolicy {
               observation,
             },
             scope.workspaceId,
+            ...(this.playwrightBridge?.onDemand ? ([currentReceipt] as const) : []),
           )
           if (!recorded.success) throw new Error(recorded.error.message)
         },
@@ -2481,6 +2586,7 @@ export class ArticlePublishingBrowserPolicy {
                   postId: receipt.id,
                 },
                 scope.workspaceId,
+                ...(this.playwrightBridge?.onDemand ? ([currentReceipt] as const) : []),
               )
               if (!saved.success) throw new Error(saved.error.message)
             })())
@@ -2556,6 +2662,7 @@ export class ArticlePublishingBrowserPolicy {
                 postId: receipt.id,
               },
               scope.workspaceId,
+              ...(this.playwrightBridge?.onDemand ? ([currentReceipt] as const) : []),
             )
             if (!saved.success) throw new Error(saved.error.message)
           })()),
@@ -2616,6 +2723,7 @@ export class ArticlePublishingBrowserPolicy {
               url: receipt.url,
             },
             scope.workspaceId,
+            ...(this.playwrightBridge?.onDemand ? ([currentReceipt] as const) : []),
           )
           if (!saved.success) throw new Error(saved.error.message)
         },
@@ -2666,6 +2774,7 @@ export class ArticlePublishingBrowserPolicy {
             noteId,
           },
           scope.workspaceId,
+          ...(this.playwrightBridge?.onDemand ? ([currentReceipt] as const) : []),
         )
         if (!result.success) throw new Error(result.error.message)
         recorded = true
@@ -2700,6 +2809,7 @@ export class ArticlePublishingBrowserPolicy {
     // an occluded button is not an unknown platform save. No forced clicks or hidden DOM calls.
     if (!inspection.selectors.save) throw new Error('首次草稿缺少唯一保存控件')
     await page.locator(inspection.selectors.save).click({ trial: true, timeout: 3_000 })
+    const currentReceipt = this.receiptGuard(task, page, context)
     const observer = observeCsdnInitialDraftSave(page, scope.expectedTitle)
     let recorded = false
     return {
@@ -2722,6 +2832,7 @@ export class ArticlePublishingBrowserPolicy {
               platformAccountId: inspection.platformAccountId!,
               normalizedTitle: normalizeText(scope.expectedTitle),
             },
+            ...(this.playwrightBridge?.onDemand ? ([currentReceipt] as const) : []),
           )
           if (!anchor.success) throw new Error(anchor.error.message)
           recorded = true
@@ -2753,10 +2864,11 @@ export class ArticlePublishingBrowserPolicy {
               throw new Error('草稿核验 Runtime 不可用')
             await this.browserManager.navigate(task.tabId, url)
             assertActive()
-            await this.browserManager.ensurePlaywrightPage(task.tabId)
+            if (!this.playwrightBridge.onDemand)
+              await this.browserManager.ensurePlaywrightPage(task.tabId)
             await this.awaitRuntimeConvergence?.(scope.attemptId)
             assertActive()
-            const current = this.playwrightBridge.getPageById(task.tabId)
+            const current = this.taskPage(task.id, task.tabId)
             if (!current || current.isClosed()) throw new Error('首次草稿核验页面不可用')
             return current
           },
@@ -2848,6 +2960,26 @@ export class ArticlePublishingBrowserPolicy {
         !this.attestationRuntimeIsCurrent(attestation)
       )
         throw new Error('网页副作用授权落盘后执行或页面已变化；禁止派发')
+      if (effect.kind === 'publish' && this.playwrightBridge?.onDemand) {
+        if (!this.browserManager) throw new Error('提交请求保护不可用，禁止派发')
+        const site = browserSiteKey(attestation.inspection.url)
+        if (!site) throw new Error('提交页面站点不可用，禁止派发')
+        this.browserManager.protectPublicationPosts(currentTask.id, {
+          matches:
+            scope.adapterId === 'jike'
+              ? isJikeSubmissionUrl
+              : (url) => browserSiteKey(url) === site,
+          abort: context?.abortSignal,
+          failed: () => {
+            void this.observeSideEffect(
+              currentTask,
+              sideEffectKey,
+              'result-unknown',
+              context,
+            ).catch(() => console.warn('[ArticlePublishing] 提交请求中断，结果未知回写失败'))
+          },
+        })
+      }
     }
   }
 
@@ -2945,7 +3077,7 @@ export class ArticlePublishingBrowserPolicy {
     const binding = attempt?.runtimeBindings.find(
       (candidate) => candidate.kind === 'browser-task' && candidate.status === 'active',
     )
-    const page = this.playwrightBridge?.getPageBindingIdentity(task.tabId)
+    const page = this.binding(task.id, task.tabId)
     const mismatches: NonNullable<ArticlePublishingOperationFailure['mismatches']> = []
     const compare = (
       field: string,
@@ -3294,7 +3426,7 @@ export class ArticlePublishingBrowserPolicy {
   ): void {
     const pageBinding =
       input.tabId && this.playwrightBridge?.getPageBindingIdentity
-        ? this.playwrightBridge.getPageBindingIdentity(input.tabId)
+        ? this.binding(input.browserTaskRunId, input.tabId)
         : null
     console.warn('[ArticlePublishing] Runtime 身份解析失败', {
       affairId: input.affairId,
@@ -3513,14 +3645,15 @@ export class ArticlePublishingBrowserPolicy {
     const task = attestation.runtime.browserTaskRunId
       ? this.browserTaskRuntime?.getTask(attestation.runtime.browserTaskRunId)
       : null
-    const page = this.playwrightBridge?.getPageBindingIdentity(attestation.runtime.tabId)
+    const page = this.binding(attestation.runtime.browserTaskRunId, attestation.runtime.tabId)
     const visible = this.browserManager?.getViewRuntimeIdentity(attestation.runtime.tabId)
     return Boolean(
       task?.status === 'running' &&
       task.correlation?.agentRunId === attestation.runtime.agentRunId &&
       task.correlation?.affairExecutionGeneration === attestation.scope.executionGeneration &&
       task.correlation?.affairLaunchOperationId === attestation.scope.launchOperationId &&
-      this.playwrightBridge?.getPageById(attestation.runtime.tabId) === attestation.page &&
+      this.taskPage(attestation.runtime.browserTaskRunId, attestation.runtime.tabId) ===
+        attestation.page &&
       !attestation.page?.isClosed() &&
       (attestation.editorDocumentGeneration === undefined ||
         this.adapter.documentGeneration(attestation.page!) ===

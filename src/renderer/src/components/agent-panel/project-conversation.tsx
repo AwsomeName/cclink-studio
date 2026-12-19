@@ -365,12 +365,7 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
     enhancements: images
       ? {
           ...input.enhancements,
-          images: {
-            items: images.items,
-            onRemove: images.onRemove,
-            onApprove: images.onApprove ?? ((image) => images.accept([image])),
-            preparation,
-          },
+          images: { items: images.items, onRemove: images.onRemove, preparation },
         }
       : input.enhancements,
     followUps: input.running ? followUpActions(followUp) : undefined,

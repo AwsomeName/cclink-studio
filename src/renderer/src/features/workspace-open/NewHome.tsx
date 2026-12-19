@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { studioHomeFile } from '@shared/studio-home'
 import { useFsStore } from '../../stores/fs-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
+import { useHomeRefresh } from './home-refresh'
 import { homeErrorReason } from './home-error'
 import { parseStudioHome } from './studio-home-document'
 
@@ -15,9 +16,15 @@ export function NewHome({
   reload: () => Promise<void>
 }) {
   const [draft, setDraft] = useState<string>()
+  const { setDrafting } = useHomeRefresh()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState<'generate' | 'save'>()
   const request = useRef<string | undefined>(undefined)
+  const editing = draft !== undefined || busy === 'generate'
+  useEffect(() => {
+    setDrafting?.(editing)
+    return () => setDrafting?.(false)
+  }, [editing, setDrafting])
   function cancel() {
     if (request.current)
       void window.cclinkStudio.workspaceState.cancelBrief(request.current).catch(() => {})
@@ -58,6 +65,7 @@ export function NewHome({
     const generation = useWorkspaceStore.getState().generation
     try {
       await window.cclinkStudio.workspaceState.homeFile(root, { action: 'create', text: draft })
+      setDraft(undefined)
       if (useWorkspaceStore.getState().generation === generation)
         void useFsStore.getState().refreshWorkspace()
     } catch (e) {

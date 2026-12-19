@@ -27,7 +27,6 @@ export interface ImageDraft {
   getImages(): AgentImageAttachment[]
   accept(images: AgentImageAttachment[]): void
   onRemove(id: string): void
-  onApprove?(image: AgentImageAttachment): void
   unavailableReason?: string
 }
 
@@ -52,7 +51,7 @@ export function useImageImport(draft: ImageDraft | undefined, unavailableReason?
     },
     busy: Boolean(job?.busy),
     error: job?.error,
-    blocked: Boolean(scope && imageImportBlockReason(scope, draft?.items)),
+    blocked: Boolean(job?.busy || job?.error),
     send: job?.send,
     cancel: () => {
       if (!scope) return
@@ -94,6 +93,6 @@ export function usePreparedImageSend(
     if (!canSubmit || send) return
     if (scope && images && preparation.busy) {
       requestImageSend(scope, { owner, draft: draft(), ids: images.items.map((image) => image.id) })
-    } else if (!scope || !imageImportBlockReason(scope, images?.items)) void submit()
+    } else if (!scope || !imageImportBlockReason(scope)) void submit()
   }
 }

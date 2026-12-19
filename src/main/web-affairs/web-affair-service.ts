@@ -773,17 +773,19 @@ export class WebAffairService {
     bindings: WebAffairRuntimeBinding[],
     workspaceId: string,
     recoveryVerification?: ArticlePublishingRecoveryVerification,
+    isCurrent?: () => boolean,
   ) {
-    return this.enqueueScoped(affairId, workspaceId, () =>
-      this.bindArticlePublishingRuntimeNow(
+    return this.enqueueScoped(affairId, workspaceId, async () => {
+      if (isCurrent && !isCurrent()) return this.transitionError('页面已改代，拒绝过期发布证据')
+      return this.bindArticlePublishingRuntimeNow(
         affairId,
         attemptId,
         executionGeneration,
         launchOperationId,
         bindings,
         recoveryVerification,
-      ),
-    )
+      )
+    })
   }
 
   startArticlePublishingFirstInspect(input: {
@@ -841,27 +843,31 @@ export class WebAffairService {
     )
   }
 
-  rebindArticlePublishingBrowserRuntime(input: {
-    workspaceId: string
-    affairId: string
-    attemptId: string
-    executionGeneration: number
-    launchOperationId: string
-    browserTaskRunId: string
-    tabId: string
-    previousBrowserViewRuntimeGeneration: number
-    previousWebContentsId: number
-    browserViewRuntimeGeneration: number
-    webContentsId: number
-    previousPlaywrightConnectionGeneration: number
-    previousPlaywrightPageBindingGeneration: number
-    playwrightConnectionGeneration: number
-    playwrightPageBindingGeneration: number
-    recoveryVerification?: ArticlePublishingRecoveryVerification
-  }) {
-    return this.enqueueScoped(input.affairId, input.workspaceId, () =>
-      this.rebindArticlePublishingBrowserRuntimeNow(input),
-    )
+  rebindArticlePublishingBrowserRuntime(
+    input: {
+      workspaceId: string
+      affairId: string
+      attemptId: string
+      executionGeneration: number
+      launchOperationId: string
+      browserTaskRunId: string
+      tabId: string
+      previousBrowserViewRuntimeGeneration: number
+      previousWebContentsId: number
+      browserViewRuntimeGeneration: number
+      webContentsId: number
+      previousPlaywrightConnectionGeneration: number
+      previousPlaywrightPageBindingGeneration: number
+      playwrightConnectionGeneration: number
+      playwrightPageBindingGeneration: number
+      recoveryVerification?: ArticlePublishingRecoveryVerification
+    },
+    isCurrent?: () => boolean,
+  ) {
+    return this.enqueueScoped(input.affairId, input.workspaceId, async () => {
+      if (isCurrent && !isCurrent()) return this.transitionError('页面已改代，拒绝过期发布证据')
+      return this.rebindArticlePublishingBrowserRuntimeNow(input)
+    })
   }
 
   reportArticlePublishingCheckpoint(
@@ -886,9 +892,11 @@ export class WebAffairService {
     workspaceId: string,
     browserTaskRunId?: string,
     creation?: { sideEffectKey: string; platformAccountId: string; normalizedTitle: string },
+    isCurrent?: () => boolean,
   ) {
-    return this.enqueueScoped(affairId, workspaceId, () =>
-      this.recordArticlePublishingDraftAnchorNow(
+    return this.enqueueScoped(affairId, workspaceId, async () => {
+      if (isCurrent && !isCurrent()) return this.transitionError('页面已改代，拒绝过期发布证据')
+      return this.recordArticlePublishingDraftAnchorNow(
         affairId,
         attemptId,
         executionGeneration,
@@ -896,8 +904,8 @@ export class WebAffairService {
         rawUrl,
         browserTaskRunId,
         creation,
-      ),
-    )
+      )
+    })
   }
 
   verifyArticlePublishingRecovery(
@@ -920,10 +928,12 @@ export class WebAffairService {
     },
     workspaceId: string,
     options: { issueWritePermit?: boolean } = {},
+    isCurrent?: () => boolean,
   ) {
-    return this.enqueueScoped(input.affairId, workspaceId, () =>
-      this.verifyArticlePublishingRecoveryNow(input, options.issueWritePermit ?? true),
-    )
+    return this.enqueueScoped(input.affairId, workspaceId, async () => {
+      if (isCurrent && !isCurrent()) return this.transitionError('页面已改代，拒绝过期发布证据')
+      return this.verifyArticlePublishingRecoveryNow(input, options.issueWritePermit ?? true)
+    })
   }
 
   /** Internal trusted execution hook; deliberately not exposed as IPC/MCP. */
@@ -1164,8 +1174,10 @@ export class WebAffairService {
       noteId: string
     },
     workspaceId: string,
+    isCurrent?: () => boolean,
   ) {
     return this.enqueueScoped(input.affairId, workspaceId, async () => {
+      if (isCurrent && !isCurrent()) return this.transitionError('页面已改代，拒绝过期发布回执')
       const found = this.findAttempt(input.affairId, input.attemptId)
       const publishing = found?.affair.articlePublishing
       const effect = publishing?.sideEffects.find((e) => e.key === input.sideEffectKey)
@@ -1387,8 +1399,10 @@ export class WebAffairService {
       postId: string
     },
     workspaceId: string,
+    isCurrent?: () => boolean,
   ) {
     return this.enqueueScoped(input.affairId, workspaceId, async () => {
+      if (isCurrent && !isCurrent()) return this.transitionError('页面已改代，拒绝过期发布回执')
       const found = this.findAttempt(input.affairId, input.attemptId)
       const publishing = found?.affair.articlePublishing
       const effect = publishing?.sideEffects.find((e) => e.key === input.sideEffectKey)
@@ -1534,8 +1548,10 @@ export class WebAffairService {
       url: string
     },
     workspaceId: string,
+    isCurrent?: () => boolean,
   ) {
     return this.enqueueScoped(input.affairId, workspaceId, async () => {
+      if (isCurrent && !isCurrent()) return this.transitionError('页面已改代，拒绝过期发布回执')
       const found = this.findAttempt(input.affairId, input.attemptId)
       const publishing = found?.affair.articlePublishing
       const effect = publishing?.sideEffects.find(
@@ -1599,8 +1615,10 @@ export class WebAffairService {
       observation: Omit<BilibiliSubmissionObservation, 'observedAt'>
     },
     workspaceId: string,
+    isCurrent?: () => boolean,
   ) {
     return this.enqueueScoped(input.affairId, workspaceId, async () => {
+      if (isCurrent && !isCurrent()) return this.transitionError('页面已改代，拒绝过期发布回执')
       const found = this.findAttempt(input.affairId, input.attemptId)
       const publishing = found?.affair.articlePublishing
       const effect = publishing?.sideEffects.find((e) => e.key === input.sideEffectKey)
@@ -1669,8 +1687,10 @@ export class WebAffairService {
       titleAbsent: true
     },
     workspaceId: string,
+    isCurrent?: () => boolean,
   ) {
     return this.enqueueScoped(input.affairId, workspaceId, async () => {
+      if (isCurrent && !isCurrent()) return this.transitionError('页面已改代，拒绝过期发布回执')
       const found = this.findAttempt(input.affairId, input.attemptId)
       const publishing = found?.affair.articlePublishing
       const effect = publishing?.sideEffects.find(
@@ -1742,8 +1762,10 @@ export class WebAffairService {
       postId: string
     },
     workspaceId: string,
+    isCurrent?: () => boolean,
   ) {
     return this.enqueueScoped(input.affairId, workspaceId, async () => {
+      if (isCurrent && !isCurrent()) return this.transitionError('页面已改代，拒绝过期发布回执')
       const found = this.findAttempt(input.affairId, input.attemptId)
       const publishing = found?.affair.articlePublishing
       const effect = publishing?.sideEffects.find((e) => e.key === input.sideEffectKey)
@@ -1823,8 +1845,10 @@ export class WebAffairService {
       actualImages: number
     },
     workspaceId: string,
+    isCurrent?: () => boolean,
   ) {
     return this.enqueueScoped(input.affairId, workspaceId, async () => {
+      if (isCurrent && !isCurrent()) return this.transitionError('页面已改代，拒绝过期发布回执')
       const found = this.findAttempt(input.affairId, input.attemptId)
       const publishing = found?.affair.articlePublishing
       const effect = publishing?.sideEffects.find(
@@ -6639,7 +6663,10 @@ export class WebAffairService {
     observation?: { platformUrl: string; isCurrent: () => boolean },
     missingConfirmationIsCurrent?: () => boolean,
   ): Promise<WebAffairOperationResult<WebAffair>> {
-    if (observation && !observation.isCurrent())
+    if (
+      (observation && !observation.isCurrent()) ||
+      (missingConfirmationIsCurrent && !missingConfirmationIsCurrent())
+    )
       return this.transitionError('图片确认期间原稿已变化')
     const affair = this.snapshot?.affairs.find((candidate) => candidate.id === affairId)
     const publishing = affair?.articlePublishing
@@ -7465,6 +7492,38 @@ export class WebAffairService {
 
   private findAffair(id: string): WebAffair | undefined {
     return this.snapshot?.affairs.find((item) => item.id === id && !item.archivedAt)
+  }
+
+  /** Hot-path check for a main-owned page grant. Do not clone the project on every CDP event. */
+  isPublishingAttemptCurrent(
+    workspaceId: string,
+    expected: {
+      affairId: string
+      attemptId: string
+      executionGeneration: number
+      launchOperationId: string
+      accountId: string
+      profileId: string
+    },
+    reviewStatus?: string,
+  ): boolean {
+    const found = this.findAttempt(expected.affairId, expected.attemptId)
+    const execution = found?.affair.articlePublishing?.execution
+    return Boolean(
+      found &&
+      execution &&
+      found.affair.workspaceId === workspaceId &&
+      found.attempt.accountId === expected.accountId &&
+      found.attempt.profileId === expected.profileId &&
+      found.attempt.executionGeneration === expected.executionGeneration &&
+      found.attempt.launchOperationId === expected.launchOperationId &&
+      execution.currentAttemptId === expected.attemptId &&
+      execution.currentGeneration === expected.executionGeneration &&
+      execution.currentLaunchOperationId === expected.launchOperationId &&
+      (reviewStatus
+        ? execution.status === reviewStatus
+        : ['preparing', 'running', 'checking-runtime'].includes(execution.status)),
+    )
   }
 
   private findAttempt(

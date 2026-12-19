@@ -1,3 +1,8 @@
+import {
+  PublishingPageAccess,
+  publishingTaskBinding,
+  publishingTaskPage,
+} from './publishing-page-access'
 import { hasCsdnRetryAuthorization } from '../../shared/article-publishing/csdn-retry'
 import { BILIBILI_BODY, bilibiliPublishingTitle } from './bilibili-publishing-adapter'
 import { toutiaoRecoveryPage } from '../../shared/article-publishing/toutiao-recovery-page'
@@ -167,6 +172,28 @@ export class ArticlePublishingService {
 
   async awaitBrowserRuntimeConvergence(attemptId: string): Promise<void> {
     const runtime = this.activeRuntimes.get(attemptId)
+    const bridge = this.runtimeDependencies?.getPlaywrightBridge()
+    const tasks = this.runtimeDependencies?.getBrowserTaskRuntime()
+    if (bridge?.onDemand) {
+      if (!runtime || !tasks) throw new Error('发布任务已失效')
+      const pending = this.runtimeRebindQueues.get(attemptId)
+      if (pending) await pending
+      if (this.activeRuntimes.get(attemptId) !== runtime) throw new Error('发布任务已变化')
+      const binding = publishingTaskBinding(bridge, tasks, runtime.browserTaskRunId, runtime.tabId)
+      const view = this.runtimeDependencies
+        ?.getBrowserManager()
+        ?.getViewRuntimeIdentity(runtime.tabId)
+      if (!view || !binding || binding.webContentsId !== view.webContentsId)
+        throw new Error('发布任务的原页面授权不可用')
+      await this.scheduleBrowserRuntimeRebind({
+        tabId: runtime.tabId,
+        browserViewRuntimeGeneration: view.browserViewRuntimeGeneration,
+        webContentsId: view.webContentsId,
+        playwrightConnectionGeneration: binding.connectionGeneration,
+        playwrightPageBindingGeneration: binding.generation,
+      })
+      return
+    }
     const latestIdentity = runtime ? this.latestPageRuntimeIdentities.get(runtime.tabId) : undefined
     if (latestIdentity) await this.scheduleBrowserRuntimeRebind(latestIdentity)
     const pending = this.runtimeRebindQueues.get(attemptId)
@@ -213,6 +240,7 @@ export class ArticlePublishingService {
     if (!initialPublishing || !attempt) throw new Error('文章发布运行状态不存在')
     let publishing: ArticlePublishingState = initialPublishing
 
+    let planGuard: (() => () => boolean) | undefined
     const recordPlan = async (
       result: Pick<
         import('../../shared/article-publishing/article-publishing-types').ArticlePublishingDetailResult,
@@ -228,7 +256,7 @@ export class ArticlePublishingService {
           launchOperationId: attempt.launchOperationId,
           results: [result],
         },
-        () => true,
+        planGuard?.() ?? (() => true),
       )
       if (!recorded.success) throw new Error(recorded.error.message)
     }
@@ -242,17 +270,19 @@ export class ArticlePublishingService {
       status: 'running',
       evidence: '等待当前工作空间账号的可见 Tab',
     })
-    const recoveryLease = input.resumed
-      ? browserTaskRuntime.acquireAccountRecoveryLease({
-          accountId: attempt.accountId,
-          profileId: attempt.profileId,
-          affairId: input.affair.id,
-          attemptId: attempt.id,
-          executionGeneration: attempt.executionGeneration,
-          launchOperationId: attempt.launchOperationId,
-        })
-      : null
-
+    const access = new PublishingPageAccess(
+      playwrightBridge,
+      browserManager,
+      browserTaskRuntime,
+      this.webAffairService,
+      input.workspaceId,
+      input.workspacePath,
+      input.affair,
+      attempt,
+      input.resumed ? 'resume' : 'launch',
+      publishingPlatform(publishing.adapterId).origins,
+    )
+    const recoveryLease = access.lease
     try {
       const persistedDraftAnchor = publishing.draft?.url
         ? parsePlatformDraftAnchor(publishing.draft.url, publishing.draft.platformDraftId)
@@ -303,6 +333,8 @@ export class ArticlePublishingService {
           : undefined,
       )
       if (!tabId) throw new Error('账号浏览器 Tab 创建超时')
+      access.assertTarget(tabId)
+      if (playwrightBridge.onDemand) planGuard = () => access.evidenceGuard(tabId)
       if (
         publishing.adapterId === 'bilibili' &&
         !publicationRecoveryRequired &&
@@ -321,6 +353,7 @@ export class ArticlePublishingService {
       let recoveredDraft: CsdnDraftRecoveryResult | null = null
       let recoveredPublicationUrl: string | null = null
       const assertRecoveryActive = () => {
+        access.assertTarget(tabId)
         if (!['toutiao', 'weibo', 'csdn'].includes(publishing.adapterId)) return
         const snapshot = this.webAffairService.getProjectSnapshot(input.workspaceId)
         const current = snapshot.success
@@ -340,19 +373,14 @@ export class ArticlePublishingService {
       const navigateForRecovery = async (url: string) => {
         assertRecoveryActive()
         await browserManager.navigate(tabId, url)
-        await playwrightBridge.ensureConnected('article_publishing_draft_recovery')
-        await browserManager.ensurePlaywrightPage(tabId)
-        await playwrightBridge.switchToPage(tabId)
-        const page = playwrightBridge.getPageById(tabId)
+        const page = await access.acquire(tabId, 'article_publishing_draft_recovery', true)
         if (!page || page.isClosed()) throw new Error('CSDN 恢复核验页面不可用')
         return page
       }
       if (hasBilibiliRetryAuthorization(publishing)) {
         // A restart loses the native temporary composer. This explicit retry may
         // rebuild only an observed empty composer; never overwrite a surviving one.
-        await playwrightBridge.ensureConnected('bilibili_authorized_retry')
-        await browserManager.ensurePlaywrightPage(tabId)
-        const page = playwrightBridge.getPageById(tabId)
+        const page = await access.acquire(tabId, 'bilibili_authorized_retry')
         await page?.locator(BILIBILI_BODY).waitFor({ state: 'visible', timeout: 8000 })
         if (
           !page ||
@@ -463,9 +491,7 @@ export class ArticlePublishingService {
         // must prove the frozen body and every uploaded media identity first.
         if (publishing.adapterId === 'weibo' && !publishing.publication.url) {
           let candidate = parseWeiboPublicationUrl(visibleUrl)
-          await playwrightBridge.ensureConnected('weibo_publication_recovery')
-          await browserManager.ensurePlaywrightPage(tabId)
-          let page = playwrightBridge.getPageById(tabId)
+          let page = await access.acquire(tabId, 'weibo_publication_recovery')
           if (!candidate && page && !page.isClosed()) {
             const imageIds = publishing.assets.map((asset) =>
               weiboImageIdentity(asset.platformUrl ?? ''),
@@ -500,7 +526,7 @@ export class ArticlePublishingService {
             return (
               !!identity &&
               browserManager.isViewVisible(tabId) &&
-              playwrightBridge.getPageById(tabId) === page &&
+              access.page(tabId) === page &&
               !page.isClosed() &&
               parseWeiboPublicationUrl(page.url())?.url === candidate.url &&
               view?.webContentsId === identity.webContentsId &&
@@ -553,9 +579,7 @@ export class ArticlePublishingService {
           )
           if (!effect?.dispatchedAt || !effect.browserTaskRunId || imageKeys.some((key) => !key))
             throw new Error('即刻结果未知，但本次提交时间或冻结图片标识不完整；不会重发')
-          await playwrightBridge.ensureConnected('jike_publication_feed_recovery')
-          await browserManager.ensurePlaywrightPage(tabId)
-          const page = playwrightBridge.getPageById(tabId)
+          const page = await access.acquire(tabId, 'jike_publication_feed_recovery')
           if (!page || page.isClosed() || page.url() !== 'https://web.okjike.com/following')
             throw new Error('即刻原账号信息流尚未可见；只保留结果核验，不会重发')
           await page
@@ -579,7 +603,7 @@ export class ArticlePublishingService {
             return (
               Boolean(recoveryIdentity) &&
               browserManager.isViewVisible(tabId) &&
-              playwrightBridge.getPageById(tabId) === page &&
+              access.page(tabId) === page &&
               !page.isClosed() &&
               page.url() === 'https://web.okjike.com/following' &&
               view?.webContentsId === recoveryIdentity?.webContentsId &&
@@ -631,9 +655,7 @@ export class ArticlePublishingService {
           publishing.adapterId === 'weibo' &&
           parseWeiboPublicationUrl(browserManager.getCurrentURL(tabId))?.url === receipt.url
         ) {
-          await playwrightBridge.ensureConnected('weibo_publication_recovery')
-          await browserManager.ensurePlaywrightPage(tabId)
-          recoveredWeiboPage = playwrightBridge.getPageById(tabId)
+          recoveredWeiboPage = await access.acquire(tabId, 'weibo_publication_recovery')
         }
         const page = recoveredWeiboPage ?? (await navigateForRecovery(receipt.url))
         await page.waitForLoadState('domcontentloaded')
@@ -732,6 +754,7 @@ export class ArticlePublishingService {
         }
       } else if (draftAnchor) {
         if (!isSamePlatformDraft(draftAnchor.url, visibleUrl, draftAnchor.draftId)) {
+          access.assertTarget(tabId)
           await browserManager.navigate(tabId, draftAnchor.url)
         }
         const restored = parsePlatformDraftAnchor(
@@ -751,9 +774,7 @@ export class ArticlePublishingService {
           ))
       ) {
         if (publishing.adapterId === 'jike') {
-          await playwrightBridge.ensureConnected('jike_native_draft_recovery_check')
-          await browserManager.ensurePlaywrightPage(tabId)
-          const page = playwrightBridge.getPageById(tabId)
+          const page = await access.acquire(tabId, 'jike_native_draft_recovery_check')
           if (!page) throw new Error('即刻原账号页面尚未连接，不能核验平台草稿恢复条件')
           const probe = await new PublishingAdapter().probe(page)
           const unknown = publishing.assets.filter(
@@ -872,9 +893,7 @@ export class ArticlePublishingService {
             }
           }
         } else if (publishing.adapterId === 'bilibili') {
-          await playwrightBridge.ensureConnected('bilibili_empty_retry_check')
-          await browserManager.ensurePlaywrightPage(tabId)
-          const page = playwrightBridge.getPageById(tabId)
+          const page = await access.acquire(tabId, 'bilibili_empty_retry_check')
           if (!page) throw new Error('B站原账号页面尚未连接，不能核验重试条件')
           const probe = await new PublishingAdapter().probe(
             page,
@@ -955,9 +974,7 @@ export class ArticlePublishingService {
                   : '原账号编辑器当前为空；此前上传已经明确核对为缺失，仅允许继续未完成的上传',
           })
         } else if (publishing.adapterId === 'weibo') {
-          await playwrightBridge.ensureConnected('weibo_confirmed_missing_retry_check')
-          await browserManager.ensurePlaywrightPage(tabId)
-          const page = playwrightBridge.getPageById(tabId)
+          const page = await access.acquire(tabId, 'weibo_confirmed_missing_retry_check')
           if (!page) throw new Error('微博原账号页面尚未连接，不能核验恢复条件')
           const probe = await new PublishingAdapter().probe(page)
           if (!canRetryConfirmedMissingWeiboComposer(publishing, probe))
@@ -992,8 +1009,10 @@ export class ArticlePublishingService {
         if (
           !['weibo', 'bilibili', 'jike'].includes(publishing.adapterId) ||
           browserManager.getCurrentURL(tabId) !== publishingPlatform(publishing.adapterId).editorUrl
-        )
+        ) {
+          access.assertTarget(tabId)
           await browserManager.navigate(tabId, publishingPlatform(publishing.adapterId).editorUrl)
+        }
         await recordPlan({
           id: 'editor.open',
           status: 'completed',
@@ -1002,15 +1021,14 @@ export class ArticlePublishingService {
         // A cached URL, recent-draft redirect or reused account Tab is not ownership evidence.
         // Only this task's guarded first-save response may establish a new draft identity.
       }
-      await playwrightBridge.ensureConnected('article_publishing_launch')
-      await browserManager.ensurePlaywrightPage(tabId)
-      await playwrightBridge.switchToPage(tabId)
+      await access.acquire(tabId, 'article_publishing_launch', true)
       const viewIdentity = browserManager.getViewRuntimeIdentity(tabId)
-      const pageBinding = playwrightBridge.getPageBindingIdentity(tabId)
+      const pageBinding = access.binding(tabId)
       if (
         !viewIdentity ||
         !pageBinding ||
-        pageBinding.connectionGeneration !== playwrightBridge.getConnectionGeneration() ||
+        (!playwrightBridge.onDemand &&
+          pageBinding.connectionGeneration !== playwrightBridge.getConnectionGeneration()) ||
         pageBinding.webContentsId !== viewIdentity.webContentsId
       ) {
         throw new Error('账号浏览器 Runtime 身份未稳定绑定')
@@ -1036,6 +1054,7 @@ export class ArticlePublishingService {
           },
           input.workspaceId,
           { issueWritePermit: false },
+          ...(playwrightBridge.onDemand ? ([access.evidenceGuard(tabId)] as const) : []),
         )
         if (!verified.success) throw new Error(verified.error.message)
       }
@@ -1164,12 +1183,13 @@ export class ArticlePublishingService {
               throw new Error('Agent 启动前的 BrowserTask 身份不匹配')
             }
             let currentViewIdentity = browserManager.getViewRuntimeIdentity(tabId)
-            let currentPageBinding = playwrightBridge.getPageBindingIdentity(tabId)
+            let currentPageBinding = access.binding(tabId)
             if (
               !currentViewIdentity ||
               !currentPageBinding ||
-              currentPageBinding.connectionGeneration !==
-                playwrightBridge.getConnectionGeneration() ||
+              (!playwrightBridge.onDemand &&
+                currentPageBinding.connectionGeneration !==
+                  playwrightBridge.getConnectionGeneration()) ||
               currentPageBinding.webContentsId !== currentViewIdentity.webContentsId
             ) {
               throw new Error('BrowserTask 创建后页面 Runtime 身份未稳定绑定')
@@ -1194,7 +1214,7 @@ export class ArticlePublishingService {
               ) {
                 const sampledView = currentViewIdentity
                 const sampledPage = currentPageBinding
-                const page = playwrightBridge.getPageById(tabId)
+                const page = access.page(tabId)
                 if (!page || page.isClosed()) {
                   throw new Error('BrowserTask 创建后恢复草稿页面不可用')
                 }
@@ -1209,7 +1229,7 @@ export class ArticlePublishingService {
                   expectedTitle: recoveredDraft.normalizedTitle,
                 })
                 const verifiedView = browserManager.getViewRuntimeIdentity(tabId)
-                const verifiedPage = playwrightBridge.getPageBindingIdentity(tabId)
+                const verifiedPage = access.binding(tabId)
                 if (!verifiedView || !verifiedPage) {
                   throw new Error('恢复草稿核验后 Page Runtime 不可用')
                 }
@@ -1218,7 +1238,7 @@ export class ArticlePublishingService {
                     verifiedView.browserViewRuntimeGeneration &&
                   sampledView.webContentsId === verifiedView.webContentsId &&
                   sampledView.documentGeneration === verifiedView.documentGeneration &&
-                  playwrightBridge.getPageById(tabId) === page &&
+                  access.page(tabId) === page &&
                   sampledPage.connectionGeneration === verifiedPage.connectionGeneration &&
                   sampledPage.generation === verifiedPage.generation &&
                   verifiedPage.webContentsId === verifiedView.webContentsId
@@ -1305,24 +1325,23 @@ export class ArticlePublishingService {
                 playwrightPageBindingGeneration: currentPageBinding.generation,
               },
             ]
-            const boundResult = launchRecoveryVerification
-              ? await this.webAffairService.bindArticlePublishingRuntime(
-                  input.affair.id,
-                  attempt.id,
-                  attempt.executionGeneration,
-                  attempt.launchOperationId,
-                  runtimeBindings,
-                  input.workspaceId,
-                  launchRecoveryVerification,
-                )
-              : await this.webAffairService.bindArticlePublishingRuntime(
-                  input.affair.id,
-                  attempt.id,
-                  attempt.executionGeneration,
-                  attempt.launchOperationId,
-                  runtimeBindings,
-                  input.workspaceId,
-                )
+            const bindingIsCurrent = () =>
+              !disposed &&
+              access.binding(tabId)?.page === currentPageBinding.page &&
+              browserManager.getViewRuntimeIdentity(tabId)?.documentGeneration ===
+                currentViewIdentity.documentGeneration
+            const boundResult = await this.webAffairService.bindArticlePublishingRuntime(
+              input.affair.id,
+              attempt.id,
+              attempt.executionGeneration,
+              attempt.launchOperationId,
+              runtimeBindings,
+              input.workspaceId,
+              ...(launchRecoveryVerification || playwrightBridge.onDemand
+                ? ([launchRecoveryVerification] as const)
+                : []),
+              ...(playwrightBridge.onDemand ? ([bindingIsCurrent] as const) : []),
+            )
             if (!boundResult.success) throw new Error(boundResult.error.message)
             boundAffair = boundResult.data
             bound = true
@@ -1354,7 +1373,7 @@ export class ArticlePublishingService {
             const settledRuntime = this.activeRuntimes.get(attempt.id)
             const settledTask = browserTaskRuntime.getTask(browserTask.id)
             const settledView = browserManager.getViewRuntimeIdentity(tabId)
-            const settledPage = playwrightBridge.getPageBindingIdentity(tabId)
+            const settledPage = access.binding(tabId)
             if (
               settledRuntime?.browserTaskRunId !== browserTask.id ||
               settledTask?.status !== 'running' ||
@@ -1446,7 +1465,7 @@ export class ArticlePublishingService {
         throw error
       }
     } finally {
-      if (recoveryLease) browserTaskRuntime.releaseAccountRecoveryLease(recoveryLease.id)
+      access.release()
     }
   }
 
@@ -1511,12 +1530,31 @@ export class ArticlePublishingService {
       // Synchronously move the BrowserTask fence first. Until the durable WebAffair binding
       // catches up, policy resolution fails closed instead of allowing the old permit to write
       // through a newly claimed Page.
-      browserTaskRuntime.updateCorrelation(runtime.browserTaskRunId, {
-        browserViewRuntimeGeneration: identity.browserViewRuntimeGeneration,
-        webContentsId: identity.webContentsId,
-        playwrightConnectionGeneration: identity.playwrightConnectionGeneration,
-        playwrightPageBindingGeneration: identity.playwrightPageBindingGeneration,
-      })
+      const bridge = this.runtimeDependencies?.getPlaywrightBridge()
+      if (bridge?.onDemand) {
+        const signal = browserTaskRuntime.getTaskAutomationSignal(task.id)
+        const binding = bridge.getGrantedViewBinding(identity.tabId, signal)
+        if (
+          !signal ||
+          !binding ||
+          binding.generation !== identity.playwrightPageBindingGeneration ||
+          binding.connectionGeneration !== identity.playwrightConnectionGeneration ||
+          binding.webContentsId !== identity.webContentsId
+        )
+          continue
+        if (task.correlation.playwrightPageBindingGeneration === binding.generation) {
+          const pendingRebind = this.runtimeRebindQueues.get(runtime.attemptId)
+          if (pendingRebind) pending.push(pendingRebind)
+          continue
+        }
+        browserTaskRuntime.advanceAutomationBinding(task.id, signal, identity)
+      } else
+        browserTaskRuntime.updateCorrelation(runtime.browserTaskRunId, {
+          browserViewRuntimeGeneration: identity.browserViewRuntimeGeneration,
+          webContentsId: identity.webContentsId,
+          playwrightConnectionGeneration: identity.playwrightConnectionGeneration,
+          playwrightPageBindingGeneration: identity.playwrightPageBindingGeneration,
+        })
       const previous = this.runtimeRebindQueues.get(runtime.attemptId) ?? Promise.resolve()
       const queued = previous
         .catch(() => undefined)
@@ -1609,6 +1647,7 @@ export class ArticlePublishingService {
     const affair = snapshot.success
       ? snapshot.data.affairs.find((candidate) => candidate.id === runtime.affairId)
       : undefined
+    const rebindDocument = browserManager.getViewRuntimeIdentity(runtime.tabId)?.documentGeneration
     const publishingBeforeRebind = affair?.articlePublishing
     const recovery = publishingBeforeRebind?.draft?.recovery
     let recoveryVerification:
@@ -1626,7 +1665,12 @@ export class ArticlePublishingService {
       publishingBeforeRebind?.draft?.platformDraftId &&
       publishingBeforeRebind.draft.platformAccountId
     ) {
-      const page = playwrightBridge.getPageById(runtime.tabId)
+      const page = publishingTaskPage(
+        playwrightBridge,
+        browserTaskRuntime,
+        runtime.browserTaskRunId,
+        runtime.tabId,
+      )
       if (!page || page.isClosed()) throw new Error('Page Runtime 重绑定后恢复草稿页面不可用')
       const observedView = browserManager.getViewRuntimeIdentity(runtime.tabId)
       const verifiedDraft = await (
@@ -1640,13 +1684,23 @@ export class ArticlePublishingService {
         expectedTitle: recovery.expectedTitle,
       })
       const currentView = browserManager.getViewRuntimeIdentity(runtime.tabId)
-      const currentPage = playwrightBridge.getPageBindingIdentity(runtime.tabId)
+      const currentPage = publishingTaskBinding(
+        playwrightBridge,
+        browserTaskRuntime,
+        runtime.browserTaskRunId,
+        runtime.tabId,
+      )
       if (
         !currentView ||
         !currentPage ||
         currentView.browserViewRuntimeGeneration !== identity.browserViewRuntimeGeneration ||
         currentView.documentGeneration !== observedView?.documentGeneration ||
-        playwrightBridge.getPageById(runtime.tabId) !== page ||
+        publishingTaskPage(
+          playwrightBridge,
+          browserTaskRuntime,
+          runtime.browserTaskRunId,
+          runtime.tabId,
+        ) !== page ||
         currentView.webContentsId !== identity.webContentsId ||
         currentPage.connectionGeneration !== identity.playwrightConnectionGeneration ||
         currentPage.generation !== identity.playwrightPageBindingGeneration ||
@@ -1664,32 +1718,52 @@ export class ArticlePublishingService {
       }
     }
 
-    const rebound = await this.webAffairService.rebindArticlePublishingBrowserRuntime({
-      workspaceId: runtime.workspaceId,
-      affairId: runtime.affairId,
-      attemptId: runtime.attemptId,
-      executionGeneration: runtime.executionGeneration,
-      launchOperationId: runtime.launchOperationId,
-      browserTaskRunId: runtime.browserTaskRunId,
-      tabId: runtime.tabId,
-      previousBrowserViewRuntimeGeneration: runtime.browserViewRuntimeGeneration,
-      previousWebContentsId: runtime.webContentsId,
-      browserViewRuntimeGeneration: identity.browserViewRuntimeGeneration,
-      webContentsId: identity.webContentsId,
-      previousPlaywrightConnectionGeneration: runtime.playwrightConnectionGeneration,
-      previousPlaywrightPageBindingGeneration: runtime.playwrightPageBindingGeneration,
-      playwrightConnectionGeneration: identity.playwrightConnectionGeneration,
-      playwrightPageBindingGeneration: identity.playwrightPageBindingGeneration,
-      ...(recoveryVerification ? { recoveryVerification } : {}),
-    })
+    const reboundIsCurrent = () => {
+      const current = publishingTaskBinding(
+        playwrightBridge,
+        browserTaskRuntime,
+        runtime.browserTaskRunId,
+        runtime.tabId,
+      )
+      return (
+        this.activeRuntimes.get(runtime.attemptId) === runtime &&
+        current?.generation === identity.playwrightPageBindingGeneration &&
+        current.connectionGeneration === identity.playwrightConnectionGeneration &&
+        current.webContentsId === identity.webContentsId &&
+        browserManager.getViewRuntimeIdentity(runtime.tabId)?.documentGeneration === rebindDocument
+      )
+    }
+    const rebound = await this.webAffairService.rebindArticlePublishingBrowserRuntime(
+      {
+        workspaceId: runtime.workspaceId,
+        affairId: runtime.affairId,
+        attemptId: runtime.attemptId,
+        executionGeneration: runtime.executionGeneration,
+        launchOperationId: runtime.launchOperationId,
+        browserTaskRunId: runtime.browserTaskRunId,
+        tabId: runtime.tabId,
+        previousBrowserViewRuntimeGeneration: runtime.browserViewRuntimeGeneration,
+        previousWebContentsId: runtime.webContentsId,
+        browserViewRuntimeGeneration: identity.browserViewRuntimeGeneration,
+        webContentsId: identity.webContentsId,
+        previousPlaywrightConnectionGeneration: runtime.playwrightConnectionGeneration,
+        previousPlaywrightPageBindingGeneration: runtime.playwrightPageBindingGeneration,
+        playwrightConnectionGeneration: identity.playwrightConnectionGeneration,
+        playwrightPageBindingGeneration: identity.playwrightPageBindingGeneration,
+        ...(recoveryVerification ? { recoveryVerification } : {}),
+      },
+      ...(playwrightBridge.onDemand ? ([reboundIsCurrent] as const) : []),
+    )
+    if (playwrightBridge.onDemand && !reboundIsCurrent()) throw new Error('页面重绑定已过期')
     if (!rebound.success) throw new Error(rebound.error.message)
 
-    browserTaskRuntime.updateCorrelation(runtime.browserTaskRunId, {
-      browserViewRuntimeGeneration: identity.browserViewRuntimeGeneration,
-      webContentsId: identity.webContentsId,
-      playwrightConnectionGeneration: identity.playwrightConnectionGeneration,
-      playwrightPageBindingGeneration: identity.playwrightPageBindingGeneration,
-    })
+    if (!playwrightBridge.onDemand)
+      browserTaskRuntime.updateCorrelation(runtime.browserTaskRunId, {
+        browserViewRuntimeGeneration: identity.browserViewRuntimeGeneration,
+        webContentsId: identity.webContentsId,
+        playwrightConnectionGeneration: identity.playwrightConnectionGeneration,
+        playwrightPageBindingGeneration: identity.playwrightPageBindingGeneration,
+      })
     runtime.browserViewRuntimeGeneration = identity.browserViewRuntimeGeneration
     runtime.webContentsId = identity.webContentsId
     runtime.playwrightConnectionGeneration = identity.playwrightConnectionGeneration
@@ -1800,7 +1874,12 @@ export class ArticlePublishingService {
     const agentIdentity = agentBridge.getRuntimeIdentity(runtime.conversationId)
     const task = browserTaskRuntime.getTask(runtime.browserTaskRunId)
     const view = browserManager.getViewRuntimeIdentity(runtime.tabId)
-    const page = playwrightBridge.getPageBindingIdentity(runtime.tabId)
+    const page = publishingTaskBinding(
+      playwrightBridge,
+      browserTaskRuntime,
+      runtime.browserTaskRunId,
+      runtime.tabId,
+    )
     const ownerHealthy = Boolean(
       agent?.status === 'running' &&
       agentIdentity.agentRuntimeEpoch === runtime.agentRuntimeEpoch &&
@@ -1812,8 +1891,10 @@ export class ArticlePublishingService {
       view.webContentsId === runtime.webContentsId &&
       page?.generation === runtime.playwrightPageBindingGeneration &&
       page.webContentsId === runtime.webContentsId &&
-      playwrightBridge.isConnected() &&
-      playwrightBridge.getConnectionGeneration() === runtime.playwrightConnectionGeneration,
+      (playwrightBridge.onDemand
+        ? page.connectionGeneration === runtime.playwrightConnectionGeneration
+        : playwrightBridge.isConnected() &&
+          playwrightBridge.getConnectionGeneration() === runtime.playwrightConnectionGeneration),
     )
     const now = Date.now()
     if (ownerHealthy) runtime.lastOwnerAt = now
@@ -2032,141 +2113,163 @@ export class ArticlePublishingService {
       return invalid('B站旧提交缺少账号、提交记录或浏览器 Runtime，无法核验公开结果')
     const profileUrl = `https://space.bilibili.com/${encodeURIComponent(uid)}/dynamic`
     const publicTitle = bilibiliPublishingTitle(publishing.fields.title)
-    const tabId = await manager.waitForAccountView(
-      workspacePath,
-      attempt.profileId,
-      attempt.accountId,
-      profileUrl,
-      8_000,
-      attempt.tabId,
-    )
-    if (!tabId) return invalid('B站公开动态页创建超时')
-    await bridge.ensureConnected('bilibili_legacy_public_feed_reconciliation')
-    await manager.ensurePlaywrightPage(tabId)
-    await bridge.switchToPage(tabId)
-    const page = bridge.getPageById(tabId)
-    if (!page || page.isClosed()) return invalid('B站公开动态页不可用')
-    if (page.url() !== profileUrl) await manager.navigate(tabId, profileUrl)
-    await page.waitForLoadState('domcontentloaded')
-    let observed = {
-      reachedEnd: false,
-      titleAbsent: false,
-      observedItemCount: 0,
-      candidateUrls: [] as string[],
-    }
-    for (let index = 0; index < 40; index += 1) {
-      observed = await page.evaluate((title) => {
-        const text = document.body?.innerText ?? ''
-        const counts = [
-          document.querySelectorAll('.bili-dyn-list__item').length,
-          document.querySelectorAll('.bili-dyn-item').length,
-          document.querySelectorAll('[class*="dynamic-item"]').length,
-        ]
-        const candidateUrls = [
-          ...new Set(
-            [
-              ...document.querySelectorAll<HTMLElement>(
-                'a[href*="t.bilibili.com/"],a[href*="bilibili.com/opus/"],[data-url*="bilibili.com/opus/"]',
-              ),
-            ].flatMap((element) => {
-              if (
-                !element
-                  .closest('.bili-dyn-list__item,.bili-dyn-item')
-                  ?.textContent?.includes(title)
-              )
-                return []
-              const raw =
-                element instanceof HTMLAnchorElement ? element.href : (element.dataset.url ?? '')
-              return raw ? [new URL(raw, location.href).href] : []
-            }),
-          ),
-        ]
-        return {
-          reachedEnd: text.includes('你已经到达世界的尽头'),
-          titleAbsent: !text.includes(title),
-          observedItemCount: Math.max(...counts),
-          candidateUrls,
-        }
-      }, publicTitle)
-      if (observed.candidateUrls.length) break
-      if (observed.reachedEnd) break
-      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
-      await page.waitForTimeout(250)
-    }
-    const candidates = [
-      ...new Set(
-        observed.candidateUrls.flatMap((url) => {
-          const parsed = parseBilibiliPublicationUrl(url)
-          if (parsed) return [parsed.url]
-          try {
-            const candidate = new URL(url)
-            const id = /^\/opus\/(\d{10,22})\/?$/u.exec(candidate.pathname)?.[1]
-            return candidate.origin === 'https://www.bilibili.com' && id
-              ? [`https://t.bilibili.com/${id}`]
-              : []
-          } catch {
-            return []
-          }
-        }),
-      ),
-    ]
-    if (candidates.length === 1) {
-      await manager.navigate(tabId, candidates[0])
+    let access: PublishingPageAccess | undefined
+    try {
+      access = new PublishingPageAccess(
+        bridge,
+        manager,
+        this.runtimeDependencies?.getBrowserTaskRuntime(),
+        this.webAffairService,
+        workspaceId,
+        workspacePath,
+        affair,
+        attempt,
+        'review',
+        publishingPlatform(affair.articlePublishing!.adapterId).origins,
+      )
+      const tabId = await manager.waitForAccountView(
+        workspacePath,
+        attempt.profileId,
+        attempt.accountId,
+        profileUrl,
+        8_000,
+        attempt.tabId,
+      )
+      if (!tabId) return invalid('B站公开动态页创建超时')
+      const page = await access.acquire(tabId, 'bilibili_legacy_public_feed_reconciliation', true)
+      if (!page || page.isClosed()) return invalid('B站公开动态页不可用')
+      if (page.url() !== profileUrl) await manager.navigate(tabId, profileUrl)
       await page.waitForLoadState('domcontentloaded')
-      await page.locator('.bili-dyn-item').waitFor({ state: 'visible', timeout: 8_000 })
-      const adapter = new PublishingAdapter()
-      const probe = await adapter.probe(page)
-      const body = await adapter.verifyBody(page, await prepareArticleBody(publishing))
-      const titleMatches = probe.title.value.trim() === publicTitle
-      if (
-        probe.pageKind === 'published-article' &&
-        !probe.publicationBlocker &&
-        titleMatches &&
-        body.textMatches &&
-        body.actualImages !== body.expectedImages
-      ) {
-        return this.webAffairService.recordBilibiliMismatchedPublication(
-          {
-            affairId: affair.id,
-            attemptId: attempt.id,
-            executionGeneration: effect.executionGeneration,
-            sideEffectKey: effect.key,
-            uid,
-            url: candidates[0],
-            titleMatches: true,
-            bodyMatches: true,
-            expectedImages: body.expectedImages,
-            actualImages: body.actualImages,
-          },
-          workspaceId,
+      const feedIsCurrent = access.evidenceGuard(tabId)
+      let observed = {
+        reachedEnd: false,
+        titleAbsent: false,
+        observedItemCount: 0,
+        candidateUrls: [] as string[],
+      }
+      for (let index = 0; index < 40; index += 1) {
+        observed = await page.evaluate((title) => {
+          const text = document.body?.innerText ?? ''
+          const counts = [
+            document.querySelectorAll('.bili-dyn-list__item').length,
+            document.querySelectorAll('.bili-dyn-item').length,
+            document.querySelectorAll('[class*="dynamic-item"]').length,
+          ]
+          const candidateUrls = [
+            ...new Set(
+              [
+                ...document.querySelectorAll<HTMLElement>(
+                  'a[href*="t.bilibili.com/"],a[href*="bilibili.com/opus/"],[data-url*="bilibili.com/opus/"]',
+                ),
+              ].flatMap((element) => {
+                if (
+                  !element
+                    .closest('.bili-dyn-list__item,.bili-dyn-item')
+                    ?.textContent?.includes(title)
+                )
+                  return []
+                const raw =
+                  element instanceof HTMLAnchorElement ? element.href : (element.dataset.url ?? '')
+                return raw ? [new URL(raw, location.href).href] : []
+              }),
+            ),
+          ]
+          return {
+            reachedEnd: text.includes('你已经到达世界的尽头'),
+            titleAbsent: !text.includes(title),
+            observedItemCount: Math.max(...counts),
+            candidateUrls,
+          }
+        }, publicTitle)
+        if (observed.candidateUrls.length) break
+        if (observed.reachedEnd) break
+        await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+        await page.waitForTimeout(250)
+      }
+      const candidates = [
+        ...new Set(
+          observed.candidateUrls.flatMap((url) => {
+            const parsed = parseBilibiliPublicationUrl(url)
+            if (parsed) return [parsed.url]
+            try {
+              const candidate = new URL(url)
+              const id = /^\/opus\/(\d{10,22})\/?$/u.exec(candidate.pathname)?.[1]
+              return candidate.origin === 'https://www.bilibili.com' && id
+                ? [`https://t.bilibili.com/${id}`]
+                : []
+            } catch {
+              return []
+            }
+          }),
+        ),
+      ]
+      if (!feedIsCurrent()) return invalid('公开动态核验期间页面已更换，保留结果未知')
+      if (candidates.length === 1) {
+        access.assertTarget(tabId)
+        await manager.navigate(tabId, candidates[0])
+        await page.waitForLoadState('domcontentloaded')
+        await page.locator('.bili-dyn-item').waitFor({ state: 'visible', timeout: 8_000 })
+        const resultIsCurrent = access.evidenceGuard(tabId)
+        const adapter = new PublishingAdapter()
+        const probe = await adapter.probe(page)
+        const body = await adapter.verifyBody(page, await prepareArticleBody(publishing))
+        const titleMatches = probe.title.value.trim() === publicTitle
+        if (
+          probe.pageKind === 'published-article' &&
+          !probe.publicationBlocker &&
+          titleMatches &&
+          body.textMatches &&
+          body.actualImages !== body.expectedImages
+        ) {
+          return await this.webAffairService.recordBilibiliMismatchedPublication(
+            {
+              affairId: affair.id,
+              attemptId: attempt.id,
+              executionGeneration: effect.executionGeneration,
+              sideEffectKey: effect.key,
+              uid,
+              url: candidates[0],
+              titleMatches: true,
+              bodyMatches: true,
+              expectedImages: body.expectedImages,
+              actualImages: body.actualImages,
+            },
+            workspaceId,
+            ...(bridge.onDemand ? ([resultIsCurrent] as const) : []),
+          )
+        }
+        return invalid(
+          'B站公开动态候选项未能证明冻结标题、全文及异常图片数量；保留结果未知，不允许重发',
         )
       }
-      return invalid(
-        'B站公开动态候选项未能证明冻结标题、全文及异常图片数量；保留结果未知，不允许重发',
+      if (!observed.reachedEnd || !observed.titleAbsent)
+        return invalid(
+          candidates.length > 1
+            ? 'B站公开动态列表发现多个同标题候选项；必须逐一核验，不能重发'
+            : observed.titleAbsent
+              ? 'B站公开动态列表未能读到末尾；保留结果未知，不允许重发'
+              : 'B站公开动态列表发现冻结标题；必须核验该作品，不能重发',
+        )
+      return await this.webAffairService.recordBilibiliPublicFeedAbsence(
+        {
+          affairId: affair.id,
+          attemptId: attempt.id,
+          executionGeneration: effect.executionGeneration,
+          sideEffectKey: effect.key,
+          uid,
+          profileUrl,
+          observedItemCount: observed.observedItemCount,
+          reachedEnd: true,
+          titleAbsent: true,
+        },
+        workspaceId,
+        ...(bridge.onDemand ? ([feedIsCurrent] as const) : []),
       )
+    } catch (error) {
+      return invalid(error instanceof Error ? error.message : String(error))
+    } finally {
+      access?.release()
     }
-    if (!observed.reachedEnd || !observed.titleAbsent)
-      return invalid(
-        candidates.length > 1
-          ? 'B站公开动态列表发现多个同标题候选项；必须逐一核验，不能重发'
-          : observed.titleAbsent
-            ? 'B站公开动态列表未能读到末尾；保留结果未知，不允许重发'
-            : 'B站公开动态列表发现冻结标题；必须核验该作品，不能重发',
-      )
-    return this.webAffairService.recordBilibiliPublicFeedAbsence(
-      {
-        affairId: affair.id,
-        attemptId: attempt.id,
-        executionGeneration: effect.executionGeneration,
-        sideEffectKey: effect.key,
-        uid,
-        profileUrl,
-        observedItemCount: observed.observedItemCount,
-        reachedEnd: true,
-        titleAbsent: true,
-      },
-      workspaceId,
-    )
   }
 
   async startTask(
@@ -2377,7 +2480,20 @@ export class ArticlePublishingService {
       !bridge
     )
       return invalid('只能重新读取已发布头条任务的原绑定页面')
+    let access: PublishingPageAccess | undefined
     try {
+      access = new PublishingPageAccess(
+        bridge,
+        manager,
+        this.runtimeDependencies?.getBrowserTaskRuntime(),
+        this.webAffairService,
+        workspaceId,
+        rawInput.workspaceRef.kind === 'local' ? rawInput.workspaceRef.path : '',
+        affair,
+        attempt,
+        'review',
+        publishingPlatform(affair.articlePublishing!.adapterId).origins,
+      )
       const tabId = await manager.waitForAccountView(
         rawInput.workspaceRef.kind === 'local' ? rawInput.workspaceRef.path : '',
         attempt.profileId,
@@ -2387,9 +2503,7 @@ export class ArticlePublishingService {
         attempt.tabId,
       )
       if (tabId !== attempt.tabId) return invalid('已发布作品的原任务页面尚未可见')
-      await bridge.ensureConnected('article_publishing_verify_published')
-      await manager.ensurePlaywrightPage(tabId)
-      const page = bridge.getPageById(tabId)
+      const page = await access.acquire(tabId, 'article_publishing_verify_published')
       const identity = manager.getViewRuntimeIdentity(tabId)
       if (!page || !identity || page.url() !== publishing.publication.url)
         return invalid('请先在原任务网页打开本篇已发布作品')
@@ -2397,7 +2511,7 @@ export class ArticlePublishingService {
         const current = manager.getViewRuntimeIdentity(tabId)
         return (
           manager.isViewVisible(tabId) &&
-          bridge.getPageById(tabId) === page &&
+          access?.page(tabId) === page &&
           !page.isClosed() &&
           page.url() === publishing.publication.url &&
           current?.webContentsId === identity.webContentsId &&
@@ -2411,7 +2525,7 @@ export class ArticlePublishingService {
       )
       if (!isCurrent() || !observed.matches)
         return invalid('公开全文或逐张图片尚未通过当前页面核验；保留原完成记录，不重新发布')
-      return this.webAffairService.recordPublishedArticleImages(
+      return await this.webAffairService.recordPublishedArticleImages(
         {
           ...rawInput,
           workspaceId,
@@ -2426,6 +2540,8 @@ export class ArticlePublishingService {
       )
     } catch (error) {
       return invalid(error instanceof Error ? error.message : String(error))
+    } finally {
+      access?.release()
     }
   }
 
@@ -2564,210 +2680,284 @@ export class ArticlePublishingService {
       : undefined
     const state = affair?.articlePublishing
     const workspacePath = parsed.data.workspaceRef.path
-    let missingConfirmationIsCurrent: (() => boolean) | undefined
-    if (
-      state &&
-      ['bilibili', 'weibo'].includes(state.adapterId) &&
-      parsed.data.resolution === 'missing'
-    ) {
-      const attempt = affair?.attempts.find((a) => a.id === state.execution.currentAttemptId)
-      const manager = this.runtimeDependencies?.getBrowserManager()
+    let access: PublishingPageAccess | undefined
+    const reviewPage = (tabId: string) =>
+      access
+        ? access.page(tabId)
+        : this.runtimeDependencies?.getPlaywrightBridge()?.getPageById(tabId)
+    const acquireReview = async (tabId: string) => {
       const bridge = this.runtimeDependencies?.getPlaywrightBridge()
-      // An interrupted Bilibili run may have no live attempt.tabId after an app restart,
-      // while the original account tab still exists. Window projection restoration can also
-      // briefly disagree with the saved detached placement. Reuse only an active, visible, or
-      // unique exact-account view; the checks below still require the exact
-      // persisted profile/account/workspace and a completely empty, never-published composer.
-      const tabId =
-        attempt?.tabId ??
-        (attempt?.profileId
-          ? manager?.getVisibleViewIdForAccount(
-              parsed.data.workspaceRef.path,
-              state.accountId,
-              attempt.profileId,
-            )
-          : null) ??
-        manager?.getActiveViewIdForWorkspace(parsed.data.workspaceRef.path) ??
-        (attempt?.profileId
-          ? manager?.getUniqueViewIdForAccount(
-              parsed.data.workspaceRef.path,
-              state.accountId,
-              attempt.profileId,
-            )
-          : null)
-      const page = tabId ? bridge?.getPageById(tabId) : undefined
-      if (
-        !page ||
-        !manager ||
-        !attempt ||
-        !tabId ||
-        manager.getViewProfileId(tabId) !== attempt.profileId ||
-        manager.getViewAccountId(tabId) !== state.accountId ||
-        manager.getViewWorkspaceKey(tabId) !== workspacePath ||
-        state.publication.status !== 'not-started' ||
-        state.execution.currentStepId !== 'upload-assets' ||
-        state.sideEffects.some((effect) => effect.kind === 'publish') ||
-        (state.adapterId === 'weibo' &&
-          !['interrupted', 'waiting-human'].includes(state.execution.status))
+      if (!bridge?.onDemand) return reviewPage(tabId)
+      const manager = this.runtimeDependencies?.getBrowserManager()
+      const attempt = affair?.attempts.find((a) => a.id === state?.execution.currentAttemptId)
+      if (!manager || !affair || !attempt) return null
+      access = new PublishingPageAccess(
+        bridge,
+        manager,
+        this.runtimeDependencies?.getBrowserTaskRuntime(),
+        this.webAffairService,
+        workspaceId,
+        workspacePath,
+        affair,
+        attempt,
+        'review',
+        publishingPlatform(affair.articlePublishing!.adapterId).origins,
       )
-        return invalid('必须在原账号唯一的空白编辑器核验缺图，且不能存在发布动作')
-      const adapter = new PublishingAdapter()
-      const documentGeneration = adapter.documentGeneration(page)
-      const probe = await adapter.probe(page, undefined, undefined, state.assets)
-      const empty =
-        state.adapterId === 'weibo'
-          ? isEmptyWeiboComposer(probe, state.composer?.platformAccountId)
-          : isEmptyBilibiliComposer(probe, state.composer?.platformAccountId)
-      if (!empty)
-        return invalid(
-          `原账号编辑器仍有内容或无法完整核验，不能把图片标记为缺失。页面 ${probe.url}；适配 ${probe.adapterId}；账号 ${probe.platformAccountId ?? '未知'}；正文 ${probe.editor.bodyTextLength}；初始空白 ${probe.editor.initialDraftBodyEmpty}；标题 ${probe.title.value || '空'}；图集完整 ${probe.editor.imageEnumerationComplete === true}；图片 ${probe.editor.images.length}`,
-        )
-      if (state.adapterId === 'weibo') {
-        missingConfirmationIsCurrent = () => {
-          const snapshot = this.webAffairService.getProjectSnapshot(workspaceId)
-          const current = snapshot.success
-            ? snapshot.data.affairs.find((item) => item.id === affair?.id)?.articlePublishing
-            : undefined
-          return Boolean(
-            current?.execution.currentAttemptId === state.execution.currentAttemptId &&
-            current?.execution.currentGeneration === state.execution.currentGeneration &&
-            current?.execution.status === state.execution.status &&
-            page.url() === probe.url &&
-            adapter.documentGeneration(page) === documentGeneration &&
-            bridge?.getPageById(tabId) === page &&
-            // The confirmation lives in the Studio task tab; switching to it
-            // may hide the browser. Keep the unique exact-account page bound.
-            (manager.isViewVisible(tabId) ||
-              manager.getUniqueViewIdForAccount(
-                workspacePath,
+      return access.acquire(tabId, 'article_publishing_asset_review')
+    }
+    try {
+      let missingConfirmationIsCurrent: (() => boolean) | undefined
+      if (
+        state &&
+        ['bilibili', 'weibo'].includes(state.adapterId) &&
+        parsed.data.resolution === 'missing'
+      ) {
+        const attempt = affair?.attempts.find((a) => a.id === state.execution.currentAttemptId)
+        const manager = this.runtimeDependencies?.getBrowserManager()
+        const bridge = this.runtimeDependencies?.getPlaywrightBridge()
+        // An interrupted Bilibili run may have no live attempt.tabId after an app restart,
+        // while the original account tab still exists. Window projection restoration can also
+        // briefly disagree with the saved detached placement. Reuse only an active, visible, or
+        // unique exact-account view; the checks below still require the exact
+        // persisted profile/account/workspace and a completely empty, never-published composer.
+        const tabId =
+          attempt?.tabId ??
+          (attempt?.profileId
+            ? manager?.getVisibleViewIdForAccount(
+                parsed.data.workspaceRef.path,
                 state.accountId,
                 attempt.profileId,
-              ) === tabId) &&
-            manager.getViewProfileId(tabId) === attempt.profileId &&
-            manager.getViewAccountId(tabId) === state.accountId &&
-            manager.getViewWorkspaceKey(tabId) === workspacePath,
+              )
+            : null) ??
+          (!bridge?.onDemand ? manager?.getActiveViewIdForWorkspace(workspacePath) : null) ??
+          (attempt?.profileId
+            ? manager?.getUniqueViewIdForAccount(
+                parsed.data.workspaceRef.path,
+                state.accountId,
+                attempt.profileId,
+              )
+            : null)
+        const page = tabId ? await acquireReview(tabId) : undefined
+        if (
+          !page ||
+          !manager ||
+          !attempt ||
+          !tabId ||
+          manager.getViewProfileId(tabId) !== attempt.profileId ||
+          manager.getViewAccountId(tabId) !== state.accountId ||
+          manager.getViewWorkspaceKey(tabId) !== workspacePath ||
+          state.publication.status !== 'not-started' ||
+          state.execution.currentStepId !== 'upload-assets' ||
+          state.sideEffects.some((effect) => effect.kind === 'publish') ||
+          (state.adapterId === 'weibo' &&
+            !['interrupted', 'waiting-human'].includes(state.execution.status))
+        )
+          return invalid('必须在原账号唯一的空白编辑器核验缺图，且不能存在发布动作')
+        const adapter = new PublishingAdapter()
+        const documentGeneration = adapter.documentGeneration(page)
+        const probe = await adapter.probe(page, undefined, undefined, state.assets)
+        const empty =
+          state.adapterId === 'weibo'
+            ? isEmptyWeiboComposer(probe, state.composer?.platformAccountId)
+            : isEmptyBilibiliComposer(probe, state.composer?.platformAccountId)
+        if (!empty)
+          return invalid(
+            `原账号编辑器仍有内容或无法完整核验，不能把图片标记为缺失。页面 ${probe.url}；适配 ${probe.adapterId}；账号 ${probe.platformAccountId ?? '未知'}；正文 ${probe.editor.bodyTextLength}；初始空白 ${probe.editor.initialDraftBodyEmpty}；标题 ${probe.title.value || '空'}；图集完整 ${probe.editor.imageEnumerationComplete === true}；图片 ${probe.editor.images.length}`,
           )
+        if (state.adapterId === 'weibo' || bridge?.onDemand) {
+          missingConfirmationIsCurrent = () => {
+            const snapshot = this.webAffairService.getProjectSnapshot(workspaceId)
+            const current = snapshot.success
+              ? snapshot.data.affairs.find((item) => item.id === affair?.id)?.articlePublishing
+              : undefined
+            return Boolean(
+              current?.execution.currentAttemptId === state.execution.currentAttemptId &&
+              current?.execution.currentGeneration === state.execution.currentGeneration &&
+              current?.execution.status === state.execution.status &&
+              page.url() === probe.url &&
+              adapter.documentGeneration(page) === documentGeneration &&
+              reviewPage(tabId) === page &&
+              // The confirmation lives in the Studio task tab; switching to it
+              // may hide the browser. Keep the unique exact-account page bound.
+              (manager.isViewVisible(tabId) ||
+                manager.getUniqueViewIdForAccount(
+                  workspacePath,
+                  state.accountId,
+                  attempt.profileId,
+                ) === tabId) &&
+              manager.getViewProfileId(tabId) === attempt.profileId &&
+              manager.getViewAccountId(tabId) === state.accountId &&
+              manager.getViewWorkspaceKey(tabId) === workspacePath,
+            )
+          }
         }
       }
-    }
-    let observation: { platformUrl: string; isCurrent: () => boolean } | undefined
-    if (state && state.adapterId !== 'csdn' && parsed.data.resolution === 'present') {
-      const attempt = affair?.attempts.find((a) => a.id === state.execution.currentAttemptId)
-      const manager = this.runtimeDependencies?.getBrowserManager()
-      const bridge = this.runtimeDependencies?.getPlaywrightBridge()
-      const recoveryPage = toutiaoRecoveryPage(state)
-      const tabId =
-        attempt?.tabId ??
-        recoveryPage?.tabId ??
-        manager?.getActiveViewIdForWorkspace(parsed.data.workspaceRef.path)
-      const page = tabId ? bridge?.getPageById(tabId) : undefined
-      const recoveryPageIsCurrent = () => {
-        if (!recoveryPage || attempt?.tabId) return true
-        const view = manager?.getViewRuntimeIdentity(recoveryPage.tabId)
-        const binding = bridge?.getPageBindingIdentity(recoveryPage.tabId)
-        return Boolean(
-          view?.browserViewRuntimeGeneration === recoveryPage.browserViewRuntimeGeneration &&
-          view?.webContentsId === recoveryPage.webContentsId &&
-          binding?.page === page &&
-          binding?.connectionGeneration === recoveryPage.playwrightConnectionGeneration &&
-          binding?.generation === recoveryPage.playwrightPageBindingGeneration,
+      let observation: { platformUrl: string; isCurrent: () => boolean } | undefined
+      if (state && state.adapterId !== 'csdn' && parsed.data.resolution === 'present') {
+        const attempt = affair?.attempts.find((a) => a.id === state.execution.currentAttemptId)
+        const manager = this.runtimeDependencies?.getBrowserManager()
+        const bridge = this.runtimeDependencies?.getPlaywrightBridge()
+        const recoveryPage = toutiaoRecoveryPage(state)
+        const tabId =
+          attempt?.tabId ??
+          recoveryPage?.tabId ??
+          (!bridge?.onDemand ? manager?.getActiveViewIdForWorkspace(workspacePath) : null)
+        // An interrupted pre-Agent handshake pins the native view. A new review lease must
+        // sample this same document again and cannot reuse the old Page or its write permit.
+        const reviewView = bridge?.onDemand && tabId ? manager?.getViewRuntimeIdentity(tabId) : null
+        if (
+          bridge?.onDemand &&
+          recoveryPage &&
+          !attempt?.tabId &&
+          (reviewView?.webContentsId !== recoveryPage.webContentsId ||
+            reviewView?.browserViewRuntimeGeneration !== recoveryPage.browserViewRuntimeGeneration)
         )
-      }
-      if (
-        !page ||
-        !recoveryPageIsCurrent() ||
-        !attempt ||
-        !tabId ||
-        !manager?.isViewVisible(tabId) ||
-        manager.getViewProfileId(tabId) !== attempt.profileId ||
-        manager.getViewAccountId(tabId) !== state.accountId ||
-        manager.getViewWorkspaceKey(tabId) !== parsed.data.workspaceRef.path
-      )
-        return invalid(
-          `请打开本任务原稿后再确认图片。页面 ${Boolean(page)}；任务 ${Boolean(attempt)}；绑定 ${Boolean(tabId)}；可见 ${Boolean(tabId && manager?.isViewVisible(tabId))}；Profile ${Boolean(tabId && manager?.getViewProfileId(tabId) === attempt?.profileId)}；账号 ${Boolean(tabId && manager?.getViewAccountId(tabId) === state.accountId)}；项目 ${Boolean(tabId && manager?.getViewWorkspaceKey(tabId) === workspacePath)}`,
-        )
-      const adapter = new PublishingAdapter()
-      const generation = adapter.documentGeneration(page)
-      const probe = await adapter.probe(page)
-      const selected = state.assets.find((a) => a.id === parsed.data.assetId)
-      const importingExisting =
-        ['xiaohongshu', 'toutiao'].includes(state.adapterId) &&
-        selected?.status === 'pending' &&
-        selected.uploadAttempts.length === 0 &&
-        state.draft?.recovery?.status === 'verified'
-      const liveGallery =
-        importingExisting && state.adapterId === 'xiaohongshu'
-          ? await readXiaohongshuEditor(page)
-          : undefined
-      const importingToutiao = importingExisting && state.adapterId === 'toutiao'
-      const position = state.assets.findIndex((a) => a.id === selected?.id)
-      const unknown = state.assets.filter((a) =>
-        ['result-unknown', 'reconciling'].includes(a.status),
-      )
-      const unassigned = probe.editor.images.filter(
-        (i, index) =>
-          i.loaded &&
-          !state.assets.some((a) => a.platformUrl === i.src) &&
-          (!importingToutiao || index === position),
-      )
-      if (
-        probe.draftId !== state.draft?.platformDraftId ||
-        probe.platformAccountId !== state.draft?.platformAccountId ||
-        probe.title.value !== state.fields.title ||
-        probe.saveState !== 'saved' ||
-        (importingToutiao
-          ? !['waiting-human', 'interrupted'].includes(state.execution.status) ||
-            !probe.editor.imageEnumerationComplete ||
-            state.assets.some((a) => a.kind !== 'local' || a.occurrences.length !== 1) ||
-            probe.editor.images.length !== state.assets.length ||
-            new Set(probe.editor.images.map((i) => i.src)).size !== state.assets.length ||
-            state.assets.some(
-              (a, index) => a.platformUrl && a.platformUrl !== probe.editor.images[index]?.src,
+          return invalid('原稿网页已经更换，请先恢复原稿再核验图片')
+        const page = tabId ? await acquireReview(tabId) : undefined
+        const reviewedBinding = tabId && access ? access.binding(tabId) : null
+        const recoveryPageIsCurrent = () => {
+          if (bridge?.onDemand) {
+            if (!tabId || !reviewView || !reviewedBinding || reviewedBinding.page !== page)
+              return false
+            const view = manager?.getViewRuntimeIdentity(tabId)
+            const binding = access?.binding(tabId)
+            if (
+              recoveryPage &&
+              !attempt?.tabId &&
+              (reviewedBinding.connectionGeneration <=
+                recoveryPage.playwrightConnectionGeneration ||
+                reviewedBinding.generation <= recoveryPage.playwrightPageBindingGeneration)
             )
-          : importingExisting
-            ? !liveGallery?.images.some(
-                (img) =>
-                  img.loaded &&
-                  img.name === selected?.sourcePath.split('/').at(-1) &&
-                  unassigned.some(
-                    (u) => u.src === `https://sns-creator-preview.xhscdn.com/${img.fileId}`,
-                  ),
-              )
-            : unknown.length !== 1 || unknown[0].id !== parsed.data.assetId) ||
-        unassigned.length !== 1
-      )
-        return invalid(
-          `原稿或图片无法唯一对应，请保留现场；不会猜测图片地址。原稿 ${probe.draftId === state.draft?.platformDraftId ? '一致' : '不一致'}；账号 ${probe.platformAccountId === state.draft?.platformAccountId ? '一致' : '不一致'}；标题 ${probe.title.value === state.fields.title ? '一致' : '不一致'}；保存 ${probe.saveState}；图集完整 ${probe.editor.imageEnumerationComplete === true}；待核对 ${unknown.length}；未关联已加载图片 ${unassigned.length}。${probe.saveEvidence ?? ''}`,
-        )
-      observation = {
-        platformUrl: unassigned[0].src,
-        isCurrent: () => {
-          const current = this.webAffairService.getProjectSnapshot(workspaceId)
-          const now = current.success
-            ? current.data.affairs.find((a) => a.id === affair?.id)?.articlePublishing
-            : undefined
+              return false
+            return (
+              view?.webContentsId === reviewView.webContentsId &&
+              view.browserViewRuntimeGeneration === reviewView.browserViewRuntimeGeneration &&
+              view.documentGeneration === reviewView.documentGeneration &&
+              binding?.page === page &&
+              binding?.webContentsId === view.webContentsId &&
+              binding.generation === reviewedBinding.generation &&
+              binding.connectionGeneration === reviewedBinding.connectionGeneration
+            )
+          }
+          if (!recoveryPage || attempt?.tabId) return true
+          const view = manager?.getViewRuntimeIdentity(recoveryPage.tabId)
+          const binding = bridge?.getPageBindingIdentity(recoveryPage.tabId)
           return Boolean(
-            now?.execution.currentGeneration === state.execution.currentGeneration &&
-            page.url() === probe.url &&
-            adapter.documentGeneration(page) === generation &&
-            bridge?.getPageById(tabId) === page &&
-            recoveryPageIsCurrent() &&
-            manager.isViewVisible(tabId) &&
-            manager.getViewProfileId(tabId) === attempt.profileId &&
-            manager.getViewAccountId(tabId) === state.accountId &&
-            manager.getViewWorkspaceKey(tabId) === workspacePath,
+            view?.browserViewRuntimeGeneration === recoveryPage.browserViewRuntimeGeneration &&
+            view?.webContentsId === recoveryPage.webContentsId &&
+            binding?.page === page &&
+            binding?.connectionGeneration === recoveryPage.playwrightConnectionGeneration &&
+            binding?.generation === recoveryPage.playwrightPageBindingGeneration,
           )
-        },
+        }
+        if (
+          !page ||
+          !recoveryPageIsCurrent() ||
+          !attempt ||
+          !tabId ||
+          !manager?.isViewVisible(tabId) ||
+          manager.getViewProfileId(tabId) !== attempt.profileId ||
+          manager.getViewAccountId(tabId) !== state.accountId ||
+          manager.getViewWorkspaceKey(tabId) !== parsed.data.workspaceRef.path
+        )
+          return invalid(
+            `请打开本任务原稿后再确认图片。页面 ${Boolean(page)}；任务 ${Boolean(attempt)}；绑定 ${Boolean(tabId)}；可见 ${Boolean(tabId && manager?.isViewVisible(tabId))}；Profile ${Boolean(tabId && manager?.getViewProfileId(tabId) === attempt?.profileId)}；账号 ${Boolean(tabId && manager?.getViewAccountId(tabId) === state.accountId)}；项目 ${Boolean(tabId && manager?.getViewWorkspaceKey(tabId) === workspacePath)}`,
+          )
+        const adapter = new PublishingAdapter()
+        const generation = adapter.documentGeneration(page)
+        const probe = await adapter.probe(page)
+        const selected = state.assets.find((a) => a.id === parsed.data.assetId)
+        const importingExisting =
+          ['xiaohongshu', 'toutiao'].includes(state.adapterId) &&
+          selected?.status === 'pending' &&
+          selected.uploadAttempts.length === 0 &&
+          state.draft?.recovery?.status === 'verified'
+        const liveGallery =
+          importingExisting && state.adapterId === 'xiaohongshu'
+            ? await readXiaohongshuEditor(page)
+            : undefined
+        const importingToutiao = importingExisting && state.adapterId === 'toutiao'
+        const position = state.assets.findIndex((a) => a.id === selected?.id)
+        const unknown = state.assets.filter((a) =>
+          ['result-unknown', 'reconciling'].includes(a.status),
+        )
+        const unassigned = probe.editor.images.filter(
+          (i, index) =>
+            i.loaded &&
+            !state.assets.some((a) => a.platformUrl === i.src) &&
+            (!importingToutiao || index === position),
+        )
+        if (
+          probe.draftId !== state.draft?.platformDraftId ||
+          probe.platformAccountId !== state.draft?.platformAccountId ||
+          probe.title.value !== state.fields.title ||
+          probe.saveState !== 'saved' ||
+          (importingToutiao
+            ? !['waiting-human', 'interrupted'].includes(state.execution.status) ||
+              !probe.editor.imageEnumerationComplete ||
+              state.assets.some((a) => a.kind !== 'local' || a.occurrences.length !== 1) ||
+              probe.editor.images.length !== state.assets.length ||
+              new Set(probe.editor.images.map((i) => i.src)).size !== state.assets.length ||
+              state.assets.some(
+                (a, index) => a.platformUrl && a.platformUrl !== probe.editor.images[index]?.src,
+              )
+            : importingExisting
+              ? !liveGallery?.images.some(
+                  (img) =>
+                    img.loaded &&
+                    img.name === selected?.sourcePath.split('/').at(-1) &&
+                    unassigned.some(
+                      (u) => u.src === `https://sns-creator-preview.xhscdn.com/${img.fileId}`,
+                    ),
+                )
+              : unknown.length !== 1 || unknown[0].id !== parsed.data.assetId) ||
+          unassigned.length !== 1
+        )
+          return invalid(
+            `原稿或图片无法唯一对应，请保留现场；不会猜测图片地址。原稿 ${probe.draftId === state.draft?.platformDraftId ? '一致' : '不一致'}；账号 ${probe.platformAccountId === state.draft?.platformAccountId ? '一致' : '不一致'}；标题 ${probe.title.value === state.fields.title ? '一致' : '不一致'}；保存 ${probe.saveState}；图集完整 ${probe.editor.imageEnumerationComplete === true}；待核对 ${unknown.length}；未关联已加载图片 ${unassigned.length}。${probe.saveEvidence ?? ''}`,
+          )
+        observation = {
+          platformUrl: unassigned[0].src,
+          isCurrent: () => {
+            const current = this.webAffairService.getProjectSnapshot(workspaceId)
+            const now = current.success
+              ? current.data.affairs.find((a) => a.id === affair?.id)?.articlePublishing
+              : undefined
+            return Boolean(
+              now?.execution.currentGeneration === state.execution.currentGeneration &&
+              (!bridge?.onDemand ||
+                !recoveryPage ||
+                attempt?.tabId ||
+                (toutiaoRecoveryPage(now)?.tabId === tabId &&
+                  now.executionProtocol.current?.operationRunId ===
+                    state.executionProtocol.current?.operationRunId &&
+                  now.executionProtocol.current?.revision ===
+                    state.executionProtocol.current?.revision)) &&
+              page.url() === probe.url &&
+              adapter.documentGeneration(page) === generation &&
+              reviewPage(tabId) === page &&
+              recoveryPageIsCurrent() &&
+              manager.isViewVisible(tabId) &&
+              manager.getViewProfileId(tabId) === attempt.profileId &&
+              manager.getViewAccountId(tabId) === state.accountId &&
+              manager.getViewWorkspaceKey(tabId) === workspacePath,
+            )
+          },
+        }
       }
+      return await this.webAffairService.resolveArticlePublishingAsset(
+        parsed.data.affairId,
+        parsed.data.assetId,
+        parsed.data.resolution,
+        workspaceId,
+        observation,
+        missingConfirmationIsCurrent,
+      )
+    } catch (error) {
+      return invalid(error instanceof Error ? error.message : String(error))
+    } finally {
+      access?.release()
     }
-    return this.webAffairService.resolveArticlePublishingAsset(
-      parsed.data.affairId,
-      parsed.data.assetId,
-      parsed.data.resolution,
-      workspaceId,
-      observation,
-      missingConfirmationIsCurrent,
-    )
   }
 
   private resolveRuntimeCommand(
@@ -2815,7 +3005,12 @@ export class ArticlePublishingService {
     const agentIdentity = agentBridge.getRuntimeIdentity(runtime.conversationId)
     const task = browserTaskRuntime.getTask(runtime.browserTaskRunId)
     const view = browserManager.getViewRuntimeIdentity(runtime.tabId)
-    const page = playwrightBridge.getPageBindingIdentity(runtime.tabId)
+    const page = publishingTaskBinding(
+      playwrightBridge,
+      browserTaskRuntime,
+      runtime.browserTaskRunId,
+      runtime.tabId,
+    )
     return Boolean(
       agent?.status === 'running' &&
       agentIdentity.agentRuntimeEpoch === runtime.agentRuntimeEpoch &&
@@ -2827,8 +3022,10 @@ export class ArticlePublishingService {
       view.webContentsId === runtime.webContentsId &&
       page?.generation === runtime.playwrightPageBindingGeneration &&
       page.webContentsId === runtime.webContentsId &&
-      playwrightBridge.isConnected() &&
-      playwrightBridge.getConnectionGeneration() === runtime.playwrightConnectionGeneration,
+      (playwrightBridge.onDemand
+        ? page.connectionGeneration === runtime.playwrightConnectionGeneration
+        : playwrightBridge.isConnected() &&
+          playwrightBridge.getConnectionGeneration() === runtime.playwrightConnectionGeneration),
     )
   }
 

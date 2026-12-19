@@ -114,7 +114,13 @@ export const customRequestSchema = z.union([
       revision: z.string().regex(/^[a-f0-9]{64}$/),
     })
     .strict(),
-  base.extend({ action: z.literal('projectRemote'), source: privateRemote }).strict(),
+  base
+    .extend({
+      action: z.literal('projectRemote'),
+      source: privateRemote,
+      existing: z.literal(true).optional(),
+    })
+    .strict(),
   base
     .extend({
       action: z.enum(['startService', 'grantService', 'stopService', 'denyService']),
@@ -139,6 +145,7 @@ export const customRequestSchema = z.union([
       action: z.enum([
         'open',
         'reviewProject',
+        'refresh',
         'close',
         'check',
         'seed',

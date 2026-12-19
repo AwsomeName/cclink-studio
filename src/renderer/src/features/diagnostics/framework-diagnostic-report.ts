@@ -1,3 +1,4 @@
+import { browserAutomationLines } from './browser-automation-diagnostic'
 import type { WorkspaceStateDiagnostics } from '@shared/ipc/workspace-state'
 import type { BrowserRuntimeDiagnosticSummary } from '@shared/ipc/browser'
 import { sanitizeDiagnosticText, type DiagnosticLogSnapshot } from '@shared/diagnostics'
@@ -217,6 +218,7 @@ function formatBrowserRuntimeDiagnostics(summary: BrowserRuntimeDiagnosticSummar
     `- 当前 URL：${summary.visibleUrl ?? '无'}`,
     `- 当前标题：${summary.visibleTitle || '无'}`,
     `- 页面绑定：${summary.bindingStatus}`,
+    ...browserAutomationLines(summary),
     `- 浏览器 Profile：${summary.profileId ? '已配置' : '默认'}`,
   ]
 

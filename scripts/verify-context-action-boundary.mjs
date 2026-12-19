@@ -24,13 +24,18 @@ const expectedRendererContextMenuOwners = new Set([
   'src/renderer/src/components/workbench/AltiumPreview.tsx',
   'src/renderer/src/components/workbench/AndroidDisplay.tsx',
   'src/renderer/src/components/workbench/FilePreview.tsx',
+  'src/renderer/src/components/workbench/use-page-screenshot.tsx',
   'src/renderer/src/components/workbench/SourceTextEditor.tsx',
   'src/renderer/src/components/workbench/MarkdownEditor.tsx',
+  // The image viewer forwards its portal event to MarkdownEditor's shared menu.
+  'src/renderer/src/features/markdown/MarkdownImage.tsx',
   'src/renderer/src/features/markdown/markdown-source-pane.tsx',
   'src/renderer/src/components/workbench/TabBar.tsx',
   'src/renderer/src/components/workbench/WorkbenchContent.tsx',
   'src/renderer/src/features/agent-conversations/local-session-sidebar.tsx',
   'src/renderer/src/features/agent-conversations/session-sidebar-primitives.tsx',
+  'src/renderer/src/features/context-actions/use-conversation-selection-menu.ts',
+  'src/renderer/src/features/context-actions/use-register-context-actions.ts',
   'src/renderer/src/features/owner/use-affair-selection.tsx',
   // Portaled view controls only stop propagation to the Workbench Tab menu.
   'src/renderer/src/features/remote-desktop/desktop-controls.tsx',
@@ -91,6 +96,19 @@ for (const filePath of await listSourceFiles(sourceDir)) {
     filePath.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
   )
   const visit = (node) => {
+    // Document-level listeners also open the shared menu, without a JSX attribute.
+    if (
+      projectPath.startsWith('src/renderer/') &&
+      !/\.test\.tsx?$/.test(projectPath) &&
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === 'addEventListener' &&
+      node.arguments.length > 0 &&
+      ts.isStringLiteralLike(node.arguments[0]) &&
+      node.arguments[0].text === 'contextmenu'
+    ) {
+      rendererOwners.add(projectPath)
+    }
     if (ts.isJsxAttribute(node) && node.name.text === 'onContextMenu') {
       rendererOwners.add(projectPath)
     }

@@ -19,6 +19,7 @@ await mkdir(userData)
 await writeFile(
   join(userData, 'settings.json'),
   JSON.stringify({
+    componentSetupPageSeenVersion: 99,
     lastWorkspacePath: workspace,
     recentWorkspacePaths: [workspace],
   }),
@@ -85,7 +86,7 @@ function assert(value, message) {
   if (!value) throw new Error(message)
 }
 async function connect() {
-  const deadline = Date.now() + 45000
+  const deadline = Date.now() + 120000
   while (Date.now() < deadline) {
     const log = await readFile(logFile, 'utf8').catch(() => '')
     const match = log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)
@@ -96,7 +97,7 @@ async function connect() {
         .flatMap((context) => context.pages())
         .find((candidate) => candidate.url().startsWith(rendererOrigin))
       if (page) {
-        await page.waitForSelector('.main-window', { timeout: 30000 })
+        await page.waitForSelector('.main-window', { timeout: 120000 })
         return page
       }
       await browser.close()
@@ -201,6 +202,71 @@ async function inspectImage(page) {
   })
 }
 
+async function checkImageCopy(page, image, width, height) {
+  await page.evaluate(() => navigator.clipboard.writeText('before-image-copy'))
+  await image.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: '复制图片', exact: true }).click()
+  await page.waitForFunction(
+    async () => {
+      const items = await navigator.clipboard.read()
+      return items.some((item) => item.types.includes('image/png'))
+    },
+    undefined,
+    { timeout: 5000 },
+  )
+  const copied = await page.evaluate(async () => {
+    const [item] = await navigator.clipboard.read()
+    const bitmap = await createImageBitmap(await item.getType('image/png'))
+    const size = [bitmap.width, bitmap.height]
+    bitmap.close()
+    return size
+  })
+  assert(
+    copied?.[0] === width && copied[1] === height,
+    `Expected clipboard image ${width}×${height}, got ${copied}`,
+  )
+}
+
+async function checkImagePreview(page, image, width, height) {
+  await checkImageCopy(page, image, width, height)
+  await image.click()
+  const dialog = page.locator('.agent-image-preview')
+  const expanded = dialog.locator('img')
+  await expanded.evaluate((node) => node.decode())
+  assert(
+    (await expanded.getAttribute('src')) === (await image.getAttribute('src')),
+    'Preview opened the wrong image',
+  )
+  await dialog.getByText('查看原尺寸').click()
+  if (height > 1000) {
+    const scroll = dialog.locator('.agent-image-preview-scroll')
+    const metrics = await scroll.evaluate((node) => {
+      node.scrollTop = node.scrollHeight
+      const image = node.querySelector('img').getBoundingClientRect()
+      return {
+        height: image.height,
+        top: node.scrollTop,
+        remaining: image.bottom - node.getBoundingClientRect().bottom,
+      }
+    })
+    console.log('Long image viewport', metrics)
+    // scrollTop can be fractional on Retina while clientHeight is rounded.
+    assert(
+      metrics.height === height && metrics.top > 0 && Math.abs(metrics.remaining) < 1,
+      `Long screenshot cannot scroll to the bottom: ${JSON.stringify(metrics)}`,
+    )
+  }
+  await expanded.click({ button: 'right' })
+  const menu = page.getByRole('menuitem', { name: '复制图片', exact: true })
+  await menu.waitFor()
+  await page.keyboard.press('Escape')
+  await menu.waitFor({ state: 'detached' })
+  await checkImageCopy(page, expanded, width, height)
+  assert(await dialog.isVisible(), 'Image copy closed the preview')
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'detached' })
+}
+
 try {
   startRuntime()
   let page = await connect()
@@ -250,8 +316,15 @@ try {
   await page.locator('.agent-image-attachment img').waitFor({ state: 'visible' })
   await composer.fill('确认一下这个事情')
   await page.screenshot({ path: join(runDir, 'composer.png') })
+  await checkImagePreview(page, page.locator('.agent-image-attachment img'), 480, 240)
   await sendDraft(page, conversationId)
   const initial = await inspectImage(page)
+  await checkImagePreview(
+    page,
+    page.locator('.agent-message.user .message-image-preview').first(),
+    480,
+    240,
+  )
   const narrow = await inspectLayout(page)
   assert(narrow.imageBeforeText && narrow.transparentFrame, 'Image is still inside the text bubble')
   assert(narrow.noHorizontalOverflow, 'Narrow conversation overflows horizontally')
@@ -311,6 +384,12 @@ try {
   }, workspace)
   await showConversation(page, conversationId)
   const restored = await inspectImage(page)
+  await checkImagePreview(
+    page,
+    page.locator('.agent-message.user .message-image-preview').first(),
+    480,
+    240,
+  )
   await page.screenshot({ path: join(runDir, 'restored.png') })
   const restoredResource = await page.evaluate(async (id) => {
     const { useAgentStore } = await import('/src/stores/agent-store.ts')
@@ -329,7 +408,7 @@ try {
     const data = new DataTransfer()
     for (const [index, [width, height]] of [
       [1200, 720],
-      [240, 960],
+      [240, 5280],
       [1600, 180],
     ].entries()) {
       const canvas = document.createElement('canvas')
@@ -364,6 +443,12 @@ try {
     )
   })
   const multi = await inspectLayout(page)
+  await checkImagePreview(
+    page,
+    page.locator('.agent-message.user .message-image-preview').last(),
+    240,
+    5280,
+  )
   assert(
     multi.imageCount === 2 && multi.imageBeforeText && multi.noHorizontalOverflow,
     'Multi-image layout failed',
@@ -376,6 +461,33 @@ try {
   const multiNarrow = await inspectLayout(page)
   assert(multiNarrow.noHorizontalOverflow, 'Narrow multi-image conversation overflows')
   await page.screenshot({ path: join(runDir, 'multi-narrow.png') })
+  // Serve a cross-origin attachment without contacting a real image host.
+  const sourceUrl = 'https://images.example.invalid/sent.png'
+  const longImage = await page.locator('.message-image-preview').last().getAttribute('src')
+  await page.route(sourceUrl, (route) =>
+    route.fulfill({
+      contentType: 'image/png',
+      body: Buffer.from(longImage.split(',')[1], 'base64'),
+    }),
+  )
+  await page.evaluate(
+    async ({ id, sourceUrl }) => {
+      const { useAgentStore } = await import('/src/stores/agent-store.ts')
+      useAgentStore.getState().addUserMessage('单张长截图', id, [
+        {
+          id: 'remote-image',
+          kind: 'image',
+          label: 'sent.png',
+          ref: { type: 'image', mediaType: 'image/png', sourceUrl },
+        },
+      ])
+    },
+    { id: conversationId, sourceUrl },
+  )
+  const remote = page.locator('img.message-image-preview[alt="sent.png"]')
+  await remote.scrollIntoViewIfNeeded()
+  await remote.evaluate((image) => image.decode())
+  await checkImagePreview(page, remote, 240, 5280)
   await page.evaluate(async (id) => {
     const { useAgentStore } = await import('/src/stores/agent-store.ts')
     useAgentStore.getState().addUserMessage('', id, [

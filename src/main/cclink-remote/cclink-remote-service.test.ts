@@ -639,6 +639,78 @@ describe('CclinkRemoteService runtime protocol', () => {
     service.getRequestRouter().detach()
   })
 
+  it.each(['completed', 'failed'] as const)(
+    'settles an early %s reply before the transport receipt without resurrecting the run',
+    async (outcome) => {
+      const { service, handle } = createService()
+      await service.initialize()
+      installOnlineServer(service)
+      vi.spyOn(service, 'getStatus').mockResolvedValue(onlineStatus)
+      const phases: string[] = []
+      service.onRealtimeEvent((event) => {
+        if (event.type === 'conversation' && event.phase) phases.push(event.phase)
+      })
+      const send = vi.spyOn(service.getRequestRouter(), 'send').mockResolvedValue(undefined)
+      send.mockImplementationOnce(async (_, message) => {
+        await handle({
+          ...createCclinkEnvelope('stream_end', {
+            request_id: message.request_id,
+            trace_id: message.request_id,
+          }),
+          session_id: 'session-1',
+          msg_id: 'early',
+          ...(outcome === 'completed' ? { final_text: 'done' } : { error: 'failed' }),
+        })
+        if (outcome === 'failed') throw new Error('late receipt failure')
+      })
+      expect(await service.sendAgentMessage(remoteRef, 'session-1', 'one')).toEqual({
+        success: true,
+      })
+      expect(phases).toEqual(['started', outcome === 'completed' ? 'completed' : 'error'])
+      expect(service.listMessages('session-1').map((m) => m.type)).toEqual([
+        'user',
+        outcome === 'completed' ? 'agentText' : 'system',
+      ])
+      expect(await service.sendAgentMessage(remoteRef, 'session-1', 'two')).toEqual({
+        success: true,
+      })
+    },
+  )
+
+  it('rejects late image cancellation at the transport boundary', async () => {
+    const { service } = createService()
+    await service.initialize()
+    installOnlineServer(service)
+    const router = service.getRequestRouter()
+    router.attach(new ReceivingTransport())
+    vi.spyOn(service, 'getStatus').mockResolvedValue({
+      ...onlineStatus,
+      capabilities: {
+        ...onlineStatus.capabilities,
+        agent: { session: true, stream: true, imageInput: true },
+      },
+    })
+    const uploadId = '6e168c6e-82d8-4c8c-8092-1a366670c7e1'
+    const phases: string[] = []
+    service.onImageUploadProgress((progress) => phases.push(progress.phase))
+    const attempts: boolean[] = []
+    vi.spyOn(router, 'send').mockImplementation(async () => {
+      attempts.push(service.cancelAgentImageUpload(uploadId))
+    })
+    const result = await service.sendAgentMessage(
+      remoteRef,
+      'session-1',
+      '',
+      [{ id: 'img', name: 'one.png', mediaType: 'image/png', data: 'AQID', size: 3 }],
+      uploadId,
+    )
+    expect(attempts).toEqual([false])
+    expect(result).toEqual({ success: true })
+    expect(phases.at(-1)).toBe('completed')
+    expect(phases).not.toContain('cancelled')
+    router.detach()
+  })
+
   it('serializes simultaneous submissions before the first transport send settles', async () => {
     const { service } = createService()
     await service.initialize()

@@ -70,6 +70,40 @@ describe('agent resource context intent inference', () => {
     })
   })
 
+  it('uses the mounted page native summary and never the active automation target', async () => {
+    const getPageDiagnostics = vi.fn()
+    const getPassivePageDiagnostics = vi.fn((tabId) => ({
+      tabId,
+      url: 'http://127.0.0.1/work',
+      title: 'Fixture',
+      collectionScope: 'native-network',
+      consoleErrors: [],
+      networkIssues: [],
+      suspectedChallenges: [],
+    }))
+    const context = await buildAgentResourceContext({
+      message: '读取页面',
+      scope: { kind: 'all' },
+      browserTabId: 'A',
+      settings: DEFAULT_SETTINGS,
+      context: { workspaceRef: { kind: 'local', path: '/workspace/a' } },
+      browserManager: {
+        getViewWorkspaceKey: () => '/workspace/a',
+        getActiveViewIdForWorkspace: () => 'B',
+        getState: () => null,
+        getPassivePageDiagnostics,
+      } as never,
+      playwrightBridge: { onDemand: true, getPageDiagnostics } as never,
+    })
+    expect(context.activeBrowser).toMatchObject({
+      tabId: 'A',
+      isVisible: false,
+      collectionScope: 'native-network',
+    })
+    expect(getPageDiagnostics).not.toHaveBeenCalled()
+    expect(getPassivePageDiagnostics).toHaveBeenCalledWith('A')
+  })
+
   it('does not expose a browser owned by another project', async () => {
     const getPageDiagnostics = vi.fn(async () => ({
       url: 'https://www.zhihu.com/signin',

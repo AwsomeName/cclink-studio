@@ -66,6 +66,16 @@ describe('file context rename', () => {
 })
 
 describe('file context clipboard', () => {
+  it('offers bitmap copy separately from file copy only for supported image files', () => {
+    const copy = createFileContextCommands().find((item) => item.id === 'fileTree.copyImage')!
+    const image = { ...fileTarget, extension: '.AVIF' }
+    expect(copy.visible?.({ source: 'context-menu', target: image })).toBe(true)
+    expect(
+      copy.visible?.({ source: 'context-menu', target: { ...image, fileType: 'directory' } }),
+    ).toBe(false)
+    expect(copy.visible?.({ source: 'context-menu', target: fileTarget })).toBe(false)
+  })
+
   it('uses the same copy command for the menu and keyboard shortcut', async () => {
     const copyEntryToClipboard = vi.fn()
     useFsStore.setState({ copyEntryToClipboard })

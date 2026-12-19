@@ -29,7 +29,6 @@ export const agentImageSchema = z
         width: z.number().int().positive().max(MAX_AGENT_IMAGE_EDGE),
         height: z.number().int().positive().max(MAX_AGENT_IMAGE_EDGE),
         firstFrameOnly: z.boolean(),
-        requiresReview: z.boolean(),
       })
       .strict()
       .optional(),

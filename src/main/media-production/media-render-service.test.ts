@@ -218,15 +218,19 @@ describe('MediaRenderService', () => {
     )
     const service = new MediaRenderService(projectService(project))
 
-    const result = await service.listTasks(workspacePath, PROJECT_ID)
-
-    expect(result.success).toBe(true)
-    if (result.success) {
+    // Several readers can see the interrupted task at startup. Recovery must
+    // commit once, with all readers seeing the same result.
+    const results = await Promise.all(
+      Array.from({ length: 4 }, () => service.listTasks(workspacePath, PROJECT_ID)),
+    )
+    for (const result of results) {
+      expect(result.success).toBe(true)
       expect(result.tasks[0]).toMatchObject({
         status: 'failed',
         step: 'rendering-scenes',
         recovery: expect.stringContaining('重试'),
       })
+      expect(result.tasks).toEqual(results[0].tasks)
     }
   })
 })
@@ -244,7 +248,9 @@ async function waitForTerminal(
   const deadline = Date.now() + 3_000
   while (Date.now() < deadline) {
     const result = await service.listTasks(workspacePath, PROJECT_ID)
-    if (result.success && result.tasks[0]?.status === 'succeeded') return result.tasks[0] as never
+    if (!result.success) throw new Error(result.error.message)
+    if (result.tasks[0]?.status === 'failed') throw new Error(result.tasks[0].errorMessage)
+    if (result.tasks[0]?.status === 'succeeded') return result.tasks[0] as never
     await new Promise((resolve) => setTimeout(resolve, 10))
   }
   throw new Error('render did not finish')

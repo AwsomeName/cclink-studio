@@ -36,6 +36,28 @@ describe('M5 context action maintenance gates', () => {
     )
   })
 
+  it.each([
+    ['data:image/png;base64,iVBORw==', 'doc'],
+    ['https://example.com/image.png', undefined],
+  ] as const)(
+    'routes viewer image actions through the editor catalog for %s',
+    (imageSrc, tabId) => {
+      const result = resolveContextMenu({
+        commands: contextActionCommands,
+        contributions: contextActionContributions,
+        context: {
+          source: 'context-menu',
+          target: { kind: 'rendered-image', workspaceKey: null, tabId, imageSrc },
+        },
+      })
+      expect(result.failures).toEqual([])
+      expect(result.items.map(({ commandId, enabled }) => [commandId, enabled])).toEqual([
+        ['editor.copyImage', true],
+        ['editor.copyImageSource', true],
+      ])
+    },
+  )
+
   it('reports duplicate IDs, orphan owners, invalid groups, and uncovered targets', () => {
     const command = { id: 'duplicate', label: 'Duplicate', contextOnly: true, action: vi.fn() }
     const issues = validateContextActionCatalog({

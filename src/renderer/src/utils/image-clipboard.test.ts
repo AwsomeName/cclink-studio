@@ -25,9 +25,8 @@ describe('image clipboard', () => {
     await copyBase64ImageToClipboard('iVBORw==', 'image/png', environment)
 
     expect(environment.convertToPng).not.toHaveBeenCalled()
-    expect(environment.createClipboardItem).toHaveBeenCalledWith({
-      'image/png': expect.objectContaining({ type: 'image/png' }),
-    })
+    const written = vi.mocked(environment.createClipboardItem).mock.calls[0]![0]['image/png']
+    await expect(written).resolves.toMatchObject({ type: 'image/png' })
     expect(environment.write).toHaveBeenCalledWith([item])
   })
 
@@ -45,7 +44,8 @@ describe('image clipboard', () => {
     expect(environment.convertToPng).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'image/jpeg' }),
     )
-    expect(environment.createClipboardItem).toHaveBeenCalledWith({ 'image/png': png })
+    const written = vi.mocked(environment.createClipboardItem).mock.calls[0]![0]['image/png']
+    await expect(written).resolves.toBe(png)
     expect(environment.write).toHaveBeenCalledWith([item])
   })
 

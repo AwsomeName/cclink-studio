@@ -1,0 +1,587 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>一稿两投 · CCLink Studio</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        min-width: 0;
+      }
+      body {
+        margin: 0;
+        color: #17263c;
+        background: #f5f7fb;
+        font:
+          14px/1.7 -apple-system,
+          'PingFang SC',
+          sans-serif;
+      }
+      header,
+      nav,
+      .line,
+      footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      header {
+        padding: 12px 4%;
+        border-bottom: 1px solid #dce3ee;
+        background: white;
+      }
+      main {
+        max-width: 1180px;
+        margin: auto;
+        padding: 26px 3%;
+      }
+      h1,
+      h2,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: 24px;
+      }
+      h2 {
+        font-size: 17px;
+      }
+      small,
+      aside,
+      label {
+        color: #596c84;
+        font-size: 13px;
+      }
+      button,
+      textarea,
+      input {
+        font: inherit;
+        color: inherit;
+        border: 1px solid #ccd6e4;
+        border-radius: 7px;
+        background: white;
+        padding: 7px 13px;
+      }
+      button {
+        cursor: pointer;
+        font-size: 13px;
+      }
+      button:hover {
+        border-color: #2464ce;
+      }
+      button:disabled {
+        cursor: default;
+        opacity: 0.48;
+      }
+      button.active {
+        background: #205ac5;
+        color: white;
+        border-color: #205ac5;
+      }
+      nav {
+        margin: 20px 0;
+        justify-content: flex-start;
+        gap: 6px;
+      }
+      nav button {
+        font-weight: 600;
+        padding: 9px 22px;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 320px;
+        gap: 18px;
+      }
+      section,
+      aside {
+        border: 1px solid #dfe5ef;
+        border-radius: 12px;
+        background: #fff;
+        padding: 22px;
+        display: flex;
+        flex-direction: column;
+        gap: 15px;
+        align-self: start;
+      }
+      aside {
+        gap: 11px;
+      }
+      aside b {
+        color: #17263c;
+      }
+      textarea,
+      input {
+        width: 100%;
+        display: block;
+        margin-top: 6px;
+        line-height: 1.8;
+        padding: 10px 12px;
+      }
+      textarea {
+        resize: vertical;
+        min-height: 120px;
+      }
+      input {
+        font-size: 16px;
+        font-weight: 600;
+      }
+      textarea:read-only,
+      input:read-only {
+        background: #f7f9fb;
+      }
+      label {
+        display: block;
+      }
+      label :is(textarea, input) {
+        color: #1b304a;
+        font-size: 15px;
+      }
+      .note,
+      .warn,
+      .success {
+        background: #edf4ff;
+        color: #27508b;
+        border-radius: 8px;
+        padding: 12px 14px;
+        font-size: 13px;
+        overflow-wrap: anywhere;
+      }
+      .warn {
+        background: #fff5e4;
+        color: #8c4a07;
+      }
+      .success {
+        background: #e5f6ef;
+        color: #08704f;
+      }
+      .record {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        align-items: center;
+        text-align: left;
+        width: 100%;
+        gap: 4px;
+        padding: 12px;
+      }
+      .record.current {
+        border-color: #3573de;
+        background: #f0f6ff;
+      }
+      .record span {
+        text-align: right;
+        color: #235baf;
+      }
+      .record small {
+        grid-column: 1/-1;
+      }
+      .history {
+        border-top: 1px solid #dae1ee;
+        padding-top: 9px;
+        max-height: 215px;
+        overflow: auto;
+      }
+      summary {
+        cursor: pointer;
+        color: #235baf;
+      }
+      details p {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        margin: 8px 0;
+      }
+      footer {
+        justify-content: flex-end;
+      }
+      a {
+        color: #235baf;
+      }
+      #info {
+        color: #235baf;
+        min-height: 24px;
+        font-size: 13px;
+        margin-top: 14px;
+      }
+      @media (max-width: 800px) {
+        .grid {
+          grid-template-columns: 1fr;
+        }
+        main {
+          padding: 16px;
+        }
+        nav button {
+          padding: 7px 10px;
+        }
+        section,
+        aside {
+          padding: 15px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <b>CCLink Studio　 /　 公司推广</b>
+      <div class="line">
+        <small>离线原型 · 虚构账号 · 不会发稿</small><button data-act="reset">重新演示</button>
+      </div>
+    </header>
+    <main>
+      <small>折光 One　 /　 样机试戴记录</small>
+      <h1>一篇稿件，两个去向</h1>
+      <nav id="steps"></nav>
+      <div class="grid">
+        <section id="desk"></section>
+        <aside id="side"></aside>
+      </div>
+      <div role="status" id="info"></div>
+    </main>
+    <script>
+      const $ = (id) => document.getElementById(id)
+      const esc = (x) =>
+        String(x)
+          .replaceAll('&', '&amp;')
+          .replaceAll('<', '&lt;')
+          .replaceAll('>', '&gt;')
+          .replaceAll('"', '&quot;')
+      const btn = (act, text, primary = false, off = false) =>
+        '<button data-act="' +
+        act +
+        '" class="' +
+        (primary ? 'active' : '') +
+        '" ' +
+        (off ? 'disabled' : '') +
+        '>' +
+        text +
+        '</button>'
+      const note = (text, cls = 'note') => '<div class="' + cls + '">' + text + '</div>'
+      const field = (k, label, val, frozen = false) => {
+        let tag = k === 'title' ? 'input' : 'textarea'
+        return (
+          '<label>' +
+          label +
+          '<' +
+          tag +
+          ' id="' +
+          k +
+          '" ' +
+          (frozen ? 'readonly' : '') +
+          (tag === 'input'
+            ? ' value="' + esc(val) + '">'
+            : ' rows="6">' + esc(val) + '</textarea>') +
+          '</label>'
+        )
+      }
+      const sample = {
+        title: '六个人戴了两小时，右镜腿有点热',
+        body: '我们请六位同事试戴了两小时。连续录像二十分钟后，右侧铰链附近测得 41.2 ℃。\n\n续航提升了 30%。\n\n下一轮会复测不同室温下的表现。',
+      }
+      const init = () => ({
+        draft: { ...sample },
+        versions: [],
+        page: 0,
+        idx: 0,
+        channels: ['知乎', 'CSDN'].map((site, i) => ({
+          site,
+          account: i ? '研发手记' : '样机实验室',
+          state: '未接稿',
+          rev: 0,
+          tries: 0,
+          history: [],
+        })),
+      })
+      let z = init()
+      try {
+        z = JSON.parse(sessionStorage.getItem('cclink.handOff')) || z
+      } catch {}
+      const cur = () => z.channels[z.idx],
+        latest = () => z.versions.length,
+        equals = (a, b) => a && b && a.title === b.title && a.body === b.body
+      const locked = (x) => ['审核中', '回执未知', '公开已核验'].includes(x.state)
+      const unsupported = (x) => /续航提升了?\s*30\s*[%％]/.test(x.title + x.body)
+      const real = (x) => x.title.trim() && x.body.trim() && !unsupported(x)
+      function persist() {
+        try {
+          sessionStorage.setItem('cclink.handOff', JSON.stringify(z))
+        } catch {}
+      }
+      function card(x, i) {
+        return (
+          '<button data-act="channel' +
+          i +
+          '" class="record ' +
+          (z.page && z.idx === i ? 'current' : '') +
+          '"><b>' +
+          x.site +
+          '</b><span>' +
+          x.state +
+          '</span><small>' +
+          x.account +
+          ' · ' +
+          (x.rev ? '原稿 V' + x.rev : '未选版本') +
+          ' · 提交 ' +
+          x.tries +
+          ' 次</small></button>'
+        )
+      }
+      function render(msg = '') {
+        const x = cur(),
+          rev = latest(),
+          v = z.versions.at(-1),
+          draft = z.draft
+        $('steps').innerHTML = ['写稿', '投稿', '宣发']
+          .map((t, i) => btn('page' + i, '0' + (i + 1) + '　' + t, z.page === i))
+          .join('')
+        $('side').innerHTML =
+          '<div class="line"><b>原稿版本</b><small>' +
+          (v ? '已定稿 V' + rev : '尚未定稿') +
+          '</small></div>' +
+          btn('page0', '返回原稿' + (v && !equals(v, draft) ? ' · 有新修改' : '')) +
+          '<b>选择投稿目标</b>' +
+          z.channels.map(card).join('') +
+          (z.page === 0
+            ? note(
+                '<b>依据 · 试戴记录 §2</b><br>6 人试戴 2 小时。连续录像 20 分钟后，右侧铰链附近测得 41.2 ℃。未做续航对比。',
+              )
+            : '<small>点渠道切换。换稿、授权和提交只影响所选账号。</small>') +
+          '<div class="history"><b>最近记录</b>' +
+          z.channels
+            .flatMap((a) => a.history.map((h) => ({ ...h, site: a.site })))
+            .sort((a, b) => b.time - a.time)
+            .map(
+              (h) =>
+                '<details><summary>' +
+                h.site +
+                ' · ' +
+                h.event +
+                ' · V' +
+                h.rev +
+                '</summary><p>' +
+                esc(h.title + '\n' + h.body) +
+                '</p></details>',
+            )
+            .join('') +
+          '</div>'
+        let html = ''
+        if (z.page === 0) {
+          html =
+            '<div class="line"><h2>撰写原稿</h2><small>示例初稿 · 本标签自动保存</small></div>' +
+            field('title', '标题', draft.title) +
+            field('body', '正文 · 面向产品爱好者', draft.body) +
+            note('“续航提升了 30%”缺少对照测试。可删除原句，或改为待测。', 'warn').replace(
+              /^.*$/s,
+              (match) => (unsupported(draft) ? match : ''),
+            ) +
+            '<footer>' +
+            btn('fix', '改为「续航待测」', false, !unsupported(draft)) +
+            btn('save', '核对并定稿 V' + (rev + 1), true) +
+            '</footer>' +
+            (v
+              ? note(
+                  '已保存定稿 V' + rev + '。投稿时可单独选择目标，已交出的渠道稿保持原版。',
+                  'success',
+                ) + btn('page1', '拿定稿去投稿 →')
+              : '')
+        } else if (z.page === 1) {
+          html =
+            '<div class="line"><h2>' +
+            x.site +
+            ' · ' +
+            x.account +
+            '</h2><small>' +
+            x.state +
+            '　/　模拟提交 ' +
+            x.tries +
+            ' 次</small></div>'
+          if (!v)
+            html += note('先保存一版定稿，投稿才能收到标题和正文。') + btn('page0', '去写稿', true)
+          else if (!x.rev)
+            html +=
+              note('可用定稿 V' + rev + ' · ' + esc(v.title)) +
+              btn('take', '用 V' + rev + ' 生成渠道稿', true)
+          else {
+            const original = z.versions[x.rev - 1]
+            html +=
+              (x.rev < rev
+                ? note(
+                    '原稿已有 V' +
+                      rev +
+                      '。当前仍用 V' +
+                      x.rev +
+                      '。' +
+                      (locked(x)
+                        ? '请先核对原提交结果，不能覆盖已提交内容。'
+                        : '换版前请比对，原渠道稿会保留在最近记录。'),
+                    'warn',
+                  ) +
+                  '<details><summary>查看新版 V' +
+                  rev +
+                  '</summary><p>' +
+                  esc(v.title + '\n' + v.body) +
+                  '</p></details>' +
+                  (!locked(x) ? btn('take', '保留旧记录，改用 V' + rev) : '')
+                : '') +
+              '<details><summary>对照原稿 V' +
+              x.rev +
+              '</summary><p>' +
+              esc(original.title + '\n' + original.body) +
+              '</p></details>' +
+              field('title', '渠道标题 · 仅本账号', x.title, locked(x)) +
+              field('body', '渠道正文', x.body, locked(x))
+            if (x.state === '退回修改')
+              html += note('平台反馈示例　请在标题里注明这是样机测试。修改后须重新核对。', 'warn')
+            if (locked(x))
+              html += x.link
+                ? note('公开页已核验 · ' + x.link, 'success') + btn('page2', '生成分享文案', true)
+                : note('已提交，只读核验。请选择模拟平台返回的结果。') +
+                  '<footer>' +
+                  btn('unknown', '回执未知') +
+                  btn('reject', '平台退回') +
+                  btn('verified', '核验公开页', true) +
+                  '</footer>'
+            else
+              html +=
+                '<footer>' +
+                btn('draft', '模拟保存并核验草稿', false, x.state === '草稿已核验') +
+                btn('submit', '核对并模拟投稿', true) +
+                '</footer>'
+          }
+        } else {
+          html = '<h2>宣发去向</h2>' + z.channels.map(card).join('')
+          if (!x.link)
+            html +=
+              note(x.site + ' 尚无已核验的公开链接。可先准备摘要，或回到原投稿任务核验。') +
+              (x.rev || v
+                ? field(
+                    'blurb',
+                    '预热文案 · 仅本地准备',
+                    x.blurb ?? '下一篇研发手记会聊聊《' + (x.rev ? x.title : v.title) + '》。',
+                  )
+                : '') +
+              btn('page1', '查看本渠道投稿 →')
+          else
+            html +=
+              note(
+                '文案依据 ' + x.site + ' · ' + x.account + ' 公开版，来自原稿 V' + x.rev + '。',
+                'success',
+              ) +
+              field('share', '分享文案 · 可修改', x.share) +
+              '<footer>' +
+              btn('copy', '复制文案和示例链接', true) +
+              '</footer><small>复制不会触发转发，示例链接不能对外使用。</small>'
+        }
+        $('desk').innerHTML = html
+        $('info').textContent = msg
+        persist()
+      }
+
+      function log(x, event) {
+        x.history.push({ event, time: Date.now(), rev: x.rev, title: x.title, body: x.body })
+      }
+      document.addEventListener('input', (e) => {
+        const key = e.target.id
+        if (!['title', 'body', 'share', 'blurb'].includes(key)) return
+        const item = z.page === 0 ? z.draft : cur()
+        if (z.page === 1 && locked(item)) return
+        if (z.page === 1 && item.state !== '待核对') {
+          item.state = '待核对'
+          $('desk').querySelector('small').textContent = '内容已改 · 待重新核对'
+          const save = document.querySelector('[data-act=draft]')
+          if (save) save.disabled = false
+          $('side').querySelector('.current span').textContent = item.state
+        }
+        item[key] = e.target.value
+        if (z.page === 0) {
+          const error = unsupported(item)
+          document.querySelector('[data-act=fix]').disabled = !error
+          const w = $('desk').querySelector('.warn')
+          if (w) w.hidden = !error
+        }
+        persist()
+      })
+      document.addEventListener('click', async (e) => {
+        const action = e.target.closest('button')?.dataset.act
+        if (!action) return
+        const x = cur(),
+          rev = latest(),
+          v = z.versions.at(-1)
+        let msg = ''
+        if (action === 'reset') {
+          if (!confirm('重置本标签中的演示稿件和渠道记录？')) return
+          z = init()
+        } else if (action.startsWith('page')) z.page = +action.at(-1)
+        else if (action.startsWith('channel')) {
+          z.idx = +action.at(-1)
+          if (z.page !== 2) z.page = 1
+        } else if (action === 'fix') {
+          for (const k of ['title', 'body'])
+            z.draft[k] = z.draft[k].replace(/续航提升了?\s*30\s*[%％]/g, '续航表现仍待测试')
+        } else if (action === 'save') {
+          if (!real(z.draft)) msg = '请补齐标题与正文，先处理缺少依据的续航结论。'
+          else if (equals(v, z.draft)) msg = '与已定稿版本相同，未重复建立版本。'
+          else {
+            z.versions.push({ ...z.draft })
+            msg = '已定稿 V' + latest() + '，尚未提交到任何平台。'
+          }
+        } else if (action === 'take' && v && !locked(x)) {
+          if (x.rev) log(x, '保留换版前的稿件')
+          Object.assign(x, v, {
+            rev,
+            state: '待核对',
+            title: (z.idx ? '试戴实测｜' : '研发手记｜') + v.title,
+            blurb: undefined,
+          })
+          msg = '渠道稿仅改标题前缀。编辑不会修改原稿。'
+        } else if (['draft', 'submit'].includes(action) && !locked(x)) {
+          if (!real(x)) return render('请检查标题、正文和缺少依据的续航结论。')
+          const draft = action === 'draft'
+          if (
+            !confirm(
+              x.site +
+                ' · ' +
+                x.account +
+                ' · 原稿 V' +
+                x.rev +
+                '\n' +
+                x.title +
+                '\n\n' +
+                x.body +
+                '\n\n' +
+                (draft
+                  ? '仅模拟保存草稿，公开提交 0 次。'
+                  : '仅演示一次公开投稿，结果待平台核验。') +
+                '\n本地模拟，无真实外发。',
+            )
+          )
+            return
+          x.state = draft ? '草稿已核验' : '审核中'
+          if (!draft) x.tries++
+          log(x, x.state)
+        } else if (
+          ['unknown', 'reject', 'verified'].includes(action) &&
+          ['回执未知', '审核中'].includes(x.state)
+        ) {
+          x.state = { unknown: '回执未知', reject: '退回修改', verified: '公开已核验' }[action]
+          if (action === 'verified') {
+            x.link = 'https://example.invalid/' + (z.idx ? 'csdn' : 'zhihu') + '/v' + x.rev
+            x.share = '《' + x.title + '》\n' + x.body.split('\n')[0] + '\n完整记录见 ' + x.link
+          }
+          log(x, x.state + (action === 'reject' ? ' · 标题需注明样机测试' : ''))
+        } else if (action === 'copy') {
+          try {
+            await navigator.clipboard.writeText($('share').value)
+            $('info').textContent = '文案已复制，未转发。'
+          } catch {
+            $('share').select()
+            $('info').textContent = '已选中文案，请用键盘复制。'
+          }
+          return
+        }
+        render(msg)
+      })
+      render()
+    </script>
+  </body>
+</html>

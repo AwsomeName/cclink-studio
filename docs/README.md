@@ -184,6 +184,7 @@
 - [文档编辑器](features/document-editor.md) · [文档格式总览](features/wysiwyg-editor.md) · [Markdown 稳定化](features/markdown-editor-review-and-stabilization-plan.md) · [自动保存评估](features/document-autosave.md)。
 - [网站与账号重新设计](features/web-accounts-redesign.md) · [Slide Markdown](features/slide-markdown.md)：未实现。
 - [AI 工作浏览器路线](features/ai-work-browser.md) · [v0.1 工单](features/ai-work-browser-v0.1-tasks.md) · [浏览器新窗口接管](features/browser-popup-tabs-development-plan.md)：核心链路已实现。
+- [浏览器按需接管改造计划](features/browser-on-demand-automation-plan.md) · [第 0、1 阶段隔离验证](testing/browser-on-demand-stage-0-1.md) · [第 2 阶段生命周期验证](testing/browser-on-demand-stage-2.md) · [第 3 阶段任务与工具验证](testing/browser-on-demand-stage-3.md) · [第 4 阶段页面与会话验证](testing/browser-on-demand-stage-4.md) · [第 5 阶段事务与故障验证](testing/browser-on-demand-stage-5.md) · [第 6 阶段工作台与切换评估](testing/browser-on-demand-stage-6.md) · [兼容性验收清单](testing/browser-on-demand-automation.md)。
 - [平台自动化边界](features/platform-automation.md) · [发布恢复规则](features/article-publishing-restart-recovery.md) · [发布恢复开发方案](features/article-publishing-restart-recovery-development-plan.md) · [第 188 天发布记录](features/air-diary-platform-publishing-plan-2026-09-11.md)。
 
 ### 硬件、3D 与视频

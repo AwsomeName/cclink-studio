@@ -4,6 +4,29 @@ export interface ImageClipboardEnvironment {
   convertToPng(blob: Blob): Promise<Blob>
 }
 
+export async function copyRenderedImage(source: string): Promise<void> {
+  const data = inlineImageBlob(source)
+  if (data) return copyImageBlobToClipboard(Promise.resolve(data))
+  const result = await window.cclinkStudio.window.copyContextImage()
+  if (!result.success) throw new Error('图片已变化或未加载完成，请重新右键复制')
+}
+
+export function inlineImageBlob(source: string): Blob | null {
+  const data = /^data:(image\/[^;,]+)(?:;[^;,]*)*?;base64,(.*)$/is.exec(source)
+  return data ? base64ToBlob(data[2].replace(/\s+/g, ''), data[1].toLowerCase()) : null
+}
+
+export async function readLocalImage(path: string): Promise<{ content: string; mimeType: string }> {
+  const result = await window.cclinkStudio.fs.renderFile(path)
+  if (result.kind !== 'image') throw new Error('文件不是受支持的图片')
+  return result
+}
+
+export async function copyLocalImageToClipboard(path: string): Promise<void> {
+  const blob = readLocalImage(path).then(({ content, mimeType }) => base64ToBlob(content, mimeType))
+  await copyImageBlobToClipboard(blob)
+}
+
 export async function copyBase64ImageToClipboard(
   content: string,
   mimeType: string,
@@ -11,8 +34,7 @@ export async function copyBase64ImageToClipboard(
 ): Promise<void> {
   if (!mimeType.startsWith('image/')) throw new Error('当前内容不是图片')
   const source = base64ToBlob(content, mimeType)
-  const png = mimeType === 'image/png' ? source : await environment.convertToPng(source)
-  await environment.write([environment.createClipboardItem({ 'image/png': png })])
+  await copyImageBlobToClipboard(Promise.resolve(source), environment)
 }
 
 /**
@@ -54,14 +76,19 @@ function browserImageClipboardEnvironment(): ImageClipboardEnvironment {
 }
 
 async function convertToPng(source: Blob): Promise<Blob> {
-  const bitmap = await createImageBitmap(source)
+  // SVG (including viewBox-only drawings) and ICO are decoded by <img> even when
+  // createImageBitmap(blob) cannot decode them. Never inject SVG markup into the page.
+  const url = URL.createObjectURL(source)
   try {
+    const bitmap = new Image()
+    bitmap.src = url
+    await bitmap.decode()
     const canvas = document.createElement('canvas')
-    canvas.width = bitmap.width
-    canvas.height = bitmap.height
+    canvas.width = bitmap.naturalWidth
+    canvas.height = bitmap.naturalHeight
     const context = canvas.getContext('2d')
     if (!context) throw new Error('无法创建图片转换画布')
-    context.drawImage(bitmap, 0, 0)
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
     return await new Promise<Blob>((resolve, reject) => {
       canvas.toBlob(
         (blob) => (blob ? resolve(blob) : reject(new Error('图片转换为 PNG 失败'))),
@@ -69,6 +96,6 @@ async function convertToPng(source: Blob): Promise<Blob> {
       )
     })
   } finally {
-    bitmap.close()
+    URL.revokeObjectURL(url)
   }
 }

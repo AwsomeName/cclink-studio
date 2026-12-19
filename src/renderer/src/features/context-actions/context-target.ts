@@ -103,6 +103,7 @@ export type ContextTarget =
       status: string
     }
   | { kind: 'message-image'; workspaceKey: string | null; src: string; title: string }
+  | { kind: 'rendered-image'; workspaceKey: string | null; tabId?: string; imageSrc: string }
   | {
       kind: 'image-preview'
       workspaceKey: string | null
@@ -112,6 +113,7 @@ export type ContextTarget =
   | {
       /** A read-only Altium drawing; `component` is the PCB part under the pointer, if any. */
       kind: 'altium-drawing'
+      imageSrc?: string
       workspaceKey: string | null
       tabId: string
       filePath: string
@@ -205,6 +207,7 @@ export const CONTEXT_TARGET_KINDS = [
   'editor',
   'terminal',
   'image-preview',
+  'rendered-image',
   'message-image',
   'altium-drawing',
   'data-source',

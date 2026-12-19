@@ -10,7 +10,7 @@ import {
   McpToolHost,
   type ToolConfirmationInput,
 } from './tool-host'
-import type { ToolModule } from './types'
+import type { ToolExecutionContext, ToolModule } from './types'
 
 describe('McpToolHost tool session context', () => {
   let host: McpToolHost | null = null
@@ -198,6 +198,27 @@ describe('McpToolHost tool session context', () => {
     expect(cancelForRun).toHaveBeenCalledWith('conversation-1', 'run-1')
     expect(response.result.isError).toBe(true)
     expect(execute).not.toHaveBeenCalled()
+  })
+
+  it('releases borrowed resources without signalling run cancellation on normal completion', async () => {
+    const execute = vi.fn(
+      async (_name: string, _args: unknown, _context?: ToolExecutionContext) => ({
+        ok: true,
+      }),
+    )
+    host = new McpToolHost({
+      needsConfirmation: () => false,
+      requestConfirmation: vi.fn(async () => true),
+    })
+    host.registerModule(createModule(execute))
+    const port = await host.start()
+    const token = host.createToolSession({ conversationId: 'normal', agentRunId: 'normal' })
+    await callMcp(port, token, 'tools/call', { name: 'test_write', arguments: { value: 1 } })
+    const context = execute.mock.calls[0][2]
+    expect(context?.sessionEndSignal?.aborted).toBe(false)
+    host.releaseToolSession(token)
+    expect(context?.sessionEndSignal?.aborted).toBe(true)
+    expect(context?.abortSignal?.aborted).toBe(false)
   })
 
   it('signals an already-started cooperative tool when its exact run is cancelled', async () => {

@@ -39,7 +39,9 @@ export async function buildAgentResourceContext(
       : null
   const diagnostics =
     tabId && options.playwrightBridge
-      ? await options.playwrightBridge.getPageDiagnostics(tabId).catch(() => null)
+      ? options.playwrightBridge.onDemand
+        ? options.browserManager?.getPassivePageDiagnostics(tabId)
+        : await options.playwrightBridge.getPageDiagnostics(tabId).catch(() => null)
       : null
   const activeBrowser =
     tabId && diagnostics
@@ -71,7 +73,12 @@ export async function buildAgentResourceContext(
     mountedResourceIds: (options.context?.resources ?? [])
       .map((resource) => resource.id)
       .slice(0, 20),
-    notes: buildContextNotes(activeBrowser, inferTaskIntent(options.message)),
+    notes: [
+      ...buildContextNotes(activeBrowser, inferTaskIntent(options.message)),
+      ...(activeBrowser?.collectionScope === 'native-network'
+        ? ['网页按需接管。仅有标题、地址、控制台级别和网络异常摘要，未读取网页正文或响应内容。']
+        : []),
+    ],
   }
 }
 

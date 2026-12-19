@@ -162,6 +162,11 @@ function getModuleAvailability(
   }
   switch (moduleName) {
     case 'browser':
+      if (runtime.playwrightBridge?.onDemand) {
+        return runtime.browserManager && runtime.playwrightBridge.availableOnDemand
+          ? { available: true }
+          : { available: false, reason: '浏览器按需接管不可用' }
+      }
       return runtime.browserManager && runtime.playwrightBridge
         ? { available: true }
         : { available: false, reason: '浏览器自动化未连接' }

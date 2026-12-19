@@ -299,6 +299,18 @@ export class GitBackupService {
     return { fullName: visibility.fullName }
   }
 
+  async assertEmptyPrivateOrigin(remoteUrl: string): Promise<void> {
+    const { fullName } = await this.assertPrivateRepository(remoteUrl)
+    const parsed = parseGitHubHttpsRepository(remoteUrl)!
+    const token = this.getToken()
+    if (
+      !token ||
+      fullName.toLowerCase() !== (parsed.owner + '/' + parsed.name).toLowerCase() ||
+      (await this.githubClientFactory(token).hasBranchesOrTags(parsed.owner, parsed.name))
+    )
+      throw new GitBackupError('INVALID_REPOSITORY', '请使用没有分支和标签的空私有仓库')
+  }
+
   async getProjectStatus(workspacePath: string): Promise<GitBackupProjectStatus> {
     try {
       const resolvedPath = await this.resolveWorkspace(workspacePath)

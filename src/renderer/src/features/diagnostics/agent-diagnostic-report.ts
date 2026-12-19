@@ -1,3 +1,4 @@
+import { browserAutomationLines } from './browser-automation-diagnostic'
 import type {
   BrowserActionLog,
   BrowserDownloadRecord,
@@ -126,6 +127,7 @@ export function buildAgentDiagnosticMarkdown(input: AgentDiagnosticReportInput):
     `- 自动化 URL：${redactUrl(runtime?.playwrightUrl ?? '未知')}`,
     `- 自动化 Title：${redactText(runtime?.playwrightTitle ?? '未知')}`,
     `- Popup：${runtime?.popup ? `${runtime.popup.adoptionState} / ${runtime.popup.disposition}` : '否'}`,
+    ...browserAutomationLines(runtime),
     ...formatBindingWarning(runtime),
     `- 最近 Claim：${formatLastClaim(runtime)}`,
     '- 最近 URL：',
@@ -531,7 +533,9 @@ function formatDownloads(downloads: BrowserDownloadRecord[]): string[] {
 
 function formatPageDiagnostics(summary?: BrowserPageDiagnosticSummary | null): string[] {
   if (!summary) return ['- 页面诊断：不可用']
+  const native = summary.collectionScope === 'native-network'
   const lines = [
+    ...(native ? ['- 仅采集控制台级别和网络异常摘要，未读取正文、控制台原文或响应内容。'] : []),
     `- 当前 URL：${redactUrl(summary.url)}`,
     `- 当前标题：${redactText(summary.title || '未知')}`,
     `- 疑似挑战：${summary.suspectedChallenges.length > 0 ? summary.suspectedChallenges.join(', ') : '无'}`,
@@ -557,7 +561,7 @@ function formatPageDiagnostics(summary?: BrowserPageDiagnosticSummary | null): s
       }),
     )
   } else {
-    lines.push('- Network：无失败/4xx/5xx')
+    lines.push(native ? '- 主文档未记录加载失败' : '- Network：无失败/4xx/5xx')
   }
   if (summary.pageTextSample) {
     lines.push(`- 页面文本片段：${redactText(summary.pageTextSample)}`)
@@ -572,6 +576,8 @@ function formatBindingWarning(runtime?: BrowserRuntimeDiagnosticSummary | null):
       return ['- 警告：可视页面与自动化页面 URL 不一致，工具结果不可直接当作屏幕状态。']
     case 'tab_mismatch':
       return ['- 警告：可视 Tab、请求 Tab 与自动化 Tab 未对齐。']
+    case 'on_demand_idle':
+      return []
     case 'unclaimed':
       return ['- 警告：当前可视页面尚未绑定 Playwright Page，自动化不可用。']
     case 'view_missing':

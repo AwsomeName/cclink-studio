@@ -1,3 +1,4 @@
+import { canBorrowViewDebugger, serializeDebuggerAccess } from './browser-debugger-access'
 import {
   clipboard,
   dialog,
@@ -82,9 +83,13 @@ async function capturePng(
     if (image.isEmpty()) throw new Error('未能截取网页，请重试')
     return image.toPNG()
   }
+  return serializeDebuggerAccess(wc.debugger, () => captureFullPage(wc, parent))
+}
+
+async function captureFullPage(wc: WebContents, parent: BrowserWindow): Promise<Buffer> {
   const cdp = wc.debugger
   // Restoring a native view may briefly hold a session. Never detach another owner's client.
-  if (cdp.isAttached()) {
+  if (cdp.isAttached() && !canBorrowViewDebugger(cdp)) {
     await new Promise<void>((resolve) => {
       const released = () => {
         clearTimeout(timer)
@@ -96,8 +101,9 @@ async function capturePng(
     })
   }
   if (wc.isDestroyed()) throw new Error('网页已关闭')
-  if (cdp.isAttached()) throw new Error('当前页正被调试，请改用可见区域截图')
-  cdp.attach('1.3')
+  const borrowed = canBorrowViewDebugger(cdp)
+  if (!borrowed && cdp.isAttached()) throw new Error('当前页正被调试，请改用可见区域截图')
+  if (!borrowed) cdp.attach('1.3')
   let detached = false
   const onDetach = () => {
     detached = true
@@ -110,17 +116,20 @@ async function capturePng(
     const factor = screen.getDisplayMatching(parent.getBounds()).scaleFactor * wc.getZoomFactor()
     checkShotSize(width, height)
     checkShotSize(Math.ceil(width * factor), Math.ceil(height * factor))
-    if (detached) throw new Error('调试会话已变化，请重试')
+    if (detached || (borrowed && !canBorrowViewDebugger(cdp)))
+      throw new Error('调试会话已变化，请重试')
     const { data } = await cdp.sendCommand('Page.captureScreenshot', {
       format: 'png',
       fromSurface: true,
       captureBeyondViewport: true,
       clip: { x: 0, y: 0, width, height, scale: 1 },
     })
+    if (detached || (borrowed && !canBorrowViewDebugger(cdp)))
+      throw new Error('调试会话已变化，请重试')
     return Buffer.from(data, 'base64')
   } finally {
     cdp.removeListener('detach', onDetach)
-    if (!detached && !wc.isDestroyed() && cdp.isAttached()) cdp.detach()
+    if (!borrowed && !detached && !wc.isDestroyed() && cdp.isAttached()) cdp.detach()
   }
 }
 

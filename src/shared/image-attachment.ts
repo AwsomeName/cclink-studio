@@ -18,8 +18,6 @@ export interface TransientImageAttachment {
     width: number
     height: number
     firstFrameOnly: boolean
-    /** Significant resizing needs a user preview before this draft is submitted. */
-    requiresReview: boolean
   }
 }
 

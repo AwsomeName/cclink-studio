@@ -1,4 +1,9 @@
+import { canBorrowViewDebugger, serializeDebuggerAccess } from './browser-debugger-access'
+import { onDemandAutomation } from '../playwright/browser-automation-mode'
+
 interface DevToolsDebuggerClient {
+  once?(event: 'detach', callback: () => void): unknown
+  removeListener?(event: 'detach', callback: () => void): unknown
   isAttached(): boolean
   attach(protocolVersion?: string): void
   detach(): void
@@ -9,8 +14,6 @@ export interface VisualPageScaleResetResult {
   before: number | null
   after: number | null
 }
-
-const resetQueues = new WeakMap<object, Promise<VisualPageScaleResetResult>>()
 
 function readScale(result: unknown): number | null {
   if (!result || typeof result !== 'object') return null
@@ -29,14 +32,29 @@ async function readVisualPageScale(client: DevToolsDebuggerClient): Promise<numb
 
 async function performReset(client: DevToolsDebuggerClient): Promise<VisualPageScaleResetResult> {
   const attachedHere = !client.isAttached()
+  if (!attachedHere && onDemandAutomation && !canBorrowViewDebugger(client))
+    throw new Error('当前页面调试器已被占用')
   if (attachedHere) client.attach('1.3')
+  let lost = false
+  const onDetach = () => {
+    lost = true
+  }
+  client.once?.('detach', onDetach)
+  const check = () => {
+    if (lost || (!attachedHere && onDemandAutomation && !canBorrowViewDebugger(client)))
+      throw new Error('调试会话已变化')
+  }
   try {
     const before = await readVisualPageScale(client)
+    check()
     await client.sendCommand('Emulation.setPageScaleFactor', { pageScaleFactor: 1 })
+    check()
     const after = await readVisualPageScale(client)
+    check()
     return { before, after }
   } finally {
-    if (attachedHere && client.isAttached()) client.detach()
+    client.removeListener?.('detach', onDetach)
+    if (attachedHere && !lost && client.isAttached()) client.detach()
   }
 }
 
@@ -47,14 +65,15 @@ async function performReset(client: DevToolsDebuggerClient): Promise<VisualPageS
 export function resetVisualPageScale(
   client: DevToolsDebuggerClient,
 ): Promise<VisualPageScaleResetResult> {
-  const previous = resetQueues.get(client as object)
-  const current = (
-    previous ? previous.catch(() => ({ before: null, after: null })) : Promise.resolve()
-  ).then(() => performReset(client))
-  resetQueues.set(client as object, current)
-  const cleanup = (): void => {
-    if (resetQueues.get(client as object) === current) resetQueues.delete(client as object)
-  }
-  void current.then(cleanup, cleanup)
-  return current
+  return serializeDebuggerAccess(client, async () => {
+    const borrowed = canBorrowViewDebugger(client)
+    try {
+      return await performReset(client)
+    } catch (error) {
+      // Release can interrupt a native reset borrowed from a task. Only finish
+      // this idempotent reset if the debugger is free. Never reconnect the task.
+      if (!borrowed || client.isAttached()) throw error
+      return performReset(client)
+    }
+  })
 }

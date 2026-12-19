@@ -9408,6 +9408,17 @@ summary.agent-panel-activity-heading {
   margin-top: 6px;
 }
 
+.message-image-open {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  cursor: zoom-in;
+}
+
 .message-image-preview {
   display: block;
   width: auto;
@@ -9443,12 +9454,16 @@ summary.agent-panel-activity-heading {
   background: var(--bg-workbench);
 }
 
+.agent-message.user.has-images .single .message-image-open {
+  justify-self: end;
+}
+
 .agent-message.user.has-images .single .message-image-preview {
   width: auto;
+  min-width: min(44px, 100%);
   height: auto;
   max-height: 440px;
   aspect-ratio: auto;
-  justify-self: end;
 }
 
 .message-image-unavailable {
@@ -15950,6 +15965,12 @@ h6.file-preview-office-heading {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
+}
+.agent-image-preview-heading strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .agent-image-preview-scroll {
   max-height: 55vh;
@@ -15958,6 +15979,7 @@ h6.file-preview-office-heading {
 }
 .agent-image-preview-scroll img {
   display: block;
+  margin-inline: auto;
   max-width: 100%;
   height: auto;
 }

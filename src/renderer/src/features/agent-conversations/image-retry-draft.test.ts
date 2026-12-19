@@ -1,3 +1,4 @@
+import { startImageImport } from './image-import-jobs'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { useAgentStore, buildAgentConversationWorkspaceSnapshot } from '../../stores/agent-store'
 import { transientMessageResources } from './payload'
@@ -45,6 +46,26 @@ describe('image draft recovery on asynchronous Runtime failure', () => {
     expect(current().queuedMessages ?? []).toEqual([])
     expect(current().pendingImages).toEqual([image])
     expect(current().activeImageDraft).toBeUndefined()
+  })
+
+  it('keeps the previous run separate even before a new paste has decoded', async () => {
+    const { id, runId, current } = sent()
+    const store = useAgentStore.getState()
+    const later = { ...image, id: 'new' }
+    const importing = startImageImport(
+      'local:' + id,
+      [],
+      () => current().pendingImages ?? [],
+      (added) => store.addPendingImages(added, id),
+      async () => ({ attachments: [later], errors: [] }),
+    )
+    store.cancelStreaming(id, 'error', runId)
+    await importing
+    expect(current().pendingImages).toEqual([later])
+    expect(current().input).toBe('')
+    expect(current().queuedMessages).toMatchObject([
+      { content: '看看图片', pendingImages: [image] },
+    ])
   })
 
   it('preserves a newer draft and places the failed images in the paused queue', () => {

@@ -5,7 +5,10 @@ import {
   type BrowserDownloadsById,
 } from '../../../stores/browser-download-store'
 import type { Command } from '../../../stores/command-store'
-import { copyBase64ImageToClipboard } from '../../../utils/image-clipboard'
+import {
+  copyBase64ImageToClipboard,
+  copyLocalImageToClipboard,
+} from '../../../utils/image-clipboard'
 import { copyTextToClipboard } from '../../../utils/clipboard'
 import { useToastStore } from '../../../components/common/Toast'
 import { normalizeHttpUrl, openHttpUrlInNewBrowserTab } from '../../browser/browser-link-navigation'
@@ -40,6 +43,7 @@ function localSourcePath(src: string, workspaceKey: string | null): string | und
  * and the main process still decides whether the path may be read.
  */
 export function messageImageLocalPath(target: MessageImageTarget): string | undefined {
+  if (target.workspaceKey?.includes('://')) return
   const src = target.src.trim()
   if (!src || src.startsWith('//') || /[\0\r\n]/.test(src)) return
   let path: string | undefined
@@ -89,7 +93,7 @@ function availability(action: MessageImageAction, target: MessageImageTarget) {
     return url ? true : { enabled: false, reason: '缺少在线图片地址' }
   const saved = messageImageRecord(target, useBrowserDownloadStore.getState().downloads)
   if (saved && !saved.fileMissing) return true
-  if (action === 'copy' && url) return true
+  if (action === 'copy' && (url || messageImageLocalPath(target))) return true
   return { enabled: false, reason: '请先保存图片' }
 }
 
@@ -118,21 +122,20 @@ async function run(action: MessageImageAction, target: MessageImageTarget): Prom
     await openHttpUrlInNewBrowserTab({ url, title: target.title })
     return
   }
-  if (url && (action === 'copyUrl' || (action === 'copy' && (!saved || saved.fileMissing)))) {
-    if (
-      action === 'copy' &&
-      (await api.copyOpenImage({ sourceUrl: url, workspaceKey: target.workspaceKey }))
-    ) {
-      show('已复制图片', 'success')
-      return
-    }
+  if (url && action === 'copyUrl') {
     await copyTextToClipboard(url)
-    show(
-      action === 'copy'
-        ? '图片尚未保存，已复制图片地址。保存后可复制位图和路径。'
-        : '已复制图片地址',
-      'info',
+    show('已复制图片地址', 'info')
+    return
+  }
+  if (action === 'copy' && (!saved || saved.fileMissing)) {
+    const path = messageImageLocalPath(target)
+    if (path) await copyLocalImageToClipboard(path)
+    else if (
+      !url ||
+      !(await api.copyOpenImage({ sourceUrl: url, workspaceKey: target.workspaceKey }))
     )
+      throw new Error('消息中只有图片链接，请先打开或保存图片')
+    show('已复制图片', 'success')
     return
   }
   if (!saved || saved.fileMissing) throw new Error('请先保存图片')

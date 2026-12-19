@@ -2,8 +2,7 @@ import { EdaToolModule } from '../mcp/modules/eda'
 import { edaIpcEvents } from '../../shared/ipc/eda'
 import { ownerCodexCommand } from '../agent-core/tools/owner-codex-command'
 import { VideoToolModule } from '../mcp/modules/video'
-import { discoverCdpPort } from '../cdp/cdp-port-discovery'
-import { PlaywrightBridge } from '../playwright/playwright-bridge'
+import { startBrowserAutomation, stopBrowserAutomation } from './browser-automation'
 import { McpToolHost } from '../mcp/tool-host'
 import { BrowserToolModule } from '../mcp/modules/browser'
 import { EditorToolModule } from '../mcp/modules/editor'
@@ -66,39 +65,9 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
     console.error('[CCLink Studio] MCP 工具主机创建失败:', error)
   }
 
-  const browserWindowFailed =
-    runtime.capabilities.get('browser').state === 'failed' && !runtime.browserManager
-  if (browserWindowFailed) {
-    console.warn('[CCLink Studio] Browser 窗口能力已失败，跳过 CDP/Playwright 初始化')
-  } else {
-    try {
-      const cdpPort = await discoverCdpPort()
-      console.log(`[CCLink Studio] CDP 端口: ${cdpPort}`)
-
-      await runtime.browserDownloadStore?.load()
-      runtime.playwrightBridge = new PlaywrightBridge(
-        runtime.browserDownloadStore,
-        {
-          ready: () => runtime.capabilities.ready('browser'),
-          failed: (error) => runtime.capabilities.failed('browser', error),
-        },
-        (tabId) => runtime.browserTaskRuntime?.getActiveTaskForTab(tabId)?.status === 'running',
-      )
-      await runtime.playwrightBridge.connect(cdpPort)
-      console.log('[CCLink Studio] Playwright 已连接')
-
-      if (runtime.browserManager) {
-        runtime.browserManager.attachPlaywright(runtime.playwrightBridge)
-      }
-      registerBrowserCdpRecoverySmoke(runtime)
-      runtime.capabilities.ready('browser')
-    } catch (error) {
-      await runtime.playwrightBridge?.disconnect().catch(() => undefined)
-      runtime.playwrightBridge = null
-      runtime.capabilities.failed('browser', error)
-      console.error('[CCLink Studio] CDP/Playwright 初始化失败:', error)
-    }
-  }
+  await startBrowserAutomation(runtime)
+  if (runtime.playwrightBridge && !runtime.playwrightBridge.onDemand)
+    registerBrowserCdpRecoverySmoke(runtime)
 
   if (!runtime.toolHost) return
 
@@ -365,13 +334,12 @@ export async function shutdownAutomationRuntime(runtime: CclinkStudioRuntimeStat
   runtime.cclinkRemoteService?.setToolAuthorizationHost(null)
   await runShutdownStep('McpToolHost', () => runtime.toolHost?.stop())
   await runShutdownStep('CadModificationService', () => runtime.cadModificationService?.destroy())
-  await runShutdownStep('PlaywrightBridge', () => runtime.playwrightBridge?.disconnect())
+  await runShutdownStep('PlaywrightBridge', () => stopBrowserAutomation(runtime))
 
   runtime.editorModule = null
   runtime.agentDeviceManager = null
   runtime.toolHost = null
   runtime.cadModificationService = null
-  runtime.playwrightBridge = null
 }
 
 function registerBrowserCdpRecoverySmoke(runtime: CclinkStudioRuntimeState): void {

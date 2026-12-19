@@ -35,7 +35,6 @@ export function GitStatusBarItem({
   )
   const loading = useGitStore((state) => state.loading)
   const error = useGitStore((state) => state.error)
-  const loadWorkspace = useGitStore((state) => state.loadWorkspace)
   const refresh = useGitStore((state) => state.refresh)
   const openOperationDialog = useGitStore((state) => state.openOperationDialog)
   const operation = useGitStore((state) => state.operation)
@@ -54,10 +53,6 @@ export function GitStatusBarItem({
     setOpen(false)
     triggerRef.current?.focus()
   })
-
-  useEffect(() => {
-    void loadWorkspace(workspacePath)
-  }, [loadWorkspace, workspacePath])
 
   useEffect(() => {
     setOpen(false)

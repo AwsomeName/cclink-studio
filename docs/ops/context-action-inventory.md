@@ -1,6 +1,6 @@
 # 上下文操作区域库存
 
-> 状态：M5 事实源。日期：2026-07-29。
+> 状态：M5 事实源。日期：2026-12-19。
 
 ## 结论
 
@@ -8,11 +8,11 @@ CCLink Studio 只有一个 renderer 菜单 Host、一个瞬时菜单 Store 和�
 
 当前维护门禁统计：
 
-- Renderer context-menu owner：26 个组件或 Hook 文件（含 1 个仅隔离右键冒泡的控件文件）。
+- Renderer context-menu owner：30 个组件或 Hook 文件（含 1 个仅隔离右键冒泡的控件文件）。
 - Browser 原生菜单 owner：1 个主进程文件。
 - macOS 系统菜单栏由 `src/main/runtime/mac-command-menu.ts` 装配，只通过白名单调用现有命令，不提供右键菜单或弹出菜单。
 - ContextMenu Store owner：1 个。
-- 结构化 `ContextTarget`：26 种，全部有 contribution 覆盖。
+- 结构化 `ContextTarget`：28 种，全部有 contribution 覆盖。
 
 `pnpm verify:context-actions` 使用 TypeScript AST 校验 owner 文件；catalog 单元测试校验 command/contribution 唯一性、owner、分组、顺序和 target 覆盖。新增区域必须同时更新本库存和源码门禁。
 
@@ -20,7 +20,7 @@ CCLink Studio 只有一个 renderer 菜单 Host、一个瞬时菜单 Store 和�
 
 | 区域          | Target        | Renderer owner     | 结论                                                                                     |
 | ------------- | ------------- | ------------------ | ---------------------------------------------------------------------------------------- |
-| Project Strip | `project`     | `ProjectStrip.tsx` | 切换、路径、Finder、诊断、关闭                                                           |
+| Project Strip | `project` / `remote-workspace` | `ProjectStrip.tsx` | 本地和远程均可固定工作空间，本地另有路径、Finder、诊断等操作 |
 | Studio 顶栏设置 | `activity` | `App.tsx` | 设置入口复用统一菜单和键盘触发，执行既有设置命令 |
 | Activity Bar  | `activity`    | `ActivityBar.tsx`  | 打开区域、Sidebar 布局                                                                   |
 | Sidebar 容器  | `sidebar`     | `Sidebar.tsx`      | 创建、刷新、宽度、隐藏                                                                   |
@@ -38,11 +38,17 @@ CCLink Studio 只有一个 renderer 菜单 Host、一个瞬时菜单 Store 和�
 | --------------- | ------------------------------- | -------------------------------------------------------------- | ------------------------------------------ |
 | Source 编辑器   | `editor`                        | `SourceTextEditor.tsx`、`markdown-source-pane.tsx`（CodeMirror 鼠标及键盘入口） | 输入、选区、链接和图片命令                 |
 | Markdown 编辑器 | `editor` / `markdown-selection` | `MarkdownEditor.tsx`、`WorkbenchContent.tsx` | 复用编辑器 surface，不创建独立菜单         |
-| Altium 图纸预览 | `altium-drawing` | `AltiumPreview.tsx` | 通过统一菜单复制元件信息，或将元件、图纸挂载到会话 |
+| Markdown 原图查看器 | `rendered-image` | `MarkdownImage.tsx`、`MarkdownEditor.tsx` | 查看器将右键事件交给编辑器，按当前 Tab 和图片来源复用「复制图片」「复制图片来源」命令 |
+| 通用图片 | `rendered-image` | `use-register-context-actions.ts` | 文档级监听只处理已加载且未由专用菜单接管的图片，复用编辑器的两条图片命令 |
+| Altium 图纸预览 | `altium-drawing` | `AltiumPreview.tsx` | 复制图片、元件信息，或将元件、图纸挂载到会话 |
+| 网页截图 | `image-preview` | `use-page-screenshot.tsx` | 右键和复制按钮均取原始截图，预览缩放不改变复制尺寸 |
+| 隔离预览 | native image | `src/main/browser/browser-context-menu.ts` | 沙箱文档子帧与独立个人视图复用网页的图片复制命令，不向页面提供剪贴板接口 |
 | Agent 消息图片 | `message-image` | `MessageImageCard.tsx` | 保存、另存为、打开、复制位图/地址/已保存路径、Finder 定位 |
 | 图片预览        | `image-preview`                 | `FilePreview.tsx`                                              | 复制位图、复制路径和 Finder 定位；右键、快捷键和工具栏复用同一命令 |
 | Terminal        | `terminal`                      | `WorkbenchContent.tsx`                                         | 复制、粘贴、查找、清屏、挂载和生命周期     |
 | Agent Thread    | `thread`                        | `local-session-sidebar.tsx` / `session-sidebar-primitives.tsx` / `ConversationQuickSwitcher.tsx` | 切换、在 Workbench 打开、重命名、停止、诊断和关闭             |
+| CCLink 会话 | `remote-thread` | `ConversationQuickSwitcher.tsx` | 打开、在中间 Tab 打开、归档 |
+| CodexHost 会话 | `codexhost-thread` | `codexhost-session-list.tsx` 复用 `local-session-sidebar.tsx` 的行菜单 | 打开、重命名、停止指定轮次、归档和恢复 |
 | Agent Message   | `message`                       | `ConversationMessageRenderer.tsx`                              | 复制、Markdown、引用到 Composer            |
 | Agent 文本选区  | `conversation-selection`        | `use-conversation-selection-menu.ts`                           | 只复制选区                                 |
 | Browser 页面    | bounded native context          | `src/main/browser/browser-context-menu.ts`                     | Electron 原生菜单；图片可保存、另存为、复制位图或地址，并可定位已保存文件、复制路径  |

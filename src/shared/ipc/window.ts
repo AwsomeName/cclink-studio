@@ -89,6 +89,7 @@ export function isMenuCommand(value: unknown): value is MenuCommandId {
 export interface WindowApiContract {
   syncMenuKeys: (keys: MenuKeys) => Promise<WindowOperationResult>
   onMenuCommand: (callback: (command: MenuCommandId) => void) => () => void
+  copyContextImage: () => Promise<WindowOperationResult>
   recording: (command: RecordingCommand) => Promise<RecordingSnapshot>
   toggleFullscreen: () => Promise<ToggleFullscreenResult>
   setFullscreen: (fullscreen: boolean) => Promise<SetFullscreenResult>
@@ -123,6 +124,17 @@ export const windowIpc = {
       )
         throw new Error('无效的菜单键位')
       return [keys as MenuKeys]
+    },
+  ),
+  copyContextImage: defineIpcInvoke<[number, number], WindowOperationResult>(
+    'window:copyContextImage',
+    (args) => {
+      if (
+        args.length !== 2 ||
+        !args.every((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 100_000)
+      )
+        throw new Error('无效的图片位置')
+      return [args[0] as number, args[1] as number]
     },
   ),
   recording: defineIpcInvoke<[RecordingCommand], RecordingSnapshot>(

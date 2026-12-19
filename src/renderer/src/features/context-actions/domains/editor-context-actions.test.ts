@@ -130,6 +130,61 @@ describe('editor context commands on page-embedded editors', () => {
     expect(() => select.action({ source: 'context-menu' })).toThrow('编辑器目标已失效')
   })
 
+  it('copies the right-clicked picture independently of a diary text selection', async () => {
+    openHome()
+    const embedded = surface()
+    unregister = registerEditorContextSurface(EMBEDDED_ID, embedded, { embedded: true })
+    const write = vi.fn()
+    vi.stubGlobal('navigator', { clipboard: { write } })
+    vi.stubGlobal(
+      'ClipboardItem',
+      class {
+        constructor(readonly data: Record<string, Promise<Blob>>) {}
+      },
+    )
+    const context: CommandContext = {
+      source: 'context-menu',
+      target: {
+        kind: 'editor',
+        editorKind: 'markdown',
+        workspaceKey: '/diary',
+        tabId: EMBEDDED_ID,
+        filePath: '/diary/1125_周三.md',
+        dirty: false,
+        range: null,
+        imageSrc: 'data:image/png;base64,iVBORw==',
+      },
+    }
+    expect(command('editor.copyImage').visible?.(context)).toBe(true)
+    await command('editor.copyImage').action(context)
+    expect(embedded.copy).not.toHaveBeenCalled()
+    expect(write).toHaveBeenCalledOnce()
+    const blob = await write.mock.calls[0][0][0].data['image/png']
+    expect(blob).toMatchObject({ type: 'image/png', size: 4 })
+  })
+
+  it('copies network image pixels without forwarding a URL and rejects a stale editor', async () => {
+    openHome()
+    const target = {
+      kind: 'rendered-image' as const,
+      workspaceKey: '/diary',
+      tabId: EMBEDDED_ID,
+      imageSrc: 'https://example.com/photo.png',
+    }
+    const context: CommandContext = { source: 'context-menu', target }
+    const dispose = registerEditorContextSurface(EMBEDDED_ID, surface(), { embedded: true })
+    unregister = dispose
+    const copyContextImage = vi.fn().mockResolvedValue({ success: true })
+    vi.stubGlobal('window', { cclinkStudio: { window: { copyContextImage } } })
+    await command('editor.copyImage').action(context)
+    expect(copyContextImage).toHaveBeenCalledWith()
+    copyContextImage.mockResolvedValue({ success: false })
+    await expect(command('editor.copyImage').action(context)).rejects.toThrow('图片已变化')
+    expect(command('editor.copyImageSource').visible?.(context)).toBe(true)
+    dispose()
+    await expect(command('editor.copyImage').action(context)).rejects.toThrow('编辑器操作面已销毁')
+  })
+
   it('copies from an editor embedded in the active home page', async () => {
     openHome()
     const embedded = surface()

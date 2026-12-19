@@ -31,7 +31,7 @@ export function codexHostSteerReason(
   const last = state.steering[id]
   const draft = state.drafts[id] ?? EMPTY_DRAFT
   return (
-    imageImportBlockReason('codexhost:' + workspaceKey + ':' + id, draft.images) ??
+    imageImportBlockReason('codexhost:' + workspaceKey + ':' + id) ??
     followUpBlock({
       action,
       items: state.outboxes[id]?.items,

@@ -1,6 +1,6 @@
 # CCLink Studio「项目首页」产品逻辑
 
-> 当前本地首页见[项目记忆](./workspace-memory.md)。本文保留原项目说明的存储、编辑和远程只读兼容规则。
+> 当前本地首页见[项目记忆](./workspace-memory.md)，本地项目共用的「刷新项目」「Git 同步」入口见[首页工具栏](./git-sync-settings.md#从本地项目首页操作)。本文保留原项目说明的存储、编辑和远程只读兼容规则。
 > 适用范围：普通工作空间（本地 `general` 通用、本地 `electronics` 电子开发、远程 `cclink` / `codexhost` 工作空间）。`diary`（我的空间 / 日记）与 `company`（我的公司）继续使用各自既有专属首页，不在本文变更范围。
 
 ---

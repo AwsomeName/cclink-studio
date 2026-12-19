@@ -527,6 +527,10 @@ function AltiumDrawing({
       : undefined
     return {
       kind: 'altium-drawing',
+      imageSrc:
+        !loading && !error
+          ? (stage.current?.querySelector(':scope > img')?.getAttribute('src') ?? undefined)
+          : undefined,
       workspaceKey: menu.workspaceKey,
       tabId: menu.tabId,
       filePath: initial.path,
@@ -689,6 +693,7 @@ function AltiumDrawing({
         className="altium-stage"
         data-part-located={pickedComponent ? true : undefined}
         ref={stage}
+        data-image-stage
         tabIndex={0}
         aria-label="Altium 图纸，滚轮缩放，拖动平移"
         aria-busy={loading}

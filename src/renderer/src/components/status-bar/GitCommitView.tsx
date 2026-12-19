@@ -53,10 +53,11 @@ export function GitCommitView({
     stageablePaths.length > 0 && selectedStageableCount === stageablePaths.length
   const commitFileCount = new Set([...stagedPaths, ...selectedPaths]).size
   const prefs = useGitRemoteState(snapshot.workspacePath).prefs
-  const customRoot = useWorkspaceStore((s) =>
-    s.settingsSnapshot?.customSpace ? s.settingsSnapshot.workspacePath : undefined,
+  // The home toolbar can also bind an empty HTTPS origin on an ordinary local project.
+  const localRoot = useWorkspaceStore((s) =>
+    s.activeWorkspaceRef.kind === 'local' ? s.activeWorkspaceRef.path : undefined,
   )
-  const firstPush = needsInitialSpacePush(snapshot, customRoot)
+  const firstPush = needsInitialSpacePush(snapshot, localRoot)
   const warning = bigChangeWarning(snapshot, selectedPaths, prefs.commitWarning)
   const [reviewed, setReviewed] = useState(false)
   const warningKey = warning ? `${snapshot.revision}|${selectedPaths.length}` : ''

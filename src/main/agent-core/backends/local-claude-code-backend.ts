@@ -95,6 +95,8 @@ export interface BrowserPageSnapshot {
 }
 
 export interface BrowserAutomationHost {
+  readonly onDemand?: boolean
+  readonly availableOnDemand?: boolean
   getPage(): BrowserPageSnapshot | null
 }
 
@@ -356,9 +358,12 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
   ): string {
     const scope = this.scope
     const forceVisibleBrowser = options?.forceVisibleBrowser === true
-    const page = this.playwrightBridge.getPage()
+    const onDemand = this.playwrightBridge.onDemand
+    const page = onDemand ? null : this.playwrightBridge.getPage()
     const connected = page !== null
-    const currentUrl = page?.url() ?? 'about:blank'
+    const currentUrl = onDemand
+      ? (options?.resourceContext?.activeBrowser?.url ?? '未指定网页')
+      : (page?.url() ?? 'about:blank')
 
     // 按作用域过滤工具表（all = 全部；其余只列该域）
     const scopedTools = filterToolsByScope(this.toolHost.getToolsVisibleTo(context), scope)
@@ -461,7 +466,11 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     if (scope.kind === 'all' || scope.kind === 'browser') {
       sections.push(
         '### 当前浏览器状态',
-        `- Playwright 连接: ${connected ? '✅ 已连接' : '❌ 未连接'}`,
+        onDemand
+          ? this.playwrightBridge.availableOnDemand
+            ? '- Playwright 可按任务授权接管指定网页'
+            : '- Playwright 当前不可用'
+          : `- Playwright 连接: ${connected ? '✅ 已连接' : '❌ 未连接'}`,
         `- 当前页面 URL: ${currentUrl}`,
       )
       // browser scope 额外标注当前实例（all 不需要）

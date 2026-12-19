@@ -297,8 +297,23 @@ export function MarkdownEditor({
     () => ({
       documentPath: filePath,
       allowBase64: true,
+      onViewerContextMenu(event: React.MouseEvent<HTMLImageElement>) {
+        event.preventDefault()
+        event.stopPropagation()
+        useContextMenuStore.getState().show({
+          target: {
+            kind: 'rendered-image',
+            workspaceKey: workspaceRefKey(useWorkspaceStore.getState().activeWorkspaceRef),
+            tabId,
+            imageSrc: event.currentTarget.src,
+          },
+          x: event.clientX,
+          y: event.clientY,
+          focusReturn: event.currentTarget,
+        })
+      },
     }),
-    [filePath],
+    [filePath, tabId],
   )
 
   const extensions = useMemo(

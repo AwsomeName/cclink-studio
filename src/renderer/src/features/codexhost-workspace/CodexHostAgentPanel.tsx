@@ -262,8 +262,7 @@ function CodexHostController({
         }
       })
     if ((!message && attached.length === 0) || !canSend) return
-    if (imageImportBlockReason(imageScope, attached) || (attached.length && imagesUnavailable))
-      return
+    if (imageImportBlockReason(imageScope) || (attached.length && imagesUnavailable)) return
     if (!fullAccess && !chatConfirmed && !entry?.data?.chatEnabled) {
       setConsent({ draft: sourceDraft, harness })
       return
@@ -297,7 +296,7 @@ function CodexHostController({
         if (
           !isCurrent() ||
           latest.drafts[draftKey] !== sourceDraft ||
-          imageImportBlockReason(imageScope, attached)
+          imageImportBlockReason(imageScope)
         )
           return
         if (
@@ -313,7 +312,7 @@ function CodexHostController({
             const latest = useCodexHostSessionStore.getState()
             return (
               isCurrent() &&
-              !imageImportBlockReason(imageScope, attached) &&
+              !imageImportBlockReason(imageScope) &&
               latest.drafts[draftKey] === sourceDraft &&
               latest.links[workspaceRef.endpointId] === 'online' &&
               Boolean(latest.workspaces[workspaceRefKey(workspaceRef)!]?.data?.chatEnabled) &&
@@ -352,7 +351,7 @@ function CodexHostController({
         const openCreated =
           isCurrent() &&
           useCodexHostSessionStore.getState().drafts[draftKey] === sourceDraft &&
-          !imageImportBlockReason(imageScope, attached)
+          !imageImportBlockReason(imageScope)
         clearDraft()
         if (openCreated) store.select(workspaceRef, result.value.id)
         await store.loadWorkspace(workspaceRef)
@@ -659,11 +658,6 @@ function CodexHostController({
         getImages: () =>
           (useCodexHostSessionStore.getState().drafts[draftKey] ?? EMPTY_DRAFT).images,
         accept: (added) => setImages((current) => [...current, ...added]),
-        onApprove: (approved) =>
-          setImages((current) =>
-            current.map((image) => (image.id === approved.id ? approved : image)),
-          ),
-
         onRemove: (id) => setImages((current) => current.filter((image) => image.id !== id)),
       },
       onStop: stop,

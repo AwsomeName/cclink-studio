@@ -1,7 +1,40 @@
 import { describe, expect, it } from 'vitest'
-import { loadDiagnostic } from './browser-load-diagnostics'
+import { loadDiagnostic, observeBrowserLoadIssues } from './browser-load-diagnostics'
 
 describe('browser load diagnostics', () => {
+  it('shares one listener per Session and ignores stale releases and other views', () => {
+    let completed!: (details: Electron.OnCompletedListenerDetails) => void
+    let installs = 0
+    const session = {
+      webRequest: {
+        onCompleted: (fn: typeof completed) => {
+          completed = fn
+          installs++
+        },
+        onErrorOccurred: () => {},
+      },
+    } as unknown as Electron.Session
+    const hits: number[] = []
+    const release = observeBrowserLoadIssues(session, 1, () => hits.push(-1))
+    const current = observeBrowserLoadIssues(session, 1, () => hits.push(1))
+    const second = observeBrowserLoadIssues(session, 2, () => hits.push(2))
+    release()
+    const emit = (webContentsId: number, statusCode = 404) =>
+      completed({
+        webContentsId,
+        statusCode,
+        resourceType: 'xhr',
+      } as Electron.OnCompletedListenerDetails)
+    emit(1)
+    emit(2)
+    emit(1, 200)
+    current()
+    emit(1)
+    second()
+    emit(2)
+    expect(hits).toEqual([1, 2])
+    expect(installs).toBe(1)
+  })
   it('reports network facts without URL credentials, path, query, fragment or free-form errors', () => {
     const result = loadDiagnostic({
       id: 7,

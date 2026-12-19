@@ -57,15 +57,6 @@ export async function prepareAgentImage(file: File): Promise<PreparedAgentImage>
         const scale = initialScale * 0.8 ** attempt
         const width = Math.max(1, Math.round(originalWidth * scale))
         const height = Math.max(1, Math.round(originalHeight * scale))
-        // A very narrow long screenshot cannot be made readable by shrinking it further.
-        if (
-          scale < 1 &&
-          Math.max(originalWidth, originalHeight) / Math.min(originalWidth, originalHeight) >= 3 &&
-          Math.min(originalWidth, originalHeight) >= 400 &&
-          Math.min(width, height) < 200
-        ) {
-          throw new Error('图片过长，继续缩小会丢失文字细节，请分段截取后添加')
-        }
         canvas.width = width
         canvas.height = height
         context.drawImage(bitmap, 0, 0, width, height)
@@ -91,14 +82,11 @@ export async function prepareAgentImage(file: File): Promise<PreparedAgentImage>
               width,
               height,
               firstFrameOnly: header.firstFrameOnly,
-              requiresReview:
-                scale < 0.7 ||
-                (scale < 1 && Math.max(width, height) / Math.min(width, height) >= 3),
             },
           }
         }
       }
-      throw new Error('无法在清晰度预算内处理图片，请截取重点后重试')
+      throw new Error('图片处理后仍超出发送大小限制，请截取重点后重试')
     } finally {
       canvas.width = canvas.height = 1
     }

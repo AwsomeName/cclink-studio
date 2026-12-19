@@ -30,6 +30,31 @@ describe('registerWindowIpc', () => {
     expect(webContents.focus).toHaveBeenCalledOnce()
   })
 
+  it('copies only a bounded point from the foreground workbench, with app zoom applied', () => {
+    const sender = {
+      ...createWebContents(),
+      isDestroyed: () => false,
+      copyImageAt: vi.fn(),
+      getZoomFactor: () => 1.25,
+    }
+    const window = {
+      ...createMainWindow(sender),
+      isFocused: vi.fn(() => true),
+      getContentBounds: () => ({ width: 800, height: 600 }),
+    }
+    registerWindowIpc(window as never, createGuard(sender) as never)
+    const copy = mockIpcMain.handlers.get('window:copyContextImage')!
+    expect(() => copy({ sender: {} }, 10, 20)).toThrow('untrusted')
+    expect(() => copy({ sender }, -1, 20)).toThrow()
+    expect(() => copy({ sender }, NaN, 20)).toThrow()
+    expect(() => copy({ sender }, 'https://example.org/', 20)).toThrow()
+    expect(copy({ sender }, 640, 15).success).toBe(false)
+    window.isFocused.mockReturnValueOnce(false)
+    expect(copy({ sender }, 10, 20).success).toBe(false)
+    expect(copy({ sender }, 12, 20).success).toBe(true)
+    expect(sender.copyImageAt).toHaveBeenCalledExactlyOnceWith(15, 25)
+  })
+
   it('honors an exit requested while macOS is still entering fullscreen', () => {
     const webContents = createWebContents()
     const mainWindow = createMainWindow(webContents)

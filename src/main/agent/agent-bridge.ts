@@ -979,6 +979,7 @@ export class AgentBridge {
     tabId: string | null,
     workspaceKey: string | null,
   ): Promise<void> {
+    if (this.deps.playwrightBridge?.onDemand) return
     const visibleTabId = tabId ?? this.deps.browserManager?.getViewIdForWorkspace?.(workspaceKey)
     if (!visibleTabId) return
     this.assertBrowserWorkspace(visibleTabId, workspaceKey)
@@ -1508,14 +1509,15 @@ export class AgentBridge {
         )
         return false
       }
-      bridge.switchToPage(scope.instanceId).catch((err: Error) => {
-        // Phase 1：实例尚未在 PlaywrightBridge 登记（claimPageForView 在 Phase 2 接线）
-        // 不阻断收窄——工具表/allowedTools 仍按 browser 收窄，Agent 用当前活跃页
-        console.warn(
-          `[AgentBridge] switchToPage(${scope.instanceId}) 失败，降级用当前活跃页:`,
-          err.message,
-        )
-      })
+      if (!bridge.onDemand)
+        bridge.switchToPage(scope.instanceId).catch((err: Error) => {
+          // Phase 1：实例尚未在 PlaywrightBridge 登记（claimPageForView 在 Phase 2 接线）
+          // 不阻断收窄——工具表/allowedTools 仍按 browser 收窄，Agent 用当前活跃页
+          console.warn(
+            `[AgentBridge] switchToPage(${scope.instanceId}) 失败，降级用当前活跃页:`,
+            err.message,
+          )
+        })
     }
 
     this.runtime.setScope(scope, conversationId)
@@ -1832,6 +1834,9 @@ export class AgentBridge {
     const runtime = this.deps.browserTaskRuntime
     if (!runtime) return null
 
+    const identity = this.deps.playwrightBridge?.onDemand
+      ? this.deps.browserManager?.getViewRuntimeIdentity(tabId)
+      : null
     const goal = browserTaskGoal(message, '浏览器任务')
     const sessionId = this.runtime.getStatus(conversationId).sessionId
     // 先固定用户指定的 Tab，首次网页工具调用再从账号服务核实归属并取得租约。
@@ -1845,6 +1850,10 @@ export class AgentBridge {
         agentRunId,
         agentSessionRef: this.getSessionDiagnosticRef(sessionId),
         profileId: this.deps.browserManager?.getViewProfileId(tabId) ?? null,
+        ...(identity && {
+          browserViewRuntimeGeneration: identity.browserViewRuntimeGeneration,
+          webContentsId: identity.webContentsId,
+        }),
       },
     })
     this.activeBrowserTaskIds.set(conversationId, task.id)

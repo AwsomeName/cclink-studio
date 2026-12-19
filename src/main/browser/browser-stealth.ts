@@ -1,5 +1,5 @@
 import type { Session } from 'electron'
-import { installBrowserLoadDiagnostics } from './browser-load-diagnostics'
+import { installBrowserRequestObservers } from './browser-load-diagnostics'
 
 const configuredSessions = new WeakSet<Session>()
 
@@ -26,7 +26,7 @@ export function normalizeDesktopUserAgent(userAgent: string): string {
 export function installBrowserCompatibilityHeaders(session: Session): void {
   if (configuredSessions.has(session)) return
   configuredSessions.add(session)
-  installBrowserLoadDiagnostics(session)
+  const posts = installBrowserRequestObservers(session)
 
   session.webRequest.onBeforeSendHeaders((details, callback) => {
     const headers = { ...details.requestHeaders }
@@ -42,6 +42,9 @@ export function installBrowserCompatibilityHeaders(session: Session): void {
       headers['Accept-Language'] = ACCEPT_LANGUAGE
     }
 
-    callback({ requestHeaders: headers })
+    if (!posts) return callback({ requestHeaders: headers })
+    posts.beforeSend(details, (send) =>
+      callback(send ? { requestHeaders: headers } : { cancel: true }),
+    )
   })
 }

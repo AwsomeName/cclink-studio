@@ -8,6 +8,7 @@ import { editedComponents, type ComponentChanges } from './space-source'
 import type { SpaceFolders } from './space-documents'
 import type { SpaceApi } from './space-api'
 import { maxData, ProjectProblem } from './personal-project'
+import { installIsolatedImageMenu } from '../browser/browser-context-menu'
 
 export const resources = join(__dirname, 'personal-app')
 const scheme = 'studio-personal'
@@ -236,6 +237,11 @@ export class PersonalView {
       },
     })
     const wc = this.view.webContents
+    installIsolatedImageMenu(
+      this.win,
+      wc,
+      () => this.mounted && !this.closed && this.options.valid(),
+    )
     wc.setWindowOpenHandler(() => ({ action: 'deny' }))
     wc.on('will-navigate', (e) => e.preventDefault())
     wc.on('will-frame-navigate', (e) => e.preventDefault())

@@ -349,10 +349,10 @@ export class BrowserDownloadStore {
     return record
   }
 
-  async waitForDownloadCompletion(id: string): Promise<void> {
+  async waitForDownloadCompletion(id: string, signal?: AbortSignal): Promise<void> {
     const record = this.requireDownload(id)
     if (record.status === 'downloading' || record.status === 'pending')
-      await once(this.nativeEvents, `done:${id}`)
+      await once(this.nativeEvents, `done:${id}`, { signal })
     if (record.status !== 'completed') throw new Error(record.errorMessage || '下载没有完成')
   }
 

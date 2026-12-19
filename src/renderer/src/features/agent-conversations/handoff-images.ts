@@ -8,7 +8,7 @@ import { previewImages } from './image-retry-draft'
 export function matchesQuotaDraft(c: AgentConversationState, last: AgentMessage) {
   const resources = last.resources ?? []
   const draft = c.pendingImages ?? []
-  if (imageImportBlockReason('local:' + c.id, draft)) return false
+  if (imageImportBlockReason('local:' + c.id)) return false
   if (!resources.length) return !c.input && !draft.length
   return (
     c.input === last.rawText &&

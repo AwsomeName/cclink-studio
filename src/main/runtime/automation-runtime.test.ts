@@ -3,16 +3,31 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   registered: [] as string[],
   meshyFails: false,
+  onDemand: false,
+  connector: vi.fn(),
+  connect: vi.fn(),
+  disconnect: vi.fn(),
   discoverCdpPort: vi.fn<() => Promise<number>>(),
   start: vi.fn<() => Promise<number>>(),
   registerEditorIpc: vi.fn(),
 }))
 
+vi.mock('../playwright/browser-automation-mode', () => ({
+  get onDemandAutomation() {
+    return mocks.onDemand
+  },
+}))
+vi.mock('../playwright/in-process-playwright', () => ({ createViewConnector: mocks.connector }))
 vi.mock('../cdp/cdp-port-discovery', () => ({
   discoverCdpPort: mocks.discoverCdpPort,
 }))
 vi.mock('../playwright/playwright-bridge', () => ({
-  PlaywrightBridge: class PlaywrightBridge {},
+  PlaywrightBridge: class PlaywrightBridge {
+    onDemand = mocks.onDemand
+    availableOnDemand = mocks.onDemand
+    connect = mocks.connect
+    disconnect = mocks.disconnect
+  },
 }))
 vi.mock('../ipc/editor-ipc', () => ({ registerEditorIpc: mocks.registerEditorIpc }))
 vi.mock('../mcp/tool-host', () => ({
@@ -93,14 +108,87 @@ vi.mock('../android/agent-device-manager', () => ({
 
 import { createRuntimeState } from './app-runtime'
 import { bootstrapAutomationRuntime } from './automation-runtime'
+import { stopBrowserAutomation } from './browser-automation'
+import { configureAppCommandLine } from './app-lifecycle'
 
 describe('bootstrapAutomationRuntime', () => {
   beforeEach(() => {
     mocks.registered.length = 0
     mocks.meshyFails = false
+    mocks.onDemand = false
+    mocks.connector.mockReset()
+    mocks.connect.mockReset()
+    mocks.disconnect.mockReset()
     mocks.discoverCdpPort.mockReset().mockRejectedValue(new Error('CDP unavailable'))
     mocks.start.mockReset().mockResolvedValue(43123)
     mocks.registerEditorIpc.mockClear()
+  })
+
+  it('keeps port startup, connection and registration in the ordinary build', async () => {
+    const appendSwitch = vi.fn()
+    configureAppCommandLine({ commandLine: { appendSwitch } } as never)
+    expect(appendSwitch).toHaveBeenCalledWith('remote-debugging-port', '0')
+    const runtime = createAutomationRuntime()
+    const manager = { attachPlaywright: vi.fn(), detachPlaywright: vi.fn() }
+    runtime.browserManager = manager as never
+    mocks.discoverCdpPort.mockResolvedValue(12345)
+    await bootstrapAutomationRuntime(runtime)
+    expect(mocks.connect).toHaveBeenCalledWith(12345)
+    expect(mocks.connector).not.toHaveBeenCalled()
+    expect(manager.attachPlaywright).toHaveBeenCalledWith(runtime.playwrightBridge)
+    expect(mocks.registered).toContain('browser')
+    await stopBrowserAutomation(runtime)
+    expect(manager.detachPlaywright).toHaveBeenCalledOnce()
+    expect(mocks.disconnect).toHaveBeenCalledOnce()
+  })
+
+  it('registers the browser module while idle without discovery or a connection', async () => {
+    mocks.onDemand = true
+    const commandLine = { appendSwitch: vi.fn(), removeSwitch: vi.fn() }
+    configureAppCommandLine({ commandLine } as never)
+    expect(commandLine.removeSwitch).toHaveBeenCalledWith('remote-debugging-port')
+    expect(commandLine.removeSwitch).toHaveBeenCalledWith('remote-debugging-pipe')
+    expect(commandLine.appendSwitch.mock.calls.map(([name]) => name)).toEqual(['enable-features'])
+    const runtime = createAutomationRuntime()
+    const load = vi.fn()
+    runtime.browserDownloadStore = { load } as never
+    const manager = { attachPlaywright: vi.fn(), detachPlaywright: vi.fn() }
+    runtime.browserManager = manager as never
+    await bootstrapAutomationRuntime(runtime)
+    expect(load).toHaveBeenCalledOnce()
+    expect(mocks.connector).toHaveBeenCalledOnce()
+    expect(mocks.discoverCdpPort).not.toHaveBeenCalled()
+    expect(mocks.connect).not.toHaveBeenCalled()
+    expect(mocks.registered.filter((name) => name === 'browser')).toHaveLength(1)
+    expect(runtime.capabilities.get('browser').state).toBe('ready')
+    await stopBrowserAutomation(runtime)
+    await stopBrowserAutomation(runtime)
+    expect(manager.detachPlaywright).toHaveBeenCalledOnce()
+    expect(mocks.disconnect).toHaveBeenCalledOnce()
+    expect(runtime.playwrightBridge).toBeNull()
+  })
+
+  it('keeps downloads and other tools when the private API check fails, without falling back', async () => {
+    mocks.onDemand = true
+    mocks.connector.mockImplementation(() => {
+      throw new Error('incompatible')
+    })
+    const runtime = createAutomationRuntime()
+    const load = vi.fn()
+    runtime.browserDownloadStore = { load } as never
+    runtime.browserManager = { attachPlaywright: vi.fn() } as never
+    await bootstrapAutomationRuntime(runtime)
+    expect(runtime.capabilities.get('browser')).toMatchObject({
+      state: 'failed',
+      reason: 'incompatible',
+    })
+    expect(runtime.capabilities.get('mcp').state).toBe('ready')
+    expect(runtime.capabilities.get('editor').state).toBe('ready')
+    expect(load).toHaveBeenCalledOnce()
+    expect(runtime.playwrightBridge).toBeNull()
+    expect(mocks.registered).not.toContain('browser')
+    expect(mocks.discoverCdpPort).not.toHaveBeenCalled()
+    expect(mocks.connect).not.toHaveBeenCalled()
   })
 
   it('keeps MCP and Editor ready when Playwright initialization fails', async () => {

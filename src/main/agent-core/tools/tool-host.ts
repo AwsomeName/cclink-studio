@@ -84,7 +84,10 @@ export class McpToolHost {
   private readonly authorizationBroker: AgentToolAuthorizationBroker
   /** 单轮 Agent 进程 → CCLink Studio 会话的短期映射 */
   private readonly toolSessions = new Map<string, ToolExecutionContext>()
-  private readonly toolSessionAbortControllers = new Map<string, AbortController>()
+  private readonly toolSessionAbortControllers = new Map<
+    string,
+    { cancel: AbortController; release: AbortController }
+  >()
   private readonly cancelledToolSessions = new WeakSet<ToolExecutionContext>()
   /** 已进入本机工具处理链的调用；取消终态必须等这些调用全部结束。 */
   private readonly activeToolCalls = new WeakMap<ToolExecutionContext, Set<Promise<unknown>>>()
@@ -201,9 +204,14 @@ export class McpToolHost {
    */
   createToolSession(context: Omit<ToolExecutionContext, 'confirmationGranted'>): string {
     const token = randomUUID()
-    const abortController = new AbortController()
-    this.toolSessions.set(token, { ...context, abortSignal: abortController.signal })
-    this.toolSessionAbortControllers.set(token, abortController)
+    const cancel = new AbortController()
+    const release = new AbortController()
+    this.toolSessions.set(token, {
+      ...context,
+      abortSignal: cancel.signal,
+      sessionEndSignal: AbortSignal.any([cancel.signal, release.signal]),
+    })
+    this.toolSessionAbortControllers.set(token, { cancel, release })
     return token
   }
 
@@ -213,6 +221,7 @@ export class McpToolHost {
     if (context?.conversationId && context.agentRunId)
       this.authorizationBroker.finishRun(context.conversationId, context.agentRunId)
     this.toolSessions.delete(token)
+    this.toolSessionAbortControllers.get(token)?.release.abort()
     this.toolSessionAbortControllers.delete(token)
   }
 
@@ -220,7 +229,7 @@ export class McpToolHost {
   async cancelToolSession(token: string): Promise<void> {
     const context = this.toolSessions.get(token)
     this.toolSessions.delete(token)
-    this.toolSessionAbortControllers.get(token)?.abort()
+    this.toolSessionAbortControllers.get(token)?.cancel.abort()
     this.toolSessionAbortControllers.delete(token)
     if (!context) return
     this.cancelledToolSessions.add(context)
@@ -335,7 +344,7 @@ export class McpToolHost {
       this.httpServer.close()
       this.httpServer = null
     }
-    for (const controller of this.toolSessionAbortControllers.values()) controller.abort()
+    for (const { cancel } of this.toolSessionAbortControllers.values()) cancel.abort()
     this.toolSessions.clear()
     this.toolSessionAbortControllers.clear()
     console.log('[McpToolHost] 已关闭')

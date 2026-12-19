@@ -22,6 +22,8 @@ import {
   projectRelativePath,
 } from '../../work-task/work-task-actions'
 import { mountFileResource } from '../../agent-conversations/mount-file'
+import { isImageFileExtension } from '@shared/file-types'
+import { copyLocalImageToClipboard } from '../../../utils/image-clipboard'
 
 type FileTarget = Extract<ContextTarget, { kind: 'file' }>
 type TabTarget = Extract<ContextTarget, { kind: 'tab' }>
@@ -348,6 +350,21 @@ export function createFileContextCommands(): Command[] {
         if (!renamed) {
           throw new Error(useFsStore.getState().operationError ?? '文件重命名失败')
         }
+      },
+    },
+    {
+      id: 'fileTree.copyImage',
+      label: '复制图片',
+      contextOnly: true,
+      category: '文件',
+      visible: (context) => {
+        const target = fileTarget(context)
+        return target?.fileType === 'file' && isImageFileExtension(target.extension)
+      },
+      action: async (context) => {
+        const target = requireFileTarget(context)
+        await copyLocalImageToClipboard(target.path)
+        useToastStore.getState().show('图片已复制', 'success')
       },
     },
     {
@@ -691,6 +708,13 @@ export const fileMenuContributions: MenuContribution[] = [
       ariaLabel: '重命名文件或文件夹',
       initialValue: (context) => fileTarget(context)?.name ?? '',
     },
+  },
+  {
+    id: 'file.copy-image',
+    targetKinds: ['file'],
+    group: '40-copy',
+    order: 5,
+    commandId: 'fileTree.copyImage',
   },
   {
     id: 'file.copy-entry',

@@ -275,7 +275,7 @@ export function ContextMenuHost(): React.ReactElement | null {
       className={`context-menu unified-context-menu ${editingContributionId ? 'renaming' : ''}`}
       role="menu"
       aria-label="上下文菜单"
-      style={{ position: 'fixed', left: position.left, top: position.top, zIndex: 10000 }}
+      style={{ position: 'fixed', left: position.left, top: position.top, zIndex: 10100 }}
       onKeyDown={handleKeyDown}
     >
       <div className="context-menu-items">

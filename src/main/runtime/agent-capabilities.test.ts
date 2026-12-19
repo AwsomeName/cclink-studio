@@ -44,6 +44,22 @@ describe('getAgentCapabilities', () => {
     })
   })
 
+  it('reports idle on-demand availability separately from a stopped bridge or failed tools', () => {
+    const runtime = createRuntimeState(true)
+    runtime.toolHost = {
+      getRegisteredModules: () => [{ name: 'browser', enabled: true, tools: [] }],
+    } as never
+    runtime.browserManager = {} as never
+    const bridge = { onDemand: true, availableOnDemand: true, isConnected: () => false }
+    runtime.playwrightBridge = bridge as never
+    runtime.capabilities.ready('browser')
+    expect(getAgentToolModules(runtime)[0].available).toBe(true)
+    bridge.availableOnDemand = false
+    expect(getAgentToolModules(runtime)[0].available).toBe(false)
+    runtime.capabilities.failed('browser', new Error('registration failed'))
+    expect(getAgentToolModules(runtime)[0].reason).toBe('registration failed')
+  })
+
   it('makes Markdown illustration available when any image provider is configured', () => {
     const runtime = createRuntimeState(true)
     runtime.toolHost = {

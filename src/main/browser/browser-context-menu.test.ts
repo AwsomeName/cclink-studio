@@ -46,6 +46,32 @@ function webContents() {
 describe('browser context menu', () => {
   beforeEach(() => vi.clearAllMocks())
 
+  it.each(['data:image/png;base64,AA==', 'blob:https://example.com/image-id'])(
+    'copies pixels without forwarding a non-navigable source %s',
+    (srcURL) => {
+      const target = normalizeBrowserContext(
+        { workspaceKey: null, tabId: 'tab-1', profileId: null },
+        'https://example.com/',
+        { mediaType: 'image', hasImageContents: true, srcURL, x: 25, y: 30 },
+      )!
+      const wc = { ...webContents(), copyImageAt: vi.fn() }
+      const validate = vi.fn(() => true)
+      const menu = buildBrowserContextMenuTemplate({
+        context: target,
+        webContents: wc as never,
+        validate,
+        requestOpenTab: vi.fn(),
+        requestAgentMount: vi.fn(),
+      })
+      expect(menu.some((item) => item.id === 'copy-image-url')).toBe(false)
+      const copy = menu.find((item) => item.id === 'copy-image')!
+      copy.click?.({} as never, {} as never, {} as never)
+      validate.mockReturnValue(false)
+      copy.click?.({} as never, {} as never, {} as never)
+      expect(wc.copyImageAt).toHaveBeenCalledExactlyOnceWith(25, 30)
+    },
+  )
+
   it('bounds text and rejects executable URLs before building a context', () => {
     const parsed = normalizeBrowserContext(
       { workspaceKey: '/workspace/a', tabId: 'tab-1', profileId: null },

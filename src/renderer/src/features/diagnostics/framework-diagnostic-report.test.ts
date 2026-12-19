@@ -253,6 +253,20 @@ describe('collectFrameworkDiagnosticReport', () => {
             visibleTabId: 'browser-tab',
             visibleUrl: 'https://register.ccopyright.com.cn/login.html?token=secret',
             visibleTitle: '登录',
+            automationConnection: {
+              mode: 'on-demand',
+              pageCount: 1,
+              lastReconnectError: 'never-export-error-detail',
+              view: {
+                grant: 4,
+                source: 'task',
+                state: 'attached',
+                generation: 7,
+                readyMs: 42,
+                reconnects: 1,
+                debuggerListeners: 2,
+              },
+            },
             profileId: 'profile-secret',
             viewState: { viewMode: 'desktop', zoomMode: 'fit', zoomFactor: 1 },
             popup: null,
@@ -299,6 +313,9 @@ describe('collectFrameworkDiagnosticReport', () => {
 
     expect(report).toContain('## 当前浏览器页面')
     expect(report).toContain('页面绑定：matched')
+    expect(report).toContain('本页授权 #4')
+    expect(report).toContain('就绪 42 ms')
+    expect(report).not.toContain('never-export-error-detail')
     expect(report).toContain('ReferenceError: getUrlRequest is not defined')
     expect(report).toContain('GET · status:502 · https://static.ccopyright.com.cn/js/common.js')
     expect(report).not.toContain('token=secret')

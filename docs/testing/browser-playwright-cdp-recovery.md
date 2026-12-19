@@ -6,14 +6,20 @@
 - 影响范围：Studio 内嵌 Browser 页面仍可见、可手动操作，但 Agent 的截图、DOM 读取、填写、
   点击、上传和其他 Playwright 自动化不可用
 
-## 结论
+## 两种连接方式的回归入口
+
+常规 Studio 仍使用端口。下文记录这条路径的历史故障及修复，旧对照入口为 `pnpm smoke:browser-cdp-recovery`。它需要连接测试窗口的端口。
+
+[按需连接](browser-on-demand-stage-6.md)在独立构建中验证。运行 `node scripts/browser-on-demand-smoke.cjs --tasks-only`，在填写过程中断开指定页面。写入结果未知时拒绝下一次写入，先读原页，核对授权更新、绑定代次递增和输入未被重放。暂停和结束后不自动重连。用 `pnpm smoke:browser-on-demand-workbench` 复测工作台前后台切换、断开后读取和交还。用 `node scripts/browser-on-demand-smoke.cjs --publishing-only` 检查回执丢失和切回旧路径时的事务状态。三个入口都只使用本机测试数据。
+
+## 事故结论
 
 本次事故不是 CSDN 页面、登录 Cookie、Browser WebContents、页面缩放或文件读取失败。可见页面
 仍在运行，登录态仍然存在，文案文件也已读取成功；失效的是 Studio 启动时通过 CDP 建立的
 Playwright 自动化连接。事故时 `claimPageForView` 连续报告 `contexts=0、pages=0`，但
 `BrowserManager` 仍能列出、导航和迁移同一个可见 Browser Tab。
 
-当前 `PlaywrightBridge` 只在 automation runtime 启动时连接一次；没有监听运行期
+事故发生时 `PlaywrightBridge` 只在 automation runtime 启动时连接一次；没有监听运行期
 `disconnected`，没有检查 `browser.isConnected()`，也没有在真实 View 存在但 Context 持续为空时
 判定连接已经失去自动化能力。现有 claim 重试只反复查询同一个失效 Browser 对象，因此不能自愈。
 `browser_navigate`、后退、前进和刷新又直接使用 Electron WebContents，即使 Playwright 已失效也

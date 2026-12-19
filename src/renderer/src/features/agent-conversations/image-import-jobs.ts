@@ -92,15 +92,10 @@ export function moveImageImport(from: string, target: ImportTarget): void {
   useImageImportJobs.setState({ jobs: next })
 }
 
-export function imageImportBlockReason(
-  scope: string,
-  images: AgentImageAttachment[] = [],
-): string | null {
+export function imageImportBlockReason(scope: string): string | null {
   const job = useImageImportJobs.getState().jobs[scope]
   if (job?.busy) return '图片正在处理，请等待完成或取消'
   if (job?.error) return '部分图片未添加，请处理提示后再发送'
-  if (images.some((image) => image.preparation?.requiresReview))
-    return '图片已缩小，请先预览并确认发送效果'
   return null
 }
 

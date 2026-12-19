@@ -1,7 +1,8 @@
-import { MAX_AGENT_IMAGES, MAX_AGENT_SOURCE_IMAGE_BYTES } from '@shared/agent-image-limits'
+import { MAX_AGENT_SOURCE_IMAGE_BYTES } from '@shared/agent-image-limits'
 import { replaceMarkdownSizedImages } from '@shared/markdown-sized-image'
 import { useAgentStore } from '../../stores/agent-store'
 import { resolveMarkdownImageSource } from '../markdown/markdown-image-source'
+import { importAgentImageFiles } from './image-attachments'
 import { startImageImport } from './image-import-jobs'
 
 const IMAGE_REFERENCE = /!\[(?:[^\]\\]|\\.)*\]\(\s*(<[^>]*>|[^)\s]+)(?:\s+"[^"]*")?\s*\)/g
@@ -66,7 +67,7 @@ function base64ToBytes(data: string): Uint8Array<ArrayBuffer> {
 
 /**
  * Sends the local pictures a Markdown selection or file refers to along with it, through the same
- * preparation as images added to the composer by hand (limits, downscaling, clarity review).
+ * preparation as images added to the composer by hand (limits and downscaling).
  * Images beyond the per-message limit, too large, outside the workspace or remote stay as paths.
  */
 export async function attachMarkdownImages(input: {
@@ -84,6 +85,13 @@ export async function attachMarkdownImages(input: {
   if (plan.local.length === 0) return result
   const conversation = useAgentStore.getState().conversations[input.conversationId]
   if (!conversation) return { ...result, pathOnly: result.pathOnly + plan.local.length }
+  if (conversation.hubSource) {
+    return {
+      ...result,
+      pathOnly: result.pathOnly + plan.local.length,
+      unavailable: '研发问答只接受文字',
+    }
+  }
   if (
     conversation.runtimeBinding?.kind === 'acp' &&
     conversation.runtimeBinding.implementationId !== 'opencode'
@@ -94,36 +102,36 @@ export async function attachMarkdownImages(input: {
       unavailable: '当前运行时不支持图片',
     }
   }
-  const slots = Math.max(0, MAX_AGENT_IMAGES - (conversation.pendingImages?.length ?? 0))
-  const files: File[] = []
-  for (const path of plan.local) {
-    if (files.length >= slots) {
-      result.pathOnly += 1
-      continue
-    }
-    try {
-      const { size } = await window.cclinkStudio.fs.stat(path)
-      if (size <= 0 || size > MAX_AGENT_SOURCE_IMAGE_BYTES) throw new Error('size')
-      const rendered = await window.cclinkStudio.fs.renderFile(path)
-      if (rendered.kind !== 'image') throw new Error('not an image')
-      const name = path.split('/').pop() ?? 'image'
-      files.push(new File([base64ToBytes(rendered.content)], name, { type: rendered.mimeType }))
-    } catch {
-      result.pathOnly += 1
-    }
-  }
-  if (files.length === 0) return result
-  const conversationId = input.conversationId
-  startImageImport(
+  const { conversationId } = input
+  // Reserve the draft before the first file read. Report only bytes accepted by its store.
+  result.attached = await startImageImport(
     `local:${conversationId}`,
-    files,
+    [],
     () => useAgentStore.getState().conversations[conversationId]?.pendingImages ?? [],
     (images) => {
       if (useAgentStore.getState().conversations[conversationId])
         useAgentStore.getState().addPendingImages(images, conversationId)
     },
+    async (_, slots, options) => {
+      const files: File[] = []
+      for (const path of plan.local) {
+        options?.signal?.throwIfAborted()
+        if (files.length >= (slots ?? 0)) break
+        try {
+          const { size } = await window.cclinkStudio.fs.stat(path)
+          if (size <= 0 || size > MAX_AGENT_SOURCE_IMAGE_BYTES) continue
+          const rendered = await window.cclinkStudio.fs.renderFile(path)
+          if (rendered.kind !== 'image') continue
+          const name = path.split('/').pop() ?? 'image'
+          files.push(new File([base64ToBytes(rendered.content)], name, { type: rendered.mimeType }))
+        } catch {
+          // Unreadable files remain references in the Markdown.
+        }
+      }
+      return importAgentImageFiles(files, slots, options)
+    },
   )
-  result.attached = files.length
+  result.pathOnly += plan.local.length - result.attached
   return result
 }
 

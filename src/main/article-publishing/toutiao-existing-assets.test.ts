@@ -1,3 +1,4 @@
+import { BrowserTaskRuntime } from '../browser/browser-task-runtime'
 import { describe, expect, it, vi } from 'vitest'
 import { ArticlePublishingService } from './article-publishing-service'
 import { PublishingAdapter } from './publishing-adapter'
@@ -99,6 +100,139 @@ describe('manual Toutiao original-image correspondence', () => {
       } finally {
         probe.mockRestore()
         generation.mockRestore()
+        service.dispose()
+      }
+    },
+  )
+})
+
+describe('read-only image review after an interrupted handshake', () => {
+  it.each(['fresh', 'other-view', 'old-binding', 'reload', 'replaced', 'wrong-draft'] as const)(
+    'requires a fresh complete observation on the original view: %s',
+    async (mode) => {
+      const runtime = {
+        tabId: 'original',
+        webContentsId: 10,
+        browserViewRuntimeGeneration: 2,
+        playwrightConnectionGeneration: 4,
+        playwrightPageBindingGeneration: 4,
+      }
+      const attempt = {
+        id: 'attempt',
+        accountId: 'account',
+        profileId: 'profile',
+        executionGeneration: 7,
+        launchOperationId: 'launch',
+      }
+      const state = {
+        adapterId: 'toutiao',
+        accountId: attempt.accountId,
+        fields: { title: 'Article' },
+        execution: {
+          currentAttemptId: attempt.id,
+          currentGeneration: 7,
+          status: 'interrupted',
+          currentLaunchOperationId: 'launch',
+          currentStepId: 'upload-assets',
+        },
+        executionProtocol: {
+          current: {
+            definitionId: 'runtime.prepare-first-inspect',
+            status: 'interrupted',
+            attemptId: attempt.id,
+            executionGeneration: 7,
+            launchOperationId: 'launch',
+            runtime,
+            revision: 2,
+            operationRunId: 'inspect',
+          },
+        },
+        draft: {
+          platformDraftId: '123',
+          platformAccountId: 'uid',
+          recovery: { status: 'verified', executionGeneration: 7 },
+        },
+        publication: { status: 'not-started' },
+        assets: [{ id: assetIds[0], status: 'reconciling' }],
+      }
+      const tasks = new BrowserTaskRuntime({ isDestroyed: () => true } as never)
+      const page = { url: () => draftUrl }
+      const view = {
+        ...runtime,
+        webContentsId: mode === 'other-view' ? 11 : 10,
+        documentGeneration: 2,
+      }
+      let signal: AbortSignal | undefined
+      let generation = mode === 'old-binding' ? 4 : 5
+      const manager = {
+        isViewVisible: () => true,
+        getViewAccountId: () => attempt.accountId,
+        getViewProfileId: () => attempt.profileId,
+        getViewWorkspaceKey: () => '/workspace',
+        getCurrentURL: () => draftUrl,
+        getViewRuntimeIdentity: () => ({ ...view }),
+        acquirePlaywrightView: vi.fn(
+          async (grant: { signal: AbortSignal; isCurrent: () => boolean }) => {
+            expect(grant.isCurrent()).toBe(true)
+            signal = grant.signal
+            return page
+          },
+        ),
+      }
+      const bridge = {
+        onDemand: true,
+        getGrantedViewBinding: (tabId: string, token?: AbortSignal) =>
+          tabId === runtime.tabId && token && signal === token && !signal.aborted
+            ? { page, generation, connectionGeneration: generation, webContentsId: 10 }
+            : null,
+      }
+      const web = {
+        getProjectSnapshot: () => ({
+          success: true,
+          data: { affairs: [{ id: affairId, attempts: [attempt], articlePublishing: state }] },
+        }),
+        isPublishingAttemptCurrent: () => true,
+        resolveArticlePublishingAsset: vi.fn(
+          async (_id, _asset, _resolution, _workspace, observation) => {
+            if (mode === 'replaced') generation++
+            if (mode === 'reload') view.documentGeneration++
+            return { success: observation.isCurrent() }
+          },
+        ),
+      }
+      const service = new ArticlePublishingService({} as never, web as never, undefined, {
+        getBrowserManager: () => manager,
+        getBrowserTaskRuntime: () => tasks,
+        getPlaywrightBridge: () => bridge,
+      } as never)
+      const probe = vi.spyOn(PublishingAdapter.prototype, 'probe').mockResolvedValue({
+        url: draftUrl,
+        draftId: mode === 'wrong-draft' ? '456' : '123',
+        platformAccountId: 'uid',
+        title: { value: 'Article' },
+        saveState: 'saved',
+        editor: { images: [{ src: urls[0], loaded: true }], imageEnumerationComplete: true },
+      } as never)
+      const doc = vi.spyOn(PublishingAdapter.prototype, 'documentGeneration').mockReturnValue(1)
+      try {
+        const result = await service.resolveAsset(
+          {
+            workspaceRef: { kind: 'local', path: '/workspace' },
+            affairId,
+            assetId: assetIds[0],
+            resolution: 'present',
+          },
+          'workspace',
+        )
+        expect(result.success).toBe(mode === 'fresh')
+        if (mode === 'other-view') expect(manager.acquirePlaywrightView).not.toHaveBeenCalled()
+        else expect(signal?.aborted).toBe(true)
+        if (mode === 'fresh') expect(probe).toHaveBeenCalledOnce()
+        if (mode === 'old-binding') expect(probe).not.toHaveBeenCalled()
+        expect(tasks.listTasks()).toHaveLength(0)
+      } finally {
+        probe.mockRestore()
+        doc.mockRestore()
         service.dispose()
       }
     },

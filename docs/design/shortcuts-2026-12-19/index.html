@@ -1,0 +1,839 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>新建标签 · Studio 快捷键试用</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #f5f6f8;
+      color: #1c222c;
+      font:
+        14px/1.6 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+    }
+    button,
+    select,
+    input,
+    textarea {
+      color: inherit;
+      font: inherit;
+    }
+    button {
+      background: none;
+      cursor: pointer;
+      border: 0;
+      padding: 0;
+    }
+    button:focus-visible,
+    select:focus-visible {
+      outline: 2px solid #4096ff;
+      outline-offset: 1px;
+    }
+    main {
+      max-width: 1220px;
+      margin: 0 auto;
+      padding: 5vh 34px 28px;
+    }
+    header,
+    .line,
+    .seg,
+    .row,
+    .key,
+    .bar,
+    .tools,
+    .title,
+    .tabs,
+    footer {
+      display: flex;
+      align-items: center;
+    }
+    header,
+    .line,
+    footer {
+      justify-content: space-between;
+      gap: 14px;
+    }
+    header {
+      margin-bottom: 24px;
+      flex-wrap: wrap;
+    }
+    small,
+    .muted,
+    footer {
+      font-size: 12px;
+      color: #667085;
+    }
+    h1 {
+      font-size: 26px;
+      letter-spacing: -0.6px;
+      line-height: 1.35;
+      margin: 7px 0 0;
+      font-weight: 650;
+    }
+    .eyebrow {
+      font-weight: 600;
+      color: #5b6576;
+      font-size: 12px;
+      letter-spacing: 1px;
+    }
+    .seg {
+      background: #e9ecf0;
+      border-radius: 9px;
+      padding: 4px;
+      gap: 2px;
+    }
+    .seg button {
+      border-radius: 6px;
+      padding: 6px 15px;
+      color: #596374;
+      font-size: 13px;
+    }
+    .seg button[aria-pressed='true'] {
+      background: #fff;
+      color: #121823;
+      box-shadow: 0 1px 4px #0002;
+      font-weight: 600;
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 314px;
+      gap: 20px;
+    }
+    .studio {
+      min-width: 0;
+      color: #d7dae2;
+      background: #1e1e1f;
+      box-shadow: 0 10px 32px #10182815;
+      border: 1px solid #303031;
+      border-radius: 12px;
+      overflow: hidden;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+    }
+    .title {
+      height: 45px;
+      justify-content: space-between;
+      background: #323233;
+      padding: 0 14px;
+      font-size: 12px;
+      gap: 8px;
+    }
+    .lights {
+      display: flex;
+      gap: 7px;
+    }
+    .lights i {
+      width: 11px;
+      height: 11px;
+      background: #f46960;
+      border-radius: 50%;
+    }
+    .lights i + i {
+      background: #edbf54;
+    }
+    .lights i + i + i {
+      background: #63bf65;
+    }
+    select {
+      border: 1px solid #515153;
+      border-radius: 5px;
+      padding: 3px 5px;
+      background: #39393b;
+      max-width: 58%;
+      font-size: 12px;
+    }
+    .bar {
+      background: #2d2d2e;
+    }
+    .tabs {
+      overflow: auto;
+      scrollbar-width: none;
+    }
+    .tab {
+      flex-shrink: 0;
+      height: 36px;
+      min-width: 106px;
+      padding: 0 14px;
+      border-right: 1px solid #404043;
+      font-size: 12px;
+      color: #aaaeb6;
+      white-space: nowrap;
+    }
+    .tab:first-child {
+      min-width: 58px;
+    }
+    .tab[aria-pressed='true'] {
+      background: #1e1e1f;
+      color: white;
+      box-shadow: inset 0 2px #1998fc;
+    }
+    .tab:hover,
+    #plus:hover,
+    .popup button:hover {
+      background: #414143;
+      color: white;
+    }
+    #plus {
+      font-size: 20px;
+      min-width: 34px;
+      line-height: 30px;
+      border-radius: 5px;
+      margin: 3px;
+    }
+    .tools {
+      height: 36px;
+      padding: 0 16px;
+      font-size: 12px;
+      color: #b8bbc0;
+      gap: 12px;
+      border-bottom: 1px solid #373738;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+    #address {
+      outline: none;
+      border: 1px solid transparent;
+      flex: 1;
+      min-width: 0;
+      padding: 2px 9px;
+      border-radius: 4px;
+      background: #303032;
+    }
+    #address:focus {
+      border-color: #329dff;
+    }
+    #surface {
+      flex: 1;
+      min-height: 286px;
+      padding: 26px 30px;
+      position: relative;
+    }
+    #draft {
+      resize: none;
+      display: block;
+      font:
+        15px/1.9 -apple-system,
+        sans-serif;
+      width: 100%;
+      min-height: 225px;
+      background: none;
+      border: none;
+      outline: none;
+      color: #e1e2e6;
+      caret-color: #61b9ff;
+    }
+    .term {
+      font:
+        14px/1.9 Menlo,
+        monospace;
+      color: #e3e4e7;
+      overflow-wrap: anywhere;
+    }
+    .term b {
+      color: #68d6b6;
+      font-weight: 500;
+    }
+    .term input {
+      width: 50%;
+      color: #fff;
+      outline: none;
+      border: 0;
+      background: none;
+      font: inherit;
+    }
+    #screen {
+      outline: none;
+      display: grid;
+      place-items: center;
+      align-content: center;
+      text-align: center;
+      height: 230px;
+      color: #bbbdc5;
+      gap: 9px;
+    }
+    #screen strong {
+      font-size: 22px;
+      color: #eee;
+    }
+    #screen button {
+      background: #333438;
+      padding: 6px 17px;
+      border-radius: 6px;
+      font-size: 12px;
+    }
+    #screen:focus {
+      outline: 1px dashed #565861;
+      border-radius: 7px;
+    }
+    #status {
+      border-top: 1px solid #3c3c3e;
+      padding: 9px 15px;
+      background: #28282a;
+      font-size: 12px;
+      color: #b8dfce;
+    }
+    #status.warn {
+      color: #f1c677;
+    }
+    .popup {
+      position: absolute;
+      top: 79px;
+      z-index: 2;
+      background: #2e2e31;
+      padding: 5px;
+      border: 1px solid #515158;
+      border-radius: 7px;
+      box-shadow: 0 6px 23px #0005;
+      width: 214px;
+      font-size: 13px;
+    }
+    .popup button {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+      text-align: left;
+      padding: 7px 10px;
+      border-radius: 4px;
+    }
+    .popup span {
+      color: #b6bdc6;
+    }
+    .popup button:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+    .popup small {
+      display: block;
+      color: #eac482;
+      padding: 6px 10px;
+    }
+    aside,
+    .reference {
+      background: white;
+      border-radius: 12px;
+      border: 1px solid #dde1e8;
+    }
+    aside {
+      padding: 20px;
+    }
+    h2 {
+      font-size: 15px;
+      font-weight: 650;
+      margin: 0;
+    }
+    p {
+      font-size: 13px;
+      margin: 6px 0 16px;
+      color: #647084;
+    }
+    .key {
+      display: flex;
+      text-align: left;
+      width: 100%;
+      margin-top: 9px;
+      border: 1px solid #d6dce5;
+      padding: 12px;
+      justify-content: space-between;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      gap: 5px;
+    }
+    .key:hover {
+      border-color: #9caabe;
+      background: #f9fafb;
+    }
+    .key.primary {
+      background: #ecf5ff;
+      color: #085ebd;
+      border-color: #adcef9;
+    }
+    .key.primary:hover {
+      background: #deedff;
+    }
+    .key:active {
+      transform: translateY(1px);
+    }
+    kbd {
+      white-space: nowrap;
+      display: inline-block;
+      background: #f9fafb;
+      box-shadow: 0 1px 0 #ccd1d8;
+      border: 1px solid #dce0e6;
+      border-radius: 5px;
+      padding: 1px 6px;
+      font:
+        500 13px/1.55 -apple-system,
+        sans-serif;
+      color: #344258;
+    }
+    .key kbd {
+      font-size: 14px;
+      min-width: 29px;
+      background: white;
+      text-align: center;
+    }
+    hr {
+      border: 0;
+      border-top: 1px solid #e8ebef;
+      margin: 20px 0 15px;
+    }
+    #why {
+      margin: 6px 0 0;
+      min-height: 63px;
+    }
+    .link {
+      color: #0967c7;
+      font-size: 12px;
+    }
+    .reference {
+      padding: 18px 22px;
+      margin-top: 22px;
+    }
+    .refgrid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px 34px;
+      margin-top: 12px;
+    }
+    .row {
+      justify-content: space-between;
+      font-size: 13px;
+      gap: 12px;
+      padding: 5px 0;
+      color: #4d5665;
+    }
+    footer {
+      padding: 16px 2px;
+      flex-wrap: wrap;
+    }
+    @media (max-width: 920px) {
+      main {
+        padding: 22px 16px;
+      }
+      .layout {
+        grid-template-columns: 1fr;
+      }
+      .refgrid {
+        grid-template-columns: 1fr 1fr;
+      }
+      #surface {
+        min-height: 230px;
+        padding: 20px;
+      }
+      #draft {
+        min-height: 175px;
+      }
+      #screen {
+        height: 190px;
+      }
+      #why {
+        min-height: 0;
+      }
+      .seg button {
+        padding: 6px 11px;
+      }
+    }
+    @media (max-width: 550px) {
+      .refgrid {
+        grid-template-columns: 1fr;
+      }
+      .title {
+        padding: 0 8px;
+      }
+      .lights {
+        display: none;
+      }
+      .tab {
+        min-width: 84px;
+        padding: 0 8px;
+      }
+      .tab:first-child {
+        min-width: 46px;
+      }
+      h1 {
+        font-size: 22px;
+      }
+      .seg {
+        width: 100%;
+      }
+      .seg button {
+        flex: 1;
+        white-space: nowrap;
+      }
+      .reference {
+        padding: 16px;
+      }
+      .reference small {
+        display: none;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <div>
+        <div class="eyebrow">旧版方案 · ⇧⌘N 已撤回　<a href="../keyboard-shortcuts-macos-2026-12-20/index.html">查看最新原型</a></div>
+        <h1>按下 ⌘T，打开什么？</h1>
+      </div>
+      <div class="seg" id="modes" aria-label="对比方案">
+        <button data-mode="old">现状</button><button data-mode="doc">保留 Markdown</button
+        ><button data-mode="term">终端优先</button>
+      </div>
+    </header>
+    <div class="layout">
+      <section class="studio" aria-label="模拟工作台">
+        <div class="title">
+          <div class="lights"><i></i><i></i><i></i></div>
+          <span>studio-notes</span
+          ><select id="workspace" aria-label="工作空间">
+            <option value="local">本地项目</option>
+            <option value="remote">CCLink · 在线</option>
+            <option value="offline">CCLink · 离线</option>
+            <option value="host">CodexHost</option>
+          </select>
+        </div>
+        <div class="bar">
+          <div id="tabs" class="tabs"></div>
+          <button id="plus" aria-label="新建标签" aria-expanded="false">＋</button>
+        </div>
+        <div id="tools" class="tools"></div>
+        <div id="surface"></div>
+        <div id="status" role="status"></div>
+        <div class="popup" id="menu" hidden></div>
+      </section>
+      <aside>
+        <div class="line">
+          <h2>模拟按键</h2>
+          <button class="link" id="reset">重置演示</button>
+        </div>
+        <p>切换标签，再点下方按键。外层浏览器可能截走真实的组合键。</p>
+        <div id="keys"></div>
+        <hr />
+        <h2 id="where"></h2>
+        <p id="why"></p>
+      </aside>
+    </div>
+    <section class="reference">
+      <div class="line">
+        <h2>已有关联快捷键</h2>
+        <small>主工作台 · 仅供对照</small>
+      </div>
+      <div class="refgrid">
+        <div class="row">切换标签<kbd>⌥⌘[　⌥⌘]</kbd></div>
+        <div class="row">关闭当前标签<kbd>⌘W</kbd></div>
+        <div class="row">命令面板<kbd>⇧⌘P</kbd></div>
+        <div class="row">向右拆分<kbd>⌘\</kbd></div>
+        <div class="row">聚焦左组 / 右组<kbd>⌘1　⌘2</kbd></div>
+        <div class="row">切换 Agent 面板<kbd>⌘J</kbd></div>
+        <div class="row">恢复关闭的标签¹<kbd>⇧⌘T</kbd></div>
+        <div class="row">正文插入时间<kbd>⇧⌘T</kbd></div>
+        <div class="row">正文插入日期和时间<kbd>⌥⌘T</kbd></div>
+      </div>
+    </section>
+    <footer>
+      <span>¹ Markdown 正文可插入时间时优先插入时间。其余位置按命令可用性恢复标签。</span
+      ><span>仅模拟 · 不运行命令，不修改 Studio</span>
+    </footer>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id)
+    const names = { doc: 'Markdown', term: '终端', web: '网页', home: '首页' }
+    const actions = { doc: '新建 Markdown', term: '新建终端', web: '新建网页' }
+    let mode = 'term',
+      tabs,
+      current,
+      native = false
+    const active = () => tabs[current]
+    const target = () => (active().type === 'web' ? 'web' : mode === 'term' ? 'term' : 'doc')
+    const reason = () =>
+      ({
+        host: 'CodexHost 不提供终端，可在会话里让 AI 执行命令。',
+        offline: 'CCLink 已离线，请先恢复远程连接。',
+      })[$('workspace').value]
+    const keyFor = (i) => (i === 0 ? target() : mode === 'old' ? null : i === 1 ? 'doc' : 'term')
+    const chords = ['⌘T', '⌘N', '⇧⌘N']
+    function status(text, warn = false) {
+      $('status').textContent = text
+      $('status').classList.toggle('warn', warn)
+    }
+    function closeMenu() {
+      $('menu').hidden = true
+      $('plus').setAttribute('aria-expanded', 'false')
+    }
+    function showKeys() {
+      $('where').textContent = native
+        ? '网页正文'
+        : active().type === 'web'
+          ? '浏览器地址栏'
+          : names[active().type] + ' · 当前标签'
+      $('why').textContent = native
+        ? '网页内只接管查找与新建网页。点击地址栏，可再试两条直达键。'
+        : active().type === 'web'
+          ? '网页标签始终用 ⌘T 开新网页，光标直接落到地址栏。'
+          : mode === 'old'
+            ? '当前版本在非网页标签用 ⌘T 建文稿。可点切页栏的 ＋ 新建终端。'
+            : mode === 'doc'
+              ? '保留 ⌘T 的习惯，用 ⇧⌘N 直接开终端。切换到「终端优先」比较。'
+              : reason() || '⌘T 在非网页标签开终端。再按一次，原会话和未提交的输入都会保留。'
+      $('keys').innerHTML = chords
+        .map((chord, i) => {
+          const t = keyFor(i)
+          const label =
+            native && i
+              ? '网页内不接管'
+              : !t
+                ? '未绑定'
+                : t === 'term' && reason()
+                  ? '终端不可用'
+                  : i === 0
+                    ? actions[t]
+                    : i === 1
+                      ? '直接新建 Markdown'
+                      : '直接新建终端'
+          return (
+            '<button class="key ' +
+            (i ? '' : 'primary') +
+            '" data-key="' +
+            i +
+            '"><span>' +
+            label +
+            '</span><span>' +
+            Array.from(chord)
+              .map((c) => '<kbd>' + c + '</kbd>')
+              .join(' + ') +
+            '</span></button>'
+          )
+        })
+        .join('')
+      for (const btn of $('modes').children)
+        btn.setAttribute('aria-pressed', btn.dataset.mode === mode)
+    }
+    function draw(focus = true) {
+      closeMenu()
+      const t = active()
+      native = t.type === 'web' && !!t.page
+      $('tabs').innerHTML = tabs
+        .map(
+          (a, i) =>
+            '<button class="tab" data-index="' +
+            i +
+            '" aria-pressed="' +
+            (i === current) +
+            '">' +
+            a.name +
+            '</button>',
+        )
+        .join('')
+      const strip = $('tabs'),
+        chosen = strip.children[current]
+      strip.scrollLeft += Math.max(
+        0,
+        chosen.getBoundingClientRect().right - strip.getBoundingClientRect().right,
+      )
+      if (chosen.getBoundingClientRect().left < strip.getBoundingClientRect().left)
+        strip.scrollLeft += chosen.getBoundingClientRect().left - strip.getBoundingClientRect().left
+      const surface = $('surface')
+      $('tools').textContent = t.name
+      if (t.type === 'doc') {
+        $('tools').textContent = 'studio-notes   /   ' + t.name + '　　 ·　Markdown'
+        surface.innerHTML =
+          '<textarea id="draft" aria-label="Markdown 草稿" placeholder="输入 Markdown…" spellcheck="false"></textarea>'
+        $('draft').value = t.text || ''
+        $('draft').oninput = (e) => (t.text = e.target.value)
+        if (focus) $('draft').focus({ preventScroll: true })
+      } else if (t.type === 'term') {
+        $('tools').textContent = (t.remote ? 'CCLink 远程' : '本地') + '　 /　 zsh　　 ·　' + t.cwd
+        surface.innerHTML =
+          '<div class="term"><div id="log" style="white-space:pre-wrap"></div><b>studio-notes % </b><input id="shell" aria-label="模拟终端输入" spellcheck="false" autocomplete="off"></div>'
+        $('log').textContent = t.log || ''
+        $('shell').value = t.text || ''
+        $('shell').oninput = (e) => (t.text = e.target.value)
+        $('shell').onkeydown = (e) => {
+          if (e.key === 'Enter' && !e.isComposing) {
+            e.preventDefault()
+            if (e.target.value.trim() !== 'pwd') {
+              status('模拟终端只演示 pwd，未执行任何命令。', true)
+              return
+            }
+            t.log = (t.log || '') + 'studio-notes % pwd\n' + t.cwd + '\n'
+            t.text = ''
+            draw()
+            status('已显示模拟工作目录。')
+          }
+        }
+        if (focus) $('shell').focus({ preventScroll: true })
+      } else if (t.type === 'web') {
+        $('tools').innerHTML =
+          '←　→　<input id="address" aria-label="地址栏" placeholder="搜索或输入网址">'
+        $('address').value = t.text || ''
+        $('address').oninput = (e) => (t.text = e.target.value)
+        surface.innerHTML =
+          '<div id="screen" tabindex="0"><strong>' +
+          (t.text ? '项目文档' : '新网页') +
+          '</strong><button id="bodybtn">点击模拟网页正文焦点</button></div>'
+        $('address').onfocus = () => {
+          native = t.page = false
+          showKeys()
+        }
+        $('screen').onclick = () => {
+          native = t.page = true
+          $('screen').focus({ preventScroll: true })
+          showKeys()
+          status('当前焦点在网页正文。')
+        }
+        $('address').onkeydown = (e) => {
+          if (e.key === 'Enter' && !e.isComposing) $('screen').click()
+        }
+        if (focus) $(native ? 'screen' : 'address').focus({ preventScroll: true })
+      } else {
+        surface.innerHTML =
+          '<div id="screen"><strong>studio-notes</strong><span>项目首页</span><button id="open">打开计划.md</button></div>'
+        $('open').onclick = () => {
+          current = tabs.findIndex((x) => x.name === '计划.md')
+          draw()
+          status('已打开计划.md')
+        }
+      }
+      showKeys()
+    }
+    function create(type) {
+      closeMenu()
+      if (type === 'term' && reason()) {
+        status(reason(), true)
+        return
+      }
+      const num = tabs.filter((x) => x.type === type).length + 1
+      const remote = $('workspace').value === 'remote'
+      const tab = {
+        type,
+        name:
+          type === 'doc'
+            ? '未命名 ' + (num - 1) + '.md'
+            : type === 'term'
+              ? '终端 ' + num
+              : '新网页 ' + (num - 1),
+        remote,
+        cwd: remote ? '/srv/studio-notes' : '~/studio-notes',
+      }
+      tabs.splice(++current, 0, tab)
+      draw()
+      status(
+        type === 'term'
+          ? '已新建独立终端，可输入 pwd 查看模拟目录。'
+          : type === 'web'
+            ? '已新建网页，焦点在地址栏。'
+            : '已新建 Markdown，原稿保留。',
+      )
+    }
+    function press(i) {
+      if (native && i) {
+        status('网页正文不接管这个键。点击地址栏后再试。', true)
+        return
+      }
+      const type = keyFor(i)
+      if (!type) {
+        status('当前版本没有为此动作设置默认键。', true)
+        return
+      }
+      create(type)
+    }
+    function reset() {
+      tabs = [
+        { type: 'home', name: '首页' },
+        {
+          type: 'doc',
+          name: '计划.md',
+          text: '# 本周计划\n\n打开项目，检查本地开发环境。\n\n- [x] 整理笔记\n- [ ] 在项目根目录打开终端\n- [ ] 对照网页文档',
+        },
+        { type: 'web', name: '项目文档 ↗', text: 'docs.example.org', page: true },
+      ]
+      current = 1
+      draw(false)
+      status('在文稿里写几个字，再试 ⌘T，切回时内容会保留。')
+    }
+    $('modes').onclick = (e) => {
+      if (e.target.dataset.mode) {
+        mode = e.target.dataset.mode
+        closeMenu()
+        showKeys()
+        status('当前方案 · ' + e.target.textContent + '，已打开的标签不变。')
+      }
+    }
+    $('tabs').onclick = (e) => {
+      if (e.target.dataset.index !== undefined) {
+        current = Number(e.target.dataset.index)
+        draw()
+        status('已切换到 ' + active().name)
+      }
+    }
+    $('workspace').onchange = () => {
+      reset()
+      status('已切换示例工作空间，标签已重置。')
+    }
+    $('reset').onclick = () => {
+      mode = 'term'
+      $('workspace').value = 'local'
+      reset()
+    }
+    $('keys').onmousedown = (e) => e.preventDefault()
+    $('keys').onclick = (e) => {
+      const b = e.target.closest('button')
+      if (b) press(+b.dataset.key)
+    }
+    $('plus').onclick = () => {
+      if (!$('menu').hidden) return closeMenu()
+      const keys = ['web', 'doc', 'term']
+      $('menu').innerHTML =
+        keys
+          .map(
+            (type) =>
+              '<button data-type="' +
+              type +
+              '" ' +
+              (type === 'term' && reason() ? 'disabled' : '') +
+              '>' +
+              names[type] +
+              '<span>' +
+              (chords.find((_, i) => keyFor(i) === type) || '') +
+              '</span></button>',
+          )
+          .join('') + (reason() ? '<small>' + reason() + '</small>' : '')
+      $('menu').style.left =
+        Math.max(
+          4,
+          Math.min($('plus').offsetLeft, $('plus').closest('section').clientWidth - 220),
+        ) + 'px'
+      $('menu').hidden = false
+      $('plus').setAttribute('aria-expanded', 'true')
+    }
+    $('menu').onclick = (e) => {
+      const b = e.target.closest('button')
+      if (b) create(b.dataset.type)
+    }
+    document.addEventListener('pointerdown', (e) => {
+      if (!e.target.closest('#menu,#plus')) closeMenu()
+    })
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeMenu()
+        return
+      }
+      if (e.repeat || e.isComposing || !e.metaKey || e.ctrlKey || e.altKey || !$('menu').hidden)
+        return
+      const i = e.code === 'KeyT' && !e.shiftKey ? 0 : e.code === 'KeyN' ? (e.shiftKey ? 2 : 1) : -1
+      if (i >= 0) {
+        e.preventDefault()
+        press(i)
+      }
+    })
+    reset()
+  </script>
+</html>

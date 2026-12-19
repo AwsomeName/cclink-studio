@@ -17,6 +17,23 @@ afterEach(() => {
 })
 
 describe('image preview context actions', () => {
+  it('offers only the original image action for an unsaved screenshot', async () => {
+    const copyImage = vi.fn().mockResolvedValue(undefined)
+    unregister.push(registerImagePreviewContextSurface('screenshot', { copyImage }))
+    const context = {
+      source: 'context-menu' as const,
+      target: {
+        kind: 'image-preview' as const,
+        workspaceKey: null,
+        tabId: 'screenshot',
+        filePath: '',
+      },
+    }
+    const commands = createImagePreviewContextCommands().filter((item) => item.visible?.(context))
+    expect(commands.map((item) => item.id)).toEqual(['imagePreview.copyImage'])
+    await commands[0].action(context)
+    expect(copyImage).toHaveBeenCalledOnce()
+  })
   it('copies through the active preview surface', async () => {
     const copyImage = vi.fn().mockResolvedValue(undefined)
     unregister.push(

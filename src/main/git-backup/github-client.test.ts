@@ -11,6 +11,21 @@ function response(status: number, body: unknown) {
 }
 
 describe('GitHubClient', () => {
+  it('requires both branch and tag listings to be empty before binding', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(response(200, []))
+      .mockResolvedValueOnce(response(200, [{ name: 'v1' }]))
+      .mockResolvedValueOnce(response(200, [{ name: 'main' }]))
+      .mockResolvedValueOnce(response(200, []))
+      .mockResolvedValueOnce(response(200, []))
+      .mockResolvedValueOnce(response(403, {}))
+    const client = new GitHubClient('token', fetchMock)
+    expect(await client.hasBranchesOrTags('user', 'demo')).toBe(true)
+    expect(await client.hasBranchesOrTags('user', 'demo')).toBe(true)
+    expect(await client.hasBranchesOrTags('user', 'demo')).toBe(false)
+    await expect(client.hasBranchesOrTags('user', 'demo')).rejects.toThrow()
+  })
   it('does not reuse an existing private repository when creating a new workspace', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       response(200, {

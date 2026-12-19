@@ -186,6 +186,8 @@ export function RemoteAgentController({
   const sending = Boolean(queue?.dispatchId)
   const running = activeSession?.status === 'active' || Boolean(queue?.awaitingCompletion)
   const imageUploadProgress = queue?.uploadProgress ?? null
+  const uploadFinished =
+    imageUploadProgress && !['preparing', 'uploading'].includes(imageUploadProgress.phase)
   const imageUploadId =
     queue?.dispatchId &&
     (queue.directSubmission ?? queue.items.find((item) => item.id === queue.dispatchId))
@@ -297,11 +299,25 @@ export function RemoteAgentController({
   }
 
   const cancelImageUpload = async (): Promise<void> => {
-    if (!imageUploadId || imageUploadProgress?.phase === 'sending') return
-    useCclinkStore
-      .getState()
-      .pauseRemoteMessageQueue(remoteWorkspaceKey, '图片上传已取消，请检查后继续队列')
-    await window.cclinkStudio.cclink.cancelAgentImageUpload({ uploadId: imageUploadId })
+    if (!imageUploadId || !isWorkspaceTargetCurrent(workspaceTarget)) return
+    const current = useCclinkStore.getState().remoteMessageQueues[remoteWorkspaceKey]
+    if (current?.dispatchId !== imageUploadId) return
+    // Before the IPC submission the queue owns cancellation. Once submitted,
+    // only the upload owner knows whether the transport can still be stopped.
+    if (!current.awaitingCompletion && !current.uploadProgress) {
+      useCclinkStore.getState().pauseRemoteMessageQueue(remoteWorkspaceKey, '图片上传已取消')
+      return
+    }
+    try {
+      const result = await window.cclinkStudio.cclink.cancelAgentImageUpload({
+        uploadId: imageUploadId,
+      })
+      if (!result.success && isWorkspaceTargetCurrent(workspaceTarget))
+        showToast('图片已进入发送阶段或上传已结束，请核对消息记录', 'warning')
+    } catch {
+      if (isWorkspaceTargetCurrent(workspaceTarget))
+        showToast('取消未确认，请核对消息记录', 'warning')
+    }
   }
 
   const stopRemoteRun = async (): Promise<void> => {
@@ -584,18 +600,17 @@ export function RemoteAgentController({
           available: agentAvailable,
           running: sending || running,
           stopCapability: imageUploadId
-            ? imageUploadProgress?.phase === 'sending'
-              ? { state: 'disabled', reason: '图片已上传，正在发送消息' }
+            ? uploadFinished
+              ? { state: 'disabled', reason: '图片上传已结束，正在确认发送结果' }
               : { state: 'enabled' }
             : !agentAvailable
               ? { state: 'disabled', reason: agentVisualStatus.detail }
               : stopAvailability,
           uploadProgress: imageUploadProgress
             ? {
-                label:
-                  imageUploadProgress.phase === 'sending'
-                    ? '图片已上传，正在发送消息…'
-                    : `正在上传第 ${Math.max(1, imageUploadProgress.imageIndex)}/${imageUploadProgress.imageCount} 张图片`,
+                label: uploadFinished
+                  ? '图片上传已结束，正在确认发送结果…'
+                  : `正在上传第 ${Math.max(1, imageUploadProgress.imageIndex)}/${imageUploadProgress.imageCount} 张图片`,
                 percent: imageUploadProgress.percent,
               }
             : undefined,

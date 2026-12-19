@@ -507,7 +507,12 @@ export class CustomRuntime {
       delete m.state.error
       return this.status(m)
     }
-    if (action === 'check') {
+    if (action === 'check' || action === 'refresh') {
+      if (action === 'refresh') {
+        m.checkAt = 0
+        m.gitChanged = true
+        m.changed = true
+      }
       if (m.managed && !(await m.managed.matches(root, m.gitChanged || Date.now() > m.checkAt))) {
         this.clearAccess(m)
         m.managed.dispose()
@@ -537,7 +542,7 @@ export class CustomRuntime {
             (m.state.mode === 'live' &&
               (m.state.branch !== m.choice.branch || m.state.head !== m.choice.head))
           if (!m.state.changed) delete m.state.error
-          if (known && m.expected.size && !m.previous && m.choice.enabled) {
+          if (action === 'check' && known && m.expected.size && !m.previous && m.choice.enabled) {
             const paths = new Set([...Object.keys(known), ...Object.keys(src.files)])
             const trusted = [...paths].every(
               (p) =>

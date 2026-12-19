@@ -27,11 +27,31 @@ export interface BrowserAccountRecoveryLease {
   acquiredAt: number
 }
 
+type AutomationGrant = {
+  session?: AbortSignal
+  controller: AbortController
+  signal: AbortSignal
+}
+
+type RecoveryOwner = { conversationId: string; agentRunId: string }
+
+type RecoveryAutomation = AutomationGrant & {
+  recipient: RecoveryOwner | null
+  workspaceKey: string
+  tabId: string
+  browserViewRuntimeGeneration: number
+  webContentsId: number
+  taskId?: string
+  isCurrent: () => boolean
+}
+
 type BrowserAccountLeaseOwner =
   | { kind: 'task'; taskRunId: string }
-  | ({ kind: 'recovery' } & BrowserAccountRecoveryLease)
+  | ({ kind: 'recovery'; automation?: RecoveryAutomation } & BrowserAccountRecoveryLease)
 
 export class BrowserTaskRuntime {
+  // One revocable grant per running task. Owning a page connection never grants an account lease.
+  private readonly automationGrants = new Map<string, AutomationGrant>()
   private readonly tasks = new Map<string, BrowserTaskRun>()
   private readonly activeTaskByTab = new Map<string, string>()
   /** Single main-owned authority for both recovery and Agent account ownership. */
@@ -119,10 +139,102 @@ export class BrowserTaskRuntime {
     return { ...lease }
   }
 
+  /** Pin one native view before the Agent exists. Only the account owner can promote it. */
+  grantRecoveryAutomation(
+    lease: BrowserAccountRecoveryLease,
+    workspaceKey: string,
+    view: { tabId: string; browserViewRuntimeGeneration: number; webContentsId: number },
+    currentAttempt: () => boolean,
+    recipient: RecoveryOwner | null,
+  ) {
+    const owner = this.accountLeaseByAccount.get(lease.accountId)
+    if (owner?.kind !== 'recovery' || owner.id !== lease.id || !currentAttempt())
+      throw new Error('账号恢复租约或发布事务已失效')
+    if (!owner.automation) {
+      const controller = new AbortController()
+      const automation: RecoveryAutomation = {
+        ...view,
+        recipient,
+        workspaceKey,
+        controller,
+        signal: controller.signal,
+        isCurrent: () => {
+          if (controller.signal.aborted || !currentAttempt()) return false
+          if (!automation.taskId) return this.accountLeaseByAccount.get(owner.accountId) === owner
+          return (
+            this.automationGrants.get(automation.taskId) === automation &&
+            this.activeTaskByTab.get(automation.tabId) === automation.taskId &&
+            this.tasks.get(automation.taskId)?.status === 'running' &&
+            this.isTaskAccountLeaseOwner(owner.accountId, automation.taskId)
+          )
+        },
+      }
+      owner.automation = automation
+    }
+    const grant = owner.automation
+    if (
+      grant.workspaceKey !== workspaceKey ||
+      grant.tabId !== view.tabId ||
+      grant.browserViewRuntimeGeneration !== view.browserViewRuntimeGeneration ||
+      grant.webContentsId !== view.webContentsId ||
+      !grant.isCurrent()
+    )
+      throw new Error('原账号恢复页面已变化')
+    return {
+      ...view,
+      workspaceKey,
+      profileId: owner.profileId,
+      accountId: owner.accountId,
+      signal: grant.signal,
+      isCurrent: grant.isCurrent,
+      get taskId() {
+        return grant.taskId
+      },
+    }
+  }
+
+  getTaskAutomationSignal(taskId: string): AbortSignal | undefined {
+    return this.automationGrants.get(taskId)?.signal
+  }
+
+  /** The same native target acquired a new Page. No change to task, account or session. */
+  advanceAutomationBinding(
+    taskId: string,
+    signal: AbortSignal,
+    identity: {
+      tabId: string
+      browserViewRuntimeGeneration: number
+      webContentsId: number
+      playwrightConnectionGeneration: number
+      playwrightPageBindingGeneration: number
+    },
+  ): void {
+    const task = this.requireTask(taskId)
+    const c = task.correlation
+    if (
+      !c?.affairAttemptId ||
+      !c.accountId ||
+      task.status !== 'running' ||
+      !this.isTaskAccountLeaseOwner(c.accountId, taskId) ||
+      signal.aborted ||
+      this.getTaskAutomationSignal(taskId) !== signal ||
+      task.tabId !== identity.tabId ||
+      c.webContentsId !== identity.webContentsId ||
+      c.browserViewRuntimeGeneration !== identity.browserViewRuntimeGeneration ||
+      identity.playwrightConnectionGeneration <= (c.playwrightConnectionGeneration ?? 0) ||
+      identity.playwrightPageBindingGeneration <= (c.playwrightPageBindingGeneration ?? 0)
+    )
+      throw new Error('发布任务页面重绑定已过期')
+    c.playwrightConnectionGeneration = identity.playwrightConnectionGeneration
+    c.playwrightPageBindingGeneration = identity.playwrightPageBindingGeneration
+    this.emitTaskChanged(task)
+  }
+
   releaseAccountRecoveryLease(leaseId: string): boolean {
     for (const [accountId, owner] of this.accountLeaseByAccount) {
       if (owner.kind !== 'recovery' || owner.id !== leaseId) continue
       this.accountLeaseByAccount.delete(accountId)
+      owner.automation?.controller.abort()
       return true
     }
     return false
@@ -165,10 +277,45 @@ export class BrowserTaskRuntime {
       throw new Error('BrowserTask 与恢复租约的账号或事务代次不匹配')
     }
 
+    const grant = lease.automation
+    if (
+      grant &&
+      (!transfersCurrentRun ||
+        !grant.isCurrent() ||
+        task.status !== 'running' ||
+        task.tabId !== grant.tabId ||
+        this.activeTaskByTab.get(task.tabId) !== task.id ||
+        task.correlation.workspaceKey !== grant.workspaceKey ||
+        task.correlation.profileId !== lease.profileId ||
+        !grant.recipient ||
+        task.correlation.conversationId !== grant.recipient.conversationId ||
+        task.correlation.agentRunId !== grant.recipient.agentRunId ||
+        nextCorrelation.conversationId !== grant.recipient.conversationId ||
+        nextCorrelation.agentRunId !== grant.recipient.agentRunId ||
+        nextCorrelation.workspaceKey !== grant.workspaceKey ||
+        nextCorrelation.agentSessionRef !== task.correlation.agentSessionRef ||
+        nextCorrelation.webContentsId !== grant.webContentsId ||
+        nextCorrelation.browserViewRuntimeGeneration !== grant.browserViewRuntimeGeneration ||
+        task.correlation.webContentsId !== grant.webContentsId ||
+        task.correlation.browserViewRuntimeGeneration !== grant.browserViewRuntimeGeneration)
+    )
+      throw new Error('发布任务与原账号恢复页面不一致')
     // Correlation and owner change in one synchronous main-process operation, so another task
     // cannot acquire the account between recovery verification and Agent ownership.
+    this.revokeAutomation(task.id)
     task.correlation = nextCorrelation
     this.accountLeaseByAccount.set(accountId, { kind: 'task', taskRunId: task.id })
+    if (grant) {
+      grant.taskId = task.id
+      this.automationGrants.set(task.id, grant)
+      grant.signal.addEventListener(
+        'abort',
+        () => {
+          if (this.automationGrants.get(task.id) === grant) this.automationGrants.delete(task.id)
+        },
+        { once: true },
+      )
+    }
     this.emitTaskChanged(task)
     return cloneTask(task)
   }
@@ -244,6 +391,87 @@ export class BrowserTaskRuntime {
     return cloneTask(task)
   }
 
+  /** Called after tool authorization. Bind to the host session, never to model arguments. */
+  grantAutomation(
+    taskId: string,
+    owner: {
+      conversationId: string
+      agentRunId: string
+      workspaceKey: string | null
+      session: AbortSignal
+    },
+    view: { tabId: string; browserViewRuntimeGeneration: number; webContentsId: number },
+  ) {
+    const task = this.requireTask(taskId)
+    const c = task.correlation
+    const { session } = owner
+    if (
+      !c ||
+      !c.profileId ||
+      !owner.agentRunId ||
+      !owner.conversationId ||
+      task.status !== 'running' ||
+      session.aborted ||
+      c.conversationId !== owner.conversationId ||
+      c.agentRunId !== owner.agentRunId ||
+      c.workspaceKey !== owner.workspaceKey ||
+      task.tabId !== view.tabId ||
+      this.activeTaskByTab.get(task.tabId) !== taskId ||
+      this.getActiveTaskForConversation(c.conversationId)?.id !== taskId ||
+      (c.accountId && !this.isTaskAccountLeaseOwner(c.accountId, taskId)) ||
+      (c.browserViewRuntimeGeneration !== undefined &&
+        c.browserViewRuntimeGeneration !== view.browserViewRuntimeGeneration) ||
+      (c.webContentsId !== undefined && c.webContentsId !== view.webContentsId)
+    )
+      throw new Error('网页任务授权或页面身份已失效')
+    let grant = this.automationGrants.get(taskId)
+    if (grant && !grant.session) {
+      // The launch handshake predates creation of the MCP host session.
+      grant.session = session
+      const { controller } = grant
+      session.addEventListener('abort', () => controller.abort(), {
+        once: true,
+        signal: controller.signal,
+      })
+    }
+    if (grant && grant.session !== session) throw new Error('网页已绑定到其他工具会话')
+    if (!grant) {
+      const controller = new AbortController()
+      const signal = AbortSignal.any([controller.signal, session])
+      grant = { session, controller, signal }
+      this.automationGrants.set(taskId, grant)
+      signal.addEventListener(
+        'abort',
+        () => {
+          if (this.automationGrants.get(taskId) === grant) this.automationGrants.delete(taskId)
+        },
+        { once: true },
+      )
+    }
+    const { signal } = grant
+    return {
+      taskId,
+      tabId: task.tabId,
+      workspaceKey: c.workspaceKey,
+      profileId: c.profileId,
+      accountId: c.accountId ?? null,
+      browserViewRuntimeGeneration: view.browserViewRuntimeGeneration,
+      webContentsId: view.webContentsId,
+      signal,
+      isCurrent: () =>
+        !signal.aborted &&
+        !session.aborted &&
+        task.status === 'running' &&
+        task.correlation === c &&
+        this.activeTaskByTab.get(task.tabId) === taskId &&
+        (!c.accountId || this.isTaskAccountLeaseOwner(c.accountId, taskId)),
+    }
+  }
+
+  private revokeAutomation(taskId: string): void {
+    this.automationGrants.get(taskId)?.controller.abort()
+  }
+
   pauseTask(taskRunId: string): BrowserTaskRun {
     return this.transition(taskRunId, 'paused', { reobservationRequired: true })
   }
@@ -286,6 +514,7 @@ export class BrowserTaskRuntime {
     const task = this.requireTask(taskRunId)
     if (FINAL_STATUSES.has(task.status)) return cloneTask(task)
     task.reobservationRequired = true
+    this.revokeAutomation(task.id)
     task.actionResultUnknown = true
     task.errorMessage = errorMessage
     this.emitTaskChanged(task)
@@ -409,6 +638,7 @@ export class BrowserTaskRuntime {
         throw new Error('该账号正在由另一个 Agent 任务使用，请先完成或取消原任务')
       }
     }
+    this.revokeAutomation(task.id)
     task.correlation = nextCorrelation
     if (
       previousAccountId &&
@@ -481,6 +711,7 @@ export class BrowserTaskRuntime {
     }
 
     Object.assign(task, patch, { status })
+    if (status !== 'running') this.revokeAutomation(taskRunId)
     if (status === 'completed') {
       this.activeTaskByTab.delete(task.tabId)
     } else {
