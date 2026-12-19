@@ -56,6 +56,7 @@ describe('AgentPanelView product contract', () => {
         question: {
           id: 'question-1',
           title: 'Agent 需要你的选择',
+          maxAnswerLength: 4096,
           status,
           resolution: status === 'resolved' ? 'new_turn' : undefined,
           questions: [

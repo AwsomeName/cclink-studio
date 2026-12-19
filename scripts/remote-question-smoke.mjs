@@ -84,7 +84,7 @@ try {
           header: '分析重点',
           question: '分析哪些维度？',
           multiSelect: true,
-          options: [{ label: '牛熊周期复盘' }, { label: '估值与历史位置' }],
+          options: [{ label: '牛熊周期复盘' }, { label: '估值与历史位置' }, { label: '趋势预测' }],
         },
         {
           id: 'output',
@@ -103,6 +103,35 @@ try {
       },
     })
     const fixture = (window.questionSmoke = { submitted: [], patch: null, fail: null })
+    fixture.changes = []
+    fixture.inputs = 0
+    for (const type of [
+      'pointerdown',
+      'pointerup',
+      'pointercancel',
+      'keydown',
+      'keyup',
+      'click',
+      'input',
+      'change',
+    ]) {
+      host.addEventListener(
+        type,
+        (event) => {
+          fixture.inputs++
+          const label = event.target.closest('.agent-question-options label')
+          if (!label) return
+          fixture.changes.push({
+            type,
+            index: [...host.querySelectorAll('.agent-question-options label')].indexOf(label),
+            checked: label.control.checked,
+            space: event.code === 'Space',
+            trusted: event.isTrusted,
+          })
+        },
+        true,
+      )
+    }
     fixture.patch = (patch) => {
       const current = useCclinkStore.getState().messages['session-1'][0]
       useCclinkStore.getState().handleRealtimeEvent({
@@ -113,8 +142,15 @@ try {
         message: { ...current, ...patch },
       })
     }
+    fixture.secondLabel = (label) => {
+      const questions = structuredClone(question.questions)
+      questions[1].options[1].label = label
+      fixture.patch({ questions })
+    }
     function Harness() {
       const messages = useCclinkStore((state) => state.messages['session-1'])
+      const [historyOnly, setHistoryOnly] = React.useState(false)
+      fixture.historyOnly = setHistoryOnly
       const [control, setControl] = React.useState({ submitting: false })
       fixture.fail = () => setControl({ submitting: false, error: '等待远程设备响应超时，请重试' })
       const q = messages[0]
@@ -124,6 +160,13 @@ try {
       const [source, setSource] = React.useState('remote')
       fixture.variant = setVariant
       fixture.source = setSource
+      fixture.restart = (runtime, id) => {
+        fixture.submitted = []
+        fixture.changes = []
+        setControl({ submitting: false })
+        setSource(runtime)
+        fixture.patch({ requestId: id, status: undefined, answered: false, resolution: undefined })
+      }
       return React.createElement(ProjectConversation, {
         session: {
           runtime: source,
@@ -153,11 +196,12 @@ try {
             },
             {
               kind: 'question',
-              id: q.id,
+              id: JSON.stringify([q.id, q.requestId, q.toolUseId]),
               question: {
                 ...q,
                 title: 'Agent 需要你的选择',
                 ...control,
+                maxAnswerLength: 4096,
                 onSubmit(answers) {
                   fixture.submitted.push(answers)
                   setControl({ submitting: true })
@@ -165,7 +209,7 @@ try {
               },
             },
             { kind: 'status', id: 'later-text', label: '请确认三个选择' },
-          ],
+          ].filter((item) => !historyOnly || item.kind !== 'question'),
           empty: { title: '开始', description: '' },
           input: {
             textareaRef: ref,
@@ -210,47 +254,187 @@ try {
       return store.conversations[active].input
     }
   })
-  const card = page.locator('.agent-question-card')
-  const submit = card.getByRole('button')
-  assert(await submit.isDisabled())
-  await card.getByRole('checkbox', { name: '牛熊周期复盘' }).check()
-  await card.getByRole('checkbox', { name: '估值与历史位置' }).check()
-  await card.getByLabel('产出形式').selectOption('深度报告+图表')
-  assert(await submit.isDisabled())
-  assert.equal(
-    await card.locator('.agent-question-hint').innerText(),
-    '按选项回答时，请先完成：市场范围',
-  )
-  await card.getByLabel('市场范围').selectOption('A股')
-  assert(await submit.isEnabled())
-  await page.evaluate(() => window.questionSmoke.patch({ status: 'expired' }))
-  await card.getByRole('button', { name: '提交答案并继续' }).waitFor()
-  assert.equal(await card.getByLabel('市场范围').inputValue(), 'A股')
-  assert(await card.getByRole('checkbox', { name: '牛熊周期复盘' }).isChecked())
-  assert(await card.getByRole('checkbox', { name: '估值与历史位置' }).isChecked())
-  await page.screenshot({ path: join(runDir, 'expired-with-answers.png') })
-  await submit.click()
-  await card.getByRole('button', { name: '等待 Agent 确认…' }).waitFor()
-  assert(await submit.isDisabled())
-  await page.evaluate(() => window.questionSmoke.fail())
-  await card.getByText('等待远程设备响应超时，请重试').waitFor()
-  assert(await submit.isEnabled())
-  await submit.click()
-  await page.evaluate(() =>
-    window.questionSmoke.patch({ status: 'resolved', answered: true, resolution: 'new_turn' }),
-  )
-  await card.getByRole('button', { name: '已提交为新一轮消息' }).waitFor()
-  assert(await submit.isDisabled())
-  const answers = await page.evaluate(() => window.questionSmoke.submitted)
-  assert.deepEqual(
-    answers,
-    Array.from({ length: 2 }, () => ({
-      '哪个市场？': 'A股',
-      '分析哪些维度？': '牛熊周期复盘, 估值与历史位置',
-      '以什么形式产出？': '深度报告+图表',
-    })),
-  )
-  await page.screenshot({ path: join(runDir, 'accepted-as-new-turn.png') })
+  const card = page.locator('#project-chat-smoke .agent-question-card')
+  await card.waitFor()
+  const answers = []
+  for (const runtime of ['local', 'remote']) {
+    await page.evaluate((source) => window.questionSmoke.restart(source, 'run-' + source), runtime)
+    await page.locator('#project-chat-smoke [data-agent-panel-runtime="' + runtime + '"]').waitFor()
+    const first = card.getByRole('checkbox', { name: '牛熊周期复盘' })
+    const second = card.getByRole('checkbox', { name: '估值与历史位置' })
+    const checkBoth = async (step, third = false) => {
+      assert.deepEqual(
+        await card.getByRole('checkbox').evaluateAll((boxes) => boxes.map((box) => box.checked)),
+        [true, true, third],
+        runtime + ' ' + step,
+      )
+    }
+    const submit = card.getByRole('button')
+    assert(await submit.isDisabled())
+    assert.equal(await first.isChecked(), false)
+    assert.equal(await second.isChecked(), false)
+    await first.check()
+    await second.check()
+    await checkBoth('after checking')
+    await card.getByText('估值与历史位置', { exact: true }).click()
+    assert.equal(await second.isChecked(), false)
+    await second.press('Space')
+    await checkBoth('after keyboard reselect')
+    const inputs = await page.evaluate(() => window.questionSmoke.inputs)
+    for (const label of ['估值与历史位置 ', '估值与历史位置\n', '估值与历史位置']) {
+      await page.evaluate((value) => window.questionSmoke.secondLabel(value), label)
+      await page.waitForFunction(
+        (value) =>
+          document.querySelectorAll('#project-chat-smoke .agent-question-options label > span')[1]
+            ?.textContent === value,
+        label,
+      )
+      assert.equal(await page.evaluate(() => window.questionSmoke.inputs), inputs)
+      await checkBoth('second label refresh without input')
+      assert(await second.evaluate((box) => box === document.activeElement))
+    }
+    // selectOption dispatches change without moving keyboard focus like a user does.
+    await card.getByLabel('产出形式').focus()
+    await card.getByLabel('产出形式').selectOption('深度报告+图表')
+    assert(await submit.isDisabled())
+    assert.equal(
+      await card.locator('.agent-question-hint').innerText(),
+      '按选项回答时，请先完成：市场范围',
+    )
+    await card.getByLabel('市场范围').focus()
+    await card.getByLabel('市场范围').selectOption('A股')
+    assert(await submit.isEnabled())
+    // Between these reads only snapshots change. Never click, focus or re-check a box.
+    const idle = () =>
+      page.evaluate(() => [window.questionSmoke.inputs, window.questionSmoke.submitted.length])
+    const before = await idle()
+    for (let i = 0; i < 3; i++) {
+      await page.evaluate(() => window.questionSmoke.historyOnly(true))
+      await card.waitFor({ state: 'detached' })
+      await page.evaluate(() => window.questionSmoke.historyOnly(false))
+      await card.waitFor()
+      assert.deepEqual(await idle(), before, runtime + ' unexpected input or auto-submit')
+      await checkBoth('return from history-only snapshot')
+      assert.equal(await card.getByLabel('产出形式').inputValue(), '深度报告+图表')
+      assert.equal(await card.getByLabel('市场范围').inputValue(), 'A股')
+    }
+    await page.evaluate(() => window.questionSmoke.patch({ status: 'expired' }))
+    await card.getByRole('button', { name: '提交答案并继续' }).waitFor()
+    assert.equal(await card.getByLabel('市场范围').inputValue(), 'A股')
+    await checkBoth('expired')
+    await page.screenshot({ path: join(runDir, runtime + '-expired-with-answers.png') })
+    assert.deepEqual(await idle(), before, runtime + ' unexpected input during expiry')
+    await checkBoth('before submit')
+    await submit.click()
+    await card.getByRole('button', { name: '等待 Agent 确认…' }).waitFor()
+    assert(await submit.isDisabled())
+    await checkBoth('waiting for confirmation')
+    await page.evaluate(() => window.questionSmoke.fail())
+    await card.getByText('等待远程设备响应超时，请重试').waitFor()
+    assert(await submit.isEnabled())
+    await checkBoth('before retry')
+    await submit.click()
+    await page.evaluate(() =>
+      window.questionSmoke.patch({ status: 'resolved', answered: true, resolution: 'new_turn' }),
+    )
+    await card.getByRole('button', { name: '已提交为新一轮消息' }).waitFor()
+    assert(await submit.isDisabled())
+    const submitted = await page.evaluate(() => window.questionSmoke.submitted)
+    answers.push(submitted)
+    assert.deepEqual(
+      submitted,
+      Array.from({ length: 2 }, () => ({
+        market: ['A股'],
+        focus: ['牛熊周期复盘', '估值与历史位置'],
+        output: ['深度报告+图表'],
+      })),
+    )
+    await page.screenshot({ path: join(runDir, runtime + '-accepted-as-new-turn.png') })
+    // Aim at the next answer, then expire BEFORE pointerdown. Locator.click()
+    // would track the moving row and hide a click that clears the previous answer.
+    const third = card.getByRole('checkbox', { name: '趋势预测' })
+    for (const width of [960, 360]) {
+      for (const target of [third, card.getByText('趋势预测', { exact: true })]) {
+        await page.evaluate(
+          ({ runtime, width }) => {
+            const host = document.querySelector('#project-chat-smoke')
+            host.style.width = width + 'px'
+            // Exercise both a short timeline and a scrolling one following the bottom.
+            host.querySelector('.agent-messages').firstElementChild.style.marginTop =
+              width === 360 ? '1000px' : ''
+            window.questionSmoke.restart(runtime, crypto.randomUUID())
+          },
+          { runtime, width },
+        )
+        await card.getByRole('button', { name: '提交回答' }).waitFor()
+        await card.getByLabel('市场范围').selectOption('A股')
+        await card.getByLabel('产出形式').selectOption('深度报告+图表')
+        await first.check()
+        await second.check()
+        await card.evaluate((node) => {
+          const list = node.closest('.agent-messages')
+          list.scrollTop = list.scrollHeight
+        })
+        const box = await target.boundingBox()
+        assert(box)
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+        await checkBoth('before expiry')
+        await page.evaluate(() => window.questionSmoke.patch({ status: 'expired' }))
+        await card.getByText(/原问题等待已超时/).waitFor()
+        await page.evaluate(
+          () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+        )
+        await checkBoth('after expiry without input')
+        await page.mouse.down()
+        await page.mouse.up()
+        await checkBoth('click next option after expiry at ' + width, true)
+        assert.deepEqual(await target.boundingBox(), box, runtime + ' option moved before press')
+        await submit.click()
+        await card.getByRole('button', { name: '等待 Agent 确认…' }).waitFor()
+        assert.deepEqual(await page.evaluate(() => window.questionSmoke.submitted), [
+          { ...submitted[0], focus: [...submitted[0].focus, '趋势预测'] },
+        ])
+      }
+    }
+    await page.evaluate(() => {
+      const host = document.querySelector('#project-chat-smoke')
+      host.style.width = ''
+      host.querySelector('.agent-messages').firstElementChild.style.marginTop = ''
+    })
+    // Deliver the status update BETWEEN down and up. A locator click would
+    // recompute the target after layout changes and miss this race.
+    for (const target of [second, card.getByText('估值与历史位置', { exact: true })]) {
+      await page.evaluate(
+        (source) => window.questionSmoke.restart(source, crypto.randomUUID()),
+        runtime,
+      )
+      await card.getByRole('button', { name: '提交回答' }).waitFor()
+      await card.getByLabel('市场范围').selectOption('A股')
+      await card.getByLabel('产出形式').selectOption('深度报告+图表')
+      await first.check()
+      const box = await target.boundingBox()
+      assert(box)
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+      await page.mouse.down()
+      try {
+        await page.evaluate(() => window.questionSmoke.patch({ status: 'expired' }))
+        await card.getByRole('button', { name: '提交答案并继续' }).waitFor()
+        assert.deepEqual(await target.boundingBox(), box, runtime + ' option moved during press')
+      } finally {
+        await page.mouse.up()
+      }
+      await card.getByText(/原问题等待已超时/).waitFor()
+      await checkBoth('expired during press')
+      await submit.click()
+      await card.getByRole('button', { name: '等待 Agent 确认…' }).waitFor()
+      assert.deepEqual(await page.evaluate(() => window.questionSmoke.submitted), [submitted[0]])
+      await page.evaluate(() =>
+        window.questionSmoke.patch({ status: 'resolved', answered: true, resolution: 'new_turn' }),
+      )
+      await card.getByRole('button', { name: '已提交为新一轮消息' }).waitFor()
+    }
+  }
+  assert.deepEqual(answers[0], answers[1])
   // Identical session facts must produce the same layout regardless of the source.
   const panel = page.locator('#project-chat-smoke .agent-panel')
   await page.evaluate(() => window.questionSmoke.variant('side'))
@@ -373,7 +557,11 @@ try {
           'newline, queue and disabled follow-ups',
           'pinned workbench draft stays separate from the active conversation',
           'missing selection hint',
+          'history-only snapshots preserve answers without any input',
+          'second checkbox retains selection and focus through whitespace-only updates',
           'expiry preserves selections',
+          'expiry before pressing the next option never toggles the previous answer',
+          'expiry during checkbox and label press preserves native clicks',
           'retry preserves answers',
           'confirmed new turn state',
         ],
@@ -386,7 +574,8 @@ try {
   console.log(JSON.stringify({ ok: true, remoteWasStubbed: true, runDir }))
 } catch (error) {
   await page?.screenshot({ path: join(runDir, 'failure.png') }).catch(() => {})
-  console.error(JSON.stringify({ ok: false, error: error.message, runDir }))
+  const changes = await page?.evaluate(() => window.questionSmoke?.changes).catch(() => undefined)
+  console.error(JSON.stringify({ ok: false, error: error.message, changes, runDir }))
   process.exitCode = 1
 } finally {
   await browser?.close().catch(() => {})

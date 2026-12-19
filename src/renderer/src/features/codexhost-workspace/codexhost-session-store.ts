@@ -1,6 +1,8 @@
+import { cancelImageImport, useImageImportJobs } from '../agent-conversations/image-import-jobs'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import type { CodexHostStopInput } from '@shared/ipc/codexhost-workspace'
 import {
+  changeWaiting,
   editingLastQueuedMessage,
   dispatchableHead,
   queueFull,
@@ -90,8 +92,8 @@ interface CodexHostSessionState {
   /** Unsent input per session (or per workspace for a new one). In memory only. */
   drafts: Record<string, Draft>
   /** In-flight composer requests survive a panel remount. Never persisted. */
-  pendingActions: Record<string, { kind: 'submit' | 'stop' }>
-  beginAction(key: string, kind?: 'submit' | 'stop'): (() => void) | undefined
+  pendingActions: Record<string, { kind: 'submit' | 'stop'; questionKey?: string }>
+  beginAction(key: string, kind?: 'submit' | 'stop', questionKey?: string): (() => void) | undefined
   updateDraft(key: string, change: (draft: Draft) => Draft): void
   activities: Record<string, CodexHostSessionActivity>
   /** Latest turn the user has seen per session; a completed turn beyond it is「新完成」. */
@@ -102,6 +104,7 @@ interface CodexHostSessionState {
   updateSession(input: CodexHostSessionUpdate): Promise<void>
   removeSession(sessionId: string): Promise<void>
   outboxes: Record<string, Outbox>
+  changeQueuedMessage(id: string, messageId: string, action: 'edit' | 'remove'): boolean
   updateOutbox(id: string, change: (box: Outbox) => Outbox): void
   advance(id: string, resumeIfCurrent?: () => boolean): Promise<void>
   workspaces: Record<string, WorkspaceEntry>
@@ -345,9 +348,9 @@ function leaveSession(sessionId: string): void {
 export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get) => ({
   drafts: {},
   pendingActions: {},
-  beginAction(key, kind = 'submit') {
+  beginAction(key, kind = 'submit', questionKey) {
     if (get().pendingActions[key]) return
-    const token = { kind }
+    const token = { kind, questionKey }
     set((state) => ({ pendingActions: { ...state.pendingActions, [key]: token } }))
     return () =>
       set((state) =>
@@ -429,22 +432,33 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     }))
   },
   outboxes: {},
-  updateOutbox(id, change) {
-    set((state) => {
-      let box = change(state.outboxes[id] ?? { items: [] })
-      if (
-        box.replacement &&
-        (box.pauseReason !== WAIT_FOR_STOP || !box.items[0]?.afterCancellation)
-      ) {
-        box = { ...box, replacement: undefined, items: pauseReplacements(box.items, true) }
-      }
-      return {
-        outboxes:
-          box.items.length || editingLastQueuedMessage(box)
-            ? { ...state.outboxes, [id]: box }
-            : omit(state.outboxes, id),
-      }
+  changeQueuedMessage(id, messageId, action) {
+    const state = get()
+    const box = state.outboxes[id]
+    if (!box) return false
+    const change = changeWaiting(box, messageId, action, state.drafts[id] ?? EMPTY_DRAFT)
+    if (!change) return false
+    set({
+      outboxes: withOutbox(state.outboxes, id, {
+        ...box,
+        items: change.items,
+        pauseReason: change.pauseReason,
+      }),
+      ...(action === 'edit'
+        ? {
+            drafts: {
+              ...state.drafts,
+              [id]: { text: change.item.content, images: change.item.pendingImages },
+            },
+          }
+        : {}),
     })
+    return true
+  },
+  updateOutbox(id, change) {
+    set((state) => ({
+      outboxes: withOutbox(state.outboxes, id, change(state.outboxes[id] ?? { items: [] })),
+    }))
   },
   async advance(id, resumeIfCurrent) {
     const resume = Boolean(resumeIfCurrent)
@@ -576,7 +590,10 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
   async loadWorkspace(ref) {
     const key = workspaceRefKey(ref)!
     workspaceRefs.set(key, ref)
-    const result = await window.cclinkStudio.codexHostWorkspace.listSessions({ ref })
+    const result = await window.cclinkStudio.codexHostWorkspace.listSessions({ ref }).catch(() => ({
+      success: false as const,
+      error: { message: '远端会话列表刷新失败，请重新刷新' },
+    }))
     set((state) => {
       const previous = state.workspaces[key]
       const entry: WorkspaceEntry = result.success
@@ -645,6 +662,9 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     return entry.cancel
   },
   forgetView(sessionId) {
+    for (const scope of Object.keys(useImageImportJobs.getState().jobs))
+      if (scope.startsWith('codexhost:') && scope.endsWith(':' + sessionId))
+        cancelImageImport(scope)
     clearLocalSends(sessionId)
     clearTimeout(pending.get(sessionId))
     pending.delete(sessionId)
@@ -670,7 +690,12 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     const ticket = (readsStarted.get(sessionId) ?? 0) + 1
     readsStarted.set(sessionId, ticket)
     const activityTicket = ++activityReads
-    const result = await window.cclinkStudio.codexHostWorkspace.readSession({ sessionId })
+    const result = await window.cclinkStudio.codexHostWorkspace
+      .readSession({ sessionId })
+      .catch(() => ({
+        success: false as const,
+        error: { message: '远端消息刷新失败，请重新刷新会话' },
+      }))
     if ((readsLanded.get(sessionId) ?? 0) > ticket) return
     readsLanded.set(sessionId, ticket)
     set((state) =>
@@ -766,6 +791,15 @@ function syncNotice(
     closedApproval:
       closed?.title ?? (sameTurn && !next.interactions.length ? old?.closedApproval : undefined),
   }
+}
+
+function withOutbox(outboxes: Record<string, Outbox>, id: string, box: Outbox) {
+  if (box.replacement && (box.pauseReason !== WAIT_FOR_STOP || !box.items[0]?.afterCancellation)) {
+    box = { ...box, replacement: undefined, items: pauseReplacements(box.items, true) }
+  }
+  return box.items.length || editingLastQueuedMessage(box)
+    ? { ...outboxes, [id]: box }
+    : omit(outboxes, id)
 }
 
 function omit<T>(record: Record<string, T>, key: string): Record<string, T> {

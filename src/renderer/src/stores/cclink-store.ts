@@ -1,3 +1,7 @@
+import {
+  cancelImageImport,
+  useImageImportJobs,
+} from '../features/agent-conversations/image-import-jobs'
 import { MAX_AGENT_IMAGES } from '@shared/agent-image-limits'
 import { create } from 'zustand'
 import type { CclinkRemoteMessage, CclinkRemoteSession, CclinkServer } from '@shared/cclink'
@@ -78,7 +82,42 @@ let sessionRequestGeneration = 0
 let serverListRequest = 0
 const messageReads = new Map<string, symbol>()
 
+// Session creation pushes a list before returning the final ID. Keep the temporary
+// composer selected until its draft, queued messages and image jobs move together.
+function projectSessionList(
+  state: CclinkState,
+  ref: RemoteWorkspaceRef,
+  sessions: CclinkRemoteSession[],
+) {
+  const creating = state.remoteMessageQueues[remoteAgentComposerKey(ref, null)]?.dispatchId
+  const selectedSessionId = sessions.some((item) => item.id === state.selectedSessionId)
+    ? state.selectedSessionId
+    : creating
+      ? null
+      : (sessions[0]?.id ?? null)
+  let queues = state.remoteMessageQueues
+  if (state.realtime.state === 'online') {
+    for (const session of sessions) {
+      if (
+        session.serverId !== ref.endpointId ||
+        session.workspaceId !== ref.workspaceId ||
+        session.status !== 'idle'
+      )
+        continue
+      const key = remoteAgentComposerKey(ref, session.id)
+      const queue = queues[key]
+      if (!queue?.needsReconcile || queue.dispatchId) continue
+      if (queues === state.remoteMessageQueues) queues = { ...queues }
+      // An idle snapshot releases only the stale run. Only the user can resume a paused queue.
+      queues[key] = { ...queue, awaitingCompletion: false, needsReconcile: false }
+    }
+  }
+  return { sessions, selectedSessionId, remoteMessageQueues: queues }
+}
+
 function resetRemoteSessions() {
+  for (const scope of Object.keys(useImageImportJobs.getState().jobs))
+    if (scope.startsWith('remote:')) cancelImageImport(scope)
   messageReads.clear()
   ++sessionsRequestGeneration
   ++sessionRequestGeneration
@@ -270,10 +309,9 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
     try {
       const sessions = await window.cclinkStudio.cclink.listSessions(ref)
       if (generation !== sessionsRequestGeneration) return
-      const selectedSessionId = sessions.some((item) => item.id === get().selectedSessionId)
-        ? get().selectedSessionId
-        : (sessions[0]?.id ?? null)
-      set({ sessions, selectedSessionId })
+      const projection = projectSessionList(get(), ref, sessions)
+      set(projection)
+      const { selectedSessionId } = projection
       if (selectedSessionId) await get().loadMessages(selectedSessionId)
     } catch (error) {
       if (request === sessionRequestGeneration) set({ error: message(error) })
@@ -402,6 +440,7 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
         return false
       }
       messageReads.delete(sessionId)
+      cancelImageImport('remote:' + key)
       set((state) => {
         const sessions = state.sessions.filter((session) => session.id !== sessionId)
         const messages = { ...state.messages }
@@ -542,12 +581,7 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
       const ref = get().activeSessionsRef
       if (!ref || ref.endpointId !== event.serverId || !event.sessions) return
       const sessions = event.sessions.filter((session) => session.workspaceId === ref.workspaceId)
-      set((state) => ({
-        sessions,
-        selectedSessionId: sessions.some((session) => session.id === state.selectedSessionId)
-          ? state.selectedSessionId
-          : (sessions[0]?.id ?? null),
-      }))
+      set((state) => projectSessionList(state, ref, sessions))
       return
     }
     if (event.type !== 'conversation' || !event.sessionId) return

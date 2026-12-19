@@ -132,6 +132,23 @@ it('routes the selected AI, machine consent, follow-up, stop and session switchi
       model.composer.onChange('hello')
     })
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining('可能卡在等待审批'))
+    api.listSessions.mockResolvedValueOnce(
+      ok({
+        machineName: 'Mac',
+        chatEnabled: enabled,
+        link: 'online',
+        sessions: [],
+        harnesses: [],
+      }),
+    )
+    await act(async () => toolbar().action?.onInvoke())
+    expect(toolbar().selector?.value).toBe('cursor-cli')
+    expect(model.composer.canSubmit).toBe(false)
+    expect(toolbar().selector?.options).toContainEqual(
+      expect.objectContaining({ value: 'cursor-cli', disabled: true }),
+    )
+    await act(async () => toolbar().action?.onInvoke())
+    expect(toolbar().selector?.value).toBe('cursor-cli')
     await act(async () => model.composer.onSubmit())
     expect(host.querySelector('[role=dialog]')).toBeTruthy()
     expect(api.createSession).not.toHaveBeenCalled()

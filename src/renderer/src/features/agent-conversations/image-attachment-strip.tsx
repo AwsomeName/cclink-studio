@@ -3,13 +3,14 @@ import type { AgentImageAttachment } from '@shared/ipc/agent'
 import { useRef, useState } from 'react'
 import { IconClose } from '../../components/common/Icons'
 import { FloatingSurface } from '../../components/common/FloatingSurface'
+import type { ImagePreparation } from './use-image-import'
 import { imageAttachmentDataUrl } from './image-attachments'
 
 export interface ImageAttachmentStripProps {
   images: AgentImageAttachment[]
   onRemove: (imageId: string) => void
   onApprove?: (image: AgentImageAttachment) => void
-  preparation?: { busy: boolean; error?: string; cancel(): void }
+  preparation?: ImagePreparation
 }
 
 export function ImageAttachmentStrip({
@@ -30,15 +31,17 @@ export function ImageAttachmentStrip({
         <div className="agent-image-preparation" role={preparation.error ? 'alert' : 'status'}>
           <span>
             {[
-              preparation.busy &&
-                `正在处理图片…（单张原图最多 ${MAX_AGENT_SOURCE_IMAGE_MB}MB，每次 ${MAX_AGENT_IMAGES} 张）`,
+              preparation.send
+                ? '图片处理完成后将自动发送，修改草稿可取消自动发送'
+                : preparation.busy &&
+                  `正在处理图片…（单张原图最多 ${MAX_AGENT_SOURCE_IMAGE_MB}MB，每次 ${MAX_AGENT_IMAGES} 张）`,
               preparation.error,
             ]
               .filter(Boolean)
               .join('\n')}
           </span>
           <button type="button" onClick={preparation.cancel}>
-            {preparation.busy ? '取消处理' : '保留已添加图片'}
+            {preparation.busy ? '取消处理' : images.length ? '保留已添加图片' : '知道了'}
           </button>
         </div>
       )}

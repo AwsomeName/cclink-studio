@@ -20,10 +20,17 @@ export function installRemoteMessageQueue(): () => void {
   }
   const unsubscribe = useCclinkStore.subscribe((state, previous) => {
     if (state.realtime.state !== 'online' && previous.realtime.state === 'online') {
-      for (const [key, queue] of Object.entries(state.remoteMessageQueues)) {
-        if (editingLastQueuedMessage(queue)) continue
-        state.pauseRemoteMessageQueue(key, '远程连接已中断，请恢复连接并核对执行结果后继续队列')
+      const remoteMessageQueues = { ...state.remoteMessageQueues }
+      for (const [key, queue] of Object.entries(remoteMessageQueues)) {
+        remoteMessageQueues[key] = {
+          ...queue,
+          needsReconcile: queue.awaitingCompletion,
+          pauseReason: editingLastQueuedMessage(queue)
+            ? queue.pauseReason
+            : '远程连接已中断，请恢复连接并核对执行结果后继续队列',
+        }
       }
+      useCclinkStore.setState({ remoteMessageQueues })
     }
     schedule()
   })

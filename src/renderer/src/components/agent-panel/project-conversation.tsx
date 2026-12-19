@@ -2,12 +2,20 @@ import { useEffect, useMemo, type RefObject } from 'react'
 import { workspaceRefLabel } from '@shared/workspace-ref'
 import { buildActiveContextChips } from '../../features/agent-conversations/view-model'
 import type { QueueFacts } from '../../features/agent-conversations/queued-message-list'
+import {
+  useImageImport,
+  usePreparedImageSend,
+  type ImageDraft,
+  type ImagePreparation,
+} from '../../features/agent-conversations/use-image-import'
+import { isTransientMount } from '../../features/agent-conversations/payload'
 import { useComposerHistory } from '../../features/agent-composer/use-composer-history'
 import {
   AGENT_FOLLOW_UP,
   followUpButtons,
 } from '../../features/agent-conversations/follow-up-actions'
 import {
+  canEditQueuedMessage,
   queueFull,
   shouldEnqueue,
   QUEUE_FULL,
@@ -35,10 +43,14 @@ type InputFacts = Pick<
   | 'maxLength'
   | 'disabled'
   | 'uploadProgress'
-  | 'enhancements'
 > & {
+  images?: ImageDraft
+  enhancements?: Omit<NonNullable<AgentPanelComposerModel['enhancements']>, 'images'>
   queue?: QueueFacts
-  toolbar: Omit<AgentPanelComposerModel['toolbar'], 'loading'>
+  toolbar: Omit<
+    AgentPanelComposerModel['toolbar'],
+    'loading' | 'onAddImages' | 'imageDisabledReason'
+  >
   textareaRef: RefObject<HTMLTextAreaElement | null>
   available: boolean
   hasContent?: boolean
@@ -46,6 +58,9 @@ type InputFacts = Pick<
   stopping?: boolean
   unavailable?: string
   reading?: boolean
+  /** A newly created conversation can keep the same composer while its timeline changes. */
+  imageDraftKey?: string
+  imageContext?: () => string
   compacting?: boolean
   reply?: 'pending' | 'submitting'
   directSending?: boolean
@@ -83,22 +98,31 @@ export interface ProjectSession extends Pick<
   input: InputFacts
 }
 
+function imageRestriction(input: InputFacts) {
+  if (input.disabled) return '当前会话暂不可编辑'
+  if (input.reading) return '研发问答只接受文字'
+  if (input.reply) return '当前问题只接收文字回复'
+  return input.images?.unavailableReason
+}
+
 export function composerPresentation(
   input: InputFacts,
   variant: ProjectSession['variant'],
   steerKey: string | null,
+  preparation?: ImagePreparation,
 ) {
   const { queue, reading, reply, followUp, toolbar, compacting, running } = input
   const submitting = Boolean(running || compacting)
   const enqueue = !reading && !reply && shouldEnqueue(submitting, queue?.items, queue?.pauseReason)
   const full = enqueue && queueFull(queue?.items)
-  const images = input.enhancements?.images
+  const images = input.images
+  const preparing = Boolean(preparation?.busy && preparation.scope && !preparation.error)
   const content = input.hasContent ?? Boolean(input.value.trim() || images?.items.length)
   const canSubmit = Boolean(
     input.available &&
-    content &&
-    !images?.preparation?.blocked &&
-    (!images?.items.length || (!toolbar.imageDisabledReason && !reply)) &&
+    (content || preparing) &&
+    (!preparation?.blocked || preparing) &&
+    (!(images?.items.length || preparing) || !imageRestriction(input)) &&
     (!reading || !submitting) &&
     (!input.maxLength || input.value.length <= input.maxLength) &&
     !full &&
@@ -133,7 +157,7 @@ export function composerPresentation(
             ? variant === 'side'
               ? '继续提问，或用 @ 引用资源…'
               : '输入消息，@ 挂资源，/ 挂技能；Shift+Enter 换行'
-            : toolbar.onAddImages && !toolbar.imageDisabledReason
+            : images && !imageRestriction(input)
               ? '继续提问，或粘贴图片…'
               : '继续提问…')
   const hint = full
@@ -141,7 +165,7 @@ export function composerPresentation(
     : reply === 'submitting'
       ? '正在等待 Agent 确认回复，原内容会在确认后移除。'
       : reply
-        ? input.enhancements?.images?.items.length
+        ? images?.items.length
           ? '当前问题只接收文字回复，请先处理图片附件。'
           : '可直接用文字回复当前提问，无需逐项选择；这条回复不会进入待发送队列。'
         : input.directSending
@@ -162,12 +186,20 @@ export function composerPresentation(
   }
 }
 
-function queuePresentation(input: InputFacts): AgentPanelComposerModel['queue'] {
-  const { queue, textareaRef, enhancements } = input
+function queuePresentation(
+  input: InputFacts,
+  preparing: boolean,
+): AgentPanelComposerModel['queue'] {
+  const { queue, textareaRef, images } = input
   if (!queue) return
-  const images = enhancements?.images
   const canEdit =
-    !input.disabled && !input.value.trim() && !images?.items.length && !images?.preparation?.busy
+    !input.disabled &&
+    !preparing &&
+    canEditQueuedMessage({
+      text: input.value,
+      images: images?.items,
+      hasTransientResources: input.enhancements?.mountedResources?.items.some(isTransientMount),
+    })
   const resumeDisabledReason =
     input.unavailable ||
     (input.stopping
@@ -246,7 +278,6 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
     messages,
     value: input.value,
     onValueChange: input.onChange,
-    textareaRef,
   })
   const workspaceName = workspaceRefLabel(session.context.activeWorkspaceRef)
   const steerKey = useCommandShortcutLabel(AGENT_FOLLOW_UP.supplement.id)
@@ -270,18 +301,30 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
     window.addEventListener(AGENT_FOCUS_COMPOSER_EVENT, focus)
     return () => window.removeEventListener(AGENT_FOCUS_COMPOSER_EVENT, focus)
   }, [textareaRef])
+  const images = input.images
+  const imageDisabledReason = imageRestriction(input)
+  const preparation = useImageImport(images, imageDisabledReason)
   const addImages = (files: File[]) => {
-    if (input.enhancements?.images?.preparation?.busy) {
-      useToastStore.getState().show('图片处理中', 'warning')
+    if (imageDisabledReason || !images) {
+      useToastStore.getState().show(imageDisabledReason || '当前会话不支持图片', 'warning')
       return
     }
-    if (toolbar.imageDisabledReason || !toolbar.onAddImages) {
-      useToastStore.getState().show(toolbar.imageDisabledReason || '当前会话不支持图片', 'warning')
-      return
-    }
-    toolbar.onAddImages(files)
+    preparation.add(files)
   }
-  const presentation = composerPresentation(input, variant, steerKey)
+  const presentation = composerPresentation(input, variant, steerKey, preparation)
+  const submit = usePreparedImageSend(
+    preparation,
+    images,
+    () =>
+      JSON.stringify([
+        input.imageDraftKey ?? timelineKey,
+        input.value,
+        input.imageContext?.(),
+        input.queue?.pauseReason,
+      ]),
+    presentation.canSubmit,
+    input.onSubmit,
+  )
   const working = input.running && status.tone !== 'connecting' && status.tone !== 'unavailable'
   const pendingQuestion = timeline.some(
     (item) => item.kind === 'question' && !item.question.answered && !item.question.status,
@@ -304,21 +347,32 @@ export function ProjectConversation({ session }: { session: ProjectSession }) {
     toolbar: {
       ...toolbar,
       loading: presentation.submitting,
-      imageDisabledReason:
-        toolbar.imageDisabledReason ??
-        (input.enhancements?.images?.preparation?.busy ? '图片处理中' : undefined),
+      onAddImages: images ? addImages : undefined,
+      imageDisabledReason,
     },
     textareaRef,
     value: input.value,
     onChange: input.onChange,
-    onSubmit: () => (presentation.canSubmit ? input.onSubmit() : undefined),
+    canSubmit: presentation.canSubmit && !preparation.send,
+    submitLabel: preparation.send ? '等待处理' : presentation.submitLabel,
+    onSubmit: submit,
     disabled: input.disabled,
     maxLength: input.maxLength,
     onStop: stopCapability.state === 'enabled' ? input.onStop : undefined,
     stopCapability,
-    queue: queuePresentation(input),
+    queue: queuePresentation(input, preparation.busy),
     uploadProgress: input.uploadProgress,
-    enhancements: input.enhancements,
+    enhancements: images
+      ? {
+          ...input.enhancements,
+          images: {
+            items: images.items,
+            onRemove: images.onRemove,
+            onApprove: images.onApprove ?? ((image) => images.accept([image])),
+            preparation,
+          },
+        }
+      : input.enhancements,
     followUps: input.running ? followUpActions(followUp) : undefined,
     onKeyDownBeforeSubmit: history,
     onPaste: (event) => {

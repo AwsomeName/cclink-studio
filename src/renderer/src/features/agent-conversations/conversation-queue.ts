@@ -115,22 +115,33 @@ export function dispatchableHead<T extends QueueMessage>(
   return item
 }
 
-export function removeWaiting<T extends QueueMessage>(
-  items: T[],
-  id: string,
-  dispatchId?: string | null,
-): T[] {
-  return id === dispatchId ? items : items.filter((item) => item.id !== id)
+interface QueueDraft {
+  text: string
+  images?: TransientImageAttachment[]
+  hasTransientResources?: boolean
 }
 
-export function takeForEditing<T extends QueueMessage>(
-  items: T[] | undefined,
+export function canEditQueuedMessage(draft: QueueDraft) {
+  return !draft.text.trim() && !draft.images?.length && !draft.hasTransientResources
+}
+
+/** Compute one change against the live store. Providers commit the queue and draft together. */
+export function changeWaiting<T extends QueueMessage>(
+  queue: { items?: T[]; dispatchId?: string | null; pauseReason?: string | null },
   id: string,
-  dispatchId: string | null | undefined,
-  draft: string,
-  images: TransientImageAttachment[],
+  action: 'edit' | 'remove',
+  draft: QueueDraft,
 ) {
-  if (id === dispatchId || draft.trim() || images.length) return
-  const item = items?.find((entry) => entry.id === id)
-  if (items && item) return { item, remaining: removeWaiting(items, id, dispatchId) }
+  if (id === queue.dispatchId) return
+  const item = queue.items?.find((entry) => entry.id === id)
+  if (!item || !queue.items) return
+  const empty = canEditQueuedMessage(draft)
+  if (action === 'edit' && !empty) return
+  const items = queue.items.filter((entry) => entry.id !== id)
+  if (action === 'edit')
+    return { item, items: pauseReplacements(items, true), pauseReason: EDIT_PAUSE }
+  // Deleting the last row must not leave an invisible pause. A different row may
+  // still be in the composer waiting for the user to finish editing it.
+  const retain = items.length || (queue.pauseReason === EDIT_PAUSE && !empty)
+  return { item, items, pauseReason: retain ? (queue.pauseReason ?? undefined) : undefined }
 }

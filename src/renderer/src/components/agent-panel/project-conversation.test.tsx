@@ -7,6 +7,13 @@ import {
   ProjectConversation,
   type ProjectSession,
 } from './project-conversation'
+import { useToastStore } from '../common/Toast'
+import * as attachments from '../../features/agent-conversations/image-attachments'
+import {
+  cancelImageImport,
+  startImageImport,
+} from '../../features/agent-conversations/image-import-jobs'
+import type { AgentImageAttachment } from '@shared/ipc/agent'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
 import { createMessageContextCommands } from '../../features/context-actions/domains/message-context-actions'
 import { useAgentStore } from '../../stores/agent-store'
@@ -51,7 +58,14 @@ function session(): ProjectSession {
       onSubmit: vi.fn(),
       onStop: vi.fn(),
       stopCapability: { state: 'enabled' },
-      toolbar: { runtime: { label: 'Codex' }, onAddImages: vi.fn() },
+      toolbar: { runtime: { label: 'Codex' } },
+      images: {
+        scope: 'fixture:images',
+        items: [],
+        getImages: () => [],
+        accept: vi.fn(),
+        onRemove: vi.fn(),
+      },
     },
   }
 }
@@ -81,17 +95,11 @@ describe('project conversation interaction policy', () => {
   })
   it('blocks partial sends during image preparation or after a capability is withdrawn', () => {
     const { input } = session()
-    input.enhancements = {
-      images: {
-        items: [],
-        onRemove: vi.fn(),
-        preparation: { busy: false, blocked: true, error: '导入失败', cancel: vi.fn() },
-      },
-    }
-    expect(composerPresentation(input, 'center', null).canSubmit).toBe(false)
+    const failed = { busy: false, blocked: true, error: '导入失败', cancel: vi.fn() }
+    expect(composerPresentation(input, 'center', null, failed).canSubmit).toBe(false)
     input.value = ''
     input.hasContent = true
-    input.enhancements = undefined
+    input.images = undefined
     expect(composerPresentation(input, 'center', null).canSubmit).toBe(true)
     input.available = false
     expect(composerPresentation(input, 'center', null).canSubmit).toBe(false)
@@ -121,15 +129,455 @@ describe('mounted project conversation', () => {
   afterEach(async () => {
     useContextMenuStore.getState().hide()
     await React.act(async () => root.unmount())
+    cancelImageImport('fixture:images')
+    vi.restoreAllMocks()
     host.remove()
     Reflect.deleteProperty(window, 'cclinkStudio')
     vi.unstubAllGlobals()
   })
+  it('disables queue editing while a new selection is mounted in an otherwise empty draft', async () => {
+    const data = session()
+    data.input.value = ''
+    data.input.queue = {
+      items: [{ id: 'q', content: 'waiting', pendingImages: [] }],
+      onEdit: vi.fn(),
+      onRemove: vi.fn(),
+      onPause: vi.fn(),
+      onResume: vi.fn(),
+    }
+    data.input.enhancements = {
+      mountedResources: {
+        items: [
+          { id: 'range', kind: 'file-range', label: 'selection', ref: { type: 'file-range' } },
+        ],
+        onOpen: vi.fn(),
+        onRemove: vi.fn(),
+      },
+    }
+    const render = () => React.act(async () => root.render(<ProjectConversation session={data} />))
+    await render()
+    const edit = () =>
+      Array.from(host.querySelectorAll<HTMLButtonElement>('.agent-message-queue button')).find(
+        (button) => button.textContent === '编辑',
+      )!
+    expect(edit().disabled).toBe(true)
+    data.input.enhancements = undefined
+    await render()
+    expect(edit().disabled).toBe(false)
+  })
+  it.each([
+    ['reading', '研发问答只接受文字'],
+    ['reply', '当前问题只接收文字回复'],
+    ['disabled', '当前会话暂不可编辑'],
+  ] as const)('rejects image input consistently when %s', async (mode, reason) => {
+    const data = session()
+    const importer = vi.spyOn(attachments, 'importAgentImageFiles')
+    if (mode === 'reply') data.input.reply = 'pending'
+    else data.input[mode] = true
+    data.input.running = false
+    await React.act(async () => root.render(<ProjectConversation session={data} />))
+    const file = new File(['a'], 'image.png', { type: 'image/png' })
+    for (const type of ['paste', 'drop']) {
+      const event = new Event(type, { bubbles: true, cancelable: true })
+      Object.defineProperty(event, type === 'paste' ? 'clipboardData' : 'dataTransfer', {
+        value: { files: [file] },
+      })
+      host.querySelector('textarea')!.dispatchEvent(event)
+      expect(event.defaultPrevented).toBe(true)
+      expect(useToastStore.getState().message).toBe(reason)
+      useToastStore.getState().dismiss()
+    }
+    expect(importer).not.toHaveBeenCalled()
+    await React.act(async () =>
+      host.querySelector<HTMLButtonElement>('[data-agent-action=addContext]')!.click(),
+    )
+    expect(document.body.textContent).toContain(reason)
+  })
+
+  it.each(['send', 'edit', 'cancel', 'error', 'switch', 'add', 'remove', 'offline'] as const)(
+    'rechecks pending image-only submissions after %s',
+    async (action) => {
+      const data = session()
+      data.input.running = false
+      data.input.value = ''
+      const scope = 'local:paste'
+      const image = (id: string): AgentImageAttachment => ({
+        id,
+        name: id + '.png',
+        size: 3,
+        mediaType: 'image/png',
+        data: 'AQID',
+      })
+      let items = action === 'remove' ? [image('old')] : []
+      const get = () => items
+      const add = (next: AgentImageAttachment[]) => {
+        items = [...items, ...next]
+      }
+      function View({ target }: { target: string }) {
+        return (
+          <ProjectConversation
+            session={{
+              ...data,
+              timelineKey: target,
+              input: {
+                ...data.input,
+                images: { scope: target, items, getImages: get, accept: add, onRemove: vi.fn() },
+              },
+            }}
+          />
+        )
+      }
+      const render = (target = scope) =>
+        React.act(async () => root.render(<View target={target} />))
+      const enter = () =>
+        React.act(async () => {
+          host
+            .querySelector('textarea')!
+            .dispatchEvent(
+              new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+            )
+        })
+      await render()
+      let finish!: () => void
+      let done!: Promise<number>
+      await React.act(async () => {
+        done = startImageImport(scope, [], get, add, async () => {
+          await new Promise<void>((resolve) => {
+            finish = resolve
+          })
+          return action === 'error'
+            ? { attachments: [], errors: ['broken.png'] }
+            : { attachments: [image('one')], errors: [] }
+        })
+      })
+      await enter()
+      await enter()
+      expect(host.textContent).toContain('将自动发送')
+      expect(data.input.onSubmit).not.toHaveBeenCalled()
+      if (action === 'edit') data.input.value = 'later'
+      if (action === 'offline') data.input.available = false
+      if (action === 'remove') items = []
+      if (action === 'add')
+        await React.act(async () => {
+          void startImageImport(scope, [], get, add, async () => ({
+            attachments: [image('two')],
+            errors: [],
+          }))
+        })
+      if (action === 'cancel')
+        await React.act(async () =>
+          host.querySelector<HTMLButtonElement>('.agent-image-preparation button')!.click(),
+        )
+      await render(action === 'switch' ? 'local:other' : scope)
+      await React.act(async () => {
+        finish()
+        await done
+      })
+      await render()
+      expect(data.input.onSubmit).toHaveBeenCalledTimes(action === 'send' ? 1 : 0)
+      if (action === 'error') {
+        expect(host.textContent).toContain('知道了')
+        await render('local:other')
+        await render()
+        expect(host.textContent).toContain('broken.png')
+        expect(host.querySelector<HTMLButtonElement>('[data-agent-action=send]')!.disabled).toBe(
+          true,
+        )
+      }
+      await React.act(async () => cancelImageImport(scope))
+    },
+  )
+  it.each(['local', 'remote'] as const)(
+    'restores only the same %s request after a history-only snapshot without input',
+    async (runtime) => {
+      const data = session()
+      data.runtime = runtime
+      const original = vi.fn()
+      const restored = vi.fn()
+      const render = (request: string, prompt = '分析范围', onSubmit = restored) => {
+        data.timeline = request
+          ? [
+              {
+                kind: 'question',
+                id: request,
+                question: {
+                  id: 'same-message',
+                  title: '调查',
+                  maxAnswerLength: 4096,
+                  questions: [
+                    {
+                      id: 'focus',
+                      question: prompt,
+                      multiSelect: true,
+                      freeText: true,
+                      options: [{ label: '历史' }, { label: '现状' }],
+                    },
+                  ],
+                  onSubmit,
+                },
+              },
+            ]
+          : []
+        return React.act(async () => root.render(<ProjectConversation session={data} />))
+      }
+      const inputs = () => host.querySelectorAll<HTMLInputElement>('.agent-question-card input')
+      const values = () => [inputs()[0].checked, inputs()[1].checked, inputs()[2].value]
+      await render('request', '分析范围', original)
+      await React.act(async () => {
+        inputs()[1].click()
+        const text = inputs()[2]
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+          text,
+          '补充',
+        )
+        text.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      expect(values()).toEqual([false, true, '补充'])
+      await render('')
+      expect(inputs()).toHaveLength(0)
+      await render('request')
+      expect(values()).toEqual([false, true, '补充'])
+      expect(restored).not.toHaveBeenCalled()
+      await React.act(async () =>
+        host.querySelector<HTMLButtonElement>('.agent-question-card button')!.click(),
+      )
+      expect(restored.mock.calls).toEqual([[{ focus: ['现状', '补充'] }]])
+      expect(original).not.toHaveBeenCalled()
+      await render('request', '另一问题')
+      expect(values()).toEqual([false, false, ''])
+      await render('new-request')
+      expect(values()).toEqual([false, false, ''])
+      data.timelineKey += ':other'
+      await render('request')
+      expect(values()).toEqual([false, false, ''])
+    },
+  )
+  it.each(['local', 'remote'] as const)(
+    'preserves the focused second checkbox without input when only edge whitespace changes for %s',
+    async (runtime) => {
+      const data = session()
+      data.runtime = runtime
+      const submit = vi.fn()
+      const render = (labels: string[]) => {
+        data.timeline = [
+          {
+            kind: 'question',
+            id: 'request',
+            question: {
+              id: 'survey',
+              title: '调查',
+              maxAnswerLength: 4096,
+              questions: [
+                {
+                  id: 'focus',
+                  question: '范围',
+                  multiSelect: true,
+                  options: labels.map((label) => ({ label })),
+                },
+              ],
+              onSubmit: submit,
+            },
+          },
+        ]
+        return React.act(async () => root.render(<ProjectConversation session={data} />))
+      }
+      const boxes = () => [
+        ...host.querySelectorAll<HTMLInputElement>('.agent-question-options input'),
+      ]
+      const checked = () => boxes().map((box) => box.checked)
+      await render(['历史', '现状', '预测'])
+      const [first, second] = boxes()
+      await React.act(async () => {
+        first.click()
+        second.click()
+        second.focus()
+      })
+      const change = vi.fn()
+      host.addEventListener('change', change)
+      for (const label of ['现状 ', '\t现状\n', '现状\r\n']) {
+        await render(['历史', label, '预测'])
+        expect(checked()).toEqual([true, true, false])
+        expect(boxes()[1]).toBe(second)
+        expect(document.activeElement).toBe(second)
+      }
+      expect(change).not.toHaveBeenCalled()
+      expect(submit).not.toHaveBeenCalled()
+      await React.act(async () =>
+        host.querySelector<HTMLButtonElement>('.agent-question-card button')!.click(),
+      )
+      expect(submit.mock.calls).toEqual([[{ focus: ['历史', '现状\r\n'] }]])
+      await React.act(async () => second.click())
+      await render(['历史', '现状', '预测'])
+      expect(checked()).toEqual([true, false, false])
+      await React.act(async () => second.click())
+      await render(['历史', '其他', '预测'])
+      expect(checked()).toEqual([true, false, false])
+      await render(['历史', '现状 ', '现状'])
+      expect(checked()).toEqual([true, false, false])
+      await React.act(async () => boxes()[2].click())
+      expect(checked()).toEqual([true, false, true])
+    },
+  )
+  it('never submits a hidden option after the current question is refreshed', async () => {
+    const data = session()
+    const submit = vi.fn()
+    const render = (labels: string[]) => {
+      data.timeline = [
+        {
+          kind: 'question',
+          id: 'survey',
+          question: {
+            id: 'survey',
+            title: '调查',
+            maxAnswerLength: 4096,
+            questions: [
+              {
+                id: 'focus',
+                question: '分析范围',
+                multiSelect: true,
+                options: labels.map((label) => ({ label })),
+              },
+            ],
+            onSubmit: submit,
+          },
+        },
+      ]
+      return React.act(async () => root.render(<ProjectConversation session={data} />))
+    }
+    await render(['历史', '现状'])
+    const labels = () => host.querySelectorAll<HTMLLabelElement>('.agent-question-card label')
+    const button = () => host.querySelector<HTMLButtonElement>('.agent-question-card button')!
+    await React.act(async () => labels()[0].click())
+    await render(['现状', '预测'])
+    expect(button().disabled).toBe(true)
+    await React.act(async () => labels()[0].click())
+    await render(['预测', '现状'])
+    expect(labels()[1].querySelector('input')!.checked).toBe(true)
+    await React.act(async () => button().click())
+    expect(submit.mock.calls).toEqual([[{ focus: ['现状'] }]])
+  })
+  it.each(['pointerup', 'pointercancel', 'blur', 'ended'] as const)(
+    'shows expiry after the held option immediately and never synthesizes a click on %s',
+    async (end) => {
+      const data = session()
+      const submit = vi.fn()
+      const render = (status?: 'expired' | 'ended') => {
+        data.timeline = [
+          {
+            kind: 'question',
+            id: 'request',
+            question: {
+              id: 'request',
+              title: '调查',
+              maxAnswerLength: 4096,
+              status,
+              questions: [
+                {
+                  id: 'focus',
+                  question: '范围',
+                  multiSelect: true,
+                  options: [{ label: '历史' }, { label: '现状' }],
+                },
+              ],
+              onSubmit: submit,
+            },
+          },
+        ]
+        return React.act(async () => root.render(<ProjectConversation session={data} />))
+      }
+      const pointer = (type: string, pointerId: number) =>
+        Object.assign(new MouseEvent(type, { bubbles: true }), { pointerId, isPrimary: true })
+      await render()
+      const [first, second] = host.querySelectorAll<HTMLInputElement>(
+        '.agent-question-options input',
+      )
+      const button = host.querySelector<HTMLButtonElement>('.agent-question-card button')!
+      await React.act(async () => first.click())
+      await React.act(async () => {
+        second.dispatchEvent(pointer('pointerdown', 1))
+      })
+      await render('expired')
+      await React.act(async () => {
+        window.dispatchEvent(pointer('pointerup', 2))
+      })
+      const hint = host.querySelector('.agent-question-hint')!
+      expect(hint.textContent).toContain('原问题等待已超时')
+      expect(button.compareDocumentPosition(hint)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+      expect(host.querySelectorAll('.agent-question-options input')[1]).toBe(second)
+      expect(button.textContent).toBe('提交答案并继续')
+      if (end === 'ended') {
+        await render('ended')
+        expect(second.disabled).toBe(true)
+        expect(button.disabled).toBe(true)
+      } else {
+        await React.act(async () => {
+          window.dispatchEvent(end === 'blur' ? new Event('blur') : pointer(end, 1))
+        })
+        expect(host.textContent).toContain('原问题等待已超时')
+      }
+      expect(first.checked).toBe(true)
+      expect(second.checked).toBe(false)
+      expect(submit).not.toHaveBeenCalled()
+    },
+  )
+  it.each(['local', 'remote'] as const)(
+    'preserves both selections through expiry and retry for %s questions',
+    async (runtime) => {
+      const data = session()
+      data.runtime = runtime
+      const submit = vi.fn()
+      const render = (status?: 'expired', submitting = false) => {
+        data.timeline = [
+          {
+            kind: 'question',
+            id: 'survey',
+            question: {
+              id: 'survey',
+              title: '调查',
+              maxAnswerLength: 4096,
+              status,
+              submitting,
+              questions: [
+                {
+                  id: 'focus',
+                  question: '分析范围',
+                  multiSelect: true,
+                  options: [{ label: '历史' }, { label: '现状' }],
+                },
+              ],
+              onSubmit: submit,
+            },
+          },
+        ]
+        return React.act(async () => root.render(<ProjectConversation session={data} />))
+      }
+      await render()
+      const boxes = host.querySelectorAll<HTMLInputElement>('.agent-question-card input')
+      expect(boxes.length).toBe(2)
+      await React.act(async () => {
+        boxes[0].click()
+        boxes[1].click()
+      })
+      await render('expired')
+      const button = () => host.querySelector<HTMLButtonElement>('.agent-question-card button')!
+      await React.act(async () => button().click())
+      await render('expired', true)
+      expect(button().disabled).toBe(true)
+      await render('expired')
+      await React.act(async () => button().click())
+      const answer = { focus: ['历史', '现状'] }
+      expect(submit.mock.calls).toEqual([[answer], [answer]])
+    },
+  )
   it.each(['local', 'remote'] as const)(
     'uses identical IME, history, input, drop and queue behavior for %s',
     async (runtime) => {
       const data = session()
       data.runtime = runtime
+      const importer = vi.spyOn(attachments, 'importAgentImageFiles').mockResolvedValue({
+        attachments: [],
+        errors: [],
+      })
       await React.act(async () => root.render(<ProjectConversation session={data} />))
       const input = host.querySelector('textarea')!
       const key = (key: string, init: KeyboardEventInit = {}) =>
@@ -151,16 +599,50 @@ describe('mounted project conversation', () => {
         Object.defineProperty(event, type === 'paste' ? 'clipboardData' : 'dataTransfer', {
           value: { files: [file] },
         })
-        input.dispatchEvent(event)
+        await React.act(async () => {
+          input.dispatchEvent(event)
+        })
         expect(event.defaultPrevented).toBe(true)
       }
-      expect(data.input.toolbar.onAddImages).toHaveBeenCalledTimes(2)
-      expect(data.input.toolbar.onAddImages).toHaveBeenCalledWith([file])
+      const picker = host.querySelector<HTMLInputElement>('input[type=file]')!
+      Object.defineProperty(picker, 'files', { value: [file] })
+      await React.act(async () => {
+        picker.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      expect(importer.mock.calls.map(([files]) => Array.from(files))).toEqual([
+        [file],
+        [file],
+        [file],
+      ])
       await React.act(async () =>
         host.querySelector<HTMLButtonElement>('[data-agent-action=addContext]')!.click(),
       )
       expect(document.body.textContent).toContain('当前会话不支持挂资源')
       expect(document.body.textContent).toContain('当前会话不支持挂技能')
+    },
+  )
+  it.each(['local', 'remote'] as const)(
+    'keeps a new selection made immediately after navigating %s history',
+    async (runtime) => {
+      const data = session()
+      data.runtime = runtime
+      const render = () =>
+        React.act(async () => root.render(<ProjectConversation session={data} />))
+      await render()
+      const frames: FrameRequestCallback[] = []
+      vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) =>
+        frames.push(callback),
+      )
+      const input = host.querySelector('textarea')!
+      input.focus()
+      input.setSelectionRange(0, 0)
+      input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowUp' }))
+      data.input.value = '第一条'
+      await render()
+      expect(input.selectionStart).toBe(input.value.length)
+      input.select()
+      for (const frame of frames.splice(0)) frame(0)
+      expect([input.selectionStart, input.selectionEnd]).toEqual([0, input.value.length])
     },
   )
   it('does not overwrite an edited history entry or focus another session on the next frame', async () => {

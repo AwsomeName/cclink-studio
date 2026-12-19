@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, type KeyboardEvent, type RefObject } from 'react'
+import { useCallback, useMemo, useRef, type KeyboardEvent } from 'react'
 import type { AgentMessage } from '../../types'
 
 export interface ComposerHistoryNavigation {
@@ -53,13 +53,11 @@ export function useComposerHistory({
   messages,
   value,
   onValueChange,
-  textareaRef,
 }: {
   conversationId: string
   messages: AgentMessage[]
   value: string
   onValueChange: (value: string) => void
-  textareaRef: RefObject<HTMLTextAreaElement | null>
 }): (event: KeyboardEvent<HTMLTextAreaElement>) => boolean {
   const entries = useMemo(() => collectComposerHistory(messages), [messages])
   const revision = `${conversationId}:${entries.length}:${messages.findLast((message) => message.role === 'user')?.id ?? ''}`
@@ -119,19 +117,14 @@ export function useComposerHistory({
       event.preventDefault()
       stateRef.current.navigation = result.navigation
       const origin = event.currentTarget
+      // Assigning a different textarea value already puts the caret at its end.
+      // Handle identical entries now, before the user can make a new selection.
+      if (origin.value === result.value) {
+        origin.setSelectionRange(result.value.length, result.value.length)
+      }
       onValueChange(result.value)
-      requestAnimationFrame(() => {
-        const textarea = textareaRef.current
-        if (
-          textarea !== origin ||
-          document.activeElement !== origin ||
-          origin.value !== result.value
-        )
-          return
-        textarea.setSelectionRange(result.value.length, result.value.length)
-      })
       return true
     },
-    [entries, onValueChange, textareaRef, value],
+    [entries, onValueChange, value],
   )
 }

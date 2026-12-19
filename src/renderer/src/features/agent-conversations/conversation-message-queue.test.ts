@@ -680,7 +680,7 @@ describe('conversation message queue', () => {
     expect(api.abort).toHaveBeenCalledTimes(1)
   })
 
-  it.each(['archive', 'workspace', 'timeout', 'manual pause'])(
+  it.each(['archive', 'workspace', 'timeout', 'manual pause', 'editing another item'])(
     'never auto-starts a replacement after %s invalidates it',
     async (reason) => {
       const { api, controller } = harness()
@@ -709,7 +709,13 @@ describe('conversation message queue', () => {
         completedAt: null,
       }
       useAgentStore.getState().applyRuntimeRunStatus(record)
+      if (reason === 'editing another item') await controller.send('B')
       await controller.stopAndSend('D')
+      if (reason === 'editing another item') {
+        const other = conversation().queuedMessages![1]
+        expect(useAgentStore.getState().editQueuedMessage(other.id, id)).toBe(true)
+        expect(conversation().input).toBe('B')
+      }
       if (reason === 'archive') {
         await expect(useAgentStore.getState().archiveConversation(id)).rejects.toThrow('运行中')
         useAgentStore.getState().setMessageQueuePauseReason('等待归档', id)
@@ -827,6 +833,36 @@ describe('conversation message queue', () => {
     await settle()
     expect(api.sendMessage.mock.calls[2][1]).toMatchObject({ message: 'third', images: [] })
     expect(conversation().queuedMessages).toEqual([])
+  })
+
+  it('sends normally after deleting the last paused message', async () => {
+    const { api, controller } = harness()
+    await controller.send('first')
+    await controller.send('remove me')
+    const store = useAgentStore.getState()
+    store.setMessageQueuePauseReason('paused', id)
+    store.finishStreamingMessage(id, conversation().activeRunId!)
+    store.removeQueuedMessage(conversation().queuedMessages![0].id, id)
+    await expect(controller.send('fresh')).resolves.toMatchObject({ status: 'accepted' })
+    expect(api.sendMessage).toHaveBeenCalledTimes(2)
+  })
+
+  it('protects a new text selection when editing a waiting message', async () => {
+    const { controller } = harness()
+    await controller.send('first')
+    await controller.send('waiting')
+    const store = useAgentStore.getState()
+    const selection = {
+      id: 'new-range',
+      kind: 'file-range' as const,
+      label: 'new selection',
+      ref: { type: 'file-range' as const, startLine: 1, endLine: 1, selectedText: 'new' },
+    }
+    store.addMountedResource(selection, id)
+    const item = conversation().queuedMessages![0]
+    expect(store.editQueuedMessage(item.id, id)).toBe(false)
+    expect(conversation().mountedResources).toEqual([selection])
+    expect(conversation().queuedMessages).toEqual([item])
   })
 
   it('pauses on cancellation, allows editing/deleting, and resumes only on an explicit command', async () => {

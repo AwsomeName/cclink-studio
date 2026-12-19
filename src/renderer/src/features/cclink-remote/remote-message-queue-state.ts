@@ -2,13 +2,12 @@ import {
   EDIT_PAUSE,
   editingLastQueuedMessage,
   shouldEnqueue,
-  takeForEditing,
-  removeWaiting,
+  changeWaiting,
   queueMessage,
   queueFull,
   QUEUE_FULL,
 } from '../agent-conversations/conversation-queue'
-import { imageImportBlockReason } from '../agent-conversations/image-import-jobs'
+import { imageImportBlockReason, moveImageImport } from '../agent-conversations/image-import-jobs'
 import type { StateCreator } from 'zustand'
 import type { TransientImageAttachment } from '@shared/image-attachment'
 import type { CclinkRealtimeEvent, CclinkImageUploadProgress } from '@shared/ipc/cclink'
@@ -35,6 +34,8 @@ export interface RemoteMessageQueue {
   directSubmission?: RemoteQueuedMessage
   /** A projection of the existing main-process conversation lifecycle, never a timer. */
   awaitingCompletion: boolean
+  /** A disconnect may have hidden the terminal event. Wait for an online snapshot. */
+  needsReconcile?: boolean
   uploadProgress?: CclinkImageUploadProgress
 }
 
@@ -83,6 +84,7 @@ export function projectRemoteQueueEvent(
     [key]: {
       ...queue,
       awaitingCompletion: active,
+      needsReconcile: false,
       pauseReason: editingLastQueuedMessage(queue)
         ? EDIT_PAUSE
         : event.phase === 'error' && hasPendingMessages
@@ -91,6 +93,34 @@ export function projectRemoteQueueEvent(
             ? '已停止跟踪，不代表远端已取消；请确认远端状态后继续队列'
             : queue.pauseReason,
     },
+  }
+}
+
+function changeRemoteWaiting(
+  state: CclinkState,
+  key: string,
+  id: string,
+  action: 'edit' | 'remove',
+) {
+  const queue = state.remoteMessageQueues[key]
+  const reply = state.remoteQuestionControls[key]
+  if (!queue || (reply?.submitting && reply.queuedMessageId === id)) return
+  const change = changeWaiting(queue, id, action, {
+    text: state.remoteAgentDrafts[key] ?? '',
+    images: state.remoteAgentImages[key],
+  })
+  if (!change) return
+  return {
+    remoteMessageQueues: {
+      ...state.remoteMessageQueues,
+      [key]: { ...queue, items: change.items, pauseReason: change.pauseReason ?? null },
+    },
+    ...(action === 'edit'
+      ? {
+          remoteAgentDrafts: { ...state.remoteAgentDrafts, [key]: change.item.content },
+          remoteAgentImages: { ...state.remoteAgentImages, [key]: change.item.pendingImages },
+        }
+      : {}),
   }
 }
 
@@ -178,50 +208,13 @@ export const createRemoteMessageQueueSlice: StateCreator<
     return true
   },
   editRemoteQueuedMessage: (key, id) => {
-    const state = get()
-    const queue = state.remoteMessageQueues[key]
-    const reply = state.remoteQuestionControls[key]
-    if (!queue || (reply?.submitting && reply.queuedMessageId === id)) return false
-    const edit = takeForEditing(
-      queue.items,
-      id,
-      queue.dispatchId,
-      state.remoteAgentDrafts[key] ?? '',
-      state.remoteAgentImages[key] ?? [],
-    )
-    if (!edit) return false
-    const { item, remaining } = edit
-    set({
-      remoteAgentDrafts: { ...state.remoteAgentDrafts, [key]: item.content },
-      remoteAgentImages: { ...state.remoteAgentImages, [key]: item.pendingImages },
-      remoteMessageQueues: {
-        ...state.remoteMessageQueues,
-        [key]: {
-          ...queue,
-          items: remaining,
-          pauseReason: EDIT_PAUSE,
-        },
-      },
-    })
+    const change = changeRemoteWaiting(get(), key, id, 'edit')
+    if (!change) return false
+    set(change)
     return true
   },
   removeRemoteQueuedMessage: (key, id) =>
-    set((state) => {
-      const queue = state.remoteMessageQueues[key]
-      if (
-        !queue ||
-        queue.dispatchId === id ||
-        (state.remoteQuestionControls[key]?.submitting &&
-          state.remoteQuestionControls[key]?.queuedMessageId === id)
-      )
-        return state
-      return {
-        remoteMessageQueues: {
-          ...state.remoteMessageQueues,
-          [key]: { ...queue, items: removeWaiting(queue.items, id) },
-        },
-      }
-    }),
+    set((state) => changeRemoteWaiting(state, key, id, 'remove') ?? state),
   pauseRemoteMessageQueue: (key, pauseReason) =>
     set((state) => {
       const queue = state.remoteMessageQueues[key]
@@ -274,7 +267,8 @@ export const createRemoteMessageQueueSlice: StateCreator<
           direct &&
           !current.items.length &&
           !state.remoteAgentDrafts[key]?.trim() &&
-          !state.remoteAgentImages[key]?.length
+          !state.remoteAgentImages[key]?.length &&
+          !imageImportBlockReason('remote:' + key)
         const items = direct && !restoreDraft ? [item, ...current.items] : current.items
         return {
           error: reason,
@@ -291,6 +285,7 @@ export const createRemoteMessageQueueSlice: StateCreator<
               items,
               directSubmission: undefined,
               awaitingCompletion: false,
+              needsReconcile: false,
               pauseReason: items.length ? reason : null,
             },
           },
@@ -329,6 +324,14 @@ export const createRemoteMessageQueueSlice: StateCreator<
         if (!ownsDispatch()) return
         sessionId = session.id
         const newKey = remoteAgentComposerKey(queue.ref, sessionId)
+        moveImageImport('remote:' + key, {
+          scope: 'remote:' + newKey,
+          getImages: () => get().remoteAgentImages[newKey] ?? [],
+          accept: (images) => {
+            if (get().session.user?.id === accountId && isWorkspaceTargetCurrent(target))
+              get().addRemoteAgentImages(newKey, images)
+          },
+        })
         set((state) => {
           const queues = { ...state.remoteMessageQueues }
           queues[newKey] = { ...queues[key], sessionId }

@@ -6,7 +6,10 @@ import { localMessageQueueModel } from '../../features/agent-conversations/local
 import { useMachineAccess } from '../../features/agent-composer/use-machine-access'
 import { ReadingContext } from '../../features/agent-conversations/reading-context'
 import { useContext, useEffect, useRef, useCallback, useState, useMemo } from 'react'
-import { canChangeConversationRuntime } from '../../features/agent-conversations/conversation-state'
+import {
+  canChangeConversationRuntime,
+  conversationQueueContextKey,
+} from '../../features/agent-conversations/conversation-state'
 import {
   useAgentStore,
   useBrowserDownloadStore,
@@ -24,7 +27,6 @@ import { useAppPageStore } from '../../stores/app-page-store'
 import { isDetachedFromMain, useWorkbenchWindowStore } from '../../stores/workbench-window-store'
 import { activateOrFocusTab } from '../../utils/activate-or-focus-tab'
 import { workspaceRefKey } from '../../../../shared/workspace-ref'
-import { useImageImport } from '../../features/agent-conversations/use-image-import'
 import {
   resolveAgentMessageText,
   stripTrailingMentionToken,
@@ -964,20 +966,6 @@ export function LocalAgentPanelController({
     activeConversation.runtimeBinding.implementationId !== 'opencode'
       ? '当前 ACP 运行时暂不支持图片，请新建 Claude Code 或 Codex 会话'
       : undefined
-  const imageImport = useImageImport(
-    `local:${activeConversationId}`,
-    pendingImages,
-    () => useAgentStore.getState().conversations[activeConversationId]?.pendingImages ?? [],
-    (images) => {
-      if (useAgentStore.getState().conversations[activeConversationId])
-        addPendingImages(images, activeConversationId)
-    },
-    imageUnavailableReason,
-  )
-  const handleRemovePendingImage = useCallback(
-    (imageId: string) => removePendingImage(imageId, activeConversationId),
-    [activeConversationId, removePendingImage],
-  )
   const savedQueries = useMemo(
     () => Object.values(savedQueriesBySourceId).flat(),
     [savedQueriesBySourceId],
@@ -1319,6 +1307,13 @@ export function LocalAgentPanelController({
         input: {
           reviewConversationId: activeConversationId,
           reading: Boolean(reading),
+          imageContext: () =>
+            JSON.stringify([
+              conversationQueueContextKey(activeConversation),
+              mountedResources.map((item) => item.id),
+              activeConversation.handoff?.remote?.active,
+              activeTabId,
+            ]),
           followUp: {
             target: {
               kind: 'thread',
@@ -1382,12 +1377,18 @@ export function LocalAgentPanelController({
               availableSkills,
               onRemove: handleRemoveMountedSkill,
             },
-            images: {
-              items: pendingImages,
-              onRemove: handleRemovePendingImage,
-              onApprove: (image) => addPendingImages([image], activeConversationId),
-              preparation: imageImport,
+          },
+          images: {
+            scope: `local:${activeConversationId}`,
+            items: pendingImages,
+            unavailableReason: imageUnavailableReason,
+            getImages: () =>
+              useAgentStore.getState().conversations[activeConversationId]?.pendingImages ?? [],
+            accept: (images) => {
+              if (useAgentStore.getState().conversations[activeConversationId])
+                addPendingImages(images, activeConversationId)
             },
+            onRemove: (id) => removePendingImage(id, activeConversationId),
           },
           toolbar: {
             runtime: {
@@ -1419,8 +1420,6 @@ export function LocalAgentPanelController({
               setPicker({ kind: 'skill', query: '', includeCommands: slashAtStart })
               setMentionSelectedIndex(0)
             },
-            onAddImages: imageImport.add,
-            imageDisabledReason: imageUnavailableReason,
             menuRequest: toolbarMenuRequest,
           },
         },

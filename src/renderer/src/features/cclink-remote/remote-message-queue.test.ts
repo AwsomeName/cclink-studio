@@ -1,3 +1,8 @@
+import {
+  startImageImport,
+  cancelImageImport,
+  imageImportBlockReason,
+} from '../agent-conversations/image-import-jobs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CclinkRemoteSession } from '@shared/cclink'
 import type { CclinkRealtimeEvent } from '@shared/ipc/cclink'
@@ -170,6 +175,32 @@ describe('remote conversation message queue', () => {
     expect(queue().items).toEqual([])
   })
 
+  it('keeps failed messages out of a draft still preparing new images', async () => {
+    const accepted = deferred<{ success: boolean }>()
+    api.sendAgentMessage.mockReturnValueOnce(accepted.promise)
+    submit('first')
+    await settle()
+    const scope = 'remote:' + key
+    const pending = deferred<{ attachments: []; errors: [] }>()
+    const importing = startImageImport(
+      scope,
+      [],
+      () => [],
+      vi.fn(),
+      () => pending.promise,
+    )
+    try {
+      accepted.resolve({ success: false })
+      await settle()
+      expect(store().remoteAgentDrafts[key]).toBeUndefined()
+      expect(queue().items.map((item) => item.content)).toEqual(['first'])
+    } finally {
+      cancelImageImport(scope)
+      pending.resolve({ attachments: [], errors: [] })
+      await importing
+    }
+  })
+
   it('preserves a later draft and retains a failed direct message in the paused backlog when restoring would overwrite it', async () => {
     const accepted = deferred<{ success: boolean }>()
     api.sendAgentMessage.mockReturnValueOnce(accepted.promise)
@@ -213,6 +244,19 @@ describe('remote conversation message queue', () => {
     expect(queue().items.map((item) => item.content)).toEqual(['first', 'second'])
     expect(queue().pauseReason).toBeTruthy()
     expect(api.sendAgentMessage).toHaveBeenCalledTimes(1)
+  })
+
+  it('clears a manual pause when deleting the last item, including on the next turn', async () => {
+    submit('first')
+    await settle()
+    submit('remove me')
+    store().pauseRemoteMessageQueue(key, 'paused')
+    store().removeRemoteQueuedMessage(key, queue().items[0].id)
+    expect(queue().pauseReason).toBeNull()
+    submit('next')
+    event('completed')
+    await settle()
+    expect(api.sendAgentMessage).toHaveBeenCalledTimes(2)
   })
 
   it('keeps the last edited follow-up paused until explicitly resumed, even after completion', async () => {
@@ -362,6 +406,33 @@ describe('remote conversation message queue', () => {
     expect(queue().items.map((item) => item.content)).toEqual(['two', 'three'])
   })
 
+  it('moves an unresolved image error with the later draft when a session is created', async () => {
+    useCclinkStore.setState({ sessions: [], selectedSessionId: null })
+    const created = deferred<CclinkRemoteSession>()
+    api.createSession.mockReturnValueOnce(created.promise)
+    submit('first', null)
+    await settle()
+    const from = 'remote:' + remoteAgentComposerKey(ref, null)
+    const to = 'remote:' + key
+    try {
+      await startImageImport(
+        from,
+        [],
+        () => [],
+        vi.fn(),
+        async () => ({ attachments: [], errors: ['broken'] }),
+      )
+      created.resolve(session())
+      await settle()
+      expect(imageImportBlockReason(from)).toBeNull()
+      expect(imageImportBlockReason(to)).toContain('未添加')
+      expect(submit('later')).toBe(false)
+    } finally {
+      cancelImageImport(from)
+      cancelImageImport(to)
+    }
+  })
+
   it('isolates sessions and ignores terminal events from another endpoint or session', async () => {
     useCclinkStore.setState({ sessions: [session(), session('session-2')] })
     enqueue('one')
@@ -443,6 +514,39 @@ describe('remote conversation message queue', () => {
         expect(api.sendAgentMessage).toHaveBeenCalledTimes(2)
         expect(queue().items).toEqual([])
       }
+    },
+  )
+
+  it.each(['list', 'event'])(
+    'reconciles a missed completion on reconnect via %s, preserving manual resume',
+    async (source) => {
+      submit('one')
+      submit('two')
+      await settle()
+      useCclinkStore.setState({ realtime: { state: 'offline' } })
+      useCclinkStore.setState({ realtime: { state: 'online' } })
+      const snapshot = (sessions: CclinkRemoteSession[]) =>
+        store().handleRealtimeEvent({
+          type: 'sessions',
+          serverId: ref.endpointId,
+          sessions,
+        })
+      snapshot([{ ...session(), status: 'active' }])
+      expect(queue().awaitingCompletion).toBe(true)
+      if (source === 'list') {
+        Object.assign(api, { listSessions: async () => [session()] })
+        await store().loadSessions(ref)
+      } else snapshot([session()])
+      await settle()
+      expect(queue().awaitingCompletion).toBe(false)
+      expect(queue().pauseReason).toContain('中断')
+      expect(api.sendAgentMessage).toHaveBeenCalledTimes(1)
+      store().pauseRemoteMessageQueue(key, null)
+      await settle()
+      expect(api.sendAgentMessage).toHaveBeenCalledTimes(2)
+      expect(api.sendAgentMessage).toHaveBeenLastCalledWith(
+        expect.objectContaining({ content: 'two' }),
+      )
     },
   )
 

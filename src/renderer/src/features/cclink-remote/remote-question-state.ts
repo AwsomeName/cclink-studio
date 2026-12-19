@@ -6,14 +6,19 @@ import { captureActiveWorkspaceTarget } from '../../stores/workspace-store'
 import { remoteAgentComposerKey } from './remote-message-queue-state'
 
 type RemoteQuestion = Extract<CclinkRemoteMessage, { type: 'userQuestion' }>
+// Device messages can reuse an ID across requests. Bind the card, feedback and dispatch together.
+export function remoteQuestionKey(message: RemoteQuestion): string {
+  return JSON.stringify([message.id, message.requestId, message.toolUseId])
+}
+
 export type RemoteQuestionAnswerSource =
-  | { kind: 'answers'; answers: Record<string, string> }
+  | { kind: 'answers'; answers: Record<string, string[]> }
   | { kind: 'draft' }
   | { kind: 'queued'; id: string }
 
 export interface RemoteQuestionControl {
   submissionId: string
-  questionId: string
+  questionKey: string
   submitting: boolean
   error: string | null
   queuedMessageId?: string
@@ -47,7 +52,7 @@ export interface RemoteQuestionSlice {
   answerRemoteQuestion(
     ref: RemoteWorkspaceRef,
     sessionId: string,
-    questionId: string,
+    questionKey: string,
     source: RemoteQuestionAnswerSource,
   ): Promise<boolean>
 }
@@ -57,7 +62,7 @@ export const createRemoteQuestionSlice: StateCreator<CclinkState, [], [], Remote
   get,
 ) => ({
   remoteQuestionControls: {},
-  answerRemoteQuestion: async (ref, sessionId, questionId, source) => {
+  answerRemoteQuestion: async (ref, sessionId, questionKey, source) => {
     const key = remoteAgentComposerKey(ref, sessionId)
     const state = get()
     if (state.remoteQuestionControls[key]?.submitting) return false
@@ -76,7 +81,9 @@ export const createRemoteQuestionSlice: StateCreator<CclinkState, [], [], Remote
       session.workspaceId !== ref.workspaceId
     )
       return reject('当前远程会话不可回复，请检查连接和工作空间')
-    const question = state.messages[sessionId]?.find((item) => item.id === questionId)
+    const question = state.messages[sessionId]?.find(
+      (item) => item.type === 'userQuestion' && remoteQuestionKey(item) === questionKey,
+    )
     if (!question || !isRemoteQuestionReplyable(question))
       return reject('该问题已经结束或已回答，请在消息框中继续对话')
     if (
@@ -106,16 +113,35 @@ export const createRemoteQuestionSlice: StateCreator<CclinkState, [], [], Remote
       if (images?.length) return reject('当前问题只接收文字回复，请先处理图片附件')
       if (!replyText || replyText.length > 4096) return reject('请输入 1–4096 字的文字回复')
     }
+    if (source.kind === 'answers') {
+      const ids = new Set(question.questions.map((item) => item.id))
+      const prompts = new Set(question.questions.map((item) => item.question))
+      if (ids.size !== question.questions.length || prompts.size !== question.questions.length)
+        return reject('问题编号或题目重复，请直接用文字回复')
+      for (const item of question.questions) {
+        const values = Object.hasOwn(source.answers, item.id) ? source.answers[item.id] : undefined
+        if (
+          !values?.length ||
+          (!item.multiSelect && values.length > 1) ||
+          (item.options?.length &&
+            values.some((value) => !item.options?.some((option) => option.label === value)))
+        )
+          return reject('问题选项已更新，请重新确认答案')
+        if (values.join(', ').length > 4096) return reject('单题答案不能超过 4096 字')
+      }
+    }
     // A free-form reply applies to the entire question group. Preserve the user's words;
     // do not infer an option or fabricate an answer for any question.
     const answers =
       source.kind === 'answers'
-        ? source.answers
+        ? Object.fromEntries(
+            question.questions.map((item) => [item.question, source.answers[item.id].join(', ')]),
+          )
         : Object.fromEntries(question.questions.map((item) => [item.id, replyText!]))
     const submissionId = crypto.randomUUID()
     const replyTexts = { ...state.remoteQuestionControls[key]?.replyTexts }
-    if (replyText) replyTexts[questionId] = replyText
-    else delete replyTexts[questionId]
+    if (replyText) replyTexts[questionKey] = replyText
+    else delete replyTexts[questionKey]
     const accountId = state.session.user?.id
     const ownsSubmission = (): boolean =>
       get().session.user?.id === accountId &&
@@ -149,7 +175,7 @@ export const createRemoteQuestionSlice: StateCreator<CclinkState, [], [], Remote
         ...state.remoteQuestionControls,
         [key]: {
           submissionId,
-          questionId,
+          questionKey,
           submitting: true,
           error: null,
           ...(queued ? { queuedMessageId: queued.id } : {}),

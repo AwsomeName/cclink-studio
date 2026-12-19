@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises'
-import { tmpdir, homedir } from 'node:os'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { spawn } from 'node:child_process'
 import { openSync, closeSync } from 'node:fs'
@@ -10,15 +10,34 @@ import { createSmokeRuntime } from './smoke-runtime.mjs'
 // Isolated Electron, real input/UI/store/controller; deterministic Runtime completion by default.
 // --real-runtime uses the existing local Claude configuration for three harmless text-only turns.
 const realRuntime = process.argv.includes('--real-runtime')
-process.env.CCLINK_STUDIO_SMOKE_RUN_DIR = await mkdtemp(join(tmpdir(), 'studio-message-queue-'))
+// Local workspaces must be inside the user's home, including in a disposable profile.
+process.env.CCLINK_STUDIO_SMOKE_RUN_DIR = await mkdtemp(join(homedir(), '.studio-message-queue-'))
 process.env.CCLINK_STUDIO_SMOKE_RENDERER_PORT ??= String(43500 + Math.floor(Math.random() * 1000))
 const { runDir, logFile, rendererOrigin, rootDir } = createSmokeRuntime(import.meta.url)
-const workspace = await mkdtemp(join(homedir(), '.cclink-studio-queue-smoke-'))
+const workspace = await mkdtemp(join(runDir, 'workspace-'))
 const userData = join(runDir, 'user-data')
 await mkdir(userData)
 await writeFile(
   join(userData, 'settings.json'),
-  JSON.stringify({ lastWorkspacePath: workspace, recentWorkspacePaths: [workspace] }),
+  JSON.stringify({ componentSetupPageSeenVersion: 99, lastWorkspacePath: workspace }),
+)
+// ADR 0052: only a main-owned registry entry grants access to the isolated project.
+await writeFile(
+  join(userData, 'workspace-state.json'),
+  JSON.stringify({
+    version: 2,
+    workspaces: {},
+    localWorkspaces: {
+      [workspace]: {
+        workspaceKey: workspace,
+        workspacePath: workspace,
+        ownerKey: null,
+        updatedAt: Date.now(),
+        storage: 'fallback',
+        projectId: null,
+      },
+    },
+  }),
 )
 let child
 let browser
@@ -63,8 +82,14 @@ try {
   }
   assert(page, 'Studio renderer did not start')
   await page.waitForSelector('.main-window', { timeout: 30000 })
+  const close = page.getByRole('button', { name: '关闭首次使用', exact: true })
+  await close.waitFor({ timeout: 3000 }).catch(() => {})
+  if (await close.isVisible()) await close.click()
+  const back = page.getByRole('button', { name: '返回工作台', exact: true })
+  if (await back.isVisible()) await back.click()
   await page.evaluate(
     async ({ workspace, id, realRuntime }) => {
+      await window.cclinkStudio.workspaceState.listLocalWorkspaces(null)
       const { openWorkspaceRef } =
         await import('/src/features/workspace-open/workspace-open-controller.ts')
       await openWorkspaceRef({ kind: 'local', path: workspace })

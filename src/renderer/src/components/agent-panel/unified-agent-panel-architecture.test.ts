@@ -14,17 +14,26 @@ describe('unified Agent Panel production boundary', () => {
       if (!path.endsWith('.tsx') || /\.(test|spec)\.tsx$/.test(path)) continue
       const source = readFileSync(new URL(path, root), 'utf8')
       for (const [, name] of source.matchAll(
-        /<(AgentPanelView|ComposerFrame|AgentComposerToolbarView|QueuedMessageList)\b/g,
+        /<(ProjectConversation|AgentPanelView|ComposerFrame|AgentComposerToolbarView|QueuedMessageList|MessageTimeline|QuestionCard|PermissionCard)\b/g,
       )) {
         owners.set(name, [...(owners.get(name) ?? []), path])
       }
     }
     const view = 'components/agent-panel/agent-panel-view.tsx'
+    expect(owners.get('ProjectConversation')?.sort()).toEqual([
+      'components/agent-panel/AgentPanel.tsx',
+      'features/cclink-remote/remote-agent-controller.tsx',
+      'features/codexhost-workspace/CodexHostAgentPanel.tsx',
+    ])
+    owners.delete('ProjectConversation')
     expect(Object.fromEntries(owners)).toEqual({
       AgentPanelView: ['components/agent-panel/project-conversation.tsx'],
       ComposerFrame: [view],
       AgentComposerToolbarView: [view],
       QueuedMessageList: [view],
+      MessageTimeline: [view],
+      QuestionCard: [view],
+      PermissionCard: [view],
     })
   })
 
@@ -84,6 +93,7 @@ describe('unified Agent Panel production boundary', () => {
     expect(viewSource.match(/<ConversationTitleEditor\b/g)).toHaveLength(1)
     expect(viewSource).toContain('export function ContextBar')
     expect(viewSource).toContain('export function MessageTimeline')
+    expect(viewSource).not.toContain('onSubmitChoices')
     expect(viewSource).toContain('export function NoticePermissionArea')
     expect(viewSource).toContain('export function EmptyState')
     expect(viewSource).toContain('export function ComposerFrame')
@@ -127,6 +137,8 @@ describe('unified Agent Panel production boundary', () => {
     const view = read('./agent-panel-view.tsx')
     const toolbar = read('../../features/agent-composer/AgentComposerToolbar.tsx')
     const tab = read('../workbench/WorkbenchAgentConversation.tsx')
+    expect(shared.match(/\buseImageImport\(/g)).toHaveLength(1)
+    expect(shared.match(/\busePreparedImageSend\(/g)).toHaveLength(1)
     for (const path of [
       './AgentPanel.tsx',
       '../../features/cclink-remote/remote-agent-controller.tsx',
@@ -135,7 +147,10 @@ describe('unified Agent Panel production boundary', () => {
       const source = read(path)
       expect(source, path).toContain('<ProjectConversation')
       expect(source, path).not.toMatch(
-        /contextChips:|inputLabel:|buildActiveContextChips|canEdit:|已手动暂停队列|已暂停自动发送/,
+        /\b(?:useImageImport|usePreparedImageSend|startImageImport|importAgentImageFiles)\b|onAddImages:|imageDisabledReason:/,
+      )
+      expect(source, path).not.toMatch(
+        /contextChips:|inputLabel:|buildActiveContextChips|canEdit:|changeWaiting|takeForEditing|removeWaiting|EDIT_PAUSE|已手动暂停队列|已暂停自动发送/,
       )
       expect(source, path).not.toMatch(
         /<AgentPanelView|<textarea|onKeyDownBeforeSubmit|onPaste:|onDrop:|submitLabel:|actionBar:|useComposerHistory|Enter 加入队列/,
@@ -147,7 +162,8 @@ describe('unified Agent Panel production boundary', () => {
     )
     expect(shared.match(/<AgentPanelView\b/g)).toHaveLength(1)
     expect(view.match(/<AgentComposerToolbarView\b/g)).toHaveLength(1)
-    expect(view + shared + toolbar).not.toMatch(
+    const scroll = read('../../features/agent-conversations/use-conversation-scroll.ts')
+    expect(view + shared + toolbar + scroll).not.toMatch(
       /(?:model|session)\.runtime\s*[!=]=|SimpleRuntimeMenu|allowQueueWhileRunning|actionBar\.kind/,
     )
     expect(toolbar).not.toMatch(/useAgentStore|window\.cclinkStudio|useRuntimeQuotaStore/)

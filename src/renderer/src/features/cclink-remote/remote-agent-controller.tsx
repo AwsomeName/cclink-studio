@@ -17,13 +17,13 @@ import {
 } from '../../components/agent-panel/agent-panel-view'
 import { isWorkspaceTargetCurrent, type WorkspaceTarget } from '../../stores/workspace-store'
 import type { AgentMessage } from '../../types'
-import { useImageImport } from '../agent-conversations/use-image-import'
 import type { TransientImageAttachment } from '@shared/image-attachment'
 import { openRemoteFile } from './remote-file-navigation'
 import { approvalKey, needsApproval } from './remote-control-state'
 import { pendingRemotePause, remoteAgentComposerKey } from './remote-message-queue-state'
 import {
   findReplyableRemoteQuestion,
+  remoteQuestionKey,
   type RemoteQuestionAnswerSource,
 } from './remote-question-state'
 import { ProjectConversation } from '../../components/agent-panel/project-conversation'
@@ -155,10 +155,13 @@ export function RemoteAgentController({
       ),
     [sessions, workspaceRef.endpointId, workspaceRef.path, workspaceRef.workspaceId],
   )
+  const creating = useCclinkStore((state) =>
+    Boolean(state.remoteMessageQueues[remoteAgentComposerKey(workspaceRef, null)]?.dispatchId),
+  )
   const activeSession = sessionId
     ? (workspaceSessions.find((session) => session.id === sessionId) ?? null)
     : (workspaceSessions.find((session) => session.id === selectedSessionId) ??
-      workspaceSessions[0] ??
+      (creating ? null : workspaceSessions[0]) ??
       null)
   const activeMessages = activeSession ? (messages[activeSession.id] ?? []) : []
   const activeSessionId = activeSession?.id ?? null
@@ -278,7 +281,6 @@ export function RemoteAgentController({
   }, [activeSessionId, loadMessages, selectSession, selectedSessionId, sessionId])
 
   const submit = (): void => {
-    if (imageImport.blocked) return
     if (
       !agentAvailable ||
       !isWorkspaceTargetCurrent(workspaceTarget) ||
@@ -302,16 +304,6 @@ export function RemoteAgentController({
     await window.cclinkStudio.cclink.cancelAgentImageUpload({ uploadId: imageUploadId })
   }
 
-  const imageImport = useImageImport(
-    `remote:${remoteWorkspaceKey}`,
-    pendingImages,
-    () => useCclinkStore.getState().remoteAgentImages[remoteWorkspaceKey] ?? [],
-    (images) => {
-      if (isWorkspaceTargetCurrent(workspaceTarget))
-        addRemoteAgentImages(remoteWorkspaceKey, images)
-    },
-    imageInputAvailable ? undefined : '当前远程 Agent 未声明图片输入能力',
-  )
   const stopRemoteRun = async (): Promise<void> => {
     if (!activeSession || activeSession.status !== 'active' || stopping) return
     if (!agentAvailable || !isWorkspaceTargetCurrent(workspaceTarget)) return
@@ -373,9 +365,17 @@ export function RemoteAgentController({
     if (!activeSession || replying || !canRespond()) return
     const accepted = await useCclinkStore
       .getState()
-      .answerRemoteQuestion(workspaceRef, activeSession.id, message.id, source)
+      .answerRemoteQuestion(workspaceRef, activeSession.id, remoteQuestionKey(message), source)
     if (!accepted) {
-      showToast(useCclinkStore.getState().error || '远程问题回答失败，原内容已保留', 'error')
+      const state = useCclinkStore.getState()
+      const control = state.remoteQuestionControls[remoteWorkspaceKey]
+      if (
+        control?.questionKey === remoteQuestionKey(message) &&
+        control.error &&
+        control.error === state.error
+      )
+        return
+      showToast(state.error || '远程问题回答失败，原内容已保留', 'error')
     }
   }
 
@@ -383,20 +383,23 @@ export function RemoteAgentController({
   const timeline = activeMessages.flatMap((message): AgentPanelTimelineItem[] => {
     if (message.type === 'userQuestion') {
       if (permissionMode === 'full' && message.answered) return []
+      const questionKey = remoteQuestionKey(message)
+      const current = questionControl?.questionKey === questionKey
       return [
         {
           kind: 'question',
-          id: JSON.stringify([message.id, message.requestId, message.toolUseId]),
+          id: questionKey,
           question: {
             id: message.id,
             title: 'Agent 需要你的选择',
             answered: message.answered,
             status: message.status,
             resolution: message.resolution,
-            submitting: replying,
-            disabled: !agentAvailable || stopping,
-            error: questionControl?.questionId === message.id ? questionControl.error : null,
-            replyText: questionControl?.replyTexts[message.id],
+            submitting: replying && current,
+            disabled: !agentAvailable || stopping || replying,
+            error: current ? questionControl.error : null,
+            replyText: questionControl?.replyTexts[questionKey],
+            maxAnswerLength: 4096,
             onReplyInComposer:
               pendingQuestion?.id === message.id && agentAvailable && !stopping
                 ? () => inputRef.current?.focus()
@@ -534,6 +537,9 @@ export function RemoteAgentController({
         input: {
           textareaRef: inputRef,
           reply: replying ? 'submitting' : pendingQuestion ? 'pending' : undefined,
+          // Image jobs remain session-scoped. Only moveImageImport can carry an
+          // existing submit intent to the real session within this workspace generation.
+          imageDraftKey: String(workspaceGeneration),
           directSending: Boolean(queue?.directSubmission && !draft.trim() && !pendingImages.length),
           queue: {
             items: queue?.items ?? [],
@@ -594,24 +600,25 @@ export function RemoteAgentController({
               }
             : undefined,
           unavailable: agentAvailable ? undefined : agentVisualStatus.detail,
-          enhancements: {
-            images: {
-              items: pendingImages,
-              preparation: imageImport,
-              onApprove: (image) => addRemoteAgentImages(remoteWorkspaceKey, [image]),
-              onRemove: (imageId) => removeRemoteAgentImage(remoteWorkspaceKey, imageId),
+          images: {
+            scope: `remote:${remoteWorkspaceKey}`,
+            items: pendingImages,
+            unavailableReason: !agentAvailable
+              ? agentVisualStatus.detail || '设备未连接'
+              : !imageInputAvailable
+                ? '当前远程 Agent 未声明图片输入能力'
+                : undefined,
+            getImages: () => useCclinkStore.getState().remoteAgentImages[remoteWorkspaceKey] ?? [],
+            accept: (images) => {
+              if (isWorkspaceTargetCurrent(workspaceTarget))
+                addRemoteAgentImages(remoteWorkspaceKey, images)
             },
+            onRemove: (imageId) => removeRemoteAgentImage(remoteWorkspaceKey, imageId),
           },
           toolbar: {
             runtime: { label: 'CCLink Agent', fixedReason: '运行环境由已配对设备管理' },
 
             ...permission,
-            imageDisabledReason: !imageInputAvailable
-              ? '当前远程 Agent 未声明图片输入能力'
-              : pendingQuestion
-                ? '当前问题只接收文字回复'
-                : undefined,
-            onAddImages: imageImport.add,
           },
         },
       }}

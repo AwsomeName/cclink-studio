@@ -6,6 +6,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useCclinkStore } from '../../stores/cclink-store'
+import * as attachments from '../../features/agent-conversations/image-attachments'
+import { cancelImageImport } from '../../features/agent-conversations/image-import-jobs'
 import { useCodexHostSessionStore } from '../../features/codexhost-workspace/codexhost-session-store'
 import { composerCommandTarget } from '../../features/shortcuts/use-shortcut-router'
 import { remoteAgentComposerKey } from '../../features/cclink-remote/remote-message-queue-state'
@@ -103,6 +105,48 @@ async function show(workspace: RemoteWorkspaceRef) {
     root.render(<AgentPanel variant="center" />)
   })
 }
+async function pasteImage() {
+  const event = new Event('paste', { bubbles: true, cancelable: true })
+  const file = new File(['abc'], 'image.png', { type: 'image/png' })
+  Object.defineProperty(event, 'clipboardData', { value: { files: [file] } })
+  await act(async () => {
+    host.querySelector('textarea')!.dispatchEvent(event)
+  })
+  expect(event.defaultPrevented).toBe(true)
+}
+
+it.each(['cclink', 'codexhost'] as const)(
+  'adds and removes a pasted image in the actual %s draft through the shared composer',
+  async (transport) => {
+    const workspace = { ...ref, transport }
+    const image = {
+      id: 'img',
+      name: 'image.png',
+      mediaType: 'image/png' as const,
+      size: 3,
+      data: 'AQID',
+    }
+    const importer = vi
+      .spyOn(attachments, 'importAgentImageFiles')
+      .mockResolvedValue({ attachments: [image], errors: [] })
+    const read = () =>
+      transport === 'cclink'
+        ? (useCclinkStore.getState().remoteAgentImages[remoteAgentComposerKey(workspace, null)] ??
+          [])
+        : (useCodexHostSessionStore.getState().drafts['new:' + key]?.images ?? [])
+    try {
+      await show(workspace)
+      await pasteImage()
+      expect(importer).toHaveBeenCalledTimes(1)
+      expect(read()).toEqual([image])
+      await act(async () => host.querySelector<HTMLButtonElement>('.agent-image-remove')!.click())
+      expect(read()).toEqual([])
+      expect(host.querySelector('.agent-image-attachment')).toBeNull()
+    } finally {
+      importer.mockRestore()
+    }
+  },
+)
 it.each(['cclink', 'codexhost'] as const)(
   'uses the local scope row and common action order for %s',
   async (transport) => {
@@ -128,6 +172,160 @@ it.each(['cclink', 'codexhost'] as const)(
     ])
   },
 )
+const firstImage = {
+  id: 'first',
+  name: 'one.png',
+  mediaType: 'image/png' as const,
+  data: 'AQID',
+  size: 3,
+}
+const secondImage = { ...firstImage, id: 'second', name: 'two.png' }
+const clickSend = () =>
+  act(async () => host.querySelector<HTMLButtonElement>('[data-agent-action="send"]')!.click())
+
+it.each(['edit', 'refresh rejection', 'send rejection'])(
+  'settles only submitted CodexHost attachments on %s',
+  async (scenario) => {
+    let finish!: () => void
+    const sendMessage = vi
+      .fn(async (): Promise<unknown> => ok(null))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = () =>
+              scenario === 'send rejection'
+                ? resolve({ success: false, error: { message: 'send rejected' } })
+                : resolve(ok(null))
+          }),
+      )
+    const api = window.cclinkStudio.codexHostWorkspace
+    Object.assign(api, { sendMessage })
+    await show(ref)
+    const store = useCodexHostSessionStore.getState
+    await act(async () => {
+      store().select(ref, 's')
+      store().updateDraft('s', () => ({ text: '', images: [firstImage] }))
+    })
+    await clickSend()
+    expect(sendMessage).toHaveBeenCalledTimes(1)
+    if (scenario === 'edit') {
+      const importer = vi
+        .spyOn(attachments, 'importAgentImageFiles')
+        .mockResolvedValueOnce({ attachments: [secondImage], errors: [] })
+      try {
+        await act(async () => store().updateDraft('s', (d) => ({ ...d, text: 'next' })))
+        await pasteImage()
+      } finally {
+        importer.mockRestore()
+      }
+    } else if (scenario === 'refresh rejection') {
+      vi.spyOn(api, 'readSession').mockRejectedValueOnce(new Error('read failed'))
+    }
+    await act(async () => finish())
+    if (scenario === 'edit') {
+      expect(store().drafts.s).toEqual({ text: 'next', images: [secondImage] })
+      await clickSend()
+      expect(sendMessage).toHaveBeenLastCalledWith({
+        sessionId: 's',
+        text: 'next',
+        images: [secondImage],
+      })
+    } else if (scenario === 'refresh rejection') {
+      expect(store().drafts.s).toBeUndefined()
+      expect(host.textContent).toContain('消息刷新失败')
+      await clickSend()
+      expect(sendMessage).toHaveBeenCalledTimes(1)
+    } else expect(store().drafts.s.images).toEqual([firstImage])
+  },
+)
+
+it.each([false, true])(
+  'keeps the next pasted image during CCLink creation (submit while decoding: %s)',
+  async (submitEarly) => {
+    const workspace = { ...ref, transport: 'cclink' as const }
+    const session = {
+      id: 'created',
+      name: 'created',
+      serverId: workspace.endpointId,
+      workspaceId: workspace.workspaceId,
+      workspacePath: workspace.path,
+      status: 'idle' as const,
+      createdAt: 1,
+      updatedAt: 1,
+      contextUsage: 0,
+      messageCount: 0,
+    }
+    const store = useCclinkStore.getState
+    const temporary = remoteAgentComposerKey(workspace, null)
+    const created = remoteAgentComposerKey(workspace, session.id)
+    let create!: () => void
+    let decode!: () => void
+    const sendAgentMessage = vi.fn(async () => ({ success: true }))
+    Object.assign(window.cclinkStudio, {
+      cclink: {
+        createSession: () =>
+          new Promise((resolve) => {
+            create = () => resolve(session)
+          }),
+        listMessages: async () => [],
+        sendAgentMessage,
+      },
+    })
+    useCclinkStore.setState({
+      session: { ...store().session, loggedIn: true },
+      activeSessionsRef: workspace,
+      remoteAgentDrafts: { [temporary]: 'first' },
+    })
+    const importer = vi.spyOn(attachments, 'importAgentImageFiles').mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          decode = () => resolve({ attachments: [secondImage], errors: [] })
+        }),
+    )
+    try {
+      await show(workspace)
+      await clickSend()
+      await pasteImage()
+      if (submitEarly) {
+        await act(async () => {
+          host
+            .querySelector('textarea')!
+            .dispatchEvent(
+              new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+            )
+        })
+      }
+      await act(async () =>
+        store().handleRealtimeEvent({
+          type: 'sessions',
+          serverId: workspace.endpointId,
+          sessions: [session],
+        }),
+      )
+      expect(store().selectedSessionId).toBeNull()
+      await act(async () => create())
+      expect(store().selectedSessionId).toBe(session.id)
+      await act(async () => decode())
+      expect(sendAgentMessage).toHaveBeenCalledTimes(1)
+      expect(store().remoteAgentImages[temporary]).toBeUndefined()
+      if (submitEarly) {
+        expect(store().remoteAgentImages[created]).toBeUndefined()
+        expect(store().remoteMessageQueues[created].items).toMatchObject([
+          { content: '', pendingImages: [secondImage] },
+        ])
+      } else {
+        expect(store().remoteAgentImages[created]).toEqual([secondImage])
+        expect(host.querySelector('.agent-image-attachment')).toBeTruthy()
+      }
+      expect(host.textContent).not.toContain('处理已中断')
+    } finally {
+      importer.mockRestore()
+      cancelImageImport('remote:' + temporary)
+      cancelImageImport('remote:' + created)
+    }
+  },
+)
+
 it('leaves the selected session and the next draft alone when session creation finishes late', async () => {
   let finish!: () => void
   createSession.mockImplementationOnce(
@@ -158,6 +356,172 @@ it('leaves the selected session and the next draft alone when session creation f
   expect(store().workspaces[key]?.selectedSessionId).toBe('other')
   expect(host.querySelector('textarea')?.value).toBe('keep me')
 })
+
+it.each(['cclink', 'codexhost'] as const)(
+  'keeps both choices through %s refreshes and a single in-flight submission on retry',
+  async (transport) => {
+    const workspace = { ...ref, transport }
+    const choices = ['历史', '现状']
+    let reject!: () => void
+    const respond = vi.fn().mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          reject = () =>
+            resolve({
+              success: false,
+              error: transport === 'cclink' ? '重试' : { message: '重试' },
+            })
+        }),
+    )
+    if (transport === 'codexhost') {
+      Object.assign(window.cclinkStudio.codexHostWorkspace, {
+        respond,
+        readSession: async () =>
+          ok({
+            session: summary('a'),
+            turns: [],
+            epoch: 'test',
+            interactions: [
+              {
+                requestId: 'r',
+                epoch: 'test',
+                title: '范围',
+                actions: [],
+                questions: [{ id: 'focus', prompt: '分析范围', choices, multiple: true }],
+              },
+            ],
+          }),
+      })
+      await show(workspace)
+      await act(async () => useCodexHostSessionStore.getState().select(workspace, 'a'))
+    } else {
+      Object.assign(window.cclinkStudio, { cclink: { answerQuestion: respond } })
+      useCclinkStore.setState({
+        session: { ...useCclinkStore.getState().session, loggedIn: true },
+        activeSessionsRef: workspace,
+        selectedSessionId: 'a',
+        sessions: [
+          {
+            id: 'a',
+            name: 'a',
+            serverId: workspace.endpointId,
+            workspaceId: workspace.workspaceId,
+            workspacePath: workspace.path,
+            status: 'active',
+            createdAt: 1,
+            updatedAt: 1,
+            contextUsage: 0,
+            messageCount: 1,
+          },
+        ],
+        messages: {
+          a: [
+            {
+              type: 'userQuestion',
+              id: 'q',
+              requestId: 'r',
+              toolUseId: 'tool',
+              timestamp: 1,
+              questions: [
+                {
+                  id: 'focus',
+                  question: '分析范围',
+                  multiSelect: true,
+                  options: choices.map((label) => ({ label })),
+                },
+              ],
+            },
+          ],
+        },
+      })
+      await show(workspace)
+    }
+    const boxes = () =>
+      Array.from(
+        host.querySelectorAll<HTMLInputElement>('.agent-question-card input[type=checkbox]'),
+      )
+    const button = () => host.querySelector<HTMLButtonElement>('.agent-question-card button')!
+    expect(boxes()).toHaveLength(2)
+    await act(async () => {
+      boxes()[0].click()
+      boxes()[1].click()
+    })
+    const selected = boxes()
+    expect(selected.map((box) => box.checked)).toEqual([true, true])
+    // New objects from the same request must not reset the form or move focus.
+    selected[1].focus()
+    if (transport === 'cclink') {
+      const state = useCclinkStore.getState()
+      const message = state.messages.a[0]
+      if (message.type !== 'userQuestion') throw new Error('expected question')
+      Object.assign(window.cclinkStudio.cclink, {
+        listMessages: async () => structuredClone([message]),
+      })
+      await act(async () => state.loadMessages('a'))
+      await act(async () =>
+        state.handleRealtimeEvent({
+          type: 'conversation',
+          serverId: workspace.endpointId,
+          sessionId: 'a',
+          phase: 'message',
+          message: { ...structuredClone(message), status: 'expired' },
+        }),
+      )
+      expect(button().textContent).toBe('提交答案并继续')
+    } else {
+      await act(async () => useCodexHostSessionStore.getState().loadSession('a'))
+    }
+    expect(document.activeElement).toBe(selected[1])
+    expect(boxes()[1]).toBe(selected[1])
+    // No user input between snapshots. A history-only read has no live interactions.
+    const onChange = vi.fn()
+    host.addEventListener('change', onChange)
+    if (transport === 'cclink') {
+      const state = useCclinkStore.getState()
+      const snapshot = structuredClone(state.messages.a)
+      const read = vi.fn().mockResolvedValueOnce([]).mockResolvedValue(snapshot)
+      Object.assign(window.cclinkStudio.cclink, { listMessages: read })
+      await act(async () => state.loadMessages('a'))
+      expect(boxes()).toHaveLength(0)
+      await act(async () => state.loadMessages('a'))
+    } else {
+      const state = useCodexHostSessionStore.getState()
+      const snapshot = structuredClone(state.views.a)
+      const read = vi
+        .fn()
+        .mockResolvedValueOnce(ok({ ...snapshot, interactions: [] }))
+        .mockResolvedValue(ok(snapshot))
+      Object.assign(window.cclinkStudio.codexHostWorkspace, { readSession: read })
+      await act(async () => state.loadSession('a'))
+      expect(boxes()).toHaveLength(0)
+      await act(async () => state.loadSession('a'))
+    }
+    expect(onChange).not.toHaveBeenCalled()
+    expect(respond).not.toHaveBeenCalled()
+    expect(boxes()[1]).not.toBe(selected[1])
+    for (const attempt of [1, 2]) {
+      expect(boxes().map((box) => box.checked)).toEqual([true, true])
+      await act(async () => {
+        button().click()
+        button().click()
+      })
+      expect(respond).toHaveBeenCalledTimes(attempt)
+      expect(respond).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          requestId: 'r',
+          sessionId: 'a',
+          answers: transport === 'cclink' ? { 分析范围: '历史, 现状' } : { focus: choices },
+        }),
+      )
+      expect(button().disabled).toBe(true)
+      expect(button().textContent).toBe('等待 Agent 确认…')
+      expect(host.querySelector('.agent-question-error')).toBeNull()
+      await act(async () => reject())
+      expect(host.querySelector('.agent-question-error')?.textContent).toBe('重试')
+      expect(button().disabled).toBe(false)
+    }
+  },
+)
 
 it('isolates answers to identically numbered CCLink questions and disables offline submission', async () => {
   const workspace = { ...ref, transport: 'cclink' as const }
@@ -202,36 +566,55 @@ it('isolates answers to identically numbered CCLink questions and disables offli
   expect(host.querySelector<HTMLButtonElement>('[data-agent-action=send]')?.disabled).toBe(true)
 })
 
-it('does not send after a workspace switch during first-use authorization', async () => {
-  chatEnabled = false
-  let grant!: () => void
-  setChatEnabled.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        grant = () => {
-          chatEnabled = true
-          resolve(ok(null))
+it.each(['workspace switch', 'failed image import'])(
+  'does not send after a %s during first-use authorization',
+  async (change) => {
+    chatEnabled = false
+    let grant!: () => void
+    setChatEnabled.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          grant = () => {
+            chatEnabled = true
+            resolve(ok(null))
+          }
+        }),
+    )
+    await show(ref)
+    const store = useCodexHostSessionStore.getState
+    const draftKey = 'new:' + key
+    await act(async () => store().updateDraft(draftKey, (d) => ({ ...d, text: 'wait' })))
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[data-agent-action="send"]')!.click(),
+    )
+    await act(async () => host.querySelector<HTMLInputElement>('.chs-dialog input')!.click())
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('.chs-dialog-actions button:last-child')!.click(),
+    )
+    expect(setChatEnabled).toHaveBeenCalledTimes(1)
+    try {
+      if (change === 'workspace switch') {
+        await show({ ...ref, endpointId: 'other-machine' })
+        await show(ref)
+      } else {
+        const importer = vi
+          .spyOn(attachments, 'importAgentImageFiles')
+          .mockResolvedValueOnce({ attachments: [], errors: ['图片读取失败'] })
+        try {
+          await pasteImage()
+          expect(host.textContent).toContain('图片读取失败')
+        } finally {
+          importer.mockRestore()
         }
-      }),
-  )
-  await show(ref)
-  const store = useCodexHostSessionStore.getState
-  const draftKey = 'new:' + key
-  await act(async () => store().updateDraft(draftKey, (d) => ({ ...d, text: 'wait' })))
-  await act(async () =>
-    host.querySelector<HTMLButtonElement>('[data-agent-action="send"]')!.click(),
-  )
-  await act(async () => host.querySelector<HTMLInputElement>('.chs-dialog input')!.click())
-  await act(async () =>
-    host.querySelector<HTMLButtonElement>('.chs-dialog-actions button:last-child')!.click(),
-  )
-  expect(setChatEnabled).toHaveBeenCalledTimes(1)
-  await show({ ...ref, endpointId: 'other-machine' })
-  await show(ref)
-  await act(async () => grant())
-  expect(createSession).not.toHaveBeenCalled()
-  expect(store().drafts[draftKey]?.text).toBe('wait')
-})
+      }
+      await act(async () => grant())
+      expect(createSession).not.toHaveBeenCalled()
+      expect(store().drafts[draftKey]?.text).toBe('wait')
+    } finally {
+      await act(async () => cancelImageImport('codexhost:' + key + ':new'))
+    }
+  },
+)
 
 it('keeps a pending CodexHost send locked across project remounts', async () => {
   let finish!: () => void
@@ -306,7 +689,16 @@ it('keeps the last edited CodexHost queue item paused until explicit resume', as
   const edit = Array.from(
     host.querySelectorAll<HTMLButtonElement>('.agent-message-queue button'),
   ).find((button) => button.textContent === '编辑')!
-  await act(async () => edit.click())
+  const snapshots: string[] = []
+  const unsubscribe = useCodexHostSessionStore.subscribe((state) => {
+    if (!state.outboxes.queue?.items.length) snapshots.push(state.drafts.queue?.text ?? '')
+  })
+  try {
+    await act(async () => edit.click())
+    expect(snapshots).toEqual(['edit this'])
+  } finally {
+    unsubscribe()
+  }
   expect(host.querySelector('textarea')?.value).toBe('edit this')
   expect(host.querySelector('.agent-composer-queue-hint')?.textContent).toContain('加入队列后')
   await act(async () =>

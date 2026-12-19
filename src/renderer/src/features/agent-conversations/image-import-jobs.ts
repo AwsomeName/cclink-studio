@@ -2,32 +2,99 @@ import { create } from 'zustand'
 import type { AgentImageAttachment } from '@shared/ipc/agent'
 import { importAgentImageFiles, MAX_AGENT_IMAGES } from './image-attachments'
 
+export interface ImageSendIntent {
+  owner: symbol
+  draft: string
+  ids: string[]
+}
+
+interface ImportTarget {
+  scope: string
+  getImages(): AgentImageAttachment[]
+  accept(images: AgentImageAttachment[]): void
+}
+
 interface ImageImportJob {
+  target: ImportTarget
   id: string
   busy: boolean
   error?: string
   controller: AbortController
+  tail: Promise<number>
+  pending: number
+  send?: ImageSendIntent
 }
 
-/** Owns only in-flight local preparation. Accepted attachments stay in their conversation store. */
+/** Only transient preparation and its outcome. The conversation owns accepted attachments. */
 export const useImageImportJobs = create<{ jobs: Record<string, ImageImportJob> }>(() => ({
   jobs: {},
 }))
 
+function put(scope: string, job?: ImageImportJob) {
+  useImageImportJobs.setState(({ jobs }) => {
+    const next = { ...jobs }
+    if (job) next[scope] = job
+    else delete next[scope]
+    return { jobs: next }
+  })
+}
+
 export function cancelImageImport(scope: string, id?: string): void {
   const job = useImageImportJobs.getState().jobs[scope]
   if (!job || (id && job.id !== id)) return
-  useImageImportJobs.setState(({ jobs }) => {
-    const next = { ...jobs }
-    delete next[scope]
-    return { jobs: next }
-  })
+  put(scope)
   job.controller.abort()
+}
+
+/** Leaving a composer cancels its work, but is never an acknowledgement of missing images. */
+export function interruptImageImport(scope: string, id: string, leaving = true): void {
+  const job = useImageImportJobs.getState().jobs[scope]
+  if (!job?.busy || job.id !== id) return
+  const error = joinErrors(
+    job.error,
+    leaving ? '图片处理已中断，请重新添加未完成的图片' : undefined,
+  )
+  put(
+    scope,
+    error
+      ? {
+          ...job,
+          busy: false,
+          pending: 0,
+          send: undefined,
+          tail: Promise.resolve(0),
+          error,
+        }
+      : undefined,
+  )
+  job.controller.abort()
+}
+
+// A new remote conversation gets a permanent key while later batches may still
+// be decoding. All queued batches share this destination, including the active one.
+export function moveImageImport(from: string, target: ImportTarget): void {
+  const { jobs } = useImageImportJobs.getState()
+  const job = jobs[from]
+  if (!job || from === target.scope) return
+  const existing = jobs[target.scope]
+  if (existing) {
+    cancelImageImport(from)
+    put(target.scope, {
+      ...existing,
+      send: undefined,
+      error: joinErrors(existing.error, job.error, '会话草稿已变化，请检查并重新添加未完成的图片'),
+    })
+    return
+  }
+  Object.assign(job.target, target)
+  const next = { ...jobs, [target.scope]: job }
+  delete next[from]
+  useImageImportJobs.setState({ jobs: next })
 }
 
 export function imageImportBlockReason(
   scope: string,
-  images: AgentImageAttachment[],
+  images: AgentImageAttachment[] = [],
 ): string | null {
   const job = useImageImportJobs.getState().jobs[scope]
   if (job?.busy) return '图片正在处理，请等待完成或取消'
@@ -37,84 +104,95 @@ export function imageImportBlockReason(
   return null
 }
 
+export function requestImageSend(scope: string, send: ImageSendIntent): void {
+  const job = useImageImportJobs.getState().jobs[scope]
+  if (job?.busy && !job.error && !job.send) put(scope, { ...job, send })
+}
+
+/** Atomically consume at most once, including when the same session has two views. */
+export function takeImageSend(scope: string, owner: symbol): ImageSendIntent | undefined {
+  const job = useImageImportJobs.getState().jobs[scope]
+  if (job?.send?.owner !== owner) return
+  put(scope, job.busy || job.error ? { ...job, send: undefined } : undefined)
+  return job.send
+}
+
+/** Serialize batches per draft. Each caller receives only its own committed count. */
 export function startImageImport(
   scope: string,
   files: File[],
   getImages: () => AgentImageAttachment[],
   accept: (images: AgentImageAttachment[]) => void,
   importer = importAgentImageFiles,
-): string | null {
+): Promise<number> {
   const previous = useImageImportJobs.getState().jobs[scope]
-  if (previous?.busy) {
-    useImageImportJobs.setState(({ jobs }) => ({
-      jobs: {
-        ...jobs,
-        [scope]: {
-          ...previous,
-          error: joinErrors(
-            previous.error,
-            '图片仍在处理，本次新选图片未添加，请处理完成后重新添加',
-          ),
+  const active = previous?.busy ? previous : undefined
+  const pending = active?.pending ?? 0
+  const capacity = Math.max(0, MAX_AGENT_IMAGES - pending - getImages().length)
+  const batch = files.slice(0, capacity)
+  const overflow = batch.length < files.length || pending >= MAX_AGENT_IMAGES
+  const error = joinErrors(
+    previous?.error,
+    overflow ? `每次最多发送 ${MAX_AGENT_IMAGES} 张图片` : undefined,
+  )
+  if (active && overflow && !batch.length) {
+    put(scope, { ...active, error, send: undefined })
+    return Promise.resolve(0)
+  }
+  const id = active?.id ?? crypto.randomUUID()
+  const controller = active?.controller ?? new AbortController()
+  const { signal } = controller
+  const reserved = Math.max(1, batch.length)
+  const target = active?.target ?? { scope, getImages, accept }
+  const current = () => useImageImportJobs.getState().jobs[target.scope]
+  const tail = (active?.tail ?? Promise.resolve(0)).then(async (): Promise<number> => {
+    if (signal.aborted) return 0
+    const errors: string[] = []
+    let added: AgentImageAttachment[] = []
+    try {
+      const result = await importer(
+        batch,
+        Math.max(0, MAX_AGENT_IMAGES - target.getImages().length),
+        {
+          signal,
         },
-      },
-    }))
-    return null
-  }
-  cancelImageImport(scope)
-  const job: ImageImportJob = {
-    id: crypto.randomUUID(),
-    busy: true,
-    error: previous?.error,
-    controller: new AbortController(),
-  }
-  useImageImportJobs.setState(({ jobs }) => ({ jobs: { ...jobs, [scope]: job } }))
-  void Promise.resolve()
-    .then(() => {
-      job.controller.signal.throwIfAborted()
-      return importer(files, Math.max(0, MAX_AGENT_IMAGES - getImages().length), {
-        signal: job.controller.signal,
-      })
-    })
-    .then((result) => {
-      if (job.controller.signal.aborted || useImageImportJobs.getState().jobs[scope]?.id !== job.id)
-        return
-      // Another event (for example a failed Run restoring its draft) can fill slots
-      // while the Worker is decoding. Re-read the attachment owner's current state.
-      const available = Math.max(0, MAX_AGENT_IMAGES - getImages().length)
-      const errors = [
+      )
+      if (signal.aborted || current()?.id !== id) return 0
+      const available = Math.max(0, MAX_AGENT_IMAGES - target.getImages().length)
+      errors.push(
         ...result.errors,
         ...result.attachments
           .slice(available)
           .map((image) => `${image.name}：当前附件已满（最多 ${MAX_AGENT_IMAGES} 张），请重新添加`),
-      ]
-      accept(result.attachments.slice(0, available))
-      const current = useImageImportJobs.getState().jobs[scope]
-      if (job.controller.signal.aborted || current?.id !== job.id) return
-      const error = joinErrors(current.error, ...errors)
-      if (error) {
-        useImageImportJobs.setState(({ jobs }) => ({
-          jobs: { ...jobs, [scope]: { ...current, busy: false, error } },
-        }))
-      } else cancelImageImport(scope, job.id)
-    })
-    .catch((error: unknown) => {
-      if (job.controller.signal.aborted || useImageImportJobs.getState().jobs[scope]?.id !== job.id)
-        return
-      useImageImportJobs.setState(({ jobs }) => ({
-        jobs: {
-          ...jobs,
-          [scope]: {
-            ...job,
-            busy: false,
-            error: joinErrors(
-              jobs[scope]?.error,
-              error instanceof Error ? error.message : '图片处理失败，请重试',
-            ),
-          },
-        },
-      }))
-    })
-  return job.id
+      )
+      const ready = result.attachments.slice(0, available)
+      if (ready.length) {
+        target.accept(ready)
+        const saved = target.getImages()
+        added = ready.filter((image) => saved.some((item) => image.id === item.id))
+        if (added.length !== ready.length) errors.push('草稿已变化，部分图片未添加')
+      }
+    } catch (cause) {
+      errors.push(cause instanceof Error ? cause.message : '图片处理失败，请重试')
+    }
+    const job = current()
+    if (signal.aborted || job?.id !== id) return 0
+    const error = joinErrors(job.error, ...errors)
+    const busy = job.tail !== tail
+    const send =
+      !error && job.send && added.length
+        ? { ...job.send, ids: [...job.send.ids, ...added.map((image) => image.id)] }
+        : undefined
+    put(
+      target.scope,
+      busy || error || send
+        ? { ...job, busy, error, send, pending: job.pending - reserved }
+        : undefined,
+    )
+    return added.length
+  })
+  put(scope, { id, target, busy: true, error, controller, pending: pending + reserved, tail })
+  return tail
 }
 
 function joinErrors(...errors: (string | undefined)[]): string | undefined {

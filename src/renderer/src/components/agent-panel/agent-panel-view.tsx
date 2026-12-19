@@ -61,6 +61,7 @@ import {
 } from '../../features/voice-input/voice-input-controller'
 import { MountedSkillStrip } from '../../features/agent-conversations/mounted-skill-strip'
 import { OtherSessionUpdates } from '../../features/agent-conversations/other-session-updates'
+import type { ImagePreparation } from '../../features/agent-conversations/use-image-import'
 import { ImageAttachmentStrip } from '../../features/agent-conversations/image-attachment-strip'
 import type { AgentImageAttachment } from '@shared/ipc/agent'
 import {
@@ -172,8 +173,8 @@ export interface AgentPanelQuestionModel {
     options?: Array<{ label: string; description?: string }>
   }>
   disabled?: boolean
-  onSubmitChoices?(answers: Record<string, string[]>): void
-  onSubmit?(answers: Record<string, string>): void
+  maxAnswerLength: number
+  onSubmit(answers: Record<string, string[]>): void
 }
 
 export type AgentPanelTimelineItem =
@@ -232,7 +233,7 @@ export interface AgentPanelComposerEnhancements {
     items: AgentImageAttachment[]
     onRemove(id: string): void
     onApprove?: (image: AgentImageAttachment) => void
-    preparation?: { blocked?: boolean; busy: boolean; error?: string; cancel(): void }
+    preparation?: ImagePreparation
   }
 }
 
@@ -791,6 +792,10 @@ function PersonalizationLink({ workspaceKey }: { workspaceKey: string | null }) 
   )
 }
 
+type QuestionAnswer = { choices: string[]; text: string }
+type QuestionDraft = Map<string, QuestionAnswer>
+type AnswerUpdate = (previous: QuestionAnswer) => QuestionAnswer
+
 export function MessageTimeline({
   panelId,
   items,
@@ -818,6 +823,24 @@ export function MessageTimeline({
   onTouchStart?: TouchEventHandler<HTMLDivElement>
   onOpenFilePath?: (path: string) => void
 }): ReactElement {
+  // History-only snapshots can temporarily omit live requests. Keep only answers
+  // here, never a stale card or its submit callback. The timeline is keyed by session.
+  const [drafts, setDrafts] = useState(() => new Map<string, QuestionDraft>())
+  const editAnswer = (request: string, field: string, edit: AnswerUpdate) => {
+    setDrafts((current) => {
+      const draft = new Map(current.get(request))
+      draft.set(field, edit(draft.get(field) ?? { choices: [], text: '' }))
+      // Retire absent requests when starting another draft, never on a refresh.
+      const next = new Map(current)
+      if (next.size && !next.has(request)) {
+        const visible = new Set(
+          items.filter((item) => item.kind === 'question').map((item) => item.id),
+        )
+        for (const key of next.keys()) if (!visible.has(key)) next.delete(key)
+      }
+      return next.set(request, draft)
+    })
+  }
   return (
     <div
       ref={listRef}
@@ -857,7 +880,14 @@ export function MessageTimeline({
             )
           }
           if (item.kind === 'question') {
-            return <QuestionCard key={item.id} model={item.question} />
+            return (
+              <QuestionCard
+                key={item.id}
+                model={item.question}
+                draft={drafts.get(item.id)}
+                onEdit={(field, edit) => editAnswer(item.id, field, edit)}
+              />
+            )
           }
           return (
             <div className="agent-timeline-status" key={item.id} role="status">
@@ -897,21 +927,53 @@ export function EmptyState({ model }: { model: AgentPanelEmptyModel }): ReactEle
   )
 }
 
-function QuestionCard({ model }: { model: AgentPanelQuestionModel }): ReactElement {
-  const [choices, setChoices] = useState<Record<string, string[]>>({})
-  const [custom, setCustom] = useState<Record<string, string>>({})
-  const selectedOptions = (id: string) => (Object.hasOwn(choices, id) ? choices[id]! : [])
-  const textAnswer = (id: string) => (Object.hasOwn(custom, id) ? custom[id]! : '')
-  const values = (id: string) => [
-    ...selectedOptions(id),
-    ...(textAnswer(id).trim()
-      ? [model.onSubmitChoices ? textAnswer(id).trim() : textAnswer(id)]
-      : []),
-  ]
-  const unanswered = model.questions.filter((q) => !q.optional && !values(q.id).length)
-  const pick = (id: string, options: string[], multi?: boolean) => {
-    setChoices((current) => ({ ...current, [id]: options }))
-    if (!multi) setCustom((current) => ({ ...current, [id]: '' }))
+// The label span hides edge spaces and line breaks. Use that visible identity
+// only when unique. The provider still requires the current, exact wire label.
+function questionOptions(question: AgentPanelQuestionModel['questions'][number]) {
+  const options = question.options ?? []
+  if (!question.multiSelect) return options.map((option) => ({ ...option, key: option.label }))
+  const counts = new Map<string, number>()
+  const keys = options.map(({ label }) => {
+    const key = label.replace(/^[ \t\n\r\f]+|[ \t\n\r\f]+$/gu, '')
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+    return key
+  })
+  return options.map((option, index) => ({
+    ...option,
+    key: counts.get(keys[index]) === 1 ? 'unique:' + keys[index] : 'exact:' + option.label,
+  }))
+}
+
+function QuestionCard({
+  model,
+  draft,
+  onEdit,
+}: {
+  model: AgentPanelQuestionModel
+  draft?: QuestionDraft
+  onEdit(field: string, edit: AnswerUpdate): void
+}): ReactElement {
+  // Derive validation and submission from the same visible fields, even after a remote refresh.
+  const fields = model.questions.map((question) => {
+    const options = questionOptions(question)
+    const available = new Map(options.map((option) => [option.key, option.label]))
+    const field = JSON.stringify([question.id, question.question, !!question.multiSelect])
+    const answer = draft?.get(field)
+    const selected = (answer?.choices ?? []).flatMap((key) => available.get(key) ?? [])
+    const freeText = question.freeText ?? !options.length
+    const text = freeText ? (answer?.text ?? '') : ''
+    const values = question.multiSelect ? [...selected] : selected.slice(0, 1)
+    if (text.trim() && (question.multiSelect || !values.length)) values.push(text.trim())
+    return { field, question, options, selected, freeText, text, values }
+  })
+  const unanswered = fields.filter(({ question, values }) => !question.optional && !values.length)
+  const toggle = (field: string, key: string, checked: boolean) => {
+    onEdit(field, (current) => {
+      const next = new Set(current.choices)
+      if (checked) next.add(key)
+      else next.delete(key)
+      return { ...current, choices: [...next] }
+    })
   }
   const answered = model.answered || model.status === 'resolved'
   const ended = model.status === 'cancelled' || model.status === 'ended'
@@ -920,53 +982,37 @@ function QuestionCard({ model }: { model: AgentPanelQuestionModel }): ReactEleme
     <div className="agent-message assistant agent-question-message">
       <div className="agent-question-card">
         <strong>{model.title}</strong>
-        {model.status === 'expired' && !answered ? (
-          <div className="agent-question-hint" role="status">
-            原问题等待已超时。仍可提交答案；支持续接的 Agent 会在本会话中开启新一轮处理。
-          </div>
-        ) : ended ? (
-          <div className="agent-question-hint" role="status">
-            该问题已{model.status === 'cancelled' ? '取消' : '结束'}，请在下方消息框中继续对话。
-          </div>
-        ) : null}
-        {model.questions.map((question) => (
-          <div key={question.id} className="agent-question-item">
+        {fields.map(({ field, question, options, selected, freeText, text }) => (
+          <div key={field} className="agent-question-item">
             <span>{question.header || question.question}</span>
             {question.header ? <small>{question.question}</small> : null}
-            {question.options?.length && question.multiSelect ? (
+            {options.length && question.multiSelect ? (
               <span className="agent-question-options">
-                {question.options.map((option) => {
-                  const selected = new Set(selectedOptions(question.id))
-                  return (
-                    <label key={option.label}>
-                      <input
-                        type="checkbox"
-                        disabled={disabled}
-                        checked={selected.has(option.label)}
-                        onChange={(event) => {
-                          const next = new Set(selected)
-                          if (event.target.checked) next.add(option.label)
-                          else next.delete(option.label)
-                          pick(question.id, [...next], true)
-                        }}
-                      />
-                      <span>{option.label}</span>
-                      {option.description ? <small>{option.description}</small> : null}
-                    </label>
-                  )
-                })}
+                {options.map((option) => (
+                  <label key={option.key}>
+                    <input
+                      type="checkbox"
+                      disabled={disabled}
+                      checked={selected.includes(option.label)}
+                      onChange={(event) => toggle(field, option.key, event.currentTarget.checked)}
+                    />
+                    <span>{option.label}</span>
+                    {option.description ? <small>{option.description}</small> : null}
+                  </label>
+                ))}
               </span>
-            ) : question.options?.length ? (
+            ) : options.length ? (
               <select
                 disabled={disabled}
                 aria-label={question.header || question.question}
-                value={selectedOptions(question.id)[0] ?? ''}
-                onChange={(event) =>
-                  pick(question.id, event.target.value ? [event.target.value] : [])
-                }
+                value={selected[0] ?? ''}
+                onChange={(event) => {
+                  const value = event.currentTarget.value
+                  onEdit(field, () => ({ choices: value ? [value] : [], text: '' }))
+                }}
               >
                 <option value="">请选择</option>
-                {question.options.map((option) => (
+                {options.map((option) => (
                   <option key={option.label} value={option.label}>
                     {option.label}
                     {option.description ? ` · ${option.description}` : ''}
@@ -974,16 +1020,18 @@ function QuestionCard({ model }: { model: AgentPanelQuestionModel }): ReactEleme
                 ))}
               </select>
             ) : null}
-            {(question.freeText ?? !question.options?.length) && (
+            {freeText && (
               <input
-                maxLength={model.onSubmitChoices ? 8000 : undefined}
+                maxLength={model.maxAnswerLength}
                 disabled={disabled}
                 aria-label={question.header || question.question}
-                value={textAnswer(question.id)}
+                value={text}
                 onChange={(event) => {
-                  setCustom((current) => ({ ...current, [question.id]: event.target.value }))
-                  if (!question.multiSelect)
-                    setChoices((current) => ({ ...current, [question.id]: [] }))
+                  const value = event.currentTarget.value
+                  onEdit(field, (current) => ({
+                    choices: question.multiSelect ? current.choices : [],
+                    text: value,
+                  }))
                 }}
               />
             )}
@@ -993,15 +1041,9 @@ function QuestionCard({ model }: { model: AgentPanelQuestionModel }): ReactEleme
           type="button"
           disabled={unanswered.length > 0 || model.questions.length === 0 || disabled}
           onClick={() =>
-            model.onSubmitChoices
-              ? model.onSubmitChoices(
-                  Object.fromEntries(model.questions.map((q) => [q.id, values(q.id)])),
-                )
-              : model.onSubmit?.(
-                  Object.fromEntries(
-                    model.questions.map((q) => [q.question, values(q.id).join(', ')]),
-                  ),
-                )
+            model.onSubmit(
+              Object.fromEntries(fields.map(({ question, values }) => [question.id, values])),
+            )
           }
         >
           {answered
@@ -1016,14 +1058,24 @@ function QuestionCard({ model }: { model: AgentPanelQuestionModel }): ReactEleme
                   ? '提交答案并继续'
                   : '提交回答'}
         </button>
+        {/* Status changes must never insert a row above the option under the pointer. */}
+        {model.status === 'expired' && !answered ? (
+          <div className="agent-question-hint" role="status">
+            原问题等待已超时。仍可提交答案；支持续接的 Agent 会在本会话中开启新一轮处理。
+          </div>
+        ) : ended ? (
+          <div className="agent-question-hint" role="status">
+            该问题已{model.status === 'cancelled' ? '取消' : '结束'}，请在下方消息框中继续对话。
+          </div>
+        ) : null}
         {!answered && !ended && !model.submitting && unanswered.length > 0 ? (
           <div className="agent-question-hint" role="status">
             按选项回答时，请先完成：
-            {unanswered.map((question) => question.header || question.question).join('、')}
+            {unanswered.map(({ question }) => question.header || question.question).join('、')}
           </div>
         ) : null}
         {model.onReplyInComposer && !answered && !ended ? (
-          <button type="button" disabled={model.submitting} onClick={model.onReplyInComposer}>
+          <button type="button" disabled={disabled} onClick={model.onReplyInComposer}>
             直接用文字回复
           </button>
         ) : null}

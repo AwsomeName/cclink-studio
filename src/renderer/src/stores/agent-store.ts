@@ -1,16 +1,15 @@
+import { cancelImageImport } from '../features/agent-conversations/image-import-jobs'
 import {
   queueFull,
   insertWaiting,
   WAIT_FOR_STOP,
   STOP_PAUSE,
   waitingForStop,
-  EDIT_PAUSE,
   queueAfterStop,
   pauseReplacements,
   replacementMessage,
   queueMessage,
-  removeWaiting,
-  takeForEditing,
+  changeWaiting,
 } from '../features/agent-conversations/conversation-queue'
 import { markConversationDelta } from '../features/agent-conversations/conversation-save-batches'
 import { deskRuntimeBinding } from '@shared/owner/overrides'
@@ -384,6 +383,27 @@ function mirrorActive(
 
 function resolveConversationId(state: AgentState, conversationId?: string): string {
   return conversationId ?? state.activeConversationId
+}
+
+function changeLocalWaiting(
+  current: AgentConversationState,
+  id: string,
+  action: 'edit' | 'remove',
+) {
+  return changeWaiting(
+    {
+      items: current.queuedMessages,
+      dispatchId: current.queuedMessageDispatchId,
+      pauseReason: current.messageQueuePauseReason,
+    },
+    id,
+    action,
+    {
+      text: current.input,
+      images: current.pendingImages,
+      hasTransientResources: current.mountedResources.some(isTransientMount),
+    },
+  )
 }
 
 function updateConversation(
@@ -1292,6 +1312,7 @@ async function changeConversationHistory(id: string, action: HistoryAction): Pro
             : {}),
       }
     })
+    if (action === 'delete' || action === 'clear') cancelImageImport('local:' + id)
     recordRendererDiagnosticLog('info', [
       '[ConversationPersistence] ' + action + '-saved',
       { conversationId: id },
@@ -1415,7 +1436,10 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       }
     }),
 
-  closeConversation: (id) => set((state) => removeConversation(state, id)),
+  closeConversation: (id) => {
+    cancelImageImport('local:' + id)
+    set((state) => removeConversation(state, id))
+  },
 
   archiveConversation: (id) => changeConversationHistory(id, 'archive'),
   restoreArchivedConversation: (id) => changeConversationHistory(id, 'restore'),
@@ -1868,20 +1892,12 @@ export const useAgentStore = create<AgentState>((set, get) => ({
   removeQueuedMessage: (id, conversationId) =>
     set((state) =>
       updateConversation(state, conversationId, (conversation) => {
-        if (conversation.queuedMessageDispatchId === id) return conversation
-        const items = conversation.queuedMessages
-        if (!items?.some((item) => item.id === id)) return conversation
-        const remaining = removeWaiting(items, id)
-        const editing =
-          conversation.messageQueuePauseReason === EDIT_PAUSE &&
-          (conversation.input.trim() ||
-            conversation.pendingImages?.length ||
-            conversation.mountedResources.some(isTransientMount))
+        const change = changeLocalWaiting(conversation, id, 'remove')
+        if (!change) return conversation
         return {
           ...conversation,
-          queuedMessages: remaining,
-          messageQueuePauseReason:
-            remaining.length || editing ? conversation.messageQueuePauseReason : null,
+          queuedMessages: change.items,
+          messageQueuePauseReason: change.pauseReason ?? null,
           updatedAt: Date.now(),
         }
       }),
@@ -1904,23 +1920,17 @@ export const useAgentStore = create<AgentState>((set, get) => ({
   editQueuedMessage: (id, conversationId) => {
     const current = get().conversations[conversationId]
     if (!current) return false
-    const edit = takeForEditing(
-      current.queuedMessages,
-      id,
-      current.queuedMessageDispatchId,
-      current.input,
-      current.pendingImages ?? [],
-    )
+    const edit = changeLocalWaiting(current, id, 'edit')
     if (!edit) return false
-    const { item, remaining } = edit
+    const { item } = edit
     set((state) =>
       updateConversation(state, conversationId, (conversation) => ({
         ...conversation,
         input: item.content,
         mountedResources: item.mountedResources,
         pendingImages: item.pendingImages,
-        queuedMessages: remaining,
-        messageQueuePauseReason: EDIT_PAUSE,
+        queuedMessages: edit.items,
+        messageQueuePauseReason: edit.pauseReason,
         updatedAt: Date.now(),
       })),
     )

@@ -5,7 +5,7 @@ import { useCclinkStore } from '../../stores/cclink-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { remoteAgentComposerKey } from './remote-message-queue-state'
 import { installRemoteMessageQueue } from './remote-message-queue'
-import { findReplyableRemoteQuestion } from './remote-question-state'
+import { findReplyableRemoteQuestion, remoteQuestionKey } from './remote-question-state'
 
 const ref = remoteWorkspaceRef({ endpointId: 'agent-1', workspaceId: 'ws-1', path: '/workspace' })
 const key = remoteAgentComposerKey(ref, 'session-1')
@@ -22,7 +22,8 @@ const question: Extract<CclinkRemoteMessage, { type: 'userQuestion' }> = {
 }
 const reply = '先全部停掉，后面需要恢复哪个我再说。'
 const store = () => useCclinkStore.getState()
-const submit = () => store().answerRemoteQuestion(ref, 'session-1', question.id, { kind: 'draft' })
+const submit = () =>
+  store().answerRemoteQuestion(ref, 'session-1', remoteQuestionKey(question), { kind: 'draft' })
 function deferred<T>() {
   let resolve!: (value: T) => void
   const promise = new Promise<T>((done) => {
@@ -95,9 +96,58 @@ describe('remote question replies', () => {
     expect(store().remoteAgentDrafts[key]).toBeUndefined()
     expect(store().messages['session-1'][0]).toMatchObject({ answered: true })
     expect(store().remoteQuestionControls[key]).toMatchObject({
-      replyTexts: { [question.id]: reply },
+      replyTexts: { [remoteQuestionKey(question)]: reply },
       submitting: false,
     })
+  })
+
+  it('rejects an old card when the same message ID now belongs to another request', async () => {
+    useCclinkStore.setState({
+      messages: { 'session-1': [{ ...question, requestId: 'request-2' }] },
+    })
+    expect(await submit()).toBe(false)
+    expect(api.answerQuestion).not.toHaveBeenCalled()
+    expect(store().remoteAgentDrafts[key]).toBe(reply)
+  })
+
+  it('rejects removed choices, duplicate question prompts and oversized joined answers before IPC', async () => {
+    const send = () =>
+      store().answerRemoteQuestion(ref, 'session-1', remoteQuestionKey(question), {
+        kind: 'answers',
+        answers: { market: ['恢复', '暂停'], breadth: ['保留'] },
+      })
+    const [market, breadth] = question.questions
+    for (const fields of [
+      [{ ...market, multiSelect: true, options: [{ label: '恢复' }] }, breadth],
+      [
+        { ...market, multiSelect: true },
+        { ...breadth, question: market.question },
+      ],
+    ]) {
+      useCclinkStore.setState({ messages: { 'session-1': [{ ...question, questions: fields }] } })
+      expect(await send()).toBe(false)
+    }
+    const long = '长'.repeat(4095)
+    useCclinkStore.setState({
+      messages: {
+        'session-1': [
+          {
+            ...question,
+            questions: [
+              { ...market, multiSelect: true, options: [{ label: long }, { label: '暂停' }] },
+            ],
+          },
+        ],
+      },
+    })
+    expect(
+      await store().answerRemoteQuestion(ref, 'session-1', remoteQuestionKey(question), {
+        kind: 'answers',
+        answers: { market: [long, '暂停'] },
+      }),
+    ).toBe(false)
+    expect(store().error).toContain('4096')
+    expect(api.answerQuestion).not.toHaveBeenCalled()
   })
 
   it('shares a synchronous submission lock with option answers and waits for ACK before clearing the draft', async () => {
@@ -107,9 +157,9 @@ describe('remote question replies', () => {
     expect(store().remoteAgentDrafts[key]).toBe(reply)
     expect(store().messages['session-1'][0]).toEqual(question)
     expect(
-      await store().answerRemoteQuestion(ref, 'session-1', question.id, {
+      await store().answerRemoteQuestion(ref, 'session-1', remoteQuestionKey(question), {
         kind: 'answers',
-        answers: { market: '恢复', breadth: '保留' },
+        answers: { market: ['恢复'], breadth: ['保留'] },
       }),
     ).toBe(false)
     expect(api.answerQuestion).toHaveBeenCalledTimes(1)
@@ -146,10 +196,10 @@ describe('remote question replies', () => {
       { ...question, answered: true },
       { ...next, answered: true },
     ])
-    await store().answerRemoteQuestion(ref, 'session-1', next.id, { kind: 'draft' })
+    await store().answerRemoteQuestion(ref, 'session-1', remoteQuestionKey(next), { kind: 'draft' })
     expect(store().remoteQuestionControls[key].replyTexts).toEqual({
-      [question.id]: reply,
-      [next.id]: '后续说明',
+      [remoteQuestionKey(question)]: reply,
+      [remoteQuestionKey(next)]: '后续说明',
     })
   })
 
@@ -246,7 +296,7 @@ describe('remote question replies', () => {
       })
       Object.assign(api, { sendAgentMessage: send, onImageUploadProgress: () => () => {} })
       dispose = installRemoteMessageQueue()
-      const pending = store().answerRemoteQuestion(ref, 'session-1', question.id, {
+      const pending = store().answerRemoteQuestion(ref, 'session-1', remoteQuestionKey(question), {
         kind: 'queued',
         id: item.id,
       })
@@ -277,7 +327,10 @@ describe('remote question replies', () => {
     store().enqueueRemoteAgentDraft(ref, 'session-1')
     store().pauseRemoteMessageQueue(key, '已手动暂停队列')
     expect(
-      await store().answerRemoteQuestion(ref, 'session-1', question.id, { kind: 'queued', id }),
+      await store().answerRemoteQuestion(ref, 'session-1', remoteQuestionKey(question), {
+        kind: 'queued',
+        id,
+      }),
     ).toBe(true)
     expect(store().remoteMessageQueues[key].items.map((item) => item.content)).toEqual([
       '之后再执行的事',
@@ -290,11 +343,17 @@ describe('remote question replies', () => {
     const id = store().remoteMessageQueues[key].items[0].id
     api.answerQuestion.mockResolvedValueOnce({ success: false, error: '回复未确认' })
     expect(
-      await store().answerRemoteQuestion(ref, 'session-1', question.id, { kind: 'queued', id }),
+      await store().answerRemoteQuestion(ref, 'session-1', remoteQuestionKey(question), {
+        kind: 'queued',
+        id,
+      }),
     ).toBe(false)
     expect(store().remoteMessageQueues[key].pauseReason).toBeTruthy()
     expect(
-      await store().answerRemoteQuestion(ref, 'session-1', question.id, { kind: 'queued', id }),
+      await store().answerRemoteQuestion(ref, 'session-1', remoteQuestionKey(question), {
+        kind: 'queued',
+        id,
+      }),
     ).toBe(true)
     expect(store().remoteMessageQueues[key].items).toEqual([])
     expect(store().remoteMessageQueues[key].pauseReason).toBeNull()

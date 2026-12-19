@@ -34,7 +34,7 @@ it('keeps question IDs, free text and multi-select answers across the controller
     disabled: true,
     questions: [{ id: 'one', multiSelect: true, freeText: true }],
   })
-  question.question.onSubmitChoices?.({ one: ['A,B', 'other'] })
+  question.question.onSubmit({ one: ['A,B', 'other'] })
   expect(respond).toHaveBeenCalledWith('answer', { one: ['A,B', 'other'] })
 })
 it.each([true, false])('preserves denial semantics (native=%s)', (native) => {

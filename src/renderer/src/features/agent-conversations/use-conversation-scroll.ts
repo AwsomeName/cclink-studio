@@ -13,6 +13,14 @@ const BOTTOM_THRESHOLD = 48
 const WHEEL_LINE_HEIGHT = 16
 const scrollPositions = new Map<string, ConversationScrollPosition>()
 
+// A status line below the answers can still move the row under the pointer
+// if following the bottom scrolls by the height of the new line.
+function isAnswering(element: HTMLDivElement): boolean {
+  return !!element.querySelector(
+    '.agent-question-item:hover :enabled, .agent-question-item :enabled:focus-visible',
+  )
+}
+
 export interface ConversationScrollPosition {
   scrollTop: number
   atBottom: boolean
@@ -210,7 +218,7 @@ export function useConversationScroll(
     // Two frames cover deferred workspace hydration without treating our own scroll as user intent.
     restoreFrameRef.current = requestAnimationFrame(() => {
       if (restoredKeyRef.current !== conversationKey) return
-      element.scrollTop = resolveConversationScrollTop(saved, element)
+      if (!isAnswering(element)) element.scrollTop = resolveConversationScrollTop(saved, element)
       restoreFrameRef.current = requestAnimationFrame(() => {
         if (restoredKeyRef.current !== conversationKey) return
         restoringRef.current = false
@@ -245,7 +253,7 @@ export function useConversationScroll(
     followFrameRef.current = requestAnimationFrame(() => {
       if (restoredKeyRef.current !== conversationKey || !followsLatestRef.current) return
       const element = listRef.current
-      if (!element) return
+      if (!element || isAnswering(element)) return
       element.scrollTop = element.scrollHeight
       scrollPositions.set(conversationKey, { scrollTop: element.scrollTop, atBottom: true })
       followFrameRef.current = null
@@ -270,6 +278,7 @@ export function useConversationScroll(
         restoredKeyRef.current !== conversationKey ||
         restoringRef.current ||
         !followsLatestRef.current ||
+        isAnswering(element) ||
         element.clientHeight === 0 ||
         element.clientWidth === 0
       )
