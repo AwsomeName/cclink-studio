@@ -30,7 +30,7 @@ async function openPanel() {
 
 try {
   let page = await openPanel()
-  const row = page.locator('.settings-row', { hasText: '允许手机远程使用这台电脑' })
+  const row = page.locator('.settings-row', { hasText: '允许电脑或手机远程使用这台电脑' })
   await row.getByText('未开启').waitFor()
   await shot(page, '1-off')
   await row.getByRole('switch').click()
@@ -55,14 +55,14 @@ try {
   ])
     await access(join(agent, part))
   await page.getByLabel('配对码').fill('not-a-code')
-  await page.getByRole('button', { name: '配对', exact: true }).click()
+  await page.getByRole('button', { name: '确认配对并授权', exact: true }).click()
   await page.getByText(/配对码格式不正确/).waitFor()
   await page.getByText(/已是最新/).scrollIntoViewIfNeeded()
   await shot(page, '3-waiting-for-code')
   await session.close()
 
   page = await openPanel()
-  const again = page.locator('.settings-row', { hasText: '允许手机远程使用这台电脑' })
+  const again = page.locator('.settings-row', { hasText: '允许电脑或手机远程使用这台电脑' })
   await again.getByText(/等待配对/).waitFor({ timeout: 60_000 })
   await again.getByRole('switch').click()
   await again.getByText('未开启').waitFor()

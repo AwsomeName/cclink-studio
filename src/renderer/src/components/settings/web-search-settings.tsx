@@ -38,11 +38,13 @@ type Feedback =
 export function WebSearchConnectionForm({
   status,
   ownKeyWritable,
+  managed,
   onChanged,
   onBusyChange,
   onDirtyChange,
 }: {
   status: WebSearchStatus | null
+  managed?: boolean
   ownKeyWritable: boolean
   onChanged: () => Promise<void>
   onBusyChange: (busy: boolean) => void
@@ -72,9 +74,18 @@ export function WebSearchConnectionForm({
       </div>
     )
   const agentKeyUsable = status.agentKeyAvailable
-  const effectiveSource = !agentKeyUsable && draft.keySource === 'agent' ? 'own' : draft.keySource
+  const effectiveSource =
+    managed !== undefined
+      ? draft.keySource
+      : !agentKeyUsable && draft.keySource === 'agent'
+        ? 'own'
+        : draft.keySource
   const hasKey =
-    effectiveSource === 'agent' ? agentKeyUsable : status.ownKeyConfigured || Boolean(ownKey.trim())
+    managed !== undefined
+      ? managed
+      : effectiveSource === 'agent'
+        ? agentKeyUsable
+        : status.ownKeyConfigured || Boolean(ownKey.trim())
   const update = (patch: Partial<WebSearchSettingsInput>) => {
     setDraft({ ...draft, ...patch })
     setFeedback(null)
@@ -146,58 +157,77 @@ export function WebSearchConnectionForm({
         搜索与网页读取接口提供，与 Agent 模型无关：用 Codex 时也能用。
       </p>
       <fieldset className="connections-form" disabled={busy}>
-        <div className="web-search-key">
-          <span>密钥</span>
-          <label className="web-search-radio">
-            <input
-              type="radio"
-              name="web-search-key"
-              checked={effectiveSource === 'agent'}
-              disabled={!agentKeyUsable}
-              onChange={() => update({ keySource: 'agent' })}
-            />
-            <span>
-              沿用 Claude Code 中保存的 DeepSeek Key
-              <small>
-                {agentKeyUsable
-                  ? '同一账户余额；删除那边的 Key 时这里也停用。'
-                  : 'Claude Code 当前没有保存 DeepSeek Key，不能沿用。'}
-              </small>
-            </span>
-          </label>
-          <label className="web-search-radio">
-            <input
-              type="radio"
-              name="web-search-key"
-              checked={effectiveSource === 'own'}
-              onChange={() => update({ keySource: 'own' })}
-            />
-            <span>
-              单独填写一个 DeepSeek Key
-              <small>例如想把搜索费用记到另一个账户。</small>
-            </span>
-          </label>
-          {effectiveSource === 'own' && (
-            <label>
-              DeepSeek API Key
+        {managed === undefined && (
+          <div className="web-search-key">
+            <span>密钥</span>
+            <label className="web-search-radio">
               <input
-                type="password"
-                value={ownKey}
-                autoComplete="off"
-                spellCheck={false}
-                maxLength={8192}
-                disabled={!ownKeyWritable}
-                placeholder={
-                  status.ownKeyConfigured ? '已保存 · 输入新密钥以替换' : '输入 DeepSeek 密钥'
-                }
-                onChange={(event) => {
-                  setOwnKey(event.target.value)
-                  setFeedback(null)
-                }}
+                type="radio"
+                name="web-search-key"
+                checked={effectiveSource === 'agent'}
+                disabled={!agentKeyUsable}
+                onChange={() => update({ keySource: 'agent' })}
               />
+              <span>
+                沿用 Claude Code 中保存的 DeepSeek Key
+                <small>
+                  {agentKeyUsable
+                    ? '同一账户余额；删除那边的 Key 时这里也停用。'
+                    : 'Claude Code 当前没有保存 DeepSeek Key，不能沿用。'}
+                </small>
+              </span>
             </label>
-          )}
-        </div>
+            <label className="web-search-radio">
+              <input
+                type="radio"
+                name="web-search-key"
+                checked={effectiveSource === 'own'}
+                onChange={() => update({ keySource: 'own' })}
+              />
+              <span>
+                单独填写一个 DeepSeek Key
+                <small>例如想把搜索费用记到另一个账户。</small>
+              </span>
+            </label>
+            {effectiveSource === 'own' && (
+              <label>
+                DeepSeek API Key
+                <input
+                  type="password"
+                  value={ownKey}
+                  autoComplete="off"
+                  spellCheck={false}
+                  maxLength={8192}
+                  disabled={!ownKeyWritable}
+                  placeholder={
+                    status.ownKeyConfigured ? '已保存 · 输入新密钥以替换' : '输入 DeepSeek 密钥'
+                  }
+                  onChange={(event) => {
+                    setOwnKey(event.target.value)
+                    setFeedback(null)
+                  }}
+                />
+              </label>
+            )}
+          </div>
+        )}
+        {managed !== undefined && (
+          <div className="mc-inline">
+            允许调用
+            {(['codex', 'claudeCode', 'owner'] as const).map((k, i) => (
+              <label key={k}>
+                <input
+                  type="checkbox"
+                  checked={draft.backends[k]}
+                  onChange={(e) =>
+                    update({ backends: { ...draft.backends, [k]: e.target.checked } })
+                  }
+                />
+                {['Codex', '内置 Claude Code', 'Bot'][i]}
+              </label>
+            ))}
+          </div>
+        )}
         <div className="web-search-row">
           <label>
             每月最多调用次数（0 表示不限）

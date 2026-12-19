@@ -66,16 +66,27 @@ export class AgentRuntime {
       return
     }
     if (existing.config.type === config.type) {
-      if (existing.config.type !== 'local-claude-code' || config.type !== 'local-claude-code')
-        return
-      const previous = existing.config.claudeCode
-      const next = config.claudeCode
-      if (
-        (previous?.credentialMode ?? 'studio-api-key') ===
-          (next?.credentialMode ?? 'studio-api-key') &&
-        !(previous?.credentialMode === 'own-login' && previous.runtimeError && !next?.runtimeError)
-      )
-        return
+      if (existing.config.type === 'local-opencode' && config.type === 'local-opencode') {
+        if (JSON.stringify(existing.config.selection) === JSON.stringify(config.selection)) return
+      } else if (
+        existing.config.type === 'local-claude-code' &&
+        config.type === 'local-claude-code'
+      ) {
+        const previous = existing.config.claudeCode
+        const next = config.claudeCode
+        if (
+          JSON.stringify(previous?.connection?.selection) ===
+            JSON.stringify(next?.connection?.selection) &&
+          (previous?.credentialMode ?? 'studio-api-key') ===
+            (next?.credentialMode ?? 'studio-api-key') &&
+          !(
+            previous?.credentialMode === 'own-login' &&
+            previous.runtimeError &&
+            !next?.runtimeError
+          )
+        )
+          return
+      } else return
     }
     if (existing.activeRunId || existing.backend.getSessionId()) {
       throw new Error('已有消息或运行中的 Thread 不能切换 Agent runtime')

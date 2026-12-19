@@ -18,8 +18,20 @@ const MAX_VISIBLE_DOWNLOADS = 20
  * 浏览器工具栏的下载气泡。下载事实由主进程 BrowserDownloadStore 唯一拥有；
  * 菜单与 Agent 卡片共用下载操作。
  */
-export function BrowserDownloadsMenu(): React.ReactElement | null {
-  const [open, setOpen] = useState(false)
+export function BrowserDownloadsMenu({
+  anchor,
+  onBack,
+  onClose,
+}: {
+  anchor?: React.RefObject<HTMLButtonElement | null>
+  onBack?: () => void
+  onClose?: () => void
+} = {}): React.ReactElement | null {
+  const [open, setOpen] = useState(!!anchor)
+  const close = () => {
+    setOpen(false)
+    onClose?.()
+  }
   const [location, setLocation] = useState<DownloadLocationStatus>()
   useEffect(() => {
     if (!open) return
@@ -82,37 +94,45 @@ export function BrowserDownloadsMenu(): React.ReactElement | null {
 
   return (
     <div className="browser-downloads-menu" ref={wrapRef}>
-      <button
-        type="button"
-        className={`browser-downloads-button${active.length ? ' active' : ''}`}
-        onClick={toggle}
-        title={active.length ? `正在下载 ${active.length} 个文件` : '下载'}
-        aria-label={active.length ? `下载，正在下载 ${active.length} 个文件` : '下载'}
-        aria-expanded={open}
-      >
-        <IconDownload size={15} />
-        {active.length > 0 && (
-          <span
-            className="browser-downloads-progress"
-            style={{ '--download-progress': `${Math.round((progress ?? 0) * 100)}%` } as never}
-            data-indeterminate={progress === null ? 'true' : undefined}
-            aria-hidden="true"
-          />
-        )}
-        {active.length === 0 && unseen && (
-          <span className="browser-downloads-dot" aria-hidden="true" />
-        )}
-      </button>
+      {!anchor && (
+        <button
+          type="button"
+          className={`browser-downloads-button${active.length ? ' active' : ''}`}
+          onClick={toggle}
+          title={active.length ? `正在下载 ${active.length} 个文件` : '下载'}
+          aria-label={active.length ? `下载，正在下载 ${active.length} 个文件` : '下载'}
+          aria-expanded={open}
+        >
+          <IconDownload size={15} />
+          {active.length > 0 && (
+            <span
+              className="browser-downloads-progress"
+              style={{ '--download-progress': `${Math.round((progress ?? 0) * 100)}%` } as never}
+              data-indeterminate={progress === null ? 'true' : undefined}
+              aria-hidden="true"
+            />
+          )}
+          {active.length === 0 && unseen && (
+            <span className="browser-downloads-dot" aria-hidden="true" />
+          )}
+        </button>
+      )}
       <FloatingSurface
-        anchorRef={wrapRef}
+        anchorRef={anchor ?? wrapRef}
         open={open}
         placement="bottom-end"
         gap={6}
         className="browser-history-popover browser-downloads-popover"
         style={{ maxHeight: 'min(460px, calc(100vh - 16px))' }}
-        onRequestClose={() => setOpen(false)}
+        onEscape={onBack}
+        onRequestClose={close}
       >
         <div className="browser-history-header">
+          {onBack && (
+            <button aria-label="返回更多操作" onClick={onBack}>
+              ←
+            </button>
+          )}
           <span>下载</span>
           {location?.issue && <small title={location.issue.message}>目录不可用</small>}
           <button
@@ -125,7 +145,7 @@ export function BrowserDownloadsMenu(): React.ReactElement | null {
                   : location?.systemDownloadsLabel
             }
             onClick={() => {
-              setOpen(false)
+              close()
               useAppPageStore.getState().openSettings('browser')
             }}
           >

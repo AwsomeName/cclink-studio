@@ -1,6 +1,6 @@
 # ADR 0067 本机 OpenCode 作为普通会话的固定运行环境
 
-- 状态：proposed，2026-12-18。等待[产品方案和原型](../design/opencode-2026-12-18/README.md)确认及本机协议验证。此提案不授权实施或变更现行权限。
+- 状态：2026-12-19 按用户要求推进固定版本的本机实现。Apple 芯片 Mac 已验证两个固定版本的 ACP 接入，沿用 Studio 权限。独立签名远程目录仍为 proposed，不作为通用组件更新的授权。见[接入范围与验证记录](../design/opencode-2026-12-18/implementation.md)。
 - 涉及 [架构边界](../architecture.md)、[0028](0028-retire-codex-acp-runtime.md)、[0030](0030-curated-acp-runtimes-agy.md)、[0050](0050-two-claude-lanes-and-local-agent-credentials.md)、[0062](0062-agent-full-access.md)、[0064](0064-native-cli-mcp.md)。手动交接与 [0066](0066-interactive-agent-handoff.md) 协调。
 
 ## 验收目标

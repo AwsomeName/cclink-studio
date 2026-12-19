@@ -1,0 +1,1059 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>CCLink Studio · 添加 CCLink 主机</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #1c1d20;
+        --surface: #25262a;
+        --line: #393b40;
+        --muted: #a4a9b3;
+        --blue: #78beff;
+        --green: #68d8a8;
+        --accent: #1473c9;
+        font:
+          14px/1.6 -apple-system,
+          BlinkMacSystemFont,
+          'PingFang SC',
+          'Microsoft YaHei',
+          sans-serif;
+        background: var(--bg);
+        color: #edeef2;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body,
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      button,
+      input,
+      select {
+        font: inherit;
+        color: inherit;
+      }
+      button,
+      select {
+        border: 1px solid #484a50;
+        border-radius: 6px;
+        background: #303137;
+        cursor: pointer;
+        min-height: 32px;
+        padding: 5px 12px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        line-height: 1.4;
+        font-size: 13px;
+        white-space: nowrap;
+      }
+      button:hover {
+        filter: brightness(1.16);
+      }
+      button:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      :focus-visible {
+        outline: 2px solid var(--blue);
+        outline-offset: 2px;
+      }
+      .primary {
+        background: var(--accent);
+        border-color: #3589d6;
+        color: white;
+        font-weight: 550;
+      }
+      .link,
+      .plain {
+        background: none;
+        border: 0;
+        color: var(--blue);
+        padding: 4px 2px;
+      }
+      .plain {
+        color: var(--muted);
+      }
+      svg {
+        height: 17px;
+        width: 17px;
+        stroke: currentColor;
+        stroke-width: 1.65;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        fill: none;
+        flex: none;
+        vertical-align: middle;
+      }
+      .row,
+      .bar,
+      .nav div,
+      .pill,
+      .group,
+      .demo,
+      .tabs {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .spacer {
+        flex: 1;
+      }
+      .bar {
+        padding: 0 21px;
+        height: 48px;
+        border-bottom: 1px solid var(--line);
+        background: #242529;
+        font-size: 13px;
+      }
+      .brand {
+        font-weight: 600;
+        letter-spacing: 0.15px;
+      }
+      .lights {
+        display: flex;
+        gap: 7px;
+        margin-right: 14px;
+      }
+      .lights i {
+        height: 11px;
+        width: 11px;
+        border-radius: 100%;
+        background: #ff625a;
+      }
+      .lights i:nth-child(2) {
+        background: #ffbe44;
+      }
+      .lights i:last-child {
+        background: #2ecc61;
+      }
+      .divider {
+        height: 17px;
+        width: 1px;
+        background: #494b50;
+        margin: 0 3px;
+      }
+      .shell {
+        display: grid;
+        grid-template-columns: 208px 1fr;
+        min-height: calc(100dvh - 48px);
+        padding-bottom: 64px;
+      }
+      .nav {
+        padding: 24px 12px;
+        background: #1a1b1e;
+        border-right: 1px solid var(--line);
+        font-size: 13px;
+        color: #b6bac3;
+      }
+      .nav div {
+        padding: 7px 12px;
+        margin-bottom: 2px;
+      }
+      .nav small {
+        display: block;
+        font-size: 11px;
+        margin: 24px 12px 8px;
+        letter-spacing: 1px;
+      }
+      .nav .selected,
+      .tabs .active {
+        background: #173955;
+        color: #98d0ff;
+        border-radius: 5px;
+      }
+      main {
+        max-width: 950px;
+        width: 100%;
+        margin: 0 auto;
+        padding: 32px 5% 55px;
+        min-width: 0;
+      }
+      h1 {
+        font-size: 22px;
+        letter-spacing: 0.4px;
+      }
+      h2 {
+        font-size: 16px;
+      }
+      h3 {
+        font-size: 14px;
+      }
+      small,
+      .dim,
+      p {
+        color: var(--muted);
+        font-size: 13px;
+      }
+      p {
+        margin-top: 5px;
+        line-height: 1.75;
+      }
+      section {
+        margin: 26px 0;
+      }
+      .heading {
+        margin-bottom: 10px;
+        justify-content: space-between;
+      }
+      .box {
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        background: var(--surface);
+        overflow: hidden;
+      }
+      .cell {
+        padding: 16px 18px;
+        gap: 13px;
+      }
+      .cell + .cell {
+        border-top: 1px solid var(--line);
+      }
+      .tile {
+        display: grid;
+        place-items: center;
+        background: #32343a;
+        color: #c0c6cf;
+        width: 40px;
+        height: 40px;
+        flex: none;
+        border-radius: 9px;
+      }
+      .tile svg {
+        width: 22px;
+        height: 22px;
+      }
+      .tile.blue {
+        background: #183953;
+        color: #8fcfff;
+      }
+      .avatar {
+        background: #1e4f75;
+        color: #c1e3ff;
+        font-weight: 600;
+        border-radius: 100%;
+        font-size: 14px;
+      }
+      .cell p {
+        margin: 2px 0 0;
+      }
+      .note {
+        background: #202f3e;
+        color: #bddcfb;
+        border-radius: 7px;
+        line-height: 1.7;
+        font-size: 13px;
+        padding: 12px 15px;
+        display: flex;
+        align-items: flex-start;
+        gap: 9px;
+        margin-top: 15px;
+      }
+      .note svg {
+        margin-top: 3px;
+      }
+      .ok {
+        color: var(--green);
+      }
+      .warn {
+        background: #3a3022;
+        color: #ffd498;
+      }
+      .error {
+        color: #ffab9e;
+        font-size: 13px;
+        margin-top: 10px;
+      }
+      .dot {
+        display: inline-block;
+        background: currentColor;
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        margin-right: 6px;
+        vertical-align: 2px;
+      }
+      .switch {
+        background: #51545a;
+        width: 37px;
+        min-height: 22px;
+        height: 22px;
+        padding: 2px;
+        justify-content: flex-start;
+        border: none;
+        border-radius: 15px;
+      }
+      .switch:before {
+        content: '';
+        height: 18px;
+        width: 18px;
+        background: white;
+        border-radius: 100%;
+      }
+      .switch.on {
+        background: #1680d8;
+        justify-content: flex-end;
+      }
+      .tabs {
+        gap: 4px;
+      }
+      .tabs button {
+        border: 1px solid transparent;
+        background: none;
+        color: var(--muted);
+        border-radius: 5px;
+      }
+      .tabs .active {
+        border-color: #366488;
+        background: #173955;
+        color: #acd8ff;
+      }
+      .demo {
+        position: fixed;
+        z-index: 4;
+        bottom: 0;
+        left: 0;
+        right: 0;
+        border-top: 1px solid #45484e;
+        background: #151619;
+        min-height: 64px;
+        padding: 10px 22px;
+        font-size: 12px;
+        gap: 16px;
+        box-shadow: 0 -3px 12px #0002;
+      }
+      .demo strong {
+        color: #abb1bb;
+        font-size: 12px;
+      }
+      .demo .tabs {
+        background: #202226;
+        border-radius: 7px;
+        padding: 3px;
+      }
+      .demo small {
+        font-size: 12px;
+        color: #c2c8d1;
+      }
+      .demo select {
+        max-width: 152px;
+      }
+      .shade {
+        inset: 0 0 64px;
+        position: fixed;
+        background: #090a0ca6;
+        display: flex;
+        overflow: auto;
+        padding: 22px;
+        z-index: 2;
+      }
+      .modal {
+        margin: auto;
+        width: min(530px, 100%);
+        background: #242529;
+        box-shadow: 0 22px 60px #0007;
+        border-radius: 12px;
+        border: 1px solid #46484e;
+        overflow: hidden;
+      }
+      .title {
+        padding: 17px 22px 0;
+        justify-content: space-between;
+      }
+      .title h2 {
+        font-size: 17px;
+      }
+      .modal .tabs {
+        border-bottom: 1px solid var(--line);
+        padding: 8px 19px 0;
+        margin-bottom: 2px;
+        gap: 20px;
+      }
+      .modal .tabs button {
+        padding: 7px 3px 10px;
+        font-size: 14px;
+      }
+      .modal .tabs .active {
+        border-color: transparent;
+        border-bottom: 2px solid var(--blue);
+        background: none;
+        border-radius: 0;
+      }
+      .body {
+        padding: 21px 22px 23px;
+      }
+      .foot {
+        padding: 13px 22px;
+        justify-content: flex-end;
+        border-top: 1px solid var(--line);
+        background: #202125;
+        flex-wrap: wrap;
+      }
+      .route {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 20px;
+        padding: 19px 10px;
+        background: #1d2025;
+        border: 1px solid #373a40;
+        border-radius: 8px;
+        margin-bottom: 20px;
+      }
+      .route div {
+        text-align: center;
+        display: grid;
+        justify-items: center;
+        gap: 1px;
+      }
+      .route svg {
+        color: var(--blue);
+        width: 33px;
+        height: 33px;
+        margin-bottom: 4px;
+      }
+      .route small {
+        font-size: 12px;
+      }
+      .route .arrow {
+        color: #818792;
+        font-size: 12px;
+      }
+      .route .arrow svg {
+        height: 24px;
+        width: 24px;
+        color: #838c96;
+      }
+      .key {
+        background: #162b3d;
+        border: 1px solid #345574;
+        border-radius: 8px;
+        padding: 15px;
+        margin: 13px 0;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        justify-content: space-between;
+      }
+      code,
+      input {
+        font:
+          15px/1.5 ui-monospace,
+          SFMono-Regular,
+          Menlo,
+          monospace;
+        color: #c3e2ff;
+        overflow-wrap: anywhere;
+      }
+      input {
+        width: 100%;
+        min-width: 0;
+        padding: 10px;
+        background: #181a1d;
+        border: 1px solid #52555c;
+        border-radius: 6px;
+      }
+      label {
+        display: block;
+        margin-bottom: 7px;
+        font-weight: 600;
+      }
+      ol {
+        padding-left: 22px;
+        margin: 15px 0 0;
+        color: #c7cbd3;
+        font-size: 13px;
+      }
+      li {
+        margin-bottom: 6px;
+        padding-left: 3px;
+      }
+      .clock {
+        font:
+          14px ui-monospace,
+          monospace;
+        color: var(--blue);
+        font-variant-numeric: tabular-nums;
+      }
+      .ready {
+        display: grid;
+        justify-items: center;
+        text-align: center;
+        gap: 5px;
+        padding: 8px;
+      }
+      .ready .tile {
+        background: #183d33;
+        color: var(--green);
+        height: 50px;
+        width: 50px;
+        border-radius: 50%;
+        margin-bottom: 8px;
+      }
+      .ready h2 {
+        font-size: 19px;
+      }
+      .files {
+        background: #1b1d21;
+        border-radius: 7px;
+        overflow: hidden;
+        border: 1px solid var(--line);
+        margin: 12px 0;
+      }
+      .files button {
+        border: 0;
+        background: transparent;
+        border-radius: 0;
+        justify-content: flex-start;
+        width: 100%;
+        padding: 12px 14px;
+      }
+      .files button.active {
+        background: #1b4164;
+      }
+      .files svg {
+        color: #8bc8ff;
+      }
+      @media (max-width: 980px) {
+        .nav,
+        .demo small,
+        .hide {
+          display: none;
+        }
+        .shell {
+          display: block;
+        }
+        .demo {
+          gap: 8px;
+        }
+        .bar {
+          padding: 0 14px;
+        }
+      }
+      @media (max-width: 700px) {
+        .lights,
+        .demo strong,
+        .bar .dim,
+        .brand,
+        .divider,
+        .cell .tile {
+          display: none;
+        }
+        .bar {
+          gap: 5px;
+        }
+        .cell {
+          padding: 13px;
+          flex-wrap: wrap;
+          gap: 10px;
+        }
+        .cell .spacer {
+          min-width: 120px;
+        }
+        .heading {
+          flex-wrap: wrap;
+        }
+        .demo {
+          padding: 6px 9px;
+          flex-wrap: wrap;
+          gap: 4px;
+          justify-content: center;
+        }
+        .demo .spacer {
+          display: none;
+        }
+        .demo .tabs {
+          width: 100%;
+          justify-content: center;
+        }
+        .demo button {
+          font-size: 12px;
+          padding: 3px 9px;
+        }
+        .demo {
+          height: 96px;
+        }
+        .shade {
+          bottom: 96px;
+          padding: 10px;
+        }
+        .shell {
+          padding-bottom: 96px;
+        }
+        .body,
+        .foot,
+        .title {
+          padding-left: 15px;
+          padding-right: 15px;
+        }
+        .route {
+          gap: 12px;
+        }
+        .key {
+          flex-wrap: wrap;
+        }
+        .foot {
+          gap: 7px;
+        }
+        main {
+          padding: 20px 4%;
+        }
+        .title {
+          padding-top: 11px;
+        }
+        .route strong {
+          font-size: 13px;
+        }
+        code,
+        input {
+          font-size: 13px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <div id="overlay"></div>
+    <div id="tools"></div>
+    <script>
+      const paths = {
+        cloud: 'M6 19a5 5 0 1 1 1-10 7 7 0 0 1 13 3 3.6 3.6 0 0 1-1 7Z',
+        monitor: 'M3 4h18v13H3zM8 21h8M12 17v4',
+        laptop: 'M4 5h16v12H4zM2 20h20',
+        plus: 'M5 12h14M12 5v14',
+        close: 'M5 5l14 14M5 19 19 5',
+        arrow: 'M3 12h18M15 6l6 6-6 6',
+        copy: 'M9 9h12v12H9zM15 6V3H3v12h3',
+        folder: 'M2 5h8l2 3h10v12H2z',
+        ok: 'M4 12l5 5L20 5',
+        lock: 'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 15v2',
+        refresh: 'M4 6v5h5M4 10a8 8 0 1 1 1 7',
+        person: 'M4 21v-2q0-5 8-5t8 5v2M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
+        gear: 'M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0M12 2v3M12 19v3M2 12h3M19 12h3M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
+        db: 'M4 6v12c0 5 16 5 16 0V6C20 1 4 1 4 6c0 5 16 5 16 0M4 12c0 5 16 5 16 0',
+        globe: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M2 12h20M12 2q-9 10 0 20 9-10 0-20',
+        search: 'M15 15l6 6M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',
+      }
+      const icon = (k) =>
+        '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="' + paths[k] + '"/></svg>'
+      const btn = (id, text, cls = '', symbol = '', attr = '') =>
+        '<button data-do="' +
+        id +
+        '" class="' +
+        cls +
+        '" ' +
+        attr +
+        '>' +
+        (symbol ? icon(symbol) : '') +
+        text +
+        '</button>'
+      const note = (text, warning = false) =>
+        '<div class="note ' +
+        (warning ? 'warn' : '') +
+        '">' +
+        icon('lock') +
+        '<span>' +
+        text +
+        '</span></div>'
+      const tile = (i, c = '') => '<div class="tile ' + c + '">' + icon(i) + '</div>'
+      const el = (id) => document.getElementById(id)
+      let host,
+        enabled,
+        connected,
+        signed,
+        paired,
+        known,
+        panel,
+        code,
+        until,
+        copied,
+        draft,
+        error,
+        mode,
+        selected,
+        seq,
+        notice,
+        resume
+      function reset(s = 'default') {
+        host = enabled = connected = paired = known = false
+        signed = s !== 'login'
+        mode = s
+        code = copied = draft = error = notice = panel = resume = ''
+        until = seq = 0
+        selected = 0
+        if (s === 'paired') {
+          enabled = connected = paired = known = true
+        }
+        if (s === 'project') panel = 'list'
+        render()
+      }
+      const valid = () => !!code && Date.now() < until && !paired
+      const existing = () => mode === 'another' || mode === 'limit'
+      const oldRow = () =>
+        existing()
+          ? `<div class="row cell">${tile('monitor')}<div class="spacer"><h3>办公室 iMac</h3><p>macOS · 已配对，暂时离线</p></div></div>`
+          : ''
+      const online = () => enabled && paired && mode !== 'offline'
+      const name = () => (host ? 'Mac mini' : 'MacBook Pro')
+      const countdown = () => {
+        const t = Math.max(0, Math.ceil((until - Date.now()) / 1000))
+        return '0' + Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0')
+      }
+      function shell() {
+        const nav = [
+          ['globe', '网站与账号'],
+          ['person', '角色'],
+          ['db', '数据源连接'],
+          ['cloud', '远程设备与主机'],
+          ['', '通用'],
+          ['gear', '外观'],
+          ['folder', '编辑器'],
+          ['', 'AI 与服务'],
+          ['lock', 'API Key 与连接'],
+          ['monitor', '运行时额度'],
+        ]
+        return `<header class="bar"><div class="lights"><i></i><i></i><i></i></div><span class="brand">CCLink Studio</span><div class="divider"></div>${icon(host ? 'monitor' : 'laptop')} ${name()} <span class="spacer"></span>${host ? '' : btn('list', '远程项目', 'plain', 'plus')}<span class="divider"></span>${icon('person')} <span>${host || !signed ? '未登录' : '尾号 8062'}</span></header>
+<div class="shell"><aside class="nav"><div>${icon('gear')}<b>Studio 设置</b></div><small>资源管理</small>${nav.map(([i, label]) => (i ? '<div class="' + (i === 'cloud' ? 'selected' : '') + '">' + icon(i) + label + '</div>' : '<small>' + label + '</small>')).join('')}</aside>
+<main><h1>远程设备与主机</h1><p>连接其他电脑，或允许其他设备远程使用这台电脑。</p>
+<section><div class="row heading"><h2>CodexHost 主机</h2>${host ? '' : btn('codex', '添加主机', '', 'plus')}</div><div class="box"><div class="row cell">${tile('monitor')}<div class="spacer"><h3>使用 CodexHost 登录链接</h3><p>连接运行 CodexHost 的电脑，无需登录 CCLink。</p></div></div></div></section>
+${host ? local() + account() : account() + local()}
+</main></div>`
+      }
+      function account() {
+        const isOn = !host && connected
+        return `<section><div class="row heading"><h2>CCLink 账号与设备</h2>${host ? '' : btn('add', '添加 CCLink 主机', 'primary', 'plus')}</div>
+<div class="box"><div class="row cell">${tile('person', 'blue')}<div class="spacer"><h3>${host || !signed ? '未登录 CCLink' : 'CCLink 账号 · 尾号 8062'}</h3><p>${host ? '这台电脑接收配对码时，无需额外登录。' : isOn ? '<span class="ok"><i class="dot"></i>远程服务已连接</span>' : signed ? '已登录，尚未连接远程服务。' : '添加其他主机时需要登录并连接远程服务。'}</p></div>${host ? '' : isOn ? btn('refresh', '刷新设备', 'plain', 'refresh') : btn('connect', signed ? '连接远程服务' : '登录并连接')}</div>
+${isOn ? oldRow() + (known ? serverRow() : existing() ? '' : `<div class="row cell"><span class="dim">暂无已配对设备</span>${btn('add', '添加第一台主机', 'link')}</div>`) : ''}</div>${notice && !host ? '<p role="status">' + notice + '</p>' : ''}</section>`
+      }
+      function serverRow() {
+        return `<div class="row cell">${tile('monitor')}<div class="spacer"><h3>Mac mini</h3><p>macOS · <span class="${online() ? 'ok' : ''}">${online() ? '在线' : '已配对，暂时离线'}</span></p></div>${btn('browse', '打开远程项目…', '', 'folder', online() ? '' : 'disabled')}</div>`
+      }
+      function local() {
+        const on = host && enabled
+        return `<section><div class="row heading"><h2>允许远程访问这台电脑</h2></div><div class="box"><div class="row cell">${tile('laptop')}<div class="spacer"><h3>允许电脑或手机远程使用这台电脑</h3><p>${on ? (paired ? '<span class="ok">已配对</span> · ' + (online() ? 'Agent 在线' : 'Agent 暂时离线') : 'Agent 已就绪，等待配对') : '开启后由 Studio 管理 CCLink Agent。退出 Studio 后停止访问。'}</p></div>${btn('enable', '', 'switch ' + (on ? 'on' : ''), '', 'role="switch" aria-label="允许远程访问" aria-checked="' + on + '"')}</div>
+${on ? `<div class="row cell"><div class="spacer"><h3>${paired ? '已允许远程访问' : '配对电脑或手机'}</h3><p>${paired ? '返回控制端，刷新已配对设备。' : '输入另一台 Studio 或手机 CCLink App 生成的配对码。'}</p></div>${paired ? '' : btn('input', '输入配对码', 'primary')}</div>` : ''}</div></section>`
+      }
+      function dialog(title, body, actions = '', tabs = false) {
+        return `<div class="shade"><article role="dialog" aria-labelledby="dialogTitle" class="modal"><div class="row title"><h2 id="dialogTitle">${title}</h2>${btn('close', '', 'plain', 'close', 'aria-label="关闭"')}</div>
+${tabs ? `<div class="tabs">${btn('codex', 'CodexHost', panel === 'codex' ? 'active' : '')}${btn('add', 'CCLink', panel === 'codex' ? '' : 'active')}<button disabled>SSH / frp</button></div>` : ''}
+<div class="body">${body}${error ? '<div role="alert" class="error">' + error + '</div>' : ''}</div>${actions ? '<div class="foot row">' + actions + '</div>' : ''}</article></div>`
+      }
+      const route = () =>
+        `<div class="route"><div>${icon('laptop')}<strong>MacBook Pro</strong><small>本机生成配对码</small></div><div class="arrow">${icon('arrow')}</div><div>${icon('monitor')}<strong>另一台电脑</strong><small>输入配对码并授权</small></div></div>`
+      const cancel = () => btn('close', '取消')
+      function overlay() {
+        const add = panel === 'add'
+        if (add || panel === 'connect') {
+          const title = add ? '添加主机' : '连接 CCLink 远程服务'
+          if (!connected)
+            return dialog(
+              title,
+              (add ? route() : '') +
+                `<h3>${signed ? '连接 CCLink 远程服务' : '登录并连接 CCLink'}</h3><p>${signed ? '使用尾号 8062 的账号。' : '继续后通过原有手机号验证流程登录。原型使用演示账号。'}连接后先查看已有主机，无需重复配对。</p>` +
+                note(
+                  '将登记这台 Mac 并占用远程设备名额，可能同时授权访问账号下已有主机。名额已满时，其他设备的远程连接可能断开。',
+                  true,
+                ),
+              cancel() + btn('consent', signed ? '确认连接' : '模拟登录并连接', 'primary'),
+              add,
+            )
+          if (known)
+            return dialog(
+              '添加主机',
+              serverRow() + '<p>这台主机已在列表中，可以直接打开。当前演示只包含一台目标主机。</p>',
+              btn('close', '完成'),
+              true,
+            )
+          if (code && paired)
+            return dialog(
+              '添加主机',
+              '<h3>核对主机列表</h3><p>如果已经在另一台电脑上完成配对，请刷新并核对主机名称和在线状态。</p>',
+              btn('close', '稍后查看') + btn('check', '检查配对结果', 'primary', 'refresh'),
+              true,
+            )
+          if (code && !valid() && !paired)
+            return dialog(
+              '添加主机',
+              '<h3>配对码已过期</h3><p>请先检查主机列表。如果另一台电脑没有完成配对，再生成新码。</p>',
+              btn('check', '检查配对结果') + btn('issue', '重新生成', 'primary'),
+              true,
+            )
+          if (code)
+            return dialog(
+              '添加主机',
+              `<div class="row"><h3>在另一台电脑上输入此码</h3><div class="spacer"></div><span class="clock" id="clock">${countdown()}</span></div>
+<div class="key"><code>${code}</code>${btn('copy', copied === code ? '已复制' : '复制配对码', 'primary', copied === code ? 'ok' : 'copy')}</div>
+<ol><li>在另一台 Mac 打开 Studio 的「设置 → 远程设备与主机」。</li><li>开启「允许远程访问这台电脑」，输入完整配对码。</li><li>确认授权后，回到本机检查配对结果。</li></ol>${note('仅在你信任的主机上使用。配对码只能使用一次，关闭窗口不会撤销已生成的码。')}`,
+              btn('close', '稍后查看') + btn('check', '检查配对结果', 'primary', 'refresh'),
+              true,
+            )
+          return dialog(
+            '添加主机',
+            oldRow() +
+              route() +
+              '<h3>使用一次性配对码</h3><p>请先在另一台电脑上打开 Studio，并准备好开启远程访问。也可以使用已安装的 CCLink Agent。</p>' +
+              note('配对后可按授权在远端读写文件、运行 AI 任务和使用终端。请仅连接你信任的设备。'),
+            cancel() + btn('issue', '生成配对码', 'primary'),
+            true,
+          )
+        }
+        if (panel === 'codex')
+          return dialog(
+            '添加主机',
+            '<h3>粘贴 CodexHost 登录链接</h3><p>原有 CodexHost 流程保持独立。要添加 CCLink 主机，请选择上方的 CCLink。</p>',
+            btn('close', '返回'),
+            true,
+          )
+        if (panel === 'enable')
+          return dialog(
+            '开启远程访问',
+            '<h3>允许电脑或手机远程使用 Mac mini</h3><p>Studio 将下载并托管 CCLink Agent，自动检查更新，并上传脱敏的警告和错误日志。退出 Studio 后停止远程访问。</p>' +
+              note(
+                '配对设备可操作这台电脑上的文件、AI 任务和终端。你还需要输入配对码才能添加新设备。',
+                true,
+              ),
+            cancel() + btn('on', '开启并继续', 'primary'),
+          )
+        if (panel === 'input')
+          return dialog(
+            '配对电脑或手机',
+            `<label for="paircode">来自另一台 Studio 或手机的配对码</label><input id="paircode" spellcheck="false" autocomplete="off" placeholder="CC-XXXX@环境名"><p>请粘贴完整内容，包括 @ 后的环境名。</p>${note('仅使用自己生成或来自可信来源的配对码。确认后，发码账号可能通过已授权设备读写本机文件、运行 AI 任务和使用终端。', true)}`,
+            cancel() + btn('pair', '确认配对并授权', 'primary'),
+          )
+        if (panel === 'saved')
+          return dialog(
+            '允许远程访问',
+            `<div class="ready">${tile('ok')}<h2>已完成配对</h2><p>请回到生成配对码的电脑，检查主机列表。</p></div>`,
+            btn('close', '完成', 'primary'),
+          )
+        if (panel === 'result')
+          return dialog(
+            '添加主机',
+            `<div class="ready">${tile('ok')}<h2>Mac mini 已添加</h2><p>${online() ? '已配对 · 主机在线，可选择要打开的目录。' : '已配对 · 主机暂时离线，稍后可在设备列表重试。'}</p></div>`,
+            btn('close', '返回设备列表') +
+              (online()
+                ? btn('browse', '打开远程项目', 'primary', 'folder')
+                : btn('check', '刷新状态', 'primary', 'refresh')),
+          )
+        if (panel === 'list')
+          return dialog(
+            '远程项目 · CCLink 远程',
+            connected
+              ? known || existing()
+                ? oldRow() + (known ? serverRow() : '')
+                : '<p>暂无已配对设备。你可以直接添加另一台电脑。</p>'
+              : '<p>连接 CCLink 远程服务后可查看账号下已配对的主机。</p>',
+            (connected
+              ? btn('refresh', '刷新设备', 'plain', 'refresh')
+              : btn('connect', '连接远程服务')) + btn('add', '添加 CCLink 主机', 'primary', 'plus'),
+          )
+        if (panel === 'browse')
+          return dialog(
+            '打开远程项目',
+            `<h3>Mac mini · 选择文件夹</h3><div class="files">${['产品设计', '研发笔记', '演示项目'].map((x, i) => btn('select' + i, x, selected === i ? 'active' : '', 'folder')).join('')}</div><p>项目文件保留在 Mac mini。远程编辑会修改原机文件。</p>`,
+            btn('list', '返回') + btn('open', '作为远程项目打开', 'primary'),
+          )
+        if (panel === 'opened')
+          return dialog(
+            '远程项目',
+            `<div class="ready">${tile('folder')}<h2>${['产品设计', '研发笔记', '演示项目'][selected]}</h2><p>已模拟打开 Mac mini 上的项目。没有读取或写入真实文件。</p></div>`,
+            btn('close', '回到设置', 'primary'),
+          )
+        if (panel === 'switch')
+          return dialog(
+            '切换演示设备',
+            '<p>这次演示用 Mac mini 接收配对码。切换后可以在那台电脑上开启远程访问。</p>',
+            cancel() + btn('host', '切到 Mac mini', 'primary'),
+          )
+        return ''
+      }
+      function toolbar() {
+        const choices = {
+          default: '首次添加',
+          login: '未登录',
+          project: '从远程项目添加',
+          paired: '已有主机',
+          another: '添加第二台主机',
+          limit: '主机名额已满',
+          offline: '配对后离线',
+        }
+        const guide = host
+          ? paired
+            ? '切回 MacBook Pro 检查结果'
+            : !enabled
+              ? '开启下方的远程访问'
+              : copied
+                ? '可粘贴模拟配对码'
+                : '从 MacBook Pro 复制配对码'
+          : known
+            ? '打开主机上的远程目录'
+            : paired
+              ? '检查配对结果'
+              : valid()
+                ? '复制后切到 Mac mini'
+                : '从「添加 CCLink 主机」开始'
+        return `<div class="demo"><strong>双机原型</strong><div class="tabs">${btn('client', 'MacBook Pro', host ? '' : 'active', 'laptop')}${btn('host', 'Mac mini', host ? 'active' : '', 'monitor')}</div><small>${guide}</small>
+${host && panel === 'input' ? btn('paste', '粘贴演示码', '', '', copied ? '' : 'disabled') : valid() ? btn('expire', '模拟过期') : ''}
+<div class="spacer"></div><select aria-label="演示场景" id="scenario">${Object.entries(choices)
+          .map(
+            ([k, v]) =>
+              '<option value="' + k + '" ' + (mode === k ? 'selected' : '') + '>' + v + '</option>',
+          )
+          .join('')}</select>${btn('reset', '重置', 'plain', 'refresh')}</div>`
+      }
+      function render() {
+        el('app').innerHTML = shell()
+        el('app').inert = !!panel
+        el('overlay').innerHTML = overlay()
+        el('tools').innerHTML = toolbar()
+        if (el('paircode')) {
+          el('paircode').value = draft
+          el('paircode').focus()
+        } else if (panel)
+          document
+            .querySelector('.foot .primary,.title button:last-child')
+            ?.focus({ preventScroll: true })
+      }
+      function doAction(a) {
+        error = notice = ''
+        switch (a) {
+          case 'reset':
+            return reset()
+          case 'close':
+            panel = ''
+            draft = ''
+            break
+          case 'host':
+            if (host) return
+            resume = panel === 'switch' ? '' : panel
+            host = true
+            panel = ''
+            break
+          case 'client':
+            if (!host) return
+            host = false
+            panel = ['browse', 'opened'].includes(resume) && !online() ? 'list' : resume
+            break
+          case 'enable':
+            if (!host) {
+              panel = 'switch'
+              break
+            }
+            if (enabled) {
+              enabled = false
+              draft = ''
+              break
+            }
+            panel = 'enable'
+            break
+          case 'on':
+            enabled = true
+            panel = paired ? '' : 'input'
+            break
+          case 'consent':
+            connected = signed = true
+            if (panel === 'connect') panel = ''
+            break
+          case 'issue':
+            if (!connected || valid() || paired) return
+            code =
+              'CC-DM7KHN3XQ2P9WT' +
+              String.fromCharCode(65 + (Math.floor(seq / 26) % 26), 65 + (seq % 26)) +
+              '@demo'
+            seq++
+            until = Date.now() + 120000
+            copied = ''
+            break
+          case 'copy':
+            if (!valid()) {
+              error = '配对码已失效，请检查配对结果。'
+              break
+            }
+            copied = code
+            break
+          case 'expire':
+            until = 0
+            break
+          case 'paste':
+            draft = copied
+            break
+          case 'pair':
+            if (!enabled) return
+            if (!draft.trim() || !code || draft.trim() !== code) {
+              error = '配对码无效，请从控制端复制完整配对码。'
+              break
+            }
+            if (!valid()) {
+              error = '配对码已失效，请回到控制端获取新码。'
+              break
+            }
+            if (mode === 'limit') {
+              error = '账号可添加的主机数量已达上限。已有主机保持不变。'
+              break
+            }
+            paired = true
+            draft = copied = ''
+            panel = 'saved'
+            break
+          case 'check':
+            if (!paired) {
+              error = '暂未确认新主机。请核对另一台电脑上的配对结果。'
+              break
+            }
+            known = true
+            code = ''
+            panel = 'result'
+            break
+          case 'refresh':
+            known = paired
+            if (paired) code = ''
+            notice = known || existing() ? '已刷新主机列表。' : '暂未找到已配对的主机。'
+            if (panel === 'list' && !known && !existing()) error = notice
+            break
+          case 'open':
+            if (online() && known) panel = 'opened'
+            break
+          case 'browse':
+            if (online() && known) panel = 'browse'
+            break
+          case 'select0':
+          case 'select1':
+          case 'select2':
+            selected = Number(a.at(-1))
+            break
+          default:
+            panel = a
+        }
+        render()
+      }
+      document.addEventListener('click', (e) => {
+        const action = e.target.closest('[data-do]')?.dataset.do
+        if (action) doAction(action)
+      })
+      document.addEventListener('input', (e) => {
+        if (e.target.id === 'paircode') draft = e.target.value
+      })
+      document.addEventListener('change', (e) => {
+        if (e.target.id === 'scenario') reset(e.target.value)
+      })
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && panel) doAction('close')
+      })
+      setInterval(() => {
+        const clock = el('clock')
+        if (!clock) return
+        if (Date.now() >= until && !paired) render()
+        else clock.textContent = countdown()
+      }, 500)
+      reset()
+    </script>
+  </body>
+</html>

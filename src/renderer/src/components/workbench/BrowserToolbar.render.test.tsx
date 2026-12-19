@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { BrowserTabState } from '../../stores/browser-store'
 import { useBrowserAddressBarStore } from '../../features/browser/browser-address-bar-store'
 import { useBrowserFindStore } from '../../features/browser/browser-find-store'
+import { useBrowserTaskStore } from '../../stores/browser-task-store'
 import { useSettingsStore } from '../../stores/settings-store'
 import { DEFAULT_SETTINGS } from '@shared/ipc/settings'
 import type { Tab } from '../../types'
@@ -56,6 +57,7 @@ afterEach(() => {
   Object.assign(useBrowserFindStore.getInitialState(), { sessions: {} })
   Object.assign(useBrowserAddressBarStore.getInitialState(), { pages: {} })
   useSettingsStore.setState({ settings: { ...DEFAULT_SETTINGS } })
+  useBrowserTaskStore.setState({ tasks: {} })
   vi.unstubAllGlobals()
 })
 
@@ -82,8 +84,9 @@ describe('BrowserToolbar PageBar mode', () => {
     const downloadsIdx = html.indexOf('browser-downloads-button')
     const accountIdx = html.indexOf('browser-account-button')
     const moreIdx = html.indexOf('browser-more-button')
-    expect(clearCacheIdx).toBeGreaterThan(-1)
-    expect(bookmarkIdx).toBeGreaterThan(clearCacheIdx)
+    expect(clearCacheIdx).toBe(-1)
+    expect(html).toContain('复制当前网址')
+    expect(bookmarkIdx).toBeGreaterThan(-1)
     expect(downloadsIdx).toBeGreaterThan(bookmarkIdx)
     expect(accountIdx).toBeGreaterThan(downloadsIdx)
     expect(moreIdx).toBeGreaterThan(accountIdx)
@@ -139,10 +142,41 @@ describe('BrowserToolbar PageBar mode', () => {
     )
 
     expect(html).toContain('browser-page-bar is-loading')
+    expect(html).toContain('停止加载网页')
     expect(html).toContain('data-mode="account-draft"')
     expect(html).toContain('<span>保存账号</span>')
     expectEveryButtonLabelled(html)
   })
+
+  it.each(['running', 'paused', 'cancelled'] as const)(
+    'shows only live task actions for %s',
+    (status) => {
+      vi.stubGlobal('React', React)
+      useBrowserTaskStore.getState().upsertTask({
+        id: 'run',
+        tabId: 'web-1',
+        goal: 'test',
+        status,
+        startedAt: 1,
+        downloadIds: [],
+      })
+      const html = renderToStaticMarkup(
+        <BrowserToolbar
+          tabId="web-1"
+          tab={createBrowserTab()}
+          browserState={createBrowserState()}
+          onUrlInputChange={vi.fn()}
+          onNavigate={vi.fn()}
+          onOpenUrl={vi.fn()}
+        />,
+      )
+      expect(html.includes('终止网页任务')).toBe(status !== 'cancelled')
+      expect(html.includes('继续任务')).toBe(status === 'paused')
+      expect(html.includes('暂停任务')).toBe(status === 'running')
+      expect(html.includes('复制当前网址')).toBe(status === 'cancelled')
+      expectEveryButtonLabelled(html)
+    },
+  )
 
   it('replaces the address field in-place with the find bar when find session is open', () => {
     vi.stubGlobal('React', React)

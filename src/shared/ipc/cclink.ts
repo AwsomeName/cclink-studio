@@ -23,7 +23,14 @@ export interface CclinkImageUploadProgress {
   error?: string
 }
 
+// One-time credential for the foreground pairing dialog only. Never persist in a store.
+export interface CclinkSetupCode {
+  code: string
+  expiresAt: number
+}
+
 export interface CclinkApiContract {
+  generateSetupCode(): Promise<CclinkSetupCode>
   listServers(): Promise<CclinkServer[]>
   connectRealtime(consent?: 'register-device'): Promise<CclinkRealtimeStatus>
   getRealtimeStatus(): Promise<CclinkRealtimeStatus>
@@ -329,6 +336,7 @@ function isOptionalEventString(value: unknown, maxLength: number): boolean {
 }
 
 export const cclinkIpc = {
+  generateSetupCode: defineIpcCall<[], CclinkSetupCode>('cclink:generateSetupCode'),
   listServers: defineIpcCall<[], CclinkServer[]>('cclink:listServers'),
   connectRealtime: defineIpcCall<[consent?: 'register-device'], CclinkRealtimeStatus>(
     'cclink:connectRealtime',

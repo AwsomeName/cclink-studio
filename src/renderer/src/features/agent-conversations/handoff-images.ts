@@ -33,7 +33,13 @@ export async function readHistoryImages(id: string, refs: AgentMountedResource[]
       const result = await window.cclinkStudio.agent.readMessageImage(id, r.ref.imageAssetId)
       if (result.success) url = result.dataUrl
     }
-    const image = previewImages([{ ...r, previewDataUrl: url }])?.[0]
+    // Older references may omit the byte count. Derive it from the verified
+    // asset, without consulting the file name or any paths from the transcript.
+    const data = url?.split(',', 2)[1]
+    const size =
+      r.ref.size ??
+      (data ? (data.length / 4) * 3 - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0) : 0)
+    const image = previewImages([{ ...r, ref: { ...r.ref, size }, previewDataUrl: url }])?.[0]
     if (!image) throw Error('历史图片不可用，请重新添加。未发送。')
     images.push(image)
   }

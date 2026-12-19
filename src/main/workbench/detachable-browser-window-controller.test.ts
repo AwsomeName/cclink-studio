@@ -267,6 +267,18 @@ describe('DetachableBrowserWindowController', () => {
     expect(harness.mainWorkspaceListeners.size).toBe(0)
   })
 
+  it('can shut down when the native window no longer exposes webContents', () => {
+    const harness = createHarness()
+    harness.mainWindow.isDestroyed.mockReturnValue(true)
+    Object.defineProperty(harness.mainWindow, 'webContents', {
+      get() {
+        throw Error('Object has been destroyed')
+      },
+    })
+    expect(() => harness.controller.destroy()).not.toThrow()
+    expect(harness.mainWorkspaceListeners.size).toBe(0)
+  })
+
   it('does not touch main WebContents listeners after the native window is destroyed', () => {
     const harness = createHarness()
     harness.mainWindow.webContents.isDestroyed.mockReturnValue(true)

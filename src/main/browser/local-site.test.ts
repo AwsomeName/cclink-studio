@@ -1,0 +1,75 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { isRegisteredSite } from '../../shared/registered-application'
+import { customRequestSchema } from '../../shared/ipc/personal-app-contract'
+import { LocalSites, type LocalSiteTarget } from './local-site'
+
+const handlers = vi.hoisted(() => new Map<string, (req: Request) => Promise<Response>>())
+vi.mock('electron', () => ({
+  session: {
+    fromPartition: () => ({
+      setPermissionCheckHandler: vi.fn(),
+      setPermissionRequestHandler: vi.fn(),
+      webRequest: { onBeforeRequest: vi.fn() },
+      clearStorageData: vi.fn(async () => {}),
+      protocol: {
+        handle: (name: string, handler: (req: Request) => Promise<Response>) =>
+          handlers.set(name, handler),
+        unhandle: (name: string) => handlers.delete(name),
+      },
+    }),
+  },
+}))
+describe('local application page', () => {
+  const sites = new LocalSites()
+  const target: LocalSiteTarget = {
+    pid: 100,
+    port: 12345,
+    root: '/demo',
+    verify: vi.fn(async () => {}),
+    valid: () => true,
+  }
+  afterEach(() => {
+    sites.dispose()
+    handlers.clear()
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
+  it('does not accept renderer-provided service URLs or revisionless confirmation', () => {
+    const input = {
+      action: 'applicationConnect',
+      workspacePath: '/demo',
+      instance: 'a37cdc56-9a86-4b01-a1cb-bff4c65b120f',
+    }
+    expect(customRequestSchema.safeParse(input).success).toBe(false)
+    const approved = { ...input, revision: 'a'.repeat(64) }
+    expect(customRequestSchema.safeParse(approved).success).toBe(true)
+    expect(customRequestSchema.safeParse({ ...approved, url: 'https://example.org' }).success).toBe(
+      false,
+    )
+  })
+  it('fails closed across workspaces and on reuse or restored history', async () => {
+    const url = sites.grant(target)
+    expect(isRegisteredSite(url)).toBe(true)
+    expect(isRegisteredSite(url.replace('.invalid/', '.invalid.example.org/'))).toBe(false)
+    for (const root of ['/another', '/demo']) {
+      const lease = sites.take(url, root)!
+      expect((await handlers.get('https')!(new Request(url))).status).toBe(503)
+      lease.dispose()
+    }
+    expect(target.verify).not.toHaveBeenCalled()
+  })
+  it('rejects other origins, expired grants and changed workspace generations', async () => {
+    vi.useFakeTimers()
+    const expired = sites.grant(target)
+    vi.advanceTimersByTime(31000)
+    for (const url of [expired, sites.grant({ ...target, valid: () => false })]) {
+      const lease = sites.take(url, target.root)!
+      expect((await handlers.get('https')!(new Request(url))).status).toBe(503)
+      lease.dispose()
+    }
+    const live = sites.take(sites.grant(target), target.root)!
+    expect((await handlers.get('https')!(new Request('https://example.org/'))).status).toBe(503)
+    expect(target.verify).not.toHaveBeenCalled()
+    live.dispose()
+  })
+})

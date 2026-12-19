@@ -4,10 +4,12 @@ import {
   removeWaiting,
   takeForEditing,
 } from '../agent-conversations/conversation-queue'
-import { AGENT_FOLLOW_UP, followUpButtons } from '../agent-conversations/follow-up-actions'
-import { useCommandShortcutLabel } from '../shortcuts/use-command-shortcut-label'
+import {
+  ProjectConversation,
+  type ProjectSession,
+} from '../../components/agent-panel/project-conversation'
 import { codexHostSteerReason } from './codexhost-steer'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   CODEXHOST_HARNESS_LABEL,
   CODEXHOST_IMAGE_HARNESSES,
@@ -23,21 +25,16 @@ import { workspaceRefKey, type RemoteWorkspaceRef } from '@shared/workspace-ref'
 import type { TransientImageAttachment } from '@shared/image-attachment'
 import { useImageImport } from '../agent-conversations/use-image-import'
 import {
-  AgentPanelView,
   type AgentPanelVariant,
-  type AgentPanelViewModel,
   type AgentPanelTimelineItem,
   type AgentPanelPermissionModel,
 } from '../../components/agent-panel/agent-panel-view'
 import type { AgentMessage } from '../../types'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { useSettingsStore } from '../../stores/settings-store'
+import { useWorkspaceStore, isWorkspaceTargetCurrent } from '../../stores/workspace-store'
 import { useUIStore } from '../../stores/ui-store'
-import { useToastStore } from '../../components/common/Toast'
-import { copyTextToClipboard } from '../../utils/clipboard'
-import { useComposerHistory } from '../agent-composer/use-composer-history'
-import { collectUnifiedDiagnosticReport } from '../diagnostics/unified-diagnostic-report'
-import { AGENT_FOCUS_COMPOSER_EVENT, composerFocusMatches } from '../markdown/markdown-navigation'
+import { useConversationDiagnostics } from '../../components/agent-panel/use-conversation-diagnostics'
 import {
   EMPTY_DRAFT,
   enqueueCodexHostMessage,
@@ -129,6 +126,24 @@ function CodexHostController({
 }): React.ReactElement {
   const { entry, link } = useWorkspaceEntry(workspaceRef)
   const sessionId = entry?.selectedSessionId ?? null
+  const generation = useWorkspaceStore((state) => state.generation)
+  // A late receipt may settle its own draft, but must never navigate a newer view.
+  const selection = useMemo(
+    () => ({ ref: workspaceRef, generation, sessionId }),
+    [workspaceRef, generation, sessionId],
+  )
+  const live = useRef<typeof selection | null>(null)
+  useLayoutEffect(() => {
+    live.current = selection
+    return () => {
+      live.current = null
+    }
+  }, [selection])
+  const isCurrent = () =>
+    live.current === selection &&
+    isWorkspaceTargetCurrent(selection) &&
+    useCodexHostSessionStore.getState().workspaces[workspaceRefKey(workspaceRef)!]
+      ?.selectedSessionId === sessionId
   const view = useCodexHostSessionStore((state) => (sessionId ? state.views[sessionId] : undefined))
   const notice = useCodexHostSessionStore((state) =>
     sessionId ? state.syncNotices?.[sessionId] : undefined,
@@ -177,16 +192,9 @@ function CodexHostController({
     }
   }, [workspaceRef, sessionId, link, probeRevision])
   const inputRef = useRef<HTMLTextAreaElement>(null)
-  useEffect(() => {
-    const focus = (event: Event): void => {
-      if (composerFocusMatches(event)) inputRef.current?.focus()
-    }
-    window.addEventListener(AGENT_FOCUS_COMPOSER_EVENT, focus)
-    return () => window.removeEventListener(AGENT_FOCUS_COMPOSER_EVENT, focus)
-  }, [])
   const draftKey = sessionId ?? 'new:' + workspaceRefKey(workspaceRef)
-  const { text: draft, images } =
-    useCodexHostSessionStore((state) => state.drafts[draftKey]) ?? EMPTY_DRAFT
+  const sourceDraft = useCodexHostSessionStore((state) => state.drafts[draftKey]) ?? EMPTY_DRAFT
+  const { text: draft, images } = sourceDraft
   const updateDraft = useCodexHostSessionStore((state) => state.updateDraft)
   const setDraft = useCallback(
     (text: string) => updateDraft(draftKey, (current) => ({ ...current, text })),
@@ -198,18 +206,16 @@ function CodexHostController({
     [updateDraft, draftKey],
   )
 
-  const [busy, setBusy] = useState(false)
+  const busy = useCodexHostSessionStore((state) => Boolean(state.pendingActions[draftKey]))
   const [error, setError] = useState<string | null>(null)
   const [consent, setConsent] = useState<null | {
-    text: string
-    images: TransientImageAttachment[]
+    draft: typeof sourceDraft
+    harness: CodexHostSessionHarness
   }>(null)
-  const imagesRef = useRef(images)
-  imagesRef.current = images
   useEffect(() => {
     setConsent(null)
     setError(null)
-  }, [sessionId])
+  }, [selection])
   const machineName = entry?.data?.machineName ?? workspaceRef.endpointName ?? 'CodexHost'
   const session = entry?.data?.sessions.find((item) => item.id === sessionId) ?? view?.session
   const lastTurn = view?.turns.at(-1)
@@ -258,28 +264,19 @@ function CodexHostController({
     ),
     imagesUnavailable,
   )
-  const addImages = (files: File[]): void => {
-    const picked = files.filter((file) => file.type.startsWith('image/'))
-    if (picked.length === 0) return
-    if (imagesUnavailable) setError(imagesUnavailable)
-    else imageImport.add(picked)
-  }
-  const hasContent = Boolean(draft.trim()) || images.length > 0
 
-  const send = async (
-    text: string,
-    attached: TransientImageAttachment[] = imagesRef.current,
-    chatConfirmed = false,
-  ): Promise<void> => {
-    const message = text.trim()
+  const send = async (chatConfirmed = false): Promise<void> => {
+    const store = useCodexHostSessionStore.getState()
+    if (!isCurrent() || store.links[workspaceRef.endpointId] !== 'online') return
+    if (store.pendingActions[draftKey] || store.drafts[draftKey] !== sourceDraft) return
+    const message = draft.trim()
+    const attached = images
     const clearDraft = () =>
-      updateDraft(draftKey, (current) =>
-        current.text.trim() === message && current.images === attached ? EMPTY_DRAFT : current,
-      )
+      updateDraft(draftKey, (current) => (current === sourceDraft ? EMPTY_DRAFT : current))
     if ((!message && attached.length === 0) || !canSend) return
-    if (attached.length > 0 && imageImport.blocked) return
+    if (imageImport.blocked || (attached.length && imagesUnavailable)) return
     if (!fullAccess && !chatConfirmed && !entry?.data?.chatEnabled) {
-      setConsent({ text: message, images: attached })
+      setConsent({ draft: sourceDraft, harness })
       return
     }
     if (sessionId && enqueue) {
@@ -293,28 +290,49 @@ function CodexHostController({
       return
     }
     const withImages = attached.length > 0 ? { images: attached } : {}
-    setBusy(true)
+    const finish = store.beginAction(draftKey)
+    if (!finish) return
     setError(null)
     try {
       const api = window.cclinkStudio.codexHostWorkspace
       // Sending the first message is the explicit user action. Merely viewing a machine never starts chat.
-      if (fullAccess && !entry?.data?.chatEnabled) {
+      if ((fullAccess || chatConfirmed) && !entry?.data?.chatEnabled) {
         const result = await api.setChatEnabled({
           machineId: workspaceRef.endpointId,
           enabled: true,
         })
         if (!result.success) throw new Error(result.error.message)
-        await useCodexHostSessionStore.getState().loadWorkspace(workspaceRef)
+        if (!isCurrent()) return
+        await store.loadWorkspace(workspaceRef)
+        const latest = useCodexHostSessionStore.getState()
+        if (!isCurrent() || latest.drafts[draftKey] !== sourceDraft) return
+        if (
+          latest.links[workspaceRef.endpointId] !== 'online' ||
+          !latest.workspaces[workspaceRefKey(workspaceRef)!]?.data?.chatEnabled
+        )
+          throw new Error('对话授权尚未确认，草稿已保留')
       }
       if (sessionId) {
         const cancel = useCodexHostSessionStore.getState().trackLocalSend(sessionId, message)
         try {
-          const result = await sendToCodexHostSession(sessionId, message, attached, true)
+          const canConfirm = () => {
+            const latest = useCodexHostSessionStore.getState()
+            return (
+              isCurrent() &&
+              latest.drafts[draftKey] === sourceDraft &&
+              latest.links[workspaceRef.endpointId] === 'online' &&
+              Boolean(latest.workspaces[workspaceRefKey(workspaceRef)!]?.data?.chatEnabled) &&
+              latest.views[sessionId]?.epoch === view?.epoch &&
+              !latest.views[sessionId]?.removed &&
+              !latest.views[sessionId]?.session.archivedAt
+            )
+          }
+          const result = await sendToCodexHostSession(sessionId, message, attached, canConfirm)
           if (!result.success && result.error.code === 'BUSY') {
             // Another client started a turn meanwhile: send after it, not into it.
             cancel()
-            const store = useCodexHostSessionStore.getState()
             await store.loadSession(sessionId)
+            if (!isCurrent()) return
             const latest = useCodexHostSessionStore.getState().views[sessionId]
             enqueueCodexHostMessage(sessionId, message, attached, latest)
             clearDraft()
@@ -334,21 +352,21 @@ function CodexHostController({
           ...withImages,
         })
         if (!result.success) throw new Error(result.error.message)
-        const store = useCodexHostSessionStore.getState()
         store.trackLocalSend(result.value.id, message)
-        store.select(workspaceRef, result.value.id)
+        if (isCurrent() && useCodexHostSessionStore.getState().drafts[draftKey] === sourceDraft)
+          store.select(workspaceRef, result.value.id)
         await store.loadWorkspace(workspaceRef)
       }
       clearDraft()
     } catch (sendError) {
-      setError(sendError instanceof Error ? sendError.message : String(sendError))
+      if (isCurrent()) setError(sendError instanceof Error ? sendError.message : String(sendError))
     } finally {
-      setBusy(false)
+      finish()
     }
   }
 
   const stop = async (): Promise<void> => {
-    if (!sessionId) return
+    if (!sessionId || !isCurrent()) return
     setError(null)
     if (!view?.activeTurnId || !view.epoch) return setError('原任务状态待核对，请刷新会话')
     try {
@@ -359,35 +377,29 @@ function CodexHostController({
         epoch: view.epoch,
       })
     } catch (error) {
-      setError(error instanceof Error ? error.message : String(error))
+      if (isCurrent()) setError(error instanceof Error ? error.message : String(error))
     }
   }
 
   // Facts only, as ADR 0045 §8 allows: no titles, messages, commands, paths or tokens.
-  const copyDiagnostics = async (): Promise<void> => {
-    const toast = useToastStore.getState()
-    try {
-      const agentReport = [
-        '# CCLink Studio CodexHost 对话诊断日志',
-        '',
-        '- 连接状态：' + link,
-        '- 对话授权：' + (entry?.data?.chatEnabled ? '已开启' : '未开启'),
-        '- 权限模式：' + (view?.approval?.mode ?? '未读取'),
-        '- 当前轮由本端发起：' + (view?.approval?.owned ? '是' : '未确认'),
-        '- 审批处理：' + (view?.approval?.outcome ?? '无记录'),
-        '- AI：' + (session?.harness ?? (sessionId ? '未知' : harness + '（新会话）')),
-        '- 已读取轮次：' + (view?.turns.length ?? 0),
-        '- 最后一轮状态：' + (lastTurn?.state ?? '无'),
-        '- 待处理交互：' + (view?.interactions.length ?? 0),
-        '- 排队消息：' + (queue?.items.length ?? 0),
-        '- 会话读取：' + (viewError ? '失败' : view ? '正常' : '未读取'),
-      ].join('\n')
-      await copyTextToClipboard(await collectUnifiedDiagnosticReport({ agentReport }))
-      toast.show('完整诊断日志已复制', 'success')
-    } catch (copyError) {
-      toast.show('复制诊断日志失败: ' + String(copyError), 'error')
-    }
-  }
+  const diagnostics = useConversationDiagnostics(draftKey, () => {
+    const agentReport = [
+      '# CCLink Studio CodexHost 对话诊断日志',
+      '',
+      '- 连接状态：' + link,
+      '- 对话授权：' + (entry?.data?.chatEnabled ? '已开启' : '未开启'),
+      '- 权限模式：' + (view?.approval?.mode ?? '未读取'),
+      '- 当前轮由本端发起：' + (view?.approval?.owned ? '是' : '未确认'),
+      '- 审批处理：' + (view?.approval?.outcome ?? '无记录'),
+      '- AI：' + (session?.harness ?? (sessionId ? '未知' : harness + '（新会话）')),
+      '- 已读取轮次：' + (view?.turns.length ?? 0),
+      '- 最后一轮状态：' + (lastTurn?.state ?? '无'),
+      '- 待处理交互：' + (view?.interactions.length ?? 0),
+      '- 排队消息：' + (queue?.items.length ?? 0),
+      '- 会话读取：' + (viewError ? '失败' : view ? '正常' : '未读取'),
+    ].join('\n')
+    return { agentReport }
+  })
 
   const select = (id: string) =>
     useCodexHostSessionStore.getState().select(workspaceRef, id || null)
@@ -397,11 +409,10 @@ function CodexHostController({
       (Object.hasOwn(CODEXHOST_HARNESS_LABEL, session.harness)
         ? CODEXHOST_HARNESS_LABEL[session.harness]
         : session.harness))
-  const notices: AgentPanelViewModel['notices'] = []
+  const notices: ProjectSession['notices'] = []
   const steering = useCodexHostSessionStore((state) =>
     sessionId ? state.steering[sessionId] : undefined,
   )
-  const steerKey = useCommandShortcutLabel(AGENT_FOLLOW_UP.supplement.id)
   const target = sessionId
     ? {
         kind: 'codexhost-thread' as const,
@@ -535,23 +546,13 @@ function CodexHostController({
     () => projectTurns(turns ?? [], sessionId ?? '', workspaceRefKey(workspaceRef), syncedIds),
     [turns, sessionId, workspaceRef, syncedIds],
   )
-  const messages = useMemo(
-    () => projected.flatMap((item) => (item.kind === 'message' ? [item.message] : [])),
-    [projected],
-  )
   const timeline = [...projected]
-  const historyKeyDown = useComposerHistory({
-    conversationId: draftKey,
-    messages,
-    value: draft,
-    onValueChange: setDraft,
-    textareaRef: inputRef,
-  })
   const permissions: AgentPanelPermissionModel[] = []
   for (const interaction of view?.interactions ?? []) {
     const respond = async (actionId: string, answers?: Record<string, string[]>) => {
-      if (!sessionId || busy) return
-      setBusy(true)
+      if (!sessionId || busy || !isCurrent()) return
+      const finish = useCodexHostSessionStore.getState().beginAction(draftKey)
+      if (!finish) return
       setError(null)
       const unsettle = settleHere(sessionId, [interaction])
       try {
@@ -564,14 +565,14 @@ function CodexHostController({
         })
         if (!result.success) {
           unsettle()
-          setError(result.error.message)
+          if (isCurrent()) setError(result.error.message)
         }
         await useCodexHostSessionStore.getState().loadSession(sessionId)
       } catch {
         unsettle()
-        setError('无法提交，请刷新会话后重试')
+        if (isCurrent()) setError('无法提交，请刷新会话后重试')
       } finally {
-        setBusy(false)
+        finish()
       }
     }
     const card = projectInteraction(
@@ -583,77 +584,54 @@ function CodexHostController({
     if (card.question) timeline.push(card.question)
     if (card.permission) permissions.push(card.permission)
   }
-  const model: AgentPanelViewModel = {
+  const facts: ProjectSession = {
     runtime: 'remote',
+    context: { activeWorkspaceRef: workspaceRef, scope: { kind: 'all' } },
     variant,
     timelineKey: JSON.stringify([workspaceRefKey(workspaceRef), sessionId]),
-    header: {
-      title: session?.title ?? '新会话',
-      editTitle: session && {
-        id: session.id,
-        annotation: session.annotation,
-        save: (title, annotation) =>
-          void useCodexHostSessionStore
-            .getState()
-            .updateSession({ sessionId: session.id, title, annotation })
-            .catch((saveError) =>
-              setError(saveError instanceof Error ? saveError.message : String(saveError)),
-            ),
-      },
-      runtimeLabel: [currentName, machineName].filter(Boolean).join(' · '),
-      status: {
-        tone: connected ? 'ready' : link === 'connecting' ? 'connecting' : 'unavailable',
-        label: LINK_TEXT[link],
-        detail: machineName,
-      },
-      diagnostics: {
-        state: 'enabled',
-        label: '复制完整诊断日志',
-        onInvoke: () => void copyDiagnostics(),
-      },
+    title: session?.title ?? '新会话',
+    editTitle: session && {
+      id: session.id,
+      annotation: session.annotation,
+      save: (title, annotation) =>
+        void useCodexHostSessionStore
+          .getState()
+          .updateSession({ sessionId: session.id, title, annotation })
+          .catch((saveError) =>
+            setError(saveError instanceof Error ? saveError.message : String(saveError)),
+          ),
     },
-    contextChips: [],
+    device: {
+      name: machineName,
+      detail: '在 ' + machineName + ' 上运行。退出 Studio 不会停止这台设备上的任务。',
+    },
+    status: {
+      tone: connected ? 'ready' : link === 'connecting' ? 'connecting' : 'unavailable',
+      label: LINK_TEXT[link],
+      detail: machineName,
+    },
+    diagnostics,
     notices,
-    activities: [],
     permissions,
     timeline,
-    empty: {
-      title: '在 ' + machineName + ' 上和 AI 对话',
-      description:
-        'AI 运行在那台电脑上，可以读写这个项目。会话列表包含在那台电脑的 Codex Desktop、CodexHost 等客户端里建的会话，可以直接接着聊。支持文字和图片，无法使用 Studio 的本地工具、文件附件和技能。',
-    },
-    composer: {
+    input: {
       textareaRef: inputRef,
       maxLength: 100000,
       value: draft,
       onChange: setDraft,
-      inputLabel: 'CodexHost 消息',
-      allowQueueWhileRunning: true,
-      commandTarget: target && {
-        codexHost: true,
-        conversationId: target.sessionId,
-        workspaceKey: target.workspaceKey,
-        runId: target.turnId ?? null,
-        epoch: target.epoch,
-      },
-      followUps: target
-        ? followUpButtons(
+      followUp: target
+        ? {
             target,
-            (action) => codexHostSteerReason(target, action),
-            setError,
-            externalAgent ? '远端可能停止本轮后继续，原队列将暂停' : undefined,
-          )
+            unavailable: (action) => codexHostSteerReason(target, action),
+            onError: setError,
+            steerSupported: true,
+            restart: externalAgent ? 'possible' : undefined,
+          }
         : undefined,
-      hint:
-        active && externalAgent && steerKey
-          ? steerKey + ' 改变方向，部分远端 AI 会停止本轮后继续并暂停队列'
-          : undefined,
-      submitLabel: enqueue ? '加入队列' : '发送',
       queue:
         queue && sessionId
           ? {
               ...queue,
-              canEdit: !hasContent && !imageImport.busy,
               onEdit(id) {
                 const state = useCodexHostSessionStore.getState()
                 const current = state.outboxes[sessionId]
@@ -665,55 +643,33 @@ function CodexHostController({
                   input.text,
                   input.images,
                 )
-                if (!edit) return
+                if (!edit) return false
                 updateQueue(sessionId, (b) => ({
                   ...b,
                   items: edit.remaining,
                   pauseReason: EDIT_PAUSE,
                 }))
-                setDraft(edit.item.content)
-                setImages(() => edit.item.pendingImages)
-                inputRef.current?.focus()
+                updateDraft(sessionId, () => ({
+                  text: edit.item.content,
+                  images: edit.item.pendingImages,
+                }))
+                return true
               },
               onRemove: removeQueued,
-              onPause: () =>
-                updateQueue(sessionId, (b) => ({ ...b, pauseReason: '已暂停自动发送' })),
-              onResume: () => void useCodexHostSessionStore.getState().advance(sessionId, true),
+              onPause: (pauseReason) => updateQueue(sessionId, (b) => ({ ...b, pauseReason })),
+              onResume: () =>
+                void useCodexHostSessionStore.getState().advance(sessionId, isCurrent),
             }
           : undefined,
-      placeholder: connected
-        ? enqueue
-          ? ['Enter 加入队列', active && steerKey && steerKey + ' 改变方向', 'Shift+Enter 换行']
-              .filter(Boolean)
-              .join(' · ')
-          : imagesUnavailable
-            ? '继续提问…'
-            : '继续提问，或粘贴图片…'
+      unavailable: connected
+        ? undefined
         : machineName + ' 的 CodexHost ' + LINK_TEXT[link] + '，暂不能发送',
-      canSubmit: Boolean(
-        !(steering?.status === 'pending' && steering.content === draft.trim()) &&
-        canSend &&
-        hasContent &&
-        !(images.length > 0 && imageImport.blocked),
+      available: Boolean(
+        canSend && !(steering?.status === 'pending' && steering.content === draft.trim()),
       ),
-      submitting: active,
-      onSubmit: () => send(draft),
-      onPaste: (event) => {
-        const files = Array.from(event.clipboardData.files)
-        if (!files.some((file) => file.type.startsWith('image/'))) return
-        event.preventDefault()
-        addImages(files)
-      },
-      onDragOver: (event) => {
-        if (Array.from(event.dataTransfer.items).some((item) => item.kind === 'file'))
-          event.preventDefault()
-      },
-      onDrop: (event) => {
-        const files = Array.from(event.dataTransfer.files)
-        if (!files.some((file) => file.type.startsWith('image/'))) return
-        event.preventDefault()
-        addImages(files)
-      },
+      running: active,
+      stopping: lastTurn?.state === 'stopping',
+      onSubmit: () => send(),
       enhancements: {
         images: {
           items: images,
@@ -725,9 +681,7 @@ function CodexHostController({
           preparation: imageImport,
         },
       },
-      onKeyDownBeforeSubmit: historyKeyDown,
       onStop: stop,
-      stopLabel: lastTurn?.state === 'stopping' ? '正在停止' : '停止',
       stopCapability: {
         state:
           connected &&
@@ -737,78 +691,77 @@ function CodexHostController({
           lastTurn?.state !== 'stopping'
             ? 'enabled'
             : 'disabled',
+        reason: !connected
+          ? '设备未连接'
+          : queue?.replacement
+            ? '正在等待原任务停止确认'
+            : lastTurn?.state === 'stopping'
+              ? '正在停止'
+              : '尚未获得当前任务的停止标识',
       },
-      actionBar: {
-        kind: 'simple',
-        hint: currentName ?? '',
-        location: {
-          label: '在 ' + machineName + ' 上运行',
-          detail:
-            'AI 运行在那台电脑上，可以读写这个项目；不能使用 Studio 的本地工具、文件附件和技能。退出 Studio 不会停止那台电脑上的任务。',
-        },
-        ...(imagesUnavailable
-          ? {}
-          : { addImages: { disabled: !connected || imageImport.busy, onAdd: addImages } }),
-        ...(!sessionId
-          ? {
-              selector: {
-                label: '选择 AI',
-                value: harness,
-                options: [
-                  ...options.map((o) => ({
-                    value: o.id,
-                    label: o.name,
-                    detail:
-                      [o.verified ? '' : '未经 Studio 验证', o.reason]
-                        .filter(Boolean)
-                        .join(' · ') || undefined,
-                    disabled: !o.ready,
-                  })),
-                  ...(probeError || (connected && external === null)
-                    ? [{ value: '', label: probeError || '正在读取其他 AI…', disabled: true }]
-                    : []),
-                ],
-                onChange: (id: string) => {
-                  const option = options.find((o) => o.id === id && o.ready)
-                  if (!option) return
-                  if (!fullAccess && !option.verified && !acknowledged.current.has(id)) {
-                    if (
-                      !window.confirm(
-                        '审批与提问行为未经 Studio 验证，可能卡在等待审批。继续使用 ' +
-                          option.name +
-                          '？',
+      toolbar: {
+        imageDisabledReason: imagesUnavailable ?? (!connected ? '设备未连接' : undefined),
+        onAddImages: imageImport.add,
+        runtime: {
+          label: currentName || 'CodexHost',
+          fixedReason: '会话开始后不能更换 AI',
+          ...(!sessionId
+            ? {
+                selector: {
+                  label: '选择 AI',
+                  value: harness,
+                  options: [
+                    ...options.map((o) => ({
+                      value: o.id,
+                      label: o.name,
+                      detail:
+                        [o.verified ? '' : '未经 Studio 验证', o.reason]
+                          .filter(Boolean)
+                          .join(' · ') || undefined,
+                      disabled: !o.ready,
+                    })),
+                    ...(probeError || (connected && external === null)
+                      ? [{ value: '', label: probeError || '正在读取其他 AI…', disabled: true }]
+                      : []),
+                  ],
+                  onChange: (id: string) => {
+                    const option = options.find((o) => o.id === id && o.ready)
+                    if (!option) return
+                    if (!fullAccess && !option.verified && !acknowledged.current.has(id)) {
+                      if (
+                        !window.confirm(
+                          '审批与提问行为未经 Studio 验证，可能卡在等待审批。继续使用 ' +
+                            option.name +
+                            '？',
+                        )
                       )
-                    )
-                      return
-                    acknowledged.current.add(id)
-                  }
-                  setHarness(id)
+                        return
+                      acknowledged.current.add(id)
+                    }
+                    setHarness(id)
+                  },
                 },
-              },
-              action: {
-                id: 'refresh',
-                label: '刷新 AI 状态',
-                disabled: !connected,
-                onInvoke: () => setProbeRevision((v) => v + 1),
-              },
-            }
-          : {}),
+                action: {
+                  label: '刷新 AI 状态',
+                  disabled: !connected,
+                  onInvoke: () => setProbeRevision((v) => v + 1),
+                },
+              }
+            : {}),
+        },
       },
     },
   }
   return (
     <div className="chs-panel" data-codexhost-agent-panel={workspaceRef.endpointId}>
-      <AgentPanelView model={model} />
-      {consent && (
+      <ProjectConversation session={facts} />
+      {consent && consent.draft === sourceDraft && consent.harness === harness && (
         <ChatConsentDialog
-          machineId={workspaceRef.endpointId}
           machineName={machineName}
           onCancel={() => setConsent(null)}
-          onConfirmed={async () => {
-            const { text, images: attached } = consent
+          onConfirmed={() => {
             setConsent(null)
-            await useCodexHostSessionStore.getState().loadWorkspace(workspaceRef)
-            await send(text, attached, true)
+            return send(true)
           }}
         />
       )}
@@ -946,7 +899,7 @@ export function projectTurns(
       }
     }
     if (running && reply && timeline.at(-1)?.id === reply.id) reply.isStreaming = true
-    if (QUIET_STATES.has(turn.state) || (turn.state === 'running' && reply?.isStreaming)) continue
+    if (QUIET_STATES.has(turn.state) || turn.state === 'running') continue
     timeline.push({
       kind: 'status',
       id: 'turn:' + turn.id,
@@ -1015,18 +968,15 @@ function projectStep(
 }
 
 function ChatConsentDialog({
-  machineId,
   machineName,
   onCancel,
   onConfirmed,
 }: {
-  machineId: string
   machineName: string
   onCancel(): void
   onConfirmed(): void | Promise<void>
 }): React.ReactElement {
   const [checked, setChecked] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   return (
     <div className="chs-dialog-backdrop">
       <div
@@ -1055,26 +1005,11 @@ function ChatConsentDialog({
           />
           我已了解以上风险，允许在这台电脑上发起对话
         </label>
-        {error && <div className="chs-error">{error}</div>}
         <div className="chs-dialog-actions">
           <button type="button" onClick={onCancel}>
             取消
           </button>
-          <button
-            type="button"
-            disabled={!checked}
-            onClick={async () => {
-              const result = await window.cclinkStudio.codexHostWorkspace.setChatEnabled({
-                machineId,
-                enabled: true,
-              })
-              if (!result.success) {
-                setError(result.error.message)
-                return
-              }
-              await onConfirmed()
-            }}
-          >
+          <button type="button" disabled={!checked} onClick={onConfirmed}>
             确认开启并发送
           </button>
         </div>

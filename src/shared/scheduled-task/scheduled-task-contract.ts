@@ -1,3 +1,9 @@
+import {
+  reminderCommand,
+  reminderEvent,
+  type ReminderCommand,
+  type ReminderReply,
+} from './reminder'
 import { bindIpcParser, defineIpcCall, ipcArgs } from '../ipc/contract'
 import {
   parseSaveScheduledTaskInput,
@@ -26,6 +32,7 @@ import type {
 } from './scheduled-task-types'
 
 export const scheduledTasksIpc = {
+  reminder: defineIpcCall<[ReminderCommand], ReminderReply>('scheduledTasks:reminder'),
   exportBundle: defineIpcCall<[string, string[]], ScheduledTaskBundleResult>(
     'scheduledTasks:exportBundle',
   ),
@@ -57,7 +64,11 @@ export const scheduledTasksIpc = {
   ),
 } as const
 
+export function parseReminderEvent(value: unknown) {
+  return reminderEvent.safeParse(value).data ?? null
+}
 export const scheduledTasksIpcEvents = {
+  reminder: 'scheduledTasks:reminderEvent',
   changed: 'scheduledTasks:changed',
 } as const
 
@@ -132,6 +143,17 @@ const invalidRuntimeStatus = async (): Promise<ScheduledTaskRuntimeStatus> => ({
 })
 
 export const scheduledTasksIpcContracts = {
+  reminder: bindIpcParser(
+    scheduledTasksIpc.reminder,
+    (args) => {
+      requireArgs(args, 1, scheduledTasksIpc.reminder.channel)
+      return ipcArgs(reminderCommand.parse(args[0]))
+    },
+    async (): Promise<ReminderReply> => ({
+      ok: false,
+      error: '提醒参数无效，请核对文件名和文档内容',
+    }),
+  ),
   exportBundle: bindIpcParser(
     scheduledTasksIpc.exportBundle,
     (args) => {

@@ -197,8 +197,27 @@ export async function transferRepository(
   }
   if (input.action === 'clone') {
     const url = await validateUrl(input.url ?? '')
-    const path = input.destination
-      ? await cloneInto(url, input.destination, input.branch || undefined)
+    let target = input.destination
+    if (input.destinationName && !target) {
+      if (
+        !input.destinationParent ||
+        input.destinationName.startsWith('.') ||
+        /[\\/:]/.test(input.destinationName)
+      )
+        throw Error('请选择保存位置并填写有效文件夹名')
+      const parent = await realpath(input.destinationParent)
+      const home = await realpath(app.getPath('home'))
+      const rel = relative(home, parent)
+      if (parent !== input.destinationParent || rel.startsWith('..') || isAbsolute(rel))
+        throw Error('请选择用户目录内的实际文件夹')
+      target = join(parent, input.destinationName)
+      await mkdir(target).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'EEXIST') throw Error('已有同名文件夹，请更换名称或打开原目录')
+        throw error
+      })
+    }
+    const path = target
+      ? await cloneInto(url, target, input.branch || undefined)
       : await createCopy(url, input.branch || undefined)
     const branch = await run(path, ['symbolic-ref', '--short', 'HEAD'])
     let head: string

@@ -63,3 +63,32 @@ function createGuard(trustedSender: string) {
     isTrusted: (event: { sender: string }) => event.sender === trustedSender,
   }
 }
+
+describe('个人微信查询权限', () => {
+  beforeEach(() => {
+    mockIpcMain.handlers.clear()
+    registerWechatIPC(createGuard('trusted') as never)
+  })
+
+  it('blocks untrusted requests even before a file chooser can be opened', () => {
+    expect(() =>
+      mockIpcMain.handlers.get('wechat:inbox')?.(
+        { sender: 'other' },
+        { action: 'connect', browse: true },
+      ),
+    ).toThrow('untrusted')
+  })
+
+  it.each([
+    { action: 'connect', browse: true, path: '/bin/sh' },
+    { action: 'history', handle: 'ab7d4210-22f5-4f73-9350-123456789abc', id: '--help', offset: 0 },
+    { action: 'history', handle: 'ab7d4210-22f5-4f73-9350-123456789abc', id: 'u', offset: -1 },
+    { action: 'send' },
+    { action: 'init' },
+    { action: 'export' },
+  ])('rejects invalid operations and argument injection', async (request) => {
+    expect(
+      await mockIpcMain.handlers.get('wechat:inbox')?.({ sender: 'trusted' }, request),
+    ).toEqual({ kind: 'error', message: '微信查询参数无效' })
+  })
+})

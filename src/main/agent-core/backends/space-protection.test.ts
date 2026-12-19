@@ -4,6 +4,9 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
   bindSpaceSource,
+  protectsProject,
+  registerProjectSource,
+  sourceDenyRules,
   assertAgentTarget,
   customReadRoots,
   spaceDenial,
@@ -24,7 +27,9 @@ beforeEach(async () => {
   await mkdir(source, { recursive: true })
   await writeFile(file, 'original')
   await symlink(source, join(root, 'link'))
-  release = bindSpaceSource(() => space, {
+  // The active workspace changes during the profile tests. The personal root stays fixed.
+  const personal = space
+  release = bindSpaceSource(() => personal, {
     parent: join(root, '自定义空间'),
     metadata: join(root, 'choices'),
   })
@@ -128,16 +133,17 @@ it.skipIf(process.platform !== 'darwin' || !process.env.STUDIO_SPACE_NATIVE)(
     expect(await readFile(join(space, 'other.ts'), 'utf8')).toContain('ok')
   },
 )
-it.skipIf(!process.env.STUDIO_SPACE_NATIVE).each(['personal', 'custom'])(
+it.skipIf(!process.env.STUDIO_SPACE_NATIVE).each(['personal', 'custom', 'project'])(
   'checks the real Codex named profile without a model request in %s space',
   async (kind) => {
     const personalSource = source
-    if (kind === 'custom') {
-      space = join(root, '自定义空间', '研究组')
+    if (kind !== 'personal') {
+      space = join(root, kind === 'project' ? 'ordinary' : '自定义空间', '研究组')
       source = join(space, '应用')
       file = join(source, 'App.tsx')
       await mkdir(source, { recursive: true })
       await writeFile(file, 'original')
+      if (kind === 'project') expect(registerProjectSource(space)).toBe(true)
     }
     const limits = Object.fromEntries(
       [personalSource, ...customReadRoots(space)].map((p) => [p, 'read' as const]),
@@ -198,4 +204,76 @@ it.skipIf(!process.env.STUDIO_SPACE_NATIVE).each(['personal', 'custom'])(
     }
   },
   35000,
+)
+
+it.skipIf(process.platform !== 'darwin')(
+  'project app protection covers other workspaces, aliases and persisted choices without restricting unrelated folders',
+  async () => {
+    const project = join(root, 'projects', 'new')
+    const app = join(project, '应用')
+    const other = join(root, 'ordinary', '应用')
+    await mkdir(app, { recursive: true })
+    await mkdir(other, { recursive: true })
+    const page = join(app, 'App.tsx')
+    await writeFile(page, 'original')
+    await assertAgentTarget(page)
+    expect(registerProjectSource(project)).toBe(true)
+    expect(customReadRoots(root)).toContain(app)
+    await assertAgentTarget(join(other, 'App.tsx'))
+    await assertAgentTarget(join(project, 'docs.md'))
+    await symlink(app, join(root, 'app-alias'))
+    await link(page, join(root, 'hard'))
+    for (const p of [
+      app,
+      page,
+      join(root, 'app-alias', 'new.tsx'),
+      join(root, 'hard'),
+      project,
+      join(root, 'projects'),
+    ]) {
+      await expect(assertAgentTarget(p, true)).rejects.toThrow(spaceDenial)
+    }
+    release()
+    release = bindSpaceSource(() => space, {
+      parent: join(root, '自定义空间'),
+      metadata: join(root, 'choices'),
+    })
+    expect(protectsProject(project)).toBe(true)
+    expect(sourceDenyRules().join(' ')).toContain(app)
+    await expect(assertAgentTarget(page)).rejects.toThrow(spaceDenial)
+  },
+)
+it.skipIf(process.platform !== 'darwin')(
+  'project app enrollment defers when an old command profile cannot be retrofitted',
+  async () => {
+    const project = join(root, 'another')
+    await mkdir(project)
+    sourceDenyRules()
+    expect(registerProjectSource(project)).toBe(false)
+    expect(registerProjectSource(project)).toBe(false)
+    expect(protectsProject(project)).toBe(false)
+    await expect(assertAgentTarget(join(project, '应用', 'App.tsx'))).rejects.toThrow(spaceDenial)
+  },
+)
+it.skipIf(process.platform !== 'darwin' || !process.env.STUDIO_SPACE_NATIVE)(
+  'project app native child cannot change sources or move parents but can edit other project files',
+  async () => {
+    const project = join(root, '普通工作区')
+    const app = join(project, '应用')
+    await mkdir(app, { recursive: true })
+    await writeFile(join(app, 'App.tsx'), 'original')
+    await symlink(app, join(root, 'app-alias'))
+    expect(registerProjectSource(project)).toBe(true)
+    const result = await runOwnerArgv(
+      [
+        '/bin/sh',
+        '-c',
+        'echo ok > 普通工作区/file.md; echo bad > app-alias/App.tsx; echo bad > 普通工作区/应用/App.tsx; mv 普通工作区 moved',
+      ],
+      root,
+    )
+    expect(result.exitCode).not.toBe(0)
+    expect(await readFile(join(app, 'App.tsx'), 'utf8')).toBe('original')
+    expect(await readFile(join(project, 'file.md'), 'utf8')).toContain('ok')
+  },
 )

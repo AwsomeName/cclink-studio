@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 function read(relativePath: string): string {
@@ -6,6 +6,38 @@ function read(relativePath: string): string {
 }
 
 describe('unified Agent Panel production boundary', () => {
+  it('keeps one production call site for each layer, including future hosts', () => {
+    const root = new URL('../../', import.meta.url)
+    const owners = new Map<string, string[]>()
+    for (const entry of readdirSync(root, { recursive: true })) {
+      const path = entry.toString().replaceAll('\\', '/')
+      if (!path.endsWith('.tsx') || /\.(test|spec)\.tsx$/.test(path)) continue
+      const source = readFileSync(new URL(path, root), 'utf8')
+      for (const [, name] of source.matchAll(
+        /<(AgentPanelView|ComposerFrame|AgentComposerToolbarView|QueuedMessageList)\b/g,
+      )) {
+        owners.set(name, [...(owners.get(name) ?? []), path])
+      }
+    }
+    const view = 'components/agent-panel/agent-panel-view.tsx'
+    expect(Object.fromEntries(owners)).toEqual({
+      AgentPanelView: ['components/agent-panel/project-conversation.tsx'],
+      ComposerFrame: [view],
+      AgentComposerToolbarView: [view],
+      QueuedMessageList: [view],
+    })
+  })
+
+  it('limits the CodexHost wrapper to panel layout and its separate consent dialog', () => {
+    const styles = read('../../assets/main.css')
+    const selectors = [...styles.matchAll(/\.chs-panel\b[^{]*\{/g)].map(([rule]) =>
+      rule.slice(0, -1).trim(),
+    )
+    for (const selector of selectors) {
+      expect(['.chs-panel', '.chs-panel > .agent-panel']).toContain(selector)
+    }
+  })
+
   it('does not fight the workspace fallback while a Browser Tab binding is loading', () => {
     const source = read('./AgentPanel.tsx')
     const missingBinding = source.slice(
@@ -49,6 +81,7 @@ describe('unified Agent Panel production boundary', () => {
     expect(viewSource).toContain('onPointerDown={focusRenderer}')
     expect(viewSource).toContain('onFocus={focusRenderer}')
     expect(viewSource).toContain('export function PanelHeader')
+    expect(viewSource.match(/<ConversationTitleEditor\b/g)).toHaveLength(1)
     expect(viewSource).toContain('export function ContextBar')
     expect(viewSource).toContain('export function MessageTimeline')
     expect(viewSource).toContain('export function NoticePermissionArea')
@@ -72,20 +105,51 @@ describe('unified Agent Panel production boundary', () => {
     expect(viewSource).not.toMatch(/children\??:/u)
   })
 
-  it('copies the unified diagnostic report from both Agent entries', () => {
-    const localControllerSource = read('./AgentPanel.tsx')
-    const remoteControllerSource = read('../../features/cclink-remote/remote-agent-controller.tsx')
+  it('uses one clipboard and diagnostic flow for every project provider', () => {
+    const shared = read('./use-conversation-diagnostics.ts')
+    expect(shared).toContain('await collectUnifiedDiagnosticReport(facts)')
+    expect(shared).toContain('await copyTextToClipboard(report)')
+    for (const path of [
+      './AgentPanel.tsx',
+      '../../features/cclink-remote/remote-agent-controller.tsx',
+      '../../features/codexhost-workspace/CodexHostAgentPanel.tsx',
+    ]) {
+      const source = read(path)
+      expect(source, path).toContain('useConversationDiagnostics(')
+      expect(source, path).not.toMatch(
+        /collectUnifiedDiagnosticReport|copyTextToClipboard|navigator\.clipboard|完整诊断日志已复制/,
+      )
+    }
+  })
 
-    expect(localControllerSource).toContain(
-      "from '../../features/diagnostics/unified-diagnostic-report'",
+  it('keeps provider-specific input and toolbar decisions out of all project hosts', () => {
+    const shared = read('./project-conversation.tsx')
+    const view = read('./agent-panel-view.tsx')
+    const toolbar = read('../../features/agent-composer/AgentComposerToolbar.tsx')
+    const tab = read('../workbench/WorkbenchAgentConversation.tsx')
+    for (const path of [
+      './AgentPanel.tsx',
+      '../../features/cclink-remote/remote-agent-controller.tsx',
+      '../../features/codexhost-workspace/CodexHostAgentPanel.tsx',
+    ]) {
+      const source = read(path)
+      expect(source, path).toContain('<ProjectConversation')
+      expect(source, path).not.toMatch(
+        /contextChips:|inputLabel:|buildActiveContextChips|canEdit:|已手动暂停队列|已暂停自动发送/,
+      )
+      expect(source, path).not.toMatch(
+        /<AgentPanelView|<textarea|onKeyDownBeforeSubmit|onPaste:|onDrop:|submitLabel:|actionBar:|useComposerHistory|Enter 加入队列/,
+      )
+    }
+    expect(tab).toContain('pinnedId={conversationId}')
+    expect(tab).not.toMatch(
+      /<textarea|ComposerToolbar|onKeyDown|switchConversation|createConversationRunController/,
     )
-    expect(localControllerSource).toContain('await collectUnifiedDiagnosticReport({')
-    expect(localControllerSource).toContain('await copyTextToClipboard(diagnosticReport)')
-    expect(localControllerSource).not.toContain('await copyTextToClipboard(agentReport)')
-    expect(remoteControllerSource).toContain("from '../diagnostics/unified-diagnostic-report'")
-    expect(remoteControllerSource).toContain(
-      'await collectUnifiedDiagnosticReport({ agentReport })',
+    expect(shared.match(/<AgentPanelView\b/g)).toHaveLength(1)
+    expect(view.match(/<AgentComposerToolbarView\b/g)).toHaveLength(1)
+    expect(view + shared + toolbar).not.toMatch(
+      /(?:model|session)\.runtime\s*[!=]=|SimpleRuntimeMenu|allowQueueWhileRunning|actionBar\.kind/,
     )
-    expect(remoteControllerSource).toContain('await copyTextToClipboard(diagnosticReport)')
+    expect(toolbar).not.toMatch(/useAgentStore|window\.cclinkStudio|useRuntimeQuotaStore/)
   })
 })

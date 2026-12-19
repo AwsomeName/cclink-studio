@@ -2,7 +2,7 @@ import { queueFull, type QueueMessage } from './conversation-queue'
 import { MAX_SUPPLEMENT_LENGTH } from '@shared/agent-protocol'
 import type { ContextTarget } from '../context-actions/context-target'
 import { useCommandStore } from '../../stores/command-store'
-import { isTransientMount } from './payload'
+import { isTransientMount, resolveAgentMessageText } from './payload'
 import { conversationQueueContextKey, type AgentConversationState } from './conversation-state'
 import { imageImportBlockReason } from './image-import-jobs'
 
@@ -88,7 +88,14 @@ export function followUpUnavailableReason(
     viaRestart: conversation.supplementViaRestart,
     stopping: conversation.runStatus === 'cancelling',
     images: !!conversation.pendingImages?.length,
-    content: conversation.input,
+    content:
+      action === 'replace'
+        ? resolveAgentMessageText(
+            conversation.input,
+            conversation.mountedResources,
+            conversation.pendingImages,
+          )
+        : conversation.input,
     hasAttachments: conversation.mountedResources.some(isTransientMount),
     unavailable:
       !conversation.supplementSupported && !conversation.supplementViaRestart

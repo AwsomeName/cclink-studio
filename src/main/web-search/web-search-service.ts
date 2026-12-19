@@ -103,6 +103,32 @@ export class WebSearchService {
     settings: DEFAULT_WEB_SEARCH_SETTINGS,
     usage: [],
   }
+  private sharedKey?: () => string | null
+  private inflight = 0
+  private verifying = false
+  get activeRequests() {
+    return this.inflight
+  }
+  useConnection(resolve: () => string | null) {
+    this.sharedKey = resolve
+  }
+  async disableConnection() {
+    this.state = {
+      ...this.state,
+      lastVerifiedAt: undefined,
+      settings: { ...this.state.settings, enabled: false, keySource: 'own' },
+    }
+    await this.persist()
+  }
+  async restoreConnection(prior: WebSearchStatus) {
+    const { enabled, keySource, monthlyLimit, resultCount, backends, lastVerifiedAt } = prior
+    this.state = {
+      ...this.state,
+      lastVerifiedAt,
+      settings: { enabled, keySource, monthlyLimit, resultCount, backends },
+    }
+    await this.persist()
+  }
   private loaded = false
   private writes: Promise<void> = Promise.resolve()
   private readonly fetchImpl: typeof fetch
@@ -137,8 +163,9 @@ export class WebSearchService {
       reason = '联网搜索未启用'
     } else if (!key) {
       state = 'missing-key'
-      reason =
-        settings.keySource === 'agent'
+      reason = this.sharedKey
+        ? '请在联网搜索中关联 DeepSeek 密钥'
+        : settings.keySource === 'agent'
           ? 'Claude Code 未保存 DeepSeek Key'
           : '未填写联网搜索的 DeepSeek Key'
     } else if (settings.monthlyLimit > 0 && used >= settings.monthlyLimit) {
@@ -169,10 +196,13 @@ export class WebSearchService {
   /** Whether an agent of this kind may see the tools right now (enabled and a key resolves). */
   isAvailableFor(agent: keyof WebSearchBackendAccess): boolean {
     const status = this.getStatus()
-    return status.state === 'ready' && status.backends[agent]
+    return !this.verifying && status.state === 'ready' && status.backends[agent]
   }
 
   async saveSettings(input: WebSearchSettingsInput): Promise<WebSearchStatus> {
+    if (this.verifying) throw Error('请等待搜索验证结束')
+    if (this.sharedKey && input.enabled && !this.state.settings.enabled)
+      throw Error('请先验证并启用联网搜索')
     this.state = { ...this.state, settings: webSearchSettingsSchema.parse(input) }
     await this.persist()
     return this.getStatus()
@@ -257,10 +287,14 @@ export class WebSearchService {
 
   /** One real search and one real fetch; enables the service only when both succeed. */
   async verify(input: WebSearchSettingsInput): Promise<WebSearchVerifyResult> {
+    const validated = webSearchSettingsSchema.parse(input)
+    if (this.verifying) throw Error('正在验证搜索连接')
+    this.inflight++
+    this.verifying = true
     const previous = this.state.settings
     this.state = {
       ...this.state,
-      settings: { ...webSearchSettingsSchema.parse(input), enabled: true },
+      settings: { ...validated, enabled: true },
     }
     try {
       const query = 'DeepSeek API 文档'
@@ -272,6 +306,7 @@ export class WebSearchService {
       const target = 'https://api-docs.deepseek.com/'
       started = Date.now()
       const page = await this.fetchPage({ url: target }, { source: 'verify' })
+      this.verifying = false
       this.state.lastVerifiedAt = this.now().toISOString()
       await this.persist()
       return {
@@ -286,9 +321,12 @@ export class WebSearchService {
         },
       }
     } catch (error) {
-      this.state = { ...this.state, settings: { ...input, enabled: previous.enabled } }
+      this.verifying = false
+      this.state = { ...this.state, settings: { ...validated, enabled: previous.enabled } }
       await this.persist()
       return { success: false, message: error instanceof Error ? error.message : '验证失败' }
+    } finally {
+      this.inflight--
     }
   }
 
@@ -297,6 +335,7 @@ export class WebSearchService {
   }
 
   private resolveKey(source: WebSearchKeySource): string | null {
+    if (this.sharedKey) return this.sharedKey()
     return (source === 'agent' ? this.deps.resolveAgentKey() : this.deps.resolveOwnKey()) || null
   }
 
@@ -318,12 +357,14 @@ export class WebSearchService {
     payload: Record<string, unknown>,
     options: WebSearchCallOptions,
   ): Promise<unknown> {
+    this.inflight++
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort('timeout'), REQUEST_TIMEOUT_MS)
     const forward = () => controller.abort('cancelled')
     options.signal?.addEventListener('abort', forward, { once: true })
     try {
       const response = await this.fetchImpl(DEEPSEEK_BASE_URL + path, {
+        redirect: 'error',
         method: 'POST',
         headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -354,6 +395,7 @@ export class WebSearchService {
           : new WebSearchError('TIMEOUT', 'DeepSeek 在 30 秒内没有响应')
       throw new WebSearchError('UPSTREAM', '无法连接 DeepSeek，请检查网络')
     } finally {
+      this.inflight--
       clearTimeout(timer)
       options.signal?.removeEventListener('abort', forward)
     }
@@ -386,7 +428,13 @@ export class WebSearchService {
 
   private persist(): Promise<void> {
     if (!this.loaded) return Promise.resolve()
-    const snapshot = JSON.stringify(this.state, null, 2)
+    const snapshot = JSON.stringify(
+      this.verifying
+        ? { ...this.state, settings: { ...this.state.settings, enabled: false } }
+        : this.state,
+      null,
+      2,
+    )
     const path = this.deps.statePath
     this.writes = this.writes
       .catch(() => undefined)

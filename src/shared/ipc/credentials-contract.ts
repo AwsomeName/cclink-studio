@@ -1,3 +1,4 @@
+import { connectionActionSchema } from '../model-connections'
 import { bindIpcParser, bindNoArgsIpc, ipcArgs } from './contract'
 import {
   credentialsIpc,
@@ -24,6 +25,16 @@ function requireArgs(args: unknown[], count: number, channel: string): void {
 }
 
 export const credentialsIpcContracts = {
+  connections: bindIpcParser(
+    credentialsIpc.connections,
+    (args) => {
+      requireArgs(args, 1, credentialsIpc.connections.channel)
+      const input = connectionActionSchema.safeParse(args[0])
+      if (!input.success) throw Error('连接参数无效')
+      return ipcArgs(input.data)
+    },
+    async () => ({ success: false as const, error: '连接参数无效' }),
+  ),
   listMetadata: bindNoArgsIpc(credentialsIpc.listMetadata),
   getStatus: bindNoArgsIpc(credentialsIpc.getStatus),
   set: bindIpcParser(

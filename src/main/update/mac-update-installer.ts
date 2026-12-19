@@ -215,11 +215,11 @@ export class MacUpdateInstaller implements UpdateInstaller {
   }
 
   /** Called only after main bootstrap and a real renderer flush acknowledgement. */
-  async acknowledgeStartup(argv: string[]): Promise<void> {
+  async acknowledgeStartup(argv: string[]): Promise<boolean> {
     const nonce = argv
       .find((value) => value.startsWith('--cclink-update='))
       ?.slice('--cclink-update='.length)
-    if (!nonce || !/^[0-9a-f-]{36}$/.test(nonce)) return
+    if (!nonce || !/^[0-9a-f-]{36}$/.test(nonce)) return false
     const root = join(this.options.cacheRoot, 'installations', nonce)
     const info = await fs.lstat(root)
     if (
@@ -244,7 +244,7 @@ export class MacUpdateInstaller implements UpdateInstaller {
     const deadline = Date.now() + 5_000
     while (Date.now() < deadline) {
       const result = await readPrivateJson(join(root, 'result.json')).catch(() => null)
-      if (result?.status === 'succeeded') return
+      if (result?.status === 'succeeded') return true
       if (result) throw new Error('Install helper did not confirm startup')
       await new Promise((done) => setTimeout(done, 100))
     }

@@ -10,6 +10,8 @@ import { create } from 'zustand'
  */
 
 interface PageSignals {
+  canGoBack?: boolean
+  canGoForward?: boolean
   loading: boolean
   pagePointerSequence: number
 }
@@ -22,10 +24,7 @@ interface BrowserAddressBarState {
   startEditing: (tabId: string) => void
   stopEditing: (tabId: string) => void
   stopAllEditing: () => void
-  applyPageSignals: (
-    tabId: string,
-    signals: { loading?: boolean; pagePointerSequence?: number },
-  ) => void
+  applyPageSignals: (tabId: string, signals: Partial<PageSignals>) => void
 }
 
 export const useBrowserAddressBarStore = create<BrowserAddressBarState>((set) => ({
@@ -41,6 +40,8 @@ export const useBrowserAddressBarStore = create<BrowserAddressBarState>((set) =>
     set((state) => {
       const previous = state.pages[tabId]
       const next: PageSignals = {
+        canGoBack: signals.canGoBack ?? previous?.canGoBack,
+        canGoForward: signals.canGoForward ?? previous?.canGoForward,
         loading: signals.loading ?? previous?.loading ?? false,
         pagePointerSequence: signals.pagePointerSequence ?? previous?.pagePointerSequence ?? 0,
       }
@@ -50,6 +51,8 @@ export const useBrowserAddressBarStore = create<BrowserAddressBarState>((set) =>
       const stop = clickedPage && state.editingTabId === tabId
       if (
         !stop &&
+        previous?.canGoBack === next.canGoBack &&
+        previous?.canGoForward === next.canGoForward &&
         previous?.loading === next.loading &&
         previous.pagePointerSequence === next.pagePointerSequence
       ) {

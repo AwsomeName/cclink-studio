@@ -142,6 +142,13 @@ export interface AgentSendOptions {
 /** 后端配置 */
 export type BackendConfig =
   | {
+      type: 'local-opencode'
+      selection?: import('../../../shared/model-connections').ModelSelection
+      createUsageObserver?: import('../../../shared/model-usage').CreateModelUsageObserver
+      manager?: import('../../runtime-components/opencode-manager').OpenCodeManager
+      confirm?: (model: string) => Promise<boolean>
+    }
+  | {
       type: 'local-codex'
       codex: {
         getWorkspacePath?: () => string
@@ -154,6 +161,7 @@ export type BackendConfig =
       type: 'local-claude-code'
       /** Claude Code 配置 */
       claudeCode?: {
+        connection?: import('./claude-connection').ClaudeConnection
         createUsageObserver?: import('../../../shared/model-usage').CreateModelUsageObserver
         /** Claude Code executable 绝对路径；为空时按 PATH 解析。 */
         claudeCodePath?: string

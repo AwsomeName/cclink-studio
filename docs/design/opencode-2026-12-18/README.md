@@ -1,6 +1,8 @@
 # 在 Studio 使用本机 OpenCode
 
-2026-12-18 · 待确认 · [可操作原型](./index.html) · [首次安装](./index.html#settings) · [一键更新](./index.html#update) · [日常对话](./preview.png) · [首次连接](./connect.png) · [手动交接](./handoff.png) · [架构提案](../../decisions/0067-local-opencode.md)
+新版提案见[Studio 设置与凭证复用](../studio-connections-2026-12-19/README.md)与[可操作原型](../studio-connections-2026-12-19/index.html)。OpenCode 的 Go 订阅和 DeepSeek 直连目前仅有设计及离线原型。
+
+2026-12-18 · [应用接入与验证记录](./implementation.md) · [可操作原型](./index.html) · [首次安装](./index.html#settings) · [一键更新](./index.html#update) · [日常对话](./preview.png) · [首次连接](./connect.png) · [手动交接](./handoff.png) · [架构提案](../../decisions/0067-local-opencode.md)
 
 ## 用户验收目标
 
@@ -20,7 +22,7 @@
 | 在已有 Codex 对话中手动换到 OpenCode                                                     | 旧轮次先结束，保留一条 Studio 时间线，交接原始需求、近期对话和待办。检查已执行的操作没有重放                     |
 | 在已领取额度的组织下用独立项目 Key 发起一笔获授权的小额请求                              | 对照同一时段、项目及模型的 Usage，并核对组织的 Credit grants 变化。避免并发用量干扰。账单未更新时标为待核验      |
 
-当前只提供设计和离线演示。以上各项均待真实 Studio、CLI 和账号验证。
+本页描述设计目标。实际接入范围及已验证的动作见[应用接入记录](./implementation.md)，以下 HTML 仍为独立的离线演示。
 
 ## 原型怎么试
 

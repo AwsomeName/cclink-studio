@@ -167,9 +167,7 @@ try {
         window.__cards++
     }).observe(document.body, { subtree: true, childList: true })
   })
-  const composer = local
-    ? panel.locator('textarea:visible').last()
-    : page.getByLabel('CodexHost 消息')
+  const composer = panel.getByRole('textbox', { name: '对话消息', exact: true })
   await composer.fill(
     replace
       ? '这是临时验收。请逐条列出 100 条开发建议，每条至少两句话。不要调用工具。'
@@ -209,7 +207,7 @@ try {
   assert.equal(await page.evaluate(() => window.__cards), 0)
   if (replace) {
     assert.match(await panel.locator('.agent-message-queue').innerText(), /已暂停[\s\S]*QUEUED_B/)
-    assert.equal(await page.getByLabel('CodexHost 消息').inputValue(), '新草稿')
+    assert.equal(await composer.inputValue(), '新草稿')
     console.log('PASS: stopped original, replacement completed, queue paused and draft preserved')
   } else if (auto) {
     assert.equal(git('rev-list', '--left-right', '--count', 'HEAD...origin/main'), '0\t0')

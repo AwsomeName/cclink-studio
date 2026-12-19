@@ -15,6 +15,8 @@ export function useBrowserEvents(): void {
       if (state?.tabId) {
         useBrowserStore.getState().setViewState(state.tabId, state)
         useBrowserAddressBarStore.getState().applyPageSignals(state.tabId, {
+          canGoBack: state.canGoBack,
+          canGoForward: state.canGoForward,
           loading: state.loading,
           pagePointerSequence: state.pagePointerSequence,
         })

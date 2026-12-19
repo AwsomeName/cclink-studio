@@ -11,7 +11,7 @@ export const ownerCodexCommand: ToolModule = {
   tools: [
     {
       name: 'owner_command',
-      description: '在本轮 Bot 工作目录运行 Codex 原生命令。越界路径需要用户逐次确认。',
+      description: '在本轮工作目录执行命令，遵守 Studio 当前权限和工作目录限制。',
       inputSchema: {
         type: 'object',
         properties: { command: { type: 'string', minLength: 1, maxLength: 16384 } },

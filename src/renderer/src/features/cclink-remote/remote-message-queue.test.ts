@@ -4,6 +4,7 @@ import type { CclinkRealtimeEvent } from '@shared/ipc/cclink'
 import { remoteWorkspaceRef } from '@shared/workspace-ref'
 import { useCclinkStore } from '../../stores/cclink-store'
 import { useWorkspaceStore } from '../../stores/workspace-store'
+import { EDIT_PAUSE } from '../agent-conversations/conversation-queue'
 import { installRemoteMessageQueue } from './remote-message-queue'
 import { remoteAgentComposerKey } from './remote-message-queue-state'
 
@@ -212,6 +213,28 @@ describe('remote conversation message queue', () => {
     expect(queue().items.map((item) => item.content)).toEqual(['first', 'second'])
     expect(queue().pauseReason).toBeTruthy()
     expect(api.sendAgentMessage).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the last edited follow-up paused until explicitly resumed, even after completion', async () => {
+    submit('first')
+    await settle()
+    submit('second')
+    expect(store().editRemoteQueuedMessage(key, queue().items[0].id)).toBe(true)
+    event('completed')
+    await settle()
+    expect(queue()).toMatchObject({ items: [], pauseReason: EDIT_PAUSE })
+    useCclinkStore.setState({ realtime: { state: 'offline' } })
+    useCclinkStore.setState({ realtime: { state: 'online' } })
+    expect(submit('edited')).toBe(true)
+    await settle()
+    expect(queue().items.map((item) => item.content)).toEqual(['edited'])
+    expect(api.sendAgentMessage).toHaveBeenCalledTimes(1)
+    store().pauseRemoteMessageQueue(key, null)
+    await settle()
+    expect(api.sendAgentMessage).toHaveBeenCalledTimes(2)
+    expect(api.sendAgentMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({ content: 'edited' }),
+    )
   })
 
   it('starts a fresh direct command when only an empty old queue pause remains', async () => {

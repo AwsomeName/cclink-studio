@@ -17,11 +17,8 @@ import { resumeDiarySyncAfterAccountChange } from '../../features/workspace-open
 import { resumeProjectSyncAfterAccountChange } from '../../features/project-sync/project-sync-view-state'
 import { focusAgentComposer } from '../../features/markdown/markdown-navigation'
 import { IconDatabase, IconRobot } from '../common/Icons'
-import {
-  WEB_SEARCH_OWN_CREDENTIAL_ID,
-  type WebSearchStatus,
-} from '@shared/web-search/web-search-types'
-import { WebSearchConnectionForm, webSearchNavLabel } from './web-search-settings'
+import { WEB_SEARCH_OWN_CREDENTIAL_ID } from '@shared/web-search/web-search-types'
+import { OPEN_CODE_KEY } from '@shared/opencode'
 
 /** Current DeepSeek models offered as a choice instead of a free-text field. */
 const DEEPSEEK_MODELS = [
@@ -45,11 +42,19 @@ const LEGACY_DEEPSEEK_MODELS = new Set(['deepseek-chat', 'deepseek-reasoner'])
 const SERVICES = [
   {
     id: 'claude',
-    name: 'Claude Code',
+    name: 'Claude Code 专用配置',
     group: 'Agent 模型',
     credential: 'agent:default',
     description: '通过 API Key 连接模型服务，供 Claude Code 会话使用。',
     usage: '用于 Claude Code 会话。保存不会切换默认 Codex；新建会话时选择 Claude Code 使用。',
+  },
+  {
+    id: 'opencode',
+    name: '本机 OpenCode',
+    group: 'Agent 模型',
+    credential: OPEN_CODE_KEY,
+    description: '使用已关联的模型服务',
+    usage: '仅用于 OpenCode',
   },
   {
     id: 'web-search',
@@ -158,18 +163,6 @@ export function ApiConnectionsSettings(props: Props): React.ReactElement {
   const [codexMessage, setCodexMessage] = useState(
     '使用本机 Codex 的 ChatGPT 登录；无需填写 API Key。',
   )
-  const [webSearch, setWebSearch] = useState<WebSearchStatus | null>(null)
-  const loadWebSearch = async (): Promise<void> => {
-    try {
-      const result = await window.cclinkStudio.webSearch.getStatus()
-      if (result.success) setWebSearch(result.data)
-    } catch {
-      // The status stays “正在读取…”; other services remain usable.
-    }
-  }
-  useEffect(() => {
-    void loadWebSearch()
-  }, [props.metadata, props.settings.provider])
   useEffect(() => {
     const refresh = (): void => {
       if (!busy) void props.onRefresh()
@@ -182,7 +175,7 @@ export function ApiConnectionsSettings(props: Props): React.ReactElement {
     <section className="api-connections" aria-label="API Key 与连接">
       <header className="connections-header">
         <div>
-          <h1>API Key 与连接</h1>
+          <h1>其他服务连接</h1>
           <p>选择要用的服务，填入密钥，再验证是否可用。</p>
         </div>
         <span>本机全局</span>
@@ -218,23 +211,22 @@ export function ApiConnectionsSettings(props: Props): React.ReactElement {
       </div>
       <div className="connections-layout">
         <nav className="connections-services" aria-label="选择服务">
-          {SERVICES.map((item, index) => (
-            <div key={item.id}>
-              {(index === 0 || SERVICES[index - 1].group !== item.group) && (
-                <div className="connections-service-group">{item.group}</div>
-              )}
-              <button
-                type="button"
-                disabled={busy}
-                aria-pressed={service === item.id}
-                className={service === item.id ? 'active' : ''}
-                onClick={() => props.onSelectService(item.id)}
-              >
-                {item.name}
-                <small>
-                  {item.id === 'web-search'
-                    ? webSearchNavLabel(webSearch)
-                    : item.id === 'datasource'
+          {SERVICES.map((item, index) =>
+            item.id === 'opencode' || item.id === 'web-search' ? null : (
+              <div key={item.id}>
+                {(index === 0 || SERVICES[index - 1].group !== item.group) && (
+                  <div className="connections-service-group">{item.group}</div>
+                )}
+                <button
+                  type="button"
+                  disabled={busy}
+                  aria-pressed={service === item.id}
+                  className={service === item.id ? 'active' : ''}
+                  onClick={() => props.onSelectService(item.id)}
+                >
+                  {item.name}
+                  <small>
+                    {item.id === 'datasource'
                       ? '按连接管理'
                       : props.storageStatus === null
                         ? '正在读取…'
@@ -245,22 +237,16 @@ export function ApiConnectionsSettings(props: Props): React.ReactElement {
                               )
                             ? '已保存'
                             : '未配置'}
-                </small>
-              </button>
-            </div>
-          ))}
+                  </small>
+                </button>
+              </div>
+            ),
+          )}
         </nav>
-        {service === 'web-search' ? (
-          <WebSearchConnectionForm
-            status={webSearch}
-            ownKeyWritable={props.storageStatus?.status === 'ready'}
-            onChanged={async () => {
-              await props.onRefresh()
-              await loadWebSearch()
-            }}
-            onBusyChange={props.onBusyChange}
-            onDirtyChange={props.onDirtyChange}
-          />
+        {service === 'opencode' || service === 'web-search' ? (
+          <button type="button" onClick={() => props.onSelectService(service)}>
+            打开{service === 'opencode' ? 'Agent 与模型' : '联网搜索'}
+          </button>
         ) : (
           <ConnectionForm
             key={service}

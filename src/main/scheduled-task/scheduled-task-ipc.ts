@@ -65,7 +65,17 @@ export function registerScheduledTaskIpc(
   registerTrustedIpcContract(scheduledTasksIpc.getRuntimeStatus, trustedRendererGuard, () =>
     service.getRuntimeStatus(),
   )
+  registerTrustedIpcContract(scheduledTasksIpc.reminder, trustedRendererGuard, (_event, cmd) =>
+    service.reminders.command(cmd),
+  )
   if (mainWindow) {
+    service.reminders.notifications.bind(mainWindow, (event) =>
+      mainWindow.webContents.send(scheduledTasksIpcEvents.reminder, event),
+    )
+    void service.reminders.start()
+    trustedRendererGuard.ipcRegistrations?.onDispose(() => {
+      void service.stopReminders()
+    })
     service.onChanged((workspacePath) => {
       if (!mainWindow.isDestroyed()) {
         mainWindow.webContents.send(scheduledTasksIpcEvents.changed, workspacePath)

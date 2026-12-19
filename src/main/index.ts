@@ -131,7 +131,8 @@ function startMainApplication(): void {
         new Response(null, { status: 404 }),
     )
     await bootstrapRuntime(runtime, windowOptions)
-    await runtime.updateService?.acknowledgeStartup(process.argv)
+    const updated = await runtime.updateService?.acknowledgeStartup(process.argv)
+    if (updated && process.platform === 'darwin') runtime.enterFullscreenAfterUpdate?.()
 
     app.on('activate', async () => {
       if (runtime.mainWindow && !runtime.mainWindow.isVisible()) {

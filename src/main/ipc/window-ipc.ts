@@ -21,7 +21,7 @@ export function registerWindowIpc(
   mainWindow: BrowserWindow,
   trustedRendererGuard: TrustedRendererGuard,
   recorder?: WindowRecorder,
-): void {
+): () => void {
   registerTrustedIpcContract(windowIpc.recording, trustedRendererGuard, (event, command) => {
     if (!recorder || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents)
       return { phase: 'failed' as const, message: '仅支持 Studio 主窗口录屏' }
@@ -172,4 +172,9 @@ export function registerWindowIpc(
   )
 
   console.log('[WindowIPC] 窗口控制 IPC 已注册')
+  // 更新重启沿用手动切换的过渡状态，动画期间仍可退出全屏。
+  return () => {
+    if (mainWindow.isDestroyed() || mainWindow.isMinimized() || !mainWindow.isVisible()) return
+    if (requestedFullscreen === null) setFullscreen(true)
+  }
 }

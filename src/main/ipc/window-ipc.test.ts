@@ -50,6 +50,38 @@ describe('registerWindowIpc', () => {
     expect(mainWindow.setFullScreen).toHaveBeenCalledTimes(2)
   })
 
+  it('shares the update restart transition with manual fullscreen controls', () => {
+    const mainWindow = createMainWindow()
+    const { webContents } = mainWindow
+    const enterAfterUpdate = registerWindowIpc(
+      mainWindow as never,
+      createGuard(webContents) as never,
+    )
+    expect(mainWindow.setFullScreen).not.toHaveBeenCalled()
+    enterAfterUpdate()
+    expect(mainWindow.setFullScreen.mock.calls).toEqual([[true]])
+    mockIpcMain.handlers.get('window:toggleFullscreen')!({ sender: webContents })
+    new Map(mainWindow.on.mock.calls).get('enter-full-screen')!()
+    expect(mainWindow.setFullScreen.mock.calls).toEqual([[true], [false]])
+  })
+
+  it('leaves a hidden, minimized, closed or already fullscreen window alone after an update', () => {
+    const mainWindow = createMainWindow()
+    const enterAfterUpdate = registerWindowIpc(
+      mainWindow as never,
+      createGuard(mainWindow.webContents) as never,
+    )
+    mainWindow.isVisible.mockReturnValueOnce(false)
+    enterAfterUpdate()
+    mainWindow.isMinimized.mockReturnValueOnce(true)
+    enterAfterUpdate()
+    mainWindow.isDestroyed.mockReturnValueOnce(true)
+    enterAfterUpdate()
+    mainWindow.isFullScreen.mockReturnValueOnce(true)
+    enterAfterUpdate()
+    expect(mainWindow.setFullScreen).not.toHaveBeenCalled()
+  })
+
   it('rejects focus requests from another webContents', () => {
     const webContents = createWebContents()
     const mainWindow = createMainWindow(webContents)
@@ -123,6 +155,8 @@ function createMainWindow(webContents = createWebContents()) {
     webContents,
     on: vi.fn<(_name: string, _handler: () => void) => void>(),
     isDestroyed: vi.fn(() => false),
+    isVisible: vi.fn(() => true),
+    isMinimized: vi.fn(() => false),
     isFullScreen: vi.fn(() => false),
     setFullScreen: vi.fn(),
     reload: vi.fn(),

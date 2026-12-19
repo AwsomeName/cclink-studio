@@ -132,9 +132,15 @@ describe('CclinkAgentHostService', () => {
     pairOutput = '  Enter Setup Code:   ✗ Setup Code expired\nSetup failed: Error: at x.js\n'
     expect(await service.pair('CC-SECRET@prod')).toMatchObject({
       success: false,
-      error: '配对失败：Setup Code expired',
+      error: '配对码已过期，请在另一台 Studio 或手机上重新生成。',
     })
 
+    pairOutput = '✗ AGENT_LIMIT'
+    expect((await service.pair('CC-SECRET@prod')).error).toContain('主机名额已满')
+    pairOutput = '✗ Setup Code already used'
+    expect((await service.pair('CC-SECRET@prod')).error).toContain('已使用')
+    pairOutput = '✗ Unexpected response with CC-SECRET@prod'
+    expect((await service.pair('CC-SECRET@prod')).error).toMatch(/^未能确认配对[^@]*$/)
     run.mockImplementationOnce(async () => ({ code: 0, output: '{"paired_clients":{"count":0}}' }))
     paired = 1
     pairOutput = '  ✓ Pairing saved.\n'

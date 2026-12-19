@@ -60,6 +60,13 @@ export class ScheduledTaskRunStore {
       .sort((left, right) => right.createdAt - left.createdAt)
   }
 
+  /** Capture the snapshot before waiting so a later in-flight update cannot leak into history. */
+  async listPersisted(workspacePath: string, taskId: string): Promise<ScheduledTaskRun[]> {
+    const runs = this.list(workspacePath, taskId)
+    await this.writeQueue
+    return runs
+  }
+
   get(runId: string): ScheduledTaskRun | null {
     return this.ledger.runs.find((run) => run.id === runId) ?? null
   }
@@ -88,7 +95,7 @@ export class ScheduledTaskRunStore {
       () => this.flushNow(),
       () => this.flushNow(),
     )
-    this.writeQueue = pending.catch(() => {})
+    this.writeQueue = pending
     await pending
   }
 

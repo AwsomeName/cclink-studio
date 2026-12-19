@@ -539,6 +539,10 @@ it('uses the conversation asset after reload and never fetches a path or URL', a
   expect(await readHistoryImages(id, [asset])).toEqual([card])
   expect(readMessageImage).toHaveBeenCalledWith(id, 'stored')
   await expect(readHistoryImages(id, [asset])).rejects.toThrow('历史图片不可用')
+  readMessageImage.mockResolvedValueOnce({ success: true, dataUrl: image.previewDataUrl })
+  expect(
+    await readHistoryImages(id, [{ ...asset, ref: { ...asset.ref, size: undefined } }]),
+  ).toEqual([card])
 })
 
 it('does not accept a text-only reply for an image request when the Host reports a missing image', async () => {
@@ -779,4 +783,125 @@ it('does not attach Host history to an unrelated runtime or to an explicit text-
   await createConversationRunController({ conversationId: id }).send('继续')
   expect(sendMessage.mock.calls[1][1].images).toEqual([])
   expect(readMessageImage).not.toHaveBeenCalled()
+})
+
+it('accepts only regular, scoped legacy, recovered, imported and copied chat IDs', async () => {
+  const { ordinaryAgentChat } = await import('@shared/agent-handoff')
+  const uuid = crypto.randomUUID()
+  for (const name of [
+    'agent-1733333333333-abcde',
+    'agent-default-a09xyz',
+    'codex-' + uuid,
+    'agent-' + uuid,
+    'codex-' + uuid + '-copy',
+    'codex-' + uuid + '-copy-20',
+    'codex-' + uuid + '-2',
+  ])
+    expect(ordinaryAgentChat(name), name).toBe(true)
+  for (const name of [
+    'agent-default-../../',
+    'agent-bot',
+    'agent-default-12345678',
+    'codex-' + uuid + '-copy-0',
+    'codex-' + uuid + '-owner',
+    'owner-' + uuid,
+    'article-publish-' + uuid,
+    'remote-agent-' + uuid,
+    'codex-not-a-thread',
+  ])
+    expect(ordinaryAgentChat(name), name).toBe(false)
+})
+
+it('restores consent only for the same imported copy and source', () => {
+  prepareRemote()
+  const importedFrom = { source: 'claude' as const, sessionId: 'external', lastTurnId: 't' }
+  const saved = buildAgentConversationWorkspaceSnapshot(store(), null)
+  const c = saved.conversations[id]
+  c.importedFrom = importedFrom
+  const grant = c.handoff!.remote!
+  const restore = () => normalizeConversationSnapshot(saved)!.conversations[id].handoff
+  expect(restore()).toBeUndefined()
+  grant.imported = { source: 'claude', sessionId: 'external' }
+  expect(restore()?.remote?.machine.id).toBe(grant.machine.id)
+  c.importedFrom = { ...importedFrom, sessionId: 'different' }
+  expect(restore()).toBeUndefined()
+  c.importedFrom = undefined
+  expect(restore()).toBeUndefined()
+})
+
+it('includes relevant older speech and images outside the six-message window only after consent', async () => {
+  prepareRemote()
+  const resource = transientMessageResources([], [card])[0]
+  store().addUserMessage('图片标记', id, [resource])
+  for (let i = 0; i < 80; i++)
+    store().addUserMessage(i === 29 ? '灯塔代号 MK521' : ('background ' + i + ' ').repeat(75), id)
+  store().addUserMessage('最近需求', id)
+  const remote = { ...chat().handoff!.remote!, images: true as const }
+  changeHandoff(id, { remote })
+  const prompt = '灯塔代号是什么'
+  const old = quotaMaterial(chat(), prompt)!
+  expect(old.history).toEqual([])
+  expect(old.text).not.toContain('MK521')
+  changeHandoff(id, { remote: { ...remote, history: true } })
+  const material = quotaMaterial(chat(), prompt)!
+  expect(material.history).toEqual([resource])
+  expect(material.text).toContain('保留中文')
+  expect(material.text).toContain('MK521')
+  expect(material.text).toContain('最近需求')
+  expect(material.text.length).toBeLessThanOrEqual(16000)
+  const local = buildConversationContinuity(chat(), prompt)!
+  expect(local.earlierText).toContain('MK521')
+  expect(local.earlierText!.length).toBeLessThanOrEqual(12000)
+  const { manualReturnRefs } = await import('./remote-review')
+  changeHandoff(id, { remote: { ...remote, history: true, localImageIds: [resource.id] } })
+  expect(manualReturnRefs(chat(), 0)).toEqual([resource])
+  const boundary = {
+    ...chat().messages.at(-1)!,
+    role: 'system' as const,
+    id: 'workspace-binding-new',
+  }
+  const moved = { ...chat(), messages: [...chat().messages, boundary] }
+  expect(manualReturnRefs(moved, 0)).toEqual([])
+  expect(quotaMaterial(moved, prompt)!.text).not.toContain('MK521')
+  expect(buildConversationContinuity(moved, prompt)?.earlierText).toBeUndefined()
+})
+
+it('skips metadata-only legacy images while retaining readable images and image-only messages', () => {
+  prepareRemote()
+  changeHandoff(id, { remote: { ...chat().handoff!.remote!, history: true, images: true } })
+  const [image] = transientMessageResources([], [card])
+  store().addUserMessage('旧图', id, [{ ...image, id: 'lost', previewDataUrl: undefined }])
+  store().addUserMessage('', id, [image])
+  expect(quotaMaterial(chat(), '提问')).toMatchObject({ missing: 1, history: [image] })
+})
+
+it('keeps quote-heavy history inside the remote wire budget and excludes thinking', () => {
+  prepareRemote()
+  changeHandoff(id, { remote: { ...chat().handoff!.remote!, history: true } })
+  const message = {
+    ...chat().messages.at(-1)!,
+    role: 'assistant' as const,
+    content: [{ type: 'thinking' as const, thinking: 'hidden123' }],
+    rawText: 'hidden123',
+  }
+  for (let i = 0; i < 22; i++) store().addUserMessage('"'.repeat(1100), id)
+  const c = { ...chat(), messages: [...chat().messages, message] }
+  const material = quotaMaterial(c, '继续')!
+  expect(material.text.length).toBeLessThanOrEqual(16000)
+  expect(material.text).not.toContain('hidden123')
+  expect(JSON.stringify(buildConversationContinuity(c, '继续'))).not.toContain('hidden123')
+})
+
+it('quotes older Host replies separately from native continuity after an extended handoff', () => {
+  prepareRemote()
+  for (let i = 0; i < 15; i++)
+    store().addSystemMessage(i === 2 ? '灯塔返回值 951' : ('进展 ' + i).repeat(350), id, {
+      origin: 'review',
+    })
+  expect(buildAgentSendPayload('灯塔返回值', chat()).reviewContext).not.toContain('951')
+  changeHandoff(id, { remote: { ...chat().handoff!.remote!, history: true } })
+  const payload = buildAgentSendPayload('灯塔返回值', chat())
+  expect(payload.reviewContext).toContain('951')
+  expect(payload.reviewContext!.length).toBeLessThanOrEqual(12000)
+  expect(JSON.stringify(payload.continuity)).not.toContain('951')
 })

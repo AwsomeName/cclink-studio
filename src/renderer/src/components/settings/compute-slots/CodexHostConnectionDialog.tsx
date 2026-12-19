@@ -30,6 +30,7 @@ export function CodexHostConnectionDialog(props: {
   localCandidate: LocalCodexHostCandidate | null
   onUseLocalImport: () => void
   hasRemoteHost?: boolean
+  onCclink?: () => void
   onSaved: (board: ComputeSlotBoard, nodeId: string) => void
   onClose: () => void
 }): React.ReactElement {
@@ -433,7 +434,13 @@ export function CodexHostConnectionDialog(props: {
             <button type="button" role="tab" aria-selected="true">
               CodexHost
             </button>
-            <button type="button" role="tab" aria-selected="false" disabled title="下一切片提供">
+            <button
+              type="button"
+              role="tab"
+              aria-selected="false"
+              disabled={saving || !props.onCclink}
+              onClick={props.onCclink}
+            >
               CCLink
             </button>
             <button type="button" role="tab" aria-selected="false" disabled title="下一切片提供">

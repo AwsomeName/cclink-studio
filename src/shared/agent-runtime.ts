@@ -1,8 +1,9 @@
+import { modelSelectionSchema, type ModelSelection } from './model-connections'
 export type AgentRuntimeBinding =
   | { kind: 'codex' }
-  | { kind: 'claude-code' }
+  | { kind: 'claude-code'; selection?: ModelSelection }
   | { kind: 'claude-local' }
-  | { kind: 'acp'; implementationId: 'codex-acp' | 'agy' }
+  | { kind: 'acp'; implementationId: 'codex-acp' | 'agy' | 'opencode'; selection?: ModelSelection }
 
 /** ADR 0028: conversations bound to the retired Codex ACP runtime keep history but cannot run. */
 export const RETIRED_ACP_MESSAGE =
@@ -12,6 +13,12 @@ export const RETIRED_ACP_MESSAGE =
 export const isRetiredRuntimeBinding = (binding?: AgentRuntimeBinding | null) =>
   binding?.kind === 'acp' && binding.implementationId === 'codex-acp'
 
+export const OPEN_CODE_BINDING = { kind: 'acp', implementationId: 'opencode' } as const
+export function isOpenCode(
+  binding?: AgentRuntimeBinding | null,
+): binding is typeof OPEN_CODE_BINDING & { selection?: ModelSelection } {
+  return binding?.kind === 'acp' && binding.implementationId === 'opencode'
+}
 export const DEFAULT_AGENT_RUNTIME_BINDING: AgentRuntimeBinding = { kind: 'claude-code' }
 /** Default for new local chats and the preferred engine of automatic tasks. Legacy data remains Claude. */
 export const NEW_LOCAL_AGENT_RUNTIME_BINDING: AgentRuntimeBinding = { kind: 'codex' }
@@ -25,12 +32,17 @@ export function supportsManualCompaction(binding?: AgentRuntimeBinding | null): 
 
 export function normalizeAgentRuntimeBinding(value: unknown): AgentRuntimeBinding {
   if (!value || typeof value !== 'object') return DEFAULT_AGENT_RUNTIME_BINDING
-  const candidate = value as { kind?: unknown; implementationId?: unknown }
+  const candidate = value as { kind?: unknown; implementationId?: unknown; selection?: unknown }
+  const selection =
+    candidate.selection === undefined ? undefined : modelSelectionSchema.parse(candidate.selection)
+  if (candidate.kind === 'claude-code' && selection) return { kind: 'claude-code', selection }
   if (candidate.kind === 'claude-local') return { kind: 'claude-local' }
   if (candidate.kind === 'codex') return { kind: 'codex' }
   if (candidate.kind === 'acp' && candidate.implementationId === 'codex-acp') {
     return { kind: 'acp', implementationId: 'codex-acp' }
   }
+  if (candidate.kind === 'acp' && candidate.implementationId === 'opencode')
+    return selection ? { ...OPEN_CODE_BINDING, selection } : OPEN_CODE_BINDING
   if (candidate.kind === 'acp' && candidate.implementationId === 'agy') {
     return { kind: 'acp', implementationId: 'agy' }
   }
@@ -43,6 +55,8 @@ export function agentRuntimeBindingsEqual(
 ): boolean {
   return (
     left.kind === right.kind &&
+    JSON.stringify('selection' in left ? left.selection : null) ===
+      JSON.stringify('selection' in right ? right.selection : null) &&
     (left.kind !== 'acp' ||
       (right.kind === 'acp' && left.implementationId === right.implementationId))
   )

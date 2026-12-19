@@ -103,7 +103,9 @@ export interface AndroidAdbHost {
   isConnected(): boolean
 }
 
+import { openClaudeConnection, type ClaudeConnection } from './claude-connection'
 export interface ClaudeCodeBackendOptions {
+  connection?: ClaudeConnection
   createUsageObserver?: CreateModelUsageObserver
   onRateLimit?(info: unknown): void
   credentialMode?: 'studio-api-key' | 'own-login'
@@ -176,6 +178,8 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
   private readonly createUsageObserver?: CreateModelUsageObserver
   private readonly claudeConfigDir: string
   private readonly apiBaseUrl?: string
+  private readonly connection?: ClaudeConnection
+  private confirmed = false
   private readonly apiKey?: string
   private readonly onRateLimit: ClaudeCodeBackendOptions['onRateLimit']
   private readonly ownLogin: boolean
@@ -209,6 +213,7 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     this.createUsageObserver = options?.createUsageObserver
     this.claudeConfigDir = options?.claudeConfigDir ?? ''
     this.apiBaseUrl = options?.apiBaseUrl?.trim() || undefined
+    this.connection = options?.connection
     this.apiKey = options?.apiKey?.trim() || undefined
     this.ownLogin = options?.credentialMode === 'own-login'
     this.onRateLimit = this.ownLogin ? options?.onRateLimit : undefined
@@ -613,7 +618,11 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
       return
     }
 
-    if (!this.ownLogin && !this.apiKey) {
+    if (
+      !this.ownLogin &&
+      !this.connection &&
+      (!this.apiKey || this.apiKey === 'studio-managed-connection')
+    ) {
       this.emit('error', {
         type: 'error',
         operation,
@@ -905,7 +914,9 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         conversationId: options?.conversationId,
         sessionId: this.sessionId,
         taskId: options?.scheduledTaskPolicy?.taskId ?? options?.articlePublishingPolicy?.affairId,
-        provider,
+        provider: this.connection
+          ? 'Claude Code · ' + this.connection.selection.provider + ' · ' + this.connection.label
+          : provider,
         transcriptRoot: join(
           this.ownLogin
             ? process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')
@@ -916,7 +927,30 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
     } catch {
       console.warn('[ModelUsage] observer unavailable; Agent continues')
     }
+    let managed: Awaited<ReturnType<typeof openClaudeConnection>> | undefined
     try {
+      if (this.connection) {
+        const { selection, label, confirm } = this.connection
+        if (!this.confirmed && options?.interactiveLocalMessage) {
+          if (
+            !(await confirm?.(
+              '内置 Claude Code · ' + selection.provider + ' · ' + label + ' · ' + selection.model,
+            ))
+          )
+            throw Error('未授权此会话使用 API')
+          this.confirmed = true
+        }
+        managed = await openClaudeConnection(this.connection, abortController.signal)
+        sdkOptions.env = {
+          ...sdkOptions.env,
+          ANTHROPIC_API_KEY: managed.token,
+          ANTHROPIC_BASE_URL: managed.url,
+          ANTHROPIC_MODEL: selection.model,
+          ANTHROPIC_DEFAULT_OPUS_MODEL: selection.model,
+          ANTHROPIC_DEFAULT_SONNET_MODEL: selection.model,
+          ANTHROPIC_DEFAULT_HAIKU_MODEL: selection.model,
+        }
+      }
       if (options?.images?.length) {
         console.info(
           `[ClaudeCodeBackend] 图片附件已提交给 SDK: count=${options.images.length}, items=${options.images
@@ -944,9 +978,10 @@ export class LocalClaudeCodeBackend implements IAgentBackend {
         usage,
         options?.interactiveLocalMessage,
       )
-      this.currentQueryDone = queryDone
-      void queryDone
+      this.currentQueryDone = queryDone.finally(() => managed?.close())
+      void this.currentQueryDone
     } catch (err) {
+      managed?.close()
       try {
         usage?.finish(abortController.signal.aborted ? 'interrupted' : 'failed')
       } catch {

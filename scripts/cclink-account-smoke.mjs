@@ -11,8 +11,23 @@ process.env.DIARY_BUILD ||= 'out'
 const root = await realpath(await mkdtemp(join(tmpdir(), 'studio-account-')))
 console.log('Isolated test profile:', root)
 const calls = []
+const avatarRequests = []
+let avatarPath = '/portrait.svg'
 let offline = false
 const cloud = createServer(async (req, res) => {
+  if (req.method === 'GET') {
+    avatarRequests.push({ path: req.url, referrer: req.headers.referer })
+    if (req.url !== '/portrait.svg') return res.writeHead(404).end()
+    res.setHeader('Content-Type', 'image/svg+xml')
+    return res.end(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" width="80" height="80">
+      <rect width="40" height="40" fill="#a6d9f8"/>
+      <circle cx="27" cy="12" r="6" fill="#ffda86"/>
+      <path d="M0 29 14 8 30 30H0" fill="#244d98"/>
+      <path d="m9 16 5-8 6 8-5-2-2 3-2-2" fill="#fff"/>
+      <path d="M0 25Q14 29 23 21T40 18V40H0" fill="#118884"/>
+      <path d="M0 24 40 34V40H0" fill="#153f55"/>
+    </svg>`)
+  }
   let body = ''
   for await (const chunk of req) body += chunk
   const input = JSON.parse(body)
@@ -27,7 +42,12 @@ const cloud = createServer(async (req, res) => {
   reply({
     code: 'OK',
     data: {
-      user: { id: 'test-account', imUserId: 'test-account', phone: '13800000001' },
+      user: {
+        id: 'test-account',
+        imUserId: 'test-account',
+        phone: input.phone ?? '13800000001',
+        avatarUrl: avatarPath ? `http://localhost:${cloud.address().port}${avatarPath}` : '',
+      },
       session: { accessToken: 'test-access', refreshToken: 'test-refresh', expiresIn: 3600 },
       im: { userId: 'test-client', sdkAppId: 123, userSig: 'test-sig' },
     },
@@ -63,8 +83,37 @@ try {
   await p.keyboard.insertText('登录前的文字')
   const button = p.getByRole('button', { name: 'CCLink 登录 / 注册' })
   const dialog = p.locator('.cclink-account-dialog')
-  const shot = async (name) => {
-    if (process.argv[2]) await p.screenshot({ path: join(process.argv[2], name + '.png') })
+  const shot = async (name, page = p) => {
+    if (process.argv[2]) await page.screenshot({ path: join(process.argv[2], name + '.png') })
+  }
+  const checkPortrait = async (page, expected) => {
+    const label = await page.locator('.cclink-account-heading p').boundingBox()
+    const close = await page.locator('.cclink-account-close').boundingBox()
+    assert.ok(label.x + label.width + 6 <= close.x, 'account details overlap close button')
+    for (const [parent, size] of [
+      ['.cclink-account-trigger', 22],
+      ['.cclink-account-heading', 37],
+    ]) {
+      const avatar = page.locator(parent + ' .cclink-account-avatar')
+      await avatar.waitFor()
+      if (expected === 'loaded') {
+        await avatar.locator('img').waitFor()
+        assert.equal(await avatar.locator('img').evaluate((el) => el.naturalWidth), 80)
+      } else {
+        if (expected === 'broken') {
+          await page.waitForFunction((selector) => {
+            const image = document.querySelector(selector + ' img')
+            return image?.complete && !image.naturalWidth
+          }, parent)
+        } else assert.equal(await avatar.locator('img').count(), 0)
+        assert.equal(await avatar.innerText(), 'CC')
+        assert.equal(await avatar.locator('img:visible').count(), 0)
+      }
+      const box = await avatar.boundingBox()
+      assert.equal(box.width, size)
+      assert.equal(box.height, size)
+    }
+    console.log('PASS toolbar and menu avatar:', expected)
   }
   for (const [width, theme] of [
     [1000, 'light'],
@@ -91,6 +140,7 @@ try {
     assert.match(await diary.innerText(), /登录前的文字/)
   }
   assert.equal(calls.length, 0)
+  assert.equal(avatarRequests.length, 0)
   await button.click()
   const phone = dialog.getByLabel('手机号')
   assert.equal(await phone.inputValue(), '')
@@ -106,6 +156,8 @@ try {
   const account = (s) => s.page.getByRole('button', { name: /CCLink 账号菜单，尾号 0001/ })
   await account(s).click()
   await dialog.getByText('退出本机账号').waitFor()
+  await checkPortrait(p, 'loaded')
+  assert.ok(avatarRequests.some((r) => r.path === '/portrait.svg'))
   await shot('account')
   assert.equal(await dialog.getByText(/13800000001/).count(), 0)
   await dialog.getByText('远程设备与主机').click()
@@ -123,15 +175,18 @@ try {
   offline = true
   const restored = await s.launch(env)
   await restored.getByText('CCLink · 离线').click()
+  assert.equal(await restored.locator('.cclink-account-avatar').count(), 0)
   offline = false
   await restored
     .locator('.cclink-account-dialog')
     .getByRole('button', { name: '重试', exact: true })
     .click()
   await restored.locator('.cclink-account-dialog[data-menu=true]').waitFor()
+  await checkPortrait(restored, 'loaded')
   await restored.getByText('退出本机账号', { exact: true }).click()
   await restored.getByText('确认退出本机').click()
   await restored.getByRole('button', { name: 'CCLink 登录 / 注册' }).waitFor()
+  assert.equal(await restored.locator('.cclink-account-avatar').count(), 0)
   await assert.rejects(readFile(path), { code: 'ENOENT' })
   assert.match(await restored.locator('.personal-diary-home').first().innerText(), /登录前的文字/)
   assert.deepEqual(
@@ -144,6 +199,26 @@ try {
       'desktopRefresh',
     ],
   )
+  for (const [suffix, path, expected] of [
+    ['0002', '', 'empty'],
+    ['0003', '/missing.svg', 'broken'],
+  ]) {
+    avatarPath = path
+    await restored.getByRole('button', { name: 'CCLink 登录 / 注册' }).click()
+    const form = restored.locator('.cclink-account-dialog')
+    await form.getByLabel('手机号').fill('1380000' + suffix)
+    await form.getByLabel('短信验证码').fill('123456')
+    await form.getByText('登录 / 注册', { exact: true }).click()
+    await restored.getByRole('button', { name: 'CCLink 账号菜单，尾号 ' + suffix }).click()
+    await checkPortrait(restored, expected)
+    await shot('account-' + expected, restored)
+    await form.getByText('退出本机账号', { exact: true }).click()
+    await form.getByText('确认退出本机').click()
+    await restored.getByRole('button', { name: 'CCLink 登录 / 注册' }).waitFor()
+    assert.equal(await restored.locator('.cclink-account-avatar').count(), 0)
+  }
+  assert.ok(avatarRequests.some((r) => r.path === '/missing.svg'))
+  assert.ok(avatarRequests.every((r) => !r.referrer))
   assert.ok(calls.every((c) => !('device_id' in c) && !('device_name' in c)))
   await s.close()
   const unconfigured = await s.launch({ ...env, CCLINK_API_URL: 'off' })

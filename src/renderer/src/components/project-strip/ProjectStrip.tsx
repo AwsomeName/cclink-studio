@@ -1,4 +1,3 @@
-import { CustomSpaceDialog } from '../../features/personal-app/CustomSpaceDialog'
 import { useOwners } from '../../features/owner/owner-store'
 import { useAffairPresentations } from '../../features/owner/use-affair-presentations'
 import { homeOf, homePath } from '../../features/owner/affair-home'
@@ -155,26 +154,32 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
   const activePath = !inHub && activeWorkspaceRef.kind === 'local' ? activeWorkspaceRef.path : null
   const activeWorkspaceKey = workspaceRefKey(activeWorkspaceRef)
   const workspaceBusy = workspaceLoading || workspacePicking || switchingPath !== null
+  const [appPaths, setAppPaths] = useState<Set<string>>(() => new Set())
   const [projectNames, setProjectNames] = useState<Record<string, string>>({})
   useEffect(() => {
     let alive = true
     void Promise.allSettled(
       openProjectPaths.map(async (path) => {
         const value = await window.cclinkStudio.workspaceState.getSettings(path)
-        return [path, value.settings.name] as const
+        return [path, value.settings.name, value.customSpace] as const
       }),
     ).then((results) => {
-      if (alive)
-        setProjectNames(
-          Object.fromEntries(
-            results.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : [])),
-          ),
-        )
+      if (!alive) return
+      setAppPaths(
+        new Set(
+          results.flatMap((r) => (r.status === 'fulfilled' && r.value[2] ? [r.value[0]] : [])),
+        ),
+      )
+      setProjectNames(
+        Object.fromEntries(
+          results.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : [])),
+        ),
+      )
     })
     return () => {
       alive = false
     }
-  }, [openProjectPaths, settingsSnapshot?.revision])
+  }, [openProjectPaths, settingsSnapshot?.revision, settingsSnapshot?.customSpace])
   const labels = useMemo(() => {
     const fallback = buildProjectLabels(openProjectPaths)
     for (const path of openProjectPaths)
@@ -395,7 +400,6 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
             <IconProjects size={14} />
             {inHub && <span>项目管理</span>}
           </button>
-          <CustomSpaceDialog disabled={workspaceBusy} />
         </div>
         <span className="project-strip-sep" aria-hidden="true" />
         <div
@@ -510,6 +514,11 @@ export function ProjectStrip({ openButton }: { openButton: React.ReactNode }): R
                   }}
                 >
                   {pinned && <IconBookmark size={13} />}
+                  {appPaths.has(path) && (
+                    <span title="项目应用">
+                      <IconProjects size={13} />
+                    </span>
+                  )}
                   <span className="project-strip-label">
                     {active && settingsSnapshot ? settingsSnapshot.settings.name : labels.get(path)}
                   </span>

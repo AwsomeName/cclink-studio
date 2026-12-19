@@ -1,7 +1,3 @@
-.project-strip-space.custom-add {
-  color: #a4d4ff;
-  background: #284861;
-}
 dialog.custom-new:not([open]) {
   display: none;
 }
@@ -123,4 +119,42 @@ dialog.custom-new::backdrop {
   display: block;
   text-align: left;
   margin-top: 10px;
+}
+.project-app-choice {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+.project-app-choice small {
+  color: var(--text-secondary);
+}
+.project-app-choice button {
+  cursor: pointer;
+  background: var(--bg-secondary);
+  color: inherit;
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  padding: 5px 9px;
+}
+.project-app-choice button.primary {
+  background: #1268ac;
+  color: white;
+}
+.project-app-choice button:hover {
+  border-color: var(--text-secondary);
+}
+
+.workbench-content > div:has(> .project-app-choice) {
+  display: flex !important;
+  min-height: 0;
+  height: 100%;
+  flex-direction: column;
+}
+.workbench-content > div:has(> .project-app-choice) > :not(.project-app-choice) {
+  flex: 1;
+  min-height: 0;
 }

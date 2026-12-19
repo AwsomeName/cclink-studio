@@ -1,6 +1,7 @@
 import { memo, useState } from 'react'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import { useWorkspaceStore } from '../../stores/workspace-store'
+import { ReminderFromReply } from '../../features/reminders/ReminderForm'
 import { TtsButton } from '../../features/local-tts/TtsButton'
 import type { AgentMessage, ContentBlock } from '../../types'
 import { IconCheck, IconClipboard, IconRobot, IconError, IconThinking, IconTool } from './Icons'
@@ -38,6 +39,7 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
   workspaceKey,
   onOpenFilePath,
   author,
+  panelId,
   detached = false,
 }: {
   message: AgentMessage
@@ -47,10 +49,9 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
   onOpenFilePath?: (path: string) => void
   /** Who speaks for an assistant message; defaults to 助手 with the robot icon. */
   author?: { name: string; avatar?: React.ReactNode }
-  /**
-   * The message is a projection of another feature's record, not an Agent store message: the
-   * store-backed context menu is left out, and a zero timestamp shows no time.
-   */
+  /** Resolves menu actions against the originating live project conversation. */
+  panelId?: string
+  /** Projected messages cannot run local commands or fall back to a local conversation. */
   detached?: boolean
 }): React.ReactElement {
   const activeWorkspaceKey = useWorkspaceStore((state) => workspaceRefKey(state.activeWorkspaceRef))
@@ -63,6 +64,7 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
   const activePartLinkEnv = partLinkEnv.catalog.totalParts > 0 ? partLinkEnv : undefined
   const messagePartLinkBudget = { remaining: MAX_PART_LINKS_PER_MESSAGE }
   const canRunCommands = useAgentStore((state) => {
+    if (detached) return false
     const conversation = state.conversations[conversationId]
     return (
       conversation?.runtime.location === 'local' &&
@@ -108,24 +110,24 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
       className={`agent-message ${message.role} ${message.isStreaming ? 'streaming' : ''}${isUserImageMessage ? ' has-images' : ''}`}
       tabIndex={0}
       onContextMenu={(event) => {
-        if (detached) return
+        if (detached && !panelId) return
         event.preventDefault()
         event.stopPropagation()
         useContextMenuStore.getState().show({
-          target: { kind: 'message', workspaceKey, conversationId, messageId: message.id },
+          target: { kind: 'message', workspaceKey, conversationId, messageId: message.id, panelId },
           x: event.clientX,
           y: event.clientY,
           focusReturn: event.currentTarget,
         })
       }}
       onKeyDown={(event) => {
-        if (detached || !isContextMenuKeyboardEvent(event.nativeEvent)) return
+        if ((detached && !panelId) || !isContextMenuKeyboardEvent(event.nativeEvent)) return
         event.preventDefault()
         useContextMenuStore
           .getState()
           .show(
             buildKeyboardContextMenuInput(
-              { kind: 'message', workspaceKey, conversationId, messageId: message.id },
+              { kind: 'message', workspaceKey, conversationId, messageId: message.id, panelId },
               event.currentTarget,
             ),
           )
@@ -215,6 +217,13 @@ export const ConversationMessageRenderer = memo(function ConversationMessageRend
           />
         ))}
         {!isUserImageMessage && imageList}
+        {!detached && !message.isStreaming && message.role === 'assistant' && (
+          <ReminderFromReply
+            text={message.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n')}
+            workspace={workspaceKey}
+            conversation={conversationId}
+          />
+        )}
         {chipResources.length > 0 && (
           <div className="message-resource-list">
             {chipResources.map((resource) => (

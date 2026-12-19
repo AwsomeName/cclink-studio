@@ -29,6 +29,10 @@ export interface OwnerIdentitySources {
 export class OwnerIdentityContext {
   constructor(private readonly sources: OwnerIdentitySources) {}
 
+  notificationProfile(id: string) {
+    return this.sources.profile(id)
+  }
+
   async desk(conversationId: string, workspacePath?: string) {
     if (!conversationId.startsWith('owner-desk-')) return null
     const ownerId = conversationId.slice('owner-desk-'.length)

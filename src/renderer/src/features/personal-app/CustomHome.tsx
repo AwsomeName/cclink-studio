@@ -4,23 +4,34 @@ import { useCustomNavigation } from './custom-navigation'
 import { GuestSlot } from './PersonalAppHome'
 import { hideCustomizer, showCustomizer } from './SpaceAgentPanel'
 import { useTabStore } from '../../stores/tab-store'
+import { useWorkspaceStore } from '../../stores/workspace-store'
+import { projectRequest } from './ProjectAppControls'
 import { useFsStore } from '../../stores/fs-store'
 import { showWorkspaceHome } from '../workspace-open/workspace-home-navigation'
 import './custom-space.css'
 
 type Action = Exclude<
   CustomRequest['action'],
-  'create' | 'customize' | 'bounds' | 'close' | 'stopEdit'
+  | `project${string}`
+  | `application${string}`
+  | 'create'
+  | 'customize'
+  | 'bounds'
+  | 'close'
+  | 'stopEdit'
 >
 export function CustomHome({
   root,
   settings,
   visible,
+  review = false,
 }: {
+  review?: boolean
   root: string
   settings: boolean
   visible: boolean
 }) {
+  const [initialAction] = useState<'open' | 'reviewProject'>(review ? 'reviewProject' : 'open')
   const [binding] = useState(() => ({ workspacePath: root, instance: crypto.randomUUID() }))
   const [state, set] = useState<CustomStatus>()
   const latest = useRef<CustomStatus>({})
@@ -31,6 +42,14 @@ export function CustomHome({
   const home = () => showWorkspaceHome(ref)
   const run = useCallback(
     async (action: Action, page?: string) => {
+      if (
+        (action === 'default' || action === 'revoke') &&
+        latest.current.project &&
+        !window.confirm(
+          '停用项目应用？将恢复普通项目首页、停止托管后台并撤销访问。保留文件、资料、Git 历史和源码保护。',
+        )
+      )
+        return
       const now = ++epoch.current
       if (action === 'startService') start(true)
       if (action !== 'check') wait(true)
@@ -57,6 +76,31 @@ export function CustomHome({
         if (now !== epoch.current) return
         latest.current = next
         set(next)
+        if (next.project) {
+          if (
+            (action === 'apply' || action === 'startService') &&
+            next.enabled &&
+            next.mode === 'live'
+          ) {
+            await useWorkspaceStore.getState().refreshSettings()
+            if (now !== epoch.current) return
+            useCustomNavigation.setState({ review: undefined })
+          }
+          if (
+            !next.error &&
+            !next.enabled &&
+            next.mode === 'default' &&
+            (action === 'default' || action === 'revoke' || action === 'cancel')
+          ) {
+            hideCustomizer(binding.instance)
+            if (action === 'cancel') await projectRequest(root, 'projectDismiss').catch(() => {})
+            if (now !== epoch.current) return
+            show()
+            useCustomNavigation.setState({ review: undefined })
+            await useWorkspaceStore.getState().refreshSettings()
+            return
+          }
+        }
         if (action === 'seed') void useFsStore.getState().refreshWorkspace()
         if (action === 'default' || action === 'revoke' || !next.git)
           hideCustomizer(binding.instance)
@@ -87,7 +131,7 @@ export function CustomHome({
     [binding, root],
   )
   useEffect(() => {
-    void run('open')
+    void run(initialAction)
     return () => {
       epoch.current++
       hideCustomizer(binding.instance)
@@ -97,7 +141,7 @@ export function CustomHome({
         .workspace({ ...binding, action: 'close' })
         .catch(() => {})
     }
-  }, [binding, root, run])
+  }, [binding, root, run, initialAction])
   useEffect(() => {
     if (!starting) return
     let cancelled = false
@@ -116,7 +160,7 @@ export function CustomHome({
     }
   }, [starting, binding])
   useEffect(() => {
-    if (!state || busy) return
+    if (!state || busy || (!state.mode && state.error)) return
     const timer = setTimeout(() => void run('check'), 550)
     return () => clearTimeout(timer)
   }, [state, busy, run])
@@ -240,6 +284,11 @@ export function CustomHome({
       aria-label={settings ? '个性化设置' : '自定义空间'}
     >
       {state.error && <div role="alert">{state.error}</div>}
+      {review && state.mode !== 'preview' && state.mode !== 'live' && (
+        <button onClick={() => useCustomNavigation.setState({ review: undefined })}>
+          返回普通项目
+        </button>
+      )}
       {settings ? (
         <>
           <h1>个性化设置</h1>
@@ -251,7 +300,7 @@ export function CustomHome({
               <p>切换会保留文件、资料和 Git 历史。</p>
             </div>
             {state.enabled
-              ? action('切回基础首页', 'default')
+              ? action(state.project ? '停用项目应用' : '切回基础首页', 'default')
               : state.exists
                 ? action('启用自定义首页', 'preview', true)
                 : action('添加空白页面模板', 'seed', true, !state.git || !!state.error)}
@@ -265,7 +314,10 @@ export function CustomHome({
               '打开定制 Agent',
               'enableEditor',
               true,
-              !state.git || !state.exists || !state.enabled,
+              !state.git ||
+                !state.exists ||
+                !state.enabled ||
+                (!!state.project && state.mode !== 'live'),
             )}
           </div>
           {state.exists && (
@@ -296,6 +348,11 @@ export function CustomHome({
           {preview ? (
             <div className="custom-review">
               <strong>隔离预览 · 示例资料</strong>
+              {state.project && (
+                <p>
+                  {root} · 启用后保护 应用/ 源码。仅你和本项目的定制 Agent 可修改，停用后保护保留。
+                </p>
+              )}
               {serviceRow}
               {git}
               {state.requested?.map((p) => (
@@ -315,7 +372,7 @@ export function CustomHome({
                     </option>
                   ))}
                 </select>
-                {action('暂不启用', 'cancel')}
+                {action(state.project && !state.enabled ? '仅打开项目' : '暂不启用', 'cancel')}
                 {state.changed
                   ? action('重新预览', 'preview', true)
                   : action(
@@ -372,7 +429,8 @@ export function CustomHome({
                   复制远端地址
                 </button>
               )}
-              <button onClick={openSettings}>个性化设置</button>
+              {state.project && action('停用项目应用', 'default')}
+              <button onClick={openSettings}>{state.project ? '管理应用' : '个性化设置'}</button>
             </div>
           ) : (
             <div className="custom-empty">
@@ -389,7 +447,8 @@ export function CustomHome({
                 {state.git &&
                   (state.exists
                     ? action('预览修改', 'preview', true)
-                    : !state.error && action('添加空白页面模板', 'seed', true))}
+                    : !state.project && !state.error && action('添加空白页面模板', 'seed', true))}
+                {state.project && state.enabled && action('停用项目应用', 'default')}
                 <button onClick={openSettings}>个性化设置</button>
               </div>
             </div>

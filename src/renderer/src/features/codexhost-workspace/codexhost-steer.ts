@@ -26,7 +26,7 @@ export function codexHostSteerReason(
     return '请先检查远程连接和对话授权'
   if (!turnId || !epoch || view.activeTurnId !== turnId || view.epoch !== epoch)
     return '远端任务已结束或切换'
-  if (state.outboxes[id]?.dispatchId) return '正在发送上一条消息'
+  if (state.pendingActions[id] || state.outboxes[id]?.dispatchId) return '正在发送上一条消息'
   const last = state.steering[id]
   const draft = state.drafts[id] ?? EMPTY_DRAFT
   return (

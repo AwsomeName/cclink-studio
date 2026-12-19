@@ -1,0 +1,1800 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>浏览器工具栏 · CCLink Studio 交互预览</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        font:
+          14px/1.5 -apple-system,
+          BlinkMacSystemFont,
+          'PingFang SC',
+          'Microsoft Yahei',
+          sans-serif;
+        color: #202731;
+        background: #eff1f4;
+        --blue: #1465d7;
+      }
+      body {
+        margin: 0;
+      }
+      button,
+      input {
+        font: inherit;
+        color: inherit;
+        border: none;
+        background: none;
+      }
+      button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        white-space: nowrap;
+        cursor: pointer;
+        border-radius: 5px;
+        padding: 0 8px;
+        min-height: 28px;
+      }
+      button:disabled {
+        opacity: 0.38;
+        cursor: default;
+      }
+      button:focus-visible,
+      input:focus-visible {
+        outline: 2px solid #459fff;
+        outline-offset: -2px;
+      }
+      svg.icon {
+        width: 16px;
+        height: 16px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.65;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        flex: none;
+      }
+      header,
+      main {
+        max-width: 1176px;
+        margin: auto;
+        padding: 0 24px;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding-top: 24px;
+        padding-bottom: 16px;
+      }
+      header .logo {
+        display: grid;
+        place-items: center;
+        background: #1b2636;
+        border-radius: 9px;
+        width: 36px;
+        height: 36px;
+        color: white;
+      }
+      .logo .icon {
+        width: 22px;
+        height: 22px;
+      }
+      header h1 {
+        font-size: 19px;
+        letter-spacing: -0.4px;
+        margin: 0;
+        font-weight: 650;
+      }
+      header small {
+        color: #606d80;
+        display: block;
+        font-size: 11px;
+        letter-spacing: 0.35px;
+      }
+      header button {
+        margin-left: auto;
+        font-size: 13px;
+        color: #505c6b;
+      }
+      header button:hover,
+      .tools button:hover,
+      #guide button:hover {
+        background: #dee3eb;
+      }
+      .tools,
+      #guide {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .tools {
+        font-size: 12px;
+        padding: 9px 0 15px;
+        border-top: 1px solid #d8dde5;
+      }
+      .tools .group {
+        display: flex;
+        align-items: center;
+        gap: 2px;
+        padding: 3px;
+        background: #e2e6ec;
+        border-radius: 8px;
+      }
+      .tools span {
+        color: #586677;
+      }
+      .tools button {
+        height: 27px;
+        min-height: 27px;
+        padding: 0 10px;
+      }
+      .tools button[aria-pressed='true'] {
+        background: white;
+        box-shadow: 0 1px 4px #53617828;
+        color: #1658b2;
+        font-weight: 550;
+      }
+      .push {
+        flex: 1;
+      }
+      #size {
+        font-variant-numeric: tabular-nums;
+      }
+      #app {
+        --line: #3d3e42;
+        --hover: #3c3d42;
+        --muted: #aaafb8;
+        position: relative;
+        margin: auto;
+        background: #202124;
+        color: #e0e1e4;
+        font-size: 12px;
+        border-radius: 12px;
+        overflow: hidden;
+        box-shadow:
+          0 14px 38px -14px #1c2e4555,
+          0 1px 3px #151f3022;
+        width: 100%;
+        height: clamp(494px, 65vh, 720px);
+        display: flex;
+        flex-direction: column;
+        isolation: isolate;
+        container: studio / inline-size;
+      }
+      #app button:enabled:hover,
+      #app .selected {
+        background: var(--hover);
+        color: white;
+      }
+      .titlebar,
+      .tabs,
+      .bar,
+      .url,
+      .task,
+      .find,
+      .foot,
+      .row,
+      .flex,
+      .brand,
+      .site-nav,
+      .byline,
+      .scenic,
+      .ops {
+        display: flex;
+        align-items: center;
+      }
+      .titlebar {
+        position: relative;
+        justify-content: center;
+        height: 34px;
+        flex: none;
+        background: #323337;
+        color: #c6c7cb;
+        font-size: 12px;
+        gap: 6px;
+      }
+      .lights {
+        position: absolute;
+        left: 14px;
+        display: flex;
+        gap: 7px;
+      }
+      .lights i {
+        width: 11px;
+        height: 11px;
+        border-radius: 50%;
+        background: #ff605a;
+      }
+      .lights i:nth-child(2) {
+        background: #ffbe43;
+      }
+      .lights i:last-child {
+        background: #28ca49;
+      }
+      #chrome {
+        background: #28292d;
+        flex: none;
+      }
+      .tabs,
+      .bar {
+        height: 36px;
+        gap: 2px;
+        min-width: 0;
+        flex: none;
+      }
+      .tabs {
+        background: #212225;
+        padding: 0 5px;
+      }
+      #app .ic {
+        padding: 0;
+        width: 28px;
+        height: 28px;
+        flex: none;
+      }
+      #app .tab {
+        min-width: 0;
+        max-width: 176px;
+        text-align: left;
+        justify-content: flex-start;
+        border-radius: 0;
+        height: 36px;
+        padding: 0 10px;
+        gap: 8px;
+        border-right: 1px solid #33353a;
+        color: #b6b8bf;
+      }
+      #app .tab.current {
+        background: #2b2c30;
+        box-shadow: inset 0 2px #439bff;
+        color: white;
+      }
+      #app .tab .icon {
+        color: #73c7b7;
+      }
+      .ellipsis,
+      .tab span {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        min-width: 0;
+      }
+      .tab .dot {
+        flex: none;
+      }
+      .tab .x {
+        color: #b1b8c1;
+        font-size: 15px;
+      }
+      .bar {
+        padding: 0 6px;
+        position: relative;
+        background: #2b2c30;
+        border-bottom: 1px solid #3b3d40;
+      }
+      .bar > button {
+        color: #d1d3d8;
+      }
+      .bar.loading:after {
+        content: '';
+        position: absolute;
+        bottom: 0;
+        left: 0;
+        height: 2px;
+        width: 32%;
+        background: #51a9ff;
+        animation: progress 1.7s ease-in-out infinite alternate;
+      }
+      @keyframes progress {
+        to {
+          left: 68%;
+        }
+      }
+      .url,
+      .find {
+        flex: 1;
+        min-width: 0;
+        border-radius: 6px;
+        background: #1d1e21;
+        color: #b0b4bd;
+        height: 28px;
+        border: 1px solid #434449;
+        margin: 0 4px;
+        padding-left: 8px;
+        gap: 6px;
+      }
+      .url:focus-within,
+      .find {
+        border-color: #4d9cff;
+      }
+      .url input,
+      .find input {
+        width: 0;
+        flex: 1;
+        min-width: 0;
+        color: #e1e3e7;
+        padding: 0;
+        outline: 0;
+        line-height: 24px;
+      }
+      .url .icon {
+        width: 14px;
+      }
+      #app .url .ic,
+      #app .find .ic {
+        height: 24px;
+        min-height: 24px;
+        width: 26px;
+        padding: 0;
+        margin-right: 1px;
+      }
+      #app .find {
+        gap: 0;
+      }
+      .find small {
+        font-variant-numeric: tabular-nums;
+        font-size: 11px;
+      }
+      #app .account {
+        min-width: 0;
+        max-width: 126px;
+        border: 1px solid #48494c;
+        flex: none;
+      }
+      #app .account svg {
+        width: 14px;
+      }
+      #app button.active {
+        color: #7ab7ff;
+        background: #254467;
+      }
+      #app .gold {
+        color: #ffc552;
+      }
+      #app .gold svg {
+        fill: currentColor;
+      }
+      .task {
+        border-radius: 6px;
+        flex: none;
+        color: #8bdac8;
+        background: #1b403d;
+        gap: 0;
+        margin-right: 3px;
+      }
+      .task.paused {
+        color: #f2c77b;
+        background: #473625;
+      }
+      .task button {
+        color: inherit;
+      }
+      .dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: #68d5bb;
+        display: inline-block;
+      }
+      .paused .dot,
+      .dot.paused {
+        background: #f5bc63;
+      }
+      #app .task button:hover {
+        background: #ffffff20;
+      }
+      #app .task .stop:hover {
+        color: #ffb4af;
+        background: #752d2a;
+      }
+      #app .minibar {
+        display: flex;
+        align-items: center;
+        background: #212225;
+      }
+      .minibar .bar {
+        background: #212225;
+        flex: 1;
+        border: 0;
+      }
+      .minibar .tabs {
+        max-width: 33%;
+      }
+      .minibar .url {
+        max-width: 320px;
+        margin-right: auto;
+        border-radius: 16px;
+      }
+      .minibar .url:focus-within {
+        max-width: none;
+      }
+      .foot {
+        padding: 0 12px;
+        gap: 8px;
+        background: #242529;
+        color: #c5c8ce;
+        flex: none;
+        min-height: 24px;
+        font-size: 11px;
+      }
+      .foot .icon {
+        width: 13px;
+      }
+      #viewport {
+        flex: 1;
+        min-height: 0;
+        background: #e2e6e8;
+        overflow: auto;
+        scrollbar-width: thin;
+        scrollbar-color: #acb4b5 transparent;
+      }
+      .paper {
+        container: paper / inline-size;
+        background: #faf9f5;
+        color: #263b38;
+        margin: auto;
+        min-height: 100%;
+      }
+      .site-nav {
+        height: 54px;
+        padding: 0 6%;
+        gap: 28px;
+        font-size: 12px;
+        border-bottom: 1px solid #0001;
+      }
+      .brand {
+        gap: 9px;
+        font-weight: 700;
+        font-size: 18px;
+        letter-spacing: 2px;
+      }
+      .brand .icon {
+        width: 26px;
+        height: 26px;
+        color: #246151;
+      }
+      .site-nav .now {
+        font-weight: 600;
+      }
+      .site-nav .profile {
+        border-radius: 50%;
+        width: 26px;
+        height: 26px;
+        background: #dfe9df;
+        display: grid;
+        place-items: center;
+      }
+      .hero {
+        position: relative;
+        isolation: isolate;
+        height: clamp(214px, 25cqw, 308px);
+        color: #fff;
+        background: #344d52;
+        overflow: hidden;
+      }
+      .land {
+        position: absolute;
+        width: 100%;
+        height: 100%;
+        inset: 0;
+        z-index: -2;
+      }
+      .hero:before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        background:
+          linear-gradient(90deg, #092625bf, transparent 66%),
+          linear-gradient(0deg, #08282755, transparent 60%);
+      }
+      .hero-text {
+        position: absolute;
+        left: 8%;
+        bottom: 15%;
+      }
+      .kicker {
+        font:
+          500 11px/1.2 ui-monospace,
+          Menlo,
+          monospace;
+        letter-spacing: 2px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .kicker:before {
+        content: '';
+        width: 28px;
+        height: 1px;
+        background: currentColor;
+      }
+      .hero h2 {
+        font:
+          500 clamp(30px, 4.1cqw, 52px)/1.25 'Songti SC',
+          serif;
+        margin: 14px 0 10px;
+        letter-spacing: 2px;
+      }
+      .byline {
+        font-size: 12px;
+        gap: 10px;
+        color: #e4edeb;
+      }
+      .coords {
+        position: absolute;
+        right: 4%;
+        bottom: 8%;
+        font:
+          10px ui-monospace,
+          monospace;
+        color: #e3eeee;
+        letter-spacing: 1.1px;
+      }
+      .copy {
+        max-width: 760px;
+        padding: 26px 6% 64px;
+        margin: auto;
+        box-sizing: content-box;
+        font:
+          16px/1.95 'Songti SC',
+          serif;
+      }
+      .copy p {
+        margin: 0 0 18px;
+      }
+      .copy h3 {
+        margin: 25px 0 12px;
+        font-weight: 600;
+        font-size: 22px;
+      }
+      .copy blockquote {
+        border-left: 2px solid #809685;
+        color: #526a5d;
+        margin: 20px 0;
+        padding-left: 16px;
+      }
+      .copy .end {
+        color: #657d73;
+        letter-spacing: 3px;
+        font: 11px system-ui;
+        text-align: center;
+        margin-top: 28px;
+      }
+      mark {
+        background: #f8d786;
+        color: #222;
+      }
+      mark.hit {
+        background: #ff9856;
+      }
+      @container paper (max-width:560px) {
+        .site-nav {
+          gap: 13px;
+        }
+        .site-nav .optional,
+        .coords {
+          display: none;
+        }
+        .hero-text {
+          left: 6%;
+        }
+        .hero h2 {
+          font-size: 26px;
+          letter-spacing: 0;
+        }
+        .copy {
+          font-size: 15px;
+          padding: 22px 7% 45px;
+        }
+        .kicker {
+          letter-spacing: 1px;
+        }
+      }
+      #layer {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        z-index: 5;
+      }
+      #layer > * {
+        pointer-events: auto;
+      }
+      .panel {
+        position: absolute;
+        max-width: calc(100% - 12px);
+        width: 294px;
+        right: 6px;
+        background: #25262a;
+        border: 1px solid #494b52;
+        border-radius: 9px;
+        box-shadow:
+          0 10px 28px #0005,
+          0 2px 6px #0003;
+        padding: 6px;
+        overflow: auto;
+        scrollbar-width: thin;
+        color: #e2e4e8;
+        font-size: 13px;
+      }
+      .panel h3 {
+        overflow-wrap: anywhere;
+        font-size: 14px;
+        margin: 5px 7px 7px;
+      }
+      .panel p {
+        margin: 6px 8px 10px;
+        color: #b7bcc6;
+        overflow-wrap: anywhere;
+        line-height: 1.6;
+        font-size: 12px;
+      }
+      .panel hr {
+        border: 0;
+        border-top: 1px solid var(--line);
+        margin: 5px 1px;
+      }
+      .panel .row {
+        width: 100%;
+        gap: 10px;
+        text-align: left;
+        justify-content: flex-start;
+        min-height: 30px;
+      }
+      .row .icon {
+        color: #bbc1cc;
+        flex: none;
+      }
+      .panel .row small,
+      .muted {
+        color: var(--muted);
+        font-size: 11px;
+      }
+      .row small {
+        margin-left: auto;
+      }
+      .flex {
+        gap: 5px;
+      }
+      .panel .flex {
+        padding: 1px 7px;
+      }
+      .panel .flex > input {
+        border: 1px solid #565962;
+        padding: 5px 8px;
+        border-radius: 4px;
+        flex: 1;
+        width: 0;
+        background: #191a1e;
+      }
+      #app .danger {
+        color: #ffa49a;
+      }
+      #app .primary {
+        background: #126dca;
+        color: white;
+      }
+      #app .primary:hover {
+        background: #1a7fe4;
+      }
+      #app .warn {
+        background: #aa4139;
+        color: white;
+      }
+      .ops {
+        gap: 6px;
+        justify-content: flex-end;
+        flex-wrap: wrap;
+        margin-top: 9px;
+        padding: 4px;
+      }
+      .ops button {
+        background: #3b3c42;
+      }
+      .mask {
+        background: #10182661;
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-items: center;
+      }
+      .mask .panel {
+        position: relative;
+        right: auto;
+        width: 396px;
+        padding: 12px;
+        max-height: 96%;
+      }
+      .artboard {
+        overflow: hidden;
+        display: flex;
+        justify-content: center;
+        background: #16181d;
+        border-radius: 5px;
+        padding: 10px;
+      }
+      .mini {
+        overflow: hidden;
+        position: relative;
+        background: white;
+      }
+      .mini .paper {
+        transform-origin: left top;
+        margin: 0;
+      }
+      #toast {
+        position: absolute;
+        right: 10px;
+        bottom: 28px;
+        max-width: calc(100% - 20px);
+        background: #2c2f34;
+        color: white;
+        box-shadow: 0 4px 16px #0003;
+        z-index: 8;
+        padding: 9px 14px;
+        border-radius: 7px;
+        border: 1px solid #555862;
+        pointer-events: none;
+      }
+      #toast:empty {
+        display: none;
+      }
+      #guide {
+        margin-top: 24px;
+        gap: 7px;
+      }
+      #guide button {
+        border-radius: 20px;
+        background: #fff;
+        padding: 5px 13px 5px 10px;
+        font-size: 13px;
+        color: #404c5c;
+        box-shadow: 0 1px 2px #122c4214;
+      }
+      #guide button[aria-pressed='true'] {
+        background: #20354e;
+        color: white;
+      }
+      #guide button b {
+        font:
+          11px ui-monospace,
+          Menlo,
+          monospace;
+        opacity: 0.65;
+      }
+      #hint {
+        font-size: 13px;
+        margin: 10px 0 16px;
+        line-height: 1.8;
+        color: #424f61;
+      }
+      footer {
+        padding: 12px 0 22px;
+        font-size: 12px;
+        color: #69768a;
+        border-top: 1px solid #d7dee6;
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      footer a {
+        color: #335e91;
+        text-decoration: none;
+      }
+      @media (max-width: 760px) {
+        header,
+        main {
+          padding-inline: 10px;
+        }
+        header {
+          padding-top: 12px;
+        }
+        header h1 {
+          font-size: 17px;
+        }
+        .tools {
+          gap: 6px;
+        }
+        .tools .push,
+        .tools > span:not(#size) {
+          display: none;
+        }
+        .tools button {
+          padding-inline: 7px;
+        }
+        #guide {
+          gap: 6px;
+          margin-top: 16px;
+        }
+        #guide button {
+          font-size: 12px;
+          padding-inline: 9px;
+        }
+        #app {
+          height: 530px;
+        }
+      }
+      @container studio (max-width:500px) {
+        .bar {
+          padding: 0 3px;
+          gap: 1px;
+        }
+        .url,
+        .find {
+          margin: 0 2px;
+          padding-left: 5px;
+          gap: 3px;
+        }
+        .titlebar {
+          padding-left: 42px;
+        }
+        .task {
+          margin-right: 0;
+        }
+        .lights {
+          left: 9px;
+          gap: 4px;
+        }
+        .lights i {
+          width: 9px;
+          height: 9px;
+        }
+        .foot {
+          padding-inline: 7px;
+        }
+        .bar .find .ic {
+          width: 22px !important;
+        }
+        .url > .icon {
+          display: none;
+        }
+        #app .account {
+          padding-inline: 5px;
+        }
+        .account span {
+          font-size: 11px;
+        }
+      }
+      @container studio (max-width:400px) {
+        .task .tag {
+          display: none;
+        }
+        .task:before {
+          content: '';
+          width: 5px;
+          height: 5px;
+          margin-left: 5px;
+          border-radius: 50%;
+          background: currentColor;
+        }
+        .account:has(span) svg {
+          display: none;
+        }
+        .find small {
+          font-size: 10px;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          animation: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="logo" id="logo"></div>
+      <div>
+        <small>CCLink Studio &nbsp;/&nbsp; 交互原型</small>
+        <h1>浏览器工具栏</h1>
+      </div>
+      <button data-act="reset">恢复初始状态</button>
+    </header>
+    <main>
+      <div class="tools">
+        <span>工作区宽度</span>
+        <div class="group" id="widths">
+          <button data-act="width:0">自适应</button><button data-act="width:680">680</button
+          ><button data-act="width:376">376</button><button data-act="width:320">320</button>
+        </div>
+        <div class="group">
+          <button data-act="compact">并入标签行</button><button data-act="draft">未保存账号</button
+          ><button data-act="agent">Agent 操作中</button>
+        </div>
+        <div class="push"></div>
+        <span id="size"></span>
+      </div>
+      <section id="app" aria-label="模拟工作台">
+        <div class="titlebar">
+          <span class="lights"><i></i><i></i><i></i></span>山野编辑部
+          <span class="muted"> / </span> CCLink Studio
+        </div>
+        <div id="chrome"></div>
+        <div id="viewport"></div>
+        <div class="foot" id="foot"></div>
+        <div id="layer"></div>
+        <div role="status" id="toast"></div>
+      </section>
+      <div id="guide" aria-label="试用场景"></div>
+      <div id="hint" aria-live="polite"></div>
+      <footer>
+        仅作交互演示。网页、账号、剪贴板和系统操作均为模拟，不会访问真实数据。<span
+          class="push"
+        ></span
+        ><a href="./README.md">查看设计说明 ↗</a>
+      </footer>
+    </main>
+    <template id="article">
+      <article class="paper">
+        <div class="site-nav">
+          <div class="brand"><span data-icon="mount"></span>山屿</div>
+          <div class="push"></div>
+          <span class="now">自然笔记</span><span>路线</span><span class="optional">作者专栏</span
+          ><span data-icon="search"></span><span class="profile">林</span>
+        </div>
+        <div class="hero">
+          <svg
+            class="land"
+            viewBox="0 0 1200 340"
+            preserveAspectRatio="xMidYMid slice"
+            aria-hidden="true"
+          >
+            <defs>
+              <linearGradient id="sky" x2="0" y2="1">
+                <stop stop-color="#759aab" />
+                <stop offset=".46" stop-color="#ffd8a7" />
+                <stop offset=".76" stop-color="#e4a187" />
+              </linearGradient>
+              <linearGradient id="lake" x2=".1" y2="1">
+                <stop stop-color="#f5d7ae" />
+                <stop offset=".54" stop-color="#80a8a8" />
+                <stop offset="1" stop-color="#315968" />
+              </linearGradient>
+              <linearGradient id="mist" x2="0" y2="1">
+                <stop stop-color="#597e82" />
+                <stop offset="1" stop-color="#b5c5b8" />
+              </linearGradient>
+              <radialGradient id="halo">
+                <stop stop-color="#ffefbc" stop-opacity=".93" />
+                <stop offset="1" stop-color="#ffdda3" stop-opacity="0" />
+              </radialGradient>
+              <filter id="grain">
+                <feTurbulence
+                  type="fractalNoise"
+                  baseFrequency=".55"
+                  numOctaves="3"
+                  stitchTiles="stitch"
+                />
+              </filter>
+            </defs>
+            <rect width="1200" height="340" fill="url(#sky)" />
+            <circle cx="814" cy="96" r="152" fill="url(#halo)" />
+            <circle cx="814" cy="96" r="35" fill="#fff5d1" />
+            <path
+              d="M555 95q98-15 240-4l-58 5-60 1M850 65q110-10 235-7l-70 8-62 2M711 112l87-3 126 4-120 3"
+              fill="#fff4e3"
+              opacity=".42"
+            />
+            <g id="ridges"></g>
+            <path d="M0 212H1200V340H0Z" fill="url(#lake)" />
+            <g id="ripples"></g>
+            <g id="pines"></g>
+            <path
+              d="M725 78q6-2 12 4 2-6 10-6m-40-12q6-1 9 3 2-4 8-4m36 3q4-2 8 2 3-4 7-3"
+              fill="none"
+              stroke="#374d53"
+              stroke-width="1.4"
+            />
+            <rect width="1200" height="340" opacity=".095" filter="url(#grain)" />
+          </svg>
+          <div class="hero-text">
+            <div class="kicker">FIELD NOTES &nbsp; / &nbsp; 023</div>
+            <h2>雾散之前，去见山湖</h2>
+            <div class="byline">林越 &nbsp; · &nbsp; 秋日行记 &nbsp; / &nbsp; 阅读约 4 分钟</div>
+          </div>
+          <div class="coords">N 30° 14′ &nbsp; E 101° 28′</div>
+        </div>
+        <div class="copy">
+          <p>
+            凌晨五点，木屋外的松针还挂着露水。我们循着水声走到湖边，天刚刚透亮，远山只剩下一道很淡的轮廓。风从山谷深处吹来，把湖上的雾推向了东岸。
+          </p>
+          <h3>第一束光落在对岸</h3>
+          <p>
+            我们把背包放在一块平整的石头上。太阳越过山脊的时候，最先亮起来的是对岸一小片白桦。接着，湖水里也多出了一片金色的树林。
+          </p>
+          <blockquote>在湖边坐久了，才发现清晨的颜色每一分钟都在变。</blockquote>
+          <h3>沿着松林往北走</h3>
+          <p>
+            北岸的小径比地图上更窄。穿过两片松林，有一座旧木桥。桥下的溪水清浅，石头缝里长着厚厚的青苔。回头望去，山顶的云已经散开了。
+          </p>
+          <h3>返程的路</h3>
+          <p>
+            快到午饭时间，我们才回到木屋。向导摊开地图，铅笔沿着湖岸轻轻画了半个圈。走过的路留在纸上，最想记住的那一段，却是清晨坐着不动的半小时。
+          </p>
+          <div class="end">山屿 &nbsp; / &nbsp; FIELD NOTES</div>
+        </div>
+      </article>
+    </template>
+    <script>
+      const $ = (q) => document.querySelector(q)
+      const icons = {
+        logo: 'M12 3 3 8v8l9 5 9-5V8z M3 8l9 5 9-5 M12 13v8 M7.5 5.5l9 5',
+        back: 'M20 12H4m7-7-7 7 7 7',
+        forward: 'M4 12h16m-7-7 7 7-7 7',
+        refresh: 'M20 9a8 8 0 1 0 0 6M20 3v6h-6',
+        close: 'M6 6l12 12M18 6 6 18',
+        lock: 'M6 10h12v10H6zM8 10V7a4 4 0 0 1 8 0v3M12 14v2',
+        copy: 'M9 9h11v12H9zM15 6V3H4v12h2',
+        star: 'm12 3 2.8 5.8 6.5 1-4.7 4.5 1.1 6.4-5.7-3-5.7 3 1.1-6.4-4.7-4.5 6.5-1z',
+        download: 'M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4',
+        person: 'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21v-1a8 6 0 0 1 16 0v1',
+        more: 'M4 12a.8.8 0 1 1 .01 0M12 12a.8.8 0 1 1 .01 0M20 12a.8.8 0 1 1 .01 0',
+        new: 'M12 4v16M4 12h16',
+        minus: 'M4 12h16',
+        external: 'M13 4h7v7M20 4 10 14m0-9H4v15h15v-6',
+        print: 'M6 9V3h12v6M6 17H3V9h18v8h-3M6 14h12v7H6zM17 11.5h1',
+        photo: 'M4 7h3l2-3h6l2 3h4v13H3V7zM16 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
+        search: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6',
+        history: 'M4 11a8 8 0 1 1 2 7M3 5v6h6M12 7v5l3 2',
+        clear: 'M3 15 14 4l7 7-9 9H8zM7 11l7 7m-3 2h10',
+        mount: 'm2 19 7-14 4 8 3-6 6 12H2zm8 0 3-6',
+        up: 'm6 15 6-6 6 6',
+        down: 'm6 9 6 6 6-6',
+        right: 'm9 6 6 6-6 6',
+        pause: 'M8 5v14M16 5v14',
+        play: 'M7 4v16l13-8z',
+        stop: 'M6 6h12v12H6z',
+        check: 'm4 12 5 5L20 6',
+        home: 'M3 11 12 3l9 8M5 10v10h14V10M10 20v-7h4v7',
+        split: 'M3 4h18v16H3zM12 4v16',
+        doc: 'M6 3h8l5 5v13H6zM14 3v6h5M9 13h6m-6 4h6',
+        fit: 'M4 5v14m16-14v14M7 12h10m-7-3-3 3 3 3m4-6 3 3-3 3',
+        screen: 'M3 4h18v13H3zM8 21h8m-4-4v4',
+        phone: 'M6 2h12v20H6zM11 19h2',
+        pin: 'm14 3 7 7-3 1-4 4-1 4-8-8 4-1 4-4zM9 15l-6 6',
+        folder: 'M3 6h7l2 2h9v12H3z',
+        shield: 'M12 2 4 6v6q1 6 8 10 7-4 8-10V6Z',
+      }
+      const icon = (n) =>
+        `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${icons[n]}"/></svg>`
+      const esc = (t) =>
+        String(t)
+          .replaceAll('&', '&amp;')
+          .replaceAll('<', '&lt;')
+          .replaceAll('>', '&gt;')
+          .replaceAll('"', '&quot;')
+      const btn = (a, t, i, c = '', label = '', disabled = false) =>
+        `<button data-act="${a}" title="${esc(t)}" aria-label="${esc(t)}" class="${label ? '' : 'ic'} ${c}" ${disabled ? 'disabled' : ''}>${i ? icon(i) : ''}${label}</button>`
+      const row = (a, t, i, extra = '', c = '', disabled = false) =>
+        btn(
+          a,
+          t,
+          i,
+          'row ' + c,
+          `<span class="ellipsis">${esc(t)}</span>${extra ? `<small>${extra}</small>` : ''}`,
+          disabled,
+        )
+      $('#logo').innerHTML = icon('logo')
+      $('[data-act=reset]').insertAdjacentHTML('afterbegin', icon('refresh'))
+      const app = $('#app'),
+        view = $('#viewport'),
+        layer = $('#layer')
+      view.append($('#article').content.cloneNode(true))
+      view.querySelectorAll('[data-icon]').forEach((el) => (el.innerHTML = icon(el.dataset.icon)))
+      // Draw the sample article locally so the prototype also works offline.
+      let seed = 39
+      const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+      function ridge(heights, fill, noise, end = 214) {
+        let path = 'M0 ' + end
+        for (let x = 0; x <= 1200; x += 2) {
+          const u = (x / 1200) * (heights.length - 1),
+            k = Math.floor(u)
+          const y =
+            heights[k] +
+            ((heights[k + 1] ?? heights[k]) - heights[k]) * (u - k) +
+            noise * (Math.sin(x * 0.08) * 2 + Math.sin(x * 0.16) + rand() * 3)
+          path += `L${x} ${y.toFixed(1)}`
+        }
+        $('#ridges').insertAdjacentHTML(
+          'beforeend',
+          `<path fill="${fill}" d="${path}L1200 ${end}Z"/>`,
+        )
+      }
+      ridge(
+        [66, 84, 55, 98, 62, 111, 97, 119, 93, 130, 116, 145, 125, 104, 117, 63, 87, 22, 41],
+        '#9d9d94',
+        1.4,
+      )
+      ridge(
+        [76, 64, 90, 120, 86, 107, 92, 138, 122, 151, 134, 153, 150, 112, 126, 91, 62],
+        'url(#mist)',
+        1.2,
+      )
+      ridge(
+        [50, 62, 100, 78, 106, 136, 153, 141, 167, 181, 168, 146, 155, 122, 114, 63],
+        '#4f747a',
+        0.85,
+      )
+      ridge(
+        [93, 123, 121, 158, 131, 163, 185, 191, 204, 205, 201, 185, 165, 172, 134, 104],
+        '#315960',
+        0.55,
+      )
+      let water = '',
+        forest = ''
+      for (let i = 0; i < 310; i++) {
+        let x = rand() * 1200,
+          y = 214 + rand() * 126
+        water += `<path d="M${x} ${y}h${3 + rand() * 45}" stroke="${Math.abs(x - 810) < rand() * 100 ? '#fff1bf' : '#376266'}" opacity="${rand() * 0.64}"/>`
+      }
+      for (const [left, length, base, rise, color, height] of [
+        [false, 330, 223, 52, '#294e50', 30],
+        [true, 644, 230, 103, '#264f4c', 47],
+        [false, 274, 262, 44, '#193e40', 62],
+        [true, 590, 306, 98, '#132f32', 112],
+        [false, 243, 340, 46, '#122f31', 118],
+      ]) {
+        let d = '',
+          trees = ''
+        for (let n = 0; n < length; n += 2) {
+          let x = left ? length - n : 1200 - length + n,
+            y = base - (rise * n) / length + Math.sin(n * 0.042) * 4,
+            h = (0.15 + 0.85 * rand()) * height * (0.12 + n / length)
+          d += `L${x} ${y}`
+          trees += `M${x} ${y - h}l${-h * 0.14} ${h}h${h * 0.28}Z`
+        }
+        forest += `<path fill="${color}" d="M${left ? length : 1200 - length} ${base}${d}L${left ? 0 : 1200} ${base + 3}Z${trees}"/>`
+      }
+      $('#ripples').innerHTML = water
+      $('#pines').innerHTML = forest
+      const scenes = ['停止加载', '复制网址', '系统浏览器', '网站账号', 'Agent 控制', '更多工具']
+      const hints = [
+        '已模拟慢速加载，点 × 即可停止。再点同一位置的刷新按钮可重新尝试。',
+        '点击地址框末尾的复制图标。编辑网址时也可从「更多」复制已打开的网址。',
+        '点击「在系统浏览器中打开」，查看交接提示。Studio 的账号和登录状态会留在这里。',
+        '选择「工作账号」在新标签打开，原标签保留。还可在上方切换「未保存账号」体验保存流程。',
+        '试试暂停、继续和终止。切换到 376 像素，暂停和终止依旧在手边。',
+        '在「更多」中查找“湖”，或试试打印、可见区域截图与整页长截图。',
+      ]
+      $('#guide').innerHTML = scenes
+        .map((n, i) => `<button data-act="scene:${i}"><b>0${i + 1}</b>${n}</button>`)
+        .join('')
+      const initialUrl = 'https://shanyu.example/field-notes/023'
+      const newTab = (name = '林越') => ({
+        name,
+        url: initialUrl,
+        task: '',
+        loading: false,
+        timer: null,
+        star: false,
+        history: [initialUrl],
+        idx: 0,
+      })
+      let tabs,
+        current,
+        accounts,
+        width,
+        compact,
+        zoom,
+        device,
+        scene,
+        menu,
+        find,
+        query,
+        match,
+        flash,
+        toastTimer,
+        confirmTask,
+        focusReturn
+      const tab = () => tabs[current],
+        W = () => app.clientWidth
+      function toast(msg) {
+        clearTimeout(toastTimer)
+        $('#toast').textContent = msg
+        toastTimer = setTimeout(() => ($('#toast').textContent = ''), 2600)
+      }
+      function reset() {
+        tabs?.forEach((t) => clearTimeout(t.timer))
+        tabs = [newTab()]
+        current = 0
+        accounts = ['林越', '工作账号']
+        width = 0
+        compact = false
+        zoom = 100
+        device = false
+        scene = -1
+        find = false
+        query = ''
+        match = 0
+        flash = false
+        confirmTask = null
+        app.style.width = '100%'
+        view.scrollTop = 0
+        toast('')
+        dismiss()
+        draw()
+      }
+      function draw() {
+        const t = tab(),
+          w = W(),
+          agent = !!t.task,
+          paused = t.task === 'paused',
+          draft = !t.name
+        const merged = compact && w >= (agent ? 860 : 700)
+        const space = merged ? w * 0.67 : w
+        const back = btn('back', '后退', 'back', '', '', !t.idx),
+          next = btn('forward', '前进', 'forward', '', '', t.idx === t.history.length - 1)
+        const reload = t.loading
+          ? btn('stop', '停止加载网页', 'close')
+          : btn('reload', '刷新', 'refresh')
+        const task = agent
+          ? `<div class="task ${paused ? 'paused' : ''}">${btn('task', '查看当前网页任务', '', 'tag', `<i class="dot"></i>${space > 640 ? (paused ? '已暂停' : 'Agent 操作中') : 'Agent'}`)}${btn('pause', paused ? '继续任务' : '暂停任务', paused ? 'play' : 'pause')}${btn('terminate', '终止网页任务', 'stop', 'stop')}</div>`
+          : ''
+        const input = `<div class="url">${icon('lock')}<input id="url" aria-label="浏览器地址" value="${esc(t.edit ?? t.url)}" spellcheck="false">${agent ? '' : btn('copy', '复制当前网址', flash ? 'check' : 'copy', flash ? 'active' : '')}</div>`
+        const footerCount = find && agent && draft && space <= 376
+        const findBar = `<div class="find"><input id="query" aria-label="在网页中查找" placeholder="查找" value="${esc(query)}">${footerCount ? '' : '<small id="count"></small>'}${btn('prev', '上一个匹配项', 'up')}${btn('next', '下一个匹配项', 'down')}${btn('endFind', '关闭查找', 'close')}</div>`
+        const acct = btn(
+          'account',
+          draft ? '保存账号' : '当前账号 · ' + t.name,
+          'person',
+          'account',
+          draft
+            ? '<span>保存账号</span>'
+            : space > 560
+              ? `<span class="ellipsis">${esc(t.name)}</span>`
+              : '',
+        )
+        const star = btn(
+          'star',
+          t.star ? '取消收藏' : '收藏到当前项目',
+          'star',
+          t.star ? 'gold' : '',
+        )
+        const more = btn('more', '更多浏览器操作', 'more')
+        const extra = agent ? 156 : 0
+        const address = `<div class="bar ${t.loading ? 'loading' : ''}">${find && space <= 500 ? '' : back}${space > 500 + extra ? next : ''}${reload}${find ? findBar : input}${task}${zoom !== 100 && space > 740 + extra ? btn('display', '网页缩放', '', '', zoom + '%') : ''}${space > 580 + extra ? star : ''}${space > 660 + extra ? btn('downloads', '下载', 'download') : ''}${!draft && agent && space <= 500 ? '' : acct}${more}</div>`
+        const items = tabs
+          .map((item, i) =>
+            w < 530 && i !== current
+              ? ''
+              : btn(
+                  'tab:' + i,
+                  '雾散之前，去见山湖 · ' + (item.name || '未保存'),
+                  'mount',
+                  'tab ' + (i === current ? 'current' : ''),
+                  `<span>雾散之前，去见山湖</span>${item.task ? `<i class="dot ${item.task}"></i>` : ''}`,
+                ),
+          )
+          .join('')
+        const strip = `<div class="tabs">${btn('home', '项目首页', 'home')}${items}${btn('newtab', '新建网页', 'new')}${w < 530 && tabs.length > 1 ? btn('tabs', '其他标签', '', '', '+' + (tabs.length - 1)) : ''}<div class="push"></div>${merged ? '' : btn('split', '分栏', 'split')}</div>`
+        $('#chrome').innerHTML = `<div class="${merged ? 'minibar' : ''}">${strip}${address}</div>`
+        $('.paper').style.maxWidth = device ? '390px' : 'none'
+        $('.paper').style.zoom = zoom / 100
+        $('.profile').textContent = t.name?.slice(0, 1) || '访'
+        $('#foot').innerHTML =
+          `${footerCount ? '<span id="count" aria-live="polite"></span>' : icon('folder') + '山野编辑部'}<div class="push"></div>${agent ? btn('task', paused ? '已暂停' : 'Agent 操作中', '', '', paused ? '已暂停' : 'Agent 操作中') : ''}${icon('shield')} shanyu.example`
+        $('#size').textContent = w + ' px' + (compact && !merged ? ' · 自动两行' : '')
+        document
+          .querySelectorAll('.tools button,#guide button')
+          .forEach((b) =>
+            b.setAttribute(
+              'aria-pressed',
+              String(
+                [
+                  'width:' + width,
+                  'scene:' + scene,
+                  compact && 'compact',
+                  draft && 'draft',
+                  agent && 'agent',
+                ].includes(b.dataset.act),
+              ),
+            ),
+          )
+        $('#hint').textContent =
+          scene < 0
+            ? '点击上方按钮组合不同宽度与状态，或任选一个场景开始。试试把工作区缩到 376 px，再开启 Agent。'
+            : hints[scene]
+        updateFind()
+      }
+
+      function updateFind() {
+        view.querySelectorAll('mark').forEach((el) => el.replaceWith(el.textContent))
+        view.normalize()
+        if (!find) return
+        let hits = []
+        if (query) {
+          const walk = document.createTreeWalker(view, NodeFilter.SHOW_TEXT),
+            nodes = []
+          while (walk.nextNode())
+            if (!walk.currentNode.parentElement.closest('svg')) nodes.push(walk.currentNode)
+          nodes.forEach((node) => {
+            const text = node.textContent,
+              parts = text.split(
+                new RegExp('(' + query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'ig'),
+              )
+            if (parts.length < 2) return
+            node.replaceWith(
+              ...parts.map((part, i) => {
+                if (i % 2 === 0) return part
+                const el = document.createElement('mark')
+                el.textContent = part
+                hits.push(el)
+                return el
+              }),
+            )
+          })
+        }
+        match = hits.length ? (match + hits.length) % hits.length : 0
+        $('#count').textContent = query ? (hits.length ? `${match + 1}/${hits.length}` : '0/0') : ''
+        for (const a of ['prev', 'next']) $(`[data-act="${a}"]`).disabled = !hits.length
+        if (hits.length) {
+          hits[match].className = 'hit'
+          hits[match].scrollIntoView({ block: 'nearest' })
+        }
+      }
+      function dismiss(restore = false) {
+        const last = focusReturn
+        menu = ''
+        layer.replaceChildren()
+        document.querySelectorAll('.bar .selected').forEach((b) => b.classList.remove('selected'))
+        if (restore && last) $(`.bar [data-act="${last}"]`)?.focus({ preventScroll: true })
+      }
+      const title = (t) => `<h3>${t}</h3>`,
+        text = (t) => `<p>${t}</p>`
+      const actions = (a, t, danger = false, cancel = '取消') =>
+        `<div class="ops">${btn('dismiss', cancel, '', '', cancel)}${btn(a, t, '', danger ? 'warn' : 'primary', t)}</div>`
+      const zoomRow = () =>
+        `<div class="flex">缩放<span class="push"></span>${btn('out', '缩小', 'minus', '', '', zoom <= 60)}${btn('actual', '恢复 100%', '', '', zoom + '%')}${btn('in', '放大', 'new', '', '', zoom >= 150)}${btn('fit', '适应宽度', 'fit')}</div>`
+      let contextTab, contextPoint
+      function openMenu(id) {
+        const t = tab(),
+          draft = !t.name
+        let s = '',
+          modal = false,
+          anchor = 'more'
+        const has = (a) => !!$(`.bar [data-act="${a}"]`)
+        if (id === 'context') {
+          const item = tabs[contextTab]
+          s =
+            text('标签操作节选 · ' + esc(item.name || '未保存账号')) +
+            row('copy', '复制当前网址', 'copy') +
+            row('external', '在系统浏览器中打开', 'external') +
+            '<hr>' +
+            row('clone', '复制此页', 'doc')
+        } else if (id === 'more') {
+          const moved = [
+            !has('back') && row('back', '后退', 'back', '', '', !t.idx),
+            !has('forward') &&
+              row('forward', '前进', 'forward', '', '', t.idx >= t.history.length - 1),
+            !has('account') && row('account', '当前账号 · ' + t.name, 'person'),
+            !has('star') && row('star', t.star ? '取消收藏' : '收藏到当前项目', 'star'),
+            !has('downloads') && row('downloads', '下载', 'download'),
+          ]
+            .filter(Boolean)
+            .join('')
+          s =
+            (moved ? moved + '<hr>' : '') +
+            row('copy', '复制当前网址', 'copy') +
+            row('external', '在系统浏览器中打开', 'external') +
+            '<hr>' +
+            row('find', '在网页中查找', 'search', '⌘F') +
+            row('print', '打印…', 'print') +
+            row('shot', '网页截图', 'photo', '›') +
+            '<hr>' +
+            zoomRow() +
+            row('display', '显示与设备', 'screen', '›') +
+            row('history', '浏览历史', 'history') +
+            row('clear', '清理缓存并重新加载', 'clear')
+        } else if (id === 'display') {
+          s =
+            row('more', '返回更多操作', 'back') +
+            '<hr>' +
+            zoomRow() +
+            row('desktop', '桌面版', 'screen', !device ? '✓' : '') +
+            row('mobile', '移动版', 'phone', device ? '✓' : '') +
+            '<hr>' +
+            row('compact', '并入标签行', 'pin', compact ? '✓' : '') +
+            text('空间不足时自动使用两行，保留地址栏和任务操作。')
+        } else if (id === 'account') {
+          anchor = has('account') ? 'account' : 'more'
+          s = draft
+            ? title('保存当前登录环境') +
+              text('登录完成后，为这个账号命名。当前页面和登录状态会保留。') +
+              '<div class="flex"><input aria-label="账号显示名称" id="name" maxlength="32" placeholder="账号显示名称"></div>' +
+              actions('save', '保存账号')
+            : title('当前账号 · ' + esc(t.name)) +
+              text('shanyu.example · 本机登录环境') +
+              '<hr>' +
+              text('同站账号 · 在新标签打开') +
+              accounts
+                .map((a, i) => (a === t.name ? '' : row('switch:' + i, a, 'person', '↗')))
+                .join('') +
+              row('add', '添加账号', 'new') +
+              '<hr>' +
+              row('manage', '管理网站与账号', 'folder')
+        } else if (id === 'manage') {
+          s =
+            title('网站与账号') +
+            text('模拟进入现有「网站与账号」管理页，定位山屿。') +
+            accounts.map((a, i) => row('switch:' + i, a, 'person', '打开')).join('') +
+            row('add', '添加账号', 'new') +
+            row('dismiss', '返回网页', 'back')
+        } else if (id === 'external') {
+          modal = true
+          s =
+            title('用系统浏览器打开此页？') +
+            text(esc((tabs[contextTab] ?? t).url)) +
+            text('网址会交给默认浏览器。Studio 的登录状态不会同步，你可能需要重新登录。') +
+            actions('handoff', '打开')
+        } else if (id === 'task') {
+          anchor = has('task') ? 'task' : 'more'
+          s =
+            title(t.task === 'paused' ? 'Agent 已暂停' : 'Agent 正在操作网页') +
+            text('整理山湖行记中的路线信息') +
+            text(
+              t.task === 'paused'
+                ? '可以手动操作网页。继续后，Agent 将先重新读取页面。'
+                : '当前动作 · 读取正文',
+            ) +
+            '<hr>' +
+            row(
+              'pause',
+              t.task === 'paused' ? '继续任务' : '暂停任务',
+              t.task === 'paused' ? 'play' : 'pause',
+            ) +
+            row('terminate', '终止网页任务', 'stop', '', 'danger')
+        } else if (id === 'terminate') {
+          modal = true
+          anchor = 'terminate'
+          confirmTask = t
+          s =
+            title('终止本页的网页任务？') +
+            text('整理山湖行记中的路线信息') +
+            text('已完成的网页操作不会撤销。终止后无法继续这个任务，网页将保留。') +
+            actions('kill', '终止任务', true)
+        } else if (id === 'print') {
+          modal = true
+          s =
+            title('打印 · 系统窗口示意') +
+            text('雾散之前，去见山湖 · 仅打印网页，实际版式由网站和系统决定。') +
+            row('pdf', '存储为 PDF…', 'doc', '模拟') +
+            actions('printed', '打印')
+        } else if (id === 'shot') {
+          s =
+            row('more', '返回更多操作', 'back') +
+            '<hr>' +
+            row('visible', '截取可见区域', 'screen') +
+            row('full', '整页长截图', 'doc') +
+            text('仅包含网页内容，不包含 Studio 工具栏和侧栏。')
+        } else if (id === 'visible' || id === 'full') {
+          modal = true
+          s =
+            title(id === 'visible' ? '可见区域截图' : '整页长截图') +
+            '<div class="artboard"><div class="mini"></div></div>' +
+            text('请检查截图是否包含私人信息。') +
+            `<div class="ops">${btn('dismiss', '取消', '', '', '取消')}${btn('copyImage', '复制图片', 'copy', '', '复制图片')}${btn('saveImage', '保存 PNG', 'download', 'primary', '保存 PNG')}</div>`
+        } else if (id === 'downloads' || id === 'history') {
+          s =
+            title(id === 'downloads' ? '下载' : '浏览历史') +
+            (id === 'downloads'
+              ? text('本次演示暂无下载')
+              : row('dismiss', '雾散之前，去见山湖', 'history', '刚刚')) +
+            row('dismiss', '返回网页', 'back')
+        } else if (id === 'tabs') {
+          s = tabs
+            .map((item, i) =>
+              row(
+                'tab:' + i,
+                '山屿 · ' + (item.name || '未保存'),
+                'mount',
+                i === current ? '当前' : '',
+              ),
+            )
+            .join('')
+        } else return
+        dismiss()
+        menu = id
+        focusReturn = anchor
+        const trigger = $(`.bar [data-act="${anchor}"]`)
+        trigger?.classList.add('selected')
+        layer.innerHTML =
+          (modal ? '<div class="mask">' : '') +
+          `<div class="panel" role="dialog" aria-label="${esc(trigger?.title || '浏览器操作')}">${s}</div>` +
+          (modal ? '</div>' : '')
+        const panel = $('.panel')
+        if (!modal) {
+          const rect = app.getBoundingClientRect(),
+            top = $('#chrome').getBoundingClientRect().bottom - rect.top + 4
+          panel.style.top = top + 'px'
+          panel.style.maxHeight = app.clientHeight - top - 6 + 'px'
+          if (id === 'context') {
+            panel.style.top =
+              Math.max(4, Math.min(app.clientHeight - panel.offsetHeight - 5, contextPoint.y)) +
+              'px'
+            panel.style.left =
+              Math.max(5, Math.min(W() - panel.offsetWidth - 5, contextPoint.x)) + 'px'
+          } else if (trigger)
+            panel.style.right =
+              Math.max(
+                6,
+                Math.min(
+                  W() - panel.offsetWidth - 6,
+                  rect.right - trigger.getBoundingClientRect().right,
+                ),
+              ) + 'px'
+        }
+        if ($('.mini')) {
+          const mini = $('.mini'),
+            paper = $('.paper'),
+            clone = paper.cloneNode(true)
+          const w = paper.offsetWidth,
+            h =
+              id === 'visible'
+                ? Math.min(paper.offsetHeight, (view.clientHeight * 100) / zoom)
+                : paper.offsetHeight
+          const scale = Math.min(
+            (panel.clientWidth - 48) / w,
+            Math.min(270, app.clientHeight - 200) / h,
+          )
+          Object.assign(mini.style, { width: w * scale + 'px', height: h * scale + 'px' })
+          Object.assign(clone.style, {
+            zoom: 1,
+            width: w + 'px',
+            maxWidth: 'none',
+            transform: `scale(${scale}) translateY(-${id === 'visible' ? (view.scrollTop * 100) / zoom : 0}px)`,
+          })
+          mini.append(clone)
+        }
+        panel.querySelector('input,button:enabled')?.focus({ preventScroll: true })
+      }
+      function loading(stop = false) {
+        const t = tab()
+        clearTimeout(t.timer)
+        t.loading = !stop
+        if (stop) toast('已停止加载，保留当前页面')
+        else
+          t.timer = setTimeout(() => {
+            t.loading = false
+            if (tab() === t) {
+              draw()
+              toast('网页加载完成')
+            }
+          }, 8000)
+        draw()
+      }
+      function selectTab(i) {
+        current = i
+        find = false
+        view.scrollTop = 0
+        draw()
+      }
+      function addTab(name) {
+        const existing = name ? tabs.findIndex((t) => t.name === name) : -1
+        if (existing >= 0) selectTab(existing)
+        else {
+          tabs.push(newTab(name))
+          selectTab(tabs.length - 1)
+        }
+        toast(name ? '已打开 ' + name + ' · 原标签已保留' : '已打开独立登录环境')
+      }
+      function act(key) {
+        const [a, value] = key.split(':'),
+          t = tab(),
+          prior = menu
+        if (prior !== 'context' && a !== 'handoff') contextTab = undefined
+        if (a === 'clone') {
+          const item = tabs[contextTab]
+          tabs.push({ ...newTab(item.name), url: item.url, history: [item.url] })
+          dismiss()
+          selectTab(tabs.length - 1)
+          return
+        }
+        if (a === 'save') {
+          const name = $('#name').value.trim()
+          if (!name || accounts.includes(name)) {
+            toast(name ? '名称已存在，请换一个名称' : '请输入账号显示名称')
+            $('#name').focus()
+            return
+          }
+          t.name = name
+          accounts.push(name)
+          toast('账号已保存，网页未刷新')
+        }
+        dismiss(a === 'dismiss')
+        if (a === 'dismiss') return
+        if (a === 'reset') return reset()
+        if (a === 'scene') {
+          scene = +value
+          find = false
+          flash = false
+          clearTimeout(t.timer)
+          t.loading = false
+          t.task = scene === 4 ? 'running' : ''
+          if (scene === 3) t.name = accounts[0]
+          draw()
+          if (scene === 0) loading()
+          if (scene === 1) {
+            $('.url [data-act=copy]')?.focus({ preventScroll: true })
+          }
+          if (scene === 2 || scene === 5) openMenu('more')
+          if (scene === 3) openMenu('account')
+          return
+        }
+        if (a === 'width') {
+          width = +value
+          app.style.width = width ? `min(100%, ${width}px)` : '100%'
+        } else if (a === 'compact') compact = !compact
+        else if (a === 'draft') {
+          t.name = t.name ? '' : accounts[0]
+        } else if (a === 'agent') {
+          t.task = t.task ? '' : 'running'
+        } else if (
+          [
+            'more',
+            'account',
+            'task',
+            'downloads',
+            'display',
+            'external',
+            'print',
+            'shot',
+            'visible',
+            'full',
+            'terminate',
+            'manage',
+            'history',
+            'tabs',
+          ].includes(a)
+        ) {
+          if (a !== prior) openMenu(a)
+          return
+        } else if (a === 'reload' || a === 'stop' || a === 'clear') return loading(a === 'stop')
+        else if (a === 'copy') {
+          flash = prior !== 'context'
+          toast('已复制当前网址 · 模拟')
+          setTimeout(() => {
+            flash = false
+            const b = $('.url [data-act=copy]')
+            if (b) {
+              b.innerHTML = icon('copy')
+              b.classList.remove('active')
+            }
+          }, 1400)
+        } else if (a === 'star') {
+          t.star = !t.star
+          toast(t.star ? '已收藏到当前项目' : '已取消收藏')
+        } else if (a === 'handoff') toast('已交给系统浏览器 · 模拟')
+        else if (a === 'pause') {
+          t.task = t.task === 'paused' ? 'running' : 'paused'
+          toast(t.task === 'paused' ? '已暂停，可以手动操作' : '已继续，先重新读取页面')
+        } else if (a === 'kill' && confirmTask === t) {
+          t.task = ''
+          toast('网页任务已终止')
+        } else if (a === 'tab') return selectTab(+value)
+        else if (a === 'switch') return addTab(accounts[+value])
+        else if (a === 'add' || a === 'newtab') return addTab('')
+        else if (a === 'find') {
+          find = true
+          match = 0
+          draw()
+          $('#query').focus()
+          $('#query').select()
+          return
+        } else if (a === 'endFind') find = false
+        else if (a === 'prev' || a === 'next') {
+          match += a === 'prev' ? -1 : 1
+          updateFind()
+          $('#query').focus()
+          return
+        } else if (a === 'back' || a === 'forward') {
+          delete t.edit
+          t.idx += a === 'back' ? -1 : 1
+          t.url = t.history[t.idx]
+        } else if (['out', 'in', 'fit', 'actual'].includes(a)) {
+          zoom = a === 'out' ? zoom - 10 : a === 'in' ? zoom + 10 : 100
+          draw()
+          openMenu(prior)
+          return
+        } else if (a === 'desktop' || a === 'mobile') {
+          device = a === 'mobile'
+          toast('已切换网页显示模式 · 模拟')
+        } else if (a === 'saveImage' || a === 'copyImage' || a === 'printed' || a === 'pdf')
+          toast(
+            {
+              saveImage: '截图已保存到 Downloads',
+              copyImage: '图片已复制',
+              printed: '打印请求已提交',
+              pdf: '已打开 PDF 存储窗口',
+            }[a] + ' · 模拟',
+          )
+        else if (a === 'home' || a === 'split')
+          toast(a === 'split' ? '使用上方宽度按钮模拟分栏后的空间' : '项目首页沿用现有入口')
+        draw()
+      }
+      document.addEventListener('contextmenu', (e) => {
+        const b = e.target.closest('.tab')
+        if (!b) return
+        e.preventDefault()
+        contextTab = Number(b.dataset.act.split(':')[1])
+        const rect = app.getBoundingClientRect()
+        contextPoint = { x: e.clientX - rect.left, y: e.clientY - rect.top }
+        openMenu('context')
+      })
+      document.addEventListener('click', (e) => {
+        const b = e.target.closest('button')
+        if (b && !b.disabled) act(b.dataset.act)
+        else if (!e.target.closest('.panel')) dismiss()
+      })
+      document.addEventListener('input', (e) => {
+        if (e.target.id === 'url') tab().edit = e.target.value
+        if (e.target.id === 'query') {
+          query = e.target.value
+          match = 0
+          updateFind()
+        }
+      })
+      document.addEventListener('keydown', (e) => {
+        if (e.isComposing) return
+        const k = e.key
+        if (k === 'Escape') {
+          e.preventDefault()
+          if (menu) dismiss(true)
+          else if (find) act('endFind')
+          else if (e.target.id === 'url') {
+            delete tab().edit
+            e.target.value = tab().url
+            e.target.blur()
+          } else if (tab().loading) act('stop')
+          return
+        }
+        if (menu) {
+          if (k === 'Enter' && e.target.id === 'name') act('save')
+          if (['Tab', 'ArrowDown', 'ArrowUp'].includes(k)) {
+            e.preventDefault()
+            const options = [...layer.querySelectorAll('button:enabled,input')]
+            options[
+              (options.indexOf(e.target) +
+                (e.shiftKey || k === 'ArrowUp' ? -1 : 1) +
+                options.length) %
+                options.length
+            ].focus()
+          }
+          return
+        }
+        if (k === 'Enter' && e.target.id === 'query') act(e.shiftKey ? 'prev' : 'next')
+        if (k === 'Enter' && e.target.id === 'url') {
+          const t = tab()
+          delete t.edit
+          t.history = t.history.slice(0, t.idx + 1)
+          t.url = initialUrl + '?q=' + encodeURIComponent(e.target.value.slice(0, 50))
+          t.history.push(t.url)
+          t.idx++
+          loading()
+          toast('模拟导航，仍展示示例文章')
+        }
+        if ((e.metaKey || e.ctrlKey) && k.toLowerCase() === 'f') {
+          e.preventDefault()
+          act('find')
+        }
+      })
+      let oldW = W()
+      new ResizeObserver(() => {
+        if (oldW !== W()) {
+          oldW = W()
+          const prior = menu
+          dismiss()
+          draw()
+          if (prior) openMenu(prior)
+        }
+      }).observe(app)
+      reset()
+    </script>
+  </body>
+</html>

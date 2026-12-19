@@ -1398,15 +1398,12 @@ async function main() {
           }
         })
       const assertEquivalentPanel = (local, remote, variant) => {
-        const remoteLandmarks = remote.landmarks.filter(
-          (name) => variant !== 'side' || name !== 'context',
-        )
         assert(
-          JSON.stringify(local.landmarks) === JSON.stringify(remoteLandmarks),
+          JSON.stringify(local.landmarks) === JSON.stringify(remote.landmarks),
           `${variant} local/remote landmark order differs`,
         )
         assert(
-          JSON.stringify([...local.actions].sort()) === JSON.stringify([...remote.actions].sort()),
+          JSON.stringify(local.actions) === JSON.stringify(remote.actions),
           `${variant} local/remote capabilities differ`,
         )
         for (const [runtime, panel] of Object.entries({ local, remote })) {
@@ -1436,8 +1433,9 @@ async function main() {
           )
         }
         assert(
-          remote.boxes.addContextAction.width === remote.boxes.addContextAction.height,
-          `${variant} remote add-context action is not a square icon button`,
+          remote.boxes.addContextAction.width === local.boxes.addContextAction.width &&
+            remote.boxes.addContextAction.height === local.boxes.addContextAction.height,
+          `${variant} add-context action dimensions differ`,
         )
       }
 
@@ -1452,7 +1450,7 @@ async function main() {
       const localPanel = page.locator('[data-agent-panel-runtime="local"]')
       await localPanel.waitFor({ state: 'visible', timeout: 10_000 })
       assert((await page.locator('.agent-panel').count()) === 1, 'expected one Agent Panel root')
-      const localComposer = localPanel.locator('textarea.agent-input, textarea.agent-start-input')
+      const localComposer = localPanel.locator('textarea.agent-input')
       await localComposer.waitFor({ state: 'visible', timeout: 10_000 })
       assert((await localComposer.count()) === 1, 'local runtime rendered more than one Composer')
       await localComposer.fill('输入法候选')

@@ -1,6 +1,7 @@
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import type { CodexHostStopInput } from '@shared/ipc/codexhost-workspace'
 import {
+  editingLastQueuedMessage,
   dispatchableHead,
   queueFull,
   insertWaiting,
@@ -88,6 +89,9 @@ interface CodexHostSessionState {
 
   /** Unsent input per session (or per workspace for a new one). In memory only. */
   drafts: Record<string, Draft>
+  /** In-flight composer requests survive a panel remount. Never persisted. */
+  pendingActions: Record<string, symbol>
+  beginAction(key: string): (() => void) | undefined
   updateDraft(key: string, change: (draft: Draft) => Draft): void
   activities: Record<string, CodexHostSessionActivity>
   /** Latest turn the user has seen per session; a completed turn beyond it is「新完成」. */
@@ -99,7 +103,7 @@ interface CodexHostSessionState {
   removeSession(sessionId: string): Promise<void>
   outboxes: Record<string, Outbox>
   updateOutbox(id: string, change: (box: Outbox) => Outbox): void
-  advance(id: string, resume?: boolean): Promise<void>
+  advance(id: string, resumeIfCurrent?: () => boolean): Promise<void>
   workspaces: Record<string, WorkspaceEntry>
   syncNotices: Record<string, SyncNotice>
   views: Record<string, CodexHostSessionView>
@@ -312,6 +316,18 @@ function leaveSession(sessionId: string): void {
 
 export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get) => ({
   drafts: {},
+  pendingActions: {},
+  beginAction(key) {
+    if (get().pendingActions[key]) return
+    const token = Symbol()
+    set((state) => ({ pendingActions: { ...state.pendingActions, [key]: token } }))
+    return () =>
+      set((state) =>
+        state.pendingActions[key] === token
+          ? { pendingActions: omit(state.pendingActions, key) }
+          : state,
+      )
+  },
   steering: {},
   updateDraft(key, change) {
     set((state) => {
@@ -395,11 +411,16 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
         box = { ...box, replacement: undefined, items: pauseReplacements(box.items, true) }
       }
       return {
-        outboxes: box.items.length ? { ...state.outboxes, [id]: box } : omit(state.outboxes, id),
+        outboxes:
+          box.items.length || editingLastQueuedMessage(box)
+            ? { ...state.outboxes, [id]: box }
+            : omit(state.outboxes, id),
       }
     })
   },
-  async advance(id, resume = false) {
+  async advance(id, resumeIfCurrent) {
+    const resume = Boolean(resumeIfCurrent)
+    if (resumeIfCurrent && !resumeIfCurrent()) return
     const state = get()
     const box = state.outboxes[id]
     if (!box) return
@@ -484,7 +505,18 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
         id,
         item.content,
         item.pendingImages,
-        resume,
+        resumeIfCurrent &&
+          (() => {
+            const latest = get()
+            const current = latest.outboxes[id]
+            return (
+              resumeIfCurrent() &&
+              current?.dispatchId === item.id &&
+              !current.pauseReason &&
+              latest.views[id]?.epoch === view.epoch &&
+              latest.links[view.session.machineId] === 'online'
+            )
+          }),
         replacement ? { turnId: turnId!, epoch: view.epoch! } : undefined,
       )
       if (!result.success) throw new Error(result.error.message)
@@ -594,6 +626,7 @@ export const useCodexHostSessionStore = create<CodexHostSessionState>((set, get)
     set((state) => ({
       steering: omit(state.steering, sessionId),
       drafts: omit(state.drafts, sessionId),
+      pendingActions: omit(state.pendingActions, sessionId),
       outboxes: omit(state.outboxes, sessionId),
       views: omit(state.views, sessionId),
       viewErrors: omit(state.viewErrors, sessionId),
@@ -646,14 +679,14 @@ function setWorkspaceData(key: string, data: CodexHostWorkspaceSessions): void {
 }
 
 /**
- * Sends into the same Thread. A session whose permission lets the AI act without asking needs
- * the user's yes first; `ask` is off for automatic sends, which then report why they stopped.
+ * Only a still-current manual send can ask to continue in an unattended session.
+ * Automatic sends leave the message paused for review.
  */
 export async function sendToCodexHostSession(
   sessionId: string,
   text: string,
   images: TransientImageAttachment[],
-  ask: boolean,
+  canConfirm: (() => boolean) | undefined,
   afterStop?: Pick<CodexHostStopInput, 'turnId' | 'epoch'>,
 ) {
   const input = {
@@ -664,8 +697,9 @@ export async function sendToCodexHostSession(
   }
   const api = window.cclinkStudio.codexHostWorkspace
   const result = await api.sendMessage(input)
-  if (result.success || result.error.code !== 'UNATTENDED' || !ask) return result
+  if (result.success || result.error.code !== 'UNATTENDED' || !canConfirm?.()) return result
   if (!window.confirm(result.error.message + '。\n\n仍要在这个会话里继续？')) return result
+  if (!canConfirm()) return result
   return api.sendMessage({ ...input, allowUnattended: true })
 }
 
@@ -764,8 +798,11 @@ export function startCodexHostSessionSync(): void {
       links: { ...state.links, [event.machineId]: event.link },
     }))
     if (event.link !== 'online')
-      for (const id of Object.keys(store.outboxes)) {
-        if (store.views[id]?.session.machineId === event.machineId)
+      for (const [id, box] of Object.entries(store.outboxes)) {
+        if (
+          store.views[id]?.session.machineId === event.machineId &&
+          !editingLastQueuedMessage(box)
+        )
           store.updateOutbox(id, (b) => ({ ...b, pauseReason: '连接中断，请重新连接后继续' }))
       }
     const shown = new Set(

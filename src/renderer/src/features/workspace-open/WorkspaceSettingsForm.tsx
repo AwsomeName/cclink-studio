@@ -1,4 +1,5 @@
 export { WorkspaceCreationForm } from './WorkspaceCreationForm'
+import { ProjectAppControls } from '../personal-app/ProjectAppControls'
 import { useProjectSyncPath } from '../project-sync/ProjectSyncCard'
 import { ProjectSyncSettings } from '../project-sync/ProjectSyncSettings'
 import { defaultDiaryDirectory, defaultDiaryTimezone } from '@shared/personal-diary-source'
@@ -18,6 +19,7 @@ import { openWorkspaceRef } from './workspace-open-controller'
 import { findDailyDraft } from './diary-builtin-tasks'
 import { openTaskInstructionFile } from '../scheduled-tasks/open-task-instruction-file'
 import './workspace-settings.css'
+import { ReminderPanel } from '../reminders/ReminderPanel'
 import { TechDailySettingsSection } from '../techdaily/TechDailySettingsSection'
 
 const descriptions: Record<WorkspaceType, string> = {
@@ -117,6 +119,7 @@ export function WorkspaceSettingsForm(): React.ReactElement {
   return (
     <section className="workspace-settings-form" aria-label="当前项目设置">
       <h2>项目设置 · {isPersonal ? '我的空间' : snapshot.settings.name}</h2>
+      <ProjectAppControls settings />
       <section className="workspace-settings-group" aria-label="项目基本信息">
         <h3>项目基本信息</h3>
         <p className="muted">
@@ -285,6 +288,9 @@ export function WorkspaceSettingsForm(): React.ReactElement {
           <ProjectSyncSettings path={ref.path} />
         </section>
       )}
+      <section className="workspace-settings-group" aria-label="提醒计划">
+        <ReminderPanel key={ref.path} project={ref.path} />
+      </section>
       {isPersonal && <TechDailySettingsSection workspaceRef={ref} />}
     </section>
   )
@@ -299,6 +305,7 @@ export function WorkspaceGitAcquire({
 }): React.ReactElement {
   const [url, setUrl] = useState('')
   const [parent, setParent] = useState('')
+  const [folder, setFolder] = useState('')
   const [username, setUsername] = useState('')
   const [token, setToken] = useState('')
   const [sshKeyPath, setSshKeyPath] = useState('')
@@ -313,6 +320,7 @@ export function WorkspaceGitAcquire({
         action: 'clone',
         url,
         destinationParent: parent,
+        destinationName: folder.trim(),
         username,
         token: token || undefined,
         sshKeyPath: sshKeyPath || undefined,
@@ -335,7 +343,24 @@ export function WorkspaceGitAcquire({
     <section className="workspace-settings-form" aria-label="从 Git 获取项目">
       <label>
         仓库地址
-        <input aria-label="获取项目仓库地址" value={url} onChange={(e) => setUrl(e.target.value)} />
+        <input
+          aria-label="获取项目仓库地址"
+          value={url}
+          onChange={(e) => {
+            const value = e.target.value.trim()
+            setUrl(value)
+            setFolder(
+              value
+                .split(/[/:]/)
+                .at(-1)
+                ?.replace(/\.git$/, '') ?? '',
+            )
+          }}
+        />
+      </label>
+      <label>
+        本地文件夹名
+        <input maxLength={120} value={folder} onChange={(e) => setFolder(e.target.value)} />
       </label>
       <label>
         保存位置
@@ -355,7 +380,7 @@ export function WorkspaceGitAcquire({
         选择 Git 保存位置
       </button>
       <p>
-        在所选位置创建独立新副本，不合并已有目录。下载后读取项目类型；本机账号与任务启用状态不会复制。
+        在所选位置创建独立新副本，不合并已有目录。下载后仅识别项目应用，不会自动运行或启用同步。
       </p>
       <details>
         <summary>本次认证（可选）</summary>
@@ -378,7 +403,10 @@ export function WorkspaceGitAcquire({
         </label>
       </details>
       {error && <p role="alert">{error}</p>}
-      <button disabled={busy || !url.trim() || !parent} onClick={() => void acquire()}>
+      <button
+        disabled={busy || !url.trim() || !folder.trim() || !parent}
+        onClick={() => void acquire()}
+      >
         {busy ? '正在下载…' : '下载并打开'}
       </button>
     </section>

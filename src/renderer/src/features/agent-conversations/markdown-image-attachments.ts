@@ -84,7 +84,10 @@ export async function attachMarkdownImages(input: {
   if (plan.local.length === 0) return result
   const conversation = useAgentStore.getState().conversations[input.conversationId]
   if (!conversation) return { ...result, pathOnly: result.pathOnly + plan.local.length }
-  if (conversation.runtimeBinding?.kind === 'acp') {
+  if (
+    conversation.runtimeBinding?.kind === 'acp' &&
+    conversation.runtimeBinding.implementationId !== 'opencode'
+  ) {
     return {
       ...result,
       pathOnly: result.pathOnly + plan.local.length,

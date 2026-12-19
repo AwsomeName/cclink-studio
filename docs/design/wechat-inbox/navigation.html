@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline';base-uri 'none'"
+  />
+  <title>Studio · 个人微信入口预览</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #eceff3;
+      color: #262b32;
+      font:
+        14px/1.55 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+    }
+    body,
+    main,
+    aside,
+    section {
+      display: flex;
+      flex-direction: column;
+    }
+    body {
+      height: 100dvh;
+    }
+    header,
+    footer,
+    .bar,
+    .wx,
+    nav {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+    header {
+      background: #fff;
+      border-bottom: 1px solid #d7dce3;
+      height: 46px;
+      padding: 0 16px;
+    }
+    button {
+      cursor: pointer;
+      font: inherit;
+      background: transparent;
+      border: 0;
+      color: inherit;
+      border-radius: 6px;
+      padding: 6px 10px;
+    }
+    button:hover {
+      background: #e7ebf1;
+    }
+    button:focus-visible {
+      outline: 2px solid #087761;
+    }
+    .grow {
+      flex: 1;
+    }
+    small,
+    footer,
+    .muted {
+      color: #657280;
+      font-size: 12px;
+    }
+    main {
+      flex: 1;
+      min-height: 0;
+      background: white;
+    }
+    .frame {
+      display: flex;
+      flex: 1;
+      min-height: 0;
+    }
+    aside {
+      background: #f6f7f9;
+      width: 282px;
+      border-right: 1px solid #dee2e7;
+      gap: 8px;
+      padding: 10px;
+    }
+    .wx {
+      background: #e0f4ec;
+      color: #185a4c;
+      width: 100%;
+      text-align: left;
+      height: 42px;
+    }
+    .wx:hover {
+      background: #cceee2;
+    }
+    .wx small {
+      color: #346b5e;
+    }
+    .wx svg {
+      color: #178461;
+    }
+    .wx b {
+      flex: 1;
+      font-weight: 600;
+    }
+    .row {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      font-size: 11px;
+      text-align: center;
+      padding: 5px 0 8px;
+      border-bottom: 1px solid #dee2e7;
+    }
+    .row span::before {
+      content: attr(data-icon);
+      font-size: 18px;
+      display: block;
+      line-height: 23px;
+    }
+    nav {
+      padding: 10px 4px;
+      border-bottom: 1px solid #dee2e7;
+    }
+    section {
+      flex: 1;
+      align-items: stretch;
+      min-width: 0;
+    }
+    .bar {
+      min-height: 40px;
+      border-bottom: 1px solid #e0e4ea;
+      padding: 6px 18px;
+    }
+    .bar button {
+      border: 1px solid #d6dce5;
+    }
+    .center {
+      margin: auto;
+      width: min(420px, 95%);
+      text-align: center;
+      padding: 20px;
+    }
+    .center svg {
+      color: #178461;
+    }
+    h2 {
+      margin: 10px 0;
+      font-size: 20px;
+    }
+    p {
+      color: #687684;
+    }
+    .primary {
+      color: #fff;
+      background: #08765b;
+    }
+    .primary:hover {
+      background: #09634f;
+    }
+    footer {
+      background: #f6f7f9;
+      padding: 8px 16px;
+      border-top: 1px solid #dee2e7;
+    }
+    textarea {
+      display: block;
+      width: 100%;
+      height: 100%;
+      resize: none;
+      padding: 26px;
+      font: inherit;
+      color: inherit;
+      background: white;
+      border: none;
+      outline-offset: -3px;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    #note {
+      background: #eaf5f1;
+      color: #225a49;
+      border-radius: 8px;
+      padding: 12px;
+    }
+    #back {
+      margin-left: auto;
+    }
+    @media (max-width: 625px) {
+      aside {
+        width: 100%;
+      }
+      #editor,
+      .wide {
+        display: none;
+      }
+      header {
+        padding: 0 10px;
+      }
+      .bar {
+        padding: 6px 10px;
+      }
+    }
+  </style>
+  <svg width="0" height="0" style="position: absolute">
+    <symbol id="bubble" viewBox="0 0 24 24">
+      <g
+        stroke="currentColor"
+        stroke-width="1.7"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        fill="none"
+      >
+        <path
+          d="M20 11c0 4-4 7-9 7l-2-.2L4 20l1.3-4C3.8 14.8 3 13 3 11c0-4 3.8-7 8.5-7S20 7 20 11Z"
+        />
+        <path d="M8.5 11h.4m5 0h.4" stroke-width="2.5" />
+      </g>
+    </symbol>
+  </svg>
+  <header>
+    <b>CCLink Studio</b><span class="grow"></span><small>导航预览 · 不连接账号</small>
+  </header>
+  <main>
+    <div class="frame" id="home">
+      <aside>
+        <button id="enter" class="wx">
+          <svg width="22" height="22"><use href="#bubble"></use></svg><b>个人微信</b
+          ><small>未连接</small><span>›</span>
+        </button>
+        <div class="row">
+          <span data-icon="⌂">首页</span><span data-icon="◴">进度</span
+          ><span data-icon="☑">交办</span><span data-icon="◉">Bot</span
+          ><span data-icon="▤">文件</span><span data-icon="◎">浏览器</span>
+        </div>
+        <nav>工作模式 <span class="grow"></span>更多</nav>
+        <small>项目会话</small><span class="grow"></span>
+        <nav>⚙　项目设置</nav>
+      </aside>
+      <section id="editor">
+        <div class="bar">工作台　/　草稿</div>
+        <textarea
+          placeholder="可在这里写几个字，再打开左上角的「个人微信」，返回时确认草稿仍在。"
+          aria-label="预览草稿"
+        ></textarea>
+      </section>
+    </div>
+    <section hidden id="inbox">
+      <div class="bar">
+        <b>个人微信</b><small class="wide">本机只读</small><button id="back">返回工作台</button>
+      </div>
+      <div class="center">
+        <svg width="48" height="48"><use href="#bubble"></use></svg>
+        <h2>连接个人微信</h2>
+        <p>查看本机已有的好友、群聊和聊天记录。返回工作台后保持刷新，点「断开」停止读取。</p>
+        <button id="connect" class="primary">连接本机 wx</button>
+        <button id="choose">选择程序…</button>
+        <p id="note" hidden role="status"></p>
+      </div>
+    </section>
+  </main>
+  <footer id="hint">点击侧栏顶部的「个人微信」，无需新建标签。</footer>
+  <script>
+    const el = (id) => document.getElementById(id)
+    function change(open) {
+      el('home').hidden = open
+      el('inbox').hidden = !open
+      el('note').hidden = true
+      el('hint').textContent = open
+        ? '点击「返回工作台」或按 Esc 返回原页面。'
+        : '点击侧栏顶部的「个人微信」，无需新建标签。'
+      el(open ? 'back' : 'enter').focus()
+    }
+    el('enter').onclick = () => change(true)
+    el('back').onclick = () => change(false)
+    document.onkeydown = (e) => {
+      if (e.key === 'Escape' && !el('inbox').hidden) change(false)
+    }
+    for (const id of ['connect', 'choose'])
+      el(id).onclick = () => {
+        el('note').hidden = false
+        el('note').textContent =
+          '这是入口预览，不会运行程序。正式版会' +
+          (id === 'connect' ? '查找本机 wx，找不到时打开文件选择器。' : '打开系统文件选择器。') +
+          '读取前先显示程序路径，等待你确认。'
+      }
+  </script>
+</html>

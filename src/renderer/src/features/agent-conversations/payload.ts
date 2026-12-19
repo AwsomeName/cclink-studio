@@ -5,6 +5,8 @@ import type {
   AgentSendResource,
   AgentSendSkill,
 } from '@shared/ipc/agent'
+import { historyExcerpt } from './handoff-history'
+import { ordinaryAgentChat } from '@shared/agent-handoff'
 import type { AgentConversationState } from '../../stores/agent-store'
 import type { AgentMessage, AgentMountedResource, AgentMountedSkill } from '../../types'
 import type { AgentResourceCandidate, AgentSkillCandidate } from './view-model'
@@ -78,6 +80,26 @@ export function toSendResources(resources: AgentMountedResource[]): AgentSendRes
   })
 }
 
+export function resolveAgentMessageText(
+  content: string,
+  resources: AgentMountedResource[],
+  images: AgentImageAttachment[] = [],
+): string {
+  const text = content.trim()
+  if (text) return text
+  // Keep selected text in its resource, including the original source coordinates.
+  // A range dropped by the payload limits must not enable an empty send.
+  if (
+    resources.some(({ ref }) => ref.selectedText) &&
+    toSendResources(resources).some(({ ref }) => ref.selectedText?.trim())
+  ) {
+    return images.length
+      ? '请结合当前对话查看我选中的文本和附带的图片。'
+      : '请结合当前对话查看我选中的文本。'
+  }
+  return images.length ? '请查看我发送的图片。' : ''
+}
+
 export const isTransientMount = (resource: AgentMountedResource) =>
   resource.kind === 'file-range' || resource.kind === 'owner-affair'
 
@@ -122,17 +144,21 @@ export function buildAgentSendPayload(
     sessionCompatibilityFingerprint: conversation?.sessionCompatibilityFingerprint ?? null,
     configuration: conversation?.configuration,
     continuity: buildConversationContinuity(conversation, message),
-    reviewContext: latestReviewContext(conversation),
+    reviewContext: latestReviewContext(conversation, message),
     ...(conversation?.runtime.workspaceRef
       ? { workspaceRef: conversation.runtime.workspaceRef }
       : {}),
   }
 }
 
-function latestReviewContext(conversation?: AgentConversationState): string | undefined {
+function latestReviewContext(
+  conversation: AgentConversationState | undefined,
+  prompt: string,
+): string | undefined {
   if (!conversation) return
   const messages = conversation.messages
   const reviews: string[] = []
+  const extended = conversation.handoff?.remote?.history
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]
     if (m.role === 'system' && m.id.startsWith('workspace-binding-')) break
@@ -144,12 +170,14 @@ function latestReviewContext(conversation?: AgentConversationState): string | un
     )
       break
     if (m.role === 'system' && m.id.startsWith('review-')) {
-      reviews.unshift(m.rawText.trim())
-      if (reviews.length === 3) break
+      reviews.push(m.rawText.trim())
+      if (!extended && reviews.length === 3) break
     }
-    if (!conversation.sessionId && i <= messages.length - 10) break
+    if (!extended && !conversation.sessionId && i <= messages.length - 10) break
   }
   if (!reviews.length) return
+  reviews.reverse()
+  if (extended) return historyExcerpt(reviews, prompt, 12000) || undefined
   const text = reviews.join('\n\n')
   return text.length <= 12000 ? text : '[前文已截断]\n' + text.slice(-11990)
 }
@@ -234,6 +262,31 @@ export function buildConversationContinuity(
     }
   }
   const tasks = findLatestTasks(messages)
+  // A new native segment has no access to the previous model's transcript.
+  // Keep remote replies in the separately labelled untrusted review context.
+  if (
+    !conversation.sessionId &&
+    ordinaryAgentChat(conversation.id) &&
+    conversation.runtime.location === 'local' &&
+    conversation.runtime.workspaceRef?.kind !== 'remote'
+  ) {
+    const earlier = messages.flatMap((m, i) => {
+      if (
+        m.id === 'welcome' ||
+        (i === anchor?.index && recentMessages[0]?.text === anchor.text) ||
+        (m.role !== 'user' && m.role !== 'assistant') ||
+        selectedMessageIndexes.has(i)
+      )
+        return []
+      const text = m.content
+        .flatMap((b) => (b.type === 'text' ? [b.text] : []))
+        .join('\n')
+        .trim()
+      return text ? [(m.role === 'user' ? '用户' : '助手') + ' · ' + text] : []
+    })
+    const earlierText = historyExcerpt(earlier, currentMessage, 12000)
+    if (earlierText) return { recentMessages, tasks, earlierText }
+  }
 
   return recentMessages.length > 0 || tasks.length > 0 ? { recentMessages, tasks } : undefined
 }

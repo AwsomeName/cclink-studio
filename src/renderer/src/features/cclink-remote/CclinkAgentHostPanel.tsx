@@ -11,7 +11,7 @@ const PHASE_LABEL: Record<CclinkAgentHostPhase, string> = {
   installing: '正在下载…',
   unpaired: '等待配对',
   starting: '正在连接…',
-  online: '已连接，手机可以使用这台电脑',
+  online: '已连接，已配对设备可以使用这台电脑',
   waiting: '暂时未连接',
   conflict: '已有另一份 Agent 在运行',
   failed: '没有启动成功',
@@ -76,13 +76,13 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
       <div className="settings-group">
         <div className="settings-row">
           <div className="settings-label">
-            <span>允许手机远程使用这台电脑</span>
+            <span>允许电脑或手机远程使用这台电脑</span>
             <span className="settings-description" role="status">
               {PHASE_LABEL[status.phase]}
               {status.detail ? ` · ${status.detail}` : ''}
             </span>
             <span className="settings-description">
-              需要手机上的 CCLink App。退出 Studio 后不能远程访问。
+              使用另一台电脑的 Studio 或手机 CCLink App 配对。退出 Studio 后停止托管访问。
             </span>
           </div>
           <Toggle
@@ -90,7 +90,10 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
             disabled={busy !== null && busy !== 'enable'}
             onChange={(next) => {
               if (next) setConfirming(true)
-              else void run('disable', api.disable)
+              else {
+                setSetupCode('')
+                void run('disable', api.disable)
+              }
             }}
           />
         </div>
@@ -100,7 +103,7 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
             <div className="settings-label">
               <span>开启前请确认</span>
               <span className="settings-description">
-                配对后的手机可以在这台电脑上运行 AI 任务、读写文件和使用终端。Studio 会从 npm 下载
+                配对后的设备可以在这台电脑上运行 AI 任务、读写文件和使用终端。Studio 会从 npm 下载
                 CCLink Agent 并自动更新到最新版；Agent 会把脱敏后的警告和错误日志上传到 CCLink。
               </span>
             </div>
@@ -129,14 +132,16 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
               void run(
                 'pair',
                 () => api.pair(setupCode.trim()),
-                () => '配对成功。',
+                () => '已配对。请回到发码设备，刷新已配对设备列表。',
               )
             }}
           >
             <div className="settings-label">
-              <span>{status.phase === 'unpaired' ? '配对手机' : '再配对一台手机'}</span>
+              <span>{status.phase === 'unpaired' ? '配对电脑或手机' : '再配对一台设备'}</span>
               <span className="settings-description">
-                在手机 CCLink App 中生成配对码，然后粘贴到这里。
+                在另一台 Studio 的「添加 CCLink 主机」或手机 CCLink App
+                中生成配对码，粘贴完整内容。仅使用可信来源的码，确认后发码账号的已授权设备可读写文件、运行
+                AI 任务和使用终端。
               </span>
             </div>
             <div className="settings-input-group">
@@ -148,6 +153,8 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
                 autoComplete="off"
                 spellCheck={false}
                 value={setupCode}
+                maxLength={132}
+                disabled={busy !== null}
                 onChange={(event) => setSetupCode(event.target.value)}
               />
               <button
@@ -156,7 +163,7 @@ export function CclinkAgentHostPanel(): React.ReactElement | null {
                 style={{ flexShrink: 0, whiteSpace: 'nowrap' }}
                 disabled={busy !== null || !setupCode.trim()}
               >
-                {busy === 'pair' ? '正在配对…' : '配对'}
+                {busy === 'pair' ? '正在配对…' : '确认配对并授权'}
               </button>
             </div>
           </form>

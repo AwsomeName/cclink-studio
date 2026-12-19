@@ -134,50 +134,47 @@ describe('AgentPanelView product contract', () => {
 
       expect(landmarks(remote)).toEqual([
         'header',
-        'context',
         'notice-permission',
         'timeline',
         'composer',
         'action-bar',
       ])
-      expect(landmarks(local)).toEqual(landmarks(remote).filter((name) => name !== 'context'))
+      expect(landmarks(local)).toEqual(landmarks(remote))
       expect(actions(remote)).toEqual([
         'diagnostics',
-        'addContext',
-        'role',
-        'permissionMode',
         'contextUsage',
+        'addContext',
         'runtime',
+        'permissionMode',
+        'role',
         // 语音输入按钮固定在主操作（发送/停止）左侧，本地与远程一致。
         'voice-input',
-        scenario === 'running' ? 'stop' : 'send',
+        ...(scenario === 'running' ? ['stop'] : []),
+        'send',
       ])
       expect(actions(local)).toEqual(actions(remote))
+      for (const panel of [local, remote]) expect(panel).toContain('aria-label="对话消息"')
       expect(local.match(/<textarea/gu)).toHaveLength(1)
       expect(remote.match(/<textarea/gu)).toHaveLength(1)
       if (scenario === 'running') expect(remote).toContain('aria-label="停止等待"')
     },
   )
 
-  it('keeps only text and send controls in the simple affair composer', () => {
+  it('retains the common toolbar when voice is disabled', () => {
     const view = model('local', 'idle')
-    view.composer.actionBar = { kind: 'simple', hint: '文字补充' }
     view.composer.voiceDisabled = true
     view.composer.maxLength = 1500
     const html = renderToStaticMarkup(<AgentPanelView model={view} />)
     expect(html).toMatch(/maxLength="1500"/i)
     expect(html).toContain('data-agent-action="send"')
-    expect(html).not.toMatch(/data-agent-action="(?:voice-input|addContext)"/)
+    expect(html).not.toContain('data-agent-action="voice-input"')
+    expect(html).toContain('data-agent-action="addContext"')
   })
 
   it('gives a CodexHost side chat the same compact chrome as a local chat', () => {
     const view = model('remote', 'idle')
-    view.composer.actionBar = {
-      kind: 'simple',
-      hint: 'Codex',
-      location: { label: '在 Mac B 上运行', detail: '' },
-      addImages: { onAdd: () => {} },
-    }
+    view.header.device = { name: 'Mac B', detail: '在 Mac B 上运行' }
+    view.composer.toolbar.onAddImages = vi.fn()
     const html = renderToStaticMarkup(<AgentPanelView model={view} />)
     expect(html).toContain('agent-chat-compact')
     expect(html).toContain('agent-input-top-slot')
@@ -210,7 +207,6 @@ describe('AgentPanelView product contract', () => {
 
   it('keeps stop available with an empty draft while exposing a separately disabled queue button', () => {
     const running = model('remote', 'running')
-    running.composer.allowQueueWhileRunning = true
     running.composer.canSubmit = false
     running.composer.value = ''
     running.composer.submitLabel = '加入队列'
@@ -307,7 +303,7 @@ describe('AgentPanelView product contract', () => {
     }
   })
 
-  it('embeds resources, skills, @ trigger, and context usage capsule inside .agent-input-card top slot only in side+local compact mode', () => {
+  it('embeds resources, skills, @ trigger, and context usage in the compact side layout', () => {
     const compactLocal = localToolbarModel('side', 94)
     const centerLocal = localToolbarModel('center', 94)
 
@@ -381,43 +377,44 @@ function localToolbarModel(variant: 'side' | 'center', usagePercent: number): Ag
       onRemove: vi.fn(),
     },
   }
-  base.composer.actionBar = {
-    kind: 'local',
-    toolbar: {
-      compact: variant === 'side',
-      permissionMode: 'categorized',
-      settings: DEFAULT_SETTINGS,
-      runtimeBinding: { kind: 'codex' },
-      canChangeRuntime: true,
-      onRuntimeChange: vi.fn(),
-      loading: false,
-      contextUsage: {
-        model: 'gpt-5.3-codex',
-        totalTokens: 243_000,
-        maxTokens: 258_000,
-        rawMaxTokens: 258_000,
-        percentage: usagePercent,
-        categories: [],
-        isAutoCompactEnabled: true,
-        autoCompactThreshold: 220_000,
-        capturedAt: 1,
+  base.composer.toolbar = {
+    runtime: {
+      label: 'Codex',
+      management: {
+        settings: DEFAULT_SETTINGS,
+        runtimeBinding: { kind: 'codex' },
+        canChangeRuntime: true,
+        onRuntimeChange: vi.fn(),
+        onOpenSettings: vi.fn(),
       },
-      contextCompaction: {
-        status: 'idle',
-        trigger: null,
-        preTokens: null,
-        postTokens: null,
-        error: null,
-        updatedAt: null,
-      },
-      canCompact: true,
-      onPermissionModeChange: vi.fn(),
-      onCompactContext: vi.fn(),
-      onOpenResourceMenu: vi.fn(),
-      onOpenSkillMenu: vi.fn(),
-      onAddImages: vi.fn(),
-      onOpenSettings: vi.fn(),
     },
+    permissionMode: 'categorized',
+    loading: false,
+    contextUsage: {
+      model: 'gpt-5.3-codex',
+      totalTokens: 243_000,
+      maxTokens: 258_000,
+      rawMaxTokens: 258_000,
+      percentage: usagePercent,
+      categories: [],
+      isAutoCompactEnabled: true,
+      autoCompactThreshold: 220_000,
+      capturedAt: 1,
+    },
+    contextCompaction: {
+      status: 'idle',
+      trigger: null,
+      preTokens: null,
+      postTokens: null,
+      error: null,
+      updatedAt: null,
+    },
+    canCompact: true,
+    onPermissionModeChange: vi.fn(),
+    onCompactContext: vi.fn(),
+    onOpenResourceMenu: vi.fn(),
+    onOpenSkillMenu: vi.fn(),
+    onAddImages: vi.fn(),
   }
   return base
 }
@@ -448,18 +445,6 @@ function model(
   runtime: 'local' | 'remote',
   scenario: 'idle' | 'messages' | 'running' | 'error' | 'permission',
 ): AgentPanelViewModel {
-  const disabled = { state: 'disabled' as const, reason: '测试中不可用' }
-  const remoteActionBar = {
-    kind: 'remote' as const,
-    runtimeLabel: runtime === 'local' ? '本地 Runtime' : '远程 Runtime',
-    capabilities: {
-      addContext: disabled,
-      role: disabled,
-      permissionMode: disabled,
-      contextUsage: disabled,
-      runtime: disabled,
-    },
-  }
   return {
     runtime,
     variant: 'side',
@@ -528,7 +513,7 @@ function model(
       stopLabel: runtime === 'remote' ? '停止等待' : undefined,
       onChange: () => undefined,
       onSubmit: () => undefined,
-      actionBar: remoteActionBar,
+      toolbar: { runtime: { label: 'Codex' }, loading: scenario === 'running' },
     },
   }
 }

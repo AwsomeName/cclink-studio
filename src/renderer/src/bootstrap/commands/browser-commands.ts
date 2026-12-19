@@ -20,7 +20,9 @@ export function createBrowserCommands(): Command[] {
         if (tab?.type === 'browser') useBrowserAddressBarStore.getState().startEditing(tab.id)
         // 紧凑模式下网址输入框刚从网站名展开，等这一帧布局完成再聚焦。
         requestAnimationFrame(() => {
-          const input = document.querySelector('.url-input') as HTMLInputElement | null
+          const input = document.querySelector(
+            '.editor-group.focused .url-input',
+          ) as HTMLInputElement | null
           input?.focus()
           input?.select()
         })

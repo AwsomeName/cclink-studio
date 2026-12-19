@@ -230,26 +230,6 @@
   font-size: 12px;
 }
 
-.browser-toolbar-expansion.browser-options-panel {
-  padding: 6px 8px;
-  gap: 0;
-}
-.browser-options-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-.browser-options-divider {
-  width: 1px;
-  height: 18px;
-  margin: 0 2px;
-  background: var(--border-subtle);
-}
-.browser-options-spacer {
-  flex: 1 1 0;
-}
 .browser-segmented {
   display: inline-flex;
   align-items: center;
@@ -290,13 +270,6 @@
   user-select: text;
   -webkit-user-select: text;
 }
-.browser-toolbar-shell .browser-options-row > .browser-downloads-menu,
-.browser-toolbar-shell .browser-options-row > .browser-bookmark-button,
-.browser-toolbar-shell .browser-options-row > .browser-clear-cache-button,
-.browser-toolbar-shell .browser-forward-compact {
-  display: none;
-}
-
 .browser-find-bar {
   display: flex;
   align-items: center;
@@ -341,80 +314,33 @@
   height: 24px;
 }
 
-/* 并入标签行时空间紧，清理缓存只放在 ••• 面板。 */
-.browser-toolbar-shell.compact .browser-options-row > .browser-clear-cache-button {
-  display: inline-flex;
+@container page-bar (max-width:560px) {
+  .browser-account-button:not([data-mode='account-draft']) span {
+    display: none;
+  }
+  .browser-page-bar {
+    padding-inline: 4px;
+    gap: 3px;
+  }
+  .browser-page-bar .page-bar-left,
+  .browser-page-bar .page-bar-right {
+    gap: 1px;
+  }
+  .browser-page-bar .page-bar-button {
+    padding-inline: 4px;
+  }
+  .browser-page-bar .browser-address-field {
+    gap: 2px;
+  }
 }
-
-/* 窄栏按栏宽依次收起：1. 清理缓存 → 2. 下载 → 3. 收藏 → 4. 前进；收起项在 ••• 面板显示。 */
-@container page-bar (max-width: 740px) {
-  .browser-page-bar .page-bar-right > .browser-clear-cache-button {
+@container page-bar (max-width:500px) {
+  .browser-page-bar:has(.browser-find-bar) .browser-back-button {
     display: none;
   }
 }
-@container browser-row (max-width: 740px) {
-  .browser-toolbar-shell:not(.compact) .browser-options-row > .browser-clear-cache-button {
-    display: inline-flex;
-  }
-}
-
-@container page-bar (max-width: 660px) {
-  .browser-page-bar .page-bar-right > .browser-downloads-menu {
-    display: none;
-  }
-}
-@container browser-row (max-width: 660px) {
-  .browser-toolbar-shell:not(.compact) .browser-options-row > .browser-downloads-menu {
-    display: inline-flex;
-  }
-}
-
-@container page-bar (max-width: 580px) {
-  .browser-page-bar .page-bar-right > .browser-bookmark-button {
-    display: none;
-  }
-}
-@container browser-row (max-width: 580px) {
-  .browser-toolbar-shell:not(.compact) .browser-options-row > .browser-bookmark-button {
-    display: inline-flex;
-  }
-  .browser-toolbar-expansion {
-    padding: 10px;
-  }
-  .browser-toolbar-expansion.browser-options-panel {
-    padding: 6px;
-  }
-  .browser-options-row {
-    flex-wrap: wrap;
-    gap: 4px;
-  }
-  .browser-options-row > button > span,
-  .browser-options-row .browser-segmented button > span,
-  .browser-options-row .browser-history-menu > button > span,
-  .browser-options-divider {
-    display: none;
-  }
-}
-
-@container page-bar (max-width: 500px) {
-  .browser-page-bar .page-bar-left > .browser-forward-button {
-    display: none;
-  }
-  .browser-page-bar .browser-account-button:not([data-mode='account-draft']) span,
-  .browser-page-bar .page-bar-right > .browser-zoom-summary {
-    display: none;
-  }
-}
-@container browser-row (max-width: 500px) {
-  .browser-toolbar-shell:not(.compact) .browser-options-row > .browser-forward-compact {
-    display: inline-flex;
-  }
-}
-
 @container page-bar (max-width: 420px) {
   .browser-page-bar .browser-address-field > svg,
-  .browser-page-bar .browser-address-protocol,
-  .browser-page-bar .browser-find-count {
+  .browser-page-bar .browser-address-protocol {
     display: none;
   }
   .browser-page-bar .browser-address-field {
@@ -590,42 +516,19 @@
   width: 100%;
 }
 
-@container workbench (max-width: 720px) {
-  .browser-toolbar-shell.compact .browser-forward-compact {
-    display: inline-flex;
-  }
-  .browser-strip-controls .browser-account-button:not([data-mode='account-draft']),
-  .browser-strip-controls .browser-forward-button {
-    display: none;
-  }
-  .browser-strip-controls .browser-site-chip {
-    max-width: 160px;
-  }
-  .browser-site-chip-note {
-    display: none;
-  }
+.browser-strip-controls .browser-account-button[data-mode='account-draft'] span {
+  display: block;
 }
-
-@container workbench (max-width: 540px) {
-  .browser-toolbar-shell.compact .browser-options-row .browser-bookmark-button {
-    display: inline-flex;
-  }
-  .tab-bar .editor-group-actions,
-  .tab-bar .tab-create-actions {
-    gap: 1px;
-    padding-inline: 2px;
-  }
-  .browser-strip-controls {
-    gap: 1px;
-    padding-inline: 2px;
-  }
-  /* Give the address field the strip while typing. Escape restores navigation. */
-  .browser-strip-controls .browser-bookmark-button,
-  .browser-strip-controls:is(.editing, .finding) > :not(.browser-unified-capsule) {
-    display: none;
-  }
+.browser-strip-controls .browser-site-chip {
+  max-width: 170px;
+  min-width: 48px;
 }
-
+.browser-strip-controls .browser-site-chip-note {
+  display: none;
+}
+.browser-strip-controls:is(.editing, .finding) .browser-unified-capsule > .browser-reload-button {
+  display: inline-flex;
+}
 /* ── 收藏星标 ───────────────────────────── */
 .browser-bookmark-button.active {
   color: var(--accent);
@@ -824,4 +727,188 @@
 
 .browser-address-suggestion-detail::before {
   content: '— ';
+}
+
+:is(.browser-strip-controls, .browser-page-bar) button.browser-copy-url {
+  padding: 0;
+  min-width: 24px;
+  width: 24px;
+  height: 24px;
+  color: var(--text-muted);
+}
+.browser-page-bar .browser-address-field:has(.browser-copy-url) {
+  padding-right: 2px;
+}
+.browser-task-controls {
+  display: inline-flex;
+  gap: 0;
+  align-items: center;
+  height: 28px;
+  background: color-mix(in srgb, #159678 15%, var(--bg-toolbar));
+  color: var(--status-success, #31ac92);
+  border-radius: 5px;
+}
+.browser-task-controls.paused {
+  color: var(--status-warning, #db9941);
+  background: color-mix(in srgb, #db9941 15%, var(--bg-toolbar));
+}
+.browser-task-controls button {
+  padding: 0 5px;
+  color: inherit;
+  min-width: 26px;
+  height: 26px;
+  font-size: 12px;
+}
+.browser-task-controls i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.browser-task-controls .task-stop:hover {
+  color: var(--status-error);
+}
+.browser-action-panel {
+  width: 294px;
+  padding: 6px;
+  overflow: auto;
+  background: var(--bg-sidebar, var(--bg-toolbar));
+  color: var(--text-primary);
+  font-size: 13px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  box-shadow: 0 8px 24px #0003;
+  overflow-wrap: anywhere;
+}
+.browser-action-panel button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: transparent;
+  border: none;
+  color: inherit;
+  font: inherit;
+  min-height: 30px;
+  border-radius: 5px;
+  padding: 4px 9px;
+  cursor: pointer;
+  text-align: left;
+}
+.browser-action-panel button:hover:not(:disabled),
+.browser-action-panel button.active {
+  background: var(--bg-hover);
+}
+.browser-action-panel button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.browser-action-panel button:focus-visible {
+  outline: 1px solid var(--text-accent);
+  outline-offset: -1px;
+}
+.browser-options-panel > button {
+  width: 100%;
+  justify-content: flex-start;
+}
+.browser-options-panel > button span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.browser-action-panel button small {
+  margin-left: auto;
+  color: var(--text-secondary);
+}
+.browser-action-panel hr {
+  border: 0;
+  border-top: 1px solid var(--border-color);
+  margin: 5px;
+}
+.browser-action-panel strong,
+.browser-action-panel p {
+  display: block;
+  margin: 6px 8px;
+  max-height: 110px;
+  overflow: auto;
+}
+.browser-action-panel p {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.browser-action-zoom,
+.browser-action-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  margin: 4px;
+}
+.browser-action-footer {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.browser-action-footer button {
+  background: var(--bg-input);
+}
+.browser-action-panel .danger {
+  color: var(--status-error, #d0544d);
+}
+.browser-action-panel .primary {
+  background: var(--button-primary-background, #0e639c);
+  color: white;
+}
+.browser-action-panel .browser-segmented {
+  margin: 4px;
+}
+.browser-action-panel .browser-segmented button {
+  min-height: 24px;
+}
+.browser-shot-preview {
+  width: 420px;
+}
+.browser-shot-scroll {
+  max-height: 48vh;
+  overflow: auto;
+  display: block;
+  background: var(--bg-input);
+}
+.browser-shot-scroll img {
+  display: block;
+  max-width: 100%;
+  margin: auto;
+}
+.browser-strip-controls .task-info span {
+  display: none;
+}
+@container page-bar (max-width:640px) {
+  .browser-task-controls:not(.paused) .task-info span {
+    font-size: 0;
+  }
+  .browser-task-controls:not(.paused) .task-info span::before {
+    content: 'Agent';
+    font-size: 12px;
+  }
+  .browser-task-controls .task-info {
+    min-width: 16px;
+    padding: 0 4px;
+  }
+  .browser-page-bar .browser-find-bar {
+    gap: 0;
+    padding-left: 4px;
+  }
+}
+@container page-bar (max-width:400px) {
+  .browser-task-controls .task-info span {
+    display: none;
+  }
+  .browser-page-bar .browser-account-button[data-mode='account-draft'] svg {
+    display: none;
+  }
+  .browser-page-bar .browser-find-bar .browser-find-text-button {
+    min-width: 21px;
+    width: 21px;
+  }
+  .browser-page-bar .browser-find-count {
+    font-size: 10px;
+  }
 }

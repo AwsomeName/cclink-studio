@@ -1,3 +1,6 @@
+import { ReminderStore } from './reminder-store'
+import { StudioNotifications } from './studio-notifications'
+import { DEFAULT_SETTINGS, type AppSettings } from '../../shared/settings-constants'
 import { app } from 'electron'
 import { createHash, randomUUID } from 'node:crypto'
 import {
@@ -110,6 +113,7 @@ interface DefinitionMigrationJournal {
 }
 
 interface ScheduledTaskServiceOptions {
+  settings?: () => AppSettings
   getLocalOwnerKey?: () => Promise<string | null>
   userDataPath?: string
   homePath?: string
@@ -131,6 +135,7 @@ class ScheduledTaskServiceError extends Error {
 }
 
 export class ScheduledTaskService {
+  readonly reminders: ReminderStore
   private readonly beforeDiaryDraft?: ScheduledTaskAgentRunnerOptions['beforeDiaryDraft']
   private readonly editorSessionState?: ScheduledTaskAgentRunnerOptions['editorSessionState']
   private readonly activationFilePath: string
@@ -183,6 +188,22 @@ export class ScheduledTaskService {
     this.runExecutor = options.runExecutor ?? null
     this.beforeDiaryDraft = options.beforeDiaryDraft
     this.editorSessionState = options.editorSessionState
+    this.reminders = new ReminderStore(
+      dirname(root),
+      {
+        projects: async () =>
+          this.workspaceStateService.listLocalWorkspaces(await this.getLocalOwnerKey?.()),
+        exclude: (path) => this.ensureDefinitionExcluded(path),
+        busy: async (file) => {
+          const state = await this.editorSessionState?.(file)
+          return !!(state?.dirty || state?.conflict)
+        },
+        tasks: async (path) => (await this.inspect(path)).tasks.map((t) => t.definition.id),
+        now: this.now,
+        rearm: () => this.armScheduler(),
+      },
+      new StudioNotifications(options.settings ?? (() => DEFAULT_SETTINGS)),
+    )
   }
 
   async load(): Promise<void> {
@@ -306,6 +327,7 @@ export class ScheduledTaskService {
       await this.stopRuntime()
     }
     this.runtimeState = 'degraded'
+    this.armScheduler()
     this.lastRuntimeError = {
       code: 'SCHEDULED_TASK_AGENT_UNAVAILABLE',
       message,
@@ -877,7 +899,10 @@ export class ScheduledTaskService {
     try {
       this.assertRunStoreAvailable()
       const context = await this.resolveWorkspace(workspacePath, false)
-      return { success: true, runs: this.runStore.list(context.workspacePath, taskId) }
+      return {
+        success: true,
+        runs: await this.runStore.listPersisted(context.workspacePath, taskId),
+      }
     } catch (error) {
       return { success: false, runs: [], error: toFailure(error) }
     }
@@ -953,6 +978,11 @@ export class ScheduledTaskService {
     } catch (error) {
       return { success: false, error: toFailure(error) }
     }
+  }
+
+  async stopReminders(): Promise<void> {
+    await this.reminders.stop()
+    this.armScheduler()
   }
 
   async flush(): Promise<void> {
@@ -1051,7 +1081,9 @@ export class ScheduledTaskService {
   private armScheduler(): void {
     if (this.updatePaused) return
     this.clearSchedulerTimer()
-    if (this.runtimeState !== 'ready') return
+    const reminderDue = this.reminders.dueAt
+    const ready = this.runtimeState === 'ready'
+    if (!ready && reminderDue === null) return
     const nextRunAt = Object.values(this.activationFile.activations)
       .filter(
         (activation): activation is ScheduledTaskActivation & { nextRunAt: number } =>
@@ -1065,7 +1097,9 @@ export class ScheduledTaskService {
     const builtInDue = [...this.builtInFlows.values()]
       .map((entry) => entry.plan?.dueAt ?? null)
       .filter((dueAt): dueAt is number => dueAt !== null)
-    const earliest = [nextRunAt, ...builtInDue].filter((dueAt): dueAt is number => dueAt !== null)
+    const earliest = [reminderDue, ...(ready ? [nextRunAt, ...builtInDue] : [])].filter(
+      (dueAt): dueAt is number => dueAt !== null,
+    )
     // Registered built-in flows wake at least every 5 minutes: sleep stalls timers, and an
     // unplanned flow re-reads its settings then.
     const watching = this.builtInFlows.size > 0
@@ -1089,6 +1123,8 @@ export class ScheduledTaskService {
 
   private async handleDueOccurrences(): Promise<void> {
     if (this.updatePaused) return
+    if (this.reminders.dueAt !== null && this.reminders.dueAt <= this.now())
+      await this.reminders.tick()
     await this.enqueue(async () => {
       if (this.runtimeState !== 'ready') return
       const timestamp = this.now()
@@ -1386,6 +1422,8 @@ export class ScheduledTaskService {
   ): Promise<ScheduledTaskRun> {
     const next = { ...run, ...updates }
     await this.runStore.put(next)
+    if (this.reminders.dueAt !== null && (next.status === 'completed' || next.status === 'failed'))
+      void this.reminders.tick(next)
     this.notifyChanged(next.workspaceRef.path)
     return next
   }

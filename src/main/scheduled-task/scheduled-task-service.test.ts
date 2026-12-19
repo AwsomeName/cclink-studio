@@ -1,5 +1,6 @@
 import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
-import { createHash } from 'node:crypto'
+import { renderReminder } from '../../shared/scheduled-task/reminder'
+import { createHash, randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -33,6 +34,85 @@ afterEach(async () => {
 })
 
 describe('ScheduledTaskService', () => {
+  it('uses the Studio clock even if the Agent cannot start', async () => {
+    let now = Date.parse('2026-12-18T10:29:59+08:00')
+    const service = createService(undefined, () => now)
+    const send = vi.spyOn(service.reminders.notifications, 'send').mockReturnValue('已请求')
+    await mkdir(userDataPath, { recursive: true })
+    await service.load()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await service.reminders.start()
+      const raw = renderReminder({
+        cclink: 'reminder/1',
+        id: randomUUID(),
+        title: '作息',
+        timezone: 'Asia/Shanghai',
+        rows: [{ id: '1', rule: '每天 10:30', text: '喝水' }],
+      })
+      expect(await service.reminders.command({ action: 'create', scope: null, raw })).toMatchObject(
+        {
+          ok: true,
+        },
+      )
+      await service.markRuntimeUnavailable('离线')
+      expect(send).not.toHaveBeenCalled()
+      now += 1000
+      await vi.advanceTimersByTimeAsync(1000)
+      await service.reminders.command({ action: 'list', scope: null })
+      expect(send).toHaveBeenCalledTimes(1)
+      expect(send).toHaveBeenCalledWith('notifySchedule', '喝水', '作息', expect.anything())
+    } finally {
+      await service.stopReminders()
+      vi.useRealTimers()
+    }
+  })
+
+  it('notifies only after the referenced task has a persistent failure', async () => {
+    const run = vi.fn().mockRejectedValue(new Error('Agent 运行超时'))
+    const service = createService({ run, cancel: vi.fn(async () => {}) })
+    await service.load()
+    const saved = await service.save(createInput(false))
+    const taskId = saved.task!.definition.id
+    await writeFile(
+      join(workspacePath, '.cclink-studio/project.json'),
+      JSON.stringify({ projectId: 'project-1' }),
+    )
+    const send = vi.spyOn(service.reminders.notifications, 'send').mockReturnValue('已请求')
+    await service.reminders.start()
+    try {
+      const raw = renderReminder({
+        cclink: 'reminder/1',
+        id: randomUUID(),
+        taskId,
+        title: '周报',
+        timezone: 'Asia/Shanghai',
+        rows: [{ id: '1', rule: '每周工作总结 · 运行失败', text: '周报失败' }],
+      })
+      const result = await service.reminders.command({
+        action: 'create',
+        scope: workspacePath,
+        raw,
+      })
+      expect(result).toMatchObject({ ok: true, items: [{ enabled: true }] })
+      await service.startRuntime({} as never)
+      expect((await service.runNow({ workspacePath, taskId })).success).toBe(true)
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1), { timeout: 10000 })
+      expect(send).toHaveBeenCalledWith(
+        'notifyCondition',
+        '周报失败',
+        '周报',
+        expect.objectContaining({ scope: workspacePath }),
+      )
+      const reloaded = createService()
+      await reloaded.load()
+      expect((await reloaded.listRuns(workspacePath, taskId)).runs[0].status).toBe('failed')
+    } finally {
+      await service.stopReminders()
+      await service.stopRuntime()
+    }
+  })
+
   it('distinguishes a missing known folder from missing identity without creating either', async () => {
     const gone = join(tempDir, 'gone')
     const service = createService(

@@ -1,8 +1,18 @@
+import { RegisteredApplicationAccess } from './registered-application'
 import { app, dialog, type BrowserWindow, type Rectangle } from 'electron'
 import { watch, type FSWatcher } from 'node:fs'
 import { join, basename, dirname, sep } from 'node:path'
 import { z } from 'zod'
-import { protectsCustomSpaces } from '../agent-core/tools/space-source-protection'
+import {
+  checkProjectGitDirectory,
+  manageProject,
+  projectRemote,
+  projectIdentity,
+  projectOrigin,
+  protectProject,
+  reviewChoice,
+} from './project-app'
+import { protectsCustomSpaces, protectsProject } from '../agent-core/tools/space-source-protection'
 import type { CustomRequest, CustomStatus } from '../../shared/ipc/personal-app'
 import type { FileService } from '../fs/file-service'
 import type { WorkspaceStateService } from '../workspace/workspace-state-service'
@@ -72,6 +82,7 @@ const write = z
   })
   .strict()
 export class CustomRuntime {
+  private registered?: RegisteredApplicationAccess
   private active?: Active
   private opening?: string
   private queue = Promise.resolve()
@@ -118,6 +129,7 @@ export class CustomRuntime {
   }
   dispose() {
     this.end()
+    this.registered?.clear()
     this.forgetDownload()
     this.files.onStudioSave = undefined
   }
@@ -132,6 +144,8 @@ export class CustomRuntime {
   }
   private async verify(m: Active) {
     if (!this.valid(m)) throw new ProjectProblem('工作空间已切换')
+    if (m.choice.project && m.choice.enabled && !protectsProject(m.root))
+      throw new ProjectProblem('源码保护已失效')
     await this.spaces.verifyLocalIdentity(m.root, m.choice.id)
     if (!this.valid(m)) throw new ProjectProblem('工作空间已切换')
   }
@@ -144,12 +158,51 @@ export class CustomRuntime {
     return {
       ...m.state,
       service: m.managed?.status(!!m.access),
+      project: m.choice.project,
       enabled: m.choice.enabled,
       dirty: m.view?.dirty,
       ...(m.view?.failed ? { error: '页面运行失败，请修复源码或切回基础首页' } : {}),
     }
   }
   async handle(input: CustomRequest): Promise<CustomStatus> {
+    if (
+      input.action === 'applicationInfo' ||
+      input.action === 'applicationCheck' ||
+      input.action === 'applicationConnect'
+    ) {
+      this.registered ??= new RegisteredApplicationAccess(
+        this.spaces,
+        app.getPath('userData'),
+        app.getPath('home'),
+        (target) => {
+          if (!this.host.browserManager || this.win.isDestroyed())
+            throw Error('Browser unavailable')
+          return this.host.browserManager.localSites.grant(target)
+        },
+      )
+      return this.registered.handle(input)
+    }
+    if (input.action === 'projectRemote') {
+      const job = this.queue
+        .then(() => projectRemote(this.spaces, this.host, input))
+        .catch((e) => ({ error: issue(e) }))
+      this.queue = job.then(() => {})
+      return job
+    }
+    if (
+      input.action === 'projectDetect' ||
+      input.action === 'projectInfo' ||
+      input.action === 'projectDismiss' ||
+      input.action === 'projectSeed' ||
+      input.action === 'projectInit'
+    ) {
+      const { workspacePath, action } = input
+      const job = this.queue
+        .then(() => manageProject(this.spaces, workspacePath, action))
+        .catch((e) => ({ error: issue(e) }))
+      this.queue = job.then(() => {})
+      return job
+    }
     if (input.action === 'create') {
       if (this.creating) return { error: '正在创建工作空间' }
       this.creating = true
@@ -185,7 +238,7 @@ export class CustomRuntime {
       }
     }
     const m = this.active
-    if (input.action === 'open') this.opening = input.instance
+    if (input.action === 'open' || input.action === 'reviewProject') this.opening = input.instance
     if (input.action === 'close') {
       if (this.opening === input.instance) this.opening = undefined
       if (m?.instance === input.instance) {
@@ -197,6 +250,7 @@ export class CustomRuntime {
     }
     if (
       input.action !== 'open' &&
+      input.action !== 'reviewProject' &&
       (!m || m.instance !== input.instance || m.root !== input.workspacePath || !this.valid(m))
     )
       return { error: '空间已关闭' }
@@ -319,15 +373,30 @@ export class CustomRuntime {
   }
   private async control(input: Binding): Promise<CustomStatus> {
     const { action, workspacePath: root, instance } = input
-    if (action === 'open') {
+    if (action === 'open' || action === 'reviewProject') {
       const active = this.spaces.getActiveLocalWorkspace()
-      if (active.workspacePath !== root || dirname(root) !== (await customParent(this.spaces)))
-        throw new ProjectProblem('请先打开自定义空间')
-      if (!protectsCustomSpaces(dirname(root)))
+      if (active.workspacePath !== root) throw new ProjectProblem('请先打开当前本地项目')
+      const choice: LocalChoice =
+        action === 'reviewProject'
+          ? await reviewChoice(this.spaces, root)
+          : JSON.parse(await this.spaces.customChoices.read(root))
+      if (choice.project) {
+        if (
+          (await projectIdentity(this.spaces, root)) !== choice.id ||
+          (action === 'open' && (!choice.enabled || !protectsProject(root)))
+        )
+          throw new ProjectProblem('项目身份或源码保护失效，未加载应用')
+      } else if (
+        dirname(root) !== (await customParent(this.spaces)) ||
+        !protectsCustomSpaces(dirname(root))
+      )
         throw new ProjectProblem('当前系统未启用源码保护，已停用自定义页面')
-      const choice: LocalChoice = JSON.parse(await this.spaces.customChoices.read(root))
       await this.spaces.verifyLocalIdentity(root, choice.id)
-      if (this.opening !== instance) return {}
+      if (
+        this.opening !== instance ||
+        active.generation !== this.spaces.getActiveLocalWorkspace().generation
+      )
+        return {}
       this.end()
       const m: Active = {
         root,
@@ -344,6 +413,19 @@ export class CustomRuntime {
       }
       this.active = m
       await this.verify(m)
+      this.watch(m)
+      await this.inspect(m)
+      if (choice.project) {
+        const origin = await projectOrigin(root)
+        await this.verify(m)
+        if (origin !== choice.origin) {
+          // Bind the next preview to the new origin. Only apply may save a new approval.
+          choice.origin = origin
+          choice.approved = ''
+          m.state.origin = origin
+          m.state.error = 'Git 来源已变化，请重新预览并确认此版本。'
+        }
+      }
       try {
         const pkg = await ServicePackage.inspect(
           root,
@@ -373,6 +455,7 @@ export class CustomRuntime {
             }
           },
         )
+        if (!this.valid(m)) return {}
         if (pkg) {
           m.managed = new ChecklistService(pkg)
           m.managed.onDisconnect = () => this.clearAccess(m)
@@ -381,8 +464,7 @@ export class CustomRuntime {
         m.state.serviceError =
           e instanceof ProjectProblem ? e.message : '未通过托管服务校验，仅可使用页面'
       }
-      this.watch(m)
-      await this.inspect(m)
+      await this.verify(m)
       if (m.state.git && !m.state.exists) Object.assign(m.state, await gitVersion(root))
       if (m.state.git && m.state.exists) {
         const src = await sources(root)
@@ -394,7 +476,8 @@ export class CustomRuntime {
           version.head === choice.head
         )
           await this.render(m, src, 'restore')
-        else if (choice.initialReview) await this.render(m, src, 'preview')
+        else if (action === 'reviewProject' || choice.initialReview)
+          await this.render(m, src, 'preview')
         else {
           Object.assign(m.state, version)
           m.state.changed = true
@@ -418,7 +501,8 @@ export class CustomRuntime {
     if (action === 'enableEditor') {
       await this.verify(m)
       if (!m.state.git || !m.state.exists) throw new ProjectProblem('请先准备 Git 和页面源码')
-      if (!m.choice.enabled) throw new ProjectProblem('请先预览并启用此版本')
+      if (!m.choice.enabled || (m.choice.project && !m.live))
+        throw new ProjectProblem('请先预览并启用此版本')
       m.allowed = true
       delete m.state.error
       return this.status(m)
@@ -484,6 +568,8 @@ export class CustomRuntime {
     }
     if (action === 'default' || action === 'revoke') {
       if (m.live?.saving) throw new ProjectProblem('请先保存表单')
+      if (m.choice.project && !m.choice.enabled) throw new ProjectProblem('尚未启用项目应用')
+      await m.managed?.stop()
       this.drop(m)
       await this.persist(m, { ...m.choice, approved: '', enabled: false, initialReview: false })
       return this.status(m)
@@ -491,6 +577,7 @@ export class CustomRuntime {
     await this.inspect(m)
     if (!m.state.git) throw new ProjectProblem('请先恢复独立本地 Git 仓库')
     if (action === 'seed') {
+      if (m.choice.project) throw new ProjectProblem('请从项目设置添加模板')
       const hash = await seedCustom(root, basename(root))
       const src = await sources(root)
       if (src.digest !== hash) throw new ProjectProblem('模板已变化')
@@ -534,6 +621,8 @@ export class CustomRuntime {
     }
     const validate = async () => {
       await this.verify(m)
+      if (m.choice.project && (await projectOrigin(m.root)) !== m.choice.origin)
+        throw new ProjectProblem('Git 来源已变化，请重新打开项目并预览')
       const version = await gitVersion(m.root)
       if (
         m.state.digest !== input.digest ||
@@ -616,6 +705,7 @@ export class CustomRuntime {
     m.checkAt = Date.now() + 3500
     try {
       await this.verify(m)
+      if (m.choice.project) await checkProjectGitDirectory(m.root)
       if (!(await checkGit(m.root)).git) throw new ProjectProblem('请恢复本地 Git 后重新启用')
     } catch (e) {
       this.drop(m)
@@ -647,6 +737,14 @@ export class CustomRuntime {
     }
     const result = await buildCustom(src.files)
     await this.verify(m)
+    if (m.choice.project) {
+      if ((await projectOrigin(m.root)) !== m.choice.origin)
+        throw new ProjectProblem('Git 来源已变化，请重新打开项目并预览')
+      await this.verify(m)
+      if (mode === 'apply') protectProject(m.root)
+      if (mode !== 'preview' && !protectsProject(m.root))
+        throw new ProjectProblem('源码保护不可用，已阻止加载')
+    }
     const same = m.compiled?.executable === result.executable && m.live && !m.live.failed
     const preview = mode === 'preview' || (mode === 'auto' && !!result.permissions.length && !same)
     const { layout, permissions } = result
@@ -656,6 +754,7 @@ export class CustomRuntime {
       if (
         !(await checkGit(m.root)).git ||
         !matches(await gitVersion(m.root)) ||
+        (m.choice.project && (await projectOrigin(m.root)) !== m.choice.origin) ||
         (await sources(m.root)).digest !== src.digest
       )
         throw new ProjectProblem('Git 或源码已改变，请重新检查')
@@ -697,6 +796,7 @@ export class CustomRuntime {
           !(await managed.matches(m.root)) ||
           !(await checkGit(m.root)).git ||
           !matches(await gitVersion(m.root)) ||
+          (m.choice.project && (await projectOrigin(m.root)) !== m.choice.origin) ||
           (await sources(m.root)).digest !== m.liveSource?.digest ||
           !valid()
         )
@@ -806,6 +906,7 @@ export class CustomRuntime {
         m.live !== view ||
         m.view !== view ||
         !view.visible ||
+        (m.choice.project && (await projectOrigin(m.root)) !== m.choice.origin) ||
         !(await checkGit(m.root)).git ||
         m.live !== view
       )

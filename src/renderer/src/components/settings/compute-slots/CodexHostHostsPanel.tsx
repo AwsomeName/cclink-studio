@@ -18,8 +18,13 @@ import './compute-slots.css'
  */
 export function CodexHostHostsPanel({
   onOpenQuota,
+  addDialog,
 }: {
   onOpenQuota: () => void
+  addDialog?: {
+    open: boolean
+    change: (tab: 'codexhost' | 'cclink' | null) => void
+  }
 }): React.ReactElement {
   const api = window.cclinkStudio.computeSlots
   const board = useRuntimeQuotaStore((s) => s.board)
@@ -28,7 +33,13 @@ export function CodexHostHostsPanel({
   const candidate = useRuntimeQuotaStore((s) => s.candidate)
   const run = useRuntimeQuotaStore((s) => s.run)
   const store = useRuntimeQuotaStore.getState
-  const [connecting, setConnecting] = useState<CodexHostDialogMode | null>(null)
+  const [localDialog, setLocalDialog] = useState<CodexHostDialogMode | null>(null)
+  const connecting: CodexHostDialogMode | null = addDialog?.open ? { kind: 'add' } : localDialog
+  function setConnecting(mode: CodexHostDialogMode | null): void {
+    if (addDialog && (mode?.kind === 'add' || addDialog.open)) {
+      addDialog.change(mode ? 'codexhost' : null)
+    } else setLocalDialog(mode)
+  }
   const [removing, setRemoving] = useState<ComputeSlotNode | null>(null)
   const [completed, setCompleted] = useState<string | null>(null)
   const [importing, setImporting] = useState(false)
@@ -136,6 +147,7 @@ export function CodexHostHostsPanel({
       {connecting && (
         <CodexHostConnectionDialog
           mode={connecting}
+          onCclink={addDialog ? () => addDialog.change('cclink') : undefined}
           localCandidate={candidate}
           onUseLocalImport={() => {
             setConnecting(null)

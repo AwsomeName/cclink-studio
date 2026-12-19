@@ -1605,7 +1605,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     const conversation = get().conversations[id]
     if (!conversation) return false
     // ADR 0028/0030: Codex ACP is retired, and agy is only bound by Owner when it creates a session.
-    if (binding.kind === 'acp') return false
+    if (binding.kind === 'acp' && binding.implementationId !== 'opencode') return false
     if (!canChangeConversationRuntime(conversation)) return false
     if (
       agentRuntimeBindingsEqual(

@@ -85,6 +85,28 @@ export const browserIpcContracts = {
   goForward: bindIdentifier(browserIpc.goForward),
   reload: bindIdentifier(browserIpc.reload),
   clearCacheAndReload: bindIdentifier(browserIpc.clearCacheAndReload),
+  pageAction: bindBrowserParser(browserIpc.pageAction, (args) => {
+    requireArgs(args, 2, browserIpc.pageAction.channel)
+    return ipcArgs(
+      browserIdentifierSchema.parse(args[0]),
+      z.enum(['copy-url', 'open-external', 'print', 'stop']).parse(args[1]),
+    )
+  }),
+  previewScreenshot: bindBrowserParser(browserIpc.previewScreenshot, (args) => {
+    requireArgs(args, 2, browserIpc.previewScreenshot.channel)
+    return ipcArgs(
+      browserIdentifierSchema.parse(args[0]),
+      z.enum(['visible', 'full']).parse(args[1]),
+    )
+  }),
+  outputScreenshot: bindBrowserParser(browserIpc.outputScreenshot, (args) => {
+    requireArgs(args, 3, browserIpc.outputScreenshot.channel)
+    return ipcArgs(
+      browserIdentifierSchema.parse(args[0]),
+      z.string().uuid().parse(args[1]),
+      z.enum(['save', 'copy', 'discard']).parse(args[2]),
+    )
+  }),
   capturePage: bindIdentifier(browserIpc.capturePage),
   getCurrentURL: bindIdentifier(browserIpc.getCurrentURL),
   getActiveViewId: bindBrowserParser(browserIpc.getActiveViewId, (args) => {
@@ -154,7 +176,18 @@ export const browserTaskIpcContracts = {
   get: bindIdentifier(browserTaskIpc.get),
   getActiveForTab: bindIdentifier(browserTaskIpc.getActiveForTab),
   pause: bindIdentifier(browserTaskIpc.pause),
-  resume: bindIdentifier(browserTaskIpc.resume),
+  resume: bindBrowserParser(browserTaskIpc.resume, (args) => {
+    if (args.length === 1) return ipcArgs(browserIdentifierSchema.parse(args[0]))
+    requireArgs(args, 2, browserTaskIpc.resume.channel)
+    return ipcArgs(
+      browserIdentifierSchema.parse(args[0]),
+      z
+        .string()
+        .max(2048)
+        .refine((value) => /^https?:\/\//.test(value) && URL.parse(value)?.origin === value)
+        .parse(args[1]),
+    )
+  }),
   cancel: bindIdentifier(browserTaskIpc.cancel),
   finish: bindIdentifier(browserTaskIpc.finish),
   listActionLogs: bindIdentifier(browserTaskIpc.listActionLogs),

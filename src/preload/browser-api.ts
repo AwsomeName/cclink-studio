@@ -40,6 +40,11 @@ export const browserApi: BrowserApiContract = {
   goForward: (tabId) => invokeIpcContract(browserIpc.goForward, tabId),
   reload: (tabId) => invokeIpcContract(browserIpc.reload, tabId),
   clearCacheAndReload: (tabId) => invokeIpcContract(browserIpc.clearCacheAndReload, tabId),
+  pageAction: (tabId, action) => invokeIpcContract(browserIpc.pageAction, tabId, action),
+  previewScreenshot: (tabId, scope) =>
+    invokeIpcContract(browserIpc.previewScreenshot, tabId, scope),
+  outputScreenshot: (tabId, token, output) =>
+    invokeIpcContract(browserIpc.outputScreenshot, tabId, token, output),
   capturePage: (tabId) => invokeIpcContract(browserIpc.capturePage, tabId),
   getCurrentURL: (tabId) => invokeIpcContract(browserIpc.getCurrentURL, tabId),
   getActiveViewId: (workspaceKey) => invokeIpcContract(browserIpc.getActiveViewId, workspaceKey),
@@ -149,7 +154,10 @@ export const browserApi: BrowserApiContract = {
   getTask: (taskRunId) => invokeIpcContract(browserTaskIpc.get, taskRunId),
   getActiveTaskForTab: (tabId) => invokeIpcContract(browserTaskIpc.getActiveForTab, tabId),
   pauseTask: (taskRunId) => invokeIpcContract(browserTaskIpc.pause, taskRunId),
-  resumeTask: (taskRunId) => invokeIpcContract(browserTaskIpc.resume, taskRunId),
+  resumeTask: (taskRunId, origin) =>
+    origin === undefined
+      ? invokeIpcContract(browserTaskIpc.resume, taskRunId)
+      : invokeIpcContract(browserTaskIpc.resume, taskRunId, origin),
   cancelTask: (taskRunId) => invokeIpcContract(browserTaskIpc.cancel, taskRunId),
   finishTask: (taskRunId) => invokeIpcContract(browserTaskIpc.finish, taskRunId),
   listActionLogs: (taskRunId) => invokeIpcContract(browserTaskIpc.listActionLogs, taskRunId),

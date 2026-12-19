@@ -120,20 +120,25 @@ export function normalizeConversationSnapshot(
     const createdAt = Number.isFinite(conversation.createdAt) ? conversation.createdAt : updatedAt
     const grant = remoteGrantSchema.safeParse(conversation.handoff?.remote).data
     const ref = workspaceRef ?? conversation.runtime?.workspaceRef
+    const origin = importedFromSchema.safeParse(conversation.importedFrom).data
     const allowed =
       grant &&
       grant.conversationId === id &&
       conversation.id === id &&
       ref?.kind !== 'remote' &&
       conversation.runtime?.location === 'local' &&
-      !conversation.importedFrom &&
+      (conversation.importedFrom
+        ? !!origin &&
+          grant.imported?.source === origin.source &&
+          grant.imported.sessionId === origin.sessionId
+        : !grant.imported) &&
       grant.workspaceKey === (ref ? workspaceRefKey(ref) : null)
     conversations[id] = {
       ...conversation,
       handoff: allowed ? { remote: grant, auto: conversation.handoff?.auto === true } : undefined,
       remoteReview: reviewSchema.safeParse(conversation.remoteReview).data,
       handoffOrder: handoffOrderSchema.safeParse(conversation.handoffOrder).data,
-      importedFrom: importedFromSchema.safeParse(conversation.importedFrom).data,
+      importedFrom: origin,
       createdAt,
       updatedAt,
       surface: conversation.surface ?? 'assistant-panel',

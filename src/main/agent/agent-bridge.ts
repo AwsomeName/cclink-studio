@@ -61,6 +61,8 @@ import {
   DEFAULT_AGENT_RUNTIME_BINDING,
   NEW_LOCAL_AGENT_RUNTIME_BINDING,
   RETIRED_ACP_MESSAGE,
+  isOpenCode,
+  OPEN_CODE_BINDING,
   isRetiredRuntimeBinding,
   agentRuntimeBindingsEqual,
   normalizeAgentRuntimeBinding,
@@ -116,6 +118,8 @@ export interface AgentBridgeOptions {
   runtimeProvenance?: ClaudeRuntimeProvenance
   /** Parent folder for text-only ACP runtimes' own empty workspaces (ADR 0030). */
   acpWorkspaceRoot?: string
+  openCode?: import('../runtime-components/opencode-manager').OpenCodeManager
+  confirmOpenCode?: (model: string) => Promise<boolean>
   /** API 格式（当前本地 Agent 路径使用 Anthropic-compatible 配置） */
   apiFormat?: 'anthropic' | 'openai'
   /** API 基础地址（Anthropic 格式时注入为 ANTHROPIC_BASE_URL） */
@@ -181,6 +185,8 @@ export class AgentBridge {
   /** 主进程观察并验证过的 Claude session 缓存；持久信任由 runtimeStateStore 提供。 */
   private readonly trustedClaudeSessions = new Map<string, TrustedAgentSessionRecord>()
   private readonly deps: {
+    openCode?: AgentBridgeOptions['openCode']
+    confirmOpenCode?: AgentBridgeOptions['confirmOpenCode']
     playwrightBridge: PlaywrightBridge | null
     toolHost: McpToolHost
     mcpClientMgr: McpClientManager
@@ -231,6 +237,8 @@ export class AgentBridge {
     this.permissionManager = permissionManager
     this.roleRegistry = options?.roleRegistry ?? new BuiltinAgentRoleRegistry()
     this.deps = {
+      openCode: options?.openCode,
+      confirmOpenCode: options?.confirmOpenCode,
       playwrightBridge,
       toolHost,
       mcpClientMgr,
@@ -446,9 +454,18 @@ export class AgentBridge {
     if (isRetiredRuntimeBinding(effectiveRuntime)) throw new Error(RETIRED_ACP_MESSAGE)
     if (
       effectiveRuntime.kind === 'acp' &&
+      effectiveRuntime.implementationId === 'agy' &&
       !(context?.disableBuiltinTools && context.allowedTools?.length === 0)
     )
       throw new Error('Antigravity（agy）目前只用于 Bot 的纯文本步骤')
+    if (
+      isOpenCode(effectiveRuntime) &&
+      (!context?.interactiveLocalMessage ||
+        context.automaticRuntime ||
+        !ordinaryAgentChat(conversationId) ||
+        context.workspaceRef?.kind !== 'local')
+    )
+      throw Error('OpenCode 仅用于普通本地项目会话')
     this.assertNativeCommandAllowed(message, effectiveRuntime)
     this.bindConversationRuntime(conversationId, effectiveRuntime)
     const binding = this.bindConversationConfiguration(conversationId, context?.configuration)
@@ -1218,7 +1235,7 @@ export class AgentBridge {
         live.connected ||
         live.runId ||
         this.preparingRuns.has(id) ||
-        (source && source.kind !== request.from) ||
+        (source && (isOpenCode(source) ? 'opencode' : source.kind) !== request.from) ||
         (previous && previous.workspaceKey !== key) ||
         (this.conversationWorkspaceKeys.has(id) && this.conversationWorkspaceKeys.get(id) !== key)
       )
@@ -1251,7 +1268,13 @@ export class AgentBridge {
           return { target, skipped }
         }
         try {
-          if (target === 'claude-local') {
+          if (target === 'opencode') {
+            if (request.quotaRunId || request.targets.length !== 1 || workspace.kind !== 'local')
+              throw Error('OpenCode 仅支持在本地项目手动选择')
+            const status = await this.deps.openCode?.action({ action: 'status' })
+            if (!status?.version || !status.configured || !status.model)
+              throw Error('请在设置 → API Key 与连接 → 本机 OpenCode 完成安装和配置')
+          } else if (target === 'claude-local') {
             await this.prepareLocalClaude()
             if (!this.localClaudeStatus?.installed) throw Error('未安装')
           } else {
@@ -1287,7 +1310,10 @@ export class AgentBridge {
         this.sessionDiagnosticRefs.delete(this.runtime.getStatus(id).sessionId)
         this.trustedClaudeSessions.delete(id)
         this.runtime.resetSession(id)
-        this.bindConversationRuntime(id, { kind: target })
+        this.bindConversationRuntime(
+          id,
+          target === 'opencode' ? OPEN_CODE_BINDING : { kind: target },
+        )
         this.conversationWorkspaceKeys.set(id, key)
         return { target, skipped }
       }
@@ -1324,8 +1350,8 @@ export class AgentBridge {
       const bound = this.bindConversationRuntime(conversationId, runtimeBinding)
       this.bindConversationConfiguration(conversationId, configuration)
       this.bindConversationSkills(conversationId, skills)
-      // ACP session ids are never restored across Studio restarts (no trusted record).
-      if (sessionId === null || bound.kind === 'acp') {
+      // Only the interactive OpenCode profile has a trusted ACP session record.
+      if (sessionId === null || (bound.kind === 'acp' && !isOpenCode(bound))) {
         this.runtime.restoreConversation(conversationId, null)
         return
       }
@@ -2115,7 +2141,8 @@ export class AgentBridge {
   }
 
   private async rememberTrustedClaudeSession(conversationId: string): Promise<void> {
-    if (this.getConversationRuntimeBinding(conversationId).kind === 'acp') return
+    const runtime = this.getConversationRuntimeBinding(conversationId)
+    if (runtime.kind === 'acp' && !isOpenCode(runtime)) return
     const sessionId = this.runtime.getStatus(conversationId).sessionId?.trim()
     const compatibilityFingerprint = this.getConversationCompatibilityFingerprint(conversationId)
     if (!sessionId || !compatibilityFingerprint) return
@@ -2125,6 +2152,7 @@ export class AgentBridge {
       compatibilityFingerprint,
       workspaceKey: this.conversationWorkspaceKeys.get(conversationId) ?? null,
       runtimeBindingKey: this.getRuntimeBindingKey(conversationId),
+      ...('selection' in runtime && runtime.selection ? { selection: runtime.selection } : {}),
       updatedAt: Date.now(),
     }
     this.trustedClaudeSessions.set(conversationId, record)
@@ -2156,10 +2184,26 @@ export class AgentBridge {
     requestedBinding?: AgentRuntimeBinding,
     preparationRunId?: string,
   ): AgentRuntimeBinding {
-    const binding = normalizeAgentRuntimeBinding(
+    let binding = normalizeAgentRuntimeBinding(
       requestedBinding ?? this.conversationRuntimeBindings.get(conversationId),
     )
     const current = this.conversationRuntimeBindings.get(conversationId)
+    const registry = this.deps.openCode?.connections
+    if (registry && (isOpenCode(binding) || binding.kind === 'claude-code')) {
+      const usage = isOpenCode(binding) ? 'opencode' : 'claude'
+      const trusted = this.runtimeStateStore.getSession(conversationId)
+      const remembered =
+        trusted?.runtimeBindingKey === (usage === 'opencode' ? 'acp:opencode' : 'claude-code')
+          ? trusted.selection
+          : undefined
+      const prior =
+        current?.kind === binding.kind && 'selection' in current ? current.selection : undefined
+      const selection = binding.selection ?? prior ?? remembered ?? registry.preferred(usage)
+      if (selection) {
+        registry.resolve(usage, selection)
+        binding = { ...binding, selection }
+      }
+    }
     if (isRetiredRuntimeBinding(binding)) {
       // Retired (ADR 0028): keep the label for history, never start codex-acp.
       if (current && !agentRuntimeBindingsEqual(current, binding))
@@ -2203,29 +2247,39 @@ export class AgentBridge {
               codexHome: codexHomeDirectory(),
             },
           }
-        : binding.kind === 'acp' && binding.implementationId === 'agy'
+        : isOpenCode(binding)
           ? {
-              type: 'local-acp',
-              acp: { implementationId: 'agy', workspaceRoot: this.acpWorkspaceRoot },
+              type: 'local-opencode',
+              createUsageObserver: this.deps.usageLedgerService?.startModelRun,
+              manager: this.deps.openCode,
+              selection: binding.selection,
+              confirm: this.deps.confirmOpenCode,
             }
-          : binding.kind === 'claude-local'
+          : binding.kind === 'acp' && binding.implementationId === 'agy'
             ? {
-                type: 'local-claude-code',
-                claudeCode: {
-                  credentialMode: 'own-login',
-                  onRateLimit: this.deps.onLocalClaudeRateLimit,
-                  claudeCodePath: this.localClaudeStatus?.path ?? undefined,
-                  runtimeError: this.localClaudeStatus?.error,
-                  getWorkspacePath: this.getWorkspacePath,
-                  createUsageObserver: this.deps.usageLedgerService?.startModelRun,
-                  hostContext: {
-                    hostName: 'CCLink Studio',
-                    mcpServerName: 'cclink_studio',
-                    androidControllerName: 'CCLink Studio',
-                  },
-                },
+                type: 'local-acp',
+                acp: { implementationId: 'agy', workspaceRoot: this.acpWorkspaceRoot },
               }
-            : this.buildBackendConfigFromCurrentAgent(),
+            : binding.kind === 'claude-local'
+              ? {
+                  type: 'local-claude-code',
+                  claudeCode: {
+                    credentialMode: 'own-login',
+                    onRateLimit: this.deps.onLocalClaudeRateLimit,
+                    claudeCodePath: this.localClaudeStatus?.path ?? undefined,
+                    runtimeError: this.localClaudeStatus?.error,
+                    getWorkspacePath: this.getWorkspacePath,
+                    createUsageObserver: this.deps.usageLedgerService?.startModelRun,
+                    hostContext: {
+                      hostName: 'CCLink Studio',
+                      mcpServerName: 'cclink_studio',
+                      androidControllerName: 'CCLink Studio',
+                    },
+                  },
+                }
+              : this.buildBackendConfigFromCurrentAgent(
+                  binding.kind === 'claude-code' ? binding.selection : undefined,
+                ),
     )
     this.conversationRuntimeBindings.set(conversationId, binding)
     return binding
@@ -2322,8 +2376,33 @@ export class AgentBridge {
     })
   }
 
-  private buildBackendConfigFromCurrentAgent(): BackendConfig {
-    return this.defaultAgentConfig
+  private buildBackendConfigFromCurrentAgent(
+    selection?: import('../../shared/model-connections').ModelSelection,
+  ): BackendConfig {
+    const config = this.defaultAgentConfig
+    const registry = this.deps.openCode?.connections
+    if (config.type === 'local-claude-code' && registry && selection) {
+      const { item } = registry.resolve('claude', selection)
+      return {
+        ...config,
+        claudeCode: {
+          ...config.claudeCode,
+          ...(config.claudeCode?.runtimeErrorCode === 'AUTH_REQUIRED'
+            ? { runtimeError: undefined, runtimeErrorCode: undefined }
+            : {}),
+          apiKey: undefined,
+          apiBaseUrl: undefined,
+          modelName: selection.model,
+          connection: {
+            registry,
+            selection,
+            label: item.label,
+            confirm: this.deps.confirmOpenCode,
+          },
+        },
+      }
+    }
+    return config
   }
 
   private getConversationRuntimeBinding(conversationId: string): AgentRuntimeBinding {
@@ -2334,6 +2413,12 @@ export class AgentBridge {
     const binding = this.getConversationRuntimeBinding(conversationId)
     if (binding.kind === 'claude-local')
       return createHash('sha256').update('claude-local|own-login|v1').digest('hex')
+    if ('selection' in binding && binding.selection) {
+      if (!binding.selection.generation.startsWith('v1-'))
+        return createHash('sha256')
+          .update(JSON.stringify([binding.kind, binding.selection]))
+          .digest('hex')
+    }
     if (binding.kind === 'claude-code') return this.sessionCompatibilityFingerprint
     if (binding.kind === 'codex')
       return createHash('sha256').update('codex-app-server|studio-v1').digest('hex')

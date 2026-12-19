@@ -76,6 +76,24 @@
 
 两组红色数字此前均未出现在对话里。两端对四张图片的 data URL 计算完整 SHA-256，逐一匹配，前缀为 `3753a7c29064`、`a73b1e5264d3`、`86ede106e7ea`、`dcfbef774d55`。本机三次输入分别为 2、4、0 张图，远端两次输入分别为 2、2 张图。Studio 只记录五条用户消息。测试使用临时配置，未验证物理双机或独立账户。
 
+## 8　历史会话和长对话，2026-12-19
+
+在隔离的 Studio 本地项目写入五种会话快照，每条 42 条图文消息，超过 12000 字。第 1、17、41 条分别包含随机口令、灯塔代号和收尾代号。第 3 条附一张随机双色数字图，使用 Studio 消息图片存储。重启后从会话列表打开。旧版默认会话从未加后缀的 ID 开始，经过实际的工作空间隔离。导入副本含来源信息。未使用用户的真实历史正文，也未测试外部 CLI 的原始导入过程。
+
+1. 将 CodexHost 移至本机 Codex 后面并授权一次，关闭自动接力，手动切到主机并重启。用文字问开场口令和蓝色数字。手动切回本机并重启，追问灯塔代号和之前没提到的红色数字。
+2. 开启自动接力，在下一次本机执行时模拟订阅耗尽。主机接手后按顺序答出三处代号。恢复本机真实 CLI 并重启，追问上次回答的最后一个代号，核对仍在远端且答案带上 /NEXT。
+3. 用全新数据将主机排第一、本机第二。主机读出开场口令和蓝色数字，重启后追问灯塔代号和红色数字。模拟主机在这轮耗尽，本机自动接手。再重启，要求本机复述红色数字并加上 /NEXT。
+
+| 会话 | 手动到主机 | 手动回本机 | 本机耗尽后主机回答的第三项 | 主机耗尽后本机回答 | 两端接手后重启追问 |
+| --- | --- | --- | --- | --- | --- |
+| 普通历史 | PXF5693C/432598 | MKA375C9/786353 | TX2A43E3 | MKDDA140/525178 | 通过 |
+| 旧版默认 | PXC13063/595496 | MK830E0A/414656 | TXECE1F7 | MKE44789/659878 | 通过 |
+| Codex 恢复 | PXAF9D9A/126490 | MKAE100E/904626 | TXDACE86 | MKAAC7E5/774549 | 通过 |
+| 外部导入 | PX314825/438030 | MK9B845C/577912 | TXCC8F06 | MKEE9167/742429 | 通过 |
+| Codex 恢复副本 | PXA5FA23/754821 | MKD04175/500581 | TXBD55B2 | MKB00829/510328 | 通过 |
+
+每次交接都对照原测试图的 data URL 核验完整 SHA-256。重启后的续问未重复上传图片。模型回复来自真实 GPT，使用本机独立回环 CodexHost，只有额度错误为模拟。没有验证物理双机、独立订阅、任意长对话无损恢复或未留存原图的还原。超出预算的内容会被截断，只有元数据的旧图需重新添加。
+
 ## 复测
 
 先构建桌面应用。脚本需要 Playwright 与 Electron，默认模式会使用本机真实订阅。运行隔离接口模式时，将环境变量 `STUDIO_TEST_CLAUDE_PATH` 指向本机可执行的 Claude Code。每次运行使用临时 Studio 数据和空项目，结束后清理。真实 CLI 的自身历史沿用其配置。
@@ -90,3 +108,5 @@
 - 设置上述 `STUDIO_TEST_HOST_RUNTIME` 后运行 `node scripts/agent-handoff-smoke.mjs --host-quota --images --restart`，验证真实图片接力、重启、纯图片续发、历史追问和切回本机。
 - 设置上述 `STUDIO_TEST_HOST_RUNTIME` 后运行 `node scripts/agent-handoff-smoke.mjs --reverse-images --restart`，验证只发给主机的图片在重启和反向接力后可供本机追问。需要本机 PATH 中的真实 Codex。
 - 设置上述 `STUDIO_TEST_HOST_RUNTIME` 后运行 `node scripts/agent-handoff-smoke.mjs --manual-images --restart`。需要 PATH 中的真实 Codex。验证双向手动切换、图片指纹和两次重启后的追问。
+
+- 设置上述 `STUDIO_TEST_HOST_RUNTIME` 后运行 `node scripts/agent-handoff-smoke.mjs --history`，覆盖五种历史会话的手动往返、本机耗尽和重启。再运行 `node scripts/agent-handoff-smoke.mjs --history --remote-limit-history`，覆盖反向耗尽和重启。两次均使用真实 GPT 额度。

@@ -1,5 +1,7 @@
 import { getKicadSurface } from '../../features/eda/kicad-surface'
 import type { Command } from '../../stores/command-store'
+import { useAppPageStore } from '../../stores/app-page-store'
+import { useWorkspaceStore } from '../../stores/workspace-store'
 import { useTabStore } from '../../stores/tab-store'
 import {
   getEditorContextSurface,
@@ -48,6 +50,21 @@ function resolveSaveAsTab(context?: CommandContext) {
 
 export function createWorkbenchCommands(): Command[] {
   return [
+    {
+      id: 'workbench.wechatInbox',
+      label: '个人微信',
+      category: '工作台',
+      risk: 'read',
+      enabled: () => ({
+        enabled: useWorkspaceStore.getState().activeWorkspaceRef.kind === 'local',
+        reason: '请先打开本地项目',
+      }),
+      action: () => {
+        if (useWorkspaceStore.getState().activeWorkspaceRef.kind === 'local') {
+          useAppPageStore.getState().openWechat()
+        }
+      },
+    },
     {
       id: 'workbench.showCommands',
       label: '显示命令面板',

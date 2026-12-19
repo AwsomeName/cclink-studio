@@ -78,6 +78,7 @@ export type ContextTarget =
       workspaceKey: string | null
       conversationId: string
       messageId: string
+      panelId?: string
       codeBlock?: { contentIndex: number; line: number }
     }
   | {

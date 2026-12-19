@@ -1,3 +1,7 @@
+import {
+  ApplicationConfirmation,
+  useRegisteredSite,
+} from '../../features/personal-app/RegisteredApplication'
 import { WorkspaceSettingsForm } from '../../features/workspace-open/WorkspaceSettingsForm'
 import { ProjectProgressView } from '../../features/workspace-open/ProjectProgressView'
 import { CodexHostFileViewer } from '../../features/codexhost-workspace/CodexHostFileViewer'
@@ -11,6 +15,8 @@ import {
 } from '../../features/remote-desktop/desktop-keep-alive'
 import { CompanyWorkbench } from '../../features/company-workspace/CompanyWorkbench'
 import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
+import { ProjectAppControls } from '../../features/personal-app/ProjectAppControls'
+import { useCustomNavigation } from '../../features/personal-app/custom-navigation'
 import { CustomHome } from '../../features/personal-app/CustomHome'
 import { PersonalAppHome } from '../../features/personal-app/PersonalAppHome'
 import { useSpacePanel } from '../../features/personal-app/SpaceAgentPanel'
@@ -131,9 +137,18 @@ export function WorkbenchContent({
     personal.workspacePath === activeWorkspaceRef.path
       ? personal.workspacePath
       : undefined
-  const customPath = useWorkspaceStore((s) =>
+  const review = useCustomNavigation((s) => s.review)
+  const registeredPath = useWorkspaceStore((s) =>
     s.settingsSnapshot?.customSpace ? s.settingsSnapshot.workspacePath : undefined,
   )
+  const reviewing =
+    review?.generation === workspaceGeneration &&
+    review.root === (activeWorkspaceRef.kind === 'local' ? activeWorkspaceRef.path : undefined) &&
+    !registeredPath
+  const customPath = reviewing ? review.root : registeredPath
+  const site = useRegisteredSite()
+  const showCustom = !site || reviewing || site.page === 'custom'
+  const confirming = site?.page === 'review' && !reviewing
   const custom = activeWorkspaceRef.kind === 'local' && customPath === activeWorkspaceRef.path
   const customSettings =
     activeTab?.type === 'settings' && activeTab.settingsSection === 'personalization'
@@ -170,15 +185,21 @@ export function WorkbenchContent({
           <CustomHome
             key={customPath + ':' + workspaceGeneration}
             root={customPath}
+            review={reviewing}
             settings={customSettings}
-            visible={showHome || customSettings}
+            visible={(showHome && showCustom) || customSettings}
           />
         )}
-        {!custom &&
+        {showHome && confirming && site && (
+          <ApplicationConfirmation key={site.application.revision} site={site} />
+        )}
+        {(!custom || !showCustom) &&
+          !confirming &&
           (showHome ||
             (spacePath && homeTab && tabs.some((t) => t.settingsSection === 'personalization'))) &&
           activeWorkspaceRef.kind !== 'global' && (
             <div style={showHome ? { display: 'contents' } : { display: 'none' }}>
+              {showHome && !site && <ProjectAppControls />}
               <WorkspaceHome key={(homeTab?.id ?? '') + (spacePath ? revision : '')} />
             </div>
           )}

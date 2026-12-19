@@ -102,13 +102,14 @@ it('routes the selected AI, machine consent, follow-up, stop and session switchi
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
   const host = document.createElement('div')
   const root = createRoot(host)
+  const previousWorkspace = useWorkspaceStore.getState()
+  useWorkspaceStore.getState().commitActiveWorkspace(ref)
   try {
     await act(async () => root.render(<CodexHostAgentPanel workspaceRef={ref} />))
     expect(model.runtime).toBe('remote')
     expect(model.notices.map((n) => n.id)).toContain('gate')
     const toolbar = () => {
-      const bar = model.composer.actionBar
-      if (bar.kind !== 'simple') throw new Error('wrong toolbar')
+      const bar = model.composer.toolbar.runtime
       return bar
     }
     expect(toolbar().selector?.options).toEqual([
@@ -125,8 +126,7 @@ it('routes the selected AI, machine consent, follow-up, stop and session switchi
     })
     expect(model.composer.canSubmit).toBe(true)
     await act(async () => toolbar().action?.onInvoke())
-    const bar = model.composer.actionBar
-    if (bar.kind !== 'simple') throw new Error('wrong toolbar')
+    const bar = model.composer.toolbar.runtime
     await act(async () => {
       bar.selector?.onChange('cursor-cli')
       model.composer.onChange('hello')
@@ -141,13 +141,14 @@ it('routes the selected AI, machine consent, follow-up, stop and session switchi
     )
     expect(api.setChatEnabled).toHaveBeenCalledWith({ machineId: 'mac', enabled: true })
     expect(api.createSession).toHaveBeenCalledWith({ ref, harness: 'cursor-cli', text: 'hello' })
-    expect(toolbar()).toMatchObject({ hint: 'Cursor CLI', location: { label: '在 Mac 上运行' } })
+    expect(toolbar().label).toBe('Cursor CLI')
+    expect(model.header.device?.name).toBe('Mac')
     expect(toolbar().selector).toBeUndefined()
     await act(async () => model.composer.onChange('continue'))
     await act(async () => model.composer.onSubmit())
     expect(api.sendMessage).toHaveBeenCalledWith({ sessionId: 's', text: 'continue' })
     expect(model.composer.submitting).toBe(true)
-    expect(model.composer.allowQueueWhileRunning).toBe(true)
+    expect(model.composer.submitLabel).toBe('加入队列')
     for (const message of ['next', 'later']) {
       await act(async () => model.composer.onChange(message))
       expect(model.composer.canSubmit).toBe(true)
@@ -190,6 +191,7 @@ it('routes the selected AI, machine consent, follow-up, stop and session switchi
     expect(model.composer.value).toBe('unsent')
   } finally {
     await act(async () => root.unmount())
+    useWorkspaceStore.setState(previousWorkspace, true)
     confirm.mockRestore()
     Reflect.deleteProperty(window, 'cclinkStudio')
     vi.unstubAllGlobals()
@@ -364,6 +366,8 @@ it('continues another client’s session: older pages, permission, and a turn al
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
   const host = document.createElement('div')
   const root = createRoot(host)
+  const previousWorkspace = useWorkspaceStore.getState()
+  useWorkspaceStore.getState().commitActiveWorkspace(ref)
   try {
     await act(async () =>
       root.render(
@@ -408,6 +412,7 @@ it('continues another client’s session: older pages, permission, and a turn al
     expect(model.composer.value).toBe('')
   } finally {
     await act(async () => root.unmount())
+    useWorkspaceStore.setState(previousWorkspace, true)
     confirm.mockRestore()
     Reflect.deleteProperty(window, 'cclinkStudio')
     vi.unstubAllGlobals()

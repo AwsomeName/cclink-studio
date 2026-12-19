@@ -18,6 +18,15 @@ export const WAIT_FOR_STOP = '等待当前任务停止确认；原队列保持�
 export const EDIT_PAUSE = '正在编辑待发送消息；重新发送后点击继续队列'
 export const STOP_PAUSE = '已手动停止，请确认后继续队列'
 
+// The last waiting message is temporarily in the composer. Preserve its manual
+// resume requirement even if a transport refresh sees an empty outbox.
+export function editingLastQueuedMessage(queue: {
+  items: readonly QueueMessage[]
+  pauseReason?: string | null
+}) {
+  return !queue.items.length && queue.pauseReason === EDIT_PAUSE
+}
+
 export function queueFull(items?: readonly QueueMessage[]) {
   return (items?.length ?? 0) >= QUEUE_LIMIT
 }

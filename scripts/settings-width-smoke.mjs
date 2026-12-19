@@ -65,7 +65,7 @@ try {
   // Background jobs must not reach the real CLIs and spend the user's quota.
   const bin = join(root, 'bin')
   await mkdir(bin)
-  for (const name of ['codex', 'claude', 'agy'])
+  for (const name of ['codex', 'claude', 'agy', 'opencode'])
     await writeFile(join(bin, name), '#!/bin/sh\nexit 1\n', { mode: 0o700 })
   const page = await session.launch({ PATH: `${bin}:${process.env.PATH}` })
   await firstUse(session, { disableAutomation: true })
@@ -73,17 +73,17 @@ try {
   await page.getByRole('button', { name: '项目设置', exact: true }).last().click()
   await page.getByRole('region', { name: '项目基本信息' }).waitFor()
   await page.waitForTimeout(800)
-  for (const width of [2000, 1280]) {
+  const project = page.locator('.project-settings-page')
+  for (const width of [2000, 1280, 820, 530]) {
     await resize(page, width)
-    const result = await measure(
-      page.locator('.project-settings-page'),
-      ':scope > .workspace-settings-form',
-    )
+    assert(await project.isVisible(), `Project settings disappeared at ${width}px`)
+    const result = await measure(project, ':scope > .workspace-settings-form')
     check(`${width}-项目设置`, result)
     console.log(`项目设置 ${width}: ${result.columns}`)
     await shot(page, `${width}-project-settings`)
   }
 
+  await resize(page, 1280)
   const bot = await page.evaluate(() =>
     window.cclinkStudio.ownerProfiles.create({
       name: '宽度验收',
@@ -103,30 +103,87 @@ try {
     .click()
   const botBody = page.locator(`[data-owner-settings="${bot.id}"] .own-instance-body`)
   await botBody.waitFor()
-  for (const width of [2400, 1280]) {
+  await botBody.getByRole('button', { name: '编辑资料', exact: true }).click()
+  // A very narrow multi-tab strip must not oscillate between showing and hiding +N.
+  for (const width of [2400, 1280, 820, 640, 530, 1280]) {
     await resize(page, width)
+    assert(await botBody.isVisible(), `Bot settings disappeared at ${width}px`)
+    const editor = botBody.locator('.own-profile-edit')
+    const fills = await editor.evaluate((el) => {
+      const section = el.parentElement
+      return Math.abs(el.offsetWidth - section.clientWidth) <= 1 && el.scrollWidth <= el.clientWidth
+    })
+    if (!fills) problems.push(`${width}-Bot profile editor does not fit its section`)
     const result = await measure(botBody, ':scope > *')
     check(`${width}-Bot 设置`, result)
     console.log(`Bot 设置 ${width}: ${result.columns}`)
     await shot(page, `${width}-bot-settings`)
   }
 
-  await page.getByRole('button', { name: 'Studio 设置', exact: true }).click()
+  // My Space has a fixed short title and does not render the Git sync setup form.
+  const longName = 'width-' + 'abcdefgh'.repeat(8)
+  const folder = join(session.home, longName)
+  await mkdir(join(folder, '.cclink-studio'), { recursive: true })
+  await writeFile(
+    join(folder, '.cclink-studio', 'workspace-settings.json'),
+    JSON.stringify({ version: 1, name: longName, type: 'general' }),
+  )
+  await session.pickDirectory(folder)
+  await page.getByRole('button', { name: '新建或打开项目', exact: true }).click()
+  await page.getByRole('button', { name: /打开文件夹 · 从本地文件夹打开已有项目/ }).click()
+  await page.locator(`[data-project-path="${folder}"]`).first().waitFor()
+  await page.getByRole('button', { name: '项目设置', exact: true }).last().click()
+  await project.locator('.project-sync-scope').waitFor()
+  await project.locator('.project-sync-advanced summary').click()
+  await project.getByRole('button', { name: '新建提醒', exact: true }).click()
+  await project.getByLabel('开始日期').waitFor()
+  for (const width of [1280, 820, 530]) {
+    await resize(page, width)
+    const result = await measure(project, ':scope > .workspace-settings-form')
+    check(`${width}-长项目名`, result)
+    console.log(`长项目名与同步设置 ${width}: ${result.columns}`)
+  }
+
+  const settingsButton = page.getByRole('button', { name: 'Studio 设置', exact: true })
+  for (const width of [801, 800, 640, 440, 530]) {
+    await resize(page, width)
+    const reachable = await settingsButton.evaluate((button) => {
+      const rect = button.getBoundingClientRect()
+      return [rect.left + 4, rect.right - 4].every((x) =>
+        button.contains(document.elementFromPoint(x, rect.top + rect.height / 2)),
+      )
+    })
+    assert(reachable, `Studio settings button obscured at ${width}px`)
+  }
+  await settingsButton.click()
   const items = page.locator('.settings-nav-item')
   await items.first().waitFor()
   for (const [width, height] of [
     [2000, 850],
     [1280, 1400],
     [900, 850],
+    [640, 850],
+    [530, 850],
   ]) {
     await resize(page, width, height)
     const columns = new Set()
     const titles = new Map()
     for (let i = 0; i < (await items.count()); i++) {
       await items.nth(i).click()
-      await page.waitForTimeout(500)
+      await page.waitForTimeout(250)
       const content = page.locator('.settings-content')
-      const name = `${width}-${await content.getAttribute('data-section')}`
+      const section = await content.getAttribute('data-section')
+      const name = `${width}-${section}`
+      if (['provider-keys', 'agent-models', 'search-service'].includes(section)) {
+        const detail = content.locator('.mc-detail')
+        await detail.waitFor()
+        const fits = await detail.evaluate((el) => {
+          const fieldset = el.parentElement.getBoundingClientRect()
+          const rect = el.getBoundingClientRect()
+          return Math.abs(fieldset.right - rect.right) <= 1 && el.scrollWidth <= el.clientWidth
+        })
+        if (!fits) problems.push(`${name}: provider detail does not fit`)
+      }
       // Folded groups included: every row's content must line up with the block that holds it.
       const stray = await content.evaluate((el) => {
         el.querySelectorAll('details').forEach((details) => (details.open = true))
@@ -147,11 +204,63 @@ try {
       result.columns.forEach((column) => columns.add(column))
       const title = await content.evaluate((el) => {
         const rect = el.querySelector('h1, h2').getBoundingClientRect()
-        return Math.round(rect.top + rect.height / 2 - el.getBoundingClientRect().top)
+        return Math.round(
+          rect.top + el.scrollTop + rect.height / 2 - el.getBoundingClientRect().top,
+        )
       })
       titles.set(name, title)
       await shot(page, name)
-      if (name.endsWith('-model-usage'))
+      if (section === 'reminders') {
+        await content.getByRole('button', { name: '新建提醒', exact: true }).click()
+        await content.getByLabel('开始日期').waitFor()
+        check(name + '-form', await measure(content, ':scope > *'))
+      }
+      if (section === 'shortcuts') {
+        const gap = await content.locator('.keybindings-toolbar').evaluate((bar) => {
+          const search = bar.querySelector('input').getBoundingClientRect()
+          const reset = bar.querySelector('button').getBoundingClientRect()
+          return reset.left - search.right - parseFloat(getComputedStyle(bar).columnGap)
+        })
+        if (Math.abs(gap) > 1) problems.push(`${name}: unused search space ${gap}px`)
+      }
+      if (section === 'connections') {
+        const services = await content.locator('.connections-services button').all()
+        assert(services.length > 0, 'No connection services rendered')
+        for (const service of services) {
+          await service.click()
+          const detail = content.locator('.connections-detail')
+          await detail.waitFor()
+          const fits = await detail.evaluate((el) => {
+            const layout = el.parentElement.getBoundingClientRect()
+            const rect = el.getBoundingClientRect()
+            return Math.abs(rect.right - layout.right) <= 1 && el.scrollWidth <= el.clientWidth
+          })
+          if (!fits) problems.push(`${name}: service ${await service.innerText()} does not fit`)
+        }
+      }
+      if (section === 'agent-capabilities') {
+        await content
+          .locator('.agent-module-expand[title="展开工具列表"]')
+          .evaluateAll((buttons) => {
+            for (const button of buttons) button.click()
+          })
+        await content.locator('.agent-capabilities-add-button').click()
+        await content.locator('.agent-mcp-form').waitFor()
+        check(name + '-expanded', await measure(content, ':scope > *'))
+      }
+      if (section === 'remote-devices') {
+        await content.getByRole('button', { name: '＋ 添加主机' }).click()
+        const dialog = page.locator('.cs-connect-dialog')
+        const fits = await dialog.evaluate((el) => {
+          const rect = el.getBoundingClientRect()
+          return (
+            rect.left >= 0 && rect.right <= window.innerWidth && el.scrollWidth <= el.clientWidth
+          )
+        })
+        if (!fits) problems.push(`${name}: host dialog does not fit`)
+        await dialog.getByRole('button', { name: '取消' }).click()
+      }
+      if (section === 'model-usage')
         assert.equal(
           await content.getByText(/^0 次调用/).count(),
           1,

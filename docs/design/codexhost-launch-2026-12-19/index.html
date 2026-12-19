@@ -1,0 +1,527 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Studio · 用 CodexHost 打开 Codex</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --ink: #edf0f5;
+      --sub: #adb6c3;
+      --line: #353b43;
+      --blue: #89c9ff;
+      --mint: #68d7bb;
+      --gold: #f1c57b;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #101216;
+      color: var(--ink);
+      font:
+        14px/1.6 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+    }
+    button,
+    select {
+      font: inherit;
+      color: inherit;
+      background: #2b313a;
+      border: 1px solid #404850;
+      border-radius: 6px;
+      padding: 7px 13px;
+      cursor: pointer;
+    }
+    button:hover,
+    select:hover {
+      filter: brightness(1.17);
+    }
+    :focus-visible {
+      outline: 2px solid var(--blue);
+      outline-offset: 4px;
+    }
+    button.primary {
+      background: #1575c2;
+      border-color: #2683ce;
+      color: #fff;
+      font-weight: 500;
+    }
+    button:disabled {
+      opacity: 0.48;
+      cursor: default;
+    }
+    h1,
+    h2,
+    h3,
+    p {
+      margin: 0;
+    }
+    h1 {
+      font-size: 23px;
+      font-weight: 600;
+    }
+    h2 {
+      font-size: 17px;
+    }
+    h3 {
+      font-size: 15px;
+    }
+    p,
+    small,
+    .sub {
+      color: var(--sub);
+    }
+    small {
+      font-size: 12px;
+    }
+    .row,
+    header,
+    nav,
+    footer,
+    .actions,
+    .appbar,
+    .machine {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .spacer {
+      flex: 1;
+    }
+    svg {
+      width: 19px;
+      height: 19px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.65;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      vertical-align: middle;
+      flex: none;
+    }
+    .wrap {
+      width: min(1060px, 94%);
+      margin: 4vh auto;
+    }
+    header {
+      margin-bottom: 18px;
+      font-size: 13px;
+    }
+    header b {
+      color: var(--blue);
+      font-size: 14px;
+    }
+    header select {
+      max-width: 100%;
+    }
+    .shell {
+      border: 1px solid #3c424b;
+      border-radius: 13px;
+      overflow: hidden;
+      background: #1b1e23;
+      box-shadow: 0 20px 52px #0003;
+    }
+    .appbar {
+      border-bottom: 1px solid var(--line);
+      background: #22262b;
+      padding: 12px 19px;
+      font-size: 13px;
+    }
+    .dots {
+      font-size: 10px;
+      letter-spacing: 4px;
+      color: #6f7884;
+      margin-right: 10px;
+    }
+    main {
+      padding: 33px 6% 38px;
+    }
+    nav {
+      color: var(--sub);
+      font-size: 13px;
+      gap: 9px;
+      margin-bottom: 9px;
+    }
+    nav svg {
+      width: 16px;
+    }
+    .box {
+      margin: 22px 0 0;
+      border: 1px solid #3c424b;
+      border-radius: 10px;
+      overflow: hidden;
+      background: #22262d;
+    }
+    .machine {
+      padding: 21px 23px;
+      border-bottom: 1px solid var(--line);
+      gap: 14px;
+    }
+    .art {
+      display: grid;
+      place-items: center;
+      border-radius: 11px;
+      width: 51px;
+      height: 51px;
+      color: var(--blue);
+      background: #26384a;
+    }
+    .art svg {
+      width: 31px;
+      height: 31px;
+    }
+    .status {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 13px;
+      color: var(--mint);
+    }
+    .status:before {
+      content: '';
+      width: 7px;
+      height: 7px;
+      background: currentColor;
+      border-radius: 50%;
+    }
+    .warn {
+      color: var(--gold);
+    }
+    .note {
+      color: var(--blue);
+    }
+    .detail {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 14px;
+      padding: 20px 23px;
+    }
+    .detail div + div {
+      padding-left: 20px;
+      border-left: 1px solid var(--line);
+    }
+    .detail small {
+      display: block;
+      margin-bottom: 5px;
+    }
+    .actions {
+      padding: 16px 23px;
+      background: #1f2329;
+      border-top: 1px solid var(--line);
+    }
+    .actions p {
+      flex: 1 1 280px;
+      font-size: 13px;
+    }
+    .guide {
+      margin-top: 22px;
+      display: flex;
+      gap: 10px;
+      color: var(--sub);
+      font-size: 13px;
+    }
+    .guide svg {
+      margin-top: 2px;
+      color: var(--blue);
+    }
+    footer {
+      margin: 16px 3px;
+      font-size: 13px;
+      color: var(--sub);
+    }
+    dialog {
+      width: min(460px, 94%);
+      background: #242931;
+      color: var(--ink);
+      padding: 25px;
+      border: 1px solid #474f5c;
+      border-radius: 12px;
+      box-shadow: 0 18px 60px #0007;
+    }
+    dialog::backdrop {
+      background: #080b10ad;
+    }
+    dialog p {
+      margin: 12px 0;
+    }
+    dialog .row {
+      justify-content: flex-end;
+      margin-top: 24px;
+    }
+    .panes {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 15px;
+    }
+    .panes .machine {
+      padding: 14px 16px;
+    }
+    .chat {
+      min-height: 220px;
+      padding: 14px;
+      display: grid;
+      align-content: start;
+      gap: 6px;
+    }
+    .chat div {
+      padding: 6px 11px;
+      border-radius: 6px;
+      background: #2b3139;
+      font-size: 13px;
+    }
+    .chat span {
+      float: right;
+      color: var(--mint);
+    }
+    .panes .actions {
+      padding: 13px;
+    }
+    @media (max-width: 730px) {
+      .detail,
+      .panes {
+        grid-template-columns: 1fr;
+      }
+      .detail div + div {
+        padding-left: 0;
+        border: 0;
+      }
+      .detail small {
+        display: inline-block;
+        min-width: 100px;
+      }
+      .machine,
+      .actions,
+      .detail {
+        padding: 16px;
+      }
+      .wrap {
+        margin: 16px auto;
+      }
+      .dots,
+      header .spacer {
+        display: none;
+      }
+      main {
+        padding: 22px 4%;
+      }
+      .chat {
+        min-height: unset;
+      }
+      .chat:empty {
+        display: none;
+      }
+      header {
+        gap: 8px;
+      }
+    }
+  </style>
+  <div class="wrap">
+    <header>
+      <b>交互原型</b><span class="sub">仅模拟 · 不操作电脑</span><span class="spacer"></span>
+      <label for="scene">演示场景</label>
+      <select id="scene">
+        <option value="solo">Air · Codex 独立运行</option>
+        <option value="off">Air · Codex 未打开</option>
+        <option value="missing">Air · 找不到启动器</option>
+        <option value="busy">Air · 其他窗口有任务</option>
+        <option value="unknown">Air · 无法确认草稿已保存</option>
+        <option value="version">Air · 启动器与服务版本不符</option>
+        <option value="failed">Air · 退出后重开失败</option>
+        <option value="ready">Air · 已共享</option>
+        <option value="pro">Pro · 只能在 Air 上操作</option>
+        <option value="trusted">Pro · Air 支持远程重启（提案）</option>
+      </select>
+      <button id="reset">重置</button>
+    </header>
+    <section class="shell">
+      <div class="appbar">
+        <span class="dots">●●●</span><strong>CCLink Studio</strong><span class="spacer"></span
+        ><span id="device"></span>
+      </div>
+      <main id="view" aria-live="polite"></main>
+    </section>
+    <footer>
+      <span id="tip"></span><span class="spacer"></span
+      ><a href="../codexhost-continue-2026-12-17/prototype.html" style="color: var(--blue)"
+        >查看会话占用原型 ↗</a
+      >
+    </footer>
+  </div>
+  <dialog id="confirm" aria-labelledby="title">
+    <h2 id="title">重启 Air 上的 Codex？</h2>
+    <p>这会关闭 MacBook Air 上的所有 Codex 窗口，再用 CodexHost 打开。其他应用不受影响。</p>
+    <p class="status">模拟检查通过</p>
+    <p>
+      没有运行中的任务、待审批请求或未保存内容。确认后会再次检查。退出被拒绝时会停止，不会强制关闭。
+    </p>
+    <p id="scope"></p>
+    <div class="row">
+      <button id="cancel" autofocus>取消</button
+      ><button id="accept" class="primary">确认重启</button>
+    </div>
+  </dialog>
+  <script>
+    const $ = (id) => document.getElementById(id)
+    const icon = (path) =>
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + path + '"/></svg>'
+    const laptop = icon('M4 17V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v12M2 17h20l-2 3H4Z M10 17h4')
+    const info = icon('M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v5M12 7v.4')
+    let mode, step, remote, round
+    const cases = {
+      solo: [
+        '独立运行',
+        '用 CodexHost 重启…',
+        '重启后，Pro 的 Studio 可以尝试在同一条会话中继续发送。',
+      ],
+      off: ['未打开', '用 CodexHost 打开', '将通过已核验的本机启动器打开官方 Codex。'],
+      missing: [
+        '找不到启动器',
+        '检查组件',
+        'CodexHost 服务在线，但没有找到可核验的启动器。保留当前窗口。',
+      ],
+      busy: ['正在执行任务', '查看原因', '另一个窗口正在运行任务。完成之前不能重启。'],
+      unknown: [
+        '状态待确认',
+        '查看原因',
+        '无法检查所有窗口的未保存内容。请先保存工作并正常退出 Codex。',
+      ],
+      version: [
+        '版本不匹配',
+        '查看原因',
+        '启动可能替换正在运行的服务并中断任务。已停止，不会自动更新。',
+      ],
+      failed: ['独立运行', '用 CodexHost 重启…', '重启前会再次检查所有 Codex 窗口。'],
+      fail: ['重开失败', '重新检测', 'Codex 已正常退出，启动器未能重新打开它。未发送消息。'],
+      ready: [
+        '已共享',
+        '模拟双机收发',
+        '已核对 Codex 与 CodexHost 正在使用同一个服务。还需验证实际收发。',
+      ],
+      pro: [
+        '独立运行',
+        '查看 Air 上的操作',
+        '当前配对仅支持会话操作。请到 Air 的 Studio 打开本机 Codex 设置。',
+      ],
+      trusted: [
+        '独立运行',
+        '用 CodexHost 重启…',
+        'Air 已提供专用重启能力。仅本次有效，Pro 的草稿不会自动发送。',
+      ],
+    }
+    function reset() {
+      $('confirm').close()
+      mode = $('scene').value
+      remote = ['trusted', 'pro'].includes(mode)
+      step = mode
+      round = 0
+      render()
+    }
+    function render() {
+      let [state, action, hint] = cases[step],
+        ready = step === 'ready'
+      let path = remote ? '远程主机' : '本机 Codex'
+      let launcher =
+        step === 'missing'
+          ? '未找到'
+          : step === 'version'
+            ? '版本不符'
+            : step === 'pro'
+              ? '无远程重启权限'
+              : '已核验'
+      let status = ready
+        ? '共享运行'
+        : ['off', 'fail'].includes(step)
+          ? '未打开'
+          : step === 'busy'
+            ? '任务执行中'
+            : step === 'unknown'
+              ? '未确认'
+              : '独立运行'
+      $('device').textContent = '当前电脑 · MacBook ' + (remote ? 'Pro' : 'Air')
+      $('view').innerHTML = `
+ <nav>设置 <span>›</span> 资源管理 <span>›</span> 远程设备与主机</nav>
+ <h1>${path}</h1>
+ <section class="box">
+ <div class="machine"><div class="art">${laptop}</div><div><h2>MacBook Air</h2><p>${remote ? '已配对 · 远程电脑' : '当前电脑 · macOS'}</p></div><span class="spacer"></span><span class="status ${ready ? '' : step === 'off' ? 'note' : 'warn'}">${state}</span></div>
+ <div class="detail"><div><small>Codex Desktop</small>${status}</div><div><small>CodexHost 服务</small>已连接</div><div><small>${remote ? '远程启动' : '本机启动器'}</small>${launcher}</div></div>
+ <div class="actions"><p>${hint}</p><button class="primary" id="action">${action}</button></div>
+ </section>
+ <div class="guide">${info}<div id="guide">${remote ? '仅连接 CodexHost 不会授予关闭应用的权限。重启后也要核对原会话再发送。' : '只在你点击时打开 Codex。不会更改系统默认打开方式，也不会自动开启远程对话。'}</div></div>`
+      $('tip').textContent = ready
+        ? '下一步可模拟 Air 和 Pro 保持同一会话，交替发送四轮。'
+        : '切换上方场景可检查启动器缺失、任务占用和远程权限。'
+      $('action').onclick = () => {
+        if (ready) return chat()
+        if (step === 'off' || step === 'fail') {
+          step = step === 'fail' ? 'off' : 'ready'
+          return render()
+        }
+        if (['solo', 'trusted', 'failed'].includes(step)) {
+          $('scope').textContent = remote
+            ? '操作目标为远程 MacBook Air。Pro 的草稿将保留。'
+            : '只重启本机 Codex，不会退出 Studio 或重启 Host。'
+          return $('confirm').showModal()
+        }
+        if (step === 'pro') {
+          remote = false
+          step = 'solo'
+          render()
+          $('tip').textContent = '正在模拟你走到 Air 前打开 Studio。Pro 没有远程执行操作。'
+          return
+        }
+        $('guide').textContent = {
+          missing:
+            '组件检查发现本机服务仍在运行，但无法验证配套启动器的位置。请在组件管理中核对安装来源。若缺少可信安装渠道，保留现状。',
+          busy: '另一个项目有 1 个运行中的任务、1 条待审批。请在原窗口处理完成，Studio 不会代为停止或批准。',
+          unknown:
+            '请在 Air 的 Codex 中检查每个窗口，保存输入后正常退出。回到这里重新检测，即可用 CodexHost 打开。',
+          version:
+            '当前服务与启动器来自不同版本。请在没有运行任务时核对组件，保持同一安装来源和版本。',
+        }[step]
+        $('action').textContent =
+          step === 'unknown' ? '模拟手动退出后重新检测' : '模拟问题解决后重新检测'
+        $('action').onclick = () => {
+          step = step === 'unknown' ? 'off' : 'solo'
+          render()
+        }
+      }
+    }
+    $('cancel').onclick = () => $('confirm').close()
+    $('accept').onclick = () => {
+      $('confirm').close()
+      step = mode === 'failed' ? 'fail' : 'ready'
+      render()
+    }
+    function chat() {
+      const ids = ['AIR-001', 'PRO-002', 'AIR-003', 'PRO-004']
+      $('device').textContent = '双机演示 · 已配对且已授权对话'
+      const panel = (name, index) =>
+        `<section class="box"><div class="machine">${laptop}<div><h3>${name}</h3><small>测试项目 · 同一会话 #A17</small></div></div><div class="chat">${ids
+          .slice(0, round)
+          .map((id) => '<div>' + id + '<span>回复 ' + id + ' ✓</span></div>')
+          .join(
+            '',
+          )}</div><div class="actions"><button class="primary" id="send${index}" ${round === 4 || round % 2 !== index ? 'disabled' : ''}>${round === 4 ? '演示结束' : round % 2 === index ? '发送 ' + ids[round] : '等待另一端发送'}</button></div></section>`
+      $('view').innerHTML =
+        `<nav>共享启动 › 双机收发模拟</nav><div class="row"><h1>同一会话，交替发送</h1><span class="spacer"></span><button id="back">返回设置</button></div><div class="panes">${panel('Air · Codex Desktop', 0)}${panel('Pro · Studio', 1)}</div><div class="guide">${info} ${round === 4 ? '模拟结束。两端各显示四轮，未切换会话。真实双机尚未验收。' : '第 ' + (round + 1) + ' / 4 轮 · 点击' + (round % 2 ? ' Pro ' : ' Air ') + '的发送按钮，观察另一端同步。'}</div>`
+      $('back').onclick = () => {
+        round = 0
+        render()
+      }
+      if (round < 4)
+        $('send' + (round % 2)).onclick = () => {
+          round++
+          chat()
+        }
+      $('tip').textContent = '两栏使用相同的示例数据，不会消耗模型额度。'
+    }
+    $('reset').onclick = reset
+    $('scene').onchange = reset
+    reset()
+  </script>
+</html>

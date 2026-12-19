@@ -64,7 +64,9 @@ export interface ResolvedManagedClaudeRuntime {
   arch: 'arm64' | 'x64'
 }
 
+import { OpenCodeManager } from './opencode-manager'
 export interface RuntimeComponentManagerDependencies {
+  credentials?: import('../credentials/credential-service').CredentialService
   platform?: NodeJS.Platform
   arch?: string
   now?: () => number
@@ -78,6 +80,7 @@ export interface RuntimeComponentManagerDependencies {
 }
 
 export class RuntimeComponentManager {
+  readonly openCode: OpenCodeManager
   private readonly platform: NodeJS.Platform
   private readonly arch: string
   private readonly now: () => number
@@ -98,6 +101,7 @@ export class RuntimeComponentManager {
 
   constructor(root: string, dependencies: RuntimeComponentManagerDependencies = {}) {
     this.root = resolve(root)
+    this.openCode = new OpenCodeManager(join(this.root, 'opencode'), dependencies.credentials)
     this.resourceManager = new RuntimeResourceManager(this.root, { now: dependencies.now })
     this.platform = dependencies.platform ?? process.platform
     this.arch = dependencies.arch ?? process.arch

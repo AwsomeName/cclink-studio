@@ -170,6 +170,8 @@ try {
   s = await makeHome(root, 'test')
   await launch()
   const download = async (name) => {
+    await click('新建或打开项目')
+    await page.locator('.wo-panel').getByRole('button', { name: '更多方式' }).click()
     await click('新建自定义空间')
     await click('导入 Git 地址')
     const modal = page.locator('.custom-new')

@@ -86,7 +86,9 @@ export interface RuntimeResourceOperationResult {
   error?: string
 }
 
+import type { OpenCodeAction, OpenCodeStatus } from '../opencode'
 export interface RuntimeComponentsApiContract {
+  openCode(input: OpenCodeAction): Promise<OpenCodeStatus>
   getManagedClaudeStatus(): Promise<ManagedClaudeRuntimeStatus>
   checkManagedClaude(): Promise<ManagedClaudeRuntimeOperationResult>
   /** Installs (or reuses) the verified Studio runtime, then persists and applies it. */
@@ -122,6 +124,7 @@ export interface RuntimeComponentsApiContract {
 }
 
 export const runtimeComponentsIpc = {
+  openCode: defineIpcCall<[OpenCodeAction], OpenCodeStatus>('runtime-components:openCode'),
   getManagedClaudeStatus: defineIpcCall<[], ManagedClaudeRuntimeStatus>(
     'runtime-components:getManagedClaudeStatus',
   ),

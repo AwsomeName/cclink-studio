@@ -51,7 +51,7 @@ export function calculateNextRunAt(
   return null
 }
 
-function zonedDateTimeToEpoch(parts: ZonedParts, timezone: string): number | null {
+export function zonedDateTimeToEpoch(parts: ZonedParts, timezone: string): number | null {
   const targetAsUtc = partsToUtc(parts)
   let candidate = targetAsUtc
 
@@ -80,7 +80,7 @@ function zonedDateTimeToEpoch(parts: ZonedParts, timezone: string): number | nul
   return null
 }
 
-function getZonedParts(epoch: number, timezone: string): ZonedParts {
+export function getZonedParts(epoch: number, timezone: string): ZonedParts {
   let formatter = formatterCache.get(timezone)
   if (!formatter) {
     formatter = new Intl.DateTimeFormat('en-CA', {

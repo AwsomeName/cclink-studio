@@ -14,7 +14,7 @@
   min-width: 0;
 }
 .project-settings-page {
-  padding: 24px 32px;
+  padding: 24px clamp(10px, 5cqw, 32px);
 }
 .settings-page .settings-content > *,
 .project-settings-page > .workspace-settings-form,
@@ -26,6 +26,15 @@
 }
 .project-settings-page > .workspace-settings-form {
   padding: 0;
+  overflow-wrap: anywhere;
+}
+.project-settings-page :is(input, textarea, select, button),
+.own-instance-body :is(input, textarea, select, button) {
+  min-width: 0;
+  max-width: 100%;
+}
+.project-settings-page input:is([type='checkbox'], [type='radio']) {
+  flex: none;
 }
 
 .settings-page .settings-content > .settings-section > h2,
@@ -76,12 +85,37 @@
   margin: 0 0 16px;
 }
 .settings-page .own-settings select {
+  max-width: 100%;
   padding: 4px 8px;
   border: 1px solid var(--border-color);
   border-radius: 4px;
   background: var(--bg-sidebar);
   color: var(--text-primary);
   font: inherit;
+}
+
+@container settings-content (max-width: 520px) {
+  .settings-page .own-set {
+    grid-template-columns: minmax(0, 1fr);
+    overflow-wrap: anywhere;
+  }
+  .settings-page .settings-row,
+  .settings-page .settings-control,
+  .settings-page .agent-capabilities-block-title {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+  .settings-page .settings-control,
+  .settings-page .settings-control :is(input, select) {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .settings-page .keybindings-command {
+    flex-basis: 100%;
+  }
+  .settings-page .settings-header {
+    flex-wrap: wrap;
+  }
 }
 
 /* Panels shared with the sidebar bring their own gutters; the column has one already. */
@@ -120,4 +154,37 @@
   padding: 10px 12px 12px;
   border: 1px solid var(--border-color);
   border-radius: 6px;
+}
+
+.own-instance-body .own-profile-edit {
+  max-width: none;
+}
+.own-instance-body :is(.own-people-row, .own-people-actions, .own-memory-row) {
+  flex-wrap: wrap;
+}
+
+@container tab-content (max-width: 340px) {
+  .project-settings-page .workspace-settings-group {
+    padding-inline: 8px;
+  }
+  .project-settings-page .diary-facts,
+  .project-settings-page .techdaily-domains {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .project-settings-page .project-sync-scope li {
+    flex-wrap: wrap;
+  }
+}
+@container tab-content (max-width: 280px) {
+  .own-instance-layout {
+    flex-direction: column;
+  }
+  .own-instance-layout nav {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 104px), 1fr));
+    flex: 0 1 auto;
+    max-height: 25%;
+    border-right: 0;
+    border-bottom: 1px solid var(--border-color);
+  }
 }

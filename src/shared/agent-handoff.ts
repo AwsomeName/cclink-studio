@@ -3,12 +3,12 @@ import { MAX_AGENT_IMAGES } from './agent-image-limits'
 import type { WorkspaceRef } from './workspace-ref'
 
 const localKinds = ['codex', 'claude-local', 'claude-code'] as const
-export const localHandoffKindSchema = z.enum(localKinds)
+export const localHandoffKindSchema = z.enum([...localKinds, 'opencode'])
 export const handoffKinds = [...localKinds, 'codexhost'] as const
-export type HandoffKind = (typeof handoffKinds)[number]
-export const handoffKindSchema = z.enum(handoffKinds)
+export type HandoffKind = (typeof handoffKinds)[number] | 'opencode'
+export const handoffKindSchema = z.enum([...handoffKinds, 'opencode'])
 export const handoffOrderSchema = z
-  .array(handoffKindSchema)
+  .array(z.enum(handoffKinds))
   .min(3)
   .max(4)
   .refine(
@@ -17,13 +17,14 @@ export const handoffOrderSchema = z
   )
   .transform((order) => (order.includes('codexhost') ? order : order.concat('codexhost')))
 export const handoffLabels: Record<HandoffKind, string> = {
+  opencode: '本机 OpenCode',
   codex: '本机 Codex',
   'claude-local': '本机 Claude',
   'claude-code': 'Studio API',
   codexhost: 'CodexHost',
 }
 export interface HandoffRequest {
-  from: (typeof localKinds)[number]
+  from: z.infer<typeof localHandoffKindSchema>
   targets: HandoffKind[]
   workspaceRef?: WorkspaceRef
   quotaRunId?: string
@@ -34,8 +35,17 @@ export interface HandoffResult {
   target: HandoffKind
   skipped: string[]
 }
+// Keep this in sync with scopeLegacyConversationId and the two recovery allocators.
+// Do not allow arbitrary agent-/codex- prefixes (workflows and Bots are separate).
+const threadId = '[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}'
+const recoveredChat = new RegExp(
+  '^(?:agent-' + threadId + '|codex-' + threadId + '(?:-copy)?(?:-(?:[2-9]|[1-9][0-9]+))?)$',
+  'i',
+)
 export function ordinaryAgentChat(id: string): boolean {
-  return /^agent-(?:default|[0-9]+-[a-z0-9]+)$/.test(id)
+  return (
+    /^agent-(?:default(?:-[a-z0-9]{1,7})?|[0-9]+-[a-z0-9]+)$/.test(id) || recoveredChat.test(id)
+  )
 }
 export const reviewSchema = z
   .object({
@@ -58,6 +68,12 @@ export const remoteGrantSchema = z
     conversationId: z.string().max(128).refine(ordinaryAgentChat),
     // Older grants are text-only. Never widen them on restore.
     images: z.literal(true).optional(),
+    // Pre-existing consent is limited to the last six messages.
+    history: z.literal(true).optional(),
+    imported: z
+      .object({ source: z.enum(['codex', 'claude']), sessionId: z.string().min(1).max(200) })
+      .strict()
+      .optional(),
     // Manual return to local Codex carries only references, never a pending send.
     localImageIds: z.array(z.string().min(1).max(512)).max(MAX_AGENT_IMAGES).optional(),
     workspaceKey: z.string().max(4096).nullable(),

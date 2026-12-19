@@ -89,6 +89,7 @@ export interface CclinkStudioRuntimeState {
   capabilities: RuntimeCapabilityRegistry
   serviceRegistry: ServiceRegistry | null
   mainWindow: BrowserWindow | null
+  enterFullscreenAfterUpdate: (() => void) | null
   browserManager: BrowserManager | null
   browserTaskRuntime: BrowserTaskRuntime | null
   browserDownloadStore: BrowserDownloadStore | null
@@ -200,6 +201,7 @@ export function createRuntimeState(isDev: boolean): CclinkStudioRuntimeState {
     capabilities: new RuntimeCapabilityRegistry(),
     serviceRegistry: null,
     mainWindow: null,
+    enterFullscreenAfterUpdate: null,
     browserManager: null,
     browserTaskRuntime: null,
     browserDownloadStore: null,

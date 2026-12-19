@@ -1,3 +1,6 @@
+import { BrowserTaskControls, usePageTask } from './BrowserTaskControls'
+import { BrowserAccountMenu } from './BrowserAccountMenu'
+import { usePageScreenshot } from './use-page-screenshot'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { BrowserTabState } from '../../stores/browser-store'
@@ -6,6 +9,9 @@ import { useTabStore } from '../../stores/tab-store'
 import { notifyWebResourcesChanged } from '../../features/web-resources/web-resource-events'
 import { copyTextToClipboard } from '../../utils/clipboard'
 import {
+  IconCheck,
+  IconDownload,
+  IconLink,
   IconBrowserBack,
   IconBookmark,
   IconChevronDown,
@@ -161,9 +167,37 @@ export function BrowserToolbar({
   onStartEditingAddress,
   onStopEditingAddress,
 }: BrowserToolbarProps): React.ReactElement {
-  const [expandedPanel, setExpandedPanel] = useState<'save' | 'options' | null>(null)
+  const [expandedPanel, setExpandedPanel] = useState<
+    'save' | 'options' | 'account' | 'capture' | 'display' | 'history' | 'downloads' | null
+  >(null)
   const panelTriggerRef = useRef<HTMLButtonElement | null>(null)
   const moreButtonRef = useRef<HTMLButtonElement>(null)
+  const shellRef = useRef<HTMLDivElement>(null)
+  const [pane, setPane] = useState(1024)
+  const [copied, setCopied] = useState(false)
+  const task = usePageTask(tabId)
+  const shot = usePageScreenshot(tabId, browserState?.url, moreButtonRef)
+  const space = compact ? pane * 0.67 : pane
+  const room = space - (task ? 156 : 0)
+  const foldedAccount = task && space <= 500 && !tab.webResourceDraftRef
+  const signals = useBrowserAddressBarStore((state) => state.pages[tabId])
+  const back = signals?.canGoBack ?? (browserState?.historyIndex ?? 0) > 0
+  const forward =
+    signals?.canGoForward ??
+    (!!browserState && browserState.historyIndex < browserState.history.length - 1)
+  useEffect(() => {
+    const el = shellRef.current?.parentElement
+    if (!el) return
+    const observer = new ResizeObserver(([entry]) => setPane(entry.contentRect.width))
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => setCopied(false), 1400)
+    return () => clearTimeout(timer)
+  }, [copied])
+  const menuRef = useRef<HTMLElement>(null)
   const zoomInputRef = useRef<HTMLInputElement>(null)
   const [displayName, setDisplayName] = useState('')
   const [saving, setSaving] = useState(false)
@@ -207,14 +241,15 @@ export function BrowserToolbar({
     const visibleTrigger = trigger?.getClientRects().length ? trigger : moreButtonRef.current
     visibleTrigger?.focus({ preventScroll: true })
   }
-  useEscapeDismiss(expandedPanel !== null, () => {
+  useEscapeDismiss(expandedPanel === 'save', closePanel)
+  const dismissOptions = () => {
     // Escape dismisses the expansion before the input receives its own key event.
     // Discard an unsubmitted percentage before restoring focus triggers blur.
     cancelZoomCommitRef.current = true
     setZoomDraft(String(zoomPercent))
     setEditingZoom(false)
     closePanel()
-  })
+  }
 
   const toggleOptions = (trigger: HTMLButtonElement, focusZoom = false): void => {
     if (saving) return
@@ -227,6 +262,16 @@ export function BrowserToolbar({
       })
     }
   }
+  useEffect(() => {
+    if (!expandedPanel) return
+    const frame = requestAnimationFrame(() => {
+      if (menuRef.current && !menuRef.current.contains(document.activeElement))
+        menuRef.current
+          .querySelector<HTMLButtonElement>('button:enabled')
+          ?.focus({ preventScroll: true })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [expandedPanel])
   const addressProtocol = /^https:/i.test(browserState?.url ?? '')
     ? 'HTTPS'
     : /^http:/i.test(browserState?.url ?? '')
@@ -451,38 +496,107 @@ export function BrowserToolbar({
     }
   }
 
+  const [stopping, setStopping] = useState(false)
+  const pageAction = async (action: 'copy-url' | 'stop' | 'print' | 'open-external') => {
+    if (action === 'stop') {
+      if (stopping) return
+      setStopping(true)
+    }
+    const navigation = useBrowserStore.getState().tabs[tabId]?.navigation
+    try {
+      const done = await window.cclinkStudio.browser.pageAction(tabId, action)
+      if (action === 'open-external' && done) showToast('已交给系统浏览器', 'success')
+      if (action === 'copy-url') {
+        setCopied(true)
+        showToast('已复制当前网址', 'success')
+      }
+      const current = useBrowserStore.getState().tabs[tabId]
+      if (
+        action === 'stop' &&
+        navigation &&
+        (current?.navigation === navigation ||
+          (!current?.navigation &&
+            current?.urlInput === navigation.targetUrl &&
+            !current.addressDraft))
+      )
+        useBrowserStore.getState().clearNavigation(tabId)
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : '网页操作失败', 'error')
+    } finally {
+      if (action === 'stop') setStopping(false)
+    }
+  }
+  const copyButton = addressProtocol && !task && (
+    <button
+      className="browser-copy-url"
+      type="button"
+      title="复制当前网址"
+      aria-label="复制当前网址"
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={() => void pageAction('copy-url')}
+    >
+      {copied ? (
+        <IconCheck size={14} />
+      ) : (
+        <svg
+          viewBox="0 0 16 16"
+          width="14"
+          height="14"
+          fill="none"
+          stroke="currentColor"
+          aria-hidden="true"
+        >
+          <rect x="6" y="6" width="8" height="9" rx="1" />
+          <path d="M10 4V1H2v9h2" />
+        </svg>
+      )}
+    </button>
+  )
+  const taskControls = task && (
+    <BrowserTaskControls key={task.id} task={task} url={browserState?.url ?? ''} />
+  )
   const navButtons = (
     <>
       <button
+        disabled={!back}
         type="button"
         className="page-bar-button browser-back-button"
-        onClick={() => window.cclinkStudio.browser.goBack(tabId)}
+        onClick={() => void window.cclinkStudio.browser.goBack(tabId)}
         title="后退"
         aria-label="后退"
       >
         <IconBrowserBack size={16} />
       </button>
+      {room > 500 && (
+        <button
+          disabled={!forward}
+          type="button"
+          className="page-bar-button browser-forward-button"
+          onClick={() => void window.cclinkStudio.browser.goForward(tabId)}
+          title="前进"
+          aria-label="前进"
+        >
+          <IconBrowserForward size={16} />
+        </button>
+      )}
       <button
         type="button"
-        className="page-bar-button browser-forward-button"
-        onClick={() => window.cclinkStudio.browser.goForward(tabId)}
-        title="前进"
-        aria-label="前进"
-      >
-        <IconBrowserForward size={16} />
-      </button>
-      <button
-        type="button"
+        disabled={stopping}
         className="page-bar-button browser-reload-button"
-        onClick={() => window.cclinkStudio.browser.reload(tabId)}
-        title="刷新"
-        aria-label="刷新"
+        onClick={() =>
+          isLoading ? void pageAction('stop') : void window.cclinkStudio.browser.reload(tabId)
+        }
+        title={isLoading ? '停止加载网页' : '刷新'}
+        aria-label={isLoading ? '停止加载网页' : '刷新'}
       >
-        <IconRefresh size={16} />
+        {isLoading ? <IconClose size={16} /> : <IconRefresh size={16} />}
       </button>
     </>
   )
-
+  const statusHost =
+    findSession?.open && space <= 376 && task && draftId && typeof document !== 'undefined'
+      ? document.querySelector('.status-bar-left')
+      : null
   const findBar = findSession?.open ? (
     <div className="browser-find-bar" role="search">
       <input
@@ -511,16 +625,26 @@ export function BrowserToolbar({
         placeholder="在网页中查找"
         aria-label="在网页中查找"
       />
-      <span className={findSession.error ? 'browser-find-error' : 'browser-find-count'}>
-        {findSession.error
-          ? findSession.error
-          : findSession.query
-            ? `${findSession.activeMatchOrdinal}/${findSession.matches}`
-            : '0/0'}
-      </span>
+      {statusHost &&
+        createPortal(
+          <span className="status-bar-item" aria-live="polite">
+            {findSession.error || `${findSession.activeMatchOrdinal}/${findSession.matches}`}
+          </span>,
+          statusHost,
+        )}
+      {!statusHost && (
+        <span className={findSession.error ? 'browser-find-error' : 'browser-find-count'}>
+          {findSession.error
+            ? findSession.error
+            : findSession.query
+              ? `${findSession.activeMatchOrdinal}/${findSession.matches}`
+              : '0/0'}
+        </span>
+      )}
       <button
         type="button"
         className="browser-find-text-button"
+        disabled={!findSession.matches}
         title="上一个匹配项"
         aria-label="上一个匹配项"
         onClick={() => void runBrowserFind(tabId, { forward: false, findNext: true })}
@@ -530,6 +654,7 @@ export function BrowserToolbar({
       <button
         type="button"
         className="browser-find-text-button"
+        disabled={!findSession.matches}
         title="下一个匹配项"
         aria-label="下一个匹配项"
         onClick={() => void runBrowserFind(tabId, { forward: true, findNext: true })}
@@ -728,6 +853,7 @@ export function BrowserToolbar({
         aria-expanded={suggestionsOpen && suggestions.length > 0}
         aria-controls={`browser-address-suggestions-${tabId}`}
       />
+      {copyButton}
       <FloatingSurface
         anchorRef={addressFieldRef}
         open={suggestionsOpen && suggestions.length > 0}
@@ -829,7 +955,7 @@ export function BrowserToolbar({
     }
   }
 
-  const renderClearCacheButton = (showLabel = false): React.ReactNode =>
+  const renderClearCacheButton = (): React.ReactNode =>
     bookmarkable && (
       <button
         type="button"
@@ -838,10 +964,13 @@ export function BrowserToolbar({
         aria-label="清理缓存并重新加载"
         aria-busy={clearingCache}
         disabled={clearingCache}
-        onClick={() => void clearCache()}
+        onClick={() => {
+          closePanel()
+          void clearCache()
+        }}
       >
         <IconEraser size={15} />
-        {showLabel && <span>清理缓存</span>}
+        <span>清理缓存并重新加载</span>
       </button>
     )
 
@@ -868,7 +997,7 @@ export function BrowserToolbar({
       data-mode={getBrowserTabMode(tab)}
       title={draftId ? '保存账号和登录状态' : `当前登录环境：${environmentLabel}`}
       aria-label={draftId ? '保存账号和登录状态' : `当前登录环境：${environmentLabel}`}
-      aria-expanded={draftId ? expandedPanel === 'save' : expandedPanel === 'options'}
+      aria-expanded={draftId ? expandedPanel === 'save' : expandedPanel === 'account'}
       aria-controls={draftId ? `browser-save-${tabId}` : `browser-options-${tabId}`}
       disabled={saving}
       onClick={(event) => {
@@ -876,7 +1005,7 @@ export function BrowserToolbar({
         if (draftId) {
           if (expandedPanel === 'save') closePanel()
           else prepareSave()
-        } else toggleOptions(event.currentTarget)
+        } else setExpandedPanel((current) => (current === 'account' ? null : 'account'))
       }}
     >
       <IconUser size={16} />
@@ -902,25 +1031,14 @@ export function BrowserToolbar({
     </button>
   )
 
-  const stripTrailingButtons = (
-    <>
-      {bookmarkButton}
-      <BrowserDownloadsMenu />
-      <BrowserOpenAs tab={tab} />
-      {zoomSummaryButton}
-      {accountButton}
-      {moreButton}
-    </>
-  )
-
   const pageBarRight = (
     <>
+      {taskControls}
       <BrowserOpenAs tab={tab} />
-      {zoomPercent !== 100 && zoomSummaryButton}
-      {renderClearCacheButton()}
-      {bookmarkButton}
-      <BrowserDownloadsMenu />
-      {accountButton}
+      {zoomPercent !== 100 && room > 740 && zoomSummaryButton}
+      {room > 580 && bookmarkButton}
+      {room > 660 && <BrowserDownloadsMenu />}
+      {!foldedAccount && accountButton}
       {moreButton}
     </>
   )
@@ -945,17 +1063,37 @@ export function BrowserToolbar({
                     {addressField}
                   </form>
                 ) : (
-                  siteChip
+                  <>
+                    {siteChip}
+                    {copyButton}
+                  </>
                 ))}
             </div>
-            {stripTrailingButtons}
+            {pageBarRight}
           </div>,
           stripSlot,
         )
       : null
 
   return (
-    <div className={`browser-toolbar-shell${compact ? ' compact' : ''}`}>
+    <div
+      ref={shellRef}
+      onKeyDown={(event) => {
+        if (
+          isLoading &&
+          event.key === 'Escape' &&
+          !event.defaultPrevented &&
+          !event.nativeEvent.isComposing &&
+          !expandedPanel &&
+          !findBar &&
+          event.target instanceof HTMLButtonElement
+        ) {
+          event.preventDefault()
+          void pageAction('stop')
+        }
+      }}
+      className={`browser-toolbar-shell${compact ? ' compact' : ''}`}
+    >
       {stripControls}
       {!compact && (
         <PageBar
@@ -1063,158 +1201,358 @@ export function BrowserToolbar({
         </section>
       )}
 
-      {expandedPanel === 'options' && (
-        <section
-          className="browser-toolbar-expansion browser-options-panel"
-          id={`browser-options-${tabId}`}
-          aria-label="浏览器显示与操作"
+      {shot.surface}
+      {expandedPanel === 'history' && (
+        <BrowserHistoryMenu
+          anchor={moreButtonRef}
+          onBack={() => setExpandedPanel('options')}
+          onClose={closePanel}
+          onOpenUrl={onOpenUrl}
+        />
+      )}
+      {expandedPanel === 'downloads' && (
+        <BrowserDownloadsMenu
+          anchor={moreButtonRef}
+          onBack={() => setExpandedPanel('options')}
+          onClose={closePanel}
+        />
+      )}
+      {expandedPanel && !['save', 'history', 'downloads'].includes(expandedPanel) && (
+        <FloatingSurface
+          open
+          anchorRef={panelTriggerRef.current?.isConnected ? panelTriggerRef : moreButtonRef}
+          placement="bottom-end"
+          role="dialog"
+          gap={4}
+          className="browser-action-panel"
+          onEscape={
+            expandedPanel === 'capture' ||
+            expandedPanel === 'display' ||
+            (expandedPanel === 'account' && foldedAccount)
+              ? () => setExpandedPanel('options')
+              : dismissOptions
+          }
+          onRequestClose={closePanel}
         >
-          <div className="browser-options-row">
-            <div className="browser-segmented" role="group" aria-label="网页缩放">
-              <button
-                type="button"
-                onClick={() => window.cclinkStudio.browser.zoomOut(tabId)}
-                title="缩小"
-                aria-label="缩小"
-              >
-                <IconZoomOut size={15} />
-              </button>
-              <span
-                className="browser-zoom-value"
-                title={
-                  browserState?.zoomMode === 'fit'
-                    ? '当前为适应宽度自动缩放；输入百分比可切换为手动缩放'
-                    : '输入 30–300 之间的百分比'
-                }
-              >
-                <input
-                  ref={zoomInputRef}
-                  className="zoom-percent-input"
-                  value={zoomDraft}
-                  inputMode="decimal"
-                  aria-label="浏览器缩放百分比"
-                  onFocus={(event) => {
-                    cancelZoomCommitRef.current = false
-                    zoomEditedRef.current = false
-                    setEditingZoom(true)
-                    event.currentTarget.select()
-                    void window.cclinkStudio.window.focusRenderer()
+          <section
+            ref={menuRef}
+            id={`browser-options-${tabId}`}
+            className="browser-options-panel"
+            aria-label="浏览器显示与操作"
+            onKeyDown={(e) => {
+              if (!['ArrowDown', 'ArrowUp'].includes(e.key)) return
+              const buttons = Array.from(
+                e.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'),
+              )
+              const i = buttons.indexOf(document.activeElement as HTMLButtonElement)
+              e.preventDefault()
+              buttons[
+                (i + (e.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length
+              ]?.focus()
+            }}
+          >
+            {expandedPanel === 'account' ? (
+              <BrowserAccountMenu tab={tab} close={closePanel} />
+            ) : expandedPanel === 'capture' ? (
+              <>
+                <button onClick={() => setExpandedPanel('options')}>← 返回更多操作</button>
+                <hr />
+                <button
+                  onClick={() => {
+                    closePanel()
+                    void shot.capture('visible')
                   }}
-                  onChange={(event) => {
-                    zoomEditedRef.current = true
-                    setZoomDraft(event.target.value)
+                >
+                  截取可见区域
+                </button>
+                <button
+                  onClick={() => {
+                    closePanel()
+                    void shot.capture('full')
                   }}
-                  onBlur={commitZoom}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter') {
-                      event.preventDefault()
-                      event.currentTarget.blur()
+                >
+                  整页长截图
+                </button>
+                <p>只截取当前网页，不包含 Studio 工具栏和侧栏。</p>
+              </>
+            ) : expandedPanel === 'display' ? (
+              <>
+                <button onClick={() => setExpandedPanel('options')}>← 返回更多操作</button>
+                <hr />
+                <div className="browser-segmented" role="group" aria-label="网页设备模式">
+                  <button
+                    type="button"
+                    className={browserState?.viewMode === 'desktop' ? 'active' : ''}
+                    onClick={() => window.cclinkStudio.browser.setDeviceMode(tabId, 'desktop')}
+                    title="桌面版"
+                    aria-label="桌面版"
+                    aria-pressed={browserState?.viewMode === 'desktop'}
+                  >
+                    <IconMonitor size={15} />
+                    <span>桌面</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={browserState?.viewMode === 'mobile' ? 'active' : ''}
+                    onClick={() => window.cclinkStudio.browser.setDeviceMode(tabId, 'mobile')}
+                    title="移动版"
+                    aria-label="移动版"
+                    aria-pressed={browserState?.viewMode === 'mobile'}
+                  >
+                    <IconMobile size={15} />
+                    <span>移动</span>
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  className={compactSetting ? 'active' : ''}
+                  aria-pressed={Boolean(compactSetting)}
+                  title={
+                    compactSetting
+                      ? '已并入标签行：点击恢复为标签下方独立本页栏'
+                      : '并入标签行：单屏时将网页导航和网站名并入切页栏'
+                  }
+                  aria-label="并入标签行"
+                  onClick={() =>
+                    void updateSettings({ browserAddressBarAutoHide: !compactSetting })
+                  }
+                >
+                  <IconPin size={15} />
+                  <span>并入标签行</span>
+                </button>
+
+                <p>空间不足时自动使用两行，保留网址与任务控制。</p>
+              </>
+            ) : (
+              <>
+                {findSession?.open && space <= 500 && (
+                  <button
+                    disabled={!back}
+                    onClick={() => {
+                      closePanel()
+                      void window.cclinkStudio.browser.goBack(tabId)
+                    }}
+                  >
+                    <IconBrowserBack size={15} />
+                    后退
+                  </button>
+                )}
+                {room <= 500 && (
+                  <button
+                    disabled={!forward}
+                    onClick={() => {
+                      closePanel()
+                      void window.cclinkStudio.browser.goForward(tabId)
+                    }}
+                  >
+                    <IconBrowserForward size={15} />
+                    前进
+                  </button>
+                )}
+                {foldedAccount && (
+                  <button onClick={() => setExpandedPanel('account')}>
+                    <IconUser size={15} />
+                    当前账号 · {accountLabel || environmentLabel}
+                  </button>
+                )}
+                {room <= 580 && bookmarkable && (
+                  <button
+                    onClick={() => {
+                      toggleBookmark()
+                      closePanel()
+                    }}
+                  >
+                    <IconBookmark size={15} />
+                    {currentBookmark ? '取消收藏' : '收藏到当前项目'}
+                  </button>
+                )}
+                {room <= 660 && (
+                  <>
+                    <button onClick={() => setExpandedPanel('downloads')}>
+                      <IconDownload size={15} />
+                      下载
+                    </button>
+                    <hr />
+                  </>
+                )}
+                <button
+                  disabled={!addressProtocol}
+                  onClick={() => {
+                    closePanel()
+                    void pageAction('copy-url')
+                  }}
+                >
+                  <IconLink size={15} />
+                  复制当前网址
+                </button>
+                <button
+                  disabled={!addressProtocol}
+                  onClick={() => {
+                    closePanel()
+                    void pageAction('open-external')
+                  }}
+                >
+                  <svg
+                    viewBox="0 0 16 16"
+                    width="15"
+                    height="15"
+                    stroke="currentColor"
+                    fill="none"
+                    aria-hidden
+                  >
+                    <path d="M7 3H2v11h11V9M9 2h5v5M14 2 6 10" />
+                  </svg>
+                  在系统浏览器中打开
+                </button>
+                <hr />
+                <button
+                  disabled={!browserState?.url || browserState.url === 'about:blank'}
+                  onClick={() => {
+                    closePanel()
+                    useBrowserFindStore.getState().open(tabId)
+                  }}
+                >
+                  <IconSearch size={15} />
+                  在网页中查找<small>⌘F</small>
+                </button>
+                <button
+                  disabled={!browserState?.url || browserState.url === 'about:blank'}
+                  onClick={() => {
+                    closePanel()
+                    void pageAction('print')
+                  }}
+                >
+                  <svg
+                    viewBox="0 0 16 16"
+                    width="15"
+                    height="15"
+                    stroke="currentColor"
+                    fill="none"
+                    aria-hidden
+                  >
+                    <path d="M4 5V2h8v3M4 11H1V5h14v6h-3M4 9h8v5H4zM11 7h2" />
+                  </svg>
+                  打印…
+                </button>
+                <button
+                  disabled={shot.busy || !browserState?.url || browserState.url === 'about:blank'}
+                  onClick={() => setExpandedPanel('capture')}
+                >
+                  <svg
+                    viewBox="0 0 16 16"
+                    width="15"
+                    height="15"
+                    stroke="currentColor"
+                    fill="none"
+                    aria-hidden
+                  >
+                    <path d="M1 5h3l2-2h4l2 2h3v9H1z" />
+                    <circle cx="8" cy="9" r="3" />
+                  </svg>
+                  {shot.busy ? '正在截图…' : '网页截图'}
+                  <small>›</small>
+                </button>
+                <hr />
+                <div className="browser-action-zoom">
+                  <div className="browser-segmented" role="group" aria-label="网页缩放">
+                    <button
+                      type="button"
+                      onClick={() => window.cclinkStudio.browser.zoomOut(tabId)}
+                      title="缩小"
+                      aria-label="缩小"
+                    >
+                      <IconZoomOut size={15} />
+                    </button>
+                    <span
+                      className="browser-zoom-value"
+                      title={
+                        browserState?.zoomMode === 'fit'
+                          ? '当前为适应宽度自动缩放；输入百分比可切换为手动缩放'
+                          : '输入 30–300 之间的百分比'
+                      }
+                    >
+                      <input
+                        ref={zoomInputRef}
+                        className="zoom-percent-input"
+                        value={zoomDraft}
+                        inputMode="decimal"
+                        aria-label="浏览器缩放百分比"
+                        onFocus={(event) => {
+                          cancelZoomCommitRef.current = false
+                          zoomEditedRef.current = false
+                          setEditingZoom(true)
+                          event.currentTarget.select()
+                          void window.cclinkStudio.window.focusRenderer()
+                        }}
+                        onChange={(event) => {
+                          zoomEditedRef.current = true
+                          setZoomDraft(event.target.value)
+                        }}
+                        onBlur={commitZoom}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter') {
+                            event.preventDefault()
+                            event.currentTarget.blur()
+                          }
+                          if (event.key === 'Escape') {
+                            event.preventDefault()
+                            cancelZoomCommitRef.current = true
+                            event.currentTarget.blur()
+                          }
+                        }}
+                      />
+                      <span className="zoom-percent-suffix">%</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => window.cclinkStudio.browser.zoomIn(tabId)}
+                      title="放大"
+                      aria-label="放大"
+                    >
+                      <IconZoomIn size={15} />
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    className={
+                      browserState?.zoomMode === 'fit' && browserState?.viewMode === 'desktop'
+                        ? 'active'
+                        : ''
                     }
-                    if (event.key === 'Escape') {
-                      event.preventDefault()
-                      cancelZoomCommitRef.current = true
-                      event.currentTarget.blur()
+                    onClick={() => window.cclinkStudio.browser.fitWidth(tabId)}
+                    title="适应宽度（自动缩放以显示整页）"
+                    aria-label="适应宽度"
+                    aria-pressed={
+                      browserState?.zoomMode === 'fit' && browserState?.viewMode === 'desktop'
                     }
-                  }}
-                />
-                <span className="zoom-percent-suffix">%</span>
-              </span>
-              <button
-                type="button"
-                onClick={() => window.cclinkStudio.browser.zoomIn(tabId)}
-                title="放大"
-                aria-label="放大"
-              >
-                <IconZoomIn size={15} />
-              </button>
-            </div>
-            <button
-              type="button"
-              className={
-                browserState?.zoomMode === 'fit' && browserState?.viewMode === 'desktop'
-                  ? 'active'
-                  : ''
-              }
-              onClick={() => window.cclinkStudio.browser.fitWidth(tabId)}
-              title="适应宽度（自动缩放以显示整页）"
-              aria-label="适应宽度"
-              aria-pressed={
-                browserState?.zoomMode === 'fit' && browserState?.viewMode === 'desktop'
-              }
-            >
-              <IconFitWidth size={15} />
-              <span>适应宽度</span>
-            </button>
-
-            <span className="browser-options-divider" aria-hidden="true" />
-
-            <div className="browser-segmented" role="group" aria-label="网页设备模式">
-              <button
-                type="button"
-                className={browserState?.viewMode === 'desktop' ? 'active' : ''}
-                onClick={() => window.cclinkStudio.browser.setDeviceMode(tabId, 'desktop')}
-                title="桌面版"
-                aria-label="桌面版"
-                aria-pressed={browserState?.viewMode === 'desktop'}
-              >
-                <IconMonitor size={15} />
-                <span>桌面</span>
-              </button>
-              <button
-                type="button"
-                className={browserState?.viewMode === 'mobile' ? 'active' : ''}
-                onClick={() => window.cclinkStudio.browser.setDeviceMode(tabId, 'mobile')}
-                title="移动版"
-                aria-label="移动版"
-                aria-pressed={browserState?.viewMode === 'mobile'}
-              >
-                <IconMobile size={15} />
-                <span>移动</span>
-              </button>
-            </div>
-
-            <span className="browser-options-spacer" />
-
-            <button
-              type="button"
-              className="browser-forward-compact"
-              title="前进"
-              aria-label="前进"
-              onClick={() => window.cclinkStudio.browser.goForward(tabId)}
-            >
-              <IconBrowserForward size={15} />
-              <span>前进</span>
-            </button>
-            {renderClearCacheButton(true)}
-            {bookmarkButton}
-            <BrowserDownloadsMenu />
-            <BrowserHistoryMenu onOpenUrl={onOpenUrl} showLabel />
-            <button
-              type="button"
-              className={compactSetting ? 'active' : ''}
-              aria-pressed={Boolean(compactSetting)}
-              title={
-                compactSetting
-                  ? '已并入标签行：点击恢复为标签下方独立本页栏'
-                  : '并入标签行：单屏时将网页导航和网站名并入切页栏'
-              }
-              aria-label="并入标签行"
-              onClick={() => void updateSettings({ browserAddressBarAutoHide: !compactSetting })}
-            >
-              <IconPin size={15} />
-              <span>并入标签行</span>
-            </button>
-            <button
-              type="button"
-              className="browser-options-close"
-              title="关闭浏览器选项"
-              aria-label="关闭浏览器选项"
-              onClick={closePanel}
-            >
-              <IconClose size={14} />
-            </button>
-          </div>
-        </section>
+                  >
+                    <IconFitWidth size={15} />
+                    <span>适应宽度</span>
+                  </button>
+                </div>
+                <button onClick={() => setExpandedPanel('display')}>
+                  <IconMonitor size={15} />
+                  显示与设备<small>›</small>
+                </button>
+                <button onClick={() => setExpandedPanel('history')}>
+                  <IconHistory size={15} />
+                  浏览历史
+                </button>
+                {renderClearCacheButton()}
+                <button
+                  className="browser-options-close"
+                  aria-label="关闭浏览器选项"
+                  title="关闭浏览器选项"
+                  onClick={closePanel}
+                >
+                  <IconClose size={15} />
+                  关闭菜单<small>Esc</small>
+                </button>
+              </>
+            )}
+          </section>
+        </FloatingSurface>
       )}
     </div>
   )

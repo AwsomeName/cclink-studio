@@ -58,11 +58,13 @@ try {
     const reactDomUrl = entry.match(/from "([^"]*\/react-dom_client\.js[^\"]*)"/)[1]
     const { default: React } = await import(reactUrl)
     const { default: ReactDOM } = await import(reactDomUrl)
-    const { AgentPanelView } = await import('/src/components/agent-panel/agent-panel-view.tsx')
+    const { ProjectConversation } =
+      await import('/src/components/agent-panel/project-conversation.tsx')
     const { useCclinkStore } = await import('/src/stores/cclink-store.ts')
     const host = document.createElement('div')
     host.style.cssText =
       'position:fixed;inset:0;z-index:99999;background:var(--bg-primary);display:flex'
+    host.id = 'project-chat-smoke'
     document.body.append(host)
     const question = {
       type: 'userQuestion',
@@ -116,23 +118,39 @@ try {
       const [control, setControl] = React.useState({ submitting: false })
       fixture.fail = () => setControl({ submitting: false, error: '等待远程设备响应超时，请重试' })
       const q = messages[0]
-      const disabled = { state: 'disabled', reason: '隔离测试' }
-      return React.createElement(AgentPanelView, {
-        model: {
-          runtime: 'remote',
-          variant: 'center',
+      const ref = React.useRef(null)
+      const [draft, setDraft] = React.useState('')
+      const [variant, setVariant] = React.useState('center')
+      const [source, setSource] = React.useState('remote')
+      fixture.variant = setVariant
+      fixture.source = setSource
+      return React.createElement(ProjectConversation, {
+        session: {
+          runtime: source,
+          variant,
           timelineKey: 'question-smoke',
-          header: {
-            title: 'Agent',
-            runtimeLabel: '远程 · 问答回归',
-            status: { tone: 'ready', label: 'Agent 就绪', detail: '隔离协议夹具' },
-            diagnostics: { state: 'disabled', label: '诊断', onInvoke() {} },
-          },
-          contextChips: [],
+          title: 'Agent',
+          status: { tone: 'ready', label: 'Agent 就绪', detail: '隔离协议夹具' },
+          diagnostics: { state: 'disabled', label: '诊断', onInvoke() {} },
+          context: { activeWorkspaceRef: { kind: 'global' }, scope: { kind: 'all' } },
           notices: [],
           activities: [],
           permissions: [],
           timeline: [
+            {
+              kind: 'message',
+              id: 'history',
+              conversationId: 'session-1',
+              workspaceKey: 'fixture',
+              detached: true,
+              message: {
+                id: 'history',
+                role: 'user',
+                timestamp: 1,
+                rawText: '上一条',
+                content: [{ type: 'text', text: '上一条' }],
+              },
+            },
             {
               kind: 'question',
               id: q.id,
@@ -149,30 +167,48 @@ try {
             { kind: 'status', id: 'later-text', label: '请确认三个选择' },
           ],
           empty: { title: '开始', description: '' },
-          composer: {
-            value: '',
-            canSubmit: false,
-            submitting: false,
+          input: {
+            textareaRef: ref,
+            value: draft,
+            available: true,
+            running: true,
             stopCapability: { state: 'hidden' },
-            placeholder: '输入消息',
-            onChange() {},
-            onSubmit() {},
-            actionBar: {
-              kind: 'remote',
-              runtimeLabel: '隔离测试',
-              capabilities: {
-                addContext: disabled,
-                role: disabled,
-                permissionMode: disabled,
-                contextUsage: disabled,
-                runtime: disabled,
-              },
+            onChange: setDraft,
+            onSubmit() {
+              fixture.enqueued = draft
+              setDraft('')
             },
+            toolbar: { runtime: { label: '隔离测试' } },
           },
         },
       })
     }
-    ReactDOM.createRoot(host).render(React.createElement(Harness))
+    const root = ReactDOM.createRoot(host)
+    root.render(React.createElement(Harness))
+    fixture.openPinned = async () => {
+      const { useAgentStore } = await import('/src/stores/agent-store.ts')
+      const { WorkbenchAgentConversation } =
+        await import('/src/components/workbench/WorkbenchAgentConversation.tsx')
+      const store = useAgentStore.getState()
+      const active = store.activeConversationId
+      const id = store.createConversation({
+        activate: false,
+        runtime: store.conversations[active].runtime,
+      })
+      store.setInput('固定会话草稿', id)
+      fixture.inspect = () => {
+        const current = useAgentStore.getState()
+        return {
+          active: current.activeConversationId === active,
+          original: current.conversations[active]?.input,
+          pinned: current.conversations[id]?.input,
+        }
+      }
+      root.render(
+        React.createElement(WorkbenchAgentConversation, { tabId: 'smoke-tab', conversationId: id }),
+      )
+      return store.conversations[active].input
+    }
   })
   const card = page.locator('.agent-question-card')
   const submit = card.getByRole('button')
@@ -215,6 +251,115 @@ try {
     })),
   )
   await page.screenshot({ path: join(runDir, 'accepted-as-new-turn.png') })
+  // Identical session facts must produce the same layout regardless of the source.
+  const panel = page.locator('#project-chat-smoke .agent-panel')
+  await page.evaluate(() => window.questionSmoke.variant('side'))
+  await panel.locator('.agent-input-top-slot').waitFor()
+  const input = panel.locator('textarea.agent-input')
+  await page.mouse.move(0, 0)
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate((value) => {
+      document.documentElement.dataset.theme = value
+    }, theme)
+    for (const width of [320, 420, 820]) {
+      await page.locator('#project-chat-smoke').evaluate((node, w) => {
+        node.style.width = w + 'px'
+      }, width)
+      const layouts = []
+      const screenshots = []
+      for (const source of ['local', 'remote']) {
+        await page.evaluate((src) => window.questionSmoke.source(src), source)
+        await page
+          .locator('#project-chat-smoke [data-agent-panel-runtime="' + source + '"]')
+          .waitFor()
+        const layout = await panel.evaluate(async (node) => {
+          const tools = node.querySelector('.agent-composer-toolbar')
+          await document.fonts.ready
+          await Promise.allSettled(
+            tools
+              .getAnimations({ subtree: true })
+              .filter((animation) => animation.effect?.getTiming().iterations !== Infinity)
+              .map((animation) => animation.finished),
+          )
+          return {
+            theme: document.documentElement.dataset.theme,
+            icons: [...tools.querySelectorAll('svg')].map((icon) => [
+              icon.outerHTML,
+              icon.getBoundingClientRect().toJSON(),
+              getComputedStyle(icon).color,
+            ]),
+            inputs: node.querySelectorAll('textarea.agent-input').length,
+            overflow: tools.scrollWidth > tools.clientWidth + 1,
+            actions: [...node.querySelectorAll('[data-agent-action]')].map((el) => [
+              el.dataset.agentAction,
+              el.offsetLeft,
+              el.offsetTop,
+              el.offsetWidth,
+              el.offsetHeight,
+            ]),
+          }
+        })
+        assert.equal(layout.theme, theme)
+        assert.equal(layout.inputs, 1)
+        assert.equal(layout.overflow, false, 'toolbar overflow at ' + width)
+        layouts.push({ ...layout, accessible: await panel.ariaSnapshot() })
+        // Require two byte-identical paints of each source before comparing the pair.
+        // A first paint of the same SVG can differ at its antialiased edge.
+        let previous
+        let stable = false
+        for (let frame = 0; frame < 5; frame++) {
+          const shot = await panel.locator('.agent-composer-toolbar').screenshot({
+            animations: 'disabled',
+            path: join(runDir, `toolbar-${theme}-${width}-${source}-${frame}.png`),
+          })
+          if (previous?.equals(shot)) {
+            screenshots.push(shot)
+            stable = true
+            if (frame > 1) console.log('Toolbar stabilized', theme, width, source, frame + 1)
+            break
+          }
+          previous = shot
+        }
+        assert(stable, `unstable toolbar at ${theme} ${width} ${source}`)
+      }
+      assert.deepEqual(layouts[0], layouts[1])
+      assert(
+        screenshots[0].equals(screenshots[1]),
+        'toolbar screenshot mismatch at ' + theme + ' ' + width,
+      )
+    }
+  }
+  await input.fill('原始草稿')
+  await input.evaluate((node) => node.setSelectionRange(0, 0))
+  await input.press('ArrowUp')
+  assert.equal(await input.inputValue(), '上一条')
+  await input.press('ArrowDown')
+  assert.equal(await input.inputValue(), '原始草稿')
+  await input.evaluate((node) => node.setSelectionRange(0, 0))
+  await input.press('ArrowUp')
+  await input.fill('修改后的历史')
+  await input.press('ArrowDown')
+  assert.equal(await input.inputValue(), '修改后的历史')
+  await input.fill('起草')
+  await input.press('Shift+Enter')
+  assert.equal(await input.inputValue(), '起草\n')
+  await input.press('Enter')
+  assert.equal(await page.evaluate(() => window.questionSmoke.enqueued), '起草\n')
+  await input.fill('保留草稿')
+  await panel.locator('.agent-follow-up-toggle').click()
+  assert.equal(await panel.locator('.agent-follow-up-menu button:disabled').count(), 2)
+  await page.keyboard.press('Escape')
+  assert.equal(await input.inputValue(), '保留草稿')
+  const original = await page.evaluate(() => window.questionSmoke.openPinned())
+  const pinned = page.locator('#project-chat-smoke .agent-panel-center textarea.agent-input')
+  await pinned.waitFor({ timeout: 8000 })
+  assert.equal(await pinned.inputValue(), '固定会话草稿')
+  await pinned.fill('编辑固定会话')
+  assert.deepEqual(await page.evaluate(() => window.questionSmoke.inspect()), {
+    active: true,
+    original,
+    pinned: '编辑固定会话',
+  })
   await writeFile(
     join(runDir, 'result.json'),
     JSON.stringify(
@@ -222,6 +367,11 @@ try {
         ok: true,
         remoteWasStubbed: true,
         checked: [
+          'single toolbar at 320, 420 and 820 px',
+          'local and remote action positions match',
+          'history navigation restores the draft and preserves edited history',
+          'newline, queue and disabled follow-ups',
+          'pinned workbench draft stays separate from the active conversation',
           'missing selection hint',
           'expiry preserves selections',
           'retry preserves answers',

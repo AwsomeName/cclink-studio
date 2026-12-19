@@ -63,6 +63,8 @@ const electronMocks = vi.hoisted(() => {
       canGoForward: vi.fn(() => false),
       goBack: vi.fn(),
       goForward: vi.fn(),
+      stop: vi.fn(),
+      print: vi.fn(),
       reload: vi.fn(),
       reloadIgnoringCache: vi.fn(),
       undo: vi.fn(),
@@ -228,6 +230,37 @@ describe('BrowserManager popup adoption', () => {
     })
     return { manager, source: electronMocks.createdViews[0].webContents }
   }
+
+  it('only stops the requested host page and leaves its zoom intact', async () => {
+    const { manager, source } = await createSource()
+    source.currentUrl = 'https://example.test/committed'
+    source.emit('did-start-loading')
+    expect(manager.getState('source-tab')?.loading).toBe(true)
+    await expect(manager.pageAction(source as never, 'source-tab', 'stop')).rejects.toThrow(
+      '当前窗口',
+    )
+    expect(source.stop).not.toHaveBeenCalled()
+    await manager.pageAction(electronMocks.mainWebContents as never, 'source-tab', 'stop')
+    expect(source.stop).toHaveBeenCalledOnce()
+    expect(manager.getState('source-tab')?.loading).toBe(false)
+    expect(manager.getCurrentURL('source-tab')).toBe(source.currentUrl)
+    expect(source.setZoomFactor).not.toHaveBeenCalled()
+    expect(source.reload).not.toHaveBeenCalled()
+  })
+
+  it('requires an interactive print dialog and ignores user cancellation', async () => {
+    const { manager, source } = await createSource()
+    source.currentUrl = 'https://example.test/'
+    source.print.mockImplementation((options, done) => done(false, 'Print job canceled'))
+    await manager.pageAction(electronMocks.mainWebContents as never, 'source-tab', 'print')
+    expect(source.print).toHaveBeenCalledWith({ silent: false }, expect.any(Function))
+  })
+
+  it('keeps native navigation availability in the view signals', async () => {
+    const { manager, source } = await createSource()
+    source.canGoForward.mockReturnValue(true)
+    expect(manager.getState('source-tab')).toMatchObject({ canGoBack: false, canGoForward: true })
+  })
 
   it('loads only the exact declared task tab without attaching it or replacing the current view', async () => {
     const { manager } = await createSource()

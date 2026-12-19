@@ -1,0 +1,1121 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'"
+  />
+  <title>CCLink Studio · OpenCode 多服务商交互稿</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    :root {
+      color-scheme: dark;
+      --fg: #e8eaee;
+      --muted: #a2a8b1;
+      --line: #35383f;
+      --accent: #82bbff;
+      --green: #72d7b3;
+      --gold: #eac185;
+      --bg: #1c1e22;
+    }
+    body {
+      margin: 0;
+      background: #141519;
+      color: var(--fg);
+      font:
+        14px/1.58 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+    }
+    button,
+    select,
+    textarea,
+    input {
+      font: inherit;
+      color: inherit;
+    }
+    button,
+    select {
+      cursor: pointer;
+    }
+    button {
+      flex-shrink: 0;
+    }
+    .compose button {
+      max-width: 100%;
+      white-space: normal;
+    }
+    .opt {
+      min-width: 0;
+    }
+    button {
+      border: 1px solid #424750;
+      background: #292d34;
+      border-radius: 6px;
+      min-height: 33px;
+      padding: 5px 12px;
+      font-size: 13px;
+      font-weight: 500;
+    }
+    button:hover {
+      background: #353b45;
+    }
+    button:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+    button.primary {
+      background: #2366bd;
+      border-color: #357ad1;
+      color: #fff;
+    }
+    button.primary:hover {
+      background: #2875d9;
+    }
+    button.link {
+      background: none;
+      border: 0;
+      padding: 3px 0;
+      color: var(--accent);
+    }
+    button.link:hover {
+      text-decoration: underline;
+    }
+    .red {
+      color: #ff9f95 !important;
+    }
+    button:focus-visible,
+    select:focus-visible,
+    textarea:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    select,
+    textarea,
+    input {
+      background: #17191d;
+      border: 1px solid #41454e;
+      border-radius: 5px;
+      padding: 7px 10px;
+      width: 100%;
+      min-width: 0;
+    }
+    textarea {
+      resize: vertical;
+      display: block;
+      min-height: 80px;
+    }
+    input {
+      font:
+        13px ui-monospace,
+        monospace;
+    }
+    p,
+    h1,
+    h2,
+    h3 {
+      margin: 0;
+    }
+    h1 {
+      font-size: 21px;
+      letter-spacing: -0.4px;
+    }
+    h2 {
+      font-size: 17px;
+    }
+    h3 {
+      font-size: 14px;
+    }
+    small,
+    .muted {
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+    small {
+      display: block;
+      margin-top: 3px;
+    }
+    strong,
+    b {
+      font-weight: 600;
+    }
+    svg {
+      width: 17px;
+      height: 17px;
+      flex-shrink: 0;
+      vertical-align: -4px;
+      stroke: currentColor;
+      stroke-width: 1.6;
+      fill: none;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    .row,
+    .spread,
+    .bar,
+    .nav,
+    .foot,
+    .identity {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .spread {
+      justify-content: space-between;
+    }
+    .wrap,
+    .foot,
+    .bar {
+      flex-wrap: wrap;
+    }
+    .grow {
+      flex: 1;
+      min-width: 0;
+    }
+    .bar {
+      max-width: 1280px;
+      margin: auto;
+      padding: 14px 22px;
+      color: #adb6c4;
+      font-size: 13px;
+    }
+    .bar strong {
+      color: #b8d8ff;
+      letter-spacing: 1px;
+    }
+    .bar select {
+      width: auto;
+      padding: 4px 8px;
+      font-size: 13px;
+    }
+    .shell {
+      width: min(1240px, 97vw);
+      margin: auto auto 24px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      overflow: hidden;
+      background: var(--bg);
+      box-shadow: 0 12px 38px #0003;
+    }
+    .nav {
+      background: #181a1e;
+      border-bottom: 1px solid var(--line);
+      padding: 0 16px;
+      min-height: 48px;
+      gap: 20px;
+    }
+    .nav button {
+      border: none;
+      background: none;
+      color: var(--muted);
+      height: 48px;
+      border-radius: 0;
+      padding-inline: 8px;
+    }
+    .nav button.on {
+      color: var(--fg);
+      box-shadow: inset 0 -2px var(--accent);
+    }
+    .brand {
+      font-weight: 600;
+      font-size: 13px;
+    }
+    .mark {
+      color: var(--accent);
+      margin-right: 6px;
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: 190px 1fr;
+      min-height: 690px;
+    }
+    .side {
+      background: #191b1f;
+      border-right: 1px solid var(--line);
+      padding: 22px 10px;
+    }
+    .side small,
+    .eyebrow {
+      font-size: 12px;
+      color: #959da9;
+      margin: 12px 10px 8px;
+    }
+    .side button,
+    .side span.item {
+      width: 100%;
+      display: block;
+      text-align: left;
+      padding: 9px 11px;
+      border: 0;
+      border-radius: 5px;
+      background: none;
+      color: #acb3bf;
+      font-size: 13px;
+    }
+    .side button:hover {
+      background: #23282e;
+    }
+    .side button.on {
+      background: #25364d;
+      color: #b5d6ff;
+    }
+    .side svg {
+      margin-right: 9px;
+    }
+    main {
+      padding: 25px 32px;
+      min-width: 0;
+    }
+    .install {
+      padding: 15px 0 20px;
+      border-bottom: 1px solid var(--line);
+      margin-bottom: 20px;
+    }
+    .icon {
+      width: 36px;
+      height: 36px;
+      border-radius: 9px;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+      color: #e4e8ee;
+      background: #30343d;
+    }
+    .icon svg {
+      width: 21px;
+      height: 21px;
+    }
+    .icon.g {
+      background: #36312a;
+      color: #ffce85;
+    }
+    .icon.d {
+      background: #243551;
+      color: #95bcff;
+    }
+    .icon.a {
+      color: #91dcbe;
+      background: #203931;
+    }
+    .pill {
+      display: inline-block;
+      border-radius: 5px;
+      font-size: 11px;
+      line-height: 20px;
+      color: var(--accent);
+      background: #253a54;
+      padding: 0 6px;
+      white-space: nowrap;
+    }
+    .ok {
+      color: var(--green);
+    }
+    .warn {
+      color: var(--gold);
+    }
+    .ok:before,
+    .warn:before {
+      content: '';
+      display: inline-block;
+      height: 6px;
+      width: 6px;
+      background: currentColor;
+      border-radius: 50%;
+      margin-right: 6px;
+      vertical-align: 2px;
+    }
+    .columns {
+      display: grid;
+      grid-template-columns: 232px minmax(0, 1fr);
+      gap: 25px;
+      margin-top: 14px;
+    }
+    .col {
+      border-right: 1px solid var(--line);
+      padding-right: 17px;
+    }
+    .opt {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      text-align: left;
+      width: 100%;
+      min-height: 74px;
+      border: 1px solid transparent;
+      background: transparent;
+      margin: 0 0 5px;
+      padding: 11px 9px;
+    }
+    .opt.on {
+      border-color: #405e85;
+      background: #233044;
+    }
+    .opt small {
+      font-size: 12px;
+    }
+    .opt strong {
+      font-size: 14px;
+    }
+    .opt .pill {
+      margin-left: 6px;
+    }
+    .detail {
+      max-width: 690px;
+    }
+    .block {
+      margin-top: 18px;
+    }
+    .field {
+      display: block;
+      margin-bottom: 6px;
+      font-size: 13px;
+      font-weight: 550;
+    }
+    .msg {
+      font-size: 13px;
+      background: #242d38;
+      color: #c1d6ee;
+      border-radius: 5px;
+      padding: 11px 14px;
+      border-left: 2px solid #6ba4e8;
+      margin-top: 14px;
+    }
+    .msg.amber {
+      background: #322c22;
+      color: #e6c899;
+      border-color: #c59752;
+    }
+    .msg.bad {
+      background: #352829;
+      color: #ffbebe;
+      border-color: #e68b87;
+    }
+    .foot {
+      padding-top: 16px;
+      margin-top: 20px;
+      border-top: 1px solid var(--line);
+    }
+    .duo {
+      display: grid;
+      grid-template-columns: 1.3fr 1fr;
+      gap: 14px;
+    }
+    .meter {
+      height: 5px;
+      margin: 8px 0 5px;
+      background: #343a43;
+      border-radius: 3px;
+      overflow: hidden;
+    }
+    .meter div {
+      background: var(--green);
+      height: 100%;
+    }
+    .meter div.hot {
+      background: var(--gold);
+    }
+    .meters {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 20px;
+    }
+    .meters span {
+      font-size: 12px;
+    }
+    .meters small {
+      font-size: 11px;
+    }
+    .box {
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      padding: 12px 15px;
+      background: #191b1f;
+    }
+    .chat {
+      max-width: 830px;
+      margin: auto;
+      display: flex;
+      flex-direction: column;
+      min-height: 620px;
+    }
+    .feed {
+      flex: 1;
+      padding: 24px 0;
+    }
+    .user {
+      width: fit-content;
+      margin: 12px 0 18px auto;
+      padding: 11px 15px;
+      background: #263951;
+      border-radius: 12px 12px 3px 12px;
+    }
+    .reply {
+      margin: 9px 0 12px;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .compose {
+      border: 1px solid #555d6a;
+      border-radius: 10px;
+      background: #21242a;
+      padding: 12px;
+    }
+    .compose textarea {
+      background: none;
+      border: 0;
+      padding: 5px;
+    }
+    .compose button {
+      padding: 5px 10px;
+    }
+    .history {
+      margin-bottom: 6px;
+    }
+    .history small {
+      font-size: 11px;
+    }
+    .empty {
+      text-align: center;
+      color: var(--muted);
+      padding: 70px 0;
+    }
+    .empty .icon {
+      margin: 0 auto 12px;
+    }
+    .pick {
+      margin: 0 0 12px;
+    }
+    .pick .opt {
+      min-height: 54px;
+      padding: 6px 8px;
+    }
+    .smallgap {
+      gap: 6px;
+    }
+    dialog {
+      background: #23262c;
+      color: var(--fg);
+      padding: 24px;
+      width: min(490px, 92vw);
+      border: 1px solid #474d55;
+      border-radius: 11px;
+      box-shadow: 0 20px 60px #0008;
+    }
+    dialog::backdrop {
+      background: #090a0dbc;
+    }
+    dialog p {
+      margin: 10px 0;
+      color: #c3c8d1;
+    }
+    dialog .foot {
+      justify-content: flex-end;
+    }
+    .bottom {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 10px;
+    }
+    #toast {
+      position: fixed;
+      bottom: 22px;
+      background: #263548;
+      color: #e1efff;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 9px 18px;
+      border-radius: 6px;
+      box-shadow: 0 6px 22px #0005;
+      z-index: 10;
+    }
+    #toast:empty {
+      display: none;
+    }
+    @media (max-width: 1050px) {
+      .layout {
+        grid-template-columns: 155px 1fr;
+      }
+      .columns {
+        grid-template-columns: 205px minmax(0, 1fr);
+        gap: 16px;
+      }
+      .col {
+        padding-right: 8px;
+      }
+      main {
+        padding: 20px;
+      }
+      .opt .icon {
+        width: 29px;
+        height: 29px;
+      }
+      .side {
+        padding-inline: 6px;
+      }
+    }
+    @media (max-width: 890px) {
+      .layout {
+        display: block;
+      }
+      .side {
+        display: flex;
+        overflow: auto;
+        padding: 7px 10px;
+        gap: 6px;
+        border-bottom: 1px solid var(--line);
+      }
+      .side > * {
+        flex-shrink: 0;
+      }
+      .side > small,
+      .side span.item {
+        display: none;
+      }
+      .side button {
+        width: auto;
+      }
+      .columns {
+        display: block;
+      }
+      .col {
+        display: flex;
+        border: 0;
+        padding: 0;
+        gap: 4px;
+        flex-wrap: wrap;
+        margin-bottom: 14px;
+      }
+      .col .opt {
+        flex: 1;
+        min-width: 150px;
+        padding: 6px;
+      }
+      .col .icon {
+        display: none;
+      }
+      .col > small {
+        width: 100%;
+      }
+      .detail {
+        max-width: none;
+      }
+      .chat {
+        min-height: 510px;
+      }
+      .nav {
+        gap: 10px;
+      }
+      .nav .muted {
+        display: none;
+      }
+    }
+    @media (max-width: 600px) {
+      .bar {
+        padding: 10px;
+      }
+      .bar .grow,
+      .nav .grow,
+      .nav .brand,
+      .nav .identity {
+        display: none;
+      }
+      .bar select {
+        max-width: 185px;
+      }
+      .shell {
+        width: 100%;
+        border-radius: 0;
+      }
+      .nav {
+        justify-content: center;
+        gap: 12px;
+        padding: 0;
+      }
+      .columns .opt {
+        min-width: 120px;
+        min-height: 55px;
+      }
+      .duo {
+        grid-template-columns: 1fr;
+      }
+      .meters {
+        gap: 8px;
+      }
+      .spread {
+        flex-wrap: wrap;
+      }
+      .row.wrap {
+        align-items: flex-start;
+      }
+      .foot .grow {
+        display: none;
+      }
+      main {
+        padding: 16px;
+      }
+      .icon {
+        width: 30px;
+        height: 30px;
+      }
+      .chat {
+        min-height: 540px;
+      }
+      .col .opt .pill {
+        font-size: 10px;
+      }
+      .detail > .spread .identity {
+        width: 100%;
+      }
+    }
+  </style>
+  <body>
+    <div class="bar">
+      <strong>离线交互原型</strong
+      ><span class="grow">示例数据 · 无需真实密钥 · 不发起请求或扣费</span>
+      <label for="scenario">演示场景</label
+      ><select id="scenario">
+        <option value="settings">已有 OpenAI · 连接 Go</option>
+        <option value="start">首次安装</option>
+        <option value="go">Go 已验证</option>
+        <option value="deepseek">DeepSeek 直连</option>
+        <option value="chat">会话中切换</option>
+        <option value="limit">Go 达到限额</option>
+        <option value="unknown">Go 用量查询失败</option>
+        <option value="invalid">替换密钥失败</option>
+        <option value="update">更新组件</option>
+      </select>
+      <button id="reset">重置</button>
+    </div>
+    <div class="shell" id="app"></div>
+    <dialog id="dialog"></dialog>
+    <div id="toast" role="status"></div>
+    <script>
+      const $ = (id) => document.getElementById(id)
+      const app = $('app'),
+        dialog = $('dialog'),
+        scenario = $('scenario')
+      const shape = {
+        code: 'M8 6 2 12l6 6m8-12 6 6-6 6M14 3l-4 18',
+        a: 'M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 22V12',
+        g: 'M5 5h14v14H5zM9 9h6v7H9zM2 9v6M22 9v6',
+        d: 'M2 14c5 1 3-8 9-8 5 0 4 7 10 4-1 9-12 13-19 4ZM11 10h1',
+        key: 'M14 12a5 5 0 1 0-2-2L3 19v2h4v-3h3v-3zM17 7h.1',
+        box: 'M12 2 2 7l10 5 10-5zM2 7v10l10 5 10-5V7M12 12v10',
+        chat: 'M4 4h16v13H9l-5 4zM8 9h8M8 13h5',
+        shield: 'M12 2 4 5v6q0 7 8 11 8-4 8-11V5zM8 11l3 3 5-6',
+        check: 'M4 12l5 5L20 6',
+        usage: 'M4 20V10m7 10V4m7 16v-7',
+        arrow: 'M5 12h14m-6-6 6 6-6 6',
+      }
+      const svg = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${shape[k]}"/></svg>`
+      const icon = (k) => `<span class="icon ${k}">${svg(k)}</span>`
+      const esc = (t) =>
+        String(t)
+          .replaceAll('&', '&amp;')
+          .replaceAll('<', '&lt;')
+          .replaceAll('>', '&gt;')
+          .replaceAll('"', '&quot;')
+      const B = (key, title, cls = '', disabled = false) =>
+        `<button type="button" data-k="${key}" class="${cls}" ${disabled ? 'disabled' : ''}>${title}</button>`
+      const P = {
+        a: {
+          name: 'OpenAI',
+          key: 'OpenAI 项目 Key',
+          host: 'api.openai.com',
+          bill: 'OpenAI API 按量计费',
+          hint: '项目赠金是否抵扣，以 OpenAI 账单为准。ChatGPT 订阅不抵扣 API 用量。',
+          models: ['GPT-5.4', 'GPT-5 mini'],
+          choices: ['模型默认', '低', '中', '高'],
+        },
+        g: {
+          name: 'OpenCode Go',
+          key: 'OpenCode 个人 Key',
+          host: 'opencode.ai',
+          bill: 'Go 订阅',
+          hint: '请使用订阅覆盖的个人 Key。若控制台开启 Use balance，超限后可能扣工作区余额。Studio 检测到限额时会暂停。',
+          models: ['DeepSeek V4 Pro', 'Kimi K3'],
+          choices: [],
+        },
+        d: {
+          name: 'DeepSeek',
+          key: 'DeepSeek API Key',
+          host: 'api.deepseek.com',
+          bill: 'DeepSeek API 按量计费',
+          hint: '直连 DeepSeek，消耗该账号的 API 余额，不使用 OpenCode Go 额度。',
+          models: ['DeepSeek V4 Flash', 'DeepSeek V4 Pro'],
+          choices: ['默认', '关闭', '开启'],
+        },
+      }
+      const ids = Object.keys(P)
+      let s, timer, toastTimer
+      function notify(t) {
+        clearTimeout(toastTimer)
+        $('toast').textContent = t
+        toastTimer = setTimeout(() => ($('toast').textContent = ''), 3300)
+      }
+      function newChat(p, seed = false, brief = '') {
+        return {
+          p,
+          m: s.m[p],
+          mode: s.mode[p],
+          rev: s.rev[p],
+          title: seed ? '梳理发布检查清单' : '新会话',
+          draft: brief,
+          consent: false,
+          turns: seed
+            ? [
+                [
+                  '帮我梳理发布前的检查项，先不改文件。',
+                  '建议先检查工作区状态、测试结果和版本号。我还没有修改文件。',
+                ],
+              ]
+            : [],
+        }
+      }
+      function reset(which) {
+        clearTimeout(timer)
+        notify('')
+        dialog.close()
+        if (![...scenario.options].some((o) => o.value === which)) which = 'settings'
+        scenario.value = which
+        const first = which === 'start',
+          ready = !first && which !== 'settings'
+        s = {
+          page: ['chat', 'limit'].includes(which)
+            ? 'chat'
+            : which === 'update'
+              ? 'component'
+              : 'settings',
+          p: which === 'deepseek' || which === 'invalid' ? 'd' : 'g',
+          installed: first ? '' : which === 'update' ? '2.6.3' : '2.6.4',
+          has: { a: !first, g: ready, d: ready },
+          rev: { a: 1, g: 1, d: 1 },
+          m: { a: 0, g: 0, d: 0 },
+          mode: { a: 0, g: 0, d: 0 },
+          def: first ? '' : 'a',
+          limit: which === 'limit',
+          unknown: which === 'unknown',
+          bad: which === 'invalid',
+          edit: which === 'invalid',
+          sessions: [],
+          current: 0,
+        }
+        if (ready) s.sessions.push(newChat(which === 'limit' ? 'g' : 'a', true))
+        render()
+      }
+      const C = () => s.sessions[s.current]
+      const ready = (p) =>
+        s.has[p] && s.installed && !s.busy && !(p === 'g' && (s.limit || s.unknown))
+      const label = (p) =>
+        !s.has[p]
+          ? '未配置'
+          : !s.installed
+            ? '等待安装'
+            : p === 'g' && s.unknown
+              ? '待核验'
+              : p === 'g' && s.limit
+                ? '已达限额'
+                : '已连接'
+      const status = (p) =>
+        `<small class="${!s.has[p] ? '' : ready(p) ? 'ok' : 'warn'}">${label(p)}</small>`
+      function header() {
+        return `<div class="nav"><div class="brand"><span class="mark">${svg('code')}</span> CCLink Studio</div><span class="muted">/　示例工作空间</span><div class="grow"></div>${B('settings', svg('key') + '　设置', s.page !== 'chat' ? 'on' : '')}${B('chat', svg('chat') + '　项目会话', s.page === 'chat' ? 'on' : '')}</div>`
+      }
+      function installer() {
+        return `<div class="spread install"><div class="identity">${icon('code')}<div><h2>本机 OpenCode</h2><small>${s.busy ? '正在校验安装包…' : s.installed ? 'Studio 管理 · ' + s.installed + ' · Apple 芯片 Mac' : '尚未安装 · 可以先配置密钥'}</small></div></div>${s.busy ? B('cancel', '取消') : s.installed === '2.6.4' ? B('check', '检查更新') : B('install', s.installed ? '一键更新至 2.6.4' : '一键安装', 'primary')}</div>`
+      }
+      function opt(p, pick = false) {
+        return B(
+          (pick ? 'pick' : 'provider') + p,
+          `${icon(p)}<div class="grow"><strong>${P[p].name}</strong>${s.def === p ? '<span class="pill">默认</span>' : ''}${pick ? `<small>${ready(p) ? P[p].models[s.m[p]] + ' · ' + P[p].bill : label(p) + ' · 打开设置'}</small>` : status(p)}</div>${pick && C()?.p === p ? svg('check') : ''}`,
+          `opt ${(pick ? C()?.p : s.p) === p ? 'on' : ''}`,
+        )
+      }
+      function choice(p, chat = false) {
+        const v = P[p],
+          mode = chat ? C().mode : s.mode[p],
+          m = chat ? C().m : s.m[p]
+        const list = (a, b) =>
+          a
+            .map((it, i) => `<option value="${i}" ${i === b ? 'selected' : ''}>${it}</option>`)
+            .join('')
+        return `<div class="block ${v.choices.length ? 'duo' : ''}"><label><span class="field">${chat ? '当前会话模型' : '新会话模型'}</span><select id="model">${list(v.models, m)}</select></label>${v.choices.length ? `<label><span class="field">${p === 'd' ? '思考模式' : '推理强度'}</span><select id="mode">${list(v.choices, mode)}</select></label>` : ''}</div>`
+      }
+      function usage() {
+        if (s.unknown)
+          return (
+            '<div class="msg amber">暂时无法确认订阅用量，已暂停发送。保存的 Key 不受影响。<br>' +
+            B('refresh', '重新查询', 'link') +
+            '</div>'
+          )
+        return `<div class="box block"><div class="spread"><b>订阅已用比例</b>${B('refresh', '刷新', 'link')}</div><div class="meters">${[
+          '5 小时',
+          '每周',
+          '每月',
+        ]
+          .map((t, i) => {
+            const n = s.limit && i === 0 ? 100 : [32, 46, 18][i]
+            return `<div><div class="spread"><span>${t}</span><b>${n}%</b></div><div class="meter"><div class="${n === 100 ? 'hot' : ''}" style="width:${n}%"></div></div><small>${['16:30', '周一 08:00', '下月 1 日'][i]} 重置</small></div>`
+          })
+          .join(
+            '',
+          )}</div>${s.limit ? '<div class="warn">本窗口额度已用尽，发送已暂停。</div>' : ''}</div>`
+      }
+      function detail() {
+        const p = s.p,
+          v = P[p],
+          has = s.has[p],
+          edit = !has || s.edit
+        return `<section class="detail"><div class="spread"><div><h2>${v.name}</h2><small>${v.bill} · ${v.host}</small></div>${B('help', p === 'g' ? '订阅与密钥 ↗' : '获取 API Key ↗', 'link')}</div>
+<div class="block"><span class="field">${v.key}</span>${
+          edit
+            ? `<div class="row"><input readonly aria-label="演示密钥" value="${s.demo ? '••••••••  DEMO' : ''}" placeholder="原型仅接受演示密钥">${B('fill', '填入示例')}</div>
+<small>${p === 'g' ? '登录 OpenCode 控制台，选择订阅所在工作区，创建个人 API Key。' : '密钥保存在本机，仅发往 ' + v.host + '。'} 验证不调用模型。</small>
+<div class="row wrap block">${B('verify', has ? '验证并替换' : '验证并保存', 'primary', !s.demo)}${has ? B('back', '取消') : ''}${B('bad', p === 'g' ? '模拟无订阅' : '模拟无效 Key', 'link')}</div>`
+            : `<div class="spread box"><span class="ok">已验证　••••••••</span><div class="row">${B('replace', '替换', 'link')}${B('remove', '移除', 'link red')}</div></div>`
+        }
+${s.bad ? `<div class="msg bad">${p === 'g' ? '此 Key 没有 Go 使用权限，请核对订阅账号及工作区。' : '服务商拒绝了密钥，请检查密钥和来源。'}${has ? '原连接仍可用。' : '密钥未保存。'}</div>` : ''}</div>
+${has && !edit ? `${p === 'g' ? usage() : ''}${s.installed ? choice(p) : '<div class="msg">已保存连接。安装完成后才能核对可用模型。</div>'}` : ''}
+<div class="msg ${p === 'g' ? 'amber' : ''}">${v.hint}</div>
+<div class="foot">${B('default', s.def === p ? '✓ 新会话默认' : '设为新会话默认', '', !!edit || !ready(p) || s.def === p)}<div class="grow"></div>${B('new', '新建 OpenCode 会话　→', 'primary', !!edit || !ready(p))}</div>
+<small>仅影响新建的 OpenCode 会话。已有会话和 Studio 默认的 Codex 保持不变。</small></section>`
+      }
+      function settings() {
+        return `<aside class="side"><small>AI 与服务</small>${B('settings', svg('key') + 'API Key 与连接', s.page === 'settings' ? 'on' : '')}${B('component', svg('box') + '组件管理', s.page === 'component' ? 'on' : '')}<span class="item">${svg('shield')}Agent 权限</span><span class="item">${svg('usage')}模型用量</span></aside>
+<main><div class="spread"><h1>${s.page === 'component' ? '组件管理' : 'API Key 与连接'}</h1><span class="muted">本机设置　/　OpenCode</span></div>${installer()}
+${
+  s.page === 'component'
+    ? `<div class="spread"><p>三个服务商共用一个程序，更新不会替换已保存的密钥。</p>${B('settings', '配置连接 →')}</div>`
+    : `<div class="spread"><h3>模型服务商</h3><small>已配置 ${ids.filter((p) => s.has[p]).length} / 3</small></div><div class="columns"><div class="col">${ids.map((p) => opt(p)).join('')}<small>可同时保存多个连接。<br>每次对话只使用一个服务商。</small></div>${detail()}</div>`
+}</main>`
+      }
+
+      function modal(title, body, action, ok) {
+        dialog.innerHTML = `<h2>${title}</h2>${body}<div class="foot">${B('close', action ? '取消' : '知道了')}${action ? B(action, ok, 'primary') : ''}</div>`
+        if (!dialog.open) dialog.showModal()
+      }
+      function blocked(c) {
+        return !s.has[c.p]
+          ? '连接已移除，请重新配置。'
+          : s.rev[c.p] !== c.rev
+            ? '密钥已更换。为避免发送历史到其他账号，请新建会话。'
+            : s.unknown && c.p === 'g'
+              ? '暂时无法确认订阅用量，发送已暂停。'
+              : s.limit && c.p === 'g'
+                ? 'Go 的 5 小时额度已用尽。已暂停发送，没有切换到其他服务商。'
+                : s.busy
+                  ? '组件正在更新。'
+                  : ''
+      }
+      function chat() {
+        const c = C(),
+          v = c && P[c.p],
+          err = c && blocked(c)
+        return `<aside class="side"><small>本地项目会话</small>${B('create', '＋ 新建 OpenCode')}${s.sessions.map((it, i) => B('history' + i, esc(it.title) + `<small>${P[it.p].name}</small>`, 'history ' + (i === s.current ? 'on' : ''))).join('')}</aside>
+<main><div class="chat">${
+          !c
+            ? `<div class="empty">${icon('chat')}<h2>还没有 OpenCode 会话</h2><p>先连接一个服务商，再创建本地会话。</p><div class="block">${s.def ? B('create', '使用 ' + P[s.def].name + ' 新建', 'primary') : B('settings', '配置服务商', 'primary')}</div></div>`
+            : `<div class="spread"><h2>${esc(c.title)}</h2><span class="muted">${svg('shield')} 严格 · 沿用 Studio 权限</span></div>
+<div class="feed">${c.turns.length ? c.turns.map(([q, a]) => `<div class="user">${esc(q)}</div><strong>OpenCode</strong>　<span class="muted">${v.name}</span><p class="reply">${esc(a)}</p>`).join('') : `<div class="empty">${icon(c.p)}<h2>${v.name} · ${v.models[c.m]}</h2><p>${v.bill}，首次发送前会再次确认。</p></div>`}</div>
+${err ? `<div class="msg amber">${err}<div class="row">${B('manage', '查看连接', 'link')}${B('switch', '选择其他服务商', 'link')}</div></div>` : ''}
+${s.pick ? `<div class="box pick"><div class="spread"><b>OpenCode · 选择服务商</b>${B('switch', '收起', 'link')}</div>${ids.map((p) => opt(p, true)).join('')}${!err ? choice(c.p, true) : ''}<small>同一服务商可调整已兼容的模型。跨服务商会新建会话，原对话保留。</small></div>` : ''}
+<div class="compose"><textarea id="draft" placeholder="输入任务，或点击下方填入示例" aria-label="任务">${esc(c.draft)}</textarea><div class="row wrap">${B('switch', 'OpenCode　/　' + v.name + '　·　' + v.models[c.m] + ' ⌄')}<div class="grow"></div>${B('example', '填入示例', 'link')}${B('send', '发送 ↑', 'primary', !!err)}</div></div>
+<div class="spread bottom"><span>${v.bill}　·　${v.host}</span>${B('manage', '管理连接', 'link')}</div>`
+        }</div></main>`
+      }
+      function render() {
+        app.innerHTML =
+          header() + `<div class="layout">${s.page === 'chat' ? chat() : settings()}</div>`
+      }
+      function navigate(page, p = s.p) {
+        Object.assign(s, { page, p, edit: false, bad: false, demo: false, pick: false })
+        render()
+      }
+      function create(p, brief = '') {
+        if (!ready(p)) return navigate('settings', p)
+        s.sessions.unshift(newChat(p, false, brief))
+        s.current = 0
+        navigate('chat', p)
+      }
+      function deliver() {
+        const c = C()
+        if (blocked(c) || !c.draft.trim()) return
+        c.consent = true
+        c.turns.push([c.draft, '这是 ' + P[c.p].name + ' 的模拟回复，未联网，也未改动文件。'])
+        c.draft = ''
+        c.title = '发布检查清单'
+        s.pick = false
+        render()
+      }
+      function action(k) {
+        const p = s.p,
+          c = C()
+        if (k === 'close') {
+          dialog.close()
+          return
+        }
+        if (['component', 'settings', 'chat'].includes(k)) {
+          navigate(k)
+          return
+        }
+        if (k.startsWith('provider')) return navigate('settings', k.slice(-1))
+        if (k.startsWith('history')) {
+          s.current = Number(k.slice(7))
+          return navigate('chat', C().p)
+        }
+        if (k.startsWith('pick')) {
+          const next = k.slice(-1)
+          if (!ready(next)) return navigate('settings', next)
+          if (next === c.p) {
+            s.pick = false
+            render()
+            return
+          }
+          s.target = next
+          modal(
+            '切换到 ' + P[next].name,
+            `<p>${P[c.p].name} → ${P[next].name} · ${P[next].models[s.m[next]]}</p><p>原会话保留。新会话默认不带历史、草稿、附件或工具结果，仍可按现有权限访问当前工作空间。</p><label class="row"><input type="checkbox" id="brief" style="width:auto">附上可编辑的交接说明</label><textarea id="note" hidden aria-label="交接说明" style="display:none;margin-top:10px" placeholder="只写希望新服务商看到的信息"></textarea><small>只放入新草稿，由你检查后再发送。</small>`,
+            'branch',
+            '新建会话',
+          )
+          return
+        }
+        switch (k) {
+          case 'branch': {
+            const brief = $('brief').checked ? $('note').value : ''
+            dialog.close()
+            return create(s.target, brief)
+          }
+          case 'check':
+            return notify('已是 Studio 验证的最新兼容版本')
+          case 'install':
+            s.busy = true
+            timer = setTimeout(() => {
+              s.installed = '2.6.4'
+              s.busy = false
+              render()
+              notify('OpenCode 2.6.4 已就绪')
+            }, 1600)
+            break
+          case 'cancel':
+            clearTimeout(timer)
+            s.busy = false
+            break
+          case 'help':
+            return modal(
+              '获取 ' + P[p].key,
+              `<p>${p === 'g' ? '在 OpenCode Console 选择有订阅的工作区，打开账号菜单的 API keys，创建个人密钥。请同时核对 Go 订阅中的 Use balance 设置。' : p === 'a' ? '在 OpenAI Platform 的项目中创建 API Key。' : '在 DeepSeek 开放平台创建 API Key。'}</p><small>离线原型不打开外部网站。</small>`,
+            )
+          case 'replace':
+            s.edit = true
+            s.demo = false
+            break
+          case 'back':
+            return navigate('settings')
+          case 'remove':
+            return modal(
+              '移除 ' + P[p].name + ' 连接？',
+              `<p>仅删除本机密钥。历史仍可查看，相关会话将暂停发送。${s.def === p ? '默认连接会清空。' : ''}此操作不会取消订阅或撤销服务商处的 Key。</p>`,
+              'confirmRemove',
+              '移除连接',
+            )
+          case 'confirmRemove':
+            dialog.close()
+            s.has[p] = false
+            s.rev[p]++
+            if (s.def === p) s.def = ''
+            return navigate('settings')
+          case 'fill':
+            s.demo = true
+            s.bad = false
+            break
+          case 'bad':
+            s.bad = true
+            s.demo = false
+            break
+          case 'verify':
+            if (p === 'g') {
+              s.limit = false
+              s.unknown = false
+            }
+            s.has[p] = true
+            s.rev[p]++
+            notify('连接已验证，未调用模型')
+            return navigate('settings')
+          case 'default':
+            s.def = p
+            notify('已设为 OpenCode 新会话默认，已有会话不变')
+            break
+          case 'new':
+            return create(p)
+          case 'create':
+            if (s.def && ready(s.def)) return create(s.def)
+            notify('请选择可用连接并新建会话')
+            return navigate('settings', s.def || p)
+          case 'refresh':
+            s.unknown = false
+            render()
+            return notify(s.limit ? '尚未重置，未发起模型请求' : '已更新三个用量窗口')
+          case 'manage':
+            return navigate('settings', c.p)
+          case 'example':
+            c.draft = '列出发布前的检查项，先不要修改文件。'
+            break
+          case 'switch':
+            s.pick = !s.pick
+            break
+          case 'send':
+            if (!c.draft.trim()) return notify('请先填写任务')
+            if (c.consent) return deliver()
+            return modal(
+              '确认本次会话的费用来源',
+              `<p><b>${P[c.p].name} · ${P[c.p].models[c.m]}</b></p><p>对话和相关工具结果将发往 ${P[c.p].host}。${P[c.p].bill}。</p><div class="msg amber">${P[c.p].hint}</div><small>仅本次会话及当前选择有效。文件和命令仍按 Studio 权限审批。</small>`,
+              'agree',
+              '确认并发送',
+            )
+          case 'agree':
+            dialog.close()
+            return deliver()
+        }
+        render()
+      }
+      document.addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-k]')
+        if (btn) action(btn.dataset.k)
+      })
+      document.addEventListener('input', (e) => {
+        if (e.target.id === 'draft') C().draft = e.target.value
+      })
+      document.addEventListener('change', (e) => {
+        const key = e.target.id
+        if (key === 'brief') {
+          $('note').hidden = !e.target.checked
+          $('note').style.display = e.target.checked ? 'block' : 'none'
+          return
+        }
+        if (!['mode', 'model'].includes(key)) return
+        const prop = key === 'mode' ? 'mode' : 'm'
+        if (s.page === 'chat') {
+          C()[prop] = Number(e.target.value)
+          C().consent = false
+          notify('仅本会话已更改，下次发送前重新确认')
+        } else {
+          s[prop][s.p] = Number(e.target.value)
+          notify('新会话偏好已保存')
+        }
+        render()
+      })
+      scenario.onchange = () => {
+        location.hash = scenario.value
+        reset(scenario.value)
+      }
+      window.onhashchange = () => reset(location.hash.slice(1))
+      $('reset').onclick = () => reset(scenario.value)
+      reset(location.hash.slice(1))
+    </script>
+  </body>
+</html>

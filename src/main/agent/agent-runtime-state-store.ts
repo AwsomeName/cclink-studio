@@ -12,6 +12,7 @@ export interface TrustedAgentSessionRecord {
   compatibilityFingerprint: string
   workspaceKey: string | null
   runtimeBindingKey: string
+  selection?: import('../../shared/model-connections').ModelSelection
   updatedAt: number
 }
 

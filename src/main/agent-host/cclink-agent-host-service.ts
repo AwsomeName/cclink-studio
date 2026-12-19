@@ -497,10 +497,14 @@ export class CclinkAgentHostService {
 function pairingError(output: string): string {
   if (/no longer exists|AGENT_IDENTITY_REPAIR_REQUIRED|Delete the old server/.test(output))
     return '这台电脑以前的配对已在云端失效。请先在手机 App 中删除旧的这台电脑，再清除本机配对后重试。'
-  const line = output
-    .split('\n')
-    // A prompt may precede the message on the same line.
-    .map((item) => /✗\s*(.+)/.exec(item)?.[1].trim())
-    .find(Boolean)
-  return line ? `配对失败：${line.slice(0, 200)}` : '配对失败，请在手机上重新生成配对码'
+  // Never relay Agent output to the renderer. It can include the submitted code.
+  if (/AGENT_LIMIT|最多可绑定|主机数量已达/.test(output))
+    return '发码账号的主机名额已满，请核对已配对设备。'
+  if (/已过期|CODE_EXPIRED|setup code (?:has )?expired/i.test(output))
+    return '配对码已过期，请在另一台 Studio 或手机上重新生成。'
+  if (/已使用|CODE_USED|already used/i.test(output))
+    return '该配对码已使用，请先刷新发码设备的主机列表。'
+  if (/无效|INVALID_CODE|invalid setup code/i.test(output))
+    return '配对码无效，请核对完整配对码和环境后缀。'
+  return '未能确认配对，请先刷新发码设备的主机列表，再决定是否重新生成配对码。'
 }

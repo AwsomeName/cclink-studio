@@ -133,7 +133,7 @@
 }
 .project-sync-scope {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
   gap: 10px;
 }
 .project-sync-scope section {
@@ -143,6 +143,7 @@
 }
 .project-sync-scope header {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: 8px;
   padding: 8px 12px;
@@ -204,11 +205,6 @@
   padding-left: 20px;
   line-height: 1.7;
 }
-@media (max-width: 760px) {
-  .project-sync-scope {
-    grid-template-columns: 1fr;
-  }
-}
 .project-download-list {
   display: grid;
   gap: 6px;
@@ -244,9 +240,6 @@
   width: auto;
   margin-top: 3px;
   flex: none;
-}
-.project-sync-scope:has(.project-sync-company) {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 .project-sync-company {
   border-color: var(--accent-color, #2b74c4) !important;

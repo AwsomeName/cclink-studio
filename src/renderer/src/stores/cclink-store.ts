@@ -44,7 +44,7 @@ export interface CclinkState extends RemoteMessageQueueSlice, RemoteQuestionSlic
   sendCode(phone: string): Promise<{ success: boolean; error?: string }>
   login(phone: string, code: string, mode?: 'account'): Promise<boolean>
   logout(): Promise<void>
-  refreshServers(): Promise<void>
+  refreshServers(): Promise<CclinkServer[] | null>
   loadSessions(ref: RemoteWorkspaceRef): Promise<void>
   createSession(
     ref: RemoteWorkspaceRef,
@@ -78,6 +78,7 @@ let eventsInstalled = false
 let sessionsRequestGeneration = 0
 let sessionSelectionGeneration = 0
 let sessionRequestGeneration = 0
+let serverListRequest = 0
 
 export const useCclinkStore = create<CclinkState>((set, get, api) => ({
   ...createRemoteMessageQueueSlice(set, get, api),
@@ -107,6 +108,7 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
           session,
           ...(state.session.user?.id !== session.user?.id || !session.loggedIn
             ? {
+                servers: [],
                 remoteMessageQueues: {},
                 remoteAgentDrafts: {},
                 remoteAgentImages: {},
@@ -228,12 +230,17 @@ export const useCclinkStore = create<CclinkState>((set, get, api) => ({
   },
 
   refreshServers: async () => {
-    const account = get().session.user?.id
+    const request = ++serverListRequest
+    const session = get().session
+    const current = () => request === serverListRequest && get().session === session
     try {
       const servers = await window.cclinkStudio.cclink.listServers()
-      if (get().session.user?.id === account) set({ servers, error: null })
-    } catch (error) {
-      set({ error: message(error) })
+      if (!current()) return null
+      set({ servers, error: null })
+      return servers
+    } catch {
+      if (current()) set({ error: '未能刷新已配对设备，请检查远程连接后重试。' })
+      return null
     }
   },
 

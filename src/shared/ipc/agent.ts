@@ -113,6 +113,7 @@ export type AgentImageMediaType = ImageAttachmentMediaType
 export type AgentImageAttachment = TransientImageAttachment
 
 export interface AgentConversationContinuity {
+  earlierText?: string
   recentMessages: Array<{
     role: 'user' | 'assistant' | 'system'
     text: string

@@ -1,0 +1,1185 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>CCLink Studio · 项目应用流程原型</title>
+    <style>
+      body {
+        margin: 0;
+        color-scheme: light dark;
+        background: light-dark(#f6f7f9, #191a1c);
+      }
+      body #cc-project-app button {
+        cursor: pointer;
+      }
+      body #cc-project-app .grid {
+        min-height: max(550px, calc(100dvh - 124px));
+      }
+    </style>
+  </head>
+  <body>
+    <div id="cc-project-app"></div>
+    <style>
+      #cc-project-app {
+        color-scheme: light dark;
+        --bg: light-dark(#fff, #1e1f22);
+        --side: light-dark(#f6f7f9, #191a1c);
+        --cardbg: light-dark(#fff, #252629);
+        --fg: light-dark(#25292e, #e3e4e6);
+        --muted: light-dark(#58616d, #a3a7ae);
+        --line: light-dark(#dce0e5, #393b40);
+        --hover: light-dark(#ebeff4, #313338);
+        --blue: light-dark(#065db1, #79beff);
+        --sel: light-dark(#e6f2ff, #193651);
+        --green: light-dark(#087453, #6ed3ae);
+        --gold: light-dark(#935603, #fac57b);
+        --red: light-dark(#b32e24, #ffa49c);
+        --shade: light-dark(#252b3544, #07090c88);
+        font:
+          13px/1.55 -apple-system,
+          BlinkMacSystemFont,
+          'PingFang SC',
+          'Microsoft YaHei',
+          sans-serif;
+        color: var(--fg);
+        background: var(--bg);
+        overflow-wrap: anywhere;
+        container-type: inline-size;
+        isolation: isolate;
+      }
+      #cc-project-app * {
+        box-sizing: border-box;
+      }
+      #cc-project-app :is(button, input, select) {
+        font: inherit;
+        color: inherit;
+        min-width: 0;
+      }
+      #cc-project-app button {
+        background: none;
+        border: 1px solid transparent;
+        padding: 6px 10px;
+        border-radius: 5px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        text-align: left;
+        gap: 7px;
+      }
+      #cc-project-app button:hover {
+        background: var(--hover);
+      }
+      #cc-project-app :is(input:not([type='checkbox']), select) {
+        background: var(--bg);
+        border: 1px solid var(--line);
+        width: 100%;
+        padding: 8px 10px;
+        border-radius: 5px;
+      }
+      #cc-project-app input[type='checkbox'] {
+        accent-color: #147acd;
+        width: 16px;
+        height: 16px;
+        flex: none;
+        margin: 2px 0;
+      }
+      #cc-project-app svg {
+        width: 16px;
+        height: 16px;
+        vertical-align: -3px;
+        flex: none;
+      }
+      #cc-project-app :is(p, h1, h2, h3) {
+        margin: 0;
+      }
+      #cc-project-app h1 {
+        font-size: 23px;
+        font-weight: 600;
+        line-height: 1.3;
+      }
+      #cc-project-app h2 {
+        font-size: 16px;
+        font-weight: 600;
+      }
+      #cc-project-app h3 {
+        font-size: 14px;
+        font-weight: 600;
+      }
+      #cc-project-app small,
+      #cc-project-app .muted {
+        font-size: 12px;
+        color: var(--muted);
+      }
+      #cc-project-app small {
+        display: block;
+        font-weight: 400;
+      }
+      #cc-project-app .row {
+        display: flex;
+        gap: 9px;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      #cc-project-app .grow {
+        flex: 1;
+        min-width: 0;
+      }
+      #cc-project-app .spread {
+        justify-content: space-between;
+      }
+      #cc-project-app .stack {
+        display: grid;
+        gap: 15px;
+        grid-template-columns: minmax(0, 1fr);
+      }
+      #cc-project-app .tight {
+        gap: 5px;
+      }
+      #cc-project-app .blue {
+        color: var(--blue);
+      }
+      #cc-project-app .green {
+        color: var(--green);
+      }
+      #cc-project-app .gold {
+        color: var(--gold);
+      }
+      #cc-project-app .red {
+        color: var(--red);
+      }
+      #cc-project-app button.line {
+        border-color: var(--line);
+        background: var(--cardbg);
+      }
+      #cc-project-app button.line:hover {
+        border-color: var(--muted);
+      }
+      #cc-project-app button.primary {
+        background: #096fc0;
+        color: white;
+        font-weight: 500;
+      }
+      #cc-project-app button.primary:hover {
+        background: #075fa6;
+      }
+      #cc-project-app .current {
+        background: var(--sel);
+        color: var(--blue);
+      }
+      #cc-project-app .guide {
+        padding: 8px 12px;
+        min-height: 46px;
+        background: var(--sel);
+        color: var(--blue);
+        font-size: 12px;
+        border-bottom: 1px solid var(--line);
+      }
+      #cc-project-app .guide button {
+        padding: 4px 8px;
+        border: 1px solid color-mix(in srgb, var(--blue) 32%, transparent);
+      }
+      #cc-project-app .strip,
+      #cc-project-app .tabs,
+      #cc-project-app .foot {
+        background: var(--side);
+        border-bottom: 1px solid var(--line);
+        padding: 7px 10px;
+        font-size: 12px;
+      }
+      #cc-project-app .strip button {
+        padding: 5px 8px;
+      }
+      #cc-project-app .strip .fixed {
+        display: flex;
+        align-items: center;
+        gap: 13px;
+        color: var(--muted);
+        padding: 4px 16px 4px 5px;
+        border-right: 1px solid var(--line);
+      }
+      #cc-project-app .strip .fixed svg {
+        margin-right: 4px;
+      }
+      #cc-project-app .strip .chosen {
+        background: var(--hover);
+        box-shadow: inset 0 -2px var(--blue);
+      }
+      #cc-project-app .strip .add {
+        border: 1px solid var(--line);
+        color: var(--blue);
+      }
+      #cc-project-app .grid {
+        display: grid;
+        grid-template-columns: 172px minmax(0, 1fr) 234px;
+        min-height: 550px;
+      }
+      #cc-project-app .left,
+      #cc-project-app .right {
+        padding: 16px 10px;
+        background: var(--side);
+        border-right: 1px solid var(--line);
+      }
+      #cc-project-app .left button {
+        width: 100%;
+        justify-content: flex-start;
+      }
+      #cc-project-app .left small {
+        padding: 7px 10px;
+      }
+      #cc-project-app .right {
+        border-right: none;
+        border-left: 1px solid var(--line);
+        padding: 16px;
+      }
+      #cc-project-app .foot {
+        border-top: 1px solid var(--line);
+        padding: 4px 12px;
+        color: var(--muted);
+      }
+      #cc-project-app .tabs {
+        padding: 0;
+      }
+      #cc-project-app .tabs span {
+        padding: 9px 18px;
+        background: var(--bg);
+        border-top: 2px solid var(--blue);
+        border-right: 1px solid var(--line);
+      }
+      #cc-project-app .content {
+        padding: clamp(16px, 3cqw, 44px);
+        max-width: 930px;
+        margin: auto;
+      }
+      #cc-project-app .section {
+        border-top: 1px solid var(--line);
+        padding-top: 16px;
+        margin-top: 4px;
+      }
+      #cc-project-app .box {
+        background: var(--side);
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        padding: 14px;
+      }
+      #cc-project-app .hint {
+        padding: 12px 14px;
+        border-left: 3px solid var(--blue);
+        background: var(--sel);
+        border-radius: 4px;
+      }
+      #cc-project-app .toast {
+        padding: 10px 14px;
+        background: var(--sel);
+        color: var(--blue);
+      }
+      #cc-project-app .list {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+      }
+      #cc-project-app .item {
+        width: 100%;
+        justify-content: flex-start;
+        gap: 12px;
+        padding: 9px;
+      }
+      #cc-project-app .item svg {
+        color: var(--muted);
+      }
+      #cc-project-app .item b {
+        font-weight: 500;
+      }
+      #cc-project-app .tableline {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        padding: 11px 2px;
+        border-bottom: 1px solid var(--line);
+        flex-wrap: wrap;
+      }
+      #cc-project-app .stats {
+        display: flex;
+        gap: 16px;
+        flex-wrap: wrap;
+      }
+      #cc-project-app .stats div {
+        flex: 1;
+        min-width: 72px;
+      }
+      #cc-project-app .stats b {
+        font-size: 25px;
+        font-weight: 500;
+        font-variant-numeric: tabular-nums;
+      }
+      #cc-project-app .stage {
+        position: relative;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+      }
+      #cc-project-app .work,
+      #cc-project-app .veil {
+        grid-area: 1 / 1;
+      }
+      #cc-project-app .veil {
+        z-index: 2;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: var(--shade);
+        padding: 20px 12px;
+      }
+      #cc-project-app .dialog {
+        width: min(560px, 100%);
+        border: 1px solid var(--line);
+        background: var(--cardbg);
+        box-shadow: 0 20px 56px #0003;
+        border-radius: 10px;
+      }
+      #cc-project-app .head {
+        padding: 14px 18px 8px;
+      }
+      #cc-project-app .body {
+        padding: 10px 22px 20px;
+      }
+      #cc-project-app .actions {
+        border-top: 1px solid var(--line);
+        padding: 13px 20px;
+        justify-content: flex-end;
+      }
+      #cc-project-app .launch {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+      }
+      #cc-project-app .launch button {
+        display: flex;
+        justify-content: flex-start;
+        gap: 12px;
+        padding: 15px;
+        border-radius: 7px;
+        background: var(--hover);
+        border: 1px solid var(--line);
+      }
+      #cc-project-app .launch button:hover {
+        border-color: var(--blue);
+        background: var(--sel);
+      }
+      #cc-project-app .launch svg:first-child {
+        color: var(--blue);
+        width: 24px;
+        height: 24px;
+      }
+      #cc-project-app .launch b {
+        font-size: 14px;
+      }
+      #cc-project-app .label {
+        display: grid;
+        gap: 6px;
+        grid-template-columns: minmax(0, 1fr);
+      }
+      #cc-project-app .option {
+        display: flex;
+        align-items: start;
+        gap: 10px;
+      }
+      #cc-project-app .preview {
+        background: var(--bg);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 16px;
+      }
+      #cc-project-app .end {
+        margin-left: auto;
+      }
+      #cc-project-app .mini {
+        display: none;
+      }
+      @container (max-width:950px) {
+        #cc-project-app .grid {
+          grid-template-columns: 150px minmax(0, 1fr);
+        }
+        #cc-project-app .right {
+          display: none;
+        }
+        #cc-project-app .strip .fixed span {
+          font-size: 0;
+        }
+      }
+      @container (max-width:650px) {
+        #cc-project-app .grid {
+          display: block;
+          min-height: 490px;
+        }
+        #cc-project-app .left {
+          display: flex;
+          flex-wrap: wrap;
+          padding: 5px;
+          border-bottom: 1px solid var(--line);
+        }
+        #cc-project-app .left button {
+          width: auto;
+          font-size: 12px;
+          padding: 5px;
+        }
+        #cc-project-app .left small,
+        #cc-project-app .tabs,
+        #cc-project-app .hideSmall {
+          display: none;
+        }
+        #cc-project-app .mini {
+          display: inline;
+        }
+        #cc-project-app .strip .fixed {
+          gap: 6px;
+          padding: 3px;
+        }
+        #cc-project-app .guide .grow {
+          flex: auto;
+          width: 100%;
+        }
+        #cc-project-app .body {
+          padding: 10px 14px 16px;
+        }
+        #cc-project-app .actions {
+          padding: 12px;
+        }
+        #cc-project-app .launch button {
+          padding: 11px;
+          gap: 6px;
+        }
+        #cc-project-app .row {
+          gap: 6px;
+        }
+      }
+      @container (max-width:460px) {
+        #cc-project-app .launch {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        #cc-project-app .veil {
+          padding: 8px 4px;
+        }
+        #cc-project-app .strip .add {
+          font-size: 0;
+          gap: 0;
+        }
+        #cc-project-app .dialog .item {
+          padding: 8px 2px;
+          gap: 5px;
+        }
+        #cc-project-app .hint,
+        #cc-project-app .box {
+          padding: 10px;
+        }
+        #cc-project-app .guide {
+          padding: 6px;
+        }
+        #cc-project-app .head {
+          padding: 10px;
+        }
+      }
+      @media (pointer: coarse) {
+        #cc-project-app button {
+          min-height: 44px;
+        }
+      }
+    </style>
+    <script>
+      ;(() => {
+        const root = document.getElementById('cc-project-app')
+
+        const icons = {
+          add: 'M5 12h14M12 5v14',
+          close: 'M6 6l12 12M18 6 6 18',
+          back: 'M19 12H5m6-6-6 6 6 6',
+          right: 'm9 6 6 6-6 6',
+          down: 'm6 9 6 6 6-6',
+          folder:
+            'M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10h18',
+          search: 'M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0ZM15 15l6 6',
+          chip: 'M5 5h14v14H5zM9 9h6v6H9ZM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3',
+          git: 'M6 8v8m0 0c0-6 12-1 12-8M9 5a3 3 0 1 0-6 0 3 3 0 0 0 6 0Zm12 0a3 3 0 1 0-6 0 3 3 0 0 0 6 0ZM9 19a3 3 0 1 0-6 0 3 3 0 0 0 6 0Z',
+          desktop: 'M4 4h16q2 0 2 2v9q0 2-2 2H4q-2 0-2-2V6q0-2 2-2ZM12 17v3m-5 1h10',
+          book: 'M7 3h13v18H7a3 3 0 0 1-3-3V6q0-3 3-3ZM4 18q0-3 3-3h13M9 7h6',
+          company: 'M4 21V3h11v18M15 8h5v13M2 21h20M8 7h3M8 11h3M8 15h3',
+          home: 'M3 11 12 3l9 8m-16-2v12h5v-7h4v7h5V9',
+          file: 'M5 3h9l5 5v13H5ZM14 3v6h5M9 13h6m-6 4h6',
+          code: 'm7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16',
+          cloud: 'M6 19a5 5 0 0 1 0-10 7 7 0 0 1 13 2 4 4 0 0 1-1 8Z',
+          clock: 'M21 12a9 9 0 1 0-18 0 9 9 0 0 0 18 0ZM12 7v5l3 2',
+          more: 'M4 12h.2m7.7 0h.2m7.7 0h.2M5 12a1 1 0 1 0-2 0 1 1 0 0 0 2 0Zm8 0a1 1 0 1 0-2 0 1 1 0 0 0 2 0Zm8 0a1 1 0 1 0-2 0 1 1 0 0 0 2 0Z',
+          check: 'm4 12 5 5L20 6',
+          alert: 'M12 3 2 21h20ZM12 9v5m0 3v.2',
+          chat: 'M4 4h16v13H9l-5 4ZM8 9h8m-8 4h4',
+          user: 'M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM4 21a8 7 0 0 1 16 0',
+          lock: 'M5 10h14v11H5ZM8 10V7a4 4 0 0 1 8 0v3m-4 5v2',
+          link: 'M9 15l6-6m-9 3-2 2a4 4 0 0 0 6 6l3-3m-2-10 3-3a4 4 0 0 1 6 6l-2 2',
+          archive: 'M3 4h18v5H3ZM5 9v11h14V9m-9 4h4',
+        }
+        const ic = (k) =>
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' +
+          icons[k] +
+          '"/></svg>'
+
+        icons.app = 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z'
+        icons.pin = 'M6 3h12v18l-6-5-6 5z'
+        icons.reset = 'M4 10a8 8 0 1 1 1 7M4 4v6h6'
+        icons.gear = 'M4 6h16M4 12h16M4 18h16M8 4v4m7 2v4m-5 2v4'
+        const esc = (v) =>
+          String(v ?? '')
+            .replaceAll('&', '&amp;')
+            .replaceAll('<', '&lt;')
+            .replaceAll('>', '&gt;')
+            .replaceAll('"', '&quot;')
+        const b = (a, t, c = '', i = '', attr = '') =>
+          `<button type="button" class="cursor-interaction ${c}" data-a="${a}" ${attr}>${i ? ic(i) : ''}${t}</button>`
+        const primary = (a, t) => b(a, t, 'primary')
+        const row = (a, i, title, desc, tag = '') =>
+          b(
+            a,
+            `<span class="grow"><b>${esc(title)}</b><small>${esc(desc)}</small></span><span class="blue muted">${tag}</span>${ic('right')}`,
+            'item',
+            i,
+          )
+        const field = (key, title, value) =>
+          `<label class="label">${title}<input autocomplete="off" maxlength="100" data-key="${key}" value="${esc(value)}"></label>`
+        const check = (key, t, help) =>
+          `<label class="option"><input type="checkbox" data-key="${key}" ${form[key] ? 'checked' : ''}><span>${t}<small>${help}</small></span></label>`
+        const select = (key, title, choices) =>
+          `<label class="label">${title}<select data-key="${key}">${choices.map(([v, t]) => `<option value="${v}" ${form[key] === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`
+        const folders = [
+          ['课题资料', '普通文件夹 · 尚未初始化 Git', 'none', false],
+          ['运营中心', '已有兼容页面 · 本地 Git', 'ready', true],
+          ['前端工程', '应用/ 已有其他用途 · 不可覆盖', 'conflict', true],
+          ['研发周报', '兼容页面 · 源码保护暂不可用', 'blocked', true],
+          ['实验室', '兼容页面 · 尚未初始化 Git', 'ready', false],
+          ['组件库', '普通 Git 项目 · 无应用', 'none', true],
+        ]
+        const repos = [
+          ['sszz-admin', '带应用的仓库', 'ready'],
+          ['docs-kit', '普通仓库', 'none'],
+          ['starter', '空仓库', 'empty'],
+          ['old-client', '应用目录冲突', 'conflict'],
+          ['private-demo', '认证失败', 'fail'],
+        ]
+        const project = (name, parent = '~/Projects', kind = 'none', git = true, more = {}) => ({
+          name,
+          path: parent + '/' + name,
+          kind,
+          git,
+          head: git ? '87cd162' : '',
+          type: '通用',
+          ...more,
+        })
+        let all, p, modal, tab, form, notice, error, back, order
+        function reset() {
+          all = [
+            project('AI 眼镜', '~/Projects', 'none', true, { type: '电子开发', open: true }),
+            project('研究组', '~/CCLink Studio/自定义空间', 'ready', true, {
+              enabled: true,
+              managed: true,
+              old: true,
+            }),
+            project('工作笔记', '~/Documents', 'none', false),
+          ]
+          p = all[0]
+          order = 1
+          p.order = 1
+          tab = 'home'
+          notice = ''
+          menu()
+        }
+        function menu() {
+          form = {
+            name: '设计工作室',
+            dir: '~/Projects',
+            type: '通用',
+            app: false,
+            remote: false,
+            repo: '0',
+            url: 'https://example.org/demo/sszz-admin.git',
+            copy: 'sszz-admin',
+          }
+          show('menu')
+        }
+        function show(m = '', prev = '') {
+          modal = m
+          error = ''
+          back = prev
+          render()
+        }
+        function view(t, msg = '') {
+          tab = t
+          notice = msg
+          show()
+        }
+        function enter(q, msg = '') {
+          if (p !== q) {
+            p.service = false
+            p.grant = false
+          }
+          p = q
+          if (!p.open) p.order = ++order
+          p.open = true
+          all = [p, ...all.filter((x) => x !== p)]
+          view('home', msg)
+        }
+        function add(q, msg) {
+          all.push(q)
+          enter(q, msg)
+        }
+        function status(q) {
+          if (q.enabled) return '已启用'
+          if (q.paused) return '已停用'
+          if (q.kind === 'ready') return q.skipped ? '未启用' : '发现应用'
+          if (q.kind === 'blocked') return '保护不可用'
+          if (q.kind === 'conflict') return '目录冲突'
+          return '未添加'
+        }
+        function version(q) {
+          return q.head ? 'main · ' + q.head : 'main · 尚无提交'
+        }
+        function hasApp(q) {
+          return ['ready', 'blocked'].includes(q.kind)
+        }
+
+        function summary() {
+          return `<div class="stack tight"><h3>${esc(p.name)}</h3><small>${ic('folder')} ${esc(p.path)}</small>${p.url ? `<small>${ic('git')} ${esc(p.url)}</small>` : ''}<small>${p.git ? version(p) : '未启用 Git'}${p.template ? ' · 本地模板未提交' : ''}</small></div>`
+        }
+        function sample() {
+          return `<div class="stack"><div class="row spread"><h2>${esc(p.name)}${p.template ? '' : ' · 项目概览'}</h2><span class="muted">示例数据</span></div>${p.template ? '<div class="box"><h3>欢迎使用你的项目应用</h3><small>空白首页已就绪，可用定制 Agent 添加业务页面。</small></div>' : `<div class="stats"><div><small>检查项</small><b>12</b></div><div><small>已完成</small><b class="green">9</b></div><div><small>待跟进</small><b class="gold">3</b></div></div><div><div class="tableline">${ic('check')} <span class="grow">登录流程检查</span><span class="green">已完成</span></div><div class="tableline">${ic('clock')} <span class="grow">核对导出字段</span><span class="gold">待跟进</span></div></div>`}</div>`
+        }
+        function settings() {
+          let info = '',
+            actions = ''
+          if (p.enabled) {
+            info = '此版本接管本项目的首页和业务导航。文件、Git 和普通对话仍可使用。'
+            actions =
+              b('home', '打开应用', 'line') +
+              b('agent', '打开定制 Agent', 'line', 'chat') +
+              b('stop', '停用项目应用', 'line red')
+          } else if (p.kind === 'blocked') {
+            info =
+              '已有 Agent 进程暂时不能限制写入。请先结束相关任务，再重新检查。当前仍可正常使用项目。'
+            actions = b('fix', '模拟任务结束并重新检查', 'line')
+          } else if (p.kind === 'conflict') {
+            info =
+              '应用/ 已有其他内容，未找到兼容入口。Studio 不会覆盖或限制这些文件。请自行整理后重新检查。'
+            actions = b('files', '查看文件', 'line') + b('recheck', '重新检查', 'line')
+          } else if (!p.git) {
+            info = '需要项目根目录本身是独立的 Git 仓库。只在本机初始化，不提交、不上传。'
+            actions = primary('init', '初始化本地 Git')
+          } else if (!hasApp(p)) {
+            info = '此项目没有应用。添加空白模板后先预览，再决定是否使用。'
+            actions = primary('seed', '添加空白模板')
+          } else {
+            info = p.paused
+              ? '已恢复普通项目首页。源码保护保留，重新启用需再次确认版本。'
+              : '检测到兼容的 应用/App.tsx。页面尚未运行。'
+            actions =
+              primary('preview', p.paused ? '重新预览' : '预览应用') +
+              b('files', '查看文件', 'line')
+          }
+          return `<div class="stack"><div class="row spread"><h1>项目应用</h1><span class="${p.enabled ? 'green' : 'muted'}">${status(p)}</span></div>${summary()}<div class="stack section"><p>${info}</p><div class="row">${actions}</div></div>${p.managed ? `<div class="section stack tight"><h3>${ic('lock')} 应用源码保护中</h3><small>仅你和本项目的定制 Agent 可改应用源码。普通 Agent 与 Bot 仍可按原权限处理其他文件。</small></div>` : ''}
+ ${p.backend ? `<div class="section stack"><h3>托管后台 · ${p.service ? '已启动' : '未运行'}</h3><small>本地清单服务 1.0 · ${p.grant ? '已允许本次只读' : '无数据授权'} · ${p.database ? '本地数据已保留' : '未创建数据库'}</small>${p.enabled ? `<div class="row">${p.service ? b('grant', p.grant ? '撤销读取' : '允许本次读取', 'line') + b('halt', '停止后台', 'line') : b('start', '启动托管后台', 'line')}</div>` : ''}</div>` : ''}
+ <div>${b('home', '返回首页', 'blue', 'back')}</div></div>`
+        }
+        function panel() {
+          if (tab === 'settings') return settings()
+          if (tab === 'agent')
+            return `<div class="stack"><h1>空间定制 Agent</h1>${summary()}<div class="box">仅可申请修改本项目的 应用/ 页面源码。不能启动服务、授权或代替你提交。<small>本原型不调用模型。</small></div><div>${b('settings', '返回项目应用', 'line')}</div></div>`
+          if (tab === 'files')
+            return `<div class="stack"><h1>文件</h1>${summary()}<div>${[...(hasApp(p) ? ['应用/App.tsx', '资料/'] : p.kind === 'conflict' ? ['应用/已有文件.txt'] : []), ...(!p.empty && !p.fresh ? ['README.md'] : []), ...(p.git ? ['.git/'] : [])].map((f) => `<div class="tableline">${ic(f.endsWith('/') ? 'folder' : 'file')}<span class="grow">${f}</span><small>${p.managed && f.startsWith('应用/') ? '受保护' : ''}</small></div>`).join('') || '<p>空文件夹</p>'}</div><div>${b('settings', '项目设置 · 项目应用', 'line', 'gear')}</div></div>`
+          if (p.enabled)
+            return `<div class="stack"><div class="row spread"><span class="green">${ic('app')} 项目应用已启用</span>${b('settings', '管理应用', 'line', 'gear')}</div><div class="section">${sample()}</div><div class="row">${b('agent', '打开定制 Agent', 'line', 'chat')}${b('stop', '停用项目应用', 'red')}</div>${p.backend ? `<small>托管后台${p.service ? '已启动' : '未运行'} · ${p.grant ? '已模拟授权，原型仍展示示例' : '未授权读取'}</small>` : ''}</div>`
+          const prompt = hasApp(p) && !p.skipped && !p.paused
+          return `<div class="stack"><div class="row spread"><h1>${esc(p.name)}</h1>${b('settings', '项目设置', 'line', 'gear')}</div><small>${esc(p.path)} · ${esc(p.type)}项目</small>
+ ${prompt ? `<div class="hint stack"><h3>${ic('app')} ${p.changed ? '应用版本已变化' : '发现项目应用'}</h3><p>应用/App.tsx · ${p.git ? version(p) : '未初始化 Git'}<small>当前只打开了项目，尚未运行应用或后台。</small></p><div class="row">${p.git && p.kind === 'ready' ? primary('preview', '预览应用') : primary('settings', '查看启用条件')}${b('skip', '仅打开项目', 'line')}</div></div>` : ''}
+ <div class="section"><h3>项目概况</h3><div class="tableline"><span class="grow">源代码管理</span>${p.git ? version(p) : '未启用 Git'}</div><div class="tableline"><span class="grow">远端仓库</span><span class="muted">${esc(p.url || '未绑定')}</span></div>${p.managed || p.skipped ? `<div class="tableline"><span class="grow">项目应用 · ${status(p)}</span>${b('settings', '管理应用', 'blue')}</div>` : ''}</div><div class="row">${b('files', '浏览文件', 'line', 'folder')}${b('menu', '新建或打开项目', 'blue', 'add')}</div></div>`
+        }
+        function work() {
+          const pages = {
+            home: p.enabled ? '应用首页' : '项目首页',
+            files: '文件',
+            settings: '项目设置 · 项目应用',
+            agent: '空间定制 Agent',
+          }
+          const idx = (q) => all.indexOf(q)
+          return `<div class="strip row"><div class="fixed">${[
+            ['home', '我的空间'],
+            ['company', '我的公司'],
+            ['app', '项目管理'],
+          ]
+            .map(([i, t]) => `<span aria-label="${t}">${ic(i)}${t}</span>`)
+            .join('')}</div>${all
+            .filter((q) => q.open)
+            .sort((a, z) => Number(!!z.pin) - Number(!!a.pin) || a.order - z.order)
+            .map((q) =>
+              b(
+                'open:' + idx(q),
+                (q.pin ? ic('pin') : '') + esc(q.name),
+                q === p ? 'chosen' : '',
+                q.enabled ? 'app' : '',
+                `aria-label="切换到 ${esc(q.path)}"`,
+              ),
+            )
+            .join(
+              '',
+            )}${b('menu', '新建或打开项目', 'add', 'add', 'aria-label="新建或打开项目"')}</div>
+ <div class="grid"><aside class="left"><small>${esc(p.name)}</small>${[
+   ['home', 'home', pages.home],
+   ['files', 'folder', '文件'],
+   ['settings', 'gear', '项目设置'],
+ ]
+   .map(([k, i, t]) => b(k, t, k === tab ? 'current' : '', i))
+   .join(
+     '',
+   )}<small>项目条</small>${b('pin', p.pin ? '取消固定' : '固定此项目', '', 'pin')}${b('closeProject', '关闭项目', '', 'close')}</aside>
+ <main><div class="tabs"><span style="display:inline-flex">${pages[tab]}</span></div>${notice ? `<div role="status" class="toast">${esc(notice)}</div>` : ''}<div class="content">${panel()}</div></main>
+ <aside class="right"><div class="stack"><h3>${ic('chat')} ${tab === 'agent' ? '空间定制 Agent' : '项目对话'}</h3><small>${esc(p.name)} · 本机</small><div class="section"><small>${tab === 'agent' ? '仅处理页面源码。' : p.managed ? '普通对话可整理资料，不能改写已保护的应用源码。' : '在当前项目中使用 Agent。'}</small></div>${p.enabled && tab !== 'agent' ? b('agent', '打开定制 Agent', 'line') : ''}</div></aside></div>
+ <div class="foot row spread"><span>${ic('git')} ${p.git ? 'main' : '未启用 Git'}</span><span>${p.managed ? '应用源码受保护 · ' : ''}本地项目</span></div>`
+        }
+
+        function dialog() {
+          const wrap = (title, body, actions = '') =>
+            `<div class="veil"><div class="dialog" role="dialog" aria-modal="true" aria-label="${title}"><div class="head row">${back ? b('back', '', '', 'back', 'aria-label="返回"') : ''}<h2 class="grow">${title}</h2>${b('cancel', '', '', 'close', 'aria-label="关闭面板"')}</div><div class="body stack">${body}${error ? `<div role="alert" class="red">${esc(error)}</div>` : ''}</div>${actions ? `<div class="actions row">${actions}</div>` : ''}</div></div>`
+          const cancel = b('cancel', '取消', 'line')
+          const path = (
+            modal === 'git' || (modal === 'collision' && back === 'git') ? form.copy : form.name
+          ).trim()
+          const location = `<div class="box"><small>本地位置</small><span data-path>${esc(form.dir + '/' + path)}</span></div>`
+          const dir = select('dir', '保存位置', [
+            ['~/Projects', '~/Projects'],
+            ['~/Documents', '~/Documents'],
+            ['~/Desktop', '~/Desktop'],
+          ])
+          if (modal === 'menu')
+            return wrap(
+              '打开或新建项目',
+              `<div class="launch">${row('folders', 'folder', '打开文件夹', '使用已有文件夹')}${row('new', 'add', '新建项目', '创建一个新文件夹')}</div><div><div class="row spread"><small>${ic('clock')} 最近打开</small>${b('search', '搜索', 'blue', 'search')}</div><div class="list">${recent(all.slice(0, 5))}</div></div>`,
+              b('git', '从 Git 下载', 'blue', 'git') +
+                '<span class="grow"></span>' +
+                b('others', '远程项目', '', 'desktop') +
+                b('others', '更多方式', '', 'more'),
+            )
+          if (modal === 'search')
+            return wrap(
+              '最近打开',
+              field('search', '搜索项目名称或路径', form.search) +
+                `<div class="list" data-results>${recent(filtered())}</div>`,
+            )
+          if (modal === 'others')
+            return wrap(
+              '其他项目入口',
+              '<p>远程设备、公司资料和其他入口沿用原流程。本次只演示本地项目应用。</p>',
+              b('back', '返回项目选择', 'line'),
+            )
+          if (modal === 'folders')
+            return wrap(
+              '打开文件夹',
+              `<small>示例目录 · 在原位置打开</small><div class="list">${folders.map(([n, d], i) => row('folder:' + i, 'folder', n, d)).join('')}</div>`,
+              cancel,
+            )
+          if (modal === 'sync')
+            return wrap(
+              '设置同步',
+              '<p>原有同步流程保留，仍由你单独选择和确认上传范围。只想关联空仓库时，返回勾选「新建 GitHub 私有仓库」。</p><small>本次原型只演示本地创建与绑定，不模拟上传。</small>',
+              b('back', '返回新建项目', 'line'),
+            )
+          if (modal === 'new')
+            return wrap(
+              '新建项目',
+              field('name', '项目名称', form.name) +
+                `<div class="launch">${dir}${select(
+                  'type',
+                  '项目类型',
+                  ['通用', '电子开发', '日记', '公司'].map((v) => [v, v]),
+                )}</div>` +
+                check(
+                  'app',
+                  '添加项目应用',
+                  '可选。初始化本地 Git，创建空白模板并保护 应用/ 源码。预览后再启用。',
+                ) +
+                check('remote', '新建 GitHub 私有仓库', '只绑定空仓库，不提交、不推送。') +
+                location,
+              `<small class="grow">${form.app || form.remote ? '将初始化本地 Git' : '无需 Git 或登录'}</small>` +
+                (!form.remote && form.type !== '日记' ? b('sync', '设置同步', 'line') : '') +
+                primary('create', form.remote ? '核对私有仓库' : '仅在本机创建'),
+            )
+          if (modal === 'remote')
+            return wrap(
+              '核对私有仓库',
+              location +
+                field('remoteName', '仓库名', form.remoteName) +
+                '<div class="box">GitHub · demo-user · 私有<small data-origin>' +
+                esc(remoteUrl()) +
+                '</small></div><p>将创建空仓库并关联本地项目。首次推送由你在源代码管理中操作。项目同步仍需另行设置。</p>',
+              b('back', '返回', 'line') + primary('createRemote', '创建私有仓库并打开'),
+            )
+          if (modal === 'git')
+            return wrap(
+              '从 Git 下载',
+              select(
+                'repo',
+                '原型示例 · 选择模拟的仓库内容',
+                repos.map(([n, t], i) => [String(i), n + ' · ' + t]),
+              ) +
+                field('url', 'Git 地址', form.url) +
+                `<div class="launch">${dir}${field('copy', '本地文件夹名', form.copy)}</div>` +
+                location +
+                '<small>保留来源、分支和历史。不会执行仓库脚本、启用同步或启动后台。请勿填写真实凭据。</small>',
+              cancel + primary('download', '下载并打开'),
+            )
+          if (modal === 'collision')
+            return wrap(
+              '该文件夹已存在',
+              location + '<p>已有文件不会被覆盖。可以直接打开原目录，或返回并更改名称。</p>',
+              b('back', '返回修改', 'line') + primary('existing', '打开已有文件夹'),
+            )
+          if (modal === 'init')
+            return wrap(
+              '初始化本地 Git',
+              summary() + '<p>在当前目录创建 .git/。原文件不变，不会提交、绑定远端或上传。</p>',
+              cancel + primary('initOK', '确认初始化'),
+            )
+          if (modal === 'seed')
+            return wrap(
+              '添加空白模板',
+              summary() +
+                '<p>在 应用/ 创建 App.tsx 等模板文件，并准备 资料/ 目录。保留原文件和 Git 历史。创建后仍需确认启用。</p><small>模板写入后启用源码保护，即使暂不使用页面也会保留。</small>',
+              cancel + primary('seedOK', '添加并预览'),
+            )
+          if (modal === 'preview')
+            return wrap(
+              '预览项目应用',
+              summary() +
+                `<div class="preview">${sample()}</div><div class="stack tight"><h3>${ic('lock')} 仅启用当前版本的页面</h3><small>启用后使用应用首页，保护 应用/ 源码。只有你和专用定制 Agent 可以修改。${p.backend ? '托管后台保持关闭。' : ''}未授权读取任何资料。</small></div>${p.template ? '' : b('change', '模拟预览期间切换版本', 'blue', 'git')}`,
+              b('skip', '仅打开项目', 'line') + primary('enable', '启用此版本'),
+            )
+          if (modal === 'stale')
+            return wrap(
+              '预览的版本已失效',
+              summary() + '<p>源码已变更。旧确认已取消，未运行新代码，也未授予资料权限。</p>',
+              b('skip', '仅打开项目', 'line') + primary('preview', '重新预览'),
+            )
+          if (modal === 'dirty')
+            return wrap(
+              '有未保存的表单',
+              summary() +
+                '<p>应用中有一份检查记录尚未保存。取消将保留当前页面和填写内容。放弃只会丢弃这份草稿。</p>',
+              cancel +
+                b('discard', '放弃草稿并停用', 'line red') +
+                primary('saveStop', '保存并停用'),
+            )
+          if (modal === 'stop')
+            return wrap(
+              '停用项目应用',
+              summary() +
+                `<div class="box stack"><div><h3>恢复普通项目首页</h3><small>关闭应用页面，撤销本次资料授权。${p.service ? '同时停止本项目的托管后台。' : ''}</small></div><div><h3>保留项目和源码保护</h3><small>文件、应用源码、Git 历史、会话和本地数据都保留。重新启用时需要再次确认。</small></div></div>` +
+                check('dirty', '模拟有未保存的表单', '试用停用前的草稿处理。'),
+              cancel + primary('stopOK', '确认停用'),
+            )
+          if (modal === 'start')
+            return wrap(
+              '启动托管后台',
+              '<h3>本地清单服务 · 1.0</h3><p>模拟核验并启动已登记的服务包。只准备本项目的本地数据，不运行仓库脚本。启动后仍需单独允许读取。</p>',
+              cancel + primary('startOK', '确认启动'),
+            )
+          if (modal === 'grant')
+            return wrap(
+              '授权本次读取',
+              '<p>仅限本项目当前版本读取清单编号、标题和模块。切换项目、停用或撤销后失效。原型不读取真实数据。</p>',
+              cancel + primary('grantOK', '确认只读'),
+            )
+          if (modal === 'reset')
+            return wrap(
+              '重置演示',
+              '<p>将清空本轮模拟项目和启用选择，回到初始示例。</p>',
+              cancel + primary('resetOK', '重置演示'),
+            )
+          return ''
+        }
+        function recent(list) {
+          return (
+            list
+              .map((q) =>
+                row(
+                  'open:' + all.indexOf(q),
+                  q.enabled ? 'app' : 'folder',
+                  q.name,
+                  q.path,
+                  q === p && p.open ? '当前' : q.enabled ? '应用已启用' : q.paused ? '已停用' : '',
+                ),
+              )
+              .join('') || '<small>未找到项目</small>'
+          )
+        }
+        function filtered() {
+          return all.filter((q) =>
+            q.path.toLowerCase().includes((form.search || '').trim().toLowerCase()),
+          )
+        }
+        function remoteUrl() {
+          return 'https://github.com/demo-user/' + form.remoteName.trim() + '.git'
+        }
+        function render() {
+          const empty = !all.some((q) => q.open)
+          const ui = empty
+            ? `<div class="content stack"><h1>CCLink Studio</h1><div>${primary('menu', '新建或打开项目')}</div></div>`
+            : work()
+          root.innerHTML = `<div class="guide row"><b>交互原型</b><span class="grow">仅模拟 · 不读写本机，不联网</span>${b('reset', '重置演示', '', 'reset')}</div><div class="stage"><div class="work" ${modal ? 'inert' : ''}>${ui}</div>${dialog()}</div>`
+          if (modal)
+            root
+              .querySelector(
+                '.dialog :is(input:not([type=checkbox]),.launch button,.body .item,.actions button)',
+              )
+              ?.focus({ preventScroll: true })
+        }
+        function fail(msg) {
+          error = msg
+          render()
+        }
+        const same = (path) =>
+          all.find((q) => q.path.normalize().toLowerCase() === path.normalize().toLowerCase())
+        function validate(copy = false) {
+          const name = (copy ? form.copy : form.name).trim()
+          if (
+            !name ||
+            /[\/\\:\x00-\x1f]/.test(name) ||
+            ['.', '..', '.git'].includes(name.toLowerCase())
+          ) {
+            fail('请填写有效的文件夹名称。')
+            return false
+          }
+          const q = same(form.dir + '/' + name)
+          if (q) {
+            form.exists = q
+            show('collision', copy ? 'git' : 'new')
+            return false
+          }
+          return true
+        }
+        function create() {
+          const q = project(
+            form.name.trim(),
+            form.dir,
+            form.app ? 'ready' : 'none',
+            form.remote || form.app,
+            {
+              fresh: true,
+              type: form.type,
+              head: '',
+              template: form.app,
+              managed: form.app,
+              url: form.remote ? remoteUrl() : '',
+            },
+          )
+          add(q, form.remote ? '已模拟绑定空的私有仓库，未上传文件。' : '已在本机创建项目。')
+          if (q.template) show('preview')
+        }
+        function act(a) {
+          let [k, v] = a.split(':')
+          if (k === 'open') return enter(all[+v])
+          if (k === 'folder') {
+            const [name, , kind, git] = folders[+v]
+            const q = same('~/Documents/' + name)
+            if (q) return enter(q)
+            return add(
+              project(name, '~/Documents', kind, git),
+              kind === 'conflict' ? '应用/ 已有不兼容内容，原文件保持不变。' : '',
+            )
+          }
+          switch (k) {
+            case 'reset':
+              return show('reset')
+            case 'resetOK':
+              return reset()
+            case 'menu':
+              return menu()
+            case 'back':
+              return show(back, back === 'menu' ? '' : 'menu')
+            case 'cancel':
+              return show()
+            case 'new':
+            case 'folders':
+            case 'git':
+            case 'others':
+            case 'search':
+              return show(k, 'menu')
+            case 'home':
+            case 'settings':
+            case 'files':
+            case 'agent':
+              return view(k)
+            case 'preview':
+            case 'init':
+            case 'seed':
+            case 'start':
+              return show(k)
+            case 'stop':
+              form.dirty = false
+              return show(k)
+            case 'pin':
+              p.pin = !p.pin
+              return view(tab, p.pin ? '已固定在项目条。' : '已取消固定。')
+            case 'closeProject': {
+              p.service = p.grant = p.open = false
+              const other = all.find((q) => q.open)
+              if (other) return enter(other, '已关闭项目，可从最近打开恢复。')
+              return menu()
+            }
+            case 'sync':
+              return show('sync', 'new')
+            case 'create':
+              if (!validate()) return
+              if (form.remote) {
+                form.remoteName =
+                  form.remoteName ||
+                  (/^[a-zA-Z0-9_-]+$/.test(form.name) ? form.name : 'project-app')
+                return show('remote', 'new')
+              }
+              return create()
+            case 'createRemote':
+              if (!/^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(form.remoteName.trim()))
+                return fail('示例仓库名请使用英文、数字、短横线或下划线。')
+              if (all.some((q) => q.url?.toLowerCase() === remoteUrl().toLowerCase()))
+                return fail('远端名称已占用，请更换名称。')
+              return create()
+            case 'existing':
+              return enter(form.exists)
+            case 'download': {
+              const url = form.url.trim()
+              if (
+                !/^(?:https:\/\/[\w.-]+\/|git@[\w.-]+:|ssh:\/\/(?:git@)?[\w.-]+\/)[\w./-]+$/.test(
+                  url,
+                )
+              )
+                return fail('请填写不含密码、令牌或查询参数的 HTTPS 或 SSH 地址。')
+              if (!validate(true)) return
+              const kind = repos[+form.repo][2]
+              if (kind === 'fail') return fail('认证失败。没有创建本地副本，请切换示例后重试。')
+              const empty = kind === 'empty'
+              return add(
+                project(form.copy.trim(), form.dir, empty ? 'none' : kind, true, {
+                  url,
+                  empty,
+                  head: empty ? '' : 'f21da63',
+                  backend: kind === 'ready',
+                }),
+                empty
+                  ? '已打开空仓库，可从项目设置添加空白模板。'
+                  : kind === 'conflict'
+                    ? '应用目录不兼容，已保留所有原文件。'
+                    : '已下载到本机，未执行仓库脚本。',
+              )
+            }
+            case 'skip':
+              p.skipped = true
+              return view('home', '已按普通项目打开。需要时可从「项目设置 → 项目应用」启用。')
+            case 'fix':
+              p.kind = 'ready'
+              return view('settings', '源码保护已就绪，可以预览。')
+            case 'recheck':
+              return view('settings', '仍有目录冲突，未写入文件。')
+            case 'initOK':
+              p.git = true
+              p.head = ''
+              return view('settings', '已初始化本地 Git，未创建提交。')
+            case 'seedOK':
+              p.template = p.managed = true
+              p.kind = 'ready'
+              notice = ''
+              return show('preview')
+            case 'change':
+              p.changed = true
+              p.head = p.head === 'a3bc272' ? '6c4f1da' : 'a3bc272'
+              return show('stale')
+            case 'enable':
+              p.managed = p.enabled = true
+              p.skipped = p.paused = p.changed = false
+              return view('home', '已启用当前版本，仅使用示例数据。')
+            case 'startOK':
+              p.database = p.service = true
+              return view('settings', '已模拟启动服务，尚未授权读取。')
+            case 'grant':
+              if (!p.grant) return show('grant')
+              p.grant = false
+              return view('settings', '已撤销读取，服务仍在运行。')
+            case 'grantOK':
+              p.grant = true
+              return view('settings', '已模拟授权本次只读。')
+            case 'halt':
+              p.service = p.grant = false
+              return view('settings', '后台已停止，本地数据保留。')
+            case 'stopOK':
+            case 'saveStop':
+            case 'discard': {
+              if (k === 'stopOK' && form.dirty) return show('dirty')
+              const msg =
+                k === 'saveStop' ? '表单已模拟保存。' : k === 'discard' ? '已放弃草稿。' : ''
+              form.dirty = false
+              p.paused = true
+              p.service = p.grant = p.enabled = false
+              return view(
+                'home',
+                msg + '已停用项目应用。已撤权，项目文件、Git 历史和本地数据保留。',
+              )
+            }
+          }
+        }
+        root.addEventListener('click', (e) => {
+          const el = e.target.closest('[data-a]')
+          if (el) act(el.dataset.a)
+        })
+        root.addEventListener('input', (e) => {
+          const el = e.target,
+            key = el.dataset.key
+          if (!key) return
+          form[key] = el.type === 'checkbox' ? el.checked : el.value
+          if (key === 'search') {
+            root.querySelector('[data-results]').innerHTML = recent(filtered())
+            return
+          }
+          if (key === 'repo') {
+            form.copy = repos[+form.repo][0]
+            form.url = 'https://example.org/demo/' + form.copy + '.git'
+            error = ''
+            render()
+            root.querySelector('[data-key=repo]').focus({ preventScroll: true })
+            return
+          }
+          if (key === 'app' || key === 'remote') {
+            render()
+            root.querySelector('[data-key=' + key + ']')?.focus({ preventScroll: true })
+            return
+          }
+          if (key === 'remoteName') root.querySelector('[data-origin]').textContent = remoteUrl()
+          if (key === 'url') {
+            const n = el.value
+              .trim()
+              .split(/[/:]/)
+              .pop()
+              .replace(/\.git$/, '')
+            if (n) root.querySelector('[data-key=copy]').value = form.copy = n
+          }
+          const loc = root.querySelector('[data-path]')
+          if (loc)
+            loc.textContent = form.dir + '/' + (modal === 'git' ? form.copy : form.name).trim()
+        })
+        root.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape' && modal) {
+            e.preventDefault()
+            act(back ? 'back' : 'cancel')
+          }
+          if (
+            e.key === 'Enter' &&
+            e.target.tagName === 'INPUT' &&
+            e.target.type === 'text' &&
+            !e.isComposing
+          )
+            root.querySelector('.actions .primary')?.click()
+        })
+        reset()
+      })()
+    </script>
+  </body>
+</html>

@@ -136,6 +136,7 @@
 - `docs/testing/browser-session-mode-separation.md`：普通浏览、已保存账号和添加新账号三种 Session
   模式的事故根因、架构边界与真人端到端验收步骤。
 - `docs/features/ai-web-affairs-agent-development-plan.md`：AI 网页事务代理人的开发管理事实源；保留项目账号和事务历史证据，当前账号施工以全局账号专项计划为准。
+- [通知与提醒](features/reminders.md) 说明项目与个人计划、Markdown 格式、Agent 修改权限和 Mac 通知验收。
 - `docs/features/scheduled-tasks.md`：工作空间定时任务的 Activity Bar、侧栏、Workbench Tab、App 内统一调度、本机启用和保存快捷键产品事实源。
 - `docs/features/scheduled-tasks-development-plan.md`：工作空间定时任务 E0、M8.1-M8.3、R1 的详细开发顺序、任务拆解和真人验收计划。
 - `docs/features/scheduled-task-git-sharing.md`：定时任务定义显式随项目共享、目标设备默认暂停、
@@ -171,6 +172,7 @@
 
 - [项目首页产品逻辑](features/project-home-product-logic.md)：已实现（v0.2.78）。[项目首页重设计](features/project-home-redesign.md) 是另一份未实现的提案，两者取舍待定。
 - [多 Mac 同步提案（我的空间、账号偏好、远程打开）](design/mac-sync-2026-12-18/README.md) · [双机交互原型](design/mac-sync-2026-12-18/index.html)：待确认，尚未接入应用或业务云。
+- [直接添加 CCLink 主机](design/cclink-host-pairing/README.md) · [双机配对原型](design/cclink-host-pairing/index.html)（已接入 Studio 源码，待双机实测）。
 - [项目日志与进度看板](features/project-journal.md) · [项目同步](features/project-sync-product-design.md) · [Git 同步设置](features/git-sync-settings.md)：已实现。
 - [我的空间主页](features/personal-space-home-redesign.md) · [饮食](features/personal-diet.md) · [科技日报](features/personal-techdaily.md)：已实现，科技日报有明确列出的未实现项。
 - [公司推广与客户愿景](features/company-marketing-product-vision.md)：未实现。[公司经营账讨论](features/company-accounts-discussion.md)：历史讨论。
@@ -190,6 +192,7 @@
 - [硬件工作区](features/hardware-workspace.md) · [FPC 改版](features/fpc-shape-change-assistant.md) · [CAD 转换](features/cad-conversion-plugins.md)：部分实现。
 - [AI 自由建模](features/ai-free-modeling.md)：首个闭环已实现。
 - [机位稿开发计划](features/camera-layout-development-plan.md)：C0 前置实验已有实测记录，Studio 内的机位稿工作流尚未交付。[视频创作工程设计](features/video-creation-project-design.md) · [首步交付计划](features/video-creation-step-one-plan.md)：部分实现。
+- [个人微信只读收件箱](features/wechat-inbox.md)使用已连接的本机 wx-cli-again，真实账号待验收。
 - [数据源](features/data-sources.md) · [数据源开发计划](features/data-sources-development-plan.md) · [工作空间内运营助手](features/workspace-operations-assistant.md)：部分实现或待验收。
 
 ### 桌面更新

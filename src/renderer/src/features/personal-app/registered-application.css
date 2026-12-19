@@ -1,0 +1,90 @@
+.registered-application {
+  height: 100%;
+  width: 100%;
+  min-height: 0;
+  display: flex;
+  padding: 24px;
+  overflow: auto;
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 1.65;
+}
+.registered-application > div {
+  width: min(100%, 540px);
+  margin: auto;
+}
+.registered-label,
+.registered-tip,
+.registered-title small {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.registered-label {
+  margin-bottom: 12px;
+}
+.registered-application section {
+  padding: 24px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-sidebar);
+  border-radius: 12px;
+}
+.registered-title {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.registered-title svg {
+  color: var(--text-accent);
+}
+.registered-title h2 {
+  margin: 0;
+  font-size: 20px;
+}
+.registered-application dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 9px 18px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  padding: 14px;
+}
+.registered-application dt {
+  color: var(--text-secondary);
+}
+.registered-application dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.registered-ready {
+  color: var(--text-accent);
+}
+.registered-actions {
+  border-top: 1px solid var(--border-color);
+  margin-top: 18px;
+  padding-top: 16px;
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+}
+.registered-actions button {
+  cursor: pointer;
+  border-radius: 5px;
+  border: 1px solid var(--border-color);
+  color: inherit;
+  background: transparent;
+  padding: 7px 13px;
+}
+.registered-actions button.primary {
+  color: white;
+  background: #166db2;
+}
+.registered-actions button:hover {
+  filter: brightness(1.15);
+}
+.registered-actions button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+.registered-application [role='alert'] {
+  color: var(--status-warning, var(--text-accent));
+}

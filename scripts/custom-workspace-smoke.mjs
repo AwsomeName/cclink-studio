@@ -28,9 +28,13 @@ async function until(code, expected) {
 }
 const body = 'document.body.innerText'
 async function create(name) {
+  await click('新建或打开项目')
+  await page.locator('.wo-panel').getByRole('button', { name: '更多方式' }).click()
   await click('新建自定义空间')
   await page.locator('.custom-new input').last().fill(name)
   await click('创建并打开')
+  // Wait for the host to finish creating and opening the workspace before timing the guest.
+  await page.locator('.custom-home').waitFor({ timeout: 30000 })
   await until(body, name)
   await page.locator('.space-agent').waitFor()
   const slot = await page.locator('.custom-home .personal-guest-slot').boundingBox()
@@ -209,6 +213,8 @@ try {
   git(fixture, 'add', '应用')
   git(fixture, 'commit', '-m', 'fixture')
   const download = async (name) => {
+    await click('新建或打开项目')
+    await page.locator('.wo-panel').getByRole('button', { name: '更多方式' }).click()
     await click('新建自定义空间')
     await click('导入 Git 地址')
     await page

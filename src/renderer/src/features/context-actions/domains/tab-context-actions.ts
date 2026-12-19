@@ -1,3 +1,4 @@
+import { useToastStore } from '../../../components/common/Toast'
 import { useBrowserStore } from '../../../stores/browser-store'
 import { useCommandStore } from '../../../stores/command-store'
 import { useWorkspaceStore } from '../../../stores/workspace-store'
@@ -277,6 +278,31 @@ export function createTabContextCommands(): Command[] {
         if (!result.ok) throw new Error(result.message ?? '打开方式切换失败')
       },
     },
+    ...(['copy-url', 'open-external'] as const).map(
+      (action): Command => ({
+        id: 'browser.' + action,
+        label: action === 'copy-url' ? '复制当前网址' : '在系统浏览器中打开',
+        category: '浏览器',
+        contextOnly: true,
+        enabled: (ctx) => {
+          const id = tabIdFromContext(ctx)
+          const tab = useTabStore.getState().tabs.find((t) => t.id === id)
+          return (
+            !!id &&
+            tab?.type === 'browser' &&
+            /^https?:\/\//i.test(useBrowserStore.getState().tabs[id]?.url ?? tab.initialUrl ?? '')
+          )
+        },
+        action: async (ctx) => {
+          const id = tabIdFromContext(ctx)
+          if (!id) throw new Error('网页已关闭')
+          const done = await window.cclinkStudio.browser.pageAction(id, action)
+          if (action === 'open-external' && done)
+            useToastStore.getState().show('已交给系统浏览器', 'success')
+          if (action === 'copy-url') useToastStore.getState().show('已复制当前网址', 'success')
+        },
+      }),
+    ),
     {
       id: 'workbench.duplicateTab',
       label: '复制此页',
@@ -457,6 +483,20 @@ export const tabMenuContributions: MenuContribution[] = [
     icon: '↺',
     when: (context) => Boolean(desktopTabFromContext(context)?.desktopIdentity),
   },
+  ...(['copy-url', 'open-external'] as const).map(
+    (action, index): MenuContribution => ({
+      id: 'tab.' + action,
+      targetKinds: ['tab'],
+      group: '40-copy',
+      order: 5 + index,
+      commandId: 'browser.' + action,
+      icon: index ? '↗' : '⧉',
+      when: (ctx) =>
+        useTabStore
+          .getState()
+          .tabs.some((t) => t.id === tabIdFromContext(ctx) && t.type === 'browser'),
+    }),
+  ),
   {
     id: 'tab.duplicate',
     targetKinds: ['tab'],

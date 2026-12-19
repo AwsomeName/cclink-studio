@@ -1,3 +1,4 @@
+import { resolvePanelMessage } from '../message-panel-target'
 import { workspaceRefKey } from '@shared/workspace-ref'
 import type { AgentMessage } from '../../../types'
 import type { Command } from '../../../stores/command-store'
@@ -12,9 +13,14 @@ import type { MenuContribution } from '../menu-contribution-registry'
 function resolveMessage(context?: CommandContext): {
   conversationId: string
   message: AgentMessage
+  quote?: (text: string) => void
 } | null {
   const target = context?.target?.kind === 'message' ? context.target : null
   if (!target) return null
+  if (target.panelId) {
+    const resolved = resolvePanelMessage(target)
+    return resolved ? { ...resolved, conversationId: target.conversationId } : null
+  }
   const conversation = useAgentStore.getState().conversations[target.conversationId]
   const workspaceKey = conversation?.runtime.workspaceRef
     ? workspaceRefKey(conversation.runtime.workspaceRef)
@@ -71,6 +77,14 @@ export function createMessageContextCommands(): Command[] {
     {
       id: 'agent.quoteMessageInComposer',
       label: '引用到输入框',
+      enabled: (context) => {
+        const resolved = resolveMessage(context)
+        return Boolean(
+          resolved &&
+          messageText(resolved.message) &&
+          (context?.target?.kind !== 'message' || !context.target.panelId || resolved.quote),
+        )
+      },
       contextOnly: true,
       category: '会话消息',
       action: (context) => {
@@ -82,6 +96,12 @@ export function createMessageContextCommands(): Command[] {
           .split('\n')
           .map((line) => `> ${line}`)
           .join('\n')
+        if (context?.target?.kind === 'message' && context.target.panelId) {
+          if (!resolved.quote) throw new Error('当前会话无法引用消息')
+          resolved.quote(quote)
+          useToastStore.getState().show('消息已引用到输入框，尚未发送', 'success')
+          return
+        }
         const current = store.conversations[resolved.conversationId]?.input ?? ''
         store.setInput(
           `${current}${current.trim() ? '\n\n' : ''}${quote}\n\n`,

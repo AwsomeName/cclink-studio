@@ -1,0 +1,1096 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"
+  />
+  <title>左栏双入口 · CCLink Studio 交互原型</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    :root {
+      color-scheme: dark;
+      --line: #393b3f;
+      --dim: #a6a9af;
+      --blue: #89c7ff;
+      --ink: #e5e6e8;
+    }
+    body {
+      margin: 0;
+      background: #1e1f21;
+      color: var(--ink);
+      font:
+        13px/1.55 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+      height: 100dvh;
+      display: grid;
+      grid-template-rows: 43px 1fr 26px;
+      overflow: hidden;
+    }
+    button,
+    input,
+    textarea {
+      font: inherit;
+      color: inherit;
+    }
+    button {
+      background: transparent;
+      border: 0;
+      border-radius: 5px;
+      padding: 5px 9px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      text-align: left;
+      white-space: nowrap;
+    }
+    button:hover {
+      background: #ffffff0e;
+      color: white;
+    }
+    button:focus-visible {
+      outline: 2px solid var(--blue);
+      outline-offset: -2px;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    svg.ico {
+      width: 16px;
+      height: 16px;
+      flex: none;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.7;
+      stroke-linejoin: round;
+      stroke-linecap: round;
+    }
+    .row,
+    header,
+    footer,
+    nav,
+    .logo {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+    .end {
+      margin-left: auto;
+    }
+    header {
+      padding: 0 14px;
+      background: #2a2b2e;
+      border-bottom: 1px solid #151618;
+      gap: 5px;
+      color: var(--dim);
+    }
+    .lights {
+      display: flex;
+      gap: 7px;
+      margin: 0 13px 0 2px;
+    }
+    .lights i {
+      height: 11px;
+      width: 11px;
+      border-radius: 50%;
+      background: #ff625a;
+    }
+    .lights i + i {
+      background: #ffbf42;
+    }
+    .lights i + i + i {
+      background: #32c94b;
+    }
+    .divider {
+      height: 19px;
+      width: 1px;
+      background: #484a50;
+      margin: 0 8px;
+    }
+    header button[aria-pressed='true'] {
+      background: #414349;
+      color: white;
+    }
+    .tag {
+      color: #a8d5ff;
+      font-size: 12px;
+    }
+    main {
+      min-height: 0;
+      display: flex;
+    }
+    aside {
+      width: 294px;
+      flex: none;
+      background: #252629;
+      border-right: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      overflow: auto;
+    }
+    .tools {
+      position: sticky;
+      top: 0;
+      background: #252629;
+      display: grid;
+      grid-auto-flow: column;
+      grid-auto-columns: minmax(0, 1fr);
+      padding: 5px 4px;
+      border-bottom: 1px solid var(--line);
+      color: #b1b4ba;
+      z-index: 1;
+    }
+    .tools > :is(button, span) {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 45px;
+      gap: 3px;
+      font-size: 11px;
+      line-height: 14px;
+      padding: 0;
+      border-radius: 5px;
+      white-space: nowrap;
+    }
+    .tools svg.ico {
+      width: 18px;
+      height: 18px;
+    }
+    .tools button {
+      color: #e1e4e7;
+      font-weight: 550;
+    }
+    .tools button:hover {
+      background: #363a40;
+      color: white;
+    }
+    .tools button[aria-pressed='true'] {
+      background: #20496a;
+      color: #a7d9ff;
+      box-shadow: none;
+    }
+    aside.compact {
+      width: 98px;
+    }
+    aside.compact > :not(.tools),
+    aside.compact .tools span {
+      display: none;
+    }
+    aside.compact:has(#appTab[hidden]) {
+      width: 56px;
+    }
+    aside h4 {
+      font-size: 12px;
+      margin: 14px 12px 6px;
+      color: #d2d3d6;
+      font-weight: 550;
+    }
+    aside button,
+    aside .item {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      width: 100%;
+      padding: 6px 18px;
+      border-radius: 0;
+      color: #c6c8cd;
+    }
+    aside button[aria-pressed='true'] {
+      background: #363941;
+      box-shadow: inset 2px 0 #6fb9ff;
+    }
+    aside .item {
+      color: var(--dim);
+      font-size: 12px;
+    }
+    aside .item .ico {
+      width: 14px;
+    }
+    .files {
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--line);
+    }
+    .files button {
+      padding-left: 30px;
+    }
+    .files svg {
+      color: #84b7df;
+    }
+    .files .dir svg {
+      color: #c2b08c;
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      display: inline-block;
+      border-radius: 50%;
+      background: #65baef;
+      flex: none;
+    }
+    .bottom {
+      margin-top: auto;
+      padding: 12px;
+      border-top: 1px solid var(--line);
+      color: var(--dim);
+    }
+    .work {
+      flex: 1;
+      min-width: 0;
+      display: grid;
+      grid-template-rows: minmax(0, 1fr);
+    }
+    section {
+      overflow: auto;
+    }
+    .paper {
+      max-width: 1110px;
+      padding: clamp(24px, 3vw, 46px);
+      margin: auto;
+    }
+    .logo {
+      width: 44px;
+      height: 44px;
+      border-radius: 11px;
+      background: linear-gradient(145deg, #469dff, #2251b5);
+      color: white;
+      justify-content: center;
+      box-shadow: inset 0 1px #ffffff40;
+    }
+    .logo svg.ico {
+      width: 27px;
+      height: 27px;
+      stroke-width: 1.6;
+    }
+    h1,
+    h2,
+    h3,
+    p {
+      margin: 0;
+    }
+    h1 {
+      font-size: 22px;
+      font-weight: 650;
+      letter-spacing: 0.2px;
+    }
+    h2 {
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .sub,
+    small {
+      color: var(--dim);
+      font-size: 12px;
+      font-weight: 400;
+    }
+    code {
+      font:
+        12px/1.6 ui-monospace,
+        monospace;
+      color: var(--dim);
+    }
+    .outline {
+      border: 1px solid #44474c;
+      font-size: 12px;
+      padding: 5px 11px;
+    }
+    .intro {
+      margin: 19px 0 23px;
+      color: #cdd0d5;
+      font-size: 14px;
+    }
+    .block {
+      border-top: 1px solid var(--line);
+      padding-top: 20px;
+    }
+    .timeline {
+      margin-top: 16px;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+    }
+    .phase {
+      display: block;
+      padding: 12px 0 17px;
+      white-space: normal;
+      color: #c1c6cd;
+      text-align: center;
+      border-radius: 4px;
+    }
+    .phase[aria-pressed='true'] {
+      background: #272f37;
+      box-shadow: inset 0 -2px #79b9ef;
+    }
+    .phase b {
+      font-size: 14px;
+      display: block;
+      margin: 12px 0 10px;
+    }
+    .phase[aria-pressed='true'] b,
+    .phase[aria-pressed='true'] code,
+    .link {
+      color: var(--blue);
+    }
+    .axis {
+      height: 2px;
+      margin: 16px 0;
+      background: #555960;
+      position: relative;
+      display: block;
+    }
+    .axis:before {
+      content: '';
+      position: absolute;
+      top: -4px;
+      left: calc(50% - 5px);
+      width: 7px;
+      height: 7px;
+      border: 2px solid #858b92;
+      border-radius: 50%;
+      background: #202123;
+    }
+    .phase[aria-pressed='true'] .axis:before {
+      background: var(--blue);
+      border: 2px solid #272f37;
+      box-shadow: 0 0 0 1px var(--blue);
+    }
+    .axis:after {
+      content: '';
+      position: absolute;
+      top: -3px;
+      right: 0;
+      width: 6px;
+      height: 6px;
+      transform: rotate(45deg);
+      border-top: 2px solid #777;
+      border-right: 2px solid #777;
+    }
+    .phase:last-child .axis:after {
+      display: none;
+    }
+    .phase span {
+      display: block;
+      font-size: 13px;
+      line-height: 1.95;
+    }
+    .accept {
+      padding: 18px 0 24px;
+      display: flex;
+      gap: 15px;
+      color: #c7c9cd;
+    }
+    .accept strong {
+      white-space: nowrap;
+      color: #e4e5e7;
+    }
+    .columns {
+      display: grid;
+      grid-template-columns: 2fr 1fr;
+      gap: 28px;
+    }
+    .columns h2 {
+      margin-bottom: 12px;
+    }
+    .columns > div + div {
+      border-left: 1px solid var(--line);
+      padding-left: 26px;
+    }
+    .todo {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 11px 0;
+      border-bottom: 1px solid #ffffff10;
+      cursor: pointer;
+    }
+    input {
+      accent-color: #5da5e4;
+      margin: 0;
+    }
+    input:checked + span {
+      text-decoration: line-through;
+      color: var(--dim);
+    }
+    .link {
+      display: flex;
+      padding: 6px 0;
+    }
+    #file pre {
+      font:
+        14px/2 ui-monospace,
+        monospace;
+      white-space: pre-wrap;
+    }
+    footer {
+      padding: 0 13px;
+      border-top: 1px solid var(--line);
+      background: #252629;
+      color: #bac0c9;
+      font-size: 11px;
+      gap: 15px;
+    }
+    footer button {
+      padding: 1px 6px;
+    }
+    #application {
+      color-scheme: light;
+      background: #f3f5f8;
+      color: #202938;
+      display: flex;
+    }
+    #application button:hover {
+      background: #ebf3ff;
+      color: #1768d7;
+    }
+    nav {
+      background: white;
+      border-right: 1px solid #e7ebf0;
+      width: 174px;
+      flex: none;
+      display: block;
+      padding: 18px 10px;
+      overflow: auto;
+    }
+    nav h2 {
+      padding: 0 10px 14px;
+      gap: 8px;
+    }
+    nav .ico {
+      color: inherit;
+    }
+    nav h2 .ico {
+      color: #1677ff;
+      width: 22px;
+      height: 22px;
+    }
+    nav button {
+      width: 100%;
+      padding: 9px 11px;
+      gap: 10px;
+      margin: 2px 0;
+    }
+    nav button[aria-pressed='true'] {
+      background: #e6f3ff;
+      color: #106fe2;
+    }
+    nav small {
+      display: block;
+      margin: 16px 12px 6px;
+      color: #8c96a4;
+    }
+    #business {
+      min-width: 0;
+      flex: 1;
+      overflow: auto;
+    }
+    .appbar {
+      background: white;
+      padding: 14px 22px;
+      border-bottom: 1px solid #e3e7ed;
+      color: #677589;
+      font-size: 12px;
+    }
+    .appbar strong {
+      color: #344057;
+      font-size: 14px;
+    }
+    .appbar .dot {
+      background: #18af76;
+    }
+    .wrap {
+      padding: 23px;
+    }
+    .wrap h1 {
+      font-size: 20px;
+      margin-bottom: 18px;
+    }
+    .card {
+      padding: 20px;
+      background: white;
+      border-radius: 9px;
+      border: 1px solid #e7ebf0;
+      margin-bottom: 16px;
+      overflow: auto;
+    }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 14px;
+    }
+    .stats .card {
+      color: #6a7687;
+      font-size: 13px;
+    }
+    .stats strong {
+      display: block;
+      margin: 6px 0 0;
+      color: #192537;
+      font-size: 25px;
+      font-weight: 600;
+    }
+    .card small {
+      color: #778194;
+    }
+    .graph {
+      display: block;
+      width: 100%;
+      height: 160px;
+      margin: 14px 0 0;
+    }
+    .dates {
+      display: flex;
+      justify-content: space-between;
+      color: #798392;
+      font-size: 11px;
+    }
+    table {
+      border-collapse: collapse;
+      width: 100%;
+      text-align: left;
+      white-space: nowrap;
+    }
+    td,
+    th {
+      padding: 12px 10px;
+      border-bottom: 1px solid #edf0f4;
+    }
+    th {
+      background: #f8fafc;
+      color: #647388;
+      font-weight: 500;
+    }
+    .card h2 {
+      margin-bottom: 12px;
+    }
+    .card .link {
+      color: #1677ff;
+    }
+    textarea {
+      display: block;
+      width: 100%;
+      min-height: 110px;
+      border: 1px solid #cfdae7;
+      border-radius: 5px;
+      padding: 10px;
+      margin: 8px 0;
+    }
+    @media (max-width: 960px) {
+      aside:not(.compact) {
+        width: 250px;
+      }
+      .tools > :is(button, span) {
+        font-size: 10px;
+      }
+      .timeline {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .paper {
+        padding: 24px;
+      }
+      .phase span {
+        font-size: 12px;
+      }
+      nav {
+        width: 142px;
+        padding: 16px 5px;
+      }
+      .wrap {
+        padding: 14px;
+      }
+      .card {
+        padding: 13px;
+      }
+    }
+    @media (max-width: 800px) {
+      main {
+        flex-direction: column;
+      }
+      aside:not(.compact),
+      aside.compact {
+        width: 100%;
+        border: 0;
+      }
+      aside > :not(.tools) {
+        display: none;
+      }
+      .work {
+        min-height: 0;
+      }
+      .lights,
+      .lights,
+      .divider,
+      header .sub,
+      #toggle {
+        display: none;
+      }
+      .timeline {
+        grid-template-columns: repeat(2, 1fr);
+      }
+
+      .columns {
+        grid-template-columns: 1fr;
+      }
+      .columns > div + div {
+        border: 0;
+        padding: 0;
+      }
+      .tag {
+        font-size: 11px;
+      }
+    }
+    @media (max-width: 580px) {
+      header {
+        padding: 0 6px;
+        gap: 2px;
+      }
+      header button {
+        padding: 5px;
+      }
+      .paper {
+        padding: 20px 14px;
+      }
+      h1 {
+        font-size: 18px;
+      }
+      nav small,
+      nav h2,
+      footer .branch,
+      .hideSmall {
+        display: none;
+      }
+      #application {
+        display: grid;
+        grid-template-rows: auto minmax(0, 1fr);
+      }
+      nav {
+        width: 100%;
+        display: flex;
+        padding: 3px;
+        gap: 0;
+      }
+      nav button {
+        width: auto;
+        flex: none;
+        padding: 7px;
+        font-size: 12px;
+      }
+      nav .ico {
+        display: none;
+      }
+      .stats {
+        gap: 6px;
+      }
+      .stats strong {
+        font-size: 19px;
+      }
+      .stats .card {
+        padding: 10px;
+      }
+      .card {
+        padding: 10px;
+      }
+      .appbar {
+        padding: 10px;
+      }
+      .wrap {
+        padding: 10px;
+      }
+      footer {
+        gap: 4px;
+        font-size: 10px;
+        padding: 0 5px;
+      }
+      .intro {
+        font-size: 13px;
+      }
+      .logo {
+        width: 36px;
+        height: 36px;
+      }
+      .outline {
+        padding: 4px 6px;
+      }
+      .phase span {
+        font-size: 11px;
+      }
+    }
+  </style>
+  <body>
+    <header>
+      <div class="lights"><i></i><i></i><i></i></div>
+      <button
+        id="toggle"
+        aria-expanded="true"
+        title="收起或展开侧栏"
+        aria-label="收起或展开侧栏"
+        data-i="side"
+      ></button>
+      <span class="sub row" data-i="grid">项目管理</span><span class="divider"></span>
+      <button id="adminProject" data-i="box">sszz-admin</button>
+      <button id="notesProject" data-i="folder" title="试试没有应用的项目">研发笔记</button>
+      <span class="end tag">交互原型 <span class="hideSmall">· 仅用示例数据</span></span>
+      <button id="reset" data-i="reset">重置</button>
+    </header>
+    <main>
+      <aside>
+        <div class="tools" role="group" aria-label="项目功能">
+          <button id="homeTab" data-i="home" title="项目首页">首页</button>
+          <button id="appTab" data-i="grid" title="打开应用 · 管理后台">应用</button>
+          <span data-i="clock">进度</span><span data-i="list">交办</span>
+          <span data-i="bot">Bot</span><span data-i="folder">文件</span>
+          <span data-i="web">浏览器</span>
+        </div>
+        <div class="files">
+          <h4 class="row" data-i="down">项目文件</h4>
+          <div class="item row" data-i="down" id="root"></div>
+          <div id="tree"></div>
+        </div>
+        <h4 class="row" data-i="down">项目会话</h4>
+        <div id="chats"></div>
+        <div class="row bottom" data-i="box">本地工作空间</div>
+      </aside>
+      <div class="work">
+        <section id="home"></section>
+        <section id="file" hidden>
+          <div class="paper">
+            <h1 id="filename"></h1>
+            <pre id="source"></pre>
+          </div>
+        </section>
+        <section id="application" hidden>
+          <nav aria-label="管理后台">
+            <h2 class="row" data-i="chip">深芯智造</h2>
+            <small>日常运营</small><button data-page="数据概览" data-i="chart">数据概览</button
+            ><button data-page="邮件收件箱" data-i="mail">邮件收件箱</button
+            ><button data-page="用户管理" data-i="users">用户管理</button> <small>发布与治理</small
+            ><button data-page="发版测试" data-i="flask">发版测试</button
+            ><button data-page="操作审计" data-i="list">操作审计</button>
+          </nav>
+          <div id="business">
+            <div class="row appbar">
+              <strong>运维管理后台</strong><span class="end row"><i class="dot"></i>模拟已登录</span
+              ><span class="divider" style="background: #e4e8ee"></span
+              ><span data-i="user" class="row">演示账号</span>
+            </div>
+            <div class="wrap" id="panel"></div>
+          </div>
+        </section>
+      </div>
+    </main>
+    <footer>
+      <span class="row branch" data-i="branch">main</span><span id="status"></span
+      ><span class="end">离线演示 · 不连接真实后台</span>
+    </footer>
+    <script>
+      const $ = (id) => document.getElementById(id)
+      const paths = {
+        side: 'M3 4h18v16H3zM9 4v16',
+        grid: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+        home: 'M2 11 12 3l10 8M5 9v12h14V9M10 21v-7h4v7',
+        box: 'M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5M12 12v10M8 5l9 5',
+        folder: 'M2 5h8l2 3h10v12H2z',
+        reset: 'M3 10a9 9 0 1 1 1 7M3 4v6h6',
+        clock: 'M22 12a10 10 0 1 0-20 0 10 10 0 1 0 20 0M12 6v6l4 2',
+        list: 'M9 6h12M9 12h12M9 18h12M2 5l2 2 2-3M2 11l2 2 2-3M2 17l2 2 2-3',
+        bot: 'M3 7h18v13H3zM12 3v4M8 12v2M16 12v2M1 11v5M23 11v5',
+        web: 'M22 12a10 10 0 1 0-20 0 10 10 0 1 0 20 0M2 12h20M12 2q-9 10 0 20 9-10 0-20',
+        down: 'M6 9l6 6 6-6',
+        file: 'M5 2h9l5 5v15H5zM14 2v6h5M8 12h8M8 16h6',
+        branch: 'M6 3v12m0 0a3 3 0 1 0 .01 0M6 15q11 0 11-6m0 0a3 3 0 1 0-.01 0',
+        chip: 'M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3',
+        chart: 'M3 3v18h18M8 16v-5m5 5V5m5 11V8',
+        mail: 'M2 5h20v14H2zM2 6l10 8L22 6',
+        user: 'M12 3a4 4 0 1 0 .01 0M4 21v-2a8 6 0 0 1 16 0v2',
+        users: 'M9 4a4 4 0 1 0 .01 0M2 21v-2a7 5 0 0 1 14 0v2M16 4a4 4 0 0 1 0 8M18 15q4 1 4 6',
+        flask: 'M8 3h8m-6 0v7L3 20q0 1 2 1h14q2 0 2-1l-7-10V3M7 15h10',
+        chat: 'M3 4h18v13H9l-6 4zM7 9h10M7 13h7',
+      }
+      const icon = (name) =>
+        '<svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="' +
+        paths[name] +
+        '"/></svg>'
+      document
+        .querySelectorAll('[data-i]')
+        .forEach((el) => el.insertAdjacentHTML('afterbegin', icon(el.dataset.i)))
+      const projects = [
+        {
+          name: 'sszz-admin',
+          title: '深芯智造运维后台',
+          desc: '集中处理用户咨询、管理账号与核对发版记录。这里收录后台的开发计划、待办和使用说明。',
+          phases: [
+            [
+              '12.10',
+              '独立部署',
+              '拆分前端与服务',
+              '整理启动说明',
+              '打开本机登录页，退出后刷新页面仍需登录。',
+            ],
+            [
+              '12.19',
+              '工作台接入',
+              '区分首页和应用',
+              '保留页面与草稿',
+              '在收件箱写一段回复，切回项目首页，再回到管理后台，检查草稿是否保留。',
+            ],
+            [
+              '12.26',
+              '首次安装',
+              '准备安装包',
+              '引导创建管理员',
+              '在新机器上完成安装，首次登录后显示空的本机记录。',
+            ],
+            [
+              '01.08',
+              '异常恢复',
+              '检查连接状态',
+              '提供重试入口',
+              '模拟连接中断，仍能查看项目文档，恢复连接后可以重新进入后台。',
+            ],
+          ],
+          todos: ['核对首次进入应用的登录流程', '验证切换页面后保留回复草稿', '补充新设备安装说明'],
+          chats: ['后台接入方案', '整理首次安装说明', '核对邮件恢复流程'],
+          docs: {
+            'README.md': '项目说明',
+            '使用手册.md': '后台使用手册',
+            '安装说明.md': '安装与更新',
+          },
+          texts: [
+            '管理后台包含数据概览、收件箱、用户管理和操作审计。',
+            '从左上角的「应用」进入管理后台。选择邮件收件箱，可试写一段回复。演示中的草稿只保留在当前页面。',
+            '已有实例应优先复用。新机器需要独立安装、初始化和授权。本原型不执行这些操作。',
+          ],
+        },
+        {
+          name: '研发笔记',
+          title: '研发笔记',
+          desc: '归档每周的技术调研和设计记录。这个项目只有文档，没有可运行的应用。',
+          phases: [],
+          todos: ['整理本周调研笔记', '归档设计讨论记录'],
+          chats: ['整理调研目录'],
+          docs: { 'README.md': '笔记索引', '周记.md': '本周记录' },
+          texts: ['按主题整理调研资料和每周记录。', '本周讨论了项目首页与应用的入口位置。'],
+        },
+      ]
+      let index = 0,
+        opened = false,
+        page = '数据概览',
+        draft = ''
+      const state = projects.map(() => ({
+        last: 'home',
+        doc: '',
+        phase: 1,
+        done: new Set(),
+        top: 0,
+      }))
+      const active = (el, yes) => el.setAttribute('aria-pressed', String(yes))
+      function selectProject(i) {
+        if (!$('home').hidden) state[index].top = $('home').scrollTop
+        index = i
+        const p = projects[i],
+          s = state[i]
+        active($('adminProject'), !i)
+        active($('notesProject'), !!i)
+        $('root').innerHTML = icon('down') + p.name
+        $('tree').innerHTML =
+          (i
+            ? ''
+            : ['frontend', 'docs']
+                .map((n) => '<div class="item dir">' + icon('folder') + n + '</div>')
+                .join('')) +
+          ['STUDIO_HOME.md', ...Object.keys(p.docs)]
+            .map((n) => '<button data-doc="' + n + '">' + icon('file') + n + '</button>')
+            .join('')
+        $('chats').innerHTML = p.chats
+          .map((n) => '<div class="item">' + icon('chat') + n + '</div>')
+          .join('')
+        $('appTab').hidden = !!i
+        if (s.doc) fillDoc(s.doc)
+        $('home').innerHTML = `<div class="paper">
+ <div class="row" style="gap:14px"><div class="logo">${icon(i ? 'file' : 'chip')}</div><div><h1>${p.title}</h1><code>${p.name} · STUDIO_HOME.md</code></div>
+ <button class="end outline" data-doc="STUDIO_HOME.md">查看原文</button></div>
+ <p class="intro">${p.desc}</p>
+ ${
+   i
+     ? ''
+     : `<div class="block"><div class="row"><h2>开发计划</h2><small>示例排期</small><small class="end">2026.12 — 2027.01</small></div>
+ <div class="timeline">${p.phases.map(([d, t, a, b], k) => `<button class="phase" data-k="${k}"><code>${d}${k === 1 ? ' · 当前' : ''}</code><i class="axis"></i><b>${t}</b><span>${a}</span><span>${b}</span></button>`).join('')}</div>
+ <div class="accept"><strong>验收方式</strong><span id="accept"></span></div></div>`
+ }
+ <div class="block columns"><div><h2>项目待办　<small id="count"></small></h2>${p.todos.map((t, k) => `<label class="todo"><input type="checkbox" ${s.done.has(k) ? 'checked' : ''}><span>${t}</span></label>`).join('')}</div>
+ <div><h2>常用资料</h2>${Object.entries(p.docs)
+   .map(([n, t]) => `<button class="link" data-doc="${n}">${icon('file')}${t}</button>`)
+   .join('')}</div></div></div>`
+        function count() {
+          $('count').textContent = s.done.size + ' / ' + p.todos.length + ' 已完成'
+        }
+        count()
+        document.querySelectorAll('.todo input').forEach(
+          (el, k) =>
+            (el.onchange = () => {
+              el.checked ? s.done.add(k) : s.done.delete(k)
+              count()
+            }),
+        )
+        function phase(k) {
+          s.phase = k
+          document.querySelectorAll('.phase').forEach((el, j) => active(el, k === j))
+          $('accept').textContent = p.phases[k][4]
+        }
+        if (!i) phase(s.phase)
+        document.querySelectorAll('.phase').forEach((el, k) => (el.onclick = () => phase(k)))
+        document.querySelectorAll('[data-doc]').forEach(
+          (el) =>
+            (el.onclick = () => {
+              fillDoc(el.dataset.doc)
+              go('file')
+            }),
+        )
+        go(s.last)
+      }
+      function fillDoc(name) {
+        const p = projects[index]
+        state[index].doc = name
+        $('filename').textContent = name
+        $('source').textContent =
+          name === 'STUDIO_HOME.md'
+            ? [
+                '# ' + p.title,
+                p.desc,
+                ...(index
+                  ? []
+                  : [
+                      '## 开发计划',
+                      ...p.phases.map(
+                        ([d, t, a, b, c]) =>
+                          '### ' + d + ' · ' + t + '\n- ' + a + '\n- ' + b + '\n\n**验收** ' + c,
+                      ),
+                    ]),
+                '## 项目待办',
+                p.todos.map((t) => '- ' + t).join('\n'),
+                '## 常用资料',
+                Object.entries(p.docs)
+                  .map(([n, t]) => '- [' + t + '](' + n + ')')
+                  .join('\n'),
+              ].join('\n\n')
+            : '# ' + p.docs[name] + '\n\n' + p.texts[Object.keys(p.docs).indexOf(name)]
+      }
+      function go(view) {
+        const s = state[index]
+        if (view === 'application' && index) return
+        if (!$('home').hidden && view !== 'home') s.top = $('home').scrollTop
+        if (view !== 'file') s.last = view
+        if (view === 'application' && !opened) {
+          opened = true
+          renderApp()
+        }
+        for (const [id, tab] of Object.entries({
+          home: 'homeTab',
+          application: 'appTab',
+        })) {
+          $(id).hidden = id !== view
+          active($(tab), id === view)
+        }
+        $('file').hidden = view !== 'file'
+        if (view === 'home') $('home').scrollTop = s.top
+        document
+          .querySelectorAll('#tree button')
+          .forEach((el) => active(el, view === 'file' && el.dataset.doc === s.doc))
+        $('status').textContent =
+          projects[index].name +
+          '　/　' +
+          (view === 'home' ? '项目首页' : view === 'file' ? s.doc : '管理后台　/　' + page)
+      }
+      $('home').onscroll = () => {
+        if (!$('home').hidden) state[index].top = $('home').scrollTop
+      }
+      $('homeTab').onclick = () => go('home')
+      $('appTab').onclick = () => go('application')
+      $('adminProject').onclick = () => selectProject(0)
+      $('notesProject').onclick = () => selectProject(1)
+      $('reset').onclick = () => location.reload()
+      $('toggle').onclick = () => {
+        const el = document.querySelector('aside')
+        const compact = el.classList.toggle('compact')
+        $('toggle').setAttribute('aria-expanded', String(!compact))
+      }
+      const lists = {
+        用户管理: [
+          ['用户', '来源', '状态'],
+          ['示例用户 A', '桌面端', '已激活'],
+          ['示例用户 B', '移动端', '已激活'],
+          ['示例用户 C', '桌面端', '待验证'],
+        ],
+        发版测试: [
+          ['测试批次', '通过项', '状态'],
+          ['桌面版 · 批次 03', '28 / 32', '进行中'],
+          ['桌面版 · 批次 02', '32 / 32', '已完成'],
+          ['桌面版 · 批次 01', '26 / 26', '已完成'],
+        ],
+        操作审计: [
+          ['时间', '操作', '结果'],
+          ['14:35', '登录管理后台', '成功'],
+          ['14:32', '退出管理后台', '成功'],
+          ['11:15', '查看发版记录', '成功'],
+        ],
+      }
+      function table([head, ...rows]) {
+        return (
+          '<table><tr>' +
+          head.map((h) => '<th>' + h + '</th>').join('') +
+          '</tr>' +
+          rows.map((r) => '<tr>' + r.map((t) => '<td>' + t + '</td>').join('') + '</tr>').join('') +
+          '</table>'
+        )
+      }
+      function renderApp() {
+        document
+          .querySelectorAll('[data-page]')
+          .forEach((el) => active(el, page === el.dataset.page))
+        let html = '<h1>' + page + '</h1>'
+        if (page === '数据概览') {
+          html += `<div class="stats"><div class="card">用户总数<strong>2,486</strong></div><div class="card">今日活跃<strong>328</strong></div><div class="card">待处理邮件<strong>6</strong></div></div>
+ <div class="card"><div class="row"><h2>活跃用户趋势</h2><small class="end">最近 7 天</small></div>
+ <svg class="graph" viewBox="0 0 600 140" preserveAspectRatio="none" aria-label="活跃趋势示例">
+ <defs><linearGradient id="fade" x2="0" y2="1"><stop stop-color="#529dff" stop-opacity=".35"/><stop offset="1" stop-color="#529dff" stop-opacity=".02"/></linearGradient></defs>
+ <path d="M0 10H600M0 50H600M0 90H600M0 130H600" fill="none" stroke="#e8eef6" stroke-dasharray="4 3"/>
+ <path d="M0 99L100 69 200 82 300 44 400 56 500 18 600 35V130H0Z" fill="url(#fade)"/>
+ <path d="M0 99L100 69 200 82 300 44 400 56 500 18 600 35" fill="none" stroke="#247cf6" stroke-width="2.5" vector-effect="non-scaling-stroke"/>
+ </svg><div class="dates">${Array.from({ length: 7 }, (_, i) => '<span>12/' + (13 + i) + '</span>').join('')}</div></div>
+ <div class="card"><div class="row"><h2>最近来信</h2><button class="end link" id="mailLink">查看收件箱 →</button></div>
+ ${table([
+   ['主题', '时间', '状态'],
+   ['如何迁移到新电脑？', '14:25', '待回复'],
+   ['登录问题已解决', '11:12', '已处理'],
+ ])}</div>`
+        } else if (page === '邮件收件箱') {
+          html += `<div class="card"><h2>如何迁移到新电脑？</h2><small>示例用户 A　·　今天 14:25</small><p style="margin:22px 0 35px">我换了一台新电脑，原来的项目文件应该怎么迁移？</p>
+ <label>回复草稿<textarea id="draft" placeholder="写几个字，再切回项目首页试试"></textarea></label><small id="hint">仅保留在本次演示中，不会发送邮件。</small></div>`
+        } else html += '<div class="card">' + table(lists[page]) + '</div>'
+        $('panel').innerHTML = html
+        if ($('draft')) {
+          $('draft').value = draft
+          $('draft').oninput = (e) => {
+            draft = e.target.value
+          }
+        }
+        if ($('mailLink')) $('mailLink').onclick = () => toPage('邮件收件箱')
+        $('business').scrollTop = 0
+      }
+      function toPage(name) {
+        page = name
+        renderApp()
+        go('application')
+      }
+      document
+        .querySelectorAll('[data-page]')
+        .forEach((el) => (el.onclick = () => toPage(el.dataset.page)))
+      selectProject(0)
+    </script>
+  </body>
+</html>

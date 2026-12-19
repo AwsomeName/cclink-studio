@@ -1,3 +1,8 @@
+import {
+  useRegisteredSite,
+  visitProjectPage,
+  useDetectRegisteredSite,
+} from '../../features/personal-app/RegisteredApplication'
 import { toggleBrowserPanel } from '../../features/browser/toggle-browser-panel'
 import { useCustomNavigation } from '../../features/personal-app/custom-navigation'
 import type { SpacePage } from '@shared/personal-space'
@@ -298,6 +303,8 @@ export function ActivityBar(): React.ReactElement {
     if (id === 'files') void useFsStore.getState().refreshWorkspace()
   }
 
+  useDetectRegisteredSite()
+  const site = useRegisteredSite()
   const homeSelected =
     isProjectNavPanel(activePanel) &&
     activeTab?.type === 'workspace-home' &&
@@ -466,8 +473,48 @@ export function ActivityBar(): React.ReactElement {
   return (
     <div className="activity-bar">
       <div className="activity-bar-main">
-        <div className="activity-grid" role="group" aria-label="项目功能">
-          {custom ? (
+        <div
+          className={site ? 'activity-grid application-grid' : 'activity-grid'}
+          role="group"
+          aria-label="项目功能"
+        >
+          {site ? (
+            <>
+              <button
+                className={
+                  'activity-bar-icon ' + (homeSelected && site.page === 'home' ? 'active' : '')
+                }
+                title="项目首页"
+                aria-label="项目首页"
+                onClick={() => visitProjectPage(site, 'home')}
+              >
+                <IconHome size={18} />
+                首页
+              </button>
+              <button
+                className={
+                  'activity-bar-icon ' +
+                  ((homeSelected && site.page === 'review') ||
+                  (activeTab?.id === site.tabId && !!site.tabId)
+                    ? 'active'
+                    : '')
+                }
+                title={'打开应用 · ' + site.application.name}
+                onClick={() => visitProjectPage(site, 'review')}
+              >
+                <ActivityProjectsIcon size={18} />
+                应用
+              </button>
+              <button
+                className={'activity-bar-icon ' + (progressSelected ? 'active' : '')}
+                title="进度"
+                onClick={() => showWorkspaceHome(activeRef, 'user', 'progress')}
+              >
+                <IconClock size={18} />
+                进度
+              </button>
+            </>
+          ) : custom ? (
             <>
               {(customNav?.root === customRoot && customNav?.state.mode === 'live'
                 ? customNav.state.layout?.pages
@@ -544,6 +591,41 @@ export function ActivityBar(): React.ReactElement {
           {(custom || workspaceType !== 'diary') && renderItem(FILE_ENTRY)}
           {renderItem({ id: 'browser', Icon: ActivityBrowserIcon, label: '浏览器' })}
           {workspaceType === 'diary' && isPersonal && renderDiaryPage({ id: '个性化' })}
+          {site && custom && (
+            <>
+              {customNav?.root === customRoot && customNav?.state.mode === 'live' ? (
+                customNav.state.layout?.pages.map((p) => (
+                  <button
+                    key={p.id}
+                    className="activity-bar-icon"
+                    title={p.label}
+                    onClick={() => {
+                      visitProjectPage(site, 'custom')
+                      customNav.go(p.id)
+                    }}
+                  >
+                    <IconList size={18} />
+                    {p.short ?? p.label}
+                  </button>
+                ))
+              ) : (
+                <button
+                  className="activity-bar-icon"
+                  onClick={() => visitProjectPage(site, 'custom')}
+                >
+                  <IconList size={18} />
+                  空间
+                </button>
+              )}
+              <button
+                className="activity-bar-icon"
+                onClick={() => showWorkspaceHome(activeRef, 'user', 'personalization')}
+              >
+                <ActivityPersonalizationIcon size={18} />
+                个性化
+              </button>
+            </>
+          )}
           {activeRef.kind === 'remote' && moreMenu}
         </div>
         {activeRef.kind !== 'remote' && (

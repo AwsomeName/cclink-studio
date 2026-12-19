@@ -152,7 +152,7 @@
   display: grid;
   grid-auto-flow: column;
   grid-template-rows: repeat(7, 12px);
-  grid-auto-columns: minmax(4px, 1fr);
+  grid-auto-columns: minmax(0, 1fr);
   gap: 3px;
 }
 .mu-months {
@@ -230,7 +230,6 @@
   display: flex;
   flex: 1;
   min-width: 0;
-  gap: 4px;
   background:
     linear-gradient(var(--border-subtle), var(--border-subtle)) 0 0/100% 1px no-repeat,
     linear-gradient(var(--border-subtle), var(--border-subtle)) 0 105px/100% 1px no-repeat,
@@ -246,7 +245,7 @@
   flex-direction: column-reverse;
   width: 100%;
   height: 210px;
-  padding: 0 8%;
+  padding: 0 min(12%, 4px);
   border: none;
   border-radius: 0;
   background: transparent;
@@ -265,6 +264,7 @@
 }
 .mu-xlabel {
   display: block;
+  width: max-content;
   height: 24px;
   padding-top: 7px;
   font-size: 11px;
@@ -272,8 +272,9 @@
   color: var(--text-secondary);
 }
 .mu-bar-column:last-child .mu-xlabel {
-  text-align: right;
-  transform: translateX(-15px);
+  position: relative;
+  left: 100%;
+  transform: translateX(-100%);
 }
 .mu-note {
   font-size: 12px;
@@ -356,9 +357,25 @@
   .mu-peak-grid {
     grid-template-columns: 1fr;
   }
-  .mu-calendar {
+  .mu-calendar,
+  .mu-months {
     gap: 2px;
+  }
+  .mu-calendar {
     grid-template-rows: repeat(7, 10px);
+  }
+}
+@container settings-content (max-width: 380px) {
+  .mu-calendar,
+  .mu-months {
+    gap: 1px;
+  }
+  .mu-months span:nth-child(even),
+  .mu-bar-column:not(:first-child, :last-child) .mu-xlabel {
+    display: none;
+  }
+  .mu-months span {
+    white-space: nowrap;
   }
 }
 @media (prefers-reduced-motion: reduce) {

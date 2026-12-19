@@ -1172,7 +1172,10 @@ export class DetachableBrowserWindowController {
 
   destroy(): void {
     this.disposed = true
-    if (!this.options.mainWindow.webContents.isDestroyed()) {
+    if (
+      !this.options.mainWindow.isDestroyed() &&
+      !this.options.mainWindow.webContents.isDestroyed()
+    ) {
       this.options.mainWindow.webContents.removeListener(
         'before-mouse-event',
         this.handleMainMouseEvent,

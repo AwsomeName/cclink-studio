@@ -56,6 +56,16 @@ export const requestSchema = z.union([
     })
     .strict(),
 ])
+const privateRemote = z
+  .object({
+    kind: z.literal('remote'),
+    account: z.string().trim().min(1).max(80),
+    repo: z
+      .string()
+      .regex(/^[a-zA-Z0-9._-]{1,100}$/)
+      .refine((n) => !/^\.+$/.test(n)),
+  })
+  .strict()
 const create = z
   .object({
     action: z.literal('create'),
@@ -64,16 +74,7 @@ const create = z
     ),
     source: z.discriminatedUnion('kind', [
       z.object({ kind: z.literal('local') }).strict(),
-      z
-        .object({
-          kind: z.literal('remote'),
-          account: z.string().trim().min(1).max(80),
-          repo: z
-            .string()
-            .regex(/^[a-zA-Z0-9._-]{1,100}$/)
-            .refine((n) => !/^\.+$/.test(n)),
-        })
-        .strict(),
+      privateRemote,
       z
         .object({
           kind: z.literal('import'),
@@ -106,6 +107,14 @@ const create = z
   })
   .strict()
 export const customRequestSchema = z.union([
+  base.extend({ action: z.literal('applicationInfo') }).strict(),
+  base
+    .extend({
+      action: z.enum(['applicationCheck', 'applicationConnect']),
+      revision: z.string().regex(/^[a-f0-9]{64}$/),
+    })
+    .strict(),
+  base.extend({ action: z.literal('projectRemote'), source: privateRemote }).strict(),
   base
     .extend({
       action: z.enum(['startService', 'grantService', 'stopService', 'denyService']),
@@ -117,7 +126,19 @@ export const customRequestSchema = z.union([
   base
     .extend({
       action: z.enum([
+        'projectInfo',
+        'projectDetect',
+        'projectInit',
+        'projectSeed',
+        'projectDismiss',
+      ]),
+    })
+    .strict(),
+  base
+    .extend({
+      action: z.enum([
         'open',
+        'reviewProject',
         'close',
         'check',
         'seed',

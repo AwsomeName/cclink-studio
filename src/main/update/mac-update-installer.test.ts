@@ -135,7 +135,8 @@ describe('MacUpdateInstaller local transaction boundaries', () => {
       JSON.stringify({ status: 'succeeded' }),
       { mode: 0o600 },
     )
-    await next.acknowledgeStartup([`--cclink-update=${nonce}`])
+    expect(await next.acknowledgeStartup(['--cclink-update=invalid'])).toBe(false)
+    expect(await next.acknowledgeStartup([`--cclink-update=${nonce}`])).toBe(true)
     expect(
       JSON.parse(
         await fs.readFile(join(cacheRoot, 'installations', nonce, 'started.json'), 'utf8'),

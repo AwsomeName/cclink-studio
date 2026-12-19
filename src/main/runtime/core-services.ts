@@ -241,9 +241,21 @@ export async function bootstrapStateServices(runtime: CclinkStudioRuntimeState):
 
   runtime.runtimeComponentManager = new RuntimeComponentManager(
     join(app.getPath('userData'), 'runtime-components'),
+    { credentials: runtime.credentialService ?? undefined },
   )
   try {
     await runtime.runtimeComponentManager.initialize()
+    const { ModelConnections } = await import('../credentials/model-connections')
+    const settings = runtime.settingsService
+    const manager = runtime.runtimeComponentManager.openCode
+    if (runtime.credentialService && settings) {
+      runtime.credentialService.connections = new ModelConnections(
+        runtime.credentialService,
+        () => settings.legacyConnection(),
+        () => manager.legacyPreferences,
+      )
+      await manager.loadPreferences()
+    }
     console.log('[CCLink Studio] Runtime 组件管理器已初始化')
   } catch (error) {
     console.error('[CCLink Studio] Runtime 组件管理器初始化失败，工作台将继续降级启动:', error)
@@ -294,6 +306,7 @@ export async function bootstrapStateServices(runtime: CclinkStudioRuntimeState):
   )
   const draftSyncRunner = new GitExecutor({ isolatedConfig: true, timeoutMs: 20_000 })
   runtime.scheduledTaskService = new ScheduledTaskService(runtime.workspaceStateService, {
+    settings: () => runtime.settingsService!.getAll(),
     beforeDiaryDraft: async (root, folder) => {
       const snapshot = await runtime.workspaceStateService!.getSnapshot(root)
       const saved = snapshot.sections['personal-diary-sync'] as { remoteUrl?: string } | undefined
@@ -357,6 +370,7 @@ export async function shutdownStateServices(runtime: CclinkStudioRuntimeState): 
   await runShutdownStep('ProxyCoreService', async () => {
     await getProxyCoreService()?.stop()
   })
+  await runShutdownStep('Reminders', () => runtime.scheduledTaskService?.stopReminders?.())
   await runShutdownStep('ScheduledTaskService', () => runtime.scheduledTaskService?.flush())
   await runShutdownStep('MediaProjectService', () => runtime.mediaProjectService?.flush())
   await runShutdownStep('MediaAssetService', () => runtime.mediaAssetService?.flush())
@@ -380,6 +394,7 @@ export async function shutdownStateServices(runtime: CclinkStudioRuntimeState): 
   runtime.usageLedgerService = null
   runtime.settingsService = null
   runtime.credentialService = null
+  runtime.runtimeComponentManager?.openCode.dispose()
   runtime.runtimeComponentManager = null
   runtime.agentRoleRegistry = null
   runtime.agentRuntimeStateStore = null
@@ -539,6 +554,7 @@ export async function bootstrapMainProcessServices(
       resolveOwnKey: () => readKey(WEB_SEARCH_OWN_CREDENTIAL_ID),
     })
     await runtime.webSearchService.load()
+    runtime.credentialService?.connections?.attachSearch(runtime.webSearchService)
     registerWebSearchIpc(() => runtime.webSearchService, runtime.trustedRendererGuard)
     console.log('[CCLink Studio] 联网搜索 IPC 已注册')
   } catch (error) {
@@ -1556,6 +1572,7 @@ export async function bootstrapMainProcessServices(
         if (win && !win.isDestroyed()) win.webContents.send(agentIpcEvents.reviewsChanged, true)
       },
     ),
+    runtime.scheduledTaskService?.reminders?.notifications,
   )
   runtime.permissionManager.setMode(runtime.settingsService.getAll().permissionMode)
   runtime.permissionManager.onModeChanged(() =>
@@ -1647,11 +1664,29 @@ export async function bootstrapMainProcessServices(
       await bootstrapAgentRuntime(runtime)
     },
     (level) => applyWindowZoomLevel(runtime, level),
-    (input) =>
-      testClaudeModelConnection({
-        ...input,
-        createUsageObserver: runtime.usageLedgerService?.startModelRun,
-      }),
+    async (input) => {
+      const registry = runtime.credentialService?.connections
+      const selection = registry?.preferred('claude')
+      const observer = runtime.usageLedgerService?.startModelRun
+      if (!registry || !selection || input.apiKey !== 'studio-managed-connection')
+        return testClaudeModelConnection({ ...input, createUsageObserver: observer })
+      const { openClaudeConnection } = await import('../agent-core/backends/claude-connection')
+      const local = await openClaudeConnection(
+        { registry, selection, label: registry.resolve('claude', selection).item.label },
+        new AbortController().signal,
+      )
+      try {
+        return await testClaudeModelConnection({
+          ...input,
+          apiKey: local.token,
+          apiBaseUrl: local.url,
+          modelName: selection.model,
+          createUsageObserver: observer,
+        })
+      } finally {
+        local.close()
+      }
+    },
     async (track) => {
       await runtime.updateService?.setTrack(track)
     },

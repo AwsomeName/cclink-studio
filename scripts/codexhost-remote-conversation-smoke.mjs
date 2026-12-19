@@ -106,7 +106,10 @@ const finished = () =>
   )
 
 async function sendInPanel(text) {
-  await page.getByLabel('CodexHost 消息').fill(text)
+  await page
+    .locator('.chs-panel')
+    .getByRole('textbox', { name: '对话消息', exact: true })
+    .fill(text)
   await page
     .locator('.chs-panel [data-agent-landmark="action-bar"]')
     .getByRole('button', { name: '发送' })

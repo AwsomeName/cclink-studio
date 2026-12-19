@@ -417,6 +417,16 @@
   color: var(--chat-ink);
   background: var(--chat-chip-close-hover-bg);
 }
+.agent-panel-center .agent-chat-note {
+  display: flex;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.agent-panel-center .agent-chat-edit-icon {
+  margin-left: 4px;
+}
 .agent-chat-compact .agent-chat-note {
   align-self: flex-start;
   max-width: 100%;
@@ -1348,6 +1358,7 @@
   margin: 5px 0 0;
 }
 .agent-input-location {
+  max-width: min(28cqw, 180px);
   min-width: 0;
   min-height: 21px;
   display: inline-flex;

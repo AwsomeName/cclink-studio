@@ -105,7 +105,7 @@ it('shows a finished turn like a local chat: one reply, folded steps, no status 
   expect(live[1]).toMatchObject({ message: { isStreaming: true } })
   expect(
     projectTurns([{ id: 't', state: 'running', items: items.slice(0, 1) }], 's', null).at(-1),
-  ).toMatchObject({ kind: 'status', label: '执行中' })
+  ).toMatchObject({ kind: 'message', message: { role: 'user' } })
   expect(projectTurns([{ id: 't', state: 'failed', error: 'x', items }], 's', null).at(-1)).toEqual(
     expect.objectContaining({ kind: 'status', label: '执行失败', detail: 'x' }),
   )

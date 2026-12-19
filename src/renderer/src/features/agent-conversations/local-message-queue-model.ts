@@ -1,23 +1,16 @@
-import type { RefObject } from 'react'
 import { useAgentStore } from '../../stores/agent-store'
 import type { AgentConversationState } from './conversation-state'
-import type { QueuedMessageListModel } from './queued-message-list'
+import type { QueueFacts } from './queued-message-list'
 
-export function localMessageQueueModel(
-  conversation: AgentConversationState,
-  inputRef: RefObject<HTMLTextAreaElement | null>,
-): QueuedMessageListModel {
+export function localMessageQueueModel(conversation: AgentConversationState): QueueFacts {
   return {
     items: conversation.queuedMessages ?? [],
     pauseReason: conversation.messageQueuePauseReason,
     dispatchId: conversation.queuedMessageDispatchId,
-    canEdit: !conversation.input.trim() && !conversation.pendingImages?.length,
-    onEdit: (id) => {
-      if (useAgentStore.getState().editQueuedMessage(id, conversation.id)) inputRef.current?.focus()
-    },
+    onEdit: (id) => useAgentStore.getState().editQueuedMessage(id, conversation.id),
     onRemove: (id) => useAgentStore.getState().removeQueuedMessage(id, conversation.id),
     onResume: () => useAgentStore.getState().setMessageQueuePauseReason(null, conversation.id),
-    onPause: () =>
-      useAgentStore.getState().setMessageQueuePauseReason('已手动暂停队列', conversation.id),
+    onPause: (reason) =>
+      useAgentStore.getState().setMessageQueuePauseReason(reason, conversation.id),
   }
 }

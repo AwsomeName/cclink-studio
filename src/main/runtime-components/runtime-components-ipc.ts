@@ -21,6 +21,23 @@ export function registerRuntimeComponentsIpc(
   dependencies: RuntimeComponentsIpcDependencies = {},
 ): void {
   registerTrustedIpcContract(
+    runtimeComponentsIpcContracts.openCode,
+    trustedRendererGuard,
+    async (_event, input) => {
+      if (input.action === 'open') {
+        const { shell } = await import('electron')
+        const pages = {
+          keys: 'https://platform.openai.com/api-keys',
+          usage: 'https://platform.openai.com/usage',
+          credits: 'https://platform.openai.com/settings/organization/billing/credit-grants',
+        }
+        await shell.openExternal(pages[input.page])
+        return manager.openCode.action({ action: 'status' })
+      }
+      return manager.openCode.action(input)
+    },
+  )
+  registerTrustedIpcContract(
     runtimeComponentsIpcContracts.getManagedClaudeStatus,
     trustedRendererGuard,
     () => manager.getManagedClaudeStatus(),

@@ -65,6 +65,7 @@ import { useOtherConversationsWaiting } from './features/agent-conversations/loc
 import { HubAgent } from './features/project-hub/HubAgent'
 import { HubProvider } from './features/project-hub/hub-context'
 import { ProjectHub, HubSidebar } from './features/project-hub/ProjectHub'
+import { WechatInbox, WechatEntry, type WechatStatus } from './features/wechat-inbox/WechatInbox'
 import { StudioSettingsPanel } from './components/settings/StudioSettingsPanel'
 import { useAppPageStore } from './stores/app-page-store'
 import { ProjectStrip } from './components/project-strip/ProjectStrip'
@@ -80,11 +81,15 @@ import { AuxiliaryBrowserLayout } from './components/workbench/AuxiliaryBrowserL
 import { startMarkdownAutosave } from './features/markdown/markdown-autosave'
 import './features/workspace-open/diary-files.css'
 import { EditorDraftFailureBanner } from './features/markdown/EditorPersistenceStatus'
+import { useReminderNavigation } from './features/reminders/reminder-navigation'
 
 /** 主布局。 */
 function MainLayout(): React.ReactElement {
+  useReminderNavigation()
   const appPage = useAppPageStore((s) => s.page)
   const inHub = appPage === 'project-hub'
+  const [wechatStatus, setWechatStatus] = useState<WechatStatus>('未连接')
+  const wechatEntry = useRef<HTMLButtonElement>(null)
   const workspaceReady = useWorkspaceBootstrap()
   useComponentSetupOnboarding(workspaceReady)
   useWorkspaceStateFlush()
@@ -106,6 +111,10 @@ function MainLayout(): React.ReactElement {
   const workspaceOpen = useWorkspaceOpenStore((s) => s.open)
   const closeWorkspaceOpen = useWorkspaceOpenStore((s) => s.close)
   const activeWorkspaceRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  const inWechat = appPage === 'wechat' && activeWorkspaceRef.kind === 'local'
+  useEffect(() => {
+    if (appPage === 'wechat' && !inWechat) useAppPageStore.getState().showWorkbench()
+  }, [appPage, inWechat])
   const sidebarContentVisible = sidebarVisible
   const diaryWorkspaceType = useWorkspaceStore((s) => s.settingsSnapshot?.settings.type)
   const showNavigation = isProjectNavPanel(activePanel)
@@ -243,7 +252,7 @@ function MainLayout(): React.ReactElement {
   useAgentWebResourceLaunchRequests(workspaceReady)
   useBrowserEvents()
   useBrowserViewLifecycle(
-    inHub || agentInCenter || floatingSurfaceOpen || panelResizing || contextMenuOpen
+    inHub || inWechat || agentInCenter || floatingSurfaceOpen || panelResizing || contextMenuOpen
       ? undefined
       : activeTab,
     tabs,
@@ -509,10 +518,18 @@ function MainLayout(): React.ReactElement {
       )}
       <OwnerBackground />
       <StudioSettingsPanel />
+      {activeWorkspaceRef.kind === 'local' && (
+        <WechatInbox
+          key={activeWorkspaceRef.path}
+          visible={inWechat}
+          entryRef={wechatEntry}
+          onStatus={setWechatStatus}
+        />
+      )}
       <HubProvider active={inHub}>
         <div
           className={inHub ? 'main-area hub-active' : 'main-area'}
-          style={appPage === 'settings' ? { display: 'none' } : undefined}
+          style={appPage === 'settings' || inWechat ? { display: 'none' } : undefined}
         >
           <div
             id="workspace-sidebar"
@@ -534,6 +551,9 @@ function MainLayout(): React.ReactElement {
                 <HubSidebar />
               ) : (
                 <>
+                  {sidebarContentVisible && activeWorkspaceRef.kind === 'local' && (
+                    <WechatEntry entryRef={wechatEntry} status={wechatStatus} />
+                  )}
                   {sidebarContentVisible && <ActivityBar />}
                   {!showNavigation && (
                     <section

@@ -1112,6 +1112,20 @@
       height: 22px;
       border-radius: 50%;
     }
+    .account-portrait {
+      overflow: hidden;
+      font-size: 10px;
+      letter-spacing: -0.3px;
+      font-weight: 650;
+    }
+    #profile .account-portrait {
+      font-size: 15px;
+    }
+    #identity .account-portrait svg,
+    #profile .account-portrait svg {
+      width: 100%;
+      height: 100%;
+    }
     .shell .account .local {
       background: #8697ab;
     }
@@ -1370,8 +1384,8 @@
       <button class="plain" onclick="$('loginBox').close()">暂不登录，继续在本机使用</button>
       <div class="tip">
         仅供演示，不发送短信。请使用示例号码。<br /><button onclick="sampleNumber(false)">
-          填入已有账号</button
-        ><button onclick="sampleNumber(true)">填入新手机号</button>
+          填入已有账号（有头像）</button
+        ><button onclick="sampleNumber(true)">填入新手机号（默认头像）</button>
       </div>
     </dialog>
     <dialog id="profile" aria-label="CCLink 账号"></dialog>
@@ -1427,10 +1441,21 @@
       function existing() {
         return current().user === 'owner'
       }
+      function accountPortrait() {
+        const picture = `<svg viewBox="0 0 40 40" aria-hidden="true">
+          <rect width="40" height="40" fill="#a6d9f8"/>
+          <circle cx="27" cy="12" r="6" fill="#ffda86"/>
+          <path d="M0 29 14 8 30 30H0" fill="#244d98"/>
+          <path d="m9 16 5-8 6 8-5-2-2 3-2-2" fill="#fff"/>
+          <path d="M0 25Q14 29 23 21T40 18V40H0" fill="#118884"/>
+          <path d="M0 24 40 34V40H0" fill="#153f55"/>
+        </svg>`
+        return `<span class="avatar account-portrait" role="img" aria-label="${existing() ? '账号头像' : '默认头像'}">${existing() ? picture : 'CC'}</span>`
+      }
       function identityButton() {
         if (screen === 'space' && book().closed) return ''
         const logged = signedIn()
-        return `<button id="identity" class="${logged ? 'signed' : ''}" aria-haspopup="dialog" onclick="accountEntry()" aria-label="${logged ? 'CCLink 账号菜单' : 'CCLink 登录 / 注册'}">${logged ? '<span class="avatar">' + icon('user') + '</span>CCLink · ' + (existing() ? '0001' : '0002') + ' ﹀' : icon('user') + '<span><span class="wide">CCLink </span>登录 / 注册</span>'}</button>`
+        return `<button id="identity" class="${logged ? 'signed' : ''}" aria-haspopup="dialog" onclick="accountEntry()" aria-label="${logged ? 'CCLink 账号菜单' : 'CCLink 登录 / 注册'}">${logged ? accountPortrait() + 'CCLink · ' + (existing() ? '0001' : '0002') + ' ﹀' : icon('user') + '<span><span class="wide">CCLink </span>登录 / 注册</span>'}</button>`
       }
       function accountEntry() {
         if (signedIn()) {
@@ -1517,7 +1542,7 @@
  ${m.enabled && !m.revoked ? `<button onclick="$('profile').close();openSpace()">我的空间<span>›</span></button><button onclick="$('profile').close();showProjects(0)">其他 Mac 的项目<span>›</span></button>` : ''}`
           : ''
         const panel = $('profile')
-        panel.innerHTML = `<div class="line"><span class="avatar">${icon('user')}</span><div><h2>${welcome || 'CCLink 账号'}</h2><p>138 **** ${existing() ? '0001' : '0002'} · ${names[id]}</p></div></div><p class="note">${desc}</p><hr>${action}<button onclick="$('profile').close()">继续本机工作</button><hr><button class="alert" onclick="signOut()">退出本机账号</button>`
+        panel.innerHTML = `<div class="line">${accountPortrait()}<div><h2>${welcome || 'CCLink 账号'}</h2><p>138 **** ${existing() ? '0001' : '0002'} · ${names[id]}</p></div></div><p class="note">${desc}</p><hr>${action}<button onclick="$('profile').close()">继续本机工作</button><hr><button class="alert" onclick="signOut()">退出本机账号</button>`
         panel.showModal()
         placeProfile()
       }

@@ -1,3 +1,7 @@
+import { isOpenCode } from '@shared/agent-runtime'
+import { useAppPageStore } from '../../stores/app-page-store'
+import { useOpenCode } from '../../components/settings/opencode-settings'
+import { ModelConnectionPicker } from './model-connection-picker'
 import { RemoteReview } from './RemoteReview'
 import { useState } from 'react'
 import { handoffKinds, handoffLabels, type HandoffKind } from '@shared/agent-handoff'
@@ -25,7 +29,14 @@ export function HandoffMenu({
   const c = useAgentStore((s) => s.conversations[id])
   const [request, setRequest] = useState<HandoffKind[]>()
   const [remoteOpen, setRemoteOpen] = useState(false)
+  const { status } = useOpenCode()
   if (!c) return null
+  const usingOpenCode = isOpenCode(c.runtimeBinding) && !c.handoff?.remote?.active
+  const ready = status?.version && status.configured && status.model
+  const settingsPage = () => {
+    close()
+    useAppPageStore.getState().openSettings('connections:opencode')
+  }
   const localTargets = nextTargets(c).filter((kind) => kind !== 'codexhost')
   const order = c.handoffOrder ?? handoffKinds
   const api = {
@@ -136,6 +147,35 @@ export function HandoffMenu({
           </div>
         )
       })}
+      <div className="handoff-row" style={{ gridTemplateColumns: 'minmax(0,1fr) auto' }}>
+        <button
+          className={usingOpenCode ? 'selected' : ''}
+          disabled={locked || usingOpenCode}
+          onClick={() => (ready ? pick(['opencode']) : settingsPage())}
+        >
+          <span>
+            <strong>本机 OpenCode{usingOpenCode ? ' · 当前' : ''}</strong>
+            <em>
+              {!status?.version
+                ? '安装并关联密钥'
+                : !status.configured
+                  ? '关联密钥并选择默认连接'
+                  : !status.model
+                    ? '请选择模型'
+                    : [status.account, status.model, '手动切换'].filter(Boolean).join(' · ')}
+            </em>
+          </span>
+        </button>
+        <button onClick={settingsPage}>设置 ↗</button>
+      </div>
+      {!c.remoteReview && !c.handoff?.remote?.active && (
+        <ModelConnectionPicker
+          binding={c.runtimeBinding}
+          disabled={!!(locked || busy || c.queuedMessages?.length)}
+          installed={!!status?.version}
+          close={close}
+        />
+      )}
       <label>
         <input
           type="checkbox"
@@ -152,11 +192,12 @@ export function HandoffMenu({
           checked={allowed}
           onChange={(e) => changeHandoff(id, { api: e.target.checked ? api : undefined })}
         />
-        允许使用当前 API（可能计费）
+        允许使用当前 API（仅 Studio Key，可能计费）
       </label>
       <div className="agent-runtime-note">
-        本机交接包含首条需求、近期对话和待办，长消息会截断。本机 Codex 和已授权图文的 CodexHost
-        之间手动或自动切换均可带入近期图片，其他附件需重新添加。只按顺序向下查找，执行过工具时需手动核对。CodexHost
+        本机交接包含首条需求、历史摘录、近期对话和待办，长消息会截断。本机 Codex 和已授权图文的
+        CodexHost
+        之间手动或自动切换均可带入已保存的历史图片，其他附件需重新添加。只按顺序向下查找，执行过工具时需手动核对。CodexHost
         接手后持续使用同一远端会话。主机授权随会话保存，API 计费授权重开后关闭。
       </div>
       {request && busy ? (

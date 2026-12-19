@@ -1,0 +1,921 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>项目对话窗口 · 交互原型</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #101215;
+      color: #dce1e6;
+      font:
+        13px/1.6 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+      color-scheme: dark;
+    }
+    button,
+    input,
+    textarea {
+      color: inherit;
+      font: inherit;
+    }
+    button {
+      background: none;
+      border: 0;
+      cursor: pointer;
+      padding: 4px 6px;
+      border-radius: 4px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      white-space: nowrap;
+    }
+    button:hover:not(:disabled) {
+      background: #ffffff12;
+      color: white;
+    }
+    button:focus-visible {
+      outline: 1px solid #95d5ff;
+    }
+    button:disabled,
+    [aria-disabled='true'] {
+      opacity: 0.54;
+      cursor: default;
+    }
+    svg {
+      width: 15px;
+      height: 15px;
+      flex: none;
+      vertical-align: middle;
+    }
+    main {
+      margin: auto;
+      max-width: 1180px;
+      display: grid;
+      grid-template-columns: 235px minmax(0, 1fr);
+      gap: 36px;
+      padding: 5vh 28px;
+    }
+    aside {
+      padding: 6px 0;
+    }
+    h1 {
+      font-size: 21px;
+      letter-spacing: 0.4px;
+      margin: 4px 0 2px;
+    }
+    small {
+      color: #85c6f6;
+      letter-spacing: 1px;
+    }
+    p {
+      color: #99a6b2;
+      font-size: 12px;
+      margin: 5px 0 10px;
+    }
+    h2 {
+      font-size: 12px;
+      font-weight: 500;
+      color: #96a2ae;
+      margin: 23px 0 7px;
+    }
+    nav {
+      display: flex;
+      gap: 4px;
+      padding: 3px;
+      background: #1a1e23;
+      border: 1px solid #303740;
+      border-radius: 7px;
+    }
+    nav button {
+      flex: 1;
+      font-size: 12px;
+      padding: 5px 3px;
+    }
+    button[aria-pressed='true'] {
+      background: #29475d;
+      color: #c5e6ff;
+    }
+    #events {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+    #events button,
+    #example {
+      border: 1px solid #363e48;
+      font-size: 12px;
+      padding: 7px;
+    }
+    #example {
+      width: 100%;
+      justify-content: space-between;
+      margin-top: 7px;
+      color: #9cd2fa;
+    }
+    #guide {
+      padding: 12px 0;
+      border-top: 1px solid #32373c;
+      margin-top: 22px;
+      color: #b6c0cb;
+      font-size: 12px;
+      line-height: 1.9;
+    }
+    article {
+      background: #1a1d20;
+      border: 1px solid #383e44;
+      width: min(100%, var(--w, 820px));
+      height: 90vh;
+      min-height: 550px;
+      display: flex;
+      flex-direction: column;
+      margin: 0 auto;
+      position: relative;
+      container-type: inline-size;
+      box-shadow: 0 15px 48px #0003;
+    }
+    header,
+    .line,
+    .toolbar,
+    .top,
+    .who,
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+    header {
+      padding: 0 12px;
+      min-height: 45px;
+      border-bottom: 1px solid #373d42;
+      color: #aab5c0;
+      font-size: 11px;
+    }
+    #title {
+      min-width: 0;
+      justify-content: flex-start;
+      color: #e9edf1;
+      font-size: 14px;
+      font-weight: 620;
+    }
+    #title span,
+    #place,
+    #resource,
+    .row span,
+    .toolbar button {
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+      display: block;
+    }
+    #place {
+      margin-left: auto;
+      max-width: 33%;
+      flex-shrink: 0;
+    }
+    #status {
+      white-space: nowrap;
+    }
+    #status:before {
+      content: '';
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      background: var(--dot, #30c96e);
+      border-radius: 50%;
+      margin: 0 5px;
+    }
+    #messages {
+      padding: 18px 16px;
+      overflow: auto;
+      flex: 1;
+      color: #cbd2d8;
+      font-size: 14px;
+      line-height: 1.75;
+      overflow-wrap: anywhere;
+      scrollbar-width: thin;
+    }
+    .user {
+      width: fit-content;
+      max-width: 88%;
+      margin: 0 0 16px auto;
+      background: #2c3339;
+      border: 1px solid #353e46;
+      padding: 6px 10px;
+      border-radius: 10px 10px 3px 10px;
+      color: #edf0f3;
+      white-space: pre-wrap;
+    }
+    .answer {
+      margin-bottom: 22px;
+    }
+    .who {
+      font-size: 11px;
+      color: #a7b5c2;
+      margin-bottom: 4px;
+    }
+    .who svg,
+    summary svg {
+      color: #93c9ef;
+      width: 13px;
+    }
+    .who time {
+      font: 10px monospace;
+    }
+    .who button {
+      margin-left: auto;
+      padding: 2px;
+    }
+    details {
+      margin: 9px 0;
+      font-size: 12px;
+      color: #9ba5ae;
+    }
+    summary {
+      list-style: none;
+      cursor: pointer;
+    }
+    summary::-webkit-details-marker {
+      display: none;
+    }
+    details div {
+      padding: 6px 12px;
+      border-left: 1px solid #42505d;
+    }
+    code {
+      border: 1px solid #3a4045;
+      padding: 1px 5px;
+      border-radius: 4px;
+      color: #bad3e4;
+      font-size: 12px;
+    }
+    ul {
+      padding-left: 20px;
+      margin: 6px 0;
+    }
+    .stream {
+      display: inline-block;
+      width: 6px;
+      height: 13px;
+      background: #93c9ef;
+      margin-left: 5px;
+      vertical-align: middle;
+    }
+    footer {
+      border-top: 1px solid #363c41;
+      padding: 10px;
+      position: relative;
+    }
+    #card {
+      background: #242a30;
+      border-radius: 8px;
+      border: 1px solid #44505c;
+      color: #a7b4c0;
+      font-size: 11px;
+    }
+    #card:focus-within {
+      outline: 1px solid #93c9ef;
+    }
+    .top {
+      padding: 4px 7px;
+      background: #1e2328;
+      border-bottom: 1px solid #363c41;
+      border-radius: 7px 7px 0 0;
+    }
+    .top button {
+      padding: 2px 5px;
+    }
+    #usage {
+      margin-left: auto;
+      flex-shrink: 0;
+      border: 1px solid #39444f;
+    }
+    textarea {
+      width: 100%;
+      padding: 9px 10px;
+      background: none;
+      border: none;
+      outline: none;
+      display: block;
+      resize: vertical;
+      min-height: 72px;
+      height: clamp(80px, 14vh, 160px);
+      max-height: 30vh;
+      color: #e2e9f0;
+      font-size: 13px;
+    }
+    textarea::placeholder {
+      color: #a6b4c3;
+    }
+    .toolbar {
+      padding: 1px 8px 6px;
+      gap: 2px;
+    }
+    .toolbar button {
+      padding: 3px 4px;
+      min-width: 0;
+    }
+    .toolbar .icon {
+      flex: none;
+      display: flex;
+      height: 24px;
+    }
+    #mic {
+      margin-left: auto;
+    }
+    #send {
+      background: #93c9ef;
+      color: #121a21;
+    }
+    #send:disabled {
+      background: #3b454d;
+      color: #a8bac9;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    #menu {
+      position: absolute;
+      bottom: 43px;
+      left: 12px;
+      background: #262d34;
+      border: 1px solid #46515d;
+      border-radius: 7px;
+      box-shadow: 0 8px 22px #0006;
+      width: min(278px, 94%);
+      z-index: 2;
+      padding: 5px;
+      max-height: 45vh;
+      overflow: auto;
+    }
+    #menu button {
+      display: block;
+      width: 100%;
+      white-space: normal;
+      text-align: left;
+      padding: 7px 9px;
+    }
+    #menu span {
+      display: block;
+      color: #a6b4c1;
+      font-size: 11px;
+    }
+    #menu.right {
+      left: auto;
+      right: 12px;
+    }
+    #note,
+    #queue,
+    #notice {
+      font-size: 12px;
+      color: #b9d8ef;
+      padding: 5px 8px;
+    }
+    #note:empty,
+    #notice:empty,
+    #queue:empty {
+      display: none;
+    }
+    #queue {
+      max-height: 100px;
+      overflow: auto;
+    }
+    #notice {
+      color: #f5cc8e;
+      background: #3b3226;
+      padding: 6px 12px;
+    }
+    .row span {
+      flex: 1;
+    }
+    .row button {
+      padding: 2px 4px;
+    }
+    .row {
+      color: #b8c3cf;
+    }
+    #edit {
+      width: 100%;
+      padding: 3px;
+    }
+    @container (max-width:385px) {
+      .toolbar {
+        flex-wrap: wrap;
+        padding: 2px 5px 4px;
+      }
+      .toolbar button {
+        padding: 3px 2px;
+      }
+      #usage {
+        font-size: 10px;
+      }
+      header {
+        padding: 0 5px;
+        gap: 2px;
+      }
+      #place {
+        max-width: 26%;
+      }
+    }
+    @media (max-width: 760px) {
+      main {
+        display: block;
+        padding: 12px;
+      }
+      aside {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 6px;
+        align-items: center;
+      }
+      h1,
+      small,
+      h2,
+      p,
+      #guide {
+        display: none;
+      }
+      #events {
+        grid-template-columns: repeat(4, 1fr);
+        grid-column: 1/-1;
+      }
+      nav {
+        grid-column: 1/-1;
+      }
+      #example {
+        grid-column: 1/-1;
+        margin: 0;
+      }
+      article {
+        height: 75vh;
+      }
+    }
+  </style>
+  <main>
+    <aside>
+      <small>CCLink Studio　/　交互原型</small>
+      <h1>项目对话窗口</h1>
+      <p>模拟会话，所有操作仅在页面内生效。</p>
+      <h2>切换项目</h2>
+      <nav id="sources">
+        <button data-src="0">本地</button><button data-src="1">CodexHost</button
+        ><button data-src="2">CCLink</button>
+      </nav>
+      <h2>窗口宽度</h2>
+      <nav id="width">
+        <button data-w="320">320</button><button data-w="420">420</button
+        ><button data-w="820" aria-pressed="true">820 px</button>
+      </nav>
+      <h2>模拟执行事件</h2>
+      <div id="events">
+        <button id="finish">本轮完成</button><button id="ack">确认停止</button
+        ><button id="offline">断开连接</button><button id="reset">重置此项目</button>
+      </div>
+      <button id="example">填入一条草稿 <span>↗</span></button>
+      <div id="guide"></div>
+      <p>试试回形针、权限和角色菜单。切换项目后再切回，比较草稿和队列。</p>
+    </aside>
+    <article>
+      <header>
+        <button id="title"></button><input id="edit" hidden aria-label="会话标题" /><button
+          id="place"
+        ></button
+        ><span id="status"></span><button id="diag" title="诊断"></button>
+      </header>
+      <div id="notice" role="status"></div>
+      <section id="messages"></section>
+      <footer>
+        <div id="queue"></div>
+        <div id="note" aria-live="polite"></div>
+        <div id="card">
+          <div class="top"><button id="resource"></button><button id="usage"></button></div>
+          <textarea id="draft" aria-label="消息"></textarea>
+          <div class="toolbar">
+            <button class="icon" id="clip" title="添加上下文"></button><button id="runtime"></button
+            ><button id="mode"></button><button id="role"></button>
+            <button class="icon" id="mic" title="语音输入"></button
+            ><button class="icon" id="stop" title="停止"></button
+            ><button class="icon" id="send"></button
+            ><button class="icon" id="more" title="更多发送方式"></button>
+          </div>
+        </div>
+        <div id="menu" hidden></div>
+      </footer>
+    </article>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id)
+    const paths = {
+      clip: 'M9 14 17 6a2 2 0 0 1 3 3L9 20a5 5 0 0 1-7-7L13 2 M6 15 16 5',
+      mic: 'M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0ZM5 11a7 7 0 0 0 14 0M12 18v4M9 22h6',
+      stop: 'M5 4h14q1 0 1 1v14q0 1-1 1H5q-1 0-1-1V5q0-1 1-1Z',
+      send: 'M12 21V3M4 11l8-8 8 8',
+      more: 'M5 9l7 7 7-7',
+      diag: 'M8 6H5v15h14V6h-3M9 4h6v4H9ZM9 12h6M9 16h4',
+      pen: 'M4 20l1-5L17 3l4 4L9 19Z',
+      bot: 'M4 7h16v13H4ZM12 3v4M9 12v2M15 12v2M2 12v3M22 12v3',
+      tool: 'M14 4a5 5 0 0 0-4 7L3 18l3 3 7-7a5 5 0 0 0 7-5l-4 2-3-3Z',
+    }
+    const icon = (name) =>
+      '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="' +
+      paths[name] +
+      '"/></svg>'
+    for (const id of ['clip', 'mic', 'stop', 'send', 'more', 'diag']) $(id).innerHTML = icon(id)
+    const profiles = [
+      {
+        place: '',
+        runtime: 'Codex',
+        edit: true,
+        resource: true,
+        usage: '42% · 108k/258k',
+        steer: true,
+        mode: true,
+        role: true,
+      },
+      { place: 'MacBook Air', runtime: 'Codex', edit: true, steer: true },
+      { place: 'Mac mini', runtime: 'CCLink Agent', mode: true },
+    ]
+    const initial = () => ({
+      title: '检查项目变更与测试范围',
+      running: true,
+      queue: [],
+      draft: '',
+      log: [],
+      note: '',
+      paused: false,
+      offline: false,
+      stopping: false,
+      pending: null,
+      attachment: '',
+    })
+    const states = profiles.map(initial)
+    let index = 1,
+      s = states[index],
+      cap = profiles[index]
+    const esc = (str) =>
+      str.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+    const author = '<div class="who">' + icon('bot') + ' 助手　<time>18:48</time></div>'
+    const start =
+      '<div class="user">检查最近的改动，先不要修改文件</div><div class="answer">' +
+      author +
+      '我会先核对当前分支和最近一次提交。<details><summary>' +
+      icon('tool') +
+      '　执行过程　2 个动作 · 2 完成</summary><div>✓　读取分支状态<br>✓　查看最近提交</div></details>当前分支为 <code>main</code>，最近一次提交涉及两处改动。<ul><li>登录后恢复项目选择</li><li>补充断线恢复测试</li></ul>工作区干净，没有未提交的修改。</div><div class="user">再帮我检查登录流程的测试覆盖</div>'
+    const msg = (text) => '<div class="answer">' + author + esc(text) + '</div>'
+    const user = (text) => '<div class="user">' + esc(text) + '</div>'
+    const busy = () => s.running || s.paused || s.queue.length > 0
+    function hint(text) {
+      s.note = text
+      $('note').textContent = text
+    }
+    function dismiss() {
+      $('menu').hidden = true
+    }
+    function popup(rows, right = false) {
+      const m = $('menu')
+      m.className = right ? 'right' : ''
+      m.replaceChildren()
+      for (const [name, detail, action] of rows) {
+        const b = document.createElement('button')
+        b.innerHTML = esc(name) + '<span>' + esc(detail) + '</span>'
+        if (!action) b.setAttribute('aria-disabled', 'true')
+        b.onclick = () => {
+          dismiss()
+          if (action) action()
+          else hint(detail)
+        }
+        m.append(b)
+      }
+      m.hidden = false
+    }
+    function controls() {
+      $('send').disabled = s.offline || s.stopping || !(s.draft.trim() || s.attachment)
+      $('send').title = busy() ? '加入队列' : '发送'
+      $('send').setAttribute('aria-label', $('send').title)
+      $('stop').hidden = $('more').hidden = !s.running
+      $('stop').disabled = $('more').disabled = s.offline || s.stopping
+      $('stop').title = s.stopping ? '正在停止' : '停止'
+      $('draft').placeholder = busy()
+        ? 'Enter 加入队列' +
+          (s.running && cap.steer ? ' · ⌘Enter 改变方向' : '') +
+          ' · Shift+Enter 换行'
+        : '继续提问，Shift+Enter 换行'
+      $('queue').innerHTML = s.queue.length
+        ? '<div class="row"><span>待发送 · ' +
+          s.queue.length +
+          (s.paused ? '　已暂停' : '') +
+          '</span><button id="pause">' +
+          (s.paused ? '继续队列' : '暂停') +
+          '</button></div>' +
+          s.queue
+            .map(
+              (t, i) =>
+                '<div class="row"><span>' +
+                esc(t) +
+                '</span><button data-edit="' +
+                i +
+                '" ' +
+                (s.draft || s.attachment ? 'disabled' : '') +
+                '>编辑</button><button data-remove="' +
+                i +
+                '">移除</button></div>',
+            )
+            .join('')
+        : ''
+      if ($('pause')) {
+        $('pause').disabled = s.offline || s.stopping
+        $('pause').onclick = () => {
+          s.paused = !s.paused
+          advance()
+          draw()
+        }
+      }
+    }
+    function draw() {
+      dismiss()
+      $('edit').hidden = true
+      $('title').hidden = false
+      document
+        .querySelectorAll('[data-src]')
+        .forEach((b) => b.setAttribute('aria-pressed', +b.dataset.src === index))
+      $('title').innerHTML = '<span>' + esc(s.title) + '</span>' + icon('pen')
+      $('title').title = cap.edit ? '编辑标题' : '当前会话未提供标题修改能力'
+      $('place').textContent = cap.place ? '▣ ' + cap.place : ''
+      $('place').title = cap.place ? '在 ' + cap.place + ' 上运行' : '本机'
+      $('status').textContent = s.offline
+        ? '离线'
+        : s.stopping
+          ? '正在停止'
+          : s.running
+            ? '思考中…'
+            : '已就绪'
+      $('status').style.setProperty(
+        '--dot',
+        s.offline ? '#efa663' : s.running ? '#93c9ef' : '#30c96e',
+      )
+      $('notice').textContent = s.offline
+        ? '连接中断，任务状态待核实。草稿和队列已保留。'
+        : s.stopping
+          ? '等待原任务停止确认' + (s.pending ? ' · 待执行「' + s.pending + '」' : '')
+          : ''
+      const log = $('messages'),
+        expanded = log.querySelector('details')?.open
+      log.innerHTML =
+        start +
+        s.log.join('') +
+        (s.running && !s.stopping && !s.offline
+          ? '<div class="answer">' + author + '正在检查相关测试文件。<i class="stream"></i></div>'
+          : '')
+      log.querySelector('details').open = !!expanded
+      log.scrollTop = log.scrollHeight
+      $('draft').value = s.draft
+      $('note').textContent = s.note
+      $('resource').textContent = s.attachment
+        ? '@　' + s.attachment + '　×'
+        : '@　挂载文件、Tab 或任务资源'
+      $('usage').textContent = (cap.usage || '上下文待上报') + ' ﹀'
+      $('runtime').textContent = cap.runtime + ' ﹀'
+      $('mode').textContent = '权限：' + (cap.mode ? '严格' : '由远端管理') + ' ﹀'
+      $('role').textContent = (cap.role ? '通用助手' : '角色不可用') + ' ﹀'
+      $('offline').textContent = s.offline ? '恢复连接' : '断开连接'
+      $('ack').disabled = !s.stopping || s.offline
+      $('finish').disabled = !s.running || s.offline || s.stopping
+      $('guide').textContent = s.offline
+        ? '切换到其他项目，原会话的草稿仍会保留。恢复连接模拟重新核对原任务。'
+        : s.stopping
+          ? '点击「确认停止」模拟收到原任务的取消终态。此时才能执行替换消息。'
+          : s.running
+            ? '输入一条消息，按 Enter 排队。再输入一条，点发送箭头旁的下拉菜单，试试补充或替换。'
+            : '按 Enter 开始下一轮。若队列暂停，点「继续队列」恢复顺序发送。'
+      controls()
+    }
+
+    function take() {
+      const text = [s.attachment, s.draft.trim()].filter(Boolean).join(' ')
+      s.draft = ''
+      s.attachment = ''
+      return text
+    }
+    function run(text) {
+      s.running = true
+      s.log.push(user(text))
+    }
+    function advance() {
+      if (!s.running && !s.paused && !s.offline && s.queue.length) run(s.queue.shift())
+    }
+    function submit() {
+      if ($('send').disabled) return
+      const text = take()
+      if (busy()) {
+        s.queue.push(text)
+        hint('已加入队列')
+      } else {
+        run(text)
+        hint('')
+      }
+      draw()
+      $('draft').focus()
+    }
+    function block(replace) {
+      if (s.offline || s.stopping) return '原任务状态尚未确认'
+      if (!cap.steer)
+        return replace ? '当前会话无法核实原轮取消，不支持替换' : '当前会话不支持补充，草稿保留'
+      if (!s.draft.trim() && !s.attachment) return '请先输入消息'
+      if (s.attachment && !replace) return '补充只接收文字，请移除附件或排队'
+      return ''
+    }
+    function supplement() {
+      const reason = block(false)
+      if (reason) return hint(reason)
+      s.log.push(user('补充当前任务 · ' + take()), msg('已接收补充，继续当前任务。'))
+      hint('模拟收到本轮接收回执，原队列保持不变')
+      draw()
+    }
+    function stop(replace) {
+      if (replace && block(true)) return hint(block(true))
+      s.pending = replace ? take() : null
+      s.stopping = true
+      s.paused = !!s.queue.length
+      hint('')
+      draw()
+    }
+    $('ack').onclick = () => {
+      s.stopping = false
+      s.running = false
+      s.log.push(msg('已停止。'))
+      if (s.pending) {
+        run(s.pending)
+        s.pending = null
+      }
+      draw()
+    }
+    $('finish').onclick = () => {
+      s.running = false
+      s.log.push(msg('本轮检查完成。'))
+      hint('')
+      advance()
+      draw()
+    }
+    $('offline').onclick = () => {
+      s.offline = !s.offline
+      if (s.queue.length) s.paused = true
+      hint(s.offline ? '' : '已重新核对会话，未自动重发')
+      draw()
+    }
+    $('reset').onclick = () => {
+      s = states[index] = initial()
+      draw()
+    }
+    $('sources').onclick = (e) => {
+      if (!e.target.dataset.src) return
+      index = +e.target.dataset.src
+      s = states[index]
+      cap = profiles[index]
+      draw()
+    }
+    $('width').onclick = (e) => {
+      if (!e.target.dataset.w) return
+      document.querySelector('article').style.setProperty('--w', e.target.dataset.w + 'px')
+      document
+        .querySelectorAll('[data-w]')
+        .forEach((b) => b.setAttribute('aria-pressed', b === e.target))
+    }
+    $('draft').oninput = (e) => {
+      s.draft = e.target.value
+      hint('')
+      controls()
+    }
+    $('draft').onkeydown = (e) => {
+      if (e.isComposing || e.keyCode === 229 || e.key !== 'Enter' || e.shiftKey) return
+      e.preventDefault()
+      if ((e.metaKey || e.ctrlKey) && s.running) supplement()
+      else submit()
+    }
+    $('example').onclick = () => {
+      if (!s.draft) s.draft = s.queue.length ? '优先检查登录失败的情况' : '最后整理一份测试清单'
+      draw()
+      $('draft').focus()
+    }
+    $('send').onclick = submit
+    $('stop').onclick = () => stop(false)
+    $('more').onclick = () =>
+      popup(
+        [
+          [
+            '补充当前任务',
+            block(false) || '原任务接收，已有队列保持不变',
+            block(false) ? null : supplement,
+          ],
+          [
+            '停止并执行这条',
+            block(true) || '确认停止后执行，原队列暂停',
+            block(true) ? null : () => stop(true),
+          ],
+        ],
+        true,
+      )
+    $('queue').onclick = (e) => {
+      const d = e.target.dataset
+      if (d.edit !== undefined) {
+        s.draft = s.queue.splice(+d.edit, 1)[0]
+        s.paused = !!s.queue.length
+        draw()
+        $('draft').focus()
+      }
+      if (d.remove !== undefined) {
+        s.queue.splice(+d.remove, 1)
+        if (!s.queue.length) s.paused = false
+        draw()
+      }
+    }
+    function attach(label) {
+      s.attachment = label
+      draw()
+      $('draft').focus()
+    }
+    const mount = () =>
+      popup([
+        ['README.md', '示例项目文件', () => attach('README.md')],
+        ['测试目录', '示例项目资源', () => attach('tests/')],
+      ])
+    const unavailable = '当前运行环境未提供资源挂载能力'
+    $('resource').onclick = () =>
+      s.attachment ? attach('') : cap.resource ? mount() : hint(unavailable)
+    $('clip').onclick = () =>
+      popup([
+        ['添加图片', '使用示例图片，不读取本机文件', () => attach('截图.png')],
+        [
+          '挂资源',
+          cap.resource ? '@ 文件、Tab 或项目资源' : unavailable,
+          cap.resource ? mount : null,
+        ],
+        [
+          '挂技能',
+          cap.resource ? '/ Skill 工作流' : '当前运行环境未提供技能挂载能力',
+          cap.resource ? () => attach('/review') : null,
+        ],
+      ])
+    $('usage').onclick = () =>
+      popup(
+        [
+          ['上下文占用', cap.usage || '当前运行环境未上报用量'],
+          [
+            '压缩上下文',
+            !cap.usage ? '当前会话未提供压缩能力' : s.running ? '请等待本轮结束' : '模拟压缩',
+            cap.usage && !s.running ? () => hint('已模拟压缩请求') : null,
+          ],
+        ],
+        true,
+      )
+    $('role').onclick = () =>
+      popup([['角色', cap.role ? '通用助手 · 原型示例' : '当前运行环境未提供角色切换能力']])
+    $('mode').onclick = () =>
+      popup([
+        [
+          '权限模式',
+          cap.mode
+            ? '严格 · 示例仅展示，不改变 Studio 设置'
+            : '远端执行权限由目标设备管理，不能在此修改',
+        ],
+      ])
+    $('runtime').onclick = () =>
+      popup([
+        [
+          cap.runtime,
+          cap.place
+            ? '在 ' + cap.place + ' 上运行，当前会话已绑定运行环境'
+            : '在本机运行 · 示例仅展示当前选择',
+        ],
+      ])
+    $('title').onclick = () => {
+      if (!cap.edit) return hint($('title').title)
+      $('title').hidden = true
+      $('edit').hidden = false
+      $('edit').value = s.title
+      $('edit').select()
+    }
+    $('edit').onkeydown = (e) => {
+      if (e.isComposing) return
+      if (e.key === 'Enter') {
+        s.title = e.target.value.trim() || s.title
+        draw()
+      }
+      if (e.key === 'Escape') draw()
+    }
+    $('place').onclick = () => hint($('place').title)
+    $('diag').onclick = () => hint('原型仅展示诊断入口，不读取日志')
+    $('mic').onclick = () => hint('原型仅展示语音入口，不调用麦克风')
+    document.addEventListener('pointerdown', (e) => {
+      if (!e.target.closest('#menu')) dismiss()
+    })
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') dismiss()
+    })
+    draw()
+  </script>
+</html>

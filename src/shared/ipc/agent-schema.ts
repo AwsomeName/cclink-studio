@@ -28,11 +28,18 @@ export const nullableAgentSessionCompatibilityFingerprintSchema = z
   .regex(/^[a-f0-9]{64}$/)
   .nullable()
 
+import { modelSelectionSchema } from '../model-connections'
 export const agentRuntimeBindingSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('codex') }).strict(),
-  z.object({ kind: z.literal('claude-code') }).strict(),
+  z.object({ kind: z.literal('claude-code'), selection: modelSelectionSchema.optional() }).strict(),
   z.object({ kind: z.literal('claude-local') }).strict(),
-  z.object({ kind: z.literal('acp'), implementationId: z.enum(['codex-acp', 'agy']) }).strict(),
+  z
+    .object({
+      kind: z.literal('acp'),
+      implementationId: z.enum(['codex-acp', 'agy', 'opencode']),
+      selection: modelSelectionSchema.optional(),
+    })
+    .strict(),
 ])
 
 export const agentProfileRefSchema = z
@@ -110,6 +117,7 @@ export const agentConversationConfigurationSchema = z
 
 const continuitySchema = z
   .object({
+    earlierText: boundedTextSchema(12_000).trim().min(1).optional(),
     recentMessages: z
       .array(
         z

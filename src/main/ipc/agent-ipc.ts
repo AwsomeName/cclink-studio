@@ -113,6 +113,7 @@ function normalizeSendMessageInput(input: AgentSendMessageInput): AgentSendMessa
 function normalizeContinuity(value: unknown): AgentConversationContinuity | undefined {
   if (!value || typeof value !== 'object') return undefined
   const candidate = value as {
+    earlierText?: unknown
     recentMessages?: unknown
     tasks?: unknown
   }
@@ -156,7 +157,11 @@ function normalizeContinuity(value: unknown): AgentConversationContinuity | unde
         ]
       })
     : []
-  return recentMessages.length > 0 || tasks.length > 0 ? { recentMessages, tasks } : undefined
+  const earlierText =
+    typeof candidate.earlierText === 'string' ? candidate.earlierText.trim().slice(0, 12000) : ''
+  return recentMessages.length > 0 || tasks.length > 0
+    ? { recentMessages, tasks, ...(earlierText ? { earlierText } : {}) }
+    : undefined
 }
 
 async function bindTrustedConversationWorkspace(

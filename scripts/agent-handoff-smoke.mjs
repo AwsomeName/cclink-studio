@@ -23,7 +23,10 @@ const remoteLimit = process.argv.includes('--remote-limit')
 if (remoteLimit) assert(process.argv.includes('--quota') && !process.env.STUDIO_TEST_HOST_RUNTIME)
 const reverse = process.argv.includes('--reverse-images')
 const manual = process.argv.includes('--manual-images')
-const traceImages = reverse || manual
+const history = process.argv.includes('--history')
+const traceImages = reverse || manual || history
+let hostLimited = false
+if (history) assert(!manual && !reverse)
 assert(!(manual && reverse))
 if (traceImages)
   assert(!process.argv.includes('--host-quota') && !process.argv.includes('--images'))
@@ -68,7 +71,7 @@ const server = createServer(async (req, res) => {
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ result }))
     if (method === 'turn/start') {
       remote.push(params.input)
-      if (reverse && remote.length > 1) {
+      if (hostLimited || (reverse && remote.length > 1)) {
         failedTurn = {
           id: 'limit-' + randomUUID(),
           threadId: params.threadId,
@@ -628,7 +631,39 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
     remote[n]
       .filter((i) => i.type === 'image')
       .map((i) => createHash('sha256').update(i.url).digest('hex'))
-  if (manual) {
+  if (history) {
+    const { checkHistory } = await import('./agent-handoff-history.mjs')
+    await checkHistory({
+      workspace,
+      machineId,
+      remote,
+      remoteHashes,
+      readHashes,
+      pick,
+      get page() {
+        return page
+      },
+      get runtime() {
+        return runtime
+      },
+      get input() {
+        return input
+      },
+      async reboot(mode) {
+        await closeStudio(app)
+        if (mode === 'limit') await installLimit()
+        if (mode === 'real') await observeLocalImages(root)
+        await openStudio()
+      },
+      setLimit(on) {
+        hostLimited = on
+      },
+      async local(id, text, answer) {
+        chat = id
+        await turn(text, answer, 'codex')
+      },
+    })
+  } else if (manual) {
     const rows = (start, row) =>
       codes
         .slice(start, start + 2)

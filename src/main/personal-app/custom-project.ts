@@ -8,11 +8,13 @@ import { GitExecutor } from '../git-backup/git-executor'
 import { ProjectProblem, checkGit, digest, initGit, missing, sources } from './personal-project'
 import { compile } from './personal-view'
 
-export type CustomHost = Pick<
-  CclinkStudioRuntimeState,
-  'gitBackupService' | 'gitWorkspaceService' | 'agentBridge' | 'editorModule'
->
+export type CustomHost = Partial<Pick<CclinkStudioRuntimeState, 'browserManager'>> &
+  Pick<
+    CclinkStudioRuntimeState,
+    'gitBackupService' | 'gitWorkspaceService' | 'agentBridge' | 'editorModule'
+  >
 export type LocalChoice = {
+  project?: boolean
   id: string
   initialReview?: boolean
   enabled: boolean
@@ -239,29 +241,7 @@ export async function createCustom(
           )
         } else choice.origin = pending.confirmed
         stage = '验证并连接远端'
-        await backup!.assertPrivateRepository(choice.origin)
-        if (!(await git.run(root, ['remote'])).stdout.trim())
-          await git.run(root, ['remote', 'add', 'origin', choice.origin])
-        const origin = async (flags: string[]) =>
-          (await git.run(root, ['remote', 'get-url', ...flags, '--all', 'origin'])).stdout.trim()
-        if ((await origin([])) !== choice.origin || (await origin(['--push'])) !== choice.origin)
-          throw new ProjectProblem('origin 未成功绑定')
-        // A freshly created remote has no tracking ref yet. Configure the destination
-        // for the explicit first push without inventing a ref or uploading anything.
-        const version = await gitVersion(root)
-        if (version.head || version.branch !== 'main')
-          throw new ProjectProblem('本地分支已变化，请核对仓库')
-        for (const [key, value] of [
-          ['branch.main.remote', 'origin'],
-          ['branch.main.merge', 'refs/heads/main'],
-        ]) {
-          const setting = await git
-            .run(root, ['config', '--local', '--get-all', key])
-            .catch(() => null)
-          if (setting && setting.stdout.trim() !== value)
-            throw new ProjectProblem('上游配置已变化，未覆盖本地设置')
-          if (!setting) await git.run(root, ['config', '--local', key, value])
-        }
+        await bindPrivateOrigin(root, git, backup!, choice.origin)
       }
     }
     stage = '登记本机工作空间'
@@ -287,5 +267,36 @@ export async function createCustom(
         root +
         (choice.origin ? ' · ' + choice.origin : ''),
     )
+  }
+}
+
+export async function bindPrivateOrigin(
+  root: string,
+  git: GitExecutor,
+  backup: NonNullable<CustomHost['gitBackupService']>,
+  address: string,
+  verify?: () => Promise<void>,
+) {
+  await backup.assertPrivateRepository(address)
+  await verify?.()
+  if (!(await git.run(root, ['remote'])).stdout.trim())
+    await git.run(root, ['remote', 'add', 'origin', address])
+  const origin = async (flags: string[]) =>
+    (await git.run(root, ['remote', 'get-url', ...flags, '--all', 'origin'])).stdout.trim()
+  if ((await origin([])) !== address || (await origin(['--push'])) !== address)
+    throw new ProjectProblem('origin 未成功绑定')
+  // A freshly created remote has no tracking ref yet. Configure the destination
+  // for the explicit first push without inventing a ref or uploading anything.
+  const version = await gitVersion(root)
+  if (version.head || version.branch !== 'main')
+    throw new ProjectProblem('本地分支已变化，请核对仓库')
+  for (const [key, value] of [
+    ['branch.main.remote', 'origin'],
+    ['branch.main.merge', 'refs/heads/main'],
+  ]) {
+    const setting = await git.run(root, ['config', '--local', '--get-all', key]).catch(() => null)
+    if (setting && setting.stdout.trim() !== value)
+      throw new ProjectProblem('上游配置已变化，未覆盖本地设置')
+    if (!setting) await git.run(root, ['config', '--local', key, value])
   }
 }

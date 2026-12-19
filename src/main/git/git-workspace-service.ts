@@ -685,6 +685,7 @@ export class GitWorkspaceService {
             : undefined,
           runner: this.deadlineRunner(options.deadline),
           copyRoot: input.destinationParent,
+          allowEmpty: input.action === 'clone' && !!input.destinationName && !input.destination,
           authentication,
         })
       } catch (error) {

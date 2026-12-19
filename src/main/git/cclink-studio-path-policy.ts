@@ -27,6 +27,7 @@ export const CCLINK_STUDIO_EXCLUDE_RULES = [
   '!/.cclink-studio/shared/scheduled-tasks/*.json',
   // Instructions of tasks kept on this computer (docs/features/scheduled-tasks.md).
   '/定时任务/本机/',
+  '/提醒/本机/',
   // Only Studio's output names. Existing tracked clips and unrelated assets stay untouched.
   '/录屏/????-??-??_??-??-??*.mp4',
   '/录屏/.studio-recording-*.part',
@@ -84,7 +85,10 @@ export function findForbiddenCclinkStudioPaths(paths: string[]): string[] {
         .map(normalizeGitPath)
         .filter(
           (path) =>
-            path === '.cclink-studio' || path.startsWith('.cclink-studio/') || isBriefCopy(path),
+            /(?:^|\/)提醒\/本机(?:\/|$)/u.test(path) ||
+            path === '.cclink-studio' ||
+            path.startsWith('.cclink-studio/') ||
+            isBriefCopy(path),
         )
         .filter(
           (path) =>
@@ -108,6 +112,7 @@ export async function inspectCclinkStudioIndex(
     '-z',
     '--',
     '.cclink-studio',
+    ':(glob)**/提醒/本机/**',
     briefCopyPathspec,
   ])
   return findForbiddenCclinkStudioPaths(splitNullPaths(result.stdout))
@@ -191,6 +196,7 @@ export async function inspectCclinkStudioOutgoingHistory(
     revisionRange,
     '--',
     '.cclink-studio',
+    ':(glob)**/提醒/本机/**',
     briefCopyPathspec,
   ])
   return findForbiddenCclinkStudioPaths(

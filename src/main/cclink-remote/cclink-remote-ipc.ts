@@ -208,6 +208,9 @@ export function registerCclinkRemoteIpc(
       return service.connect()
     },
   )
+  registerTrustedIpcContract(noArgs(cclinkIpc.generateSetupCode), guard, () =>
+    service.generateSetupCode(),
+  )
   registerTrustedIpcContract(noArgs(cclinkIpc.listServers), guard, () => service.listServers())
   const browseDirectorySchema = z
     .object({ serverId: idSchema, path: cclinkBrowseDirectoryPathSchema })

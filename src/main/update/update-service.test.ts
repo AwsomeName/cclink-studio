@@ -129,7 +129,7 @@ describe('transactional automatic installation', () => {
     const receiptRoot = join(cacheRoot, 'installations', 'fixture')
     await fs.mkdir(receiptRoot, { recursive: true, mode: 0o700 })
     await fs.writeFile(join(receiptRoot, 'transaction.json'), 'fixture', { mode: 0o600 })
-    const acknowledgeStartup = vi.fn(async () => {})
+    const acknowledgeStartup = vi.fn(async () => true)
     const next = new UpdateService({
       currentVersion: '1.2.3',
       architecture: 'arm64',
@@ -144,7 +144,9 @@ describe('transactional automatic installation', () => {
     await next.start()
     expect((await fs.stat(releaseDirectory)).isDirectory()).toBe(true)
     expect((await next.check()).ok).toBe(false)
-    await next.acknowledgeStartup(['--cclink-update=fixture'])
+    expect(await next.acknowledgeStartup([])).toBe(false)
+    expect(await next.acknowledgeStartup(['--cclink-update=fixture'])).toBe(true)
+    expect(await next.acknowledgeStartup(['--cclink-update=fixture'])).toBe(false)
     expect(acknowledgeStartup).toHaveBeenCalledOnce()
     await expect(fs.stat(releaseDirectory)).rejects.toThrow()
     expect(await fs.readFile(join(receiptRoot, 'transaction.json'), 'utf8')).toBe('fixture')

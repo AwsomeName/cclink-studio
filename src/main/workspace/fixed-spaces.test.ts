@@ -64,6 +64,26 @@ const configure = async (
 }
 
 describe('fixed personal/company spaces preserve original data', () => {
+  it('restores a project app only for its original identity and keeps legacy choices', async () => {
+    const path = join(paths.root, '项目')
+    await mkdir(path)
+    await service.getSnapshot(path)
+    const id = await service.getLocalProjectId(path)
+    const custom = async (choice: object) => {
+      await service.customChoices.set(path, JSON.stringify(choice))
+      return (await service.getWorkspaceSettings(path)).customSpace
+    }
+    expect(await custom({ project: true, id: 'replaced', enabled: true })).toBeFalsy()
+    expect(await custom({ project: true, id, enabled: false })).toBeFalsy()
+    expect(await custom({ project: true, id, enabled: true })).toBe(true)
+    expect(await custom({ id, enabled: false })).toBe(true)
+    const personal = (await service.ensurePersonalSpace()).personal!
+    await service.customChoices.set(
+      personal.workspacePath,
+      JSON.stringify({ project: true, id: personal.projectId, enabled: true }),
+    )
+    expect((await service.getWorkspaceSettings(personal.workspacePath)).customSpace).toBeFalsy()
+  })
   it('allows explicit ordinary-project shortcuts without initializing or forcing a company type', async () => {
     await service.ensurePersonalSpace()
     const path = join(paths.root, '工程')

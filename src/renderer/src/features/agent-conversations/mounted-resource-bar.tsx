@@ -24,6 +24,7 @@ export interface MountedResourceBarProps {
   skills?: AgentMountedSkill[]
   availableSkills?: AgentSkillSummary[]
   onRemoveSkill?: (skill: AgentMountedSkill) => void
+  unavailableReason?: string
   onOpenResourceMenu?: () => void
 }
 
@@ -88,6 +89,7 @@ export function MountedResourceBar({
   skills = [],
   availableSkills = [],
   onRemoveSkill,
+  unavailableReason,
   onOpenResourceMenu,
 }: MountedResourceBarProps): ReactElement {
   const affairs = useOwners((s) =>
@@ -110,7 +112,9 @@ export function MountedResourceBar({
         <div className="agent-resource-bar-label">资源</div>
         <div className="agent-resource-list">
           {resources.length === 0 ? (
-            <span className="agent-resource-empty">输入 @ 挂载文件、Tab 或任务资源</span>
+            <span className="agent-resource-empty">
+              {unavailableReason ?? '输入 @ 挂载文件、Tab 或任务资源'}
+            </span>
           ) : (
             resources.map((resource) => (
               <span
@@ -144,6 +148,7 @@ export function MountedResourceBar({
     <CompactResourceSkillCluster
       resources={resources}
       operatedId={operatedId}
+      unavailableReason={unavailableReason}
       onRemove={onRemove}
       onOpen={onOpen}
       skills={skills}
@@ -156,6 +161,7 @@ export function MountedResourceBar({
 
 function CompactResourceSkillCluster({
   resources,
+  unavailableReason,
   operatedId,
   onRemove,
   onOpen,
@@ -169,6 +175,7 @@ function CompactResourceSkillCluster({
   skills: AgentMountedSkill[]
   availableSkills: AgentSkillSummary[]
   onRemoveSkill?: (skill: AgentMountedSkill) => void
+  unavailableReason?: string
   onOpenResourceMenu?: () => void
 }): ReactElement {
   const total = resources.length + skills.length
@@ -214,7 +221,7 @@ function CompactResourceSkillCluster({
         <button
           type="button"
           className="agent-resource-empty-trigger"
-          title="输入 @ 或点击此处挂载文件、Tab 或任务资源"
+          title={unavailableReason ?? '输入 @ 或点击此处挂载文件、Tab 或任务资源'}
           onClick={onOpenResourceMenu}
         >
           <span className="agent-resource-at-glyph" aria-hidden="true">

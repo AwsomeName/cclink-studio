@@ -1,3 +1,4 @@
+import { AGENT_FOLLOW_UP } from '../agent-conversations/follow-up-actions'
 import { useToastStore } from '../../components/common/Toast'
 import type { ContextTarget } from '../context-actions/context-target'
 import { useEffect, useMemo, useState } from 'react'
@@ -268,6 +269,10 @@ export function useShortcutRouter(): ShortcutHelpContext | null {
       event.stopPropagation()
       event.stopImmediatePropagation()
       const target = binding.scope === 'agent' ? composerCommandTarget(event.target) : undefined
+      if (binding.commandId === AGENT_FOLLOW_UP.supplement.id && !target) {
+        useToastStore.getState().show('当前会话暂不支持补充当前任务，草稿已保留', 'warning')
+        return
+      }
       void executeCommand(binding.commandId, { source: 'shortcut', target }).then((result) => {
         if (result.ok) return
         if (target && result.message) useToastStore.getState().show(result.message, 'warning')

@@ -22,7 +22,12 @@ import {
   type AgentConversationState,
   type AgentRunTerminalReason,
 } from '../../stores/agent-store'
-import { buildAgentSendPayload, isTransientMount, transientMessageResources } from './payload'
+import {
+  buildAgentSendPayload,
+  isTransientMount,
+  resolveAgentMessageText,
+  transientMessageResources,
+} from './payload'
 import { conversationQueueContextKey, type QueuedAgentMessage } from './conversation-state'
 import { useTabStore } from '../../stores/tab-store'
 import { withOperatedPageLast } from './tab-mounts'
@@ -195,7 +200,7 @@ export function createConversationRunController({
     if (imageBlock) return { status: 'failed', error: imageBlock }
     if (isRetiredRuntimeBinding(conversation.runtimeBinding))
       return { status: 'failed', error: RETIRED_ACP_MESSAGE }
-    const text = content.trim() || (images.length > 0 ? '请查看我发送的图片。' : '')
+    const text = resolveAgentMessageText(content, conversation.mountedResources, images)
     if (!text) return { status: 'ignored', reason: 'empty' }
     if (conversation.archivedAt) return { status: 'ignored', reason: 'archived' }
     if (conversation.handoff?.remote?.active) {
@@ -493,7 +498,11 @@ export function createConversationRunController({
         current?.pendingImages ?? [],
       )
       if (imageBlock) return { status: 'failed', error: imageBlock }
-      const text = content.trim() || (current?.pendingImages?.length ? '请查看我发送的图片。' : '')
+      const text = resolveAgentMessageText(
+        content,
+        current?.mountedResources ?? [],
+        current?.pendingImages,
+      )
       if (!text) return { status: 'ignored', reason: 'empty' }
       if (!current?.activeRunId) return { status: 'ignored', reason: 'no-active-run' }
       // Codex keeps sendMessage open for the entire turn. Once running, it can

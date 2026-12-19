@@ -1,3 +1,13 @@
+import {
+  EDIT_PAUSE,
+  editingLastQueuedMessage,
+  shouldEnqueue,
+  takeForEditing,
+  removeWaiting,
+  queueMessage,
+  queueFull,
+  QUEUE_FULL,
+} from '../agent-conversations/conversation-queue'
 import { imageImportBlockReason } from '../agent-conversations/image-import-jobs'
 import type { StateCreator } from 'zustand'
 import type { TransientImageAttachment } from '@shared/image-attachment'
@@ -26,6 +36,12 @@ export interface RemoteMessageQueue {
   /** A projection of the existing main-process conversation lifecycle, never a timer. */
   awaitingCompletion: boolean
   uploadProgress?: CclinkImageUploadProgress
+}
+
+// A completed or failed direct send can leave a transport pause on an empty outbox.
+// Editing the last waiting item, however, deliberately keeps the queue paused.
+export function pendingRemotePause(queue?: RemoteMessageQueue) {
+  return queue && (queue.items.length || editingLastQueuedMessage(queue)) ? queue.pauseReason : null
 }
 
 export function remoteAgentComposerKey(ref: RemoteWorkspaceRef, sessionId: string | null): string {
@@ -67,8 +83,9 @@ export function projectRemoteQueueEvent(
     [key]: {
       ...queue,
       awaitingCompletion: active,
-      pauseReason:
-        event.phase === 'error' && hasPendingMessages
+      pauseReason: editingLastQueuedMessage(queue)
+        ? EDIT_PAUSE
+        : event.phase === 'error' && hasPendingMessages
           ? '上一轮远程任务失败，请检查消息和诊断后继续队列'
           : event.phase === 'untracked'
             ? '已停止跟踪，不代表远端已取消；请确认远端状态后继续队列'
@@ -108,20 +125,23 @@ export const createRemoteMessageQueueSlice: StateCreator<
     )
       return false
     const current = state.remoteMessageQueues[key]
-    const mustQueue = Boolean(
-      forceQueue ||
-      current?.dispatchId ||
-      current?.awaitingCompletion ||
-      current?.items.length ||
-      session?.status === 'active' ||
-      state.remoteQuestionControls[key]?.submitting,
+    const mustQueue = shouldEnqueue(
+      Boolean(
+        forceQueue ||
+        current?.dispatchId ||
+        current?.awaitingCompletion ||
+        session?.status === 'active' ||
+        state.remoteQuestionControls[key]?.submitting,
+      ),
+      current?.items,
+      pendingRemotePause(current),
     )
     if (!mustQueue && state.realtime.state !== 'online') {
       set({ error: '远程连接不可用，请恢复连接后发送' })
       return false
     }
-    if ((current?.items.length ?? 0) >= 20) {
-      set({ error: '待发送队列已满（最多 20 条）' })
+    if (queueFull(current?.items)) {
+      set({ error: QUEUE_FULL })
       return false
     }
     if (new TextEncoder().encode(content).length > 8 * 1024) {
@@ -132,7 +152,7 @@ export const createRemoteMessageQueueSlice: StateCreator<
     const images = { ...state.remoteAgentImages }
     delete drafts[key]
     delete images[key]
-    const item = { id: crypto.randomUUID(), content, pendingImages }
+    const item = queueMessage(content, pendingImages)
     set({
       error: null,
       remoteAgentDrafts: drafts,
@@ -160,16 +180,17 @@ export const createRemoteMessageQueueSlice: StateCreator<
   editRemoteQueuedMessage: (key, id) => {
     const state = get()
     const queue = state.remoteMessageQueues[key]
-    const item = queue?.items.find((entry) => entry.id === id)
-    if (
-      !item ||
-      queue.dispatchId === id ||
-      (state.remoteQuestionControls[key]?.submitting &&
-        state.remoteQuestionControls[key]?.queuedMessageId === id) ||
-      state.remoteAgentDrafts[key]?.trim() ||
-      state.remoteAgentImages[key]?.length
+    const reply = state.remoteQuestionControls[key]
+    if (!queue || (reply?.submitting && reply.queuedMessageId === id)) return false
+    const edit = takeForEditing(
+      queue.items,
+      id,
+      queue.dispatchId,
+      state.remoteAgentDrafts[key] ?? '',
+      state.remoteAgentImages[key] ?? [],
     )
-      return false
+    if (!edit) return false
+    const { item, remaining } = edit
     set({
       remoteAgentDrafts: { ...state.remoteAgentDrafts, [key]: item.content },
       remoteAgentImages: { ...state.remoteAgentImages, [key]: item.pendingImages },
@@ -177,8 +198,8 @@ export const createRemoteMessageQueueSlice: StateCreator<
         ...state.remoteMessageQueues,
         [key]: {
           ...queue,
-          items: queue.items.filter((entry) => entry.id !== id),
-          pauseReason: '正在编辑待发送消息；重新发送后点击继续队列',
+          items: remaining,
+          pauseReason: EDIT_PAUSE,
         },
       },
     })
@@ -197,7 +218,7 @@ export const createRemoteMessageQueueSlice: StateCreator<
       return {
         remoteMessageQueues: {
           ...state.remoteMessageQueues,
-          [key]: { ...queue, items: queue.items.filter((item) => item.id !== id) },
+          [key]: { ...queue, items: removeWaiting(queue.items, id) },
         },
       }
     }),

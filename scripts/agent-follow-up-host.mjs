@@ -137,7 +137,7 @@ export async function checkTestHost(page, workspace, id) {
   )
   const panel = page.locator('.chs-panel')
   await panel.locator('.agent-panel-status', { hasText: '已连接' }).waitFor()
-  const input = page.getByLabel('CodexHost 消息', { exact: true })
+  const input = panel.getByRole('textbox', { name: '对话消息', exact: true })
   await input.fill('不调用任何工具，列举 30 个软件设计原则，最后回复 ORIGINAL_DONE。')
   await input.press('Enter')
   const dialog = panel.getByRole('dialog', { name: '开启 Test Host 的 CodexHost 对话' })

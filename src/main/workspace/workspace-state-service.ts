@@ -1213,8 +1213,26 @@ export class WorkspaceStateService {
   }
   async getWorkspaceSettings(path: string): Promise<WorkspaceSettingsSnapshot> {
     const snapshot = await this.readSettingsSnapshot(path)
-    if (await this.customChoices.read(snapshot.workspacePath).catch(() => ''))
-      return { ...snapshot, customSpace: true }
+    const saved = await this.customChoices.read(snapshot.workspacePath).catch(() => '')
+    if (saved) {
+      try {
+        const choice = JSON.parse(saved)
+        if (choice.project) {
+          const fixed = this.getFixedSpaces()
+          if (
+            choice.enabled !== true ||
+            !choice.id ||
+            fixed.personal?.workspacePath === snapshot.workspacePath ||
+            fixed.company?.workspacePath === snapshot.workspacePath
+          )
+            return snapshot
+          await this.verifyLocalIdentity(snapshot.workspacePath, choice.id)
+        }
+        return { ...snapshot, customSpace: true }
+      } catch {
+        /* corrupt choices never authorize loading */
+      }
+    }
     return snapshot
   }
 

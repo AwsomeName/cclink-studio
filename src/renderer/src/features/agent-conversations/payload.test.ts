@@ -7,8 +7,33 @@ import {
   buildAgentSendPayload,
   MAX_FILE_RANGE_BYTES,
   MAX_FILE_RANGE_LINES,
+  resolveAgentMessageText,
   transientMessageResources,
 } from './payload'
+
+describe('resolveAgentMessageText', () => {
+  it('keeps typed instructions and distinguishes a selection with images from images alone', () => {
+    const resources = [fileRangeResource({})]
+    const images = [
+      { id: 'img', name: 'a.png', mediaType: 'image/png' as const, size: 3, data: 'AQID' },
+    ]
+    expect(resolveAgentMessageText('  总结  ', resources, images)).toBe('总结')
+    expect(resolveAgentMessageText('', resources, images)).toBe(
+      '请结合当前对话查看我选中的文本和附带的图片。',
+    )
+  })
+
+  it('does not send an empty draft with only ordinary resources or unusable selections', () => {
+    expect(
+      resolveAgentMessageText('  ', [
+        { id: 'file', kind: 'file', label: 'a.md', ref: { type: 'file' } },
+        fileRangeResource({ selectedText: '  ' }),
+        fileRangeResource({ sourceSnapshot: '' }),
+        fileRangeResource({ endLine: MAX_FILE_RANGE_LINES + 10 }),
+      ]),
+    ).toBe('')
+  })
+})
 
 describe('buildAgentSendPayload', () => {
   it('accepts only the id on a mounted affair, never a path or a renderer-provided summary', () => {

@@ -76,7 +76,8 @@ export function normalizeUsage(
   raw: RawUsage,
   protocol: UsageProtocol = 'anthropic-messages',
 ): NormalizedUsage {
-  if (protocol === 'openai-responses') return normalizeOpenAiUsage(raw)
+  if (protocol === 'openai-responses' || protocol === 'chat-completions')
+    return normalizeOpenAiUsage(raw)
   const details = object(raw.output_tokens_details)
   return {
     input: number(raw.input_tokens),

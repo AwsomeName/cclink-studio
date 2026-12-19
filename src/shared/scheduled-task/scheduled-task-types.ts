@@ -290,6 +290,8 @@ export interface ScheduledTaskBundleResult {
   error?: ScheduledTaskFailure
 }
 export interface ScheduledTasksApiContract {
+  reminder(input: import('./reminder').ReminderCommand): Promise<import('./reminder').ReminderReply>
+  onReminder(callback: (value: import('./reminder').ReminderEvent) => void): () => void
   exportBundle(workspacePath: string, taskIds: string[]): Promise<ScheduledTaskBundleResult>
   importBundle(workspacePath: string, bundle: string): Promise<ScheduledTaskBundleResult>
   inspect: (workspacePath: string) => Promise<ScheduledTaskListResult>

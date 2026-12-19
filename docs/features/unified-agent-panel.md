@@ -1,34 +1,21 @@
 # 本地与远程 Agent Panel 统一方案
 
-> 状态：UAP-1 已实现唯一固定 `AgentPanelView` 且自动化门禁通过，等待真实应用真人验收；远程图片输入候选实现已接通 Studio、腾讯 IM/COS 与 `user_text.images`，仍须在真实在线 Agent 上验收。验收前不得宣称产品统一或远程图片闭环完成。UAP-2 远程事务强化不属于本次实现，仍须通过本文契约门禁。最后更新：2026-08-28。
+> 2026-12-19 · 本地、CCLink 和 CodexHost 普通项目会话已接到同一窗口。两种在线设备和系统中文输入法仍待实测。见[设计与验收步骤](../design/unified-project-chat-2026-12-19/README.md)。UAP-2 远程事务强化仍受下文门禁约束。
 
 ## 结论
 
-Studio 应只保留一个面向用户的 `AgentPanel`。本地与 CCLink 远程会话共用同一套会话壳、
-消息区、Composer、键盘与输入法策略、发送/停止状态和通用操作；本地与远程继续分别拥有
-运行时、会话事实和传输协议，通过受限 adapter 向统一 Panel 提供数据与动作。
+本地项目对话是唯一界面基准。侧栏、居中区和已有独立会话 Tab 共用 `ProjectConversation`
+和 `AgentPanelView`。容器决定紧凑或宽布局。运行环境、设备、权限、资源、图片与后续消息
+能力由各自执行端提供。维护窗口行为时只改共享层，不能为某个来源再建输入区或菜单。
 
-这不是合并 `agent-store` 与 `cclink-store`，也不是让远程消息经过本地
-`agent:sendMessage`。统一的是产品 surface 和交互规则，分离的是运行时事实、安全边界和
-失败生命周期。
-
-本地 Panel 已有正确的 IME composing 保护。远程 Enter 误发送不需要再设计一套键盘
-策略；当远程直接渲染 `AgentPanelView` 内唯一的 `ComposerFrame` 时，它必须自然继承
-这一行为。另外抽取纯键盘决策函数可以是组件内部重构手段，但不是用户闭环、不是里程碑，
-也不得允许本地/远程两个 Composer 继续并存。
-
-独立审核确认总体方向符合架构宪法，但原始 adapter 示例没有绑定不可变执行目标，也不能
-表达提交证据、明确拒绝、目标过期、能力不支持和结果未知。该示例已废弃，不得作为实现
-依据。首个统一工作包只能用薄 controller 继续委托现有唯一 owner，不得顺手发明宽泛
-adapter 或改变远程协议语义。UAP-2 远程事务强化在本文“统一命令与远程事务契约”的
-UAP-2 门禁全部关闭前
-不得开始；该门禁不得被用作保留两套 Panel UI 的理由。
+会话、队列、上传、回执和恢复仍由原有执行端负责。CCLink 和 CodexHost 不经本地
+`agent:sendMessage`。本次没有改变 IPC、远端协议、授权范围或持久化边界。
 
 ## 用户可执行验收
 
-远程工具权限现已接入 Studio 既有统一 broker，输入框复用本地权限菜单及持久化模式。
-授权策略留在 Studio；Agent 只接收每次允许/拒绝结果。完整范围、降级及独立验收见
-[远程 Agent 统一权限验收](../testing/remote-agent-permissions.md)。真实在线设备验收仍待执行。
+本地和 CCLink 共用 Studio 权限菜单。CCLink Agent 只接收每次允许或拒绝结果，见
+[远程 Agent 统一权限验收](../testing/remote-agent-permissions.md)。CodexHost 沿用首次授权、
+外部 AI 提醒与既有审批策略，远端执行权限只读。三端均须执行[完整验收步骤](../design/unified-project-chat-2026-12-19/README.md)。
 
 实现完成后，真人必须能够执行以下动作：
 
@@ -40,50 +27,27 @@ UAP-2 门禁全部关闭前
    运行状态不串用。
 4. 让远程设备离线或返回协议不兼容；Panel 保留可查看的远程历史并明确禁用不可用动作，
    切回本地工作空间后本地 Agent 仍可正常使用。
-5. 对远程运行时不适用的图片、资源、Skill、Runtime 选择或其他能力，Panel 可以隐藏对应
-   动作，原因进入诊断；对用户合理期待但暂时不可用的动作，Panel 必须禁用并显示原因。运行中
-   Agent 的停止属于用户合理期待的通用动作；远程协议不支持可靠 cancel 时显示“停止等待”，
-   只收敛 Studio 跟踪状态并明确提示不代表远端已取消。所有动作都不得伪装成功，也不得回退到
-   本地 Agent 执行。
+5. 对不可用的常用动作保留菜单位置并说明原因。上传取消、停止等临时动作按当前事实出现。
+   停止请求已受理和任务已取消必须区分。断线不能自动重发，任何动作都不得回退到本地执行。
 6. 在声明 `image_input` 的真实在线远程 Agent 会话中，直接粘贴系统截图、拖入图片或点击
    “添加图片”后，Composer 显示缩略图并允许删除；可以只发图片，也可以同时输入文字。发送后
-   Agent 能识别图片内容。单张超过 5 MiB、超过 5 张、格式不支持、上传失败或远程能力缺失时，
+   Agent 能识别图片内容。原图超过 20 MiB、超过 5 张、格式不支持、上传失败或远程能力缺失时，
    UI 明确报错并保留尚未确认提交的文字和图片，不得发送不含图片的半条 `user_text`。
 
 只有上述真实应用验收和受影响自动化门禁均通过，才能声明统一 Agent Panel 完成。
 
 ## 当前实施情况
 
-UAP-1 已完成候选实现收口：`App.tsx` 的 center/side 两个装配位置都只渲染 `AgentPanel`；该
-唯一入口按正式 `WorkspaceRef + generation` 选择本地或远程薄 controller，而两个 controller
-只能提交封闭 view model、capability 和事件回调给唯一固定的 `AgentPanelView`。布局由
-`PanelHeader`、`ContextBar`、`MessageTimeline`、`NoticePermissionArea`、`EmptyState`、
-`ComposerFrame` 和 `ActionBar` 固定拥有，不接受 controller 自定义 class、slot、children 或
-整段 JSX。local-center 不再保留 `agent-start-*` 输入区；local-center、local-side、
-remote-center 和 remote-side 的生产路径只有一个 textarea 和一套键盘实现。
-
-Workbench 内独立打开的 `WorkbenchAgentConversation` tab 是另一项待决 surface，不属于本次
-Agent Panel surface；因此不能用它否定本次 Panel 收口，也不能据此声称整个应用只有一个 Agent
-输入框。旧 `AgentPanelSurface`、`RemoteAgentMessage`、远程独立 toolbar/composer、
-`agent-start-*` JSX 与仅服务于这些布局的样式已经删除。
-
-因此原缺陷的修复方式不是给远程复制一份 IME 判断，而是让本地与远程共同继承
-`ComposerFrame` 的唯一键盘策略：composition 期间和 `keyCode === 229` 时忽略 Enter，
-`Shift+Enter` 保持换行，只有非组合态 Enter 才提交。远程 controller 只调用
-`cclink-store.sendAgentMessage`，并在创建会话前、创建成功后/发送前重验捕获的 workspace
-target；架构回归测试同时断言远程路径不引用本地 `agent.sendMessage`。
-
-2026-08-18 本次候选实现的工程证据：`pnpm verify` 通过（282 个测试文件、1636 个测试通过、
-2 个既有跳过，并包含边界检查、format、lint、typecheck 和生产构建）；完整
-`pnpm smoke:ui` 16/16 通过；Agent Panel 专项 Electron smoke 3/3 通过，实际切换四个 Panel
-入口并比较标题、上下文、时间线、Composer、ActionBar、主要动作的 DOM 顺序与 bounding box。
-组件测试用本地/远程对等 view model 覆盖空闲、有消息、运行中、错误和权限状态。合成事件不能
-替代操作系统中文输入法，也不能证明真实在线远程 Agent 已接收消息，所以本文“用户可执行验收”
-仍须在已登录、已配对设备上真人执行后，才能宣布产品闭环完成。
-
-历史根因是远程 Agent 为保证协议隔离而以独立 `RemoteAgentPanel` 最小闭环接入，后来只复用
-了部分消息投影，没有及时收口 Composer 与 Panel 生命周期。协议隔离本身仍保留；被删除的是
-重复 UI 和重复交互策略，不是本地/远程各自的运行时与状态 owner。
+- `AgentWorkspace` 中的侧栏和居中区使用 `AgentPanel`。已有本地 Tab 通过
+  `WorkbenchAgentConversation` 绑定明确的会话 ID，CCLink Tab 传入指定远程会话。
+  Tab 不改变侧栏选择。没有新增远程 Tab 入口。
+- `ProjectConversation` 将会话事实和能力转换成唯一的窗口模型，负责发送、排队、回复、
+  停止和后续消息的交互规则，以及历史、粘贴和拖放。各执行端仍要在动作发生时重验目标和能力。
+- `AgentPanelView` 只按布局、状态和能力呈现。唯一的 `ComposerFrame` 处理输入法、
+  候选和按键。唯一的 `AgentComposerToolbarView` 渲染工具栏。运行环境探测、设置和接力
+  只在具备管理能力时加载。消息右键动作按当前窗口与消息重新校验，远端命令不能交给本地执行。
+- 已移除旧独立 Tab 输入区、`ConversationShell` 组件、三套工具栏分支及废弃样式。
+  会话列表、Bot 接管和我的空间专属界面保留原边界。
 
 2026-08-28 远程图片输入候选实现：远程 controller 复用统一 Composer 的粘贴、拖放、文件选择和
 缩略图区域，图片草稿按远程工作空间仅驻留 renderer 内存；main IPC 严格限制 PNG/JPEG/GIF/WebP、
@@ -105,13 +69,14 @@ IM/COS 与 Agent 图片识别仍以本节第 6 条真人验收为产品完成门
 | ---------------------------------------- | ---------------------------------------------- | ---------------------------------------------------- | ------------------------------------------------- |
 | 本地 run、runtime session 和执行结果     | main Agent runtime / conversation run contract | `agent-store` 的可重建投影                           | 远程连接和远程 session 事实                       |
 | 本地 per-conversation 草稿和挂载内容     | 无主进程权威副本                               | `agent-store` 中目标 conversation                    | 跨 conversation 草稿或 adapter 副本               |
+| CodexHost 会话、轮次和交互               | CodexHost                                      | CodexHost 会话 store 的投影                          | Studio 自行推断远端完成或改写权限                 |
 | 远程 session、message、capability 和状态 | CCLink remote service                          | `cclink-store` 的可丢弃、可重建投影                  | renderer 反向成为远程权威事实                     |
 | 远程 operation 关联和远端运行 phase      | remote service 有界内存 operation registry     | `cclink-store` 的 per-operation 投影                 | 只凭 session ID 归因或持久化消息正文              |
 | 远程草稿、loading/error 和提交 attempt   | 无远端权威副本                                 | `cclink-store` 中按精确 remote target/operation 建模 | 无 target 的全局状态或 adapter 缓存               |
 | 当前工作空间身份、正式 generation 与切换 | Studio workspace 基础层                        | workspace store 的唯一投影                           | 根据路径猜身份或复用领域私有计数器                |
 | 输入法组合态、候选菜单和纯视觉展开状态   | 无持久化权威事实                               | 统一 Agent Composer 组件实例                         | session/message/status 副本或跨会话草稿           |
 | 用户命令路由                             | Command Registry、既有领域 controller/命令     | adapter facade 只委托唯一入口                        | adapter 私建第二套命令入口                        |
-| Panel view                               | 无                                             | adapter 纯派生 selector                              | 写入事实、缓存、事件订阅或 sessions/messages 副本 |
+| Panel view                               | 无                                             | ProjectConversation 纯派生模型                       | 写入事实、缓存、事件订阅或 sessions/messages 副本 |
 
 本地与远程 store 不合并。统一 Panel 不保存第二份 sessions/messages；adapter 必须是无持久化、
 无订阅所有权、无内部 session/message/status 副本的纯 selector 与 command facade。远程
@@ -127,35 +92,21 @@ renderer 进程或整个 App 销毁后不保证恢复。remote service 的 opera
 进程内存中保存 client attempt ID、operation ID、trace ID、endpoint、workspace、session、phase
 和时间戳，不保存消息正文，不作为跨 App 重启的持久化 ledger。
 
-当前 workspace store 尚未暴露可供用户命令绑定的正式 generation；`cclink-store` 只有用于丢弃
-过期 session 列表响应的领域私有 generation。UAP-1 在绑定统一 Panel 回调前，必须先由
-workspace 基础层定义正式 generation 的创建、读取和失效语义，并让命令执行时重新
-校验。UAP-1/UAP-2 都不得借用 `cclink-store` 该私有计数器。
+工作空间代次使用 workspace 基础层的 generation。涉及指定会话、轮次、请求或 epoch 的动作还需
+校验对应标识。远端连接重建、会话切换或窗口卸载不能让旧操作改投当前会话。
+各端保留原有草稿所有权，组件只持有候选、展开、焦点等瞬时状态。
 
-UAP-1 不合并或复制草稿 owner：本地继续使用 `agent-store` 的 per-conversation input，
-远程继续由当前领域 owner 提供受控 value/onChange。两者都渲染同一个 `ComposerFrame`，不再
-保留远程 textarea 或键盘处理。UAP-2 前再把远程草稿收口为由 `cclink-store` 按精确
-workspace/session target 唯一拥有；迁移不得出现双写期。
-
-## 目标结构
+## 窗口结构
 
 ```text
-App
-└─ AgentPanel                         唯一产品入口
-   ├─ LocalAgentPanelController      agent-store / local run controller
-   ├─ RemoteAgentPanelController     cclink-store / remote protocol
-   └─ AgentPanelView                 唯一固定产品骨架
-      ├─ PanelHeader
-      ├─ ContextBar
-      ├─ MessageTimeline
-      ├─ NoticePermissionArea
-      ├─ EmptyState
-      ├─ ComposerFrame
-      └─ ActionBar
+侧栏 / 居中区 / 已有独立会话 Tab
+  → LocalAgentPanelController / RemoteAgentController / CodexHostAgentPanel
+  → ProjectConversation
+    → AgentPanelView
+      ├─ PanelHeader / ContextBar
+      ├─ MessageTimeline / NoticePermissionArea / EmptyState
+      └─ ComposerFrame → ActionBar → AgentComposerToolbarView
 ```
-
-`App.tsx` 不再渲染两个完整 Panel。允许保留两个薄 controller/hook 绑定各自 store，但它们
-必须产出同一个 view model 并渲染同一个 Panel view，不能复制 Composer、消息列表或键盘逻辑。
 
 ## 统一命令与远程事务契约
 
@@ -587,7 +538,7 @@ Composer”、“最后删旧 Panel”三个可独立停留的阶段。以下改
 
 - 从已正确处理 IME 的本地实现提取唯一 `ComposerFrame`；local-center、local-side 和
   remote 都渲染该组件，候选确认、Enter、Shift+Enter、历史导航和粘贴均没有第二实现；
-- 提取唯一 `AgentPanel` view，统一 `ConversationShell`、消息列表、工具结果、错误/空状态、
+- 提取唯一 `AgentPanel` view，统一会话外壳、消息列表、工具结果、错误/空状态、
   Composer 和通用操作位置；
 - 本地与远程各保留一个薄 controller/hook，它们只把既有 owner 的受控投影和 target-bound
   回调传入同一 view，不缓存 sessions/messages/status，不建立第二命令入口；
@@ -599,7 +550,7 @@ Composer”、“最后删旧 Panel”三个可独立停留的阶段。以下改
 - 远程连接、错误和权限事实只能通过封闭的 notice/permission view model 进入固定区域；
   controller 不得注入 slot、children、class 或 JSX。未支持的能力按 availability 隐藏或禁用，
   不静默丢弃 payload；
-- `App.tsx` 只渲染 `AgentPanel`，并在同一工作包删除完整 `RemoteAgentPanel`、其独立 textarea/
+- `App.tsx` 通过 `AgentWorkspace` 渲染 `AgentPanel`，并在同一工作包删除完整 `RemoteAgentPanel`、其独立 textarea/
   键盘处理以及只为它存在的重复 CSS；
 - 禁止通过 feature flag、隐藏组件、旧 controller 渲染新 JSX 或双写保留两套 Panel 路径。
 

@@ -1,11 +1,12 @@
 import type { WebResourceLaunchDescriptor } from '@shared/web-resources/web-resource-types'
 import { workspaceRefKey, type WorkspaceRef } from '@shared/workspace-ref'
-import { currentTabWorkspace, useTabStore } from '../../stores/tab-store'
+import { belongsToWorkspace, currentTabWorkspace, useTabStore } from '../../stores/tab-store'
 
 export function openResolvedWebResourceTab(
   descriptor: WebResourceLaunchDescriptor,
   workspaceRef: WorkspaceRef,
   agentRequestId?: string,
+  matchEntry = false,
 ): string {
   if (workspaceRefKey(currentTabWorkspace()) !== workspaceRefKey(workspaceRef))
     throw new Error('来源项目已切换')
@@ -24,7 +25,22 @@ export function openResolvedWebResourceTab(
     if (!accepted) throw new Error('无法创建后台账号页')
     return id
   }
+  if (matchEntry) {
+    const existing = store.tabs.find(
+      (tab) =>
+        tab.type === 'browser' &&
+        belongsToWorkspace(tab, workspaceRefKey(workspaceRef)) &&
+        tab.webResourceRef?.accountId === descriptor.webResourceRef.accountId &&
+        tab.browserProfile === descriptor.browserProfileId &&
+        tab.initialUrl === descriptor.entryUrl,
+    )
+    if (existing) {
+      store.activateTab(existing.id)
+      return existing.id
+    }
+  }
   store.openTab({
+    forceNew: matchEntry,
     type: 'browser',
     title: descriptor.title,
     icon: '🌐',
@@ -42,11 +58,12 @@ export function openResolvedWebResourceTab(
 export async function resolveAndOpenWebResourceTab(
   accountId: string,
   workspaceRef: WorkspaceRef,
+  options?: { matchEntry: boolean },
 ): Promise<string> {
   const result = await window.cclinkStudio.webResources.resolveLaunch({
     workspaceRef,
     accountId,
   })
   if (!result.success) throw new Error(result.error.message)
-  return openResolvedWebResourceTab(result.data, workspaceRef)
+  return openResolvedWebResourceTab(result.data, workspaceRef, undefined, options?.matchEntry)
 }

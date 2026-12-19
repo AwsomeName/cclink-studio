@@ -187,30 +187,35 @@ export class UpdateService {
     return structuredClone(this.snapshot)
   }
 
-  async acknowledgeStartup(argv: string[]): Promise<void> {
+  /** True only once, after the installer confirms the new workbench started. */
+  async acknowledgeStartup(argv: string[]): Promise<boolean> {
     if (
+      !this.pendingInstallStartup ||
       !argv.some((value) => value.startsWith('--cclink-update=')) ||
       !this.options.installer?.acknowledgeStartup ||
       !this.options.installLifecycle
     )
-      return
+      return false
     const deadline = Date.now() + 30_000
     while (Date.now() < deadline && !this.stopped) {
       try {
         await this.options.installLifecycle.flush()
-        await this.options.installer.acknowledgeStartup(argv)
+        if (!(await this.options.installer.acknowledgeStartup(argv))) return false
         this.pendingInstallStartup = false
         // Only now may the caught-up download be removed. A failed boot must leave it for rollback.
-        await this.updateCache.restore()
-        return
+        await this.updateCache.restore().catch((error) => {
+          console.warn('[UpdateService] 更新已成功，清理下载缓存失败:', error)
+        })
+        return true
       } catch {
         if (Date.now() >= deadline) {
           console.error('[UpdateService] 更新启动回执未完成，已保留安装证据和旧版备份')
-          return
+          return false
         }
         await new Promise((done) => setTimeout(done, 500))
       }
     }
+    return false
   }
 
   subscribe(listener: SnapshotListener): () => void {

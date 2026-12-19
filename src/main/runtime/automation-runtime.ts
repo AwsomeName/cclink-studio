@@ -22,6 +22,7 @@ import { AgentDeviceToolModule } from '../mcp/modules/agent-device'
 import { DataSourceToolModule } from '../mcp/modules/data-source'
 import { WebAffairToolModule } from '../mcp/modules/web-affairs'
 import { WebResourceToolModule } from '../mcp/modules/web-resources'
+import { ReminderToolModule } from '../mcp/modules/reminders'
 import { ScheduledTaskToolModule } from '../mcp/modules/scheduled-task'
 import type { ToolModule } from '../mcp/types'
 import type { AgentCapabilityName } from '../../shared/agent-protocol'
@@ -228,6 +229,20 @@ export async function bootstrapAutomationRuntime(runtime: CclinkStudioRuntimeSta
     'scheduled-task',
     () => new ScheduledTaskToolModule(requireService(runtime.scheduledTaskService)),
   )
+
+  if (runtime.scheduledTaskService?.reminders) {
+    try {
+      runtime.toolHost?.registerModule(
+        new ReminderToolModule(
+          runtime.scheduledTaskService.reminders,
+          async (id) => runtime.ownerIdentity?.notificationProfile(id),
+          (conversation, id) => runtime.agentBridge?.getRunStatus(conversation, id),
+        ),
+      )
+    } catch (error) {
+      console.error('[CCLink Studio] 提醒工具注册失败', error)
+    }
+  }
 
   registerToolModule(
     runtime,

@@ -1,3 +1,4 @@
+import { OpenCodeComponentRow } from './opencode-settings'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ClaudeRuntimeStatus } from '@shared/claude-runtime'
 import type { CadBackendStatus } from '@shared/ipc/cad'
@@ -331,8 +332,8 @@ export function ComponentManagementSettings(): React.ReactElement {
               : operation === 'uninstall'
                 ? 'Claude Runtime 已卸载；Agent 配置和 API Key 已保留。'
                 : operation === 'repair'
-                  ? `Claude Code ${result.status.installedVersions[0] ?? ''} 已修复并启用，无需填写路径。请在“API Key 与连接”配置或验证密钥。`
-                  : `Claude Code ${result.status.installedVersions[0] ?? ''} 已启用，无需填写路径。请在“API Key 与连接”配置或验证密钥。`
+                  ? `Claude Code ${result.status.installedVersions[0] ?? ''} 已修复并启用，无需填写路径。请在“服务商与密钥”中配置密钥并关联内置 Claude Code。`
+                  : `Claude Code ${result.status.installedVersions[0] ?? ''} 已启用，无需填写路径。请在“服务商与密钥”中配置密钥并关联内置 Claude Code。`
             : (result.error ?? `Claude Runtime ${operationLabel(operation)}失败`),
         )
       } catch (error) {
@@ -471,6 +472,7 @@ export function ComponentManagementSettings(): React.ReactElement {
             </tr>
           </thead>
           <tbody>
+            <OpenCodeComponentRow />
             {rows.map((row) => {
               const currentBusy = busyOperation?.id === row.id || row.busy
               const managedClaudeSelected =

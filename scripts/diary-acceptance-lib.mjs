@@ -13,7 +13,7 @@ export async function makeRoot(prefix) {
   return root
 }
 
-export async function makeHome(root, scenario, { appHome } = {}) {
+export async function makeHome(root, scenario, { appHome, launchTimeout = 30000 } = {}) {
   const home = join(root, scenario)
   const profile = join(home, 'profile')
   await mkdir(profile, { recursive: true })
@@ -43,7 +43,7 @@ export async function makeHome(root, scenario, { appHome } = {}) {
         CLAUDE_CONFIG_DIR: join(root, 'claude'),
         ...extraEnv,
       },
-      timeout: 30000,
+      timeout: launchTimeout,
     })
     session.page = await session.app.firstWindow()
     session.page.setDefaultTimeout(15000)

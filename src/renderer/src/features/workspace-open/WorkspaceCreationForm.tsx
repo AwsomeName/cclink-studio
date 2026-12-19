@@ -17,6 +17,7 @@ import {
 } from '../../components/common/Icons'
 import { useOpenProjectsStore } from '../../stores/open-projects-store'
 import { useTabStore } from '../../stores/tab-store'
+import { addProjectTemplate } from '../personal-app/ProjectAppControls'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 import { defaultRepositoryName } from '../project-sync/ProjectSyncSettings'
 import { deferProjectSync, setupProjectSync } from '../project-sync/project-sync-view-state'
@@ -114,6 +115,8 @@ export function WorkspaceCreationForm({
   onSyncPage,
   onBusy,
 }: CreationProps): React.ReactElement {
+  const [privateRepo, choosePrivate] = useState(false)
+  const [withApp, setWithApp] = useState(false)
   const [type, setType] = useState(initialType)
   const [name, setName] = useState('')
   const [parent, setParent] = useState(() => useOpenProjectsStore.getState().lastCreationParent)
@@ -190,6 +193,13 @@ export function WorkspaceCreationForm({
       const ref = await openWorkspaceRef({ kind: 'local', path })
       if (!reuse) {
         await useWorkspaceStore.getState().refreshSettings()
+        if (withApp || privateRepo)
+          await addProjectTemplate(
+            path,
+            true,
+            privateRepo ? { account, repo: repoName.trim() } : undefined,
+            withApp,
+          )
         if (type !== 'diary') {
           if (withSync) {
             void setupProjectSync(
@@ -284,6 +294,53 @@ export function WorkspaceCreationForm({
               </div>
               <small>{descriptions[type]}</small>
             </div>
+            {!onCreated && (
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <input
+                  type="checkbox"
+                  style={{ width: 16, height: 16 }}
+                  checked={withApp}
+                  onChange={(e) => setWithApp(e.target.checked)}
+                />
+                <span>
+                  添加项目应用
+                  <small style={{ display: 'block' }}>
+                    初始化本地 Git，创建并保护 应用/ 模板，预览后再启用。
+                  </small>
+                </span>
+              </label>
+            )}
+            {!onCreated && (
+              <>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <input
+                    type="checkbox"
+                    style={{ width: 16, height: 16 }}
+                    checked={privateRepo}
+                    onChange={(e) => {
+                      choosePrivate(e.target.checked)
+                      setExisting(false)
+                    }}
+                  />
+                  新建 GitHub 私有仓库（仅绑定，不推送）
+                </label>
+                {privateRepo && (
+                  <label>
+                    仓库名
+                    <input
+                      value={repoName}
+                      onChange={(e) => setRepo(e.target.value)}
+                      aria-label="空仓库名称"
+                    />
+                    <small>
+                      {account
+                        ? 'https://github.com/' + account + '/' + repoName.trim() + '.git · 私有'
+                        : '请先在设置中连接 GitHub，或取消勾选仅在本机创建。'}
+                    </small>
+                  </label>
+                )}
+              </>
+            )}
             <div className="wo-preview" aria-live="polite">
               {!title ? (
                 '将在所选位置创建同名文件夹。'
@@ -405,12 +462,19 @@ export function WorkspaceCreationForm({
         )}
         <button
           className={type === 'diary' || !account ? 'wo-primary' : ''}
-          disabled={!valid || busy}
+          disabled={!valid || busy || (privateRepo && !ready)}
           onClick={() => void run(false)}
         >
-          {busy ? '正在创建…' : type === 'diary' ? '创建并打开' : '仅在本机创建'}
+          {busy
+            ? '正在创建…'
+            : privateRepo
+              ? '创建私有仓库并打开'
+              : type === 'diary'
+                ? '创建并打开'
+                : '仅在本机创建'}
         </button>
         {type !== 'diary' &&
+          !privateRepo &&
           (sync ? (
             <button
               className="wo-primary"

@@ -1,7 +1,9 @@
+import { isRegisteredSite } from '@shared/registered-application'
 import { belongsToWorkspace } from '../../stores/tab-store'
 import { isMarkdownPath } from '../../utils/content-presentation'
 import { ContentPresentationBar } from './ContentPresentationBar'
-import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react'
+import { useAnyFloatingSurfaceOpen } from '../common/floating-surface-registry'
+import { useLayoutEffect, useCallback, useEffect, useRef, useState, type DragEvent } from 'react'
 import { useAgentStore, useBrowserStore, useTabStore, useWorkspaceStore } from '../../stores'
 import { showTabMenu as handleShowTabMenu } from './show-tab-menu'
 import { workspaceRefKey } from '@shared/workspace-ref'
@@ -37,6 +39,7 @@ import {
 import { isBrowserNewTabUrl } from '../../features/browser/browser-new-tab'
 import { normalizeBrowserAddress } from '../../features/browser/browser-address'
 import { ShortcutHelp, type ShortcutHelpContext } from '../../features/shortcuts/ShortcutHelp'
+import { useBrowserTaskStore } from '../../stores/browser-task-store'
 import { useBrowserAddressBarStore } from '../../features/browser/browser-address-bar-store'
 import { useSettingsStore } from '../../stores/settings-store'
 import { useFsStore } from '../../stores/fs-store'
@@ -68,6 +71,27 @@ import {
   captureForSnapshot,
   type DropZone,
 } from '../../features/editor-groups/EditorGroupParts'
+
+// WebContentsView is hidden while a DOM popover is open. Capture before the
+// lifecycle effect detaches it, keeping the image local to this document.
+function BrowserMenuBackdrop({ tabId }: { tabId: string }): React.ReactElement | null {
+  const [image, setImage] = useState<string | null>(null)
+  useLayoutEffect(() => {
+    let disposed = false
+    void window.cclinkStudio.browser
+      .capturePage(tabId)
+      .then((result) => {
+        if (!disposed) setImage(result)
+      })
+      .catch(() => undefined)
+    return () => {
+      disposed = true
+    }
+  }, [tabId])
+  return image ? (
+    <img src={image} className="browser-context-preview" alt="" draggable={false} />
+  ) : null
+}
 
 /** Where a drag at (x, y) would land: the right half (split) or another group. */
 function dropZoneAt(
@@ -174,7 +198,26 @@ export function Workbench({
   const editingAddressTabId = useBrowserAddressBarStore((s) => s.editingTabId)
   const stopEditingAddress = useBrowserAddressBarStore((s) => s.stopEditing)
   const [browserControlsSlot, setBrowserControlsSlot] = useState<HTMLDivElement | null>(null)
-  const twoRow = usesTwoRowBrowserToolbar(browserAddressBarAutoHide, groups.split)
+  const taskActive = useBrowserTaskStore(
+    (state) =>
+      activeTabId &&
+      Object.values(state.tasks).some(
+        (task) =>
+          task.tabId === activeTabId && (task.status === 'running' || task.status === 'paused'),
+      ),
+  )
+  const floatingOpen = useAnyFloatingSurfaceOpen()
+  const [toolbarWidth, setToolbarWidth] = useState(0)
+  useEffect(() => {
+    const el = groupsRef.current
+    if (!browserAddressBarAutoHide || !el) return
+    const observer = new ResizeObserver(([entry]) => setToolbarWidth(entry.contentRect.width))
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [browserAddressBarAutoHide])
+  const twoRow =
+    usesTwoRowBrowserToolbar(browserAddressBarAutoHide, groups.split) ||
+    toolbarWidth < (taskActive ? 860 : 700)
   const showBrowserControlsInStrip = isBrowserTab && !twoRow
   const editingAddressInStrip =
     showBrowserControlsInStrip &&
@@ -290,11 +333,17 @@ export function Workbench({
       if (!url) return
       if (switchBlankTabToSiteLogin(url)) return
       beginBrowserNavigation(activeTabId, url)
+      const submitted = useBrowserStore.getState().tabs[activeTabId]?.navigation
+      const current = () =>
+        submitted && useBrowserStore.getState().tabs[activeTabId]?.navigation === submitted
       stopEditingAddress(activeTabId)
       void window.cclinkStudio.browser
         .navigate(activeTabId, url)
-        .then(() => completeBrowserNavigation(activeTabId, url))
+        .then(() => {
+          if (current()) completeBrowserNavigation(activeTabId, url)
+        })
         .catch((error) => {
+          if (!current()) return
           const message = error instanceof Error ? error.message : String(error)
           failBrowserNavigation(activeTabId, url, message)
           showToast('网页打开失败，可在页面中重试', 'error')
@@ -596,7 +645,7 @@ export function Workbench({
         )}
 
         {/* 分栏时未聚焦的一组也有本页栏；在它上面按下会先聚焦该组，再执行按钮。 */}
-        {currentIsBrowser && current && (
+        {currentIsBrowser && current && !isRegisteredSite(current.initialUrl) && (
           <BrowserToolbar
             key={current.id}
             tabId={current.id}
@@ -644,6 +693,13 @@ export function Workbench({
           overlay={
             !focused && currentIsBrowser && current ? (
               <BrowserSnapshot tabId={current.id} title={current.title} />
+            ) : focused &&
+              currentIsBrowser &&
+              current &&
+              floatingOpen &&
+              !showBrowserNewTab &&
+              !activeBrowserState?.navigation ? (
+              <BrowserMenuBackdrop key={current.id + activeBrowserState?.url} tabId={current.id} />
             ) : null
           }
         />

@@ -64,6 +64,7 @@ export class PermissionManager {
   constructor(
     mainWindow: BrowserWindow,
     readonly reviews?: import('../agent-core/tools/ai-review').AiReviews,
+    private readonly notifications?: import('../scheduled-task/studio-notifications').StudioNotifications,
   ) {
     this.mainWindow = mainWindow
   }
@@ -219,6 +220,7 @@ export class PermissionManager {
    * 通知点击后聚焦主窗口；系统不支持通知时退回提示音。
    */
   private notifyConfirmationRequested(req: PermissionConfirmationInput): void {
+    if (this.notifications) return this.notifications.approval(req.conversationId)
     if (Notification.isSupported()) {
       const notification = new Notification({
         title: 'CCLink Studio 工具审批',

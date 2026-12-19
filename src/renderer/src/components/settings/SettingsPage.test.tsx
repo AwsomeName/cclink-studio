@@ -23,7 +23,16 @@ describe('SettingsPage secrets', () => {
       loading: false,
     })
 
-    const markup = renderToStaticMarkup(<SettingsPage initialSection="agent" />)
+    const entry = renderToStaticMarkup(<SettingsPage initialSection="agent" />)
+    expect(entry).toContain('Agent 与模型')
+    expect(entry).toContain('管理密钥')
+    expect(entry).not.toContain('renderer-must-not-render-this')
+    const providers = renderToStaticMarkup(<SettingsPage initialSection="connections" />)
+    expect(providers).toContain('服务商与密钥')
+    expect(providers).not.toContain('renderer-must-not-render-this')
+    const markup = renderToStaticMarkup(
+      <SettingsPage initialSection="connections:claude-advanced" />,
+    )
 
     expect(markup).not.toContain('renderer-must-not-render-this')
     expect(markup).toContain('type="password"')

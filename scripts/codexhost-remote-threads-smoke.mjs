@@ -136,7 +136,7 @@ const finished = () =>
     '.chs-panel:not(:has([data-agent-action="stop"])) .agent-messages > .agent-message.assistant:nth-last-child(2):not(.streaming)',
   )
 const send = async (text) => {
-  await page.getByLabel('CodexHost 消息').fill(text)
+  await panel().getByRole('textbox', { name: '对话消息', exact: true }).fill(text)
   await panel()
     .locator('[data-agent-landmark="action-bar"]')
     .getByRole('button', { name: '发送' })
@@ -195,7 +195,10 @@ try {
   await consent.getByRole('checkbox').check()
   await consent.getByRole('button', { name: '确认开启并发送' }).click()
   await panel().getByText('正在那台电脑的另一个程序').waitFor()
-  assert.equal(await page.getByLabel('CodexHost 消息').inputValue(), message)
+  assert.equal(
+    await panel().getByRole('textbox', { name: '对话消息', exact: true }).inputValue(),
+    message,
+  )
   await shot('t3-held.png')
   pass('while B has the session open for writing, A says so and keeps the typed message')
 

@@ -143,6 +143,27 @@ export class ModelUsageCollector {
     const sessionId = string(event.session_id)
     if (sessionId) this.sessionId = sessionId
     const lane = string(event.parent_tool_use_id) ?? 'main'
+    if (event.type === 'opencode_response_usage') {
+      const id = string(event.id)
+      if (!id || !this.sessionId || !/^resp_[a-zA-Z0-9_-]+$/.test(id)) return
+      const record = createCall(
+        { ...this.context, runId: this.run.id },
+        this.store.originId,
+        this.sessionId,
+        id,
+        this.now().toISOString(),
+        'opencode',
+        event.chat === true ? 'chat-completions' : 'openai-responses',
+      )
+      record.model = string(event.model)
+      record.rawUsage = sanitizeUsage(event.usage)
+      record.final = true
+      record.status = 'succeeded'
+      record.outputEvidence = 'stream-delta'
+      record.thinkingEvidence = 'stream-delta'
+      this.save(withCoverage(record))
+      return
+    }
     if (event.type === 'codex_token_usage') {
       if (!this.sessionId) return
       const record = createCodexCall(

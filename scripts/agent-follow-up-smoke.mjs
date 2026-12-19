@@ -209,7 +209,7 @@ try {
         )
         assert(opened, 'Could not open workbench tab')
         composer = page.locator(
-          'textarea[data-agent-command-conversation="follow-up-smoke"]:visible',
+          '.agent-panel-center [data-agent-command-conversation="follow-up-smoke"] textarea.agent-input:visible',
         )
         await composer.waitFor({ timeout: 8000 })
         assert(

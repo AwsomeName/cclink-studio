@@ -1,3 +1,4 @@
+import { CclinkPairingDialog } from './CclinkPairingDialog'
 import { CclinkPhoneForm } from './CclinkPhoneForm'
 import { useWorkspaceOpenStore } from '../workspace-open/workspace-open-store'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -21,13 +22,33 @@ export function CclinkPanel({
 
 export function CclinkWorkspacePicker({
   onWorkspaceOpened,
+  initialServerId = null,
   configuration = false,
 }: {
   configuration?: boolean
+  initialServerId?: string | null
   onWorkspaceOpened?: () => void
 }): React.ReactElement {
   const state = useCclinkStore()
-  const [selectedServer, setSelectedServer] = useState<CclinkServer | null>(null)
+  const [selection, setSelection] = useState<string | null>(initialServerId)
+  const selectedServer = state.servers.find((s) => s.id === selection && s.status === 'online')
+  const [adding, setAdding] = useState(false)
+  const addHost = !configuration && (
+    <>
+      <button type="button" className="cclink-primary cc-add-host" onClick={() => setAdding(true)}>
+        ＋ 添加 CCLink 主机
+      </button>
+      {adding && (
+        <CclinkPairingDialog
+          onClose={() => setAdding(false)}
+          onBrowse={(id) => {
+            setAdding(false)
+            setSelection(id)
+          }}
+        />
+      )}
+    </>
+  )
 
   useEffect(() => {
     void state.initialize()
@@ -52,20 +73,23 @@ export function CclinkWorkspacePicker({
           <IconCloud size={22} />
           <div>
             <strong>登录 CCLink</strong>
-            <span>首次验证会注册账号。连接会登记本机，名额已满时可能断开其他设备的远程连接。</span>
+            <span>
+              首次验证会注册账号。连接将登记本机，可能获得同账号已有主机的访问权限。名额已满时可能断开其他设备的远程连接。
+            </span>
           </div>
         </div>
         <CclinkPhoneForm remote />
+        {addHost}
         <p>登录不会解锁或限制本地工作区、Agent、浏览器、编辑器、Terminal、数据源或 Android。</p>
       </div>
     )
   }
 
-  if (selectedServer && !configuration) {
+  if (selectedServer && !configuration && state.realtime.state === 'online') {
     return (
       <RemoteDirectoryPicker
         server={selectedServer}
-        onBack={() => setSelectedServer(null)}
+        onBack={() => setSelection(null)}
         onWorkspaceOpened={onWorkspaceOpened}
       />
     )
@@ -78,7 +102,7 @@ export function CclinkWorkspacePicker({
         <strong>CCLink 远程连接未启动</strong>
         <span>
           {state.session.accountOnly
-            ? '连接会登记本机并占用远程设备名额。名额已满时，其他设备的远程连接可能会断开。'
+            ? '连接将登记本机并占用远程设备名额，可能获得同账号已有主机的访问权限。名额已满时，其他设备的远程连接可能会断开。'
             : '明确连接，或存在已打开的远程工作区时，才会启动远程实时通道。'}
         </span>
         {state.error && <span>{state.error}</span>}
@@ -90,6 +114,7 @@ export function CclinkWorkspacePicker({
         >
           {state.loading ? '连接中…' : '连接 CCLink 远程服务'}
         </button>
+        {addHost}
       </div>
     )
   }
@@ -117,10 +142,11 @@ export function CclinkWorkspacePicker({
           <IconRefresh size={14} />
         </button>
       </div>
+      {addHost}
       {state.error && <div className="cclink-inline-notice error">{state.error}</div>}
       {configuration && (
         <p>
-          设备与登录属于本机配置。浏览远程目录请使用打开项目入口。
+          浏览远程目录请使用打开项目入口。
           <button onClick={() => useWorkspaceOpenStore.getState().showRemote()}>
             打开远程项目…
           </button>
@@ -132,7 +158,7 @@ export function CclinkWorkspacePicker({
             key={server.id}
             type="button"
             disabled={configuration || server.status !== 'online'}
-            onClick={() => setSelectedServer(server)}
+            onClick={() => setSelection(server.id)}
           >
             <span className={`cclink-status-dot ${server.status}`} />
             <span>

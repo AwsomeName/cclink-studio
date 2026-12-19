@@ -564,7 +564,7 @@
 }
 .own-set {
   display: grid;
-  grid-template-columns: 150px 1fr;
+  grid-template-columns: 150px minmax(0, 1fr);
   gap: 4px 24px;
   padding: 14px 0;
   border-bottom: 1px solid #2e3136;
@@ -3326,6 +3326,11 @@ aside[data-owner-officer] .own-answer > .own-directive {
   flex-wrap: wrap;
   gap: 4px 14px;
   padding: 7px 0;
+}
+
+.own-override-row > div {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .own-override-row small,

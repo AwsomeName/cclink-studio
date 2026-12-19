@@ -1,5 +1,3 @@
-import { HandoffMenu } from './HandoffMenu'
-import { ordinaryAgentChat } from '@shared/agent-handoff'
 import {
   useEffect,
   useRef,
@@ -9,13 +7,12 @@ import {
   type ReactNode,
 } from 'react'
 import { AGENT_IMAGE_ACCEPT } from '../agent-conversations/image-attachments'
-import type { AppSettings, ClaudeCodeStatus } from '@shared/ipc/settings'
+import { ManagedRuntimeOptions, type RuntimeManagement } from './managed-runtime-options'
 import type { AgentContextUsageSnapshot } from '@shared/agent-protocol'
 import type { PermissionMode } from '../../types'
-import { useAgentStore, type AgentContextCompactionState } from '../../stores/agent-store'
+import type { AgentContextCompactionState } from '../../stores/agent-store'
 import type { AgentRoleRef, AgentRoleSummary } from '@shared/agent-role'
 import { supportsManualCompaction, type AgentRuntimeBinding } from '@shared/agent-runtime'
-import { CODEX_DIAGNOSTIC_LABELS, type CodexRuntimeDiagnostic } from '@shared/codex-runtime'
 import {
   IconCheck,
   IconChevronDown,
@@ -24,20 +21,9 @@ import {
   IconPaperclip,
   IconRefresh,
   IconRobot,
-  IconSettings,
   IconSparkle,
 } from '../../components/common/Icons'
 import { FloatingSurface } from '../../components/common/FloatingSurface'
-import { useRuntimeQuotaStore } from '../runtime-quota/runtime-quota-store'
-import { runtimeQuotaLine } from '../runtime-quota/quota-view'
-import { useAppPageStore } from '../../stores/app-page-store'
-import {
-  getClaudeCodeSourceLabel,
-  getClaudeCodeStatusDetail,
-  getClaudeCodeStatusLabel,
-  getRuntimeDetail,
-  getRuntimeLabel,
-} from './composer-view-model'
 import { AgentRoleIcon } from '../agent-roles/agent-role-presentation'
 import { AgentPermissionModeMenu } from './agent-permission-mode-menu'
 import type { MachineAccessControl } from './use-machine-access'
@@ -66,8 +52,8 @@ export interface AgentContextUsageControlProps {
   contextUsage: AgentContextUsageSnapshot | null
   contextCompaction: AgentContextCompactionState
   canCompact: boolean
-  runtimeBinding: AgentRuntimeBinding
-  onCompactContext: (instructions: string) => void
+  runtimeBinding?: AgentRuntimeBinding
+  onCompactContext?: (instructions: string) => void
   open: boolean
   onOpenChange: (open: boolean) => void
 }
@@ -266,13 +252,13 @@ export function AgentContextUsageControl({
             onChange={(event) => setCompactInstructions(event.target.value)}
             placeholder="可选：指定要保留的重点"
             maxLength={1000}
-            disabled={contextCompaction.status === 'compacting'}
+            disabled={!onCompactContext || contextCompaction.status === 'compacting'}
           />
           <button
             type="button"
             className="agent-context-compact-btn"
             disabled={!canCompact || contextCompaction.status === 'compacting'}
-            onClick={() => onCompactContext(compactInstructions)}
+            onClick={() => onCompactContext?.(compactInstructions)}
           >
             <IconRefresh size={13} />
             <span>
@@ -282,7 +268,7 @@ export function AgentContextUsageControl({
               <em>
                 {canCompact
                   ? '保留当前会话并生成摘要'
-                  : supportsManualCompaction(runtimeBinding)
+                  : runtimeBinding && supportsManualCompaction(runtimeBinding)
                     ? '会话启动后可用'
                     : '当前 Agent 暂不支持手动压缩'}
               </em>
@@ -294,35 +280,52 @@ export function AgentContextUsageControl({
   )
 }
 
+export interface RuntimeOptions {
+  label: string
+  detail?: string
+  compactLabel?: string
+  management?: RuntimeManagement
+  selector?: {
+    label: string
+    value: string
+    options: Array<{ value: string; label: string; detail?: string; disabled?: boolean }>
+    onChange(value: string): void
+  }
+  action?: { label: string; disabled?: boolean; onInvoke(): void }
+  fixedReason?: string
+}
+
 export interface AgentComposerToolbarProps {
-  conversationId?: string
   compact?: boolean
   renderContextUsage?: boolean
   roleRef?: AgentRoleRef
   roles?: AgentRoleSummary[]
   onRoleChange?: (role: AgentRoleSummary) => void
-  permissionMode: PermissionMode
+  permissionMode?: PermissionMode
+  permissionDisabledReason?: string
   machineAccess?: MachineAccessControl
-  settings: AppSettings
-  runtimeBinding: AgentRuntimeBinding
-  canChangeRuntime: boolean
-  onRuntimeChange: (binding: AgentRuntimeBinding) => void
+  runtime: RuntimeOptions
   loading: boolean
-  canSend: boolean
-  contextUsage: AgentContextUsageSnapshot | null
-  contextCompaction: AgentContextCompactionState
-  canCompact: boolean
-  onPermissionModeChange: (mode: PermissionMode) => void
-  onCompactContext: (instructions: string) => void
-  onOpenResourceMenu: () => void
-  onOpenSkillMenu: () => void
-  onAddImages: (files: File[]) => void
-  onOpenSettings: () => void
-  /** “/” 命令请求打开工具栏菜单；nonce 变化即打开一次。 */
+  contextUsage?: AgentContextUsageSnapshot | null
+  contextCompaction?: AgentContextCompactionState
+  canCompact?: boolean
+  onPermissionModeChange?: (mode: PermissionMode) => void
+  onCompactContext?: (instructions: string) => void
+  onOpenResourceMenu?: () => void
+  onOpenSkillMenu?: () => void
+  onAddImages?: (files: File[]) => void
+  imageDisabledReason?: string
   menuRequest?: { menu: 'runtime' | 'permission' | 'context'; nonce: number } | null
   sendButton: ReactNode
 }
-
+export const IDLE_COMPACTION: AgentContextCompactionState = {
+  status: 'idle',
+  trigger: null,
+  preTokens: null,
+  postTokens: null,
+  error: null,
+  updatedAt: null,
+}
 type ComposerMenuName = 'add' | 'role' | 'permission' | 'context' | 'runtime'
 
 export function useComposerMenu(request: AgentComposerToolbarProps['menuRequest']) {
@@ -333,13 +336,10 @@ export function useComposerMenu(request: AgentComposerToolbarProps['menuRequest'
   return { openMenu, setOpenMenu }
 }
 
-export function AgentComposerToolbar(props: AgentComposerToolbarProps): ReactElement {
-  const menu = useComposerMenu(props.menuRequest)
-  return <AgentComposerToolbarView {...props} menu={menu} />
-}
-
 export function AgentComposerToolbarView({
-  conversationId,
+  runtime,
+  permissionDisabledReason,
+  imageDisabledReason,
   compact = false,
   renderContextUsage = true,
   roleRef,
@@ -347,102 +347,35 @@ export function AgentComposerToolbarView({
   onRoleChange,
   permissionMode,
   machineAccess,
-  settings,
-  runtimeBinding,
-  canChangeRuntime,
-  onRuntimeChange,
   loading,
-  contextUsage,
-  contextCompaction,
-  canCompact,
+  contextUsage = null,
+  contextCompaction = IDLE_COMPACTION,
+  canCompact = false,
   onPermissionModeChange,
   onCompactContext,
   onOpenResourceMenu,
   onOpenSkillMenu,
   onAddImages,
-  onOpenSettings,
+
   menu: { openMenu, setOpenMenu },
   sendButton,
 }: AgentComposerToolbarProps & { menu: ReturnType<typeof useComposerMenu> }): ReactElement {
-  const [claudeStatus, setClaudeStatus] = useState<ClaudeCodeStatus | null>(null)
-  const [detectingClaude, setDetectingClaude] = useState(false)
-  const [claudeError, setClaudeError] = useState<string | null>(null)
-  const [codexDiagnostic, setCodexDiagnostic] = useState<CodexRuntimeDiagnostic | null>(null)
-  // Cached quota only: opening the runtime menu never probes.
-  const quotaBoard = useRuntimeQuotaStore((s) => s.board)
-  const codexQuota = runtimeQuotaLine(quotaBoard, 'codex', Date.now())
-  const [codexDetecting, setCodexDetecting] = useState(false)
-  const [codexDiagnosticError, setCodexDiagnosticError] = useState<string | null>(null)
   const addRef = useRef<HTMLDivElement>(null)
   const roleRefElement = useRef<HTMLDivElement>(null)
   const runtimeRef = useRef<HTMLDivElement>(null)
   const imageInputRef = useRef<HTMLInputElement>(null)
   const runtimeOpen = openMenu === 'runtime'
-  const relay = useAgentStore((s) =>
-    conversationId ? s.conversations[conversationId]?.handoff?.remote : undefined,
-  )
-  const remote = useAgentStore((s) =>
-    conversationId ? s.conversations[conversationId]?.remoteReview : undefined,
-  )
   const selectedRole =
     roles.find((role) => role.roleId === roleRef?.roleId && role.version === roleRef.version) ??
     null
-  const runtimeLabel =
-    runtimeBinding.kind === 'codex'
-      ? 'Codex'
-      : runtimeBinding.kind === 'acp'
-        ? runtimeBinding.implementationId === 'agy'
-          ? 'Antigravity（agy）'
-          : 'Codex ACP（已停用）'
-        : runtimeBinding.kind === 'claude-local'
-          ? '本机 Claude'
-          : settings.provider === 'glm'
-            ? 'GLM'
-            : getRuntimeLabel(settings)
-  const runtimeDetail =
-    runtimeBinding.kind === 'codex'
-      ? '本机 Codex'
-      : runtimeBinding.kind === 'acp'
-        ? runtimeBinding.implementationId === 'agy'
-          ? 'Bot 纯文本步骤'
-          : '已停用'
-        : runtimeBinding.kind === 'claude-local'
-          ? '我的登录'
-          : settings.provider === 'glm'
-            ? settings.modelName
-            : getRuntimeDetail(settings)
-  const claudeStatusLabel = getClaudeCodeStatusLabel(claudeStatus)
-  const claudeStatusDetail = getClaudeCodeStatusDetail(claudeStatus)
   const contextPercent = Math.round(contextUsage?.percentage ?? 0)
-
-  const detectClaudeCode = async (): Promise<void> => {
-    setDetectingClaude(true)
-    setClaudeError(null)
-    try {
-      const result = await window.cclinkStudio.settings.detectClaudeCode()
-      if (result.success && result.status) {
-        setClaudeStatus(result.status)
-        return
-      }
-      setClaudeError(result.error ?? '检测失败')
-    } catch (error) {
-      setClaudeError(error instanceof Error ? error.message : String(error))
-    } finally {
-      setDetectingClaude(false)
-    }
-  }
-
-  useEffect(() => {
-    if (!runtimeOpen || runtimeBinding.kind !== 'claude-code' || claudeStatus || detectingClaude)
-      return
-    void detectClaudeCode()
-  }, [runtimeOpen, runtimeBinding.kind, claudeStatus, detectingClaude])
-
+  const { selector, action } = runtime
+  const selectedOption = selector?.options.find((o) => o.value === selector.value)
   const toggleMenu = (menu: ComposerMenuName): void => {
     setOpenMenu((current) => (current === menu ? null : menu))
   }
 
-  const roleMenu = onRoleChange && (
+  const roleMenu = (
     <div className="agent-composer-menu-wrap" ref={roleRefElement}>
       <button
         className="agent-mode-btn agent-profile-btn"
@@ -453,7 +386,7 @@ export function AgentComposerToolbarView({
             ? `当前角色: ${selectedRole?.label ?? roleRef.roleId}`
             : '当前角色不可用，请先加载角色列表'
         }
-        disabled={loading || !roleRef || roles.length === 0}
+        disabled={Boolean(onRoleChange && (loading || !roleRef || roles.length === 0))}
       >
         {selectedRole ? (
           <AgentRoleIcon icon={selectedRole.icon} size={14} />
@@ -471,6 +404,7 @@ export function AgentComposerToolbarView({
         onRequestClose={() => setOpenMenu(null)}
       >
         <div className="agent-composer-menu-title">选择角色</div>
+        {!onRoleChange && <div className="agent-runtime-note">当前会话不支持切换角色</div>}
         {roles.map((role) => {
           const selected = role.roleId === roleRef?.roleId && role.version === roleRef?.version
           return (
@@ -479,7 +413,7 @@ export function AgentComposerToolbarView({
               className={selected ? 'selected' : ''}
               onClick={() => {
                 setOpenMenu(null)
-                if (!selected) onRoleChange(role)
+                if (!selected) onRoleChange?.(role)
               }}
             >
               <span className="agent-profile-avatar">
@@ -502,7 +436,8 @@ export function AgentComposerToolbarView({
       compact={compact}
       mode={permissionMode}
       machineAccess={machineAccess}
-      disabled={loading}
+      disabled={Boolean((loading && onPermissionModeChange) || permissionDisabledReason)}
+      disabledReason={permissionDisabledReason}
       onChange={onPermissionModeChange}
       open={openMenu === 'permission'}
       onOpenChange={(open) => setOpenMenu(open ? 'permission' : null)}
@@ -527,7 +462,7 @@ export function AgentComposerToolbarView({
             onChange={(event) => {
               const files = Array.from(event.target.files ?? [])
               event.target.value = ''
-              if (files.length > 0) onAddImages(files)
+              if (files.length > 0 && !imageDisabledReason) onAddImages?.(files)
             }}
           />
           <button
@@ -535,7 +470,6 @@ export function AgentComposerToolbarView({
             data-agent-action="addContext"
             title="添加上下文"
             onClick={() => toggleMenu('add')}
-            disabled={loading}
           >
             {compact ? <IconPaperclip size={14} /> : <IconPlus size={16} />}
           </button>
@@ -547,39 +481,45 @@ export function AgentComposerToolbarView({
             onRequestClose={() => setOpenMenu(null)}
           >
             <button
+              disabled={!onAddImages || !!imageDisabledReason}
               onClick={() => {
                 setOpenMenu(null)
-                imageInputRef.current?.click()
+                if (!imageDisabledReason) imageInputRef.current?.click()
               }}
             >
               <IconFile size={13} />
               <span>
                 <strong>添加图片</strong>
-                <em>PNG、JPEG、GIF 或 WebP</em>
+                <em>
+                  {imageDisabledReason ??
+                    (onAddImages ? 'PNG、JPEG、GIF 或 WebP' : '当前会话不支持添加图片')}
+                </em>
               </span>
             </button>
             <button
+              disabled={!onOpenResourceMenu}
               onClick={() => {
                 setOpenMenu(null)
-                onOpenResourceMenu()
+                onOpenResourceMenu?.()
               }}
             >
               <IconFile size={13} />
               <span>
                 <strong>挂资源</strong>
-                <em>@ 文件、Tab 或项目资源</em>
+                <em>{onOpenResourceMenu ? '@ 文件、Tab 或项目资源' : '当前会话不支持挂资源'}</em>
               </span>
             </button>
             <button
+              disabled={!onOpenSkillMenu}
               onClick={() => {
                 setOpenMenu(null)
-                onOpenSkillMenu()
+                onOpenSkillMenu?.()
               }}
             >
               <IconSparkle size={13} />
               <span>
                 <strong>挂技能</strong>
-                <em>/ Skill 工作流</em>
+                <em>{onOpenSkillMenu ? '/ Skill 工作流' : '当前会话不支持挂技能'}</em>
               </span>
             </button>
           </FloatingSurface>
@@ -600,7 +540,7 @@ export function AgentComposerToolbarView({
             contextUsage={contextUsage}
             contextCompaction={contextCompaction}
             canCompact={canCompact}
-            runtimeBinding={runtimeBinding}
+            runtimeBinding={runtime.management?.runtimeBinding}
             onCompactContext={onCompactContext}
             open={openMenu === 'context'}
             onOpenChange={(next) => setOpenMenu(next ? 'context' : null)}
@@ -615,21 +555,11 @@ export function AgentComposerToolbarView({
             onClick={() => toggleMenu('runtime')}
           >
             <span className="agent-runtime-label">
-              {relay?.active || remote?.automatic
-                ? 'CodexHost'
-                : compact && runtimeBinding.kind === 'codex'
-                  ? runtimeDetail
-                  : runtimeLabel}
+              {selectedOption?.label ??
+                (compact ? runtime.compactLabel : undefined) ??
+                runtime.label}
             </span>
-            {!compact && (
-              <span>
-                {relay?.active
-                  ? relay.machine.name
-                  : remote?.automatic
-                    ? remote.name
-                    : runtimeDetail}
-              </span>
-            )}
+            {!compact && runtime.detail && <span>{runtime.detail}</span>}
             <IconChevronDown size={12} />
           </button>
           <FloatingSurface
@@ -639,215 +569,24 @@ export function AgentComposerToolbarView({
             className="agent-composer-menu agent-runtime-menu align-right"
             onRequestClose={() => setOpenMenu(null)}
           >
-            {conversationId &&
-            ordinaryAgentChat(conversationId) &&
-            runtimeBinding.kind !== 'acp' ? (
-              <HandoffMenu
-                key={conversationId}
-                id={conversationId}
-                settings={settings}
-                close={() => setOpenMenu(null)}
-                quota={codexQuota?.text}
-              />
-            ) : (
-              <>
-                <div className="agent-composer-menu-title">运行环境</div>
+            {runtimeOpen &&
+              (runtime.management ? (
+                <ManagedRuntimeOptions
+                  runtimeLabel={runtime.label}
+                  management={runtime.management}
+                  close={() => setOpenMenu(null)}
+                />
+              ) : selector ? (
+                <RuntimeChoices
+                  selector={selector}
+                  action={action}
+                  close={() => setOpenMenu(null)}
+                />
+              ) : (
                 <div className="agent-runtime-note">
-                  {canChangeRuntime
-                    ? '可以选择 Agent；首次启动失败且未建立模型会话时，也可重选。'
-                    : '当前会话暂不能切换 Agent。已有模型会话或正在运行时，请新建会话。'}
+                  {runtime.fixedReason ?? '当前会话的运行环境已固定'}
                 </div>
-                <button
-                  className={runtimeBinding.kind === 'codex' ? 'selected' : ''}
-                  disabled={!canChangeRuntime}
-                  onClick={() => {
-                    onRuntimeChange({ kind: 'codex' })
-                    setOpenMenu(null)
-                  }}
-                >
-                  <IconRobot size={13} />
-                  <span>
-                    <strong>Codex（默认）</strong>
-                    <em>使用本机 Codex 的 ChatGPT 登录</em>
-                    {codexQuota && (
-                      <em className={`agent-runtime-quota rq-level-${codexQuota.level}`}>
-                        额度：{codexQuota.text}
-                      </em>
-                    )}
-                  </span>
-                  {runtimeBinding.kind === 'codex' && <IconCheck size={11} />}
-                </button>
-                <button
-                  className={runtimeBinding.kind === 'claude-code' ? 'selected' : ''}
-                  disabled={!canChangeRuntime}
-                  onClick={() => {
-                    onRuntimeChange({ kind: 'claude-code' })
-                    setOpenMenu(null)
-                  }}
-                >
-                  <IconRobot size={13} />
-                  <span>
-                    <strong>Claude（Studio Key）</strong>
-                    <em>使用 Studio 配置的 API Key，与本机登录隔离</em>
-                  </span>
-                  {runtimeBinding.kind === 'claude-code' && <IconCheck size={11} />}
-                </button>
-                <button
-                  className={runtimeBinding.kind === 'claude-local' ? 'selected' : ''}
-                  disabled={!canChangeRuntime}
-                  onClick={() => {
-                    onRuntimeChange({ kind: 'claude-local' })
-                    setOpenMenu(null)
-                  }}
-                >
-                  <IconRobot size={13} />
-                  <span>
-                    <strong>本机 Claude（我的登录）</strong>
-                    <em>使用本机 Claude Code 自己的登录（含订阅），不使用 Studio Key</em>
-                  </span>
-                  {runtimeBinding.kind === 'claude-local' && <IconCheck size={11} />}
-                </button>
-              </>
-            )}
-            <button
-              type="button"
-              className="agent-runtime-quota-link"
-              onClick={() => {
-                setOpenMenu(null)
-                useAppPageStore.getState().openSettings('compute-slots')
-              }}
-            >
-              <span>
-                <strong>全部运行时额度 ↗</strong>
-                <em>只显示上次检查的结果，打开菜单不会检查额度</em>
-              </span>
-            </button>
-            <div className="agent-runtime-card">
-              <IconRobot size={14} />
-              <span>
-                <strong>{runtimeLabel}</strong>
-                <em>
-                  {runtimeBinding.kind === 'codex'
-                    ? '使用本机 Codex 的 ChatGPT 文件登录，不回退到 API Key'
-                    : runtimeBinding.kind === 'acp'
-                      ? runtimeBinding.implementationId === 'agy'
-                        ? '由 Bot 派出的纯文本步骤使用，登录由本机 agy 管理'
-                        : 'Codex ACP 已停用；切换到 Codex 或 Claude Code 后从新会话继续，历史保留'
-                      : runtimeBinding.kind === 'claude-local'
-                        ? '使用本机 Claude Code 自己的登录；Studio 不读取其凭证'
-                        : '仅使用 Studio 配置的 API Key，与本机 Claude 登录隔离'}
-                </em>
-              </span>
-            </div>
-            {runtimeBinding.kind === 'claude-code' ? (
-              <div
-                className={`agent-runtime-status ${claudeStatus?.installed ? 'ready' : 'warning'}`}
-              >
-                <span className="agent-runtime-status-dot" />
-                <span>
-                  <strong>{detectingClaude ? '检测中' : claudeStatusLabel}</strong>
-                  <em title={claudeError ?? claudeStatusDetail}>
-                    {claudeError ?? claudeStatusDetail}
-                  </em>
-                </span>
-                <button
-                  className="agent-runtime-refresh"
-                  onClick={() => void detectClaudeCode()}
-                  disabled={detectingClaude}
-                  title="重新检测 Claude Code"
-                >
-                  <IconRefresh size={12} />
-                </button>
-              </div>
-            ) : (
-              <div className="agent-runtime-status ready">
-                <span className="agent-runtime-status-dot" />
-                <span>
-                  <strong>按需启动</strong>
-                  <em>
-                    {runtimeBinding.kind === 'codex'
-                      ? '自动查找本机 Codex CLI 或桌面端附带的 CLI'
-                      : runtimeBinding.kind === 'acp' && runtimeBinding.implementationId === 'agy'
-                        ? '在空的独立工作区里启动 agy acp'
-                        : runtimeBinding.kind === 'claude-local'
-                          ? '自动查找本机 Claude Code 或桌面版附带的 CLI'
-                          : '已停用，请切换到 Codex 或 Claude Code'}
-                  </em>
-                </span>
-              </div>
-            )}
-            <div className="agent-runtime-facts">
-              <span>
-                <strong>
-                  {runtimeBinding.kind === 'codex'
-                    ? '本机安装'
-                    : runtimeBinding.kind === 'acp'
-                      ? runtimeBinding.implementationId === 'agy'
-                        ? '本机 agy'
-                        : '已停用'
-                      : runtimeBinding.kind === 'claude-local'
-                        ? '本机安装'
-                        : getClaudeCodeSourceLabel(claudeStatus?.source ?? null)}
-                </strong>
-                <em>来源</em>
-              </span>
-              <span>
-                <strong>仅统计</strong>
-                <em>费用策略</em>
-              </span>
-            </div>
-            <button
-              disabled={codexDetecting}
-              onClick={async () => {
-                setCodexDetecting(true)
-                setCodexDiagnosticError(null)
-                try {
-                  setCodexDiagnostic(await window.cclinkStudio.diagnostics.probeCodex())
-                } catch {
-                  setCodexDiagnosticError('Codex 诊断采集失败，请复制诊断日志查看。')
-                } finally {
-                  setCodexDetecting(false)
-                }
-              }}
-            >
-              <IconRefresh size={13} />
-              <span>
-                <strong>{codexDetecting ? '正在检测本机 Codex…' : '检测本机 Codex'}</strong>
-                <em>检查安装、启动和本地登录，不发送模型请求</em>
-              </span>
-            </button>
-            {(codexDiagnostic || codexDiagnosticError) && (
-              <div
-                className={`agent-runtime-status agent-runtime-diagnostic ${codexDiagnostic?.state === 'ready' ? 'ready' : 'warning'}`}
-                role="status"
-              >
-                <span className="agent-runtime-status-dot" />
-                <span>
-                  <strong>
-                    本机 Codex：
-                    {codexDiagnosticError ??
-                      (codexDiagnostic && CODEX_DIAGNOSTIC_LABELS[codexDiagnostic.state])}
-                  </strong>
-                  {codexDiagnostic && !codexDiagnosticError && (
-                    <em>
-                      {codexDiagnostic.code} · {codexDiagnostic.message}
-                    </em>
-                  )}
-                </span>
-              </div>
-            )}
-            <button
-              onClick={() => {
-                setOpenMenu(null)
-                onOpenSettings()
-              }}
-            >
-              <IconSettings size={13} />
-              <span>
-                <strong>打开 Agent 设置</strong>
-                <em>Codex、Claude Code、权限和凭证</em>
-              </span>
-            </button>
+              ))}
           </FloatingSurface>
         </div>
         {compact && (
@@ -884,4 +623,60 @@ function compactionStatusLabel(state: AgentContextCompactionState): string {
   if (state.status === 'compacting') return '正在压缩上下文'
   if (state.status === 'failed') return state.error || '压缩失败'
   return state.trigger === 'auto' ? 'SDK 已自动压缩' : '上下文已压缩'
+}
+
+function RuntimeChoices({
+  selector,
+  action,
+  close,
+}: {
+  selector: NonNullable<RuntimeOptions['selector']>
+  action?: RuntimeOptions['action']
+  close(): void
+}) {
+  const unavailable = selector.options.filter((option) => option.disabled)
+  const renderOption = (
+    option: NonNullable<RuntimeOptions['selector']>['options'][number],
+  ): ReactElement => (
+    <button
+      key={option.value}
+      type="button"
+      className={option.value === selector.value ? 'selected' : ''}
+      data-runtime-option={option.value}
+      disabled={option.disabled}
+      title={option.detail ?? option.label}
+      onClick={() => {
+        close()
+        selector.onChange(option.value)
+      }}
+    >
+      <IconRobot size={13} />
+      <span>
+        <strong>{option.label}</strong>
+        {option.detail && <em>{option.detail}</em>}
+      </span>
+      {option.value === selector.value && <IconCheck size={11} />}
+    </button>
+  )
+  return (
+    <>
+      {' '}
+      <div className="agent-composer-menu-title">{selector.label}</div>
+      {selector.options.filter((option) => !option.disabled).map(renderOption)}
+      {action && (
+        <button type="button" disabled={action.disabled} onClick={action.onInvoke}>
+          <IconRefresh size={13} />
+          <span>
+            <strong>{action.label}</strong>
+          </span>
+        </button>
+      )}
+      {unavailable.length > 0 && (
+        <>
+          <div className="agent-composer-menu-title">暂不可用</div>
+          {unavailable.map(renderOption)}
+        </>
+      )}
+    </>
+  )
 }

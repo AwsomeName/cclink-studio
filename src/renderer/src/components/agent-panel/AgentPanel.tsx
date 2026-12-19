@@ -1,4 +1,7 @@
-import { shouldEnqueue } from '../../features/agent-conversations/conversation-queue'
+import { ProjectConversation } from './project-conversation'
+import { describeManagedRuntime } from '../../features/agent-composer/managed-runtime-options'
+import { getConversationActivity } from '../../features/agent-conversations/activity'
+import { openConversationInWorkbench } from '../../features/agent-conversations/conversation-workbench'
 import { localMessageQueueModel } from '../../features/agent-conversations/local-message-queue-model'
 import { useMachineAccess } from '../../features/agent-composer/use-machine-access'
 import { ReadingContext } from '../../features/agent-conversations/reading-context'
@@ -20,9 +23,10 @@ import { isOwnerConversationId } from '../../../../shared/owner/profile'
 import { useAppPageStore } from '../../stores/app-page-store'
 import { isDetachedFromMain, useWorkbenchWindowStore } from '../../stores/workbench-window-store'
 import { activateOrFocusTab } from '../../utils/activate-or-focus-tab'
-import { workspaceRefKey, workspaceRefLabel } from '../../../../shared/workspace-ref'
+import { workspaceRefKey } from '../../../../shared/workspace-ref'
 import { useImageImport } from '../../features/agent-conversations/use-image-import'
 import {
+  resolveAgentMessageText,
   stripTrailingMentionToken,
   toMountedResource,
   toMountedSkill,
@@ -35,36 +39,25 @@ import {
   buildSlashCandidates,
   type AgentSlashCandidate,
   buildQuickThreadList,
-  buildActiveContextChips,
   createConversationRuntimeForWorkspace,
   type AgentResourceCandidate,
   type AgentSkillCandidate,
 } from '../../features/agent-conversations/view-model'
-import type { PermissionMode } from '../../types'
+import { useStudioPermission } from '../../features/agent-composer/use-studio-permission'
 import type { BrowserActionLog, BrowserTaskRun } from '@shared/ipc/browser'
 import type { AgentCapabilityStatus } from '@shared/agent-protocol'
 import type { AgentRoleSummary, AgentSkillRef } from '@shared/agent-role'
 import { DEFAULT_AGENT_RUNTIME_BINDING, supportsManualCompaction } from '@shared/agent-runtime'
-import {
-  AGENT_FOLLOW_UP,
-  followUpButtons,
-  followUpUnavailableReason,
-} from '../../features/agent-conversations/follow-up-actions'
-import { useComposerHistory } from '../../features/agent-composer/use-composer-history'
+import { followUpUnavailableReason } from '../../features/agent-conversations/follow-up-actions'
 import { isAgentConfirmationVisible } from '../../utils/workspace-resource-visibility'
 import {
   buildAgentDiagnosticMarkdown,
   selectDiagnosticBrowserTask,
 } from '../../features/diagnostics/agent-diagnostic-report'
-import { collectUnifiedDiagnosticReport } from '../../features/diagnostics/unified-diagnostic-report'
+import { useConversationDiagnostics } from './use-conversation-diagnostics'
 import { recordConversationNavigation } from '../../features/diagnostics/conversation-context-diagnostics'
 import { APP_VERSION } from '../../app-metadata'
-import { useCommandShortcutLabel } from '../../features/shortcuts/use-command-shortcut-label'
 import { useToastStore } from '../common/Toast'
-import {
-  AGENT_FOCUS_COMPOSER_EVENT,
-  composerFocusMatches,
-} from '../../features/markdown/markdown-navigation'
 import { openMountedResource } from '../../features/agent-conversations/open-mounted-resource'
 import { useAgentRoles } from '../../features/agent-profiles/use-agent-profiles'
 import { useAgentSkills } from '../../features/agent-skills/use-agent-skills'
@@ -82,8 +75,6 @@ import {
 } from '../../features/agent-roles/agent-role-actions'
 import { buildAgentConversationTimeline } from '../../features/agent-roles/AgentConversationTimeline'
 import {
-  AgentPanelView,
-  isAgentComposerCandidateSelectionKey,
   type AgentPanelActivityModel,
   type AgentPanelPermissionModel,
   type AgentPanelTimelineItem,
@@ -183,31 +174,37 @@ function ClaimedLocalAgentPanel({ variant = 'side' }: AgentPanelProps): React.Re
   return render ? render(standard) : standard
 }
 
-function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React.ReactElement {
+export function LocalAgentPanelController({
+  variant = 'side',
+  pinnedId,
+}: AgentPanelProps & { pinnedId?: string }): React.ReactElement {
   const conversations = useAgentStore((s) => s.conversations)
   const conversationOrder = useAgentStore((s) => s.conversationOrder)
-  const activeConversationId = useAgentStore((s) => s.activeConversationId)
-  const messages = useAgentStore((s) => s.messages)
-  const input = useAgentStore((s) => s.input)
-  const loading = useAgentStore((s) => s.loading)
-  const backendState = useAgentStore((s) => s.backendState)
-  const sessionId = useAgentStore((s) => s.sessionId)
-  const lastCost = useAgentStore((s) => s.lastCost)
-  const contextUsage = useAgentStore((s) => s.contextUsage)
-  const contextCompaction = useAgentStore((s) => s.contextCompaction)
+  const activeConversationId = useAgentStore((s) => pinnedId ?? s.activeConversationId)
+  const activeConversation = conversations[activeConversationId]
+  const {
+    messages,
+    input,
+    loading,
+    backendState,
+    sessionId,
+    lastCost,
+    contextUsage,
+    contextCompaction,
+    scope,
+  } = activeConversation
   const allPendingConfirmations = useAgentStore((s) => s.pendingConfirmations)
-  const permissionMode = useAgentStore((s) => s.permissionMode)
+  const permission = useStudioPermission()
+  const { permissionMode } = permission
   const setInput = useAgentStore((s) => s.setInput)
   const setContextUsage = useAgentStore((s) => s.setContextUsage)
   const removePendingConfirmation = useAgentStore((s) => s.removePendingConfirmation)
-  const setPermissionMode = useAgentStore((s) => s.setPermissionMode)
   const addMountedResource = useAgentStore((s) => s.addMountedResource)
   const removeMountedResource = useAgentStore((s) => s.removeMountedResource)
   const addPendingImages = useAgentStore((s) => s.addPendingImages)
   const removePendingImage = useAgentStore((s) => s.removePendingImage)
   const addMountedSkill = useAgentStore((s) => s.addMountedSkill)
   const removeMountedSkill = useAgentStore((s) => s.removeMountedSkill)
-  const scope = useAgentStore((s) => s.scope)
   const createConversation = useAgentStore((s) => s.createConversation)
   const switchConversation = useAgentStore((s) => s.switchConversation)
   const restoreArchivedConversation = useAgentStore((s) => s.restoreArchivedConversation)
@@ -215,14 +212,16 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
   const tabs = useTabStore((s) => s.tabs)
   const reading = useContext(ReadingContext)
   const selectedTabId = useTabStore((s) => s.activeTabId)
-  const activeTabId = reading ? null : selectedTabId
+  const activeTabId = reading || pinnedId ? null : selectedTabId
   const openTab = useTabStore((s) => s.openTab)
   const settings = useSettingsStore((s) => s.settings)
   const loadSettings = useSettingsStore((s) => s.loadSettings)
-  const updateSettings = useSettingsStore((s) => s.updateSettings)
   const editorFiles = useEditorFileStatus()
   const selectedPath = useFsStore((s) => s.selectedPath)
-  const activeWorkspaceRef = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  const visibleWorkspace = useWorkspaceStore((s) => s.activeWorkspaceRef)
+  const activeWorkspaceRef = pinnedId
+    ? (activeConversation.runtime.workspaceRef ?? visibleWorkspace)
+    : visibleWorkspace
   const browserTasks = useBrowserTaskStore((s) => s.tasks)
   const browserActionLogs = useBrowserTaskStore((s) => s.actionLogs)
   const upsertBrowserTask = useBrowserTaskStore((s) => s.upsertTask)
@@ -235,7 +234,6 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
   const savedQueriesBySourceId = useDataSourceStore((s) => s.savedQueriesBySourceId)
   const loadDataSources = useDataSourceStore((s) => s.loadSources)
   const loadSavedQueries = useDataSourceStore((s) => s.loadSavedQueries)
-  const steerKey = useCommandShortcutLabel(AGENT_FOLLOW_UP.supplement.id)
   const showToast = useToastStore((s) => s.show)
   const { roles, error: rolesError } = useAgentRoles()
   const { skills: availableSkills, error: skillsError } = useAgentSkills()
@@ -250,6 +248,11 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
     nonce: number
   } | null>(null)
   const [mentionSelectedIndex, setMentionSelectedIndex] = useState(0)
+  useEffect(() => {
+    setPicker(null)
+    setMentionSelectedIndex(0)
+    setToolbarMenuRequest(null)
+  }, [activeConversationId])
   const [persistedPublishingBinding, setPersistedPublishingBinding] = useState<{
     tabId: string
     affairId: string
@@ -282,6 +285,7 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
   }, [activeConversationId, setContextUsage])
 
   useEffect(() => {
+    if (pinnedId) return
     void refreshBrowserTasks()
     const offTask = window.cclinkStudio.browser.onTaskChanged(({ task }) => {
       upsertBrowserTask(task)
@@ -297,7 +301,13 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
       offLog()
       offDownload()
     }
-  }, [refreshBrowserTasks, upsertBrowserTask, upsertBrowserActionLog, upsertBrowserDownload])
+  }, [
+    pinnedId,
+    refreshBrowserTasks,
+    upsertBrowserTask,
+    upsertBrowserActionLog,
+    upsertBrowserDownload,
+  ])
 
   const referencedDownloadIds = useMemo(
     () =>
@@ -307,6 +317,7 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
     [browserTasks],
   )
   useEffect(() => {
+    if (pinnedId) return
     let disposed = false
     let retry: ReturnType<typeof setTimeout>
     const ids: string[] = JSON.parse(referencedDownloadIds)
@@ -320,7 +331,7 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
       disposed = true
       clearTimeout(retry)
     }
-  }, [refreshBrowserDownloads, referencedDownloadIds])
+  }, [pinnedId, refreshBrowserDownloads, referencedDownloadIds])
 
   const activeBrowserTab = useMemo(
     () => tabs.find((tab) => tab.id === activeTabId && tab.type === 'browser') ?? null,
@@ -475,14 +486,6 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
     void loadSettings()
   }, [loadSettings])
 
-  useEffect(() => {
-    const focusComposer = (event: Event): void => {
-      if (composerFocusMatches(event, activeConversationId)) inputRef.current?.focus()
-    }
-    window.addEventListener(AGENT_FOCUS_COMPOSER_EVENT, focusComposer)
-    return () => window.removeEventListener(AGENT_FOCUS_COMPOSER_EVENT, focusComposer)
-  }, [activeConversationId])
-
   const handleSend = useCallback(async () => {
     setPicker(null)
     if (reading && (!reading.materials || reading.conversationId !== activeConversationId)) {
@@ -515,14 +518,6 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
     },
     [activeConversationId, setInput, updateMentionQueryFromInput],
   )
-  const handleComposerHistoryKeyDown = useComposerHistory({
-    conversationId: activeConversationId,
-    messages,
-    value: input,
-    onValueChange: handleInputChange,
-    textareaRef: inputRef,
-  })
-
   const handleMountResource = useCallback(
     (resource: AgentResourceCandidate) => {
       addMountedResource(toMountedResource(resource), activeConversationId)
@@ -588,20 +583,6 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
   )
 
   const machineAccess = useMachineAccess(activeConversationId)
-  // 切换权限模式：统一走 settings:set 持久化（ADR 0020），两个入口显示一致
-  const handlePermissionModeChange = useCallback(
-    async (nextMode: PermissionMode) => {
-      if (nextMode === permissionMode) return
-      const saved = await updateSettings({ permissionMode: nextMode })
-      if (!saved) {
-        showToast('权限模式保存失败，已保持原模式', 'error')
-        return
-      }
-      setPermissionMode(nextMode)
-    },
-    [permissionMode, setPermissionMode, updateSettings, showToast],
-  )
-
   const handleRoleChange = useCallback(
     async (role: AgentRoleSummary) => {
       const conversation = useAgentStore.getState().conversations[activeConversationId]
@@ -620,7 +601,8 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
     openTab({ type: 'settings', title: 'Agent 设置', icon: '⚙️', settingsSection: 'agent' })
   }, [openTab])
 
-  const handleCopyDiagnostics = useCallback(async () => {
+  const timelineKey = `local:${workspaceRefKey(activeWorkspaceRef)}:${activeConversationId}`
+  const diagnostics = useConversationDiagnostics(timelineKey, async () => {
     const conversation = useAgentStore.getState().conversations[activeConversationId] ?? null
     const diagnosticWorkspaceKey = workspaceRefKey(
       conversation?.runtime.workspaceRef ?? activeWorkspaceRef,
@@ -726,34 +708,12 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
       pendingConfirmationCount: pendingConfirmations.length,
     })
 
-    try {
-      const activeFilePath = tabs.find((tab) => tab.id === activeTabId)?.filePath ?? null
-      const diagnosticReport = await collectUnifiedDiagnosticReport({
-        agentReport,
-        activeFilePath,
-      })
-      await copyTextToClipboard(diagnosticReport)
-      showToast('完整诊断日志已复制', 'success')
-    } catch (err) {
-      showToast(`复制诊断日志失败: ${String(err)}`, 'error')
+    return {
+      agentReport,
+      activeFilePath: tabs.find((tab) => tab.id === activeTabId)?.filePath ?? null,
     }
-  }, [
-    activeConversationId,
-    activeConversationBrowserTask,
-    activeBrowserTab,
-    activeTabId,
-    activeWorkspaceRef,
-    backendState,
-    browserActionLogs,
-    browserDownloads,
-    browserTasks,
-    messages,
-    pendingConfirmations.length,
-    permissionMode,
-    scope,
-    showToast,
-    tabs,
-  ])
+  })
+  const handleCopyDiagnostics = diagnostics.onInvoke
 
   const allQuickThreads = useMemo(
     () =>
@@ -774,6 +734,7 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
     ],
   )
   useEffect(() => {
+    if (pinnedId) return
     const active = conversations[activeConversationId]
     if (
       active &&
@@ -800,6 +761,7 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
       useAgentStore.getState().activeConversationId,
     )
   }, [
+    pinnedId,
     activeConversationId,
     activeWorkspaceRef,
     allQuickThreads,
@@ -814,7 +776,6 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
     destructive: '破坏性',
   }
 
-  const activeConversation = conversations[activeConversationId]
   const dismissedBrowserTaskIds = useDismissedBrowserTaskIds()
   const activeBrowserTask = useMemo(
     () =>
@@ -987,7 +948,6 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
         },
       ]
     : []
-  const workspaceName = useMemo(() => workspaceRefLabel(activeWorkspaceRef), [activeWorkspaceRef])
   const canChangeRuntime = canChangeConversationRuntime(activeConversation)
   const mountedResources = activeConversation?.mountedResources ?? []
   const pendingImages = activeConversation?.pendingImages ?? []
@@ -997,7 +957,8 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
     (role) => role.roleId === activeRoleRef?.roleId && role.version === activeRoleRef.version,
   )
   const imageUnavailableReason =
-    activeConversation?.runtimeBinding?.kind === 'acp'
+    activeConversation?.runtimeBinding?.kind === 'acp' &&
+    activeConversation.runtimeBinding.implementationId !== 'opencode'
       ? '当前 ACP 运行时暂不支持图片，请新建 Claude Code 或 Codex 会话'
       : undefined
   const imageImport = useImageImport(
@@ -1010,10 +971,6 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
     },
     imageUnavailableReason,
   )
-  const handleAddImages = (files: File[]): void => {
-    if (imageUnavailableReason) showToast(imageUnavailableReason, 'error')
-    else imageImport.add(files)
-  }
   const handleRemovePendingImage = useCallback(
     (imageId: string) => removePendingImage(imageId, activeConversationId),
     [activeConversationId, removePendingImage],
@@ -1060,6 +1017,17 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
     (id: StudioAgentCommandId, args: string): void => {
       switch (id) {
         case 'new': {
+          if (pinnedId) {
+            const nextId = createConversation({
+              activate: false,
+              runtime: { ...activeConversation.runtime },
+              runtimeBinding: activeConversation.runtimeBinding,
+              roleRef: { ...activeConversation.configuration.roleRef },
+            })
+            useAgentStore.getState().setScope({ ...activeConversation.scope }, nextId)
+            if (!openConversationInWorkbench(nextId)) showToast('新会话创建失败', 'error')
+            return
+          }
           createConversation({
             runtime: createConversationRuntimeForWorkspace(activeWorkspaceRef),
             ...(activeConversation?.runtimeBinding
@@ -1096,7 +1064,8 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
       }
     },
     [
-      activeConversation?.runtimeBinding,
+      activeConversation,
+      pinnedId,
       activeWorkspaceRef,
       canCompactConversation,
       createConversation,
@@ -1141,81 +1110,6 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
     }
     await handleSend()
   }, [activeConversationId, handleSend, input, runStudioCommand, setInput])
-  const activeMentionKind = picker?.kind
-  const activeMentionCount =
-    activeMentionKind === 'resource'
-      ? resourceCandidates.length
-      : activeMentionKind === 'skill'
-        ? skillCandidates.length
-        : 0
-  const handlePickSelectedMention = useCallback((): boolean => {
-    if (activeMentionKind === 'resource') {
-      const candidate = resourceCandidates[mentionSelectedIndex]
-      if (!candidate) return false
-      handleMountResource(candidate)
-      return true
-    }
-    if (activeMentionKind === 'skill') {
-      const candidate = skillCandidates[mentionSelectedIndex]
-      if (!candidate) return false
-      handleSlashPick(candidate)
-      return true
-    }
-    return false
-  }, [
-    activeMentionKind,
-    handleMountResource,
-    handleSlashPick,
-    mentionSelectedIndex,
-    resourceCandidates,
-    skillCandidates,
-  ])
-
-  useEffect(() => {
-    if (activeMentionCount === 0) {
-      setMentionSelectedIndex(0)
-      return
-    }
-    setMentionSelectedIndex((index) => Math.min(index, activeMentionCount - 1))
-  }, [activeMentionCount])
-
-  // 候选菜单和历史导航先于通用 Composer 的 Enter 提交策略。
-  const handleKeyDownBeforeSubmit = useCallback(
-    (e: React.KeyboardEvent<HTMLTextAreaElement>): boolean => {
-      if (activeMentionKind && activeMentionCount > 0) {
-        if (e.key === 'ArrowDown') {
-          e.preventDefault()
-          setMentionSelectedIndex((index) => (index + 1) % activeMentionCount)
-          return true
-        }
-        if (e.key === 'ArrowUp') {
-          e.preventDefault()
-          setMentionSelectedIndex((index) => (index - 1 + activeMentionCount) % activeMentionCount)
-          return true
-        }
-        if (isAgentComposerCandidateSelectionKey(e)) {
-          e.preventDefault()
-          handlePickSelectedMention()
-          return true
-        }
-      }
-
-      if (activeMentionKind && e.key === 'Escape') {
-        e.preventDefault()
-        setPicker(null)
-        setMentionSelectedIndex(0)
-        return true
-      }
-
-      return handleComposerHistoryKeyDown(e)
-    },
-    [
-      activeMentionCount,
-      activeMentionKind,
-      handleComposerHistoryKeyDown,
-      handlePickSelectedMention,
-    ],
-  )
   const isStartConversation =
     messages.every((msg) => msg.id === 'welcome') &&
     pendingConfirmations.length === 0 &&
@@ -1303,47 +1197,54 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
   }))
 
   const activeTab = tabs.find((tab) => tab.id === activeTabId)
-  const contextChips = buildActiveContextChips({
-    activeWorkspaceRef,
-    scope,
-    activeTab,
-    tabs,
-    editorFiles,
-  })
-  const canSubmit =
-    !(reading && (loading || contextCompacting || !reading.materials)) &&
-    (Boolean(input.trim()) || pendingImages.length > 0) &&
-    Boolean(activeRole) &&
-    !imageImport.blocked &&
-    !(pendingImages.length && imageUnavailableReason)
 
+  const binding = activeConversation.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING
+  const activities = [...browserActivities]
+  if (pinnedId) {
+    const activity = getConversationActivity(activeConversation)
+    if (activity.kind !== 'idle' || pendingConfirmations.length)
+      activities.push({
+        id: 'activity',
+        title: activity.label,
+        status: activity.detail,
+        tone: activity.kind === 'error' ? 'error' : 'info',
+        rows: [],
+        actions: [],
+        detail: [
+          activity.toolCount && activity.toolCount + ' 次工具',
+          activity.errorCount && activity.errorCount + ' 个错误',
+        ]
+          .filter(Boolean)
+          .join(' · '),
+      })
+  }
   return (
-    <AgentPanelView
-      model={{
+    <ProjectConversation
+      session={{
         runtime: 'local',
         variant,
-        timelineKey: `local:${workspaceRefKey(activeWorkspaceRef)}:${activeConversationId}`,
-        header: {
-          editTitle: {
-            id: activeConversationId,
-            annotation: conversations[activeConversationId]?.annotation,
-            save: (title, note) =>
-              useAgentStore.getState().renameConversation(activeConversationId, title, note),
-          },
-          title: conversations[activeConversationId]?.title ?? 'Agent',
-          runtimeLabel: `本地 · ${activeRole?.label ?? activeRoleRef?.roleId ?? '角色加载中'}`,
-          status: localAgentStatus(
-            backendState,
-            activeConversation?.lastRunTerminalReason,
-            contextCompaction.status === 'failed',
-          ),
-          diagnostics: {
-            state: 'enabled',
-            label: '复制完整诊断日志',
-            onInvoke: () => void handleCopyDiagnostics(),
-          },
+        timelineKey,
+        editTitle: {
+          id: activeConversationId,
+          annotation: conversations[activeConversationId]?.annotation,
+          save: (title, note) =>
+            useAgentStore.getState().renameConversation(activeConversationId, title, note),
         },
-        contextChips: contextChips.filter((chip) => chip.kind !== 'workspace'),
+        title: conversations[activeConversationId]?.title ?? 'Agent',
+        status: localAgentStatus(
+          backendState,
+          activeConversation?.lastRunTerminalReason,
+          contextCompaction.status === 'failed',
+        ),
+        diagnostics,
+        restoreArchived:
+          pinnedId && activeConversation.archivedAt
+            ? () =>
+                void restoreArchivedConversation(pinnedId).catch(() =>
+                  showToast('恢复会话失败', 'error'),
+                )
+            : undefined,
+        context: { activeWorkspaceRef, scope, activeTab, tabs, editorFiles },
         notices: [
           ...(contextCompaction.status === 'failed'
             ? [
@@ -1391,6 +1292,7 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
                     {
                       id: 'copy-diagnostics',
                       label: '复制诊断日志',
+                      disabled: diagnostics.state !== 'enabled',
                       onInvoke: handleCopyDiagnostics,
                     },
                   ],
@@ -1398,30 +1300,15 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
               ]
             : []),
         ],
-        activities: browserActivities,
-        permissions: [...permissionModels, ...terminalConfirmationModels],
+        activities: activities,
+        permissions: [...permissionModels, ...(pinnedId ? [] : terminalConfirmationModels)],
         timeline,
-        empty: {
-          title: isStartConversation ? `我们应该在 ${workspaceName} 中构建什么？` : '开始工作',
-          description: 'Agent 会以当前工作空间和上下文栏中的目标作为操作边界。',
-          suggestions: ['打开网页并整理资料', '新建 Markdown 草稿', '继续当前工作空间任务'],
-        },
-        costLabel: lastCost === null ? null : `费用 $${lastCost.toFixed(4)}`,
-        composer: {
-          commandTarget: {
-            conversationId: activeConversationId,
-            runId: activeConversation.activeRunId ?? null,
-            workspaceKey: workspaceRefKey(
-              activeConversation.runtime.workspaceRef ?? activeWorkspaceRef,
-            ),
-          },
-          allowQueueWhileRunning: true,
-          hint:
-            loading && activeConversation.supplementViaRestart && steerKey
-              ? steerKey + ' 停止本轮后继续，原队列暂停'
-              : undefined,
-          followUps: followUpButtons(
-            {
+        cost: lastCost,
+        input: {
+          reviewConversationId: activeConversationId,
+          reading: Boolean(reading),
+          followUp: {
+            target: {
               kind: 'thread',
               conversationId: activeConversationId,
               activeRunId: activeConversation.activeRunId,
@@ -1429,28 +1316,26 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
                 activeConversation.runtime.workspaceRef ?? activeWorkspaceRef,
               ),
             },
-            (action) => followUpUnavailableReason(activeConversation, action),
-            (message) => showToast(message, 'error'),
-            activeConversation.supplementViaRestart ? '确认停止后执行这条，原队列暂停' : undefined,
-          ),
-          submitLabel: reading
-            ? '发送'
-            : shouldEnqueue(
-                  loading || contextCompacting,
-                  activeConversation.queuedMessages,
-                  activeConversation.messageQueuePauseReason,
-                )
-              ? '加入队列'
-              : '发送',
-          queue: localMessageQueueModel(activeConversation, inputRef),
+            unavailable: (action) => followUpUnavailableReason(activeConversation, action),
+            onError: (message) => showToast(message, 'error'),
+            steerSupported: Boolean(
+              activeConversation.supplementSupported || activeConversation.supplementViaRestart,
+            ),
+            restart: activeConversation.supplementViaRestart ? 'required' : undefined,
+          },
+          queue: localMessageQueueModel(activeConversation),
           textareaRef: inputRef,
           value: input,
           onChange: handleInputChange,
           onSubmit: handleSubmit,
           onStop: handleAbort,
-          canSubmit,
-          submitting: loading || contextCompacting,
-          stopLabel: activeConversation.runStatus === 'cancelling' ? '正在停止' : '停止',
+          available: Boolean(activeRole && (!reading || reading.materials)),
+          hasContent: Boolean(
+            resolveAgentMessageText(input, reading ? [] : mountedResources, pendingImages),
+          ),
+          running: loading,
+          compacting: contextCompacting,
+          stopping: activeConversation.runStatus === 'cancelling',
           stopCapability:
             activeConversation.runStatus === 'cancelling'
               ? { state: 'disabled', reason: '正在等待 Runtime 确认停止' }
@@ -1459,43 +1344,6 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
                 : contextCompacting
                   ? { state: 'hidden', reason: '上下文压缩期间不能停止 Agent' }
                   : { state: 'hidden' },
-          placeholder: reading
-            ? loading
-              ? '本轮结束后可继续提问'
-              : '根据所选资料提问，仅发送文字…'
-            : loading || contextCompacting
-              ? [
-                  'Enter 加入队列',
-                  activeConversation.supplementSupported && steerKey && steerKey + ' 改变方向',
-                  'Shift+Enter 换行',
-                ]
-                  .filter(Boolean)
-                  .join(' · ')
-              : variant === 'side'
-                ? '继续提问，或用 @ 引用资源…'
-                : '输入消息，@ 挂资源，/ 挂技能；Shift+Enter 换行',
-          onKeyDownBeforeSubmit: handleKeyDownBeforeSubmit,
-          onPaste: (event) => {
-            const files = Array.from(event.clipboardData.files).filter((file) =>
-              file.type.startsWith('image/'),
-            )
-            if (files.length === 0) return
-            event.preventDefault()
-            void handleAddImages(files)
-          },
-          onDragOver: (event) => {
-            if (Array.from(event.dataTransfer.items).some((item) => item.kind === 'file')) {
-              event.preventDefault()
-            }
-          },
-          onDrop: (event) => {
-            const files = Array.from(event.dataTransfer.files).filter((file) =>
-              file.type.startsWith('image/'),
-            )
-            if (files.length === 0) return
-            event.preventDefault()
-            void handleAddImages(files)
-          },
           enhancements: {
             resourceCandidates: {
               open: resourceQuery !== null,
@@ -1532,59 +1380,44 @@ function LocalAgentPanelController({ variant = 'side' }: AgentPanelProps): React
               preparation: imageImport,
             },
           },
-          actionBar: {
-            kind: 'local',
-            toolbar: {
-              compact: variant === 'side',
-              roleRef: activeRoleRef,
-              roles,
-              onRoleChange: (role) => void handleRoleChange(role),
-              permissionMode,
-              machineAccess,
-              settings,
-              runtimeBinding: activeConversation.runtimeBinding ?? DEFAULT_AGENT_RUNTIME_BINDING,
-              conversationId: activeConversationId,
-              canChangeRuntime,
-              onRuntimeChange: (binding) => setRuntimeBinding(binding, activeConversationId),
-              loading: loading || contextCompacting,
-              contextUsage,
-              contextCompaction,
-              canCompact: canCompactConversation,
-              onCompactContext: handleCompactContext,
-              onPermissionModeChange: handlePermissionModeChange,
-              onOpenResourceMenu: () => {
-                setPicker(RESOURCE_BUTTON_PICKER)
-                setMentionSelectedIndex(0)
+          toolbar: {
+            runtime: {
+              ...describeManagedRuntime(activeConversation, binding, settings),
+              management: {
+                settings,
+                runtimeBinding: binding,
+                conversationId: activeConversationId,
+                canChangeRuntime,
+                onRuntimeChange: (runtime) => setRuntimeBinding(runtime, activeConversationId),
+                onOpenSettings: handleOpenAgentSettings,
               },
-              onOpenSkillMenu: () => {
-                setPicker({ kind: 'skill', query: '', includeCommands: slashAtStart })
-                setMentionSelectedIndex(0)
-              },
-              onAddImages: (files) => void handleAddImages(files),
-              onOpenSettings: handleOpenAgentSettings,
-              menuRequest: toolbarMenuRequest,
             },
+            roleRef: activeRoleRef,
+            roles,
+            onRoleChange: (role) => void handleRoleChange(role),
+            ...permission,
+            machineAccess,
+
+            contextUsage,
+            contextCompaction,
+            canCompact: canCompactConversation,
+            onCompactContext: handleCompactContext,
+            onOpenResourceMenu: () => {
+              setPicker(RESOURCE_BUTTON_PICKER)
+              setMentionSelectedIndex(0)
+            },
+            onOpenSkillMenu: () => {
+              setPicker({ kind: 'skill', query: '', includeCommands: slashAtStart })
+              setMentionSelectedIndex(0)
+            },
+            onAddImages: imageImport.add,
+            imageDisabledReason: imageUnavailableReason,
+            menuRequest: toolbarMenuRequest,
           },
         },
       }}
     />
   )
-}
-async function copyTextToClipboard(text: string): Promise<void> {
-  if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(text)
-    return
-  }
-  const textarea = document.createElement('textarea')
-  textarea.value = text
-  textarea.setAttribute('readonly', 'true')
-  textarea.style.position = 'fixed'
-  textarea.style.left = '-9999px'
-  document.body.appendChild(textarea)
-  textarea.select()
-  const ok = document.execCommand('copy')
-  document.body.removeChild(textarea)
-  if (!ok) throw new Error('clipboard unavailable')
 }
 
 function browserTaskStatusMeta(status: BrowserTaskRun['status']): { label: string; color: string } {

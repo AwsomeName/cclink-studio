@@ -1,3 +1,11 @@
+import { PageScreenshots, sharePageAddress } from './browser-page-actions'
+import type {
+  BrowserPageAction,
+  ScreenshotScope,
+  ScreenshotPreview,
+  ScreenshotOutput,
+} from '../../shared/ipc/browser'
+import { LocalSites } from './local-site'
 import { networkProxyController } from '../network/network-proxy'
 import {
   clipboard,
@@ -211,6 +219,8 @@ function stableFitWidthMeasurement(
  * 每个窗口同一时刻只有一个视图 attach（由该 host 的 activeViewId 标记），其余保持 warm。
  */
 interface ViewEntry {
+  navigationRequest?: number
+  localSite?: ReturnType<LocalSites['take']>
   releaseDownloads?: () => void
   view: WebContentsView
   /** 当前 native host；移动时只改 owner，不重建 View/WebContents。 */
@@ -339,6 +349,7 @@ function acceleratorKeyCode(code: string): string | null {
  * 让每个浏览器 Tab 成为独立网页。缩放/设备模式说明见 applyZoom 注释。
  */
 export class BrowserManager {
+  readonly localSites = new LocalSites()
   /** tabId → 视图运行时状态 */
   private views = new Map<string, ViewEntry>()
   // 核对工作台最近声明的归属，确保新页已经接纳且没有被关闭。
@@ -375,6 +386,7 @@ export class BrowserManager {
     }
   >()
   private sessionDownloads?: BrowserSessionDownloads
+  private readonly screenshots = new PageScreenshots()
   private downloadStore?: BrowserDownloadStore
   attachDownloads(store: BrowserDownloadStore, tasks: BrowserTaskRuntime): void {
     this.downloadStore = store
@@ -771,7 +783,7 @@ export class BrowserManager {
     entry: ViewEntry,
     allowEmptyContextReconnect = true,
   ): Promise<void> {
-    if (!this.playwrightBridge) return
+    if (!this.playwrightBridge || entry.localSite) return
     const url = entry.view.webContents.getURL() || entry.pendingUrl
     try {
       const claimedPage = await this.playwrightBridge.claimPageForView(
@@ -913,9 +925,10 @@ export class BrowserManager {
     if (!this.win()) return
 
     const profileId = requestedProfileId
-    const viewSession = profileId
-      ? session.fromPartition(browserProfilePartition(profileId))
-      : undefined
+    const localSite = this.localSites.take(safeInitialUrl, workspaceKey)
+    const viewSession =
+      localSite?.session ??
+      (profileId ? session.fromPartition(browserProfilePartition(profileId)) : undefined)
     const view = new WebContentsView({
       webPreferences: {
         sandbox: true,
@@ -927,8 +940,10 @@ export class BrowserManager {
     })
     // Newly created runtime pages start hidden; only the renderer projection may reveal them.
     view.setVisible(false)
-    installBrowserCompatibilityHeaders(view.webContents.session)
-    this.sessionDiagnostics.observe(view.webContents.session, profileId)
+    if (!localSite) {
+      installBrowserCompatibilityHeaders(view.webContents.session)
+      this.sessionDiagnostics.observe(view.webContents.session, profileId)
+    }
 
     // 去掉 Electron/CCLink Studio 标识，让 UA 看起来像真实 Chrome
     const desktopUA = normalizeDesktopUserAgent(view.webContents.getUserAgent())
@@ -941,6 +956,7 @@ export class BrowserManager {
     }
 
     const entry: ViewEntry = {
+      localSite,
       view,
       ownerWindowId: MAIN_BROWSER_HOST_ID,
       runtimeGeneration: this.nextRuntimeGeneration++,
@@ -982,6 +998,7 @@ export class BrowserManager {
     }
 
     this.installViewListeners(tabId, entry)
+    localSite?.attach(view.webContents)
     this.views.set(tabId, entry)
 
     // 若该视图已是活跃视图，立即尝试加载（bounds 已就绪时）
@@ -1246,6 +1263,7 @@ export class BrowserManager {
     wc.setWindowOpenHandler((details) => this.handleWindowOpen(tabId, entry, details))
     wc.on('did-start-navigation', (_event, url, isInPlace, isMainFrame) => {
       if (!isMainFrame || isInPlace) return
+      this.screenshots.clear(tabId)
       imageDocumentUrl = undefined
       imageNavigation++
       entry.httpAuthNavigationOrigin = resolveBrowserHttpAuthOrigin(url)
@@ -1260,6 +1278,7 @@ export class BrowserManager {
     })
     wc.on('did-navigate-in-page', (_event, url, isMainFrame) => {
       if (!isMainFrame) return
+      this.screenshots.clear(tabId)
       this.onNavigate(tabId, url)
       this.beginFitNavigation(tabId, entry)
       void this.applyZoom(tabId, 'did-navigate-in-page')
@@ -1867,7 +1886,9 @@ export class BrowserManager {
     const entry = this.views.get(tabId)
     if (!entry || entry.boundsReceived) return
     this.prepareFirstLoad(entry)
-    void entry.view.webContents.loadURL(entry.pendingUrl)
+    void entry.view.webContents.loadURL(entry.pendingUrl).catch((error) => {
+      if (!isNavigationAborted(error)) console.warn('[BrowserManager] 首次加载失败', { tabId })
+    })
   }
 
   /** macOS 上从未挂载的 View 即使有 bounds，Chromium 也可能仍为 0×0。
@@ -2020,6 +2041,8 @@ export class BrowserManager {
       }
     }
     entry.releaseDownloads?.()
+    entry.localSite?.dispose()
+    this.screenshots.clear(tabId)
     this.views.delete(tabId)
     this.browserAuthRequests.delete(tabId)
     this.lastHttpAuthByTab.delete(tabId)
@@ -2606,11 +2629,14 @@ export class BrowserManager {
   /** 获取指定视图状态 */
   getState(tabId: string): BrowserViewState | null {
     const entry = this.views.get(tabId)
-    if (!entry) return null
+    if (!entry || entry.view.webContents.isDestroyed()) return null
     return {
       viewMode: entry.viewMode,
       zoomMode: entry.zoomMode,
       zoomFactor: entry.effectiveZoom,
+      canGoBack: entry.historyIndex > 0 || !!entry.view.webContents.canGoBack?.(),
+      canGoForward:
+        entry.historyIndex < entry.history.length - 1 || !!entry.view.webContents.canGoForward?.(),
       loading: entry.loading,
       pagePointerSequence: entry.pagePointerSequence,
     }
@@ -2909,6 +2935,7 @@ export class BrowserManager {
     const entry = this.views.get(tabId)
     if (
       !entry ||
+      entry.localSite ||
       entry.view.webContents.isDestroyed() ||
       (options?.expectedRuntimeGeneration !== undefined &&
         entry.runtimeGeneration !== options.expectedRuntimeGeneration) ||
@@ -3207,7 +3234,9 @@ export class BrowserManager {
     const entry = this.views.get(tabId)
     if (!entry) throw new Error(`浏览器视图尚未就绪: ${tabId}`)
     if (this.routeBrowserAuth(tabId, entry, url)) return
+    const request = (entry.navigationRequest = (entry.navigationRequest ?? 0) + 1)
     await assertBrowserUrlAccess(url, entry.workspaceKey)
+    if (entry.navigationRequest !== request) return
     if (this.views.get(tabId) !== entry) throw new Error('导航目标已关闭或已切换')
     if (!entry.boundsReceived) this.prepareFirstLoad(entry)
     entry.pendingUrl = url
@@ -3215,6 +3244,7 @@ export class BrowserManager {
     try {
       await entry.view.webContents.loadURL(url)
     } catch (error) {
+      if (entry.navigationRequest !== request) return
       // Chromium 会在重定向、页面自行替换导航或更新的用户导航抢占当前请求时，
       // 以 ERR_ABORTED 拒绝旧 loadURL Promise。它表示旧请求被取消，不等于最终页面加载失败；
       // did-navigate/did-fail-load 仍负责发布真实页面结果，辅助窗口不应显示原始 IPC 红条。
@@ -3227,6 +3257,96 @@ export class BrowserManager {
       }
       throw error
     }
+  }
+
+  private pageTarget(sender: WebContents, tabId: string) {
+    const entry = this.views.get(tabId)
+    if (entry?.localSite) throw new Error('项目应用不支持网页分享或截图')
+    const host = entry && this.hostForEntry(entry)
+    if (
+      !entry ||
+      entry.ownerWindowId !== MAIN_BROWSER_HOST_ID ||
+      !host?.rendererWindow ||
+      host.rendererWindow.webContents !== sender ||
+      host.workspaceKey !== entry.workspaceKey ||
+      entry.view.webContents.isDestroyed()
+    )
+      throw new Error('网页已关闭或已移出当前窗口')
+    const wc = entry.view.webContents
+    const url = wc.getURL()
+    const generation = entry.fitDocumentGeneration
+    const valid = () =>
+      this.views.get(tabId) === entry &&
+      this.hostForEntry(entry) === host &&
+      host.workspaceKey === entry.workspaceKey &&
+      !wc.isDestroyed() &&
+      wc.getURL() === url &&
+      entry.fitDocumentGeneration === generation
+    return { entry, wc, parent: host.rendererWindow, url, valid }
+  }
+
+  async pageAction(
+    sender: WebContents,
+    tabId: string,
+    action: BrowserPageAction,
+  ): Promise<boolean> {
+    const { entry, wc, parent, url, valid } = this.pageTarget(sender, tabId)
+    if (action === 'stop') {
+      entry.navigationRequest = (entry.navigationRequest ?? 0) + 1
+      entry.pendingHistoryDirection = null
+      wc.stop()
+      entry.pendingUrl = entry.url = wc.getURL() || 'about:blank'
+      if (entry.url === 'about:blank' && entry.history.length === 1) entry.history = [entry.url]
+      this.sendToOwner(entry, browserIpcEvents.urlChanged, {
+        tabId,
+        url: entry.url,
+        history: entry.history,
+        historyIndex: entry.historyIndex,
+      })
+      this.setEntryLoading(tabId, entry, false)
+      const task = this.taskRuntime?.getActiveTaskForTab(tabId)
+      if (task?.status === 'running')
+        this.taskRuntime?.pauseForTakeover(task.id, '用户停止加载网页')
+      return true
+    }
+    if (action === 'print') {
+      if (!url || url === 'about:blank') throw new Error('请先打开网页')
+      return new Promise<boolean>((resolve, reject) =>
+        wc.print({ silent: false }, (ok, reason) => {
+          if (ok || /cancel/i.test(reason)) resolve(ok)
+          else reject(new Error('打印失败，请检查打印机或系统设置'))
+        }),
+      )
+    }
+    return sharePageAddress(parent, url, action === 'open-external', valid)
+  }
+
+  async previewScreenshot(
+    sender: WebContents,
+    tabId: string,
+    scope: ScreenshotScope,
+  ): Promise<ScreenshotPreview> {
+    const { wc, parent, url, valid } = this.pageTarget(sender, tabId)
+    if (!url || url === 'about:blank' || !this.isViewVisible(tabId))
+      throw new Error('请在当前网页可见后重试')
+    return this.screenshots.preview(tabId, wc, parent, scope, () => valid())
+  }
+
+  async outputScreenshot(
+    sender: WebContents,
+    tabId: string,
+    token: string,
+    output: ScreenshotOutput,
+  ): Promise<void> {
+    const { entry, parent } = this.pageTarget(sender, tabId)
+    return this.screenshots.output(
+      tabId,
+      token,
+      output,
+      parent,
+      entry.workspaceKey,
+      this.downloadStore,
+    )
   }
 
   /** 后退 */
@@ -3297,7 +3417,7 @@ export class BrowserManager {
   async capturePage(tabId: string): Promise<string | null> {
     for (let attempt = 1; attempt <= 3; attempt += 1) {
       const entry = this.views.get(tabId)
-      if (!entry || entry.view.webContents.isDestroyed()) return null
+      if (!entry || entry.localSite || entry.view.webContents.isDestroyed()) return null
       try {
         const image = await entry.view.webContents.capturePage()
         return image.isEmpty() ? null : image.toDataURL()
@@ -3586,6 +3706,7 @@ export class BrowserManager {
 
   /** 销毁所有视图并清空窗口引用 */
   destroy(): void {
+    this.localSites.dispose()
     this.detachPlaywrightReconnectListener?.()
     this.detachPlaywrightReconnectListener = null
     this.playwrightBridge = null

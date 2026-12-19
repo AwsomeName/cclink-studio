@@ -65,6 +65,10 @@ export interface PersonalAppStatus {
 }
 export type CustomRequest = z.infer<typeof customRequestSchema>
 export interface CustomStatus {
+  application?: import('../registered-application').RegisteredApplication
+  project?: boolean
+  dismissed?: boolean
+  canInit?: boolean
   service?: {
     hash: string
     publisher: string

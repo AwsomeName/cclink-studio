@@ -63,6 +63,30 @@ afterEach(() => {
 })
 
 describe('workspace isolation', () => {
+  it('drops a legacy personal WeChat tab without losing the remaining project tabs', () => {
+    const legacy = {
+      id: 'wx',
+      type: 'wechat-inbox',
+      title: '个人微信',
+      icon: '微',
+      workspaceRef: space,
+    }
+    useTabStore
+      .getState()
+      .hydrateFromWorkspaceState({ tabs: [focus, legacy], activeTabId: legacy.id })
+    expect(useTabStore.getState().tabs.map((tab) => tab.id)).toEqual([focus.id])
+    expect(useTabStore.getState().activeTabId).toBe(focus.id)
+  })
+
+  it('keeps the active editor and its state across the independent WeChat page', () => {
+    const before = useTabStore.getState()
+    useAppPageStore.getState().openWechat()
+    expect(useAppPageStore.getState().page).toBe('wechat')
+    useAppPageStore.getState().showWorkbench()
+    expect(useTabStore.getState().tabs).toBe(before.tabs)
+    expect(useTabStore.getState().activeTabId).toBe(focus.id)
+  })
+
   it.each(Object.keys(allTypes) as TabType[])(
     'rejects late %s requests before changing page, focus or tabs',
     (type) => {

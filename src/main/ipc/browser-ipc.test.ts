@@ -56,6 +56,44 @@ describe('registerBrowserIpc', () => {
     await expect(pending).resolves.toEqual(['restored'])
   })
 
+  it('checks the trusted sender before allowing a page action or screenshot', () => {
+    const manager = {
+      ...createBrowserManager(),
+      pageAction: vi.fn(),
+      previewScreenshot: vi.fn(),
+      outputScreenshot: vi.fn(),
+    }
+    registerBrowserIpc(manager as never, createGuard('trusted') as never)
+    for (const name of ['pageAction', 'previewScreenshot', 'outputScreenshot'] as const) {
+      expect(() =>
+        mockIpcMain.handlers.get('browser:' + name)!({ sender: 'web-page' }, 'tab-1', 'copy-url'),
+      ).toThrow('untrusted')
+      expect(manager[name]).not.toHaveBeenCalled()
+    }
+  })
+
+  it('rejects an intervening site change while retaining the original resume signature', () => {
+    const manager = { ...createBrowserManager(), getCurrentURL: () => 'https://new.example/work' }
+    const runtime = {
+      getTask: () => ({ tabId: 'tab-1', correlation: { accountId: 'account' } }),
+      resumeTask: vi.fn(),
+    }
+    registerBrowserIpc(
+      manager as never,
+      createGuard('trusted') as never,
+      undefined,
+      runtime as never,
+    )
+    const resume = mockIpcMain.handlers.get('browserTask:resume')!
+    const event = { sender: 'trusted' }
+    expect(() => resume(event, 'run', 'https://old.example')).toThrow('网站已变化')
+    expect(runtime.resumeTask).not.toHaveBeenCalled()
+    resume(event, 'run', 'https://new.example')
+    resume(event, 'run')
+    expect(runtime.resumeTask).toHaveBeenCalledTimes(2)
+    expect(runtime.resumeTask).toHaveBeenCalledWith('run', 'https://new.example/work')
+  })
+
   it('rejects an untrusted sender before navigation', () => {
     const browserManager = createBrowserManager()
     registerBrowserIpc(browserManager as never, createGuard('trusted') as never)

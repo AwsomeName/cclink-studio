@@ -1,0 +1,365 @@
+import { afterEach, beforeEach, it, expect, vi } from 'vitest'
+import { mkdtemp, rm, readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { CredentialService } from './credential-service'
+import { PlaintextCredentialStore } from './plaintext-credential-store'
+import { ModelConnections } from './model-connections'
+import { WebSearchService } from '../web-search/web-search-service'
+import { selectionOf, connectionActionSchema } from '../../shared/model-connections'
+import { WEB_SEARCH_OWN_CREDENTIAL_ID } from '../../shared/web-search/web-search-types'
+import { OPEN_CODE_KEY } from '../../shared/opencode'
+import { openClaudeConnection } from '../agent-core/backends/claude-connection'
+import { openResponsesEndpoint } from '../agent-core/backends/opencode-openai'
+vi.mock('electron', () => ({ app: {}, shell: {}, clipboard: {} }))
+let dir: string, credentials: CredentialService, registry: ModelConnections, web: WebSearchService
+const realFetch = global.fetch
+const service = async (own = false, custom = false) => {
+  credentials = new CredentialService(new PlaintextCredentialStore(join(dir, 'credentials.json')), {
+    userDataPath: dir,
+  })
+  await credentials.load()
+  registry = new ModelConnections(
+    credentials,
+    () => ({
+      provider: 'deepseek',
+      apiFormat: 'anthropic',
+      apiBaseUrl: custom ? 'https://third.party/anthropic' : 'https://api.deepseek.com/anthropic',
+      modelName: 'deepseek-flash',
+    }),
+    () => ({ action: 'select', model: 'gpt-5.4', effort: 'high' }),
+  )
+  credentials.connections = registry
+  web = new WebSearchService({
+    statePath: join(dir, 'web.json'),
+    resolveAgentKey: () => null,
+    resolveOwnKey: () => null,
+  })
+  await web.load()
+  if (own)
+    await web.saveSettings({
+      enabled: true,
+      keySource: 'own',
+      monthlyLimit: 17,
+      resultCount: 5,
+      backends: { claudeCode: false, codex: true, owner: false },
+    })
+  registry.attachSearch(web)
+}
+const seed = async (id: string, key: string) =>
+  credentials.setCredential({
+    id,
+    kind: 'api-key',
+    fields: { apiKey: key, ...(id === OPEN_CODE_KEY ? { models: 'gpt-5.4' } : {}) },
+  })
+const get = () => registry.status()
+const account = () => get().items.find((i) => i.label === '主账户')!
+const link = () =>
+  registry.action({
+    action: 'bind',
+    version: get().version,
+    id: account().id,
+    consumer: 'opencode',
+    model: 'deepseek-flash',
+    preferred: true,
+  })
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'model-keys-'))
+  await service()
+  await seed('agent:default', 'fixture-secret')
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json({ data: [{ id: 'deepseek-flash' }] })),
+  )
+})
+afterEach(async () => {
+  vi.unstubAllGlobals()
+  await rm(dir, { recursive: true, force: true })
+})
+it('adopts a legacy key only on edit, retains original preferences, and restores one secret after restart', async () => {
+  await seed(OPEN_CODE_KEY, 'fixture-openai')
+  await seed('git:github', 'unrelated-fixture')
+  expect(registry.preferred('opencode')?.effort).toBe('high')
+  expect(get().items.length).toBe(2)
+  expect(global.fetch).not.toHaveBeenCalled()
+  const before = await readFile(join(dir, 'credentials.json'), 'utf8')
+  expect(before).toContain('agent:default')
+  const v = get().version
+  await link()
+  expect(JSON.stringify(get())).not.toContain('fixture-secret')
+  expect(
+    (await readFile(join(dir, 'credentials.json'), 'utf8')).split('fixture-secret'),
+  ).toHaveLength(2)
+  await service()
+  expect(credentials.resolveCredential('git:github')?.apiKey).toBe('unrelated-fixture')
+  expect(registry.preferred('opencode')?.provider).toBe('deepseek')
+  expect(account().bindings.search).toBeTruthy()
+  expect(get().items.find((c) => c.provider === 'openai')?.bindings.opencode?.effort).toBe('high')
+  await expect(registry.action({ action: 'remove', id: account().id, version: v })).rejects.toThrow(
+    '更新',
+  )
+})
+it('keeps a dedicated search account and an unrelated custom API isolated', async () => {
+  await seed(WEB_SEARCH_OWN_CREDENTIAL_ID, 'only-search')
+  await service(true)
+  await link()
+  expect(web.getStatus()).toMatchObject({ state: 'ready', monthlyLimit: 17 })
+  expect(account().bindings.search).toBeUndefined()
+  await registry.action({ action: 'remove', id: account().id, version: get().version })
+  expect(web.getStatus().state).toBe('ready')
+  await seed('agent:default', 'custom')
+  await service(false, true)
+  expect(account()).toBeUndefined()
+  expect(credentials.resolveCredential('agent:default')?.apiKey).toBe('custom')
+})
+it('rejects substitutions, in-flight removal, invalid rotation and use after revocation', async () => {
+  await link()
+  const item = account()
+  const selected = selectionOf(item, 'opencode')
+  const lease = registry.acquire('opencode', selected)
+  await expect(
+    registry.action({ action: 'remove', version: get().version, id: item.id }),
+  ).rejects.toThrow('正在使用')
+  lease.release()
+  expect(() => registry.acquire('claude', selected)).toThrow()
+  vi.stubGlobal('fetch', async () => new Response(null, { status: 401 }))
+  await expect(
+    registry.action({ action: 'replace', version: get().version, id: item.id, key: 'invalid' }),
+  ).rejects.toThrow('拒绝')
+  expect(registry.resolve('opencode', selected).key).toBe('fixture-secret')
+  await registry.action({
+    action: 'unlink',
+    id: item.id,
+    version: get().version,
+    consumer: 'opencode',
+  })
+  expect(() => registry.resolve('opencode', selected)).toThrow()
+  expect(registry.preferred('claude')).toBeDefined()
+  expect(
+    connectionActionSchema.safeParse({
+      action: 'add',
+      key: 'abc',
+      version: get().version,
+      provider: 'deepseek',
+      label: 'test',
+      baseURL: 'https://other.invalid',
+    }).success,
+  ).toBe(false)
+})
+it('confines Claude to the selected host and model without passing its key to the SDK', async () => {
+  const conn = await openClaudeConnection(
+    { registry, selection: selectionOf(account(), 'claude'), label: 'test' },
+    new AbortController().signal,
+  )
+  try {
+    expect(conn.token).not.toContain('fixture')
+    const send = (path: string, token: string) =>
+      realFetch(conn.url + path, {
+        method: 'POST',
+        headers: { 'x-api-key': token },
+        body: JSON.stringify({ model: 'other', messages: [] }),
+      })
+    expect((await send('/v1/messages', 'wrong')).status).toBe(403)
+    expect((await send('/v1/other', conn.token)).status).toBe(403)
+    expect((await send('/v1/messages?beta=true', conn.token)).status).toBe(200)
+    expect(global.fetch).toHaveBeenCalledWith(
+      'https://api.deepseek.com/anthropic/v1/messages',
+      expect.objectContaining({
+        body: expect.stringContaining('deepseek-flash'),
+        headers: expect.objectContaining({ authorization: 'Bearer fixture-secret' }),
+      }),
+    )
+  } finally {
+    conn.close()
+  }
+})
+it('checks Go before inference, blocks unknown quota and never reroutes to wallet models', async () => {
+  const endpoint = await openResponsesEndpoint(
+    {
+      executable: '',
+      home: '',
+      version: '2.6.4',
+      provider: 'opencode-go',
+      model: 'deepseek-v4-pro',
+      effort: 'default',
+      sessionTag: 'session',
+      key: () => 'go-test',
+      release: () => {},
+    },
+    new Set(['studio_a']),
+    new AbortController().signal,
+    () => {},
+  )
+  try {
+    const r = await realFetch(endpoint.url + '/chat/completions', {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + endpoint.token },
+      body: JSON.stringify({
+        model: 'deepseek-v4-pro',
+        stream: true,
+        messages: [],
+        tools: [{ type: 'function', function: { name: 'studio_a' } }],
+      }),
+    })
+    expect(r.status).toBe(400)
+    expect(global.fetch).toHaveBeenCalledExactlyOnceWith(
+      'https://opencode.ai/inference/go/v1/usage',
+      expect.anything(),
+    )
+  } finally {
+    endpoint.close()
+  }
+})
+
+it('keeps search disabled after switching accounts until a fresh two-step verification succeeds', async () => {
+  await service(true)
+  await seed(WEB_SEARCH_OWN_CREDENTIAL_ID, 'own')
+  const input = {
+    keySource: 'own' as const,
+    enabled: true,
+    monthlyLimit: 17,
+    resultCount: 5 as const,
+    backends: { claudeCode: false, codex: true, owner: false },
+  }
+  await registry.action({
+    action: 'bind',
+    version: get().version,
+    id: account().id,
+    consumer: 'search',
+    preferred: true,
+  })
+  expect(web.getStatus()).toMatchObject({
+    state: 'disabled',
+    monthlyLimit: 17,
+    backends: input.backends,
+  })
+  await expect(web.saveSettings(input)).rejects.toThrow('先验证')
+  expect(credentials.resolveCredential('agent:connection:legacy-search')?.apiKey).toBe('own')
+  await service()
+  expect(web.getStatus().enabled).toBe(false)
+  expect(account().bindings.search).toBeTruthy()
+})
+
+it('does not redirect old sessions when the preferred provider changes or the key rotates', async () => {
+  await link()
+  const original = selectionOf(account(), 'opencode')
+  vi.stubGlobal('fetch', async () => Response.json({ data: [{ id: 'gpt-5.4' }] }))
+  await registry.action({
+    action: 'add',
+    provider: 'openai',
+    label: 'project',
+    key: 'project-key',
+    version: get().version,
+  })
+  const other = get().items.find((c) => c.provider === 'openai')!
+  await registry.action({
+    action: 'bind',
+    id: other.id,
+    consumer: 'opencode',
+    version: get().version,
+    preferred: true,
+  })
+  expect(registry.preferred('opencode')?.provider).toBe('openai')
+  expect(registry.resolve('opencode', original).key).toBe('fixture-secret')
+  vi.stubGlobal('fetch', async () => Response.json({ data: [{ id: 'deepseek-flash' }] }))
+  await registry.action({
+    action: 'replace',
+    id: original.id,
+    version: get().version,
+    key: 'rotated',
+  })
+  expect(() => registry.resolve('opencode', original)).toThrow('已保留历史')
+  expect(registry.preferred('opencode')?.provider).toBe('openai')
+  expect(registry.resolve('claude', selectionOf(account(), 'claude')).key).toBe('rotated')
+})
+
+it.skipIf(process.env.STUDIO_BUNDLED_CLAUDE_SMOKE !== '1')(
+  'runs the bundled Claude SDK against a DeepSeek Messages fixture with a legacy key',
+  async () => {
+    const { ClaudeRuntimeManager } = await import('../agent/claude-runtime-manager')
+    const { testClaudeModelConnection } = await import('../agent/claude-model-connection-test')
+    const runtime = await new ClaudeRuntimeManager({
+      bundledRoot: join(process.cwd(), '.agent-runtime-staging'),
+    }).initialize({ source: 'bundled' })
+    const selection = selectionOf(account(), 'claude')
+    const local = await openClaudeConnection(
+      { registry, selection, label: 'fixture' },
+      new AbortController().signal,
+    )
+    const seen: string[] = []
+    vi.stubGlobal('fetch', async (url: string, opts: RequestInit) => {
+      if (new Headers(opts.headers).get('authorization') !== 'Bearer fixture-secret')
+        throw Error('wrong credential')
+      seen.push(url)
+      const body = JSON.parse(String(opts.body))
+      if (body.model !== selection.model) throw Error('wrong model')
+      if (url.endsWith('count_tokens')) return Response.json({ input_tokens: 2 })
+      const message = {
+        id: 'msg_studio',
+        type: 'message',
+        role: 'assistant',
+        content: [],
+        model: selection.model,
+        stop_reason: null,
+        stop_sequence: null,
+        usage: { input_tokens: 2, output_tokens: 1 },
+      }
+      const text = 'CCLINK_CONNECTION_OK'
+      if (!body.stream)
+        return Response.json({
+          ...message,
+          content: [{ type: 'text', text }],
+          stop_reason: 'end_turn',
+        })
+      const events = [
+        { type: 'message_start', message },
+        { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+        { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } },
+        { type: 'content_block_stop', index: 0 },
+        {
+          type: 'message_delta',
+          delta: { stop_reason: 'end_turn', stop_sequence: null },
+          usage: { output_tokens: 3 },
+        },
+        { type: 'message_stop' },
+      ]
+      return new Response(
+        events.map((e) => 'event: ' + e.type + '\ndata: ' + JSON.stringify(e) + '\n\n').join(''),
+        { headers: { 'content-type': 'text/event-stream' } },
+      )
+    })
+    try {
+      const result = await testClaudeModelConnection({
+        runtime,
+        apiFormat: 'anthropic',
+        apiKey: local.token,
+        apiBaseUrl: local.url,
+        modelName: selection.model,
+        claudeConfigDir: join(dir, 'claude'),
+        timeoutMs: 90000,
+      })
+      expect(result).toMatchObject({ success: true })
+      expect(seen).toContain('https://api.deepseek.com/anthropic/v1/messages')
+    } finally {
+      local.close()
+    }
+  },
+  155000,
+)
+
+it('keeps the existing Claude model when granting OpenCode access to a different model', async () => {
+  const legacy = selectionOf(account(), 'claude')
+  vi.stubGlobal('fetch', async () => Response.json({ data: [{ id: 'deepseek-v4-pro' }] }))
+  await registry.action({
+    action: 'bind',
+    id: legacy.id,
+    version: get().version,
+    consumer: 'opencode',
+    preferred: false,
+    model: 'deepseek-v4-pro',
+  })
+  await service()
+  expect(registry.resolve('claude', legacy).key).toBe('fixture-secret')
+  expect(registry.preferred('opencode')).toBeUndefined()
+  expect(selectionOf(account(), 'opencode').model).toBe('deepseek-v4-pro')
+})

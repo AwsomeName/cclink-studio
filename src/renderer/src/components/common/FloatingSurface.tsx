@@ -30,6 +30,7 @@ interface FloatingSurfaceProps {
   style?: CSSProperties
   initialFocusRef?: RefObject<HTMLElement | null>
   matchAnchorWidth?: boolean
+  onEscape?: () => void
   onRequestClose: () => void
 }
 
@@ -45,6 +46,7 @@ export function FloatingSurface({
   style,
   initialFocusRef,
   matchAnchorWidth = false,
+  onEscape,
   onRequestClose,
 }: FloatingSurfaceProps): ReactElement | null {
   const surfaceRef = useRef<HTMLDivElement>(null)
@@ -110,7 +112,7 @@ export function FloatingSurface({
   }, [visible, initialFocusRef])
 
   useFloatingSurfaceRegistration(open)
-  useEscapeDismiss(open, onRequestClose)
+  useEscapeDismiss(open, onEscape ?? onRequestClose)
 
   useEffect(() => {
     if (!open) return

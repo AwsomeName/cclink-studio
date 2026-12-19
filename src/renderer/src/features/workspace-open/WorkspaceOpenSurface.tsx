@@ -1,3 +1,4 @@
+import { CustomSpaceDialog } from '../personal-app/CustomSpaceDialog'
 import { useEffect, useState, useRef, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { useEscapeDismiss } from '../../components/common/dismissable-layer'
@@ -46,7 +47,8 @@ export function WorkspaceOpenSurface({
 }
 
 function WorkspaceDialog(): React.ReactElement {
-  const { step, initialCodexHostMachineId, show, close } = useWorkspaceOpenStore()
+  const { step, initialCodexHostMachineId, initialCclinkServerId, show, close } =
+    useWorkspaceOpenStore()
   const [sync, setSync] = useState(false)
   const [repo, setRepo] = useState<GitHubPrivateRepositorySummary | null>(null)
   const [busy, setBusy] = useState(false)
@@ -190,6 +192,7 @@ function WorkspaceDialog(): React.ReactElement {
         )}
         {step === 'more' && (
           <div className="wo-menu">
+            <CustomSpaceDialog disabled={busy} />
             <button
               disabled={busy}
               onClick={() => {
@@ -223,7 +226,10 @@ function WorkspaceDialog(): React.ReactElement {
         )}
         {step === 'remote' && (
           <div className="workspace-open-remote-step">
-            <CclinkWorkspacePicker onWorkspaceOpened={close} />
+            <CclinkWorkspacePicker
+              initialServerId={initialCclinkServerId}
+              onWorkspaceOpened={close}
+            />
           </div>
         )}
         {error && (

@@ -53,6 +53,29 @@ describe('ensureWebResourceTab', () => {
     ])
   })
 
+  it('keeps the old tab on an entry change and reuses only the matching launch from the toolbar', async () => {
+    const resolveLaunch = vi
+      .fn()
+      .mockResolvedValue({ success: true, data: launch })
+      .mockResolvedValueOnce({
+        success: true,
+        data: { ...launch, entryUrl: 'https://example.org/old' },
+      })
+    vi.stubGlobal('window', { cclinkStudio: { webResources: { resolveLaunch } } })
+    const open = () =>
+      resolveAndOpenWebResourceTab(launch.webResourceRef.accountId, workspaceRef, {
+        matchEntry: true,
+      })
+    const first = await open()
+    const second = await open()
+    expect(second).not.toBe(first)
+    expect(await open()).toBe(second)
+    expect(useTabStore.getState().tabs.map((tab) => tab.initialUrl)).toEqual([
+      'https://example.org/old',
+      launch.entryUrl,
+    ])
+  })
+
   it('surfaces a missing global account and does not create a tab', async () => {
     vi.stubGlobal('window', {
       cclinkStudio: {

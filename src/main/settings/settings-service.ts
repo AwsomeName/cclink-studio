@@ -251,10 +251,37 @@ export class SettingsService {
     })
   }
 
+  legacyConnection() {
+    return {
+      provider: this.store.provider,
+      modelName: this.store.modelName,
+      apiBaseUrl: this.store.apiBaseUrl,
+      apiFormat: this.store.apiFormat,
+    }
+  }
+  private selectedClaude() {
+    try {
+      return this.credentialService.connections?.preferred('claude')
+    } catch {
+      return undefined
+    }
+  }
   /** 获取所有设置（浅拷贝） */
   getAll(): AppSettings {
+    const selected = this.selectedClaude()
     return {
       ...this.store,
+      ...(selected && (selected.provider === 'deepseek' || selected.provider === 'anthropic')
+        ? {
+            provider: selected.provider,
+            modelName: selected.model,
+            apiBaseUrl:
+              selected.provider === 'deepseek'
+                ? 'https://api.deepseek.com/anthropic'
+                : 'https://api.anthropic.com',
+            apiFormat: 'anthropic' as const,
+          }
+        : {}),
       keybindingOverrides: this.store.keybindingOverrides.map((override) => ({
         commandId: override.commandId,
         bindings: override.bindings.map((binding) => ({
@@ -268,7 +295,7 @@ export class SettingsService {
 
   /** 仅供主进程服务使用，禁止通过 IPC 暴露。 */
   getRuntimeSettings(): AppSettings {
-    return { ...this.store, ...this.getResolvedSecrets() }
+    return { ...this.getAll(), ...this.getResolvedSecrets() }
   }
 
   getSecretStatus(): SettingsSecretStatus {
@@ -285,6 +312,7 @@ export class SettingsService {
   }
 
   async setSecret(key: SettingsSecretKey, value: string): Promise<SettingsSecretStatus> {
+    if (key === 'apiKey' && this.selectedClaude()) throw Error('请在服务商与密钥中替换已关联密钥')
     const normalized = normalizeLegacySecret(value)
     if (!normalized) throw new Error('凭证不能为空')
     return this.enqueueMutation(async () => {
@@ -300,6 +328,7 @@ export class SettingsService {
   }
 
   async clearSecret(key: SettingsSecretKey): Promise<SettingsSecretStatus> {
+    if (key === 'apiKey' && this.selectedClaude()) throw Error('请在服务商与密钥中管理已关联密钥')
     return this.enqueueMutation(async () => {
       this.migrationBlocked = false
       await this.saveState()
@@ -313,7 +342,9 @@ export class SettingsService {
   async saveClaudeConnection(input: ClaudeConnectionInput): Promise<AppSettings> {
     const { apiKey, ...connection } = parseClaudeConnectionInput(input)
     return this.enqueueMutation(async () => {
-      const previousKey = this.getResolvedSecrets().apiKey
+      const previousKey = this.credentialService.resolveCredential(AGENT_CREDENTIAL_ID)?.apiKey
+      if (this.selectedClaude())
+        throw Error('请在 Agent 与模型管理已关联的账户，先解除默认关联再切换专用配置')
       if (!apiKey && !previousKey) throw new Error('请填写 API Key')
       if (
         !apiKey &&
@@ -551,7 +582,9 @@ export class SettingsService {
   private getResolvedSecrets(): typeof EMPTY_SECRETS {
     try {
       return {
-        apiKey: this.credentialService.resolveCredential(AGENT_CREDENTIAL_ID)?.apiKey ?? '',
+        apiKey: this.selectedClaude()
+          ? 'studio-managed-connection'
+          : (this.credentialService.resolveCredential(AGENT_CREDENTIAL_ID)?.apiKey ?? ''),
         codexApiKey:
           this.credentialService.resolveCredential(CODEX_ACP_CREDENTIAL_ID)?.apiKey ?? '',
         meshyApiKey: this.credentialService.resolveCredential(MESHY_CREDENTIAL_ID)?.apiKey ?? '',

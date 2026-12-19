@@ -75,6 +75,7 @@ export const dialogApi: DialogApiContract = {
 }
 
 export const wechatApi: WechatApiContract = {
+  inbox: (request) => invokeIpcContract(wechatIpc.inbox, request),
   convert: (markdown, documentPath) =>
     invokeIpcContract(wechatIpc.convert, { markdown, documentPath }),
 }

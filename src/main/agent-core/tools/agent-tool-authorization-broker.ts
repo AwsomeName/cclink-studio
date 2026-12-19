@@ -208,7 +208,9 @@ export class AgentToolAuthorizationBroker {
   hasFullLocalAccess(context: ToolExecutionContext): boolean {
     return (
       this.currentMode() === 'full' &&
-      (context.agentBackend === 'codex' || context.agentBackend === 'claude-code') &&
+      (context.agentBackend === 'codex' ||
+        context.agentBackend === 'claude-code' ||
+        context.agentBackend === 'opencode') &&
       (context.trustedWorkspace?.kind === 'local' || context.trustedWorkspace?.kind === 'global') &&
       !context.scheduledTaskPolicy &&
       !context.workTaskPolicy &&

@@ -108,6 +108,15 @@ export function registerBrowserIpc(
     return browserManager.clearCacheAndReload(tabId)
   })
 
+  handle(browserIpcContracts.pageAction, (event, tabId, action) =>
+    browserManager.pageAction(event.sender, tabId, action),
+  )
+  handle(browserIpcContracts.previewScreenshot, (event, tabId, scope) =>
+    browserManager.previewScreenshot(event.sender, tabId, scope),
+  )
+  handle(browserIpcContracts.outputScreenshot, (event, tabId, token, output) =>
+    browserManager.outputScreenshot(event.sender, tabId, token, output),
+  )
   handle(browserIpcContracts.capturePage, (_event, tabId) => {
     return browserManager.capturePage(tabId)
   })
@@ -263,12 +272,17 @@ export function registerBrowserIpc(
     return taskRuntime.pauseTask(taskRunId)
   })
 
-  handle(browserTaskIpcContracts.resume, (_event, taskRunId) => {
+  handle(browserTaskIpcContracts.resume, (_event, taskRunId, expectedOrigin?: string) => {
     if (!taskRuntime) throw new Error('浏览器任务运行时未初始化')
     const task = taskRuntime.getTask(taskRunId)
     const currentUrl = task?.correlation?.accountId
       ? browserManager.getCurrentURL(task.tabId)
       : undefined
+    if (
+      expectedOrigin !== undefined &&
+      (!currentUrl || URL.parse(currentUrl)?.origin !== expectedOrigin)
+    )
+      throw new Error('任务网站已变化，请重新确认')
     return taskRuntime.resumeTask(taskRunId, currentUrl)
   })
 

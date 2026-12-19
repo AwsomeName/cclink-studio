@@ -222,6 +222,13 @@ export function usageEvent(value: unknown): unknown | null {
       usage: sanitizeUsage(row.usage),
     }
   }
+  if (event.type === 'opencode_response_usage')
+    return {
+      type: event.type,
+      id: string(event.id),
+      model: string(event.model),
+      usage: sanitizeUsage(event.usage),
+    }
   if (event.type === 'codex_token_usage')
     return {
       type: 'codex_token_usage',

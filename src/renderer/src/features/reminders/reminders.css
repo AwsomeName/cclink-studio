@@ -1,0 +1,101 @@
+.reminders {
+  width: 100%;
+  min-width: 0;
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  margin: 12px 0;
+  text-align: left;
+}
+.reminders .rem-line,
+.reminders .rem-options label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 6px 0;
+}
+.reminders .rem-line strong,
+.reminders .rem-card strong {
+  font-size: 14px;
+}
+/* The longest project in the destination select must not size the whole form. */
+.reminders .rem-line > label {
+  min-width: 0;
+  max-width: 100%;
+}
+.reminders .rem-grow {
+  flex: 1 1 155px;
+  min-width: 0;
+}
+.reminders .rem-card {
+  padding: 12px 15px;
+  margin: 12px 0;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+}
+.reminders small {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.reminders .rem-row {
+  border-top: 1px solid var(--border-color);
+  padding: 8px 0 2px;
+  font-variant-numeric: tabular-nums;
+}
+.reminders .rem-focus {
+  border-left: 3px solid var(--accent-color, #468de2);
+  padding-left: 8px;
+}
+.reminders button,
+.reminders select,
+.reminders input:not([type='checkbox']),
+.reminders textarea {
+  border: 1px solid var(--border-color);
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  border-radius: 5px;
+  font: inherit;
+  padding: 4px 8px;
+  max-width: 100%;
+}
+.reminders button,
+.reminders select {
+  cursor: pointer;
+}
+.reminders .rem-primary {
+  color: white;
+  background: #2169bb;
+  border-color: transparent;
+}
+.reminders button:hover {
+  border-color: var(--accent-color, #468de2);
+}
+.reminders button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.reminders textarea {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 8px 0;
+  resize: vertical;
+  min-height: 245px;
+  font:
+    12px/1.65 ui-monospace,
+    monospace;
+  user-select: text;
+}
+.reminders .rem-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 164px), 1fr));
+  margin-bottom: 10px;
+}
+.reminders [role='alert'] {
+  color: var(--text-error, #da7058);
+}
+.reminders .rem-on {
+  color: var(--accent-color, #488cdf);
+}

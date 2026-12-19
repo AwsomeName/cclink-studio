@@ -4,6 +4,9 @@ import { FloatingSurface } from '../common/FloatingSurface'
 import { useBrowserHistory } from '../../features/browser/use-browser-history'
 
 interface BrowserHistoryMenuProps {
+  anchor?: React.RefObject<HTMLButtonElement | null>
+  onBack?: () => void
+  onClose?: () => void
   showLabel?: boolean
   onOpenUrl: (url: string) => void
 }
@@ -11,28 +14,43 @@ interface BrowserHistoryMenuProps {
 export function BrowserHistoryMenu({
   onOpenUrl,
   showLabel = false,
+  anchor,
+  onBack,
+  onClose,
 }: BrowserHistoryMenuProps): React.ReactElement {
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(!!anchor)
+  const close = () => {
+    setOpen(false)
+    onClose?.()
+  }
   const { history, loading, error, clear, clearState } = useBrowserHistory(20, open)
   const wrapRef = useRef<HTMLDivElement>(null)
 
   return (
     <div className="browser-history-menu" ref={wrapRef}>
-      <button onClick={() => setOpen(!open)} title="浏览历史" aria-label="浏览历史">
-        <IconHistory size={showLabel ? 15 : 16} />
-        {showLabel && <span>历史</span>}
-      </button>
+      {!anchor && (
+        <button onClick={() => setOpen(!open)} title="浏览历史" aria-label="浏览历史">
+          <IconHistory size={showLabel ? 15 : 16} />
+          {showLabel && <span>历史</span>}
+        </button>
+      )}
       <FloatingSurface
-        anchorRef={wrapRef}
+        anchorRef={anchor ?? wrapRef}
         open={open}
-        placement="bottom-start"
+        placement={anchor ? 'bottom-end' : 'bottom-start'}
         gap={6}
         className="browser-history-popover"
         style={{ maxHeight: 'min(420px, calc(100vh - 16px))' }}
-        onRequestClose={() => setOpen(false)}
+        onEscape={onBack}
+        onRequestClose={close}
       >
         <div className="browser-history-section">
           <div className="browser-history-header">
+            {onBack && (
+              <button aria-label="返回更多操作" onClick={onBack}>
+                ←
+              </button>
+            )}
             <span>浏览历史</span>
             {history.length > 0 && (
               <button disabled={loading || clearState === 'clearing'} onClick={() => void clear()}>
@@ -56,7 +74,7 @@ export function BrowserHistoryMenu({
                 className="browser-history-item"
                 onClick={() => {
                   onOpenUrl(item.url)
-                  setOpen(false)
+                  close()
                 }}
                 title={item.url}
               >

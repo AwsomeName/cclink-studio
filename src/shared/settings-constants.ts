@@ -203,6 +203,14 @@ export interface AppSettings {
 
   /** 应用缩放级别（Electron webFrame zoom level, 0 = 100%） */
   appZoomLevel: number
+  /** Mac 通知偏好只控制横幅，计划的启用状态独立保存。 */
+  notifySchedule: boolean
+  notifyCondition: boolean
+  notifyApproval: boolean
+  notifySuccess: boolean
+  notifyFailure: boolean
+  notifyMessage: boolean
+  notifyPreview: boolean
   /** 状态栏时钟和编辑器插入时间戳使用的 IANA 时区，system 表示跟随系统 */
   clockTimeZone: string
 
@@ -353,6 +361,13 @@ export const DEFAULT_SETTINGS: AppSettings = {
   workbenchName: '',
   workbenchIconFile: '',
   appZoomLevel: 0,
+  notifySchedule: true,
+  notifyCondition: true,
+  notifyApproval: true,
+  notifySuccess: true,
+  notifyFailure: true,
+  notifyMessage: true,
+  notifyPreview: true,
   clockTimeZone: 'system',
 
   // 工作区

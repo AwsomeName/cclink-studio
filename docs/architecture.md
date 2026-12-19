@@ -332,6 +332,8 @@ loopback、默认关闭实验适配器外，不得借机新建本地 HTTP/SSE �
 
 [ADR 0060](decisions/0060-personal-space-local-app.md) 仅允许固定「我的空间」在用户启用本地 Git 后运行个人应用。Studio 持有加载选择、隔离视图和资料授权。用户确认预览后，当前版本才可访问获准的应用数据。通用插件平台继续暂停。
 
+[ADR 0068](decisions/0068-custom-workspace.md) 与 [ADR 0072](decisions/0072-project-app.md) 允许本地项目按本机选择运行隔离业务页面。旧自定义空间保留原登记与目录。普通项目经用户明确选用后，由同一工作空间登记与应用运行时核对身份、Git、代码版本和源码保护。停用不解除源码保护。托管服务和数据授权继续遵循 [ADR 0071](decisions/0071-managed-space-services.md)。
+
 Runtime 组件与受限能力插件的产品边界见
 `docs/features/runtime-components-and-capability-plugins.md`，已暂停的参考计划见
 `docs/features/runtime-components-and-capability-plugins-development-plan.md`。ADR 0007 已实现

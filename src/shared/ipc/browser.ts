@@ -12,6 +12,8 @@ export interface BrowserViewState {
   zoomMode: BrowserZoomModeType
   zoomFactor: number
   /** 页面是否正在加载（瞬态，不持久化）。 */
+  canGoBack?: boolean
+  canGoForward?: boolean
   loading?: boolean
   /** 网页内鼠标按下计数；只增不减，用于收起临时展开的地址栏。 */
   pagePointerSequence?: number
@@ -188,6 +190,16 @@ export interface BrowserTaskChangedPayload {
 
 export interface BrowserActionLogChangedPayload {
   log: BrowserActionLog
+}
+
+export type BrowserPageAction = 'copy-url' | 'open-external' | 'print' | 'stop'
+export type ScreenshotScope = 'visible' | 'full'
+export type ScreenshotOutput = 'copy' | 'save' | 'discard'
+export interface ScreenshotPreview {
+  token: string
+  preview: string
+  width: number
+  height: number
 }
 
 export interface SaveImageRequest {
@@ -727,6 +739,8 @@ export function parseBrowserViewStateChangedPayload(
     ['fit', 'manual'].includes(String(payload['zoomMode'])) &&
     typeof payload['zoomFactor'] === 'number' &&
     Number.isFinite(payload['zoomFactor']) &&
+    (payload['canGoBack'] === undefined || typeof payload['canGoBack'] === 'boolean') &&
+    (payload['canGoForward'] === undefined || typeof payload['canGoForward'] === 'boolean') &&
     (payload['loading'] === undefined || typeof payload['loading'] === 'boolean') &&
     (payload['pagePointerSequence'] === undefined ||
       (Number.isSafeInteger(payload['pagePointerSequence']) &&
@@ -814,6 +828,9 @@ export interface BrowserApiContract {
   reload: (tabId: string) => Promise<void>
   /** 清理当前登录环境的网页缓存并重新加载；不清 Cookie、本地存储和登录状态。 */
   clearCacheAndReload: (tabId: string) => Promise<void>
+  pageAction: (tabId: string, action: BrowserPageAction) => Promise<boolean>
+  previewScreenshot: (tabId: string, scope: ScreenshotScope) => Promise<ScreenshotPreview>
+  outputScreenshot: (tabId: string, token: string, output: ScreenshotOutput) => Promise<void>
   capturePage: (tabId: string) => Promise<string | null>
   getCurrentURL: (tabId: string) => Promise<string>
   getActiveViewId: (workspaceKey?: string | null) => Promise<string | null>
@@ -866,7 +883,7 @@ export interface BrowserApiContract {
   getTask: (taskRunId: string) => Promise<BrowserTaskRun | null>
   getActiveTaskForTab: (tabId: string) => Promise<BrowserTaskRun | null>
   pauseTask: (taskRunId: string) => Promise<BrowserTaskRun>
-  resumeTask: (taskRunId: string) => Promise<BrowserTaskRun>
+  resumeTask: (taskRunId: string, expectedOrigin?: string) => Promise<BrowserTaskRun>
   cancelTask: (taskRunId: string) => Promise<BrowserTaskRun>
   finishTask: (taskRunId: string) => Promise<BrowserTaskRun>
   listActionLogs: (taskRunId: string) => Promise<BrowserActionLog[]>
@@ -907,6 +924,13 @@ export const browserIpc = {
   goForward: defineIpcCall<[string], void>('browser:goForward'),
   reload: defineIpcCall<[string], void>('browser:reload'),
   clearCacheAndReload: defineIpcCall<[string], void>('browser:clearCacheAndReload'),
+  pageAction: defineIpcCall<[string, BrowserPageAction], boolean>('browser:pageAction'),
+  previewScreenshot: defineIpcCall<[string, ScreenshotScope], ScreenshotPreview>(
+    'browser:previewScreenshot',
+  ),
+  outputScreenshot: defineIpcCall<[string, string, ScreenshotOutput], void>(
+    'browser:outputScreenshot',
+  ),
   capturePage: defineIpcCall<[string], string | null>('browser:capturePage'),
   getCurrentURL: defineIpcCall<[string], string>('browser:getCurrentURL'),
   getActiveViewId: defineIpcCall<[workspaceKey?: string | null], string | null>(
@@ -954,7 +978,7 @@ export const browserTaskIpc = {
   get: defineIpcCall<[string], BrowserTaskRun | null>('browserTask:get'),
   getActiveForTab: defineIpcCall<[string], BrowserTaskRun | null>('browserTask:getActiveForTab'),
   pause: defineIpcCall<[string], BrowserTaskRun>('browserTask:pause'),
-  resume: defineIpcCall<[string], BrowserTaskRun>('browserTask:resume'),
+  resume: defineIpcCall<[string, string?], BrowserTaskRun>('browserTask:resume'),
   cancel: defineIpcCall<[string], BrowserTaskRun>('browserTask:cancel'),
   finish: defineIpcCall<[string], BrowserTaskRun>('browserTask:finish'),
   listActionLogs: defineIpcCall<[string], BrowserActionLog[]>('browserTask:listActionLogs'),

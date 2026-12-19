@@ -11,6 +11,8 @@ import {
 } from '../ipc/trusted-renderer-guard'
 import type { CredentialService } from './credential-service'
 
+import { linkPrefix } from '../../shared/model-connections'
+import { OPEN_CODE_KEY } from '../../shared/opencode'
 export type AgentCredentialMutation = (
   run: () => Promise<CredentialServiceStatus>,
 ) => Promise<CredentialOperationResult>
@@ -23,10 +25,51 @@ export function registerCredentialsIpc(
     error: 'Agent 配置管理尚未就绪，请稍后重试',
   }),
 ): void {
+  const protectedId = (id: string) =>
+    id === OPEN_CODE_KEY ||
+    id.startsWith(linkPrefix) ||
+    (!!credentialService.connections &&
+      (id === 'agent:default' || id === 'extension:deepseek-search:default'))
+  registerTrustedIpcContract(
+    credentialsIpc.connections,
+    trustedRendererGuard,
+    async (_event, input) => {
+      try {
+        const service = credentialService.connections
+        if (!service) throw Error('连接服务未就绪')
+        if (input.action === 'open') {
+          const urls = {
+            deepseek: {
+              keys: 'https://platform.deepseek.com/api_keys',
+              usage: 'https://platform.deepseek.com/usage',
+            },
+            openai: {
+              keys: 'https://platform.openai.com/api-keys',
+              usage: 'https://platform.openai.com/usage',
+            },
+            anthropic: {
+              keys: 'https://console.anthropic.com/settings/keys',
+              usage: 'https://console.anthropic.com/settings/usage',
+            },
+            'opencode-go': {
+              keys: 'https://opencode.ai/console',
+              usage: 'https://opencode.ai/console',
+            },
+          }
+          await (await import('electron')).shell.openExternal(urls[input.provider][input.page])
+        }
+        return { success: true as const, state: await service.action(input) }
+      } catch (e) {
+        return { success: false as const, error: e instanceof Error ? e.message : '连接操作失败' }
+      }
+    },
+  )
   const mutate = (id: string, run: () => Promise<CredentialServiceStatus>) =>
-    id === 'agent:default' || id === 'agent:acp:codex'
-      ? mutateAgentCredentials(run)
-      : operation(run)
+    protectedId(id)
+      ? Promise.resolve({ success: false as const, error: '请在服务商与密钥中管理此密钥' })
+      : id === 'agent:default' || id === 'agent:acp:codex'
+        ? mutateAgentCredentials(run)
+        : operation(run)
   registerTrustedIpcContract(credentialsIpc.getStatus, trustedRendererGuard, () =>
     credentialService.getStatus(),
   )
@@ -53,6 +96,7 @@ export function registerCredentialsIpc(
     trustedRendererGuard,
     async (_event, id, field): Promise<CredentialFieldResult> => {
       try {
+        if (protectedId(id)) throw Error('模型密钥不支持回显')
         return {
           success: true,
           value: credentialService.revealField(id, field),
@@ -69,6 +113,7 @@ export function registerCredentialsIpc(
     trustedRendererGuard,
     async (_event, id, field): Promise<CredentialOperationResult> =>
       operation(async () => {
+        if (protectedId(id)) throw Error('模型密钥不支持复制')
         credentialService.copyField(id, field)
         return credentialService.getStatus()
       }),
@@ -85,7 +130,9 @@ export function registerCredentialsIpc(
     credentialsIpc.clearAll,
     trustedRendererGuard,
     async (): Promise<CredentialOperationResult> =>
-      mutateAgentCredentials(() => credentialService.clearAll()),
+      credentialService.connections?.busy
+        ? { success: false, error: '有连接正在使用' }
+        : mutateAgentCredentials(() => credentialService.clearAll()),
   )
 
   registerTrustedIpcContract(
@@ -109,6 +156,7 @@ export function registerCredentialsIpc(
     credentialsIpc.reload,
     trustedRendererGuard,
     async (): Promise<CredentialOperationResult> => {
+      if (credentialService.connections?.busy) return { success: false, error: '有连接正在使用' }
       const result = await mutateAgentCredentials(() => credentialService.reload())
       if (!result.success || !result.status) return result
       const status = result.status

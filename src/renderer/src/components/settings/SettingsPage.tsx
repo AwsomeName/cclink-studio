@@ -3,8 +3,7 @@ import { DownloadLocationSettings } from './DownloadLocationSettings'
 import { NetworkProxySettings } from './NetworkProxySettings'
 import { DiagnosticsSettings } from './DiagnosticsSettings'
 import { DataSourcesPanel } from '../data-sources/DataSourcesPanel'
-import { CclinkAgentHostPanel } from '../../features/cclink-remote/CclinkAgentHostPanel'
-import { CclinkPanel } from '../../features/cclink-remote/CclinkPanel'
+import { RemoteDevicesSection } from './RemoteDevicesSection'
 import { WebResourcesSidebar } from '../../features/web-resources/WebResourcesSidebar'
 import { AgentRolesSidebar } from '../../features/agent-roles/AgentRolesSidebar'
 import { useWorkspaceStore } from '../../stores/workspace-store'
@@ -36,6 +35,7 @@ import {
   IconGlobe,
   IconKeyboard,
   IconMic,
+  IconClock,
   IconLink,
   IconMonitor,
   IconPaintbrush,
@@ -47,16 +47,19 @@ import {
 import { Toggle } from '../common/Toggle'
 import { PersonalizationSettings } from '../../features/personalization/PersonalizationSettings'
 import { usePersonalizationStore } from '../../features/personalization/personalization-store'
+import { ReminderPanel } from '../../features/reminders/ReminderPanel'
 import { VoiceInputSettings } from '../../features/voice-input/VoiceInputSettings'
 import { AgentCapabilitiesSettings } from './AgentCapabilitiesSettings'
 import { ComponentManagementSettings } from './ComponentManagementSettings'
 import { KeybindingsSettings } from './KeybindingsSettings'
 import { ModelUsageSettings } from './model-usage/ModelUsageSettings'
 import { ComputeSlotsSettings } from './compute-slots/ComputeSlotsSettings'
-import { CodexHostHostsPanel } from './compute-slots/CodexHostHostsPanel'
+import { OPEN_CODE_KEY } from '@shared/opencode'
 import { ApiConnectionsSettings, connectionServiceFromSection } from './api-connections-settings'
 import type { ConnectionServiceId } from './api-connections-settings'
 import './api-connections-settings.css'
+import { ProviderSettings, GoQuotaPanel } from './provider-settings'
+import type { ModelProvider } from '@shared/model-connections'
 import './settings-layout.css'
 import { WebSearchUsageSection } from './model-usage/web-search-usage'
 import { useContextMenuStore } from '../../features/context-actions/context-menu-store'
@@ -74,6 +77,9 @@ type SettingsSectionId =
   | 'updates'
   | 'components'
   | 'connections'
+  | 'provider-keys'
+  | 'agent-models'
+  | 'search-service'
   | 'agent-capabilities'
   | 'owner-defaults'
   | 'compute-slots'
@@ -84,6 +90,7 @@ type SettingsSectionId =
   | 'git-backup'
   | 'cad'
   | 'shortcuts'
+  | 'reminders'
   | 'voice-input'
   | 'about'
 type AppSettingKey = Extract<keyof AppSettings, string>
@@ -101,8 +108,12 @@ const SETTINGS_SECTIONS: Array<{
   { id: 'appearance', label: '外观', group: '通用', icon: IconPaintbrush },
   { id: 'editor', label: '编辑器', group: '通用', icon: IconFile },
   { id: 'shortcuts', label: '快捷键', group: '通用', icon: IconKeyboard },
+  { id: 'reminders', label: '通知与提醒', group: '通用', icon: IconClock },
   { id: 'voice-input', label: '语音输入', group: '通用', icon: IconMic },
-  { id: 'connections', label: 'API Key 与连接', group: 'AI 与服务', icon: IconLink },
+  { id: 'provider-keys', label: '服务商与密钥', group: 'AI 与服务', icon: IconLink },
+  { id: 'agent-models', label: 'Agent 与模型', group: 'AI 与服务', icon: IconRobot },
+  { id: 'search-service', label: '联网搜索', group: 'AI 与服务', icon: IconGlobe },
+  { id: 'connections', label: '其他服务连接', group: 'AI 与服务', icon: IconLink },
   { id: 'agent-capabilities', label: 'Agent 行为与工具', group: 'AI 与服务', icon: IconRobot },
   { id: 'compute-slots', label: '运行时额度', group: 'AI 与服务', icon: IconMonitor },
   { id: 'owner-defaults', label: 'Bot 全局默认', group: 'AI 与服务', icon: IconRobot },
@@ -122,6 +133,7 @@ const SETTINGS_SEARCH_INDEX: Array<{
   label: string
   description: string
   keywords: string[]
+  provider?: ModelProvider
   service?: ConnectionServiceId
 }> = [
   {
@@ -159,7 +171,7 @@ const SETTINGS_SEARCH_INDEX: Array<{
     sectionId: 'remote-devices',
     label: '远程设备与主机',
     description:
-      '管理 CodexHost 主机，识别本机、查看连接地址、重命名和检查连接。管理 CCLink 账号与设备，允许手机远程使用这台电脑。',
+      '管理 CodexHost 主机，识别本机、查看连接地址、重命名和检查连接。添加 CCLink 主机、生成配对码，允许电脑或手机远程使用这台电脑。',
     keywords: [
       'codexhost',
       'remote',
@@ -181,6 +193,8 @@ const SETTINGS_SEARCH_INDEX: Array<{
       '多机',
       '配对',
       '添加主机',
+      '添加 CCLink 主机',
+      '生成配对码',
       '主机管理',
       '重命名主机',
       '主机改名',
@@ -242,8 +256,8 @@ const SETTINGS_SEARCH_INDEX: Array<{
     keywords: ['component', 'runtime', 'plugin', 'npm', '组件', '插件', '版本', '更新'],
   },
   {
-    sectionId: 'connections',
-    label: 'Agent 后端',
+    sectionId: 'agent-models',
+    label: 'Agent 与模型',
     description: '使用本机 Codex，配置 Claude Code 备选。',
     keywords: ['agent', 'claude', 'codex', 'acp', 'openai', 'model', 'api', '模型'],
   },
@@ -312,6 +326,12 @@ const SETTINGS_SEARCH_INDEX: Array<{
     keywords: ['editor', 'markdown', 'file', '编辑器', '文件'],
   },
   {
+    sectionId: 'reminders',
+    label: '通知与提醒',
+    description: '管理个人和项目提醒计划、Mac 通知偏好。',
+    keywords: ['通知', '提醒', 'notification', 'reminder', '作息', '条件'],
+  },
+  {
     sectionId: 'voice-input',
     label: '语音输入',
     description: '选择麦克风并测试，设置没说话多久自动结束录音。',
@@ -330,8 +350,42 @@ const SETTINGS_SEARCH_INDEX: Array<{
     keywords: ['cad', 'freecad', 'step', 'stp', 'hardware', '结构件', '硬件', '预览'],
   },
   {
+    sectionId: 'agent-models',
+    service: 'opencode',
+    label: '本机 OpenCode',
+    description: '安装、更新并选择 OpenAI、Go 订阅或 DeepSeek。',
+    keywords: ['opencode', 'openai', 'openai api key', 'acp', '一键安装', '推理强度'],
+  },
+  {
+    sectionId: 'provider-keys',
+    label: '服务商与密钥',
+    provider: 'deepseek',
+    description: 'DeepSeek 密钥可用于内置 Claude Code、本机 OpenCode 和联网搜索。',
+    keywords: ['deepseek', '密钥', '服务商', 'key', 'api key 与连接'],
+  },
+  {
+    sectionId: 'provider-keys',
+    provider: 'opencode-go',
+    label: 'OpenCode Go 订阅',
+    description: '连接个人密钥并核对订阅用量。',
+    keywords: ['go', '订阅', 'opencode'],
+  },
+  {
+    sectionId: 'provider-keys',
+    provider: 'openai',
+    label: 'OpenAI 项目密钥',
+    description: '管理 OpenCode 使用的项目 API Key。',
+    keywords: ['openai', 'gpt', 'key'],
+  },
+  {
+    sectionId: 'search-service',
+    label: '联网搜索',
+    description: '管理搜索专用或共用的 DeepSeek Key 和每月上限。',
+    keywords: ['搜索', 'deepseek', '网页'],
+  },
+  {
     sectionId: 'connections',
-    label: 'API Key 与连接',
+    label: '其他服务连接',
     description: '管理 Agent、Git、数据源和扩展使用的本机凭证文件。',
     keywords: ['credential', 'secret', 'token', 'key', '凭证', '密钥'],
   },
@@ -350,12 +404,11 @@ const SETTINGS_SEARCH_INDEX: Array<{
 ]
 
 function normalizeSection(section?: string): SettingsSectionId {
-  if (
-    !section ||
-    ['agent', 'credentials', 'image-generation'].includes(section) ||
-    section.startsWith('connections')
-  )
-    return 'connections'
+  if (section === 'connections:opencode' || section === 'connections:claude' || section === 'agent')
+    return 'agent-models'
+  if (section === 'connections:web-search') return 'search-service'
+  if (!section || section === 'connections' || section === 'credentials') return 'provider-keys'
+  if (section === 'image-generation' || section.startsWith('connections:')) return 'connections'
   return SETTINGS_SECTIONS.some((item) => item.id === section)
     ? (section as SettingsSectionId)
     : 'appearance'
@@ -468,6 +521,7 @@ export function SettingsPage({
   const [connectionService, setConnectionService] = useState<ConnectionServiceId>(
     connectionServiceFromSection(initialSection),
   )
+  const [focusProvider, setFocusProvider] = useState<ModelProvider>()
   const [connectionBusy, setConnectionBusy] = useState(false)
   const [connectionDirty, setConnectionDirty] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
@@ -795,10 +849,22 @@ export function SettingsPage({
   }
 
   const connectionsBusy = connectionBusy || credentialBusy || secretBusy || claudeRuntimeBusy
-  const navigateSettings = (section: SettingsSectionId, service = connectionService): boolean => {
-    if (section === activeSection && (section !== 'connections' || service === connectionService))
+  const navigateSettings = (
+    section: SettingsSectionId,
+    service = connectionService,
+    provider?: ModelProvider,
+  ): boolean => {
+    if (section === 'connections' && service === 'opencode') section = 'agent-models'
+    if (section === 'connections' && service === 'web-search') section = 'search-service'
+    if (
+      section === activeSection &&
+      provider === focusProvider &&
+      (!['connections', 'agent-models'].includes(section) || service === connectionService)
+    )
       return true
-    if (activeSection === 'connections') {
+    if (
+      ['connections', 'agent-models', 'provider-keys', 'search-service'].includes(activeSection)
+    ) {
       if (connectionsBusy) return false
       if (
         connectionDirty &&
@@ -807,6 +873,7 @@ export function SettingsPage({
         return false
     }
     setConnectionDirty(false)
+    setFocusProvider(provider)
     setConnectionService(service)
     setActiveSection(section)
     return true
@@ -836,7 +903,9 @@ export function SettingsPage({
                 className="settings-search-result"
                 disabled={activeSection === 'connections' && connectionsBusy}
                 onClick={() => {
-                  if (navigateSettings(result.sectionId, result.service ?? 'claude'))
+                  if (
+                    navigateSettings(result.sectionId, result.service ?? 'claude', result.provider)
+                  )
                     setSearchQuery('')
                 }}
               >
@@ -858,7 +927,12 @@ export function SettingsPage({
                     type="button"
                     className={`settings-nav-item ${activeSection === section.id ? 'active' : ''}`}
                     disabled={activeSection === 'connections' && connectionsBusy}
-                    onClick={() => navigateSettings(section.id)}
+                    onClick={() => {
+                      navigateSettings(
+                        section.id,
+                        section.id === 'connections' ? 'meshy' : connectionService,
+                      )
+                    }}
                   >
                     <Icon size={16} />
                     <span>{section.label}</span>
@@ -878,6 +952,9 @@ export function SettingsPage({
           'compute-slots',
           'owner-defaults',
           'connections',
+          'provider-keys',
+          'agent-models',
+          'search-service',
           'data-connections',
           'remote-devices',
           'web-accounts',
@@ -927,16 +1004,7 @@ export function SettingsPage({
           </section>
         )}
         {activeSection === 'remote-devices' && (
-          <section className="settings-section">
-            <h2>远程设备与主机</h2>
-            <p className="settings-description">
-              连接其他电脑，或让手机远程使用这台电脑。连接只保存在本机，不写入项目文件或 Git。
-            </p>
-            <CodexHostHostsPanel onOpenQuota={() => navigateSettings('compute-slots')} />
-            <h3>CCLink 账号与设备</h3>
-            <CclinkPanel configuration />
-            <CclinkAgentHostPanel />
-          </section>
+          <RemoteDevicesSection onOpenQuota={() => navigateSettings('compute-slots')} />
         )}
         {activeSection === 'diagnostics' && <DiagnosticsSettings navigate={navigateSettings} />}
         {activeSection === 'appearance' && <PersonalizationSettings />}
@@ -1055,7 +1123,14 @@ export function SettingsPage({
         )}
         {activeSection === 'components' && <ComponentManagementSettings />}
         {activeSection === 'compute-slots' && (
-          <ComputeSlotsSettings onOpenModelUsage={() => navigateSettings('model-usage')} />
+          <>
+            <ComputeSlotsSettings onOpenModelUsage={() => navigateSettings('model-usage')} />
+            <GoQuotaPanel
+              manage={() => {
+                navigateSettings('agent-models', 'opencode', 'opencode-go')
+              }}
+            />
+          </>
         )}
         {activeSection === 'model-usage' && (
           <>
@@ -1066,6 +1141,22 @@ export function SettingsPage({
           </>
         )}
 
+        {(activeSection === 'provider-keys' ||
+          activeSection === 'agent-models' ||
+          activeSection === 'search-service') && (
+          <ProviderSettings
+            key={activeSection + connectionService + (focusProvider ?? '')}
+            section={activeSection}
+            initialProvider={focusProvider}
+            initialAgent={connectionService === 'claude' ? 'claude' : 'opencode'}
+            onRefresh={refreshConnections}
+            onBusy={setConnectionBusy}
+            onDirty={setConnectionDirty}
+            navigate={(section, service, provider) => {
+              navigateSettings(section, service, provider)
+            }}
+          />
+        )}
         {activeSection === 'connections' && (
           <ApiConnectionsSettings
             service={connectionService}
@@ -1294,77 +1385,104 @@ export function SettingsPage({
                     </div>
                   )}
 
-                  {credentialMetadata.map((credential) => (
-                    <div key={credential.id} className="settings-row">
-                      <div className="settings-label">
-                        <span>{credential.id}</span>
-                        <span className="settings-description">
-                          {credential.kind} · {credential.consumers.join('、') || '暂无消费者'} ·
-                          更新于 {credential.updatedAt ?? '未知'}
+                  {credentialMetadata.map((credential) =>
+                    credential.id === OPEN_CODE_KEY ||
+                    credential.id.startsWith('agent:connection:') ||
+                    credential.id === 'agent:default' ||
+                    credential.id === 'extension:deepseek-search:default' ? (
+                      <div className="settings-row" key={credential.id}>
+                        <span>
+                          {credential.id === OPEN_CODE_KEY
+                            ? 'OpenCode · OpenAI'
+                            : credential.id === 'agent:default'
+                              ? '内置 Claude Code'
+                              : credential.id === 'extension:deepseek-search:default'
+                                ? 'DeepSeek · 联网搜索'
+                                : credential.consumers.join(' · ')}{' '}
+                          · ••••••••
                         </span>
-                        {credential.fieldNames.map((field) => {
-                          const key = `${credential.id}:${field}`
-                          const revealed = revealedCredentialFields[key]
-                          return (
-                            <span key={field} className="settings-description">
-                              {field}: {revealed ?? '••••••••'}
-                            </span>
-                          )
-                        })}
-                      </div>
-                      <div className="settings-control settings-control-inline">
-                        {credential.fieldNames.map((field) => {
-                          const key = `${credential.id}:${field}`
-                          return (
-                            <span key={field} className="settings-control settings-control-inline">
-                              <button
-                                type="button"
-                                disabled={credentialBusy}
-                                onClick={() => void revealCredentialField(credential.id, field)}
-                              >
-                                {revealedCredentialFields[key] === undefined ? '显示' : '隐藏'}{' '}
-                                {field}
-                              </button>
-                              <button
-                                type="button"
-                                disabled={credentialBusy}
-                                onClick={() =>
-                                  void runCredentialAction(
-                                    () =>
-                                      window.cclinkStudio.credentials.copyField(
-                                        credential.id,
-                                        field,
-                                      ),
-                                    `已复制 ${credential.id}.${field}`,
-                                  )
-                                }
-                              >
-                                复制
-                              </button>
-                            </span>
-                          )
-                        })}
                         <button
-                          type="button"
-                          disabled={credentialBusy}
-                          onClick={() => {
-                            if (
-                              !window.confirm(
-                                `确认清除 ${credential.consumers.join('、') || credential.id} 的凭证？相关功能将需要重新配置。`,
-                              )
-                            )
-                              return
-                            void runCredentialAction(
-                              () => window.cclinkStudio.credentials.remove(credential.id),
-                              `已清除 ${credential.id}`,
-                            )
-                          }}
+                          className="settings-secondary-btn"
+                          onClick={() => navigateSettings('provider-keys')}
                         >
-                          清除
+                          管理密钥
                         </button>
                       </div>
-                    </div>
-                  ))}
+                    ) : (
+                      <div key={credential.id} className="settings-row">
+                        <div className="settings-label">
+                          <span>{credential.id}</span>
+                          <span className="settings-description">
+                            {credential.kind} · {credential.consumers.join('、') || '暂无消费者'} ·
+                            更新于 {credential.updatedAt ?? '未知'}
+                          </span>
+                          {credential.fieldNames.map((field) => {
+                            const key = `${credential.id}:${field}`
+                            const revealed = revealedCredentialFields[key]
+                            return (
+                              <span key={field} className="settings-description">
+                                {field}: {revealed ?? '••••••••'}
+                              </span>
+                            )
+                          })}
+                        </div>
+                        <div className="settings-control settings-control-inline">
+                          {credential.fieldNames.map((field) => {
+                            const key = `${credential.id}:${field}`
+                            return (
+                              <span
+                                key={field}
+                                className="settings-control settings-control-inline"
+                              >
+                                <button
+                                  type="button"
+                                  disabled={credentialBusy}
+                                  onClick={() => void revealCredentialField(credential.id, field)}
+                                >
+                                  {revealedCredentialFields[key] === undefined ? '显示' : '隐藏'}{' '}
+                                  {field}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={credentialBusy}
+                                  onClick={() =>
+                                    void runCredentialAction(
+                                      () =>
+                                        window.cclinkStudio.credentials.copyField(
+                                          credential.id,
+                                          field,
+                                        ),
+                                      `已复制 ${credential.id}.${field}`,
+                                    )
+                                  }
+                                >
+                                  复制
+                                </button>
+                              </span>
+                            )
+                          })}
+                          <button
+                            type="button"
+                            disabled={credentialBusy}
+                            onClick={() => {
+                              if (
+                                !window.confirm(
+                                  `确认清除 ${credential.consumers.join('、') || credential.id} 的凭证？相关功能将需要重新配置。`,
+                                )
+                              )
+                                return
+                              void runCredentialAction(
+                                () => window.cclinkStudio.credentials.remove(credential.id),
+                                `已清除 ${credential.id}`,
+                              )
+                            }}
+                          >
+                            清除
+                          </button>
+                        </div>
+                      </div>
+                    ),
+                  )}
 
                   {credentialMetadata.length === 0 && (
                     <div className="settings-row">
@@ -1598,7 +1716,7 @@ export function SettingsPage({
         {activeSection === 'git-backup' && (
           <section className="settings-section">
             <p className="settings-description">
-              GitHub 账号与 Token 统一在“API Key 与连接”管理。现有仓库绑定和备份配置保留。
+              GitHub 账号与 Token 统一在“其他服务连接”管理。现有仓库绑定和备份配置保留。
             </p>
             <button
               type="button"
@@ -1727,6 +1845,7 @@ export function SettingsPage({
           </section>
         )}
 
+        {activeSection === 'reminders' && <ReminderPanel />}
         {activeSection === 'voice-input' && (
           <VoiceInputSettings
             settings={settings}

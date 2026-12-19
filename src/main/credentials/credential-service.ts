@@ -1,3 +1,10 @@
+import {
+  linkPrefix,
+  storedConnection,
+  consumers,
+  consumerNames,
+  providerNames,
+} from '../../shared/model-connections'
 import { app, clipboard, shell } from 'electron'
 import { access, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -29,6 +36,7 @@ interface CredentialServiceDependencies {
 }
 
 export class CredentialService {
+  connections?: import('./model-connections').ModelConnections
   private records: Record<string, StoredCredentialRecord> = Object.create(null)
   private state: CredentialStatus = 'unavailable'
   private message: string | undefined
@@ -77,6 +85,19 @@ export class CredentialService {
     }
   }
 
+  /** Commit provider records and the binding changes in one v1 store write. */
+  async updateConnections(
+    change: (records: CredentialFileState['records']) => void,
+  ): Promise<CredentialServiceStatus> {
+    await this.enqueueMutation(async () => {
+      this.assertWritable()
+      const next = cloneRecords(this.records)
+      change(next)
+      await this.save(next)
+    })
+    return this.getStatus()
+  }
+
   listMetadata(): CredentialMetadata[] {
     return Object.entries(this.records)
       .map(([id, record]) => ({
@@ -87,7 +108,7 @@ export class CredentialService {
         updatedAt: record.updatedAt,
         consumers: id.startsWith('browser-http-auth:')
           ? ['浏览器 HTTP Basic 认证', record.fields.origin ?? '']
-          : consumersFor(id),
+          : consumersFor(id, record.fields.connection),
       }))
       .sort((left, right) => left.id.localeCompare(right.id))
   }
@@ -253,7 +274,18 @@ function cloneRecords(
   )
 }
 
-function consumersFor(id: string): string[] {
+function consumersFor(id: string, connection?: string): string[] {
+  if (id.startsWith(linkPrefix)) {
+    try {
+      const item = storedConnection.parse(JSON.parse(connection ?? 'null'))
+      return [
+        providerNames[item.provider],
+        ...consumers.filter((c) => item.bindings[c]).map((c) => consumerNames[c]),
+      ]
+    } catch {
+      return ['模型密钥']
+    }
+  }
   if (id.startsWith('agent:')) return ['Agent']
   if (id === 'git:github') return ['Git 备份', 'Bot 调研', '项目管理']
   if (id.startsWith('git:')) return ['Git 备份']

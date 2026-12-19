@@ -167,6 +167,8 @@ export function UsageTrend({
   const peak =
     Math.max(1, ...[...buckets.values()].map((values) => values.reduce((a, b) => a + b, 0))) * 1.1
   const entries = [...buckets.entries()]
+  // Leave room for the final date, which is aligned to the chart's right edge.
+  const tickStep = Math.max(1, Math.ceil(entries.length / 7))
   return (
     <section className="mu-section">
       <div className="mu-heading">
@@ -249,8 +251,9 @@ export function UsageTrend({
                   {value === 0 && <span className="mu-empty-bar">·</span>}
                 </button>
                 <span className="mu-xlabel">
-                  {index % Math.max(1, Math.ceil(entries.length / 7)) === 0 ||
-                  index === entries.length - 1
+                  {index === 0 ||
+                  index === entries.length - 1 ||
+                  (index % tickStep === 0 && entries.length - index >= 2 * tickStep)
                     ? key.slice(5)
                     : ''}
                 </span>

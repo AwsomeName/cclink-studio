@@ -2,7 +2,13 @@ import { bindIpcParser, bindNoArgsIpc } from './contract'
 import { isExternalToolId, type ExternalToolId } from '../external-tools'
 import { runtimeComponentsIpc, type RuntimeResourceComponentId } from './runtime-components'
 
+import { openCodeActionSchema, type OpenCodeAction } from '../opencode'
 export const runtimeComponentsIpcContracts = {
+  openCode: bindIpcParser(runtimeComponentsIpc.openCode, (args): [OpenCodeAction] => {
+    const input = openCodeActionSchema.safeParse(args[0])
+    if (args.length !== 1 || !input.success) throw Error('OpenCode 参数无效')
+    return [input.data]
+  }),
   getManagedClaudeStatus: bindNoArgsIpc(runtimeComponentsIpc.getManagedClaudeStatus),
   checkManagedClaude: bindNoArgsIpc(runtimeComponentsIpc.checkManagedClaude),
   installManagedClaude: bindNoArgsIpc(runtimeComponentsIpc.installManagedClaude),

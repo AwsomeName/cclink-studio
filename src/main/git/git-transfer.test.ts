@@ -150,3 +150,29 @@ describe('Git diary transfer using real repositories', () => {
     )
   }, 20000)
 })
+
+it('creates a named project copy exclusively and only accepts verified empty repositories', async () => {
+  const { remote, context, git } = await fixture()
+  const input = {
+    action: 'clone',
+    url: remote,
+    destinationParent: state.home,
+    destinationName: 'sszz-admin',
+  } as const
+  const clone = await transferRepository(input, { ...context, allowEmpty: true })
+  expect(clone.workspacePath).toBe(join(state.home, 'sszz-admin'))
+  await expect(transferRepository(input, context)).rejects.toThrow('已有同名')
+  expect(await readFile(join(clone.workspacePath, '日记.md'), 'utf8')).toBe('original')
+  const blank = join(state.home, 'blank.git')
+  await git(state.home, ['init', '--bare', '--initial-branch=main', blank])
+  expect(
+    await transferRepository(
+      { ...input, url: blank, destinationName: 'blank' },
+      { ...context, allowEmpty: true },
+    ),
+  ).toMatchObject({ head: '', branch: 'main' })
+  await git(remote, ['symbolic-ref', 'HEAD', 'refs/heads/missing'])
+  await expect(
+    transferRepository({ ...input, destinationName: 'invalid' }, { ...context, allowEmpty: true }),
+  ).rejects.toThrow()
+})

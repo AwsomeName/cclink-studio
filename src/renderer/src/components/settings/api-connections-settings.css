@@ -1,6 +1,6 @@
 /* Settings navigation and the connection form share the workbench theme. */
 .settings-page .settings-sidebar {
-  width: 212px;
+  width: clamp(180px, 30%, 212px);
   flex-shrink: 0;
   border-right: 1px solid var(--border-color);
   padding: 10px 8px;
@@ -230,6 +230,9 @@
   font-size: 12px;
   margin: 20px 0;
 }
+.opencode-install {
+  margin-bottom: 18px;
+}
 .connections-actions {
   display: flex;
   align-items: center;
@@ -448,6 +451,7 @@
   align-items: flex-start;
 }
 .web-search-radio input {
+  flex: none;
   margin-top: 3px;
   width: auto;
 }

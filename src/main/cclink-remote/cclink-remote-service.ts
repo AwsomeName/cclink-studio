@@ -36,6 +36,7 @@ import {
 } from '../../shared/cclink'
 import type {
   CclinkImageUploadProgress,
+  CclinkSetupCode,
   CclinkRealtimeEvent,
   CclinkRealtimeStatus,
 } from '../../shared/ipc/cclink'
@@ -63,7 +64,7 @@ import { sanitizeDiagnosticText } from '../../shared/diagnostics'
 import { REMOTE_ERROR_CODE, type RemoteError } from '../../shared/remote-error'
 import type { RemoteWorkspaceRef } from '../../shared/workspace-ref'
 import type { TransientImageAttachment } from '../../shared/image-attachment'
-import { callCclinkCloud } from './cloud-function-client'
+import { callCclinkCloud, CclinkCloudError, isTerminalAuthError } from './cloud-function-client'
 import { CclinkAuthService } from './auth-service'
 import { CclinkRequestError, CclinkRequestRouter } from './request-router'
 import { TencentChatAdapter } from './tencent-chat-adapter'
@@ -95,6 +96,7 @@ interface LiveToolApproval {
 }
 
 interface PairedAgentResponse {
+  current_device_paired?: boolean
   agent_id?: string
   name?: string
   hostname?: string
@@ -173,6 +175,9 @@ export class CclinkRemoteService implements RemoteProvider {
   private authorizationUnsubscribe: (() => void) | null = null
   private approvalGeneration = 0
   private connectionGeneration = 0
+  private pairingGeneration = 0
+  private pairingRequest: Promise<CclinkSetupCode> | null = null
+  private serverListGeneration = 0
   private connecting: Promise<CclinkRealtimeStatus> | null = null
   private readonly diagnosticLog = new RemoteDiagnosticLog()
 
@@ -308,22 +313,100 @@ export class CclinkRemoteService implements RemoteProvider {
     return this.connecting
   }
 
+  async generateSetupCode(): Promise<CclinkSetupCode> {
+    if (this.status.state !== 'online' || this.auth.currentSession().accountOnly)
+      throw new Error('请先连接 CCLink 远程服务')
+    if (this.pairingRequest) return this.pairingRequest
+    const request = this.issueSetupCode(this.pairingGeneration)
+    this.pairingRequest = request
+    try {
+      return await request
+    } finally {
+      if (this.pairingRequest === request) this.pairingRequest = null
+    }
+  }
+
+  private async issueSetupCode(generation: number): Promise<CclinkSetupCode> {
+    try {
+      const identity = await this.auth.ensureIdentity()
+      const current = () =>
+        generation === this.pairingGeneration &&
+        this.status.state === 'online' &&
+        this.auth.getIdentity() === identity
+      if (!current()) throw new Error()
+      const started = Date.now()
+      const result = await callCclinkCloud<{
+        setup_code?: string
+        tcb_env?: string
+        expires_in?: number
+      }>(
+        this.baseUrl,
+        'generateSetupCode',
+        {
+          user_id: identity.accountUserId,
+          auth_token: identity.authToken,
+          client_im_user_id: identity.clientImUserId,
+          device_id: identity.deviceId,
+          device_name: identity.deviceName,
+          platform: 'desktop',
+          os: process.platform,
+        },
+        AbortSignal.timeout(15000),
+      )
+      const { setup_code: code, tcb_env: env, expires_in: ttl } = result
+      if (
+        !current() ||
+        typeof code !== 'string' ||
+        !/^CC-[A-Z2-9]{16}$/u.test(code) ||
+        typeof env !== 'string' ||
+        !/^[a-z0-9-]{1,64}$/u.test(env) ||
+        typeof ttl !== 'number' ||
+        !Number.isSafeInteger(ttl) ||
+        ttl < 1 ||
+        ttl > 3600 ||
+        started + ttl * 1000 <= Date.now()
+      )
+        throw new Error()
+      return { code: code + '@' + env, expiresAt: started + ttl * 1000 }
+    } catch (error) {
+      // Neither an upstream error body nor an invalid response may echo a credential over IPC.
+      if (error instanceof CclinkCloudError && error.code === 'TOO_MANY_CODES')
+        throw new Error('未使用的配对码已达上限，请使用已有配对码或等待过期。')
+      if (isTerminalAuthError(error)) throw new Error('登录已失效，请重新登录 CCLink。')
+      throw new Error('未能获取有效配对码，请检查连接后重试。')
+    }
+  }
+
   async listServers(): Promise<CclinkServer[]> {
+    const request = ++this.serverListGeneration
     const identity = await this.auth.ensureIdentity()
+    const checkCurrent = () => {
+      if (request !== this.serverListGeneration || this.auth.getIdentity() !== identity)
+        throw new Error('设备列表已变化，请刷新')
+    }
+    checkCurrent()
     const response = await callCclinkCloud<{
       agents?: PairedAgentResponse[]
       data?: { agents?: PairedAgentResponse[] }
-    }>(this.baseUrl, 'getPairedAgents', {
-      user_id: identity.accountUserId,
-      auth_token: identity.authToken,
-      client_im_user_id: identity.clientImUserId,
-    })
-    const paired = response.agents ?? response.data?.agents ?? []
+    }>(
+      this.baseUrl,
+      'getPairedAgents',
+      {
+        user_id: identity.accountUserId,
+        auth_token: identity.authToken,
+        client_im_user_id: identity.clientImUserId,
+      },
+      AbortSignal.timeout(15000),
+    )
+    checkCurrent()
+    const paired = response.agents ?? response.data?.agents
+    if (!Array.isArray(paired)) throw new Error('未能核对已配对设备，请重试')
+    const next = new Map<string, CclinkServer>()
     for (const item of paired) {
       const id = text(item.agent_id)
-      if (!id) continue
+      if (!id || item.current_device_paired !== true) continue
       const current = this.servers.get(id)
-      this.servers.set(id, {
+      next.set(id, {
         id,
         name: text(item.name) || text(item.hostname) || id,
         hostname: text(item.hostname) || text(item.name) || id,
@@ -338,7 +421,9 @@ export class CclinkRemoteService implements RemoteProvider {
         workspaces: current?.workspaces ?? [],
       })
     }
+    this.servers = next
     if (this.status.state === 'online') await this.refreshOnlineMetadata()
+    checkCurrent()
     return [...this.servers.values()].sort(
       (a, b) => Number(b.status === 'online') - Number(a.status === 'online'),
     )
@@ -1856,6 +1941,8 @@ export class CclinkRemoteService implements RemoteProvider {
 
   async disconnect(): Promise<void> {
     this.connectionGeneration++
+    this.servers.clear()
+    this.serverListGeneration++
     this.connecting = null
     this.approvalGeneration += 1
     this.liveToolApprovals.clear()
@@ -3171,6 +3258,9 @@ export class CclinkRemoteService implements RemoteProvider {
 
   private updateStatus(status: CclinkRealtimeStatus): void {
     if (this.status.state === 'online' && status.state !== 'online') {
+      this.pairingRequest = null
+      this.pairingGeneration++
+      this.serverListGeneration++
       this.approvalGeneration += 1
       this.liveToolApprovals.clear()
     }

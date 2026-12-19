@@ -1,5 +1,6 @@
 import { useState, useRef } from 'react'
 import { createPortal } from 'react-dom'
+import { useWorkspaceOpenStore } from '../workspace-open/workspace-open-store'
 import { IconPlus } from '../../components/common/Icons'
 import { openWorkspaceRef } from '../workspace-open/workspace-open-controller'
 import { showWorkspaceHome } from '../workspace-open/workspace-home-navigation'
@@ -65,6 +66,7 @@ export function CustomSpaceDialog({ disabled }: { disabled: boolean }) {
       await useWorkspaceStore.getState().refreshSettings()
       showWorkspaceHome(ref)
       modal.current?.close()
+      useWorkspaceOpenStore.getState().close()
       setName('')
       setUrl('')
       setRepo('')
@@ -81,7 +83,7 @@ export function CustomSpaceDialog({ disabled }: { disabled: boolean }) {
       <button
         type="button"
         disabled={disabled || busy}
-        className="project-strip-item project-strip-space custom-add"
+        className="wo-link"
         aria-label="新建自定义空间"
         title="新建自定义空间"
         onClick={() => {
@@ -90,6 +92,9 @@ export function CustomSpaceDialog({ disabled }: { disabled: boolean }) {
         }}
       >
         <IconPlus size={16} />
+        <span>
+          新建自定义空间<small>原有受保护目录 · 支持导入和新建 GitHub 私有仓库</small>
+        </span>
       </button>
       {createPortal(
         <dialog

@@ -18,8 +18,15 @@
 
 .external-tool-title {
   display: flex;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
   align-items: center;
   gap: 10px;
+}
+
+.external-tool-title > strong {
+  min-width: 0;
+  white-space: normal;
 }
 
 .external-tool-purpose,
@@ -72,6 +79,17 @@
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 6px;
+}
+
+@container settings-content (max-width: 600px) {
+  .external-tool-card {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .external-tool-actions {
+    justify-content: flex-start;
+  }
 }
 
 .external-tools-section {

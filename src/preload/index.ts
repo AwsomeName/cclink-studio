@@ -59,6 +59,7 @@ import {
   scheduledTasksIpc,
   scheduledTasksIpcEvents,
   parseScheduledTasksChangedEvent,
+  parseReminderEvent,
   type ScheduledTasksApiContract,
 } from '../shared/scheduled-task/scheduled-task-contract'
 import { agentApi } from './agent-api'
@@ -181,6 +182,7 @@ const authApi: AuthApiContract = {
 }
 
 const cclinkApi: CclinkApiContract = {
+  generateSetupCode: () => invokeIpcContract(cclinkIpc.generateSetupCode),
   listServers: () => invokeIpcContract(cclinkIpc.listServers),
   connectRealtime: (...args) => invokeIpcContract(cclinkIpc.connectRealtime, ...args),
   getRealtimeStatus: () => invokeIpcContract(cclinkIpc.getRealtimeStatus),
@@ -242,6 +244,7 @@ const remoteApi: RemoteApiContract = {
 }
 
 const credentialsApi: CredentialsApiContract = {
+  connections: (input) => invokeIpcContract(credentialsIpc.connections, input),
   listMetadata: () => invokeIpcContract(credentialsIpc.listMetadata),
   getStatus: () => invokeIpcContract(credentialsIpc.getStatus),
   set: (input) => invokeIpcContract(credentialsIpc.set, input),
@@ -255,6 +258,7 @@ const credentialsApi: CredentialsApiContract = {
 }
 
 const runtimeComponentsApi: RuntimeComponentsApiContract = {
+  openCode: (input) => invokeIpcContract(runtimeComponentsIpc.openCode, input),
   getManagedClaudeStatus: () => invokeIpcContract(runtimeComponentsIpc.getManagedClaudeStatus),
   checkManagedClaude: () => invokeIpcContract(runtimeComponentsIpc.checkManagedClaude),
   installManagedClaude: () => invokeIpcContract(runtimeComponentsIpc.installManagedClaude),
@@ -284,6 +288,15 @@ const runtimeComponentsApi: RuntimeComponentsApiContract = {
 }
 
 const scheduledTasksApi: ScheduledTasksApiContract = {
+  reminder: (input) => invokeIpcContract(scheduledTasksIpc.reminder, input),
+  onReminder: (callback) => {
+    const handler = (_event: Electron.IpcRendererEvent, value: unknown) => {
+      const event = parseReminderEvent(value)
+      if (event) callback(event)
+    }
+    ipcRenderer.on(scheduledTasksIpcEvents.reminder, handler)
+    return () => ipcRenderer.removeListener(scheduledTasksIpcEvents.reminder, handler)
+  },
   inspect: (workspacePath) => invokeIpcContract(scheduledTasksIpc.inspect, workspacePath),
   list: (workspacePath) => invokeIpcContract(scheduledTasksIpc.list, workspacePath),
   get: (workspacePath, taskId) => invokeIpcContract(scheduledTasksIpc.get, workspacePath, taskId),

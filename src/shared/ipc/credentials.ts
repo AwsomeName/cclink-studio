@@ -1,3 +1,4 @@
+import type { ConnectionAction, ConnectionResult } from '../model-connections'
 import { defineIpcCall } from './contract'
 
 export type CredentialStatus = 'ready' | 'degraded' | 'conflict' | 'unavailable' | 'failed'
@@ -42,6 +43,7 @@ export interface CredentialFieldResult extends CredentialOperationResult {
 }
 
 export interface CredentialsApiContract {
+  connections(input: ConnectionAction): Promise<ConnectionResult>
   listMetadata(): Promise<CredentialMetadataResult>
   getStatus(): Promise<CredentialServiceStatus>
   set(input: SetCredentialInput): Promise<CredentialOperationResult>
@@ -55,6 +57,7 @@ export interface CredentialsApiContract {
 }
 
 export const credentialsIpc = {
+  connections: defineIpcCall<[ConnectionAction], ConnectionResult>('credentials:connections'),
   listMetadata: defineIpcCall<[], CredentialMetadataResult>('credentials:listMetadata'),
   getStatus: defineIpcCall<[], CredentialServiceStatus>('credentials:getStatus'),
   set: defineIpcCall<[SetCredentialInput], CredentialOperationResult>('credentials:set'),

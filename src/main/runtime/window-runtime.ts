@@ -88,7 +88,11 @@ export function createWindowRuntime(
     runtime.mainWindow,
     () => runtime.workspaceStateService?.getActiveLocalWorkspace().workspacePath ?? null,
   )
-  registerWindowIpc(runtime.mainWindow, runtime.trustedRendererGuard, runtime.windowRecorder)
+  runtime.enterFullscreenAfterUpdate = registerWindowIpc(
+    runtime.mainWindow,
+    runtime.trustedRendererGuard,
+    runtime.windowRecorder,
+  )
   if (runtime.personalizationService) {
     // 启动页就要用到名称和图标，因此随窗口一起注册，不等后续服务。
     registerPersonalizationIpc(runtime.personalizationService, runtime.trustedRendererGuard)
@@ -135,6 +139,7 @@ export function handleMainWindowClosed(
     runtime.workbenchWindowService?.closeWindow('main')
   }
   runtime.mainWindow = null
+  runtime.enterFullscreenAfterUpdate = null
   try {
     runtime.detachableBrowserWindows?.destroy()
   } catch (error) {
@@ -183,6 +188,7 @@ export async function destroyWindowRuntime(runtime: CclinkStudioRuntimeState): P
   })
 
   runtime.mainWindow = null
+  runtime.enterFullscreenAfterUpdate = null
   runtime.detachableBrowserWindows = null
   runtime.browserRecoveryHosts = null
   runtime.workbenchWindowService = null

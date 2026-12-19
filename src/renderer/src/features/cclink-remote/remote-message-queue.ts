@@ -1,4 +1,5 @@
 import { useCclinkStore } from '../../stores/cclink-store'
+import { editingLastQueuedMessage } from '../agent-conversations/conversation-queue'
 import { useWorkspaceStore } from '../../stores/workspace-store'
 
 /** One application subscription; both panel layouts only project the CCLink-owned queue. */
@@ -19,7 +20,8 @@ export function installRemoteMessageQueue(): () => void {
   }
   const unsubscribe = useCclinkStore.subscribe((state, previous) => {
     if (state.realtime.state !== 'online' && previous.realtime.state === 'online') {
-      for (const key of Object.keys(state.remoteMessageQueues)) {
+      for (const [key, queue] of Object.entries(state.remoteMessageQueues)) {
+        if (editingLastQueuedMessage(queue)) continue
         state.pauseRemoteMessageQueue(key, '远程连接已中断，请恢复连接并核对执行结果后继续队列')
       }
     }

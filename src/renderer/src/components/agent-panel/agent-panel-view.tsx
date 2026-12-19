@@ -1,3 +1,4 @@
+import { registerMessagePanel } from '../../features/context-actions/message-panel-target'
 import { useFixedSpacesStore } from '../../features/workspace-open/fixed-spaces-store'
 import { showWorkspaceHome } from '../../features/workspace-open/workspace-home-navigation'
 import { useWorkspaceStore } from '../../stores/workspace-store'
@@ -5,6 +6,8 @@ import { AiReviews } from '../AiReviews'
 import { ConversationTitleEditor } from '../../features/agent-conversations/conversation-title-editor'
 import {
   Fragment,
+  useId,
+  useLayoutEffect,
   createContext,
   useContext,
   useCallback,
@@ -34,21 +37,16 @@ import { ConversationMessageRenderer } from '../common/ConversationMessageRender
 import {
   IconCheck,
   IconChevronDown,
-  IconCircle,
   IconClipboard,
   IconError,
   IconMonitor,
-  IconPaperclip,
   IconPencil,
-  IconPlus,
-  IconRefresh,
   IconRobot,
   IconSend,
   IconSparkle,
   IconStop,
   IconTool,
 } from '../common/Icons'
-import { FloatingSurface } from '../common/FloatingSurface'
 import { AgentContextBar } from '../../features/agent-conversations/agent-context-bar'
 import {
   ResourceCandidateMenu,
@@ -67,15 +65,13 @@ import { ImageAttachmentStrip } from '../../features/agent-conversations/image-a
 import type { AgentImageAttachment } from '@shared/ipc/agent'
 import {
   AgentComposerToolbarView,
+  IDLE_COMPACTION,
   useComposerMenu,
   AgentContextUsageControl,
   resolveCompactContextUsageTone,
   type AgentComposerToolbarProps,
 } from '../../features/agent-composer/AgentComposerToolbar'
 import { useConversationScroll } from '../../features/agent-conversations/use-conversation-scroll'
-import { AGENT_IMAGE_ACCEPT } from '../../features/agent-conversations/image-attachments'
-import { AgentPermissionModeMenu } from '../../features/agent-composer/agent-permission-mode-menu'
-import type { PermissionMode } from '../../types'
 import {
   QueuedMessageList,
   type QueuedMessageListModel,
@@ -91,15 +87,10 @@ export interface AgentPanelCapability {
   reason?: string
 }
 
-export interface AgentPanelSelect {
-  label: string
-  value: string
-  options: Array<{ value: string; label: string; detail?: string; disabled?: boolean }>
-  onChange(value: string): void
-}
 export interface AgentPanelHeaderModel {
   editTitle?: { id: string; annotation?: string; save: (title: string, note: string) => void }
   title: string
+  device?: { name: string; detail: string }
   runtimeLabel: string
   status: {
     tone: AgentPanelStatusTone
@@ -241,27 +232,24 @@ export interface AgentPanelComposerEnhancements {
     items: AgentImageAttachment[]
     onRemove(id: string): void
     onApprove?: (image: AgentImageAttachment) => void
-    preparation?: { busy: boolean; error?: string; cancel(): void }
+    preparation?: { blocked?: boolean; busy: boolean; error?: string; cancel(): void }
   }
 }
 
 export interface AgentPanelComposerModel {
   commandTarget?: {
-    codexHost?: boolean
+    host?: string
     epoch?: string
     conversationId: string
     runId: string | null
     workspaceKey: string | null
   }
   queue?: QueuedMessageListModel
-  allowQueueWhileRunning?: boolean
   submitLabel?: string
   hint?: string
   voiceDisabled?: boolean
   value: string
   placeholder: string
-  /** Accessible name of the input when the placeholder alone is not a stable label. */
-  inputLabel?: string
   canSubmit: boolean
   submitting: boolean
   disabled?: boolean
@@ -277,7 +265,7 @@ export interface AgentPanelComposerModel {
     label: string
     description: string
     capability: AgentPanelCapability
-    onExecute(): void | Promise<void>
+    onExecute?(): void | Promise<void>
   }>
   uploadProgress?: { label: string; percent: number }
   onKeyDownBeforeSubmit?(event: KeyboardEvent<HTMLTextAreaElement>): boolean
@@ -285,36 +273,8 @@ export interface AgentPanelComposerModel {
   onDragOver?: DragEventHandler<HTMLTextAreaElement>
   onDrop?: DragEventHandler<HTMLTextAreaElement>
   enhancements?: AgentPanelComposerEnhancements
-  actionBar:
-    | {
-        /** Text-only conversation whose runtime and permissions are fixed elsewhere. */
-        kind: 'simple'
-        selector?: AgentPanelSelect
-        action?: AgentPanelActivityAction
-        hint: string
-        /** Where the AI runs; shown in the card's top slot of the side chat. */
-        location?: { label: string; detail: string }
-        /** Shown only when the runtime accepts images; files go through the panel's own import. */
-        addImages?: { disabled?: boolean; onAdd(files: File[]): void }
-      }
-    | {
-        kind: 'local'
-        toolbar: Omit<AgentComposerToolbarProps, 'sendButton' | 'canSend'>
-      }
-    | {
-        kind: 'remote'
-        runtimeLabel: string
-        permissionMode?: PermissionMode
-        onPermissionModeChange?(mode: PermissionMode): void
-        onAddImages?: (files: File[]) => void
-        capabilities: {
-          addContext: AgentPanelCapability
-          role: AgentPanelCapability
-          permissionMode: AgentPanelCapability
-          contextUsage: AgentPanelCapability
-          runtime: AgentPanelCapability
-        }
-      }
+  toolbar: Omit<AgentComposerToolbarProps, 'sendButton' | 'compact' | 'renderContextUsage'>
+  reviewConversationId?: string
 }
 
 export interface AgentPanelViewModel {
@@ -329,6 +289,7 @@ export interface AgentPanelViewModel {
   timeline: AgentPanelTimelineItem[]
   empty: AgentPanelEmptyModel
   composer: AgentPanelComposerModel
+  restoreArchived?: () => void
   costLabel?: string | null
   onOpenFilePath?: (path: string) => void
 }
@@ -413,6 +374,42 @@ export const AgentPanelTimelineNotices = createContext<TimelineNotice[]>([])
 export function AgentPanelView({ model }: { model: AgentPanelViewModel }): ReactElement {
   const renderHeader = useContext(AgentPanelHeaderOverride)
   const mainRef = useRef<HTMLDivElement>(null)
+  const panelId = useId() + ':' + model.timelineKey
+  useLayoutEffect(() => {
+    const generation = useWorkspaceStore.getState().generation
+    return registerMessagePanel(panelId, (target) => {
+      const root = mainRef.current
+      if (
+        !root?.isConnected ||
+        root.closest('[inert],[hidden]') ||
+        generation !== useWorkspaceStore.getState().generation
+      )
+        return null
+      const item = model.timeline.find(
+        (entry) =>
+          entry.kind === 'message' &&
+          entry.message.id === target.messageId &&
+          entry.conversationId === target.conversationId &&
+          entry.workspaceKey === target.workspaceKey,
+      )
+      if (item?.kind !== 'message') return null
+      const composer = model.composer
+      return {
+        message: item.message,
+        quote:
+          model.restoreArchived || composer.disabled
+            ? undefined
+            : (text: string) => {
+                const current = composer.value
+                const next = current + (current.trim() ? '\n\n' : '') + text + '\n\n'
+                if (composer.maxLength && next.length > composer.maxLength)
+                  throw new Error('引用后超过消息长度限制')
+                composer.onChange(next)
+                root.querySelector<HTMLTextAreaElement>('.agent-input')?.focus()
+              },
+      }
+    })
+  }, [panelId, model])
   const notices = useContext(AgentPanelTimelineNotices)
   const timeline = notices.length
     ? [...model.timeline, ...notices].sort((a, b) => timelineTime(a) - timelineTime(b))
@@ -427,10 +424,7 @@ export function AgentPanelView({ model }: { model: AgentPanelViewModel }): React
     )
     .concat(model.permissions.map((permission) => permission.id))
     .join('|')
-  // CodexHost chats look the same as local ones; only CCLink's own remote toolbar keeps the old chrome.
-  const compact =
-    model.variant === 'side' &&
-    (model.runtime === 'local' || model.composer.actionBar.kind === 'simple')
+  const compact = model.variant === 'side'
   const conversationScroll = useConversationScroll(model.timelineKey, timelineRevision)
 
   return (
@@ -448,6 +442,8 @@ export function AgentPanelView({ model }: { model: AgentPanelViewModel }): React
         {!compact && model.contextChips.length > 0 && <ContextBar chips={model.contextChips} />}
         <NoticePermissionArea notices={model.notices} activities={[]} permissions={[]} />
         <MessageTimeline
+          key={`timeline:${model.timelineKey}`}
+          panelId={panelId}
           items={timeline}
           empty={compact ? undefined : model.empty}
           showAuthor={compact}
@@ -461,11 +457,27 @@ export function AgentPanelView({ model }: { model: AgentPanelViewModel }): React
           onOpenFilePath={model.onOpenFilePath}
         />
         {model.costLabel ? <div className="agent-cost">{model.costLabel}</div> : null}
-        {model.composer.commandTarget?.conversationId &&
-          !model.composer.commandTarget.codexHost && (
-            <AiReviews conversationId={model.composer.commandTarget.conversationId} />
-          )}
-        <ComposerFrame compact={compact} model={model.composer} mainRef={mainRef} />
+        {model.restoreArchived ? (
+          <div className="conversation-archive-composer">
+            这个工作会话已归档。恢复后才能继续发送消息。
+            <button type="button" onClick={model.restoreArchived}>
+              恢复会话
+            </button>
+          </div>
+        ) : (
+          <>
+            {model.composer.reviewConversationId && (
+              <AiReviews conversationId={model.composer.reviewConversationId} />
+            )}
+            <ComposerFrame
+              key={model.timelineKey}
+              compact={compact}
+              model={model.composer}
+              mainRef={mainRef}
+              followLatest={conversationScroll.followLatest}
+            />
+          </>
+        )}
       </div>
     </div>
   )
@@ -485,6 +497,12 @@ export function PanelHeader({
     : model.diagnostics.label
   const statusAndDiagnostics = (
     <>
+      {model.device && (
+        <span className="agent-input-location" title={model.device.detail}>
+          <IconMonitor size={12} />
+          <span>{model.device.name}</span>
+        </span>
+      )}
       <div
         className={`agent-panel-status ${model.status.tone}`}
         role="status"
@@ -509,102 +527,77 @@ export function PanelHeader({
       ) : null}
     </>
   )
-  if (compact) {
-    const isEditing = Boolean(model.editTitle && editing === model.editTitle.id)
-    const hasNote = Boolean(model.editTitle?.annotation)
-    return (
-      <header className="agent-panel-header" data-agent-landmark="header">
-        {isEditing && model.editTitle ? (
-          <ConversationTitleEditor
-            key={editing!}
-            title={model.title}
-            annotation={model.editTitle.annotation}
-            onCancel={() => setEditing(null)}
-            onSave={(title, note) => {
-              model.editTitle?.save(title, note)
-              setEditing(null)
-            }}
-          />
-        ) : (
-          <div className={`agent-panel-header-main${hasNote ? ' has-note' : ''}`}>
-            <div className="agent-panel-heading">
-              {model.editTitle ? (
-                <>
-                  <button
-                    type="button"
-                    className="conversation-edit-title"
-                    title="编辑标题与标注"
-                    onClick={() => setEditing(model.editTitle!.id)}
-                  >
-                    <strong title={model.title}>{model.title}</strong>
-                    <span className="agent-chat-edit-icon" aria-hidden="true">
-                      <IconPencil size={12} />
-                    </span>
-                  </button>
-                  {model.editTitle.annotation && (
-                    <button
-                      type="button"
-                      className="agent-chat-note"
-                      title={`个人标注（点击编辑）：${model.editTitle.annotation}`}
-                      onClick={() => setEditing(model.editTitle!.id)}
-                    >
-                      <span>{model.editTitle.annotation}</span>
-                    </button>
-                  )}
-                </>
-              ) : (
-                <strong className="agent-chat-title-readonly" title={model.title}>
-                  {model.title}
-                </strong>
-              )}
-            </div>
+  const edit = model.editTitle
+  const editor =
+    edit && editing === edit.id ? (
+      <ConversationTitleEditor
+        key={edit.id}
+        title={model.title}
+        annotation={edit.annotation}
+        onCancel={() => setEditing(null)}
+        onSave={(title, note) => {
+          edit.save(title, note)
+          setEditing(null)
+        }}
+      />
+    ) : null
+  const title = edit ? (
+    <>
+      <button
+        type="button"
+        className="conversation-edit-title"
+        title="编辑标题与标注"
+        onClick={() => setEditing(edit.id)}
+      >
+        <strong title={model.title}>{model.title}</strong>
+        <span className="agent-chat-edit-icon" aria-hidden="true">
+          <IconPencil size={12} />
+        </span>
+      </button>
+      {edit.annotation && (
+        <button
+          type="button"
+          className="agent-chat-note"
+          title={`个人标注（点击编辑）：${edit.annotation}`}
+          onClick={() => setEditing(edit.id)}
+        >
+          <span>{edit.annotation}</span>
+        </button>
+      )}
+    </>
+  ) : (
+    <strong
+      className="agent-chat-title-readonly"
+      title={compact ? model.title + ' · 当前会话不支持修改标题' : '当前会话不支持修改标题'}
+    >
+      {model.title}
+    </strong>
+  )
+  const heading = (
+    <div className="agent-panel-heading">
+      {editor ?? title}
+      {!compact && <span>{model.runtimeLabel}</span>}
+    </div>
+  )
+  return (
+    <header className="agent-panel-header" data-agent-landmark="header">
+      {compact ? (
+        (editor ?? (
+          <div className={`agent-panel-header-main${edit?.annotation ? ' has-note' : ''}`}>
+            {heading}
             <div className="agent-panel-header-actions">
               <OtherSessionUpdates />
               {statusAndDiagnostics}
             </div>
           </div>
-        )}
-      </header>
-    )
-  }
-
-  return (
-    <header className="agent-panel-header" data-agent-landmark="header">
-      <IconRobot size={15} />
-      <div className="agent-panel-heading">
-        {model.editTitle ? (
-          editing === model.editTitle.id ? (
-            <ConversationTitleEditor
-              key={editing}
-              title={model.title}
-              annotation={model.editTitle.annotation}
-              onCancel={() => setEditing(null)}
-              onSave={(title, note) => {
-                model.editTitle?.save(title, note)
-                setEditing(null)
-              }}
-            />
-          ) : (
-            <>
-              <button
-                type="button"
-                className="conversation-edit-title"
-                title="编辑标题与标注"
-                onClick={() => setEditing(model.editTitle!.id)}
-              >
-                <strong>{model.title}</strong> <span aria-hidden="true">✎</span>
-              </button>
-              {model.editTitle.annotation && (
-                <span className="agent-chat-note">{model.editTitle.annotation}</span>
-              )}
-            </>
-          )
-        ) : (
-          <strong>{model.title}</strong>
-        )}
-        <span>{model.runtimeLabel}</span>
-      </div>
-      {statusAndDiagnostics}
+        ))
+      ) : (
+        <>
+          <IconRobot size={15} />
+          {heading}
+          {statusAndDiagnostics}
+        </>
+      )}
     </header>
   )
 }
@@ -794,6 +787,7 @@ function PersonalizationLink({ workspaceKey }: { workspaceKey: string | null }) 
 }
 
 export function MessageTimeline({
+  panelId,
   items,
   empty,
   showAuthor = false,
@@ -806,6 +800,7 @@ export function MessageTimeline({
   onTouchStart,
   onOpenFilePath,
 }: {
+  panelId?: string
   items: AgentPanelTimelineItem[]
   empty?: AgentPanelEmptyModel
   showAuthor?: boolean
@@ -838,6 +833,7 @@ export function MessageTimeline({
             return (
               <Fragment key={item.id}>
                 <ConversationMessageRenderer
+                  panelId={panelId}
                   detached={item.detached}
                   showAuthor={showAuthor}
                   message={item.message}
@@ -1039,7 +1035,9 @@ export function ComposerFrame({
   compact = false,
   model,
   mainRef,
+  followLatest,
 }: {
+  followLatest(): void
   model: AgentPanelComposerModel
   mainRef: Ref<HTMLDivElement>
   compact?: boolean
@@ -1112,11 +1110,18 @@ export function ComposerFrame({
     [clampHeight],
   )
 
+  const resource = model.enhancements?.resourceCandidates
+  const skill = model.enhancements?.skillCandidates
+  const picker = resource?.open ? resource : skill?.open ? skill : undefined
+  useEffect(() => {
+    if (picker && picker.selectedIndex >= picker.items.length && picker.selectedIndex !== 0)
+      picker.onActiveIndexChange(Math.max(0, picker.items.length - 1))
+  }, [picker])
   const submit = useCallback(() => {
-    if (model.disabled || (model.submitting && !model.allowQueueWhileRunning) || !model.canSubmit)
-      return
+    if (model.disabled || !model.canSubmit) return
+    followLatest()
     void model.onSubmit()
-  }, [model])
+  }, [model, followLatest])
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -1140,6 +1145,28 @@ export function ComposerFrame({
         event.preventDefault()
         return
       }
+      if (picker) {
+        const count = picker.items.length
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          picker.onRequestClose()
+          return
+        }
+        if (count && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+          event.preventDefault()
+          picker.onActiveIndexChange(
+            (picker.selectedIndex + count + (event.key === 'ArrowUp' ? -1 : 1)) % count,
+          )
+          return
+        }
+        if (count && isAgentComposerCandidateSelectionKey(event)) {
+          event.preventDefault()
+          if (resource?.open)
+            resource.onPick(resource.items[resource.selectedIndex] ?? resource.items[0])
+          else if (skill?.open) skill.onPick(skill.items[skill.selectedIndex] ?? skill.items[0])
+          return
+        }
+      }
       const handledBeforeSubmit = model.onKeyDownBeforeSubmit?.(event) ?? false
       const decision = resolveAgentComposerKeyDecision({
         key: event.key,
@@ -1147,29 +1174,24 @@ export function ComposerFrame({
         isComposing: false,
         keyCode: event.nativeEvent.keyCode,
         handledBeforeSubmit,
-        canSubmit:
-          !model.disabled &&
-          (!model.submitting || Boolean(model.allowQueueWhileRunning)) &&
-          model.canSubmit,
+        canSubmit: !model.disabled && model.canSubmit,
       })
       if (decision !== 'submit' && decision !== 'block-submit') return
       event.preventDefault()
       if (decision === 'submit') submit()
     },
-    [model, submit, voice.active],
+    [model, submit, voice.active, picker, resource, skill],
   )
 
   const enhancements = model.enhancements
-  const localToolbar = model.actionBar.kind === 'local' ? model.actionBar.toolbar : null
-  const location = model.actionBar.kind === 'simple' ? model.actionBar.location : undefined
-  const toolbarMenu = useComposerMenu(localToolbar?.menuRequest)
-  const showCompactTopSlot =
-    compact &&
-    Boolean(localToolbar || enhancements?.mountedResources || enhancements?.mountedSkills)
-  const compactContextTone =
-    compact && localToolbar
-      ? resolveCompactContextUsageTone(localToolbar.contextUsage, localToolbar.contextCompaction)
-      : 'normal'
+  const toolbar = model.toolbar
+  const toolbarMenu = useComposerMenu(toolbar.menuRequest)
+  const compactContextTone = compact
+    ? resolveCompactContextUsageTone(
+        toolbar.contextUsage ?? null,
+        toolbar.contextCompaction ?? IDLE_COMPACTION,
+      )
+    : 'normal'
   const cardToneClass =
     compactContextTone === 'critical'
       ? ' tone-critical'
@@ -1177,9 +1199,13 @@ export function ComposerFrame({
         ? ' tone-warning'
         : ''
   const handleOpenResourceMenuFromSlot = useCallback(() => {
-    localToolbar?.onOpenResourceMenu()
+    if (!toolbar.onOpenResourceMenu) {
+      toolbarMenu.setOpenMenu('add')
+      return
+    }
+    toolbar.onOpenResourceMenu()
     requestAnimationFrame(() => textareaRef.current?.focus())
-  }, [localToolbar])
+  }, [toolbar, toolbarMenu])
   return (
     <>
       <div
@@ -1207,7 +1233,7 @@ export function ComposerFrame({
         className={`agent-composer-wrap ${height === null ? '' : 'resized'}`}
         style={height === null ? undefined : { height }}
         data-agent-landmark="composer"
-        data-agent-command-host={model.commandTarget?.codexHost ? 'codexhost' : undefined}
+        data-agent-command-host={model.commandTarget?.host}
         data-agent-command-epoch={model.commandTarget?.epoch}
         data-agent-command-conversation={model.commandTarget?.conversationId}
         data-agent-command-run={model.commandTarget?.runId ?? undefined}
@@ -1233,11 +1259,12 @@ export function ComposerFrame({
             onRequestClose={enhancements.skillCandidates.onRequestClose}
           />
         ) : null}
-        {!compact && enhancements?.mountedResources ? (
+        {!compact ? (
           <MountedResourceBar
-            resources={enhancements.mountedResources.items}
-            onRemove={enhancements.mountedResources.onRemove}
-            onOpen={enhancements.mountedResources.onOpen}
+            unavailableReason={toolbar.onOpenResourceMenu ? undefined : '当前会话不支持挂资源'}
+            resources={enhancements?.mountedResources?.items ?? []}
+            onRemove={(id) => enhancements?.mountedResources?.onRemove(id)}
+            onOpen={enhancements?.mountedResources?.onOpen}
           />
         ) : null}
         {!compact && enhancements?.mountedSkills ? (
@@ -1248,15 +1275,7 @@ export function ComposerFrame({
           />
         ) : null}
         <div className={`agent-input-card${cardToneClass}`}>
-          {compact && location ? (
-            <div className="agent-input-top-slot">
-              <span className="agent-input-location" title={location.detail}>
-                <IconMonitor size={12} />
-                <span>{location.label}</span>
-              </span>
-            </div>
-          ) : null}
-          {showCompactTopSlot ? (
+          {compact ? (
             <div className={`agent-input-top-slot${cardToneClass}`}>
               <MountedResourceBar
                 compact
@@ -1266,20 +1285,24 @@ export function ComposerFrame({
                 skills={enhancements?.mountedSkills?.items ?? []}
                 availableSkills={enhancements?.mountedSkills?.availableSkills ?? []}
                 onRemoveSkill={(skill) => enhancements?.mountedSkills?.onRemove(skill)}
+                unavailableReason={
+                  toolbar.onOpenResourceMenu
+                    ? undefined
+                    : '当前会话不支持挂资源，点击查看可添加内容'
+                }
                 onOpenResourceMenu={handleOpenResourceMenuFromSlot}
               />
-              {localToolbar ? (
-                <AgentContextUsageControl
-                  compact
-                  contextUsage={localToolbar.contextUsage}
-                  contextCompaction={localToolbar.contextCompaction}
-                  canCompact={localToolbar.canCompact}
-                  runtimeBinding={localToolbar.runtimeBinding}
-                  onCompactContext={localToolbar.onCompactContext}
-                  open={toolbarMenu.openMenu === 'context'}
-                  onOpenChange={(open) => toolbarMenu.setOpenMenu(open ? 'context' : null)}
-                />
-              ) : null}
+
+              <AgentContextUsageControl
+                compact
+                contextUsage={toolbar.contextUsage ?? null}
+                contextCompaction={toolbar.contextCompaction ?? IDLE_COMPACTION}
+                canCompact={toolbar.canCompact ?? false}
+                runtimeBinding={toolbar.runtime.management?.runtimeBinding}
+                onCompactContext={toolbar.onCompactContext}
+                open={toolbarMenu.openMenu === 'context'}
+                onOpenChange={(open) => toolbarMenu.setOpenMenu(open ? 'context' : null)}
+              />
             </div>
           ) : null}
           {enhancements?.images ? (
@@ -1302,7 +1325,7 @@ export function ComposerFrame({
           <textarea
             ref={setTextareaRef}
             className="agent-input"
-            aria-label={model.inputLabel}
+            aria-label="对话消息"
             value={model.value}
             disabled={model.disabled}
             maxLength={model.maxLength}
@@ -1325,91 +1348,16 @@ export function ComposerFrame({
             voice={model.voiceDisabled ? undefined : voice}
           />
         </div>
-        {model.allowQueueWhileRunning && (model.hint || model.queue?.pauseReason) ? (
+        {model.hint || model.queue?.pauseReason ? (
           <p className="agent-composer-queue-hint">
-            {model.hint || '队列已暂停，点击「继续队列」后发送。'}
+            {model.hint ||
+              (model.queue?.items.length
+                ? '队列已暂停，点击「继续队列」后发送。'
+                : '队列已暂停。加入队列后，点击「继续队列」发送。')}
           </p>
         ) : null}
       </div>
     </>
-  )
-}
-
-/** The AI choice of a conversation that has not started, in the same menu style as local chats. */
-function SimpleRuntimeMenu({
-  selector,
-  action,
-}: {
-  selector: AgentPanelSelect
-  action?: AgentPanelActivityAction
-}): ReactElement {
-  const anchorRef = useRef<HTMLDivElement>(null)
-  const [open, setOpen] = useState(false)
-  const selected = selector.options.find((option) => option.value === selector.value)
-  const unavailable = selector.options.filter((option) => option.disabled)
-  const renderOption = (option: AgentPanelSelect['options'][number]): ReactElement => (
-    <button
-      key={option.value}
-      type="button"
-      className={option.value === selector.value ? 'selected' : ''}
-      data-runtime-option={option.value}
-      disabled={option.disabled}
-      title={option.detail ?? option.label}
-      onClick={() => {
-        setOpen(false)
-        selector.onChange(option.value)
-      }}
-    >
-      <IconRobot size={13} />
-      <span>
-        <strong>{option.label}</strong>
-        {option.detail && <em>{option.detail}</em>}
-      </span>
-      {option.value === selector.value && <IconCheck size={11} />}
-    </button>
-  )
-  return (
-    <div className="agent-composer-menu-wrap" ref={anchorRef}>
-      <button
-        type="button"
-        className="agent-model-btn"
-        data-agent-action="runtime"
-        aria-label={selector.label}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        title={selector.label}
-        onClick={() => setOpen(!open)}
-      >
-        <span className="agent-runtime-label">{selected?.label ?? selector.label}</span>
-        <IconChevronDown size={12} />
-      </button>
-      <FloatingSurface
-        anchorRef={anchorRef}
-        open={open}
-        placement="top-end"
-        className="agent-composer-menu agent-runtime-menu align-right"
-        style={{ maxHeight: 360 }}
-        role="dialog"
-        onRequestClose={() => setOpen(false)}
-      >
-        <div className="agent-composer-menu-title">{selector.label}</div>
-        {selector.options.filter((option) => !option.disabled).map(renderOption)}
-        {action && (
-          <button type="button" disabled={action.disabled} onClick={action.onInvoke}>
-            <IconRefresh size={13} />
-            <span>
-              <strong>{action.label}</strong>
-            </span>
-          </button>
-        )}
-        {unavailable.length > 0 && (
-          <>
-            <div className="agent-composer-menu-title">暂不可用</div>
-            {unavailable.map(renderOption)}
-          </>
-        )}
-      </FloatingSurface>
-    </div>
   )
 }
 
@@ -1427,7 +1375,6 @@ export function ActionBar({
   /** 语音输入（麦克风按钮放在发送左侧）。 */
   voice?: { owner: string; toggle(): void }
 }): ReactElement {
-  const remoteImageInputRef = useRef<HTMLInputElement>(null)
   const [followUpOpen, setFollowUpOpen] = useState(false)
   const followUpRef = useRef<HTMLSpanElement>(null)
   useEffect(() => {
@@ -1451,7 +1398,7 @@ export function ActionBar({
       >
         <button
           type="button"
-          className={`agent-abort-btn ${model.allowQueueWhileRunning ? 'agent-composer-labeled-action' : ''}`}
+          className="agent-abort-btn agent-composer-labeled-action"
           data-agent-action="stop"
           onClick={() => void model.onStop?.()}
           disabled={model.stopCapability.state !== 'enabled'}
@@ -1462,24 +1409,22 @@ export function ActionBar({
           }
         >
           <IconStop size={15} />
-          {model.allowQueueWhileRunning ? <span>{stopLabel}</span> : null}
+          <span>{stopLabel}</span>
         </button>
       </span>
     ) : null
   const sendAction = (
     <button
       type="button"
-      className={`agent-send-btn ${model.allowQueueWhileRunning ? 'agent-composer-labeled-action' : ''}`}
+      className="agent-send-btn agent-composer-labeled-action"
       data-agent-action="send"
       onClick={submit}
-      disabled={
-        !model.canSubmit || (model.submitting && !model.allowQueueWhileRunning) || model.disabled
-      }
+      disabled={!model.canSubmit || model.disabled}
       title={model.submitLabel || '发送'}
       aria-label={model.submitLabel || '发送'}
     >
       <IconSend size={17} />
-      {model.allowQueueWhileRunning ? <span>{model.submitLabel || '发送'}</span> : null}
+      <span>{model.submitLabel || '发送'}</span>
     </button>
   )
   const primaryAction = (
@@ -1488,7 +1433,7 @@ export function ActionBar({
         <VoiceMicButton owner={voice.owner} disabled={model.disabled} onToggle={voice.toggle} />
       ) : null}
       {stopAction}
-      {!stopAction || model.allowQueueWhileRunning ? sendAction : null}
+      {sendAction}
       {model.submitting && model.followUps ? (
         <span
           className="agent-follow-up-anchor"
@@ -1522,7 +1467,7 @@ export function ActionBar({
                   disabled={action.capability.state !== 'enabled'}
                   onClick={() => {
                     setFollowUpOpen(false)
-                    void action.onExecute()
+                    void action.onExecute?.()
                   }}
                 >
                   <span>{action.label}</span>
@@ -1540,145 +1485,15 @@ export function ActionBar({
     </span>
   )
 
-  if (model.actionBar.kind === 'local') {
-    return (
-      <div data-agent-landmark="action-bar">
-        <AgentComposerToolbarView
-          menu={toolbarMenu}
-          {...model.actionBar.toolbar}
-          renderContextUsage={!compact}
-          canSend={model.canSubmit}
-          sendButton={primaryAction}
-        />
-      </div>
-    )
-  }
-
-  if (model.actionBar.kind === 'simple') {
-    const addImages = model.actionBar.addImages
-    return (
-      <div className="agent-composer-toolbar" data-agent-landmark="action-bar">
-        <div className="agent-composer-tools">
-          {addImages && (
-            <>
-              <input
-                ref={remoteImageInputRef}
-                type="file"
-                accept={AGENT_IMAGE_ACCEPT}
-                multiple
-                hidden
-                onChange={(event) => {
-                  const files = Array.from(event.target.files ?? [])
-                  event.target.value = ''
-                  if (files.length > 0) addImages.onAdd(files)
-                }}
-              />
-              <button
-                type="button"
-                className="agent-composer-icon-btn"
-                data-agent-action="addImages"
-                disabled={addImages.disabled}
-                title="添加图片（也可粘贴或拖入）"
-                aria-label="添加图片"
-                onClick={() => remoteImageInputRef.current?.click()}
-              >
-                {compact ? <IconPaperclip size={14} /> : <IconPlus size={16} />}
-              </button>
-            </>
-          )}
-        </div>
-        <div className="agent-composer-tools">
-          {model.actionBar.selector ? (
-            <SimpleRuntimeMenu
-              selector={model.actionBar.selector}
-              action={model.actionBar.action}
-            />
-          ) : model.actionBar.hint ? (
-            <span className="agent-model-btn agent-model-fixed" title="会话开始后不能更换 AI">
-              <span className="agent-runtime-label">{model.actionBar.hint}</span>
-            </span>
-          ) : null}
-          <span className="agent-composer-send-slot">{primaryAction}</span>
-        </div>
-      </div>
-    )
-  }
-
-  const remote = model.actionBar
-  const capabilityButton = (
-    id: keyof typeof remote.capabilities,
-    label: string,
-    icon: ReactElement,
-    className = 'agent-mode-btn',
-    showLabel = true,
-    onClick?: () => void,
-  ): ReactElement | null => {
-    const capability = remote.capabilities[id]
-    if (capability.state === 'hidden') return null
-    return (
-      <button
-        type="button"
-        className={className}
-        data-agent-action={id}
-        disabled={capability.state !== 'enabled'}
-        title={capability.reason || label}
-        onClick={onClick}
-      >
-        {icon}
-        {showLabel ? <span>{label}</span> : null}
-      </button>
-    )
-  }
-
   return (
-    <div className="agent-composer-toolbar" data-agent-landmark="action-bar">
-      <div className="agent-composer-tools">
-        <input
-          ref={remoteImageInputRef}
-          type="file"
-          accept={AGENT_IMAGE_ACCEPT}
-          multiple
-          hidden
-          onChange={(event) => {
-            const files = Array.from(event.target.files ?? [])
-            event.target.value = ''
-            if (files.length > 0) remote.onAddImages?.(files)
-          }}
-        />
-        {capabilityButton(
-          'addContext',
-          '添加图片',
-          <IconPlus size={16} />,
-          'agent-composer-icon-btn',
-          false,
-          () => remoteImageInputRef.current?.click(),
-        )}
-        {capabilityButton(
-          'role',
-          '角色',
-          <IconRobot size={13} />,
-          'agent-mode-btn agent-profile-btn',
-        )}
-        {remote.permissionMode && remote.onPermissionModeChange ? (
-          <AgentPermissionModeMenu
-            mode={remote.permissionMode}
-            onChange={remote.onPermissionModeChange}
-            disabled={remote.capabilities.permissionMode.state !== 'enabled'}
-          />
-        ) : (
-          capabilityButton('permissionMode', '权限', <IconCircle size={8} />)
-        )}
-      </div>
-      <div className="agent-composer-tools">
-        {capabilityButton('contextUsage', '–', <span>–</span>, 'agent-context-usage-btn', false)}
-        {capabilityButton(
-          'runtime',
-          remote.runtimeLabel,
-          <IconRobot size={13} />,
-          'agent-model-btn',
-        )}
-        <span className="agent-composer-send-slot">{primaryAction}</span>
-      </div>
+    <div data-agent-landmark="action-bar">
+      <AgentComposerToolbarView
+        menu={toolbarMenu}
+        {...model.toolbar}
+        compact={compact}
+        renderContextUsage={!compact}
+        sendButton={primaryAction}
+      />
     </div>
   )
 }

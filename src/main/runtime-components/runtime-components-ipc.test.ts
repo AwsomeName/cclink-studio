@@ -52,6 +52,7 @@ describe('registerRuntimeComponentsIpc', () => {
     })
 
     expect([...mockIpcMain.handlers.keys()]).toEqual([
+      'runtime-components:openCode',
       'runtime-components:getManagedClaudeStatus',
       'runtime-components:checkManagedClaude',
       'runtime-components:installManagedClaude',

@@ -51,6 +51,41 @@ afterEach(() => {
 })
 
 describe('conversation message queue', () => {
+  it.each([false, true])('sends a selection once without typed text (queued: %s)', async (busy) => {
+    const { api, controller } = harness()
+    if (busy) await controller.send('上一轮')
+    const selection = {
+      id: 'range-1',
+      kind: 'file-range' as const,
+      label: 'notes.md:L247-L257',
+      ref: {
+        type: 'file-range' as const,
+        startLine: 247,
+        endLine: 257,
+        selectedText: '选中的段落',
+        sourceSnapshot: '**选中的段落**',
+      },
+    }
+    useAgentStore.getState().addMountedResource(selection, id)
+    await expect(controller.send(busy ? ' \n ' : '')).resolves.toMatchObject({
+      status: busy ? 'queued' : 'accepted',
+    })
+    expect(conversation().mountedResources).toEqual([])
+    if (busy) {
+      useAgentStore.getState().finishStreamingMessage(id, conversation().activeRunId!)
+      await settle()
+    }
+    expect(api.sendMessage).toHaveBeenLastCalledWith(
+      id,
+      expect.objectContaining({
+        message: '请结合当前对话查看我选中的文本。',
+        resources: [selection],
+      }),
+    )
+    await expect(controller.send('')).resolves.toEqual({ status: 'ignored', reason: 'empty' })
+    expect(conversation().queuedMessages ?? []).toEqual([])
+  })
+
   it('sends the preserved draft immediately after switching away from a failed launch', async () => {
     const { api, controller } = harness()
     useAgentStore.getState().setRuntimeBinding({ kind: 'claude-code' }, id)

@@ -9,6 +9,7 @@ export function AgentPermissionModeMenu({
   mode,
   compact = false,
   disabled,
+  disabledReason,
   onChange,
   open,
   onOpenChange,
@@ -17,9 +18,10 @@ export function AgentPermissionModeMenu({
   /** Present only for a plain conversation in My Space (ADR 0060). */
   machineAccess?: MachineAccessControl
   compact?: boolean
-  mode: PermissionMode
+  mode?: PermissionMode
   disabled?: boolean
-  onChange(mode: PermissionMode): void
+  disabledReason?: string
+  onChange?(mode: PermissionMode): void
   open?: boolean
   onOpenChange?(open: boolean): void
 }): React.ReactElement {
@@ -27,7 +29,7 @@ export function AgentPermissionModeMenu({
   const [localOpen, setLocalOpen] = useState(false)
   const isOpen = open ?? localOpen
   const setOpen = onOpenChange ?? setLocalOpen
-  const selected = getPermissionModeOption(mode)
+  const selected = mode ? getPermissionModeOption(mode) : undefined
   return (
     <div className="agent-composer-menu-wrap" ref={anchorRef}>
       <button
@@ -35,13 +37,16 @@ export function AgentPermissionModeMenu({
         data-agent-action="permissionMode"
         onClick={() => setOpen(!isOpen)}
         disabled={disabled}
-        title={`Studio 权限模式（本地与远程共用）: ${selected.label}`}
+        title={
+          disabledReason ??
+          (selected ? `Studio 权限模式（本地与远程共用）: ${selected.label}` : '查看执行权限')
+        }
       >
-        {compact ? null : <IconCircle size={8} filled color={selected.color} />}
+        {compact ? null : <IconCircle size={8} filled color={selected?.color} />}
         <span className="agent-mode-btn-label">
           {compact ? '权限：' : null}
           {machineAccess?.enabled ? '全机 · ' : null}
-          {selected.label}
+          {selected?.label ?? '由远端管理'}
         </span>
         <IconChevronDown size={12} />
       </button>
@@ -52,24 +57,31 @@ export function AgentPermissionModeMenu({
         className="agent-composer-menu"
         onRequestClose={() => setOpen(false)}
       >
-        <div className="agent-composer-menu-title">Studio 权限 · 本地与远程共用</div>
-        {PERMISSION_MODE_OPTIONS.map((option) => (
-          <button
-            key={option.value}
-            className={option.value === mode ? 'selected' : ''}
-            onClick={() => {
-              setOpen(false)
-              onChange(option.value)
-            }}
-          >
-            <IconCircle size={8} filled color={option.color} />
-            <span>
-              <strong>{option.label}</strong>
-              <em>{option.description}</em>
-            </span>
-            {option.value === mode && <IconCheck size={11} />}
-          </button>
-        ))}
+        {!onChange ? (
+          <div className="agent-runtime-note">
+            执行权限由目标设备管理，当前会话不能更改远端权限。
+          </div>
+        ) : (
+          <div className="agent-composer-menu-title">Studio 权限 · 本地与远程共用</div>
+        )}
+        {onChange &&
+          PERMISSION_MODE_OPTIONS.map((option) => (
+            <button
+              key={option.value}
+              className={option.value === mode ? 'selected' : ''}
+              onClick={() => {
+                setOpen(false)
+                onChange(option.value)
+              }}
+            >
+              <IconCircle size={8} filled color={option.color} />
+              <span>
+                <strong>{option.label}</strong>
+                <em>{option.description}</em>
+              </span>
+              {option.value === mode && <IconCheck size={11} />}
+            </button>
+          ))}
         {machineAccess && (
           <>
             <div className="agent-composer-menu-title">文件范围 · 仅“我的空间”</div>

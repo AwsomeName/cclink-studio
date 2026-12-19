@@ -27,6 +27,7 @@ import { relocationPrepareResultSchema, relocationCommitResultSchema } from './e
 import { gitBackupIpc } from './git-backup'
 import { hardwareIpc } from './hardware'
 import { projectOpsIpc } from './project-ops'
+import { inboxRequest, type InboxResult } from '../wechat-inbox'
 import { wechatIpc, type WechatConvertResult } from './wechat'
 import {
   workspaceStateIpc,
@@ -580,6 +581,11 @@ export const editorIpcContracts = {
 } as const
 
 export const wechatIpcContracts = {
+  inbox: bindIpcParser(
+    wechatIpc.inbox,
+    (args) => z.tuple([inboxRequest]).parse(args),
+    (): InboxResult => ({ kind: 'error', message: '微信查询参数无效' }),
+  ),
   convert: bindIpcParser(
     wechatIpc.convert,
     (args) => ipcArgs(wechatConvertSchema.parse(args[0])),

@@ -6,11 +6,46 @@ import { useAppPageStore } from '../../stores/app-page-store'
 import { useCclinkStore } from '../../stores/cclink-store'
 import { CclinkPhoneForm } from './CclinkPhoneForm'
 
+function accountAvatarUrl(value?: string): string | null {
+  if (!value || !URL.canParse(value)) return null
+  const url = new URL(value)
+  if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) return null
+  return url.href
+}
+
+function AccountAvatar({ src }: { src: string | null }): React.ReactElement {
+  const [loaded, setLoaded] = useState(false)
+  return (
+    <span
+      className="cclink-account-avatar"
+      role="img"
+      aria-label={loaded ? '账号头像' : '默认头像'}
+    >
+      {!loaded && 'CC'}
+      {src && (
+        <img
+          src={src}
+          alt=""
+          referrerPolicy="no-referrer"
+          draggable={false}
+          hidden={!loaded}
+          onLoad={() => setLoaded(true)}
+          onError={() => setLoaded(false)}
+        />
+      )}
+    </span>
+  )
+}
+
 export function CclinkAccountEntry(): React.ReactElement {
   const [open, setOpen] = useState(false)
   const session = useCclinkStore((s) => s.session)
   const initialized = useCclinkStore((s) => s.initialized)
   const suffix = session.user?.phone?.match(/\d{4}$/u)?.[0]
+  const src = accountAvatarUrl(session.user?.avatarUrl)
+  const avatar = session.loggedIn ? (
+    <AccountAvatar key={JSON.stringify([session.user?.id, src])} src={src} />
+  ) : null
   const label = session.loggedIn
     ? `CCLink · ${suffix || '已登录'}`
     : session.offline
@@ -32,18 +67,25 @@ export function CclinkAccountEntry(): React.ReactElement {
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={session.loggedIn ? `CCLink 账号菜单${suffix ? '，尾号 ' + suffix : ''}` : label}
+        title={label}
         onClick={() => setOpen(true)}
       >
-        <IconUser size={15} />
-        {label}
+        {avatar ?? <IconUser size={15} />}
+        <span className="cclink-account-label">{label}</span>
         {session.loggedIn && <IconChevronDown size={12} />}
       </button>
-      {open && <AccountDialog close={() => setOpen(false)} />}
+      {open && <AccountDialog avatar={avatar} close={() => setOpen(false)} />}
     </>
   )
 }
 
-function AccountDialog({ close }: { close: () => void }): React.ReactElement {
+function AccountDialog({
+  avatar,
+  close,
+}: {
+  avatar: React.ReactElement | null
+  close: () => void
+}): React.ReactElement {
   const dialog = useRef<HTMLDialogElement>(null)
   const [confirm, setConfirm] = useState(false)
   const [submitting, setSubmitting] = useState(false)
@@ -102,15 +144,23 @@ function AccountDialog({ close }: { close: () => void }): React.ReactElement {
         >
           <IconClose size={16} />
         </button>
-        <h2 id="cclink-account-title">
-          {confirm
-            ? '退出本机账号？'
-            : menu
-              ? 'CCLink 账号'
+        {menu ? (
+          <div className="cclink-account-heading">
+            {avatar}
+            <div>
+              <h2 id="cclink-account-title">CCLink 账号</h2>
+              <p>{suffix ? `手机号尾号 ${suffix}` : '已登录'} · 这台 Mac</p>
+            </div>
+          </div>
+        ) : (
+          <h2 id="cclink-account-title">
+            {confirm
+              ? '退出本机账号？'
               : session.offline
                 ? '暂时无法连接 CCLink'
                 : '登录或注册 CCLink'}
-        </h2>
+          </h2>
+        )}
         {confirm ? (
           <>
             <p>
@@ -136,7 +186,6 @@ function AccountDialog({ close }: { close: () => void }): React.ReactElement {
           </>
         ) : menu ? (
           <>
-            <p>{suffix ? `手机号尾号 ${suffix}` : '已登录'} · 这台 Mac</p>
             <button
               type="button"
               onClick={() => {

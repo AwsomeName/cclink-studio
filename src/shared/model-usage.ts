@@ -55,17 +55,26 @@ export const normalizedUsageSchema = z
   })
   .strict()
 export type NormalizedUsage = z.infer<typeof normalizedUsageSchema>
-export const usageProtocols = ['anthropic-messages', 'openai-responses'] as const
+export const usageProtocols = [
+  'anthropic-messages',
+  'openai-responses',
+  'chat-completions',
+] as const
 export type UsageProtocol = (typeof usageProtocols)[number]
 export const usageSources = [
   'claude-sdk',
   'claude-transcript',
   'codex-app-server',
   'codex-rollout',
+  'opencode',
 ] as const
 export type UsageSource = (typeof usageSources)[number]
 /** Live sources carry Studio run attribution; log replays never overwrite it. */
-export const liveUsageSources: readonly UsageSource[] = ['claude-sdk', 'codex-app-server']
+export const liveUsageSources: readonly UsageSource[] = [
+  'claude-sdk',
+  'codex-app-server',
+  'opencode',
+]
 export type RawUsage = { [key: string]: number | RawUsage }
 export const rawUsageSchema: z.ZodType<RawUsage> = z.lazy(() =>
   z.record(

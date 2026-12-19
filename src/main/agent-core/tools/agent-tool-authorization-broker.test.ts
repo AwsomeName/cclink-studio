@@ -78,51 +78,57 @@ describe('AgentToolAuthorizationBroker', () => {
       }
     },
   )
-  it('full mode runs destructive commands without a review or card, and stops human-only actions without prompting', async () => {
-    const { broker, requestConfirmation } = createBroker({ mode: 'full', needsConfirmation: true })
-    const local = { ...context, agentBackend: 'codex' as const }
-    expect(
-      (
-        await broker.authorizeSdkTool({
-          context: local,
-          toolName: 'Bash',
-          params: { command: 'rm test-file' },
-        })
-      ).behavior,
-    ).toBe('allow')
-    expect(
-      (
-        await broker.authorizeInternalTool({
-          context: local,
-          toolName: 'browser_click',
-          params: {},
-          annotations: { readOnlyHint: false, destructiveHint: true },
-          executionPolicy: { requireConfirmation: true, humanOnly: true },
-        })
-      ).behavior,
-    ).toBe('deny')
-    expect(requestConfirmation).not.toHaveBeenCalled()
-    expect(
-      broker.hasFullLocalAccess({
-        ...local,
-        trustedWorkspace: { kind: 'remote', workspaceKey: 'r' },
-      }),
-    ).toBe(false)
-    expect(
-      broker.hasFullLocalAccess({
-        ...local,
-        scheduledTaskPolicy: {
-          origin: 'scheduled-task',
-          workspaceRoot: '/w',
-          runId: 'r',
-          taskRevision: 1,
-          taskId: 't',
-          allowedTools: [],
-          readRoots: [],
-        },
-      }),
-    ).toBe(false)
-  })
+  it.each(['codex', 'opencode'] as const)(
+    'full mode on %s runs destructive commands without a review or card, and stops human-only actions without prompting',
+    async (agentBackend) => {
+      const { broker, requestConfirmation } = createBroker({
+        mode: 'full',
+        needsConfirmation: true,
+      })
+      const local = { ...context, agentBackend }
+      expect(
+        (
+          await broker.authorizeSdkTool({
+            context: local,
+            toolName: 'Bash',
+            params: { command: 'rm test-file' },
+          })
+        ).behavior,
+      ).toBe('allow')
+      expect(
+        (
+          await broker.authorizeInternalTool({
+            context: local,
+            toolName: 'browser_click',
+            params: {},
+            annotations: { readOnlyHint: false, destructiveHint: true },
+            executionPolicy: { requireConfirmation: true, humanOnly: true },
+          })
+        ).behavior,
+      ).toBe('deny')
+      expect(requestConfirmation).not.toHaveBeenCalled()
+      expect(
+        broker.hasFullLocalAccess({
+          ...local,
+          trustedWorkspace: { kind: 'remote', workspaceKey: 'r' },
+        }),
+      ).toBe(false)
+      expect(
+        broker.hasFullLocalAccess({
+          ...local,
+          scheduledTaskPolicy: {
+            origin: 'scheduled-task',
+            workspaceRoot: '/w',
+            runId: 'r',
+            taskRevision: 1,
+            taskId: 't',
+            allowedTools: [],
+            readRoots: [],
+          },
+        }),
+      ).toBe(false)
+    },
+  )
 
   it.each<PermissionMode>(['auto', 'categorized', 'strict', 'auto-except-destructive'])(
     'allows built-in WebFetch across URLs and runs without confirmation in %s mode',

@@ -62,7 +62,7 @@ export function useComposerHistory({
   textareaRef: RefObject<HTMLTextAreaElement | null>
 }): (event: KeyboardEvent<HTMLTextAreaElement>) => boolean {
   const entries = useMemo(() => collectComposerHistory(messages), [messages])
-  const revision = `${conversationId}:${entries.length}:${messages.at(-1)?.id ?? ''}`
+  const revision = `${conversationId}:${entries.length}:${messages.findLast((message) => message.role === 'user')?.id ?? ''}`
   const stateRef = useRef<{
     revision: string
     navigation: ComposerHistoryNavigation
@@ -71,7 +71,10 @@ export function useComposerHistory({
     navigation: { index: null, draft: '' },
   })
 
-  if (stateRef.current.revision !== revision) {
+  // An edit (including a change in another panel) ends browsing. Arrow keys
+  // must never restore a stale draft over the new text.
+  const index = stateRef.current.navigation.index
+  if (stateRef.current.revision !== revision || (index !== null && entries[index] !== value)) {
     stateRef.current = {
       revision,
       navigation: { index: null, draft: '' },
@@ -115,11 +118,16 @@ export function useComposerHistory({
 
       event.preventDefault()
       stateRef.current.navigation = result.navigation
+      const origin = event.currentTarget
       onValueChange(result.value)
       requestAnimationFrame(() => {
         const textarea = textareaRef.current
-        if (!textarea) return
-        textarea.focus()
+        if (
+          textarea !== origin ||
+          document.activeElement !== origin ||
+          origin.value !== result.value
+        )
+          return
         textarea.setSelectionRange(result.value.length, result.value.length)
       })
       return true

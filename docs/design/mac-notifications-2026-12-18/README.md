@@ -1,6 +1,6 @@
 # 一套提醒，两个入口，Markdown 保存约定
 
-[对话改时间](index.html#markdown) · [对话改条件](index.html#condition) · [查看全部计划](index.html#settings) · [从会话创建](index.html) · 产品提案，待确认。仅设计和交互原型。页面模拟时钟、任务结果和 Agent，不调用模型、不写真实计划、不发送系统通知。可下载修改后的 Markdown。刷新还原示例。
+[对话改时间](index.html#markdown) · [对话改条件](index.html#condition) · [查看全部计划](index.html#settings) · [从会话创建](index.html) · 已确认开发。[当前实现与验收范围](../../features/reminders.md)。本目录保留设计和交互原型。页面模拟时钟、任务结果和 Agent，不调用模型、不写真实计划、不发送系统通知。可下载修改后的 Markdown。刷新还原示例。
 
 ## 在真实应用里怎么验收
 

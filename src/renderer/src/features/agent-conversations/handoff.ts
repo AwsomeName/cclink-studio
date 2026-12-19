@@ -1,3 +1,4 @@
+import { isOpenCode, OPEN_CODE_BINDING } from '@shared/agent-runtime'
 import {
   handoffKinds,
   handoffLabels,
@@ -38,10 +39,11 @@ export function canHandoff(c?: AgentConversationState) {
     c.runtime.location === 'local' &&
     c.runtime.workspaceRef?.kind !== 'remote' &&
     !c.archivedAt &&
-    c.runtimeBinding?.kind !== 'acp'
+    (c.runtimeBinding?.kind !== 'acp' || isOpenCode(c.runtimeBinding))
   )
 }
 export function nextTargets(c: AgentConversationState) {
+  if (isOpenCode(c.runtimeBinding)) return []
   const order = c.handoffOrder ?? handoffKinds
   const current = c.handoff?.remote?.active ? 'codexhost' : c.runtimeBinding?.kind
   return order.slice(order.findIndex((kind) => kind === current) + 1)
@@ -79,7 +81,9 @@ export async function switchAgent(
   remoteQuota?: { imageCount: number },
 ) {
   const c = store().conversations[id]
-  const from = c?.runtimeBinding?.kind ?? 'claude-code'
+  const from = isOpenCode(c?.runtimeBinding)
+    ? 'opencode'
+    : (c?.runtimeBinding?.kind ?? 'claude-code')
   if (!canHandoff(c) || c.remoteReview || from === 'acp' || c.handoff?.switching) return
   if (c.queuedMessageDispatchId || conversationBusyStatus(c, store().pendingConfirmations)) {
     store().addSystemMessage('还有任务或审批未结束，请确认后再切换。', id)
@@ -186,6 +190,7 @@ export async function switchAgent(
           prompt: last.rawText,
           images: now.pendingImages,
           history: material.history,
+          missing: material.missing,
         })
         if (status !== 'not-sent') return
         targets = targets.slice(targets.indexOf(target) + 1)
@@ -213,7 +218,7 @@ export async function switchAgent(
         ...((grant?.active || grant?.localImageIds) && now.handoff.remote === grant
           ? { handoff: { ...now.handoff, remote: { ...grant, active: undefined, localImageIds } } }
           : {}),
-        runtimeBinding: { kind: target },
+        runtimeBinding: target === 'opencode' ? OPEN_CODE_BINDING : { kind: target },
         sessionId: null,
         sessionCompatibilityFingerprint: null,
         lastRunConfigurationReceipt: null,

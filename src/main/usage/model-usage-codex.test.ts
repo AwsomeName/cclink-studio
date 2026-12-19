@@ -90,6 +90,36 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true })
 })
 
+it('stores OpenCode API usage separately and discards message content', () => {
+  const collector = new ModelUsageCollector(store, {
+    provider: 'OpenCode · OpenAI API',
+    sessionId: 'ses_test',
+    runId: 'test',
+  })
+  collector.observe(
+    usageEvent({
+      type: 'opencode_response_usage',
+      id: 'resp_test',
+      model: 'gpt-5.4',
+      usage: {
+        input_tokens: 20,
+        cached_input_tokens: 5,
+        output_tokens: 10,
+        reasoning_output_tokens: 4,
+      },
+      content: 'private',
+    }),
+  )
+  collector.finish('succeeded')
+  expect(store.calls()).toMatchObject([
+    {
+      sources: ['opencode'],
+      model: 'gpt-5.4',
+      normalized: { input: 15, cacheRead: 5, output: 10, thinking: 4 },
+    },
+  ])
+  expect(JSON.stringify(store.calls())).not.toContain('private')
+})
 describe('Codex model usage', () => {
   it('records live app-server usage with cache split out of OpenAI input and reasoning kept inside output', () => {
     const collector = new ModelUsageCollector(

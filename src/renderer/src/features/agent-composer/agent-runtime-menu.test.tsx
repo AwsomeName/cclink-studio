@@ -22,14 +22,19 @@ it('offers three runtime choices and selects own-login Claude', async () => {
     await React.act(() =>
       root.render(
         <AgentComposerToolbarView
-          settings={DEFAULT_SETTINGS}
-          runtimeBinding={{ kind: 'codex' }}
+          runtime={{
+            label: 'Codex',
+            management: {
+              settings: DEFAULT_SETTINGS,
+              runtimeBinding: { kind: 'codex' },
+              canChangeRuntime: true,
+              onRuntimeChange,
+              onOpenSettings: vi.fn(),
+            },
+          }}
           permissionMode="categorized"
           menu={{ openMenu: 'runtime', setOpenMenu: vi.fn() }}
-          canChangeRuntime
-          onRuntimeChange={onRuntimeChange}
           loading={false}
-          canSend
           contextUsage={null}
           contextCompaction={{
             status: 'idle',
@@ -45,7 +50,6 @@ it('offers three runtime choices and selects own-login Claude', async () => {
           onOpenResourceMenu={vi.fn()}
           onOpenSkillMenu={vi.fn()}
           onAddImages={vi.fn()}
-          onOpenSettings={vi.fn()}
           sendButton={null}
         />,
       ),
@@ -53,7 +57,12 @@ it('offers three runtime choices and selects own-login Claude', async () => {
     const buttons = Array.from(
       document.querySelectorAll<HTMLButtonElement>('.agent-runtime-menu button'),
     )
-    for (const label of ['Codex（默认）', 'Claude（Studio Key）', '本机 Claude（我的登录）']) {
+    for (const label of [
+      'Codex（默认）',
+      'Claude（Studio Key）',
+      '本机 Claude（我的登录）',
+      '本机 OpenCode',
+    ]) {
       expect(buttons.some((button) => button.textContent?.includes(label))).toBe(true)
     }
     buttons.find((button) => button.textContent?.includes('本机 Claude（我的登录）'))!.click()

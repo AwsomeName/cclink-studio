@@ -200,6 +200,8 @@ function normalizeTabsSnapshot(
     .filter((tab): tab is Tab => Boolean(tab?.id && tab.type && tab.title && tab.icon))
     // 旧快照未绑定的页面在首次创建 View 前申请可保存环境；Profile-only 或引用冲突的非法旧状态仍不得恢复。
     .filter(isRestorableBrowserTab)
+    // 早期开发版曾把个人微信保存为项目标签，升级后不再恢复空白页。
+    .filter((tab) => String(tab.type) !== 'wechat-inbox')
     .filter((tab) => !workspaceRef || tabMatchesWorkspace(tab, workspaceRefKey(workspaceRef)))
     .map((tab) => (workspaceRef && !tab.workspaceRef ? { ...tab, workspaceRef } : tab))
     .filter(

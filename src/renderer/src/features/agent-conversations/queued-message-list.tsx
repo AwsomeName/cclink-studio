@@ -2,15 +2,21 @@ import type { ReactElement } from 'react'
 import { waitingForStop, type QueueMessage } from './conversation-queue'
 import './queued-message-list.css'
 
-export interface QueuedMessageListModel {
+export interface QueueFacts {
   items: Array<QueueMessage & { missingImages?: boolean }>
   pauseReason?: string | null
   dispatchId?: string | null
-  canEdit: boolean
   reply?: { canReply(id: string): boolean; onReply(id: string): void }
-  onEdit(id: string): void
+  onEdit(id: string): boolean
   onRemove(id: string): void
   onResume(): void
+  onPause(reason: string): void
+}
+
+export interface QueuedMessageListModel extends Omit<QueueFacts, 'onEdit' | 'onPause'> {
+  canEdit: boolean
+  resumeDisabledReason?: string
+  onEdit(id: string): void
   onPause(): void
 }
 
@@ -20,6 +26,11 @@ export function QueuedMessageList({
   model: QueuedMessageListModel
 }): ReactElement | null {
   if (!model.items.length) return null
+  const blocked = model.pauseReason
+    ? waitingForStop(model.items)
+      ? '正在等待停止确认'
+      : model.resumeDisabledReason
+    : undefined
   return (
     <section className="agent-message-queue" aria-label="待发送消息">
       <div className="agent-message-queue-heading">
@@ -28,7 +39,8 @@ export function QueuedMessageList({
         </span>
         <button
           type="button"
-          disabled={!!model.pauseReason && waitingForStop(model.items)}
+          disabled={Boolean(blocked)}
+          title={blocked}
           onClick={model.pauseReason ? model.onResume : model.onPause}
         >
           {model.pauseReason ? '继续队列' : '暂停队列'}
